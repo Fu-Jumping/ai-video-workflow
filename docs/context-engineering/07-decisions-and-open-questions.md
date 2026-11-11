@@ -108,7 +108,24 @@
 - 拍板三（D-365，交付限制）：完全适用——发布/交付环节不读顺序表/素材包/剪映草稿、不检查粗剪是否完成；粗剪产物一律按「未定稿材料」对待（清单自带缺素材/未审标注）。
 - 落地：三条均已随阶段 04 第二批实现（提交 `e3f35e8`：`roughcut plan/pack/draft`），用户文档见仓库 README 与 `docs/{zh,en}/workflow/step-06-execution-plan.md`。
 
+### D19 生成侧口径改为「模型优先、渠道附属」（仅说法层） `[通用规则]` 2026-11-11
+
+- 背景：现有文档把「平台」用作生成侧第一口径，但该词混用了四种语义——生成模型（gpt-image-2、Seedance）、执行渠道（LibTV、即梦、官方直连）、发布平台（Step 7 抖音/B站等）、文件区块名（`平台执行参数`/`平台执行设置`）。用户拍板：生成效果由模型决定，模型是第一选择对象；「平台/渠道」只指连接与绑定方式，同一模型换渠道效果基本一致，渠道只作附属记录。
+- 决策（用户 2026-11-11 拍板）：仅改说法层——规范、门禁、术语表、README、文档站（中英）等解释性文字改为「生成模型」优先表述，并给执行渠道作附属说明；**不改**正式文件区块名（`平台执行参数`、`平台执行设置`）、配置字段（`platforms.*`）、`SUPPORTED_PLATFORMS` 枚举、初始化提问文案、verify 错误码与素材记录状态字段，全部沿用历史命名。Step 7 的「平台」= 发布平台，属发布侧正当用法，不动。skills/skills-longform 与 templates 正文本轮不动（涉创作行为与文件合同），留待后续按需单独拍板。
+- 落地（2026-11-11）：workflow-spec.md §5 新增「生成侧术语口径（模型优先）」节并逐处改写；quality-gates.md §4.6/§5.0/§5.3 等改为「模型差异」表述；术语表新增「生成模型与执行渠道」节；`docs/{zh,en}/generation-platforms/by-task.md`、`docs/{zh,en}/workflow/step-0{4,5}*.md`、`docs/{zh,en}/index.md`、`docs/{zh,en}/quickstart/beginner-agent-init.md`、`docs/zh/contributors/workflow-system-map.md`、README{,.zh-CN}.md、`packs/official-ai-video/README{,.zh-CN}.md`、WORKFLOW_OVERVIEW.md、context-engineering 00/03/04 同步。
+- 影响：不改变任何机器检查目标（verify 检查的是项目文件内的固定字句，未动）；规范 §10 镜像同步义务照旧；skills/templates 与新说法的措辞差由本条登记为已知现状，不构成规则冲突。
+
 ## 2. 待确认事项（上下文缺口，未擅自修改）
+
+### Q49 jianying-draft「重名拒绝」用例在基线必红：拒绝发生在重名检查之前 `[已登记待拍板]` 2026-11-11
+
+- 现象：`apps/cli/tests/jianying-draft.test.ts`「目标草稿名已存在时拒绝生成且不覆盖」（行 337-352）必红——`result.ok` 为 false（拒绝成立、未覆盖已有内容），但 `issues` 里没有期望的 `jianying-draft-error`（行 350 断言失败）。
+- 归因：与 2026-11-11 说法层文档改动无关——把当轮改动 `git stash` 后在干净基线（HEAD `af396a5`）单文件复跑同样必红。全量门禁为 578/579（仅此 1 例）。用例前置（jycrypto 存在、剪映目录可发现、剪映未运行）均通过，指纹不匹配路径可排除（该路径仍会给出 `jianying-draft-error`，能让行 350 通过）。
+- 初步定位（未擅自修改）：拒绝发生在重名目录检查之前——`generateJianyingDraft`（`apps/cli/src/lib/jianying-draft.ts`）先跑 `buildDraftPlan`，若产生阻塞级 `roughcut-plan-mismatch` 会提前返回（行 521-526），此时 issues 只含 plan-mismatch，正好符合现象。首要嫌疑是 `22b1fb7`（J2 粗剪取径与素材记录自检同源）改变了夹具 `seedTwoShotProject`（测试行 157-168，`refreshRoughCutPlan` 后无 顺序表/素材记录 附加字段）下的计划校验结果；也可能夹具本就未覆盖 J2 之后的口径。
+- 影响：主链功能不受本轮影响；该用例无法作为提交门禁的可信信号（必红），其余 42 文件全绿。
+- 待拍板：修复归属——1. 由剪映/粗剪工作线（如另一活跃对话）认领修复；2. 后续小批由本仓修复（需先实跑确认 issues 实际错误码，再定改夹具还是改代码）；3. 暂时豁免该用例。修复方向若涉及「改代码迁就测试」或「改测试迁就新口径」，按仓库惯例需用户确认。
+
+
 
 > 2026-08-23 第二轮：Q2-Q8 已全部处理关闭（处理方式见各条"关闭"说明与 D7-D9）。2026-08-28 防呆专项：Q10-Q13 已修复关闭（分支 `fix/foolproof-guards-20260828`，修复计划见 `FIX_PLAN.md` H1-H6，复测证据见该轮修复对话记录）。以下条目保留为历史记录；新缺口按 §3 规则新增编号。
 
