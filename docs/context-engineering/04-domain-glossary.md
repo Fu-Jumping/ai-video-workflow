@@ -8,10 +8,18 @@
 | --- | --- | --- |
 | 工具仓库 / 创作项目 | 本仓库是产品（工具）；创作项目由 `init` 在别处生成 | `README.md` Beginner Start |
 | 研究模式 / 剧本模式 | 研究模式 Step 0 起步；剧本模式已有完整剧本，关闭 `workflow.research_step.enabled` 从 Step 1 起步 | `packs/official-ai-video/workflow/workflow-spec.md` §3 |
-| project.config.yaml | 创作项目配置：pack、ide、platforms.image/video.default、workflow 开关 | `examples/官方示例-云上早市/project.config.yaml` |
+| project.config.yaml | 创作项目配置：pack、ide、platforms.image/video.default（历史命名字段，记录的是默认生成模型）、workflow 开关 | `examples/官方示例-云上早市/project.config.yaml` |
 | 增强流程 | 默认启用的横切能力：审核与通过、影响分析、修复回链、交付总控 | `packs/official-ai-video/workflow/indexes/capability-index.md` |
 | 母版源 / 运行镜像 | 母版源=`packs/official-ai-video/`；运行镜像=IDE 目录内由 sync 同步的表面 | `WORKFLOW_OVERVIEW.md` §2 |
 | 事实源（project-step-files） | 创作项目 Step 目录的 Markdown 是唯一创作事实；镜像、观看层、平台缓存、宿主记忆都不是 | 项目级 `AGENTS.md` |
+
+## 生成模型与执行渠道
+
+| 术语 | 含义 | 出处 |
+| --- | --- | --- |
+| 生成模型 | 决定生成效果的第一选择对象（如 GPT Image 系列、Seedance 2.0、Veo、Midjourney）；项目初始化时选择并记录 | workflow-spec.md §5 生成侧术语口径 |
+| 执行渠道 | 连接与绑定方式（LibTV、即梦、官方直连，经 CLI 连接）；同一模型换渠道效果基本一致，只作附属记录 | workflow-spec.md §5 生成侧术语口径 |
+| 「平台」历史命名 | 正式文件区块名 `平台执行参数` / `平台执行设置`、配置字段 `platforms.*` 与素材记录「平台状态」沿用历史命名，生成侧语义等同「默认生成模型及其执行参数」；Step 7 的「平台」指发布平台，属发布侧用法 | workflow-spec.md §5 生成侧术语口径 |
 
 ## 创作结构
 

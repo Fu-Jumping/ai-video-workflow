@@ -7,7 +7,7 @@ Copy this prompt to Codex, Cursor, Claude Code, Trae, or another agent that can 
 ```text
 I want to create a new AI video creative project with the current ai-video-workflow tool.
 Please first check whether this tool repository has dependencies installed and the CLI built. If not, help me run the required setup.
-Then ask me for the project name, parent folder, AI IDE target, default image platform, default video platform, and whether I should start from research or already have a complete script.
+Then ask me for the project name, parent folder, AI IDE target, default image model, default video model (the CLI questions keep the historical "image/video platform" wording; the model decides the output, the channel only connects), and whether I should start from research or already have a complete script.
 Use my answers to run the initialization command. After the project is created, tell me which directory to open. By default, guide me from Step 0 research; if I clearly already have a complete script, add --start-from script and guide me from Step 1 planning.
 Before any writing, run the Step 1 decision interview with me: ask questions group by group, record answers in 01_概念策划/00_决策记录.md, and write the story core only after the P0 decisions are confirmed.
 I do not have programming experience. Do not ask me to assemble complex commands myself; ask me only for the choices you need.

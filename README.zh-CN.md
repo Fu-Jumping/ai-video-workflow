@@ -32,7 +32,7 @@
 
 ## Seedance 视频提示词合同
 
-- 新项目默认视频平台为 Seedance，使用 Seedance 2.0 全能参考模式。
+- 新项目默认生视频模型为 Seedance，使用 Seedance 2.0 全能参考模式。
 - Step 3/4/5 以 `镜头组-001/` 递归组织；一个镜头对应一次默认 15 秒的视频生成任务，内部最多 4 个分镜。
 - Step 4 关键帧不绑定首尾，文件名使用 `镜头-001-关键帧-01.md`。
 - Step 5 固定使用五区块与 LibTV 风格四段编排，所有正式提示词明确“无配乐、无字幕”。
@@ -57,7 +57,7 @@ pnpm verify:v0.2
 
 该命令会构建 CLI 与文档站、运行测试（测试会自动为官方示例同步 IDE runtime 镜像，clean clone 直接可跑），并验证官方示例项目。
 
-支持的图片/视频平台：`openai`、`gpt-image-2`、`veo`、`runway`、`luma`、`minimax`、`seedance`、`midjourney`（`gpt-image-2` 通过 LibTV `lib-image-2` 执行；`midjourney` 仅作配置登记，出图仍走平台自身）。
+支持的图片/视频生成模型：`openai`、`gpt-image-2`、`veo`、`runway`、`luma`、`minimax`、`seedance`、`midjourney`（清单沿用 `SUPPORTED_PLATFORMS` 历史命名；口径以生成模型为第一选择对象，执行渠道如 LibTV 只负责连接；`gpt-image-2` 通过 LibTV `lib-image-2` 执行；`midjourney` 仅作配置登记，出图仍在 Midjourney 官方平台执行）。
 
 ## Obsidian vault 投影
 

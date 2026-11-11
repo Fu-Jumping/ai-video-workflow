@@ -47,7 +47,7 @@ skill 双层：`packs/official-ai-video/skills-longform/*.md` 是内容源；`pa
 
 ### 5.1 维护本仓库时的边界 `[通用规则]`
 
-1. 改任何规则、模板、索引、平台口径、skill 或质量门槛后，必须同步运行镜像并保证一致性（`packs/official-ai-video/workflow/workflow-spec.md` §10）。
+1. 改任何规则、模板、索引、生成模型口径、skill 或质量门槛后，必须同步运行镜像并保证一致性（`packs/official-ai-video/workflow/workflow-spec.md` §10）。
 2. 改 skill 时长文源与技能包必须同时更新（quality-gates.md §1.1）。
 3. 母包中不写死项目专属编号、场景名或阶段性统计数字（workflow-spec.md §10）。
 4. 文档跳转只用相对路径，不用绝对路径、盘符、`file://`、IDE 专属 URI（quality-gates.md §7）。
@@ -78,6 +78,6 @@ skill 双层：`packs/official-ai-video/skills-longform/*.md` 是内容源；`pa
 - 偷继承写法代替可见事实 → 硬失败。
 - 阶段性统计数字写成母包固定规则 → 硬失败。
 
-## 8. 支持的平台（README.md "v0.2 Verification"）
+## 8. 支持的生成模型与执行渠道（README.md "v0.2 Verification"）
 
-图片/视频平台：`openai`、`gpt-image-2`、`veo`、`runway`、`luma`、`minimax`、`seedance`、`midjourney`。其中 `gpt-image-2` 经 LibTV `lib-image-2` 执行；`midjourney` 仅配置注册，生图仍在平台本体。默认视频平台 Seedance（2.0 全能参考模式）。不要臆造未列出的平台或模型名。`[AVW 专用]`
+图片/视频生成模型：`openai`、`gpt-image-2`、`veo`、`runway`、`luma`、`minimax`、`seedance`、`midjourney`（清单沿用配置枚举 `SUPPORTED_PLATFORMS` 历史命名，口径见 `packs/official-ai-video/workflow/workflow-spec.md` §5 生成侧术语口径）。其中 `gpt-image-2` 经执行渠道 LibTV（渠道侧模型别名 `lib-image-2`）执行；`midjourney` 仅配置注册，生图在其官方平台执行。默认生视频模型 Seedance（2.0 全能参考模式）。不要臆造未列出的模型名。`[AVW 专用]`

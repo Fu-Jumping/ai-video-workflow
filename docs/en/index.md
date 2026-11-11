@@ -1,6 +1,6 @@
 # ai-video-workflow
 
-`ai-video-workflow` helps AI video creators run a structured workflow across IDEs, workflow packs, and generation platforms.
+`ai-video-workflow` helps AI video creators run a structured workflow across IDEs, workflow packs, and generation models/channels (the model decides the output; channels like LibTV or Jimeng only connect).
 
 - Use `official-ai-video` as the flagship learning pack.
 - Use the CLI to initialize, sync, verify, diagnose, and scaffold.
