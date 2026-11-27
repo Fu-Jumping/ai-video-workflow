@@ -11,6 +11,7 @@ import {
   mediaOutputDirectory,
   mediaRecordPath,
   nextMediaVersion,
+  parseMediaFileName,
   readMediaRecord,
   renderMediaBatchRecord,
   writeMediaRecord,
@@ -186,8 +187,9 @@ export async function recordLibtvOutcome(projectRoot: string, args: RecordLibtvO
   const reusable = args.taskId
     ? existing?.candidates.find((candidate) => candidate.taskId === args.taskId)
     : undefined;
-  const version = reusable?.version ?? nextMediaVersion(versions);
-  const candidateNumber = reusable?.candidate ?? 1;
+  const parsedFile = args.filePath ? parseMediaFileName(path.basename(args.filePath)) : undefined;
+  const version = reusable?.version ?? parsedFile?.version ?? nextMediaVersion(versions);
+  const candidateNumber = reusable?.candidate ?? parsedFile?.candidate ?? 1;
 
   const fileName = args.filePath
     ? path.basename(args.filePath)

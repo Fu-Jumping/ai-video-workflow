@@ -200,6 +200,9 @@ describe("阶段一：小批量 pull 只落选中目标且零生成调用", () =
     const saved = after!.videos.find((item) => item.shotId === "shot-002");
     expect(saved?.localOutput).toBeTruthy();
     expect(await fs.pathExists(saved!.localOutput!)).toBe(true);
+    const videoRecord = await readMediaRecord(projectRoot, videoIdentity);
+    expect(videoRecord?.candidates[0]?.version).toBe(1);
+    expect(videoRecord?.candidates[0]?.fileName).toContain("_v001_c01");
   });
 
   test("target 解析同时接受人读 镜头-001 与内部 shot-001，并只筛出该镜头", () => {
