@@ -68,6 +68,7 @@ Scope:
 - Download generated assets into the `_媒体/` next to where they are used: Step 4 keyframes to `04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`, Step 5 videos to `05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`; Step 2 reference images go to `02_世界设定/_媒体/`.
 - Auto-write `素材记录/` and `素材记录/生成批次/` for every download outcome (saved, no URL, local save failed); never write review status or selection on behalf of a human.
 - Support image review and two-stage refine: `libtv review` (direct/refine/regenerate) → `libtv refine` (GPT Image 2 / `lib-image-2` refine nodes) → `libtv approve` (the refined image joins the main chain via `finalNodeId`, status `final_approved`).
+- Manually downloaded files are imported into the same `_媒体/` and media records with `media ingest`; disposable large files are cleaned by `media prune` after preview and confirmation, with download status "pruned (no local copy)", while review and selection stay human-only. Shot-group renames never move landed files: candidates keep a frozen directory and lookup falls back by group-number prefix.
 
 Out of scope:
 

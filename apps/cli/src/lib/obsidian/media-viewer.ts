@@ -285,7 +285,85 @@ function renderIndexCategorySection(
   return heading + "\n\n" + rows.join("\n") + "\n";
 }
 
-function renderIndexPage(records: MediaRecord[], humanStates: Map<string, HumanReviewState>): ObsidianGeneratedFile {
+interface PriorityEntry {
+  record: MediaRecord;
+  candidate: MediaCandidateRecord;
+  state: HumanReviewState;
+  asset?: MediaReviewAsset;
+}
+
+/**
+ * 优先队列只从素材记录派生，是「快捷入口」而不是第五种状态。
+ * 「新落盘未审」覆盖刚下载、还没选用的候选：四态里它们仍是「还没准备好」，
+ * 但对人来说这就是「等我看一眼」，所以在此单独冒头，且不改 deriveCandidateHumanState。
+ */
+function priorityEntries(
+  display: MediaReviewDisplay,
+  predicate: (state: HumanReviewState, candidate: MediaCandidateRecord, key: string) => boolean
+): PriorityEntry[] {
+  const entries: PriorityEntry[] = [];
+  for (const record of display.records) {
+    for (const candidate of record.candidates) {
+      const key = mediaCandidateKey(record.identity, candidate.fileName);
+      const state = display.humanStates.get(key) ?? "not-ready";
+      if (!predicate(state, candidate, key)) continue;
+      entries.push({
+        record,
+        candidate,
+        state,
+        ...(display.assetsByCandidate.get(key) ? { asset: display.assetsByCandidate.get(key) } : {})
+      });
+    }
+  }
+  return entries.sort((left, right) => {
+    const byUpdated = right.record.updatedAt.localeCompare(left.record.updatedAt);
+    if (byUpdated !== 0) return byUpdated;
+    return right.candidate.version - left.candidate.version || right.candidate.candidate - left.candidate.candidate;
+  });
+}
+
+function renderPrioritySection(heading: string, emptyHint: string, entries: PriorityEntry[]): string[] {
+  const lines = [
+    heading,
+    "",
+    "> 这里是素材记录的只读快捷入口，按最近更新排序；不改变四态定义，审核结论仍请写回素材记录。",
+    ""
+  ];
+  if (entries.length === 0) {
+    lines.push("- " + emptyHint);
+    return lines;
+  }
+  for (const { record, candidate, state, asset } of entries) {
+    lines.push(
+      "- " +
+        linkToRecordPage(record, record.displayName) +
+        " — " +
+        formatMediaVersion(candidate.version) +
+        " / " +
+        formatMediaCandidate(candidate.candidate) +
+        "，" +
+        escapeCell(candidate.fileName) +
+        "；下载 **" +
+        mediaDownloadStatusLabels[candidate.downloadStatus] +
+        "**，审核 **" +
+        mediaReviewStatusLabels[candidate.reviewStatus] +
+        "**，选用 **" +
+        (candidate.selected ? mediaSelectionLabels.yes : mediaSelectionLabels.no) +
+        "**，人工审核 **" +
+        humanReviewStateLabels[state] +
+        "**"
+    );
+    if (asset?.exists) {
+      const seconds = record.identity.category === "video" ? mediaTimecodeSeconds(candidate.timecode) : undefined;
+      lines.push("  ![[" + asset.embedTarget + (seconds !== undefined ? "#t=" + String(seconds) : "") + "]]");
+    }
+  }
+  return lines;
+}
+
+function renderIndexPage(display: MediaReviewDisplay): ObsidianGeneratedFile {
+  const records = display.records;
+  const humanStates = display.humanStates;
   const grouped = new Map<MediaCategory, MediaRecord[]>();
   for (const category of categoryOrder) {
     grouped.set(category, []);
@@ -299,6 +377,25 @@ function renderIndexPage(records: MediaRecord[], humanStates: Map<string, HumanR
   const sections = categoryOrder.map((category, index) =>
     renderIndexCategorySection(category, grouped.get(category) ?? [], index + 1, humanStates)
   );
+
+  const waiting = priorityEntries(display, (state, candidate, key) => {
+    if (state === "waiting") return true;
+    const asset = display.assetsByCandidate.get(key);
+    return (
+      candidate.reviewStatus === "unreviewed" &&
+      candidate.downloadStatus === "downloaded" &&
+      !candidate.selected &&
+      asset?.exists === true
+    );
+  });
+  const recheck = priorityEntries(display, (state) => state === "needs-recheck");
+  const priority = [
+    ...renderPrioritySection("## 待我审阅 / 新落盘未审", "暂无待审阅的新候选。", waiting),
+    "",
+    ...renderPrioritySection("## 改过了需要重看", "暂无改过了需要重看的候选。", recheck),
+    ""
+  ];
+
   const content = [
     "# 素材总览",
     "",
@@ -309,6 +406,7 @@ function renderIndexPage(records: MediaRecord[], humanStates: Map<string, HumanR
     "- 人工审核：" + humanReviewStateLabels["not-ready"] + " / " + humanReviewStateLabels.waiting + " / " +
       humanReviewStateLabels.accepted + " / " + humanReviewStateLabels["needs-recheck"],
     "",
+    ...priority,
     ...sections
   ].join("\n");
   return { vaultPath: mediaReviewIndexPath, content };
@@ -417,7 +515,7 @@ export async function renderMediaReviewFiles(
   if (resolved.records.length === 0) {
     return [];
   }
-  const files: ObsidianGeneratedFile[] = [renderIndexPage(resolved.records, resolved.humanStates)];
+  const files: ObsidianGeneratedFile[] = [renderIndexPage(resolved)];
   for (const record of resolved.records) {
     files.push(renderRecordPage(record, resolved.assets, resolved.humanStates));
   }

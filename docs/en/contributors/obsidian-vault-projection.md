@@ -50,6 +50,7 @@ External vault mode remains supported with `--out <vault-path>` and `--vault <va
 - `03_审阅工具/01_智能体交接.md` that centralizes source paths, edit boundaries, and copy-ready agent prompts
 - Immersive cross-stage `02_按镜头联查/单镜头/<shotId>.md` review pages
 - Bases `.base` files with Review Queue, Shot Progress, Execution Readiness, and Modified Generated Files views
+- `05_素材审阅/00_素材总览.md`, the media overview page: besides the full category lists, it has two read-only priority sections, "待我审阅 / 新落盘未审" and "改过了需要重看". They list recently landed candidates waiting for a human decision, link straight to each single-item page, and show version, download/review/selection states plus a media preview. These are shortcuts into the media records, not a fifth review state
 - Canvas `.canvas` files for the workflow map, shot pipeline, and review map under `03_审阅工具/全局画布/`, plus per-shot review canvases under `02_按镜头联查/逐镜头审阅画布/`
 - `投影清单.json`
 - `04_个人笔记/` user-note entry point
@@ -106,6 +107,7 @@ By default, export does not write `.obsidian/`. Use `--include-obsidian-ui` only
 - Export and verify the in-project sample with `pnpm example:obsidian:in-project`.
 - Open `examples/官方示例-云上早市/_views/obsidian/` manually when doing release QA, not `examples/官方示例-云上早市/`.
 - Confirm the project home, stage overview, shot lookup, agent handoff, review map, shot pipeline, and personal notes are easy to reach.
+- Confirm the two priority sections on the media overview only list downloaded, unreviewed, or recheck-needed candidates from media records, that each links to its single-item page, and that review and selection are still written back to media records only.
 - Confirm generated projection files are used for reading and location only; source edits still happen in Step files.
 - Confirm incremental export preserves user notes and does not overwrite user-owned `.obsidian` files.
 

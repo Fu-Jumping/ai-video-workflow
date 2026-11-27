@@ -90,7 +90,12 @@ export const mediaDownloadStatusLabels = {
   "not-downloaded": "未下载",
   downloaded: "已下载",
   failed: "下载失败",
-  unknown: "下载状态未知"
+  unknown: "下载状态未知",
+  /**
+   * 本地文件已被 media prune 清理，但候选元数据与远端地址仍保留。
+   * 与「未下载」区分开：未下载是从没拿到文件，已清理是曾经下载过、后来主动瘦身。
+   */
+  pruned: "已清理（未本地保留）"
 } as const;
 
 export const mediaReviewStatusLabels = {
@@ -313,21 +318,146 @@ export function matchMediaFileName(
   return false;
 }
 
-/** 在媒体目录里按稳定身份找到已落盘文件；找不到返回 undefined。 */
+/** 组内编号前缀：镜头组-001 / group-001；短标题改名只改后缀，编号前缀不动。 */
+const mediaGroupPrefixPattern = /(?:镜头组|group)-\d+/u;
+
+function toPosixPath(value: string): string {
+  return value.split(path.sep).join("/");
+}
+
+function safeProjectPath(projectRoot: string, relative: string): string | undefined {
+  const root = path.resolve(projectRoot);
+  const absolute = path.resolve(root, ...relative.split("/").filter(Boolean));
+  if (absolute !== root && !absolute.startsWith(root + path.sep)) return undefined;
+  return absolute;
+}
+
+function groupTokenFromDirectory(directory: string): string | undefined {
+  for (const segment of directory.split("/")) {
+    const matched = mediaGroupPrefixPattern.exec(segment);
+    if (matched) return matched[0];
+  }
+  return undefined;
+}
+
+/** 候选落盘的目录：候选冻结目录优先，其次记录冻结目录与历史推导目录。 */
+export function candidateMediaDirectory(
+  identity: MediaIdentity,
+  candidate?: Pick<MediaCandidateRecord, "mediaDir">
+): string {
+  return candidate?.mediaDir ?? mediaOutputDirectory(identity);
+}
+
+/**
+ * 候选可能落盘的全部目录（项目相对，POSIX）。
+ *
+ * 顺序：候选冻结目录 → 记录冻结目录 → 历史 outputs 目录 → 同组编号前缀的兄弟目录。
+ * 镜头组短标题改名后，旧文件留在旧目录里，靠编号前缀仍能被找到；新文件写入当前推导目录。
+ */
+export async function collectMediaDirectories(
+  projectRoot: string,
+  identity: MediaIdentity,
+  candidates: readonly Pick<MediaCandidateRecord, "mediaDir">[] = []
+): Promise<string[]> {
+  const dirs: string[] = [];
+  const add = (directory?: string): void => {
+    if (directory && !dirs.includes(directory)) dirs.push(directory);
+  };
+  for (const candidate of candidates) add(candidate.mediaDir);
+  add(identity.mediaDir);
+  add(mediaOutputDirectory({ ...identity, mediaDir: undefined }));
+
+  for (const seed of [...dirs]) {
+    const token = groupTokenFromDirectory(seed);
+    if (!token) continue;
+    const segments = seed.split("/");
+    const groupIndex = segments.findIndex((segment) => mediaGroupPrefixPattern.test(segment));
+    if (groupIndex < 0) continue;
+    const parentSegments = segments.slice(0, groupIndex);
+    const parent = safeProjectPath(projectRoot, parentSegments.join("/"));
+    if (!parent || !(await fs.pathExists(parent))) continue;
+    for (const entry of await fs.readdir(parent, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith(token)) continue;
+      const sibling = [...parentSegments, entry.name, processMediaDirectoryName].join("/");
+      const absolute = safeProjectPath(projectRoot, sibling);
+      if (absolute && (await fs.pathExists(absolute))) add(sibling);
+    }
+  }
+  return dirs;
+}
+
+/** 凭冻结目录与组编号前缀定位已落盘候选；找不到返回 undefined，绝不创建或搬动文件。 */
+export async function resolveMediaFilePath(
+  projectRoot: string,
+  identity: MediaIdentity,
+  candidate: MediaCandidateRecord,
+  candidates: readonly Pick<MediaCandidateRecord, "mediaDir">[] = []
+): Promise<string | undefined> {
+  const dirs = await collectMediaDirectories(projectRoot, identity, candidates);
+  for (const directory of dirs) {
+    const absolute = safeProjectPath(projectRoot, directory + "/" + candidate.fileName);
+    if (absolute && (await fs.pathExists(absolute))) return absolute;
+  }
+  // 短标题变了，文件名里的标题段可能跟着变；按稳定编号再从各目录找一次。
+  for (const directory of dirs) {
+    const absoluteDir = safeProjectPath(projectRoot, directory);
+    if (!absoluteDir || !(await fs.pathExists(absoluteDir))) continue;
+    for (const entry of (await fs.readdir(absoluteDir)).sort()) {
+      if (path.extname(entry) !== path.extname(candidate.fileName)) continue;
+      if (matchMediaFileName(entry, identity, { version: candidate.version, candidate: candidate.candidate })) {
+        return path.join(absoluteDir, entry);
+      }
+    }
+  }
+  return undefined;
+}
+
+/** 候选的项目相对路径（POSIX）；文件已清理时返回冻结目录里的预期路径，便于提示。 */
+export async function mediaCandidateRelativePath(
+  projectRoot: string,
+  identity: MediaIdentity,
+  candidate: MediaCandidateRecord,
+  candidates: readonly Pick<MediaCandidateRecord, "mediaDir">[] = []
+): Promise<string> {
+  const found = await resolveMediaFilePath(projectRoot, identity, candidate, candidates);
+  return found ? toPosixPath(path.relative(projectRoot, found)) : candidateMediaDirectory(identity, candidate) + "/" + candidate.fileName;
+}
+
+/** 在候选可能落盘的全部目录里按稳定身份找到已落盘文件；找不到返回 undefined。 */
 export async function findExistingMediaFile(
   projectRoot: string,
   identity: MediaIdentity,
   expected?: { version?: number; candidate?: number; fileName?: string }
 ): Promise<string | undefined> {
-  const dir = path.join(projectRoot, ...mediaOutputDirectory(identity).split("/"));
-  if (!(await fs.pathExists(dir))) return undefined;
-  if (expected?.fileName) {
-    const exact = path.join(dir, expected.fileName);
-    if (await fs.pathExists(exact)) return exact;
+  const probe: MediaCandidateRecord | undefined =
+    expected?.version !== undefined
+      ? {
+          version: expected.version,
+          candidate: expected.candidate ?? 1,
+          fileName: expected.fileName ?? "",
+          platformStatus: "completed",
+          downloadStatus: "downloaded",
+          reviewStatus: "unreviewed",
+          selected: false
+        }
+      : undefined;
+  const dirs = await collectMediaDirectories(projectRoot, identity, probe ? [probe] : []);
+  const absoluteDirs: string[] = [];
+  for (const directory of dirs) {
+    const absoluteDir = safeProjectPath(projectRoot, directory);
+    if (absoluteDir && (await fs.pathExists(absoluteDir))) absoluteDirs.push(absoluteDir);
   }
-  const entries = await fs.readdir(dir);
-  for (const entry of entries.sort()) {
-    if (matchMediaFileName(entry, identity, expected)) return path.join(dir, entry);
+  // 指定文件名时先在所有目录里精确找一次：新目录里的其它候选不能抢在旧文件前面。
+  if (expected?.fileName) {
+    for (const absoluteDir of absoluteDirs) {
+      const exact = path.join(absoluteDir, expected.fileName);
+      if (await fs.pathExists(exact)) return exact;
+    }
+  }
+  for (const absoluteDir of absoluteDirs) {
+    for (const entry of (await fs.readdir(absoluteDir)).sort()) {
+      if (matchMediaFileName(entry, identity, expected)) return path.join(absoluteDir, entry);
+    }
   }
   return undefined;
 }
@@ -466,6 +596,11 @@ export interface MediaCandidateRecord {
   note?: string;
   /** 视频在成片里的时间位置（MM:SS 或 HH:MM:SS）；关键帧等图片候选不写。 */
   timecode?: string;
+  /**
+   * 候选落盘时冻结的项目相对目录。镜头组短标题改名后，记录身份可指向新目录，
+   * 已落盘候选仍凭这里（或旧记录目录）原地定位，绝不搬动文件。
+   */
+  mediaDir?: string;
 }
 
 export interface MediaRecord {
@@ -480,6 +615,9 @@ export interface MediaRecord {
 }
 
 export function describeMediaCandidateState(candidate: MediaCandidateRecord): string {
+  if (candidate.downloadStatus === "pruned") {
+    return "已清理（本地未保留文件，元数据仍可追溯）";
+  }
   if (candidate.selected) {
     return "已选用";
   }
@@ -576,6 +714,7 @@ export function renderMediaRecord(record: MediaRecord): string {
       ...(candidate.bytes !== undefined ? { 字节: candidate.bytes } : {}),
       ...(candidate.sha256 ? { 哈希: candidate.sha256 } : {}),
       ...(candidate.timecode ? { 时间位置: candidate.timecode } : {}),
+      ...(candidate.mediaDir ? { 目录: candidate.mediaDir } : {}),
       ...(candidate.note ? { 说明: candidate.note } : {})
     }))
   };
@@ -649,6 +788,7 @@ export function parseMediaRecord(content: string): MediaRecord | undefined {
     const bytes = asNumber(item["字节"]);
     const sha256 = asText(item["哈希"]);
     const timecode = asText(item["时间位置"]);
+    const mediaDir = asText(item["目录"]);
     const note = asText(item["说明"]);
     const taskId = asText(item["任务编号"]);
     candidates.push({
@@ -664,6 +804,7 @@ export function parseMediaRecord(content: string): MediaRecord | undefined {
       ...(sha256 ? { sha256 } : {}),
       ...(failureClass ? { failureClass: failureClass as MediaFailureClass } : {}),
       ...(timecode ? { timecode } : {}),
+      ...(mediaDir ? { mediaDir } : {}),
       ...(note ? { note } : {})
     });
   }
@@ -943,9 +1084,11 @@ export async function existingMediaVersions(projectRoot: string, identity: Media
   for (const candidate of record?.candidates ?? []) {
     versions.add(candidate.version);
   }
-  const outputDir = path.join(projectRoot, mediaOutputDirectory(identity));
-  if (await fs.pathExists(outputDir)) {
-    for (const entry of await fs.readdir(outputDir)) {
+  // 旧目录里的文件同样占号：镜头组改名后新目录不能从 v001 重来覆盖历史。
+  for (const directory of await collectMediaDirectories(projectRoot, identity, record?.candidates ?? [])) {
+    const absoluteDir = safeProjectPath(projectRoot, directory);
+    if (!absoluteDir || !(await fs.pathExists(absoluteDir))) continue;
+    for (const entry of await fs.readdir(absoluteDir)) {
       const parsed = parseMediaFileName(entry);
       if (parsed) versions.add(parsed.version);
     }
@@ -1106,9 +1249,10 @@ export async function verifyMediaRecords(projectRoot: string, issues: Verificati
       }
       versions.add(candidate.version);
 
+      // 已清理的候选刻意不保留本地文件，元数据与远端地址仍有效，不报缺文件。
       if (candidate.downloadStatus === "downloaded") {
-        const filePath = path.join(projectRoot, mediaOutputDirectory(record.identity), candidate.fileName);
-        const described = await describeMediaFile(filePath);
+        const filePath = await resolveMediaFilePath(projectRoot, record.identity, candidate, record.candidates);
+        const described = filePath ? await describeMediaFile(filePath) : undefined;
         if (!described) {
           issues.push({
             code: "media-record-missing-file",

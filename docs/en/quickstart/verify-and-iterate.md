@@ -32,7 +32,7 @@ The machine checks in `verify` cover **structural contracts** (section existence
 A fresh project is always a content-tree project: `03_分镜脚本/` holds only `00_内容树索引.md` — no shot-group description is seeded and no empty shot-group directory is created. The only source for the shot-group description is `内容/场-XXX_<场名>/镜头组-XXX_<组名>/00_镜头组总览.md` (workflow-spec.md §9.3.2).
 
 - Step 2 character/scene settings are **filled in place**: each character/scene must be its own `## <name>` section declaring `主角色：是` + `@<name>三视图` (same for scenes), with the name matching the title exactly.
-- The Step 4/5 template files are reference copies; for formal delivery, place them per shot at `04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN-关键帧-NN.md` and `05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN.md` (file names carry no short title). Process media goes to each group's `_媒体/`, not to `outputs/`.
+- The Step 4/5 template files are reference copies; for formal delivery, place them per shot at `04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN-关键帧-NN.md` and `05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN.md` (file names carry no short title). Process media goes to each group's `_媒体/`, not to `outputs/`. The `## 媒体预览` section at the end of each execution file is maintained by content assemble: it shows a relative preview once media is downloaded and selected, and only a text placeholder otherwise. It is not a required section; review and selection still live in `素材记录/`.
 
 ## Impact surface when editing
 

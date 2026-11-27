@@ -195,6 +195,17 @@ export async function recordLibtvOutcome(projectRoot: string, args: RecordLibtvO
   const states = outcomeStates(args.outcome);
   const fileInfo = args.filePath && args.outcome === "saved" ? await describeMediaFile(args.filePath) : undefined;
 
+  // 候选落盘目录随候选一起冻结；短标题或镜头组改名后，旧候选仍按这里原地定位。
+  const projectRootAbs = path.resolve(projectRoot);
+  let savedDir: string | undefined;
+  if (args.filePath) {
+    const fileAbs = path.resolve(args.filePath);
+    if (fileAbs.startsWith(projectRootAbs + path.sep)) {
+      savedDir = path.relative(projectRootAbs, path.dirname(fileAbs)).split(path.sep).join("/");
+    }
+  }
+  const frozenMediaDir = savedDir ?? reusable?.mediaDir ?? args.identity.mediaDir;
+
   const nextCandidate: MediaCandidateRecord = {
     version,
     candidate: candidateNumber,
@@ -207,10 +218,18 @@ export async function recordLibtvOutcome(projectRoot: string, args: RecordLibtvO
     ...(args.taskId ? { taskId: args.taskId } : {}),
     ...(fileInfo ? { bytes: fileInfo.bytes, sha256: fileInfo.sha256 } : {}),
     ...(states.failureClass ? { failureClass: states.failureClass } : {}),
+    ...(frozenMediaDir ? { mediaDir: frozenMediaDir } : {}),
     ...(args.note ? { note: args.note } : {})
   };
 
-  const candidates = existing ? [...existing.candidates] : [];
+  // 老记录没有候选级目录：在身份改指新目录之前，先把旧目录冻结到每条旧候选上。
+  const previousDir = existing?.identity.mediaDir;
+  const candidates = existing
+    ? existing.candidates.map((item) => ({
+        ...item,
+        ...(item.mediaDir || !previousDir ? {} : { mediaDir: previousDir })
+      }))
+    : [];
   const at = candidates.findIndex(
     (item) => item.version === version && item.candidate === candidateNumber
   );

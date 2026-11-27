@@ -116,6 +116,16 @@ LibTV 素材执行适配层只负责素材上传、引用、生成与回传，�
 
 详细边界见 [LibTV 素材 Adapter](docs/zh/contributors/libtv-asset-adapter.md)。
 
+## 素材收编与废片清理
+
+```powershell
+node apps/cli/dist/index.js media ingest --project <项目路径> --target "镜头-001/关键帧-01" --file <下载的文件.png> --dry-run
+node apps/cli/dist/index.js media prune --project <项目路径> --dry-run
+node apps/cli/dist/index.js media prune --project <项目路径> --yes
+```
+
+`media ingest` 把手动下载的文件按当前短标题与递增轮次归档到对应 `_媒体/`，写素材记录与生成批次；来源记为「导入」，审核仍「未审」、选用仍「否」。`media prune` 先看预览、再显式确认，只删「已审不可用」且未选用的本地文件，删后写「已清理（未本地保留）」而保留元数据。生成的 04/05 执行文件末尾有只读的 `## 媒体预览`，Obsidian 素材总览页顶部有「待我审阅 / 新落盘未审」与「改过了需要重看」快捷队列。
+
 ## 影响面排查
 
 ```powershell

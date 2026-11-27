@@ -34,6 +34,7 @@ import {
   listMediaRecords,
   mediaIdentityCanonicalKey,
   mediaIdentityKey,
+  resolveMediaFilePath,
   videoPurpose,
   type MediaRecord
 } from "./media-records.js";
@@ -187,6 +188,11 @@ export interface MaterialIndex {
    * 两套编号并用不是推荐用法，出现时给出重复身份诊断，状态仍取索引中的最后一条。
    */
   identityConflicts: Array<{ canonicalKey: string; identityKeys: string[] }>;
+  /**
+   * 规范身份键 → 当前可预览的项目相对媒体路径（POSIX）。
+   * 只放真实存在的文件；没有本地素材时键不存在，渲染端只输出文字占位。
+   */
+  previewPaths: Map<string, string>;
 }
 
 export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIndex> {
@@ -208,7 +214,40 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
   const identityConflicts = [...canonicalIdentities.entries()]
     .filter(([, identityKeys]) => identityKeys.length > 1)
     .map(([canonicalKey, identityKeys]) => ({ canonicalKey, identityKeys }));
-  return { records, canonicalRecords, identityConflicts };
+
+  // 预览路径在异步加载阶段一次性算好，渲染函数保持同步且可重复。
+  // 优先当前选用；没有选用时取最新的已下载候选。已清理（pruned）的候选不生成链接。
+  const previewPaths = new Map<string, string>();
+  for (const [canonicalKey, record] of canonicalRecords) {
+    const primary = primaryMediaCandidate(record);
+    const rest = record.candidates
+      .filter((candidate) => candidate !== primary && candidate.downloadStatus === "downloaded")
+      .sort((left, right) => right.version - left.version || right.candidate - left.candidate);
+    for (const candidate of primary ? [primary, ...rest] : rest) {
+      const filePath = await resolveMediaFilePath(projectRoot, record.identity, candidate, record.candidates);
+      if (!filePath) continue;
+      previewPaths.set(canonicalKey, toPosix(path.relative(projectRoot, filePath)));
+      break;
+    }
+  }
+  return { records, canonicalRecords, identityConflicts, previewPaths };
+}
+
+/**
+ * 受控的只读预览区块。放在 04/05 生成文件末尾，不计入 Step 4 三块 / Step 5 五块合同。
+ * 没有真实文件时只输出文字，不产生任何指向不存在文件的链接。
+ */
+function mediaPreviewBlock(index: MaterialIndex, canonicalKey: string, relPath: string, label: string): string[] {
+  const preview = index.previewPaths?.get(canonicalKey);
+  return [
+    "## 媒体预览",
+    "",
+    preview
+      ? "![" + label + "](" + relativeLink(relPath, preview) + ")"
+      : "> 暂无本地已下载素材：把手动下载的素材用 `media ingest` 收编，或完成平台下载并选用后重新整理内容树，这里会出现预览。",
+    "",
+    "> 本区块由 content assemble 自动维护，只是只读预览，不是素材事实源；审核与选用以「素材记录/」为准。"
+  ];
 }
 
 function recordState(record: MediaRecord | undefined): string | null {
@@ -581,6 +620,7 @@ export function renderStep4File(
   if (!keyframe) return null;
 
   const relPath = step4FileRelPath(shot, keyframeId);
+  const previewKey = mediaIdentityCanonicalKey({ category: "keyframe", objectId: shot.shotId, purpose: keyframeId });
   const assets = shotReferenceAssets(shot);
   const chinese = stripTrailingNewlines(keyframe.prompt ?? "");
   const copyable = stripTrailingNewlines(keyframe.copyablePrompt ?? keyframe.prompt ?? "");
@@ -638,6 +678,8 @@ export function renderStep4File(
     "- [ ] 关键帧对应的分镜与实际分镜一致。",
     "- [ ] 参考资产按上传顺序写在上面，且与分镜里的 @ 引用一致。",
     "",
+    ...mediaPreviewBlock(index, previewKey, relPath, "关键帧预览"),
+    "",
     "> 素材状态：" + keyframeStatusText(index, shot, keyframe.id) + "。本文件由内容树生成，改提示词请改对应的分镜文件。"
   ];
   return lines.join("\n") + "\n";
@@ -658,6 +700,7 @@ function shotBodyFingerprint(shot: ContentTreeShot): string {
 /** 单镜的 05 完整执行文件正文（可复制提示词与镜头汇总逐字一致）。 */
 export function renderStep5File(shot: ContentTreeShot, platform: Platform, index: MaterialIndex): string {
   const relPath = step5FileRelPath(shot);
+  const previewKey = mediaIdentityCanonicalKey({ category: "video", objectId: shot.shotId, purpose: videoPurpose });
   const assets = shotReferenceAssets(shot);
   const displayName = singleLine(shot.document.displayName) || shotLabel(shot);
   const targetDuration = shot.document.targetDuration ?? "15 秒";
@@ -727,6 +770,8 @@ export function renderStep5File(shot: ContentTreeShot, platform: Platform, index
     "- [ ] 镜头 1 到镜头 " + String(shot.storyboards.length) + " 的段落数量与分镜数一致。",
     "- [ ] 参考素材按上传顺序排列，且与分镜里的 @ 引用一致。",
     "- [ ] 已写明无配乐、无字幕。",
+    "",
+    ...mediaPreviewBlock(index, previewKey, relPath, "镜头视频预览"),
     "",
     "> 素材状态：" + videoStatusText(index, shot) + "。本文件由内容树生成，改提示词请改对应的分镜文件。"
   ];

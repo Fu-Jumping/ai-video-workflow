@@ -47,6 +47,8 @@ Local layout:
 
 Examples: `镜头-001_清晨前的邀请_关键帧-01_v001_c01.png` and `镜头-001_清晨前的邀请_v001_c01.mp4`. `outputs/` holds only the Step 6 final export and roughcut material package, never process media. Every download outcome (saved, no URL, local save failed) writes `素材记录/` and `素材记录/生成批次/`; review status and selection remain human-only.
 
+Files downloaded manually elsewhere are imported with `media ingest --project <project> --target <target> --file <file>`: they are archived under the current short title with the next round/candidate number, source becomes "imported", platform status becomes "completed", download status "downloaded", while review stays unreviewed and selection stays false. Use `media prune --project <project> --dry-run` before an explicitly confirmed cleanup; only rejected, unselected local files are removed, and their download status becomes "pruned (no local copy)" while metadata and remote URLs remain. Renaming a shot-group short title never moves landed files: each candidate's frozen directory plus the group-number prefix fallback keeps old files locatable.
+
 ## Model Mapping
 
 Configure in `project.config.yaml`:

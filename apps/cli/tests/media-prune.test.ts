@@ -1,0 +1,185 @@
+import fs from "fs-extra";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, test } from "vitest";
+
+import { createProject } from "../src/lib/init.js";
+import {
+  mediaFileSha256,
+  readMediaRecord,
+  verifyMediaRecords,
+  writeMediaRecord,
+  type MediaCandidateRecord,
+  type MediaIdentity
+} from "../src/lib/media-records.js";
+import { pruneMediaFiles as runPrune, renderMediaPruneSummary } from "../src/lib/media-prune.js";
+import type { VerificationIssue } from "../src/lib/types.js";
+
+const tempRoots: string[] = [];
+const mediaDir = "02_世界设定/_媒体/角色";
+const identity: MediaIdentity = { category: "character", objectId: "角色-001", purpose: "三视图", mediaDir };
+
+afterEach(async () => {
+  await Promise.all(tempRoots.splice(0).map((dir) => fs.remove(dir)));
+});
+
+async function makeProject(): Promise<string> {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "avw-media-prune-"));
+  tempRoots.push(root);
+  await createProject({
+    targetRoot: root,
+    projectName: "prune-project",
+    pack: "official-ai-video",
+    ide: "codex",
+    imagePlatform: "openai",
+    videoPlatform: "seedance"
+  });
+  return path.join(root, "prune-project");
+}
+
+async function seedFile(projectRoot: string, version: number): Promise<string> {
+  const fileName = "角色-001_三视图_v" + String(version).padStart(3, "0") + "_c01.png";
+  const content = "file-" + version;
+  await fs.outputFile(path.join(projectRoot, mediaDir, fileName), content);
+  return fileName;
+}
+
+function candidate(fileName: string, version: number, overrides: Partial<MediaCandidateRecord> = {}): MediaCandidateRecord {
+  return {
+    version,
+    candidate: 1,
+    fileName,
+    platformStatus: "completed",
+    downloadStatus: "downloaded",
+    reviewStatus: "unreviewed",
+    selected: false,
+    bytes: ("file-" + version).length,
+    sha256: mediaFileSha256("file-" + version),
+    mediaDir,
+    ...overrides
+  };
+}
+
+describe("阶段二：media prune 安全瘦身", () => {
+  test("dry-run 只列出 rejected 且未选用的候选，不删文件也不改记录", async () => {
+    const projectRoot = await makeProject();
+    const rejected = await seedFile(projectRoot, 1);
+    const kept = await seedFile(projectRoot, 2);
+    await writeMediaRecord(projectRoot, {
+      identity,
+      displayName: "角色-001 三视图",
+      source: "generated",
+      currentSelection: kept,
+      candidates: [
+        candidate(rejected, 1, { reviewStatus: "rejected" }),
+        candidate(kept, 2, { reviewStatus: "accepted", selected: true })
+      ],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    });
+
+    const result = await runPrune({ projectRoot, dryRun: true });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]!.candidate.fileName).toBe(rejected);
+    expect(await fs.pathExists(path.join(projectRoot, mediaDir, rejected))).toBe(true);
+    const record = await readMediaRecord(projectRoot, identity);
+    expect(record?.candidates[0].downloadStatus).toBe("downloaded");
+    expect(renderMediaPruneSummary(result)).toContain("这是预览");
+  });
+
+  test("真实清理只删废弃文件，保留元数据并把下载状态改为已清理", async () => {
+    const projectRoot = await makeProject();
+    const rejected = await seedFile(projectRoot, 1);
+    const selected = await seedFile(projectRoot, 2);
+    const unreviewed = await seedFile(projectRoot, 3);
+    await writeMediaRecord(projectRoot, {
+      identity,
+      displayName: "角色-001 三视图",
+      source: "generated",
+      currentSelection: selected,
+      candidates: [
+        candidate(rejected, 1, { reviewStatus: "rejected", note: "人工判定不可用" }),
+        candidate(selected, 2, { reviewStatus: "accepted", selected: true }),
+        candidate(unreviewed, 3)
+      ],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    });
+
+    const result = await runPrune({ projectRoot });
+    const record = await readMediaRecord(projectRoot, identity);
+
+    expect(result.items).toHaveLength(1);
+    expect(await fs.pathExists(path.join(projectRoot, mediaDir, rejected))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, mediaDir, selected))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, mediaDir, unreviewed))).toBe(true);
+    expect(record?.candidates[0]).toMatchObject({ downloadStatus: "pruned", reviewStatus: "rejected", selected: false });
+    expect(record?.candidates[0].bytes).toBe(("file-1").length);
+    expect(record?.candidates[0].sha256).toBe(mediaFileSha256("file-1"));
+    expect(record?.candidates[0].note).toContain("人工判定不可用");
+    expect(record?.candidates[0].note).toContain("已清理");
+    expect(record?.currentSelection).toBe(selected);
+
+    const issues: VerificationIssue[] = [];
+    await verifyMediaRecords(projectRoot, issues);
+    expect(issues).toEqual([]);
+  });
+
+  test("选用、当前选用、已审可用与未审候选一律不删", async () => {
+    const projectRoot = await makeProject();
+    const rejectedSelected = await seedFile(projectRoot, 1);
+    const rejectedCurrent = await seedFile(projectRoot, 2);
+    const accepted = await seedFile(projectRoot, 3);
+    const unreviewed = await seedFile(projectRoot, 4);
+    await writeMediaRecord(projectRoot, {
+      identity,
+      displayName: "角色-001 三视图",
+      source: "generated",
+      currentSelection: rejectedCurrent,
+      candidates: [
+        candidate(rejectedSelected, 1, { reviewStatus: "rejected", selected: true }),
+        candidate(rejectedCurrent, 2, { reviewStatus: "rejected" }),
+        candidate(accepted, 3, { reviewStatus: "accepted" }),
+        candidate(unreviewed, 4)
+      ],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    });
+
+    const result = await runPrune({ projectRoot });
+
+    expect(result.items).toEqual([]);
+    for (const fileName of [rejectedSelected, rejectedCurrent, accepted, unreviewed]) {
+      expect(await fs.pathExists(path.join(projectRoot, mediaDir, fileName))).toBe(true);
+    }
+  });
+
+  test("--keep-recent 保护最近轮次", async () => {
+    const projectRoot = await makeProject();
+    const older = await seedFile(projectRoot, 1);
+    const newer = await seedFile(projectRoot, 2);
+    await writeMediaRecord(projectRoot, {
+      identity,
+      displayName: "角色-001 三视图",
+      source: "generated",
+      candidates: [
+        candidate(older, 1, { reviewStatus: "rejected" }),
+        candidate(newer, 2, { reviewStatus: "rejected" })
+      ],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    });
+
+    const result = await runPrune({ projectRoot, keepRecentVersions: 1 });
+
+    expect(result.items.map((item) => item.candidate.fileName)).toEqual([older]);
+    expect(await fs.pathExists(path.join(projectRoot, mediaDir, newer))).toBe(true);
+    expect(result.skipped.some((line) => line.includes("最近轮次"))).toBe(true);
+  });
+
+  test("非法 keepRecentVersions 报错", async () => {
+    const projectRoot = await makeProject();
+    await expect(runPrune({ projectRoot, keepRecentVersions: -1 })).rejects.toThrow(/非负整数/u);
+  });
+});

@@ -59,6 +59,8 @@ import {
   verifyBackup
 } from "./lib/media-backup.js";
 import { listMediaRecords, renderMediaOverview } from "./lib/media-records.js";
+import { ingestMediaFiles, renderMediaIngestSummary } from "./lib/media-ingest.js";
+import { pruneMediaFiles, renderMediaPruneSummary } from "./lib/media-prune.js";
 import { assembleContentTree, checkContentConsistency, renderAssembleSummary } from "./lib/content-assemble.js";
 import { checkRoughCutPlan, exportMediaPack, refreshRoughCutPlan, renderRoughCutSummary } from "./lib/roughcut.js";
 import {
@@ -661,6 +663,57 @@ program
   .action((options) => runCliAction(async () => {
     const records = await listMediaRecords(path.resolve(options.project));
     console.log(renderMediaOverview(records));
+  }, () => program.opts<{ debug?: boolean }>().debug === true));
+
+const mediaCommand = program
+  .command("media")
+  .description("收编外部素材、查看四态记录并安全清理已废弃的大文件");
+
+mediaCommand
+  .command("ingest")
+  .description("把手动下载的本地图片或视频按稳定编号收编进项目的 _媒体/ 并写素材记录")
+  .requiredOption("--project <path>")
+  .requiredOption("--target <target>", "目标对象，如 镜头-001/关键帧-01、镜头-001、@阿岚三视图；可重复", collectRepeatedOption)
+  .requiredOption("--file <path>", "本地源文件，可重复 2~3 个小批量", collectRepeatedOption)
+  .option("--note <text>", "写入候选说明的补充文字")
+  .option("--dry-run", "只预览归档路径与记录，不复制文件、不写记录", false)
+  .action((options) => runCliAction(async () => {
+    const result = await ingestMediaFiles({
+      projectRoot: path.resolve(options.project),
+      targets: options.target,
+      files: options.file,
+      dryRun: options.dryRun === true,
+      ...(options.note ? { note: options.note } : {})
+    });
+    console.log(renderMediaIngestSummary(result));
+    if (options.dryRun) {
+      console.log("Dry run complete; no files were copied or written.");
+    }
+  }, () => program.opts<{ debug?: boolean }>().debug === true));
+
+mediaCommand
+  .command("prune")
+  .description("只清理已审不可用且未选用的本地大文件，保留候选元数据与远端地址")
+  .requiredOption("--project <path>")
+  .option("--dry-run", "只预览待清理文件，不删除、不改写记录", false)
+  .option("--yes", "确认执行删除；不使用此参数时需要交互式确认", false)
+  .option("--keep-recent <n>", "每条记录保留最近 N 轮（默认 0）", "0")
+  .action((options) => runCliAction(async () => {
+    if (options.dryRun !== true && options.yes !== true) {
+      await runCliPrompt(
+        () => confirm({ message: "确认删除符合条件的本地素材文件？", default: false }),
+        "非交互环境必须显式传 --yes 或 --dry-run。"
+      );
+    }
+    const result = await pruneMediaFiles({
+      projectRoot: path.resolve(options.project),
+      dryRun: options.dryRun === true,
+      keepRecentVersions: parsePositiveInteger(options.keepRecent, "keep-recent", 0)
+    });
+    console.log(renderMediaPruneSummary(result));
+    if (options.dryRun) {
+      console.log("Dry run complete; no files were deleted and no records were changed.");
+    }
   }, () => program.opts<{ debug?: boolean }>().debug === true));
 
 program

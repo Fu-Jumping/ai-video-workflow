@@ -10,6 +10,8 @@
 | `pnpm verify:v0.2` | build + test + example:verify 合一 | 提交前全量门禁 |
 | `pnpm example:obsidian` / `:ui` / `:in-project` | Obsidian 投影导出 + 校验 | 人工 QA 打开 `examples/官方示例-云上早市/_views/obsidian/`，不要打开项目根 |
 | `pnpm example:mcp-context` | MCP 只读上下文烟测 | 不适合需要退出的脚本 |
+| `media ingest --dry-run` / `media prune --dry-run` | 外部素材收编与废片清理预览 | 干跑不写盘；真实收编／删除需显式执行，且禁止代写审核与选用 |
+| 阶段 2 回归测试 | media-ingest / media-prune / stage02-media-preview / stage02-rename-traceability / stage02-obsidian-queue | 随 `pnpm test` 全量运行，覆盖四态、幂等、删除保护与改名回溯 |
 | `git diff --check` | 空白错误检查 | 提交前 |
 
 **串行约束**：涉及 `apps/cli/dist` 的命令必须串行执行；并行跑会造成误报（`docs/zh/contributors/testing.md`）。

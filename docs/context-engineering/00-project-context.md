@@ -5,7 +5,7 @@
 `ai-video-workflow` 是一个开源**产品仓库（工具仓库）**，把一套可复用的 AI 视频创作工作流做成产品。它由五部分组成（README.md "Product Shape"）：
 
 - `packs/official-ai-video/` —— 官方工作流包（母版源）：规则、模板、skills、质量门槛、checks。
-- `apps/cli/` —— TypeScript CLI：init / sync / verify / doctor / impact / deviation / research / export-obsidian / verify-obsidian / clean-view / rebuild-view / mcp-context / mcp-server / new-pack / libtv 子命令族。
+- `apps/cli/` —— TypeScript CLI：init / sync / verify / doctor / impact / deviation / research / export-obsidian / verify-obsidian / clean-view / rebuild-view / mcp-context / mcp-server / new-pack / libtv 子命令族，以及 `content`、`media`（`ingest` / `prune`）、`roughcut` 子命令族。
 - `docs/` —— 双语 VitePress 文档站（en / zh）+ 实施计划目录（plans）+ 本上下文工程目录。
 - `examples/` —— 公开示例创作项目（`官方示例-云上早市` 是 CI 验证对象；另有 `official-mini-film`、`libtv`）。
 - `scaffolds/workflow-pack/` —— 新 pack 脚手架。

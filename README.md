@@ -116,6 +116,16 @@ Image execution supports review and two-stage refine: `libtv review` records dir
 
 See [LibTV Asset Adapter](docs/en/contributors/libtv-asset-adapter.md) for the full boundary.
 
+## Media Ingest and Prune
+
+```text
+node apps/cli/dist/index.js media ingest --project <project-path> --target "镜头-001/关键帧-01" --file <downloaded.png> --dry-run
+node apps/cli/dist/index.js media prune --project <project-path> --dry-run
+node apps/cli/dist/index.js media prune --project <project-path> --yes
+```
+
+`media ingest` archives manually downloaded files into the matching `_媒体/` using the current short title and the next round/candidate number, then writes the media record and batch record. The source is "imported", review stays unreviewed, and selection stays false. `media prune` only deletes rejected, unselected local files after a dry-run preview and explicit confirmation; the download status becomes "pruned (no local copy)" while metadata and remote addresses remain. Generated Step 4/5 execution files show a read-only `## 媒体预览` section, and the Obsidian media overview has priority sections for newly landed unreviewed candidates and files changed since review.
+
 ## Rough-Cut Delivery
 
 ```text
