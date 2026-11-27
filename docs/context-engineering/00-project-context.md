@@ -22,7 +22,9 @@
 | 创作项目源文件 | 创作项目内 `00_前期研究/` ~ `07_发布物料/` 的 Markdown | 创作事实源（project-step-files） |
 | IDE 运行镜像 | 创作项目内 `.codex/`、`.cursor/`、`.claude/`、`.trae/` | 由 `sync` 按固定映射生成的运行表面，**不是第二套规则**（`WORKFLOW_OVERVIEW.md` §2.4） |
 | Obsidian 观看层 | 创作项目内 `_views/obsidian/` | 生成的浏览/审阅投影，**不是事实源**；Obsidian 只打开这个目录 |
-| LibTV 执行面 | 创作项目内 `.libtv/`、`outputs/` | gitignored 本地执行状态与产物，**不是事实源** |
+| LibTV 执行面 | 创作项目内 `.libtv/` | gitignored 本地执行状态，**不是事实源** |
+| 过程媒体 | 创作项目内 `02_世界设定/_媒体/`、`04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`、`05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/` | gitignored 过程图/视频，放在使用它的步骤旁，**不是事实源** |
+| 成片与粗剪包 | 创作项目内 `outputs/` | 只放 Step 6 成片导出与粗剪素材包，不放过程媒体；gitignored |
 | 宿主表面 | `SOUL.md`、`USER.md`、`memory/`（Cherry Studio 等） | 智能体宿主文件，保留但不当项目事实源 |
 
 skill 双层：`packs/official-ai-video/skills-longform/*.md` 是内容源；`packs/official-ai-video/skills/<skill>/SKILL.md` 是打包层；长文源优先（`packs/official-ai-video/workflow/workflow-spec.md` §2.1）。
@@ -37,7 +39,7 @@ skill 双层：`packs/official-ai-video/skills-longform/*.md` 是内容源；`pa
 
 - 构建产物：`node_modules/`、`dist/`、`docs/.vitepress/cache|dist/`、`coverage/`。
 - 临时目录：`tmp/`、`.tmp/`、`temp/`、`*.log`。
-- 创作项目本地表面：`_views/`、`.obsidian/`、`.libtv/`、`outputs/`、`SOUL.md`、`USER.md`、`memory/`。
+- 创作项目本地表面：`_views/`、`.obsidian/`、`.libtv/`、过程媒体目录 `**/_媒体/`、`outputs/`（仅成片与粗剪包）、`SOUL.md`、`USER.md`、`memory/`。模板的 `.gitignore` 忽略 `**/_媒体/`；`content assemble` 不会删除或覆盖 `_媒体/` 下的文件。
 - 研究原始采集：raw captures、媒体文件、完整评论转储、浏览器 profile、cookie（Step 0 边界，README.md "Step 0 Research"）。
 - 本地规划与过程材料统一放在 Git 忽略的 `docs/local-only/`、`docs/plans/` 或 `docs/context-engineering/record/`；仅经筛选的公开候选文档继续跟踪。历史上已进入 Git 的文件不会因此从旧提交中消失。
 

@@ -14,7 +14,8 @@ import type { LibTvBackend } from "./backend.js";
 import { readBinding, resolveProjectRoot, writeBinding, clearBinding, writeGroupBinding, clearGroupBinding, readState, writeState, writeWorkspaceBinding, clearWorkspaceBinding } from "./project-binding.js";
 import { buildLibTvPlan } from "./assets.js";
 import { renderPlan } from "./plan.js";
-import { applyPlan, redownloadLibTvOutputs, renderApplySummary, renderRedownloadSummary } from "./apply.js";
+import { applyPlan, pullLibTvTargets, redownloadLibTvOutputs, renderApplySummary, renderPullSummary, renderRedownloadSummary } from "./apply.js";
+import { describeLibTvTargets } from "./targets.js";
 import { buildStatus, renderStatus } from "./status.js";
 import { verifyLibtvProject, renderVerifyIssues } from "./verify.js";
 import { verifyLibtvOrder, renderOrderVerifyIssues, writeOrderContracts } from "./order.js";
@@ -933,6 +934,7 @@ ${loginUrl}
     .option("--poll-interval <ms>", "生成进度轮询间隔", "2000")
     .option("--timeout <ms>", "单节点生成超时", "1200000")
     .option("--retry <id>", "只重试指定失败节点，可重复", collect, [])
+    .option("--target <id>", "只执行指定镜头组／镜头／关键帧，可重复或用逗号分隔（小批量）", collect, [])
     .option("--json", "输出 JSON 结果", false)
     .option("--only <kind>", "只执行 anchors|keyframes|videos，可重复", collect, [])
     .action((options, command) => runCliAction(async () => {
@@ -954,6 +956,7 @@ ${loginUrl}
         dryRun: options.dryRun === true,
         allowGeneration: options.allowGeneration === true,
         only,
+        targets: options.target.length > 0 ? options.target : undefined,
         retryIds,
         pollIntervalMs: Number(options.pollInterval),
         timeoutMs: Number(options.timeout)
@@ -970,14 +973,34 @@ ${loginUrl}
     .description("只补下载已生成但本地没存下来的产物；不会重新触发生成")
     .option("--project <path>", "本地项目目录")
     .option("--id <id>", "只补指定节点，可重复", collect, [])
+    .option("--target <id>", "只补指定镜头组／镜头／关键帧，可重复或用逗号分隔", collect, [])
     .option("--only <kind>", "只补 keyframes|videos，可重复", collect, [])
     .action((options, command) => runCliAction(async () => {
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
       const result = await redownloadLibTvOutputs(projectRoot, {
         ids: options.id.length > 0 ? options.id : undefined,
+        targets: options.target.length > 0 ? options.target : undefined,
         only: options.only.length > 0 ? (options.only as Array<"keyframes" | "videos">) : undefined
       });
       console.log(renderRedownloadSummary(result));
+      if (result.failed > 0) process.exitCode = 1;
+    }, () => getAncestorOption(command, "debug") === true));
+
+  libtv
+    .command("pull")
+    .description("只拉取远端已有结果落盘：单点/小批量，不创建节点、不生成、不消耗额度")
+    .option("--project <path>", "本地项目目录")
+    .option("--target <id>", "只拉取指定镜头组／镜头／关键帧，可重复或用逗号分隔", collect, [])
+    .option("--only <kind>", "只拉取 keyframes|videos，可重复", collect, [])
+    .action((options, command) => runCliAction(async () => {
+      const projectRoot = await resolveProjectRoot(options.project, process.cwd());
+      const targets = options.target.length > 0 ? options.target : undefined;
+      const result = await pullLibTvTargets(projectRoot, {
+        targets,
+        only: options.only.length > 0 ? (options.only as Array<"keyframes" | "videos">) : undefined
+      });
+      console.log(`拉取范围：${describeLibTvTargets(targets)}`);
+      console.log(renderPullSummary(result));
       if (result.failed > 0) process.exitCode = 1;
     }, () => getAncestorOption(command, "debug") === true));
 

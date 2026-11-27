@@ -26,7 +26,7 @@
 
 项目配置 `project.config.yaml` 写了 `content.format_version: 1` 时，Step 3/4/5 的正文位置按内容树读取（规范正文见 `packs/official-ai-video/workflow/workflow-spec.md` `9.3）：
 
-- **正文唯一事实源在 `内容/`**：`内容/00_镜头总表.md`、`内容/01_分镜总表.md`、`内容/场-XXX/00_场总览.md`、`内容/场-XXX/镜头组-XXX/00_镜头组总览.md`、`内容/场-XXX/镜头组-XXX/镜头-NNN/00_镜头-NNN.md`（镜头汇总）、`内容/场-XXX/镜头组-XXX/镜头-NNN/分镜-NN.md`（单分镜：本段正文 + 关键帧区块 + 视频提示词片段）。
+- **正文唯一事实源在 `内容/`**：`内容/00_镜头总表.md`、`内容/01_分镜总表.md`、`内容/场-XXX_<场名>/00_场总览.md`、`内容/场-XXX_<场名>/镜头组-XXX_<组名>/00_镜头组总览.md`、`内容/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/00_镜头-NNN.md`（镜头汇总）、`内容/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/分镜-NN.md`（单分镜：本段正文 + 关键帧区块 + 视频提示词片段）。
 - **`03_分镜脚本/` 只放 `00_内容树索引.md`**：指向内容树，不复制正文。
 - **`04_图片提示词/`、`05_视频提示词/` 留完整执行文件**：由内容树生成，供平台直接复制，三区块／五区块合同不削减；05 的可复制提示词与 `00_镜头-NNN.md` 整镜正文逐字一致。
 - **两套正文并存**时报 `content-legacy-and-tree-coexist`，以内容树为准；缺 `content.format_version` 的旧项目仍按 `03/04/05` 同名目录读取。
@@ -72,7 +72,7 @@ Step 7 ← Step 1 + Step 3（只读）
 
 ## 7. 执行与投放表面（Step 6 之后） `[AVW 专用]`
 
-- LibTV adapter：Step 2 锚点上传、Step 4 关键帧节点、Step 5 视频节点与引用边；关键帧须 `libtv approve` 人工通过后才能执行视频生成；结果写 `.libtv/state.json` 并下载到 `outputs/`。边界见 `docs/zh/contributors/libtv-asset-adapter.md` 与 `docs/zh/contributors/adapter-boundaries.md`。
+- LibTV adapter：Step 2 锚点上传、Step 4 关键帧节点、Step 5 视频节点与引用边；关键帧须 `libtv approve` 人工通过后才能执行视频生成；结果写 `.libtv/state.json`，媒体下载到使用它的 `_媒体/`（Step 4 关键帧进 `04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`，Step 5 视频进 `05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`），并对成功保存、拿不到 URL、本地保存失败三种结果自动写 `素材记录/` 与 `素材记录/生成批次/`；`outputs/` 只放 Step 6 成片与粗剪包。边界见 `docs/zh/contributors/libtv-asset-adapter.md` 与 `docs/zh/contributors/adapter-boundaries.md`。
 - **图片审阅与两阶段精修（gpt-image-2 执行链）**：关键帧/锚点首版生成后进入人工审阅——`libtv review <id> --decision direct|refine|regenerate [--feedback]`（直接可用 / 需要精修 / 需要重生成）；决策为 refine 时 `libtv refine <id> --instruction <中文修改指令> [--base first|current]` 基于 GPT Image 2（LibTV 模型 `lib-image-2`）创建精修节点，精修提示词由 CLI 按"只改指定问题点、其余保持不变"模板动态生成；`libtv approve` 通过时 `finalNodeId` 指向最近精修节点（无精修轮则指回首版），关键帧状态置 `final_approved`——精修版由此进入主链，供 Step 5 视频生成引用。`libtv refine` 触发真实生成，CLI 强制显式 `--allow-generation`（对应 [00-project-context.md](./00-project-context.md) §6 额度确认点）。
 - **图片节点影响追溯**：`impact --image <node> --project <path>` 从 `.libtv/state.json` 把某个 LibTV 图片节点（首版 / finalNodeId / 任一精修轮节点）反查到对应关键帧/锚点，列出会受影响的 Step 4/5 源文件作为待复核清单（`reviewCandidates`）；关键词模式 `impact <keyword>` 也输出同镜头下游链待复核候选。
 - Obsidian 观看层：`export-obsidian`（增量）/ `verify-obsidian` / `clean-view` / `rebuild-view`；只打开 `_views/obsidian/`；仪表盘展示关键帧/锚点的精修轮数与最近精修节点。

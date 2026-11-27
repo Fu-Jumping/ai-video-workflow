@@ -32,7 +32,7 @@ import {
   step5FileRelPath,
   stripBlockHash
 } from "./content-assemble.js";
-import { buildContentTree, getContentBlockBody, hasMigrationSnapshot, resolveContentMode, shotGroupDirectoryName } from "./content-tree.js";
+import { buildContentTree, getContentBlockBody, hasMigrationSnapshot, resolveContentMode } from "./content-tree.js";
 import { applyAcceptedDeviations, readDeviations } from "./deviations.js";
 import { verifyMediaRecords } from "./media-records.js";
 import { contentFormatVersion, isSupportedContentFormatVersion, readProjectConfig } from "./project-config.js";
@@ -113,7 +113,8 @@ function normalizeLineEndings(text: string): string {
   return text.replace(/\r\n/gu, "\n");
 }
 // .tmp 是工具自己的临时区（整理前的备份、探针与夹具），不属于项目正文。
-const ignoredMarkdownDirs = new Set(["node_modules", ".git", ".tmp"]);
+// _媒体/ 存的是图片/视频等过程产物，不参与正文链接检查；其余目录照旧。
+const ignoredMarkdownDirs = new Set(["node_modules", ".git", ".tmp", "_媒体"]);
 // 迁移快照目录：迁移后的旧文件在这里保留为只读快照，不参与当前内容的链接检查与投影。
 const ignoredGeneratedViewRootDirs = ["_views", ".obsidian", MIGRATED_SNAPSHOT_DIRECTORY] as const;
 const ignoredRootMarkdownDirs = new Set([...cherryHostSurfaceDirs, ...ignoredGeneratedViewRootDirs]);
@@ -1249,7 +1250,7 @@ async function verifyContentTree(
         code: "content-execution-stale",
         message:
           shotLabel + " 缺少 05 执行文件（" + STEP_DIR_BY_NUMBER[5] + " 下应有一份由内容树生成的完整执行文件）；请重新整理（content assemble）。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/）。",
-        path: path.posix.join(STEP_DIR_BY_NUMBER[5], shotGroupDirectoryName(shot.groupId), shotLabel + ".md")
+        path: step5FileRelPath(shot)
       });
       continue;
     }

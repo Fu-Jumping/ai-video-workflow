@@ -21,6 +21,19 @@ export const outputsDirectory = "outputs";
 export const outputsReferencesDirectory = "outputs/references";
 export const outputsImagesDirectory = "outputs/images";
 export const outputsVideoDirectory = "outputs/video";
+/**
+ * 过程媒体的就近落盘目录名（阶段 1 新口径）。
+ *
+ * - Step 2 参考图：02_世界设定/_媒体/
+ * - Step 4 关键帧：04_图片提示词/<场目录>/<组目录>/_媒体/
+ * - Step 5 镜头视频：05_视频提示词/<场目录>/<组目录>/_媒体/
+ *
+ * outputs/ 只保留 Step 6 最终成片导出与粗剪素材包，不再存放过程图片／视频。
+ */
+export const processMediaDirectoryName = "_媒体";
+export const settingMediaDirectory = "02_世界设定/" + processMediaDirectoryName;
+export const imageStepDirectory = "04_图片提示词";
+export const videoStepDirectory = "05_视频提示词";
 export const assetLibraryDirectory = "assets/library";
 export const mediaRecordsDirectory = "素材记录";
 export const generationBatchesDirectory = "素材记录/生成批次";
@@ -40,6 +53,7 @@ export const mediaProjectDirectories = [
   outputsImagesDirectory,
   outputsVideoDirectory,
   assetLibraryDirectory,
+  settingMediaDirectory,
   mediaRecordsDirectory,
   generationBatchesDirectory,
   workRecordsDirectory,
@@ -139,6 +153,13 @@ export interface MediaIdentity {
   objectId: string;
   /** 用途，例如 造型-01 / 环境全景 / 关键帧-01；视频固定为 视频。 */
   purpose: string;
+  /**
+   * 项目相对目录，记录落盘时写入并随记录保存。
+   * 展示短标题改变时旧文件原地不动，读取沿用这里存下的目录，不会去找新标题路径。
+   */
+  mediaDir?: string;
+  /** 对象中文短标题，仅用于新落盘文件名；不进入稳定身份键。 */
+  shortTitle?: string;
 }
 
 export function mediaIdentityKey(identity: MediaIdentity): string {
@@ -246,14 +267,69 @@ export function formatMediaCandidate(candidate: number): string {
   return "c" + String(Math.trunc(candidate)).padStart(2, "0");
 }
 
-/** 文件名主干：对象＋用途＋版本＋候选。视频没有用途段。 */
-export function mediaFileStem(identity: MediaIdentity, version: number, candidate: number): string {
+/**
+ * 文件名主干：对象编号＋中文短标题＋用途＋版本＋候选。
+ * 视频没有用途段；短标题缺省时退化为旧命名（兼容读取已落盘文件）。
+ */
+export function mediaFileStem(
+  identity: MediaIdentity,
+  version: number,
+  candidate: number,
+  shortTitle?: string | null
+): string {
   const parts = [identity.objectId];
+  const title = shortTitle ?? identity.shortTitle;
+  if (title) parts.push(title.replace(/[\\/:*?"<>|\r\n]/gu, "_").trim());
   if (identity.purpose && identity.purpose !== videoPurpose) {
     parts.push(identity.purpose);
   }
   parts.push(formatMediaVersion(version), formatMediaCandidate(candidate));
   return parts.join("_");
+}
+
+/**
+ * 按编号前缀匹配已落盘文件：短标题改了也不影响定位。
+ * 比较时都走 canonical 身份；文件名里夹带的短标题不参与身份比较。
+ */
+export function matchMediaFileName(
+  fileName: string,
+  identity: MediaIdentity,
+  expected?: { version?: number; candidate?: number }
+): boolean {
+  const parsed = parseMediaFileName(fileName);
+  if (!parsed) return false;
+  if (canonicalMediaObjectId(parsed.objectId) !== canonicalMediaObjectId(identity.objectId)) return false;
+  if (expected?.version !== undefined && parsed.version !== expected.version) return false;
+  if (expected?.candidate !== undefined && parsed.candidate !== expected.candidate) return false;
+  if (identity.purpose === videoPurpose) return true;
+  const expectedPurpose = canonicalMediaPurpose(identity.category, identity.purpose);
+  // 新命名：<对象编号>_<短标题>_<用途>_v.._c..；parseMediaFileName 会把短标题和用途
+  // 一起塞进 purpose，所以从最短后缀往前试，命中稳定用途即可，短标题不参与身份比较。
+  const segments = (parsed.purpose ?? "").split("_");
+  for (let index = 0; index < segments.length; index += 1) {
+    const candidate = segments.slice(index).join("_");
+    if (canonicalMediaPurpose(identity.category, candidate) === expectedPurpose) return true;
+  }
+  return false;
+}
+
+/** 在媒体目录里按稳定身份找到已落盘文件；找不到返回 undefined。 */
+export async function findExistingMediaFile(
+  projectRoot: string,
+  identity: MediaIdentity,
+  expected?: { version?: number; candidate?: number; fileName?: string }
+): Promise<string | undefined> {
+  const dir = path.join(projectRoot, ...mediaOutputDirectory(identity).split("/"));
+  if (!(await fs.pathExists(dir))) return undefined;
+  if (expected?.fileName) {
+    const exact = path.join(dir, expected.fileName);
+    if (await fs.pathExists(exact)) return exact;
+  }
+  const entries = await fs.readdir(dir);
+  for (const entry of entries.sort()) {
+    if (matchMediaFileName(entry, identity, expected)) return path.join(dir, entry);
+  }
+  return undefined;
 }
 
 export interface ParsedMediaFileName {
@@ -308,7 +384,38 @@ export function mediaTimecodeSeconds(timecode?: string): number | undefined {
   return undefined;
 }
 
+/**
+ * 由场／组目录名推导过程媒体的就近落盘目录（项目相对路径，分隔符为 /）。
+ * 新落盘的记录会把返回值存进 mediaDir，之后改短标题也不会改变这个目录。
+ */
+export function deriveProcessMediaDirectory(input: {
+  category: MediaCategory;
+  sceneDirectory?: string;
+  groupDirectory?: string;
+}): string {
+  if (input.category === "keyframe") {
+    const base = imageStepDirectory;
+    return input.sceneDirectory && input.groupDirectory
+      ? base + "/" + input.sceneDirectory + "/" + input.groupDirectory + "/" + processMediaDirectoryName
+      : base + "/" + processMediaDirectoryName;
+  }
+  if (input.category === "video") {
+    const base = videoStepDirectory;
+    return input.sceneDirectory && input.groupDirectory
+      ? base + "/" + input.sceneDirectory + "/" + input.groupDirectory + "/" + processMediaDirectoryName
+      : base + "/" + processMediaDirectoryName;
+  }
+  return settingMediaDirectory + "/" + mediaCategoryLabels[input.category];
+}
+
+/**
+ * 媒体文件所在的项目相对目录。
+ *
+ * 新记录带 mediaDir（就近落盘目录），旧记录没有该字段时回退到历史 outputs/ 路径，
+ * 让已经落盘的文件原地可读；这不是第二套写入逻辑，写入一律走新口径。
+ */
 export function mediaOutputDirectory(identity: MediaIdentity): string {
+  if (identity.mediaDir) return identity.mediaDir;
   if (identity.category === "keyframe") {
     return outputsImagesDirectory + "/" + identity.objectId + "/" + identity.purpose;
   }
@@ -450,6 +557,8 @@ export function renderMediaRecord(record: MediaRecord): string {
     对象编号: identity.objectId,
     用途: identity.purpose,
     展示名: record.displayName,
+     短标题: identity.shortTitle ?? "",
+     目录: identity.mediaDir ?? "",
     来源: mediaSourceLabels[record.source],
     当前选用: record.currentSelection ?? "未选",
     创建时间: record.createdAt,
@@ -560,8 +669,15 @@ export function parseMediaRecord(content: string): MediaRecord | undefined {
   }
 
   const selection = asText(data["当前选用"]);
+  const storedDir = asText(data["目录"]);
+  const storedTitle = asText(data["短标题"]);
+  const enrichedIdentity: MediaIdentity = {
+    ...identity,
+    ...(storedDir ? { mediaDir: storedDir } : {}),
+    ...(storedTitle ? { shortTitle: storedTitle } : {})
+  };
   return {
-    identity,
+    identity: enrichedIdentity,
     displayName: asText(data["展示名"]) ?? identity.objectId,
     source: sourceByLabel.get(asText(data["来源"]) ?? "") ?? "generated",
     ...(selection && selection !== "未选" ? { currentSelection: selection } : {}),

@@ -306,7 +306,7 @@ async function seedHumanNumberedMedia(projectRoot: string): Promise<void> {
 }
 
 const SHOT_OVERVIEW = "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md";
-const STEP5_FILE = "05_视频提示词/镜头组-001/镜头-001.md";
+const STEP5_FILE = "05_视频提示词/场-001/镜头组-001/镜头-001.md";
 
 /* ------------------------------ 用例 ------------------------------ */
 
@@ -899,7 +899,7 @@ describe("内容树：执行文件整份新鲜度与素材诊断", () => {
     );
     await assemble(projectRoot);
 
-    const step4Path = "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md";
+    const step4Path = "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md";
     const first = await readFile(projectRoot, step4Path);
     // 顺序断言只看「参考资产」小节：提示词全文里罗婆婆本来就先出现。
     const assetsSection = first.slice(first.indexOf("## 参考资产"));
@@ -956,7 +956,7 @@ describe("内容树：assemble 写盘逐项报告与只读处理", () => {
     await assemble(projectRoot);
 
     // 把 05 的镜头组目录变成一个同名文件：这一项写不进去，其他项不受牵连。
-    const groupDir = path.join(projectRoot, "05_视频提示词", "镜头组-001");
+    const groupDir = path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001");
     await fs.remove(groupDir);
     await fs.writeFile(groupDir, "占位", "utf8");
     try {
@@ -995,7 +995,7 @@ describe("内容树：人读编号素材记录", () => {
     const result = await assemble(projectRoot);
     expect(result.issues).toEqual([]);
 
-    const step4 = await readFile(projectRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md");
+    const step4 = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
     expect(step4).toContain("素材状态：已选用");
     const step5 = await readFile(projectRoot, STEP5_FILE);
     expect(step5).toContain("素材状态：已选用");
@@ -1050,7 +1050,7 @@ describe("内容树：人读位置使用中文编号", () => {
     expect(index).not.toContain("scene-001");
     expect(index).not.toContain("group-001");
 
-    const step4 = await readFile(projectRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md");
+    const step4 = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
     expect(step4).toContain("- 镜头组：镜头组-001");
     expect(step4).toContain("- 镜头编号：镜头-001");
     expect(step4).not.toContain("group-001");
@@ -1171,8 +1171,8 @@ describe("内容树：镜内关键帧编号唯一（J1）", () => {
     const result = await assembleContentTree(projectRoot, { force: true });
     const conflicts = result.issues.filter((issue) => issue.message.includes("关键帧声明争用"));
     expect(conflicts).toHaveLength(1);
-    expect(conflicts[0]!.path).toBe("04_图片提示词/镜头组-001/镜头-001-关键帧-01.md");
-    expect(await fs.pathExists(path.join(projectRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"))).toBe(false);
+    expect(conflicts[0]!.path).toBe("04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
+    expect(await fs.pathExists(path.join(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md"))).toBe(false);
     // 其余文件照常生成。
     expect(await fs.pathExists(path.join(projectRoot, STEP5_FILE))).toBe(true);
 
@@ -1325,7 +1325,7 @@ describe("midjourney 平台执行参数口径（J3）", () => {
     await seedShot(projectRoot, { segments: [{ keyframes: [{ number: 1, mappedSegment: 1 }] }] });
     await assembleContentTree(projectRoot, { force: true });
 
-    const step4 = await readFile(projectRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md");
+    const step4 = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
     expect(step4).toContain("| 图片平台 | midjourney |");
     expect(step4).toContain("| 平台显示名 | Midjourney |");
   });
@@ -1387,7 +1387,7 @@ describe("midjourney 平台执行参数口径（J3）", () => {
     await seedShot(projectRoot, { segments: [{ keyframes: [{ number: 1, mappedSegment: 1 }] }] });
     await assembleContentTree(projectRoot, { force: true });
 
-    const step4 = await readFile(projectRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md");
+    const step4 = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
     expect(step4).toContain("| 图片平台 | GPT Image 2（LibTV） |");
     expect(step4).toContain("gpt-image-2");
     expect(step4).not.toContain("midjourney");

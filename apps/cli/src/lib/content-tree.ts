@@ -41,9 +41,11 @@ function toPosix(value: string): string {
 
 /* ------------------------------ 稳定身份 ------------------------------ */
 
-const SCENE_DIRECTORY_PATTERN = /^场[-_ ]?(\d{1,4})$/u;
-const SHOT_GROUP_DIRECTORY_PATTERN = /^镜头组[-_ ]?(\d{1,4})$/u;
-const SHOT_DIRECTORY_PATTERN = /^镜头[-_ ]?(\d{1,4})$/u;
+// 目录名允许带人读短标题（场-001_云上早市 / 镜头组-001_清晨邀约 / 镜头-001_早市开摊）。
+// 身份只取编号前缀，改短标题不改变身份；旧项目裸编号目录同样通过，无需搬迁文件。
+const SCENE_DIRECTORY_PATTERN = /^场[-_ ]?(\d{1,4})(?:[_-][^\r\n]+)?$/u;
+const SHOT_GROUP_DIRECTORY_PATTERN = /^镜头组[-_ ]?(\d{1,4})(?:[_-][^\r\n]+)?$/u;
+const SHOT_DIRECTORY_PATTERN = /^镜头[-_ ]?(\d{1,4})(?:[_-][^\r\n]+)?$/u;
 const STORYBOARD_FILE_PATTERN = /^分镜[-_ ]?(\d{1,3})\.md$/u;
 const KEYFRAME_HEADING_PATTERN = /^#{2,5}\s*关键帧\s*0*(\d{1,3})\s*$/u;
 
@@ -75,16 +77,37 @@ export function storyboardIdFromFileName(fileName: string): string | null {
   return `storyboard-${padNumber(Number(matched[1]), 2)}`;
 }
 
-export function sceneDirectoryName(sceneId: string): string {
-  return SCENE_DIRECTORY_PREFIX + sceneId.replace(/^scene-/u, "");
+/** 短标题写进目录名前的净化：去掉文件系统不安全字符并限长。 */
+export function safeShortTitle(value: string): string {
+  return value.replace(/[\\/:*?"<>|\r\n]/gu, "_").trim().slice(0, 40);
 }
 
-export function shotGroupDirectoryName(groupId: string): string {
-  return SHOT_GROUP_DIRECTORY_PREFIX + groupId.replace(/^group-/u, "");
+/** 从 H1 标题的冒号后取人读短标题；没有冒号返回 null（不拿「总览」当短标题）。 */
+export function shortTitleFromTitle(titleLine: string | null): string | null {
+  if (!titleLine) return null;
+  const text = titleLine.replace(/^#\s*/u, "").trim();
+  const index = text.search(/[：:]/u);
+  if (index < 0) return null;
+  const name = safeShortTitle(text.slice(index + 1));
+  return name.length > 0 ? name : null;
 }
 
-export function shotDirectoryName(shotId: string): string {
-  return SHOT_DIRECTORY_PREFIX + shotId.replace(/^shot-/u, "");
+export function sceneDirectoryName(sceneId: string, shortTitle?: string | null): string {
+  const base = SCENE_DIRECTORY_PREFIX + sceneId.replace(/^scene-/u, "");
+  const title = shortTitle ? safeShortTitle(shortTitle) : "";
+  return title ? base + "_" + title : base;
+}
+
+export function shotGroupDirectoryName(groupId: string, shortTitle?: string | null): string {
+  const base = SHOT_GROUP_DIRECTORY_PREFIX + groupId.replace(/^group-/u, "");
+  const title = shortTitle ? safeShortTitle(shortTitle) : "";
+  return title ? base + "_" + title : base;
+}
+
+export function shotDirectoryName(shotId: string, shortTitle?: string | null): string {
+  const base = SHOT_DIRECTORY_PREFIX + shotId.replace(/^shot-/u, "");
+  const title = shortTitle ? safeShortTitle(shortTitle) : "";
+  return title ? base + "_" + title : base;
 }
 
 export function storyboardFileName(storyboardId: string): string {
@@ -740,6 +763,13 @@ export interface ContentTreeShot {
   sceneId: string;
   groupId: string;
   shotId: string;
+  /** 实际目录名（可能带人读短标题）。缺省时回退到裸编号，兼容旧夹具。 */
+  directoryName?: string;
+  /** 所属场／组的实际目录名（可能在编号后带人读短标题）。 */
+  sceneDirectoryName?: string;
+  groupDirectoryName?: string;
+  /** 该镜头的中文短标题（H1 冒号后文字）；没有则为 null。 */
+  shortTitle?: string | null;
   /** 镜头目录相对项目根的路径。 */
   directoryRelPath: string;
   /** 镜头汇总文件相对项目根的路径。 */
@@ -754,6 +784,9 @@ export interface ContentTreeShot {
 export interface ContentTreeGroup {
   sceneId: string;
   groupId: string;
+  /** 实际目录名（可能带人读短标题）。 */
+  directoryName?: string;
+  shortTitle?: string | null;
   directoryRelPath: string;
   overviewRelPath: string;
   shots: ContentTreeShot[];
@@ -761,6 +794,9 @@ export interface ContentTreeGroup {
 
 export interface ContentTreeScene {
   sceneId: string;
+  /** 实际目录名（可能带人读短标题）。 */
+  directoryName?: string;
+  shortTitle?: string | null;
   directoryRelPath: string;
   overviewRelPath: string;
   groups: ContentTreeGroup[];
@@ -906,16 +942,22 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
 
     const sceneDirAbs = path.join(contentRoot, sceneDirectory);
     const sceneOverviewRelPath = toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, SCENE_OVERVIEW_FILE));
-    if (!(await fs.pathExists(path.join(sceneDirAbs, SCENE_OVERVIEW_FILE)))) {
+    const sceneOverviewAbs = path.join(sceneDirAbs, SCENE_OVERVIEW_FILE);
+    if (!(await fs.pathExists(sceneOverviewAbs))) {
       issues.push({
         code: "content-tree-incomplete",
         message: "场 " + sceneId + " 缺少总览文件「" + SCENE_OVERVIEW_FILE + "」。",
         path: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory))
       });
     }
+    const sceneShortTitle = (await fs.pathExists(sceneOverviewAbs))
+      ? shortTitleFromTitle(firstHeading(await fs.readFile(sceneOverviewAbs, "utf8")))
+      : null;
 
     const scene: ContentTreeScene = {
       sceneId,
+      directoryName: sceneDirectory,
+      shortTitle: sceneShortTitle,
       directoryRelPath: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory)),
       overviewRelPath: sceneOverviewRelPath,
       groups: []
@@ -937,17 +979,23 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
       const groupOverviewRelPath = toPosix(
         path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory, SHOT_GROUP_OVERVIEW_FILE)
       );
-      if (!(await fs.pathExists(path.join(groupDirAbs, SHOT_GROUP_OVERVIEW_FILE)))) {
+      const groupOverviewAbs = path.join(groupDirAbs, SHOT_GROUP_OVERVIEW_FILE);
+      if (!(await fs.pathExists(groupOverviewAbs))) {
         issues.push({
           code: "content-tree-incomplete",
           message: "镜头组 " + groupId + " 缺少总览文件「" + SHOT_GROUP_OVERVIEW_FILE + "」。",
           path: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory))
         });
       }
+      const groupShortTitle = (await fs.pathExists(groupOverviewAbs))
+        ? shortTitleFromTitle(firstHeading(await fs.readFile(groupOverviewAbs, "utf8")))
+        : null;
 
       const group: ContentTreeGroup = {
         sceneId,
         groupId,
+        directoryName: groupDirectory,
+        shortTitle: groupShortTitle,
         directoryRelPath: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory)),
         overviewRelPath: groupOverviewRelPath,
         shots: []
@@ -1016,6 +1064,10 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
           sceneId,
           groupId,
           shotId,
+          directoryName: shotDirectory,
+          sceneDirectoryName: sceneDirectory,
+          groupDirectoryName: groupDirectory,
+          shortTitle: shortTitleFromTitle(shotDocument.title),
           directoryRelPath: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory, shotDirectory)),
           relPath: shotFileRelPath,
           document: shotDocument,

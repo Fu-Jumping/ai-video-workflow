@@ -347,6 +347,8 @@ export interface LibTvState {
 export interface LibTvApplyOptions {
   dryRun?: boolean;
   only?: Array<"anchors" | "keyframes" | "videos">;
+  /** 单点／小批量：只执行这些镜头组／镜头／关键帧；不传=全部。 */
+  targets?: string[];
   allowGeneration?: boolean;
   pollIntervalMs?: number;
   timeoutMs?: number;
@@ -393,6 +395,8 @@ export interface LibTvStatusResult {
 export interface LibTvRedownloadOptions {
   /** 只补这些 id（关键帧 group/shot/keyframe、视频 group/shot）；不传=全部待补。 */
   ids?: string[];
+  /** 单点／小批量筛选；与 --id 取交集，不传=全部。 */
+  targets?: string[];
   /** 只补关键帧或视频。 */
   only?: Array<"keyframes" | "videos">;
   /** 默认全局 fetch；测试注入以免真实网络访问。 */
@@ -413,6 +417,21 @@ export interface LibTvRedownloadItem {
 
 export interface LibTvRedownloadSummary {
   /** 只补下载绝不触发真实生成；恒为 0，便于测试与审计断言。 */
+  generationCalls: 0;
+  saved: number;
+  failed: number;
+  skipped: number;
+  items: LibTvRedownloadItem[];
+}
+
+/** 只拉取远端已有结果落盘：不创建节点、不生成、不消耗额度。 */
+export interface LibTvPullOptions {
+  targets?: string[];
+  only?: Array<"keyframes" | "videos">;
+  fetchImpl?: LibTvFetchLike;
+}
+
+export interface LibTvPullSummary {
   generationCalls: 0;
   saved: number;
   failed: number;

@@ -38,13 +38,14 @@ Step2 锚点图 -> Step4 关键帧图 -> Step5 视频
 本地目录：
 
 ```text
-assets/anchors/characters/<角色>三视图.png
-assets/anchors/scenes/<场景>场景图.png
-outputs/images/<group>/<shot>/
-outputs/video/<group>/<shot>/
+02_世界设定/_媒体/<对象编号>_<中文短标题>[_<用途>]_v<NNN>_c<NN>.png
+04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/<对象编号>_<中文短标题>_关键帧-NN_v<NNN>_c<NN>.png
+05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/<对象编号>_<中文短标题>_v<NNN>_c<NN>.mp4
 .libtv/project.json
 .libtv/state.json
 ```
+
+示例：`镜头-001_清晨前的邀请_关键帧-01_v001_c01.png`、`镜头-001_清晨前的邀请_v001_c01.mp4`。`outputs/` 只放 Step 6 成片导出与粗剪素材包，不放过程媒体。每次下载（成功保存 / 拿不到 URL / 本地保存失败）都写 `素材记录/` 与 `素材记录/生成批次/`，审核与选用由人填写。
 
 ## 模型映射
 

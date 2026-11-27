@@ -489,12 +489,18 @@ function platformExecutionBlock(platform: Platform): string[] {
   ];
 }
 
-/** 04 执行文件相对路径：04_图片提示词/镜头组-NNN/镜头-NNN-关键帧-NN.md。 */
+/** 04 执行文件所在的两级目录（场 + 镜头组，编号后带人读短标题）。 */
+export function stepExecutionDirectory(shot: ContentTreeShot, step: 4 | 5): string {
+  const sceneDirectory = shot.sceneDirectoryName ?? sceneDirectoryName(shot.sceneId);
+  const groupDirectory = shot.groupDirectoryName ?? shotGroupDirectoryName(shot.groupId);
+  return toPosix(path.join(STEP_DIR_BY_NUMBER[step], sceneDirectory, groupDirectory));
+}
+
+/** 04 执行文件相对路径：04_图片提示词/场-XXX_<场名>/镜头组-NNN_<组名>/镜头-NNN-关键帧-NN.md。 */
 export function step4FileRelPath(shot: ContentTreeShot, keyframeId: string): string {
   return toPosix(
     path.join(
-      STEP_DIR_BY_NUMBER[4],
-      shotGroupDirectoryName(shot.groupId),
+      stepExecutionDirectory(shot, 4),
       shotLabel(shot) + "-关键帧-" + keyframeLabel(keyframeId) + ".md"
     )
   );
@@ -525,9 +531,9 @@ export function step4PathConflicts(tree: ContentTree): Map<string, string[]> {
   return conflicts;
 }
 
-/** 05 执行文件相对路径：05_视频提示词/镜头组-NNN/镜头-NNN.md。 */
+/** 05 执行文件相对路径：05_视频提示词/场-XXX_<场名>/镜头组-NNN_<组名>/镜头-NNN.md。 */
 export function step5FileRelPath(shot: ContentTreeShot): string {
-  return toPosix(path.join(STEP_DIR_BY_NUMBER[5], shotGroupDirectoryName(shot.groupId), shotLabel(shot) + ".md"));
+  return toPosix(path.join(stepExecutionDirectory(shot, 5), shotLabel(shot) + ".md"));
 }
 
 /**
@@ -744,11 +750,12 @@ export function renderContentIndex(tree: ContentTree): string {
     ""
   ];
   for (const scene of tree.scenes) {
-    lines.push("### " + sceneDirectoryName(scene.sceneId));
+    lines.push("### " + (scene.directoryName ?? sceneDirectoryName(scene.sceneId)));
     lines.push("");
     lines.push("- [场总览](" + relativeLink(indexRelPath, scene.overviewRelPath) + ")");
     for (const group of scene.groups) {
-      lines.push("- [" + shotGroupDirectoryName(group.groupId) + "](" + relativeLink(indexRelPath, group.overviewRelPath) + ")");
+      const groupLabel = group.directoryName ?? shotGroupDirectoryName(group.groupId);
+      lines.push("- [" + groupLabel + "](" + relativeLink(indexRelPath, group.overviewRelPath) + ")");
     }
     lines.push("");
   }
@@ -1128,6 +1135,12 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
     plans.push({ relPath: step5RelPath, content: stampGeneratedFile(renderStep5File(shot, platforms.video, index)), generated: true });
   }
   plans.push({ relPath: contentIndexRelPath(), content: stampGeneratedFile(renderContentIndex(tree)), generated: true });
+
+  // 硬护栏：整理只允许写 Markdown 正文/执行文件，绝不触碰 _媒体/ 下的图片与视频。
+  const mediaTarget = plans.find((plan) => plan.relPath.split(/[\\/]/u).includes("_媒体"));
+  if (mediaTarget) {
+    throw new Error("content assemble 拒绝写入 _媒体/ 目录：" + mediaTarget.relPath);
+  }
 
   for (const plan of plans) {
     if (plan.generated) {

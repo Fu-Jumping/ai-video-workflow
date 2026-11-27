@@ -34,6 +34,7 @@ export const generatedLocalSurfaceIgnoreBlock = [
   ".obsidian/",
   ".libtv/",
   "outputs/",
+  "**/_媒体/",
   ".codex/",
   ".cursor/",
   ".claude/",

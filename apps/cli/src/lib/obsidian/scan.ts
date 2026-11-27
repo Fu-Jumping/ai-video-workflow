@@ -143,7 +143,7 @@ async function scanContentTree(projectRoot: string): Promise<ObsidianSourceFile[
 
 // Research archive subdirectories (raw extracts, media, comment samples, browser profiles) are
 // gitignored and must not be projected into the Obsidian viewing layer.
-const ignoredScanDirectories = new Set(["raw", "media", "full-comments", "browser-profile", "cookies", "_inbox"]);
+const ignoredScanDirectories = new Set(["raw", "media", "full-comments", "browser-profile", "cookies", "_inbox", "_媒体"]);
 
 async function walkMarkdownFiles(root: string, current = root): Promise<string[]> {
   const entries = await fs.readdir(current, { withFileTypes: true });

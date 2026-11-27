@@ -38,13 +38,14 @@ Step2 anchors -> Step4 keyframes -> Step5 videos
 Local layout:
 
 ```text
-assets/anchors/characters/<character>三视图.png
-assets/anchors/scenes/<scene>场景图.png
-outputs/images/<group>/<shot>/
-outputs/video/<group>/<shot>/
+02_世界设定/_媒体/<object-id>_<short-title>[_<usage>]_v<NNN>_c<NN>.png
+04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/<object-id>_<short-title>_keyframe-NN_v<NNN>_c<NN>.png
+05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/<object-id>_<short-title>_v<NNN>_c<NN>.mp4
 .libtv/project.json
 .libtv/state.json
 ```
+
+Examples: `镜头-001_清晨前的邀请_关键帧-01_v001_c01.png` and `镜头-001_清晨前的邀请_v001_c01.mp4`. `outputs/` holds only the Step 6 final export and roughcut material package, never process media. Every download outcome (saved, no URL, local save failed) writes `素材记录/` and `素材记录/生成批次/`; review status and selection remain human-only.
 
 ## Model Mapping
 

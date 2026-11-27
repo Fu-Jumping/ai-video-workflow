@@ -1,0 +1,291 @@
+import fs from "fs-extra";
+import path from "node:path";
+
+import { CONTENT_ROOT_DIRECTORY } from "../constants.js";
+import {
+  deriveProcessMediaDirectory,
+  describeMediaFile,
+  existingMediaVersions,
+  mediaBatchRecordPath,
+  mediaFileStem,
+  mediaOutputDirectory,
+  mediaRecordPath,
+  nextMediaVersion,
+  readMediaRecord,
+  renderMediaBatchRecord,
+  writeMediaRecord,
+  type MediaBatchRecord,
+  type MediaCandidateRecord,
+  type MediaCategory,
+  type MediaFailureClass,
+  type MediaIdentity,
+  type MediaRecord
+} from "../media-records.js";
+import {
+  firstHeading,
+  sceneIdFromDirectory,
+  shotGroupIdFromDirectory,
+  shotIdFromDirectory,
+  shortTitleFromTitle
+} from "../content-tree.js";
+import { readProjectConfig } from "../project-config.js";
+
+/**
+ * LibTV 落盘 → 素材记录 桥接。
+ *
+ * 四态分离：工具只写平台状态、下载状态与失败类型；审核状态保持「未审」，选用保持「否」。
+ * 每一次落盘结果（成功 / 无地址 / 本地保存失败 / 远端失败 / 远端未知）都写主记录与批次记录。
+ */
+
+export interface LibTvMediaLocation {
+  sceneDirectory: string;
+  groupDirectory: string;
+  shortTitle?: string;
+}
+
+export interface LibTvMediaLocations {
+  shots: Map<string, LibTvMediaLocation>;
+  groups: Map<string, LibTvMediaLocation>;
+}
+
+/** 从内容树（或 04/05 目录）建立 shot/group → 场目录、组目录、镜头短标题 的映射。 */
+export async function buildLibTvMediaLocations(projectRoot: string): Promise<LibTvMediaLocations> {
+  const result: LibTvMediaLocations = { shots: new Map(), groups: new Map() };
+  const contentRoot = path.join(projectRoot, CONTENT_ROOT_DIRECTORY);
+  if (!(await fs.pathExists(contentRoot))) return result;
+
+  for (const sceneDirectory of await fs.readdir(contentRoot, { withFileTypes: true })) {
+    if (!sceneDirectory.isDirectory()) continue;
+    const sceneId = sceneIdFromDirectory(sceneDirectory.name);
+    if (!sceneId) continue;
+    const sceneDirAbs = path.join(contentRoot, sceneDirectory.name);
+    for (const groupEntry of await fs.readdir(sceneDirAbs, { withFileTypes: true })) {
+      if (!groupEntry.isDirectory()) continue;
+      const groupId = shotGroupIdFromDirectory(groupEntry.name);
+      if (!groupId) continue;
+      const groupDirAbs = path.join(sceneDirAbs, groupEntry.name);
+      const groupLocation: LibTvMediaLocation = {
+        sceneDirectory: sceneDirectory.name,
+        groupDirectory: groupEntry.name
+      };
+      result.groups.set(groupId, groupLocation);
+      for (const shotEntry of await fs.readdir(groupDirAbs, { withFileTypes: true })) {
+        if (!shotEntry.isDirectory()) continue;
+        const shotId = shotIdFromDirectory(shotEntry.name);
+        if (!shotId) continue;
+        const shotOverview = path.join(groupDirAbs, shotEntry.name, "00_" + shotEntry.name + ".md");
+        let shortTitle: string | undefined;
+        if (await fs.pathExists(shotOverview)) {
+          shortTitle = shortTitleFromTitle(firstHeading(await fs.readFile(shotOverview, "utf8"))) ?? undefined;
+        }
+        result.shots.set(shotId, { ...groupLocation, shortTitle });
+      }
+    }
+  }
+  return result;
+}
+
+export function humanShotId(shotId: string): string {
+  return shotId.replace(/^shot-/u, "镜头-");
+}
+
+export function humanKeyframePurpose(keyframeId: string): string {
+  const digits = keyframeId.replace(/^keyframe-/u, "");
+  return "关键帧-" + digits.padStart(2, "0");
+}
+
+export function keyframeMediaIdentity(
+  shotId: string,
+  keyframeId: string,
+  locations: LibTvMediaLocations
+): MediaIdentity {
+  const location = locations.shots.get(shotId);
+  return {
+    category: "keyframe",
+    objectId: humanShotId(shotId),
+    purpose: humanKeyframePurpose(keyframeId),
+    shortTitle: location?.shortTitle,
+    mediaDir: deriveProcessMediaDirectory({
+      category: "keyframe",
+      sceneDirectory: location?.sceneDirectory,
+      groupDirectory: location?.groupDirectory
+    })
+  };
+}
+
+export function videoMediaIdentity(shotId: string, locations: LibTvMediaLocations): MediaIdentity {
+  const location = locations.shots.get(shotId);
+  return {
+    category: "video",
+    objectId: humanShotId(shotId),
+    purpose: "视频",
+    shortTitle: location?.shortTitle,
+    mediaDir: deriveProcessMediaDirectory({
+      category: "video",
+      sceneDirectory: location?.sceneDirectory,
+      groupDirectory: location?.groupDirectory
+    })
+  };
+}
+
+export function referenceMediaIdentity(token: string, kind: "character-triview" | "scene-image"): MediaIdentity {
+  const category: MediaCategory = kind === "character-triview" ? "character" : "scene";
+  const clean = token.replace(/^@/u, "");
+  return {
+    category,
+    objectId: clean,
+    purpose: kind === "character-triview" ? "三视图" : "场景图",
+    mediaDir: deriveProcessMediaDirectory({ category })
+  };
+}
+
+export type LibTvRecordOutcome = "saved" | "no-url" | "local-save-failed" | "remote-failed" | "remote-unknown";
+
+export interface RecordLibtvOutcomeArgs {
+  identity: MediaIdentity;
+  displayName: string;
+  prompt: string;
+  outcome: LibTvRecordOutcome;
+  filePath?: string;
+  taskId?: string;
+  model?: string;
+  sourcePath?: string;
+  note?: string;
+  failureClass?: MediaFailureClass;
+}
+
+function extensionFor(category: MediaCategory): string {
+  return category === "video" ? ".mp4" : ".png";
+}
+
+function outcomeStates(outcome: LibTvRecordOutcome): {
+  platformStatus: MediaCandidateRecord["platformStatus"];
+  downloadStatus: MediaCandidateRecord["downloadStatus"];
+  failureClass?: MediaFailureClass;
+} {
+  if (outcome === "saved") {
+    return { platformStatus: "completed", downloadStatus: "downloaded" };
+  }
+  if (outcome === "no-url") {
+    return { platformStatus: "completed", downloadStatus: "not-downloaded" };
+  }
+  if (outcome === "local-save-failed") {
+    return { platformStatus: "completed", downloadStatus: "failed", failureClass: "local-save-failed" };
+  }
+  if (outcome === "remote-failed") {
+    return { platformStatus: "failed", downloadStatus: "not-downloaded", failureClass: "remote-failed" };
+  }
+  return { platformStatus: "unknown", downloadStatus: "not-downloaded", failureClass: "remote-unknown" };
+}
+
+/** 写（或更新）素材主记录 + 生成批次记录。返回写好的主记录，便于上层审计。 */
+export async function recordLibtvOutcome(projectRoot: string, args: RecordLibtvOutcomeArgs): Promise<MediaRecord> {
+  const now = new Date().toISOString();
+  const existing = await readMediaRecord(projectRoot, args.identity);
+  const versions = await existingMediaVersions(projectRoot, args.identity);
+  const reusable = args.taskId
+    ? existing?.candidates.find((candidate) => candidate.taskId === args.taskId)
+    : undefined;
+  const version = reusable?.version ?? nextMediaVersion(versions);
+  const candidateNumber = reusable?.candidate ?? 1;
+
+  const fileName = args.filePath
+    ? path.basename(args.filePath)
+    : mediaFileStem(args.identity, version, candidateNumber) + extensionFor(args.identity.category);
+  const states = outcomeStates(args.outcome);
+  const fileInfo = args.filePath && args.outcome === "saved" ? await describeMediaFile(args.filePath) : undefined;
+
+  const nextCandidate: MediaCandidateRecord = {
+    version,
+    candidate: candidateNumber,
+    fileName,
+    platformStatus: states.platformStatus,
+    downloadStatus: states.downloadStatus,
+    // 审核与选用永远保留人工值；工具写入时只能是默认未审 / 未选用。
+    reviewStatus: reusable?.reviewStatus ?? "unreviewed",
+    selected: reusable?.selected ?? false,
+    ...(args.taskId ? { taskId: args.taskId } : {}),
+    ...(fileInfo ? { bytes: fileInfo.bytes, sha256: fileInfo.sha256 } : {}),
+    ...(states.failureClass ? { failureClass: states.failureClass } : {}),
+    ...(args.note ? { note: args.note } : {})
+  };
+
+  const candidates = existing ? [...existing.candidates] : [];
+  const at = candidates.findIndex(
+    (item) => item.version === version && item.candidate === candidateNumber
+  );
+  if (at >= 0) candidates[at] = nextCandidate;
+  else candidates.push(nextCandidate);
+
+  const record: MediaRecord = {
+    identity: {
+      ...args.identity,
+      mediaDir: args.identity.mediaDir ?? existing?.identity.mediaDir,
+      shortTitle: args.identity.shortTitle ?? existing?.identity.shortTitle
+    },
+    displayName: existing?.displayName ?? args.displayName,
+    source: existing?.source ?? "generated",
+    ...(existing?.currentSelection ? { currentSelection: existing.currentSelection } : {}),
+    candidates,
+    ...(existing?.notes ? { notes: existing.notes } : {}),
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now
+  };
+  await writeMediaRecord(projectRoot, record);
+
+  const { config } = await readProjectConfig(projectRoot);
+  const batch: MediaBatchRecord = {
+    identity: record.identity,
+    version,
+    mode: "generate",
+    prompt: args.prompt,
+    references: [],
+    ...(args.model ? { model: args.model } : {}),
+    ...(args.taskId ? { taskId: args.taskId } : {}),
+    expectedCount: 1,
+    actualCount: 1,
+    candidates: [
+      {
+        candidate: candidateNumber,
+        fileName,
+        complete: nextCandidate.downloadStatus === "downloaded",
+        ...(args.note ? { note: args.note } : {})
+      }
+    ],
+    sources: [
+      { kind: "执行文件", path: args.sourcePath ?? "未知" },
+      { kind: "生成模型口径", path: "project.config.yaml" }
+    ],
+    createdAt: existing?.createdAt ?? now
+  };
+  void config;
+  const batchPath = path.join(projectRoot, ...mediaBatchRecordPath(record.identity, version).split("/"));
+  await fs.ensureDir(path.dirname(batchPath));
+  await fs.writeFile(batchPath, renderMediaBatchRecord(batch), "utf8");
+
+  return record;
+}
+
+/** 给上层用的记录路径（便于日志审计）。 */
+export function libtvMediaRecordPath(identity: MediaIdentity): string {
+  return mediaRecordPath(identity);
+}
+
+/** 落盘目标：目录走新 _媒体/ 口径，文件名带人读短标题与版本／候选号。 */
+export async function resolveLibtvMediaTarget(
+  projectRoot: string,
+  identity: MediaIdentity,
+  taskId?: string
+): Promise<{ version: number; candidate: number; outputDir: string; fileNameBase: string }> {
+  const existing = await readMediaRecord(projectRoot, identity);
+  const reusable = taskId ? existing?.candidates.find((item) => item.taskId === taskId) : undefined;
+  const version = reusable?.version ?? nextMediaVersion(await existingMediaVersions(projectRoot, identity));
+  const candidate = reusable?.candidate ?? 1;
+  return {
+    version,
+    candidate,
+    outputDir: path.join(projectRoot, ...mediaOutputDirectory(identity).split("/")),
+    fileNameBase: mediaFileStem(identity, version, candidate)
+  };
+}
+

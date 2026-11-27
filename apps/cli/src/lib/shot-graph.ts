@@ -2,7 +2,7 @@ import fs from "fs-extra";
 import path from "node:path";
 
 import { STEP_DIR_BY_NUMBER } from "./constants.js";
-import { buildContentTree, resolveContentMode } from "./content-tree.js";
+import { buildContentTree, hasMigrationSnapshot, resolveContentMode } from "./content-tree.js";
 
 export type ShotGraphStep = 3 | 4 | 5;
 
@@ -55,7 +55,8 @@ export interface ShotGraph {
   groupMismatches: ShotGroupMismatch[];
 }
 
-const groupDirectoryPattern = /^(?:镜头组|shot-group)[-_ ]?(\d+)$/iu;
+// 目录名可在编号后带人读短标题：镜头组-001_清晨邀约。身份只取编号。
+const groupDirectoryPattern = /^(?:镜头组|shot-group)[-_ ]?(\d{1,4})(?:[_-].*)?$/iu;
 const shotFilePattern = /(?:^|[-_ ])(?:镜头|shot)[-_ ]?(\d+)/iu;
 const keyframeFilePattern = /(?:关键帧|keyframe)[-_ ]?(\d+)/iu;
 const markdownLinkPattern = /\]\(([^)]+)\)/g;
@@ -120,6 +121,7 @@ async function walkMarkdownFiles(root: string, current = root): Promise<string[]
   for (const entry of entries) {
     const fullPath = path.join(current, entry.name);
     if (entry.isDirectory()) {
+      if (entry.name === "_媒体") continue;
       files.push(...(await walkMarkdownFiles(root, fullPath)));
     } else if (entry.isFile() && entry.name.endsWith(".md")) {
       files.push(normalizeRelPath(path.relative(root, fullPath)));
@@ -135,8 +137,16 @@ export async function listStepMarkdownFiles(projectRoot: string, step: ShotGraph
     return [];
   }
   const relFiles = await walkMarkdownFiles(fullStepDir);
+  const validFiles: string[] = [];
+  for (const withinStep of relFiles) {
+    const relPath = normalizeRelPath(path.posix.join(stepDir, withinStep));
+    // 迁移后旧平铺 04/05 原件只在「已迁移/」留快照的语境下留档，不再当当前执行文件读，
+    // 否则会和按内容树生成到带场目录的新执行文件形成重复镜头／重复关键帧。
+    if (await hasMigrationSnapshot(projectRoot, relPath)) continue;
+    validFiles.push(withinStep);
+  }
   return Promise.all(
-    relFiles.map(async (withinStep) => {
+    validFiles.map(async (withinStep) => {
       const relPath = normalizeRelPath(path.posix.join(stepDir, withinStep));
       const fileName = path.posix.basename(relPath);
       return {

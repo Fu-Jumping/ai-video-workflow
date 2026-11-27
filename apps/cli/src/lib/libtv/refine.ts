@@ -2,9 +2,18 @@ import { CliUserError } from "../cli-errors.js";
 import { readProjectConfig } from "../project-config.js";
 import type { LibTvBackend } from "./backend.js";
 import { runNodeGeneration } from "./execution.js";
+import { saveUrlOutput } from "./download.js";
 import { readState, writeState } from "./project-binding.js";
+import {
+  buildLibTvMediaLocations,
+  keyframeMediaIdentity,
+  recordLibtvOutcome,
+  referenceMediaIdentity,
+  resolveLibtvMediaTarget
+} from "./media-bridge.js";
 import type {
   LibTvAnchorState,
+  LibTvFetchLike,
   LibTvImageReviewDecision,
   LibTvKeyframeState,
   LibTvNodeDetail,
@@ -123,6 +132,8 @@ export interface RunRefineOptions {
   pollIntervalMs?: number;
   timeoutMs?: number;
   retry?: boolean;
+  /** 精修回传下载用的 fetch；默认全局 fetch，测试可注入。 */
+  fetchImpl?: LibTvFetchLike;
 }
 
 function errorMessage(error: unknown): string {
@@ -306,6 +317,40 @@ export async function runRefine(
     round.progressPercent = 100;
     round.generationError = undefined;
     round.attempts = (round.attempts ?? 0) + 1;
+
+    // 精修回传与首版生成走同一套就近落盘口径，并同步写素材记录。
+    if (refineCdnUrl) {
+      const locations = await buildLibTvMediaLocations(projectRoot);
+      const identity =
+        target.kind === "keyframe"
+          ? keyframeMediaIdentity(target.item.shotId, target.item.keyframeId, locations)
+          : referenceMediaIdentity(target.item.token, target.item.kind);
+      const mediaTarget = await resolveLibtvMediaTarget(projectRoot, identity, round.taskId);
+      const saved = await saveUrlOutput(refineCdnUrl, {
+        outputDir: mediaTarget.outputDir,
+        fileNameBase: mediaTarget.fileNameBase,
+        fetchImpl: options.fetchImpl
+      });
+      if (saved.status === "saved") {
+        round.localOutput = saved.path;
+      } else {
+        round.status = "generated";
+        round.generationError = undefined;
+      }
+      try {
+        await recordLibtvOutcome(projectRoot, {
+          identity,
+          displayName: displayNameForTarget(target),
+          prompt: buildRefinePrompt(options.instruction, options.negativeConstraints),
+          outcome: saved.status === "saved" ? "saved" : saved.status === "no-url" ? "no-url" : "local-save-failed",
+          filePath: saved.status === "saved" ? saved.path : undefined,
+          taskId: round.taskId,
+          note: options.instruction
+        });
+      } catch {
+        // 记录失败不影响精修节点状态，后续可通过补下载再登记。
+      }
+    }
 
     if (!target.item.refineRounds?.some((candidate) => candidate === round)) {
       target.item.refineRounds = [...(target.item.refineRounds ?? []), round];

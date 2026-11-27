@@ -703,7 +703,11 @@ describe("built CLI", () => {
     await exportInProjectView(cliRoot, projectRoot);
     const shotOneBefore = await fs.readFile(shotOneProjection, "utf8");
     await fs.writeFile(userNote, "# 手写审阅\n\n局部重建也应该保留。\n", "utf8");
-    await fs.appendFile(path.join(projectRoot, "04_图片提示词", "镜头组-001", "镜头-002-关键帧-01.md"), "\nCLI 局部重建后应该进入镜头 002。\n", "utf8");
+    await fs.appendFile(
+      path.join(projectRoot, "04_图片提示词", "场-001_云上早市", "镜头组-001_清晨邀约", "镜头-002-关键帧-01.md"),
+      "\nCLI 局部重建后应该进入镜头 002。\n",
+      "utf8"
+    );
     const { stdout } = await run(
       process.execPath,
       [path.join(cliRoot, "dist-cli-test", "index.js"), "rebuild-view", "--project", projectRoot, "--shot", "2"],
@@ -907,7 +911,7 @@ describe("built CLI", () => {
 
     expect(stdout).toContain("\"shots\"");
     expect(stdout).toContain("\"verificationCommands\"");
-    expect(stdout).toContain("04_图片提示词/镜头组-001/镜头-001-关键帧-01.md");
+    expect(stdout).toContain("04_图片提示词/场-001_云上早市/镜头组-001_清晨邀约/镜头-001-关键帧-01.md");
     expect(stdout).not.toMatch(/[A-Z]:\\\\|[A-Z]:\\\/|file:\/\/|vscode:\/\//);
   });
 

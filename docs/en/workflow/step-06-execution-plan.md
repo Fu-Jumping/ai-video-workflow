@@ -8,8 +8,9 @@ Step 6 uses:
 
 ## Referencing files from other steps
 
-- Prefer backtick relative path text, e.g. `` `../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md` ``, which stays outside Markdown link resolution.
+- Prefer backtick relative path text, e.g. `` `../04_图片提示词/场-001_<场名>/镜头组-001_<组名>/镜头-001-关键帧-01.md` ``, which stays outside Markdown link resolution.
 - If you use Markdown links, the target must resolve relative to the **referencing file's own directory** (e.g. `06_执行计划/00_执行计划.md` referencing Step 4 must use `../04_图片提示词/...`); `verify` checks whether relative link targets exist (`broken-relative-link`). Note the Obsidian view layer re-resolves links using vault paths, so a link valid in the source layer can still break in the projection; prefer backtick paths for cross-step references.
+- Execution status references `素材记录/`: platform status, download status, review status and selection stay separate; LibTV auto-writes `素材记录/` and `素材记录/生成批次/` for saved, no-URL, and local-save-failed outcomes, while review and selection remain human-only. Process media goes only to each step's `_媒体/`; `outputs/` holds the final export and roughcut material package only.
 
 ## Rough-Cut Delivery (roughcut)
 
