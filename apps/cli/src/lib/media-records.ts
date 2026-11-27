@@ -1238,16 +1238,20 @@ export async function verifyMediaRecords(projectRoot: string, issues: Verificati
       });
     }
 
-    const versions = new Set<number>();
+    const seenSlots = new Set<string>();
     for (const candidate of record.candidates) {
-      if (versions.has(candidate.version)) {
+      const slot = `${candidate.version}:${candidate.candidate}`;
+      if (seenSlots.has(slot)) {
         issues.push({
           code: "duplicate-media-version",
-          message: "同一轮次出现两次：" + formatMediaVersion(candidate.version),
+          message:
+            "同一轮次与候选号出现两次：" +
+            formatMediaVersion(candidate.version) +
+            formatMediaCandidate(candidate.candidate),
           path: relPath
         });
       }
-      versions.add(candidate.version);
+      seenSlots.add(slot);
 
       // 已清理的候选刻意不保留本地文件，元数据与远端地址仍有效，不报缺文件。
       if (candidate.downloadStatus === "downloaded") {

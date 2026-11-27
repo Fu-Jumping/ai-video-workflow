@@ -106,6 +106,10 @@ describe("阶段二：media ingest 外部素材收编", () => {
       result.items.map((item) => item.fileName)
     );
     expect(new Set(result.items.map((item) => item.relativePath)).size).toBe(2);
+
+    const issues: VerificationIssue[] = [];
+    await verifyMediaRecords(projectRoot, issues);
+    expect(issues).toEqual([]);
   });
 
   test("多目标一一配对：镜头视频与 @角色三视图各写各的目录和记录", async () => {

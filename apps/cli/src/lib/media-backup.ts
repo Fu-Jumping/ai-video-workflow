@@ -20,6 +20,7 @@ import {
   mediaRecordsDirectory,
   outputsDirectory,
   parseMediaRecord,
+  resolveMediaFilePath,
   workRecordsDirectory
 } from "./media-records.js";
 
@@ -744,15 +745,22 @@ export async function inspectProjectReferences(projectRoot: string): Promise<Pro
       recordsScanned += 1;
       const directory = mediaOutputDirectory(record.identity);
       for (const candidate of record.candidates) {
+        if (candidate.downloadStatus === "pruned") {
+          lines.push("[已清理] " + recordPath + " → " + candidate.fileName + "（未本地保留）");
+          continue;
+        }
         referencesChecked += 1;
         // 记录里的文件名通常是相对本类别产出目录的纯文件名；若写成了带目录的相对路径，按项目根解析。
         const expectedRelative = candidate.fileName.includes("/")
           ? candidate.fileName
           : directory + "/" + candidate.fileName;
         const expectedAbsolute = path.join(root, expectedRelative);
-        if (await fs.pathExists(expectedAbsolute)) {
+        const resolvedAbsolute = (await fs.pathExists(expectedAbsolute))
+          ? expectedAbsolute
+          : await resolveMediaFilePath(root, record.identity, candidate, record.candidates);
+        if (resolvedAbsolute && (await fs.pathExists(resolvedAbsolute))) {
           okCount += 1;
-          lines.push("[正常] " + recordPath + " → " + expectedRelative);
+          lines.push("[正常] " + recordPath + " → " + path.relative(root, resolvedAbsolute).split(path.sep).join("/"));
         } else {
           issues.push({
             recordPath,

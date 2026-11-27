@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { createProject } from "../src/lib/init.js";
+import { inspectProjectReferences } from "../src/lib/media-backup.js";
 import {
   mediaFileSha256,
   readMediaRecord,
@@ -124,6 +125,10 @@ describe("阶段二：media prune 安全瘦身", () => {
     const issues: VerificationIssue[] = [];
     await verifyMediaRecords(projectRoot, issues);
     expect(issues).toEqual([]);
+
+    const refs = await inspectProjectReferences(projectRoot);
+    expect(refs.valid).toBe(true);
+    expect(refs.issues).toEqual([]);
   });
 
   test("选用、当前选用、已审可用与未审候选一律不删", async () => {
