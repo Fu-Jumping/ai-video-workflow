@@ -36,6 +36,16 @@ export class BodyTooLargeError extends Error {}
 const MAX_DISCARD_BYTES = 64 * 1024 * 1024;
 const DISCARD_TIMEOUT_MS = 5_000;
 
+const swallowReqError = (): void => undefined;
+
+function keepErrorGuardUntilClose(req: IncomingMessage): void {
+  req.on("error", swallowReqError);
+  if (req.destroyed) return;
+  req.once("close", () => {
+    req.off("error", swallowReqError);
+  });
+}
+
 function discardOversizedRequestBody(req: IncomingMessage): void {
   // Windows 下在客户端仍在写入大请求体时立即 destroy() 或发 connection: close 会触发 TCP RST，
   // 导致 fetch 收到 ECONNRESET 而读不到 413 JSON。改为丢弃式排空（不缓存内存、限额 64MB / 5s）。
@@ -50,7 +60,10 @@ function discardOversizedRequestBody(req: IncomingMessage): void {
     req.off("end", finishClose);
     req.off("close", finishClose);
     req.off("error", finishClose);
-    if (!req.complete && !req.destroyed) req.destroy();
+    if (!req.complete && !req.destroyed) {
+      keepErrorGuardUntilClose(req);
+      req.destroy();
+    }
   };
   const onDiscardData = (chunk: Buffer): void => {
     discarded += chunk.byteLength;
@@ -140,6 +153,7 @@ export function readBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promi
       size += chunk.length;
       if (size > maxBytes) {
         req.pause();
+        keepErrorGuardUntilClose(req);
         finishReject(new BodyTooLargeError());
         return;
       }

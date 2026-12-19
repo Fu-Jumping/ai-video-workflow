@@ -805,9 +805,10 @@ export async function resolveDanglingSettingRef(
       }
     }
 
+    const realRoot = await realpath(root);
     const snapshotId = `dangling-${Date.now()}-${randomUUID().slice(0, 8)}`;
-    const snapshotAbs = resolveAvwSafePath(root, SNAPSHOTS_DIR_NAME, "dangling-resolve", `${snapshotId}.json`);
-    const snapshotRelPath = path.relative(root, snapshotAbs).replace(/\\/gu, "/");
+    const snapshotAbs = resolveAvwSafePath(realRoot, SNAPSHOTS_DIR_NAME, "dangling-resolve", `${snapshotId}.json`);
+    const snapshotRelPath = path.relative(realRoot, snapshotAbs).replace(/\\/gu, "/");
     await mkdir(path.dirname(snapshotAbs), { recursive: true });
     await atomicWriteFile(
       snapshotAbs,
@@ -827,10 +828,9 @@ export async function resolveDanglingSettingRef(
           contentBefore: item.before,
         })),
       }, null, 2)}\n`,
-      { allowedRoot: root },
+      { allowedRoot: realRoot },
     );
 
-    const realRoot = await realpath(root);
     for (const item of pendingWrites) {
       const dest = await structureStorePath(root, item.relPath);
       await atomicWriteFile(dest, item.after, { allowedRoot: realRoot });
@@ -1064,9 +1064,10 @@ export async function updateShotSettingRef(
 
     let snapshotRelPath: string | null = null;
     if (pendingWrites.length > 0) {
+      const realRoot = await realpath(root);
       const snapshotId = `setting-ref-${Date.now()}-${randomUUID().slice(0, 8)}`;
-      const snapshotAbs = resolveAvwSafePath(root, SNAPSHOTS_DIR_NAME, "storyboard-refs", `${snapshotId}.json`);
-      snapshotRelPath = path.relative(root, snapshotAbs).replace(/\\/gu, "/");
+      const snapshotAbs = resolveAvwSafePath(realRoot, SNAPSHOTS_DIR_NAME, "storyboard-refs", `${snapshotId}.json`);
+      snapshotRelPath = path.relative(realRoot, snapshotAbs).replace(/\\/gu, "/");
       await mkdir(path.dirname(snapshotAbs), { recursive: true });
       await atomicWriteFile(
         snapshotAbs,
@@ -1085,10 +1086,9 @@ export async function updateShotSettingRef(
             contentBefore: item.before,
           })),
         }, null, 2)}\n`,
-        { allowedRoot: root },
+        { allowedRoot: realRoot },
       );
 
-      const realRoot = await realpath(root);
       for (const item of pendingWrites) {
         const dest = await structureStorePath(root, item.relPath);
         await atomicWriteFile(dest, item.after, { allowedRoot: realRoot });
