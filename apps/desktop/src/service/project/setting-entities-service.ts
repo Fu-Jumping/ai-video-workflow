@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile, realpath, unlink } from "node:fs/promises";
+import { lstat, readFile, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 
@@ -940,7 +940,19 @@ export async function createStep2SettingEntity(
 
   return withProjectWriteLock(root, async () => {
     const absPath = path.join(root, spec.relPath);
-    const contentBefore = await readFile(absPath, "utf8").catch(() => null);
+    let contentBefore: string | null = null;
+    let fileExistedBefore = false;
+    try {
+      await lstat(absPath);
+      fileExistedBefore = true;
+      contentBefore = await readFile(absPath, "utf8");
+    } catch (error: unknown) {
+      if (!fileExistedBefore && (error as { code?: string }).code === "ENOENT") {
+        fileExistedBefore = false;
+      } else {
+        throw error;
+      }
+    }
     let created: Awaited<ReturnType<typeof createStep2SettingEntryUnlocked>>;
     let finalSha256: string;
     let verified = false;
@@ -977,9 +989,9 @@ export async function createStep2SettingEntity(
       verified = true;
     } catch (error) {
       if (!verified) {
-        if (contentBefore === null) {
+        if (!fileExistedBefore) {
           await unlink(absPath).catch(() => undefined);
-        } else {
+        } else if (contentBefore !== null) {
           await atomicWriteFile(absPath, contentBefore, { allowedRoot: root }).catch(() => undefined);
         }
         await syncBaselineAfterDesktopWrite(root, [spec.relPath]).catch(() => undefined);
@@ -993,7 +1005,7 @@ export async function createStep2SettingEntity(
       operation: "create",
       entityId: created.entity.entityId,
       relPath: created.relPath,
-      existedBefore: contentBefore !== null,
+      existedBefore: fileExistedBefore,
       contentBefore,
     });
 

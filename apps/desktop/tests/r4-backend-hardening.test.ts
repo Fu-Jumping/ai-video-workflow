@@ -493,6 +493,15 @@ describe("Round 4 后端安全、结构、设定与编解码加固", () => {
       createStep2SettingEntity(fixture.projectRoot, { category: "prop", name: "茶壶" }),
     ).rejects.toThrow();
     expect(await readFile(propPath, "utf8")).toBe(badPropContent);
+
+    // 非 ENOENT 读取失败（如目标路径是不可读取的目录或损坏软链）不得被当作不存在而误删
+    const stylePath = path.join(fixture.projectRoot, "02_世界设定", "风格设定.md");
+    await rm(stylePath, { force: true });
+    await mkdir(stylePath, { recursive: true });
+    await expect(
+      createStep2SettingEntity(fixture.projectRoot, { category: "style", name: "水墨" }),
+    ).rejects.toThrow();
+    expect(existsSync(stylePath)).toBe(true);
   });
 
   it("P1-8: syncShotReferenceOrder 遇到损坏 shot-overrides.json 抛出 409 且不清空文件", async () => {
