@@ -290,17 +290,18 @@ async function baseViewIndex(vaultRoot: string, files: string[]): Promise<Map<st
 }
 
 function readFrontmatter(content: string): Record<string, string> | null {
-  if (!content.startsWith("---\n")) {
+  const normalized = content.replace(/\r\n/g, "\n");
+  if (!normalized.startsWith("---\n")) {
     return null;
   }
-  const end = content.indexOf("\n---\n", 4);
+  const end = normalized.indexOf("\n---\n", 4);
   if (end === -1) {
     return null;
   }
-  const frontmatter = content.slice(4, end);
+  const frontmatter = normalized.slice(4, end);
   const values: Record<string, string> = {};
-  for (const line of frontmatter.split(/\r?\n/)) {
-    const match = line.match(/^([^:\r\n]+):\s*(.*)$/u);
+  for (const line of frontmatter.split("\n")) {
+    const match = line.match(/^([^:\n]+):\s*(.*)$/u);
     if (match) {
       values[match[1]] = match[2].replace(/^"|"$/g, "");
     }

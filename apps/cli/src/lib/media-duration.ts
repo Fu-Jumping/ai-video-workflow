@@ -28,14 +28,21 @@ function readBoxHeader(fd: number, offset: number, fileEnd: number): BoxHeader |
   const type = header.toString("latin1", 4, 8);
   let bodyStart = offset + BOX_HEADER_SIZE;
   if (totalSize === LARGE_SIZE_SUFFIX) {
+    if (bodyStart + 8 > fileEnd) return null;
     const large = Buffer.alloc(8);
     if (fs.readSync(fd, large, 0, 8, bodyStart) < 8) return null;
     const high = BigInt(large.readUInt32BE(0));
     const low = BigInt(large.readUInt32BE(4));
-    totalSize = Number((high << 32n) | low);
+    const size64 = (high << 32n) | low;
+    if (size64 > BigInt(fileEnd - offset)) return null;
+    const sizeNumber = Number(size64);
+    if (!Number.isSafeInteger(sizeNumber)) return null;
+    totalSize = sizeNumber;
     bodyStart += 8;
   } else if (totalSize === 0) {
     totalSize = fileEnd - offset;
+  } else if (totalSize > fileEnd - offset) {
+    return null;
   }
   if (totalSize < bodyStart - offset) return null;
   return { type, totalSize, bodyStart, bodySize: offset + totalSize - bodyStart };
@@ -77,12 +84,14 @@ export function mp4DurationSeconds(filePath: string): number | undefined {
         if (version === 1) {
           if (mvhd.length < 32) return undefined;
           const timescale = mvhd.readUInt32BE(20);
-          const duration = Number(mvhd.readBigUInt64BE(24));
-          return timescale > 0 ? duration / timescale : undefined;
+          const rawDuration = mvhd.readBigUInt64BE(24);
+          if (timescale <= 0 || rawDuration === 0n) return undefined;
+          const duration = Number(rawDuration);
+          return Number.isFinite(duration) ? duration / timescale : undefined;
         }
         const timescale = mvhd.readUInt32BE(12);
         const duration = mvhd.readUInt32BE(16);
-        return timescale > 0 ? duration / timescale : undefined;
+        return timescale > 0 && duration > 0 ? duration / timescale : undefined;
       }
       offset += header.totalSize;
     }

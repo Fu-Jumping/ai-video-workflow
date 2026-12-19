@@ -12,7 +12,19 @@ function asJson(value: unknown): string {
 }
 
 function projectHandoffMarkdown(context: McpProjectContext): string {
-  const shotLines = context.shots.map((shot) => `- ${shot.id}: ${shot.sourcePaths.storyboard}, ${shot.sourcePaths.imagePrompt}, ${shot.sourcePaths.videoPrompt}`);
+  const shotLines = context.shots.map((shot) => {
+    const keyframePaths = shot.sourcePaths.imagePrompts.length > 0
+      ? shot.sourcePaths.imagePrompts
+      : shot.sourcePaths.imagePrompt
+        ? [shot.sourcePaths.imagePrompt]
+        : [];
+    const paths = [
+      shot.sourcePaths.storyboard,
+      ...keyframePaths,
+      shot.sourcePaths.videoPrompt
+    ].filter((item) => item.length > 0);
+    return `- ${shot.id}: ${paths.join(", ")}`;
+  });
   return [
     "# AI 视频工作流智能体交接",
     "",

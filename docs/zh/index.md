@@ -4,6 +4,7 @@
 
 - 用 `official-ai-video` 作为默认官方教学 pack。
 - 用 CLI 做初始化、同步、校验、诊断和脚手架生成。
+- 支持桌面端工作台 AVW Desktop `v0.1.0`（Windows LGPL 构建由 `.github/workflows/build-ffmpeg-lgpl.yml` 生成草稿发行物）以及敏捷直出视频与单镜关键帧灵活切换（D63：`workflow.profile: standard | agile`、`workflow.keyframe_mode: all | on_demand | skip`）。
 - 用文档站理解工作流、模型与渠道接入和扩展方式。
 
 ## 继续阅读
@@ -18,6 +19,9 @@
 - [Adapter 边界](./contributors/adapter-boundaries.md)
 - [智能体 Adapter Contract](./contributors/agent-adapter-contract.md)
 - [跨智能体工作目录](./contributors/cross-agent-workspace.md)
+- [LibTV 素材 Adapter](./contributors/libtv-asset-adapter.md)
 - [MCP adapter](./contributors/mcp-adapter.md)
 - [Obsidian Vault 投影](./contributors/obsidian-vault-projection.md)
+- [测试](./contributors/testing.md)
+- [发布流程](./contributors/release-process.md)
 - [v0.2 路线图](./contributors/roadmap-v0.2.md)

@@ -1,7 +1,7 @@
 import fs from "fs-extra";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createProject } from "../src/lib/init.js";
 import { inspectProjectReferences } from "../src/lib/media-backup.js";
@@ -21,6 +21,7 @@ const mediaDir = "02_世界设定/_媒体/角色";
 const identity: MediaIdentity = { category: "character", objectId: "角色-001", purpose: "三视图", mediaDir };
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(tempRoots.splice(0).map((dir) => fs.remove(dir)));
 });
 
@@ -186,5 +187,62 @@ describe("阶段二：media prune 安全瘦身", () => {
   test("非法 keepRecentVersions 报错", async () => {
     const projectRoot = await makeProject();
     await expect(runPrune({ projectRoot, keepRecentVersions: -1 })).rejects.toThrow(/非负整数/u);
+  });
+
+  test("拒绝删除符号链接或 realpath 逃逸项目根的文件，并兼容 Windows 盘符大小写差异", async () => {
+    const projectRoot = await makeProject();
+    const rejected = await seedFile(projectRoot, 1);
+    const targetPath = path.join(projectRoot, mediaDir, rejected);
+    await writeMediaRecord(projectRoot, {
+      identity,
+      displayName: "角色-001 三视图",
+      source: "generated",
+      candidates: [candidate(rejected, 1, { reviewStatus: "rejected" })],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    });
+
+    // 1. lstat 报符号链接时必须跳过且不删除。
+    const origLstat = fs.lstat.bind(fs);
+    const lstatSpy = vi.spyOn(fs, "lstat").mockImplementation(async (p: Parameters<typeof fs.lstat>[0]) => {
+      const st = await origLstat(p);
+      if (path.resolve(String(p)).toLowerCase() === path.resolve(targetPath).toLowerCase()) {
+        return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { isSymbolicLink: () => true });
+      }
+      return st;
+    });
+    const symlinkResult = await runPrune({ projectRoot });
+    expect(symlinkResult.items).toEqual([]);
+    expect(symlinkResult.skipped.some((line) => line.includes("符号链接"))).toBe(true);
+    expect(await fs.pathExists(targetPath)).toBe(true);
+    lstatSpy.mockRestore();
+
+    // 2. realpath 指向项目外时必须跳过且不删除。
+    const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "avw-media-prune-outside-"));
+    tempRoots.push(outsideDir);
+    const outsideFile = path.join(outsideDir, rejected);
+    await fs.outputFile(outsideFile, "outside");
+    const origRealpath = fs.realpath.bind(fs);
+    const realpathSpy = vi.spyOn(fs, "realpath").mockImplementation(async (p: Parameters<typeof fs.realpath>[0]) => {
+      if (path.resolve(String(p)).toLowerCase() === path.resolve(targetPath).toLowerCase()) {
+        return outsideFile;
+      }
+      return origRealpath(p);
+    });
+    const escapeResult = await runPrune({ projectRoot });
+    expect(escapeResult.items).toEqual([]);
+    expect(escapeResult.skipped.some((line) => line.includes("不在项目内"))).toBe(true);
+    expect(await fs.pathExists(targetPath)).toBe(true);
+    realpathSpy.mockRestore();
+
+    // 3. Windows 盘符大小写不同仍能识别为项目内文件并正常清理。
+    const casedRoot =
+      process.platform === "win32" && /^[A-Za-z]:/u.test(projectRoot)
+        ? (projectRoot[0] === projectRoot[0].toUpperCase() ? projectRoot[0].toLowerCase() : projectRoot[0].toUpperCase()) +
+          projectRoot.slice(1)
+        : projectRoot;
+    const okResult = await runPrune({ projectRoot: casedRoot });
+    expect(okResult.items).toHaveLength(1);
+    expect(await fs.pathExists(targetPath)).toBe(false);
   });
 });

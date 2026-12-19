@@ -2,7 +2,11 @@ import fs from "fs-extra";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import type { LibTvBackend } from "./backend.js";
-import { buildLibTvPlan } from "./assets.js";
+import { buildLibTvPlan, shotRequiresApprovedKeyframe } from "./assets.js";
+import { CliUserError } from "../cli-errors.js";
+import { effectiveKeyframeMode } from "../constants.js";
+import { resolveContentMode } from "../content-tree.js";
+import { readProjectConfig } from "../project-config.js";
 import { runNodeGeneration, LibTvGenerationError } from "./execution.js";
 import { readState, readBinding, requireBinding, writeState } from "./project-binding.js";
 import { classifyLibTvGenerationError, describeLibTvFailureClass } from "./failures.js";
@@ -190,11 +194,14 @@ async function loadNodeOrThrow(backend: LibTvBackend, projectUuid: string, nodeI
   return node;
 }
 
-export async function applyPlan(projectRoot: string, backend: LibTvBackend, options: LibTvApplyOptions = {}): Promise<{ actions: string[]; state: LibTvState; summary: LibTvApplySummary }> {
+export async function applyPlan(projectRoot: string, backend: LibTvBackend | undefined, options: LibTvApplyOptions = {}): Promise<{ actions: string[]; state: LibTvState; summary: LibTvApplySummary }> {
   // --dry-run 与 plan 同口径：未绑定画布也能出预演计划（I3）；真实执行路径仍要求绑定。
   const isDryRun = options.dryRun === true;
   const bound = isDryRun ? null : await requireBinding(projectRoot);
   const requestedBinding = isDryRun ? await readBinding(projectRoot) : bound;
+  const { config } = await readProjectConfig(projectRoot);
+  const keyframeMode = effectiveKeyframeMode(config);
+  const contentTreeMode = (await resolveContentMode(projectRoot)).mode === "content-tree";
   const plan = filterLibTvPlanByTargets(await buildLibTvPlan(projectRoot), options.targets);
   const locations: LibTvMediaLocations = await buildLibTvMediaLocations(projectRoot);
   const previous = await readState(projectRoot);
@@ -234,6 +241,9 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend, opti
 
   // 真实执行路径：上面未走 dry-run 分支时，bound 来自 requireBinding，必有绑定。
   const binding = bound!;
+  if (!backend) {
+    throw new CliUserError("非 dry-run 执行需要可用的 LibTV backend。");
+  }
 
   // Ensure shot groups.
   if (only.includes("keyframes") || only.includes("videos")) {
@@ -511,11 +521,19 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend, opti
         continue;
       }
 
+      const shotHasPlannedKeyframes = plan.keyframes.some(
+        (item) => item.groupId === video.groupId && item.shotId === video.shotId
+      );
       const matchingKeyframes = state.keyframes.filter(
         (item) => item.groupId === video.groupId && item.shotId === video.shotId
       );
+      const requireApprovedKeyframe = shotRequiresApprovedKeyframe(
+        shotHasPlannedKeyframes,
+        keyframeMode,
+        contentTreeMode
+      );
       const keyframeApproved = matchingKeyframes.some(isKeyframeApproved);
-      if (!keyframeApproved) {
+      if (requireApprovedKeyframe && !keyframeApproved) {
         videoSummary.skipped += 1;
         actions.push(`跳过视频 ${key}：关键帧未通过人工审核`);
         continue;

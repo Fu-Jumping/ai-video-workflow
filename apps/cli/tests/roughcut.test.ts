@@ -7,6 +7,7 @@ import { renderAutoBlock, renderManualBlock } from "../src/lib/content-tree.js";
 import { createProject } from "../src/lib/init.js";
 import { mediaOutputDirectory, mediaRecordPath, renderMediaRecord, verifyMediaRecords, type MediaCandidateRecord, type MediaIdentity, type MediaRecord } from "../src/lib/media-records.js";
 import { checkRoughCutPlan, exportMediaPack, mediaPackSegmentDirectoryName, refreshRoughCutPlan, ROUGH_CUT_PLAN_FILE, rowShotObjectId } from "../src/lib/roughcut.js";
+import { buildDraftPlan } from "../src/lib/jianying-draft.js";
 import { syncProject } from "../src/lib/sync.js";
 import type { VerificationIssue } from "../src/lib/types.js";
 
@@ -369,5 +370,53 @@ describe("roughcut 插镜编号排序与自由草稿目录名安全化（F-P1-18
       "shot-007a",
       "shot-010"
     ]);
+  });
+
+  test("冻结目录 candidate.mediaDir 可解析时长/导出/草稿，缺文件时 exportMediaPack 返回 ok:false，新镜头排在手改大序号之后", async () => {
+    const projectRoot = await createContentProject();
+    await seedShot(projectRoot, "镜头-001", 1, "镜头1");
+    const frozenDir = "05_视频提示词/场-001_旧场名/镜头组-001_旧组名/_媒体";
+    const fileName = "镜头-001_旧组名_v001_c01.mp4";
+    await fs.outputFile(path.join(projectRoot, ...frozenDir.split("/"), fileName), minimalMp4(2500));
+    await seedVideoRecord(
+      projectRoot,
+      "镜头-001",
+      [candidate({ fileName, reviewStatus: "accepted", mediaDir: frozenDir })],
+      fileName
+    );
+
+    const planned = await refreshRoughCutPlan(projectRoot);
+    expect(planned.rows[0]?.durationSeconds).toBeCloseTo(2.5, 6);
+
+    const frozenOut = path.join(path.dirname(projectRoot), "pack-frozen");
+    const packed = await exportMediaPack(projectRoot, frozenOut);
+    expect(packed.ok).toBe(true);
+    expect(await fs.pathExists(path.join(frozenOut, "01_镜头-001", fileName))).toBe(true);
+
+    const draftPlan = await buildDraftPlan(projectRoot, "frozen-draft");
+    expect(draftPlan.segments).toHaveLength(1);
+    expect(draftPlan.segments[0]?.sourceAbsolutePath.replace(/\\/gu, "/")).toContain(frozenDir);
+
+    // 删除物理文件后，exportMediaPack 必须返回 ok:false 且记录缺文件 issue 与真实冻结目录路径。
+    await fs.remove(path.join(projectRoot, ...frozenDir.split("/"), fileName));
+    const missingOut = path.join(path.dirname(projectRoot), "pack-missing-file");
+    const missingRes = await exportMediaPack(projectRoot, missingOut);
+    expect(missingRes.ok).toBe(false);
+    expect(missingRes.issues.some((issue) => issue.code === "media-pack-conflict")).toBe(true);
+    expect(missingRes.issues.map((issue) => issue.message).join("\n")).toContain(frozenDir);
+    const missingDraftPlan = await buildDraftPlan(projectRoot, "frozen-missing-draft");
+    // buildDraftPlan 时长探测失败时会跳过；直接用 row 指向缺失冻结目录场景也在 exportMediaPack 中已校验。
+    expect(missingDraftPlan.skipped.some((item) => item.shotKey.includes("镜头-001"))).toBe(true);
+
+    // 既有镜头手改大序号（5）后新增镜头-002：新镜头必须排在既有镜头之后。
+    const currentPlan = await readFile(projectRoot, ROUGH_CUT_PLAN_FILE);
+    await writeFile(
+      projectRoot,
+      ROUGH_CUT_PLAN_FILE,
+      currentPlan.replace("| 1 | 1 | 场-001/镜头组-001/镜头-001 |", "| 5 | 1 | 场-001/镜头组-001/镜头-001 |")
+    );
+    await seedShot(projectRoot, "镜头-002", 1, "镜头2");
+    const afterAdd = await refreshRoughCutPlan(projectRoot);
+    expect(afterAdd.rows.map((row) => rowShotObjectId(row.shotKey))).toEqual(["shot-001", "shot-002"]);
   });
 });

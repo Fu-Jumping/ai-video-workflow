@@ -146,11 +146,25 @@ function parsePositiveInteger(value: string | undefined, label: string, defaultV
     return defaultValue;
   }
   if (!/^\d+$/.test(value)) {
-    throw new Error(`Invalid ${label}: ${value}. Expected a positive integer.`);
+    throw new CliUserError(`Invalid ${label}: ${value}. Expected a positive integer.`);
+  }
+  const parsed = Number.parseInt(value, 10);
+  if (parsed <= 0) {
+    throw new CliUserError(`Invalid ${label}: ${value}. Expected a positive integer.`);
+  }
+  return parsed;
+}
+
+function parseNonNegativeInteger(value: string | undefined, label: string, defaultValue: number): number {
+  if (value === undefined) {
+    return defaultValue;
+  }
+  if (!/^\d+$/.test(value)) {
+    throw new CliUserError(`Invalid ${label}: ${value}. Expected a non-negative integer.`);
   }
   const parsed = Number.parseInt(value, 10);
   if (parsed < 0) {
-    throw new Error(`Invalid ${label}: ${value}. Expected a positive integer.`);
+    throw new CliUserError(`Invalid ${label}: ${value}. Expected a non-negative integer.`);
   }
   return parsed;
 }
@@ -425,10 +439,13 @@ program
     if (!result.ok && !options.strict && process.stdin.isTTY && process.stdout.isTTY) {
       const toAdd: Array<{ rule: string; scope?: string }> = [];
       for (const issue of result.issues) {
-        const answer = await confirm({
-          message: `将以下问题登记为已接受偏离？\n  ${issue.code}: ${issue.message}${issue.path ? ` (${issue.path})` : ""}`,
-          default: false
-        });
+        const answer = await runCliPrompt(
+          () => confirm({
+            message: `将以下问题登记为已接受偏离？\n  ${issue.code}: ${issue.message}${issue.path ? ` (${issue.path})` : ""}`,
+            default: false
+          }),
+          "交互提示已取消，未登记新的已接受偏离。"
+        );
         if (answer) {
           toAdd.push({ rule: issue.code, scope: issue.path });
         }
@@ -956,15 +973,19 @@ mediaCommand
   .option("--keep-recent <n>", "每条记录保留最近 N 轮（默认 0）", "0")
   .action((options) => runCliAction(async () => {
     if (options.dryRun !== true && options.yes !== true) {
-      await runCliPrompt(
+      const confirmed = await runCliPrompt(
         () => confirm({ message: "确认删除符合条件的本地素材文件？", default: false }),
         "非交互环境必须显式传 --yes 或 --dry-run。"
       );
+      if (!confirmed) {
+        console.log("已取消清理。");
+        return;
+      }
     }
     const result = await pruneMediaFiles({
       projectRoot: path.resolve(options.project),
       dryRun: options.dryRun === true,
-      keepRecentVersions: parsePositiveInteger(options.keepRecent, "keep-recent", 0)
+      keepRecentVersions: parseNonNegativeInteger(options.keepRecent, "keep-recent", 0)
     });
     console.log(renderMediaPruneSummary(result));
     if (options.dryRun) {

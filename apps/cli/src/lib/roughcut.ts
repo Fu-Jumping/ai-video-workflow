@@ -17,9 +17,11 @@ import {
 import { orderedShots } from "./content-assemble.js";
 import { mediaDurationSeconds } from "./media-duration.js";
 import {
+  candidateMediaDirectory,
   listMediaRecords,
   mediaIdentityCanonicalKey,
   mediaOutputDirectory,
+  resolveMediaFilePath,
   videoPurpose,
   type MediaIdentity,
   type MediaRecord
@@ -114,11 +116,12 @@ export async function buildRoughCutRows(projectRoot: string): Promise<{ rows: Ro
     records.set(mediaIdentityCanonicalKey(record.identity), record);
   }
 
-  const rows: RoughCutRow[] = orderedShots(tree).map((shot) => {
+  const rows: RoughCutRow[] = [];
+  for (const shot of orderedShots(tree)) {
     const current = currentVideoForShot(records, shot);
     let availability: RoughCutRow["availability"] = "missing";
     let videoFile: string | null = null;
-    // 取径与素材记录自检同源：按记录身份（如 镜头-001）拼目录，不再按镜头内部编号（shot-001）另找一路径。
+    // 取径与素材记录自检同源：按记录身份（如 镜头-001）拼目录，并优先使用冻结目录 candidate.mediaDir。
     let videoIdentity: MediaIdentity | null = null;
     let durationSeconds: number | undefined;
     if (current === null) {
@@ -141,11 +144,16 @@ export async function buildRoughCutRows(projectRoot: string): Promise<{ rows: Ro
         videoIdentity = current.record.identity;
       }
     }
-    if (videoFile !== null && videoIdentity !== null) {
-      const absPath = path.join(projectRoot, mediaOutputDirectory(videoIdentity), videoFile);
-      durationSeconds = mediaDurationSeconds(absPath);
+    if (videoFile !== null && videoIdentity !== null && current !== null) {
+      const currentCandidate = primaryMediaCandidate(current.record);
+      const absPath = currentCandidate
+        ? await resolveMediaFilePath(projectRoot, videoIdentity, currentCandidate, current.record.candidates)
+        : path.join(projectRoot, mediaOutputDirectory(videoIdentity), videoFile);
+      if (absPath) {
+        durationSeconds = mediaDurationSeconds(absPath);
+      }
     }
-    return {
+    rows.push({
       cutOrder: 0,
       watchOrder: shot.document.watchOrder ?? shot.document.shotNumber,
       shotKey: roughCutShotKey(shot),
@@ -156,13 +164,13 @@ export async function buildRoughCutRows(projectRoot: string): Promise<{ rows: Ro
       durationSeconds,
       startSeconds: undefined,
       endSeconds: undefined
-    };
-  });
+    });
+  }
   return { rows, issues };
 }
 
 function assignCutOrders(rows: RoughCutRow[], ordersByKey: Map<string, number>): RoughCutRow[] {
-  let nextOrder = 1;
+  let nextOrder = Math.max(0, ...ordersByKey.values()) + 1;
   const ordered = [...rows];
   // 先按旧表保留的手改顺序排，没有旧值的镜头按观看顺序接在后面。
   const withOld = ordered.filter((row) => ordersByKey.has(row.shotKey));
@@ -175,8 +183,12 @@ function assignCutOrders(rows: RoughCutRow[], ordersByKey: Map<string, number>):
       left.shotKey.localeCompare(right.shotKey)
   );
   for (const row of [...withOld, ...withoutOld]) {
-    row.cutOrder = ordersByKey.get(row.shotKey) ?? nextOrder;
-    nextOrder += 1;
+    if (ordersByKey.has(row.shotKey)) {
+      row.cutOrder = ordersByKey.get(row.shotKey)!;
+    } else {
+      row.cutOrder = nextOrder;
+      nextOrder += 1;
+    }
   }
   // 保证最终编号连续：按 cutOrder 排序后重编（手改跳号、重复在这里归一）。
   withOld.concat(withoutOld)
@@ -463,6 +475,10 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
   }
 
   await fs.ensureDir(outDir);
+  const records = new Map<string, MediaRecord>();
+  for (const record of await listMediaRecords(projectRoot)) {
+    records.set(mediaIdentityCanonicalKey(record.identity), record);
+  }
   const segments: MediaPackSegment[] = [];
   for (const segment of planned) {
     const row = segment.row;
@@ -470,18 +486,23 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
     await fs.ensureDir(segmentDir);
     const copiedFiles: string[] = [];
     if (row.videoFile !== null) {
-      // 与素材记录自检同源：优先用行上携带的记录身份取径；缺失时按 shotKey 的人读编号（镜头-NNN）回退。
+      // 与素材记录自检同源：优先用行上携带的记录身份与候选冻结目录取径；缺失时按默认输出目录回退。
       const fallbackObjectId = row.shotKey.split("/")[2] ?? row.shotKey;
       const identity =
         row.videoIdentity ?? { category: "video" as const, objectId: fallbackObjectId, purpose: videoPurpose };
-      const source = path.join(projectRoot, mediaOutputDirectory(identity), row.videoFile);
-      if (await fs.pathExists(source)) {
+      const record = records.get(mediaIdentityCanonicalKey(identity));
+      const candidate = record ? primaryMediaCandidate(record) : undefined;
+      const source = candidate
+        ? await resolveMediaFilePath(projectRoot, identity, candidate, record?.candidates ?? [])
+        : path.join(projectRoot, mediaOutputDirectory(identity), row.videoFile);
+      if (source && (await fs.pathExists(source))) {
         await fs.copy(source, path.join(segmentDir, row.videoFile));
         copiedFiles.push(row.videoFile);
       } else {
+        const expectedDir = candidate ? candidateMediaDirectory(identity, candidate) : mediaOutputDirectory(identity);
         issues.push({
           code: "media-pack-conflict",
-          message: "镜头「" + row.shotKey + "」的选用文件「" + row.videoFile + "」在项目里不存在（" + mediaOutputDirectory(identity) + "）；片段目录已建并写入缺文件说明。",
+          message: "镜头「" + row.shotKey + "」的选用文件「" + row.videoFile + "」在项目里不存在（" + expectedDir + "）；片段目录已建并写入缺文件说明。",
           path: segment.directoryName
         });
       }
@@ -508,7 +529,7 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
   await fs.writeFile(manifestPath, manifest, "utf8");
   const instructionsPath = path.join(outDir, "01_粗剪顺序说明.md");
   await fs.writeFile(instructionsPath, renderRoughCutInstructions(segments), "utf8");
-  return { ok: true, outDir, segments, manifestPath, instructionsPath, issues };
+  return { ok: issues.length === 0, outDir, segments, manifestPath, instructionsPath, issues };
 }
 
 /**

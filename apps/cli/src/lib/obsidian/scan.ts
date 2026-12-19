@@ -81,9 +81,9 @@ export async function scanProjectForObsidian(projectRoot: string): Promise<Obsid
 // 内容树是正文唯一事实源（content.format_version=1 时）。它不在 activeWorkflowSteps 里，
 // 必须单独扫描并投影，否则内容树页面在观看层里不存在，索引页指向它们的链接全部失效。
 const contentStoryboardFilePattern = /^(?:分镜[-_ ]?\d+|00_镜头[-_ ]?\d+[a-z]?(?:[_-][^\r\n]+)?)\.md$/iu;
-// 只有「分镜-NN.md」会声明关键帧小节；镜头汇总文件不参与。
-const contentStoryboardOnlyFilePattern = /^分镜[-_ ]?\d+\.md$/iu;
-const keyframeHeadingPattern = /^####\s*关键帧\s*(\d+)\s*$/iu;
+// 分镜文件与单文件镜头汇总（00_镜头-NNN*.md）都可能声明关键帧小节。
+const contentStoryboardOnlyFilePattern = /^(?:分镜[-_ ]?\d+|00_镜头[-_ ]?\d+[a-z]?(?:[_-][^\r\n]+)?)\.md$/iu;
+const keyframeHeadingPattern = /^#{2,5}\s*关键帧\s*0*(\d{1,3})\s*$/u;
 
 /** 从分镜正文里读出 `#### 关键帧 01` 声明，转成内部 id keyframe-01。 */
 function keyframeIdsFromContent(content: string): string[] {

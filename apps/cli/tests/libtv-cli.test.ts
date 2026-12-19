@@ -203,7 +203,7 @@ describe("libtv CLI", () => {
     // 而不是凭据错误（门禁文案本身可验证）；带旗标时才走到凭据加载并报凭据错误。
     const emptyConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-empty-credentials-"));
     tempRoots.push(emptyConfigDir);
-    const env = { ...process.env, LIBTV_CONFIG_DIR: emptyConfigDir };
+    const env: NodeJS.ProcessEnv = { ...process.env, LIBTV_CONFIG_DIR: emptyConfigDir };
 
     const gateFailure = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
       const child = spawn(process.execPath, [entry, "libtv", "apply", "--project", projectRoot, "--only", "keyframes"], {
@@ -476,6 +476,127 @@ describe("libtv CLI", () => {
       if (prevConfigDir === undefined) delete process.env.LIBTV_CONFIG_DIR;
       else process.env.LIBTV_CONFIG_DIR = prevConfigDir;
     }
+  });
+
+  test("libtv verify (local) and libtv apply --dry-run do not require credentials", { timeout: 30000 }, async () => {
+    const cliRoot = path.resolve(__dirname, "..");
+    const entry = await buildCliToTemp(cliRoot);
+    const repoRoot = path.resolve(cliRoot, "..", "..");
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-nocreds-"));
+    const emptyConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-nocreds-cfg-"));
+    tempRoots.push(projectRoot, emptyConfigDir);
+    await fs.copy(path.join(repoRoot, "examples", "官方示例-云上早市"), projectRoot);
+    await writeBinding(projectRoot, { projectUuid: "mock-project" });
+    const env: NodeJS.ProcessEnv = { ...process.env, LIBTV_CONFIG_DIR: emptyConfigDir };
+    delete env.LIBTV_TOKEN;
+    delete env.LIBTV_USER_UUID;
+
+    const run = (args: string[]) =>
+      new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+        const child = spawn(process.execPath, [entry, ...args], { env, stdio: ["pipe", "pipe", "pipe"] });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+        child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+        child.stdin.end();
+        child.on("close", (code) => resolve({ code: code ?? 0, stdout, stderr }));
+      });
+
+    const dryRunRes = await run(["libtv", "apply", "--dry-run", "--project", projectRoot]);
+    expect(dryRunRes.code).toBe(0);
+    expect(dryRunRes.stdout).toContain("[dry-run]");
+    expect(dryRunRes.stderr).not.toContain("未找到 LibTV 登录凭据");
+
+    const verifyRes = await run(["libtv", "verify", "--project", projectRoot]);
+    expect(verifyRes.stderr).not.toContain("未找到 LibTV 登录凭据");
+    expect(verifyRes.stdout + verifyRes.stderr).not.toContain("未找到 LibTV 登录凭据");
+  });
+
+  test("media prune cancels cleanly on confirm=false and parsePositiveInteger rejects 0", { timeout: 30000 }, async () => {
+    const cliRoot = path.resolve(__dirname, "..");
+    const entry = await buildCliToTemp(cliRoot);
+    const { pathToFileURL } = await import("node:url");
+    const { createProject } = await import("../src/lib/init.js");
+    const { mediaFileSha256, writeMediaRecord } = await import("../src/lib/media-records.js");
+
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "avw-cli-safety-"));
+    tempRoots.push(root);
+    await createProject({
+      targetRoot: root,
+      projectName: "prune-cancel",
+      pack: "official-ai-video",
+      ide: "codex",
+      imagePlatform: "openai",
+      videoPlatform: "seedance"
+    });
+    const projectRoot = path.join(root, "prune-cancel");
+    const mediaDir = "02_世界设定/_媒体/角色";
+    const fileName = "角色-001_三视图_v001_c01.png";
+    const filePath = path.join(projectRoot, mediaDir, fileName);
+    await fs.outputFile(filePath, "rejected-bytes");
+    await writeMediaRecord(projectRoot, {
+      identity: { category: "character", objectId: "角色-001", purpose: "三视图", mediaDir },
+      displayName: "角色-001 三视图",
+      source: "generated",
+      candidates: [
+        {
+          version: 1,
+          candidate: 1,
+          fileName,
+          platformStatus: "completed",
+          downloadStatus: "downloaded",
+          reviewStatus: "rejected",
+          selected: false,
+          bytes: "rejected-bytes".length,
+          sha256: mediaFileSha256("rejected-bytes"),
+          mediaDir
+        }
+      ],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    });
+
+    // Simulate TTY Enter (default false) on bundled CLI entrypoint.
+    const harness = [
+      'Object.defineProperty(process.stdin, "isTTY", { value: true });',
+      'Object.defineProperty(process.stdout, "isTTY", { value: true });',
+      'process.stdin.setRawMode = () => process.stdin;',
+      'process.argv = [process.execPath, process.env.AVW_ENTRY, "media", "prune", "--project", process.env.AVW_PROJECT];',
+      'const mod = import(process.env.AVW_ENTRY_URL);',
+      'setTimeout(() => { process.stdin.emit("data", Buffer.from("\\r")); }, 80);',
+      'await mod;'
+    ].join("\n");
+    const cancelRes = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+      const child = spawn(process.execPath, ["--input-type=module", "-e", harness], {
+        env: {
+          ...process.env,
+          AVW_ENTRY: entry,
+          AVW_ENTRY_URL: pathToFileURL(entry).href,
+          AVW_PROJECT: projectRoot
+        },
+        stdio: ["pipe", "pipe", "pipe"]
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+      child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+      child.on("close", (code) => resolve({ code: code ?? 0, stdout, stderr }));
+    });
+    expect(cancelRes.code).toBe(0);
+    expect(cancelRes.stdout).toContain("已取消清理。");
+    expect(await fs.pathExists(filePath)).toBe(true);
+
+    // media prune --keep-recent 0 (default non-negative) still works in --dry-run.
+    const keepZeroRes = await runCli(entry, ["media", "prune", "--project", projectRoot, "--dry-run", "--keep-recent", "0"]);
+    expect(keepZeroRes.stdout).toContain("废片清理预览");
+
+    // research ingest --comment-limit 0 must fail cleanly with CliUserError (no stack trace).
+    const badLimit = await runCliWithClosedStdin(entry, [
+      "research", "ingest", "--project", projectRoot, "--source", "https://example.com", "--comment-limit", "0", "--dry-run"
+    ]);
+    expect(badLimit.code).not.toBe(0);
+    expect(badLimit.stderr).toContain("positive integer");
+    expect(badLimit.stderr).not.toMatch(/^\s+at /m);
   });
 
 });

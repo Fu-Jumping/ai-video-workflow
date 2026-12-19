@@ -796,9 +796,8 @@ function verifyShotGraphContract(
         path: shot.storyboard.relPath
       });
     }
-    // 内容树允许整镜没有独立关键帧（分镜里显式写明「本段没有单独关键帧」），
-    // 所以下限按内容树口径放到 0；上限仍是 min(4, max(分镜数, 1))，不重新定值。
-    const keyframeFloor = contentTreeMode || keyframeMode === "on_demand" ? 0 : 1;
+    // 内容树、on_demand 与 skip 模式都允许整镜没有独立关键帧（0 帧）；上限仍是 min(4, max(分镜数, 1))，不重新定值。
+    const keyframeFloor = contentTreeMode || keyframeMode === "on_demand" || keyframeMode === "skip" ? 0 : 1;
     const keyframeCeiling = Math.min(4, Math.max(segments.length, 1));
     if (requireKeyframes && (shot.imagePrompts.length < keyframeFloor || shot.imagePrompts.length > keyframeCeiling)) {
       pushIssue(issues, {
@@ -807,35 +806,34 @@ function verifyShotGraphContract(
         path: shot.storyboard.relPath
       });
     }
-    if (!requireKeyframes || shot.imagePrompts.length < 1) {
-      continue;
-    }
-    for (const imagePrompt of shot.imagePrompts) {
-      const mappedSegment = keyframeMappedSegment(imagePrompt.content);
-      // 元信息里的人读编号（镜头组-001 / 镜头-001）与内部标识（group-001 / shot-001）指向同一实体：
-      // 两种写法都接受，旧项目无需迁移，新项目按人读编号生成也能通过同一映射校验。
-      const declaredGroup = imagePrompt.content
-        .match(/镜头组\s*[：:]\s*((?:group|镜头组)-\d{3})/iu)?.[1]
-        ?.toLowerCase()
-        .replace(/^镜头组-/u, "group-");
-      const declaredShot = imagePrompt.content
-        .match(/镜头编号\s*[：:]\s*((?:shot|镜头)-\d{3}[a-z]?)/iu)?.[1]
-        ?.toLowerCase()
-        .replace(/^镜头-/u, "shot-");
-      const hasMoment = /关键时刻\s*[：:]\s*\S+/u.test(imagePrompt.content);
-      if (
-        !imagePrompt.keyframeId ||
-        !mappedSegment ||
-        !segments.includes(mappedSegment) ||
-        declaredGroup !== shot.groupId ||
-        declaredShot !== shot.id ||
-        !hasMoment
-      ) {
-        pushIssue(issues, {
-          code: "invalid-keyframe-mapping",
-          message: `Keyframe must declare matching 镜头组、镜头编号、对应分镜和关键时刻 for ${shot.id}`,
-          path: imagePrompt.relPath
-        });
+    if (requireKeyframes && shot.imagePrompts.length > 0) {
+      for (const imagePrompt of shot.imagePrompts) {
+        const mappedSegment = keyframeMappedSegment(imagePrompt.content);
+        // 元信息里的人读编号（镜头组-001 / 镜头-001）与内部标识（group-001 / shot-001）指向同一实体：
+        // 两种写法都接受，旧项目无需迁移，新项目按人读编号生成也能通过同一映射校验。
+        const declaredGroup = imagePrompt.content
+          .match(/镜头组\s*[：:]\s*((?:group|镜头组)-\d{3})/iu)?.[1]
+          ?.toLowerCase()
+          .replace(/^镜头组-/u, "group-");
+        const declaredShot = imagePrompt.content
+          .match(/镜头编号\s*[：:]\s*((?:shot|镜头)-\d{3}[a-z]?)/iu)?.[1]
+          ?.toLowerCase()
+          .replace(/^镜头-/u, "shot-");
+        const hasMoment = /关键时刻\s*[：:]\s*\S+/u.test(imagePrompt.content);
+        if (
+          !imagePrompt.keyframeId ||
+          !mappedSegment ||
+          !segments.includes(mappedSegment) ||
+          declaredGroup !== shot.groupId ||
+          declaredShot !== shot.id ||
+          !hasMoment
+        ) {
+          pushIssue(issues, {
+            code: "invalid-keyframe-mapping",
+            message: `Keyframe must declare matching 镜头组、镜头编号、对应分镜和关键时刻 for ${shot.id}`,
+            path: imagePrompt.relPath
+          });
+        }
       }
     }
     if (shot.videoPrompt) {
@@ -1134,7 +1132,10 @@ async function verifyStep3Step4Traceability(
     }
     const linkedPaths = linkedStepFiles(shot.storyboard, 4);
     if (linkedPaths.length === 0) {
-      if (keyframeMode === "on_demand" && shot.imagePrompts.length === 0 && /按需|画布.*自生|无独立关键帧|无关键帧/u.test(content)) {
+      if (
+        (keyframeMode === "skip" && shot.imagePrompts.length === 0) ||
+        (keyframeMode === "on_demand" && shot.imagePrompts.length === 0 && /按需|画布.*自生|无独立关键帧|无关键帧/u.test(content))
+      ) {
         continue;
       }
       pushIssue(issues, {
@@ -1711,6 +1712,7 @@ async function verifyContentTree(
   if (step === undefined || step >= 4) {
     const materialIndex = await loadMaterialIndex(projectRoot);
     const keyframeMode = effectiveKeyframeMode(config);
+    const hasStep4Files = shotGraph.files.some((file) => file.step === 4);
     const pathConflicts = step4PathConflicts(tree);
     await checkExecutionFileFreshness(
       projectRoot,
@@ -1720,7 +1722,7 @@ async function verifyContentTree(
       issues,
       pathConflicts,
       {
-        includeStep4: keyframeMode !== "skip",
+        includeStep4: keyframeMode !== "skip" || hasStep4Files,
         includeStep5: step === undefined || step >= 5
       }
     );
@@ -1924,13 +1926,15 @@ export async function verifyProject({
   const contentMode = await resolveContentMode(projectRoot);
   const contentTreeMode = contentMode.mode === "content-tree";
   const shotGraph = step === undefined || step >= 3 ? await buildShotGraph(projectRoot) : { groups: [], shots: [], files: [], ungroupedShotFiles: [], duplicateShotFiles: [], groupMismatches: [] };
+  const hasStep4Files = shotGraph.files.some((file) => file.step === 4);
+  const checkStep4 = (step === undefined || step >= 4) && (keyframeMode !== "skip" || hasStep4Files);
   if (step === undefined || step >= 3) {
-    const requireKeyframes = (step === undefined || step >= 4) && keyframeMode !== "skip";
+    const requireKeyframes = checkStep4;
     verifyShotGraphContract(shotGraph, issues, requireKeyframes, contentTreeMode, keyframeMode);
     await verifyContentTree(projectRoot, shotGraph, issues, singleFileShot, step);
     await verifyStep2DeclaredAssetUsage(projectRoot, shotGraph, issues);
   }
-  if ((step === undefined || step >= 4) && keyframeMode !== "skip") {
+  if (checkStep4) {
     await verifyStep4(shotGraph, issues, {
       keyframeMode,
       imagePlatform: config?.platforms.image.default
@@ -1941,7 +1945,7 @@ export async function verifyProject({
     await verifyStep3Step4Traceability(projectRoot, shotGraph, issues, contentTreeMode, keyframeMode);
   }
   if (step === undefined || step >= 5) {
-    if (keyframeMode !== "skip") {
+    if (keyframeMode !== "skip" || hasStep4Files) {
       await verifyStep4Step5ReferenceAssets(shotGraph, issues);
     }
     await verifyStep5NegativeConstraints(shotGraph, issues);

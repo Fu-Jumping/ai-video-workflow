@@ -48,10 +48,29 @@ function toPosix(value: string): string {
   return value.split(path.sep).join("/");
 }
 
+function normalizeForContainment(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 function isInsideProject(projectRoot: string, filePath: string): boolean {
-  const root = path.resolve(projectRoot);
-  const absolute = path.resolve(filePath);
-  return absolute === root || absolute.startsWith(root + path.sep);
+  const root = normalizeForContainment(projectRoot);
+  const absolute = normalizeForContainment(filePath);
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+  return absolute === root || absolute.startsWith(prefix);
+}
+
+async function isStrictlyInsideRealProject(projectRootReal: string, filePath: string): Promise<boolean> {
+  try {
+    const stat = await fs.lstat(filePath);
+    if (stat.isSymbolicLink()) return false;
+    const realFile = normalizeForContainment(await fs.realpath(filePath));
+    const realRoot = normalizeForContainment(projectRootReal);
+    const prefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
+    return realFile !== realRoot && realFile.startsWith(prefix);
+  } catch {
+    return false;
+  }
 }
 
 function eligible(candidate: MediaCandidateRecord, record: MediaRecord): boolean {
@@ -68,6 +87,7 @@ function eligible(candidate: MediaCandidateRecord, record: MediaRecord): boolean
 /** 预览或执行废片清理；返回可追溯的清理清单。 */
 export async function pruneMediaFiles(args: PruneMediaFilesArgs): Promise<MediaPruneResult> {
   const projectRoot = path.resolve(args.projectRoot);
+  const projectRootReal = (await fs.pathExists(projectRoot)) ? await fs.realpath(projectRoot) : projectRoot;
   const dryRun = args.dryRun === true;
   const keepRecent = args.keepRecentVersions ?? 0;
   if (!Number.isInteger(keepRecent) || keepRecent < 0) {
@@ -102,6 +122,10 @@ export async function pruneMediaFiles(args: PruneMediaFilesArgs): Promise<MediaP
         skipped.push(mediaRecordPath(record.identity) + " " + candidate.fileName + "：路径不在项目内，跳过。");
         continue;
       }
+      if (!(await isStrictlyInsideRealProject(projectRootReal, filePath))) {
+        skipped.push(mediaRecordPath(record.identity) + " " + candidate.fileName + "：是符号链接或真实路径不在项目内，跳过。");
+        continue;
+      }
       recordItems.push({
         identity: record.identity,
         recordPath: mediaRecordPath(record.identity),
@@ -133,6 +157,10 @@ export async function pruneMediaFiles(args: PruneMediaFilesArgs): Promise<MediaP
       updatedAt: new Date().toISOString()
     });
     for (const item of recordItems) {
+      if (!(await isStrictlyInsideRealProject(projectRootReal, item.filePath))) {
+        skipped.push(item.recordPath + " " + item.candidate.fileName + "：删除前复核发现符号链接或真实路径不在项目内，跳过删除。");
+        continue;
+      }
       await fs.remove(item.filePath);
     }
   }

@@ -2,6 +2,18 @@
 
 如果你不熟悉本地 CLI，先看 [新手：让智能体代跑 CLI](./beginner-agent-init.md)。新手默认路径是让智能体询问选项并代你运行 CLI。
 
+## AVW Desktop `v0.1.0` 桌面端入口与校验
+
+- 桌面端安装包构建入口：仓库工作流 `.github/workflows/build-ffmpeg-lgpl.yml`（默认 `release_tag: v0.1.0`，生成仅草稿的 GitHub Release 发行物，并附带基于 FFmpeg LGPL / OpenH264 / Noto Sans CJK 的运行时校验）。
+- 本地桌面测试与公开发布审计：
+
+```powershell
+pnpm desktop:test
+pnpm audit:public-release:strict
+```
+
+- 敏捷直出视频与关键帧灵活性（D63）：桌面「新建作品」默认预选 `workflowProfile: "standard"` 与 `keyframeMode: "on_demand"`；CLI 可通过 `--profile agile --keyframe-mode on_demand|skip` 初始化。中途切换模式只调整校验与展示，不删除已有提示词或媒体。
+
 手动流程仍保留给熟练用户和脚本化场景：
 
 1. 运行 `pnpm install`。

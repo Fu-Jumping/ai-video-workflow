@@ -18,18 +18,18 @@ The adapter helps an agent understand the project without guessing the repositor
 
 The Step files remain the source of truth.
 
-## Read-Only First
+## Read-Only Source Boundary
 
-The MCP adapter is a context and handoff surface. It is not a project editor, not an Obsidian sync layer, and not a LibTV execution layer in v0.5.
+The MCP adapter is a context, diagnostics, and review handoff surface. It is not a Step-file editor, an Obsidian sync layer, or a LibTV execution layer.
 
-Initial MCP work should use `syncDirection: "read-only-context"` in the adapter contract. That means:
+The adapter contract uses `syncDirection: "read-only-context"` for Step source files. That means:
 
 - read project Step files and pack metadata
 - expose stable resources and prompts
-- expose only read-only diagnostics tools
-- report invalid or missing files instead of repairing them
-- leave all edits to normal workspace tools and source Step files
+- keep query and diagnostics tools read-only, reporting invalid or missing files instead of repairing them
+- leave all Step-file edits to normal workspace tools and source Step files
 - point users to `_views/obsidian/` only as a generated viewing layer
+- keep `review_push` as the sole write tool, writing only to `.avw/review-queue/` without editing Step source files
 
 ## Resources
 
@@ -133,7 +133,7 @@ The adapter should be verified in layers:
 4. Safety checks: output uses project-relative paths and never edits Step files.
 5. Project verification: existing workflow checks still pass.
 
-Planned commands:
+Implemented commands:
 
 ```bash
 ai-video-workflow mcp-context --project <path>

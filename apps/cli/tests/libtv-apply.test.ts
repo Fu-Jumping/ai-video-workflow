@@ -327,4 +327,101 @@ describe("libtv apply --dry-run 未绑定也能预演（I3）", () => {
     expect(dry.summary.dryRun).toBe(true);
     expect(dry.actions[0]).toContain("[dry-run] 项目 mock-project");
   });
+
+  test("dry-run 允许不传 backend，非 dry-run 缺 backend 报错", async () => {
+    const projectRoot = await makeProject();
+    const dry = await applyPlan(projectRoot, undefined, { dryRun: true });
+    expect(dry.summary.dryRun).toBe(true);
+    await expect(applyPlan(projectRoot, undefined, {})).rejects.toThrow(/backend/i);
+  });
+});
+
+describe("D63 libtv apply 关键帧审核门禁对齐", () => {
+  test("skip 与内容树 all 的 0 帧镜头放行视频生成，skip 单镜补帧仍要求审核", async () => {
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-d63-apply-"));
+    tempRoots.push(projectRoot);
+    await writeBinding(projectRoot, { projectUuid: "mock-project" });
+    await fs.ensureDir(path.join(projectRoot, "05_视频提示词/镜头组-001"));
+    await fs.writeFile(
+      path.join(projectRoot, "05_视频提示词/镜头组-001/镜头-001.md"),
+      [
+        "# 镜头-001",
+        "",
+        "## 可复制提示词",
+        "",
+        "```text",
+        "镜头1：固定镜头，雨落屋檐，无配乐、无字幕。",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    const writeCfg = async (keyframeMode: "skip" | "all", contentTree: boolean) => {
+      await fs.writeFile(
+        path.join(projectRoot, "project.config.yaml"),
+        [
+          "formatVersion: 1",
+          'minAppVersion: "0.1.0"',
+          "pack: official-ai-video",
+          "ide: codex",
+          "platforms:",
+          "  image:",
+          "    default: none",
+          "  video:",
+          "    default: seedance",
+          "workflow:",
+          "  enhanced_flow:",
+          "    enabled: true",
+          `  keyframe_mode: ${keyframeMode}`,
+          ...(contentTree ? ["content:", "  format_version: 1"] : []),
+          "libtv:",
+          "  video_model: star-video2"
+        ].join("\n"),
+        "utf8"
+      );
+    };
+
+    // 1. skip 模式 0 帧镜头放行视频生成
+    await writeCfg("skip", false);
+    const backendSkip = new MockLibTvBackend();
+    const skipRes = await applyPlan(projectRoot, backendSkip, {
+      only: ["videos"],
+      allowGeneration: true,
+      pollIntervalMs: 1,
+      timeoutMs: 5000
+    });
+    expect(skipRes.state.videos).toHaveLength(1);
+    expect(skipRes.state.videos[0]?.status).toBe("generated");
+
+    // 2. skip 模式单镜补帧但未审核时拦截视频生成
+    await fs.remove(path.join(projectRoot, ".libtv/state.json"));
+    await fs.ensureDir(path.join(projectRoot, "04_图片提示词/镜头组-001"));
+    await fs.writeFile(
+      path.join(projectRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"),
+      "# 镜头-001 关键帧 01\n\n## 可复制提示词\n\n```text\n雨落屋檐\n```\n",
+      "utf8"
+    );
+    const skipWithKf = await applyPlan(projectRoot, new MockLibTvBackend(), {
+      only: ["videos"],
+      allowGeneration: true,
+      pollIntervalMs: 1,
+      timeoutMs: 5000
+    });
+    expect(skipWithKf.state.videos).toHaveLength(0);
+    expect(skipWithKf.actions.some((action) => action.includes("关键帧未通过人工审核"))).toBe(true);
+
+    // 3. 内容树 all 模式 0 帧镜头放行视频生成
+    await fs.remove(path.join(projectRoot, ".libtv/state.json"));
+    await fs.remove(path.join(projectRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"));
+    await writeCfg("all", true);
+    const contentAllRes = await applyPlan(projectRoot, new MockLibTvBackend(), {
+      only: ["videos"],
+      allowGeneration: true,
+      pollIntervalMs: 1,
+      timeoutMs: 5000
+    });
+    expect(contentAllRes.state.videos).toHaveLength(1);
+    expect(contentAllRes.state.videos[0]?.status).toBe("generated");
+  });
 });

@@ -188,12 +188,6 @@ describe("verify gate refactor", () => {
       "# 镜头-001\n\n### 分镜 1\n\n固定镜头。\n",
       "utf8"
     );
-    await fs.ensureDir(path.join(skipRoot, "04_图片提示词/镜头组-001"));
-    await fs.writeFile(
-      path.join(skipRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"),
-      "# 坏占位\n（尚未写）\n",
-      "utf8"
-    );
     await fs.ensureDir(path.join(skipRoot, "05_视频提示词/镜头组-001"));
     await fs.writeFile(
       path.join(skipRoot, "05_视频提示词/镜头组-001/镜头-001.md"),
@@ -201,9 +195,80 @@ describe("verify gate refactor", () => {
       "utf8"
     );
 
+    // skip 模式下无 Step 4 文件时正常通过（0 帧下限为 0）
     const skipResult = await verifyProject({ projectRoot: skipRoot, ide: "codex", pack: "official-ai-video" });
     expect(skipResult.ok).toBe(true);
     expect(skipResult.issues).toEqual([]);
+
+    // skip 模式下若存在畸形 Step 4 补帧文件，照常执行 Step 4 小节与映射校验（D63）
+    await fs.ensureDir(path.join(skipRoot, "04_图片提示词/镜头组-001"));
+    await fs.writeFile(
+      path.join(skipRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"),
+      "# 坏占位\n（尚未写）\n",
+      "utf8"
+    );
+    const skipBadStep4 = await verifyProject({ projectRoot: skipRoot, ide: "codex", pack: "official-ai-video" });
+    expect(skipBadStep4.ok).toBe(false);
+    expect(skipBadStep4.issues.some((i) => i.code === "missing-step4-section")).toBe(true);
+    expect(skipBadStep4.issues.some((i) => i.code === "invalid-keyframe-mapping")).toBe(true);
+
+    // skip 模式下 0 帧镜头仍必须执行 Step 5 契约检查（镜头N 与分镜数一致）
+    await fs.remove(path.join(skipRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"));
+    await fs.writeFile(
+      path.join(skipRoot, "03_分镜脚本/镜头组-001/镜头-001.md"),
+      "# 镜头-001\n\n### 分镜 1\n\n固定镜头。\n\n### 分镜 2\n\n抬眼。\n",
+      "utf8"
+    );
+    const skipBadStep5 = await verifyProject({ projectRoot: skipRoot, ide: "codex", pack: "official-ai-video" });
+    expect(skipBadStep5.ok).toBe(false);
+    expect(skipBadStep5.issues.some((i) => i.code === "invalid-step5-contract")).toBe(true);
+
+    // P1 回归：旧非内容树 skip 项目中，一镜补帧（hasStep4Files=true）时，另一 0 帧镜头不误报 missing-step3-step4-link。
+    await fs.writeFile(
+      path.join(skipRoot, "03_分镜脚本/镜头组-001/镜头-001.md"),
+      "# 镜头-001\n\n### 分镜 1\n\n固定镜头。\n\n[关键帧](../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(skipRoot, "03_分镜脚本/镜头组-001/镜头-002.md"),
+      "# 镜头-002\n\n### 分镜 1\n\n0 帧直出镜头。\n",
+      "utf8"
+    );
+    await fs.ensureDir(path.join(skipRoot, "04_图片提示词/镜头组-001"));
+    await fs.writeFile(
+      path.join(skipRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"),
+      [
+        "# 镜头-001 关键帧 01：图片提示词",
+        "",
+        "## 快速导读",
+        "",
+        "- 画面内容：静物。",
+        "",
+        "## 维护元信息",
+        "",
+        "- 镜头组：镜头组-001",
+        "- 镜头编号：镜头-001",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：起幅",
+        "",
+        "## 中文完整版本",
+        "",
+        "桌面静物。",
+        "",
+        "## 可复制提示词",
+        "",
+        "桌面静物。",
+        "避免：现代塑料。"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(skipRoot, "05_视频提示词/镜头组-001/镜头-002.md"),
+      validStep5FileContent(),
+      "utf8"
+    );
+    const mixedSkip = await verifyProject({ projectRoot: skipRoot, ide: "codex", pack: "official-ai-video" });
+    expect(mixedSkip.issues.filter((i) => i.code === "missing-step3-step4-link")).toEqual([]);
 
     // on_demand: placeholder Step 4 exempts MJ strict checks, but still checks forbidden text
     const onDemandRoot = await makeTempProject("avw-ondemand-");
@@ -887,5 +952,61 @@ describe("Prompt Linter & Doctor Freshness", () => {
     );
     const issues = await verifyLibtvProject(root);
     expect(issues.some((i) => i.code === "keyframe-not-approved")).toBe(false);
+
+    // D63：skip 模式下单镜补帧（有计划关键帧）时，必须检查提示词与审核状态。
+    await fs.ensureDir(path.join(root, "04_图片提示词/镜头组-001"));
+    await fs.writeFile(
+      path.join(root, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"),
+      "# 镜头-001 关键帧 01\n",
+      "utf8"
+    );
+    const skipWithKeyframeIssues = await verifyLibtvProject(root);
+    expect(skipWithKeyframeIssues.some((i) => i.code === "missing-keyframe-prompt")).toBe(true);
+    expect(skipWithKeyframeIssues.some((i) => i.code === "keyframe-not-approved")).toBe(true);
+
+    // 旧非内容树 all 模式下 0 帧镜头仍必须报 keyframe-not-approved。
+    await fs.remove(path.join(root, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"));
+    await fs.writeFile(
+      path.join(root, "project.config.yaml"),
+      [
+        "pack: official-ai-video",
+        "ide: codex",
+        "platforms:",
+        "  image:",
+        "    default: none",
+        "  video:",
+        "    default: libtv",
+        "workflow:",
+        "  enhanced_flow:",
+        "    enabled: true",
+        "  keyframe_mode: all"
+      ].join("\n"),
+      "utf8"
+    );
+    const legacyAllIssues = await verifyLibtvProject(root);
+    expect(legacyAllIssues.some((i) => i.code === "keyframe-not-approved")).toBe(true);
+
+    // D63：内容树 all 模式下 0 帧镜头直接放行，不报 keyframe-not-approved。
+    await fs.writeFile(
+      path.join(root, "project.config.yaml"),
+      [
+        "pack: official-ai-video",
+        "ide: codex",
+        "platforms:",
+        "  image:",
+        "    default: none",
+        "  video:",
+        "    default: libtv",
+        "workflow:",
+        "  enhanced_flow:",
+        "    enabled: true",
+        "  keyframe_mode: all",
+        "content:",
+        "  format_version: 1"
+      ].join("\n"),
+      "utf8"
+    );
+    const contentTreeAllIssues = await verifyLibtvProject(root);
+    expect(contentTreeAllIssues.some((i) => i.code === "keyframe-not-approved")).toBe(false);
   });
 });
