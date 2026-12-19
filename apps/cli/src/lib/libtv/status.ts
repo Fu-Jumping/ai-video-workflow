@@ -7,7 +7,7 @@ import type { LibTvStatusResult } from "./types.js";
 export async function buildStatus(projectRoot: string, backend: LibTvBackend): Promise<LibTvStatusResult> {
   const binding = await requireBinding(projectRoot);
   const plan = await buildLibTvPlan(projectRoot);
-  const state = await readState(projectRoot);
+  const state = await readState(projectRoot, { strict: true });
   const remote = await backend.getProjectDetail(binding.projectUuid);
   const remoteNodes = new Map(remote.nodes.map((node) => [node.name, node]));
   const remoteIds = new Set(remote.nodes.map((node) => node.id));

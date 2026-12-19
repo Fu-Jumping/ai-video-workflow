@@ -230,11 +230,53 @@ function extractCopyablePrompt(content: string): string {
   const headingMatch = content.match(/^##\s*可复制提示词\s*$/mu);
   if (!headingMatch) return "";
   const after = content.slice((headingMatch.index ?? 0) + headingMatch[0].length);
-  const blockMatch = after.match(/```(?:text|markdown)?\s*([\s\S]*?)```/u);
-  if (blockMatch) {
-    return blockMatch[1].trim();
+  const lines = after.split(/\r?\n/u);
+  const sectionLines: string[] = [];
+  let fenceChar: string | null = null;
+  let fenceLen = 0;
+  let firstBlockLines: string[] | null = null;
+  let currentBlockLines: string[] | null = null;
+
+  for (const line of lines) {
+    if (fenceChar === null) {
+      if (/^##\s/u.test(line)) {
+        break;
+      }
+      const openMatch = line.match(/^\s{0,3}(`{3,}|~{3,})[^\r\n]*$/u);
+      if (openMatch) {
+        fenceChar = openMatch[1]![0]!;
+        fenceLen = openMatch[1]!.length;
+        if (firstBlockLines === null) {
+          currentBlockLines = [];
+        }
+        sectionLines.push(line);
+        continue;
+      }
+      sectionLines.push(line);
+      continue;
+    }
+
+    const closeMatch = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/u);
+    if (closeMatch && closeMatch[1]![0] === fenceChar && closeMatch[1]!.length >= fenceLen) {
+      if (currentBlockLines !== null) {
+        firstBlockLines = currentBlockLines;
+        currentBlockLines = null;
+      }
+      fenceChar = null;
+      fenceLen = 0;
+      sectionLines.push(line);
+      continue;
+    }
+    if (currentBlockLines !== null) {
+      currentBlockLines.push(line);
+    }
+    sectionLines.push(line);
   }
-  return after.split(/^##\s/mu, 1)[0].trim();
+
+  if (firstBlockLines !== null) {
+    return firstBlockLines.join("\n").trim();
+  }
+  return sectionLines.join("\n").trim();
 }
 
 function parseKeyframeId(fileName: string): string | undefined {
@@ -297,9 +339,13 @@ export async function buildVideoRefs(projectRoot: string): Promise<LibTvVideoRef
     // 旧模板写的是列表行（- 素材上传顺序：A、B、C）。两种写法都要认，否则内容树项目的
     // 引用顺序校验会因为取不到 orderTokens 而静默失效。
     const orderMatch = file.content.match(/素材上传顺序\s*(?:\||[：:])\s*([^\n|]+)/u);
-    const orderTokens = orderMatch
-      ? orderMatch[1].split(/[、,，]/u).map((item) => item.trim()).filter(Boolean)
-      : undefined;
+    const parsedOrderTokens = orderMatch
+      ? orderMatch[1]
+          .split(/[、,，]/u)
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0 && !/^(?:无|暂无|无额外参考素材|无参考素材|只上传本镜关键帧|-|—)$/u.test(item))
+      : [];
+    const orderTokens = parsedOrderTokens.length > 0 ? parsedOrderTokens : undefined;
     refs.push({
       groupId,
       shotId,

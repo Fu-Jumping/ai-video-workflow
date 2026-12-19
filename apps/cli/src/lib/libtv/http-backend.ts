@@ -17,6 +17,78 @@ import type {
 import { CliUserError } from "../cli-errors.js";
 
 const execFileAsync = promisify(execFile);
+const UNSAFE_CMD_LINE_CHARS = /[\u0000\r\n]/u;
+
+function escapeWin32Argv(arg: string): string {
+  let result = "";
+  let backslashes = 0;
+  for (let i = 0; i < arg.length; i += 1) {
+    const ch = arg[i]!;
+    if (ch === "\\") {
+      backslashes += 1;
+      result += ch;
+    } else if (ch === "\"") {
+      result += "\\".repeat(backslashes + 1) + "\"";
+      backslashes = 0;
+    } else {
+      backslashes = 0;
+      result += ch;
+    }
+  }
+  result += "\\".repeat(backslashes);
+  return `"${result}"`;
+}
+
+function escapeCmdMetacharacters(token: string): string {
+  return token.replace(/([()\[\]%!^"`<>&|;, ])/gu, "^$1");
+}
+
+export async function execLocalLibtvBinary(
+  binary: string,
+  args: readonly string[],
+  options: { cwd?: string; timeoutMs?: number } = {}
+): Promise<{ stdout: string; stderr: string }> {
+  if (UNSAFE_CMD_LINE_CHARS.test(binary)) {
+    throw new CliUserError("本地 libtv 可执行文件路径包含非法换行或空字符。");
+  }
+  for (const arg of args) {
+    if (UNSAFE_CMD_LINE_CHARS.test(arg)) {
+      throw new CliUserError("传递给本地 libtv CLI 的参数包含非法换行或空字符。");
+    }
+  }
+
+  const baseOptions = {
+    ...(options.cwd ? { cwd: options.cwd } : {}),
+    ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
+    windowsHide: true
+  };
+
+  if (process.platform === "win32" && /\.(?:cmd|bat)$/iu.test(binary)) {
+    if (binary.includes("\"") || args.some((arg) => arg.includes("\""))) {
+      throw new CliUserError(
+        "Windows .cmd/.bat 调用参数或路径不支持双引号字符，请移除双引号或使用可执行文件（.exe）。"
+      );
+    }
+    const comSpec =
+      process.env.ComSpec ||
+      path.win32.join(process.env.SystemRoot || process.env.SYSTEMROOT || "C:\\Windows", "System32", "cmd.exe");
+    const inner = [binary, ...args]
+      .map((part) => escapeCmdMetacharacters(escapeWin32Argv(part)))
+      .join(" ");
+    const result = await execFileAsync(comSpec, ["/d", "/s", "/c", `"${inner}"`], {
+      ...baseOptions,
+      shell: false,
+      windowsVerbatimArguments: true
+    });
+    return { stdout: String(result.stdout), stderr: String(result.stderr) };
+  }
+
+  const result = await execFileAsync(binary, [...args], {
+    ...baseOptions,
+    shell: false
+  });
+  return { stdout: String(result.stdout), stderr: String(result.stderr) };
+}
 
 /**
  * LibTV HTTP 后端实现：按已核对的接口约定发起账号、画布项目与生成任务请求。
@@ -686,7 +758,7 @@ export class HttpLibTvBackend implements LibTvBackend {
       "--y",
       String(input.y ?? 0)
     ];
-    const { stdout } = await execFileAsync(binary, args, { cwd: process.cwd() });
+    const { stdout } = await execLocalLibtvBinary(binary, args, { cwd: process.cwd() });
     try {
       return JSON.parse(stdout) as LibTvUploadResult;
     } catch {

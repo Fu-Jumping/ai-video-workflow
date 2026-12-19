@@ -82,7 +82,7 @@ ai-video-workflow --version
 
 ### M5 全局命令外挂
 
-- 操作：在创作项目目录运行 `ai-video-workflow verify --project <本项目路径> --step 0`。
+- 操作：在创作项目目录运行 `ai-video-workflow verify --project <本项目路径> --ide <ide> --step 0`。
 - 期望：Step 0 门禁真实工作（缺研究文件时报可读错误，而非静默通过）；`--step` 分步语义与文档一致。
 
 ### M6 推进 Step 0 与门禁拦截

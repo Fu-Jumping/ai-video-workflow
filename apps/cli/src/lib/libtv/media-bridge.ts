@@ -237,13 +237,16 @@ export async function recordLibtvOutcome(projectRoot: string, args: RecordLibtvO
 
   // 候选落盘目录随候选一起冻结；短标题或镜头组改名后，旧候选仍按这里原地定位。
   const projectRootAbs = path.resolve(projectRoot);
+  const projectRootReal = await fs.realpath(projectRootAbs).catch(() => projectRootAbs);
   let savedDir: string | undefined;
   if (args.filePath) {
     const fileAbs = path.resolve(args.filePath);
-    const normRoot = process.platform === "win32" ? projectRootAbs.toLowerCase() : projectRootAbs;
-    const normFile = process.platform === "win32" ? fileAbs.toLowerCase() : fileAbs;
-    if (normFile.startsWith(normRoot + path.sep)) {
-      savedDir = path.relative(projectRootAbs, path.dirname(fileAbs)).split(path.sep).join("/");
+    const fileReal = await fs.realpath(fileAbs).catch(() => fileAbs);
+    const normRoot = process.platform === "win32" ? projectRootReal.toLowerCase() : projectRootReal;
+    const normFile = process.platform === "win32" ? fileReal.toLowerCase() : fileReal;
+    const rootPrefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
+    if (normFile.startsWith(rootPrefix)) {
+      savedDir = path.relative(projectRootReal, path.dirname(fileReal)).split(path.sep).join("/");
     }
   }
   const frozenMediaDir = savedDir ?? reusable?.mediaDir ?? args.identity.mediaDir;

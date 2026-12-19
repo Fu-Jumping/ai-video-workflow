@@ -104,13 +104,16 @@ export interface RecordReviewOptions {
 }
 
 export async function recordReview(projectRoot: string, id: string, options: RecordReviewOptions): Promise<{ target: LibTvImageTarget; state: LibTvState }> {
-  const state = await readState(projectRoot);
+  const state = await readState(projectRoot, { strict: true });
   if (!state) {
     throw new CliUserError("没有本地状态，请先执行 libtv apply --only anchors/keyframes");
   }
   const target = findImageTarget(state, id);
   if (!target) {
     throw new CliUserError(`未找到图片节点: ${id}`);
+  }
+  if (options.decision === "direct" && !target.item.nodeId) {
+    throw new CliUserError(`没有可用于批准的有效节点: ${id}`);
   }
   target.item.reviewDecision = options.decision;
   target.item.feedback = options.feedback;
@@ -202,7 +205,7 @@ export async function runRefine(
   if (!options.allowGeneration) {
     throw new CliUserError("精修会触发真实生成，必须显式传入 --allow-generation");
   }
-  const state = await readState(projectRoot);
+  const state = await readState(projectRoot, { strict: true });
   if (!state) {
     throw new CliUserError("没有本地状态，请先执行 libtv apply --only anchors/keyframes");
   }

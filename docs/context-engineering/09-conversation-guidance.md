@@ -32,7 +32,7 @@
 
 1. `init` 生成创作项目（用户只回答名称与位置）。
 2. 智能体工作目录切到创作项目、开新会话：新会话的规则由项目内 `AGENTS.md`、`文档/智能体工作区` 与 IDE 运行镜像接管，不再加载工具仓库的 `AGENTS.md`。
-3. 此后所有步骤的对话与文件都在项目目录内；CLI 命令外挂——全局安装 `ai-video-workflow`（构建后 `npm install -g apps/cli`）后，在项目内以 `ai-video-workflow verify --project <本项目路径>` 的方式运行。概括为"**规则自足，命令外挂**"。
+3. 此后所有步骤的对话与文件都在项目目录内；CLI 命令外挂——全局安装 `ai-video-workflow`（构建后 `npm install -g apps/cli`）后，在项目内以 `ai-video-workflow verify --project <本项目路径> --ide <ide>` 的方式运行。概括为"**规则自足，命令外挂**"。
 
 步骤 → 目录映射（事实源：`apps/cli/src/lib/constants.ts`）：
 

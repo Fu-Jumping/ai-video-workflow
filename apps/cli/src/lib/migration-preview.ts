@@ -1,6 +1,9 @@
+import { randomUUID } from "node:crypto";
 import fs from "fs-extra";
+import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 
+import { CliUserError } from "./cli-errors.js";
 import {
   CONTENT_FORMAT_VERSION,
   CONTENT_ROOT_DIRECTORY,
@@ -16,8 +19,9 @@ import {
   resolveContentMode
 } from "./content-tree.js";
 import { assembleContentTree, sceneOverviewSkeleton } from "./content-assemble.js";
-import { buildShotGraph } from "./shot-graph.js";
+import { buildShotGraph, shotFileNumber } from "./shot-graph.js";
 import { readProjectConfig } from "./project-config.js";
+import { parseYaml, stringifyYaml } from "./yaml.js";
 import type { VerificationIssue } from "./types.js";
 
 /** 代码块围栏（三反引号）。 */
@@ -73,7 +77,7 @@ function shotDirectoryRelPath(groupDirectoryName: string, shotDirectoryName: str
 }
 
 function stripTrailingNewlines(value: string): string {
-  return value.replace(/\n+$/u, "");
+  return value.replace(/(?:\r?\n)+$/u, "");
 }
 
 /** 从旧 03 镜头文件里切出各分镜正文。 */
@@ -143,22 +147,25 @@ export function splitLegacyVideoPromptParts(content: string): {
   segments: Array<{ number: number; text: string }>;
   after: string;
 } {
-  const segments = splitLegacyVideoPrompt(content);
-  if (segments.length === 0) return { before: content.trim(), segments, after: "" };
+  const normalized = content.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+  const segments = splitLegacyVideoPrompt(normalized);
+  if (segments.length === 0) return { before: normalized.trim(), segments, after: "" };
   const pattern = /^镜头\s*([0-9]+)\s*[：:]/gmu;
-  const matches = [...content.matchAll(pattern)];
+  const matches = [...normalized.matchAll(pattern)];
   const firstIndex = matches[0]?.index ?? 0;
   const lastMatch = matches[matches.length - 1];
   const lastStart = lastMatch?.index ?? 0;
-  const lastEnd = lastStart + (lastMatch?.[0].length ?? 0);
-  const lastSegmentText = content.slice(lastStart);
-  const trailingBreak = /\n\s*\n/u.exec(lastSegmentText);
+  const lastSegmentText = normalized.slice(lastStart);
+  const trailingBreak = lastSegmentText.match(/\n[ \t]*\n/u);
   let after = "";
-  if (trailingBreak) {
-    after = lastSegmentText.slice((trailingBreak.index ?? 0) + trailingBreak[0].length).trim();
+  const segmentEnd =
+    trailingBreak && trailingBreak.index !== undefined
+      ? lastStart + trailingBreak.index
+      : normalized.length;
+  if (trailingBreak && trailingBreak.index !== undefined) {
+    after = lastSegmentText.slice(trailingBreak.index + trailingBreak[0].length).trim();
   }
-  const segmentEnd = after ? content.length - after.length : content.length;
-  const before = content.slice(0, firstIndex).trim();
+  const before = normalized.slice(0, firstIndex).trim();
   // 重新按边界切一次，保证 before/segments/after 三者拼接等于原文。
   const rebuilt: Array<{ number: number; text: string }> = [];
   for (let index = 0; index < matches.length; index += 1) {
@@ -166,25 +173,25 @@ export function splitLegacyVideoPromptParts(content: string): {
     const number = Number.parseInt(match[1] ?? "", 10);
     if (!Number.isFinite(number)) continue;
     const start = match.index ?? 0;
-    const end = index + 1 < matches.length ? (matches[index + 1].index ?? content.length) : segmentEnd;
-    rebuilt.push({ number, text: stripTrailingNewlines(content.slice(start, end)) });
+    const end = index + 1 < matches.length ? (matches[index + 1].index ?? normalized.length) : segmentEnd;
+    rebuilt.push({ number, text: stripTrailingNewlines(normalized.slice(start, end)) });
   }
-  void lastEnd;
   return { before, segments: rebuilt, after };
 }
 
 /** 把整镜视频提示词拆成「镜头N：」片段。 */
 export function splitLegacyVideoPrompt(content: string): Array<{ number: number; text: string }> {
+  const normalized = content.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
   const pattern = /^镜头\s*([0-9]+)\s*[：:]/gmu;
-  const matches = [...content.matchAll(pattern)];
+  const matches = [...normalized.matchAll(pattern)];
   const segments: Array<{ number: number; text: string }> = [];
   for (let index = 0; index < matches.length; index += 1) {
     const match = matches[index];
     const number = Number.parseInt(match[1] ?? "", 10);
     if (!Number.isFinite(number)) continue;
     const start = match.index ?? 0;
-    const end = index + 1 < matches.length ? (matches[index + 1].index ?? content.length) : content.length;
-    segments.push({ number, text: stripTrailingNewlines(content.slice(start, end)) });
+    const end = index + 1 < matches.length ? (matches[index + 1].index ?? normalized.length) : normalized.length;
+    segments.push({ number, text: stripTrailingNewlines(normalized.slice(start, end)) });
   }
   return segments;
 }
@@ -232,7 +239,7 @@ export async function buildMigrationPreview(projectRoot: string): Promise<Migrat
     const groupDirectoryName = shot.groupId
       ? graph.groups.find((group) => group.id === shot.groupId)?.directoryName ?? "镜头组-001"
       : "镜头组-001";
-    const shotDirectoryName = `镜头-${String(shot.files.find((file) => file.step === 3)?.fileName.match(/(\d+)/u)?.[1] ?? shot.id.replace(/[^0-9]/gu, "")).padStart(3, "0")}`;
+    const shotDirectoryName = `镜头-${shotFileNumber(shot.id)}`;
     const targetDirectory = shotDirectoryRelPath(groupDirectoryName, shotDirectoryName);
     const legacyShotFile = shot.files.find((file) => file.step === 3);
     const targetShotRelPath = path.posix.join(targetDirectory, `00_${shotDirectoryName}.md`);
@@ -469,21 +476,68 @@ function storyboardFileContent(number: number, segmentText: string, keyframeSect
   ].join("\n");
 }
 
+async function writeTextAtomic(targetPath: string, content: string): Promise<void> {
+  const directory = path.dirname(targetPath);
+  await fs.ensureDir(directory);
+  const temp = path.join(
+    directory,
+    `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
+  );
+  const buffer = Buffer.from(content, "utf8");
+  let handle: FileHandle | null = null;
+  try {
+    handle = await open(temp, "wx", 0o666);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const written = await handle.write(buffer, offset, buffer.length - offset);
+      offset += written.bytesWritten;
+    }
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    const retryDelaysMs = [15, 30, 60, 120, 200] as const;
+    let attempt = 0;
+    while (true) {
+      try {
+        await rename(temp, targetPath);
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        const isTransient = code === "EPERM" || code === "EBUSY" || code === "EACCES";
+        if (!isTransient || attempt >= retryDelaysMs.length) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]!));
+        attempt += 1;
+      }
+    }
+  } catch (error) {
+    if (handle !== null) {
+      await handle.close().catch(() => undefined);
+    }
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
 async function setContentFormatVersion(projectRoot: string): Promise<void> {
   const configPath = path.join(projectRoot, "project.config.yaml");
   if (!(await fs.pathExists(configPath))) return;
   const raw = await fs.readFile(configPath, "utf8");
-  const lines = raw.split(/\r?\n/u);
-  const contentIndex = lines.findIndex((line) => /^content\s*:/u.test(line));
-  if (contentIndex >= 0) {
-    let insertAt = contentIndex + 1;
-    while (insertAt < lines.length && /^\s+\S/u.test(lines[insertAt] ?? "")) insertAt += 1;
-    lines.splice(insertAt, 0, `  format_version: ${String(CONTENT_FORMAT_VERSION)}`);
-  } else {
-    if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-    lines.push("content:", `  format_version: ${String(CONTENT_FORMAT_VERSION)}`, "");
+  const parsed = parseYaml<unknown>(raw);
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new CliUserError("project.config.yaml 根节点必须是对象，无法写入 content.format_version。");
   }
-  await fs.writeFile(configPath, lines.join("\n"), "utf8");
+  const configObj = parsed as Record<string, unknown>;
+  const existingContent =
+    configObj.content !== null && typeof configObj.content === "object" && !Array.isArray(configObj.content)
+      ? (configObj.content as Record<string, unknown>)
+      : {};
+  configObj.content = {
+    ...existingContent,
+    format_version: CONTENT_FORMAT_VERSION
+  };
+  await writeTextAtomic(configPath, stringifyYaml(configObj));
 }
 
 /**
@@ -503,8 +557,8 @@ export async function applyMigration(projectRoot: string, preview: MigrationPrev
     const groupDirectoryName = shot.groupId
       ? graph.groups.find((group) => group.id === shot.groupId)?.directoryName ?? "镜头组-001"
       : "镜头组-001";
-    const numeric = shot.files.find((file) => file.step === 3)?.fileName.match(/(\d+)/u)?.[1] ?? shot.id.replace(/[^0-9]/gu, "");
-    const shotDirectoryName = `镜头-${numeric.padStart(3, "0")}`;
+    const numeric = shotFileNumber(shot.id);
+    const shotDirectoryName = `镜头-${numeric}`;
     const targetDirectory = shotDirectoryRelPath(groupDirectoryName, shotDirectoryName);
     const absDirectory = path.join(projectRoot, targetDirectory);
     await fs.ensureDir(absDirectory);
@@ -555,7 +609,7 @@ export async function applyMigration(projectRoot: string, preview: MigrationPrev
       const segmentPrompt = videoByNumber.get(number) ?? "";
       const withPrompt = body.replace(
         /## 三、视频提示词\n\n```text\n\n```/u,
-        "## 三、视频提示词\n\n" + F + "text\n" + segmentPrompt + "\n" + F
+        () => "## 三、视频提示词\n\n" + F + "text\n" + segmentPrompt + "\n" + F
       );
       const relPath = path.posix.join(targetDirectory, `分镜-${String(number).padStart(2, "0")}.md`);
       await fs.writeFile(path.join(projectRoot, relPath), withPrompt, "utf8");

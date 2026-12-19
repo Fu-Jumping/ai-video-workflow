@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import fs from "fs-extra";
 import { lookup } from "node:dns/promises";
+import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import type { LibTvFetchLike } from "./types.js";
 
@@ -389,7 +391,44 @@ export async function saveNodeOutput(
     }
     const maxBytes = options.maxBytes ?? DEFAULT_MAX_DOWNLOAD_BYTES;
     const buffer = await readResponseBytesBounded(response, maxBytes);
-    await fs.writeFile(target, buffer);
+    const temp = path.join(
+      path.dirname(target),
+      `.${path.basename(target)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
+    );
+    let handle: FileHandle | null = null;
+    try {
+      handle = await open(temp, "wx", 0o666);
+      let offset = 0;
+      while (offset < buffer.length) {
+        const written = await handle.write(buffer, offset, buffer.length - offset);
+        offset += written.bytesWritten;
+      }
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      const retryDelaysMs = [15, 30, 60, 120, 200] as const;
+      let attempt = 0;
+      while (true) {
+        try {
+          await rename(temp, target);
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException | undefined)?.code;
+          const isTransient = code === "EPERM" || code === "EBUSY" || code === "EACCES";
+          if (!isTransient || attempt >= retryDelaysMs.length) {
+            throw error;
+          }
+          await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]!));
+          attempt += 1;
+        }
+      }
+    } catch (error) {
+      if (handle !== null) {
+        await handle.close().catch(() => undefined);
+      }
+      await rm(temp, { force: true }).catch(() => undefined);
+      throw error;
+    }
     return { status: "saved", path: target };
   } catch (error) {
     return { status: "failed", error: error instanceof Error ? error.message : String(error) };

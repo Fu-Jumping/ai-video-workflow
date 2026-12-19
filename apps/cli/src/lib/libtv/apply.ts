@@ -200,17 +200,37 @@ async function loadNodeOrThrow(backend: LibTvBackend, projectUuid: string, nodeI
   return node;
 }
 
+const APPLY_ONLY_VALUES = ["anchors", "keyframes", "videos"] as const;
+const OUTPUT_ONLY_VALUES = ["keyframes", "videos"] as const;
+
+function assertAllowedOnlyValues<T extends string>(
+  values: readonly T[] | undefined,
+  allowed: readonly T[],
+  commandName: string
+): T[] {
+  if (!values || values.length === 0) return [...allowed];
+  const allowedSet = new Set<string>(allowed);
+  const invalid = values.filter((item) => !allowedSet.has(item));
+  if (invalid.length > 0) {
+    throw new CliUserError(
+      `无效的 --only 参数 (${commandName}): ${invalid.join(", ")}。可选值：${allowed.join(" | ")}`
+    );
+  }
+  return [...values];
+}
+
 export async function applyPlan(projectRoot: string, backend: LibTvBackend | undefined, options: LibTvApplyOptions = {}): Promise<{ actions: string[]; state: LibTvState; summary: LibTvApplySummary }> {
   // --dry-run 与 plan 同口径：未绑定画布也能出预演计划（I3）；真实执行路径仍要求绑定。
   const isDryRun = options.dryRun === true;
+  const only = assertAllowedOnlyValues(options.only, APPLY_ONLY_VALUES, "libtv apply");
   const bound = isDryRun ? null : await requireBinding(projectRoot);
-  const requestedBinding = isDryRun ? await readBinding(projectRoot) : bound;
+  const requestedBinding = isDryRun ? await readBinding(projectRoot, { strict: true }) : bound;
   const { config } = await readProjectConfig(projectRoot);
   const keyframeMode = effectiveKeyframeMode(config);
   const contentTreeMode = (await resolveContentMode(projectRoot)).mode === "content-tree";
   const plan = filterLibTvPlanByTargets(await buildLibTvPlan(projectRoot), options.targets);
   const locations: LibTvMediaLocations = await buildLibTvMediaLocations(projectRoot);
-  const previous = await readState(projectRoot);
+  const previous = await readState(projectRoot, { strict: true });
   const state: LibTvState = previous ?? {
     version: 1,
     projectUuid: requestedBinding?.projectUuid ?? "",
@@ -220,7 +240,6 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
     updatedAt: new Date().toISOString()
   };
   const actions: string[] = [];
-  const only = options.only ?? ["anchors", "keyframes", "videos"];
   const allowGeneration = options.allowGeneration === true && !isDryRun;
   const retrySet = new Set(options.retryIds ?? []);
   const pollIntervalMs = options.pollIntervalMs ?? 2000;
@@ -346,6 +365,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
       }
 
       let item = existing;
+      let generated = false;
       try {
         if (!item || !item.nodeId) {
           const left = keyframe.referenceTokens
@@ -428,37 +448,56 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         item.cdnUrl = firstNodeOutputUrl(result.node);
         item.attempts = (item.attempts ?? 0) + 1;
         keyframeSummary.generated += 1;
-        await writeState(projectRoot, state);
+        generated = true;
+        try {
+          await writeState(projectRoot, state);
+        } catch (writeErr) {
+          actions.push(`警告：关键帧 ${key} 生成成功但状态落盘失败：${errorMessage(writeErr)}`);
+        }
 
         // 下载与生成分开捕错：这里失败只记 local-save-failed，不改平台状态、不丢 taskId/cdnUrl。
-        const keyframeIdentity = keyframeMediaIdentity(keyframe.shotId, keyframe.keyframeId, locations);
-        const keyframeTarget = await resolveLibtvMediaTarget(projectRoot, keyframeIdentity, item.taskId);
-        const download = await persistNodeOutput(
-          result.node,
-          keyframeTarget.outputDir,
-          keyframeTarget.fileNameBase,
-          options.fetchImpl,
-          item,
-          actions,
-          `关键帧 ${key}`
-        );
-        await recordOutcomeSafely(projectRoot, {
-          identity: keyframeIdentity,
-          displayName: displayNameForKeyframe(keyframe.groupId, keyframe.shotId, keyframe.keyframeId),
-          prompt: keyframe.prompt,
-          outcome: downloadOutcome(download),
-          filePath: download.status === "saved" ? download.path : undefined,
-          taskId: item.taskId,
-          model: keyframe.modelKey,
-          sourcePath: keyframe.sourcePath,
-          note: download.status === "no-url" ? "平台未给出产物地址，等待补下载" : undefined,
-          failureClass: item.failureClass
-        });
-        actions.push(
-          `生成关键帧 ${key} -> ${item.nodeId}${download.status === "saved" ? ` (${download.path})` : ""}`
-        );
-        await writeState(projectRoot, state);
+        try {
+          const keyframeIdentity = keyframeMediaIdentity(keyframe.shotId, keyframe.keyframeId, locations);
+          const keyframeTarget = await resolveLibtvMediaTarget(projectRoot, keyframeIdentity, item.taskId);
+          const download = await persistNodeOutput(
+            result.node,
+            keyframeTarget.outputDir,
+            keyframeTarget.fileNameBase,
+            options.fetchImpl,
+            item,
+            actions,
+            `关键帧 ${key}`
+          );
+          await recordOutcomeSafely(projectRoot, {
+            identity: keyframeIdentity,
+            displayName: displayNameForKeyframe(keyframe.groupId, keyframe.shotId, keyframe.keyframeId),
+            prompt: keyframe.prompt,
+            outcome: downloadOutcome(download),
+            filePath: download.status === "saved" ? download.path : undefined,
+            taskId: item.taskId,
+            model: keyframe.modelKey,
+            sourcePath: keyframe.sourcePath,
+            note: download.status === "no-url" ? "平台未给出产物地址，等待补下载" : undefined,
+            failureClass: item.failureClass
+          });
+          actions.push(
+            `生成关键帧 ${key} -> ${item.nodeId}${download.status === "saved" ? ` (${download.path})` : ""}`
+          );
+          await writeState(projectRoot, state);
+        } catch (postErr) {
+          item.failureClass = "local-save-failed";
+          item.downloadError = errorMessage(postErr);
+          actions.push(`关键帧 ${key} 已生成，但本地保存失败：${errorMessage(postErr)}`);
+          await writeState(projectRoot, state).catch(() => undefined);
+        }
       } catch (error) {
+        if (generated && item) {
+          item.failureClass = "local-save-failed";
+          item.downloadError = errorMessage(error);
+          actions.push(`关键帧 ${key} 已生成，但本地保存失败：${errorMessage(error)}`);
+          await writeState(projectRoot, state).catch(() => undefined);
+          continue;
+        }
         item = item ?? {
           ...keyframe,
           nodeId: "",
@@ -602,6 +641,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
       }
 
       let item = existing;
+      let videoGenerated = false;
       try {
         if (!item || !item.nodeId) {
           const node = await backend.createNode({
@@ -670,40 +710,59 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         item.cdnUrl = firstNodeOutputUrl(result.node);
         item.attempts = (item.attempts ?? 0) + 1;
         videoSummary.generated += 1;
+        videoGenerated = true;
         const dataParams = (result.node.data?.params ?? {}) as Record<string, unknown>;
         const orderAfterRun = (dataParams.mixedListOrder ?? dataParams.imageListOrder) as string[] | undefined;
         if (!orderAfterRun || orderAfterRun.length === 0) {
           actions.push(`警告：视频 ${key} 生成后缺少 imageListOrder/mixedListOrder`);
         }
-        await writeState(projectRoot, state);
+        try {
+          await writeState(projectRoot, state);
+        } catch (writeErr) {
+          actions.push(`警告：视频 ${key} 生成成功但状态落盘失败：${errorMessage(writeErr)}`);
+        }
 
         // 下载与生成分开捕错：这里失败只记 local-save-failed，不改平台状态、不丢 taskId/cdnUrl。
-        const videoIdentity = videoMediaIdentity(video.shotId, locations);
-        const videoTarget = await resolveLibtvMediaTarget(projectRoot, videoIdentity, item.taskId);
-        const download = await persistNodeOutput(
-          result.node,
-          videoTarget.outputDir,
-          videoTarget.fileNameBase,
-          options.fetchImpl,
-          item,
-          actions,
-          `视频 ${key}`
-        );
-        await recordOutcomeSafely(projectRoot, {
-          identity: videoIdentity,
-          displayName: displayNameForVideo(video.groupId, video.shotId),
-          prompt: video.prompt,
-          outcome: downloadOutcome(download),
-          filePath: download.status === "saved" ? download.path : undefined,
-          taskId: item.taskId,
-          model: video.modelKey,
-          sourcePath: video.sourcePath,
-          note: download.status === "no-url" ? "平台未给出产物地址，等待补下载" : undefined,
-          failureClass: item.failureClass
-        });
-        actions.push(`生成视频 ${key} -> ${item.nodeId}${download.status === "saved" ? ` (${download.path})` : ""}`);
-        await writeState(projectRoot, state);
+        try {
+          const videoIdentity = videoMediaIdentity(video.shotId, locations);
+          const videoTarget = await resolveLibtvMediaTarget(projectRoot, videoIdentity, item.taskId);
+          const download = await persistNodeOutput(
+            result.node,
+            videoTarget.outputDir,
+            videoTarget.fileNameBase,
+            options.fetchImpl,
+            item,
+            actions,
+            `视频 ${key}`
+          );
+          await recordOutcomeSafely(projectRoot, {
+            identity: videoIdentity,
+            displayName: displayNameForVideo(video.groupId, video.shotId),
+            prompt: video.prompt,
+            outcome: downloadOutcome(download),
+            filePath: download.status === "saved" ? download.path : undefined,
+            taskId: item.taskId,
+            model: video.modelKey,
+            sourcePath: video.sourcePath,
+            note: download.status === "no-url" ? "平台未给出产物地址，等待补下载" : undefined,
+            failureClass: item.failureClass
+          });
+          actions.push(`生成视频 ${key} -> ${item.nodeId}${download.status === "saved" ? ` (${download.path})` : ""}`);
+          await writeState(projectRoot, state);
+        } catch (postErr) {
+          item.failureClass = "local-save-failed";
+          item.downloadError = errorMessage(postErr);
+          actions.push(`视频 ${key} 已生成，但本地保存失败：${errorMessage(postErr)}`);
+          await writeState(projectRoot, state).catch(() => undefined);
+        }
       } catch (error) {
+        if (videoGenerated && item) {
+          item.failureClass = "local-save-failed";
+          item.downloadError = errorMessage(error);
+          actions.push(`视频 ${key} 已生成，但本地保存失败：${errorMessage(error)}`);
+          await writeState(projectRoot, state).catch(() => undefined);
+          continue;
+        }
         item = item ?? {
           ...video,
           nodeId: "",
@@ -800,11 +859,11 @@ export async function redownloadLibTvOutputs(
   projectRoot: string,
   options: LibTvRedownloadOptions = {}
 ): Promise<LibTvRedownloadSummary> {
-  const state = await readState(projectRoot);
+  const only = assertAllowedOnlyValues(options.only, OUTPUT_ONLY_VALUES, "libtv redownload");
+  const state = await readState(projectRoot, { strict: true });
   if (!state) {
     return { generationCalls: 0, saved: 0, skipped: 0, failed: 0, items: [] };
   }
-  const only = options.only ?? ["keyframes", "videos"];
   const idSet = options.ids && options.ids.length > 0 ? new Set(options.ids) : undefined;
   const targetSelectors = parseLibTvTargets(options.targets);
   const items: LibTvRedownloadItem[] = [];
@@ -827,35 +886,43 @@ export async function redownloadLibTvOutputs(
         items.push({ id, kind: "keyframes", outcome: "no-url", taskId: item.taskId, message: "没有媒体地址，无法补下载" });
         continue;
       }
-      const locations = await buildLibTvMediaLocations(projectRoot);
-      const identity = keyframeMediaIdentity(item.shotId, item.keyframeId, locations);
-      const target = await resolveLibtvMediaTarget(projectRoot, identity, item.taskId);
-      const result = await saveUrlOutput(item.cdnUrl, {
-        outputDir: target.outputDir,
-        fileNameBase: target.fileNameBase,
-        fetchImpl: options.fetchImpl
-      });
-      await recordOutcomeSafely(projectRoot, {
-        identity,
-        displayName: displayNameForKeyframe(item.groupId, item.shotId, item.keyframeId),
-        prompt: item.prompt,
-        outcome: downloadOutcome(result),
-        filePath: result.status === "saved" ? result.path : undefined,
-        taskId: item.taskId,
-        sourcePath: item.sourcePath,
-        note: result.status === "no-url" ? "没有媒体地址，无法补下载" : undefined
-      });
-      if (result.status === "saved") {
-        item.localOutput = result.path;
-        item.downloadError = undefined;
-        item.failureClass = undefined;
-        items.push({ id, kind: "keyframes", outcome: "saved", localOutput: result.path, taskId: item.taskId });
-      } else {
-        const message = result.status === "failed" ? result.error : "没有媒体地址，无法补下载";
+      try {
+        const locations = await buildLibTvMediaLocations(projectRoot);
+        const identity = keyframeMediaIdentity(item.shotId, item.keyframeId, locations);
+        const target = await resolveLibtvMediaTarget(projectRoot, identity, item.taskId);
+        const result = await saveUrlOutput(item.cdnUrl, {
+          outputDir: target.outputDir,
+          fileNameBase: target.fileNameBase,
+          fetchImpl: options.fetchImpl
+        });
+        await recordOutcomeSafely(projectRoot, {
+          identity,
+          displayName: displayNameForKeyframe(item.groupId, item.shotId, item.keyframeId),
+          prompt: item.prompt,
+          outcome: downloadOutcome(result),
+          filePath: result.status === "saved" ? result.path : undefined,
+          taskId: item.taskId,
+          sourcePath: item.sourcePath,
+          note: result.status === "no-url" ? "没有媒体地址，无法补下载" : undefined
+        });
+        if (result.status === "saved") {
+          item.localOutput = result.path;
+          item.downloadError = undefined;
+          item.failureClass = undefined;
+          items.push({ id, kind: "keyframes", outcome: "saved", localOutput: result.path, taskId: item.taskId });
+        } else {
+          const message = result.status === "failed" ? result.error : "没有媒体地址，无法补下载";
+          item.localOutput = undefined;
+          item.downloadError = message;
+          item.failureClass = "local-save-failed";
+          items.push({ id, kind: "keyframes", outcome: result.status === "failed" ? "failed" : "no-url", taskId: item.taskId, message, failureClass: "local-save-failed" });
+        }
+      } catch (error) {
+        const message = errorMessage(error);
         item.localOutput = undefined;
         item.downloadError = message;
         item.failureClass = "local-save-failed";
-        items.push({ id, kind: "keyframes", outcome: result.status === "failed" ? "failed" : "no-url", taskId: item.taskId, message, failureClass: "local-save-failed" });
+        items.push({ id, kind: "keyframes", outcome: "failed", taskId: item.taskId, message, failureClass: "local-save-failed" });
       }
     }
   }
@@ -873,35 +940,43 @@ export async function redownloadLibTvOutputs(
         items.push({ id, kind: "videos", outcome: "no-url", taskId: item.taskId, message: "没有媒体地址，无法补下载" });
         continue;
       }
-      const locations = await buildLibTvMediaLocations(projectRoot);
-      const identity = videoMediaIdentity(item.shotId, locations);
-      const target = await resolveLibtvMediaTarget(projectRoot, identity, item.taskId);
-      const result = await saveUrlOutput(item.cdnUrl, {
-        outputDir: target.outputDir,
-        fileNameBase: target.fileNameBase,
-        fetchImpl: options.fetchImpl
-      });
-      await recordOutcomeSafely(projectRoot, {
-        identity,
-        displayName: displayNameForVideo(item.groupId, item.shotId),
-        prompt: item.prompt,
-        outcome: downloadOutcome(result),
-        filePath: result.status === "saved" ? result.path : undefined,
-        taskId: item.taskId,
-        sourcePath: item.sourcePath,
-        note: result.status === "no-url" ? "没有媒体地址，无法补下载" : undefined
-      });
-      if (result.status === "saved") {
-        item.localOutput = result.path;
-        item.downloadError = undefined;
-        item.failureClass = undefined;
-        items.push({ id, kind: "videos", outcome: "saved", localOutput: result.path, taskId: item.taskId });
-      } else {
-        const message = result.status === "failed" ? result.error : "没有媒体地址，无法补下载";
+      try {
+        const locations = await buildLibTvMediaLocations(projectRoot);
+        const identity = videoMediaIdentity(item.shotId, locations);
+        const target = await resolveLibtvMediaTarget(projectRoot, identity, item.taskId);
+        const result = await saveUrlOutput(item.cdnUrl, {
+          outputDir: target.outputDir,
+          fileNameBase: target.fileNameBase,
+          fetchImpl: options.fetchImpl
+        });
+        await recordOutcomeSafely(projectRoot, {
+          identity,
+          displayName: displayNameForVideo(item.groupId, item.shotId),
+          prompt: item.prompt,
+          outcome: downloadOutcome(result),
+          filePath: result.status === "saved" ? result.path : undefined,
+          taskId: item.taskId,
+          sourcePath: item.sourcePath,
+          note: result.status === "no-url" ? "没有媒体地址，无法补下载" : undefined
+        });
+        if (result.status === "saved") {
+          item.localOutput = result.path;
+          item.downloadError = undefined;
+          item.failureClass = undefined;
+          items.push({ id, kind: "videos", outcome: "saved", localOutput: result.path, taskId: item.taskId });
+        } else {
+          const message = result.status === "failed" ? result.error : "没有媒体地址，无法补下载";
+          item.localOutput = undefined;
+          item.downloadError = message;
+          item.failureClass = "local-save-failed";
+          items.push({ id, kind: "videos", outcome: result.status === "failed" ? "failed" : "no-url", taskId: item.taskId, message, failureClass: "local-save-failed" });
+        }
+      } catch (error) {
+        const message = errorMessage(error);
         item.localOutput = undefined;
         item.downloadError = message;
         item.failureClass = "local-save-failed";
-        items.push({ id, kind: "videos", outcome: result.status === "failed" ? "failed" : "no-url", taskId: item.taskId, message, failureClass: "local-save-failed" });
+        items.push({ id, kind: "videos", outcome: "failed", taskId: item.taskId, message, failureClass: "local-save-failed" });
       }
     }
   }
@@ -926,18 +1001,14 @@ export async function pullLibTvTargets(
   projectRoot: string,
   options: LibTvPullOptions = {}
 ): Promise<LibTvPullSummary> {
+  const only = assertAllowedOnlyValues(options.only, OUTPUT_ONLY_VALUES, "libtv pull");
   const plan = filterLibTvPlanByTargets(await buildLibTvPlan(projectRoot), options.targets);
-  const state = await readState(projectRoot);
+  const state = await readState(projectRoot, { strict: true });
   if (!state) {
     return { generationCalls: 0, saved: 0, skipped: 0, failed: 0, items: [] };
   }
   const locations = await buildLibTvMediaLocations(projectRoot);
-  const only = options.only ?? ["keyframes", "videos"];
   const items: LibTvRedownloadItem[] = [];
-
-  if (!state) {
-    return { generationCalls: 0, saved: 0, skipped: 0, failed: 0, items };
-  }
 
   const needsDownload = (localOutput?: string): boolean => {
     if (!localOutput) return true;
@@ -963,35 +1034,55 @@ export async function pullLibTvTargets(
         items.push({ id, kind: "keyframes", outcome: "no-url", message: "远端没有可拉取的结果地址" });
         continue;
       }
-      const identity = keyframeMediaIdentity(ref.shotId, ref.keyframeId, locations);
-      const target = await resolveLibtvMediaTarget(projectRoot, identity, item.taskId);
-      const result = await saveUrlOutput(item.cdnUrl, {
-        outputDir: target.outputDir,
-        fileNameBase: target.fileNameBase,
-        fetchImpl: options.fetchImpl
-      });
-      await recordOutcomeSafely(projectRoot, {
-        identity,
-        displayName: displayNameForKeyframe(ref.groupId, ref.shotId, ref.keyframeId),
-        prompt: ref.prompt,
-        outcome: downloadOutcome(result),
-        filePath: result.status === "saved" ? result.path : undefined,
-        taskId: item.taskId,
-        sourcePath: ref.sourcePath,
-        note: result.status === "no-url" ? "远端没有可拉取的结果地址" : undefined
-      });
-      if (result.status === "saved") {
-        item.localOutput = result.path;
-        item.downloadError = undefined;
-        item.failureClass = undefined;
-        items.push({ id, kind: "keyframes", outcome: "saved", localOutput: result.path, taskId: item.taskId });
-      } else {
+      try {
+        const identity = keyframeMediaIdentity(ref.shotId, ref.keyframeId, locations);
+        const target = await resolveLibtvMediaTarget(projectRoot, identity, item.taskId);
+        const result = await saveUrlOutput(item.cdnUrl, {
+          outputDir: target.outputDir,
+          fileNameBase: target.fileNameBase,
+          fetchImpl: options.fetchImpl
+        });
+        await recordOutcomeSafely(projectRoot, {
+          identity,
+          displayName: displayNameForKeyframe(ref.groupId, ref.shotId, ref.keyframeId),
+          prompt: ref.prompt,
+          outcome: downloadOutcome(result),
+          filePath: result.status === "saved" ? result.path : undefined,
+          taskId: item.taskId,
+          sourcePath: ref.sourcePath,
+          note: result.status === "no-url" ? "远端没有可拉取的结果地址" : undefined
+        });
+        if (result.status === "saved") {
+          item.localOutput = result.path;
+          item.downloadError = undefined;
+          item.failureClass = undefined;
+          items.push({ id, kind: "keyframes", outcome: "saved", localOutput: result.path, taskId: item.taskId });
+        } else {
+          const message = result.status === "failed" ? result.error : "远端没有可拉取的结果地址";
+          item.localOutput = undefined;
+          item.downloadError = message;
+          item.failureClass = "local-save-failed";
+          items.push({
+            id,
+            kind: "keyframes",
+            outcome: result.status === "failed" ? "failed" : "no-url",
+            message,
+            taskId: item.taskId,
+            failureClass: "local-save-failed"
+          });
+        }
+      } catch (error) {
+        const message = errorMessage(error);
+        item.localOutput = undefined;
+        item.downloadError = message;
+        item.failureClass = "local-save-failed";
         items.push({
           id,
           kind: "keyframes",
-          outcome: result.status === "failed" ? "failed" : "no-url",
-          message: result.status === "failed" ? result.error : "远端没有可拉取的结果地址",
-          taskId: item.taskId
+          outcome: "failed",
+          message,
+          taskId: item.taskId,
+          failureClass: "local-save-failed"
         });
       }
     }
@@ -1015,35 +1106,55 @@ export async function pullLibTvTargets(
         items.push({ id, kind: "videos", outcome: "no-url", message: "远端没有可拉取的结果地址" });
         continue;
       }
-      const identity = videoMediaIdentity(ref.shotId, locations);
-      const target = await resolveLibtvMediaTarget(projectRoot, identity, item.taskId);
-      const result = await saveUrlOutput(item.cdnUrl, {
-        outputDir: target.outputDir,
-        fileNameBase: target.fileNameBase,
-        fetchImpl: options.fetchImpl
-      });
-      await recordOutcomeSafely(projectRoot, {
-        identity,
-        displayName: displayNameForVideo(ref.groupId, ref.shotId),
-        prompt: ref.prompt,
-        outcome: downloadOutcome(result),
-        filePath: result.status === "saved" ? result.path : undefined,
-        taskId: item.taskId,
-        sourcePath: ref.sourcePath,
-        note: result.status === "no-url" ? "远端没有可拉取的结果地址" : undefined
-      });
-      if (result.status === "saved") {
-        item.localOutput = result.path;
-        item.downloadError = undefined;
-        item.failureClass = undefined;
-        items.push({ id, kind: "videos", outcome: "saved", localOutput: result.path, taskId: item.taskId });
-      } else {
+      try {
+        const identity = videoMediaIdentity(ref.shotId, locations);
+        const target = await resolveLibtvMediaTarget(projectRoot, identity, item.taskId);
+        const result = await saveUrlOutput(item.cdnUrl, {
+          outputDir: target.outputDir,
+          fileNameBase: target.fileNameBase,
+          fetchImpl: options.fetchImpl
+        });
+        await recordOutcomeSafely(projectRoot, {
+          identity,
+          displayName: displayNameForVideo(ref.groupId, ref.shotId),
+          prompt: ref.prompt,
+          outcome: downloadOutcome(result),
+          filePath: result.status === "saved" ? result.path : undefined,
+          taskId: item.taskId,
+          sourcePath: ref.sourcePath,
+          note: result.status === "no-url" ? "远端没有可拉取的结果地址" : undefined
+        });
+        if (result.status === "saved") {
+          item.localOutput = result.path;
+          item.downloadError = undefined;
+          item.failureClass = undefined;
+          items.push({ id, kind: "videos", outcome: "saved", localOutput: result.path, taskId: item.taskId });
+        } else {
+          const message = result.status === "failed" ? result.error : "远端没有可拉取的结果地址";
+          item.localOutput = undefined;
+          item.downloadError = message;
+          item.failureClass = "local-save-failed";
+          items.push({
+            id,
+            kind: "videos",
+            outcome: result.status === "failed" ? "failed" : "no-url",
+            message,
+            taskId: item.taskId,
+            failureClass: "local-save-failed"
+          });
+        }
+      } catch (error) {
+        const message = errorMessage(error);
+        item.localOutput = undefined;
+        item.downloadError = message;
+        item.failureClass = "local-save-failed";
         items.push({
           id,
           kind: "videos",
-          outcome: result.status === "failed" ? "failed" : "no-url",
-          message: result.status === "failed" ? result.error : "远端没有可拉取的结果地址",
-          taskId: item.taskId
+          outcome: "failed",
+          message,
+          taskId: item.taskId,
+          failureClass: "local-save-failed"
         });
       }
     }

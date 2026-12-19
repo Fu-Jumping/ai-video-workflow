@@ -61,7 +61,17 @@ export interface ExtendedProjectConfig extends ProjectConfig {
 const aspectRatioSchema = z
   .string()
   .trim()
-  .regex(/^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/u, { message: "must be a valid aspect ratio such as 16:9 or 21:9" });
+  .regex(/^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/u, { message: "must be a valid aspect ratio such as 16:9 or 21:9" })
+  .refine(
+    (value) => {
+      const match = value.match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/u);
+      if (!match) return false;
+      const width = Number(match[1]);
+      const height = Number(match[2]);
+      return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0;
+    },
+    { message: "both width and height must be positive numbers" }
+  );
 
 export const projectConfigSchema = z.object({
   formatVersion: z.number().int().positive().optional(),

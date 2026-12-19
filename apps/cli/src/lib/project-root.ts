@@ -15,7 +15,7 @@ function samePath(left: string, right: string): boolean {
 
 function isInsidePath(child: string, parent: string): boolean {
   const relative = path.relative(path.resolve(parent), path.resolve(child));
-  return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
+  return relative.length > 0 && relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
 }
 
 export async function assertExistingDirectory(targetPath: string, label: string): Promise<void> {
@@ -100,11 +100,29 @@ export async function assertCanSyncProject(projectRoot: string, repoRoot: string
   await readWorkflowProjectConfig(projectRoot);
 }
 
+async function findContainingToolRepositoryRoot(startPath: string): Promise<string | null> {
+  let current = path.resolve(startPath);
+  if ((await fs.pathExists(current)) && (await fs.stat(current)).isFile()) {
+    current = path.dirname(current);
+  }
+  while (true) {
+    if (await isToolRepositoryRoot(current)) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return null;
+    }
+    current = parent;
+  }
+}
+
 export async function assertCanInitializeProject(targetRoot: string, projectName: string, force = false): Promise<string> {
   const resolvedTargetRoot = path.resolve(targetRoot);
-  if (await isToolRepositoryRoot(resolvedTargetRoot)) {
+  const containingToolRepo = await findContainingToolRepositoryRoot(resolvedTargetRoot);
+  if (containingToolRepo) {
     throw new CliUserError(
-      `Refusing to initialize a project inside the ai-video-workflow tool repository: ${resolvedTargetRoot}`
+      `Refusing to initialize a project inside the ai-video-workflow tool repository: ${containingToolRepo}`
     );
   }
   const containingProject = await findContainingProjectRoot(resolvedTargetRoot);

@@ -1739,7 +1739,7 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
             sceneId,
             groupId,
             shotId: singleShotId,
-            directoryName: path.basename(markdownFile, ".md"),
+            directoryName: path.basename(markdownFile).replace(/\.md$/iu, ""),
             sceneDirectoryName: sceneDirectory,
             groupDirectoryName: groupDirectory,
             shortTitle: shortTitleFromTitle(parsed.document.title),
