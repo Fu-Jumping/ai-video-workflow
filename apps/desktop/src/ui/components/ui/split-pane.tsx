@@ -71,6 +71,7 @@ export function SplitPane({
         dragRef.current = null;
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", cleanup);
+        window.removeEventListener("blur", cleanup);
         if (cleanupDragRef.current === cleanup) {
           cleanupDragRef.current = null;
         }
@@ -78,6 +79,7 @@ export function SplitPane({
       cleanupDragRef.current = cleanup;
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", cleanup);
+      window.addEventListener("blur", cleanup);
     },
     [rightWidth, minRightWidth, maxRightWidth],
   );

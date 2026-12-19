@@ -456,6 +456,14 @@ export function GenerationPage() {
   const loadSeqRef = useRef(0);
   const actionBusyRef = useRef(false);
   const silentRefreshInFlightRef = useRef<Promise<void> | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (prevRootRef.current === projectRoot) return;
@@ -1046,11 +1054,14 @@ export function GenerationPage() {
   };
 
   const handlePickIngestDirectory = async () => {
+    const startedRoot = rootRef.current;
     setIngestError(null);
     try {
       const picked = await getDesktopBridge().selectDirectory?.();
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       if (picked && picked.trim().length > 0) setIngestDirPath(picked.trim());
     } catch {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       const msg = "无法打开选择器，请手动输入路径";
       setIngestError(msg);
       setBannerError(msg);
@@ -1058,11 +1069,14 @@ export function GenerationPage() {
   };
 
   const handlePickIngestFiles = async () => {
+    const startedRoot = rootRef.current;
     setIngestError(null);
     try {
       const picked = await getDesktopBridge().selectFiles?.();
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       if (picked && picked.length > 0) setIngestFilesList(picked);
     } catch {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       const msg = "无法打开选择器，请手动输入路径";
       setIngestError(msg);
       setBannerError(msg);
@@ -1191,7 +1205,7 @@ export function GenerationPage() {
     const shouldPlay = primary.paused;
     for (const el of targets) {
       if (shouldPlay) {
-        void el.play?.();
+        void el.play?.()?.catch?.(() => undefined);
       } else {
         el.pause?.();
       }
@@ -1268,11 +1282,13 @@ export function GenerationPage() {
 
   const handleExportLedgerCsv = async () => {
     if (actionBusyRef.current) return;
+    const startedRoot = rootRef.current;
     actionBusyRef.current = true;
     setActionBusy(true);
     setBannerError(null);
     try {
       const exported = await generationClient.exportLedger();
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       setExportedCsvPreview({ fileName: exported.fileName, content: exported.content });
       setBannerNotice(`已导出 ${exported.fileName}`);
       if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
@@ -1287,10 +1303,13 @@ export function GenerationPage() {
         }, 1000);
       }
     } catch (caught: unknown) {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       setBannerError(caught instanceof Error ? caught.message : String(caught));
     } finally {
-      actionBusyRef.current = false;
-      setActionBusy(false);
+      if (mountedRef.current && rootRef.current === startedRoot) {
+        actionBusyRef.current = false;
+        setActionBusy(false);
+      }
     }
   };
 
@@ -1946,6 +1965,16 @@ export function GenerationPage() {
                                   onTimeUpdate={(event) => {
                                     if (idx === selectedCandIndex) {
                                       setVideoTimeSec(event.currentTarget.currentTime);
+                                    }
+                                  }}
+                                  onPlay={() => {
+                                    if (idx === selectedCandIndex || compareVideoSync) {
+                                      setVideoPlaying(true);
+                                    }
+                                  }}
+                                  onPause={() => {
+                                    if (idx === selectedCandIndex || compareVideoSync) {
+                                      setVideoPlaying(false);
                                     }
                                   }}
                                   onEnded={() => {
@@ -2879,31 +2908,39 @@ export function GenerationPage() {
                         })
                       )
                     ) : ledgerScope === "byShot" ? (
-                      (Object.entries(ledger.byShot) as Array<[string, LedgerSummary]>).map(([shotKey, sum]) => (
-                        <div key={shotKey} className="ledger-row-item">
-                          <div className="ledger-row-line">
-                            <strong>{humanizeObjectId(shotKey, undefined, objectLabelLookup)}</strong>
-                            <span>{sum.count} 次</span>
+                      Object.entries(ledger.byShot).length === 0 ? (
+                        <p className="rail-item-sub">暂无记录</p>
+                      ) : (
+                        (Object.entries(ledger.byShot) as Array<[string, LedgerSummary]>).map(([shotKey, sum]) => (
+                          <div key={shotKey} className="ledger-row-item">
+                            <div className="ledger-row-line">
+                              <strong>{humanizeObjectId(shotKey, undefined, objectLabelLookup)}</strong>
+                              <span>{sum.count} 次</span>
+                            </div>
+                            <div className="ledger-row-line" style={{ color: "var(--wb-ink-2)" }}>
+                              <span>估算 {resolveLedgerSummaryEstimated(sum, ledger.costKind)} 点</span>
+                              <span>实扣 {sum.realActualCreditsTotal ?? sum.actualCreditsTotal ?? sum.actualCredits ?? 0} 点</span>
+                            </div>
                           </div>
-                          <div className="ledger-row-line" style={{ color: "var(--wb-ink-2)" }}>
-                            <span>估算 {resolveLedgerSummaryEstimated(sum, ledger.costKind)} 点</span>
-                            <span>实扣 {sum.realActualCreditsTotal ?? sum.actualCreditsTotal ?? sum.actualCredits ?? 0} 点</span>
-                          </div>
-                        </div>
-                      ))
+                        ))
+                      )
                     ) : (
-                      (Object.entries(ledger.byType) as Array<[string, LedgerSummary]>).map(([catKey, sum]) => (
-                        <div key={catKey} className="ledger-row-item">
-                          <div className="ledger-row-line">
-                            <strong>{generationCategoryLabel(catKey)}</strong>
-                            <span>{sum.count} 次</span>
+                      Object.entries(ledger.byType).length === 0 ? (
+                        <p className="rail-item-sub">暂无记录</p>
+                      ) : (
+                        (Object.entries(ledger.byType) as Array<[string, LedgerSummary]>).map(([catKey, sum]) => (
+                          <div key={catKey} className="ledger-row-item">
+                            <div className="ledger-row-line">
+                              <strong>{generationCategoryLabel(catKey)}</strong>
+                              <span>{sum.count} 次</span>
+                            </div>
+                            <div className="ledger-row-line" style={{ color: "var(--wb-ink-2)" }}>
+                              <span>估算 {resolveLedgerSummaryEstimated(sum, ledger.costKind)} 点</span>
+                              <span>实扣 {sum.realActualCreditsTotal ?? sum.actualCreditsTotal ?? sum.actualCredits ?? 0} 点</span>
+                            </div>
                           </div>
-                          <div className="ledger-row-line" style={{ color: "var(--wb-ink-2)" }}>
-                            <span>估算 {resolveLedgerSummaryEstimated(sum, ledger.costKind)} 点</span>
-                            <span>实扣 {sum.realActualCreditsTotal ?? sum.actualCreditsTotal ?? sum.actualCredits ?? 0} 点</span>
-                          </div>
-                        </div>
-                      ))
+                        ))
+                      )
                     )}
                   </div>
                   {(ledger.rows.length > 0 || Object.keys(ledger.byShot).length > 0) && (
@@ -2958,6 +2995,7 @@ export function GenerationPage() {
                 <button
                   type="button"
                   role="tab"
+                  disabled={actionBusy}
                   className={ingestMode === "batch" ? "is-active" : undefined}
                   aria-selected={ingestMode === "batch"}
                   onClick={() => setIngestMode("batch")}
@@ -2967,6 +3005,7 @@ export function GenerationPage() {
                 <button
                   type="button"
                   role="tab"
+                  disabled={actionBusy}
                   className={ingestMode === "files" ? "is-active" : undefined}
                   aria-selected={ingestMode === "files"}
                   onClick={() => setIngestMode("files")}
@@ -2987,6 +3026,7 @@ export function GenerationPage() {
                   <button
                     type="button"
                     className="btn btn-sm btn-soft"
+                    disabled={actionBusy}
                     data-testid="gen-ingest-pick-dir"
                     onClick={() => void handlePickIngestDirectory()}
                   >
@@ -3060,7 +3100,7 @@ export function GenerationPage() {
                     type="button"
                     className="btn btn-sm btn-soft"
                     data-testid="gen-ingest-add-file-path"
-                    disabled={ingestManualPathInput.trim().length === 0}
+                    disabled={actionBusy || ingestManualPathInput.trim().length === 0}
                     onClick={handleAddManualIngestPath}
                   >
                     <Plus size={13} />
@@ -3071,6 +3111,7 @@ export function GenerationPage() {
                   <button
                     type="button"
                     className="btn btn-sm btn-soft"
+                    disabled={actionBusy}
                     data-testid="gen-ingest-pick-files"
                     onClick={() => void handlePickIngestFiles()}
                   >

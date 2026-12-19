@@ -731,6 +731,7 @@ export function SettingsWorkspace({
 
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [baseline, setBaseline] = useState<SettingsDraft | null>(null);
+  const [hydratedStashKey, setHydratedStashKey] = useState<string | null>(null);
   const [leave, setLeave] = useState<{ proceed: () => void; isRouter?: boolean } | null>(null);
   const allowLeaveRef = useRef(false);
   const [banner, setBanner] = useState<string | null>(null);
@@ -818,10 +819,13 @@ export function SettingsWorkspace({
   const listRef = useRef<HTMLDivElement | null>(null);
   const detailRef = useRef<HTMLDivElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreToggleRef = useRef<HTMLButtonElement | null>(null);
   const sourceTriggerRef = useRef<HTMLElement | null>(null);
   const zoomTriggerRef = useRef<HTMLElement | null>(null);
   const restoreRef = useRef<{ trigger: HTMLElement | null; entryId: string | null; scroll: number; page: number } | null>(null);
   const loadSeqRef = useRef(0);
+  const renamePreviewSeqRef = useRef(0);
+  const adoptBusyRef = useRef(false);
   const rootRef = useRef(projectRoot);
   const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -958,6 +962,7 @@ export function SettingsWorkspace({
       } else {
         setDraft(clone(base));
       }
+      setHydratedStashKey(stashKey);
 
       const handoffId = preferredEntityId ?? consumeSettingEntityHandoff() ?? consumePendingRefJump();
       if (handoffId === "prop-inventory") {
@@ -1012,11 +1017,14 @@ export function SettingsWorkspace({
   useEffect(() => {
     rootRef.current = projectRoot;
     loadSeqRef.current += 1;
+    renamePreviewSeqRef.current += 1;
+    adoptBusyRef.current = false;
     setLoading(true);
     setView(null);
     setWorkspaceView(null);
     setDraft(null);
     setBaseline(null);
+    setHydratedStashKey(null);
     setLoadError(null);
     setWriteStatus(null);
     setBanner(null);
@@ -1140,12 +1148,13 @@ export function SettingsWorkspace({
   );
 
   useEffect(() => {
-    if (dirty && draft !== null) {
+    if (draft === null || baseline === null || hydratedStashKey !== stashKey) return;
+    if (dirty) {
       saveHotExitStash(stashKey, { draft });
-    } else if (!dirty) {
+    } else {
       clearHotExitStash(stashKey);
     }
-  }, [dirty, draft, stashKey]);
+  }, [dirty, draft, baseline, hydratedStashKey, stashKey]);
 
   useEffect(() => {
     if (!dirty) {
@@ -1521,6 +1530,7 @@ export function SettingsWorkspace({
 
   async function saveCurrentDirectly(resolution: "check" | "overwrite" = "check"): Promise<"saved" | "needs-rename" | "conflict" | "error"> {
     if (isReadOnly || !current || !currentBaseline || !draft) return "error";
+    const reqRoot = rootRef.current;
     const itemDraft = draft[current.id];
     const baseItem = baseline?.[current.id];
     if (!itemDraft || !baseItem) return "error";
@@ -1560,6 +1570,7 @@ export function SettingsWorkspace({
           ...(currentBaseline.sectionSha256 ? { baseSectionSha256: currentBaseline.sectionSha256 } : {}),
           resolution,
         });
+        if (rootRef.current !== reqRoot) return "error";
         latestSnapPath = res.snapshotRelPath;
       }
 
@@ -1595,6 +1606,7 @@ export function SettingsWorkspace({
           ...(st.sectionSha256 ? { baseSectionSha256: st.sectionSha256 } : {}),
           resolution,
         });
+        if (rootRef.current !== reqRoot) return "error";
         latestSnapPath = res.snapshotRelPath;
       }
 
@@ -1604,6 +1616,7 @@ export function SettingsWorkspace({
         clearHotExitStash(stashKey);
         setBanner(null);
         await load(current.id);
+        if (rootRef.current !== reqRoot) return "error";
         setWriteStatus({
           text: pendingRenames.length > 1
             ? `其余字段已保存；检测到 ${pendingRenames.length} 项名称变更，请通过「安全改名」同步`
@@ -1611,17 +1624,20 @@ export function SettingsWorkspace({
           ...(latestSnapPath ? { snapshotPath: latestSnapPath } : {}),
         });
         await openRenameDialog(firstRename!.entityId, firstRename!.oldName, firstRename!.newName);
+        if (rootRef.current !== reqRoot) return "error";
         return "needs-rename";
       }
 
       clearHotExitStash(stashKey);
       await load(current.id);
+      if (rootRef.current !== reqRoot) return "error";
       setWriteStatus({
         text: "已保存",
         ...(latestSnapPath ? { snapshotPath: latestSnapPath } : {}),
       });
       return "saved";
     } catch (error: unknown) {
+      if (rootRef.current !== reqRoot) return "error";
       if (error instanceof Step2ApiError && error.code === "setting-conflict" && error.details) {
         const details = error.details as unknown as SettingConflictDetails;
         setConflictDialog({
@@ -1636,7 +1652,7 @@ export function SettingsWorkspace({
       setWriteStatus({ text: `保存失败：${error instanceof Error ? error.message : String(error)}` });
       return "error";
     } finally {
-      setSaving(false);
+      if (rootRef.current === reqRoot) setSaving(false);
     }
   }
 
@@ -1782,6 +1798,7 @@ export function SettingsWorkspace({
   // ===== 安全改名（预览全项目各受影响文件与防误伤说明） =====
   async function openRenameDialog(entityId: string, oldName: string, prefillNewName?: string): Promise<void> {
     if (isReadOnly) return;
+    renamePreviewSeqRef.current += 1;
     const nextName = (prefillNewName ?? oldName).trim();
     setRenameDialog({
       entityId,
@@ -1799,20 +1816,26 @@ export function SettingsWorkspace({
   async function runRenamePreview(entityId: string, nextName: string): Promise<void> {
     const trimmed = nextName.trim();
     if (!trimmed) {
-      setRenameDialog((prev) => (prev ? { ...prev, error: "请输入新的设定名称。" } : null));
+      renamePreviewSeqRef.current += 1;
+      setRenameDialog((prev) => (prev ? { ...prev, preview: null, busy: false, error: "请输入新的设定名称。" } : null));
       return;
     }
+    const reqRoot = rootRef.current;
+    const seq = ++renamePreviewSeqRef.current;
     setRenameDialog((prev) => (prev ? { ...prev, busy: true, error: null } : null));
     try {
       const preview = await step2SettingsClient.renamePreview({ entityId, newName: trimmed }) as SettingRenamePreviewData;
+      if (rootRef.current !== reqRoot || seq !== renamePreviewSeqRef.current) return;
       setRenameDialog((prev) => (prev ? { ...prev, busy: false, preview, error: null } : null));
     } catch (error: unknown) {
+      if (rootRef.current !== reqRoot || seq !== renamePreviewSeqRef.current) return;
       setRenameDialog((prev) => (prev ? { ...prev, busy: false, error: error instanceof Error ? error.message : String(error) } : null));
     }
   }
 
   async function applySafeRename(): Promise<void> {
     if (isReadOnly || !renameDialog) return;
+    const reqRoot = rootRef.current;
     let preview = renameDialog.preview;
     if (!preview || preview.newName !== renameDialog.newName.trim()) {
       await runRenamePreview(renameDialog.entityId, renameDialog.newName);
@@ -1827,7 +1850,9 @@ export function SettingsWorkspace({
         previewId: preview.previewId,
         expectedFingerprints,
       });
+      if (rootRef.current !== reqRoot) return;
       const finishedEntityId = renameDialog.entityId;
+      renamePreviewSeqRef.current += 1;
       setRenameDialog(null);
       clearHotExitStash(stashKey);
       setBanner(null);
@@ -1836,12 +1861,14 @@ export function SettingsWorkspace({
         snapshotPath: receipt.snapshotRelPath,
       });
       await load(finishedEntityId);
+      if (rootRef.current !== reqRoot) return;
       if (renameQueue.length > 0) {
         const [nextRename, ...rest] = renameQueue;
         setRenameQueue(rest);
         await openRenameDialog(nextRename!.entityId, nextRename!.oldName, nextRename!.newName);
       }
     } catch (error: unknown) {
+      if (rootRef.current !== reqRoot) return;
       setRenameDialog((prev) => (prev ? { ...prev, busy: false, error: error instanceof Error ? error.message : String(error) } : null));
     }
   }
@@ -1854,23 +1881,27 @@ export function SettingsWorkspace({
       setCreateDialog((prev) => (prev ? { ...prev, error: "请输入设定名称。" } : null));
       return;
     }
+    const reqRoot = rootRef.current;
+    const targetCategory = createDialog.category;
     setCreateDialog((prev) => (prev ? { ...prev, busy: true, error: null } : null));
     try {
       const created = await step2SettingsClient.createEntity({
-        category: createDialog.category,
+        category: targetCategory,
         name: trimmed,
         ...(createDialog.overview.trim() ? { overview: createDialog.overview.trim() } : {}),
         ...(createDialog.basePrompt.trim() ? { basePrompt: createDialog.basePrompt.trim() } : {}),
-        ...(createDialog.category === "character" ? { isMain: createDialog.isMain } : {}),
-        ...(createDialog.category === "scene" ? { needsImage: createDialog.needsImage } : {}),
+        ...(targetCategory === "character" ? { isMain: createDialog.isMain } : {}),
+        ...(targetCategory === "scene" ? { needsImage: createDialog.needsImage } : {}),
       });
+      if (rootRef.current !== reqRoot) return;
       setCreateDialog(null);
       setWriteStatus({
-        text: `已新增${CATEGORY_META[createDialog.category].createLabel}「${created.name}」`,
+        text: `已新增${CATEGORY_META[targetCategory].createLabel}「${created.name}」`,
         snapshotPath: created.snapshotRelPath,
       });
       await load(created.entityId);
     } catch (error: unknown) {
+      if (rootRef.current !== reqRoot) return;
       setCreateDialog((prev) => (prev ? { ...prev, busy: false, error: error instanceof Error ? error.message : String(error) } : null));
     }
   }
@@ -1882,38 +1913,47 @@ export function SettingsWorkspace({
       setVariantDialog((prev) => (prev ? { ...prev, error: "请输入子项名称。" } : null));
       return;
     }
+    const reqRoot = rootRef.current;
+    const targetKind = variantDialog.kind;
     setVariantDialog((prev) => (prev ? { ...prev, busy: true, error: null } : null));
     try {
       const res = await step2SettingsClient.addVariant({
         parentId: variantDialog.parentId,
-        kind: variantDialog.kind,
+        kind: targetKind,
         name: trimmed,
         ...(variantDialog.overview.trim() ? { overview: variantDialog.overview.trim() } : {}),
         ...(variantDialog.basePrompt.trim() ? { basePrompt: variantDialog.basePrompt.trim() } : {}),
       });
+      if (rootRef.current !== reqRoot) return;
       setVariantDialog(null);
       setWriteStatus({
-        text: `已新增${variantDialog.kind === "state" ? "状态" : "角度"}「${res.name}」`,
+        text: `已新增${targetKind === "state" ? "状态" : "角度"}「${res.name}」`,
         snapshotPath: res.snapshotRelPath,
       });
       await load(res.entityId);
     } catch (error: unknown) {
+      if (rootRef.current !== reqRoot) return;
       setVariantDialog((prev) => (prev ? { ...prev, busy: false, error: error instanceof Error ? error.message : String(error) } : null));
     }
   }
 
   async function handleDeleteVariantConfirm(): Promise<void> {
     if (isReadOnly || !deleteConfirm) return;
+    const reqRoot = rootRef.current;
+    const targetKind = deleteConfirm.kind;
+    const targetName = deleteConfirm.name;
     setDeleteConfirm((prev) => (prev ? { ...prev, busy: true, error: null } : null));
     try {
       const res = await step2SettingsClient.deleteVariant({ entityId: deleteConfirm.entityId });
+      if (rootRef.current !== reqRoot) return;
       setDeleteConfirm(null);
       setWriteStatus({
-        text: `已删除${deleteConfirm.kind === "state" ? "状态" : "角度"}「${deleteConfirm.name}」`,
+        text: `已删除${targetKind === "state" ? "状态" : "角度"}「${targetName}」`,
         snapshotPath: res.snapshotRelPath,
       });
       await load(res.parentId);
     } catch (error: unknown) {
+      if (rootRef.current !== reqRoot) return;
       setDeleteConfirm((prev) => (prev ? { ...prev, busy: false, error: error instanceof Error ? error.message : String(error) } : null));
     }
   }
@@ -1925,7 +1965,10 @@ export function SettingsWorkspace({
     label: string,
     directRelativePath?: string,
   ): Promise<void> {
-    if (isReadOnly) return;
+    if (isReadOnly || adoptBusyRef.current) return;
+    const reqRoot = rootRef.current;
+    const currentEntryId = current?.id ?? null;
+    adoptBusyRef.current = true;
     try {
       let sourceRelativePath = directRelativePath;
       if (!sourceRelativePath) {
@@ -1934,41 +1977,45 @@ export function SettingsWorkspace({
           multiple: false,
           filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
         });
-        if (picked.length === 0) return;
+        if (rootRef.current !== reqRoot || picked.length === 0) return;
         const imported = await referencesClient.importAsset({
           sourceFilePath: picked[0]!,
           origin: "external",
           intent: kind === "scene-foundation" || kind === "angle" ? "scene_mood" : kind === "prop" ? "object_shape" : kind === "style" ? "color_style" : "character",
           sourceNote: `第 2 步定妆图：${label}`,
         });
+        if (rootRef.current !== reqRoot) return;
         sourceRelativePath = imported.item.relativePath;
       }
-      const res = await referencesClient.adoptAsSetting({
+      await referencesClient.adoptAsSetting({
         kind,
         stableId,
         sourceRelativePath,
         note: `自带图设为定妆（${label}，0 额度免二审）`,
       });
-      if (current !== null) {
+      if (rootRef.current !== reqRoot) return;
+      if (currentEntryId !== null) {
         setMediaFocusByEntry((prev) => ({
           ...prev,
-          [current.id]: kind === "state" || kind === "angle" ? "sub" : "base",
+          [currentEntryId]: kind === "state" || kind === "angle" ? "sub" : "base",
         }));
       }
       setMediaReloadNonce((n) => n + 1);
-      const adoptedName = res.adoptedRelativePath.split("/").pop() ?? label;
-      const adoptedDisplay = displayFriendlyMediaTitle(adoptedName, `${label}定妆图`);
       setWriteStatus({
         text: `已设为${label}定妆图`,
       });
-      await load(current?.id ?? null);
+      await load(currentEntryId);
     } catch (error: unknown) {
+      if (rootRef.current !== reqRoot) return;
       setWriteStatus({ text: `设为定妆失败：${error instanceof Error ? error.message : String(error)}` });
+    } finally {
+      if (rootRef.current === reqRoot) adoptBusyRef.current = false;
     }
   }
 
   async function addCandidateAsRefSlot(relPath: string, title: string, openCropAfter = false): Promise<void> {
     if (isReadOnly) return;
+    const reqRoot = rootRef.current;
     const friendlyTitle = displayFriendlyMediaTitle(title, "定妆候选");
     try {
       const promoted = await referencesClient.promoteAttachment({
@@ -1976,6 +2023,7 @@ export function SettingsWorkspace({
         fileName: title,
         sourceNote: `第 2 步候选晋升垫图：${friendlyTitle}`,
       });
+      if (rootRef.current !== reqRoot) return;
       setLibraryItems((prev) => [promoted.item, ...prev.filter((item) => item.id !== promoted.item.id)]);
       if (openCropAfter) {
         setCropTarget(promoted.item);
@@ -1997,12 +2045,14 @@ export function SettingsWorkspace({
       ]);
       setWriteStatus({ text: `已设为参考` });
     } catch (error: unknown) {
+      if (rootRef.current !== reqRoot) return;
       setWriteStatus({ text: `设为参考失败：${error instanceof Error ? error.message : String(error)}` });
     }
   }
 
   async function promoteCandidateToLibrary(relPath: string, title: string): Promise<void> {
     if (isReadOnly) return;
+    const reqRoot = rootRef.current;
     const friendlyTitle = displayFriendlyMediaTitle(title, "定妆候选");
     try {
       const promoted = await referencesClient.promoteAttachment({
@@ -2010,9 +2060,11 @@ export function SettingsWorkspace({
         fileName: title,
         sourceNote: `第 2 步候选收进参考图库：${friendlyTitle}`,
       });
+      if (rootRef.current !== reqRoot) return;
       setLibraryItems((prev) => [promoted.item, ...prev.filter((item) => item.id !== promoted.item.id)]);
       setWriteStatus({ text: `已存至素材库` });
     } catch (error: unknown) {
+      if (rootRef.current !== reqRoot) return;
       setWriteStatus({ text: `存素材失败：${error instanceof Error ? error.message : String(error)}` });
     }
   }
@@ -2365,7 +2417,7 @@ export function SettingsWorkspace({
                   {(narrow ? rightDrawer : rightOpen) ? <PanelRightClose aria-hidden size={16} /> : <PanelRightOpen aria-hidden size={16} />}
                 </button>
                 <div className="set-more" ref={moreMenuRef}>
-                  <button type="button" className="icon-btn icon-btn--sm" data-testid="settings-more-toggle" aria-label="更多操作" aria-haspopup="menu" aria-expanded={moreOpen} title="更多操作" onClick={() => setMoreOpen((open) => !open)}>
+                  <button ref={moreToggleRef} type="button" className="icon-btn icon-btn--sm" data-testid="settings-more-toggle" aria-label="更多操作" aria-haspopup="menu" aria-expanded={moreOpen} title="更多操作" onClick={() => setMoreOpen((open) => !open)}>
                     <MoreHorizontal aria-hidden size={16} />
                   </button>
                   <div className="popover-menu set-more-menu" role="menu" aria-label="更多操作" hidden={!moreOpen}>
@@ -2397,7 +2449,7 @@ export function SettingsWorkspace({
                         data-testid="settings-source"
                         onClick={(event) => {
                           setMoreOpen(false);
-                          openSource(event.currentTarget);
+                          openSource(moreToggleRef.current ?? event.currentTarget);
                         }}
                       >
                         <FileText aria-hidden size={14} />
@@ -3562,7 +3614,7 @@ export function SettingsWorkspace({
         <div className="m3-set-modal-backdrop" role="presentation">
           <FocusTrapDialog
             label="安全改名预览"
-            onClose={() => { if (!renameDialog.busy) { setRenameDialog(null); setRenameQueue([]); } }}
+            onClose={() => { if (!renameDialog.busy) { renamePreviewSeqRef.current += 1; setRenameDialog(null); setRenameQueue([]); } }}
             className="m3-set-modal"
             testId="settings-rename-dialog"
           >
@@ -3575,7 +3627,10 @@ export function SettingsWorkspace({
               <input
                 className="m3-set-input mt-1"
                 value={renameDialog.newName}
-                onChange={(e) => setRenameDialog((prev) => (prev ? { ...prev, newName: e.target.value, preview: null, error: null } : null))}
+                onChange={(e) => {
+                  renamePreviewSeqRef.current += 1;
+                  setRenameDialog((prev) => (prev ? { ...prev, newName: e.target.value, preview: null, busy: false, error: null } : null));
+                }}
                 data-testid="settings-rename-input"
               />
             </label>
@@ -3767,27 +3822,36 @@ export function SettingsWorkspace({
                 variant="outline"
                 onClick={async () => {
                   const pending = leave;
+                  const reqRoot = rootRef.current;
                   setLeave(null);
                   if (entitySource === "live") {
                     const outcome = await saveCurrentDirectly("check");
-                    if (outcome === "saved") {
+                    if (outcome === "saved" && rootRef.current === reqRoot) {
                       if (pending.isRouter) allowLeaveRef.current = true;
                       pending.proceed();
                     }
                     return;
                   }
-                  const preview = await prepareWritePreview();
-                  if (preview.targets.length === 0) {
-                    clearHotExitStash(stashKey);
-                    if (pending.isRouter) allowLeaveRef.current = true;
-                    pending.proceed();
-                    return;
-                  }
-                  const ok = await executeFormalWriteTargets(preview);
-                  if (ok) {
-                    await load();
-                    if (pending.isRouter) allowLeaveRef.current = true;
-                    pending.proceed();
+                  try {
+                    const preview = await prepareWritePreview();
+                    if (rootRef.current !== reqRoot) return;
+                    if (preview.targets.length === 0) {
+                      clearHotExitStash(stashKey);
+                      if (pending.isRouter) allowLeaveRef.current = true;
+                      pending.proceed();
+                      return;
+                    }
+                    const ok = await executeFormalWriteTargets(preview);
+                    if (rootRef.current !== reqRoot) return;
+                    if (ok) {
+                      await load();
+                      if (rootRef.current !== reqRoot) return;
+                      if (pending.isRouter) allowLeaveRef.current = true;
+                      pending.proceed();
+                    }
+                  } catch (error: unknown) {
+                    if (rootRef.current !== reqRoot) return;
+                    setWriteStatus({ text: `保存失败：${error instanceof Error ? error.message : String(error)}` });
                   }
                 }}
                 data-testid="settings-leave-save"

@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 
 import { GenerationExtensionHost } from "./components/extensions/generation-extension-provider.js";
 import { OpenProjectShell, ProjectShell } from "./components/project-navigation.js";
+import { ErrorBoundary } from "./components/ui/error-boundary.js";
 import { cancelAllRefPulses, clearPendingRefJump } from "./components/ui/ref-pulse.js";
 import type { DocumentLoader } from "./components/workspace/document-source.js";
 import { resetProposalSelections } from "./components/workspace/proposal-selection-store.js";
@@ -287,25 +288,36 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
     );
   }
 
+  const goHomeFromCrash = (): void => {
+    navigate("open", {}, { skipGuards: true });
+  };
+  const surfaceResetKey = `${underlying.name}:${summary?.projectRoot ?? ""}`;
+
   // 固定子节点槽位：弹窗挂载/卸载不会导致底层工作区重新挂载。
   return (
     <>
-      {appSurface}
+      <ErrorBoundary resetKey={surfaceResetKey} onGoHome={goHomeFromCrash}>
+        {appSurface}
+      </ErrorBoundary>
       <GenerationExtensionHost projectRoot={summary?.projectRoot ?? null} />
       {settingsOpen && (
-        <SettingsPage
-          onClose={closeOverlay}
-          registerCloseHandler={(handler) => {
-            settingsCloseHandlerRef.current = handler;
-          }}
-        />
+        <ErrorBoundary resetKey="app-settings" onGoHome={goHomeFromCrash}>
+          <SettingsPage
+            onClose={closeOverlay}
+            registerCloseHandler={(handler) => {
+              settingsCloseHandlerRef.current = handler;
+            }}
+          />
+        </ErrorBoundary>
       )}
       {projectConfigOpen && summary !== null && (
-        <ProjectConfigModal
-          key={summary.projectRoot}
-          onClose={closeOverlay}
-          {...(route.params.tab !== undefined ? { initialTab: route.params.tab } : {})}
-        />
+        <ErrorBoundary resetKey={`project-config:${summary.projectRoot}`} onGoHome={goHomeFromCrash}>
+          <ProjectConfigModal
+            key={summary.projectRoot}
+            onClose={closeOverlay}
+            {...(route.params.tab !== undefined ? { initialTab: route.params.tab } : {})}
+          />
+        </ErrorBoundary>
       )}
     </>
   );

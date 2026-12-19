@@ -78,14 +78,20 @@ export function FocusTrapDialog({ label, onClose, returnFocusRef, children, clas
       if (index >= 0) trapStack.splice(index, 1);
       // 只有关闭最上层弹层时才归还焦点：被下层关闭时不抢上层弹层的焦点；归还前确认节点仍在文档树内。
       if (wasTop) {
+        const isRestorable = (el: HTMLElement | null | undefined): el is HTMLElement =>
+          Boolean(
+            el
+            && el.isConnected
+            && !el.closest("[hidden], [inert], [aria-hidden='true']")
+            && !el.hasAttribute("disabled"),
+          );
         const preferred = returnFocusRef?.current;
         const fallback = priorFocusRef.current;
-        const target =
-          preferred && preferred.isConnected
-            ? preferred
-            : fallback && fallback.isConnected
-              ? fallback
-              : null;
+        const target = isRestorable(preferred)
+          ? preferred
+          : isRestorable(fallback)
+            ? fallback
+            : null;
         target?.focus();
       }
     };

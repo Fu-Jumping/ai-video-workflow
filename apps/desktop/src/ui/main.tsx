@@ -9,6 +9,7 @@ import "@fontsource/geist-sans/600.css";
 import "@fontsource-variable/jetbrains-mono/index.css";
 
 import { App } from "./app.js";
+import { ErrorBoundary } from "./components/ui/error-boundary.js";
 import "./app.css";
 
 // 仅开发演示：dev server 下带 ?demo=1 打开时装内存桥桩（夹具数据），供浏览器截图验收。
@@ -22,5 +23,13 @@ if (container === null) {
   throw new Error("挂载点 #root 不存在：请检查 src/ui/index.html。");
 }
 void demoReady.then(() => {
-  createRoot(container).render(<App />);
+  createRoot(container).render(
+    <ErrorBoundary
+      onGoHome={() => {
+        window.location.hash = "#/open";
+      }}
+    >
+      <App />
+    </ErrorBoundary>,
+  );
 });

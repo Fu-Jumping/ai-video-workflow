@@ -403,6 +403,12 @@ function AppTitlebar({
 
   const quickOpen = (projectRoot: string): void => {
     if (openingPath !== null) return;
+    if (summary?.projectRoot === projectRoot) {
+      setProjectMenuOpen(false);
+      setRecentMenuOpen(false);
+      setQuickError(null);
+      return;
+    }
     setQuickError(null);
     const immediate = requestWorkspaceNavigation(() => {
       const seq = ++quickOpenSeqRef.current;

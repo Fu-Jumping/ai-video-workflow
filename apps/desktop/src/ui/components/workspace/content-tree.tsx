@@ -64,9 +64,11 @@ export function ContentTree({ summary, documents, selectedDocument, onSelectDocu
       dragCleanupRef.current = null;
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", cleanup);
+      window.removeEventListener("blur", cleanup);
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", cleanup);
+    window.addEventListener("blur", cleanup);
     dragCleanupRef.current = cleanup;
   };
   /** 键盘：←/→ 每次 ±24px，Home/End 到边界，Enter / 空格或双击复位。 */

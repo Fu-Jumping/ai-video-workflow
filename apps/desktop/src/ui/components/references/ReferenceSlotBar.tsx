@@ -37,7 +37,13 @@ const STRENGTH_OPTIONS: ReadonlyArray<{ value: ReferenceAdherenceStrength; label
 ];
 
 /** 槽位顺序调换后同步改写提示词里的 {{Image N}} 与 {{Mixed N}} 序号，绝不让编号与图文错位。 */
-export function remapPromptPlaceholders(prompt: string, slotCount: number, oldIndex: number, newIndex: number): string {
+export function remapPromptPlaceholders(
+  prompt: string,
+  slotCount: number,
+  oldIndex: number,
+  newIndex: number,
+  indexOffset = 0,
+): string {
   if (oldIndex === newIndex || oldIndex < 0 || newIndex < 0 || oldIndex >= slotCount || newIndex >= slotCount) {
     return prompt;
   }
@@ -48,7 +54,7 @@ export function remapPromptPlaceholders(prompt: string, slotCount: number, oldIn
 
   const oldSlotToNewSlot = new Map<number, number>();
   order.forEach((origIdx, nextIdx) => {
-    oldSlotToNewSlot.set(origIdx + 1, nextIdx + 1);
+    oldSlotToNewSlot.set(origIdx + 1 + indexOffset, nextIdx + 1 + indexOffset);
   });
 
   return prompt.replace(/\{\{\s*(Image|Mixed)\s+(\d+)\s*\}\}/gu, (full, kind: string, numStr: string) => {
@@ -59,8 +65,8 @@ export function remapPromptPlaceholders(prompt: string, slotCount: number, oldIn
 }
 
 /** 移除某个槽位后同步收紧并重排提示词占位符序号，并清理残余括号与顿号。 */
-export function reindexPromptAfterRemoval(prompt: string, removedIndex: number): string {
-  const removedSlot = removedIndex + 1;
+export function reindexPromptAfterRemoval(prompt: string, removedIndex: number, indexOffset = 0): string {
+  const removedSlot = removedIndex + 1 + indexOffset;
   return prompt
     .replace(
       /\{\{\s*(Image|Mixed)\s+(\d+)\s*\}\}(?:\s*[（(][^）)]*[）)])?/gu,
@@ -121,14 +127,14 @@ export function ReferenceSlotBar({
     if (moved === undefined) return;
     next.splice(to, 0, moved);
     onChangeSlots(next);
-    onPromptRemap?.((curr) => remapPromptPlaceholders(curr, slots.length, from, to));
+    onPromptRemap?.((curr) => remapPromptPlaceholders(curr, slots.length, from, to, indexOffset));
   };
 
   const removeSlot = (index: number): void => {
     if (isLocked) return;
     const next = slots.filter((_, idx) => idx !== index);
     onChangeSlots(next);
-    onPromptRemap?.((curr) => reindexPromptAfterRemoval(curr, index));
+    onPromptRemap?.((curr) => reindexPromptAfterRemoval(curr, index, indexOffset));
   };
 
   const patchSlot = (index: number, patch: Partial<AttachedReferenceSlot>): void => {
