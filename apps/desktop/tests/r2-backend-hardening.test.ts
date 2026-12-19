@@ -154,10 +154,20 @@ describe("Round 2 backend hardening (P0)", () => {
 
     expect(() => assertSafeExternalLocation("\\\\?\\C:\\Windows\\win.ini")).toThrow();
     expect(() => assertSafeExternalLocation("\\\\.\\C:\\Windows\\win.ini")).toThrow();
+    expect(() => assertSafeExternalLocation("//?/C:/Windows/win.ini")).toThrow();
+    expect(() => assertSafeExternalLocation("//./C:/Windows/win.ini")).toThrow();
     await expect(
       authorizeExternalRef({
         projectRoot,
         targetPath: "\\\\?\\C:\\Windows\\win.ini",
+        grant: "once",
+        source: "selectFiles",
+      }),
+    ).rejects.toThrow();
+    await expect(
+      authorizeExternalRef({
+        projectRoot,
+        targetPath: "//?/C:/Windows/win.ini",
         grant: "once",
         source: "selectFiles",
       }),
@@ -187,6 +197,18 @@ describe("Round 2 backend hardening (P0)", () => {
     expect(resp.status).toBe(400);
     const json = (await resp.json()) as { ok: boolean };
     expect(json.ok).toBe(false);
+
+    const respFwd = await fetch(`http://127.0.0.1:${port}/api/publish/cover/upload`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer r2-tok",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ sourceFilePath: "//?/C:/Windows/win.ini" }),
+    });
+    expect(respFwd.status).toBe(400);
+    const jsonFwd = (await respFwd.json()) as { ok: boolean };
+    expect(jsonFwd.ok).toBe(false);
   });
 
   it("P0-2: blocks path traversal in references/assign keyframe purpose and shotId without creating dirs", async () => {
@@ -849,20 +871,35 @@ describe("Round 2 backend hardening (P1)", () => {
 });
 
 describe("Round 2 backend hardening (P2)", () => {
-  it("P2-1: leak-scan strips full Unix home, forward-slash Windows, and UNC paths", () => {
+  it("P2-1: leak-scan strips full Unix home, Windows, UNC, and file:// paths while preserving web URLs", () => {
     const bundle = createEmptyPublishBundle();
     bundle.platforms.douyin.enabled = true;
     const unixHome = ["", "Users", "alice", "projects", "secret.md"].join("/");
     const linuxHome = ["", "home", "bob", "work", "a.md"].join("/");
     const winSlash = ["C:", "Users", "alice", "x.md"].join("/");
+    const winBack = ["C:", "Users", "alice", "y.md"].join("\\");
     const uncPath = ["", "", "server", "share", "doc.md"].join("\\");
-    bundle.platforms.douyin.body = `见 ${unixHome} 以及 ${linuxHome} 还有 ${winSlash} 和 ${uncPath}`;
+    const fileUri = `file:///${winSlash}`;
+    const safeUrls = [
+      "https://example.com/guide",
+      "http://localhost:3000/home/page",
+      "https://example.com/Users/alice",
+      "mailto:hello@example.com",
+    ];
+    bundle.platforms.douyin.body =
+      `见 ${unixHome} 以及 ${linuxHome} 还有 ${winSlash} 和 ${winBack} 和 ${uncPath} 和 ${fileUri} 参考 ${safeUrls.join(" ")}`;
     const hits = scanPublishBundleLeaks(bundle);
-    expect(hits.length).toBe(4);
+    expect(hits.length).toBe(6);
     const cleaned = cleanPublishBundleLeaks(bundle);
     expect(cleaned.platforms.douyin.body).not.toContain("/projects/");
     expect(cleaned.platforms.douyin.body).not.toContain("secret.md");
     expect(cleaned.platforms.douyin.body).not.toContain("server\\share");
+    expect(cleaned.platforms.douyin.body).not.toContain("file:///");
+    expect(cleaned.platforms.douyin.body).not.toContain("fil ");
+    expect(cleaned.platforms.douyin.body).not.toContain("y.md");
+    for (const url of safeUrls) {
+      expect(cleaned.platforms.douyin.body).toContain(url);
+    }
   });
 
   it("P2-2: proposal-store save allocates past corrupt .proposal.json filenames", async () => {

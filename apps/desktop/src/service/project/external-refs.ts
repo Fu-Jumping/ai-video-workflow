@@ -158,14 +158,14 @@ export function wrapUntrustedContent(raw: string, options: UntrustedWrapperOptio
   return `<untrusted_content${origin}${label}>\n${neutralized}\n</untrusted_content>`;
 }
 
-const WIN_DEVICE_PATH_PREFIX = /^\\\\[?.]\\/u;
+const WIN_DEVICE_PATH_PREFIX = /^[\\/]{2}[?.][\\/]/u;
 
 function stripWindowsExtendedPrefix(targetPath: string): string {
   if (process.platform !== "win32") return targetPath;
-  if (/^\\\\\?\\UNC\\/iu.test(targetPath)) {
+  if (/^[\\/]{2}\?[\\/]UNC[\\/]/iu.test(targetPath)) {
     return `\\\\${targetPath.slice(8)}`;
   }
-  if (/^\\\\[?.]\\/u.test(targetPath)) {
+  if (WIN_DEVICE_PATH_PREFIX.test(targetPath)) {
     return targetPath.slice(4);
   }
   return targetPath;

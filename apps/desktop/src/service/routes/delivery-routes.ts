@@ -857,7 +857,7 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
     let originalName = parsed.data.fileName ?? "cover.png";
     if (parsed.data.sourceFilePath) {
       const rawSourcePath = parsed.data.sourceFilePath.trim();
-      if (/^\\\\[?.]\\/u.test(rawSourcePath)) {
+      if (/^[\\/]{2}[?.][\\/]/u.test(rawSourcePath)) {
         writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
         return true;
       }
@@ -866,7 +866,7 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
       const realAvwRoot = await realpath(path.join(realProjectRoot, ".avw")).catch(() => path.join(realProjectRoot, ".avw"));
       const realGitRoot = await realpath(path.join(realProjectRoot, ".git")).catch(() => path.join(realProjectRoot, ".git"));
       const resolvedReal = await realpath(candidatePath).catch(() => null);
-      if (resolvedReal && /^\\\\[?.]\\/u.test(resolvedReal)) {
+      if (resolvedReal && /^[\\/]{2}[?.][\\/]/u.test(resolvedReal)) {
         writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
         return true;
       }
