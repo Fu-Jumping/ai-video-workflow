@@ -430,8 +430,10 @@ ${loginUrl}
         throw new CliUserError("无效的 <account>: 不能为空");
       }
       const backend = await backendWithCredentials(command);
-      const numeric = Number(trimmed);
-      const result = await backend.activateAccount(Number.isFinite(numeric) ? numeric : trimmed);
+      const parsedNumeric = /^\d+$/u.test(trimmed) ? Number(trimmed) : undefined;
+      const result = await backend.activateAccount(
+        parsedNumeric !== undefined && Number.isSafeInteger(parsedNumeric) ? parsedNumeric : trimmed
+      );
       console.log(JSON.stringify(result, null, 2));
     }, () => getAncestorOption(command, "debug") === true));
 

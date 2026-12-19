@@ -64,7 +64,14 @@ export async function execLocalLibtvBinary(
   };
 
   if (process.platform === "win32" && /\.(?:cmd|bat)$/iu.test(binary)) {
-    const comSpec = process.env.ComSpec || "cmd.exe";
+    if (binary.includes("\"") || args.some((arg) => arg.includes("\""))) {
+      throw new CliUserError(
+        "Windows .cmd/.bat 调用参数或路径不支持双引号字符，请移除双引号或使用可执行文件（.exe）。"
+      );
+    }
+    const comSpec =
+      process.env.ComSpec ||
+      path.win32.join(process.env.SystemRoot || process.env.SYSTEMROOT || "C:\\Windows", "System32", "cmd.exe");
     const inner = [binary, ...args]
       .map((part) => escapeCmdMetacharacters(escapeWin32Argv(part)))
       .join(" ");

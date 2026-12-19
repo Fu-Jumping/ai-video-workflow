@@ -294,17 +294,25 @@ describe("Round 4 P0 fixes", () => {
       await fs.writeFile(cmdShim, '@echo off\r\nnode "%~dp0echo.js" %*\r\n', "utf8");
       process.env.AVW_R4_SECRET = "MUST_NOT_EXPAND";
       const args = [
+        "",
+        "dir\\",
         "hello world",
         "a&b",
         `x&echo PWNED > ${markerFile}`,
         "c|d",
         "(e)",
+        "https://example.com/a%20b&x=1",
         "%AVW_R4_SECRET%",
         "!AVW_R4_SECRET!",
         "caret^test"
       ];
       const result = await execLocalLibtvBinary(cmdShim, args);
       expect(JSON.parse(result.stdout.trim())).toEqual(args);
+      expect(await fs.pathExists(markerFile)).toBe(false);
+
+      // Quote breakout injection attempts must be rejected before spawning cmd.exe.
+      await expect(execLocalLibtvBinary(cmdShim, [`a"&echo PWNED > ${markerFile}`])).rejects.toBeInstanceOf(CliUserError);
+      await expect(execLocalLibtvBinary(cmdShim, ['a"b'])).rejects.toBeInstanceOf(CliUserError);
       expect(await fs.pathExists(markerFile)).toBe(false);
     }
   });
@@ -349,6 +357,27 @@ describe("Round 4 P1 fixes", () => {
       "utf8"
     );
     await fs.writeFile(
+      path.join(kfDir, "镜头-003-关键帧-01.md"),
+      [
+        "# 镜头 003 关键帧 01",
+        "",
+        "## 可复制提示词",
+        "",
+        "```text",
+        "第一行",
+        "## 围栏里的二级标题",
+        "最后一行",
+        "```",
+        "",
+        "## 平台执行参数",
+        "",
+        "```text",
+        "model=should-not-leak",
+        "```"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
       path.join(vidDir, "镜头-001.md"),
       [
         "# 镜头 001 视频",
@@ -369,6 +398,7 @@ describe("Round 4 P1 fixes", () => {
     const kfs = await buildKeyframeRefs(projectRoot);
     expect(kfs.find((item) => item.shotId === "shot-001")?.prompt).toBe("纯文本提示词，没有代码块");
     expect(kfs.find((item) => item.shotId === "shot-002")?.prompt).toBe("带自定义语言标注的提示词");
+    expect(kfs.find((item) => item.shotId === "shot-003")?.prompt).toBe("第一行\n## 围栏里的二级标题\n最后一行");
 
     const videos = await buildVideoRefs(projectRoot);
     expect(videos[0]?.orderTokens).toBeUndefined();
@@ -617,6 +647,24 @@ describe("Round 4 P2 fixes", () => {
       await prog.parseAsync(argv);
       expect(process.exitCode).toBe(1);
     }
+
+    // account use must not coerce hex/scientific strings like 0x10 or 1e2 into numbers.
+    const activateCalls: Array<number | string> = [];
+    const apiMod = await import("../src/lib/libtv/http-backend.js");
+    vi.spyOn(apiMod.HttpLibTvBackend.prototype, "activateAccount").mockImplementation(async (accountId) => {
+      activateCalls.push(accountId);
+      return { accounts: [] };
+    });
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    for (const ref of ["0x10", "1e2", "42"]) {
+      process.exitCode = undefined;
+      const prog = new Command();
+      prog.exitOverride();
+      registerLibTvCommands(prog);
+      await prog.parseAsync(["node", "cli", "libtv", "account", "use", ref]);
+      expect(process.exitCode).toBeUndefined();
+    }
+    expect(activateCalls).toEqual(["0x10", "1e2", 42]);
   });
 
   test("P2-2: redownload/pull continue past failing item and clear stale localOutput", async () => {
