@@ -88,3 +88,8 @@ The LibTV asset execution adapter is now integrated as a one-way adapter: it han
 - See [LibTV Asset Adapter](./libtv-asset-adapter.md) for boundaries and commands.
 
 Specialized tests cover anchor parsing, node/edge/placeholder order mapping, verify-order contracts, `apply --only anchors` idempotence, and `node delete` connection cleanup.
+
+## AVW Desktop `v0.1.0` and D63 Progress
+
+- AVW Desktop `v0.1.0` (`apps/desktop/`): Windows installer and LGPL FFmpeg runtime draft releases are built by `.github/workflows/build-ffmpeg-lgpl.yml`; verification entries are `pnpm desktop:test` and `pnpm audit:public-release:strict`.
+- D63 agile direct-to-video and flexible keyframes: supports `workflow.profile` (`standard | agile`) and `workflow.keyframe_mode` (`all | on_demand | skip`), per-shot keyframe opt-in under `skip` and opt-out under `all`, aligned across CLI verification, LibTV approval checks, and Obsidian views.

@@ -55,15 +55,16 @@ Step2 锚点图 -> Step4 关键帧图 -> Step5 视频
 
 ```yaml
 libtv:
-  image_model: mj-v8.2
-  video_model: star-video2
+  image_model: lib-image-2.6-s
+  video_model: star-video2.5
 ```
 
 未配置时使用内置默认映射：
 
 - `midjourney -> mj-v8.2`
-- `gpt-image-2 -> lib-image-2`
-- `seedance -> star-video2`
+- `gpt-image-2 -> lib-image-2.6-s`
+- `openai -> lib-image-2.6-s`
+- `seedance -> star-video2.5`
 
 ## 审阅与两阶段精修
 
@@ -83,13 +84,15 @@ libtv:
 
 ## 已实现能力
 
-- 上传：未安装官方 CLI 时自动安装，再通过官方 CLI 桥接上传。
+- 上传：优先使用本地已安装的官方 `libtv` CLI（可通过 `LIBTV_CLI_BINARY` 指定）；未安装时报错提示手动安装，不再自动运行远端安装脚本。
 - 手机登录：`libtv login phone` 已实现发送验证码/验证码登录流程。
 - 下载：单文件直接下载；多文件/水印参数走官方 CLI，支持 ZIP 与去水印参数。
 - 管道：`libtv node <下游>` 支持从 stdin 读取 NDJSON 并作为左侧引用。
 - 顺序合同：`libtv verify-order --write-contract` 可生成合同文件，之后 `verify-order` 会校验 orderHash。
 - 模型可用性：`apply` 执行前会校验模型是否存在于当前账号。
 - 审阅与精修：`libtv review` 记录 direct/refine/regenerate 决策；`libtv refine` 经 `lib-image-2` 创建精修节点并并入主链（见上文"审阅与两阶段精修"）。
+- 离线校验与预演：`libtv verify`（不带 `--remote`）和 `libtv apply --dry-run` 无需加载登录凭据；仅在传 `--remote` 或真实执行时才读取凭据。
+- D63 关键帧审核对齐：单个镜头存在计划关键帧时（含 `skip` 模式下单镜补帧）必须审核通过；`keyframe_mode: skip` / `on_demand` 及内容树 `all` 模式下的 0 帧镜头直接放行。
 
 ## 已知限制
 

@@ -101,6 +101,50 @@ describe("mediaDurationSeconds", () => {
     expect(mediaDurationSeconds(text)).toBeUndefined();
     expect(mediaDurationSeconds(path.join(os.tmpdir(), "avw-media-duration-missing.mp4"))).toBeUndefined();
   });
+
+  test("mp4：64 位 box 边界检查与分段 MP4 mvhd.duration===0 返回 undefined", () => {
+    // 1. size === 1 但 64 位扩展长度字段被截断
+    const truncatedLarge = Buffer.alloc(12);
+    truncatedLarge.writeUInt32BE(1, 0);
+    truncatedLarge.write("moov", 4);
+    expect(mp4DurationSeconds(makeTempFile("trunc-64.mp4", truncatedLarge))).toBeUndefined();
+
+    // 2. size === 1 且 size64 超出文件尾
+    const oversizedLarge = Buffer.alloc(16);
+    oversizedLarge.writeUInt32BE(1, 0);
+    oversizedLarge.write("moov", 4);
+    oversizedLarge.writeBigUInt64BE(9999n, 8);
+    expect(mp4DurationSeconds(makeTempFile("over-64.mp4", oversizedLarge))).toBeUndefined();
+
+    // 3. size === 1 且 size64 超过 Number.MAX_SAFE_INTEGER
+    const unsafeLarge = Buffer.alloc(16);
+    unsafeLarge.writeUInt32BE(1, 0);
+    unsafeLarge.write("moov", 4);
+    unsafeLarge.writeBigUInt64BE(BigInt(Number.MAX_SAFE_INTEGER) + 10n, 8);
+    expect(mp4DurationSeconds(makeTempFile("unsafe-64.mp4", unsafeLarge))).toBeUndefined();
+
+    // 4. 合法 64 位 moov box 仍可正常解析
+    const mvhdBody = Buffer.concat([
+      Buffer.from([0x00, 0, 0, 0]),
+      Buffer.alloc(8),
+      (() => { const b = Buffer.alloc(4); b.writeUInt32BE(1000); return b; })(),
+      (() => { const b = Buffer.alloc(4); b.writeUInt32BE(3200); return b; })()
+    ]);
+    const mvhd = Buffer.concat([
+      (() => { const b = Buffer.alloc(4); b.writeUInt32BE(mvhdBody.length + 8); return b; })(),
+      Buffer.from("mvhd"),
+      mvhdBody
+    ]);
+    const moovLargeHeader = Buffer.alloc(16);
+    moovLargeHeader.writeUInt32BE(1, 0);
+    moovLargeHeader.write("moov", 4);
+    moovLargeHeader.writeBigUInt64BE(BigInt(16 + mvhd.length), 8);
+    expect(mp4DurationSeconds(makeTempFile("valid-64.mp4", Buffer.concat([moovLargeHeader, mvhd])))).toBeCloseTo(3.2, 6);
+
+    // 5. 分段 MP4：mvhd.duration === 0（v0 与 v1）返回 undefined，而不是误判为 0 秒
+    expect(mp4DurationSeconds(makeTempFile("frag-v0.mp4", mp4WithMvhd(1000, 0, 0)))).toBeUndefined();
+    expect(mp4DurationSeconds(makeTempFile("frag-v1.mp4", mp4WithMvhd(1000, 0, 1)))).toBeUndefined();
+  });
 });
 
 describe("mp4VideoTrackSize（D3 草稿素材宽高）", () => {

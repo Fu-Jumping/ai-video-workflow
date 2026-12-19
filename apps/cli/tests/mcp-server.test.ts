@@ -94,6 +94,47 @@ describe("MCP resources", () => {
     expect(JSON.stringify(resources)).toContain("_views/obsidian");
     expect(JSON.stringify(resources)).toContain("观看层");
   });
+
+  test("handoff resource omits empty commas for 0-keyframe shots and lists all multiple keyframes", async () => {
+    const projectRoot = await createChineseMcpProject();
+    const baseContext = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
+    const resources = buildMcpResources({
+      ...baseContext,
+      shots: [
+        {
+          id: "shot-001",
+          groupId: "group-001",
+          title: "0帧镜头",
+          sourcePaths: {
+            storyboard: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+            imagePrompt: "",
+            imagePrompts: [],
+            videoPrompt: "05_视频提示词/镜头组-001/镜头-001.md",
+            executionPlan: []
+          }
+        },
+        {
+          id: "shot-002",
+          groupId: "group-001",
+          title: "多帧镜头",
+          sourcePaths: {
+            storyboard: "内容/场-001/镜头组-001/镜头-002/00_镜头-002.md",
+            imagePrompt: "04_图片提示词/镜头组-001/镜头-002-关键帧-01.md",
+            imagePrompts: [
+              "04_图片提示词/镜头组-001/镜头-002-关键帧-01.md",
+              "04_图片提示词/镜头组-001/镜头-002-关键帧-02.md"
+            ],
+            videoPrompt: "05_视频提示词/镜头组-001/镜头-002.md",
+            executionPlan: []
+          }
+        }
+      ]
+    });
+    const handoff = resources.find((resource) => resource.uri === "ai-video-workflow://handoff/project")?.text ?? "";
+    expect(handoff).toContain("- shot-001: 内容/场-001/镜头组-001/镜头-001/00_镜头-001.md, 05_视频提示词/镜头组-001/镜头-001.md");
+    expect(handoff).not.toContain(", ,");
+    expect(handoff).toContain("镜头-002-关键帧-01.md, 04_图片提示词/镜头组-001/镜头-002-关键帧-02.md");
+  });
 });
 
 describe("MCP prompts", () => {

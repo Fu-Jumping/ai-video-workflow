@@ -1,8 +1,9 @@
 import type { LibTvBackend } from "./backend.js";
-import { buildLibTvPlan } from "./assets.js";
+import { buildLibTvPlan, shotRequiresApprovedKeyframe } from "./assets.js";
 import { readBinding, readState } from "./project-binding.js";
 import type { LibTvVerifyIssue } from "./types.js";
 import { effectiveKeyframeMode } from "../constants.js";
+import { resolveContentMode } from "../content-tree.js";
 import { readProjectConfig } from "../project-config.js";
 
 export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBackend): Promise<LibTvVerifyIssue[]> {
@@ -15,6 +16,7 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
 
   const { config } = await readProjectConfig(projectRoot);
   const keyframeMode = effectiveKeyframeMode(config);
+  const contentTreeMode = (await resolveContentMode(projectRoot)).mode === "content-tree";
   const plan = await buildLibTvPlan(projectRoot);
   const state = await readState(projectRoot);
 
@@ -27,11 +29,9 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
     }
   }
 
-  if (keyframeMode !== "skip") {
-    for (const keyframe of plan.keyframes) {
-      if (!keyframe.prompt) {
-        issues.push({ code: "missing-keyframe-prompt", message: `关键帧缺少可复制提示词: ${keyframe.sourcePath}`, path: keyframe.sourcePath });
-      }
+  for (const keyframe of plan.keyframes) {
+    if (!keyframe.prompt) {
+      issues.push({ code: "missing-keyframe-prompt", message: `关键帧缺少可复制提示词: ${keyframe.sourcePath}`, path: keyframe.sourcePath });
     }
   }
 
@@ -42,8 +42,11 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
     const shotHasPlannedKeyframes = plan.keyframes.some(
       (item) => item.groupId === video.groupId && item.shotId === video.shotId
     );
-    const requireApprovedKeyframe =
-      keyframeMode === "all" || (keyframeMode === "on_demand" && shotHasPlannedKeyframes);
+    const requireApprovedKeyframe = shotRequiresApprovedKeyframe(
+      shotHasPlannedKeyframes,
+      keyframeMode,
+      contentTreeMode
+    );
     if (
       requireApprovedKeyframe &&
       (!state ||

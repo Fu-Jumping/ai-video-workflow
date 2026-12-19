@@ -2,9 +2,9 @@
 
 Step 6 固定采用：
 
-- `00_execution_plan.md`
-- `01_image_execution_plan.md`
-- `02_video_execution_plan.md`
+- `00_执行计划.md`
+- `01_图片执行计划.md`
+- `02_视频执行计划.md`
 
 ## 引用其它步骤文件的写法
 

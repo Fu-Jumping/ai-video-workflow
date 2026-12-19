@@ -16,6 +16,7 @@ import {
   shotPipelineCanvasPath
 } from "./routes.js";
 import type { ObsidianGeneratedFile, ObsidianSourceFile } from "./types.js";
+import type { KeyframeMode } from "../types.js";
 import { formatReferenceAssets } from "../reference-assets.js";
 import type { ReferenceAssetToken } from "../reference-assets.js";
 
@@ -318,7 +319,10 @@ export function renderShotPipelineCanvas(sourceFiles: ObsidianSourceFile[]): Obs
   return { vaultPath: shotPipelineCanvasPath, content: canvasJson({ nodes, edges }) };
 }
 
-export function renderShotReviewCanvases(sourceFiles: ObsidianSourceFile[]): ObsidianGeneratedFile[] {
+export function renderShotReviewCanvases(
+  sourceFiles: ObsidianSourceFile[],
+  keyframeMode: KeyframeMode = "all"
+): ObsidianGeneratedFile[] {
   return uniqueShotIds(sourceFiles).map((shotId) => {
     const shotFiles = sourceFiles.filter((file) => file.shotId === shotId);
     const referenceAssets = formatReferenceAssets(referenceAssetsForFiles(shotFiles));
@@ -352,13 +356,21 @@ export function renderShotReviewCanvases(sourceFiles: ObsidianSourceFile[]): Obs
       edgeLabel: "审阅起点 / 画面"
     });
     if (imagePrompts.length === 0) {
+      const isContentTreeShot = shotFiles.some((file) => file.sourcePath.startsWith("内容/"));
+      const noKeyframeExpected = keyframeMode === "skip" || keyframeMode === "on_demand" || isContentTreeShot;
+      const missingText =
+        keyframeMode === "skip"
+          ? `${shotId} 已跳过图片提示词`
+          : noKeyframeExpected
+            ? `${shotId} 无独立关键帧`
+            : `${shotId} 缺少图片提示词`;
       previousNodeId = addSourceOrMissingNode({
         nodes,
         edges,
-        nodeId: "image-prompt-missing",
+        nodeId: noKeyframeExpected ? "image-prompt-none" : "image-prompt-missing",
         previousNodeId,
         sourceFile: undefined,
-        missingText: `${shotId} 缺少图片提示词`,
+        missingText,
         x: layout.shotReview.columnGap * 2,
         y: layout.shotReview.sourceY,
         color: "4",

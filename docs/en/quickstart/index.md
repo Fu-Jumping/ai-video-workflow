@@ -2,6 +2,18 @@
 
 If you are new to local CLI tools, start with [Beginner start with an agent](./beginner-agent-init.md). The recommended beginner path is to let an agent ask for choices and run the CLI for you.
 
+## AVW Desktop `v0.1.0` Entry and Checks
+
+- Desktop installer build entry: `.github/workflows/build-ffmpeg-lgpl.yml` (defaults to `release_tag: v0.1.0`, producing draft-only GitHub Release artifacts bundled with LGPL FFmpeg, OpenH264, and Noto Sans CJK).
+- Local desktop tests and strict public-release audit:
+
+```powershell
+pnpm desktop:test
+pnpm audit:public-release:strict
+```
+
+- Agile direct-to-video and per-shot keyframe flexibility (D63): Desktop "New Project" defaults to `workflowProfile: "standard"` and `keyframeMode: "on_demand"`; CLI supports `--profile agile --keyframe-mode on_demand|skip`. Switching modes later only changes rules and display and never deletes existing prompts or media.
+
 Manual setup remains available for advanced and scripted use:
 
 1. Run `pnpm install`.

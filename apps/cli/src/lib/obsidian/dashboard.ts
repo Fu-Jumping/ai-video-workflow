@@ -36,13 +36,14 @@ import {
   shotGroupIdFromDirectory,
   shotGroupDirectoryName,
   shotIdFromDirectory,
+  shotSortKey,
   storyboardIdFromFileName
 } from "../content-tree.js";
 import { obsidianProperties, obsidianPropertyValues } from "./properties.js";
 import { deviationScopeMatches, type DeviationsReadResult } from "../deviations.js";
 import { formatReferenceAssets } from "../reference-assets.js";
 import type { ReferenceAssetToken } from "../reference-assets.js";
-import type { WorkflowDeviation, WorkflowShotMode } from "../types.js";
+import type { KeyframeMode, WorkflowDeviation, WorkflowShotMode } from "../types.js";
 import type { LibTvState } from "../libtv/types.js";
 import {
   canonicalMediaObjectId,
@@ -88,7 +89,7 @@ function shotDisplayName(shotId: string, sourceFiles: ObsidianSourceFile[]): str
 }
 
 function shotOrder(shotId: string): number | undefined {
-  const match = shotId.match(/(\d+)$/);
+  const match = shotId.match(/(\d+)[a-z]?$/iu);
   return match ? Number.parseInt(match[1], 10) : undefined;
 }
 
@@ -97,8 +98,8 @@ function compareStageFiles(left: ObsidianSourceFile, right: ObsidianSourceFile):
   if (group !== 0) {
     return group;
   }
-  const leftOrder = shotOrder(left.shotId ?? "") ?? Number.MAX_SAFE_INTEGER;
-  const rightOrder = shotOrder(right.shotId ?? "") ?? Number.MAX_SAFE_INTEGER;
+  const leftOrder = left.shotId ? shotSortKey(left.shotId) : Number.MAX_SAFE_INTEGER;
+  const rightOrder = right.shotId ? shotSortKey(right.shotId) : Number.MAX_SAFE_INTEGER;
   if (leftOrder !== rightOrder) {
     return leftOrder - rightOrder;
   }
@@ -482,7 +483,8 @@ function renderShotHub(
   shotIds: string[],
   deviationsContext: DeviationsReadResult,
   libtvState?: LibTvState | null,
-  mediaDisplay?: MediaReviewDisplay
+  mediaDisplay?: MediaReviewDisplay,
+  keyframeMode: KeyframeMode = "all"
 ): ObsidianGeneratedFile {
   const sourcePath = shotFiles.find((file) => file.sourceKind === "storyboard")?.sourcePath ?? shotFiles[0]?.sourcePath;
   const sourcePathLine = sourcePath ? `${obsidianProperties.sourcePath}: ${sourcePath}\n` : "";
@@ -513,6 +515,9 @@ function renderShotHub(
   const shotMedia = shotMediaRecords(shotId, mediaDisplay);
   const hasShotMediaRecords = shotMedia.keyframes.length + shotMedia.videos.length > 0;
   const shotHasContentTree = contentTreeEntries(allSourceFiles).some((entry) => entry.shotId === shotId);
+  const imagePromptFiles = filesForKind(shotFiles, "image-prompt");
+  const noKeyframeExpected = keyframeMode === "skip" || keyframeMode === "on_demand" || shotHasContentTree;
+  const emptyKeyframeLabel = keyframeMode === "skip" ? "已跳过" : noKeyframeExpected ? "无独立关键帧" : "缺失";
   // 旧格式项目（没有内容树、没有素材记录）不追加任何媒体行，页面保持原样。
   const showShotMedia = mediaDisplay !== undefined && (hasShotMediaRecords || shotHasContentTree);
   const shotHumanReviewLine = showShotMedia
@@ -556,7 +561,7 @@ ${groupTag}  - ai-video/type/index
 ## 1. 快速审阅
 
 - 分镜脚本：${linkForKind(shotFiles, "storyboard", "分镜脚本")}
-- 图片提示词：${filesForKind(shotFiles, "image-prompt").map((file, index) => `[[${wikiLinkTargetForVaultPath(workflowVaultPath(file))}|关键帧 ${index + 1}]]`).join("、") || "缺失"}
+- 图片提示词：${imagePromptFiles.map((file, index) => `[[${wikiLinkTargetForVaultPath(workflowVaultPath(file))}|关键帧 ${index + 1}]]`).join("、") || emptyKeyframeLabel}
 - 视频提示词：${linkForKind(shotFiles, "video-prompt", "视频提示词")}
 - 执行计划：${linkForKind(allSourceFiles, "execution-plan", "执行计划")}
 - 必带参考资产：${referenceAssets}
@@ -578,7 +583,7 @@ ${embeddedFileForKind(shotFiles, "storyboard", "分镜脚本")}
 
 审阅步骤四图片提示词连续性时，以步骤三分镜画面为参照。
 
-${embeddedFilesForKind(shotFiles, "image-prompt", "图片提示词")}
+${imagePromptFiles.length > 0 ? embeddedFilesForKind(shotFiles, "image-prompt", "图片提示词") : `> 图片提示词: ${emptyKeyframeLabel}`}
 
 ## 4.1 图片出图决策
 
@@ -917,7 +922,12 @@ function storyboardPromptLink(file: ObsidianSourceFile): string {
   return "[[" + wikiLinkTargetForVaultPath(workflowVaultPath(file)) + "|" + (file.headingTitle?.trim() || file.title) + "]]";
 }
 
-function renderStoryboardPrompts(shotId: string, sourceFiles: ObsidianSourceFile[], storyboardFile?: ObsidianSourceFile): string {
+function renderStoryboardPrompts(
+  shotId: string,
+  sourceFiles: ObsidianSourceFile[],
+  storyboardFile?: ObsidianSourceFile,
+  keyframeMode: KeyframeMode = "all"
+): string {
   const keyframeLabels = storyboardKeyframeIds(storyboardFile).map((keyframeId) => keyframeId.replace(/^keyframe-/u, ""));
   const step4Files = sourceFiles.filter(
     (file) =>
@@ -931,7 +941,9 @@ function renderStoryboardPrompts(shotId: string, sourceFiles: ObsidianSourceFile
   const step4Lines =
     step4Files.length > 0
       ? step4Files.map((file) => "- Step 4 执行文件（关键帧图片提示词）：" + storyboardPromptLink(file)).join("\n")
-      : missingLine("Step 4", "关键帧图片提示词");
+      : keyframeLabels.length === 0
+        ? "- Step 4 执行文件（关键帧图片提示词）：" + (keyframeMode === "skip" ? "已跳过" : "无独立关键帧")
+        : missingLine("Step 4", "关键帧图片提示词");
   const step5Lines =
     step5Files.length > 0
       ? step5Files.map((file) => "- Step 5 执行文件（整镜视频提示词）：" + storyboardPromptLink(file)).join("\n")
@@ -948,7 +960,8 @@ function renderContentStoryboardPage(
   shotId: string,
   storyboardId: string,
   sourceFiles: ObsidianSourceFile[],
-  mediaDisplay?: MediaReviewDisplay
+  mediaDisplay?: MediaReviewDisplay,
+  keyframeMode: KeyframeMode = "all"
 ): ObsidianGeneratedFile {
   const entries = contentTreeEntries(sourceFiles).filter((entry) => entry.shotId === shotId);
   const storyboard = entries.find((entry) => entry.storyboardId === storyboardId);
@@ -970,7 +983,7 @@ ${renderStoryboardFrames(shotId, storyboardFile, mediaDisplay)}
 
 ## 3. 本段提示词
 
-${renderStoryboardPrompts(shotId, sourceFiles, storyboardFile)}
+${renderStoryboardPrompts(shotId, sourceFiles, storyboardFile, keyframeMode)}
 
 ## 4. 本段正文
 
@@ -979,7 +992,11 @@ ${storyboardFile ? `![[${wikiLinkTargetForVaultPath(workflowVaultPath(storyboard
   };
 }
 
-function contentTreeFiles(sourceFiles: ObsidianSourceFile[], mediaDisplay?: MediaReviewDisplay): ObsidianGeneratedFile[] {
+function contentTreeFiles(
+  sourceFiles: ObsidianSourceFile[],
+  mediaDisplay?: MediaReviewDisplay,
+  keyframeMode: KeyframeMode = "all"
+): ObsidianGeneratedFile[] {
   const index = renderContentTreeIndex(sourceFiles);
   if (!index) {
     return [];
@@ -998,7 +1015,7 @@ function contentTreeFiles(sourceFiles: ObsidianSourceFile[], mediaDisplay?: Medi
     ...sceneIds.map((sceneId) => renderContentScenePage(sceneId, sourceFiles)),
     ...storyboardKeys.map((key) => {
       const [shotId, storyboardId] = key.split("/");
-      return renderContentStoryboardPage(shotId ?? "", storyboardId ?? "", sourceFiles, mediaDisplay);
+      return renderContentStoryboardPage(shotId ?? "", storyboardId ?? "", sourceFiles, mediaDisplay, keyframeMode);
     })
   ];
 }
@@ -1010,7 +1027,8 @@ export function renderDashboardFiles(
   deviationsContext: DeviationsReadResult = { mode: "standard", deviations: [], shots: [], issues: [] },
   libtvState?: LibTvState | null,
   hasMediaReviewIndex = false,
-  mediaDisplay?: MediaReviewDisplay
+  mediaDisplay?: MediaReviewDisplay,
+  keyframeMode: KeyframeMode = "all"
 ): ObsidianGeneratedFile[] {
   const shotIds = uniqueShotIds(sourceFiles);
   const shotGroupIds = uniqueShotGroupIds(sourceFiles);
@@ -1209,8 +1227,8 @@ tags:
     ...stageReviewHubs,
     renderAgentHandoffPage(shotIds, sourceFiles),
     ...shotGroupIds.map((groupId) => renderShotGroupHub(groupId, sourceFiles)),
-    ...shotIds.map((shotId) => renderShotHub(shotId, sourceFiles.filter((file) => file.shotId === shotId), sourceFiles, shotIds, deviationsContext, libtvState, mediaDisplay)),
-    ...contentTreeFiles(sourceFiles, mediaDisplay)
+    ...shotIds.map((shotId) => renderShotHub(shotId, sourceFiles.filter((file) => file.shotId === shotId), sourceFiles, shotIds, deviationsContext, libtvState, mediaDisplay, keyframeMode)),
+    ...contentTreeFiles(sourceFiles, mediaDisplay, keyframeMode)
   ];
   if (includePluginRecipes) {
     files.push(renderCommunityPluginRecipes());

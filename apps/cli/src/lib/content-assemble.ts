@@ -1146,8 +1146,13 @@ function pendingHints(index: MaterialIndex, shot: ContentTreeShot, keyframeMode:
   if (shot.storyboards.length === 0) hints.push("还没有分镜");
   if (!shot.assembly.text) hints.push("整镜正文未拼装");
   const keyframes = shotKeyframeIds(shot);
+  const explicitlySkippedKeyframes =
+    shot.storyboards.length > 0 &&
+    shot.storyboards.every((storyboard) =>
+      /本段没有单独关键帧|无独立关键帧|跳过关键帧|本镜跳过/u.test(storyboard.document.keyframeSection)
+    );
   if (keyframes.length === 0) {
-    if (keyframeMode === "all") hints.push("没有关键帧");
+    if (keyframeMode === "all" && !explicitlySkippedKeyframes) hints.push("没有关键帧");
   } else if (keyframes.some((id) => keyframeStatusText(index, shot, id) !== SELECTED_LABEL)) {
     hints.push("关键帧待选定");
   }

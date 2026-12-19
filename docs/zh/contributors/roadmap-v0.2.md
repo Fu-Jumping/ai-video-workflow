@@ -88,3 +88,8 @@ LibTV 素材执行适配层已作为单向 adapter 接入：只负责锚点上�
 - 边界与命令见 [LibTV 素材 Adapter](./libtv-asset-adapter.md)。
 
 已完成的专项测试覆盖：锚点解析、节点/边/占位符顺序映射、verify-order 合同、apply --only anchors 幂等、node delete 连接清理。
+
+## AVW Desktop `v0.1.0` 与 D63 进展
+
+- 桌面端工作台 `v0.1.0`（`apps/desktop/`）：安装包与 LGPL FFmpeg 运行时构建由 `.github/workflows/build-ffmpeg-lgpl.yml` 生成草稿发行物；验证入口为 `pnpm desktop:test` 与 `pnpm audit:public-release:strict`。
+- D63 敏捷直出视频与关键帧灵活性：支持 `workflow.profile`（`standard | agile`）与 `workflow.keyframe_mode`（`all | on_demand | skip`），允许 `skip` 下单镜补帧与 `all` 下单镜跳过/移除，CLI 校验、LibTV 审核放行与 Obsidian 视图已同步对齐。

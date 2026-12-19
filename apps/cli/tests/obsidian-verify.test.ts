@@ -537,4 +537,20 @@ describe("verifyObsidianVault", () => {
     expect(result.ok).toBe(false);
     expect(result.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: "invalid-obsidian-agent-handoff" })]));
   });
+
+  test("parses CRLF frontmatter without reporting missing source path", async () => {
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-crlf-"));
+    tempRoots.push(outRoot);
+    const projectRoot = await legacyExampleRoot();
+    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    const vaultPath = "01_阶段审核/03_分镜脚本/镜头组-001/镜头 001 - 分镜脚本.md";
+    const filePath = path.join(outRoot, ...vaultPath.split("/"));
+    const crlf = (await fs.readFile(filePath, "utf8")).replace(/\r?\n/g, "\r\n");
+    await fs.writeFile(filePath, crlf, "utf8");
+    await refreshManifestEntryHash(outRoot, vaultPath);
+
+    const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
+    expect(result.issues.filter((issue) => issue.code === "missing-obsidian-source-path")).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
 });

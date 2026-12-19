@@ -986,7 +986,7 @@ ${loginUrl}
         );
       }
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
-      const backend = await backendWithCredentials(command);
+      const backend = options.dryRun === true ? undefined : await backendWithCredentials(command);
       const retryIds = options.retry.length > 0 ? options.retry : undefined;
       const result = await applyPlan(projectRoot, backend, {
         dryRun: options.dryRun === true,
@@ -1058,8 +1058,8 @@ ${loginUrl}
     .option("--remote", "同时检查画布远端节点", false)
     .action((options, command) => runCliAction(async () => {
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
-      const backend = await backendWithCredentials(command);
-      const issues = await verifyLibtvProject(projectRoot, options.remote ? backend : undefined);
+      const backend = options.remote === true ? await backendWithCredentials(command) : undefined;
+      const issues = await verifyLibtvProject(projectRoot, backend);
       console.log(renderVerifyIssues(issues));
       if (issues.length > 0) process.exitCode = 1;
     }, () => getAncestorOption(command, "debug") === true));

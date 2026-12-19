@@ -16,7 +16,24 @@ import {
 } from "../reference-assets.js";
 import { readProjectConfig } from "../project-config.js";
 import { resolveLegacyVideoModelKey } from "./model-catalog.js";
+import type { KeyframeMode } from "../types.js";
 import type { LibTvAssetKind, LibTvAssetRef, LibTvKeyframeRef, LibTvVideoRef } from "./types.js";
+
+/**
+ * 统一判断单个镜头在生成/校验视频前是否必须具备已审通过的关键帧（D63）：
+ * - 单镜存在计划关键帧时（含 skip 模式单镜补帧），必须审核通过；
+ * - 否则仅在旧的非内容树 all 模式下要求；内容树 all / on_demand / skip 的 0 帧镜头均放行。
+ */
+export function shotRequiresApprovedKeyframe(
+  shotHasPlannedKeyframes: boolean,
+  keyframeMode: KeyframeMode,
+  contentTreeMode: boolean
+): boolean {
+  if (shotHasPlannedKeyframes) {
+    return true;
+  }
+  return keyframeMode === "all" && !contentTreeMode;
+}
 
 function toLibTvAssetKind(kind: ReferenceAssetKind): LibTvAssetKind {
   if (kind === "character-triview" || kind === "scene-image" || kind === "prop-image" || kind === "transition-frame") {

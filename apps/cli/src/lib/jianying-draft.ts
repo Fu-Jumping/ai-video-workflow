@@ -4,7 +4,8 @@ import fs from "fs-extra";
 import path from "node:path";
 
 import { mp4VideoTrackSize } from "./media-duration.js";
-import { mediaOutputDirectory, videoPurpose } from "./media-records.js";
+import { primaryMediaCandidate } from "./media-human-state.js";
+import { listMediaRecords, mediaIdentityCanonicalKey, mediaOutputDirectory, resolveMediaFilePath, videoPurpose, type MediaRecord } from "./media-records.js";
 import { checkRoughCutPlan, type RoughCutRow } from "./roughcut.js";
 import type { VerificationIssue } from "./types.js";
 
@@ -177,6 +178,10 @@ export async function buildDraftPlan(projectRoot: string, draftName?: string): P
   // 缺素材提示照常带回（不阻塞），顺序不一致才在上面拦截。
   issues.push(...checked.issues.filter((issue) => issue.code !== "roughcut-plan-mismatch"));
 
+  const records = new Map<string, MediaRecord>();
+  for (const record of await listMediaRecords(projectRoot)) {
+    records.set(mediaIdentityCanonicalKey(record.identity), record);
+  }
   const segments: DraftSegment[] = [];
   const skipped: { shotKey: string; reason: string }[] = [];
   let cursorMicros = 0;
@@ -194,12 +199,16 @@ export async function buildDraftPlan(projectRoot: string, draftName?: string): P
       });
       continue;
     }
-    // 与素材记录自检同源：优先用行上携带的记录身份取径；缺失时按 shotKey 的人读编号（镜头-NNN）回退。
+    // 与素材记录自检同源：优先用行上携带的记录身份与候选冻结目录取径；缺失时按默认输出目录回退。
     const fallbackObjectId = row.shotKey.split("/")[2] ?? row.shotKey;
     const identity =
       row.videoIdentity ?? { category: "video" as const, objectId: fallbackObjectId, purpose: videoPurpose };
-    const absPath = path.join(projectRoot, mediaOutputDirectory(identity), row.videoFile);
-    if (!(await fs.pathExists(absPath))) {
+    const record = records.get(mediaIdentityCanonicalKey(identity));
+    const candidate = record ? primaryMediaCandidate(record) : undefined;
+    const absPath = candidate
+      ? await resolveMediaFilePath(projectRoot, identity, candidate, record?.candidates ?? [])
+      : path.join(projectRoot, mediaOutputDirectory(identity), row.videoFile);
+    if (!absPath || !(await fs.pathExists(absPath))) {
       skipped.push({ shotKey: row.shotKey, reason: "选用文件在项目里不存在（" + mediaOutputDirectory(identity) + "）" });
       issues.push({
         code: "jianying-draft-skip",

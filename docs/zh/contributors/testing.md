@@ -7,6 +7,8 @@
 - `pnpm example:obsidian:ui`
 - `pnpm example:obsidian:in-project`
 - `pnpm example:mcp-context`
+- `pnpm desktop:test`
+- `pnpm audit:public-release:strict`
 - `pnpm verify:v0.2`
 - `git diff --check`
 

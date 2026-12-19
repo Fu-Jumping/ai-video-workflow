@@ -55,15 +55,16 @@ Configure in `project.config.yaml`:
 
 ```yaml
 libtv:
-  image_model: mj-v8.2
-  video_model: star-video2
+  image_model: lib-image-2.6-s
+  video_model: star-video2.5
 ```
 
 Built-in defaults when not configured:
 
 - `midjourney -> mj-v8.2`
-- `gpt-image-2 -> lib-image-2`
-- `seedance -> star-video2`
+- `gpt-image-2 -> lib-image-2.6-s`
+- `openai -> lib-image-2.6-s`
+- `seedance -> star-video2.5`
 
 ## Review and Two-Stage Refine
 
@@ -83,13 +84,15 @@ Status: `libtv status` prints each keyframe/anchor with `review` (decision), `fi
 
 ## Implemented Capabilities
 
-- Upload: auto-installs the official CLI when missing, then uses it as a bridge.
+- Upload: uses a locally installed official `libtv` CLI (configurable via `LIBTV_CLI_BINARY`); errors with manual installation guidance when missing and never runs remote auto-install scripts.
 - Phone login: `libtv login phone` supports send-code and code login.
 - Download: direct single-file download; multi-file/watermark options use the official CLI for ZIP and watermark support.
 - Pipe: `libtv node <downstream>` reads NDJSON from stdin and treats entries as left references.
 - Order contracts: `libtv verify-order --write-contract` writes a contract; subsequent `verify-order` checks orderHash.
 - Model availability: `apply` validates model existence before running.
 - Review and refine: `libtv review` records direct/refine/regenerate decisions; `libtv refine` creates refine nodes via `lib-image-2` and merges them into the main chain (see "Review and Two-Stage Refine" above).
+- Offline verify and dry-run: `libtv verify` (without `--remote`) and `libtv apply --dry-run` do not load credentials; credentials are required only with `--remote` or real execution.
+- D63 keyframe approval alignment: shots with planned keyframes (including per-shot keyframes added under `skip`) must be approved first; 0-keyframe shots under `skip`, `on_demand`, and content-tree `all` are allowed without keyframe approval.
 
 ## Known Limits
 

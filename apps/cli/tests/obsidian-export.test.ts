@@ -1386,3 +1386,62 @@ describe("Obsidian 单镜头页镜头组链接标签（I4）", () => {
     expect(shotHub).not.toContain("|group-001]");
   });
 });
+
+describe("Obsidian 带标题路径、插镜排序、单文件关键帧与 D63 空关键帧展示", () => {
+  test("扫描单文件 00_镜头-NNN*.md 的 2-5 级关键帧标题，且插镜排序 007 -> 007a -> 008", async () => {
+    const projectRoot = await createContentTreeObsidianProject();
+    // 添加带短标题场目录、插镜 007/007a/008 与含 ### 关键帧 01 的单文件镜头
+    await fs.ensureDir(path.join(projectRoot, "内容", "场-002_云上早市", "镜头组-001_开摊"));
+    await fs.writeFile(
+      path.join(projectRoot, "内容", "场-002_云上早市", "00_场总览.md"),
+      "# 场-002：云上早市\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(projectRoot, "内容", "场-002_云上早市", "镜头组-001_开摊", "00_镜头组总览.md"),
+      "# 镜头组-001：开摊\n",
+      "utf8"
+    );
+    for (const [dir, file, heading] of [
+      ["镜头-008_收摊", "00_镜头-008_收摊.md", "# 镜头 008：收摊\n"],
+      ["镜头-007a_补镜", "00_镜头-007a_补镜.md", "# 镜头 007a：补镜\n\n### 关键帧 01\n\n- 对应分镜：分镜 1\n"],
+      ["镜头-007_主镜", "00_镜头-007_主镜.md", "# 镜头 007：主镜\n"]
+    ] as const) {
+      await fs.ensureDir(path.join(projectRoot, "内容", "场-002_云上早市", "镜头组-001_开摊", dir));
+      await fs.writeFile(
+        path.join(projectRoot, "内容", "场-002_云上早市", "镜头组-001_开摊", dir, file),
+        heading,
+        "utf8"
+      );
+    }
+
+    const scanned = await scanProjectForObsidian(projectRoot);
+    const shot7a = scanned.find((file) => file.sourcePath.endsWith("00_镜头-007a_补镜.md"));
+    expect(shot7a?.sourceKind).toBe("storyboard");
+    expect(shot7a?.shotId).toBe("shot-007a");
+    expect(shot7a?.keyframeIds).toEqual(["keyframe-01"]);
+
+    const { renderDashboardFiles } = await import("../src/lib/obsidian/dashboard.js");
+    const { renderShotReviewCanvases } = await import("../src/lib/obsidian/canvas.js");
+    const mockSourceFiles = scanned.filter((file) => file.shotId && file.shotId.startsWith("shot-00"));
+    const dashboards = renderDashboardFiles("demo", mockSourceFiles, false, undefined, null, false, undefined, "skip");
+    const stageHub = dashboards.find((file) => file.vaultPath === "01_阶段审核/03_分镜脚本/00_阶段审核.md")?.content ?? "";
+    expect(stageHub.indexOf("主镜")).toBeGreaterThanOrEqual(0);
+    expect(stageHub.indexOf("主镜")).toBeLessThan(stageHub.indexOf("补镜"));
+    expect(stageHub.indexOf("补镜")).toBeLessThan(stageHub.indexOf("收摊"));
+
+    const skipShotHub = dashboards.find((file) => file.vaultPath === "02_按镜头联查/单镜头/shot-007.md")?.content ?? "";
+    expect(skipShotHub).toContain("图片提示词：已跳过");
+    expect(skipShotHub).not.toContain("图片提示词：缺失");
+
+    const zeroKfDashboards = renderDashboardFiles("demo", mockSourceFiles, false, undefined, null, false, undefined, "all");
+    const zeroKfShotHub = zeroKfDashboards.find((file) => file.vaultPath === "02_按镜头联查/单镜头/shot-007.md")?.content ?? "";
+    expect(zeroKfShotHub).toContain("图片提示词：无独立关键帧");
+    expect(zeroKfShotHub).not.toContain("图片提示词：缺失");
+
+    const canvases = renderShotReviewCanvases(mockSourceFiles, "skip");
+    const canvas7 = canvases.find((file) => file.vaultPath.endsWith("shot-007.canvas"))?.content ?? "";
+    expect(canvas7).toContain("已跳过图片提示词");
+    expect(canvas7).not.toContain("缺少图片提示词");
+  });
+});

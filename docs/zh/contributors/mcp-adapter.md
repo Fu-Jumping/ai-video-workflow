@@ -19,18 +19,18 @@ MCP adapter 的起点是 resources、prompts 和只读 tools；除显式推送�
 
 Step 文件仍然是事实源。
 
-## 先只读
+## 步骤源文件只读边界
 
-MCP adapter 在 v0.5 是上下文与交接入口，不是项目编辑器，不是 Obsidian 同步层，也不是 LibTV 执行层。
+MCP adapter 是上下文、诊断与集中审阅交接入口，不是步骤源文件编辑器、Obsidian 同步层或 LibTV 执行层。
 
-初始 MCP 工作应该在 adapter contract 中使用 `syncDirection: "read-only-context"`。这意味着：
+adapter contract 中以 `syncDirection: "read-only-context"` 约束步骤源文件边界。这意味着：
 
 - 读取项目 Step 文件和 pack metadata
 - 暴露稳定的 resources 和 prompts
-- 只暴露只读诊断 tools
-- 报告无效或缺失文件，而不是自动修复
-- 所有编辑仍然回到普通 workspace 工具和源 Step 文件
+- 诊断与查询 tools 保持只读，报告无效或缺失文件而不是自动修复
+- 所有步骤正文编辑仍然回到普通 workspace 工具和源 Step 文件
 - 只把 `_views/obsidian/` 指给用户作为生成观看层
+- 唯一的写工具 `review_push` 仅向 `.avw/review-queue/` 推送待审批次摘要，不改动步骤源文件
 
 ## Resources
 
@@ -134,7 +134,7 @@ adapter 应分层验证：
 4. 安全检查：输出使用项目相对路径，且不编辑任何步骤源文件。
 5. 项目验证：现有 workflow checks 仍然通过。
 
-计划中的命令：
+已实现命令：
 
 ```bash
 ai-video-workflow mcp-context --project <path>

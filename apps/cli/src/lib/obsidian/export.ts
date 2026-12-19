@@ -29,6 +29,7 @@ import { isDirectObsidianUiConfigPath, renderObsidianUiConfigFiles } from "./ui-
 import { resolveInProjectObsidianView } from "../view-layer.js";
 import { CliUserError } from "../cli-errors.js";
 import { readDeviations } from "../deviations.js";
+import { effectiveKeyframeMode } from "../constants.js";
 import { readState } from "../libtv/project-binding.js";
 import { readProjectConfig } from "../project-config.js";
 import { assertExistingDirectory } from "../project-root.js";
@@ -583,13 +584,13 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
           }
         }
       }
-      if (sourceFile.shotId && sourceFile.sourceKind === "storyboard" && /00_镜头[-_ ]?\d+\.md$/iu.test(sourceFile.sourcePath)) {
+      if (sourceFile.shotId && sourceFile.sourceKind === "storyboard" && /00_镜头[-_ ]?\d+[a-z]?(?:[_-][^/]+)?\.md$/iu.test(sourceFile.sourcePath)) {
         entityTargets.set(sourceFile.shotId, targetBase);
       }
       if (sourceFile.shotGroupId && path.posix.basename(sourceFile.sourcePath) === "00_镜头组总览.md") {
         entityTargets.set(sourceFile.shotGroupId, targetBase);
       }
-      const sceneDirMatch = sourceFile.sourcePath.match(/(?:^|\/)(场[-_ ]?\d+)\/00_场总览\.md$/u);
+      const sceneDirMatch = sourceFile.sourcePath.match(/(?:^|\/)(场[-_ ]?\d+(?:[_-][^/]+)?)\/00_场总览\.md$/u);
       if (sceneDirMatch) {
         const sceneId = sceneIdFromDirectory(sceneDirMatch[1]!);
         if (sceneId) {
@@ -608,6 +609,8 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
       });
     }
 
+    const { config: projectConfig } = await readProjectConfig(projectRoot);
+    const keyframeMode = effectiveKeyframeMode(projectConfig);
     const deviationContext = await readDeviations(projectRoot);
     const libtvState = await readState(projectRoot);
     // 素材审阅（B3／C3）：读一次记录、算一次哈希，素材页、镜头页与分镜页共用这份展示数据。
@@ -625,13 +628,14 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
         deviationContext,
         libtvState,
         mediaReviewFiles.length > 0,
-        mediaDisplay
+        mediaDisplay,
+        keyframeMode
       ),
       ...mediaReviewFiles,
       ...renderBaseFiles(),
       renderWorkflowCanvas(sourceFiles),
       renderShotPipelineCanvas(sourceFiles),
-      ...renderShotReviewCanvases(sourceFiles),
+      ...renderShotReviewCanvases(sourceFiles, keyframeMode),
       renderReviewMapCanvas(),
       ...(options.includeObsidianUi ? renderObsidianUiConfigFiles() : [])
     ];
