@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, realpath, unlink } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 
@@ -558,7 +558,7 @@ function insertTopLevelSectionPreservingRules(existing: string, section: string)
 
 export async function createStep2SettingEntryUnlocked(
   projectRoot: string,
-  input: { category: TopLevelSettingCategory; name: string; overview?: string; basePrompt?: string },
+  input: { category: TopLevelSettingCategory; name: string; overview?: string; basePrompt?: string; skipCascade?: boolean },
 ): Promise<{ entity: Step2CatalogEntity; relPath: string; sha256: string }> {
   const root = path.resolve(projectRoot);
   const spec = SETTING_FILE_BY_CATEGORY[input.category];
@@ -568,7 +568,6 @@ export async function createStep2SettingEntryUnlocked(
   const existing = await readFile(absPath, "utf8").catch(() => `# ${spec.docTitle}\n`);
   const section = buildNewEntrySection(input.category, entityId, name, input.overview, input.basePrompt);
   const nextContent = insertTopLevelSectionPreservingRules(existing, section);
-  await mkdir(path.dirname(absPath), { recursive: true });
   await atomicWriteFile(absPath, nextContent, { allowedRoot: root });
   await syncBaselineAfterDesktopWrite(root, [spec.relPath]);
   const catalog = await scanStep2SettingsCatalog(root);
@@ -576,14 +575,16 @@ export async function createStep2SettingEntryUnlocked(
   if (entity === undefined) {
     throw new SettingRenameError("rename-write-failed", `新建第 2 步设定「${name}」后未能重新读出。`);
   }
-  const impacted = await findShotsReferencingEntity(root, [entityId], entity.name);
-  if (impacted.length > 0) {
-    await applyCascadeImpactUnlocked(root, {
-      changeKind: "setting-entity",
-      targetShotIds: impacted,
-      scope: "all",
-      reason: `第 2 步新增设定「${entity.name}」关联已引用镜头`,
-    });
+  if (!input.skipCascade) {
+    const impacted = await findShotsReferencingEntity(root, [entityId], entity.name);
+    if (impacted.length > 0) {
+      await applyCascadeImpactUnlocked(root, {
+        changeKind: "setting-entity",
+        targetShotIds: impacted,
+        scope: "all",
+        reason: `第 2 步新增设定「${entity.name}」关联已引用镜头`,
+      });
+    }
   }
   return { entity, relPath: spec.relPath, sha256: sha256Of(nextContent) };
 }
@@ -971,7 +972,7 @@ export async function applySettingRename(
   }
   const root = path.resolve(projectRoot);
   const plan = previewCache.get(parsed.data.previewId);
-  if (plan === undefined || path.resolve(plan.projectRoot) !== root) {
+  if (plan === undefined || normalizePathForCompare(path.resolve(plan.projectRoot)) !== normalizePathForCompare(root)) {
     throw new SettingRenameError("preview-expired", "改名预览已失效，请重新预览后再确认应用。");
   }
 
@@ -991,7 +992,6 @@ export async function applySettingRename(
     const snapshotId = `rename-${Date.now()}-${randomUUID().slice(0, 8)}`;
     const snapshotAbs = resolveAvwSafePath(root, SNAPSHOTS_DIR_NAME, "setting-rename", `${snapshotId}.json`);
     const snapshotRelPath = path.relative(root, snapshotAbs).replace(/\\/gu, "/");
-    await mkdir(path.dirname(snapshotAbs), { recursive: true });
     await atomicWriteFile(
       snapshotAbs,
       `${JSON.stringify({

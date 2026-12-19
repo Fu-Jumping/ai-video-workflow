@@ -1,6 +1,6 @@
 // 非破坏局部裁切：原图在磁盘与哈希上保持一像素不改，裁切结果写到 .avw/cache/crops/<cropSha256>.png。
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { cacheCropsDirPath } from "../persist/avw-paths.js";
@@ -54,7 +54,16 @@ export async function cropReferenceImage(
     }
 
     const originalBytes = await readFile(fileCheck.absolutePath);
-    const origInspected = inspectImageBuffer(originalBytes);
+    let origInspected: ReturnType<typeof inspectImageBuffer>;
+    try {
+      origInspected = inspectImageBuffer(originalBytes);
+    } catch (error: unknown) {
+      return {
+        ok: false as const,
+        code: "invalid-media-format",
+        message: `原图格式异常或已损坏：${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
 
     if (x + width > origInspected.width || y + height > origInspected.height) {
       return {
@@ -66,7 +75,16 @@ export async function cropReferenceImage(
 
     let croppedPngBuffer: Buffer;
     if (origInspected.format === "png") {
-      const decoded = decodePngToRgba(originalBytes);
+      let decoded: ReturnType<typeof decodePngToRgba>;
+      try {
+        decoded = decodePngToRgba(originalBytes);
+      } catch (error: unknown) {
+        return {
+          ok: false as const,
+          code: "invalid-media-format",
+          message: `PNG 原图无法解码：${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
       const croppedRgba = Buffer.alloc(width * height * 4);
       for (let row = 0; row < height; row += 1) {
         const srcStart = ((y + row) * decoded.width + x) * 4;
@@ -79,7 +97,16 @@ export async function cropReferenceImage(
       if (detectImageContainer(supplied) !== "png") {
         return { ok: false as const, code: "invalid-media-format", message: "裁切输出数据必须是合法 PNG。" };
       }
-      const checkedSupplied = inspectImageBuffer(supplied);
+      let checkedSupplied: ReturnType<typeof inspectImageBuffer>;
+      try {
+        checkedSupplied = inspectImageBuffer(supplied);
+      } catch (error: unknown) {
+        return {
+          ok: false as const,
+          code: "invalid-media-format",
+          message: `传入裁切 PNG 数据异常或已损坏：${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
       if (checkedSupplied.width !== width || checkedSupplied.height !== height) {
         return { ok: false as const, code: "crop-out-of-bounds", message: "传入裁切图宽高与请求裁切矩形不一致。" };
       }
@@ -94,7 +121,6 @@ export async function cropReferenceImage(
 
     const cropSha256 = createHash("sha256").update(croppedPngBuffer).digest("hex");
     const cropAbs = cacheCropsDirPath(projectRoot, `${cropSha256}.png`);
-    await mkdir(path.dirname(cropAbs), { recursive: true });
     await atomicWriteFile(cropAbs, croppedPngBuffer, { mediaKind: "png", allowedRoot: projectRoot });
     const relativePath = path.relative(projectRoot, cropAbs).replaceAll("\\", "/");
 

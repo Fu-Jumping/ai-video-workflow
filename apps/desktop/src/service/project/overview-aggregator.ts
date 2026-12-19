@@ -10,7 +10,7 @@ import {
 } from "ai-video-workflow/lib/constants";
 import { buildContentTree, shotCreativeDuration, type ContentTreeShot } from "ai-video-workflow/lib/content-tree";
 import { checkProjectFreshness, DEFAULT_FRESHNESS_THRESHOLD_SECONDS } from "ai-video-workflow/lib/doctor";
-import { canonicalMediaObjectId, videoPurpose } from "ai-video-workflow/lib/media-records";
+import { canonicalMediaObjectId, canonicalMediaPurpose, videoPurpose } from "ai-video-workflow/lib/media-records";
 import { readProjectConfig } from "ai-video-workflow/lib/project-config";
 import { lintProjectPrompts } from "ai-video-workflow/lib/prompt-linter";
 import { verifyProject } from "ai-video-workflow/lib/verify";
@@ -585,9 +585,10 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
 
     const kfByPurpose = new Map<string, MediaAssetView[]>();
     for (const asset of kfAssets) {
-      const list = kfByPurpose.get(asset.purpose) ?? [];
+      const purposeKey = canonicalMediaPurpose("keyframe", asset.purpose);
+      const list = kfByPurpose.get(purposeKey) ?? [];
       list.push(asset);
-      kfByPurpose.set(asset.purpose, list);
+      kfByPurpose.set(purposeKey, list);
     }
 
     const shotKfSkipped =
@@ -602,7 +603,7 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
           : ["keyframe-01"];
     kfSlotTotal += slotIds.length;
     for (const kfId of slotIds) {
-      const slotAssets = kfByPurpose.get(kfId) ?? [];
+      const slotAssets = kfByPurpose.get(canonicalMediaPurpose("keyframe", kfId)) ?? [];
       const primary = slotAssets.find((item) => item.primary || item.selected);
       if (primary !== undefined && primary.fileFound && primary.humanState === "accepted" && !primary.markedNeedsRecheck) {
         kfReadyTotal += 1;
@@ -625,7 +626,7 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
       kfLamp = "skipped";
     } else {
       const slotLamps = slotIds.map((kfId) =>
-        lampFromAssets(kfByPurpose.get(kfId) ?? [], hasKfRunning, hasKfUpstreamConflict, hasStructurePending),
+        lampFromAssets(kfByPurpose.get(canonicalMediaPurpose("keyframe", kfId)) ?? [], hasKfRunning, hasKfUpstreamConflict, hasStructurePending),
       );
       if (slotLamps.some((lamp) => lamp === "sync")) kfLamp = "sync";
       else if (slotLamps.length > 0 && slotLamps.every((lamp) => lamp === "ok")) kfLamp = "ok";
@@ -826,14 +827,18 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
   }
 
   // Candidates waiting for picking across setting + transition + shots
+  const acceptedIdentities = new Set(
+    snapshot.media.assets
+      .filter((a) => a.fileFound && a.humanState === "accepted")
+      .map((a) => a.identityKey),
+  );
   const unpickedSettingCount = snapshot.media.assets.filter(
     (item) =>
       item.relatedShotId === undefined
       && item.category !== "transition"
       && !item.identityKey.startsWith("transition:")
       && item.fileFound
-      && item.humanState === "waiting"
-      && !item.selected,
+      && (item.humanState === "waiting" || (item.reviewStatusLabel === "未审" && !acceptedIdentities.has(item.identityKey))),
   ).length;
   if (unpickedSettingCount > 0) {
     todos.push({
@@ -851,8 +856,7 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
       item.relatedShotId === undefined
       && (item.category === "transition" || item.identityKey.startsWith("transition:"))
       && item.fileFound
-      && item.humanState === "waiting"
-      && !item.selected,
+      && (item.humanState === "waiting" || (item.reviewStatusLabel === "未审" && !acceptedIdentities.has(item.identityKey))),
   ).length;
   if (unpickedTransitionCount > 0) {
     todos.push({
@@ -1249,49 +1253,50 @@ export async function runAutoHealthCheck(session: ProjectSession): Promise<Struc
   const hasManualDrift = verification.issues.some((issue) => issue.code === "content-summary-manual-drift");
 
   if (session.writeMode !== "readonly" && mode === "content-tree" && contentRootExists && hasSafeFixCandidates && !hasManualDrift) {
-    const dryRun = await assembleContentTree(projectRoot, { dryRun: true }).catch(() => null);
-    const actionableChanges = (dryRun?.changes ?? []).filter((change) => change.kind !== "unchanged");
-    if (dryRun !== null && actionableChanges.length > 0) {
-      const allChangesAreSafeIndexes = actionableChanges.every((change) => isSafeInternalIndexPath(change.relPath));
-      if (allChangesAreSafeIndexes) {
-        await withProjectWriteLock(projectRoot, async () => {
-          const stamp = checkedAt.replace(/[:.]/gu, "-");
-          const backupRel = path.posix.join(".avw", "snapshots", `auto-health-${stamp}`);
-          const backupAbs = path.join(projectRoot, backupRel);
-          await mkdir(backupAbs, { recursive: true });
-          for (const change of actionableChanges) {
-            const srcAbs = path.join(projectRoot, change.relPath);
-            const destAbs = path.join(backupAbs, change.relPath);
-            try {
-              await stat(srcAbs);
-              await mkdir(path.dirname(destAbs), { recursive: true });
-              await copyFile(srcAbs, destAbs);
-            } catch {
-              // File did not exist yet; backup directory preserves state cleanly.
-            }
-          }
-          const applied = await assembleContentTree(projectRoot, { backupDir: backupRel }).catch(() => null);
-          if (applied !== null && applied.writeFailures.length === 0) {
-            snapshotRelPath = backupRel;
-            const changedRelPaths = applied.changes
-              .filter((item) => item.kind !== "unchanged")
-              .map((item) => item.relPath);
-            if (changedRelPaths.length > 0) {
-              await syncBaselineAfterDesktopWrite(projectRoot, changedRelPaths);
-            }
-            for (const relPath of changedRelPaths) {
-              autoFixedItems.push(`补齐索引汇总（${path.posix.basename(relPath)}）`);
-            }
-          }
-        });
-        await source.rebuild().catch(() => undefined);
-        verification = await verifyProject({
-          projectRoot,
-          ide: projectIde,
-          pack: DEFAULT_PACK,
-          strict: false,
-        });
+    let didApply = false;
+    await withProjectWriteLock(projectRoot, async () => {
+      const dryRun = await assembleContentTree(projectRoot, { dryRun: true }).catch(() => null);
+      const actionableChanges = (dryRun?.changes ?? []).filter((change) => change.kind !== "unchanged");
+      if (dryRun === null || actionableChanges.length === 0) return;
+      if (!actionableChanges.every((change) => isSafeInternalIndexPath(change.relPath))) return;
+      const stamp = checkedAt.replace(/[:.]/gu, "-");
+      const backupRel = path.posix.join(".avw", "snapshots", `auto-health-${stamp}`);
+      const backupAbs = path.join(projectRoot, backupRel);
+      await mkdir(backupAbs, { recursive: true });
+      for (const change of actionableChanges) {
+        const srcAbs = path.join(projectRoot, change.relPath);
+        const destAbs = path.join(backupAbs, change.relPath);
+        try {
+          await stat(srcAbs);
+          await mkdir(path.dirname(destAbs), { recursive: true });
+          await copyFile(srcAbs, destAbs);
+        } catch {
+          // File did not exist yet; backup directory preserves state cleanly.
+        }
       }
+      const applied = await assembleContentTree(projectRoot, { backupDir: backupRel }).catch(() => null);
+      if (applied !== null && applied.writeFailures.length === 0) {
+        didApply = true;
+        snapshotRelPath = backupRel;
+        const changedRelPaths = applied.changes
+          .filter((item) => item.kind !== "unchanged")
+          .map((item) => item.relPath);
+        if (changedRelPaths.length > 0) {
+          await syncBaselineAfterDesktopWrite(projectRoot, changedRelPaths);
+        }
+        for (const relPath of changedRelPaths) {
+          autoFixedItems.push(`补齐索引汇总（${path.posix.basename(relPath)}）`);
+        }
+      }
+    });
+    if (didApply) {
+      await source.rebuild().catch(() => undefined);
+      verification = await verifyProject({
+        projectRoot,
+        ide: projectIde,
+        pack: DEFAULT_PACK,
+        strict: false,
+      });
     }
   }
 

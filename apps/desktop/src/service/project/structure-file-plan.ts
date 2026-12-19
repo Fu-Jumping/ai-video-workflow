@@ -103,11 +103,35 @@ function applySingleFileShotStoryboards(
 
   let seenFirstSegment = false;
   let inAfter = false;
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
   let current: { number: number; level: number; rawHeading: string; bodyLines: string[] } | null = null;
 
   for (const line of lines) {
     if (inAfter) {
       afterLines.push(line);
+      continue;
+    }
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/u);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0]!;
+        fenceLen = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && line.slice(fenceMatch[0].length).trim() === "") {
+        inFence = false;
+      }
+      if (current) current.bodyLines.push(line);
+      else if (!seenFirstSegment) beforeLines.push(line);
+      else afterLines.push(line);
+      continue;
+    }
+    if (inFence) {
+      if (current) current.bodyLines.push(line);
+      else if (!seenFirstSegment) beforeLines.push(line);
+      else afterLines.push(line);
       continue;
     }
     const segMatch = line.match(SINGLE_FILE_SEGMENT_HEADING);
@@ -118,7 +142,7 @@ function applySingleFileShotStoryboards(
       continue;
     }
     if (current) {
-      if (/^\s*<!--\s*\/avw:content\b/u.test(line)) {
+      if (/^\s*<!--\s*avw:(?:auto|manual):start\b/u.test(line)) {
         sectionsByPosition.set(current.number, { level: current.level, rawHeading: current.rawHeading, bodyLines: current.bodyLines });
         current = null;
         inAfter = true;
@@ -162,6 +186,13 @@ function applySingleFileShotStoryboards(
       bodyLines = [...existing.bodyLines];
       while (bodyLines.length > 0 && bodyLines[0]!.trim() === "") bodyLines.shift();
       while (bodyLines.length > 0 && bodyLines[bodyLines.length - 1]!.trim() === "") bodyLines.pop();
+      if (item.original?.position !== item.node.position) {
+        bodyLines = bodyLines.map((bodyLine) =>
+          bodyLine
+            .replace(/^(\s*[-*]\s*对应分镜\s*[：:]\s*分镜\s*)\d+/u, (_, prefix: string) => `${prefix}${item.node.position}`)
+            .replace(/^(\s*镜头)\d+(\s*[：:])/u, (_, prefix: string, suffix: string) => `${prefix}${item.node.position}${suffix}`),
+        );
+      }
     } else if (item.raw !== undefined) {
       bodyLines = formatSingleFileStoryboardBody(item.raw);
     } else {

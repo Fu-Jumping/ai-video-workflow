@@ -67,18 +67,29 @@ export async function readStructureSnapshot(projectRoot: string): Promise<Struct
   const nodes: StructureNode[] = [];
   const files: StructureSnapshot["files"] = [];
   const identities = new Set<string>();
-  async function add(kind: StructureKind, id: string, parent: StructureNode | null, position: number, relPath: string, fallback: string, raw?: string): Promise<StructureNode> {
+  async function add(
+    kind: StructureKind,
+    id: string,
+    parent: StructureNode | null,
+    position: number,
+    relPath: string,
+    fallback: string,
+    raw?: string,
+    nameOverride?: string,
+  ): Promise<StructureNode> {
     const text = raw ?? await readStructureFile(projectRoot, relPath);
     const settingRefs = refsOf(text);
     const node: StructureNode = {
       id, kind, parentId: parent?.id ?? null, ownerId: parent?.id ?? null, position,
-      name: displayNameFromTitle(firstHeading(text)) ?? fallback, relPath, settingRefs,
+      name: nameOverride ?? displayNameFromTitle(firstHeading(text)) ?? fallback, relPath, settingRefs,
       inheritedSettings: [...(parent?.inheritedSettings ?? []), ...settingRefs], context: contextOf(text),
     };
     if (identities.has(node.id)) throw new Error(`结构身份重复：${node.id}`);
     identities.add(node.id);
     nodes.push(node);
-    files.push({ relPath, sha256: structureHash(text) });
+    if (!files.some((file) => file.relPath === relPath)) {
+      files.push({ relPath, sha256: structureHash(text) });
+    }
     return node;
   }
   for (const [sceneIndex, scene] of tree.scenes.entries()) {
@@ -89,10 +100,23 @@ export async function readStructureSnapshot(projectRoot: string): Promise<Struct
         const shotNode = await add("shot", `shot:${scene.sceneId}/${group.groupId}/${shot.shotId}`, groupNode,
           shot.document.watchOrder ?? shotIndex + 1, shot.relPath, shot.shotId, shot.document.raw);
         for (const storyboard of shot.storyboards) {
-          const raw = await readStructureFile(projectRoot, storyboard.relPath);
-          const stable = raw.match(STRUCTURE_ID_PATTERN)?.[1];
-          await add("storyboard", stable === undefined ? `storyboard-file:${storyboard.relPath}` : `storyboard:${stable}`,
-            shotNode, storyboard.document.storyboardNumber, storyboard.relPath, storyboard.document.storyboardId, raw);
+          if (shot.document.isSingleFile === true) {
+            await add(
+              "storyboard",
+              `storyboard-file:${storyboard.relPath}#${storyboard.document.storyboardId}`,
+              shotNode,
+              storyboard.document.storyboardNumber,
+              storyboard.relPath,
+              storyboard.document.storyboardId,
+              storyboard.document.raw,
+              storyboard.document.displayName ?? storyboard.document.storyboardId,
+            );
+          } else {
+            const raw = await readStructureFile(projectRoot, storyboard.relPath);
+            const stable = raw.match(STRUCTURE_ID_PATTERN)?.[1];
+            await add("storyboard", stable === undefined ? `storyboard-file:${storyboard.relPath}` : `storyboard:${stable}`,
+              shotNode, storyboard.document.storyboardNumber, storyboard.relPath, storyboard.document.storyboardId, raw);
+          }
         }
       }
     }

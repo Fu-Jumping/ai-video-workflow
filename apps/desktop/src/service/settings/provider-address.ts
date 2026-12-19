@@ -112,10 +112,18 @@ function classifyIpv6(inner: string): ProviderHostCategory {
   const isLoopback = groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1;
   if (isLoopback) return "loopback"; // ::1
 
-  // IPv4 映射 IPv6 (::ffff:w.x.y.z) 与 IPv4 兼容 IPv6 (::w.x.y.z)
+  // IPv4 映射 (::ffff:w.x.y.z)、IPv4 兼容 (::w.x.y.z)、IPv4 翻译 (::ffff:0:w.x.y.z) 与 NAT64 (64:ff9b::w.x.y.z)
   const isIpv4Mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff;
   const isIpv4Compatible = groups.slice(0, 6).every((group) => group === 0) && (groups[6] !== 0 || groups[7]! > 1);
-  if (isIpv4Mapped || isIpv4Compatible) {
+  const isIpv4Translated = groups.slice(0, 4).every((group) => group === 0) && groups[4] === 0xffff && groups[5] === 0;
+  const isNat64WellKnown =
+    groups[0] === 0x0064
+    && groups[1] === 0xff9b
+    && groups[2] === 0
+    && groups[3] === 0
+    && groups[4] === 0
+    && groups[5] === 0;
+  if (isIpv4Mapped || isIpv4Compatible || isIpv4Translated || isNat64WellKnown) {
     const octets: [number, number, number, number] = [
       (groups[6]! >> 8) & 0xff,
       groups[6]! & 0xff,
@@ -123,6 +131,24 @@ function classifyIpv6(inner: string): ProviderHostCategory {
       groups[7]! & 0xff,
     ];
     return classifyIpv4Octets(octets);
+  }
+  // 6to4 (2002::/16) 内嵌 IPv4 地址
+  if (groups[0] === 0x2002) {
+    const octets: [number, number, number, number] = [
+      (groups[1]! >> 8) & 0xff,
+      groups[1]! & 0xff,
+      (groups[2]! >> 8) & 0xff,
+      groups[2]! & 0xff,
+    ];
+    return classifyIpv4Octets(octets);
+  }
+  // 本地 NAT64 (64:ff9b:1::/48)
+  if (groups[0] === 0x0064 && groups[1] === 0xff9b && groups[2] === 0x0001) {
+    return "forbidden";
+  }
+  // 丢弃专用前缀 (100::/64)
+  if (groups[0] === 0x0100 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0) {
+    return "forbidden";
   }
 
   // 链路本地 fe80::/10
@@ -269,6 +295,10 @@ export async function assertResolvedHostSafe(
     : await (options.lookupImpl
         ? options.lookupImpl(cleanHost)
         : lookup(cleanHost, { all: true, verbatim: true }));
+
+  if (records.length === 0) {
+    throw new Error("目标域名未解析出任何 IP 地址，已拒绝访问。");
+  }
 
   for (const record of records) {
     const formatted = record.address.includes(":") ? `[${record.address}]` : record.address;

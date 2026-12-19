@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -152,7 +152,6 @@ export async function saveDirectEditSnapshotUnlocked(input: {
     targets: input.targets,
   };
   const filePath = directEditFile(input.projectRoot, directEditId);
-  await mkdir(path.dirname(filePath), { recursive: true });
   await atomicWriteFile(filePath, JSON.stringify(record, null, 2), { allowedRoot: input.projectRoot });
   return record;
 }
@@ -271,7 +270,6 @@ export async function rollbackDirectEditSnapshotUnlocked(input: {
       restoredFiles.push({ relPath: target.relPath, action: "removed" });
       continue;
     }
-    await mkdir(path.dirname(absTarget), { recursive: true });
     await atomicWriteFile(absTarget, target.contentBefore ?? "", { allowedRoot: input.projectRoot });
     restoredFiles.push({ relPath: target.relPath, action: "restored" });
   }

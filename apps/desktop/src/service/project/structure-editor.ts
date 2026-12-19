@@ -173,13 +173,23 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
       try {
         const actual = await readStructureSnapshot(root);
         const mismatch = preview.newSnapshot.nodes.find((node) => {
-          const found = actual.nodes.find((candidate) => candidate.relPath === node.relPath && candidate.kind === node.kind);
+          const found = actual.nodes.find((candidate) =>
+            candidate.relPath === node.relPath
+            && candidate.kind === node.kind
+            && (node.kind !== "storyboard" || candidate.position === node.position),
+          );
           return found === undefined || found.position !== node.position || found.name !== node.name || found.context !== node.context ||
             JSON.stringify(found.settingRefs) !== JSON.stringify(node.settingRefs) ||
             JSON.stringify(found.inheritedSettings) !== JSON.stringify(node.inheritedSettings);
         });
         if (actual.nodes.length !== preview.newSnapshot.nodes.length || mismatch !== undefined) {
-          const found = actual.nodes.find((candidate) => candidate.relPath === mismatch?.relPath && candidate.kind === mismatch.kind);
+          const found = mismatch === undefined
+            ? undefined
+            : actual.nodes.find((candidate) =>
+                candidate.relPath === mismatch.relPath
+                && candidate.kind === mismatch.kind
+                && (mismatch.kind !== "storyboard" || candidate.position === mismatch.position),
+              );
           throw new Error(`写后结构与确认快照不一致：${mismatch?.relPath ?? "节点数量"}；预期 ${JSON.stringify(mismatch)}；实际 ${JSON.stringify(found)}。`);
         }
         const assembly = await assembleContentTree(root, { dryRun: true });

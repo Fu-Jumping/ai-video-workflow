@@ -211,6 +211,33 @@ export async function readShotOverrides(projectRoot: string): Promise<ShotOverri
   return { version: 1, updatedAt: new Date(0).toISOString(), shots: {} };
 }
 
+export async function readShotOverridesStrict(projectRoot: string): Promise<ShotOverridesStore> {
+  const target = resolveAvwSafePath(projectRoot, SHOT_OVERRIDES_FILE_NAME);
+  const raw = await readTextIfPresent(target);
+  if (raw === null) {
+    return { version: 1, updatedAt: new Date(0).toISOString(), shots: {} };
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch (error: unknown) {
+    throw new CascadeEngineError(
+      "shot-overrides-corrupt",
+      `镜头覆盖配置文件损坏，已停止写入以防丢失其他镜头设置：${error instanceof Error ? error.message : String(error)}`,
+      409,
+    );
+  }
+  const parsed = shotOverridesFileSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new CascadeEngineError(
+      "shot-overrides-corrupt",
+      "镜头覆盖配置文件结构不合法，已停止写入以防丢失其他镜头设置。",
+      409,
+    );
+  }
+  return parsed.data;
+}
+
 export async function writeShotOverridesUnlocked(projectRoot: string, store: ShotOverridesStore): Promise<void> {
   const target = resolveAvwSafePath(projectRoot, SHOT_OVERRIDES_FILE_NAME);
   const next: ShotOverridesStore = {
@@ -803,7 +830,7 @@ export async function syncShotReferenceOrder(
       });
     }
 
-    const overrides = await readShotOverrides(projectRoot);
+    const overrides = await readShotOverridesStrict(projectRoot);
     const existingShot = overrides.shots[shotId] ?? {};
 
     // 定位目标关键帧元数据（Step 3 优先，其次已有 override，最后兜底 keyframe-01）
