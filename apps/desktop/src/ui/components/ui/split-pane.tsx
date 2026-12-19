@@ -59,6 +59,7 @@ export function SplitPane({
   /** 手柄拖拽：右栏在左侧，向左拖 = 加宽；全程钳制在 [min, max]。 */
   const beginDrag = useCallback(
     (down: React.MouseEvent) => {
+      if (down.button !== 0) return;
       down.preventDefault();
       cleanupDragRef.current?.();
       dragRef.current = { startX: down.clientX, startWidth: rightWidth };

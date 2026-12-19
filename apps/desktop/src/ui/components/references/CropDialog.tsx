@@ -14,7 +14,7 @@ export function CropDialog({
   item: ReferenceViewItem;
   projectRoot?: string | null;
   onClose: () => void;
-  onCropped: (updated: ReferenceViewItem) => void;
+  onCropped: (updated: ReferenceViewItem, crop?: { id: string; relativePath: string; sha256: string }) => void;
 }) {
   const safeItemWidth = Number.isFinite(item.width) && item.width > 0 ? Math.floor(item.width) : 1;
   const safeItemHeight = Number.isFinite(item.height) && item.height > 0 ? Math.floor(item.height) : 1;
@@ -125,7 +125,7 @@ export function CropDialog({
       if (!mountedRef.current || seq !== requestSeqRef.current || itemIdRef.current !== targetItemId) {
         return;
       }
-      onCropped(res.item);
+      onCropped(res.item, res.crop);
       onClose();
     } catch (err: unknown) {
       if (!mountedRef.current || seq !== requestSeqRef.current || itemIdRef.current !== targetItemId) {

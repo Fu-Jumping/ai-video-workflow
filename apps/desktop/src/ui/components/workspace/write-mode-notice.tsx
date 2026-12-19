@@ -31,6 +31,7 @@ export function WriteModeBadge() {
   const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
   const mountedRef = useRef(true);
   const requestSeqRef = useRef(0);
+  const inFlightRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -102,8 +103,9 @@ export function WriteModeBadge() {
   }, [saveError]);
 
   const retryLoadMode = async (): Promise<void> => {
-    if (busy) return;
+    if (inFlightRef.current > 0) return;
     const seq = ++requestSeqRef.current;
+    inFlightRef.current += 1;
     setBusy(true);
     setSaveError(null);
     try {
@@ -114,15 +116,17 @@ export function WriteModeBadge() {
     } catch {
       if (mountedRef.current && seq === requestSeqRef.current) setFailed(true);
     } finally {
-      if (mountedRef.current) setBusy(false);
+      inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+      if (mountedRef.current) setBusy(inFlightRef.current > 0);
     }
   };
 
   const switchMode = async (next: WriteMode): Promise<void> => {
     setMenuOpen(false);
     setSaveError(null);
-    if (busy || info?.mode === next) return;
+    if (inFlightRef.current > 0 || info?.mode === next) return;
     const seq = ++requestSeqRef.current;
+    inFlightRef.current += 1;
     setBusy(true);
     try {
       const saved = await desktopClient.saveAppSettings({ writeMode: next });
@@ -140,7 +144,8 @@ export function WriteModeBadge() {
         setSaveError(cause instanceof Error ? cause.message : "切换写入模式失败");
       }
     } finally {
-      if (mountedRef.current) setBusy(false);
+      inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+      if (mountedRef.current) setBusy(inFlightRef.current > 0);
     }
   };
 

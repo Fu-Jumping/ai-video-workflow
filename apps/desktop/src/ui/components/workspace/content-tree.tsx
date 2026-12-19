@@ -48,9 +48,13 @@ export function ContentTree({ summary, documents, selectedDocument, onSelectDocu
   }, []);
   /** 拖拽中切步骤会重挂载内容树：卸载时也要摘掉 window 监听，避免对已卸载组件 setState。 */
   useEffect(() => () => dragCleanupRef.current?.(), []);
+  useEffect(() => {
+    if (collapsed) dragCleanupRef.current?.();
+  }, [collapsed]);
 
   /** 手柄拖拽：右拖加宽、左拖收窄；全程钳制在 [180, 480]。 */
   const beginDrag = (down: React.MouseEvent): void => {
+    if (down.button !== 0) return;
     down.preventDefault();
     dragCleanupRef.current?.();
     dragRef.current = { startX: down.clientX, startWidth: width };

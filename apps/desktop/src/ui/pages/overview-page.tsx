@@ -266,6 +266,7 @@ export function OverviewPage() {
     setDashboard(null);
     setHealth(null);
     setHealthDialogOpen(false);
+    setMoreMenuOpen(false);
     setTodoFilter("all");
     setError(null);
     setLoading(true);
@@ -291,9 +292,15 @@ export function OverviewPage() {
         }
         if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
       }
+      const healthPromise = overviewGenerationClient.runAutoHealthCheck().catch((healthError: unknown) => {
+        if (healthError instanceof ApiError && healthError.code === "not-open") {
+          throw healthError;
+        }
+        return null;
+      });
       const [dashboardData, healthData] = await Promise.all([
         overviewGenerationClient.getOverviewDashboard(),
-        overviewGenerationClient.runAutoHealthCheck(),
+        healthPromise,
       ]);
       if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
       setDashboard(dashboardData);
@@ -599,6 +606,50 @@ export function OverviewPage() {
       </div>
 
       <div className="overview-main">
+        {error !== null && (
+          <div
+            role="alert"
+            data-testid="overview-inline-error"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              padding: "8px 12px",
+              marginBottom: "12px",
+              borderRadius: "8px",
+              border: "1px solid color-mix(in oklab, var(--wb-danger) 44%, transparent)",
+              background: "var(--wb-danger-wash)",
+              color: "var(--wb-danger)",
+              fontSize: "13px",
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+              <AlertTriangle size={14} aria-hidden />
+              <span>{error.message}</span>
+            </span>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                data-testid="overview-inline-retry"
+                onClick={() => void loadAll(false)}
+              >
+                <RefreshCw size={12} aria-hidden />
+                <span>重试</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-icon-sm"
+                aria-label="关闭错误提示"
+                data-testid="overview-inline-error-dismiss"
+                onClick={() => setError(null)}
+              >
+                <X size={13} aria-hidden />
+              </button>
+            </div>
+          </div>
+        )}
         <section className="hero-band" aria-label="项目概况" data-testid="overview-hero">
           <div className="hero-left">
             <div className="hero-title-line">

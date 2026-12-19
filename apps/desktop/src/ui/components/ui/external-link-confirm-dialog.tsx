@@ -94,18 +94,21 @@ export function ExternalLinkConfirmDialog({
   const [opening, setOpening] = useState(false);
   const [blockedError, setBlockedError] = useState<string | null>(null);
   const mountedRef = useRef(true);
+  const openingRef = useRef(false);
   const confirmSeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      openingRef.current = false;
       confirmSeqRef.current += 1;
     };
   }, []);
 
   useEffect(() => {
     confirmSeqRef.current += 1;
+    openingRef.current = false;
     setOpening(false);
     setBlockedError(null);
   }, [url]);
@@ -118,12 +121,13 @@ export function ExternalLinkConfirmDialog({
   };
 
   async function handleConfirm(): Promise<void> {
-    if (!info || info.blockedReason !== null || opening) {
+    if (!info || info.blockedReason !== null || opening || openingRef.current) {
       return;
     }
     const targetUrl = info.rawHref;
     const seq = ++confirmSeqRef.current;
     if (onConfirm) {
+      openingRef.current = true;
       setOpening(true);
       setBlockedError(null);
       try {
@@ -134,8 +138,9 @@ export function ExternalLinkConfirmDialog({
         if (!mountedRef.current || seq !== confirmSeqRef.current) return;
         setBlockedError(error instanceof Error ? error.message : "安全策略已拦截该链接，未能打开。");
       } finally {
-        if (mountedRef.current && seq === confirmSeqRef.current) {
-          setOpening(false);
+        if (seq === confirmSeqRef.current) {
+          openingRef.current = false;
+          if (mountedRef.current) setOpening(false);
         }
       }
       return;
@@ -145,6 +150,7 @@ export function ExternalLinkConfirmDialog({
       onClose();
       return;
     }
+    openingRef.current = true;
     setOpening(true);
     setBlockedError(null);
     try {
@@ -159,8 +165,9 @@ export function ExternalLinkConfirmDialog({
       if (!mountedRef.current || seq !== confirmSeqRef.current) return;
       setBlockedError(error instanceof Error ? error.message : "未能打开外部网页，请稍后重试。");
     } finally {
-      if (mountedRef.current && seq === confirmSeqRef.current) {
-        setOpening(false);
+      if (seq === confirmSeqRef.current) {
+        openingRef.current = false;
+        if (mountedRef.current) setOpening(false);
       }
     }
   }

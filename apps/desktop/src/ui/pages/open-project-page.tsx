@@ -136,6 +136,8 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
   const [pickingExisting, setPickingExisting] = useState(false);
   const [choosingCreateFolder, setChoosingCreateFolder] = useState(false);
   const projectRequest = useRef<{ timer: ReturnType<typeof setTimeout>; timedOut: boolean } | null>(null);
+  const mountedRef = useRef(true);
+  const pickerBusyRef = useRef(false);
   const createDialogOpenRef = useRef(createDialogOpen);
   createDialogOpenRef.current = createDialogOpen;
   const openCreateBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -155,6 +157,8 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
   const [keyframeMode, setKeyframeMode] = useState<KeyframeMode>("on_demand");
   const [projectName, setProjectName] = useState("");
   const [defaultWorkspaceDir, setDefaultWorkspaceDir] = useState<string | null>(null);
+  const defaultWorkspaceDirRef = useRef<string | null>(defaultWorkspaceDir);
+  defaultWorkspaceDirRef.current = defaultWorkspaceDir;
   const [createParentDir, setCreateParentDir] = useState("");
   const [createDirPickedExplicitly, setCreateDirPickedExplicitly] = useState(false);
   const [initialScript, setInitialScript] = useState("");
@@ -171,6 +175,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
   };
 
   useEffect(() => {
+    mountedRef.current = true;
     let cancelled = false;
     desktopClient
       .getStatus<StatusSlice>()
@@ -210,6 +215,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
     window.addEventListener("avw-settings-updated", onSettingsUpdated);
     return () => {
       cancelled = true;
+      mountedRef.current = false;
       window.removeEventListener("avw-settings-updated", onSettingsUpdated);
       clearTimeout(projectRequest.current?.timer);
       projectRequest.current = null;
@@ -223,11 +229,12 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
       setError(null);
       setShowErrorDetails(false);
       setCreateDialogOpen(true);
-      if (defaultWorkspaceDir) {
-        setCreateParentDir((prev) => (prev.trim().length > 0 ? prev : defaultWorkspaceDir));
+      const dir = defaultWorkspaceDirRef.current;
+      if (dir) {
+        setCreateParentDir((prev) => (prev.trim().length > 0 ? prev : dir));
       }
     }
-  }, [initialAction, defaultWorkspaceDir]);
+  }, [initialAction]);
 
   useEffect(() => {
     if (recent.length === 0) {
@@ -265,6 +272,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
     selectedPath: string,
     options?: { takeoverStaleLock?: boolean; relinkOldRoot?: string; landingRoute?: "overview" | "planning"; plainCreate?: boolean },
   ): Promise<void> => {
+    if (!mountedRef.current) return;
     clearTimeout(projectRequest.current?.timer);
     setPendingAction(action);
     presentError(null);
@@ -275,6 +283,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
     const request: { timer: ReturnType<typeof setTimeout>; timedOut: boolean } = {
       timedOut: false,
       timer: setTimeout(() => {
+        if (!mountedRef.current || projectRequest.current !== request) return;
         request.timedOut = true;
         setCreateDialogOpen(false);
         setPendingAction(null);
@@ -295,7 +304,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
       const summary = action === "create"
         ? await desktopClient.createProject(options?.plainCreate ? selectedPath : buildCreatePayload(selectedPath))
         : await desktopClient.openProject(selectedPath, options?.takeoverStaleLock ? { takeoverStaleLock: true } : undefined);
-      if (projectRequest.current !== request) return;
+      if (!mountedRef.current || projectRequest.current !== request) return;
       if (request.timedOut && createDialogOpenRef.current) return;
       if (options?.relinkOldRoot) {
         relinkRecentProject(options.relinkOldRoot, summary);
@@ -305,7 +314,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
       setOpenSummary(summary);
       navigate(targetRoute);
     } catch (requestError: unknown) {
-      if (projectRequest.current !== request) return;
+      if (!mountedRef.current || projectRequest.current !== request) return;
       if (request.timedOut && createDialogOpenRef.current) return;
       setCreateDialogOpen(false);
       // 快捷入口或选目录失败时把路径回填并展开手动输入，方便核对后重试；记忆不因一次失败被抹掉。
@@ -319,7 +328,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
       clearTimeout(request.timer);
       if (projectRequest.current === request) {
         projectRequest.current = null;
-        setPendingAction(null);
+        if (mountedRef.current) setPendingAction(null);
       }
     }
   };
@@ -342,6 +351,8 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
 
   /** 一步直达打开已有作品：弹出目录窗选完即打开，无需先填输入框再确认。 */
   const pickAndOpenExisting = async (): Promise<void> => {
+    if (pickerBusyRef.current) return;
+    pickerBusyRef.current = true;
     if (projectRequest.current?.timedOut) {
       projectRequest.current = null;
     }
@@ -349,33 +360,46 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
     presentError(null);
     try {
       const picked = await desktopClient.selectDirectory();
+      if (!mountedRef.current) return;
       if (picked !== null) {
         setProjectPath(picked);
         void requestProject("open", picked);
       }
     } catch (pickError: unknown) {
+      if (!mountedRef.current) return;
       presentError(
         toErrorView(new ApiError("bridge-unavailable", pickError instanceof Error ? pickError.message : String(pickError), 0)),
       );
     } finally {
-      setPickingExisting(false);
+      pickerBusyRef.current = false;
+      if (mountedRef.current) setPickingExisting(false);
     }
   };
 
   const relinkRecent = async (oldRoot: string): Promise<void> => {
+    if (pickerBusyRef.current) return;
+    pickerBusyRef.current = true;
     setRelinkingRoot(oldRoot);
     presentError(null);
     try {
-      const picked = await desktopClient.selectDirectory();
+      let picked: string | null;
+      try {
+        picked = await desktopClient.selectDirectory();
+      } finally {
+        pickerBusyRef.current = false;
+      }
+      if (!mountedRef.current) return;
       if (picked !== null) {
         await requestProject("open", picked, { relinkOldRoot: oldRoot });
       }
     } catch (pickError: unknown) {
+      if (!mountedRef.current) return;
       presentError(
         toErrorView(new ApiError("bridge-unavailable", pickError instanceof Error ? pickError.message : String(pickError), 0)),
       );
     } finally {
-      setRelinkingRoot(null);
+      pickerBusyRef.current = false;
+      if (mountedRef.current) setRelinkingRoot(null);
     }
   };
 
@@ -409,18 +433,23 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
   };
 
   const pickCreateDirectory = async (): Promise<void> => {
+    if (pickerBusyRef.current) return;
+    pickerBusyRef.current = true;
     setChoosingCreateFolder(true);
     setCreateNotice(null);
     try {
       const picked = await desktopClient.selectDirectory();
+      if (!mountedRef.current) return;
       if (picked !== null) {
         setCreateParentDir(picked);
         setCreateDirPickedExplicitly(true);
       }
     } catch (pickError: unknown) {
+      if (!mountedRef.current) return;
       setCreateNotice(pickError instanceof Error ? pickError.message : String(pickError));
     } finally {
-      setChoosingCreateFolder(false);
+      pickerBusyRef.current = false;
+      if (mountedRef.current) setChoosingCreateFolder(false);
     }
   };
 
@@ -432,6 +461,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
     setCreateNotice(null);
     try {
       const text = await readLocalScriptText(file);
+      if (!mountedRef.current || !createDialogOpenRef.current) return;
       if (text.trim().length === 0) {
         setScriptImportError("文件内容为空");
         return;
@@ -439,6 +469,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
       setInitialScript(text);
       setCreateNotice(`已导入 ${file.name}`);
     } catch (importError: unknown) {
+      if (!mountedRef.current || !createDialogOpenRef.current) return;
       setScriptImportError(importError instanceof Error ? importError.message : "读取文件失败");
     }
   };
@@ -448,12 +479,17 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
 
   /** 新建：弹层选完起步选项 → 选空文件夹 → 建立完整目录结构；已有大纲/剧本直落第 1 步策划与剧本，从点子开始进入项目总览。 */
   const createProject = async (): Promise<void> => {
+    if (pickerBusyRef.current) return;
+    const explicitDir = createDirPickedExplicitly ? createParentDir.trim() : "";
+    if (explicitDir.length === 0) {
+      pickerBusyRef.current = true;
+    }
     setChoosingCreateFolder(true);
     presentError(null);
     setCreateNotice(null);
     try {
-      const explicitDir = createDirPickedExplicitly ? createParentDir.trim() : "";
       const picked = explicitDir.length > 0 ? explicitDir : await desktopClient.selectDirectory();
+      if (!mountedRef.current) return;
       if (picked === null) {
         setCreateNotice("已取消选择文件夹");
         return;
@@ -462,13 +498,15 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
       setCreateDialogOpen(false);
       void requestProject("create", picked, { landingRoute });
     } catch (createError: unknown) {
+      if (!mountedRef.current) return;
       const apiError = createError instanceof ApiError
         ? createError
         : new ApiError("unexpected-response", String(createError), 0);
       setCreateDialogOpen(false);
       presentError(toErrorView(apiError));
     } finally {
-      setChoosingCreateFolder(false);
+      pickerBusyRef.current = false;
+      if (mountedRef.current) setChoosingCreateFolder(false);
     }
   };
 
