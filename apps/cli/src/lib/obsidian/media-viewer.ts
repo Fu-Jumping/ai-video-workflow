@@ -12,6 +12,7 @@ import fs from "fs-extra";
 import path from "node:path";
 
 import {
+  candidateMediaDirectory,
   describeMediaCandidateState,
   describeMediaFile,
   formatMediaCandidate,
@@ -19,7 +20,6 @@ import {
   mediaCategoryLabels,
   mediaDownloadStatusLabels,
   mediaIdentityKey,
-  mediaOutputDirectory,
   mediaPlatformStatusLabels,
   mediaRecordGuideFileName,
   mediaRecordPath,
@@ -29,6 +29,7 @@ import {
   mediaSourceLabels,
   mediaTimecodeSeconds,
   parseMediaRecord,
+  resolveMediaCandidateFilePath,
   type MediaCandidateRecord,
   type MediaCategory,
   type MediaIdentity,
@@ -57,8 +58,13 @@ function mediaPagePathFor(record: MediaRecord): string {
   return mediaReviewPagePath(identity.category, identity.objectId, identity.purpose);
 }
 
-function mediaFileRelativePath(record: MediaRecord, candidate: MediaCandidateRecord): string {
-  return mediaOutputDirectory(record.identity) + "/" + candidate.fileName;
+function mediaFileDisplayRelativePath(record: MediaRecord, candidate: MediaCandidateRecord): string {
+  if (candidate.relativePath !== undefined && candidate.relativePath.trim().length > 0) {
+    return candidate.relativePath.trim().replace(/\\/gu, "/");
+  }
+  return candidate.fileName.includes("/")
+    ? candidate.fileName.replace(/\\/gu, "/")
+    : candidateMediaDirectory(record.identity, candidate) + "/" + candidate.fileName;
 }
 
 /**
@@ -108,14 +114,15 @@ async function planAssetsForRecords(projectRoot: string, records: MediaRecord[])
       if (assets.has(vaultPath)) {
         continue;
       }
-      const relativePath = mediaFileRelativePath(record, candidate);
-      const sourcePath = path.join(projectRoot, ...relativePath.split("/"));
+      const resolved = resolveMediaCandidateFilePath(projectRoot, record, candidate);
+      const relativePath = resolved?.relativePath ?? mediaFileDisplayRelativePath(record, candidate);
+      const sourcePath = resolved?.absolutePath ?? path.join(projectRoot, ...relativePath.split("/"));
       assets.set(vaultPath, {
         sourcePath,
         relativePath,
         vaultPath,
         embedTarget: wikiLinkTargetForVaultPath(vaultPath),
-        exists: await fs.pathExists(sourcePath)
+        exists: resolved !== null && (await fs.pathExists(sourcePath))
       });
     }
   }
@@ -437,8 +444,8 @@ function renderCandidateFileSection(record: MediaRecord, assets: Map<string, Med
   }
   const blocks: string[] = [];
   for (const candidate of record.candidates) {
-    const relativePath = mediaFileRelativePath(record, candidate);
     const asset = assets.get(mediaAssetVaultPath(record, candidate));
+    const relativePath = asset?.relativePath ?? mediaFileDisplayRelativePath(record, candidate);
     const seconds = record.identity.category === "video" ? mediaTimecodeSeconds(candidate.timecode) : undefined;
     const embed = asset?.exists
       ? "![[" + asset.embedTarget + (seconds !== undefined ? "#t=" + String(seconds) : "") + "]]"

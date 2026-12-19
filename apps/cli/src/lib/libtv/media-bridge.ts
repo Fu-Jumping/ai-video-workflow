@@ -240,7 +240,9 @@ export async function recordLibtvOutcome(projectRoot: string, args: RecordLibtvO
   let savedDir: string | undefined;
   if (args.filePath) {
     const fileAbs = path.resolve(args.filePath);
-    if (fileAbs.startsWith(projectRootAbs + path.sep)) {
+    const normRoot = process.platform === "win32" ? projectRootAbs.toLowerCase() : projectRootAbs;
+    const normFile = process.platform === "win32" ? fileAbs.toLowerCase() : fileAbs;
+    if (normFile.startsWith(normRoot + path.sep)) {
       savedDir = path.relative(projectRootAbs, path.dirname(fileAbs)).split(path.sep).join("/");
     }
   }

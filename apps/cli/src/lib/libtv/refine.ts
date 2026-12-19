@@ -1,7 +1,7 @@
 import { CliUserError } from "../cli-errors.js";
 import { readProjectConfig } from "../project-config.js";
 import type { LibTvBackend } from "./backend.js";
-import { runNodeGeneration } from "./execution.js";
+import { LibTvGenerationError, runNodeGeneration } from "./execution.js";
 import { saveUrlOutput } from "./download.js";
 import { readState, writeState } from "./project-binding.js";
 import {
@@ -304,6 +304,7 @@ export async function runRefine(
     node = created;
   }
 
+  let generated = false;
   try {
     const result = await runNodeGeneration(backend, {
       projectUuid: state.projectUuid,
@@ -315,6 +316,11 @@ export async function runRefine(
       existingTaskId: resumeExisting ? round.taskId : undefined,
       pollIntervalMs: options.pollIntervalMs ?? 2000,
       timeoutMs: options.timeoutMs ?? 1200000,
+      onTaskCreated: async (taskId) => {
+        round.status = "refining";
+        round.taskId = taskId;
+        await writeState(projectRoot, state);
+      },
       onProgress: async (progress) => {
         round.status = "refining";
         round.taskId = progress.taskId ?? round.taskId;
@@ -334,40 +340,7 @@ export async function runRefine(
     round.progressPercent = 100;
     round.generationError = undefined;
     round.attempts = (round.attempts ?? 0) + 1;
-
-    // 精修回传与首版生成走同一套就近落盘口径，并同步写素材记录。
-    if (refineCdnUrl) {
-      const locations = await buildLibTvMediaLocations(projectRoot);
-      const identity =
-        target.kind === "keyframe"
-          ? keyframeMediaIdentity(target.item.shotId, target.item.keyframeId, locations)
-          : referenceMediaIdentity(target.item.name || target.item.token, target.item.kind);
-      const mediaTarget = await resolveLibtvMediaTarget(projectRoot, identity, round.taskId);
-      const saved = await saveUrlOutput(refineCdnUrl, {
-        outputDir: mediaTarget.outputDir,
-        fileNameBase: mediaTarget.fileNameBase,
-        fetchImpl: options.fetchImpl
-      });
-      if (saved.status === "saved") {
-        round.localOutput = saved.path;
-      } else {
-        round.status = "generated";
-        round.generationError = undefined;
-      }
-      try {
-        await recordLibtvOutcome(projectRoot, {
-          identity,
-          displayName: displayNameForTarget(target),
-          prompt: buildRefinePrompt(options.instruction, options.negativeConstraints),
-          outcome: saved.status === "saved" ? "saved" : saved.status === "no-url" ? "no-url" : "local-save-failed",
-          filePath: saved.status === "saved" ? saved.path : undefined,
-          taskId: round.taskId,
-          note: options.instruction
-        });
-      } catch {
-        // 记录失败不影响精修节点状态，后续可通过补下载再登记。
-      }
-    }
+    generated = true;
 
     if (!target.item.refineRounds?.some((candidate) => candidate === round)) {
       target.item.refineRounds = [...(target.item.refineRounds ?? []), round];
@@ -376,17 +349,64 @@ export async function runRefine(
       target.item.status = "refined_generated";
     }
     state.updatedAt = new Date().toISOString();
+    // 平台生成成功后立即落盘，避免后续下载/本地 IO 错误把已计费轮次改回 failed。
     await writeState(projectRoot, state);
+
+    // 精修回传与首版生成走同一套就近落盘口径，并同步写素材记录；失败不影响已生成状态。
+    if (refineCdnUrl) {
+      try {
+        const locations = await buildLibTvMediaLocations(projectRoot);
+        const identity =
+          target.kind === "keyframe"
+            ? keyframeMediaIdentity(target.item.shotId, target.item.keyframeId, locations)
+            : referenceMediaIdentity(target.item.name || target.item.token, target.item.kind);
+        const mediaTarget = await resolveLibtvMediaTarget(projectRoot, identity, round.taskId);
+        const saved = await saveUrlOutput(refineCdnUrl, {
+          outputDir: mediaTarget.outputDir,
+          fileNameBase: mediaTarget.fileNameBase,
+          fetchImpl: options.fetchImpl
+        });
+        if (saved.status === "saved") {
+          round.localOutput = saved.path;
+        } else {
+          round.status = "generated";
+          round.generationError = undefined;
+        }
+        try {
+          await recordLibtvOutcome(projectRoot, {
+            identity,
+            displayName: displayNameForTarget(target),
+            prompt: buildRefinePrompt(options.instruction, options.negativeConstraints),
+            outcome: saved.status === "saved" ? "saved" : saved.status === "no-url" ? "no-url" : "local-save-failed",
+            filePath: saved.status === "saved" ? saved.path : undefined,
+            taskId: round.taskId,
+            note: options.instruction
+          });
+        } catch {
+          // 记录失败不影响精修节点状态，后续可通过补下载再登记。
+        }
+        state.updatedAt = new Date().toISOString();
+        await writeState(projectRoot, state);
+      } catch (postGenError) {
+        process.stderr.write(`精修结果本地保存失败（平台生成已成功，保留 generated 状态）：${errorMessage(postGenError)}\n`);
+      }
+    }
+
     return { target, refineNodeId: round.refineNodeId!, round: round.round, state };
   } catch (error) {
-    round.status = "failed";
-    round.generationError = errorMessage(error);
-    round.attempts = (round.attempts ?? 0) + 1;
-    if (!target.item.refineRounds?.some((candidate) => candidate === round)) {
-      target.item.refineRounds = [...(target.item.refineRounds ?? []), round];
+    if (!generated) {
+      if (error instanceof LibTvGenerationError && error.taskId) {
+        round.taskId = error.taskId;
+      }
+      round.status = "failed";
+      round.generationError = errorMessage(error);
+      round.attempts = (round.attempts ?? 0) + 1;
+      if (!target.item.refineRounds?.some((candidate) => candidate === round)) {
+        target.item.refineRounds = [...(target.item.refineRounds ?? []), round];
+      }
+      state.updatedAt = new Date().toISOString();
+      await writeState(projectRoot, state);
     }
-    state.updatedAt = new Date().toISOString();
-    await writeState(projectRoot, state);
     throw error;
   }
 }

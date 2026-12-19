@@ -353,12 +353,24 @@ async function verifyRelativeMarkdownLinkTargets(projectRoot: string, issues: Ve
         continue;
       }
       const decodedTarget = safeDecodeUriPath(target);
+      if (isExternalOrAbsoluteLink(decodedTarget)) {
+        pushIssue(issues, {
+          code: "broken-relative-link",
+          message: `Markdown link escapes the project root: ${rawInner}`,
+          path: normalizeProjectRelPath(relPath)
+        });
+        continue;
+      }
       const baseDir = path.dirname(fullPath);
       const decodedResolved = path.resolve(baseDir, decodedTarget);
       const rawResolved = path.resolve(baseDir, target);
       const decodedProjectRelative = normalizeProjectRelPath(path.relative(projectRoot, decodedResolved));
       const rawProjectRelative = normalizeProjectRelPath(path.relative(projectRoot, rawResolved));
-      if (decodedProjectRelative.startsWith("..")) {
+      if (
+        path.isAbsolute(decodedProjectRelative) ||
+        decodedProjectRelative === ".." ||
+        decodedProjectRelative.startsWith("../")
+      ) {
         pushIssue(issues, {
           code: "broken-relative-link",
           message: `Markdown link escapes the project root: ${rawInner}`,
@@ -377,7 +389,9 @@ async function verifyRelativeMarkdownLinkTargets(projectRoot: string, issues: Ve
       const existsRaw =
         !existsDecoded &&
         rawResolved !== decodedResolved &&
-        !rawProjectRelative.startsWith("..") &&
+        !path.isAbsolute(rawProjectRelative) &&
+        rawProjectRelative !== ".." &&
+        !rawProjectRelative.startsWith("../") &&
         (await fs.pathExists(rawResolved));
       if (!existsDecoded && !existsRaw) {
         pushIssue(issues, {

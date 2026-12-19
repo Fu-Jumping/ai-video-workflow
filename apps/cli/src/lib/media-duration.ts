@@ -181,14 +181,174 @@ export function wavDurationSeconds(filePath: string): number | undefined {
         const fmt = Buffer.alloc(Math.min(chunkSize, 20));
         const read = fs.readSync(fd, fmt, 0, fmt.length, offset + 8);
         if (read >= 16) byteRate = fmt.readUInt32LE(8);
+        if (dataSize !== undefined) break;
       } else if (chunkId === "data") {
         dataSize = chunkSize;
-        break;
+        if (byteRate !== undefined) break;
       }
-      offset += 8 + chunkSize + (chunkSize % 2);
+      const nextOffset = offset + 8 + chunkSize + (chunkSize % 2);
+      if (nextOffset <= offset) break;
+      offset = nextOffset;
     }
     if (!byteRate || !dataSize || byteRate <= 0) return undefined;
     return dataSize / byteRate;
+  } catch {
+    return undefined;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+const EBML_MAGIC_ID = "1a45dfa3";
+const EBML_SEGMENT_ID = "18538067";
+const EBML_INFO_ID = "1549a966";
+const EBML_TIMESTAMP_SCALE_ID = "2ad7b1";
+const EBML_DURATION_ID = "4489";
+const EBML_MAX_ELEMENTS = 4096;
+
+interface EbmlHeader {
+  idHex: string;
+  bodyStart: number;
+  size: number | null;
+}
+
+function readEbmlVint(fd: number, offset: number, fileEnd: number, keepMarker: boolean): { length: number; raw: Buffer; value: bigint; unknown: boolean } | null {
+  if (offset >= fileEnd) return null;
+  const firstBuf = Buffer.alloc(1);
+  if (fs.readSync(fd, firstBuf, 0, 1, offset) < 1) return null;
+  const first = firstBuf[0]!;
+  if (first === 0) return null;
+  let mask = 0x80;
+  let length = 1;
+  while (length <= 8 && (first & mask) === 0) {
+    mask >>= 1;
+    length += 1;
+  }
+  if (length > 8 || offset + length > fileEnd) return null;
+  const raw = Buffer.alloc(length);
+  if (fs.readSync(fd, raw, 0, length, offset) < length) return null;
+  if (keepMarker) {
+    let value = 0n;
+    for (let i = 0; i < length; i += 1) {
+      value = (value << 8n) | BigInt(raw[i]!);
+    }
+    return { length, raw, value, unknown: false };
+  }
+  const firstMasked = raw[0]! & (mask - 1);
+  let value = BigInt(firstMasked);
+  let allOnes = firstMasked === mask - 1;
+  for (let i = 1; i < length; i += 1) {
+    const byte = raw[i]!;
+    if (byte !== 0xff) allOnes = false;
+    value = (value << 8n) | BigInt(byte);
+  }
+  return { length, raw, value, unknown: allOnes };
+}
+
+function readEbmlElementHeader(fd: number, offset: number, containerEnd: number): EbmlHeader | null {
+  const id = readEbmlVint(fd, offset, containerEnd, true);
+  if (!id || id.length > 4) return null;
+  const sizePos = offset + id.length;
+  const sz = readEbmlVint(fd, sizePos, containerEnd, false);
+  if (!sz) return null;
+  const bodyStart = sizePos + sz.length;
+  if (sz.unknown) {
+    return { idHex: id.raw.toString("hex"), bodyStart, size: null };
+  }
+  const remaining = BigInt(containerEnd - bodyStart);
+  if (sz.value > remaining || sz.value > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return { idHex: id.raw.toString("hex"), bodyStart, size: Number(sz.value) };
+}
+
+/** WebM/MKV（EBML/Matroska）：解析 Segment → Info → TimestampScale 与 Duration，返回秒。 */
+export function webmDurationSeconds(filePath: string): number | undefined {
+  let fd: number;
+  try {
+    fd = fs.openSync(filePath, "r");
+  } catch {
+    return undefined;
+  }
+  try {
+    const fileEnd = fs.fstatSync(fd).size;
+    if (fileEnd < 8) return undefined;
+    const magic = Buffer.alloc(4);
+    if (fs.readSync(fd, magic, 0, 4, 0) < 4 || magic.toString("hex") !== EBML_MAGIC_ID) {
+      return undefined;
+    }
+
+    let offset = 0;
+    let segmentBodyStart = -1;
+    let segmentEnd = -1;
+    for (let i = 0; i < EBML_MAX_ELEMENTS && offset < fileEnd; i += 1) {
+      const header = readEbmlElementHeader(fd, offset, fileEnd);
+      if (!header) return undefined;
+      if (header.idHex === EBML_SEGMENT_ID) {
+        segmentBodyStart = header.bodyStart;
+        segmentEnd = header.size === null ? fileEnd : header.bodyStart + header.size;
+        break;
+      }
+      if (header.size === null) return undefined;
+      const nextOffset = header.bodyStart + header.size;
+      if (nextOffset <= offset) return undefined;
+      offset = nextOffset;
+    }
+    if (segmentBodyStart < 0 || segmentEnd <= segmentBodyStart) return undefined;
+
+    let infoBodyStart = -1;
+    let infoEnd = -1;
+    let segOffset = segmentBodyStart;
+    for (let i = 0; i < EBML_MAX_ELEMENTS && segOffset < segmentEnd; i += 1) {
+      const child = readEbmlElementHeader(fd, segOffset, segmentEnd);
+      if (!child) return undefined;
+      if (child.idHex === EBML_INFO_ID) {
+        if (child.size === null) return undefined;
+        infoBodyStart = child.bodyStart;
+        infoEnd = child.bodyStart + child.size;
+        break;
+      }
+      if (child.size === null) return undefined;
+      const nextOffset = child.bodyStart + child.size;
+      if (nextOffset <= segOffset) return undefined;
+      segOffset = nextOffset;
+    }
+    if (infoBodyStart < 0 || infoEnd <= infoBodyStart) return undefined;
+
+    let timestampScale = 1_000_000;
+    let duration: number | undefined;
+    let infoOffset = infoBodyStart;
+    for (let i = 0; i < EBML_MAX_ELEMENTS && infoOffset < infoEnd; i += 1) {
+      const prop = readEbmlElementHeader(fd, infoOffset, infoEnd);
+      if (!prop || prop.size === null) return undefined;
+      const nextOffset = prop.bodyStart + prop.size;
+      if (nextOffset <= infoOffset) return undefined;
+      if (prop.idHex === EBML_TIMESTAMP_SCALE_ID && prop.size >= 1 && prop.size <= 8) {
+        const buf = Buffer.alloc(prop.size);
+        if (fs.readSync(fd, buf, 0, prop.size, prop.bodyStart) === prop.size) {
+          let scale = 0n;
+          for (let j = 0; j < prop.size; j += 1) {
+            scale = (scale << 8n) | BigInt(buf[j]!);
+          }
+          const scaleNum = Number(scale);
+          if (Number.isSafeInteger(scaleNum) && scaleNum > 0) {
+            timestampScale = scaleNum;
+          } else {
+            return undefined;
+          }
+        }
+      } else if (prop.idHex === EBML_DURATION_ID && (prop.size === 4 || prop.size === 8)) {
+        const buf = Buffer.alloc(prop.size);
+        if (fs.readSync(fd, buf, 0, prop.size, prop.bodyStart) === prop.size) {
+          const raw = prop.size === 4 ? buf.readFloatBE(0) : buf.readDoubleBE(0);
+          if (Number.isFinite(raw) && raw > 0) {
+            duration = raw;
+          }
+        }
+      }
+      infoOffset = nextOffset;
+    }
+    if (duration === undefined || timestampScale <= 0) return undefined;
+    const seconds = (duration * timestampScale) / 1_000_000_000;
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
   } catch {
     return undefined;
   } finally {
@@ -200,5 +360,6 @@ export function wavDurationSeconds(filePath: string): number | undefined {
 export function mediaDurationSeconds(filePath: string): number | undefined {
   if (/\.(mp4|mov|m4v)$/iu.test(filePath)) return mp4DurationSeconds(filePath);
   if (/\.wav$/iu.test(filePath)) return wavDurationSeconds(filePath);
+  if (/\.(webm|mkv)$/iu.test(filePath)) return webmDurationSeconds(filePath);
   return undefined;
 }

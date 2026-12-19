@@ -175,15 +175,21 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
-async function ensureGroups(backend: LibTvBackend, projectUuid: string, groups: string[], actions: string[]): Promise<void> {
+async function ensureGroups(backend: LibTvBackend, projectUuid: string, groups: string[], actions: string[]): Promise<Map<string, string>> {
+  const groupIds = new Map<string, string>();
+  const nodes = await backend.listNodes(projectUuid);
   for (const groupId of groups) {
-    const nodes = await backend.listNodes(projectUuid);
     const existing = nodes.find((node) => node.name === groupId || node.id === groupId);
-    if (!existing) {
-      await backend.createGroup({ projectUuid, name: groupId });
-      actions.push(`创建分组 ${groupId}`);
+    if (existing) {
+      groupIds.set(groupId, existing.id);
+      continue;
     }
+    const created = await backend.createGroup({ projectUuid, name: groupId });
+    groupIds.set(groupId, created.id);
+    nodes.push(created);
+    actions.push(`创建分组 ${groupId}`);
   }
+  return groupIds;
 }
 
 async function loadNodeOrThrow(backend: LibTvBackend, projectUuid: string, nodeId: string, label: string) {
@@ -246,15 +252,18 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
   }
 
   // Ensure shot groups.
+  let groupIdMap = new Map<string, string>();
   if (only.includes("keyframes") || only.includes("videos")) {
-    await ensureGroups(backend, binding.projectUuid, plan.groups, actions);
+    groupIdMap = await ensureGroups(backend, binding.projectUuid, plan.groups, actions);
   }
 
   // Anchor assets (not generation).
   if (only.includes("anchors")) {
     const existingAnchorGroup = (await backend.listNodes(binding.projectUuid)).find((node) => node.name === "锚点素材" || node.id === "锚点素材");
+    let anchorGroupNodeKey = existingAnchorGroup?.id;
     if (!existingAnchorGroup) {
-      await backend.createGroup({ projectUuid: binding.projectUuid, name: "锚点素材" });
+      const createdAnchorGroup = await backend.createGroup({ projectUuid: binding.projectUuid, name: "锚点素材" });
+      anchorGroupNodeKey = createdAnchorGroup.id;
       actions.push("创建分组 锚点素材");
     }
     const existingAnchors = new Set(state.anchors.map((anchor) => anchor.token));
@@ -272,7 +281,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         nodeName: displayNameForAnchor(anchor.token),
         filePath: anchor.localPath,
         kind: anchor.kind === "character-triview" ? "image" : "image",
-        groupNodeKey: "锚点素材"
+        groupNodeKey: anchorGroupNodeKey ?? "锚点素材"
       });
       const hash = fileSha256(anchor.localPath);
       const uploadedNodeKey = node.node?.nodeKey ?? node.nodeKey ?? "";
@@ -285,6 +294,9 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         localPath: anchor.localPath,
         cdnUrl
       });
+      existingAnchors.add(anchor.token);
+      state.updatedAt = new Date().toISOString();
+      await writeState(projectRoot, state);
       actions.push(`上传锚点 ${anchor.token} -> ${uploadedNodeKey}`);
     }
   }
@@ -353,7 +365,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
               ...(keyframe.params ?? {}),
               ...(keyframe.modelKey ? { model: keyframe.modelKey } : {})
             },
-            groupNodeKey: keyframe.groupId,
+            groupNodeKey: groupIdMap.get(keyframe.groupId) ?? keyframe.groupId,
             left,
             leftUrls,
             data: {
@@ -393,6 +405,11 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           existingTaskId: item.status === "generating" ? item.taskId : undefined,
           pollIntervalMs,
           timeoutMs,
+          onTaskCreated: async (taskId) => {
+            item!.status = "generating";
+            item!.taskId = taskId;
+            await writeState(projectRoot, state);
+          },
           onProgress: async (progress) => {
             item!.status = "generating";
             item!.taskId = progress.taskId ?? item!.taskId;
@@ -446,11 +463,14 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           ...keyframe,
           nodeId: "",
           status: "failed",
-          attempts: 1,
+          attempts: 0,
           generationError: errorMessage(error)
         };
         if (!state.keyframes.includes(item)) {
           state.keyframes.push(item);
+        }
+        if (error instanceof LibTvGenerationError && error.taskId) {
+          item.taskId = error.taskId;
         }
         const classified = classifyLibTvGenerationError(error);
         item.status = classified.status;
@@ -593,7 +613,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
               ...(video.params ?? {}),
               ...(video.modelKey ? { model: video.modelKey } : {})
             },
-            groupNodeKey: video.groupId,
+            groupNodeKey: groupIdMap.get(video.groupId) ?? video.groupId,
             left,
             leftUrls,
             data: {
@@ -627,6 +647,11 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           existingTaskId: item.status === "generating" ? item.taskId : undefined,
           pollIntervalMs,
           timeoutMs,
+          onTaskCreated: async (taskId) => {
+            item!.status = "generating";
+            item!.taskId = taskId;
+            await writeState(projectRoot, state);
+          },
           onProgress: async (progress) => {
             item!.status = "generating";
             item!.taskId = progress.taskId ?? item!.taskId;
@@ -683,11 +708,14 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           ...video,
           nodeId: "",
           status: "failed",
-          attempts: 1,
+          attempts: 0,
           generationError: errorMessage(error)
         };
         if (!state.videos.includes(item)) {
           state.videos.push(item);
+        }
+        if (error instanceof LibTvGenerationError && error.taskId) {
+          item.taskId = error.taskId;
         }
         const classified = classifyLibTvGenerationError(error);
         item.status = classified.status;

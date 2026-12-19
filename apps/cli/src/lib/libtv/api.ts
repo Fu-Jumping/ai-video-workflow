@@ -55,12 +55,12 @@ interface RequestOptions {
 }
 
 function unwrapResponse<T>(data: unknown): T {
-  if (typeof data === "object" && data !== null && "code" in data && "data" in data) {
-    const wrapped = data as { code: number; msg?: string | null; data: T };
+  if (typeof data === "object" && data !== null && "code" in data && typeof (data as { code?: unknown }).code === "number") {
+    const wrapped = data as { code: number; msg?: string | null; data?: T };
     if (wrapped.code !== 0) {
       throw new CliUserError(`LibTV API error: ${wrapped.msg ?? wrapped.code}`);
     }
-    return wrapped.data;
+    return "data" in data ? (wrapped.data as T) : (data as T);
   }
   return data as T;
 }

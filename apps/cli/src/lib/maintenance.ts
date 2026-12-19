@@ -390,17 +390,18 @@ function entryMatchesDir(entry: ObsidianProjectionManifestEntry, dir: string): b
 }
 
 function readFrontmatter(content: string): Record<string, string> | null {
-  if (!content.startsWith("---\n")) {
+  const normalized = content.replace(/^\uFEFF/u, "").replace(/\r\n/g, "\n");
+  if (!normalized.startsWith("---\n")) {
     return null;
   }
-  const end = content.indexOf("\n---\n", 4);
-  if (end === -1) {
+  const closeMatch = /\n---(?:\n|$)/u.exec(normalized.slice(4));
+  if (!closeMatch) {
     return null;
   }
-  const frontmatter = content.slice(4, end);
+  const frontmatter = normalized.slice(4, 4 + closeMatch.index);
   const values: Record<string, string> = {};
-  for (const line of frontmatter.split(/\r?\n/)) {
-    const match = line.match(/^([^:\r\n]+):\s*(.*)$/u);
+  for (const line of frontmatter.split("\n")) {
+    const match = line.match(/^([^:\n]+):\s*(.*)$/u);
     if (match) {
       values[match[1].trim()] = match[2].trim().replace(/^"|"$/g, "");
     }

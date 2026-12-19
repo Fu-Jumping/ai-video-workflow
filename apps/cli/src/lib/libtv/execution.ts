@@ -12,6 +12,7 @@ export interface RunNodeGenerationOptions {
   existingTaskId?: string;
   pollIntervalMs?: number;
   timeoutMs?: number;
+  onTaskCreated?: (taskId: string) => void | Promise<void>;
   onProgress?: (progress: LibTvGenerationProgress) => void | Promise<void>;
 }
 
@@ -60,6 +61,12 @@ export async function runNodeGeneration(
 ): Promise<RunNodeGenerationResult> {
   const pollIntervalMs = options.pollIntervalMs ?? 2000;
   const timeoutMs = options.timeoutMs ?? 1200000;
+  if (!Number.isFinite(pollIntervalMs) || pollIntervalMs <= 0) {
+    throw new CliUserError(`无效的轮询间隔 pollIntervalMs: ${String(options.pollIntervalMs)}，必须为正数`);
+  }
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new CliUserError(`无效的超时时间 timeoutMs: ${String(options.timeoutMs)}，必须为正数`);
+  }
 
   let taskId = options.existingTaskId;
   if (!taskId) {
@@ -77,6 +84,7 @@ export async function runNodeGeneration(
       throw new LibTvGenerationError("generation-failed", "生成任务未返回 taskId", created.nodeId);
     }
     taskId = created.taskId;
+    await options.onTaskCreated?.(taskId);
   }
 
   const deadline = Date.now() + timeoutMs;

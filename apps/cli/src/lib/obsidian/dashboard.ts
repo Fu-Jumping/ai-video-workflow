@@ -46,12 +46,12 @@ import type { ReferenceAssetToken } from "../reference-assets.js";
 import type { KeyframeMode, WorkflowDeviation, WorkflowShotMode } from "../types.js";
 import type { LibTvState } from "../libtv/types.js";
 import {
+  candidateMediaDirectory,
   canonicalMediaObjectId,
   canonicalMediaPurpose,
   formatMediaCandidate,
   formatMediaVersion,
   mediaIdentityCanonicalKey,
-  mediaOutputDirectory,
   mediaPurposeDisplayName,
   mediaTimecodeSeconds,
   type MediaCandidateRecord,
@@ -376,8 +376,17 @@ function shotMediaRecords(shotId: string, display?: MediaReviewDisplay): { keyfr
   return { keyframes, videos };
 }
 
-function mediaRecordRelativePath(record: MediaRecord, candidate: MediaCandidateRecord): string {
-  return mediaOutputDirectory(record.identity) + "/" + candidate.fileName;
+function mediaRecordRelativePath(record: MediaRecord, candidate: MediaCandidateRecord, display: MediaReviewDisplay): string {
+  const asset = display.assetsByCandidate.get(mediaCandidateKey(record.identity, candidate.fileName));
+  if (asset?.relativePath) {
+    return asset.relativePath;
+  }
+  if (candidate.relativePath !== undefined && candidate.relativePath.trim().length > 0) {
+    return candidate.relativePath.trim().replace(/\\/gu, "/");
+  }
+  return candidate.fileName.includes("/")
+    ? candidate.fileName.replace(/\\/gu, "/")
+    : candidateMediaDirectory(record.identity, candidate) + "/" + candidate.fileName;
 }
 
 function escapeMediaCell(value: string): string {
@@ -415,7 +424,7 @@ function renderMediaRecordBlock(record: MediaRecord, display: MediaReviewDisplay
   } else {
     lines.push("- 当前选用：未选用（版本未知）");
   }
-  const relativePath = primary ? mediaRecordRelativePath(record, primary) : undefined;
+  const relativePath = primary ? mediaRecordRelativePath(record, primary, display) : undefined;
   lines.push("- 原文件（项目内相对路径）：" + (relativePath ?? "（没有当前选用）"));
   const pageTarget = wikiLinkTargetForVaultPath(
     mediaReviewPagePath(record.identity.category, record.identity.objectId, record.identity.purpose)

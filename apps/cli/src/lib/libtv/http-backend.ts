@@ -543,7 +543,10 @@ export class HttpLibTvBackend implements LibTvBackend {
         y: 0
       })
     ];
-    const connectionsCreate = (input.nodeKeys ?? []).map((childKey) => connectionRecord(groupKey, childKey));
+    const connectionsCreate = [
+      ...(input.parentGroupNodeKey ? [connectionRecord(input.parentGroupNodeKey, groupKey)] : []),
+      ...(input.nodeKeys ?? []).map((childKey) => connectionRecord(groupKey, childKey))
+    ];
     const body = {
       projectUuid: input.projectUuid,
       nodes: { create: nodesCreate },
