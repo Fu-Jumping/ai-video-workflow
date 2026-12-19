@@ -124,9 +124,17 @@ export function isGeneratedFrontmatter(frontmatter: Record<string, string> | nul
 }
 
 export function hasGeneratedFrontmatterMarker(content: string): boolean {
+  const normalized = content.replace(/^\uFEFF/u, "").replace(/\r\n/g, "\n");
+  if (!normalized.startsWith("---\n")) {
+    return false;
+  }
+  const closeMatch = normalized.slice(4).match(/\n---(?:\n|$)/u);
+  if (!closeMatch || closeMatch.index === undefined) {
+    return false;
+  }
+  const header = normalized.slice(0, 4 + closeMatch.index + 1);
   return (
-    content.startsWith("---\n") &&
-    (content.includes(`\n${obsidianProperties.projectionGenerated}: ${obsidianPropertyValues.yes}\n`) ||
-      content.includes("\nprojection_generated: true\n"))
+    header.includes(`\n${obsidianProperties.projectionGenerated}: ${obsidianPropertyValues.yes}\n`) ||
+    header.includes("\nprojection_generated: true\n")
   );
 }

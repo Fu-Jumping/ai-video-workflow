@@ -67,7 +67,7 @@ async function assertExportableProject(projectRoot: string): Promise<void> {
 async function assertSafeOutput(projectRoot: string, outRoot: string, inProjectView: boolean): Promise<void> {
   const resolvedProject = path.resolve(projectRoot);
   const resolvedOut = path.resolve(outRoot);
-  if (resolvedOut === resolvedProject) {
+  if (sameFsPath(resolvedOut, resolvedProject)) {
     throw new CliUserError("Obsidian export output cannot be the project root");
   }
   if (path.parse(resolvedOut).root === resolvedOut || isInsidePath(resolvedProject, resolvedOut)) {
@@ -439,7 +439,11 @@ export async function removeOrphanedMediaAssets(outRoot: string, plannedAssets: 
   if (!(await fs.pathExists(assetsRoot))) {
     return;
   }
-  const plannedFullPaths = new Set(plannedAssets.map((asset) => path.resolve(vaultFsPath(outRoot, asset.vaultPath))));
+  const normalizeKey = (targetPath: string): string => {
+    const resolved = path.resolve(targetPath);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  };
+  const plannedFullPaths = new Set(plannedAssets.map((asset) => normalizeKey(vaultFsPath(outRoot, asset.vaultPath))));
   const removedDirectories: string[] = [];
 
   const walk = async (current: string): Promise<void> => {
@@ -458,7 +462,7 @@ export async function removeOrphanedMediaAssets(outRoot: string, plannedAssets: 
       if (!isInsidePath(fullPath, assetsRoot)) {
         continue;
       }
-      if (plannedFullPaths.has(path.resolve(fullPath))) {
+      if (plannedFullPaths.has(normalizeKey(fullPath))) {
         continue;
       }
       await fs.remove(fullPath);

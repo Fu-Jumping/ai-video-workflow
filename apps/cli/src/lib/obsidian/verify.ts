@@ -614,6 +614,42 @@ async function verifyMediaReviewPages(
   }
 }
 
+/** 按 CommonMark 围栏规则剥离多行代码围栏块（支持 ``` / ~~~ 及长度 >= openLen 的嵌套围栏）。 */
+function stripFencedCodeBlocks(content: string): string {
+  const lines = content.split(/\r?\n/u);
+  const kept: string[] = [];
+  let activeFence: { char: "`" | "~"; len: number } | null = null;
+
+  for (const line of lines) {
+    if (activeFence !== null) {
+      const closeMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/u);
+      if (
+        closeMatch &&
+        closeMatch[1]![0] === activeFence.char &&
+        closeMatch[1]!.length >= activeFence.len
+      ) {
+        activeFence = null;
+      }
+      continue;
+    }
+
+    const openMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+    if (openMatch) {
+      const fence = openMatch[1]!;
+      const fenceChar = fence[0] as "`" | "~";
+      const info = openMatch[2] ?? "";
+      if (fenceChar === "~" || !info.includes("`")) {
+        activeFence = { char: fenceChar, len: fence.length };
+        continue;
+      }
+    }
+
+    kept.push(line);
+  }
+
+  return kept.join("\n");
+}
+
 async function verifyMarkdownLinks(vaultRoot: string, files: string[], issues: VerificationIssue[]): Promise<void> {
   const existingFiles = new Set(files);
   const markdownHeadings = await markdownHeadingIndex(vaultRoot, files);
@@ -637,9 +673,10 @@ async function verifyMarkdownLinks(vaultRoot: string, files: string[], issues: V
   };
   for (const file of files.filter((filePath) => filePath.endsWith(".md"))) {
     const content = await fs.readFile(vaultFsPath(vaultRoot, file), "utf8");
+    const searchableContent = stripFencedCodeBlocks(content).replace(inlineCodePattern, "");
     const targets = [
-      ...[...content.matchAll(markdownLinkPattern)].flatMap((match) => vaultLinkTargetCandidates(file, match[1]?.trim() ?? "", false)),
-      ...[...content.matchAll(wikiLinkPattern)].flatMap((match) => vaultLinkTargetCandidates(file, match[1]?.trim() ?? "", true))
+      ...[...searchableContent.matchAll(markdownLinkPattern)].flatMap((match) => vaultLinkTargetCandidates(file, match[1]?.trim() ?? "", false)),
+      ...[...searchableContent.matchAll(wikiLinkPattern)].flatMap((match) => vaultLinkTargetCandidates(file, match[1]?.trim() ?? "", true))
     ];
     for (const linkTarget of targets) {
       const { target, anchor } = linkTarget;

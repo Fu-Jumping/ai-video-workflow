@@ -105,10 +105,10 @@ const WINDOWS_APPDATA_RE = /AppData(?:\\\\|[\\/])(?:Local|Roaming)/gi;
 const PUB02_TEXT_RE =
   /(?:docs[\\/]local-only|ai-video-workflow-worktree|desktop-discussion|EchoFrame|DokiTV|Mimosa)/gi;
 
-const OPENAI_KEY_RE = /\bsk-[A-Za-z0-9]{20,}/g;
+const OPENAI_KEY_RE = /\bsk-(?:proj-|svcacct-|ant-)?[A-Za-z0-9_-]{20,}/g;
 const GOOGLE_KEY_RE = /\bAIza[0-9A-Za-z\-_]{30,}/g;
-const GITHUB_TOKEN_RE = /\bgh[pous]_[A-Za-z0-9]{20,}/g;
-const PRIVATE_KEY_RE = /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g;
+const GITHUB_TOKEN_RE = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g;
+const PRIVATE_KEY_RE = /-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----/g;
 const CREDENTIAL_URL_RE =
   /https?:\/\/[^/\s:@"'`<>]+:[^/\s:@"'`<>]+@([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])/gi;
 
@@ -189,9 +189,13 @@ export function listTrackedFiles(rootDir, env = process.env) {
 function readTextIfNotBinary(fullPath, relPath) {
   const ext = path.extname(relPath).toLowerCase();
   if (SKIP_TEXT_EXTENSIONS.has(ext)) return null;
-  if (!fs.existsSync(fullPath)) return null;
-  const stat = fs.statSync(fullPath);
-  if (!stat.isFile()) return null;
+  let stat;
+  try {
+    stat = fs.lstatSync(fullPath);
+  } catch {
+    return null;
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) return null;
   const buf = fs.readFileSync(fullPath);
   if (buf.includes(0)) return null;
   return buf.toString("utf8");
@@ -438,23 +442,30 @@ function extractDocLinks(content) {
   const links = [];
   let inFence = false;
   let fenceMarker = "";
+  let fenceLength = 0;
 
   for (let idx = 0; idx < lines.length; idx += 1) {
     const line = lines[idx];
-    const trimmed = line.trimStart();
-    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
-    if (fenceMatch) {
-      const markerChar = fenceMatch[1][0];
-      if (!inFence) {
-        inFence = true;
-        fenceMarker = markerChar;
-      } else if (markerChar === fenceMarker) {
+    if (inFence) {
+      const closeMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/);
+      if (closeMatch && closeMatch[1][0] === fenceMarker && closeMatch[1].length >= fenceLength) {
         inFence = false;
         fenceMarker = "";
+        fenceLength = 0;
       }
       continue;
     }
-    if (inFence) continue;
+    const openMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/);
+    if (openMatch) {
+      const markerChar = openMatch[1][0];
+      const info = openMatch[2] ?? "";
+      if (markerChar === "~" || !info.includes("`")) {
+        inFence = true;
+        fenceMarker = markerChar;
+        fenceLength = openMatch[1].length;
+        continue;
+      }
+    }
 
     // Strip inline code spans so rule explanations like `file://` are not treated as clickable links.
     const sanitized = line.replace(/`[^`]*`/g, "");
@@ -484,6 +495,10 @@ function resolveDocTarget(rootDir, docRelPath, rawTarget) {
     decoded = rawTarget;
   }
 
+  if (/^[A-Za-z]:(?:\\\\|[\\/])/.test(decoded)) {
+    return { escapesRoot: true, exists: false, resolvedRelPath: decoded };
+  }
+
   const baseCandidates = [];
   if (decoded.startsWith("/")) {
     const sub = decoded.replace(/^\/+/, "");
@@ -495,10 +510,17 @@ function resolveDocTarget(rootDir, docRelPath, rawTarget) {
 
   for (const baseCandidate of baseCandidates) {
     const relToRoot = toPosix(path.relative(rootDir, baseCandidate));
-    if (relToRoot.startsWith("../") || relToRoot === "..") {
+    if (path.isAbsolute(relToRoot) || relToRoot.startsWith("../") || relToRoot === "..") {
       return { escapesRoot: true, exists: false, resolvedRelPath: relToRoot };
     }
-    if (relToRoot.startsWith("docs/local-only") || relToRoot.startsWith("apps/desktop/docs") || relToRoot === "FIX_PLAN.md") {
+    const lowerRel = relToRoot.toLowerCase();
+    if (
+      lowerRel === "docs/local-only" ||
+      lowerRel.startsWith("docs/local-only/") ||
+      lowerRel === "apps/desktop/docs" ||
+      lowerRel.startsWith("apps/desktop/docs/") ||
+      lowerRel === "fix_plan.md"
+    ) {
       return { forbiddenTarget: true, exists: false, resolvedRelPath: relToRoot };
     }
 

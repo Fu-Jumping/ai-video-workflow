@@ -241,15 +241,34 @@ export async function scanBackupEntries(
     }
   }
 
+  const realProjectRoot = await fs.realpath(projectRoot).catch(() => null);
   for (const root of roots) {
     const absoluteRoot = path.join(projectRoot, root);
-    if (!(await fs.pathExists(absoluteRoot))) {
+    const stat = await fs.lstat(absoluteRoot).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      throw err;
+    });
+    if (!stat) {
       missingRoots.push(root);
       continue;
     }
-    const stat = await fs.stat(absoluteRoot);
+    if (stat.isSymbolicLink()) {
+      skipped.push(root);
+      continue;
+    }
+    if (realProjectRoot) {
+      const realRoot = await fs.realpath(absoluteRoot).catch(() => null);
+      if (!realRoot || !isInsideDirectory(realRoot, realProjectRoot)) {
+        skipped.push(root);
+        continue;
+      }
+    }
     if (stat.isDirectory()) {
       await walkDirectory(absoluteRoot, root);
+      continue;
+    }
+    if (!stat.isFile()) {
+      skipped.push(root);
       continue;
     }
     const described = await describeMediaFile(absoluteRoot);
@@ -323,15 +342,18 @@ export function parseBackupManifest(text: string): MediaBackupManifest | undefin
   const record = data as Record<string, unknown>;
   if (manifestText(record, "备份格式") !== backupFormatId) return undefined;
 
-  const rawFiles = Array.isArray(record["文件"]) ? record["文件"] : [];
+  if (!Array.isArray(record["文件"])) return undefined;
+  const rawFiles = record["文件"];
   const entries: BackupScanEntry[] = [];
   for (const item of rawFiles) {
-    if (!item || typeof item !== "object") continue;
+    if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
     const file = item as Record<string, unknown>;
     const rawRelativePath = manifestText(file, "相对路径");
     const bytes = manifestNumber(file, "字节");
     const sha256 = manifestText(file, "sha256");
-    if (!rawRelativePath || bytes === undefined || !sha256) continue;
+    if (!rawRelativePath || bytes === undefined || bytes < 0 || !Number.isInteger(bytes) || !sha256) {
+      return undefined;
+    }
     const safeRelativePath = sanitizeBackupRelativePath(rawRelativePath);
     if (!safeRelativePath) {
       // 任何非法相对路径（.. / 盘符 / UNC / 绝对路径）直接判定整份备份清单无效，防止静默跳过
@@ -411,9 +433,13 @@ export async function createMediaBackup(
   };
 
   for (const entry of scan.entries) {
+    const source = await resolveSafeBackupFilePath(sourceRoot, entry.relativePath);
+    if (!source) {
+      throw new Error(`拒绝备份越界或符号链接条目：${entry.relativePath}`);
+    }
     const destination = path.join(targetRoot, entry.relativePath);
     await fs.ensureDir(path.dirname(destination));
-    await fs.copyFile(path.join(sourceRoot, entry.relativePath), destination);
+    await fs.copyFile(source, destination);
   }
 
   await fs.ensureDir(targetRoot);

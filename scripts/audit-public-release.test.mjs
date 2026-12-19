@@ -217,4 +217,74 @@ describe("audit-public-release (PUB-01 ~ PUB-07)", () => {
       execFileSync(process.execPath, [scriptPath, "--root", dir, "--strict"], { stdio: "pipe" });
     });
   });
+
+  test("R3 PUB-03 catches modern OpenAI/Anthropic/GitHub tokens and extra private key headers", () => {
+    const dir = createTempRepo({
+      "src/modern-secrets.ts": [
+        'const a = "' + "sk-" + "proj-" + "A1b2C3d4E5f6G7h8I9j0_K1" + '";',
+        'const b = "' + "sk-" + "svcacct-" + "A1b2C3d4E5f6G7h8I9j0-K1" + '";',
+        'const c = "' + "sk-" + "ant-" + "api03_A1b2C3d4E5f6G7h8I9j0" + '";',
+        'const d = "' + "github_" + "pat_" + "11ABCDEFG0123456789_abcd" + '";',
+        'const e = "' + "ghr_" + "A1b2C3d4E5f6G7h8I9j0K1" + '";',
+        'const f = "' + "-----BEGIN " + "ENCRYPTED PRIVATE KEY-----" + '";',
+        'const g = "' + "-----BEGIN " + "DSA PRIVATE KEY-----" + '";',
+        'const h = "' + "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----" + '";',
+      ].join("\n"),
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const pub03 = res.blocking.filter((f) => f.rule === "PUB-03");
+    assert.equal(pub03.length, 8);
+  });
+
+  test("R3 PUB-06 handles nested 4-backtick fences, case-insensitive forbidden targets, and encoded drive escapes", () => {
+    const dir = createTempRepo({
+      "docs/zh/guide.md": [
+        "# Guide",
+        "",
+        "````markdown",
+        "```bash",
+        "echo '[inside](file:///tmp/nested.md)'",
+        "```",
+        "````",
+        "",
+        "[upper-priv](../../Docs/Local-Only/secret.md)",
+        "[upper-fix](../../fix_plan.md)",
+        "[upper-desktop](../../Apps/Desktop/Docs/manual.md)",
+        "[encoded-drive](%44%3a/Windows/win.ini)",
+      ].join("\n"),
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const pub06 = res.blocking.filter((f) => f.rule === "PUB-06");
+    assert.equal(pub06.length, 4);
+    assert.equal(pub06.some((f) => f.message.includes("nested.md")), false);
+    assert.equal(pub06.some((f) => f.message.includes("%44%3a")), true);
+  });
+
+  test("R3 readTextIfNotBinary skips symlinked tracked files", () => {
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "avw-pub-outside-"));
+    tempDirs.push(outsideDir);
+    const outsideSecret = path.join(outsideDir, "secret.txt");
+    fs.writeFileSync(outsideSecret, "const k = \"" + "sk-" + "proj-" + "A1b2C3d4E5f6G7h8I9j0_K1" + "\";\n");
+
+    const dir = createTempRepo({
+      "README.md": "# Ok\n",
+    });
+    const linkPath = path.join(dir, "linked.txt");
+    let created = false;
+    try {
+      fs.symlinkSync(outsideSecret, linkPath, "file");
+      created = true;
+    } catch {
+      // Unprivileged Windows environments may forbid file symlinks; skip assertion cleanly.
+    }
+    if (!created) return;
+
+    const res = auditPublicRelease({ rootDir: dir, trackedFiles: ["README.md", "linked.txt"] });
+    assert.equal(res.ok, true);
+    assert.equal(res.blocking.length, 0);
+  });
 });

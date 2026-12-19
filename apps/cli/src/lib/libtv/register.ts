@@ -117,6 +117,30 @@ async function backendWithCredentials(command: Command): Promise<LibTvBackend> {
   return new HttpLibTvBackend(new LibTvApiClient({ baseUrl, credentials }));
 }
 
+function backendWithoutRequiredCredentials(command: Command): LibTvBackend {
+  if (getAncestorOption(command, "mock") === true) {
+    return new MockLibTvBackend();
+  }
+  const baseUrl = getAncestorOption(command, "baseUrl") as string | undefined;
+  return new HttpLibTvBackend(new LibTvApiClient({ baseUrl }));
+}
+
+function parsePositiveIntegerOption(raw: unknown, label: string): number {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new CliUserError(`无效的 ${label}: ${String(raw)}，必须是正整数`);
+  }
+  return value;
+}
+
+function parseFiniteNumberOption(raw: unknown, label: string): number {
+  const value = Number(raw);
+  if (!Number.isFinite(value)) {
+    throw new CliUserError(`无效的 ${label}: ${String(raw)}，必须是有限数字`);
+  }
+  return value;
+}
+
 function renderProjectList(projects: Array<{ uuid: string; name: string; id?: number }>): string {
   return projects.map((project) => `${project.uuid}\t${project.name}`).join("\n");
 }
@@ -237,28 +261,58 @@ export function registerLibTvCommands(program: Command): void {
     .action((options, command) => runCliAction(async () => {
       const rawBaseUrl = process.env.LIBTV_LOGIN_WEB_URL ?? `https://www.liblib.tv${process.env.LIBTV_LOGIN_WEB_PATH ?? "/zh"}`;
       validateLibTvLoginWebUrl(rawBaseUrl);
-      const server = http.createServer((req, res) => {
-        const url = new URL(req.url ?? "/", "http://127.0.0.1");
-        if (url.pathname === "/callback") {
-          const token = url.searchParams.get("token");
-          if (!token) {
+      const server = http.createServer();
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const resolveOnce = (): void => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        const rejectOnce = (error: unknown): void => {
+          if (settled) return;
+          settled = true;
+          reject(error);
+        };
+        server.on("error", rejectOnce);
+        server.on("close", resolveOnce);
+        server.on("request", (req, res) => {
+          let url: URL;
+          try {
+            url = new URL(req.url ?? "/", "http://127.0.0.1");
+          } catch {
             res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
-            res.end("缺少 token");
+            res.end("无效的请求地址");
             return;
           }
-          void (async () => {
-            const credsPath = await writeLibTvCredentials(token);
-            res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-            res.end("登录成功，可以关闭此页面。");
-            server.close();
-            console.log(credsPath);
-          })();
-          return;
-        }
-        res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
-        res.end("Not Found");
-      });
-      await new Promise<void>((resolve, reject) => {
+          if (url.pathname === "/callback") {
+            const token = url.searchParams.get("token");
+            if (!token) {
+              res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+              res.end("缺少 token");
+              return;
+            }
+            void (async () => {
+              try {
+                const credsPath = await writeLibTvCredentials(token);
+                res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+                res.end("登录成功，可以关闭此页面。");
+                console.log(credsPath);
+                server.close();
+              } catch (error) {
+                if (!res.headersSent) {
+                  res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
+                }
+                res.end("保存登录凭据失败");
+                server.close();
+                rejectOnce(error);
+              }
+            })();
+            return;
+          }
+          res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+          res.end("Not Found");
+        });
         server.listen(0, "127.0.0.1", () => {
           try {
             const address = server.address();
@@ -275,10 +329,9 @@ ${loginUrl}
             }
           } catch (error) {
             server.close();
-            reject(error);
+            rejectOnce(error);
           }
         });
-        server.on("close", () => resolve());
       });
     }, () => getAncestorOption(command, "debug") === true));
 
@@ -290,7 +343,7 @@ ${loginUrl}
     .option("--platform <x>", "平台标识")
     .option("--captcha <captcha-payload>", "人机验证返回串")
     .action((options, command) => runCliAction(async () => {
-      const backend = await backendWithCredentials(command);
+      const backend = backendWithoutRequiredCredentials(command);
       if (!options.code) {
         const result = await backend.sendLoginPhoneCode({ phone: options.phone, captcha: options.captcha });
         console.log(JSON.stringify(result, null, 2));
@@ -726,8 +779,9 @@ ${loginUrl}
       }
       const detail = await backend.getNode(projectUuid, ref);
       if (!detail) throw new Error(`未找到节点: ${ref}`);
+      const leftInputRefs = [...(options.leftAdd ?? []), ...stdinKeys];
       const leftAddNodes: Array<{ nodeKey: string; nodeType: string; url?: string }> = [];
-      for (const leftRef of [...(options.leftAdd ?? []), ...stdinKeys]) {
+      for (const leftRef of leftInputRefs) {
         const node = await backend.getNode(projectUuid, leftRef);
         if (!node) throw new Error(`未找到左侧节点: ${leftRef}`);
         const url = Array.isArray(node.data?.url) ? (node.data?.url as string[])[0] : undefined;
@@ -739,7 +793,7 @@ ${loginUrl}
         if (item.url) leftUrls[item.nodeKey] = item.url;
       }
       const mixed = leftAddNodes.some((item) => item.nodeType !== "image");
-      const promptWithPlaceholders = replacePromptPlaceholders(options.prompt, options.leftAdd ?? [], mixed);
+      const promptWithPlaceholders = replacePromptPlaceholders(options.prompt, leftInputRefs, mixed);
       const rightAddResolved: string[] = [];
       for (const rightRef of options.rightAdd ?? []) {
         const node = await backend.getNode(projectUuid, rightRef);
@@ -893,8 +947,8 @@ ${loginUrl}
         filePath,
         kind,
         groupNodeKey: options.group,
-        x: Number(options.x),
-        y: Number(options.y)
+        x: parseFiniteNumberOption(options.x, "--x"),
+        y: parseFiniteNumberOption(options.y, "--y")
       });
       console.log(JSON.stringify(result, null, 2));
     }, () => getAncestorOption(command, "debug") === true));
@@ -920,7 +974,8 @@ ${loginUrl}
       }
       const outputDir = path.resolve(options.out);
       await fs.ensureDir(outputDir);
-      if (options.withoutAiWatermark || options.vip || urls.length > 1) {
+      const isMock = getAncestorOption(command, "mock") === true;
+      if (!isMock && (options.withoutAiWatermark || options.vip || urls.length > 1)) {
         const binary = await ensureLocalLibtvBinary();
         const args = [
           "download",
@@ -994,8 +1049,8 @@ ${loginUrl}
         only,
         targets: options.target.length > 0 ? options.target : undefined,
         retryIds,
-        pollIntervalMs: Number(options.pollInterval),
-        timeoutMs: Number(options.timeout)
+        pollIntervalMs: parsePositiveIntegerOption(options.pollInterval, "--poll-interval"),
+        timeoutMs: parsePositiveIntegerOption(options.timeout, "--timeout")
       });
       if (options.json === true) {
         console.log(JSON.stringify(result, null, 2));
@@ -1095,16 +1150,25 @@ ${loginUrl}
       const anchor = state.anchors.find((candidate) => candidate.token === id || candidate.token.replace(/^@/, "") === id.replace(/^@/, ""));
       const item = keyframe ?? anchor;
       if (!item) throw new Error(`未找到图片节点: ${id}`);
-      const lastRefine = item.refineRounds && item.refineRounds.length > 0
-        ? item.refineRounds[item.refineRounds.length - 1]
-        : undefined;
-      item.finalNodeId = lastRefine?.refineNodeId ?? item.nodeId;
+      const rounds = item.refineRounds ?? [];
+      let lastValidRefine: (typeof rounds)[number] | undefined;
+      for (let i = rounds.length - 1; i >= 0; i -= 1) {
+        const candidate = rounds[i];
+        if (candidate?.status === "generated" && Boolean(candidate.refineNodeId)) {
+          lastValidRefine = candidate;
+          break;
+        }
+      }
+      if (rounds.length > 0 && !lastValidRefine && !item.nodeId) {
+        throw new CliUserError(`没有可用于批准的有效节点: ${id}`);
+      }
+      item.finalNodeId = lastValidRefine?.refineNodeId ?? item.nodeId;
       if (keyframe) {
-        keyframe.status = lastRefine ? "final_approved" : "approved";
+        keyframe.status = lastValidRefine ? "final_approved" : "approved";
       }
       state.updatedAt = new Date().toISOString();
       await writeState(projectRoot, state);
-      console.log(`已通过图片节点 ${id}${lastRefine ? `（精修版 ${lastRefine.refineNodeId}）` : ""}`);
+      console.log(`已通过图片节点 ${id}${lastValidRefine ? `（精修版 ${lastValidRefine.refineNodeId}）` : ""}`);
     }, () => getAncestorOption(command, "debug") === true));
 
   libtv
@@ -1147,16 +1211,19 @@ ${loginUrl}
       }
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
       const backend = await backendWithCredentials(command);
-      const base = options.base === "current" ? "current" : "first";
+      if (options.base !== "first" && options.base !== "current") {
+        throw new CliUserError(`无效的 --base 参数: ${String(options.base)}，只能是 first 或 current`);
+      }
+      const base = options.base;
       const result = await runRefine(projectRoot, backend, id, {
         allowGeneration: true,
         base,
         instruction: options.instruction,
         retry: options.retry === true,
-        pollIntervalMs: Number(options.pollInterval),
-        timeoutMs: Number(options.timeout),
-        x: options.x !== undefined ? Number(options.x) : undefined,
-        y: options.y !== undefined ? Number(options.y) : undefined
+        pollIntervalMs: parsePositiveIntegerOption(options.pollInterval, "--poll-interval"),
+        timeoutMs: parsePositiveIntegerOption(options.timeout, "--timeout"),
+        x: options.x !== undefined ? parseFiniteNumberOption(options.x, "--x") : undefined,
+        y: options.y !== undefined ? parseFiniteNumberOption(options.y, "--y") : undefined
       });
       console.log(`已创建精修节点 ${result.refineNodeId} (round ${result.round})`);
     }, () => getAncestorOption(command, "debug") === true));

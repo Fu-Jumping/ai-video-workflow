@@ -246,6 +246,8 @@ function renderPlanDocument(rows: RoughCutRow[]): string {
   return header.join("\n") + renderAutoBlock(TABLE_BLOCK_NAME, table) + "\n" + renderManualBlock(MANUAL_BLOCK_NAME, "（这里记录调整原因，例如为什么换版本、为什么改顺序；工具刷新不会覆盖本区块。）") + "\n";
 }
 
+const MARKDOWN_TABLE_SEPARATOR_RE = /^\|\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|$/u;
+
 /** 从既有顺序表读「镜头 → 成片顺序」与既有选用文件名（用于校验）。 */
 export async function readRoughCutTableRows(
   projectRoot: string
@@ -259,7 +261,7 @@ export async function readRoughCutTableRows(
   const files = new Map<string, string | null>();
   for (const line of body.split("\n")) {
     const trimmed = line.trim();
-    if (!trimmed.startsWith("|") || trimmed.includes("---")) continue;
+    if (!trimmed.startsWith("|") || MARKDOWN_TABLE_SEPARATOR_RE.test(trimmed)) continue;
     const cells = trimmed.split("|").slice(1, -1).map((cell) => cell.trim());
     if (cells.length < 8 || cells[2] === "镜头") continue;
     const cutOrder = Number.parseInt(cells[0] ?? "", 10);
@@ -281,7 +283,8 @@ export async function refreshRoughCutPlan(projectRoot: string): Promise<RoughCut
     return { ok: false, mode: resolution.mode, rows: [], issues: resolution.issues };
   }
   issues.push(...resolution.issues);
-  const { rows } = await buildRoughCutRows(projectRoot);
+  const { rows, issues: rowIssues } = await buildRoughCutRows(projectRoot);
+  issues.push(...rowIssues);
   const existing = await readRoughCutTableRows(projectRoot);
   const ordered = assignCutOrders(rows, existing?.cutOrders ?? new Map());
   accumulateTimeline(ordered);
@@ -319,7 +322,8 @@ export async function checkRoughCutPlan(projectRoot: string): Promise<RoughCutPl
     });
     return { ok: false, mode: resolution.mode, rows: [], issues };
   }
-  const { rows } = await buildRoughCutRows(projectRoot);
+  const { rows, issues: rowIssues } = await buildRoughCutRows(projectRoot);
+  issues.push(...rowIssues);
   const treeShots = new Set(rows.map((row) => row.shotKey));
   for (const shotKey of existing.cutOrders.keys()) {
     if (!treeShots.has(shotKey)) {
@@ -407,6 +411,7 @@ export function renderRoughCutSummary(result: RoughCutPlanResult): string {  con
 /* ------------------------------ D2：素材包导出 ------------------------------ */
 
 export const MEDIA_PACK_MANIFEST_FILE = "00_素材包清单.md";
+export const MEDIA_PACK_INSTRUCTIONS_FILE = "01_粗剪顺序说明.md";
 
 export interface MediaPackSegment {
   directoryName: string;
@@ -452,15 +457,17 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
       outDir,
       segments: [],
       manifestPath: path.join(outDir, MEDIA_PACK_MANIFEST_FILE),
-      instructionsPath: path.join(outDir, "01_粗剪顺序说明.md"),
+      instructionsPath: path.join(outDir, MEDIA_PACK_INSTRUCTIONS_FILE),
       issues: blocking
     };
   }
 
-  // 同名冲突先列出：清单与任何片段目录已存在即拒绝，绝不覆盖。
+  // 同名冲突先列出：清单、粗剪顺序说明与任何片段目录已存在即拒绝，绝不覆盖。
   const conflicts: string[] = [];
   const manifestPath = path.join(outDir, MEDIA_PACK_MANIFEST_FILE);
+  const instructionsPath = path.join(outDir, MEDIA_PACK_INSTRUCTIONS_FILE);
   if (await fs.pathExists(manifestPath)) conflicts.push(MEDIA_PACK_MANIFEST_FILE);
+  if (await fs.pathExists(instructionsPath)) conflicts.push(MEDIA_PACK_INSTRUCTIONS_FILE);
   const planned = checked.rows.map((row) => ({ row, directoryName: mediaPackSegmentDirectoryName(row) }));
   for (const segment of planned) {
     if (await fs.pathExists(path.join(outDir, segment.directoryName))) conflicts.push(segment.directoryName + "/");
@@ -471,7 +478,7 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
       message: "导出目录「" + outDir + "」里已存在同名内容：" + conflicts.join("、") + "；为不覆盖任何已有文件，本次未导出。请换一个目录或先人工清理。",
       path: outDir
     });
-    return { ok: false, outDir, segments: [], manifestPath, instructionsPath: path.join(outDir, "01_粗剪顺序说明.md"), issues };
+    return { ok: false, outDir, segments: [], manifestPath, instructionsPath, issues };
   }
 
   await fs.ensureDir(outDir);
@@ -527,7 +534,6 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
 
   const manifest = renderMediaPackManifest(checked.rows, segments);
   await fs.writeFile(manifestPath, manifest, "utf8");
-  const instructionsPath = path.join(outDir, "01_粗剪顺序说明.md");
   await fs.writeFile(instructionsPath, renderRoughCutInstructions(segments), "utf8");
   return { ok: issues.length === 0, outDir, segments, manifestPath, instructionsPath, issues };
 }

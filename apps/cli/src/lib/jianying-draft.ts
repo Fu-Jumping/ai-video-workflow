@@ -6,6 +6,7 @@ import path from "node:path";
 import { mp4VideoTrackSize } from "./media-duration.js";
 import { primaryMediaCandidate } from "./media-human-state.js";
 import { candidateMediaDirectory, listMediaRecords, mediaIdentityCanonicalKey, mediaOutputDirectory, resolveMediaFilePath, videoPurpose, type MediaRecord } from "./media-records.js";
+import { validateSafeDirectoryName } from "./name-validation.js";
 import { checkRoughCutPlan, type RoughCutRow } from "./roughcut.js";
 import type { VerificationIssue } from "./types.js";
 
@@ -48,6 +49,39 @@ export function defaultJianyingIndexFilePath(): string {
   return path.join(localAppData, "JianyingPro", "User Data", "Projects", "com.lveditor.draft", "root_meta_info.json");
 }
 
+/** 传给 jycrypto.exe 的严格环境变量白名单（避免透传密钥等敏感环境变量）。 */
+export const JYCRYPTO_ENV_ALLOWLIST = ["SYSTEMROOT", "SystemRoot", "PATH", "Path", "TEMP", "TMP"] as const;
+
+export function buildJycryptoEnv(
+  jianyingDir: string,
+  sourceEnv: NodeJS.ProcessEnv = process.env
+): Record<string, string> {
+  const env: Record<string, string> = { JY_DIR: jianyingDir };
+  for (const key of JYCRYPTO_ENV_ALLOWLIST) {
+    const val = sourceEnv[key];
+    if (typeof val === "string" && val.length > 0) {
+      env[key] = val;
+    }
+  }
+  return env;
+}
+
+/** 解码 Windows `reg query` 原始字节：优先严格 UTF-8，回退 GBK/GB18030，避免中文用户名乱码。 */
+export function decodeRegistryOutput(raw: Buffer): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(raw);
+  } catch {
+    for (const encoding of ["gbk", "gb18030"] as const) {
+      try {
+        return new TextDecoder(encoding).decode(raw);
+      } catch {
+        // 运行时不支持该编码时尝试下一个回退。
+      }
+    }
+    return raw.toString("utf8");
+  }
+}
+
 /** 从注册表 uninstall 项找剪映安装根（含 uninst.exe 的 JianyingPro 目录）。 */
 function jianyingInstallRootFromRegistry(): string | null {
   const hives = [
@@ -57,9 +91,10 @@ function jianyingInstallRootFromRegistry(): string | null {
   ];
   for (const hive of hives) {
     try {
-      const output = execFileSync("reg", ["query", hive, "/s", "/f", "JianyingPro", "/d"], {
-        encoding: "latin1", windowsHide: true, timeout: 15000
+      const rawOutput = execFileSync("reg", ["query", hive, "/s", "/f", "JianyingPro", "/d"], {
+        windowsHide: true, timeout: 15000
       });
+      const output = decodeRegistryOutput(rawOutput);
       for (const line of output.split("\n")) {
         // 匹配 DisplayIcon/UninstallString 数据里的 …\JianyingPro\uninst.exe（可能带引号）。
         const match = /[A-Za-z]:\\[^"\r\n]*?JianyingPro\\uninst\.exe/u.exec(line);
@@ -72,15 +107,7 @@ function jianyingInstallRootFromRegistry(): string | null {
   return null;
 }
 
-/**
- * 自动发现剪映版本目录（含 videoeditor.dll）：环境变量 AVW_JIANYING_DIR →
- * 注册表安装根下版本号最大的子目录。找不到返回 null，由调用方提示 --jianying-dir。
- */
-export function discoverJianyingDir(): string | null {
-  const fromEnv = process.env["AVW_JIANYING_DIR"];
-  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
-  const root = jianyingInstallRootFromRegistry();
-  if (root === null) return null;
+function latestJianyingVersionDir(root: string): string | null {
   let candidates: { version: number[]; dir: string }[] = [];
   try {
     candidates = fs
@@ -100,6 +127,26 @@ export function discoverJianyingDir(): string | null {
     return 0;
   });
   return candidates[candidates.length - 1]!.dir;
+}
+
+/**
+ * 自动发现剪映版本目录（含 videoeditor.dll）：环境变量 AVW_JIANYING_DIR →
+ * %LOCALAPPDATA%\JianyingPro → 注册表安装根下版本号最大的子目录。找不到返回 null，由调用方提示 --jianying-dir。
+ */
+export function discoverJianyingDir(): string | null {
+  const fromEnv = process.env["AVW_JIANYING_DIR"];
+  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+  const localAppData = process.env["LOCALAPPDATA"];
+  if (localAppData !== undefined && localAppData !== "") {
+    const defaultRoot = path.join(localAppData, "JianyingPro");
+    if (fs.existsSync(defaultRoot)) {
+      const found = latestJianyingVersionDir(defaultRoot);
+      if (found !== null) return found;
+    }
+  }
+  const root = jianyingInstallRootFromRegistry();
+  if (root === null) return null;
+  return latestJianyingVersionDir(root);
 }
 
 /** 从索引内容推断草稿根目录（任一条目的 draft_root_path 或 draft_fold_path 的父目录）。 */
@@ -482,10 +529,45 @@ export function jianyingIsRunning(): boolean {
   }
 }
 
+function isStrictlyInsideDir(candidatePath: string, rootDir: string): boolean {
+  const resolvedRoot = path.resolve(rootDir);
+  const resolvedCandidate = path.resolve(candidatePath);
+  const normRoot = process.platform === "win32" ? resolvedRoot.toLowerCase() : resolvedRoot;
+  const normCandidate = process.platform === "win32" ? resolvedCandidate.toLowerCase() : resolvedCandidate;
+  const relative = path.relative(normRoot, normCandidate);
+  return relative !== "" && relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+}
+
+async function sleepMs(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function atomicWriteFileWithRetry(filePath: string, content: string, tag: string): Promise<void> {
+  const dir = path.dirname(filePath);
+  const tmpPath = path.join(dir, `.${tag}-${process.pid}-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
+  await fs.writeFile(tmpPath, content, "utf8");
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await fs.rename(tmpPath, filePath);
+      return;
+    } catch (error) {
+      lastError = error;
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") {
+        break;
+      }
+      await sleepMs(50 * (attempt + 1));
+    }
+  }
+  await fs.unlink(tmpPath).catch(() => undefined);
+  throw lastError;
+}
+
 function runJycrypto(jycryptoPath: string, jianyingDir: string, args: string[]): { ok: boolean; output: string } {
   try {
     const result = spawnSync(jycryptoPath, args, {
-      env: { ...process.env, JY_DIR: jianyingDir },
+      env: buildJycryptoEnv(jianyingDir),
       windowsHide: true,
       timeout: 60000,
       encoding: "utf8"
@@ -499,6 +581,77 @@ function runJycrypto(jycryptoPath: string, jianyingDir: string, args: string[]):
 
 /* ------------------------------ 主流程 ------------------------------ */
 
+function validateDraftTargetDir(
+  draftsRoot: string,
+  draftName: string
+): { ok: true; draftDir: string; resolvedDraftsRoot: string } | { ok: false; issue: VerificationIssue } {
+  try {
+    validateSafeDirectoryName(draftName, "草稿名称");
+  } catch (error) {
+    return {
+      ok: false,
+      issue: {
+        code: "jianying-draft-error",
+        message: error instanceof Error ? error.message : String(error),
+        path: draftName
+      }
+    };
+  }
+  const resolvedDraftsRoot = path.resolve(draftsRoot);
+  const draftDir = path.resolve(resolvedDraftsRoot, draftName);
+  if (!isStrictlyInsideDir(draftDir, resolvedDraftsRoot)) {
+    return {
+      ok: false,
+      issue: {
+        code: "jianying-draft-error",
+        message: "草稿目录超出 draftsRoot 边界：" + draftDir,
+        path: draftDir
+      }
+    };
+  }
+  return { ok: true, draftDir, resolvedDraftsRoot };
+}
+
+/** 校验剪映根索引文本为合法的 JSON 普通对象（拒绝 null、数组和基本类型）。 */
+export function parseJianyingRootIndex(indexRaw: string): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(indexRaw);
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("not a plain object");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/** 将草稿视频复制到 materials/video/：相同源路径去重，不同源路径同名自动加后缀防覆盖。 */
+export async function copyDraftVideosDedup(
+  segments: readonly Pick<DraftSegment, "sourceAbsolutePath" | "row">[],
+  videoDir: string
+): Promise<string[]> {
+  await fs.ensureDir(videoDir);
+  const copiedBySource = new Set<string>();
+  const usedVideoNames = new Set<string>();
+  const copiedFiles: string[] = [];
+  for (const segment of segments) {
+    const sourceKey = process.platform === "win32"
+      ? path.resolve(segment.sourceAbsolutePath).toLowerCase()
+      : path.resolve(segment.sourceAbsolutePath);
+    if (copiedBySource.has(sourceKey)) continue;
+    copiedBySource.add(sourceKey);
+    const rawBase = path.basename(segment.row.videoFile!);
+    const ext = path.extname(rawBase);
+    const stem = rawBase.slice(0, rawBase.length - ext.length);
+    let targetName = rawBase;
+    let suffix = 2;
+    while (usedVideoNames.has(process.platform === "win32" ? targetName.toLowerCase() : targetName)) {
+      targetName = `${stem}_${suffix}${ext}`;
+      suffix += 1;
+    }
+    usedVideoNames.add(process.platform === "win32" ? targetName.toLowerCase() : targetName);
+    await fs.copy(segment.sourceAbsolutePath, path.join(videoDir, targetName));
+    copiedFiles.push(targetName);
+  }
+  return copiedFiles;
+}
+
 /**
  * 生成剪映原生草稿（D3）：明文构造 → jycrypto 加密 → 全新目录落盘 → 注册索引。
  * 落盘前拒绝覆盖任何已存在内容；索引改动前把原文件备份进草稿目录的 .avw/。
@@ -506,6 +659,15 @@ function runJycrypto(jycryptoPath: string, jianyingDir: string, args: string[]):
 export async function generateJianyingDraft(options: GenerateDraftOptions): Promise<DraftResult> {
   const issues: VerificationIssue[] = [];
   const fail = (plan: DraftPlan | null): DraftResult => ({ ok: false, plan, draftDir: null, draftId: null, timelineId: null, issues });
+
+  // 最先拦截非法草稿名与目录越界（无副作用，即使没有匹配的剪映 DLL 也立即报错）。
+  if (options.draftName !== undefined) {
+    const earlyTarget = validateDraftTargetDir(options.draftsRoot, options.draftName);
+    if (!earlyTarget.ok) {
+      issues.push(earlyTarget.issue);
+      return fail(null);
+    }
+  }
 
   if (jianyingIsRunning()) {
     issues.push({
@@ -543,7 +705,17 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
   }
   issues.push(...plan.issues);
 
-  const draftDir = path.join(options.draftsRoot, plan.draftName);
+  const targetCheck = validateDraftTargetDir(options.draftsRoot, plan.draftName);
+  if (!targetCheck.ok) {
+    issues.push(targetCheck.issue);
+    return fail(plan);
+  }
+  const { draftDir, resolvedDraftsRoot } = targetCheck;
+  const safeRemoveDraftDir = async (): Promise<void> => {
+    if (isStrictlyInsideDir(draftDir, resolvedDraftsRoot)) {
+      await fs.remove(draftDir).catch(() => undefined);
+    }
+  };
   if (await fs.pathExists(draftDir)) {
     issues.push({
       code: "jianying-draft-error",
@@ -598,84 +770,92 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
 
   // 落盘：明文副本与索引备份都收进草稿目录的 .avw/，便于排查与回滚。
   const plainDir = path.join(draftDir, ".avw");
-  await fs.ensureDir(plainDir);
-  await fs.ensureDir(path.join(draftDir, "Timelines", ctx.ids.timelineId));
-  await fs.ensureDir(path.join(draftDir, "materials", "video"));
-  await fs.ensureDir(path.join(draftDir, "common_attachment"));
-  await fs.ensureDir(path.join(draftDir, ".backup", ctx.ids.timelineId));
-  await fs.ensureDir(path.join(draftDir, ".backup", "projectBackUp"));
+  try {
+    await fs.ensureDir(plainDir);
+    await fs.ensureDir(path.join(draftDir, "Timelines", ctx.ids.timelineId));
+    await fs.ensureDir(path.join(draftDir, "materials", "video"));
+    await fs.ensureDir(path.join(draftDir, "common_attachment"));
+    await fs.ensureDir(path.join(draftDir, ".backup", ctx.ids.timelineId));
+    await fs.ensureDir(path.join(draftDir, ".backup", "projectBackUp"));
 
-  const plainContentPath = path.join(plainDir, "draft_content.plain.json");
-  const plainMetaPath = path.join(plainDir, "draft_meta_info.plain.json");
-  await fs.writeFile(plainContentPath, contentText, "utf8");
-  await fs.writeFile(plainMetaPath, metaText, "utf8");
+    const plainContentPath = path.join(plainDir, "draft_content.plain.json");
+    const plainMetaPath = path.join(plainDir, "draft_meta_info.plain.json");
+    await fs.writeFile(plainContentPath, contentText, "utf8");
+    await fs.writeFile(plainMetaPath, metaText, "utf8");
 
-  const encContent = runJycrypto(options.jycryptoPath, options.jianyingDir, ["enc", plainContentPath, path.join(draftDir, "draft_content.json")]);
-  if (!encContent.ok || !encContent.output.includes("roundtrip=1")) {
-    issues.push({ code: "jianying-draft-error", message: "草稿正文加密失败：" + encContent.output, path: draftDir });
-    await fs.remove(draftDir).catch(() => undefined);
+    const encContent = runJycrypto(options.jycryptoPath, options.jianyingDir, ["enc", plainContentPath, path.join(draftDir, "draft_content.json")]);
+    if (!encContent.ok || !encContent.output.includes("roundtrip=1")) {
+      issues.push({ code: "jianying-draft-error", message: "草稿正文加密失败：" + encContent.output, path: draftDir });
+      await safeRemoveDraftDir();
+      return fail(plan);
+    }
+    const encMeta = runJycrypto(options.jycryptoPath, options.jianyingDir, ["enc", plainMetaPath, path.join(draftDir, "draft_meta_info.json")]);
+    if (!encMeta.ok || !encMeta.output.includes("roundtrip=1")) {
+      issues.push({ code: "jianying-draft-error", message: "草稿元信息加密失败：" + encMeta.output, path: draftDir });
+      await safeRemoveDraftDir();
+      return fail(plan);
+    }
+    await fs.copy(path.join(draftDir, "draft_content.json"), path.join(draftDir, "draft_content.json.bak"));
+    await fs.copy(path.join(draftDir, "draft_content.json"), path.join(draftDir, "template-2.tmp"));
+    await fs.writeFile(path.join(draftDir, "Timelines", ctx.ids.timelineId, "template.json"), templateText, "utf8");
+    await fs.writeFile(path.join(draftDir, "template.json"), templateText, "utf8");
+    await fs.writeFile(path.join(draftDir, "Timelines", "project.json"), JSON.stringify(json.project), "utf8");
+    await fs.copy(path.join(draftDir, "Timelines", "project.json"), path.join(draftDir, "Timelines", "project.json.bak"));
+
+    await copyDraftVideosDedup(plan.segments, path.join(draftDir, "materials", "video"));
+
+    const nowSeconds = Math.floor(ctx.nowMicros / 1_000_000);
+    await fs.writeFile(
+      path.join(draftDir, "draft_settings"),
+      "[General]\ndraft_create_time=" + nowSeconds + "\ndraft_last_edit_time=" + nowSeconds +
+      "\nreal_edit_seconds=0\nreal_edit_keys=0\ncloud_last_modify_platform=\n",
+      "utf8"
+    );
+    await fs.writeFile(path.join(draftDir, "timeline_layout.json"), JSON.stringify({
+      activeTimeline: ctx.ids.timelineId,
+      dockItems: [{ dockIndex: 0, ratio: 1, timelineIds: [ctx.ids.timelineId], timelineNames: ["时间线01"] }],
+      layoutOrientation: 1
+    }), "utf8");
+    await fs.writeFile(path.join(draftDir, "draft_virtual_store.json"), JSON.stringify({
+      draft_materials: [],
+      draft_virtual_store: [
+        { type: 0, value: [] },
+        { type: 1, value: [] },
+        { type: 2, value: [{ id: "", is_encrypted: true, is_hidden: true, path: "draft_content.json" }] }
+      ]
+    }), "utf8");
+    await fs.writeFile(path.join(draftDir, "key_value.json"), "{}", "utf8");
+    await fs.writeFile(path.join(draftDir, "performance_opt_info.json"), '{"open":false,"tasks":[]}', "utf8");
+    await fs.writeFile(path.join(draftDir, "draft_agency_config.json"),
+      '{"is_auto_agency_enabled":false,"is_auto_agency_popup":false,"is_single_agency_mode":false,"marterials":null,"use_converter":false,"video_resolution":720}', "utf8");
+    await fs.writeFile(path.join(draftDir, "draft_biz_config.json"), "", "utf8");
+    await fs.writeFile(path.join(draftDir, "attachment_pc_common.json"),
+      '{"ai_packaging_infos":[],"ai_packaging_report_info":{"caption_id_list":[],"commercial_material":"","material_source":"","method":"","page_from":"","style":"","task_id":"","text_style":"","tos_id":"","video_category":""},"broll":{"ai_packaging_infos":[],"ai_packaging_report_info":{"caption_id_list":[],"commercial_material":"","material_source":"","method":"","page_from":"","style":"","task_id":"","text_style":"","tos_id":"","video_category":""}},"commercial_music_category_ids":[],"pc_feature_flag":0,"recognize_tasks":[],"template_item_infos":[],"unlock_template_ids":[]}', "utf8");
+    await fs.writeFile(path.join(draftDir, "common_attachment", "attachment_id_mapping.json"),
+      '{"id_mapping":{"mapping":[],"next_index":1000,"version":"1.0.0"}}', "utf8");
+    await fs.writeFile(path.join(draftDir, "common_attachment", "attachment_pc_timeline.json"),
+      '{"reference_lines_config":{"horizontal_lines":[],"is_lock":false,"is_visible":false,"vertical_lines":[]},"safe_area_type":0}', "utf8");
+    for (const name of ["attachment_action_scene.json", "attachment_plugin_draft.json", "attachment_script_video.json"]) {
+      await fs.writeFile(path.join(draftDir, "common_attachment", name), "", "utf8");
+    }
+  } catch (error) {
+    await safeRemoveDraftDir();
+    issues.push({
+      code: "jianying-draft-error",
+      message: "草稿目录写入失败（已清除半成品）：" + (error instanceof Error ? error.message : String(error)),
+      path: draftDir
+    });
     return fail(plan);
-  }
-  const encMeta = runJycrypto(options.jycryptoPath, options.jianyingDir, ["enc", plainMetaPath, path.join(draftDir, "draft_meta_info.json")]);
-  if (!encMeta.ok || !encMeta.output.includes("roundtrip=1")) {
-    issues.push({ code: "jianying-draft-error", message: "草稿元信息加密失败：" + encMeta.output, path: draftDir });
-    await fs.remove(draftDir).catch(() => undefined);
-    return fail(plan);
-  }
-  await fs.copy(path.join(draftDir, "draft_content.json"), path.join(draftDir, "draft_content.json.bak"));
-  await fs.copy(path.join(draftDir, "draft_content.json"), path.join(draftDir, "template-2.tmp"));
-  await fs.writeFile(path.join(draftDir, "Timelines", ctx.ids.timelineId, "template.json"), templateText, "utf8");
-  await fs.writeFile(path.join(draftDir, "template.json"), templateText, "utf8");
-  await fs.writeFile(path.join(draftDir, "Timelines", "project.json"), JSON.stringify(json.project), "utf8");
-  await fs.copy(path.join(draftDir, "Timelines", "project.json"), path.join(draftDir, "Timelines", "project.json.bak"));
-
-  for (const segment of plan.segments) {
-    await fs.copy(segment.sourceAbsolutePath, path.join(draftDir, "materials", "video", segment.row.videoFile!));
-  }
-
-  const nowSeconds = Math.floor(ctx.nowMicros / 1_000_000);
-  await fs.writeFile(
-    path.join(draftDir, "draft_settings"),
-    "[General]\ndraft_create_time=" + nowSeconds + "\ndraft_last_edit_time=" + nowSeconds +
-    "\nreal_edit_seconds=0\nreal_edit_keys=0\ncloud_last_modify_platform=\n",
-    "utf8"
-  );
-  await fs.writeFile(path.join(draftDir, "timeline_layout.json"), JSON.stringify({
-    activeTimeline: ctx.ids.timelineId,
-    dockItems: [{ dockIndex: 0, ratio: 1, timelineIds: [ctx.ids.timelineId], timelineNames: ["时间线01"] }],
-    layoutOrientation: 1
-  }), "utf8");
-  await fs.writeFile(path.join(draftDir, "draft_virtual_store.json"), JSON.stringify({
-    draft_materials: [],
-    draft_virtual_store: [
-      { type: 0, value: [] },
-      { type: 1, value: [] },
-      { type: 2, value: [{ id: "", is_encrypted: true, is_hidden: true, path: "draft_content.json" }] }
-    ]
-  }), "utf8");
-  await fs.writeFile(path.join(draftDir, "key_value.json"), "{}", "utf8");
-  await fs.writeFile(path.join(draftDir, "performance_opt_info.json"), '{"open":false,"tasks":[]}', "utf8");
-  await fs.writeFile(path.join(draftDir, "draft_agency_config.json"),
-    '{"is_auto_agency_enabled":false,"is_auto_agency_popup":false,"is_single_agency_mode":false,"marterials":null,"use_converter":false,"video_resolution":720}', "utf8");
-  await fs.writeFile(path.join(draftDir, "draft_biz_config.json"), "", "utf8");
-  await fs.writeFile(path.join(draftDir, "attachment_pc_common.json"),
-    '{"ai_packaging_infos":[],"ai_packaging_report_info":{"caption_id_list":[],"commercial_material":"","material_source":"","method":"","page_from":"","style":"","task_id":"","text_style":"","tos_id":"","video_category":""},"broll":{"ai_packaging_infos":[],"ai_packaging_report_info":{"caption_id_list":[],"commercial_material":"","material_source":"","method":"","page_from":"","style":"","task_id":"","text_style":"","tos_id":"","video_category":""}},"commercial_music_category_ids":[],"pc_feature_flag":0,"recognize_tasks":[],"template_item_infos":[],"unlock_template_ids":[]}', "utf8");
-  await fs.writeFile(path.join(draftDir, "common_attachment", "attachment_id_mapping.json"),
-    '{"id_mapping":{"mapping":[],"next_index":1000,"version":"1.0.0"}}', "utf8");
-  await fs.writeFile(path.join(draftDir, "common_attachment", "attachment_pc_timeline.json"),
-    '{"reference_lines_config":{"horizontal_lines":[],"is_lock":false,"is_visible":false,"vertical_lines":[]},"safe_area_type":0}', "utf8");
-  for (const name of ["attachment_action_scene.json", "attachment_plugin_draft.json", "attachment_script_video.json"]) {
-    await fs.writeFile(path.join(draftDir, "common_attachment", name), "", "utf8");
   }
 
   // 索引注册：原索引先备份到草稿目录 .avw/，再原子替换。
   const indexRaw = await fs.readFile(options.indexFilePath, "utf8");
   await fs.writeFile(path.join(plainDir, "root_meta_info.backup.json"), indexRaw, "utf8");
-  let rootIndex: { all_draft_store?: unknown[]; draft_ids?: number };
+  let rootIndex: Record<string, unknown>;
   try {
-    rootIndex = JSON.parse(indexRaw) as { all_draft_store?: unknown[]; draft_ids?: number };
+    rootIndex = parseJianyingRootIndex(indexRaw);
   } catch {
-    issues.push({ code: "jianying-draft-error", message: "剪映草稿索引不是合法 JSON（" + options.indexFilePath + "）；为不破坏索引，本次未注册（草稿目录已生成，可手工登记）。", path: options.indexFilePath });
+    issues.push({ code: "jianying-draft-error", message: "剪映草稿索引不是合法 JSON 对象（" + options.indexFilePath + "）；为不破坏索引，本次未注册（草稿目录已生成，可手工登记）。", path: options.indexFilePath });
     return { ok: false, plan, draftDir, draftId: ctx.ids.draftId, timelineId: ctx.ids.timelineId, issues };
   }
   const entries = Array.isArray(rootIndex.all_draft_store) ? rootIndex.all_draft_store as Record<string, unknown>[] : [];
@@ -718,7 +898,17 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
   });
   rootIndex.all_draft_store = entries;
   rootIndex.draft_ids = entries.length;
-  await fs.writeFile(options.indexFilePath, JSON.stringify(rootIndex), "utf8");
+  try {
+    await atomicWriteFileWithRetry(options.indexFilePath, JSON.stringify(rootIndex), "tmp-root_meta");
+  } catch (error) {
+    await atomicWriteFileWithRetry(options.indexFilePath, indexRaw, "restore-root_meta").catch(() => undefined);
+    issues.push({
+      code: "jianying-draft-error",
+      message: "剪映草稿索引写入失败（已尝试恢复原索引）：" + (error instanceof Error ? error.message : String(error)),
+      path: options.indexFilePath
+    });
+    return { ok: false, plan, draftDir, draftId: ctx.ids.draftId, timelineId: ctx.ids.timelineId, issues };
+  }
 
   // 缺素材/跳过是信息性提示（交付物里如实标注），不算失败；错误级 issue 才压低 ok。
   const failed = issues.some((issue) => issue.code === "jianying-draft-error" || issue.code === "roughcut-plan-mismatch");

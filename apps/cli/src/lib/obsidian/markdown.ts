@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import { CONTENT_ROOT_DIRECTORY } from "../constants.js";
-import { formatReferenceAssets } from "../reference-assets.js";
+import { formatReferenceAssets, safeDecodeUriPath } from "../reference-assets.js";
 import { shotGroupDirectoryName } from "../shot-graph.js";
 import { sanitizeVaultFileName, toVaultPath } from "./paths.js";
 import { obsidianProperties, obsidianPropertyValues } from "./properties.js";
@@ -135,11 +135,16 @@ function executionStatus(sourceFile: ObsidianSourceFile): ExecutionStatus {
 }
 
 function stripFrontmatter(content: string): string {
-  if (!content.startsWith("---\n")) {
-    return content;
+  const normalized = content.replace(/^\uFEFF/u, "").replace(/\r\n/g, "\n");
+  if (!normalized.startsWith("---\n")) {
+    return normalized;
   }
-  const end = content.indexOf("\n---\n", 4);
-  return end === -1 ? content : content.slice(end + 5);
+  const closeMatch = normalized.slice(4).match(/\n---(?:\n|$)/u);
+  if (!closeMatch || closeMatch.index === undefined) {
+    return normalized;
+  }
+  const afterClose = 4 + closeMatch.index + closeMatch[0].length;
+  return normalized.slice(afterClose);
 }
 
 function normalizeSourcePath(value: string): string {
@@ -191,10 +196,11 @@ function rewriteSourceMarkdownLinks(
 
   const rewriteTarget = (target: string): string | undefined => {
     const { pathPart, anchor } = splitLinkTarget(target);
-    if (!isRewritableSourceMarkdownTarget(pathPart)) {
+    const decodedPathPart = safeDecodeUriPath(pathPart);
+    if (!isRewritableSourceMarkdownTarget(decodedPathPart)) {
       return undefined;
     }
-    const resolvedSourcePath = normalizeSourcePath(path.posix.join(sourceDir, pathPart));
+    const resolvedSourcePath = normalizeSourcePath(path.posix.join(sourceDir, decodedPathPart));
     if (resolvedSourcePath.startsWith("../")) {
       return undefined;
     }
@@ -259,7 +265,7 @@ export function renderFrontmatter(sourceFile: ObsidianSourceFile, projectName: s
       lines.push(`${obsidianProperties.shotOrder}: ${order}`);
     }
     lines.push(`${obsidianProperties.shotTitle}: ${yamlString(shotDisplayName(sourceFile, sourceFiles))}`);
-    lines.push(`${obsidianProperties.shotIndex}: "${shotIndexLink(sourceFile, sourceFiles)}"`);
+    lines.push(`${obsidianProperties.shotIndex}: ${yamlString(shotIndexLink(sourceFile, sourceFiles) ?? "")}`);
   }
   if (sourceFile.shotGroupId) {
     lines.push(`${obsidianProperties.shotGroupId}: ${sourceFile.shotGroupId}`);
