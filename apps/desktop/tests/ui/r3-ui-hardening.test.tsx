@@ -11,7 +11,7 @@ import {
   replaceProposalSelection,
   resetProposalSelections,
 } from "../../src/ui/components/workspace/proposal-selection-store.js";
-import { readHotExitStash } from "../../src/ui/lib/hot-exit-stash.js";
+import { readHotExitStash, saveHotExitStash } from "../../src/ui/lib/hot-exit-stash.js";
 import { groupTargetsByShot } from "../../src/ui/lib/proposal-grouping.js";
 import { navigate } from "../../src/ui/lib/router.js";
 import { getOpenSummary, setOpenSummary } from "../../src/ui/lib/session-store.js";
@@ -378,6 +378,79 @@ describe("Round 3 桌面 UI 加固回归", () => {
       preflightDeferred.resolve(okBody({ summary: { ready: false, blockers: 9, warnings: 0 }, items: [] }));
       await Promise.resolve();
     });
+  });
+
+  it("P1-1(回归): SequencePage 从干净或脏态项目 A 切到带草稿项目 B 时绝不擦除或覆盖项目 B 热退出草稿", async () => {
+    vi.useFakeTimers();
+    const stashBKey = `sequence:${PROJECT_B.projectRoot}`;
+    const stashBPayload = {
+      usages: [
+        {
+          usageId: "stash-b-001",
+          shotId: "shot-002",
+          storyboardIds: ["storyboard-01"],
+          clipType: "video",
+          draftRelativePath: null,
+          trimStart: "0",
+          trimEnd: "3",
+          availableDurationSnapshot: null,
+          audioEnabled: true,
+          audioVolume: 1,
+          fitModeOverride: null,
+          note: "项目乙草稿",
+        },
+      ],
+      subtitles: [],
+    };
+    const api = routingApiRequest([
+      { method: "GET", path: "/api/sequence", respond: () => okBody(sequenceView([segmentView({ order: 1, shotId: "shot-001" })])) },
+      { method: "GET", path: "/api/references", respond: () => okBody({ items: [] }) },
+      { method: "GET", path: "/api/project/config", respond: () => okBody({ roughCutEnabled: true }) },
+      { method: "GET", path: "/api/delivery/edl-checklist", respond: () => okBody({ roughCutEnabled: true, updatedAt: "", checkedCount: 0, items: [] }) },
+      { method: "POST", path: "/api/export/preflight", respond: () => okBody({ summary: { ready: true, blockers: 0, warnings: 0 }, items: [] }) },
+      { method: "GET", path: "/api/delivery/recheck", respond: () => okBody({ status: "ok", items: [] }) },
+    ]);
+    installDesktopStub({ apiRequest: api });
+
+    // 场景 1：项目 A 处于干净态，切到预置草稿的项目 B
+    saveHotExitStash(stashBKey, stashBPayload);
+    const view1 = render(<SequencePage params={{}} initialRoughCutEnabled />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    act(() => {
+      setOpenSummary(PROJECT_B);
+    });
+    view1.rerender(<SequencePage params={{}} initialRoughCutEnabled />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(readHotExitStash<typeof stashBPayload>(stashBKey)?.usages[0]?.note).toBe("项目乙草稿");
+    expect(screen.getByTestId("sequence-stash-restored")).toBeInTheDocument();
+    view1.unmount();
+
+    // 场景 2：项目 A 处于脏态，切到预置草稿的项目 B
+    act(() => {
+      setOpenSummary(PROJECT_A);
+    });
+    saveHotExitStash(stashBKey, stashBPayload);
+    const view2 = render(<SequencePage params={{}} initialRoughCutEnabled />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    fireEvent.click(screen.getByTestId("tree-add-shot-002"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    act(() => {
+      setOpenSummary(PROJECT_B);
+    });
+    view2.rerender(<SequencePage params={{}} initialRoughCutEnabled />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(readHotExitStash<typeof stashBPayload>(stashBKey)?.usages[0]?.note).toBe("项目乙草稿");
+    expect(screen.getByTestId("sequence-stash-restored")).toBeInTheDocument();
   });
 
   it("P1-2: SequencePage 连点保存只发一次 PUT", async () => {

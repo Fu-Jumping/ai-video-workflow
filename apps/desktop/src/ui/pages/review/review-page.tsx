@@ -771,9 +771,6 @@ export function ReviewPage() {
         }
         if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
         setBatchResults(results);
-        batchBusyRef.current = null;
-        setBatchBusy(null);
-        setBatchProgress(null);
         setCheckedIds(new Set());
         refreshShellStatus();
         setPeekNonce((n) => n + 1);
@@ -859,9 +856,6 @@ export function ReviewPage() {
       }
       if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
       setBatchResults(results);
-      batchBusyRef.current = null;
-      setBatchBusy(null);
-      setBatchProgress(null);
       setCheckedIds(new Set());
       refreshShellStatus();
       await loadAll(true);

@@ -393,6 +393,7 @@ export function SequencePage({
 
   const [snapshot, setSnapshot] = useState<EditorSnapshot>({ usages: [], subtitles: [] });
   const [confirmedJson, setConfirmedJson] = useState<string>("");
+  const [hydratedRoot, setHydratedRoot] = useState<string | null>(null);
   const [audioExtension, setAudioExtension] = useState<AudioTracksExtensionStored>({ tracks: [] });
 
   const undoStackRef = useRef<EditorSnapshot[]>([]);
@@ -498,6 +499,7 @@ export function SequencePage({
   // 载入顺序表 v2 与自由视频列表
   useEffect(() => {
     let cancelled = false;
+    setHydratedRoot(null);
     setStashRestored(false);
     setLoading(true);
     setLoadError(null);
@@ -562,6 +564,7 @@ export function SequencePage({
       setAudioExtension(data.audioTracksExtension ?? { tracks: [] });
       setConfirmedJson(confirmedStr);
       setSnapshot(initial);
+      setHydratedRoot(summary?.projectRoot ?? null);
       setFreeDraftVideos(draftItems);
       setStashRestored(stashedRaw !== null && JSON.stringify(initial) !== confirmedStr);
     })()
@@ -602,6 +605,7 @@ export function SequencePage({
     setEdlToggleBusyId(null);
     setRoughCutToggleError(null);
     setStashRestored(false);
+    setHydratedRoot(null);
     setExportStarting(false);
     setCancellingExport(false);
     setCancelExportError(null);
@@ -727,13 +731,14 @@ export function SequencePage({
   }, [shouldBlockLeave, dirty, saveState, draftInvalid, summary?.projectRoot]);
 
   useEffect(() => {
-    if (summary?.projectRoot && dirty) {
+    if (!summary?.projectRoot || hydratedRoot !== summary.projectRoot) return;
+    if (dirty) {
       saveHotExitStash(stashKey, snapshot);
-    } else if (summary?.projectRoot && !loading && confirmedJson !== "" && !dirty && saveState === "idle") {
+    } else if (!loading && confirmedJson !== "" && saveState === "idle") {
       clearHotExitStash(stashKey);
       setStashRestored(false);
     }
-  }, [dirty, snapshot, stashKey, summary?.projectRoot, loading, confirmedJson, saveState]);
+  }, [dirty, snapshot, stashKey, summary?.projectRoot, hydratedRoot, loading, confirmedJson, saveState]);
 
   const buildPayload = useCallback(
     (target: EditorSnapshot): { usages: SequenceUsagePutPayload[]; subtitles: SequenceSubtitlePutPayload[] } | null => {
