@@ -1,5 +1,5 @@
 // 切换低参考上限模型时的显式阻断弹窗：绝不静默丢弃用户的参考图，只允许勾减多余槽位或放弃切换。
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { FocusTrapDialog } from "../focus-trap-dialog.js";
 import type { ModelSwitchCheckResult } from "../../lib/references-client.js";
@@ -17,6 +17,10 @@ export function ModelSwitchBlockerDialog({
   onConfirmTrim: (keptIndexes: number[], nextModel: string) => void;
 }) {
   const [selectedToRemove, setSelectedToRemove] = useState<Set<number>>(() => new Set(check.overflowIndexes));
+
+  useEffect(() => {
+    setSelectedToRemove(new Set(check.overflowIndexes));
+  }, [check]);
 
   const toggle = (idx: number): void => {
     setSelectedToRemove((prev) => {
@@ -38,7 +42,7 @@ export function ModelSwitchBlockerDialog({
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onCancel();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 pt-11"
     >
       <div className="wb-dialog w-full max-w-md border-[var(--wb-warn)]/40 p-4 text-[var(--wb-ink)]">
         <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--wb-warn)]">

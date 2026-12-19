@@ -235,7 +235,7 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
   useEffect(() => {
     if (!open || snapshot !== null) return;
     void load();
-  }, [load, open, snapshot]);
+  }, [load, open, projectRoot, snapshot]);
 
   const shotNode = useMemo(() => shotNodeOf(snapshot, shotId), [snapshot, shotId]);
   const boards = useMemo(
@@ -287,9 +287,19 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     });
   }, [open, shotId, snapshot]);
 
+  const invalidateUnappliedPreview = useCallback(() => {
+    if (preview !== null && receipt === null) {
+      setPreview(null);
+      setConfirmed(false);
+      setError(null);
+      setStage((current) => (current === "awaiting-confirmation" || current === "failed" ? "ready" : current));
+    }
+  }, [preview, receipt]);
+
   const updateForm = useCallback((patch: Partial<StructureEditForm>) => {
     setForm((current) => ({ ...current, ...patch }));
-  }, []);
+    invalidateUnappliedPreview();
+  }, [invalidateUnappliedPreview]);
 
   const setAction = useCallback((action: StructureAction) => {
     setForm((current) => {
@@ -301,7 +311,8 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     });
     setConfirmed(false);
     setError(null);
-  }, [shotId, snapshot]);
+    invalidateUnappliedPreview();
+  }, [invalidateUnappliedPreview, shotId, snapshot]);
 
   const setTargetId = useCallback((targetId: string) => {
     setForm((current) => {
@@ -312,7 +323,8 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     });
     setConfirmed(false);
     setError(null);
-  }, [shotId, snapshot]);
+    invalidateUnappliedPreview();
+  }, [invalidateUnappliedPreview, shotId, snapshot]);
 
   const buildOperation = useCallback((): StructureOperation => {
     if (snapshot === null) throw new Error("结构加载中");

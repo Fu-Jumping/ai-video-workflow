@@ -26,7 +26,7 @@ export function SelectionProtection() {
     try { await finishSelectionLeave(save); } catch (cause: unknown) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   };
-  return <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 p-4 pt-11">
+  return <div className="fixed inset-0 z-[85] grid place-items-center bg-black/30 p-4 pt-11">
     <FocusTrapDialog label="选择尚未保存" onClose={() => { if (!busy) stayHere(); }} className="rounded-md border bg-canvas p-5 max-w-lg space-y-3">
       <p>当前选择尚未保存（未改动正式文档）。</p>
       {error !== null && <p role="alert" data-testid="selection-save-error">保存失败，可重试或放弃更改离开（未改动正式文档）。</p>}

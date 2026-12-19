@@ -338,6 +338,7 @@ function AppTitlebar({
   const recentMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const mountedRef = useRef(true);
   const quickOpenSeqRef = useRef(0);
+  const openingRef = useRef(false);
   const canReveal = typeof window !== "undefined" && typeof window.desktop?.revealProject === "function";
 
   useEffect(() => {
@@ -402,7 +403,7 @@ function AppTitlebar({
   };
 
   const quickOpen = (projectRoot: string): void => {
-    if (openingPath !== null) return;
+    if (openingRef.current || openingPath !== null) return;
     if (summary?.projectRoot === projectRoot) {
       setProjectMenuOpen(false);
       setRecentMenuOpen(false);
@@ -412,6 +413,7 @@ function AppTitlebar({
     setQuickError(null);
     const immediate = requestWorkspaceNavigation(() => {
       const seq = ++quickOpenSeqRef.current;
+      openingRef.current = true;
       setOpeningPath(projectRoot);
       void (async () => {
         try {
@@ -428,8 +430,11 @@ function AppTitlebar({
           if (!mountedRef.current || seq !== quickOpenSeqRef.current) return;
           setQuickError(formatNavigationError(error));
         } finally {
-          if (mountedRef.current && seq === quickOpenSeqRef.current) {
-            setOpeningPath(null);
+          if (seq === quickOpenSeqRef.current) {
+            openingRef.current = false;
+            if (mountedRef.current) {
+              setOpeningPath(null);
+            }
           }
         }
       })();

@@ -1,4 +1,5 @@
-import { getOpenSummary } from "../../lib/session-store.js";
+import { useSyncExternalStore } from "react";
+import { getOpenSummary, subscribeOpenSummary } from "../../lib/session-store.js";
 import { STRUCTURE_COPY } from "../../lib/structure-edit-view.js";
 import { StructureComposer } from "./structure-edit/structure-composer.js";
 import { StructureDraftRecovery } from "./structure-edit/structure-draft-recovery.js";
@@ -19,7 +20,8 @@ export interface StructureEditPanelProps {
 
 /** 结构编辑的壳：入口、状态、表单、预览影响、逐项回执与按备份恢复。 */
 export function StructureEditPanel({ shotId, onApplied, variant = "workbench", contextLabel, defaultOpen = false }: StructureEditPanelProps) {
-  const controller = useStructureEditor({ shotId, summary: getOpenSummary(), onApplied, defaultOpen });
+  const summary = useSyncExternalStore(subscribeOpenSummary, getOpenSummary);
+  const controller = useStructureEditor({ shotId, summary, onApplied, defaultOpen });
   const bodyId = "structure-edit-body";
   return (
     <section

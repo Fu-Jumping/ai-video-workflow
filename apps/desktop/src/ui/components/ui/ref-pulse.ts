@@ -156,6 +156,8 @@ export function handleMarkdownRefNavigation(
   return { pulsedElement, navigatedTo: null };
 }
 
+const handledMarkdownRefEvents = new WeakSet<Event>();
+
 export function useMarkdownRefPulse(options: {
   rootRef?: RefObject<HTMLElement | null>;
   currentStep?: StepRoute | string;
@@ -172,6 +174,8 @@ export function useMarkdownRefPulse(options: {
       const refId = typeof detail?.refId === "string" ? detail.refId.trim() : "";
       if (!refId) return;
       onRefTargetRef.current?.(refId);
+      if (handledMarkdownRefEvents.has(event)) return;
+      handledMarkdownRefEvents.add(event);
       const target = findRefPulseTarget(refId, options.rootRef?.current ?? null) ?? findRefPulseTarget(refId, document);
       if (target !== null) {
         const cleanup = pulseRefElement(target);

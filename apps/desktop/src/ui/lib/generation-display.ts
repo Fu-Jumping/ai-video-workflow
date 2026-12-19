@@ -33,7 +33,7 @@ export function generationCategoryLabel(category: string): string {
 }
 
 const RAW_SETTING_ID_PATTERN = /^(?:chr|sta|ang|scn|prop|sty)-/iu;
-const RAW_SHOT_ID_PATTERN = /^shot-\d+$/iu;
+const RAW_SHOT_ID_PATTERN = /^shot-\d+[a-z]*$/iu;
 
 /** 把原始对象 ID（shot-xxx / chr-xxx 等）转为人可读名称；找不到时避免直出原始技术编号。 */
 export function humanizeObjectId(

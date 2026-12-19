@@ -55,6 +55,12 @@
   animation: focus-flash 2.4s ease-out both;
 }
 
+.avw-ref-pulse,
+.avw-target-pulse {
+  border-color: var(--wb-accent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--wb-accent) 35%, transparent);
+}
+
 /* V5-P1 —— 总览静默体检微标（保留可见底色与圆点，去多余胶囊外框感）。 */
 .health-micro-badge {
   display: inline-flex;
