@@ -581,6 +581,11 @@ export function SequencePage({
     recheckSeq.current += 1;
     preflightSeqRef.current += 1;
     exportTracked.clear();
+    exportStartingRef.current = false;
+    setExportStarting(false);
+    setCancellingExport(false);
+    setCancelExportError(null);
+    setQuickExportBusy(false);
     setView(null);
     setSnapshot({ usages: [], subtitles: [] });
     setConfirmedJson("");
@@ -591,6 +596,7 @@ export function SequencePage({
     setEdlLoadError(null);
     setObsoleteOpen(false);
     setRoughCutDisableConfirm(false);
+    setRoughCutConfigExternallyDisabled(false);
     setReloadConfirm(false);
     setLeaveConfirm(null);
     setDragUsageIdx(null);
@@ -872,6 +878,7 @@ export function SequencePage({
           setRoughCutDisableConfirm(true);
         } else {
           setRoughCutConfigExternallyDisabled(false);
+          setRoughCutDisableConfirm(false);
           setRoughCutEnabled(nextRc);
           if (!nextRc) {
             void reloadEdlChecklist();
@@ -1453,6 +1460,8 @@ export function SequencePage({
   const startTreeExport = async (): Promise<void> => {
     if (isReadOnly || quickExportBusy || exportStartingRef.current || (exportTask !== null && exportTask.state !== "finished") || saveState !== "idle" || loading || availableShots.length === 0) return;
     const root = projectRootRef.current;
+    exportStartingRef.current = true;
+    setExportStarting(true);
     setQuickExportBusy(true);
     setExportConflict(null);
     setCancelExportError(null);
@@ -1493,8 +1502,6 @@ export function SequencePage({
         setExportConflict("顺序表尚未保存，请先保存后再导出");
         return;
       }
-      exportStartingRef.current = true;
-      setExportStarting(true);
       try {
         const taskView = await deliveryClient.triggerExportV2({
           sequenceFingerprint: savedView.sequenceFingerprint,
@@ -1508,14 +1515,13 @@ export function SequencePage({
       } catch (error: unknown) {
         if (root !== projectRootRef.current) return;
         setExportConflict(error instanceof Error ? error.message : "导出检查失败");
-      } finally {
-        if (root === projectRootRef.current) {
-          exportStartingRef.current = false;
-          setExportStarting(false);
-        }
       }
     } finally {
-      if (root === projectRootRef.current) setQuickExportBusy(false);
+      if (root === projectRootRef.current) {
+        exportStartingRef.current = false;
+        setExportStarting(false);
+        setQuickExportBusy(false);
+      }
     }
   };
 

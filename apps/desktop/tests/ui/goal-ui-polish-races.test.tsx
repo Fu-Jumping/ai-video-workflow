@@ -1051,5 +1051,98 @@ describe("Track B 回归测试：竞态修复、D63 交互抛光与第 6 步交�
     expect(within(dlg).queryByTestId("roughcut-disable-cancel")).not.toBeInTheDocument();
     expect(within(dlg).getByTestId("roughcut-disable-discard")).toHaveTextContent("放弃草稿并切换");
     expect(within(dlg).getByTestId("roughcut-disable-save")).toHaveTextContent("保存草稿并切换");
+
+    // P1-2: 外部重新开启内置粗剪时自动关闭确认弹窗
+    act(() => {
+      window.dispatchEvent(new CustomEvent("avw:project-config-updated", { detail: { roughCutEnabled: true } }));
+    });
+    expect(screen.queryByTestId("roughcut-disable-dialog")).not.toBeInTheDocument();
+  });
+
+  it("P1-2/P1-3/P2-2 复核补测: Sequence 切项目重置导出态与 startTreeExport 锁、Settings about 乱序忽略、Review 双抽屉稳定 returnFocusRef", async () => {
+    // 1) P1-2: Sequence 切项目重置 exportStarting / cancelExportError；startTreeExport 在 putSequenceV2 前上锁
+    const putDeferred = deferred<ReturnType<typeof okBody>>();
+    installDesktopStub({
+      apiRequest: routingApiRequest([
+        { method: "GET", path: "/api/settings/write-mode", respond: () => okBody({ mode: "approval" }) },
+        { method: "GET", path: "/api/project/config", respond: () => okBody({ roughCutEnabled: false, aspectRatio: "16:9", fps: 24 }) },
+        { method: "GET", path: "/api/delivery/edl-checklist", respond: () => okBody({ roughCutEnabled: false, edlRelPath: "x.md", edlFileExists: false, updatedAt: null, totalCount: 0, checkedCount: 0, items: [] }) },
+        { method: "GET", path: "/api/sequence", respond: () => okBody(makeSeqView([])) },
+        { method: "GET", path: "/api/project/recheck", respond: () => okBody({ derivedAt: "now", shots: [] }) },
+        { method: "GET", path: /^\/api\/project\/references/u, respond: () => okBody({ items: [] }) },
+        { method: "PUT", path: "/api/sequence", respond: () => putDeferred.promise },
+      ]),
+    });
+    const seq = render(<SequencePage />);
+    const quickBtn = await screen.findByTestId("sequence-populate-export");
+    fireEvent.click(quickBtn);
+    await waitFor(() => expect(screen.getByTestId("sequence-populate-export")).toBeDisabled());
+    act(() => {
+      setOpenSummary({ ...SUMMARY_FIXTURE, projectRoot: "E:/ws/next-proj" });
+    });
+    await waitFor(() => expect(screen.getByTestId("sequence-populate-export")).not.toBeDisabled());
+    await act(async () => {
+      putDeferred.resolve(okBody(makeSeqView([makeSeqUsage("u1", "shot-001")])));
+      await Promise.resolve();
+    });
+    seq.unmount();
+
+    // 2) P2-2: SettingsPage loadAboutInfo 忽略乱序过期响应
+    setOpenSummary(SUMMARY_FIXTURE);
+    const about1 = deferred<ReturnType<typeof okBody>>();
+    const about2 = deferred<ReturnType<typeof okBody>>();
+    let aboutCount = 0;
+    installDesktopStub({
+      apiRequest: routingApiRequest([
+        { method: "GET", path: "/api/settings", respond: () => okBody(makeSettingsView()) },
+        { method: "PUT", path: "/api/settings", respond: () => okBody(makeSettingsView()) },
+        { method: "GET", path: "/api/diagnostics/preview", respond: () => okBody({ ok: true, fileName: "d.zip", generatedAt: "now", entries: [], checks: [] }) },
+        {
+          method: "GET",
+          path: "/api/settings/about",
+          respond: () => {
+            aboutCount += 1;
+            return aboutCount === 1 ? about1.promise : about2.promise;
+          },
+        },
+      ]),
+    });
+    const st = render(<SettingsPage />);
+    await screen.findByTestId("settings-page");
+    fireEvent.click(screen.getByTestId("settings-tab-diagnostics"));
+    await waitFor(() => expect(aboutCount).toBe(1));
+    fireEvent.click(screen.getByTestId("settings-external-ffmpeg-save"));
+    await waitFor(() => expect(aboutCount).toBe(2));
+    await act(async () => {
+      about2.resolve(okBody(makeAboutView(true)));
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId("about-ffmpeg-fonts")).toHaveTextContent("中文字幕字体：已就绪");
+    await act(async () => {
+      about1.resolve(okBody(makeAboutView(false)));
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("about-ffmpeg-fonts")).toHaveTextContent("中文字幕字体：已就绪");
+    st.unmount();
+
+    // 3) P1-3: ReviewPage 窄屏打开队列抽屉后切换其他状态不引发 FocusTrapDialog 重复夺焦
+    setNarrowMatchMedia(true);
+    installDesktopStub({
+      apiRequest: routingApiRequest([
+        { method: "GET", path: "/api/settings/write-mode", respond: () => okBody({ mode: "approval" }) },
+        { method: "GET", path: "/api/review/queue", respond: () => okBody({ derivedAt: "now", proposals: [proposalSummaryFixture({ id: "p-focus" })], shots: [] }) },
+        { method: "GET", path: "/api/proposals?status=handled", respond: () => okBody({ proposals: [] }) },
+        { method: "GET", path: "/api/review/external/queue", respond: () => okBody({ derivedAt: "now", pendingBatches: [], resolvedBatches: [], pendingCount: 0 }) },
+        { method: "GET", path: "/api/proposals/p-focus", respond: () => okBody(proposalDetailFixture({ record: { id: "p-focus" }, selected: true })) },
+        { method: "GET", path: /^\/api\/review\/peek/u, respond: () => okBody({ targetKey: "doc:core", title: "核心", typeLabel: "文稿", sections: [] }) },
+      ]),
+    });
+    render(<ReviewPage />);
+    await screen.findByTestId("review-proposal-item");
+    fireEvent.click(screen.getByTestId("review-toggle-queue"));
+    const tabHandled = screen.getByTestId("review-queue-tab-handled");
+    tabHandled.focus();
+    fireEvent.click(tabHandled);
+    expect(tabHandled).toHaveFocus();
   });
 });

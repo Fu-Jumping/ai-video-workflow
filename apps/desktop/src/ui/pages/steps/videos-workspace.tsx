@@ -567,6 +567,7 @@ export function VideosWorkspace({
     setDirty(false);
     setSaving(false);
     setKfToggleBusy(false);
+    setConfirmSkipOpen(false);
     setConflictBusy(false);
     setCandBusy(false);
     setResetBusy(false);

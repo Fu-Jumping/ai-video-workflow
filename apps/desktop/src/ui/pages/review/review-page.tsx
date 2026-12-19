@@ -1341,7 +1341,7 @@ export function ReviewPage() {
               <FocusTrapDialog
                 label="审核队列"
                 onClose={() => setQueueDrawerOpen(false)}
-                {...(isPeekDrawerMode && peekDrawerOpen ? {} : { returnFocusRef: queueToggleBtnRef })}
+                returnFocusRef={queueToggleBtnRef}
                 className="contents"
               >
                 {queueContent}
@@ -1759,7 +1759,7 @@ export function ReviewPage() {
               <FocusTrapDialog
                 label="原内容速览"
                 onClose={() => setPeekDrawerOpen(false)}
-                {...(isQueueDrawerMode && queueDrawerOpen ? {} : { returnFocusRef: peekToggleBtnRef })}
+                returnFocusRef={peekToggleBtnRef}
                 className="contents"
               >
                 {peekContent}

@@ -1381,6 +1381,7 @@ export function SettingsPage({
   const inFlightRef = useRef<Set<Promise<boolean>>>(new Set());
   const persistSeqRef = useRef(0);
   const viewReadSeqRef = useRef(0);
+  const aboutSeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1567,18 +1568,19 @@ export function SettingsPage({
   };
 
   const loadAboutInfo = useCallback(async (): Promise<void> => {
+    const seq = ++aboutSeqRef.current;
     setAboutLoading(true);
     setAboutError(null);
     try {
       const info = await desktopClient.getAboutInfo();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || seq !== aboutSeqRef.current) return;
       setAboutInfo(info);
       setAboutError(null);
     } catch (cause: unknown) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || seq !== aboutSeqRef.current) return;
       setAboutError(toMessage(cause) || "环境信息检测失败");
     } finally {
-      if (mountedRef.current) setAboutLoading(false);
+      if (mountedRef.current && seq === aboutSeqRef.current) setAboutLoading(false);
     }
   }, []);
 
