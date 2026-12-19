@@ -1,4 +1,4 @@
-import { ChevronDown, Lock, ShieldCheck, Zap } from "lucide-react";
+import { ChevronDown, Lock, RefreshCw, ShieldCheck, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { desktopClient } from "../../lib/api-client.js";
@@ -30,6 +30,7 @@ export function WriteModeBadge() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
   const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -40,20 +41,27 @@ export function WriteModeBadge() {
 
   useEffect(() => {
     let cancelled = false;
+    const seq = ++requestSeqRef.current;
     desktopClient.writeMode().then((modeResult) => {
-      if (cancelled) return;
+      if (cancelled || seq !== requestSeqRef.current) return;
+      setFailed(false);
       setInfo(modeResult);
     }).catch(() => {
-      if (!cancelled) setFailed(true);
+      if (!cancelled && seq === requestSeqRef.current) setFailed(true);
     });
 
     const onSettingsUpdated = (event: Event): void => {
-      const detail = (event as CustomEvent<{ writeMode?: WriteMode | { value?: WriteMode } }>).detail;
+      const detail = (event as CustomEvent<{ writeMode?: WriteMode | { value?: WriteMode; source?: WriteModeInfo["source"] } }>).detail;
       const nextMode = typeof detail?.writeMode === "string" ? detail.writeMode : detail?.writeMode?.value;
+      const nextSource = typeof detail?.writeMode === "object" && detail?.writeMode?.source
+        ? detail.writeMode.source
+        : undefined;
       if (nextMode) {
+        requestSeqRef.current += 1;
+        setFailed(false);
         setInfo((prev) => ({
           mode: nextMode,
-          source: "settings",
+          source: nextSource ?? "settings",
           envVar: prev?.envVar ?? "AVW_DESKTOP_WRITE_MODE",
           ...(prev?.envValue !== undefined ? { envValue: prev.envValue } : {}),
         }));
@@ -93,23 +101,42 @@ export function WriteModeBadge() {
     return () => clearTimeout(timer);
   }, [saveError]);
 
+  const retryLoadMode = async (): Promise<void> => {
+    if (busy) return;
+    const seq = ++requestSeqRef.current;
+    setBusy(true);
+    setSaveError(null);
+    try {
+      const modeResult = await desktopClient.writeMode();
+      if (!mountedRef.current || seq !== requestSeqRef.current) return;
+      setFailed(false);
+      setInfo(modeResult);
+    } catch {
+      if (mountedRef.current && seq === requestSeqRef.current) setFailed(true);
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
   const switchMode = async (next: WriteMode): Promise<void> => {
     setMenuOpen(false);
     setSaveError(null);
     if (busy || info?.mode === next) return;
+    const seq = ++requestSeqRef.current;
     setBusy(true);
     try {
       const saved = await desktopClient.saveAppSettings({ writeMode: next });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || seq !== requestSeqRef.current) return;
+      setFailed(false);
       setInfo((prev) => ({
         mode: saved.writeMode?.value ?? next,
-        source: "settings",
+        source: saved.writeMode?.source ?? prev?.source ?? "settings",
         envVar: prev?.envVar ?? "AVW_DESKTOP_WRITE_MODE",
         ...(prev?.envValue !== undefined ? { envValue: prev.envValue } : {}),
       }));
       window.dispatchEvent(new CustomEvent("avw-settings-updated", { detail: saved }));
     } catch (cause: unknown) {
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === requestSeqRef.current) {
         setSaveError(cause instanceof Error ? cause.message : "切换写入模式失败");
       }
     } finally {
@@ -135,12 +162,15 @@ export function WriteModeBadge() {
       {mode === null ? (
         <button
           type="button"
-          className="inline-flex items-center gap-1 rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface-2)] px-2 py-0.5 text-[11px] font-medium text-[var(--wb-text-2)]"
-          title="无法读取写入模式"
+          disabled={busy}
+          onClick={() => void retryLoadMode()}
+          className="inline-flex items-center gap-1 rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface-2)] px-2 py-0.5 text-[11px] font-medium text-[var(--wb-text-2)] transition-colors cursor-pointer hover:border-[var(--wb-border-strong)] hover:text-[var(--wb-text)]"
+          title="无法读取写入模式，点击重试"
           data-testid="write-mode-notice"
           data-mode="unknown"
         >
-          未知
+          <RefreshCw aria-hidden size={11} />
+          <span>未知</span>
         </button>
       ) : (
         <button

@@ -6,6 +6,7 @@ import {
   Check,
   Film,
   Image as ImageIcon,
+  Lock,
   Palette,
   RefreshCw,
   RotateCcw,
@@ -27,7 +28,7 @@ import {
   type ProjectConfigResetScope,
   type ProjectConfigView,
 } from "../lib/project-config-client.js";
-import { refreshShellStatus } from "../lib/shell-status.js";
+import { refreshShellStatus, useWriteMode } from "../lib/shell-status.js";
 import "./project-config-roughcut.css";
 
 export type ProjectConfigTabId = "specs" | "style" | "image" | "video";
@@ -90,6 +91,8 @@ function draftFromConfig(view: ProjectConfigView): ConfigDraft {
 }
 
 export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectConfigModalProps) {
+  const writeMode = useWriteMode();
+  const isReadOnly = writeMode === "readonly";
   const [tab, setTab] = useState<ProjectConfigTabId>(initialTab);
   useEffect(() => {
     setTab(initialTab);
@@ -108,6 +111,8 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
   const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
   const mutationSeqRef = useRef(0);
+  const mutatingRef = useRef(false);
+  const mutating = saving || resetBusy;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -148,14 +153,21 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
   );
 
   const updateDraft = useCallback((patch: Partial<ConfigDraft>) => {
+    if (isReadOnly || mutatingRef.current) return;
     setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
     setNotice(null);
     setError(null);
-  }, []);
+  }, [isReadOnly]);
+
+  const handleRequestClose = useCallback(() => {
+    if (mutatingRef.current || mutating) return;
+    onClose();
+  }, [mutating, onClose]);
 
   const handleSave = useCallback(async () => {
-    if (!draft || saving) return;
+    if (isReadOnly || !draft || mutatingRef.current || mutating) return;
     const seq = ++mutationSeqRef.current;
+    mutatingRef.current = true;
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -192,13 +204,15 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
       if (!mountedRef.current || seq !== mutationSeqRef.current) return;
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      if (mountedRef.current && seq === mutationSeqRef.current) setSaving(false);
+      if (seq === mutationSeqRef.current) mutatingRef.current = false;
+      if (mountedRef.current) setSaving(false);
     }
-  }, [draft, saving]);
+  }, [draft, isReadOnly, mutating]);
 
   const handleConfirmReset = useCallback(async (scope: ProjectConfigResetScope) => {
-    if (resetBusy) return;
+    if (isReadOnly || mutatingRef.current || mutating) return;
     const seq = ++mutationSeqRef.current;
+    mutatingRef.current = true;
     setResetBusy(true);
     setError(null);
     setNotice(null);
@@ -221,9 +235,10 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
       if (!mountedRef.current || seq !== mutationSeqRef.current) return;
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      if (mountedRef.current && seq === mutationSeqRef.current) setResetBusy(false);
+      if (seq === mutationSeqRef.current) mutatingRef.current = false;
+      if (mountedRef.current) setResetBusy(false);
     }
-  }, [resetBusy]);
+  }, [isReadOnly, mutating]);
 
   const totalShots = config?.overrides.totalShots ?? 0;
   const imageModelOverrides = config?.overrides.imageModelOverrides ?? 0;
@@ -251,12 +266,12 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
       className="settings-overlay"
       data-testid="project-config-overlay"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) handleRequestClose();
       }}
     >
       <FocusTrapDialog
         label="项目配置"
-        onClose={onClose}
+        onClose={handleRequestClose}
         className="settings-dialog"
         testId="project-config-modal"
       >
@@ -269,12 +284,24 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
             type="button"
             className="settings-dialog__close"
             aria-label="关闭项目配置"
-            onClick={onClose}
+            disabled={mutating}
+            onClick={handleRequestClose}
             data-testid="project-config-close"
           >
             <X aria-hidden size={15} />
           </button>
         </header>
+
+        {isReadOnly && (
+          <div
+            role="status"
+            data-testid="project-config-readonly-banner"
+            className="mx-4 mt-3 flex items-center gap-2 rounded-md border border-[var(--wb-warn)]/40 bg-[var(--wb-warn)]/12 px-3 py-1.5 text-xs text-[var(--wb-warn)]"
+          >
+            <Lock aria-hidden size={13} />
+            <span>只读模式：仅可查看，不可修改项目配置</span>
+          </div>
+        )}
 
         {loading && (
           <div className="p-6 text-sm text-[var(--wb-ink-secondary)]" data-testid="project-config-loading">
@@ -328,7 +355,11 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
 
               <div className="settings-main">
                 {tab === "specs" && (
-                  <div className="settings-stack space-y-4" data-testid="project-config-pane-specs">
+                  <fieldset
+                    disabled={isReadOnly || mutating}
+                    className="settings-stack m-0 min-w-0 space-y-4 border-0 p-0"
+                    data-testid="project-config-pane-specs"
+                  >
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <label className="settings-field">
                         <span>画面比例</span>
@@ -476,11 +507,15 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                         </label>
                       </div>
                     </div>
-                  </div>
+                  </fieldset>
                 )}
 
                 {tab === "style" && (
-                  <div className="settings-stack space-y-4" data-testid="project-config-pane-style">
+                  <fieldset
+                    disabled={isReadOnly || mutating}
+                    className="settings-stack m-0 min-w-0 space-y-4 border-0 p-0"
+                    data-testid="project-config-pane-style"
+                  >
                     <div className="settings-choices" role="radiogroup" aria-label="风格参考策略">
                       <label
                         className="settings-choice"
@@ -529,11 +564,15 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                         <span>三视图保留纯白底</span>
                       </label>
                     </div>
-                  </div>
+                  </fieldset>
                 )}
 
                 {tab === "image" && (
-                  <div className="settings-stack space-y-4" data-testid="project-config-pane-image">
+                  <fieldset
+                    disabled={isReadOnly || mutating}
+                    className="settings-stack m-0 min-w-0 space-y-4 border-0 p-0"
+                    data-testid="project-config-pane-image"
+                  >
                     <label className="settings-field">
                       <span>默认图片避免词</span>
                       <textarea
@@ -558,7 +597,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                           <button
                             type="button"
                             className="settings-btn settings-btn--ghost inline-flex items-center gap-1"
-                            disabled={resetBusy}
+                            disabled={isReadOnly || mutating}
                             data-testid="project-config-reset-image-cancel"
                             onClick={() => setPendingResetScope(null)}
                           >
@@ -567,7 +606,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                           <button
                             type="button"
                             className="settings-btn inline-flex items-center gap-1"
-                            disabled={resetBusy}
+                            disabled={isReadOnly || mutating}
                             data-testid="project-config-reset-image-confirm"
                             onClick={() => void handleConfirmReset("image-avoid")}
                           >
@@ -579,7 +618,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                         <button
                           type="button"
                           className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
-                          disabled={resetBusy || imageAvoidOverrides === 0}
+                          disabled={isReadOnly || mutating || imageAvoidOverrides === 0}
                           data-testid="project-config-reset-image-avoid"
                           onClick={() => setPendingResetScope("image-avoid")}
                         >
@@ -588,11 +627,15 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                         </button>
                       )}
                     </div>
-                  </div>
+                  </fieldset>
                 )}
 
                 {tab === "video" && (
-                  <div className="settings-stack space-y-4" data-testid="project-config-pane-video">
+                  <fieldset
+                    disabled={isReadOnly || mutating}
+                    className="settings-stack m-0 min-w-0 space-y-4 border-0 p-0"
+                    data-testid="project-config-pane-video"
+                  >
                     <label className="settings-field">
                       <span>默认风格限制</span>
                       <textarea
@@ -656,7 +699,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                           <button
                             type="button"
                             className="settings-btn settings-btn--ghost inline-flex items-center gap-1"
-                            disabled={resetBusy}
+                            disabled={isReadOnly || mutating}
                             data-testid="project-config-reset-video-cancel"
                             onClick={() => setPendingResetScope(null)}
                           >
@@ -665,7 +708,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                           <button
                             type="button"
                             className="settings-btn inline-flex items-center gap-1"
-                            disabled={resetBusy}
+                            disabled={isReadOnly || mutating}
                             data-testid="project-config-reset-video-confirm"
                             onClick={() => void handleConfirmReset("video-style")}
                           >
@@ -677,7 +720,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                         <button
                           type="button"
                           className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
-                          disabled={resetBusy || videoStyleOverrides === 0}
+                          disabled={isReadOnly || mutating || videoStyleOverrides === 0}
                           data-testid="project-config-reset-video-style"
                           onClick={() => setPendingResetScope("video-style")}
                         >
@@ -686,7 +729,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                         </button>
                       )}
                     </div>
-                  </div>
+                  </fieldset>
                 )}
               </div>
             </div>
@@ -709,7 +752,8 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                 <button
                   type="button"
                   className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
-                  onClick={onClose}
+                  disabled={mutating}
+                  onClick={handleRequestClose}
                   data-testid="project-config-cancel"
                 >
                   取消
@@ -717,7 +761,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                 <button
                   type="button"
                   className="settings-btn settings-btn--primary inline-flex items-center gap-1.5"
-                  disabled={saving}
+                  disabled={isReadOnly || mutating}
                   onClick={() => void handleSave()}
                   data-testid="project-config-save"
                 >

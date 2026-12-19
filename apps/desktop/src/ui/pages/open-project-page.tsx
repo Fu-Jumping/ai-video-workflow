@@ -160,6 +160,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
   const [initialScript, setInitialScript] = useState("");
   const [lastAttemptedPath, setLastAttemptedPath] = useState<string | null>(null);
   const [relinkingRoot, setRelinkingRoot] = useState<string | null>(null);
+  const anyBusy = opening || creating || relinkingRoot !== null;
 
   /** 项目记忆：清单变化时（打开成功 / 移除 / 另一窗口写入）首页即时刷新。 */
   const recent = useSyncExternalStore(subscribeRecentProjects, getRecentProjects);
@@ -495,7 +496,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
               type="button"
               className="start-btn start-btn--primary"
               data-testid="open-create-modal"
-              disabled={creating}
+              disabled={creating || relinkingRoot !== null}
               onClick={openCreateDialog}
             >
               {creating ? <Loader2 aria-hidden size={18} className="animate-spin" /> : <FolderPlus aria-hidden size={18} strokeWidth={1.9} />}
@@ -506,7 +507,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
               type="button"
               className="start-btn start-btn--secondary"
               data-testid="open-existing-button"
-              disabled={opening || creating}
+              disabled={anyBusy}
               onClick={() => void pickAndOpenExisting()}
             >
               {opening ? <Loader2 aria-hidden size={18} className="animate-spin" /> : <FolderOpen aria-hidden size={18} strokeWidth={1.8} />}
@@ -548,14 +549,14 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                 }}
                 onKeyDown={(event) => {
                   if (isImeComposing(event)) return;
-                  if (event.key === "Enter" && !opening) void openProject();
+                  if (event.key === "Enter" && !opening && relinkingRoot === null) void openProject();
                 }}
               />
               <button
                 type="button"
                 className="start-btn-inline"
                 data-testid="manual-open-submit"
-                disabled={opening}
+                disabled={opening || relinkingRoot !== null}
                 onClick={() => void openProject()}
               >
                 {opening ? "打开中…" : "打开"}
@@ -589,7 +590,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                     <button
                       type="button"
                       className="start-error-act"
-                      disabled={creating}
+                      disabled={anyBusy}
                       data-testid="error-create-here"
                       onClick={() => void requestProject("create", lastAttemptedPath, { landingRoute: "overview", plainCreate: true })}
                     >
@@ -601,7 +602,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                     <button
                       type="button"
                       className="start-error-act"
-                      disabled={opening}
+                      disabled={anyBusy}
                       data-testid="error-takeover-lock"
                       onClick={() => void openProject(lastAttemptedPath, { takeoverStaleLock: true })}
                     >
@@ -643,7 +644,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                       data-project-root={item.projectRoot}
                       aria-label={`快速打开 ${item.projectName}`}
                       title={item.projectRoot}
-                      disabled={opening || relinkingRoot === item.projectRoot}
+                      disabled={anyBusy}
                       onClick={() => void openProject(item.projectRoot)}
                     >
                       <FolderOpen aria-hidden size={16} strokeWidth={1.7} className="start-recent-item__icon" />
@@ -669,7 +670,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                       <button
                         type="button"
                         className="start-recent-item__relink"
-                        disabled={opening || relinkingRoot === item.projectRoot}
+                        disabled={anyBusy}
                         data-testid="recent-relink"
                         aria-label={`重新定位 ${item.projectName}`}
                         onClick={() => void relinkRecent(item.projectRoot)}
@@ -684,7 +685,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                       className="start-recent-item__remove"
                       aria-label={`从记忆中移除 ${item.projectName}`}
                       title="从列表移除"
-                      disabled={opening}
+                      disabled={anyBusy}
                       onClick={() => forgetRecentProject(item.projectRoot)}
                     >
                       <X aria-hidden size={14} />

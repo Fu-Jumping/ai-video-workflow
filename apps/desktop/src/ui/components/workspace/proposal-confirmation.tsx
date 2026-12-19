@@ -91,6 +91,9 @@ export function ProposalConfirmation({
   useEffect(() => {
     setLocalExpanded(new Set(filePaths.length <= 2 ? filePaths : filePaths.slice(0, 1)));
   }, [detail.record.id, fileKey]);
+  useEffect(() => {
+    setWhole(null);
+  }, [detail.record.id, detail.record.version]);
   const activeExpanded = expandedFiles ?? localExpanded;
   const toggleFile = (relPath: string): void => {
     if (onToggleFileExpand) {

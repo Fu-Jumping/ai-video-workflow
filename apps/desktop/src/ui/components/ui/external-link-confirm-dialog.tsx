@@ -2,7 +2,7 @@
 // - 展示解析域名与完整 URL；
 // - 与 Electron 主进程安全策略对齐：对非 https: 与 punycode（xn--）/非 ASCII IDN 域名直接告警并禁用「继续打开」；
 // - 确认打开时 await openExternalUrl 并检查布尔返回值，拦截时原地提示不静默关闭。
-import { useEffect, useMemo, useState, type ReactElement, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 import { FocusTrapDialog } from "../focus-trap-dialog.js";
 import { Button } from "./button.js";
 
@@ -93,8 +93,19 @@ export function ExternalLinkConfirmDialog({
   const info = useMemo(() => (url ? analyzeExternalUrl(url) : null), [url]);
   const [opening, setOpening] = useState(false);
   const [blockedError, setBlockedError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const confirmSeqRef = useRef(0);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      confirmSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    confirmSeqRef.current += 1;
     setOpening(false);
     setBlockedError(null);
   }, [url]);
@@ -102,22 +113,30 @@ export function ExternalLinkConfirmDialog({
   if (!info) return null;
 
   const isPreBlocked = info.blockedReason !== null;
+  const requestClose = (): void => {
+    if (!opening) onClose();
+  };
 
   async function handleConfirm(): Promise<void> {
     if (!info || info.blockedReason !== null || opening) {
       return;
     }
     const targetUrl = info.rawHref;
+    const seq = ++confirmSeqRef.current;
     if (onConfirm) {
       setOpening(true);
       setBlockedError(null);
       try {
         await onConfirm(targetUrl);
+        if (!mountedRef.current || seq !== confirmSeqRef.current) return;
         onClose();
       } catch (error: unknown) {
+        if (!mountedRef.current || seq !== confirmSeqRef.current) return;
         setBlockedError(error instanceof Error ? error.message : "安全策略已拦截该链接，未能打开。");
       } finally {
-        setOpening(false);
+        if (mountedRef.current && seq === confirmSeqRef.current) {
+          setOpening(false);
+        }
       }
       return;
     }
@@ -130,27 +149,31 @@ export function ExternalLinkConfirmDialog({
     setBlockedError(null);
     try {
       const opened = await openExternal(targetUrl);
+      if (!mountedRef.current || seq !== confirmSeqRef.current) return;
       if (opened === false) {
         setBlockedError("系统或安全策略已拦截该链接，未能打开外部网页。");
         return;
       }
       onClose();
     } catch (error: unknown) {
+      if (!mountedRef.current || seq !== confirmSeqRef.current) return;
       setBlockedError(error instanceof Error ? error.message : "未能打开外部网页，请稍后重试。");
     } finally {
-      setOpening(false);
+      if (mountedRef.current && seq === confirmSeqRef.current) {
+        setOpening(false);
+      }
     }
   }
 
   return (
     <FocusTrapDialog
       label={title}
-      onClose={onClose}
+      onClose={requestClose}
       returnFocusRef={returnFocusRef}
       testId={dialogTestId ?? `${testIdPrefix}-dialog`}
       className={overlayClassName}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget && !opening) onClose();
       }}
     >
       <div className="w-full max-w-md space-y-3 rounded-lg border border-border bg-card p-5 text-card-foreground shadow-lg">
@@ -211,8 +234,9 @@ export function ExternalLinkConfirmDialog({
             type="button"
             variant="outline"
             size="sm"
+            disabled={opening}
             data-testid={`${testIdPrefix}-cancel`}
-            onClick={onClose}
+            onClick={requestClose}
           >
             取消
           </Button>

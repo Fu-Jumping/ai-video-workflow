@@ -286,7 +286,9 @@ export function GenerationDispatchModal({
   const authWaitSeqRef = useRef(0);
   const activeDeviceCodeRef = useRef<string | null>(null);
   const lastQuotedPromptRef = useRef<string | null>(null);
+  const prevPromptRef = useRef<string>(prompt.trim());
   const hasQuotedOnceRef = useRef(false);
+  const dreaminaAutoQuoteBlockedRef = useRef(false);
   const dispatchingRef = useRef(false);
 
   const requestOpenExternal = useCallback((url: string | null | undefined, triggerEl?: HTMLElement | null): void => {
@@ -332,7 +334,9 @@ export function GenerationDispatchModal({
     let cancelled = false;
     quoteSeqRef.current += 1;
     hasQuotedOnceRef.current = false;
+    dreaminaAutoQuoteBlockedRef.current = false;
     lastQuotedPromptRef.current = null;
+    prevPromptRef.current = (request.prompt ?? "").trim();
     const initialPlatformMode = normalizeInitialMode(
       request.modality,
       request.modeType,
@@ -501,6 +505,7 @@ export function GenerationDispatchModal({
     if (isReadOnly) {
       quoteSeqRef.current += 1;
       hasQuotedOnceRef.current = false;
+      dreaminaAutoQuoteBlockedRef.current = false;
       lastQuotedPromptRef.current = null;
       setQuote(null);
       setQuotedPayloadKey(null);
@@ -512,6 +517,7 @@ export function GenerationDispatchModal({
     if (trimmedPrompt.length === 0) {
       quoteSeqRef.current += 1;
       hasQuotedOnceRef.current = false;
+      dreaminaAutoQuoteBlockedRef.current = false;
       lastQuotedPromptRef.current = null;
       setQuote(null);
       setQuotedPayloadKey(null);
@@ -533,13 +539,16 @@ export function GenerationDispatchModal({
       setQuotedPayloadKey(result.supported ? payloadKey : null);
       if (result.supported) {
         hasQuotedOnceRef.current = true;
+        dreaminaAutoQuoteBlockedRef.current = false;
       } else {
         hasQuotedOnceRef.current = false;
+        if (isDreaminaProvider) dreaminaAutoQuoteBlockedRef.current = true;
         setQuoteError(result.message || "当前参数未能取得有效报价。");
       }
     } catch (cause: unknown) {
       if (!mountedRef.current || seq !== quoteSeqRef.current) return;
       hasQuotedOnceRef.current = false;
+      if (isDreaminaProvider) dreaminaAutoQuoteBlockedRef.current = true;
       setQuote(null);
       setQuotedPayloadKey(null);
       setQuoteError(cause instanceof Error ? cause.message : String(cause));
@@ -548,15 +557,18 @@ export function GenerationDispatchModal({
         setQuoteLoading(false);
       }
     }
-  }, [buildQuotePayload, isReadOnly, prompt]);
+  }, [buildQuotePayload, isDreaminaProvider, isReadOnly, prompt]);
 
   // 等模型列表加载完成后再发起首次自动报价，避免重复初始报价；
-  // 即梦模式下首次报价后编辑提示词或参数不自动新建远端草稿节点，标记为「需刷新报价」由用户显式刷新。
+  // 独立于首次报价成功状态对提示词编辑做 250ms 防抖；
+  // 即梦模式下首次报价或报错/未授权后不再随按键自动重试，需用户显式刷新或完成授权。
   useEffect(() => {
     if (isReadOnly) {
       quoteSeqRef.current += 1;
       hasQuotedOnceRef.current = false;
+      dreaminaAutoQuoteBlockedRef.current = false;
       lastQuotedPromptRef.current = null;
+      prevPromptRef.current = prompt.trim();
       setQuote(null);
       setQuotedPayloadKey(null);
       setQuoteError(null);
@@ -569,27 +581,27 @@ export function GenerationDispatchModal({
     if (trimmedPrompt.length === 0) {
       quoteSeqRef.current += 1;
       hasQuotedOnceRef.current = false;
+      dreaminaAutoQuoteBlockedRef.current = false;
       lastQuotedPromptRef.current = null;
+      prevPromptRef.current = "";
       setQuote(null);
       setQuotedPayloadKey(null);
       setQuoteError(null);
       setQuoteLoading(false);
       return;
     }
-    if (isDreaminaProvider && hasQuotedOnceRef.current) {
+    const promptChanged = prevPromptRef.current !== trimmedPrompt;
+    prevPromptRef.current = trimmedPrompt;
+    if (isDreaminaProvider && (hasQuotedOnceRef.current || dreaminaAutoQuoteBlockedRef.current)) {
       return;
     }
-    const promptOnlyEdited =
-      hasQuotedOnceRef.current
-      && lastQuotedPromptRef.current !== null
-      && lastQuotedPromptRef.current !== trimmedPrompt;
-    if (!promptOnlyEdited) {
+    if (!promptChanged) {
       void runQuote();
       return;
     }
     const timer = window.setTimeout(() => {
       void runQuote();
-    }, 150);
+    }, 250);
     return () => {
       window.clearTimeout(timer);
     };

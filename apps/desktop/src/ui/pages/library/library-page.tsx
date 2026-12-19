@@ -10,6 +10,7 @@ import { GenerationExtensionSlot } from "../../components/extensions/generation-
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { SurfaceHeader, Zone } from "../../components/surface.js";
 import { getDesktopBridge } from "../../lib/desktop.js";
+import { hasOpenModalDialog } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { promptClient } from "../../lib/prompt-client.js";
 import { navigate } from "../../lib/router.js";
@@ -129,14 +130,15 @@ export function LibraryPage() {
   const [assignTarget, setAssignTarget] = useState<ReferenceViewItem | null>(null);
   const [assignMode, setAssignMode] = useState<"setting" | "keyframe" | "shot">("setting");
   const [assignSettingKind, setAssignSettingKind] = useState<SettingKind>("foundation");
-  const [assignStableId, setAssignStableId] = useState("chr-001");
+  const [assignStableId, setAssignStableId] = useState("");
   const assignStableIdRef = useRef(assignStableId);
   assignStableIdRef.current = assignStableId;
-  const [assignShotId, setAssignShotId] = useState("shot-001");
+  const [assignShotId, setAssignShotId] = useState("");
   const [settingOptions, setSettingOptions] = useState<SettingSelectOption[]>([]);
   const [shotOptions, setShotOptions] = useState<ShotSelectOption[]>([]);
   const [busyAction, setBusyAction] = useState(false);
   const actionLockRef = useRef(false);
+  const importFilesRef = useRef<(files: FileList | File[]) => Promise<void>>(async () => undefined);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -180,9 +182,9 @@ export function LibraryPage() {
     setIngestCategory("auto");
     setSettingOptions([]);
     setShotOptions([]);
-    setAssignStableId("chr-001");
+    setAssignStableId("");
     setAssignSettingKind("foundation");
-    setAssignShotId("shot-001");
+    setAssignShotId("");
     setRecentBatchIngest(null);
     setPendingFreeformTaskIds([]);
     setCleanDialogOpen(false);
@@ -430,8 +432,34 @@ export function LibraryPage() {
     }
   };
 
+  importFilesRef.current = importFiles;
+
+  useEffect(() => {
+    const onWindowPaste = (e: ClipboardEvent): void => {
+      if (isReadOnly || hasOpenModalDialog()) return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement
+        && (active.isContentEditable || active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT")
+      ) {
+        return;
+      }
+      const files = e.clipboardData?.files;
+      if (files && files.length > 0) {
+        void importFilesRef.current(files);
+      }
+    };
+    window.addEventListener("paste", onWindowPaste);
+    return () => window.removeEventListener("paste", onWindowPaste);
+  }, [isReadOnly]);
+
   const handleNativeSelect = async (): Promise<void> => {
     if (isReadOnly || actionLockRef.current) return;
+    const bridge = getDesktopBridge();
+    if (typeof bridge.selectFiles !== "function") {
+      fileInputRef.current?.click();
+      return;
+    }
     const startedRoot = rootRef.current;
     actionLockRef.current = true;
     setBusyAction(true);
@@ -442,34 +470,33 @@ export function LibraryPage() {
     let simWarn = "";
     let caughtError: string | null = null;
     try {
-      const bridge = getDesktopBridge();
-      if (typeof bridge.selectFiles === "function") {
-        let picked: string[] | null | undefined;
-        try {
-          picked = await bridge.selectFiles();
-        } catch {
-          if (mountedRef.current && rootRef.current === startedRoot) {
-            fileInputRef.current?.click();
-          }
-          return;
-        }
-        if (!mountedRef.current || rootRef.current !== startedRoot) return;
-        if (!picked || picked.length === 0) {
-          return;
-        }
-        for (const sourceFilePath of picked) {
-          if (!mountedRef.current || rootRef.current !== startedRoot) return;
-          const res = await referencesClient.importAsset({ sourceFilePath, origin: "external" });
-          if (!mountedRef.current || rootRef.current !== startedRoot) return;
-          if (res.deduplicated) deduped += 1;
-          else added += 1;
-          if (!simWarn && res.similarHits.length > 0) {
-            simWarn = `发现结构相近参考图：${res.similarHits[0]!.fileName}`;
-          }
+      let picked: string[] | null | undefined;
+      try {
+        picked = await bridge.selectFiles({
+          filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
+        });
+      } catch {
+        if (mountedRef.current && rootRef.current === startedRoot) {
+          actionLockRef.current = false;
+          setBusyAction(false);
+          fileInputRef.current?.click();
         }
         return;
       }
-      fileInputRef.current?.click();
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      if (!picked || picked.length === 0) {
+        return;
+      }
+      for (const sourceFilePath of picked) {
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
+        const res = await referencesClient.importAsset({ sourceFilePath, origin: "external" });
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
+        if (res.deduplicated) deduped += 1;
+        else added += 1;
+        if (!simWarn && res.similarHits.length > 0) {
+          simWarn = `发现结构相近参考图：${res.similarHits[0]!.fileName}`;
+        }
+      }
     } catch (err: unknown) {
       caughtError = err instanceof Error ? err.message : "导入失败";
     } finally {
@@ -644,10 +671,6 @@ export function LibraryPage() {
       onDrop={(e) => {
         e.preventDefault();
         if (!isReadOnly && e.dataTransfer.files.length > 0) void importFiles(e.dataTransfer.files);
-      }}
-      onPaste={(e) => {
-        const files = e.clipboardData?.files;
-        if (!isReadOnly && files && files.length > 0) void importFiles(files);
       }}
       className="pg-library p-3"
     >
@@ -1185,6 +1208,7 @@ export function LibraryPage() {
                       <input
                         type="text"
                         value={assignStableId}
+                        placeholder="输入设定名称或编号"
                         onChange={(e) => setAssignStableId(e.target.value)}
                         className="wb-input"
                       />
@@ -1213,6 +1237,7 @@ export function LibraryPage() {
                   <input
                     type="text"
                     value={assignShotId}
+                    placeholder="输入镜头名称或编号"
                     onChange={(e) => setAssignShotId(e.target.value)}
                     className="wb-input"
                   />

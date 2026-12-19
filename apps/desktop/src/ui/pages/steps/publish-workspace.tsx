@@ -27,7 +27,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { Badge } from "../../components/ui/badge.js";
@@ -184,11 +184,120 @@ export function computeContainedImageRect(
   return { left: (stageW - width) / 2, top: 0, width, height };
 }
 
+interface PublishHistoryState {
+  bundle: PublishBundle;
+  undoStack: PublishBundle[];
+  redoStack: PublishBundle[];
+}
+
+type PublishHistoryAction =
+  | { type: "reset"; bundle: PublishBundle }
+  | { type: "replace"; bundle: PublishBundle }
+  | { type: "patch"; updater: (prev: PublishBundle) => PublishBundle }
+  | { type: "commit"; updater: (prev: PublishBundle) => PublishBundle }
+  | { type: "undo" }
+  | { type: "redo" };
+
+function publishHistoryReducer(state: PublishHistoryState, action: PublishHistoryAction): PublishHistoryState {
+  switch (action.type) {
+    case "reset":
+      return { bundle: action.bundle, undoStack: [], redoStack: [] };
+    case "replace":
+      return { ...state, bundle: action.bundle };
+    case "patch": {
+      const next = action.updater(state.bundle);
+      return next === state.bundle ? state : { ...state, bundle: next };
+    }
+    case "commit": {
+      const next = action.updater(state.bundle);
+      if (next === state.bundle) return state;
+      return {
+        bundle: next,
+        undoStack: [...state.undoStack.slice(-39), state.bundle],
+        redoStack: [],
+      };
+    }
+    case "undo": {
+      if (state.undoStack.length === 0) return state;
+      const prev = state.undoStack[state.undoStack.length - 1]!;
+      return {
+        bundle: prev,
+        undoStack: state.undoStack.slice(0, -1),
+        redoStack: [...state.redoStack.slice(-39), state.bundle],
+      };
+    }
+    case "redo": {
+      if (state.redoStack.length === 0) return state;
+      const next = state.redoStack[state.redoStack.length - 1]!;
+      return {
+        bundle: next,
+        undoStack: [...state.undoStack.slice(-39), state.bundle],
+        redoStack: state.redoStack.slice(0, -1),
+      };
+    }
+  }
+}
+
+function mergeCleanedPublishFields(prev: PublishBundle, snapshot: PublishBundle, cleaned: PublishBundle): PublishBundle {
+  const nextPlatforms = { ...prev.platforms };
+  for (const platformId of PUBLISH_PLATFORM_IDS) {
+    const cur = prev.platforms[platformId];
+    const snap = snapshot.platforms[platformId];
+    const clean = cleaned.platforms[platformId];
+    const patched: PublishPlatformCopy = { ...cur };
+    if (cur.title === snap.title && clean.title !== snap.title) patched.title = clean.title;
+    if (cur.body === snap.body && clean.body !== snap.body) patched.body = clean.body;
+    if (cur.mainTopic === snap.mainTopic && clean.mainTopic !== snap.mainTopic) patched.mainTopic = clean.mainTopic;
+    if (
+      JSON.stringify(cur.tags) === JSON.stringify(snap.tags)
+      && JSON.stringify(clean.tags) !== JSON.stringify(snap.tags)
+    ) {
+      patched.tags = clean.tags;
+    }
+    if (
+      JSON.stringify(cur.titleCandidates) === JSON.stringify(snap.titleCandidates)
+      && JSON.stringify(clean.titleCandidates) !== JSON.stringify(snap.titleCandidates)
+    ) {
+      patched.titleCandidates = clean.titleCandidates;
+    }
+    nextPlatforms[platformId] = patched;
+  }
+  const nextMain = prev.cover.coverTitles.main === snapshot.cover.coverTitles.main
+    && cleaned.cover.coverTitles.main !== snapshot.cover.coverTitles.main
+    ? cleaned.cover.coverTitles.main
+    : prev.cover.coverTitles.main;
+  const nextSub = prev.cover.coverTitles.sub === snapshot.cover.coverTitles.sub
+    && cleaned.cover.coverTitles.sub !== snapshot.cover.coverTitles.sub
+    ? cleaned.cover.coverTitles.sub
+    : prev.cover.coverTitles.sub;
+  return {
+    ...prev,
+    platforms: nextPlatforms,
+    cover: {
+      ...prev.cover,
+      coverTitles: {
+        ...prev.cover.coverTitles,
+        main: nextMain,
+        sub: nextSub,
+      },
+    },
+  };
+}
+
 export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const writeMode = useWriteMode();
   const isReadOnly = writeMode === "readonly";
-  const [bundle, setBundle] = useState<PublishBundle>(() => createEmptyPublishBundle());
+  const [historyState, dispatchHistory] = useReducer(publishHistoryReducer, undefined, () => ({
+    bundle: createEmptyPublishBundle(),
+    undoStack: [],
+    redoStack: [],
+  }));
+  const bundle = historyState.bundle;
+  const bundleRef = useRef<PublishBundle>(bundle);
+  bundleRef.current = bundle;
   const [savedSnapshot, setSavedSnapshot] = useState<string>("");
+  const savedSnapshotRef = useRef<string>(savedSnapshot);
+  savedSnapshotRef.current = savedSnapshot;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<"saved" | "dirty" | "saving" | "error">("saved");
@@ -204,10 +313,10 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const [newTagInput, setNewTagInput] = useState("");
   const [newCandidateInput, setNewCandidateInput] = useState("");
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
-
-  const undoRef = useRef<PublishBundle[]>([]);
-  const redoRef = useRef<PublishBundle[]>([]);
-  const [historyMeta, setHistoryMeta] = useState({ canUndo: false, canRedo: false });
+  const historyMeta = {
+    canUndo: historyState.undoStack.length > 0,
+    canRedo: historyState.redoStack.length > 0,
+  };
 
   // 封面安全裁切弹窗与项目选图 + 本地上传 + 鼠标拖拽状态
   const [cropOpen, setCropOpen] = useState(false);
@@ -241,16 +350,12 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
 
   const [leaveConfirm, setLeaveConfirm] = useState<{ proceed: () => void } | null>(null);
   const allowLeaveRef = useRef(false);
+  const saveSeqRef = useRef(0);
+  const cropBusyRef = useRef(false);
+  const cleanBusyRef = useRef(false);
   const cropBtnRef = useRef<HTMLButtonElement | null>(null);
   const rootRef = useRef(projectRoot);
   rootRef.current = projectRoot;
-
-  const syncHistoryMeta = useCallback(() => {
-    setHistoryMeta({
-      canUndo: undoRef.current.length > 0,
-      canRedo: redoRef.current.length > 0,
-    });
-  }, []);
 
   useEffect(() => {
     setRailDrawerOpen(false);
@@ -274,45 +379,30 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const updateBundleWithHistory = useCallback(
     (updater: (prev: PublishBundle) => PublishBundle) => {
       if (isReadOnly) return;
-      setBundle((prev) => {
-        const next = updater(prev);
-        undoRef.current = [...undoRef.current.slice(-39), prev];
-        redoRef.current = [];
-        syncHistoryMeta();
-        return next;
-      });
+      dispatchHistory({ type: "commit", updater });
     },
-    [isReadOnly, syncHistoryMeta],
+    [isReadOnly],
   );
 
   const handleUndo = useCallback(() => {
-    if (isReadOnly || undoRef.current.length === 0) return;
-    const prev = undoRef.current[undoRef.current.length - 1]!;
-    undoRef.current = undoRef.current.slice(0, -1);
-    setBundle((curr) => {
-      redoRef.current = [...redoRef.current.slice(-39), curr];
-      syncHistoryMeta();
-      return prev;
-    });
-  }, [isReadOnly, syncHistoryMeta]);
+    if (isReadOnly) return;
+    dispatchHistory({ type: "undo" });
+  }, [isReadOnly]);
 
   const handleRedo = useCallback(() => {
-    if (isReadOnly || redoRef.current.length === 0) return;
-    const next = redoRef.current[redoRef.current.length - 1]!;
-    redoRef.current = redoRef.current.slice(0, -1);
-    setBundle((curr) => {
-      undoRef.current = [...undoRef.current.slice(-39), curr];
-      syncHistoryMeta();
-      return next;
-    });
-  }, [isReadOnly, syncHistoryMeta]);
+    if (isReadOnly) return;
+    dispatchHistory({ type: "redo" });
+  }, [isReadOnly]);
 
   useEffect(() => {
     let cancelled = false;
     const activeRoot = projectRoot;
+    saveSeqRef.current += 1;
+    cropBusyRef.current = false;
+    cleanBusyRef.current = false;
     setLoading(true);
     setLoadError(null);
-    setBundle(createEmptyPublishBundle());
+    dispatchHistory({ type: "reset", bundle: createEmptyPublishBundle() });
     setSavedSnapshot("");
     setCropOpen(false);
     setCropResult(null);
@@ -327,14 +417,11 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     setLeaveConfirm(null);
     setNewTagInput("");
     setNewCandidateInput("");
-    undoRef.current = [];
-    redoRef.current = [];
-    syncHistoryMeta();
     void publishClient
       .getWorkspace()
       .then((res) => {
         if (cancelled || rootRef.current !== activeRoot) return;
-        setBundle(res.bundle);
+        dispatchHistory({ type: "reset", bundle: res.bundle });
         setSavedSnapshot(JSON.stringify(res.bundle));
         setSelectedSourceRel(res.bundle.cover.masterCoverRelPath);
         setSaveStatus("saved");
@@ -349,7 +436,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     return () => {
       cancelled = true;
     };
-  }, [projectRoot, syncHistoryMeta]);
+  }, [projectRoot]);
 
   useEffect(() => {
     if (!cropOpen) return;
@@ -401,37 +488,38 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const persistBundle = useCallback(async (target: PublishBundle): Promise<boolean> => {
     if (isReadOnly) return false;
     const activeRoot = rootRef.current;
+    const seq = ++saveSeqRef.current;
     const targetSerialized = JSON.stringify(target);
     setSaveStatus("saving");
     setSaveError(null);
     try {
       const saved = await publishClient.saveWorkspace(target);
-      if (rootRef.current !== activeRoot) return false;
+      if (rootRef.current !== activeRoot || seq !== saveSeqRef.current) return false;
       setSavedSnapshot(JSON.stringify(saved.bundle));
       if (latestSerializedRef.current === targetSerialized) {
-        setBundle(saved.bundle);
+        dispatchHistory({ type: "replace", bundle: saved.bundle });
         setSaveStatus("saved");
       } else {
         setSaveStatus("dirty");
       }
       return true;
     } catch (error: unknown) {
-      if (rootRef.current !== activeRoot) return false;
+      if (rootRef.current !== activeRoot || seq !== saveSeqRef.current) return false;
       setSaveStatus("error");
       setSaveError(error instanceof Error ? error.message : "保存发布物料失败");
       return false;
     }
   }, [isReadOnly]);
 
-  // 防抖自动保存（拖拽裁切框过程中暂停落盘，松手或点导出后再保存）
+  // 防抖自动保存（拖拽裁切框、裁切导出或正在保存时暂停自动落盘）
   useEffect(() => {
-    if (!isDirty || isReadOnly || isDraggingCrop) return;
+    if (!isDirty || isReadOnly || isDraggingCrop || cropBusy || saveStatus === "saving") return;
     setSaveStatus("dirty");
     const timer = window.setTimeout(() => {
-      void persistBundle(bundle);
+      void persistBundle(bundleRef.current);
     }, 650);
     return () => window.clearTimeout(timer);
-  }, [bundle, isDirty, isDraggingCrop, isReadOnly, persistBundle]);
+  }, [bundle, cropBusy, isDirty, isDraggingCrop, isReadOnly, persistBundle, saveStatus]);
 
   const visibleCoverSources = useMemo(() => {
     const masterNorm = normalizeRelPathForCompare(bundle.cover.masterCoverRelPath);
@@ -483,15 +571,19 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   };
 
   const handleCleanLeaks = async () => {
-    if (isReadOnly) return;
+    if (isReadOnly || cleanBusyRef.current) return;
     const activeRoot = rootRef.current;
+    const snapshot = bundleRef.current;
+    cleanBusyRef.current = true;
     try {
-      const cleaned = await publishClient.cleanLeaks(bundle);
+      const cleaned = await publishClient.cleanLeaks(snapshot);
       if (rootRef.current !== activeRoot) return;
-      updateBundleWithHistory(() => cleaned.bundle);
+      updateBundleWithHistory((prev) => mergeCleanedPublishFields(prev, snapshot, cleaned.bundle));
     } catch (error: unknown) {
       if (rootRef.current !== activeRoot) return;
       setSaveError(error instanceof Error ? error.message : "清理失败");
+    } finally {
+      if (rootRef.current === activeRoot) cleanBusyRef.current = false;
     }
   };
 
@@ -526,37 +618,42 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   };
 
   const handleUploadLocalCover = async () => {
-    if (isReadOnly) return;
+    if (isReadOnly || cropBusyRef.current) return;
     const activeRoot = rootRef.current;
     setSaveError(null);
+    const bridge = getDesktopBridge();
+    if (typeof bridge.selectFiles !== "function") {
+      coverFileInputRef.current?.click();
+      return;
+    }
+    cropBusyRef.current = true;
+    setCropBusy(true);
     try {
-      const bridge = getDesktopBridge();
-      if (typeof bridge.selectFiles === "function") {
-        const picked = await bridge.selectFiles();
-        if (rootRef.current !== activeRoot) return;
-        if (!picked || picked.length === 0) {
-          return;
-        }
-        setCropBusy(true);
-        try {
-          const res = await publishClient.uploadCover({ sourceFilePath: picked[0]! });
-          if (rootRef.current !== activeRoot) return;
-          applyUploadedCoverResult(res);
-        } finally {
-          if (rootRef.current === activeRoot) setCropBusy(false);
-        }
+      const picked = await bridge.selectFiles({
+        filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
+      });
+      if (rootRef.current !== activeRoot) return;
+      if (!picked || picked.length === 0) {
         return;
       }
-      coverFileInputRef.current?.click();
+      const res = await publishClient.uploadCover({ sourceFilePath: picked[0]! });
+      if (rootRef.current !== activeRoot) return;
+      applyUploadedCoverResult(res);
     } catch (error: unknown) {
       if (rootRef.current !== activeRoot) return;
       setSaveError(error instanceof Error ? error.message : "导入失败");
+    } finally {
+      if (rootRef.current === activeRoot) {
+        cropBusyRef.current = false;
+        setCropBusy(false);
+      }
     }
   };
 
   const handleUploadCoverFileInput = async (file: File) => {
-    if (isReadOnly) return;
+    if (isReadOnly || cropBusyRef.current) return;
     const activeRoot = rootRef.current;
+    cropBusyRef.current = true;
     setCropBusy(true);
     setSaveError(null);
     try {
@@ -578,7 +675,10 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
       if (rootRef.current !== activeRoot) return;
       setSaveError(error instanceof Error ? error.message : "导入失败");
     } finally {
-      if (rootRef.current === activeRoot) setCropBusy(false);
+      if (rootRef.current === activeRoot) {
+        cropBusyRef.current = false;
+        setCropBusy(false);
+      }
     }
   };
 
@@ -645,33 +745,38 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
 
   const updateActiveCropRect = useCallback((patch: Partial<{ x: number; y: number; width: number; height: number }>) => {
     if (isReadOnly) return;
-    setBundle((prev) => {
-      const ratio = prev.cover.activeRatio;
-      const cur = prev.cover.crops[ratio];
-      return {
-        ...prev,
-        cover: {
-          ...prev.cover,
-          crops: {
-            ...prev.cover.crops,
-            [ratio]: {
-              ...cur,
-              ...patch,
+    dispatchHistory({
+      type: "patch",
+      updater: (prev) => {
+        const ratio = prev.cover.activeRatio;
+        const cur = prev.cover.crops[ratio];
+        return {
+          ...prev,
+          cover: {
+            ...prev.cover,
+            crops: {
+              ...prev.cover.crops,
+              [ratio]: {
+                ...cur,
+                ...patch,
+              },
             },
           },
-        },
-      };
+        };
+      },
     });
   }, [isReadOnly]);
 
   const handleExportCrop = async () => {
-    if (isReadOnly) return;
+    if (isReadOnly || cropBusyRef.current) return;
     const activeRoot = rootRef.current;
+    const initial = bundleRef.current;
+    const ratio = initial.cover.activeRatio;
+    const rect = initial.cover.crops[ratio];
+    cropBusyRef.current = true;
     setCropBusy(true);
     setSaveError(null);
     try {
-      const ratio = bundle.cover.activeRatio;
-      const rect = bundle.cover.crops[ratio];
       const res = await publishClient.cropCover({
         sourceRelPath: effectiveCropSourceRel,
         ratio,
@@ -680,17 +785,18 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
       if (rootRef.current !== activeRoot) return;
       setCropResult(res);
       setCoverCacheBust((n) => n + 1);
-      const nextMasterW = matchedSourceMeta?.width ?? (effectiveCropSourceRel === bundle.cover.masterCoverRelPath ? bundle.cover.masterWidth : imgNaturalSize.width || null);
-      const nextMasterH = matchedSourceMeta?.height ?? (effectiveCropSourceRel === bundle.cover.masterCoverRelPath ? bundle.cover.masterHeight : imgNaturalSize.height || null);
+      const latest = bundleRef.current;
+      const nextMasterW = matchedSourceMeta?.width ?? (effectiveCropSourceRel === latest.cover.masterCoverRelPath ? latest.cover.masterWidth : imgNaturalSize.width || null);
+      const nextMasterH = matchedSourceMeta?.height ?? (effectiveCropSourceRel === latest.cover.masterCoverRelPath ? latest.cover.masterHeight : imgNaturalSize.height || null);
       const nextCover: PublishBundle["cover"] = {
-        ...bundle.cover,
-        masterCoverRelPath: effectiveCropSourceRel ?? bundle.cover.masterCoverRelPath,
+        ...latest.cover,
+        masterCoverRelPath: effectiveCropSourceRel ?? latest.cover.masterCoverRelPath,
         ...(nextMasterW ? { masterWidth: nextMasterW } : {}),
         ...(nextMasterH ? { masterHeight: nextMasterH } : {}),
         crops: {
-          ...bundle.cover.crops,
+          ...latest.cover.crops,
           [ratio]: {
-            ...bundle.cover.crops[ratio],
+            ...latest.cover.crops[ratio],
             exportedRelPath: res.exportedRelPath,
             exportedWidth: res.exportedWidth,
             exportedHeight: res.exportedHeight,
@@ -698,20 +804,23 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
           },
         },
       };
-      const nextBundle: PublishBundle = { ...bundle, cover: nextCover };
-      setBundle(nextBundle);
+      const nextBundle: PublishBundle = { ...latest, cover: nextCover };
+      dispatchHistory({ type: "replace", bundle: nextBundle });
+      bundleRef.current = nextBundle;
       let parsedSaved: PublishBundle | null = null;
-      if (savedSnapshot) {
+      const currentSavedSnapshot = savedSnapshotRef.current;
+      if (currentSavedSnapshot) {
         try {
-          parsedSaved = JSON.parse(savedSnapshot) as PublishBundle;
+          parsedSaved = JSON.parse(currentSavedSnapshot) as PublishBundle;
         } catch {
           parsedSaved = null;
         }
       }
       if (parsedSaved !== null && JSON.stringify(parsedSaved.platforms) !== JSON.stringify(nextBundle.platforms)) {
         // 平台文案仍有未保存草稿时，仅将本次封面裁切落盘，保留文案脏态与离开提醒。
+        const seq = ++saveSeqRef.current;
         const savedCoverOnly = await publishClient.saveWorkspace({ ...parsedSaved, cover: nextCover });
-        if (rootRef.current !== activeRoot) return;
+        if (rootRef.current !== activeRoot || seq !== saveSeqRef.current) return;
         setSavedSnapshot(JSON.stringify(savedCoverOnly.bundle));
       } else {
         await persistBundle(nextBundle);
@@ -720,7 +829,10 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
       if (rootRef.current !== activeRoot) return;
       setSaveError(error instanceof Error ? error.message : "导出失败");
     } finally {
-      if (rootRef.current === activeRoot) setCropBusy(false);
+      if (rootRef.current === activeRoot) {
+        cropBusyRef.current = false;
+        setCropBusy(false);
+      }
     }
   };
 
@@ -1565,29 +1677,32 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                     key={ratio}
                     onClick={() => {
                       if (isReadOnly) return;
-                      setBundle((p) => {
-                        const existing = p.cover.crops[ratio];
-                        const isFullDefault =
-                          existing.x === 0 && existing.y === 0 && existing.width === 1 && existing.height === 1;
-                        const existingActualAspect =
-                          existing.height > 0 ? (existing.width * effectiveImageAspect) / existing.height : 0;
-                        const needsRefit =
-                          isFullDefault ||
-                          (hasRealImageDims && Math.abs(existingActualAspect - ratioValue(ratio)) > 0.02);
-                        const nextRect = needsRefit
-                          ? { ...existing, ...computeAspectFittedCropRect(ratio, effectiveImageAspect) }
-                          : existing;
-                        return {
-                          ...p,
-                          cover: {
-                            ...p.cover,
-                            activeRatio: ratio,
-                            crops: {
-                              ...p.cover.crops,
-                              [ratio]: nextRect,
+                      dispatchHistory({
+                        type: "patch",
+                        updater: (p) => {
+                          const existing = p.cover.crops[ratio];
+                          const isFullDefault =
+                            existing.x === 0 && existing.y === 0 && existing.width === 1 && existing.height === 1;
+                          const existingActualAspect =
+                            existing.height > 0 ? (existing.width * effectiveImageAspect) / existing.height : 0;
+                          const needsRefit =
+                            isFullDefault ||
+                            (hasRealImageDims && Math.abs(existingActualAspect - ratioValue(ratio)) > 0.02);
+                          const nextRect = needsRefit
+                            ? { ...existing, ...computeAspectFittedCropRect(ratio, effectiveImageAspect) }
+                            : existing;
+                          return {
+                            ...p,
+                            cover: {
+                              ...p.cover,
+                              activeRatio: ratio,
+                              crops: {
+                                ...p.cover.crops,
+                                [ratio]: nextRect,
+                              },
                             },
-                          },
-                        };
+                          };
+                        },
                       });
                     }}
                     size="sm"
@@ -1667,6 +1782,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                   )}
 
                   {/* 鼠标拖拽锁比例裁切框 */}
+                  {effectiveCropSourceRel !== null && (
                   <div
                     className="pub-crop-box"
                     data-testid="crop-drag-box"
@@ -1711,6 +1827,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                       onPointerDown={(e) => startDragCrop("resize", e)}
                     />
                   </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -1937,6 +2054,11 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
           <div className="space-y-3">
             <h2 className="text-[14px] font-semibold">有未保存改动</h2>
             <p className="text-[12px] text-[var(--wb-ink-2)]">离开前是否保存当前改动？</p>
+            {saveError && (
+              <p role="alert" className="text-[12px] text-[var(--wb-danger)]" data-testid="publish-leave-error">
+                {saveError}
+              </p>
+            )}
             <div className="flex flex-wrap justify-end gap-2">
               <Button data-testid="publish-leave-stay" onClick={() => setLeaveConfirm(null)} size="sm" variant="outline">
                 留在此页
@@ -1945,7 +2067,9 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                 data-testid="publish-leave-discard"
                 onClick={() => {
                   allowLeaveRef.current = true;
-                  if (savedSnapshot) setBundle(JSON.parse(savedSnapshot) as PublishBundle);
+                  if (savedSnapshotRef.current) {
+                    dispatchHistory({ type: "reset", bundle: JSON.parse(savedSnapshotRef.current) as PublishBundle });
+                  }
                   setSaveError(null);
                   setSaveStatus("saved");
                   const proceed = leaveConfirm.proceed;
@@ -1959,9 +2083,9 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
               </Button>
               <Button
                 data-testid="publish-leave-save"
-                disabled={saveStatus === "saving"}
+                disabled={isReadOnly || saveStatus === "saving" || cropBusy}
                 onClick={() => {
-                  void persistBundle(bundle).then((ok) => {
+                  void persistBundle(bundleRef.current).then((ok) => {
                     if (!ok) return;
                     allowLeaveRef.current = true;
                     const proceed = leaveConfirm.proceed;

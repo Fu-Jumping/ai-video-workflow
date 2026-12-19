@@ -20,7 +20,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { Button } from "../../components/ui/button.js";
@@ -61,6 +61,7 @@ interface DirectoryEntry { key: string; label: string; number?: string; level: n
 interface PanelState {
   kind: "original" | "sources" | "document";
   trigger: HTMLElement;
+  returnFocus?: HTMLElement;
   position: Position;
   anchor?: string;
   documentId?: string;
@@ -208,7 +209,9 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
   const readerRef = useRef<HTMLDivElement | null>(null);
   const panelCloseRef = useRef<HTMLButtonElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreToggleRef = useRef<HTMLButtonElement | null>(null);
   const positionToken = useRef(0);
+  const pendingScrollRestoreRef = useRef<{ fileId: string | null; mode: ScriptViewMode; pos: Position | undefined } | null>(null);
   const narrow = useNarrowViewport(920);
   useMarkdownRefPulse({ rootRef, currentStep: "planning" });
 
@@ -617,6 +620,19 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     action(selected);
   };
 
+  useLayoutEffect(() => {
+    const pending = pendingScrollRestoreRef.current;
+    if (pending === null) return;
+    if (pending.fileId !== fileId || pending.mode !== mode) return;
+    pendingScrollRestoreRef.current = null;
+    restore(pending.pos);
+    if (pending.pos !== undefined && pending.pos.top > 0) {
+      requestAnimationFrame(() => {
+        if (readerRef.current && readerRef.current.scrollTop > 0) syncActive();
+      });
+    }
+  }, [fileId, mode, restore, syncActive]);
+
   const changeFile = (id: string): void => {
     if (id === fileId) { if (narrow) setFilesOpen(false); return; }
     runGuardedSwitch(() => {
@@ -624,18 +640,13 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
       closePanel(false);
       if (fileId !== null && selected !== null) rememberScriptPosition(projectRoot, fileId, mode, position);
       const next = documents.find((document) => document.id === id);
+      positionToken.current += 1;
+      const savedPos = scriptPosition(projectRoot, id, mode);
+      pendingScrollRestoreRef.current = { fileId: id, mode, pos: savedPos };
       setFileId(id);
       setActiveKey(null);
       if (next !== null && next !== undefined) rememberScriptFile(projectRoot, id);
       if (narrow) setFilesOpen(false);
-      positionToken.current += 1;
-      const savedPos = scriptPosition(projectRoot, id, mode);
-      restore(savedPos);
-      if (savedPos !== undefined && savedPos.top > 0) {
-        requestAnimationFrame(() => {
-          if (readerRef.current && readerRef.current.scrollTop > 0) syncActive();
-        });
-      }
     });
   };
 
@@ -651,6 +662,9 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
       closePanel(false);
       if (fileId !== null) rememberScriptPosition(projectRoot, fileId, mode, position);
       setActiveKey(null);
+      positionToken.current += 1;
+      const savedPos = fileId === null ? undefined : scriptPosition(projectRoot, fileId, next);
+      pendingScrollRestoreRef.current = { fileId, mode: next, pos: savedPos };
       if (next === "draft") {
         const target = latestDoc ?? selected;
         if (target === null) return;
@@ -666,14 +680,6 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
         setDraftContent(null);
         setMode(next);
         rememberScriptView(projectRoot, next);
-      }
-      positionToken.current += 1;
-      const savedPos = fileId === null ? undefined : scriptPosition(projectRoot, fileId, next);
-      restore(savedPos);
-      if (savedPos !== undefined && savedPos.top > 0) {
-        requestAnimationFrame(() => {
-          if (readerRef.current && readerRef.current.scrollTop > 0) syncActive();
-        });
       }
     });
   };
@@ -722,15 +728,24 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     panelRef.current = null;
     setPanel(null);
     restore(current.position);
-    if (restoreFocus) requestAnimationFrame(() => current.trigger.focus({ preventScroll: true }));
+    if (restoreFocus) {
+      const target = current.returnFocus ?? current.trigger;
+      requestAnimationFrame(() => target.focus({ preventScroll: true }));
+    }
   };
 
-  const openPanel = (trigger: HTMLElement, kind: PanelState["kind"], anchor?: string): void => {
+  const openPanel = (trigger: HTMLElement, kind: PanelState["kind"], anchor?: string, returnFocus?: HTMLElement): void => {
     if (panelRef.current?.trigger === trigger) { closePanel(); return; }
     const position = capture();
     panelRef.current?.trigger.setAttribute("aria-expanded", "false");
     if (narrow) { setFilesOpen(false); setDirectoryOpen(false); }
-    const next: PanelState = { kind, trigger, position, anchor: anchor ?? activeKey ?? undefined };
+    const next: PanelState = {
+      kind,
+      trigger,
+      ...(returnFocus ? { returnFocus } : {}),
+      position,
+      anchor: anchor ?? activeKey ?? undefined,
+    };
     panelRef.current = next;
     setPanel(next);
     requestAnimationFrame(() => panelCloseRef.current?.focus({ preventScroll: true }));
@@ -1123,8 +1138,9 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     } finally {
       if (currentRootRef.current === reqRoot) {
         if (importedItems.length > 0) {
+          const seq = ++refSeqRef.current;
           const listed = await referencesClient.list("all").catch(() => null);
-          if (currentRootRef.current === reqRoot) {
+          if (currentRootRef.current === reqRoot && seq === refSeqRef.current) {
             if (listed !== null) {
               setReferences(listed.items);
             } else {
@@ -1173,7 +1189,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
             {directoryOpen ? <PanelRightClose aria-hidden size={16} /> : <PanelRightOpen aria-hidden size={16} />}
           </button>
           <div className="ws-more" ref={moreMenuRef}>
-            <button type="button" className="icon-btn icon-btn--sm" data-testid="script-more-toggle"
+            <button ref={moreToggleRef} type="button" className="icon-btn icon-btn--sm" data-testid="script-more-toggle"
               aria-label="更多操作" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen((prev) => !prev)}>
               <MoreHorizontal aria-hidden size={16} />
             </button>
@@ -1198,7 +1214,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
               )}
               {selected !== null && (
                 <button type="button" role="menuitem" className="menu-item" data-testid="script-source-toggle" aria-expanded={panel?.kind === "sources"} aria-controls="script-panel"
-                  onClick={(event) => { setMoreOpen(false); openPanel(event.currentTarget, "sources"); }}>
+                  onClick={(event) => { setMoreOpen(false); openPanel(event.currentTarget, "sources", undefined, moreToggleRef.current ?? event.currentTarget); }}>
                   <BookOpen aria-hidden size={14} />关联资料
                 </button>
               )}
@@ -1434,6 +1450,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
                   inlineScene={inlineScene}
                   saving={savingDraft}
                   readOnly={isReadOnly}
+                  openOriginalAnchor={panel?.kind === "original" ? panel.anchor ?? null : null}
                   onStartHeaderEdit={() => {
                     runGuardedSwitch((latestDoc) => {
                       const target = latestDoc ?? selected;
@@ -1448,7 +1465,14 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
                   }}
                   onCancelHeaderEdit={() => { setHeaderEditing(false); setHeaderDraft(null); }}
                   onChangeHeader={setHeaderDraft}
-                  onSaveHeader={() => void saveCurrentDraft()}
+                  onSaveHeader={() => {
+                    if (!headerDirty) {
+                      setHeaderEditing(false);
+                      setHeaderDraft(null);
+                      return;
+                    }
+                    void saveCurrentDraft();
+                  }}
                   onToggle={(anchor) => setExpanded((previous) => { const next = new Set(previous); if (next.has(anchor)) next.delete(anchor); else next.add(anchor); return next; })}
                   onOriginal={(event, anchor) => openPanel(event.currentTarget, "original", anchor)}
                   onStartSceneEdit={(scene) => {
@@ -1487,7 +1511,13 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
                   }}
                   onChangeInlineScene={setInlineScene}
                   onCancelInlineScene={() => setInlineScene(null)}
-                  onSaveInlineScene={() => void saveCurrentDraft()}
+                  onSaveInlineScene={() => {
+                    if (!inlineSceneDirty) {
+                      setInlineScene(null);
+                      return;
+                    }
+                    void saveCurrentDraft();
+                  }}
                 />
               ) : (
                 <article className="document-prose planning-doc script-document" aria-label={selected.title}>
@@ -1552,7 +1582,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
       )}
 
       {panel !== null && (
-        <div className="script-panel" data-testid="script-panel" role="region" aria-label="就地资料">
+        <div id="script-panel" className="script-panel" data-testid="script-panel" role="region" aria-label="就地资料">
           <div className="script-panel__head">
             <span>{panel.kind === "original" ? "场原文" : panel.kind === "document" ? panel.title : "关联资料"}</span>
             <button ref={panelCloseRef} type="button" className="script-panel__close" aria-label="关闭并返回原文位置" data-testid="script-panel-close" onClick={() => closePanel()}><X aria-hidden size={15} /></button>
@@ -1597,7 +1627,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
         </div>
       )}
 
-      {pendingLeave !== null && (
+      {pendingLeave !== null && conflictDialog === null && (
         <div className="wb-modal-backdrop" data-testid="script-leave-dialog">
           <FocusTrapDialog label="还有未保存编辑" onClose={() => setPendingLeave(null)} className="wave3a-dialog w-full max-w-md p-4 space-y-3">
             <h3 className="text-headline-sm font-semibold">有未保存的修改</h3>
@@ -2043,7 +2073,7 @@ function StoryCoreCards({
 }
 
 function ScriptReviewBody({
-  document, parsed, expanded, activeKey, headerEditing, headerDraft, inlineScene, saving, readOnly = false,
+  document, parsed, expanded, activeKey, headerEditing, headerDraft, inlineScene, saving, readOnly = false, openOriginalAnchor = null,
   onStartHeaderEdit, onCancelHeaderEdit, onChangeHeader, onSaveHeader,
   onToggle, onOriginal, onStartSceneEdit, onChangeInlineScene, onCancelInlineScene, onSaveInlineScene,
 }: {
@@ -2056,6 +2086,7 @@ function ScriptReviewBody({
   inlineScene: InlineSceneDraft | null;
   saving: boolean;
   readOnly?: boolean;
+  openOriginalAnchor?: string | null;
   onStartHeaderEdit: () => void;
   onCancelHeaderEdit: () => void;
   onChangeHeader: (next: ScriptHeaderFormState) => void;
@@ -2088,7 +2119,7 @@ function ScriptReviewBody({
             </label>
             <div className="planning-scene-editor__foot">
               <Button variant="outline" size="sm" disabled={saving} onClick={onCancelHeaderEdit}>取消</Button>
-              <Button size="sm" disabled={saving} onClick={onSaveHeader} data-testid="script-header-save">
+              <Button size="sm" disabled={readOnly || saving} onClick={onSaveHeader} data-testid="script-header-save">
                 {saving ? "保存中…" : "保存"}
               </Button>
             </div>
@@ -2152,7 +2183,7 @@ function ScriptReviewBody({
                   <Pencil aria-hidden size={12} />{isEditingThisScene ? "收起" : "编辑"}
                 </button>
                 <button type="button" className="icon-btn icon-btn--sm icon-btn--quiet planning-scene__original" data-original={scene.anchor} data-testid="script-scene-original"
-                  aria-label={`第 ${scene.number} 场原文`} title="原文" aria-controls="script-panel" aria-expanded={false} onClick={(event) => onOriginal(event, scene.anchor)}>
+                  aria-label={`第 ${scene.number} 场原文`} title="原文" aria-controls="script-panel" aria-expanded={openOriginalAnchor === scene.anchor} onClick={(event) => onOriginal(event, scene.anchor)}>
                   <FileText aria-hidden size={13} />
                 </button>
               </div>
@@ -2175,7 +2206,7 @@ function ScriptReviewBody({
                     aria-label="本场正文与对白" value={inlineScene.body} onChange={(e) => onChangeInlineScene({ ...inlineScene, body: e.target.value })} />
                   <div className="planning-scene-editor__foot">
                     <Button variant="outline" size="sm" disabled={saving} onClick={onCancelInlineScene}>取消</Button>
-                    <Button size="sm" disabled={saving} data-testid="script-scene-inline-save" onClick={onSaveInlineScene}>
+                    <Button size="sm" disabled={readOnly || saving} data-testid="script-scene-inline-save" onClick={onSaveInlineScene}>
                       {saving ? "保存中…" : "保存"}
                     </Button>
                   </div>
