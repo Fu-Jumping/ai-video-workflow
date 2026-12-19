@@ -898,32 +898,46 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     const projectRoot = source.snapshot.projectRoot;
 
     if (parsed.data.action === "create") {
-      const created = await dreamina.createAndBindProjectCanvas(projectRoot, parsed.data.title);
-      if (!created.ok) {
+      try {
+        const created = await dreamina.createAndBindProjectCanvas(projectRoot, parsed.data.title);
+        if (!created.ok) {
+          writeJson(res, 200, {
+            ok: false,
+            error: {
+              code: created.code,
+              message: redactSecrets(created.message),
+            },
+          });
+          return true;
+        }
         writeJson(res, 200, {
-          ok: false,
-          error: {
-            code: created.code,
-            message: redactSecrets(created.message),
+          ok: true,
+          data: {
+            action: "create" as const,
+            canvas: {
+              projectId: created.canvas.canvasId,
+              canvasId: created.canvas.canvasId,
+              title: created.canvas.title,
+              webUrl: created.canvas.webUrl,
+              boundAt: created.canvas.boundAt,
+              updatedAt: created.canvas.updatedAt,
+            },
           },
         });
         return true;
+      } catch (error: unknown) {
+        if (error instanceof CorruptDreaminaBindingsError) {
+          writeJson(res, 409, {
+            ok: false,
+            error: {
+              code: error.code,
+              message: redactSecrets(error.message),
+            },
+          });
+          return true;
+        }
+        throw error;
       }
-      writeJson(res, 200, {
-        ok: true,
-        data: {
-          action: "create" as const,
-          canvas: {
-            projectId: created.canvas.canvasId,
-            canvasId: created.canvas.canvasId,
-            title: created.canvas.title,
-            webUrl: created.canvas.webUrl,
-            boundAt: created.canvas.boundAt,
-            updatedAt: created.canvas.updatedAt,
-          },
-        },
-      });
-      return true;
     }
 
     try {

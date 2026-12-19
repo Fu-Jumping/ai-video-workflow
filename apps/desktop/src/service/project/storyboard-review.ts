@@ -1,5 +1,5 @@
 import path from "node:path";
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, realpath } from "node:fs/promises";
 
 import { effectiveKeyframeMode, effectiveMaxShotSeconds, effectiveWorkflowProfile } from "ai-video-workflow/lib/constants";
 import { readProjectConfig } from "ai-video-workflow/lib/project-config";
@@ -860,6 +860,7 @@ function segmentsOf(shot: ContentTreeShot, byKeyframe: Map<string, StoryboardCan
 
 export async function readStoryboardReview(projectRoot: string, snapshot: ProjectSnapshot): Promise<StoryboardReviewView> {
   const root = path.resolve(projectRoot);
+  const realRoot = await realpath(root).catch(() => root);
   const tree: ContentTree = await buildContentTree(root);
   const index = await loadMaterialIndex(root);
   const review = await readMediaReviewStore(root).catch((): { status: "missing"; needsRecheck: [] } => ({ status: "missing", needsRecheck: [] }));
@@ -940,7 +941,7 @@ export async function readStoryboardReview(projectRoot: string, snapshot: Projec
           previewSeen.add(previewId);
           let relativePath = "";
           if (ref.absolutePath) {
-            const rel = path.relative(root, ref.absolutePath);
+            const rel = path.relative(realRoot, ref.absolutePath);
             if (rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) {
               relativePath = rel.split(path.sep).join("/");
             }

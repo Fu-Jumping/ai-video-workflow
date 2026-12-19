@@ -536,7 +536,7 @@ export async function exportCroppedCover(params: {
 
   await withProjectWriteLock(projectRoot, async () => {
     await atomicWriteFile(targetAbs, croppedPng, {
-      allowedRoot: publishDir,
+      allowedRoot: realCoverRoot,
       mediaKind: "png",
     });
   });
@@ -579,7 +579,7 @@ export async function generateDedicatedMasterCover(params: {
 
   await withProjectWriteLock(projectRoot, async () => {
     await atomicWriteFile(targetAbs, png, {
-      allowedRoot: publishDir,
+      allowedRoot: realCoverRoot,
       mediaKind: "png",
     });
   });

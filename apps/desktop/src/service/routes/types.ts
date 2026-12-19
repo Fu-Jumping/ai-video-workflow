@@ -33,6 +33,51 @@ const MAX_BODY_BYTES = 1_000_000;
 
 export class BodyTooLargeError extends Error {}
 
+const MAX_DISCARD_BYTES = 64 * 1024 * 1024;
+const DISCARD_TIMEOUT_MS = 5_000;
+
+const swallowReqError = (): void => undefined;
+
+function keepErrorGuardUntilClose(req: IncomingMessage): void {
+  req.on("error", swallowReqError);
+  if (req.destroyed) return;
+  req.once("close", () => {
+    req.off("error", swallowReqError);
+  });
+}
+
+function discardOversizedRequestBody(req: IncomingMessage): void {
+  // Windows 下在客户端仍在写入大请求体时立即 destroy() 或发 connection: close 会触发 TCP RST，
+  // 导致 fetch 收到 ECONNRESET 而读不到 413 JSON。改为丢弃式排空（不缓存内存、限额 64MB / 5s）。
+  if (req.complete || req.destroyed) return;
+  let discarded = 0;
+  let closed = false;
+  const finishClose = (): void => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timer);
+    req.off("data", onDiscardData);
+    req.off("end", finishClose);
+    req.off("close", finishClose);
+    req.off("error", finishClose);
+    if (!req.complete && !req.destroyed) {
+      keepErrorGuardUntilClose(req);
+      req.destroy();
+    }
+  };
+  const onDiscardData = (chunk: Buffer): void => {
+    discarded += chunk.byteLength;
+    if (discarded > MAX_DISCARD_BYTES) finishClose();
+  };
+  const timer = setTimeout(finishClose, DISCARD_TIMEOUT_MS);
+  timer.unref?.();
+  req.on("data", onDiscardData);
+  req.once("end", finishClose);
+  req.once("close", finishClose);
+  req.once("error", finishClose);
+  req.resume();
+}
+
 export class RequestAbortedError extends Error {
   constructor(message = "请求连接已中断。") {
     super(message);
@@ -107,8 +152,9 @@ export function readBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promi
     const onData = (chunk: Buffer): void => {
       size += chunk.length;
       if (size > maxBytes) {
+        req.pause();
+        keepErrorGuardUntilClose(req);
         finishReject(new BodyTooLargeError());
-        req.destroy();
         return;
       }
       chunks.push(chunk);
@@ -149,6 +195,7 @@ export async function readParsedJsonBody(
   } catch (error: unknown) {
     if (error instanceof BodyTooLargeError) {
       writeJson(res, 413, { ok: false, error: { code: "payload-too-large", message: "请求体超过大小上限。" } });
+      discardOversizedRequestBody(req);
       return { ok: false };
     }
     if (error instanceof RequestAbortedError) {
@@ -176,6 +223,7 @@ export async function readEmptyJsonObjectBody(
   } catch (error: unknown) {
     if (error instanceof BodyTooLargeError) {
       writeJson(res, 413, { ok: false, error: { code: "payload-too-large", message: "请求体超过大小上限。" } });
+      discardOversizedRequestBody(req);
       return false;
     }
     if (error instanceof RequestAbortedError) {

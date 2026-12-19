@@ -170,9 +170,14 @@ class ManagedServiceChild implements ServiceChildHandle {
         );
       }
       const { ready, child } = await this.spawnAndAwaitReady(childScript);
-      await this.probeHealthUntilReady(ready.port, child);
-      if (this.closing || this.manualStopping || this.childProcess !== child) {
-        throw new Error("服务子进程在就绪前已停止");
+      try {
+        await this.probeHealthUntilReady(ready.port, child);
+        if (this.closing || this.manualStopping || this.childProcess !== child) {
+          throw new Error("服务子进程在就绪前已停止");
+        }
+      } catch (err) {
+        await this.killChildAwait(child).catch(() => undefined);
+        throw err;
       }
       this.lastPort = ready.port;
       this.lastTokenSource = ready.tokenSource;
@@ -259,7 +264,7 @@ class ManagedServiceChild implements ServiceChildHandle {
       this.diagnostic("service-stderr", { bytes: chunk.byteLength });
     });
     child.on("exit", (code, signal) => {
-      this.handleExit(code, signal);
+      this.handleExit(child, code, signal);
     });
     child.on("error", () => undefined);
     child.on("message", (message: unknown) => {
@@ -426,7 +431,8 @@ class ManagedServiceChild implements ServiceChildHandle {
     }
   }
 
-  private handleExit(code: number | null, signal: NodeJS.Signals | null): void {
+  private handleExit(child: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
+    if (this.childProcess !== child) return;
     this.childProcess = null;
     this.clearSteadyTimer();
     const wasReady = this.readyAt !== null;

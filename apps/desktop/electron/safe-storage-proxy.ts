@@ -49,6 +49,51 @@ class PayloadTooLargeError extends Error {}
 
 class RequestAbortedError extends Error {}
 
+const MAX_DISCARD_BYTES = 64 * 1024 * 1024;
+const DISCARD_TIMEOUT_MS = 5_000;
+
+const swallowReqError = (): void => undefined;
+
+function keepErrorGuardUntilClose(req: IncomingMessage): void {
+  req.on("error", swallowReqError);
+  if (req.destroyed) return;
+  req.once("close", () => {
+    req.off("error", swallowReqError);
+  });
+}
+
+function discardOversizedRequestBody(req: IncomingMessage): void {
+  // Windows 下在客户端仍在写入大请求体时立即 destroy() 或发 connection: close 会触发 TCP RST，
+  // 抹掉刚发出的 413 响应。改为丢弃式排空（不缓存内存、限额 64MB / 5s）。
+  if (req.complete || req.destroyed) return;
+  let discarded = 0;
+  let closed = false;
+  const finishClose = (): void => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timer);
+    req.off("data", onDiscardData);
+    req.off("end", finishClose);
+    req.off("close", finishClose);
+    req.off("error", finishClose);
+    if (!req.complete && !req.destroyed) {
+      keepErrorGuardUntilClose(req);
+      req.destroy();
+    }
+  };
+  const onDiscardData = (chunk: Buffer): void => {
+    discarded += chunk.byteLength;
+    if (discarded > MAX_DISCARD_BYTES) finishClose();
+  };
+  const timer = setTimeout(finishClose, DISCARD_TIMEOUT_MS);
+  timer.unref?.();
+  req.on("data", onDiscardData);
+  req.once("end", finishClose);
+  req.once("close", finishClose);
+  req.once("error", finishClose);
+  req.resume();
+}
+
 function readLimitedJson(req: IncomingMessage, maxBodyBytes: number): Promise<unknown> {
   return new Promise((resolve, reject) => {
     if (req.aborted || req.destroyed) {
@@ -88,8 +133,9 @@ function readLimitedJson(req: IncomingMessage, maxBodyBytes: number): Promise<un
       if (settled) return;
       total += chunk.byteLength;
       if (total > maxBodyBytes) {
+        req.pause();
+        keepErrorGuardUntilClose(req);
         finishReject(new PayloadTooLargeError());
-        req.destroy();
         return;
       }
       chunks.push(chunk);
@@ -168,6 +214,7 @@ export async function startSafeStorageProxy(options: SafeStorageProxyOptions): P
         } catch (error: unknown) {
           if (error instanceof PayloadTooLargeError) {
             writeJson(res, 413, { ok: false, error: "payload-too-large" });
+            discardOversizedRequestBody(req);
             return;
           }
           if (error instanceof RequestAbortedError) {

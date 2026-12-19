@@ -2062,6 +2062,7 @@ export function createDreaminaGenerationPlatform(
     },
 
     async createAndBindProjectCanvas(projectRoot, title, signal) {
+      await readDreaminaBindings(projectRoot);
       const canvasTitle = title?.trim() || path.basename(path.resolve(projectRoot)) || "AVW 项目画布";
       const res = await runner.canvasCreate({ title: canvasTitle, signal });
       if (!res.ok) {

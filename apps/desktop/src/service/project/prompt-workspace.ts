@@ -2987,6 +2987,7 @@ function buildStep5ShotViewSync(input: {
       input.overrideDraft.leadBinding !== undefined ||
       input.overrideDraft.overviewTask !== undefined ||
       input.overrideDraft.segmentLines !== undefined ||
+      input.overrideDraft.tailStyle !== undefined ||
       input.overrideDraft.referenceOrder !== undefined);
   const effectiveText =
     input.overrideDraft?.assembledPrompt !== undefined
@@ -3405,15 +3406,17 @@ export async function resolveStep4Conflict(
 
     let nextStamped: string;
     if (input.action === "reset-to-upstream") {
+      const defaultPlatform: "gpt-image-2" | "midjourney" =
+        config?.platforms?.image?.default === "midjourney" ? "midjourney" : "gpt-image-2";
       const upstreamBody = buildUpstreamStep4MdBody({
         shot,
         storyboardRelPath: seed.storyboardRelPath,
         keyframeId: seed.id,
         moment: seed.moment,
-        platform: currentView.platform,
+        platform: defaultPlatform,
         index,
         copyableOverride: currentView.upstreamText,
-        visualBodyOverride: seed.copyablePrompt || seed.prompt,
+        visualBodyOverride: stripCopyableAvoidTail(stripEntityRefSyntax(seed.copyablePrompt || seed.prompt)),
       });
       nextStamped = formatPromptFileWithHeader({
         body: upstreamBody,
@@ -3661,15 +3664,17 @@ export async function syncAutoPromptFiles(projectRoot: string, step: "step4" | "
           }
           if (!view.autoUpdatedFromUpstream && rawFile !== null) continue;
           await savePromptSnapshotUnlocked({ projectRoot, step: "step4", relPath, previousContent: rawFile });
+          const defaultPlatform: "gpt-image-2" | "midjourney" =
+            config?.platforms?.image?.default === "midjourney" ? "midjourney" : "gpt-image-2";
           const body = buildUpstreamStep4MdBody({
             shot,
             storyboardRelPath: seed.storyboardRelPath,
             keyframeId: seed.id,
             moment: seed.moment,
-            platform: view.platform,
+            platform: defaultPlatform,
             index,
             copyableOverride: view.upstreamText,
-            visualBodyOverride: seed.copyablePrompt || seed.prompt,
+            visualBodyOverride: stripCopyableAvoidTail(stripEntityRefSyntax(seed.copyablePrompt || seed.prompt)),
           });
           const stamped = formatPromptFileWithHeader({
             body,
