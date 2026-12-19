@@ -1,11 +1,13 @@
 import fs from "fs-extra";
 import path from "node:path";
 
+import { CliUserError } from "../cli-errors.js";
 import { CONTENT_ROOT_DIRECTORY } from "../constants.js";
 import {
   deriveProcessMediaDirectory,
   describeMediaFile,
   existingMediaVersions,
+  generationBatchesDirectory,
   mediaBatchRecordPath,
   mediaFileStem,
   mediaOutputDirectory,
@@ -154,18 +156,24 @@ export function referenceMediaIdentity(token: string, kind: LibTvAssetKind): Med
         : kind === "prop-image"
           ? "prop"
           : "transition";
-  const clean = token.replace(/^@/u, "");
+  const purpose =
+    kind === "character-triview"
+      ? "三视图"
+      : kind === "scene-image"
+        ? "场景图"
+        : kind === "prop-image"
+          ? "道具图"
+          : "衔接帧";
+  const rawClean = token.replace(/^@/u, "");
+  const stripped =
+    rawClean.length > purpose.length && rawClean.endsWith(purpose)
+      ? rawClean.slice(0, -purpose.length).replace(/_+$/u, "")
+      : rawClean;
+  const objectId = stripped || rawClean;
   return {
     category,
-    objectId: clean,
-    purpose:
-      kind === "character-triview"
-        ? "三视图"
-        : kind === "scene-image"
-          ? "场景图"
-          : kind === "prop-image"
-            ? "道具图"
-            : "衔接帧",
+    objectId,
+    purpose,
     mediaDir: deriveProcessMediaDirectory({ category })
   };
 }
@@ -312,7 +320,14 @@ export async function recordLibtvOutcome(projectRoot: string, args: RecordLibtvO
     createdAt: existing?.createdAt ?? now
   };
   void config;
-  const batchPath = path.join(projectRoot, ...mediaBatchRecordPath(record.identity, version).split("/"));
+  const batchesRoot = path.resolve(projectRoot, generationBatchesDirectory);
+  const batchPath = path.resolve(projectRoot, ...mediaBatchRecordPath(record.identity, version).split("/"));
+  const normBatchesRoot = process.platform === "win32" ? batchesRoot.toLowerCase() : batchesRoot;
+  const normBatchPath = process.platform === "win32" ? batchPath.toLowerCase() : batchPath;
+  const relBatch = path.relative(normBatchesRoot, normBatchPath);
+  if (!relBatch || relBatch === ".." || relBatch.startsWith(`..${path.sep}`) || path.isAbsolute(relBatch)) {
+    throw new CliUserError("生成批次记录路径越出允许目录：" + batchPath);
+  }
   await fs.ensureDir(path.dirname(batchPath));
   await fs.writeFile(batchPath, renderMediaBatchRecord(batch), "utf8");
 

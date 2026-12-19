@@ -11,6 +11,7 @@ import {
 } from "./agent-workspace.js";
 import { copyDirectory, writeFileIfMissing } from "./fs-utils.js";
 import { CliUserError } from "./cli-errors.js";
+import { resolvePackRoot } from "./paths.js";
 import { DEFAULT_PACK } from "./constants.js";
 import { assertCanSyncProject } from "./project-root.js";
 import type { Ide, SyncProjectOptions } from "./types.js";
@@ -307,7 +308,7 @@ async function syncIde(repoRoot: string, projectRoot: string, packRoot: string, 
 }
 
 export async function syncProject(options: SyncProjectOptions): Promise<void> {
-  const packRoot = path.join(options.repoRoot, "packs", options.pack);
+  const packRoot = resolvePackRoot(options.repoRoot, options.pack);
   if (!(await fs.pathExists(path.join(packRoot, "pack.yaml")))) {
     throw new CliUserError(
       `Pack not found: ${options.pack} (expected at ${packRoot}). Check the project's project.config.yaml pack field or run init with --pack <name>.`

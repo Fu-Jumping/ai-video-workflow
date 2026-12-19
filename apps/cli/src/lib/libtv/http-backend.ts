@@ -35,7 +35,7 @@ function findInPath(commandName: string, pathEnv: string): string | undefined {
   if (!pathEnv) return undefined;
   const extensions =
     process.platform === "win32" && !path.extname(commandName)
-      ? [commandName, `${commandName}.exe`, `${commandName}.cmd`, `${commandName}.bat`]
+      ? [`${commandName}.exe`, `${commandName}.cmd`, `${commandName}.bat`, commandName]
       : [commandName];
   for (const dir of pathEnv.split(path.delimiter)) {
     const trimmed = dir.trim();
@@ -107,7 +107,12 @@ function buildNodeData(
   left: string[] = [],
   leftUrls: Record<string, string> = {}
 ): Record<string, unknown> {
+  const existingParams =
+    data.params !== null && typeof data.params === "object" && !Array.isArray(data.params)
+      ? (data.params as Record<string, unknown>)
+      : {};
   const mergedParams: Record<string, unknown> = {
+    ...existingParams,
     ...(params ?? {}),
     ...(prompt !== undefined ? { prompt } : {})
   };
@@ -348,7 +353,9 @@ export class HttpLibTvBackend implements LibTvBackend {
       connections: connectionsCreate.length > 0 ? { create: connectionsCreate } : {}
     };
     await this.client.batchNodes(body);
-    const created = await this.getNode(input.projectUuid, input.name);
+    const created =
+      (await this.getNode(input.projectUuid, nodeKey)) ??
+      (await this.getNode(input.projectUuid, input.name));
     if (!created) {
       throw new CliUserError(`节点创建后未找到: ${input.name}`);
     }
@@ -372,14 +379,38 @@ export class HttpLibTvBackend implements LibTvBackend {
     const leftRemove = input.leftRemove ?? [];
     const rightRemove = input.rightRemove ?? [];
     const existingParams = (existing.data?.params ?? {}) as Record<string, unknown>;
-    const mergedParams = { ...existingParams, ...(input.params ?? {}) };
+    const mergedParams: Record<string, unknown> = { ...existingParams, ...(input.params ?? {}) };
     const prompt = input.prompt ?? (typeof existingParams.prompt === "string" ? existingParams.prompt : undefined);
-    const existingOrder = (existingParams.imageListOrder ?? existingParams.mixedListOrder ?? []) as string[];
-    const leftForRecord = leftAdd.length > 0 ? leftAdd : existingOrder;
+    const leftRemoveSet = new Set(leftRemove);
+    const rightRemoveSet = new Set(rightRemove);
+    const existingOrder =
+      Array.isArray(existingParams.imageListOrder) && existingParams.imageListOrder.length > 0
+        ? (existingParams.imageListOrder as string[])
+        : Array.isArray(existingParams.mixedListOrder)
+          ? (existingParams.mixedListOrder as string[])
+          : [];
+    const leftForRecord = [
+      ...new Set([
+        ...existingOrder.filter((id) => !leftRemoveSet.has(id)),
+        ...leftAdd
+      ])
+    ];
     const existingImageList = Array.isArray(existingParams.imageList) ? existingParams.imageList as Array<{ nodeId?: string; url?: string }> : [];
-    const leftUrls: Record<string, string> = { ...(input.leftUrls ?? {}) };
+    const leftUrls: Record<string, string> = {};
     for (const item of existingImageList) {
       if (item.nodeId && item.url) leftUrls[item.nodeId] = item.url;
+    }
+    Object.assign(leftUrls, input.leftUrls ?? {});
+    if (leftAdd.length > 0 || leftRemove.length > 0) {
+      if (leftForRecord.length === 0) {
+        mergedParams.imageList = [];
+        mergedParams.imageListOrder = [];
+        if (type === "video") {
+          mergedParams.mixedListOrder = [];
+        }
+      } else if (type === "video") {
+        mergedParams.imageList = leftForRecord.map((nodeId) => ({ nodeId, url: leftUrls[nodeId] ?? "" }));
+      }
     }
     const nodesUpdate = [
       buildNodeRecord({
@@ -404,9 +435,11 @@ export class HttpLibTvBackend implements LibTvBackend {
       ...leftAdd.map((source) => connectionRecord(source, existing.nodeKey)),
       ...rightAdd.map((target) => connectionRecord(existing.nodeKey, target))
     ];
-    const removeKeys = new Set([...leftRemove, ...rightRemove]);
-    const connectionsDelete = (detail.edges ?? [])
-      .filter((edge) => removeKeys.has(edge.source) || removeKeys.has(edge.target));
+    const connectionsDelete = (detail.edges ?? []).filter(
+      (edge) =>
+        (edge.target === existing.nodeKey && leftRemoveSet.has(edge.source)) ||
+        (edge.source === existing.nodeKey && rightRemoveSet.has(edge.target))
+    );
     const body = {
       projectUuid: input.projectUuid,
       nodes: { update: nodesUpdate },
@@ -509,7 +542,10 @@ export class HttpLibTvBackend implements LibTvBackend {
       connections: connectionsCreate.length > 0 ? { create: connectionsCreate } : {}
     };
     await this.client.batchNodes(body);
-    const created = (await this.listGroups(input.projectUuid, input.parentGroupNodeKey)).find((node) => node.name === input.name);
+    const groups = await this.listGroups(input.projectUuid, input.parentGroupNodeKey);
+    const created =
+      groups.find((node) => node.id === groupKey) ??
+      groups.find((node) => node.name === input.name);
     if (!created) {
       throw new CliUserError(`分组创建后未找到: ${input.name}`);
     }
@@ -567,8 +603,13 @@ export class HttpLibTvBackend implements LibTvBackend {
     const detail = await this.client.getProjectDetail(projectUuid);
     const summary = detail.nodes.find((candidate) => candidate.id === node.nodeKey || candidate.name === node.nodeKey);
     const updatedData: Record<string, unknown> = {
+      ...(summary?.data ?? {}),
       ...(node.data ?? {})
     };
+    const preservedParams =
+      updatedData.params !== null && typeof updatedData.params === "object" && !Array.isArray(updatedData.params)
+        ? (updatedData.params as Record<string, unknown>)
+        : undefined;
     if (typeof progress.taskResult === "string" && progress.taskResult) {
       try {
         const parsed = JSON.parse(progress.taskResult) as Record<string, unknown>;
@@ -603,6 +644,7 @@ export class HttpLibTvBackend implements LibTvBackend {
       type: summary?.type ?? node.nodeType,
       name: node.name,
       data: updatedData,
+      params: preservedParams,
       x: summary?.position?.x,
       y: summary?.position?.y,
       parentKey: ""

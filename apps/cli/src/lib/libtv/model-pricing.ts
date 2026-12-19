@@ -195,6 +195,19 @@ export function getModelPricing(modelKey: string): ModelPricingEntry | undefined
   return MODEL_PRICING_TABLE[resolved];
 }
 
+function parsePositiveDuration(raw: unknown): number | undefined {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw > 0 ? raw : undefined;
+  }
+  if (typeof raw === "string") {
+    const cleaned = raw.trim().replace(/(?:s|sec|secs|second|seconds|秒)$/iu, "").trim();
+    if (!cleaned) return undefined;
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }
+  return undefined;
+}
+
 export function estimateGenerationCredits(input: CreditEstimateInput): CreditEstimateResult {
   const pricing = getModelPricing(input.modelKey);
   if (!pricing) {
@@ -211,10 +224,14 @@ export function estimateGenerationCredits(input: CreditEstimateInput): CreditEst
   const qualityValue = settings.quality ?? catalogModel?.qualityDefault;
   const resMultiplier = lookupMultiplier(pricing.resolutionMultipliers, resolutionValue);
   const qualMultiplier = lookupMultiplier(pricing.qualityMultipliers, qualityValue);
+  const rawCount: unknown = input.count;
+  const hasExplicitCount =
+    rawCount !== undefined && rawCount !== null && rawCount !== "" && typeof rawCount !== "boolean";
+  const parsedCount = hasExplicitCount ? Number(rawCount) : Number.NaN;
   const count = Math.max(
     1,
-    Number.isFinite(Number(input.count))
-      ? Number(input.count)
+    Number.isFinite(parsedCount) && parsedCount > 0
+      ? parsedCount
       : catalogModel?.fixedCount
         ? (catalogModel.counts[0] ?? 4)
         : 1
@@ -238,10 +255,11 @@ export function estimateGenerationCredits(input: CreditEstimateInput): CreditEst
     catalogModel?.modality === "video"
       ? getVideoDurationSpec(catalogModel, catalogModel.supportedModes[0] ?? "text2video", settings).defaultVal || 5
       : 5;
-  const durationSeconds =
-    pricing.unit === "per-generation"
-      ? 1
-      : Math.max(1, Number(input.durationSeconds ?? settings.duration ?? defaultDuration));
+  const resolvedDuration =
+    parsePositiveDuration(input.durationSeconds) ??
+    parsePositiveDuration(settings.duration) ??
+    (Number.isFinite(defaultDuration) && defaultDuration > 0 ? defaultDuration : 5);
+  const durationSeconds = pricing.unit === "per-generation" ? 1 : Math.max(1, resolvedDuration);
   const soundMult =
     pricing.soundMultiplier && isSwitchOn(settings.enableSound) ? pricing.soundMultiplier : 1;
   const unitCredits = Math.max(

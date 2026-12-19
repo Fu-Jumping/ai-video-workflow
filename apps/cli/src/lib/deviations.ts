@@ -54,8 +54,14 @@ export function deviationScopeMatches(scope: string | undefined, issuePath: stri
   if (!issuePath) {
     return false;
   }
-  const normalizedScope = normalizePath(scope).split("#", 1)[0] ?? "";
-  const normalizedIssuePath = normalizePath(issuePath);
+  const normalizedScope = (normalizePath(scope).split("#", 1)[0] ?? "")
+    .trim()
+    .replace(/^\.\//u, "")
+    .replace(/\/+$/u, "");
+  if (!normalizedScope) {
+    return true;
+  }
+  const normalizedIssuePath = normalizePath(issuePath).trim().replace(/^\.\//u, "");
   return normalizedIssuePath === normalizedScope || normalizedIssuePath.startsWith(`${normalizedScope}/`);
 }
 
@@ -257,8 +263,12 @@ export async function setShotMode(
   if (current.issues.length > 0) {
     throw new Error(`${current.issues[0].code}: ${current.issues[0].message}`);
   }
-  const without = current.shots.filter((shot) => shot.id !== shotId);
-  const shots = [...without, { id: shotId, mode, ...(reason?.trim() ? { reason: reason.trim() } : {}) }];
+  const trimmedShotId = shotId.trim();
+  if (!trimmedShotId) {
+    throw new Error("Shot id must not be empty");
+  }
+  const without = current.shots.filter((shot) => shot.id !== trimmedShotId);
+  const shots = [...without, { id: trimmedShotId, mode, ...(reason?.trim() ? { reason: reason.trim() } : {}) }];
   await writeDeviations(projectRoot, current.deviations, current.mode, shots);
   return { ...current, shots };
 }

@@ -444,12 +444,21 @@ async function writeConfigFileAtomic(configPath: string, content: string): Promi
 /**
  * 按稳定生成目标 ID 写入或清除 libtv.targets 覆盖。保留项目配置的其它字段，写入前整体复验。
  */
+const LIBTV_TARGET_ID_PATTERN = /^[A-Za-z][A-Za-z0-9:_-]{0,80}$/u;
+const FORBIDDEN_TARGET_IDS = new Set(["__proto__", "constructor", "prototype"]);
+
 export async function setLibtvTargetOverride(
   projectRoot: string,
   targetId: string,
   override: { model: string; settings?: Record<string, unknown> } | null,
   currentAppVersion?: string
 ): Promise<ProjectConfigReadResult> {
+  if (!LIBTV_TARGET_ID_PATTERN.test(targetId) || FORBIDDEN_TARGET_IDS.has(targetId)) {
+    return {
+      config: null,
+      issues: [{ code: "invalid-project-config", message: `Invalid libtv targetId: ${targetId}`, path: "project.config.yaml" }]
+    };
+  }
   const configPath = path.join(projectRoot, "project.config.yaml");
   return enqueueConfigWrite(configPath, async () => {
     if (!(await fs.pathExists(configPath))) {

@@ -25,6 +25,8 @@ import {
   existingMediaVersions,
   formatMediaCandidate,
   formatMediaVersion,
+  generationBatchesDirectory,
+  isSafeMediaSegment,
   listMediaRecords,
   mediaBatchRecordPath,
   mediaCategoryLabels,
@@ -322,28 +324,36 @@ export async function resolveMediaIngestTarget(projectRoot: string, target: stri
     return videoMediaIdentity("shot-" + padShotToken(videoMatch[1]!), locations);
   }
   if (trimmed.startsWith("@")) {
-    if (trimmed.endsWith("三视图")) return referenceMediaIdentity(trimmed.slice(0, -3), "character-triview");
-    if (trimmed.endsWith("场景图")) return referenceMediaIdentity(trimmed.slice(0, -3), "scene-image");
-    if (trimmed.endsWith("参考图")) return referenceMediaIdentity(trimmed.slice(0, -3), "scene-image");
-    if (trimmed.endsWith("道具图")) return referenceMediaIdentity(trimmed.slice(0, -3), "prop-image");
-    if (trimmed.endsWith("风格图")) {
+    let refIdentity: MediaIdentity | undefined;
+    if (trimmed.endsWith("三视图")) refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), "character-triview");
+    else if (trimmed.endsWith("场景图")) refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), "scene-image");
+    else if (trimmed.endsWith("参考图")) refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), "scene-image");
+    else if (trimmed.endsWith("道具图")) refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), "prop-image");
+    else if (trimmed.endsWith("风格图")) {
       const cleanName = trimmed.slice(1, -3).trim();
       if (!cleanName) {
         throw new CliUserError("风格图目标名称不能为空，如 @水墨风格图。");
       }
-      return {
+      refIdentity = {
         category: "style",
         objectId: cleanName,
         purpose: "风格图",
         mediaDir: deriveProcessMediaDirectory({ category: "style" })
       };
+    } else if (trimmed.endsWith("衔接帧")) {
+      refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), "transition-frame");
     }
-    if (trimmed.endsWith("衔接帧")) return referenceMediaIdentity(trimmed.slice(0, -3), "transition-frame");
-    throw new CliUserError(
-      "无法识别参考素材目标「" +
-        trimmed +
-        "」；支持 @名称三视图、@名称场景图、@名称参考图、@名称道具图、@名称风格图、@名称衔接帧，或 类别:对象编号/用途。"
-    );
+    if (!refIdentity) {
+      throw new CliUserError(
+        "无法识别参考素材目标「" +
+          trimmed +
+          "」；支持 @名称三视图、@名称场景图、@名称参考图、@名称道具图、@名称风格图、@名称衔接帧，或 类别:对象编号/用途。"
+      );
+    }
+    if (!isSafeMediaSegment(refIdentity.objectId) || !isSafeMediaSegment(refIdentity.purpose)) {
+      throw new CliUserError("参考素材目标名称包含非法字符或路径段：" + trimmed);
+    }
+    return refIdentity;
   }
 
   const parsed = parseMediaIdentityKey(trimmed);
@@ -385,11 +395,32 @@ function groupedTargets(targets: string[], files: string[]): Array<{ target: str
   );
 }
 
-function safeArchivePath(projectRoot: string, relative: string): string {
+function safeArchivePath(projectRoot: string, relative: string, allowedRootRel?: string): string {
+  if (
+    !relative ||
+    relative.includes("\\") ||
+    /[\u0000-\u001f\u007f]/u.test(relative) ||
+    relative.startsWith("/") ||
+    /^[A-Za-z]:/u.test(relative) ||
+    relative.split("/").some((segment) => segment === "." || segment === "..")
+  ) {
+    throw new CliUserError("归档路径包含非法字符或目录段：" + relative);
+  }
   const root = path.resolve(projectRoot);
+  const allowedRoot = allowedRootRel
+    ? path.resolve(root, ...allowedRootRel.split("/").filter(Boolean))
+    : root;
   const absolute = path.resolve(root, ...relative.split("/").filter(Boolean));
-  if (absolute !== root && !absolute.startsWith(root + path.sep)) {
-    throw new CliUserError("归档路径越出项目目录：" + relative);
+  const normRoot = process.platform === "win32" ? root.toLowerCase() : root;
+  const normAllowed = process.platform === "win32" ? allowedRoot.toLowerCase() : allowedRoot;
+  const normAbsolute = process.platform === "win32" ? absolute.toLowerCase() : absolute;
+  const relToRoot = path.relative(normRoot, normAllowed);
+  if (relToRoot === ".." || relToRoot.startsWith(`..${path.sep}`) || path.isAbsolute(relToRoot)) {
+    throw new CliUserError("归档根目录越出项目目录：" + (allowedRootRel ?? ""));
+  }
+  const relToAllowed = path.relative(normAllowed, normAbsolute);
+  if (!relToAllowed || relToAllowed === ".." || relToAllowed.startsWith(`..${path.sep}`) || path.isAbsolute(relToAllowed)) {
+    throw new CliUserError("归档路径越出允许目录：" + relative);
   }
   return absolute;
 }
@@ -579,7 +610,7 @@ export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<Medi
       const fileName = stem + path.extname(sourcePath).toLowerCase();
 
       const relativePath = targetDir + "/" + fileName;
-      const archivePath = safeArchivePath(projectRoot, relativePath);
+      const archivePath = safeArchivePath(projectRoot, relativePath, targetDir);
       if (!dryRun) {
         await fs.ensureDir(targetDirAbs);
         await fs.copyFile(sourcePath, archivePath);
@@ -595,7 +626,7 @@ export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<Medi
         relativePath,
         archivePath,
         recordPath: mediaRecordPath(identity),
-        batchPath: safeArchivePath(projectRoot, mediaBatchRecordPath(identity, version)),
+        batchPath: safeArchivePath(projectRoot, mediaBatchRecordPath(identity, version), generationBatchesDirectory),
         ...(described ? { bytes: described.bytes, sha256: described.sha256 } : {})
       };
       items.push(item);

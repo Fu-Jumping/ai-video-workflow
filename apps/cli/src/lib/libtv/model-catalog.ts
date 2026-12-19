@@ -12143,7 +12143,8 @@ export function buildNormalizedParams(
     } else if (prop.component === "slider") {
       const min = Number(prop.min ?? 0);
       const max = Number(prop.max ?? 100);
-      const num = Number(val);
+      const isMissing = val === undefined || val === null || val === "" || typeof val === "boolean";
+      const num = isMissing ? Number.NaN : Number(val);
       out[key] = Number.isFinite(num) ? Math.max(min, Math.min(max, num)) : Number(prop.default ?? min);
     } else if (Array.isArray(prop.enum) && prop.enum.length > 0) {
       const hit = prop.enum.find((o) => String(o.value) === String(val));
@@ -12531,6 +12532,9 @@ export function validateModelSettings(
       return { valid: false, reason: modelKey + " 的 " + prop.label + " 不接受 " + String(value) };
     }
     if (prop.min !== undefined || prop.max !== undefined) {
+      if (value === "" || value === null || typeof value === "boolean") {
+        return { valid: false, reason: modelKey + " 的 " + prop.label + " 必须是有效数值" };
+      }
       const numeric = Number(value);
       if (
         !Number.isFinite(numeric) ||
@@ -12576,6 +12580,27 @@ export function validateModelSettings(
       return {
         valid: false,
         reason: ruleEval.notices[0] ?? (modelKey + " 在当前组合下不允许参数 " + field + "=" + String(supplied))
+      };
+    }
+  }
+  for (const [field, override] of Object.entries(ruleEval.overrides)) {
+    const supplied = settings[field];
+    if (supplied === undefined) continue;
+    if (supplied === "" || supplied === null || typeof supplied === "boolean") {
+      return {
+        valid: false,
+        reason: ruleEval.notices[0] ?? (modelKey + " 的参数 " + field + " 必须是有效数值")
+      };
+    }
+    const numeric = Number(supplied);
+    if (
+      !Number.isFinite(numeric) ||
+      (override.min !== undefined && numeric < override.min) ||
+      (override.max !== undefined && numeric > override.max)
+    ) {
+      return {
+        valid: false,
+        reason: ruleEval.notices[0] ?? (modelKey + " 在当前组合下参数 " + field + " 超出可用范围")
       };
     }
   }

@@ -402,11 +402,17 @@ export function verifySettingIds(documents: ReadonlyArray<{ relPath: string; con
   for (const doc of documents) {
     const parsed = parseSettingDocument(doc.content, doc.relPath);
     for (const issue of parsed.issues) issues.push(issue);
+    const seenInDoc = new Set<string>();
     for (const item of parsed.items) {
-      const all = [item.id, ...item.children.map((child) => child.id)].filter((id) => id.length > 0);
-      for (const id of all) {
-        if (!ID_PATTERN.test(id)) continue;
-        if (ids.has(id)) issues.push({ code: "duplicate-setting-id", message: `跨文件重复设定 ID ${id}`, path: doc.relPath, line: item.startLine });
+      const entries: Array<[string, number]> = [
+        [item.id, item.startLine],
+        ...item.children.map((child): [string, number] => [child.id, child.startLine])
+      ];
+      for (const [id, line] of entries) {
+        if (id.length === 0 || !ID_PATTERN.test(id)) continue;
+        if (seenInDoc.has(id)) continue;
+        seenInDoc.add(id);
+        if (ids.has(id)) issues.push({ code: "duplicate-setting-id", message: `跨文件重复设定 ID ${id}`, path: doc.relPath, line });
         else ids.add(id);
       }
     }

@@ -173,10 +173,11 @@ export async function verifyLibtvOrder(projectRoot: string, backend: LibTvBacken
       }
     }
     const placeholders = promptPlaceholders(typeof params.prompt === "string" ? params.prompt : "");
-    if (placeholders.length > 0 && placeholders.length !== order.length) {
+    const distinctPlaceholderCount = new Set(placeholders.map((p) => `${p.kind}:${p.index}`)).size;
+    if (distinctPlaceholderCount > 0 && distinctPlaceholderCount !== order.length) {
       issues.push({
         code: "order-placeholder-count-mismatch",
-        message: `${label}占位符数量(${placeholders.length})与引用顺序数量(${order.length})不一致: ${name}`,
+        message: `${label}占位符数量(${distinctPlaceholderCount})与引用顺序数量(${order.length})不一致: ${name}`,
         path: sourcePath
       });
     }

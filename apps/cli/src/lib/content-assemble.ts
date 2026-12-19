@@ -3012,10 +3012,17 @@ export async function checkContentConsistency(projectRoot: string): Promise<Cons
     overviewSpecs.push({ relPath: shot.relPath, name: BLOCK.shotSegments, body: renderShotSegments(shot) });
   }
 
+  const checkedMarkerPaths = new Set<string>();
+  const shotRelPaths = new Set(tree.shots.map((shot) => shot.relPath));
   for (const spec of overviewSpecs) {
     const absPath = path.join(projectRoot, spec.relPath);
     if (!(await fs.pathExists(absPath))) continue;
     const content = await fs.readFile(absPath, "utf8");
+    if (!shotRelPaths.has(spec.relPath) && !checkedMarkerPaths.has(spec.relPath)) {
+      checkedMarkerPaths.add(spec.relPath);
+      const parsedBlocks = parseContentBlocks(content, spec.relPath);
+      issues.push(...parsedBlocks.issues);
+    }
     const body = getContentBlockBody(content, spec.name);
     if (body === null) continue;
     const expected = stripTrailingNewlines(spec.body);
