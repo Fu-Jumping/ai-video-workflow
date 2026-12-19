@@ -895,7 +895,8 @@ const defaultMediaNotesBoilerplate =
   "生成成功和下载成功属于任务状态，不能顶替人工判断；审核与选用只由用户确认后写入。";
 
 function extractNotesSection(body: string): string | undefined {
-  const match = body.match(/(?:^|\n)##\s+说明\s*\n+([\s\S]*?)(?=\n##\s+|$)/u);
+  const normalized = body.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+  const match = normalized.match(/(?:^|\n)##\s+说明\s*\n+([\s\S]*?)(?=\n##\s+|$)/u);
   if (!match) return undefined;
   const text = match[1]!.trim();
   if (!text || text === defaultMediaNotesBoilerplate) return undefined;

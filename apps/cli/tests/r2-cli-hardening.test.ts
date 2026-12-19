@@ -237,6 +237,35 @@ describe("Round 2 CLI Core hardening", () => {
       { nodeId: "kf-1", url: "https://example.invalid/new-k1.png" },
       { nodeId: "kf-2", url: "https://example.invalid/new-k2.png" }
     ]);
+
+    // Removing the last remaining references clears imageList/imageListOrder/mixedListOrder to []
+    // and prefers non-empty mixedListOrder over imageListOrder for video nodes.
+    detail.nodes.push({
+      id: "video-2",
+      name: "v2",
+      type: "video",
+      position: { x: 0, y: 0 },
+      data: {
+        params: {
+          prompt: "test-2",
+          modeType: "mixed2video",
+          imageList: [{ nodeId: "ref-only", url: "https://example.invalid/only.png" }],
+          imageListOrder: ["stale-order"],
+          mixedListOrder: ["ref-only"]
+        }
+      }
+    });
+    detail.edges.push({ id: "e-only", source: "ref-only", target: "video-2" });
+    const cleared = await backend.updateNode({
+      projectUuid: "proj-1",
+      nodeKey: "video-2",
+      leftRemove: ["ref-only"]
+    });
+    const clearedParams = cleared.data?.params as Record<string, unknown>;
+    expect(clearedParams.imageList).toEqual([]);
+    expect(clearedParams.imageListOrder).toEqual([]);
+    expect(clearedParams.mixedListOrder).toEqual([]);
+    expect(detail.edges.some((edge) => edge.id === "e-only")).toBe(false);
   });
 
   it("P0-3: targets supports letter-suffixed shots and rejects unrecognized tokens instead of returning full plan", () => {
@@ -391,6 +420,8 @@ describe("Round 2 CLI Core hardening", () => {
     await writeMediaRecord(projectRoot, record);
     const parsedRoundTrip = parseMediaRecord(renderMediaRecord(record));
     expect(parsedRoundTrip?.notes).toBe("导演要求暖色调\n保留环境声");
+    const parsedCrLf = parseMediaRecord(renderMediaRecord(record).replace(/\n/gu, "\r\n"));
+    expect(parsedCrLf?.notes).toBe("导演要求暖色调\n保留环境声");
 
     const updated = await markShotVideoProgress({
       projectRoot,
@@ -536,9 +567,14 @@ describe("Round 2 CLI Core hardening", () => {
       }).valid
     ).toBe(false);
     expect(validateModelSettings("mj-v8.2", "text2image", { stylize: "" }).valid).toBe(false);
+    expect(validateModelSettings("mj-v8.2", "text2image", { stylize: "   " }).valid).toBe(false);
     expect(validateModelSettings("mj-v8.2", "text2image", { stylize: null }).valid).toBe(false);
     expect(validateModelSettings("mj-v8.2", "text2image", { stylize: false }).valid).toBe(false);
+    expect(
+      validateModelSettings("kling-v3-omni", "mixed2video", { duration: "   " }, { videoCount: 1 }).valid
+    ).toBe(false);
     expect(buildNormalizedParams(findImageModel("mj-v8.2"), "text2image", { stylize: "" }).stylize).toBe(100);
+    expect(buildNormalizedParams(findImageModel("mj-v8.2"), "text2image", { stylize: "   " }).stylize).toBe(100);
 
     const videoEstimate = estimateGenerationCredits({
       modelKey: "kling-v3-omni",
@@ -578,6 +614,25 @@ describe("Round 2 CLI Core hardening", () => {
     const parsed = parseSingleFileShot("内容/场-001/镜头组-001/镜头-001.md", markdown);
     expect(parsed.storyboards[0]?.document.segmentFields.shotSize).toBe("中景");
     expect(parsed.storyboards[0]?.document.segmentFields.durationSeconds).toBe(5);
+
+    const subheadingFallback = [
+      "# 镜头-002：回退测试",
+      "",
+      "## 分镜 1",
+      "",
+      "### 分镜信息",
+      "- 景别：特写",
+      "- 分镜时长：4秒",
+      "",
+      "### 视频提示词",
+      "```text",
+      "镜头2：手部特写。",
+      "```",
+      ""
+    ].join("\n");
+    const fallbackParsed = parseSingleFileShot("内容/场-001/镜头组-001/镜头-002.md", subheadingFallback);
+    expect(fallbackParsed.storyboards[0]?.document.segmentFields.shotSize).toBe("特写");
+    expect(fallbackParsed.storyboards[0]?.document.segmentFields.durationSeconds).toBe(4);
   });
 
   it("P1-10: checkContentConsistency reports corrupted overview block markers", async () => {
@@ -738,6 +793,9 @@ describe("Round 2 CLI Core hardening", () => {
   it("P2-3: deviations handles trailing slash scopes and rejects empty shotId", async () => {
     expect(deviationScopeMatches("03_分镜脚本/", "03_分镜脚本/镜头-001.md")).toBe(true);
     expect(deviationScopeMatches("./03_分镜脚本///", "03_分镜脚本/镜头-001.md")).toBe(true);
+    expect(deviationScopeMatches("/", "03_分镜脚本/镜头-001.md")).toBe(false);
+    expect(deviationScopeMatches("./", "03_分镜脚本/镜头-001.md")).toBe(false);
+    expect(deviationScopeMatches("#anchor", "03_分镜脚本/镜头-001.md")).toBe(false);
     const projectRoot = await makeTempDir("avw-r2-dev-");
     await expect(setShotMode(projectRoot, "   ", "minimal-video")).rejects.toThrow();
     expect((await readDeviations(projectRoot)).issues).toEqual([]);

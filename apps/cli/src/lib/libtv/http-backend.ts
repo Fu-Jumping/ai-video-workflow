@@ -383,12 +383,20 @@ export class HttpLibTvBackend implements LibTvBackend {
     const prompt = input.prompt ?? (typeof existingParams.prompt === "string" ? existingParams.prompt : undefined);
     const leftRemoveSet = new Set(leftRemove);
     const rightRemoveSet = new Set(rightRemove);
+    const mixedOrder = Array.isArray(existingParams.mixedListOrder)
+      ? (existingParams.mixedListOrder as string[])
+      : [];
+    const imageOrder = Array.isArray(existingParams.imageListOrder)
+      ? (existingParams.imageListOrder as string[])
+      : [];
     const existingOrder =
-      Array.isArray(existingParams.imageListOrder) && existingParams.imageListOrder.length > 0
-        ? (existingParams.imageListOrder as string[])
-        : Array.isArray(existingParams.mixedListOrder)
-          ? (existingParams.mixedListOrder as string[])
-          : [];
+      type === "video"
+        ? mixedOrder.length > 0
+          ? mixedOrder
+          : imageOrder
+        : imageOrder.length > 0
+          ? imageOrder
+          : mixedOrder;
     const leftForRecord = [
       ...new Set([
         ...existingOrder.filter((id) => !leftRemoveSet.has(id)),

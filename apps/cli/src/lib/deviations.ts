@@ -59,7 +59,7 @@ export function deviationScopeMatches(scope: string | undefined, issuePath: stri
     .replace(/^\.\//u, "")
     .replace(/\/+$/u, "");
   if (!normalizedScope) {
-    return true;
+    return false;
   }
   const normalizedIssuePath = normalizePath(issuePath).trim().replace(/^\.\//u, "");
   return normalizedIssuePath === normalizedScope || normalizedIssuePath.startsWith(`${normalizedScope}/`);

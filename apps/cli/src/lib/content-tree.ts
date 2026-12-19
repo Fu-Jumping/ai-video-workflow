@@ -1065,11 +1065,25 @@ export function parseSingleFileShot(
       });
     }
     const proseRanges = sectionRanges(proseWithoutCode);
-    const bodyRange =
-      proseRanges.find((range) => range.heading.includes("本段") && (range.heading.includes("正文") || range.heading.includes("画面"))) ??
-      { heading: segment.heading, level: 3, start: 0, bodyStart: 0, end: proseRanges[0]?.start ?? proseWithoutCode.length };
-    const segmentItems = parseSegmentItems(proseWithoutCode, bodyRange);
-    const { fields: segmentFields, ambiguous: ambiguousFields } = readSegmentFields(segmentItems);
+    const explicitBodyRange = proseRanges.find(
+      (range) => range.heading.includes("本段") && (range.heading.includes("正文") || range.heading.includes("画面"))
+    );
+    const beforeFirstHeading = {
+      heading: segment.heading,
+      level: 3,
+      start: 0,
+      bodyStart: 0,
+      end: proseRanges[0]?.start ?? proseWithoutCode.length
+    };
+    let segmentItems = parseSegmentItems(proseWithoutCode, explicitBodyRange ?? beforeFirstHeading);
+    let { fields: segmentFields, ambiguous: ambiguousFields } = readSegmentFields(segmentItems);
+    const hasParsedField = Object.values(segmentFields).some((value) =>
+      Array.isArray(value) ? value.length > 0 : value !== null && value !== undefined && value !== ""
+    );
+    if (!explicitBodyRange && !hasParsedField && proseRanges[0]) {
+      segmentItems = parseSegmentItems(proseWithoutCode, proseRanges[0]);
+      ({ fields: segmentFields, ambiguous: ambiguousFields } = readSegmentFields(segmentItems));
+    }
     storyboards.push({
       relPath,
       document: {

@@ -12143,7 +12143,11 @@ export function buildNormalizedParams(
     } else if (prop.component === "slider") {
       const min = Number(prop.min ?? 0);
       const max = Number(prop.max ?? 100);
-      const isMissing = val === undefined || val === null || val === "" || typeof val === "boolean";
+      const isMissing =
+        val === undefined ||
+        val === null ||
+        typeof val === "boolean" ||
+        (typeof val === "string" && val.trim() === "");
       const num = isMissing ? Number.NaN : Number(val);
       out[key] = Number.isFinite(num) ? Math.max(min, Math.min(max, num)) : Number(prop.default ?? min);
     } else if (Array.isArray(prop.enum) && prop.enum.length > 0) {
@@ -12532,7 +12536,11 @@ export function validateModelSettings(
       return { valid: false, reason: modelKey + " 的 " + prop.label + " 不接受 " + String(value) };
     }
     if (prop.min !== undefined || prop.max !== undefined) {
-      if (value === "" || value === null || typeof value === "boolean") {
+      if (
+        value === null ||
+        typeof value === "boolean" ||
+        (typeof value === "string" && value.trim() === "")
+      ) {
         return { valid: false, reason: modelKey + " 的 " + prop.label + " 必须是有效数值" };
       }
       const numeric = Number(value);
@@ -12586,7 +12594,11 @@ export function validateModelSettings(
   for (const [field, override] of Object.entries(ruleEval.overrides)) {
     const supplied = settings[field];
     if (supplied === undefined) continue;
-    if (supplied === "" || supplied === null || typeof supplied === "boolean") {
+    if (
+      supplied === null ||
+      typeof supplied === "boolean" ||
+      (typeof supplied === "string" && supplied.trim() === "")
+    ) {
       return {
         valid: false,
         reason: ruleEval.notices[0] ?? (modelKey + " 的参数 " + field + " 必须是有效数值")
