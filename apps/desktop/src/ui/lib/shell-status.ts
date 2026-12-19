@@ -219,10 +219,22 @@ interface ShellStatusCacheEntry {
   snapshot: ShellStatusSnapshot;
 }
 
+interface ReviewBadgeInFlightEntry {
+  promise: Promise<ReviewQueueView | null>;
+  refreshToken?: number;
+}
+
+interface ShellStatusInFlightEntry {
+  promise: Promise<ShellStatusSnapshot>;
+  refreshToken?: number;
+}
+
+let shellStatusRefreshSeq = 0;
+
 const reviewBadgeCacheByBridge = new WeakMap<object, Map<string, ReviewBadgeCacheEntry>>();
-const reviewBadgeInFlightByBridge = new WeakMap<object, Map<string, Promise<ReviewQueueView | null>>>();
+const reviewBadgeInFlightByBridge = new WeakMap<object, Map<string, ReviewBadgeInFlightEntry>>();
 const shellStatusCacheByBridge = new WeakMap<object, Map<string, ShellStatusCacheEntry>>();
-const shellStatusInFlightByBridge = new WeakMap<object, Map<string, Promise<ShellStatusSnapshot>>>();
+const shellStatusInFlightByBridge = new WeakMap<object, Map<string, ShellStatusInFlightEntry>>();
 const shellStatusLastFocusAtByBridge = new WeakMap<object, Map<string, number>>();
 
 function getBridgeScopedMap<T>(store: WeakMap<object, Map<string, T>>, bridge: object): Map<string, T> {
@@ -243,21 +255,27 @@ export function invalidateReviewBadgeCache(): void {
   shellStatusLastFocusAtByBridge.delete(window.desktop);
 }
 
-async function fetchReviewBadgeLight(scopeKey: string, force = false): Promise<ReviewQueueView | null> {
+async function fetchReviewBadgeLight(
+  scopeKey: string,
+  force = false,
+  refreshToken?: number,
+): Promise<ReviewQueueView | null> {
   if (typeof window === "undefined" || !window.desktop) return null;
   const bridge = window.desktop;
   const cache = getBridgeScopedMap(reviewBadgeCacheByBridge, bridge);
   const inFlight = getBridgeScopedMap(reviewBadgeInFlightByBridge, bridge);
 
+  const existing = inFlight.get(scopeKey);
   if (!force) {
     const hit = cache.get(scopeKey);
     if (hit && hit.expiresAt > Date.now()) {
       return hit.data;
     }
-    const existing = inFlight.get(scopeKey);
     if (existing) {
-      return existing;
+      return existing.promise;
     }
+  } else if (existing && refreshToken !== undefined && existing.refreshToken === refreshToken) {
+    return existing.promise;
   }
 
   const startedOpenRoot = getOpenSummary()?.projectRoot ?? null;
@@ -272,7 +290,7 @@ async function fetchReviewBadgeLight(scopeKey: string, force = false): Promise<R
         if (
           stillSameScope
           && reviewBadgeCacheByBridge.get(bridge) === cache
-          && inFlight.get(scopeKey) === promise
+          && inFlight.get(scopeKey)?.promise === promise
         ) {
           cache.set(scopeKey, { expiresAt: Date.now() + REVIEW_BADGE_TTL_MS, data: res });
         }
@@ -282,12 +300,12 @@ async function fetchReviewBadgeLight(scopeKey: string, force = false): Promise<R
     })
     .catch(() => null)
     .finally(() => {
-      if (inFlight.get(scopeKey) === promise) {
+      if (inFlight.get(scopeKey)?.promise === promise) {
         inFlight.delete(scopeKey);
       }
     });
 
-  inFlight.set(scopeKey, promise);
+  inFlight.set(scopeKey, { promise, refreshToken });
   return promise;
 }
 
@@ -295,20 +313,23 @@ async function fetchShellStatusCoalesced(
   bridge: object,
   scopeKey: string | null,
   force: boolean,
+  refreshToken?: number,
 ): Promise<ShellStatusSnapshot> {
   const cacheKey = scopeKey ?? "__open__";
   const cache = getBridgeScopedMap(shellStatusCacheByBridge, bridge);
   const inFlight = getBridgeScopedMap(shellStatusInFlightByBridge, bridge);
 
+  const existing = inFlight.get(cacheKey);
   if (!force) {
     const hit = cache.get(cacheKey);
     if (hit && hit.expiresAt > Date.now()) {
       return hit.snapshot;
     }
-    const existing = inFlight.get(cacheKey);
     if (existing) {
-      return existing;
+      return existing.promise;
     }
+  } else if (existing && refreshToken !== undefined && existing.refreshToken === refreshToken) {
+    return existing.promise;
   }
 
   const startedOpenRoot = getOpenSummary()?.projectRoot ?? null;
@@ -327,7 +348,7 @@ async function fetchShellStatusCoalesced(
 
     const [overviewRes, reviewRes, tasksRes, settingsRes] = await Promise.all([
       desktopClient.overview().catch(() => null),
-      fetchReviewBadgeLight(scopeKey, force),
+      fetchReviewBadgeLight(scopeKey, force, refreshToken),
       desktopClient.listTasks().catch(() => null),
       desktopClient.getAppSettings().catch(() => null),
     ]);
@@ -355,20 +376,21 @@ async function fetchShellStatusCoalesced(
     }
     return snapshot;
   })().finally(() => {
-    if (inFlight.get(cacheKey) === promise) {
+    if (inFlight.get(cacheKey)?.promise === promise) {
       inFlight.delete(cacheKey);
     }
   });
 
-  inFlight.set(cacheKey, promise);
+  inFlight.set(cacheKey, { promise, refreshToken });
   return promise;
 }
 
 /** 通知壳层立即重新拉取最新状态（如助手轮次完成或任务状态变更后）。 */
 export function refreshShellStatus(): void {
+  const token = ++shellStatusRefreshSeq;
   invalidateReviewBadgeCache();
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(SHELL_STATUS_REFRESH_EVENT));
+    window.dispatchEvent(new CustomEvent(SHELL_STATUS_REFRESH_EVENT, { detail: { token } }));
   }
 }
 
@@ -401,9 +423,9 @@ export function useShellStatus(projectRoot: string | null, route: ProjectRoute |
     let cancelled = false;
     let requestSeq = 0;
 
-    const load = async (force = false): Promise<void> => {
+    const load = async (force = false, refreshToken?: number): Promise<void> => {
       const seq = ++requestSeq;
-      const snapshot = await fetchShellStatusCoalesced(bridge, scopeKey, force);
+      const snapshot = await fetchShellStatusCoalesced(bridge, scopeKey, force, refreshToken);
       if (cancelled || seq !== requestSeq) return;
       setScoped({ key: scopeKey, snapshot });
     };
@@ -427,8 +449,9 @@ export function useShellStatus(projectRoot: string | null, route: ProjectRoute |
       getBridgeScopedMap(shellStatusCacheByBridge, bridge).delete(cacheKey);
       void load(false);
     };
-    const onExplicitRefresh = (): void => {
-      void load(true);
+    const onExplicitRefresh = (event: Event): void => {
+      const detail = (event as CustomEvent<{ token?: number }>).detail;
+      void load(true, detail?.token);
     };
 
     window.addEventListener("focus", onFocusRefresh);

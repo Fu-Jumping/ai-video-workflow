@@ -903,13 +903,16 @@ describe("Round 3 桌面 UI 加固回归", () => {
     installDesktopStub({ apiRequest: api });
 
     const { result } = renderHook(() => useShellStatus(PROJECT_A.projectRoot, "overview"));
+    const { result: secondResult } = renderHook(() => useShellStatus(PROJECT_A.projectRoot, "overview"));
     await waitFor(() => expect(queueCalls).toBe(1));
 
     act(() => {
       refreshShellStatus();
     });
-    await waitFor(() => expect(queueCalls).toBe(2));
+    // 同批次 refreshShellStatus 绕过旧在途请求，且两个订阅者合并为 1 次新请求（共 2 次）
     await waitFor(() => expect(result.current.pendingReviewCount).toBe(1));
+    await waitFor(() => expect(secondResult.current.pendingReviewCount).toBe(1));
+    expect(queueCalls).toBe(2);
 
     // 旧的在途请求迟到返回 0 条，不应覆盖刚刷出来的 1 条
     await act(async () => {
@@ -917,6 +920,7 @@ describe("Round 3 桌面 UI 加固回归", () => {
       await Promise.resolve();
     });
     expect(result.current.pendingReviewCount).toBe(1);
+    expect(secondResult.current.pendingReviewCount).toBe(1);
   });
 
   it("P2-10: GenerationExtensionHost 切换项目立即清空旧项目状态", async () => {
