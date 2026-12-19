@@ -1,7 +1,7 @@
 import fs from "fs-extra";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { assembleContentTree, stripGeneratedFileHash } from "../src/lib/content-assemble.js";
 import { createProject } from "../src/lib/init.js";
@@ -215,35 +215,41 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
 
     await fs.writeFile(coreAbs, "# 故事内核\n\n被外部改动后的 V1 正文。\n", "utf8");
 
-    // 传入大写扩展名 .MD 撤销（__unpushed__ 须正确规范化命中基线，绝不误删）
-    const res = await revertReviewFiles(projectRoot, {
-      batchId: UNPUSHED_BATCH_ID,
-      relPaths: ["01_概念策划/故事内核.MD"]
-    });
-    expect(res.revertedRelPaths).toEqual([coreRel]);
-    expect(await fs.pathExists(coreAbs)).toBe(true);
-    expect(await fs.readFile(coreAbs, "utf8")).toBe("# 故事内核\n\n原始基线 V0 正文。\n");
+    // 显式模拟 win32 平台验证大小写规范化防误删（Linux 区分大小写环境下同名不同大小写属于两个文件）
+    const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      // 传入大写扩展名 .MD 撤销（__unpushed__ 须正确规范化命中基线，绝不误删）
+      const res = await revertReviewFiles(projectRoot, {
+        batchId: UNPUSHED_BATCH_ID,
+        relPaths: ["01_概念策划/故事内核.MD"]
+      });
+      expect(res.revertedRelPaths).toEqual([coreRel]);
+      expect(await fs.pathExists(coreAbs)).toBe(true);
+      expect(await fs.readFile(coreAbs, "utf8")).toBe("# 故事内核\n\n原始基线 V0 正文。\n");
 
-    // 同样测试文件被删除后传入大写 .MD 撤销也能恢复，以及保留大写 .MD 不污染 manifest 重复键
-    await fs.unlink(coreAbs);
-    const restored = await revertReviewFiles(projectRoot, {
-      batchId: UNPUSHED_BATCH_ID,
-      relPaths: ["01_概念策划/故事内核.MD"]
-    });
-    expect(restored.revertedRelPaths).toEqual([coreRel]);
-    expect(await fs.readFile(coreAbs, "utf8")).toBe("# 故事内核\n\n原始基线 V0 正文。\n");
+      // 同样测试文件被删除后传入大写 .MD 撤销也能恢复，以及保留大写 .MD 不污染 manifest 重复键
+      await fs.unlink(coreAbs);
+      const restored = await revertReviewFiles(projectRoot, {
+        batchId: UNPUSHED_BATCH_ID,
+        relPaths: ["01_概念策划/故事内核.MD"]
+      });
+      expect(restored.revertedRelPaths).toEqual([coreRel]);
+      expect(await fs.readFile(coreAbs, "utf8")).toBe("# 故事内核\n\n原始基线 V0 正文。\n");
 
-    await fs.writeFile(coreAbs, "# 故事内核\n\n确认保留的 V2 正文。\n", "utf8");
-    const kept = await acceptReviewFiles(projectRoot, {
-      batchId: UNPUSHED_BATCH_ID,
-      relPaths: ["01_概念策划/故事内核.MD"]
-    });
-    expect(kept.acceptedRelPaths).toEqual([coreRel]);
-    const manifest = (await fs.readJson(
-      path.join(projectRoot, ".avw", "review-baseline", "manifest.json")
-    )) as { files: Record<string, unknown> };
-    expect(Object.keys(manifest.files)).toContain(coreRel);
-    expect(Object.keys(manifest.files)).not.toContain("01_概念策划/故事内核.MD");
+      await fs.writeFile(coreAbs, "# 故事内核\n\n确认保留的 V2 正文。\n", "utf8");
+      const kept = await acceptReviewFiles(projectRoot, {
+        batchId: UNPUSHED_BATCH_ID,
+        relPaths: ["01_概念策划/故事内核.MD"]
+      });
+      expect(kept.acceptedRelPaths).toEqual([coreRel]);
+      const manifest = (await fs.readJson(
+        path.join(projectRoot, ".avw", "review-baseline", "manifest.json")
+      )) as { files: Record<string, unknown> };
+      expect(Object.keys(manifest.files)).toContain(coreRel);
+      expect(Object.keys(manifest.files)).not.toContain("01_概念策划/故事内核.MD");
+    } finally {
+      platformSpy.mockRestore();
+    }
   });
 
   test("3. 伪装成 .md 的目录、符号链接/联接点与批次归属伪造全部被阻断", async () => {
