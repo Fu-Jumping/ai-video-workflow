@@ -192,11 +192,14 @@ export function ReferenceSlotBar({
               }}
               onDragEnd={() => setDragIndex(null)}
               onDragOver={(e) => {
-                if (!isLocked) e.preventDefault();
+                if (!isLocked && dragIndex !== null) e.preventDefault();
               }}
-              onDrop={() => {
-                if (!isLocked && dragIndex !== null && dragIndex !== index) {
-                  moveSlot(dragIndex, index);
+              onDrop={(e) => {
+                if (!isLocked && dragIndex !== null) {
+                  e.preventDefault();
+                  if (dragIndex !== index) {
+                    moveSlot(dragIndex, index);
+                  }
                 }
                 setDragIndex(null);
               }}
@@ -221,6 +224,7 @@ export function ReferenceSlotBar({
                   <img
                     src={previewSrc}
                     alt={slot.title}
+                    draggable={false}
                     className="h-9 w-9 shrink-0 rounded object-cover"
                   />
                 ) : null}

@@ -159,7 +159,7 @@ export function ProposalConfirmation({
         if (change.beforeStart > cursor) context.push(<span key={`before-${change.changeId}`} data-testid="proposal-unchanged-context">{anchor.slice(cursor, change.beforeStart)}</span>);
         context.push(<span key={change.changeId} data-testid="proposal-change" className="proposal-inline-change">
           <label className="proposal-inline-choice">
-            {!readOnly && <Checkbox checked={checked.has(change.changeId)} onChange={() => onToggle(change.changeId)} aria-label={`选择 ${path} 第${index + 1}处改动`} />}
+            {!readOnly && !isStale && <Checkbox checked={checked.has(change.changeId)} onChange={() => onToggle(change.changeId)} aria-label={`选择 ${path} 第${index + 1}处改动`} />}
             <span>第 {index + 1} 处</span>
           </label>
           <span className="proposal-inline-before"><span className="sr-only">原文：</span><del>{change.oldText}</del>{change.oldText === "" && <span>新增</span>}</span>

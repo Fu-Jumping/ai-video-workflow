@@ -230,6 +230,7 @@ export function OverviewPage() {
   const [health, setHealth] = useState<AutoHealthCheckResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [healthChecking, setHealthChecking] = useState(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [todoFilter, setTodoFilter] = useState<TodoFilterKind>("all");
   const [expandedScenes, setExpandedScenes] = useState<Set<string>>(() => new Set());
@@ -266,10 +267,12 @@ export function OverviewPage() {
     setDashboard(null);
     setHealth(null);
     setHealthDialogOpen(false);
+    setMoreMenuOpen(false);
     setTodoFilter("all");
     setError(null);
     setLoading(true);
     setRefreshing(false);
+    setHealthChecking(false);
     setHighlightedShotId(null);
     setExpandedScenes(new Set());
   }, [projectRoot]);
@@ -291,10 +294,27 @@ export function OverviewPage() {
         }
         if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
       }
-      const [dashboardData, healthData] = await Promise.all([
-        overviewGenerationClient.getOverviewDashboard(),
-        overviewGenerationClient.runAutoHealthCheck(),
-      ]);
+      setHealthChecking(true);
+      void overviewGenerationClient
+        .runAutoHealthCheck()
+        .then((healthData) => {
+          if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+          if (healthData !== null) {
+            setHealth(healthData);
+          }
+        })
+        .catch((healthError: unknown) => {
+          if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+          if (healthError instanceof ApiError && healthError.code === "not-open") {
+            navigate("open");
+          }
+        })
+        .finally(() => {
+          if (mountedRef.current && seq === loadSeqRef.current && rootRef.current === activeRoot) {
+            setHealthChecking(false);
+          }
+        });
+      const dashboardData = await overviewGenerationClient.getOverviewDashboard();
       if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
       setDashboard(dashboardData);
       const contextKey = `${activeRoot}::${dashboardData.projectName}`;
@@ -303,7 +323,6 @@ export function OverviewPage() {
         // 对齐原型：默认只展开前两场，其余收起。
         setExpandedScenes(new Set(dashboardData.scenes.slice(0, 2).map((scene) => scene.sceneId)));
       }
-      setHealth(healthData);
       void refreshShellStatus();
     } catch (caught: unknown) {
       if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
@@ -599,6 +618,50 @@ export function OverviewPage() {
       </div>
 
       <div className="overview-main">
+        {error !== null && (
+          <div
+            role="alert"
+            data-testid="overview-inline-error"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              padding: "8px 12px",
+              marginBottom: "12px",
+              borderRadius: "8px",
+              border: "1px solid color-mix(in oklab, var(--wb-danger) 44%, transparent)",
+              background: "var(--wb-danger-wash)",
+              color: "var(--wb-danger)",
+              fontSize: "13px",
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+              <AlertTriangle size={14} aria-hidden />
+              <span>{error.message}</span>
+            </span>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                data-testid="overview-inline-retry"
+                onClick={() => void loadAll(false)}
+              >
+                <RefreshCw size={12} aria-hidden />
+                <span>重试</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-icon-sm"
+                aria-label="关闭错误提示"
+                data-testid="overview-inline-error-dismiss"
+                onClick={() => setError(null)}
+              >
+                <X size={13} aria-hidden />
+              </button>
+            </div>
+          </div>
+        )}
         <section className="hero-band" aria-label="项目概况" data-testid="overview-hero">
           <div className="hero-left">
             <div className="hero-title-line">
@@ -1159,9 +1222,9 @@ export function OverviewPage() {
               )}
             </div>
             <div className="wb-dialog-foot">
-              <button type="button" className="btn btn-sm" disabled={refreshing} onClick={() => void loadAll(true)}>
+              <button type="button" className="btn btn-sm" disabled={refreshing || healthChecking} onClick={() => void loadAll(true)}>
                 <RefreshCw size={13} />
-                {refreshing ? "检查中…" : "重检"}
+                {refreshing || healthChecking ? "检查中…" : "重检"}
               </button>
               <button type="button" className="btn btn-primary btn-sm" onClick={() => setHealthDialogOpen(false)}>
                 关闭

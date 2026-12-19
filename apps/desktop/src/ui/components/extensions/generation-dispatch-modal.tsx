@@ -289,6 +289,7 @@ export function GenerationDispatchModal({
   const prevPromptRef = useRef<string>(prompt.trim());
   const hasQuotedOnceRef = useRef(false);
   const dispatchingRef = useRef(false);
+  const authBusyRef = useRef(false);
 
   const requestOpenExternal = useCallback((url: string | null | undefined, triggerEl?: HTMLElement | null): void => {
     if (!url) return;
@@ -304,6 +305,7 @@ export function GenerationDispatchModal({
 
   const cancelInlineDreaminaAuth = useCallback(async (clearUi: boolean): Promise<void> => {
     authWaitSeqRef.current += 1;
+    authBusyRef.current = false;
     const deviceCode = activeDeviceCodeRef.current;
     activeDeviceCodeRef.current = null;
     if (deviceCode) {
@@ -320,6 +322,7 @@ export function GenerationDispatchModal({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      authBusyRef.current = false;
       const pendingDeviceCode = activeDeviceCodeRef.current;
       activeDeviceCodeRef.current = null;
       if (pendingDeviceCode) {
@@ -360,7 +363,7 @@ export function GenerationDispatchModal({
           const chosenModel =
             (requestedKey ? items.find((item) => item.key === requestedKey) : undefined) ?? items[0]!;
           setModelKey(chosenModel.key);
-          if (chosenModel.modes.length > 0) {
+          if (Array.isArray(chosenModel.modes) && chosenModel.modes.length > 0) {
             setModeType((prev) => resolveModeForModel(prev, chosenModel.modes, status.providerId));
           }
         }
@@ -383,7 +386,7 @@ export function GenerationDispatchModal({
 
   // 模型或平台变化时，确保当前 modeType 始终落在 activeModel.modes 合法枚举内
   useEffect(() => {
-    if (!activeModel || activeModel.modes.length === 0) return;
+    if (!activeModel || !Array.isArray(activeModel.modes) || activeModel.modes.length === 0) return;
     const nextMode = resolveModeForModel(modeType, activeModel.modes, status.providerId);
     if (nextMode !== modeType) {
       setModeType(nextMode);
@@ -427,7 +430,10 @@ export function GenerationDispatchModal({
   }, [activeModel, duration]);
 
   const modeChoices = useMemo(() => {
-    const modelModes = (activeModel?.modes ?? []).map((raw) => raw.trim()).filter(Boolean);
+    const modelModes = (Array.isArray(activeModel?.modes) ? activeModel.modes : [])
+      .filter((raw): raw is string => typeof raw === "string")
+      .map((raw) => raw.trim())
+      .filter(Boolean);
     const map = new Map<string, string>();
     if (modelModes.length > 0) {
       for (const mode of modelModes) {
@@ -607,7 +613,8 @@ export function GenerationDispatchModal({
     );
 
   const handleInlineDreaminaAuth = async (): Promise<void> => {
-    if (isReadOnly) return;
+    if (isReadOnly || authBusyRef.current) return;
+    authBusyRef.current = true;
     const seq = ++authWaitSeqRef.current;
     activeDeviceCodeRef.current = null;
     setAuthBusy(true);
@@ -615,7 +622,12 @@ export function GenerationDispatchModal({
     setAuthChallenge(null);
     try {
       const started = await startDreaminaAuth();
-      if (!mountedRef.current || authWaitSeqRef.current !== seq) return;
+      if (!mountedRef.current || authWaitSeqRef.current !== seq) {
+        if (started.deviceCode) {
+          void cancelDreaminaAuth({ deviceCode: started.deviceCode }).catch(() => undefined);
+        }
+        return;
+      }
       if (started.status === "reused" || started.status === "logged_in") {
         setAuthMessage(started.message || "即梦已登录，正在自动重新计算报价…");
         onStatusRefresh?.();
@@ -653,6 +665,7 @@ export function GenerationDispatchModal({
     } finally {
       if (authWaitSeqRef.current === seq) {
         activeDeviceCodeRef.current = null;
+        authBusyRef.current = false;
         if (mountedRef.current) setAuthBusy(false);
       }
     }
@@ -846,7 +859,7 @@ export function GenerationDispatchModal({
                       const nextKey = event.target.value;
                       setModelKey(nextKey);
                       const matched = models.find((item) => item.key === nextKey);
-                      if (matched && matched.modes.length > 0) {
+                      if (matched && Array.isArray(matched.modes) && matched.modes.length > 0) {
                         setModeType((prev) => resolveModeForModel(prev, matched.modes, status.providerId));
                       }
                     }}

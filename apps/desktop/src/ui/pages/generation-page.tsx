@@ -58,6 +58,7 @@ import {
   resolveLedgerSummaryEstimated,
 } from "../lib/generation-display.js";
 import { getDesktopBridge } from "../lib/desktop.js";
+import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../lib/media-files.js";
 import { setSettingEntityHandoff } from "../lib/overview-generation-client.js";
 import { referencesClient } from "../lib/references-client.js";
@@ -71,21 +72,8 @@ import { generationClient } from "../lib/use-task-center.js";
 import { useSyncExternalStore } from "react";
 import "./generation-darkroom.css";
 
-function isImeComposing(event: { isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number } }): boolean {
-  return Boolean(
-    event.isComposing ||
-    event.nativeEvent?.isComposing ||
-    event.keyCode === 229 ||
-    event.nativeEvent?.keyCode === 229,
-  );
-}
-
 function countOpenModalDialogs(): number {
   return document.querySelectorAll('[role="dialog"][aria-modal="true"], dialog[open]').length;
-}
-
-function hasOpenModalDialog(): boolean {
-  return countOpenModalDialogs() > 0;
 }
 
 function readablePurposeLabel(purpose: string): string {
@@ -519,13 +507,13 @@ export function GenerationPage() {
       }
       const ledgerPromise = generationClient.ledger().then(
         (value) => {
-          if (seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+          if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
           setLedger(value);
           setLedgerError(null);
           setLedgerLoading(false);
         },
         (err: unknown) => {
-          if (seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+          if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
           setLedger(null);
           setLedgerError(err instanceof Error ? err.message : String(err));
           setLedgerLoading(false);
@@ -541,7 +529,7 @@ export function GenerationPage() {
           referencesClient.listTasks().catch(propagateNotOpen({ tasks: [] as TaskView[] })),
         ]);
 
-        if (seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+        if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
         const queueItems = queueRes?.items ?? [];
         setPickingItems(queueItems);
         const genTasks = (Array.isArray(tasksRes) ? tasksRes : (tasksRes.tasks ?? []))
@@ -586,14 +574,14 @@ export function GenerationPage() {
           return genTasks[0]?.id ?? null;
         });
       } catch (caught: unknown) {
-        if (seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+        if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
         if (caught instanceof ApiError && caught.code === "not-open") {
           navigate("open");
           return;
         }
         setBannerError(caught instanceof Error ? caught.message : String(caught));
       } finally {
-        if (seq === loadSeqRef.current && rootRef.current === activeRoot) setLoading(false);
+        if (mountedRef.current && seq === loadSeqRef.current && rootRef.current === activeRoot) setLoading(false);
       }
       await ledgerPromise;
     })();
@@ -804,33 +792,11 @@ export function GenerationPage() {
     setVideoDurationSec(selectedEntry.durationSec && selectedEntry.durationSec > 0 ? selectedEntry.durationSec : 5);
   }, [selectedEntry?.entryKey, showRejected]);
 
-  useEffect(() => {
-    setVideoPlaying(false);
-    setVideoTimeSec(0);
-    setDefectDraftInput("");
-  }, [selectedEntry?.entryKey, selectedCandIndex, showRejected]);
-
-  useEffect(() => {
-    if (visibleCandidates.length === 0) {
-      if (selectedCandIndex !== 0) setSelectedCandIndex(0);
-    } else if (selectedCandIndex >= visibleCandidates.length) {
-      setSelectedCandIndex(visibleCandidates.length - 1);
-    }
-  }, [visibleCandidates.length, selectedCandIndex]);
-
   const activeCandidate = visibleCandidates[selectedCandIndex] ?? visibleCandidates[0] ?? null;
-
-  const filteredTasks = useMemo(
-    () => tasks.filter((task) => taskMatchesFilter(task, taskFilter)),
-    [tasks, taskFilter],
-  );
-
-  const selectedTask = useMemo(
-    () => filteredTasks.find((t) => t.id === selectedTaskId)
-      ?? filteredTasks[0]
-      ?? null,
-    [filteredTasks, selectedTaskId],
-  );
+  const activeCandKey = activeCandidate ? `${activeCandidate.version}-${activeCandidate.candidate}` : null;
+  const activeCandidateKey = selectedEntry && activeCandidate ? `${selectedEntry.entryKey}::${activeCandKey}` : null;
+  const activeCandidateKeyRef = useRef<string | null>(activeCandidateKey);
+  activeCandidateKeyRef.current = activeCandidateKey;
 
   const pauseStageVideos = useCallback(() => {
     try {
@@ -847,6 +813,35 @@ export function GenerationPage() {
     }
     setVideoPlaying(false);
   }, []);
+
+  useEffect(() => {
+    pauseStageVideos();
+    setVideoTimeSec(0);
+  }, [selectedEntry?.entryKey, activeCandKey, showRejected, compareMode, pauseStageVideos]);
+
+  useEffect(() => {
+    setDefectDraftInput("");
+  }, [selectedEntry?.entryKey, activeCandKey, showRejected]);
+
+  useEffect(() => {
+    if (visibleCandidates.length === 0) {
+      if (selectedCandIndex !== 0) setSelectedCandIndex(0);
+    } else if (selectedCandIndex >= visibleCandidates.length) {
+      setSelectedCandIndex(visibleCandidates.length - 1);
+    }
+  }, [visibleCandidates.length, selectedCandIndex]);
+
+  const filteredTasks = useMemo(
+    () => tasks.filter((task) => taskMatchesFilter(task, taskFilter)),
+    [tasks, taskFilter],
+  );
+
+  const selectedTask = useMemo(
+    () => filteredTasks.find((t) => t.id === selectedTaskId)
+      ?? filteredTasks[0]
+      ?? null,
+    [filteredTasks, selectedTaskId],
+  );
 
   const openLightbox = useCallback(() => {
     pauseStageVideos();
@@ -935,16 +930,16 @@ export function GenerationPage() {
         version: cand.version,
         candidate: cand.candidate,
       });
-      if (rootRef.current !== startedRoot) return;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       setBannerNotice(`已选用 ${entry.objectLabel} · v${cand.version}-${cand.candidate}`);
       await loadWorkspaceData(true);
-      if (rootRef.current !== startedRoot) return;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       void refreshShellStatus();
     } catch (caught: unknown) {
-      if (rootRef.current !== startedRoot) return;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       setBannerError(caught instanceof Error ? caught.message : String(caught));
     } finally {
-      if (rootRef.current === startedRoot) {
+      if (mountedRef.current && rootRef.current === startedRoot) {
         actionBusyRef.current = false;
         setActionBusy(false);
       }
@@ -970,16 +965,16 @@ export function GenerationPage() {
         enabled: nextEnabled,
         ...(subtag ? { subtag } : {}),
       });
-      if (rootRef.current !== startedRoot) return;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       setBannerNotice(`${subtag ?? fileName} 已${nextEnabled ? "启用" : "停用"}`);
       await loadWorkspaceData(true);
-      if (rootRef.current !== startedRoot) return;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       void refreshShellStatus();
     } catch (caught: unknown) {
-      if (rootRef.current !== startedRoot) return;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       setBannerError(caught instanceof Error ? caught.message : String(caught));
     } finally {
-      if (rootRef.current === startedRoot) {
+      if (mountedRef.current && rootRef.current === startedRoot) {
         actionBusyRef.current = false;
         setActionBusy(false);
       }
@@ -1005,21 +1000,21 @@ export function GenerationPage() {
         candidate: cand.candidate,
         knownDefects: dedupedDefects,
       });
-      if (rootRef.current !== startedRoot) return false;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return false;
       setBannerNotice(
         res.knownDefects.length > 0
           ? `已标记 ${res.knownDefects.length} 项瑕疵`
           : "已清空瑕疵标记",
       );
       await loadWorkspaceData(true);
-      if (rootRef.current !== startedRoot) return false;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return false;
       return true;
     } catch (caught: unknown) {
-      if (rootRef.current !== startedRoot) return false;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return false;
       setBannerError(caught instanceof Error ? caught.message : String(caught));
       return false;
     } finally {
-      if (rootRef.current === startedRoot) {
+      if (mountedRef.current && rootRef.current === startedRoot) {
         actionBusyRef.current = false;
         setActionBusy(false);
       }
@@ -1038,8 +1033,9 @@ export function GenerationPage() {
       setBannerNotice("该瑕疵标签已存在");
       return;
     }
+    const startedTargetKey = `${entry.entryKey}::${cand.version}-${cand.candidate}`;
     const ok = await handleSaveCandidateDefects(entry, cand, [...existing, text]);
-    if (ok) {
+    if (ok && mountedRef.current && activeCandidateKeyRef.current === startedTargetKey) {
       setDefectDraftInput("");
     }
   };
@@ -1112,7 +1108,7 @@ export function GenerationPage() {
           category: ingestCategory,
           enable: ingestEnableVariants,
         });
-        if (rootRef.current !== startedRoot) return;
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
         setIngestOpen(false);
         setBannerNotice(
           `已导入 ${res.importedCount} 个素材${res.duplicateCount > 0 ? `，重复 ${res.duplicateCount} 个` : ""}`,
@@ -1123,22 +1119,22 @@ export function GenerationPage() {
           targets: [ingestTarget.trim()],
           files: effectiveIngestFiles,
         });
-        if (rootRef.current !== startedRoot) return;
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
         setIngestOpen(false);
         setIngestFilesList([]);
         setIngestManualPathInput("");
         setBannerNotice(`已导入 ${res.importedCount} 个素材至「${ingestTarget.trim()}」`);
       }
       await loadWorkspaceData(true);
-      if (rootRef.current !== startedRoot) return;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       void refreshShellStatus();
     } catch (caught: unknown) {
-      if (rootRef.current !== startedRoot) return;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       const msg = caught instanceof Error ? caught.message : String(caught);
       setIngestError(msg);
       setBannerError(msg);
     } finally {
-      if (rootRef.current === startedRoot) {
+      if (mountedRef.current && rootRef.current === startedRoot) {
         actionBusyRef.current = false;
         setActionBusy(false);
       }
@@ -1164,17 +1160,17 @@ export function GenerationPage() {
         candidate: cand.candidate,
         decision,
       });
-      if (rootRef.current !== startedRoot) return;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       const label = decision === "accepted" ? "已通过" : decision === "needs-recheck" ? "需重看" : "已淘汰";
       setBannerNotice(`${entry.objectLabel} · ${label}`);
       await loadWorkspaceData(true);
-      if (rootRef.current !== startedRoot) return;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       void refreshShellStatus();
     } catch (caught: unknown) {
-      if (rootRef.current !== startedRoot) return;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       setBannerError(caught instanceof Error ? caught.message : String(caught));
     } finally {
-      if (rootRef.current === startedRoot) {
+      if (mountedRef.current && rootRef.current === startedRoot) {
         actionBusyRef.current = false;
         setActionBusy(false);
       }
@@ -1182,7 +1178,6 @@ export function GenerationPage() {
   };
 
   // Video Transport controls (single-stage + compare-grid synchronized scrubbing/playback)
-  const activeCandKey = activeCandidate ? `${activeCandidate.version}-${activeCandidate.candidate}` : null;
   const getActiveVideoTargets = (): HTMLVideoElement[] => {
     if (compareMode) {
       const activeEl = activeCandKey ? compareVideoRefs.current.get(activeCandKey) ?? null : null;
@@ -1203,15 +1198,33 @@ export function GenerationPage() {
     if (targets.length === 0) return;
     const primary = targets[0]!;
     const shouldPlay = primary.paused;
-    for (const el of targets) {
-      if (shouldPlay) {
-        void el.play?.()?.catch?.(() => undefined);
-      } else {
+    if (!shouldPlay) {
+      for (const el of targets) {
         el.pause?.();
+        if (compareMode && !compareVideoSync) break;
       }
-      if (compareMode && !compareVideoSync) break;
+      setVideoPlaying(false);
+      return;
     }
-    setVideoPlaying(shouldPlay);
+    const toggleCandKey = activeCandidateKeyRef.current;
+    const toggleCompareMode = compareMode;
+    setVideoPlaying(true);
+    for (let i = 0; i < targets.length; i += 1) {
+      const el = targets[i]!;
+      try {
+        const result = el.play?.();
+        if (result && typeof result.then === "function") {
+          void result.catch(() => {
+            if (i === 0 && mountedRef.current && activeCandidateKeyRef.current === toggleCandKey) {
+              setVideoPlaying(false);
+            }
+          });
+        }
+      } catch {
+        if (i === 0) setVideoPlaying(false);
+      }
+      if (toggleCompareMode && !compareVideoSync) break;
+    }
   };
 
   const handleVideoSeek = (rawTime: number) => {
@@ -1251,29 +1264,29 @@ export function GenerationPage() {
     try {
       if (kind === "redownload") {
         await referencesClient.redownloadTask(taskId);
-        if (rootRef.current !== startedRoot) return;
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
         setBannerNotice("已开始免费重下");
       } else if (kind === "recheck") {
         await referencesClient.recheckRemoteTask(taskId);
-        if (rootRef.current !== startedRoot) return;
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
         setBannerNotice("已重查远端状态");
       } else if (kind === "retry") {
         await referencesClient.retryFailedTask(taskId);
-        if (rootRef.current !== startedRoot) return;
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
         setBannerNotice("已重新排队");
       } else {
         await desktopClient.cancelTask(taskId);
-        if (rootRef.current !== startedRoot) return;
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
         setBannerNotice("已停止本端跟踪");
       }
       await loadWorkspaceData(true);
-      if (rootRef.current !== startedRoot) return;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       void refreshShellStatus();
     } catch (caught: unknown) {
-      if (rootRef.current !== startedRoot) return;
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
       setBannerError(caught instanceof Error ? caught.message : String(caught));
     } finally {
-      if (rootRef.current === startedRoot) {
+      if (mountedRef.current && rootRef.current === startedRoot) {
         actionBusyRef.current = false;
         setActionBusy(false);
       }
@@ -1435,7 +1448,12 @@ export function GenerationPage() {
                   aria-pressed={!compareMode}
                   aria-label="上大下排审片台"
                   title="上大下排"
-                  onClick={() => setCompareMode(false)}
+                  onClick={() => {
+                    if (compareMode) {
+                      pauseStageVideos();
+                      setCompareMode(false);
+                    }
+                  }}
                 >
                   <Layers size={14} />
                 </button>
@@ -1446,7 +1464,10 @@ export function GenerationPage() {
                   aria-label="多版均分并排"
                   title="均分并排"
                   data-testid="gen-compare-toggle"
-                  onClick={() => setCompareMode((v) => !v)}
+                  onClick={() => {
+                    pauseStageVideos();
+                    setCompareMode((v) => !v);
+                  }}
                 >
                   <Columns2 size={14} />
                 </button>
@@ -2087,6 +2108,8 @@ export function GenerationPage() {
                                     if (Number.isFinite(dur) && dur > 0) setVideoDurationSec(dur);
                                   }}
                                   onTimeUpdate={(event) => setVideoTimeSec(event.currentTarget.currentTime)}
+                                  onPlay={() => setVideoPlaying(true)}
+                                  onPause={() => setVideoPlaying(false)}
                                   onEnded={() => setVideoPlaying(false)}
                                 />
                               ) : (

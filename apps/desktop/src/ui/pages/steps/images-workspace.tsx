@@ -523,17 +523,18 @@ export function ImagesWorkspace({
 
   useEffect(() => {
     if (!narrow || (!leftDrawer && !rightDrawer)) return;
-    if (conflictOpen || libraryPickerOpen || cropTarget !== null || lightboxState !== null || navConfirmProceed !== null) return;
+    if (conflictOpen || cropTarget !== null || lightboxState !== null || navConfirmProceed !== null) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeComposing(event)) return;
       if (event.key === "Escape" && !hasOpenModalDialog()) {
+        setLibraryPickerOpen(false);
         setLeftDrawer(false);
         setRightDrawer(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [narrow, leftDrawer, rightDrawer, conflictOpen, libraryPickerOpen, cropTarget, lightboxState, navConfirmProceed]);
+  }, [narrow, leftDrawer, rightDrawer, conflictOpen, cropTarget, lightboxState, navConfirmProceed]);
 
   // projectRoot 切换时同步归位全部本地状态并置 loading=true，防旧项目残影闪烁
   if (prevRootRef.current !== projectRoot) {
@@ -580,6 +581,8 @@ export function ImagesWorkspace({
     setCropTarget(null);
     setLightboxState(null);
     setNavConfirmProceed(null);
+    setLeftDrawer(false);
+    setRightDrawer(false);
   }
 
   const stashKey = `step4:${projectRoot}:${activeShotId}:${activeKeyframeId}`;
@@ -1272,15 +1275,18 @@ export function ImagesWorkspace({
     void syncReferenceSlots(next);
   };
 
-  const handleCropCompleted = (updatedItem: ReferenceViewItem) => {
+  const handleCropCompleted = (
+    updatedItem: ReferenceViewItem,
+    crop?: { id: string; relativePath: string; sha256: string },
+  ) => {
     if (isReadOnly || !draft || !cropTarget) return;
-    const latestCrop = updatedItem.crops.at(-1);
+    const appliedCrop = crop ?? updatedItem.crops.at(-1);
     const nextSlots = draft.referenceOrder.map((s, idx) => {
       if (idx !== cropTarget.slotIndex) return s;
       return {
         ...s,
         referenceId: updatedItem.id,
-        ...(latestCrop ? { cropId: latestCrop.id, path: latestCrop.relativePath, sha256: latestCrop.sha256 } : {}),
+        ...(appliedCrop ? { cropId: appliedCrop.id, path: appliedCrop.relativePath, sha256: appliedCrop.sha256 } : {}),
       };
     });
     setWorkspace((prev) => {
@@ -2404,6 +2410,7 @@ export function ImagesWorkspace({
                             if (!next.manualFullPromptEdited) {
                               next.assembledPrompt = computeLiveStep4PromptText(workspace, activeKf, next);
                             }
+                            previewSeqRef.current += 1;
                             commitDraft(next);
                             markDirty(true);
                           }}

@@ -529,15 +529,16 @@ export function VideosWorkspace({
 
   useEffect(() => {
     if (!narrow || (!leftDrawer && !rightDrawer)) return;
-    if (conflictOpen || libraryPickerOpen || cropTarget !== null || navConfirmProceed !== null) return;
+    if (conflictOpen || cropTarget !== null || navConfirmProceed !== null) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || isImeComposing(event) || hasOpenModalDialog()) return;
+      setLibraryPickerOpen(false);
       setLeftDrawer(false);
       setRightDrawer(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [narrow, leftDrawer, rightDrawer, conflictOpen, libraryPickerOpen, cropTarget, navConfirmProceed]);
+  }, [narrow, leftDrawer, rightDrawer, conflictOpen, cropTarget, navConfirmProceed]);
 
   if (prevRootRef.current !== projectRoot) {
     prevRootRef.current = projectRoot;
@@ -580,6 +581,8 @@ export function VideosWorkspace({
     setConflictOpen(false);
     setCropTarget(null);
     setNavConfirmProceed(null);
+    setLeftDrawer(false);
+    setRightDrawer(false);
   }
 
   const stashKey = `step5:${projectRoot}:${activeShotId}`;
@@ -1135,15 +1138,18 @@ export function VideosWorkspace({
     void syncReferenceSlots(next);
   };
 
-  const handleCropCompleted = (updatedItem: ReferenceViewItem) => {
+  const handleCropCompleted = (
+    updatedItem: ReferenceViewItem,
+    crop?: { id: string; relativePath: string; sha256: string },
+  ) => {
     if (isReadOnly || !draft || !cropTarget) return;
-    const latestCrop = updatedItem.crops.at(-1);
+    const appliedCrop = crop ?? updatedItem.crops.at(-1);
     const nextSlots = draft.referenceOrder.map((s, idx) => {
       if (idx !== cropTarget.slotIndex) return s;
       return {
         ...s,
         referenceId: updatedItem.id,
-        ...(latestCrop ? { cropId: latestCrop.id, path: latestCrop.relativePath, sha256: latestCrop.sha256 } : {}),
+        ...(appliedCrop ? { cropId: appliedCrop.id, path: appliedCrop.relativePath, sha256: appliedCrop.sha256 } : {}),
       };
     });
     setWorkspace((prev) => {
@@ -2289,6 +2295,7 @@ export function VideosWorkspace({
                               if (!next.manualFullPromptEdited) {
                                 next.assembledPrompt = computeLiveStep5PromptText(activeShot, next);
                               }
+                              previewSeqRef.current += 1;
                               commitDraft(next);
                               markDirty(true);
                             }}
