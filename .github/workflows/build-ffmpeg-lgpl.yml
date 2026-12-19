@@ -382,11 +382,13 @@ jobs:
 
       - name: Install dependencies and package unpacked Windows app
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           pnpm install --frozen-lockfile
           pnpm audit:public-release:strict
           pnpm --filter ./apps/cli build
           pnpm desktop:build
-          pnpm --filter avw-desktop exec electron-builder --win --dir --x64 -c.electronDownload.mirror=https://github.com/electron/electron/releases/download/
+          pnpm --filter avw-desktop exec electron-builder --win --dir --x64 --publish never --config.electronDownload.mirror=https://github.com/electron/electron/releases/download/
 
       - name: Run strict packaging audit (requiring FFmpeg binaries and fonts)
         run: node apps/desktop/scripts/run-packaging-audit.mjs --dir apps/desktop/release/win-unpacked --require-ffmpeg-binaries
@@ -396,7 +398,8 @@ jobs:
           FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
         run: |
           $ErrorActionPreference = "Stop"
-          pnpm --filter avw-desktop exec electron-builder --win nsis --x64 --prepackaged release/win-unpacked
+          $PSNativeCommandUseErrorActionPreference = $true
+          pnpm --filter avw-desktop exec electron-builder --win nsis --x64 --publish never --prepackaged release/win-unpacked
 
           $desktopPkg = Get-Content "apps/desktop/package.json" -Raw | ConvertFrom-Json
           $pkgVersion = $desktopPkg.version
