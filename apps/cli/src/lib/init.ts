@@ -8,14 +8,25 @@ import {
   CONTENT_SHOT_OVERVIEW_FILE,
   CONTENT_STORYBOARD_OVERVIEW_FILE,
   DECISION_LOG_FILE,
+  DEFAULT_ASPECT_RATIO,
+  DEFAULT_FPS,
+  DEFAULT_LIBTV_CONCURRENCY,
+  DEFAULT_LIBTV_IMAGE_MODEL,
+  DEFAULT_LIBTV_VIDEO_MODEL,
+  DEFAULT_MIN_APP_VERSION,
   DEFAULT_PACK,
   DEFAULT_VIDEO_PLATFORM,
+  DEFAULT_WORKFLOW_PROFILE,
+  PROJECT_FORMAT_VERSION,
   SCRIPT_FILE,
   STEP0_FILES,
+  STEP6_EDL_FILE,
   STEP6_FILES,
+  STEP6_PACKAGING_DIR,
   STEP7_FILES,
   STEP_DIR_BY_NUMBER,
   STORY_KERNEL_FILE,
+  TRANSITION_FRAMES_DIR,
   activeStepDirs
 } from "./constants.js";
 import { assembleContentTree } from "./content-assemble.js";
@@ -33,13 +44,22 @@ import {
 } from "./media-records.js";
 import { validateSafeDirectoryName } from "./name-validation.js";
 import { packRootExists, resolvePackRoot, resolveRepoRoot } from "./paths.js";
+import { readProjectConfig } from "./project-config.js";
 import { assertCanInitializeProject } from "./project-root.js";
+import { initOrReadReviewBaseline } from "./review-queue.js";
 import { sharedAgentDocsReadmePath } from "./agent-workspace.js";
 import { syncProject } from "./sync.js";
-import type { CreateProjectOptions, ProjectConfig, StartFromMode } from "./types.js";
+import type { CreateProjectOptions, KeyframeMode, ProjectConfig, StartFromMode, WorkflowProfile } from "./types.js";
 import { stringifyYaml } from "./yaml.js";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+const FREE_DRAW_SANDBOX_FILE = "01_自由抽卡沙盒.md";
+
+export interface ExtendedCreateProjectOptions extends CreateProjectOptions {
+  profile?: WorkflowProfile;
+  keyframeMode?: KeyframeMode;
+  aspectRatio?: string;
+}
 
 function normalizeStartFrom(startFrom: StartFromMode | undefined): StartFromMode {
   return startFrom ?? "research";
@@ -63,7 +83,13 @@ async function readPackTemplate(repoRoot: string, pack: string, templateRelPath:
   return fs.readFile(officialPath, "utf8");
 }
 
-async function seedProjectDirectories(repoRoot: string, projectRoot: string, startFrom: StartFromMode, pack: string): Promise<void> {
+async function seedProjectDirectories(
+  repoRoot: string,
+  projectRoot: string,
+  startFrom: StartFromMode,
+  pack: string,
+  profile: WorkflowProfile = DEFAULT_WORKFLOW_PROFILE
+): Promise<void> {
   const config: ProjectConfig = {
     pack: "official-ai-video",
     ide: "codex",
@@ -77,7 +103,8 @@ async function seedProjectDirectories(repoRoot: string, projectRoot: string, sta
       },
       enhanced_flow: {
         enabled: true
-      }
+      },
+      profile
     }
   };
   for (const dir of activeStepDirs(config)) {
@@ -87,21 +114,28 @@ async function seedProjectDirectories(repoRoot: string, projectRoot: string, sta
   for (const dir of mediaProjectDirectories) {
     await fs.ensureDir(path.join(projectRoot, dir));
   }
+  await fs.ensureDir(path.join(projectRoot, TRANSITION_FRAMES_DIR));
+  await fs.ensureDir(path.join(projectRoot, STEP6_PACKAGING_DIR));
   await writeSeededFile(
     path.join(projectRoot, mediaRecordsDirectory, mediaRecordGuideFileName),
     await readPackTemplate(repoRoot, pack, path.join(mediaRecordsDirectory, mediaRecordGuideFileName))
   );
   // 工作记录（C4／C6）：说明、修改提案模板与交接模板随项目一起播种。提案模板放在
   // 「修改提案/」而不是「待确认/」：放进待确认会被误当成一份真的待确认提案。
+  // 敏捷模式（workflow.profile: agile）不强制预置重型 SHA-256 修改提案模板，按需创建即可。
   const workRecordSeeds = [
     {
       templatePath: path.join(workRecordsDirectory, workRecordGuideFileName),
       targetPath: path.join(workRecordsDirectory, workRecordGuideFileName)
     },
-    {
-      templatePath: path.join(workRecordsDirectory, "修改提案", workRecordProposalTemplateFileName),
-      targetPath: path.join(workRecordsDirectory, "修改提案", workRecordProposalTemplateFileName)
-    },
+    ...(profile === "agile"
+      ? []
+      : [
+          {
+            templatePath: path.join(workRecordsDirectory, "修改提案", workRecordProposalTemplateFileName),
+            targetPath: path.join(workRecordsDirectory, "修改提案", workRecordProposalTemplateFileName)
+          }
+        ]),
     {
       templatePath: path.join(workRecordHandoverDirectory, workRecordHandoverTemplateFileName),
       targetPath: path.join(workRecordHandoverDirectory, workRecordHandoverTemplateFileName)
@@ -110,16 +144,14 @@ async function seedProjectDirectories(repoRoot: string, projectRoot: string, sta
   for (const seed of workRecordSeeds) {
     await writeSeededFile(path.join(projectRoot, seed.targetPath), await readPackTemplate(repoRoot, pack, seed.templatePath));
   }
-  // 03 只留内容树索引（规范 §9.3.2）：新建项目一律声明 content.format_version，镜头组
-  // 描述的唯一来源是 内容/场-XXX/镜头组-XXX/00_镜头组总览.md，所以这里不再往 03 下播种
-  // 00_镜头组说明.md，也不留空的 镜头组-001 目录（留空目录只会让人以为该往里放正文）。
-  // packs 的 templates/03_分镜脚本/镜头组说明.md 仍然保留：旧格式项目与迁移流程还要用它。
+  // 03 只留内容树索引（规范 §9.3.2）：新建项目一律声明 formatVersion 与 content.format_version，
+  // 镜头组描述的唯一来源是 内容/场-XXX/镜头组-XXX/00_镜头组总览.md，不在 03 下留空组目录。
   for (const step of [4, 5]) {
     await fs.ensureDir(path.join(projectRoot, STEP_DIR_BY_NUMBER[step], "镜头组-001"));
   }
-  // Step 2 世界设定 templates are seeded directly: the character/scene setting files are the
+  // Step 2 世界设定 templates are seeded directly: the character/scene/prop setting files are the
   // deliverables themselves, filled in place rather than copied per shot.
-  for (const file of ["角色设定.md", "场景设定.md"]) {
+  for (const file of ["角色设定.md", "场景设定.md", "道具清单.md"]) {
     await writeSeededFile(
       path.join(projectRoot, STEP_DIR_BY_NUMBER[2], file),
       await readPackTemplate(repoRoot, pack, path.join("02_世界设定", file))
@@ -157,6 +189,11 @@ async function seedProjectDirectories(repoRoot: string, projectRoot: string, sta
     path.join(projectRoot, "01_概念策划", STORY_KERNEL_FILE),
     await readPackTemplate(repoRoot, pack, path.join("01_概念策划", STORY_KERNEL_FILE))
   );
+  // 自由抽卡对比沙盒（支持 Step 1 发散草稿对比与导演镜头灵感备忘）。
+  await writeSeededFile(
+    path.join(projectRoot, "01_概念策划", FREE_DRAW_SANDBOX_FILE),
+    await readPackTemplate(repoRoot, pack, path.join("01_概念策划", FREE_DRAW_SANDBOX_FILE))
+  );
   // 按场完整剧本（C0.2 / D-487=A）：与故事内核同段播种，新建项目自带正式剧情源。
   await writeSeededFile(
     path.join(projectRoot, "01_概念策划", SCRIPT_FILE),
@@ -167,7 +204,8 @@ async function seedProjectDirectories(repoRoot: string, projectRoot: string, sta
     path.join(projectRoot, "01_概念策划", DECISION_LOG_FILE),
     await readPackTemplate(repoRoot, pack, path.join("01_概念策划", DECISION_LOG_FILE))
   );
-  for (const file of STEP6_FILES) {
+  // 03_剪映后期剪辑清单.md 由随后的 assembleContentTree 独占生成并附带校验哈希，静态播种必须跳过它。
+  for (const file of STEP6_FILES.filter((item) => (item as string) !== STEP6_EDL_FILE)) {
     await writeSeededFile(
       path.join(projectRoot, "06_执行计划", file),
       await readPackTemplate(repoRoot, pack, path.join("06_执行计划", file))
@@ -181,11 +219,16 @@ async function seedProjectDirectories(repoRoot: string, projectRoot: string, sta
   }
 }
 
-async function writeProjectConfig(projectRoot: string, options: CreateProjectOptions): Promise<void> {
+async function writeProjectConfig(projectRoot: string, options: ExtendedCreateProjectOptions): Promise<void> {
   const startFrom = normalizeStartFrom(options.startFrom);
   const config: ProjectConfig = {
+    formatVersion: PROJECT_FORMAT_VERSION,
+    minAppVersion: DEFAULT_MIN_APP_VERSION,
+    ...(options.projectName?.trim() ? { projectName: options.projectName.trim() } : {}),
     pack: options.pack,
     ide: options.ide,
+    aspect_ratio: options.aspectRatio ?? DEFAULT_ASPECT_RATIO,
+    fps: DEFAULT_FPS,
     platforms: {
       image: { default: options.imagePlatform },
       video: { default: options.videoPlatform }
@@ -196,10 +239,17 @@ async function writeProjectConfig(projectRoot: string, options: CreateProjectOpt
       },
       enhanced_flow: {
         enabled: true
-      }
+      },
+      ...(options.keyframeMode ? { keyframe_mode: options.keyframeMode } : {}),
+      ...(options.profile ? { profile: options.profile } : {})
     },
     content: {
       format_version: CONTENT_FORMAT_VERSION
+    },
+    libtv: {
+      image_model: DEFAULT_LIBTV_IMAGE_MODEL,
+      video_model: DEFAULT_LIBTV_VIDEO_MODEL,
+      concurrency: DEFAULT_LIBTV_CONCURRENCY
     }
   };
   await fs.writeFile(path.join(projectRoot, "project.config.yaml"), stringifyYaml(config), "utf8");
@@ -231,7 +281,7 @@ function renderProjectReadme(projectName: string, ide: string, startFrom: StartF
     "",
     "## 提示词模板与执行文件",
     "",
-    "`04_图片提示词/镜头组-001/图片提示词.md` 与 `05_视频提示词/镜头组-001/视频提示词.md` 只是参考模板，不是执行文件；每个镜头的执行文件由 `content assemble` 按镜头生成到对应步骤目录。",
+    "`04_图片提示词/镜头组-001/图片提示词.md` 与 `05_视频提示词/镜头组-001/视频提示词.md` 只是初始化时的参考模板，不是执行文件；每个镜头的执行文件由 `content assemble` 按「场-XXX/<组>/镜头」两级目录生成，过程媒体就近落在对应步骤的 `_媒体/` 下。",
     "",
     "## 常用命令",
     "",
@@ -289,28 +339,65 @@ export function renderInitNextSteps({
   ].join("\n");
 }
 
-export async function createProject(options: CreateProjectOptions): Promise<string> {
+export async function createProject(options: ExtendedCreateProjectOptions): Promise<string> {
   const startFrom = normalizeStartFrom(options.startFrom);
+  const profile = options.profile ?? DEFAULT_WORKFLOW_PROFILE;
   const projectName = validateSafeDirectoryName(options.projectName, "Project name");
-  const projectRoot = await assertCanInitializeProject(options.targetRoot, projectName, options.force === true);
+  const resolvedTargetRoot = path.resolve(options.targetRoot);
+  const projectRoot = await assertCanInitializeProject(resolvedTargetRoot, projectName, options.force === true);
   const repoRoot = resolveRepoRoot(moduleDir);
   if (!packRootExists(repoRoot, options.pack)) {
     throw new CliUserError(`Pack not found: ${options.pack} (expected at ${path.join(repoRoot, "packs", options.pack)}).`);
   }
-  await fs.ensureDir(projectRoot);
-  await seedStarterFiles(repoRoot, projectRoot, options.pack);
-  await seedProjectDirectories(repoRoot, projectRoot, startFrom, options.pack);
-  await writeProjectConfig(projectRoot, options);
-  // 内容树骨架播种完之后立刻整理一次：把两张总表的自动区块刷成当前数据，并生成
-  // 03_分镜脚本/00_内容树索引.md。整理是幂等的，空项目整理出来就是一份合法骨架，
-  // 所以「新建 → verify」能直接通过。此时没有旧内容可备份，跳过备份目录。
-  await assembleContentTree(projectRoot, { skipBackup: true });
-  await fs.writeFile(path.join(projectRoot, "README.md"), renderProjectReadme(projectName, options.ide, startFrom), "utf8");
-  await syncProject({
-    repoRoot,
-    projectRoot,
-    ide: options.ide,
-    pack: options.pack
-  });
-  return projectRoot;
+  const targetRootExisted = await fs.pathExists(resolvedTargetRoot);
+  await fs.ensureDir(resolvedTargetRoot);
+  const stagingRoot = await fs.mkdtemp(path.join(resolvedTargetRoot, ".avw-init-"));
+  const stagedProjectRoot = path.join(stagingRoot, projectName);
+
+  try {
+    await fs.ensureDir(stagedProjectRoot);
+    await seedStarterFiles(repoRoot, stagedProjectRoot, options.pack);
+    await seedProjectDirectories(repoRoot, stagedProjectRoot, startFrom, options.pack, profile);
+    await writeProjectConfig(stagedProjectRoot, options);
+    // 内容树骨架播种完之后立刻整理一次：把两张总表的自动区块刷成当前数据，并生成
+    // 03_分镜脚本/00_内容树索引.md。整理结果确定，空项目整理出来就是一份合法骨架。
+    await assembleContentTree(stagedProjectRoot, { force: true, skipBackup: true });
+    await fs.writeFile(path.join(stagedProjectRoot, "README.md"), renderProjectReadme(projectName, options.ide, startFrom), "utf8");
+    await syncProject({
+      repoRoot,
+      projectRoot: stagedProjectRoot,
+      ide: options.ide,
+      pack: options.pack
+    });
+
+    const { config, issues } = await readProjectConfig(stagedProjectRoot);
+    if (!config || issues.length > 0) {
+      throw new CliUserError(issues[0]?.message ?? "Initialized project configuration failed validation.");
+    }
+    await initOrReadReviewBaseline(stagedProjectRoot);
+
+    if (!(await fs.pathExists(projectRoot))) {
+      await fs.rename(stagedProjectRoot, projectRoot);
+    } else {
+      const existingEntries = await fs.readdir(projectRoot);
+      if (existingEntries.length === 0) {
+        await fs.rmdir(projectRoot);
+        await fs.rename(stagedProjectRoot, projectRoot);
+      } else {
+        await fs.copy(stagedProjectRoot, projectRoot, { overwrite: true });
+      }
+    }
+    return projectRoot;
+  } catch (error) {
+    if (!targetRootExisted) {
+      await fs.remove(stagingRoot).catch(() => undefined);
+      const remaining = await fs.readdir(resolvedTargetRoot).catch(() => ["keep"]);
+      if (remaining.length === 0) {
+        await fs.rmdir(resolvedTargetRoot).catch(() => undefined);
+      }
+    }
+    throw error;
+  } finally {
+    await fs.remove(stagingRoot).catch(() => undefined);
+  }
 }

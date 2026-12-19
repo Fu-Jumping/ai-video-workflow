@@ -1,0 +1,729 @@
+// 项目内参考素材库核心服务（.avw/references.json）：
+// - 导入到项目 assets/library/references/（sha256 精确去重 + dHash 相似非阻断提示）；
+// - 聊天临时图（.avw/cache/attachments/）一键收进图库转正；
+// - 5 筛选视图（全部 / 外部原图 / 自生素材 / 未引用 / 原图缺失）；
+// - 孤儿图清理经 confirmed=true 并走安全回收站（严禁 unlink）；
+// - 双视角投影（creatorView 与包裹 <untrusted_content> 的 modelView）。
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises";
+import path from "node:path";
+import {
+  assetLibraryDraftsDirectory,
+  assetLibraryReferencesDirectory,
+  resolveSafeProjectRelativePath,
+} from "ai-video-workflow/lib/media-records";
+
+import { cacheAttachmentsDirPath, referencesIndexPath } from "../persist/avw-paths.js";
+import { atomicWriteFile } from "../project/atomic-write.js";
+import { withProjectWriteLock } from "../project/project-write-lock.js";
+import { detectVideoContainer, findSimilarReferences, inspectImageBuffer, type SimilarReferenceHit } from "./dedupe.js";
+import { moveFileToSafeTrash, type TrashItemFn } from "./trash.js";
+import {
+  buildReferenceCreatorView,
+  buildReferenceModelView,
+  type CharacterReferenceSubtype,
+  type ReferenceAdherenceStrength,
+  type ReferenceFilterTab,
+  type ReferenceIntentTag,
+  type ReferenceItemRecord,
+  type ReferenceOrigin,
+  type ReferencesIndexFile,
+  type ReferenceUsageBinding,
+  type ReferenceViewItem,
+} from "./types.js";
+
+const DEFAULT_INDEX = (): ReferencesIndexFile => ({
+  version: 1,
+  items: [],
+  updatedAt: new Date().toISOString(),
+});
+
+function sanitizeFileStem(raw: string): string {
+  const base = path.basename(raw, path.extname(raw));
+  const clean = base.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]+/gu, "_").replace(/^_+|_+$/gu, "");
+  return clean.length > 0 ? clean.slice(0, 48) : "reference";
+}
+
+export class CorruptReferencesIndexError extends Error {
+  readonly code = "references-index-corrupt" as const;
+  readonly filePath: string;
+  readonly backupPath: string;
+
+  constructor(filePath: string, backupPath: string, detail?: string) {
+    super(
+      `参考素材索引文件已损坏，已备份至 ${path.basename(backupPath)} 并阻断静默覆盖${detail ? `：${detail}` : "。"}`,
+    );
+    this.name = "CorruptReferencesIndexError";
+    this.filePath = filePath;
+    this.backupPath = backupPath;
+  }
+}
+
+async function backupCorruptReferencesFile(
+  projectRoot: string,
+  filePath: string,
+  rawText: string,
+): Promise<string> {
+  const dir = path.dirname(filePath);
+  const baseName = path.basename(filePath);
+  const digest = createHash("sha256").update(rawText, "utf8").digest("hex");
+  const existingEntries = await readdir(dir).catch(() => [] as string[]);
+  const prefix = `${baseName}.corrupt-`;
+  for (const name of existingEntries) {
+    if (!name.startsWith(prefix) || !name.endsWith(".bak")) continue;
+    const candidatePath = path.join(dir, name);
+    try {
+      const existingContent = await readFile(candidatePath, "utf8");
+      const existingDigest = createHash("sha256").update(existingContent, "utf8").digest("hex");
+      if (existingDigest === digest) {
+        return candidatePath;
+      }
+    } catch {
+      // Ignore unreadable backup candidate and write a fresh one below.
+    }
+  }
+  const backupPath = `${filePath}.corrupt-${Date.now()}.bak`;
+  await atomicWriteFile(backupPath, rawText, {
+    encoding: "utf8",
+    allowedRoot: path.resolve(projectRoot),
+  });
+  return backupPath;
+}
+
+export async function readReferencesIndex(projectRoot: string): Promise<ReferencesIndexFile> {
+  const filePath = referencesIndexPath(projectRoot);
+  let raw: string;
+  try {
+    raw = await readFile(filePath, "utf8");
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+      return DEFAULT_INDEX();
+    }
+    throw error;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch (error: unknown) {
+    const backupPath = await backupCorruptReferencesFile(projectRoot, filePath, raw);
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new CorruptReferencesIndexError(filePath, backupPath, detail);
+  }
+
+  if (
+    typeof parsed !== "object"
+    || parsed === null
+    || Array.isArray(parsed)
+    || !Array.isArray((parsed as Partial<ReferencesIndexFile>).items)
+  ) {
+    const backupPath = await backupCorruptReferencesFile(projectRoot, filePath, raw);
+    throw new CorruptReferencesIndexError(filePath, backupPath, "顶层结构缺失 items 数组。");
+  }
+
+  const typed = parsed as Partial<ReferencesIndexFile>;
+  return {
+    version: 1,
+    items: typed.items!.filter((item): item is ReferenceItemRecord => typeof item?.id === "string"),
+    updatedAt: typeof typed.updatedAt === "string" ? typed.updatedAt : new Date().toISOString(),
+  };
+}
+
+export async function writeReferencesIndexUnsafe(projectRoot: string, index: ReferencesIndexFile): Promise<void> {
+  const next: ReferencesIndexFile = {
+    version: 1,
+    items: index.items,
+    updatedAt: new Date().toISOString(),
+  };
+  await atomicWriteFile(referencesIndexPath(projectRoot), `${JSON.stringify(next, null, 2)}\n`, {
+    encoding: "utf8",
+    allowedRoot: projectRoot,
+  });
+}
+
+export async function isSafeProjectFilePresent(projectRoot: string, relativePath: string): Promise<{ present: boolean; absolutePath?: string }> {
+  const safeAbs = resolveSafeProjectRelativePath(projectRoot, relativePath);
+  if (safeAbs === null) return { present: false };
+  try {
+    const realRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
+    const resolvedReal = await realpath(safeAbs);
+    const rel = path.relative(realRoot, resolvedReal);
+    if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      return { present: false };
+    }
+    return { present: true, absolutePath: resolvedReal };
+  } catch {
+    return { present: false };
+  }
+}
+
+export async function toReferenceViewItem(projectRoot: string, item: ReferenceItemRecord): Promise<ReferenceViewItem> {
+  const fileCheck = await isSafeProjectFilePresent(projectRoot, item.relativePath);
+  const missingOnDisk = !fileCheck.present;
+  const unreferenced = item.usages.length === 0;
+  return {
+    ...item,
+    missingOnDisk,
+    unreferenced,
+    creatorView: buildReferenceCreatorView(item, missingOnDisk),
+    modelView: buildReferenceModelView(item),
+  };
+}
+
+export interface OrphanReferenceFile {
+  relativePath: string;
+  fileName: string;
+  directory: "references" | "drafts";
+}
+
+export async function findOrphanReferenceFiles(projectRoot: string, index?: ReferencesIndexFile): Promise<OrphanReferenceFile[]> {
+  const currentIndex = index ?? (await readReferencesIndex(projectRoot));
+  const trackedPaths = new Set(currentIndex.items.map((item) => item.relativePath.replaceAll("\\", "/")));
+  const orphans: OrphanReferenceFile[] = [];
+
+  for (const [dirType, relDir] of [
+    ["references", assetLibraryReferencesDirectory] as const,
+    ["drafts", assetLibraryDraftsDirectory] as const,
+  ]) {
+    const absDir = path.join(projectRoot, relDir);
+    let entries: string[];
+    try {
+      entries = await readdir(absDir);
+    } catch {
+      continue;
+    }
+    for (const fileName of entries) {
+      const ext = path.extname(fileName).toLowerCase();
+      if (![".png", ".jpg", ".jpeg", ".webp", ".mp4"].includes(ext)) continue;
+      const relPosix = `${relDir}/${fileName}`.replaceAll("\\", "/");
+      if (!trackedPaths.has(relPosix)) {
+        orphans.push({ relativePath: relPosix, fileName, directory: dirType });
+      }
+    }
+  }
+  return orphans;
+}
+
+export async function listReferences(
+  projectRoot: string,
+  options: { filter?: ReferenceFilterTab } = {},
+): Promise<{
+  items: ReferenceViewItem[];
+  counts: Record<ReferenceFilterTab, number>;
+  orphans: OrphanReferenceFile[];
+}> {
+  const index = await readReferencesIndex(projectRoot);
+  const allViews = await Promise.all(index.items.map((item) => toReferenceViewItem(projectRoot, item)));
+  const counts: Record<ReferenceFilterTab, number> = {
+    all: allViews.length,
+    external: allViews.filter((item) => item.origin === "external").length,
+    freeform_gen: allViews.filter((item) => item.origin === "freeform_gen").length,
+    unreferenced: allViews.filter((item) => item.unreferenced).length,
+    missing: allViews.filter((item) => item.missingOnDisk).length,
+  };
+  const filter = options.filter ?? "all";
+  const filtered = allViews.filter((item) => {
+    if (filter === "external") return item.origin === "external";
+    if (filter === "freeform_gen") return item.origin === "freeform_gen";
+    if (filter === "unreferenced") return item.unreferenced;
+    if (filter === "missing") return item.missingOnDisk;
+    return true;
+  });
+  const orphans = await findOrphanReferenceFiles(projectRoot, index);
+  return { items: filtered, counts, orphans };
+}
+
+export interface ImportReferenceInput {
+  sourceFilePath?: string;
+  bytesBase64?: string;
+  fileName?: string;
+  origin?: ReferenceOrigin;
+  sourceNote?: string;
+  intent?: ReferenceIntentTag;
+  characterSubtype?: CharacterReferenceSubtype;
+  strength?: ReferenceAdherenceStrength;
+  realisticFaceNotice?: boolean;
+  /** 支持将外部/自生视频草稿（.mp4）登记入库（自由创作台产出落 drafts）。 */
+  allowVideo?: boolean;
+}
+
+export type ImportReferenceResult =
+  | {
+      ok: true;
+      deduplicated: boolean;
+      item: ReferenceViewItem;
+      similarHits: SimilarReferenceHit[];
+    }
+  | { ok: false; code: string; message: string };
+
+export async function importReferenceAsset(
+  projectRoot: string,
+  input: ImportReferenceInput,
+): Promise<ImportReferenceResult> {
+  let rawBytes: Buffer;
+  let originalName = input.fileName?.trim() || "reference.png";
+
+  if (typeof input.bytesBase64 === "string" && input.bytesBase64.length > 0) {
+    rawBytes = Buffer.from(input.bytesBase64, "base64");
+  } else if (typeof input.sourceFilePath === "string" && input.sourceFilePath.trim().length > 0) {
+    const resolvedSource = path.resolve(input.sourceFilePath);
+    try {
+      const info = await lstat(resolvedSource);
+      if (!info.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size > MAX_REFERENCE_DATA_URL_BYTES) {
+        return { ok: false, code: "reference-source-unreadable", message: "待导入的参考文件必须是不超过 32MB 的常规非链接文件。" };
+      }
+      rawBytes = await readFile(resolvedSource);
+    } catch {
+      return { ok: false, code: "reference-source-unreadable", message: "无法读取待导入的参考文件，请确认文件存在且未损坏。" };
+    }
+    if (!input.fileName) originalName = path.basename(resolvedSource);
+  } else {
+    return { ok: false, code: "invalid-input", message: "导入参考图必须提供文件路径或图片字节数据。" };
+  }
+
+  if (rawBytes.length === 0) {
+    return { ok: false, code: "invalid-media-format", message: "不能导入空文件（0 字节）。" };
+  }
+
+  let mediaKind: "image" | "video" = "image";
+  let writeKind: "png" | "jpeg" | "webp" | "mp4" = "png";
+  let ext = ".png";
+  let mime = "image/png";
+  let width = 0;
+  let height = 0;
+  let sha256 = "";
+  let dHash = "0000000000000000";
+
+  const videoContainer = input.allowVideo ? detectVideoContainer(rawBytes) : null;
+  if (videoContainer === "mp4") {
+    mediaKind = "video";
+    writeKind = "mp4";
+    ext = ".mp4";
+    mime = "video/mp4";
+    sha256 = createHash("sha256").update(rawBytes).digest("hex");
+  } else {
+    try {
+      const inspected = inspectImageBuffer(rawBytes);
+      writeKind = inspected.format;
+      ext = inspected.format === "jpeg" ? ".jpg" : `.${inspected.format}`;
+      mime = inspected.mime;
+      width = inspected.width;
+      height = inspected.height;
+      sha256 = inspected.sha256;
+      dHash = inspected.dHash;
+    } catch (error: unknown) {
+      return { ok: false, code: "invalid-media-format", message: error instanceof Error ? error.message : "不支持的图片格式。" };
+    }
+  }
+
+  return withProjectWriteLock(projectRoot, async () => {
+    let index: ReferencesIndexFile;
+    try {
+      index = await readReferencesIndex(projectRoot);
+    } catch (error: unknown) {
+      if (error instanceof CorruptReferencesIndexError) {
+        return { ok: false as const, code: error.code, message: error.message };
+      }
+      throw error;
+    }
+    const exactMatch = index.items.find((entry) => entry.sha256 === sha256);
+    if (exactMatch !== undefined) {
+      const check = await isSafeProjectFilePresent(projectRoot, exactMatch.relativePath);
+      if (check.present) {
+        return {
+          ok: true as const,
+          deduplicated: true,
+          item: await toReferenceViewItem(projectRoot, exactMatch),
+          similarHits: [],
+        };
+      }
+    }
+
+    const similarHits = mediaKind === "image" ? findSimilarReferences(dHash, index.items, 4) : [];
+    const origin: ReferenceOrigin = input.origin ?? "external";
+    const targetRelDir = origin === "freeform_gen" ? assetLibraryDraftsDirectory : assetLibraryReferencesDirectory;
+    const targetFileName = `${sanitizeFileStem(originalName)}_${sha256.slice(0, 8)}${ext}`;
+    const relativePath = `${targetRelDir}/${targetFileName}`.replaceAll("\\", "/");
+    const targetAbs = path.join(projectRoot, targetRelDir, targetFileName);
+    await mkdir(path.dirname(targetAbs), { recursive: true });
+    await atomicWriteFile(targetAbs, rawBytes, { mediaKind: writeKind, allowedRoot: projectRoot });
+
+    const now = new Date().toISOString();
+    const record: ReferenceItemRecord = {
+      id: `ref_${randomUUID().slice(0, 12)}`,
+      fileName: path.basename(originalName),
+      relativePath,
+      mediaKind,
+      mime,
+      sha256,
+      dHash,
+      width,
+      height,
+      bytes: rawBytes.length,
+      origin,
+      sourceNote: input.sourceNote?.trim() ?? "",
+      ...(input.intent === undefined ? {} : { intent: input.intent }),
+      ...(input.intent === "character" && input.characterSubtype !== undefined ? { characterSubtype: input.characterSubtype } : {}),
+      ...(input.strength === undefined ? {} : { strength: input.strength }),
+      ...(input.realisticFaceNotice === undefined ? {} : { realisticFaceNotice: input.realisticFaceNotice }),
+      crops: [],
+      usages: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const nextItems = exactMatch === undefined ? [...index.items, record] : index.items.map((it) => (it.id === exactMatch.id ? { ...record, id: exactMatch.id, usages: exactMatch.usages, crops: exactMatch.crops } : it));
+    await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: now });
+    const saved = nextItems.find((it) => it.sha256 === sha256)!;
+    return {
+      ok: true as const,
+      deduplicated: false,
+      item: await toReferenceViewItem(projectRoot, saved),
+      similarHits,
+    };
+  });
+}
+
+/** 聊天临时附件（.avw/cache/attachments/）一键「收进图库」转正到正式参考库。 */
+export async function promoteAttachmentToLibrary(
+  projectRoot: string,
+  input: {
+    attachmentRelativePath: string;
+    fileName?: string;
+    origin?: ReferenceOrigin;
+    sourceNote?: string;
+    intent?: ReferenceIntentTag;
+    characterSubtype?: CharacterReferenceSubtype;
+    strength?: ReferenceAdherenceStrength;
+  },
+): Promise<ImportReferenceResult> {
+  const safeAbs = resolveSafeProjectRelativePath(projectRoot, input.attachmentRelativePath);
+  if (safeAbs === null) {
+    return { ok: false, code: "path-unsafe", message: "临时附件路径超出项目边界，已拒绝转正。" };
+  }
+  const attachmentsRoot = await realpath(cacheAttachmentsDirPath(projectRoot)).catch(() => path.resolve(cacheAttachmentsDirPath(projectRoot)));
+  let resolvedAttachment: string;
+  try {
+    resolvedAttachment = await realpath(safeAbs);
+  } catch {
+    return { ok: false, code: "attachment-missing", message: "找不到指定的聊天临时图，可能已被清理。" };
+  }
+  const relToCache = path.relative(attachmentsRoot, resolvedAttachment);
+  if (relToCache === ".." || relToCache.startsWith(`..${path.sep}`) || path.isAbsolute(relToCache)) {
+    return { ok: false, code: "path-unsafe", message: "只能从聊天临时附件目录收进图库。" };
+  }
+
+  return importReferenceAsset(projectRoot, {
+    sourceFilePath: resolvedAttachment,
+    fileName: input.fileName ?? path.basename(resolvedAttachment),
+    origin: input.origin ?? "external",
+    sourceNote: input.sourceNote ?? "从对话临时附件收进图库",
+    intent: input.intent,
+    characterSubtype: input.characterSubtype,
+    strength: input.strength,
+  });
+}
+
+/** 自由创作产出落入 assets/library/drafts/ 后就地登记入 .avw/references.json（不二次拷贝，绝不制造孤立原件）。 */
+export async function registerExistingDraftInLibrary(
+  projectRoot: string,
+  input: {
+    relativePath: string;
+    fileName?: string;
+    sourceNote?: string;
+  },
+): Promise<ImportReferenceResult> {
+  const normRel = input.relativePath.replaceAll("\\", "/");
+  const draftsPrefix = `${assetLibraryDraftsDirectory.replaceAll("\\", "/")}/`;
+  if (!normRel.startsWith(draftsPrefix)) {
+    return { ok: false, code: "path-unsafe", message: "仅允许就地登记自由创作草稿目录内的产物。" };
+  }
+  const present = await isSafeProjectFilePresent(projectRoot, normRel);
+  if (!present.present || present.absolutePath === undefined) {
+    return { ok: false, code: "reference-file-missing", message: `找不到自由创作草稿文件：${normRel}` };
+  }
+
+  const ext = path.extname(present.absolutePath).toLowerCase();
+  const isVideo = ext === ".mp4";
+  const rawBytes = await readFile(present.absolutePath);
+  if (rawBytes.length === 0) {
+    return { ok: false, code: "empty-file", message: "生成的自由草稿文件为空。" };
+  }
+
+  let mediaKind: "image" | "video" = "image";
+  let mime = "image/png";
+  let width = 1280;
+  let height = 720;
+  let sha256: string;
+  let dHash = "0".repeat(16);
+
+  if (isVideo) {
+    if (detectVideoContainer(rawBytes) !== "mp4") {
+      return { ok: false, code: "invalid-media-format", message: "自由创作视频产物不是合法的 MP4 文件。" };
+    }
+    mediaKind = "video";
+    mime = "video/mp4";
+    sha256 = createHash("sha256").update(rawBytes).digest("hex");
+  } else {
+    try {
+      const inspected = inspectImageBuffer(rawBytes);
+      mediaKind = "image";
+      mime = inspected.mime;
+      width = inspected.width;
+      height = inspected.height;
+      sha256 = inspected.sha256;
+      dHash = inspected.dHash;
+    } catch (error: unknown) {
+      return { ok: false, code: "invalid-media-format", message: error instanceof Error ? error.message : "不支持的草稿图片格式。" };
+    }
+  }
+
+  return withProjectWriteLock(projectRoot, async () => {
+    let index: ReferencesIndexFile;
+    try {
+      index = await readReferencesIndex(projectRoot);
+    } catch (error: unknown) {
+      if (error instanceof CorruptReferencesIndexError) {
+        return { ok: false as const, code: error.code, message: error.message };
+      }
+      throw error;
+    }
+    const existingByPath = index.items.find((entry) => entry.relativePath.replaceAll("\\", "/") === normRel);
+    const now = new Date().toISOString();
+    if (existingByPath !== undefined) {
+      const updatedRecord: ReferenceItemRecord = {
+        ...existingByPath,
+        bytes: rawBytes.length,
+        sha256,
+        dHash,
+        width,
+        height,
+        mime,
+        updatedAt: now,
+      };
+      const nextItems = index.items.map((it) => (it.id === existingByPath.id ? updatedRecord : it));
+      await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: now });
+      return {
+        ok: true as const,
+        deduplicated: true,
+        item: await toReferenceViewItem(projectRoot, updatedRecord),
+        similarHits: [],
+      };
+    }
+
+    const record: ReferenceItemRecord = {
+      id: `ref_${randomUUID().slice(0, 12)}`,
+      fileName: input.fileName?.trim() || path.basename(present.absolutePath!),
+      relativePath: normRel,
+      mediaKind,
+      mime,
+      sha256,
+      dHash,
+      width,
+      height,
+      bytes: rawBytes.length,
+      origin: "freeform_gen",
+      sourceNote: input.sourceNote?.trim() ?? "自由创作台生成草稿",
+      crops: [],
+      usages: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    const nextItems = [...index.items, record];
+    await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: now });
+    return {
+      ok: true as const,
+      deduplicated: false,
+      item: await toReferenceViewItem(projectRoot, record),
+      similarHits: [],
+    };
+  });
+}
+
+export async function updateReferenceMetadata(
+  projectRoot: string,
+  referenceId: string,
+  patch: {
+    intent?: ReferenceIntentTag;
+    characterSubtype?: CharacterReferenceSubtype;
+    strength?: ReferenceAdherenceStrength;
+    sourceNote?: string;
+    realisticFaceNotice?: boolean;
+  },
+): Promise<{ ok: true; item: ReferenceViewItem } | { ok: false; code: string; message: string }> {
+  return withProjectWriteLock(projectRoot, async () => {
+    let index: ReferencesIndexFile;
+    try {
+      index = await readReferencesIndex(projectRoot);
+    } catch (error: unknown) {
+      if (error instanceof CorruptReferencesIndexError) {
+        return { ok: false as const, code: error.code, message: error.message };
+      }
+      throw error;
+    }
+    const targetIdx = index.items.findIndex((item) => item.id === referenceId);
+    if (targetIdx < 0) {
+      return { ok: false as const, code: "reference-not-found", message: `未找到参考图记录：${referenceId}` };
+    }
+    const curr = index.items[targetIdx]!;
+    const updated: ReferenceItemRecord = {
+      ...curr,
+      ...(patch.intent !== undefined ? { intent: patch.intent } : {}),
+      ...(patch.characterSubtype !== undefined ? { characterSubtype: patch.characterSubtype } : {}),
+      ...(patch.strength !== undefined ? { strength: patch.strength } : {}),
+      ...(patch.sourceNote !== undefined ? { sourceNote: patch.sourceNote } : {}),
+      ...(patch.realisticFaceNotice !== undefined ? { realisticFaceNotice: patch.realisticFaceNotice } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    if (updated.intent !== "character") {
+      delete updated.characterSubtype;
+    }
+    const nextItems = index.items.slice();
+    nextItems[targetIdx] = updated;
+    await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: updated.updatedAt });
+    return { ok: true as const, item: await toReferenceViewItem(projectRoot, updated) };
+  });
+}
+
+export async function bindReferenceUsage(
+  projectRoot: string,
+  referenceId: string,
+  binding: ReferenceUsageBinding,
+): Promise<ReferenceItemRecord | null> {
+  return withProjectWriteLock(projectRoot, async () => {
+    const index = await readReferencesIndex(projectRoot);
+    const idx = index.items.findIndex((item) => item.id === referenceId);
+    if (idx < 0) return null;
+    const curr = index.items[idx]!;
+    const filtered = curr.usages.filter(
+      (u) => !(u.targetType === binding.targetType && u.targetId === binding.targetId && u.slotIndex === binding.slotIndex),
+    );
+    const updated: ReferenceItemRecord = {
+      ...curr,
+      usages: [...filtered, binding],
+      updatedAt: new Date().toISOString(),
+    };
+    const nextItems = index.items.slice();
+    nextItems[idx] = updated;
+    await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: updated.updatedAt });
+    return updated;
+  });
+}
+
+export async function cleanOrphanReferences(
+  projectRoot: string,
+  options: {
+    confirmed: boolean;
+    relativePaths?: string[];
+    includeUnreferencedItems?: boolean;
+    trashItem?: TrashItemFn;
+  },
+): Promise<
+  | { ok: true; trashed: Array<{ relativePath: string; method: "os-trash" | "avw-trash"; trashPath?: string }> }
+  | { ok: false; code: string; message: string }
+> {
+  if (options.confirmed !== true) {
+    return { ok: false, code: "confirm-required", message: "清理孤图前必须由创作者二次确认（不会直接永久删除，将移入回收站）。" };
+  }
+
+  return withProjectWriteLock(projectRoot, async () => {
+    let index: ReferencesIndexFile;
+    try {
+      index = await readReferencesIndex(projectRoot);
+    } catch (error: unknown) {
+      if (error instanceof CorruptReferencesIndexError) {
+        return { ok: false as const, code: error.code, message: error.message };
+      }
+      throw error;
+    }
+    const orphans = await findOrphanReferenceFiles(projectRoot, index);
+    const targets = new Set<string>(orphans.map((o) => o.relativePath));
+
+    let nextItems = index.items;
+    if (options.includeUnreferencedItems) {
+      const kept: ReferenceItemRecord[] = [];
+      for (const item of index.items) {
+        if (item.usages.length === 0) {
+          targets.add(item.relativePath.replaceAll("\\", "/"));
+        } else {
+          kept.push(item);
+        }
+      }
+      nextItems = kept;
+    }
+
+    const selectedTargets = options.relativePaths && options.relativePaths.length > 0
+      ? options.relativePaths.map((p) => p.replaceAll("\\", "/")).filter((p) => targets.has(p))
+      : [...targets];
+
+    const trashed: Array<{ relativePath: string; method: "os-trash" | "avw-trash"; trashPath?: string }> = [];
+    for (const rel of selectedTargets) {
+      const safeAbs = resolveSafeProjectRelativePath(projectRoot, rel);
+      if (safeAbs === null) continue;
+      const check = await isSafeProjectFilePresent(projectRoot, rel);
+      if (!check.present || check.absolutePath === undefined) continue;
+      const moved = await moveFileToSafeTrash(projectRoot, check.absolutePath, options.trashItem);
+      trashed.push({ relativePath: rel, method: moved.method, ...(moved.trashPath === undefined ? {} : { trashPath: moved.trashPath }) });
+    }
+
+    if (options.includeUnreferencedItems && trashed.length > 0) {
+      const removedPaths = new Set(trashed.map((t) => t.relativePath));
+      nextItems = index.items.filter((item) => !removedPaths.has(item.relativePath.replaceAll("\\", "/")));
+      await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: new Date().toISOString() });
+    }
+
+    return { ok: true as const, trashed };
+  });
+}
+
+const ALLOWED_DATA_URL_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const MAX_REFERENCE_DATA_URL_BYTES = 32 * 1024 * 1024;
+
+/** 以与渲染层同源 JSON DataURL 形式受控读取单张参考图片字节，规避 Electron 自定义协议跨域画布污染。 */
+export async function readReferenceImageDataUrl(
+  projectRoot: string,
+  referenceId: string,
+): Promise<{ ok: true; dataUrl: string; mime: string } | { ok: false; code: string; message: string }> {
+  let index: ReferencesIndexFile;
+  try {
+    index = await readReferencesIndex(projectRoot);
+  } catch (error: unknown) {
+    if (error instanceof CorruptReferencesIndexError) {
+      return { ok: false, code: error.code, message: error.message };
+    }
+    throw error;
+  }
+  const item = index.items.find((entry) => entry.id === referenceId);
+  if (!item) {
+    return { ok: false, code: "reference-not-found", message: `未找到参考素材：${referenceId}` };
+  }
+  const safeAbs = resolveSafeProjectRelativePath(projectRoot, item.relativePath);
+  if (safeAbs === null) {
+    return { ok: false, code: "path-unsafe", message: "参考图相对路径超出项目边界，已拒绝读取。" };
+  }
+  const check = await isSafeProjectFilePresent(projectRoot, item.relativePath);
+  if (!check.present || !check.absolutePath) {
+    return { ok: false, code: "reference-missing", message: "参考图文件不存在或越界，无法读取。" };
+  }
+  const info = await lstat(check.absolutePath).catch(() => null);
+  if (!info || !info.isFile()) {
+    return { ok: false, code: "reference-missing", message: "参考图目标不是常规文件，已拒绝读取。" };
+  }
+  if (info.size <= 0 || info.size > MAX_REFERENCE_DATA_URL_BYTES) {
+    return { ok: false, code: "reference-too-large", message: "参考图体积超过 32MB 上限或为空文件。" };
+  }
+  const buf = await readFile(check.absolutePath);
+  try {
+    const inspected = inspectImageBuffer(buf);
+    if (!ALLOWED_DATA_URL_MIMES.has(inspected.mime)) {
+      return { ok: false, code: "invalid-media-format", message: "仅支持 PNG / JPEG / WebP 参考图读取。" };
+    }
+    return {
+      ok: true,
+      mime: inspected.mime,
+      dataUrl: `data:${inspected.mime};base64,${buf.toString("base64")}`,
+    };
+  } catch {
+    return { ok: false, code: "invalid-media-format", message: "参考图文件头校验未通过，无法用于裁切读取。" };
+  }
+}

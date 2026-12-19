@@ -328,4 +328,22 @@ describe("template compliance", () => {
     const result = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
     expect(result).toEqual({ ok: true, issues: [] });
   });
+
+  test("a freshly initialized dreamina project passes full verification", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-template-compliance-dreamina-"));
+    tempRoots.push(root);
+    await createProject({
+      targetRoot: root,
+      projectName: "compliance-dreamina-project",
+      pack: "official-ai-video",
+      ide: "codex",
+      imagePlatform: "dreamina",
+      videoPlatform: "dreamina",
+      startFrom: "script"
+    });
+    const projectRoot = path.join(root, "compliance-dreamina-project");
+
+    const result = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(result).toEqual({ ok: true, issues: [] });
+  });
 });

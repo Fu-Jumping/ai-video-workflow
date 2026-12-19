@@ -2,10 +2,79 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ProjectConfig",
   "type": "object",
-  "required": ["pack", "ide", "platforms", "workflow"],
+  "required": ["formatVersion", "pack", "ide", "platforms", "workflow", "content"],
   "properties": {
+    "formatVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Project package format version (current supported version: 1)."
+    },
+    "minAppVersion": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?$",
+      "default": "0.1.0",
+      "description": "Minimum desktop/CLI semver required to open this project safely."
+    },
     "pack": { "type": "string" },
-    "ide": { "type": "string" },
+    "ide": { "type": "string", "enum": ["codex", "cursor", "claude-code", "trae"] },
+    "aspect_ratio": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\d+(?:\\.\\d+)?:\\d+(?:\\.\\d+)?$",
+      "default": "16:9",
+      "description": "Default project aspect ratio."
+    },
+    "fps": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "default": 24,
+      "description": "Default project frame rate."
+    },
+    "image_avoid_words": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" } }
+      ],
+      "description": "Project-wide negative prompt avoid words for image generation."
+    },
+    "video_style_limit": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" } }
+      ],
+      "description": "Project-wide default video style constraint."
+    },
+    "style_mode": {
+      "type": "string",
+      "enum": ["text", "reference"],
+      "default": "text",
+      "description": "Style consistency strategy: text description only or with style reference image."
+    },
+    "turnaround_keep_white_bg": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether character turnaround images keep a pure white background."
+    },
+    "video_no_music": {
+      "type": "boolean",
+      "default": true,
+      "description": "Default video prompt rule: exclude background music."
+    },
+    "video_no_subtitle": {
+      "type": "boolean",
+      "default": true,
+      "description": "Default video prompt rule: exclude embedded subtitles."
+    },
+    "video_keep_ambient": {
+      "type": "boolean",
+      "default": true,
+      "description": "Default video prompt rule: preserve ambient and action sound."
+    },
+    "video_include_seg_duration": {
+      "type": "boolean",
+      "default": false,
+      "description": "Default video prompt rule: include per-segment duration in prompt body."
+    },
     "platforms": {
       "type": "object",
       "required": ["image", "video"],
@@ -14,14 +83,26 @@
           "type": "object",
           "required": ["default"],
           "properties": {
-            "default": { "type": "string" }
+            "default": { "type": "string" },
+            "model": { "type": "string" },
+            "stylize": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
           }
         },
         "video": {
           "type": "object",
           "required": ["default"],
           "properties": {
-            "default": { "type": "string" }
+            "default": { "type": "string" },
+            "model": { "type": "string" },
+            "max_shot_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120
+            }
           }
         }
       }
@@ -42,6 +123,84 @@
           "required": ["enabled"],
           "properties": {
             "enabled": { "type": "boolean" }
+          }
+        },
+        "rough_cut": {
+          "type": "object",
+          "required": ["enabled"],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        },
+        "keyframe_mode": {
+          "type": "string",
+          "enum": ["all", "on_demand", "skip"]
+        },
+        "profile": {
+          "type": "string",
+          "enum": ["standard", "agile"]
+        },
+        "single_file_shot": {
+          "type": "boolean"
+        }
+      }
+    },
+    "lint": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "slot_limit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "compass_whitelist": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "dialect_whitelist": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "enum": ["off", "warn", "error"]
+          }
+        }
+      }
+    },
+    "content": {
+      "type": "object",
+      "required": ["format_version"],
+      "properties": {
+        "format_version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "libtv": {
+      "type": "object",
+      "properties": {
+        "image_model": { "type": "string", "minLength": 1 },
+        "video_model": { "type": "string", "minLength": 1 },
+        "concurrency": { "type": "integer", "minimum": 1, "maximum": 6, "default": 2 },
+        "image_settings": { "type": "object" },
+        "video_settings": { "type": "object" },
+        "targets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["model"],
+            "properties": {
+              "model": { "type": "string", "minLength": 1 },
+              "settings": { "type": "object" }
+            },
+            "additionalProperties": false
           }
         }
       }

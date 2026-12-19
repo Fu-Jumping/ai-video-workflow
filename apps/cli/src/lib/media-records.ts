@@ -1,9 +1,14 @@
-import crypto from "node:crypto";
+import crypto, { randomUUID } from "node:crypto";
+import fsp from "node:fs/promises";
 import fs from "fs-extra";
 import path from "node:path";
 
+import { CliUserError } from "./cli-errors.js";
+import { CONTENT_ROOT_DIRECTORY, TRANSITION_FRAMES_DIR } from "./constants.js";
 import { parseYaml, stringifyYaml } from "./yaml.js";
-import type { VerificationIssue } from "./types.js";
+import type { MediaVariantEntry, VerificationIssue } from "./types.js";
+
+export type { MediaVariantEntry } from "./types.js";
 
 /**
  * 素材记录（B0／B1／B2）。
@@ -21,7 +26,22 @@ export const outputsDirectory = "outputs";
 export const outputsReferencesDirectory = "outputs/references";
 export const outputsImagesDirectory = "outputs/images";
 export const outputsVideoDirectory = "outputs/video";
+/**
+ * 过程媒体的就近落盘目录名（阶段 1 新口径）。
+ *
+ * - Step 2 参考图：02_世界设定/_媒体/
+ * - Step 4 关键帧：04_图片提示词/<场目录>/<组目录>/_媒体/
+ * - Step 5 镜头视频：05_视频提示词/<场目录>/<组目录>/_媒体/
+ *
+ * outputs/ 只保留 Step 6 最终成片导出与粗剪素材包，不再存放过程图片／视频。
+ */
+export const processMediaDirectoryName = "_媒体";
+export const settingMediaDirectory = "02_世界设定/" + processMediaDirectoryName;
+export const imageStepDirectory = "04_图片提示词";
+export const videoStepDirectory = "05_视频提示词";
 export const assetLibraryDirectory = "assets/library";
+export const assetLibraryReferencesDirectory = "assets/library/references";
+export const assetLibraryDraftsDirectory = "assets/library/drafts";
 export const mediaRecordsDirectory = "素材记录";
 export const generationBatchesDirectory = "素材记录/生成批次";
 export const workRecordsDirectory = "工作记录";
@@ -40,6 +60,9 @@ export const mediaProjectDirectories = [
   outputsImagesDirectory,
   outputsVideoDirectory,
   assetLibraryDirectory,
+  assetLibraryReferencesDirectory,
+  assetLibraryDraftsDirectory,
+  settingMediaDirectory,
   mediaRecordsDirectory,
   generationBatchesDirectory,
   workRecordsDirectory,
@@ -54,6 +77,7 @@ export const mediaCategoryLabels = {
   scene: "场景",
   prop: "道具",
   style: "风格",
+  transition: "衔接帧",
   keyframe: "关键帧",
   video: "视频"
 } as const;
@@ -76,7 +100,12 @@ export const mediaDownloadStatusLabels = {
   "not-downloaded": "未下载",
   downloaded: "已下载",
   failed: "下载失败",
-  unknown: "下载状态未知"
+  unknown: "下载状态未知",
+  /**
+   * 本地文件已被 media prune 清理，但候选元数据与远端地址仍保留。
+   * 与「未下载」区分开：未下载是从没拿到文件，已清理是曾经下载过、后来主动瘦身。
+   */
+  pruned: "已清理（未本地保留）"
 } as const;
 
 export const mediaReviewStatusLabels = {
@@ -139,6 +168,13 @@ export interface MediaIdentity {
   objectId: string;
   /** 用途，例如 造型-01 / 环境全景 / 关键帧-01；视频固定为 视频。 */
   purpose: string;
+  /**
+   * 项目相对目录，记录落盘时写入并随记录保存。
+   * 展示短标题改变时旧文件原地不动，读取沿用这里存下的目录，不会去找新标题路径。
+   */
+  mediaDir?: string;
+  /** 对象中文短标题，仅用于新落盘文件名；不进入稳定身份键。 */
+  shortTitle?: string;
 }
 
 export function mediaIdentityKey(identity: MediaIdentity): string {
@@ -152,7 +188,7 @@ const mediaObjectIdPrefixes: ReadonlyArray<{ prefix: string; canonical: string }
   { prefix: "场", canonical: "scene" }
 ];
 
-const canonicalObjectIdPattern = /^(shot|scene|group)-(\d+)$/u;
+const canonicalObjectIdPattern = /^(shot|scene|group)-(\d+)([a-z]?)$/iu;
 const canonicalKeyframePurposePattern = /^(?:关键帧|keyframe)[\s_-]*(\d+)$/u;
 
 function padDigits(digits: string, width: number): string {
@@ -162,8 +198,8 @@ function padDigits(digits: string, width: number): string {
 /**
  * 读取匹配用的规范化对象编号。
  *
- * 素材记录的稳定身份写作人读编号（镜头-001 / 场-001 / 镜头组-001），
- * 内容树内部用 shot-001 / scene-001 / group-001；读取匹配时两种写法统一。
+ * 素材记录的稳定身份写作人读编号（镜头-001 / 镜头-007a / 场-001 / 镜头组-001），
+ * 内容树内部用 shot-001 / shot-007a / scene-001 / group-001；读取匹配时两种写法统一。
  * 记录文件、路径与已存的编号一律不改，展示仍用记录里的原值。
  * 其他对象编号（如 角色-001）原样返回，不猜语义。
  */
@@ -172,14 +208,15 @@ export function canonicalMediaObjectId(objectId: string): string {
   for (const { prefix, canonical } of mediaObjectIdPrefixes) {
     const head = prefix + "-";
     if (!trimmed.startsWith(head)) continue;
-    const digits = trimmed.slice(head.length);
-    if (/^\d+$/u.test(digits)) {
-      return canonical + "-" + padDigits(digits, 3);
+    const rest = trimmed.slice(head.length);
+    const matched = /^(\d+)([a-z]?)$/iu.exec(rest);
+    if (matched) {
+      return canonical + "-" + padDigits(matched[1]!, 3) + (matched[2] ?? "").toLowerCase();
     }
   }
-  const internal = canonicalObjectIdPattern.exec(trimmed);
+  const internal = trimmed.match(canonicalObjectIdPattern);
   if (internal) {
-    return internal[1] + "-" + padDigits(internal[2]!, 3);
+    return internal[1]!.toLowerCase() + "-" + padDigits(internal[2]!, 3) + (internal[3] ?? "").toLowerCase();
   }
   return objectId;
 }
@@ -190,7 +227,7 @@ export function canonicalMediaObjectId(objectId: string): string {
  */
 export function canonicalMediaPurpose(category: MediaCategory, purpose: string): string {
   if (category !== "keyframe") return purpose;
-  const matched = canonicalKeyframePurposePattern.exec(purpose.trim());
+  const matched = purpose.trim().match(canonicalKeyframePurposePattern);
   if (!matched) return purpose;
   return "keyframe-" + padDigits(matched[1]!, 2);
 }
@@ -209,7 +246,7 @@ export function mediaIdentityCanonicalKey(identity: MediaIdentity): string {
 /** 人读页面上的用途写法：关键帧统一显示为「关键帧 01」，其他类别原样返回。 */
 export function mediaPurposeDisplayName(category: MediaCategory, purpose: string): string {
   if (category !== "keyframe") return purpose;
-  const matched = canonicalKeyframePurposePattern.exec(purpose.trim());
+  const matched = purpose.trim().match(canonicalKeyframePurposePattern);
   if (!matched) return purpose;
   return "关键帧 " + padDigits(matched[1]!, 2);
 }
@@ -224,7 +261,7 @@ export function parseMediaIdentityKey(key: string): MediaIdentity | undefined {
 
 /** 身份键期望格式的人读口径：校验报错与素材记录说明共用同一段话（K4）。 */
 export const mediaIdentityKeyHint =
-  "期望格式「类别:对象编号/用途」，如 video:镜头-001/视频 或 character:角色-001/造型-01；类别取值 character/scene/prop/style/keyframe/video";
+  "期望格式「类别:对象编号/用途」，如 video:镜头-001/视频 或 character:角色-001/造型-01；类别取值 character/scene/prop/style/transition/keyframe/video";
 
 /** 身份键解析失败时给出含字段名与原值的可读原因；能正常解析时返回 undefined。 */
 export function describeMediaIdentityKeyError(key: string): string | undefined {
@@ -246,14 +283,248 @@ export function formatMediaCandidate(candidate: number): string {
   return "c" + String(Math.trunc(candidate)).padStart(2, "0");
 }
 
-/** 文件名主干：对象＋用途＋版本＋候选。视频没有用途段。 */
-export function mediaFileStem(identity: MediaIdentity, version: number, candidate: number): string {
+/**
+ * 文件名主干：对象编号＋中文短标题＋用途＋版本＋候选。
+ * 视频没有用途段；短标题缺省时退化为旧命名（兼容读取已落盘文件）。
+ */
+export function mediaFileStem(
+  identity: MediaIdentity,
+  version: number,
+  candidate: number,
+  shortTitle?: string | null
+): string {
   const parts = [identity.objectId];
+  const title = shortTitle ?? identity.shortTitle;
+  if (title) parts.push(title.replace(/[\\/:*?"<>|\r\n]/gu, "_").trim());
   if (identity.purpose && identity.purpose !== videoPurpose) {
     parts.push(identity.purpose);
   }
   parts.push(formatMediaVersion(version), formatMediaCandidate(candidate));
   return parts.join("_");
+}
+
+const mediaFileStemVersionPattern = /^(.+)_(v[0-9]{3,})_(c[0-9]{2,})(\.[A-Za-z0-9]+)$/u;
+
+function matchPurposeForNonShotCategory(
+  category: MediaCategory,
+  rest: string,
+  expectedPurpose: string,
+  sanitizedShortTitle?: string
+): boolean {
+  if (canonicalMediaPurpose(category, rest) === expectedPurpose) {
+    return true;
+  }
+  if (sanitizedShortTitle && rest.startsWith(sanitizedShortTitle + "_")) {
+    const afterTitle = rest.slice(sanitizedShortTitle.length + 1);
+    return canonicalMediaPurpose(category, afterTitle) === expectedPurpose;
+  }
+  return false;
+}
+
+/**
+ * 按编号前缀匹配已落盘文件：镜头/关键帧短标题改了也不影响定位；
+ * 非镜头资产（角色/场景/道具/风格/衔接帧）严格按 `objectId + (shortTitle?) + purpose` 匹配，
+ * 绝不把 `道具-001_完整_道具图` 或 `道具_橘子_完整_道具图` 误算进 `道具-001` / `道具_橘子`。
+ */
+export function matchMediaFileName(
+  fileName: string,
+  identity: MediaIdentity,
+  expected?: { version?: number; candidate?: number }
+): boolean {
+  const stemMatch = mediaFileStemVersionPattern.exec(fileName);
+  if (!stemMatch) return false;
+  const rawStem = stemMatch[1]!;
+  const version = Number.parseInt(stemMatch[2]!.slice(1), 10);
+  const candidate = Number.parseInt(stemMatch[3]!.slice(1), 10);
+  if (!Number.isFinite(version) || !Number.isFinite(candidate)) return false;
+  if (expected?.version !== undefined && version !== expected.version) return false;
+  if (expected?.candidate !== undefined && candidate !== expected.candidate) return false;
+
+  const expectedPurpose = canonicalMediaPurpose(identity.category, identity.purpose);
+  const isShotMedia = identity.category === "keyframe" || identity.category === "video";
+  const sanitizedShortTitle = identity.shortTitle
+    ? identity.shortTitle.replace(/[\\/:*?"<>|\r\n]/gu, "_").trim()
+    : undefined;
+
+  if (rawStem === identity.objectId) {
+    return identity.purpose === videoPurpose;
+  }
+  if (rawStem.startsWith(identity.objectId + "_")) {
+    if (identity.purpose === videoPurpose) return true;
+    const rest = rawStem.slice(identity.objectId.length + 1);
+    if (!isShotMedia) {
+      return matchPurposeForNonShotCategory(identity.category, rest, expectedPurpose, sanitizedShortTitle);
+    }
+    const segments = rest.split("_");
+    for (let index = 0; index < segments.length; index += 1) {
+      const suffix = segments.slice(index).join("_");
+      if (canonicalMediaPurpose(identity.category, suffix) === expectedPurpose) return true;
+    }
+    return false;
+  }
+
+  const parsed = parseMediaFileName(fileName);
+  if (!parsed) return false;
+  if (canonicalMediaObjectId(parsed.objectId) !== canonicalMediaObjectId(identity.objectId)) return false;
+  if (identity.purpose === videoPurpose) return true;
+  if (!isShotMedia) {
+    return matchPurposeForNonShotCategory(
+      identity.category,
+      parsed.purpose ?? "",
+      expectedPurpose,
+      sanitizedShortTitle
+    );
+  }
+  const segments = (parsed.purpose ?? "").split("_");
+  for (let index = 0; index < segments.length; index += 1) {
+    const suffix = segments.slice(index).join("_");
+    if (canonicalMediaPurpose(identity.category, suffix) === expectedPurpose) return true;
+  }
+  return false;
+}
+
+/** 组内编号前缀：镜头组-001 / group-001；短标题改名只改后缀，编号前缀不动。 */
+const mediaGroupPrefixPattern = /(?:镜头组|group)-\d+/u;
+
+function toPosixPath(value: string): string {
+  return value.split(path.sep).join("/");
+}
+
+function safeProjectPath(projectRoot: string, relative: string): string | undefined {
+  const root = path.resolve(projectRoot);
+  const absolute = path.resolve(root, ...relative.split("/").filter(Boolean));
+  if (absolute !== root && !absolute.startsWith(root + path.sep)) return undefined;
+  return absolute;
+}
+
+function groupTokenFromDirectory(directory: string): string | undefined {
+  for (const segment of directory.split("/")) {
+    const matched = mediaGroupPrefixPattern.exec(segment);
+    if (matched) return matched[0];
+  }
+  return undefined;
+}
+
+/** 候选落盘的目录：候选冻结目录优先，其次记录冻结目录与历史推导目录。 */
+export function candidateMediaDirectory(
+  identity: MediaIdentity,
+  candidate?: Pick<MediaCandidateRecord, "mediaDir">
+): string {
+  return candidate?.mediaDir ?? mediaOutputDirectory(identity);
+}
+
+/**
+ * 候选可能落盘的全部目录（项目相对，POSIX）。
+ *
+ * 顺序：候选冻结目录 → 记录冻结目录 → 历史 outputs 目录 → 同组编号前缀的兄弟目录。
+ * 镜头组短标题改名后，旧文件留在旧目录里，靠编号前缀仍能被找到；新文件写入当前推导目录。
+ */
+export async function collectMediaDirectories(
+  projectRoot: string,
+  identity: MediaIdentity,
+  candidates: readonly Pick<MediaCandidateRecord, "mediaDir">[] = []
+): Promise<string[]> {
+  const dirs: string[] = [];
+  const add = (directory?: string): void => {
+    if (directory && !dirs.includes(directory)) dirs.push(directory);
+  };
+  for (const candidate of candidates) add(candidate.mediaDir);
+  add(identity.mediaDir);
+  add(mediaOutputDirectory({ ...identity, mediaDir: undefined }));
+
+  for (const seed of [...dirs]) {
+    const token = groupTokenFromDirectory(seed);
+    if (!token) continue;
+    const segments = seed.split("/");
+    const groupIndex = segments.findIndex((segment) => mediaGroupPrefixPattern.test(segment));
+    if (groupIndex < 0) continue;
+    const parentSegments = segments.slice(0, groupIndex);
+    const parent = safeProjectPath(projectRoot, parentSegments.join("/"));
+    if (!parent || !(await fs.pathExists(parent))) continue;
+    for (const entry of await fs.readdir(parent, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith(token)) continue;
+      const sibling = [...parentSegments, entry.name, processMediaDirectoryName].join("/");
+      const absolute = safeProjectPath(projectRoot, sibling);
+      if (absolute && (await fs.pathExists(absolute))) add(sibling);
+    }
+  }
+  return dirs;
+}
+
+/** 凭冻结目录与组编号前缀定位已落盘候选；找不到返回 undefined，绝不创建或搬动文件。 */
+export async function resolveMediaFilePath(
+  projectRoot: string,
+  identity: MediaIdentity,
+  candidate: MediaCandidateRecord,
+  candidates: readonly Pick<MediaCandidateRecord, "mediaDir">[] = []
+): Promise<string | undefined> {
+  const dirs = await collectMediaDirectories(projectRoot, identity, candidates);
+  for (const directory of dirs) {
+    const absolute = safeProjectPath(projectRoot, directory + "/" + candidate.fileName);
+    if (absolute && (await fs.pathExists(absolute))) return absolute;
+  }
+  // 短标题变了，文件名里的标题段可能跟着变；按稳定编号再从各目录找一次。
+  for (const directory of dirs) {
+    const absoluteDir = safeProjectPath(projectRoot, directory);
+    if (!absoluteDir || !(await fs.pathExists(absoluteDir))) continue;
+    for (const entry of (await fs.readdir(absoluteDir)).sort()) {
+      if (path.extname(entry) !== path.extname(candidate.fileName)) continue;
+      if (matchMediaFileName(entry, identity, { version: candidate.version, candidate: candidate.candidate })) {
+        return path.join(absoluteDir, entry);
+      }
+    }
+  }
+  return undefined;
+}
+
+/** 候选的项目相对路径（POSIX）；文件已清理时返回冻结目录里的预期路径，便于提示。 */
+export async function mediaCandidateRelativePath(
+  projectRoot: string,
+  identity: MediaIdentity,
+  candidate: MediaCandidateRecord,
+  candidates: readonly Pick<MediaCandidateRecord, "mediaDir">[] = []
+): Promise<string> {
+  const found = await resolveMediaFilePath(projectRoot, identity, candidate, candidates);
+  return found ? toPosixPath(path.relative(projectRoot, found)) : candidateMediaDirectory(identity, candidate) + "/" + candidate.fileName;
+}
+
+/** 在候选可能落盘的全部目录里按稳定身份找到已落盘文件；找不到返回 undefined。 */
+export async function findExistingMediaFile(
+  projectRoot: string,
+  identity: MediaIdentity,
+  expected?: { version?: number; candidate?: number; fileName?: string }
+): Promise<string | undefined> {
+  const probe: MediaCandidateRecord | undefined =
+    expected?.version !== undefined
+      ? {
+          version: expected.version,
+          candidate: expected.candidate ?? 1,
+          fileName: expected.fileName ?? "",
+          platformStatus: "completed",
+          downloadStatus: "downloaded",
+          reviewStatus: "unreviewed",
+          selected: false
+        }
+      : undefined;
+  const dirs = await collectMediaDirectories(projectRoot, identity, probe ? [probe] : []);
+  const absoluteDirs: string[] = [];
+  for (const directory of dirs) {
+    const absoluteDir = safeProjectPath(projectRoot, directory);
+    if (absoluteDir && (await fs.pathExists(absoluteDir))) absoluteDirs.push(absoluteDir);
+  }
+  // 指定文件名时先在所有目录里精确找一次：新目录里的其它候选不能抢在旧文件前面。
+  if (expected?.fileName) {
+    for (const absoluteDir of absoluteDirs) {
+      const exact = path.join(absoluteDir, expected.fileName);
+      if (await fs.pathExists(exact)) return exact;
+    }
+  }
+  for (const absoluteDir of absoluteDirs) {
+    for (const entry of (await fs.readdir(absoluteDir)).sort()) {
+      if (matchMediaFileName(entry, identity, expected)) return path.join(absoluteDir, entry);
+    }
+  }
+  return undefined;
 }
 
 export interface ParsedMediaFileName {
@@ -297,18 +568,55 @@ export function mediaTimecodeSeconds(timecode?: string): number | undefined {
   if (!text) {
     return undefined;
   }
-  const short = minutesSecondsPattern.exec(text);
+  const short = text.match(minutesSecondsPattern);
   if (short) {
     return Number.parseInt(short[1]!, 10) * 60 + Number.parseInt(short[2]!, 10);
   }
-  const long = hoursMinutesSecondsPattern.exec(text);
+  const long = text.match(hoursMinutesSecondsPattern);
   if (long) {
     return Number.parseInt(long[1]!, 10) * 3600 + Number.parseInt(long[2]!, 10) * 60 + Number.parseInt(long[3]!, 10);
   }
   return undefined;
 }
 
+/**
+ * 由场／组目录名推导过程媒体的就近落盘目录（项目相对路径，分隔符为 /）。
+ * 新落盘的记录会把返回值存进 mediaDir，之后改短标题也不会改变这个目录。
+ */
+export function deriveProcessMediaDirectory(input: {
+  category: MediaCategory;
+  sceneDirectory?: string;
+  groupDirectory?: string;
+}): string {
+  if (input.category === "transition") {
+    return TRANSITION_FRAMES_DIR;
+  }
+  if (input.category === "keyframe") {
+    const base = imageStepDirectory;
+    return input.sceneDirectory && input.groupDirectory
+      ? base + "/" + input.sceneDirectory + "/" + input.groupDirectory + "/" + processMediaDirectoryName
+      : base + "/" + processMediaDirectoryName;
+  }
+  if (input.category === "video") {
+    const base = videoStepDirectory;
+    return input.sceneDirectory && input.groupDirectory
+      ? base + "/" + input.sceneDirectory + "/" + input.groupDirectory + "/" + processMediaDirectoryName
+      : base + "/" + processMediaDirectoryName;
+  }
+  return settingMediaDirectory + "/" + mediaCategoryLabels[input.category];
+}
+
+/**
+ * 媒体文件所在的项目相对目录。
+ *
+ * 新记录带 mediaDir（就近落盘目录），旧记录没有该字段时回退到历史 outputs/ 路径，
+ * 让已经落盘的文件原地可读；这不是第二套写入逻辑，写入一律走新口径。
+ */
 export function mediaOutputDirectory(identity: MediaIdentity): string {
+  if (identity.mediaDir) return identity.mediaDir;
+  if (identity.category === "transition") {
+    return TRANSITION_FRAMES_DIR;
+  }
   if (identity.category === "keyframe") {
     return outputsImagesDirectory + "/" + identity.objectId + "/" + identity.purpose;
   }
@@ -348,10 +656,18 @@ export interface MediaCandidateRecord {
   version: number;
   candidate: number;
   fileName: string;
+  /** 相对于项目根目录的路径（`/` 分隔），供用户图库定妆图与迁移安全解析。 */
+  relativePath?: string;
   platformStatus: MediaPlatformStatus;
   downloadStatus: MediaDownloadStatus;
   reviewStatus: MediaReviewStatus;
   selected: boolean;
+  /** 多视角包模式下对应的 `@子标签`，例如 `@老陈_出行鸭舌帽夹克三视图`。 */
+  subtag?: string;
+  /** 该候选图已知视觉瑕疵清单，组装 Step 5 时透传至负面约束。 */
+  known_defects?: string[];
+  /** 视频生成积分消耗。 */
+  credits?: number;
   taskId?: string;
   bytes?: number;
   sha256?: string;
@@ -359,6 +675,56 @@ export interface MediaCandidateRecord {
   note?: string;
   /** 视频在成片里的时间位置（MM:SS 或 HH:MM:SS）；关键帧等图片候选不写。 */
   timecode?: string;
+  /**
+   * 候选落盘时冻结的项目相对目录。镜头组短标题改名后，记录身份可指向新目录，
+   * 已落盘候选仍凭这里（或旧记录目录）原地定位，绝不搬动文件。
+   */
+  mediaDir?: string;
+}
+
+const windowsAbsolutePathPattern = /^[A-Za-z]:(?:[\\/]|$)/u;
+
+/** 判断相对路径是否安全落在项目目录内（禁止绝对路径、盘符、UNC 与 .. 越界）。 */
+export function resolveSafeProjectRelativePath(projectRoot: string, relativePath: string): string | null {
+  const normalizedInput = relativePath.trim().replace(/\\/gu, "/");
+  if (!normalizedInput || normalizedInput.startsWith("/") || windowsAbsolutePathPattern.test(normalizedInput)) {
+    return null;
+  }
+  const segments = normalizedInput.split("/").filter((segment) => segment.length > 0);
+  if (segments.length === 0 || segments.some((segment) => segment === "." || segment === "..")) {
+    return null;
+  }
+  const rootResolved = path.resolve(projectRoot);
+  const candidateResolved = path.resolve(rootResolved, segments.join("/"));
+  const rel = path.relative(rootResolved, candidateResolved);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+    return null;
+  }
+  return candidateResolved;
+}
+
+/** 优先使用经安全校验的 relativePath；否则回退到本记录类别产出目录 + fileName。 */
+export function resolveMediaCandidateFilePath(
+  projectRoot: string,
+  record: MediaRecord,
+  candidate: MediaCandidateRecord
+): { relativePath: string; absolutePath: string } | null {
+  if (candidate.relativePath !== undefined && candidate.relativePath.trim().length > 0) {
+    const normalized = candidate.relativePath.trim().replace(/\\/gu, "/");
+    const absolutePath = resolveSafeProjectRelativePath(projectRoot, normalized);
+    if (absolutePath === null) {
+      return null;
+    }
+    return { relativePath: normalized, absolutePath };
+  }
+  const fallbackRel = candidate.fileName.includes("/")
+    ? candidate.fileName.replace(/\\/gu, "/")
+    : candidateMediaDirectory(record.identity, candidate) + "/" + candidate.fileName;
+  const absolutePath = resolveSafeProjectRelativePath(projectRoot, fallbackRel);
+  if (absolutePath === null) {
+    return null;
+  }
+  return { relativePath: fallbackRel, absolutePath };
 }
 
 export interface MediaRecord {
@@ -366,6 +732,10 @@ export interface MediaRecord {
   displayName: string;
   source: MediaSource;
   currentSelection?: string;
+  /** 多视角包模式下的启用清单，与单选赢家 `currentSelection` 共存兼容。 */
+  active_variants?: MediaVariantEntry[];
+  /** 各候选积分消耗汇总。 */
+  totalCredits?: number;
   candidates: MediaCandidateRecord[];
   notes?: string;
   createdAt: string;
@@ -373,6 +743,9 @@ export interface MediaRecord {
 }
 
 export function describeMediaCandidateState(candidate: MediaCandidateRecord): string {
+  if (candidate.downloadStatus === "pruned") {
+    return "已清理（本地未保留文件，元数据仍可追溯）";
+  }
   if (candidate.selected) {
     return "已选用";
   }
@@ -399,11 +772,13 @@ export function isMediaCandidateComplete(candidate: MediaCandidateRecord): boole
 }
 
 function frontmatterBlock(content: string): { frontmatter: Record<string, unknown>; body: string } | undefined {
-  if (!content.startsWith("---\n")) return undefined;
-  const end = content.indexOf("\n---\n", 4);
-  if (end < 0) return undefined;
-  const raw = content.slice(4, end);
-  const body = content.slice(end + 5);
+  const normalized = content.replace(/^\uFEFF/u, "").replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+  if (!normalized.startsWith("---\n")) return undefined;
+  const endMatch = normalized.slice(4).match(/\n---(?:\n|$)/u);
+  if (!endMatch || endMatch.index === undefined) return undefined;
+  const end = 4 + endMatch.index;
+  const raw = normalized.slice(4, end);
+  const body = normalized.slice(end + endMatch[0].length);
   try {
     const parsed = parseYaml<unknown>(raw);
     if (!parsed || typeof parsed !== "object") return undefined;
@@ -428,6 +803,39 @@ function asNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+function asFloat(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value.trim());
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+function asStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items: string[] = [];
+  for (const item of value) {
+    if (typeof item === "string" && item.trim()) {
+      items.push(item.trim());
+    }
+  }
+  return items;
+}
+
+function isValidStringArrayValue(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function parseReviewStatusValue(value: unknown): MediaReviewStatus {
+  const text = asText(value);
+  if (!text) return "unreviewed";
+  const byLabel = reviewStatusByLabel.get(text);
+  if (byLabel) return byLabel;
+  if (text === "unreviewed" || text === "accepted" || text === "rejected") return text;
+  return "unreviewed";
+}
+
 function asBoolean(value: unknown): boolean {
   return value === true || value === "是" || value === "true";
 }
@@ -442,7 +850,11 @@ function stripCandidatePrefix(value: string | undefined): string | undefined {
 
 export function renderMediaRecord(record: MediaRecord): string {
   const identity = record.identity;
-  const frontmatter = {
+  const enabledVariantCount = (record.active_variants ?? []).filter((variant) => variant.enabled).length;
+  const renderedSelection =
+    record.currentSelection ??
+    (enabledVariantCount > 0 ? `已启用 ${String(enabledVariantCount)} 张视角图（多视角包）` : "未选");
+  const frontmatter: Record<string, unknown> = {
     记录类型: "素材",
     记录版本: mediaRecordSchemaVersion,
     身份键: mediaIdentityKey(identity),
@@ -450,23 +862,46 @@ export function renderMediaRecord(record: MediaRecord): string {
     对象编号: identity.objectId,
     用途: identity.purpose,
     展示名: record.displayName,
+    短标题: identity.shortTitle ?? "",
+    目录: identity.mediaDir ?? "",
     来源: mediaSourceLabels[record.source],
-    当前选用: record.currentSelection ?? "未选",
+    当前选用: renderedSelection,
+    ...(record.totalCredits !== undefined ? { 总积分: record.totalCredits } : {}),
+    ...(record.active_variants && record.active_variants.length > 0
+      ? {
+          启用清单: record.active_variants.map((variant) => ({
+            文件: variant.fileName,
+            ...(variant.subtag ? { 子标签: variant.subtag } : {}),
+            启用: variant.enabled ? mediaSelectionLabels.yes : mediaSelectionLabels.no,
+            状态: mediaReviewStatusLabels[variant.status],
+            ...(variant.known_defects && variant.known_defects.length > 0
+              ? { 已知瑕疵: variant.known_defects }
+              : {})
+          }))
+        }
+      : {}),
     创建时间: record.createdAt,
     更新时间: record.updatedAt,
     候选: record.candidates.map((candidate) => ({
       版本: formatMediaVersion(candidate.version),
       候选: formatMediaCandidate(candidate.candidate),
       文件: candidate.fileName,
+      ...(candidate.relativePath ? { 相对路径: candidate.relativePath.replace(/\\/gu, "/") } : {}),
       平台: mediaPlatformStatusLabels[candidate.platformStatus],
       下载: mediaDownloadStatusLabels[candidate.downloadStatus],
       审核: mediaReviewStatusLabels[candidate.reviewStatus],
       选用: candidate.selected ? mediaSelectionLabels.yes : mediaSelectionLabels.no,
+      ...(candidate.subtag ? { 子标签: candidate.subtag } : {}),
+      ...(candidate.known_defects && candidate.known_defects.length > 0
+        ? { 已知瑕疵: candidate.known_defects }
+        : {}),
+      ...(candidate.credits !== undefined ? { 积分: candidate.credits } : {}),
       ...(candidate.failureClass ? { 失败类型: mediaFailureClassLabels[candidate.failureClass] } : {}),
       ...(candidate.taskId ? { 任务编号: candidate.taskId } : {}),
       ...(candidate.bytes !== undefined ? { 字节: candidate.bytes } : {}),
       ...(candidate.sha256 ? { 哈希: candidate.sha256 } : {}),
       ...(candidate.timecode ? { 时间位置: candidate.timecode } : {}),
+      ...(candidate.mediaDir ? { 目录: candidate.mediaDir } : {}),
       ...(candidate.note ? { 说明: candidate.note } : {})
     }))
   };
@@ -496,6 +931,29 @@ export function renderMediaRecord(record: MediaRecord): string {
         ].join("\n")
       : "> 还没有候选。提交一次任务后这里会出现版本与候选。";
 
+  const activeVariantSection =
+    record.active_variants && record.active_variants.length > 0
+      ? [
+          "",
+          "## 启用清单",
+          "",
+          "| 文件 | 子标签 | 启用 | 状态 | 已知瑕疵 |",
+          "| --- | --- | --- | --- | --- |",
+          ...record.active_variants.map(
+            (variant) =>
+              "| " +
+              [
+                variant.fileName,
+                variant.subtag ?? "-",
+                variant.enabled ? mediaSelectionLabels.yes : mediaSelectionLabels.no,
+                mediaReviewStatusLabels[variant.status],
+                variant.known_defects && variant.known_defects.length > 0 ? variant.known_defects.join("；") : "-"
+              ].join(" | ") +
+              " |"
+          )
+        ]
+      : [];
+
   return [
     "---",
     stringifyYaml(frontmatter).trimEnd(),
@@ -504,10 +962,12 @@ export function renderMediaRecord(record: MediaRecord): string {
     "# " + (record.displayName || identity.objectId),
     "",
     "身份键：" + mediaIdentityKey(identity) + "（展示名改变不影响这个键）",
+    ...(record.totalCredits !== undefined ? ["", "- 累计积分：" + String(record.totalCredits)] : []),
     "",
     "## 版本与候选",
     "",
     table,
+    ...activeVariantSection,
     "",
     "## 说明",
     "",
@@ -540,31 +1000,77 @@ export function parseMediaRecord(content: string): MediaRecord | undefined {
     const bytes = asNumber(item["字节"]);
     const sha256 = asText(item["哈希"]);
     const timecode = asText(item["时间位置"]);
+    const mediaDir = asText(item["目录"]);
     const note = asText(item["说明"]);
     const taskId = asText(item["任务编号"]);
+    const rawRelativePath = asText(item["相对路径"]);
+    const relativePath = rawRelativePath ? rawRelativePath.replace(/\\/gu, "/") : undefined;
+    const subtag = asText(item["子标签"] ?? item["subtag"]);
+    const knownDefects = asStringArray(item["已知瑕疵"] ?? item["known_defects"]);
+    const credits = asFloat(item["积分"] ?? item["credits"]);
     candidates.push({
       version,
       candidate,
       fileName,
+      ...(relativePath ? { relativePath } : {}),
       platformStatus: platformStatusByLabel.get(asText(item["平台"]) ?? "") ?? "unknown",
       downloadStatus: downloadStatusByLabel.get(asText(item["下载"]) ?? "") ?? "unknown",
       reviewStatus: reviewStatusByLabel.get(asText(item["审核"]) ?? "") ?? "unreviewed",
       selected: asBoolean(item["选用"]),
+      ...(subtag ? { subtag } : {}),
+      ...(knownDefects && knownDefects.length > 0 ? { known_defects: knownDefects } : {}),
+      ...(credits !== undefined ? { credits } : {}),
       ...(taskId ? { taskId } : {}),
       ...(bytes !== undefined ? { bytes } : {}),
       ...(sha256 ? { sha256 } : {}),
       ...(failureClass ? { failureClass: failureClass as MediaFailureClass } : {}),
       ...(timecode ? { timecode } : {}),
+      ...(mediaDir ? { mediaDir } : {}),
       ...(note ? { note } : {})
     });
   }
 
+  const rawVariants = data["启用清单"] ?? data["active_variants"];
+  let activeVariants: MediaVariantEntry[] | undefined;
+  if (Array.isArray(rawVariants)) {
+    activeVariants = [];
+    for (const entry of rawVariants) {
+      if (!entry || typeof entry !== "object") continue;
+      const item = entry as Record<string, unknown>;
+      const fileName = asText(item["文件"] ?? item["fileName"]);
+      if (!fileName) continue;
+      const subtag = asText(item["子标签"] ?? item["subtag"]);
+      const enabledRaw = item["启用"] ?? item["enabled"];
+      const enabled = enabledRaw === undefined ? true : asBoolean(enabledRaw);
+      const status = parseReviewStatusValue(item["状态"] ?? item["status"]);
+      const knownDefects = asStringArray(item["已知瑕疵"] ?? item["known_defects"]);
+      activeVariants.push({
+        fileName,
+        ...(subtag ? { subtag } : {}),
+        enabled,
+        status,
+        ...(knownDefects && knownDefects.length > 0 ? { known_defects: knownDefects } : {})
+      });
+    }
+  }
+
   const selection = asText(data["当前选用"]);
+  const isMultiVariantSummary = Boolean(selection && /^已启用\s*\d+\s*张视角图/u.test(selection));
+  const storedDir = asText(data["目录"]);
+  const storedTitle = asText(data["短标题"]);
+  const totalCredits = asFloat(data["总积分"] ?? data["totalCredits"]);
+  const enrichedIdentity: MediaIdentity = {
+    ...identity,
+    ...(storedDir ? { mediaDir: storedDir } : {}),
+    ...(storedTitle ? { shortTitle: storedTitle } : {})
+  };
   return {
-    identity,
+    identity: enrichedIdentity,
     displayName: asText(data["展示名"]) ?? identity.objectId,
     source: sourceByLabel.get(asText(data["来源"]) ?? "") ?? "generated",
-    ...(selection && selection !== "未选" ? { currentSelection: selection } : {}),
+    ...(selection && selection !== "未选" && !isMultiVariantSummary ? { currentSelection: selection } : {}),
+    ...(activeVariants ? { active_variants: activeVariants } : {}),
+    ...(totalCredits !== undefined ? { totalCredits } : {}),
     candidates,
     ...(asText(data["说明"]) ? { notes: asText(data["说明"]) } : {}),
     createdAt: asText(data["创建时间"]) ?? "",
@@ -578,10 +1084,68 @@ export async function readMediaRecord(projectRoot: string, identity: MediaIdenti
   return parseMediaRecord(await fs.readFile(recordFile, "utf8"));
 }
 
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function renameWithWindowsRetry(tempPath: string, targetPath: string): Promise<void> {
+  const retryDelays = [15, 45, 100, 200];
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fsp.rename(tempPath, targetPath);
+      return;
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      const retryable = code === "EPERM" || code === "EBUSY" || code === "EACCES";
+      if (!retryable || attempt === retryDelays.length) {
+        throw error;
+      }
+      await delayMs(retryDelays[attempt]!);
+    }
+  }
+}
+
+async function atomicWriteUtf8(targetPath: string, content: string, allowedRoot: string): Promise<void> {
+  const resolvedRoot = path.resolve(allowedRoot);
+  const resolvedTarget = path.resolve(targetPath);
+  const normRoot = process.platform === "win32" ? resolvedRoot.toLowerCase() : resolvedRoot;
+  const normTarget = process.platform === "win32" ? resolvedTarget.toLowerCase() : resolvedTarget;
+  const rel = path.relative(normRoot, normTarget);
+  if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new CliUserError("素材记录写入路径越出项目目录：" + resolvedTarget);
+  }
+  const dir = path.dirname(resolvedTarget);
+  await fsp.mkdir(dir, { recursive: true });
+  const existingStat = await fsp.lstat(resolvedTarget).catch(() => null);
+  if (existingStat?.isSymbolicLink()) {
+    throw new CliUserError("拒绝写入符号链接素材记录：" + resolvedTarget);
+  }
+  const buffer = Buffer.from(content, "utf8");
+  const tmpPath = path.join(dir, `.${path.basename(resolvedTarget)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  let handle: fsp.FileHandle | null = null;
+  try {
+    handle = await fsp.open(tmpPath, "wx", 0o666);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const written = await handle.write(buffer, offset, buffer.length - offset);
+      offset += written.bytesWritten;
+    }
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await renameWithWindowsRetry(tmpPath, resolvedTarget);
+  } catch (error) {
+    if (handle !== null) {
+      await handle.close().catch(() => undefined);
+    }
+    await fsp.unlink(tmpPath).catch(() => undefined);
+    throw error;
+  }
+}
+
 export async function writeMediaRecord(projectRoot: string, record: MediaRecord): Promise<string> {
   const recordFile = path.join(projectRoot, mediaRecordPath(record.identity));
-  await fs.ensureDir(path.dirname(recordFile));
-  await fs.writeFile(recordFile, renderMediaRecord(record), "utf8");
+  await atomicWriteUtf8(recordFile, renderMediaRecord(record), projectRoot);
   return recordFile;
 }
 
@@ -827,9 +1391,13 @@ export async function existingMediaVersions(projectRoot: string, identity: Media
   for (const candidate of record?.candidates ?? []) {
     versions.add(candidate.version);
   }
-  const outputDir = path.join(projectRoot, mediaOutputDirectory(identity));
-  if (await fs.pathExists(outputDir)) {
-    for (const entry of await fs.readdir(outputDir)) {
+  // 旧目录里的文件同样占号：镜头组改名后新目录不能从 v001 重来覆盖历史；
+  // 必须只统计属于当前 identity 的文件，绝不把同目录下其它道具/场景的版本混入。
+  for (const directory of await collectMediaDirectories(projectRoot, identity, record?.candidates ?? [])) {
+    const absoluteDir = safeProjectPath(projectRoot, directory);
+    if (!absoluteDir || !(await fs.pathExists(absoluteDir))) continue;
+    for (const entry of await fs.readdir(absoluteDir)) {
+      if (!matchMediaFileName(entry, identity)) continue;
       const parsed = parseMediaFileName(entry);
       if (parsed) versions.add(parsed.version);
     }
@@ -840,6 +1408,7 @@ export async function existingMediaVersions(projectRoot: string, identity: Media
     for (const entry of await fs.readdir(batchDir)) {
       if (!entry.startsWith(prefix) || !entry.endsWith(".md")) continue;
       const middle = entry.slice(prefix.length, entry.length - 3);
+      if (!/^\d+$/u.test(middle)) continue;
       const parsed = Number.parseInt(middle, 10);
       if (Number.isFinite(parsed)) versions.add(parsed);
     }
@@ -864,8 +1433,7 @@ export async function reserveMediaBatch(
       createdAt: batch.createdAt ?? new Date().toISOString()
     };
     const batchFile = path.join(projectRoot, mediaBatchRecordPath(identity, version));
-    await fs.ensureDir(path.dirname(batchFile));
-    await fs.writeFile(batchFile, renderMediaBatchRecord(record), "utf8");
+    await atomicWriteUtf8(batchFile, renderMediaBatchRecord(record), projectRoot);
     return record;
   });
 }
@@ -979,30 +1547,47 @@ export async function verifyMediaRecords(projectRoot: string, issues: Verificati
       });
     }
 
-    const versions = new Set<number>();
+    const seenSlots = new Set<string>();
     for (const candidate of record.candidates) {
-      if (versions.has(candidate.version)) {
+      const slot = `${candidate.version}:${candidate.candidate}`;
+      if (seenSlots.has(slot)) {
         issues.push({
           code: "duplicate-media-version",
-          message: "同一轮次出现两次：" + formatMediaVersion(candidate.version),
+          message:
+            "同一轮次与候选号出现两次：" +
+            formatMediaVersion(candidate.version) +
+            formatMediaCandidate(candidate.candidate),
           path: relPath
         });
       }
-      versions.add(candidate.version);
+      seenSlots.add(slot);
 
+      // 已清理的候选刻意不保留本地文件，元数据与远端地址仍有效，不报缺文件。
       if (candidate.downloadStatus === "downloaded") {
-        const filePath = path.join(projectRoot, mediaOutputDirectory(record.identity), candidate.fileName);
-        const described = await describeMediaFile(filePath);
+        const resolvedTarget = resolveMediaCandidateFilePath(projectRoot, record, candidate);
+        if (!resolvedTarget) {
+          issues.push({
+            code: "media-record-unsafe-path",
+            message: "候选文件路径不安全或越出项目根目录：" + (candidate.relativePath ?? candidate.fileName),
+            path: relPath
+          });
+          continue;
+        }
+        let described = await describeMediaFile(resolvedTarget.absolutePath);
+        if (!described) {
+          const fallbackPath = await resolveMediaFilePath(projectRoot, record.identity, candidate, record.candidates);
+          described = fallbackPath ? await describeMediaFile(fallbackPath) : undefined;
+        }
         if (!described) {
           issues.push({
             code: "media-record-missing-file",
-            message: "记录写已下载但文件不存在：" + candidate.fileName,
+            message: "记录写已下载但文件不存在：" + resolvedTarget.relativePath,
             path: relPath
           });
         } else if (described.bytes === 0) {
           issues.push({
             code: "media-record-empty-file",
-            message: "下载到的文件是空文件，不能登记为完整文件：" + candidate.fileName,
+            message: "下载到的文件是空文件，不能登记为完整文件：" + resolvedTarget.relativePath,
             path: relPath
           });
         } else if (candidate.bytes !== undefined && candidate.bytes !== described.bytes) {
@@ -1011,12 +1596,25 @@ export async function verifyMediaRecords(projectRoot: string, issues: Verificati
             code: "media-record-size-mismatch",
             message:
               "文件大小与记录不符，可能是下载未完成的半文件：" +
-              candidate.fileName +
+              resolvedTarget.relativePath +
               "（记录 " +
               candidate.bytes +
               " 字节，实际 " +
               described.bytes +
               " 字节）",
+            path: relPath
+          });
+        } else if (candidate.sha256 && candidate.sha256 !== described.sha256) {
+          issues.push({
+            code: "media-record-hash-mismatch",
+            message:
+              "文件校验哈希与记录不符：" +
+              resolvedTarget.relativePath +
+              "（记录 " +
+              candidate.sha256 +
+              "，实际 " +
+              described.sha256 +
+              "）",
             path: relPath
           });
         }
@@ -1032,6 +1630,54 @@ export async function verifyMediaRecords(projectRoot: string, issues: Verificati
         message: "当前选用指向不存在的候选：" + record.currentSelection,
         path: relPath
       });
+    }
+
+    // 多视角包：校验启用清单引用的 fileName 必须存在，且 known_defects / 已知瑕疵 必须为字符串数组。
+    for (const variant of record.active_variants ?? []) {
+      if (!record.candidates.some((candidate) => candidate.fileName === variant.fileName)) {
+        issues.push({
+          code: "media-record-selection-missing",
+          message: "启用清单指向不存在的候选：" + variant.fileName,
+          path: relPath
+        });
+      }
+      if (variant.known_defects !== undefined && !isValidStringArrayValue(variant.known_defects)) {
+        issues.push({
+          code: "invalid-media-record",
+          message: "启用清单的「已知瑕疵」必须为字符串数组：" + variant.fileName,
+          path: relPath
+        });
+      }
+    }
+
+    const rawFm = frontmatterBlock(content)?.frontmatter;
+    if (rawFm) {
+      const rawCandidates = Array.isArray(rawFm["候选"]) ? rawFm["候选"] : [];
+      for (const item of rawCandidates) {
+        if (!item || typeof item !== "object") continue;
+        const defects = (item as Record<string, unknown>)["已知瑕疵"] ?? (item as Record<string, unknown>)["known_defects"];
+        if (defects !== undefined && !isValidStringArrayValue(defects)) {
+          issues.push({
+            code: "invalid-media-record",
+            message: "候选的「已知瑕疵」必须为字符串数组",
+            path: relPath
+          });
+        }
+      }
+      const rawVariants = rawFm["启用清单"] ?? rawFm["active_variants"];
+      if (Array.isArray(rawVariants)) {
+        for (const item of rawVariants) {
+          if (!item || typeof item !== "object") continue;
+          const defects = (item as Record<string, unknown>)["已知瑕疵"] ?? (item as Record<string, unknown>)["known_defects"];
+          if (defects !== undefined && !isValidStringArrayValue(defects)) {
+            issues.push({
+              code: "invalid-media-record",
+              message: "启用清单的「已知瑕疵」必须为字符串数组",
+              path: relPath
+            });
+          }
+        }
+      }
     }
   }
 }
@@ -1088,13 +1734,53 @@ export function renderMediaOverview(records: readonly MediaRecord[]): string {
       const selection = record.currentSelection
         ? record.candidates.find((candidate) => candidate.fileName === record.currentSelection)
         : undefined;
+      const enabledVariants =
+        record.active_variants && record.active_variants.length > 0
+          ? record.active_variants.filter((variant) => variant.enabled)
+          : record.candidates.filter((candidate) => candidate.selected && Boolean(candidate.subtag)).map((candidate) => ({
+              fileName: candidate.fileName,
+              subtag: candidate.subtag,
+              enabled: true,
+              status: candidate.reviewStatus,
+              known_defects: candidate.known_defects
+            }));
       lines.push("- " + record.displayName + "（" + mediaIdentityKey(record.identity) + "）");
-      lines.push(
-        "  当前选用：" +
-          (selection
-            ? formatMediaVersion(selection.version) + formatMediaCandidate(selection.candidate) + " " + selection.fileName
-            : "未选")
-      );
+      if (enabledVariants.length > 0) {
+        lines.push(
+          "  当前选用：已启用 " +
+            enabledVariants.length +
+            " 张视角图" +
+            (selection
+              ? "（主选：" +
+                formatMediaVersion(selection.version) +
+                formatMediaCandidate(selection.candidate) +
+                " " +
+                selection.fileName +
+                "）"
+              : "")
+        );
+        for (const variant of enabledVariants) {
+          const variantParts = [
+            variant.subtag ? "子标签 " + variant.subtag : undefined,
+            variant.fileName,
+            "状态 " + mediaReviewStatusLabels[variant.status],
+            variant.known_defects && variant.known_defects.length > 0
+              ? "已知瑕疵 " + variant.known_defects.join("；")
+              : undefined
+          ].filter((part): part is string => Boolean(part));
+          lines.push("    * " + variantParts.join("｜"));
+        }
+      } else {
+        lines.push(
+          "  当前选用：" +
+            (selection
+              ? formatMediaVersion(selection.version) + formatMediaCandidate(selection.candidate) + " " + selection.fileName
+              : "未选")
+        );
+      }
+      if (record.totalCredits !== undefined) {
+        lines.push("  总积分：" + String(record.totalCredits));
+      }
       for (const candidate of record.candidates) {
         const parts = [
           formatMediaVersion(candidate.version) + formatMediaCandidate(candidate.candidate),
@@ -1103,10 +1789,218 @@ export function renderMediaOverview(records: readonly MediaRecord[]): string {
           "审核 " + mediaReviewStatusLabels[candidate.reviewStatus],
           "选用 " + (candidate.selected ? mediaSelectionLabels.yes : mediaSelectionLabels.no)
         ];
+        if (candidate.subtag) parts.push("子标签 " + candidate.subtag);
+        if (candidate.credits !== undefined) parts.push("积分 " + String(candidate.credits));
+        if (candidate.known_defects && candidate.known_defects.length > 0) {
+          parts.push("已知瑕疵 " + candidate.known_defects.join("；"));
+        }
         if (candidate.failureClass) parts.push("失败类型 " + mediaFailureClassLabels[candidate.failureClass]);
         lines.push("    " + parts.join("｜") + "　" + describeMediaCandidateState(candidate));
       }
     }
   }
   return lines.join("\n");
+}
+
+export type ShotVideoProgressStatus = "passed" | "generated" | "failed";
+
+export interface MarkShotVideoProgressArgs {
+  projectRoot: string;
+  shot: string;
+  status: ShotVideoProgressStatus;
+  credits?: number;
+  version?: number;
+  note?: string;
+}
+
+export interface MarkShotVideoProgressResult {
+  recordPath: string;
+  record: MediaRecord;
+  candidate: MediaCandidateRecord;
+  totalCredits?: number;
+  summary: string;
+}
+
+function normalizeShotObjectId(shot: string): string {
+  const trimmed = shot.trim();
+  const prefixed = /^(?:镜头|shot)[-_ ]?(\d+)([a-z]?)(?:[_-].*)?$/iu.exec(trimmed);
+  if (prefixed) {
+    return "镜头-" + padDigits(prefixed[1]!, 3) + (prefixed[2] ?? "").toLowerCase();
+  }
+  const bare = /^(\d+)([a-z]?)$/iu.exec(trimmed);
+  if (bare) {
+    return "镜头-" + padDigits(bare[1]!, 3) + (bare[2] ?? "").toLowerCase();
+  }
+  throw new CliUserError("无法识别镜头编号「" + shot + "」；支持 shot-001、shot-007a、镜头-001、镜头-007a。");
+}
+
+async function resolveShotVideoMediaDirectory(projectRoot: string, objectId: string): Promise<string> {
+  const targetCanonical = canonicalMediaObjectId(objectId);
+  const contentRoot = path.join(projectRoot, CONTENT_ROOT_DIRECTORY);
+  if (await fs.pathExists(contentRoot)) {
+    const sceneEntries = await fs.readdir(contentRoot, { withFileTypes: true });
+    for (const sceneEntry of sceneEntries) {
+      if (!sceneEntry.isDirectory() || !/^场[-_ ]?\d+/u.test(sceneEntry.name)) continue;
+      const sceneDirAbs = path.join(contentRoot, sceneEntry.name);
+      const groupEntries = await fs.readdir(sceneDirAbs, { withFileTypes: true });
+      for (const groupEntry of groupEntries) {
+        if (!groupEntry.isDirectory() || !/^镜头组[-_ ]?\d+/u.test(groupEntry.name)) continue;
+        const groupDirAbs = path.join(sceneDirAbs, groupEntry.name);
+        const shotEntries = await fs.readdir(groupDirAbs, { withFileTypes: true });
+        for (const shotEntry of shotEntries) {
+          const matched = /^镜头[-_ ]?(\d+)([a-z])?(?:[_-].*)?(?:\.md)?$/iu.exec(shotEntry.name);
+          if (!matched) continue;
+          const entryCanonical = "shot-" + padDigits(matched[1]!, 3) + (matched[2] ?? "").toLowerCase();
+          if (entryCanonical === targetCanonical) {
+            return deriveProcessMediaDirectory({
+              category: "video",
+              sceneDirectory: sceneEntry.name,
+              groupDirectory: groupEntry.name
+            });
+          }
+        }
+      }
+    }
+  }
+  return deriveProcessMediaDirectory({ category: "video" });
+}
+
+/**
+ * 轻量视频生成进度与积分回写（无需复制大体积 MP4 文件）。
+ * 更新或创建 `video:镜头-NNN[a]/视频` 记录，将 downloadStatus 置为 `not-downloaded`，
+ * 并在 `status === "passed"` 时精确同步 `currentSelection` 与 `selected: true`。
+ */
+export async function markShotVideoProgress(args: MarkShotVideoProgressArgs): Promise<MarkShotVideoProgressResult> {
+  const projectRoot = path.resolve(args.projectRoot);
+  const objectId = normalizeShotObjectId(args.shot);
+  if (args.credits !== undefined && (typeof args.credits !== "number" || !Number.isFinite(args.credits) || args.credits < 0)) {
+    throw new CliUserError("--credits 必须为非负数字。");
+  }
+  if (args.version !== undefined && (!Number.isInteger(args.version) || args.version < 1)) {
+    throw new CliUserError("--version 必须为大于等于 1 的整数。");
+  }
+
+  const baseIdentity: MediaIdentity = { category: "video", objectId, purpose: videoPurpose };
+  return withMediaLock(mediaIdentityKey(baseIdentity), async () => {
+    const existing = await readMediaRecord(projectRoot, baseIdentity);
+    const resolvedMediaDir = await resolveShotVideoMediaDirectory(projectRoot, objectId);
+    const identity: MediaIdentity = existing?.identity
+      ? {
+          ...existing.identity,
+          mediaDir:
+            existing.identity.mediaDir && existing.identity.mediaDir !== deriveProcessMediaDirectory({ category: "video" })
+              ? existing.identity.mediaDir
+              : resolvedMediaDir
+        }
+      : {
+          ...baseIdentity,
+          mediaDir: resolvedMediaDir
+        };
+
+    let targetVersion = args.version;
+    if (targetVersion === undefined) {
+      if (args.status === "passed" && existing) {
+        const pendingCandidates = existing.candidates
+          .filter(
+            (item) =>
+              item.candidate === 1 &&
+              item.downloadStatus === "not-downloaded" &&
+              item.platformStatus === "completed" &&
+              item.reviewStatus === "unreviewed"
+          )
+          .sort((left, right) => right.version - left.version);
+        if (pendingCandidates.length > 0) {
+          targetVersion = pendingCandidates[0]!.version;
+        }
+      }
+      if (targetVersion === undefined) {
+        targetVersion = nextMediaVersion(await existingMediaVersions(projectRoot, identity));
+      }
+    }
+
+    const existingCandidate = existing?.candidates.find(
+      (item) => item.version === targetVersion && item.candidate === 1
+    );
+    const fileName = existingCandidate?.fileName ?? mediaFileStem(identity, targetVersion, 1) + ".mp4";
+    const platformStatus: MediaPlatformStatus = args.status === "failed" ? "failed" : "completed";
+    const reviewStatus: MediaReviewStatus = args.status === "passed" ? "accepted" : "unreviewed";
+    const selected = args.status === "passed";
+    const credits = args.credits !== undefined ? args.credits : existingCandidate?.credits;
+    const note = args.note !== undefined ? args.note : existingCandidate?.note;
+
+    const nextCandidate: MediaCandidateRecord = {
+      ...(existingCandidate ?? {}),
+      version: targetVersion,
+      candidate: 1,
+      fileName,
+      platformStatus,
+      downloadStatus: "not-downloaded",
+      reviewStatus,
+      selected,
+      ...(credits !== undefined ? { credits } : {}),
+      ...(args.status === "failed" ? { failureClass: "remote-failed" as const } : {}),
+      ...(note ? { note } : {})
+    };
+    if (args.status !== "failed") {
+      delete nextCandidate.failureClass;
+    }
+
+    const candidates: MediaCandidateRecord[] = [];
+    let replaced = false;
+    for (const item of existing?.candidates ?? []) {
+      if (item.version === targetVersion && item.candidate === 1) {
+        candidates.push(nextCandidate);
+        replaced = true;
+      } else {
+        candidates.push(selected ? { ...item, selected: false } : item);
+      }
+    }
+    if (!replaced) {
+      candidates.push(nextCandidate);
+    }
+
+    let creditSum = 0;
+    let hasCredits = false;
+    for (const item of candidates) {
+      if (typeof item.credits === "number" && Number.isFinite(item.credits)) {
+        creditSum += item.credits;
+        hasCredits = true;
+      }
+    }
+    const totalCredits = hasCredits
+      ? Math.round(creditSum * 1_000_000) / 1_000_000
+      : existing?.totalCredits;
+
+    const now = new Date().toISOString();
+    const currentSelection = selected ? nextCandidate.fileName : existing?.currentSelection;
+    const record: MediaRecord = {
+      identity,
+      displayName: existing?.displayName ?? objectId,
+      source: existing?.source ?? "generated",
+      ...(currentSelection ? { currentSelection } : {}),
+      ...(existing?.active_variants ? { active_variants: existing.active_variants } : {}),
+      ...(totalCredits !== undefined ? { totalCredits } : {}),
+      candidates,
+      ...(existing?.notes ? { notes: existing.notes } : {}),
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now
+    };
+
+    await writeMediaRecord(projectRoot, record);
+    const relRecordPath = mediaRecordPath(identity);
+    const statusText = args.status === "passed" ? "已通过选用" : args.status === "generated" ? "平台已生成（未下载）" : "生成失败";
+    const summaryLines = [
+      `已更新 ${objectId} 视频进度：${statusText}（${formatMediaVersion(targetVersion)}${formatMediaCandidate(1)} ${fileName}）`,
+      `- 素材记录：${relRecordPath}`,
+      ...(totalCredits !== undefined ? [`- 累计积分：${totalCredits}`] : []),
+      "- 提示：可运行 `content assemble` 刷新 `内容/00_镜头总表.md` 状态。"
+    ];
+    return {
+      recordPath: relRecordPath,
+      record,
+      candidate: nextCandidate,
+      ...(totalCredits !== undefined ? { totalCredits } : {}),
+      summary: summaryLines.join("\n")
+    };
+  });
 }

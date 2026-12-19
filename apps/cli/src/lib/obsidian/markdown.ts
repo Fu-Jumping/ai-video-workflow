@@ -165,7 +165,25 @@ function isRewritableSourceMarkdownTarget(target: string): boolean {
   );
 }
 
-function rewriteSourceMarkdownLinks(content: string, sourceFile: ObsidianSourceFile, sourceFiles: ObsidianSourceFile[]): string {
+function rewriteEntityReferenceLinks(
+  content: string,
+  entityTargets?: ReadonlyMap<string, string>
+): string {
+  const entityRefPattern = /\[@([^\]\r\n]+?)\]\(ref:([A-Za-z0-9_-]+)\)/gu;
+  return content.replace(entityRefPattern, (_full, rawDisplayName: string, entityId: string) => {
+    const cleanName = rawDisplayName.startsWith("@") ? rawDisplayName.slice(1) : rawDisplayName;
+    const label = `@${cleanName}`;
+    const target = entityTargets?.get(entityId);
+    return target ? `[[${target}|${label}]]` : label;
+  });
+}
+
+function rewriteSourceMarkdownLinks(
+  content: string,
+  sourceFile: ObsidianSourceFile,
+  sourceFiles: ObsidianSourceFile[],
+  entityTargets?: ReadonlyMap<string, string>
+): string {
   const sourcePathToVaultPath = new Map(sourceFiles.map((file) => [normalizeSourcePath(file.sourcePath), workflowVaultPath(file)]));
   const sourceDir = path.posix.dirname(normalizeSourcePath(sourceFile.sourcePath));
   const markdownLinkPattern = /(!?)\[([^\]\r\n]+)\]\(([^)\r\n]+)\)/g;
@@ -184,7 +202,9 @@ function rewriteSourceMarkdownLinks(content: string, sourceFile: ObsidianSourceF
     return vaultPath ? `${wikiLinkTargetForVaultPath(vaultPath)}${anchor}` : undefined;
   };
 
-  const contentWithMarkdownLinks = content.replace(markdownLinkPattern, (match, imagePrefix: string, label: string, rawTarget: string) => {
+  const contentWithEntityLinks = rewriteEntityReferenceLinks(content, entityTargets);
+
+  const contentWithMarkdownLinks = contentWithEntityLinks.replace(markdownLinkPattern, (match, imagePrefix: string, label: string, rawTarget: string) => {
     if (imagePrefix) {
       return match;
     }
@@ -259,12 +279,13 @@ export function renderGeneratedWorkflowNote(
   sourceFile: ObsidianSourceFile,
   originalContent: string,
   projectName: string,
-  sourceFiles: ObsidianSourceFile[] = [sourceFile]
+  sourceFiles: ObsidianSourceFile[] = [sourceFile],
+  entityTargets?: ReadonlyMap<string, string>
 ): string {
   const navigation = [
     `> 源文件：\`${sourceFile.sourcePath}\``
   ];
-  const body = rewriteSourceMarkdownLinks(stripFrontmatter(originalContent).trim(), sourceFile, sourceFiles);
+  const body = rewriteSourceMarkdownLinks(stripFrontmatter(originalContent).trim(), sourceFile, sourceFiles, entityTargets);
 
   return [renderFrontmatter(sourceFile, projectName, sourceFiles), "", ...navigation, "", body, ""].join("\n");
 }

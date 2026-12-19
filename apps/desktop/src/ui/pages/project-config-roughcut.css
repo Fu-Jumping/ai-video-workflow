@@ -1,0 +1,39 @@
+/* 第 6 步内置粗剪开关（项目配置弹窗 + 第 6 步顶栏共用），遵循 --wb-* 语义令牌，零左彩条。 */
+.project-config-roughcut-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.step6-roughcut-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  block-size: 28px;
+  padding-inline: 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--wb-hairline-strong);
+  background: var(--wb-panel-2);
+  color: var(--wb-ink);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.step6-roughcut-switch:hover {
+  background: var(--wb-panel-3);
+  border-color: var(--wb-control-border);
+}
+
+.step6-roughcut-switch[data-enabled="true"] {
+  border-color: var(--wb-accent);
+  background: var(--wb-seg-active);
+}
+
+.step6-roughcut-switch input {
+  accent-color: var(--wb-accent);
+  cursor: pointer;
+}

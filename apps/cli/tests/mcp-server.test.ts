@@ -24,6 +24,8 @@ async function createChineseMcpProject(): Promise<string> {
   await fs.writeFile(
     path.join(projectRoot, "project.config.yaml"),
     [
+      "formatVersion: 1",
+      'minAppVersion: "0.1.0"',
       "pack: official-ai-video",
       "ide: codex",
       "platforms:",
@@ -33,27 +35,35 @@ async function createChineseMcpProject(): Promise<string> {
       "    default: seedance",
       "workflow:",
       "  enhanced_flow:",
-      "    enabled: true"
+      "    enabled: true",
+      "content:",
+      "  format_version: 1"
     ].join("\n"),
     "utf8"
   );
-  for (const dir of ["01_概念策划", "02_世界设定", "03_分镜脚本", "04_图片提示词", "05_视频提示词", "06_执行计划"]) {
+  for (const dir of ["01_概念策划", "02_世界设定", "03_分镜脚本", "04_图片提示词", "05_视频提示词", "06_执行计划", "内容"]) {
     await fs.ensureDir(path.join(projectRoot, dir));
   }
-  for (const step of ["03_分镜脚本", "04_图片提示词", "05_视频提示词"]) {
+  for (const step of ["04_图片提示词", "05_视频提示词"]) {
     await fs.ensureDir(path.join(projectRoot, step, "镜头组-001"));
   }
-  await fs.writeFile(path.join(projectRoot, "03_分镜脚本", "镜头组-001", "00_镜头组说明.md"), "# 镜头组 001\n", "utf8");
+  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+  await fs.ensureDir(shotDir);
+  await fs.writeFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+  await fs.writeFile(path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
   await fs.writeFile(
-    path.join(projectRoot, "03_分镜脚本", "镜头组-001", "镜头-001.md"),
+    path.join(shotDir, "00_镜头-001.md"),
     [
       "# 镜头 001",
       "",
-      "- 图片提示词：[镜头-001-关键帧](../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)",
-      "- 视频提示词：[镜头-001](../../05_视频提示词/镜头组-001/镜头-001.md)"
+      "- 观看顺序：1",
+      "- 目标时长：15 秒",
+      "- 图片提示词：[镜头-001-关键帧](../../../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)",
+      "- 视频提示词：[镜头-001](../../../../05_视频提示词/镜头组-001/镜头-001.md)"
     ].join("\n"),
     "utf8"
   );
+  await fs.writeFile(path.join(shotDir, "分镜-01.md"), "# 分镜-01：第 1 段\n\n## 一、本段正文（画面与动作）\n\n- **景别与视角**：中景。\n", "utf8");
   await fs.writeFile(path.join(projectRoot, "04_图片提示词", "镜头组-001", "镜头-001-关键帧-01.md"), "# 镜头 001 关键帧\n", "utf8");
   await fs.writeFile(path.join(projectRoot, "05_视频提示词", "镜头组-001", "镜头-001.md"), "# 镜头 001 视频\n", "utf8");
   return projectRoot;
@@ -108,7 +118,7 @@ describe("MCP prompts", () => {
 });
 
 describe("MCP tools", () => {
-  test("exposes only read-only MCP tools", async () => {
+  test("exposes read-only query tools plus review_push write tool with accurate readOnly hints", async () => {
     const projectRoot = await createChineseMcpProject();
     const tools = buildMcpTools({
       projectRoot,
@@ -117,12 +127,68 @@ describe("MCP tools", () => {
     });
 
     expect(tools.map((tool) => tool.name)).toEqual(
-      expect.arrayContaining(["get_project_summary", "list_shots", "get_shot_context", "run_project_verify"])
+      expect.arrayContaining([
+        "get_project_summary",
+        "list_shots",
+        "get_shot_context",
+        "run_project_verify",
+        "review_push"
+      ])
     );
     expect(tools.map((tool) => tool.name)).not.toEqual(
       expect.arrayContaining(["write_file", "sync_project", "export_obsidian", "write_obsidian_view", "run_libtv"])
     );
+    for (const tool of tools) {
+      expect(tool.readOnly).toBe(tool.name !== "review_push");
+    }
   });
+
+  test("review_push MCP tool pushes modified files to .avw/review-queue/ with checks", async () => {
+    const projectRoot = await createChineseMcpProject();
+    const { initOrReadReviewBaseline } = await import("../src/lib/review-queue.js");
+    await initOrReadReviewBaseline(projectRoot);
+    await fs.writeFile(
+      path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"),
+      [
+        "# 镜头 001",
+        "",
+        "- 观看顺序：1",
+        "- 目标时长：12 秒",
+        "- 图片提示词：[镜头-001-关键帧](../../../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)",
+        "- 视频提示词：[镜头-001](../../../../05_视频提示词/镜头组-001/镜头-001.md)"
+      ].join("\n"),
+      "utf8"
+    );
+
+    const server = await createAiVideoMcpServer({
+      projectRoot,
+      pack: "official-ai-video",
+      ide: "codex"
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test-client", version: "1.0.0" }, { capabilities: {} });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+
+    const listed = await client.listTools();
+    const pushMeta = listed.tools.find((t) => t.name === "review_push");
+    expect(pushMeta?.annotations?.readOnlyHint).toBe(false);
+
+    const callRes = await client.callTool({
+      name: "review_push",
+      arguments: {
+        title: "压缩第 1 镜时长",
+        summary: "将镜头 001 目标时长从 15 秒调整为 12 秒"
+      }
+    });
+    const contentList = callRes.content as Array<{ type: string; text: string }>;
+    const textItem = contentList[0]!;
+    const parsed = JSON.parse(textItem.text) as { batch: { status: string; files: Array<{ relPath: string }> } };
+    expect(parsed.batch.status).toBe("pending");
+    expect(parsed.batch.files.some((f) => f.relPath === "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md")).toBe(true);
+
+    await client.close();
+  }, 20000);
 
   test("returns shot context by shot id without writing files", async () => {
     const projectRoot = await createChineseMcpProject();
@@ -173,8 +239,8 @@ describe("MCP server", () => {
     await client.connect(clientTransport);
 
     const serverInfo = await client.getServerVersion();
-    expect(serverInfo.name).toBe("ai-video-workflow");
-    expect(serverInfo.version).toBe("0.1.0");
+    expect(serverInfo?.name).toBe("ai-video-workflow");
+    expect(serverInfo?.version).toBe("0.1.0");
 
     await client.close();
   }, 20000);

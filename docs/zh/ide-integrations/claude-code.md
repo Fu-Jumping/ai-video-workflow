@@ -18,11 +18,11 @@ Claude Code 使用 `CLAUDE.md` 作为根入口，使用 `.claude/skills/` 作为
 - `.claude/ai-video-workflow/templates/`
 - `.claude/ai-video-workflow/indexes/`
 
-Claude Code 应先读取根入口，再沿运行镜像和技能包继续读取。需要修改项目时，应编辑源 Step 文件，而不是生成的运行镜像或 Obsidian 投影文件。
+Claude Code 应先读取根入口，再沿运行镜像和技能包继续读取。需要修改项目时，应编辑源 Step 文件（含 `内容/`），而不是生成的运行镜像或 Obsidian 投影文件。完成改稿并跑通 `content assemble` 与 `verify` 后，调用 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送待审批次；若导演发起「提修改」，先读 `文档/智能体工作区/待返修批注.md` 修订后重推。
 
 ## Adapter Contract
 
-- 读取：`packs/official-ai-video/`、`project.config.yaml` 和项目已启用步骤文件；研究模式包含 Step 0 到 Step 6，剧本模式包含 Step 1 到 Step 6。
+- 读取：`packs/official-ai-video/`、`project.config.yaml` 和项目已启用步骤文件；研究模式包含 Step 0 到 Step 7，剧本模式包含 Step 1 到 Step 7。
 - 写入：`CLAUDE.md`、`.claude/skills/`、`.claude/commands/` 和 `.claude/ai-video-workflow/`。
 - 不能写入：源 Step 文件、生成的 Obsidian 投影文件、用户 `.obsidian/` 配置或绝对链接。
 - 同步方向：`runtime-mirror`。

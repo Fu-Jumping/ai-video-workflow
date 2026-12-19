@@ -31,6 +31,7 @@ export interface LibTvAccount {
   owner?: boolean;
   source?: unknown;
   memberAccount?: LibTvAccountMember;
+  teamId?: number | null;
 }
 
 export interface LibTvAccountInfo {
@@ -188,6 +189,7 @@ export interface LibTvToolSpec {
 export interface LibTvUploadResult {
   node?: LibTvNodeDetail;
   nodeKey?: string;
+  cdnUrl?: string;
   resourceMeta?: LibTvNodeData["resourceMeta"];
   url?: string;
   [key: string]: unknown;
@@ -210,7 +212,7 @@ export interface LibTvGenerationProgress {
   [key: string]: unknown;
 }
 
-export type LibTvAssetKind = "character-triview" | "scene-image";
+export type LibTvAssetKind = "character-triview" | "scene-image" | "prop-image" | "transition-frame";
 
 export interface LibTvAssetRef {
   token: string;
@@ -301,7 +303,9 @@ export interface LibTvFetchResponseLike {
 
 export type LibTvFetchLike = (url: string) => Promise<LibTvFetchResponseLike>;
 
-export interface LibTvKeyframeState extends LibTvKeyframeRef {
+// State 的 status 在执行期取值比 Ref 宽（含 queued / generating 等过程态，见 apply.ts），
+// 继承时豁免 status 字段、如实保留 string，避免「子接口收窄不了父接口联合」的假冲突。
+export interface LibTvKeyframeState extends Omit<LibTvKeyframeRef, "status"> {
   nodeId: string;
   status: string;
   localOutput?: string;
@@ -320,7 +324,7 @@ export interface LibTvKeyframeState extends LibTvKeyframeRef {
   attempts?: number;
 }
 
-export interface LibTvVideoState extends LibTvVideoRef {
+export interface LibTvVideoState extends Omit<LibTvVideoRef, "status"> {
   nodeId: string;
   status: string;
   localOutput?: string;
@@ -347,6 +351,8 @@ export interface LibTvState {
 export interface LibTvApplyOptions {
   dryRun?: boolean;
   only?: Array<"anchors" | "keyframes" | "videos">;
+  /** 单点／小批量：只执行这些镜头组／镜头／关键帧；不传=全部。 */
+  targets?: string[];
   allowGeneration?: boolean;
   pollIntervalMs?: number;
   timeoutMs?: number;
@@ -393,6 +399,8 @@ export interface LibTvStatusResult {
 export interface LibTvRedownloadOptions {
   /** 只补这些 id（关键帧 group/shot/keyframe、视频 group/shot）；不传=全部待补。 */
   ids?: string[];
+  /** 单点／小批量筛选；与 --id 取交集，不传=全部。 */
+  targets?: string[];
   /** 只补关键帧或视频。 */
   only?: Array<"keyframes" | "videos">;
   /** 默认全局 fetch；测试注入以免真实网络访问。 */
@@ -413,6 +421,21 @@ export interface LibTvRedownloadItem {
 
 export interface LibTvRedownloadSummary {
   /** 只补下载绝不触发真实生成；恒为 0，便于测试与审计断言。 */
+  generationCalls: 0;
+  saved: number;
+  failed: number;
+  skipped: number;
+  items: LibTvRedownloadItem[];
+}
+
+/** 只拉取远端已有结果落盘：不创建节点、不生成、不消耗额度。 */
+export interface LibTvPullOptions {
+  targets?: string[];
+  only?: Array<"keyframes" | "videos">;
+  fetchImpl?: LibTvFetchLike;
+}
+
+export interface LibTvPullSummary {
   generationCalls: 0;
   saved: number;
   failed: number;

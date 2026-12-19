@@ -46,8 +46,12 @@ function sectionBody(content: string, heading: string): string[] {
  * 所以旧口径副本从总览派生出这份说明，让旧格式覆盖继续有效。
  */
 async function writeLegacyShotGroupDescription(root: string): Promise<void> {
-  const overviewAbs = path.join(root, "内容", "场-001", "镜头组-001", "00_镜头组总览.md");
-  if (!(await fs.pathExists(overviewAbs))) return;
+  // 内容树目录带人读短标题（场-001_云上早市 / 镜头组-001_清晨邀约），也可能仍是裸编号；
+  // 这里只按文件名定位总览，避免把短标题写死在测试夹具里。
+  const overviewRel = (await listFilesRecursive(root, "内容"))
+    .find((rel) => path.basename(rel) === "00_镜头组总览.md");
+  if (!overviewRel) return;
+  const overviewAbs = path.join(root, overviewRel);
   const overview = await fs.readFile(overviewAbs, "utf8");
 
   const metaLines: string[] = [];
@@ -102,6 +106,17 @@ export async function legacyExampleRoot(): Promise<string> {
   await writeLegacyShotGroupDescription(root);
   await fs.remove(path.join(root, "内容"));
   await fs.remove(path.join(root, "03_分镜脚本", "00_内容树索引.md"));
+  // 官方示例的 04／05 执行文件带场目录；旧格式口径只允许平铺的镜头组目录，
+  // 否则这里会和随后还原的「已迁移」快照构成重复镜头身份。
+  for (const stepDir of ["04_图片提示词", "05_视频提示词"]) {
+    const abs = path.join(root, stepDir);
+    if (!(await fs.pathExists(abs))) continue;
+    for (const entry of await fs.readdir(abs, { withFileTypes: true })) {
+      if (entry.isDirectory() && entry.name.startsWith("场-")) {
+        await fs.remove(path.join(abs, entry.name));
+      }
+    }
+  }
   const configPath = path.join(root, "project.config.yaml");
   const config = parseYaml(await fs.readFile(configPath, "utf8")) as Record<string, unknown>;
   delete config.content;

@@ -1,0 +1,932 @@
+import { lstat, mkdir } from "node:fs/promises";
+// E0 壳 —— Electron 主进程应用模块：服务获取方式按 AVW_SERVICE_MODE 二选一。
+//   甲（默认）：服务跑在主进程内（startShellBridge 自起 startDesktopService）；
+//   乙（AVW_SERVICE_MODE=child）：服务跑在独立子进程（service-supervisor spawn
+//      out/main/service-child.mjs），主进程持句柄；子进程崩溃可感知并自动重启（有限次）。
+// 渲染层一律只经 IPC 契约访问主进程：正式界面经 apiRequest 代理通道
+// 调服务端点（Authorization 由主进程附加，令牌不进渲染层、不打印、不落盘）。
+// 窗口页面双入口并存：默认加载正式界面（out/renderer/ui/index.html），
+// AVW_DESKTOP_WINDOW=debug 切回 E0 调试页（out/renderer/renderer/index.html）。
+// 方式乙的启动令牌由主进程按既有规则解析（环境变量优先，否则内部随机生成）并经
+// AVW_DESKTOP_TOKEN 注入子进程环境——同一令牌主子两侧各持一份，桥接层代理请求才能附加鉴权。
+import path from "node:path";
+import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { app, BrowserWindow, crashReporter, dialog, ipcMain, nativeTheme, powerMonitor, protocol, safeStorage, shell, type Session } from "electron";
+import { materialKind, prepareHumanMaterial } from "./human-materials.js";
+import { startShellBridge, type ShellBridge } from "./bridge.js";
+import { createAvwMediaHandler } from "./media-protocol.js";
+import { probeAndRecoverAfterResume } from "./resume-recovery.js";
+import { createRuntimeLog, clearRuntimeIncident, readRuntimeIncident, recordRuntimeIncident, type IncidentKind } from "./runtime-log.js";
+import { startSafeStorageProxy, type SafeStorageProxyHandle } from "./safe-storage-proxy.js";
+import { isAllowedAppNavigation, sanitizeSelectFilesOptions, sanitizeUrlForLog, validateExternalUrl } from "./security.js";
+import { IPC, type ApiRequestResult, type ResolvedWindowTheme, type WindowTheme } from "./ipc-contract.js";
+import { registerRedactedSecret } from "../src/service/log/secret-redactor.js";
+import { resolveDiagnosticsDirectory } from "../src/service/log/diagnostic-pack.js";
+import { projectSwitchEndpoint, resolveStartupToken, TOKEN_ENV_VAR } from "../src/service/main.js";
+import { registerForbiddenLocalPort, unregisterForbiddenLocalPort } from "../src/service/settings/provider-fetch.js";
+import { createSafeStorageSecretCodec } from "../src/service/settings/secret-codec.js";
+import { SETTINGS_DIR_ENV_VAR } from "../src/service/settings/types.js";
+import {
+  FORBIDDEN_LOCAL_PORTS_ENV_VAR,
+  SAFE_STORAGE_TOKEN_ENV_VAR,
+  SAFE_STORAGE_URL_ENV_VAR,
+} from "./service-child-protocol.js";
+import {
+  DEFAULT_RESTART_BACKOFF_MS,
+  DEFAULT_STEADY_RESET_MS,
+  SERVICE_MODE_ENV_VAR,
+  SERVICE_MODE_VALUE_CHILD,
+  resolveServiceMode,
+  startServiceChild,
+  type ServiceChildHandle,
+} from "./service-supervisor.js";
+
+export { probeAndRecoverAfterResume };
+
+// C-22: 在 app.whenReady() 之前注册受控只读媒体协议（支持标准 URL、安全源、Fetch API 与 Range 流）。
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "avw-media",
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+  },
+]);
+
+// 两个 Chromium 网络上下文都可能在窗口加载前启动系统代理自动发现。
+// 在 Electron 初始化网络上下文前给默认桌面壳设置直连，保留显式代理和研发渲染服务的设置。
+// 本地服务和模型请求走 Node fetch，不使用这条 Chromium 代理配置。
+if (
+  !process.env.ELECTRON_RENDERER_URL &&
+  !["no-proxy-server", "proxy-server", "proxy-pac-url", "proxy-auto-detect"].some((flag) => app.commandLine.hasSwitch(flag))
+) {
+  app.commandLine.appendSwitch("no-proxy-server");
+}
+
+// 资源锚点：out/ 下产物的布局无关解析（preload.mjs / renderer/index.html）。
+// 双入口构建会把应用代码拆进 out/main/chunks/，import.meta.url 直接锚定会错位；
+// 而 electron.exe 直启 out/main/main.js（冒烟/探针）时 app.getAppPath() 又不可靠。
+// 两个候选都试：getAppPath/out/<rel>（dev 与打包均正确）→ 从模块目录逐级向上找 out/<rel>。
+function resolveOutAsset(relative: string): string {
+  const candidates = [path.join(app.getAppPath(), "out", relative)];
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (let depth = 0; depth < 6; depth += 1) {
+    candidates.push(path.join(dir, "out", relative));
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return candidates[0] as string;
+}
+
+const PRELOAD_PATH = resolveOutAsset(path.join("preload", "preload.cjs"));
+/** 正式界面（E1）与 E0 调试页两个渲染层入口（root=src 双 html 布局：renderer/ 与 ui/）。 */
+const UI_INDEX = path.join("renderer", "ui", "index.html");
+const DEBUG_INDEX = path.join("renderer", "renderer", "index.html");
+/** 窗口页面选择：AVW_DESKTOP_WINDOW=debug 切调试页；默认（含未设置）加载正式界面。 */
+type WindowPage = "ui" | "debug";
+function resolveWindowPage(): WindowPage {
+  return process.env.AVW_DESKTOP_WINDOW === "debug" ? "debug" : "ui";
+}
+/** 按页面选入口：请求页优先，缺文件时回退另一页（静态文件模式有意义；都缺时返回请求页让报错可诊断）。 */
+function resolvePageAsset(page: WindowPage): { relative: string; page: WindowPage } {
+  const ui = { relative: UI_INDEX, page: "ui" as const };
+  const debug = { relative: DEBUG_INDEX, page: "debug" as const };
+  const ordered = page === "ui" ? [ui, debug] : [debug, ui];
+  for (const candidate of ordered) {
+    if (existsSync(resolveOutAsset(candidate.relative))) return candidate;
+  }
+  return ordered[0];
+}
+/** 冒烟模式：被自动化测试 spawn，就绪后打一行标记并自动退出（不进交互）。 */
+const SMOKE = process.env.AVW_DESKTOP_SMOKE === "1";
+// 自动化冒烟不读取用户已保存的设置/凭据；主进程和服务子进程沿用同一临时目录。
+if (SMOKE) {
+  const smokeProfile = mkdtempSync(path.join(tmpdir(), "avw-smoke-profile-"));
+  app.setPath("userData", smokeProfile);
+  app.setAppLogsPath(path.join(smokeProfile, "logs"));
+}
+const runtimeLog = createRuntimeLog(SMOKE && process.env.AVW_DESKTOP_LOG_DIR ? process.env.AVW_DESKTOP_LOG_DIR : app.getPath("logs"));
+if (process.env.AVW_DESKTOP_TOKEN) {
+  runtimeLog.addSecret(process.env.AVW_DESKTOP_TOKEN);
+  registerRedactedSecret(process.env.AVW_DESKTOP_TOKEN);
+}
+const allowMultiInstance = SMOKE || process.env.AVW_DESKTOP_ALLOW_MULTI_INSTANCE === "1";
+const hasSingleInstanceLock =
+  allowMultiInstance || typeof app.requestSingleInstanceLock !== "function"
+    ? true
+    : app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit?.();
+} else if (typeof app.requestSingleInstanceLock === "function") {
+  app.on("second-instance", () => {
+    const win = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null;
+    if (!win || win.isDestroyed()) return;
+    if (typeof (win as { isMinimized?: () => boolean }).isMinimized === "function" && win.isMinimized()) {
+      win.restore();
+    }
+    if (typeof (win as { show?: () => void }).show === "function") {
+      win.show();
+    }
+    if (typeof (win as { focus?: () => void }).focus === "function") {
+      win.focus();
+    }
+  });
+}
+/**
+ * 切断内置拼写检查的词典下载：Electron 不带词典，Session 构造时就按系统语言去 Chromium CDN 取 .bdic，
+ * 这条下载不受 webPreferences.spellcheck 与 setSpellCheckerEnabled 控制（Electron 45 源码行为）。
+ * 把下载基址指到用户数据目录下的本地路径（API 要求尾斜杠，最终 URL = 基址 + 小写文件名），
+ * 请求不离开本机。基址是全局静态值，必须在词典加载任务执行前设置，故挂在 session-created。
+ */
+function disableSpellcheckNetwork(ses: Session): void {
+  try {
+    ses.setSpellCheckerEnabled(false);
+    ses.setSpellCheckerDictionaryDownloadURL(
+      `${pathToFileURL(path.join(app.getPath("userData"), "spellcheck-disabled")).href}/`,
+    );
+  } catch (error: unknown) {
+    runtimeLog.write("warn", "spellcheck-offline-unavailable", error);
+  }
+}
+app.on("session-created", (ses) => { disableSpellcheckNetwork(ses); });
+
+let handlingFatal = false;
+let openedProjectRoot: string | null = null;
+async function handleIncident(kind: IncidentKind, error: unknown, recoverable: boolean): Promise<void> {
+  if (!recoverable && handlingFatal) return;
+  if (!recoverable) handlingFatal = true;
+  const exitTimer = !recoverable ? setTimeout(() => app.exit?.(1), 8000) : null;
+  exitTimer?.unref();
+  await recordRuntimeIncident(runtimeLog, kind, error, recoverable);
+  if (!SMOKE) {
+    try { await dialog.showMessageBox({ type: "error", title: "需要重新核对", message: recoverable ? "应用遇到运行问题，已有项目事实保留。" : "应用需要关闭，已有项目事实保留。", detail: "请重新打开应用，在任务中心核对未完成任务与回执。技术信息已记录在应用文件日志中。", buttons: ["知道了"] }); } catch {}
+  }
+  if (!recoverable) {
+    openedProjectRoot = null;
+    const activeBridge = bridge;
+    bridge = null;
+    await activeBridge?.close?.().catch(() => undefined);
+    await serviceChild?.close?.().catch(() => undefined);
+    if (safeStorageProxy) {
+      unregisterForbiddenLocalPort(safeStorageProxy.port);
+      await safeStorageProxy.close().catch(() => undefined);
+      safeStorageProxy = null;
+    }
+    app.exit?.(1);
+  }
+}
+process.on("uncaughtException", (error) => { void handleIncident("main-exception", error, false); });
+process.on("unhandledRejection", (error) => { void handleIncident("unhandled-rejection", error, true); });
+
+let bridge: ShellBridge | null = null;
+let serviceChild: ServiceChildHandle | null = null;
+let safeStorageProxy: SafeStorageProxyHandle | null = null;
+let mainWindow: BrowserWindow | null = null;
+
+type StoredThemeMode = WindowTheme;
+
+const WINDOW_THEME_OVERLAY: Record<ResolvedWindowTheme, { color: string; symbolColor: string; height: number }> = {
+  dark: { color: "#040507", symbolColor: "#f2f4f8", height: 38 },
+  light: { color: "#d0d7e3", symbolColor: "#111318", height: 38 },
+};
+
+let currentThemeMode: WindowTheme = "dark";
+let currentWindowTheme: ResolvedWindowTheme = "dark";
+
+function readPersistedThemeMode(settingsDirectory: string): StoredThemeMode {
+  try {
+    const settingsFile = path.join(settingsDirectory, "settings.json");
+    if (!existsSync(settingsFile)) return "dark";
+    const parsed = JSON.parse(readFileSync(settingsFile, "utf8")) as { themeMode?: unknown } | null;
+    const mode = parsed?.themeMode;
+    return mode === "light" || mode === "dark" || mode === "system" ? mode : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+function resolveExistingDirectoryPath(candidate: unknown): string | undefined {
+  if (typeof candidate !== "string") return undefined;
+  const trimmed = candidate.trim();
+  if (trimmed.length === 0 || trimmed.length > 500 || /[\u0000-\u001f\u007f]/u.test(trimmed)) {
+    return undefined;
+  }
+  const resolved = path.resolve(trimmed);
+  try {
+    return statSync(resolved).isDirectory() ? resolved : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readPersistedDefaultWorkspaceDir(settingsDirectory: string): string | undefined {
+  try {
+    const settingsFile = path.join(settingsDirectory, "settings.json");
+    if (!existsSync(settingsFile)) return undefined;
+    const parsed = JSON.parse(readFileSync(settingsFile, "utf8")) as { defaultWorkspaceDir?: unknown } | null;
+    return resolveExistingDirectoryPath(parsed?.defaultWorkspaceDir);
+  } catch {
+    return undefined;
+  }
+}
+
+async function clearRendererSessionCaches(): Promise<void> {
+  const allWindows = typeof BrowserWindow.getAllWindows === "function" ? BrowserWindow.getAllWindows() : [];
+  const targets = mainWindow && !allWindows.includes(mainWindow) ? [...allWindows, mainWindow] : allWindows;
+  const seenSessions = new Set<unknown>();
+  const tasks: Array<Promise<void>> = [];
+  for (const win of targets) {
+    if (!win || win.isDestroyed?.()) continue;
+    const contents = win.webContents as
+      | {
+          session?: { clearCache?: () => Promise<void> };
+          send?: (channel: string, ...args: unknown[]) => void;
+        }
+      | undefined;
+    // D1-02: 通知各窗口预加载层调用 webFrame.clearCache() 清理 Blink MemoryCache（纵深加固）。
+    try {
+      contents?.send?.(IPC.clearRendererCache);
+    } catch (error: unknown) {
+      runtimeLog.write("warn", "renderer-clear-cache-ipc-failed", error);
+    }
+    const ses = contents?.session;
+    if (!ses || typeof ses.clearCache !== "function" || seenSessions.has(ses)) continue;
+    seenSessions.add(ses);
+    const clearCache = ses.clearCache.bind(ses);
+    tasks.push(
+      Promise.resolve()
+        .then(() => clearCache())
+        .catch((error: unknown) => {
+          runtimeLog.write("warn", "session-clear-cache-failed", error);
+        }),
+    );
+  }
+  if (tasks.length > 0) {
+    await Promise.allSettled(tasks);
+  }
+}
+
+function resolveEffectiveWindowTheme(mode: StoredThemeMode): ResolvedWindowTheme {
+  if (mode === "light") return "light";
+  if (mode === "dark") return "dark";
+  return nativeTheme?.shouldUseDarkColors === false ? "light" : "dark";
+}
+
+function applyWindowTheme(mode: WindowTheme): void {
+  currentThemeMode = mode;
+  if (nativeTheme && typeof nativeTheme === "object") {
+    nativeTheme.themeSource = mode;
+  }
+  const effective = resolveEffectiveWindowTheme(mode);
+  currentWindowTheme = effective;
+  const overlay = WINDOW_THEME_OVERLAY[effective];
+  const allWindows = typeof BrowserWindow.getAllWindows === "function" ? BrowserWindow.getAllWindows() : [];
+  const targets = mainWindow && !allWindows.includes(mainWindow) ? [...allWindows, mainWindow] : allWindows;
+  for (const win of targets) {
+    if (!win || win.isDestroyed?.()) continue;
+    win.setTitleBarOverlay?.(overlay);
+    win.setBackgroundColor?.(overlay.color);
+  }
+}
+
+
+function createWindow(initialTheme: ResolvedWindowTheme = currentWindowTheme): BrowserWindow {
+  const page = resolveWindowPage();
+  const overlay = WINDOW_THEME_OVERLAY[initialTheme];
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 780,
+    minHeight: 560,
+    title: page === "ui" ? "AVW 桌面" : "AVW 桌面调试（E0）",
+    backgroundColor: overlay.color,
+    // 隐藏系统默认标题栏，右上角保留原生窗口控制按钮；
+    // 应用框架自带顶栏（-webkit-app-region: drag）承担拖动与标题显示。
+    titleBarStyle: "hidden",
+    // 与应用自绘顶栏 --wb-gutter 同色，避免右上原生控制区出现色差；高度与 38px 顶栏一致。
+    titleBarOverlay: { ...overlay },
+    webPreferences: {
+      // C-21: CommonJS 预加载（out/preload/preload.cjs）+ 开启沙箱与上下文隔离。
+      preload: PRELOAD_PATH,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      // 内置拼写检查默认开启；本产品为中文界面且无随包词典（离线拼写本不可用），直接关渲染层。
+      spellcheck: false,
+    },
+  });
+  mainWindow = win;
+  // 去掉 Electron 默认应用菜单栏（File / Edit / View / …），导航由应用内左侧栏承担。
+  win.removeMenu();
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    const kind = materialKind(url);
+    if (kind && openedProjectRoot) {
+      const projectRoot = openedProjectRoot;
+      void prepareHumanMaterial(projectRoot, kind).then(async ({ target, receipts }) => {
+        if (openedProjectRoot !== projectRoot) return;
+        if (!target) {
+          runtimeLog.write("warn", "material-projection-unavailable", { kind, receipts });
+          await dialog.showMessageBox(win, { message: "材料尚未生成，或部分机器记录需要核对。", detail: "请回到应用查看对应事实；未完成重建的材料不会作为最新回执打开。", buttons: ["知道了"] });
+          return;
+        }
+        const error = await shell.openPath(target);
+        if (error) throw new Error(error);
+      }).catch((error: unknown) => {
+        runtimeLog.write("warn", "material-open-failed", error);
+        if (!win.isDestroyed()) dialog.showErrorBox("材料未打开", "请在项目文件夹中定位材料，并在应用内核对最新事实。技术信息已记录在文件日志中。");
+      });
+    }
+    return { action: "deny" };
+  });
+  win.webContents.on("render-process-gone", (_event, details) => { void handleIncident("renderer-gone", { reason: details.reason, exitCode: details.exitCode }, true); });
+  win.webContents.on("did-fail-load", (_event, code, _description, _url, isMainFrame) => {
+    if (code !== -3 && isMainFrame && !process.env.ELECTRON_RENDERER_URL) void handleIncident("renderer-load", { code }, true);
+  });
+  win.on("closed", () => {
+    if (mainWindow === win) mainWindow = null;
+  });
+
+  // 调试便利：渲染层控制台（含报错）转发到主进程 stdout（仅警告及以上）。
+  win.webContents.on("console-message", (event) => {
+    const { level, message, sourceId, lineNumber } = event as {
+      level: string;
+      message: string;
+      sourceId: string;
+      lineNumber: number;
+    };
+    if (level !== "info") {
+      runtimeLog.write("warn", "renderer-console", { level, message, sourceId, lineNumber });
+    }
+  });
+
+  // 开发模式：electron-vite dev 注入的渲染层 dev server（双 html 入口按路径区分）；构建后：打包出的静态页。
+  const devUrl = process.env.ELECTRON_RENDERER_URL;
+  const cleanDevUrl = devUrl?.replace(/\/+$/u, "");
+  const pageAsset = resolvePageAsset(page);
+  const devEntryUrl = `${cleanDevUrl}/${pageAsset.page === "ui" ? "ui" : "renderer"}/index.html`;
+  const allowedEntryUrls = cleanDevUrl
+    ? [
+        `${cleanDevUrl}/ui/index.html`,
+        `${cleanDevUrl}/renderer/index.html`,
+        `${cleanDevUrl}/ui/index.html`.replace("//localhost:", "//[::1]:"),
+        `${cleanDevUrl}/renderer/index.html`.replace("//localhost:", "//[::1]:"),
+      ]
+    : [
+        pathToFileURL(resolveOutAsset(UI_INDEX)).href,
+        pathToFileURL(resolveOutAsset(DEBUG_INDEX)).href,
+      ];
+  const blockDisallowedNavigation = (event: { preventDefault: () => void }, targetUrl: string, kind: string): void => {
+    if (!isAllowedAppNavigation(targetUrl, allowedEntryUrls)) {
+      event.preventDefault();
+      runtimeLog.write("warn", "navigation-blocked", { kind, url: sanitizeUrlForLog(targetUrl) });
+    }
+  };
+  win.webContents.on("will-navigate", (details, argUrl) => {
+    const targetUrl = typeof argUrl === "string" && argUrl.length > 0 ? argUrl : details.url;
+    blockDisallowedNavigation(details, targetUrl, "will-navigate");
+  });
+  win.webContents.on("will-frame-navigate", (details) => {
+    blockDisallowedNavigation(details, details.url, "will-frame-navigate");
+  });
+  win.webContents.on("will-redirect", (details, argUrl) => {
+    const targetUrl = typeof argUrl === "string" && argUrl.length > 0 ? argUrl : details.url;
+    blockDisallowedNavigation(details, targetUrl, "will-redirect");
+  });
+  win.webContents.on("did-finish-load", () => {
+    console.log(
+      `[avw-desktop] 渲染层已加载（${devUrl ? "dev" : "file"} 模式，页面：${pageAsset.page === "ui" ? "正式界面" : "调试页"}）`,
+    );
+  });
+  if (devUrl) {
+    loadRendererWithRetry(win, devEntryUrl);
+  } else {
+    void win.loadFile(resolveOutAsset(pageAsset.relative)).catch((error: unknown) => { runtimeLog.write("error", "renderer-load-rejected", error); });
+  }
+  return win;
+}
+
+/**
+ * 开发模式加载渲染层，失败自动换址重试：
+ * electron-vite 的 dev server 可能先于窗口就绪或只绑定单栈（实测本机只听 [::1]，
+ * 而 Chromium 把 localhost 解析为 127.0.0.1，首载报 ERR_CONNECTION_REFUSED）。
+ * 候选顺序：原址（覆盖启动竞态）→ IPv6 [::1] 变体；有限次重试后放弃并打印。
+ */
+function loadRendererWithRetry(win: BrowserWindow, devUrl: string): void {
+  const candidates = [devUrl, devUrl.replace("//localhost:", "//[::1]:")];
+  let attempt = 0;
+  const tryLoad = (): void => {
+    void win.loadURL(candidates[attempt % candidates.length] as string).catch(() => undefined);
+  };
+  win.webContents.on("did-fail-load", (_event, errorCode, _desc, _validatedURL, isMainFrame) => {
+    // -3 = ABORTED（重载/竞态取消），不当作失败。
+    if (errorCode === -3 || !isMainFrame) return;
+    if (attempt >= 6) {
+      void handleIncident("renderer-load", { errorCode }, true);
+      return;
+    }
+    attempt += 1;
+    setTimeout(tryLoad, 800);
+  });
+  tryLoad();
+}
+
+function resolveAppSettingsDirectory(): string {
+  if (!SMOKE) {
+    const override = process.env[SETTINGS_DIR_ENV_VAR]?.trim();
+    if (override !== undefined && override.length > 0) {
+      return path.resolve(override);
+    }
+  }
+  return path.join(app.getPath("userData"), "settings");
+}
+
+function sameProject(a: string, b: string): boolean {
+  const norm = (value: string) => {
+    const resolved = path.resolve(value);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  };
+  return norm(a) === norm(b);
+}
+
+function notifyRendererServiceRestarted(port?: number): void {
+  openedProjectRoot = null;
+  const allWindows = typeof BrowserWindow.getAllWindows === "function" ? BrowserWindow.getAllWindows() : [];
+  const targets = mainWindow && !allWindows.includes(mainWindow) ? [...allWindows, mainWindow] : allWindows;
+  for (const win of targets) {
+    if (!win || win.isDestroyed?.()) continue;
+    const contents = win.webContents as
+      | {
+          send?: (channel: string, ...args: unknown[]) => void;
+          executeJavaScript?: (code: string) => Promise<unknown>;
+          reload?: () => void;
+        }
+      | undefined;
+    contents?.send?.("desktop:service-restarted", { port: port ?? null });
+    if (typeof contents?.executeJavaScript === "function") {
+      void contents
+        .executeJavaScript("window.dispatchEvent(new CustomEvent('avw:service-restarted'))")
+        .catch(() => undefined);
+    }
+    if (!SMOKE && typeof contents?.reload === "function") {
+      contents.reload();
+    }
+  }
+}
+
+const WHITESPACE_OR_CONTROL_PATTERN = /[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u;
+
+export function validateStrictExternalHttpsUrl(
+  rawUrl: unknown,
+): { ok: true; url: string } | { ok: false; reason: string } {
+  if (typeof rawUrl !== "string") {
+    return { ok: false, reason: "non-string-url" };
+  }
+  if (rawUrl !== rawUrl.trim() || WHITESPACE_OR_CONTROL_PATTERN.test(rawUrl)) {
+    return { ok: false, reason: "whitespace-or-control-characters" };
+  }
+  const checked = validateExternalUrl(rawUrl);
+  if (!checked.ok) {
+    return checked;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(checked.url);
+  } catch {
+    return { ok: false, reason: "malformed-url" };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, reason: "https-required" };
+  }
+  const labels = parsed.hostname.toLowerCase().split(".");
+  if (labels.some((label) => label.startsWith("xn--"))) {
+    return { ok: false, reason: "punycode-idn-blocked" };
+  }
+  return { ok: true, url: parsed.href };
+}
+
+export async function openExternalSafely(rawUrl: unknown): Promise<boolean> {
+  const checked = validateStrictExternalHttpsUrl(rawUrl);
+  if (!checked.ok) {
+    runtimeLog.write("warn", "external-url-blocked", {
+      reason: checked.reason,
+      url: typeof rawUrl === "string" ? sanitizeUrlForLog(rawUrl) : "[non-string]",
+    });
+    return false;
+  }
+  try {
+    await shell.openExternal(checked.url);
+    return true;
+  } catch (error: unknown) {
+    runtimeLog.write("warn", "open-external-url-failed", error);
+    return false;
+  }
+}
+
+function registerIpc(settingsDirectory: string): void {
+  ipcMain.handle(IPC.getStatus, async () => {
+    if (!bridge) throw new Error("本地服务未启动");
+    return bridge.getStatus();
+  });
+  let projectRequestSequence = 0;
+  let lastOpenedProjectRequest = 0;
+  // 渲染层不直连 HTTP：API 请求经此代理，由桥接层附加 Bearer 启动令牌（令牌值不出主进程）。
+  ipcMain.handle(IPC.apiRequest, async (_event, method: unknown, path: unknown, body: unknown): Promise<ApiRequestResult> => {
+    if (!bridge) {
+      return { status: 0, body: { ok: false, error: { code: "service-unreachable", message: "本地服务未启动" } } };
+    }
+    const projectEndpoint = projectSwitchEndpoint(path);
+    const requestId = projectEndpoint !== null && method === "POST" ? ++projectRequestSequence : null;
+    const observedProjectSeq = lastOpenedProjectRequest;
+    const startedAt = projectEndpoint !== null ? performance.now() : null;
+    const result = await bridge.apiRequest(method as never, path as string, body, requestId ?? undefined);
+    if (startedAt !== null) {
+      runtimeLog.write("info", "api-project-duration", { path: projectEndpoint, durationMs: Math.round(performance.now() - startedAt), status: result.status });
+    }
+    // 只有成功的项目切换更新资源管理器目标。刷新和失败不会改变当前项目。
+    const payload = result.body as { ok?: boolean; data?: { projectRoot?: unknown }; error?: { code?: unknown } } | null;
+    const previousProjectRoot = openedProjectRoot;
+    let switchedProjectRoot = false;
+    // D3-05: 仅当请求发出至今没有更新的项目切换成功（序号未变）时，not-open 才允许清空 openedProjectRoot，
+    // 彻底杜绝乱序旧请求抹零新打开项目导致 avw-media:// 全线 403。
+    if (
+      payload?.ok === false
+      && payload.error?.code === "not-open"
+      && observedProjectSeq === lastOpenedProjectRequest
+    ) {
+      openedProjectRoot = null;
+      if (previousProjectRoot !== null) {
+        switchedProjectRoot = true;
+      }
+    }
+    if (requestId !== null && requestId > lastOpenedProjectRequest) {
+      if (payload?.ok === true && typeof payload.data?.projectRoot === "string") {
+        openedProjectRoot = payload.data.projectRoot;
+        lastOpenedProjectRequest = requestId;
+        switchedProjectRoot = true;
+      }
+    }
+    if (switchedProjectRoot) {
+      await clearRendererSessionCaches();
+    }
+    return result;
+  });
+  // 原生文件夹选择对话框（操作系统目录选择窗）；取消或未选返回 null，路径校验交给服务端点。
+  ipcMain.handle(IPC.selectDirectory, async (_event, rawOptions?: unknown): Promise<string | null> => {
+    const rawWin = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? undefined;
+    const win = rawWin && !rawWin.isDestroyed?.() ? rawWin : undefined;
+    const explicitDefaultPath =
+      typeof rawOptions === "object" && rawOptions !== null && !Array.isArray(rawOptions)
+        ? resolveExistingDirectoryPath((rawOptions as { defaultPath?: unknown }).defaultPath)
+        : undefined;
+    const defaultPath = explicitDefaultPath ?? readPersistedDefaultWorkspaceDir(settingsDirectory);
+    const dialogOptions = {
+      title: "选择创作项目文件夹",
+      buttonLabel: "选择此文件夹",
+      properties: ["openDirectory" as const],
+      ...(defaultPath ? { defaultPath } : {}),
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, dialogOptions)
+      : await dialog.showOpenDialog(dialogOptions);
+    if (result.canceled) return null;
+    return result.filePaths[0] ?? null;
+  });
+  // C-20: 原生文件/图片选择对话框；主进程校验并过滤扩展名列表，取消返回 []。
+  ipcMain.handle(IPC.selectFiles, async (_event, rawOptions: unknown): Promise<string[]> => {
+    const options = sanitizeSelectFilesOptions(rawOptions);
+    const rawWin = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? undefined;
+    const win = rawWin && !rawWin.isDestroyed?.() ? rawWin : undefined;
+    const properties: Array<"openFile" | "multiSelections"> = options.multiple
+      ? ["openFile", "multiSelections"]
+      : ["openFile"];
+    const dialogOptions = {
+      title: options.title,
+      properties,
+      ...(options.filters.length > 0 ? { filters: options.filters } : {}),
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, dialogOptions)
+      : await dialog.showOpenDialog(dialogOptions);
+    if (result.canceled) return [];
+    return result.filePaths;
+  });
+  // C-24 & F-P1-43: 在系统浏览器打开外部网页链接（强制 https:、拒绝 xn-- 仿冒域与空白/控制字符）。
+  ipcMain.handle(IPC.openExternalUrl, async (_event, rawUrl: unknown): Promise<boolean> => openExternalSafely(rawUrl));
+  // 在资源管理器里打开当前项目文件夹或设置诊断目录：路径只取主进程自己记录的目标，渲染层不传路径。
+  ipcMain.handle(IPC.revealProject, async (_event, input: unknown): Promise<boolean> => {
+    if (
+      input !== undefined &&
+      typeof input === "object" &&
+      input !== null &&
+      !Array.isArray(input) &&
+      (input as { target?: unknown }).target === "diagnostics"
+    ) {
+      if (Object.keys(input).some((key) => key !== "target")) return false;
+      try {
+        const diagnosticsDir = resolveDiagnosticsDirectory(settingsDirectory);
+        await mkdir(diagnosticsDir, { recursive: true });
+        const info = await lstat(diagnosticsDir);
+        if (!info.isDirectory() || info.isSymbolicLink()) return false;
+        const openError = await shell.openPath(diagnosticsDir);
+        if (openError) {
+          runtimeLog.write("warn", "reveal-diagnostics-failed", { error: openError });
+          return false;
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    const root = openedProjectRoot;
+    if (root === null) return false;
+    const target = root;
+    if (input !== undefined) {
+      if (typeof input !== "object" || input === null || Array.isArray(input)
+          || Object.keys(input).some((key) => key !== "target" && key !== "projectKey")) return false;
+      const { target: kind, projectKey } = input as { target?: unknown; projectKey?: unknown };
+      if (kind !== "project") return false;
+      if (projectKey !== undefined && (typeof projectKey !== "string" || !sameProject(root, projectKey))) return false;
+    }
+    if (openedProjectRoot !== root) return false;
+    const error = await shell.openPath(target);
+    if (error) {
+      runtimeLog.write("warn", "reveal-project-failed", { error });
+      return false;
+    }
+    return true;
+  });
+  // 运行时切换窗口主题模式（允许 "dark" | "light" | "system"，同步更新 nativeTheme.themeSource、标题栏控制区与底色）。
+  ipcMain.handle(IPC.setWindowTheme, (_event, rawTheme: unknown): void => {
+    if (rawTheme !== "dark" && rawTheme !== "light" && rawTheme !== "system") {
+      throw new Error(`Invalid window theme: ${String(rawTheme)}`);
+    }
+    applyWindowTheme(rawTheme);
+  });
+}
+
+app.whenReady().then(async () => {
+  if (!hasSingleInstanceLock) return;
+  try {
+    crashReporter?.start?.({ submitURL: "", uploadToServer: false });
+  } catch (error: unknown) {
+    runtimeLog.write("warn", "crash-reporter-start-failed", error);
+  }
+  runtimeLog.write("info", "app-start", { version: app.getVersion(), packaged: app.isPackaged });
+  protocol.handle(
+    "avw-media",
+    createAvwMediaHandler({
+      getProjectRoot: () => openedProjectRoot,
+      onBlocked: (reason, details) => runtimeLog.write("warn", "media-protocol-blocked", { reason, details }),
+    }),
+  );
+  const serviceMode = resolveServiceMode(process.env);
+  console.log(
+    `[avw-desktop] 服务方式：${serviceMode}` +
+      (serviceMode === "乙-独立子进程"
+        ? `（${SERVICE_MODE_ENV_VAR}=${SERVICE_MODE_VALUE_CHILD}）`
+        : ""),
+  );
+  // 设置目录优先跟随 AVW_DESKTOP_APP_DATA_DIR，否则落在 userData/settings（应用级本机配置，绝不写创作项目目录）。
+  // 密钥编解码只用系统安全存储（Windows 走 DPAPI）；本层不打印、不记录、不落盘任何密钥材料。
+  const settingsDirectory = resolveAppSettingsDirectory();
+  const settingsSecretCodec = createSafeStorageSecretCodec(safeStorage);
+  try {
+    if (serviceMode === "乙-独立子进程") {
+      // 方式乙：服务在独立子进程。启动令牌由主进程按既有规则解析（env 优先，否则内部随机生成），
+      // 经 AVW_DESKTOP_TOKEN 注入子进程环境（子进程内 resolveStartupToken 同规则认领），
+      // 主进程持同值供桥接层代理请求附加 Bearer；同时启动本机 safeStorage 代理供子进程代管加解密。
+      const resolvedToken = resolveStartupToken(process.env);
+      runtimeLog.addSecret(resolvedToken.token);
+      registerRedactedSecret(resolvedToken.token);
+      delete process.env[TOKEN_ENV_VAR];
+      safeStorageProxy = await startSafeStorageProxy({ codec: settingsSecretCodec });
+      runtimeLog.addSecret(safeStorageProxy.authToken);
+      registerRedactedSecret(safeStorageProxy.authToken);
+      registerForbiddenLocalPort(safeStorageProxy.port);
+      const inheritedForbidden = (process.env[FORBIDDEN_LOCAL_PORTS_ENV_VAR] ?? "")
+        .split(",")
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0);
+      const forbiddenPortsEnv = [...new Set([...inheritedForbidden, String(safeStorageProxy.port)])].join(",");
+      let serviceChildStartedOnce = false;
+      serviceChild = await startServiceChild({
+        onDiagnostic: (event, details) => {
+          runtimeLog.write("info", event, details);
+          if (event === "service-ready") {
+            if (serviceChildStartedOnce) {
+              const restartedPort =
+                typeof (details as { port?: unknown } | undefined)?.port === "number"
+                  ? (details as { port: number }).port
+                  : undefined;
+              notifyRendererServiceRestarted(restartedPort);
+            } else {
+              serviceChildStartedOnce = true;
+            }
+          }
+        },
+        env: {
+          [TOKEN_ENV_VAR]: resolvedToken.token,
+          [SETTINGS_DIR_ENV_VAR]: settingsDirectory,
+          AVW_DESKTOP_LOG_DIR: runtimeLog.directory,
+          [SAFE_STORAGE_URL_ENV_VAR]: safeStorageProxy.baseUrl,
+          [SAFE_STORAGE_TOKEN_ENV_VAR]: safeStorageProxy.authToken,
+          [FORBIDDEN_LOCAL_PORTS_ENV_VAR]: forbiddenPortsEnv,
+        },
+        autoRestart: {
+          maxAttempts: 3,
+          backoffMs: DEFAULT_RESTART_BACKOFF_MS,
+          steadyResetMs: DEFAULT_STEADY_RESET_MS,
+        },
+        onExit: (info) => {
+          openedProjectRoot = null;
+          void recordRuntimeIncident(runtimeLog, "service-exit", info, true);
+          if (!info.restartScheduled && !SMOKE) void dialog.showMessageBox({ type: "warning", title: "本地服务已停止", message: "已有项目事实保留。请重新打开应用，在任务中心核对未完成任务。", buttons: ["知道了"] }).catch(() => undefined);
+          // 只记端口与退出码/信号，不涉令牌。
+          console.error(
+            `[avw-desktop] 服务子进程退出：code=${info.code} signal=${info.signal ?? "-"}（存活 ${info.uptimeMs}ms）` +
+              (info.restartScheduled ? "；已安排自动重启" : ""),
+          );
+        },
+      });
+      // 句柄包装：port/close 活取子进程当前值；tokenSource/getToken 报主进程解析结果（值的真实来源）。
+      const child = serviceChild;
+      bridge = await startShellBridge({
+        serviceHandle: {
+          get port() {
+            return child.port;
+          },
+          get tokenSource() {
+            return resolvedToken.source;
+          },
+          getToken: () => resolvedToken.token,
+          close: () => child.close(),
+        },
+        serviceMode,
+        logsDirectory: runtimeLog.directory,
+        onDiagnostic: (event, details) => runtimeLog.write("warn", event, details),
+      });
+    } else {
+      // 方式甲：设置运行时由桥接层按同一目录建在本进程，密钥走系统安全存储（完整可用）；
+      // 读取启动令牌进内存后立即从 process.env 删除，避免透传给衍生外部子进程。
+      const rawModeAToken = process.env[TOKEN_ENV_VAR];
+      const modeAEnv: NodeJS.ProcessEnv = { ...process.env };
+      delete process.env[TOKEN_ENV_VAR];
+      if (typeof rawModeAToken === "string" && rawModeAToken.length > 0) {
+        runtimeLog.addSecret(rawModeAToken);
+        registerRedactedSecret(rawModeAToken);
+        modeAEnv[TOKEN_ENV_VAR] = rawModeAToken;
+      }
+      try {
+        bridge = await startShellBridge({
+          announce: true,
+          env: modeAEnv,
+          serviceMode,
+          settings: { directory: settingsDirectory, secretCodec: settingsSecretCodec },
+          logsDirectory: runtimeLog.directory,
+          trashItem: (absPath) => shell.trashItem(absPath),
+          onDiagnostic: (event, details) => runtimeLog.write("warn", event, details),
+        });
+      } finally {
+        delete modeAEnv[TOKEN_ENV_VAR];
+      }
+    }
+  } catch (error) {
+    await recordRuntimeIncident(runtimeLog, "service-start", error, false);
+    if (!SMOKE) dialog.showErrorBox("本地服务未启动", "已有项目事实保留。请重新打开应用；如仍无法启动，可查看应用文件日志。");
+    void serviceChild?.close().catch(() => undefined);
+    if (safeStorageProxy) {
+      unregisterForbiddenLocalPort(safeStorageProxy.port);
+      void safeStorageProxy.close().catch(() => undefined);
+      safeStorageProxy = null;
+    }
+    app.quit();
+    return;
+  }
+  registerIpc(settingsDirectory);
+  const initialThemeMode = readPersistedThemeMode(settingsDirectory);
+  if (nativeTheme && typeof nativeTheme === "object") {
+    nativeTheme.themeSource = initialThemeMode;
+  }
+  currentThemeMode = initialThemeMode;
+  const initialWindowTheme = resolveEffectiveWindowTheme(initialThemeMode);
+  currentWindowTheme = initialWindowTheme;
+  const win = createWindow(initialWindowTheme);
+  (nativeTheme as { on?: (event: string, listener: () => void) => void } | undefined)?.on?.("updated", () => {
+    if (currentThemeMode === "system") {
+      applyWindowTheme("system");
+    }
+  });
+  runtimeLog.write("info", "service-and-window-ready", { serviceMode });
+  if (!SMOKE) {
+    const previousIncident = await readRuntimeIncident(runtimeLog.directory);
+    if (previousIncident && !win.isDestroyed()) {
+      void dialog.showMessageBox(win, { type: "warning", title: "核对上次运行", message: previousIncident.message, buttons: ["继续打开"] })
+        .then(() => clearRuntimeIncident(runtimeLog.directory, previousIncident))
+        .catch(() => undefined);
+    }
+  }
+
+  if (SMOKE) {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("smoke-renderer-timeout")), 20000);
+      win.webContents.once("did-finish-load", () => { clearTimeout(timer); resolve(); });
+      win.webContents.once("did-fail-load", () => { clearTimeout(timer); reject(new Error("smoke-renderer-load")); });
+    });
+    const fault = process.env.AVW_DESKTOP_SMOKE_FAULT;
+    if (fault === "main-exception") { setTimeout(() => { throw new Error("controlled-smoke-fault"); }, 0); return; }
+    if (fault === "unhandled-rejection") void Promise.reject(new Error("controlled-smoke-rejection"));
+    if (fault === "renderer-gone") win.webContents.forcefullyCrashRenderer();
+    if (fault === "renderer-load") await win.loadFile(path.join(app.getPath("temp"), "avw-smoke-nonexistent", "index.html")).catch(() => undefined);
+    if (fault === "service-exit" && serviceChild?.child) {
+      const priorPid = serviceChild.child.pid;
+      serviceChild.child.kill();
+      const deadline = Date.now() + 12000;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setInterval(() => {
+          if (serviceChild?.running && serviceChild.child?.pid !== priorPid) { clearInterval(timer); resolve(); }
+          else if (Date.now() > deadline) { clearInterval(timer); reject(new Error("smoke-service-restart-timeout")); }
+        }, 100);
+      });
+    }
+    await runtimeLog.flush();
+    // 冒烟：就绪标记只含端口（非敏感），供测试断言；随后自动退出。
+    console.log(`[smoke] ready port=${bridge.port}`);
+    setTimeout(() => app.quit(), 500);
+  }
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+  let resumeRecoveryInFlight: Promise<void> | null = null;
+  powerMonitor?.on?.("resume", () => {
+    const activeChild = serviceChild;
+    if (!activeChild) {
+      if (bridge) {
+        void bridge
+          .apiRequest("POST", "/api/system/resume")
+          .then((res) => {
+            runtimeLog.write("info", "power-resume-in-process-refreshed", { status: res.status });
+          })
+          .catch((error: unknown) => {
+            runtimeLog.write("warn", "power-resume-in-process-refresh-failed", error);
+          });
+      }
+      return;
+    }
+    // D3-13: 串行合并系统唤醒恢复探测，防止连续 resume 事件并发触发服务子进程重启竞态。
+    if (resumeRecoveryInFlight !== null) return;
+    resumeRecoveryInFlight = probeAndRecoverAfterResume({
+      port: activeChild.port,
+      restartService: () => activeChild.restart(),
+      onLog: (level, event, details) => runtimeLog.write(level, event, details),
+    })
+      .then((outcome) => {
+        if (outcome.recovered) {
+          openedProjectRoot = null;
+        } else if (outcome.healthy && bridge) {
+          void bridge.apiRequest("POST", "/api/system/resume").catch(() => undefined);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        resumeRecoveryInFlight = null;
+      });
+  });
+}).catch((error: unknown) => handleIncident("main-exception", error, false));
+
+let shellShutdownPromise: Promise<void> | null = null;
+function shutdownShellResources(): Promise<void> {
+  if (shellShutdownPromise !== null) return shellShutdownPromise;
+  const activeBridge = bridge;
+  bridge = null;
+  const proxy = safeStorageProxy;
+  safeStorageProxy = null;
+  if (proxy) unregisterForbiddenLocalPort(proxy.port);
+  shellShutdownPromise = Promise.allSettled([
+    activeBridge?.close().catch((error: unknown) => runtimeLog.write("error", "service-close", error)),
+    proxy?.close().catch((error: unknown) => runtimeLog.write("error", "safe-storage-proxy-close", error)),
+    runtimeLog.flush().catch(() => undefined),
+  ]).then(() => undefined);
+  return shellShutdownPromise;
+}
+
+let shutdownCompleted = false;
+app.on("before-quit", (event) => {
+  if (shutdownCompleted) return;
+  event?.preventDefault?.();
+  void shutdownShellResources().finally(() => {
+    shutdownCompleted = true;
+    app.quit?.();
+  });
+});
+
+app.on("window-all-closed", () => {
+  void shutdownShellResources().finally(() => {
+    shutdownCompleted = true;
+    app.quit?.();
+  });
+});

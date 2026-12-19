@@ -20,11 +20,11 @@ Trae uses `.trae/skills/` as native skill bundles, `.trae/rules/` as runtime rul
 
 It does not write `CLAUDE.md`; use the Claude Code adapter when Claude Code needs a root entrypoint.
 
-Trae should read `AGENTS.md`, then `.trae/rules/ai-video-workflow.md`, then the documents mirror and skill bundles. When changing the project, edit the source Step files, not the generated Trae mirror or Obsidian projection files.
+Trae should read `AGENTS.md`, then `.trae/rules/ai-video-workflow.md`, then the documents mirror and skill bundles. When changing the project, edit the source Step files (including `内容/`), not the generated Trae mirror or Obsidian projection files. After running `content assemble` + `verify`, push a centralized review batch with `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"` (or MCP `review_push`); if the director requests revisions in Desktop, read `文档/智能体工作区/待返修批注.md`, apply the fixes, and push again.
 
 ## Adapter Contract
 
-- Reads: `packs/official-ai-video/`, `project.config.yaml`, and the enabled project Step files; research mode includes Step 0 through Step 6, while script mode includes Step 1 through Step 6.
+- Reads: `packs/official-ai-video/`, `project.config.yaml`, and the enabled project Step files; research mode includes Step 0 through Step 7, while script mode includes Step 1 through Step 7.
 - Writes: `AGENTS.md`, `.trae/skills/`, `.trae/rules/`, `.trae/specs/ai-video-workflow/`, and `.trae/documents/ai-video-workflow/`.
 - Must not write: source Step files, generated Obsidian projection files, user `.obsidian/` config, `CLAUDE.md`, or absolute links.
 - Sync direction: `runtime-mirror`.

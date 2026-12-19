@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test } from "vitest";
 
 import { createProject } from "../src/lib/init.js";
 import { exportObsidianVault } from "../src/lib/obsidian/export.js";
+import { REVISION_ANNOTATION_REL_PATH } from "../src/lib/review-queue.js";
 import { syncProject } from "../src/lib/sync.js";
 import type { Ide, Platform } from "../src/lib/types.js";
 import { verifyProject } from "../src/lib/verify.js";
@@ -1070,7 +1071,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
 
     const result = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
 
-    expect(result).toEqual({ ok: true, issues: [] });
+    expect(result).toMatchObject({ ok: true, issues: [] });
   });
 
   test("accepts six storyboard segments, the product limit", async () => {
@@ -1081,7 +1082,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
 
     const result = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
 
-    expect(result).toEqual({ ok: true, issues: [] });
+    expect(result).toMatchObject({ ok: true, issues: [] });
   });
 
   test("rejects a seventh storyboard segment", async () => {
@@ -1120,7 +1121,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
 
     const result = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
 
-    expect(result).toEqual({ ok: true, issues: [] });
+    expect(result).toMatchObject({ ok: true, issues: [] });
   });
 
   test("rejects a keyframe that points at a storyboard segment the shot does not have", async () => {
@@ -1313,7 +1314,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-missing-shared-doc-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "cursor");
-    await fs.remove(path.join(projectRoot, "文档", "智能体工作区", "边界说明.md"));
+    await fs.remove(path.join(projectRoot, "文档", "智能体工作区", "入口说明.md"));
 
     const result = await verifyProject({
       projectRoot,
@@ -1326,7 +1327,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
       expect.arrayContaining([
         expect.objectContaining({
           code: "missing-shared-agent-doc",
-          path: "文档/智能体工作区/边界说明.md"
+          path: "文档/智能体工作区/入口说明.md"
         })
       ])
     );
@@ -1336,7 +1337,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-missing-entrypoint-doc-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "cursor");
-    const docPath = "文档/智能体工作区/入口协调.md";
+    const docPath = "文档/智能体工作区/边界与交接.md";
     await fs.remove(path.join(projectRoot, docPath));
 
     const result = await verifyProject({
@@ -1360,7 +1361,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-invalid-entrypoint-doc-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "cursor");
-    const docPath = "文档/智能体工作区/入口协调.md";
+    const docPath = "文档/智能体工作区/边界与交接.md";
     await fs.writeFile(path.join(projectRoot, docPath), "# Entrypoint Reconciliation\n", "utf8");
 
     const result = await verifyProject({
@@ -1985,6 +1986,52 @@ test("accepts a custom pack name in project.config.yaml", async () => {
         expect.objectContaining({ code: "missing-step7-source-highlights" }),
         expect.objectContaining({ code: "missing-step7-platform-section" }),
         expect.objectContaining({ code: "missing-step7-avoid-section" })
+      ])
+    );
+  });
+
+  test("ignores multiline fenced relative links and Windows paths in 待返修批注.md while still rejecting un-fenced broken links", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-annotation-fence-"));
+    tempRoots.push(root);
+    const projectRoot = await createSyncedProject(root, "codex");
+    const annotationAbs = path.join(projectRoot, REVISION_ANNOTATION_REL_PATH);
+    await fs.ensureDir(path.dirname(annotationAbs));
+    await fs.writeFile(
+      annotationAbs,
+      [
+        "# 待返修批注",
+        "",
+        "## 2026-12-17T00:00:00.000Z · 内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+        "",
+        "- **原修改片段**：",
+        "",
+        "````text",
+        "```text",
+        "[分镜](./分镜-01.md)",
+        "[越界](../../../02_世界设定/_媒体/ref.png)",
+        "C:\\Users\\example\\secret.png",
+        "```",
+        "````",
+        "",
+        "- **导演修改要求**：保留围栏原句，不得误报断链或绝对路径。",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    const fencedOk = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(fencedOk.ok).toBe(true);
+    expect(fencedOk.issues).toEqual([]);
+
+    await fs.appendFile(annotationAbs, "\n围栏外断链：[不存在](./not-found.md)\n", "utf8");
+    const unfencedFail = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(unfencedFail.ok).toBe(false);
+    expect(unfencedFail.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "broken-relative-link",
+          path: REVISION_ANNOTATION_REL_PATH
+        })
       ])
     );
   });

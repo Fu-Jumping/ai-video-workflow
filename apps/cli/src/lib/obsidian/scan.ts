@@ -80,7 +80,7 @@ export async function scanProjectForObsidian(projectRoot: string): Promise<Obsid
 
 // 内容树是正文唯一事实源（content.format_version=1 时）。它不在 activeWorkflowSteps 里，
 // 必须单独扫描并投影，否则内容树页面在观看层里不存在，索引页指向它们的链接全部失效。
-const contentStoryboardFilePattern = /^(?:分镜[-_ ]?\d+|00_镜头[-_ ]?\d+)\.md$/iu;
+const contentStoryboardFilePattern = /^(?:分镜[-_ ]?\d+|00_镜头[-_ ]?\d+[a-z]?(?:[_-][^\r\n]+)?)\.md$/iu;
 // 只有「分镜-NN.md」会声明关键帧小节；镜头汇总文件不参与。
 const contentStoryboardOnlyFilePattern = /^分镜[-_ ]?\d+\.md$/iu;
 const keyframeHeadingPattern = /^####\s*关键帧\s*(\d+)\s*$/iu;
@@ -143,7 +143,7 @@ async function scanContentTree(projectRoot: string): Promise<ObsidianSourceFile[
 
 // Research archive subdirectories (raw extracts, media, comment samples, browser profiles) are
 // gitignored and must not be projected into the Obsidian viewing layer.
-const ignoredScanDirectories = new Set(["raw", "media", "full-comments", "browser-profile", "cookies", "_inbox"]);
+const ignoredScanDirectories = new Set(["raw", "media", "full-comments", "browser-profile", "cookies", "_inbox", "_媒体"]);
 
 async function walkMarkdownFiles(root: string, current = root): Promise<string[]> {
   const entries = await fs.readdir(current, { withFileTypes: true });

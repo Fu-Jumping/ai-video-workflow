@@ -21,6 +21,8 @@ async function createChineseMcpProject({ research = false }: { research?: boolea
   await fs.writeFile(
     path.join(projectRoot, "project.config.yaml"),
     [
+      "formatVersion: 1",
+      'minAppVersion: "0.1.0"',
       "pack: official-ai-video",
       "ide: codex",
       "platforms:",
@@ -31,7 +33,9 @@ async function createChineseMcpProject({ research = false }: { research?: boolea
       "workflow:",
       ...(research ? ["  research_step:", "    enabled: true"] : []),
       "  enhanced_flow:",
-      "    enabled: true"
+      "    enabled: true",
+      "content:",
+      "  format_version: 1"
     ].join("\n"),
     "utf8"
   );
@@ -43,24 +47,36 @@ async function createChineseMcpProject({ research = false }: { research?: boolea
     "03_分镜脚本",
     "04_图片提示词",
     "05_视频提示词",
-    "06_执行计划"
+    "06_执行计划",
+    "内容"
   ]) {
     await fs.ensureDir(path.join(projectRoot, dir));
   }
-  for (const step of ["03_分镜脚本", "04_图片提示词", "05_视频提示词"]) {
+  for (const step of ["04_图片提示词", "05_视频提示词"]) {
     await fs.ensureDir(path.join(projectRoot, step, "镜头组-001"));
   }
-  await fs.writeFile(path.join(projectRoot, "03_分镜脚本", "镜头组-001", "00_镜头组说明.md"), "# 镜头组 001\n", "utf8");
+  await fs.ensureDir(path.join(projectRoot, "内容", "场-001", "镜头组-001"));
+  await fs.writeFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+  await fs.writeFile(path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
 
   for (const shotNumber of ["001", "002", "003"]) {
+    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", `镜头-${shotNumber}`);
+    await fs.ensureDir(shotDir);
     await fs.writeFile(
-      path.join(projectRoot, "03_分镜脚本", "镜头组-001", `镜头-${shotNumber}.md`),
+      path.join(shotDir, `00_镜头-${shotNumber}.md`),
       [
         `# 镜头 ${shotNumber}`,
         "",
-        `- 图片提示词：[镜头-${shotNumber}-关键帧](../../04_图片提示词/镜头组-001/镜头-${shotNumber}-关键帧-01.md)`,
-        `- 视频提示词：[镜头-${shotNumber}](../../05_视频提示词/镜头组-001/镜头-${shotNumber}.md)`
+        `- 观看顺序：${Number.parseInt(shotNumber, 10)}`,
+        "- 目标时长：15 秒",
+        `- 图片提示词：[镜头-${shotNumber}-关键帧](../../../../04_图片提示词/镜头组-001/镜头-${shotNumber}-关键帧-01.md)`,
+        `- 视频提示词：[镜头-${shotNumber}](../../../../05_视频提示词/镜头组-001/镜头-${shotNumber}.md)`
       ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(shotDir, "分镜-01.md"),
+      `# 分镜-01：镜头 ${shotNumber} 第 1 段\n\n## 一、本段正文（画面与动作）\n\n- **景别与视角**：中景。\n`,
       "utf8"
     );
     await fs.writeFile(path.join(projectRoot, "04_图片提示词", "镜头组-001", `镜头-${shotNumber}-关键帧-01.md`), `# 镜头 ${shotNumber} 关键帧\n`, "utf8");
@@ -120,11 +136,12 @@ describe("MCP read-only context", () => {
 
     expect(context.project.pack).toBe("official-ai-video");
     expect(context.project.projectRoot).toBe(".");
-    expect(context.steps.map((step) => step.step)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(context.steps.map((step) => step.step)).toEqual([1, 2, 3, 3, 4, 5, 6, 7]);
     expect(context.steps.map((step) => step.directory)).toEqual([
       "01_概念策划",
       "02_世界设定",
       "03_分镜脚本",
+      "内容",
       "04_图片提示词",
       "05_视频提示词",
       "06_执行计划",
@@ -220,14 +237,28 @@ describe("MCP read-only context", () => {
     expect(JSON.stringify(context)).not.toMatch(/[A-Z]:\\|[A-Z]:\/|file:\/\/|vscode:\/\//);
   });
 
-  test("旧格式项目的步骤清单与新增字段保持原样", async () => {
+  test("显式声明不支持的 formatVersion 时在构建上下文时只读拦截报错", async () => {
     const projectRoot = await createChineseMcpProject();
-    const context = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
-
-    expect(context.contentMode).toBe("legacy");
-    expect(context.contentRoot).toBeUndefined();
-    expect(context.steps.map((step) => step.directory)).not.toContain("内容");
-    expect(context.shots.every((shot) => shot.storyboards === undefined)).toBe(true);
+    await fs.writeFile(
+      path.join(projectRoot, "project.config.yaml"),
+      [
+        "formatVersion: 2",
+        "pack: official-ai-video",
+        "ide: codex",
+        "platforms:",
+        "  image:",
+        "    default: openai",
+        "  video:",
+        "    default: seedance",
+        "workflow:",
+        "  enhanced_flow:",
+        "    enabled: true",
+        "content:",
+        "  format_version: 1"
+      ].join("\n"),
+      "utf8"
+    );
+    await expect(buildMcpContext({ projectRoot, pack: "official-ai-video" })).rejects.toThrow("formatVersion");
   });
 
   test("includes Step 0 in research-mode project context", async () => {
@@ -237,7 +268,7 @@ describe("MCP read-only context", () => {
       pack: "official-ai-video"
     });
 
-    expect(context.steps.map((step) => step.step)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(context.steps.map((step) => step.step)).toEqual([0, 1, 2, 3, 3, 4, 5, 6, 7]);
     expect(context.steps[0]).toEqual({ step: 0, label: "前期研究", directory: "00_前期研究" });
     expect(context.editBoundaries.research).toContain("步骤零前期研究");
   });
@@ -253,7 +284,7 @@ describe("MCP read-only context", () => {
     for (const shot of context.shots) {
       const number = shot.id.replace("shot-", "");
       expect(shot.groupId).toBe("group-001");
-      expect(shot.sourcePaths.storyboard).toBe(`03_分镜脚本/镜头组-001/镜头-${number}.md`);
+      expect(shot.sourcePaths.storyboard).toBe(`内容/场-001/镜头组-001/镜头-${number}/00_镜头-${number}.md`);
       expect(shot.sourcePaths.imagePrompt).toBe(`04_图片提示词/镜头组-001/镜头-${number}-关键帧-01.md`);
       expect(shot.sourcePaths.imagePrompts).toEqual([`04_图片提示词/镜头组-001/镜头-${number}-关键帧-01.md`]);
       expect(shot.sourcePaths.videoPrompt).toBe(`05_视频提示词/镜头组-001/镜头-${number}.md`);
@@ -310,6 +341,8 @@ describe("MCP read-only context", () => {
     await fs.writeFile(
       path.join(projectRoot, "project.config.yaml"),
       [
+        "formatVersion: 1",
+        'minAppVersion: "0.1.0"',
         "pack: official-ai-video",
         "ide: codex",
         "platforms:",
@@ -319,7 +352,9 @@ describe("MCP read-only context", () => {
         "    default: runway",
         "workflow:",
         "  enhanced_flow:",
-        "    enabled: true"
+        "    enabled: true",
+        "content:",
+        "  format_version: 1"
       ].join("\n"),
       "utf8"
     );

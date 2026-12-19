@@ -1,0 +1,4 @@
+out/
+release/
+resources/ffmpeg/win32-x64/bin/
+resources/ffmpeg/win32-x64/fonts/

@@ -1,0 +1,684 @@
+// Step 6 成片时间线双 <video> A/B 预卷引擎 + rVFC 24fps 时间码播放器（严格零转场硬切；支持静音/循环/灯箱全屏/空格键播控）。
+import { ChevronLeft, ChevronRight, Expand, Minimize2, Pause, Play, Repeat, SkipBack, SkipForward, Volume2, VolumeX } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+
+import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
+import { Button } from "../../components/ui/button.js";
+import { mediaFileUrl } from "../../lib/media-files.js";
+import type { SequenceFitMode, SequenceSegmentView, SequenceSubtitleView } from "../../lib/delivery-client.js";
+
+export interface TimelineWindow {
+  segment: SequenceSegmentView;
+  index: number;
+  startSeconds: number;
+  endSeconds: number;
+  durationSeconds: number;
+}
+
+export function formatTimecode(seconds: number, fps = 24): string {
+  const safeFps = Number.isFinite(fps) && fps > 0 ? fps : 24;
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const totalFrames = Math.round(safe * safeFps);
+  const ff = totalFrames % safeFps;
+  const totalSecs = Math.floor(totalFrames / safeFps);
+  const ss = totalSecs % 60;
+  const mm = Math.floor(totalSecs / 60);
+  return `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}:${String(ff).padStart(2, "0")}`;
+}
+
+export function buildTimelineWindows(segments: SequenceSegmentView[]): {
+  windows: TimelineWindow[];
+  totalDurationSeconds: number;
+} {
+  const windows: TimelineWindow[] = [];
+  let cursor = 0;
+  for (const [index, segment] of segments.entries()) {
+    const dur =
+      segment.selection.effectiveSeconds ??
+      (segment.trimEndSeconds !== null
+        ? Math.max(0.2, segment.trimEndSeconds - segment.trimStartSeconds)
+        : segment.clipType === "missing_placeholder"
+          ? 2
+          : 3);
+    const durationSeconds = segment.recalculationBlocked ? 0.5 : Math.max(0.2, dur);
+    windows.push({
+      segment,
+      index,
+      startSeconds: cursor,
+      endSeconds: cursor + durationSeconds,
+      durationSeconds,
+    });
+    cursor += durationSeconds;
+  }
+  return { windows, totalDurationSeconds: cursor };
+}
+
+type RvfVideoElement = HTMLVideoElement & {
+  requestVideoFrameCallback?: (cb: (now: number, metadata: { mediaTime: number }) => void) => number;
+  cancelVideoFrameCallback?: (handle: number) => void;
+};
+
+function isImeComposing(event: { isComposing?: boolean; keyCode?: number }): boolean {
+  return Boolean(event.isComposing || event.keyCode === 229);
+}
+
+export function AbVideoPlayer({
+  projectRoot,
+  segments,
+  subtitles,
+  fps = 24,
+  aspectRatio = "16:9",
+  playheadSeconds,
+  onPlayheadChange,
+}: {
+  projectRoot: string;
+  segments: SequenceSegmentView[];
+  subtitles: SequenceSubtitleView[];
+  fps?: number;
+  aspectRatio?: string;
+  playheadSeconds?: number;
+  onPlayheadChange?: (seconds: number) => void;
+}) {
+  const { windows, totalDurationSeconds } = useMemo(() => buildTimelineWindows(segments), [segments]);
+  const [internalTime, setInternalTime] = useState(0);
+  const rawCurrentTime = playheadSeconds !== undefined ? playheadSeconds : internalTime;
+  const currentTime = Math.max(0, Math.min(totalDurationSeconds, Number.isFinite(rawCurrentTime) ? rawCurrentTime : 0));
+
+  const currentTimeRef = useRef(currentTime);
+  currentTimeRef.current = currentTime;
+  const onPlayheadChangeRef = useRef(onPlayheadChange);
+  onPlayheadChangeRef.current = onPlayheadChange;
+  const totalDurationRef = useRef(totalDurationSeconds);
+  totalDurationRef.current = totalDurationSeconds;
+  const playheadControlledRef = useRef(playheadSeconds !== undefined);
+  playheadControlledRef.current = playheadSeconds !== undefined;
+
+  const setTime = useCallback((next: number | ((prev: number) => number)) => {
+    const maxDur = totalDurationRef.current;
+    const raw = typeof next === "function" ? next(currentTimeRef.current) : next;
+    const clamped = Math.max(0, Math.min(maxDur, Number.isFinite(raw) ? raw : 0));
+    currentTimeRef.current = clamped;
+    if (!playheadControlledRef.current) setInternalTime(clamped);
+    onPlayheadChangeRef.current?.(clamped);
+  }, []);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+  const [globalFit, setGlobalFit] = useState<SequenceFitMode>("contain");
+  const [globalMuted, setGlobalMuted] = useState(false);
+  const [loopEnabled, setLoopEnabled] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const lightboxTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const togglePlay = useCallback(() => {
+    if (totalDurationRef.current <= 0) return;
+    if (!isPlayingRef.current && currentTimeRef.current >= totalDurationRef.current - 1e-4) {
+      fromRvfcRef.current = false;
+      setTime(0);
+    }
+    setIsPlaying((prev) => !prev);
+  }, [setTime]);
+
+  const videoARef = useRef<RvfVideoElement | null>(null);
+  const videoBRef = useRef<RvfVideoElement | null>(null);
+  const fromRvfcRef = useRef(false);
+  const lastSeekKeyRef = useRef<string>("");
+  const playingElementsRef = useRef(new WeakSet<RvfVideoElement>());
+
+  const activeWindow = useMemo(() => {
+    if (windows.length === 0) return null;
+    return windows.find((w) => currentTime < w.endSeconds - 1e-4) ?? windows[windows.length - 1]!;
+  }, [currentTime, windows]);
+
+  const nextWindow = useMemo(() => {
+    if (activeWindow === null) return null;
+    return windows[activeWindow.index + 1] ?? null;
+  }, [activeWindow, windows]);
+
+  // 依据片段序号奇偶性在同一次渲染内确定 A/B 槽位，切段时不发生双槽两次换源。
+  const activeSlot: "a" | "b" = activeWindow !== null && activeWindow.index % 2 === 1 ? "b" : "a";
+
+  // 强制预卷槽 Standby 静音、暂停并预定位至下一段起点；同步激活槽音量与静音状态。
+  useEffect(() => {
+    const activeEl = activeSlot === "a" ? videoARef.current : videoBRef.current;
+    const standbyEl = activeSlot === "a" ? videoBRef.current : videoARef.current;
+
+    if (standbyEl) {
+      standbyEl.muted = true;
+      standbyEl.volume = 0;
+      if (typeof standbyEl.pause === "function") {
+        try {
+          standbyEl.pause();
+        } catch {
+          // ignore jsdom unimplemented media pause error
+        }
+      }
+      if (nextWindow && nextWindow.segment.clipType === "video" && nextWindow.segment.selection.absolutePath !== null) {
+        const preCueTime = Math.max(0, nextWindow.segment.trimStartSeconds);
+        if (Math.abs((standbyEl.currentTime ?? 0) - preCueTime) > 0.05) {
+          try {
+            standbyEl.currentTime = preCueTime;
+          } catch {
+            // ignore unseekable state
+          }
+        }
+      }
+    }
+
+    if (activeEl && activeWindow) {
+      const seg = activeWindow.segment;
+      const shouldMute = globalMuted || !seg.audioEnabled || seg.clipType !== "video" || seg.selection.absolutePath === null;
+      activeEl.muted = shouldMute;
+      activeEl.volume = shouldMute ? 0 : Math.min(1, Math.max(0, seg.audioVolume));
+    }
+  }, [activeSlot, activeWindow, globalMuted, lightboxOpen, nextWindow]);
+
+  // 定位与片段切换时真实同步激活 <video>.currentTime（trimStartSeconds + 局部偏移），rVFC 回写不反向覆盖。
+  // 使用 useLayoutEffect 在 DOM 提交同帧完成寻道，避免入点裁剪前的首帧闪现与被动 effect 延迟空窗。
+  useLayoutEffect(() => {
+    const activeEl = activeSlot === "a" ? videoARef.current : videoBRef.current;
+    if (!activeEl || !activeWindow) return;
+    const isVideoSegment =
+      activeWindow.segment.clipType === "video" &&
+      activeWindow.segment.selection.absolutePath !== null &&
+      !activeWindow.segment.recalculationBlocked;
+    if (!isVideoSegment) return;
+
+    if (fromRvfcRef.current) {
+      fromRvfcRef.current = false;
+      return;
+    }
+
+    const localOffset = Math.max(0, currentTime - activeWindow.startSeconds);
+    const targetVideoTime = Math.min(
+      activeWindow.segment.trimStartSeconds + activeWindow.durationSeconds,
+      activeWindow.segment.trimStartSeconds + localOffset,
+    );
+    const seekKey = `${lightboxOpen ? "lb" : "inline"}:${activeSlot}:${activeWindow.segment.usageId}`;
+    const switched = lastSeekKeyRef.current !== seekKey;
+    lastSeekKeyRef.current = seekKey;
+    const currentVideoTime = Number.isFinite(activeEl.currentTime) ? activeEl.currentTime : 0;
+    if (switched || Math.abs(currentVideoTime - targetVideoTime) > 1e-4) {
+      try {
+        activeEl.currentTime = targetVideoTime;
+      } catch {
+        // ignore unseekable state
+      }
+    }
+  }, [activeSlot, activeWindow, currentTime, lightboxOpen]);
+
+  // 播放/暂停真实驱动激活 <video>.play() / .pause()，并优先使用 requestVideoFrameCallback 读 mediaTime。
+  useEffect(() => {
+    const activeEl = activeSlot === "a" ? videoARef.current : videoBRef.current;
+    const standbyEl = activeSlot === "a" ? videoBRef.current : videoARef.current;
+
+    const safePause = (el: RvfVideoElement | null) => {
+      if (el && typeof el.pause === "function" && (!el.paused || playingElementsRef.current.has(el))) {
+        playingElementsRef.current.delete(el);
+        try {
+          el.pause();
+        } catch {
+          // ignore jsdom pause error
+        }
+      }
+    };
+
+    if (!isPlaying || activeWindow === null || totalDurationSeconds <= 0) {
+      safePause(activeEl);
+      safePause(standbyEl);
+      return;
+    }
+
+    const isVideoSegment =
+      activeWindow.segment.clipType === "video" &&
+      activeWindow.segment.selection.absolutePath !== null &&
+      !activeWindow.segment.recalculationBlocked;
+
+    if (isVideoSegment && activeEl) {
+      playingElementsRef.current.add(activeEl);
+      if (typeof activeEl.play === "function") {
+        try {
+          void Promise.resolve(activeEl.play()).catch(() => undefined);
+        } catch {
+          // ignore autoplay rejection in headless tests
+        }
+      }
+    } else {
+      safePause(activeEl);
+    }
+
+    let frameHandle: number | null = null;
+    let intervalHandle: number | null = null;
+    const stepSeconds = 1 / Math.max(1, fps);
+
+    const advanceByTick = () => {
+      const next = currentTimeRef.current + stepSeconds;
+      if (next >= totalDurationRef.current) {
+        if (loopEnabled) {
+          fromRvfcRef.current = false;
+          setTime(0);
+          if (isVideoSegment && activeEl && activeWindow.index === 0) {
+            try {
+              activeEl.currentTime = Math.max(0, activeWindow.segment.trimStartSeconds);
+            } catch {
+              // ignore unseekable state
+            }
+            if (typeof activeEl.play === "function") {
+              try {
+                void Promise.resolve(activeEl.play()).catch(() => undefined);
+              } catch {
+                // ignore autoplay rejection in headless tests
+              }
+            }
+          }
+          return;
+        }
+        setIsPlaying(false);
+        setTime(totalDurationRef.current);
+        return;
+      }
+      setTime(next);
+    };
+
+    if (isVideoSegment && activeEl && typeof activeEl.requestVideoFrameCallback === "function") {
+      const onFrame = (_now: number, metadata: { mediaTime: number }) => {
+        const rawMediaTime = Number.isFinite(metadata?.mediaTime) ? metadata.mediaTime : activeEl.currentTime;
+        const localOffset = Math.max(0, rawMediaTime - activeWindow.segment.trimStartSeconds);
+        if (localOffset + stepSeconds * 0.25 >= activeWindow.durationSeconds) {
+          if (activeWindow.endSeconds >= totalDurationSeconds - 1e-4) {
+            if (loopEnabled) {
+              fromRvfcRef.current = false;
+              setTime(0);
+              if (activeWindow.index === 0) {
+                const loopTargetTime = Math.max(0, activeWindow.segment.trimStartSeconds);
+                try {
+                  activeEl.currentTime = loopTargetTime;
+                } catch {
+                  // ignore unseekable state
+                }
+                if (typeof activeEl.play === "function") {
+                  try {
+                    void Promise.resolve(activeEl.play()).catch(() => undefined);
+                  } catch {
+                    // ignore autoplay rejection in headless tests
+                  }
+                }
+                if (typeof activeEl.requestVideoFrameCallback === "function") {
+                  frameHandle = activeEl.requestVideoFrameCallback(onFrame);
+                }
+              }
+              return;
+            }
+            safePause(activeEl);
+            setIsPlaying(false);
+            setTime(totalDurationSeconds);
+            return;
+          }
+          fromRvfcRef.current = false;
+          setTime(activeWindow.endSeconds);
+          return;
+        }
+        fromRvfcRef.current = true;
+        setTime(Math.min(totalDurationSeconds, activeWindow.startSeconds + localOffset));
+        if (typeof activeEl.requestVideoFrameCallback === "function") {
+          frameHandle = activeEl.requestVideoFrameCallback(onFrame);
+        }
+      };
+      frameHandle = activeEl.requestVideoFrameCallback(onFrame);
+    } else {
+      const intervalMs = Math.max(16, Math.round(1000 / Math.max(1, fps)));
+      intervalHandle = window.setInterval(advanceByTick, intervalMs);
+    }
+
+    return () => {
+      if (frameHandle !== null && activeEl && typeof activeEl.cancelVideoFrameCallback === "function") {
+        activeEl.cancelVideoFrameCallback(frameHandle);
+      }
+      if (intervalHandle !== null) window.clearInterval(intervalHandle);
+    };
+  }, [activeSlot, activeWindow, fps, isPlaying, lightboxOpen, loopEnabled, setTime, totalDurationSeconds]);
+
+  // 空格键快捷播控（焦点不在输入控件内且无其他模态弹窗打开时生效）。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposing(event)) return;
+      if (event.code !== "Space" && event.key !== " ") return;
+      const openModalCount = document.querySelectorAll('[role="dialog"][aria-modal="true"], dialog[open]').length;
+      if (openModalCount > (lightboxOpen ? 1 : 0)) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || tag === "button" || target?.isContentEditable) {
+        return;
+      }
+      if (totalDurationSeconds <= 0) return;
+      event.preventDefault();
+      togglePlay();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxOpen, togglePlay, totalDurationSeconds]);
+
+  useEffect(() => {
+    return () => {
+      const aEl = videoARef.current;
+      const bEl = videoBRef.current;
+      try { if (aEl && (!aEl.paused || playingElementsRef.current.has(aEl))) aEl.pause?.(); } catch { /* ignore */ }
+      try { if (bEl && (!bEl.paused || playingElementsRef.current.has(bEl))) bEl.pause?.(); } catch { /* ignore */ }
+    };
+  }, []);
+
+  const handleSlotLoadedMetadata = useCallback(
+    (slot: "a" | "b", el: HTMLVideoElement) => {
+      const win = slot === activeSlot ? activeWindow : nextWindow;
+      if (
+        !win ||
+        win.segment.clipType !== "video" ||
+        win.segment.selection.absolutePath === null ||
+        win.segment.recalculationBlocked
+      ) {
+        return;
+      }
+      const targetVideoTime =
+        slot === activeSlot
+          ? Math.min(
+              win.segment.trimStartSeconds + win.durationSeconds,
+              win.segment.trimStartSeconds + Math.max(0, currentTimeRef.current - win.startSeconds),
+            )
+          : Math.max(0, win.segment.trimStartSeconds);
+      const currentVideoTime = Number.isFinite(el.currentTime) ? el.currentTime : 0;
+      if (Math.abs(currentVideoTime - targetVideoTime) > 1e-4) {
+        try {
+          el.currentTime = targetVideoTime;
+        } catch {
+          // ignore unseekable state
+        }
+      }
+    },
+    [activeSlot, activeWindow, nextWindow],
+  );
+
+  const slotVideoSrc = (win: TimelineWindow | null): string | undefined => {
+    if (win === null) return undefined;
+    if (win.segment.clipType !== "video" || win.segment.selection.absolutePath === null) return undefined;
+    return mediaFileUrl(win.segment.selection.absolutePath, projectRoot);
+  };
+
+  const aWindow = activeSlot === "a" ? activeWindow : nextWindow;
+  const bWindow = activeSlot === "b" ? activeWindow : nextWindow;
+  const aSrc = slotVideoSrc(aWindow);
+  const bSrc = slotVideoSrc(bWindow);
+
+  const activeSeg = activeWindow?.segment ?? null;
+  const activeFit: SequenceFitMode = activeSeg?.fitModeOverride ?? globalFit;
+  const fitClass = activeFit === "cover" ? "object-cover" : "object-contain";
+  const stageAspectStyle = useMemo(() => {
+    const trimmed = aspectRatio.trim();
+    const matched = trimmed.match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/u);
+    const w = matched ? Number(matched[1]) : 16;
+    const h = matched ? Number(matched[2]) : 9;
+    const valid = Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0;
+    const safeW = valid ? w : 16;
+    const safeH = valid ? h : 9;
+    const isPortrait = safeH > safeW;
+    const maxHeightClass = lightboxOpen ? "" : isPortrait ? "max-h-[26rem]" : "max-h-[22rem]";
+    const knownClass =
+      trimmed === "9:16"
+        ? "aspect-[9/16]"
+        : trimmed === "3:4"
+          ? "aspect-[3/4]"
+          : trimmed === "1:1"
+            ? "aspect-square"
+            : trimmed === "4:3"
+              ? "aspect-[4/3]"
+              : trimmed === "21:9"
+                ? "aspect-[21/9]"
+                : "aspect-video";
+    return {
+      ratioClass: maxHeightClass ? `${knownClass} ${maxHeightClass}` : knownClass,
+      cssAspectRatio: `${safeW} / ${safeH}`,
+    };
+  }, [aspectRatio, lightboxOpen]);
+
+  const activeSubtitles = useMemo(() => {
+    return subtitles.filter(
+      (sub) =>
+        sub.resolvedAbsStart !== null &&
+        sub.resolvedAbsEnd !== null &&
+        currentTime >= sub.resolvedAbsStart - 1e-4 &&
+        currentTime <= sub.resolvedAbsEnd + 1e-4,
+    );
+  }, [currentTime, subtitles]);
+
+  const stepFrame = (deltaFrames: number) => {
+    setIsPlaying(false);
+    fromRvfcRef.current = false;
+    setTime(currentTime + deltaFrames / Math.max(1, fps));
+  };
+
+  const jumpSegment = (delta: -1 | 1) => {
+    if (activeWindow === null) return;
+    fromRvfcRef.current = false;
+    const targetIdx = Math.max(0, Math.min(windows.length - 1, activeWindow.index + delta));
+    const target = windows[targetIdx];
+    if (target) setTime(target.startSeconds);
+  };
+
+  const playerBody = (
+    <>
+      <div className="prod-player-head">
+        <span className="text-[12px] font-semibold text-[var(--wb-ink)]">成片预览</span>
+        <span className="text-[11px] font-mono text-[var(--wb-ink-2)]" data-testid="player-spec-badge">{aspectRatio} · {fps}fps</span>
+        <code className="font-mono text-[12px] tabular-nums text-[var(--wb-ink-2)]" data-testid="player-timecode">
+          {formatTimecode(currentTime, fps)} / {formatTimecode(totalDurationSeconds, fps)}
+        </code>
+        <div className="ml-auto flex items-center gap-1.5">
+          <Button
+            data-testid="player-mute-toggle"
+            onClick={() => setGlobalMuted((prev) => !prev)}
+            size="sm"
+            variant={globalMuted ? "default" : "outline"}
+          >
+            {globalMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+            {globalMuted ? "静音" : "有声"}
+          </Button>
+          <Button
+            data-testid="player-loop-toggle"
+            onClick={() => setLoopEnabled((prev) => !prev)}
+            size="sm"
+            variant={loopEnabled ? "default" : "outline"}
+          >
+            <Repeat size={13} />
+            {loopEnabled ? "循环" : "单遍"}
+          </Button>
+          <Button
+            data-testid="player-fit-toggle"
+            onClick={() => setGlobalFit((prev) => (prev === "contain" ? "cover" : "contain"))}
+            size="sm"
+            variant="outline"
+          >
+            {activeFit === "cover" ? "铺满" : "留边"}
+          </Button>
+          <Button
+            data-testid="player-lightbox-toggle"
+            onClick={() => setLightboxOpen((prev) => !prev)}
+            ref={lightboxTriggerRef}
+            size="sm"
+            variant="outline"
+          >
+            {lightboxOpen ? <Minimize2 size={13} /> : <Expand size={13} />}
+            {lightboxOpen ? "收起" : "放大"}
+          </Button>
+        </div>
+      </div>
+
+      {/* 动态比例预览画布（16:9 / 9:16 / 21:9 / 4:3 / 3:4 / 1:1 等） */}
+      <div
+        className={`prod-player-canvas ${stageAspectStyle.ratioClass}`}
+        data-aspect-ratio={aspectRatio}
+        data-testid="player-stage"
+        style={{ aspectRatio: stageAspectStyle.cssAspectRatio }}
+      >
+        {/* 槽位 A */}
+        <video
+          aria-label="主备视频槽 A"
+          className={`absolute inset-0 h-full w-full transition-none ${fitClass} ${
+            activeSlot === "a" && activeSeg?.clipType === "video" && aSrc ? "opacity-100" : "pointer-events-none opacity-0"
+          }`}
+          data-role={activeSlot === "a" ? "active" : "standby"}
+          data-testid="ab-video-a"
+          muted={activeSlot !== "a" || globalMuted || !activeSeg?.audioEnabled}
+          onLoadedMetadata={(e) => handleSlotLoadedMetadata("a", e.currentTarget)}
+          playsInline
+          preload="auto"
+          ref={videoARef}
+          src={aSrc || undefined}
+        />
+
+        {/* 槽位 B */}
+        <video
+          aria-label="主备视频槽 B"
+          className={`absolute inset-0 h-full w-full transition-none ${fitClass} ${
+            activeSlot === "b" && activeSeg?.clipType === "video" && bSrc ? "opacity-100" : "pointer-events-none opacity-0"
+          }`}
+          data-role={activeSlot === "b" ? "active" : "standby"}
+          data-testid="ab-video-b"
+          muted={activeSlot !== "b" || globalMuted || !activeSeg?.audioEnabled}
+          onLoadedMetadata={(e) => handleSlotLoadedMetadata("b", e.currentTarget)}
+          playsInline
+          preload="auto"
+          ref={videoBRef}
+          src={bSrc || undefined}
+        />
+
+        {/* 静图分支（placeholder_still / intentional_still） */}
+        {activeSeg !== null &&
+          (activeSeg.clipType === "intentional_still" || activeSeg.clipType === "placeholder_still") &&
+          activeSeg.stillImage.status === "available" &&
+          activeSeg.stillImage.absolutePath !== null && (
+            <img
+              alt={activeSeg.shotKey?.trim() || "当前镜头"}
+              className={`relative z-10 h-full w-full ${fitClass}`}
+              data-testid="player-still-image"
+              src={mediaFileUrl(activeSeg.stillImage.absolutePath, projectRoot)}
+            />
+          )}
+
+        {/* 缺素材 / 静图缺图占位卡 */}
+        {activeSeg !== null &&
+          ((activeSeg.clipType === "video" && activeSeg.selection.absolutePath === null) ||
+            activeSeg.clipType === "missing_placeholder" ||
+            ((activeSeg.clipType === "placeholder_still" || activeSeg.clipType === "intentional_still") &&
+              activeSeg.stillImage.status !== "available")) && (
+            <div className="relative z-10 flex flex-col items-center justify-center p-4 text-center text-white/80" data-testid="player-missing-stage">
+              <p className="text-body-sm font-medium">
+                {activeSeg.clipType === "placeholder_still"
+                  ? "暂代静图"
+                  : activeSeg.clipType === "intentional_still"
+                    ? "静图缺失"
+                    : "缺素材"}
+              </p>
+              <p className="text-label-xs text-white/60 mt-1">{activeSeg.shotKey?.trim() || "当前镜头"}</p>
+            </div>
+          )}
+
+        {activeSeg === null && (
+          <p className="text-label-xs text-white/60" data-testid="player-empty-stage">
+            暂无片段
+          </p>
+        )}
+
+        {/* 实时双语字幕叠加 */}
+        {activeSubtitles.length > 0 && (
+          <div className="pointer-events-none absolute inset-x-4 bottom-3 z-20 flex flex-col items-center gap-0.5 text-center" data-testid="player-subtitle-overlay">
+            {activeSubtitles.map((sub) => (
+              <div className="rounded bg-black/75 px-2.5 py-1 text-white" key={sub.id}>
+                <p className="text-body-sm font-medium leading-snug">{sub.primaryText}</p>
+                {sub.secondaryText.trim().length > 0 && (
+                  <p className="text-label-xs text-white/85 leading-tight">{sub.secondaryText}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 播放进度与帧步进控制条 */}
+      <div className="prod-player-controls">
+        <input
+          aria-label="成片播放时间轴"
+          className="w-full"
+          data-testid="player-scrub"
+          disabled={totalDurationSeconds <= 0}
+          max={totalDurationSeconds || 1}
+          min={0}
+          onChange={(e) => {
+            setIsPlaying(false);
+            setTime(Number(e.target.value));
+          }}
+          step={1 / Math.max(1, fps)}
+          type="range"
+          value={currentTime}
+        />
+        <div className="prod-transport-row">
+          <Button data-testid="player-prev-clip" disabled={windows.length === 0} onClick={() => jumpSegment(-1)} size="sm" variant="outline">
+            <SkipBack size={14} />
+            上一段
+          </Button>
+          <Button data-testid="player-step-back" disabled={totalDurationSeconds <= 0} onClick={() => stepFrame(-1)} size="sm" variant="outline">
+            <ChevronLeft size={14} />
+            退一帧
+          </Button>
+          <Button
+            data-testid="player-play-toggle"
+            disabled={totalDurationSeconds <= 0}
+            onClick={togglePlay}
+            size="sm"
+            variant="default"
+          >
+            {isPlaying ? <Pause size={14} /> : <Play size={14} />}
+            {isPlaying ? "暂停" : "播放"}
+          </Button>
+          <Button data-testid="player-step-forward" disabled={totalDurationSeconds <= 0} onClick={() => stepFrame(1)} size="sm" variant="outline">
+            进一帧
+            <ChevronRight size={14} />
+          </Button>
+          <Button data-testid="player-next-clip" disabled={windows.length === 0} onClick={() => jumpSegment(1)} size="sm" variant="outline">
+            下一段
+            <SkipForward size={14} />
+          </Button>
+        </div>
+      </div>
+    </>
+  );
+
+  if (lightboxOpen) {
+    return (
+      <section
+        aria-label="实时双轨播放器"
+        className="wb-modal-backdrop"
+        data-lightbox="open"
+        data-testid="ab-video-player"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) setLightboxOpen(false);
+        }}
+      >
+        <FocusTrapDialog
+          className="wb-dialog prod-player-lightbox p-3 flex flex-col gap-2"
+          label="成片实时预演"
+          onClose={() => setLightboxOpen(false)}
+          returnFocusRef={lightboxTriggerRef}
+          testId="player-lightbox-dialog"
+        >
+          {playerBody}
+        </FocusTrapDialog>
+      </section>
+    );
+  }
+
+  return (
+    <section aria-label="实时双轨播放器" className="prod-player-frame" data-testid="ab-video-player">
+      {playerBody}
+    </section>
+  );
+}

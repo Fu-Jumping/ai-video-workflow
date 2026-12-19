@@ -5,11 +5,19 @@
 | 命令 | 覆盖 | 备注 |
 | --- | --- | --- |
 | `pnpm build` | CLI 构建 + 文档站构建 | docs:build 含 VitePress 死链检查 |
-| `pnpm test` | apps/cli 全部 vitest 套件 | 测试会引导官方示例 IDE 运行镜像，干净克隆可直接跑 |
-| `pnpm example:verify` | 官方示例 sync + verify | |
-| `pnpm verify:v0.2` | build + test + example:verify 合一 | 提交前全量门禁 |
+| `pnpm test` | `apps/cli/` 全部 vitest 套件 | 测试会引导官方示例 IDE 运行镜像，干净克隆可直接跑 |
+| `pnpm --filter ai-video-workflow exec tsc --noEmit` | CLI TypeScript 严格类型检查 | 无输出即通过 |
+| `pnpm desktop:build` | `apps/desktop/` Electron + Vite/React 完整构建 | 桌面端改动必跑 |
+| `pnpm desktop:test` | `apps/desktop/` Vitest 服务与 UI 测试 | Windows 下先清除 `ELECTRON_RUN_AS_NODE`，不要传裸 `--` |
+| `pnpm --filter avw-desktop exec tsc --noEmit` | 桌面端 TypeScript 类型检查 | 桌面端改动必跑 |
+| `pnpm example:verify` | 官方示例 `sync` + `verify` | 跑完后工作区须保持零脏改动（0 errors、0 warnings） |
+| `pnpm verify:v0.2` | `build` + `test` + `example:verify` 合一 | 提交前 CLI/母包/文档全量门禁 |
+| `pnpm audit:public-release:strict` | 开源公开边界与防泄露门禁（PUB-01~PUB-07） | 必须退出码 0（0 阻断 / 0 deferred） |
 | `pnpm example:obsidian` / `:ui` / `:in-project` | Obsidian 投影导出 + 校验 | 人工 QA 打开 `examples/官方示例-云上早市/_views/obsidian/`，不要打开项目根 |
 | `pnpm example:mcp-context` | MCP 只读上下文烟测 | 不适合需要退出的脚本 |
+| `review baseline-init` / `review push` | 外部智能体集中审阅基线初始化与待审批次推送 | 无基线老项目须在改稿前先建基线；推审前先跑 `content assemble` + `verify` |
+| `media ingest --dry-run` / `media prune --dry-run` | 外部素材收编与废片清理预览 | 干跑不写盘；真实收编／删除需显式执行，且禁止代写审核与选用 |
+| 阶段 2 回归测试 | media-ingest / media-prune / stage02-media-preview / stage02-rename-traceability / stage02-obsidian-queue | 随 `pnpm test` 全量运行，覆盖四态、幂等、删除保护与改名回溯 |
 | `git diff --check` | 空白错误检查 | 提交前 |
 
 **串行约束**：涉及 `apps/cli/dist` 的命令必须串行执行；并行跑会造成误报（`docs/zh/contributors/testing.md`）。
@@ -23,7 +31,8 @@
 | 仅 docs/ 文档 | `pnpm docs:build`（死链） | 人审中英文一致性 |
 | 模板（packs/.../templates/） | `pnpm build && pnpm test`（template-compliance） | `pnpm verify:v0.2`（"照抄即合规"） |
 | 规范/skill 正文（packs/） | 同步长文源与技能包 → `pnpm test` | `pnpm verify:v0.2` + 镜像同步检查 |
-| CLI 代码（apps/cli/src/） | `pnpm build && pnpm test` | `pnpm verify:v0.2` + 新增回归测试 |
+| CLI 代码（`apps/cli/src/`） | `pnpm --filter ai-video-workflow exec tsc --noEmit && pnpm build && pnpm test` | `pnpm verify:v0.2` + `pnpm audit:public-release:strict` + 新增回归测试 |
+| 桌面端代码（`apps/desktop/`） | `pnpm --filter avw-desktop exec tsc --noEmit && pnpm desktop:build && pnpm desktop:test` | + 真窗口多视口/双主题实测与 `pnpm audit:public-release:strict` |
 | 平台口径 / 枚举 | 相关专项测试 | verify:v0.2 + 文档口径 grep 核对 |
 | 官方示例（examples/官方示例-云上早市/） | `pnpm example:verify` | + obsidian in-project 校验 |
 | adapter（obsidian/libtv/mcp） | 对应 adapter 测试 | verify:v0.2 + libtv mock 测试 |
@@ -51,7 +60,7 @@
 
 ### 4.2 编排流程（AGENTS.md Testing 必守过程）
 
-主对话 = 编排者：准备隔离目录（**本机测试根目录**——数据盘 `develop-G\tests\`，机器映射见 [07-decisions-and-open-questions.md](./07-decisions-and-open-questions.md) D12——下新建子文件夹，命名 `avw-<轮次>-e2e-<日期>` 或 `avw-retest-<日期>`）→ 准备初期构想文件 → 准备裸镜像/仓库链接 → 启动 general-purpose 子代理（任务书自包含且只含：仓库链接、测试目录、构想路径、场景清单、报告要求）→ 子代理返回后由主对话做比对、问题分类、终审。
+主对话 = 编排者：准备隔离目录（**本机测试根目录** `<local-test-root>`，机器映射见 [07-decisions-and-open-questions.md](./07-decisions-and-open-questions.md) D12——下新建子文件夹，命名 `avw-<轮次>-e2e-<日期>` 或 `avw-retest-<日期>`）→ 准备初期构想文件 → 准备裸镜像/仓库链接 → 启动 general-purpose 子代理（任务书自包含且只含：仓库链接、测试目录、构想路径、场景清单、报告要求）→ 子代理返回后由主对话做比对、问题分类、终审。
 
 子代理任务书**不得**包含：本地工作树作为源、参考项目材料、历史测试报告、既有生产产物。
 
@@ -59,7 +68,7 @@
 
 ### 4.3 场景类型
 
-- **R1 主链路**：克隆 → 通读文档 → install/build → 官方验证 → init → Step 0-6 全流程（每步校验）→ Obsidian 导出校验。
+- **R1 主链路**：克隆 → 通读文档 → install/build → 官方验证 → init → Step 0-7 全流程（每步校验）→ Obsidian 导出校验 / 外部 AI `review push` 闭环。
 - **R2 审核修改链路**：每步 2-4 条内容级意见 → 修改 → 复核；中途换人联动；完成后改时长联动；整体重写；组合场景。
 - **R3 真实环境走查**：模拟真实创作者 + 故意注入违规看工具是否抓到。
 - **复测矩阵**：开箱类 / 数据类 / 校验类 / 检查类 / 模板类 / 防御类 / 文档类——逐修复点给"复测方法 + 证据"。
@@ -69,10 +78,10 @@
 修复未推送远程时，用本地快照 + 裸镜像构造"克隆已发布状态"，全程不移动本地 HEAD、不产生本地分支提交（Git Bash 示例）：
 
 ```text
-# TESTROOT=本机测试根目录（数据盘 develop-G\tests，机器映射见 07-decisions D12，Git Bash 盘符映射写法）
-# REPO=工具仓库本机路径（Git Bash 写法）
-TESTROOT="/e/develop-G/tests"
-REPO="/e/project/code/ai-video-workflow"
+# TESTROOT=本机测试根目录（占位写法，口径见 07-decisions D12）
+# REPO=工具仓库本机路径
+TESTROOT="<local-test-root>"
+REPO="<local-repo-root>"
 TESTDIR="$TESTROOT/<本轮目录>"
 mkdir -p "$TESTDIR"
 
@@ -101,4 +110,4 @@ git clone -q "$TESTDIR/remote-mirror.git" "$TESTDIR/clone"   # 测试方只接�
 1. **`verify` 通过 ≠ 内容达标**（quality-gates.md §1.3）：心理词、导演解释、上下文依赖、偷继承、可复制版缩水、中英文语义对齐由人工/智能体审核把关。报告必须声明这一边界。
 2. 无法执行的验证**明确标注原因**，不得伪造通过结果。
 3. 验证前后各跑一次 `git status --short`，确认没有计划外修改或临时文件残留；`git diff --check` 提交前必过。
-4. 环境性偶发失败先重跑复核（历史上有 vitest 瞬时失败记录，`FIX_PLAN.md` F13），仍失败才报告为问题。
+4. 环境性偶发失败先重跑复核（历史上偶发过 vitest 瞬时环境失败），仍失败才报告为问题。

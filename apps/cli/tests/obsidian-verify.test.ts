@@ -84,7 +84,7 @@ describe("verifyObsidianVault", () => {
     await fs.copy(officialExampleRoot(), projectRoot);
     await fs.appendFile(
       path.join(projectRoot, "01_概念策划", "故事内核.md"),
-      "\n本地路径示例（行内代码）：`C:\\Users\\demo\\notes.md` 与 `D:/refs/a.png`。\n",
+      `\n本地路径示例（行内代码）：\`${["C:", "Users", "demo", "notes.md"].join("\\")}\` 与 \`D:/refs/a.png\`。\n`,
       "utf8"
     );
     const outRoot = path.join(root, "vault");

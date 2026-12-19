@@ -25,7 +25,27 @@ afterEach(async () => {
 async function createGraphRoot(): Promise<string> {
   const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-shot-graph-"));
   tempRoots.push(projectRoot);
-  for (const step of ["03_分镜脚本", "04_图片提示词", "05_视频提示词"]) {
+  await fs.writeFile(
+    path.join(projectRoot, "project.config.yaml"),
+    [
+      "formatVersion: 1",
+      'minAppVersion: "0.1.0"',
+      "pack: official-ai-video",
+      "ide: codex",
+      "platforms:",
+      "  image:",
+      "    default: openai",
+      "  video:",
+      "    default: seedance",
+      "workflow:",
+      "  enhanced_flow:",
+      "    enabled: true",
+      "content:",
+      "  format_version: 1"
+    ].join("\n"),
+    "utf8"
+  );
+  for (const step of ["03_分镜脚本", "04_图片提示词", "05_视频提示词", "内容"]) {
     await fs.ensureDir(path.join(projectRoot, step));
   }
   return projectRoot;
@@ -55,20 +75,26 @@ describe("shot graph parsing", () => {
 
   test("recursively builds a four-segment shot with multiple mid-shot keyframes", async () => {
     const projectRoot = await createGraphRoot();
-    await writeMarkdown(projectRoot, "03_分镜脚本/镜头组-001/00_镜头组说明.md", "# 镜头组 001\n");
+    await writeMarkdown(projectRoot, "内容/场-001/00_场总览.md", "# 场-001 场总览\n");
+    await writeMarkdown(projectRoot, "内容/场-001/镜头组-001/00_镜头组总览.md", "# 镜头组 001\n");
     await writeMarkdown(
       projectRoot,
-      "03_分镜脚本/镜头组-001/镜头-001.md",
+      "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
       [
         "# 镜头 001",
-        "### 分镜 1",
-        "### 分镜 2",
-        "### 分镜 3",
-        "### 分镜 4",
-        "[关键帧 01](../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)",
-        "[关键帧 02](../../04_图片提示词/镜头组-001/镜头-001-关键帧-02.md)"
+        "- 观看顺序：1",
+        "- 目标时长：15 秒",
+        "[关键帧 01](../../../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)",
+        "[关键帧 02](../../../../04_图片提示词/镜头组-001/镜头-001-关键帧-02.md)"
       ].join("\n")
     );
+    for (const seg of ["01", "02", "03", "04"]) {
+      await writeMarkdown(
+        projectRoot,
+        `内容/场-001/镜头组-001/镜头-001/分镜-${seg}.md`,
+        `# 分镜-${seg}：第 ${Number(seg)} 段\n\n## 一、本段正文（画面与动作）\n\n- **景别与视角**：中景。\n`
+      );
+    }
     await writeMarkdown(
       projectRoot,
       "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md",
@@ -103,8 +129,13 @@ describe("shot graph parsing", () => {
 
   test("reports duplicate shot files, cross-group mismatches, and ungrouped files", async () => {
     const projectRoot = await createGraphRoot();
-    await writeMarkdown(projectRoot, "03_分镜脚本/镜头组-001/镜头-001.md", "### 分镜 1\n");
-    await writeMarkdown(projectRoot, "03_分镜脚本/镜头组-002/镜头-001.md", "### 分镜 1\n");
+    await writeMarkdown(projectRoot, "内容/场-001/00_场总览.md", "# 场-001 场总览\n");
+    await writeMarkdown(projectRoot, "内容/场-001/镜头组-001/00_镜头组总览.md", "# 镜头组 001\n");
+    await writeMarkdown(projectRoot, "内容/场-001/镜头组-002/00_镜头组总览.md", "# 镜头组 002\n");
+    await writeMarkdown(projectRoot, "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md", "# 镜头 001\n- 观看顺序：1\n");
+    await writeMarkdown(projectRoot, "内容/场-001/镜头组-001/镜头-001/分镜-01.md", "# 分镜-01：a\n");
+    await writeMarkdown(projectRoot, "内容/场-001/镜头组-002/镜头-001/00_镜头-001.md", "# 镜头 001\n- 观看顺序：2\n");
+    await writeMarkdown(projectRoot, "内容/场-001/镜头组-002/镜头-001/分镜-01.md", "# 分镜-01：b\n");
     await writeMarkdown(projectRoot, "04_图片提示词/镜头组-002/镜头-001-关键帧-01.md", "- 对应分镜：1\n");
     await writeMarkdown(projectRoot, "04_图片提示词/镜头-002-关键帧-01.md", "- 对应分镜：1\n");
 

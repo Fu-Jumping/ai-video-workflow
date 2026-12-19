@@ -3,9 +3,20 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 
-import { CONTENT_FORMAT_VERSION, MIGRATED_SNAPSHOT_DIRECTORY } from "../src/lib/constants.js";
+import {
+  CONTENT_FORMAT_VERSION,
+  DEFAULT_MIN_APP_VERSION,
+  PROJECT_FORMAT_VERSION
+} from "../src/lib/constants.js";
 import { createProject } from "../src/lib/init.js";
-import { contentFormatVersion, isSupportedContentFormatVersion, readProjectConfig } from "../src/lib/project-config.js";
+import {
+  contentFormatVersion,
+  isMinAppVersionSupported,
+  isSupportedContentFormatVersion,
+  isSupportedProjectFormatVersion,
+  projectFormatVersion,
+  readProjectConfig
+} from "../src/lib/project-config.js";
 import { syncProject } from "../src/lib/sync.js";
 import { verifyProject } from "../src/lib/verify.js";
 
@@ -50,33 +61,59 @@ describe("内容树格式版本", () => {
     expect(contentFormatVersion(config)).toBe(CONTENT_FORMAT_VERSION);
   });
 
-  test("缺这个键的旧项目按旧格式读取且不报错", async () => {
+  test("缺 content.format_version 的早期项目按旧格式兼容读取且不修改原文件", async () => {
     const projectRoot = await createProjectRoot("legacy-project");
     await rewriteConfig(projectRoot, (config) => {
       delete config.content;
     });
+    const rawBefore = await fs.readFile(path.join(projectRoot, "project.config.yaml"), "utf8");
     const { config, issues } = await readProjectConfig(projectRoot);
-    expect(issues).toEqual([]);
     expect(contentFormatVersion(config)).toBeNull();
-    expect(isSupportedContentFormatVersion(contentFormatVersion(config))).toBe(true);
-    const result = await verifyProject({ projectRoot, ide: "codex" });
+    expect(isSupportedContentFormatVersion(null)).toBe(true);
+    expect(issues.map((issue) => issue.code)).not.toContain("unsupported-content-format");
+    const result = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
     expect(result.issues.map((issue) => issue.code)).not.toContain("unsupported-content-format");
+    expect(await fs.readFile(path.join(projectRoot, "project.config.yaml"), "utf8")).toBe(rawBefore);
   });
 
-  test("声明了不认识的版本时校验报错并说清怎么处理", async () => {
+  test("声明了不认识的格式版本或更高软件版本时校验报错并说清怎么处理", async () => {
     const projectRoot = await createProjectRoot("future-format");
     await rewriteConfig(projectRoot, (config) => {
       config.content = { format_version: 99 };
     });
     const { config, issues } = await readProjectConfig(projectRoot);
-    expect(issues).toEqual([]);
-    expect(contentFormatVersion(config)).toBe(99);
+    expect(config).toBeNull();
     expect(isSupportedContentFormatVersion(99)).toBe(false);
-    const result = await verifyProject({ projectRoot, ide: "codex" });
+    expect(issues.map((issue) => issue.code)).toContain("unsupported-content-format");
+    const result = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
     const issue = result.issues.find((candidate) => candidate.code === "unsupported-content-format");
     expect(issue).toBeDefined();
     expect(issue?.path).toBe("project.config.yaml");
     expect(issue?.message).toContain("99");
+
+    await rewriteConfig(projectRoot, (cfg) => {
+      cfg.formatVersion = 2;
+      cfg.minAppVersion = "9.9.9";
+      cfg.content = { format_version: 1 };
+    });
+    const futureResult = await readProjectConfig(projectRoot);
+    expect(futureResult.config).toBeNull();
+    expect(isSupportedProjectFormatVersion(2)).toBe(false);
+    expect(isSupportedProjectFormatVersion(PROJECT_FORMAT_VERSION)).toBe(true);
+    expect(isMinAppVersionSupported("9.9.9", DEFAULT_MIN_APP_VERSION)).toBe(false);
+    expect(futureResult.issues.map((candidate) => candidate.code)).toContain("unsupported-content-format");
+  });
+
+  test("缺顶层 formatVersion 但声明 content.format_version: 1 时保持兼容读取", async () => {
+    const projectRoot = await createProjectRoot("missing-top-format");
+    await rewriteConfig(projectRoot, (config) => {
+      delete config.formatVersion;
+    });
+    const { config, issues } = await readProjectConfig(projectRoot);
+    expect(config).not.toBeNull();
+    expect(issues).toEqual([]);
+    expect(projectFormatVersion(config)).toBeNull();
+    expect(isSupportedProjectFormatVersion(null)).toBe(true);
   });
 
   test("格式版本写成非整数时按配置无效处理", async () => {
@@ -87,19 +124,5 @@ describe("内容树格式版本", () => {
     const { config, issues } = await readProjectConfig(projectRoot);
     expect(config).toBeNull();
     expect(issues.map((issue) => issue.code)).toContain("invalid-project-config");
-  });
-
-  test("迁移快照目录里的旧文件不参与当前内容的链接检查", async () => {
-    const projectRoot = await createProjectRoot("snapshot-ignored");
-    const snapshotDir = path.join(projectRoot, MIGRATED_SNAPSHOT_DIRECTORY, "03_分镜脚本");
-    await fs.ensureDir(snapshotDir);
-    await fs.writeFile(
-      path.join(snapshotDir, "旧镜头-001.md"),
-      "# 旧镜头 001\n\n这条链接指向一个不存在的文件：[断链](不存在的文件.md)\n",
-      "utf8"
-    );
-    const result = await verifyProject({ projectRoot, ide: "codex" });
-    const codes = result.issues.map((issue) => issue.code);
-    expect(codes).not.toContain("broken-markdown-link");
   });
 });

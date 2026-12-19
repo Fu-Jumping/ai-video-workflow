@@ -12,8 +12,10 @@
 
 - `.cursor/rules/`
   - 放总入口规则和步骤级规则镜像
+- `.cursor/skills/`
+  - 放目录化 skill 运行包（`.cursor/skills/<skill>/SKILL.md`）
 - `.cursor/ai-video-workflow/`
-  - 放详细总览、初始化指南、长文 skill 源、skill bundle 镜像、索引和模板镜像
+  - 放详细总览、工作流规范（`workflow/`）、长文 skill 源、skill bundle 镜像、索引和模板镜像
 
 `.cursor/` 是 Cursor 在当前项目中的原生运行目录。若规则不落到 `.cursor/rules/` 等可识别位置，不能假设 Cursor 会稳定读取这些规则。
 
@@ -34,9 +36,11 @@
 
 若项目已有 Cursor 规则目录，推荐最少落一个总入口规则文件，内容只做以下事情：
 
-- `.cursor/rules/ai-video-workflow.mdc` <- 总入口，指向 `workflow-spec.md`、`quality-gates.md`、`AI初始化指南.md`
-- `.cursor/rules/step1-6/*.mdc` <- 可选的步骤级规则入口，显式对应某个 `packs/official-ai-video/skills/<skill>/SKILL.md`
+- `.cursor/rules/ai-video-workflow.mdc` <- 总入口，指向 `AGENTS.md`、`文档/智能体工作区/` 与 `.cursor/ai-video-workflow/WORKFLOW_OVERVIEW.md`
+- `.cursor/skills/<skill>/SKILL.md` <- `packs/official-ai-video/skills/<skill>/SKILL.md`
+- `.cursor/rules/step1-7/*.mdc` <- 可选的步骤级规则入口，显式对应某个 `packs/official-ai-video/skills/<skill>/SKILL.md`
 - `.cursor/ai-video-workflow/WORKFLOW_OVERVIEW.md` <- `WORKFLOW_OVERVIEW.md`
+- `.cursor/ai-video-workflow/workflow/` <- `packs/official-ai-video/workflow/*`
 - `.cursor/ai-video-workflow/skills/` <- `packs/official-ai-video/skills-longform/*`
 - `.cursor/ai-video-workflow/skill-bundles/` <- `packs/official-ai-video/skills/*`
 - `.cursor/ai-video-workflow/templates/` <- `packs/official-ai-video/templates/*`
@@ -45,7 +49,7 @@
 当项目需要更细拆分时，再补：
 
 - 总路由规则
-- 已启用步骤的规则；研究模式包含 Step 0 到 Step 6，剧本模式包含 Step 1 到 Step 6
+- 已启用步骤的规则；研究模式包含 Step 0 到 Step 7，剧本模式包含 Step 1 到 Step 7
 - 模板索引规则
 
 ## 5. 落位原则
@@ -57,11 +61,12 @@
 
 ## 5.0 Adapter Contract
 
-- 读取：`packs/official-ai-video/`、`project.config.yaml` 和项目已启用步骤文件。
-- 写入：`.cursor/rules/` 规则入口、`.cursor/skills/` 技能入口和 `.cursor/ai-video-workflow/` 完整运行镜像。
+- 读取：`packs/official-ai-video/`、`project.config.yaml` 和项目已启用步骤文件；研究模式包含 Step 0 到 Step 7，剧本模式包含 Step 1 到 Step 7。
+- 写入：`.cursor/rules/` 规则入口、`.cursor/skills/` 技能入口和 `.cursor/ai-video-workflow/` 完整运行镜像（含 `workflow/`、`skills/`、`skill-bundles/`、`templates/`、`indexes/` 与 `WORKFLOW_OVERVIEW.md`）。
 - 同步方向：`runtime-mirror`。
 - 事实源：`project-step-files`，而不是 `.cursor/` 运行镜像。
 - 不能写入：源 Step 文件、生成的 Obsidian 投影文件、用户 `.obsidian/` 配置或绝对路径链接。
+- 集中推审与返修：外部改稿完成后先跑 `content assemble` 与 `verify`，再运行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送到桌面端集中审核；若导演发起「提修改」，先读 `文档/智能体工作区/待返修批注.md` 修订后重推。
 - 验证：`ai-video-workflow verify --project <path> --ide cursor`。
 
 ## 5.1 职责分配
@@ -70,7 +75,7 @@
   - 放总入口规则和步骤级摘要规则
   - 适合短文本、路由说明、优先级说明
 - `.cursor/ai-video-workflow/`
-  - 放完整总览、初始化指南、长文 skill 源、skill bundle、模板与索引镜像
+  - 放完整总览、工作流规范（`workflow/`）、长文 skill 源、skill bundle、模板与索引镜像
   - 适合较长的规则说明和参考文档
 
 ## 5.2 镜像策略
@@ -87,8 +92,8 @@
 1. 若目标是正式启用 Cursor 工作流，必须创建 `.cursor/`，并把规则入口与详细镜像转化进去
 2. 在 `.cursor/rules/` 未建立前，不应假设 Cursor 能自动识别这些规则
 3. 若只有 `.cursor/rules/`，但没有 `.cursor/ai-video-workflow/skill-bundles/`，则可视为入口存在但技能说明层仍不完整
-3. `ai-video-workflow/` 在这时只能作为分发包和初始化参考，不是 Cursor 的完整运行替代
-4. 转化完成后，应改为从 `.cursor/` 入口继续执行
+4. `ai-video-workflow/` 在这时只能作为分发包和初始化参考，不是 Cursor 的完整运行替代
+5. 转化完成后，应改为从 `.cursor/` 入口继续执行
 
 ## 7. 最小入口建议
 

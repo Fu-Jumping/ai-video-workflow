@@ -4,7 +4,7 @@ The agent adapter contract defines how each IDE, agent runtime, vault projection
 
 ## Why This Exists
 
-`ai-video-workflow` is centered on one verifiable workflow: the `official-ai-video` pack and the enabled project Step Markdown files. Research mode includes Step 0 through Step 6, while script mode includes Step 1 through Step 6. Agent platforms can make that workflow easier to read, sync, or execute, but they must not reinterpret the workflow independently.
+`ai-video-workflow` is centered on one verifiable workflow: the `official-ai-video` pack and the enabled project Step Markdown files. Research mode includes Step 0 through Step 7, while script mode includes Step 1 through Step 7. Agent platforms can make that workflow easier to read, sync, or execute, but they must not reinterpret the workflow independently.
 
 This contract gives every adapter the same checklist:
 
@@ -71,9 +71,8 @@ Agent handoff surfaces must tell the agent:
 
 For video workflow changes:
 
-- story and frame changes go to Step 3
-- visual prompt and consistency changes go to Step 4
-- motion and camera behavior changes go to Step 5
+- Storyboard, keyframe, and video-prompt source edits go to `内容/` (content-tree source of truth), followed by `content assemble` to refresh Step 4/5 execution files
+- Centralized external-AI review goes through `review push` (or MCP `review_push`) into Desktop `#/review`; when the director requests revisions, read `文档/智能体工作区/待返修批注.md`, apply fixes, and push again
 
 ## Verification Rules
 
@@ -144,8 +143,8 @@ Adapters must not:
 ### MCP
 
 - Reads: project Step files and pack metadata.
-- Writes: no project files by default; exposes resources, prompts, and tools.
-- Direction: `read-only-context` at first.
+- Writes: never edits Step source files; exposes read-only resources/prompts/tools plus the explicit `review_push` tool (writing only `.avw/review-queue/`).
+- Direction: `read-only-context` for Step source files (external edits are submitted via `review_push`).
 - Verify: server contract tests and project verification.
 
 See [MCP adapter](./mcp-adapter.md).

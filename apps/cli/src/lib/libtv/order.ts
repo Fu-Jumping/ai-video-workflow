@@ -56,14 +56,17 @@ export async function writeOrderContracts(projectRoot: string, backend: LibTvBac
   const byName = new Map(nodes.map((node) => [node.name, node]));
   const contracts: Record<string, unknown> = {};
 
-  for (const video of plan.videos) {
-    const name = displayNameForVideo(video.groupId, video.shotId);
+  const recordContract = (
+    name: string,
+    expected: string[],
+    defaultMode: string
+  ): void => {
     const node = byName.get(name);
-    if (!node) continue;
+    if (!node) return;
     const params = (node.data?.params ?? {}) as Record<string, unknown>;
     const order = (params.mixedListOrder ?? params.imageListOrder) as string[] | undefined;
-    if (!order) continue;
-    const modeType = typeof params.modeType === "string" ? params.modeType : "mixed2video";
+    if (!order) return;
+    const modeType = typeof params.modeType === "string" ? params.modeType : defaultMode;
     const referenceKind = modeType.includes("mixed") ? "Mixed" : "Image";
     const orderSource = params.mixedListOrder ? "mixedListOrder" : "imageListOrder";
     const orderNames = order.map((id) => nodes.find((n) => n.id === id)?.name ?? id);
@@ -76,14 +79,37 @@ export async function writeOrderContracts(projectRoot: string, backend: LibTvBac
       orderIds: order,
       orderNames,
       orderHash: computeOrderHash(node.id, modeType, referenceKind, orderSource, order),
-      expected: video.orderTokens ?? []
+      expected
     };
+  };
+
+  for (const keyframe of plan.keyframes) {
+    recordContract(
+      displayNameForKeyframe(keyframe.groupId, keyframe.shotId, keyframe.keyframeId),
+      keyframe.referenceTokens ?? [],
+      "image2image"
+    );
+  }
+
+  for (const video of plan.videos) {
+    recordContract(
+      displayNameForVideo(video.groupId, video.shotId),
+      video.orderTokens ?? [],
+      "mixed2video"
+    );
   }
 
   const file = orderContractPath(projectRoot);
   await fs.ensureDir(path.dirname(file));
   await fs.writeJson(file, { generatedAt: new Date().toISOString(), contracts }, { spaces: 2 });
   return file;
+}
+
+function readOrderContractHash(
+  contractData: { contracts?: Record<string, { orderHash?: string }> } | null,
+  name: string
+): string | undefined {
+  return contractData?.contracts?.[name]?.orderHash;
 }
 
 export async function verifyLibtvOrder(projectRoot: string, backend: LibTvBackend): Promise<LibTvVerifyIssue[]> {
@@ -94,99 +120,108 @@ export async function verifyLibtvOrder(projectRoot: string, backend: LibTvBacken
   const nodes = remote.nodes ?? [];
   const byName = new Map(nodes.map((node) => [node.name, node]));
 
-  // Verify video nodes.
-  for (const video of plan.videos) {
-    const name = displayNameForVideo(video.groupId, video.shotId);
+  let contractData: { contracts?: Record<string, { orderHash?: string }> } | null = null;
+  const contractFile = orderContractPath(projectRoot);
+  if (fs.existsSync(contractFile)) {
+    try {
+      contractData = JSON.parse(await fs.readFile(contractFile, "utf8")) as {
+        contracts?: Record<string, { orderHash?: string }>;
+      };
+    } catch {
+      contractData = null;
+    }
+  }
+
+  const verifyNodeOrder = (
+    nodeKind: "video" | "keyframe",
+    name: string,
+    sourcePath: string,
+    defaultMode: string,
+    expectedTokens: string[]
+  ): void => {
+    const label = nodeKind === "video" ? "视频节点" : "关键帧节点";
+    const missingCode = nodeKind === "video" ? "missing-order-video-node" : "missing-order-keyframe-node";
     const node = byName.get(name);
     if (!node) {
-      issues.push({ code: "missing-order-video-node", message: `找不到视频节点: ${name}`, path: video.sourcePath });
-      continue;
+      issues.push({ code: missingCode, message: `找不到${label}: ${name}`, path: sourcePath });
+      return;
     }
     const data = node.data ?? {};
     const params = (data.params ?? {}) as Record<string, unknown>;
     const order = (params.mixedListOrder ?? params.imageListOrder) as string[] | undefined;
     if (!order || order.length === 0) {
-      issues.push({ code: "missing-explicit-order", message: `视频节点缺少 imageListOrder/mixedListOrder: ${name}`, path: video.sourcePath });
-      continue;
+      issues.push({
+        code: "missing-explicit-order",
+        message: `${label}缺少 imageListOrder/mixedListOrder: ${name}`,
+        path: sourcePath
+      });
+      return;
     }
     const orderNames = orderNamesFromIds(order, nodes);
-    const contractFile = orderContractPath(projectRoot);
-    if (fs.existsSync(contractFile)) {
-      try {
-        const contractData = JSON.parse(await fs.readFile(contractFile, "utf8")) as { contracts?: Record<string, { orderHash?: string; modeType?: string; referenceKind?: string; orderSource?: string }> };
-        const contract = contractData.contracts?.[name];
-        if (contract?.orderHash) {
-          const modeType = typeof params.modeType === "string" ? params.modeType : "mixed2video";
-          const referenceKind = modeType.includes("mixed") ? "Mixed" : "Image";
-          const orderSource = params.mixedListOrder ? "mixedListOrder" : "imageListOrder";
-          const currentHash = computeOrderHash(node.id, modeType, referenceKind, orderSource, order);
-          if (currentHash !== contract.orderHash) {
-            issues.push({
-              code: "order-contract-hash-mismatch",
-              message: `视频节点顺序合同 hash 不匹配: ${name}`,
-              path: video.sourcePath
-            });
-          }
-        }
-      } catch {
-        // ignore malformed contract
+    const expectedHash = readOrderContractHash(contractData, name);
+    if (expectedHash) {
+      const modeType = typeof params.modeType === "string" ? params.modeType : defaultMode;
+      const referenceKind = modeType.includes("mixed") ? "Mixed" : "Image";
+      const orderSource = params.mixedListOrder ? "mixedListOrder" : "imageListOrder";
+      const currentHash = computeOrderHash(node.id, modeType, referenceKind, orderSource, order);
+      if (currentHash !== expectedHash) {
+        issues.push({
+          code: "order-contract-hash-mismatch",
+          message: `${label}顺序合同 hash 不匹配: ${name}`,
+          path: sourcePath
+        });
       }
     }
     const placeholders = promptPlaceholders(typeof params.prompt === "string" ? params.prompt : "");
     if (placeholders.length > 0 && placeholders.length !== order.length) {
       issues.push({
         code: "order-placeholder-count-mismatch",
-        message: `视频节点占位符数量(${placeholders.length})与引用顺序数量(${order.length})不一致: ${name}`,
-        path: video.sourcePath
+        message: `${label}占位符数量(${placeholders.length})与引用顺序数量(${order.length})不一致: ${name}`,
+        path: sourcePath
       });
     }
     for (const placeholder of placeholders) {
       if (placeholder.index < 1 || placeholder.index > order.length) {
         issues.push({
           code: "order-placeholder-out-of-range",
-          message: `视频节点占位符 ${placeholder.kind} ${placeholder.index} 超出引用顺序范围: ${name}`,
-          path: video.sourcePath
+          message: `${label}占位符 ${placeholder.kind} ${placeholder.index} 超出引用顺序范围: ${name}`,
+          path: sourcePath
         });
       }
     }
-    if (video.orderTokens && video.orderTokens.length > 0) {
-      const expected = video.orderTokens.map(normalizeRef);
+    if (expectedTokens.length > 0) {
+      const expected = expectedTokens.map(normalizeRef);
       const actual = orderNames.map(normalizeRef);
       for (const token of expected) {
         if (!actual.some((value) => value.includes(token) || token.includes(value))) {
           issues.push({
             code: "order-token-missing",
-            message: `视频节点引用顺序缺少预期素材: ${token} (实际: ${orderNames.join(" -> ")})`,
-            path: video.sourcePath
+            message: `${label}引用顺序缺少预期素材: ${token} (实际: ${orderNames.join(" -> ")})`,
+            path: sourcePath
           });
         }
       }
     }
+  };
+
+  for (const video of plan.videos) {
+    verifyNodeOrder(
+      "video",
+      displayNameForVideo(video.groupId, video.shotId),
+      video.sourcePath,
+      "mixed2video",
+      video.orderTokens ?? []
+    );
   }
 
-  // Verify keyframe image nodes.
   for (const keyframe of plan.keyframes) {
-    const name = displayNameForKeyframe(keyframe.groupId, keyframe.shotId, keyframe.keyframeId);
-    const node = byName.get(name);
-    if (!node) {
-      issues.push({ code: "missing-order-keyframe-node", message: `找不到关键帧节点: ${name}`, path: keyframe.sourcePath });
-      continue;
-    }
-    const data = node.data ?? {};
-    const params = (data.params ?? {}) as Record<string, unknown>;
-    const order = (params.imageListOrder ?? params.mixedListOrder) as string[] | undefined;
-    if (!order || order.length === 0) {
-      issues.push({ code: "missing-explicit-order", message: `关键帧节点缺少 imageListOrder/mixedListOrder: ${name}`, path: keyframe.sourcePath });
-      continue;
-    }
-    const placeholders = promptPlaceholders(typeof params.prompt === "string" ? params.prompt : "");
-    if (placeholders.length > 0 && placeholders.length !== order.length) {
-      issues.push({
-        code: "order-placeholder-count-mismatch",
-        message: `关键帧节点占位符数量(${placeholders.length})与引用顺序数量(${order.length})不一致: ${name}`,
-        path: keyframe.sourcePath
-      });
-    }
+    verifyNodeOrder(
+      "keyframe",
+      displayNameForKeyframe(keyframe.groupId, keyframe.shotId, keyframe.keyframeId),
+      keyframe.sourcePath,
+      "image2image",
+      keyframe.referenceTokens ?? []
+    );
   }
 
   return issues;

@@ -272,7 +272,7 @@ describe("cleanInProjectObsidianView", () => {
     expect(manifest?.files.map((entry) => entry.vaultPath)).not.toEqual(expect.arrayContaining(removedPaths));
     await expect(fs.pathExists(path.join(vaultRoot, projectionManifestPath))).resolves.toBe(true);
     await expect(fs.readFile(userNote, "utf8")).resolves.toContain("局部清理也应该保留");
-    await expect(fs.pathExists(path.join(projectRoot, "04_图片提示词", "镜头组-001", "镜头-002-关键帧-01.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, "04_图片提示词", "场-001_云上早市", "镜头组-001_清晨邀约", "镜头-002-关键帧-01.md"))).resolves.toBe(true);
   });
 
   test("filtered clean is a no-op when generated files do not match", async () => {
@@ -400,7 +400,7 @@ describe("rebuildInProjectObsidianView", () => {
   test("filtered rebuild recreates only the matched missing projection files and verifies", async () => {
     const projectRoot = await seedOfficialExampleProject();
     const { vaultRoot } = await exportView(projectRoot);
-    const shotTwoSource = path.join(projectRoot, "04_图片提示词", "镜头组-001", "镜头-002-关键帧-01.md");
+    const shotTwoSource = path.join(projectRoot, "04_图片提示词", "场-001_云上早市", "镜头组-001_清晨邀约", "镜头-002-关键帧-01.md");
     await fs.appendFile(shotTwoSource, "\n局部重建后应该出现在镜头 002 图片提示词观看层。\n", "utf8");
 
     const result = await rebuildInProjectObsidianView({

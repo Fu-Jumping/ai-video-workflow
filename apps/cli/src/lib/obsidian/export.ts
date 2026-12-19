@@ -11,7 +11,7 @@ import {
   readProjectionManifest,
   renderProjectionManifest
 } from "./manifest.js";
-import { renderGeneratedWorkflowNote, workflowVaultPath } from "./markdown.js";
+import { renderGeneratedWorkflowNote, wikiLinkTargetForVaultPath, workflowVaultPath } from "./markdown.js";
 import { buildMediaReviewDisplay, renderMediaReviewFiles, type MediaReviewAsset } from "./media-viewer.js";
 import { hasGeneratedFrontmatterMarker } from "./properties.js";
 import { sourcePathToFsPath } from "./paths.js";
@@ -32,6 +32,8 @@ import { readDeviations } from "../deviations.js";
 import { readState } from "../libtv/project-binding.js";
 import { readProjectConfig } from "../project-config.js";
 import { assertExistingDirectory } from "../project-root.js";
+import { parseSettingDocument } from "../setting-models.js";
+import { sceneIdFromDirectory } from "../content-tree.js";
 import { verifyProject } from "../verify.js";
 
 const legacyUserNotesDirectory = "笔记";
@@ -551,8 +553,11 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
     }
     const workflowFiles: ObsidianGeneratedFile[] = [];
     const vaultPathOwners = new Map<string, string>();
+    const originalContents = new Map<string, string>();
+    const entityTargets = new Map<string, string>();
     for (const sourceFile of sourceFiles) {
       const originalContent = await fs.readFile(sourcePathToFsPath(projectRoot, sourceFile.sourcePath), "utf8");
+      originalContents.set(sourceFile.sourcePath, originalContent);
       const vaultPath = workflowVaultPath(sourceFile);
       const previousOwner = vaultPathOwners.get(vaultPath);
       if (previousOwner !== undefined) {
@@ -562,9 +567,42 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
         );
       }
       vaultPathOwners.set(vaultPath, sourceFile.sourcePath);
+      const targetBase = wikiLinkTargetForVaultPath(vaultPath);
+      if (sourceFile.sourceKind === "setting") {
+        const parsed = parseSettingDocument(originalContent, sourceFile.sourcePath);
+        for (const item of parsed.items) {
+          if (item.id.length > 0) {
+            const heading = item.raw.split(/\r?\n/u)[0]?.replace(/^#{1,6}\s+/u, "").trim() || item.name;
+            entityTargets.set(item.id, `${targetBase}#${heading}`);
+          }
+          for (const child of item.children) {
+            if (child.id.length > 0) {
+              const childHeading = child.raw.split(/\r?\n/u)[0]?.replace(/^#{1,6}\s+/u, "").trim() || child.name;
+              entityTargets.set(child.id, `${targetBase}#${childHeading}`);
+            }
+          }
+        }
+      }
+      if (sourceFile.shotId && sourceFile.sourceKind === "storyboard" && /00_镜头[-_ ]?\d+\.md$/iu.test(sourceFile.sourcePath)) {
+        entityTargets.set(sourceFile.shotId, targetBase);
+      }
+      if (sourceFile.shotGroupId && path.posix.basename(sourceFile.sourcePath) === "00_镜头组总览.md") {
+        entityTargets.set(sourceFile.shotGroupId, targetBase);
+      }
+      const sceneDirMatch = sourceFile.sourcePath.match(/(?:^|\/)(场[-_ ]?\d+)\/00_场总览\.md$/u);
+      if (sceneDirMatch) {
+        const sceneId = sceneIdFromDirectory(sceneDirMatch[1]!);
+        if (sceneId) {
+          entityTargets.set(sceneId, targetBase);
+        }
+      }
+    }
+    for (const sourceFile of sourceFiles) {
+      const originalContent = originalContents.get(sourceFile.sourcePath) ?? "";
+      const vaultPath = workflowVaultPath(sourceFile);
       workflowFiles.push({
         vaultPath,
-        content: renderGeneratedWorkflowNote(sourceFile, originalContent, projectName, sourceFiles),
+        content: renderGeneratedWorkflowNote(sourceFile, originalContent, projectName, sourceFiles, entityTargets),
         sourcePath: sourceFile.sourcePath,
         sourceContent: originalContent
       });

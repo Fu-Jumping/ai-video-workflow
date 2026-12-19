@@ -16,8 +16,8 @@
 | 2 | 设定 | `02_世界设定/` | Step 1 | 角色设定、场景设定（可复用视觉母本） | 主角色声明 `@角色名三视图`；特殊场景声明 `@场景名场景图`；不拆镜头不写最终 prompt |
 | 3 | 分镜 | `03_分镜脚本/` | Step 1 + Step 2 | 镜头组说明、分镜卡（含帧级映射、参考资产要求） | 主描述立足可见事实；已拆帧镜头写帧级状态映射 |
 | 4 | 图片提示词 | `04_图片提示词/` | Step 2 + Step 3 | `镜头-NNN-关键帧-NN.md`（三区块合同） | 纯画面事实、单画面稳定状态、自足可生图 |
-| 5 | 视频提示词 | `05_视频提示词/` | Step 3 + Step 4（必要时回读 Step 2） | `镜头-NNN.md`（五区块合同） | 消费 Step 4 可复制提示词；单镜 ≤15 秒；显式"无配乐、无字幕" |
-| 6 | 生产清单 | `06_执行计划/` | 已启用上游步骤的正式完成态 | 执行计划、图片执行单、视频执行单（+可选协同单） | 执行项可追溯 Step 3/4/5；不偷改上游正文 |
+| 5 | 视频提示词 | `05_视频提示词/` | Step 3 + Step 4（必要时回读 Step 2） | `镜头-NNN.md`（五区块合同） | 消费 Step 4 可复制提示词；整镜创作时长按 Step 3 分镜合计、上限 30 秒；显式"无配乐、无字幕" |
+| 6 | 成片排列与导出 / 生产清单 | `06_执行计划/`（桌面内含成片排列与导出） | 已启用上游步骤的正式完成态 | 桌面：成片排列、静态图停留段、双轨字幕与剪映/素材包导出（零画面转场，默认 24 帧）；命令行：`06_执行计划/` 生产总控表与执行单 | 执行项可追溯 Step 3/4/5；不偷改上游正文 |
 | 7 | 发布物料 | `07_发布物料/` | Step 1 + Step 3（只读消费） | 发布总表、标题、简介正文、话题标签、封面文案 | 不编造成片不存在的卖点；不宣传未锁版镜头 |
 
 每步的详细契约（允许读取范围、回流方式、验证命令、失败模式、禁改项）见 [03-step-contracts.md](./03-step-contracts.md)。
@@ -26,7 +26,7 @@
 
 项目配置 `project.config.yaml` 写了 `content.format_version: 1` 时，Step 3/4/5 的正文位置按内容树读取（规范正文见 `packs/official-ai-video/workflow/workflow-spec.md` `9.3）：
 
-- **正文唯一事实源在 `内容/`**：`内容/00_镜头总表.md`、`内容/01_分镜总表.md`、`内容/场-XXX/00_场总览.md`、`内容/场-XXX/镜头组-XXX/00_镜头组总览.md`、`内容/场-XXX/镜头组-XXX/镜头-NNN/00_镜头-NNN.md`（镜头汇总）、`内容/场-XXX/镜头组-XXX/镜头-NNN/分镜-NN.md`（单分镜：本段正文 + 关键帧区块 + 视频提示词片段）。
+- **正文唯一事实源在 `内容/`**：`内容/00_镜头总表.md`、`内容/01_分镜总表.md`、`内容/场-XXX_<场名>/00_场总览.md`、`内容/场-XXX_<场名>/镜头组-XXX_<组名>/00_镜头组总览.md`、`内容/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/00_镜头-NNN.md`（镜头汇总）、`内容/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/分镜-NN.md`（单分镜：本段正文 + 关键帧区块 + 视频提示词片段）。
 - **`03_分镜脚本/` 只放 `00_内容树索引.md`**：指向内容树，不复制正文。
 - **`04_图片提示词/`、`05_视频提示词/` 留完整执行文件**：由内容树生成，供平台直接复制，三区块／五区块合同不削减；05 的可复制提示词与 `00_镜头-NNN.md` 整镜正文逐字一致。
 - **两套正文并存**时报 `content-legacy-and-tree-coexist`，以内容树为准；缺 `content.format_version` 的旧项目仍按 `03/04/05` 同名目录读取。
@@ -58,12 +58,13 @@ Step 7 ← Step 1 + Step 3（只读）
 | Step 5 | Step 6 | 重查视频执行单、阻塞与放行状态 |
 | Step 6 | 通常不反写上游 | 只更新执行状态；创作问题回报上游 |
 
-规则：修改已完成步骤默认必须补影响分析，并先把检查结果回报对话（quality-gates.md §1）。结构层由 `verify` 机器检查；语义层（人物取舍、色彩纪律、动作指纹、视线落点、时长一致性、母题口径）按 `docs/zh/workflow/impact-analysis.md` 人工排查；`impact` CLI 命令提供文本命中辅助。
+规则：修改已完成步骤默认必须补影响分析，并先把检查结果回报对话（quality-gates.md §1）。结构层由 `verify` 机器检查；语义层（人物取舍、色彩纪律、动作指纹、视线落点、时长一致性、母题口径）按 `docs/zh/workflow/impact-analysis.md` 人工排查；`impact` CLI 命令提供文本命中辅助。桌面应用按四级影响分档执行：0 级（备注/排版）静默落盘不惊动下游；1 级（改名/单镜微调）与 2 级（换图/局部增删拆合）手工修改精确标出受影响镜头并支持人工消标（删镜同步清理或标废字幕），AI 修改则把 1/2 级小联动直接带齐进同批提案或直写备份；3 级（跨场次剧情/核心设定/批量删改）即便在直写模式下 AI 也必须先停下用确认卡拍板范围后再改，手工大改提供按需「AI 查全片影响」入口；排队中尚未执行的历史生成任务在上游改字或删镜后自动暂停并标过期。
 
 ## 5. 审核闭环 `[AVW 专用]`
 
 - 增强流程默认开启：审核与通过机制、影响分析与变更传播、修复与回链、交付总控（`packs/official-ai-video/workflow/indexes/capability-index.md`）。只有项目显式关闭增强流程才可不按其执行。
 - 审核两类：人审（叙事、画面、可执行性）+ 工具审（`verify` / `doctor`，结构、合同、链接、镜像同步）。
+- V6 外部智能体集中推审闭环：新建项目已初始化 `.avw/review-baseline/`（无基线老项目须在改稿**前**先运行 `ai-video-workflow review baseline-init --project <path>`）；外部 AI 改稿并跑通 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP 工具 `review_push`）写入 `.avw/review-queue/`，供桌面端 `#/review` 逐文件采用/撤销/发起返修；导演发起「提修改」时自动写入 `文档/智能体工作区/待返修批注.md`，外部 AI 读取修订后重推。
 - 审核记录字段建议：意见原文 / 处理 / 理由 / 修改文件（见 [templates/step-review-record.md](./templates/step-review-record.md)）。
 
 ## 6. 偏离与例外 `[AVW 专用]`
@@ -72,9 +73,12 @@ Step 7 ← Step 1 + Step 3（只读）
 
 ## 7. 执行与投放表面（Step 6 之后） `[AVW 专用]`
 
-- LibTV adapter：Step 2 锚点上传、Step 4 关键帧节点、Step 5 视频节点与引用边；关键帧须 `libtv approve` 人工通过后才能执行视频生成；结果写 `.libtv/state.json` 并下载到 `outputs/`。边界见 `docs/zh/contributors/libtv-asset-adapter.md` 与 `docs/zh/contributors/adapter-boundaries.md`。
+- LibTV adapter：Step 2 锚点上传、Step 4 关键帧节点、Step 5 视频节点与引用边；关键帧须 `libtv approve` 人工通过后才能执行视频生成；结果写 `.libtv/state.json`，媒体下载到使用它的 `_媒体/`（Step 4 关键帧进 `04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`，Step 5 视频进 `05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`），并对成功保存、拿不到 URL、本地保存失败三种结果自动写 `素材记录/` 与 `素材记录/生成批次/`；`outputs/` 只放 Step 6 成片与粗剪包。边界见 `docs/zh/contributors/libtv-asset-adapter.md` 与 `docs/zh/contributors/adapter-boundaries.md`。
 - **图片审阅与两阶段精修（gpt-image-2 执行链）**：关键帧/锚点首版生成后进入人工审阅——`libtv review <id> --decision direct|refine|regenerate [--feedback]`（直接可用 / 需要精修 / 需要重生成）；决策为 refine 时 `libtv refine <id> --instruction <中文修改指令> [--base first|current]` 基于 GPT Image 2（LibTV 模型 `lib-image-2`）创建精修节点，精修提示词由 CLI 按"只改指定问题点、其余保持不变"模板动态生成；`libtv approve` 通过时 `finalNodeId` 指向最近精修节点（无精修轮则指回首版），关键帧状态置 `final_approved`——精修版由此进入主链，供 Step 5 视频生成引用。`libtv refine` 触发真实生成，CLI 强制显式 `--allow-generation`（对应 [00-project-context.md](./00-project-context.md) §6 额度确认点）。
 - **图片节点影响追溯**：`impact --image <node> --project <path>` 从 `.libtv/state.json` 把某个 LibTV 图片节点（首版 / finalNodeId / 任一精修轮节点）反查到对应关键帧/锚点，列出会受影响的 Step 4/5 源文件作为待复核清单（`reviewCandidates`）；关键词模式 `impact <keyword>` 也输出同镜头下游链待复核候选。
-- Obsidian 观看层：`export-obsidian`（增量）/ `verify-obsidian` / `clean-view` / `rebuild-view`；只打开 `_views/obsidian/`；仪表盘展示关键帧/锚点的精修轮数与最近精修节点。
-- MCP：`mcp-context`（只读 JSON，含关键帧/锚点精修轮数）/ `mcp-server`（单项目 stdio 只读）。
+- **即梦画布执行渠道（`dreamina` / `dreamina-canvas`）**：`platforms.image.default` / `platforms.video.default` 配置为 `dreamina` 时，非桌面通过 `dreamina-canvas` 完成生图、Seedance 全能参考（`m2v`）与首尾帧（`first_last_frame`）生成，经只读报价与用户确认后执行，结果用 `media ingest` 收编进 `_媒体/` 与 `素材记录/`（公开口径见 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`）。
+- 桌面端导演工作台（`apps/desktop/`）：本地 Electron + React 应用，覆盖 Step 1–7 编辑、设定与关键帧/视频选片、粗剪排镜、交付导出与外部智能体集中审阅 `#/review`；所有落盘仍以项目 Markdown 源文件与 `内容/` 为唯一事实源。
+- 素材收编、进度标记、备份与瘦身：`media ingest` 把手动下载的本地文件按当前短标题与递增轮次归档到 `_媒体/` 并写素材记录（来源「导入」、审核「未审」、选用「否」）；`media mark-generated` 支持轻量登记生成进度与积分；`media backup` / `verify-backup` / `restore` 负责媒体与记录离线备份恢复；`media prune` 先 `--dry-run` 再确认删除「已审不可用且未选用」的大文件，删后写「已清理（未本地保留）」而保留元数据与远端地址。镜头组改名不搬动已落盘文件，凭候选冻结目录与组编号前缀仍能定位旧候选。
+- Obsidian 观看层：`export-obsidian`（增量）/ `verify-obsidian` / `clean-view` / `rebuild-view`；只打开 `_views/obsidian/`；仪表盘展示关键帧/锚点的精修轮数与最近精修节点；`05_素材审阅/` 总览页顶部有「待我审阅 / 新落盘未审」与「改过了需要重看」两个只读快捷队列。
+- MCP：`mcp-context`（只读 JSON，含关键帧/锚点精修轮数）/ `mcp-server`（单项目 stdio，暴露动态刷新只读 resources、prompts、只读 tools，以及受控 `review_push` 推审工具——仅写入 `.avw/review-queue/`，绝不直接编辑步骤源文件）。
 - 这些都是**执行与观看表面**，不反向成为创作事实源。

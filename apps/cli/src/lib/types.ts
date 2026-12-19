@@ -2,7 +2,43 @@ export type Ide = "codex" | "cursor" | "claude-code" | "trae";
 
 export type AdapterId = Ide | "obsidian" | "mcp" | "cherry-studio";
 
-export type Platform = "openai" | "gpt-image-2" | "veo" | "runway" | "luma" | "minimax" | "seedance" | "midjourney";
+export type Platform =
+  | "openai"
+  | "gpt-image-2"
+  | "dreamina"
+  | "veo"
+  | "runway"
+  | "luma"
+  | "minimax"
+  | "seedance"
+  | "midjourney"
+  | "libtv"
+  | "nanobanana"
+  | "gpt-image"
+  | "none";
+
+export type KeyframeMode = "all" | "on_demand" | "skip";
+
+export type WorkflowProfile = "standard" | "agile";
+
+export type LintLevel = "off" | "warn" | "error";
+
+export type PromptLintRuleId =
+  | "prompt-compass-word"
+  | "prompt-meta-language"
+  | "prompt-negative-in-positive"
+  | "prompt-slot-overload"
+  | "dialogue-coverage-check"
+  | "prompt-body-drift"
+  | "dialect-reminder-check";
+
+export interface LintConfig {
+  enabled?: boolean;
+  slot_limit?: number;
+  compass_whitelist?: string[];
+  dialect_whitelist?: string[];
+  rules?: Partial<Record<PromptLintRuleId, LintLevel>>;
+}
 
 export type StartFromMode = "research" | "script";
 
@@ -57,6 +93,9 @@ export type IssueCode =
   | "missing-step4-gpt-image-2-platform-setting"
   | "invalid-step4-gpt-image-2-parameter"
   | "invalid-step4-gpt-image-2-copyable-language"
+  | "missing-step4-dreamina-platform-setting"
+  | "invalid-step4-dreamina-parameter"
+  | "invalid-step4-dreamina-copyable-language"
   | "invalid-step5-contract"
   | "invalid-research-source-id"
   | "research-sensitive-auth-material"
@@ -117,14 +156,18 @@ export type IssueCode =
   | "media-record-missing-file"
   | "media-record-empty-file"
   | "media-record-size-mismatch"
+  | "media-record-hash-mismatch"
+  | "media-record-unsafe-path"
   | "media-record-selection-missing"
+  | "invalid-shot-duration"
   | "unsupported-content-format"
   | "content-tree-missing"
   | "content-tree-incomplete"
-  | "content-legacy-and-tree-coexist"
+  | "content-tree-pending"
   | "content-block-marker-invalid"
   | "content-index-missing"
   | "content-index-stale"
+  | "content-legacy-and-tree-coexist"
   | "content-identity-invalid"
   | "content-segment-prefix-mismatch"
   | "content-summary-stale"
@@ -133,25 +176,53 @@ export type IssueCode =
   | "content-summary-manual-drift"
   | "content-write-failed"
   | "media-identity-conflict"
+  | "missing-setting-id"
+  | "invalid-setting-id"
+  | "duplicate-setting-id"
+  | "wrong-setting-id-kind"
   | "roughcut-plan-mismatch"
   | "roughcut-missing-material"
   | "media-pack-conflict"
   | "jianying-draft-error"
-  | "jianying-draft-skip";
+  | "jianying-draft-skip"
+  | "shot-duration-exceeded"
+  | "prompt-compass-word"
+  | "prompt-meta-language"
+  | "prompt-negative-in-positive"
+  | "prompt-slot-overload"
+  | "dialogue-coverage-check"
+  | "prompt-body-drift"
+  | "dialect-reminder-check"
+  | "stale-downstream-document";
+
+export interface LibTvGenerationTargetOverride {
+  model: string;
+  settings?: Record<string, unknown>;
+}
 
 export interface LibTvProjectConfig {
   image_model?: string;
   video_model?: string;
+  concurrency?: number;
   image_settings?: Record<string, unknown>;
   video_settings?: Record<string, unknown>;
+  /** 按稳定生成目标 ID 保存的模型与参数覆盖；项目默认值只影响未覆盖目标。 */
+  targets?: Record<string, LibTvGenerationTargetOverride>;
 }
 
 export interface ProjectConfig {
+  formatVersion?: number;
+  minAppVersion?: string;
+  projectName?: string;
   pack: string;
   ide: Ide;
+  aspect_ratio?: string;
+  fps?: number;
+  image_avoid_words?: string | string[];
+  video_style_limit?: string | string[];
   platforms: {
-    image: { default: Platform };
-    video: { default: Platform };
+    image: { default: Platform; model?: string; stylize?: number };
+    video: { default: Platform; model?: string; max_shot_seconds?: number };
   };
   workflow: {
     research_step?: {
@@ -160,11 +231,57 @@ export interface ProjectConfig {
     enhanced_flow: {
       enabled: boolean;
     };
+    rough_cut?: {
+      enabled: boolean;
+    };
+    keyframe_mode?: KeyframeMode;
+    profile?: WorkflowProfile;
+    single_file_shot?: boolean;
   };
   content?: {
     format_version?: number;
   };
   libtv?: LibTvProjectConfig;
+  lint?: LintConfig;
+}
+
+export interface MediaVariantEntry {
+  fileName: string;
+  subtag?: string;
+  enabled: boolean;
+  status: "unreviewed" | "accepted" | "rejected";
+  known_defects?: string[];
+}
+
+export interface ShotNegativeConstraints {
+  customBlockItems: string[];
+  commonSectionItems: string[];
+  assetDefectItems: string[];
+  merged: string[];
+}
+
+export interface CanvasExecutionCard {
+  shotId: string;
+  uploadSlots: Array<{
+    index: number;
+    mixedPlaceholder: string;
+    token: string;
+    filePath?: string;
+    pendingNote?: string;
+    isKeyframe?: boolean;
+  }>;
+  copyablePrompt: string;
+  negativeConstraints: string[];
+  selfGenKeyframeNotes: string[];
+}
+
+export interface EdlEntry {
+  watchOrder: number;
+  shotId: string;
+  sceneId: string;
+  category: "转场/叠化" | "黑场/渐亮/切黑" | "日期/字幕/片名" | "片段拼贴复用" | "后期包装";
+  description: string;
+  sourcePath: string;
 }
 
 export interface CreateProjectOptions {
@@ -196,8 +313,8 @@ export type WorkflowMode = "standard" | "scene-basis" | "minimal-video" | "hybri
 /**
  * 正文读取模式。
  *
- * legacy：项目没有 content.format_version，只读旧 03/04/05。
- * content-tree：项目声明 content.format_version=1，只读 内容/ 内容树。
+ * content-tree：声明 content.format_version=1，统一读 内容/ 内容树；
+ * legacy：早期 03/04/05 格式（CLI 可读取，桌面端只读拦截）。
  */
 export type ContentMode = "legacy" | "content-tree";
 

@@ -1,0 +1,181 @@
+// E6 —— .avw/session-events.jsonl 的追加、脱敏与体积轮转实现（本模块是唯一落盘实现）。
+// 文件合同（与 tasks/jsonl.ts 同住 .avw/ 目录、互不读写）：
+// - 确切路径：<创作项目根>/.avw/session-events.jsonl；
+// - 编码与行分隔：UTF-8，每行一个 JSON 对象，行尾 LF（\n）；文件末尾以换行收尾；
+// - 体积轮转：单文件默认上限 10MB，超出时按 .1/.2/.3 轮转最多保留 3 份；
+// - 首事件才建文件：打开项目零写入（与任务记录同一纪律）；
+// - 密钥脱敏：落盘前递归脱敏（疑似密钥键名替换为 [REDACTED]，字符串执行值级黑名单与路径/凭据脱敏）；
+// - 追加失败静默：日志绝不阻断业务（写入/回执的成败不由日志决定）；
+// - 分工：tasks.jsonl = 任务层状态机快照（同 id 折叠取末行）；session-events.jsonl =
+//   会话/提案/写入/提问的事件审计流（无折叠，追加即事实）。
+import { appendFile, mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import path from "node:path";
+
+import { SESSION_EVENTS_FILE_NAME, sessionEventsPath } from "../persist/avw-paths.js";
+import { humanText } from "../persist/human-projection.js";
+import { redactSecrets } from "./secret-redactor.js";
+
+/** 会话日志文件名。 */
+export const SESSION_LOG_FILE_NAME = SESSION_EVENTS_FILE_NAME;
+
+/** 会话日志单文件默认上限：10 MB。 */
+export const DEFAULT_SESSION_LOG_MAX_BYTES = 10 * 1024 * 1024;
+
+/** 会话日志默认保留轮转份数。 */
+export const DEFAULT_SESSION_LOG_BACKUPS = 3;
+
+/** 会话日志文件在创作项目内的绝对路径。 */
+export function sessionLogFilePath(projectRoot: string): string {
+  return sessionEventsPath(projectRoot);
+}
+
+/** 疑似密钥的键名（大小写不敏感；命中即脱敏）。 */
+const SENSITIVE_KEY_PATTERN = /(token|secret|pass(?:word)?|api[-_]?key|authorization|credential|cookie)/iu;
+
+/** 脱敏占位符（只说明「此处有值且被隐去」，不保留任何原值信息）。 */
+export const REDACTED_PLACEHOLDER = "[REDACTED]";
+
+/** 递归脱敏：数组/对象深拷贝，疑似密钥键替换为占位符；字符串再做值级与路径/凭据脱敏。 */
+export function redactValue(value: unknown): unknown {
+  if (typeof value === "string") {
+    return humanText(redactSecrets(value, REDACTED_PLACEHOLDER));
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactValue(item));
+  }
+  if (value !== null && typeof value === "object") {
+    const redacted: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      redacted[key] = SENSITIVE_KEY_PATTERN.test(key) ? REDACTED_PLACEHOLDER : redactValue(item);
+    }
+    return redacted;
+  }
+  return value;
+}
+
+/**
+ * 会话日志事件（E6；公共字段 at/type 由落盘方补齐，载荷只记事实：id/路径/哈希/计数）。
+ * 事件集覆盖任务书清单：loop.step / proposal.created / proposal.confirmed / proposal.applied /
+ * write.fingerprint / write.applied / verify.passed / ask.requested / ask.answered /
+ * proposal.rejected / proposal.iterated。
+ */
+export type SessionLogEvent =
+  | { type: "loop.step"; runId: string; step: number; toolNames: string[] }
+  | { type: "proposal.created"; proposalId: string; shotIds: string[]; relPaths: string[] }
+  | { type: "proposal.confirmed"; proposalId: string; confirmedRelPaths: string[] }
+  | {
+      type: "proposal.applied";
+      proposalId: string;
+      /** 应用动作的结果状态（written = 全部写入；failed/conflict = 写入执行器如实上报的失败态）。 */
+      status: "written" | "failed" | "conflict";
+      autoApplied?: boolean;
+    }
+  | { type: "write.fingerprint"; proposalId: string; relPath: string; preSha256: string; postSha256: string }
+  | {
+      type: "write.applied";
+      proposalId: string;
+      mode: string;
+      files: Array<{ relPath: string; postSha256: string }>;
+      autoApplied?: boolean;
+    }
+  | { type: "verify.passed"; proposalId: string; affectedShots: string[] }
+  | { type: "ask.requested"; askId: string; question: string }
+  | { type: "ask.answered"; askId: string }
+  | { type: "proposal.rejected"; proposalId: string }
+  | { type: "proposal.iterated"; proposalId: string; version: number };
+
+/** 会话日志的一行（事件 + 落盘时间戳）。 */
+export type SessionLogLine = SessionLogEvent & { at: string };
+
+/** 事件发射口：同步调用、内部排队落盘、绝不抛错（追加失败静默）。 */
+export type SessionLogEmitter = (event: SessionLogEvent) => void;
+
+export interface SessionLogOptions {
+  maxBytes?: number;
+  backups?: number;
+}
+
+export interface SessionLog {
+  /** 日志文件绝对路径（首事件前文件可能尚不存在）。 */
+  readonly filePath: string;
+  /** 发射一个事件（异步追加落盘；失败静默）。 */
+  emit: SessionLogEmitter;
+  /** 等待当前已排队的写入全部落盘完成。 */
+  flush(): Promise<void>;
+}
+
+/** 创建会话日志发射器（每个打开的项目一个；写队列串行，事件顺序 = 发射顺序）。 */
+export function createSessionLog(projectRoot: string, options: SessionLogOptions = {}): SessionLog {
+  const filePath = sessionLogFilePath(projectRoot);
+  const maxBytes = Math.max(256, options.maxBytes ?? DEFAULT_SESSION_LOG_MAX_BYTES);
+  const backups = Math.max(1, Math.min(10, options.backups ?? DEFAULT_SESSION_LOG_BACKUPS));
+  let queue: Promise<void> = Promise.resolve();
+  return {
+    filePath,
+    flush: () => queue,
+    emit(event: SessionLogEvent): void {
+      const line = {
+        at: new Date().toISOString(),
+        ...(redactValue(event) as Record<string, unknown>),
+      } as SessionLogLine;
+      const entry = `${JSON.stringify(line)}\n`;
+      queue = queue
+        .then(async () => {
+          await mkdir(path.dirname(filePath), { recursive: true });
+          const currentSize = await stat(filePath)
+            .then((info) => info.size)
+            .catch(() => 0);
+          if (currentSize > 0 && currentSize + Buffer.byteLength(entry) > maxBytes) {
+            await rm(`${filePath}.${backups}`, { force: true });
+            for (let index = backups - 1; index >= 1; index -= 1) {
+              await rename(`${filePath}.${index}`, `${filePath}.${index + 1}`).catch(
+                (error: NodeJS.ErrnoException) => {
+                  if (error.code !== "ENOENT") throw error;
+                },
+              );
+            }
+            await rename(filePath, `${filePath}.1`).catch((error: NodeJS.ErrnoException) => {
+              if (error.code !== "ENOENT") throw error;
+            });
+          }
+          await appendFile(filePath, entry, "utf8");
+        })
+        .catch(() => {
+          /* 追加失败静默：日志绝不阻断业务。 */
+        });
+    },
+  };
+}
+
+export interface SessionLogReadResult {
+  /** 按文件顺序解析出的全部事件行（不含坏行）。 */
+  lines: Array<SessionLogLine>;
+  /** 解析失败被跳过的行数（观察口；不据此报错）。 */
+  corruptLineCount: number;
+}
+
+/** 读取会话日志全文；文件不存在视为空（零写入纪律：打开项目不产生该文件）。 */
+export async function readSessionEvents(projectRoot: string): Promise<SessionLogReadResult> {
+  let raw: string;
+  try {
+    raw = await readFile(sessionLogFilePath(projectRoot), "utf8");
+  } catch {
+    return { lines: [], corruptLineCount: 0 };
+  }
+  const lines: Array<SessionLogLine> = [];
+  let corruptLineCount = 0;
+  for (const lineText of raw.split(/\r?\n/)) {
+    if (lineText.trim().length === 0) continue;
+    try {
+      const parsed = JSON.parse(lineText) as SessionLogLine;
+      if (typeof parsed?.at !== "string" || typeof parsed?.type !== "string") {
+        corruptLineCount += 1;
+        continue;
+      }
+      lines.push(parsed);
+    } catch {
+      corruptLineCount += 1;
+    }
+  }
+  return { lines, corruptLineCount };
+}

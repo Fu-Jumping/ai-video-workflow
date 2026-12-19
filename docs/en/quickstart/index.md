@@ -59,13 +59,17 @@ node apps/cli/dist/index.js export-obsidian --project <project-path> --in-projec
 node apps/cli/dist/index.js verify-obsidian --project <project-path> --in-project-view
 ```
 
-After an agent changes Step files, run:
+After an agent changes Step files (including `内容/`), run:
 
 ```powershell
+ai-video-workflow content assemble --project <path>
 ai-video-workflow verify --project <path> --ide <id>
+ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"
 ai-video-workflow export-obsidian --project <path> --in-project-view
 ai-video-workflow verify-obsidian --project <path> --in-project-view
 ```
+
+> When the director requests revisions in Desktop `#/review`, read `文档/智能体工作区/待返修批注.md`, apply fixes, and re-run the commands above. For legacy projects without `.avw/review-baseline/`, run `ai-video-workflow review baseline-init --project <path>` before editing.
 
 External vault mode remains available when you want the generated vault outside the project:
 
@@ -110,7 +114,7 @@ node apps/cli/dist/index.js clean-view --project <project-path> --dir "01_阶段
 node apps/cli/dist/index.js rebuild-view --project <project-path> --property 源文件类型=图片提示词
 ```
 
-Supported filters are `--kind workflow-notes|shot-pages|canvas|base|dashboard|obsidian-ui`, `--step 0..6`, `--shot shot-002` or `--shot 2`, `--dir <vault-relative-path>`, and `--property field=value`. You can repeat a filter or comma-separate values. Values within one filter are OR; different filter types combine as AND. `--dir` must be a vault-relative path using `/`, not an absolute path, backslash path, `.`, or `..`. `--property` only matches generated Markdown frontmatter equality and does not match `.canvas` or `.base` files.
+Supported filters are `--kind workflow-notes|shot-pages|canvas|base|dashboard|obsidian-ui`, `--step 0..7`, `--shot shot-002` or `--shot 2`, `--dir <vault-relative-path>`, and `--property field=value`. You can repeat a filter or comma-separate values. Values within one filter are OR; different filter types combine as AND. `--dir` must be a vault-relative path using `/`, not an absolute path, backslash path, `.`, or `..`. `--property` only matches generated Markdown frontmatter equality and does not match `.canvas` or `.base` files.
 
 Partial `clean-view` removes matched generated files from `投影清单.json`, which is useful for inspecting stale output or preparing a local rebuild. To end with a complete verifiable viewing layer, prefer running filtered `rebuild-view` directly.
 

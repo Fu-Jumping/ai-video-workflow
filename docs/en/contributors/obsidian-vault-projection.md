@@ -4,7 +4,7 @@ The Obsidian vault projection is a reading, creation, and review surface for `ai
 
 ## Role
 
-The source of truth remains `packs/official-ai-video/` and the enabled project Step Markdown files. Research mode projects Step 0 through Step 6; script mode projects Step 1 through Step 6. The Obsidian adapter only projects those files into a vault structure that is easier to browse, connect, review, and visualize in Obsidian.
+The source of truth remains `packs/official-ai-video/` and the enabled project Step Markdown files. Research mode projects Step 0 through Step 7; script mode projects Step 1 through Step 7. The Obsidian adapter only projects those files into a vault structure that is easier to browse, connect, review, and visualize in Obsidian.
 
 ## Recommended In-Project View Layer
 
@@ -12,7 +12,7 @@ The recommended production layout is:
 
 ```text
 project/
-├─ 00_前期研究/ ... 06_执行计划/   # research mode
+├─ 00_前期研究/ ... 07_发布物料/   # research mode (with 内容/ as storyboard/prompt source of truth)
 └─ _views/
    └─ obsidian/
       ├─ 00_开始审阅/
@@ -50,6 +50,7 @@ External vault mode remains supported with `--out <vault-path>` and `--vault <va
 - `03_审阅工具/01_智能体交接.md` that centralizes source paths, edit boundaries, and copy-ready agent prompts
 - Immersive cross-stage `02_按镜头联查/单镜头/<shotId>.md` review pages
 - Bases `.base` files with Review Queue, Shot Progress, Execution Readiness, and Modified Generated Files views
+- `05_素材审阅/00_素材总览.md`, the media overview page: besides the full category lists, it has two read-only priority sections, "待我审阅 / 新落盘未审" and "改过了需要重看". They list recently landed candidates waiting for a human decision, link straight to each single-item page, and show version, download/review/selection states plus a media preview. These are shortcuts into the media records, not a fifth review state
 - Canvas `.canvas` files for the workflow map, shot pipeline, and review map under `03_审阅工具/全局画布/`, plus per-shot review canvases under `02_按镜头联查/逐镜头审阅画布/`
 - `投影清单.json`
 - `04_个人笔记/` user-note entry point
@@ -75,7 +76,7 @@ Starting in v0.3.6, release hardening treats real-vault QA as an explicit gate. 
 
 Generated view-layer control pages, stage review pages, single-shot pages, agent handoff pages, and templates use explicit numbered headings, such as `## 1. 打开路线`, `## 2. 审核顺序`, `## 5. 视频提示词`, and `### 4.1 单镜头检查`. The numbering supports Obsidian outlines, scanning, and handoff anchors. Projected Step-file bodies under `01_阶段审核/` still preserve source Markdown headings and are not automatically renumbered.
 
-Projected pages under `01_阶段审核/` rewrite source-relative links that can be mapped to project Step Markdown files into vault-internal links. For example, `../../04_图片提示词/镜头组-001/镜头-002-关键帧-01.md` from a Step 3 shot-group file points to the real projected file under `01_阶段审核/04_图片提示词/镜头组-001/...`, so Obsidian does not try to create a missing path when users click it. Obsidian wiki links that target Markdown notes use native targets without the `.md` suffix; Canvas and Base links still keep their `.canvas` / `.base` extensions.
+Projected pages under `01_阶段审核/` rewrite source-relative links that can be mapped to project Step Markdown files into vault-internal links. For example, `../../04_图片提示词/场-001_<场名>/镜头组-001_<组名>/镜头-002-关键帧-01.md` from a Step 3 shot-group file points to the real projected file under `01_阶段审核/04_图片提示词/场-001_<场名>/镜头组-001_<组名>/...`, so Obsidian does not try to create a missing path when users click it. Obsidian wiki links that target Markdown notes use native targets without the `.md` suffix; Canvas and Base links still keep their `.canvas` / `.base` extensions. Project process media now lives in each step's `_媒体/`, but the `05_素材审阅/_素材` asset copies in the view vault are a separate projection whose layout and behavior are unchanged.
 
 `verify-obsidian` also checks these navigation surfaces: Markdown and wiki links must resolve to existing vault files; `#` anchors on Markdown links must land on a real heading; `#` anchors on Base embeds must land on a real view; Canvas file nodes and edge endpoints must resolve; optional `.obsidian` UI suggestions must point at real vault files.
 
@@ -106,6 +107,7 @@ By default, export does not write `.obsidian/`. Use `--include-obsidian-ui` only
 - Export and verify the in-project sample with `pnpm example:obsidian:in-project`.
 - Open `examples/官方示例-云上早市/_views/obsidian/` manually when doing release QA, not `examples/官方示例-云上早市/`.
 - Confirm the project home, stage overview, shot lookup, agent handoff, review map, shot pipeline, and personal notes are easy to reach.
+- Confirm the two priority sections on the media overview only list downloaded, unreviewed, or recheck-needed candidates from media records, that each links to its single-item page, and that review and selection are still written back to media records only.
 - Confirm generated projection files are used for reading and location only; source edits still happen in Step files.
 - Confirm incremental export preserves user notes and does not overwrite user-owned `.obsidian` files.
 

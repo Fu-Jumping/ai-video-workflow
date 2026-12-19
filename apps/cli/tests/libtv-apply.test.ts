@@ -18,9 +18,11 @@ async function makeProject(): Promise<string> {
   const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-apply-"));
   tempRoots.push(projectRoot);
   await fs.copy(path.join(repoRoot, "examples", "官方示例-云上早市"), projectRoot);
-  await fs.appendFile(
-    path.join(projectRoot, "project.config.yaml"),
-    "\nlibtv:\n  image_model: mj-v8.2\n  video_model: star-video2\n",
+  const configPath = path.join(projectRoot, "project.config.yaml");
+  const baseConfig = (await fs.readFile(configPath, "utf8")).replace(/^libtv:\r?\n(?:[ \t]+.*\r?\n?)*/mu, "").trimEnd();
+  await fs.writeFile(
+    configPath,
+    `${baseConfig}\nlibtv:\n  image_model: mj-v8.2\n  video_model: star-video2\n  concurrency: 2\n`,
     "utf8"
   );
   await writeBinding(projectRoot, { projectUuid: "mock-project" });

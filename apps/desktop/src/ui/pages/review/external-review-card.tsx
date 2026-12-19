@@ -1,0 +1,742 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Archive, Check, CheckCircle2, ClipboardCopy, Eye, MessageSquarePlus, RotateCcw } from "lucide-react";
+
+import { ApiError } from "../../lib/api-client.js";
+import {
+  friendlyObjectLabelFromRelPath,
+  friendlyStepNameFromRelPath,
+  guessPeekTargetFromRelPath,
+  reviewPeekClient,
+  sanitizeForCreatorView,
+  type ExternalReviewBatch,
+  type ExternalReviewFileEntry,
+} from "../../lib/review-peek-client.js";
+import { useWriteMode } from "../../lib/shell-status.js";
+import { shortTime } from "../../lib/task-format.js";
+import { FieldDiffView, isTechnicalFingerprintLabel } from "./field-diff.js";
+
+export interface ExternalReviewCardProps {
+  batch: ExternalReviewBatch;
+  readOnly?: boolean;
+  writeModeReadOnly?: boolean;
+  adoptSignal?: number;
+  onPeekTarget?: (targetKey: string, batchId?: string) => void;
+  onBatchUpdated?: (
+    action: "kept" | "reverted" | "dismissed" | "annotated",
+    info?: { batchId: string; batchResolved: boolean },
+  ) => void;
+  showTechFingerprint?: boolean;
+}
+
+async function copyTextSafely(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // 退回 DOM 复制方案
+  }
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function changeTypeLabel(changeType: ExternalReviewFileEntry["changeType"]): { text: string; cls: string } {
+  if (changeType === "added") return { text: "新增", cls: "op-badge op-badge--add" };
+  if (changeType === "deleted") return { text: "移除", cls: "op-badge op-badge--delete" };
+  return { text: "修订", cls: "op-badge op-badge--reorder" };
+}
+
+function formatExternalReviewActionError(
+  err: unknown,
+  relPaths?: string[],
+): { title: string; message: string; code?: string; relPaths?: string[] } {
+  if (err instanceof ApiError) {
+    if (err.code === "write-mode-readonly") {
+      return {
+        code: err.code,
+        title: "只读模式不可修改",
+        message: err.message || "请在设置切换写入模式后再试",
+      };
+    }
+    if (err.code === "review-baseline-missing") {
+      return {
+        code: err.code,
+        title: "缺少审阅基线",
+        message: err.message || "请刷新队列或核对本地文件",
+      };
+    }
+    if (err.code === "review-snapshot-missing") {
+      return {
+        code: err.code,
+        title: "缺少原文件快照，无法撤销",
+        message: err.message || "为防误删已停止，请手动核对",
+      };
+    }
+    if (err.code === "review-file-drifted") {
+      return {
+        code: err.code,
+        ...(relPaths && relPaths.length > 0 ? { relPaths } : {}),
+        title: "文稿已变动，存在冲突",
+        message: err.message || "本地文件已被再次修改，请刷新队列核对或归档过期项",
+      };
+    }
+    if (err.code === "review-file-already-resolved") {
+      return {
+        code: err.code,
+        title: "已处理",
+        message: err.message || "请刷新队列查看最新状态",
+      };
+    }
+    if (
+      err.code === "non-formal-path" ||
+      err.code === "non-file-target" ||
+      err.code === "path-refused" ||
+      err.code === "review-batch-required" ||
+      err.code === "review-file-not-in-batch" ||
+      err.code === "review-batch-not-found"
+    ) {
+      return {
+        code: err.code,
+        title: "操作已被拦截",
+        message: err.message,
+      };
+    }
+    return { code: err.code, title: "操作未完成", message: err.message };
+  }
+  return { title: "操作未完成", message: String(err) };
+}
+
+export function ExternalReviewCard({
+  batch,
+  readOnly = false,
+  writeModeReadOnly = false,
+  adoptSignal,
+  onPeekTarget,
+  onBatchUpdated,
+  showTechFingerprint = false,
+}: ExternalReviewCardProps) {
+  const globalWriteMode = useWriteMode();
+  const isGlobalReadonly = writeModeReadOnly || globalWriteMode === "readonly";
+  const effectiveReadOnly = readOnly || isGlobalReadonly;
+  const [expandedCheck, setExpandedCheck] = useState<"verify" | "lint" | "freshness" | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [opError, setOpError] = useState<{ title: string; message: string; code?: string; relPaths?: string[] } | null>(null);
+  const [opNotice, setOpNotice] = useState<string | null>(null);
+  const isCatchall = batch.source === "unpushed-catchall" || batch.batchId === "__unpushed__";
+
+  const unresolvedFiles = useMemo(
+    () => batch.files.filter((file) => file.resolution === undefined),
+    [batch.files],
+  );
+  const isPending = batch.status === "pending" && !effectiveReadOnly && unresolvedFiles.length > 0;
+
+  const [annotateRelPath, setAnnotateRelPath] = useState<string>(
+    unresolvedFiles[0]?.relPath ?? batch.files[0]?.relPath ?? "",
+  );
+  const [annotateFieldOptionKey, setAnnotateFieldOptionKey] = useState<string>("");
+  const [instruction, setInstruction] = useState<string>("");
+  const [lastClipboardText, setLastClipboardText] = useState<string | null>(null);
+  const [copySuccess, setCopySuccess] = useState<boolean>(false);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setExpandedCheck(null);
+    setOpError(null);
+    setOpNotice(null);
+    setInstruction("");
+    setLastClipboardText(null);
+    setCopySuccess(false);
+    const firstPath = batch.files.find((f) => f.resolution === undefined)?.relPath ?? batch.files[0]?.relPath ?? "";
+    setAnnotateRelPath(firstPath);
+    setAnnotateFieldOptionKey("");
+    // 仅在切换批次时重置卡片内提示与兜底复制状态，避免刷新列表后闪灭反馈
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [batch.batchId]);
+
+  useEffect(() => {
+    const stillUnresolved = batch.files.some(
+      (f) => f.relPath === annotateRelPath && f.resolution === undefined,
+    );
+    if (stillUnresolved) return;
+    const nextPath = batch.files.find((f) => f.resolution === undefined)?.relPath ?? batch.files[0]?.relPath ?? "";
+    if (nextPath && nextPath !== annotateRelPath) {
+      setAnnotateRelPath(nextPath);
+      setAnnotateFieldOptionKey("");
+    }
+  }, [batch.files, annotateRelPath]);
+
+  const targetFile = useMemo(
+    () =>
+      unresolvedFiles.find((f) => f.relPath === annotateRelPath) ??
+      unresolvedFiles[0] ??
+      batch.files.find((f) => f.relPath === annotateRelPath) ??
+      batch.files[0] ??
+      null,
+    [batch.files, unresolvedFiles, annotateRelPath],
+  );
+  const visibleAnnotateFields = useMemo(
+    () =>
+      targetFile
+        ? targetFile.fieldDiffs
+            .map((fd, origIdx) => ({ optionKey: `${origIdx}:${fd.fieldKey}`, fd }))
+            .filter(({ fd }) => showTechFingerprint || !isTechnicalFingerprintLabel(fd.fieldLabel))
+        : [],
+    [targetFile, showTechFingerprint],
+  );
+  const selectedAnnotateField = useMemo(
+    () => visibleAnnotateFields.find((item) => item.optionKey === annotateFieldOptionKey)?.fd ?? null,
+    [visibleAnnotateFields, annotateFieldOptionKey],
+  );
+
+  useEffect(() => {
+    if (annotateFieldOptionKey && !visibleAnnotateFields.some((item) => item.optionKey === annotateFieldOptionKey)) {
+      setAnnotateFieldOptionKey("");
+    }
+  }, [annotateFieldOptionKey, visibleAnnotateFields]);
+
+  const handleKeepFiles = async (relPaths: string[]): Promise<void> => {
+    if (effectiveReadOnly || relPaths.length === 0 || busyAction !== null) return;
+    setBusyAction("keep");
+    setOpError(null);
+    setOpNotice(null);
+    try {
+      const res = await reviewPeekClient.keepExternal({ batchId: batch.batchId, relPaths });
+      setOpNotice(`已保留 ${res.acceptedRelPaths.length} 份`);
+      onBatchUpdated?.("kept", {
+        batchId: batch.batchId,
+        batchResolved: res.resolvedBatchIds.includes(batch.batchId),
+      });
+    } catch (err: unknown) {
+      setOpError(formatExternalReviewActionError(err, relPaths));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRevertFiles = async (relPaths: string[]): Promise<void> => {
+    if (effectiveReadOnly || relPaths.length === 0 || busyAction !== null) return;
+    setBusyAction("revert");
+    setOpError(null);
+    setOpNotice(null);
+    try {
+      const res = await reviewPeekClient.revertExternal({ batchId: batch.batchId, relPaths });
+      setOpNotice(
+        res.reassembled
+          ? `已撤销 ${res.revertedRelPaths.length} 份并已刷新关联`
+          : `已撤销 ${res.revertedRelPaths.length} 份`,
+      );
+      onBatchUpdated?.("reverted", {
+        batchId: batch.batchId,
+        batchResolved: res.resolvedBatchIds.includes(batch.batchId),
+      });
+    } catch (err: unknown) {
+      setOpError(formatExternalReviewActionError(err, relPaths));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDismissFiles = async (relPaths?: string[], reason?: string): Promise<void> => {
+    if (effectiveReadOnly || isCatchall || busyAction !== null) return;
+    if (relPaths !== undefined && relPaths.length === 0) return;
+    setBusyAction("dismiss");
+    setOpError(null);
+    setOpNotice(null);
+    try {
+      const res = await reviewPeekClient.dismissExternal({
+        batchId: batch.batchId,
+        ...(relPaths !== undefined ? { relPaths } : {}),
+        ...(reason !== undefined ? { reason } : {}),
+      });
+      setOpNotice(`已归档 ${res.dismissedRelPaths.length} 份`);
+      onBatchUpdated?.("dismissed", {
+        batchId: batch.batchId,
+        batchResolved: res.batchResolved,
+      });
+    } catch (err: unknown) {
+      setOpError(formatExternalReviewActionError(err, relPaths));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleAnnotateSubmit = async (): Promise<void> => {
+    const trimmed = instruction.trim();
+    if (effectiveReadOnly || !trimmed || !targetFile || busyAction !== null) return;
+    setBusyAction("annotate");
+    setOpError(null);
+    setOpNotice(null);
+    try {
+      const selectedLabel = selectedAnnotateField?.fieldLabel ?? "";
+      const selectedExcerpt = selectedAnnotateField
+        ? selectedAnnotateField.after || selectedAnnotateField.before || ""
+        : "";
+      const res = await reviewPeekClient.annotateExternal({
+        batchId: batch.batchId,
+        batchTitle: batch.title,
+        relPath: targetFile.relPath,
+        ...(selectedLabel ? { fieldLabel: selectedLabel } : {}),
+        ...(selectedExcerpt ? { originalExcerpt: selectedExcerpt } : {}),
+        instruction: trimmed,
+      });
+      const copied = await copyTextSafely(res.clipboardText);
+      setLastClipboardText(res.clipboardText);
+      setCopySuccess(copied);
+      setInstruction("");
+      setOpNotice(
+        copied
+          ? "已写入 待返修批注.md，已复制指令"
+          : "已写入 待返修批注.md，请点击下方复制",
+      );
+      onBatchUpdated?.("annotated", { batchId: batch.batchId, batchResolved: false });
+    } catch (err: unknown) {
+      setOpError(formatExternalReviewActionError(err));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const keepAllRef = useRef(() => handleKeepFiles(unresolvedFiles.map((f) => f.relPath)));
+  keepAllRef.current = () => handleKeepFiles(unresolvedFiles.map((f) => f.relPath));
+  const lastAdoptSignal = useRef(adoptSignal ?? 0);
+  useEffect(() => {
+    if (adoptSignal === undefined) return;
+    if (adoptSignal > lastAdoptSignal.current) {
+      lastAdoptSignal.current = adoptSignal;
+      if (isPending) {
+        void keepAllRef.current();
+      }
+    }
+  }, [adoptSignal, isPending]);
+
+  const primaryRelPath = batch.files[0]?.relPath;
+  const primaryPeekTarget = primaryRelPath ? guessPeekTargetFromRelPath(primaryRelPath) : "doc:core";
+
+  return (
+    <>
+      <header className="stage-head">
+        <div className="stage-head-inner">
+          <div className="stage-head-left">
+            <div className="stage-title-row">
+              <h1 className="stage-title" data-testid="external-review-title" title={batch.title}>
+                {sanitizeForCreatorView(batch.title)}
+              </h1>
+              <span
+                className={`ext-source-badge ${isCatchall ? "ext-source-badge--catchall" : "ext-source-badge--push"}`}
+                data-testid="external-review-source-badge"
+              >
+                {isCatchall ? "未推送" : "外部推送"}
+              </span>
+              <span className="stage-version">{shortTime(batch.createdAt)}</span>
+              {batch.status === "resolved" && <span className="stage-chosen">已处理</span>}
+            </div>
+          </div>
+          <div className="stage-head-right">
+            {onPeekTarget && (
+              <button
+                type="button"
+                className="ext-btn-outlined"
+                title="在右栏查看当前原文"
+                aria-label="原内容速览"
+                data-testid="external-peek-open-primary"
+                onClick={() => onPeekTarget(primaryPeekTarget, batch.batchId)}
+              >
+                <Eye size={13} />
+                <span>原稿</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <div className="stage-body" data-testid="external-review-card">
+        <div className="stage-column">
+          {/* AI 意图说明与体检徽章 */}
+          <div className="ext-summary-card" data-testid="external-review-summary">
+            <p className="ext-summary-text">{sanitizeForCreatorView(batch.summary)}</p>
+            {batch.groupNote && (
+              <p className="ext-group-note">分组说明：{sanitizeForCreatorView(batch.groupNote)}</p>
+            )}
+            <div className="ext-checks-bar" data-testid="external-checks-bar">
+              <button
+                type="button"
+                className={`ext-check-pill ${batch.checks.verifyIssueCount === 0 ? "ext-check-pill--ok" : "ext-check-pill--danger"}`}
+                onClick={() => setExpandedCheck((prev) => (prev === "verify" ? null : "verify"))}
+                data-testid="external-check-verify"
+              >
+                {batch.checks.verifyIssueCount === 0 ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+                <span>
+                  {batch.checks.verifyIssueCount === 0
+                    ? "结构正常"
+                    : `结构问题 ${batch.checks.verifyIssueCount}`}
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`ext-check-pill ${batch.checks.lintWarningCount === 0 ? "ext-check-pill--ok" : "ext-check-pill--warn"}`}
+                onClick={() => setExpandedCheck((prev) => (prev === "lint" ? null : "lint"))}
+                data-testid="external-check-lint"
+              >
+                {batch.checks.lintWarningCount === 0 ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+                <span>
+                  {batch.checks.lintWarningCount === 0
+                    ? "提示词正常"
+                    : `提示词建议 ${batch.checks.lintWarningCount}`}
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`ext-check-pill ${batch.checks.staleCount === 0 ? "ext-check-pill--ok" : "ext-check-pill--warn"}`}
+                onClick={() => setExpandedCheck((prev) => (prev === "freshness" ? null : "freshness"))}
+                data-testid="external-check-freshness"
+              >
+                {batch.checks.staleCount === 0 ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+                <span>
+                  {batch.checks.staleCount === 0
+                    ? "已同步"
+                    : `待同步 ${batch.checks.staleCount}`}
+                </span>
+              </button>
+            </div>
+
+            {expandedCheck === "verify" && (
+              <div className="ext-check-details" data-testid="external-check-details-verify">
+                {batch.checks.verifyIssues.length === 0 ? (
+                  <span>无结构问题</span>
+                ) : (
+                  batch.checks.verifyIssues.map((issue, idx) => (
+                    <span key={`${issue.code}-${idx}`}>
+                      · {sanitizeForCreatorView(issue.message)}
+                      {issue.path ? `（${friendlyObjectLabelFromRelPath(issue.path)}）` : ""}
+                    </span>
+                  ))
+                )}
+              </div>
+            )}
+            {expandedCheck === "lint" && (
+              <div className="ext-check-details" data-testid="external-check-details-lint">
+                {batch.checks.lintWarnings.length === 0 ? (
+                  <span>无提示词提醒</span>
+                ) : (
+                  batch.checks.lintWarnings.map((warn, idx) => (
+                    <span key={`${warn.code}-${idx}`}>
+                      · {sanitizeForCreatorView(warn.message)}
+                      {warn.path ? `（${friendlyObjectLabelFromRelPath(warn.path)}）` : ""}
+                    </span>
+                  ))
+                )}
+              </div>
+            )}
+            {expandedCheck === "freshness" && (
+              <div className="ext-check-details" data-testid="external-check-details-freshness">
+                {batch.checks.staleItems.length === 0 ? (
+                  <span>全部已同步</span>
+                ) : (
+                  batch.checks.staleItems.map((item, idx) => (
+                    <span key={`${item.relPath}-${idx}`}>
+                      · {friendlyObjectLabelFromRelPath(item.relPath)}：{sanitizeForCreatorView(item.reason)}
+                    </span>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+
+          {opError && (
+            <div className="diff-card" data-testid="external-review-op-error">
+              <div className="diff-card-bar">
+                <strong>{opError.title}</strong>
+                {opError.code === "review-file-drifted" && !effectiveReadOnly && !isCatchall && (
+                  <button
+                    type="button"
+                    className="ext-btn-outlined"
+                    disabled={busyAction !== null}
+                    onClick={() =>
+                      void handleDismissFiles(
+                        opError.relPaths && opError.relPaths.length > 0 ? opError.relPaths : undefined,
+                        "文稿已发生后续变动，归档过期条目",
+                      )
+                    }
+                    title="不改动当前本地文稿，将漂移过期条目归档为已忽略"
+                    data-testid="external-drift-dismiss-btn"
+                  >
+                    <Archive size={12} />
+                    <span>{busyAction === "dismiss" ? "归档中…" : "归档过期项"}</span>
+                  </button>
+                )}
+              </div>
+              <div className="stage-fields">
+                <p className="ws-muted">{sanitizeForCreatorView(opError.message)}</p>
+              </div>
+            </div>
+          )}
+
+          {opNotice && (
+            <div className="ext-annotate-feedback" data-testid="external-review-op-notice">
+              <span>{opNotice}</span>
+              {lastClipboardText && (
+                <button
+                  type="button"
+                  className="ext-btn-outlined"
+                  onClick={() => {
+                    void copyTextSafely(lastClipboardText).then((ok) => setCopySuccess(ok));
+                  }}
+                  data-testid="external-copy-again"
+                >
+                  <ClipboardCopy size={12} />
+                  <span>{copySuccess ? "已复制" : "复制指令"}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 逐文件字段级差异卡片 */}
+          {batch.files.map((file) => {
+            const objLabel = friendlyObjectLabelFromRelPath(file.relPath);
+            const stepLabel = friendlyStepNameFromRelPath(file.relPath);
+            const typeBadge = changeTypeLabel(file.changeType);
+            const fileResolved = file.resolution !== undefined || batch.status === "resolved";
+            return (
+              <section key={file.relPath} className="ext-file-card" data-testid="external-review-file">
+                <div className="ext-file-bar">
+                  <div className="ext-file-meta">
+                    <span className="obj-main-title">{objLabel}</span>
+                    <span className="loc-chip">{stepLabel}</span>
+                    <span className={typeBadge.cls}>{typeBadge.text}</span>
+                    <span className="q-metrics">
+                      <span className="q-metric q-metric--add">+{file.lineDiffSummary.added}</span>
+                      <span className="q-metric q-metric--del">-{file.lineDiffSummary.removed}</span>
+                    </span>
+                    {file.resolution === "kept" && (
+                      <span className="ext-resolved-pill ext-resolved-pill--kept">已保留</span>
+                    )}
+                    {file.resolution === "reverted" && (
+                      <span className="ext-resolved-pill ext-resolved-pill--reverted">已撤销</span>
+                    )}
+                    {file.resolution === "dismissed" && (
+                      <span className="ext-resolved-pill ext-resolved-pill--dismissed">已忽略</span>
+                    )}
+                    {file.resolution === "superseded" && (
+                      <span className="ext-resolved-pill ext-resolved-pill--superseded">已被新批替代</span>
+                    )}
+                  </div>
+                  <div className="ext-file-actions">
+                    {onPeekTarget && (
+                      <button
+                        type="button"
+                        className="ext-btn-outlined"
+                        onClick={() => onPeekTarget(guessPeekTargetFromRelPath(file.relPath), batch.batchId)}
+                        data-testid={`external-file-peek-${file.relPath}`}
+                      >
+                        <Eye size={12} />
+                        <span>原内容</span>
+                      </button>
+                    )}
+                    {!effectiveReadOnly && !fileResolved && (
+                      <>
+                        <button
+                          type="button"
+                          className="ext-btn-outlined ext-btn-outlined--annotate"
+                          disabled={busyAction !== null}
+                          onClick={() => {
+                            setAnnotateRelPath(file.relPath);
+                            const firstIdx = file.fieldDiffs.findIndex(
+                              (f) => showTechFingerprint || !isTechnicalFingerprintLabel(f.fieldLabel),
+                            );
+                            setAnnotateFieldOptionKey(
+                              firstIdx >= 0 ? `${firstIdx}:${file.fieldDiffs[firstIdx]!.fieldKey}` : "",
+                            );
+                            inputRef.current?.focus();
+                          }}
+                          data-testid={`external-file-annotate-${file.relPath}`}
+                        >
+                          <MessageSquarePlus size={12} />
+                          <span>提修改</span>
+                        </button>
+                        {!isCatchall && (
+                          <button
+                            type="button"
+                            className="ext-btn-outlined"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleDismissFiles([file.relPath], "创作者手动忽略")}
+                            title="不改动本地文稿，将该条目归档为已忽略"
+                            data-testid={`external-file-dismiss-${file.relPath}`}
+                          >
+                            <Archive size={12} />
+                            <span>忽略</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="ext-btn-outlined ext-btn-outlined--revert"
+                          disabled={busyAction !== null}
+                          onClick={() => void handleRevertFiles([file.relPath])}
+                          data-testid={`external-file-revert-${file.relPath}`}
+                        >
+                          <RotateCcw size={12} />
+                          <span>撤销</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="ext-btn-outlined ext-btn-outlined--keep"
+                          disabled={busyAction !== null}
+                          onClick={() => void handleKeepFiles([file.relPath])}
+                          data-testid={`external-file-keep-${file.relPath}`}
+                        >
+                          <Check size={12} />
+                          <span>保留</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="ext-file-body">
+                  <FieldDiffView
+                    fieldDiffs={file.fieldDiffs}
+                    readOnly={true}
+                    showTechFingerprint={showTechFingerprint}
+                  />
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      </div>
+
+      <footer className="stage-foot" data-testid="external-review-foot">
+        <div className="stage-foot-inner">
+          {isPending ? (
+            <>
+              <div className="ext-annotate-drawer" data-testid="external-annotate-drawer">
+                <div className="ext-annotate-controls">
+                  <select
+                    className="ext-annotate-select"
+                    value={targetFile?.relPath ?? ""}
+                    onChange={(e) => {
+                      const nextPath = e.target.value;
+                      setAnnotateRelPath(nextPath);
+                      setAnnotateFieldOptionKey("");
+                    }}
+                    aria-label="选择需要返修的文稿"
+                    data-testid="external-annotate-file-select"
+                  >
+                    {unresolvedFiles.map((f) => (
+                      <option key={f.relPath} value={f.relPath}>
+                        {friendlyObjectLabelFromRelPath(f.relPath)}
+                      </option>
+                    ))}
+                  </select>
+                  {visibleAnnotateFields.length > 0 && (
+                    <select
+                      className="ext-annotate-select"
+                      value={selectedAnnotateField ? annotateFieldOptionKey : ""}
+                      onChange={(e) => {
+                        setAnnotateFieldOptionKey(e.target.value);
+                      }}
+                      aria-label="选择需要返修的字段"
+                      data-testid="external-annotate-field-select"
+                    >
+                      <option value="">整份文稿</option>
+                      {visibleAnnotateFields.map(({ optionKey, fd }) => (
+                        <option key={optionKey} value={optionKey}>
+                          {fd.fieldLabel}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <div className="comment-row">
+                  <input
+                    ref={inputRef}
+                    className="comment-input"
+                    value={instruction}
+                    onChange={(e) => setInstruction(e.target.value)}
+                    placeholder="输入修改意见…"
+                    aria-label="修改意见"
+                    data-testid="external-annotate-input"
+                  />
+                  <button
+                    type="button"
+                    className="ext-btn-outlined ext-btn-outlined--annotate"
+                    disabled={busyAction !== null || instruction.trim().length === 0 || !targetFile}
+                    onClick={() => void handleAnnotateSubmit()}
+                    title="保存批注并复制修改指令"
+                    data-testid="external-annotate-submit"
+                  >
+                    <MessageSquarePlus size={13} />
+                    <span>{busyAction === "annotate" ? "提交中…" : "提修改"}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="stage-foot-row" data-testid="external-review-actions">
+                <span className="stage-foot-info">
+                  {unresolvedFiles.length === batch.files.length
+                    ? `${unresolvedFiles.length} 份待处理`
+                    : `${unresolvedFiles.length} / ${batch.files.length} 份待处理`}
+                </span>
+                <div className="stage-foot-actions">
+                  {!isCatchall && (
+                    <button
+                      type="button"
+                      className="ext-btn-outlined"
+                      disabled={busyAction !== null || unresolvedFiles.length === 0}
+                      onClick={() => void handleDismissFiles(undefined, "创作者手动忽略并归档本批")}
+                      title="不改动本地文稿，将本批待审项归档为已忽略"
+                      data-testid="external-dismiss-btn"
+                    >
+                      <Archive size={13} />
+                      <span>{busyAction === "dismiss" ? "归档中…" : "忽略归档"}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ext-btn-outlined ext-btn-outlined--revert"
+                    disabled={busyAction !== null || unresolvedFiles.length === 0}
+                    onClick={() => void handleRevertFiles(unresolvedFiles.map((f) => f.relPath))}
+                    data-testid="external-batch-revert"
+                  >
+                    <RotateCcw size={13} />
+                    <span>{busyAction === "revert" ? "撤销中…" : "全部撤销"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ext-btn-outlined ext-btn-outlined--keep"
+                    disabled={busyAction !== null || unresolvedFiles.length === 0}
+                    onClick={() => void handleKeepFiles(unresolvedFiles.map((f) => f.relPath))}
+                    data-testid="external-batch-keep"
+                  >
+                    <Check size={13} />
+                    <span>{busyAction === "keep" ? "处理中…" : "全部保留"}</span>
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : isGlobalReadonly && batch.status === "pending" && unresolvedFiles.length > 0 ? (
+            <div className="stage-foot-row" data-testid="external-review-readonly-foot">
+              <span className="stage-foot-info">只读模式，不可修改</span>
+            </div>
+          ) : (
+            <div className="stage-foot-row">
+              <span className="stage-foot-info">本批已处理</span>
+            </div>
+          )}
+        </div>
+      </footer>
+    </>
+  );
+}

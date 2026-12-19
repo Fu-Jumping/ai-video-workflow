@@ -17,6 +17,12 @@ import type { Ide, SyncProjectOptions } from "./types.js";
 
 async function ensureSharedAgentWorkspace(projectRoot: string): Promise<void> {
   await writeFileIfMissing(path.join(projectRoot, "AGENTS.md"), sharedAgentEntryContent());
+  const legacyBoundaryPath = path.join(projectRoot, sharedAgentDocsDir, "边界说明.md");
+  const newBoundaryPath = path.join(projectRoot, sharedAgentDocsBoundaryPath);
+  if ((await fs.pathExists(legacyBoundaryPath)) && !(await fs.pathExists(newBoundaryPath))) {
+    // 兼容既有 6 文件布局（如 examples/官方示例-云上早市）：保留原 6 文件结构，不注入半迁移的 边界与交接.md。
+    return;
+  }
   for (const [fileName, content] of Object.entries(sharedAiWorkspaceDocs)) {
     await writeFileIfMissing(path.join(projectRoot, sharedAgentDocsDir, fileName), content);
   }
@@ -31,12 +37,39 @@ export async function ensureProjectGitignore(projectRoot: string): Promise<void>
   }
 
   const content = await fs.readFile(gitignorePath, "utf8");
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
   if (content.includes(marker)) {
+    const existingLines = new Set(
+      content
+        .replace(/\r\n/gu, "\n")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0 && !line.startsWith("#"))
+    );
+    const requiredEntries = generatedLocalSurfaceIgnoreBlock
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !line.startsWith("#"));
+    const missingEntries = requiredEntries.filter((entry) => !existingLines.has(entry));
+    if (missingEntries.length === 0) {
+      return;
+    }
+    const separator = content.length === 0 || content.endsWith("\n") ? "" : eol;
+    await fs.writeFile(gitignorePath, `${content}${separator}${missingEntries.join(eol)}${eol}`, "utf8");
     return;
   }
 
-  const separator = content.length === 0 ? "" : content.endsWith("\n\n") ? "" : content.endsWith("\n") ? "\n" : "\n\n";
-  await fs.writeFile(gitignorePath, `${content}${separator}${generatedLocalSurfaceIgnoreBlock}\n`, "utf8");
+  const normalizedBlock =
+    eol === "\r\n" ? generatedLocalSurfaceIgnoreBlock.replace(/\n/gu, "\r\n") : generatedLocalSurfaceIgnoreBlock;
+  const separator =
+    content.length === 0
+      ? ""
+      : content.endsWith("\r\n\r\n") || content.endsWith("\n\n")
+        ? ""
+        : content.endsWith("\n")
+          ? eol
+          : `${eol}${eol}`;
+  await fs.writeFile(gitignorePath, `${content}${separator}${normalizedBlock}${eol}`, "utf8");
 }
 
 async function writeGeneratedRuntimeFile(filePath: string, content: string): Promise<void> {
@@ -62,6 +95,7 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
   const codexRoot = path.join(projectRoot, ".codex");
   await fs.ensureDir(codexRoot);
   await copyPackDirectoryIfExists(packRoot, "skills", path.join(codexRoot, "skills"));
+  await copyPackDirectoryIfExists(packRoot, "workflow", path.join(codexRoot, "ai-video-workflow", "workflow"));
   await copyPackDirectoryIfExists(packRoot, "skills-longform", path.join(codexRoot, "ai-video-workflow", "skills"));
   await copyPackDirectoryIfExists(packRoot, "skills", path.join(codexRoot, "ai-video-workflow", "skill-bundles"));
   await copyPackDirectoryIfExists(packRoot, "templates", path.join(codexRoot, "ai-video-workflow", "templates"));
@@ -92,6 +126,7 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
       "- 保持步骤四固定文件合同。",
       "- 只使用相对路径。",
       "- 保持 `.codex/ai-video-workflow/` 作为完整运行镜像，`.codex/skills/` 作为运行技能入口。",
+      "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（或 MCP `review_push`）推送待审批次；收到返修意见时优先读取 `文档/智能体工作区/待返修批注.md`。",
       "- 平台记忆不是项目事实源。"
     ].join("\n")
   );
@@ -113,6 +148,7 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
 
 async function syncCursor(projectRoot: string, packRoot: string): Promise<void> {
   await copyPackDirectoryIfExists(packRoot, "skills", path.join(projectRoot, ".cursor", "skills"));
+  await copyPackDirectoryIfExists(packRoot, "workflow", path.join(projectRoot, ".cursor", "ai-video-workflow", "workflow"));
   await copyPackDirectoryIfExists(packRoot, "skills-longform", path.join(projectRoot, ".cursor", "ai-video-workflow", "skills"));
   await copyPackDirectoryIfExists(packRoot, "skills", path.join(projectRoot, ".cursor", "ai-video-workflow", "skill-bundles"));
   await copyPackDirectoryIfExists(packRoot, "templates", path.join(projectRoot, ".cursor", "ai-video-workflow", "templates"));
@@ -139,6 +175,7 @@ async function syncCursor(projectRoot: string, packRoot: string): Promise<void> 
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四文件合同完整。",
       "- 只使用相对链接。",
+      "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（或 MCP `review_push`）推送待审批次；收到返修意见时优先读取 `文档/智能体工作区/待返修批注.md`。",
       "- 平台记忆不是项目事实源。"
     ].join("\n")
   );
@@ -183,6 +220,7 @@ async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: s
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四文件合同完整。",
       "- 只使用相对链接。",
+      "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（或 MCP 工具 `review_push`）推送待审批次；收到返修意见时优先读取 `文档/智能体工作区/待返修批注.md`。",
       "- 平台记忆不是项目事实源。"
     ].join("\n")
   );
@@ -199,7 +237,8 @@ async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: s
       "4. 读取 `.claude/ai-video-workflow/WORKFLOW_OVERVIEW.md`。",
       "5. 使用 `.claude/skills/film-workflow/SKILL.md` 执行工作流。",
       "6. 只有在改变项目事实时才编辑步骤源文件。",
-      "7. 修改后运行 `ai-video-workflow verify --project <path> --ide claude-code`。",
+      "7. 修改后运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide claude-code`。",
+      "8. 校验通过后执行 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（或 MCP 工具 `review_push`）推送至桌面端集中审核；若导演提出返修意见，优先读取 `文档/智能体工作区/待返修批注.md` 修订后重推。",
       "",
       "不要把 `.claude/ai-video-workflow/`、生成的 Obsidian vault 文件、MCP 资源或平台记忆当作上游创作事实源。源文件是 `project-step-files`。"
     ].join("\n")
@@ -244,6 +283,7 @@ async function syncTrae(repoRoot: string, projectRoot: string, packRoot: string)
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四文件合同完整。",
       "- 只使用相对链接。",
+      "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（或 MCP `review_push`）推送待审批次；收到返修意见时优先读取 `文档/智能体工作区/待返修批注.md`。",
       "- 平台记忆不是项目事实源。"
     ].join("\n")
   );

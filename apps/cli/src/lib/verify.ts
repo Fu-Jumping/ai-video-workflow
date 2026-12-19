@@ -14,39 +14,65 @@ import {
   CONTENT_BLOCK_NAMES,
   CONTENT_INDEX_FILE,
   DECISION_LOG_FILE,
+  DEFAULT_MAX_SHOT_SECONDS,
+  MAX_SHOT_DURATION_SECONDS,
   MIGRATED_SNAPSHOT_DIRECTORY,
   STEP0_FILES,
   STEP6_FILES,
   STEP7_FILES,
   STEP_DIR_BY_NUMBER,
   STORY_KERNEL_FILE,
+  TRANSITION_FRAMES_DIR,
+  effectiveKeyframeMode,
+  effectiveMaxShotSeconds,
+  effectiveSingleFileShot,
+  effectiveWorkflowProfile,
   researchStepEnabled
 } from "./constants.js";
 import {
   autoBlockDrifted,
   checkExecutionFileFreshness,
+  inspectAutoBlockDrift,
   loadMaterialIndex,
   platformDefaults,
   renderShotSegmentDigest,
   step4FileRelPath,
+  step4PathConflicts,
   step5FileRelPath,
   stripBlockHash
 } from "./content-assemble.js";
-import { buildContentTree, getContentBlockBody, hasMigrationSnapshot, resolveContentMode, shotGroupDirectoryName } from "./content-tree.js";
+import {
+  buildContentTree,
+  durationSecondsOfTarget,
+  getContentBlockBody,
+  hasMigrationSnapshot,
+  parseSingleFileShot,
+  resolveContentMode,
+  shotCreativeDuration,
+  shotGroupDirectoryName
+} from "./content-tree.js";
 import { applyAcceptedDeviations, readDeviations } from "./deviations.js";
-import { verifyMediaRecords } from "./media-records.js";
+import { listMediaRecords, verifyMediaRecords } from "./media-records.js";
+import { parseSettingDocument, verifySettingIds } from "./setting-models.js";
 import { contentFormatVersion, isSupportedContentFormatVersion, readProjectConfig } from "./project-config.js";
 import { projectRootIssues } from "./project-root.js";
+import { lintProjectPrompts } from "./prompt-linter.js";
 import {
   declaredReferenceAssetTokens,
+  extractBoundReferenceAssets,
+  extractDeclaredTokenFileLinks,
+  extractEntityRefs,
   extractReferenceAssets,
   findMissingCharacterTriViews,
   findMissingSceneReferenceImages,
   hasReferenceAssetRequirementSection,
-  missingReferenceAssets
+  missingReferenceAssets,
+  parseMarkdownLinkDestination,
+  safeDecodeUriPath
 } from "./reference-assets.js";
+import { REVISION_ANNOTATION_REL_PATH } from "./review-queue.js";
 import { buildShotGraph, keyframeMappedSegment, linkedStepFiles, type ShotGraph } from "./shot-graph.js";
-import type { Ide, Platform, VerificationIssue, VerificationResult } from "./types.js";
+import type { Ide, KeyframeMode, Platform, VerificationIssue, VerificationResult } from "./types.js";
 
 const step2Dir = STEP_DIR_BY_NUMBER[2];
 const step6Dir = STEP_DIR_BY_NUMBER[6];
@@ -70,6 +96,7 @@ const step7AvoidHeadingPattern = /^##\s*避免[：:]\s*$/mu;
 // constraint beyond these defaults, otherwise the negative block is not per-shot customized.
 const step5GenericNegativeDefaults = [
   "不得超过 15 秒。",
+  "不得超过 30 秒。",
   "不得超过 6 个连续编号的镜头段。",
   // Kept so projects written before the 4→6 contract change are still recognized as
   // carrying only template-default negatives instead of looking customized.
@@ -108,16 +135,20 @@ function sectionAfterHeading(content: string, headingText: string): string {
   return body.join("\n");
 }
 
-/** 逐字比对前统一行尾：小节提取经 split/join 已是 LF，拼装正文保留分镜文件原样（可能是 CRLF，J8）。 */
+/** 逐字比对前统一剥离 UTF-8 BOM 与行尾：小节提取经 split/join 已是 LF，拼装正文保留分镜文件原样（可能是 CRLF/BOM，J8）。 */
 function normalizeLineEndings(text: string): string {
-  return text.replace(/\r\n/gu, "\n");
+  const withoutBom = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  return withoutBom.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
 }
 // .tmp 是工具自己的临时区（整理前的备份、探针与夹具），不属于项目正文。
-const ignoredMarkdownDirs = new Set(["node_modules", ".git", ".tmp"]);
-// 迁移快照目录：迁移后的旧文件在这里保留为只读快照，不参与当前内容的链接检查与投影。
-const ignoredGeneratedViewRootDirs = ["_views", ".obsidian", MIGRATED_SNAPSHOT_DIRECTORY] as const;
-const ignoredRootMarkdownDirs = new Set([...cherryHostSurfaceDirs, ...ignoredGeneratedViewRootDirs]);
-const ignoredRootMarkdownFiles = new Set(cherryHostSurfaceFiles);
+// _媒体/ 存的是图片/视频等过程产物，不参与正文链接检查；其余目录照旧。
+const ignoredMarkdownDirs = new Set(["node_modules", ".git", ".tmp", "_媒体"]);
+// 迁移快照目录：迁移后的旧文件在这里保留为只读快照，不参与当前内容的链接检查与投影；
+// .avw 为工具运行时与审阅基线/队列状态区，不参与正文链接与敏感词扫描。
+const ignoredGeneratedViewRootDirs = ["_views", ".obsidian", ".avw", MIGRATED_SNAPSHOT_DIRECTORY] as const;
+// 显式注为 Set<string>：字面量元组展开会让 Set 推断成字面量联合，has(任意文件名) 过不了类型检查。
+const ignoredRootMarkdownDirs: Set<string> = new Set([...cherryHostSurfaceDirs, ...ignoredGeneratedViewRootDirs]);
+const ignoredRootMarkdownFiles: Set<string> = new Set(cherryHostSurfaceFiles);
 // 盘符分支带负向后行：https:// 里的 s:/ 不再误判为绝对路径（K1）；markdown 根链接分支不受断言影响。
 const absoluteLinkPattern = /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|\]\(\/(?!\/))/;
 const inlineCodePattern = /`[^`\r\n]*`/g;
@@ -172,23 +203,23 @@ function pushIssue(issues: VerificationIssue[], issue: VerificationIssue): void 
 }
 
 function stripTrailingNewlines(value: string): string {
-  return value.replace(/\n+$/u, "");
+  return normalizeLineEndings(value).replace(/\n+$/u, "");
 }
 
 async function listMarkdownFiles(root: string, current = root): Promise<string[]> {
   const entries = await fs.readdir(current, { withFileTypes: true });
   const files: string[] = [];
   for (const entry of entries) {
-    if (ignoredMarkdownDirs.has(entry.name)) {
+    if (ignoredMarkdownDirs.has(entry.name) || entry.name.toLowerCase() === ".avw") {
       continue;
     }
     const fullPath = path.join(current, entry.name);
     if (entry.isDirectory()) {
-      if (current === root && ignoredRootMarkdownDirs.has(entry.name)) {
+      if (current === root && (ignoredRootMarkdownDirs.has(entry.name) || entry.name.toLowerCase() === ".avw")) {
         continue;
       }
       files.push(...(await listMarkdownFiles(root, fullPath)));
-    } else if (entry.isFile() && entry.name.endsWith(".md")) {
+    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
       if (current === root && ignoredRootMarkdownFiles.has(entry.name)) {
         continue;
       }
@@ -202,16 +233,16 @@ async function listProjectTextFiles(root: string, extensions: string[], current 
   const entries = await fs.readdir(current, { withFileTypes: true });
   const files: string[] = [];
   for (const entry of entries) {
-    if (ignoredMarkdownDirs.has(entry.name)) {
+    if (ignoredMarkdownDirs.has(entry.name) || entry.name.toLowerCase() === ".avw") {
       continue;
     }
     const fullPath = path.join(current, entry.name);
     if (entry.isDirectory()) {
-      if (current === root && ignoredRootMarkdownDirs.has(entry.name)) {
+      if (current === root && (ignoredRootMarkdownDirs.has(entry.name) || entry.name.toLowerCase() === ".avw")) {
         continue;
       }
       files.push(...(await listProjectTextFiles(root, extensions, fullPath)));
-    } else if (entry.isFile() && extensions.some((extension) => entry.name.endsWith(extension))) {
+    } else if (entry.isFile() && extensions.some((extension) => entry.name.toLowerCase().endsWith(extension.toLowerCase()))) {
       if (current === root && ignoredRootMarkdownFiles.has(entry.name)) {
         continue;
       }
@@ -221,6 +252,43 @@ async function listProjectTextFiles(root: string, extensions: string[], current 
   return files;
 }
 
+/** 按 CommonMark 围栏规则剥离多行代码围栏块（支持 ``` / ~~~ 及长度 >= openLen 的嵌套围栏）。 */
+function stripFencedCodeBlocks(content: string): string {
+  const lines = content.split(/\r?\n/u);
+  const kept: string[] = [];
+  let activeFence: { char: "`" | "~"; len: number } | null = null;
+
+  for (const line of lines) {
+    if (activeFence !== null) {
+      const closeMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/u);
+      if (
+        closeMatch
+        && closeMatch[1]![0] === activeFence.char
+        && closeMatch[1]!.length >= activeFence.len
+      ) {
+        activeFence = null;
+      }
+      continue;
+    }
+
+    const openMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+    if (openMatch) {
+      const fence = openMatch[1]!;
+      const fenceChar = fence[0] as "`" | "~";
+      const info = openMatch[2] ?? "";
+      // CommonMark §4.5：反引号围栏的 info string 不能包含反引号（避免误伤行内代码）
+      if (fenceChar === "~" || !info.includes("`")) {
+        activeFence = { char: fenceChar, len: fence.length };
+        continue;
+      }
+    }
+
+    kept.push(line);
+  }
+
+  return kept.join("\n");
+}
+
 async function verifyRelativeMarkdownLinks(projectRoot: string, issues: VerificationIssue[]): Promise<void> {
   if (!(await fs.pathExists(projectRoot))) {
     return;
@@ -228,7 +296,14 @@ async function verifyRelativeMarkdownLinks(projectRoot: string, issues: Verifica
   const files = await listMarkdownFiles(projectRoot);
   for (const relPath of files) {
     const content = await fs.readFile(path.join(projectRoot, relPath), "utf8");
-    const searchableContent = content.replace(inlineCodePattern, "");
+    const withoutFences =
+      normalizeProjectRelPath(relPath) === REVISION_ANNOTATION_REL_PATH
+        ? stripFencedCodeBlocks(content)
+        : content;
+    const searchableContent = withoutFences
+      .replace(inlineCodePattern, "")
+      .replace(/https?:\/\/[^\s)\]>]+/giu, "")
+      .replace(/mailto:[^\s)\]>]+/giu, "");
     if (absoluteLinkPattern.test(searchableContent)) {
       pushIssue(issues, {
         code: "absolute-path-link",
@@ -239,11 +314,8 @@ async function verifyRelativeMarkdownLinks(projectRoot: string, issues: Verifica
   }
 }
 
-const relativeMarkdownLinkPattern = /(?<!!)\[[^\]\r\n]+\]\(([^)\r\n]+)\)/g;
-
-function stripLinkFragmentAndQuery(target: string): string {
-  return target.split(/[?#]/, 1)[0]?.trim() ?? "";
-}
+const relativeMarkdownLinkPattern =
+  /(?<!!)\[[^\]\r\n]+\]\((<[^>\r\n]+>(?:\s+(?:"[^"\r\n]*"|'[^'\r\n]*'))?|[^)\r\n]+)\)/gu;
 
 function normalizeProjectRelPath(value: string): string {
   return value.replace(/\\/g, "/");
@@ -270,34 +342,47 @@ async function verifyRelativeMarkdownLinkTargets(projectRoot: string, issues: Ve
   for (const relPath of files) {
     const fullPath = path.join(projectRoot, relPath);
     const content = await fs.readFile(fullPath, "utf8");
-    const searchableContent = content.replace(inlineCodePattern, "");
+    const searchableContent = stripFencedCodeBlocks(content).replace(inlineCodePattern, "");
     for (const match of searchableContent.matchAll(relativeMarkdownLinkPattern)) {
-      const rawTarget = match[1]?.trim() ?? "";
-      const target = stripLinkFragmentAndQuery(rawTarget);
+      const rawInner = match[1]?.trim() ?? "";
+      const target = parseMarkdownLinkDestination(rawInner);
+      if (/^ref:[A-Za-z0-9_-]+$/iu.test(target)) {
+        continue;
+      }
       if (target === "" || isExternalOrAbsoluteLink(target)) {
         continue;
       }
-      const resolved = path.resolve(path.dirname(fullPath), target);
-      const projectRelative = normalizeProjectRelPath(path.relative(projectRoot, resolved));
-      if (projectRelative.startsWith("..")) {
+      const decodedTarget = safeDecodeUriPath(target);
+      const baseDir = path.dirname(fullPath);
+      const decodedResolved = path.resolve(baseDir, decodedTarget);
+      const rawResolved = path.resolve(baseDir, target);
+      const decodedProjectRelative = normalizeProjectRelPath(path.relative(projectRoot, decodedResolved));
+      const rawProjectRelative = normalizeProjectRelPath(path.relative(projectRoot, rawResolved));
+      if (decodedProjectRelative.startsWith("..")) {
         pushIssue(issues, {
           code: "broken-relative-link",
-          message: `Markdown link escapes the project root: ${rawTarget}`,
+          message: `Markdown link escapes the project root: ${rawInner}`,
           path: normalizeProjectRelPath(relPath)
         });
         continue;
       }
       // Step-scoped verification must not demand downstream files that are not due yet
       // (for example `verify --step 3` may link to Step 4 keyframes created later).
-      const targetStepDir = projectRelative.split("/")[0] ?? "";
+      const targetStepDir = decodedProjectRelative.split("/")[0] ?? "";
       const targetStep = stepByDir.get(targetStepDir);
       if (step !== undefined && targetStep !== undefined && targetStep > step) {
         continue;
       }
-      if (!(await fs.pathExists(resolved))) {
+      const existsDecoded = await fs.pathExists(decodedResolved);
+      const existsRaw =
+        !existsDecoded &&
+        rawResolved !== decodedResolved &&
+        !rawProjectRelative.startsWith("..") &&
+        (await fs.pathExists(rawResolved));
+      if (!existsDecoded && !existsRaw) {
         pushIssue(issues, {
           code: "broken-relative-link",
-          message: `Markdown link target does not exist: ${rawTarget}`,
+          message: `Markdown link target does not exist: ${rawInner}`,
           path: normalizeProjectRelPath(relPath)
         });
       }
@@ -370,16 +455,22 @@ async function verifyStep7(projectRoot: string, issues: VerificationIssue[]): Pr
   }
 }
 
-async function verifyStep0(projectRoot: string, issues: VerificationIssue[]): Promise<void> {
+async function verifyStep0(
+  projectRoot: string,
+  issues: VerificationIssue[],
+  options?: { agileProfile?: boolean }
+): Promise<void> {
   const step0Dir = STEP_DIR_BY_NUMBER[0];
-  for (const file of STEP0_FILES) {
-    const fullPath = path.join(projectRoot, step0Dir, file);
-    if (!(await fs.pathExists(fullPath))) {
-      pushIssue(issues, {
-        code: "missing-step0-file",
-        message: `Missing Step 0 file: ${file}`,
-        path: path.join(step0Dir, file)
-      });
+  if (!options?.agileProfile) {
+    for (const file of STEP0_FILES) {
+      const fullPath = path.join(projectRoot, step0Dir, file);
+      if (!(await fs.pathExists(fullPath))) {
+        pushIssue(issues, {
+          code: "missing-step0-file",
+          message: `Missing Step 0 file: ${file}`,
+          path: path.join(step0Dir, file)
+        });
+      }
     }
   }
   const libraryRoot = path.join(projectRoot, step0Dir, "_资料库");
@@ -416,25 +507,37 @@ async function verifyResearchSensitiveAuthMaterial(projectRoot: string, issues: 
   }
 }
 
-async function verifyStep4(graph: ShotGraph, issues: VerificationIssue[]): Promise<void> {
+function isOnDemandStep4Placeholder(content: string): boolean {
+  return /(?:尚未写|画布.*自生|画布对话(?:直接)?生成|画面锚点|按需)/u.test(content);
+}
+
+async function verifyStep4(
+  graph: ShotGraph,
+  issues: VerificationIssue[],
+  options?: { keyframeMode?: KeyframeMode; imagePlatform?: Platform }
+): Promise<void> {
+  const keyframeMode = options?.keyframeMode ?? "all";
   for (const file of graph.files.filter((candidate) => candidate.step === 4)) {
     const relPath = file.relPath;
     const content = file.content;
-    for (const section of step4RequiredSections) {
-      if (!content.includes(section)) {
+    const exemptOnDemand = keyframeMode === "on_demand" && isOnDemandStep4Placeholder(content);
+    if (!exemptOnDemand) {
+      for (const section of step4RequiredSections) {
+        if (!content.includes(section)) {
+          pushIssue(issues, {
+            code: "missing-step4-section",
+            message: `Missing Step 4 section: ${section}`,
+            path: relPath
+          });
+        }
+      }
+      if (!content.includes("避免：") && !content.includes("避免:")) {
         pushIssue(issues, {
           code: "missing-step4-section",
-          message: `Missing Step 4 section: ${section}`,
+          message: "Missing `避免：` in Step 4 contract",
           path: relPath
         });
       }
-    }
-    if (!content.includes("避免：") && !content.includes("避免:")) {
-      pushIssue(issues, {
-        code: "missing-step4-section",
-        message: "Missing `避免：` in Step 4 contract",
-        path: relPath
-      });
     }
     if (/避免[：:]\s*避免[：:]/u.test(content)) {
       pushIssue(issues, {
@@ -467,17 +570,26 @@ async function verifyStep4(graph: ShotGraph, issues: VerificationIssue[]): Promi
 async function verifyStep4PlatformExecutionSettings(
   graph: ShotGraph,
   defaultImagePlatform: Platform,
-  issues: VerificationIssue[]
+  issues: VerificationIssue[],
+  keyframeMode: KeyframeMode = "all"
 ): Promise<void> {
-  if (defaultImagePlatform !== "midjourney" && defaultImagePlatform !== "gpt-image-2") {
+  if (
+    keyframeMode === "skip" ||
+    (defaultImagePlatform !== "midjourney" && defaultImagePlatform !== "gpt-image-2" && defaultImagePlatform !== "dreamina")
+  ) {
     return;
   }
   const cjkPattern = /[\u4e00-\u9fff]/u;
-  const gptImage2ForbiddenMjPattern =
+  const nonMidjourneyForbiddenMjPattern =
     /(?:--v\b|--ar\b|--style\s+raw\b|--raw\b|--stylize\b|--s\b|--sref\b|--oref\b|--cref\b|--cw\b|--no\b|--q\b|--profile\b|--chaos\b|--weird\b|--seed\b|--tile\b|--repeat\b|--draft\b|::)/iu;
+  const dreaminaForbiddenMjPattern =
+    /(?:--v\b|--ar\b|--style\s+raw\b|--raw\b|--stylize\b|--s\b|--sref\b|--oref\b|--cref\b|--cw\b|--no\b|--q\b|--chaos\b|--weird\b|--seed\b|--tile\b|--repeat\b|--draft\b|::)/iu;
   for (const file of graph.files.filter((candidate) => candidate.step === 4 && candidate.shotId !== undefined)) {
     const relPath = file.relPath;
     const content = file.content;
+    if (keyframeMode === "on_demand" && isOnDemandStep4Placeholder(content)) {
+      continue;
+    }
     const hasHeading = /^##\s*平台执行参数\s*$/mu.test(content);
     const platformSection = hasHeading ? sectionAfterHeading(content, "## 平台执行参数") : "";
 
@@ -511,8 +623,11 @@ async function verifyStep4PlatformExecutionSettings(
           path: relPath
         });
       }
-      const stylizeLine = platformSection.split(/\r?\n/).find((line) => /stylize/i.test(line)) ?? "";
-      const stylizeNumber = stylizeLine.match(/(\d+)/)?.[1];
+      const stylizeLine = platformSection.split(/\r?\n/).find((line) => /stylize/iu.test(line)) ?? "";
+      const stylizeNumber =
+        stylizeLine.match(/(?:--stylize|\bstylize\b)(?:(?!--)[^0-9\r\n])*?(\d+)/iu)?.[1] ??
+        stylizeLine.match(/(?:^|\s)--s\s+(\d+)/iu)?.[1] ??
+        promptBlock.match(/(?:^|\s)--stylize\s+(\d+)/iu)?.[1];
       if (stylizeNumber && Number.parseInt(stylizeNumber, 10) > step4MidjourneyStylizeMax) {
         pushIssue(issues, {
           code: "invalid-step4-midjourney-stylize-range",
@@ -540,10 +655,39 @@ async function verifyStep4PlatformExecutionSettings(
       const forbidden = step4MidjourneyForbiddenParameters.find((parameter) =>
         parameter === "--cw" ? /\B--cw\b/u.test(scannableContent) : scannableContent.includes(parameter)
       );
-      if (/\b--q\b/u.test(scannableContent) || forbidden) {
+      if (/\B--q\b/u.test(scannableContent) || forbidden) {
         pushIssue(issues, {
           code: "invalid-step4-midjourney-parameter",
           message: "Step 4 midjourney prompt uses parameters unsupported in V8 (--cref / --cw / --q / ::)",
+          path: relPath
+        });
+      }
+      continue;
+    }
+
+    if (defaultImagePlatform === "dreamina") {
+      if (!hasHeading || !/dreamina/iu.test(platformSection)) {
+        pushIssue(issues, {
+          code: "missing-step4-dreamina-platform-setting",
+          message: "Step 4 must include 平台执行参数 with dreamina for dreamina",
+          path: relPath
+        });
+        continue;
+      }
+      const promptBlock = sectionAfterHeading(content, "## 可复制提示词");
+      const promptBody = promptBlock.replace(/避免[：:][\s\S]*$/u, "").trim();
+      if (!cjkPattern.test(promptBody)) {
+        pushIssue(issues, {
+          code: "invalid-step4-dreamina-copyable-language",
+          message: "Step 4 dreamina copyable prompt must be Chinese natural language",
+          path: relPath
+        });
+      }
+      const scannableContent = `${platformSection}\n${promptBlock}`;
+      if (dreaminaForbiddenMjPattern.test(scannableContent)) {
+        pushIssue(issues, {
+          code: "invalid-step4-dreamina-parameter",
+          message: "Step 4 dreamina prompt must not use Midjourney parameters",
           path: relPath
         });
       }
@@ -572,7 +716,7 @@ async function verifyStep4PlatformExecutionSettings(
       });
     }
     const scannableContent = `${platformSection}\n${promptBlock}`;
-    if (gptImage2ForbiddenMjPattern.test(scannableContent)) {
+    if (nonMidjourneyForbiddenMjPattern.test(scannableContent)) {
       pushIssue(issues, {
         code: "invalid-step4-gpt-image-2-parameter",
         message: "Step 4 gpt-image-2 prompt must not use Midjourney parameters",
@@ -590,7 +734,10 @@ async function verifyStep5NegativeConstraints(graph: ShotGraph, issues: Verifica
       .split(/\r?\n/)
       .map((line) => line.replace(/^\s*[-*]\s*/, "").trim())
       .filter((line) => line.length > 0);
-    const customLines = lines.filter((line) => !step5GenericNegativeNormalized.has(normalizeNegativeLine(line)));
+    const customLines = lines.filter((line) => {
+      const normalized = normalizeNegativeLine(line);
+      return !step5GenericNegativeNormalized.has(normalized) && !/^不得超过\d+[秒s]$/u.test(normalized);
+    });
     if (lines.length > 0 && customLines.length === 0) {
       pushIssue(issues, {
         code: "step5-generic-negative-only",
@@ -605,7 +752,8 @@ function verifyShotGraphContract(
   graph: ShotGraph,
   issues: VerificationIssue[],
   requireKeyframes: boolean,
-  contentTreeMode = false
+  contentTreeMode = false,
+  keyframeMode: KeyframeMode = "all"
 ): void {
   for (const group of graph.groups.filter((candidate) => candidate.shots.length > 0 && !candidate.description)) {
     pushIssue(issues, {
@@ -650,7 +798,7 @@ function verifyShotGraphContract(
     }
     // 内容树允许整镜没有独立关键帧（分镜里显式写明「本段没有单独关键帧」），
     // 所以下限按内容树口径放到 0；上限仍是 min(4, max(分镜数, 1))，不重新定值。
-    const keyframeFloor = contentTreeMode ? 0 : 1;
+    const keyframeFloor = contentTreeMode || keyframeMode === "on_demand" ? 0 : 1;
     const keyframeCeiling = Math.min(4, Math.max(segments.length, 1));
     if (requireKeyframes && (shot.imagePrompts.length < keyframeFloor || shot.imagePrompts.length > keyframeCeiling)) {
       pushIssue(issues, {
@@ -671,7 +819,7 @@ function verifyShotGraphContract(
         ?.toLowerCase()
         .replace(/^镜头组-/u, "group-");
       const declaredShot = imagePrompt.content
-        .match(/镜头编号\s*[：:]\s*((?:shot|镜头)-\d{3})/iu)?.[1]
+        .match(/镜头编号\s*[：:]\s*((?:shot|镜头)-\d{3}[a-z]?)/iu)?.[1]
         ?.toLowerCase()
         .replace(/^镜头-/u, "shot-");
       const hasMoment = /关键时刻\s*[：:]\s*\S+/u.test(imagePrompt.content);
@@ -719,6 +867,21 @@ async function verifyStep2ReferenceAssets(projectRoot: string, issues: Verificat
     return;
   }
   const files = (await fs.readdir(dir)).filter((name) => name.endsWith(".md"));
+  const docs = await Promise.all(files.map(async (file) => ({
+    relPath: path.join(step2Dir, file),
+    content: await fs.readFile(path.join(dir, file), "utf8")
+  })));
+  const docsWithDeclaredIds = new Set(
+    docs
+      .filter((doc) => parseSettingDocument(doc.content, doc.relPath).ids.size > 0)
+      .map((doc) => doc.relPath)
+  );
+  for (const issue of verifySettingIds(docs)) {
+    if (issue.code === "missing-setting-id" && !docsWithDeclaredIds.has(issue.path)) {
+      continue;
+    }
+    pushIssue(issues, { code: issue.code, message: issue.message, path: issue.path });
+  }
   for (const file of files) {
     const relPath = path.join(step2Dir, file);
     const content = await fs.readFile(path.join(dir, file), "utf8");
@@ -741,30 +904,142 @@ async function verifyStep2ReferenceAssets(projectRoot: string, issues: Verificat
 
 async function verifyStep2DeclaredAssetUsage(projectRoot: string, graph: ShotGraph, issues: VerificationIssue[]): Promise<void> {
   const step2FullDir = path.join(projectRoot, step2Dir);
-  if (!(await fs.pathExists(step2FullDir))) {
-    return;
-  }
-  const step2Files = (await fs.readdir(step2FullDir)).filter((name) => name.endsWith(".md"));
   const declaredTokens = new Set<string>();
-  for (const file of step2Files) {
-    const content = await fs.readFile(path.join(step2FullDir, file), "utf8");
-    for (const asset of declaredReferenceAssetTokens(content)) {
-      declaredTokens.add(asset.token);
+  const declaredSettingIds = new Set<string>();
+  if (await fs.pathExists(step2FullDir)) {
+    const step2Files = (await fs.readdir(step2FullDir)).filter((name) => name.endsWith(".md"));
+    for (const file of step2Files) {
+      const relPath = normalizeProjectRelPath(path.posix.join(step2Dir, file));
+      const content = await fs.readFile(path.join(step2FullDir, file), "utf8");
+      for (const asset of declaredReferenceAssetTokens(content)) {
+        declaredTokens.add(asset.token);
+      }
+      for (const token of extractDeclaredTokenFileLinks(content, relPath).keys()) {
+        declaredTokens.add(token);
+      }
+      const parsed = parseSettingDocument(content, relPath);
+      for (const item of parsed.items) {
+        if (item.id.length > 0) declaredSettingIds.add(item.id);
+        for (const child of item.children) {
+          if (child.id.length > 0) declaredSettingIds.add(child.id);
+        }
+      }
     }
   }
-  if (declaredTokens.size === 0) {
+
+  // Collect `@...衔接帧` declarations and image files under `05_视频提示词/_衔接帧/`
+  const transitionDirAbs = path.join(projectRoot, ...TRANSITION_FRAMES_DIR.split("/"));
+  if (await fs.pathExists(transitionDirAbs)) {
+    const transitionEntries = await fs.readdir(transitionDirAbs, { withFileTypes: true });
+    for (const entry of transitionEntries) {
+      if (!entry.isFile()) continue;
+      if (entry.name.toLowerCase().endsWith(".md")) {
+        const relPath = normalizeProjectRelPath(path.posix.join(TRANSITION_FRAMES_DIR, entry.name));
+        const content = await fs.readFile(path.join(transitionDirAbs, entry.name), "utf8");
+        for (const asset of declaredReferenceAssetTokens(content)) {
+          declaredTokens.add(asset.token);
+        }
+        for (const token of extractDeclaredTokenFileLinks(content, relPath).keys()) {
+          declaredTokens.add(token);
+        }
+      } else if (/\.(?:jpg|jpeg|png|webp|gif|bmp)$/iu.test(entry.name)) {
+        const stem = path.basename(entry.name, path.extname(entry.name));
+        const mediaStemMatch = /^(.+?)_衔接帧_v\d+_c\d+/u.exec(stem);
+        const baseName = mediaStemMatch?.[1] ?? stem;
+        const cleanBase = baseName.replace(/^@/u, "");
+        declaredTokens.add(cleanBase.endsWith("衔接帧") ? `@${cleanBase}` : `@${cleanBase}衔接帧`);
+        if (stem !== baseName) {
+          const cleanStem = stem.replace(/^@/u, "");
+          declaredTokens.add(cleanStem.endsWith("衔接帧") ? `@${cleanStem}` : `@${cleanStem}衔接帧`);
+        }
+      }
+    }
+  }
+
+  // Also include transition media records from `素材记录/`
+  if (await fs.pathExists(path.join(projectRoot, "素材记录"))) {
+    const mediaRecords = await listMediaRecords(projectRoot);
+    for (const record of mediaRecords) {
+      if (record.identity.category !== "transition") continue;
+      const cleanObjectId = record.identity.objectId.replace(/^@/u, "");
+      declaredTokens.add(cleanObjectId.endsWith("衔接帧") ? `@${cleanObjectId}` : `@${cleanObjectId}衔接帧`);
+      for (const variant of record.active_variants ?? []) {
+        if (variant.subtag?.startsWith("@")) {
+          declaredTokens.add(variant.subtag);
+        }
+      }
+    }
+  }
+
+  if (declaredTokens.size === 0 && declaredSettingIds.size === 0) {
     return;
   }
+
+  const declaredStructureIds = new Set<string>();
+  const scanTargets: Array<{ relPath: string; stepLabel: string; step: number | undefined; content: string }> = [];
+  const seenPaths = new Set<string>();
   for (const file of graph.files) {
     if (file.step < 3 || file.step > 5 || file.shotId === undefined) {
       continue;
     }
-    for (const asset of extractReferenceAssets(file.content)) {
-      if (!declaredTokens.has(asset.token)) {
+    seenPaths.add(normalizeProjectRelPath(file.relPath));
+    scanTargets.push({ relPath: file.relPath, stepLabel: `Step ${file.step}`, step: file.step, content: file.content });
+  }
+  for (const shot of graph.shots) declaredStructureIds.add(shot.id);
+  for (const group of graph.groups) declaredStructureIds.add(group.id);
+
+  const mode = await resolveContentMode(projectRoot);
+  if (mode.supported && mode.contentRootExists) {
+    const tree = await buildContentTree(projectRoot);
+    for (const scene of tree.scenes) declaredStructureIds.add(scene.sceneId);
+    for (const group of tree.groups) declaredStructureIds.add(group.groupId);
+    for (const shot of tree.shots) {
+      declaredStructureIds.add(shot.shotId);
+      for (const storyboard of shot.storyboards) {
+        const rel = normalizeProjectRelPath(storyboard.relPath);
+        if (seenPaths.has(rel)) continue;
+        seenPaths.add(rel);
+        scanTargets.push({
+          relPath: storyboard.relPath,
+          stepLabel: "内容树分镜",
+          step: 3,
+          content: [
+            storyboard.document.bodySection,
+            storyboard.document.keyframeSection,
+            storyboard.document.promptSection
+          ].join("\n")
+        });
+      }
+    }
+  }
+
+  const settingPrefixes = new Set(["chr", "scn", "sta", "ang", "prop", "sty"]);
+  const structurePrefixes = new Set(["shot", "scene", "group"]);
+
+  for (const target of scanTargets) {
+    if (declaredTokens.size > 0) {
+      for (const asset of extractBoundReferenceAssets(target.content, { step: target.step, excludeSections: true })) {
+        if (!declaredTokens.has(asset.token)) {
+          pushIssue(issues, {
+            code: "undeclared-reference-asset",
+            message: `Reference asset ${asset.token} is used in ${target.stepLabel} but not declared in Step 2 (${asset.name}). Only sections with 主角色：是 or 需要场景图：是 (or Step 2 prop declarations @名称道具图, or Step 5 衔接帧) declare a token.`,
+            path: target.relPath
+          });
+        }
+      }
+    }
+    for (const ref of extractEntityRefs(target.content)) {
+      if (settingPrefixes.has(ref.prefix) && declaredSettingIds.size > 0 && !declaredSettingIds.has(ref.entityId)) {
         pushIssue(issues, {
           code: "undeclared-reference-asset",
-          message: `Reference asset ${asset.token} is used in Step ${file.step} but not declared in Step 2 (${asset.name}). Only sections with 主角色：是 or 需要场景图：是 declare a token.`,
-          path: file.relPath
+          message: `实体引用 ${ref.raw}（${ref.entityId}）在 ${target.stepLabel} 使用，但在第 2 步设定库中未声明。`,
+          path: target.relPath
+        });
+      } else if (structurePrefixes.has(ref.prefix) && !declaredStructureIds.has(ref.entityId)) {
+        pushIssue(issues, {
+          code: "undeclared-reference-asset",
+          message: `结构引用 ${ref.raw}（${ref.entityId}）在 ${target.stepLabel} 使用，但当前内容树中不存在该编号。`,
+          path: target.relPath
         });
       }
     }
@@ -775,7 +1050,8 @@ async function verifyStep3Step4Traceability(
   projectRoot: string,
   graph: ShotGraph,
   issues: VerificationIssue[],
-  contentTreeMode = false
+  contentTreeMode = false,
+  keyframeMode: KeyframeMode = "all"
 ): Promise<void> {
   const graphPaths = new Set(graph.files.map((file) => file.relPath));
   for (const shot of graph.shots) {
@@ -784,7 +1060,7 @@ async function verifyStep3Step4Traceability(
     }
     const relPath = shot.storyboard.relPath;
     const content = shot.storyboard.content;
-    const requiredReferenceAssets = extractReferenceAssets(content);
+    const requiredReferenceAssets = extractBoundReferenceAssets(content, { step: 3, excludeSections: true });
     if (hasReferenceAssetRequirementSection(content) && requiredReferenceAssets.length === 0) {
       pushIssue(issues, {
         code: "missing-storyboard-reference-assets",
@@ -795,14 +1071,56 @@ async function verifyStep3Step4Traceability(
     if (contentTreeMode) {
       // 内容树模式：Step 4 目标由内容树的稳定身份推导（shot.imagePrompts 就是本镜的 04 执行文件），
       // 不要求镜头汇总里再手写一遍 04 链接；缺文件由内容树检查负责报。
+      // 若对应分镜文件（分镜-NN.md）自身声明了 @ 参考资产，则按该分镜声明的资产子集核对单张关键帧，
+      // 避免把同镜头其他分镜的场景/道具参考图强塞进无关关键帧。
       for (const imagePrompt of shot.imagePrompts) {
         const targetPath = path.join(projectRoot, ...imagePrompt.relPath.split("/"));
         if (!(await fs.pathExists(targetPath))) {
           continue;
         }
-        if (requiredReferenceAssets.length > 0) {
-          const step4Content = await fs.readFile(targetPath, "utf8");
-          const missingAssets = missingReferenceAssets(requiredReferenceAssets, extractReferenceAssets(step4Content));
+        const step4Content = await fs.readFile(targetPath, "utf8");
+        if (keyframeMode === "on_demand" && isOnDemandStep4Placeholder(step4Content)) {
+          continue;
+        }
+        let expectedAssets = requiredReferenceAssets;
+        const mappedSegment = keyframeMappedSegment(step4Content);
+        if (mappedSegment !== null) {
+          const siblingStoryboardPath = path.join(
+            projectRoot,
+            ...path.posix
+              .join(path.posix.dirname(relPath), `分镜-${String(mappedSegment).padStart(2, "0")}.md`)
+              .split("/")
+          );
+          if (await fs.pathExists(siblingStoryboardPath)) {
+            const ownAssets = extractBoundReferenceAssets(await fs.readFile(siblingStoryboardPath, "utf8"), {
+              step: 3,
+              excludeSections: true
+            });
+            if (ownAssets.length > 0) {
+              expectedAssets = ownAssets;
+            }
+          } else {
+            // 单文件镜头模式下没有同级 分镜-NN.md，改为从同一镜头文件解析对应分镜段自身的参考资产。
+            const parsedSingle = parseSingleFileShot(relPath, content, shot.id);
+            const matchedSegment = parsedSingle.storyboards.find(
+              (segment) => segment.document.storyboardNumber === mappedSegment
+            );
+            if (matchedSegment) {
+              const ownAssets = extractBoundReferenceAssets(matchedSegment.document.raw, {
+                step: 3,
+                excludeSections: true
+              });
+              if (ownAssets.length > 0) {
+                expectedAssets = ownAssets;
+              }
+            }
+          }
+        }
+        if (expectedAssets.length > 0) {
+          const missingAssets = missingReferenceAssets(
+            expectedAssets,
+            extractBoundReferenceAssets(step4Content, { step: 4, excludeSections: true })
+          );
           for (const asset of missingAssets) {
             pushIssue(issues, {
               code: "missing-step4-reference-asset",
@@ -816,6 +1134,9 @@ async function verifyStep3Step4Traceability(
     }
     const linkedPaths = linkedStepFiles(shot.storyboard, 4);
     if (linkedPaths.length === 0) {
+      if (keyframeMode === "on_demand" && shot.imagePrompts.length === 0 && /按需|画布.*自生|无独立关键帧|无关键帧/u.test(content)) {
+        continue;
+      }
       pushIssue(issues, {
         code: "missing-step3-step4-link",
         message: "Storyboard file does not link to a Step 4 image prompt",
@@ -843,7 +1164,13 @@ async function verifyStep3Step4Traceability(
       }
       if (requiredReferenceAssets.length > 0) {
         const step4Content = await fs.readFile(targetPath, "utf8");
-        const missingAssets = missingReferenceAssets(requiredReferenceAssets, extractReferenceAssets(step4Content));
+        if (keyframeMode === "on_demand" && isOnDemandStep4Placeholder(step4Content)) {
+          continue;
+        }
+        const missingAssets = missingReferenceAssets(
+          requiredReferenceAssets,
+          extractBoundReferenceAssets(step4Content, { step: 4, excludeSections: true })
+        );
         for (const asset of missingAssets) {
           pushIssue(issues, {
             code: "missing-step4-reference-asset",
@@ -870,12 +1197,17 @@ async function verifyStep4Step5ReferenceAssets(graph: ShotGraph, issues: Verific
     if (!shot.videoPrompt || shot.imagePrompts.length === 0) {
       continue;
     }
-    const requiredReferenceAssets = shot.imagePrompts.flatMap((imagePrompt) => extractReferenceAssets(imagePrompt.content));
+    const requiredReferenceAssets = shot.imagePrompts.flatMap((imagePrompt) =>
+      extractBoundReferenceAssets(imagePrompt.content, { step: 4, excludeSections: true })
+    );
     if (requiredReferenceAssets.length === 0) {
       continue;
     }
     const videoRelPath = shot.videoPrompt.relPath;
-    const missingAssets = missingReferenceAssets(requiredReferenceAssets, extractReferenceAssets(shot.videoPrompt.content));
+    const missingAssets = missingReferenceAssets(
+      requiredReferenceAssets,
+      extractBoundReferenceAssets(shot.videoPrompt.content, { step: 5, excludeSections: true })
+    );
     for (const asset of missingAssets) {
       pushIssue(issues, {
         code: "missing-step5-reference-asset",
@@ -889,21 +1221,47 @@ async function verifyStep4Step5ReferenceAssets(graph: ShotGraph, issues: Verific
 async function verifyStep5PlatformExecutionSettings(
   graph: ShotGraph,
   defaultVideoPlatform: Platform,
-  issues: VerificationIssue[]
+  issues: VerificationIssue[],
+  configuredVideoModel?: string,
+  maxShotSeconds: number = DEFAULT_MAX_SHOT_SECONDS
 ): Promise<void> {
+  const expectedSeedanceModel = configuredVideoModel?.trim() || null;
   for (const file of graph.files.filter((candidate) => candidate.step === 5 && candidate.shotId !== undefined)) {
     const relPath = file.relPath;
     const content = file.content;
     const missingSection = step5RequiredSections.find((section) => !content.includes(section));
     const missingMarker = step5PlatformExecutionMarkers.find((marker) => !content.includes(marker));
     const copyPrompt = content.match(/## 可复制提示词\s*([\s\S]*?)(?=\n## |$)/u)?.[1] ?? "";
+    const platformExecSection = sectionAfterHeading(content, "## 平台执行设置");
+    const hasSeedanceModel = expectedSeedanceModel
+      ? content.includes(expectedSeedanceModel)
+      : /Seedance\s+2\.\d+\b/u.test(content);
     const seedanceSettingsMissing =
-      defaultVideoPlatform === "seedance" && (!content.includes("Seedance 2.0") || !content.includes("全能参考模式"));
-    const driftingMixedSlot = /\{\{Mixed\s*\d+\}\}/iu.test(content);
+      defaultVideoPlatform === "seedance" && (!hasSeedanceModel || !content.includes("全能参考模式"));
+    // Scope {{Mixed N}} drift detection strictly to copyPrompt and ## 平台执行设置;
+    // ## 画布执行卡 legitimately documents {{Mixed N}} slot mappings.
+    const driftingMixedSlot = /\{\{Mixed\s*\d+\}\}/iu.test(`${copyPrompt}\n${platformExecSection}`);
+    const durationMatch = content.match(/(?:目标时长|计划时长)\s*[：:|]\s*(\d+)\s*[秒s]/iu);
+    if (durationMatch?.[1]) {
+      const durationSeconds = Number.parseInt(durationMatch[1], 10);
+      if (Number.isFinite(durationSeconds) && durationSeconds > maxShotSeconds) {
+        pushIssue(issues, {
+          code: "shot-duration-exceeded",
+          message: `Step 5 目标时长 ${durationSeconds}秒 超过配置上限 ${maxShotSeconds}秒`,
+          path: relPath
+        });
+      }
+    }
     // 只改消息：把缺失项逐条点名，通过／失败条件与 issue code 仍由下面同一组布尔值决定。
-    const missingSeedanceSettings = ["Seedance 2.0", "全能参考模式"].filter(
-      (word) => defaultVideoPlatform === "seedance" && !content.includes(word)
-    );
+    const missingSeedanceSettings: string[] = [];
+    if (defaultVideoPlatform === "seedance") {
+      if (!hasSeedanceModel) {
+        missingSeedanceSettings.push(expectedSeedanceModel ?? "Seedance 2.0");
+      }
+      if (!content.includes("全能参考模式")) {
+        missingSeedanceSettings.push("全能参考模式");
+      }
+    }
     const missingCopyPromptMarkers = ["无配乐", "无字幕"].filter((word) => !copyPrompt.includes(word));
     const missingItems: string[] = [];
     if (missingSection) missingItems.push("小节 " + missingSection);
@@ -994,7 +1352,27 @@ async function verifySharedAgentWorkspace(projectRoot: string, ide: Ide, issues:
     }
   }
 
-  for (const relPath of sharedAgentDocPaths) {
+  const newSharedAgentDocPaths: readonly string[] = [
+    `${sharedAgentDocsDir}/入口说明.md`,
+    `${sharedAgentDocsDir}/边界与交接.md`
+  ];
+  const legacySharedAgentDocPaths: readonly string[] = [
+    `${sharedAgentDocsDir}/入口说明.md`,
+    `${sharedAgentDocsDir}/边界说明.md`,
+    `${sharedAgentDocsDir}/智能体交接.md`,
+    `${sharedAgentDocsDir}/安全边界.md`,
+    `${sharedAgentDocsDir}/平台矩阵.md`,
+    `${sharedAgentDocsDir}/入口协调.md`
+  ];
+  const hasNewBoundaryDoc = await fs.pathExists(path.join(projectRoot, `${sharedAgentDocsDir}/边界与交接.md`));
+  const hasLegacyBoundaryDoc = await fs.pathExists(path.join(projectRoot, `${sharedAgentDocsDir}/边界说明.md`));
+  const expectedSharedAgentDocPaths: readonly string[] = hasNewBoundaryDoc
+    ? newSharedAgentDocPaths
+    : hasLegacyBoundaryDoc
+      ? legacySharedAgentDocPaths
+      : sharedAgentDocPaths;
+
+  for (const relPath of expectedSharedAgentDocPaths) {
     const fullPath = path.join(projectRoot, relPath);
     if (!(await fs.pathExists(fullPath))) {
       pushIssue(issues, {
@@ -1041,7 +1419,7 @@ async function verifySharedAgentWorkspace(projectRoot: string, ide: Ide, issues:
 async function verifyNestedProjects(projectRoot: string, issues: VerificationIssue[], current = projectRoot): Promise<void> {
   const entries = await fs.readdir(current, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "_views" || entry.name === ".obsidian") {
+    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "_views" || entry.name === ".obsidian" || entry.name.toLowerCase() === ".avw") {
       continue;
     }
     if (current === projectRoot && [".codex", ".cursor", ".claude", ".trae"].includes(entry.name)) {
@@ -1066,7 +1444,7 @@ async function verifyNestedProjects(projectRoot: string, issues: VerificationIss
 /* ------------------------------ 内容树校验 ------------------------------ */
 
 /** 旧格式镜头文件名：与 shot-graph 旧路径同一口径（03 递归、04／05 递归）。 */
-const legacyShotFileNamePattern = /(?:^|[-_ ])(?:镜头|shot)[-_ ]?(\d+)/iu;
+const legacyShotFileNamePattern = /(?:^|[-_ ])(?:镜头|shot)[-_ ]?(\d+[a-z]?)/iu;
 const fencedBlockPattern = new RegExp("\u0060{3,}[^\\n]*\\n([\\s\\S]*?)\u0060{3,}", "u");
 /** 已由 verifyShotGraphContract 用同一文件报过的错误码，合并内容树问题时不再重复。 */
 const contentTreeOverlappingCodes = new Set<string>(["invalid-storyboard-segment-count", "invalid-keyframe-mapping"]);
@@ -1075,8 +1453,8 @@ const contentTreeOverlappingCodes = new Set<string>(["invalid-storyboard-segment
  * 旧 03／04／05 目录下仍然存在的旧格式镜头文件（相对项目根、正斜杠）。
  *
  * 判定口径与 shot-graph 旧路径一致：03 递归、04／05 递归，文件名匹配「镜头N／shotN」。
- * 内容树自己生成在 04／05 的执行文件（镜头-NNN.md、镜头-NNN-关键帧-NN.md）不算旧正文，
- * 由 expectedExecution 排除，否则新格式项目会误报「两套正文并存」。
+ * 内容树自己生成在 04／05 的执行文件不算旧正文，由 expectedExecution 排除；
+ * 已在「已迁移/」留有只读快照的原件也不算「两套正文并存」（规范 §7.8）。
  */
 async function listLegacyShotMarkdownFiles(projectRoot: string, expectedExecution: Set<string>): Promise<string[]> {
   const found: string[] = [];
@@ -1088,8 +1466,6 @@ async function listLegacyShotMarkdownFiles(projectRoot: string, expectedExecutio
       if (!legacyShotFileNamePattern.test(path.basename(relPath))) continue;
       const projectRelPath = normalizeProjectRelPath(path.join(stepDir, relPath));
       if (expectedExecution.has(projectRelPath)) continue;
-      // 已迁移的旧正文在「已迁移/」里有只读快照：原件保留但不再参与检查与投影，
-      // 不算「两套正文并存」（规范 §7.8）。
       if (await hasMigrationSnapshot(projectRoot, projectRelPath)) continue;
       found.push(projectRelPath);
     }
@@ -1101,7 +1477,7 @@ async function listLegacyShotMarkdownFiles(projectRoot: string, expectedExecutio
 function copyablePromptBody(content: string): string | null {
   const section = sectionAfterHeading(content, "## 可复制提示词");
   if (section.trim().length === 0) return null;
-  const matched = fencedBlockPattern.exec(section);
+  const matched = section.match(fencedBlockPattern);
   return matched ? (matched[1] ?? "").replace(/\n+$/u, "") : null;
 }
 
@@ -1116,18 +1492,18 @@ function joinPromptParts(parts: Array<string | null>): string {
  * 内容树模式下的专项校验。
  *
  * 结构问题直接并入 buildContentTree 的结果；本函数另外负责：
- * 1. 新旧两套正文并存；
- * 2. 汇总自动区块与拼装结果（过期／手工改动）；
+ * 1. 单镜与单分镜时长上限（默认 MAX_SHOT_DURATION_SECONDS = 30 秒创作上限；若 `platforms.video.max_shot_seconds` 显式配置 > 30 秒，按配置上限校验，最高 120 秒）；
+ * 2. 汇总自动区块与拼装结果（过期／手工改动／缺防篡改哈希）；
  * 3. 05 执行文件与拼装结果（过期）；
  * 4. 汇总展示的整镜正文与 05 执行文件（互不相等）；
  * 5. 03 内容树索引是否存在（链接存在性交给通用链接检查）。
- *
- * 同一处不一致只报一次：汇总文件与 05 文件各自最多一条。
  */
 async function verifyContentTree(
   projectRoot: string,
   shotGraph: ShotGraph,
-  issues: VerificationIssue[]
+  issues: VerificationIssue[],
+  singleFileShot = false,
+  step?: number
 ): Promise<void> {
   const resolution = await resolveContentMode(projectRoot);
   // 版本号这类问题在总入口已经报过一次；同一处只报一次，读的人不会被重复条目干扰。
@@ -1138,7 +1514,7 @@ async function verifyContentTree(
     alreadyReported.add(key);
     pushIssue(issues, issue);
   }
-  if (resolution.mode !== "content-tree") {
+  if (!resolution.supported || resolution.mode !== "content-tree") {
     return;
   }
   // 声明了新格式但没有「内容/」目录：上面已经报 content-tree-missing，不再叠加结构问题。
@@ -1157,6 +1533,44 @@ async function verifyContentTree(
     pushIssue(issues, issue);
   }
 
+  // 1. 单镜与分镜时长硬校验：未设置或配置 <= 30 秒时采用 30 秒创作硬上限
+  //    （默认 15s 等较低平台软上限由 buildContentTree -> validateShotDuration 与 Step 5 校验负责），
+  //    显式配置 > 30 秒（如 custom-60s-model 的 60 秒）时采用配置上限（与桌面端 storyboard-review.ts 对齐）。
+  const { config } = await readProjectConfig(projectRoot);
+  const configuredMaxShotSeconds = config?.platforms?.video?.max_shot_seconds;
+  const effectiveShotDurationLimit =
+    configuredMaxShotSeconds !== undefined && configuredMaxShotSeconds > MAX_SHOT_DURATION_SECONDS
+      ? configuredMaxShotSeconds
+      : MAX_SHOT_DURATION_SECONDS;
+  for (const shot of tree.shots) {
+    const targetSeconds = durationSecondsOfTarget(shot.document.targetDuration);
+    if (targetSeconds !== null && targetSeconds > effectiveShotDurationLimit) {
+      pushIssue(issues, {
+        code: "invalid-shot-duration",
+        message: `镜头 ${shot.shotId} 的目标时长 ${targetSeconds} 秒超过上限 ${effectiveShotDurationLimit} 秒。`,
+        path: shot.relPath
+      });
+    }
+    for (const storyboard of shot.storyboards) {
+      const rawSegSeconds = durationSecondsOfTarget(storyboard.document.segmentFields.durationText);
+      if (rawSegSeconds !== null && rawSegSeconds > effectiveShotDurationLimit) {
+        pushIssue(issues, {
+          code: "invalid-shot-duration",
+          message: `分镜 ${storyboard.document.storyboardId} 的时长 ${rawSegSeconds} 秒超过单镜上限 ${effectiveShotDurationLimit} 秒。`,
+          path: storyboard.relPath
+        });
+      }
+    }
+    const creative = shotCreativeDuration(shot.document, shot.storyboards.map((entry) => entry.document));
+    if (creative.source === "segments" && creative.complete && creative.seconds !== null && creative.seconds > effectiveShotDurationLimit) {
+      pushIssue(issues, {
+        code: "invalid-shot-duration",
+        message: `镜头 ${shot.shotId} 的分镜合计创作时长 ${creative.seconds} 秒超过上限 ${effectiveShotDurationLimit} 秒。`,
+        path: shot.relPath
+      });
+    }
+  }
+
   // 内容树自己生成的 04／05 执行文件，不算「旧正文」。
   const expectedExecution = new Set<string>();
   for (const shot of tree.shots) {
@@ -1168,7 +1582,7 @@ async function verifyContentTree(
     }
   }
 
-  // 1. 新旧两套正文并存：内容树模式以内容树为准。
+  // 2. 新旧两套正文并存：内容树模式以内容树为准。
   const legacyFiles = await listLegacyShotMarkdownFiles(projectRoot, expectedExecution);
   if (legacyFiles.length > 0) {
     pushIssue(issues, {
@@ -1220,18 +1634,22 @@ async function verifyContentTree(
     const summaryWholeText = joinPromptParts([shot.document.promptBefore, summaryActual, shot.document.promptAfter]);
 
     if (summaryBlock === null) {
-      pushIssue(issues, {
-        code: "content-summary-stale",
-        message:
-          "「" + shot.relPath + "」缺少自动区块「镜头段拼装」；镜头汇总必须由各分镜片段拼装后刷新（content assemble）。",
-        path: shot.relPath
-      });
+      if (!singleFileShot) {
+        pushIssue(issues, {
+          code: "content-summary-stale",
+          message:
+            "「" + shot.relPath + "」缺少自动区块「镜头段拼装」；镜头汇总必须由各分镜片段拼装后刷新（content assemble）。",
+          path: shot.relPath
+        });
+      }
     } else if (autoBlockDrifted(summaryBlock)) {
+      const driftState = inspectAutoBlockDrift(summaryBlock);
       pushIssue(issues, {
         code: "content-summary-manual-drift",
         message:
-          "「" + shot.relPath + "」的自动区块「镜头段拼装」被手工改过（区块内记录的哈希与正文不符）；" +
-          "自动区块只能由工具刷新，正文请改对应的分镜文件。",
+          driftState === "missing-hash"
+            ? "「" + shot.relPath + "」的自动区块「镜头段拼装」缺少防篡改哈希；自动区块必须由工具刷新（content assemble --force）。"
+            : "「" + shot.relPath + "」的自动区块「镜头段拼装」被手工改过（区块内记录的哈希与正文不符）；自动区块只能由工具刷新，正文请改对应的分镜文件。",
         path: shot.relPath
       });
     } else if (!summaryFresh) {
@@ -1243,60 +1661,88 @@ async function verifyContentTree(
       });
     }
 
-    const step5RelPath = step5ByShot.get(shot.shotId);
-    if (step5RelPath === undefined) {
-      pushIssue(issues, {
-        code: "content-execution-stale",
-        message:
-          shotLabel + " 缺少 05 执行文件（" + STEP_DIR_BY_NUMBER[5] + " 下应有一份由内容树生成的完整执行文件）；请重新整理（content assemble）。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/）。",
-        path: path.posix.join(STEP_DIR_BY_NUMBER[5], shotGroupDirectoryName(shot.groupId), shotLabel + ".md")
-      });
-      continue;
-    }
-    const step5Content = await fs.readFile(path.join(projectRoot, step5RelPath), "utf8");
-    const step5Copyable = copyablePromptBody(step5Content);
-    if (step5Copyable === null) {
-      pushIssue(issues, {
-        code: "content-summary-execution-mismatch",
-        message:
-          "「" + step5RelPath + "」没有「## 可复制提示词」代码块，无法与镜头汇总「" + shot.relPath + "」逐字核对；" +
-          "05 执行文件必须保持 Step 5 文件合同。区块被手改删除时需 content assemble --force（覆盖前会备份到 .tmp/）恢复。",
-        path: step5RelPath
-      });
-      continue;
-    }
-    if (normalizeLineEndings(step5Copyable) !== normalizeLineEndings(shot.assembly.text)) {
-      if (summaryFresh) {
+    if (step === undefined || step >= 5) {
+      const step5RelPath = step5ByShot.get(shot.shotId);
+      if (step5RelPath === undefined) {
         pushIssue(issues, {
           code: "content-execution-stale",
           message:
-            "「" + step5RelPath + "」的可复制提示词与镜头 " + shotLabel + " 的当前拼装结果不一致（汇总「" +
-            shot.relPath + "」已是最新）；05 执行文件落后，请重新整理（content assemble）。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/），不要手改执行文件。",
-          path: step5RelPath
+            shotLabel + " 缺少 05 执行文件（" + STEP_DIR_BY_NUMBER[5] + " 下应有一份由内容树生成的完整执行文件）；请重新整理（content assemble）。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/）。",
+          path: step5FileRelPath(shot)
         });
-      } else if (normalizeLineEndings(step5Copyable) !== normalizeLineEndings(summaryWholeText)) {
+        continue;
+      }
+      const step5Content = await fs.readFile(path.join(projectRoot, step5RelPath), "utf8");
+      const step5Copyable = copyablePromptBody(step5Content);
+      if (step5Copyable === null) {
         pushIssue(issues, {
           code: "content-summary-execution-mismatch",
           message:
-            "镜头 " + shotLabel + " 的汇总「" + shot.relPath + "」与 05 执行文件「" + step5RelPath +
-            "」展示的整镜正文互不相等，且都与当前拼装结果不一致；请重新整理后再核对。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/）。",
+            "「" + step5RelPath + "」没有「## 可复制提示词」代码块，无法与镜头汇总「" + shot.relPath + "」逐字核对；" +
+            "05 执行文件必须保持 Step 5 文件合同。区块被手改删除时需 content assemble --force（覆盖前会备份到 .tmp/）恢复。",
           path: step5RelPath
         });
+        continue;
+      }
+      if (normalizeLineEndings(step5Copyable) !== normalizeLineEndings(shot.assembly.text)) {
+        if (summaryFresh) {
+          pushIssue(issues, {
+            code: "content-execution-stale",
+            message:
+              "「" + step5RelPath + "」的可复制提示词与镜头 " + shotLabel + " 的当前拼装结果不一致（汇总「" +
+              shot.relPath + "」已是最新）；05 执行文件落后，请重新整理（content assemble）。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/），不要手改执行文件。",
+            path: step5RelPath
+          });
+        } else if (normalizeLineEndings(step5Copyable) !== normalizeLineEndings(summaryWholeText)) {
+          pushIssue(issues, {
+            code: "content-summary-execution-mismatch",
+            message:
+              "镜头 " + shotLabel + " 的汇总「" + shot.relPath + "」与 05 执行文件「" + step5RelPath +
+              "」展示的整镜正文互不相等，且都与当前拼装结果不一致；请重新整理后再核对。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/）。",
+            path: step5RelPath
+          });
+        }
       }
     }
   }
 
   // 分镜速览区块与 04／05 执行文件的新鲜度，与 content check 同口径：
   // 正文标注行、展示名、素材状态等改动后没有重新整理时，verify 也要能报出来。
-  const materialIndex = await loadMaterialIndex(projectRoot);
-  const { config } = await readProjectConfig(projectRoot);
-  await checkExecutionFileFreshness(projectRoot, tree, materialIndex, platformDefaults(config), issues);
+  if (step === undefined || step >= 4) {
+    const materialIndex = await loadMaterialIndex(projectRoot);
+    const keyframeMode = effectiveKeyframeMode(config);
+    const pathConflicts = step4PathConflicts(tree);
+    await checkExecutionFileFreshness(
+      projectRoot,
+      tree,
+      materialIndex,
+      platformDefaults(config),
+      issues,
+      pathConflicts,
+      {
+        includeStep4: keyframeMode !== "skip",
+        includeStep5: step === undefined || step >= 5
+      }
+    );
+  }
   for (const shot of tree.shots) {
     const absPath = path.join(projectRoot, shot.relPath);
     if (!(await fs.pathExists(absPath))) continue;
     const content = await fs.readFile(absPath, "utf8");
     const digestBody = getContentBlockBody(content, CONTENT_BLOCK_NAMES.shotSegmentDigest);
     if (digestBody === null) continue;
+    if (autoBlockDrifted(digestBody)) {
+      const driftState = inspectAutoBlockDrift(digestBody);
+      pushIssue(issues, {
+        code: "content-summary-manual-drift",
+        message:
+          driftState === "missing-hash"
+            ? "「" + shot.relPath + "」的自动区块「" + CONTENT_BLOCK_NAMES.shotSegmentDigest + "」缺少防篡改哈希；请运行 content assemble --force 恢复。"
+            : "「" + shot.relPath + "」的自动区块「" + CONTENT_BLOCK_NAMES.shotSegmentDigest + "」被手工改过（哈希与正文不符）；请改对应的分镜文件或运行 content assemble --force。",
+        path: shot.relPath
+      });
+      continue;
+    }
     const expected = stripTrailingNewlines(renderShotSegmentDigest(shot));
     const actual = stripTrailingNewlines(stripBlockHash(digestBody));
     if (actual !== expected) {
@@ -1442,17 +1888,6 @@ export async function verifyProject({
     pushIssue(issues, issue);
   }
   if (config) {
-    const declaredContentVersion = contentFormatVersion(config);
-    if (!isSupportedContentFormatVersion(declaredContentVersion)) {
-      pushIssue(issues, {
-        code: "unsupported-content-format",
-        message:
-          "project.config.yaml 声明的内容树格式版本 " +
-          String(declaredContentVersion) +
-          " 本工具还不支持；请升级工具或改回受支持的版本（缺这个键的旧项目按旧格式读取，不受影响）",
-        path: "project.config.yaml"
-      });
-    }
     if (!config.platforms?.image?.default) {
       pushIssue(issues, {
         code: "missing-image-default-platform",
@@ -1468,11 +1903,16 @@ export async function verifyProject({
       });
     }
   }
+  const keyframeMode = effectiveKeyframeMode(config);
+  const profile = effectiveWorkflowProfile(config);
+  const maxShotSeconds = effectiveMaxShotSeconds(config);
+  const singleFileShot = effectiveSingleFileShot(config);
+
   await verifyNestedProjects(projectRoot, issues);
   const warnings: VerificationIssue[] = [];
   if (step === undefined || step >= 0) {
     if (config && researchStepEnabled(config)) {
-      await verifyStep0(projectRoot, issues);
+      await verifyStep0(projectRoot, issues, { agileProfile: profile === "agile" });
     }
   }
   if (step === undefined || step >= 1) {
@@ -1483,25 +1923,36 @@ export async function verifyProject({
   }
   const contentMode = await resolveContentMode(projectRoot);
   const contentTreeMode = contentMode.mode === "content-tree";
-  const shotGraph = await buildShotGraph(projectRoot);
-  const requireKeyframes = step === undefined || step >= 4;
-  verifyShotGraphContract(shotGraph, issues, requireKeyframes, contentTreeMode);
-  await verifyContentTree(projectRoot, shotGraph, issues);
+  const shotGraph = step === undefined || step >= 3 ? await buildShotGraph(projectRoot) : { groups: [], shots: [], files: [], ungroupedShotFiles: [], duplicateShotFiles: [], groupMismatches: [] };
   if (step === undefined || step >= 3) {
+    const requireKeyframes = (step === undefined || step >= 4) && keyframeMode !== "skip";
+    verifyShotGraphContract(shotGraph, issues, requireKeyframes, contentTreeMode, keyframeMode);
+    await verifyContentTree(projectRoot, shotGraph, issues, singleFileShot, step);
     await verifyStep2DeclaredAssetUsage(projectRoot, shotGraph, issues);
   }
-  if (step === undefined || step >= 4) {
-    await verifyStep4(shotGraph, issues);
+  if ((step === undefined || step >= 4) && keyframeMode !== "skip") {
+    await verifyStep4(shotGraph, issues, {
+      keyframeMode,
+      imagePlatform: config?.platforms.image.default
+    });
     if (config?.platforms.image.default) {
-      await verifyStep4PlatformExecutionSettings(shotGraph, config.platforms.image.default, issues);
+      await verifyStep4PlatformExecutionSettings(shotGraph, config.platforms.image.default, issues, keyframeMode);
     }
-    await verifyStep3Step4Traceability(projectRoot, shotGraph, issues, contentTreeMode);
+    await verifyStep3Step4Traceability(projectRoot, shotGraph, issues, contentTreeMode, keyframeMode);
   }
   if (step === undefined || step >= 5) {
-    await verifyStep4Step5ReferenceAssets(shotGraph, issues);
+    if (keyframeMode !== "skip") {
+      await verifyStep4Step5ReferenceAssets(shotGraph, issues);
+    }
     await verifyStep5NegativeConstraints(shotGraph, issues);
     if (config?.platforms.video.default) {
-      await verifyStep5PlatformExecutionSettings(shotGraph, config.platforms.video.default, issues);
+      await verifyStep5PlatformExecutionSettings(
+        shotGraph,
+        config.platforms.video.default,
+        issues,
+        config.platforms.video.model,
+        maxShotSeconds
+      );
     }
   }
   if (step === undefined || step >= 6) {
@@ -1510,6 +1961,11 @@ export async function verifyProject({
   if (step === undefined || step >= 7) {
     await verifyStep7(projectRoot, issues);
   }
+  const lintResult = await lintProjectPrompts({ projectRoot, config, step });
+  for (const lintIssue of lintResult.issues) {
+    pushIssue(issues, lintIssue);
+  }
+  warnings.push(...lintResult.warnings);
   await verifyResearchSensitiveAuthMaterial(projectRoot, issues);
   await verifyRelativeMarkdownLinks(projectRoot, issues);
   await verifyRelativeMarkdownLinkTargets(projectRoot, issues, step);

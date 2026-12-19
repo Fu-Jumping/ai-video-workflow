@@ -1,7 +1,19 @@
-import type { VerificationIssue } from "./types.js";
-import { sharedAgentDocsDir, sharedAgentEntryMergeBlock } from "./agent-workspace.js";
+import { createHash } from "node:crypto";
+import fs from "fs-extra";
+import path from "node:path";
 
-const groups: Record<string, string> = {
+import type { IssueCode, VerificationIssue } from "./types.js";
+import { sharedAgentDocsDir, sharedAgentEntryMergeBlock } from "./agent-workspace.js";
+import {
+  CONTENT_ROOT_DIRECTORY,
+  DECISION_LOG_FILE,
+  SCRIPT_FILE,
+  STEP_DIR_BY_NUMBER,
+  STORY_KERNEL_FILE
+} from "./constants.js";
+import { projectionManifestPath } from "./obsidian/manifest.js";
+
+const groups: Record<IssueCode, string> = {
   "missing-project-root": "Project Root",
   "project-root-not-directory": "Project Root",
   "invalid-sync-target": "Project Root",
@@ -32,6 +44,12 @@ const groups: Record<string, string> = {
   "invalid-step4-midjourney-stylize-range": "Step 4 Midjourney",
   "invalid-step4-midjourney-chinese-length": "Step 4 Midjourney",
   "invalid-step4-midjourney-copyable-language": "Step 4 Midjourney",
+  "missing-step4-gpt-image-2-platform-setting": "Step 4 GPT Image 2",
+  "invalid-step4-gpt-image-2-parameter": "Step 4 GPT Image 2",
+  "invalid-step4-gpt-image-2-copyable-language": "Step 4 GPT Image 2",
+  "missing-step4-dreamina-platform-setting": "Step 4 Dreamina",
+  "invalid-step4-dreamina-parameter": "Step 4 Dreamina",
+  "invalid-step4-dreamina-copyable-language": "Step 4 Dreamina",
   "step5-generic-negative-only": "Step 5 Contract",
   "step5-forbidden-image-platform-parameter": "Step 5 Contract",
   "missing-step5-platform-execution-setting": "Step 5 Contract",
@@ -41,6 +59,7 @@ const groups: Record<string, string> = {
   "shot-group-mismatch": "Shot Graph",
   "invalid-storyboard-segment-count": "Shot Graph",
   "invalid-keyframe-mapping": "Shot Graph",
+  "invalid-shot-duration": "Shot Graph",
   "absolute-path-link": "Links",
   "broken-relative-link": "Links",
   "missing-ide-runtime": "IDE Runtime",
@@ -53,6 +72,12 @@ const groups: Record<string, string> = {
   "missing-step3-step4-link": "Traceability",
   "broken-step3-step4-link": "Traceability",
   "undeclared-reference-asset": "Traceability",
+  "missing-character-triview": "Traceability",
+  "missing-scene-reference-image": "Traceability",
+  "missing-storyboard-reference-assets": "Traceability",
+  "missing-step4-reference-asset": "Traceability",
+  "missing-step5-reference-asset": "Traceability",
+  "invalid-reference-asset-token": "Traceability",
   "missing-obsidian-dashboard": "Obsidian Projection",
   "invalid-obsidian-dashboard": "Obsidian Projection",
   "missing-obsidian-base": "Obsidian Projection",
@@ -65,17 +90,66 @@ const groups: Record<string, string> = {
   "missing-obsidian-source-path": "Obsidian Projection",
   "broken-obsidian-source-path": "Obsidian Projection",
   "obsidian-absolute-link": "Obsidian Projection",
+  "broken-obsidian-markdown-link": "Obsidian Projection",
+  "broken-obsidian-markdown-anchor": "Obsidian Projection",
   "missing-obsidian-manifest": "Obsidian Projection",
   "invalid-obsidian-manifest": "Obsidian Projection",
   "missing-obsidian-manifest-file": "Obsidian Projection",
   "obsidian-manifest-hash-mismatch": "Obsidian Projection",
   "obsidian-manifest-source-mismatch": "Obsidian Projection",
   "obsidian-view-stale": "Obsidian Projection",
+  "obsidian-vault-not-directory": "Obsidian Projection",
   "unsafe-obsidian-force-target": "Obsidian Projection",
   "step1-assumption-markers": "Step 1 Decisions",
   "step1-decision-log-missing": "Step 1 Decisions",
   "step1-decision-log-unconfirmed": "Step 1 Decisions",
-  "step1-interview-log-empty": "Step 1 Decisions"
+  "step1-interview-log-empty": "Step 1 Decisions",
+  "invalid-deviations-yaml": "Deviations",
+  "invalid-deviation-entry": "Deviations",
+  "invalid-media-record": "Media Records",
+  "duplicate-media-record": "Media Records",
+  "media-record-identity-mismatch": "Media Records",
+  "duplicate-media-version": "Media Records",
+  "media-record-missing-file": "Media Records",
+  "media-record-empty-file": "Media Records",
+  "media-record-size-mismatch": "Media Records",
+  "media-record-hash-mismatch": "Media Records",
+  "media-record-unsafe-path": "Media Records",
+  "media-record-selection-missing": "Media Records",
+  "media-identity-conflict": "Media Records",
+  "media-pack-conflict": "Media Records",
+  "unsupported-content-format": "Content Tree",
+  "content-tree-missing": "Content Tree",
+  "content-tree-incomplete": "Content Tree",
+  "content-tree-pending": "Content Tree",
+  "content-block-marker-invalid": "Content Tree",
+  "content-index-missing": "Content Tree",
+  "content-index-stale": "Content Tree",
+  "content-legacy-and-tree-coexist": "Content Tree",
+  "content-identity-invalid": "Content Tree",
+  "content-segment-prefix-mismatch": "Content Tree",
+  "content-summary-stale": "Content Tree",
+  "content-execution-stale": "Content Tree",
+  "content-summary-execution-mismatch": "Content Tree",
+  "content-summary-manual-drift": "Content Tree",
+  "content-write-failed": "Content Tree",
+  "missing-setting-id": "Setting IDs",
+  "invalid-setting-id": "Setting IDs",
+  "duplicate-setting-id": "Setting IDs",
+  "wrong-setting-id-kind": "Setting IDs",
+  "roughcut-plan-mismatch": "Rough-Cut & Delivery",
+  "roughcut-missing-material": "Rough-Cut & Delivery",
+  "jianying-draft-error": "Rough-Cut & Delivery",
+  "jianying-draft-skip": "Rough-Cut & Delivery",
+  "shot-duration-exceeded": "Step 5 Contract",
+  "prompt-compass-word": "Prompt Lint",
+  "prompt-meta-language": "Prompt Lint",
+  "prompt-negative-in-positive": "Prompt Lint",
+  "prompt-slot-overload": "Prompt Lint",
+  "dialogue-coverage-check": "Prompt Lint",
+  "prompt-body-drift": "Prompt Lint",
+  "dialect-reminder-check": "Prompt Lint",
+  "stale-downstream-document": "Freshness"
 };
 
 function ideForRuntimeIssue(issue: VerificationIssue): string {
@@ -95,11 +169,13 @@ function ideForRuntimeIssue(issue: VerificationIssue): string {
 export async function diagnoseProject({
   issues,
   warnings,
-  defaultVideoPlatform = "seedance"
+  defaultVideoPlatform = "seedance",
+  defaultVideoModel
 }: {
   issues: VerificationIssue[];
   warnings?: VerificationIssue[];
   defaultVideoPlatform?: string;
+  defaultVideoModel?: string;
 }): Promise<string> {
   const byGroup = new Map<string, VerificationIssue[]>();
   for (const issue of issues) {
@@ -182,6 +258,21 @@ export async function diagnoseProject({
       if (issue.code === "step4-forbidden-text") {
         lines.push("  Replace inherited or context-dependent wording with a self-contained visual prompt.");
       }
+      if (issue.code === "step4-avoid-double-prefix") {
+        lines.push("  移除 Step 4 负面约束中重复出现的 `避免：避免：` 前缀，仅保留单次 `避免：`。");
+      }
+      if (issue.code === "step4-quick-guide-meta-language") {
+        lines.push("  清理 Step 4 `快速导读` 中的导演元语言（如“导演意图”“本镜目的”），改为画面可见描述。");
+      }
+      if (issue.code === "missing-step4-gpt-image-2-platform-setting") {
+        lines.push("  在 Step 4 文件补齐 `## 平台执行参数`，并显式写入 `gpt-image-2`（可执行 `content assemble` 自动生成）。");
+      }
+      if (issue.code === "invalid-step4-gpt-image-2-parameter") {
+        lines.push("  从 Step 4 GPT Image 2 可复制提示词和平台执行参数中移除 Midjourney 专属参数（如 `--v 8.2`、`--ar`、`--style raw`、`--stylize`、`--oref` 等）。");
+      }
+      if (issue.code === "invalid-step4-gpt-image-2-copyable-language") {
+        lines.push("  将 Step 4 GPT Image 2 `可复制提示词` 改为清晰自然语言描述并保持与 `中文完整版本` 一致。");
+      }
       if (issue.code === "missing-step4-platform-execution-setting") {
         lines.push("  在 Step 4 文件补齐 `## 平台执行参数`，并显式写入 `midjourney`、`--v 8.2`、`--ar` 及 `--style raw`。");
       }
@@ -203,12 +294,25 @@ export async function diagnoseProject({
       if (issue.code === "invalid-step4-midjourney-copyable-language") {
         lines.push("  将 Step 4 `可复制提示词` 改为英文正文；中文完整版本保留中文，二者语义保持一致。");
       }
+      if (issue.code === "missing-step4-dreamina-platform-setting") {
+        lines.push("  在 Step 4 文件补齐 `## 平台执行参数`，并显式写入 `dreamina`（可执行 `content assemble` 自动生成，公开参数见 `workflow/indexes/platform-dreamina-canvas.md`）。");
+      }
+      if (issue.code === "invalid-step4-dreamina-copyable-language") {
+        lines.push("  将 Step 4 `可复制提示词` 改为中文自然语言正文；即梦画布支持中文提示词，无需另写英文。");
+      }
+      if (issue.code === "invalid-step4-dreamina-parameter") {
+        lines.push("  从 Step 4 可复制提示词和平台执行参数中移除 Midjourney 参数（如 `--v 8.2`、`--ar`、`--style raw`、`--stylize`、`--oref` 等）。");
+      }
+      if (issue.code === "step5-generic-negative-only") {
+        lines.push("  在 Step 5 `## 负面约束` 中补充本镜头专属的画面避雷项，不要只重复模板通用条目。");
+      }
       if (issue.code === "step5-forbidden-image-platform-parameter") {
         lines.push("  从 Step 5 文件中移除图片平台参数（如 `--v 8.2`、`--ar`、`--style raw`、`--stylize`）；Step 5 只写视频平台执行设置。");
       }
       if (issue.code === "missing-step5-platform-execution-setting") {
         if (defaultVideoPlatform === "seedance") {
-          lines.push("  在对应 Step 5 文件的 `平台执行设置` 补齐 Seedance 2.0 全能参考模式、目标时长、画幅、参考素材、素材上传顺序和负面约束，并与 `project.config.yaml` 的默认视频平台 `platforms.video.default` 保持一致；不要写密钥、账号、绝对路径或平台缓存。");
+          const seedanceModelLabel = defaultVideoModel?.trim() || "Seedance 2.0";
+          lines.push(`  在对应 Step 5 文件的 \`平台执行设置\` 补齐 ${seedanceModelLabel} 全能参考模式、目标时长、画幅、参考素材、素材上传顺序和负面约束，并与 \`project.config.yaml\` 的默认视频平台 \`platforms.video.default\` 保持一致；不要写密钥、账号、绝对路径或平台缓存。`);
         } else {
           lines.push(`  在对应 Step 5 文件的 \`平台执行设置\` 补齐默认视频平台名（${defaultVideoPlatform}，与 \`project.config.yaml\` 的 \`platforms.video.default\` 一致）、目标时长、画幅、参考素材、素材上传顺序和负面约束；非 seedance 平台不需要写 \`Seedance 2.0\` 或 \`全能参考模式\`。不要写密钥、账号、绝对路径或平台缓存。`);
         }
@@ -217,7 +321,7 @@ export async function diagnoseProject({
         lines.push("  按 `元信息 / 平台执行设置 / 参考素材映射 / 可复制提示词 / 负面约束` 重建文件；镜头段从 `镜头1：` 连续编号，并在全局收束中显式写 `无配乐、无字幕`。");
       }
       if (issue.code === "missing-shot-group") {
-        lines.push("  把 Step 3/4/5 镜头文件移动到匹配的 `镜头组-001/`，并在 Step 3 组目录补 `00_镜头组说明.md`。");
+        lines.push("  把镜头与分镜整理到内容树匹配的 `内容/场-001/镜头组-001/` 目录及对应的 `00_镜头组总览.md` 下。");
       }
       if (issue.code === "duplicate-shot-id" || issue.code === "shot-group-mismatch") {
         lines.push("  保证镜头编号在项目内全局唯一，并让同一镜头的 Step 3/4/5 文件位于同一个镜头组。");
@@ -256,6 +360,104 @@ export async function diagnoseProject({
       }
       if (issue.code === "broken-step3-step4-link") {
         lines.push("  Fix the Step 4 link target or create the referenced image prompt file.");
+      }
+      if (issue.code === "missing-character-triview") {
+        lines.push("  在 `02_世界设定/角色设定.md` 的对应主角色段落补齐 `@角色名三视图` 声明。");
+      }
+      if (issue.code === "missing-scene-reference-image") {
+        lines.push("  在 `02_世界设定/场景设定.md` 的对应特殊场景段落补齐 `@场景名场景图` 声明。");
+      }
+      if (issue.code === "missing-storyboard-reference-assets") {
+        lines.push("  在分镜文件的 `## 参考资产要求` 段落补齐所需 `@角色三视图` / `@场景场景图` 声明。");
+      }
+      if (issue.code === "missing-step4-reference-asset") {
+        lines.push("  在 Step 4 图片提示词（或对应的 `内容/` 分镜源文件后重跑 `content assemble`）中补齐分镜要求的 `@` 参考资产。");
+      }
+      if (issue.code === "missing-step5-reference-asset") {
+        lines.push("  在 Step 5 视频提示词（或对应的 `内容/` 镜头与分镜源文件后重跑 `content assemble`）中补齐关键帧与参考资产引用。");
+      }
+      if (issue.code === "invalid-reference-asset-token") {
+        lines.push("  检查 `[@名称](ref:id)` 或 `@资产` 标记，确保引用的实体编号与名称在 `02_世界设定/` 或内容树中已正确声明。");
+      }
+      if (issue.code === "invalid-shot-duration") {
+        lines.push("  调整镜头或分镜时长，使其不超过当前生效的单镜时长上限（默认 30 秒创作上限；可在 `project.config.yaml` 的 `platforms.video.max_shot_seconds` 显式配置超过 30 秒、最高 120 秒）。");
+      }
+      if (issue.code === "step1-assumption-markers") {
+        lines.push("  逐项确认 `01_概念策划/` 中的 `[assumption]` 待确认判断，并将定稿结论记录到 `01_概念策划/00_决策记录.md`。");
+      }
+      if (issue.code === "step1-decision-log-missing" || issue.code === "step1-decision-log-unconfirmed" || issue.code === "step1-interview-log-empty") {
+        lines.push("  先完成 Step 1 决策访谈并补齐 `01_概念策划/00_决策记录.md`（确认全部 P0 决策项）。");
+      }
+      if (issue.code === "broken-obsidian-markdown-link" || issue.code === "broken-obsidian-markdown-anchor") {
+        lines.push("  运行 `ai-video-workflow export-obsidian --project <path> --in-project-view --force` 重建 Obsidian 投影并修复内部链接与锚点。");
+      }
+      if (issue.code === "obsidian-vault-not-directory") {
+        lines.push("  将 Obsidian 输出路径指向一个目录而非文件，然后重新运行 `export-obsidian`。");
+      }
+      if (issue.code === "invalid-deviations-yaml" || issue.code === "invalid-deviation-entry") {
+        lines.push("  检查并修复 `deviations.yaml` 的 YAML 语法与字段格式，或改用 `ai-video-workflow deviation add` 规范登记偏离。");
+      }
+      if (
+        issue.code === "invalid-media-record" ||
+        issue.code === "duplicate-media-record" ||
+        issue.code === "media-record-identity-mismatch" ||
+        issue.code === "duplicate-media-version" ||
+        issue.code === "media-record-missing-file" ||
+        issue.code === "media-record-empty-file" ||
+        issue.code === "media-record-size-mismatch" ||
+        issue.code === "media-record-hash-mismatch" ||
+        issue.code === "media-record-unsafe-path" ||
+        issue.code === "media-record-selection-missing" ||
+        issue.code === "media-identity-conflict" ||
+        issue.code === "media-pack-conflict"
+      ) {
+        lines.push("  检查 `素材记录/` 与对应 `_媒体/` 文件的一致性：使用 `ai-video-workflow media ingest` / `media import-batch` 重新规范入库，移除重复或损坏记录后重跑 `verify`。");
+      }
+      if (issue.code === "unsupported-content-format") {
+        lines.push("  检查 `project.config.yaml` 的 `formatVersion`、`minAppVersion` 与 `content.format_version`；若为新版项目请先升级工具后再打开。");
+      }
+      if (
+        issue.code === "content-tree-missing" ||
+        issue.code === "content-tree-incomplete" ||
+        issue.code === "content-tree-pending" ||
+        issue.code === "content-identity-invalid" ||
+        issue.code === "content-segment-prefix-mismatch"
+      ) {
+        lines.push("  按内容树结构（`内容/场-XXX/镜头组-XXX/镜头-NNN/` 及 `分镜-NN.md`、`镜头N：` 前缀）补齐或修正命名后，运行 `ai-video-workflow content assemble --project <path>`。");
+      }
+      if (
+        issue.code === "content-index-missing" ||
+        issue.code === "content-index-stale" ||
+        issue.code === "content-summary-stale" ||
+        issue.code === "content-execution-stale" ||
+        issue.code === "content-summary-execution-mismatch"
+      ) {
+        lines.push("  运行 `ai-video-workflow content assemble --project <path>` 刷新 `03_分镜脚本/00_内容树索引.md`、内容树总表与 `04/05` 执行文件（不要直接手改派生文件）。");
+      }
+      if (issue.code === "content-block-marker-invalid" || issue.code === "content-summary-manual-drift") {
+        lines.push("  自动区块标记损坏或被手改：请将改动写入 `内容/` 对应的分镜源文件，再运行 `ai-video-workflow content assemble --project <path> --force` 恢复自动区块（覆盖前会备份到 `.tmp/`）。");
+      }
+      if (issue.code === "content-legacy-and-tree-coexist") {
+        lines.push("  内容树模式下请勿保留旧版 `03/04/05` 镜头正文：将其迁入 `已迁移/` 只读快照目录并保留 `内容/` 为唯一事实源。");
+      }
+      if (issue.code === "content-write-failed") {
+        lines.push("  检查目标文件是否被外部程序占用或权限受限，关闭占用后重试 `ai-video-workflow content assemble --project <path>`。");
+      }
+      if (
+        issue.code === "missing-setting-id" ||
+        issue.code === "invalid-setting-id" ||
+        issue.code === "duplicate-setting-id" ||
+        issue.code === "wrong-setting-id-kind"
+      ) {
+        lines.push("  核对 `02_世界设定/`（`角色设定.md`、`场景设定.md`、`道具清单.md`、`风格设定.md`）中各条目的稳定 `- ID：` 字段，确保前缀（`chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-`）正确且全局唯一。");
+      }
+      if (
+        issue.code === "roughcut-plan-mismatch" ||
+        issue.code === "roughcut-missing-material" ||
+        issue.code === "jianying-draft-error" ||
+        issue.code === "jianying-draft-skip"
+      ) {
+        lines.push("  检查粗剪计划与已选用视频/音频素材文件是否齐全，确认每个镜头均已收编并通过审核后再重新导出粗剪或剪映草稿。");
       }
       if (issue.code === "missing-obsidian-dashboard" || issue.code === "missing-obsidian-base") {
         lines.push("  Rerun `ai-video-workflow export-obsidian --project <path> --in-project-view --force`, or export again to the external vault with `--out <vault>`.");
@@ -299,15 +501,340 @@ export async function diagnoseProject({
       if (issue.code === "unsafe-obsidian-force-target") {
         lines.push("  Do not use `--force` on an Obsidian output directory that contains `.git`. Use incremental export, or remove the nested repository manually only if that repository is intentional and backed up.");
       }
+      if (issue.code === "shot-duration-exceeded") {
+        lines.push("  缩减本镜时长或拆分镜头，或在 `project.config.yaml` 的 `platforms.video.max_shot_seconds` 提高单镜时长上限（如 30）。");
+      }
+      if (issue.code === "prompt-compass-word") {
+        lines.push("  将提示词正文中的罗盘方位词（如朝东/南窗/北墙）替换为画面内可见参照物（如靠火炕一侧、大窗户方向），或在 `project.config.yaml` 配置 `lint.compass_whitelist`。");
+      }
+      if (issue.code === "prompt-meta-language") {
+        lines.push("  移除提示词正文中的元语言与内部编号（如“参考图中”“承接014”“关键帧01”“切镜不复制”），改写为零上下文纯视觉动作描述。");
+      }
+      if (issue.code === "prompt-negative-in-positive") {
+        lines.push("  移除正向提示词中的反向否定句式（如“不再有”“已经没有”“没有任何”），将排除项迁移到 `00_镜头-*.md` 的 `自定义负面约束` 区块与 `## 负面约束`。");
+      }
+      if (issue.code === "prompt-slot-overload") {
+        lines.push("  精简本镜绑定的 `@` 参考素材与关键帧数量以控制在上传槽位上限内（默认 8 个），或在 `project.config.yaml` 调整 `lint.slot_limit`。");
+      }
+      if (issue.code === "dialogue-coverage-check") {
+        lines.push("  核对 `01_概念策划/剧本.md` 中遗漏的台词，补入对应分镜的 `视频提示词片段` 后运行 `content assemble`。");
+      }
+      if (issue.code === "prompt-body-drift") {
+        lines.push("  核对分镜正文 / 快速导读与提示词中的席位、方位和出场主要角色是否一致，修复后重新运行 `content assemble`。");
+      }
+      if (issue.code === "dialect-reminder-check") {
+        lines.push("  在包含角色台词的提示词中补全 `02_世界设定/角色设定.md` 约定的说话方式/口音提醒词，或在 `lint.dialect_whitelist` 添加豁免项。");
+      }
+      if (issue.code === "stale-downstream-document") {
+        lines.push("  上游设定或剧本已更新，请按提示刷新对应下游产物（如运行 `content assemble` 或 `export-obsidian --in-project-view`）。");
+      }
     }
     lines.push("");
   }
-  if (warnings?.length) {
+  const step1Warnings = (warnings ?? []).filter((warning) => warning.code.startsWith("step1-"));
+  const lintWarnings = (warnings ?? []).filter((warning) => !warning.code.startsWith("step1-"));
+  if (step1Warnings.length > 0) {
     lines.push("## Step 1 决策提醒（软警告，不阻塞 verify）", "");
-    for (const warning of warnings) {
+    for (const warning of step1Warnings) {
       lines.push(`- ${warning.message}${warning.path ? ` (${warning.path})` : ""}`);
     }
     lines.push("  下一步：先完成 Step 1 决策访谈（`01_概念策划/00_决策记录.md`），再进入 Step 2。", "");
+  }
+  if (lintWarnings.length > 0) {
+    lines.push("## Prompt Linter 提示（软警告，不阻塞 verify）", "");
+    for (const warning of lintWarnings) {
+      lines.push(`- [${warning.code}] ${warning.message}${warning.path ? ` (${warning.path})` : ""}`);
+    }
+    lines.push("  下一步：按需优化提示词；可在 `project.config.yaml` 通过 `lint.rules.<ruleId>` 调整为 `off` 或 `error`。", "");
+  }
+  return lines.join("\n");
+}
+
+export interface FreshnessItem {
+  downstreamPath: string;
+  upstreamPath: string;
+  reason: string;
+  suggestion: string;
+  upstreamMtimeMs?: number;
+  downstreamMtimeMs?: number;
+}
+
+export interface FreshnessReport {
+  ok: boolean;
+  checkedAt: string;
+  thresholdSeconds: number;
+  staleItems: FreshnessItem[];
+  issues: VerificationIssue[];
+}
+
+export interface CheckProjectFreshnessOptions {
+  thresholdSeconds?: number;
+}
+
+export const DEFAULT_FRESHNESS_THRESHOLD_SECONDS = 2;
+
+function normalizePosix(value: string): string {
+  return value.replace(/\\/g, "/");
+}
+
+function sha256Text(content: string): string {
+  return createHash("sha256").update(content, "utf8").digest("hex");
+}
+
+async function listMarkdownRecursive(root: string, current = root): Promise<string[]> {
+  if (!(await fs.pathExists(current))) {
+    return [];
+  }
+  const entries = await fs.readdir(current, { withFileTypes: true });
+  const results: string[] = [];
+  for (const entry of entries) {
+    if (entry.name === "_媒体" || entry.name === ".git" || entry.name === "已迁移") {
+      continue;
+    }
+    const fullPath = path.join(current, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...(await listMarkdownRecursive(root, fullPath)));
+    } else if (entry.isFile() && entry.name.endsWith(".md")) {
+      results.push(normalizePosix(path.relative(root, fullPath)));
+    }
+  }
+  return results.sort();
+}
+
+interface UpstreamSourceMeta {
+  relPath: string;
+  fileName: string;
+  mtimeMs: number;
+}
+
+interface CollectedUpstreamSources {
+  scriptSource: UpstreamSourceMeta | null;
+  step2Sources: UpstreamSourceMeta[];
+  allSources: UpstreamSourceMeta[];
+}
+
+async function collectUpstreamSources(projectRoot: string): Promise<CollectedUpstreamSources> {
+  let scriptSource: UpstreamSourceMeta | null = null;
+  const scriptRelPath = normalizePosix(path.posix.join(STEP_DIR_BY_NUMBER[1], SCRIPT_FILE));
+  const scriptAbsPath = path.join(projectRoot, ...scriptRelPath.split("/"));
+  if (await fs.pathExists(scriptAbsPath)) {
+    const stat = await fs.stat(scriptAbsPath);
+    scriptSource = { relPath: scriptRelPath, fileName: SCRIPT_FILE, mtimeMs: stat.mtimeMs };
+  }
+
+  const step2Sources: UpstreamSourceMeta[] = [];
+  const step2Dir = STEP_DIR_BY_NUMBER[2];
+  const step2AbsDir = path.join(projectRoot, step2Dir);
+  if (await fs.pathExists(step2AbsDir)) {
+    const entries = await fs.readdir(step2AbsDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isFile() && entry.name.endsWith(".md")) {
+        const relPath = normalizePosix(path.posix.join(step2Dir, entry.name));
+        const stat = await fs.stat(path.join(step2AbsDir, entry.name));
+        step2Sources.push({ relPath, fileName: entry.name, mtimeMs: stat.mtimeMs });
+      }
+    }
+  }
+  step2Sources.sort((left, right) => right.mtimeMs - left.mtimeMs);
+
+  const allSources = [...(scriptSource ? [scriptSource] : []), ...step2Sources].sort(
+    (left, right) => right.mtimeMs - left.mtimeMs
+  );
+  return { scriptSource, step2Sources, allSources };
+}
+
+export async function checkProjectFreshness(
+  projectRoot: string,
+  options?: CheckProjectFreshnessOptions
+): Promise<FreshnessReport> {
+  const rawThreshold = options?.thresholdSeconds;
+  const thresholdSeconds =
+    typeof rawThreshold === "number" && Number.isFinite(rawThreshold) && rawThreshold >= 0
+      ? rawThreshold
+      : DEFAULT_FRESHNESS_THRESHOLD_SECONDS;
+  const skewMs = thresholdSeconds * 1000;
+
+  const staleItems: FreshnessItem[] = [];
+  const issues: VerificationIssue[] = [];
+  const { scriptSource, allSources } = await collectUpstreamSources(projectRoot);
+  const newestAllUpstream = allSources[0];
+
+  const recordStale = (item: FreshnessItem): void => {
+    staleItems.push(item);
+    issues.push({
+      code: "stale-downstream-document",
+      message: `${item.downstreamPath} 落后于上游 ${item.upstreamPath}（${item.reason}）；建议：${item.suggestion}`,
+      path: item.downstreamPath
+    });
+  };
+
+  // 1) Step 1 同级与 Step 0 简报只以 Step 1《剧本.md》为上游，绝不把 Step 2 设定反向判为 Step 1 上游。
+  if (scriptSource) {
+    const scriptDownstreamRelPaths: Array<{ relPath: string; suggestion: string }> = [
+      {
+        relPath: normalizePosix(path.posix.join(STEP_DIR_BY_NUMBER[1], STORY_KERNEL_FILE)),
+        suggestion: "核对并同步更新故事内核.md，使其与最新剧本保持一致"
+      },
+      {
+        relPath: normalizePosix(path.posix.join(STEP_DIR_BY_NUMBER[1], DECISION_LOG_FILE)),
+        suggestion: "核对并补充 00_决策记录.md，确保关键剧本变更已留痕"
+      },
+      {
+        relPath: normalizePosix(path.posix.join(STEP_DIR_BY_NUMBER[0], "04_创作简报.md")),
+        suggestion: "核对 04_创作简报.md 是否需要与最新剧本结论同步"
+      }
+    ];
+
+    for (const target of scriptDownstreamRelPaths) {
+      const absTarget = path.join(projectRoot, ...target.relPath.split("/"));
+      if (!(await fs.pathExists(absTarget))) continue;
+      const targetStat = await fs.stat(absTarget);
+      if (scriptSource.mtimeMs - targetStat.mtimeMs > skewMs) {
+        const diffSec = Math.round((scriptSource.mtimeMs - targetStat.mtimeMs) / 1000);
+        recordStale({
+          downstreamPath: target.relPath,
+          upstreamPath: scriptSource.relPath,
+          reason: `修改时间晚于下游 ${diffSec} 秒`,
+          suggestion: target.suggestion,
+          upstreamMtimeMs: scriptSource.mtimeMs,
+          downstreamMtimeMs: targetStat.mtimeMs
+        });
+      }
+    }
+  }
+
+  // 2) 对外合作、Obsidian 投影与内容树镜头均位于 Step 1/2 下游。
+  if (newestAllUpstream) {
+    const coopDir = path.join(projectRoot, "对外合作");
+    for (const rel of await listMarkdownRecursive(coopDir)) {
+      const relPath = normalizePosix(path.posix.join("对外合作", rel));
+      const absTarget = path.join(projectRoot, ...relPath.split("/"));
+      if (!(await fs.pathExists(absTarget))) continue;
+      const targetStat = await fs.stat(absTarget);
+      if (newestAllUpstream.mtimeMs - targetStat.mtimeMs > skewMs) {
+        const diffSec = Math.round((newestAllUpstream.mtimeMs - targetStat.mtimeMs) / 1000);
+        recordStale({
+          downstreamPath: relPath,
+          upstreamPath: newestAllUpstream.relPath,
+          reason: `修改时间晚于下游 ${diffSec} 秒`,
+          suggestion: "重新核对对外合作说明与最新设定/剧本一致性",
+          upstreamMtimeMs: newestAllUpstream.mtimeMs,
+          downstreamMtimeMs: targetStat.mtimeMs
+        });
+      }
+    }
+
+    // Check _views/obsidian manifest (either 投影清单.json or manifest.json)
+    const obsidianRoot = path.join(projectRoot, "_views", "obsidian");
+    if (await fs.pathExists(obsidianRoot)) {
+      const manifestCandidates = [projectionManifestPath, "manifest.json"];
+      for (const candidate of manifestCandidates) {
+        const manifestAbs = path.join(obsidianRoot, candidate);
+        if (!(await fs.pathExists(manifestAbs))) continue;
+        const manifestRel = normalizePosix(path.posix.join("_views", "obsidian", candidate));
+        const manifestStat = await fs.stat(manifestAbs);
+        let staleReason: string | null = null;
+        let staleUpstream = newestAllUpstream.relPath;
+        try {
+          const parsed = (await fs.readJson(manifestAbs)) as {
+            files?: Array<{ sourcePath?: string; sourceContentHash?: string }>;
+          };
+          if (Array.isArray(parsed.files)) {
+            for (const entry of parsed.files) {
+              if (!entry.sourcePath || !entry.sourceContentHash) continue;
+              const srcAbs = path.join(projectRoot, ...normalizePosix(entry.sourcePath).split("/"));
+              if (!(await fs.pathExists(srcAbs))) {
+                staleReason = "manifest 引用的源文件已不存在";
+                staleUpstream = normalizePosix(entry.sourcePath);
+                break;
+              }
+              const currentHash = sha256Text(await fs.readFile(srcAbs, "utf8"));
+              if (currentHash !== entry.sourceContentHash) {
+                staleReason = "manifest 记录的源文件内容哈希已过期";
+                staleUpstream = normalizePosix(entry.sourcePath);
+                break;
+              }
+            }
+          }
+        } catch {
+          staleReason = "manifest JSON 无法解析";
+        }
+        if (!staleReason && newestAllUpstream.mtimeMs - manifestStat.mtimeMs > skewMs) {
+          const diffSec = Math.round((newestAllUpstream.mtimeMs - manifestStat.mtimeMs) / 1000);
+          staleReason = `投影清单时间落后上游 ${diffSec} 秒`;
+        }
+        if (staleReason) {
+          recordStale({
+            downstreamPath: manifestRel,
+            upstreamPath: staleUpstream,
+            reason: staleReason,
+            suggestion: `ai-video-workflow export-obsidian --project "${projectRoot}" --in-project-view`,
+            upstreamMtimeMs: newestAllUpstream.mtimeMs,
+            downstreamMtimeMs: manifestStat.mtimeMs
+          });
+        }
+        break;
+      }
+    }
+
+    // Check 内容/ 00_镜头-*.md referencing modified upstream files
+    const contentRoot = path.join(projectRoot, CONTENT_ROOT_DIRECTORY);
+    if (await fs.pathExists(contentRoot)) {
+      const contentFiles = await listMarkdownRecursive(contentRoot);
+      for (const rel of contentFiles) {
+        const baseName = path.posix.basename(rel);
+        if (!/^(?:00_)?镜头-.*\.md$/u.test(baseName)) continue;
+        const shotRelPath = normalizePosix(path.posix.join(CONTENT_ROOT_DIRECTORY, rel));
+        const shotAbsPath = path.join(contentRoot, ...rel.split("/"));
+        const [shotStat, shotContent] = await Promise.all([
+          fs.stat(shotAbsPath),
+          fs.readFile(shotAbsPath, "utf8")
+        ]);
+        const newerReferenced = allSources.find(
+          (source) =>
+            (shotContent.includes(source.fileName) || shotContent.includes(source.relPath)) &&
+            source.mtimeMs - shotStat.mtimeMs > skewMs
+        );
+        if (newerReferenced) {
+          const diffSec = Math.round((newerReferenced.mtimeMs - shotStat.mtimeMs) / 1000);
+          recordStale({
+            downstreamPath: shotRelPath,
+            upstreamPath: newerReferenced.relPath,
+            reason: `直接引用的上游文档较新 ${diffSec} 秒`,
+            suggestion: `先复核并按需更新 ${shotRelPath}（及对应分镜正文）以同步 ${newerReferenced.relPath} 的变更；确认更新后再运行 ai-video-workflow content assemble --project "${projectRoot}" 刷新 04/05 执行文件（仅执行 content assemble 在自动区块无变化时不会刷新本镜头文件时间）`,
+            upstreamMtimeMs: newerReferenced.mtimeMs,
+            downstreamMtimeMs: shotStat.mtimeMs
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    ok: staleItems.length === 0,
+    checkedAt: new Date().toISOString(),
+    thresholdSeconds,
+    staleItems,
+    issues
+  };
+}
+
+export function renderFreshnessReport(report: FreshnessReport): string {
+  const lines: string[] = [
+    "# 全仓新鲜度巡检报告（Freshness Report）",
+    "",
+    `> 时间差阈值：${report.thresholdSeconds} 秒（可通过 \`--threshold-seconds <秒数>\` 调整）`,
+    ""
+  ];
+  if (report.staleItems.length === 0) {
+    lines.push("全仓文档均处于最新状态（未检测到过期下游文件）。");
+    return lines.join("\n");
+  }
+  lines.push(`共发现 ${report.staleItems.length} 处可能过期的下游文件：`, "");
+  for (const item of report.staleItems) {
+    lines.push(`- [过期] ${item.downstreamPath}`);
+    lines.push(`  - 上游真源：${item.upstreamPath}（${item.reason}）`);
+    lines.push(`  - 刷新建议：${item.suggestion}`);
   }
   return lines.join("\n");
 }

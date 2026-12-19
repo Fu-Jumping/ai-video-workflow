@@ -41,6 +41,7 @@ async function seedMissingCharacterTriView(projectRoot: string): Promise<void> {
       "",
       "## 测试角色",
       "",
+      "- ID：chr-000000000000000000000009",
       "- 主角色：是",
       "- 外观特征：测试"
     ].join("\n"),

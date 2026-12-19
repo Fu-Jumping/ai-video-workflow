@@ -1,65 +1,98 @@
 import type { Command } from "commander";
 import path from "node:path";
 import http from "node:http";
-import { exec, execFile } from "node:child_process";
+import { execFile, type ExecFileOptions } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "fs-extra";
 import { confirm } from "@inquirer/prompts";
 import { runCliAction, runCliPrompt, CliUserError } from "../cli-errors.js";
+import { sanitizeMediaFileNameBase, saveUrlOutput } from "./download.js";
 import { requireLibTvCredentials, writeLibTvCredentials, libTvCredentialsPath, printLibTvCredentialsSource } from "./credentials.js";
 import { LibTvApiClient } from "./api.js";
-import { HttpLibTvBackend } from "./http-backend.js";
+import { HttpLibTvBackend, requireLocalLibtvBinary } from "./http-backend.js";
 import { MockLibTvBackend } from "./mock-backend.js";
 import type { LibTvBackend } from "./backend.js";
 import { readBinding, resolveProjectRoot, writeBinding, clearBinding, writeGroupBinding, clearGroupBinding, readState, writeState, writeWorkspaceBinding, clearWorkspaceBinding } from "./project-binding.js";
 import { buildLibTvPlan } from "./assets.js";
 import { renderPlan } from "./plan.js";
-import { applyPlan, redownloadLibTvOutputs, renderApplySummary, renderRedownloadSummary } from "./apply.js";
+import { applyPlan, pullLibTvTargets, redownloadLibTvOutputs, renderApplySummary, renderPullSummary, renderRedownloadSummary } from "./apply.js";
+import { describeLibTvTargets } from "./targets.js";
 import { buildStatus, renderStatus } from "./status.js";
 import { verifyLibtvProject, renderVerifyIssues } from "./verify.js";
 import { verifyLibtvOrder, renderOrderVerifyIssues, writeOrderContracts } from "./order.js";
 import { recordReview, runRefine } from "./refine.js";
 
 const execFileAsync = promisify(execFile);
+const LOGIN_URL_CONTROL_OR_QUOTE_PATTERN = /[\u0000-\u001f\u007f"'`]/u;
+
+export function validateLibTvLoginWebUrl(rawUrl: string): URL {
+  if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {
+    throw new CliUserError("LibTV 登录地址不能为空。");
+  }
+  const trimmed = rawUrl.trim();
+  if (LOGIN_URL_CONTROL_OR_QUOTE_PATTERN.test(trimmed)) {
+    throw new CliUserError("LibTV 登录地址包含非法引号或控制字符，已拒绝打开。");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new CliUserError(`LibTV 登录地址格式无效：${trimmed}`);
+  }
+  if (parsed.protocol !== "https:" || !parsed.hostname) {
+    throw new CliUserError("LibTV 登录地址必须使用有效的 https:// 链接。");
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new CliUserError("LibTV 登录地址禁止包含内嵌凭据。");
+  }
+  const normalized = parsed.toString();
+  if (LOGIN_URL_CONTROL_OR_QUOTE_PATTERN.test(normalized)) {
+    throw new CliUserError("LibTV 登录地址规范化后仍包含非法字符，已拒绝打开。");
+  }
+  return parsed;
+}
+
+export function buildLibTvLoginBrowserCommand(
+  loginUrl: URL,
+  platform: NodeJS.Platform = process.platform
+): { file: string; args: string[]; options: ExecFileOptions } {
+  const safeUrl = validateLibTvLoginWebUrl(loginUrl.toString()).toString();
+  if (platform === "win32") {
+    return {
+      file: "rundll32.exe",
+      args: ["url.dll,FileProtocolHandler", safeUrl],
+      options: { shell: false, windowsHide: true }
+    };
+  }
+  if (platform === "darwin") {
+    return {
+      file: "open",
+      args: [safeUrl],
+      options: { shell: false }
+    };
+  }
+  return {
+    file: "xdg-open",
+    args: [safeUrl],
+    options: { shell: false }
+  };
+}
+
+export function openLibTvLoginUrl(
+  rawUrl: string,
+  launcher: (file: string, args: string[], options: ExecFileOptions) => void = (file, args, options) => {
+    execFile(file, args, options, () => undefined);
+  },
+  platform: NodeJS.Platform = process.platform
+): URL {
+  const parsed = validateLibTvLoginWebUrl(rawUrl);
+  const spec = buildLibTvLoginBrowserCommand(parsed, platform);
+  launcher(spec.file, spec.args, spec.options);
+  return parsed;
+}
 
 async function ensureLocalLibtvBinary(): Promise<string> {
-  const candidates = [
-    process.env.LIBTV_CLI_BINARY,
-    path.join(os.homedir(), ".libtv", process.platform === "win32" ? "libtv.exe" : "libtv"),
-    process.platform === "win32" ? "libtv.exe" : "libtv"
-  ].filter((value): value is string => Boolean(value));
-  for (const candidate of candidates) {
-    try {
-      if (candidate.includes("/") || candidate.includes("\\") || candidate.includes(":")) {
-        if (fs.existsSync(candidate)) return candidate;
-      } else {
-        return candidate;
-      }
-    } catch {
-      // ignore
-    }
-  }
-  const isWindows = process.platform === "win32";
-  if (isWindows) {
-    await execFileAsync("powershell.exe", [
-      "-NoProfile",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-Command",
-      "Invoke-WebRequest -Uri 'https://liblibai-web-static.liblib.cloud/cli/latest/install-libtv-cli.ps1' -UseBasicParsing | Invoke-Expression"
-    ]);
-  } else {
-    await execFileAsync("bash", ["-c", "curl -fsSL 'https://liblibai-web-static.liblib.cloud/cli/latest/install-libtv-cli.sh' | bash"]);
-  }
-  const installed = candidates.find((candidate) => {
-    try {
-      return candidate.includes("/") || candidate.includes("\\") || candidate.includes(":") ? fs.existsSync(candidate) : true;
-    } catch {
-      return false;
-    }
-  });
-  if (!installed) throw new Error("未找到 libtv CLI，且自动安装失败。");
-  return installed;
+  return requireLocalLibtvBinary();
 }
 
 function getAncestorOption(command: Command, key: string): unknown {
@@ -149,7 +182,7 @@ function isEmptyOptionValue(value: unknown): boolean {
 function getOption(command: Command, key: string): unknown {
   const own = (command.opts() as Record<string, unknown>)[key];
   if (own !== undefined && !isEmptyOptionValue(own)) return own;
-  let current: Command | undefined = command.parent;
+  let current: Command | null = command.parent;
   while (current) {
     const opts = current.opts() as Record<string, unknown>;
     const value = opts[key];
@@ -202,6 +235,8 @@ export function registerLibTvCommands(program: Command): void {
     .description("浏览器登录：启动本机回调服务，打印带 callback_url 的登录链接")
     .option("--open", "尝试用系统默认浏览器打开登录链接", false)
     .action((options, command) => runCliAction(async () => {
+      const rawBaseUrl = process.env.LIBTV_LOGIN_WEB_URL ?? `https://www.liblib.tv${process.env.LIBTV_LOGIN_WEB_PATH ?? "/zh"}`;
+      validateLibTvLoginWebUrl(rawBaseUrl);
       const server = http.createServer((req, res) => {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
         if (url.pathname === "/callback") {
@@ -223,19 +258,24 @@ export function registerLibTvCommands(program: Command): void {
         res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
         res.end("Not Found");
       });
-      await new Promise<void>((resolve) => {
+      await new Promise<void>((resolve, reject) => {
         server.listen(0, "127.0.0.1", () => {
-          const address = server.address();
-          const port = typeof address === "object" && address !== null ? address.port : 0;
-          const baseUrl = process.env.LIBTV_LOGIN_WEB_URL ?? `https://www.liblib.tv${process.env.LIBTV_LOGIN_WEB_PATH ?? "/zh"}`;
-          const loginUrl = `${baseUrl}?callback_url=${encodeURIComponent(`http://127.0.0.1:${port}/callback`)}`;
-          console.error(`在浏览器中打开以下链接完成登录（成功后会自动回调本机并结束本命令）：
+          try {
+            const address = server.address();
+            const port = typeof address === "object" && address !== null ? address.port : 0;
+            const parsedUrl = validateLibTvLoginWebUrl(rawBaseUrl);
+            parsedUrl.searchParams.set("callback_url", `http://127.0.0.1:${port}/callback`);
+            const loginUrl = parsedUrl.toString();
+            console.error(`在浏览器中打开以下链接完成登录（成功后会自动回调本机并结束本命令）：
 
 ${loginUrl}
 `);
-          if (options.open) {
-            const cmd = process.platform === "win32" ? `start "" "${loginUrl}"` : process.platform === "darwin" ? `open "${loginUrl}"` : `xdg-open "${loginUrl}"`;
-            exec(cmd, () => undefined);
+            if (options.open) {
+              openLibTvLoginUrl(loginUrl);
+            }
+          } catch (error) {
+            server.close();
+            reject(error);
           }
         });
         server.on("close", () => resolve());
@@ -898,17 +938,14 @@ ${loginUrl}
         return;
       }
       const saved: string[] = [];
+      const safeNodeBase = sanitizeMediaFileNameBase(node.name, "node");
       for (const [index, url] of urls.entries()) {
-        const response = await fetch(url);
-        if (!response.ok) {
-          throw new Error(`下载失败 ${url}: ${response.status} ${response.statusText}`);
+        const fileNameBase = `${safeNodeBase}${urls.length > 1 ? `-${index + 1}` : ""}`;
+        const result = await saveUrlOutput(url, { outputDir, fileNameBase });
+        if (result.status !== "saved") {
+          throw new Error(result.status === "failed" ? result.error : `下载失败 ${url}: 没有可用地址`);
         }
-        const buffer = Buffer.from(await response.arrayBuffer());
-        const ext = path.extname(new URL(url).pathname) || ".bin";
-        const fileName = `${node.name}${urls.length > 1 ? `-${index + 1}` : ""}${ext}`;
-        const target = path.join(outputDir, fileName);
-        await fs.writeFile(target, buffer);
-        saved.push(target);
+        saved.push(result.path);
       }
       console.log(JSON.stringify({ nodeKey: node.nodeKey, outputDir, saved }, null, 2));
     }, () => getAncestorOption(command, "debug") === true));
@@ -933,6 +970,7 @@ ${loginUrl}
     .option("--poll-interval <ms>", "生成进度轮询间隔", "2000")
     .option("--timeout <ms>", "单节点生成超时", "1200000")
     .option("--retry <id>", "只重试指定失败节点，可重复", collect, [])
+    .option("--target <id>", "只执行指定镜头组／镜头／关键帧，可重复或用逗号分隔（小批量）", collect, [])
     .option("--json", "输出 JSON 结果", false)
     .option("--only <kind>", "只执行 anchors|keyframes|videos，可重复", collect, [])
     .action((options, command) => runCliAction(async () => {
@@ -941,7 +979,7 @@ ${loginUrl}
       const only = options.only.length > 0 ? options.only : undefined;
       const willRunGenerationSections =
         options.dryRun !== true &&
-        (only === undefined || only.some((kind) => kind === "keyframes" || kind === "videos"));
+        (only === undefined || only.some((kind: string) => kind === "keyframes" || kind === "videos"));
       if (willRunGenerationSections && options.allowGeneration !== true) {
         throw new CliUserError(
           "关键帧/视频生成会消耗真实额度，必须显式传入 --allow-generation；只想预演请加 --dry-run。"
@@ -954,6 +992,7 @@ ${loginUrl}
         dryRun: options.dryRun === true,
         allowGeneration: options.allowGeneration === true,
         only,
+        targets: options.target.length > 0 ? options.target : undefined,
         retryIds,
         pollIntervalMs: Number(options.pollInterval),
         timeoutMs: Number(options.timeout)
@@ -970,14 +1009,34 @@ ${loginUrl}
     .description("只补下载已生成但本地没存下来的产物；不会重新触发生成")
     .option("--project <path>", "本地项目目录")
     .option("--id <id>", "只补指定节点，可重复", collect, [])
+    .option("--target <id>", "只补指定镜头组／镜头／关键帧，可重复或用逗号分隔", collect, [])
     .option("--only <kind>", "只补 keyframes|videos，可重复", collect, [])
     .action((options, command) => runCliAction(async () => {
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
       const result = await redownloadLibTvOutputs(projectRoot, {
         ids: options.id.length > 0 ? options.id : undefined,
+        targets: options.target.length > 0 ? options.target : undefined,
         only: options.only.length > 0 ? (options.only as Array<"keyframes" | "videos">) : undefined
       });
       console.log(renderRedownloadSummary(result));
+      if (result.failed > 0) process.exitCode = 1;
+    }, () => getAncestorOption(command, "debug") === true));
+
+  libtv
+    .command("pull")
+    .description("只拉取远端已有结果落盘：单点/小批量，不创建节点、不生成、不消耗额度")
+    .option("--project <path>", "本地项目目录")
+    .option("--target <id>", "只拉取指定镜头组／镜头／关键帧，可重复或用逗号分隔", collect, [])
+    .option("--only <kind>", "只拉取 keyframes|videos，可重复", collect, [])
+    .action((options, command) => runCliAction(async () => {
+      const projectRoot = await resolveProjectRoot(options.project, process.cwd());
+      const targets = options.target.length > 0 ? options.target : undefined;
+      const result = await pullLibTvTargets(projectRoot, {
+        targets,
+        only: options.only.length > 0 ? (options.only as Array<"keyframes" | "videos">) : undefined
+      });
+      console.log(`拉取范围：${describeLibTvTargets(targets)}`);
+      console.log(renderPullSummary(result));
       if (result.failed > 0) process.exitCode = 1;
     }, () => getAncestorOption(command, "debug") === true));
 

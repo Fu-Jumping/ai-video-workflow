@@ -3,11 +3,7 @@ sharedWorkspace:
   docsDir: "文档/智能体工作区"
   requiredDocs:
     - "入口说明.md"
-    - "边界说明.md"
-    - "智能体交接.md"
-    - "安全边界.md"
-    - "平台矩阵.md"
-    - "入口协调.md"
+    - "边界与交接.md"
 syncTargets:
   codex:
     mirrorDir: ".codex/ai-video-workflow"

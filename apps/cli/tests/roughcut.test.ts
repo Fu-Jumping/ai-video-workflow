@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { renderAutoBlock, renderManualBlock } from "../src/lib/content-tree.js";
 import { createProject } from "../src/lib/init.js";
 import { mediaOutputDirectory, mediaRecordPath, renderMediaRecord, verifyMediaRecords, type MediaCandidateRecord, type MediaIdentity, type MediaRecord } from "../src/lib/media-records.js";
-import { checkRoughCutPlan, exportMediaPack, refreshRoughCutPlan, ROUGH_CUT_PLAN_FILE } from "../src/lib/roughcut.js";
+import { checkRoughCutPlan, exportMediaPack, mediaPackSegmentDirectoryName, refreshRoughCutPlan, ROUGH_CUT_PLAN_FILE, rowShotObjectId } from "../src/lib/roughcut.js";
 import { syncProject } from "../src/lib/sync.js";
 import type { VerificationIssue } from "../src/lib/types.js";
 
@@ -310,5 +310,64 @@ describe("roughcut 取径与素材记录自检同源（J2）", () => {
     const issues: VerificationIssue[] = [];
     await verifyMediaRecords(projectRoot, issues);
     expect(issues.map((issue) => issue.code)).not.toContain("media-record-missing-file");
+  });
+});
+
+describe("roughcut 插镜编号排序与自由草稿目录名安全化（F-P1-18 / F-P2-05）", () => {
+  test("rowShotObjectId 规范化 7a -> shot-007a，自由素材段目录名不含 / 或非法路径字符", () => {
+    expect(rowShotObjectId("场-001/镜头组-001/镜头-7a")).toBe("shot-007a");
+    expect(rowShotObjectId("场-001/镜头组-001/镜头-007a")).toBe("shot-007a");
+    expect(rowShotObjectId("场-001/镜头组-001/镜头-2")).toBe("shot-002");
+
+    const freeDir = mediaPackSegmentDirectoryName({
+      cutOrder: 1,
+      watchOrder: 1,
+      shotKey: "自由素材/demo-clip.mp4",
+      storyboardNames: [],
+      videoFile: "demo-clip.mp4",
+      videoIdentity: null,
+      availability: "accepted",
+      durationSeconds: 3,
+      startSeconds: 0,
+      endSeconds: 3
+    });
+    expect(freeDir).toBe("01_demo-clip.mp4");
+    expect(freeDir).not.toContain("/");
+    expect(freeDir).not.toContain("\\");
+
+    const unsafeDir = mediaPackSegmentDirectoryName({
+      cutOrder: 2,
+      watchOrder: 2,
+      shotKey: "自由素材/..\\bad:name?.mp4",
+      storyboardNames: [],
+      videoFile: "bad.mp4",
+      videoIdentity: null,
+      availability: "missing",
+      durationSeconds: undefined,
+      startSeconds: undefined,
+      endSeconds: undefined
+    });
+    expect(unsafeDir).not.toContain("/");
+    expect(unsafeDir).not.toContain("\\");
+    expect(unsafeDir).not.toContain(":");
+    expect(unsafeDir).not.toContain("?");
+    expect(unsafeDir.endsWith("_缺素材")).toBe(true);
+  });
+
+  test("无旧排序且观看顺序相同时按 shotSortKey 排序插镜（2 -> 7 -> 7a -> 10）", async () => {
+    const projectRoot = await createContentProject();
+    // 4 个镜头观看顺序相同（均为 1），测试 tie-breaker 不使用字典序 localeCompare（否则 10 排在 2 前）
+    await seedShot(projectRoot, "镜头-010", 1, "镜头10");
+    await seedShot(projectRoot, "镜头-007a", 1, "镜头7a");
+    await seedShot(projectRoot, "镜头-007", 1, "镜头7");
+    await seedShot(projectRoot, "镜头-002", 1, "镜头2");
+
+    const result = await refreshRoughCutPlan(projectRoot);
+    expect(result.rows.map((r) => rowShotObjectId(r.shotKey))).toEqual([
+      "shot-002",
+      "shot-007",
+      "shot-007a",
+      "shot-010"
+    ]);
   });
 });

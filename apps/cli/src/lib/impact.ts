@@ -2,8 +2,9 @@ import fs from "fs-extra";
 import path from "node:path";
 
 import { CONTENT_ROOT_DIRECTORY, WORKFLOW_STEPS } from "./constants.js";
-import { buildContentTree, resolveContentMode } from "./content-tree.js";
+import { buildContentTree, hasMigrationSnapshot, resolveContentMode } from "./content-tree.js";
 import { extractReferenceAssets } from "./reference-assets.js";
+import { parseSettingDocument } from "./setting-models.js";
 import {
   buildShotGraph,
   shotGroupIdFromPath,
@@ -63,33 +64,42 @@ interface ContentTreeIndex {
 
 async function readContentTreeIndex(projectRoot: string): Promise<ContentTreeIndex | null> {
   const resolution = await resolveContentMode(projectRoot);
-  if (resolution.mode !== "content-tree" || !resolution.contentRootExists) {
+  if (!resolution.supported || resolution.mode !== "content-tree" || !resolution.contentRootExists) {
     return null;
   }
   const tree = await buildContentTree(projectRoot);
   const files: string[] = [];
+  const seenFiles = new Set<string>();
   const shotIdByPath = new Map<string, string>();
   const groupIdByPath = new Map<string, string>();
   const storyboardIdByPath = new Map<string, string>();
+  const storyboardCountByPath = new Map<string, number>();
+
+  const pushUniqueFile = (relPath: string): void => {
+    if (!seenFiles.has(relPath)) {
+      seenFiles.add(relPath);
+      files.push(relPath);
+    }
+  };
 
   const register = (relPath: string, groupId: string, shotId: string): void => {
-    files.push(relPath);
+    pushUniqueFile(relPath);
     shotIdByPath.set(relPath, shotId);
     groupIdByPath.set(relPath, groupId);
   };
 
   for (const relPath of [tree.shotOverviewRelPath, tree.storyboardOverviewRelPath]) {
     if (await fs.pathExists(path.join(projectRoot, ...relPath.split("/")))) {
-      files.push(relPath);
+      pushUniqueFile(relPath);
     }
   }
   for (const scene of tree.scenes) {
     if (await fs.pathExists(path.join(projectRoot, ...scene.overviewRelPath.split("/")))) {
-      files.push(scene.overviewRelPath);
+      pushUniqueFile(scene.overviewRelPath);
     }
     for (const group of scene.groups) {
       if (await fs.pathExists(path.join(projectRoot, ...group.overviewRelPath.split("/")))) {
-        files.push(group.overviewRelPath);
+        pushUniqueFile(group.overviewRelPath);
       }
     }
   }
@@ -99,16 +109,40 @@ async function readContentTreeIndex(projectRoot: string): Promise<ContentTreeInd
     }
     for (const storyboard of shot.storyboards) {
       register(storyboard.relPath, shot.groupId, shot.shotId);
-      storyboardIdByPath.set(storyboard.relPath, storyboard.document.storyboardId);
+      const nextCount = (storyboardCountByPath.get(storyboard.relPath) ?? 0) + 1;
+      storyboardCountByPath.set(storyboard.relPath, nextCount);
+      if (nextCount === 1 && storyboard.relPath !== shot.relPath) {
+        storyboardIdByPath.set(storyboard.relPath, storyboard.document.storyboardId);
+      } else {
+        storyboardIdByPath.delete(storyboard.relPath);
+      }
     }
   }
   return { files, shotIdByPath, groupIdByPath, storyboardIdByPath };
 }
 
+const IGNORED_IMPACT_DIRS = new Set([
+  "_媒体",
+  "_衔接帧",
+  "已迁移",
+  ".git",
+  ".tmp",
+  ".avw",
+  "raw",
+  "media",
+  "full-comments",
+  "browser-profile",
+  "cookies",
+  "_inbox"
+]);
+
 async function walkMarkdownFiles(root: string, current = root): Promise<string[]> {
   const entries = await fs.readdir(current, { withFileTypes: true });
   const files: string[] = [];
   for (const entry of entries) {
+    if (entry.isDirectory() && IGNORED_IMPACT_DIRS.has(entry.name)) {
+      continue;
+    }
     const fullPath = path.join(current, entry.name);
     if (entry.isDirectory()) {
       files.push(...(await walkMarkdownFiles(root, fullPath)));
@@ -172,8 +206,14 @@ function shotIdsForPath(graph: ShotGraph, relPath: string, contentTree?: Content
   return shotId ? [shotId] : [];
 }
 
-function collectShotDownstream(graph: ShotGraph, relPath: string, sourceStep: number, seen: Set<string>): void {
-  for (const shotId of shotIdsForPath(graph, relPath)) {
+function collectShotDownstream(
+  graph: ShotGraph,
+  relPath: string,
+  sourceStep: number,
+  seen: Set<string>,
+  contentTree?: ContentTreeIndex | null
+): void {
+  for (const shotId of shotIdsForPath(graph, relPath, contentTree)) {
     for (const shot of graph.shots.filter((candidate) => candidate.id === shotId)) {
       if (sourceStep <= 3) {
         for (const file of shot.imagePrompts) {
@@ -221,6 +261,9 @@ async function collectFilesContainingAny(
       if (directPaths.has(relPath)) {
         continue;
       }
+      if (await hasMigrationSnapshot(projectRoot, relPath)) {
+        continue;
+      }
       const content = await fs.readFile(path.join(projectRoot, ...relPath.split("/")), "utf8");
       const lower = content.toLocaleLowerCase();
       if (normalizedNeedles.some((needle) => lower.includes(needle))) {
@@ -251,6 +294,35 @@ function matchedReferenceTokens(content: string, keyword: string): string[] {
     .filter((token) => token.toLocaleLowerCase().includes(keywordLower));
 }
 
+function matchedSettingRefNeedles(relPath: string, content: string, keyword: string): string[] {
+  const parsed = parseSettingDocument(content, relPath);
+  if (!parsed) {
+    return [];
+  }
+  const keywordLower = keyword.toLocaleLowerCase();
+  const needles = new Set<string>();
+  for (const item of parsed.items) {
+    const itemMatches =
+      item.name.toLocaleLowerCase().includes(keywordLower) ||
+      item.raw.toLocaleLowerCase().includes(keywordLower) ||
+      item.id.toLocaleLowerCase().includes(keywordLower);
+    if (itemMatches && item.id) {
+      needles.add(`ref:${item.id}`);
+    }
+    for (const child of item.children) {
+      const childMatches =
+        itemMatches ||
+        child.name.toLocaleLowerCase().includes(keywordLower) ||
+        child.raw.toLocaleLowerCase().includes(keywordLower) ||
+        child.id.toLocaleLowerCase().includes(keywordLower);
+      if (childMatches && child.id) {
+        needles.add(`ref:${child.id}`);
+      }
+    }
+  }
+  return [...needles];
+}
+
 export async function analyzeImpact(projectRoot: string, keyword: string): Promise<ImpactResult> {
   const trimmed = keyword.trim();
   if (trimmed.length === 0) {
@@ -267,6 +339,9 @@ export async function analyzeImpact(projectRoot: string, keyword: string): Promi
     const relFiles = await walkMarkdownFiles(stepRoot);
     for (const withinStep of relFiles) {
       const relPath = normalizeRelPath(path.posix.join(item.directory, withinStep));
+      if (await hasMigrationSnapshot(projectRoot, relPath)) {
+        continue;
+      }
       const content = await fs.readFile(path.join(projectRoot, ...relPath.split("/")), "utf8");
       const count = countOccurrences(content, trimmed);
       if (count > 0) {
@@ -293,12 +368,12 @@ export async function analyzeImpact(projectRoot: string, keyword: string): Promi
   // Shot-chain propagation: Step 3/4/5 changes imply later files in the same shot.
   for (const hit of matches.values()) {
     if (hit.step === 3 || hit.step === 4 || hit.step === 5) {
-      collectShotDownstream(graph, hit.relPath, hit.step, reviewPaths);
+      collectShotDownstream(graph, hit.relPath, hit.step, reviewPaths, contentTree);
     }
   }
 
-  // Reference-token propagation: if the keyword corresponds to a declared Step 2 asset
-  // (`@角色三视图` / `@场景场景图`), find downstream files that carry that exact token.
+  // Reference-token & V6 setting ref propagation: if the keyword corresponds to a declared Step 2 asset
+  // (`@角色三视图` / `@场景场景图`) or V6 setting entity (`ref:<settingId>`), find downstream files that carry it.
   const matchedTokens = new Set<string>();
   for (const hit of matches.values()) {
     if (hit.step <= 2) {
@@ -306,11 +381,20 @@ export async function analyzeImpact(projectRoot: string, keyword: string): Promi
       for (const token of matchedReferenceTokens(content, trimmed)) {
         matchedTokens.add(token);
       }
+      if (hit.step === 2) {
+        for (const refNeedle of matchedSettingRefNeedles(hit.relPath, content, trimmed)) {
+          matchedTokens.add(refNeedle);
+        }
+      }
     }
   }
   const tokenFiles = await collectReferenceTokenFiles(projectRoot, [...matchedTokens], directPaths, contentTree);
   for (const relPath of tokenFiles) {
     reviewPaths.add(relPath);
+    const stepDir = relPath.split("/")[0] ?? "";
+    if (stepDir === CONTENT_ROOT_DIRECTORY || stepDir === "03_分镜脚本") {
+      collectShotDownstream(graph, relPath, 3, reviewPaths, contentTree);
+    }
   }
 
   // Remove paths that are already direct matches from the "additional review" list.

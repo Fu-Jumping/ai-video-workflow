@@ -39,14 +39,18 @@ export async function readBinding(projectRoot: string): Promise<LibTvProjectBind
   }
 }
 
-export async function requireBinding(projectRoot: string): Promise<LibTvProjectBinding> {
+export interface BoundLibTvProjectBinding extends LibTvProjectBinding {
+  projectUuid: string;
+}
+
+export async function requireBinding(projectRoot: string): Promise<BoundLibTvProjectBinding> {
   const binding = await readBinding(projectRoot);
   if (!binding?.projectUuid) {
     throw new CliUserError(
       `缺少画布：请在 ${projectRoot} 执行 ai-video-workflow libtv project use <画布UUID> 写入 .libtv/project.json`
     );
   }
-  return binding;
+  return { ...binding, projectUuid: binding.projectUuid };
 }
 
 export async function writeBinding(projectRoot: string, binding: LibTvProjectBinding): Promise<void> {

@@ -1,0 +1,16 @@
+COMPONENT=FFmpeg
+FFMPEG_VERSION=7.1.1
+FFMPEG_SOURCE_URL=https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
+FFMPEG_SOURCE_SHA256=733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
+LICENSE=LGPL-2.1-or-later
+TARGET=win32-x64
+STATUS=ci-staged-at-release
+CONFIGURE_FLAGS=--arch=x86_64 --target-os=mingw64 --disable-gpl --disable-nonfree --enable-shared --disable-static --disable-programs --enable-ffmpeg --disable-doc --disable-debug --disable-everything --enable-protocol=file,concat --enable-decoder=png,mjpeg,webp,h264,aac,mp3,pcm_s16le,pcm_f32le,pcm_u8 --enable-demuxer=mov,image2,concat,wav,mp3,aac --enable-parser=h264,aac,mpegaudio --enable-encoder=aac,h264_mf,libopenh264,png,mjpeg --enable-muxer=mp4,mov,wav --enable-bsf=aac_adtstoasc,h264_mp4toannexb --enable-filter=scale,crop,pad,fps,setsar,setdar,format,concat,subtitles,ass,apad,amix,aresample,aformat,anull,anullsrc,color,volume --enable-libopenh264 --enable-libass --enable-libfreetype --enable-libfribidi --enable-libharfbuzz --enable-libxml2
+FONT_PROVIDER=DirectWrite
+OPENH264_BINARY_SOURCE=https://ciscobinary.openh264.org/openh264-2.6.0-win64.dll.bz2
+OPENH264_DLL_SHA256=2076cb5675ec6c1a4c70e7a2a322552f547b6eeed649d6dfcd9e02a543b24691
+OPENH264_LICENSE=BSD-2-Clause + Cisco Binary License (precompiled binary only)
+BUNDLED_FONT_FILE=NotoSansCJKsc-Regular.otf
+BUNDLED_FONT_LICENSE=SIL-OFL-1.1
+BUNDLED_FONT_SHA256=2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b
+NOTES=Pure LGPL v2.1+ shared library build with GPL and nonfree components explicitly excluded via --disable-gpl --disable-nonfree. Original FFmpeg DLL filenames are preserved in bin/.

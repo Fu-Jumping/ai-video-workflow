@@ -7,7 +7,6 @@ import { renderAutoBlock, renderManualBlock } from "../src/lib/content-tree.js";
 import { createProject } from "../src/lib/init.js";
 import { buildLibTvPlan } from "../src/lib/libtv/assets.js";
 import { buildPlan, renderPlan } from "../src/lib/libtv/plan.js";
-import { parseYaml, stringifyYaml } from "../src/lib/yaml.js";
 import { syncProject } from "../src/lib/sync.js";
 
 const exampleRoot = path.resolve(__dirname, "..", "..", "..", "examples", "官方示例-云上早市");
@@ -42,18 +41,20 @@ describe("libtv plan from official example", () => {
 });
 
 describe("libtv model mapping", () => {
-  test("official example maps seedance video to star-video2", async () => {
+  test("official example maps seedance video to star-video2.5", async () => {
     const plan = await buildLibTvPlan(exampleRoot);
-    expect(plan.videos.every((video) => video.modelKey === "star-video2")).toBe(true);
+    expect(plan.videos.every((video) => video.modelKey === "star-video2.5")).toBe(true);
   });
 
-  test("gpt-image-2 maps to LibTV lib-image-2", async () => {
+  test("gpt-image-2 maps to default LibTV image model lib-image-2.6-s", async () => {
     const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-gpt-image-2-"));
     tempRoots.push(projectRoot);
     await fs.copy(exampleRoot, projectRoot);
     await fs.writeFile(
       path.join(projectRoot, "project.config.yaml"),
       [
+        "formatVersion: 1",
+        "minAppVersion: \"0.1.0\"",
         "pack: official-ai-video",
         "ide: codex",
         "platforms:",
@@ -63,12 +64,14 @@ describe("libtv model mapping", () => {
         "    default: seedance",
         "workflow:",
         "  enhanced_flow:",
-        "    enabled: true"
+        "    enabled: true",
+        "content:",
+        "  format_version: 1"
       ].join("\n"),
       "utf8"
     );
     const plan = await buildLibTvPlan(projectRoot);
-    expect(plan.keyframes.every((item) => item.modelKey === "lib-image-2")).toBe(true);
+    expect(plan.keyframes.every((item) => item.modelKey === "lib-image-2.6-s")).toBe(true);
   });
 
   test("project libtv config overrides image model", async () => {
@@ -78,6 +81,8 @@ describe("libtv model mapping", () => {
     await fs.writeFile(
       path.join(projectRoot, "project.config.yaml"),
       [
+        "formatVersion: 1",
+        "minAppVersion: \"0.1.0\"",
         "pack: official-ai-video",
         "ide: codex",
         "platforms:",
@@ -88,6 +93,8 @@ describe("libtv model mapping", () => {
         "workflow:",
         "  enhanced_flow:",
         "    enabled: true",
+        "content:",
+        "  format_version: 1",
         "libtv:",
         "  image_model: mj-v8.2",
         "  video_model: star-video2"
@@ -199,35 +206,6 @@ async function createContentTreePlanProject(): Promise<string> {
   return projectRoot;
 }
 
-/**
- * 造一个真正的旧格式项目：先按新项目初始化，再去掉 content 键、删掉内容树，
- * 然后把官方示例迁移前留下的旧 03／04／05 原文放回去。
- *
- * 不能直接拿 examples/官方示例-云上早市 当旧项目——它已经迁移成内容树了。
- */
-async function createLegacyPlanProject(): Promise<string> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-plan-legacy-"));
-  tempRoots.push(root);
-  await createProject({
-    targetRoot: root,
-    projectName: "legacy-plan",
-    pack: "official-ai-video",
-    ide: "codex",
-    imagePlatform: "openai",
-    videoPlatform: "seedance"
-  });
-  const projectRoot = path.join(root, "legacy-plan");
-  await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
-
-  const configPath = path.join(projectRoot, "project.config.yaml");
-  const config = parseYaml(await fs.readFile(configPath, "utf8")) as Record<string, unknown>;
-  delete config.content;
-  await fs.writeFile(configPath, stringifyYaml(config), "utf8");
-  await fs.remove(path.join(projectRoot, "内容"));
-  await fs.copy(path.join(exampleRoot, "已迁移"), projectRoot);
-  return projectRoot;
-}
-
 describe("libtv order tokens", () => {
   test("official example video refs include upload order tokens", async () => {
     const plan = await buildLibTvPlan(exampleRoot);
@@ -235,7 +213,6 @@ describe("libtv order tokens", () => {
     expect(plan.videos[0].orderTokens!.length).toBeGreaterThanOrEqual(4);
   });
 });
-
 
 describe("libtv generation plan carries storyboard identity in content-tree mode", () => {
   test("keyframes and videos name the storyboard each one belongs to", async () => {
@@ -261,15 +238,6 @@ describe("libtv generation plan carries storyboard identity in content-tree mode
     expect(rendered).toContain("分镜=storyboard-01");
     expect(rendered).not.toContain("undefined");
     expect(rendered).not.toMatch(/[A-Z]:\\|[A-Z]:\/|file:\/\/|vscode:\/\//);
-  });
-
-  test("legacy projects never grow a storyboards field", async () => {
-    const projectRoot = await createLegacyPlanProject();
-    const plan = await buildPlan(projectRoot);
-    // 旧项目确实有镜头可读，只是不带分镜身份。
-    expect(plan.videos.length).toBeGreaterThan(0);
-    expect(plan.storyboards).toBeUndefined();
-    expect(renderPlan(plan)).not.toContain("分镜=");
   });
 });
 

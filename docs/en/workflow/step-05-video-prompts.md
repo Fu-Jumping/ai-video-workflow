@@ -1,7 +1,9 @@
 # Step 5: Video Prompts
 
-The default platform is Seedance, using Seedance 2.0 in all-purpose reference mode with a 15-second target.
+The default generation model is Seedance, using Seedance 2.0 in all-purpose reference mode (configurable to `Seedance 2.5` via `platforms.video.model`, or `dreamina` via `dreamina-canvas`) with a 15-second default target (`platforms.video.max_shot_seconds` soft limit, 30-second creative hard ceiling).
 
-Each formal file contains `元信息`, `平台执行设置`, `参考素材映射`, `可复制提示词`, and `负面约束`. The copy-ready prompt follows four parts: material-to-subject binding, overall generation task, 1-4 consecutive `镜头N：` sections, and a global audiovisual style closure.
+A formal file lives at `05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN.md` (file names carry no short title). Links back to `内容/` use `../../../内容/...`; links to a same-group keyframe use `../../../04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN-关键帧-NN.md`. Generated shot videos go to `05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`, for example `镜头-001_清晨前的邀请_v001_c01.mp4`; transition frames live under `05_视频提示词/_衔接帧/`; `outputs/` holds only the Step 6 final export and roughcut material package. Each generated file ends with read-only `## 画布执行卡` and `## 媒体预览` sections maintained by content assemble: `## 媒体预览` shows a relative preview of a real file in the same `_媒体/`, or a text-only placeholder when nothing is downloaded. Neither counts among the five required sections and neither replaces the review and selection decisions kept in media records.
+
+Each formal file contains the five required sections in canonical order: `元信息`, `可复制提示词`, `负面约束`, `平台执行设置`, and `参考素材映射`. The copy-ready prompt is assembled from `00_镜头-NNN.md` (`视频提示词前段` → `整镜介绍` → `镜头段拼装` → `视频提示词后段`) and follows four parts: material-to-subject binding, overall generation task, 1-6 consecutive `镜头N：` sections, and a global audiovisual style closure.
 
 Each `镜头N：` maps to Step 3 `分镜 N` and is ordered as framing/viewpoint, camera motion, subject action and visible emotion, environmental change, then synchronized sound or dialogue. Every formal prompt explicitly states `无配乐、无字幕`; ambient sound, action sound, dialogue, and diegetic text remain allowed.

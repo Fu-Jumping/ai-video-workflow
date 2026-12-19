@@ -1,0 +1,140 @@
+/* E1 界面 —— Tailwind v4 入口。暗房青蓝双主题设计令牌在 design/tokens.css，
+   四区桌面壳层与全局独立右侧助手边栏在 design/shell.css；本文件保留页面级样式与基础层。 */
+@import "tailwindcss";
+@import "./design/tokens.css";
+@import "./design/shell.css";
+/* V5-P1 原型样式层（最后导入 → 同等特异性下覆盖旧 wave 规则）：
+   components 为原型基础组件，views-hubs 为总览/审核/暗房三中枢页，views-settings 为应用设置弹窗。 */
+@import "./design/v5/components.css";
+@import "./design/v5/views-shared.css";
+@import "./design/v5/views-hubs.css";
+@import "./design/v5/views-settings.css";
+@import "./design/v5/views-steps13.css";
+@import "./design/v5/views-steps45.css";
+@import "./design/v5/views-delivery.css";
+@import "./design/v5/generation-extension.css";
+
+.document-draft-input { width: 100%; min-height: 18rem; resize: vertical; padding: 1rem; border: 1px solid transparent; border-radius: .5rem; background: var(--wb-input-bg); color: var(--wb-ink); font: inherit; line-height: 1.75; transition: background-color 0.12s ease, box-shadow 0.12s ease; }
+.document-draft-input:hover:not(:focus):not(:disabled) { background: var(--wb-input-hover); }
+.document-draft-input:focus, .document-draft-input:focus-visible { outline: none; background: var(--wb-input-focus); box-shadow: 0 0 0 1.5px var(--wb-accent); }
+.proposal-inline-document { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 40ic; margin-inline: auto; font-size: 1rem; line-height: 1.75; }
+.proposal-inline-change { display: inline-grid; max-width: 100%; margin: .25rem .125rem; vertical-align: middle; border: 1px solid var(--wb-hairline-strong); border-radius: .375rem; }
+.proposal-inline-choice { display: flex; align-items: center; gap: .375rem; padding: .125rem .5rem; white-space: normal; font-size: .8125rem; }
+.proposal-inline-before, .proposal-inline-after { padding: .125rem .5rem; }
+.proposal-inline-before { background: var(--diff-del-bg); color: var(--diff-del-ink); }
+.proposal-inline-after { background: var(--diff-add-bg); color: var(--diff-add-ink); }
+.proposal-inline-after ins { text-decoration: none; }
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: var(--font-sans);
+    font-size: var(--reading-font-size);
+    line-height: var(--reading-line-height);
+  }
+}
+
+/* UI 打磨轮 —— 路由聚焦目标的短暂高亮（如 #/overview?focus=tasks 定位任务中心卡）：
+   3px 主题色描边 2.4 秒内淡出；只做提示不做持续状态，动画结束自动回到原样。 */
+@keyframes focus-flash {
+  0% {
+    box-shadow: 0 0 0 3px var(--ring);
+  }
+  70% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 3px transparent;
+  }
+}
+
+.focus-flash {
+  animation: focus-flash 2.4s ease-out both;
+}
+
+/* V5-P1 —— 总览静默体检微标（保留可见底色与圆点，去多余胶囊外框感）。 */
+.health-micro-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  block-size: 22px;
+  padding-inline: 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--wb-panel-2);
+  color: var(--wb-ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.health-micro-badge .dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 999px;
+  background: var(--wb-ok);
+}
+.health-micro-badge.is-fixed .dot { background: var(--wb-accent); }
+.health-micro-badge.is-attention { color: var(--wb-warn); border-color: color-mix(in oklab, var(--wb-warn) 40%, transparent); }
+.health-micro-badge.is-attention .dot { background: var(--wb-warn); }
+.health-micro-badge:hover { background: var(--wb-panel-3); color: var(--wb-ink); }
+
+/* V5-P1 —— 轻量模态遮罩（体检明细等以 div 承载的次级弹窗；主弹窗仍走原生 dialog + FocusTrapDialog）。 */
+.wb-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, 44px) 16px 16px;
+  background: rgb(4 5 7 / 0.68);
+}
+.wb-modal-backdrop .wb-dialog {
+  inline-size: min(680px, calc(100vw - 32px));
+  max-block-size: calc(100dvh - 60px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--wb-hairline-strong);
+  background: var(--wb-panel);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.45);
+  overflow: hidden;
+}
+.wb-modal-backdrop .wb-dialog-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--wb-panel-head);
+  border-bottom: 1px solid var(--wb-hairline);
+}
+.wb-modal-backdrop .wb-dialog-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--wb-ink);
+}
+.wb-modal-backdrop .wb-dialog-body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.wb-modal-backdrop .wb-dialog-foot {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--wb-panel-head);
+  border-top: 1px solid var(--wb-hairline);
+}

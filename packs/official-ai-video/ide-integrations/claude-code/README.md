@@ -16,7 +16,7 @@ Claude Code 推荐优先转化到项目根下的 `.claude/`。如果团队不使
   - 放目录化 skill 运行包
   - 目录形式固定为 `.claude/skills/<skill>/SKILL.md`
 - `.claude/ai-video-workflow/`
-  - 放详细总览、初始化指南、长文 skill 源、skill bundle、索引和模板镜像
+  - 放详细总览、工作流规范、长文 skill 源、skill bundle、索引和模板镜像
 - `.claude/commands/` 或团队现有命令目录
   - 放步骤级入口摘要
 - `CLAUDE.md`
@@ -65,7 +65,7 @@ Claude Code 推荐优先转化到项目根下的 `.claude/`。如果团队不使
   - 只放启动顺序、规则优先级和当前项目绑定入口
   - 不放完整规范正文
 - `.claude/ai-video-workflow/`
-  - 放完整总览、初始化指南、长文 skill 源、skill bundle、模板镜像和索引镜像
+  - 放完整总览、工作流规范、长文 skill 源、skill bundle、模板镜像和索引镜像
 - `.claude/skills/`
   - 放运行时可识别 skill 包
   - 每个 skill 一个目录，每个目录一个 `SKILL.md`
@@ -99,7 +99,7 @@ Claude Code 推荐优先转化到项目根下的 `.claude/`。如果团队不使
 
 ## 8. Adapter Contract
 
-- 读取：`packs/official-ai-video/`、`project.config.yaml` 和项目已启用步骤文件；研究模式包含 Step 0 到 Step 6，剧本模式包含 Step 1 到 Step 6。
+- 读取：`packs/official-ai-video/`、`project.config.yaml` 和项目已启用步骤文件；研究模式包含 Step 0 到 Step 7，剧本模式包含 Step 1 到 Step 7。
 - 写入：`CLAUDE.md` 根入口、`.claude/skills/` 技能入口、`.claude/commands/ai-video-workflow.md` 命令入口和 `.claude/ai-video-workflow/` 完整运行镜像。
 - 运行镜像包括：`WORKFLOW_OVERVIEW.md`、`workflow/`、`skills/`、`skill-bundles/`、`templates/` 和 `indexes/`。
 - 同步方向：`runtime-mirror`。

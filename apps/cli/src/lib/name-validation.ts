@@ -30,6 +30,7 @@ const windowsReservedNames = new Set([
 const controlCharacterPattern = /[\u0000-\u001f\u007f]/;
 const invisibleCharacterPattern = /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/;
 const pathSeparatorPattern = /[\\/]/;
+const windowsForbiddenCharacterPattern = /[<>:"|?*]/;
 
 export function validateSafeDirectoryName(name: string, label: string): string {
   if (name.length === 0) {
@@ -46,6 +47,9 @@ export function validateSafeDirectoryName(name: string, label: string): string {
   }
   if (/^[A-Za-z]:/.test(name) || name.startsWith("\\\\") || name.startsWith("//") || path.win32.isAbsolute(name) || path.posix.isAbsolute(name)) {
     throw new CliUserError(`${label} must be a name, not an absolute path. Choose a parent directory separately.`);
+  }
+  if (windowsForbiddenCharacterPattern.test(name)) {
+    throw new CliUserError(`${label} must not contain Windows forbidden characters (< > : " | ? *).`);
   }
   if (name.endsWith(".") || name.endsWith(" ")) {
     throw new CliUserError(`${label} must not end with a dot or space.`);

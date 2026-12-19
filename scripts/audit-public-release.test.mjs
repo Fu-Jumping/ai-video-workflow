@@ -1,0 +1,220 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { auditPublicRelease, REGISTERED_ASSETS, resolveGitBinary } from "./audit-public-release.mjs";
+
+const tempDirs = [];
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function createTempRepo(files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "avw-pub-audit-"));
+  tempDirs.push(dir);
+  const gitBin = resolveGitBinary();
+  execFileSync(gitBin, ["init", "-q"], { cwd: dir });
+  execFileSync(gitBin, ["config", "core.autocrlf", "false"], { cwd: dir });
+  const paths = [];
+  for (const [relPath, content] of Object.entries(files)) {
+    const absPath = path.join(dir, ...relPath.split("/"));
+    fs.mkdirSync(path.dirname(absPath), { recursive: true });
+    fs.writeFileSync(absPath, content);
+    paths.push(relPath);
+  }
+  execFileSync(gitBin, ["add", "-f", "--", ...paths], { cwd: dir });
+  return dir;
+}
+
+describe("audit-public-release (PUB-01 ~ PUB-07)", () => {
+  test("clean repo with valid docs, registered assets, and synthetic test placeholders passes", () => {
+    const dir = createTempRepo({
+      ".gitignore": [".avw/", ".libtv/", "docs/" + "local-only/"].join("\n"),
+      "README.md": "# Title\n\nSee [Guide](docs/zh/guide.md).\n",
+      "docs/zh/guide.md": [
+        "# Guide",
+        "",
+        "Rule example in inline code: `file://` and `vscode://`.",
+        "",
+        "```bash",
+        "echo '[ignore](file:///tmp/in-code-fence.md)'",
+        "```",
+        "",
+        "Valid link: [Target](./target.md).",
+      ].join("\n"),
+      "docs/zh/target.md": "# Target\n",
+      "src/mcp.ts": 'export const uri = "ai-video-workflow://project/summary";\n',
+      "tests/settings.test.ts": [
+        'const win = "C:\\\\' + 'Users\\\\u\\\\AppData\\\\Roaming";',
+        'const nix = "/home/" + "u/.config";',
+        'const url = "https://user:pass@" + "api.deepseek.example/v1";',
+      ].join("\n"),
+      "apps/desktop/src/ui/assets/all-references-fan.png": Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, true);
+    assert.equal(res.blocking.length, 0);
+    assert.equal(res.deferred.length, 0);
+  });
+
+  test("PUB-01 blocks machine-local paths in source/docs and non-placeholder usernames in tests", () => {
+    const dir = createTempRepo({
+      "src/a.ts": 'export const p = "E:\\\\' + 'software\\\\media";\n',
+      "src/b.ts": 'export const h = "/Users/' + 'alice/workspace";\n',
+      "src/c.ts": 'export const app = "AppData\\\\' + 'Local\\\\JianyingPro";\n',
+      "src/d.ts": 'export const u = "C:\\\\' + 'Users\\\\u\\\\AppData\\\\Roaming";\n',
+      "tests/bad.test.ts": 'const realUser = "C:\\\\' + 'Users\\\\alice\\\\AppData\\\\Local";\n',
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const rules = res.blocking.filter((f) => f.rule === "PUB-01");
+    assert.equal(rules.length >= 5, true);
+    assert.deepEqual(
+      new Set(rules.map((f) => f.file)),
+      new Set(["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts", "tests/bad.test.ts"])
+    );
+  });
+
+  test("PUB-02 blocks private blacklist references and tracked .avw/.libtv paths while honoring whitelist", () => {
+    const dir = createTempRepo({
+      ".gitignore": [".avw/", ".libtv/", "docs/" + "local-only/"].join("\n"),
+      "packs/official-ai-video/checks/link-rules.yaml": 'forbiddenPrefixes:\n  - "file://"\n',
+      "src/bad1.ts": 'const r = "docs/' + 'local-only/secret.md";\n',
+      "src/bad2.ts": 'const r = "Echo' + 'Frame";\n',
+      "src/bad3.ts": 'const r = "Mi' + 'mosa";\n',
+      ".avw/state.json": "{}\n",
+      ".libtv/state.json": "{}\n",
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const pub02 = res.blocking.filter((f) => f.rule === "PUB-02");
+    assert.deepEqual(
+      new Set(pub02.map((f) => f.file)),
+      new Set(["src/bad1.ts", "src/bad2.ts", "src/bad3.ts", ".avw/state.json", ".libtv/state.json"])
+    );
+  });
+
+  test("PUB-03 blocks tokens, private keys, and real credential URLs while allowing placeholder hosts", () => {
+    const dir = createTempRepo({
+      "src/secrets.ts": [
+        'const a = "' + "sk-" + "A1b2C3d4E5f6G7h8I9j0K1" + '";',
+        'const b = "' + "AIza" + "SyB1234567890abcdefghijklmnopqr" + '";',
+        'const c = "' + "ghp_" + "A1b2C3d4E5f6G7h8I9j0" + '";',
+        'const d = "' + "-----BEGIN " + "PRIVATE KEY-----" + '";',
+        'const e = "https://admin:pass123@' + 'internal-gateway.company.com/api";',
+      ].join("\n"),
+      "tests/placeholders.test.ts": [
+        'const u1 = "https://user:pass@' + '127.0.0.1:8080/v1";',
+        'const u2 = "https://user:pass@' + 'localhost/v1";',
+        'const u3 = "https://user:pass@' + 'example.com/v1";',
+        'const u4 = "https://user:pass@' + 'gw.invalid/v1";',
+      ].join("\n"),
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const pub03 = res.blocking.filter((f) => f.rule === "PUB-03");
+    assert.equal(pub03.length, 5);
+    assert.equal(pub03.every((f) => f.file === "src/secrets.ts"), true);
+  });
+
+  test("PUB-04 blocks precompiled binaries and internal stage docs", () => {
+    const dir = createTempRepo({
+      "apps/cli/vendor/tool.exe": Buffer.from([0x4d, 0x5a]),
+      "FIX_PLAN.md": "# Internal\n",
+      "apps/desktop/docs/manual.md": "# Internal\n",
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const pub04 = res.blocking.filter((f) => f.rule === "PUB-04");
+    assert.deepEqual(
+      new Set(pub04.map((f) => f.file)),
+      new Set(["apps/cli/vendor/tool.exe", "FIX_PLAN.md", "apps/desktop/docs/manual.md"])
+    );
+  });
+
+  test("PUB-05 blocks unhashed remote pipe install scripts except scanner and self-test", () => {
+    const dir = createTempRepo({
+      "src/install.ts": [
+        'const ps = "Invoke-WebRequest https://x.test/a.ps1 | Invoke-' + 'Expression";',
+        'const sh = "curl -fsSL https://x.test/a.sh | ' + 'bash";',
+      ].join("\n"),
+      "scripts/audit-public-release.mjs": '// scanner itself: Invoke-' + 'Expression\n',
+      "scripts/audit-public-release.test.mjs": '// test itself: Invoke-' + 'Expression\n',
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const pub05 = res.blocking.filter((f) => f.rule === "PUB-05");
+    assert.equal(pub05.length, 2);
+    assert.equal(pub05.every((f) => f.file === "src/install.ts"), true);
+  });
+
+  test("PUB-06 blocks forbidden link schemes and missing local doc targets", () => {
+    const dir = createTempRepo({
+      "docs/zh/index.md": [
+        "[missing](./not-found.md)",
+        "[file](file:///C:/foo.md)",
+        "[ide](vscode://file/foo.md)",
+        "[cursor](cursor://file/foo.md)",
+        "[priv](../local-only/secret.md)",
+      ].join("\n"),
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const pub06 = res.blocking.filter((f) => f.rule === "PUB-06");
+    assert.equal(pub06.length, 5);
+  });
+
+  test("PUB-07 blocks unregistered media/font assets and allows registered assets", () => {
+    const registeredKey = Object.keys(REGISTERED_ASSETS)[0];
+    const dir = createTempRepo({
+      [registeredKey]: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+      "docs/zh/new-unregistered.png": Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+      "apps/desktop/src/ui/custom.woff2": Buffer.from([0x77, 0x4f, 0x46, 0x32]),
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const pub07 = res.blocking.filter((f) => f.rule === "PUB-07");
+    assert.deepEqual(
+      new Set(pub07.map((f) => f.file)),
+      new Set(["docs/zh/new-unregistered.png", "apps/desktop/src/ui/custom.woff2"])
+    );
+  });
+
+  test("default mode defers AGENTS.md and docs/context-engineering/** while --strict blocks them", () => {
+    const dir = createTempRepo({
+      "AGENTS.md": 'local link: docs/' + 'local-only/plan.md\n',
+      "docs/context-engineering/00-project-context.md": 'path: E:\\\\' + 'develop-G\\\\demo\n',
+    });
+
+    const defaultRes = auditPublicRelease({ rootDir: dir, strict: false });
+    assert.equal(defaultRes.ok, true);
+    assert.equal(defaultRes.blocking.length, 0);
+    assert.equal(defaultRes.deferred.length, 2);
+
+    const strictRes = auditPublicRelease({ rootDir: dir, strict: true });
+    assert.equal(strictRes.ok, false);
+    assert.equal(strictRes.deferred.length, 0);
+    assert.equal(strictRes.blocking.length, 2);
+
+    const scriptPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "audit-public-release.mjs");
+    const defaultCli = execFileSync(process.execPath, [scriptPath, "--root", dir], { encoding: "utf8" });
+    assert.match(defaultCli, /\[PASS\]/);
+    assert.throws(() => {
+      execFileSync(process.execPath, [scriptPath, "--root", dir, "--strict"], { stdio: "pipe" });
+    });
+  });
+});

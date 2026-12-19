@@ -15,8 +15,7 @@ export interface LibTvStoryboardBindings {
 }
 
 /**
- * 生成准备计划。旧格式项目与原来完全一致；内容树模式额外带 storyboards，
- * 用来说明「这张关键帧属于哪一段」。
+ * 生成准备计划：内容树模式额外带 storyboards，用来说明「这张关键帧属于哪一段」。
  */
 export type LibTvPlanWithStoryboards = LibTvPlan & { storyboards?: LibTvStoryboardBindings };
 
@@ -30,7 +29,7 @@ export function videoBindingKey(item: { groupId: string; shotId: string }): stri
 
 async function readStoryboardBindings(projectRoot: string): Promise<LibTvStoryboardBindings | undefined> {
   const resolution = await resolveContentMode(projectRoot);
-  if (resolution.mode !== "content-tree") {
+  if (!resolution.supported || resolution.mode !== "content-tree" || !resolution.contentRootExists) {
     return undefined;
   }
   const tree = await buildContentTree(projectRoot);

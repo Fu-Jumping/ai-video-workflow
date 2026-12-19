@@ -1,0 +1,211 @@
+// 参考图跨步直派：
+// - 设为定妆（Step 2）：0 额度免二审直接写入 accepted+selected（锁定 sha256 与 POSIX 相对路径）；
+// - 设为关键帧（Step 4）：0 额度直接写入关键帧 MediaRecord accepted+selected；
+// - 挂载到镜头参考槽位（Step 5 / 自由创作台）：绑定 mountedSha256 快照隔离。
+import { mkdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import {
+  canonicalMediaObjectId,
+  describeMediaFile,
+  formatMediaCandidate,
+  formatMediaVersion,
+  mediaLibraryDirectory,
+  readMediaRecord,
+  writeMediaRecord,
+  type MediaCandidateRecord,
+  type MediaIdentity,
+  type MediaRecord,
+} from "ai-video-workflow/lib/media-records";
+
+import { atomicWriteFile } from "../project/atomic-write.js";
+import { withProjectWriteLock } from "../project/project-write-lock.js";
+import { adoptReferenceAsSetting, type SettingMediaKind } from "../project/setting-media.js";
+import { detectImageContainer } from "./dedupe.js";
+import { bindReferenceUsage, isSafeProjectFilePresent, readReferencesIndex, toReferenceViewItem } from "./library.js";
+import type { ReferenceViewItem } from "./types.js";
+
+export type AssignReferenceInput =
+  | {
+      referenceId: string;
+      cropId?: string;
+      targetType: "setting";
+      kind: SettingMediaKind;
+      stableId: string;
+      note?: string;
+    }
+  | {
+      referenceId: string;
+      cropId?: string;
+      targetType: "keyframe";
+      shotId: string;
+      purpose?: string;
+      note?: string;
+    }
+  | {
+      referenceId: string;
+      cropId?: string;
+      targetType: "shot" | "video" | "freeform";
+      targetId: string;
+      slotIndex?: number;
+    };
+
+export type AssignReferenceResult =
+  | {
+      ok: true;
+      targetType: AssignReferenceInput["targetType"];
+      mountedSha256: string;
+      relativePath: string;
+      creditsUsed: 0;
+      item: ReferenceViewItem;
+      extra?: Record<string, unknown>;
+    }
+  | { ok: false; code: string; message: string };
+
+export async function assignReferenceToTarget(
+  projectRoot: string,
+  input: AssignReferenceInput,
+): Promise<AssignReferenceResult> {
+  const index = await readReferencesIndex(projectRoot);
+  const refItem = index.items.find((entry) => entry.id === input.referenceId);
+  if (refItem === undefined) {
+    return { ok: false, code: "reference-not-found", message: `未找到参考图：${input.referenceId}` };
+  }
+
+  let sourceRelPath = refItem.relativePath;
+  let mountedSha256 = refItem.sha256;
+  if (input.cropId) {
+    const crop = refItem.crops.find((c) => c.id === input.cropId);
+    if (crop === undefined) {
+      return { ok: false, code: "crop-not-found", message: `未找到指定局部裁切记录：${input.cropId}` };
+    }
+    sourceRelPath = crop.relativePath;
+    mountedSha256 = crop.sha256;
+  }
+
+  const present = await isSafeProjectFilePresent(projectRoot, sourceRelPath);
+  if (!present.present || present.absolutePath === undefined) {
+    return { ok: false, code: "reference-file-missing", message: "所选参考图文件当前在磁盘缺失，请先重连原图。" };
+  }
+  const actualDesc = await describeMediaFile(present.absolutePath);
+  if (actualDesc !== undefined) {
+    mountedSha256 = actualDesc.sha256;
+  }
+
+  if (input.targetType === "setting") {
+    const adopted = await adoptReferenceAsSetting(projectRoot, {
+      kind: input.kind,
+      stableId: input.stableId,
+      sourceRelativePath: sourceRelPath,
+      note: input.note ?? refItem.sourceNote,
+    });
+    if (!adopted.ok) return adopted;
+    const updatedItem = await bindReferenceUsage(projectRoot, refItem.id, {
+      targetType: "setting",
+      targetId: `${input.kind}:${input.stableId}`,
+      kind: input.kind,
+      mountedSha256: adopted.sha256,
+      ...(input.cropId === undefined ? {} : { cropId: input.cropId }),
+      boundAt: new Date().toISOString(),
+    });
+    return {
+      ok: true,
+      targetType: "setting",
+      mountedSha256: adopted.sha256,
+      relativePath: adopted.adoptedRelativePath,
+      creditsUsed: 0,
+      item: await toReferenceViewItem(projectRoot, updatedItem ?? refItem),
+      extra: { brief: adopted.brief },
+    };
+  }
+
+  if (input.targetType === "keyframe") {
+    const imageBytes = await readFile(present.absolutePath);
+    const format = detectImageContainer(imageBytes);
+    if (format === null) {
+      return { ok: false, code: "invalid-media-format", message: "关键帧参考必须是合法的 PNG、JPEG 或 WEBP 图片。" };
+    }
+    const ext = format === "jpeg" ? ".jpg" : `.${format}`;
+    const canonicalShot = canonicalMediaObjectId(input.shotId);
+    const purpose = input.purpose?.trim() || "关键帧-01";
+    const identity: MediaIdentity = { category: "keyframe", objectId: canonicalShot, purpose };
+
+    const adoptedInfo = await withProjectWriteLock(projectRoot, async () => {
+      const previous = await readMediaRecord(projectRoot, identity);
+      const maxVersion = (previous?.candidates ?? []).reduce((m, c) => Math.max(m, c.version), 0);
+      const version = maxVersion + 1;
+      const candidateNumber = 1;
+      const fileName = `${canonicalShot}_${purpose}_${formatMediaVersion(version)}_${formatMediaCandidate(candidateNumber)}${ext}`;
+      const libDirRel = mediaLibraryDirectory(canonicalShot);
+      const relPosix = `${libDirRel}/${fileName}`.replaceAll("\\", "/");
+      const targetAbs = path.join(projectRoot, libDirRel, fileName);
+      await mkdir(path.dirname(targetAbs), { recursive: true });
+      await atomicWriteFile(targetAbs, imageBytes, { mediaKind: format, allowedRoot: projectRoot });
+      const described = await describeMediaFile(targetAbs);
+      if (described === undefined || described.bytes <= 0) {
+        throw new Error("直设关键帧文件落盘后校验失败。");
+      }
+      const now = new Date().toISOString();
+      const candidates: MediaCandidateRecord[] = [
+        ...(previous?.candidates ?? []).map((item) => ({ ...item, selected: false })),
+        {
+          version,
+          candidate: candidateNumber,
+          fileName,
+          relativePath: relPosix,
+          platformStatus: "completed",
+          downloadStatus: "downloaded",
+          reviewStatus: "accepted",
+          selected: true,
+          bytes: described.bytes,
+          sha256: described.sha256,
+          note: input.note?.trim() || "自带参考图设为关键帧（0 额度免二审）",
+        },
+      ];
+      const record: MediaRecord = {
+        identity,
+        displayName: previous?.displayName ?? `${canonicalShot}·${purpose}`,
+        source: previous?.source ?? "imported",
+        currentSelection: fileName,
+        candidates,
+        createdAt: previous?.createdAt ?? now,
+        updatedAt: now,
+      };
+      await writeMediaRecord(projectRoot, record);
+      return { relPosix, sha256: described.sha256, version, candidate: candidateNumber };
+    });
+
+    const updatedItem = await bindReferenceUsage(projectRoot, refItem.id, {
+      targetType: "keyframe",
+      targetId: canonicalShot,
+      mountedSha256: adoptedInfo.sha256,
+      ...(input.cropId === undefined ? {} : { cropId: input.cropId }),
+      boundAt: new Date().toISOString(),
+    });
+    return {
+      ok: true,
+      targetType: "keyframe",
+      mountedSha256: adoptedInfo.sha256,
+      relativePath: adoptedInfo.relPosix,
+      creditsUsed: 0,
+      item: await toReferenceViewItem(projectRoot, updatedItem ?? refItem),
+      extra: { version: adoptedInfo.version, candidate: adoptedInfo.candidate },
+    };
+  }
+
+  const updatedItem = await bindReferenceUsage(projectRoot, refItem.id, {
+    targetType: input.targetType,
+    targetId: input.targetId,
+    slotIndex: input.slotIndex,
+    mountedSha256,
+    ...(input.cropId === undefined ? {} : { cropId: input.cropId }),
+    boundAt: new Date().toISOString(),
+  });
+  return {
+    ok: true,
+    targetType: input.targetType,
+    mountedSha256,
+    relativePath: sourceRelPath.replaceAll("\\", "/"),
+    creditsUsed: 0,
+    item: await toReferenceViewItem(projectRoot, updatedItem ?? refItem),
+  };
+}

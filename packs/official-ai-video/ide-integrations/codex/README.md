@@ -20,7 +20,7 @@
   - 放 Codex 可识别的 skill 运行包
   - 目录形式固定为 `.codex/skills/<skill>/SKILL.md`
 - `.codex/ai-video-workflow/`
-  - 放详细总览、初始化指南、索引、模板、长文 skill 源和 skill bundle 镜像
+  - 放详细总览、工作流规范（`workflow/`）、索引、模板、长文 skill 源和 skill bundle 镜像
 
 `.codex/` 是 Codex 在当前项目中的原生运行目录。若规则不落到 `.codex/` 下的有效入口，不能假设 Codex 会稳定按项目规则运行。
 
@@ -47,6 +47,7 @@
 - `.codex/repo-context.md` <- 项目级 `project.config.yaml` 或实际项目映射
 - `.codex/skills/<skill>/SKILL.md` <- `packs/official-ai-video/skills/<skill>/SKILL.md`
 - `.codex/ai-video-workflow/WORKFLOW_OVERVIEW.md` <- `WORKFLOW_OVERVIEW.md`
+- `.codex/ai-video-workflow/workflow/` <- `packs/official-ai-video/workflow/*`
 - `.codex/ai-video-workflow/skills/` <- `packs/official-ai-video/skills-longform/*`
 - `.codex/ai-video-workflow/skill-bundles/` <- `packs/official-ai-video/skills/*`
 - `.codex/ai-video-workflow/templates/` <- `packs/official-ai-video/templates/*`
@@ -61,11 +62,12 @@
 
 ## 5.0 Adapter Contract
 
-- 读取：`packs/official-ai-video/`、`project.config.yaml` 和项目已启用步骤文件；研究模式包含 Step 0 到 Step 6，剧本模式包含 Step 1 到 Step 6。
-- 写入：`.codex/ai-video-workflow/` 完整运行镜像和 `.codex/skills/` 技能入口。
+- 读取：`packs/official-ai-video/`、`project.config.yaml` 和项目已启用步骤文件；研究模式包含 Step 0 到 Step 7，剧本模式包含 Step 1 到 Step 7。
+- 写入：`.codex/ai-video-workflow/` 完整运行镜像（含 `workflow/`、`skills/`、`skill-bundles/`、`templates/`、`indexes/` 与 `WORKFLOW_OVERVIEW.md`）和 `.codex/skills/` 技能入口。
 - 同步方向：`runtime-mirror`。
 - 事实源：`project-step-files`，而不是 `.codex/` 运行镜像。
 - 不能写入：源 Step 文件、生成的 Obsidian 投影文件、用户 `.obsidian/` 配置或绝对路径链接。
+- 集中推审与返修：外部改稿完成后先跑 `content assemble` 与 `verify`，再运行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送到桌面端集中审核；若导演发起「提修改」，先读 `文档/智能体工作区/待返修批注.md` 修订后重推。
 - 验证：`ai-video-workflow verify --project <path> --ide codex`。
 
 ## 5.1 职责分配
@@ -80,7 +82,7 @@
   - 放运行时可识别 skill 包
   - 每个 skill 一个目录，每个目录一个 `SKILL.md`
 - `.codex/ai-video-workflow/`
-  - 放完整总览、初始化指南、长文 skill 源、skill bundle、模板镜像和索引镜像
+  - 放完整总览、工作流规范（`workflow/`）、长文 skill 源、skill bundle、模板镜像和索引镜像
 
 ## 5.2 镜像策略
 
@@ -96,8 +98,8 @@
 1. 若目标是正式启用 Codex 工作流，必须创建 `.codex/`，并把运行摘要与详细镜像转化进去
 2. 在 `.codex/` 未建立前，不应假设 Codex 会自动按该分发包识别项目规则
 3. 若没有 `.codex/skills/<skill>/SKILL.md`，则不能视为目录化 skill 已正式启用
-3. `ai-video-workflow/` 在这时只能作为分发包和初始化参考，不是 Codex 的完整运行替代
-4. 转化完成后，应改为从 `.codex/` 入口继续执行
+4. `ai-video-workflow/` 在这时只能作为分发包和初始化参考，不是 Codex 的完整运行替代
+5. 转化完成后，应改为从 `.codex/` 入口继续执行
 
 ## 7. 最小入口建议
 

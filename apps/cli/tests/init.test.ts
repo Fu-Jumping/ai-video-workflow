@@ -295,7 +295,7 @@ describe("createProject", () => {
     expect(readme).toContain("00_前期研究/00_研究总览.md");
     expect(readme).toContain("01_概念策划/剧本.md");
     expect(readme).toContain("_views/obsidian/");
-    expect(readme).toContain("只是参考模板");
+    expect(readme).toContain("只是初始化时的参考模板");
 
     const imagePromptTemplate = await fs.readFile(path.join(projectRoot, "04_图片提示词", "镜头组-001", "图片提示词.md"), "utf8");
     expect(imagePromptTemplate).toContain("参考模板，不是执行文件");

@@ -21,6 +21,8 @@ async function seedWorkflowProject(projectRoot: string, ide = "codex"): Promise<
   await fs.writeFile(
     path.join(projectRoot, "project.config.yaml"),
     [
+      "formatVersion: 1",
+      'minAppVersion: "0.1.0"',
       "pack: official-ai-video",
       `ide: ${ide}`,
       "platforms:",
@@ -30,7 +32,9 @@ async function seedWorkflowProject(projectRoot: string, ide = "codex"): Promise<
       "    default: runway",
       "workflow:",
       "  enhanced_flow:",
-      "    enabled: true"
+      "    enabled: true",
+      "content:",
+      "  format_version: 1"
     ].join("\n"),
     "utf8"
   );
@@ -56,10 +60,9 @@ async function listTextRuntimeFiles(root: string, current = root): Promise<strin
 async function expectSharedAgentWorkspace(projectRoot: string): Promise<void> {
   await expect(fs.pathExists(path.join(projectRoot, "AGENTS.md"))).resolves.toBe(true);
   await expect(fs.pathExists(path.join(projectRoot, "文档", "智能体工作区", "入口说明.md"))).resolves.toBe(true);
-  await expect(fs.pathExists(path.join(projectRoot, "文档", "智能体工作区", "边界说明.md"))).resolves.toBe(true);
-  await expect(fs.pathExists(path.join(projectRoot, "文档", "智能体工作区", "智能体交接.md"))).resolves.toBe(true);
-  await expect(fs.pathExists(path.join(projectRoot, "文档", "智能体工作区", "安全边界.md"))).resolves.toBe(true);
-  await expect(fs.pathExists(path.join(projectRoot, "文档", "智能体工作区", "平台矩阵.md"))).resolves.toBe(true);
+  await expect(fs.pathExists(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"))).resolves.toBe(true);
+  await expect(fs.pathExists(path.join(projectRoot, "文档", "智能体工作区", "边界说明.md"))).resolves.toBe(false);
+  await expect(fs.pathExists(path.join(projectRoot, "文档", "智能体工作区", "入口协调.md"))).resolves.toBe(false);
 
   const agents = await fs.readFile(path.join(projectRoot, "AGENTS.md"), "utf8");
   expect(agents).toContain("ai-video-workflow 共享智能体入口");
@@ -88,6 +91,11 @@ async function expectSharedAgentWorkspace(projectRoot: string): Promise<void> {
   expect(sharedReadme).toContain("00_前期研究");
   expect(sharedReadme).toContain("01_概念策划");
   expect(sharedReadme).toContain("07_发布物料");
+
+  const boundaryDoc = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"), "utf8");
+  expect(boundaryDoc).toContain("ai-video-workflow 共享智能体工作区");
+  expect(boundaryDoc).toContain("平台记忆不是项目事实源");
+  expect(boundaryDoc).toContain("project-step-files");
 }
 
 function countOccurrences(content: string, value: string): number {
@@ -380,7 +388,7 @@ describe("syncProject", () => {
     await expect(fs.readFile(path.join(projectRoot, "SOUL.md"), "utf8")).resolves.toBe("# Custom Soul\n");
     await expect(fs.readFile(path.join(projectRoot, "USER.md"), "utf8")).resolves.toBe("# Custom User\n");
     await expect(fs.readFile(path.join(projectRoot, "memory", "README.md"), "utf8")).resolves.toBe("# Custom Memory\n");
-    await expect(fs.pathExists(path.join(projectRoot, "文档", "智能体工作区", "边界说明.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"))).resolves.toBe(true);
 
     const generatedCommand = await fs.readFile(path.join(projectRoot, ".claude", "commands", "ai-video-workflow.md"), "utf8");
     expect(generatedCommand).toContain("AGENTS.md");
@@ -407,12 +415,43 @@ describe("syncProject", () => {
     });
 
     await expect(fs.readFile(path.join(projectRoot, "AGENTS.md"), "utf8")).resolves.toBe("# Custom Agents\n\nRead SOUL.md first.\n");
-    const reconciliation = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "入口协调.md"), "utf8");
+    const reconciliation = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"), "utf8");
     expect(reconciliation).toContain("标记：ai-video-workflow 共享智能体工作区。");
     expect(reconciliation).toContain("## ai-video-workflow");
     expect(reconciliation).toContain("SOUL.md");
     expect(reconciliation).toContain("USER.md");
     expect(reconciliation).toContain("memory/");
+  });
+
+  test("preserves existing legacy 6-file shared workspace without injecting 边界与交接.md", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-legacy-workspace-"));
+    tempRoots.push(root);
+    const projectRoot = path.join(root, "legacy-workspace-project");
+    await seedWorkflowProject(projectRoot);
+    const workspaceDir = path.join(projectRoot, "文档", "智能体工作区");
+    await fs.ensureDir(workspaceDir);
+    const legacyFiles = [
+      "入口说明.md",
+      "边界说明.md",
+      "智能体交接.md",
+      "安全边界.md",
+      "平台矩阵.md",
+      "入口协调.md"
+    ];
+    for (const file of legacyFiles) {
+      await fs.writeFile(path.join(workspaceDir, file), `# ${file}\n`, "utf8");
+    }
+
+    await syncProject({
+      repoRoot: path.resolve(__dirname, "../../.."),
+      projectRoot,
+      ide: "codex",
+      pack: "official-ai-video"
+    });
+
+    const afterFiles = (await fs.readdir(workspaceDir)).sort();
+    expect(afterFiles).toEqual([...legacyFiles].sort());
+    await expect(fs.pathExists(path.join(workspaceDir, "边界与交接.md"))).resolves.toBe(false);
   });
 
   test("refuses to sync a missing project root", async () => {

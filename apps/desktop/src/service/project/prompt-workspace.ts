@@ -1,0 +1,3768 @@
+// Step 4 关键帧提示词与 Step 5 视频提示词专属工作台服务端核心：
+// - 三态文件头分离指纹（<!-- avw:auto:hash=<currentSha256> mode=<auto|manual-locked> base=<upstreamAutoSha256> -->）与旧头兼容；
+// - 单镜/单帧覆盖项统一收口至 <projectRoot>/.avw/shot-overrides.json，绝不回写污染 Step 3 源文件；
+// - 写前必存 <projectRoot>/.avw/snapshots/prompts/ 轻快照并受 withProjectWriteLock + atomicWriteFile 保护；
+// - Step 4 三段 \n\n 拼装（中文 避免： vs Midjourney --no <ascii> --ar --stylize）与 1..4 关键帧平等增删；
+// - Step 5 四区块 \n\n + 动作行 \n、时长附带默认关、「全片默认风格限制」、声音三开关冲突预警、frames2video 锁定与 Step 4 未审门禁。
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+
+import {
+  TRANSITION_FRAMES_DIR,
+  DEFAULT_MAX_SHOT_SECONDS,
+  effectiveKeyframeMode,
+  effectiveMaxShotSeconds,
+  effectiveWorkflowProfile,
+} from "ai-video-workflow/lib/constants";
+import { extractBoundReferenceAssets } from "ai-video-workflow/lib/reference-assets";
+import {
+  assembleShotVideoPrompt,
+  buildContentTree,
+  shotCreativeDuration,
+  shotSortKey,
+  type ContentTree,
+  type ContentTreeShot,
+} from "ai-video-workflow/lib/content-tree";
+import {
+  buildCanvasExecutionCard,
+  collectShotNegativeConstraints,
+  loadMaterialIndex,
+  renderStep4File,
+  renderStep5File,
+  shotKeyframeIds,
+  shotReferenceAssets,
+  step4FileRelPath,
+  step5FileRelPath,
+  type MaterialIndex,
+} from "ai-video-workflow/lib/content-assemble";
+import {
+  buildNormalizedParams,
+  DEFAULT_IMAGE_MODEL_KEY,
+  DEFAULT_VIDEO_MODEL_KEY,
+  describeImageModel,
+  describeVideoModel,
+  evaluateSettingsRules,
+  findModelByKey,
+  getDefaultVideoMode,
+  getImageModeType,
+  getPrimaryDurationPropKey,
+  getVideoDurationSpec,
+  LIBTV_IMAGE_MODELS,
+  LIBTV_VIDEO_MODELS,
+  MODE_TYPE_LABELS,
+  resolveLegacyVideoModelKey,
+  validateModelSettings,
+  type CatalogModel,
+  type ImageCatalogModel,
+  type NormalizedProjectModelDefaults,
+  type VideoCatalogModel,
+} from "ai-video-workflow/lib/libtv/model-catalog";
+import {
+  estimateGenerationCredits,
+  getModelPricing,
+  MODEL_PRICING_UPDATED_AT,
+  type ModelPricingEntry,
+} from "ai-video-workflow/lib/libtv/model-pricing";
+import {
+  PROJECT_CONFIG_DEFAULTS,
+  readProjectConfig,
+  type ExtendedProjectConfig,
+  type ProjectStyleMode,
+} from "ai-video-workflow/lib/project-config";
+import { stripEntityRefSyntax } from "ai-video-workflow/lib/reference-assets";
+import {
+  canonicalMediaObjectId,
+  describeMediaFile,
+  mediaIdentityCanonicalKey,
+  mediaOutputDirectory,
+  resolveSafeProjectRelativePath,
+  videoPurpose,
+  type MediaCandidateRecord,
+  type MediaRecord,
+} from "ai-video-workflow/lib/media-records";
+import type { KeyframeMode, Platform, ProjectConfig, WorkflowProfile } from "ai-video-workflow/lib/types";
+
+import { resolveAvwSafePath, SNAPSHOTS_DIR_NAME } from "../persist/avw-paths.js";
+import { readMediaReviewStore, type MediaReviewRead } from "../persist/media-review-store.js";
+import { importReferenceAsset, isSafeProjectFilePresent, listReferences } from "../references/library.js";
+import type { ReferenceViewItem } from "../references/types.js";
+import { atomicWriteFile } from "./atomic-write.js";
+import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
+import {
+  readShotOverrides,
+  referenceSlotSchema,
+  tryAllocateProportionalDurations,
+  writeShotOverridesUnlocked,
+  type PromptOverrideMode,
+  type PromptReferenceSlot,
+  type ShotOverridesStore,
+  type ShotPromptOverrideEntry,
+  type SoundSubtitleConstraints,
+  type Step4KeyframeOverride,
+  type Step5VideoOverride,
+} from "./cascade-engine.js";
+import { DEFAULT_VIDEO_MODEL, videoDurationCapability } from "./model-duration.js";
+import { buildFilteredRecheckMap, type RecheckReason } from "./recheck.js";
+import { candidateFileInfo, mediaAssetViewOf, type MediaAssetView } from "./read-model.js";
+export type {
+  MediaAssetView,
+  PromptOverrideMode,
+  PromptReferenceSlot,
+  ShotOverridesStore,
+  ShotPromptOverrideEntry,
+  SoundSubtitleConstraints,
+  Step4KeyframeOverride,
+  Step5VideoOverride,
+};
+export { readShotOverrides };
+import { withProjectWriteLock } from "./project-write-lock.js";
+
+const FENCE = "```";
+const MAX_KEYFRAMES = 4;
+const PROMPT_SNAPSHOTS_SUBDIR = "prompts";
+
+const SEPARATED_HEADER_RE = /^<!--\s*avw:auto:hash=([0-9a-f]{64})\s+mode=(auto|manual-locked)\s+base=([0-9a-f]{64})\s*-->\r?\n?/u;
+const LEGACY_HEADER_RE = /^<!--\s*avw:auto:hash=([0-9a-f]{64})\s*-->\r?\n?/u;
+const LEGACY_FOOTER_RE = /(?:\r?\n|^)<!--\s*avw:auto:hash=([0-9a-f]{64})\s*-->\s*$/u;
+const CJK_TEST_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/u;
+
+export type PromptSyncState = "auto" | "manual-locked" | "manual-upstream-changed";
+
+export interface UnlinkedReferenceNotice {
+  token: string;
+  name: string;
+  kind: string;
+  message: string;
+  suggestedRoute: "#/settings" | "#/library";
+}
+
+export interface ModelValidationSummary {
+  valid: boolean;
+  reason?: string;
+  errorCode?: string;
+}
+
+export interface PromptCandidateAssetView extends MediaAssetView {
+  relativePath: string;
+}
+
+export interface Step4KeyframeView {
+  id: string;
+  no: string;
+  segmentNumber: number;
+  moment: string;
+  relPath: string;
+  fileExists: boolean;
+  isCustomAdded: boolean;
+  syncState: PromptSyncState;
+  autoUpdatedFromUpstream: boolean;
+  fileSha256: string | null;
+  storedBaseSha256: string | null;
+  upstreamBaseSha256: string;
+  modelKey: string;
+  modeType: string;
+  platform: "gpt-image-2" | "midjourney";
+  params: Record<string, unknown>;
+  validCounts: number[];
+  ruleNotices: string[];
+  modelValidation: ModelValidationSummary;
+  isOverridden: boolean;
+  recheckReasons: RecheckReason[];
+  avoidMode: PromptOverrideMode;
+  avoidTerms: string[];
+  avoidTermsEn: string[];
+  projectDefaultAvoidTerms: string[];
+  turnaroundKeepWhiteBg: boolean;
+  referenceOrder: PromptReferenceSlot[];
+  unlinkedRefs: UnlinkedReferenceNotice[];
+  leadText: string;
+  visualBody: string;
+  avoidTail: string;
+  assembledPrompt: string;
+  upstreamText: string;
+  manualText: string;
+  wordCount: number;
+  warnings: string[];
+  shotSize?: string;
+  camera?: string;
+  canvasCardText?: string;
+  negativeConstraints?: string[];
+  negativeConstraintsText?: string;
+  copyablePromptSection?: string;
+  candidates: PromptCandidateAssetView[];
+}
+
+export interface Step4ShotWorkspaceView {
+  shotId: string;
+  shotNumberLabel?: string;
+  sceneId: string;
+  groupId: string;
+  sceneName?: string;
+  groupName?: string;
+  displayName: string;
+  activeKeyframeId: string;
+  isOverridden: boolean;
+  recheckReasons: RecheckReason[];
+  keyframes: Step4KeyframeView[];
+}
+
+export interface Step4WorkspaceView {
+  projectRoot: string;
+  projectName: string;
+  aspectRatio: string;
+  styleMode: ProjectStyleMode;
+  styleModeNotice: string;
+  turnaroundKeepWhiteBg: boolean;
+  projectDefaultAvoidTerms: string[];
+  defaultImageModelKey: string;
+  defaultImagePlatform: "gpt-image-2" | "midjourney";
+  defaultImageSettings: Record<string, unknown>;
+  pricingUpdatedAt: string;
+  workflowProfile?: WorkflowProfile;
+  keyframeMode?: KeyframeMode;
+  maxShotSeconds?: number;
+  libraryItems: ReferenceViewItem[];
+  shots: Step4ShotWorkspaceView[];
+}
+
+export interface Step5SegmentLine {
+  storyboardId: string;
+  number: number;
+  durationSeconds: number | null;
+  rawText: string;
+  renderedText: string;
+  shotSize?: string;
+  camera?: string;
+  movementType?: string;
+  movement?: string;
+  sound?: string;
+}
+
+export interface Step5KeyframeGateSummary {
+  passed: boolean;
+  total: number;
+  accepted: number;
+  unreviewedKeyframeIds: string[];
+  message: string;
+}
+
+export interface Step5TransitionFrameView {
+  fileName: string;
+  relPath: string;
+  token: string;
+  matchedShotIds: string[];
+  boundToCurrentShot?: boolean;
+}
+
+export interface Step5ShotWorkspaceView {
+  shotId: string;
+  shotNumberLabel?: string;
+  sceneId: string;
+  groupId: string;
+  sceneName?: string;
+  groupName?: string;
+  displayName: string;
+  relPath: string;
+  fileExists: boolean;
+  syncState: PromptSyncState;
+  autoUpdatedFromUpstream: boolean;
+  fileSha256: string | null;
+  storedBaseSha256: string | null;
+  upstreamBaseSha256: string;
+  modelKey: string;
+  modeType: string;
+  isFrames2Video: boolean;
+  frames2VideoNotice: string | null;
+  params: Record<string, unknown>;
+  validCounts: number[];
+  ruleNotices: string[];
+  modelValidation: ModelValidationSummary;
+  isOverridden: boolean;
+  recheckReasons: RecheckReason[];
+  targetDurationSeconds: number | null;
+  effectiveGenDurationSeconds: number | null;
+  durationDeltaSeconds: number | null;
+  proportionalDurations: number[];
+  durationAllocationError: string | null;
+  durationWarning: string | null;
+  includeSegmentDuration: boolean;
+  styleLimitMode: PromptOverrideMode;
+  styleLimit: string;
+  projectDefaultStyleLimit: string;
+  soundConstraints: SoundSubtitleConstraints;
+  soundConflicts: string[];
+  strippedImageFlags: string[];
+  referenceOrder: PromptReferenceSlot[];
+  unlinkedRefs: UnlinkedReferenceNotice[];
+  leadBinding: string;
+  overviewTask: string;
+  segments: Step5SegmentLine[];
+  tailStyle: string;
+  assembledPrompt: string;
+  upstreamText: string;
+  manualText: string;
+  wordCount: number;
+  warnings: string[];
+  keyframeGate: Step5KeyframeGateSummary;
+  canvasCardText?: string;
+  negativeConstraints?: string[];
+  negativeConstraintsText?: string;
+  copyablePromptSection?: string;
+  transitionFrames?: Step5TransitionFrameView[];
+  candidates: PromptCandidateAssetView[];
+}
+
+export interface Step5WorkspaceView {
+  projectRoot: string;
+  projectName: string;
+  aspectRatio: string;
+  styleMode: ProjectStyleMode;
+  styleModeNotice: string;
+  projectDefaultStyleLimit: string;
+  projectDefaultSoundConstraints: SoundSubtitleConstraints;
+  projectDefaultIncludeSegmentDuration: boolean;
+  defaultVideoModelKey: string;
+  defaultVideoSettings: Record<string, unknown>;
+  pricingUpdatedAt: string;
+  workflowProfile?: WorkflowProfile;
+  keyframeMode?: KeyframeMode;
+  maxShotSeconds?: number;
+  videoModelDisplayName?: string;
+  transitionFrames?: Step5TransitionFrameView[];
+  libraryItems: ReferenceViewItem[];
+  shots: Step5ShotWorkspaceView[];
+}
+
+export class PromptWorkspaceError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly httpStatus = 200,
+  ) {
+    super(message);
+    this.name = "PromptWorkspaceError";
+  }
+}
+
+export const resetShotOverrideInputSchema = z
+  .object({
+    shotId: z.string().min(1).max(120),
+    step: z.enum(["step4", "step5", "all"]).default("all"),
+    keyframeId: z.string().regex(/^keyframe-0[1-4]$/u).optional(),
+  })
+  .strict();
+
+export const step4PreviewInputSchema = z
+  .object({
+    shotId: z.string().min(1).max(120),
+    keyframeId: z.string().regex(/^keyframe-0[1-4]$/u),
+    modelKey: z.string().min(1).max(120).optional(),
+    platform: z.enum(["gpt-image-2", "midjourney"]).optional(),
+    params: z.record(z.string(), z.unknown()).optional(),
+    avoidMode: z.enum(["inherit", "override"]).optional(),
+    avoidTerms: z.array(z.string().max(120)).max(40).optional(),
+    avoidTermsEn: z.array(z.string().max(120)).max(40).optional(),
+    referenceOrder: z.array(referenceSlotSchema).max(20).optional(),
+    leadText: z.string().max(2_000).optional(),
+    visualBody: z.string().max(12_000).optional(),
+    assembledPrompt: z.string().max(16_000).optional(),
+    manualEdit: z.boolean().optional(),
+  })
+  .strict();
+
+export const step4SaveInputSchema = step4PreviewInputSchema;
+
+export const step4KeyframeAddInputSchema = z
+  .object({
+    shotId: z.string().min(1).max(120),
+    segmentNumber: z.number().int().min(1).max(6).default(1),
+    moment: z.string().max(500).default(""),
+  })
+  .strict();
+
+export const step4KeyframeDeleteInputSchema = z
+  .object({
+    shotId: z.string().min(1).max(120),
+    keyframeId: z.string().regex(/^keyframe-0[1-4]$/u),
+  })
+  .strict();
+
+export const step5PreviewInputSchema = z
+  .object({
+    shotId: z.string().min(1).max(120),
+    modelKey: z.string().min(1).max(120).optional(),
+    modeType: z.string().min(1).max(60).optional(),
+    params: z.record(z.string(), z.unknown()).optional(),
+    includeSegmentDuration: z.boolean().optional(),
+    styleLimitMode: z.enum(["inherit", "override"]).optional(),
+    styleLimit: z.string().max(1_000).optional(),
+    soundConstraints: z
+      .object({
+        keepAmbient: z.boolean(),
+        noMusic: z.boolean(),
+        noSubtitle: z.boolean(),
+      })
+      .strict()
+      .optional(),
+    referenceOrder: z.array(referenceSlotSchema).max(20).optional(),
+    leadBinding: z.string().max(4_000).optional(),
+    overviewTask: z.string().max(4_000).optional(),
+    segmentLines: z.array(z.string().max(4_000)).max(6).optional(),
+    tailStyle: z.string().max(4_000).optional(),
+    assembledPrompt: z.string().max(20_000).optional(),
+    manualEdit: z.boolean().optional(),
+  })
+  .strict();
+
+export const step5SaveInputSchema = step5PreviewInputSchema;
+
+export const promptConflictResolveInputSchema = z
+  .object({
+    shotId: z.string().min(1).max(120),
+    keyframeId: z.string().regex(/^keyframe-0[1-4]$/u).optional(),
+    action: z.enum(["merge", "reset-to-upstream", "acknowledge-upstream"]),
+    mergedPrompt: z.string().max(20_000).optional(),
+  })
+  .strict();
+
+export const promptPromoteCandidateInputSchema = z
+  .object({
+    shotId: z.string().min(1).max(120),
+    identityKey: z.string().min(1).max(200),
+    version: z.number().int().positive(),
+    candidate: z.number().int().positive(),
+    action: z.enum(["attach-as-ref", "save-to-library"]),
+    intent: z.enum(["character", "outfit", "scene_mood", "object_shape", "composition", "color_style"]).optional(),
+    strength: z.enum(["light", "balanced", "strict"]).optional(),
+    sourceNote: z.string().max(300).optional(),
+  })
+  .strict();
+
+function sha256(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function stripTrailingNewlines(value: string): string {
+  return value.replace(/\r?\n+$/u, "");
+}
+
+function normalizeNewlines(value: string): string {
+  return value.replace(/\r\n?/gu, "\n");
+}
+
+function toPosix(value: string): string {
+  return value.replace(/\\/gu, "/");
+}
+
+export function normalizeVideoModeType(modeType: string | undefined): string | undefined {
+  if (modeType === "first_last") return "frames2video";
+  return modeType;
+}
+
+export interface ParsedPromptFile {
+  kind: "separated" | "legacy" | "none";
+  recordedHash: string | null;
+  mode: "auto" | "manual-locked" | null;
+  base: string | null;
+  body: string;
+}
+
+export function parsePromptFileHeader(rawContent: string): ParsedPromptFile {
+  const normalized = normalizeNewlines(rawContent);
+  const sep = normalized.match(SEPARATED_HEADER_RE);
+  if (sep !== null) {
+    return {
+      kind: "separated",
+      recordedHash: sep[1]!,
+      mode: sep[2] as "auto" | "manual-locked",
+      base: sep[3]!,
+      body: stripTrailingNewlines(normalized.slice(sep[0].length)),
+    };
+  }
+  const leg = normalized.match(LEGACY_HEADER_RE);
+  if (leg !== null) {
+    return {
+      kind: "legacy",
+      recordedHash: leg[1]!,
+      mode: null,
+      base: null,
+      body: stripTrailingNewlines(normalized.slice(leg[0].length)),
+    };
+  }
+  const legTail = normalized.match(LEGACY_FOOTER_RE);
+  if (legTail !== null) {
+    return {
+      kind: "legacy",
+      recordedHash: legTail[1]!,
+      mode: null,
+      base: null,
+      body: stripTrailingNewlines(normalized.slice(0, legTail.index)),
+    };
+  }
+  return {
+    kind: "none",
+    recordedHash: null,
+    mode: null,
+    base: null,
+    body: stripTrailingNewlines(normalized),
+  };
+}
+
+export function formatPromptFileWithHeader(input: {
+  body: string;
+  mode: "auto" | "manual-locked";
+  baseSha256: string;
+}): string {
+  const cleanBody = stripTrailingNewlines(normalizeNewlines(input.body));
+  const bodyHash = sha256(cleanBody);
+  return `<!-- avw:auto:hash=${bodyHash} mode=${input.mode} base=${input.baseSha256} -->\n${cleanBody}\n`;
+}
+
+async function readTextIfPresent(filePath: string): Promise<string | null> {
+  try {
+    return await readFile(filePath, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function readExtendedConfigDefaults(config: ProjectConfig | null): {
+  aspectRatio: string;
+  styleMode: ProjectStyleMode;
+  styleModeNotice: string;
+  turnaroundKeepWhiteBg: boolean;
+  avoidTerms: string[];
+  videoStyleLimit: string;
+  videoNoMusic: boolean;
+  videoNoSubtitle: boolean;
+  videoKeepAmbient: boolean;
+  videoIncludeSegDuration: boolean;
+  defaultImageModelKey: string;
+  defaultVideoModelKey: string;
+  imageSettings: Record<string, unknown>;
+  videoSettings: Record<string, unknown>;
+  projDefaults: NormalizedProjectModelDefaults;
+} {
+  const ext = config as ExtendedProjectConfig | null;
+  const aspectRatio = ext?.aspect_ratio?.trim() || PROJECT_CONFIG_DEFAULTS.aspect_ratio;
+  const styleMode: ProjectStyleMode = ext?.style_mode === "reference" ? "reference" : PROJECT_CONFIG_DEFAULTS.style_mode;
+  const styleModeNotice =
+    styleMode === "reference"
+      ? "当前全片启用「参考图定风格（reference）」，提示词减少堆砌文字画风词，优先由已挂载风格参考图主导视觉统一。"
+      : "当前全片启用「纯文字风格控制（text）」，由全片默认风格限制句主导画风一致性。";
+  const turnaroundKeepWhiteBg = ext?.turnaround_keep_white_bg ?? PROJECT_CONFIG_DEFAULTS.turnaround_keep_white_bg;
+  const avoidTerms = readProjectDefaultAvoidTerms(config);
+  const videoStyleLimit = readProjectDefaultStyleLimit(config);
+  const videoNoMusic = ext?.video_no_music ?? PROJECT_CONFIG_DEFAULTS.video_no_music;
+  const videoNoSubtitle = ext?.video_no_subtitle ?? PROJECT_CONFIG_DEFAULTS.video_no_subtitle;
+  const videoKeepAmbient = ext?.video_keep_ambient ?? PROJECT_CONFIG_DEFAULTS.video_keep_ambient;
+  const videoIncludeSegDuration = ext?.video_include_seg_duration ?? PROJECT_CONFIG_DEFAULTS.video_include_seg_duration;
+  const defaultImageModelKey = config?.libtv?.image_model || DEFAULT_IMAGE_MODEL_KEY;
+  const defaultVideoModelKey = resolveLegacyVideoModelKey(config?.libtv?.video_model || DEFAULT_VIDEO_MODEL_KEY);
+  const imageSettings = { ...(config?.libtv?.image_settings ?? {}) };
+  const videoSettings = { ...(config?.libtv?.video_settings ?? {}) };
+
+  const projDefaults: NormalizedProjectModelDefaults = {
+    aspectRatio,
+    defaultVideoEnableSound: videoKeepAmbient,
+    ...(typeof imageSettings.resolution === "string" ? { defaultImageResolution: imageSettings.resolution } : {}),
+    ...(typeof videoSettings.resolution === "string" ? { defaultVideoResolution: videoSettings.resolution } : {}),
+    ...(typeof imageSettings.quality === "string" ? { defaultImageQuality: imageSettings.quality } : {}),
+    ...(typeof videoSettings.quality === "string" ? { defaultVideoQuality: videoSettings.quality } : {}),
+    ...(typeof imageSettings.background === "string" ? { defaultImageBackground: imageSettings.background } : {}),
+  };
+
+  return {
+    aspectRatio,
+    styleMode,
+    styleModeNotice,
+    turnaroundKeepWhiteBg,
+    avoidTerms,
+    videoStyleLimit,
+    videoNoMusic,
+    videoNoSubtitle,
+    videoKeepAmbient,
+    videoIncludeSegDuration,
+    defaultImageModelKey,
+    defaultVideoModelKey,
+    imageSettings,
+    videoSettings,
+    projDefaults,
+  };
+}
+
+async function savePromptSnapshotUnlocked(input: {
+  projectRoot: string;
+  step: "step4" | "step5";
+  relPath: string;
+  previousContent: string | null;
+}): Promise<string> {
+  const snapshotId = `${input.step}-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}.json`;
+  const snapshotAbs = resolveAvwSafePath(input.projectRoot, SNAPSHOTS_DIR_NAME, PROMPT_SNAPSHOTS_SUBDIR, snapshotId);
+  const payload = {
+    schemaVersion: 1,
+    step: input.step,
+    relPath: input.relPath,
+    existedBefore: input.previousContent !== null,
+    sha256Before: input.previousContent === null ? null : sha256(input.previousContent),
+    contentBefore: input.previousContent,
+    createdAt: new Date().toISOString(),
+  };
+  await atomicWriteFile(snapshotAbs, `${JSON.stringify(payload, null, 2)}\n`, { allowedRoot: input.projectRoot });
+  return toPosix(path.relative(input.projectRoot, snapshotAbs));
+}
+
+function splitTermList(value: string | string[] | undefined): string[] {
+  if (value === undefined) return [];
+  const raw = Array.isArray(value) ? value : [value];
+  const out: string[] = [];
+  for (const entry of raw) {
+    for (const part of entry.split(/[,，、;\n]+/u)) {
+      const cleaned = part.trim();
+      if (cleaned.length > 0 && !out.includes(cleaned)) out.push(cleaned);
+    }
+  }
+  return out;
+}
+
+function readProjectDefaultAvoidTerms(config: ProjectConfig | null): string[] {
+  const fromConfig = splitTermList(config?.image_avoid_words);
+  return fromConfig.length > 0 ? fromConfig : ["现代文字", "水印", "画面变形"];
+}
+
+function readProjectDefaultStyleLimit(config: ProjectConfig | null): string {
+  const ext = config as ExtendedProjectConfig | null;
+  const raw = config?.video_style_limit;
+  const fallback =
+    ext?.style_mode === "reference"
+      ? "以已挂载风格参考图为准保持全片光影质感与角色三视图特征"
+      : "保持全片统一光影质感与角色三视图特征";
+  if (raw === undefined) return fallback;
+  if (Array.isArray(raw)) {
+    const joined = raw.map((item) => item.trim()).filter(Boolean).join("；");
+    return joined || fallback;
+  }
+  return raw.trim() || fallback;
+}
+
+function defaultAspectRatio(config: ProjectConfig | null): string {
+  return config?.aspect_ratio?.trim() || "16:9";
+}
+
+function isMidjourneyPlatformOrModel(platform: string | undefined, modelKey: string | undefined): boolean {
+  const p = (platform ?? "").toLowerCase();
+  const m = (modelKey ?? "").toLowerCase();
+  return p === "midjourney" || m.includes("midjourney") || m.startsWith("mj-");
+}
+
+function stripCopyableAvoidTail(rawVisual: string): string {
+  return normalizeNewlines(rawVisual)
+    .replace(/\n*(?:避免[：:][^\n]*)$/u, "")
+    .replace(/\s+--no\s+[^\n]+(?:\s+--(?:ar|stylize|style|v)\s+\S+)*/gu, "")
+    .trim();
+}
+
+function sanitizeEnglishTerms(terms: readonly string[]): { clean: string[]; rejectedChinese: string[] } {
+  const clean: string[] = [];
+  const rejectedChinese: string[] = [];
+  for (const term of terms) {
+    const trimmed = term.trim();
+    if (!trimmed) continue;
+    if (CJK_TEST_RE.test(trimmed)) {
+      rejectedChinese.push(trimmed);
+      continue;
+    }
+    const ascii = trimmed.replace(/[^\x20-\x7e]/gu, "").trim();
+    if (ascii.length > 0 && !clean.includes(ascii)) clean.push(ascii);
+  }
+  return { clean, rejectedChinese };
+}
+
+export function extractCopyableSectionFromMd(mdBody: string): string | null {
+  const normalized = normalizeNewlines(mdBody);
+  const copyableMatch = normalized.match(/##\s+可复制提示词\s*\n+```(?:text)?\n([\s\S]*?)\n```/u);
+  if (copyableMatch !== null) return copyableMatch[1]!.trim();
+  const chineseMatch = normalized.match(/##\s+中文完整版本\s*\n+```(?:text)?\n([\s\S]*?)\n```/u);
+  if (chineseMatch !== null) return chineseMatch[1]!.trim();
+  return null;
+}
+
+function replaceCopyableSectionInMd(mdBody: string, newCopyable: string, newChineseFull?: string): string {
+  const normalized = normalizeNewlines(mdBody);
+  const cleanCopyable = stripTrailingNewlines(newCopyable);
+  let next = normalized.replace(
+    /(##\s+可复制提示词\s*\n+```(?:text)?\n)[\s\S]*?(\n```)/u,
+    (_match, prefix: string, suffix: string) => `${prefix}${cleanCopyable}${suffix}`,
+  );
+  if (newChineseFull !== undefined) {
+    const cleanChineseFull = stripTrailingNewlines(newChineseFull);
+    next = next.replace(
+      /(##\s+中文完整版本\s*\n+```(?:text)?\n)[\s\S]*?(\n```)/u,
+      (_match, prefix: string, suffix: string) => `${prefix}${cleanChineseFull}${suffix}`,
+    );
+  }
+  return stripTrailingNewlines(next);
+}
+
+function collectSeedReferencesAndUnlinked(
+  shot: ContentTreeShot,
+  libraryItems: readonly ReferenceViewItem[],
+  verifiedFileHashes: ReadonlyMap<string, string>,
+): { slots: PromptReferenceSlot[]; unlinkedRefs: UnlinkedReferenceNotice[] } {
+  const slots: PromptReferenceSlot[] = [];
+  const seen = new Set<string>();
+  const refTokens = [...shotReferenceAssets(shot)];
+  const seenTokens = new Set(refTokens.map((t) => t.token));
+  for (const sb of shot.storyboards) {
+    for (const token of extractBoundReferenceAssets(sb.document.bodySection, { step: 4, excludeSections: true })) {
+      if (seenTokens.has(token.token)) continue;
+      seenTokens.add(token.token);
+      refTokens.push(token);
+    }
+  }
+
+  // 仅挂载经过 realpath 与真盘 sha256 校验通过的真实参考文件，绝不为缺失文件合成假路径或假哈希
+  for (const item of libraryItems) {
+    if (item.missingOnDisk) continue;
+    const isBound = item.usages.some(
+      (u) => canonicalMediaObjectId(u.targetId) === canonicalMediaObjectId(shot.shotId) || u.targetType === "setting",
+    );
+    if (!isBound) continue;
+    const diskSha = verifiedFileHashes.get(item.relativePath);
+    if (diskSha === undefined) continue;
+    if (seen.has(item.relativePath)) continue;
+    seen.add(item.relativePath);
+    slots.push({
+      id: item.id,
+      referenceId: item.id,
+      path: item.relativePath,
+      sha256: diskSha,
+      title: item.creatorView.title || item.fileName,
+      intent: item.intent ?? "character",
+      ...(item.characterSubtype ? { characterSubtype: item.characterSubtype } : {}),
+      strength: item.strength ?? "balanced",
+      ...(item.realisticFaceNotice ? { realisticFaceNotice: true } : {}),
+    });
+  }
+
+  const unlinkedRefs: UnlinkedReferenceNotice[] = [];
+  for (const token of refTokens) {
+    const matched = slots.some(
+      (slot) => slot.title.includes(token.name) || slot.path.includes(token.name) || token.token.includes(slot.title),
+    );
+    if (matched) continue;
+    unlinkedRefs.push({
+      token: token.token,
+      name: token.name,
+      kind: token.kind,
+      message: `「${token.token}」尚无真实参考文件，需先在第 2 步设为定妆或从素材库绑定真图。`,
+      suggestedRoute: "#/settings",
+    });
+  }
+  return { slots, unlinkedRefs };
+}
+
+function filterVerifiedSlotsSync(
+  slots: readonly PromptReferenceSlot[] | undefined,
+  verifiedFileHashes: ReadonlyMap<string, string>,
+): PromptReferenceSlot[] | undefined {
+  if (slots === undefined) return undefined;
+  const out: PromptReferenceSlot[] = [];
+  for (const slot of slots) {
+    const realSha = verifiedFileHashes.get(slot.path);
+    if (realSha === undefined) continue;
+    out.push({ ...slot, sha256: realSha });
+  }
+  return out;
+}
+
+function buildStep4Lead(slots: readonly PromptReferenceSlot[], platform: "gpt-image-2" | "midjourney"): string {
+  if (slots.length === 0) return "";
+  if (platform === "midjourney") {
+    return `Reference ${slots.map((slot, idx) => `{{Image ${idx + 1}}}`).join(", ")}, consistent visual identity and lighting.`;
+  }
+  return `参考${slots.map((slot, idx) => `{{Image ${idx + 1}}}（${slot.title}）`).join("、")}。`;
+}
+
+function buildStep4AvoidTail(input: {
+  platform: "gpt-image-2" | "midjourney";
+  avoidTerms: readonly string[];
+  avoidTermsEn: readonly string[];
+  aspectRatio: string;
+  stylize: number;
+}): { tail: string; rejectedChineseForMj: string[] } {
+  if (input.platform === "midjourney") {
+    const enCheck = sanitizeEnglishTerms(input.avoidTermsEn);
+    const parts: string[] = [];
+    if (enCheck.clean.length > 0) {
+      parts.push(`--no ${enCheck.clean.join(", ")}`);
+    }
+    parts.push(`--ar ${input.aspectRatio}`);
+    parts.push(`--stylize ${Math.max(0, Math.min(1000, Math.round(input.stylize)))}`);
+    return { tail: parts.join(" "), rejectedChineseForMj: enCheck.rejectedChinese };
+  }
+  const cleanCn = input.avoidTerms.map((item) => item.trim()).filter(Boolean);
+  return {
+    tail: cleanCn.length > 0 ? `避免：${cleanCn.join("、")}。` : "",
+    rejectedChineseForMj: [],
+  };
+}
+
+export function assembleStep4PromptParts(input: {
+  platform: "gpt-image-2" | "midjourney";
+  slots: readonly PromptReferenceSlot[];
+  leadText?: string;
+  visualBody: string;
+  avoidTerms: readonly string[];
+  avoidTermsEn: readonly string[];
+  aspectRatio: string;
+  stylize?: number;
+}): {
+  leadText: string;
+  visualBody: string;
+  avoidTail: string;
+  assembledPrompt: string;
+  warnings: string[];
+} {
+  const warnings: string[] = [];
+  const leadText = (input.leadText !== undefined ? input.leadText : buildStep4Lead(input.slots, input.platform)).trim();
+  const visualBody = stripCopyableAvoidTail(stripEntityRefSyntax(input.visualBody));
+  const { tail: avoidTail, rejectedChineseForMj } = buildStep4AvoidTail({
+    platform: input.platform,
+    avoidTerms: input.avoidTerms,
+    avoidTermsEn: input.avoidTermsEn,
+    aspectRatio: input.aspectRatio,
+    stylize: input.stylize ?? 200,
+  });
+
+  if (rejectedChineseForMj.length > 0) {
+    warnings.push(`Midjourney 英文规避词禁止混入中文，已过滤：${rejectedChineseForMj.join("、")}。`);
+  }
+  if (input.platform === "midjourney" && CJK_TEST_RE.test(leadText)) {
+    warnings.push("Midjourney 模式参考引导句含中文字符，请改用英文参考描述。");
+  }
+  if (/--cref\b/iu.test(visualBody) || /--cref\b/iu.test(avoidTail)) {
+    warnings.push("检测到 --cref 参数；V8 目录不支持该参数，建议改用工作台参考槽位。");
+  }
+
+  const assembledPrompt = [leadText, visualBody, avoidTail].filter((block) => block.length > 0).join("\n\n");
+  if (assembledPrompt.length > 1000) {
+    warnings.push(`当前图片提示词共 ${assembledPrompt.length} 字符，超过 1000 字上限，建议精简以免被模型截断。`);
+  } else if (assembledPrompt.length > 800) {
+    warnings.push(`当前图片提示词共 ${assembledPrompt.length} 字符，接近长句预警线（800 字）。`);
+  }
+
+  return { leadText, visualBody, avoidTail, assembledPrompt, warnings };
+}
+
+export function detectSoundSubtitleConflicts(
+  textWithoutConstraintLine: string,
+  constraints: SoundSubtitleConstraints,
+): string[] {
+  const conflicts: string[] = [];
+  if (
+    constraints.noMusic &&
+    /(?:加配乐|加背景音乐|配背景音乐|配乐(?:起|响|渐强|伴奏)|有配乐|加入配乐|加入\s*BGM|添加背景音乐|背景音乐渐入)/iu.test(
+      textWithoutConstraintLine,
+    )
+  ) {
+    conflicts.push("已勾选「无配乐」，但画面/动作正文出现配乐矛盾词（如加配乐/加背景音乐），请删改冲突表述。");
+  }
+  if (
+    constraints.noSubtitle &&
+    /(?:带字幕|加字幕|显示字幕|加上字幕|配上字幕|有字幕)/iu.test(textWithoutConstraintLine)
+  ) {
+    conflicts.push("已勾选「无字幕」，但画面/动作正文出现字幕矛盾词（如带字幕/加字幕），请删改冲突表述。");
+  }
+  if (
+    !constraints.keepAmbient &&
+    /(?:保留环境声|环境音效清晰|保留原声环境)/iu.test(textWithoutConstraintLine)
+  ) {
+    conflicts.push("已取消勾选「保留环境声」，但正文写有“保留环境声”字样，请确认是否一致。");
+  }
+  return conflicts;
+}
+
+export function stripAccidentalImageFlags(text: string): { cleaned: string; stripped: string[] } {
+  const stripped: string[] = [];
+  const patterns: Array<{ label: string; regex: RegExp }> = [
+    { label: "--no", regex: /\s*--no\s+[^-\n]+/gu },
+    { label: "--ar", regex: /\s*--ar\s+\S+/gu },
+    { label: "--stylize", regex: /\s*--stylize\s+\d+/gu },
+    { label: "--style", regex: /\s*--style\s+\S+/gu },
+    { label: "--v", regex: /\s*--v\s+\S+/gu },
+    { label: "--cref", regex: /\s*--cref\s+\S+/gu },
+    { label: "--sref", regex: /\s*--sref\s+\S+/gu },
+  ];
+  let cleaned = normalizeNewlines(text);
+  for (const item of patterns) {
+    if (item.regex.test(cleaned)) {
+      stripped.push(item.label);
+      cleaned = cleaned.replace(item.regex, "");
+    }
+  }
+  cleaned = cleaned.replace(/[ \t]+\n/gu, "\n").replace(/\n{3,}/gu, "\n\n").trim();
+  return { cleaned, stripped };
+}
+
+function formatSegmentWithOptionalDuration(text: string, durationSeconds: number | null, includeDuration: boolean): string {
+  const clean = stripTrailingNewlines(stripEntityRefSyntax(text)).replace(
+    /^(镜头\s*\d+)\s*[（(][^）)]*[）)]\s*([：:])/u,
+    "$1$2",
+  );
+  if (!includeDuration || durationSeconds === null) return clean;
+  const matched = clean.match(/^(镜头\s*\d+)\s*([：:])([\s\S]*)$/u);
+  if (matched !== null) {
+    return `${matched[1]}（${durationSeconds}秒）${matched[2]}${matched[3]}`;
+  }
+  return `${clean}（${durationSeconds}秒）`;
+}
+
+function buildStep5Lead(input: {
+  modeType: string;
+  refs: readonly PromptReferenceSlot[];
+  upstreamBefore: string;
+  isManualLead?: boolean;
+}): { leadBinding: string; notice: string | null } {
+  const isFrames = normalizeVideoModeType(input.modeType) === "frames2video";
+  if (isFrames) {
+    const first = input.refs[0];
+    const second = input.refs[1];
+    const leadText =
+      first && second
+        ? `首帧为{{Image 1}}（${first.title}），尾帧为{{Image 2}}（${second.title}），动作自首帧连贯过渡至尾帧。`
+        : first
+          ? `首帧为{{Image 1}}（${first.title}）。`
+          : input.upstreamBefore || "请挂载 1-2 张首尾帧参考图以生成过渡视频。";
+    return {
+      leadBinding: leadText,
+      notice: "当前处于首尾帧模式（frames2video）：前 2 张参考图已锁定为首帧/尾帧；请保持首尾帧比例与目标视频画幅一致。",
+    };
+  }
+  if (input.upstreamBefore.trim().length > 0) {
+    return { leadBinding: input.upstreamBefore.trim(), notice: null };
+  }
+  if (input.refs.length > 0) {
+    return {
+      leadBinding: `参考主体按顺序对应${input.refs.map((ref, idx) => `{{Mixed ${idx + 1}}}（${ref.title}）`).join("、")}。`,
+      notice: null,
+    };
+  }
+  return { leadBinding: "", notice: null };
+}
+
+function buildStep5Tail(styleLimit: string, constraints: SoundSubtitleConstraints): string {
+  const base = styleLimit.trim();
+  const soundTokens: string[] = [];
+  if (constraints.keepAmbient && !base.includes("保留环境声")) soundTokens.push("保留环境声");
+  if (constraints.noMusic && !base.includes("无配乐")) soundTokens.push("无配乐");
+  if (constraints.noSubtitle && !base.includes("无字幕")) soundTokens.push("无字幕");
+  const soundLine = soundTokens.length > 0 ? `${soundTokens.join("、")}。` : "";
+  if (base && soundLine) {
+    const punctuated = /[。！？!?]$/u.test(base) ? base : `${base}。`;
+    return `${punctuated} ${soundLine}`;
+  }
+  return base || soundLine;
+}
+
+export function assembleStep5PromptParts(input: {
+  modeType: string;
+  refs: readonly PromptReferenceSlot[];
+  upstreamBefore: string;
+  leadBindingOverride?: string;
+  overviewTask: string;
+  segmentLines: readonly {
+    storyboardId: string;
+    number: number;
+    durationSeconds: number | null;
+    rawText: string;
+    shotSize?: string;
+    camera?: string;
+    movementType?: string;
+    movement?: string;
+    sound?: string;
+  }[];
+  allocatedDurations?: readonly number[];
+  includeSegmentDuration: boolean;
+  styleLimit: string;
+  tailOverride?: string;
+  soundConstraints: SoundSubtitleConstraints;
+}): {
+  leadBinding: string;
+  overviewTask: string;
+  renderedSegments: Step5SegmentLine[];
+  tailStyle: string;
+  assembledPrompt: string;
+  isFrames2Video: boolean;
+  frames2VideoNotice: string | null;
+  soundConflicts: string[];
+  strippedImageFlags: string[];
+  warnings: string[];
+} {
+  const normalizedMode = normalizeVideoModeType(input.modeType) ?? "mixed2video";
+  const isFrames2Video = normalizedMode === "frames2video";
+  const autoLead = buildStep5Lead({ modeType: normalizedMode, refs: input.refs, upstreamBefore: input.upstreamBefore });
+
+  const leadRaw = input.leadBindingOverride !== undefined ? input.leadBindingOverride.trim() : autoLead.leadBinding;
+  const overviewRaw = input.overviewTask.trim();
+  const renderedSegments: Step5SegmentLine[] = input.segmentLines.map((seg, idx) => {
+    const effectiveSegSec = input.allocatedDurations?.[idx] ?? seg.durationSeconds;
+    return {
+      storyboardId: seg.storyboardId,
+      number: seg.number,
+      durationSeconds: effectiveSegSec,
+      rawText: seg.rawText,
+      renderedText: formatSegmentWithOptionalDuration(seg.rawText, effectiveSegSec, input.includeSegmentDuration),
+      ...(seg.shotSize ? { shotSize: seg.shotSize } : {}),
+      ...(seg.camera ? { camera: seg.camera } : {}),
+      ...(seg.movementType ? { movementType: seg.movementType } : {}),
+      ...(seg.movement ? { movement: seg.movement } : {}),
+      ...(seg.sound ? { sound: seg.sound } : {}),
+    };
+  });
+  const segmentBlock = renderedSegments.map((s) => s.renderedText).filter(Boolean).join("\n");
+  const tailStyleRaw = input.tailOverride !== undefined ? input.tailOverride.trim() : buildStep5Tail(input.styleLimit, input.soundConstraints);
+
+  const bodyBeforeTail = [leadRaw, overviewRaw, segmentBlock].filter(Boolean).join("\n\n");
+  const soundConflicts = detectSoundSubtitleConflicts(bodyBeforeTail, input.soundConstraints);
+
+  const combinedRaw = [leadRaw, overviewRaw, segmentBlock, tailStyleRaw].filter(Boolean).join("\n\n");
+  const { cleaned: assembledPrompt, stripped: strippedImageFlags } = stripAccidentalImageFlags(combinedRaw);
+
+  const warnings: string[] = [...soundConflicts];
+  if (strippedImageFlags.length > 0) {
+    warnings.push(`已自动剥离混入的图片参数标记（${strippedImageFlags.join("、")}），避免影响视频平台解析。`);
+  }
+  if (assembledPrompt.length > 1500) {
+    warnings.push(`当前视频提示词共 ${assembledPrompt.length} 字符，超过 1500 字红线，请精简分镜动作描述。`);
+  } else if (assembledPrompt.length > 800) {
+    warnings.push(`当前视频提示词共 ${assembledPrompt.length} 字符，超过 800 字黄灯提醒线。`);
+  }
+
+  return {
+    leadBinding: stripAccidentalImageFlags(leadRaw).cleaned,
+    overviewTask: stripAccidentalImageFlags(overviewRaw).cleaned,
+    renderedSegments,
+    tailStyle: stripAccidentalImageFlags(tailStyleRaw).cleaned,
+    assembledPrompt,
+    isFrames2Video,
+    frames2VideoNotice: autoLead.notice,
+    soundConflicts,
+    strippedImageFlags,
+    warnings,
+  };
+}
+
+interface VerifiedCandidateDiskState {
+  currentSha256: string | undefined;
+  relativePath: string;
+}
+
+type VerifiedCandidateDiskMap = WeakMap<MediaCandidateRecord, VerifiedCandidateDiskState>;
+
+async function resolveVerifiedCandidateDiskState(
+  projectRoot: string,
+  realRoot: string,
+  record: MediaRecord,
+  candidate: MediaCandidateRecord,
+): Promise<VerifiedCandidateDiskState> {
+  const dir = toPosix(candidate.mediaDir ?? mediaOutputDirectory(record.identity));
+  const fallbackRel = toPosix(path.posix.join(dir, candidate.fileName));
+  const hasExplicitRel = typeof candidate.relativePath === "string" && candidate.relativePath.trim().length > 0;
+  if (hasExplicitRel) {
+    const rawExplicit = candidate.relativePath!.trim();
+    const safeExplicit = resolveSafeProjectRelativePath(projectRoot, rawExplicit);
+    if (safeExplicit === null) {
+      return { currentSha256: undefined, relativePath: fallbackRel };
+    }
+    try {
+      const resolvedReal = await realpath(safeExplicit);
+      const rel = path.relative(realRoot, resolvedReal);
+      if (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) {
+        const stat = await lstat(safeExplicit).catch(() => null);
+        if (stat && !stat.isSymbolicLink() && stat.isFile() && stat.size > 0) {
+          const described = await describeMediaFile(resolvedReal).catch(() => undefined);
+          if (described !== undefined && described.bytes > 0) {
+            return {
+              currentSha256: described.sha256,
+              relativePath: toPosix(path.relative(realRoot, resolvedReal)),
+            };
+          }
+        }
+      }
+    } catch {
+      // 显式相对路径缺失或不可读时绝不回退默认路径或轻信历史 sha256
+    }
+    return {
+      currentSha256: undefined,
+      relativePath: toPosix(rawExplicit),
+    };
+  }
+
+  const info = await candidateFileInfo(projectRoot, record, candidate);
+  if (info.sha256 !== undefined && info.absolutePath !== undefined) {
+    const stat = await lstat(info.absolutePath).catch(() => null);
+    if (stat && stat.isFile() && !stat.isSymbolicLink() && stat.size > 0) {
+      return {
+        currentSha256: info.sha256,
+        relativePath: toPosix(path.relative(realRoot, info.absolutePath)),
+      };
+    }
+  }
+
+  if (candidate.mediaDir) {
+    const mediaDirRel = toPosix(path.posix.join(candidate.mediaDir, candidate.fileName));
+    const safeMediaDir = resolveSafeProjectRelativePath(projectRoot, mediaDirRel);
+    if (safeMediaDir !== null) {
+      try {
+        const resolvedReal = await realpath(safeMediaDir);
+        const rel = path.relative(realRoot, resolvedReal);
+        if (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) {
+          const stat = await lstat(safeMediaDir).catch(() => null);
+          if (stat && !stat.isSymbolicLink() && stat.isFile() && stat.size > 0) {
+            const described = await describeMediaFile(resolvedReal).catch(() => undefined);
+            if (described !== undefined && described.bytes > 0) {
+              return {
+                currentSha256: described.sha256,
+                relativePath: toPosix(path.relative(realRoot, resolvedReal)),
+              };
+            }
+          }
+        }
+      } catch {
+        // ignore missing candidate in frozen mediaDir
+      }
+    }
+  }
+
+  return { currentSha256: undefined, relativePath: fallbackRel };
+}
+
+function collectCandidateViews(
+  _projectRoot: string,
+  _index: MaterialIndex,
+  review: MediaReviewRead,
+  record: MediaRecord | undefined,
+  verifiedCandidates?: VerifiedCandidateDiskMap,
+): PromptCandidateAssetView[] {
+  if (record === undefined) return [];
+  const dir = toPosix(mediaOutputDirectory(record.identity));
+  return record.candidates
+    .slice()
+    .sort((a, b) => (b.version - a.version) || (b.candidate - a.candidate))
+    .map((candidate) => {
+      const diskState = verifiedCandidates?.get(candidate);
+      const currentSha256 = diskState?.currentSha256;
+      const view = mediaAssetViewOf(record, candidate, currentSha256, review, false);
+      const relativePath =
+        diskState?.relativePath ??
+        (candidate.relativePath?.trim() ? toPosix(candidate.relativePath.trim()) : `${dir}/${candidate.fileName}`);
+      return { ...view, relativePath };
+    });
+}
+
+function formatShotNumberLabel(shotId: string): string {
+  const matched = shotId.match(/(\d+)([a-z])?$/iu);
+  if (!matched?.[1]) return shotId;
+  const num = Number.parseInt(matched[1], 10);
+  const padded = String(Number.isFinite(num) ? num : matched[1]).padStart(2, "0");
+  return `${padded}${(matched[2] ?? "").toLowerCase()}`;
+}
+
+function resolveModelMaxShotSeconds(config: ProjectConfig | null): number {
+  const model = config?.libtv?.video_model ?? DEFAULT_VIDEO_MODEL;
+  const capability = videoDurationCapability(model);
+  const capabilityMax =
+    capability.kind === "range"
+      ? capability.max
+      : capability.kind === "discrete" && capability.values.length > 0
+        ? Math.max(...capability.values)
+        : null;
+  const explicitMax = config?.platforms?.video?.max_shot_seconds;
+  if (explicitMax !== undefined) {
+    const raw = effectiveMaxShotSeconds(config);
+    // 历史模板默认写入的 15s 不应死锁高上限模型（如 Seedance 2.5 的 30s）；显式自定义上限仍生效
+    if (explicitMax === DEFAULT_MAX_SHOT_SECONDS && capabilityMax !== null && capabilityMax > DEFAULT_MAX_SHOT_SECONDS) {
+      return capabilityMax;
+    }
+    return Math.max(1, capabilityMax !== null ? Math.min(capabilityMax, raw) : raw);
+  }
+  return capabilityMax ?? effectiveMaxShotSeconds(config);
+}
+
+function formatVideoModelPlatformDisplay(config: ProjectConfig | null, fallbackName: string): string {
+  const rawModel = config?.platforms?.video?.model?.trim();
+  const maxShotSeconds = resolveModelMaxShotSeconds(config);
+  if (rawModel) {
+    if (/seedance[-_\s]*2\.?5/iu.test(rawModel)) {
+      return "Seedance 2.5";
+    }
+    return rawModel;
+  }
+  if (config?.platforms?.video?.default === "seedance" && maxShotSeconds >= 30) {
+    return "Seedance 2.5";
+  }
+  return fallbackName;
+}
+
+function extractMarkdownSectionByHeading(rawMd: string | null, headingTitle: string): string | null {
+  if (!rawMd) return null;
+  const body = parsePromptFileHeader(rawMd).body;
+  const normalized = normalizeNewlines(body);
+  const lines = normalized.split("\n");
+  const escaped = headingTitle.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const headingPattern = new RegExp(`^##\\s+${escaped}(?:\\s|$)`, "u");
+  let startIdx = -1;
+  let endIdx = lines.length;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    if (startIdx < 0) {
+      if (headingPattern.test(line.trim())) {
+        startIdx = i + 1;
+      }
+      continue;
+    }
+    if (/^##\s+/u.test(line.trim())) {
+      endIdx = i;
+      break;
+    }
+  }
+  if (startIdx < 0) return null;
+  const section = lines
+    .slice(startIdx, endIdx)
+    .join("\n")
+    .replace(/<!--[\s\S]*?-->/gu, "")
+    .trim();
+  return section.length > 0 ? section : null;
+}
+
+function parseConstraintLines(sectionText: string | null): string[] {
+  if (!sectionText) return [];
+  const items: string[] = [];
+  for (const rawLine of sectionText.split("\n")) {
+    const cleaned = rawLine
+      .trim()
+      .replace(/^[-*]\s+/u, "")
+      .replace(/^\d+\.\s+/u, "")
+      .trim();
+    if (!cleaned || /^>/.test(cleaned)) continue;
+    if (!items.includes(cleaned)) items.push(cleaned);
+  }
+  return items;
+}
+
+function buildStep4CardAndNegatives(input: {
+  rawFile: string | null;
+  shot: ContentTreeShot;
+  index: MaterialIndex;
+  platform: "gpt-image-2" | "midjourney";
+  modelKey: string;
+  ratioStr: string;
+  refs: readonly PromptReferenceSlot[];
+  avoidTerms: readonly string[];
+  avoidTail: string;
+  effectiveText: string;
+}): {
+  canvasCardText: string;
+  negativeConstraints: string[];
+  negativeConstraintsText: string;
+  copyablePromptSection: string;
+} {
+  const fromRawCopyable = input.rawFile ? extractCopyableSectionFromMd(parsePromptFileHeader(input.rawFile).body) : null;
+  const copyablePromptSection = (fromRawCopyable?.trim() || input.effectiveText).trim();
+
+  const rawNegSection = extractMarkdownSectionByHeading(input.rawFile, "负面约束");
+  const shotNeg = collectShotNegativeConstraints(input.shot, input.index);
+  const negativeConstraints: string[] = [];
+  const pushNeg = (value: string): void => {
+    const cleaned = value.trim();
+    if (cleaned && !negativeConstraints.includes(cleaned)) negativeConstraints.push(cleaned);
+  };
+  for (const line of parseConstraintLines(rawNegSection)) pushNeg(line);
+  if (input.avoidTail.trim()) pushNeg(input.avoidTail.trim());
+  for (const term of input.avoidTerms) {
+    if (term.trim()) pushNeg(`避免：${term.trim()}`);
+  }
+  for (const merged of shotNeg.merged) pushNeg(merged);
+
+  const negativeConstraintsText = rawNegSection ?? negativeConstraints.map((item) => `- ${item}`).join("\n");
+
+  const rawCanvasCard = extractMarkdownSectionByHeading(input.rawFile, "画布执行卡");
+  if (rawCanvasCard) {
+    return {
+      canvasCardText: rawCanvasCard,
+      negativeConstraints,
+      negativeConstraintsText,
+      copyablePromptSection,
+    };
+  }
+  const slotLines =
+    input.refs.length > 0
+      ? input.refs.map((slot, idx) => `- {{Image ${idx + 1}}}：${slot.title}（${slot.path}）`)
+      : ["- 本关键帧无额外上传参考图，可直接按提示词生图。"];
+  const modelDisplay = findModelByKey(input.modelKey)?.name ?? input.modelKey;
+  const canvasCardText = [
+    `- 生图平台 / 模型：${input.platform === "midjourney" ? "Midjourney" : "LibTV / GPT Image 2"}（${modelDisplay}）`,
+    `- 画幅比例：${input.ratioStr}`,
+    "- 参考图上传顺序：",
+    ...slotLines,
+  ].join("\n");
+
+  return {
+    canvasCardText,
+    negativeConstraints,
+    negativeConstraintsText,
+    copyablePromptSection,
+  };
+}
+
+function buildStep5CardAndNegatives(input: {
+  rawFile: string | null;
+  shot: ContentTreeShot;
+  index: MaterialIndex;
+  modelDisplay: string;
+  targetDurationSeconds: number | null;
+  aspectRatio: string;
+  soundConstraints: SoundSubtitleConstraints;
+  effectiveText: string;
+}): {
+  canvasCardText: string;
+  negativeConstraints: string[];
+  negativeConstraintsText: string;
+  copyablePromptSection: string;
+} {
+  const fromRawCopyable = input.rawFile ? extractCopyableSectionFromMd(parsePromptFileHeader(input.rawFile).body) : null;
+  const copyablePromptSection = (fromRawCopyable?.trim() || input.effectiveText).trim();
+
+  const rawNegSection = extractMarkdownSectionByHeading(input.rawFile, "负面约束");
+  const shotNeg = collectShotNegativeConstraints(input.shot, input.index);
+  const negativeConstraints: string[] = [];
+  const pushNeg = (value: string): void => {
+    const cleaned = value.trim();
+    if (cleaned && !negativeConstraints.includes(cleaned)) negativeConstraints.push(cleaned);
+  };
+  for (const line of parseConstraintLines(rawNegSection)) pushNeg(line);
+  if (input.soundConstraints.noMusic || input.soundConstraints.noSubtitle) {
+    const parts = [
+      input.soundConstraints.noMusic ? "无配乐" : "",
+      input.soundConstraints.noSubtitle ? "无字幕" : "",
+    ].filter(Boolean);
+    if (parts.length > 0) pushNeg(`${parts.join("、")}。`);
+  }
+  pushNeg("画面里不要出现文字、字幕条、水印或平台角标。");
+  if (input.targetDurationSeconds !== null) {
+    pushNeg(`不得超过 ${input.targetDurationSeconds} 秒。`);
+  }
+  for (const merged of shotNeg.merged) pushNeg(merged);
+
+  const negativeConstraintsText = rawNegSection ?? negativeConstraints.map((item) => `- ${item}`).join("\n");
+
+  const rawCanvasCard = extractMarkdownSectionByHeading(input.rawFile, "画布执行卡");
+  if (rawCanvasCard) {
+    return {
+      canvasCardText: rawCanvasCard,
+      negativeConstraints,
+      negativeConstraintsText,
+      copyablePromptSection,
+    };
+  }
+  const card = buildCanvasExecutionCard(input.shot, input.index);
+  const slotLines =
+    card.uploadSlots.length > 0
+      ? card.uploadSlots.map(
+          (slot) =>
+            `- 上传顺序 ${slot.index}（${slot.mixedPlaceholder}）：${slot.token}${slot.filePath ? `（${slot.filePath}）` : slot.pendingNote ? `（预留槽位：${slot.pendingNote}）` : ""}`,
+        )
+      : ["- 本镜无需上传额外参考图，可直接按文字提示词生视频。"];
+  const canvasCardText = [
+    `- 执行模型 / 规格：${input.modelDisplay} · ${input.aspectRatio}${input.targetDurationSeconds !== null ? ` · 目标 ${input.targetDurationSeconds} 秒` : ""}`,
+    ...slotLines,
+    `- 画布对话自生关键帧：${card.selfGenKeyframeNotes.length > 0 ? card.selfGenKeyframeNotes.join("；") : "无"}`,
+    ...(card.negativeConstraints.length > 0 ? [`- 专属负面约束：${card.negativeConstraints.join("；")}`] : []),
+  ].join("\n");
+
+  return {
+    canvasCardText,
+    negativeConstraints,
+    negativeConstraintsText,
+    copyablePromptSection,
+  };
+}
+
+async function scanStep5TransitionFrames(
+  projectRoot: string,
+  tree: ContentTree,
+): Promise<Step5TransitionFrameView[]> {
+  const dirAbs = path.join(projectRoot, ...TRANSITION_FRAMES_DIR.split("/"));
+  const entries = await readdir(dirAbs, { withFileTypes: true }).catch(() => []);
+  const imageFiles = entries
+    .filter((entry) => entry.isFile() && /\.(?:png|jpe?g|webp|gif|bmp)$/iu.test(entry.name))
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b, "zh-CN"));
+  if (imageFiles.length === 0) return [];
+
+  const shotTokensMap = new Map<string, Set<string>>();
+  for (const shot of tree.shots) {
+    const tokens = new Set<string>(shotReferenceAssets(shot).map((item) => item.token));
+    for (const sb of shot.storyboards) {
+      for (const token of extractBoundReferenceAssets(sb.document.bodySection, { step: 5, excludeSections: false })) {
+        tokens.add(token.token);
+      }
+    }
+    shotTokensMap.set(shot.shotId, tokens);
+  }
+
+  return imageFiles.map((fileName) => {
+    const relPath = toPosix(path.posix.join(TRANSITION_FRAMES_DIR, fileName));
+    const stem = path.posix.basename(fileName, path.posix.extname(fileName));
+    const token = stem.endsWith("衔接帧") || stem.endsWith("参考图") ? `@${stem}` : `@${stem}衔接帧`;
+    const matchedShotIds: string[] = [];
+    const numKeys = new Set<string>();
+    for (const numMatch of stem.matchAll(/(?:镜头|shot)[-_]?0*(\d+(?:[a-z](?![a-z0-9]))?)/giu)) {
+      if (numMatch[1]) {
+        numKeys.add(numMatch[1].toLowerCase());
+      }
+    }
+    for (const shot of tree.shots) {
+      const tokens = shotTokensMap.get(shot.shotId);
+      const tokenMatch = tokens
+        ? tokens.has(token) ||
+          tokens.has(`@${stem}`) ||
+          [...tokens].some((t) => {
+            const bare = t.replace(/^@/u, "");
+            if (!bare) return false;
+            if (bare === stem) return true;
+            if (t.includes(stem)) return true;
+            const escapedBare = bare.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+            return new RegExp(`(?:^|[^a-zA-Z0-9])${escapedBare}(?![a-zA-Z0-9])`, "u").test(stem);
+          })
+        : false;
+      const shotNumBare = shot.shotId.replace(/^shot-0*/iu, "").toLowerCase();
+      const nameMatch = numKeys.has(shotNumBare);
+      if (tokenMatch || nameMatch) {
+        matchedShotIds.push(shot.shotId);
+      }
+    }
+    return {
+      fileName,
+      relPath,
+      token,
+      matchedShotIds,
+    };
+  });
+}
+
+function resolveSyncedKeyframeList(
+  shot: ContentTreeShot,
+  shotOverride: ShotPromptOverrideEntry | undefined,
+  keyframeMode: KeyframeMode = "all",
+): Array<{
+  id: string;
+  no: string;
+  segmentNumber: number;
+  moment: string;
+  storyboardRelPath: string;
+  prompt: string;
+  copyablePrompt: string;
+  isCustomAdded: boolean;
+}> {
+  const fromTree: Array<{
+    id: string;
+    no: string;
+    segmentNumber: number;
+    moment: string;
+    storyboardRelPath: string;
+    prompt: string;
+    copyablePrompt: string;
+    isCustomAdded: boolean;
+  }> = [];
+  const deletedIds = new Set(shotOverride?.deletedKeyframeIds ?? []);
+  const seen = new Set<string>();
+  for (const sb of shot.storyboards) {
+    for (const kf of sb.document.keyframes) {
+      if (deletedIds.has(kf.id) || seen.has(kf.id)) continue;
+      seen.add(kf.id);
+      const no = kf.id.replace(/^keyframe-/u, "").padStart(2, "0");
+      fromTree.push({
+        id: kf.id,
+        no,
+        segmentNumber: kf.mappedSegment ?? sb.document.storyboardNumber,
+        moment: kf.moment ?? "",
+        storyboardRelPath: sb.relPath,
+        prompt: kf.prompt ?? "",
+        copyablePrompt: kf.copyablePrompt ?? kf.prompt ?? "",
+        isCustomAdded: false,
+      });
+    }
+  }
+  for (const custom of shotOverride?.keyframes ?? []) {
+    if (seen.has(custom.id)) continue;
+    seen.add(custom.id);
+    const fallbackSb =
+      shot.storyboards.find((s) => s.document.storyboardNumber === custom.segmentNumber) ?? shot.storyboards[0];
+    fromTree.push({
+      id: custom.id,
+      no: custom.no,
+      segmentNumber: custom.segmentNumber,
+      moment: custom.moment,
+      storyboardRelPath: fallbackSb?.relPath ?? "",
+      prompt: "",
+      copyablePrompt: "",
+      isCustomAdded: true,
+    });
+  }
+  if (fromTree.length === 0 && keyframeMode === "all") {
+    const firstSb = shot.storyboards[0];
+    fromTree.push({
+      id: "keyframe-01",
+      no: "01",
+      segmentNumber: firstSb?.document.storyboardNumber ?? 1,
+      moment: "",
+      storyboardRelPath: firstSb?.relPath ?? "",
+      prompt: "",
+      copyablePrompt: "",
+      isCustomAdded: true,
+    });
+  }
+  fromTree.sort((a, b) => a.no.localeCompare(b.no));
+  return fromTree.slice(0, MAX_KEYFRAMES);
+}
+
+function buildUpstreamStep4MdBody(input: {
+  shot: ContentTreeShot;
+  storyboardRelPath: string;
+  keyframeId: string;
+  moment: string;
+  platform: Platform;
+  index: MaterialIndex;
+  copyableOverride: string;
+  visualBodyOverride?: string;
+}): string {
+  const rendered =
+    input.storyboardRelPath
+      ? renderStep4File(input.shot, input.storyboardRelPath, input.keyframeId, input.platform, input.index)
+      : null;
+  if (rendered !== null) {
+    return replaceCopyableSectionInMd(rendered, input.copyableOverride, input.visualBodyOverride);
+  }
+  const relPath = step4FileRelPath(input.shot, input.keyframeId);
+  const labelNo = input.keyframeId.replace(/^keyframe-/u, "");
+  const cleanVisual = (input.visualBodyOverride ?? input.copyableOverride).trim() || "（本段关键帧提示词尚未写）";
+  const cleanCopy = input.copyableOverride.trim() || cleanVisual;
+  return [
+    `# 镜头-${input.shot.shotId.replace(/^shot-/u, "")} 关键帧 ${labelNo}：图片提示词`,
+    "",
+    "## 快速导读",
+    "",
+    `- **画面内容**：${input.moment || "见中文完整版本。"}`,
+    "",
+    "## 中文完整版本",
+    "",
+    `${FENCE}text`,
+    cleanVisual,
+    FENCE,
+    "",
+    "## 可复制提示词",
+    "",
+    `${FENCE}text`,
+    cleanCopy,
+    FENCE,
+    "",
+    `> 文件路径：${relPath}`,
+  ].join("\n");
+}
+
+function buildUpstreamStep5MdBody(input: {
+  shot: ContentTreeShot;
+  platform: Platform;
+  index: MaterialIndex;
+  copyableOverride: string;
+}): string {
+  const rendered = renderStep5File(input.shot, input.platform, input.index);
+  return replaceCopyableSectionInMd(rendered, input.copyableOverride);
+}
+
+function resolve3StateFromDisk(input: {
+  rawFile: string | null;
+  upstreamFileBody: string;
+  upstreamCopyable: string;
+}): {
+  syncState: PromptSyncState;
+  autoUpdatedFromUpstream: boolean;
+  fileSha256: string | null;
+  storedBaseSha256: string | null;
+  upstreamBaseSha256: string;
+  upstreamText: string;
+  manualText: string;
+  effectiveCopyable: string;
+} {
+  const upstreamBaseSha256 = sha256(stripTrailingNewlines(normalizeNewlines(input.upstreamFileBody)));
+  if (input.rawFile === null) {
+    return {
+      syncState: "auto",
+      autoUpdatedFromUpstream: false,
+      fileSha256: null,
+      storedBaseSha256: null,
+      upstreamBaseSha256,
+      upstreamText: input.upstreamCopyable,
+      manualText: input.upstreamCopyable,
+      effectiveCopyable: input.upstreamCopyable,
+    };
+  }
+
+  const parsed = parsePromptFileHeader(input.rawFile);
+  const actualBodySha = sha256(parsed.body);
+  const extractedManual = extractCopyableSectionFromMd(parsed.body) ?? parsed.body;
+
+  if (parsed.kind === "separated") {
+    const fileUneditedSinceWrite = parsed.recordedHash === actualBodySha;
+    if (parsed.mode === "auto" && fileUneditedSinceWrite) {
+      const changedFromBase = parsed.base !== upstreamBaseSha256;
+      return {
+        syncState: "auto",
+        autoUpdatedFromUpstream: changedFromBase,
+        fileSha256: actualBodySha,
+        storedBaseSha256: parsed.base,
+        upstreamBaseSha256,
+        upstreamText: input.upstreamCopyable,
+        manualText: extractedManual,
+        effectiveCopyable: input.upstreamCopyable,
+      };
+    }
+    // manual-locked 或文件在磁盘被人工外部修改
+    const effectiveBase = parsed.base ?? actualBodySha;
+    const upstreamChanged = effectiveBase !== upstreamBaseSha256;
+    return {
+      syncState: upstreamChanged ? "manual-upstream-changed" : "manual-locked",
+      autoUpdatedFromUpstream: false,
+      fileSha256: actualBodySha,
+      storedBaseSha256: effectiveBase,
+      upstreamBaseSha256,
+      upstreamText: input.upstreamCopyable,
+      manualText: extractedManual,
+      effectiveCopyable: extractedManual,
+    };
+  }
+
+  if (parsed.kind === "legacy") {
+    const legacyMatch = parsed.recordedHash === actualBodySha;
+    if (legacyMatch) {
+      return {
+        syncState: "auto",
+        autoUpdatedFromUpstream: parsed.recordedHash !== upstreamBaseSha256,
+        fileSha256: actualBodySha,
+        storedBaseSha256: parsed.recordedHash,
+        upstreamBaseSha256,
+        upstreamText: input.upstreamCopyable,
+        manualText: extractedManual,
+        effectiveCopyable: input.upstreamCopyable,
+      };
+    }
+    const base = parsed.recordedHash!;
+    const upstreamChanged = base !== upstreamBaseSha256;
+    return {
+      syncState: upstreamChanged ? "manual-upstream-changed" : "manual-locked",
+      autoUpdatedFromUpstream: false,
+      fileSha256: actualBodySha,
+      storedBaseSha256: base,
+      upstreamBaseSha256,
+      upstreamText: input.upstreamCopyable,
+      manualText: extractedManual,
+      effectiveCopyable: extractedManual,
+    };
+  }
+
+  // 无头部旧文件：未修改时视为 auto，被改过视为锁定防覆盖
+  if (actualBodySha === upstreamBaseSha256) {
+    return {
+      syncState: "auto",
+      autoUpdatedFromUpstream: false,
+      fileSha256: actualBodySha,
+      storedBaseSha256: actualBodySha,
+      upstreamBaseSha256,
+      upstreamText: input.upstreamCopyable,
+      manualText: extractedManual,
+      effectiveCopyable: input.upstreamCopyable,
+    };
+  }
+  return {
+    syncState: "manual-locked",
+    autoUpdatedFromUpstream: false,
+    fileSha256: actualBodySha,
+    storedBaseSha256: actualBodySha,
+    upstreamBaseSha256,
+    upstreamText: input.upstreamCopyable,
+    manualText: extractedManual,
+    effectiveCopyable: extractedManual,
+  };
+}
+
+function shallowParamsEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const keysA = Object.keys(a).filter((k) => a[k] !== undefined);
+  const keysB = Object.keys(b).filter((k) => b[k] !== undefined);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (String(a[key]) !== String(b[key])) return false;
+  }
+  return true;
+}
+
+function cleanUserParams(raw: Record<string, unknown> | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (key.startsWith("__") || key === "constructor" || key === "prototype" || value === undefined) continue;
+    cleaned[key] = value;
+  }
+  return cleaned;
+}
+
+function mergeNormalizedModelParams(
+  model: CatalogModel | undefined,
+  modeType: string,
+  configDefaults: Record<string, unknown>,
+  rawOverride: Record<string, unknown> | undefined,
+  projDefaults: NormalizedProjectModelDefaults,
+  aspectRatio: string,
+): Record<string, unknown> {
+  const cleanedOverride = cleanUserParams(rawOverride);
+  if (!model) {
+    const out: Record<string, unknown> = { ...configDefaults, ...cleanedOverride };
+    if (out.ratio === undefined) out.ratio = aspectRatio;
+    if (out.count === undefined) out.count = 1;
+    return out;
+  }
+  const merged: Record<string, unknown> = { ...configDefaults, ...cleanedOverride };
+  if (merged.ratio !== undefined) {
+    if (model.properties?.ratio_t2v && merged.ratio_t2v === undefined) merged.ratio_t2v = merged.ratio;
+    if (model.properties?.ratio_auto && merged.ratio_auto === undefined) merged.ratio_auto = merged.ratio;
+  } else if (model.properties?.ratio_auto && merged.ratio_auto === undefined) {
+    const autoEnum = model.properties.ratio_auto.enum;
+    if (autoEnum?.some((o) => String(o.value) === aspectRatio)) merged.ratio_auto = aspectRatio;
+  }
+  if (merged.resolution !== undefined && model.properties?.resolution_txt && merged.resolution_txt === undefined) {
+    merged.resolution_txt = merged.resolution;
+  }
+  if (merged.duration !== undefined && model.properties?.duration_10 && merged.duration_10 === undefined) {
+    merged.duration_10 = merged.duration;
+  }
+  if (merged.duration !== undefined && model.properties?.duration_auto && merged.duration_auto === undefined) {
+    merged.duration_auto = merged.duration;
+  }
+  const validCounts = Array.isArray(model.counts) && model.counts.length > 0 ? model.counts : [1];
+  if (merged.count === undefined) {
+    merged.count = validCounts[0] ?? 1;
+  }
+  const normalized = buildNormalizedParams(model, modeType, merged, projDefaults, { hasVideoRef: false });
+  if (model.modality === "video") {
+    const spec = getVideoDurationSpec(model, modeType, normalized, { hasVideoRef: false });
+    const durKey = getPrimaryDurationPropKey(model, modeType);
+    if (durKey && normalized[durKey] === undefined && spec.kind !== "none" && spec.kind !== "auto") {
+      normalized[durKey] = spec.kind === "discrete" ? (spec.allowed[0] ?? spec.defaultVal ?? 5) : (spec.min ?? spec.defaultVal ?? 5);
+    }
+  }
+  return normalized;
+}
+
+function readNumericDurationFromParams(
+  model: VideoCatalogModel | undefined,
+  modeType: string,
+  params: Record<string, unknown>,
+): number | null {
+  const candidates = [params.duration, params.duration_10, params.duration_auto];
+  for (const val of candidates) {
+    if (typeof val === "number" && Number.isFinite(val) && val > 0) return Math.round(val);
+    if (typeof val === "string" && /^\d+(?:\.\d+)?$/u.test(val.trim())) {
+      const num = Number.parseFloat(val.trim());
+      if (Number.isFinite(num) && num > 0) return Math.round(num);
+    }
+  }
+  if (model) {
+    const spec = getVideoDurationSpec(model, modeType, params, { hasVideoRef: false });
+    if (spec.kind === "discrete") return spec.allowed[0] ?? (spec.defaultVal > 0 ? spec.defaultVal : null);
+    if (spec.kind === "range") return spec.defaultVal > 0 ? spec.defaultVal : (spec.min ?? null);
+  }
+  return null;
+}
+
+function assertKnownModelIfSpecified(
+  modelKey: string | undefined,
+  expectedModality: "image" | "video",
+  platform?: "gpt-image-2" | "midjourney",
+): void {
+  if (!modelKey) return;
+  if (expectedModality === "image" && (platform === "midjourney" || isMidjourneyPlatformOrModel(platform, modelKey))) {
+    return;
+  }
+  const resolvedKey = expectedModality === "video" ? resolveLegacyVideoModelKey(modelKey) : modelKey;
+  const found = findModelByKey(resolvedKey);
+  if (!found || found.modality !== expectedModality) {
+    throw new PromptWorkspaceError(
+      "invalid-model",
+      `未收录的${expectedModality === "image" ? "生图" : "视频"}模型：${modelKey}（请从 65 模型目录中选择）。`,
+      400,
+    );
+  }
+}
+
+async function loadWorkspaceContext(
+  projectRoot: string,
+  extraSlots: readonly PromptReferenceSlot[] = [],
+  recheckScope: "step4" | "step5" | "all" = "all",
+): Promise<{
+  tree: ContentTree;
+  config: ProjectConfig | null;
+  index: MaterialIndex;
+  review: MediaReviewRead;
+  overrides: ShotOverridesStore;
+  libraryItems: ReferenceViewItem[];
+  verifiedFileHashes: Map<string, string>;
+  verifiedCandidates: VerifiedCandidateDiskMap;
+  recheckByShot: Map<string, RecheckReason[]>;
+}> {
+  const [tree, cfgRes, index, review, overrides, libraryMod, filteredRecheck] = await Promise.all([
+    buildContentTree(projectRoot),
+    readProjectConfig(projectRoot),
+    loadMaterialIndex(projectRoot),
+    readMediaReviewStore(projectRoot),
+    readShotOverrides(projectRoot),
+    listReferences(projectRoot),
+    buildFilteredRecheckMap(projectRoot, { scope: recheckScope }),
+  ]);
+
+  const candidatePaths = new Set<string>();
+  for (const item of libraryMod.items) {
+    if (!item.missingOnDisk) candidatePaths.add(item.relativePath);
+  }
+  for (const entry of Object.values(overrides.shots)) {
+    for (const kf of entry.keyframes ?? []) {
+      for (const slot of kf.referenceOrder ?? []) candidatePaths.add(slot.path);
+    }
+    for (const slot of entry.video?.referenceOrder ?? []) candidatePaths.add(slot.path);
+  }
+  for (const slot of extraSlots) candidatePaths.add(slot.path);
+
+  const verifiedFileHashes = new Map<string, string>();
+  const verifiedCandidates: VerifiedCandidateDiskMap = new WeakMap();
+  const realRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
+
+  const mediaVerifyTasks: Array<Promise<void>> = [];
+  const seenRecords = new Set<MediaRecord>([...index.canonicalRecords.values(), ...index.records.values()]);
+  for (const record of seenRecords) {
+    for (const candidate of record.candidates) {
+      mediaVerifyTasks.push(
+        resolveVerifiedCandidateDiskState(projectRoot, realRoot, record, candidate).then((state) => {
+          verifiedCandidates.set(candidate, state);
+        }),
+      );
+    }
+  }
+
+  await Promise.all([
+    ...Array.from(candidatePaths).map(async (relPath) => {
+      const check = await isSafeProjectFilePresent(projectRoot, relPath);
+      if (!check.present || check.absolutePath === undefined) return;
+      try {
+        const bytes = await readFile(check.absolutePath);
+        if (bytes.length === 0) return;
+        verifiedFileHashes.set(relPath, createHash("sha256").update(bytes).digest("hex"));
+      } catch {
+        // 不可读真文件一律忽略，绝不合成无文件替身
+      }
+    }),
+    ...mediaVerifyTasks,
+  ]);
+
+  const recheckByShot = new Map<string, RecheckReason[]>();
+  for (const [shotId, entry] of filteredRecheck) {
+    recheckByShot.set(shotId, entry.reasons);
+  }
+
+  return {
+    tree,
+    config: cfgRes.config,
+    index,
+    review,
+    overrides,
+    libraryItems: libraryMod.items,
+    verifiedFileHashes,
+    verifiedCandidates,
+    recheckByShot,
+  };
+}
+
+async function readTreeHierarchyNames(
+  projectRoot: string,
+  tree: ContentTree,
+): Promise<{ sceneNames: Map<string, string>; groupNames: Map<string, string> }> {
+  const sceneNames = new Map<string, string>();
+  const groupNames = new Map<string, string>();
+  const parseHeading = (raw: string | null): string | undefined => {
+    if (!raw) return undefined;
+    const h = raw.match(/^#\s+(.+?)\s*$/mu)?.[1];
+    if (!h) return undefined;
+    const colon = h.search(/[：:]/u);
+    const tail = colon >= 0 ? h.slice(colon + 1).trim() : h.trim();
+    if (!tail || /^(?:场|镜头组)[-\s]*\d*(?:\s*(?:场|镜头组)?总览)?$/u.test(tail) || /总览$/u.test(tail)) {
+      return undefined;
+    }
+    return tail;
+  };
+  await Promise.all(
+    tree.scenes.map(async (scene) => {
+      const sName = parseHeading(await readTextIfPresent(path.join(projectRoot, scene.overviewRelPath)));
+      if (sName) sceneNames.set(scene.sceneId, sName);
+      await Promise.all(
+        scene.groups.map(async (group) => {
+          const gName = parseHeading(await readTextIfPresent(path.join(projectRoot, group.overviewRelPath)));
+          if (gName) groupNames.set(group.groupId, gName);
+        }),
+      );
+    }),
+  );
+  return { sceneNames, groupNames };
+}
+
+function buildStep4KeyframeViewSync(input: {
+  projectRoot: string;
+  shot: ContentTreeShot;
+  kfSeed: ReturnType<typeof resolveSyncedKeyframeList>[number];
+  kfOverride: Step4KeyframeOverride | undefined;
+  rawFile: string | null;
+  config: ProjectConfig | null;
+  index: MaterialIndex;
+  review: MediaReviewRead;
+  libraryItems: readonly ReferenceViewItem[];
+  verifiedFileHashes: ReadonlyMap<string, string>;
+  verifiedCandidates?: VerifiedCandidateDiskMap;
+  recheckReasons?: RecheckReason[];
+  overrideDraft?: z.infer<typeof step4PreviewInputSchema>;
+}): Step4KeyframeView {
+  const cfg = readExtendedConfigDefaults(input.config);
+  const aspectRatio = cfg.aspectRatio;
+  const projectDefaultAvoid = cfg.avoidTerms;
+  const defaultModelKey = cfg.defaultImageModelKey;
+  const defaultPlatform: "gpt-image-2" | "midjourney" =
+    input.config?.platforms?.image?.default === "midjourney" ? "midjourney" : "gpt-image-2";
+
+  if (input.overrideDraft?.modelKey) {
+    assertKnownModelIfSpecified(input.overrideDraft.modelKey, "image", input.overrideDraft.platform);
+  }
+
+  const modelKey = input.overrideDraft?.modelKey ?? input.kfOverride?.model ?? defaultModelKey;
+  const catalogModel = findModelByKey(modelKey);
+  const imageModel = catalogModel?.modality === "image" ? catalogModel : undefined;
+  const platform: "gpt-image-2" | "midjourney" =
+    input.overrideDraft?.platform ??
+    input.kfOverride?.platform ??
+    (isMidjourneyPlatformOrModel(defaultPlatform, modelKey) ? "midjourney" : "gpt-image-2");
+
+  const seeded = collectSeedReferencesAndUnlinked(input.shot, input.libraryItems, input.verifiedFileHashes);
+  const draftSlots = filterVerifiedSlotsSync(input.overrideDraft?.referenceOrder, input.verifiedFileHashes);
+  const overrideSlots = filterVerifiedSlotsSync(input.kfOverride?.referenceOrder, input.verifiedFileHashes);
+  const refs = draftSlots ?? overrideSlots ?? seeded.slots;
+
+  const modeType = getImageModeType(imageModel, refs.length);
+  const params = mergeNormalizedModelParams(
+    imageModel,
+    modeType,
+    cfg.imageSettings,
+    input.overrideDraft?.params ?? input.kfOverride?.params,
+    cfg.projDefaults,
+    aspectRatio,
+  );
+  const defaultCatalogModel = findModelByKey(defaultModelKey);
+  const defaultImageModel = defaultCatalogModel?.modality === "image" ? defaultCatalogModel : undefined;
+  const defaultParams = mergeNormalizedModelParams(
+    defaultImageModel,
+    getImageModeType(defaultImageModel, refs.length),
+    cfg.imageSettings,
+    undefined,
+    cfg.projDefaults,
+    aspectRatio,
+  );
+
+  const avoidMode: PromptOverrideMode = input.overrideDraft?.avoidMode ?? input.kfOverride?.avoidMode ?? "inherit";
+  const avoidTerms =
+    avoidMode === "override"
+      ? (input.overrideDraft?.avoidTerms ?? input.kfOverride?.avoidTerms ?? projectDefaultAvoid)
+      : projectDefaultAvoid;
+  const defaultEn = sanitizeEnglishTerms(projectDefaultAvoid).clean;
+  const avoidTermsEn = input.overrideDraft?.avoidTermsEn ?? input.kfOverride?.avoidTermsEn ?? (defaultEn.length > 0 ? defaultEn : ["watermark", "text", "blurry"]);
+
+  const ruleEval = imageModel
+    ? evaluateSettingsRules(imageModel, modeType, params, { hasVideoRef: false })
+    : { disabledValues: {}, overrides: {}, notices: [] };
+  const modelValidation: ModelValidationSummary = imageModel
+    ? validateModelSettings(imageModel.key, modeType, params, { imageCount: refs.length, videoCount: 0, audioCount: 0 })
+    : { valid: true };
+  const validCounts = imageModel?.counts?.length ? [...imageModel.counts] : [1, 2, 4];
+
+  const defaultPlatForShot: "gpt-image-2" | "midjourney" = isMidjourneyPlatformOrModel(defaultPlatform, defaultModelKey)
+    ? "midjourney"
+    : "gpt-image-2";
+  const isOverridden =
+    modelKey !== defaultModelKey
+    || platform !== defaultPlatForShot
+    || avoidMode === "override"
+    || !shallowParamsEqual(params, defaultParams);
+
+  // 纯上游自动拼装版本（不受人工 override 草稿污染，用于精确比对上游变更）
+  const upstreamAssembled = assembleStep4PromptParts({
+    platform: defaultPlatform,
+    slots: seeded.slots,
+    visualBody: input.kfSeed.copyablePrompt || input.kfSeed.prompt,
+    avoidTerms: projectDefaultAvoid,
+    avoidTermsEn: defaultEn.length > 0 ? defaultEn : ["watermark", "text", "blurry"],
+    aspectRatio,
+    stylize: 200,
+  });
+
+  const upstreamFileBody = buildUpstreamStep4MdBody({
+    shot: input.shot,
+    storyboardRelPath: input.kfSeed.storyboardRelPath,
+    keyframeId: input.kfSeed.id,
+    moment: input.kfSeed.moment,
+    platform: defaultPlatform,
+    index: input.index,
+    copyableOverride: upstreamAssembled.assembledPrompt,
+    visualBodyOverride: upstreamAssembled.visualBody,
+  });
+
+  // 当前预览拼装版本（响应 UI 参数、参考顺序、规避词等实时编辑）
+  const stylizeNum = typeof params.stylize === "number" ? params.stylize : 200;
+  const ratioStr =
+    typeof params.ratio === "string" && params.ratio !== "auto"
+      ? params.ratio
+      : typeof params.ratio_auto === "string" && params.ratio_auto !== "auto"
+        ? params.ratio_auto
+        : aspectRatio;
+  const effectiveLeadText = input.overrideDraft?.leadText ?? input.kfOverride?.leadText;
+  const effectiveVisualBody =
+    input.overrideDraft?.visualBody ?? input.kfOverride?.visualBody ?? (input.kfSeed.copyablePrompt || input.kfSeed.prompt);
+  const currentAssembled = assembleStep4PromptParts({
+    platform,
+    slots: refs,
+    ...(effectiveLeadText !== undefined ? { leadText: effectiveLeadText } : {}),
+    visualBody: effectiveVisualBody,
+    avoidTerms,
+    avoidTermsEn,
+    aspectRatio: ratioStr,
+    stylize: stylizeNum,
+  });
+
+  const state = resolve3StateFromDisk({
+    rawFile: input.rawFile,
+    upstreamFileBody,
+    upstreamCopyable: upstreamAssembled.assembledPrompt,
+  });
+
+  // 若显式 manualEdit=true 或处于手工锁定/冲突态且无结构性文案草稿改动，绝不悄然用自动重拼覆写手工正文
+  const hasStep4StructureDraft =
+    input.overrideDraft !== undefined &&
+    (input.overrideDraft.leadText !== undefined ||
+      input.overrideDraft.visualBody !== undefined ||
+      input.overrideDraft.avoidMode !== undefined ||
+      input.overrideDraft.avoidTerms !== undefined ||
+      input.overrideDraft.avoidTermsEn !== undefined ||
+      input.overrideDraft.referenceOrder !== undefined ||
+      input.overrideDraft.platform !== undefined);
+  const effectiveText =
+    input.overrideDraft?.assembledPrompt !== undefined
+      ? input.overrideDraft.assembledPrompt
+      : input.overrideDraft?.manualEdit === true
+        ? state.manualText
+        : hasStep4StructureDraft
+          ? currentAssembled.assembledPrompt
+          : state.syncState !== "auto"
+            ? state.manualText
+            : currentAssembled.assembledPrompt;
+
+  const warnings = [...currentAssembled.warnings];
+  for (const notice of ruleEval.notices) {
+    if (!warnings.includes(notice)) warnings.push(notice);
+  }
+  if (!modelValidation.valid && modelValidation.reason && !warnings.includes(modelValidation.reason)) {
+    warnings.push(modelValidation.reason);
+  }
+  const recordKey = mediaIdentityCanonicalKey({ category: "keyframe", objectId: input.shot.shotId, purpose: input.kfSeed.id });
+  const candidates = collectCandidateViews(input.projectRoot, input.index, input.review, input.index.canonicalRecords.get(recordKey), input.verifiedCandidates);
+  const segDoc = input.shot.storyboards.find((s) => s.document.storyboardNumber === input.kfSeed.segmentNumber)?.document
+    ?? input.shot.storyboards[0]?.document;
+  const shotSize = segDoc?.segmentFields.shotSize?.trim() || undefined;
+  const camera = segDoc?.segmentFields.camera?.trim() || undefined;
+
+  const cardAndNeg = buildStep4CardAndNegatives({
+    rawFile: input.rawFile,
+    shot: input.shot,
+    index: input.index,
+    platform,
+    modelKey,
+    ratioStr,
+    refs,
+    avoidTerms,
+    avoidTail: currentAssembled.avoidTail,
+    effectiveText,
+  });
+
+  return {
+    id: input.kfSeed.id,
+    no: input.kfSeed.no,
+    segmentNumber: input.kfSeed.segmentNumber,
+    moment: input.kfSeed.moment,
+    relPath: step4FileRelPath(input.shot, input.kfSeed.id),
+    fileExists: input.rawFile !== null,
+    isCustomAdded: input.kfSeed.isCustomAdded,
+    syncState: state.syncState,
+    autoUpdatedFromUpstream: state.autoUpdatedFromUpstream,
+    fileSha256: state.fileSha256,
+    storedBaseSha256: state.storedBaseSha256,
+    upstreamBaseSha256: state.upstreamBaseSha256,
+    modelKey,
+    modeType,
+    platform,
+    params,
+    validCounts,
+    ruleNotices: ruleEval.notices,
+    modelValidation,
+    isOverridden,
+    recheckReasons: input.recheckReasons ?? [],
+    avoidMode,
+    avoidTerms,
+    avoidTermsEn,
+    projectDefaultAvoidTerms: projectDefaultAvoid,
+    turnaroundKeepWhiteBg: cfg.turnaroundKeepWhiteBg,
+    referenceOrder: refs,
+    unlinkedRefs: seeded.unlinkedRefs,
+    leadText: currentAssembled.leadText,
+    visualBody: currentAssembled.visualBody,
+    avoidTail: currentAssembled.avoidTail,
+    assembledPrompt: effectiveText,
+    upstreamText: upstreamAssembled.assembledPrompt,
+    manualText: state.manualText,
+    wordCount: effectiveText.length,
+    warnings,
+    ...(shotSize ? { shotSize } : {}),
+    ...(camera ? { camera } : {}),
+    canvasCardText: cardAndNeg.canvasCardText,
+    negativeConstraints: cardAndNeg.negativeConstraints,
+    negativeConstraintsText: cardAndNeg.negativeConstraintsText,
+    copyablePromptSection: cardAndNeg.copyablePromptSection,
+    candidates,
+  };
+}
+
+export async function readStep4Workspace(projectRoot: string): Promise<Step4WorkspaceView> {
+  const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+    projectRoot,
+    [],
+    "step4",
+  );
+  const { sceneNames, groupNames } = await readTreeHierarchyNames(projectRoot, tree);
+  const cfg = readExtendedConfigDefaults(config);
+  const workflowProfile = effectiveWorkflowProfile(config);
+  const keyframeMode = effectiveKeyframeMode(config);
+  const maxShotSeconds = resolveModelMaxShotSeconds(config);
+  const defaultImagePlatform: "gpt-image-2" | "midjourney" =
+    config?.platforms?.image?.default === "midjourney" ? "midjourney" : "gpt-image-2";
+
+  const shots: Step4ShotWorkspaceView[] = [];
+  const sortedShots = [...tree.shots].sort((a, b) => shotSortKey(a.shotId) - shotSortKey(b.shotId));
+  for (const shot of sortedShots) {
+    const shotOverride = overrides.shots[shot.shotId];
+    const seeds = resolveSyncedKeyframeList(shot, shotOverride, keyframeMode);
+    const shotRechecks = recheckByShot.get(shot.shotId) ?? [];
+    const keyframes: Step4KeyframeView[] = [];
+    for (const seed of seeds) {
+      const relPath = step4FileRelPath(shot, seed.id);
+      const rawFile = await readTextIfPresent(path.join(projectRoot, relPath));
+      const kfOverride = shotOverride?.keyframes?.find((k) => k.id === seed.id);
+      keyframes.push(
+        buildStep4KeyframeViewSync({
+          projectRoot,
+          shot,
+          kfSeed: seed,
+          kfOverride,
+          rawFile,
+          config,
+          index,
+          review,
+          libraryItems,
+          verifiedFileHashes,
+          verifiedCandidates,
+          recheckReasons: shotRechecks,
+        }),
+      );
+    }
+    const activeKeyframeId =
+      shotOverride?.activeKeyframeId && keyframes.some((k) => k.id === shotOverride.activeKeyframeId)
+        ? shotOverride.activeKeyframeId
+        : (keyframes[0]?.id ?? "keyframe-01");
+    const sceneName = sceneNames.get(shot.sceneId);
+    const groupName = groupNames.get(shot.groupId);
+    shots.push({
+      shotId: shot.shotId,
+      shotNumberLabel: formatShotNumberLabel(shot.shotId),
+      sceneId: shot.sceneId,
+      groupId: shot.groupId,
+      ...(sceneName ? { sceneName } : {}),
+      ...(groupName ? { groupName } : {}),
+      displayName: shot.document.displayName?.trim() || shot.shotId,
+      activeKeyframeId,
+      isOverridden: keyframes.some((k) => k.isOverridden),
+      recheckReasons: shotRechecks,
+      keyframes,
+    });
+  }
+
+  return {
+    projectRoot,
+    projectName: path.basename(projectRoot),
+    aspectRatio: cfg.aspectRatio,
+    styleMode: cfg.styleMode,
+    styleModeNotice: cfg.styleModeNotice,
+    turnaroundKeepWhiteBg: cfg.turnaroundKeepWhiteBg,
+    projectDefaultAvoidTerms: cfg.avoidTerms,
+    defaultImageModelKey: cfg.defaultImageModelKey,
+    defaultImagePlatform,
+    defaultImageSettings: cfg.imageSettings,
+    pricingUpdatedAt: MODEL_PRICING_UPDATED_AT,
+    workflowProfile,
+    keyframeMode,
+    maxShotSeconds,
+    libraryItems,
+    shots,
+  };
+}
+
+export async function previewStep4Prompt(
+  projectRoot: string,
+  input: z.infer<typeof step4PreviewInputSchema>,
+): Promise<Step4KeyframeView> {
+  const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+    projectRoot,
+    input.referenceOrder,
+    "step4",
+  );
+  const shot = tree.shots.find((s) => s.shotId === input.shotId);
+  if (!shot) {
+    throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+  }
+  const keyframeMode = effectiveKeyframeMode(config);
+  const shotOverride = overrides.shots[shot.shotId];
+  const seeds = resolveSyncedKeyframeList(shot, shotOverride, keyframeMode);
+  const seed = seeds.find((k) => k.id === input.keyframeId);
+  if (!seed) {
+    throw new PromptWorkspaceError("keyframe-not-found", `镜头 ${input.shotId} 不存在关键帧 ${input.keyframeId}`);
+  }
+  const relPath = step4FileRelPath(shot, seed.id);
+  const rawFile = await readTextIfPresent(path.join(projectRoot, relPath));
+  const kfOverride = shotOverride?.keyframes?.find((k) => k.id === seed.id);
+  return buildStep4KeyframeViewSync({
+    projectRoot,
+    shot,
+    kfSeed: seed,
+    kfOverride,
+    rawFile,
+    config,
+    index,
+    review,
+    libraryItems,
+    verifiedFileHashes,
+    verifiedCandidates,
+    recheckReasons: recheckByShot.get(shot.shotId) ?? [],
+    overrideDraft: input,
+  });
+}
+
+export async function saveStep4Prompt(
+  projectRoot: string,
+  input: z.infer<typeof step4SaveInputSchema>,
+): Promise<{ keyframe: Step4KeyframeView; snapshotRelPath: string }> {
+  return withProjectWriteLock(projectRoot, async () => {
+    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+      projectRoot,
+      input.referenceOrder,
+      "step4",
+    );
+    const shot = tree.shots.find((s) => s.shotId === input.shotId);
+    if (!shot) {
+      throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+    }
+    const keyframeMode = effectiveKeyframeMode(config);
+    const shotOverride = overrides.shots[shot.shotId] ?? {};
+    const seeds = resolveSyncedKeyframeList(shot, shotOverride, keyframeMode);
+    const seed = seeds.find((k) => k.id === input.keyframeId);
+    if (!seed) {
+      throw new PromptWorkspaceError("keyframe-not-found", `镜头 ${input.shotId} 不存在关键帧 ${input.keyframeId}`);
+    }
+
+    const relPath = step4FileRelPath(shot, seed.id);
+    const absPath = path.join(projectRoot, relPath);
+    const existingRaw = await readTextIfPresent(absPath);
+    const kfOverride = shotOverride.keyframes?.find((k) => k.id === seed.id);
+
+    const previewed = buildStep4KeyframeViewSync({
+      projectRoot,
+      shot,
+      kfSeed: seed,
+      kfOverride,
+      rawFile: existingRaw,
+      config,
+      index,
+      review,
+      libraryItems,
+      verifiedFileHashes,
+      verifiedCandidates,
+      recheckReasons: recheckByShot.get(shot.shotId) ?? [],
+      overrideDraft: input,
+    });
+
+    const finalCopyable = (input.assembledPrompt ?? previewed.assembledPrompt).trim();
+    const isManual =
+      input.manualEdit === true ||
+      previewed.syncState === "manual-locked" ||
+      previewed.syncState === "manual-upstream-changed" ||
+      finalCopyable !== previewed.upstreamText;
+
+    // 处于冲突态或既定锁定态的普通保存绝不悄悄刷新 base，冲突消标必须由用户显式操作 resolve-conflict 完成
+    const preservedBaseSha =
+      isManual &&
+      (previewed.syncState === "manual-locked" || previewed.syncState === "manual-upstream-changed") &&
+      previewed.storedBaseSha256 !== null
+        ? previewed.storedBaseSha256
+        : previewed.upstreamBaseSha256;
+
+    const snapshotRelPath = await savePromptSnapshotUnlocked({
+      projectRoot,
+      step: "step4",
+      relPath,
+      previousContent: existingRaw,
+    });
+
+    const nextBody = buildUpstreamStep4MdBody({
+      shot,
+      storyboardRelPath: seed.storyboardRelPath,
+      keyframeId: seed.id,
+      moment: seed.moment,
+      platform: previewed.platform,
+      index,
+      copyableOverride: finalCopyable,
+      visualBodyOverride: previewed.visualBody,
+    });
+    const stamped = formatPromptFileWithHeader({
+      body: nextBody,
+      mode: isManual ? "manual-locked" : "auto",
+      baseSha256: preservedBaseSha,
+    });
+    await atomicWriteFile(absPath, stamped, { allowedRoot: projectRoot });
+    await syncBaselineAfterDesktopWrite(projectRoot, [relPath]);
+
+    // 保存覆盖项到 .avw/shot-overrides.json，绝不触碰 Step 3 源文件；仅在偏离全片默认时落盘 model/params/avoidMode，
+    // 同时持久化手工修改过的 leadText / visualBody，彻底杜绝保存后刷新表单回弹旧值（D1-01）。
+    const defaultLeadText = buildStep4Lead(previewed.referenceOrder, previewed.platform).trim();
+    const defaultVisualBody = stripCopyableAvoidTail(stripEntityRefSyntax(seed.copyablePrompt || seed.prompt));
+    const candidateLeadText = input.leadText !== undefined ? previewed.leadText : kfOverride?.leadText;
+    const candidateVisualBody = input.visualBody !== undefined ? previewed.visualBody : kfOverride?.visualBody;
+    const persistedLeadText =
+      isManual && candidateLeadText !== undefined && candidateLeadText !== defaultLeadText
+        ? candidateLeadText
+        : undefined;
+    const persistedVisualBody =
+      isManual && candidateVisualBody !== undefined && candidateVisualBody !== defaultVisualBody
+        ? candidateVisualBody
+        : undefined;
+    const existingList = (shotOverride.keyframes ?? []).filter((item) => item.id !== seed.id);
+    const nextKfOverride: Step4KeyframeOverride = {
+      id: seed.id,
+      no: seed.no,
+      segmentNumber: seed.segmentNumber,
+      moment: seed.moment,
+      ...(previewed.isOverridden
+        ? {
+            model: previewed.modelKey,
+            platform: previewed.platform,
+            params: previewed.params,
+            avoidMode: previewed.avoidMode,
+            ...(previewed.avoidMode === "override"
+              ? { avoidTerms: previewed.avoidTerms, avoidTermsEn: previewed.avoidTermsEn }
+              : {}),
+          }
+        : {}),
+      ...(persistedLeadText !== undefined ? { leadText: persistedLeadText } : {}),
+      ...(persistedVisualBody !== undefined ? { visualBody: persistedVisualBody } : {}),
+      referenceOrder: previewed.referenceOrder,
+    };
+    const nextStore: ShotOverridesStore = {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      shots: {
+        ...overrides.shots,
+        [shot.shotId]: {
+          ...shotOverride,
+          activeKeyframeId: seed.id,
+          keyframes: [...existingList, nextKfOverride].sort((a, b) => a.no.localeCompare(b.no)),
+        },
+      },
+    };
+    await writeShotOverridesUnlocked(projectRoot, nextStore);
+
+    const updatedView = buildStep4KeyframeViewSync({
+      projectRoot,
+      shot,
+      kfSeed: seed,
+      kfOverride: nextKfOverride,
+      rawFile: stamped,
+      config,
+      index,
+      review,
+      libraryItems,
+      verifiedFileHashes,
+      verifiedCandidates,
+      recheckReasons: recheckByShot.get(shot.shotId) ?? [],
+    });
+    return { keyframe: updatedView, snapshotRelPath };
+  });
+}
+
+export async function addStep4Keyframe(
+  projectRoot: string,
+  input: z.infer<typeof step4KeyframeAddInputSchema>,
+): Promise<Step4ShotWorkspaceView> {
+  return withProjectWriteLock(projectRoot, async () => {
+    const { tree, config, overrides } = await loadWorkspaceContext(projectRoot);
+    const shot = tree.shots.find((s) => s.shotId === input.shotId);
+    if (!shot) {
+      throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+    }
+    const keyframeMode = effectiveKeyframeMode(config);
+    const shotOverride = overrides.shots[shot.shotId] ?? {};
+    const existingSeeds = resolveSyncedKeyframeList(shot, shotOverride, keyframeMode);
+    if (existingSeeds.length >= MAX_KEYFRAMES) {
+      throw new PromptWorkspaceError("keyframe-limit-reached", `单镜最多支持 ${MAX_KEYFRAMES} 张关键帧。`);
+    }
+    const usedIds = new Set(existingSeeds.map((item) => item.id));
+    let nextNum = 1;
+    while (nextNum <= MAX_KEYFRAMES && usedIds.has(`keyframe-0${nextNum}`)) nextNum += 1;
+    const no = `0${nextNum}`;
+    const id = `keyframe-${no}`;
+
+    const nextOverride: Step4KeyframeOverride = {
+      id,
+      no,
+      segmentNumber: input.segmentNumber,
+      moment: input.moment.trim() || `新增关键帧 ${no}`,
+    };
+    const nextList = [...(shotOverride.keyframes ?? []), nextOverride].sort((a, b) => a.no.localeCompare(b.no));
+    const nextDeleted = (shotOverride.deletedKeyframeIds ?? []).filter((d) => d !== id);
+    await writeShotOverridesUnlocked(projectRoot, {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      shots: {
+        ...overrides.shots,
+        [shot.shotId]: {
+          ...shotOverride,
+          activeKeyframeId: id,
+          ...(nextDeleted.length > 0 ? { deletedKeyframeIds: nextDeleted } : { deletedKeyframeIds: undefined }),
+          keyframes: nextList,
+        },
+      },
+    });
+    const ws = await readStep4Workspace(projectRoot);
+    const updatedShot = ws.shots.find((s) => s.shotId === input.shotId);
+    if (!updatedShot) throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+    return updatedShot;
+  });
+}
+
+export async function deleteStep4Keyframe(
+  projectRoot: string,
+  input: z.infer<typeof step4KeyframeDeleteInputSchema>,
+): Promise<Step4ShotWorkspaceView> {
+  return withProjectWriteLock(projectRoot, async () => {
+    const { tree, config, overrides } = await loadWorkspaceContext(projectRoot);
+    const shot = tree.shots.find((s) => s.shotId === input.shotId);
+    if (!shot) {
+      throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+    }
+    const keyframeMode = effectiveKeyframeMode(config);
+    const shotOverride = overrides.shots[shot.shotId] ?? {};
+    const existingSeeds = resolveSyncedKeyframeList(shot, shotOverride, keyframeMode);
+    const target = existingSeeds.find((item) => item.id === input.keyframeId);
+    if (!target) {
+      throw new PromptWorkspaceError("keyframe-not-found", `镜头 ${input.shotId} 不存在关键帧 ${input.keyframeId}`);
+    }
+    if (existingSeeds.length <= 1 && keyframeMode === "all") {
+      throw new PromptWorkspaceError("keyframe-min-one", "每个镜头至少需保留 1 张关键帧，不可删除最后一张。");
+    }
+    const nextList = (shotOverride.keyframes ?? []).filter((k) => k.id !== input.keyframeId);
+    const nextDeleted = target.isCustomAdded
+      ? (shotOverride.deletedKeyframeIds ?? [])
+      : [...new Set([...(shotOverride.deletedKeyframeIds ?? []), input.keyframeId])];
+    const remaining = existingSeeds.filter((k) => k.id !== input.keyframeId);
+    await writeShotOverridesUnlocked(projectRoot, {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      shots: {
+        ...overrides.shots,
+        [shot.shotId]: {
+          ...shotOverride,
+          activeKeyframeId: remaining[0]?.id ?? "keyframe-01",
+          ...(nextDeleted.length > 0 ? { deletedKeyframeIds: nextDeleted } : {}),
+          keyframes: nextList,
+        },
+      },
+    });
+    const ws = await readStep4Workspace(projectRoot);
+    const updatedShot = ws.shots.find((s) => s.shotId === input.shotId);
+    if (!updatedShot) throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+    return updatedShot;
+  });
+}
+
+function computeStep4KeyframeGateForShot(
+  shot: ContentTreeShot,
+  keyframesCountIds: string[] | undefined,
+  index: MaterialIndex,
+  review: MediaReviewRead,
+  verifiedCandidates?: VerifiedCandidateDiskMap,
+): Step5KeyframeGateSummary {
+  const ids = keyframesCountIds !== undefined ? keyframesCountIds : shotKeyframeIds(shot);
+  if (ids.length === 0) {
+    return { passed: true, total: 0, accepted: 0, unreviewedKeyframeIds: [], message: "本镜头无关键帧门槛。" };
+  }
+  const unreviewed: string[] = [];
+  for (const id of ids) {
+    const key = mediaIdentityCanonicalKey({ category: "keyframe", objectId: shot.shotId, purpose: id });
+    const record = index.canonicalRecords.get(key);
+    const selected = record?.candidates.find((c) => c.selected) ?? record?.candidates[0];
+    if (!record || !selected) {
+      unreviewed.push(id);
+      continue;
+    }
+    const diskSha256 = verifiedCandidates?.get(selected)?.currentSha256;
+    const view = mediaAssetViewOf(record, selected, diskSha256, review, false);
+    if (view.humanState !== "accepted") {
+      unreviewed.push(id);
+    }
+  }
+  const accepted = ids.length - unreviewed.length;
+  return {
+    passed: unreviewed.length === 0,
+    total: ids.length,
+    accepted,
+    unreviewedKeyframeIds: unreviewed,
+    message:
+      unreviewed.length === 0
+        ? `第 4 步共 ${ids.length} 张关键帧已全部审定通过。`
+        : `第 4 步尚有 ${unreviewed.length} 张关键帧未审完（${unreviewed.join("、")}），建议确认后再提交生成；勾选确认后仍可继续。`,
+  };
+}
+
+function buildStep5ShotViewSync(input: {
+  projectRoot: string;
+  shot: ContentTreeShot;
+  shotOverride: ShotPromptOverrideEntry | undefined;
+  rawFile: string | null;
+  config: ProjectConfig | null;
+  index: MaterialIndex;
+  review: MediaReviewRead;
+  libraryItems: readonly ReferenceViewItem[];
+  verifiedFileHashes: ReadonlyMap<string, string>;
+  verifiedCandidates?: VerifiedCandidateDiskMap;
+  recheckReasons?: RecheckReason[];
+  overrideDraft?: z.infer<typeof step5PreviewInputSchema>;
+}): Step5ShotWorkspaceView {
+  const cfg = readExtendedConfigDefaults(input.config);
+  const aspectRatio = cfg.aspectRatio;
+  const projectDefaultStyleLimit = cfg.videoStyleLimit;
+  const defaultModelKey = cfg.defaultVideoModelKey;
+
+  if (input.overrideDraft?.modelKey) {
+    assertKnownModelIfSpecified(input.overrideDraft.modelKey, "video");
+  }
+
+  const rawModelKey = input.overrideDraft?.modelKey ?? input.shotOverride?.video?.model ?? defaultModelKey;
+  const modelKey = resolveLegacyVideoModelKey(rawModelKey);
+  const catalogModel = findModelByKey(modelKey);
+  const videoModel = catalogModel?.modality === "video" ? catalogModel : undefined;
+
+  const rawModeType = input.overrideDraft?.modeType ?? input.shotOverride?.video?.modeType;
+  const normalizedMode = normalizeVideoModeType(rawModeType) ?? (videoModel ? getDefaultVideoMode(videoModel, "mixed2video") : "mixed2video");
+  const params = mergeNormalizedModelParams(
+    videoModel,
+    normalizedMode,
+    cfg.videoSettings,
+    input.overrideDraft?.params ?? input.shotOverride?.video?.params,
+    cfg.projDefaults,
+    aspectRatio,
+  );
+
+  const defaultCatalogModel = findModelByKey(defaultModelKey);
+  const defaultVideoModel = defaultCatalogModel?.modality === "video" ? defaultCatalogModel : undefined;
+  const defaultShotMode = defaultVideoModel ? getDefaultVideoMode(defaultVideoModel, "mixed2video") : "mixed2video";
+  const defaultParams = mergeNormalizedModelParams(
+    defaultVideoModel,
+    defaultShotMode,
+    cfg.videoSettings,
+    undefined,
+    cfg.projDefaults,
+    aspectRatio,
+  );
+
+  const defaultIncludeSegDuration = cfg.videoIncludeSegDuration;
+  const includeSegmentDuration =
+    input.overrideDraft?.includeSegmentDuration
+    ?? input.shotOverride?.video?.includeSegmentDuration
+    ?? defaultIncludeSegDuration;
+  const styleLimitMode: PromptOverrideMode = input.overrideDraft?.styleLimitMode ?? input.shotOverride?.video?.styleLimitMode ?? "inherit";
+  const styleLimit =
+    styleLimitMode === "override"
+      ? (input.overrideDraft?.styleLimit ?? input.shotOverride?.video?.styleLimit ?? projectDefaultStyleLimit)
+      : projectDefaultStyleLimit;
+
+  const defaultSound: SoundSubtitleConstraints = {
+    keepAmbient: cfg.videoKeepAmbient,
+    noMusic: cfg.videoNoMusic,
+    noSubtitle: cfg.videoNoSubtitle,
+  };
+  const soundConstraints: SoundSubtitleConstraints =
+    input.overrideDraft?.soundConstraints
+    ?? input.shotOverride?.video?.soundConstraints
+    ?? defaultSound;
+
+  const seeded = collectSeedReferencesAndUnlinked(input.shot, input.libraryItems, input.verifiedFileHashes);
+  const draftSlots = filterVerifiedSlotsSync(input.overrideDraft?.referenceOrder, input.verifiedFileHashes);
+  const overrideSlots = filterVerifiedSlotsSync(input.shotOverride?.video?.referenceOrder, input.verifiedFileHashes);
+  const refs = draftSlots ?? overrideSlots ?? seeded.slots;
+
+  const upstreamBefore = stripEntityRefSyntax(input.shot.document.promptBefore ?? "");
+  const upstreamOverview = stripEntityRefSyntax(input.shot.document.introduction ?? "");
+  const orderedStoryboards = [...input.shot.storyboards].sort((a, b) => a.document.storyboardNumber - b.document.storyboardNumber);
+  const persistedVideoOverride = input.shotOverride?.video;
+  const baseSegments = input.shot.assembly.segments.map((seg, idx) => {
+    const sb = orderedStoryboards.find((s) => s.document.storyboardId === seg.storyboardId);
+    const customText = input.overrideDraft?.segmentLines?.[idx] ?? persistedVideoOverride?.segmentLines?.[idx];
+    const f = sb?.document.segmentFields;
+    return {
+      storyboardId: seg.storyboardId,
+      number: seg.number,
+      durationSeconds: f?.durationSeconds ?? null,
+      rawText: customText ?? seg.text,
+      ...(f?.shotSize ? { shotSize: f.shotSize } : {}),
+      ...(f?.camera ? { camera: f.camera } : {}),
+      ...(f?.movementType ? { movementType: f.movementType } : {}),
+      ...(f?.movement ? { movement: f.movement } : {}),
+      ...(f?.sound ? { sound: f.sound } : {}),
+    };
+  });
+
+  const effectiveGenDurationSeconds = readNumericDurationFromParams(videoModel, normalizedMode, params);
+  const creative = shotCreativeDuration(
+    input.shot.document,
+    orderedStoryboards.map((s) => s.document),
+  );
+  const targetDurationSeconds = creative.seconds;
+  const durationDeltaSeconds =
+    targetDurationSeconds !== null && effectiveGenDurationSeconds !== null
+      ? effectiveGenDurationSeconds - targetDurationSeconds
+      : null;
+
+  let proportionalDurations: number[] = [];
+  let durationAllocationError: string | null = null;
+  if (baseSegments.length > 0 && effectiveGenDurationSeconds !== null && effectiveGenDurationSeconds > 0) {
+    const weights = baseSegments.map((seg) => (seg.durationSeconds !== null && seg.durationSeconds > 0 ? seg.durationSeconds : 1));
+    const alloc = tryAllocateProportionalDurations(weights, effectiveGenDurationSeconds);
+    if (alloc.ok) {
+      proportionalDurations = alloc.durations;
+    } else {
+      durationAllocationError = alloc.message;
+    }
+  }
+
+  const upstreamAssembled = assembleShotVideoPrompt(input.shot.document, orderedStoryboards.map((s) => s.document));
+  const upstreamModular = assembleStep5PromptParts({
+    modeType: defaultShotMode,
+    refs: seeded.slots,
+    upstreamBefore,
+    overviewTask: upstreamOverview,
+    segmentLines: input.shot.assembly.segments.map((seg) => {
+      const sb = orderedStoryboards.find((s) => s.document.storyboardId === seg.storyboardId);
+      return {
+        storyboardId: seg.storyboardId,
+        number: seg.number,
+        durationSeconds: sb?.document.segmentFields.durationSeconds ?? null,
+        rawText: seg.text,
+      };
+    }),
+    includeSegmentDuration: defaultIncludeSegDuration,
+    styleLimit: projectDefaultStyleLimit,
+    soundConstraints: defaultSound,
+  });
+
+  const upstreamCopyable = upstreamModular.assembledPrompt || (upstreamAssembled.text ?? "");
+  const upstreamFileBody = buildUpstreamStep5MdBody({
+    shot: input.shot,
+    platform: (input.config?.platforms?.video?.default ?? "seedance-2.0") as Platform,
+    index: input.index,
+    copyableOverride: upstreamCopyable,
+  });
+
+  const effectiveLeadBinding = input.overrideDraft?.leadBinding ?? persistedVideoOverride?.leadBinding;
+  const effectiveOverviewTask = input.overrideDraft?.overviewTask ?? persistedVideoOverride?.overviewTask ?? upstreamOverview;
+  const currentAssembled = assembleStep5PromptParts({
+    modeType: normalizedMode,
+    refs,
+    upstreamBefore,
+    ...(effectiveLeadBinding !== undefined ? { leadBindingOverride: effectiveLeadBinding } : {}),
+    overviewTask: effectiveOverviewTask,
+    segmentLines: baseSegments,
+    ...(proportionalDurations.length === baseSegments.length ? { allocatedDurations: proportionalDurations } : {}),
+    includeSegmentDuration,
+    styleLimit,
+    ...(input.overrideDraft?.tailStyle !== undefined ? { tailOverride: input.overrideDraft.tailStyle } : {}),
+    soundConstraints,
+  });
+
+  const state = resolve3StateFromDisk({
+    rawFile: input.rawFile,
+    upstreamFileBody,
+    upstreamCopyable,
+  });
+
+  const modelMaxShotSeconds = resolveModelMaxShotSeconds(input.config);
+  let durationWarning: string | null = null;
+  if (videoModel && targetDurationSeconds !== null) {
+    const spec = getVideoDurationSpec(videoModel, normalizedMode, params, { hasVideoRef: false });
+    if (spec.kind === "discrete" && !spec.allowed.includes(targetDurationSeconds)) {
+      durationWarning = `当前镜头预计 ${targetDurationSeconds} 秒，所选模型仅支持离散时长 ${spec.allowed.join("/")} 秒。`;
+    } else if (spec.kind === "range") {
+      const effectiveRangeMax = spec.max ?? modelMaxShotSeconds;
+      if ((spec.min !== undefined && targetDurationSeconds < spec.min) || targetDurationSeconds > effectiveRangeMax) {
+        durationWarning = `当前镜头预计 ${targetDurationSeconds} 秒，超出所选模型范围（${spec.min ?? 1}-${effectiveRangeMax} 秒）。`;
+      }
+    }
+  }
+  if (durationWarning === null && targetDurationSeconds !== null && targetDurationSeconds > modelMaxShotSeconds) {
+    durationWarning = `当前镜头预计 ${targetDurationSeconds} 秒，超出项目当前单镜上限（${modelMaxShotSeconds} 秒）。`;
+  }
+
+  const ruleEval = videoModel
+    ? evaluateSettingsRules(videoModel, normalizedMode, params, { hasVideoRef: false })
+    : { disabledValues: {}, overrides: {}, notices: [] };
+  const modelValidation: ModelValidationSummary = videoModel
+    ? validateModelSettings(videoModel.key, normalizedMode, params, { imageCount: refs.length, videoCount: 0, audioCount: 0 })
+    : { valid: true };
+  const validCounts = videoModel?.counts?.length ? [...videoModel.counts] : [1];
+  const isOverridden =
+    modelKey !== defaultModelKey
+    || normalizedMode !== defaultShotMode
+    || styleLimitMode === "override"
+    || includeSegmentDuration !== defaultIncludeSegDuration
+    || soundConstraints.keepAmbient !== defaultSound.keepAmbient
+    || soundConstraints.noMusic !== defaultSound.noMusic
+    || soundConstraints.noSubtitle !== defaultSound.noSubtitle
+    || !shallowParamsEqual(params, defaultParams);
+
+  const hasStep5StructureDraft =
+    input.overrideDraft !== undefined &&
+    (input.overrideDraft.includeSegmentDuration !== undefined ||
+      input.overrideDraft.styleLimitMode !== undefined ||
+      input.overrideDraft.styleLimit !== undefined ||
+      input.overrideDraft.soundConstraints !== undefined ||
+      input.overrideDraft.leadBinding !== undefined ||
+      input.overrideDraft.overviewTask !== undefined ||
+      input.overrideDraft.segmentLines !== undefined ||
+      input.overrideDraft.referenceOrder !== undefined);
+  const effectiveText =
+    input.overrideDraft?.assembledPrompt !== undefined
+      ? stripAccidentalImageFlags(input.overrideDraft.assembledPrompt).cleaned
+      : input.overrideDraft?.manualEdit === true
+        ? state.manualText
+        : hasStep5StructureDraft
+          ? currentAssembled.assembledPrompt
+          : state.syncState !== "auto"
+            ? state.manualText
+            : currentAssembled.assembledPrompt;
+
+  const warnings = [...currentAssembled.warnings];
+  if (durationWarning) warnings.push(durationWarning);
+  if (durationAllocationError && !warnings.includes(durationAllocationError)) {
+    warnings.push(durationAllocationError);
+  }
+  for (const notice of ruleEval.notices) {
+    if (!warnings.includes(notice)) warnings.push(notice);
+  }
+  if (!modelValidation.valid && modelValidation.reason && !warnings.includes(modelValidation.reason)) {
+    warnings.push(modelValidation.reason);
+  }
+  const textForConflictCheck = soundConstraints.keepAmbient
+    ? effectiveText.replace(/保留环境声|无配乐|无字幕/gu, "")
+    : effectiveText.replace(/无配乐|无字幕/gu, "");
+  const effectiveConflicts = detectSoundSubtitleConflicts(textForConflictCheck, soundConstraints);
+  for (const conflict of effectiveConflicts) {
+    if (!warnings.includes(conflict)) warnings.push(conflict);
+  }
+
+  const keyframeMode = effectiveKeyframeMode(input.config);
+  const keyframeSeeds = resolveSyncedKeyframeList(input.shot, input.shotOverride, keyframeMode);
+  const explicitlyClearedKeyframes =
+    Array.isArray(input.shotOverride?.keyframes) &&
+    input.shotOverride.keyframes.length === 0 &&
+    keyframeSeeds.length === 0;
+  const gateKeyframeIds = explicitlyClearedKeyframes ? [] : keyframeSeeds.map((k) => k.id);
+  const keyframeGate = computeStep4KeyframeGateForShot(
+    input.shot,
+    gateKeyframeIds,
+    input.index,
+    input.review,
+    input.verifiedCandidates,
+  );
+
+  const videoKey = mediaIdentityCanonicalKey({ category: "video", objectId: input.shot.shotId, purpose: videoPurpose });
+  const candidates = collectCandidateViews(input.projectRoot, input.index, input.review, input.index.canonicalRecords.get(videoKey), input.verifiedCandidates);
+  const modelDisplay = formatVideoModelPlatformDisplay(input.config, videoModel?.name ?? modelKey);
+  const step5CardAndNeg = buildStep5CardAndNegatives({
+    rawFile: input.rawFile,
+    shot: input.shot,
+    index: input.index,
+    modelDisplay,
+    targetDurationSeconds,
+    aspectRatio,
+    soundConstraints,
+    effectiveText,
+  });
+
+  return {
+    shotId: input.shot.shotId,
+    shotNumberLabel: formatShotNumberLabel(input.shot.shotId),
+    sceneId: input.shot.sceneId,
+    groupId: input.shot.groupId,
+    displayName: input.shot.document.displayName?.trim() || input.shot.shotId,
+    relPath: step5FileRelPath(input.shot),
+    fileExists: input.rawFile !== null,
+    syncState: state.syncState,
+    autoUpdatedFromUpstream: state.autoUpdatedFromUpstream,
+    fileSha256: state.fileSha256,
+    storedBaseSha256: state.storedBaseSha256,
+    upstreamBaseSha256: state.upstreamBaseSha256,
+    modelKey,
+    modeType: normalizedMode,
+    isFrames2Video: currentAssembled.isFrames2Video,
+    frames2VideoNotice: currentAssembled.frames2VideoNotice,
+    params,
+    validCounts,
+    ruleNotices: ruleEval.notices,
+    modelValidation,
+    isOverridden,
+    recheckReasons: input.recheckReasons ?? [],
+    targetDurationSeconds,
+    effectiveGenDurationSeconds,
+    durationDeltaSeconds,
+    proportionalDurations,
+    durationAllocationError,
+    durationWarning,
+    includeSegmentDuration,
+    styleLimitMode,
+    styleLimit,
+    projectDefaultStyleLimit,
+    soundConstraints,
+    soundConflicts: effectiveConflicts,
+    strippedImageFlags: currentAssembled.strippedImageFlags,
+    referenceOrder: refs,
+    unlinkedRefs: seeded.unlinkedRefs,
+    leadBinding: currentAssembled.leadBinding,
+    overviewTask: currentAssembled.overviewTask,
+    segments: currentAssembled.renderedSegments,
+    tailStyle: currentAssembled.tailStyle,
+    assembledPrompt: effectiveText,
+    upstreamText: upstreamCopyable,
+    manualText: state.manualText,
+    wordCount: effectiveText.length,
+    warnings,
+    keyframeGate,
+    canvasCardText: step5CardAndNeg.canvasCardText,
+    negativeConstraints: step5CardAndNeg.negativeConstraints,
+    negativeConstraintsText: step5CardAndNeg.negativeConstraintsText,
+    copyablePromptSection: step5CardAndNeg.copyablePromptSection,
+    candidates,
+  };
+}
+
+export async function readStep5Workspace(projectRoot: string): Promise<Step5WorkspaceView> {
+  const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+    projectRoot,
+    [],
+    "step5",
+  );
+  const [{ sceneNames, groupNames }, allTransitionFrames] = await Promise.all([
+    readTreeHierarchyNames(projectRoot, tree),
+    scanStep5TransitionFrames(projectRoot, tree),
+  ]);
+  const cfg = readExtendedConfigDefaults(config);
+  const workflowProfile = effectiveWorkflowProfile(config);
+  const keyframeMode = effectiveKeyframeMode(config);
+  const maxShotSeconds = resolveModelMaxShotSeconds(config);
+  const fallbackModelName = findModelByKey(cfg.defaultVideoModelKey)?.name ?? cfg.defaultVideoModelKey;
+  const videoModelDisplayName = formatVideoModelPlatformDisplay(config, fallbackModelName);
+
+  const shots: Step5ShotWorkspaceView[] = [];
+  const sortedShots = [...tree.shots].sort((a, b) => shotSortKey(a.shotId) - shotSortKey(b.shotId));
+  for (const shot of sortedShots) {
+    const relPath = step5FileRelPath(shot);
+    const rawFile = await readTextIfPresent(path.join(projectRoot, relPath));
+    const built = buildStep5ShotViewSync({
+      projectRoot,
+      shot,
+      shotOverride: overrides.shots[shot.shotId],
+      rawFile,
+      config,
+      index,
+      review,
+      libraryItems,
+      verifiedFileHashes,
+      verifiedCandidates,
+      recheckReasons: recheckByShot.get(shot.shotId) ?? [],
+    });
+    const sceneName = sceneNames.get(shot.sceneId);
+    const groupName = groupNames.get(shot.groupId);
+    const shotTransitionFrames = allTransitionFrames
+      .filter((tf) => tf.matchedShotIds.includes(shot.shotId))
+      .map((tf) => ({ ...tf, boundToCurrentShot: true }));
+    shots.push({
+      ...built,
+      ...(sceneName ? { sceneName } : {}),
+      ...(groupName ? { groupName } : {}),
+      transitionFrames: shotTransitionFrames,
+    });
+  }
+
+  return {
+    projectRoot,
+    projectName: path.basename(projectRoot),
+    aspectRatio: cfg.aspectRatio,
+    styleMode: cfg.styleMode,
+    styleModeNotice: cfg.styleModeNotice,
+    projectDefaultStyleLimit: cfg.videoStyleLimit,
+    projectDefaultSoundConstraints: {
+      keepAmbient: cfg.videoKeepAmbient,
+      noMusic: cfg.videoNoMusic,
+      noSubtitle: cfg.videoNoSubtitle,
+    },
+    projectDefaultIncludeSegmentDuration: cfg.videoIncludeSegDuration,
+    defaultVideoModelKey: cfg.defaultVideoModelKey,
+    defaultVideoSettings: cfg.videoSettings,
+    pricingUpdatedAt: MODEL_PRICING_UPDATED_AT,
+    workflowProfile,
+    keyframeMode,
+    maxShotSeconds,
+    videoModelDisplayName,
+    transitionFrames: allTransitionFrames,
+    libraryItems,
+    shots,
+  };
+}
+
+export async function previewStep5Prompt(
+  projectRoot: string,
+  input: z.infer<typeof step5PreviewInputSchema>,
+): Promise<Step5ShotWorkspaceView> {
+  const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+    projectRoot,
+    input.referenceOrder,
+    "step5",
+  );
+  const shot = tree.shots.find((s) => s.shotId === input.shotId);
+  if (!shot) {
+    throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+  }
+  const relPath = step5FileRelPath(shot);
+  const rawFile = await readTextIfPresent(path.join(projectRoot, relPath));
+  return buildStep5ShotViewSync({
+    projectRoot,
+    shot,
+    shotOverride: overrides.shots[shot.shotId],
+    rawFile,
+    config,
+    index,
+    review,
+    libraryItems,
+    verifiedFileHashes,
+    verifiedCandidates,
+    recheckReasons: recheckByShot.get(shot.shotId) ?? [],
+    overrideDraft: input,
+  });
+}
+
+export async function saveStep5Prompt(
+  projectRoot: string,
+  input: z.infer<typeof step5SaveInputSchema>,
+): Promise<{ shot: Step5ShotWorkspaceView; snapshotRelPath: string }> {
+  return withProjectWriteLock(projectRoot, async () => {
+    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+      projectRoot,
+      input.referenceOrder,
+      "step5",
+    );
+    const shot = tree.shots.find((s) => s.shotId === input.shotId);
+    if (!shot) {
+      throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+    }
+    const relPath = step5FileRelPath(shot);
+    const absPath = path.join(projectRoot, relPath);
+    const existingRaw = await readTextIfPresent(absPath);
+    const shotOverride = overrides.shots[shot.shotId] ?? {};
+
+    const previewed = buildStep5ShotViewSync({
+      projectRoot,
+      shot,
+      shotOverride,
+      rawFile: existingRaw,
+      config,
+      index,
+      review,
+      libraryItems,
+      verifiedFileHashes,
+      verifiedCandidates,
+      recheckReasons: recheckByShot.get(shot.shotId) ?? [],
+      overrideDraft: input,
+    });
+
+    const finalCopyable = stripAccidentalImageFlags(input.assembledPrompt ?? previewed.assembledPrompt).cleaned;
+    const isManual =
+      input.manualEdit === true ||
+      previewed.syncState === "manual-locked" ||
+      previewed.syncState === "manual-upstream-changed" ||
+      finalCopyable !== previewed.upstreamText;
+
+    // 处于冲突态或既定锁定态的普通保存绝不悄悄刷新 base，冲突消标必须由用户显式操作 resolve-conflict 完成
+    const preservedBaseSha =
+      isManual &&
+      (previewed.syncState === "manual-locked" || previewed.syncState === "manual-upstream-changed") &&
+      previewed.storedBaseSha256 !== null
+        ? previewed.storedBaseSha256
+        : previewed.upstreamBaseSha256;
+
+    const snapshotRelPath = await savePromptSnapshotUnlocked({
+      projectRoot,
+      step: "step5",
+      relPath,
+      previousContent: existingRaw,
+    });
+
+    const nextBody = buildUpstreamStep5MdBody({
+      shot,
+      platform: (config?.platforms?.video?.default ?? "seedance-2.0") as Platform,
+      index,
+      copyableOverride: finalCopyable,
+    });
+    const stamped = formatPromptFileWithHeader({
+      body: nextBody,
+      mode: isManual ? "manual-locked" : "auto",
+      baseSha256: preservedBaseSha,
+    });
+    await atomicWriteFile(absPath, stamped, { allowedRoot: projectRoot });
+    await syncBaselineAfterDesktopWrite(projectRoot, [relPath]);
+
+    const defaultLeadBinding = stripAccidentalImageFlags(
+      buildStep5Lead({
+        modeType: previewed.modeType,
+        refs: previewed.referenceOrder,
+        upstreamBefore: stripEntityRefSyntax(shot.document.promptBefore ?? ""),
+      }).leadBinding,
+    ).cleaned;
+    const defaultOverviewTask = stripAccidentalImageFlags(
+      stripEntityRefSyntax(shot.document.introduction ?? "").trim(),
+    ).cleaned;
+    const defaultSegmentLines = shot.assembly.segments.map((seg) => seg.text);
+    const candidateLeadBinding = input.leadBinding !== undefined ? previewed.leadBinding : shotOverride.video?.leadBinding;
+    const candidateOverviewTask = input.overviewTask !== undefined ? previewed.overviewTask : shotOverride.video?.overviewTask;
+    const candidateSegmentLines =
+      input.segmentLines !== undefined ? previewed.segments.map((seg) => seg.rawText) : shotOverride.video?.segmentLines;
+    const persistedLeadBinding =
+      isManual && candidateLeadBinding !== undefined && candidateLeadBinding !== defaultLeadBinding
+        ? candidateLeadBinding
+        : undefined;
+    const persistedOverviewTask =
+      isManual && candidateOverviewTask !== undefined && candidateOverviewTask !== defaultOverviewTask
+        ? candidateOverviewTask
+        : undefined;
+    const persistedSegmentLines =
+      isManual
+      && candidateSegmentLines !== undefined
+      && (candidateSegmentLines.length !== defaultSegmentLines.length
+        || candidateSegmentLines.some((line, idx) => line !== defaultSegmentLines[idx]))
+        ? candidateSegmentLines
+        : undefined;
+
+    const nextVideoOverride: Step5VideoOverride = {
+      ...(previewed.isOverridden
+        ? {
+            model: previewed.modelKey,
+            modeType: previewed.modeType,
+            params: previewed.params,
+            includeSegmentDuration: previewed.includeSegmentDuration,
+            styleLimitMode: previewed.styleLimitMode,
+            ...(previewed.styleLimitMode === "override" ? { styleLimit: previewed.styleLimit } : {}),
+            soundConstraints: previewed.soundConstraints,
+          }
+        : {}),
+      ...(persistedLeadBinding !== undefined ? { leadBinding: persistedLeadBinding } : {}),
+      ...(persistedOverviewTask !== undefined ? { overviewTask: persistedOverviewTask } : {}),
+      ...(persistedSegmentLines !== undefined ? { segmentLines: persistedSegmentLines } : {}),
+      referenceOrder: previewed.referenceOrder,
+    };
+    await writeShotOverridesUnlocked(projectRoot, {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      shots: {
+        ...overrides.shots,
+        [shot.shotId]: {
+          ...shotOverride,
+          video: nextVideoOverride,
+        },
+      },
+    });
+
+    const updatedShot = buildStep5ShotViewSync({
+      projectRoot,
+      shot,
+      shotOverride: { ...shotOverride, video: nextVideoOverride },
+      rawFile: stamped,
+      config,
+      index,
+      review,
+      libraryItems,
+      verifiedFileHashes,
+      verifiedCandidates,
+      recheckReasons: recheckByShot.get(shot.shotId) ?? [],
+    });
+    return { shot: updatedShot, snapshotRelPath };
+  });
+}
+
+export async function resolveStep4Conflict(
+  projectRoot: string,
+  input: z.infer<typeof promptConflictResolveInputSchema>,
+): Promise<{ keyframe: Step4KeyframeView; snapshotRelPath: string }> {
+  return withProjectWriteLock(projectRoot, async () => {
+    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+      projectRoot,
+      [],
+      "step4",
+    );
+    const shot = tree.shots.find((s) => s.shotId === input.shotId);
+    if (!shot) throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+    const keyframeId = input.keyframeId ?? "keyframe-01";
+    const keyframeMode = effectiveKeyframeMode(config);
+    const shotOverride = overrides.shots[shot.shotId] ?? {};
+    const seeds = resolveSyncedKeyframeList(shot, shotOverride, keyframeMode);
+    const seed = seeds.find((k) => k.id === keyframeId);
+    if (!seed) throw new PromptWorkspaceError("keyframe-not-found", `找不到关键帧 ${keyframeId}`);
+
+    const relPath = step4FileRelPath(shot, seed.id);
+    const absPath = path.join(projectRoot, relPath);
+    const existingRaw = await readTextIfPresent(absPath);
+    const kfOverride = shotOverride.keyframes?.find((k) => k.id === seed.id);
+    const currentView = buildStep4KeyframeViewSync({
+      projectRoot,
+      shot,
+      kfSeed: seed,
+      kfOverride,
+      rawFile: existingRaw,
+      config,
+      index,
+      review,
+      libraryItems,
+      verifiedFileHashes,
+      verifiedCandidates,
+    });
+
+    const snapshotRelPath = await savePromptSnapshotUnlocked({
+      projectRoot,
+      step: "step4",
+      relPath,
+      previousContent: existingRaw,
+    });
+
+    let nextStamped: string;
+    if (input.action === "reset-to-upstream") {
+      const upstreamBody = buildUpstreamStep4MdBody({
+        shot,
+        storyboardRelPath: seed.storyboardRelPath,
+        keyframeId: seed.id,
+        moment: seed.moment,
+        platform: currentView.platform,
+        index,
+        copyableOverride: currentView.upstreamText,
+        visualBodyOverride: seed.copyablePrompt || seed.prompt,
+      });
+      nextStamped = formatPromptFileWithHeader({
+        body: upstreamBody,
+        mode: "auto",
+        baseSha256: currentView.upstreamBaseSha256,
+      });
+    } else if (input.action === "acknowledge-upstream") {
+      const bodyKeep = existingRaw !== null ? parsePromptFileHeader(existingRaw).body : buildUpstreamStep4MdBody({
+        shot,
+        storyboardRelPath: seed.storyboardRelPath,
+        keyframeId: seed.id,
+        moment: seed.moment,
+        platform: currentView.platform,
+        index,
+        copyableOverride: currentView.manualText,
+      });
+      nextStamped = formatPromptFileWithHeader({
+        body: bodyKeep,
+        mode: "manual-locked",
+        baseSha256: currentView.upstreamBaseSha256,
+      });
+    } else {
+      const merged = (input.mergedPrompt ?? currentView.manualText).trim();
+      const baseBody = existingRaw !== null ? parsePromptFileHeader(existingRaw).body : buildUpstreamStep4MdBody({
+        shot,
+        storyboardRelPath: seed.storyboardRelPath,
+        keyframeId: seed.id,
+        moment: seed.moment,
+        platform: currentView.platform,
+        index,
+        copyableOverride: merged,
+      });
+      const updatedBody = replaceCopyableSectionInMd(baseBody, merged);
+      nextStamped = formatPromptFileWithHeader({
+        body: updatedBody,
+        mode: "manual-locked",
+        baseSha256: currentView.upstreamBaseSha256,
+      });
+    }
+
+    let nextKfOverride = kfOverride;
+    if (input.action === "reset-to-upstream" && kfOverride && (kfOverride.leadText !== undefined || kfOverride.visualBody !== undefined)) {
+      const cleanedKf: Step4KeyframeOverride = { ...kfOverride };
+      delete cleanedKf.leadText;
+      delete cleanedKf.visualBody;
+      nextKfOverride = cleanedKf;
+      const existingList = (shotOverride.keyframes ?? []).filter((item) => item.id !== seed.id);
+      await writeShotOverridesUnlocked(projectRoot, {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        shots: {
+          ...overrides.shots,
+          [shot.shotId]: {
+            ...shotOverride,
+            keyframes: [...existingList, cleanedKf].sort((a, b) => a.no.localeCompare(b.no)),
+          },
+        },
+      });
+    }
+
+    await atomicWriteFile(absPath, nextStamped, { allowedRoot: projectRoot });
+    await syncBaselineAfterDesktopWrite(projectRoot, [relPath]);
+    const nextKfView = buildStep4KeyframeViewSync({
+      projectRoot,
+      shot,
+      kfSeed: seed,
+      kfOverride: nextKfOverride,
+      rawFile: nextStamped,
+      config,
+      index,
+      review,
+      libraryItems,
+      verifiedFileHashes,
+      verifiedCandidates,
+      recheckReasons: recheckByShot.get(shot.shotId) ?? [],
+    });
+    return { keyframe: nextKfView, snapshotRelPath };
+  });
+}
+
+export async function resolveStep5Conflict(
+  projectRoot: string,
+  input: z.infer<typeof promptConflictResolveInputSchema>,
+): Promise<{ shot: Step5ShotWorkspaceView; snapshotRelPath: string }> {
+  return withProjectWriteLock(projectRoot, async () => {
+    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+      projectRoot,
+      [],
+      "step5",
+    );
+    const shot = tree.shots.find((s) => s.shotId === input.shotId);
+    if (!shot) throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+
+    const relPath = step5FileRelPath(shot);
+    const absPath = path.join(projectRoot, relPath);
+    const existingRaw = await readTextIfPresent(absPath);
+    const shotOverride = overrides.shots[shot.shotId];
+    const currentView = buildStep5ShotViewSync({
+      projectRoot,
+      shot,
+      shotOverride,
+      rawFile: existingRaw,
+      config,
+      index,
+      review,
+      libraryItems,
+      verifiedFileHashes,
+      verifiedCandidates,
+    });
+
+    const snapshotRelPath = await savePromptSnapshotUnlocked({
+      projectRoot,
+      step: "step5",
+      relPath,
+      previousContent: existingRaw,
+    });
+
+    let nextStamped: string;
+    if (input.action === "reset-to-upstream") {
+      const upstreamBody = buildUpstreamStep5MdBody({
+        shot,
+        platform: (config?.platforms?.video?.default ?? "seedance-2.0") as Platform,
+        index,
+        copyableOverride: currentView.upstreamText,
+      });
+      nextStamped = formatPromptFileWithHeader({
+        body: upstreamBody,
+        mode: "auto",
+        baseSha256: currentView.upstreamBaseSha256,
+      });
+    } else if (input.action === "acknowledge-upstream") {
+      const bodyKeep = existingRaw !== null ? parsePromptFileHeader(existingRaw).body : buildUpstreamStep5MdBody({
+        shot,
+        platform: (config?.platforms?.video?.default ?? "seedance-2.0") as Platform,
+        index,
+        copyableOverride: currentView.manualText,
+      });
+      nextStamped = formatPromptFileWithHeader({
+        body: bodyKeep,
+        mode: "manual-locked",
+        baseSha256: currentView.upstreamBaseSha256,
+      });
+    } else {
+      const merged = stripAccidentalImageFlags(input.mergedPrompt ?? currentView.manualText).cleaned;
+      const baseBody = existingRaw !== null ? parsePromptFileHeader(existingRaw).body : buildUpstreamStep5MdBody({
+        shot,
+        platform: (config?.platforms?.video?.default ?? "seedance-2.0") as Platform,
+        index,
+        copyableOverride: merged,
+      });
+      const updatedBody = replaceCopyableSectionInMd(baseBody, merged);
+      nextStamped = formatPromptFileWithHeader({
+        body: updatedBody,
+        mode: "manual-locked",
+        baseSha256: currentView.upstreamBaseSha256,
+      });
+    }
+
+    let nextShotOverride = shotOverride;
+    if (
+      input.action === "reset-to-upstream"
+      && shotOverride?.video
+      && (shotOverride.video.leadBinding !== undefined
+        || shotOverride.video.overviewTask !== undefined
+        || shotOverride.video.segmentLines !== undefined)
+    ) {
+      const cleanedVideo: Step5VideoOverride = { ...shotOverride.video };
+      delete cleanedVideo.leadBinding;
+      delete cleanedVideo.overviewTask;
+      delete cleanedVideo.segmentLines;
+      nextShotOverride = { ...shotOverride, video: cleanedVideo };
+      await writeShotOverridesUnlocked(projectRoot, {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        shots: {
+          ...overrides.shots,
+          [shot.shotId]: nextShotOverride,
+        },
+      });
+    }
+
+    await atomicWriteFile(absPath, nextStamped, { allowedRoot: projectRoot });
+    await syncBaselineAfterDesktopWrite(projectRoot, [relPath]);
+    const nextView = buildStep5ShotViewSync({
+      projectRoot,
+      shot,
+      shotOverride: nextShotOverride,
+      rawFile: nextStamped,
+      config,
+      index,
+      review,
+      libraryItems,
+      verifiedFileHashes,
+      verifiedCandidates,
+      recheckReasons: recheckByShot.get(shot.shotId) ?? [],
+    });
+    return { shot: nextView, snapshotRelPath };
+  });
+}
+
+export async function syncAutoPromptFiles(projectRoot: string, step: "step4" | "step5", shotId?: string): Promise<{ updatedRelPaths: string[] }> {
+  return withProjectWriteLock(projectRoot, async () => {
+    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates } = await loadWorkspaceContext(projectRoot);
+    const targets = shotId ? tree.shots.filter((s) => s.shotId === shotId) : tree.shots;
+    const updatedRelPaths: string[] = [];
+    const keyframeMode = effectiveKeyframeMode(config);
+
+    let overridesDirty = false;
+    const nextShotsOverrides: Record<string, ShotPromptOverrideEntry> = { ...overrides.shots };
+
+    if (step === "step4") {
+      for (const shot of targets) {
+        const shotOverride = nextShotsOverrides[shot.shotId];
+        const seeds = resolveSyncedKeyframeList(shot, shotOverride, keyframeMode);
+        for (const seed of seeds) {
+          const relPath = step4FileRelPath(shot, seed.id);
+          const absPath = path.join(projectRoot, relPath);
+          const rawFile = await readTextIfPresent(absPath);
+          const kfOverride = shotOverride?.keyframes?.find((k) => k.id === seed.id);
+          const view = buildStep4KeyframeViewSync({
+            projectRoot,
+            shot,
+            kfSeed: seed,
+            kfOverride,
+            rawFile,
+            config,
+            index,
+            review,
+            libraryItems,
+            verifiedFileHashes,
+            verifiedCandidates,
+          });
+          if (view.syncState !== "auto") continue;
+          if (kfOverride && (kfOverride.leadText !== undefined || kfOverride.visualBody !== undefined)) {
+            const cleanedKf: Step4KeyframeOverride = { ...kfOverride };
+            delete cleanedKf.leadText;
+            delete cleanedKf.visualBody;
+            const currentEntry = nextShotsOverrides[shot.shotId] ?? {};
+            const others = (currentEntry.keyframes ?? []).filter((item) => item.id !== seed.id);
+            nextShotsOverrides[shot.shotId] = {
+              ...currentEntry,
+              keyframes: [...others, cleanedKf].sort((a, b) => a.no.localeCompare(b.no)),
+            };
+            overridesDirty = true;
+          }
+          if (!view.autoUpdatedFromUpstream && rawFile !== null) continue;
+          await savePromptSnapshotUnlocked({ projectRoot, step: "step4", relPath, previousContent: rawFile });
+          const body = buildUpstreamStep4MdBody({
+            shot,
+            storyboardRelPath: seed.storyboardRelPath,
+            keyframeId: seed.id,
+            moment: seed.moment,
+            platform: view.platform,
+            index,
+            copyableOverride: view.upstreamText,
+            visualBodyOverride: seed.copyablePrompt || seed.prompt,
+          });
+          const stamped = formatPromptFileWithHeader({
+            body,
+            mode: "auto",
+            baseSha256: view.upstreamBaseSha256,
+          });
+          await atomicWriteFile(absPath, stamped, { allowedRoot: projectRoot });
+          updatedRelPaths.push(relPath);
+        }
+      }
+      if (overridesDirty) {
+        await writeShotOverridesUnlocked(projectRoot, {
+          version: 1,
+          updatedAt: new Date().toISOString(),
+          shots: nextShotsOverrides,
+        });
+      }
+      if (updatedRelPaths.length > 0) {
+        await syncBaselineAfterDesktopWrite(projectRoot, updatedRelPaths);
+      }
+      return { updatedRelPaths };
+    }
+
+    for (const shot of targets) {
+      const relPath = step5FileRelPath(shot);
+      const absPath = path.join(projectRoot, relPath);
+      const rawFile = await readTextIfPresent(absPath);
+      const currentEntry = nextShotsOverrides[shot.shotId];
+      const view = buildStep5ShotViewSync({
+        projectRoot,
+        shot,
+        shotOverride: currentEntry,
+        rawFile,
+        config,
+        index,
+        review,
+        libraryItems,
+        verifiedFileHashes,
+        verifiedCandidates,
+      });
+      if (view.syncState !== "auto") continue;
+      if (
+        currentEntry?.video
+        && (currentEntry.video.leadBinding !== undefined
+          || currentEntry.video.overviewTask !== undefined
+          || currentEntry.video.segmentLines !== undefined)
+      ) {
+        const cleanedVideo: Step5VideoOverride = { ...currentEntry.video };
+        delete cleanedVideo.leadBinding;
+        delete cleanedVideo.overviewTask;
+        delete cleanedVideo.segmentLines;
+        nextShotsOverrides[shot.shotId] = { ...currentEntry, video: cleanedVideo };
+        overridesDirty = true;
+      }
+      if (!view.autoUpdatedFromUpstream && rawFile !== null) continue;
+      await savePromptSnapshotUnlocked({ projectRoot, step: "step5", relPath, previousContent: rawFile });
+      const body = buildUpstreamStep5MdBody({
+        shot,
+        platform: (config?.platforms?.video?.default ?? "seedance-2.0") as Platform,
+        index,
+        copyableOverride: view.upstreamText,
+      });
+      const stamped = formatPromptFileWithHeader({
+        body,
+        mode: "auto",
+        baseSha256: view.upstreamBaseSha256,
+      });
+      await atomicWriteFile(absPath, stamped, { allowedRoot: projectRoot });
+      updatedRelPaths.push(relPath);
+    }
+    if (overridesDirty) {
+      await writeShotOverridesUnlocked(projectRoot, {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        shots: nextShotsOverrides,
+      });
+    }
+    if (updatedRelPaths.length > 0) {
+      await syncBaselineAfterDesktopWrite(projectRoot, updatedRelPaths);
+    }
+    return { updatedRelPaths };
+  });
+}
+
+export async function promoteCandidateAsset(
+  projectRoot: string,
+  input: z.infer<typeof promptPromoteCandidateInputSchema>,
+): Promise<{ deduplicated: boolean; item: ReferenceViewItem; slot: PromptReferenceSlot }> {
+  const index = await loadMaterialIndex(projectRoot);
+  const record = index.canonicalRecords.get(input.identityKey);
+  if (!record) {
+    throw new PromptWorkspaceError("record-not-found", `素材记录不存在：${input.identityKey}`);
+  }
+  if (canonicalMediaObjectId(record.identity.objectId) !== canonicalMediaObjectId(input.shotId)) {
+    throw new PromptWorkspaceError(
+      "identity-shot-mismatch",
+      `候选素材 ${input.identityKey} 不属于镜头 ${input.shotId}（实际属于 ${record.identity.objectId}）。`,
+    );
+  }
+  const candidate = record.candidates.find((c) => c.version === input.version && c.candidate === input.candidate);
+  if (!candidate) {
+    throw new PromptWorkspaceError("candidate-not-found", `候选版本不存在：v${input.version}c${input.candidate}`);
+  }
+  const relFile =
+    (candidate as { relativePath?: string }).relativePath ??
+    toPosix(path.join(mediaOutputDirectory(record.identity), candidate.fileName));
+  const safeCheck = await isSafeProjectFilePresent(projectRoot, relFile);
+  if (!safeCheck.present || safeCheck.absolutePath === undefined) {
+    throw new PromptWorkspaceError("candidate-path-invalid", `候选素材路径缺失或越界：${relFile}`);
+  }
+  const realRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
+  const realFile = await realpath(safeCheck.absolutePath);
+  const relVerified = path.relative(realRoot, realFile);
+  if (relVerified === ".." || relVerified.startsWith(`..${path.sep}`) || path.isAbsolute(relVerified)) {
+    throw new PromptWorkspaceError("candidate-path-invalid", "候选素材真实路径超出项目目录边界。");
+  }
+  const stat = await lstat(realFile).catch(() => null);
+  if (!stat || !stat.isFile() || stat.isSymbolicLink()) {
+    throw new PromptWorkspaceError("media-file-missing", `找不到候选文件：${relFile}`);
+  }
+
+  const imported = await importReferenceAsset(projectRoot, {
+    sourceFilePath: realFile,
+    fileName: candidate.fileName,
+    origin: "promoted_candidate",
+    sourceNote: input.sourceNote ?? `${input.shotId} ${record.identity.purpose} 候选晋升`,
+    intent: input.intent ?? (record.identity.category === "video" ? "composition" : "scene_mood"),
+    strength: input.strength ?? "balanced",
+    allowVideo: record.identity.category === "video",
+  });
+  if (!imported.ok) {
+    throw new PromptWorkspaceError(imported.code, imported.message);
+  }
+  const slot: PromptReferenceSlot = {
+    id: imported.item.id,
+    referenceId: imported.item.id,
+    path: imported.item.relativePath,
+    sha256: imported.item.sha256,
+    title: imported.item.creatorView.title || imported.item.fileName,
+    intent: imported.item.intent ?? input.intent ?? "scene_mood",
+    ...(imported.item.characterSubtype ? { characterSubtype: imported.item.characterSubtype } : {}),
+    strength: imported.item.strength ?? input.strength ?? "balanced",
+    ...(imported.item.realisticFaceNotice ? { realisticFaceNotice: true } : {}),
+  };
+  return { deduplicated: imported.deduplicated, item: imported.item, slot };
+}
+
+export interface ModelCatalogEntryView {
+  key: string;
+  name: string;
+  vendor: string;
+  modality: "image" | "video";
+  labels: string[];
+  featured: boolean;
+  counts: number[];
+  fixedCount?: boolean;
+  ratioDefault?: string;
+  ratios?: string[];
+  resolutionDefault?: string;
+  resolutions?: string[];
+  supportedModes?: string[];
+  settings: unknown;
+  advancedSettings: unknown;
+  modelSettings: unknown;
+  properties: Record<string, unknown>;
+  settingsRules: unknown[];
+  imageRefMin?: number;
+  imageRefMax?: number;
+  videoRefMax?: number;
+  audioRefMax?: number;
+  description: string;
+  pricing?: ModelPricingEntry;
+}
+
+export interface ModelCatalogPayload {
+  imageModels: ModelCatalogEntryView[];
+  videoModels: ModelCatalogEntryView[];
+  totalCount: number;
+  modeTypeLabels: Record<string, string>;
+  pricingUpdatedAt: string;
+  defaultImageModelKey: string;
+  defaultVideoModelKey: string;
+}
+
+function serializeCatalogModel(model: CatalogModel): ModelCatalogEntryView {
+  const pricing = getModelPricing(model.key);
+  const raw = model as unknown as Record<string, unknown>;
+  return {
+    key: model.key,
+    name: model.name,
+    vendor: model.vendor,
+    modality: model.modality,
+    labels: [...(model.labels ?? [])],
+    featured: Boolean(raw.featured),
+    counts: [...(model.counts ?? [1])],
+    ...(model.fixedCount !== undefined ? { fixedCount: model.fixedCount } : {}),
+    ...(model.ratioDefault !== undefined ? { ratioDefault: model.ratioDefault } : {}),
+    ...(model.ratios !== undefined ? { ratios: [...model.ratios] } : {}),
+    ...(model.resolutionDefault !== undefined ? { resolutionDefault: model.resolutionDefault } : {}),
+    ...(Array.isArray(model.resolution) ? { resolutions: [...model.resolution] } : {}),
+    ...(model.supportedModes !== undefined ? { supportedModes: [...model.supportedModes] } : {}),
+    settings: model.settings,
+    advancedSettings: model.advancedSettings ?? [],
+    modelSettings: model.modelSettings ?? [],
+    properties: (model.properties ?? {}) as Record<string, unknown>,
+    settingsRules: [...(model.settingsRules ?? [])],
+    ...(model.modality === "image" ? { imageRefMin: model.imageRefMin, imageRefMax: model.imageRefMax } : {}),
+    ...(typeof raw.videoRefMax === "number" ? { videoRefMax: raw.videoRefMax } : {}),
+    ...(typeof raw.audioRefMax === "number" ? { audioRefMax: raw.audioRefMax } : {}),
+    description:
+      model.modality === "image"
+        ? describeImageModel(model as ImageCatalogModel)
+        : describeVideoModel(model as VideoCatalogModel),
+    ...(pricing ? { pricing } : {}),
+  };
+}
+
+export function getModelCatalogPayload(): ModelCatalogPayload {
+  const imageModels = LIBTV_IMAGE_MODELS.map((m) => serializeCatalogModel(m));
+  const videoModels = LIBTV_VIDEO_MODELS.map((m) => serializeCatalogModel(m));
+  return {
+    imageModels,
+    videoModels,
+    totalCount: imageModels.length + videoModels.length,
+    modeTypeLabels: { ...MODE_TYPE_LABELS },
+    pricingUpdatedAt: MODEL_PRICING_UPDATED_AT,
+    defaultImageModelKey: DEFAULT_IMAGE_MODEL_KEY,
+    defaultVideoModelKey: DEFAULT_VIDEO_MODEL_KEY,
+  };
+}
+
+export async function resetShotPromptOverride(
+  projectRoot: string,
+  input: z.input<typeof resetShotOverrideInputSchema>,
+): Promise<{
+  shotId: string;
+  step: "step4" | "step5" | "all";
+  step4Shot?: Step4ShotWorkspaceView;
+  step5Shot?: Step5ShotWorkspaceView;
+}> {
+  const parsed = resetShotOverrideInputSchema.parse(input);
+  await withProjectWriteLock(projectRoot, async () => {
+    const tree = await buildContentTree(projectRoot);
+    const shot = tree.shots.find((item) => item.shotId === parsed.shotId);
+    if (!shot) {
+      throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${parsed.shotId}`, 404);
+    }
+    const store = await readShotOverrides(projectRoot);
+    const current = store.shots[parsed.shotId];
+    if (!current) return;
+
+    const nextEntry: ShotPromptOverrideEntry = { ...current };
+    if (parsed.step === "step4" || parsed.step === "all") {
+      if (Array.isArray(nextEntry.keyframes)) {
+        const cleanedKfs: Step4KeyframeOverride[] = [];
+        for (const kf of nextEntry.keyframes) {
+          if (parsed.keyframeId && kf.id !== parsed.keyframeId) {
+            cleanedKfs.push(kf);
+            continue;
+          }
+          const preserved: Step4KeyframeOverride = {
+            id: kf.id,
+            no: kf.no,
+            segmentNumber: kf.segmentNumber,
+            moment: kf.moment,
+            ...(kf.referenceOrder !== undefined ? { referenceOrder: kf.referenceOrder } : {}),
+          };
+          cleanedKfs.push(preserved);
+        }
+        nextEntry.keyframes = cleanedKfs;
+      }
+    }
+    if (parsed.step === "step5" || parsed.step === "all") {
+      if (nextEntry.video?.referenceOrder !== undefined) {
+        nextEntry.video = { referenceOrder: nextEntry.video.referenceOrder };
+      } else {
+        delete nextEntry.video;
+      }
+    }
+
+    const nextShots = { ...store.shots };
+    const hasMeaningfulEntry =
+      Boolean(nextEntry.activeKeyframeId)
+      || Boolean(nextEntry.deletedKeyframeIds?.length)
+      || Boolean(nextEntry.keyframes?.length)
+      || nextEntry.video !== undefined;
+    if (hasMeaningfulEntry) {
+      nextShots[parsed.shotId] = nextEntry;
+    } else {
+      delete nextShots[parsed.shotId];
+    }
+
+    await writeShotOverridesUnlocked(projectRoot, {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      shots: nextShots,
+    });
+  });
+
+  const [step4Ws, step5Ws] = await Promise.all([
+    parsed.step === "step4" || parsed.step === "all" ? readStep4Workspace(projectRoot) : Promise.resolve(null),
+    parsed.step === "step5" || parsed.step === "all" ? readStep5Workspace(projectRoot) : Promise.resolve(null),
+  ]);
+  const step4Shot = step4Ws?.shots.find((s) => s.shotId === parsed.shotId);
+  const step5Shot = step5Ws?.shots.find((s) => s.shotId === parsed.shotId);
+  return {
+    shotId: parsed.shotId,
+    step: parsed.step,
+    ...(step4Shot ? { step4Shot } : {}),
+    ...(step5Shot ? { step5Shot } : {}),
+  };
+}

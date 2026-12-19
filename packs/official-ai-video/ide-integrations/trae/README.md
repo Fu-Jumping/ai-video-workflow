@@ -16,7 +16,7 @@
 - `.trae/specs/ai-video-workflow/`
   - 放工作流主规范、质量门槛和 workflow 模板
 - `.trae/documents/ai-video-workflow/`
-  - 放详细总览、初始化指南、索引、模板和长文 skill 源镜像
+  - 放详细总览、索引、模板和长文 skill 源镜像
 
 `.trae/` 是 Trae 在当前项目中的原生运行目录。Trae 若要稳定识别技能，核心内容必须进入 `.trae/skills/` 等原生位置。
 
@@ -61,7 +61,7 @@
   - 放工作流主规范、质量门槛、workflow 模板
   - 适合放接近完整的规范镜像
 - `.trae/documents/ai-video-workflow/`
-  - 放总览、初始化指南、长文 skill 源、skill bundle 源、索引和模板镜像
+  - 放总览、长文 skill 源、skill bundle 源、索引和模板镜像
   - 适合放供 AI 和人类快速理解的说明文档
 
 ## 5.2 镜像策略
@@ -69,7 +69,7 @@
 - 规则入口优先用摘要镜像，避免在入口层堆过长正文
 - 规范、模板和索引可以保留完整镜像
 - skill 运行入口必须使用 `packs/official-ai-video/skills/` 的目录化输出，而不是直接平铺 `packs/official-ai-video/skills-longform/*.md`
-- 若只能保留一份完整文本，优先保留 `WORKFLOW_OVERVIEW.md` 和 `AI初始化指南.md`
+- 若只能保留一份完整文本，优先保留 `WORKFLOW_OVERVIEW.md` 与 `AGENTS.md`（配合 `文档/智能体工作区/入口说明.md`）
 
 ## 6. 未建立原生入口时
 
@@ -91,7 +91,7 @@
 
 ## 8. Adapter Contract
 
-- 读取：`packs/official-ai-video/`、`project.config.yaml` 和项目已启用步骤文件；研究模式包含 Step 0 到 Step 6，剧本模式包含 Step 1 到 Step 6。
+- 读取：`packs/official-ai-video/`、`project.config.yaml` 和项目已启用步骤文件；研究模式包含 Step 0 到 Step 7，剧本模式包含 Step 1 到 Step 7。
 - 写入：`AGENTS.md` 兼容入口、`.trae/skills/` 技能入口、`.trae/rules/ai-video-workflow.md` 规则入口、`.trae/specs/ai-video-workflow/` 规范镜像和 `.trae/documents/ai-video-workflow/` 文档镜像。
 - 文档镜像包括：`WORKFLOW_OVERVIEW.md`、`skills/`、`skill-bundles/`、`templates/` 和 `indexes/`。
 - 同步方向：`runtime-mirror`。

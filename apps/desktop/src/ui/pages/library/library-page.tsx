@@ -1,0 +1,1256 @@
+// 项目内「素材库 + 自由创作台」（#/library）：
+// - 5 筛选页签（全部 / 外部原图 / 自生素材 / 未引用 / 原图缺失）；
+// - 拖拽/粘贴/本地选择导入（SHA-256 自动去重 + dHash 相似提示）；
+// - 缺失原图高亮与目录批量重连、安全回收站清理孤图；
+// - 局部裁切、设为定妆（0 额度）、指派关键帧/镜头；
+// - 项目内自由创作台（生图 + 无声生视频，65 模型目录 + 切换降级拦截 + 有序槽位重排联动占位符）。
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ArrowRight, FolderInput, FolderOpen, FolderSearch, Images, Trash2, Upload } from "lucide-react";
+import { GenerationExtensionSlot } from "../../components/extensions/generation-extension-slot.js";
+import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
+import { SurfaceHeader, Zone } from "../../components/surface.js";
+import { getDesktopBridge } from "../../lib/desktop.js";
+import { mediaFileUrl } from "../../lib/media-files.js";
+import { promptClient } from "../../lib/prompt-client.js";
+import { navigate } from "../../lib/router.js";
+import { getOpenSummary, subscribeOpenSummary } from "../../lib/session-store.js";
+import { refreshShellStatus, useWriteMode } from "../../lib/shell-status.js";
+import { step2SettingsClient } from "../../lib/step2-settings-client.js";
+import {
+  referencesClient,
+  type OrphanReferenceFile,
+  type ReferenceFilterTab,
+  type ReferenceViewItem,
+} from "../../lib/references-client.js";
+import {
+  CropDialog,
+  LightboxCompare,
+  type LightboxImageItem,
+} from "../../components/references/index.js";
+
+const FILTER_TABS: ReadonlyArray<{ id: ReferenceFilterTab; label: string }> = [
+  { id: "all", label: "全部" },
+  { id: "external", label: "外部原图" },
+  { id: "freeform_gen", label: "自生素材" },
+  { id: "unreferenced", label: "未引用" },
+  { id: "missing", label: "原图缺失" },
+];
+
+const EMPTY_FILTER_COPY: Record<ReferenceFilterTab, string> = {
+  all: "拖入或粘贴图片",
+  external: "暂无外部原图",
+  freeform_gen: "暂无自生素材",
+  unreferenced: "暂无未引用素材",
+  missing: "暂无缺失原图",
+};
+
+type SettingKind = "foundation" | "state" | "angle" | "scene-foundation" | "prop" | "style";
+
+interface SettingSelectOption {
+  stableId: string;
+  kind: SettingKind;
+  label: string;
+}
+
+interface ShotSelectOption {
+  shotId: string;
+  label: string;
+}
+
+function mapCategoryToSettingKind(category: string): SettingKind {
+  if (category === "scene") return "scene-foundation";
+  if (category === "prop") return "prop";
+  if (category === "style") return "style";
+  if (category === "state") return "state";
+  if (category === "angle") return "angle";
+  return "foundation";
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result ?? "");
+      const idx = raw.indexOf(",");
+      resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
+    };
+    reader.onerror = () => reject(new Error("读取图片字节失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+const EMPTY_COUNTS: Record<ReferenceFilterTab, number> = {
+  all: 0,
+  external: 0,
+  freeform_gen: 0,
+  unreferenced: 0,
+  missing: 0,
+};
+
+export function LibraryPage() {
+  const summary = useSyncExternalStore(subscribeOpenSummary, getOpenSummary, getOpenSummary);
+  const projectRoot = summary?.projectRoot ?? null;
+  const writeMode = useWriteMode();
+  const isReadOnly = writeMode === "readonly";
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const rootRef = useRef(projectRoot);
+  rootRef.current = projectRoot;
+  const prevRootRef = useRef(projectRoot);
+  const loadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const missingPollCountsRef = useRef<Map<string, number>>(new Map());
+
+  const [filter, setFilter] = useState<ReferenceFilterTab>("all");
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+  const pendingFilterResetRef = useRef(false);
+  const [items, setItems] = useState<ReferenceViewItem[]>([]);
+  const [counts, setCounts] = useState<Record<ReferenceFilterTab, number>>(EMPTY_COUNTS);
+  const [orphans, setOrphans] = useState<OrphanReferenceFile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [dialogError, setDialogError] = useState<string | null>(null);
+
+  // 弹窗/抽屉子态
+  const [cropTarget, setCropTarget] = useState<ReferenceViewItem | null>(null);
+  const [lightbox, setLightbox] = useState<{ title: string; items: LightboxImageItem[] } | null>(null);
+  const [cleanDialogOpen, setCleanDialogOpen] = useState(false);
+  const [relinkFolderOpen, setRelinkFolderOpen] = useState(false);
+  const [relinkFolderPath, setRelinkFolderPath] = useState("");
+  const [ingestBarOpen, setIngestBarOpen] = useState(false);
+  const [ingestDirPath, setIngestDirPath] = useState("");
+  const [ingestCategory, setIngestCategory] = useState<"auto" | "character" | "scene" | "prop" | "transition">("auto");
+  const [recentBatchIngest, setRecentBatchIngest] = useState<{
+    importedCount: number;
+    items: Array<{ target: string; category: string; subtag?: string; relativePath: string }>;
+  } | null>(null);
+  const [pendingFreeformTaskIds, setPendingFreeformTaskIds] = useState<string[]>([]);
+  const [assignTarget, setAssignTarget] = useState<ReferenceViewItem | null>(null);
+  const [assignMode, setAssignMode] = useState<"setting" | "keyframe" | "shot">("setting");
+  const [assignSettingKind, setAssignSettingKind] = useState<SettingKind>("foundation");
+  const [assignStableId, setAssignStableId] = useState("chr-001");
+  const assignStableIdRef = useRef(assignStableId);
+  assignStableIdRef.current = assignStableId;
+  const [assignShotId, setAssignShotId] = useState("shot-001");
+  const [settingOptions, setSettingOptions] = useState<SettingSelectOption[]>([]);
+  const [shotOptions, setShotOptions] = useState<ShotSelectOption[]>([]);
+  const [busyAction, setBusyAction] = useState(false);
+  const actionLockRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const loadLibrary = useCallback(async (tab: ReferenceFilterTab) => {
+    const seq = ++loadSeqRef.current;
+    const startedRoot = rootRef.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await referencesClient.list(tab);
+      if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
+      setItems(res.items);
+      setCounts(res.counts);
+      setOrphans(res.orphans);
+    } catch (err: unknown) {
+      if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
+      setError(err instanceof Error ? err.message : "参考库加载失败。");
+    } finally {
+      if (mountedRef.current && seq === loadSeqRef.current && rootRef.current === startedRoot) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (prevRootRef.current === projectRoot) return;
+    prevRootRef.current = projectRoot;
+    loadSeqRef.current += 1;
+    actionLockRef.current = false;
+    missingPollCountsRef.current.clear();
+    setItems([]);
+    setCounts(EMPTY_COUNTS);
+    setOrphans([]);
+    setRelinkFolderPath("");
+    setIngestDirPath("");
+    setIngestCategory("auto");
+    setSettingOptions([]);
+    setShotOptions([]);
+    setAssignStableId("chr-001");
+    setAssignSettingKind("foundation");
+    setAssignShotId("shot-001");
+    setRecentBatchIngest(null);
+    setPendingFreeformTaskIds([]);
+    setCleanDialogOpen(false);
+    setAssignTarget(null);
+    setCropTarget(null);
+    setLightbox(null);
+    setRelinkFolderOpen(false);
+    setIngestBarOpen(false);
+    setBusyAction(false);
+    setDialogError(null);
+    setError(null);
+    setNotice(null);
+    if (filterRef.current !== "all") {
+      pendingFilterResetRef.current = true;
+      setFilter("all");
+    }
+  }, [projectRoot]);
+
+  useEffect(() => {
+    if (pendingFilterResetRef.current) {
+      if (filter !== "all") return;
+      pendingFilterResetRef.current = false;
+    }
+    if (projectRoot === null) {
+      loadSeqRef.current += 1;
+      setItems([]);
+      setCounts(EMPTY_COUNTS);
+      setOrphans([]);
+      setLoading(false);
+      return;
+    }
+    void loadLibrary(filter);
+  }, [filter, projectRoot, loadLibrary]);
+
+  useEffect(() => {
+    if (pendingFreeformTaskIds.length === 0) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const startedRoot = rootRef.current;
+
+    const pollPendingTasks = async () => {
+      try {
+        const res = await referencesClient.listTasks();
+        if (cancelled || rootRef.current !== startedRoot) return;
+        const taskList = Array.isArray(res?.tasks) ? res.tasks : [];
+        const stillRunning: string[] = [];
+        let succeededCount = 0;
+        let cancelledCount = 0;
+        let droppedMissingCount = 0;
+        const failedMessages: string[] = [];
+
+        for (const id of pendingFreeformTaskIds) {
+          const matched = taskList.find((t) => t.id === id);
+          if (matched === undefined) {
+            const misses = (missingPollCountsRef.current.get(id) ?? 0) + 1;
+            missingPollCountsRef.current.set(id, misses);
+            if (misses < 5) {
+              stillRunning.push(id);
+            } else {
+              missingPollCountsRef.current.delete(id);
+              droppedMissingCount += 1;
+            }
+            continue;
+          }
+          missingPollCountsRef.current.delete(id);
+          if (matched.state === "queued" || matched.state === "running") {
+            stillRunning.push(id);
+            continue;
+          }
+          const isCancelled =
+            Boolean(matched.flags?.includes("cancelled"))
+            || Boolean(matched.flags?.includes("abandoned"))
+            || matched.lifecycleState === "cancelled"
+            || matched.lifecycleState === "abandoned";
+          if (isCancelled) {
+            cancelledCount += 1;
+            continue;
+          }
+          const isFailed =
+            matched.result?.ok === false
+            || matched.lifecycleState === "failed"
+            || Boolean(matched.flags?.includes("interrupted"))
+            || matched.lifecycleState === "interrupted";
+          if (isFailed) {
+            const errMsg =
+              matched.result && !matched.result.ok
+                ? matched.result.error.message
+                : matched.progressHint || "生成任务未成功完成。";
+            failedMessages.push(errMsg);
+            continue;
+          }
+          succeededCount += 1;
+        }
+
+        if (stillRunning.length < pendingFreeformTaskIds.length) {
+          await loadLibrary(filter);
+          if (!mountedRef.current || cancelled || rootRef.current !== startedRoot) return;
+          refreshShellStatus();
+          if (failedMessages.length > 0) {
+            setError(`生成失败：${failedMessages[0]}`);
+          } else if (succeededCount > 0 && stillRunning.length === 0) {
+            setNotice("草稿已生成");
+          } else if (cancelledCount > 0 && stillRunning.length === 0) {
+            setNotice("已取消生成");
+          } else if (droppedMissingCount > 0 && stillRunning.length === 0) {
+            setNotice("任务已停止跟踪");
+          }
+          const polledIds = new Set(pendingFreeformTaskIds);
+          const stillRunningSet = new Set(stillRunning);
+          setPendingFreeformTaskIds((prev) =>
+            prev.filter((id) => !polledIds.has(id) || stillRunningSet.has(id)),
+          );
+          return;
+        }
+        if (mountedRef.current && !cancelled && rootRef.current === startedRoot && stillRunning.length > 0) {
+          timer = setTimeout(() => void pollPendingTasks(), 1200);
+        }
+      } catch {
+        if (!cancelled && rootRef.current === startedRoot) {
+          timer = setTimeout(() => void pollPendingTasks(), 2000);
+        }
+      }
+    };
+
+    timer = setTimeout(() => void pollPendingTasks(), 800);
+    return () => {
+      cancelled = true;
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [pendingFreeformTaskIds, filter, loadLibrary]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const startedRoot = projectRoot;
+    if (startedRoot === null) return;
+    void step2SettingsClient
+      .fetchWorkspace()
+      .then((res) => {
+        if (cancelled || !mountedRef.current || rootRef.current !== startedRoot || !res.supported || !res.view) return;
+        const opts: SettingSelectOption[] = [];
+        for (const grp of res.view.groups) {
+          for (const ent of grp.entities) {
+            opts.push({
+              stableId: ent.entityId,
+              kind: mapCategoryToSettingKind(ent.category),
+              label: `${grp.label} · ${ent.name}`,
+            });
+            for (const variant of ent.variants ?? []) {
+              opts.push({
+                stableId: variant.entityId,
+                kind: variant.category,
+                label: `${grp.label} · ${ent.name} / ${variant.name}`,
+              });
+            }
+          }
+        }
+        setSettingOptions(opts);
+        if (opts.length > 0) {
+          const matched = opts.find((o) => o.stableId === assignStableIdRef.current) ?? opts[0]!;
+          setAssignStableId(matched.stableId);
+          setAssignSettingKind(matched.kind);
+        }
+      })
+      .catch(() => undefined);
+
+    void promptClient
+      .getStep4()
+      .then((step4) => {
+        if (cancelled || !mountedRef.current || rootRef.current !== startedRoot || !Array.isArray(step4?.shots)) return;
+        const shots: ShotSelectOption[] = step4.shots.map((s) => ({
+          shotId: s.shotId,
+          label: `${s.sceneName ? `${s.sceneName} / ` : ""}${s.displayName}`,
+        }));
+        setShotOptions(shots);
+        if (shots.length > 0) {
+          setAssignShotId((cur) => (shots.some((o) => o.shotId === cur) ? cur : shots[0]!.shotId));
+        }
+      })
+      .catch(() => {
+        if (cancelled || !mountedRef.current || rootRef.current !== startedRoot) return;
+        const fallbackShots: ShotSelectOption[] = [];
+        for (const sc of summary?.scenes ?? []) {
+          for (const grp of sc.groups) {
+            for (const sh of grp.shots) {
+              fallbackShots.push({ shotId: sh.shotId, label: sh.displayName ?? sh.shotId });
+            }
+          }
+        }
+        if (fallbackShots.length > 0) {
+          setShotOptions(fallbackShots);
+          setAssignShotId((cur) => (fallbackShots.some((o) => o.shotId === cur) ? cur : fallbackShots[0]!.shotId));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projectRoot, summary]);
+
+  const importFiles = async (files: FileList | File[]): Promise<void> => {
+    if (isReadOnly || actionLockRef.current) return;
+    const startedRoot = rootRef.current;
+    actionLockRef.current = true;
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+    let added = 0;
+    let deduped = 0;
+    let simWarn = "";
+    let caughtError: string | null = null;
+    try {
+      for (const file of Array.from(files)) {
+        const base64 = await readFileAsBase64(file);
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
+        const res = await referencesClient.importAsset({
+          bytesBase64: base64,
+          fileName: file.name,
+          origin: "external",
+        });
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
+        if (res.deduplicated) deduped += 1;
+        else added += 1;
+        if (!simWarn && res.similarHits.length > 0) {
+          simWarn = `发现结构相近参考图：${res.similarHits[0]!.fileName}`;
+        }
+      }
+    } catch (err: unknown) {
+      caughtError = err instanceof Error ? err.message : "导入失败";
+    } finally {
+      if (mountedRef.current && rootRef.current === startedRoot) {
+        if (added > 0 || deduped > 0) {
+          await loadLibrary(filterRef.current);
+        }
+        if (mountedRef.current && rootRef.current === startedRoot) {
+          if (caughtError !== null) {
+            setError(caughtError);
+          }
+          if (added > 0 || deduped > 0) {
+            setNotice(`已导入 ${added} 张${deduped > 0 ? `，重复跳过 ${deduped} 张` : ""}${simWarn ? `（${simWarn}）` : ""}`);
+          }
+          actionLockRef.current = false;
+          setBusyAction(false);
+        }
+      }
+    }
+  };
+
+  const handleNativeSelect = async (): Promise<void> => {
+    if (isReadOnly || actionLockRef.current) return;
+    const startedRoot = rootRef.current;
+    actionLockRef.current = true;
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+    let added = 0;
+    let deduped = 0;
+    let simWarn = "";
+    let caughtError: string | null = null;
+    try {
+      const bridge = getDesktopBridge();
+      if (typeof bridge.selectFiles === "function") {
+        let picked: string[] | null | undefined;
+        try {
+          picked = await bridge.selectFiles();
+        } catch {
+          if (mountedRef.current && rootRef.current === startedRoot) {
+            fileInputRef.current?.click();
+          }
+          return;
+        }
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
+        if (!picked || picked.length === 0) {
+          return;
+        }
+        for (const sourceFilePath of picked) {
+          if (!mountedRef.current || rootRef.current !== startedRoot) return;
+          const res = await referencesClient.importAsset({ sourceFilePath, origin: "external" });
+          if (!mountedRef.current || rootRef.current !== startedRoot) return;
+          if (res.deduplicated) deduped += 1;
+          else added += 1;
+          if (!simWarn && res.similarHits.length > 0) {
+            simWarn = `发现结构相近参考图：${res.similarHits[0]!.fileName}`;
+          }
+        }
+        return;
+      }
+      fileInputRef.current?.click();
+    } catch (err: unknown) {
+      caughtError = err instanceof Error ? err.message : "导入失败";
+    } finally {
+      if (mountedRef.current && rootRef.current === startedRoot) {
+        if (added > 0 || deduped > 0) {
+          await loadLibrary(filterRef.current);
+        }
+        if (mountedRef.current && rootRef.current === startedRoot) {
+          if (caughtError !== null) {
+            setError(caughtError);
+          }
+          if (added > 0 || deduped > 0) {
+            setNotice(`已导入 ${added} 张${deduped > 0 ? `，重复跳过 ${deduped} 张` : ""}${simWarn ? `（${simWarn}）` : ""}`);
+          }
+          actionLockRef.current = false;
+          setBusyAction(false);
+        }
+      }
+    }
+  };
+
+  const handleBatchRelink = async (): Promise<void> => {
+    if (isReadOnly || !relinkFolderPath.trim() || actionLockRef.current) return;
+    const startedRoot = rootRef.current;
+    actionLockRef.current = true;
+    setBusyAction(true);
+    setError(null);
+    try {
+      const res = await referencesClient.relinkBatch(relinkFolderPath.trim());
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setRelinkFolderOpen(false);
+      setNotice(`已重连 ${res.relinkedCount} 张${res.stillMissingIds.length > 0 ? `，未匹配 ${res.stillMissingIds.length} 张` : ""}`);
+      await loadLibrary(filterRef.current);
+    } catch (err: unknown) {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setError(err instanceof Error ? err.message : "重连失败");
+    } finally {
+      if (mountedRef.current && rootRef.current === startedRoot) {
+        actionLockRef.current = false;
+        setBusyAction(false);
+      }
+    }
+  };
+
+  const handleBatchIngest = async (): Promise<void> => {
+    if (isReadOnly || !ingestDirPath.trim() || actionLockRef.current) return;
+    const startedRoot = rootRef.current;
+    actionLockRef.current = true;
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await referencesClient.ingestMedia({
+        mode: "batch",
+        sourceDir: ingestDirPath.trim(),
+        category: ingestCategory,
+        enable: true,
+      });
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      const rawWithItems = res as unknown as {
+        items?: Array<{ target: string; category: string; subtag?: string; relativePath: string }>;
+      };
+      const ingestedItems = Array.isArray(rawWithItems.items) ? rawWithItems.items : [];
+      setIngestBarOpen(false);
+      setRecentBatchIngest(
+        res.importedCount > 0 || ingestedItems.length > 0
+          ? { importedCount: res.importedCount, items: ingestedItems }
+          : null,
+      );
+      setNotice(
+        `已导入 ${res.importedCount} 个素材至暗房${res.duplicateCount > 0 ? `，重复 ${res.duplicateCount} 个` : ""}`,
+      );
+      await loadLibrary(filterRef.current);
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      refreshShellStatus();
+    } catch (err: unknown) {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setError(err instanceof Error ? err.message : "批量导入失败");
+    } finally {
+      if (mountedRef.current && rootRef.current === startedRoot) {
+        actionLockRef.current = false;
+        setBusyAction(false);
+      }
+    }
+  };
+
+  const handleCleanOrphans = async (): Promise<void> => {
+    if (isReadOnly || actionLockRef.current) return;
+    const startedRoot = rootRef.current;
+    actionLockRef.current = true;
+    setBusyAction(true);
+    setDialogError(null);
+    try {
+      const res = await referencesClient.cleanOrphans({ confirmed: true });
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setCleanDialogOpen(false);
+      setDialogError(null);
+      setNotice(`已移入回收站 ${res.trashed.length} 个文件`);
+      await loadLibrary(filterRef.current);
+    } catch (err: unknown) {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setDialogError(err instanceof Error ? err.message : "清理失败");
+    } finally {
+      if (mountedRef.current && rootRef.current === startedRoot) {
+        actionLockRef.current = false;
+        setBusyAction(false);
+      }
+    }
+  };
+
+  const assignTargetMissing =
+    assignMode === "setting" ? assignStableId.trim().length === 0 : assignShotId.trim().length === 0;
+
+  const handleAssignSubmit = async (): Promise<void> => {
+    if (isReadOnly || !assignTarget || assignTargetMissing || actionLockRef.current) return;
+    const startedRoot = rootRef.current;
+    actionLockRef.current = true;
+    setBusyAction(true);
+    setDialogError(null);
+    try {
+      const latestCrop = assignTarget.crops.at(-1);
+      if (assignMode === "setting") {
+        const matchedOption = settingOptions.find((o) => o.stableId === assignStableId.trim());
+        await referencesClient.assign({
+          referenceId: assignTarget.id,
+          ...(latestCrop ? { cropId: latestCrop.id } : {}),
+          targetType: "setting",
+          kind: matchedOption ? matchedOption.kind : assignSettingKind,
+          stableId: assignStableId.trim(),
+        });
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
+        setNotice("已设为定妆图");
+      } else if (assignMode === "keyframe") {
+        await referencesClient.assign({
+          referenceId: assignTarget.id,
+          ...(latestCrop ? { cropId: latestCrop.id } : {}),
+          targetType: "keyframe",
+          shotId: assignShotId.trim(),
+        });
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
+        setNotice("已设为关键帧参考");
+      } else {
+        await referencesClient.assign({
+          referenceId: assignTarget.id,
+          ...(latestCrop ? { cropId: latestCrop.id } : {}),
+          targetType: "shot",
+          targetId: assignShotId.trim(),
+        });
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
+        setNotice("已关联到镜头");
+      }
+      setAssignTarget(null);
+      setDialogError(null);
+      await loadLibrary(filterRef.current);
+    } catch (err: unknown) {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setDialogError(err instanceof Error ? err.message : "指派参考图失败。");
+    } finally {
+      if (mountedRef.current && rootRef.current === startedRoot) {
+        actionLockRef.current = false;
+        setBusyAction(false);
+      }
+    }
+  };
+
+  const hasPrimaryOverride = cleanDialogOpen || assignTarget !== null || cropTarget !== null || lightbox !== null;
+
+  return (
+    <div
+      data-testid="library-page"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        if (!isReadOnly && e.dataTransfer.files.length > 0) void importFiles(e.dataTransfer.files);
+      }}
+      onPaste={(e) => {
+        const files = e.clipboardData?.files;
+        if (!isReadOnly && files && files.length > 0) void importFiles(files);
+      }}
+      className="pg-library p-3"
+    >
+      <SurfaceHeader
+        icon={<Images className="h-4 w-4 text-[var(--wb-accent)]" aria-hidden />}
+        title="素材库"
+        meta={counts.missing > 0 ? <span className="text-[11px] font-medium text-[var(--wb-warn)]">{`缺失 ${counts.missing}`}</span> : undefined}
+        actions={
+          <div className="flex flex-wrap justify-end gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              multiple
+              hidden
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  void importFiles(e.target.files);
+                  e.target.value = "";
+                }
+              }}
+            />
+            <button
+              type="button"
+              data-testid="library-media-ingest"
+              disabled={isReadOnly}
+              title="批量导入目录"
+              aria-label="批量导入"
+              onClick={() => setIngestBarOpen((v) => !v)}
+              className="wb-btn-chip"
+            >
+              <FolderInput className="h-3.5 w-3.5" aria-hidden />
+              <span>批量导入</span>
+            </button>
+            <button
+              type="button"
+              disabled={isReadOnly}
+              title="重连原图"
+              aria-label="重连原图"
+              onClick={() => setRelinkFolderOpen((v) => !v)}
+              className="wb-btn-chip"
+            >
+              <FolderSearch className="h-3.5 w-3.5" aria-hidden />
+              <span>重连</span>
+            </button>
+            <button
+              type="button"
+              disabled={isReadOnly}
+              title="清理孤立文件"
+              aria-label="清理孤立文件"
+              onClick={() => {
+                setDialogError(null);
+                setCleanDialogOpen(true);
+              }}
+              className="wb-btn-chip"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+              <span>清理</span>
+            </button>
+            <button
+              type="button"
+              disabled={isReadOnly || busyAction}
+              title="导入参考图片"
+              aria-label="导入参考图片"
+              onClick={() => void handleNativeSelect()}
+              className={!hasPrimaryOverride ? "wb-btn-chip is-primary" : "wb-btn-chip"}
+            >
+              <Upload className="h-3.5 w-3.5" aria-hidden />
+              <span>导入</span>
+            </button>
+            <GenerationExtensionSlot
+              slotId="library-freeform"
+              modality="image"
+              category="keyframe"
+              targetId="library-freeform"
+              purpose="自由创作"
+              title="自由创作"
+              {...({ targetOutputDir: "assets/library/drafts" } as object)}
+              onDispatched={(receipt) => {
+                setNotice("已提交生成");
+                if (receipt.taskId) {
+                  setPendingFreeformTaskIds((prev) =>
+                    prev.includes(receipt.taskId!) ? prev : [...prev, receipt.taskId!],
+                  );
+                }
+                void loadLibrary(filterRef.current);
+                refreshShellStatus();
+              }}
+            />
+          </div>
+        }
+      />
+
+      {isReadOnly ? (
+        <p
+          role="status"
+          data-testid="library-readonly-banner"
+          className="rounded-[var(--radius-control)] border border-[var(--wb-warn)] bg-[var(--wb-warn-wash)] px-3 py-2 text-[12px] text-[var(--wb-warn)]"
+        >
+          只读模式：仅可查看，不可修改
+        </p>
+      ) : null}
+      {notice ? (
+        <p role="status" className="rounded-[var(--radius-control)] border border-[var(--wb-hairline-strong)] bg-[var(--wb-panel)] px-3 py-2 text-[12px] text-[var(--wb-ink)]">
+          {notice}
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="rounded-[var(--radius-control)] border border-[var(--wb-danger)] bg-[var(--wb-panel)] px-3 py-2 text-[12px] text-[var(--wb-danger)]">
+          {error}
+        </p>
+      ) : null}
+
+      {recentBatchIngest ? (
+        <div
+          data-testid="library-ingest-receipt"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--wb-hairline-strong)] bg-[var(--wb-panel-2)] px-3 py-2 text-[12px]"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="font-medium text-[var(--wb-ink)]">
+              {`已导入 ${recentBatchIngest.importedCount} 项`}
+            </span>
+            {recentBatchIngest.items.slice(0, 4).map((it) => (
+              <span key={it.relativePath} className="text-[11px] text-[var(--wb-ink-2)]">
+                {it.subtag || it.target}
+              </span>
+            ))}
+          </div>
+          <button
+            type="button"
+            data-testid="library-goto-darkroom"
+            title="前往暗房选片"
+            onClick={() => navigate("generation")}
+            className="wb-btn-chip"
+          >
+            <span>去暗房</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        </div>
+      ) : null}
+
+      {ingestBarOpen ? (
+        <div className="library-relink-bar text-[12px]" data-testid="library-ingest-bar">
+          <button
+            type="button"
+            data-testid="library-ingest-select-dir"
+            title="选择本地目录"
+            onClick={() => {
+              const startedRoot = rootRef.current;
+              void (async () => {
+                try {
+                  const picked = await getDesktopBridge().selectDirectory?.();
+                  if (!mountedRef.current || rootRef.current !== startedRoot) return;
+                  if (picked && picked.trim().length > 0) setIngestDirPath(picked.trim());
+                } catch {
+                  if (!mountedRef.current || rootRef.current !== startedRoot) return;
+                  setError("无法打开选择器，请手动输入路径");
+                }
+              })();
+            }}
+            className="wb-btn-chip"
+          >
+            <FolderOpen className="h-3.5 w-3.5" aria-hidden />
+            <span>选目录</span>
+          </button>
+          <input
+            type="text"
+            data-testid="library-ingest-dir-input"
+            value={ingestDirPath}
+            onChange={(e) => setIngestDirPath(e.target.value)}
+            placeholder="选择目录路径"
+            className="wb-input min-w-0 flex-1"
+          />
+          <select
+            aria-label="批量导入分类"
+            className="wb-select h-7 text-[11.5px]"
+            data-testid="library-ingest-category"
+            value={ingestCategory}
+            onChange={(e) => setIngestCategory(e.target.value as typeof ingestCategory)}
+          >
+            <option value="auto">自动识别</option>
+            <option value="character">角色三视图</option>
+            <option value="scene">场景参考图</option>
+            <option value="prop">道具图</option>
+            <option value="transition">衔接帧</option>
+          </select>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setIngestBarOpen(false)}
+              className="wb-btn-chip"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              data-testid="library-ingest-submit"
+              disabled={isReadOnly || busyAction || !ingestDirPath.trim()}
+              onClick={() => void handleBatchIngest()}
+              className="wb-btn-chip is-primary"
+            >
+              导入
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {relinkFolderOpen ? (
+        <div className="library-relink-bar text-[12px]">
+          <button
+            type="button"
+            data-testid="library-select-relink-dir"
+            title="选择本地目录"
+            onClick={() => {
+              const startedRoot = rootRef.current;
+              void (async () => {
+                try {
+                  const picked = await getDesktopBridge().selectDirectory?.();
+                  if (!mountedRef.current || rootRef.current !== startedRoot) return;
+                  if (picked && picked.trim().length > 0) setRelinkFolderPath(picked.trim());
+                } catch {
+                  if (!mountedRef.current || rootRef.current !== startedRoot) return;
+                  setError("无法打开选择器，请手动输入路径");
+                }
+              })();
+            }}
+            className="wb-btn-chip"
+          >
+            <FolderOpen className="h-3.5 w-3.5" aria-hidden />
+            <span>选目录</span>
+          </button>
+          <input
+            type="text"
+            value={relinkFolderPath}
+            onChange={(e) => setRelinkFolderPath(e.target.value)}
+            placeholder="选择或输入目录路径"
+            className="wb-input min-w-0 flex-1"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setRelinkFolderOpen(false)}
+              className="wb-btn-chip"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={isReadOnly || busyAction || !relinkFolderPath.trim()}
+              onClick={() => void handleBatchRelink()}
+              className="wb-btn-chip is-primary"
+            >
+              匹配
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="library-body">
+        <div className="library-pane">
+          <div className="library-pane-scroll">
+            <Zone
+              title="参考素材"
+              aside={
+                <div className="wb-seg-pill" role="tablist" aria-label="素材筛选">
+                  {FILTER_TABS.map((tab) => {
+                    const active = filter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setFilter(tab.id)}
+                      >
+                        {`${tab.label}(${counts[tab.id]})`}
+                      </button>
+                    );
+                  })}
+                </div>
+              }
+            >
+              {loading ? (
+                <p className="py-6 text-center text-[12px] text-[var(--wb-ink-2)]">加载中…</p>
+              ) : items.length === 0 ? (
+                <div className="rounded-[var(--radius-control)] border border-dashed border-[var(--wb-hairline-strong)] bg-[var(--wb-panel-2)] p-6 text-center text-[12px] text-[var(--wb-ink-2)]">
+                  {EMPTY_FILTER_COPY[filter]}
+                </div>
+              ) : (
+                <div className="library-grid" data-testid="reference-library-grid">
+                  {items.map((item) => {
+                    const src = mediaFileUrl(item.relativePath, projectRoot);
+                    const latestCrop = item.crops.at(-1);
+                    const cropSrc = latestCrop ? mediaFileUrl(latestCrop.relativePath, projectRoot) : "";
+
+                    return (
+                      <article
+                        key={item.id}
+                        data-testid={`reference-card-${item.id}`}
+                        data-missing={item.missingOnDisk ? "true" : "false"}
+                        className={`library-card ${
+                          item.missingOnDisk
+                            ? "border-[var(--wb-warn)] bg-[var(--wb-panel-2)]"
+                            : ""
+                        }`}
+                      >
+                        {src && !item.missingOnDisk ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLightbox({
+                                title: item.creatorView.title,
+                                items: [
+                                  {
+                                    label: item.mediaKind === "video" ? "视频" : "原图",
+                                    src,
+                                    mediaKind: item.mediaKind === "video" ? "video" : "image",
+                                  },
+                                  ...(cropSrc ? [{ label: "局部裁切", src: cropSrc, mediaKind: "image" as const }] : []),
+                                ],
+                              })
+                            }
+                            aria-label={`查看大图 ${item.fileName}`}
+                            className="library-card-thumb"
+                          >
+                            {item.mediaKind === "video" ? (
+                              <span>视频</span>
+                            ) : (
+                              <img src={src} alt={item.creatorView.title} />
+                            )}
+                          </button>
+                        ) : (
+                          <div className="library-card-thumb text-[var(--wb-warn)]">
+                            缺失
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="truncate text-[12px] font-medium text-[var(--wb-ink)]">{item.creatorView.title}</div>
+                          <p className="truncate text-[11px] text-[var(--wb-ink-3)]">
+                            {[item.creatorView.originLabel, item.creatorView.intentLabel, item.creatorView.usageSummary]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                          {item.creatorView.noticeText ? (
+                            <p className="text-[11px] text-[var(--wb-warn)]">{item.creatorView.noticeText}</p>
+                          ) : null}
+                        </div>
+
+                        <div className="flex flex-wrap justify-end gap-1">
+                          {item.mediaKind === "image" && !item.missingOnDisk ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isReadOnly || busyAction}
+                                title="局部裁切"
+                                onClick={() => setCropTarget(item)}
+                                className="wb-btn-chip"
+                              >
+                                裁切
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isReadOnly || busyAction}
+                                title="指派参考图用途"
+                                onClick={() => {
+                                  setDialogError(null);
+                                  setAssignTarget(item);
+                                  setAssignMode("setting");
+                                }}
+                                className="wb-btn-chip"
+                              >
+                                指派
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </Zone>
+          </div>
+        </div>
+      </div>
+
+      {cropTarget ? (
+        <CropDialog
+          item={cropTarget}
+          projectRoot={projectRoot}
+          onClose={() => setCropTarget(null)}
+          onCropped={() => {
+            setNotice("已保存裁切");
+            void loadLibrary(filter);
+          }}
+        />
+      ) : null}
+
+      {lightbox ? (
+        <LightboxCompare title={lightbox.title} items={lightbox.items} onClose={() => setLightbox(null)} />
+      ) : null}
+
+      {cleanDialogOpen ? (
+        <FocusTrapDialog
+          label="清理孤图"
+          className="wb-modal-backdrop"
+          onClose={() => {
+            if (!busyAction) {
+              setDialogError(null);
+              setCleanDialogOpen(false);
+            }
+          }}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !busyAction) {
+              setDialogError(null);
+              setCleanDialogOpen(false);
+            }
+          }}
+        >
+          <div className="wb-dialog w-full max-w-md p-4 text-xs text-[var(--wb-ink)]">
+            <h2 className="mb-2 text-sm font-semibold">清理孤图</h2>
+            <p className="mb-3 text-[var(--wb-ink-2)]">
+              {`将 ${orphans.length} 个未登记文件移入回收站。`}
+            </p>
+            {dialogError ? (
+              <p
+                role="alert"
+                className="mb-3 rounded-[var(--radius-control)] border border-[var(--wb-danger)] bg-[var(--wb-danger-wash)] px-2.5 py-1.5 text-[12px] text-[var(--wb-danger)]"
+              >
+                {dialogError}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => {
+                  setDialogError(null);
+                  setCleanDialogOpen(false);
+                }}
+                className="wb-btn-chip"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={isReadOnly || busyAction}
+                onClick={() => void handleCleanOrphans()}
+                className="wb-btn-chip is-primary"
+              >
+                清理
+              </button>
+            </div>
+          </div>
+        </FocusTrapDialog>
+      ) : null}
+
+      {assignTarget ? (
+        <FocusTrapDialog
+          label="指派用途"
+          className="wb-modal-backdrop"
+          onClose={() => {
+            if (!busyAction) {
+              setDialogError(null);
+              setAssignTarget(null);
+            }
+          }}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !busyAction) {
+              setDialogError(null);
+              setAssignTarget(null);
+            }
+          }}
+        >
+          <div className="wb-dialog w-full max-w-md p-4 text-[12px] text-[var(--wb-ink)]">
+            <h2 className="mb-2 text-[14px] font-semibold">{assignTarget.creatorView.title || "参考素材"}</h2>
+            <div className="mb-3 flex flex-col gap-2.5">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-[var(--wb-ink-2)]">目标位置</span>
+                <select
+                  value={assignMode}
+                  onChange={(e) => {
+                    setDialogError(null);
+                    setAssignMode(e.target.value as "setting" | "keyframe" | "shot");
+                  }}
+                  className="wb-select"
+                >
+                  <option value="setting">第 2 步 · 设为定妆</option>
+                  <option value="keyframe">第 4 步 · 关键帧</option>
+                  <option value="shot">第 5 步 · 镜头参考</option>
+                </select>
+              </label>
+
+              {assignMode === "setting" ? (
+                settingOptions.length > 0 ? (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] text-[var(--wb-ink-2)]">设定实体</span>
+                    <select
+                      data-testid="assign-setting-select"
+                      value={assignStableId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const matched = settingOptions.find((o) => o.stableId === val);
+                        setAssignStableId(val);
+                        if (matched) setAssignSettingKind(matched.kind);
+                      }}
+                      className="wb-select"
+                    >
+                      {settingOptions.map((opt) => (
+                        <option key={`${opt.kind}:${opt.stableId}`} value={opt.stableId}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] text-[var(--wb-ink-2)]">设定类别</span>
+                      <select
+                        value={assignSettingKind}
+                        onChange={(e) => setAssignSettingKind(e.target.value as SettingKind)}
+                        className="wb-select"
+                      >
+                        <option value="foundation">人物基底</option>
+                        <option value="state">人物状态</option>
+                        <option value="angle">场景角度</option>
+                        <option value="scene-foundation">场景基底</option>
+                        <option value="prop">核心道具</option>
+                        <option value="style">整体画风</option>
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] text-[var(--wb-ink-2)]">设定实体</span>
+                      <input
+                        type="text"
+                        value={assignStableId}
+                        onChange={(e) => setAssignStableId(e.target.value)}
+                        className="wb-input"
+                      />
+                    </label>
+                  </>
+                )
+              ) : shotOptions.length > 0 ? (
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-[var(--wb-ink-2)]">选择分镜镜头</span>
+                  <select
+                    data-testid="assign-shot-select"
+                    value={assignShotId}
+                    onChange={(e) => setAssignShotId(e.target.value)}
+                    className="wb-select"
+                  >
+                    {shotOptions.map((opt) => (
+                      <option key={opt.shotId} value={opt.shotId}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-[var(--wb-ink-2)]">镜头</span>
+                  <input
+                    type="text"
+                    value={assignShotId}
+                    onChange={(e) => setAssignShotId(e.target.value)}
+                    className="wb-input"
+                  />
+                </label>
+              )}
+            </div>
+            {dialogError ? (
+              <p
+                role="alert"
+                className="mb-3 rounded-[var(--radius-control)] border border-[var(--wb-danger)] bg-[var(--wb-danger-wash)] px-2.5 py-1.5 text-[12px] text-[var(--wb-danger)]"
+              >
+                {dialogError}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => {
+                  setDialogError(null);
+                  setAssignTarget(null);
+                }}
+                className="wb-btn-chip"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={isReadOnly || busyAction || assignTargetMissing}
+                onClick={() => void handleAssignSubmit()}
+                className="wb-btn-chip is-primary"
+              >
+                确定
+              </button>
+            </div>
+          </div>
+        </FocusTrapDialog>
+      ) : null}
+    </div>
+  );
+}

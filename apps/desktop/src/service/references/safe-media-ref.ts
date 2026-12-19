@@ -1,0 +1,336 @@
+// 项目内参考媒体安全校验（F-P1-34）：
+// - 阻断任意以 `.` 开头的路径段（.env / .git / .avw / .hidden 等）；
+// - 阻断路径穿越、绝对路径、驱动器盘符、控制字符与 Windows 尾部点/空格/ADS 绕过；
+// - 逐段 lstat 禁止符号链接 / Junction + 双重 realpath 项目根遏制 + 常规文件校验；
+// - 强制媒体扩展名白名单 + 文件头魔数签名验真 + 文件体积上限。
+import { lstatSync, openSync, closeSync, readSync, realpathSync } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
+import path from "node:path";
+
+export const DEFAULT_MAX_SAFE_MEDIA_BYTES = 50 * 1024 * 1024;
+
+export const DEFAULT_ALLOWED_MEDIA_EXTENSIONS: ReadonlySet<string> = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif",
+  ".mp4",
+  ".mov",
+  ".webm",
+]);
+
+export type SafeMediaRefErrorCode =
+  | "media-ref-path-invalid"
+  | "media-ref-hidden-segment"
+  | "media-ref-missing"
+  | "media-ref-symlink-blocked"
+  | "media-ref-escape"
+  | "media-ref-not-file"
+  | "media-ref-extension-invalid"
+  | "media-ref-size-invalid"
+  | "media-ref-magic-invalid";
+
+export class SafeMediaRefError extends Error {
+  readonly code: SafeMediaRefErrorCode;
+  readonly httpStatus: number;
+
+  constructor(code: SafeMediaRefErrorCode, message: string, httpStatus = 400) {
+    super(message);
+    this.name = "SafeMediaRefError";
+    this.code = code;
+    this.httpStatus = httpStatus;
+  }
+}
+
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const MOV_ATOM_TYPES = new Set(["ftyp", "moov", "mdat", "wide", "free", "skip"]);
+
+function normalizePathCompare(target: string): string {
+  const resolved = path.resolve(target);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function isStrictlyInsideRoot(realRoot: string, realTarget: string): boolean {
+  const normRoot = normalizePathCompare(realRoot);
+  const normTarget = normalizePathCompare(realTarget);
+  if (normRoot === normTarget) return false;
+  const rel = path.relative(normRoot, normTarget);
+  return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/** 校验媒体文件头魔数签名是否与目标扩展名匹配。 */
+export function hasValidMediaMagicForExtension(headerBytes: Buffer, extWithDot: string): boolean {
+  const ext = extWithDot.toLowerCase();
+  switch (ext) {
+    case ".png":
+      return headerBytes.length >= PNG_MAGIC.length && headerBytes.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC);
+    case ".jpg":
+    case ".jpeg":
+      return (
+        headerBytes.length >= 3
+        && headerBytes[0] === 0xff
+        && headerBytes[1] === 0xd8
+        && headerBytes[2] === 0xff
+      );
+    case ".webp":
+      return (
+        headerBytes.length >= 12
+        && headerBytes.subarray(0, 4).toString("ascii") === "RIFF"
+        && headerBytes.subarray(8, 12).toString("ascii") === "WEBP"
+      );
+    case ".gif": {
+      if (headerBytes.length < 6) return false;
+      const head = headerBytes.subarray(0, 6).toString("ascii");
+      return head === "GIF87a" || head === "GIF89a";
+    }
+    case ".mp4":
+      return headerBytes.length >= 12 && headerBytes.subarray(4, 8).toString("ascii") === "ftyp";
+    case ".mov":
+      return headerBytes.length >= 12 && MOV_ATOM_TYPES.has(headerBytes.subarray(4, 8).toString("ascii"));
+    case ".webm":
+      return (
+        headerBytes.length >= 4
+        && headerBytes[0] === 0x1a
+        && headerBytes[1] === 0x45
+        && headerBytes[2] === 0xdf
+        && headerBytes[3] === 0xa3
+      );
+    default:
+      return false;
+  }
+}
+
+export function validateRawRelativeMediaPath(
+  rawPath: string,
+  allowedExtensions: ReadonlySet<string> = DEFAULT_ALLOWED_MEDIA_EXTENSIONS,
+): { relPath: string; segments: string[]; ext: string } {
+  if (typeof rawPath !== "string") {
+    throw new SafeMediaRefError("media-ref-path-invalid", "参考媒体路径必须为字符串。", 400);
+  }
+  const trimmed = rawPath.trim();
+  if (
+    trimmed.length === 0
+    || trimmed.length > 600
+    || CONTROL_CHAR_PATTERN.test(trimmed)
+    || path.isAbsolute(rawPath)
+    || trimmed.startsWith("/")
+    || trimmed.startsWith("\\")
+    || /^[a-zA-Z]:/u.test(trimmed)
+  ) {
+    throw new SafeMediaRefError("media-ref-path-invalid", `参考媒体必须为项目内安全相对路径：${rawPath}`, 400);
+  }
+
+  const relPosix = trimmed.replaceAll("\\", "/");
+  const segments = relPosix.split("/");
+  for (const segment of segments) {
+    if (segment.length === 0 || segment === "." || segment === "..") {
+      throw new SafeMediaRefError("media-ref-path-invalid", `参考媒体路径包含非法相对段：${rawPath}`, 400);
+    }
+    if (segment.startsWith(".")) {
+      throw new SafeMediaRefError(
+        "media-ref-hidden-segment",
+        `安全拦截：参考媒体路径禁止包含隐藏目录或隐藏文件（${segment}）。`,
+        400,
+      );
+    }
+    if (segment.includes(":") || /[ .]$/u.test(segment)) {
+      throw new SafeMediaRefError("media-ref-path-invalid", `参考媒体路径包含非法字符或尾缀：${rawPath}`, 400);
+    }
+  }
+
+  const ext = path.extname(relPosix).toLowerCase();
+  if (!ext || !allowedExtensions.has(ext)) {
+    throw new SafeMediaRefError(
+      "media-ref-extension-invalid",
+      `不支持的参考媒体文件扩展名（${ext || "无扩展名"}），仅允许常见图片/视频媒体格式。`,
+      400,
+    );
+  }
+
+  return { relPath: relPosix, segments, ext };
+}
+
+export async function assertSafeProjectMediaReference(
+  projectRoot: string,
+  rawPath: string,
+  options: { maxBytes?: number; allowedExtensions?: ReadonlySet<string> } = {},
+): Promise<{ absPath: string; relPath: string; size: number }> {
+  if (typeof projectRoot !== "string" || projectRoot.trim().length === 0 || CONTROL_CHAR_PATTERN.test(projectRoot)) {
+    throw new SafeMediaRefError("media-ref-path-invalid", "项目根目录路径无效，无法校验参考媒体。", 400);
+  }
+  const allowedExtensions = options.allowedExtensions ?? DEFAULT_ALLOWED_MEDIA_EXTENSIONS;
+  const maxBytes =
+    typeof options.maxBytes === "number" && Number.isFinite(options.maxBytes) && options.maxBytes > 0
+      ? Math.floor(options.maxBytes)
+      : DEFAULT_MAX_SAFE_MEDIA_BYTES;
+
+  const { relPath, segments, ext } = validateRawRelativeMediaPath(rawPath, allowedExtensions);
+
+  const resolvedRoot = path.resolve(projectRoot);
+  const rootStat = await lstat(resolvedRoot).catch(() => null);
+  if (!rootStat) {
+    throw new SafeMediaRefError("media-ref-missing", "项目根目录不存在，无法校验参考媒体。", 400);
+  }
+  if (rootStat.isSymbolicLink()) {
+    throw new SafeMediaRefError("media-ref-symlink-blocked", "项目根目录为符号链接，已拒绝读取参考媒体。", 403);
+  }
+  const realRoot = await realpath(resolvedRoot);
+
+  // 逐段 lstat 检查：拦截中间目录或目标文件为符号链接 / NTFS Junction
+  let cursor = resolvedRoot;
+  let targetStat: Awaited<ReturnType<typeof lstat>> | null = null;
+  for (let i = 0; i < segments.length; i += 1) {
+    cursor = path.join(cursor, segments[i]!);
+    const info = await lstat(cursor).catch(() => null);
+    if (!info) {
+      throw new SafeMediaRefError("media-ref-missing", `参考媒体文件不存在：${relPath}`, 400);
+    }
+    if (info.isSymbolicLink()) {
+      throw new SafeMediaRefError(
+        "media-ref-symlink-blocked",
+        `安全拦截：参考媒体路径包含符号链接，已拒绝读取：${relPath}`,
+        403,
+      );
+    }
+    const isLast = i === segments.length - 1;
+    if (!isLast && !info.isDirectory()) {
+      throw new SafeMediaRefError("media-ref-not-file", `参考媒体父路径不是目录：${relPath}`, 400);
+    }
+    if (isLast) {
+      targetStat = info;
+    }
+  }
+
+  if (!targetStat || !targetStat.isFile()) {
+    throw new SafeMediaRefError("media-ref-not-file", `参考媒体路径不是常规文件：${relPath}`, 400);
+  }
+
+  const realTarget = await realpath(cursor).catch(() => null);
+  if (!realTarget || !isStrictlyInsideRoot(realRoot, realTarget)) {
+    throw new SafeMediaRefError(
+      "media-ref-escape",
+      `安全拦截：参考媒体解析路径越出当前项目根目录：${relPath}`,
+      403,
+    );
+  }
+
+  const realExt = path.extname(realTarget).toLowerCase();
+  if (!realExt || !allowedExtensions.has(realExt)) {
+    throw new SafeMediaRefError(
+      "media-ref-extension-invalid",
+      `不支持的参考媒体文件扩展名（${realExt || "无扩展名"}）。`,
+      400,
+    );
+  }
+
+  if (targetStat.size <= 0 || targetStat.size > maxBytes) {
+    throw new SafeMediaRefError(
+      "media-ref-size-invalid",
+      `参考媒体文件为空或超出大小上限（${Math.round(maxBytes / (1024 * 1024))} MiB）：${relPath}`,
+      400,
+    );
+  }
+
+  // 读取文件头做魔数签名校验（仅读前 32 字节，避免大文件冗余 I/O）
+  const headerBuf = Buffer.alloc(32);
+  let bytesRead = 0;
+  const fh = await open(realTarget, "r").catch(() => null);
+  if (!fh) {
+    throw new SafeMediaRefError("media-ref-missing", `无法打开参考媒体文件：${relPath}`, 400);
+  }
+  try {
+    const res = await fh.read(headerBuf, 0, 32, 0);
+    bytesRead = res.bytesRead;
+  } finally {
+    await fh.close().catch(() => undefined);
+  }
+
+  const magicSlice = headerBuf.subarray(0, bytesRead);
+  if (!hasValidMediaMagicForExtension(magicSlice, ext)) {
+    throw new SafeMediaRefError(
+      "media-ref-magic-invalid",
+      `安全拦截：参考媒体文件头魔数签名与扩展名（${ext}）不匹配：${relPath}`,
+      400,
+    );
+  }
+
+  return {
+    absPath: realTarget,
+    relPath,
+    size: targetStat.size,
+  };
+}
+
+/** 同步安全路径与魔数校验（供报价消费前同步防篡改复核使用）。 */
+export function assertSafeProjectMediaReferenceSync(
+  projectRoot: string,
+  rawPath: string,
+  options: { maxBytes?: number; allowedExtensions?: ReadonlySet<string> } = {},
+): { absPath: string; relPath: string; size: number } {
+  if (typeof projectRoot !== "string" || projectRoot.trim().length === 0 || CONTROL_CHAR_PATTERN.test(projectRoot)) {
+    throw new SafeMediaRefError("media-ref-path-invalid", "项目根目录路径无效，无法校验参考媒体。", 400);
+  }
+  const allowedExtensions = options.allowedExtensions ?? DEFAULT_ALLOWED_MEDIA_EXTENSIONS;
+  const maxBytes =
+    typeof options.maxBytes === "number" && Number.isFinite(options.maxBytes) && options.maxBytes > 0
+      ? Math.floor(options.maxBytes)
+      : DEFAULT_MAX_SAFE_MEDIA_BYTES;
+
+  const { relPath, segments, ext } = validateRawRelativeMediaPath(rawPath, allowedExtensions);
+  const resolvedRoot = path.resolve(projectRoot);
+  let rootStat;
+  try {
+    rootStat = lstatSync(resolvedRoot);
+  } catch {
+    throw new SafeMediaRefError("media-ref-missing", "项目根目录不存在，无法校验参考媒体。", 400);
+  }
+  if (rootStat.isSymbolicLink()) {
+    throw new SafeMediaRefError("media-ref-symlink-blocked", "项目根目录为符号链接，已拒绝读取参考媒体。", 403);
+  }
+  const realRoot = realpathSync(resolvedRoot);
+
+  let cursor = resolvedRoot;
+  let targetStat: ReturnType<typeof lstatSync> | null = null;
+  for (let i = 0; i < segments.length; i += 1) {
+    cursor = path.join(cursor, segments[i]!);
+    let info;
+    try {
+      info = lstatSync(cursor);
+    } catch {
+      throw new SafeMediaRefError("media-ref-missing", `参考媒体文件不存在：${relPath}`, 400);
+    }
+    if (info.isSymbolicLink()) {
+      throw new SafeMediaRefError("media-ref-symlink-blocked", `安全拦截：参考媒体路径包含符号链接：${relPath}`, 403);
+    }
+    const isLast = i === segments.length - 1;
+    if (!isLast && !info.isDirectory()) {
+      throw new SafeMediaRefError("media-ref-not-file", `参考媒体父路径不是目录：${relPath}`, 400);
+    }
+    if (isLast) targetStat = info;
+  }
+
+  if (!targetStat || !targetStat.isFile()) {
+    throw new SafeMediaRefError("media-ref-not-file", `参考媒体路径不是常规文件：${relPath}`, 400);
+  }
+  const realTarget = realpathSync(cursor);
+  if (!isStrictlyInsideRoot(realRoot, realTarget)) {
+    throw new SafeMediaRefError("media-ref-escape", `安全拦截：参考媒体解析路径越出当前项目根目录：${relPath}`, 403);
+  }
+  if (targetStat.size <= 0 || targetStat.size > maxBytes) {
+    throw new SafeMediaRefError("media-ref-size-invalid", `参考媒体文件为空或超出大小上限：${relPath}`, 400);
+  }
+  const headerBuf = Buffer.alloc(32);
+  let bytesRead = 0;
+  const fd = openSync(realTarget, "r");
+  try {
+    bytesRead = readSync(fd, headerBuf, 0, 32, 0);
+  } finally {
+    closeSync(fd);
+  }
+  if (!hasValidMediaMagicForExtension(headerBuf.subarray(0, bytesRead), ext)) {
+    throw new SafeMediaRefError("media-ref-magic-invalid", `安全拦截：参考媒体文件头魔数签名与扩展名不匹配：${relPath}`, 400);
+  }
+  return { absPath: realTarget, relPath, size: targetStat.size };
+}

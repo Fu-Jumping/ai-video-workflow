@@ -81,9 +81,11 @@ export async function writeLibTvCredentials(token: string, extra: Partial<LibTvC
     usertoken: token,
     savedAt: new Date().toISOString()
   };
-  await fs.ensureDir(path.dirname(libTvCredentialsPath()));
-  await fs.writeJson(libTvCredentialsPath(), creds, { spaces: 2 });
-  return libTvCredentialsPath();
+  const credsPath = libTvCredentialsPath();
+  await fs.ensureDir(path.dirname(credsPath));
+  await fs.writeJson(credsPath, creds, { spaces: 2, mode: 0o600 });
+  await fs.chmod(credsPath, 0o600).catch(() => undefined);
+  return credsPath;
 }
 
 export async function requireLibTvCredentials(): Promise<LibTvCredentials> {

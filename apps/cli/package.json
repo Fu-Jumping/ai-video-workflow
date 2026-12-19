@@ -2,11 +2,15 @@
   "name": "ai-video-workflow",
   "version": "0.1.0",
   "type": "module",
+  "exports": {
+    ".": "./dist/index.js",
+    "./lib/*": "./src/lib/*.ts"
+  },
   "bin": {
     "ai-video-workflow": "dist/index.js"
   },
   "scripts": {
-    "build": "tsup src/index.ts --format esm --dts && node -e \"require('node:fs').cpSync('vendor', 'dist/vendor', {recursive: true})\"",
+    "build": "tsup src/index.ts --format esm --dts --tsconfig tsconfig.build.json && node -e \"require('node:fs').cpSync('vendor', 'dist/vendor', {recursive: true})\"",
     "test": "vitest run"
   },
   "dependencies": {

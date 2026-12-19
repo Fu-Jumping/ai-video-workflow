@@ -4,21 +4,19 @@
 
 ## Shared Entry
 
-Every synced project should have:
+Every newly synced project includes the canonical 2-file shared workspace:
 
 - `AGENTS.md`
 - `文档/智能体工作区/入口说明.md`
-- `文档/智能体工作区/边界说明.md`
-- `文档/智能体工作区/智能体交接.md`
-- `文档/智能体工作区/安全边界.md`
-- `文档/智能体工作区/平台矩阵.md`
-- `文档/智能体工作区/入口协调.md`
+- `文档/智能体工作区/边界与交接.md`
+
+> Note: when the director requests revisions in Desktop `#/review`, `文档/智能体工作区/待返修批注.md` is also written on demand for external agents to read and address. Existing projects using the legacy 6-file layout remain supported.
 
 `AGENTS.md` is the cross-agent root entry. `文档/智能体工作区/` is the shared AI documentation layer inside the project.
 
 ## Source of Truth
 
-The source of truth is always `project-step-files`: enabled Step Markdown files in the project. Research mode includes Step 0 through Step 6; script mode includes Step 1 through Step 6.
+The source of truth is always `project-step-files`: enabled Step Markdown files in the project (plus `内容/` in content-tree v1). Research mode includes Step 0 through Step 7; script mode includes Step 1 through Step 7.
 
 Runtime mirrors are adapter surfaces only:
 
@@ -50,7 +48,7 @@ Some projects may intentionally version `SOUL.md`, `USER.md`, and `memory/` as a
 | --- | --- | --- |
 | Cherry Studio creates `SOUL.md`, `USER.md`, and `memory/` first, then `sync` runs | `sync` creates `AGENTS.md` and `文档/智能体工作区/` while preserving Cherry host files | If Cherry or the user already wrote a custom `AGENTS.md`, merge the ai-video-workflow block |
 | Codex/Cursor/Claude Code/Trae runs `sync` first, then Cherry Studio creates host files | Shared entries remain stable and Cherry host files coexist | Other agents must not rewrite `SOUL.md`, `USER.md`, or `memory/` automatically |
-| A custom `AGENTS.md` already exists before ai-video-workflow is added | `sync` preserves it and `verify` reports a merge task | Use `文档/智能体工作区/入口协调.md` or `doctor` output to merge |
+| A custom `AGENTS.md` already exists before ai-video-workflow is added | `sync` preserves it and `verify` reports a merge task | Use `文档/智能体工作区/边界与交接.md` or `doctor` output to merge |
 
 ## Platform Boundaries
 
@@ -58,7 +56,7 @@ Codex, Cursor, Claude Code, and Trae can receive generated runtime mirrors. Cher
 
 Cherry Studio persona files, global memory, `@cherry/memory`, and `MEMORY_FILE_PATH` are user-owned or host-owned surfaces. The root `.obsidian/` folder is also local UI/config state if a user accidentally opens the project root as a vault. `ai-video-workflow` does not generate or overwrite those host surfaces by default. Project verification skips root `_views/`, root `.obsidian/`, root `SOUL.md`, `USER.md`, case variants, and `memory/` so local host memory and generated view files do not pollute project-level checks.
 
-`sync` writes a project `.gitignore` block for generated and local surfaces: `_views/`, `.obsidian/`, `.codex/`, `.cursor/`, `.claude/`, `.trae/`, `SOUL.md`, `USER.md`, case variants, and `memory/`. Codex, Cursor, Claude Code, Trae, Cherry Studio, MCP, and Obsidian should all read `AGENTS.md` and `文档/智能体工作区/`, but only Step files are project truth.
+`sync` writes a project `.gitignore` block for generated and local surfaces: `_views/`, `.avw/`, `**/_媒体/`, `.obsidian/`, `.codex/`, `.cursor/`, `.claude/`, `.trae/`, `00_前期研究/_资料库/*/raw/`, `00_前期研究/_inbox/cookies/`, `SOUL.md`, `USER.md`, case variants, and `memory/`. Codex, Cursor, Claude Code, Trae, Cherry Studio, MCP, and Obsidian should all read `AGENTS.md` and `文档/智能体工作区/`, but only Step files (and `内容/`) are project truth.
 
 ## Verification
 

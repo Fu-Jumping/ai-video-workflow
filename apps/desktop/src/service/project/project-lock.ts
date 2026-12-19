@@ -1,0 +1,297 @@
+import { randomUUID } from "node:crypto";
+import { open, readdir, readFile, rm, rmdir } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+import { z } from "zod";
+
+import { avwDirPath, projectLockPath } from "../persist/avw-paths.js";
+import { atomicWriteFile } from "./atomic-write.js";
+
+export const DEFAULT_PROJECT_LOCK_HEARTBEAT_MS = 10_000;
+export const DEFAULT_PROJECT_LOCK_STALE_MS = 30_000;
+
+export const projectLockRecordSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    pid: z.number().int().positive(),
+    hostname: z.string().min(1),
+    instanceId: z.string().min(1),
+    startedAt: z.string().min(1),
+    heartbeatAt: z.string().min(1),
+  })
+  .strict();
+
+export type ProjectLockRecord = z.infer<typeof projectLockRecordSchema>;
+
+export interface AcquireProjectLockOptions {
+  takeoverStaleLock?: boolean;
+  heartbeatMs?: number;
+  staleMs?: number;
+  isPidAlive?: (pid: number) => boolean;
+  now?: () => number;
+  pid?: number;
+  hostname?: string;
+  instanceId?: string;
+}
+
+export interface ProjectLockHandle {
+  readonly lockPath: string;
+  readonly record: ProjectLockRecord;
+  /** 测试与调试辅助：立即续写一次心跳（仅当锁仍属自己）。 */
+  refreshHeartbeat(): Promise<void>;
+  /** 仅当锁仍属于自己 instanceId 时移除；若 .avw 目录变空则一并清理。 */
+  release(): Promise<void>;
+}
+
+export type AcquireProjectLockResult =
+  | { ok: true; handle: ProjectLockHandle }
+  | { ok: false; status: "active-lock" | "stale-lock"; holder: ProjectLockRecord | null };
+
+const processQueues = new Map<string, Promise<unknown>>();
+
+function withProcessQueue<T>(projectRoot: string, task: () => Promise<T>): Promise<T> {
+  const key = path.resolve(projectRoot);
+  const norm = process.platform === "win32" ? key.toLowerCase() : key;
+  const prev = processQueues.get(norm) ?? Promise.resolve();
+  const next = prev.then(task, task);
+  const settled = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  processQueues.set(norm, settled);
+  return next.finally(() => {
+    if (processQueues.get(norm) === settled) {
+      processQueues.delete(norm);
+    }
+  });
+}
+
+export function defaultIsPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    return code === "EPERM";
+  }
+}
+
+async function readExistingLock(lockFilePath: string): Promise<{
+  exists: boolean;
+  record: ProjectLockRecord | null;
+}> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let raw: string;
+    try {
+      raw = await readFile(lockFilePath, "utf8");
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+        return { exists: false, record: null };
+      }
+      throw error;
+    }
+    if (raw.trim().length > 0) {
+      try {
+        const parsed = projectLockRecordSchema.safeParse(JSON.parse(raw));
+        return { exists: true, record: parsed.success ? parsed.data : null };
+      } catch {
+        // 可能并发刚写一半，短等一次再判定坏文件
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  return { exists: true, record: null };
+}
+
+function isLockActive(
+  holder: ProjectLockRecord | null,
+  currentHost: string,
+  nowMs: number,
+  staleMs: number,
+  isPidAlive: (pid: number) => boolean,
+): boolean {
+  if (holder === null) return false;
+  const heartbeatTime = Date.parse(holder.heartbeatAt);
+  if (!Number.isFinite(heartbeatTime)) return false;
+  const ageMs = nowMs - heartbeatTime;
+  if (ageMs > staleMs) return false;
+  if (holder.hostname === currentHost && !isPidAlive(holder.pid)) {
+    return false;
+  }
+  return true;
+}
+
+async function writeExclusiveNewLock(lockFilePath: string, payload: ProjectLockRecord): Promise<boolean> {
+  const { mkdir } = await import("node:fs/promises");
+  await mkdir(path.dirname(lockFilePath), { recursive: true });
+  let handle = null;
+  try {
+    handle = await open(lockFilePath, "wx", 0o666);
+    const buffer = Buffer.from(`${JSON.stringify(payload, null, 2)}\n`, "utf8");
+    let offset = 0;
+    while (offset < buffer.length) {
+      const res = await handle.write(buffer, offset, buffer.length - offset);
+      offset += res.bytesWritten;
+    }
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    return true;
+  } catch (error: unknown) {
+    if (handle !== null) {
+      await handle.close().catch(() => undefined);
+    }
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "EEXIST") {
+      return false;
+    }
+    throw error;
+  }
+}
+
+async function cleanupAvwDirIfEmpty(avwDir: string): Promise<void> {
+  try {
+    const entries = await readdir(avwDir);
+    if (entries.length === 0) {
+      await rmdir(avwDir).catch(() => undefined);
+    }
+  } catch {
+    // 忽略目录不存在或非空情况
+  }
+}
+
+/**
+ * 尝试获取项目级互斥锁 `<projectRoot>/.avw/project.lock`。
+ * 仅应在 `openProject` 只读校验通过后调用，失败分支或释放后保持目录干净。
+ */
+export async function acquireProjectLock(
+  projectRoot: string,
+  options?: AcquireProjectLockOptions,
+): Promise<AcquireProjectLockResult> {
+  return await withProcessQueue(projectRoot, async () => {
+    const lockFilePath = projectLockPath(projectRoot);
+    const avwDir = avwDirPath(projectRoot);
+    const heartbeatMs = options?.heartbeatMs ?? DEFAULT_PROJECT_LOCK_HEARTBEAT_MS;
+    const staleMs = options?.staleMs ?? DEFAULT_PROJECT_LOCK_STALE_MS;
+    const isPidAlive = options?.isPidAlive ?? defaultIsPidAlive;
+    const now = options?.now ?? (() => Date.now());
+    const pid = options?.pid ?? process.pid;
+    const hostname = options?.hostname ?? os.hostname();
+    const instanceId = options?.instanceId ?? randomUUID();
+
+    const makeRecord = (): ProjectLockRecord => {
+      const iso = new Date(now()).toISOString();
+      return {
+        schemaVersion: 1,
+        pid,
+        hostname,
+        instanceId,
+        startedAt: iso,
+        heartbeatAt: iso,
+      };
+    };
+
+    let currentRecord = makeRecord();
+    let created = await writeExclusiveNewLock(lockFilePath, currentRecord);
+
+    if (!created) {
+      const existing = await readExistingLock(lockFilePath);
+      if (!existing.exists) {
+        currentRecord = makeRecord();
+        created = await writeExclusiveNewLock(lockFilePath, currentRecord);
+      } else {
+        const active = isLockActive(existing.record, hostname, now(), staleMs, isPidAlive);
+        if (active) {
+          return { ok: false, status: "active-lock", holder: existing.record };
+        }
+        if (options?.takeoverStaleLock !== true) {
+          return { ok: false, status: "stale-lock", holder: existing.record };
+        }
+        // 接管失效锁：先原位原子改写再复核 instanceId 归属，防止跨进程抢写互相覆盖。
+        currentRecord = makeRecord();
+        await atomicWriteFile(lockFilePath, `${JSON.stringify(currentRecord, null, 2)}\n`, {
+          allowedRoot: avwDir,
+        });
+        const verify = await readExistingLock(lockFilePath);
+        if (verify.record?.instanceId !== instanceId) {
+          return {
+            ok: false,
+            status: "active-lock",
+            holder: verify.record,
+          };
+        }
+        created = true;
+      }
+    }
+
+    if (!created) {
+      const reread = await readExistingLock(lockFilePath);
+      const active = isLockActive(reread.record, hostname, now(), staleMs, isPidAlive);
+      return { ok: false, status: active ? "active-lock" : "stale-lock", holder: reread.record };
+    }
+
+    let released = false;
+    let renewing: Promise<void> | null = null;
+
+    const refreshHeartbeat = async (): Promise<void> => {
+      if (released) return;
+      if (renewing !== null) {
+        await renewing;
+        return;
+      }
+      const task = (async () => {
+        if (released) return;
+        const current = await readExistingLock(lockFilePath).catch(() => ({ exists: false, record: null }));
+        if (released || !current.exists || current.record?.instanceId !== instanceId) {
+          return;
+        }
+        const refreshed: ProjectLockRecord = {
+          ...currentRecord,
+          heartbeatAt: new Date(now()).toISOString(),
+        };
+        currentRecord = refreshed;
+        await atomicWriteFile(lockFilePath, `${JSON.stringify(refreshed, null, 2)}\n`, {
+          allowedRoot: avwDir,
+        }).catch(() => undefined);
+      })();
+      renewing = task.finally(() => {
+        if (renewing === task) renewing = null;
+      });
+      await renewing;
+    };
+
+    const timer =
+      heartbeatMs > 0
+        ? setInterval(() => {
+            void refreshHeartbeat();
+          }, heartbeatMs)
+        : null;
+    timer?.unref();
+
+    const handle: ProjectLockHandle = {
+      lockPath: lockFilePath,
+      get record() {
+        return currentRecord;
+      },
+      refreshHeartbeat,
+      async release(): Promise<void> {
+        if (released) return;
+        released = true;
+        if (timer !== null) {
+          clearInterval(timer);
+        }
+        if (renewing !== null) {
+          await renewing.catch(() => undefined);
+        }
+        const current = await readExistingLock(lockFilePath).catch(() => ({ exists: false, record: null }));
+        if (current.exists && current.record?.instanceId === instanceId) {
+          await rm(lockFilePath, { force: true }).catch(() => undefined);
+          await cleanupAvwDirIfEmpty(avwDir);
+        }
+      },
+    };
+
+    return { ok: true, handle };
+  });
+}

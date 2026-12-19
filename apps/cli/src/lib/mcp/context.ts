@@ -86,6 +86,8 @@ export interface McpProjectContext {
     pack: string;
     projectRoot: ".";
   };
+  /** 脱敏后的 project.config.yaml 配置快照（不含任何本机绝对路径）。 */
+  config: ProjectConfig;
   steps: McpWorkflowStepContext[];
   shots: McpShotContext[];
   verificationCommands: string[];
@@ -98,10 +100,10 @@ export interface McpProjectContext {
     };
   };
   libtv: McpLibtvContext;
-  /** 正文读取模式：缺 content.format_version 的旧项目是 legacy。 */
-  contentMode?: "legacy" | "content-tree";
-  /** 内容树相对路径（内容）；只有 content-tree 模式才设置。 */
-  contentRoot?: string;
+  /** 正文读取模式（仅支持 content-tree v1）。 */
+  contentMode: "content-tree";
+  /** 内容树相对路径（内容）。 */
+  contentRoot: string;
 }
 
 const step6Dir = STEP_DIR_BY_NUMBER[6];
@@ -115,19 +117,38 @@ function titleFromMarkdown(content: string, fallback: string): string {
   return heading?.[1]?.trim() || fallback;
 }
 
+const MCP_LOCAL_PATH_PATTERN =
+  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|^\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/[^\s]+|^\/(?:[^/\s]+\/){2,}|^\\\\)/iu;
+
+function sanitizeConfigValueForMcp(value: unknown): unknown {
+  if (typeof value === "string") {
+    return MCP_LOCAL_PATH_PATTERN.test(value.trim()) ? "<redacted-local-path>" : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeConfigValueForMcp(item));
+  }
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (entry !== undefined) {
+        out[key] = sanitizeConfigValueForMcp(entry);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
 async function assertValidProjectShape(projectRoot: string): Promise<ProjectConfig> {
   return readWorkflowProjectConfig(projectRoot);
 }
 
 /**
  * 内容树模式下的分镜身份：一个镜头下可能有 1—6 个分镜。
- *
- * 旧格式项目没有分镜这一层，返回空表（调用方据此不写 storyboards 字段），
- * 从而保持旧格式输出与原来逐字一致。
  */
 async function readStoryboardsByShot(projectRoot: string): Promise<Map<string, McpStoryboardContext[]>> {
   const resolution = await resolveContentMode(projectRoot);
-  if (resolution.mode !== "content-tree") {
+  if (!resolution.supported || resolution.mode !== "content-tree" || !resolution.contentRootExists) {
     return new Map();
   }
   const tree = await buildContentTree(projectRoot);
@@ -158,12 +179,9 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
     directory: step.directory
   }));
 
-  // 内容树模式下正文在「内容/」里，它不在 WORKFLOW_STEPS 里，必须单独列一项，
-  // 否则智能体拿到的步骤清单里没有正文所在目录。旧格式项目不加这一项，输出形状不变。
+  // 内容树（内容/）是唯一正文事实源，不在 WORKFLOW_STEPS 里，需单独插入步骤三位置。
   const contentResolution = await resolveContentMode(options.projectRoot);
-  const contentTreeMode = contentResolution.mode === "content-tree";
-  if (contentTreeMode) {
-    // 按步骤号插到步骤三之后，保持步骤清单递增，读者不用在一堆数字里找它。
+  if (contentResolution.supported && contentResolution.mode === "content-tree") {
     const insertAt = workflowSteps.findIndex((step) => step.step > CONTENT_TREE_STEP);
     workflowSteps.splice(insertAt < 0 ? workflowSteps.length : insertAt, 0, {
       step: CONTENT_TREE_STEP,
@@ -246,26 +264,32 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
     } : undefined
   };
 
+  const sanitizedConfig = sanitizeConfigValueForMcp(config) as ProjectConfig;
+
   return {
     project: {
       pack: options.pack,
       projectRoot: "."
     },
+    config: sanitizedConfig,
     steps: workflowSteps,
     shots,
     verificationCommands: [
-      "ai-video-workflow verify --project <path> --ide codex",
+      "ai-video-workflow content assemble --project <path>",
+      `ai-video-workflow verify --project <path> --ide ${config.ide}`,
+      "ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"",
       "ai-video-workflow export-obsidian --project <path> --in-project-view",
       "ai-video-workflow verify-obsidian --project <path> --in-project-view",
       "ai-video-workflow mcp-context --project <path>"
     ],
     editBoundaries: {
       research: "真实资料、来源台账、摘录卡片、主题归纳和创作简报修改写入步骤零前期研究文件。",
-      story: "故事和画面叙事修改写入步骤三分镜脚本文件。",
-      image: "视觉一致性和图片提示词修改写入步骤四图片提示词文件。",
-      motion: "运动和镜头行为修改写入步骤五视频提示词文件。",
+      story: "故事、分镜和画面叙事修改写入内容树（内容/）源文件（步骤三分镜脚本正文唯一事实源），不要手改生成的 03_分镜脚本/00_内容树索引.md；修改后运行 content assemble 刷新汇总与执行文件。",
+      image: "视觉一致性、关键帧和图片提示词修改写入 内容/ 下的对应分镜源文件（必要时核对 02_世界设定/ 参考图），再运行 content assemble 刷新派生的 04_图片提示词/ 执行文件；不要直接手改 04_图片提示词/ 生成文件。",
+      motion: "运动、镜头行为和视频提示词修改写入 内容/ 下的镜头与分镜源文件，再运行 content assemble 刷新派生的 05_视频提示词/ 执行文件；不要直接手改 05_视频提示词/ 生成文件。",
       execution: "执行组织和生产排期修改写入步骤六执行计划文件。",
-      generated: "不要把 _views/obsidian 下的 Obsidian 投影、IDE 运行镜像、Cherry Studio 的 SOUL/USER/memory 宿主表面或 MCP 资源当作源文件编辑。"
+      review: "完成正式步骤文件修改并跑通 content assemble 与 verify 后，调用 MCP review_push（或 CLI review push）推送待审批次；收到返修批注时读取 文档/智能体工作区/待返修批注.md。",
+      generated: "不要把 03_分镜脚本/00_内容树索引.md、由 content assemble 派生的 04_图片提示词/ 与 05_视频提示词/ 执行文件、_views/obsidian 下的 Obsidian 投影、IDE 运行镜像、Cherry Studio 的 SOUL/USER/memory 宿主表面或 MCP 资源当作源文件编辑。"
     },
     viewLayers: {
       obsidian: {
@@ -275,8 +299,7 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
       }
     },
     libtv,
-    contentMode: contentTreeMode ? "content-tree" : "legacy",
-    // 内容树相对路径只在内容树模式下有意义；旧格式项目不出现这个字段。
-    ...(contentTreeMode ? { contentRoot: CONTENT_ROOT_DIRECTORY } : {})
+    contentMode: "content-tree",
+    contentRoot: CONTENT_ROOT_DIRECTORY
   };
 }

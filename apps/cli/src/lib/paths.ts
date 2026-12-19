@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { TRANSITION_FRAMES_DIR } from "./constants.js";
+
 export function resolveRepoRoot(fromDir: string): string {
   let current = path.resolve(fromDir);
 
@@ -23,4 +25,8 @@ export function resolvePackRoot(repoRoot: string, pack = "official-ai-video"): s
 
 export function packRootExists(repoRoot: string, pack: string): boolean {
   return fs.existsSync(path.join(repoRoot, "packs", pack, "pack.yaml"));
+}
+
+export function transitionFramesDir(projectRoot: string): string {
+  return path.join(projectRoot, ...TRANSITION_FRAMES_DIR.split("/"));
 }

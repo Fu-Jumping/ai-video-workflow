@@ -40,13 +40,19 @@ description: 用于判断当前请求属于母包维护、项目执行、局部�
 
 - 先判断当前请求属于母包维护还是项目执行。
 - 若属于母包维护，只修改母包与运行镜像，不修改项目交付层。
-- 若属于项目执行，只进入一个正确步骤，不混写多个步骤。
-- 若请求涉及真实资料、现实原型、新闻、采访、历史或评论样本，优先路由到 Step 0 `film-researcher`。
+- 若属于项目执行，只进入一个正确步骤（Step 0 `film-researcher` / Step 1 `film-planner` / Step 2 `film-setter` / Step 3 `film-storyboarder` / Step 4 `film-image-prompter` / Step 5 `film-video-prompter` / Step 6 `film-producer` / Step 7 `film-publisher`），不混写多个步骤。
+- 若请求涉及真实资料、现实原型、新闻、采访、历史或评论样本，优先路由到 Step 0 `film-researcher`；若请求涉及多平台发布文案与封面（标题、简介正文、话题标签、封面文案），路由到 Step 7 `film-publisher`。
 - 若命中已完成步骤中的局部修订，先做影响分析，再决定是否扩散修订。
 - 对目录化 skill 的 IDE，skill 运行入口和文档镜像入口必须分开看待。
-- 先判断项目正文用哪种格式：`project.config.yaml` 有 `content.format_version: 1` 时只读 `内容/` 内容树；缺这个键时只读旧的 `03_分镜脚本`／`04_图片提示词`／`05_视频提示词`。两种格式不混读。
-- 日常制作按固定回路：先查参考图具体版本与顺序 → 提交前展示对象、平台、数量、输入 → 方案与授权分开 → 登记素材记录 → 失败先分类（远端状态未知先查、远端明确失败才重发、本地保存失败只补下载）→ 审核与选用仍由人写。
-- 长篇或多文件修改先写 `工作记录/修改提案/待确认/` 草稿，确认后才写正式文件；写入前重读原文并比对基线哈希，部分同意只写获准部分，多文件中途失败逐项报告已写与未写。
+- 先判断项目正文用哪种格式：`project.config.yaml` 有 `content.format_version: 1` 时只读 `内容/` 内容树；缺这个键时只读旧的 `03_分镜脚本`／`04_图片提示词`／`05_视频提示词`。两种格式不混读；同时读取 `workflow.profile`（`standard` / `agile` 敏捷模式）、`workflow.keyframe_mode`（`all` / `on_demand` / `skip`）、`aspect_ratio` 与 `platforms.video.{model,max_shot_seconds}`（平台软上限，受 30 秒整镜创作硬上限约束）。
+- **V6 双向实体引用保护（`[@显示名](ref:实体编号)`）**：外部 AI 修改任意正式文档（Step 1–5 / `内容/`）时，**绝不可剥离 `(ref:...)` 稳定编号**（覆盖 `chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-` 与 `shot-`/`scene-`/`group-`），也不得编造未声明编号。
+- 敏捷模式（`workflow.profile: agile`）：允许 Step 1 在 `01_概念策划/01_自由抽卡沙盒.md` 并列对比草稿，放宽 Step 0 下游 `SRC-xxxx` 强制溯源，并按需启用 `工作记录/修改提案/`。
+- 目录归属：Step 5 衔接帧放 `05_视频提示词/_衔接帧/`（`@名称衔接帧`），不混入 `02_世界设定/_媒体/`；后期包装物料放 `06_执行计划/包装物料/`；`06_执行计划/03_剪映后期剪辑清单.md` 由 `content assemble` 自动生成维护。
+- 日常制作按固定回路：先查参考图具体版本与顺序 → 提交前展示对象、平台、数量、输入 → 方案与授权分开 → LibTV 对成功保存、拿不到 URL、本地保存失败三种结果都自动写 `素材记录/` 与 `素材记录/生成批次/` → 失败先分类（远端状态未知先查、远端明确失败才重发、本地保存失败只补下载）→ 审核与选用仍由人写（支持单选赢家与多视角启用清单 `active_variants` 及 `known_defects`）。
+- 手动下载的素材用 `media ingest` 或 `media import-batch` 收编（来源「导入」、审核仍「未审」、选用仍「否」，除非显式授权标记）；视频生成进度与积分用 `media mark-generated` 回写；废片用 `media prune` 先看 `--dry-run` 再清理，删后下载状态写「已清理（未本地保留）」，元数据与远端地址保留。镜头组改名不搬动已落盘文件，按编号前缀仍可定位旧候选。
+- 当项目配置 `dreamina`（`platforms.image.default` / `platforms.video.default`）并在非桌面模式下使用 `dreamina-canvas` 执行第 2/4/5 步时，参照当前 IDE 运行镜像的 `indexes/platform-dreamina-canvas.md`（母包源路径 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`）：用 `auth login` + `auth wait` 登录、不把凭据写入项目；参考图先挂画布节点并以 `--ref node:<id>` 与执行期 `{{node:<id>}}` 关联（跨端由项目级画布绑定承接）；生成前必须经 `node quote`（或退出码 `10`）报价并获用户明确同意；`operation wait` + `resource download` 后用 `ai-video-workflow media ingest` 收编进对应 `_媒体/` 与 `素材记录/`（绝不堆在 `outputs/`），再 `content assemble` 刷新预览由用户选片回写。
+- 长篇或多文件修改先写 `工作记录/修改提案/待确认/` 草稿，确认后才写正式文件；写入前重读原文并比对基线哈希，部分同意只写获准部分，多文件中途失败逐项报告已写与未写（敏捷模式下可按需启用提案）。
+- 外部智能体直接修改正式文件后：新建项目已自动初始化 `.avw/review-baseline/`（若接手无基线的老项目，须在改稿**之前**先跑 `ai-video-workflow review baseline-init --project <path>`，严禁改稿后才初始化）。改完先运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`，再调用 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送到桌面端集中审核；若导演在桌面端点击「提修改」，读取 `文档/智能体工作区/待返修批注.md` 完成返修后重跑 `content assemble` + `verify` 并再次推送。
 - 换对话交接写 `工作记录/交接/`，只留本次目标、已确认结论、提案位置、实际改动、下一动作。
 
 ## 与总规范的关系 / 规则来源

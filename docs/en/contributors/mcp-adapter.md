@@ -1,15 +1,15 @@
 # MCP Adapter
 
-The MCP adapter exposes an `ai-video-workflow` project to agent clients as read-only context.
+The MCP adapter exposes an `ai-video-workflow` project to agent clients as read-only context, alongside an explicit `review_push` tool for submitting external edit summaries to Desktop review.
 
-MCP adapter work starts with resources, prompts, and read-only tools. It must not become another workflow source, and it must not silently edit project files.
+MCP adapter work starts with resources, prompts, and read-only tools. Except for `review_push` (which writes only to `.avw/review-queue/`), it must not become another workflow source, and it must not edit project Step files.
 
 ## Purpose
 
 The adapter helps an agent understand the project without guessing the repository layout:
 
 - which workflow pack is active
-- which enabled Step files define the project; research mode includes Step 0 through Step 6, while script mode includes Step 1 through Step 6
+- which enabled Step files define the project; research mode includes Step 0 through Step 7, while script mode includes Step 1 through Step 7
 - which shots exist
 - which Step 3, Step 4, Step 5, and Step 6 files belong to each shot
 - which source file should be edited for story, image prompt, motion, or execution-plan changes
@@ -45,6 +45,7 @@ Resources should expose stable, project-relative context. Suggested resources in
 - `ai-video-workflow://workflow/step/4`
 - `ai-video-workflow://workflow/step/5`
 - `ai-video-workflow://workflow/step/6`
+- `ai-video-workflow://workflow/step/7`
 - `ai-video-workflow://shots/index`
 - `ai-video-workflow://shots/{shotId}`
 - `ai-video-workflow://handoff/project`
@@ -79,17 +80,25 @@ For content changes:
 - visual prompt and consistency changes belong in Step 4
 - motion and camera behavior changes belong in Step 5
 - execution logistics belong in Step 6
+- publishing copy changes belong in Step 7
 
 ## Tools
 
-v0.5 tools should be read-only:
+Read-only query and diagnostics tools:
 
 - `get_project_summary`
+- `get_libtv_status`
 - `list_shots`
 - `get_shot_context`
 - `run_project_verify`
 
 `run_project_verify` may call the existing verifier and return issues. It must not repair files, sync runtime mirrors, export Obsidian vaults, or trigger generation platforms.
+
+Centralized review push tool (`readOnly: false`):
+
+- `review_push`: After editing formal Step files via normal workspace tools and running `content assemble` + `verify`, pushes the diff summary against `.avw/review-baseline/` and check results into `.avw/review-queue/<batch-id>.json` (equivalent to `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"`).
+  - Newly initialized projects already create `.avw/review-baseline/`; for legacy projects without a baseline, run `review baseline-init` **before** editing (never after editing). If `review_push` runs without a baseline, it auto-initializes the baseline and emits a prominent warning rather than silently hiding prior edits.
+  - When the director requests revisions in Desktop, read `文档/智能体工作区/待返修批注.md`, apply the revisions, re-run `content assemble` + `verify`, and push a new batch.
 
 ## Forbidden Writes
 
@@ -102,6 +111,7 @@ The MCP adapter must not write:
 - `04_图片提示词/`
 - `05_视频提示词/`
 - `06_执行计划/`
+- `07_发布物料/`
 - generated Obsidian projection folders under `_views/obsidian/`, including `00_开始审阅/`, `01_阶段审核/`, `02_按镜头联查/`, `03_审阅工具/`, and `投影清单.json`
 - `.obsidian/`
 - `.codex/`
@@ -117,10 +127,10 @@ Any future write tool needs a separate implementation plan, explicit opt-in beha
 
 The adapter should be verified in layers:
 
-1. Contract fixture: `mcp.contract.json` uses `read-only-context`.
+1. Contract fixture: `mcp.contract.json` uses `read-only-context` for Step file boundaries (with explicit `review_push` writing only `.avw/review-queue/`).
 2. Context builder: project summary and shot mapping are deterministic.
-3. Server registry: resources, prompts, and tools expose the expected names.
-4. Safety checks: output uses project-relative paths and read-only tools only.
+3. Server registry: resources, prompts, and tools expose the expected names and `readOnlyHint` annotations (`false` for `review_push`, `true` for all read-only tools).
+4. Safety checks: output uses project-relative paths and never edits Step files.
 5. Project verification: existing workflow checks still pass.
 
 Planned commands:
@@ -171,8 +181,8 @@ If the client does not show resources, prompts, or tools:
 
 If a shot is missing from MCP resources:
 
-- confirm the shot has a Markdown file under `03_分镜脚本/`
-- confirm the Step 3 file links to the Step 4 image prompt and Step 5 video prompt
+- for content-tree projects (`content.format_version: 1`), confirm the shot has `00_镜头-NNN.md` and `分镜-NN.md` under `内容/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/` and run `ai-video-workflow content assemble --project <project-path>`
+- for legacy pre-v1 projects without `content.format_version`, confirm the shot has a Markdown file under `03_分镜脚本/` linking to its Step 4 image prompt and Step 5 video prompt
 - rerun `mcp-context` and inspect the `shots` array
 
 If verification reports issues:
@@ -181,9 +191,9 @@ If verification reports issues:
 - do not edit MCP resources, generated Obsidian projection files, or IDE runtime mirrors
 - rerun verification after edits
 
-## Future Write Tools
+## Future Step-File Write Tools
 
-Write tools are deliberately out of scope for v0.5. Before adding them, define:
+Write tools that directly edit Step files are deliberately out of scope. Before adding them, define:
 
 - which Step files each tool may edit
 - how conflicts are detected
@@ -192,4 +202,4 @@ Write tools are deliberately out of scope for v0.5. Before adding them, define:
 - how verification runs after edits
 - how the tool reports that generated surfaces must be regenerated
 
-Until that exists, MCP is a read-only context adapter.
+Until that exists, MCP remains read-only for Step source files (only the explicit `review_push` tool writes to `.avw/review-queue/`).

@@ -10,6 +10,11 @@
 - Added the resolved absolute target directory to init success output and a doctor/deviation-add hint to non-interactive verify failures.
 - Made `libtv project list` fail loudly with a readable error when the API response lacks the expected `projectMetaList` field (e.g. an empty 200 body for invalid credentials), instead of reporting a silent empty success.
 - Extended the Step 5 forbidden image-platform-parameter scan to all Step 5 files, including shot-group template files without a shot id; the issue code and message are unchanged.
+- Added `media ingest` to import manually downloaded local images/videos into the matching `_媒体/` with stable numbering, media records, and batch records; review and selection stay human-only.
+- Added `media prune` with mandatory `--dry-run` support and explicit confirmation: only rejected, unselected local files are deleted, and their download status becomes "pruned (no local copy)" while metadata stays traceable.
+- Added a read-only `## 媒体预览` section maintained by content assemble at the end of generated Step 4/5 execution files, with a text-only placeholder when no media is downloaded; it is not part of the required block contracts.
+- Added priority sections to the Obsidian media overview for newly landed unreviewed candidates and candidates changed since review, as read-only shortcuts into media records.
+- Hardened cross-shot-group rename traceability: candidate directories are frozen with each candidate, and lookup falls back by group-number prefix instead of losing old files.
 
 ## 0.3.0
 

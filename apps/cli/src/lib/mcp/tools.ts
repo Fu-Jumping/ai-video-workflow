@@ -1,3 +1,6 @@
+import { z } from "zod";
+
+import { pushReviewBatch } from "../review-queue.js";
 import type { Ide } from "../types.js";
 import { verifyProject } from "../verify.js";
 import { buildMcpContext } from "./context.js";
@@ -11,9 +14,16 @@ export interface BuildMcpToolsOptions {
 export interface McpToolDefinition {
   name: string;
   description: string;
-  readOnly: true;
+  readOnly: boolean;
+  inputSchema?: Record<string, z.ZodTypeAny>;
   handler: (input?: Record<string, unknown>) => Promise<unknown>;
 }
+
+const reviewPushInputSchema = {
+  title: z.string().trim().min(1, "title must not be blank").describe("Short review batch title summarizing the change."),
+  summary: z.string().trim().min(1, "summary must not be blank").describe("Intent summary for the director."),
+  groupNote: z.string().optional().describe("Optional group note for this batch.")
+};
 
 export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[] {
   const tools: McpToolDefinition[] = [
@@ -45,6 +55,9 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
       name: "get_shot_context",
       description: "Return read-only context for one shot.",
       readOnly: true,
+      inputSchema: {
+        shotId: z.string().describe("Shot id such as shot-001.")
+      },
       handler: async (input) => {
         const shotId = typeof input?.shotId === "string" ? input.shotId : "";
         const context = await buildMcpContext({ projectRoot: options.projectRoot, pack: options.pack });
@@ -60,6 +73,24 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
       description: "Run project verification and return issues without repairing files.",
       readOnly: true,
       handler: async () => verifyProject({ projectRoot: options.projectRoot, ide: options.ide, pack: options.pack })
+    },
+    {
+      name: "review_push",
+      description:
+        "Push formal file edits against .avw/review-baseline/ into .avw/review-queue/ with verify, prompt-linter, and freshness checks for Desktop review.",
+      readOnly: false,
+      inputSchema: reviewPushInputSchema,
+      handler: async (input) => {
+        const parsed = z.object(reviewPushInputSchema).parse(input ?? {});
+        return pushReviewBatch({
+          projectRoot: options.projectRoot,
+          pack: options.pack,
+          ide: options.ide,
+          title: parsed.title,
+          summary: parsed.summary,
+          ...(parsed.groupNote ? { groupNote: parsed.groupNote } : {})
+        });
+      }
     }
   ];
 

@@ -4,21 +4,19 @@
 
 ## 共享入口
 
-每个同步后的项目都应包含：
+每个同步后的新项目都包含精简 2 文件共享入口：
 
 - `AGENTS.md`
 - `文档/智能体工作区/入口说明.md`
-- `文档/智能体工作区/边界说明.md`
-- `文档/智能体工作区/智能体交接.md`
-- `文档/智能体工作区/安全边界.md`
-- `文档/智能体工作区/平台矩阵.md`
-- `文档/智能体工作区/入口协调.md`
+- `文档/智能体工作区/边界与交接.md`
+
+> 注：当导演在桌面端 `#/review` 发起「提修改」时，还会按需写入 `文档/智能体工作区/待返修批注.md` 供外部智能体读取并返修；既有历史项目的 6 文件旧工作区布局继续兼容保留。
 
 `AGENTS.md` 是跨智能体根入口。`文档/智能体工作区/` 是项目内共享 AI 文档层。
 
 ## 事实源
 
-事实源始终是 `project-step-files`：项目中的已启用步骤 Markdown 文件。研究模式包含 Step 0 到 Step 6，剧本模式包含 Step 1 到 Step 6。
+事实源始终是 `project-step-files`：项目中的已启用步骤 Markdown 文件（以及内容树 v1 下的 `内容/` 目录）。研究模式包含 Step 0 到 Step 7，剧本模式包含 Step 1 到 Step 7。
 
 以下内容只属于 adapter 表面：
 
@@ -50,7 +48,7 @@
 | --- | --- | --- |
 | Cherry Studio 先创建 `SOUL.md`、`USER.md`、`memory/`，随后运行 `sync` | `sync` 创建 `AGENTS.md` 和 `文档/智能体工作区/`，并保留 Cherry 宿主文件 | 如果 Cherry 或用户已经写了自定义 `AGENTS.md`，需要合并 ai-video-workflow block |
 | Codex/Cursor/Claude Code/Trae 先运行 `sync`，随后 Cherry Studio 创建宿主文件 | 共享入口保持不变，Cherry 宿主文件共存 | 其他智能体不要自动改写 `SOUL.md`、`USER.md`、`memory/` |
-| 已有自定义 `AGENTS.md`，再接入 ai-video-workflow | `sync` 不覆盖已有入口，`verify` 报合并提示 | 按 `文档/智能体工作区/入口协调.md` 或 `doctor` 输出合并 |
+| 已有自定义 `AGENTS.md`，再接入 ai-video-workflow | `sync` 不覆盖已有入口，`verify` 报合并提示 | 按 `文档/智能体工作区/边界与交接.md` 或 `doctor` 输出合并 |
 
 ## 平台边界
 
@@ -58,7 +56,7 @@ Codex、Cursor、Claude Code 和 Trae 可以接收生成的 runtime mirror。Che
 
 Cherry Studio persona 文件、全局记忆、`@cherry/memory` 和 `MEMORY_FILE_PATH` 都属于用户或宿主平台表面。如果用户误把项目根目录作为 Obsidian vault 打开，根 `.obsidian/` 也属于本地 UI/config 状态。`ai-video-workflow` 默认不生成也不覆盖这些宿主表面。项目校验会跳过根 `_views/`、根 `.obsidian/`、根 `SOUL.md`、`USER.md`、大小写变体和 `memory/`，避免平台记忆和生成观看层污染项目级校验。
 
-`sync` 会写入项目 `.gitignore` 保护块，覆盖 `_views/`、`.obsidian/`、`.codex/`、`.cursor/`、`.claude/`、`.trae/`、`SOUL.md`、`USER.md`、大小写变体和 `memory/`。Codex、Cursor、Claude Code、Trae、Cherry Studio、MCP 和 Obsidian 都应读取 `AGENTS.md` 与 `文档/智能体工作区/`，但只有 Step 文件是项目事实源。
+`sync` 会写入项目 `.gitignore` 保护块，覆盖 `_views/`、`.avw/`、`**/_媒体/`、`.obsidian/`、`.codex/`、`.cursor/`、`.claude/`、`.trae/`、`00_前期研究/_资料库/*/raw/`、`00_前期研究/_inbox/cookies/`、`SOUL.md`、`USER.md`、大小写变体和 `memory/`。Codex、Cursor、Claude Code、Trae、Cherry Studio、MCP 和 Obsidian 都应读取 `AGENTS.md` 与 `文档/智能体工作区/`，但只有 Step 文件（与 `内容/`）是项目事实源。
 
 ## 验证
 

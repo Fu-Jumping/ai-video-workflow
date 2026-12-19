@@ -1,0 +1,304 @@
+// 根组件：统一 7 步工作流 + 项目级视图 + 居中浮层弹窗路由（app-settings / project-config）。
+// - production（含旧路由 delivery / sequence 规范化）直接挂载 SequencePage（成片制作与导出），不再交给 StepPage；
+// - app-settings 与 project-config 均作为浮层叠加在底层页面之上，打开/关闭不卸载底层页面；
+// - 注册全局 Ctrl+,（开关应用设置）与 Ctrl+/（开关全局 AI 助手；开始页、浮层路由或存在 dialog[open] / [role="dialog"][aria-modal="true"] 时不触发）。
+import { Home, RotateCcw } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+
+import { GenerationExtensionHost } from "./components/extensions/generation-extension-provider.js";
+import { OpenProjectShell, ProjectShell } from "./components/project-navigation.js";
+import { cancelAllRefPulses, clearPendingRefJump } from "./components/ui/ref-pulse.js";
+import type { DocumentLoader } from "./components/workspace/document-source.js";
+import { resetProposalSelections } from "./components/workspace/proposal-selection-store.js";
+import { rememberWorkspaceShot, resetWorkspaceSelections } from "./components/workspace/workspace-selection.js";
+import { ApiError, desktopClient } from "./lib/api-client.js";
+import { clearGenerationHandoff } from "./lib/darkroom-client.js";
+import { isImeComposing } from "./lib/keyboard-guards.js";
+import { clearSettingEntityHandoff } from "./lib/overview-generation-client.js";
+import { canonicalRoute, isStepRoute, navigate, onRouteChange, resolveRoute } from "./lib/router.js";
+import { getOpenSummary, setOpenSummary, subscribeOpenSummary } from "./lib/session-store.js";
+import { invalidateReviewBadgeCache } from "./lib/shell-status.js";
+import { bindThemeListener, type ThemeMode } from "./lib/theme.js";
+import { GenerationPage } from "./pages/generation-page.js";
+import { LibraryPage } from "./pages/library/library-page.js";
+import { OpenProjectPage } from "./pages/open-project-page.js";
+import { OverviewPage } from "./pages/overview-page.js";
+import { ProjectConfigModal } from "./pages/project-config-modal.js";
+import { ReviewPage } from "./pages/review/review-page.js";
+import { SequencePage } from "./pages/sequence-page.js";
+import { SettingsPage } from "./pages/settings-page.js";
+import { StepPage } from "./pages/steps/step-page.js";
+
+type CanonicalRoute = ReturnType<typeof canonicalRoute>;
+
+function isOverlayRoute(name: CanonicalRoute["name"]): boolean {
+  return name === "app-settings" || name === "project-config";
+}
+
+export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) {
+  const [route, setRoute] = useState(() => canonicalRoute(resolveRoute()));
+  const summary = useSyncExternalStore(subscribeOpenSummary, getOpenSummary);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const [themeMode, setThemeMode] = useState<ThemeMode | null>(null);
+
+  const routeRef = useRef<CanonicalRoute>(route);
+  const backgroundRoute = useRef<CanonicalRoute>(isOverlayRoute(route.name) ? { name: "open", params: {} } : route);
+  const settingsCloseHandlerRef = useRef<(() => void) | null>(null);
+  const prevProjectRootRef = useRef<string | null>(summary?.projectRoot ?? null);
+  const userChangedThemeRef = useRef(false);
+
+  const resetCrossProjectState = (prevRoot: string | null): void => {
+    if (prevRoot !== null) {
+      resetProposalSelections();
+      resetWorkspaceSelections();
+    }
+    clearGenerationHandoff();
+    clearSettingEntityHandoff();
+    clearPendingRefJump();
+    cancelAllRefPulses();
+    invalidateReviewBadgeCache();
+  };
+
+  useEffect(() => {
+    // 同步监听会话切换，确保在新项目子节点 useEffect 运行前已彻底清空旧项目跨页 handoff、脉冲与壳层缓存。
+    return subscribeOpenSummary(() => {
+      const nextRoot = getOpenSummary()?.projectRoot ?? null;
+      if (prevProjectRootRef.current !== nextRoot) {
+        const prevRoot = prevProjectRootRef.current;
+        prevProjectRootRef.current = nextRoot;
+        resetCrossProjectState(prevRoot);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    const nextRoot = summary?.projectRoot ?? null;
+    if (prevProjectRootRef.current !== nextRoot) {
+      const prevRoot = prevProjectRootRef.current;
+      prevProjectRootRef.current = nextRoot;
+      resetCrossProjectState(prevRoot);
+    }
+  }, [summary?.projectRoot]);
+
+  useEffect(() => {
+    routeRef.current = route;
+  }, [route]);
+
+  useEffect(() => {
+    let cancelled = false;
+    desktopClient
+      .getAppSettings()
+      .then((settings) => {
+        if (cancelled || userChangedThemeRef.current) return;
+        const resolved: ThemeMode = settings.themeMode ?? "dark";
+        setThemeMode(resolved);
+        window.dispatchEvent(new CustomEvent("avw-theme-change", { detail: { themeMode: resolved } }));
+      })
+      .catch(() => undefined);
+    const onThemeEvent = (event: Event): void => {
+      const detail = (event as CustomEvent<{ themeMode?: ThemeMode }>).detail;
+      if (detail?.themeMode) {
+        userChangedThemeRef.current = true;
+        setThemeMode(detail.themeMode);
+      }
+    };
+    window.addEventListener("avw-theme-change", onThemeEvent);
+    window.addEventListener("avw-settings-updated", onThemeEvent);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("avw-theme-change", onThemeEvent);
+      window.removeEventListener("avw-settings-updated", onThemeEvent);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (themeMode === null) return;
+    return bindThemeListener(themeMode);
+  }, [themeMode]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === ",") {
+        const openDialogs = document.querySelectorAll("dialog[open], [role='dialog'][aria-modal='true']");
+        if (routeRef.current.name === "app-settings") {
+          if (openDialogs.length > 1) return;
+          event.preventDefault();
+          if (settingsCloseHandlerRef.current) {
+            settingsCloseHandlerRef.current();
+          } else {
+            const back = backgroundRoute.current;
+            navigate(back.name, back.params, { skipGuards: true });
+          }
+        } else {
+          if (openDialogs.length > 0) return;
+          event.preventDefault();
+          navigate("app-settings", {}, { skipGuards: true });
+        }
+        return;
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
+  useEffect(
+    () =>
+      onRouteChange((resolved) => {
+        const next = canonicalRoute(resolved);
+        if (!isOverlayRoute(routeRef.current.name)) {
+          backgroundRoute.current = routeRef.current;
+        }
+        routeRef.current = next;
+        setRoute(next);
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    const onProjectConfigUpdated = (): void => {
+      if (getOpenSummary() === null) return;
+      desktopClient
+        .refreshProject()
+        .then((data) => setOpenSummary(data))
+        .catch(() => undefined);
+    };
+    window.addEventListener("avw:project-config-updated", onProjectConfigUpdated);
+    return () => {
+      window.removeEventListener("avw:project-config-updated", onProjectConfigUpdated);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (summary !== null || route.name === "open" || route.name === "app-settings") return;
+    let cancelled = false;
+    setRestoreError(null);
+    desktopClient
+      .refreshProject()
+      .then((data) => {
+        if (!cancelled) {
+          setRestoreError(null);
+          setOpenSummary(data);
+        }
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        if (error instanceof ApiError && error.code === "not-open") navigate("open");
+        else setRestoreError(error instanceof Error ? error.message : String(error));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [summary, route.name, restoreAttempt]);
+
+  useEffect(() => {
+    const shot = route.params.shot;
+    if (
+      summary &&
+      shot &&
+      summary.scenes.some((scene) => scene.groups.some((group) => group.shots.some((item) => item.shotId === shot)))
+    ) {
+      rememberWorkspaceShot(summary.projectRoot, shot);
+    }
+  }, [route.params.shot, summary]);
+
+  const settingsOpen = route.name === "app-settings";
+  const projectConfigOpen = route.name === "project-config";
+  const underlying = settingsOpen || projectConfigOpen ? backgroundRoute.current : route;
+  const closeOverlay = (): void => {
+    const back = backgroundRoute.current;
+    navigate(back.name, back.params, { skipGuards: true });
+  };
+
+  const documentSource = loadDocuments === undefined ? {} : { loadDocuments };
+  let appSurface: ReactNode;
+  if (underlying.name === "open") {
+    appSurface = (
+      <OpenProjectShell>
+        <OpenProjectPage {...(underlying.params.action ? { initialAction: underlying.params.action } : {})} />
+      </OpenProjectShell>
+    );
+  } else if (summary === null) {
+    appSurface = (
+      <OpenProjectShell>
+        <div className="flex flex-col items-center justify-center gap-3 p-8 text-center" data-testid="project-restore-state">
+          <p className="document-empty m-0" role={restoreError ? "alert" : "status"}>
+            {restoreError ? `恢复失败：${restoreError}` : "正在恢复项目…"}
+          </p>
+          {restoreError !== null && (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                className="settings-btn settings-btn--primary inline-flex items-center gap-1.5"
+                data-testid="restore-project-retry"
+                onClick={() => {
+                  setRestoreError(null);
+                  setRestoreAttempt((attempt) => attempt + 1);
+                }}
+              >
+                <RotateCcw aria-hidden size={14} />
+                <span>重试</span>
+              </button>
+              <button
+                type="button"
+                className="settings-btn inline-flex items-center gap-1.5"
+                data-testid="restore-project-home"
+                onClick={() => navigate("open")}
+              >
+                <Home aria-hidden size={14} />
+                <span>回主页</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </OpenProjectShell>
+    );
+  } else {
+    let page: ReactNode;
+    if (underlying.name === "overview") page = <OverviewPage />;
+    else if (underlying.name === "review") page = <ReviewPage />;
+    else if (underlying.name === "library") page = <LibraryPage />;
+    else if (underlying.name === "generation") page = <GenerationPage />;
+    else if (underlying.name === "production") page = <SequencePage params={underlying.params} {...documentSource} />;
+    else if (isStepRoute(underlying.name)) {
+      page = <StepPage key={underlying.name} step={underlying.name} params={underlying.params} {...documentSource} />;
+    }
+    appSurface = (
+      <ProjectShell
+        key={summary.projectRoot}
+        current={underlying.name}
+        projectConfigOpen={projectConfigOpen}
+        settingsOpen={settingsOpen}
+        {...(underlying.params.view ? { view: underlying.params.view } : {})}
+      >
+        {page}
+      </ProjectShell>
+    );
+  }
+
+  // 固定子节点槽位：弹窗挂载/卸载不会导致底层工作区重新挂载。
+  return (
+    <>
+      {appSurface}
+      <GenerationExtensionHost projectRoot={summary?.projectRoot ?? null} />
+      {settingsOpen && (
+        <SettingsPage
+          onClose={closeOverlay}
+          registerCloseHandler={(handler) => {
+            settingsCloseHandlerRef.current = handler;
+          }}
+        />
+      )}
+      {projectConfigOpen && summary !== null && (
+        <ProjectConfigModal
+          key={summary.projectRoot}
+          onClose={closeOverlay}
+          {...(route.params.tab !== undefined ? { initialTab: route.params.tab } : {})}
+        />
+      )}
+    </>
+  );
+}

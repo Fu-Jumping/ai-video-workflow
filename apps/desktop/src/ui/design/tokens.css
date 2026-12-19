@@ -1,0 +1,649 @@
+/* ============================================================
+   设计令牌层 —— 暗房青蓝双主题体系（Darkroom Cyan-Blue Dual Theme）
+   默认深色暗房（Dark-First）；[data-theme="light"] 切换高对比浅色。
+   全量同步映射到 --wb-*、Tailwind v4 与 shadcn 语义变量，
+   使全应用页面、弹窗与控件自动统一到新版暗房青蓝双主题质感。
+   ============================================================ */
+
+:root {
+  color-scheme: dark;
+  interpolate-size: allow-keywords;
+
+  /* === 1. 浅色基础色阶（Light） === */
+  --wb-bg-light: #d0d7e3;
+  --wb-gutter-light: #d0d7e3;
+  --wb-stage-light: #f5f7fb;
+  --wb-canvas-light: #ffffff;
+  --wb-panel-light: #ffffff;
+  --wb-panel-head-light: #eef2f7;
+  --wb-head-seam-light: rgb(15 23 42 / 0.11);
+  --wb-panel-2-light: #f4f6fa;
+  --wb-panel-3-light: #e6ebf2;
+  --wb-field-light: #edf1f7;
+  --wb-field-focus-light: #e8eef7;
+  --wb-group-bg-light: #f1f4f8;
+  --wb-group-head-light: #e9eef5;
+
+  --wb-ink-light: #111318;
+  --wb-ink-2-light: #4b5563;
+  --wb-ink-3-light: #5c6473;
+
+  --wb-hairline-light: rgb(17 19 24 / 0.08);
+  --wb-hairline-strong-light: rgb(17 19 24 / 0.14);
+  --wb-control-border-light: #7f8899;
+
+  --wb-accent-light: #0e7490;
+  --wb-accent-hover-light: #155e75;
+  --wb-accent-ink-light: #ffffff;
+
+  --wb-ok-light: #047857;
+  --wb-warn-light: #a34a06;
+  --wb-danger-light: #b91c1c;
+  --wb-danger-fill-light: #b91c1c;
+  --wb-danger-ink-light: #ffffff;
+
+  --wb-scroll-thumb-light: #7f8899;
+  --wb-scroll-track-light: #ffffff;
+
+  --wb-input-bg-light: #edf1f7;
+  --wb-input-hover-light: #e4eaf3;
+  --wb-input-focus-light: #e8eef7;
+  --wb-input-border-light: transparent;
+  --wb-input-border-hover-light: transparent;
+  --wb-compose-bg-light: #e7eef7;
+  --wb-compose-border-light: rgb(15 23 42 / 0.10);
+  --wb-seg-track-light: #e8edf5;
+  --wb-seg-active-light: #ffffff;
+  --wb-section-sep-light: rgb(15 23 42 / 0.10);
+
+  /* === 2. 深色暗房基础色阶（Dark） === */
+  --wb-bg-dark: #040507;
+  --wb-gutter-dark: #040507;
+  --wb-stage-dark: #0e1015;
+  --wb-canvas-dark: #13161c;
+  --wb-panel-dark: #171a21;
+  --wb-panel-head-dark: #1e222b;
+  --wb-head-seam-dark: #080a0e;
+  --wb-panel-2-dark: #1f242e;
+  --wb-panel-3-dark: #282e3b;
+  --wb-field-dark: #232732;
+  --wb-field-focus-dark: #2b3140;
+  --wb-group-bg-dark: #14171d;
+  --wb-group-head-dark: #1b1f27;
+
+  --wb-ink-dark: #f2f4f8;
+  --wb-ink-2-dark: #9ea6b8;
+  --wb-ink-3-dark: #8890a4;
+
+  --wb-hairline-dark: rgb(255 255 255 / 0.07);
+  --wb-hairline-strong-dark: rgb(255 255 255 / 0.14);
+  --wb-control-border-dark: #667085;
+
+  --wb-accent-dark: #00d0dc;
+  --wb-accent-hover-dark: #2ee4ee;
+  --wb-accent-ink-dark: #04161a;
+
+  --wb-ok-dark: #10b981;
+  --wb-warn-dark: #f59e0b;
+  --wb-danger-dark: #fb6f86;
+  --wb-danger-fill-dark: #c81e3a;
+  --wb-danger-ink-dark: #ffffff;
+
+  --wb-scroll-thumb-dark: #667085;
+  --wb-scroll-track-dark: #171a21;
+
+  --wb-input-bg-dark: #232732;
+  --wb-input-hover-dark: #292e3b;
+  --wb-input-focus-dark: #2b3140;
+  --wb-input-border-dark: transparent;
+  --wb-input-border-hover-dark: transparent;
+  --wb-compose-bg-dark: #262d3c;
+  --wb-compose-border-dark: rgb(255 255 255 / 0.08);
+  --wb-seg-track-dark: #101218;
+  --wb-seg-active-dark: #2b303c;
+  --wb-section-sep-dark: rgb(255 255 255 / 0.10);
+
+  /* === 3. 差异对比与状态色阶（无紫/靛/品红，调序采用纯天蓝/钴蓝） === */
+  --diff-add-bg-light: #ecfdf5;
+  --diff-add-bg-dark: #0c261e;
+  --diff-add-bg-soft-light: #f5fcf9;
+  --diff-add-bg-soft-dark: #0a1f18;
+  --diff-add-bg-strong-light: #dcfce7;
+  --diff-add-bg-strong-dark: #11372b;
+  --diff-add-border-light: #6ee7b7;
+  --diff-add-border-dark: rgb(52 211 153 / 0.36);
+  --diff-add-ink-light: #065f46;
+  --diff-add-ink-dark: #6ee7b7;
+  --diff-add-prose-light: #134e3a;
+  --diff-add-prose-dark: #d1fae5;
+  --diff-add-accent-light: #047857;
+  --diff-add-accent-dark: #34d399;
+
+  --diff-del-bg-light: #fef2f2;
+  --diff-del-bg-dark: #2a1218;
+  --diff-del-bg-soft-light: #fff7f7;
+  --diff-del-bg-soft-dark: #210f14;
+  --diff-del-bg-stripe-light: #fee2e2;
+  --diff-del-bg-stripe-dark: #34161e;
+  --diff-del-bg-strong-light: #fee2e2;
+  --diff-del-bg-strong-dark: #3f1822;
+  --diff-del-border-light: #fca5a5;
+  --diff-del-border-dark: rgb(251 113 133 / 0.36);
+  --diff-del-ink-light: #991b1b;
+  --diff-del-ink-dark: #fda4af;
+  --diff-del-accent-light: #b91c1c;
+  --diff-del-accent-dark: #fb7185;
+
+  --diff-swap-bg-light: #eff6ff;
+  --diff-swap-bg-dark: #122136;
+  --diff-swap-bg-strong-light: #dbeafe;
+  --diff-swap-bg-strong-dark: #1a3354;
+  --diff-swap-border-light: #93c5fd;
+  --diff-swap-border-dark: rgb(96 165 250 / 0.36);
+  --diff-swap-ink-light: #1e40af;
+  --diff-swap-ink-dark: #93c5fd;
+  --diff-swap-accent-light: #1d4ed8;
+  --diff-swap-accent-dark: #60a5fa;
+  --diff-swap-badge-bg-light: #1d4ed8;
+  --diff-swap-badge-bg-dark: #2563eb;
+
+  --diff-warn-bg-light: #fffbeb;
+  --diff-warn-bg-dark: #2a1f0d;
+  --diff-warn-border-light: #fcd34d;
+  --diff-warn-border-dark: rgb(251 191 36 / 0.38);
+  --diff-warn-ink-light: #92400e;
+  --diff-warn-ink-dark: #fbbf24;
+  --diff-warn-accent-light: #a34a06;
+  --diff-warn-accent-dark: #f59e0b;
+
+  /* === 4. 字体、圆角、阴影与间距基准（全应用无衬线体，不引入二进制字体文件） === */
+  --font-sans: "OPPOSans", "Geist Sans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "JetBrains Mono Variable", ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --shadow-float-light: 0 10px 28px rgb(15 23 42 / 0.14);
+  --shadow-float-dark: 0 12px 32px rgb(0 0 0 / 0.40);
+  --radius-panel: 8px;
+  --radius-control: 7px;
+  --radius-dialog: 12px;
+  --gutter-gap: 4px;
+
+  --type-panel-title: 600 13px/1.35 var(--font-sans);
+  --type-group-title: 600 12.5px/1.35 var(--font-sans);
+  --type-field-label: 400 11px/1.3 var(--font-sans);
+  --type-field-value: 500 12.5px/1.45 var(--font-sans);
+  --type-meta: 400 11px/1.3 var(--font-sans);
+}
+
+/* === 5. 默认深色暗房主题 === */
+:root,
+html[data-theme="dark"],
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --wb-bg: var(--wb-bg-dark);
+  --wb-gutter: var(--wb-gutter-dark);
+  --wb-frame: var(--wb-gutter-dark);
+  --wb-stage: var(--wb-stage-dark);
+  --wb-canvas: var(--wb-canvas-dark);
+  --wb-panel: var(--wb-panel-dark);
+  --wb-panel-head: var(--wb-panel-head-dark);
+  --wb-head-seam: var(--wb-head-seam-dark);
+  --wb-panel-2: var(--wb-panel-2-dark);
+  --wb-panel-3: var(--wb-panel-3-dark);
+  --wb-field: var(--wb-field-dark);
+  --wb-field-focus: var(--wb-field-focus-dark);
+  --wb-group-bg: var(--wb-group-bg-dark);
+  --wb-group-head: var(--wb-group-head-dark);
+
+  --wb-surface-low: var(--wb-stage-dark);
+  --wb-surface: var(--wb-canvas-dark);
+  --wb-surface-1: var(--wb-canvas-dark);
+  --wb-surface-2: var(--wb-panel-dark);
+  --wb-surface-3: var(--wb-panel-2-dark);
+  --wb-surface-high: var(--wb-panel-head-dark);
+  --wb-surface-highest: var(--wb-panel-3-dark);
+
+  --wb-ink: var(--wb-ink-dark);
+  --wb-ink-2: var(--wb-ink-2-dark);
+  --wb-ink-3: var(--wb-ink-3-dark);
+  --wb-text: var(--wb-ink-dark);
+  --wb-text-1: var(--wb-ink-dark);
+  --wb-text-2: var(--wb-ink-2-dark);
+  --wb-text-3: var(--wb-ink-3-dark);
+  --wb-ink-variant: #c4ccdc;
+  --wb-ink-secondary: var(--wb-ink-2-dark);
+  --wb-ink-muted: var(--wb-ink-3-dark);
+
+  --wb-hairline: var(--wb-hairline-dark);
+  --wb-hairline-strong: var(--wb-hairline-strong-dark);
+  --wb-control-border: var(--wb-control-border-dark);
+  --wb-border: rgb(255 255 255 / 0.09);
+  --wb-row-divider: rgb(255 255 255 / 0.06);
+  --wb-border-strong: rgb(255 255 255 / 0.16);
+  --wb-outline: var(--wb-control-border-dark);
+
+  /* 直接字面量定义主色与强调色，避免与子组件样式产生自定义属性循环引用 */
+  --wb-accent: #00d0dc;
+  --wb-accent-hover: #2ee4ee;
+  --wb-accent-ink: #04161a;
+  --wb-primary: #00d0dc;
+  --wb-on-primary: #04161a;
+  --wb-primary-hover: #2ee4ee;
+  --wb-primary-active: #00b8c4;
+  --wb-focus-blue: #00d0dc;
+
+  --wb-ok: var(--wb-ok-dark);
+  --wb-warn: var(--wb-warn-dark);
+  --wb-danger: var(--wb-danger-dark);
+  --wb-danger-fill: var(--wb-danger-fill-dark);
+  --wb-danger-ink: var(--wb-danger-ink-dark);
+  --wb-warning: var(--wb-warn-dark);
+  --wb-warning-bg: var(--diff-warn-bg-dark);
+  --wb-warning-border: var(--diff-warn-border-dark);
+  --wb-error: var(--wb-danger-dark);
+  --wb-error-bg: var(--diff-del-bg-dark);
+  --wb-on-error-container: var(--diff-del-ink-dark);
+
+  --wb-diff-added: var(--diff-add-accent-dark);
+  --wb-diff-added-bg: var(--diff-add-bg-dark);
+  --wb-diff-added-border: var(--diff-add-border-dark);
+  --wb-diff-removed: var(--diff-del-accent-dark);
+  --wb-diff-removed-bg: var(--diff-del-bg-dark);
+  --wb-diff-removed-border: var(--diff-del-border-dark);
+
+  --diff-add-bg: var(--diff-add-bg-dark);
+  --diff-add-bg-soft: var(--diff-add-bg-soft-dark);
+  --diff-add-bg-strong: var(--diff-add-bg-strong-dark);
+  --diff-add-border: var(--diff-add-border-dark);
+  --diff-add-ink: var(--diff-add-ink-dark);
+  --diff-add-prose: var(--diff-add-prose-dark);
+  --diff-add-accent: var(--diff-add-accent-dark);
+  --diff-del-bg: var(--diff-del-bg-dark);
+  --diff-del-bg-soft: var(--diff-del-bg-soft-dark);
+  --diff-del-bg-stripe: var(--diff-del-bg-stripe-dark);
+  --diff-del-bg-strong: var(--diff-del-bg-strong-dark);
+  --diff-del-border: var(--diff-del-border-dark);
+  --diff-del-ink: var(--diff-del-ink-dark);
+  --diff-del-accent: var(--diff-del-accent-dark);
+  --diff-swap-bg: var(--diff-swap-bg-dark);
+  --diff-swap-bg-strong: var(--diff-swap-bg-strong-dark);
+  --diff-swap-border: var(--diff-swap-border-dark);
+  --diff-swap-ink: var(--diff-swap-ink-dark);
+  --diff-swap-accent: var(--diff-swap-accent-dark);
+  --diff-swap-badge-bg: var(--diff-swap-badge-bg-dark);
+  --diff-warn-bg: var(--diff-warn-bg-dark);
+  --diff-warn-border: var(--diff-warn-border-dark);
+  --diff-warn-ink: var(--diff-warn-ink-dark);
+  --diff-warn-accent: var(--diff-warn-accent-dark);
+
+  --wb-input-bg: var(--wb-input-bg-dark);
+  --wb-input-hover: var(--wb-input-hover-dark);
+  --wb-input-focus: var(--wb-input-focus-dark);
+  --wb-input-border: var(--wb-input-border-dark);
+  --wb-input-border-hover: var(--wb-input-border-hover-dark);
+  --wb-compose-bg: var(--wb-compose-bg-dark);
+  --wb-compose-border: var(--wb-compose-border-dark);
+  --wb-seg-track: var(--wb-seg-track-dark);
+  --wb-seg-active: var(--wb-seg-active-dark);
+  --wb-section-sep: var(--wb-section-sep-dark);
+
+  --wb-scroll-thumb: var(--wb-scroll-thumb-dark);
+  --wb-scroll-track: var(--wb-scroll-track-dark);
+  --shadow-float: var(--shadow-float-dark);
+
+  --wb-mode-readonly: #60a5fa;
+  --wb-mode-approval: var(--wb-ok-dark);
+  --wb-mode-direct: var(--wb-warn-dark);
+}
+
+/* === 6. 高对比浅色主题 === */
+html[data-theme="light"],
+[data-theme="light"] {
+  color-scheme: light;
+
+  --wb-bg: var(--wb-bg-light);
+  --wb-gutter: var(--wb-gutter-light);
+  --wb-frame: var(--wb-gutter-light);
+  --wb-stage: var(--wb-stage-light);
+  --wb-canvas: var(--wb-canvas-light);
+  --wb-panel: var(--wb-panel-light);
+  --wb-panel-head: var(--wb-panel-head-light);
+  --wb-head-seam: var(--wb-head-seam-light);
+  --wb-panel-2: var(--wb-panel-2-light);
+  --wb-panel-3: var(--wb-panel-3-light);
+  --wb-field: var(--wb-field-light);
+  --wb-field-focus: var(--wb-field-focus-light);
+  --wb-group-bg: var(--wb-group-bg-light);
+  --wb-group-head: var(--wb-group-head-light);
+
+  --wb-surface-low: var(--wb-stage-light);
+  --wb-surface: var(--wb-canvas-light);
+  --wb-surface-1: var(--wb-canvas-light);
+  --wb-surface-2: var(--wb-panel-2-light);
+  --wb-surface-3: var(--wb-panel-3-light);
+  --wb-surface-high: var(--wb-panel-head-light);
+  --wb-surface-highest: var(--wb-panel-3-light);
+
+  --wb-ink: var(--wb-ink-light);
+  --wb-ink-2: var(--wb-ink-2-light);
+  --wb-ink-3: var(--wb-ink-3-light);
+  --wb-text: var(--wb-ink-light);
+  --wb-text-1: var(--wb-ink-light);
+  --wb-text-2: var(--wb-ink-2-light);
+  --wb-text-3: var(--wb-ink-3-light);
+  --wb-ink-variant: #374151;
+  --wb-ink-secondary: var(--wb-ink-2-light);
+  --wb-ink-muted: var(--wb-ink-3-light);
+
+  --wb-hairline: var(--wb-hairline-light);
+  --wb-hairline-strong: var(--wb-hairline-strong-light);
+  --wb-control-border: var(--wb-control-border-light);
+  --wb-border: rgb(17 19 24 / 0.10);
+  --wb-row-divider: rgb(17 19 24 / 0.06);
+  --wb-border-strong: rgb(17 19 24 / 0.18);
+  --wb-outline: var(--wb-control-border-light);
+
+  --wb-accent: #0e7490;
+  --wb-accent-hover: #155e75;
+  --wb-accent-ink: #ffffff;
+  --wb-primary: #0e7490;
+  --wb-on-primary: #ffffff;
+  --wb-primary-hover: #155e75;
+  --wb-primary-active: #164e63;
+  --wb-focus-blue: #0e7490;
+
+  --wb-ok: var(--wb-ok-light);
+  --wb-warn: var(--wb-warn-light);
+  --wb-danger: var(--wb-danger-light);
+  --wb-danger-fill: var(--wb-danger-fill-light);
+  --wb-danger-ink: var(--wb-danger-ink-light);
+  --wb-warning: var(--wb-warn-light);
+  --wb-warning-bg: var(--diff-warn-bg-light);
+  --wb-warning-border: var(--diff-warn-border-light);
+  --wb-error: var(--wb-danger-light);
+  --wb-error-bg: var(--diff-del-bg-light);
+  --wb-on-error-container: var(--diff-del-ink-light);
+
+  --wb-diff-added: var(--diff-add-accent-light);
+  --wb-diff-added-bg: var(--diff-add-bg-light);
+  --wb-diff-added-border: var(--diff-add-border-light);
+  --wb-diff-removed: var(--diff-del-accent-light);
+  --wb-diff-removed-bg: var(--diff-del-bg-light);
+  --wb-diff-removed-border: var(--diff-del-border-light);
+
+  --diff-add-bg: var(--diff-add-bg-light);
+  --diff-add-bg-soft: var(--diff-add-bg-soft-light);
+  --diff-add-bg-strong: var(--diff-add-bg-strong-light);
+  --diff-add-border: var(--diff-add-border-light);
+  --diff-add-ink: var(--diff-add-ink-light);
+  --diff-add-prose: var(--diff-add-prose-light);
+  --diff-add-accent: var(--diff-add-accent-light);
+  --diff-del-bg: var(--diff-del-bg-light);
+  --diff-del-bg-soft: var(--diff-del-bg-soft-light);
+  --diff-del-bg-stripe: var(--diff-del-bg-stripe-light);
+  --diff-del-bg-strong: var(--diff-del-bg-strong-light);
+  --diff-del-border: var(--diff-del-border-light);
+  --diff-del-ink: var(--diff-del-ink-light);
+  --diff-del-accent: var(--diff-del-accent-light);
+  --diff-swap-bg: var(--diff-swap-bg-light);
+  --diff-swap-bg-strong: var(--diff-swap-bg-strong-light);
+  --diff-swap-border: var(--diff-swap-border-light);
+  --diff-swap-ink: var(--diff-swap-ink-light);
+  --diff-swap-accent: var(--diff-swap-accent-light);
+  --diff-swap-badge-bg: var(--diff-swap-badge-bg-light);
+  --diff-warn-bg: var(--diff-warn-bg-light);
+  --diff-warn-border: var(--diff-warn-border-light);
+  --diff-warn-ink: var(--diff-warn-ink-light);
+  --diff-warn-accent: var(--diff-warn-accent-light);
+
+  --wb-input-bg: var(--wb-input-bg-light);
+  --wb-input-hover: var(--wb-input-hover-light);
+  --wb-input-focus: var(--wb-input-focus-light);
+  --wb-input-border: var(--wb-input-border-light);
+  --wb-input-border-hover: var(--wb-input-border-hover-light);
+  --wb-compose-bg: var(--wb-compose-bg-light);
+  --wb-compose-border: var(--wb-compose-border-light);
+  --wb-seg-track: var(--wb-seg-track-light);
+  --wb-seg-active: var(--wb-seg-active-light);
+  --wb-section-sep: var(--wb-section-sep-light);
+
+  --wb-scroll-thumb: var(--wb-scroll-thumb-light);
+  --wb-scroll-track: var(--wb-scroll-track-light);
+  --shadow-float: var(--shadow-float-light);
+
+  --wb-mode-readonly: #2563eb;
+  --wb-mode-approval: var(--wb-ok-light);
+  --wb-mode-direct: var(--wb-warn-light);
+}
+
+/* === 7. 衍生混色 + shadcn 语义全量映射 === */
+:root {
+  --wb-accent-wash: color-mix(in oklab, var(--wb-accent) 14%, transparent);
+  --wb-accent-soft: var(--wb-accent-wash);
+  --wb-ok-wash: color-mix(in oklab, var(--wb-ok) 14%, transparent);
+  --wb-warn-wash: color-mix(in oklab, var(--wb-warn) 14%, transparent);
+  --wb-danger-wash: color-mix(in oklab, var(--wb-danger) 13%, transparent);
+  --wb-hover: color-mix(in oklab, var(--wb-ink) 6%, transparent);
+  --wb-active-wash: color-mix(in oklab, var(--wb-ink) 10%, transparent);
+
+  accent-color: var(--wb-accent);
+  scrollbar-color: var(--wb-scroll-thumb) var(--wb-scroll-track);
+
+  /* ---- shadcn 语义变量 ---- */
+  --radius: 0.5rem;
+  --background: var(--wb-stage);
+  --foreground: var(--wb-ink);
+  --card: var(--wb-panel);
+  --card-foreground: var(--wb-ink);
+  --popover: var(--wb-panel);
+  --popover-foreground: var(--wb-ink);
+  --primary: var(--wb-accent);
+  --primary-foreground: var(--wb-accent-ink);
+  --secondary: var(--wb-panel-2);
+  --secondary-foreground: var(--wb-ink);
+  --muted: var(--wb-panel-2);
+  --muted-foreground: var(--wb-ink-2);
+  --accent: var(--wb-panel-3);
+  --accent-foreground: var(--wb-ink);
+  --destructive: var(--wb-danger);
+  --destructive-fill: var(--wb-danger-fill);
+  --destructive-foreground: var(--wb-danger-ink);
+  --border: var(--wb-hairline-strong);
+  --input: var(--wb-hairline-strong);
+  --ring: var(--wb-accent);
+
+  --reading-font-size: 15px;
+  --reading-line-height: 1.72;
+  --reading-max-width: 40ic;
+  --supporting-font-size: 13px;
+}
+
+/* ---- Tailwind v4 主题映射 ---- */
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-fill: var(--destructive-fill);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+@theme inline {
+  --color-canvas: var(--wb-canvas);
+  --color-surface: var(--wb-stage);
+  --color-surface-dim: var(--wb-gutter);
+  --color-surface-bright: var(--wb-canvas);
+  --color-surface-container-lowest: var(--wb-canvas);
+  --color-surface-container-low: var(--wb-panel);
+  --color-surface-container: var(--wb-panel-2);
+  --color-surface-container-high: var(--wb-panel-head);
+  --color-surface-container-highest: var(--wb-panel-3);
+  --color-surface-variant: var(--wb-panel-3);
+  --color-on-surface: var(--wb-ink);
+  --color-on-surface-variant: var(--wb-ink-variant);
+  --color-inverse-surface: var(--wb-primary);
+  --color-inverse-on-surface: var(--wb-on-primary);
+  --color-inverse-primary: var(--wb-ink-muted);
+  --color-outline: var(--wb-outline);
+  --color-outline-variant: var(--wb-border-strong);
+  --color-surface-tint: var(--wb-ink-secondary);
+  --color-on-primary: var(--wb-on-primary);
+  --color-primary-container: var(--wb-accent-wash);
+  --color-on-primary-container: var(--wb-accent);
+  --color-secondary-container: var(--wb-panel-2);
+  --color-on-secondary-container: var(--wb-ink-variant);
+  --color-tertiary: var(--wb-primary);
+  --color-on-tertiary: var(--wb-on-primary);
+  --color-tertiary-container: var(--wb-panel-head);
+  --color-on-tertiary-container: var(--wb-ink-secondary);
+  --color-error: var(--wb-error);
+  --color-on-error: var(--wb-on-primary);
+  --color-error-container: var(--wb-error-bg);
+  --color-on-error-container: var(--wb-on-error-container);
+  --color-primary-fixed: var(--wb-panel-2);
+  --color-primary-fixed-dim: var(--wb-border-strong);
+  --color-on-primary-fixed: var(--wb-ink);
+  --color-on-primary-fixed-variant: var(--wb-ink-variant);
+  --color-secondary-fixed: var(--wb-panel-2);
+  --color-secondary-fixed-dim: var(--wb-border-strong);
+  --color-on-secondary-fixed: var(--wb-ink);
+  --color-on-secondary-fixed-variant: var(--wb-ink-variant);
+  --color-tertiary-fixed: var(--wb-panel-2);
+  --color-tertiary-fixed-dim: var(--wb-border-strong);
+  --color-on-tertiary-fixed: var(--wb-ink);
+  --color-on-tertiary-fixed-variant: var(--wb-ink-variant);
+  --color-ink-secondary: var(--wb-ink-secondary);
+  --color-ink-muted: var(--wb-ink-muted);
+  --color-structure-line: var(--wb-hairline-strong);
+  --color-row-divider: var(--wb-row-divider);
+  --color-hover-canvas: var(--wb-panel-2);
+  --color-border-strong: var(--wb-border-strong);
+  --color-gutter-rule: var(--wb-row-divider);
+  --color-diff-added: var(--wb-diff-added);
+  --color-diff-added-bg: var(--wb-diff-added-bg);
+  --color-diff-added-border: var(--wb-diff-added-border);
+  --color-diff-removed: var(--wb-diff-removed);
+  --color-diff-removed-bg: var(--wb-diff-removed-bg);
+  --color-diff-removed-border: var(--wb-diff-removed-border);
+  --color-focus-blue: var(--wb-accent);
+  --color-primary-hover: var(--wb-primary-hover);
+  --color-primary-active: var(--wb-primary-active);
+  --color-warning: var(--wb-warning);
+  --color-warning-container: var(--wb-warning-bg);
+  --color-warning-border: var(--wb-warning-border);
+}
+
+@theme {
+  --font-sans: "OPPOSans", "Geist Sans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "JetBrains Mono Variable", ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.5rem;
+
+  --shadow-overlay: 0 12px 32px rgb(0 0 0 / 0.36);
+  --shadow-dialog: 0 4px 16px rgb(0 0 0 / 0.24);
+
+  --spacing-xs: 0.25rem;
+  --spacing-sm: 0.5rem;
+  --spacing-md: 0.75rem;
+  --spacing-lg: 1rem;
+  --spacing-xl: 1.5rem;
+  --spacing-gutter: 1rem;
+  --spacing-margin: 1rem;
+  --spacing-margin-panel: 0.75rem;
+
+  --animate-pulse-dot: pulse-dot 1.6s ease-in-out infinite;
+  @keyframes pulse-dot {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.35;
+      transform: scale(0.82);
+    }
+  }
+}
+
+/* 全应用禁用衬线体；时间码与数值使用等宽与等宽数字 */
+body, button, input, select, textarea, option, dialog, summary {
+  font-family: var(--font-sans);
+}
+.mono, code, pre {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@utility text-body-sm {
+  font-size: var(--supporting-font-size);
+  line-height: 1.55;
+}
+@utility text-body-md {
+  font-size: var(--reading-font-size);
+  line-height: var(--reading-line-height);
+}
+@utility text-body-lg {
+  font-size: var(--reading-font-size);
+  line-height: var(--reading-line-height);
+  letter-spacing: -0.005em;
+}
+@utility text-code-sm {
+  font-family: var(--font-mono);
+  font-size: var(--supporting-font-size);
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+@utility text-code-md {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+@utility text-headline-sm {
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: -0.01em;
+  font-weight: 600;
+}
+@utility text-headline-lg {
+  font-size: 24px;
+  line-height: 32px;
+  letter-spacing: -0.015em;
+  font-weight: 600;
+}
+@utility text-display {
+  font-size: 32px;
+  line-height: 40px;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+@utility text-label-xs {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.45;
+  letter-spacing: 0;
+  font-weight: 500;
+}

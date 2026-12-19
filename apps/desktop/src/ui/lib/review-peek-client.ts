@@ -1,0 +1,449 @@
+// UI-2B 独立客户端：只读原内容速览、冲突按最新内容重算、生成任务取消及创作者友好显示脱敏辅助。
+import type { DismissReviewFilesResult } from "ai-video-workflow/lib/review-queue";
+import type { ApiRequestMethod } from "../../../electron/ipc-contract.js";
+import type {
+  AcceptReviewFilesResult,
+  ExternalReviewBatch,
+  ExternalReviewFieldDiff,
+  ExternalReviewFileEntry,
+  ExternalReviewQueueView,
+  RevertReviewFilesResult,
+  RevisionAnnotationInput,
+  RevisionAnnotationReceipt,
+} from "../../service/project/external-review-service.js";
+import type {
+  PeekSection,
+  RebaseProposalResult,
+  RebaseTargetOutcome,
+  ReviewPeekResult,
+} from "../../service/project/review-peek-rebase.js";
+import { ApiError } from "./api-client.js";
+import { setSettingEntityHandoff } from "./overview-generation-client.js";
+import { navigate } from "./router.js";
+import { getDesktopBridge } from "./desktop.js";
+import type { EndpointBody, TaskView } from "./types.js";
+import type { ProposalDetail } from "./workbench-contracts.js";
+
+export type {
+  AcceptReviewFilesResult,
+  DismissReviewFilesResult,
+  ExternalReviewBatch,
+  ExternalReviewFieldDiff,
+  ExternalReviewFileEntry,
+  ExternalReviewQueueView,
+  PeekSection,
+  RebaseProposalResult,
+  RebaseTargetOutcome,
+  RevertReviewFilesResult,
+  ReviewPeekResult,
+  RevisionAnnotationInput,
+  RevisionAnnotationReceipt,
+  TaskView,
+};
+
+export type ReviewCategoryFilter = "all" | "script" | "setting" | "storyboard" | "prompt" | "publish";
+
+export const GEN_TASK_FIVE_STAGES = [
+  "解析提示词",
+  "准备参考",
+  "提交任务",
+  "等待出片",
+  "回存项目",
+] as const;
+
+function isStructuredError(body: unknown): body is { ok: false; error: { code: string; message: string } } {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    (body as { ok?: unknown }).ok === false &&
+    typeof (body as { error?: unknown }).error === "object" &&
+    (body as { error: { code?: unknown } }).error.code !== undefined
+  );
+}
+
+async function callPeekApi<T>(method: ApiRequestMethod, reqPath: string, body?: unknown): Promise<T> {
+  let result: { status: number; body: unknown };
+  try {
+    result = await getDesktopBridge().apiRequest(method, reqPath, body);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new ApiError("bridge-unavailable", message, 0);
+  }
+  if (isStructuredError(result.body)) {
+    throw new ApiError(result.body.error.code, result.body.error.message, result.status);
+  }
+  const payload = result.body as EndpointBody<T> | null;
+  if (payload !== null && typeof payload === "object" && payload.ok === true) {
+    return payload.data;
+  }
+  throw new ApiError("unexpected-response", `服务响应异常（${result.status}）`, result.status);
+}
+
+export const reviewPeekClient = {
+  /** 只读拉取磁盘原内容与结构化上下文（「原内容速览」右栏使用）。 */
+  peek: (params: { target?: string; proposalId?: string; batchId?: string }): Promise<ReviewPeekResult> => {
+    const query = new URLSearchParams();
+    if (params.target) query.set("target", params.target);
+    if (params.proposalId) query.set("proposalId", params.proposalId);
+    if (params.batchId) query.set("batchId", params.batchId);
+    const q = query.toString();
+    return callPeekApi("GET", q ? `/api/review/peek?${q}` : "/api/review/peek");
+  },
+
+  /** 拉取外部 AI 推送审阅批次与未推送兜底改动：GET /api/review/external/queue。 */
+  getExternalQueue: (): Promise<ExternalReviewQueueView> =>
+    callPeekApi("GET", "/api/review/external/queue"),
+
+  /** 保留外部推送改动（更新 .avw/review-baseline/）：POST /api/review/external/keep。 */
+  keepExternal: (input: { batchId?: string; relPaths: string[] }): Promise<AcceptReviewFilesResult> =>
+    callPeekApi("POST", "/api/review/external/keep", input),
+
+  /** 撤销外部推送改动（恢复基线并按需重拼内容树）：POST /api/review/external/revert。 */
+  revertExternal: (input: { batchId?: string; relPaths: string[] }): Promise<RevertReviewFilesResult> =>
+    callPeekApi("POST", "/api/review/external/revert", input),
+
+  /** 忽略/归档已过时或漂移的外部推送审阅条目：POST /api/review/external/dismiss。 */
+  dismissExternal: (input: { batchId: string; relPaths?: string[]; reason?: string }): Promise<DismissReviewFilesResult> =>
+    callPeekApi("POST", "/api/review/external/dismiss", input),
+
+  /** 落盘导演返修批注到 文档/智能体工作区/待返修批注.md 并生成剪贴板指令：POST /api/review/external/annotate。 */
+  annotateExternal: (input: RevisionAnnotationInput): Promise<RevisionAnnotationReceipt> =>
+    callPeekApi("POST", "/api/review/external/annotate", input),
+
+  /** 当待审提案因磁盘更新出现基线冲突时，按最新磁盘内容自动重算基线与锚点。 */
+  rebaseProposal: (proposalId: string, targetRelPath?: string): Promise<RebaseProposalResult> =>
+    callPeekApi(
+      "POST",
+      `/api/proposals/${encodeURIComponent(proposalId)}/rebase`,
+      targetRelPath ? { targetRelPath } : {},
+    ),
+
+  /** 实时读取单个后台任务详情（用于生成卡 5 段进度展示）。 */
+  getTask: (taskId: string): Promise<TaskView> =>
+    callPeekApi("GET", `/api/tasks/${encodeURIComponent(taskId)}`),
+
+  /** 取消未完结或排队中的生成/导出任务。 */
+  cancelTask: (taskId: string): Promise<TaskView> =>
+    callPeekApi("POST", `/api/tasks/${encodeURIComponent(taskId)}/cancel`, {}),
+};
+
+/* ------------------------------ 面向创作者友好映射（隐藏内部编号与路径） ------------------------------ */
+
+const ENTITY_REF_SYNTAX_PATTERN = /\[@([^\]\r\n]+?)\]\(ref:([A-Za-z0-9_-]+)\)/gu;
+const HTML_COMMENT_PATTERN = /<!--[\s\S]*?-->/gu;
+
+/** 剥离 `[@展示名](ref:id)` 中的内部引用语法，保留创作者可读的 `@展示名`。 */
+export function stripEntityRefSyntax(raw: string): string {
+  if (!raw) return "";
+  return raw.replace(ENTITY_REF_SYNTAX_PATTERN, (_full, rawDisplayName: string) =>
+    rawDisplayName.startsWith("@") ? rawDisplayName : `@${rawDisplayName}`,
+  );
+}
+
+/** 把内部编号、提案文件或盘符路径统一净化为创作者可读中文（仅在主视图使用，不影响折叠技术明细）。 */
+export function sanitizeForCreatorView(raw: string): string {
+  if (!raw) return "";
+  let text = stripEntityRefSyntax(raw);
+  text = text.replace(HTML_COMMENT_PATTERN, "");
+  text = text.replace(/(?<![A-Za-z])[A-Za-z]:\\[^\s"'`<>|]+/gu, "项目文稿");
+  text = text.replace(/(?<![A-Za-z])[A-Za-z]:\/(?!\/)[^\s"'`<>|]+/gu, "项目文稿");
+  text = text.replace(/\/(?:Users|home|Volumes|private|var|tmp|etc)\/[^\s"'`<>|]+/gu, "项目文稿");
+  text = text.replace(/prop-\d{8}-\d{4}\.proposal\.json/giu, "修改建议");
+  text = text.replace(/\bprop-(?:[0-9a-f]{24}|\d{8}-\d{4}|\d+)\b/giu, "修改建议");
+  text = text.replace(/\brev-[A-Za-z0-9_-]+\b/giu, "修订版本");
+  text = text.replace(/\.avw\/sequence\.json/giu, "顺序表");
+  text = text.replace(/\.proposal\.json/giu, "修订建议");
+  text = text.replace(/\.md\b/giu, "");
+  text = text.replace(
+    /\b(chr|scn|shot|grp|group|style|storyboard|sta|ang|sty|scene|seg|usage|sub|prop|rev)-([0-9a-f]{24}|\d+[a-z0-9_-]*)\b/giu,
+    (_full, prefix, suffix) => {
+      const lower = String(prefix).toLowerCase();
+      const numMatch = String(suffix).match(/^0*(\d+)([a-z])?$/iu);
+      const numLabel = numMatch ? `${Number(numMatch[1])}${(numMatch[2] ?? "").toLowerCase()}` : null;
+      if (lower === "shot") return numLabel !== null ? `第 ${numLabel} 镜` : "对应镜头";
+      if (lower === "scn" || lower === "scene") return numLabel !== null ? `第 ${numLabel} 场` : "对应场次";
+      if (lower === "grp" || lower === "group") return numLabel !== null ? `第 ${numLabel} 组` : "对应镜头组";
+      if (lower === "chr") return "角色设定";
+      if (lower === "style" || lower === "sty") return "视觉风格";
+      if (lower === "sta") return "角色状态";
+      if (lower === "ang") return "场景视角";
+      if (lower === "storyboard") return "分镜条目";
+      if (lower === "seg") return "成片片段";
+      if (lower === "prop") return "修改建议";
+      if (lower === "rev") return "修订版本";
+      return "参考项";
+    },
+  );
+  text = text.replace(/\b[0-9a-f]{24}\b/giu, "参考项");
+  return text.replace(/\s{2,}/gu, " ").trim();
+}
+
+export function sanitizeForCreatorMultiline(raw: string): string {
+  if (!raw) return "";
+  return raw
+    .split(/\r?\n/u)
+    .map((line) => sanitizeForCreatorView(line))
+    .join("\n")
+    .trim();
+}
+
+const STEP_DIR_PREFIX_RE = /^(?:00_|01_|02_|03_|04_|05_|06_|07_|内容\/)/u;
+
+export function friendlyStepNameFromRelPath(relPath: string): string {
+  const norm = relPath.replace(/\\/gu, "/");
+  if (norm === ".avw/sequence.json" || norm.startsWith("06_")) return "成片";
+  if (norm.startsWith("00_")) return "策划";
+  if (norm.startsWith("01_")) return "策划";
+  if (norm.startsWith("02_")) return "设定";
+  if (norm.startsWith("03_") || norm.startsWith("内容/")) return "分镜";
+  if (norm.startsWith("04_")) return "图片";
+  if (norm.startsWith("05_")) return "视频";
+  if (norm.startsWith("07_")) return "发布";
+  if (norm.includes("剧本") || norm.includes("故事内核")) return "策划";
+  if (norm.includes("角色设定") || norm.includes("场景设定")) return "设定";
+  if (norm.includes("图片提示词")) return "图片";
+  if (norm.includes("视频提示词")) return "视频";
+  if (norm.includes("发布")) return "发布";
+  return "文稿";
+}
+
+export function friendlyObjectLabelFromRelPath(relPath: string): string {
+  const norm = relPath.replace(/\\/gu, "/");
+  if (norm === ".avw/sequence.json") return "顺序表";
+  if (norm.startsWith("07_")) return "平台发布文案";
+  if (norm.startsWith("01_")) {
+    if (norm.includes("故事内核")) return "故事内核与立意";
+    if (norm.includes("剧本")) return "剧本正文";
+  } else if (norm.startsWith("02_")) {
+    if (norm.includes("角色设定")) return "角色设定";
+    if (norm.includes("场景设定")) return "场景设定";
+  } else if (!STEP_DIR_PREFIX_RE.test(norm)) {
+    if (norm.includes("故事内核")) return "故事内核与立意";
+    if (norm.includes("剧本")) return "剧本正文";
+    if (norm.includes("角色设定")) return "角色设定";
+    if (norm.includes("场景设定")) return "场景设定";
+    if (norm.includes("发布")) return "平台发布文案";
+  }
+
+  const segments = norm.split("/");
+  const sceneSeg = segments.find((seg) => /^(?:场|scn)-\d+/iu.test(seg));
+  const groupSeg = segments.find((seg) => /^(?:镜头组|group|grp)[-_]?\d+/iu.test(seg));
+  const shotSeg = segments.find((seg) => /^(?:镜头|shot|镜)[-_]?0*\d+[a-z]?/iu.test(seg));
+  const sceneMatch = sceneSeg?.match(/(\d+)/u);
+  const groupMatch = groupSeg?.match(/(\d+)/u);
+  const shotMatch = shotSeg?.match(/(\d+)([a-z](?![a-z0-9]))?/iu) ?? norm.match(/(?:镜头|shot|镜)[-_]?0*(\d+)([a-z](?![a-z0-9]))?/iu);
+
+  const fileName = segments.at(-1)?.replace(/\.md$/iu, "") ?? "";
+  if (shotMatch) {
+    const shotTitle = `第 ${Number(shotMatch[1])}${(shotMatch[2] ?? "").toLowerCase()} 镜`;
+    if (norm.startsWith("05_") || norm.includes("视频提示词")) return `${shotTitle} · 视频提示词`;
+    if (norm.startsWith("04_") || norm.includes("图片提示词")) {
+      const kfMatch = fileName.match(/关键帧[-_]?0*(\d+[a-z]?)/iu) ?? norm.match(/关键帧[-_]?0*(\d+[a-z]?)/iu);
+      if (kfMatch) {
+        const kfNumMatch = kfMatch[1]!.match(/^(\d+)([a-z]?)$/iu);
+        const kfLabel = kfNumMatch ? `${Number(kfNumMatch[1])}${(kfNumMatch[2] ?? "").toLowerCase()}` : kfMatch[1]!;
+        return `${shotTitle} · 关键帧 ${kfLabel} 图片提示词`;
+      }
+      return `${shotTitle} · 图片提示词`;
+    }
+    if (sceneMatch) return `第 ${Number(sceneMatch[1])} 场 · ${shotTitle}`;
+    return shotTitle;
+  }
+  if (groupMatch && fileName.includes("总览")) {
+    return sceneMatch
+      ? `第 ${Number(sceneMatch[1])} 场 · 第 ${Number(groupMatch[1])} 组总览`
+      : `第 ${Number(groupMatch[1])} 组总览`;
+  }
+  if (sceneMatch && fileName.includes("总览")) {
+    return `第 ${Number(sceneMatch[1])} 场总览`;
+  }
+  const cleaned = sanitizeForCreatorView(fileName.replace(/^\d+_/u, ""));
+  return cleaned || "项目文稿";
+}
+
+export function parseShotIdFromRelPath(relPath: string): string | undefined {
+  const norm = relPath.replace(/\\/gu, "/");
+  const match = norm.match(/(?:镜头|shot|镜)[-_]?0*(\d+)([a-z](?![a-z0-9]))?/iu);
+  if (!match) return undefined;
+  return `shot-${match[1]!.padStart(3, "0")}${(match[2] ?? "").toLowerCase()}`;
+}
+
+export function guessPeekTargetFromRelPath(relPath: string): string {
+  const norm = relPath.replace(/\\/gu, "/");
+  if (norm.startsWith("07_")) return "doc:publish";
+  if (norm.startsWith("01_")) {
+    if (norm.includes("故事内核")) return "doc:core";
+    if (norm.includes("剧本")) return "doc:script";
+    return `rel:${norm}`;
+  }
+  if (norm.startsWith("02_")) {
+    if (norm.includes("角色设定")) return "doc:characters";
+    if (norm.includes("场景设定")) return "doc:scenes";
+    return `rel:${norm}`;
+  }
+  if (norm.startsWith("00_") || norm.startsWith("06_")) {
+    return `rel:${norm}`;
+  }
+  if (!STEP_DIR_PREFIX_RE.test(norm)) {
+    if (norm.includes("故事内核")) return "doc:core";
+    if (norm.includes("剧本")) return "doc:script";
+    if (norm.includes("角色设定")) return "doc:characters";
+    if (norm.includes("场景设定")) return "doc:scenes";
+    if (norm.includes("发布")) return "doc:publish";
+  }
+
+  const shotId = parseShotIdFromRelPath(norm);
+  if (shotId) {
+    return `shot:${shotId}`;
+  }
+  const groupMatch = norm.match(/(?:镜头组|group|grp)[-_]?0*(\d+)/iu);
+  if (groupMatch) {
+    const num = groupMatch[1]!.padStart(3, "0");
+    return `group:group-${num}`;
+  }
+  const sceneMatch = norm.match(/(?:场|scn)-(\d+)/iu);
+  if (sceneMatch) {
+    const num = sceneMatch[1]!.padStart(3, "0");
+    return `scene:scn-${num}`;
+  }
+  return `rel:${norm}`;
+}
+
+export function navigateForProjectRef(documentId: string): void {
+  const norm = documentId.replace(/\\/gu, "/");
+  const shotParam = parseShotIdFromRelPath(norm);
+
+  if (norm.startsWith("04_")) {
+    navigate("images", shotParam ? { shot: shotParam } : undefined);
+    return;
+  }
+  if (norm.startsWith("05_")) {
+    navigate("videos", shotParam ? { shot: shotParam } : undefined);
+    return;
+  }
+  if (norm === ".avw/sequence.json" || norm.startsWith("06_")) {
+    navigate("production");
+    return;
+  }
+  if (norm.startsWith("07_")) {
+    navigate("publish");
+    return;
+  }
+  if (norm.startsWith("02_")) {
+    if (norm.includes("道具清单")) setSettingEntityHandoff("prop-inventory");
+    navigate("settings");
+    return;
+  }
+  if (norm.startsWith("00_") || norm.startsWith("01_")) {
+    navigate("planning");
+    return;
+  }
+  if (norm.startsWith("03_") || norm.startsWith("内容/")) {
+    navigate("storyboard", shotParam ? { shot: shotParam } : undefined);
+    return;
+  }
+  if (norm.includes("图片提示词") || norm.includes("关键帧提示词")) {
+    navigate("images", shotParam ? { shot: shotParam } : undefined);
+    return;
+  }
+  if (norm.includes("视频提示词")) {
+    navigate("videos", shotParam ? { shot: shotParam } : undefined);
+    return;
+  }
+  if (norm.includes("粗剪")) {
+    navigate("production");
+    return;
+  }
+  if (norm.includes("发布")) {
+    navigate("publish");
+    return;
+  }
+  if (norm.includes("角色设定") || norm.includes("场景设定") || norm.includes("道具清单")) {
+    if (norm.includes("道具清单")) setSettingEntityHandoff("prop-inventory");
+    navigate("settings");
+    return;
+  }
+  if (norm.includes("剧本") || norm.includes("故事内核")) {
+    navigate("planning");
+    return;
+  }
+  if (shotParam) {
+    navigate("storyboard", { shot: shotParam });
+    return;
+  }
+  navigate("planning");
+}
+
+export function categoryForRelPath(relPath: string): Exclude<ReviewCategoryFilter, "all"> {
+  const norm = relPath.replace(/\\/gu, "/");
+  if (norm === ".avw/sequence.json" || norm.startsWith("06_") || norm.startsWith("07_")) return "publish";
+  if (norm.startsWith("04_") || norm.startsWith("05_")) return "prompt";
+  if (norm.startsWith("02_")) return "setting";
+  if (norm.startsWith("03_") || norm.startsWith("内容/")) return "storyboard";
+  if (norm.startsWith("00_") || norm.startsWith("01_")) return "script";
+  if (norm.includes("发布")) return "publish";
+  if (norm.includes("提示词")) return "prompt";
+  if (norm.includes("角色设定") || norm.includes("场景设定")) return "setting";
+  return "script";
+}
+
+export function categoriesForProposalDetail(
+  relPaths: readonly string[],
+  fallbackText?: string,
+  hasShotHint?: boolean,
+): Set<Exclude<ReviewCategoryFilter, "all">> {
+  const result = new Set<Exclude<ReviewCategoryFilter, "all">>();
+  for (const p of relPaths) result.add(categoryForRelPath(p));
+  if (result.size === 0) {
+    const text = fallbackText ?? "";
+    if (text.includes("提示词") || text.includes("关键帧") || text.includes("首帧")) {
+      result.add("prompt");
+    } else if (text.includes("发布") || text.includes("文案") || text.includes("粗剪") || text.includes("导出")) {
+      result.add("publish");
+    } else if (text.includes("角色") || text.includes("场景设定") || text.includes("设定")) {
+      result.add("setting");
+    } else if (text.includes("剧本") || text.includes("故事内核") || text.includes("大纲") || text.includes("梗概") || text.includes("立意")) {
+      result.add("script");
+    } else if (text.includes("镜") || text.includes("分镜") || hasShotHint) {
+      result.add("storyboard");
+    } else {
+      result.add("script");
+    }
+  }
+  return result;
+}
+
+export function groupProposalChangesByScene(detail: ProposalDetail): Array<{
+  groupKey: string;
+  groupLabel: string;
+  targetKey: string;
+  relPaths: string[];
+}> {
+  const groups = new Map<string, { groupKey: string; groupLabel: string; targetKey: string; relPaths: string[] }>();
+  const allRelPaths = [...new Set([...detail.targetDiffs.map((d) => d.relPath), ...detail.changes.map((c) => c.relPath)])];
+  for (const relPath of allRelPaths) {
+    const norm = relPath.replace(/\\/gu, "/");
+    const sceneMatch = norm.match(/(?:场|scn)-(\d+)/iu);
+    let groupKey: string;
+    let groupLabel: string;
+    let targetKey: string;
+    if (sceneMatch) {
+      const n = Number(sceneMatch[1]);
+      groupKey = `scene-${n}`;
+      groupLabel = `第 ${n} 场`;
+      targetKey = `scene:scn-${String(n).padStart(3, "0")}`;
+    } else {
+      const step = friendlyStepNameFromRelPath(norm);
+      groupKey = `step-${step}`;
+      groupLabel = step;
+      targetKey = guessPeekTargetFromRelPath(norm);
+    }
+    const existing = groups.get(groupKey);
+    if (existing) {
+      if (!existing.relPaths.includes(relPath)) existing.relPaths.push(relPath);
+    } else {
+      groups.set(groupKey, { groupKey, groupLabel, targetKey, relPaths: [relPath] });
+    }
+  }
+  return [...groups.values()];
+}

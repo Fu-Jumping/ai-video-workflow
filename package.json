@@ -14,6 +14,12 @@
     "example:mcp-context": "node apps/cli/dist/index.js mcp-context --project examples/官方示例-云上早市",
     "example:verify": "node apps/cli/dist/index.js sync --project examples/官方示例-云上早市 --ide codex && node apps/cli/dist/index.js verify --project examples/官方示例-云上早市 --ide codex",
     "test": "pnpm --filter ./apps/cli test",
+    "desktop:test": "pnpm --filter avw-desktop test",
+    "desktop:dev": "pnpm --filter avw-desktop desktop:dev",
+    "desktop:build": "pnpm --filter avw-desktop desktop:build",
+    "desktop:dist": "pnpm --filter avw-desktop desktop:dist",
+    "audit:public-release": "node scripts/audit-public-release.mjs",
+    "audit:public-release:strict": "node scripts/audit-public-release.mjs --strict",
     "verify:v0.2": "pnpm build && pnpm test && pnpm example:verify"
   },
   "devDependencies": {

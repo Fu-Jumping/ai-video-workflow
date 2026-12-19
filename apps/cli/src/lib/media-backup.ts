@@ -13,13 +13,15 @@
 import fs from "fs-extra";
 import path from "node:path";
 
+import { CONTENT_ROOT_DIRECTORY } from "./constants.js";
 import {
   assetLibraryDirectory,
   describeMediaFile,
-  mediaOutputDirectory,
   mediaRecordsDirectory,
   outputsDirectory,
   parseMediaRecord,
+  resolveMediaCandidateFilePath,
+  resolveMediaFilePath,
   workRecordsDirectory
 } from "./media-records.js";
 
@@ -33,10 +35,20 @@ export const backupManifestSchemaVersion = 1;
 
 export const projectConfigFileName = "project.config.yaml";
 
-/** 参与备份的根条目：素材库、产出、素材记录、工作记录、项目配置。 */
+/** 参与备份的根条目：素材库、产出、内容树、各步骤资料、素材记录、工作记录、项目配置。 */
 export const backupRootEntries: readonly string[] = [
   assetLibraryDirectory,
   outputsDirectory,
+  CONTENT_ROOT_DIRECTORY,
+  "00_前期研究",
+  "01_概念策划",
+  "02_世界设定",
+  "03_分镜脚本",
+  "04_图片提示词",
+  "05_视频提示词",
+  "06_执行计划",
+  "06_粗剪顺序表",
+  "07_发布物料",
   mediaRecordsDirectory,
   workRecordsDirectory,
   projectConfigFileName
@@ -72,12 +84,19 @@ export function isBackupExcludedSegment(segment: string): boolean {
   return backupCredentialNamePatterns.some((pattern) => pattern.test(segment));
 }
 
-/** 相对路径里任何一段命中排除规则，整条路径都不进备份。 */
+/** 相对路径里任何一段命中排除规则，或命中 .avw/cache，整条路径都不进备份。 */
 export function isBackupExcludedRelativePath(relativePath: string): boolean {
-  return relativePath
+  const segments = relativePath
     .split(/[\\/]+/u)
-    .filter((segment) => segment.length > 0)
-    .some(isBackupExcludedSegment);
+    .filter((segment) => segment.length > 0);
+  if (segments.some(isBackupExcludedSegment)) {
+    return true;
+  }
+  const avwIndex = segments.indexOf(".avw");
+  if (avwIndex !== -1 && segments[avwIndex + 1] === "cache") {
+    return true;
+  }
+  return false;
 }
 
 function compareText(left: string, right: string): number {
@@ -89,10 +108,79 @@ function compareName(left: { name: string }, right: { name: string }): number {
   return compareText(left.name, right.name);
 }
 
-/** child 是否就是 parent 或在 parent 之下。 */
+function normalizePathForCompare(target: string): string {
+  const resolved = path.resolve(target);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/** child 是否就是 parent 或在 parent 之下（Windows 大小写不敏感）。 */
 function isInsideDirectory(child: string, parent: string): boolean {
-  const relative = path.relative(parent, child);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  const relative = path.relative(normalizePathForCompare(parent), normalizePathForCompare(child));
+  return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+const BACKUP_DRIVE_PREFIX_RE = /^[A-Za-z]:/u;
+
+/** 严格校验备份清单中的相对路径，拒绝 `..`、`.`、绝对路径、盘符、UNC 与控制字符（防 Zip-Slip）。 */
+export function sanitizeBackupRelativePath(rawRelativePath: string): string | null {
+  const trimmed = rawRelativePath.trim();
+  if (!trimmed || trimmed.includes("\0") || /[\r\n]/u.test(trimmed)) return null;
+  if (
+    path.isAbsolute(trimmed) ||
+    BACKUP_DRIVE_PREFIX_RE.test(trimmed) ||
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("\\")
+  ) {
+    return null;
+  }
+  const normalized = trimmed.replace(/\\/gu, "/");
+  const segments = normalized.split("/");
+  if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
+    return null;
+  }
+  return segments.join("/");
+}
+
+/** 将受校验的相对路径解析到 rootDir 内，并沿现有路径段拒绝任何符号链接/联接点逃逸。 */
+async function resolveSafeBackupFilePath(rootDir: string, rawRelativePath: string): Promise<string | null> {
+  const safeRel = sanitizeBackupRelativePath(rawRelativePath);
+  if (!safeRel) return null;
+  const resolvedRoot = path.resolve(rootDir);
+  const segments = safeRel.split("/");
+  const resolvedTarget = path.resolve(resolvedRoot, ...segments);
+  if (normalizePathForCompare(resolvedTarget) === normalizePathForCompare(resolvedRoot) || !isInsideDirectory(resolvedTarget, resolvedRoot)) {
+    return null;
+  }
+  if (await fs.pathExists(resolvedRoot)) {
+    const rootStat = await fs.lstat(resolvedRoot).catch(() => null);
+    if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+      return null;
+    }
+    const realRoot = await fs.realpath(resolvedRoot).catch(() => null);
+    if (!realRoot) return null;
+    let cursor = resolvedRoot;
+    let deepestExisting = resolvedRoot;
+    for (let i = 0; i < segments.length; i += 1) {
+      cursor = path.join(cursor, segments[i]!);
+      const stat = await fs.lstat(cursor).catch((err: unknown) => {
+        if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+        throw err;
+      });
+      if (stat === null) break;
+      if (stat.isSymbolicLink()) return null;
+      if (i < segments.length - 1) {
+        if (!stat.isDirectory()) return null;
+        deepestExisting = cursor;
+      } else if (!stat.isFile()) {
+        return null;
+      }
+    }
+    const realDeepest = await fs.realpath(deepestExisting).catch(() => null);
+    if (!realDeepest || !isInsideDirectory(realDeepest, realRoot)) {
+      return null;
+    }
+  }
+  return resolvedTarget;
 }
 
 export interface BackupScanEntry {
@@ -131,7 +219,7 @@ export async function scanBackupEntries(
     children.sort(compareName);
     for (const child of children) {
       const relativePath = relativeDirectory + "/" + child.name;
-      if (isBackupExcludedSegment(child.name)) {
+      if (isBackupExcludedRelativePath(relativePath)) {
         excluded.push(child.isDirectory() ? relativePath + "/" : relativePath);
         continue;
       }
@@ -240,11 +328,16 @@ export function parseBackupManifest(text: string): MediaBackupManifest | undefin
   for (const item of rawFiles) {
     if (!item || typeof item !== "object") continue;
     const file = item as Record<string, unknown>;
-    const relativePath = manifestText(file, "相对路径");
+    const rawRelativePath = manifestText(file, "相对路径");
     const bytes = manifestNumber(file, "字节");
     const sha256 = manifestText(file, "sha256");
-    if (!relativePath || bytes === undefined || !sha256) continue;
-    entries.push({ relativePath, bytes, sha256 });
+    if (!rawRelativePath || bytes === undefined || !sha256) continue;
+    const safeRelativePath = sanitizeBackupRelativePath(rawRelativePath);
+    if (!safeRelativePath) {
+      // 任何非法相对路径（.. / 盘符 / UNC / 绝对路径）直接判定整份备份清单无效，防止静默跳过
+      return undefined;
+    }
+    entries.push({ relativePath: safeRelativePath, bytes, sha256 });
   }
 
   const rawExcluded = Array.isArray(record["已排除"]) ? record["已排除"] : [];
@@ -356,7 +449,7 @@ async function collectRelativeFiles(root: string): Promise<string[]> {
   return files;
 }
 
-export type BackupIssueKind = "missing-manifest" | "missing" | "size-mismatch" | "hash-mismatch";
+export type BackupIssueKind = "missing-manifest" | "unsafe-path" | "missing" | "size-mismatch" | "hash-mismatch";
 
 export interface BackupVerificationIssue {
   kind: BackupIssueKind;
@@ -409,7 +502,15 @@ export async function verifyBackup(backupRoot: string): Promise<BackupVerificati
   let checked = 0;
   for (const entry of manifest.entries) {
     checked += 1;
-    const absolutePath = path.join(root, entry.relativePath);
+    const absolutePath = await resolveSafeBackupFilePath(root, entry.relativePath);
+    if (!absolutePath) {
+      issues.push({
+        kind: "unsafe-path",
+        relativePath: entry.relativePath,
+        message: "非法路径或符号链接：" + entry.relativePath + "（已拒绝越界读取）"
+      });
+      continue;
+    }
     const described = await describeMediaFile(absolutePath);
     if (!described) {
       issues.push({
@@ -476,6 +577,7 @@ export async function verifyBackup(backupRoot: string): Promise<BackupVerificati
 
 export const backupIssueKindLabels: Record<BackupIssueKind, string> = {
   "missing-manifest": "缺少清单",
+  "unsafe-path": "非法路径",
   missing: "缺文件",
   "size-mismatch": "字节数不符",
   "hash-mismatch": "哈希不符"
@@ -515,8 +617,8 @@ export async function restoreMediaBackup(
   const allowOverwrite = options.allowOverwrite === true;
   const rewriteReferences = options.rewriteReferences !== false;
 
-  if (sourceRoot === destinationRoot) {
-    throw new Error("还原目标目录不能与备份目录相同：" + destinationRoot);
+  if (isInsideDirectory(destinationRoot, sourceRoot) || isInsideDirectory(sourceRoot, destinationRoot)) {
+    throw new Error("还原目标目录不能与备份目录相同或互相包含：" + destinationRoot);
   }
 
   const verification = await verifyBackup(sourceRoot);
@@ -547,8 +649,11 @@ export async function restoreMediaBackup(
   const skippedExisting: string[] = [];
 
   for (const entry of manifest.entries) {
-    const destination = path.join(destinationRoot, entry.relativePath);
-    const source = path.join(sourceRoot, entry.relativePath);
+    const source = await resolveSafeBackupFilePath(sourceRoot, entry.relativePath);
+    const destination = await resolveSafeBackupFilePath(destinationRoot, entry.relativePath);
+    if (!source || !destination) {
+      throw new Error(`拒绝还原非法路径或符号链接条目：${entry.relativePath}`);
+    }
     if (await fs.pathExists(destination)) {
       if (!allowOverwrite) {
         skippedExisting.push(entry.relativePath);
@@ -557,6 +662,11 @@ export async function restoreMediaBackup(
     }
     await fs.ensureDir(path.dirname(destination));
     await fs.copyFile(source, destination);
+    const verifiedCopy = await describeMediaFile(destination);
+    if (!verifiedCopy || verifiedCopy.sha256 !== entry.sha256) {
+      await fs.remove(destination).catch(() => {});
+      throw new Error(`还原文件指纹校验失败：${entry.relativePath}`);
+    }
     restored.push(entry.relativePath);
   }
 
@@ -602,43 +712,95 @@ export interface ReferenceRewriteResult {
   lines: string[];
 }
 
-function replaceAllLiteral(content: string, from: string, to: string): { text: string; count: number } {
-  if (!from || from === to) return { text: content, count: 0 };
-  const parts = content.split(from);
-  if (parts.length === 1) return { text: content, count: 0 };
-  return { text: parts.join(to), count: parts.length - 1 };
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
+function replacePathVariant(
+  content: string,
+  from: string,
+  to: string,
+  caseInsensitive: boolean
+): { text: string; count: number } {
+  if (!from || from === to) return { text: content, count: 0 };
+  const flags = caseInsensitive ? "giu" : "gu";
+  // 只替换路径前缀本体，不误伤 `/tmp/proj-2` 这类更长同名目录。
+  const pattern = new RegExp(
+    `${escapeRegExp(from)}(?=$|[\\\\/"'\\s.,;:)<\\]}>、，。；：）】」』\\u0060])`,
+    flags
+  );
+  let count = 0;
+  const text = content.replace(pattern, () => {
+    count += 1;
+    return to;
+  });
+  return { text, count };
+}
+
+const referenceRewriteDirectories: readonly string[] = [
+  mediaRecordsDirectory,
+  workRecordsDirectory,
+  CONTENT_ROOT_DIRECTORY,
+  "00_前期研究",
+  "01_概念策划",
+  "02_世界设定",
+  "03_分镜脚本",
+  "04_图片提示词",
+  "05_视频提示词",
+  "06_执行计划",
+  "06_粗剪顺序表",
+  "07_发布物料"
+];
+
+const referenceRewriteExtensions = new Set([".md", ".json", ".jsonl", ".yaml"]);
+
 /**
- * 把素材记录／工作记录里指向旧位置的绝对路径改写成新位置。
- * 相对路径不动（相对路径在搬目录后本来仍然有效）。
+ * 把项目文档与记录里指向旧位置的绝对路径改写成新位置。
+ * 支持 Windows 盘符大小写不敏感、正反斜杠、JSON 转义斜杠及 macOS/Linux `/Users/` `/home/` 路径。
  */
 export async function rewriteRestoredReferences(
   projectRoot: string,
   fromRoots: readonly string[],
   toRoot: string = projectRoot
 ): Promise<ReferenceRewriteResult> {
-  const variants: { from: string; to: string }[] = [];
-  const nativeTo = path.normalize(toRoot);
-  const forwardTo = toRoot.replace(/\\/gu, "/");
+  const variants: Array<{ from: string; to: string; caseInsensitive: boolean }> = [];
+  const seenFrom = new Set<string>();
+  const nativeTo = path.normalize(toRoot).replace(/[\\/]+$/u, "");
+  const forwardTo = nativeTo.replace(/\\/gu, "/");
+  const jsonEscapedTo = nativeTo.replace(/\\/gu, "\\\\");
+
+  const pushVariant = (from: string, to: string, caseInsensitive: boolean): void => {
+    const normalizedKey = `${caseInsensitive ? from.toLowerCase() : from}::${to}`;
+    if (!from || from.length <= 3 || from === to || seenFrom.has(normalizedKey)) return;
+    seenFrom.add(normalizedKey);
+    variants.push({ from, to, caseInsensitive });
+  };
+
   for (const fromRoot of fromRoots) {
     if (!fromRoot) continue;
-    const nativeFrom = path.normalize(fromRoot);
-    const forwardFrom = fromRoot.replace(/\\/gu, "/");
-    if (nativeFrom !== nativeTo && nativeFrom.length > 3) {
-      variants.push({ from: nativeFrom, to: nativeTo });
-    }
-    if (forwardFrom !== forwardTo && forwardFrom.length > 3) {
-      variants.push({ from: forwardFrom, to: forwardTo });
-    }
+    const trimmed = fromRoot.trim().replace(/[\\/]+$/u, "");
+    const nativeFrom = path.normalize(trimmed);
+    const forwardFrom = trimmed.replace(/\\/gu, "/");
+    const backFrom = trimmed.replace(/\//gu, "\\");
+    const jsonEscapedFrom = backFrom.replace(/\\/gu, "\\\\");
+    const windowsDrive = /^[A-Za-z]:/u.test(trimmed);
+    pushVariant(jsonEscapedFrom, jsonEscapedTo, windowsDrive);
+    pushVariant(backFrom, nativeTo, windowsDrive);
+    pushVariant(nativeFrom, nativeTo, windowsDrive);
+    pushVariant(forwardFrom, forwardTo, windowsDrive);
   }
 
   const scanned: string[] = [];
-  for (const directory of [mediaRecordsDirectory, workRecordsDirectory]) {
+  const rootConfig = path.join(projectRoot, projectConfigFileName);
+  if (await fs.pathExists(rootConfig)) {
+    scanned.push(projectConfigFileName);
+  }
+  for (const directory of referenceRewriteDirectories) {
     const absoluteDirectory = path.join(projectRoot, directory);
     if (!(await fs.pathExists(absoluteDirectory))) continue;
     for (const relativePath of await collectRelativeFiles(absoluteDirectory)) {
-      if (!relativePath.toLowerCase().endsWith(".md")) continue;
+      const ext = path.extname(relativePath).toLowerCase();
+      if (!referenceRewriteExtensions.has(ext)) continue;
       scanned.push(directory + "/" + relativePath);
     }
   }
@@ -650,7 +812,7 @@ export async function rewriteRestoredReferences(
     let text = original;
     let replacements = 0;
     for (const variant of variants) {
-      const result = replaceAllLiteral(text, variant.from, variant.to);
+      const result = replacePathVariant(text, variant.from, variant.to, variant.caseInsensitive);
       text = result.text;
       replacements += result.count;
     }
@@ -668,18 +830,21 @@ export async function rewriteRestoredReferences(
   return { scannedFiles: scanned.length, changed, lines };
 }
 
-const absolutePathPattern = /[A-Za-z]:[\\/][^\s"'\u0060|<>]+/gu;
+const windowsAbsolutePathPattern = /(?<![A-Za-z])[A-Za-z]:[\\/][^\s"'\u0060|<>]+/gu;
+const posixAbsolutePathPattern = /(?:\/Users\/|\/home\/)[^\s"'\u0060|<>]+/gu;
 
 function stripTrailingPunctuation(value: string): string {
   return value.replace(/[.,;:)\]}>、，。；：）】」』]+$/u, "");
 }
 
-/** 从一段文本里取出所有 Windows 绝对路径（去重）。 */
+/** 从一段文本里取出所有 Windows 与 macOS/Linux 用户目录绝对路径（去重）。 */
 export function collectAbsolutePaths(content: string): string[] {
   const found = new Set<string>();
-  for (const match of content.matchAll(absolutePathPattern)) {
-    const cleaned = stripTrailingPunctuation(match[0]);
-    if (cleaned.length > 3) found.add(cleaned);
+  for (const pattern of [windowsAbsolutePathPattern, posixAbsolutePathPattern]) {
+    for (const match of content.matchAll(pattern)) {
+      const cleaned = stripTrailingPunctuation(match[0]);
+      if (cleaned.length > 3) found.add(cleaned);
+    }
   }
   return [...found].sort(compareText);
 }
@@ -742,24 +907,43 @@ export async function inspectProjectReferences(projectRoot: string): Promise<Pro
     const record = parseMediaRecord(content);
     if (record) {
       recordsScanned += 1;
-      const directory = mediaOutputDirectory(record.identity);
       for (const candidate of record.candidates) {
+        if (candidate.downloadStatus === "pruned") {
+          lines.push("[已清理] " + recordPath + " → " + candidate.fileName + "（未本地保留）");
+          continue;
+        }
+        if (candidate.downloadStatus === "not-downloaded") {
+          lines.push("[远端/轻量] " + recordPath + " → " + candidate.fileName + "（未下载本地文件，仅记录平台进度）");
+          continue;
+        }
         referencesChecked += 1;
-        // 记录里的文件名通常是相对本类别产出目录的纯文件名；若写成了带目录的相对路径，按项目根解析。
-        const expectedRelative = candidate.fileName.includes("/")
-          ? candidate.fileName
-          : directory + "/" + candidate.fileName;
-        const expectedAbsolute = path.join(root, expectedRelative);
-        if (await fs.pathExists(expectedAbsolute)) {
-          okCount += 1;
-          lines.push("[正常] " + recordPath + " → " + expectedRelative);
-        } else {
+        const resolved = resolveMediaCandidateFilePath(root, record, candidate);
+        if (!resolved) {
+          const rawTarget = candidate.relativePath ?? candidate.fileName;
           issues.push({
             recordPath,
-            target: expectedRelative,
-            kind: "missing",
-            message: "断链：" + recordPath + " → " + expectedRelative + "（文件不存在）"
+            target: rawTarget,
+            kind: "outside",
+            message: "越界引用：" + recordPath + " → " + rawTarget + "（路径越出当前项目目录）"
           });
+          continue;
+        }
+        if (await fs.pathExists(resolved.absolutePath)) {
+          okCount += 1;
+          lines.push("[正常] " + recordPath + " → " + resolved.relativePath);
+        } else {
+          const fallbackAbsolute = await resolveMediaFilePath(root, record.identity, candidate, record.candidates);
+          if (fallbackAbsolute && (await fs.pathExists(fallbackAbsolute))) {
+            okCount += 1;
+            lines.push("[正常] " + recordPath + " → " + path.relative(root, fallbackAbsolute).split(path.sep).join("/"));
+          } else {
+            issues.push({
+              recordPath,
+              target: resolved.relativePath,
+              kind: "missing",
+              message: "断链：" + recordPath + " → " + resolved.relativePath + "（文件不存在）"
+            });
+          }
         }
       }
     }

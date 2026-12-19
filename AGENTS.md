@@ -34,14 +34,30 @@ Use the `official-ai-video` pack as the default workflow pack.
 - 每个实质性回复末尾以块引用附两行状态脚注：`> **【当前】** <位置与状态>` 与 `> **【下一步】** <具体动作>`，每行只说一件事。
 - 引导只指向真实存在的命令、文件与门禁，不复述门禁正文；完整口径见 `docs/context-engineering/09-conversation-guidance.md`。
 
+### 决策请求表达要求
+
+- 需要用户拍板时，只用简体中文直白说明：需要决定什么、可选方案、每个方案的直接影响和推荐选项。
+- 一次只提出一个核心决策；不得先倾倒实现细节、内部术语、代码编号或文件路径。
+- 用户不需要拍板时直接执行；只有确实会改变产品规则、数据安全边界或工作范围时才请求决策。
+
 ## 阶段工作树规则（多阶段并行开发）
 
 - **先建工作树，再写提示词**：任何交给阶段执行对话的任务书，必须在对应工作树已创建、且起点提交已现场核验之后才允许交付；不得先交付提示词、再让执行方自行建树。
 - 建树前先只读核对四项：`git worktree list --porcelain`、`git for-each-ref refs/heads`、目标路径是否已存在、目标分支是否已存在。任一冲突即停下报告，不复用、不覆盖、不改名绕过。
 - 建树后立刻记录并写入任务书：工作树绝对路径、阶段分支名、base HEAD（必须等于主分支现场 HEAD）。
 - 一阶段一工作树；主工作区只作集成目标，不在主工作区直接实现阶段任务。
-- 阶段结果经用户审核并通过独立检查后才合并回目标分支；不推送远端。
+- 桌面阶段在分层测试全绿、领地无越界、既有零外呼断言保持通过后，由执行主对话自动合并回指定目标分支并按下条清理；仅异常上报，不再逐批等待用户审核合并。不推送远端；新文件合同及合同修订仍须逐条取得用户同意后登记。
 - 阶段合并完成后删除该阶段工作树与阶段分支（`git worktree remove` + `git branch -d`），保持目录清爽；删除前确认工作区已干净、结果已合入目标分支。
+
+### 桌面线补充：工作树与提示词流程（2026-10-26 规定）
+
+- 桌面线（桌面智能体路线）全部构建工作树统一建于仓库外同级独立工作树根目录（按本机环境配置，`<worktree-root>`）；一阶段（或一轮构建）一棵树，阶段合并后按上节规则删树删分支。
+- 在「先建工作树，再写提示词」之上再加一道闸：**本轮内容的所有待拍板项在主对话拍完（无任何待拍板项），才允许写提示词**。
+- 提示词必须写明三条红线：**不得擅自合并进主分支**（仅执行主对话在分层测试全绿、领地无越界、零外呼断言保持后按本轮任务书自动合并）；不推送远端；不消耗生成额度（真实模型调用需用户单独授权）。
+- 工作树对话工作结束且确认无任何待拍板项后，回复「发回主对话的报告」，固定回答五件事：做了什么 / 改了哪些文件 / 跑了哪些检查及结果 / 已知问题与限制 / 下一步建议。主对话审核；仍有要改的再生成新一轮提示词，循环直到该阶段验收通过。
+- 可并行的内容同时创建多棵工作树并行做，各树各分支；合并顺序由主对话排，先到先审不抢道。
+- 桌面线的阶段任务与验收口径见本地忽略目录中的桌面执行计划（`desktop-execution-plan-v1.md`，git 忽略区，不随库传播）。
+- **子代理执行模式（2026-10-28 拍板；2026-10-29 自动合并政策修订）**：主对话可直接派子代理进入工作树绝对路径执行任务书，**workflow 编排的子代理与普通子代理同一套规则、不做区分**。要点：任务书必含三条红线；子代理只在所属阶段分支提交，不合并、不推送；执行主对话独立检查并满足自动合并门禁后统一合并，异常上报；需要独立复核时由主对话另派**不带执行上下文**的独立子代理；用户搬运提示词的模式保留为可选。
 
 ## Testing
 
@@ -54,7 +70,7 @@ When the user says they want to test, retest, or run end-to-end verification, fo
 1. Load and read `avw-isolated-e2e-testing`.
 2. Act as the main/orchestrator conversation.
 3. Prepare an isolated test context:
-   - A fresh test directory under the machine's test root `develop-G\tests\` on the data drive (machine mapping registered in `docs/context-engineering/07-decisions-and-open-questions.md` D12; current machine: `E:\develop-G\tests\`).
+   - A fresh test directory under the machine's isolated test root `<local-test-root>` outside the repository (machine-agnostic rule registered in `docs/context-engineering/07-decisions-and-open-questions.md` D12).
    - An initial idea file.
    - A repository link or a local bare-mirror link that simulates the published remote.
    - A test config file if a real external resource (for example a LibTV test canvas) is needed.

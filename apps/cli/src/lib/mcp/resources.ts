@@ -18,13 +18,14 @@ function projectHandoffMarkdown(context: McpProjectContext): string {
     "",
     "使用步骤源文件作为可编辑事实源。",
     "",
-    "- 故事和画面修改：步骤三分镜脚本文件。",
-    "- 视觉提示词和一致性修改：步骤四图片提示词文件。",
-    "- 运动和镜头行为修改：步骤五视频提示词文件。",
+    "- 故事、分镜和画面修改：编辑 `内容/` 下的镜头与分镜源文件（不要手改生成的 `03_分镜脚本/00_内容树索引.md`）。",
+    "- 视觉提示词、关键帧和一致性修改：编辑 `内容/` 下的对应分镜关键帧段落（及 `02_世界设定/` 参考图），再运行 `content assemble` 刷新派生的 `04_图片提示词/` 执行文件；不要直接手改 `04_图片提示词/` 生成文件。",
+    "- 运动、时长和镜头行为修改：编辑 `内容/` 下的镜头与分镜视频提示词段落，再运行 `content assemble` 刷新派生的 `05_视频提示词/` 执行文件；不要直接手改 `05_视频提示词/` 生成文件。",
     "- 执行组织：步骤六执行计划文件。",
     "- `_views/obsidian/` 是生成的 Obsidian 观看层；修改源文件后要刷新它。",
     "- `_views/obsidian/04_个人笔记/` 可以存放用户观察，但不能替代步骤文件。",
     "- 不要把 Obsidian 投影、IDE 运行镜像或 MCP 资源当作源文件编辑。",
+    "- 完成正式步骤文件修改并运行 `content assemble` + `verify` 后，调用 MCP `review_push`（或 `ai-video-workflow review push`）推送待审批次到 `.avw/review-queue/`；收到导演返修意见时先读取 `文档/智能体工作区/待返修批注.md`。",
     "",
     "刷新命令：",
     "",
@@ -47,13 +48,13 @@ function packOverviewMarkdown(context: McpProjectContext): string {
     `Pack: \`${context.project.pack}\``,
     "",
     "这个工作流包定义可配置步骤流程、模板、技能和文件合同；研究模式包含步骤零到步骤七，剧本模式包含步骤一到步骤七。",
-    "项目步骤文件仍是事实源。MCP 资源只是只读上下文。",
+    "项目步骤文件仍是事实源。MCP 资源只是只读上下文；仅 `review_push` 工具可将外部改稿摘要推送至 `.avw/review-queue/`。",
     "`_views/obsidian/` 是生成的观看层，不应反向作为源文件。"
   ].join("\n");
 }
 
-export function buildMcpResources(context: McpProjectContext): McpResourceDefinition[] {
-  const resources: McpResourceDefinition[] = [
+export function buildStaticMcpResources(context: McpProjectContext): McpResourceDefinition[] {
+  return [
     {
       uri: "ai-video-workflow://project/summary",
       name: "项目摘要",
@@ -69,7 +70,10 @@ export function buildMcpResources(context: McpProjectContext): McpResourceDefini
       uri: "ai-video-workflow://project/config",
       name: "项目配置",
       mimeType: "application/json",
-      text: asJson(context.project)
+      text: asJson({
+        ...context.project,
+        config: context.config
+      })
     },
     {
       uri: "ai-video-workflow://libtv/status",
@@ -108,7 +112,10 @@ export function buildMcpResources(context: McpProjectContext): McpResourceDefini
       text: verificationMarkdown(context)
     }
   ];
+}
 
+export function buildWorkflowStepMcpResources(context: McpProjectContext): McpResourceDefinition[] {
+  const resources: McpResourceDefinition[] = [];
   const usedStepUris = new Set<string>();
   for (const step of context.steps) {
     // 内容树（内容/）与步骤三共用编号 3：两个步骤各有自己的目录，必须各自拿到唯一地址，
@@ -125,6 +132,14 @@ export function buildMcpResources(context: McpProjectContext): McpResourceDefini
       text: asJson(step)
     });
   }
+  return resources;
+}
+
+export function buildMcpResources(context: McpProjectContext): McpResourceDefinition[] {
+  const resources: McpResourceDefinition[] = [
+    ...buildStaticMcpResources(context),
+    ...buildWorkflowStepMcpResources(context)
+  ];
 
   for (const shot of context.shots) {
     resources.push({

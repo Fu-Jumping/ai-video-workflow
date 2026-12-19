@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import fsp from "node:fs/promises";
 import fs from "fs-extra";
 import path from "node:path";
 
@@ -11,35 +12,66 @@ import {
   PLATFORM_DISPLAY_NAMES,
   SCENE_OVERVIEW_FILE,
   SHOT_GROUP_OVERVIEW_FILE,
-  STEP_DIR_BY_NUMBER
+  STEP_DIR_BY_NUMBER,
+  TRANSITION_FRAMES_DIR,
+  effectiveKeyframeMode
 } from "./constants.js";
 import {
   buildContentTree,
   getContentBlockBody,
+  hashedBlockBody,
   labeledLine,
+  parseContentBlocks,
+  readBlockHash,
   renderAutoBlock,
   renderManualBlock,
   replaceContentBlockBody,
   resolveContentMode,
   sceneDirectoryName,
+  shotCreativeDuration,
   shotGroupDirectoryName,
+  stripBlockHash,
+  shotSortKey,
+  unwrapFencedBlock,
   type ContentTree,
   type ContentTreeGroup,
   type ContentTreeScene,
   type ContentTreeShot
 } from "./content-tree.js";
+import { extractEdlEntries, renderJianyingEdlMarkdown, step6EdlRelPath } from "./jianying-edl.js";
 import { primaryMediaCandidate } from "./media-human-state.js";
 import {
   describeMediaCandidateState,
   listMediaRecords,
   mediaIdentityCanonicalKey,
   mediaIdentityKey,
+  mediaRecordsDirectory,
+  mediaRecordGuideFileName,
+  parseMediaFileName,
+  resolveMediaFilePath,
   videoPurpose,
   type MediaRecord
 } from "./media-records.js";
 import { readProjectConfig } from "./project-config.js";
-import { extractReferenceAssets, type ReferenceAssetToken } from "./reference-assets.js";
-import type { ContentMode, Platform, VerificationIssue } from "./types.js";
+import {
+  extractBoundReferenceAssetsWithEntityRefs,
+  extractDeclaredTokenFileLinks,
+  extractDeclaredTokenPendingNotes,
+  extractReferenceAssets,
+  stripEntityRefSyntax,
+  unwrapInlineCodeAtTokens,
+  type ReferenceAssetToken
+} from "./reference-assets.js";
+import type {
+  CanvasExecutionCard,
+  ContentMode,
+  KeyframeMode,
+  MediaVariantEntry,
+  Platform,
+  ShotNegativeConstraints,
+  VerificationIssue
+} from "./types.js";
+import { parseYaml } from "./yaml.js";
 
 /* ------------------------------------------------------------------ *
  * 内容树整理：总表、场／组总览、镜头汇总、04／05 完整执行文件、内容树索引
@@ -53,7 +85,6 @@ import type { ContentMode, Platform, VerificationIssue } from "./types.js";
 const FENCE = "```";
 const BLOCK = CONTENT_BLOCK_NAMES;
 const SELECTED_LABEL = "已选用";
-const BLOCK_HASH_PATTERN = /^<!--\s*avw:auto:hash=([0-9a-f]{64})\s*-->\n?/u;
 
 function toPosix(value: string): string {
   return value.split(path.sep).join("/");
@@ -67,14 +98,57 @@ function padNumber(value: number, width: number): string {
   return String(value).padStart(width, "0");
 }
 
+function normalizeLf(value: string): string {
+  const withoutBom = value.charCodeAt(0) === 0xfeff ? value.slice(1) : value;
+  return withoutBom.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+}
+
 function stripTrailingNewlines(value: string): string {
-  return value.replace(/\n+$/u, "");
+  return normalizeLf(value).replace(/\n+$/u, "");
+}
+
+async function atomicWriteUtf8WithRetry(targetPath: string, content: string): Promise<void> {
+  const resolvedTarget = path.resolve(targetPath);
+  const dir = path.dirname(resolvedTarget);
+  await fs.ensureDir(dir);
+  const buf = Buffer.from(content, "utf8");
+  const tmpPath = path.join(dir, `.${path.basename(resolvedTarget)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  let handle: fsp.FileHandle | null = null;
+  try {
+    handle = await fsp.open(tmpPath, "wx", 0o666);
+    let offset = 0;
+    while (offset < buf.length) {
+      const written = await handle.write(buf, offset, buf.length - offset);
+      offset += written.bytesWritten;
+    }
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    const retryDelays = [15, 45, 100, 200];
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await fsp.rename(tmpPath, resolvedTarget);
+        break;
+      } catch (err: unknown) {
+        const code = (err as NodeJS.ErrnoException | undefined)?.code;
+        if ((code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") || attempt === retryDelays.length) {
+          throw err;
+        }
+        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]!));
+      }
+    }
+  } catch (error) {
+    if (handle !== null) await handle.close().catch(() => undefined);
+    await fsp.unlink(tmpPath).catch(() => undefined);
+    throw error;
+  }
 }
 
 /** 相对链接：从 fromRelPath 所在目录指向 toRelPath。 */
 function relativeLink(fromRelPath: string, toRelPath: string): string {
   const relative = path.posix.relative(path.posix.dirname(fromRelPath), toRelPath);
-  return relative.startsWith(".") ? relative : "./" + relative;
+  const withDot = relative.startsWith(".") ? relative : "./" + relative;
+  return /\s/u.test(withDot) ? `<${withDot}>` : withDot;
 }
 
 function singleLine(value: string | null | undefined): string {
@@ -82,7 +156,7 @@ function singleLine(value: string | null | undefined): string {
   return value.replace(/\s+/gu, " ").trim();
 }
 
-/** 正文首句：用于总表「本段摘要」。 */
+/** 正文首句：用于总表「本段摘要」，追踪成对引号避免在引语内部提前断句。 */
 function firstSentence(value: string | null | undefined): string {
   const text = (value ?? "")
     .split("\n")
@@ -91,8 +165,38 @@ function firstSentence(value: string | null | undefined): string {
     .join(" ");
   const collapsed = singleLine(text);
   if (collapsed.length === 0) return "";
-  const matched = /^(.+?[。！？!?])/u.exec(collapsed);
-  return matched ? matched[1] : collapsed;
+  const quoteStack: string[] = [];
+  const openToClose: Record<string, string> = {
+    "“": "”",
+    "「": "」",
+    "『": "』"
+  };
+  const closeChars = new Set(["”", "」", "』"]);
+  for (let index = 0; index < collapsed.length; index += 1) {
+    const ch = collapsed[index]!;
+    if (ch in openToClose) {
+      quoteStack.push(openToClose[ch]!);
+      continue;
+    }
+    if (closeChars.has(ch)) {
+      if (quoteStack.length > 0 && quoteStack[quoteStack.length - 1] === ch) {
+        quoteStack.pop();
+      }
+      continue;
+    }
+    if (ch === '"') {
+      if (quoteStack.length > 0 && quoteStack[quoteStack.length - 1] === '"') {
+        quoteStack.pop();
+      } else {
+        quoteStack.push('"');
+      }
+      continue;
+    }
+    if (quoteStack.length === 0 && (ch === "。" || ch === "！" || ch === "？" || ch === "!" || ch === "?")) {
+      return collapsed.slice(0, index + 1);
+    }
+  }
+  return collapsed;
 }
 
 /**
@@ -130,50 +234,55 @@ function keyframeLabel(keyframeId: string): string {
 
 /* ------------------------------ 生成文件哈希 ------------------------------ */
 
-/** 给整份生成文件加哈希标记（第一行，Markdown 注释不可见）。 */
+/** 给整份生成文件加哈希标记（置于文件末尾，避免首行裸露机器注释影响阅读）。 */
 export function stampGeneratedFile(content: string): string {
   const body = stripTrailingNewlines(content);
-  return "<!-- avw:auto:hash=" + sha256(body) + " -->\n" + body + "\n";
+  return body + "\n<!-- avw:auto:hash=" + sha256(body) + " -->\n";
 }
 
-/** 读整份生成文件里记录的哈希；没有返回 null。 */
+/** 读整份生成文件里记录的哈希；兼容首行与末行两种位置、UTF-8 BOM 与 CRLF，没有返回 null。 */
 export function readGeneratedFileHash(content: string): string | null {
-  const matched = /^<!--\s*avw:auto:hash=([0-9a-f]{64})\s*-->\n?/u.exec(content);
-  return matched ? matched[1] : null;
+  const normalized = normalizeLf(content);
+  const headMatched = normalized.match(/^<!--\s*avw:auto:hash=([0-9a-f]{64})\s*-->\n?/u);
+  if (headMatched) return headMatched[1] ?? null;
+  const tailMatched = normalized.match(/(?:^|\n)<!--\s*avw:auto:hash=([0-9a-f]{64})\s*-->\s*$/u);
+  return tailMatched ? (tailMatched[1] ?? null) : null;
 }
 
-/** 去掉整份文件的哈希标记行。 */
+/** 去掉整份文件的哈希标记行（兼容首行与末行、UTF-8 BOM 与 CRLF）。 */
 export function stripGeneratedFileHash(content: string): string {
-  return content.replace(/^<!--\s*avw:auto:hash=[0-9a-f]{64}\s*-->\n?/u, "");
+  const withoutBom = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content;
+  if (/^<!--\s*avw:auto:hash=[0-9a-f]{64}\s*-->\r?\n?/u.test(withoutBom)) {
+    return withoutBom.replace(/^<!--\s*avw:auto:hash=[0-9a-f]{64}\s*-->\r?\n?/u, "");
+  }
+  if (/^<!--\s*avw:auto:hash=[0-9a-f]{64}\s*-->\s*$/u.test(withoutBom)) {
+    return "";
+  }
+  if (/\r?\n<!--\s*avw:auto:hash=[0-9a-f]{64}\s*-->\s*$/u.test(withoutBom)) {
+    return withoutBom.replace(/\r?\n<!--\s*avw:auto:hash=[0-9a-f]{64}\s*-->\s*$/u, "\n");
+  }
+  return withoutBom;
 }
 
-/** 自动区块内部第一行的哈希；没有返回 null。 */
-export function readBlockHash(body: string): string | null {
-  const matched = BLOCK_HASH_PATTERN.exec(body);
-  return matched ? matched[1] : null;
-}
+export { hashedBlockBody, readBlockHash, stripBlockHash };
 
-/** 去掉自动区块内部的哈希行，得到真正的内容。 */
-export function stripBlockHash(body: string): string {
-  return body.replace(BLOCK_HASH_PATTERN, "");
-}
-
-/** 自动区块的「内层正文」：第一行是内容哈希，后面是真正的内容。 */
-export function hashedBlockBody(body: string): string {
-  const normalized = stripTrailingNewlines(body);
-  return "<!-- avw:auto:hash=" + sha256(normalized) + " -->\n" + normalized;
-}
-
-/** 渲染带哈希的自动区块（含首尾标记）：区块内部第一行记录内容哈希。 */
+/** 渲染带哈希的自动区块（含首尾标记）：由 renderAutoBlock 原生写入单层哈希，避免双重套壳。 */
 export function renderHashedAutoBlock(name: string, body: string): string {
-  return renderAutoBlock(name, hashedBlockBody(body));
+  return renderAutoBlock(name, body);
 }
 
-/** 判断已有自动区块是否被人手改过：哈希与内容不一致即视为改过。 */
-export function autoBlockDrifted(body: string): boolean {
+export type AutoBlockDriftState = "clean" | "missing-hash" | "drifted";
+
+/** 检查自动区块防篡改哈希：缺失哈希或哈希不符均视为异常，只有明确匹配才放行。 */
+export function inspectAutoBlockDrift(body: string): AutoBlockDriftState {
   const recorded = readBlockHash(body);
-  if (!recorded) return false;
-  return sha256(stripTrailingNewlines(stripBlockHash(body))) !== recorded;
+  if (!recorded) return "missing-hash";
+  return sha256(stripTrailingNewlines(stripBlockHash(body))) === recorded ? "clean" : "drifted";
+}
+
+/** 判断已有自动区块是否被人手改过：存在哈希且与正文不符才视为改过（缺哈希由刷新补写）。 */
+export function autoBlockDrifted(body: string): boolean {
+  return inspectAutoBlockDrift(body) === "drifted";
 }
 
 /* ------------------------------ 素材状态 ------------------------------ */
@@ -187,6 +296,547 @@ export interface MaterialIndex {
    * 两套编号并用不是推荐用法，出现时给出重复身份诊断，状态仍取索引中的最后一条。
    */
   identityConflicts: Array<{ canonicalKey: string; identityKeys: string[] }>;
+  /**
+   * 规范身份键 → 当前可预览的项目相对媒体路径（POSIX）。
+   * 只放真实存在的文件；没有本地素材时键不存在，渲染端只输出文字占位。
+   */
+  previewPaths: Map<string, string>;
+  /**
+   * Step 2 声明的 `@token` → 唯一绑定的具体媒体文件项目相对路径（POSIX，例如 `02_世界设定/_媒体/场景/...jpg`）。
+   * 仅当文件在磁盘上真实存在时收录。
+   */
+  tokenFilePaths?: Map<string, string>;
+  /**
+   * Step 2 声明的 `@token` → 尚未落盘的预留槽位说明（如前序镜头视频尾帧截图预留位）。
+   * 一旦对应图片文件真实落盘并进入 `tokenFilePaths`，渲染端自动优先输出真实文件链接。
+   */
+  tokenPendingNotes?: Map<string, string>;
+  /**
+   * 素材记录（`素材记录/*.md`）中绑定 `@token` 对应已启用候选的 `known_defects` / `已知瑕疵`。
+   */
+  tokenKnownDefects?: Map<string, string[]>;
+  /**
+   * Step 2（`02_世界设定/*.md`）中绑定 `@token` 的 `画面中必须避免的内容` / `重要纠偏` 条目。
+   */
+  step2AssetDefects?: Map<string, string[]>;
+}
+
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === "string" ? item.trim() : ""))
+    .filter((item) => item.length > 0);
+}
+
+function appendUniqueItems(map: Map<string, string[]>, key: string, items: readonly string[]): void {
+  if (!key || items.length === 0) return;
+  const list = map.get(key) ?? [];
+  for (const item of items) {
+    const trimmed = item.trim();
+    if (trimmed && !list.includes(trimmed)) list.push(trimmed);
+  }
+  if (list.length > 0) map.set(key, list);
+}
+
+interface ParsedMediaRawDefects {
+  identityKey: string;
+  canonicalKey: string;
+  objectId: string;
+  displayName: string;
+  category: string;
+  currentSelection?: string;
+  recordDefects: string[];
+  candidates: Array<{
+    fileName: string;
+    subtag?: string;
+    selected: boolean;
+    rejected: boolean;
+    defects: string[];
+  }>;
+  activeVariants: MediaVariantEntry[];
+}
+
+function parseRawMediaDefects(content: string): ParsedMediaRawDefects | null {
+  const normalized = normalizeLf(content);
+  if (!normalized.startsWith("---\n")) return null;
+  const endMatch = normalized.slice(4).match(/\n---(?:\n|$)/u);
+  if (!endMatch || endMatch.index === undefined) return null;
+  const end = 4 + endMatch.index;
+  let data: Record<string, unknown>;
+  try {
+    const parsed = parseYaml<unknown>(normalized.slice(4, end));
+    if (!parsed || typeof parsed !== "object") return null;
+    data = parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const identityKey = typeof data["身份键"] === "string" ? data["身份键"].trim() : "";
+  if (!identityKey) return null;
+  const objectId = typeof data["对象编号"] === "string" ? data["对象编号"].trim() : "";
+  const displayName = typeof data["展示名"] === "string" ? data["展示名"].trim() : objectId;
+  const category = typeof data["类别"] === "string" ? data["类别"].trim() : "";
+  const rawSelection = typeof data["当前选用"] === "string" ? data["当前选用"].trim() : "";
+  const currentSelection =
+    rawSelection && rawSelection !== "未选" && !/^已启用\s*\d+\s*张视角图/u.test(rawSelection)
+      ? rawSelection
+      : undefined;
+  const recordDefects = [
+    ...asStringArray(data["已知瑕疵"]),
+    ...asStringArray(data["known_defects"])
+  ];
+  const rawCandidates = Array.isArray(data["候选"]) ? data["候选"] : [];
+  const candidates = rawCandidates
+    .map((entry) => {
+      if (!entry || typeof entry !== "object") return null;
+      const item = entry as Record<string, unknown>;
+      const fileName = typeof item["文件"] === "string" ? item["文件"].trim() : "";
+      if (!fileName) return null;
+      const subtag = typeof item["子标签"] === "string" ? item["子标签"].trim() : typeof item["subtag"] === "string" ? item["subtag"].trim() : undefined;
+      const selected = item["选用"] === true || item["选用"] === "是" || item["选用"] === "true";
+      const rejected = item["审核"] === "已审不可用" || item["status"] === "rejected";
+      const defects = [...asStringArray(item["已知瑕疵"]), ...asStringArray(item["known_defects"])];
+      return { fileName, ...(subtag ? { subtag } : {}), selected, rejected, defects };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+  const rawVariants = Array.isArray(data["启用清单"]) ? data["启用清单"] : Array.isArray(data["active_variants"]) ? data["active_variants"] : [];
+  const activeVariants: MediaVariantEntry[] = rawVariants
+    .map((entry) => {
+      if (!entry || typeof entry !== "object") return null;
+      const item = entry as Record<string, unknown>;
+      const fileName = typeof item["fileName"] === "string" ? item["fileName"].trim() : typeof item["文件"] === "string" ? item["文件"].trim() : "";
+      if (!fileName) return null;
+      const subtag = typeof item["subtag"] === "string" ? item["subtag"].trim() : typeof item["子标签"] === "string" ? item["子标签"].trim() : undefined;
+      const enabled = item["enabled"] === true || item["启用"] === true || item["启用"] === "是";
+      const rawStatus = typeof item["status"] === "string" ? item["status"].trim() : typeof item["审核"] === "string" ? item["审核"].trim() : "unreviewed";
+      const status: MediaVariantEntry["status"] =
+        rawStatus === "accepted" || rawStatus === "已审可用"
+          ? "accepted"
+          : rawStatus === "rejected" || rawStatus === "已审不可用"
+            ? "rejected"
+            : "unreviewed";
+      const knownDefects = [...asStringArray(item["known_defects"]), ...asStringArray(item["已知瑕疵"])];
+      return {
+        fileName,
+        ...(subtag ? { subtag } : {}),
+        enabled,
+        status,
+        ...(knownDefects.length > 0 ? { known_defects: knownDefects } : {})
+      } satisfies MediaVariantEntry;
+    })
+    .filter((entry): entry is MediaVariantEntry => entry !== null);
+
+  return {
+    identityKey,
+    canonicalKey: identityKey,
+    objectId,
+    displayName,
+    category,
+    ...(currentSelection ? { currentSelection } : {}),
+    recordDefects,
+    candidates,
+    activeVariants
+  };
+}
+
+/**
+ * 明确表达禁止/排除意图的标记词。
+ * 故意不包含裸「无」或「规避」，避免把「左半区参考图虽无头」「注意景别规避」等中性/正向描述误判为负面约束。
+ */
+const EXPLICIT_PROHIBITION_PATTERN =
+  /严禁|禁止|不得|切忌|切勿|不要|避免|绝不|不能|不可|不许|不准|不出现|不拍|不带入|不沿用|不混用|不含|排除|去除|杜绝|屏蔽|剔除|避开|勿|切莫|莫要|莫将|莫把/u;
+
+/**
+ * 正向要求、背景说明或小标题/元标签特征（在没有明确禁止词时绝不作为负面约束收录）。
+ */
+const POSITIVE_OR_META_CLAUSE_PATTERN =
+  /(?:必须|须|应该|需要|应当|要求|保持|保留|仅拆用|仅提|仅可|仅用|直接摆|一律按|注意|参考图|剧本第|正片|所有镜头|对应年龄|阶段[一二三四五六]|第\s*\d+\s*场|避坑|交接|统一|分拆|避让|提醒|说明|锁具|动作|以.*为准|虽|但|因此|所以|如果|若|即可|为主)/u;
+
+const SENTENCE_DELIMITERS = new Set(["。", "；", ";"]);
+const COMMA_DELIMITERS = new Set(["，", ","]);
+const LIST_DELIMITERS = new Set(["、", "，", "；", ";", "。"]);
+
+function hasExplicitProhibition(text: string): boolean {
+  return EXPLICIT_PROHIBITION_PATTERN.test(text);
+}
+
+function splitByDelimitersOutsideParens(raw: string, delimiters: ReadonlySet<string>): string[] {
+  const cleaned = raw.replace(/\*\*/gu, "").replace(/`/gu, "").trim();
+  if (!cleaned) return [];
+  const parts: string[] = [];
+  let buf = "";
+  let parenDepth = 0;
+  for (const ch of cleaned) {
+    if (ch === "（" || ch === "(") {
+      parenDepth += 1;
+      buf += ch;
+    } else if (ch === "）" || ch === ")") {
+      parenDepth = Math.max(0, parenDepth - 1);
+      buf += ch;
+    } else if (parenDepth === 0 && delimiters.has(ch)) {
+      const item = buf.trim().replace(/[。；;，、]+$/u, "");
+      if (item.length > 0) parts.push(item);
+      buf = "";
+    } else {
+      buf += ch;
+    }
+  }
+  const tail = buf.trim().replace(/[。；;，、]+$/u, "");
+  if (tail.length > 0) parts.push(tail);
+  return parts;
+}
+
+function stripLeadingConjunction(clause: string): string {
+  return clause.replace(/^(?:但|但是|可是|不过|然而|因此|所以|且|并且|并|而且)\s*/u, "").trim();
+}
+
+/**
+ * 从自由叙述（如 `禁止变化`、`重要纠偏`、避坑说明子列表）中仅提取明确禁止/排除子句；
+ * 若句子由「中性/正向前半句 + 禁止后半句」组成，只保留禁止半句；
+ * 若两半句皆无明确禁止意图（例如 `左半区参考图虽无头，正片所有镜头必须保持完整头部`），整句丢弃。
+ */
+function extractProhibitiveClauses(raw: string): string[] {
+  const results: string[] = [];
+  for (const sentence of splitByDelimitersOutsideParens(raw, SENTENCE_DELIMITERS)) {
+    if (!hasExplicitProhibition(sentence)) continue;
+    const commaParts = splitByDelimitersOutsideParens(sentence, COMMA_DELIMITERS);
+    if (commaParts.length <= 1) {
+      const candidate = stripLeadingConjunction(sentence);
+      if (candidate.length > 0 && candidate.length <= 120) {
+        results.push(candidate);
+      }
+      continue;
+    }
+    for (const part of commaParts) {
+      if (!hasExplicitProhibition(part)) continue;
+      const candidate = stripLeadingConjunction(part);
+      if (candidate.length > 0 && candidate.length <= 120) {
+        results.push(candidate);
+      }
+    }
+  }
+  return results;
+}
+
+/**
+ * 从显式「画面中必须避免的内容 / 必须避免 / 禁止项」短列表中提取负面项：
+ * - 明确禁止句直接保留；
+ * - 简短的纯负面名词短语（如 `塑料花/花圈/香烛/多余民俗供品`、`流动明水`）允许保留；
+ * - 正向要求、背景说明或元标签一律过滤。
+ */
+function extractAvoidListItems(raw: string): string[] {
+  const results: string[] = [];
+  for (const part of splitByDelimitersOutsideParens(raw, LIST_DELIMITERS)) {
+    const candidate = stripLeadingConjunction(part);
+    if (!candidate || candidate.length > 120) continue;
+    if (hasExplicitProhibition(candidate)) {
+      results.push(candidate);
+      continue;
+    }
+    if (candidate.length <= 32 && !POSITIVE_OR_META_CLAUSE_PATTERN.test(candidate)) {
+      results.push(candidate);
+    }
+  }
+  return results;
+}
+
+/**
+ * 从文本中提取版本/候选标签（如 `v002_c02`、`c04`），支持范围（如 `v013_c01～c04`）
+ * 及同句中紧跟在 `v013` 之后的裸 `c01` 自动补全为 `v013_c01`，避免跨版本误绑到 `v002_c01`。
+ * 优先只看括号外标签，避免括号内「正片按 v002_c01 执行」之类说明造成反向跨图串扰。
+ */
+function parseVersionedCandidateTags(text: string): string[] {
+  const cleaned = text.replace(/`/gu, "");
+  const tags: string[] = [];
+  const seen = new Set<string>();
+  const addTag = (tag: string): void => {
+    const lower = tag.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      tags.push(lower);
+    }
+  };
+
+  let currentVersion: string | null = null;
+  const tokenRe = /\b(?:(v\d+)_(c\d+)(?:\s*[～~\-–—]\s*(?:(v\d+)_)?(c\d+))?|(v\d+)|(c\d+)(?:\s*[～~\-–—]\s*(c\d+))?)\b/giu;
+  for (const match of cleaned.matchAll(tokenRe)) {
+    if (match[1] && match[2]) {
+      const ver = match[1].toLowerCase();
+      currentVersion = ver;
+      const startC = match[2].toLowerCase();
+      addTag(`${ver}_${startC}`);
+      if (match[4]) {
+        const endVer = (match[3] ?? ver).toLowerCase();
+        const startNum = Number(startC.slice(1));
+        const endNum = Number(match[4].slice(1));
+        const width = startC.length - 1;
+        if (
+          endVer === ver &&
+          Number.isFinite(startNum) &&
+          Number.isFinite(endNum) &&
+          endNum >= startNum &&
+          endNum - startNum <= 20
+        ) {
+          for (let n = startNum + 1; n <= endNum; n += 1) {
+            addTag(`${ver}_c${String(n).padStart(width, "0")}`);
+          }
+        } else {
+          addTag(`${endVer}_${match[4].toLowerCase()}`);
+        }
+      }
+    } else if (match[5]) {
+      currentVersion = match[5].toLowerCase();
+    } else if (match[6]) {
+      const startC = match[6].toLowerCase();
+      const prefix = currentVersion ? `${currentVersion}_` : "";
+      addTag(`${prefix}${startC}`);
+      if (match[7]) {
+        const startNum = Number(startC.slice(1));
+        const endNum = Number(match[7].slice(1));
+        const width = startC.length - 1;
+        if (
+          Number.isFinite(startNum) &&
+          Number.isFinite(endNum) &&
+          endNum >= startNum &&
+          endNum - startNum <= 20
+        ) {
+          for (let n = startNum + 1; n <= endNum; n += 1) {
+            addTag(`${prefix}c${String(n).padStart(width, "0")}`);
+          }
+        } else {
+          addTag(`${prefix}${match[7].toLowerCase()}`);
+        }
+      }
+    }
+  }
+  return tags;
+}
+
+function extractVersionedCandidateTags(text: string): string[] {
+  const outsideParens = text.replace(/（[^）]*）|\([^)]*\)/gu, " ");
+  const outerTags = parseVersionedCandidateTags(outsideParens);
+  return outerTags.length > 0 ? outerTags : parseVersionedCandidateTags(text);
+}
+
+function pathMatchesCandidateTag(linkedPath: string, tag: string): boolean {
+  if (!linkedPath) return false;
+  const escaped = tag.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, "iu").test(linkedPath);
+}
+
+function tokenUnderscoreAlias(token: string): string | null {
+  const matched = token.match(/^(@[^@\s]+?)(_)?(三视图|场景图|道具图|参考图|风格图|衔接帧)$/u);
+  if (!matched) return null;
+  return matched[2] ? `${matched[1]}${matched[3]}` : `${matched[1]}_${matched[3]}`;
+}
+
+function getTokenMapValue<T>(map: ReadonlyMap<string, T> | undefined, token: string): T | undefined {
+  if (!map) return undefined;
+  const direct = map.get(token);
+  if (direct !== undefined) return direct;
+  const alias = tokenUnderscoreAlias(token);
+  return alias ? map.get(alias) : undefined;
+}
+
+function registerTokenPathWithAlias(map: Map<string, string>, token: string, mediaRel: string): void {
+  if (!map.has(token)) {
+    map.set(token, mediaRel);
+  }
+  const alias = tokenUnderscoreAlias(token);
+  if (alias && !map.has(alias)) {
+    map.set(alias, mediaRel);
+  }
+}
+
+function extractStep2AssetDefects(
+  step2Content: string,
+  tokenFilePaths: ReadonlyMap<string, string>,
+  targetMap: Map<string, string[]>
+): void {
+  const tokenPattern = /@([^@\s，。、；;：:（）()【】\[\]<>《》"'`|]+?(?:三视图|场景图|道具图|参考图|风格图|衔接帧))/gu;
+  const extractTags = (text: string): string[] =>
+    [...unwrapInlineCodeAtTokens(text).matchAll(tokenPattern)].map((match) => "@" + (match[1] ?? ""));
+
+  const allLines = step2Content.split(/\r?\n/u);
+
+  // 1) 单行/表格行精确匹配：行内含明确 @token（兼容反引号包裹）与 重要纠偏 / 画面中必须避免的内容（可带括号注释）
+  for (const rawLine of allLines) {
+    const lineForMatch = unwrapInlineCodeAtTokens(rawLine).replace(/\*\*/gu, "");
+    const tokens = extractTags(lineForMatch);
+    if (tokens.length === 0) continue;
+    const matched =
+      /(重要纠偏|画面中必须避免的内容|必须避免|禁止项)(?:\s*(?:（[^）]*）|\([^)]*\)))?\s*[：:]\s*([^\r\n|]+)/u.exec(
+        lineForMatch
+      );
+    if (!matched) continue;
+    const label = matched[1] ?? "";
+    const snippet = (matched[2] ?? "").trim();
+    if (!snippet) continue;
+    const items = label === "重要纠偏" ? extractProhibitiveClauses(snippet) : extractAvoidListItems(snippet);
+    if (items.length === 0) continue;
+    for (const token of tokens) {
+      appendUniqueItems(targetMap, token, items);
+    }
+  }
+
+  // 1b) 官方道具清单等表格列提取：表头含「画面中必须避免的内容 / 必须避免 / 重要纠偏」列时按行归属到该行 @token
+  for (let i = 0; i + 2 < allLines.length; i += 1) {
+    const headerLine = allLines[i]!.trim();
+    const sepLine = allLines[i + 1]!.trim();
+    if (!headerLine.startsWith("|") || !/^\|(?:\s*:?-{2,}:?\s*\|)+\s*$/u.test(sepLine)) continue;
+    const headers = headerLine
+      .replace(/^\|/u, "")
+      .replace(/\|$/u, "")
+      .split("|")
+      .map((cell) => cell.trim());
+    const avoidColIdx = headers.findIndex((h) => /画面中必须避免的内容|必须避免|重要纠偏/u.test(h));
+    if (avoidColIdx < 0) continue;
+    const isCorrectionCol = /重要纠偏/u.test(headers[avoidColIdx]!);
+    for (let r = i + 2; r < allLines.length; r += 1) {
+      const rowLine = allLines[r]!.trim();
+      if (!rowLine.startsWith("|")) break;
+      const cells = rowLine
+        .replace(/^\|/u, "")
+        .replace(/\|$/u, "")
+        .split("|")
+        .map((cell) => cell.trim());
+      const avoidCell = (cells[avoidColIdx] ?? "").replace(/\*\*/gu, "").trim();
+      if (!avoidCell || /^(?:-|—|无|暂无)$/u.test(avoidCell)) continue;
+      const rowTokens = extractTags(rowLine);
+      if (rowTokens.length === 0) continue;
+      const items = isCorrectionCol ? extractProhibitiveClauses(avoidCell) : extractAvoidListItems(avoidCell);
+      if (items.length === 0) continue;
+      for (const token of rowTokens) {
+        appendUniqueItems(targetMap, token, items);
+      }
+    }
+  }
+
+  // 2) `## <Section>` 段落级提取：仅提取段落本身声明的 @token（兼容反引号包裹的子标签与引用行）
+  const h2Matches = [...step2Content.matchAll(/^##\s+(.+?)\s*$/gmu)];
+  for (let index = 0; index < h2Matches.length; index += 1) {
+    const heading = (h2Matches[index]![1] ?? "").trim();
+    if (
+      heading === "文件用途" ||
+      heading === "季节与基调" ||
+      heading === "下游继承规则" ||
+      heading === "参考资产" ||
+      heading === "场景图用途" ||
+      heading === "参考图版式与用途"
+    ) {
+      continue;
+    }
+    const bodyStart = (h2Matches[index]!.index ?? 0) + h2Matches[index]![0].length;
+    const bodyEnd = h2Matches[index + 1]?.index ?? step2Content.length;
+    const sectionBody = step2Content.slice(bodyStart, bodyEnd);
+
+    const declaredInSection = new Set<string>();
+    for (const line of sectionBody.split(/\r?\n/u)) {
+      const unwrapped = unwrapInlineCodeAtTokens(line);
+      if (
+        /^\s*[-*]?\s*(?:三视图引用|场景图引用|道具图引用|风格图引用|引用标记)\s*[：:]/u.test(unwrapped) ||
+        /^\s*[-*]\s*(?:\*\*[^*]+\*\*\s*[：:]\s*)?@/u.test(unwrapped)
+      ) {
+        for (const token of extractTags(unwrapped)) declaredInSection.add(token);
+      }
+    }
+    if (declaredInSection.size === 0) continue;
+
+    // 找 `画面中必须避免的内容（可带括号说明）` / `必须避免` / `禁止项` / `重要纠偏` / `禁止变化` 行及其紧随的子列表
+    const lines = sectionBody.split(/\r?\n/u);
+    for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+      const line = lines[lineIdx]!;
+      const avoidMatch =
+        /^\s*[-*]\s*\*{0,2}(画面中必须避免的内容|必须避免|禁止项|重要纠偏|禁止变化)(?:\s*(?:（[^）]*）|\([^)]*\)))?(\s*&[^：:]+)?\*{0,2}\s*[：:]\s*(.*)$/u.exec(
+          line
+        );
+      if (!avoidMatch) continue;
+      const fieldLabel = avoidMatch[1] ?? "";
+      const hasExtraSuffix = Boolean(avoidMatch[2]?.trim());
+      const isStrictAvoidList =
+        !hasExtraSuffix && (fieldLabel === "画面中必须避免的内容" || fieldLabel === "必须避免" || fieldLabel === "禁止项");
+      const inlineTail = (avoidMatch[3] ?? "").trim();
+      const collectedInline =
+        inlineTail.length > 0
+          ? isStrictAvoidList
+            ? extractAvoidListItems(inlineTail)
+            : extractProhibitiveClauses(inlineTail)
+          : [];
+
+      // 读取紧邻缩进子项：严禁把加粗小标题/元标签或无禁止词的正向说明收入负面约束
+      const baseIndent = line.search(/\S/u);
+      for (let subIdx = lineIdx + 1; subIdx < lines.length; subIdx += 1) {
+        const subLine = lines[subIdx]!;
+        if (subLine.trim().length === 0) break;
+        const subIndent = subLine.search(/\S/u);
+        if (subIndent <= baseIndent) break;
+        const bulletText = subLine.replace(/^\s*[-*]\s*/u, "").trim();
+        if (!bulletText) continue;
+
+        const bulletTags = extractVersionedCandidateTags(bulletText);
+        const boldHead = /^\*\*([^*]+)\*\*\s*[：:]\s*(.+)$/u.exec(bulletText);
+        const scopedItems: Array<{ text: string; tags: string[] }> = [];
+
+        if (boldHead) {
+          const subHeading = boldHead[1]!.replace(/\*\*/gu, "").replace(/`/gu, "").trim();
+          const body = boldHead[2]!.trim();
+          const cleanBody = body.replace(/\*\*/gu, "").replace(/`/gu, "").trim().replace(/[。；;]+$/u, "");
+          if (cleanBody.length <= 80 && hasExplicitProhibition(cleanBody)) {
+            const combined = `${subHeading}：${cleanBody}`;
+            if (combined.length <= 120) {
+              scopedItems.push({ text: combined, tags: bulletTags });
+            }
+          } else {
+            for (const sentence of splitByDelimitersOutsideParens(body, SENTENCE_DELIMITERS)) {
+              if (!hasExplicitProhibition(sentence)) continue;
+              const sentenceTags = extractVersionedCandidateTags(sentence);
+              const effectiveTags = sentenceTags.length > 0 ? sentenceTags : bulletTags;
+              for (const clause of extractProhibitiveClauses(sentence)) {
+                scopedItems.push({ text: clause, tags: effectiveTags });
+              }
+            }
+          }
+        } else {
+          const cleanLine = bulletText.replace(/\*\*/gu, "").replace(/`/gu, "").trim().replace(/[。；;]+$/u, "");
+          if (
+            isStrictAvoidList &&
+            cleanLine.length > 0 &&
+            cleanLine.length <= 32 &&
+            !hasExplicitProhibition(cleanLine) &&
+            !POSITIVE_OR_META_CLAUSE_PATTERN.test(cleanLine)
+          ) {
+            scopedItems.push({ text: cleanLine, tags: bulletTags });
+          } else {
+            for (const sentence of splitByDelimitersOutsideParens(bulletText, SENTENCE_DELIMITERS)) {
+              if (!hasExplicitProhibition(sentence)) continue;
+              const sentenceTags = extractVersionedCandidateTags(sentence);
+              const effectiveTags = sentenceTags.length > 0 ? sentenceTags : bulletTags;
+              for (const clause of extractProhibitiveClauses(sentence)) {
+                scopedItems.push({ text: clause, tags: effectiveTags });
+              }
+            }
+          }
+        }
+
+        for (const entry of scopedItems) {
+          for (const token of declaredInSection) {
+            if (entry.tags.length > 0) {
+              const linkedPath = tokenFilePaths.get(token)?.toLowerCase() ?? "";
+              const matchesAnyTag = entry.tags.some((tag) => pathMatchesCandidateTag(linkedPath, tag));
+              if (!matchesAnyTag) continue;
+            }
+            appendUniqueItems(targetMap, token, [entry.text]);
+          }
+        }
+      }
+
+      if (collectedInline.length > 0) {
+        for (const token of declaredInSection) {
+          appendUniqueItems(targetMap, token, collectedInline);
+        }
+      }
+    }
+  }
 }
 
 export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIndex> {
@@ -208,7 +858,255 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
   const identityConflicts = [...canonicalIdentities.entries()]
     .filter(([, identityKeys]) => identityKeys.length > 1)
     .map(([canonicalKey, identityKeys]) => ({ canonicalKey, identityKeys }));
-  return { records, canonicalRecords, identityConflicts };
+
+  // 预览路径在异步加载阶段一次性算好，渲染函数保持同步且可重复。
+  // 优先当前选用；没有选用时取最新的已下载候选。已清理（pruned）的候选不生成链接。
+  const previewPaths = new Map<string, string>();
+  for (const [canonicalKey, record] of canonicalRecords) {
+    const primary = primaryMediaCandidate(record);
+    const rest = record.candidates
+      .filter((candidate) => candidate !== primary && candidate.downloadStatus === "downloaded")
+      .sort((left, right) => right.version - left.version || right.candidate - left.candidate);
+    for (const candidate of primary ? [primary, ...rest] : rest) {
+      const filePath = await resolveMediaFilePath(projectRoot, record.identity, candidate, record.candidates);
+      if (!filePath) continue;
+      previewPaths.set(canonicalKey, toPosix(path.relative(projectRoot, filePath)));
+      break;
+    }
+  }
+  const tokenFilePaths = new Map<string, string>();
+  const tokenPendingNotes = new Map<string, string>();
+  const step2AssetDefects = new Map<string, string[]>();
+  const step2Dir = path.join(projectRoot, STEP_DIR_BY_NUMBER[2]);
+  const step2Contents: string[] = [];
+  if (await fs.pathExists(step2Dir)) {
+    const step2Files = (await fs.readdir(step2Dir)).filter((name) => name.endsWith(".md")).sort();
+    for (const file of step2Files) {
+      const step2Rel = toPosix(path.join(STEP_DIR_BY_NUMBER[2], file));
+      const step2Content = await fs.readFile(path.join(step2Dir, file), "utf8");
+      step2Contents.push(step2Content);
+      for (const [token, mediaRel] of extractDeclaredTokenFileLinks(step2Content, step2Rel)) {
+        if (await fs.pathExists(path.join(projectRoot, ...mediaRel.split("/")))) {
+          registerTokenPathWithAlias(tokenFilePaths, token, mediaRel);
+        }
+      }
+      for (const [token, pendingNote] of extractDeclaredTokenPendingNotes(step2Content)) {
+        if (!tokenPendingNotes.has(token)) {
+          tokenPendingNotes.set(token, pendingNote);
+        }
+      }
+    }
+    for (const step2Content of step2Contents) {
+      extractStep2AssetDefects(step2Content, tokenFilePaths, step2AssetDefects);
+    }
+  }
+
+  // 扫描 Step 5 专属衔接帧目录（05_视频提示词/_衔接帧/）中的 .md 声明与 transition 素材记录
+  const transitionDir = path.join(projectRoot, ...TRANSITION_FRAMES_DIR.split("/"));
+  const transitionImageFiles: string[] = [];
+  if (await fs.pathExists(transitionDir)) {
+    const entries = (await fs.readdir(transitionDir, { withFileTypes: true })).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      if (entry.name.endsWith(".md")) {
+        const mdRel = toPosix(path.posix.join(TRANSITION_FRAMES_DIR, entry.name));
+        const mdContent = await fs.readFile(path.join(transitionDir, entry.name), "utf8");
+        for (const [token, mediaRel] of extractDeclaredTokenFileLinks(mdContent, mdRel)) {
+          if (tokenFilePaths.has(token)) continue;
+          if (await fs.pathExists(path.join(projectRoot, ...mediaRel.split("/")))) {
+            tokenFilePaths.set(token, mediaRel);
+          }
+        }
+        for (const [token, pendingNote] of extractDeclaredTokenPendingNotes(mdContent)) {
+          if (!tokenPendingNotes.has(token)) {
+            tokenPendingNotes.set(token, pendingNote);
+          }
+        }
+      } else if (/\.(?:jpg|jpeg|png|webp|gif|bmp)$/iu.test(entry.name)) {
+        transitionImageFiles.push(entry.name);
+      }
+    }
+  }
+
+  // 优先用素材记录中的 transition / 角色 / 场景 / 道具 已启用子标签补齐 tokenFilePaths（不覆盖 Step 2 显式路径）
+  for (const [canonicalKey, record] of canonicalRecords) {
+    const category = record.identity.category as string;
+    const extRecord = record as MediaRecord & { active_variants?: MediaVariantEntry[] };
+    for (const variant of extRecord.active_variants ?? []) {
+      if (!variant.enabled || variant.status === "rejected" || !variant.subtag) continue;
+      const matchedCand = record.candidates.find((c) => c.fileName === variant.fileName);
+      if (!matchedCand) continue;
+      const resolved = await resolveMediaFilePath(projectRoot, record.identity, matchedCand, record.candidates);
+      if (resolved) {
+        registerTokenPathWithAlias(tokenFilePaths, variant.subtag, toPosix(path.relative(projectRoot, resolved)));
+      }
+    }
+    for (const cand of record.candidates) {
+      const extCand = cand as typeof cand & { subtag?: string };
+      if (!extCand.subtag || cand.reviewStatus === "rejected") continue;
+      if (!cand.selected && record.currentSelection !== cand.fileName) continue;
+      const resolved = await resolveMediaFilePath(projectRoot, record.identity, cand, record.candidates);
+      if (resolved) {
+        registerTokenPathWithAlias(tokenFilePaths, extCand.subtag, toPosix(path.relative(projectRoot, resolved)));
+      }
+    }
+
+    if (category !== "transition") continue;
+    const previewRel = previewPaths.get(canonicalKey);
+    if (!previewRel) continue;
+    const rawBase = record.identity.objectId.replace(/^参考[:：]/u, "").trim();
+    if (rawBase) {
+      registerTokenPathWithAlias(tokenFilePaths, rawBase.endsWith("衔接帧") ? `@${rawBase}` : `@${rawBase}衔接帧`, previewRel);
+    }
+  }
+
+  for (const fileName of transitionImageFiles) {
+    const relPath = toPosix(path.posix.join(TRANSITION_FRAMES_DIR, fileName));
+    const parsed = parseMediaFileName(fileName);
+    const stem = path.posix.basename(fileName, path.posix.extname(fileName));
+    const candidateTokens: string[] = [];
+    if (parsed) {
+      const obj = parsed.objectId;
+      candidateTokens.push(obj.endsWith("衔接帧") ? `@${obj}` : `@${obj}衔接帧`);
+      if (parsed.purpose) {
+        if (parsed.purpose === "衔接帧") {
+          candidateTokens.push(`@${obj}_衔接帧`);
+        } else if (parsed.purpose.endsWith("衔接帧")) {
+          candidateTokens.push(`@${obj}_${parsed.purpose}`, `@${parsed.purpose}`);
+        } else if (parsed.purpose.endsWith("参考图")) {
+          candidateTokens.push(`@${obj}_${parsed.purpose}`);
+        }
+      }
+    } else {
+      candidateTokens.push(
+        stem.endsWith("衔接帧") || stem.endsWith("参考图") ? `@${stem}` : `@${stem}衔接帧`
+      );
+    }
+    for (const token of candidateTokens) {
+      if (!tokenFilePaths.has(token)) {
+        tokenFilePaths.set(token, relPath);
+      }
+    }
+  }
+
+  // 收集素材记录中的 known_defects / 已知瑕疵（兼容 Worker 2 扩展字段及原始 frontmatter）
+  const tokenKnownDefects = new Map<string, string[]>();
+  const fileKnownDefects = new Map<string, string[]>();
+  const objectKnownDefects: ParsedMediaRawDefects[] = [];
+
+  for (const record of canonicalRecords.values()) {
+    const extRecord = record as MediaRecord & { active_variants?: MediaVariantEntry[]; known_defects?: string[] };
+    for (const candidate of record.candidates) {
+      const extCand = candidate as typeof candidate & { subtag?: string; known_defects?: string[] };
+      const defects = extCand.known_defects ?? [];
+      if (defects.length === 0 || candidate.reviewStatus === "rejected") continue;
+      const isEnabled =
+        candidate.selected ||
+        record.currentSelection === candidate.fileName ||
+        (extRecord.active_variants?.some((v) => v.fileName === candidate.fileName && v.enabled && v.status !== "rejected") ?? false);
+      if (extCand.subtag && isEnabled) {
+        appendUniqueItems(tokenKnownDefects, extCand.subtag, defects);
+      }
+      if (isEnabled || !record.currentSelection) {
+        appendUniqueItems(fileKnownDefects, candidate.fileName, defects);
+      }
+    }
+    for (const variant of extRecord.active_variants ?? []) {
+      if (!variant.enabled || variant.status === "rejected" || !variant.known_defects?.length) continue;
+      if (variant.subtag) appendUniqueItems(tokenKnownDefects, variant.subtag, variant.known_defects);
+      appendUniqueItems(fileKnownDefects, variant.fileName, variant.known_defects);
+    }
+  }
+
+  const recordsRoot = path.join(projectRoot, mediaRecordsDirectory);
+  if (await fs.pathExists(recordsRoot)) {
+    const recordEntries = await fs.readdir(recordsRoot, { withFileTypes: true });
+    for (const entry of recordEntries) {
+      if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name === mediaRecordGuideFileName) continue;
+      const rawContent = await fs.readFile(path.join(recordsRoot, entry.name), "utf8");
+      const parsed = parseRawMediaDefects(rawContent);
+      if (!parsed) continue;
+      objectKnownDefects.push(parsed);
+      for (const candidate of parsed.candidates) {
+        if (candidate.defects.length === 0 || candidate.rejected) continue;
+        const isEnabled =
+          candidate.selected ||
+          parsed.currentSelection === candidate.fileName ||
+          parsed.activeVariants.some((v) => v.fileName === candidate.fileName && v.enabled && v.status !== "rejected");
+        if (candidate.subtag && isEnabled) {
+          appendUniqueItems(tokenKnownDefects, candidate.subtag, candidate.defects);
+        }
+        if (isEnabled || !parsed.currentSelection) {
+          appendUniqueItems(fileKnownDefects, candidate.fileName, candidate.defects);
+        }
+      }
+      for (const variant of parsed.activeVariants) {
+        if (!variant.enabled || variant.status === "rejected" || !variant.known_defects?.length) continue;
+        if (variant.subtag) appendUniqueItems(tokenKnownDefects, variant.subtag, variant.known_defects);
+        appendUniqueItems(fileKnownDefects, variant.fileName, variant.known_defects);
+      }
+    }
+  }
+
+  // 把 tokenFilePaths 对应的具体文件瑕疵映射到 @token
+  for (const [token, mediaRel] of tokenFilePaths) {
+    const base = path.posix.basename(mediaRel);
+    const byFile = fileKnownDefects.get(base);
+    if (byFile) {
+      appendUniqueItems(tokenKnownDefects, token, byFile);
+    }
+  }
+  // 同时把基础资产名（如 @老陈三视图 / @旧药瓶道具图）与素材记录对象匹配
+  for (const parsed of objectKnownDefects) {
+    const enabledCandidateDefects = parsed.candidates
+      .filter((c) => !c.rejected && (c.selected || parsed.currentSelection === c.fileName))
+      .flatMap((c) => c.defects);
+    const allDefects = [...parsed.recordDefects, ...enabledCandidateDefects];
+    if (allDefects.length === 0) continue;
+    const suffix =
+      parsed.category === "角色"
+        ? "三视图"
+        : parsed.category === "场景"
+          ? "场景图"
+          : parsed.category === "道具"
+            ? "道具图"
+            : "";
+    if (suffix) {
+      const shortObj = parsed.displayName.replace(/^(?:道具|角色|场景)-\d+_/u, "");
+      if (shortObj) appendUniqueItems(tokenKnownDefects, `@${shortObj}${suffix}`, allDefects);
+      if (parsed.objectId) appendUniqueItems(tokenKnownDefects, `@${parsed.objectId}${suffix}`, allDefects);
+    }
+  }
+
+  return {
+    records,
+    canonicalRecords,
+    identityConflicts,
+    previewPaths,
+    tokenFilePaths,
+    tokenPendingNotes,
+    tokenKnownDefects,
+    step2AssetDefects
+  };
+}
+
+/**
+ * 受控的只读预览区块。放在 04/05 生成文件末尾，不计入 Step 4 三块 / Step 5 五块合同。
+ * 没有真实文件时只输出文字，不产生任何指向不存在文件的链接。
+ */
+function mediaPreviewBlock(index: MaterialIndex, canonicalKey: string, relPath: string, label: string): string[] {
+  const preview = index.previewPaths?.get(canonicalKey);
+  return [
+    "## 媒体预览",
+    "",
+    preview
+      ? "![" + label + "](" + relativeLink(relPath, preview) + ")"
+      : "> 暂无本地已下载素材：把手动下载的素材用 `media ingest` 收编，或完成平台下载并选用后重新整理内容树，这里会出现预览。",
+    "",
+    "> 本区块由 content assemble 自动维护，只是只读预览，不是素材事实源；审核与选用以「素材记录/」为准。"
+  ];
 }
 
 function recordState(record: MediaRecord | undefined): string | null {
@@ -243,13 +1141,16 @@ function keyframeSummaryText(index: MaterialIndex, shot: ContentTreeShot): strin
 }
 
 /** 总表「本轮待看事项」：只列自动可判的缺口，人工判断写在人工摘要区块。 */
-function pendingHints(index: MaterialIndex, shot: ContentTreeShot): string {
+function pendingHints(index: MaterialIndex, shot: ContentTreeShot, keyframeMode: KeyframeMode = "all"): string {
   const hints: string[] = [];
   if (shot.storyboards.length === 0) hints.push("还没有分镜");
   if (!shot.assembly.text) hints.push("整镜正文未拼装");
   const keyframes = shotKeyframeIds(shot);
-  if (keyframes.length === 0) hints.push("没有关键帧");
-  else if (keyframes.some((id) => keyframeStatusText(index, shot, id) !== SELECTED_LABEL)) hints.push("关键帧待选定");
+  if (keyframes.length === 0) {
+    if (keyframeMode === "all") hints.push("没有关键帧");
+  } else if (keyframes.some((id) => keyframeStatusText(index, shot, id) !== SELECTED_LABEL)) {
+    hints.push("关键帧待选定");
+  }
   if (videoStatusText(index, shot) !== SELECTED_LABEL) hints.push("视频待选定");
   if (!shot.document.displayName) hints.push("缺展示名");
   return hints.length > 0 ? hints.join("、") : "—";
@@ -259,28 +1160,44 @@ function pendingHints(index: MaterialIndex, shot: ContentTreeShot): string {
 
 export function orderedShots(tree: ContentTree): ContentTreeShot[] {
   return [...tree.shots].sort((left, right) => {
-    const leftOrder = left.document.watchOrder ?? left.document.shotNumber;
-    const rightOrder = right.document.watchOrder ?? right.document.shotNumber;
+    const leftOrder = left.document.watchOrder !== null ? left.document.watchOrder * 100 : shotSortKey(left.shotId);
+    const rightOrder = right.document.watchOrder !== null ? right.document.watchOrder * 100 : shotSortKey(right.shotId);
     if (leftOrder !== rightOrder) return leftOrder - rightOrder;
-    return left.shotId.localeCompare(right.shotId);
+    return shotSortKey(left.shotId) - shotSortKey(right.shotId) || left.shotId.localeCompare(right.shotId);
   });
 }
 
 function watchOrderLabel(shot: ContentTreeShot): string {
-  return String(shot.document.watchOrder ?? shot.document.shotNumber);
+  if (shot.document.watchOrder !== null) return String(shot.document.watchOrder);
+  const stripped = shot.shotId.replace(/^shot-0*/u, "");
+  return stripped.length > 0 ? stripped : String(shot.document.shotNumber);
+}
+
+function resolvedOrderLabels(shots: readonly ContentTreeShot[]): string[] {
+  const raw = shots.map((shot) => watchOrderLabel(shot));
+  const hasDuplicates = new Set(raw).size !== raw.length;
+  return hasDuplicates ? shots.map((_, idx) => String(idx + 1)) : raw;
 }
 
 /** 00_镜头总表.md 的自动区块内容：一行一镜。 */
-export function renderShotOverviewBody(tree: ContentTree, index: MaterialIndex): string {
+export function renderShotOverviewBody(
+  tree: ContentTree,
+  index: MaterialIndex,
+  options?: { keyframeMode?: KeyframeMode }
+): string {
+  const keyframeMode = options?.keyframeMode ?? "all";
   const lines = [
     "| 顺序 | 镜头 | 所属场与组 | 内容 | 目标时长 | 分镜数 | 关键帧 | 视频 | 本轮待看事项 | 打开 |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
   ];
-  for (const shot of orderedShots(tree)) {
+  const sorted = orderedShots(tree);
+  const orderLabels = resolvedOrderLabels(sorted);
+  for (let i = 0; i < sorted.length; i += 1) {
+    const shot = sorted[i]!;
     lines.push(
       "| " +
         [
-          watchOrderLabel(shot),
+          orderLabels[i]!,
           shotLabel(shot),
           sceneDirectoryName(shot.sceneId) + " / " + shotGroupDirectoryName(shot.groupId),
           tableCell(singleLine(shot.document.displayName) || "（未写展示名）"),
@@ -288,7 +1205,7 @@ export function renderShotOverviewBody(tree: ContentTree, index: MaterialIndex):
           String(shot.storyboards.length),
           tableCell(keyframeSummaryText(index, shot)),
           tableCell(videoStatusText(index, shot)),
-          tableCell(pendingHints(index, shot)),
+          tableCell(pendingHints(index, shot, keyframeMode)),
           "[打开](" + relativeLink(tree.shotOverviewRelPath, shot.relPath) + ")"
         ].join(" | ") +
         " |"
@@ -354,15 +1271,21 @@ export function renderSceneGroupTable(scene: ContentTreeScene, tree: ContentTree
 export function renderGroupShotTable(group: ContentTreeGroup, tree: ContentTree): string {
   const lines = ["| 顺序 | 镜头 | 内容 | 分镜数 | 打开 |", "| --- | --- | --- | --- | --- |"];
   const shots = [...group.shots].sort((left, right) => {
-    const leftOrder = left.document.watchOrder ?? left.document.shotNumber;
-    const rightOrder = right.document.watchOrder ?? right.document.shotNumber;
-    return leftOrder - rightOrder || left.shotId.localeCompare(right.shotId);
+    const leftOrder = left.document.watchOrder !== null ? left.document.watchOrder * 100 : shotSortKey(left.shotId);
+    const rightOrder = right.document.watchOrder !== null ? right.document.watchOrder * 100 : shotSortKey(right.shotId);
+    return (
+      leftOrder - rightOrder ||
+      shotSortKey(left.shotId) - shotSortKey(right.shotId) ||
+      left.shotId.localeCompare(right.shotId)
+    );
   });
-  for (const shot of shots) {
+  const orderLabels = resolvedOrderLabels(shots);
+  for (let i = 0; i < shots.length; i += 1) {
+    const shot = shots[i]!;
     lines.push(
       "| " +
         [
-          watchOrderLabel(shot),
+          orderLabels[i]!,
           shotLabel(shot),
           tableCell(singleLine(shot.document.displayName) || "（未写展示名）"),
           String(shot.storyboards.length),
@@ -426,26 +1349,38 @@ export function renderShotSegments(shot: ContentTreeShot): string {
 
 /* ------------------------------ 参考资产 ------------------------------ */
 
+function isPlaceholderKeyframePrompt(prompt: string | null | undefined): boolean {
+  if (!prompt) return true;
+  const trimmed = unwrapFencedBlock(prompt).trim();
+  if (trimmed.length === 0) return true;
+  return /^(?:（?本段关键帧(?:图片)?(?:可复制)?提示词尚未写）?|（?尚未写）?)$/u.test(trimmed);
+}
+
 export function shotReferenceAssets(shot: ContentTreeShot): ReferenceAssetToken[] {
   const tokens: ReferenceAssetToken[] = [];
   const seen = new Set<string>();
-  // 镜头汇总原文里只有元信息与人工区块（视频提示词前段/后段）算「输入」；
-  // 三个自动区块是渲染输出，里面的 @ 提及顺序会随刷新漂移，剔除它们整理才是幂等的。
-  let summarySource = shot.document.raw;
-  for (const blockName of [BLOCK.shotSegmentDigest, BLOCK.shotImagePrompts, BLOCK.shotSegments]) {
-    const blockBody = getContentBlockBody(summarySource, blockName);
-    if (blockBody !== null) summarySource = summarySource.replace(blockBody, "");
+  // 严格限定抽取源：只扫描视频提示词前段、有序分镜视频提示词片段、视频提示词后段、以及非占位关键帧提示词；
+  // 绝不扫描 shot.document.raw 或 storyboard.document.raw（避免误抓参考表、剧本对照、共同要求中的禁用资产）。
+  const orderedStoryboards = [...shot.storyboards].sort(
+    (left, right) => left.document.storyboardNumber - right.document.storyboardNumber
+  );
+  const sources: string[] = [unwrapFencedBlock(shot.document.promptBefore)];
+  for (const storyboard of orderedStoryboards) {
+    sources.push(unwrapFencedBlock(storyboard.document.videoPromptSegment));
   }
-  const sources: string[] = [summarySource];
-  for (const storyboard of shot.storyboards) {
-    sources.push(storyboard.document.bodySection);
-    sources.push(storyboard.document.videoPromptSegment ?? "");
+  sources.push(unwrapFencedBlock(shot.document.promptAfter));
+  for (const storyboard of orderedStoryboards) {
     for (const keyframe of storyboard.document.keyframes) {
-      sources.push(keyframe.prompt ?? "");
+      if (!isPlaceholderKeyframePrompt(keyframe.prompt)) {
+        sources.push(unwrapFencedBlock(keyframe.prompt));
+      }
+      if (!isPlaceholderKeyframePrompt(keyframe.copyablePrompt)) {
+        sources.push(unwrapFencedBlock(keyframe.copyablePrompt));
+      }
     }
   }
   for (const source of sources) {
-    for (const token of extractReferenceAssets(source)) {
+    for (const token of extractBoundReferenceAssetsWithEntityRefs(source, { step: 5, excludeSections: true })) {
       if (seen.has(token.token)) continue;
       seen.add(token.token);
       tokens.push(token);
@@ -454,11 +1389,299 @@ export function shotReferenceAssets(shot: ContentTreeShot): ReferenceAssetToken[
   return tokens;
 }
 
+function storyboardOwnReferenceAssets(
+  storyboard: ContentTreeShot["storyboards"][number]
+): ReferenceAssetToken[] {
+  const promptSources: string[] = [unwrapFencedBlock(storyboard.document.videoPromptSegment)];
+  for (const keyframe of storyboard.document.keyframes) {
+    if (!isPlaceholderKeyframePrompt(keyframe.prompt)) {
+      promptSources.push(unwrapFencedBlock(keyframe.prompt));
+    }
+    if (!isPlaceholderKeyframePrompt(keyframe.copyablePrompt)) {
+      promptSources.push(unwrapFencedBlock(keyframe.copyablePrompt));
+    }
+  }
+  const directTokens = extractBoundReferenceAssetsWithEntityRefs(promptSources.join("\n\n"), { step: 4, excludeSections: true });
+  if (directTokens.length > 0) return directTokens;
+  return extractBoundReferenceAssetsWithEntityRefs(storyboard.document.bodySection, { step: 4, excludeSections: true });
+}
+
+/* ------------------------------ 负面约束与画布执行卡 ------------------------------ */
+
+function normalizeNegativeKey(line: string): string {
+  return line
+    .replace(/^\s*(?:[-*]|\d+\.)\s*/u, "")
+    .replace(/^(?:排除|避免)\s*[：:]\s*/u, "")
+    .replace(/[“”]/gu, '"')
+    .replace(/[‘’]/gu, "'")
+    .replace(/`/gu, "")
+    .replace(/\s+/gu, "")
+    .replace(/[。；;]+$/u, "")
+    .toLowerCase();
+}
+
+function splitNegativeItemsOutsideParens(raw: string): string[] {
+  const cleaned = raw.replace(/\*\*/gu, "").trim();
+  if (!cleaned) return [];
+  const items: string[] = [];
+  let buf = "";
+  let parenDepth = 0;
+  for (const ch of cleaned) {
+    if (ch === "（" || ch === "(") {
+      parenDepth += 1;
+      buf += ch;
+    } else if (ch === "）" || ch === ")") {
+      parenDepth = Math.max(0, parenDepth - 1);
+      buf += ch;
+    } else if (parenDepth === 0 && (ch === "、" || ch === "，" || ch === "；" || ch === ";")) {
+      const item = buf.trim().replace(/[。；;]+$/u, "");
+      if (item.length > 0) items.push(item);
+      buf = "";
+    } else {
+      buf += ch;
+    }
+  }
+  const tail = buf.trim().replace(/[。；;]+$/u, "");
+  if (tail.length > 0) items.push(tail);
+  return items;
+}
+
+function extractCommonSectionNegativeItems(rawShotContent: string): string[] {
+  const sectionMatch = /^##\s+六[、.．]?\s*共同要求[^\r\n]*\r?\n([\s\S]*?)(?=^#{1,2}\s|\*\*整镜生成设置\*\*|$(?![\s\S]))/mu.exec(
+    rawShotContent
+  );
+  if (!sectionMatch) return [];
+  const sectionBody = sectionMatch[1] ?? "";
+  const items: string[] = [];
+  const seen = new Set<string>();
+  const pushItem = (rawItem: string): void => {
+    const cleaned = rawItem.replace(/^排除\s*[：:]\s*/u, "").trim().replace(/[。；;]+$/u, "");
+    if (!cleaned) return;
+    const key = normalizeNegativeKey(cleaned);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    items.push(cleaned);
+  };
+
+  const exclusionPrefixPattern = /(?:平台)?负面(?:约束)?(?:栏)?(?:需|须)?(?:追加)?排除\s*[：:]/gu;
+  for (const line of sectionBody.split(/\r?\n/u)) {
+    let extractedPrefixFromLine = false;
+    exclusionPrefixPattern.lastIndex = 0;
+    for (;;) {
+      const prefixMatch = exclusionPrefixPattern.exec(line);
+      if (!prefixMatch) break;
+      extractedPrefixFromLine = true;
+      const after = line.slice(prefixMatch.index + prefixMatch[0].length);
+      let captured = "";
+      const boldMatch = /^\s*\*\*([\s\S]*?)\*\*/u.exec(after);
+      if (boldMatch) {
+        captured = boldMatch[1] ?? "";
+      } else {
+        let parenDepth = 0;
+        let endIdx = after.length;
+        for (let idx = 0; idx < after.length; idx += 1) {
+          const ch = after[idx]!;
+          if (ch === "（" || ch === "(") {
+            parenDepth += 1;
+          } else if (ch === "）" || ch === ")") {
+            if (parenDepth === 0) {
+              endIdx = idx;
+              break;
+            }
+            parenDepth -= 1;
+          } else if (parenDepth === 0 && (ch === "。" || ch === "；" || ch === ";")) {
+            endIdx = idx;
+            break;
+          }
+        }
+        captured = after.slice(0, endIdx);
+      }
+      for (const item of splitNegativeItemsOutsideParens(captured)) {
+        pushItem(item);
+      }
+    }
+
+    if (!extractedPrefixFromLine && /^\s*[-*]\s+/u.test(line)) {
+      const bullet = line.replace(/^\s*[-*]\s+/u, "").replace(/\*\*/gu, "").trim();
+      const isVisualProhibition = /(?:不拍|不出现|严禁保留|严禁出现|禁止出现|绝不出现|切勿出现|必须避免)/u.test(bullet);
+      const isMetaInstruction = /(?:提示词|正向|否定表达|不写|写入|不让.*模型)/u.test(bullet);
+      if (isVisualProhibition && !isMetaInstruction) {
+        // 去掉 `...不绑定` 子句，避免被禁用的 `@token` 泄漏进负面约束行。
+        const safeClauses = bullet
+          .split(/[；;]/u)
+          .map((c) => c.trim())
+          .filter((c) => c.length > 0 && !/(?:不绑定|禁用|勿绑)/u.test(c) && extractReferenceAssets(c).length === 0);
+        if (safeClauses.length > 0) {
+          pushItem(safeClauses.join("；"));
+        }
+      }
+    }
+  }
+  return items;
+}
+
+export function collectShotNegativeConstraints(
+  shot: ContentTreeShot,
+  index: MaterialIndex
+): ShotNegativeConstraints {
+  const customBlockItems: string[] = [];
+  if (shot.document.customNegatives) {
+    const body = unwrapFencedBlock(shot.document.customNegatives);
+    for (const rawLine of body.split(/\r?\n/u)) {
+      const cleaned = rawLine.replace(/^\s*(?:[-*•]|\d+[.)])\s*/u, "").trim().replace(/[。；;]+$/u, "");
+      if (!cleaned || /^(?:（?(?:无|暂无|待补充)）?)$/u.test(cleaned)) continue;
+      customBlockItems.push(cleaned);
+    }
+  }
+
+  const commonSectionItems = extractCommonSectionNegativeItems(shot.document.raw);
+
+  const assetDefectItems: string[] = [];
+  const assets = shotReferenceAssets(shot);
+  for (const token of assets) {
+    for (const item of getTokenMapValue(index.tokenKnownDefects, token.token) ?? []) {
+      assetDefectItems.push(item);
+    }
+    for (const item of getTokenMapValue(index.step2AssetDefects, token.token) ?? []) {
+      assetDefectItems.push(item);
+    }
+    // 兼容未通过 loadMaterialIndex 构建的测试夹具：若 index.records 含 known_defects/tokenFilePaths 也尝试直取
+    if (!index.tokenKnownDefects) {
+      const mediaPath = getTokenMapValue(index.tokenFilePaths, token.token);
+      const fileName = mediaPath ? path.posix.basename(mediaPath) : undefined;
+      for (const record of index.canonicalRecords.values()) {
+        const extRecord = record as MediaRecord & { active_variants?: MediaVariantEntry[] };
+        for (const candidate of record.candidates) {
+          const extCand = candidate as typeof candidate & { subtag?: string; known_defects?: string[] };
+          if (!extCand.known_defects?.length || candidate.reviewStatus === "rejected") continue;
+          if (extCand.subtag === token.token || (fileName && candidate.fileName === fileName)) {
+            assetDefectItems.push(...extCand.known_defects);
+          }
+        }
+        for (const variant of extRecord.active_variants ?? []) {
+          if (!variant.enabled || variant.status === "rejected" || !variant.known_defects?.length) continue;
+          if (variant.subtag === token.token || (fileName && variant.fileName === fileName)) {
+            assetDefectItems.push(...variant.known_defects);
+          }
+        }
+      }
+    }
+  }
+
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const item of [...customBlockItems, ...commonSectionItems, ...assetDefectItems]) {
+    const key = normalizeNegativeKey(item);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+  }
+
+  return {
+    customBlockItems,
+    commonSectionItems,
+    assetDefectItems,
+    merged
+  };
+}
+
+const CANVAS_SELF_GEN_PATTERN =
+  /【特别注明[^】]*画布[^】]*】|画布(?:上传)?对话(?:自行)?(?:直接)?(?:生成|自生)|由画布[^\r\n。；;]{0,12}(?:生成|自生)|画布(?:直接生成|自生)|按需(?:画布)?(?:占位|自生)/u;
+
+function isCanvasSelfGenKeyframe(
+  shot: ContentTreeShot,
+  storyboard: ContentTreeShot["storyboards"][number],
+  keyframe: ContentTreeShot["storyboards"][number]["document"]["keyframes"][number]
+): boolean {
+  if (
+    CANVAS_SELF_GEN_PATTERN.test(keyframe.moment ?? "") ||
+    CANVAS_SELF_GEN_PATTERN.test(keyframe.raw) ||
+    CANVAS_SELF_GEN_PATTERN.test(keyframe.prompt ?? "") ||
+    CANVAS_SELF_GEN_PATTERN.test(storyboard.document.keyframeSection)
+  ) {
+    return true;
+  }
+  const commonMatch = /^##\s+六[、.．]?\s*共同要求[^\r\n]*\r?\n([\s\S]*?)(?=^#{1,2}\s|\*\*整镜生成设置\*\*|$(?![\s\S]))/mu.exec(
+    shot.document.raw
+  );
+  if (!commonMatch) return false;
+  const commonBody = commonMatch[1] ?? "";
+  const totalKeyframes = shotKeyframeIds(shot).length;
+  const segNum = keyframe.mappedSegment ?? storyboard.document.storyboardNumber;
+  const kfNum = keyframe.number;
+  for (const line of commonBody.split(/\r?\n/u)) {
+    if (!CANVAS_SELF_GEN_PATTERN.test(line)) continue;
+    if (totalKeyframes === 1) return true;
+    if (
+      new RegExp(`分镜\\s*0*${String(segNum)}\\b`, "u").test(line) ||
+      new RegExp(`关键帧\\s*0*${String(kfNum)}\\b`, "u").test(line)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function buildCanvasExecutionCard(shot: ContentTreeShot, index: MaterialIndex): CanvasExecutionCard {
+  const assets = shotReferenceAssets(shot);
+  const uploadSlots: CanvasExecutionCard["uploadSlots"] = [];
+  let slotIndex = 0;
+
+  for (const token of assets) {
+    slotIndex += 1;
+    const filePath = getTokenMapValue(index.tokenFilePaths, token.token);
+    const pendingNote = getTokenMapValue(index.tokenPendingNotes, token.token);
+    uploadSlots.push({
+      index: slotIndex,
+      mixedPlaceholder: `{{Mixed ${String(slotIndex)}}}`,
+      token: token.token,
+      ...(filePath ? { filePath } : {}),
+      ...(pendingNote ? { pendingNote } : {}),
+      isKeyframe: false
+    });
+  }
+
+  const selfGenKeyframeNotes: string[] = [];
+  for (const storyboard of shot.storyboards) {
+    for (const keyframe of storyboard.document.keyframes) {
+      slotIndex += 1;
+      const kfToken = `${shotLabel(shot)} 关键帧 ${keyframeLabel(keyframe.id)}`;
+      const isSelfGen = isCanvasSelfGenKeyframe(shot, storyboard, keyframe);
+      if (isSelfGen) {
+        selfGenKeyframeNotes.push(
+          `${kfToken}（对应分镜 ${String(keyframe.mappedSegment ?? storyboard.document.storyboardNumber)}）：由画布对话直接生成 — ${(keyframe.moment ?? "").replace(/\s+/gu, " ").trim()}`
+        );
+      }
+      uploadSlots.push({
+        index: slotIndex,
+        mixedPlaceholder: `{{Mixed ${String(slotIndex)}}}`,
+        token: kfToken,
+        ...(isSelfGen ? { pendingNote: "画布对话直接生成起始帧" } : {}),
+        isKeyframe: true
+      });
+    }
+  }
+
+  const negatives = collectShotNegativeConstraints(shot, index);
+  return {
+    shotId: shot.shotId,
+    uploadSlots,
+    copyablePrompt: stripTrailingNewlines(shot.assembly.text ?? ""),
+    negativeConstraints: negatives.merged,
+    selfGenKeyframeNotes
+  };
+}
+
 /* ------------------------------ 04／05 完整执行文件 ------------------------------ */
 
-function platformExecutionBlock(platform: Platform): string[] {
+function platformExecutionBlock(
+  platform: Platform,
+  options?: { aspectRatio?: string; stylize?: number; imageModel?: string }
+): string[] {
+  const normalizedAspect = options?.aspectRatio?.trim() || "16:9";
   if (platform === "midjourney") {
-    return [
+    const stylize = options?.stylize;
+    const rows = [
       "| 项目 | 值 |",
       "| --- | --- |",
       // 平台行用枚举小写：校验器合同（verify）按字面小写 midjourney 检查本小节，
@@ -466,13 +1689,84 @@ function platformExecutionBlock(platform: Platform): string[] {
       "| 图片平台 | midjourney |",
       "| 平台显示名 | " + PLATFORM_DISPLAY_NAMES.midjourney + " |",
       "| 版本参数 | --v 8.2 |",
-      "| 画幅参数 | --ar 16:9 |",
-      "| 风格参数 | --style raw |",
-      "| 风格化强度 | --stylize 200（不得超过 1000） |",
+      "| 画幅参数 | --ar " + normalizedAspect + " |",
+      "| 风格参数 | --style raw |"
+    ];
+    if (stylize !== undefined) {
+      rows.push("| 风格化强度 | --stylize " + String(stylize) + "（不得超过 1000） |");
+    }
+    const paramLine =
+      stylize !== undefined
+        ? `--v 8.2 --ar ${normalizedAspect} --style raw --stylize ${String(stylize)}`
+        : `--v 8.2 --ar ${normalizedAspect} --style raw`;
+    return [...rows, "", FENCE + "text", paramLine, FENCE];
+  }
+  if (platform === "nanobanana") {
+    return [
+      "| 项目 | 值 |",
+      "| --- | --- |",
+      "| 图片平台 | " + PLATFORM_DISPLAY_NAMES.nanobanana + " |",
+      "| 模型 | nanobanana |",
+      "| 画幅 | " + normalizedAspect + " |",
+      "| 参考图 | 按「参考资产」一栏的上传顺序使用 |",
       "",
       FENCE + "text",
-      "--v 8.2 --ar 16:9 --style raw --stylize 200",
+      "model=nanobanana; aspect=" + normalizedAspect,
       FENCE
+    ];
+  }
+  if (platform === "gpt-image") {
+    return [
+      "| 项目 | 值 |",
+      "| --- | --- |",
+      "| 图片平台 | " + PLATFORM_DISPLAY_NAMES["gpt-image"] + " |",
+      "| 模型 | gpt-image |",
+      "| 画幅 | " + normalizedAspect + " |",
+      "| 参考图 | 按「参考资产」一栏的上传顺序使用 |",
+      "",
+      FENCE + "text",
+      "model=gpt-image; aspect=" + normalizedAspect,
+      FENCE
+    ];
+  }
+  if (platform === "libtv") {
+    return [
+      "| 项目 | 值 |",
+      "| --- | --- |",
+      "| 图片平台 | " + PLATFORM_DISPLAY_NAMES.libtv + " |",
+      "| 执行模型 | lib-image-2 |",
+      "| 画幅 | " + normalizedAspect + " |",
+      "| 参考图 | 按「参考资产」一栏的上传顺序使用 |",
+      "",
+      FENCE + "text",
+      "model=lib-image-2; aspect=" + normalizedAspect,
+      FENCE
+    ];
+  }
+  if (platform === "dreamina") {
+    const resolvedModel = options?.imageModel?.trim() || "以 dreamina-canvas model ls --type image 实时结果为准";
+    const modelSnippet = options?.imageModel?.trim() ? `model=${options.imageModel.trim()}; ` : "";
+    return [
+      "| 项目 | 值 |",
+      "| --- | --- |",
+      "| 图片平台 | dreamina |",
+      "| 平台显示名 | " + PLATFORM_DISPLAY_NAMES.dreamina + " |",
+      "| 执行模型 | " + resolvedModel + " |",
+      "| 生成模式 | t2i / i2i（含参考资产时使用 i2i 并优先引用画布节点） |",
+      "| 画幅 | " + normalizedAspect + " |",
+      "| 参考图 | 依「参考资产」一栏的上传顺序关联 |",
+      "",
+      FENCE + "text",
+      `platform=dreamina; ${modelSnippet}aspect=${normalizedAspect}`,
+      FENCE
+    ];
+  }
+  if (platform === "none") {
+    return [
+      "| 项目 | 值 |",
+      "| --- | --- |",
+      "| 图片平台 | " + PLATFORM_DISPLAY_NAMES.none + " |",
+      "| 画幅 | " + normalizedAspect + " |"
     ];
   }
   return [
@@ -480,21 +1774,27 @@ function platformExecutionBlock(platform: Platform): string[] {
     "| --- | --- |",
     "| 图片平台 | " + PLATFORM_DISPLAY_NAMES["gpt-image-2"] + " |",
     "| 执行模型 | gpt-image-2（LibTV 接口名 lib-image-2） |",
-    "| 画幅 | 16:9 |",
+    "| 画幅 | " + normalizedAspect + " |",
     "| 参考图 | 按「参考资产」一栏的上传顺序使用 |",
     "",
     FENCE + "text",
-    "model=gpt-image-2; lib-image-2; aspect=16:9",
+    "model=gpt-image-2; lib-image-2; aspect=" + normalizedAspect,
     FENCE
   ];
 }
 
-/** 04 执行文件相对路径：04_图片提示词/镜头组-NNN/镜头-NNN-关键帧-NN.md。 */
+/** 04 执行文件所在的两级目录（场 + 镜头组，编号后带人读短标题）。 */
+export function stepExecutionDirectory(shot: ContentTreeShot, step: 4 | 5): string {
+  const sceneDirectory = shot.sceneDirectoryName ?? sceneDirectoryName(shot.sceneId);
+  const groupDirectory = shot.groupDirectoryName ?? shotGroupDirectoryName(shot.groupId);
+  return toPosix(path.join(STEP_DIR_BY_NUMBER[step], sceneDirectory, groupDirectory));
+}
+
+/** 04 执行文件相对路径：04_图片提示词/场-XXX_<场名>/镜头组-NNN_<组名>/镜头-NNN-关键帧-NN.md。 */
 export function step4FileRelPath(shot: ContentTreeShot, keyframeId: string): string {
   return toPosix(
     path.join(
-      STEP_DIR_BY_NUMBER[4],
-      shotGroupDirectoryName(shot.groupId),
+      stepExecutionDirectory(shot, 4),
       shotLabel(shot) + "-关键帧-" + keyframeLabel(keyframeId) + ".md"
     )
   );
@@ -525,9 +1825,9 @@ export function step4PathConflicts(tree: ContentTree): Map<string, string[]> {
   return conflicts;
 }
 
-/** 05 执行文件相对路径：05_视频提示词/镜头组-NNN/镜头-NNN.md。 */
+/** 05 执行文件相对路径：05_视频提示词/场-XXX_<场名>/镜头组-NNN_<组名>/镜头-NNN.md。 */
 export function step5FileRelPath(shot: ContentTreeShot): string {
-  return toPosix(path.join(STEP_DIR_BY_NUMBER[5], shotGroupDirectoryName(shot.groupId), shotLabel(shot) + ".md"));
+  return toPosix(path.join(stepExecutionDirectory(shot, 5), shotLabel(shot) + ".md"));
 }
 
 /**
@@ -538,12 +1838,14 @@ export function step5FileRelPath(shot: ContentTreeShot): string {
  */
 export async function expectedExecutionPaths(projectRoot: string): Promise<Set<string>> {
   const resolution = await resolveContentMode(projectRoot);
-  if (resolution.mode !== "content-tree") return new Set();
+  if (!resolution.supported || resolution.mode !== "content-tree") return new Set();
   const tree = await buildContentTree(projectRoot);
   const conflicts = step4PathConflicts(tree);
   const paths = new Set<string>();
   for (const shot of tree.shots) {
-    paths.add(step5FileRelPath(shot));
+    if (shot.storyboards.length > 0) {
+      paths.add(step5FileRelPath(shot));
+    }
     for (const storyboard of shot.storyboards) {
       for (const keyframe of storyboard.document.keyframes) {
         const relPath = step4FileRelPath(shot, keyframe.id);
@@ -567,63 +1869,96 @@ export function renderStep4File(
   storyboardRelPath: string,
   keyframeId: string,
   platform: Platform,
-  index: MaterialIndex
+  index: MaterialIndex,
+  options?: { aspectRatio?: string; stylize?: number; imageModel?: string }
 ): string | null {
-  const storyboard = shot.storyboards.find((entry) => entry.relPath === storyboardRelPath);
+  const storyboard =
+    shot.storyboards.find(
+      (entry) =>
+        entry.relPath === storyboardRelPath &&
+        entry.document.keyframes.some((entryKeyframe) => entryKeyframe.id === keyframeId)
+    ) ?? shot.storyboards.find((entry) => entry.relPath === storyboardRelPath);
   if (!storyboard) return null;
   const keyframe = storyboard.document.keyframes.find((entry) => entry.id === keyframeId);
   if (!keyframe) return null;
 
   const relPath = step4FileRelPath(shot, keyframeId);
-  const assets = shotReferenceAssets(shot);
-  const chinese = stripTrailingNewlines(keyframe.prompt ?? "");
-  const copyable = stripTrailingNewlines(keyframe.copyablePrompt ?? keyframe.prompt ?? "");
+  const previewKey = mediaIdentityCanonicalKey({ category: "keyframe", objectId: shot.shotId, purpose: keyframeId });
+  const ownAssets = storyboardOwnReferenceAssets(storyboard);
+  const assets = ownAssets.length > 0 ? ownAssets : shotReferenceAssets(shot);
+  const chinese = stripEntityRefSyntax(stripTrailingNewlines(keyframe.prompt ?? ""));
+  const copyable = stripEntityRefSyntax(stripTrailingNewlines(keyframe.copyablePrompt ?? keyframe.prompt ?? ""));
+  const momentText = keyframe.moment ? stripEntityRefSyntax(keyframe.moment) : null;
+  const isCanvasSelfGen = isCanvasSelfGenKeyframe(shot, storyboard, keyframe);
+  const placeholderText = isCanvasSelfGen
+    ? "（画布对话直接生成：请结合「快速导读」「参考资产」与「关键时刻」在画布内直接生成本帧）"
+    : "（本段关键帧提示词尚未写）";
+  const copyablePlaceholder = isCanvasSelfGen
+    ? "（画布对话直接生成：按「关键时刻」与「参考资产」顺序在画布中直接生图）"
+    : "（本段关键帧可复制提示词尚未写）";
 
   const lines: string[] = [
     "# " + shotLabel(shot) + " 关键帧 " + keyframeLabel(keyframeId) + "：图片提示词",
     "",
     "## 快速导读",
     "",
-    "- **画面内容**：" + (keyframe.moment ?? "见中文完整版本。"),
+    "- **画面内容**：" + (momentText ?? "见中文完整版本。"),
     "- **机位关系**：" + (storyboard.document.shotSize ?? "见本段分镜。"),
     "- **主体状态**：" +
       (labeledLine(storyboard.document.bodySection, ["人物与位置", "主体状态", "画面与动作"]) ??
         (singleLine(shot.document.displayName) || shotLabel(shot)) + " 的当前状态以本段分镜为准。"),
+    ...(isCanvasSelfGen ? ["- **生成方式**：交由画布上传对话在执行时按需直接生成。"] : []),
     "",
     "## 维护元信息",
     "",
     "- 镜头组：" + shotGroupDirectoryName(shot.groupId),
     "- 镜头编号：" + shotLabel(shot),
     "- 对应分镜：分镜 " + String(keyframe.mappedSegment ?? "?"),
-    "- 关键时刻：" + (keyframe.moment ?? "（未写）"),
+    "- 关键时刻：" + (momentText ?? "（未写）"),
     "- 来源：[" + storyboardLabel(storyboard.document.storyboardId) + "](" + relativeLink(relPath, storyboard.relPath) + ")",
     "",
     "## 中文完整版本",
     "",
     FENCE + "text",
-    chinese.length > 0 ? chinese : "（本段关键帧提示词尚未写）",
+    chinese.length > 0 ? chinese : placeholderText,
     FENCE,
     "",
     "## 可复制提示词",
     "",
     FENCE + "text",
-    copyable.length > 0 ? copyable : "（本段关键帧可复制提示词尚未写）",
+    copyable.length > 0 ? copyable : copyablePlaceholder,
     FENCE,
     "",
     "## 负面约束",
     "",
-    "- 避免：现代城市天际线、现代服装、塑料质感与过度磨皮。",
+    "- 避免：现代城市天际线、违和现代元素、塑料质感与过度磨皮。",
     "- 避免：画面出现文字、水印、平台角标或分屏拼贴。",
     "- 避免：改变已定角色三视图的脸型、发型与服装主色。",
     "",
     "## 平台执行参数",
     "",
-    ...platformExecutionBlock(platform),
+    ...platformExecutionBlock(platform, {
+      aspectRatio: options?.aspectRatio,
+      stylize: options?.stylize,
+      imageModel: options?.imageModel
+    }),
     "",
     "## 参考资产",
     "",
     assets.length > 0
-      ? assets.map((token) => "- " + token.token).join("\n")
+      ? assets
+          .map((token) => {
+            const mediaPath = getTokenMapValue(index.tokenFilePaths, token.token);
+            if (mediaPath) {
+              return "- " + token.token + "（[" + path.posix.basename(mediaPath) + "](" + relativeLink(relPath, mediaPath) + ")）";
+            }
+            const pendingNote = getTokenMapValue(index.tokenPendingNotes, token.token);
+            if (pendingNote) {
+              return "- " + token.token + "（预留槽位：" + pendingNote + "）";
+            }
+            return "- " + token.token;
+          })
+          .join("\n")
       : "本段不引用额外参考资产；只使用项目内已登记的角色三视图与场景图。",
     "",
     "## 中文自检",
@@ -631,6 +1966,8 @@ export function renderStep4File(
     "- [ ] 提示词里没有绝对路径、账号或密钥。",
     "- [ ] 关键帧对应的分镜与实际分镜一致。",
     "- [ ] 参考资产按上传顺序写在上面，且与分镜里的 @ 引用一致。",
+    "",
+    ...mediaPreviewBlock(index, previewKey, relPath, "关键帧预览"),
     "",
     "> 素材状态：" + keyframeStatusText(index, shot, keyframe.id) + "。本文件由内容树生成，改提示词请改对应的分镜文件。"
   ];
@@ -649,12 +1986,33 @@ function shotBodyFingerprint(shot: ContentTreeShot): string {
   return sha256(combined).slice(0, 12);
 }
 
+function defaultVideoModelLabel(platform: Platform, configuredModel?: string): string {
+  const explicit = configuredModel?.trim();
+  if (explicit) return explicit;
+  if (platform === "seedance") return "Seedance 2.0";
+  if (platform === "dreamina") return "Seedance 2.5（以 dreamina-canvas model ls --type video 实时结果为准）";
+  return PLATFORM_DISPLAY_NAMES[platform];
+}
+
 /** 单镜的 05 完整执行文件正文（可复制提示词与镜头汇总逐字一致）。 */
-export function renderStep5File(shot: ContentTreeShot, platform: Platform, index: MaterialIndex): string {
+export function renderStep5File(
+  shot: ContentTreeShot,
+  platform: Platform,
+  index: MaterialIndex,
+  options?: { aspectRatio?: string; videoModel?: string }
+): string {
   const relPath = step5FileRelPath(shot);
+  const previewKey = mediaIdentityCanonicalKey({ category: "video", objectId: shot.shotId, purpose: videoPurpose });
   const assets = shotReferenceAssets(shot);
   const displayName = singleLine(shot.document.displayName) || shotLabel(shot);
-  const targetDuration = shot.document.targetDuration ?? "15 秒";
+  const creative = shotCreativeDuration(shot.document, shot.storyboards.map((storyboard) => storyboard.document));
+  const targetDuration = creative.complete && creative.seconds !== null ? creative.seconds + " 秒" : shot.document.targetDuration ?? "15 秒";
+  const aspectRatio = options?.aspectRatio?.trim() || "16:9";
+  const videoModel = defaultVideoModelLabel(platform, options?.videoModel);
+  const referenceModeText =
+    platform === "dreamina"
+      ? "全能参考模式（即梦画布 m2v；支持首尾帧 first_last_frame）"
+      : "全能参考模式";
   const keyframeIds = shotKeyframeIds(shot);
   const keyframeLink =
     keyframeIds.length > 0
@@ -666,6 +2024,50 @@ export function renderStep5File(shot: ContentTreeShot, platform: Platform, index
     ...assets.map((token) => token.token.replace(/^@/u, "")),
     ...keyframeIds.map((id) => shotLabel(shot) + " 关键帧 " + keyframeLabel(id))
   ].join("、");
+  const inputModeText =
+    keyframeIds.length === 0 ? "多图参考直驱 + 文字提示词（无独立关键帧）" : "关键帧图片 + 文字提示词";
+  const uploadOrderText =
+    assets.length === 0 && keyframeIds.length === 0
+      ? "无额外参考素材"
+      : uploadOrder || "无额外参考素材，只上传本镜关键帧";
+
+  const baseNegatives = [
+    "- 无配乐、无字幕。",
+    "- 画面里不要出现文字、字幕条、水印或平台角标。",
+    "- 不得把本镜「" + displayName + "」拍成与分镜描述无关的场景或动作。",
+    "- 不得改变角色三视图已定的脸型、发型与服装主色。",
+    "- 不得超过 " + targetDuration + "。",
+    "- 不得超过 6 个连续编号的镜头段。"
+  ];
+  const seenNegKeys = new Set(baseNegatives.map((line) => normalizeNegativeKey(line)));
+  const shotNegatives = collectShotNegativeConstraints(shot, index);
+  const extraNegativeLines: string[] = [];
+  for (const item of shotNegatives.merged) {
+    const key = normalizeNegativeKey(item);
+    if (!key || seenNegKeys.has(key)) continue;
+    seenNegKeys.add(key);
+    const formatted = hasExplicitProhibition(item) ? `- ${item}` : `- 排除：${item}`;
+    extraNegativeLines.push(formatted);
+  }
+
+  const canvasCard = buildCanvasExecutionCard(shot, index);
+  const canvasSlotRows =
+    canvasCard.uploadSlots.length > 0
+      ? [
+          "| 上传顺序 | 槽位占位 | 素材 / 关键帧 | 文件路径 / 状态 |",
+          "| --- | --- | --- | --- |",
+          ...canvasCard.uploadSlots.map((slot) => {
+            const pathOrStatus = slot.filePath
+              ? `[${path.posix.basename(slot.filePath)}](${relativeLink(relPath, slot.filePath)})`
+              : slot.pendingNote
+                ? `预留槽位：${slot.pendingNote}`
+                : slot.isKeyframe
+                  ? "见上方关键帧链接"
+                  : "待绑定本地文件";
+            return `| ${String(slot.index)} | \`${slot.mixedPlaceholder}\` | ${tableCell(slot.token)} | ${tableCell(pathOrStatus)} |`;
+          })
+        ]
+      : ["> 本镜无需上传额外图片参考素材，直接使用文字提示词。"];
 
   const lines: string[] = [
     "# " + shotLabel(shot) + "：" + displayName,
@@ -688,32 +2090,65 @@ export function renderStep5File(shot: ContentTreeShot, platform: Platform, index
     "",
     "## 负面约束",
     "",
-    "- 无配乐、无字幕。",
-    "- 画面里不要出现文字、字幕条、水印或平台角标。",
-    "- 不得把本镜「" + displayName + "」拍成与分镜描述无关的场景或动作。",
-    "- 不得改变角色三视图已定的脸型、发型与服装主色。",
-    "- 不得超过 " + targetDuration + "。",
-    "- 不得超过 6 个连续编号的镜头段。",
+    ...baseNegatives,
+    ...extraNegativeLines,
     "",
     "## 平台执行设置",
     "",
     "| 项目 | 值 |",
     "| --- | --- |",
     "| 默认视频平台 | " + PLATFORM_DISPLAY_NAMES[platform] + "（" + platform + "） |",
-    "| 执行模型 | Seedance 2.0 |",
-    "| 参考模式 | 全能参考模式 |",
-    "| 输入方式 | 关键帧图片 + 文字提示词 |",
+    "| 执行模型 | " + videoModel + " |",
+    "| 参考模式 | " + referenceModeText + " |",
+    "| 输入方式 | " + inputModeText + " |",
     "| 目标时长 | " + targetDuration + " |",
-    "| 画幅 | 16:9 |",
+    "| 画幅 | " + aspectRatio + " |",
     "| 参考素材 | " + (assets.length > 0 ? assets.map((token) => token.token).join("、") : "无额外参考素材") + " |",
-    "| 素材上传顺序 | " + (uploadOrder || "无额外参考素材，只上传本镜关键帧") + " |",
+    "| 素材上传顺序 | " + uploadOrderText + " |",
     "| 负面约束 | 见上方「负面约束」区块，逐条粘贴到平台 |",
     "",
     "## 参考素材映射",
     "",
     assets.length > 0
-      ? assets.map((token) => "- " + token.token + "：按上传顺序绑定到本镜对应主体或场景。").join("\n")
+      ? assets
+          .map((token) => {
+            const mediaPath = getTokenMapValue(index.tokenFilePaths, token.token);
+            if (mediaPath) {
+              return (
+                "- " +
+                token.token +
+                "：[" +
+                path.posix.basename(mediaPath) +
+                "](" +
+                relativeLink(relPath, mediaPath) +
+                ") — 按上传顺序绑定到本镜对应主体或场景。"
+              );
+            }
+            const pendingNote = getTokenMapValue(index.tokenPendingNotes, token.token);
+            if (pendingNote) {
+              return "- " + token.token + "：预留槽位（" + pendingNote + "）— 按上传顺序绑定到本镜对应主体或场景。";
+            }
+            return "- " + token.token + "：按上传顺序绑定到本镜对应主体或场景。";
+          })
+          .join("\n")
       : "本镜只使用项目内已登记的角色三视图与场景图，无额外参考素材。",
+    "",
+    "## 画布执行卡",
+    "",
+    ...canvasSlotRows,
+    "",
+    "- **画布对话自生关键帧**：" +
+      (canvasCard.selfGenKeyframeNotes.length > 0
+        ? canvasCard.selfGenKeyframeNotes.join("；")
+        : "无（本镜无需画布对话临时自生关键帧）"),
+    ...(canvasCard.negativeConstraints.length > 0
+      ? ["- **专属负面约束（可直接复制给画布对话）**：" + canvasCard.negativeConstraints.join("；")]
+      : ["- **专属负面约束（可直接复制给画布对话）**：按上方「负面约束」基础条执行"]),
+    ...(platform === "dreamina"
+      ? [
+          "- **即梦画布节点映射**：将上述顺序中的本地素材上传并挂为画布节点后，优先以 `--ref node:<id>` 与执行提示词内的 `{{node:<id>}}` 关联（保留上游连线）；节点 ID 仅限执行期使用，不写回事实源。"
+        ]
+      : []),
     "",
     "## 自检",
     "",
@@ -721,6 +2156,8 @@ export function renderStep5File(shot: ContentTreeShot, platform: Platform, index
     "- [ ] 镜头 1 到镜头 " + String(shot.storyboards.length) + " 的段落数量与分镜数一致。",
     "- [ ] 参考素材按上传顺序排列，且与分镜里的 @ 引用一致。",
     "- [ ] 已写明无配乐、无字幕。",
+    "",
+    ...mediaPreviewBlock(index, previewKey, relPath, "镜头视频预览"),
     "",
     "> 素材状态：" + videoStatusText(index, shot) + "。本文件由内容树生成，改提示词请改对应的分镜文件。"
   ];
@@ -744,11 +2181,12 @@ export function renderContentIndex(tree: ContentTree): string {
     ""
   ];
   for (const scene of tree.scenes) {
-    lines.push("### " + sceneDirectoryName(scene.sceneId));
+    lines.push("### " + (scene.directoryName ?? sceneDirectoryName(scene.sceneId)));
     lines.push("");
     lines.push("- [场总览](" + relativeLink(indexRelPath, scene.overviewRelPath) + ")");
     for (const group of scene.groups) {
-      lines.push("- [" + shotGroupDirectoryName(group.groupId) + "](" + relativeLink(indexRelPath, group.overviewRelPath) + ")");
+      const groupLabel = group.directoryName ?? shotGroupDirectoryName(group.groupId);
+      lines.push("- [" + groupLabel + "](" + relativeLink(indexRelPath, group.overviewRelPath) + ")");
     }
     lines.push("");
   }
@@ -801,6 +2239,18 @@ function mergeAutoBlocks(
   relPath: string,
   issues: VerificationIssue[]
 ): FileAssemblyResult {
+  const parsed = parseContentBlocks(content, relPath);
+  if (parsed.issues.length > 0) {
+    issues.push(...parsed.issues);
+    return {
+      relPath,
+      content,
+      changed: false,
+      created: false,
+      skippedBlocks: []
+    };
+  }
+
   let next = content;
   const skippedBlocks: string[] = [];
   const changedBlocks: string[] = [];
@@ -814,7 +2264,8 @@ function mergeAutoBlocks(
       changedBlocks.push(spec.name);
       continue;
     }
-    if (autoBlockDrifted(existingBody) && !force) {
+    const driftState = inspectAutoBlockDrift(existingBody);
+    if (driftState === "drifted" && !force) {
       skippedBlocks.push(spec.name);
       issues.push({
         code: "content-summary-manual-drift",
@@ -824,7 +2275,10 @@ function mergeAutoBlocks(
       });
       continue;
     }
-    const replaced = replaceContentBlockBody(next, spec.name, hashedBlockBody(spec.body));
+    if (driftState === "clean" && stripTrailingNewlines(stripBlockHash(existingBody)) === stripTrailingNewlines(spec.body)) {
+      continue;
+    }
+    const replaced = replaceContentBlockBody(next, spec.name, spec.body);
     if (replaced === null) continue;
     if (replaced !== next) changedBlocks.push(spec.name);
     next = replaced;
@@ -928,7 +2382,7 @@ export function sceneOverviewSkeleton(sceneId: string): string {
   ].join("\n");
 }
 
-function groupOverviewSkeleton(groupId: string): string {
+export function groupOverviewSkeleton(groupId: string): string {
   return [
     "# " + shotGroupDirectoryName(groupId) + " 镜头组总览",
     "",
@@ -941,6 +2395,101 @@ function groupOverviewSkeleton(groupId: string): string {
     "## 所属镜头",
     "",
     renderAutoBlock(BLOCK.groupShots, "| 顺序 | 镜头 | 内容 | 分镜数 | 打开 |\n| --- | --- | --- | --- | --- |"),
+    ""
+  ].join("\n");
+}
+
+/** 新建镜头汇总骨架：自动区块交给整理填写；空镜头是合法未完成结构。 */
+export function shotSummarySkeleton(shotNumber: number, name: string): string {
+  const shotLabelText = "镜头-" + String(shotNumber).padStart(3, "0");
+  return [
+    "# 镜头 " + String(shotNumber).padStart(3, "0") + "：" + name,
+    "",
+    "> 所属场与组：待补充",
+    "",
+    "- 目标时长：15 秒",
+    "",
+    "## 一、下辖分镜速览",
+    "",
+    renderAutoBlock(BLOCK.shotSegmentDigest, "| 顺序 | 分镜 | 动作与拍法（一句话） | 关键帧 | 打开 |\n| --- | --- | --- | --- | --- |"),
+    "",
+    "## 二、图片提示词",
+    "",
+    renderAutoBlock(BLOCK.shotImagePrompts, "（还没有关键帧。）"),
+    "",
+    "## 三、完整视频提示词",
+    "",
+    renderManualBlock(BLOCK.shotIntroduction, "（一句话写清这一镜从哪里开始、到哪里结束；生成整镜时作为总体生成任务使用一次。）"),
+    "",
+    renderManualBlock(BLOCK.shotPromptBefore, "（整镜共用部分：素材与主体绑定、全局视听风格要求等。整镜介绍不要重复写在这里。）"),
+    "",
+    renderAutoBlock(BLOCK.shotSegments, "（分镜视频提示词片段还没写齐，暂不能拼装整镜正文。）"),
+    "",
+    renderManualBlock(BLOCK.shotPromptAfter, "（整镜收束部分：全局风格收束与「无配乐、无字幕」等硬性要求。）"),
+    "",
+    "## 四、参考图与当前结果",
+    "",
+    "| 用途 | 版本与候选 | 状态 | 位置 |",
+    "| --- | --- | --- | --- |",
+    "| 本镜关键帧 | 待补充 | 待补充 | 待补充 |",
+    "",
+    "## 五、对应剧本片段与必要设定",
+    "",
+    "- 对应剧本：`01_概念策划/剧本.md`（<片段范围>）",
+    "- 人物设定：待补充",
+    "- 场景设定：待补充",
+    "",
+    "## 六、共同要求与生成设置",
+    "",
+    "**全镜共同要求**",
+    "",
+    "- 待补充",
+    "",
+    "## 七、维护信息",
+    "",
+    "- 稳定标识：待补充",
+    "- 分镜标识：待补充",
+    "- 关键帧对应：待补充",
+    "- 来源：待补充",
+    "",
+    `> 新建镜头 ${shotLabelText}：补齐分镜前不能进入生成。`
+  ].join("\n");
+}
+
+/** 新建分镜骨架：固定三段结构，字段用可读命名项。 */
+export function storyboardSkeleton(number: number, name: string): string {
+  const pad = String(number).padStart(2, "0");
+  return [
+    `# 分镜-${pad}${name.length > 0 ? `：${name}` : ""}`,
+    "",
+    "> 所属镜头：待补充 ｜ 顺序：第 " + String(number) + " 段",
+    "",
+    "## 一、本段画面与动作",
+    "",
+    "- 景别：待补充",
+    "- 机位与角度：待补充",
+    "- 画面与动作：待补充",
+    "- 运镜类型：固定",
+    "- 运镜描述：待补充",
+    "- 声音：待补充",
+    "- 分镜时长：15 秒",
+    "",
+    "## 二、本段关键帧",
+    "",
+    "本段没有独立关键帧。",
+    "",
+    "## 三、视频提示词",
+    "",
+    "```text",
+    `镜头${number}：待补充本段画面与动作、机位运动与声音。`,
+    "```",
+    "",
+    "## 四、对应剧本、必要设定与前后衔接",
+    "",
+    "- 剧本：`01_概念策划/剧本.md`（<片段范围>）",
+    "- 必要设定：待补充",
+    "- 进入本段的状态：待补充",
+    "- 离开本段的状态：待补充",
     ""
   ].join("\n");
 }
@@ -979,13 +2528,35 @@ export interface AssembleResult {
   writeFailures: AssembleWriteFailure[];
 }
 
-export function platformDefaults(config: { platforms?: { image: { default: Platform }; video: { default: Platform } } } | null): {
+export interface ExecutionPlatformOptions {
   image: Platform;
   video: Platform;
-} {
+  aspectRatio?: string;
+  imageModel?: string;
+  videoModel?: string;
+  stylize?: number;
+}
+
+export function platformDefaults(
+  config: {
+    aspect_ratio?: string;
+    platforms?: {
+      image: { default: Platform; model?: string; stylize?: number };
+      video: { default: Platform; model?: string };
+    };
+  } | null
+): ExecutionPlatformOptions {
+  const image = config?.platforms?.image.default ?? "gpt-image-2";
+  const video = config?.platforms?.video.default ?? "seedance";
+  const imageModel = config?.platforms?.image?.model?.trim();
+  const stylize = config?.platforms?.image?.stylize;
   return {
-    image: config?.platforms?.image.default ?? "gpt-image-2",
-    video: config?.platforms?.video.default ?? "seedance"
+    image,
+    video,
+    aspectRatio: config?.aspect_ratio?.trim() || "16:9",
+    ...(imageModel ? { imageModel } : {}),
+    videoModel: defaultVideoModelLabel(video, config?.platforms?.video?.model),
+    ...(stylize !== undefined ? { stylize } : {})
   };
 }
 
@@ -1002,7 +2573,7 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
   const dryRun = options.dryRun === true;
 
   const resolution = await resolveContentMode(projectRoot);
-  if (resolution.mode !== "content-tree") {
+  if (!resolution.supported || resolution.mode !== "content-tree") {
     return { ok: false, mode: resolution.mode, changes, issues: resolution.issues, writeFailures: [] };
   }
   if (!resolution.contentRootExists) {
@@ -1010,10 +2581,15 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
   }
 
   const tree = await buildContentTree(projectRoot);
-  // 镜内关键帧编号重复（J1）随整理输出：它是同镜跨分镜执行文件争用的根因，
-  // 用户不用再跑一次 verify 才能看到。其余结构问题仍由 verify 负责（整理会重建骨架，
-  // 「文件缺失」这类问题在重建后不成立，不能照搬）。
-  issues.push(...tree.issues.filter((issue) => issue.code === "invalid-keyframe-mapping" && issue.message.includes("重复使用")));
+  // 镜内关键帧编号重复（J1）与镜头时长超限随整理输出：
+  // 其余结构问题仍由 verify 负责（整理会重建骨架，「文件缺失」这类问题在重建后不成立，不能照搬）。
+  issues.push(
+    ...tree.issues.filter(
+      (issue) =>
+        (issue.code === "invalid-keyframe-mapping" && issue.message.includes("重复使用")) ||
+        issue.code === "shot-duration-exceeded"
+    )
+  );
   const index = await loadMaterialIndex(projectRoot);
   for (const conflict of index.identityConflicts) {
     issues.push({
@@ -1027,6 +2603,7 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
   }
   const { config } = await readProjectConfig(projectRoot);
   const platforms = platformDefaults(config);
+  const keyframeMode = effectiveKeyframeMode(config);
 
   const plans: WritePlan[] = [];
   const blockPlans: Array<{ relPath: string; skeleton: string; specs: BlockSpec[] }> = [];
@@ -1034,7 +2611,7 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
   blockPlans.push({
     relPath: tree.shotOverviewRelPath,
     skeleton: shotOverviewSkeleton(),
-    specs: [{ name: BLOCK.shotOverview, body: renderShotOverviewBody(tree, index) }]
+    specs: [{ name: BLOCK.shotOverview, body: renderShotOverviewBody(tree, index, { keyframeMode }) }]
   });
   blockPlans.push({
     relPath: tree.storyboardOverviewRelPath,
@@ -1056,14 +2633,26 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
     }
   }
   for (const shot of tree.shots) {
+    const allSpecs: BlockSpec[] = [
+      { name: BLOCK.shotSegmentDigest, body: renderShotSegmentDigest(shot) },
+      { name: BLOCK.shotImagePrompts, body: renderShotImagePrompts(shot) },
+      { name: BLOCK.shotSegments, body: renderShotSegments(shot) }
+    ];
+    if (shot.document.isSingleFile) {
+      const presentSpecs = allSpecs.filter((spec) => getContentBlockBody(shot.document.raw, spec.name) !== null);
+      if (presentSpecs.length > 0) {
+        blockPlans.push({
+          relPath: shot.relPath,
+          skeleton: "",
+          specs: presentSpecs
+        });
+      }
+      continue;
+    }
     blockPlans.push({
       relPath: shot.relPath,
       skeleton: "",
-      specs: [
-        { name: BLOCK.shotSegmentDigest, body: renderShotSegmentDigest(shot) },
-        { name: BLOCK.shotImagePrompts, body: renderShotImagePrompts(shot) },
-        { name: BLOCK.shotSegments, body: renderShotSegments(shot) }
-      ]
+      specs: allSpecs
     });
   }
 
@@ -1081,7 +2670,7 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
       }
       let content = plan.skeleton;
       for (const spec of plan.specs) {
-        const replaced = replaceContentBlockBody(content, spec.name, hashedBlockBody(spec.body));
+        const replaced = replaceContentBlockBody(content, spec.name, spec.body);
         if (replaced !== null) content = replaced;
       }
       plans.push({ relPath: plan.relPath, content: ensureTrailingNewline(content), generated: false });
@@ -1120,14 +2709,42 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
       for (const keyframe of storyboard.document.keyframes) {
         const relPath = step4FileRelPath(shot, keyframe.id);
         if (pathConflicts.has(relPath)) continue;
-        const content = renderStep4File(shot, storyboard.relPath, keyframe.id, platforms.image, index);
+        const content = renderStep4File(shot, storyboard.relPath, keyframe.id, platforms.image, index, {
+          aspectRatio: platforms.aspectRatio,
+          stylize: platforms.stylize,
+          imageModel: platforms.imageModel
+        });
         if (content) plans.push({ relPath, content: stampGeneratedFile(content), generated: true });
       }
     }
     const step5RelPath = step5FileRelPath(shot);
-    plans.push({ relPath: step5RelPath, content: stampGeneratedFile(renderStep5File(shot, platforms.video, index)), generated: true });
+    // 空镜头是合法未完成结构：不生成占位提示词，也不能作为生成依据。
+    if (shot.storyboards.length > 0) {
+      plans.push({
+        relPath: step5RelPath,
+        content: stampGeneratedFile(
+          renderStep5File(shot, platforms.video, index, {
+            aspectRatio: platforms.aspectRatio,
+            videoModel: platforms.videoModel
+          })
+        ),
+        generated: true
+      });
+    }
   }
   plans.push({ relPath: contentIndexRelPath(), content: stampGeneratedFile(renderContentIndex(tree)), generated: true });
+  const edlEntries = await extractEdlEntries(projectRoot, tree);
+  plans.push({
+    relPath: step6EdlRelPath(),
+    content: stampGeneratedFile(renderJianyingEdlMarkdown(edlEntries)),
+    generated: true
+  });
+
+  // 硬护栏：整理只允许写 Markdown 正文/执行文件，绝不触碰 _媒体/ 下的图片与视频。
+  const mediaTarget = plans.find((plan) => plan.relPath.split(/[\\/]/u).includes("_媒体"));
+  if (mediaTarget) {
+    throw new Error("content assemble 拒绝写入 _媒体/ 目录：" + mediaTarget.relPath);
+  }
 
   for (const plan of plans) {
     if (plan.generated) {
@@ -1140,8 +2757,10 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
       const recorded = readGeneratedFileHash(existing);
       const current = stripGeneratedFileHash(existing);
       const next = stripGeneratedFileHash(plan.content);
+      const normalizedCurrent = stripTrailingNewlines(current);
+      const normalizedNext = stripTrailingNewlines(next);
       if (recorded === null) {
-        if (current === next) {
+        if (normalizedCurrent === normalizedNext) {
           changes.push({ relPath: plan.relPath, kind: "unchanged", blocks: [] });
           continue;
         }
@@ -1158,7 +2777,7 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
         changes.push({ relPath: plan.relPath, kind: "update", blocks: ["（整份文件）"] });
         continue;
       }
-      if (recorded !== sha256(stripTrailingNewlines(current))) {
+      if (recorded !== sha256(normalizedCurrent)) {
         if (!force) {
           issues.push({
             code: "content-summary-manual-drift",
@@ -1172,7 +2791,7 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
         changes.push({ relPath: plan.relPath, kind: "update", blocks: ["（整份文件）"] });
         continue;
       }
-      if (current === next) {
+      if (normalizedCurrent === normalizedNext) {
         changes.push({ relPath: plan.relPath, kind: "unchanged", blocks: [] });
         continue;
       }
@@ -1198,7 +2817,7 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
         }
         await fs.ensureDir(path.dirname(absPath));
         await ensureWritable(absPath);
-        await fs.writeFile(absPath, plan.content, "utf8");
+        await atomicWriteUtf8WithRetry(absPath, plan.content);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         writeFailures.push({ relPath: plan.relPath, message });
@@ -1221,7 +2840,9 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
   }
 
   return {
-    ok: issues.every((issue) => issue.code !== "content-tree-incomplete") && writeFailures.length === 0,
+    ok:
+      issues.every((issue) => issue.code !== "content-tree-incomplete" && issue.code !== "content-block-marker-invalid") &&
+      writeFailures.length === 0,
     mode: resolution.mode,
     changes: [...merged.values()].sort((left, right) => left.relPath.localeCompare(right.relPath)),
     issues,
@@ -1236,9 +2857,10 @@ export interface ConsistencyCheckResult {
 }
 
 function extractCopyablePrompt(content: string): string | null {
-  const section = /^##\s*可复制提示词\s*$([\s\S]*?)(?=^##\s|$(?![\s\S]))/mu.exec(content);
+  const normalized = normalizeLf(content);
+  const section = normalized.match(/^##\s*可复制提示词\s*$([\s\S]*?)(?=^##\s|$(?![\s\S]))/mu);
   if (!section) return null;
-  const fenced = new RegExp("\u0060{3,}[^\\n]*\\n([\\s\\S]*?)\u0060{3,}", "u").exec(section[1]);
+  const fenced = section[1].match(new RegExp("\u0060{3,}[^\\n]*\\n([\\s\\S]*?)\u0060{3,}", "u"));
   return fenced ? stripTrailingNewlines(fenced[1]) : null;
 }
 
@@ -1250,26 +2872,48 @@ function extractCopyablePrompt(content: string): string | null {
  * 两类文件跳过：没有生成标记的（像是人工写的）；生成标记与正文不符的（被人手改过，
  * 覆盖与否由 assemble --force 决定，不在这里替用户下判断）。
  */
+export interface ExecutionFreshnessScope {
+  includeStep4?: boolean;
+  includeStep5?: boolean;
+}
+
 export async function checkExecutionFileFreshness(
   projectRoot: string,
   tree: ContentTree,
   index: MaterialIndex,
-  platforms: { image: Platform; video: Platform },
+  platforms: ExecutionPlatformOptions,
   issues: VerificationIssue[],
   /** 同镜关键帧同号的争用路径：跳过逐字比对，冲突由调用方显式报错。 */
-  pathConflicts?: ReadonlyMap<string, unknown>
+  pathConflicts?: ReadonlyMap<string, unknown>,
+  scope?: ExecutionFreshnessScope
 ): Promise<void> {
+  const includeStep4 = scope?.includeStep4 !== false;
+  const includeStep5 = scope?.includeStep5 !== false;
   const rendered: Array<{ relPath: string; content: string }> = [];
   for (const shot of tree.shots) {
-    for (const storyboard of shot.storyboards) {
-      for (const keyframe of storyboard.document.keyframes) {
-        const relPath = step4FileRelPath(shot, keyframe.id);
-        if (pathConflicts?.has(relPath)) continue;
-        const content = renderStep4File(shot, storyboard.relPath, keyframe.id, platforms.image, index);
-        if (content) rendered.push({ relPath, content });
+    if (includeStep4) {
+      for (const storyboard of shot.storyboards) {
+        for (const keyframe of storyboard.document.keyframes) {
+          const relPath = step4FileRelPath(shot, keyframe.id);
+          if (pathConflicts?.has(relPath)) continue;
+          const content = renderStep4File(shot, storyboard.relPath, keyframe.id, platforms.image, index, {
+            aspectRatio: platforms.aspectRatio,
+            stylize: platforms.stylize,
+            imageModel: platforms.imageModel
+          });
+          if (content) rendered.push({ relPath, content });
+        }
       }
     }
-    rendered.push({ relPath: step5FileRelPath(shot), content: renderStep5File(shot, platforms.video, index) });
+    if (includeStep5 && shot.storyboards.length > 0) {
+      rendered.push({
+        relPath: step5FileRelPath(shot),
+        content: renderStep5File(shot, platforms.video, index, {
+          aspectRatio: platforms.aspectRatio,
+          videoModel: platforms.videoModel
+        })
+      });
+    }
   }
 
   for (const plan of rendered) {
@@ -1299,13 +2943,28 @@ export async function checkExecutionFileFreshness(
 export async function checkContentConsistency(projectRoot: string): Promise<ConsistencyCheckResult> {
   const issues: VerificationIssue[] = [];
   const resolution = await resolveContentMode(projectRoot);
-  if (resolution.mode !== "content-tree") return { issues: resolution.issues };
+  if (!resolution.supported || resolution.mode !== "content-tree") return { issues: resolution.issues };
   issues.push(...resolution.issues);
   if (!resolution.contentRootExists) return { issues };
 
   const tree = await buildContentTree(projectRoot);
-  // 镜内关键帧编号重复（J1）在 check 里可见：它是执行文件争用的根因。
-  issues.push(...tree.issues.filter((issue) => issue.code === "invalid-keyframe-mapping" && issue.message.includes("重复使用")));
+  // 内容树结构缺陷（缺镜头汇总文件、非法文件名、重复编号、块标记异常等）与关键帧编号重复都在 content check 显式报错。
+  const structuralCheckCodes = new Set([
+    "content-tree-missing",
+    "content-tree-incomplete",
+    "content-identity-invalid",
+    "content-block-marker-invalid",
+    "content-segment-prefix-mismatch",
+    "duplicate-shot-id",
+    "shot-duration-exceeded"
+  ]);
+  issues.push(
+    ...tree.issues.filter(
+      (issue) =>
+        structuralCheckCodes.has(issue.code) ||
+        (issue.code === "invalid-keyframe-mapping" && issue.message.includes("重复使用"))
+    )
+  );
   const index = await loadMaterialIndex(projectRoot);
   for (const conflict of index.identityConflicts) {
     issues.push({
@@ -1318,6 +2977,7 @@ export async function checkContentConsistency(projectRoot: string): Promise<Cons
     });
   }
   const { config } = await readProjectConfig(projectRoot);
+  const keyframeMode = effectiveKeyframeMode(config);
   // 同镜关键帧同号的争用路径无法唯一渲染：跳过逐字比对，改报可读的冲突错误。
   const pathConflicts = step4PathConflicts(tree);
   for (const [conflictRelPath, sources] of pathConflicts) {
@@ -1332,7 +2992,7 @@ export async function checkContentConsistency(projectRoot: string): Promise<Cons
   await checkExecutionFileFreshness(projectRoot, tree, index, platformDefaults(config), issues, pathConflicts);
 
   const overviewSpecs: Array<{ relPath: string; name: string; body: string }> = [
-    { relPath: tree.shotOverviewRelPath, name: BLOCK.shotOverview, body: renderShotOverviewBody(tree, index) },
+    { relPath: tree.shotOverviewRelPath, name: BLOCK.shotOverview, body: renderShotOverviewBody(tree, index, { keyframeMode }) },
     { relPath: tree.storyboardOverviewRelPath, name: BLOCK.storyboardOverview, body: renderStoryboardOverviewBody(tree, index) }
   ];
   for (const scene of tree.scenes) {
@@ -1366,6 +3026,7 @@ export async function checkContentConsistency(projectRoot: string): Promise<Cons
   }
 
   for (const shot of tree.shots) {
+    if (shot.storyboards.length === 0) continue;
     const step5RelPath = step5FileRelPath(shot);
     const absPath = path.join(projectRoot, step5RelPath);
     if (!(await fs.pathExists(absPath))) {
@@ -1387,7 +3048,7 @@ export async function checkContentConsistency(projectRoot: string): Promise<Cons
       });
       continue;
     }
-    if (expected !== null && copyable !== expected) {
+    if (expected !== null && stripTrailingNewlines(copyable) !== stripTrailingNewlines(expected)) {
       issues.push({
         code: "content-summary-execution-mismatch",
         message:

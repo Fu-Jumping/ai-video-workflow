@@ -514,8 +514,8 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     return fail(null);
   }
   const { profile, issues: profileIssues } = await resolveJianyingProfile(options.jianyingDir);
-  if (profileIssues.length > 0) return fail(null);
   issues.push(...profileIssues);
+  if (profileIssues.length > 0) return fail(null);
 
   const plan = await buildDraftPlan(options.projectRoot, options.draftName);
   const blocking = plan.issues.filter((issue) => issue.code === "roughcut-plan-mismatch");

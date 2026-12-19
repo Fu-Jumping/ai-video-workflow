@@ -1,4 +1,5 @@
 import fs from "fs-extra";
+import os from "node:os";
 import path from "node:path";
 
 import { activeStepDirs } from "./constants.js";
@@ -66,9 +67,12 @@ export function isSourceSubtree(targetPath: string, repoRoot: string): boolean {
   return sourceRoots.some((sourceRoot) => samePath(targetPath, sourceRoot) || isInsidePath(targetPath, sourceRoot));
 }
 
-export async function readWorkflowProjectConfig(projectRoot: string): Promise<ProjectConfig> {
+export async function readWorkflowProjectConfig(
+  projectRoot: string,
+  currentAppVersion?: string
+): Promise<ProjectConfig> {
   await assertExistingDirectory(projectRoot, "Project root");
-  const { config, issues } = await readProjectConfig(projectRoot);
+  const { config, issues } = await readProjectConfig(projectRoot, currentAppVersion);
   if (!config) {
     const issue = issues[0];
     throw new CliUserError(issue?.message ?? `Project root is missing valid project.config.yaml: ${projectRoot}`);
@@ -97,12 +101,37 @@ export async function assertCanSyncProject(projectRoot: string, repoRoot: string
 }
 
 export async function assertCanInitializeProject(targetRoot: string, projectName: string, force = false): Promise<string> {
-  const containingProject = await findContainingProjectRoot(targetRoot);
+  const resolvedTargetRoot = path.resolve(targetRoot);
+  if (await isToolRepositoryRoot(resolvedTargetRoot)) {
+    throw new CliUserError(
+      `Refusing to initialize a project inside the ai-video-workflow tool repository: ${resolvedTargetRoot}`
+    );
+  }
+  const containingProject = await findContainingProjectRoot(resolvedTargetRoot);
   if (containingProject) {
     throw new CliUserError(`Refusing to create a nested project inside existing ai-video-workflow project: ${containingProject}`);
   }
 
-  const projectRoot = path.join(targetRoot, projectName);
+  const projectRoot = path.resolve(resolvedTargetRoot, projectName);
+  if (await isToolRepositoryRoot(projectRoot)) {
+    throw new CliUserError(
+      `Refusing to initialize a project over the ai-video-workflow tool repository: ${projectRoot}`
+    );
+  }
+
+  const homeDir = path.resolve(os.homedir());
+  const blockedExactRoots = [
+    path.parse(projectRoot).root,
+    homeDir,
+    path.join(homeDir, "Desktop"),
+    path.join(homeDir, "Documents")
+  ];
+  if (blockedExactRoots.some((blocked) => samePath(projectRoot, blocked))) {
+    throw new CliUserError(
+      `Refusing to initialize a project directly at a high-risk root directory: ${projectRoot}. Choose a dedicated project subdirectory instead.`
+    );
+  }
+
   if (!(await fs.pathExists(projectRoot))) {
     return projectRoot;
   }

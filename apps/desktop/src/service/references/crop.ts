@@ -1,0 +1,125 @@
+// 非破坏局部裁切：原图在磁盘与哈希上保持一像素不改，裁切结果写到 .avw/cache/crops/<cropSha256>.png。
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
+import path from "node:path";
+
+import { cacheCropsDirPath } from "../persist/avw-paths.js";
+import { atomicWriteFile } from "../project/atomic-write.js";
+import { withProjectWriteLock } from "../project/project-write-lock.js";
+import { decodePngToRgba, detectImageContainer, encodeRgbaToPng, inspectImageBuffer } from "./dedupe.js";
+import { isSafeProjectFilePresent, readReferencesIndex, toReferenceViewItem, writeReferencesIndexUnsafe } from "./library.js";
+import type { ReferenceCropRect, ReferenceCropRecord, ReferenceViewItem } from "./types.js";
+
+export type CropReferenceResult =
+  | { ok: true; crop: ReferenceCropRecord; item: ReferenceViewItem }
+  | { ok: false; code: string; message: string };
+
+export async function cropReferenceImage(
+  projectRoot: string,
+  input: {
+    referenceId: string;
+    rect: ReferenceCropRect;
+    /** 若原图为 JPEG/WEBP 且在浏览器 canvas 完成了裁切像素渲染，可附带 PNG 字节（经容器与精确尺寸校验后落盘）。 */
+    croppedPngBase64?: string;
+  },
+): Promise<CropReferenceResult> {
+  const { x, y, width, height } = input.rect;
+  if (
+    !Number.isInteger(x)
+    || !Number.isInteger(y)
+    || !Number.isInteger(width)
+    || !Number.isInteger(height)
+    || x < 0
+    || y < 0
+    || width <= 0
+    || height <= 0
+  ) {
+    return { ok: false, code: "crop-out-of-bounds", message: "裁切矩形必须是正整数坐标且宽高大于 0。" };
+  }
+
+  return withProjectWriteLock(projectRoot, async () => {
+    const index = await readReferencesIndex(projectRoot);
+    const idx = index.items.findIndex((item) => item.id === input.referenceId);
+    if (idx < 0) {
+      return { ok: false as const, code: "reference-not-found", message: `未找到参考图记录：${input.referenceId}` };
+    }
+    const item = index.items[idx]!;
+    if (item.mediaKind !== "image") {
+      return { ok: false as const, code: "crop-unsupported-media", message: "只有参考图片支持局部裁切。" };
+    }
+
+    const fileCheck = await isSafeProjectFilePresent(projectRoot, item.relativePath);
+    if (!fileCheck.present || fileCheck.absolutePath === undefined) {
+      return { ok: false as const, code: "reference-file-missing", message: "原图在磁盘缺失，请先重连原图后再裁切。" };
+    }
+
+    const originalBytes = await readFile(fileCheck.absolutePath);
+    const origInspected = inspectImageBuffer(originalBytes);
+
+    if (x + width > origInspected.width || y + height > origInspected.height) {
+      return {
+        ok: false as const,
+        code: "crop-out-of-bounds",
+        message: `裁切区域超出原图尺寸（原图 ${origInspected.width}x${origInspected.height}，请求区域 x=${x}, y=${y}, w=${width}, h=${height}）。`,
+      };
+    }
+
+    let croppedPngBuffer: Buffer;
+    if (origInspected.format === "png") {
+      const decoded = decodePngToRgba(originalBytes);
+      const croppedRgba = Buffer.alloc(width * height * 4);
+      for (let row = 0; row < height; row += 1) {
+        const srcStart = ((y + row) * decoded.width + x) * 4;
+        const srcEnd = srcStart + width * 4;
+        decoded.rgba.copy(croppedRgba, row * width * 4, srcStart, srcEnd);
+      }
+      croppedPngBuffer = encodeRgbaToPng(croppedRgba, width, height);
+    } else if (typeof input.croppedPngBase64 === "string" && input.croppedPngBase64.length > 0) {
+      const supplied = Buffer.from(input.croppedPngBase64, "base64");
+      if (detectImageContainer(supplied) !== "png") {
+        return { ok: false as const, code: "invalid-media-format", message: "裁切输出数据必须是合法 PNG。" };
+      }
+      const checkedSupplied = inspectImageBuffer(supplied);
+      if (checkedSupplied.width !== width || checkedSupplied.height !== height) {
+        return { ok: false as const, code: "crop-out-of-bounds", message: "传入裁切图宽高与请求裁切矩形不一致。" };
+      }
+      croppedPngBuffer = supplied;
+    } else {
+      return {
+        ok: false as const,
+        code: "crop-requires-png-pixels",
+        message: "非 PNG 原图请由界面画布提供裁切后的 PNG 像素数据。",
+      };
+    }
+
+    const cropSha256 = createHash("sha256").update(croppedPngBuffer).digest("hex");
+    const cropAbs = cacheCropsDirPath(projectRoot, `${cropSha256}.png`);
+    await mkdir(path.dirname(cropAbs), { recursive: true });
+    await atomicWriteFile(cropAbs, croppedPngBuffer, { mediaKind: "png", allowedRoot: projectRoot });
+    const relativePath = path.relative(projectRoot, cropAbs).replaceAll("\\", "/");
+
+    const existingCrop = item.crops.find((c) => c.sha256 === cropSha256);
+    const cropRecord: ReferenceCropRecord = existingCrop ?? {
+      id: `crop_${randomUUID().slice(0, 10)}`,
+      rect: { x, y, width, height },
+      relativePath,
+      sha256: cropSha256,
+      createdAt: new Date().toISOString(),
+    };
+
+    const nextCrops = existingCrop ? item.crops : [...item.crops, cropRecord];
+    const updatedItem = {
+      ...item,
+      crops: nextCrops,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextItems = index.items.slice();
+    nextItems[idx] = updatedItem;
+    await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: updatedItem.updatedAt });
+    return {
+      ok: true as const,
+      crop: cropRecord,
+      item: await toReferenceViewItem(projectRoot, updatedItem),
+    };
+  });
+}

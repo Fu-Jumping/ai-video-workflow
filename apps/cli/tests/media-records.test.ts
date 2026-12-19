@@ -26,9 +26,11 @@ import {
   parseMediaFileName,
   parseMediaIdentityKey,
   parseMediaRecord,
+  readMediaRecord,
   renderMediaRecord,
   reserveMediaBatch,
   verifyMediaRecords,
+  writeMediaRecord,
   type MediaCandidateRecord,
   type MediaIdentity,
   type MediaRecord
@@ -551,7 +553,7 @@ describe("素材记录：项目初始化与既有项目兼容", () => {
 
   test("初始化后的项目仍然通过完整校验", async () => {
     const projectRoot = await makeProject();
-    const result = await verifyProject({ projectRoot, ide: "codex" });
+    const result = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
     expect(result.issues.filter((issue) => issue.code.includes("media"))).toEqual([]);
   });
 });
@@ -610,5 +612,24 @@ describe("素材记录：身份键报错与说明（K4）", () => {
     expect(guide).toContain("character:角色-001/造型-01");
     expect(guide).toContain("keyframe:镜头-015/关键帧-01");
     expect(guide).toContain("`video:镜头-001`");
+  });
+
+  test("F-P1-32：writeMediaRecord 原子写入落盘完整且不残留临时文件", async () => {
+    const projectRoot = await makeProject();
+    const identity: MediaIdentity = { category: "keyframe", objectId: "镜头-001", purpose: "关键帧-01" };
+    await writeMediaRecord(projectRoot, {
+      identity,
+      displayName: "镜头-001 关键帧 01",
+      source: "generated",
+      candidates: [candidate()],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    });
+    const recordDir = path.join(projectRoot, "素材记录");
+    const files = await fs.readdir(recordDir);
+    expect(files.some((name) => name.includes(".tmp"))).toBe(false);
+    const parsed = await readMediaRecord(projectRoot, identity);
+    expect(parsed?.candidates).toHaveLength(1);
+    expect(parsed?.candidates[0]?.fileName).toBe("角色-001_造型-01_v001_c01.png");
   });
 });

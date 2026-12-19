@@ -94,7 +94,7 @@ async function exportVault(projectRoot: string, outRoot: string, options: { forc
   await exportObsidianVault({
     projectRoot,
     outRoot,
-    ...(options.force ? { force: true } : {}),
+    force: Boolean(options.force),
     includePluginRecipes: true
   });
 }

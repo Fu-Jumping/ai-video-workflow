@@ -58,7 +58,10 @@ describe("LibTV refine review state", () => {
       decision: "direct"
     });
     expect(result.target.item.finalNodeId).toBe("i-keyframe-1");
-    expect(result.target.item.status).toBe("approved");
+    expect(result.target.kind).toBe("keyframe");
+    if (result.target.kind === "keyframe") {
+      expect(result.target.item.status).toBe("approved");
+    }
   });
 
   test("recordReview refine stores feedback and clears final", async () => {
@@ -136,6 +139,8 @@ describe("LibTV refine review state", () => {
     await fs.writeFile(
       path.join(projectRoot, "project.config.yaml"),
       [
+        "formatVersion: 1",
+        "minAppVersion: \"0.1.0\"",
         "pack: official-ai-video",
         "ide: codex",
         "platforms:",
@@ -146,6 +151,8 @@ describe("LibTV refine review state", () => {
         "workflow:",
         "  enhanced_flow:",
         "    enabled: true",
+        "content:",
+        "  format_version: 1",
         "libtv:",
         "  image_model: lib-image-2",
         "  image_settings:",

@@ -46,8 +46,8 @@ docs/context-engineering/README.md   ← 链接规范（docs 外部引用不用 
 ```
 仓库根 AGENTS.md Testing 章节          ← 编排流程红线
 机器全局 skill avw-isolated-e2e-testing ← 完整方法论（隔离红线/复测矩阵/报告模板）
-FIX_PLAN.md                           ← 历史修复与回归测试基线
-docs/context-engineering/06-verification-gates.md  ← 本仓库侧摘要
+docs/context-engineering/06-verification-gates.md  ← 本仓库侧摘要与验证门禁
+docs/context-engineering/07-decisions-and-open-questions.md  ← 已记录决策与遗留问题
 ```
 
 ## 5. 创作项目支持（Agent 在创作项目内工作）

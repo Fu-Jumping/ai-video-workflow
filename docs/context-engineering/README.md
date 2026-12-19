@@ -25,6 +25,8 @@
 2. [05-task-routing.md](./05-task-routing.md) —— 按你的任务类型找到：应读文档、可改文件、必须运行的验证。
 3. [06-verification-gates.md](./06-verification-gates.md) —— 改完之后怎么证明没改坏。
 
+设计或改动桌面界面时，再读[桌面信息与交互设计指南](./desktop-review/design-guide.md)。分镜规格、实施计划和样板交接从[桌面端结构化审阅设计](./desktop-review/README.md)进入。
+
 只做创作项目支持（不在本仓库写代码/文档）的 Agent，读完 00 后直接看 [02-workflow-map.md](./02-workflow-map.md) 即可。
 
 ## 文件清单
@@ -42,11 +44,12 @@
 | [08-portability-guide.md](./08-portability-guide.md) | L5 可迁移层 | 标注体系、最小迁移骨架、不可迁移清单 |
 | [09-conversation-guidance.md](./09-conversation-guidance.md) | L4 行为门禁 | 对话引导口径权威：首触引导、每轮状态脚注、初始化护航、载体登记 |
 | [10-manual-testing-guide.md](./10-manual-testing-guide.md) | L4 测试指南 | 人工真实对话手动测试：从零克隆、全局安装、场景清单、评级与问题处置 |
+| [desktop-review/](./desktop-review/README.md) | 桌面设计 | 跨页面信息呈现与交互指南、分镜产品规格、实施和样板交接 |
 | templates/ | L5 模板 | 任务简报、来源卡、审核记录、变更请求、隔离测试报告 |
 
 ## 与既有文档的分工
 
-- 本目录是仓库协作资料，不编入公开文档站；本地规划与过程资料放在被忽略的 `docs/local-only/`、`docs/plans/` 或 `docs/context-engineering/record/`。
+- 本目录是仓库协作资料，不编入公开文档站；本地规划与过程资料放在 Git 忽略的本地忽略目录、`docs/plans/` 或 `docs/context-engineering/record/`（完整忽略路径见仓库根 `.gitignore`）。
 
 - `docs/zh/contributors/workflow-system-map.md`：面向"想理解这个系统的人"。
 - 本目录：面向"要动手干活的 Agent"——路由、边界、门禁。

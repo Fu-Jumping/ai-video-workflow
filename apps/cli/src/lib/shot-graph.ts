@@ -2,7 +2,7 @@ import fs from "fs-extra";
 import path from "node:path";
 
 import { STEP_DIR_BY_NUMBER } from "./constants.js";
-import { buildContentTree, resolveContentMode } from "./content-tree.js";
+import { buildContentTree, hasMigrationSnapshot, resolveContentMode, shotSortKey } from "./content-tree.js";
 
 export type ShotGraphStep = 3 | 4 | 5;
 
@@ -55,8 +55,9 @@ export interface ShotGraph {
   groupMismatches: ShotGroupMismatch[];
 }
 
-const groupDirectoryPattern = /^(?:镜头组|shot-group)[-_ ]?(\d+)$/iu;
-const shotFilePattern = /(?:^|[-_ ])(?:镜头|shot)[-_ ]?(\d+)/iu;
+// 目录名可在编号后带人读短标题：镜头组-001_清晨邀约。身份只取编号。
+const groupDirectoryPattern = /^(?:镜头组|shot-group)[-_ ]?(\d{1,4})(?:[_-].*)?$/iu;
+const shotFilePattern = /(?:^|[-_ ])(?:镜头|shot)[-_ ]?(\d+[a-z]?)/iu;
 const keyframeFilePattern = /(?:关键帧|keyframe)[-_ ]?(\d+)/iu;
 const markdownLinkPattern = /\]\(([^)]+)\)/g;
 
@@ -65,7 +66,13 @@ function normalizeRelPath(value: string): string {
 }
 
 function canonicalNumber(value: string, width: number): string {
-  return Number.parseInt(value, 10).toString().padStart(width, "0");
+  const matched = /^(\d+)([a-z])?$/iu.exec(value.trim());
+  if (!matched) {
+    return Number.parseInt(value, 10).toString().padStart(width, "0");
+  }
+  const num = Number.parseInt(matched[1], 10).toString().padStart(width, "0");
+  const suffix = (matched[2] ?? "").toLowerCase();
+  return `${num}${suffix}`;
 }
 
 export function shotGroupIdFromPath(relPath: string): string | undefined {
@@ -90,7 +97,7 @@ export function shotIdFromFileName(fileName: string): string | undefined {
 }
 
 export function shotFileNumber(shotId: string): string {
-  const number = shotId.match(/(\d+)$/)?.[1] ?? shotId;
+  const number = shotId.match(/(\d+[a-z]?)$/iu)?.[1] ?? shotId;
   return canonicalNumber(number, 3);
 }
 
@@ -120,6 +127,7 @@ async function walkMarkdownFiles(root: string, current = root): Promise<string[]
   for (const entry of entries) {
     const fullPath = path.join(current, entry.name);
     if (entry.isDirectory()) {
+      if (entry.name === "_媒体" || entry.name === "_衔接帧") continue;
       files.push(...(await walkMarkdownFiles(root, fullPath)));
     } else if (entry.isFile() && entry.name.endsWith(".md")) {
       files.push(normalizeRelPath(path.relative(root, fullPath)));
@@ -135,8 +143,16 @@ export async function listStepMarkdownFiles(projectRoot: string, step: ShotGraph
     return [];
   }
   const relFiles = await walkMarkdownFiles(fullStepDir);
+  const validFiles: string[] = [];
+  for (const withinStep of relFiles) {
+    const relPath = normalizeRelPath(path.posix.join(stepDir, withinStep));
+    // 迁移后旧平铺 04/05 原件只在「已迁移/」留快照的语境下留档，不再当当前执行文件读，
+    // 否则会和按内容树生成到带场目录的新执行文件形成重复镜头／重复关键帧。
+    if (await hasMigrationSnapshot(projectRoot, relPath)) continue;
+    validFiles.push(withinStep);
+  }
   return Promise.all(
-    relFiles.map(async (withinStep) => {
+    validFiles.map(async (withinStep) => {
       const relPath = normalizeRelPath(path.posix.join(stepDir, withinStep));
       const fileName = path.posix.basename(relPath);
       return {
@@ -232,7 +248,7 @@ function assembleShotGraph(files: ShotGraphFile[], options: ShotGraphBuildOption
         files: [...shotFiles].sort((left, right) => left.step - right.step || left.relPath.localeCompare(right.relPath))
       } satisfies ShotGraphShot;
     })
-    .sort((left, right) => left.id.localeCompare(right.id));
+    .sort((left, right) => shotSortKey(left.id) - shotSortKey(right.id) || left.id.localeCompare(right.id));
 
   const groups = [...new Set(files.map((file) => file.groupId).filter((value): value is string => Boolean(value)))]
     .sort()
@@ -261,15 +277,11 @@ function assembleShotGraph(files: ShotGraphFile[], options: ShotGraphBuildOption
   };
 }
 /**
- * 用内容树构建镜头图（content-tree 模式）。
- *
- * 与旧格式的差别只有三处：
- * 1. Step 3 视图由内容树的镜头汇总文件（00_镜头-NNN.md）提供，不再读 03_分镜脚本 下的镜头文件；
- * 2. 分镜序号由分镜文件（分镜-NN.md）推导，而不是从「### 分镜 N」标题读；
- * 3. 镜头组说明由 00_镜头组总览.md 提供。
- *
- * Step 4／Step 5 仍然读真实的执行文件，这样文件合同（快速导读／中文完整版本／可复制提示词）
- * 的检查口径与旧格式完全一致。
+ * 用内容树构建镜头图（content-tree v1）：
+ * 1. Step 3 视图由内容树的镜头汇总文件（00_镜头-NNN.md）提供；
+ * 2. 分镜序号由分镜文件（分镜-NN.md）推导；
+ * 3. 镜头组说明由 00_镜头组总览.md 提供；
+ * 4. Step 4／Step 5 读执行文件，保持文件合同（快速导读／中文完整版本／可复制提示词）校验。
  */
 export function buildContentTreeShotGraph(
   projectRoot: string,
@@ -331,11 +343,17 @@ export async function resolveShotGraphMode(projectRoot: string) {
 }
 
 /**
- * 判定并构建镜头图：内容树模式走内容树，旧格式走 03/04/05 目录。
+ * 判定并构建镜头图：版本不受支持返回空图；content-tree 走内容树，legacy 在 CLI 中走 03/04/05 目录。
  */
 export async function buildShotGraph(projectRoot: string): Promise<ShotGraph> {
   const resolution = await resolveContentMode(projectRoot);
+  if (!resolution.supported) {
+    return buildContentTreeShotGraph(projectRoot, { shots: [], groups: [] }, []);
+  }
   if (resolution.mode === "content-tree") {
+    if (!resolution.contentRootExists) {
+      return buildContentTreeShotGraph(projectRoot, { shots: [], groups: [] }, []);
+    }
     const tree = await buildContentTree(projectRoot);
     const extraFiles = [
       ...(await listStepMarkdownFiles(projectRoot, 4)),

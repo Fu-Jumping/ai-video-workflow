@@ -2,6 +2,8 @@ import type { LibTvBackend } from "./backend.js";
 import { buildLibTvPlan } from "./assets.js";
 import { readBinding, readState } from "./project-binding.js";
 import type { LibTvVerifyIssue } from "./types.js";
+import { effectiveKeyframeMode } from "../constants.js";
+import { readProjectConfig } from "../project-config.js";
 
 export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBackend): Promise<LibTvVerifyIssue[]> {
   const issues: LibTvVerifyIssue[] = [];
@@ -11,6 +13,8 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
     return issues;
   }
 
+  const { config } = await readProjectConfig(projectRoot);
+  const keyframeMode = effectiveKeyframeMode(config);
   const plan = await buildLibTvPlan(projectRoot);
   const state = await readState(projectRoot);
 
@@ -23,9 +27,11 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
     }
   }
 
-  for (const keyframe of plan.keyframes) {
-    if (!keyframe.prompt) {
-      issues.push({ code: "missing-keyframe-prompt", message: `关键帧缺少可复制提示词: ${keyframe.sourcePath}`, path: keyframe.sourcePath });
+  if (keyframeMode !== "skip") {
+    for (const keyframe of plan.keyframes) {
+      if (!keyframe.prompt) {
+        issues.push({ code: "missing-keyframe-prompt", message: `关键帧缺少可复制提示词: ${keyframe.sourcePath}`, path: keyframe.sourcePath });
+      }
     }
   }
 
@@ -33,7 +39,22 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
     if (!video.prompt) {
       issues.push({ code: "missing-video-prompt", message: `视频缺少可复制提示词: ${video.sourcePath}`, path: video.sourcePath });
     }
-    if (!state || !state.keyframes.some((item) => item.groupId === video.groupId && item.shotId === video.shotId && (item.status === "approved" || item.status === "final_approved") && Boolean(item.finalNodeId ?? item.nodeId))) {
+    const shotHasPlannedKeyframes = plan.keyframes.some(
+      (item) => item.groupId === video.groupId && item.shotId === video.shotId
+    );
+    const requireApprovedKeyframe =
+      keyframeMode === "all" || (keyframeMode === "on_demand" && shotHasPlannedKeyframes);
+    if (
+      requireApprovedKeyframe &&
+      (!state ||
+        !state.keyframes.some(
+          (item) =>
+            item.groupId === video.groupId &&
+            item.shotId === video.shotId &&
+            (item.status === "approved" || item.status === "final_approved") &&
+            Boolean(item.finalNodeId ?? item.nodeId)
+        ))
+    ) {
       issues.push({
         code: "keyframe-not-approved",
         message: `视频前置关键帧未通过人工待审: ${video.groupId}/${video.shotId}`,
@@ -42,7 +63,7 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
     }
   }
 
-  if (backend && state) {
+  if (backend && state && binding.projectUuid) {
     const remote = await backend.getProjectDetail(binding.projectUuid);
     const remoteIds = new Set(remote.nodes.map((node) => node.id));
     for (const anchor of state.anchors) {

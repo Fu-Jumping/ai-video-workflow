@@ -1,10 +1,18 @@
+formatVersion: 1
+minAppVersion: "0.1.0"
 pack: official-ai-video
 ide: codex
+aspect_ratio: "16:9"
+fps: 24
 platforms:
   image:
     default: openai
   video:
     default: seedance
+libtv:
+  image_model: lib-image-2.6-s
+  video_model: star-video2.5
+  concurrency: 2
 workflow:
   research_step:
     enabled: true

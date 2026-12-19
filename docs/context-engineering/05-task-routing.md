@@ -43,8 +43,8 @@
 | 项 | 内容 |
 | --- | --- |
 | 应读 | `packs/official-ai-video/skills-longform/film-storyboarder.md`、`docs/zh/workflow/step-03-storyboard.md`、[03-step-contracts.md](./03-step-contracts.md) Step 3 |
-| 可改 | `03_分镜脚本/`；受影响 Step 4/5 文件；镜头编号重排时注意观看层 orphaned 残留（`docs/zh/workflow/rewrite-handbook.md`） |
-| 验证 | `verify --step 3`（Step 4 未建时）或全量；`clean-view --dry-run` 预览再重建观看层 |
+| 可改 | `内容/`（内容树事实源，修改后跑 `content assemble` 刷新 Step 4/5 执行文件）；旧格式项目改 `03_分镜脚本/` 及受影响 Step 4/5 文件；镜头编号重排时注意观看层 orphaned 残留（`docs/zh/workflow/rewrite-handbook.md`） |
+| 验证 | `content assemble` + `verify --step 3`（Step 4 未建时）或全量；外部智能体改稿后 `review push`；`clean-view --dry-run` 预览再重建观看层 |
 
 ### A6 关键帧或参考图处理（Step 2/4 层）
 
@@ -74,9 +74,9 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 应读 | [02-workflow-map.md](./02-workflow-map.md) §4-5、[templates/step-review-record.md](./templates/step-review-record.md)、[templates/change-request.md](./templates/change-request.md) |
-| 可改 | 意见指向的步骤文件及其下游受影响文件 |
-| 验证 | 每条意见记录原文/处理/理由/修改文件 → 复核 → `verify`；跨步修改先做影响分析并回报 |
+| 应读 | [02-workflow-map.md](./02-workflow-map.md) §4-5、项目内 `文档/智能体工作区/待返修批注.md`（若导演在桌面端 `#/review` 发起返修）、[templates/step-review-record.md](./templates/step-review-record.md)、[templates/change-request.md](./templates/change-request.md) |
+| 可改 | 意见指向的步骤文件（含 `内容/`）及其下游受影响文件 |
+| 验证 | 每条意见记录原文/处理/理由/修改文件 → `content assemble` + `verify` → 外部 AI 执行 `review push`（或 MCP `review_push`）推送到桌面端复审；跨步修改先做影响分析并回报 |
 
 ### A10 流程偏离请求（跳步、轻量镜头、口径不一致）
 
@@ -87,6 +87,8 @@
 | 验证 | `deviation list` 确认登记可见且带 reason；登记后 `verify` 通过；未登记的同类问题仍照常失败 |
 
 ## B. 工具仓库侧任务（Agent 在本仓库工作）
+
+涉及桌面页面信息结构与交互，按 [B9 桌面界面设计与实施](#b9-桌面界面设计与实施)加载上下文。
 
 ### B1 母包规则 / 模板 / skill 维护
 
@@ -101,15 +103,15 @@
 | 项 | 内容 |
 | --- | --- |
 | 应读 | [01-context-loading-order.md](./01-context-loading-order.md) §2；拟改模块的 src 与 tests |
-| 可改 | `apps/cli/src/`、`apps/cli/tests/`（每个修复带回归测试，`FIX_PLAN.md` 修复原则） |
-| 验证 | `pnpm build` → `pnpm test`（串行）；相关专项（如 libtv mock 测试）；`pnpm verify:v0.2` |
+| 可改 | `apps/cli/src/`、`apps/cli/tests/`（每个修复必须附带自动化回归测试） |
+| 验证 | `pnpm --filter ai-video-workflow exec tsc --noEmit` → `pnpm build` → `pnpm test`（串行）；相关专项测试；`pnpm verify:v0.2` 与 `pnpm audit:public-release:strict` |
 
 ### B3 平台执行参数/枚举调整（工具侧）
 
 | 项 | 内容 |
 | --- | --- |
-| 应读 | `apps/cli/src/lib/constants.ts`、`apps/cli/src/lib/types.ts`、README.md 平台清单 |
-| 可改 | 平台枚举、平台口径索引（如 `packs/official-ai-video/workflow/indexes/platform-midjourney-v82.md`） |
+| 应读 | `apps/cli/src/lib/constants.ts`（13 项 `SUPPORTED_PLATFORMS`，含 `dreamina`）、`apps/cli/src/lib/types.ts`、README.md 平台清单 |
+| 可改 | 平台枚举、平台口径索引（如 `packs/official-ai-video/workflow/indexes/platform-midjourney-v82.md`、`platform-dreamina-canvas.md`） |
 | 验证 | `pnpm test` + example:verify；确认 CLI 口径与文档口径一致 |
 
 ### B4 测试 / 隔离复测
@@ -117,7 +119,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 应读 | 仓库根 `AGENTS.md` Testing 章节、机器全局 skill `avw-isolated-e2e-testing`、[06-verification-gates.md](./06-verification-gates.md)、[templates/isolated-test-report.md](./templates/isolated-test-report.md) |
-| 可改 | 本机测试根目录（数据盘 `develop-G\tests\`，机器映射见 [07-decisions-and-open-questions.md](./07-decisions-and-open-questions.md) D12）下本轮测试目录（新建子文件夹） |
+| 可改 | 本机测试根目录（`<local-test-root>`，机器映射见 [07-decisions-and-open-questions.md](./07-decisions-and-open-questions.md) D12）下本轮测试目录（新建子文件夹） |
 | 验证 | 隔离红线全程遵守；不消耗生成额度；主对话做比对与终审 |
 
 ### B5 文档维护（docs/ 站点）
@@ -132,7 +134,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 应读 | 症状相关模块 src/tests；`FIX_PLAN.md`（已知问题与历史决策）；[07-decisions-and-open-questions.md](./07-decisions-and-open-questions.md) |
+| 应读 | 症状相关模块 src/tests（含 `apps/cli/` 与 `apps/desktop/`）；[07-decisions-and-open-questions.md](./07-decisions-and-open-questions.md)（已记录决策与遗留问题） |
 | 可改 | 诊断阶段**只读**；修复方案经确认后进入 B2 流程 |
 | 验证 | 先复现（最小路径）再定位根因（文件+函数级）；修复带回归测试 |
 
@@ -151,6 +153,14 @@
 | 应读 | [09-conversation-guidance.md](./09-conversation-guidance.md)（口径权威）、`docs/zh/quickstart/beginner-agent-init.md` |
 | 可改 | 只读 + 对话引导（不写文件）；若用户要走初始化，转 A1 流程 |
 | 验证 | 话术与 09 文档口径一致；涉及文档改动时 `pnpm docs:build` |
+
+### B9 桌面界面设计与实施
+
+| 项 | 内容 |
+| --- | --- |
+| 应读 | [桌面信息与交互设计指南](./desktop-review/design-guide.md)、[推广与并行实施计划](./desktop-review/rollout-plan.md)及对应真实路由、页面、工作流和数据源。第 3 步再读[分镜产品规格](./desktop-review/storyboard-spec.md)与[实施计划](./desktop-review/implementation-plan.md) |
+| 可改 | `apps/desktop/` 对应模块与测试（实施按已确认阶段任务书和工作树领地进行；文件合同、权限、持久化和既有确认规则先取得批准） |
+| 验证 | `pnpm --filter avw-desktop exec tsc --noEmit`、`pnpm desktop:build`、`pnpm desktop:test`、`pnpm audit:public-release:strict`；按首要审阅任务走查宽窄窗、失败恢复及下游边界 |
 
 ## 路由不命中时 `[通用规则]`
 

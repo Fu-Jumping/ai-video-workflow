@@ -1,0 +1,553 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  SERVICE_CHILD_ERROR,
+  SERVICE_CHILD_READY,
+  SERVICE_CHILD_SHUTDOWN,
+  SERVICE_PORT_ENV_VAR,
+  type ServiceChildReadyMessage,
+  type ServiceParentShutdownMessage,
+} from "./service-child-protocol.js";
+import type { ServiceMode } from "./ipc-contract.js";
+
+export const SERVICE_MODE_ENV_VAR = "AVW_SERVICE_MODE";
+export const SERVICE_MODE_VALUE_CHILD = "child";
+
+export const DEFAULT_RESTART_BACKOFF_MS = [1_000, 2_000, 4_000] as const;
+export const DEFAULT_STEADY_RESET_MS = 60_000;
+
+export function resolveServiceMode(env: NodeJS.ProcessEnv = process.env): ServiceMode {
+  return env[SERVICE_MODE_ENV_VAR] === SERVICE_MODE_VALUE_CHILD ? "乙-独立子进程" : "甲-主进程内";
+}
+
+export interface ServiceChildExitInfo {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  restartScheduled: boolean;
+  uptimeMs: number;
+}
+
+export interface AutoRestartPolicy {
+  maxAttempts: number;
+  delayMs?: number;
+  backoffMs?: readonly number[];
+  steadyResetMs?: number;
+}
+
+export interface ServiceChildOptions {
+  onDiagnostic?: (event: string, details?: unknown) => void;
+  childScript?: string;
+  env?: NodeJS.ProcessEnv;
+  readyTimeoutMs?: number;
+  onExit?: (info: ServiceChildExitInfo) => void;
+  autoRestart?: AutoRestartPolicy;
+  trashItem?: (absolutePath: string) => Promise<boolean | void>;
+}
+
+export interface ServiceChildHandle {
+  readonly port: number;
+  readonly tokenSource: "env" | "internal";
+  readonly running: boolean;
+  readonly child: ChildProcess | null;
+  restart(): Promise<void>;
+  close(): Promise<void>;
+}
+
+const DEFAULT_READY_TIMEOUT_MS = 15_000;
+
+export function resolveRestartDelayMs(policy: AutoRestartPolicy, attemptNumber: number): number {
+  const index = Math.max(0, attemptNumber - 1);
+  if (policy.backoffMs && policy.backoffMs.length > 0) {
+    return policy.backoffMs[Math.min(index, policy.backoffMs.length - 1)]!;
+  }
+  if (policy.delayMs !== undefined) {
+    return policy.delayMs;
+  }
+  return DEFAULT_RESTART_BACKOFF_MS[Math.min(index, DEFAULT_RESTART_BACKOFF_MS.length - 1)]!;
+}
+
+function formatChildStartupFailure(rawMessage: string, stderrSnippet: string, configuredPort?: string): string {
+  const combined = `${rawMessage}\n${stderrSnippet}`;
+  if (/EADDRINUSE/iu.test(combined)) {
+    const portHint = configuredPort && configuredPort.trim().length > 0 ? `（端口 ${configuredPort.trim()}）` : "";
+    return `本地服务固定端口${portHint}已被其他程序占用，请关闭占用端口的程序后重试（EADDRINUSE）。`;
+  }
+  return `服务子进程启动失败：${rawMessage}`;
+}
+
+export async function startServiceChild(
+  options: ServiceChildOptions = {},
+): Promise<ServiceChildHandle> {
+  const handle = new ManagedServiceChild(options);
+  await handle.start();
+  return handle;
+}
+
+class ManagedServiceChild implements ServiceChildHandle {
+  private diagnostic(event: string, details?: unknown): void {
+    try {
+      this.options.onDiagnostic?.(event, details);
+    } catch {
+      /* 日志不能影响监督器。 */
+    }
+  }
+
+  private readonly options: ServiceChildOptions;
+  private readonly readyTimeoutMs: number;
+  private childProcess: ChildProcess | null = null;
+  private lastPort = 0;
+  private lastTokenSource: "env" | "internal" = "internal";
+  private readyAt: number | null = null;
+  private closing = false;
+  private starting = false;
+  private restarting = false;
+  private manualStopping = false;
+  private activeStartPromise: Promise<void> | null = null;
+  private activeRestartPromise: Promise<void> | null = null;
+  private restartAttempts = 0;
+  private restartTimer: NodeJS.Timeout | null = null;
+  private steadyTimer: NodeJS.Timeout | null = null;
+
+  constructor(options: ServiceChildOptions) {
+    this.options = options;
+    this.readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
+  }
+
+  get port(): number {
+    return this.lastPort;
+  }
+
+  get tokenSource(): "env" | "internal" {
+    return this.lastTokenSource;
+  }
+
+  get running(): boolean {
+    return this.childProcess !== null && this.readyAt !== null;
+  }
+
+  get child(): ChildProcess | null {
+    return this.childProcess;
+  }
+
+  private clearSteadyTimer(): void {
+    if (this.steadyTimer !== null) {
+      clearTimeout(this.steadyTimer);
+      this.steadyTimer = null;
+    }
+  }
+
+  private armSteadyTimer(): void {
+    this.clearSteadyTimer();
+    const policy = this.options.autoRestart;
+    if (!policy) return;
+    const steadyMs = policy.steadyResetMs ?? DEFAULT_STEADY_RESET_MS;
+    if (steadyMs <= 0) {
+      this.restartAttempts = 0;
+      return;
+    }
+    this.steadyTimer = setTimeout(() => {
+      this.steadyTimer = null;
+      if (this.running) {
+        this.restartAttempts = 0;
+        this.diagnostic("service-steady-reset", { steadyResetMs: steadyMs });
+      }
+    }, steadyMs);
+    this.steadyTimer.unref();
+  }
+
+  async start(): Promise<void> {
+    if (this.starting || this.activeStartPromise !== null) {
+      throw new Error("服务子进程正在启动中，请勿并发启动");
+    }
+    this.starting = true;
+    const run = (async (): Promise<void> => {
+      const childScript = this.options.childScript ?? resolveDefaultChildScript();
+      if (!existsSync(childScript)) {
+        throw new Error(
+          `服务子进程脚本不存在：${childScript}（先执行 desktop:build，或显式传入 childScript）`,
+        );
+      }
+      const { ready, child } = await this.spawnAndAwaitReady(childScript);
+      await this.probeHealthUntilReady(ready.port, child);
+      if (this.closing || this.manualStopping || this.childProcess !== child) {
+        throw new Error("服务子进程在就绪前已停止");
+      }
+      this.lastPort = ready.port;
+      this.lastTokenSource = ready.tokenSource;
+      this.readyAt = Date.now();
+      this.armSteadyTimer();
+      this.diagnostic("service-ready", { port: ready.port });
+      console.log(
+        `[avw-desktop] 服务子进程已就绪：port=${ready.port}（令牌来源：` +
+          `${ready.tokenSource === "env" ? "环境变量" : "内部随机生成"}；令牌值不经子进程回报）`,
+      );
+    })().finally(() => {
+      this.starting = false;
+      if (this.activeStartPromise === run) {
+        this.activeStartPromise = null;
+      }
+    });
+    this.activeStartPromise = run;
+    return run;
+  }
+
+  async restart(): Promise<void> {
+    this.diagnostic("service-restart");
+    if (this.closing) throw new Error("服务子进程已关闭，无法重启");
+    // D3-13: 串行合并并发 restart() 请求，并等待正在进行的 start() 彻底退出后再拉起新实例。
+    if (this.activeRestartPromise !== null) {
+      return this.activeRestartPromise;
+    }
+    const runRestart = (async (): Promise<void> => {
+      if (this.restartTimer !== null) {
+        clearTimeout(this.restartTimer);
+        this.restartTimer = null;
+      }
+      this.clearSteadyTimer();
+      this.restartAttempts = 0;
+      this.manualStopping = true;
+      try {
+        await this.killChildAwait();
+        if (this.activeStartPromise !== null) {
+          await this.activeStartPromise.catch(() => undefined);
+          await this.killChildAwait();
+        }
+      } finally {
+        this.manualStopping = false;
+      }
+      if (this.closing) throw new Error("服务子进程已关闭，无法重启");
+      await this.start();
+    })().finally(() => {
+      if (this.activeRestartPromise === runRestart) {
+        this.activeRestartPromise = null;
+      }
+    });
+    this.activeRestartPromise = runRestart;
+    return runRestart;
+  }
+
+  async close(): Promise<void> {
+    if (this.closing && this.childProcess === null) return;
+    this.closing = true;
+    if (this.restartTimer !== null) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
+    this.clearSteadyTimer();
+    await this.killChildAwait();
+  }
+
+  private spawnAndAwaitReady(childScript: string): Promise<{ ready: ServiceChildReadyMessage; child: ChildProcess }> {
+    const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: "1", ...this.options.env };
+    const configuredPort = mergedEnv[SERVICE_PORT_ENV_VAR];
+    const child = spawn(process.execPath, [childScript], {
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+      env: mergedEnv,
+      windowsHide: true,
+    });
+    this.childProcess = child;
+    let stderrSnippet = "";
+    child.stdout?.on("data", (chunk: Buffer) => {
+      this.diagnostic("service-stdout", { bytes: chunk.byteLength });
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (stderrSnippet.length < 4096) {
+        stderrSnippet += chunk.toString("utf8").slice(0, 4096 - stderrSnippet.length);
+      }
+      this.diagnostic("service-stderr", { bytes: chunk.byteLength });
+    });
+    child.on("exit", (code, signal) => {
+      this.handleExit(code, signal);
+    });
+    child.on("error", () => undefined);
+    child.on("message", (message: unknown) => {
+      if (
+        message &&
+        typeof message === "object" &&
+        (message as { type?: unknown }).type === "avw-service-trash-request"
+      ) {
+        const req = message as { id?: unknown; path?: unknown };
+        if (typeof req.id === "string" && typeof req.path === "string") {
+          void resolveSupervisorTrashItem(this.options.trashItem, req.path).then((ok) => {
+            try {
+              if (child.connected) {
+                child.send({ type: "avw-service-trash-response", id: req.id, ok });
+              }
+            } catch {
+              /* 通道已断开 */
+            }
+          });
+        }
+      }
+    });
+
+    return new Promise<{ ready: ServiceChildReadyMessage; child: ChildProcess }>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        cleanup();
+        void this.killChildAwait();
+        reject(new Error(`服务子进程就绪超时（${this.readyTimeoutMs}ms）：未收到端口回报`));
+      }, this.readyTimeoutMs);
+      const onMessage = (message: unknown): void => {
+        const ready = message as ServiceChildReadyMessage | null;
+        if (ready?.type === SERVICE_CHILD_READY) {
+          cleanup();
+          resolve({ ready, child });
+        } else if ((message as { type?: string } | null)?.type === SERVICE_CHILD_ERROR) {
+          cleanup();
+          void this.killChildAwait();
+          const rawMessage = (message as { message?: string }).message ?? "未知原因";
+          reject(new Error(formatChildStartupFailure(rawMessage, stderrSnippet, configuredPort)));
+        }
+      };
+      const onExit = (code: number | null, signal: NodeJS.Signals | null): void => {
+        cleanup();
+        if (/EADDRINUSE/iu.test(stderrSnippet)) {
+          reject(new Error(formatChildStartupFailure("EADDRINUSE", stderrSnippet, configuredPort)));
+          return;
+        }
+        reject(new Error(`服务子进程在就绪前退出：code=${code} signal=${signal ?? "-"}`));
+      };
+      const onError = (error: Error): void => {
+        cleanup();
+        reject(error);
+      };
+      function cleanup(): void {
+        clearTimeout(timer);
+        child.off("message", onMessage);
+        child.off("exit", onExit);
+        child.off("error", onError);
+      }
+      child.on("message", onMessage);
+      child.once("exit", onExit);
+      child.once("error", onError);
+    });
+  }
+
+  private async probeHealthUntilReady(port: number, child: ChildProcess): Promise<void> {
+    const deadline = Date.now() + this.readyTimeoutMs;
+    const probeAbort = new AbortController();
+    const checkBailout = (): Error | null => {
+      if (this.closing || this.manualStopping) {
+        return new Error("服务子进程已关闭或正在停止，取消健康探针");
+      }
+      if (this.childProcess !== child || child.exitCode !== null || child.signalCode !== null) {
+        return new Error(`服务子进程在健康探针完成前退出：code=${child.exitCode} signal=${child.signalCode ?? "-"}`);
+      }
+      return null;
+    };
+    const onChildExit = (): void => {
+      probeAbort.abort();
+    };
+    child.once("exit", onChildExit);
+    try {
+      for (;;) {
+        const bail = checkBailout();
+        if (bail !== null) throw bail;
+        try {
+          const timeoutSignal = AbortSignal.timeout(2_000);
+          const combinedSignal =
+            typeof AbortSignal.any === "function"
+              ? AbortSignal.any([probeAbort.signal, timeoutSignal])
+              : timeoutSignal;
+          const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
+            signal: combinedSignal,
+          });
+          if (res.ok) {
+            const body = (await res.json()) as { ok?: boolean; service?: string };
+            if (body.ok === true && body.service === "avw-desktop") return;
+          }
+        } catch {
+          /* 尚未就绪或子进程已退出，立即核验是否需要早退 */
+        }
+        const postBail = checkBailout();
+        if (postBail !== null) throw postBail;
+        if (Date.now() > deadline) {
+          throw new Error(`服务子进程健康探针超时（port=${port}）`);
+        }
+        await new Promise<void>((resolveTimeout) => {
+          if (probeAbort.signal.aborted) {
+            resolveTimeout();
+            return;
+          }
+          const timer = setTimeout(() => {
+            probeAbort.signal.removeEventListener("abort", onAbortWait);
+            resolveTimeout();
+          }, 120);
+          const onAbortWait = (): void => {
+            clearTimeout(timer);
+            resolveTimeout();
+          };
+          probeAbort.signal.addEventListener("abort", onAbortWait, { once: true });
+        });
+      }
+    } finally {
+      child.off("exit", onChildExit);
+    }
+  }
+
+  private scheduleAutoRestart(delayMs: number, attempt: number, maxAttempts: number): void {
+    if (this.closing || this.manualStopping) return;
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      void this.executeAutoRestart(attempt, maxAttempts);
+    }, delayMs);
+  }
+
+  private async executeAutoRestart(attempt: number, maxAttempts: number): Promise<void> {
+    if (this.closing || this.starting || this.manualStopping) return;
+    this.restarting = true;
+    try {
+      await this.start();
+    } catch (error: unknown) {
+      await this.killChildAwait().catch(() => undefined);
+      this.diagnostic("service-restart-failed", {
+        attempt,
+        maxAttempts,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      console.error(`[avw-desktop] 服务子进程第 ${attempt}/${maxAttempts} 次自动重启失败。`);
+      if (this.closing || this.manualStopping) return;
+      const policy = this.options.autoRestart;
+      if (policy && this.restartAttempts < policy.maxAttempts) {
+        this.restartAttempts += 1;
+        const nextAttempt = this.restartAttempts;
+        const nextDelay = resolveRestartDelayMs(policy, nextAttempt);
+        this.diagnostic("service-restart-scheduled", { attempt: nextAttempt, maxAttempts: policy.maxAttempts, delayMs: nextDelay });
+        this.scheduleAutoRestart(nextDelay, nextAttempt, policy.maxAttempts);
+        return;
+      }
+      this.diagnostic("service-restart-exhausted", { attempts: this.restartAttempts });
+      console.error("[avw-desktop] 服务子进程自动重启已耗尽全部次数，请查看文件日志并重新打开应用。");
+      this.options.onExit?.({ code: null, signal: null, restartScheduled: false, uptimeMs: 0 });
+    } finally {
+      this.restarting = false;
+    }
+  }
+
+  private handleExit(code: number | null, signal: NodeJS.Signals | null): void {
+    this.childProcess = null;
+    this.clearSteadyTimer();
+    const wasReady = this.readyAt !== null;
+    this.diagnostic("service-exit", { code, signal, wasReady });
+    const uptimeMs = wasReady ? Date.now() - (this.readyAt as number) : 0;
+    this.readyAt = null;
+    if (this.closing || this.manualStopping || this.restarting) return;
+    if (!wasReady) return;
+
+    const policy = this.options.autoRestart;
+    if (policy && this.restartAttempts < policy.maxAttempts) {
+      this.restartAttempts += 1;
+      const attempt = this.restartAttempts;
+      const delayMs = resolveRestartDelayMs(policy, attempt);
+      console.error(
+        `[avw-desktop] 服务子进程退出（code=${code} signal=${signal ?? "-"}，存活 ${uptimeMs}ms）；` +
+          `${delayMs}ms 后第 ${attempt}/${policy.maxAttempts} 次自动重启`,
+      );
+      this.scheduleAutoRestart(delayMs, attempt, policy.maxAttempts);
+      this.options.onExit?.({ code, signal, restartScheduled: true, uptimeMs });
+      return;
+    }
+    console.error(
+      `[avw-desktop] 服务子进程退出（code=${code} signal=${signal ?? "-"}，存活 ${uptimeMs}ms）；` +
+        `已达重启上限，不再自动重启`,
+    );
+    this.options.onExit?.({ code, signal, restartScheduled: false, uptimeMs });
+  }
+
+  private async killChildAwait(): Promise<void> {
+    const child = this.childProcess;
+    if (child === null || child.exitCode !== null) {
+      this.childProcess = null;
+      return;
+    }
+    try {
+      const shutdownMessage: ServiceParentShutdownMessage = { type: SERVICE_CHILD_SHUTDOWN };
+      child.send(shutdownMessage, () => undefined);
+    } catch {
+      /* 通道可能已断开，直接走强杀兜底 */
+    }
+    const graceful = await waitForExit(child, 3_000);
+    if (graceful.code === null && graceful.signal === null) {
+      forceKill(child);
+      await waitForExit(child, 3_000);
+    }
+    this.childProcess = null;
+  }
+}
+
+function waitForExit(
+  child: ChildProcess,
+  timeoutMs: number,
+): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+  return new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve({ code: child.exitCode, signal: child.signalCode });
+      return;
+    }
+    const timer = setTimeout(() => {
+      child.off("exit", onExit);
+      resolve({ code: null, signal: null });
+    }, timeoutMs);
+    const onExit = (code: number | null, signal: NodeJS.Signals | null): void => {
+      clearTimeout(timer);
+      resolve({ code, signal });
+    };
+    child.once("exit", onExit);
+  });
+}
+
+function forceKill(child: ChildProcess): void {
+  if (child.pid === undefined || child.exitCode !== null) return;
+  if (process.platform === "win32") {
+    const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    killer.on("error", () => undefined);
+  } else {
+    child.kill("SIGKILL");
+  }
+}
+
+async function resolveSupervisorTrashItem(
+  override: ((absolutePath: string) => Promise<boolean | void>) | undefined,
+  absolutePath: string,
+): Promise<boolean> {
+  try {
+    if (override !== undefined) {
+      const outcome = await override(absolutePath);
+      return outcome !== false;
+    }
+    if ((process as { type?: string }).type === "browser") {
+      const electronMod = await import("electron");
+      const shell = electronMod?.shell;
+      if (shell && typeof shell.trashItem === "function") {
+        await shell.trashItem(absolutePath);
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function resolveDefaultChildScript(): string {
+  let dir = dirname(fileURLToPath(import.meta.url));
+  const fallback = join(dir, "service-child.mjs");
+  for (let depth = 0; depth < 6; depth += 1) {
+    const candidate = join(dir, "service-child.mjs");
+    if (candidate.includes(`app.asar${sep}`) && !candidate.includes("app.asar.unpacked")) {
+      const unpacked = candidate.replace(`app.asar${sep}`, `app.asar.unpacked${sep}`);
+      if (existsSync(unpacked)) return unpacked;
+    } else if (existsSync(candidate)) {
+      return candidate;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return fallback;
+}

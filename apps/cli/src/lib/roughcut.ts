@@ -11,7 +11,8 @@ import {
   resolveContentMode,
   sceneDirectoryName,
   shotGroupDirectoryName,
-  type ContentMode
+  shotIdFromDirectory,
+  shotSortKey
 } from "./content-tree.js";
 import { orderedShots } from "./content-assemble.js";
 import { mediaDurationSeconds } from "./media-duration.js";
@@ -24,7 +25,7 @@ import {
   type MediaRecord
 } from "./media-records.js";
 import { primaryMediaCandidate } from "./media-human-state.js";
-import type { VerificationIssue } from "./types.js";
+import type { ContentMode, VerificationIssue } from "./types.js";
 
 /* ------------------------------------------------------------------ *
  * 粗剪顺序表（D1）：顺序与选用的唯一文件事实源（CLI 工作流侧）。
@@ -167,7 +168,12 @@ function assignCutOrders(rows: RoughCutRow[], ordersByKey: Map<string, number>):
   const withOld = ordered.filter((row) => ordersByKey.has(row.shotKey));
   const withoutOld = ordered.filter((row) => !ordersByKey.has(row.shotKey));
   withOld.sort((left, right) => (ordersByKey.get(left.shotKey) ?? 0) - (ordersByKey.get(right.shotKey) ?? 0));
-  withoutOld.sort((left, right) => left.watchOrder - right.watchOrder || left.shotKey.localeCompare(right.shotKey));
+  withoutOld.sort(
+    (left, right) =>
+      left.watchOrder - right.watchOrder ||
+      shotSortKey(rowShotObjectId(left.shotKey)) - shotSortKey(rowShotObjectId(right.shotKey)) ||
+      left.shotKey.localeCompare(right.shotKey)
+  );
   for (const row of [...withOld, ...withoutOld]) {
     row.cutOrder = ordersByKey.get(row.shotKey) ?? nextOrder;
     nextOrder += 1;
@@ -259,7 +265,7 @@ export async function readRoughCutTableRows(
 export async function refreshRoughCutPlan(projectRoot: string): Promise<RoughCutPlanResult> {
   const issues: VerificationIssue[] = [];
   const resolution = await resolveContentMode(projectRoot);
-  if (resolution.mode !== "content-tree" || !resolution.contentRootExists) {
+  if (!resolution.supported || resolution.mode !== "content-tree" || !resolution.contentRootExists) {
     return { ok: false, mode: resolution.mode, rows: [], issues: resolution.issues };
   }
   issues.push(...resolution.issues);
@@ -289,7 +295,7 @@ function tableBody(rows: RoughCutRow[]): string {
 export async function checkRoughCutPlan(projectRoot: string): Promise<RoughCutPlanResult> {
   const issues: VerificationIssue[] = [];
   const resolution = await resolveContentMode(projectRoot);
-  if (resolution.mode !== "content-tree" || !resolution.contentRootExists) {
+  if (!resolution.supported || resolution.mode !== "content-tree" || !resolution.contentRootExists) {
     return { ok: false, mode: resolution.mode, rows: [], issues: resolution.issues };
   }
   const existing = await readRoughCutTableRows(projectRoot);
@@ -407,9 +413,16 @@ export interface MediaPackResult {
   issues: VerificationIssue[];
 }
 
-/** 片段目录名：成片顺序两位编号 + 镜头目录名（稳定身份），缺素材段加后缀。 */
+/** 片段目录名：成片顺序两位编号 + 镜头目录名（或自由素材文件名，不含路径分隔符与非法字符），缺素材段加后缀。 */
 export function mediaPackSegmentDirectoryName(row: RoughCutRow): string {
-  return String(row.cutOrder).padStart(2, "0") + "_" + (row.shotKey.split("/")[2] ?? row.shotKey) + (row.availability === "missing" ? "_缺素材" : "");
+  const normalizedShotKey = row.shotKey.replace(/\\/gu, "/");
+  const segments = normalizedShotKey.split("/").filter((part) => part.length > 0);
+  const rawLabel = segments.length >= 3 ? segments[2]! : path.posix.basename(normalizedShotKey);
+  const sanitizedLabel = rawLabel
+    .replace(/[\\/:*?"<>|\r\n\0]+/gu, "_")
+    .replace(/^\.+$/u, "")
+    .trim() || "segment";
+  return String(row.cutOrder).padStart(2, "0") + "_" + sanitizedLabel + (row.availability === "missing" ? "_缺素材" : "");
 }
 
 /**
@@ -550,11 +563,18 @@ function renderRoughCutInstructions(segments: MediaPackSegment[]): string {
   return lines.join("\n");
 }
 
-/** 从镜头键取对象编号：场-001/镜头组-001/镜头-002 → shot-002。 */
+/** 从镜头键取对象编号：场-001/镜头组-001/镜头-7a → shot-007a。 */
 export function rowShotObjectId(shotKey: string): string {
-  const shotDirectoryName = shotKey.split("/")[2] ?? shotKey;
-  const digits = shotDirectoryName.replace(/^镜头-?/u, "").padStart(3, "0");
-  return "shot-" + digits;
+  const normalizedShotKey = shotKey.replace(/\\/gu, "/");
+  const shotDirectoryName = normalizedShotKey.split("/")[2] ?? path.posix.basename(normalizedShotKey);
+  const parsed = shotIdFromDirectory(shotDirectoryName);
+  if (parsed !== null) return parsed;
+  const bareMatch = shotDirectoryName.trim().match(/^0*(\d+)([a-z])?$/iu);
+  if (bareMatch) {
+    return "shot-" + bareMatch[1]!.padStart(3, "0") + (bareMatch[2] ?? "").toLowerCase();
+  }
+  const stripped = shotDirectoryName.replace(/^镜头-?/u, "").padStart(3, "0");
+  return "shot-" + stripped;
 }
 
 function renderMediaPackManifest(rows: RoughCutRow[], segments: MediaPackSegment[]): string {

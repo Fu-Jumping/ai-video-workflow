@@ -54,6 +54,8 @@ export class MockLibTvBackend implements LibTvBackend {
   private models: LibTvModel[] = [
     { modelKey: "mock-image-1", modelName: "Mock Image", supportModality: "image" },
     { modelKey: "mock-video-1", modelName: "Mock Video", supportModality: "video" },
+    { modelKey: "lib-image-2.6-s", modelName: "Lib Image 2.6 Pro", modelVendor: "lib-image", supportModality: "image" },
+    { modelKey: "star-video2.5", modelName: "Seedance 2.5", modelVendor: "star-video2.5", supportModality: "video" },
     { modelKey: "star-video2", modelName: "Seedance 2.0 VIP", modelVendor: "star-video2", supportModality: "video" },
     { modelKey: "midjourney-v8.2", modelName: "Midjourney V8.2", supportModality: "image" },
     { modelKey: "mj-v8.2", modelName: "Midjourney V8.2", supportModality: "image" },

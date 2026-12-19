@@ -50,13 +50,51 @@ static void write_text(const char *p, const std::string &t) {
     if (!s) { printf("[x] write open fail: %s\n", p); return; }
     s.write(t.data(), (std::streamsize)t.size());
 }
-static std::wstring to_w(const char *p) { std::wstring w; for (; *p; ++p) w.push_back((wchar_t)(unsigned char)*p); return w; }
+static std::wstring to_w(const char *p) {
+    if (!p || !*p) return std::wstring();
+    int len = ::MultiByteToWideChar(CP_ACP, 0, p, -1, nullptr, 0);
+    if (len <= 1) return std::wstring();
+    std::wstring w((size_t)(len - 1), L'\0');
+    ::MultiByteToWideChar(CP_ACP, 0, p, -1, w.data(), len);
+    return w;
+}
+
+static bool has_videoeditor_dll(const std::wstring &dir) {
+    if (dir.empty()) return false;
+    DWORD attr = ::GetFileAttributesW((dir + L"\\videoeditor.dll").c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+static std::wstring resolve_jianying_dir() {
+    const char *jydir = getenv("JY_DIR");
+    if (jydir && *jydir) {
+        std::wstring wdir = to_w(jydir);
+        if (has_videoeditor_dll(wdir)) return wdir;
+        printf("[x] JY_DIR missing videoeditor.dll: %s\n", jydir);
+        ::SetLastError(ERROR_FILE_NOT_FOUND);
+        return std::wstring();
+    }
+    const char *local_app_data = getenv("LOCALAPPDATA");
+    if (local_app_data && *local_app_data) {
+        std::string base(local_app_data);
+        const char *suffixes[] = {
+            "\\JianyingPro\\Apps\\11.6.0.14552",
+            "\\JianyingPro\\11.6.0.14552"
+        };
+        for (const char *suffix : suffixes) {
+            std::wstring candidate = to_w((base + suffix).c_str());
+            if (has_videoeditor_dll(candidate)) return candidate;
+        }
+    }
+    printf("[x] videoeditor.dll not found; set JY_DIR or install JianyingPro 11.6.0.14552 under LOCALAPPDATA\n");
+    ::SetLastError(ERROR_FILE_NOT_FOUND);
+    return std::wstring();
+}
 
 static std::wstring g_prev_cwd;
 static HMODULE load_engine() {
-    const char *jydir = getenv("JY_DIR");
-    if (!jydir) jydir = "E:\\software\\media\\jianying\\JianyingPro\\11.6.0.14552";
-    std::wstring wdir = to_w(jydir);
+    std::wstring wdir = resolve_jianying_dir();
+    if (wdir.empty()) return nullptr;
     {
         std::wstring cwd(32768, L'\0');
         DWORD n = ::GetCurrentDirectoryW((DWORD)cwd.size(), cwd.data());

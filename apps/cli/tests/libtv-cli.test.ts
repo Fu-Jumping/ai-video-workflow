@@ -1,17 +1,27 @@
 import fs from "fs-extra";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { build } from "tsup";
 import { afterEach, describe, expect, test } from "vitest";
+import { CliUserError } from "../src/lib/cli-errors.js";
+import { LibTvApiClient } from "../src/lib/libtv/api.js";
+import { writeLibTvCredentials } from "../src/lib/libtv/credentials.js";
+import { HttpLibTvBackend, requireLocalLibtvBinary, resolveLocalLibtvBinaryPath } from "../src/lib/libtv/http-backend.js";
 import { writeState, writeBinding } from "../src/lib/libtv/project-binding.js";
 import type { LibTvState } from "../src/lib/libtv/types.js";
 
 const execFileAsync = promisify(execFile);
 const tempRoots: string[] = [];
+const runningServers: http.Server[] = [];
 
 afterEach(async () => {
+  await Promise.all(
+    runningServers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve())))
+  );
   await Promise.all(tempRoots.splice(0).map((dir) => fs.remove(dir)));
 });
 
@@ -145,9 +155,11 @@ describe("libtv CLI", () => {
     const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-libtv-cli-apply-"));
     tempRoots.push(projectRoot);
     await fs.copy(path.join(repoRoot, "examples", "官方示例-云上早市"), projectRoot);
-    await fs.appendFile(
-      path.join(projectRoot, "project.config.yaml"),
-      "\nlibtv:\n  image_model: mj-v8.2\n  video_model: star-video2\n",
+    const cfgPath = path.join(projectRoot, "project.config.yaml");
+    const cfgBase = (await fs.readFile(cfgPath, "utf8")).replace(/^libtv:\r?\n(?:[ \t]+.*\r?\n?)*/mu, "").trimEnd();
+    await fs.writeFile(
+      cfgPath,
+      `${cfgBase}\nlibtv:\n  image_model: mj-v8.2\n  video_model: star-video2\n  concurrency: 2\n`,
       "utf8"
     );
     await writeBinding(projectRoot, { projectUuid: "mock-project" });
@@ -178,9 +190,11 @@ describe("libtv CLI", () => {
     const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-libtv-cli-gate-"));
     tempRoots.push(projectRoot);
     await fs.copy(path.join(repoRoot, "examples", "官方示例-云上早市"), projectRoot);
-    await fs.appendFile(
-      path.join(projectRoot, "project.config.yaml"),
-      "\nlibtv:\n  image_model: mj-v8.2\n  video_model: star-video2\n",
+    const cfgPath = path.join(projectRoot, "project.config.yaml");
+    const cfgBase = (await fs.readFile(cfgPath, "utf8")).replace(/^libtv:\r?\n(?:[ \t]+.*\r?\n?)*/mu, "").trimEnd();
+    await fs.writeFile(
+      cfgPath,
+      `${cfgBase}\nlibtv:\n  image_model: mj-v8.2\n  video_model: star-video2\n  concurrency: 2\n`,
       "utf8"
     );
     await writeBinding(projectRoot, { projectUuid: "mock-project" });
@@ -315,6 +329,153 @@ describe("libtv CLI", () => {
       "libtv", "--mock", "group", "create", "免生成分组", "-p", "mock-project"
     ]);
     expect(groupNoRun.stdout).toContain('"id"');
+  });
+
+  test("libtv upload/download missing local binary throws CliUserError without remote install scripts", { timeout: 30000 }, async () => {
+    const fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-no-bin-home-"));
+    const emptyPathDir = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-no-bin-path-"));
+    tempRoots.push(fakeHome, emptyPathDir);
+
+    expect(resolveLocalLibtvBinaryPath({ PATH: emptyPathDir }, fakeHome)).toBeUndefined();
+    expect(() => requireLocalLibtvBinary({ PATH: emptyPathDir }, fakeHome)).toThrow(CliUserError);
+    expect(() => requireLocalLibtvBinary({ PATH: emptyPathDir }, fakeHome)).toThrow(/LIBTV_CLI_BINARY/);
+
+    const missingExplicit = path.join(fakeHome, "missing-libtv.exe");
+    expect(() => requireLocalLibtvBinary({ LIBTV_CLI_BINARY: missingExplicit, PATH: emptyPathDir }, fakeHome)).toThrow(CliUserError);
+    expect(() => requireLocalLibtvBinary({ LIBTV_CLI_BINARY: missingExplicit, PATH: emptyPathDir }, fakeHome)).toThrow(/LIBTV_CLI_BINARY/);
+
+    const validExplicit = path.join(fakeHome, process.platform === "win32" ? "custom-libtv.exe" : "custom-libtv");
+    await fs.writeFile(validExplicit, "stub", "utf8");
+    expect(resolveLocalLibtvBinaryPath({ LIBTV_CLI_BINARY: validExplicit, PATH: emptyPathDir }, fakeHome)).toBe(validExplicit);
+
+    const pathBinDir = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-bin-on-path-"));
+    tempRoots.push(pathBinDir);
+    const binOnPath = path.join(pathBinDir, process.platform === "win32" ? "libtv.exe" : "libtv");
+    await fs.writeFile(binOnPath, "stub", "utf8");
+    expect(resolveLocalLibtvBinaryPath({ PATH: pathBinDir }, fakeHome)).toBe(binOnPath);
+
+    // Local 127.0.0.1 HTTP stub: verifies `HttpLibTvBackend.uploadAsset` and `libtv download --without-ai-watermark`
+    // throw clear guidance when no local libtv binary exists (without calling any remote install script).
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          code: 0,
+          data: {
+            projectMeta: { uuid: "mock-project", name: "Mock" },
+            nodeList: [
+              {
+                nodeKey: "node-1",
+                type: 2,
+                name: "node-1",
+                data: JSON.stringify({ url: ["http://127.0.0.1/mock-image.png"] })
+              }
+            ],
+            connectionList: []
+          }
+        })
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    runningServers.push(server);
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const prevBinary = process.env.LIBTV_CLI_BINARY;
+    const prevPath = process.env.PATH;
+    const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
+    try {
+      delete process.env.LIBTV_CLI_BINARY;
+      process.env.PATH = emptyPathDir;
+      process.env.HOME = fakeHome;
+      process.env.USERPROFILE = fakeHome;
+
+      const backend = new HttpLibTvBackend(
+        new LibTvApiClient({
+          accountBaseUrl: baseUrl,
+          canvasBaseUrl: baseUrl,
+          credentials: { usertoken: "stub-token", useruuid: "", webid: "" }
+        })
+      );
+      await expect(
+        backend.uploadAsset({
+          projectUuid: "mock-project",
+          nodeName: "anchor",
+          filePath: path.join(fakeHome, "anchor.png"),
+          kind: "image"
+        })
+      ).rejects.toThrow(/LIBTV_CLI_BINARY/);
+    } finally {
+      if (prevBinary === undefined) delete process.env.LIBTV_CLI_BINARY;
+      else process.env.LIBTV_CLI_BINARY = prevBinary;
+      if (prevPath === undefined) delete process.env.PATH;
+      else process.env.PATH = prevPath;
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevUserProfile;
+    }
+
+    const cliRoot = path.resolve(__dirname, "..");
+    const entry = await buildCliToTemp(cliRoot);
+    const outDir = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-download-out-"));
+    const fakeCredsDir = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-download-creds-"));
+    tempRoots.push(outDir, fakeCredsDir);
+    await fs.writeJson(path.join(fakeCredsDir, "credentials.json"), {
+      usertoken: "stub-token",
+      useruuid: "stub-user-uuid"
+    });
+
+    const downloadEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      LIBTV_CONFIG_DIR: fakeCredsDir,
+      LIBTV_TOKEN: "stub-token",
+      LIBTV_API_BASE_URL: baseUrl,
+      LIBTV_CANVAS_API_BASE_URL: baseUrl,
+      HOME: fakeHome,
+      USERPROFILE: fakeHome,
+      PATH: emptyPathDir
+    };
+    delete downloadEnv.LIBTV_CLI_BINARY;
+
+    const downloadResult = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+      const child = spawn(
+        process.execPath,
+        [entry, "libtv", "download", "-p", "mock-project", "-n", "node-1", "-o", outDir, "--without-ai-watermark"],
+        { env: downloadEnv, stdio: ["pipe", "pipe", "pipe"] }
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+      child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+      child.stdin.end();
+      child.on("close", (code) => resolve({ code: code ?? 0, stdout, stderr }));
+    });
+    expect(downloadResult.code).not.toBe(0);
+    expect(downloadResult.stderr).toContain("手动安装");
+    expect(downloadResult.stderr).toContain("LIBTV_CLI_BINARY");
+    expect(downloadResult.stderr).not.toMatch(/^\s+at /m);
+  });
+
+  test("writeLibTvCredentials writes credentials with mode 0o600", async () => {
+    const configDir = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-creds-mode-"));
+    tempRoots.push(configDir);
+    const prevConfigDir = process.env.LIBTV_CONFIG_DIR;
+    process.env.LIBTV_CONFIG_DIR = configDir;
+    try {
+      const credsPath = await writeLibTvCredentials("test-secret-token", { useruuid: "u-1" });
+      const written = (await fs.readJson(credsPath)) as { usertoken?: string; useruuid?: string };
+      expect(written.usertoken).toBe("test-secret-token");
+      expect(written.useruuid).toBe("u-1");
+      if (process.platform !== "win32") {
+        const st = await fs.stat(credsPath);
+        expect(st.mode & 0o777).toBe(0o600);
+      }
+    } finally {
+      if (prevConfigDir === undefined) delete process.env.LIBTV_CONFIG_DIR;
+      else process.env.LIBTV_CONFIG_DIR = prevConfigDir;
+    }
   });
 
 });

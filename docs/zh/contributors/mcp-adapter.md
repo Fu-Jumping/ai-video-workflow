@@ -1,8 +1,8 @@
 # MCP Adapter
 
-MCP adapter 把 `ai-video-workflow` 项目作为只读上下文暴露给智能体客户端。
+MCP adapter 把 `ai-video-workflow` 项目作为只读上下文暴露给智能体客户端，并提供受控的集中审核推送入口 `review_push`。
 
-MCP adapter 的起点是 resources、prompts 和只读 tools。它不能变成第二套工作流来源，也不能静默编辑项目文件。
+MCP adapter 的起点是 resources、prompts 和只读 tools；除显式推送待审批次的 `review_push`（仅写 `.avw/review-queue/`，不改动步骤源文件）外，它不能变成第二套工作流来源，也不能静默编辑项目正文文件。
 
 ## 目的
 
@@ -85,14 +85,21 @@ Prompt 文案必须告诉智能体：
 
 ## Tools
 
-v0.5 tools 应该只读：
+只读查询与诊断 tools：
 
 - `get_project_summary`
+- `get_libtv_status`
 - `list_shots`
 - `get_shot_context`
 - `run_project_verify`
 
 `run_project_verify` 可以调用现有 verifier 并返回 issues。它不能修复文件、同步 runtime mirror、导出 Obsidian vault，也不能触发生成平台。
+
+集中审核推送 tool（`readOnly: false`）：
+
+- `review_push`：在外部智能体通过普通 workspace 工具完成正式步骤文件改稿，并运行 `content assemble` 与 `verify` 之后，将相对 `.avw/review-baseline/` 的变更摘要与校验结果写入 `.avw/review-queue/<batch-id>.json`（等价于 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`）。
+  - 新建项目已自动初始化 `.avw/review-baseline/`；若接手尚无基线的老项目，须在**改稿前**先确认或初始化基线（`review baseline-init`），严禁改稿后再建基线。若无基线时直接调用 `review_push`，工具会自动建立初始基线并返回明确告警，提示本次未包含前置改稿差异。
+  - 若导演在桌面端发起「提修改」，外部智能体应优先读取 `文档/智能体工作区/待返修批注.md` 完成返修后重推。
 
 ## 禁止写入
 
@@ -121,10 +128,10 @@ MCP adapter 不能写入：
 
 adapter 应分层验证：
 
-1. Contract fixture：`mcp.contract.json` 使用 `read-only-context`。
+1. Contract fixture：`mcp.contract.json` 使用 `read-only-context` 作为项目正文边界（仅显式 `review_push` 写入 `.avw/review-queue/`）。
 2. Context builder：项目摘要和镜头映射是确定性的。
-3. Server registry：resources、prompts 和 tools 暴露预期名称。
-4. 安全检查：输出使用项目相对路径，并且只包含只读 tools。
+3. Server registry：resources、prompts 和 tools 暴露预期名称与 `readOnlyHint` 标记（`review_push` 为 `false`，其余查询与校验工具为 `true`）。
+4. 安全检查：输出使用项目相对路径，且不编辑任何步骤源文件。
 5. 项目验证：现有 workflow checks 仍然通过。
 
 计划中的命令：
@@ -175,8 +182,8 @@ server 只绑定一个项目路径。每个项目单独启动一个 server。
 
 如果某个镜头没有出现在 MCP resources 中：
 
-- 确认该镜头在 `03_分镜脚本/` 下有 Markdown 文件
-- 确认 Step 3 文件链接到 Step 4 image prompt 和 Step 5 video prompt
+- 内容树项目（`content.format_version: 1`）：确认该镜头在 `内容/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/` 下有 `00_镜头-NNN.md` 与 `分镜-NN.md`，并已运行 `ai-video-workflow content assemble --project <project-path>` 生成 04/05 执行文件
+- 仅历史旧格式项目（缺 `content.format_version`）：确认该镜头在 `03_分镜脚本/` 下有 Markdown 文件且链接到 Step 4 与 Step 5
 - 重新运行 `mcp-context` 并检查 `shots` 数组
 
 如果 verification 报错：
@@ -185,9 +192,9 @@ server 只绑定一个项目路径。每个项目单独启动一个 server。
 - 不要修改 MCP resources、生成的 Obsidian 投影文件或 IDE runtime mirror
 - 修改后重新运行 verification
 
-## 未来写入工具
+## 未来步骤文件写入工具
 
-写入工具明确不属于 v0.5 范围。添加之前必须定义：
+直接修改步骤源文件的写入工具明确不属于当前范围。添加任何步骤文件写入工具之前必须定义：
 
 - 每个 tool 可以编辑哪些 Step 文件
 - 如何发现冲突
@@ -196,4 +203,4 @@ server 只绑定一个项目路径。每个项目单独启动一个 server。
 - 修改后如何运行验证
 - 如何报告需要重新生成投影或 runtime mirror
 
-在这些设计完成前，MCP 是只读上下文 adapter。
+在这些设计完成前，MCP 对步骤源文件保持只读上下文边界（仅显式 `review_push` 工具允许写入 `.avw/review-queue/` 推送集中审阅批次）。

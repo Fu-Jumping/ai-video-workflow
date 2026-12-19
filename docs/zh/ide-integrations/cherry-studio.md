@@ -8,10 +8,10 @@ Cherry Studio 在 v0.6 中被视为工作目录型智能体 adapter，不是 `sy
 
 1. `AGENTS.md`
 2. `文档/智能体工作区/入口说明.md`
-3. `文档/智能体工作区/边界说明.md`
-4. 源 Step 文件
+3. `文档/智能体工作区/边界与交接.md`
+4. 源 Step 文件（含 `内容/`）
 
-当需要修改项目事实时，只编辑 Step 文件。
+当需要修改项目事实时，只编辑 Step 文件（含 `内容/`）。完成改稿并跑通 `content assemble` 与 `verify` 后，调用 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送到桌面端集中审核；若导演发起「提修改」，先读取 `文档/智能体工作区/待返修批注.md` 修订后重推。
 
 Cherry Studio 可能会在工作目录根部自动创建 `SOUL.md`、`USER.md` 和 `memory/`。这些文件允许存在，但默认不改变 ai-video-workflow 的事实源模型：`AGENTS.md` 和 `文档/智能体工作区/` 仍是跨智能体入口，Step 文件仍是创作事实源。
 

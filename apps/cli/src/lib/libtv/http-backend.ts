@@ -19,9 +19,71 @@ import { CliUserError } from "../cli-errors.js";
 const execFileAsync = promisify(execFile);
 
 /**
- * HTTP backend. Endpoint paths were extracted from the installed LibTV CLI binary.
- * Some request bodies are still best-effort and need to be validated against a real API capture.
+ * LibTV HTTP 后端实现：按已核对的接口约定发起账号、画布项目与生成任务请求。
+ * 部分请求字段为当前适配约定，若服务端接口调整，以实际接口校验结果为准。
  */
+
+function isExecutableFile(filePath: string): boolean {
+  try {
+    return fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function findInPath(commandName: string, pathEnv: string): string | undefined {
+  if (!pathEnv) return undefined;
+  const extensions =
+    process.platform === "win32" && !path.extname(commandName)
+      ? [commandName, `${commandName}.exe`, `${commandName}.cmd`, `${commandName}.bat`]
+      : [commandName];
+  for (const dir of pathEnv.split(path.delimiter)) {
+    const trimmed = dir.trim();
+    if (!trimmed) continue;
+    for (const candidateName of extensions) {
+      const fullPath = path.join(trimmed, candidateName);
+      if (isExecutableFile(fullPath)) return fullPath;
+    }
+  }
+  return undefined;
+}
+
+export function resolveLocalLibtvBinaryPath(
+  env: NodeJS.ProcessEnv = process.env,
+  homedir: string = os.homedir()
+): string | undefined {
+  const configured = env.LIBTV_CLI_BINARY?.trim();
+  if (configured) {
+    if (configured.includes("/") || configured.includes("\\") || configured.includes(":")) {
+      return isExecutableFile(configured) ? configured : undefined;
+    }
+    return findInPath(configured, env.PATH ?? env.Path ?? "");
+  }
+
+  const binaryName = process.platform === "win32" ? "libtv.exe" : "libtv";
+  const localInstall = path.join(homedir, ".libtv", binaryName);
+  if (isExecutableFile(localInstall)) return localInstall;
+
+  return findInPath(process.platform === "win32" ? "libtv" : binaryName, env.PATH ?? env.Path ?? "");
+}
+
+export function requireLocalLibtvBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  homedir: string = os.homedir()
+): string {
+  const resolved = resolveLocalLibtvBinaryPath(env, homedir);
+  if (resolved) return resolved;
+
+  const configured = env.LIBTV_CLI_BINARY?.trim();
+  if (configured) {
+    throw new CliUserError(
+      `环境变量 LIBTV_CLI_BINARY 指向的可执行文件不存在: ${configured}。请检查路径配置，或从 LibTV 官方渠道手动安装 libtv CLI。`
+    );
+  }
+  throw new CliUserError(
+    "未找到本地 libtv CLI。请从 LibTV 官方渠道手动安装 libtv CLI，或设置环境变量 LIBTV_CLI_BINARY 指向其可执行文件。"
+  );
+}
 
 function nodeTypeNumber(type: string): number {
   const map: Record<string, number> = {
@@ -151,23 +213,6 @@ function inferTaskType(nodeId: string): string {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function installLibtvCli(): Promise<void> {
-  const isWindows = process.platform === "win32";
-  if (isWindows) {
-    const psUrl = "https://liblibai-web-static.liblib.cloud/cli/latest/install-libtv-cli.ps1";
-    await execFileAsync("powershell.exe", [
-      "-NoProfile",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-Command",
-      `Invoke-WebRequest -Uri '${psUrl}' -UseBasicParsing | Invoke-Expression`
-    ]);
-  } else {
-    const shUrl = "https://liblibai-web-static.liblib.cloud/cli/latest/install-libtv-cli.sh";
-    await execFileAsync("bash", ["-c", `curl -fsSL '${shUrl}' | bash`]);
-  }
 }
 
 function connectionRecord(source: string, target: string): Record<string, unknown> {
@@ -361,8 +406,7 @@ export class HttpLibTvBackend implements LibTvBackend {
     ];
     const removeKeys = new Set([...leftRemove, ...rightRemove]);
     const connectionsDelete = (detail.edges ?? [])
-      .filter((edge) => removeKeys.has(edge.source) || removeKeys.has(edge.target))
-      .map((edge) => edge.id);
+      .filter((edge) => removeKeys.has(edge.source) || removeKeys.has(edge.target));
     const body = {
       projectUuid: input.projectUuid,
       nodes: { update: nodesUpdate },
@@ -598,34 +642,11 @@ export class HttpLibTvBackend implements LibTvBackend {
   }
 
   private resolveLibtvBinarySync(): string | undefined {
-    const candidates = [
-      process.env.LIBTV_CLI_BINARY,
-      path.join(os.homedir(), ".libtv", process.platform === "win32" ? "libtv.exe" : "libtv"),
-      process.platform === "win32" ? "libtv.exe" : "libtv"
-    ].filter((value): value is string => Boolean(value));
-    for (const candidate of candidates) {
-      try {
-        if (candidate.includes("/") || candidate.includes("\\") || candidate.includes(":")) {
-          if (fs.existsSync(candidate)) return candidate;
-        } else {
-          return candidate;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return undefined;
+    return resolveLocalLibtvBinaryPath();
   }
 
   private async ensureLibtvBinary(): Promise<string> {
-    const existing = this.resolveLibtvBinarySync();
-    if (existing) return existing;
-    await installLibtvCli();
-    const installed = this.resolveLibtvBinarySync();
-    if (!installed) {
-      throw new CliUserError("未找到 libtv CLI，且自动安装失败。请手动安装官方 libtv 后重试。");
-    }
-    return installed;
+    return requireLocalLibtvBinary();
   }
 
   async createGeneration(input: LibTvGenerationInput) {

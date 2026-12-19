@@ -248,12 +248,16 @@ describe("迁移执行：保留原件、快照标注、不覆盖冲突目标", (
     // 除了这一行标注和它后面的空行，原件正文一个字都不改。
     expect(keptStoryboard.slice(keptFirstLine.length + 2)).toBe(originalStoryboard);
 
-    // 04／05 的旧路径正是执行文件的固定路径，迁移后会放按内容树重新生成的执行文件；
+    // 04／05 的执行文件现在多一层场目录：重新生成的正文落在场内路径，旧平铺路径只保留原件；
     // 旧 05 原文不丢，完整保存在「已迁移」快照里（下面校验）。
-    const regeneratedVideo = await fs.readFile(path.join(projectRoot, LEGACY_VIDEO), "utf8");
+    const regeneratedVideo = await fs.readFile(
+      path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001", "镜头-001.md"),
+      "utf8"
+    );
+    expect(await fs.readFile(path.join(projectRoot, LEGACY_VIDEO), "utf8")).toBe(originalVideo);
     expect(regeneratedVideo).not.toBe(originalVideo);
     expect(regeneratedVideo).toContain("## 可复制提示词");
-    // 04／05 的原件位置放的是重新生成的执行文件，不打「已迁移」标注。
+    // 新路径上的执行文件不打「已迁移」标注。
     expect(regeneratedVideo.startsWith("> 已迁移：")).toBe(false);
 
     // 只读快照存在，首行是迁移标注。

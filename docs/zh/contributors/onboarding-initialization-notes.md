@@ -232,7 +232,7 @@ CLI 初始化会生成项目骨架，并同步共享智能体入口和指定 IDE
 - 打开 project.config.yaml，确认图像 / 视频平台默认值仍是你要用的平台。
 - 检查 MCP 与 IDE 运行文件是否重新生成；缺失时运行 sync。
 - 重新配置本机凭据与 LibTV 画布绑定；这些不会随项目文件迁移，也不要写进版本库。
-- 项目内的图片、视频与素材记录留在原项目目录；换机前先完整复制，不依赖云端缓存。
+- 项目内的图片、视频与素材记录留在原项目目录；过程媒体在各步骤的 `_媒体/`（Step 2 在 `02_世界设定/_媒体/`，Step 4/5 在对应场与镜头组目录下），`outputs/` 只放成片与粗剪包；换机前先完整复制，不依赖云端缓存。
 - 迁移后重跑 verify、content check 与 export-obsidian，确认内容树、执行文件与观看层一致。
 
 ## 已确认问题与待修复点
@@ -299,7 +299,7 @@ node apps/cli/dist/index.js verify --project <temp> --ide codx
 node apps/cli/dist/index.js init --name '..\escape' --ide codex --image openai --video runway
 ```
 
-结果：在目标父目录外创建 `escape` 项目。第一次验证时误在工具仓库目录运行，生成了 `G:\develop-G\escape`，已确认是本轮生成的测试产物并清理。
+结果：在目标父目录外创建 `escape` 项目。第一次验证时误在工具仓库目录运行，生成了 `<test-root>/escape`，已确认是本轮生成的测试产物并清理。
 
 ```text
 node apps/cli/dist/index.js init --name '.' --ide codex --image openai --video runway

@@ -174,7 +174,7 @@ function fakePlanFixture(totalMicros = 5000000): DraftPlan {
       {
         row: {
           cutOrder: 1, watchOrder: 1, shotKey: "场-001/镜头组-001/镜头-001", storyboardNames: ["分镜-01"],
-          videoFile: "shot-001_v001_c01.mp4", availability: "accepted", durationSeconds: 2,
+          videoFile: "shot-001_v001_c01.mp4", videoIdentity: null, availability: "accepted", durationSeconds: 2,
           startSeconds: 0, endSeconds: 2
         },
         sourceAbsolutePath: "E:/clip/shot-001_v001_c01.mp4",
@@ -185,7 +185,7 @@ function fakePlanFixture(totalMicros = 5000000): DraftPlan {
       {
         row: {
           cutOrder: 2, watchOrder: 2, shotKey: "场-001/镜头组-001/镜头-002", storyboardNames: ["分镜-01"],
-          videoFile: "shot-002_v001_c01.mp4", availability: "accepted", durationSeconds: 3,
+          videoFile: "shot-002_v001_c01.mp4", videoIdentity: null, availability: "accepted", durationSeconds: 3,
           startSeconds: 2, endSeconds: 5
         },
         sourceAbsolutePath: "E:/clip/shot-002_v001_c01.mp4",
@@ -270,10 +270,10 @@ describe.skipIf(
   test(
     "生成草稿：密文可解回明文、素材入库、索引注册",
     { timeout: 90000 },
-    async () => {
+    async (ctx) => {
       const profile = await resolveJianyingProfile(jianyingDir!);
       if (profile.issues.length > 0) {
-        console.warn("videoeditor.dll 指纹不在支持表内，跳过集成：", profile.issues[0]!.message);
+        ctx.skip(`videoeditor.dll 指纹不在支持表内，跳过集成：${profile.issues[0]!.message}`);
         return;
       }
       const projectRoot = await seedTwoShotProject();
@@ -335,6 +335,10 @@ describe.skipIf(
   );
 
   test("目标草稿名已存在时拒绝生成且不覆盖", { timeout: 90000 }, async () => {
+    // generateJianyingDraft 会先校验剪映版本指纹；本机剪映版本不受支持时无法走到「草稿名已存在」分支，
+    // 与同组上一用例保持一致，直接跳过。
+    const profile = await resolveJianyingProfile(jianyingDir!);
+    if (profile.issues.length > 0) return;
     const projectRoot = await seedTwoShotProject();
     const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "avw-jy-draft-exists-"));
     tempRoots.push(sandbox);

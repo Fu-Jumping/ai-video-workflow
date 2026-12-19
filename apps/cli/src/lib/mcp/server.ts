@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult, GetPromptResult, ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
 import fs from "fs-extra";
@@ -7,9 +7,13 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 import type { Ide } from "../types.js";
-import { buildMcpContext } from "./context.js";
-import { buildMcpPrompts, type McpPromptDefinition } from "./prompts.js";
-import { buildMcpResources, type McpResourceDefinition } from "./resources.js";
+import { buildMcpContext, type McpProjectContext } from "./context.js";
+import { buildMcpPrompts, renderMcpPrompt, type McpPromptDefinition } from "./prompts.js";
+import {
+  buildStaticMcpResources,
+  buildWorkflowStepMcpResources,
+  type McpResourceDefinition
+} from "./resources.js";
 import { buildMcpTools, type McpToolDefinition } from "./tools.js";
 
 export interface CreateAiVideoMcpServerOptions {
@@ -62,7 +66,7 @@ function textResourceResult(resource: McpResourceDefinition): ReadResourceResult
 }
 
 function promptResult(prompt: McpPromptDefinition, args: Record<string, unknown> = {}): GetPromptResult {
-  const rendered = prompt.template.replace(/\{\{(\w+)\}\}/g, (_match, key: string) => String(args[key] ?? `<${key}>`));
+  const rendered = renderMcpPrompt(prompt, args);
   return {
     description: prompt.description,
     messages: [
@@ -88,8 +92,23 @@ function toolResult(value: unknown): CallToolResult {
   };
 }
 
-function registerResources(server: McpServer, resources: McpResourceDefinition[]): void {
-  for (const resource of resources) {
+function readTemplateVariable(variables: Record<string, string | string[]>, key: string): string {
+  const raw = variables[key];
+  const value = Array.isArray(raw) ? (raw[0] ?? "") : (raw ?? "");
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function registerDynamicResources(
+  server: McpServer,
+  initialContext: McpProjectContext,
+  loadContext: () => Promise<McpProjectContext>
+): void {
+  const staticResources = buildStaticMcpResources(initialContext);
+  for (const resource of staticResources) {
     server.registerResource(
       resource.name,
       resource.uri,
@@ -97,9 +116,142 @@ function registerResources(server: McpServer, resources: McpResourceDefinition[]
         title: resource.name,
         mimeType: resource.mimeType
       },
-      () => textResourceResult(resource)
+      async () => {
+        const latest = await loadContext();
+        const found = buildStaticMcpResources(latest).find((candidate) => candidate.uri === resource.uri);
+        if (!found) {
+          throw new Error(`Resource not found: ${resource.uri}`);
+        }
+        return textResourceResult(found);
+      }
     );
   }
+
+  server.registerResource(
+    "workflow-step",
+    new ResourceTemplate("ai-video-workflow://workflow/step/{step}", {
+      list: async () => {
+        const latest = await loadContext();
+        const stepResources = buildWorkflowStepMcpResources(latest).filter(
+          (item) => /^ai-video-workflow:\/\/workflow\/step\/[^/]+$/u.test(item.uri)
+        );
+        return {
+          resources: stepResources.map((item) => ({
+            uri: item.uri,
+            name: item.name,
+            title: item.name,
+            mimeType: item.mimeType
+          }))
+        };
+      }
+    }),
+    {
+      title: "工作流步骤",
+      mimeType: "application/json"
+    },
+    async (uri) => {
+      const latest = await loadContext();
+      const found = buildWorkflowStepMcpResources(latest).find((item) => item.uri === uri.toString());
+      if (!found) {
+        throw new Error(`Unknown workflow step resource: ${uri.toString()}`);
+      }
+      return textResourceResult(found);
+    }
+  );
+
+  server.registerResource(
+    "workflow-step-dir",
+    new ResourceTemplate("ai-video-workflow://workflow/step/{step}/{directory}", {
+      list: async () => {
+        const latest = await loadContext();
+        const nestedStepResources = buildWorkflowStepMcpResources(latest).filter(
+          (item) => /^ai-video-workflow:\/\/workflow\/step\/[^/]+\/[^/]+$/u.test(item.uri)
+        );
+        return {
+          resources: nestedStepResources.map((item) => ({
+            uri: item.uri,
+            name: item.name,
+            title: item.name,
+            mimeType: item.mimeType
+          }))
+        };
+      }
+    }),
+    {
+      title: "工作流步骤（目录区分）",
+      mimeType: "application/json"
+    },
+    async (uri, variables) => {
+      const latest = await loadContext();
+      const stepResources = buildWorkflowStepMcpResources(latest);
+      const exact = stepResources.find((item) => item.uri === uri.toString());
+      if (exact) {
+        return textResourceResult(exact);
+      }
+      const stepNumber = Number.parseInt(readTemplateVariable(variables, "step"), 10);
+      const directory = readTemplateVariable(variables, "directory");
+      const matchedStep = latest.steps.find((item) => item.step === stepNumber && item.directory === directory);
+      if (!matchedStep) {
+        throw new Error(`Unknown workflow step resource: ${uri.toString()}`);
+      }
+      return {
+        contents: [
+          {
+            uri: uri.toString(),
+            mimeType: "application/json",
+            text: JSON.stringify(matchedStep, null, 2)
+          }
+        ]
+      };
+    }
+  );
+
+  server.registerResource(
+    "shot-context",
+    new ResourceTemplate("ai-video-workflow://shots/{shotId}", {
+      list: async () => {
+        const latest = await loadContext();
+        return {
+          resources: latest.shots.map((shot) => ({
+            uri: `ai-video-workflow://shots/${shot.id}`,
+            name: `镜头上下文: ${shot.id}`,
+            title: `镜头上下文: ${shot.id}`,
+            mimeType: "application/json"
+          }))
+        };
+      },
+      complete: {
+        shotId: async (value) => {
+          const latest = await loadContext();
+          const prefix = value.toLowerCase();
+          return latest.shots
+            .map((shot) => shot.id)
+            .filter((id) => id.toLowerCase().startsWith(prefix));
+        }
+      }
+    }),
+    {
+      title: "镜头上下文",
+      mimeType: "application/json"
+    },
+    async (uri, variables) => {
+      const shotId = readTemplateVariable(variables, "shotId");
+      const latest = await loadContext();
+      const shot = latest.shots.find((candidate) => candidate.id === shotId);
+      if (!shot) {
+        throw new Error(`Unknown shotId: ${shotId}`);
+      }
+      return {
+        contents: [
+          {
+            uri: uri.toString(),
+            mimeType: "application/json",
+            text: JSON.stringify(shot, null, 2)
+          }
+        ]
+      };
+    }
+  );
 }
 
 function registerPrompts(server: McpServer, prompts: McpPromptDefinition[]): void {
@@ -124,15 +276,14 @@ function registerPrompts(server: McpServer, prompts: McpPromptDefinition[]): voi
 
 function registerTools(server: McpServer, tools: McpToolDefinition[]): void {
   for (const tool of tools) {
-    const inputSchema = tool.name === "get_shot_context" ? { shotId: z.string().describe("Shot id such as shot-001.") } : undefined;
     server.registerTool(
       tool.name,
       {
         title: tool.name,
         description: tool.description,
-        inputSchema,
+        inputSchema: tool.inputSchema,
         annotations: {
-          readOnlyHint: true
+          readOnlyHint: tool.readOnly
         }
       },
       async (input) => toolResult(await tool.handler(input as Record<string, unknown>))
@@ -141,13 +292,14 @@ function registerTools(server: McpServer, tools: McpToolDefinition[]): void {
 }
 
 export async function createAiVideoMcpServer(options: CreateAiVideoMcpServerOptions): Promise<McpServer> {
-  const context = await buildMcpContext({ projectRoot: options.projectRoot, pack: options.pack });
+  const loadContext = () => buildMcpContext({ projectRoot: options.projectRoot, pack: options.pack });
+  const initialContext = await loadContext();
   const server = new McpServer({
     name: "ai-video-workflow",
     version: await readCliVersion()
   });
 
-  registerResources(server, buildMcpResources(context));
+  registerDynamicResources(server, initialContext, loadContext);
   registerPrompts(server, buildMcpPrompts());
   registerTools(server, buildMcpTools(options));
 

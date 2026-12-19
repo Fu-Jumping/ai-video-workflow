@@ -1,10 +1,24 @@
 # ai-video-workflow generated and local surfaces
 _views/
 .obsidian/
+.libtv/
+.avw/
+.tmp/
+outputs/
+**/_媒体/
 .codex/
 .cursor/
 .claude/
 .trae/
+00_前期研究/_资料库/*/raw/
+00_前期研究/_资料库/*/media/
+00_前期研究/_资料库/*/full-comments/
+00_前期研究/_资料库/*/browser-profile/
+00_前期研究/_资料库/*/cookies/
+00_前期研究/_inbox/raw/
+00_前期研究/_inbox/media/
+00_前期研究/_inbox/browser-profile/
+00_前期研究/_inbox/cookies/
 SOUL.md
 USER.md
 soul.md

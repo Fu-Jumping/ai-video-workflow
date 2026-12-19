@@ -20,7 +20,7 @@
 ### 2.1 测试目录与构想文件
 
 ```text
-<测试根目录>\avw-manual-YYYYMMDD\   # 测试根目录 = 数据盘 develop-G\tests\（机器映射见 07-decisions D12）
+<local-test-root>\avw-manual-YYYYMMDD\   # 测试根目录 = <local-test-root>（机器映射见 07-decisions D12）
 ├── idea.md          # 初期构想（见下）
 └── REPORT.md        # 边测边记（见 §4）
 ```
@@ -116,7 +116,7 @@ ai-video-workflow --version
 - `verify` 通过 ≠ 内容达标：内容质量的人工审核结论必须写进报告（见 [06-verification-gates.md](./06-verification-gates.md) §5）。
 - 发现问题先停下报告，不擅自修改：
   - 规则与实际代码/文档不一致 → 按 [07-decisions-and-open-questions.md](./07-decisions-and-open-questions.md) §3 登记 Q 编号；
-  - 缺陷修复 → 按 `FIX_PLAN.md` 既有格式追加条目，动手前需确认。
+  - 缺陷修复 → 先在报告或任务台账记录最小复现路径与根因定位，经确认后再实施修复并补齐自动化回归测试。
 
 ## 5. 红线与常见坑
 

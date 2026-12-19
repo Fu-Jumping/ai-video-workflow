@@ -1,0 +1,48 @@
+appId: dev.avw.desktop
+productName: AVW Desktop
+artifactName: AVW-Desktop-${version}-${arch}-Setup.${ext}
+directories:
+  output: release
+files:
+  - out/**
+  - package.json
+  - '!node_modules/**'
+  - '!**/*.map'
+  - '!**/*.ts'
+  - '!**/*.tsx'
+  - '!**/*.tmp'
+  - '!**/{tests,fixtures,__tests__,src}/**'
+  - '!out/renderer/renderer/**'
+  - '!out/renderer/assets/debug-*'
+# 新建项目复用 CLI createProject：它按 moduleDir 逐级向上找 packs/official-ai-video/pack.yaml，
+# 并读同一层的 WORKFLOW_OVERVIEW.md。打包后 moduleDir 在 resources/app.asar.unpacked/out/main/chunks/，
+# 所以这两份母版资源必须作为真实文件（不是 asar 内虚拟文件）落到 resources/ 根，
+# 安装版点「新建项目」才不会折叠成 create-failed。
+extraResources:
+  - from: ../../packs/official-ai-video
+    to: packs/official-ai-video
+  - from: ../../WORKFLOW_OVERVIEW.md
+    to: WORKFLOW_OVERVIEW.md
+  - from: resources/LICENSES
+    to: LICENSES
+  - from: resources/ffmpeg/win32-x64
+    to: ffmpeg/win32-x64
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  signAndEditExecutable: false
+nsis:
+  oneClick: true
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: false
+  deleteAppDataOnUninstall: false
+  runAfterFinish: false
+asar: true
+asarUnpack:
+  - out/main/**
+npmRebuild: false
+electronDownload:
+  mirror: https://npmmirror.com/mirrors/electron/

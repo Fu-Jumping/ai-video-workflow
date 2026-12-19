@@ -41,17 +41,22 @@ async function buildCli(cliRoot: string): Promise<void> {
   const outDir = path.join(cliRoot, "dist-cli-test");
   await fs.remove(outDir);
   tempRoots.push(outDir);
-  await build({
-    cwd: cliRoot,
-    entry: ["src/index.ts"],
-    format: ["esm"],
-    dts: false,
-    clean: true,
-    outDir,
-    silent: true,
-    target: "es2022",
-    tsconfig: "tsconfig.json"
-  });
+  const prevCwd = process.cwd();
+  process.chdir(cliRoot);
+  try {
+    await build({
+      entry: ["src/index.ts"],
+      format: ["esm"],
+      dts: false,
+      clean: true,
+      outDir,
+      silent: true,
+      target: "es2022",
+      tsconfig: "tsconfig.build.json"
+    });
+  } finally {
+    process.chdir(prevCwd);
+  }
 }
 
 async function seedWorkflowProject(projectRoot: string, ide = "codex"): Promise<void> {
@@ -59,6 +64,8 @@ async function seedWorkflowProject(projectRoot: string, ide = "codex"): Promise<
   await fs.writeFile(
     path.join(projectRoot, "project.config.yaml"),
     [
+      "formatVersion: 1",
+      'minAppVersion: "0.1.0"',
       "pack: official-ai-video",
       `ide: ${ide}`,
       "platforms:",
@@ -68,7 +75,9 @@ async function seedWorkflowProject(projectRoot: string, ide = "codex"): Promise<
       "    default: runway",
       "workflow:",
       "  enhanced_flow:",
-      "    enabled: true"
+      "    enabled: true",
+      "content:",
+      "  format_version: 1"
     ].join("\n"),
     "utf8"
   );
@@ -703,7 +712,11 @@ describe("built CLI", () => {
     await exportInProjectView(cliRoot, projectRoot);
     const shotOneBefore = await fs.readFile(shotOneProjection, "utf8");
     await fs.writeFile(userNote, "# 手写审阅\n\n局部重建也应该保留。\n", "utf8");
-    await fs.appendFile(path.join(projectRoot, "04_图片提示词", "镜头组-001", "镜头-002-关键帧-01.md"), "\nCLI 局部重建后应该进入镜头 002。\n", "utf8");
+    await fs.appendFile(
+      path.join(projectRoot, "04_图片提示词", "场-001_云上早市", "镜头组-001_清晨邀约", "镜头-002-关键帧-01.md"),
+      "\nCLI 局部重建后应该进入镜头 002。\n",
+      "utf8"
+    );
     const { stdout } = await run(
       process.execPath,
       [path.join(cliRoot, "dist-cli-test", "index.js"), "rebuild-view", "--project", projectRoot, "--shot", "2"],
@@ -907,7 +920,7 @@ describe("built CLI", () => {
 
     expect(stdout).toContain("\"shots\"");
     expect(stdout).toContain("\"verificationCommands\"");
-    expect(stdout).toContain("04_图片提示词/镜头组-001/镜头-001-关键帧-01.md");
+    expect(stdout).toContain("04_图片提示词/场-001_云上早市/镜头组-001_清晨邀约/镜头-001-关键帧-01.md");
     expect(stdout).not.toMatch(/[A-Z]:\\\\|[A-Z]:\\\/|file:\/\/|vscode:\/\//);
   });
 

@@ -59,13 +59,17 @@ node apps/cli/dist/index.js export-obsidian --project <project-path> --in-projec
 node apps/cli/dist/index.js verify-obsidian --project <project-path> --in-project-view
 ```
 
-智能体修改 Step 文件后，按顺序运行：
+智能体修改 Step 文件（含 `内容/`）后，按顺序运行：
 
 ```powershell
+ai-video-workflow content assemble --project <path>
 ai-video-workflow verify --project <path> --ide <id>
+ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"
 ai-video-workflow export-obsidian --project <path> --in-project-view
 ai-video-workflow verify-obsidian --project <path> --in-project-view
 ```
+
+> 若导演在桌面端工作台 `#/review` 发起「提修改」，外部智能体应先读取 `文档/智能体工作区/待返修批注.md` 完成返修后重跑上述命令；尚无 `.avw/review-baseline/` 的老项目需在改稿前先运行 `ai-video-workflow review baseline-init --project <path>`。
 
 如果你更想把生成 vault 放在项目外，外部 vault 模式仍然可用：
 
@@ -110,7 +114,7 @@ node apps/cli/dist/index.js clean-view --project <project-path> --dir "01_阶段
 node apps/cli/dist/index.js rebuild-view --project <project-path> --property 源文件类型=图片提示词
 ```
 
-可用筛选条件包括 `--kind workflow-notes|shot-pages|canvas|base|dashboard|obsidian-ui`、`--step 0..6`、`--shot shot-002` 或 `--shot 2`、`--dir <vault-relative-path>` 和 `--property 字段=值`。同一条件可重复写，也可以用英文逗号分隔；不同条件会叠加缩小范围。`--dir` 必须是 Obsidian vault 内的相对路径，使用 `/`，不能写绝对路径、反斜杠、`.` 或 `..`。`--property` 只匹配生成 Markdown 的 properties 等值，不会匹配 `.canvas` 或 `.base`。
+可用筛选条件包括 `--kind workflow-notes|shot-pages|canvas|base|dashboard|obsidian-ui`、`--step 0..7`、`--shot shot-002` 或 `--shot 2`、`--dir <vault-relative-path>` 和 `--property 字段=值`。同一条件可重复写，也可以用英文逗号分隔；不同条件会叠加缩小范围。`--dir` 必须是 Obsidian vault 内的相对路径，使用 `/`，不能写绝对路径、反斜杠、`.` 或 `..`。`--property` 只匹配生成 Markdown 的 properties 等值，不会匹配 `.canvas` 或 `.base`。
 
 局部 `clean-view` 会把命中的生成文件从 `投影清单.json` 中移除，适合排查残留或准备局部重建；如果要得到完整可校验的观看层，优先直接运行带筛选条件的 `rebuild-view`。
 

@@ -4,7 +4,7 @@
 
 ## 为什么需要这个合同
 
-`ai-video-workflow` 的中心是一套可验证工作流：`official-ai-video` pack 和项目已启用步骤 Markdown 文件。研究模式包含 Step 0 到 Step 6，剧本模式包含 Step 1 到 Step 6。智能体平台可以让这套工作流更容易阅读、同步或执行，但不能各自重新解释工作流。
+`ai-video-workflow` 的中心是一套可验证工作流：`official-ai-video` pack 和项目已启用步骤 Markdown 文件。研究模式包含 Step 0 到 Step 7，剧本模式包含 Step 1 到 Step 7。智能体平台可以让这套工作流更容易阅读、同步或执行，但不能各自重新解释工作流。
 
 这个合同给每个 adapter 同一张检查表：
 
@@ -71,9 +71,8 @@ adapter 默认只把项目文件暴露为上下文，不写项目文件或运行
 
 对视频工作流修改：
 
-- 故事和叙事帧修改回到 Step 3
-- 视觉提示词和一致性修改回到 Step 4
-- 运动和镜头行为修改回到 Step 5
+- 故事、分镜与关键帧正文修改回到 `内容/`（内容树事实源），完成后运行 `content assemble` 刷新 Step 4/5 执行文件
+- 审阅与集中推审通过 `review push`（或 MCP `review_push`）送入桌面端 `#/review`；若导演发起「提修改」，优先读取 `文档/智能体工作区/待返修批注.md` 修订后重推
 
 ## 验证规则
 
@@ -144,8 +143,8 @@ adapter 不能：
 ### MCP
 
 - 读取：项目 Step 文件和 pack metadata。
-- 写入：默认不写项目文件；暴露 resources、prompts 和 tools。
-- 方向：先从 `read-only-context` 开始。
+- 写入：不编辑步骤源文件；暴露只读 resources / prompts / tools 与受控 `review_push` 工具（仅写入 `.avw/review-queue/`）。
+- 方向：步骤源文件保持 `read-only-context`（外部改稿经 `review_push` 推审）。
 - 验证：server contract 测试和项目验证。
 
 参见 [MCP adapter](./mcp-adapter.md)。

@@ -1,0 +1,2753 @@
+import { createHash, randomUUID } from "node:crypto";
+import fs from "fs-extra";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+import { researchStepEnabled } from "./constants.js";
+import { assembleContentTree } from "./content-assemble.js";
+import { checkProjectFreshness } from "./doctor.js";
+import { readProjectConfig } from "./project-config.js";
+import { lintProjectPrompts } from "./prompt-linter.js";
+import type { Ide } from "./types.js";
+import { verifyProject } from "./verify.js";
+
+export const AVW_REVIEW_BASELINE_REL_DIR = ".avw/review-baseline";
+export const AVW_REVIEW_BASELINE_MANIFEST_REL_PATH = ".avw/review-baseline/manifest.json";
+export const AVW_REVIEW_BASELINE_FILES_REL_DIR = ".avw/review-baseline/files";
+export const AVW_REVIEW_QUEUE_REL_DIR = ".avw/review-queue";
+export const AVW_REVIEW_LOCK_REL_PATH = ".avw/.review.lock";
+export const REVISION_ANNOTATION_REL_PATH = "文档/智能体工作区/待返修批注.md";
+export const UNPUSHED_BATCH_ID = "__unpushed__";
+export const MAX_REVIEW_TEXT_BYTES = 1024 * 1024;
+const LARGE_FILE_PREVIEW_CHARS = 4000;
+const REVIEW_LOCK_TIMEOUT_MS = 10_000;
+const REVIEW_LOCK_STALE_MS = 30_000;
+const REVIEW_LOCK_HEARTBEAT_MS = 5_000;
+const REVIEW_LOCK_RECOVER_STALE_MS = 5_000;
+const REVIEW_LOCK_POLL_MS = 25;
+
+const EXCLUDED_DIR_NAMES = new Set([
+  "_媒体",
+  "_衔接帧",
+  "已迁移",
+  ".avw",
+  ".git",
+  "导出",
+  "node_modules",
+  "_views",
+  ".obsidian",
+  ".tmp"
+]);
+const EXCLUDED_DIR_NAMES_LOWER = new Set([...EXCLUDED_DIR_NAMES].map((name) => name.toLowerCase()));
+const RESEARCH_RAW_EXCLUDED_DIR_NAMES_LOWER = new Set([
+  "raw",
+  "media",
+  "full-comments",
+  "browser-profile",
+  "cookies"
+]);
+
+const TOP_LEVEL_FORMAL_DIRS = ["01_概念策划", "02_世界设定", "06_执行计划", "07_发布物料"] as const;
+const TOP_LEVEL_FORMAL_DIRS_LOWER = new Set(TOP_LEVEL_FORMAL_DIRS.map((dir) => dir.toLowerCase()));
+const RECURSIVE_FORMAL_DIRS = ["内容", "04_图片提示词", "05_视频提示词"] as const;
+const RECURSIVE_FORMAL_DIRS_LOWER = new Set(RECURSIVE_FORMAL_DIRS.map((dir) => dir.toLowerCase()));
+const ROOT_FORMAL_FILES = ["project.config.yaml", "deviations.yaml"] as const;
+const ROOT_FORMAL_FILES_LOWER = new Set(ROOT_FORMAL_FILES.map((file) => file.toLowerCase()));
+const STEP3_CONTENT_INDEX_REL = "03_分镜脚本/00_内容树索引.md";
+const SAFE_BATCH_ID_RE = /^[A-Za-z0-9._-]+$/u;
+
+export interface ReviewBaselineFileEntry {
+  sha256: string;
+  bytes: number;
+  updatedAt: string;
+}
+
+export interface ReviewBaselineManifest {
+  version: 1;
+  initializedAt: string;
+  updatedAt: string;
+  files: Record<string, ReviewBaselineFileEntry>;
+}
+
+export interface ExternalReviewFieldDiff {
+  fieldKey: string;
+  fieldLabel: string;
+  before: string;
+  after: string;
+}
+
+export type ExternalReviewFileResolution = "kept" | "reverted" | "superseded" | "dismissed";
+
+export interface ExternalReviewFileEntry {
+  relPath: string;
+  changeType: "added" | "modified" | "deleted";
+  baselineSha256: string | null;
+  currentSha256: string | null;
+  groupNote?: string;
+  renamedFrom?: string;
+  renamedTo?: string;
+  fieldDiffs: ExternalReviewFieldDiff[];
+  lineDiffSummary: { added: number; removed: number };
+  resolution?: ExternalReviewFileResolution;
+  resolutionReason?: string;
+  resolvedAt?: string;
+}
+
+export interface ExternalReviewBatchChecks {
+  verifyIssueCount: number;
+  verifyIssues: Array<{ code: string; message: string; path?: string }>;
+  lintWarningCount: number;
+  lintWarnings: Array<{ code: string; message: string; path?: string }>;
+  staleCount: number;
+  staleItems: Array<{ relPath: string; reason: string }>;
+}
+
+export interface ExternalReviewBatch {
+  schemaVersion: 1;
+  batchId: string;
+  source: "external-push" | "unpushed-catchall";
+  status: "pending" | "resolved";
+  createdAt: string;
+  resolvedAt?: string;
+  title: string;
+  summary: string;
+  groupNote?: string;
+  checks: ExternalReviewBatchChecks;
+  files: ExternalReviewFileEntry[];
+}
+
+export interface ReviewBaselineInitResult {
+  manifest: ReviewBaselineManifest;
+  initialized: boolean;
+  fileCount: number;
+  manifestRelPath: string;
+}
+
+export interface PushReviewBatchOptions {
+  projectRoot: string;
+  title: string;
+  summary: string;
+  groupNote?: string;
+  pack?: string;
+  ide?: Ide;
+}
+
+export interface PushReviewBatchResult {
+  batch: ExternalReviewBatch;
+  batchRelPath: string;
+  baselineInitialized: boolean;
+  warning?: string;
+}
+
+export interface AcceptReviewFilesInput {
+  batchId: string;
+  relPaths: string[];
+}
+
+export interface AcceptReviewFilesResult {
+  acceptedRelPaths: string[];
+  updatedBatchIds: string[];
+  resolvedBatchIds: string[];
+}
+
+export interface RevertReviewFilesInput {
+  batchId: string;
+  relPaths: string[];
+}
+
+export interface RevertReviewFilesResult {
+  revertedRelPaths: string[];
+  reassembled: boolean;
+  updatedBatchIds: string[];
+  resolvedBatchIds: string[];
+}
+
+export interface DismissReviewFilesInput {
+  batchId: string;
+  relPaths?: string[];
+  reason?: string;
+}
+
+export interface DismissReviewFilesResult {
+  batchId: string;
+  dismissedRelPaths: string[];
+  batchResolved: boolean;
+}
+
+export type SafeProjectPathResult =
+  | { ok: true; relPosixPath: string; absolutePath: string }
+  | { ok: false; reason: string };
+
+export type ReviewQueueErrorCode =
+  | "path-refused"
+  | "non-formal-path"
+  | "non-file-target"
+  | "review-batch-required"
+  | "review-batch-not-found"
+  | "review-file-not-in-batch"
+  | "review-file-already-resolved"
+  | "review-file-drifted"
+  | "review-baseline-missing"
+  | "review-snapshot-missing"
+  | "review-invalid-argument";
+
+export interface ReviewFileDriftDetail {
+  relPath: string;
+  expectedSha256: string | null;
+  actualSha256: string | null;
+  expectedBaselineSha256?: string | null;
+  actualBaselineSha256?: string | null;
+  expectedChangeType?: "added" | "modified" | "deleted";
+}
+
+export interface ReviewQueueErrorDetails {
+  batchId?: string;
+  relPaths?: string[];
+  driftedFiles?: ReviewFileDriftDetail[];
+}
+
+export class ReviewQueueError extends Error {
+  readonly code: ReviewQueueErrorCode;
+  readonly httpStatus: 400 | 409;
+  readonly details?: ReviewQueueErrorDetails;
+
+  constructor(
+    code: ReviewQueueErrorCode,
+    httpStatus: 400 | 409,
+    message: string,
+    details?: ReviewQueueErrorDetails
+  ) {
+    super(message);
+    this.name = "ReviewQueueError";
+    this.code = code;
+    this.httpStatus = httpStatus;
+    if (details !== undefined) {
+      this.details = details;
+    }
+  }
+}
+
+export function isReviewQueueError(error: unknown): error is ReviewQueueError {
+  if (error instanceof ReviewQueueError) return true;
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as { name?: unknown; code?: unknown; httpStatus?: unknown; message?: unknown };
+  return (
+    candidate.name === "ReviewQueueError" &&
+    typeof candidate.code === "string" &&
+    (candidate.httpStatus === 400 || candidate.httpStatus === 409) &&
+    typeof candidate.message === "string"
+  );
+}
+
+function normalizePosix(value: string): string {
+  return value.replace(/\\/gu, "/").replace(/\/+/gu, "/").replace(/^\.\//u, "");
+}
+
+function normalizeCompare(target: string): string {
+  return process.platform === "win32" ? target.toLowerCase() : target;
+}
+
+function isInsideOrSame(parentResolved: string, childResolved: string): boolean {
+  const parentNorm = normalizeCompare(path.resolve(parentResolved));
+  const childNorm = normalizeCompare(path.resolve(childResolved));
+  if (parentNorm === childNorm) return true;
+  const rel = path.relative(parentNorm, childNorm);
+  return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+export function sha256Buffer(content: Buffer | string): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+function sha256ReviewContent(content: Buffer): string {
+  if (content.byteLength <= MAX_REVIEW_TEXT_BYTES && !isBinaryBuffer(content)) {
+    return sha256Buffer(normalizeTextForDiff(content.toString("utf8")));
+  }
+  return sha256Buffer(content);
+}
+
+function isNormalizedTextEqual(a: Buffer | null, b: Buffer | null): boolean {
+  if (a === null && b === null) return true;
+  if (a === null || b === null) return false;
+  if (a.equals(b)) return true;
+  if (isBinaryBuffer(a) || isBinaryBuffer(b)) return false;
+  if (a.byteLength > MAX_REVIEW_TEXT_BYTES || b.byteLength > MAX_REVIEW_TEXT_BYTES) return false;
+  return normalizeTextForDiff(a.toString("utf8")) === normalizeTextForDiff(b.toString("utf8"));
+}
+
+/**
+ * 安全解析项目内相对路径，拦截 `..`、盘符/UNC/绝对路径、空字节及逃逸项目根目录的符号链接。
+ */
+export async function safeResolveProjectPath(projectRoot: string, relPath: string): Promise<SafeProjectPathResult> {
+  const trimmed = relPath.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, reason: "relPath 不能为空。" };
+  }
+  if (trimmed.includes("\0")) {
+    return { ok: false, reason: "relPath 包含非法空字节。" };
+  }
+  if (path.isAbsolute(trimmed) || /^[A-Za-z]:/u.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("\\")) {
+    return { ok: false, reason: `relPath 必须是项目内的相对路径（收到：${trimmed}）。` };
+  }
+
+  const normalizedPosix = normalizePosix(trimmed);
+  const segments = normalizedPosix.split("/").filter((seg) => seg.length > 0);
+  if (segments.length === 0 || segments.some((seg) => seg === "." || seg === "..")) {
+    return { ok: false, reason: `relPath 包含非法路径段：${trimmed}` };
+  }
+
+  const resolvedRoot = path.resolve(projectRoot);
+  const resolvedTarget = path.resolve(resolvedRoot, ...segments);
+  if (resolvedTarget === resolvedRoot || !isInsideOrSame(resolvedRoot, resolvedTarget)) {
+    return { ok: false, reason: `relPath 逃逸出项目根目录：${trimmed}` };
+  }
+
+  const rootExists = await fs.pathExists(resolvedRoot);
+  if (rootExists) {
+    const realRoot = await fs.realpath(resolvedRoot);
+    let cursor = resolvedRoot;
+    let deepestExisting = resolvedRoot;
+    for (let i = 0; i < segments.length; i += 1) {
+      cursor = path.join(cursor, segments[i]!);
+      try {
+        const stat = await fs.lstat(cursor);
+        if (stat.isSymbolicLink()) {
+          const linkReal = await fs.realpath(cursor).catch(() => null);
+          if (!linkReal || !isInsideOrSame(realRoot, linkReal)) {
+            return { ok: false, reason: `路径包含越界符号链接：${trimmed}` };
+          }
+        }
+        if (i < segments.length - 1) {
+          deepestExisting = cursor;
+        }
+      } catch (err: unknown) {
+        if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+          break;
+        }
+        throw err;
+      }
+    }
+    const realDeepest = await fs.realpath(deepestExisting).catch(() => null);
+    if (!realDeepest || !isInsideOrSame(realRoot, realDeepest)) {
+      return { ok: false, reason: `路径解析后越出项目根目录：${trimmed}` };
+    }
+  }
+
+  return { ok: true, relPosixPath: segments.join("/"), absolutePath: resolvedTarget };
+}
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    return code === "EPERM";
+  }
+}
+
+const inProcessReviewLocks = new Map<string, Promise<void>>();
+
+async function withInProcessReviewLock<T>(resolvedRoot: string, fn: () => Promise<T>): Promise<T> {
+  const lockKey = normalizeCompare(resolvedRoot);
+  const prev = inProcessReviewLocks.get(lockKey) ?? Promise.resolve();
+  let releaseCurrent!: () => void;
+  const current = new Promise<void>((resolve) => {
+    releaseCurrent = resolve;
+  });
+  const chained = prev.then(() => current, () => current);
+  inProcessReviewLocks.set(lockKey, chained);
+  await prev.catch(() => undefined);
+  try {
+    return await fn();
+  } finally {
+    releaseCurrent();
+    if (inProcessReviewLocks.get(lockKey) === chained) {
+      inProcessReviewLocks.delete(lockKey);
+    }
+  }
+}
+
+async function assertSafeAvwDirectory(resolvedRoot: string, createIfMissing: boolean): Promise<boolean> {
+  const avwDir = path.join(resolvedRoot, ".avw");
+  try {
+    const stat = await fsp.lstat(avwDir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error(`.avw 必须是普通目录（发现符号链接或非目录：${avwDir}）。`);
+    }
+    return true;
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+      throw error;
+    }
+    if (!createIfMissing) {
+      return false;
+    }
+    await fsp.mkdir(avwDir, { recursive: true });
+    return true;
+  }
+}
+
+async function inspectReviewLockStale(lockPath: string): Promise<"missing" | "alive" | "stale"> {
+  let stat: fs.Stats;
+  try {
+    stat = await fsp.lstat(lockPath);
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return "missing";
+    }
+    return "alive";
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new Error(`审核锁路径异常（符号链接或非文件）：${lockPath}`);
+  }
+  let raw: string;
+  try {
+    raw = await fsp.readFile(lockPath, "utf8");
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return "missing";
+    }
+    return "alive";
+  }
+  const ageMs = Date.now() - stat.mtimeMs;
+  try {
+    const parsed = JSON.parse(raw) as { pid?: unknown; hostname?: unknown; createdAt?: unknown };
+    const sameHost = typeof parsed.hostname !== "string" || parsed.hostname === os.hostname();
+    if (typeof parsed.pid === "number" && sameHost) {
+      if (!isProcessAlive(parsed.pid)) {
+        return "stale";
+      }
+      // 同一宿主机上锁持有进程仍然存活：绝不因运行时间超过 30 秒而误抢活锁
+      return "alive";
+    }
+    if (ageMs > REVIEW_LOCK_STALE_MS) {
+      return "stale";
+    }
+    if (typeof parsed.createdAt === "string") {
+      const createdMs = Date.parse(parsed.createdAt);
+      if (Number.isFinite(createdMs) && Date.now() - createdMs > REVIEW_LOCK_STALE_MS && ageMs > REVIEW_LOCK_HEARTBEAT_MS * 2) {
+        return "stale";
+      }
+    }
+    return "alive";
+  } catch {
+    return ageMs > 1_000 ? "stale" : "alive";
+  }
+}
+
+async function tryRecoverStaleReviewLock(lockPath: string): Promise<boolean> {
+  const initialState = await inspectReviewLockStale(lockPath);
+  if (initialState === "missing") {
+    return true;
+  }
+  if (initialState !== "stale") {
+    return false;
+  }
+
+  // 通过独立恢复子锁串行化过期锁回收，并在持子锁后二次核验，彻底杜绝并发 unlink/rename 误删新活锁（TOCTOU）
+  const recoverLockPath = `${lockPath}.recover`;
+  const recoverToken = randomUUID();
+  let recoverHandle: fsp.FileHandle | null = null;
+  try {
+    recoverHandle = await fsp.open(recoverLockPath, "wx", 0o666);
+    await recoverHandle.writeFile(JSON.stringify({ pid: process.pid, token: recoverToken, createdAt: new Date().toISOString() }), "utf8");
+    await recoverHandle.close();
+    recoverHandle = null;
+  } catch (error: unknown) {
+    if (recoverHandle !== null) {
+      await recoverHandle.close().catch(() => undefined);
+    }
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "EEXIST") {
+      const recStat = await fsp.lstat(recoverLockPath).catch(() => null);
+      if (recStat && recStat.isFile() && !recStat.isSymbolicLink() && Date.now() - recStat.mtimeMs > REVIEW_LOCK_RECOVER_STALE_MS) {
+        await fsp.unlink(recoverLockPath).catch(() => undefined);
+      }
+      return false;
+    }
+    throw error;
+  }
+
+  try {
+    const confirmedState = await inspectReviewLockStale(lockPath);
+    if (confirmedState === "missing") {
+      return true;
+    }
+    if (confirmedState !== "stale") {
+      return false;
+    }
+    const tombstone = `${lockPath}.stale.${process.pid}.${randomUUID()}`;
+    try {
+      await fsp.rename(lockPath, tombstone);
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT") {
+        return true;
+      }
+      if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
+        return false;
+      }
+      throw error;
+    }
+    await fsp.unlink(tombstone).catch(() => undefined);
+    return true;
+  } finally {
+    try {
+      const raw = await fsp.readFile(recoverLockPath, "utf8");
+      const parsed = JSON.parse(raw) as { token?: unknown };
+      if (parsed.token === recoverToken) {
+        await fsp.unlink(recoverLockPath).catch(() => undefined);
+      }
+    } catch {
+      // 子锁已清理或不可读
+    }
+  }
+}
+
+async function withReviewFileLock<T>(
+  projectRoot: string,
+  options: { createAvwIfMissing?: boolean },
+  fn: () => Promise<T>
+): Promise<T> {
+  const resolvedRoot = path.resolve(projectRoot);
+  return withInProcessReviewLock(resolvedRoot, async () => {
+    const hasAvw = await assertSafeAvwDirectory(resolvedRoot, options.createAvwIfMissing === true);
+    if (!hasAvw) {
+      return fn();
+    }
+
+    const lockPath = path.join(resolvedRoot, ".avw", ".review.lock");
+    const token = randomUUID();
+    const deadline = Date.now() + REVIEW_LOCK_TIMEOUT_MS;
+    let acquired = false;
+
+    while (!acquired) {
+      try {
+        const handle = await fsp.open(lockPath, "wx", 0o666);
+        try {
+          const payload = JSON.stringify({
+            pid: process.pid,
+            hostname: os.hostname(),
+            token,
+            createdAt: new Date().toISOString()
+          });
+          await handle.writeFile(payload, "utf8");
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        acquired = true;
+      } catch (error: unknown) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        if (code !== "EEXIST") {
+          throw error;
+        }
+        const recovered = await tryRecoverStaleReviewLock(lockPath);
+        if (recovered) {
+          continue;
+        }
+        if (Date.now() >= deadline) {
+          throw new Error(`等待审核队列跨进程文件锁超时（${AVW_REVIEW_LOCK_REL_PATH}），请确认没有其他进程占用后重试。`);
+        }
+        await delayMs(REVIEW_LOCK_POLL_MS);
+      }
+    }
+
+    let released = false;
+    const heartbeatTimer = setInterval(() => {
+      if (released) return;
+      void (async () => {
+        try {
+          const raw = await fsp.readFile(lockPath, "utf8");
+          const parsed = JSON.parse(raw) as { token?: unknown };
+          if (parsed.token === token && !released) {
+            const now = new Date();
+            await fsp.utimes(lockPath, now, now);
+          }
+        } catch {
+          // 心跳刷新失败不影响主流程
+        }
+      })();
+    }, REVIEW_LOCK_HEARTBEAT_MS);
+    heartbeatTimer.unref?.();
+
+    try {
+      return await fn();
+    } finally {
+      released = true;
+      clearInterval(heartbeatTimer);
+      try {
+        const raw = await fsp.readFile(lockPath, "utf8");
+        const parsed = JSON.parse(raw) as { token?: unknown };
+        if (parsed.token === token) {
+          await fsp.unlink(lockPath).catch(() => undefined);
+        }
+      } catch {
+        // 若锁文件已被外部清理或不可读，不二次覆盖
+      }
+    }
+  });
+}
+
+async function assertSafeWriteTarget(resolvedTarget: string, allowedRoot?: string): Promise<void> {
+  const stopDirs = new Set<string>([
+    normalizeCompare(path.resolve(os.tmpdir())),
+    ...(os.homedir() ? [normalizeCompare(path.resolve(os.homedir()))] : [])
+  ]);
+  if (allowedRoot !== undefined) {
+    const resolvedRoot = path.resolve(allowedRoot);
+    if (!isInsideOrSame(resolvedRoot, resolvedTarget)) {
+      throw new Error(`目标写入路径越出允许根目录：${resolvedTarget}`);
+    }
+    const rootStat = await fsp.lstat(resolvedRoot).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      throw err;
+    });
+    if (rootStat?.isSymbolicLink()) {
+      throw new Error(`项目根目录为符号链接，已拒绝写入：${resolvedRoot}`);
+    }
+    if (rootStat) {
+      const realRoot = await fsp.realpath(resolvedRoot);
+      const rel = path.relative(resolvedRoot, resolvedTarget);
+      const segments = rel.split(path.sep).filter((seg) => seg.length > 0);
+      let cursor = resolvedRoot;
+      let deepestExisting = resolvedRoot;
+      for (let idx = 0; idx < segments.length; idx += 1) {
+        cursor = path.join(cursor, segments[idx]!);
+        const isLast = idx === segments.length - 1;
+        const st = await fsp.lstat(cursor).catch((err: unknown) => {
+          if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+          throw err;
+        });
+        if (st !== null) {
+          if (st.isSymbolicLink()) {
+            throw new Error(`目标写入路径包含符号链接或联接点，已拒绝写入：${cursor}`);
+          }
+          if (isLast && st.isDirectory()) {
+            throw new Error(`目标写入路径是目录而非文件，已拒绝写入：${cursor}`);
+          }
+          if (!isLast) {
+            deepestExisting = cursor;
+          }
+        }
+      }
+      const realParent = await fsp.realpath(deepestExisting);
+      if (!isInsideOrSame(realRoot, realParent)) {
+        throw new Error(`目标父目录解析后越出项目根目录：${resolvedTarget}`);
+      }
+    }
+    return;
+  }
+
+  const targetStat = await fsp.lstat(resolvedTarget).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (targetStat?.isSymbolicLink()) {
+    throw new Error(`目标写入路径为符号链接，已拒绝写入：${resolvedTarget}`);
+  }
+  if (targetStat?.isDirectory()) {
+    throw new Error(`目标写入路径是目录而非文件，已拒绝写入：${resolvedTarget}`);
+  }
+  let cursor = path.dirname(resolvedTarget);
+  for (let depth = 0; depth < 8; depth += 1) {
+    const parent = path.dirname(cursor);
+    if (parent === cursor || stopDirs.has(normalizeCompare(cursor))) break;
+    const st = await fsp.lstat(cursor).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      throw err;
+    });
+    if (st?.isSymbolicLink()) {
+      throw new Error(`目标父目录包含符号链接，已拒绝写入：${cursor}`);
+    }
+    cursor = parent;
+  }
+}
+
+async function renameWithWindowsRetry(tmpPath: string, targetPath: string): Promise<void> {
+  const retryDelays = [20, 40, 80, 160, 250];
+  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    try {
+      await fsp.rename(tmpPath, targetPath);
+      return;
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      const retryable = code === "EPERM" || code === "EBUSY" || code === "EACCES";
+      if (!retryable || attempt === retryDelays.length) {
+        throw error;
+      }
+      await delayMs(retryDelays[attempt]!);
+    }
+  }
+}
+
+async function atomicWriteUtf8(targetPath: string, content: string | Buffer, allowedRoot?: string): Promise<void> {
+  const resolvedTarget = path.resolve(targetPath);
+  await assertSafeWriteTarget(resolvedTarget, allowedRoot);
+  const dir = path.dirname(resolvedTarget);
+  await fsp.mkdir(dir, { recursive: true });
+  const buffer = typeof content === "string" ? Buffer.from(content, "utf8") : content;
+  const tmpPath = path.join(dir, `.${path.basename(resolvedTarget)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  let handle: fsp.FileHandle | null = null;
+  try {
+    handle = await fsp.open(tmpPath, "wx", 0o666);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const written = await handle.write(buffer, offset, buffer.length - offset);
+      offset += written.bytesWritten;
+    }
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await renameWithWindowsRetry(tmpPath, resolvedTarget);
+  } catch (error) {
+    if (handle !== null) {
+      await handle.close().catch(() => undefined);
+    }
+    await fsp.unlink(tmpPath).catch(() => undefined);
+    throw error;
+  }
+}
+
+function isMarkdownFileName(fileName: string): boolean {
+  return /\.md$/iu.test(fileName);
+}
+
+function isHiddenOrExcludedSegment(segment: string): boolean {
+  if (segment.startsWith(".")) return true;
+  return EXCLUDED_DIR_NAMES.has(segment) || EXCLUDED_DIR_NAMES_LOWER.has(segment.toLowerCase());
+}
+
+function isExcludedPath(relPosix: string): boolean {
+  const segments = relPosix.split("/").filter((seg) => seg.length > 0);
+  if (segments.some((seg) => isHiddenOrExcludedSegment(seg))) {
+    return true;
+  }
+  if (
+    segments.length >= 4 &&
+    segments[0] === "00_前期研究" &&
+    segments[1] === "_资料库" &&
+    segments.slice(2, -1).some((seg) => RESEARCH_RAW_EXCLUDED_DIR_NAMES_LOWER.has(seg.toLowerCase()))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isTrackedFormalRelPath(relPath: string, includeResearch = true): boolean {
+  const norm = normalizePosix(relPath);
+  if (!norm || isExcludedPath(norm)) {
+    return false;
+  }
+  const normLower = norm.toLowerCase();
+  const parts = norm.split("/").filter((seg) => seg.length > 0);
+  if (parts.length === 1) {
+    return ROOT_FORMAL_FILES_LOWER.has(normLower);
+  }
+  if (normLower === STEP3_CONTENT_INDEX_REL.toLowerCase()) {
+    return true;
+  }
+  const topLower = (parts[0] ?? "").toLowerCase();
+  const leaf = parts[parts.length - 1] ?? "";
+  if (!isMarkdownFileName(leaf)) {
+    return false;
+  }
+  if (parts.length === 2 && (TOP_LEVEL_FORMAL_DIRS_LOWER.has(topLower) || (includeResearch && topLower === "00_前期研究"))) {
+    return true;
+  }
+  if (parts.length >= 2 && RECURSIVE_FORMAL_DIRS_LOWER.has(topLower)) {
+    return true;
+  }
+  if (parts.length >= 3 && topLower === "06_执行计划" && (parts[1] ?? "").toLowerCase() === "包装物料") {
+    return true;
+  }
+  if (includeResearch && parts.length >= 3 && topLower === "00_前期研究" && (parts[1] ?? "").toLowerCase() === "_资料库") {
+    return true;
+  }
+  return false;
+}
+
+async function listTopLevelMarkdown(projectRoot: string, dirRel: string): Promise<string[]> {
+  const absDir = path.join(projectRoot, dirRel);
+  if (!(await fs.pathExists(absDir))) {
+    return [];
+  }
+  const entries = await fs.readdir(absDir, { withFileTypes: true });
+  const results: string[] = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue;
+    if (entry.isFile() && isMarkdownFileName(entry.name)) {
+      results.push(`${dirRel}/${entry.name}`);
+    }
+  }
+  return results.sort();
+}
+
+async function listRecursiveMarkdown(
+  projectRoot: string,
+  rootRel: string,
+  extraExcludedDirsLower?: ReadonlySet<string>
+): Promise<string[]> {
+  const absRoot = path.join(projectRoot, ...rootRel.split("/"));
+  if (!(await fs.pathExists(absRoot))) {
+    return [];
+  }
+  const results: string[] = [];
+  async function walk(currentAbs: string, currentRel: string): Promise<void> {
+    const entries = await fs.readdir(currentAbs, { withFileTypes: true });
+    for (const entry of entries) {
+      if (isHiddenOrExcludedSegment(entry.name)) continue;
+      if (extraExcludedDirsLower?.has(entry.name.toLowerCase())) continue;
+      const nextRel = `${currentRel}/${entry.name}`;
+      const nextAbs = path.join(currentAbs, entry.name);
+      if (entry.isDirectory()) {
+        await walk(nextAbs, nextRel);
+      } else if (entry.isFile() && isMarkdownFileName(entry.name)) {
+        results.push(nextRel);
+      }
+    }
+  }
+  await walk(absRoot, rootRel);
+  return results.sort();
+}
+
+async function listTrackedFormalFilesWithMeta(
+  projectRoot: string
+): Promise<{ files: string[]; includeResearch: boolean }> {
+  const { config } = await readProjectConfig(projectRoot);
+  const includeResearch = config ? researchStepEnabled(config) : await fs.pathExists(path.join(projectRoot, "00_前期研究"));
+
+  const topDirs = includeResearch ? ["00_前期研究", ...TOP_LEVEL_FORMAL_DIRS] : [...TOP_LEVEL_FORMAL_DIRS];
+  const collected: string[] = [];
+
+  const rootEntries = await fs.readdir(projectRoot, { withFileTypes: true }).catch(() => []);
+  for (const entry of rootEntries) {
+    if (entry.isFile() && ROOT_FORMAL_FILES_LOWER.has(entry.name.toLowerCase())) {
+      collected.push(entry.name);
+    }
+  }
+
+  const step3DirAbs = path.join(projectRoot, "03_分镜脚本");
+  if (await fs.pathExists(step3DirAbs)) {
+    const step3Entries = await fs.readdir(step3DirAbs, { withFileTypes: true }).catch(() => []);
+    for (const entry of step3Entries) {
+      if (entry.isFile() && `03_分镜脚本/${entry.name}`.toLowerCase() === STEP3_CONTENT_INDEX_REL.toLowerCase()) {
+        collected.push(`03_分镜脚本/${entry.name}`);
+      }
+    }
+  }
+
+  for (const dir of topDirs) {
+    collected.push(...(await listTopLevelMarkdown(projectRoot, dir)));
+  }
+  for (const dir of RECURSIVE_FORMAL_DIRS) {
+    collected.push(...(await listRecursiveMarkdown(projectRoot, dir)));
+  }
+  collected.push(...(await listRecursiveMarkdown(projectRoot, "06_执行计划/包装物料")));
+  if (includeResearch) {
+    collected.push(
+      ...(await listRecursiveMarkdown(projectRoot, "00_前期研究/_资料库", RESEARCH_RAW_EXCLUDED_DIR_NAMES_LOWER))
+    );
+  }
+  return { files: [...new Set(collected)].sort(), includeResearch };
+}
+
+export async function listTrackedFormalFiles(projectRoot: string): Promise<string[]> {
+  const { files } = await listTrackedFormalFilesWithMeta(projectRoot);
+  return files;
+}
+
+function baselineManifestAbsPath(projectRoot: string): string {
+  return path.join(projectRoot, ".avw", "review-baseline", "manifest.json");
+}
+
+function baselineSnapshotAbsPath(projectRoot: string, relPosixPath: string): string {
+  return path.join(projectRoot, ".avw", "review-baseline", "files", ...relPosixPath.split("/"));
+}
+
+function queueDirAbsPath(projectRoot: string): string {
+  return path.join(projectRoot, ".avw", "review-queue");
+}
+
+function queueBatchAbsPath(projectRoot: string, batchId: string): string {
+  if (!SAFE_BATCH_ID_RE.test(batchId) || batchId === "." || batchId === "..") {
+    throw new Error(`非法的审核批次编号：${batchId}`);
+  }
+  return path.join(queueDirAbsPath(projectRoot), `${batchId}.json`);
+}
+
+async function readManifestIfExists(projectRoot: string): Promise<ReviewBaselineManifest | null> {
+  const manifestPath = baselineManifestAbsPath(projectRoot);
+  if (!(await fs.pathExists(manifestPath))) {
+    return null;
+  }
+  const raw = await fs.readJson(manifestPath) as ReviewBaselineManifest;
+  if (!raw || raw.version !== 1 || typeof raw.files !== "object" || raw.files === null) {
+    throw new Error("审核基线 manifest.json 格式无效。");
+  }
+  return raw;
+}
+
+async function initOrReadReviewBaselineUnlocked(
+  projectRoot: string,
+  options: { force?: boolean } = {}
+): Promise<ReviewBaselineInitResult> {
+  const resolvedRoot = path.resolve(projectRoot);
+  const manifestPath = baselineManifestAbsPath(resolvedRoot);
+  if (!options.force) {
+    const existing = await readManifestIfExists(resolvedRoot);
+    if (existing) {
+      return {
+        manifest: existing,
+        initialized: false,
+        fileCount: Object.keys(existing.files).length,
+        manifestRelPath: AVW_REVIEW_BASELINE_MANIFEST_REL_PATH
+      };
+    }
+  }
+
+  const files = await listTrackedFormalFiles(resolvedRoot);
+  const now = new Date().toISOString();
+  const manifestFiles: Record<string, ReviewBaselineFileEntry> = {};
+
+  for (const relPath of files) {
+    const safe = await safeResolveProjectPath(resolvedRoot, relPath);
+    if (!safe.ok) continue;
+    const stat = await fs.lstat(safe.absolutePath).catch(() => null);
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
+    const buf = await fs.readFile(safe.absolutePath);
+    const snapshotAbs = baselineSnapshotAbsPath(resolvedRoot, safe.relPosixPath);
+    await atomicWriteUtf8(snapshotAbs, buf, resolvedRoot);
+    manifestFiles[safe.relPosixPath] = {
+      sha256: sha256ReviewContent(buf),
+      bytes: buf.byteLength,
+      updatedAt: now
+    };
+  }
+
+  const manifest: ReviewBaselineManifest = {
+    version: 1,
+    initializedAt: now,
+    updatedAt: now,
+    files: manifestFiles
+  };
+  await atomicWriteUtf8(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, resolvedRoot);
+  return {
+    manifest,
+    initialized: true,
+    fileCount: Object.keys(manifestFiles).length,
+    manifestRelPath: AVW_REVIEW_BASELINE_MANIFEST_REL_PATH
+  };
+}
+
+/**
+ * 初始化或读取 `.avw/review-baseline/`；若尚不存在则从当前正式文件创建初始基线。
+ */
+export async function initOrReadReviewBaseline(
+  projectRoot: string,
+  options: { force?: boolean } = {}
+): Promise<ReviewBaselineInitResult> {
+  return withReviewFileLock(projectRoot, { createAvwIfMissing: true }, () =>
+    initOrReadReviewBaselineUnlocked(projectRoot, options)
+  );
+}
+
+async function readBaselineSnapshotBuffer(projectRoot: string, relPath: string): Promise<Buffer | null> {
+  const safe = await safeResolveProjectPath(projectRoot, relPath);
+  if (!safe.ok) return null;
+  const snapAbs = baselineSnapshotAbsPath(projectRoot, safe.relPosixPath);
+  if (!(await fs.pathExists(snapAbs))) return null;
+  return fs.readFile(snapAbs);
+}
+
+export async function readBaselineSnapshotText(projectRoot: string, relPath: string): Promise<string | null> {
+  const buf = await readBaselineSnapshotBuffer(projectRoot, relPath);
+  return buf ? buf.toString("utf8") : null;
+}
+
+/* ---------------- 轻量行级统计与 Markdown 章节/字段级差异 ---------------- */
+
+function normalizeTextForDiff(text: string): string {
+  const withoutBom = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  return withoutBom.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+}
+
+function describeEncodingAndEol(text: string): string {
+  const hasBom = text.charCodeAt(0) === 0xfeff;
+  const hasCrlf = text.includes("\r\n");
+  const hasLf = /(?:^|[^\r])\n/u.test(text);
+  const eol = hasCrlf && hasLf ? "混合 (CRLF/LF)" : hasCrlf ? "CRLF" : hasLf ? "LF" : "单行";
+  return `${hasBom ? "UTF-8 BOM" : "UTF-8 无 BOM"} · ${eol}`;
+}
+
+export function computeLineDiffSummary(beforeText: string, afterText: string): { added: number; removed: number } {
+  const normBefore = normalizeTextForDiff(beforeText);
+  const normAfter = normalizeTextForDiff(afterText);
+  const a = normBefore === "" ? [] : normBefore.split("\n");
+  const b = normAfter === "" ? [] : normAfter.split("\n");
+
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  while (
+    suffix < a.length - prefix &&
+    suffix < b.length - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+
+  const midA = a.slice(prefix, a.length - suffix);
+  const midB = b.slice(prefix, b.length - suffix);
+  if (midA.length === 0 && midB.length === 0) {
+    return { added: 0, removed: 0 };
+  }
+  if (midA.length === 0) {
+    return { added: midB.length, removed: 0 };
+  }
+  if (midB.length === 0) {
+    return { added: 0, removed: midA.length };
+  }
+
+  // 对超大文本退化为行集估差，避免 DP 矩阵开销过大
+  if (midA.length * midB.length > 200_000) {
+    return { added: midB.length, removed: midA.length };
+  }
+
+  const rows = midA.length + 1;
+  const cols = midB.length + 1;
+  const dp = new Uint32Array(rows * cols);
+  for (let i = midA.length - 1; i >= 0; i -= 1) {
+    for (let j = midB.length - 1; j >= 0; j -= 1) {
+      dp[i * cols + j] =
+        midA[i] === midB[j]
+          ? (dp[(i + 1) * cols + (j + 1)] ?? 0) + 1
+          : Math.max(dp[(i + 1) * cols + j] ?? 0, dp[i * cols + (j + 1)] ?? 0);
+    }
+  }
+  const lcs = dp[0] ?? 0;
+  return {
+    removed: midA.length - lcs,
+    added: midB.length - lcs
+  };
+}
+
+interface ParsedMarkdownField {
+  fieldKey: string;
+  fieldLabel: string;
+  value: string;
+}
+
+const KV_LINE_RE = /^(?!<!--)(?:[-*]\s+|\d+[.、]\s+)?\*{0,2}([^*\n：:]{1,28}?)\*{0,2}\s*[：:]\s*(.*)$/u;
+const AUTO_HASH_COMMENT_RE = /^<!--\s*avw:[\s\S]*-->$/u;
+const NUMBERED_SECTION_HEADING_RE = /^(?:[一二三四五六七八九十百]+|\d+)[、.．]\s*/u;
+
+export function extractMarkdownFields(markdown: string): ParsedMarkdownField[] {
+  const normalized = normalizeTextForDiff(markdown);
+  const lines = normalized.split("\n");
+  interface DraftMarkdownField {
+    fieldKey: string;
+    baseLabel: string;
+    fullLabel: string;
+    h2: string;
+    preferFullLabel: boolean;
+    value: string;
+  }
+  const draftFields: DraftMarkdownField[] = [];
+  const seenKeys = new Map<string, number>();
+
+  let h1Title = "";
+  let h2 = "";
+  let h3 = "";
+  let h4 = "";
+  let inFence = false;
+  let proseLines: string[] = [];
+
+  const currentSectionPath = (): string => [h2, h3, h4].filter(Boolean).join(" / ");
+  const currentSectionLeaf = (): string => h4 || h3 || h2 || h1Title || "正文";
+
+  const pushField = (
+    rawKey: string,
+    baseLabel: string,
+    fullLabel: string,
+    sectionH2: string,
+    preferFullLabel: boolean,
+    rawValue: string
+  ): void => {
+    const trimmed = rawValue.trim();
+    if (!trimmed) return;
+    const count = (seenKeys.get(rawKey) ?? 0) + 1;
+    seenKeys.set(rawKey, count);
+    const fieldKey = count === 1 ? rawKey : `${rawKey}#${count}`;
+    draftFields.push({ fieldKey, baseLabel, fullLabel, h2: sectionH2, preferFullLabel, value: trimmed });
+  };
+
+  const flushProse = (): void => {
+    const joined = proseLines
+      .filter((line) => !AUTO_HASH_COMMENT_RE.test(line.trim()))
+      .join("\n")
+      .trim();
+    proseLines = [];
+    if (!joined) return;
+    const sectionPath = currentSectionPath();
+    const leaf = currentSectionLeaf();
+    const hierarchical = [h2, h3, h4].filter(Boolean).join(" · ") || leaf;
+    const preferFull = Boolean(h2 && (h3 || h4) && !NUMBERED_SECTION_HEADING_RE.test(h2));
+    pushField(sectionPath ? `section:${sectionPath}` : "section:root", leaf, hierarchical, h2, preferFull, joined);
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+
+    if (/^```/u.test(trimmed)) {
+      inFence = !inFence;
+      proseLines.push(line);
+      continue;
+    }
+
+    if (!inFence) {
+      const h1Match = trimmed.match(/^#\s+(.+)$/u);
+      if (h1Match) {
+        flushProse();
+        h1Title = h1Match[1]!.trim();
+        pushField("heading:h1", "文档标题", "文档标题", "", false, h1Title);
+        continue;
+      }
+      const h2Match = trimmed.match(/^##\s+(.+)$/u);
+      if (h2Match) {
+        flushProse();
+        h2 = h2Match[1]!.trim();
+        h3 = "";
+        h4 = "";
+        continue;
+      }
+      const h3Match = trimmed.match(/^###\s+(.+)$/u);
+      if (h3Match) {
+        flushProse();
+        h3 = h3Match[1]!.trim();
+        h4 = "";
+        continue;
+      }
+      const h4Match = trimmed.match(/^####\s+(.+)$/u);
+      if (h4Match) {
+        flushProse();
+        h4 = h4Match[1]!.trim();
+        continue;
+      }
+
+      if (AUTO_HASH_COMMENT_RE.test(trimmed)) {
+        continue;
+      }
+
+      // 匹配结构化键值对行（如 `- **目标时长**：10秒` 或 `- 景别与视角：近景`），排除引用块、表格与 HTML 注释
+      const kvMatch =
+        !trimmed.startsWith(">") && !trimmed.startsWith("|") && !trimmed.startsWith("<!--")
+          ? trimmed.match(KV_LINE_RE)
+          : null;
+      if (kvMatch) {
+        const keyName = kvMatch[1]!.replace(/[*_`]/gu, "").trim();
+        const inlineValue = kvMatch[2]!.trim();
+        // 避免把普通叙述长句中的冒号误判成字段名
+        if (keyName.length > 0 && keyName.length <= 24 && !/[，。！？；]/u.test(keyName)) {
+          flushProse();
+          const subBullets: string[] = [];
+          while (i + 1 < lines.length) {
+            const nextLine = lines[i + 1] ?? "";
+            if (/^\s{2,}[-*]\s+\S/u.test(nextLine)) {
+              subBullets.push(nextLine.trim());
+              i += 1;
+            } else {
+              break;
+            }
+          }
+          const combinedValue = [inlineValue, ...subBullets].filter(Boolean).join("\n");
+          const secPath = currentSectionPath();
+          const baseLabel = h3 || h4 ? `${h4 || h3} · ${keyName}` : keyName;
+          const fullParts = [h2, h3, h4, keyName].filter(Boolean);
+          const fullLabel = fullParts.join(" · ");
+          const preferFull = Boolean(h2 && !NUMBERED_SECTION_HEADING_RE.test(h2));
+          const rawKey = secPath ? `kv:${secPath}::${keyName}` : `kv:${keyName}`;
+          pushField(rawKey, baseLabel, fullLabel, h2, preferFull, combinedValue || "（空）");
+          continue;
+        }
+      }
+    }
+
+    proseLines.push(line);
+  }
+  flushProse();
+
+  // 统计同一基础标签是否出现在多个不同 H2 段落中，发生同名碰撞时自动带上 H2/H3 上下文消歧
+  const baseLabelH2Set = new Map<string, Set<string>>();
+  for (const item of draftFields) {
+    const set = baseLabelH2Set.get(item.baseLabel) ?? new Set<string>();
+    set.add(item.h2);
+    baseLabelH2Set.set(item.baseLabel, set);
+  }
+
+  return draftFields.map((item) => {
+    const collidesAcrossH2 = (baseLabelH2Set.get(item.baseLabel)?.size ?? 0) > 1;
+    const fieldLabel = item.h2 && (item.preferFullLabel || collidesAcrossH2) ? item.fullLabel : item.baseLabel;
+    return {
+      fieldKey: item.fieldKey,
+      fieldLabel,
+      value: item.value
+    };
+  });
+}
+
+export function diffMarkdownFields(beforeText: string | null, afterText: string | null): ExternalReviewFieldDiff[] {
+  const normBefore = beforeText !== null ? normalizeTextForDiff(beforeText) : null;
+  const normAfter = afterText !== null ? normalizeTextForDiff(afterText) : null;
+  const beforeFields = normBefore !== null ? extractMarkdownFields(normBefore) : [];
+  const afterFields = normAfter !== null ? extractMarkdownFields(normAfter) : [];
+
+  const beforeMap = new Map(beforeFields.map((f) => [f.fieldKey, f]));
+  const afterMap = new Map(afterFields.map((f) => [f.fieldKey, f]));
+  const diffs: ExternalReviewFieldDiff[] = [];
+
+  for (const afterField of afterFields) {
+    const beforeField = beforeMap.get(afterField.fieldKey);
+    if (!beforeField) {
+      diffs.push({
+        fieldKey: afterField.fieldKey,
+        fieldLabel: afterField.fieldLabel,
+        before: "",
+        after: afterField.value
+      });
+    } else if (beforeField.value !== afterField.value) {
+      diffs.push({
+        fieldKey: afterField.fieldKey,
+        fieldLabel: afterField.fieldLabel,
+        before: beforeField.value,
+        after: afterField.value
+      });
+    }
+  }
+
+  for (const beforeField of beforeFields) {
+    if (!afterMap.has(beforeField.fieldKey)) {
+      diffs.push({
+        fieldKey: beforeField.fieldKey,
+        fieldLabel: beforeField.fieldLabel,
+        before: beforeField.value,
+        after: ""
+      });
+    }
+  }
+
+  if (diffs.length === 0) {
+    if ((normBefore ?? "") !== (normAfter ?? "")) {
+      diffs.push({
+        fieldKey: "document",
+        fieldLabel: "文稿正文",
+        before: (normBefore ?? "").trim(),
+        after: (normAfter ?? "").trim()
+      });
+    } else if (beforeText !== null && afterText !== null && beforeText !== afterText) {
+      diffs.push({
+        fieldKey: "format:encoding-eol",
+        fieldLabel: "文件编码与换行格式",
+        before: describeEncodingAndEol(beforeText),
+        after: describeEncodingAndEol(afterText)
+      });
+    }
+  }
+
+  return diffs;
+}
+
+function isBinaryBuffer(buf: Buffer): boolean {
+  return buf.includes(0);
+}
+
+function truncatePreviewText(buf: Buffer): string {
+  const snippet = buf.subarray(0, MAX_REVIEW_TEXT_BYTES).toString("utf8");
+  const normalized = normalizeTextForDiff(snippet);
+  const head = normalized.slice(0, LARGE_FILE_PREVIEW_CHARS);
+  return `${head}\n……（文件总体积 ${buf.byteLength} 字节，超出 ${MAX_REVIEW_TEXT_BYTES} 字节差异预览上限，已截断）`;
+}
+
+function buildGuardedFileDiff(
+  beforeBuf: Buffer | null,
+  afterBuf: Buffer | null
+): { skip: boolean; fieldDiffs: ExternalReviewFieldDiff[]; lineDiffSummary: { added: number; removed: number } } {
+  const beforeBin = beforeBuf !== null && isBinaryBuffer(beforeBuf);
+  const afterBin = afterBuf !== null && isBinaryBuffer(afterBuf);
+  if (beforeBin || afterBin) {
+    return {
+      skip: false,
+      fieldDiffs: [
+        {
+          fieldKey: "binary-file",
+          fieldLabel: "二进制文件检测",
+          before: beforeBuf ? `${beforeBin ? "二进制" : "文本"}内容（${beforeBuf.byteLength} 字节）` : "",
+          after: afterBuf ? `${afterBin ? "二进制" : "文本"}内容（${afterBuf.byteLength} 字节，已跳过正文对比）` : ""
+        }
+      ],
+      lineDiffSummary: { added: 0, removed: 0 }
+    };
+  }
+
+  const beforeLarge = beforeBuf !== null && beforeBuf.byteLength > MAX_REVIEW_TEXT_BYTES;
+  const afterLarge = afterBuf !== null && afterBuf.byteLength > MAX_REVIEW_TEXT_BYTES;
+  if (beforeLarge || afterLarge) {
+    return {
+      skip: false,
+      fieldDiffs: [
+        {
+          fieldKey: "large-file",
+          fieldLabel: "大文件摘要（已截断）",
+          before: beforeBuf ? (beforeLarge ? truncatePreviewText(beforeBuf) : normalizeTextForDiff(beforeBuf.toString("utf8")).slice(0, LARGE_FILE_PREVIEW_CHARS)) : "",
+          after: afterBuf ? (afterLarge ? truncatePreviewText(afterBuf) : normalizeTextForDiff(afterBuf.toString("utf8")).slice(0, LARGE_FILE_PREVIEW_CHARS)) : ""
+        }
+      ],
+      lineDiffSummary: { added: 0, removed: 0 }
+    };
+  }
+
+  const beforeText = beforeBuf !== null ? beforeBuf.toString("utf8") : null;
+  const afterText = afterBuf !== null ? afterBuf.toString("utf8") : null;
+  if (beforeText !== null && afterText !== null && normalizeTextForDiff(beforeText) === normalizeTextForDiff(afterText)) {
+    return {
+      skip: true,
+      fieldDiffs: [],
+      lineDiffSummary: { added: 0, removed: 0 }
+    };
+  }
+
+  return {
+    skip: false,
+    fieldDiffs: diffMarkdownFields(beforeText, afterText),
+    lineDiffSummary: computeLineDiffSummary(beforeText ?? "", afterText ?? "")
+  };
+}
+
+function annotateRenamePairs(entries: ExternalReviewFileEntry[]): void {
+  const addedBySha = new Map<string, ExternalReviewFileEntry[]>();
+  for (const entry of entries) {
+    if (entry.changeType === "added" && entry.currentSha256) {
+      const list = addedBySha.get(entry.currentSha256) ?? [];
+      list.push(entry);
+      addedBySha.set(entry.currentSha256, list);
+    }
+  }
+  const pairedAdded = new Set<string>();
+  for (const entry of entries) {
+    if (entry.changeType !== "deleted" || !entry.baselineSha256) continue;
+    const candidates = addedBySha.get(entry.baselineSha256);
+    if (!candidates || candidates.length === 0) continue;
+    const match = candidates.find((candidate) => !pairedAdded.has(candidate.relPath));
+    if (!match) continue;
+    pairedAdded.add(match.relPath);
+    entry.renamedTo = match.relPath;
+    match.renamedFrom = entry.relPath;
+    entry.groupNote = entry.groupNote
+      ? `${entry.groupNote}；疑似重命名/移动至 ${match.relPath}`
+      : `疑似重命名/移动至 ${match.relPath}`;
+    match.groupNote = match.groupNote
+      ? `${match.groupNote}；疑似重命名/移动自 ${entry.relPath}`
+      : `疑似重命名/移动自 ${entry.relPath}`;
+  }
+}
+
+async function diffAgainstReviewBaselineUnlocked(projectRoot: string): Promise<ExternalReviewFileEntry[]> {
+  const manifest = await readManifestIfExists(projectRoot);
+  if (!manifest) {
+    return [];
+  }
+
+  const caseInsensitiveOs = process.platform === "win32" || process.platform === "darwin";
+  const { files: currentRelPaths, includeResearch } = await listTrackedFormalFilesWithMeta(projectRoot);
+  const manifestIndex = buildCaseInsensitiveIndex(Object.entries(manifest.files));
+
+  // 在 win32/darwin 上使用大小写不敏感索引对齐基线键，避免仅改大小写/扩展名大小写产生矛盾的 deleted + added 死锁
+  const currentByCanonical = new Map<string, string>();
+  for (const diskRelPath of currentRelPaths) {
+    if (caseInsensitiveOs) {
+      const matched = lookupCaseInsensitive(manifestIndex, diskRelPath);
+      const canonicalKey = matched ? matched.key : diskRelPath;
+      if (!currentByCanonical.has(canonicalKey) || diskRelPath === canonicalKey) {
+        currentByCanonical.set(canonicalKey, diskRelPath);
+      }
+    } else {
+      currentByCanonical.set(diskRelPath, diskRelPath);
+    }
+  }
+
+  const allPaths = [...new Set([...Object.keys(manifest.files), ...currentByCanonical.keys()])].sort();
+  const entries: ExternalReviewFileEntry[] = [];
+
+  for (const relPath of allPaths) {
+    const baselineEntry = manifest.files[relPath];
+    const diskRelPath = currentByCanonical.get(relPath);
+    const existsNow = diskRelPath !== undefined;
+
+    if (!existsNow && baselineEntry) {
+      // 当文件因配置变更（如关闭 workflow.research_step.enabled）被当前列表排除、但磁盘上依然存在时，绝不误报为 deleted
+      if (!isTrackedFormalRelPath(relPath, includeResearch)) {
+        const safeExcluded = await safeResolveProjectPath(projectRoot, relPath);
+        if (safeExcluded.ok) {
+          const diskCheck = await resolveDiskCanonicalPath(projectRoot, safeExcluded.relPosixPath);
+          if (!diskCheck.symlinkDetected && diskCheck.leafStat !== null && diskCheck.leafStat.isFile()) {
+            continue;
+          }
+        }
+      }
+      const beforeBuf = (await readBaselineSnapshotBuffer(projectRoot, relPath)) ?? Buffer.alloc(0);
+      const diff = buildGuardedFileDiff(beforeBuf, null);
+      entries.push({
+        relPath,
+        changeType: "deleted",
+        baselineSha256: baselineEntry.sha256,
+        currentSha256: null,
+        fieldDiffs: diff.fieldDiffs,
+        lineDiffSummary: diff.lineDiffSummary
+      });
+      continue;
+    }
+
+    if (existsNow) {
+      const safe = await safeResolveProjectPath(projectRoot, diskRelPath);
+      if (!safe.ok) continue;
+      const stat = await fs.lstat(safe.absolutePath).catch(() => null);
+      if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
+      const buf = await fs.readFile(safe.absolutePath);
+      const currentSha = sha256ReviewContent(buf);
+
+      if (!baselineEntry) {
+        const diff = buildGuardedFileDiff(null, buf);
+        entries.push({
+          relPath: safe.relPosixPath,
+          changeType: "added",
+          baselineSha256: null,
+          currentSha256: currentSha,
+          fieldDiffs: diff.fieldDiffs,
+          lineDiffSummary: diff.lineDiffSummary
+        });
+      } else if (baselineEntry.sha256 !== currentSha) {
+        const beforeBuf = (await readBaselineSnapshotBuffer(projectRoot, relPath)) ?? Buffer.alloc(0);
+        const diff = buildGuardedFileDiff(beforeBuf, buf);
+        if (diff.skip) {
+          continue;
+        }
+        entries.push({
+          relPath,
+          changeType: "modified",
+          baselineSha256: baselineEntry.sha256,
+          currentSha256: currentSha,
+          fieldDiffs: diff.fieldDiffs,
+          lineDiffSummary: diff.lineDiffSummary
+        });
+      }
+    }
+  }
+
+  annotateRenamePairs(entries);
+  return entries;
+}
+
+/**
+ * 纯只读扫描当前正式文件与 `.avw/review-baseline/` 的差异。
+ * 若基线尚未建立，返回空数组（与刚初始化基线的结果一致）。
+ */
+export async function diffAgainstReviewBaseline(projectRoot: string): Promise<ExternalReviewFileEntry[]> {
+  return withReviewFileLock(projectRoot, { createAvwIfMissing: false }, () =>
+    diffAgainstReviewBaselineUnlocked(path.resolve(projectRoot))
+  );
+}
+
+async function runProjectChecks(
+  projectRoot: string,
+  override?: { pack?: string; ide?: Ide }
+): Promise<ExternalReviewBatchChecks> {
+  const { config } = await readProjectConfig(projectRoot);
+  const pack = override?.pack ?? config?.pack ?? "official-ai-video";
+  const ide: Ide = override?.ide ?? config?.ide ?? "codex";
+
+  let verifyIssues: ExternalReviewBatchChecks["verifyIssues"] = [];
+  try {
+    const verifyRes = await verifyProject({ projectRoot, ide, pack });
+    verifyIssues = verifyRes.issues.map((issue) => ({
+      code: issue.code,
+      message: issue.message,
+      ...(issue.path ? { path: issue.path } : {})
+    }));
+  } catch (error) {
+    verifyIssues = [
+      {
+        code: "verify-failed",
+        message: error instanceof Error ? error.message : String(error)
+      }
+    ];
+  }
+
+  let lintWarnings: ExternalReviewBatchChecks["lintWarnings"] = [];
+  try {
+    const lintRes = await lintProjectPrompts({ projectRoot, config });
+    lintWarnings = [...lintRes.issues, ...lintRes.warnings].map((finding) => ({
+      code: finding.code,
+      message: finding.message,
+      ...(finding.path ? { path: finding.path } : {})
+    }));
+  } catch (error) {
+    lintWarnings = [
+      {
+        code: "prompt-lint-failed",
+        message: `提示词体检执行失败：${error instanceof Error ? error.message : String(error)}`
+      }
+    ];
+  }
+
+  let staleItems: ExternalReviewBatchChecks["staleItems"] = [];
+  try {
+    const freshness = await checkProjectFreshness(projectRoot);
+    staleItems = freshness.staleItems.map((item) => ({
+      relPath: normalizePosix(item.downstreamPath),
+      reason: `${normalizePosix(item.upstreamPath)}：${item.reason}`
+    }));
+  } catch (error) {
+    staleItems = [
+      {
+        relPath: ".",
+        reason: `新鲜度检查执行失败：${error instanceof Error ? error.message : String(error)}`
+      }
+    ];
+  }
+
+  return {
+    verifyIssueCount: verifyIssues.length,
+    verifyIssues,
+    lintWarningCount: lintWarnings.length,
+    lintWarnings,
+    staleCount: staleItems.length,
+    staleItems
+  };
+}
+
+function generateBatchId(): string {
+  const stamp = new Date().toISOString().replace(/[-:.]/gu, "");
+  const suffix = randomUUID().slice(0, 8);
+  return `batch-${stamp}-${suffix}`;
+}
+
+export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<PushReviewBatchResult> {
+  const normalizedTitle = typeof options.title === "string" ? options.title.trim() : "";
+  const normalizedSummary = typeof options.summary === "string" ? options.summary.trim() : "";
+  if (normalizedTitle.length === 0) {
+    throw new ReviewQueueError("review-invalid-argument", 400, "推审批次标题（title）不能为空或全空白。");
+  }
+  if (normalizedSummary.length === 0) {
+    throw new ReviewQueueError("review-invalid-argument", 400, "推审批次摘要（summary）不能为空或全空白。");
+  }
+  const projectRoot = path.resolve(options.projectRoot);
+  const initRes = await withReviewFileLock(projectRoot, { createAvwIfMissing: true }, () =>
+    initOrReadReviewBaselineUnlocked(projectRoot)
+  );
+  // 只读慢检查（verify / lint / freshness）在跨进程锁外执行，避免长耗时撑爆 10s 锁超时
+  const checks = await runProjectChecks(projectRoot, {
+    ...(options.pack ? { pack: options.pack } : {}),
+    ...(options.ide ? { ide: options.ide } : {})
+  });
+
+  return withReviewFileLock(projectRoot, { createAvwIfMissing: true }, async () => {
+    const files = await diffAgainstReviewBaselineUnlocked(projectRoot);
+    const now = new Date().toISOString();
+    const batchId = generateBatchId();
+    const explicitGroupNote = options.groupNote?.trim();
+    const batch: ExternalReviewBatch = {
+      schemaVersion: 1,
+      batchId,
+      source: "external-push",
+      status: files.length > 0 ? "pending" : "resolved",
+      createdAt: now,
+      ...(files.length === 0 ? { resolvedAt: now } : {}),
+      title: normalizedTitle,
+      summary: normalizedSummary,
+      ...(explicitGroupNote ? { groupNote: explicitGroupNote } : {}),
+      checks,
+      files: files.map((file) => {
+        const mergedGroupNote = [explicitGroupNote, file.groupNote?.trim()].filter(Boolean).join("；");
+        return {
+          ...file,
+          ...(mergedGroupNote ? { groupNote: mergedGroupNote } : {})
+        };
+      })
+    };
+
+    const batchAbs = queueBatchAbsPath(projectRoot, batchId);
+    await atomicWriteUtf8(batchAbs, `${JSON.stringify(batch, null, 2)}\n`, projectRoot);
+
+    const warning = initRes.initialized
+      ? "该项目此前尚未建立审阅基线（.avw/review-baseline/），本次 review push 已自动将当前磁盘内容初始化为初始基线，因此本批次未包含此前已改稿的差异；若之前已改过正式文稿，请人工核对后再继续。后续改稿可正常使用 review push。"
+      : undefined;
+
+    return {
+      batch,
+      batchRelPath: `${AVW_REVIEW_QUEUE_REL_DIR}/${batchId}.json`,
+      baselineInitialized: initRes.initialized,
+      ...(warning ? { warning } : {})
+    };
+  });
+}
+
+async function listExternalReviewBatchesUnlocked(projectRoot: string): Promise<ExternalReviewBatch[]> {
+  const dir = queueDirAbsPath(projectRoot);
+  if (!(await fs.pathExists(dir))) {
+    return [];
+  }
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  const batches: ExternalReviewBatch[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".json")) continue;
+    const filenameBase = entry.name.slice(0, -5);
+    if (!SAFE_BATCH_ID_RE.test(filenameBase) || filenameBase === "." || filenameBase === ".." || filenameBase === UNPUSHED_BATCH_ID) {
+      continue;
+    }
+    const fileAbs = path.join(dir, entry.name);
+    try {
+      const parsed = await fs.readJson(fileAbs) as ExternalReviewBatch;
+      if (
+        parsed &&
+        parsed.schemaVersion === 1 &&
+        typeof parsed.batchId === "string" &&
+        parsed.batchId === filenameBase &&
+        parsed.batchId !== UNPUSHED_BATCH_ID &&
+        (parsed.status === "pending" || parsed.status === "resolved") &&
+        Array.isArray(parsed.files)
+      ) {
+        batches.push(parsed);
+      }
+    } catch {
+      // 跳过损坏的单条队列文件，不阻断整体审核队列
+    }
+  }
+  return batches.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+}
+
+export async function listExternalReviewBatches(projectRoot: string): Promise<ExternalReviewBatch[]> {
+  return withReviewFileLock(projectRoot, { createAvwIfMissing: false }, () =>
+    listExternalReviewBatchesUnlocked(path.resolve(projectRoot))
+  );
+}
+
+async function computeUnpushedDiffEntriesUnlocked(projectRoot: string): Promise<ExternalReviewFileEntry[]> {
+  const diffs = await diffAgainstReviewBaselineUnlocked(projectRoot);
+  if (diffs.length === 0) {
+    return [];
+  }
+
+  const caseInsensitiveOs = process.platform === "win32" || process.platform === "darwin";
+  const pathKey = (rel: string): string => (caseInsensitiveOs ? rel.toLowerCase() : rel);
+  const batches = await listExternalReviewBatchesUnlocked(projectRoot);
+  const coveredSignatures = new Set<string>();
+  const pendingShasByPath = new Map<string, Set<string>>();
+  for (const batch of batches) {
+    if (batch.status !== "pending") continue;
+    for (const file of batch.files) {
+      if (file.resolution !== undefined) continue;
+      const pk = pathKey(file.relPath);
+      coveredSignatures.add(`${pk}::${file.currentSha256 ?? "null"}`);
+      if (file.currentSha256 !== null) {
+        const set = pendingShasByPath.get(pk) ?? new Set<string>();
+        set.add(file.currentSha256);
+        pendingShasByPath.set(pk, set);
+      }
+    }
+  }
+
+  const unpushed: ExternalReviewFileEntry[] = [];
+  for (const entry of diffs) {
+    const pk = pathKey(entry.relPath);
+    if (coveredSignatures.has(`${pk}::${entry.currentSha256 ?? "null"}`)) {
+      continue;
+    }
+    // 兼容历史批次中存储的原始 CRLF 字节哈希：若磁盘原始字节哈希命中待审批次，也不重复生成 __unpushed__
+    const candidateShas = pendingShasByPath.get(pk);
+    if (candidateShas && entry.currentSha256 !== null) {
+      const diskFile = await readDiskFileForReview(projectRoot, entry.relPath);
+      if (diskFile && candidateShas.has(sha256Buffer(diskFile.buffer))) {
+        continue;
+      }
+    }
+    unpushed.push(entry);
+  }
+  return unpushed;
+}
+
+const EMPTY_BATCH_CHECKS: ExternalReviewBatchChecks = {
+  verifyIssueCount: 0,
+  verifyIssues: [],
+  lintWarningCount: 0,
+  lintWarnings: [],
+  staleCount: 0,
+  staleItems: []
+};
+
+/**
+ * 漏推兜底检测（纯只读）：找出相对 `.avw/review-baseline/` 有改动、但当前 sha256
+ * 未被任何待审队列批次覆盖的文件，组装为虚拟批次 `__unpushed__`。
+ */
+export async function detectUnpushedChanges(
+  projectRoot: string,
+  options?: { includeChecks?: boolean }
+): Promise<ExternalReviewBatch | null> {
+  const resolvedRoot = path.resolve(projectRoot);
+  const unpushedFiles = await withReviewFileLock(resolvedRoot, { createAvwIfMissing: false }, () =>
+    computeUnpushedDiffEntriesUnlocked(resolvedRoot)
+  );
+  if (unpushedFiles.length === 0) {
+    return null;
+  }
+
+  // 只读慢检查在锁外执行，避免长时间占用跨进程锁
+  const includeChecks = options?.includeChecks ?? true;
+  const checks = includeChecks ? await runProjectChecks(resolvedRoot) : EMPTY_BATCH_CHECKS;
+  return {
+    schemaVersion: 1,
+    batchId: UNPUSHED_BATCH_ID,
+    source: "unpushed-catchall",
+    status: "pending",
+    createdAt: new Date().toISOString(),
+    title: "未推送的直接改动",
+    summary: `检测到 ${unpushedFiles.length} 份文稿存在未推送的直接修改，已自动兜底纳入集中审核。`,
+    checks,
+    files: unpushedFiles
+  };
+}
+
+async function readDiskFileForReview(
+  projectRoot: string,
+  relPath: string
+): Promise<{ buffer: Buffer; sha256: string; rawSha256: string } | null> {
+  const safe = await safeResolveProjectPath(projectRoot, relPath);
+  if (!safe.ok) {
+    return null;
+  }
+  try {
+    const resolved = await resolveDiskCanonicalPath(projectRoot, safe.relPosixPath);
+    if (resolved.symlinkDetected || !resolved.leafStat || !resolved.leafStat.isFile()) {
+      return null;
+    }
+    const buf = await fs.readFile(resolved.absolutePath);
+    return {
+      buffer: buf,
+      sha256: sha256ReviewContent(buf),
+      rawSha256: sha256Buffer(buf)
+    };
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+      return null;
+    }
+    throw err;
+  }
+}
+
+interface DiskCanonicalResolution {
+  relPosixPath: string;
+  absolutePath: string;
+  leafStat: fs.Stats | null;
+  symlinkDetected: boolean;
+}
+
+/**
+ * 沿项目根逐级扫描磁盘真实目录项，还原真实大小写（防 Windows 大小写差异误判）并拦截路径中的任何符号链接/联接点。
+ */
+async function resolveDiskCanonicalPath(
+  resolvedRoot: string,
+  relPosixPath: string
+): Promise<DiskCanonicalResolution> {
+  const segments = relPosixPath.split("/").filter((seg) => seg.length > 0);
+  const canonicalSegments: string[] = [];
+  let cursor = resolvedRoot;
+  let leafStat: fs.Stats | null = null;
+  const caseInsensitiveOs = process.platform === "win32" || process.platform === "darwin";
+
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!;
+    let matchedName: string | null = null;
+    try {
+      const entries = await fs.readdir(cursor, { withFileTypes: true });
+      const exact = entries.find((entry) => entry.name === seg);
+      if (exact) {
+        matchedName = exact.name;
+      } else if (caseInsensitiveOs) {
+        const segLower = seg.toLowerCase();
+        const ciMatch = entries.find((entry) => entry.name.toLowerCase() === segLower);
+        if (ciMatch) {
+          matchedName = ciMatch.name;
+        }
+      }
+    } catch (err: unknown) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        matchedName = null;
+      } else {
+        throw err;
+      }
+    }
+
+    if (matchedName === null) {
+      canonicalSegments.push(...segments.slice(i));
+      leafStat = null;
+      break;
+    }
+
+    const nextCursor = path.join(cursor, matchedName);
+    let stat: fs.Stats;
+    try {
+      stat = await fs.lstat(nextCursor);
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+        canonicalSegments.push(...segments.slice(i));
+        leafStat = null;
+        break;
+      }
+      throw err;
+    }
+
+    if (stat.isSymbolicLink()) {
+      canonicalSegments.push(matchedName, ...segments.slice(i + 1));
+      return {
+        relPosixPath: canonicalSegments.join("/"),
+        absolutePath: path.resolve(resolvedRoot, ...canonicalSegments),
+        leafStat: stat,
+        symlinkDetected: true
+      };
+    }
+
+    canonicalSegments.push(matchedName);
+    cursor = nextCursor;
+
+    if (i === segments.length - 1) {
+      leafStat = stat;
+    } else if (!stat.isDirectory()) {
+      canonicalSegments.push(...segments.slice(i + 1));
+      leafStat = null;
+      break;
+    }
+  }
+
+  return {
+    relPosixPath: canonicalSegments.join("/"),
+    absolutePath: path.resolve(resolvedRoot, ...canonicalSegments),
+    leafStat,
+    symlinkDetected: false
+  };
+}
+
+interface CaseInsensitiveIndex<T> {
+  exact: Map<string, { key: string; value: T }>;
+  lower: Map<string, { key: string; value: T }>;
+}
+
+function buildCaseInsensitiveIndex<T>(entries: Iterable<readonly [string, T]>): CaseInsensitiveIndex<T> {
+  const exact = new Map<string, { key: string; value: T }>();
+  const lower = new Map<string, { key: string; value: T }>();
+  for (const [key, value] of entries) {
+    const item = { key, value };
+    exact.set(key, item);
+    const low = key.toLowerCase();
+    if (!lower.has(low)) {
+      lower.set(low, item);
+    }
+  }
+  return { exact, lower };
+}
+
+function lookupCaseInsensitive<T>(
+  index: CaseInsensitiveIndex<T>,
+  relPosixPath: string
+): { key: string; value: T } | undefined {
+  return index.exact.get(relPosixPath) ?? index.lower.get(relPosixPath.toLowerCase());
+}
+
+interface PreparedReviewTarget {
+  canonicalRelPath: string;
+  absolutePath: string;
+  existsOnDisk: boolean;
+  diskSha256: string | null;
+  diskBuffer: Buffer | null;
+  baselineEntry: ReviewBaselineFileEntry | undefined;
+  batchFileEntry: ExternalReviewFileEntry | undefined;
+}
+
+async function readPendingBatchOrThrow(
+  resolvedRoot: string,
+  batchId: string
+): Promise<ExternalReviewBatch> {
+  if (!SAFE_BATCH_ID_RE.test(batchId) || batchId === "." || batchId === "..") {
+    throw new ReviewQueueError(
+      "review-batch-not-found",
+      400,
+      `非法的审核批次编号：${batchId}`,
+      { batchId }
+    );
+  }
+  const batchAbs = queueBatchAbsPath(resolvedRoot, batchId);
+  if (!(await fs.pathExists(batchAbs))) {
+    throw new ReviewQueueError(
+      "review-batch-not-found",
+      400,
+      `未找到审核批次：${batchId}`,
+      { batchId }
+    );
+  }
+  let parsed: ExternalReviewBatch;
+  try {
+    parsed = (await fs.readJson(batchAbs)) as ExternalReviewBatch;
+  } catch {
+    throw new ReviewQueueError(
+      "review-batch-not-found",
+      400,
+      `审核批次记录已损坏或无法解析：${batchId}`,
+      { batchId }
+    );
+  }
+  if (!parsed || parsed.schemaVersion !== 1 || parsed.batchId !== batchId || !Array.isArray(parsed.files)) {
+    throw new ReviewQueueError(
+      "review-batch-not-found",
+      400,
+      `审核批次记录格式无效：${batchId}`,
+      { batchId }
+    );
+  }
+  if (parsed.status !== "pending") {
+    throw new ReviewQueueError(
+      "review-file-already-resolved",
+      409,
+      `审核批次「${parsed.title || parsed.batchId}」已处理完结，不能重复操作。`,
+      { batchId: parsed.batchId }
+    );
+  }
+  return parsed;
+}
+
+/**
+ * 统一写前原子预检：白名单校验 + Windows 大小写规范化 + 符号链接/目录阻断 + 批次归属 + 磁盘 SHA256 乐观锁。
+ * 任一校验失败立即抛 ReviewQueueError，绝不产生半截写盘或删文件副作用。
+ */
+async function prepareReviewTargets(
+  resolvedRoot: string,
+  manifest: ReviewBaselineManifest | null,
+  input: { batchId?: string; relPaths: string[] },
+  mode: "keep" | "revert"
+): Promise<{
+  targets: PreparedReviewTarget[];
+  targetBatch: ExternalReviewBatch | null;
+  normalizedBatchId: string;
+}> {
+  if (!Array.isArray(input.relPaths) || input.relPaths.length === 0) {
+    throw new ReviewQueueError("path-refused", 400, "至少需要指定一份待审核的正式文稿。");
+  }
+
+  const manifestIndex = manifest
+    ? buildCaseInsensitiveIndex(Object.entries(manifest.files))
+    : null;
+
+  // 第一阶段：先做全量路径安全、正式文件白名单、Windows 大小写规范化与目录/符号链接阻断
+  const resolvedItems: Array<{
+    canonicalRelPath: string;
+    absolutePath: string;
+    leafStat: fs.Stats | null;
+    baselineEntry: ReviewBaselineFileEntry | undefined;
+  }> = [];
+  const seenCanonical = new Set<string>();
+
+  for (const rawRelPath of input.relPaths) {
+    const safe = await safeResolveProjectPath(resolvedRoot, rawRelPath);
+    if (!safe.ok) {
+      throw new ReviewQueueError("path-refused", 400, safe.reason, { relPaths: [rawRelPath] });
+    }
+
+    const diskResolved = await resolveDiskCanonicalPath(resolvedRoot, safe.relPosixPath);
+    if (diskResolved.symlinkDetected) {
+      throw new ReviewQueueError(
+        "non-file-target",
+        400,
+        `目标路径包含符号链接或目录联接点，出于安全保护已拒绝操作：${safe.relPosixPath}`,
+        { relPaths: [safe.relPosixPath] }
+      );
+    }
+
+    let canonicalRelPath = diskResolved.relPosixPath;
+    let absolutePath = diskResolved.absolutePath;
+    let leafStat = diskResolved.leafStat;
+
+    // 大小写不敏感索引查找基线，确保 Windows 下如 `故事内核.MD` 命中基线中的 `故事内核.md`，绝不误落入 `!baseEntry`
+    const manifestMatch = manifestIndex ? lookupCaseInsensitive(manifestIndex, canonicalRelPath) : undefined;
+    if (manifestMatch) {
+      canonicalRelPath = manifestMatch.key;
+      const reResolved = await resolveDiskCanonicalPath(resolvedRoot, canonicalRelPath);
+      if (reResolved.symlinkDetected) {
+        throw new ReviewQueueError(
+          "non-file-target",
+          400,
+          `目标路径包含符号链接或目录联接点，出于安全保护已拒绝操作：${canonicalRelPath}`,
+          { relPaths: [canonicalRelPath] }
+        );
+      }
+      absolutePath = reResolved.absolutePath;
+      leafStat = reResolved.leafStat;
+    }
+
+    if (!isTrackedFormalRelPath(canonicalRelPath, true)) {
+      throw new ReviewQueueError(
+        "non-formal-path",
+        400,
+        `路径「${rawRelPath}」不是受审阅追踪的正式文稿文件，已拒绝操作。`,
+        { relPaths: [rawRelPath] }
+      );
+    }
+
+    if (leafStat !== null) {
+      if (leafStat.isSymbolicLink() || leafStat.isDirectory() || !leafStat.isFile()) {
+        throw new ReviewQueueError(
+          "non-file-target",
+          400,
+          `目标「${canonicalRelPath}」不是普通文件（目录或符号链接禁止操作）。`,
+          { relPaths: [canonicalRelPath] }
+        );
+      }
+    }
+
+    if (seenCanonical.has(canonicalRelPath)) {
+      continue;
+    }
+    seenCanonical.add(canonicalRelPath);
+
+    resolvedItems.push({
+      canonicalRelPath,
+      absolutePath,
+      leafStat,
+      baselineEntry: manifestMatch?.value
+    });
+  }
+
+  // 第二阶段：强制批次编号、基线存在性、批次归属、未完结校验与磁盘/基线 SHA256 乐观锁预检
+  const normalizedBatchId = typeof input.batchId === "string" ? input.batchId.trim() : "";
+  if (normalizedBatchId.length === 0) {
+    throw new ReviewQueueError(
+      "review-batch-required",
+      400,
+      "必须提供有效的审核批次编号（batchId，或未推送改动批次 __unpushed__），禁止省略批次直接执行保留或撤销。"
+    );
+  }
+
+  if (mode === "revert" && !manifest) {
+    throw new ReviewQueueError(
+      "review-baseline-missing",
+      409,
+      "尚未建立审核基线（.avw/review-baseline/manifest.json 不存在），无法撤销改动。"
+    );
+  }
+
+  let targetBatch: ExternalReviewBatch | null = null;
+  let batchFileIndex: CaseInsensitiveIndex<ExternalReviewFileEntry> | null = null;
+  let unpushedIndex: CaseInsensitiveIndex<ExternalReviewFileEntry> | null = null;
+
+  if (normalizedBatchId === UNPUSHED_BATCH_ID) {
+    const unpushedEntries = await computeUnpushedDiffEntriesUnlocked(resolvedRoot);
+    unpushedIndex = buildCaseInsensitiveIndex(unpushedEntries.map((entry) => [entry.relPath, entry] as const));
+  } else {
+    targetBatch = await readPendingBatchOrThrow(resolvedRoot, normalizedBatchId);
+    batchFileIndex = buildCaseInsensitiveIndex(targetBatch.files.map((entry) => [entry.relPath, entry] as const));
+  }
+
+  const targets: PreparedReviewTarget[] = [];
+  for (const item of resolvedItems) {
+    let batchFileEntry: ExternalReviewFileEntry | undefined;
+    if (batchFileIndex !== null && targetBatch !== null) {
+      const matched = lookupCaseInsensitive(batchFileIndex, item.canonicalRelPath);
+      if (!matched) {
+        throw new ReviewQueueError(
+          "review-file-not-in-batch",
+          400,
+          `文稿「${item.canonicalRelPath}」不属于审核批次「${targetBatch.title || targetBatch.batchId}」。`,
+          { batchId: targetBatch.batchId, relPaths: [item.canonicalRelPath] }
+        );
+      }
+      if (matched.value.resolution !== undefined) {
+        throw new ReviewQueueError(
+          "review-file-already-resolved",
+          409,
+          `文稿「${item.canonicalRelPath}」在当前批次中已被处理，不能重复操作。`,
+          { batchId: targetBatch.batchId, relPaths: [item.canonicalRelPath] }
+        );
+      }
+      batchFileEntry = matched.value;
+    } else if (unpushedIndex !== null) {
+      const matched = lookupCaseInsensitive(unpushedIndex, item.canonicalRelPath);
+      if (!matched) {
+        throw new ReviewQueueError(
+          "review-file-not-in-batch",
+          400,
+          `文稿「${item.canonicalRelPath}」当前不在未推送改动清单中，请刷新审核队列后重试。`,
+          { batchId: UNPUSHED_BATCH_ID, relPaths: [item.canonicalRelPath] }
+        );
+      }
+      batchFileEntry = matched.value;
+    }
+
+    let diskBuffer: Buffer | null = null;
+    let diskSha256: string | null = null;
+    if (item.leafStat !== null) {
+      diskBuffer = await fs.readFile(item.absolutePath);
+      diskSha256 = sha256ReviewContent(diskBuffer);
+    }
+
+    targets.push({
+      canonicalRelPath: item.canonicalRelPath,
+      absolutePath: item.absolutePath,
+      existsOnDisk: item.leafStat !== null,
+      diskSha256,
+      diskBuffer,
+      baselineEntry: item.baselineEntry,
+      batchFileEntry
+    });
+  }
+
+  // 磁盘与基线 SHA256 乐观锁预检：在写盘/删文件之前整批核对，任一文件漂移即整批拒绝（409 Conflict）
+  const driftedFiles: ReviewFileDriftDetail[] = [];
+  for (const target of targets) {
+    const entry = target.batchFileEntry;
+    if (!entry) continue;
+    const expectedSha = entry.changeType === "deleted" ? null : entry.currentSha256;
+    const actualBaselineSha = target.baselineEntry?.sha256 ?? null;
+    const diskRawSha256 = target.diskBuffer !== null ? sha256Buffer(target.diskBuffer) : null;
+    const diskMatchesExpected =
+      target.diskSha256 === expectedSha || (expectedSha !== null && diskRawSha256 === expectedSha);
+    const diskDrifted = !diskMatchesExpected;
+    const baselineDrifted = targetBatch !== null && actualBaselineSha !== entry.baselineSha256;
+    if (diskDrifted || baselineDrifted) {
+      driftedFiles.push({
+        relPath: target.canonicalRelPath,
+        expectedSha256: expectedSha,
+        actualSha256: target.diskSha256,
+        ...(targetBatch !== null
+          ? {
+              expectedBaselineSha256: entry.baselineSha256,
+              actualBaselineSha256: actualBaselineSha
+            }
+          : {}),
+        expectedChangeType: entry.changeType
+      });
+    }
+  }
+  if (driftedFiles.length > 0) {
+    const actionLabel = mode === "keep" ? "保留" : "撤销";
+    const fileList = driftedFiles.map((item) => item.relPath).join("、");
+    throw new ReviewQueueError(
+      "review-file-drifted",
+      409,
+      `以下文稿自本批次推送后已被外部修改或审阅基线已演进（与批次记录不一致），已拦截「${actionLabel}」操作以防静默覆盖：${fileList}。请刷新审核队列并核对最新批次。`,
+      {
+        batchId: normalizedBatchId,
+        relPaths: driftedFiles.map((item) => item.relPath),
+        driftedFiles
+      }
+    );
+  }
+
+  // 撤销模式下预检所有待恢复文件的基线快照是否完好，避免中途失败留下半截状态
+  if (mode === "revert") {
+    for (const target of targets) {
+      if (target.baselineEntry) {
+        const snapAbs = baselineSnapshotAbsPath(resolvedRoot, target.canonicalRelPath);
+        if (!(await fs.pathExists(snapAbs))) {
+          throw new ReviewQueueError(
+            "review-snapshot-missing",
+            409,
+            `审核基线快照缺失，无法恢复：${target.canonicalRelPath}`,
+            { relPaths: [target.canonicalRelPath] }
+          );
+        }
+      }
+    }
+  }
+
+  return { targets, targetBatch, normalizedBatchId };
+}
+
+/**
+ * 向上清理因撤销新增文稿而变为完全空的子目录（仅限递归正式目录下的子目录，绝不删除顶层正式目录本身）。
+ */
+async function cleanupEmptyAncestorDirs(resolvedRoot: string, deletedCanonicalRelPath: string): Promise<void> {
+  const parts = deletedCanonicalRelPath.split("/");
+  const topDir = parts[0] ?? "";
+  let stopRoot: string | null = null;
+  if ((RECURSIVE_FORMAL_DIRS as readonly string[]).includes(topDir)) {
+    stopRoot = path.resolve(resolvedRoot, topDir);
+  } else if (
+    (topDir === "00_前期研究" && parts[1] === "_资料库" && parts.length >= 4) ||
+    (topDir === "06_执行计划" && parts[1] === "包装物料" && parts.length >= 4)
+  ) {
+    stopRoot = path.resolve(resolvedRoot, topDir, parts[1]!);
+  }
+  if (!stopRoot) {
+    return;
+  }
+
+  let cursor = path.dirname(path.resolve(resolvedRoot, ...parts));
+
+  while (
+    normalizeCompare(path.resolve(cursor)) !== normalizeCompare(stopRoot) &&
+    isInsideOrSame(stopRoot, cursor)
+  ) {
+    let stat: fs.Stats;
+    try {
+      stat = await fs.lstat(cursor);
+    } catch {
+      break;
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      break;
+    }
+    let entries: string[];
+    try {
+      entries = await fs.readdir(cursor);
+    } catch {
+      break;
+    }
+    if (entries.length > 0) {
+      break;
+    }
+    try {
+      await fs.rmdir(cursor);
+    } catch {
+      break;
+    }
+    const parent = path.dirname(cursor);
+    if (normalizeCompare(parent) === normalizeCompare(cursor)) {
+      break;
+    }
+    cursor = parent;
+  }
+}
+
+function isBatchFullyResolved(batch: ExternalReviewBatch, manifest: ReviewBaselineManifest): boolean {
+  if (batch.files.length === 0) return true;
+  const manifestIndex =
+    process.platform === "win32" || process.platform === "darwin"
+      ? buildCaseInsensitiveIndex(Object.entries(manifest.files))
+      : null;
+  return batch.files.every((file) => {
+    if (file.resolution !== undefined) return true;
+    const base = manifestIndex
+      ? lookupCaseInsensitive(manifestIndex, file.relPath)?.value
+      : manifest.files[file.relPath];
+    // 若基线已推进到该条目推送时的目标哈希，则视为已并入
+    if (file.currentSha256 === null) {
+      return base === undefined;
+    }
+    return base?.sha256 === file.currentSha256;
+  });
+}
+
+interface ResolveQueueOptions {
+  checkDerivedReverted?: boolean;
+  preKeepBaselineByPath?: ReadonlyMap<string, string | null>;
+  targetBatchCreatedAt?: string;
+  reassembledChangedPaths?: ReadonlySet<string>;
+  preReassembleShasByPath?: ReadonlyMap<string, { sha256: string | null; rawSha256: string | null }>;
+}
+
+async function resolveQueueEntries(
+  projectRoot: string,
+  manifest: ReviewBaselineManifest,
+  relPathsSet: ReadonlySet<string>,
+  decision: "kept" | "reverted",
+  batchId?: string,
+  options: ResolveQueueOptions = {}
+): Promise<{ updatedBatchIds: string[]; resolvedBatchIds: string[] }> {
+  const batches = await listExternalReviewBatchesUnlocked(projectRoot);
+  const now = new Date().toISOString();
+  const updatedBatchIds: string[] = [];
+  const resolvedBatchIds: string[] = [];
+  const caseInsensitiveOs = process.platform === "win32" || process.platform === "darwin";
+  const pathKey = (rel: string): string => (caseInsensitiveOs ? rel.toLowerCase() : rel);
+  const relPathKeys = new Set([...relPathsSet].map(pathKey));
+  const reassembledKeys = options.reassembledChangedPaths
+    ? new Set([...options.reassembledChangedPaths].map(pathKey))
+    : null;
+  const manifestIndex = caseInsensitiveOs
+    ? buildCaseInsensitiveIndex(Object.entries(manifest.files))
+    : null;
+  const preKeepByKey = options.preKeepBaselineByPath
+    ? new Map([...options.preKeepBaselineByPath.entries()].map(([k, v]) => [pathKey(k), v]))
+    : null;
+  const preReassembleByKey = options.preReassembleShasByPath
+    ? new Map([...options.preReassembleShasByPath.entries()].map(([k, v]) => [pathKey(k), v]))
+    : null;
+  const isExplicitTargetBatchOp = Boolean(batchId && batchId !== UNPUSHED_BATCH_ID);
+  const checkDerivedReverted = options.checkDerivedReverted === true;
+
+  for (const batch of batches) {
+    if (batch.status !== "pending") continue;
+    // 严格限定目标批次：不再把 __unpushed__ 或缺省 batchId 无条件视为所有待审批次的目标
+    const isTargetBatch = Boolean(
+      isExplicitTargetBatchOp && batch.batchId === batchId
+    );
+    let changed = false;
+
+    const nextFiles: ExternalReviewFileEntry[] = [];
+    for (const file of batch.files) {
+      if (file.resolution !== undefined) {
+        nextFiles.push(file);
+        continue;
+      }
+      const pk = pathKey(file.relPath);
+      const manifestMatch = manifestIndex
+        ? lookupCaseInsensitive(manifestIndex, file.relPath)
+        : manifest.files[file.relPath]
+          ? { key: file.relPath, value: manifest.files[file.relPath]! }
+          : undefined;
+      const baseSha = manifestMatch?.value.sha256 ?? null;
+      const matchesTargetRel = relPathKeys.has(pk);
+
+      if (decision === "kept") {
+        if (matchesTargetRel && (isTargetBatch || baseSha === file.currentSha256)) {
+          changed = true;
+          nextFiles.push({ ...file, resolution: "kept", resolvedAt: now });
+          continue;
+        }
+        // 显式推送批次执行「保留」推进基线后，将同基线或更早的待审批次中同路径未处理条目标记为 superseded，
+        // 避免 push B1 -> 提修改 -> push B2 -> 保留 B2 导致 B1 永久卡死；__unpushed__ 保留绝不触发此分支。
+        if (matchesTargetRel && isExplicitTargetBatchOp && !isTargetBatch) {
+          const samePreBaseline = preKeepByKey !== null && preKeepByKey.has(pk) && file.baselineSha256 === preKeepByKey.get(pk);
+          const isOlderOrSameTime = options.targetBatchCreatedAt !== undefined && batch.createdAt <= options.targetBatchCreatedAt;
+          if (samePreBaseline || isOlderOrSameTime) {
+            changed = true;
+            nextFiles.push({ ...file, resolution: "superseded", resolvedAt: now });
+            continue;
+          }
+        }
+      } else {
+        if (matchesTargetRel && isTargetBatch) {
+          changed = true;
+          nextFiles.push({ ...file, resolution: "reverted", resolvedAt: now });
+          continue;
+        }
+        // 无论是否触发重拼，只要同路径（或重拼波及的衍生文件）磁盘真实状态已回到该条目对应的基线，则同步收敛避免幽灵批次
+        if (matchesTargetRel || checkDerivedReverted) {
+          const diskFile = await readDiskFileForReview(projectRoot, file.relPath);
+          const diskSha = diskFile?.sha256 ?? null;
+          let diskMatchesBaseline = diskSha === baseSha;
+          if (!diskMatchesBaseline && diskFile !== null && baseSha !== null) {
+            const baselineSnap = await readBaselineSnapshotBuffer(projectRoot, manifestMatch?.key ?? file.relPath);
+            if (baselineSnap !== null && isNormalizedTextEqual(diskFile.buffer, baselineSnap)) {
+              diskMatchesBaseline = true;
+            }
+          }
+          if (diskMatchesBaseline && file.baselineSha256 === baseSha) {
+            changed = true;
+            nextFiles.push({ ...file, resolution: "reverted", resolvedAt: now });
+            continue;
+          }
+          // 局部撤销上游 内容/ 后重跑 assembleContentTree 改写了共享派生文件（如 01_分镜总表.md）：
+          // 仅当该条目在重拼前尚未漂移（trackedPreState === true）时才同步刷新其派生快照，
+          // 绝不覆写用户在推审后手改过的混合文件条目，确保乐观锁 409 review-file-drifted 保护不被绕过。
+          if (
+            reassembledKeys !== null &&
+            reassembledKeys.has(pk) &&
+            file.baselineSha256 === baseSha
+          ) {
+            const preReassemble = preReassembleByKey?.get(pk);
+            const trackedPreState =
+              preReassemble !== undefined &&
+              (file.currentSha256 === preReassemble.sha256 ||
+                (preReassemble.rawSha256 !== null && file.currentSha256 === preReassemble.rawSha256));
+            if (trackedPreState) {
+              const beforeBuf =
+                baseSha !== null
+                  ? await readBaselineSnapshotBuffer(projectRoot, manifestMatch?.key ?? file.relPath)
+                  : null;
+              const diff = buildGuardedFileDiff(beforeBuf, diskFile?.buffer ?? null);
+              if (diff.skip) {
+                changed = true;
+                nextFiles.push({ ...file, resolution: "reverted", resolvedAt: now });
+                continue;
+              }
+              if (diskSha !== file.currentSha256) {
+                changed = true;
+                nextFiles.push({
+                  ...file,
+                  changeType: baseSha === null ? "added" : diskFile === null ? "deleted" : "modified",
+                  currentSha256: diskSha,
+                  fieldDiffs: diff.fieldDiffs,
+                  lineDiffSummary: diff.lineDiffSummary
+                });
+                continue;
+              }
+            }
+          }
+        }
+      }
+      nextFiles.push(file);
+    }
+
+    const nextBatch: ExternalReviewBatch = { ...batch, files: nextFiles };
+    const fullyResolved = isBatchFullyResolved(nextBatch, manifest);
+    if (fullyResolved) {
+      nextBatch.status = "resolved";
+      nextBatch.resolvedAt = now;
+      changed = true;
+      resolvedBatchIds.push(batch.batchId);
+    }
+
+    if (changed) {
+      updatedBatchIds.push(batch.batchId);
+      await atomicWriteUtf8(
+        queueBatchAbsPath(projectRoot, batch.batchId),
+        `${JSON.stringify(nextBatch, null, 2)}\n`,
+        projectRoot
+      );
+    }
+  }
+
+  return { updatedBatchIds, resolvedBatchIds };
+}
+
+/**
+ * 「保留」：先全量预检（正式文件白名单、批次归属、磁盘哈希乐观锁），通过后再写入 `.avw/review-baseline/` 并更新队列批次状态。
+ */
+export async function acceptReviewFiles(
+  projectRoot: string,
+  input: AcceptReviewFilesInput
+): Promise<AcceptReviewFilesResult> {
+  const resolvedRoot = path.resolve(projectRoot);
+  return withReviewFileLock(resolvedRoot, { createAvwIfMissing: false }, async () => {
+    const existingManifest = await readManifestIfExists(resolvedRoot);
+    const { targets, targetBatch, normalizedBatchId } = await prepareReviewTargets(resolvedRoot, existingManifest, input, "keep");
+
+    const preKeepBaselineByPath = new Map<string, string | null>();
+    for (const target of targets) {
+      preKeepBaselineByPath.set(target.canonicalRelPath, target.baselineEntry?.sha256 ?? null);
+    }
+
+    const manifest = existingManifest ?? (await initOrReadReviewBaselineUnlocked(resolvedRoot)).manifest;
+    const acceptedRelPaths: string[] = [];
+    const now = new Date().toISOString();
+    const snapshotRollbacks: Array<{ snapAbs: string; prevBuffer: Buffer | null }> = [];
+
+    for (const target of targets) {
+      const snapAbs = baselineSnapshotAbsPath(resolvedRoot, target.canonicalRelPath);
+      const prevBuffer = (await fs.pathExists(snapAbs)) ? await fs.readFile(snapAbs) : null;
+      snapshotRollbacks.push({ snapAbs, prevBuffer });
+    }
+
+    try {
+      for (const target of targets) {
+        const snapAbs = baselineSnapshotAbsPath(resolvedRoot, target.canonicalRelPath);
+        if (target.existsOnDisk && target.diskBuffer !== null && target.diskSha256 !== null) {
+          await atomicWriteUtf8(snapAbs, target.diskBuffer, resolvedRoot);
+          manifest.files[target.canonicalRelPath] = {
+            sha256: target.diskSha256,
+            bytes: target.diskBuffer.byteLength,
+            updatedAt: now
+          };
+        } else {
+          await fs.unlink(snapAbs).catch(() => undefined);
+          delete manifest.files[target.canonicalRelPath];
+        }
+        acceptedRelPaths.push(target.canonicalRelPath);
+      }
+
+      manifest.updatedAt = now;
+      await atomicWriteUtf8(
+        baselineManifestAbsPath(resolvedRoot),
+        `${JSON.stringify(manifest, null, 2)}\n`,
+        resolvedRoot
+      );
+    } catch (error) {
+      for (let i = snapshotRollbacks.length - 1; i >= 0; i -= 1) {
+        const item = snapshotRollbacks[i]!;
+        if (item.prevBuffer !== null) {
+          await atomicWriteUtf8(item.snapAbs, item.prevBuffer, resolvedRoot).catch(() => undefined);
+        } else {
+          await fs.unlink(item.snapAbs).catch(() => undefined);
+        }
+      }
+      throw error;
+    }
+
+    const { updatedBatchIds, resolvedBatchIds } = await resolveQueueEntries(
+      resolvedRoot,
+      manifest,
+      new Set(acceptedRelPaths),
+      "kept",
+      normalizedBatchId,
+      {
+        preKeepBaselineByPath,
+        ...(targetBatch?.createdAt ? { targetBatchCreatedAt: targetBatch.createdAt } : {})
+      }
+    );
+
+    return { acceptedRelPaths, updatedBatchIds, resolvedBatchIds };
+  });
+}
+
+/**
+ * 「归档/忽略」显式推送批次中已过期或漂移的条目：不修改磁盘正式文件，也不推进审阅基线，
+ * 仅将目标条目标记为 `"dismissed"` 并在全批次处理完毕时将批次状态更新为 `"resolved"`。
+ */
+export async function dismissReviewFiles(
+  projectRoot: string,
+  input: DismissReviewFilesInput
+): Promise<DismissReviewFilesResult> {
+  const resolvedRoot = path.resolve(projectRoot);
+  return withReviewFileLock(resolvedRoot, { createAvwIfMissing: false }, async () => {
+    const normalizedBatchId = typeof input.batchId === "string" ? input.batchId.trim() : "";
+    if (normalizedBatchId.length === 0) {
+      throw new ReviewQueueError(
+        "review-batch-required",
+        400,
+        "必须提供有效的审核批次编号（batchId），不能省略批次执行归档。"
+      );
+    }
+    if (normalizedBatchId === UNPUSHED_BATCH_ID) {
+      throw new ReviewQueueError(
+        "review-batch-not-found",
+        400,
+        "未推送改动虚拟批次（__unpushed__）无法归档，请直接执行保留或撤销。",
+        { batchId: normalizedBatchId }
+      );
+    }
+
+    const batch = await readPendingBatchOrThrow(resolvedRoot, normalizedBatchId);
+    const batchFileIndex = buildCaseInsensitiveIndex(batch.files.map((entry) => [entry.relPath, entry] as const));
+    const targetRelPaths = new Set<string>();
+
+    if (input.relPaths !== undefined) {
+      if (!Array.isArray(input.relPaths) || input.relPaths.length === 0) {
+        throw new ReviewQueueError("path-refused", 400, "至少需要指定一份待归档的文件路径。");
+      }
+      for (const rawRelPath of input.relPaths) {
+        const safe = await safeResolveProjectPath(resolvedRoot, rawRelPath);
+        if (!safe.ok) {
+          throw new ReviewQueueError("path-refused", 400, safe.reason, { relPaths: [rawRelPath] });
+        }
+        const matched = lookupCaseInsensitive(batchFileIndex, safe.relPosixPath);
+        if (!matched) {
+          throw new ReviewQueueError(
+            "review-file-not-in-batch",
+            400,
+            `文稿「${safe.relPosixPath}」不属于审核批次「${batch.title || batch.batchId}」。`,
+            { batchId: batch.batchId, relPaths: [safe.relPosixPath] }
+          );
+        }
+        if (matched.value.resolution !== undefined) {
+          throw new ReviewQueueError(
+            "review-file-already-resolved",
+            409,
+            `文稿「${matched.key}」在当前批次中已被处理，不能重复归档。`,
+            { batchId: batch.batchId, relPaths: [matched.key] }
+          );
+        }
+        targetRelPaths.add(matched.key);
+      }
+    } else {
+      for (const entry of batch.files) {
+        if (entry.resolution === undefined) {
+          targetRelPaths.add(entry.relPath);
+        }
+      }
+      if (targetRelPaths.size === 0) {
+        throw new ReviewQueueError(
+          "review-file-already-resolved",
+          409,
+          `审核批次「${batch.title || batch.batchId}」已无未处理条目。`,
+          { batchId: batch.batchId }
+        );
+      }
+    }
+
+    const now = new Date().toISOString();
+    const trimmedReason = input.reason?.trim();
+    const dismissedRelPaths: string[] = [];
+    const nextFiles = batch.files.map((entry) => {
+      if (!targetRelPaths.has(entry.relPath) || entry.resolution !== undefined) {
+        return entry;
+      }
+      dismissedRelPaths.push(entry.relPath);
+      return {
+        ...entry,
+        resolution: "dismissed" as const,
+        ...(trimmedReason ? { resolutionReason: trimmedReason } : {}),
+        resolvedAt: now
+      };
+    });
+
+    const manifest = await readManifestIfExists(resolvedRoot);
+    const nextBatch: ExternalReviewBatch = { ...batch, files: nextFiles };
+    const batchResolved = manifest
+      ? isBatchFullyResolved(nextBatch, manifest)
+      : nextFiles.every((entry) => entry.resolution !== undefined);
+    if (batchResolved) {
+      nextBatch.status = "resolved";
+      nextBatch.resolvedAt = now;
+    }
+
+    await atomicWriteUtf8(
+      queueBatchAbsPath(resolvedRoot, batch.batchId),
+      `${JSON.stringify(nextBatch, null, 2)}\n`,
+      resolvedRoot
+    );
+
+    return {
+      batchId: batch.batchId,
+      dismissedRelPaths,
+      batchResolved
+    };
+  });
+}
+
+/**
+ * 「撤销」：先全量预检（正式文件白名单、Windows 大小写规范化、目录/符号链接阻断、批次归属、磁盘哈希乐观锁），
+ * 恢复基线快照或通过 `fs.unlink` 删除新增普通文件并清理残留空子目录；
+ * 仅当本次撤销包含上游 `内容/` 文件时才以非破坏模式（`force: false`，保留备份）重跑 `assembleContentTree`。
+ */
+export async function revertReviewFiles(
+  projectRoot: string,
+  input: RevertReviewFilesInput
+): Promise<RevertReviewFilesResult> {
+  const resolvedRoot = path.resolve(projectRoot);
+  return withReviewFileLock(resolvedRoot, { createAvwIfMissing: false }, async () => {
+    const manifest = await readManifestIfExists(resolvedRoot);
+    const { targets, normalizedBatchId } = await prepareReviewTargets(resolvedRoot, manifest, input, "revert");
+    if (!manifest) {
+      throw new ReviewQueueError(
+        "review-baseline-missing",
+        409,
+        "尚未建立审核基线（.avw/review-baseline/manifest.json 不存在），无法撤销改动。"
+      );
+    }
+
+    const snapBuffers = new Map<string, Buffer>();
+    for (const target of targets) {
+      if (target.baselineEntry) {
+        const snapAbs = baselineSnapshotAbsPath(resolvedRoot, target.canonicalRelPath);
+        snapBuffers.set(target.canonicalRelPath, await fs.readFile(snapAbs));
+      }
+    }
+
+    const revertedRelPaths: string[] = [];
+    const deletedRelPaths: string[] = [];
+    const fileRollbacks: Array<{ absPath: string; prevBuffer: Buffer | null }> = [];
+    let affectedUpstreamContent = false;
+
+    try {
+      for (const target of targets) {
+        if (target.baselineEntry) {
+          const buf = snapBuffers.get(target.canonicalRelPath)!;
+          await atomicWriteUtf8(target.absolutePath, buf, resolvedRoot);
+          fileRollbacks.push({ absPath: target.absolutePath, prevBuffer: target.diskBuffer });
+        } else {
+          // 撤销新增文件：删除前再次用 lstat 核实确为普通文件且非符号链接/目录，严格使用 fs.unlink，绝不递归删除
+          let stat: fs.Stats | null = null;
+          try {
+            stat = await fs.lstat(target.absolutePath);
+          } catch (err: unknown) {
+            if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+              throw err;
+            }
+          }
+          if (stat !== null) {
+            if (!stat.isFile() || stat.isSymbolicLink() || stat.isDirectory()) {
+              throw new ReviewQueueError(
+                "non-file-target",
+                400,
+                `目标「${target.canonicalRelPath}」不是普通文件，已拒绝删除。`,
+                { relPaths: [target.canonicalRelPath] }
+              );
+            }
+            await fs.unlink(target.absolutePath);
+            fileRollbacks.push({ absPath: target.absolutePath, prevBuffer: target.diskBuffer });
+          }
+          deletedRelPaths.push(target.canonicalRelPath);
+        }
+
+        if (target.canonicalRelPath.startsWith("内容/")) {
+          affectedUpstreamContent = true;
+        }
+        revertedRelPaths.push(target.canonicalRelPath);
+      }
+    } catch (error) {
+      for (let i = fileRollbacks.length - 1; i >= 0; i -= 1) {
+        const rb = fileRollbacks[i]!;
+        if (rb.prevBuffer !== null) {
+          await atomicWriteUtf8(rb.absPath, rb.prevBuffer, resolvedRoot).catch(() => undefined);
+        } else {
+          await fs.unlink(rb.absPath).catch(() => undefined);
+        }
+      }
+      throw error;
+    }
+
+    for (const deletedRel of deletedRelPaths) {
+      await cleanupEmptyAncestorDirs(resolvedRoot, deletedRel);
+    }
+
+    let reassembled = false;
+    let reassembledChangedPaths: ReadonlySet<string> | undefined;
+    let preReassembleShasByPath: Map<string, { sha256: string | null; rawSha256: string | null }> | undefined;
+    if (affectedUpstreamContent) {
+      // 在重拼改写派生文件前记录各待审未处理文件的当前磁盘哈希，以便重拼后精准刷新仍受影响的共享派生条目
+      const pendingBeforeReassemble = await listExternalReviewBatchesUnlocked(resolvedRoot);
+      const revertedSet = new Set(revertedRelPaths);
+      preReassembleShasByPath = new Map();
+      for (const pendingBatch of pendingBeforeReassemble) {
+        if (pendingBatch.status !== "pending") continue;
+        for (const entry of pendingBatch.files) {
+          if (entry.resolution !== undefined || revertedSet.has(entry.relPath)) continue;
+          if (preReassembleShasByPath.has(entry.relPath)) continue;
+          const diskInfo = await readDiskFileForReview(resolvedRoot, entry.relPath);
+          preReassembleShasByPath.set(entry.relPath, {
+            sha256: diskInfo?.sha256 ?? null,
+            rawSha256: diskInfo?.rawSha256 ?? null
+          });
+        }
+      }
+      // 严格非破坏重拼：不传 force: true、不传 skipBackup: true，确保无关镜头的人工精修 100% 完好保留
+      const assembleRes = await assembleContentTree(resolvedRoot, { force: false });
+      reassembled = true;
+      reassembledChangedPaths = new Set(
+        assembleRes.changes
+          .filter((change) => change.kind !== "unchanged")
+          .map((change) => normalizePosix(change.relPath))
+      );
+    }
+
+    const { updatedBatchIds, resolvedBatchIds } = await resolveQueueEntries(
+      resolvedRoot,
+      manifest,
+      new Set(revertedRelPaths),
+      "reverted",
+      normalizedBatchId,
+      {
+        checkDerivedReverted: reassembled,
+        ...(reassembledChangedPaths ? { reassembledChangedPaths } : {}),
+        ...(preReassembleShasByPath ? { preReassembleShasByPath } : {})
+      }
+    );
+
+    return {
+      revertedRelPaths,
+      reassembled,
+      updatedBatchIds,
+      resolvedBatchIds
+    };
+  });
+}

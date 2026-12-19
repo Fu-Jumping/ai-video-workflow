@@ -1,0 +1,175 @@
+/* V6-M3B 暗房选片台增强样式：多视角启用开关、已知瑕疵标签编辑器、外部素材批量入库弹窗 */
+.darkroom-variants-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--wb-hairline);
+  background: transparent;
+}
+
+.darkroom-variants-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--wb-ink-2);
+  margin-right: 4px;
+}
+
+.darkroom-variant-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  block-size: 26px;
+  padding-inline: 9px;
+  border-radius: 999px;
+  border: 1px solid var(--wb-hairline-strong);
+  background: var(--wb-panel);
+  color: var(--wb-ink-2);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.darkroom-variant-pill:hover:not(:disabled) {
+  background: var(--wb-panel-3);
+  color: var(--wb-ink);
+}
+
+.darkroom-variant-pill.is-enabled {
+  border-color: var(--wb-accent);
+  background: color-mix(in oklab, var(--wb-accent) 16%, var(--wb-panel));
+  color: var(--wb-ink);
+  font-weight: 600;
+}
+
+.darkroom-defects-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.darkroom-defect-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.darkroom-defect-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--wb-warn) 45%, transparent);
+  background: color-mix(in oklab, var(--wb-warn) 14%, var(--wb-panel));
+  color: var(--wb-warn);
+  font-size: 11px;
+}
+
+.darkroom-defect-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: inherit;
+  cursor: pointer;
+  padding: 1px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.darkroom-defect-chip button:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--wb-warn) 24%, transparent);
+}
+
+.darkroom-defect-chip button:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 1px;
+}
+
+.darkroom-defect-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.darkroom-defect-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.darkroom-defect-form input {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  block-size: 28px;
+  padding-inline: 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: var(--wb-input-bg);
+  color: var(--wb-ink);
+  font-size: 11.5px;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+.darkroom-defect-form input:hover:not(:focus):not(:disabled) {
+  background: var(--wb-input-hover);
+}
+.darkroom-defect-form input:focus,
+.darkroom-defect-form input:focus-visible {
+  outline: none;
+  background: var(--wb-input-focus);
+  box-shadow: 0 0 0 1.5px var(--wb-accent);
+}
+
+.darkroom-ingest-modal {
+  inline-size: min(560px, calc(100vw - 32px));
+}
+
+.darkroom-ingest-modal .wb-seg-pill {
+  align-self: flex-start;
+}
+
+.darkroom-ingest-modal .wb-seg-pill button[aria-selected="true"],
+.darkroom-ingest-modal .wb-seg-pill button.is-active {
+  background: var(--wb-seg-active);
+  color: var(--wb-ink);
+  border-color: var(--wb-accent);
+  font-weight: 600;
+}
+
+.darkroom-ingest-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.darkroom-ingest-row input[type="text"],
+.darkroom-ingest-row select {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  block-size: 30px;
+  padding-inline: 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: var(--wb-input-bg);
+  color: var(--wb-ink);
+  font-size: 12px;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+.darkroom-ingest-row input[type="text"]:hover:not(:focus):not(:disabled),
+.darkroom-ingest-row select:hover:not(:focus):not(:disabled) {
+  background: var(--wb-input-hover);
+}
+.darkroom-ingest-row input[type="text"]:focus,
+.darkroom-ingest-row select:focus,
+.darkroom-ingest-row input[type="text"]:focus-visible,
+.darkroom-ingest-row select:focus-visible {
+  outline: none;
+  background: var(--wb-input-focus);
+  box-shadow: 0 0 0 1.5px var(--wb-accent);
+}

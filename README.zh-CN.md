@@ -4,10 +4,11 @@
 
 它同时包含：
 
-- 官方 workflow pack
-- TypeScript CLI
-- 双语 VitePress 文档站
-- IDE 集成层
+- 官方 workflow pack（`packs/official-ai-video`）
+- TypeScript CLI（`apps/cli`）
+- Electron + React 桌面端导演工作台（`apps/desktop`）
+- 双语 VitePress 文档站（`docs`）
+- IDE 集成层（`codex`、`cursor`、`claude-code`、`trae`，及 Cherry Studio 工作目录适配）
 - checks 与校验规则
 
 ## 当前状态
@@ -32,22 +33,28 @@
 
 ## Seedance 视频提示词合同
 
-- 新项目默认视频平台为 Seedance，使用 Seedance 2.0 全能参考模式。
-- Step 3/4/5 以 `镜头组-001/` 递归组织；一个镜头对应一次默认 15 秒的视频生成任务，内部最多 4 个分镜。
-- Step 4 关键帧不绑定首尾，文件名使用 `镜头-001-关键帧-01.md`。
-- Step 5 固定使用五区块与 LibTV 风格四段编排，所有正式提示词明确“无配乐、无字幕”。
+- 新项目默认生视频模型为 Seedance，使用 Seedance 2.0 全能参考模式（可通过 `platforms.video.model` 配置为 `Seedance 2.5`，或将平台配置为 `dreamina` 经 `dreamina-canvas` 对接 Seedance 2.5 全能参考 `m2v` 与首尾帧 `first_last_frame`）。
+- 内容树 v1（`content.format_version: 1`）以 `内容/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/` 作为 Step 3–5 唯一正文事实源（`03_分镜脚本/` 只放 `00_内容树索引.md`），04/05 执行文件由 `content assemble` 生成；一个镜头对应一次默认 15 秒的视频生成任务（由 `platforms.video.max_shot_seconds` 控制平台软上限，受整镜 30 秒创作硬上限约束），内部最多 6 个连续编号的分镜。
+- Step 4 关键帧不绑定首尾，文件名使用 `镜头-001-关键帧-01.md`（在单分镜文件中使用四级标题 `#### 关键帧 NN` 且整镜连续编号）。
+- Step 5 固定按 `元信息` → `可复制提示词` → `负面约束` → `平台执行设置` → `参考素材映射` 五区块顺序排版（外加自动维护的 `画布执行卡` / `媒体预览`）与四段编排，所有正式提示词明确“无配乐、无字幕”。
+
+## 桌面端工作台与外部智能体推审闭环
+
+- `apps/desktop` 提供面向导演的本地可视化工作台，覆盖 Step 1–7 编辑、素材选片、粗剪排镜、成片交付与集中审核（`#/review`）。
+- 外部 AI 智能体修改正式步骤文件或 `内容/` 后，先运行 `content assemble` 与 `verify`，再执行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或调用 MCP 工具 `review_push`）将变更差异与体检结果写入 `.avw/review-queue/`。
+- 导演在桌面端 `#/review` 查看字段级红绿差异后可「保留」（推进 `.avw/review-baseline/`）、「撤销」或「提修改」（写入 `文档/智能体工作区/待返修批注.md`，外部智能体读取返修后重推）。
 
 ## 跨智能体工作目录
 
 `sync --ide codex|cursor|claude-code|trae` 会为每个项目初始化共享智能体工作目录：
 
 - `AGENTS.md` 是跨智能体根入口。
-- `文档/智能体工作区/` 记录共享边界、交接、平台矩阵和安全规则。
+- `文档/智能体工作区/` 默认包含 2 份核心共享文档（`入口说明.md` 与 `边界与交接.md`，导演发起返修时另生成 `待返修批注.md`；既有 6 文件旧布局继续兼容）。
 - 平台 runtime mirror 仍然只是 adapter 表面，不是项目事实源。
 - Cherry Studio 作为工作目录型 adapter 进入文档，不生成记忆或 persona 文件。
-- 如果项目已有自定义 `AGENTS.md`，`sync` 不会覆盖它；按 `文档/智能体工作区/入口协调.md` 或 `doctor` 输出合并 ai-video-workflow block。
+- 如果项目已有自定义 `AGENTS.md`，`sync` 不会覆盖它；按 `文档/智能体工作区/边界与交接.md` 或 `doctor` 输出合并 ai-video-workflow block。
 
-说明见 `docs/zh/contributors/cross-agent-workspace.md` 和 `docs/zh/ide-integrations/cherry-studio.md`。
+说明见 [跨智能体工作目录](docs/zh/contributors/cross-agent-workspace.md) 和 [Cherry Studio](docs/zh/ide-integrations/cherry-studio.md)。
 
 ## v0.2 验证
 
@@ -57,7 +64,7 @@ pnpm verify:v0.2
 
 该命令会构建 CLI 与文档站、运行测试（测试会自动为官方示例同步 IDE runtime 镜像，clean clone 直接可跑），并验证官方示例项目。
 
-支持的图片/视频平台：`openai`、`gpt-image-2`、`veo`、`runway`、`luma`、`minimax`、`seedance`、`midjourney`（`gpt-image-2` 通过 LibTV `lib-image-2` 执行；`midjourney` 仅作配置登记，出图仍走平台自身）。
+支持的图片/视频生成模型与渠道（`SUPPORTED_PLATFORMS`，沿用历史命名）：`openai`、`gpt-image-2`、`dreamina`、`veo`、`runway`、`luma`、`minimax`、`seedance`、`midjourney`、`libtv`、`nanobanana`、`gpt-image`、`none`。口径以生成模型为第一选择对象，执行渠道（如 LibTV、即梦 `dreamina-canvas`）只负责连接；`gpt-image-2` 通过 LibTV `lib-image-2` 执行，`dreamina` 通过 `dreamina-canvas` 对接（须先走只读报价确认并经 `media ingest` 入库），`midjourney` 仅作配置登记（出图仍在 Midjourney 官方平台执行）。
 
 ## Obsidian vault 投影
 
@@ -72,21 +79,21 @@ pnpm example:obsidian:in-project
 project/_views/obsidian/
 ```
 
-不要把项目根目录本身作为 Obsidian vault 打开。`project/_views/obsidian/` 内的 `流程/`、`镜头/`、`数据表/`、`画布/`、`00_项目首页.md` 和 `投影清单.json` 都是生成观看表面。`笔记/` 是用户手写笔记区，增量导出会保留它，但它不是 Step 事实源。研究模式下 `00_前期研究/` 到 `06_执行计划/` 文件是唯一创作事实源；已有完整剧本的 script 模式下仍从 `01_概念策划/` 到 `06_执行计划/` 开始。
+不要把项目根目录本身作为 Obsidian vault 打开。`project/_views/obsidian/` 内的 `00_开始审阅/`、`01_阶段审核/`、`02_按镜头联查/`、`03_审阅工具/`、`05_素材审阅/` 和 `投影清单.json` 都是生成观看表面。`04_个人笔记/` 是用户手写笔记区，增量导出会保留它，但它不是 Step 事实源。研究模式下 `00_前期研究/` 到 `07_发布物料/`（其中 `内容/` 是 Step 3–5 唯一正文事实源）是创作事实源；已有完整剧本的 script 模式下从 `01_概念策划/` 到 `07_发布物料/` 开始。
 
 该命令会把官方示例导出到项目内 Obsidian 观看层，并校验中文首页、数据表、画布、投影清单 hash 和来源路径。外部 vault 旧模式仍可用：`export-obsidian --project <path> --out <vault-path>` 与 `verify-obsidian --project <path> --vault <vault-path>`。
 
 `export-obsidian` 默认使用安全增量导出：再次导出到同一个 vault 时，只更新投影层生成文件，保留用户在 Obsidian 中新增的笔记。`--force` 会在重建前删除输出 vault；如果该 vault 包含 `.git`，命令会拒绝删除。`--dry-run` 会只打印将创建、更新、跳过或保留的文件，不写入磁盘。
 
-使用 `04_智能体交接.md` 和每个镜头页里的智能体交接区块，可以把源文件上下文复制到智能体对话中。智能体应修改源 Step 文件，而不是修改生成的 Obsidian 投影文件。
+使用 `03_审阅工具/01_智能体交接.md` 和每个镜头页（`02_按镜头联查/单镜头/<shotId>.md`）里的智能体交接区块，可以把源文件上下文复制到智能体对话中。智能体应修改源 Step 文件（与 `内容/`），而不是修改生成的 Obsidian 投影文件。
 
-默认导出不会写入 `.obsidian/`。只有显式使用 `--include-obsidian-ui` 时，才会生成可选的书签和工作区建议，用于预置项目首页、智能体交接、镜头索引、审阅地图和镜头流水线打开路径。已有用户 `.obsidian` 文件不会被覆盖；建议副本会写入 `.obsidian/ai-video-workflow-suggested/`。
+默认导出不会写入 `.obsidian/`。只有显式使用 `--include-obsidian-ui` 时，才会生成可选的书签和工作区建议，用于预置 `00_开始审阅/00_项目首页.md`、`01_阶段审核/00_阶段总览.md`、`02_按镜头联查/`、`03_审阅工具/01_智能体交接.md` 及 `03_审阅工具/全局画布/` 打开路径。已有用户 `.obsidian` 文件不会被覆盖；建议副本会写入 `.obsidian/ai-video-workflow-suggested/`。
 
 如果要对可选打开体验做发版 QA，可以在 `pnpm build` 后运行 `pnpm example:obsidian:ui`。它会用 `--include-obsidian-ui` 导出官方示例并验证生成的 vault，但不会自动启动 Obsidian。
 
-v0.3 Obsidian 发布说明见 `docs/zh/contributors/release-notes-v0.3.md`。
+说明见 [Obsidian Vault 投影](docs/zh/contributors/obsidian-vault-projection.md) 与 [v0.3 Obsidian 发布说明](docs/zh/contributors/release-notes-v0.3.md)。
 
-## MCP 只读上下文
+## MCP 上下文与受控推审
 
 ```powershell
 pnpm build
@@ -95,9 +102,9 @@ pnpm example:mcp-context
 
 `mcp-context` 会为官方示例打印确定性的 JSON，包含 workflow steps、镜头源文件路径、修改边界和验证命令。它是只读命令，不会写项目文件。
 
-本地 MCP 客户端可以在构建 CLI 后使用 `ai-video-workflow mcp-server --project <project-path>`。该 server 只绑定一个项目，通过 stdio 运行，并暴露只读 resources、prompts 和 tools。不要把 `mcp-server` 放进必须退出的验证脚本；烟测使用 `mcp-context`。
+本地 MCP 客户端可以在构建 CLI 后使用 `ai-video-workflow mcp-server --project <project-path>`。该 server 只绑定一个项目，通过 stdio 运行，暴露只读 resources、prompts 和诊断 tools，并提供受控的集中审核推送工具 `review_push`（`readOnly: false`，仅写 `.avw/review-queue/`，不编辑步骤源文件）。不要把 `mcp-server` 放进必须退出的验证脚本；烟测使用 `mcp-context`。
 
-MCP adapter 边界见 `docs/zh/contributors/mcp-adapter.md`。
+MCP adapter 边界见 [MCP Adapter](docs/zh/contributors/mcp-adapter.md)。
 
 ## LibTV 素材执行
 
@@ -115,6 +122,32 @@ LibTV 素材执行适配层只负责素材上传、引用、生成与回传，�
 图片执行支持审阅与两阶段精修：`libtv review` 记录 direct/refine/regenerate 审阅决策，`libtv refine` 基于 GPT Image 2（`lib-image-2`）创建精修节点（触发真实生成，必须显式 `--allow-generation`），`libtv approve` 通过后精修版经 `finalNodeId` 并入主链。
 
 详细边界见 [LibTV 素材 Adapter](docs/zh/contributors/libtv-asset-adapter.md)。
+
+## 素材收编与废片清理
+
+```powershell
+node apps/cli/dist/index.js media ingest --project <项目路径> --target "镜头-001/关键帧-01" --file <下载的文件.png> --dry-run
+node apps/cli/dist/index.js media prune --project <项目路径> --dry-run
+node apps/cli/dist/index.js media prune --project <项目路径> --yes
+```
+
+`media ingest` 把手动下载的文件按当前短标题与递增轮次归档到对应 `_媒体/`，写素材记录与生成批次；来源记为「导入」，审核仍「未审」、选用仍「否」。`media prune` 先看预览、再显式确认，只删「已审不可用」且未选用的本地文件，删后写「已清理（未本地保留）」而保留元数据。生成的 04/05 执行文件末尾有只读的 `## 媒体预览`，Obsidian 素材总览页顶部有「待我审阅 / 新落盘未审」与「改过了需要重看」快捷队列。
+
+## 粗剪交付（Rough-Cut Delivery）
+
+```powershell
+node apps/cli/dist/index.js roughcut plan --project <project-path>
+node apps/cli/dist/index.js roughcut pack --project <project-path> --out <pack-directory>
+node apps/cli/dist/index.js roughcut draft --project <project-path> --name <draft-name>
+```
+
+`roughcut` 在不改写上游创作正文的前提下，把已选用素材转为可剪辑的粗剪交付物：
+
+- `roughcut plan`：根据内容树与素材记录生成或刷新 `06_执行计划/00_粗剪顺序表.md`，支持手工调整成片顺序列，`--check` 只做校验。
+- `roughcut pack`：导出只读粗剪素材包（按成片顺序分片段目录 + 顶层清单，记录来源镜头/分镜、文件版本、台词/字幕标记与缺项状态），只复制原件，不覆盖或移动项目文件。
+- `roughcut draft`：离线生成原生剪映草稿（经内置 `jycrypto` 调用剪映本机 `videoeditor.dll` 加密，要求剪映未运行、校验 DLL 指纹、不覆盖已有草稿目录并在注册前备份草稿索引，生成后需在剪映内人工复核）。
+
+粗剪产出属于剪辑交付层，发布步骤（Step 7）既不读取也不依赖粗剪时间线顺序。
 
 ## 影响面排查
 
@@ -157,8 +190,10 @@ ai-video-workflow research inbox --project <path>
 
 ## 仓库结构
 
-- `apps/cli`：CLI 实现
+- `apps/cli`：CLI 实现（`init` / `sync` / `verify` / `doctor` / `impact` / `deviation` / `research` / `content` / `media` / `review` / `roughcut` / `obsidian` / `mcp` / `libtv`）
+- `apps/desktop`：Electron + React 桌面端导演工作台
 - `packs/official-ai-video`：官方 workflow pack
-- `docs`：双语文档站
+- `docs`：双语 VitePress 文档站
 - `scaffolds`：workflow pack 脚手架
+- `schemas`：配置与契约 schema
 - `examples`：可公开的最小示例

@@ -28,7 +28,8 @@ describe("official example", () => {
       pack: "official-ai-video"
     });
 
-    expect(result).toEqual({ ok: true, issues: [] });
+    expect(result).toMatchObject({ ok: true, issues: [] });
+    expect(result.warnings ?? []).toEqual([]);
 
     // 内容树模式：03 只放索引，正文一份都不复制（规范 §9.3.2）。
     const step3Dir = path.join(projectRoot, "03_分镜脚本");
@@ -39,12 +40,18 @@ describe("official example", () => {
 
     // 镜头到 04 关键帧的链接由 05 执行文件承接，逐镜都要在。
     for (const file of ["镜头-001.md", "镜头-002.md", "镜头-003.md"]) {
-      const videoPrompt = await fs.readFile(path.join(projectRoot, "05_视频提示词", "镜头组-001", file), "utf8");
-      expect(videoPrompt).toContain("../../04_图片提示词/镜头组-001/");
+      const videoPrompt = await fs.readFile(
+        path.join(projectRoot, "05_视频提示词", "场-001_云上早市", "镜头组-001_清晨邀约", file),
+        "utf8"
+      );
+      expect(videoPrompt).toContain("../../../04_图片提示词/场-001_云上早市/镜头组-001_清晨邀约/");
     }
 
     for (const file of ["镜头-001-关键帧-01.md", "镜头-002-关键帧-01.md", "镜头-003-关键帧-01.md"]) {
-      const prompt = await fs.readFile(path.join(projectRoot, "04_图片提示词", "镜头组-001", file), "utf8");
+      const prompt = await fs.readFile(
+        path.join(projectRoot, "04_图片提示词", "场-001_云上早市", "镜头组-001_清晨邀约", file),
+        "utf8"
+      );
       expect(prompt).toContain("快速导读");
       expect(prompt).toContain("中文完整版本");
       expect(prompt).toContain("可复制提示词");

@@ -8,10 +8,10 @@ Point the Cherry Studio Agent working directory at the project root. In the agen
 
 1. `AGENTS.md`
 2. `文档/智能体工作区/入口说明.md`
-3. `文档/智能体工作区/边界说明.md`
-4. Source Step files
+3. `文档/智能体工作区/边界与交接.md`
+4. Source Step files (including `内容/`)
 
-The agent should edit Step files only when changing project truth.
+The agent should edit Step files (including `内容/`) only when changing project truth. After running `content assemble` + `verify`, push a centralized review batch with `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"` (or MCP `review_push`) for Desktop review; if the director requests revisions, read `文档/智能体工作区/待返修批注.md`, apply fixes, and push again.
 
 Cherry Studio may automatically create root `SOUL.md`, `USER.md`, and `memory/` files in the working directory. These files are allowed to exist, but they do not change the default ai-video-workflow source model: `AGENTS.md` and `文档/智能体工作区/` remain the cross-agent entry, and Step files remain the creative source of truth.
 

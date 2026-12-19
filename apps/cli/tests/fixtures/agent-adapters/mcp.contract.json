@@ -16,7 +16,8 @@
   "outputs": [
     "MCP resources",
     "MCP prompts",
-    "read-only MCP tools"
+    "read-only MCP tools",
+    "review_push MCP tool (.avw/review-queue/)"
   ],
   "syncDirection": "read-only-context",
   "sourceOfTruth": "project-step-files",
@@ -32,6 +33,8 @@
   ],
   "handoffSurfaces": [
     "ai-video-workflow://handoff/project",
+    "文档/智能体工作区/待返修批注.md",
+    "review_push",
     "review_project",
     "inspect_shot",
     "revise_storyboard",
@@ -41,7 +44,8 @@
   ],
   "verificationCommands": [
     "ai-video-workflow mcp-context --project <path>",
-    "ai-video-workflow verify --project <path> --ide codex"
+    "ai-video-workflow verify --project <path> --ide codex",
+    "ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\""
   ],
   "forbiddenWrites": [
     "00_前期研究/",
@@ -69,5 +73,5 @@
     ".trae/",
     "absolute links"
   ],
-  "failureBehavior": "Expose project context and verification issues without writing files; report missing or invalid source Step files and require the user or agent to edit project Step files through normal workspace tools."
+  "failureBehavior": "Expose project context and verification issues without editing Step files; only the explicit review_push tool writes review batches into .avw/review-queue/ (initializing .avw/review-baseline/ with a warning if missing), while Step file edits must still go through normal workspace tools."
 }

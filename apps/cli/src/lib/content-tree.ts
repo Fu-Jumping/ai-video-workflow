@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import fs from "fs-extra";
 import path from "node:path";
 
 import {
+  CONTENT_BLOCK_NAMES,
   CONTENT_ROOT_DIRECTORY,
   CONTENT_SHOT_OVERVIEW_FILE,
   CONTENT_STORYBOARD_OVERVIEW_FILE,
@@ -13,9 +15,12 @@ import {
   SHOT_DIRECTORY_PREFIX,
   SHOT_GROUP_DIRECTORY_PREFIX,
   SHOT_GROUP_OVERVIEW_FILE,
-  STORYBOARD_FILE_PREFIX
+  STORYBOARD_FILE_PREFIX,
+  effectiveMaxShotSeconds,
+  effectiveSingleFileShot
 } from "./constants.js";
 import { contentFormatVersion, isSupportedContentFormatVersion, readProjectConfig } from "./project-config.js";
+import { stripEntityRefSyntax } from "./reference-assets.js";
 import type { ContentMode, VerificationIssue } from "./types.js";
 
 /* ------------------------------------------------------------------ *
@@ -25,6 +30,8 @@ import type { ContentMode, VerificationIssue } from "./types.js";
 /** 内容树读取模式判定结果。所有读取方只走这一个入口，不自行判断格式。 */
 export interface ContentModeResolution {
   mode: ContentMode;
+  /** 项目配置与内容树格式版本是否受支持（未受支持或受损时禁止写盘）。 */
+  supported: boolean;
   version: number | null;
   contentRoot: string;
   contentRootExists: boolean;
@@ -41,60 +48,115 @@ function toPosix(value: string): string {
 
 /* ------------------------------ 稳定身份 ------------------------------ */
 
-const SCENE_DIRECTORY_PATTERN = /^场[-_ ]?(\d{1,4})$/u;
-const SHOT_GROUP_DIRECTORY_PATTERN = /^镜头组[-_ ]?(\d{1,4})$/u;
-const SHOT_DIRECTORY_PATTERN = /^镜头[-_ ]?(\d{1,4})$/u;
+// 目录名允许带人读短标题（场-001_云上早市 / 镜头组-001_清晨邀约 / 镜头-001_早市开摊）。
+// 身份只取编号前缀，改短标题不改变身份；旧项目裸编号目录同样通过，无需搬迁文件。
+const SCENE_DIRECTORY_PATTERN = /^场[-_ ]?(\d{1,4})(?:[_-][^\r\n]+)?$/u;
+const SHOT_GROUP_DIRECTORY_PATTERN = /^镜头组[-_ ]?(\d{1,4})(?:[_-][^\r\n]+)?$/u;
+const SHOT_DIRECTORY_PATTERN = /^镜头[-_ ]?(\d{1,4}[a-z]?)(?:[_-][^\r\n]+)?$/iu;
+const SINGLE_FILE_SHOT_PATTERN = /^镜头[-_ ]?(\d{1,4})([a-z])?(?:[_-][^\r\n]+)?\.md$/iu;
 const STORYBOARD_FILE_PATTERN = /^分镜[-_ ]?(\d{1,3})\.md$/u;
 const KEYFRAME_HEADING_PATTERN = /^#{2,5}\s*关键帧\s*0*(\d{1,3})\s*$/u;
 
 /** 场-001 → scene-001；不匹配返回 null。 */
 export function sceneIdFromDirectory(name: string): string | null {
-  const matched = SCENE_DIRECTORY_PATTERN.exec(name.trim());
+  const matched = name.trim().match(SCENE_DIRECTORY_PATTERN);
   if (!matched) return null;
   return `scene-${padNumber(Number(matched[1]), 3)}`;
 }
 
 /** 镜头组-001 → group-001；不匹配返回 null。 */
 export function shotGroupIdFromDirectory(name: string): string | null {
-  const matched = SHOT_GROUP_DIRECTORY_PATTERN.exec(name.trim());
+  const matched = name.trim().match(SHOT_GROUP_DIRECTORY_PATTERN);
   if (!matched) return null;
   return `group-${padNumber(Number(matched[1]), 3)}`;
 }
 
-/** 镜头-001 → shot-001；不匹配返回 null。 */
+/** 镜头-001 → shot-001；镜头-007a → shot-007a；不匹配返回 null。 */
 export function shotIdFromDirectory(name: string): string | null {
-  const matched = SHOT_DIRECTORY_PATTERN.exec(name.trim());
+  const matched = /^镜头[-_ ]?(\d{1,4})([a-z])?(?:[_-][^\r\n]+)?$/iu.exec(name.trim());
   if (!matched) return null;
-  return `shot-${padNumber(Number(matched[1]), 3)}`;
+  const suffix = (matched[2] ?? "").toLowerCase();
+  return `shot-${padNumber(Number(matched[1]), 3)}${suffix}`;
 }
 
 /** 分镜-01.md → storyboard-01；不匹配返回 null。 */
 export function storyboardIdFromFileName(fileName: string): string | null {
-  const matched = STORYBOARD_FILE_PATTERN.exec(fileName.trim());
+  const matched = fileName.trim().match(STORYBOARD_FILE_PATTERN);
   if (!matched) return null;
   return `storyboard-${padNumber(Number(matched[1]), 2)}`;
 }
 
-export function sceneDirectoryName(sceneId: string): string {
-  return SCENE_DIRECTORY_PREFIX + sceneId.replace(/^scene-/u, "");
+/** 短标题写进目录名前的净化：去掉文件系统不安全字符并限长。 */
+export function safeShortTitle(value: string): string {
+  return value.replace(/[\\/:*?"<>|\r\n]/gu, "_").trim().slice(0, 40);
 }
 
-export function shotGroupDirectoryName(groupId: string): string {
-  return SHOT_GROUP_DIRECTORY_PREFIX + groupId.replace(/^group-/u, "");
+/** 从 H1 标题的冒号后取人读短标题；没有冒号返回 null（不拿「总览」当短标题）。 */
+export function shortTitleFromTitle(titleLine: string | null): string | null {
+  if (!titleLine) return null;
+  const text = titleLine.replace(/^#\s*/u, "").trim();
+  const index = text.search(/[：:]/u);
+  if (index < 0) return null;
+  const name = safeShortTitle(text.slice(index + 1));
+  return name.length > 0 ? name : null;
 }
 
-export function shotDirectoryName(shotId: string): string {
-  return SHOT_DIRECTORY_PREFIX + shotId.replace(/^shot-/u, "");
+export function sceneDirectoryName(sceneId: string, shortTitle?: string | null): string {
+  const base = SCENE_DIRECTORY_PREFIX + sceneId.replace(/^scene-/u, "");
+  const title = shortTitle ? safeShortTitle(shortTitle) : "";
+  return title ? base + "_" + title : base;
+}
+
+export function shotGroupDirectoryName(groupId: string, shortTitle?: string | null): string {
+  const base = SHOT_GROUP_DIRECTORY_PREFIX + groupId.replace(/^group-/u, "");
+  const title = shortTitle ? safeShortTitle(shortTitle) : "";
+  return title ? base + "_" + title : base;
+}
+
+export function shotDirectoryName(shotId: string, shortTitle?: string | null): string {
+  const base = SHOT_DIRECTORY_PREFIX + shotId.replace(/^shot-/u, "");
+  const title = shortTitle ? safeShortTitle(shortTitle) : "";
+  return title ? base + "_" + title : base;
+}
+
+/**
+ * 解析镜头目录内的镜头汇总文件名，同时兼容两种官方口径：
+ * 1) `00_<目录名>.md`（例如 `00_镜头-001_黄昏石阶回头.md`）
+ * 2) `00_镜头-NNN[a]?.md`（例如 `00_镜头-001.md`、`00_镜头-002a.md`）
+ */
+export function resolveShotSummaryFileName(
+  shotDirectory: string,
+  shotId: string,
+  existingMarkdownFiles: readonly string[]
+): { fileName: string; exists: boolean; bareFileName: string; titledFileName: string } {
+  const titledFileName = "00_" + shotDirectory + ".md";
+  const bareFileName = "00_" + shotDirectoryName(shotId) + ".md";
+  if (existingMarkdownFiles.includes(titledFileName)) {
+    return { fileName: titledFileName, exists: true, bareFileName, titledFileName };
+  }
+  if (existingMarkdownFiles.includes(bareFileName)) {
+    return { fileName: bareFileName, exists: true, bareFileName, titledFileName };
+  }
+  return { fileName: titledFileName, exists: false, bareFileName, titledFileName };
 }
 
 export function storyboardFileName(storyboardId: string): string {
   return STORYBOARD_FILE_PREFIX + storyboardId.replace(/^storyboard-/u, "") + ".md";
 }
 
-/** 编号部分转数字：shot-001 → 1；无法解析返回 null。 */
+/** 编号部分转数字：shot-001 → 1；shot-007a → 7；无法解析返回 null。 */
 export function idNumber(id: string): number | null {
-  const matched = /(\d+)$/u.exec(id);
+  const matched = /(\d+)[a-z]?$/iu.exec(id);
   return matched ? Number(matched[1]) : null;
+}
+
+/** 镜头排序键：shot-007 → 700，shot-007a → 701，shot-008 → 800。 */
+export function shotSortKey(shotId: string): number {
+  const matched = /(\d+)([a-z])?$/iu.exec(shotId);
+  if (!matched) return 0;
+  const num = Number(matched[1]);
+  const suffix = matched[2] ? matched[2].toLowerCase().charCodeAt(0) - 96 : 0;
+  return num * 100 + suffix;
 }
 
 /** 取 H1 标题冒号后的展示名；没有冒号时取标题全文。展示名可改，不影响身份。 */
@@ -108,9 +170,17 @@ export function displayNameFromTitle(titleLine: string | null): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function stripBom(value: string): string {
+  return value.charCodeAt(0) === 0xfeff ? value.slice(1) : value;
+}
+
+function normalizeLf(value: string): string {
+  return stripBom(value).replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+}
+
 export function firstHeading(content: string): string | null {
-  // 行尾可带 \r（整文件 CRLF 的文件，J9）；标题内容本身不含行终止符。
-  const matched = /^#\s+[^\r\n]+\r?$/mu.exec(content);
+  // 兼容 UTF-8 BOM 与整文件 CRLF（J9）；标题内容本身不含行终止符。
+  const matched = stripBom(content).match(/^#\s+[^\r\n]+\r?$/mu);
   return matched ? matched[0].replace(/\r$/u, "") : null;
 }
 
@@ -129,8 +199,31 @@ export interface ContentBlock {
   body: string;
 }
 
-const BLOCK_START_PATTERN = /^<!--\s*avw:(auto|manual):start\s+name=(.+?)\s*-->\s*$/u;
-const BLOCK_END_PATTERN = /^<!--\s*avw:(auto|manual):end\s+name=(.+?)\s*-->\s*$/u;
+const BLOCK_START_PATTERN = /^<!--\s*avw:(auto|manual):start\s+name=([^>\r\n]+?)\s*-->\s*$/u;
+const BLOCK_END_PATTERN = /^<!--\s*avw:(auto|manual):end\s+name=([^>\r\n]+?)\s*-->\s*$/u;
+const SINGLE_LINE_EMPTY_BLOCK_PATTERN = /^<!--\s*avw:(auto|manual):start\s+name=([^>\r\n]+?)\s*-->\s*<!--\s*avw:(auto|manual):end\s+name=([^>\r\n]+?)\s*-->\s*$/u;
+const BLOCK_HASH_PATTERN = /^\uFEFF?<!--\s*avw:auto:hash=([0-9a-f]{64})\s*-->\r?\n?/u;
+
+export function sha256Text(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+/** 自动区块内部第一行的哈希；没有返回 null。 */
+export function readBlockHash(body: string): string | null {
+  const matched = body.match(BLOCK_HASH_PATTERN);
+  return matched ? matched[1] : null;
+}
+
+/** 去掉自动区块内部的哈希行，得到真正的内容。 */
+export function stripBlockHash(body: string): string {
+  return body.replace(BLOCK_HASH_PATTERN, "");
+}
+
+/** 自动区块的「内层正文」：第一行是内容哈希，后面是真正的内容（幂等不重复包壳）。 */
+export function hashedBlockBody(body: string): string {
+  const stripped = normalizeLf(stripBlockHash(body)).replace(/\n+$/u, "");
+  return "<!-- avw:auto:hash=" + sha256Text(stripped) + " -->\n" + stripped;
+}
 
 export interface ContentBlockParseResult {
   blocks: ContentBlock[];
@@ -149,12 +242,41 @@ export function parseContentBlocks(content: string, relPath: string): ContentBlo
   const openStack: Array<{ kind: ContentBlockKind; name: string; startIndex: number; bodyStart: number }> = [];
 
   let cursor = 0;
-  for (const line of content.split("\n")) {
+  const rawLines = content.split("\n");
+  for (let lineIdx = 0; lineIdx < rawLines.length; lineIdx += 1) {
+    const rawLine = rawLines[lineIdx]!;
     const lineStart = cursor;
-    const lineEnd = cursor + line.length;
+    const lineEnd = cursor + rawLine.length;
     cursor = lineEnd + 1;
+    const withoutCr = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const line = lineIdx === 0 && withoutCr.charCodeAt(0) === 0xfeff ? withoutCr.slice(1) : withoutCr;
 
-    const startMatched = BLOCK_START_PATTERN.exec(line);
+    const singleLineMatched = line.match(SINGLE_LINE_EMPTY_BLOCK_PATTERN);
+    if (singleLineMatched) {
+      const startKind = singleLineMatched[1] as ContentBlockKind;
+      const startName = singleLineMatched[2].trim();
+      const endKind = singleLineMatched[3] as ContentBlockKind;
+      const endName = singleLineMatched[4].trim();
+      if (startKind !== endKind || startName !== endName) {
+        issues.push({
+          code: "content-block-marker-invalid",
+          message: `区块结束标记「${endName}」没有匹配的开始标记，或与最近一个开始标记不同名。`,
+          path: relPath
+        });
+        continue;
+      }
+      if (startKind === "auto" && openStack.some((entry) => entry.kind === "auto")) {
+        issues.push({
+          code: "content-block-marker-invalid",
+          message: `自动区块「${startName}」嵌在另一个自动区块内；自动区块不得嵌套。`,
+          path: relPath
+        });
+      }
+      blocks.push({ kind: startKind, name: startName, start: lineStart, end: lineEnd, body: "" });
+      continue;
+    }
+
+    const startMatched = line.match(BLOCK_START_PATTERN);
     if (startMatched) {
       const kind = startMatched[1] as ContentBlockKind;
       const name = startMatched[2];
@@ -169,7 +291,7 @@ export function parseContentBlocks(content: string, relPath: string): ContentBlo
       continue;
     }
 
-    const endMatched = BLOCK_END_PATTERN.exec(line);
+    const endMatched = line.match(BLOCK_END_PATTERN);
     if (endMatched) {
       const kind = endMatched[1] as ContentBlockKind;
       const name = endMatched[2];
@@ -187,7 +309,7 @@ export function parseContentBlocks(content: string, relPath: string): ContentBlo
         name,
         start: top.startIndex,
         end: lineEnd,
-        body: content.slice(top.bodyStart, lineStart).replace(/\n$/u, "")
+        body: normalizeLf(content.slice(top.bodyStart, lineStart)).replace(/\n$/u, "")
       });
     }
   }
@@ -242,14 +364,15 @@ export function replaceContentBlockBody(content: string, name: string, body: str
   const startLine =
     "<!-- avw:" + block.kind + ":start name=" + block.name + " -->";
   const endLine = "<!-- avw:" + block.kind + ":end name=" + block.name + " -->";
-  const inner = body.replace(/\n+$/u, "");
+  const normalizedBody = body.replace(/\n+$/u, "");
+  const inner = block.kind === "auto" ? hashedBlockBody(normalizedBody) : normalizedBody;
   return head + startLine + "\n" + inner + "\n" + endLine + tail;
 }
 
 export function renderAutoBlock(name: string, body: string): string {
   return [
     "<!-- avw:auto:start name=" + name + " -->",
-    body.replace(/\n+$/u, ""),
+    hashedBlockBody(body),
     "<!-- avw:auto:end name=" + name + " -->"
   ].join("\n");
 }
@@ -285,6 +408,39 @@ export interface StoryboardKeyframe {
   raw: string;
 }
 
+/** 单分镜第一节的命名项（可读 Markdown 字段；缺失为 null）。 */
+export interface StoryboardSegmentFields {
+  /** 景别（兼容旧写法「景别与视角」「景别与拍法」）。 */
+  shotSize: string | null;
+  /** 机位与角度。 */
+  camera: string | null;
+  /** 画面与动作（兼容旧写法「人物与位置」「动作起止」）。 */
+  action: string | null;
+  /** 运镜类型（兼容旧写法「拍法」）。 */
+  movementType: string | null;
+  /** 运镜描述。 */
+  movement: string | null;
+  /** 声音（兼容旧写法「声音提示」）。 */
+  sound: string | null;
+  /** 分镜时长原文（如「12 秒」）。 */
+  durationText: string | null;
+  /** 分镜时长（整数秒）；缺省或非整数为 null。 */
+  durationSeconds: number | null;
+}
+
+/** 第一节里一个可定位的命名项（写入时按它换值）。 */
+export interface StoryboardLabeledItem {
+  /** 规范字段名（读取时可能是兼容写法）。 */
+  label: string;
+  value: string;
+  /** 该命名项起始行在整份文件里的字符偏移。 */
+  start: number;
+  /** 该命名项结束（下一个命名项或小节标题）的字符偏移。 */
+  end: number;
+  /** 原始行前缀（如「- **」），用于保持列表样式。 */
+  prefix: string;
+}
+
 export interface StoryboardDocument {
   relPath: string;
   fileName: string;
@@ -292,10 +448,20 @@ export interface StoryboardDocument {
   storyboardNumber: number;
   title: string | null;
   displayName: string | null;
+  /** 分镜文件完整原文。 */
+  raw: string;
   /** 第一部分：本段正文。 */
   bodySection: string;
   /** 本段景别与拍法（一句话），用于分镜总表；缺失为 null。 */
   shotSize: string | null;
+  /** 第一节的规范字段读取结果。 */
+  segmentFields: StoryboardSegmentFields;
+  /** 第一节里可定位的命名项（保持文件顺序，含未知项）。 */
+  segmentItems: StoryboardLabeledItem[];
+  /** 第一节正文在整份文件里的字符范围；找不到为 null。 */
+  segmentBodyRange: { start: number; end: number } | null;
+  /** 同一字段出现多次时记录标签，读取使用 null，写入拒绝含糊覆盖。 */
+  ambiguousFields: string[];
   /** 第二部分：关键帧区块。 */
   keyframeSection: string;
   /** 第三部分：视频提示词。 */
@@ -318,9 +484,9 @@ interface RawSection {
 function splitSections(content: string): RawSection[] {
   const sections: RawSection[] = [];
   let current: { heading: string; level: number; bodyLines: string[] } | null = null;
-  // 整文件 CRLF 时行尾带 \r，会让 SECTION_HEADING_PATTERN 的 (.+)$ 失配（J9）；切行时一并归一。
-  for (const line of content.split(/\r?\n/u)) {
-    const matched = SECTION_HEADING_PATTERN.exec(line);
+  // 兼容 UTF-8 BOM 与整文件 CRLF（J9）；切行时统一归一。
+  for (const line of normalizeLf(content).split("\n")) {
+    const matched = line.match(SECTION_HEADING_PATTERN);
     if (matched) {
       if (current) sections.push({ heading: current.heading, level: current.level, body: current.bodyLines.join("\n") });
       current = { heading: matched[2].trim(), level: matched[1].length, bodyLines: [] };
@@ -337,15 +503,15 @@ function splitSections(content: string): RawSection[] {
  *
  * 只有「整段恰好就是一个代码块」时才脱壳，正文里夹带代码块的保持原样。
  */
-export function unwrapFencedBlock(body: string | null): string {
-  if (body === null) return "";
-  const trimmed = body.trim();
-  const matched = /^\u0060{3,}[^\n]*\n([\s\S]*?)\u0060{3,}$/u.exec(trimmed);
+export function unwrapFencedBlock(body: string | null | undefined): string {
+  if (body === null || body === undefined) return "";
+  const trimmed = normalizeLf(body).trim();
+  const matched = trimmed.match(/^\u0060{3,}[^\n]*\n([\s\S]*?)\u0060{3,}$/u);
   return (matched ? matched[1] : trimmed).replace(/\n+$/u, "");
 }
 
 function fencedTextBlock(section: string): string | null {
-  const matched = FENCE_PATTERN.exec(section);
+  const matched = normalizeLf(section).match(FENCE_PATTERN);
   return matched ? matched[1].replace(/\n+$/u, "") : null;
 }
 
@@ -353,7 +519,7 @@ function fencedTextBlock(section: string): string | null {
 function fencedTextBlocks(section: string): string[] {
   const blocks: string[] = [];
   const pattern = /\u0060{3,}[^\n]*\n([\s\S]*?)\u0060{3,}/gu;
-  for (const matched of section.matchAll(pattern)) {
+  for (const matched of normalizeLf(section).matchAll(pattern)) {
     blocks.push((matched[1] ?? "").replace(/\n+$/u, ""));
   }
   return blocks;
@@ -362,7 +528,7 @@ function fencedTextBlocks(section: string): string[] {
 /** 从正文里取「**标签**：值」形式的单行事实；取不到返回 null。 */
 export function labeledLine(body: string, labels: readonly string[]): string | null {
   for (const label of labels) {
-    const matched = new RegExp("^[\\s>*\\-]*\\**" + label + "\\**\\s*[：:]\\s*(.+)$", "mu").exec(body);
+    const matched = body.match(new RegExp("^[\\s>*\\-]*\\**" + label + "\\**\\s*[：:]\\s*(.+)$", "mu"));
     if (matched) {
       const value = matched[1].trim();
       if (value.length > 0) return value;
@@ -387,8 +553,8 @@ function findSectionByAnyKeyword(sections: RawSection[], keywords: string[]): Ra
 
 function buildKeyframe(source: { id: string; number: number; lines: string[] }): StoryboardKeyframe {
   const raw = source.lines.join("\n");
-  const mapped = /对应分镜\s*[：:]\s*(?:分镜\s*)?(\d+)/u.exec(raw);
-  const momentMatched = /关键时刻\s*[：:]\s*(.+)$/mu.exec(raw);
+  const mapped = raw.match(/对应分镜\s*[：:]\s*(?:分镜\s*)?(\d+)/u);
+  const momentMatched = raw.match(/关键时刻\s*[：:]\s*(.+)$/mu);
   const blocks = fencedTextBlocks(raw);
   return {
     id: source.id,
@@ -401,21 +567,167 @@ function buildKeyframe(source: { id: string; number: number; lines: string[] }):
   };
 }
 
+const KEYFRAME_HEADING_WITH_LEVEL_PATTERN = /^(#{2,5})\s*关键帧\s*0*(\d{1,3})\s*$/u;
+const VIDEO_PROMPT_LEAD_LINE_PATTERN = /^\s*(?:[-*]\s+)?\*{0,2}(?:视频提示词(?:片段)?|本段视频提示词)\*{0,2}\s*[：:]?\s*$/u;
+const AVW_BLOCK_START_PATTERN = /^\s*<!--\s*avw:(?:auto|manual):start\b/u;
+const MAX_CONFIGURABLE_SHOT_SECONDS = 120;
+
 function parseKeyframes(keyframeSection: string): StoryboardKeyframe[] {
   const keyframes: StoryboardKeyframe[] = [];
-  let current: { id: string; number: number; lines: string[] } | null = null;
-  for (const line of keyframeSection.split("\n")) {
-    const matched = KEYFRAME_HEADING_PATTERN.exec(line);
-    if (matched) {
-      if (current) keyframes.push(buildKeyframe(current));
-      const number = Number(matched[1]);
-      current = { id: "keyframe-" + padNumber(number, 2), number, lines: [] };
+  let current: { id: string; number: number; level: number; lines: string[] } | null = null;
+  let inFence = false;
+  for (const line of normalizeLf(keyframeSection).split("\n")) {
+    if (/^\s*`{3,}/u.test(line)) {
+      inFence = !inFence;
+      if (current) current.lines.push(line);
       continue;
+    }
+    if (!inFence) {
+      const matched = line.match(KEYFRAME_HEADING_WITH_LEVEL_PATTERN);
+      if (matched) {
+        if (current) keyframes.push(buildKeyframe(current));
+        const number = Number(matched[2]);
+        current = { id: "keyframe-" + padNumber(number, 2), number, level: matched[1].length, lines: [] };
+        continue;
+      }
+      if (current) {
+        const headingMatch = line.match(/^(#{1,6})\s+/u);
+        if (
+          (headingMatch && headingMatch[1].length <= current.level) ||
+          VIDEO_PROMPT_LEAD_LINE_PATTERN.test(line) ||
+          AVW_BLOCK_START_PATTERN.test(line)
+        ) {
+          keyframes.push(buildKeyframe(current));
+          current = null;
+          continue;
+        }
+      }
     }
     if (current) current.lines.push(line);
   }
   if (current) keyframes.push(buildKeyframe(current));
   return keyframes;
+}
+
+/* -------------------- 第一节命名项（可读 Markdown 字段） -------------------- */
+
+interface SectionRange {
+  heading: string;
+  level: number;
+  start: number;
+  bodyStart: number;
+  end: number;
+}
+
+/** 带绝对偏移的小节切分；行内偏移保持原文件字节位置，供写入按原样替换，同时兼容 UTF-8 BOM 与 CRLF。 */
+function sectionRanges(content: string): SectionRange[] {
+  const ranges: SectionRange[] = [];
+  let offset = 0;
+  let current: SectionRange | null = null;
+  const rawLines = content.split("\n");
+  for (let idx = 0; idx < rawLines.length; idx += 1) {
+    const rawLine = rawLines[idx]!;
+    const lineEnd = offset + rawLine.length;
+    const withoutCr = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const cleanLine = idx === 0 && withoutCr.charCodeAt(0) === 0xfeff ? withoutCr.slice(1) : withoutCr;
+    const heading = cleanLine.match(SECTION_HEADING_PATTERN);
+    if (heading) {
+      if (current) { current.end = offset; ranges.push(current); }
+      current = { heading: (heading[2] ?? "").trim(), level: heading[1]!.length, start: offset, bodyStart: Math.min(lineEnd + 1, content.length), end: content.length };
+    }
+    offset = lineEnd + 1;
+  }
+  if (current) { current.end = content.length; ranges.push(current); }
+  return ranges;
+}
+
+const SEGMENT_LABEL_LINE_PATTERN = /^(\s*[-*]\s+(?:\*\*)?)([^：:\r\n*]{1,24}?)((?:\*\*)?[：:]\s*)(.*)$/u;
+
+/** 把第一节切成「- 标签：值」命名项；值可续行，未知项保留原文（兼容 CRLF 与 BOM）。 */
+function parseSegmentItems(content: string, range: SectionRange | null): StoryboardLabeledItem[] {
+  if (range === null) return [];
+  const body = content.slice(range.bodyStart, range.end);
+  const lines: Array<{ text: string; start: number; rawLength: number }> = [];
+  let offset = range.bodyStart;
+  const rawBodyLines = body.split("\n");
+  for (let idx = 0; idx < rawBodyLines.length; idx += 1) {
+    const rawLine = rawBodyLines[idx]!;
+    const withoutCr = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const cleanLine = idx === 0 && range.bodyStart === 0 && withoutCr.charCodeAt(0) === 0xfeff ? withoutCr.slice(1) : withoutCr;
+    lines.push({ text: cleanLine, start: offset, rawLength: rawLine.length });
+    offset += rawLine.length + 1;
+  }
+  const items: StoryboardLabeledItem[] = [];
+  let current: { item: StoryboardLabeledItem; lines: string[] } | null = null;
+  const flush = (end: number): void => {
+    if (current === null) return;
+    current.item.value = current.lines.join("\n").replace(/\n+$/u, "").trim();
+    current.item.end = end;
+    items.push(current.item);
+    current = null;
+  };
+  for (const line of lines) {
+    const matched = line.text.match(SEGMENT_LABEL_LINE_PATTERN);
+    if (matched) {
+      flush(line.start);
+      current = {
+        item: { label: matched[2]!.trim(), value: matched[4]!.trim(), start: line.start, end: line.start + line.rawLength, prefix: matched[1]! },
+        lines: [matched[4]!],
+      };
+      continue;
+    }
+    if (current !== null) current.lines.push(line.text);
+  }
+  flush(range.end);
+  return items;
+}
+
+const SEGMENT_FIELD_LABELS: Record<keyof Omit<StoryboardSegmentFields, "durationSeconds">, readonly string[]> = {
+  shotSize: ["景别", "景别与视角", "景别与拍法"],
+  camera: ["机位与角度", "机位", "视角"],
+  action: ["画面与动作", "本段画面与动作", "人物与位置", "动作起止"],
+  movementType: ["运镜类型", "拍法"],
+  movement: ["运镜描述", "运镜"],
+  sound: ["声音", "声音提示"],
+  durationText: ["分镜时长", "本段时长", "时长"],
+};
+
+function itemFor(items: StoryboardLabeledItem[], labels: readonly string[]): { item: StoryboardLabeledItem; ambiguous: boolean } | null {
+  const matched = items.filter((item) => labels.includes(item.label));
+  if (matched.length === 0) return null;
+  return { item: matched[0]!, ambiguous: matched.length > 1 };
+}
+
+function durationSecondsOf(text: string | null): number | null {
+  if (text === null) return null;
+  const matched = text.trim().match(/^(\d{1,3})\s*(?:秒|s)?$/u);
+  if (!matched) return null;
+  const value = Number(matched[1]);
+  return Number.isInteger(value) && value >= 1 && value <= MAX_CONFIGURABLE_SHOT_SECONDS ? value : null;
+}
+
+export function readSegmentFields(items: StoryboardLabeledItem[]): { fields: StoryboardSegmentFields; ambiguous: string[] } {
+  const ambiguous: string[] = [];
+  const read = (key: keyof typeof SEGMENT_FIELD_LABELS): string | null => {
+    const found = itemFor(items, SEGMENT_FIELD_LABELS[key]);
+    if (found === null) return null;
+    if (found.ambiguous) { ambiguous.push(SEGMENT_FIELD_LABELS[key][0]!); return null; }
+    return found.item.value.length > 0 ? found.item.value : null;
+  };
+  const durationText = read("durationText");
+  return {
+    fields: {
+      shotSize: read("shotSize"),
+      camera: read("camera"),
+      action: read("action"),
+      movementType: read("movementType"),
+      movement: read("movement"),
+      sound: read("sound"),
+      durationText,
+      durationSeconds: durationSecondsOf(durationText),
+    },
+    ambiguous,
+  };
 }
 
 /**
@@ -468,6 +780,10 @@ export function parseStoryboardDocument(relPath: string, content: string): Story
     });
   }
 
+  const ranges = sectionRanges(content);
+  const bodyRange = ranges.find((range) => range.heading.includes("本段") && (range.heading.includes("正文") || range.heading.includes("画面"))) ?? null;
+  const segmentItems = parseSegmentItems(content, bodyRange);
+  const { fields: segmentFields, ambiguous: ambiguousFields } = readSegmentFields(segmentItems);
   const title = firstHeading(content);
   return {
     relPath,
@@ -476,10 +792,13 @@ export function parseStoryboardDocument(relPath: string, content: string): Story
     storyboardNumber,
     title,
     displayName: displayNameFromTitle(title),
-    bodySection: bodySection?.body.trim() ?? "",
-    shotSize: bodySection
-      ? labeledLine(bodySection.body, ["景别与视角", "景别与拍法", "景别"])
-      : null,
+    raw: content,
+    bodySection: bodyRange === null ? "" : normalizeLf(content.slice(bodyRange.bodyStart, bodyRange.end)).trim(),
+    shotSize: segmentFields.shotSize ?? (bodySection ? labeledLine(bodySection.body, ["景别与视角", "景别与拍法", "景别"]) : null),
+    segmentFields,
+    segmentItems,
+    segmentBodyRange: bodyRange === null ? null : { start: bodyRange.bodyStart, end: bodyRange.end },
+    ambiguousFields,
     keyframeSection: keyframeSection?.body.trim() ?? "",
     promptSection: promptSection?.body.trim() ?? "",
     keyframes,
@@ -512,12 +831,45 @@ export interface ShotDocument {
   promptBefore: string | null;
   /** 视频提示词后段（人工区块）。 */
   promptAfter: string | null;
+  /** 整镜介绍（人工区块「整镜介绍」正文）；没有区块时为 null。 */
+  introduction: string | null;
+  /** 整镜介绍来源：独立区块 / 无。 */
+  introductionSource: "block" | null;
+  /** 自定义负面约束（人工区块）。 */
+  customNegatives: string | null;
+  /** 是否为单镜一体化精简文件（workflow.single_file_shot）。 */
+  isSingleFile?: boolean;
   issues: VerificationIssue[];
 }
 
 const WATCH_ORDER_PATTERN = /^\s*[-*]\s*观看顺序\s*[：:]\s*(\d+)\s*$/mu;
 const DURATION_PATTERN = /(?:目标时长|计划时长)\s*[：:]\s*([0-9]+\s*秒|[0-9]+\s*s)/u;
 
+/** 解析镜头目标时长（如「15秒」）为整数秒；读不出为 null。 */
+export function durationSecondsOfTarget(target: string | null | undefined): number | null {
+  if (target === null || target === undefined) return null;
+  const matched = target.trim().match(/^(\d+)\s*(?:秒|s)?$/u);
+  return matched ? Number(matched[1]) : null;
+}
+
+function parseTargetDurationSeconds(targetDuration: string | null): number | null {
+  if (!targetDuration) return null;
+  const matched = /^(\d+)\s*(?:秒|s)$/iu.exec(targetDuration.trim());
+  return matched ? Number(matched[1]) : null;
+}
+
+export function validateShotDuration(shot: ShotDocument, maxShotSeconds: number): VerificationIssue[] {
+  const seconds = parseTargetDurationSeconds(shot.targetDuration);
+  if (seconds === null || seconds <= maxShotSeconds) return [];
+  return [
+    {
+      code: "shot-duration-exceeded",
+      message:
+        `镜头 ${shot.shotId} 的目标时长（${shot.targetDuration}）超过项目配置的上限 ${String(maxShotSeconds)} 秒（platforms.video.max_shot_seconds）。`,
+      path: shot.relPath
+    }
+  ];
+}
 /** 解析镜头汇总文件（00_镜头-NNN.md）。 */
 export function parseShotDocument(relPath: string, content: string): ShotDocument {
   const fileName = path.basename(relPath);
@@ -529,9 +881,13 @@ export function parseShotDocument(relPath: string, content: string): ShotDocumen
   const blockResult = parseContentBlocks(content, relPath);
   issues.push(...blockResult.issues);
 
-  const watchOrderMatched = WATCH_ORDER_PATTERN.exec(content);
-  const durationMatched = DURATION_PATTERN.exec(content);
+  const normalized = normalizeLf(content);
+  const watchOrderMatched = normalized.match(WATCH_ORDER_PATTERN);
+  const durationMatched = normalized.match(DURATION_PATTERN);
   const title = firstHeading(content);
+  const introductionBlock = getContentBlockBody(content, "整镜介绍");
+  const promptBefore = getContentBlockBody(content, "视频提示词前段");
+  const introduction = introductionBlock === null ? null : unwrapFencedBlock(introductionBlock) || null;
 
   return {
     relPath,
@@ -546,10 +902,196 @@ export function parseShotDocument(relPath: string, content: string): ShotDocumen
     segmentDigest: getContentBlockBody(content, "分镜速览"),
     imagePrompt: getContentBlockBody(content, "图片提示词"),
     segmentsBody: getContentBlockBody(content, "镜头段拼装"),
-    promptBefore: getContentBlockBody(content, "视频提示词前段"),
+    promptBefore,
     promptAfter: getContentBlockBody(content, "视频提示词后段"),
+    introduction,
+    introductionSource: introductionBlock !== null ? "block" : null,
+    customNegatives: getContentBlockBody(content, CONTENT_BLOCK_NAMES.customNegatives),
     issues
   };
+}
+
+/**
+ * 解析单镜一体化文件（workflow.single_file_shot=true）：
+ * 内部包含 `### 分镜 N`（各含可选关键帧与视频提示词片段代码块）与 `视频提示词前段/后段` 人工区块。
+ */
+export function parseSingleFileShot(
+  relPath: string,
+  content: string,
+  explicitShotId?: string
+): { document: ShotDocument; storyboards: ContentTreeStoryboard[] } {
+  const fileName = path.basename(relPath);
+  const fileMatched = SINGLE_FILE_SHOT_PATTERN.exec(fileName);
+  const derivedId = fileMatched
+    ? `shot-${padNumber(Number(fileMatched[1]), 3)}${(fileMatched[2] ?? "").toLowerCase()}`
+    : shotIdFromDirectory(path.basename(path.dirname(relPath))) ?? fileName.replace(/\.md$/iu, "");
+  const shotId = explicitShotId ?? derivedId;
+  const shotNumber = idNumber(shotId) ?? 0;
+  const issues: VerificationIssue[] = [];
+  const blockResult = parseContentBlocks(content, relPath);
+  issues.push(...blockResult.issues);
+
+  const normalized = normalizeLf(content);
+  const watchOrderMatched = normalized.match(WATCH_ORDER_PATTERN);
+  const durationMatched = normalized.match(DURATION_PATTERN);
+  const title = firstHeading(content);
+
+  const document: ShotDocument = {
+    relPath,
+    fileName,
+    raw: content,
+    shotId,
+    shotNumber,
+    title,
+    displayName: displayNameFromTitle(title),
+    watchOrder: watchOrderMatched ? Number(watchOrderMatched[1]) : null,
+    targetDuration: durationMatched ? durationMatched[1].replace(/\s+/gu, "") : null,
+    segmentDigest: getContentBlockBody(content, CONTENT_BLOCK_NAMES.shotSegmentDigest),
+    imagePrompt: getContentBlockBody(content, CONTENT_BLOCK_NAMES.shotImagePrompts),
+    segmentsBody: getContentBlockBody(content, CONTENT_BLOCK_NAMES.shotSegments),
+    promptBefore: getContentBlockBody(content, CONTENT_BLOCK_NAMES.shotPromptBefore),
+    promptAfter: getContentBlockBody(content, CONTENT_BLOCK_NAMES.shotPromptAfter),
+    introduction: null,
+    introductionSource: null,
+    customNegatives: getContentBlockBody(content, CONTENT_BLOCK_NAMES.customNegatives),
+    isSingleFile: true,
+    issues
+  };
+
+  // 提取 `### 分镜 N`（或 `## 分镜 N`）段落；遇到下一个同级/更高级非关键帧标题或 `<!-- avw:(auto|manual):start` 结束。
+  const storyboards: ContentTreeStoryboard[] = [];
+  const lines = normalizeLf(content).split("\n");
+  const segmentHeadingPattern = /^(#{2,3})\s+分镜\s*0*(\d+)(?:[：:_\s-].*)?$/u;
+  const segments: Array<{ number: number; level: number; heading: string; lines: string[] }> = [];
+  let current: { number: number; level: number; heading: string; lines: string[] } | null = null;
+  let inOuterFence = false;
+  for (const line of lines) {
+    if (/^\s*`{3,}/u.test(line)) {
+      inOuterFence = !inOuterFence;
+      if (current) current.lines.push(line);
+      continue;
+    }
+    if (!inOuterFence) {
+      const segMatch = line.match(segmentHeadingPattern);
+      if (segMatch) {
+        if (current) segments.push(current);
+        current = {
+          number: Number(segMatch[2]),
+          level: segMatch[1].length,
+          heading: line.replace(/^#+\s*/u, "").trim(),
+          lines: []
+        };
+        continue;
+      }
+      if (current) {
+        if (AVW_BLOCK_START_PATTERN.test(line)) {
+          segments.push(current);
+          current = null;
+          continue;
+        }
+        const anyHeading = line.match(/^(#{1,6})\s+/u);
+        if (anyHeading && anyHeading[1].length <= current.level && !KEYFRAME_HEADING_PATTERN.test(line)) {
+          segments.push(current);
+          current = null;
+          continue;
+        }
+      }
+    }
+    if (current) current.lines.push(line);
+  }
+  if (current) segments.push(current);
+
+  for (const segment of segments) {
+    const segBody = segment.lines.join("\n");
+    // 单趟切出 keyframeLines 与 nonKeyframeLines：遇到非关键帧标题、视频提示词引导行或 avw 区块起始即闭合关键帧，
+    // 防止单文件镜头中的视频提示词代码块被 parseKeyframes 误吞成 Step 4 可复制提示词。
+    const keyframeLines: string[] = [];
+    const nonKeyframeLines: string[] = [];
+    let inKeyframe = false;
+    let keyframeLevel = 0;
+    let inSegmentFence = false;
+    for (const line of segment.lines) {
+      if (/^\s*`{3,}/u.test(line)) {
+        inSegmentFence = !inSegmentFence;
+        if (inKeyframe) {
+          keyframeLines.push(line);
+        } else {
+          nonKeyframeLines.push(line);
+        }
+        continue;
+      }
+      if (!inSegmentFence) {
+        const kfMatch = line.match(KEYFRAME_HEADING_WITH_LEVEL_PATTERN);
+        if (kfMatch) {
+          inKeyframe = true;
+          keyframeLevel = kfMatch[1].length;
+          keyframeLines.push(line);
+          continue;
+        }
+        if (inKeyframe) {
+          const headingMatch = line.match(/^(#{1,6})\s+/u);
+          if (
+            (headingMatch && headingMatch[1].length <= keyframeLevel) ||
+            VIDEO_PROMPT_LEAD_LINE_PATTERN.test(line) ||
+            AVW_BLOCK_START_PATTERN.test(line)
+          ) {
+            inKeyframe = false;
+          }
+        }
+      }
+      if (inKeyframe) {
+        keyframeLines.push(line);
+      } else {
+        nonKeyframeLines.push(line);
+      }
+    }
+    const keyframeText = keyframeLines.join("\n");
+    const keyframes = parseKeyframes(keyframeText);
+    const nonKeyframeText = nonKeyframeLines.join("\n");
+    const videoPromptSegment = fencedTextBlock(nonKeyframeText);
+    const proseWithoutCode = nonKeyframeText.replace(/\u0060{3,}[^\n]*\n[\s\S]*?\u0060{3,}/gu, "").trim();
+    const storyboardId = `storyboard-${padNumber(segment.number, 2)}`;
+    const sbIssues: VerificationIssue[] = [];
+    if (videoPromptSegment === null) {
+      sbIssues.push({
+        code: "content-identity-invalid",
+        message: `单文件镜头「${fileName}」的「${segment.heading}」缺少视频提示词代码块。`,
+        path: relPath
+      });
+    }
+    const proseRanges = sectionRanges(proseWithoutCode);
+    const segmentItems = parseSegmentItems(
+      proseWithoutCode,
+      proseRanges[0] ?? { heading: segment.heading, level: 3, start: 0, bodyStart: 0, end: proseWithoutCode.length }
+    );
+    const { fields: segmentFields, ambiguous: ambiguousFields } = readSegmentFields(segmentItems);
+    storyboards.push({
+      relPath,
+      document: {
+        relPath,
+        fileName,
+        storyboardId,
+        storyboardNumber: segment.number,
+        title: `# ${segment.heading}`,
+        displayName: displayNameFromTitle(`# ${segment.heading}`),
+        raw: segBody,
+        bodySection: proseWithoutCode,
+        shotSize: segmentFields.shotSize ?? labeledLine(proseWithoutCode, ["景别与视角", "景别与拍法", "景别"]),
+        segmentFields,
+        segmentItems,
+        segmentBodyRange: null,
+        ambiguousFields,
+        keyframeSection: keyframeText.trim(),
+        promptSection: nonKeyframeText.trim(),
+        keyframes,
+        videoPromptSegment,
+        issues: sbIssues
+      }
+    });
+  }
+
+  storyboards.sort((left, right) => left.document.storyboardNumber - right.document.storyboardNumber);
+  return { document, storyboards };
 }
 
 /* ------------------------------ 整镜正文拼装 ------------------------------ */
@@ -560,6 +1102,31 @@ export interface ShotPromptAssembly {
   /** 逐段结果，供差异定位与总表统计。 */
   segments: Array<{ storyboardId: string; number: number; text: string }>;
   issues: VerificationIssue[];
+}
+
+/** 整镜创作时长：各段时长齐全时取整数秒合计，否则保留原目标并标出缺口。 */
+export interface ShotCreativeDuration {
+  seconds: number | null;
+  complete: boolean;
+  missingCount: number;
+  targetSeconds: number | null;
+  source: "segments" | "target" | "none";
+}
+
+export function shotCreativeDuration(shot: ShotDocument, storyboards: StoryboardDocument[]): ShotCreativeDuration {
+  const durations = storyboards.map((storyboard) => storyboard.segmentFields.durationSeconds);
+  const missingCount = durations.filter((value) => value === null).length;
+  const targetSeconds = durationSecondsOfTarget(shot.targetDuration);
+  if (storyboards.length > 0 && missingCount === 0) {
+    return { seconds: durations.reduce<number>((sum, value) => sum + (value ?? 0), 0), complete: true, missingCount: 0, targetSeconds, source: "segments" };
+  }
+  return {
+    seconds: targetSeconds,
+    complete: false,
+    missingCount,
+    targetSeconds,
+    source: targetSeconds === null ? "none" : "target",
+  };
 }
 
 const SEGMENT_PREFIX_PATTERN = /^镜头\s*(\d+)\s*[：:]/u;
@@ -576,8 +1143,8 @@ export function assembleShotVideoPrompt(shot: ShotDocument, storyboards: Storybo
 
   if (ordered.length === 0) {
     issues.push({
-      code: "content-identity-invalid",
-      message: "镜头 " + shot.shotId + " 目录下没有任何分镜文件；每个镜头至少要有 1 个分镜。",
+      code: "content-tree-pending",
+      message: "镜头 " + shot.shotId + " 目录下还没有分镜文件；补齐第一段分镜后才能拼装整镜正文与生成。",
       path: shot.relPath
     });
     return { text: null, segments: [], issues };
@@ -607,7 +1174,7 @@ export function assembleShotVideoPrompt(shot: ShotDocument, storyboards: Storybo
 
   const segments: Array<{ storyboardId: string; number: number; text: string }> = [];
   for (const storyboard of ordered) {
-    const raw = unwrapFencedBlock(storyboard.videoPromptSegment);
+    const raw = stripEntityRefSyntax(unwrapFencedBlock(storyboard.videoPromptSegment));
     if (raw.length === 0) {
       issues.push({
         code: "content-identity-invalid",
@@ -616,7 +1183,7 @@ export function assembleShotVideoPrompt(shot: ShotDocument, storyboards: Storybo
       });
       continue;
     }
-    const prefixMatched = SEGMENT_PREFIX_PATTERN.exec(raw);
+    const prefixMatched = raw.match(SEGMENT_PREFIX_PATTERN);
     let text: string;
     if (prefixMatched) {
       const declared = Number(prefixMatched[1]);
@@ -641,10 +1208,15 @@ export function assembleShotVideoPrompt(shot: ShotDocument, storyboards: Storybo
     return { text: null, segments, issues };
   }
 
+  const cleanBefore = stripEntityRefSyntax(unwrapFencedBlock(shot.promptBefore));
+  const cleanIntro = shot.introduction !== null ? stripEntityRefSyntax(unwrapFencedBlock(shot.introduction)) : "";
+  const cleanAfter = stripEntityRefSyntax(unwrapFencedBlock(shot.promptAfter));
+
   const parts = [
-    unwrapFencedBlock(shot.promptBefore),
+    cleanBefore,
+    ...(shot.introductionSource === "block" && cleanIntro.length > 0 && !cleanBefore.includes(cleanIntro) ? [cleanIntro] : []),
     segments.map((segment) => segment.text).join("\n\n"),
-    unwrapFencedBlock(shot.promptAfter)
+    cleanAfter
   ].filter((part) => part.length > 0);
 
   return { text: parts.join("\n\n"), segments, issues };
@@ -740,6 +1312,13 @@ export interface ContentTreeShot {
   sceneId: string;
   groupId: string;
   shotId: string;
+  /** 实际目录名（可能带人读短标题）。缺省时回退到裸编号，兼容旧夹具。 */
+  directoryName?: string;
+  /** 所属场／组的实际目录名（可能在编号后带人读短标题）。 */
+  sceneDirectoryName?: string;
+  groupDirectoryName?: string;
+  /** 该镜头的中文短标题（H1 冒号后文字）；没有则为 null。 */
+  shortTitle?: string | null;
   /** 镜头目录相对项目根的路径。 */
   directoryRelPath: string;
   /** 镜头汇总文件相对项目根的路径。 */
@@ -754,6 +1333,9 @@ export interface ContentTreeShot {
 export interface ContentTreeGroup {
   sceneId: string;
   groupId: string;
+  /** 实际目录名（可能带人读短标题）。 */
+  directoryName?: string;
+  shortTitle?: string | null;
   directoryRelPath: string;
   overviewRelPath: string;
   shots: ContentTreeShot[];
@@ -761,6 +1343,9 @@ export interface ContentTreeGroup {
 
 export interface ContentTreeScene {
   sceneId: string;
+  /** 实际目录名（可能带人读短标题）。 */
+  directoryName?: string;
+  shortTitle?: string | null;
   directoryRelPath: string;
   overviewRelPath: string;
   groups: ContentTreeGroup[];
@@ -808,16 +1393,26 @@ export async function hasMigrationSnapshot(projectRoot: string, projectRelPath: 
 }
 
 /**
- * 判定项目当前的正文读取模式。
+ * 判定项目当前的正文读取模式（所有读取方只走这一个入口）。
  *
- * 缺 content.format_version → legacy；=1 → content-tree；其他数值 → 不支持（记错误，不降级猜测）。
+ * 缺 content.format_version → legacy（CLI 可按旧格式读取，桌面端按只读拦截）；=1 → content-tree；其他数值或越界版本 → supported: false。
  */
 export async function resolveContentMode(projectRoot: string): Promise<ContentModeResolution> {
   const issues: VerificationIssue[] = [];
-  const { config } = await readProjectConfig(projectRoot);
+  const configResult = await readProjectConfig(projectRoot);
+  const config = configResult.config;
   const version = contentFormatVersion(config);
   const contentRoot = path.join(projectRoot, CONTENT_ROOT_DIRECTORY);
   const contentRootExists = await fs.pathExists(contentRoot);
+
+  const unsupportedIssues = configResult.issues.filter((issue) => issue.code === "unsupported-content-format");
+  if (unsupportedIssues.length > 0) {
+    return { mode: "legacy", supported: false, version, contentRoot, contentRootExists, issues: unsupportedIssues };
+  }
+
+  if (config === null) {
+    return { mode: "legacy", supported: true, version, contentRoot, contentRootExists, issues: configResult.issues };
+  }
 
   if (!isSupportedContentFormatVersion(version)) {
     issues.push({
@@ -827,11 +1422,11 @@ export async function resolveContentMode(projectRoot: string): Promise<ContentMo
         " 本工具还不支持；请升级工具或改回受支持的版本（缺这个键的旧项目按旧格式读取，不受影响）。",
       path: "project.config.yaml"
     });
-    return { mode: "legacy", version, contentRoot, contentRootExists, issues };
+    return { mode: "legacy", supported: false, version, contentRoot, contentRootExists, issues };
   }
 
   if (version === null) {
-    return { mode: "legacy", version, contentRoot, contentRootExists, issues };
+    return { mode: "legacy", supported: true, version: null, contentRoot, contentRootExists, issues };
   }
 
   if (!contentRootExists) {
@@ -844,7 +1439,7 @@ export async function resolveContentMode(projectRoot: string): Promise<ContentMo
     });
   }
 
-  return { mode: "content-tree", version, contentRoot, contentRootExists, issues };
+  return { mode: "content-tree", supported: true, version, contentRoot, contentRootExists, issues };
 }
 
 /**
@@ -859,6 +1454,9 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
   const scenes: ContentTreeScene[] = [];
   const allGroups: ContentTreeGroup[] = [];
   const allShots: ContentTreeShot[] = [];
+  const { config } = await readProjectConfig(projectRoot);
+  const maxShotSeconds = effectiveMaxShotSeconds(config);
+  const singleFileShotMode = effectiveSingleFileShot(config);
 
   const shotOverviewRelPath = toPosix(path.join(CONTENT_ROOT_DIRECTORY, CONTENT_SHOT_OVERVIEW_FILE));
   const storyboardOverviewRelPath = toPosix(path.join(CONTENT_ROOT_DIRECTORY, CONTENT_STORYBOARD_OVERVIEW_FILE));
@@ -906,16 +1504,22 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
 
     const sceneDirAbs = path.join(contentRoot, sceneDirectory);
     const sceneOverviewRelPath = toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, SCENE_OVERVIEW_FILE));
-    if (!(await fs.pathExists(path.join(sceneDirAbs, SCENE_OVERVIEW_FILE)))) {
+    const sceneOverviewAbs = path.join(sceneDirAbs, SCENE_OVERVIEW_FILE);
+    if (!(await fs.pathExists(sceneOverviewAbs))) {
       issues.push({
         code: "content-tree-incomplete",
         message: "场 " + sceneId + " 缺少总览文件「" + SCENE_OVERVIEW_FILE + "」。",
         path: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory))
       });
     }
+    const sceneShortTitle = (await fs.pathExists(sceneOverviewAbs))
+      ? shortTitleFromTitle(firstHeading(await fs.readFile(sceneOverviewAbs, "utf8")))
+      : null;
 
     const scene: ContentTreeScene = {
       sceneId,
+      directoryName: sceneDirectory,
+      shortTitle: sceneShortTitle,
       directoryRelPath: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory)),
       overviewRelPath: sceneOverviewRelPath,
       groups: []
@@ -937,17 +1541,23 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
       const groupOverviewRelPath = toPosix(
         path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory, SHOT_GROUP_OVERVIEW_FILE)
       );
-      if (!(await fs.pathExists(path.join(groupDirAbs, SHOT_GROUP_OVERVIEW_FILE)))) {
+      const groupOverviewAbs = path.join(groupDirAbs, SHOT_GROUP_OVERVIEW_FILE);
+      if (!(await fs.pathExists(groupOverviewAbs))) {
         issues.push({
           code: "content-tree-incomplete",
           message: "镜头组 " + groupId + " 缺少总览文件「" + SHOT_GROUP_OVERVIEW_FILE + "」。",
           path: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory))
         });
       }
+      const groupShortTitle = (await fs.pathExists(groupOverviewAbs))
+        ? shortTitleFromTitle(firstHeading(await fs.readFile(groupOverviewAbs, "utf8")))
+        : null;
 
       const group: ContentTreeGroup = {
         sceneId,
         groupId,
+        directoryName: groupDirectory,
+        shortTitle: groupShortTitle,
         directoryRelPath: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory)),
         overviewRelPath: groupOverviewRelPath,
         shots: []
@@ -966,24 +1576,72 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
         }
 
         const shotDirAbs = path.join(groupDirAbs, shotDirectory);
-        const shotFileName = "00_" + shotDirectory + ".md";
+        const dirMarkdownFiles = await listMarkdownFiles(shotDirAbs);
+        const resolvedSummary = resolveShotSummaryFileName(shotDirectory, shotId, dirMarkdownFiles);
+        const shotFileName = resolvedSummary.fileName;
         const shotFileRelPath = toPosix(
           path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory, shotDirectory, shotFileName)
         );
         const shotFileAbs = path.join(shotDirAbs, shotFileName);
-        if (!(await fs.pathExists(shotFileAbs))) {
+        const singleShotFileName =
+          singleFileShotMode && !resolvedSummary.exists
+            ? dirMarkdownFiles.find((file) => SINGLE_FILE_SHOT_PATTERN.test(file) && !file.startsWith("00_"))
+            : undefined;
+
+        if (singleShotFileName) {
+          const singleRelPath = toPosix(
+            path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory, shotDirectory, singleShotFileName)
+          );
+          const singleContent = await fs.readFile(path.join(shotDirAbs, singleShotFileName), "utf8");
+          const parsed = parseSingleFileShot(singleRelPath, singleContent, shotId);
+          const storyboardDocuments = parsed.storyboards.map((sb) => sb.document);
+          const assembly = assembleShotVideoPrompt(parsed.document, storyboardDocuments);
+          const shotIssues: VerificationIssue[] = [
+            ...parsed.document.issues,
+            ...assembly.issues,
+            ...validateShotDuration(parsed.document, maxShotSeconds)
+          ];
+          for (const storyboard of parsed.storyboards) shotIssues.push(...storyboard.document.issues);
+          shotIssues.push(...validateShotKeyframes(parsed.document, storyboardDocuments));
+
+          const shot: ContentTreeShot = {
+            sceneId,
+            groupId,
+            shotId,
+            directoryName: shotDirectory,
+            sceneDirectoryName: sceneDirectory,
+            groupDirectoryName: groupDirectory,
+            shortTitle: shortTitleFromTitle(parsed.document.title),
+            directoryRelPath: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory, shotDirectory)),
+            relPath: singleRelPath,
+            document: parsed.document,
+            storyboards: parsed.storyboards,
+            assembly,
+            issues: shotIssues
+          };
+          group.shots.push(shot);
+          allShots.push(shot);
+          issues.push(...shotIssues);
+          continue;
+        }
+
+        if (!resolvedSummary.exists) {
+          const expectedSummaryLabel =
+            resolvedSummary.bareFileName === resolvedSummary.titledFileName
+              ? `「${resolvedSummary.bareFileName}」`
+              : `「${resolvedSummary.bareFileName}」或「${resolvedSummary.titledFileName}」`;
           issues.push({
             code: "content-tree-incomplete",
-            message: "镜头 " + shotId + " 缺少汇总文件「" + shotFileName + "」。",
+            message: "镜头 " + shotId + " 缺少汇总文件" + expectedSummaryLabel + "。",
             path: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory, shotDirectory))
           });
         }
 
-        const shotContent = (await fs.pathExists(shotFileAbs)) ? await fs.readFile(shotFileAbs, "utf8") : "";
+        const shotContent = resolvedSummary.exists ? await fs.readFile(shotFileAbs, "utf8") : "";
         const shotDocument = parseShotDocument(shotFileRelPath, shotContent);
 
         const storyboards: ContentTreeStoryboard[] = [];
-        for (const markdownFile of await listMarkdownFiles(shotDirAbs)) {
+        for (const markdownFile of dirMarkdownFiles) {
           if (markdownFile === shotFileName) continue;
           const storyboardRelPath = toPosix(
             path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory, shotDirectory, markdownFile)
@@ -1008,7 +1666,11 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
         const storyboardDocuments = storyboards.map((storyboard) => storyboard.document);
 
         const assembly = assembleShotVideoPrompt(shotDocument, storyboardDocuments);
-        const shotIssues: VerificationIssue[] = [...shotDocument.issues, ...assembly.issues];
+        const shotIssues: VerificationIssue[] = [
+          ...shotDocument.issues,
+          ...assembly.issues,
+          ...validateShotDuration(shotDocument, maxShotSeconds)
+        ];
         for (const storyboard of storyboards) shotIssues.push(...storyboard.document.issues);
         shotIssues.push(...validateShotKeyframes(shotDocument, storyboardDocuments));
 
@@ -1016,6 +1678,10 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
           sceneId,
           groupId,
           shotId,
+          directoryName: shotDirectory,
+          sceneDirectoryName: sceneDirectory,
+          groupDirectoryName: groupDirectory,
+          shortTitle: shortTitleFromTitle(shotDocument.title),
           directoryRelPath: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory, shotDirectory)),
           relPath: shotFileRelPath,
           document: shotDocument,
@@ -1028,10 +1694,53 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
         issues.push(...shotIssues);
       }
 
+      if (singleFileShotMode) {
+        for (const markdownFile of await listMarkdownFiles(groupDirAbs)) {
+          if (markdownFile === SHOT_GROUP_OVERVIEW_FILE) continue;
+          const fileMatched = SINGLE_FILE_SHOT_PATTERN.exec(markdownFile);
+          if (!fileMatched) continue;
+          const singleShotId = `shot-${padNumber(Number(fileMatched[1]), 3)}${(fileMatched[2] ?? "").toLowerCase()}`;
+          if (group.shots.some((existing) => existing.shotId === singleShotId)) continue;
+          const singleRelPath = toPosix(
+            path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory, markdownFile)
+          );
+          const singleContent = await fs.readFile(path.join(groupDirAbs, markdownFile), "utf8");
+          const parsed = parseSingleFileShot(singleRelPath, singleContent, singleShotId);
+          const storyboardDocuments = parsed.storyboards.map((sb) => sb.document);
+          const assembly = assembleShotVideoPrompt(parsed.document, storyboardDocuments);
+          const shotIssues: VerificationIssue[] = [
+            ...parsed.document.issues,
+            ...assembly.issues,
+            ...validateShotDuration(parsed.document, maxShotSeconds)
+          ];
+          for (const storyboard of parsed.storyboards) shotIssues.push(...storyboard.document.issues);
+          shotIssues.push(...validateShotKeyframes(parsed.document, storyboardDocuments));
+
+          const shot: ContentTreeShot = {
+            sceneId,
+            groupId,
+            shotId: singleShotId,
+            directoryName: path.basename(markdownFile, ".md"),
+            sceneDirectoryName: sceneDirectory,
+            groupDirectoryName: groupDirectory,
+            shortTitle: shortTitleFromTitle(parsed.document.title),
+            directoryRelPath: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory)),
+            relPath: singleRelPath,
+            document: parsed.document,
+            storyboards: parsed.storyboards,
+            assembly,
+            issues: shotIssues
+          };
+          group.shots.push(shot);
+          allShots.push(shot);
+          issues.push(...shotIssues);
+        }
+      }
+
       if (group.shots.length === 0) {
         issues.push({
-          code: "content-tree-incomplete",
-          message: "镜头组 " + groupId + " 下没有任何镜头目录。",
+          code: "content-tree-pending",
+          message: "镜头组 " + groupId + " 下还没有镜头目录；补齐镜头后才能继续生成。",
           path: group.directoryRelPath
         });
       }
@@ -1042,8 +1751,8 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
 
     if (scene.groups.length === 0) {
       issues.push({
-        code: "content-tree-incomplete",
-        message: "场 " + sceneId + " 下没有任何镜头组目录。",
+        code: "content-tree-pending",
+        message: "场 " + sceneId + " 下还没有镜头组目录；补齐镜头组后才能继续分镜。",
         path: scene.directoryRelPath
       });
     }

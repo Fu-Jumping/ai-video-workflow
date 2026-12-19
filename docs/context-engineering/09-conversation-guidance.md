@@ -114,4 +114,4 @@
 ## 8. 验证与测试债
 
 - 静态验证：`pnpm verify:v0.2`（build + vitest + example:verify）；生成文本断言在 `apps/cli/tests/sync.test.ts`。
-- 行为验证：已于 2026-08-30 完成隔离 E2E（模拟新用户四场景：首触、纠偏、初始化护航、项目内首步；被测快照 c07e2d1），4/4 通过，证据见 `G:\develop-G\tests\avw-guidance-e2e-20260830\REPORT.md` 与同目录 `REVIEW.md`；[07-decisions-and-open-questions.md](./07-decisions-and-open-questions.md) Q16 据此关闭。
+- 行为验证：已于 2026-08-30 完成隔离 E2E（模拟新用户四场景：首触、纠偏、初始化护航、项目内首步；被测快照 c07e2d1），4/4 通过，证据见本地测试归档 `<local-test-root>/avw-guidance-e2e-20260830/REPORT.md` 与同目录 `REVIEW.md`；[07-decisions-and-open-questions.md](./07-decisions-and-open-questions.md) Q16 据此关闭。

@@ -2,15 +2,15 @@
 
 Codex 保留两层运行结构：
 
-- `.codex/ai-video-workflow/`：完整运行镜像层
+- `.codex/ai-video-workflow/`：完整运行镜像层（含 `WORKFLOW_OVERVIEW.md`、`workflow/`、`skills/`、`skill-bundles/`、`templates/`、`indexes/`）
 - `.codex/skills/`：技能运行入口层
 
-使用 Codex runtime mirror 前，先读 `AGENTS.md` 和 `文档/智能体工作区/`。
+使用 Codex runtime mirror 前，先读 `AGENTS.md` 和 `文档/智能体工作区/`。完成正式步骤文件改稿并跑通 `content assemble` 与 `verify` 后，执行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送到桌面端集中审核；若导演发起「提修改」，先读取 `文档/智能体工作区/待返修批注.md` 修订后重推。
 
 ## Adapter Contract
 
-- 读取：`packs/official-ai-video/`、`project.config.yaml` 和项目已启用步骤文件；研究模式包含 Step 0 到 Step 6，剧本模式包含 Step 1 到 Step 6。
-- 写入：`.codex/ai-video-workflow/` 和 `.codex/skills/`。
+- 读取：`packs/official-ai-video/`、`project.config.yaml` 和项目已启用步骤文件；研究模式包含 Step 0 到 Step 7，剧本模式包含 Step 1 到 Step 7。
+- 写入：`.codex/ai-video-workflow/`（含 `workflow/`）和 `.codex/skills/`。
 - 不能写入：源 Step 文件、生成的 Obsidian 投影文件、用户 `.obsidian/` 配置或绝对链接。
 - 同步方向：`runtime-mirror`。
 - 事实源：`project-step-files`。

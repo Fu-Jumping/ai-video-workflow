@@ -28,7 +28,7 @@ SOUL.md
 USER.md
 soul.md
 user.md
-memory/
+/memory/
 
 # LibTV adapter local surfaces
 .libtv/
@@ -36,3 +36,11 @@ outputs/
 
 # Mimosa local security hook state
 .mimosa/
+
+# AVW project local surfaces and sensitive credentials/keys
+.avw/
+.env
+.env.*
+!.env.example
+*.pem
+*.key

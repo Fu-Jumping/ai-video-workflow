@@ -1,4 +1,4 @@
-import type { Ide, Platform, ProjectConfig } from "./types.js";
+import type { Ide, KeyframeMode, Platform, ProjectConfig, WorkflowProfile } from "./types.js";
 
 export const WORKFLOW_STEPS = [
   { step: 0, directory: "00_前期研究", label: "前期研究", sourceKind: "research" },
@@ -39,6 +39,10 @@ export const STEP6_FILES = [
   "02_视频执行计划.md"
 ] as const;
 
+export const STEP6_EDL_FILE = "03_剪映后期剪辑清单.md";
+export const STEP6_PACKAGING_DIR = "06_执行计划/包装物料";
+export const TRANSITION_FRAMES_DIR = "05_视频提示词/_衔接帧";
+
 export const STEP7_FILES = [
   "00_发布总表.md",
   "01_标题.md",
@@ -48,26 +52,82 @@ export const STEP7_FILES = [
 ] as const;
 
 export const SUPPORTED_IDES: Ide[] = ["codex", "cursor", "claude-code", "trae"];
-export const SUPPORTED_PLATFORMS: Platform[] = ["openai", "gpt-image-2", "veo", "runway", "luma", "minimax", "seedance", "midjourney"];
+export const SUPPORTED_PLATFORMS: Platform[] = [
+  "openai",
+  "gpt-image-2",
+  "dreamina",
+  "veo",
+  "runway",
+  "luma",
+  "minimax",
+  "seedance",
+  "midjourney",
+  "libtv",
+  "nanobanana",
+  "gpt-image",
+  "none"
+];
 
 export const PLATFORM_DISPLAY_NAMES: Record<Platform, string> = {
   openai: "OpenAI",
   "gpt-image-2": "GPT Image 2（LibTV）",
+  dreamina: "即梦（Dreamina）",
   veo: "Veo",
   runway: "Runway",
   luma: "Luma",
   minimax: "MiniMax",
   seedance: "Seedance",
-  midjourney: "Midjourney"
+  midjourney: "Midjourney",
+  libtv: "LibTV",
+  nanobanana: "NanoBanana",
+  "gpt-image": "GPT Image",
+  none: "无（跳过）"
 };
+
+export const SUPPORTED_KEYFRAME_MODES = ["all", "on_demand", "skip"] as const;
+export const SUPPORTED_WORKFLOW_PROFILES = ["standard", "agile"] as const;
+export const SUPPORTED_LINT_LEVELS = ["off", "warn", "error"] as const;
+export const SUPPORTED_PROMPT_LINT_RULES = [
+  "prompt-compass-word",
+  "prompt-meta-language",
+  "prompt-negative-in-positive",
+  "prompt-slot-overload",
+  "dialogue-coverage-check",
+  "prompt-body-drift",
+  "dialect-reminder-check"
+] as const;
+
 export const DEFAULT_VIDEO_PLATFORM: Platform = "seedance";
 export const DEFAULT_PACK = "official-ai-video";
+export const DEFAULT_ASPECT_RATIO = "16:9";
+export const DEFAULT_KEYFRAME_MODE: KeyframeMode = "all";
+export const DEFAULT_WORKFLOW_PROFILE: WorkflowProfile = "standard";
+export const DEFAULT_MAX_SHOT_SECONDS = 15;
+export const DEFAULT_LINT_SLOT_LIMIT = 8;
+
+/** 项目配置根格式版本号，写在 project.config.yaml 顶层的 formatVersion。 */
+export const PROJECT_FORMAT_VERSION = 1;
+export const SUPPORTED_PROJECT_FORMAT_VERSIONS: readonly number[] = [1];
+
+/** 当前软件向后兼容声明所需最低应用版本。 */
+export const DEFAULT_MIN_APP_VERSION = "0.1.0";
+
+/** 当前默认应用版本号（当未显式传入桌面端版本或 AVW_APP_VERSION 时使用）。 */
+export const CURRENT_APP_VERSION = "0.1.0";
+
+/** 默认项目帧率、画幅、并发与单镜头时长上限。 */
+export const DEFAULT_FPS = 24;
+export const DEFAULT_LIBTV_CONCURRENCY = 2;
+export const MIN_LIBTV_CONCURRENCY = 1;
+export const MAX_LIBTV_CONCURRENCY = 6;
+export const MAX_SHOT_DURATION_SECONDS = 30;
+export const DEFAULT_LIBTV_IMAGE_MODEL = "lib-image-2.6-s";
+export const DEFAULT_LIBTV_VIDEO_MODEL = "star-video2.5";
 
 /**
  * 内容树（内容/ 目录）的格式版本号，写在 project.config.yaml 的 content.format_version。
  *
- * 旧项目没有这个键，读取时按旧格式（legacy）处理、不报错；只有明确声明了本工具
- * 不认识的版本号时才报错，避免把新结构当旧结构读、或把旧项目当新结构写。
+ * 仅支持已明确声明受支持版本号的项目，缺失或超出支持范围时只读拒绝。
  */
 export const CONTENT_FORMAT_VERSION = 1;
 export const SUPPORTED_CONTENT_FORMAT_VERSIONS: readonly number[] = [1];
@@ -117,9 +177,32 @@ export const CONTENT_BLOCK_NAMES = {
   shotImagePrompts: "图片提示词",
   shotSegments: "镜头段拼装",
   shotPromptBefore: "视频提示词前段",
+  shotIntroduction: "整镜介绍",
   shotPromptAfter: "视频提示词后段",
+  customNegatives: "自定义负面约束",
+  canvasCard: "画布执行卡",
   manualSummary: "人工摘要"
 } as const;
+
+export function effectiveAspectRatio(config: ProjectConfig | null | undefined): string {
+  return config?.aspect_ratio?.trim() || DEFAULT_ASPECT_RATIO;
+}
+
+export function effectiveKeyframeMode(config: ProjectConfig | null | undefined): KeyframeMode {
+  return config?.workflow?.keyframe_mode ?? DEFAULT_KEYFRAME_MODE;
+}
+
+export function effectiveWorkflowProfile(config: ProjectConfig | null | undefined): WorkflowProfile {
+  return config?.workflow?.profile ?? DEFAULT_WORKFLOW_PROFILE;
+}
+
+export function effectiveMaxShotSeconds(config: ProjectConfig | null | undefined): number {
+  return config?.platforms?.video?.max_shot_seconds ?? DEFAULT_MAX_SHOT_SECONDS;
+}
+
+export function effectiveSingleFileShot(config: ProjectConfig | null | undefined): boolean {
+  return config?.workflow?.single_file_shot === true;
+}
 
 export function researchStepEnabled(config: ProjectConfig): boolean {
   return config.workflow.research_step?.enabled === true;

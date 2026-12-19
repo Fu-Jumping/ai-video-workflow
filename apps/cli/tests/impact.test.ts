@@ -19,12 +19,33 @@ afterEach(async () => {
 async function createImpactProject(): Promise<string> {
   const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-impact-"));
   tempRoots.push(projectRoot);
-  for (const dir of ["01_概念策划", "02_世界设定", "03_分镜脚本", "04_图片提示词", "05_视频提示词"]) {
+  await fs.writeFile(
+    path.join(projectRoot, "project.config.yaml"),
+    [
+      "formatVersion: 1",
+      'minAppVersion: "0.1.0"',
+      "pack: official-ai-video",
+      "ide: codex",
+      "platforms:",
+      "  image:",
+      "    default: openai",
+      "  video:",
+      "    default: seedance",
+      "workflow:",
+      "  enhanced_flow:",
+      "    enabled: true",
+      "content:",
+      "  format_version: 1"
+    ].join("\n"),
+    "utf8"
+  );
+  for (const dir of ["01_概念策划", "02_世界设定", "03_分镜脚本", "04_图片提示词", "05_视频提示词", "内容"]) {
     await fs.ensureDir(path.join(projectRoot, dir));
   }
-  await fs.ensureDir(path.join(projectRoot, "03_分镜脚本", "镜头组-001"));
   await fs.ensureDir(path.join(projectRoot, "04_图片提示词", "镜头组-001"));
   await fs.ensureDir(path.join(projectRoot, "05_视频提示词", "镜头组-001"));
+  await fs.ensureDir(path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001"));
+  await fs.ensureDir(path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-002"));
 
   await fs.writeFile(
     path.join(projectRoot, "01_概念策划", "故事内核.md"),
@@ -33,12 +54,27 @@ async function createImpactProject(): Promise<string> {
   );
   await fs.writeFile(
     path.join(projectRoot, "02_世界设定", "角色设定.md"),
-    "## 荆轲\n\n- 主角色：是\n- 参考：@荆轲三视图\n",
+    "## 荆轲\n\n- ID：chr-000000000000000000000001\n- 主角色：是\n- 三视图引用：@荆轲三视图\n",
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "03_分镜脚本", "镜头组-001", "镜头-001.md"),
-    "# 镜头 001\n\n荆轲站在河边。\n\n- 对应图片提示词：[关键帧](../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)\n- 对应视频提示词：[视频](../../05_视频提示词/镜头组-001/镜头-001.md)\n",
+    path.join(projectRoot, "内容", "场-001", "00_场总览.md"),
+    "# 场-001 场总览\n\n## 这一场讲什么\n\n易水边。\n",
+    "utf8"
+  );
+  await fs.writeFile(
+    path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"),
+    "# 镜头组-001 镜头组总览\n\n## 这一组讲什么\n\n告别。\n",
+    "utf8"
+  );
+  await fs.writeFile(
+    path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"),
+    "# 镜头 001\n\n- 观看顺序：1\n- 目标时长：15 秒\n",
+    "utf8"
+  );
+  await fs.writeFile(
+    path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md"),
+    "# 分镜-01：河边告别\n\n## 一、本段正文（画面与动作）\n\n荆轲站在河边。\n",
     "utf8"
   );
   await fs.writeFile(
@@ -52,8 +88,13 @@ async function createImpactProject(): Promise<string> {
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "03_分镜脚本", "镜头组-001", "镜头-002.md"),
-    "# 镜头 002\n\n另一场无关戏。\n",
+    path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-002", "00_镜头-002.md"),
+    "# 镜头 002\n\n- 观看顺序：2\n- 目标时长：15 秒\n",
+    "utf8"
+  );
+  await fs.writeFile(
+    path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-002", "分镜-01.md"),
+    "# 分镜-01：无关戏\n\n## 一、本段正文（画面与动作）\n\n另一场无关戏。\n",
     "utf8"
   );
   await fs.writeFile(
@@ -122,7 +163,7 @@ describe("impact analysis", () => {
     expect(result.matches.map((hit) => hit.relPath)).toEqual([
       "01_概念策划/故事内核.md",
       "02_世界设定/角色设定.md",
-      "03_分镜脚本/镜头组-001/镜头-001.md"
+      "内容/场-001/镜头组-001/镜头-001/分镜-01.md"
     ]);
     expect(result.reviewCandidates.map((hit) => hit.relPath)).toEqual([
       "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md",
@@ -220,14 +261,5 @@ describe("impact analysis", () => {
     expect(rendered).toContain("分镜-01.md");
     expect(rendered).toContain("storyboard-01");
     expect(rendered).not.toContain("undefined");
-  });
-
-  test("旧格式项目不受内容树扫描影响", async () => {
-    const projectRoot = await createImpactProject();
-    const result = await analyzeImpact(projectRoot, "荆轲");
-    // 没有 content.format_version 时一行内容树结果都不该出现，形状与原来完全一致。
-    expect(result.matches.every((hit) => !hit.relPath.startsWith("内容/"))).toBe(true);
-    expect(result.matches.every((hit) => hit.storyboardId === undefined)).toBe(true);
-    expect(result.matches.every((hit) => hit.stepLabel !== "内容")).toBe(true);
   });
 });

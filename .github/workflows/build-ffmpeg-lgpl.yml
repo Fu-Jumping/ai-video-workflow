@@ -1,0 +1,261 @@
+name: Build FFmpeg LGPL Win64
+
+on:
+  workflow_dispatch:
+    inputs:
+      ffmpeg_version:
+        description: "FFmpeg release version (exact matching source tarball will be archived)"
+        required: true
+        default: "7.1.1"
+      ffmpeg_source_sha256:
+        description: "SHA-256 of ffmpeg-<version>.tar.xz"
+        required: true
+        default: "733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1"
+      openh264_version:
+        description: "Cisco precompiled OpenH264 binary version"
+        required: true
+        default: "2.6.0"
+      openh264_dll_sha256:
+        description: "Expected SHA-256 of extracted Cisco openh264-<version>-win64.dll"
+        required: true
+        default: "2076cb5675ec6c1a4c70e7a2a322552f547b6eeed649d6dfcd9e02a543b24691"
+      noto_font_sha256:
+        description: "Expected SHA-256 of NotoSansCJKsc-Regular.otf (SIL OFL 1.1)"
+        required: true
+        default: "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"
+
+jobs:
+  build-ffmpeg-win64-lgpl:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 MINGW64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-nasm
+            mingw-w64-x86_64-yasm
+            mingw-w64-x86_64-tools
+            mingw-w64-x86_64-libass
+            mingw-w64-x86_64-freetype
+            mingw-w64-x86_64-fribidi
+            mingw-w64-x86_64-harfbuzz
+            mingw-w64-x86_64-libxml2
+            make
+            diffutils
+            bzip2
+            xz
+            tar
+
+      - name: Fetch and SHA-256 verify upstream FFmpeg source tarball and bundled assets
+        env:
+          FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
+          FFMPEG_SOURCE_SHA256: ${{ inputs.ffmpeg_source_sha256 }}
+          OPENH264_VERSION: ${{ inputs.openh264_version }}
+          OPENH264_DLL_SHA256: ${{ inputs.openh264_dll_sha256 }}
+          NOTO_FONT_SHA256: ${{ inputs.noto_font_sha256 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $work = Join-Path $env:RUNNER_TEMP "ffmpeg-lgpl-work"
+          $binDir = "apps/desktop/resources/ffmpeg/win32-x64/bin"
+          $fontsDir = "apps/desktop/resources/ffmpeg/win32-x64/fonts"
+          New-Item -ItemType Directory -Force -Path $work, $binDir, $fontsDir | Out-Null
+
+          function Assert-Sha256([string]$FilePath, [string]$ExpectedHash) {
+            $actual = (Get-FileHash -Path $FilePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $expected = $ExpectedHash.Trim().ToLowerInvariant()
+            if ($actual -ne $expected) {
+              throw "SHA-256 mismatch for ${FilePath}: expected=${expected}, actual=${actual}"
+            }
+          }
+
+          # 1. Exact FFmpeg source tarball (archived with release for LGPL 2.1 Section 6 compliance)
+          $ffmpegTarName = "ffmpeg-${FFMPEG_VERSION}.tar.xz"
+          $ffmpegTarPath = Join-Path $work $ffmpegTarName
+          & curl.exe -fsSL --retry 3 -o $ffmpegTarPath "https://ffmpeg.org/releases/${ffmpegTarName}"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download ${ffmpegTarName}" }
+          Assert-Sha256 $ffmpegTarPath $FFMPEG_SOURCE_SHA256
+
+          # 2. Cisco precompiled libopenh264 binary
+          # IMPORTANT: Always use Cisco's official precompiled binary from ciscobinary.openh264.org
+          # and NEVER rebuild libopenh264 from source, otherwise Cisco Binary License MPEG LA patent indemnification is forfeited.
+          $openh264DllName = "openh264-${OPENH264_VERSION}-win64.dll"
+          $openh264Bz2Path = Join-Path $work "${openh264DllName}.bz2"
+          & curl.exe -fsSL --retry 3 -o $openh264Bz2Path "https://ciscobinary.openh264.org/${openh264DllName}.bz2"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download Cisco ${openh264DllName}.bz2" }
+
+          # Also fetch matching upstream headers (for link-time declarations only; runtime stays Cisco binary)
+          $openh264SrcTar = Join-Path $work "openh264-${OPENH264_VERSION}.tar.gz"
+          & curl.exe -fsSL --retry 3 -o $openh264SrcTar "https://github.com/cisco/openh264/archive/refs/tags/v${OPENH264_VERSION}.tar.gz"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download OpenH264 v${OPENH264_VERSION} headers" }
+
+          # 3. Bundled SIL OFL 1.1 Chinese subtitle font
+          $notoPath = Join-Path $fontsDir "NotoSansCJKsc-Regular.otf"
+          & curl.exe -fsSL --retry 3 -o $notoPath "https://raw.githubusercontent.com/googlefonts/noto-cjk/cee7438f5f8e66397090d483c15275d1af3d87c7/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download NotoSansCJKsc-Regular.otf" }
+          Assert-Sha256 $notoPath $NOTO_FONT_SHA256
+
+      - name: Decompress Cisco OpenH264 DLL and verify SHA-256 + build slim pure LGPL shared FFmpeg
+        shell: msys2 {0}
+        env:
+          FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
+          OPENH264_VERSION: ${{ inputs.openh264_version }}
+          OPENH264_DLL_SHA256: ${{ inputs.openh264_dll_sha256 }}
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(cygpath -u "$RUNNER_TEMP")/ffmpeg-lgpl-work"
+          PREFIX_DIR="${WORK_DIR}/ffmpeg-dist"
+          OPENH264_PREFIX="${WORK_DIR}/openh264-sdk"
+          BIN_DEST="$(pwd)/apps/desktop/resources/ffmpeg/win32-x64/bin"
+          mkdir -p "${PREFIX_DIR}" "${OPENH264_PREFIX}/include/wels" "${OPENH264_PREFIX}/lib/pkgconfig" "${BIN_DEST}"
+
+          # Decompress Cisco precompiled DLL and check its SHA-256
+          DLL_NAME="openh264-${OPENH264_VERSION}-win64.dll"
+          bzip2 -dkf "${WORK_DIR}/${DLL_NAME}.bz2"
+          echo "${OPENH264_DLL_SHA256} *${WORK_DIR}/${DLL_NAME}" | sha256sum -c -
+          cp "${WORK_DIR}/${DLL_NAME}" "${BIN_DEST}/${DLL_NAME}"
+
+          # Generate MinGW import library (.dll.a) from Cisco's precompiled DLL + install official headers (NEVER compile libopenh264 from source)
+          tar -xzf "${WORK_DIR}/openh264-${OPENH264_VERSION}.tar.gz" -C "${WORK_DIR}"
+          cp "${WORK_DIR}/openh264-${OPENH264_VERSION}/codec/api/wels/"*.h "${OPENH264_PREFIX}/include/wels/"
+          gendef - "${WORK_DIR}/${DLL_NAME}" > "${WORK_DIR}/openh264.def"
+          dlltool -d "${WORK_DIR}/openh264.def" -l "${OPENH264_PREFIX}/lib/libopenh264.dll.a" -D "${DLL_NAME}"
+          cat > "${OPENH264_PREFIX}/lib/pkgconfig/openh264.pc" <<EOF
+          prefix=${OPENH264_PREFIX}
+          includedir=${OPENH264_PREFIX}/include
+          libdir=${OPENH264_PREFIX}/lib
+
+          Name: OpenH264
+          Description: Cisco precompiled OpenH264 binary linkage wrapper
+          Version: ${OPENH264_VERSION}
+          Libs: -L\${libdir} -lopenh264
+          Cflags: -I\${includedir}
+          EOF
+
+          export PKG_CONFIG_PATH="${OPENH264_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+
+          tar -xf "${WORK_DIR}/ffmpeg-${FFMPEG_VERSION}.tar.xz" -C "${WORK_DIR}"
+          cd "${WORK_DIR}/ffmpeg-${FFMPEG_VERSION}"
+
+          ./configure \
+            --prefix="${PREFIX_DIR}" \
+            --arch=x86_64 \
+            --target-os=mingw64 \
+            --disable-gpl \
+            --disable-nonfree \
+            --enable-shared \
+            --disable-static \
+            --disable-programs \
+            --enable-ffmpeg \
+            --disable-doc \
+            --disable-debug \
+            --disable-everything \
+            --enable-protocol=file,concat \
+            --enable-decoder=png,mjpeg,webp,h264,aac,mp3,pcm_s16le,pcm_f32le,pcm_u8 \
+            --enable-demuxer=mov,image2,concat,wav,mp3,aac \
+            --enable-parser=h264,aac,mpegaudio \
+            --enable-encoder=aac,h264_mf,libopenh264,png,mjpeg \
+            --enable-muxer=mp4,mov,wav \
+            --enable-bsf=aac_adtstoasc,h264_mp4toannexb \
+            --enable-filter=scale,crop,pad,fps,setsar,setdar,format,concat,subtitles,ass,apad,amix,aresample,aformat,anull,anullsrc,color,volume \
+            --enable-libopenh264 \
+            --enable-libass \
+            --enable-libfreetype \
+            --enable-libfribidi \
+            --enable-libharfbuzz \
+            --enable-libxml2 \
+            --extra-cflags="-I${OPENH264_PREFIX}/include" \
+            --extra-ldflags="-L${OPENH264_PREFIX}/lib"
+
+          make -j"$(nproc)"
+          make install
+
+          # Preserve original FFmpeg shared DLL names and collect required MSYS2 MINGW64 runtime/ass DLLs
+          cp "${PREFIX_DIR}/bin/ffmpeg.exe" "${BIN_DEST}/"
+          cp "${PREFIX_DIR}/bin/"*.dll "${BIN_DEST}/"
+
+          # Collect non-system MinGW64 DLL dependencies required by ffmpeg.exe and libass
+          for dep in $(ldd "${BIN_DEST}/ffmpeg.exe" "${BIN_DEST}/"av*.dll | awk '/\/mingw64\/bin\// {print $3}' | sort -u); do
+            cp -n "${dep}" "${BIN_DEST}/"
+          done
+
+          # Verify pure LGPL configuration and absence of GPL/nonfree codecs at runtime
+          BUILDCONF="$("${BIN_DEST}/ffmpeg.exe" -hide_banner -buildconf)"
+          ENCODERS="$("${BIN_DEST}/ffmpeg.exe" -hide_banner -encoders)"
+          echo "${BUILDCONF}"
+          if echo "${BUILDCONF}" | grep -qE -- '--enable-gpl|--enable-nonfree|--enable-libx264|--enable-libx265|--enable-libfdk'; then
+            echo "ERROR: Forbidden GPL/nonfree build flag detected" >&2
+            exit 1
+          fi
+          if echo "${ENCODERS}" | grep -qiE 'libx264|libx265|libfdk_aac'; then
+            echo "ERROR: Forbidden encoder detected in runtime output" >&2
+            exit 1
+          fi
+
+      - name: Write BUILD_CONFIG.txt manifest
+        env:
+          FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
+          FFMPEG_SOURCE_SHA256: ${{ inputs.ffmpeg_source_sha256 }}
+          OPENH264_VERSION: ${{ inputs.openh264_version }}
+          OPENH264_DLL_SHA256: ${{ inputs.openh264_dll_sha256 }}
+          NOTO_FONT_SHA256: ${{ inputs.noto_font_sha256 }}
+        run: |
+          $configPath = "apps/desktop/resources/ffmpeg/win32-x64/BUILD_CONFIG.txt"
+          $lines = @(
+            "COMPONENT=FFmpeg",
+            "FFMPEG_VERSION=$FFMPEG_VERSION",
+            "FFMPEG_SOURCE_URL=https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz",
+            "FFMPEG_SOURCE_SHA256=$FFMPEG_SOURCE_SHA256",
+            "LICENSE=LGPL-2.1-or-later",
+            "TARGET=win32-x64",
+            "STATUS=ci-built-shared-lgpl",
+            "CONFIGURE_FLAGS=--arch=x86_64 --target-os=mingw64 --disable-gpl --disable-nonfree --enable-shared --disable-static --disable-programs --enable-ffmpeg --disable-doc --disable-debug --disable-everything --enable-protocol=file,concat --enable-decoder=png,mjpeg,webp,h264,aac,mp3,pcm_s16le,pcm_f32le,pcm_u8 --enable-demuxer=mov,image2,concat,wav,mp3,aac --enable-parser=h264,aac,mpegaudio --enable-encoder=aac,h264_mf,libopenh264,png,mjpeg --enable-muxer=mp4,mov,wav --enable-bsf=aac_adtstoasc,h264_mp4toannexb --enable-filter=scale,crop,pad,fps,setsar,setdar,format,concat,subtitles,ass,apad,amix,aresample,aformat,anull,anullsrc,color,volume --enable-libopenh264 --enable-libass --enable-libfreetype --enable-libfribidi --enable-libharfbuzz --enable-libxml2",
+            "FONT_PROVIDER=DirectWrite",
+            "OPENH264_BINARY_SOURCE=https://ciscobinary.openh264.org/openh264-$OPENH264_VERSION-win64.dll.bz2",
+            "OPENH264_DLL_SHA256=$OPENH264_DLL_SHA256",
+            "OPENH264_LICENSE=BSD-2-Clause + Cisco Binary License (precompiled binary only)",
+            "BUNDLED_FONT_FILE=NotoSansCJKsc-Regular.otf",
+            "BUNDLED_FONT_LICENSE=SIL-OFL-1.1",
+            "BUNDLED_FONT_SHA256=$NOTO_FONT_SHA256",
+            "NOTES=Pure LGPL v2.1+ shared library build with GPL and nonfree components explicitly excluded via --disable-gpl --disable-nonfree. Original FFmpeg DLL filenames are preserved in bin/."
+          )
+          Set-Content -Path $configPath -Value ($lines -join "`n") -Encoding utf8
+
+      - name: Setup pnpm and Node.js
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies and package unpacked Windows app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm desktop:build
+          pnpm --filter avw-desktop exec electron-builder --win --dir --x64
+
+      - name: Run strict packaging audit (requiring FFmpeg binaries and fonts)
+        run: node apps/desktop/scripts/run-packaging-audit.mjs --dir apps/desktop/release/win-unpacked --require-ffmpeg-binaries
+
+      - name: Upload FFmpeg LGPL binaries, BUILD_CONFIG.txt, and matching source tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-win32-x64-lgpl-${{ inputs.ffmpeg_version }}
+          path: |
+            ${{ runner.temp }}/ffmpeg-lgpl-work/ffmpeg-${{ inputs.ffmpeg_version }}.tar.xz
+            apps/desktop/resources/ffmpeg/win32-x64/BUILD_CONFIG.txt
+            apps/desktop/resources/ffmpeg/win32-x64/bin/
+            apps/desktop/resources/ffmpeg/win32-x64/fonts/
+          if-no-files-found: error

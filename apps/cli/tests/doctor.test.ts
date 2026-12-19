@@ -371,4 +371,21 @@ describe("diagnoseProject", () => {
     expect(output).toContain("Step 5 Contract");
     expect(output).toContain("图片平台参数");
   });
+
+  test("suggests shot duration remediation aligned with 30s default creative cap and explicit max_shot_seconds up to 120s", async () => {
+    const output = await diagnoseProject({
+      issues: [
+        {
+          code: "invalid-shot-duration",
+          message: "镜头 shot-001 的目标时长 65 秒超过上限 60 秒。",
+          path: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md"
+        }
+      ]
+    });
+
+    expect(output).toContain("platforms.video.max_shot_seconds");
+    expect(output).toContain("默认 30 秒创作上限");
+    expect(output).toContain("最高 120 秒");
+    expect(output).not.toContain("硬上限 30 秒");
+  });
 });

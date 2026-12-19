@@ -1,0 +1,109 @@
+// 走法 2（先做前 2 条 -> .avw/batch-continuations.json 跨重启待续做清单）持久化管理。
+// - 全部生成（走法 1）上限 50 项；
+// - 先做前 2 条（走法 2）先把前 2 条入队，其余暂存待续做清单，重启后照样可「续做 2 条」/「其余全做」或改词刷新；
+// - 若前序已触发项存在失败或被标重看，自动标暂停并阻断继续续做，避免盲目继续烧额度。
+import { readFile } from "node:fs/promises";
+import { batchContinuationsPath } from "../persist/avw-paths.js";
+import { atomicWriteFile } from "../project/atomic-write.js";
+import { withProjectWriteLock } from "../project/project-write-lock.js";
+import type { BatchItem } from "./batch-authorization.js";
+import type { TaskInitiator } from "./types.js";
+
+export type ContinuationStatus = "active" | "paused" | "completed" | "cancelled";
+
+export interface ContinuationBatchRecord {
+  batchId: string;
+  mode: "all" | "first-two";
+  status: ContinuationStatus;
+  pausedReason?: string;
+  authorizedBy: string;
+  initiator: TaskInitiator;
+  conversationId?: string;
+  totalCount: number;
+  enqueuedTaskIds: string[];
+  remainingItems: BatchItem[];
+  concurrencyLimit: number;
+  pricingUpdatedAt?: string;
+  sourceFingerprint?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface ContinuationsStoreFile {
+  version: 1;
+  batches: ContinuationBatchRecord[];
+  updatedAt: string;
+}
+
+async function readStoreUnsafe(projectRoot: string): Promise<ContinuationsStoreFile> {
+  const filePath = batchContinuationsPath(projectRoot);
+  try {
+    const raw = await readFile(filePath, "utf8");
+    const parsed = JSON.parse(raw) as Partial<ContinuationsStoreFile>;
+    if (!Array.isArray(parsed?.batches)) {
+      return { version: 1, batches: [], updatedAt: new Date().toISOString() };
+    }
+    return {
+      version: 1,
+      batches: parsed.batches.filter((item): item is ContinuationBatchRecord => typeof item?.batchId === "string"),
+      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
+    };
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { version: 1, batches: [], updatedAt: new Date().toISOString() };
+    }
+    console.warn("[batch-continuations] 解析失败，已回退为空列表。", error);
+    return { version: 1, batches: [], updatedAt: new Date().toISOString() };
+  }
+}
+
+async function writeStoreUnsafe(projectRoot: string, batches: ContinuationBatchRecord[]): Promise<void> {
+  const payload: ContinuationsStoreFile = {
+    version: 1,
+    batches,
+    updatedAt: new Date().toISOString(),
+  };
+  await atomicWriteFile(batchContinuationsPath(projectRoot), `${JSON.stringify(payload, null, 2)}\n`, {
+    encoding: "utf8",
+    allowedRoot: projectRoot,
+  });
+}
+
+export async function listContinuationBatches(projectRoot: string): Promise<ContinuationBatchRecord[]> {
+  const store = await readStoreUnsafe(projectRoot);
+  return structuredClone(store.batches);
+}
+
+export async function getContinuationBatch(projectRoot: string, batchId: string): Promise<ContinuationBatchRecord | null> {
+  const store = await readStoreUnsafe(projectRoot);
+  const found = store.batches.find((entry) => entry.batchId === batchId);
+  return found === undefined ? null : structuredClone(found);
+}
+
+export async function upsertContinuationBatch(projectRoot: string, record: ContinuationBatchRecord): Promise<ContinuationBatchRecord> {
+  return withProjectWriteLock(projectRoot, async () => {
+    const store = await readStoreUnsafe(projectRoot);
+    const next = store.batches.filter((entry) => entry.batchId !== record.batchId);
+    next.push(structuredClone(record));
+    await writeStoreUnsafe(projectRoot, next);
+    return structuredClone(record);
+  });
+}
+
+export async function mutateContinuationBatch(
+  projectRoot: string,
+  batchId: string,
+  updater: (current: ContinuationBatchRecord) => ContinuationBatchRecord,
+): Promise<ContinuationBatchRecord | null> {
+  return withProjectWriteLock(projectRoot, async () => {
+    const store = await readStoreUnsafe(projectRoot);
+    const index = store.batches.findIndex((entry) => entry.batchId === batchId);
+    if (index < 0) return null;
+    const updated = updater(structuredClone(store.batches[index]!));
+    updated.updatedAt = new Date().toISOString();
+    const next = store.batches.slice();
+    next[index] = updated;
+    await writeStoreUnsafe(projectRoot, next);
+    return structuredClone(updated);
+  });
+}

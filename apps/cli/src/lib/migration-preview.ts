@@ -578,7 +578,7 @@ export async function applyMigration(projectRoot: string, preview: MigrationPrev
     const shotRelPath = path.posix.join(targetDirectory, `00_${shotDirectoryName}.md`);
     // 展示名与目标时长从旧文件带过来：总表与 04／05 执行文件都要用，丢了就只能显示编号和「—」。
     const legacyContent = legacyShotFile?.content ?? "";
-    const shotTitle = legacyShotTitle(legacyContent) ?? shot.storyboard?.[0]?.title ?? "";
+    const shotTitle = legacyShotTitle(legacyContent) ?? (shot.storyboard ? legacyShotTitle(shot.storyboard.content) : null) ?? "";
     const shotDuration = legacyTargetDuration(legacyContent);
     const shotContent = [
       `# 镜头 ${numeric}：${shotTitle}`.replace(/：$/u, ""),

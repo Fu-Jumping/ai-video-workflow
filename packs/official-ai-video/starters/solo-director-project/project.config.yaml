@@ -1,3 +1,5 @@
+formatVersion: 1
+minAppVersion: "0.1.0"
 pack: official-ai-video
 ide: codex
 platforms:
@@ -8,3 +10,5 @@ platforms:
 workflow:
   enhanced_flow:
     enabled: true
+content:
+  format_version: 1

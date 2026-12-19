@@ -1,10 +1,29 @@
 import fs from "fs-extra";
 import path from "node:path";
-import { STEP_DIR_BY_NUMBER } from "../constants.js";
+import {
+  DEFAULT_LIBTV_IMAGE_MODEL,
+  DEFAULT_LIBTV_VIDEO_MODEL,
+  STEP_DIR_BY_NUMBER,
+  TRANSITION_FRAMES_DIR
+} from "../constants.js";
 import { buildShotGraph, listStepMarkdownFiles } from "../shot-graph.js";
-import { declaredReferenceAssetTokens, extractReferenceAssets } from "../reference-assets.js";
+import { parseMediaFileName } from "../media-records.js";
+import {
+  declaredReferenceAssetTokens,
+  extractDeclaredTokenFileLinks,
+  extractReferenceAssets,
+  type ReferenceAssetKind
+} from "../reference-assets.js";
 import { readProjectConfig } from "../project-config.js";
-import type { LibTvAssetRef, LibTvKeyframeRef, LibTvVideoRef } from "./types.js";
+import { resolveLegacyVideoModelKey } from "./model-catalog.js";
+import type { LibTvAssetKind, LibTvAssetRef, LibTvKeyframeRef, LibTvVideoRef } from "./types.js";
+
+function toLibTvAssetKind(kind: ReferenceAssetKind): LibTvAssetKind {
+  if (kind === "character-triview" || kind === "scene-image" || kind === "prop-image" || kind === "transition-frame") {
+    return kind;
+  }
+  return "scene-image";
+}
 
 const ANCHOR_DIRS = [
   (root: string) => path.join(root, "assets", "anchors"),
@@ -15,7 +34,14 @@ const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"];
 
 function findByToken(root: string, token: string, kind: LibTvAssetRef["kind"]): string | undefined {
   const safeName = token.replace(/^@/, "").replace(/[\/:*?"<>|]/g, "_");
-  const subDir = kind === "character-triview" ? "characters" : "scenes";
+  const subDir =
+    kind === "character-triview"
+      ? "characters"
+      : kind === "scene-image"
+        ? "scenes"
+        : kind === "transition-frame"
+          ? "transitions"
+          : "props";
   for (const anchorRoot of ANCHOR_DIRS) {
     const base = anchorRoot(root);
     for (const ext of IMAGE_EXTENSIONS) {
@@ -25,51 +51,162 @@ function findByToken(root: string, token: string, kind: LibTvAssetRef["kind"]): 
       }
     }
   }
+  if (kind === "transition-frame") {
+    const transitionDir = path.join(root, ...TRANSITION_FRAMES_DIR.split("/"));
+    if (fs.existsSync(transitionDir)) {
+      for (const ext of IMAGE_EXTENSIONS) {
+        const direct = path.join(transitionDir, `${safeName}${ext}`);
+        if (fs.existsSync(direct)) {
+          return direct;
+        }
+      }
+      const baseName = safeName.endsWith("衔接帧") ? safeName.slice(0, -3).replace(/_+$/u, "") : safeName;
+      const entries = fs.readdirSync(transitionDir).sort();
+      for (let idx = entries.length - 1; idx >= 0; idx -= 1) {
+        const entry = entries[idx]!;
+        const ext = path.extname(entry).toLowerCase();
+        if (!IMAGE_EXTENSIONS.includes(ext)) continue;
+        const parsed = parseMediaFileName(entry);
+        if (parsed && parsed.objectId === baseName && (!parsed.purpose || parsed.purpose.endsWith("衔接帧"))) {
+          return path.join(transitionDir, entry);
+        }
+      }
+    }
+  }
   return undefined;
 }
 
 const DEFAULT_IMAGE_MODEL_MAP: Record<string, string> = {
   midjourney: "mj-v8.2",
-  "gpt-image-2": "lib-image-2"
+  "gpt-image-2": DEFAULT_LIBTV_IMAGE_MODEL,
+  openai: DEFAULT_LIBTV_IMAGE_MODEL
 };
 
 const DEFAULT_VIDEO_MODEL_MAP: Record<string, string> = {
-  seedance: "star-video2",
-  minimax: "MiniMax-Hailuo-H3"
+  seedance: DEFAULT_LIBTV_VIDEO_MODEL,
+  minimax: "MiniMax-Hailuo-H3",
+  veo: "kling-v4",
+  runway: "wanx3.0",
+  luma: "vidu-q4"
 };
 
 export async function resolveLibtvImageModel(projectRoot: string): Promise<string | undefined> {
   const { config } = await readProjectConfig(projectRoot);
   if (config?.libtv?.image_model) return config.libtv.image_model;
   const platform = config?.platforms.image.default;
-  return platform ? DEFAULT_IMAGE_MODEL_MAP[platform] : undefined;
+  return platform ? (DEFAULT_IMAGE_MODEL_MAP[platform] ?? DEFAULT_LIBTV_IMAGE_MODEL) : undefined;
 }
 
 export async function resolveLibtvVideoModel(projectRoot: string): Promise<string | undefined> {
   const { config } = await readProjectConfig(projectRoot);
-  if (config?.libtv?.video_model) return config.libtv.video_model;
+  if (config?.libtv?.video_model) return resolveLegacyVideoModelKey(config.libtv.video_model);
   const platform = config?.platforms.video.default;
-  return platform ? DEFAULT_VIDEO_MODEL_MAP[platform] : undefined;
+  return platform ? (DEFAULT_VIDEO_MODEL_MAP[platform] ?? DEFAULT_LIBTV_VIDEO_MODEL) : undefined;
 }
 
 export async function discoverAnchorAssets(projectRoot: string): Promise<LibTvAssetRef[]> {
-  const refs: LibTvAssetRef[] = [];
-  for (const file of ["角色设定.md", "场景设定.md"]) {
-    const filePath = path.join(projectRoot, STEP_DIR_BY_NUMBER[2], file);
-    if (!(await fs.pathExists(filePath))) {
-      continue;
+  const refsByToken = new Map<string, LibTvAssetRef>();
+  const registerRef = (ref: LibTvAssetRef): void => {
+    const existing = refsByToken.get(ref.token);
+    if (!existing) {
+      refsByToken.set(ref.token, ref);
+      return;
     }
-    const content = await fs.readFile(filePath, "utf8");
-    for (const token of declaredReferenceAssetTokens(content)) {
-      refs.push({
-        token: token.token,
-        name: token.name,
-        kind: token.kind,
-        localPath: findByToken(projectRoot, token.token, token.kind)
+    if (!existing.localPath && ref.localPath) {
+      existing.localPath = ref.localPath;
+    }
+  };
+
+  const step2DirPath = path.join(projectRoot, STEP_DIR_BY_NUMBER[2]);
+  if (await fs.pathExists(step2DirPath)) {
+    const files = (await fs.readdir(step2DirPath)).filter((name) => name.endsWith(".md")).sort();
+    for (const file of files) {
+      const filePath = path.join(step2DirPath, file);
+      const content = await fs.readFile(filePath, "utf8");
+      const step2Rel = path.posix.join(STEP_DIR_BY_NUMBER[2], file);
+      const linkedFiles = extractDeclaredTokenFileLinks(content, step2Rel);
+      for (const token of declaredReferenceAssetTokens(content)) {
+        const libtvKind = toLibTvAssetKind(token.kind);
+        let localPath = findByToken(projectRoot, token.token, libtvKind);
+        if (!localPath) {
+          const mediaRel = linkedFiles.get(token.token);
+          if (mediaRel) {
+            const candidate = path.join(projectRoot, ...mediaRel.split("/"));
+            if (fs.existsSync(candidate)) {
+              localPath = candidate;
+            }
+          }
+        }
+        registerRef({
+          token: token.token,
+          name: token.name,
+          kind: libtvKind,
+          localPath
+        });
+      }
+    }
+  }
+
+  const transitionDirPath = path.join(projectRoot, ...TRANSITION_FRAMES_DIR.split("/"));
+  if (await fs.pathExists(transitionDirPath)) {
+    const entries = (await fs.readdir(transitionDirPath, { withFileTypes: true }))
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+      .sort();
+
+    for (const file of entries.filter((name) => name.endsWith(".md"))) {
+      const filePath = path.join(transitionDirPath, file);
+      const content = await fs.readFile(filePath, "utf8");
+      const rel = path.posix.join(TRANSITION_FRAMES_DIR, file);
+      const linkedFiles = extractDeclaredTokenFileLinks(content, rel);
+      const discovered = [
+        ...declaredReferenceAssetTokens(content),
+        ...extractReferenceAssets(content, { step: 5 }).filter((item) => item.kind === "transition-frame")
+      ];
+      for (const token of discovered) {
+        const libtvKind = toLibTvAssetKind(token.kind);
+        let localPath = findByToken(projectRoot, token.token, libtvKind);
+        if (!localPath) {
+          const mediaRel = linkedFiles.get(token.token);
+          if (mediaRel) {
+            const candidate = path.join(projectRoot, ...mediaRel.split("/"));
+            if (fs.existsSync(candidate)) {
+              localPath = candidate;
+            }
+          }
+        }
+        registerRef({
+          token: token.token,
+          name: token.name,
+          kind: libtvKind,
+          localPath
+        });
+      }
+    }
+
+    for (const imageFile of entries) {
+      const ext = path.extname(imageFile).toLowerCase();
+      if (!IMAGE_EXTENSIONS.includes(ext)) continue;
+      const absPath = path.join(transitionDirPath, imageFile);
+      const parsed = parseMediaFileName(imageFile);
+      let name: string;
+      if (parsed) {
+        name = parsed.objectId;
+      } else {
+        const stem = path.basename(imageFile, path.extname(imageFile)).replace(/^@/u, "");
+        name = stem.endsWith("衔接帧") ? stem.slice(0, -3).replace(/_+$/u, "") || stem : stem;
+      }
+      const token = `@${name}衔接帧`;
+      registerRef({
+        token,
+        name,
+        kind: "transition-frame",
+        localPath: absPath
       });
     }
   }
-  return refs.sort((a, b) => a.token.localeCompare(b.token, "zh-CN"));
+
+  return [...refsByToken.values()].sort((a, b) => a.token.localeCompare(b.token, "zh-CN"));
 }
 
 function extractCopyablePrompt(content: string): string {
@@ -89,8 +226,10 @@ function parseKeyframeId(fileName: string): string | undefined {
 }
 
 function parseShotId(fileName: string): string | undefined {
-  const match = fileName.match(/(?:镜头|shot)[-_ ]?(\d+)/iu);
-  return match ? `shot-${Number.parseInt(match[1], 10).toString().padStart(3, "0")}` : undefined;
+  const match = fileName.match(/(?:镜头|shot)[-_ ]?(\d+)([a-z]?)/iu);
+  return match
+    ? `shot-${Number.parseInt(match[1], 10).toString().padStart(3, "0")}${(match[2] ?? "").toLowerCase()}`
+    : undefined;
 }
 
 function parseGroupId(relPath: string): string | undefined {
