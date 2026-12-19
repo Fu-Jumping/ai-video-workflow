@@ -24,12 +24,13 @@ export function renderFcp7Xml(params: {
 }): string {
   const { name, fps, aspectRatio, clips } = params;
   const { width, height } = resolveAspectRatioDimensions(aspectRatio);
-  const totalFrames = clips.reduce((acc, c) => acc + Math.max(1, Math.round(c.effectiveSeconds * fps)), 0);
+  let cursorFrame = 0;
 
   const clipItems = clips.map((clip) => {
-    const startFrame = Math.round(clip.startSeconds * fps);
+    const startFrame = cursorFrame;
     const durFrames = Math.max(1, Math.round(clip.effectiveSeconds * fps));
     const endFrame = startFrame + durFrames;
+    cursorFrame = endFrame;
     const inFrame = Math.round(clip.trimStartSeconds * fps);
     const outFrame = inFrame + durFrames;
     const sourceFrames = Math.max(outFrame, Math.round((clip.sourceDurationSeconds ?? clip.effectiveSeconds) * fps));
@@ -55,6 +56,8 @@ export function renderFcp7Xml(params: {
       `          </clipitem>`,
     ].join("\n");
   });
+
+  const totalFrames = cursorFrame;
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',

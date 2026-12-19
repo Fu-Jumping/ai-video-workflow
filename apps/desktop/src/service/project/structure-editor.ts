@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
@@ -141,6 +141,7 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
         await save();
         return receipt;
       }
+      const realRoot = await realpath(root);
       const expected = new Map(plan.map((change) => [change.relPath, change.before]));
       for (const [index, change] of plan.entries()) {
         const file = receipt.files[index]!;
@@ -149,7 +150,7 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
           await hooks.beforeWrite?.(change.relPath);
           const destination = await structureStorePath(root, change.relPath);
           if (change.after === null) await unlink(destination);
-          else await atomicWriteFile(destination, change.after, { allowedRoot: root });
+          else await atomicWriteFile(destination, change.after, { allowedRoot: realRoot });
           await hooks.afterWrite?.(change.relPath);
           if (await readOptional(root, change.relPath) !== change.after) throw new Error("写后文件校验不一致。");
           expected.set(change.relPath, change.after);
@@ -249,6 +250,7 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
         await saveStructureReceipt(root, receipt);
         return receipt;
       }
+      const realRoot = await realpath(root);
       for (const [index, file] of records.entries()) {
         const step = steps[index]!;
         if (!ready.includes(file.relPath)) { step.status = "unchanged"; continue; }
@@ -256,7 +258,7 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
           const destination = await structureStorePath(root, file.relPath);
           const before = backups.get(file.relPath);
           if (before === undefined) await unlink(destination);
-          else await atomicWriteFile(destination, before, { allowedRoot: root });
+          else await atomicWriteFile(destination, before, { allowedRoot: realRoot });
           const actual = await readOptional(root, file.relPath);
           if ((actual === null ? null : structureHash(actual)) !== file.beforeSha256) throw new Error("恢复后文件指纹不一致。 ");
           step.status = "restored";

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 
@@ -522,6 +522,7 @@ export async function saveStoryboard(projectRoot: string, snapshot: ProjectSnaps
         await save();
         throw new StoryboardEditError("storyboard-projection-dirty", receipt.error);
       }
+      const realRoot = await realpath(root);
       try {
         await save();
         const backupDirectory = receipt.backupDirectory!;
@@ -529,7 +530,7 @@ export async function saveStoryboard(projectRoot: string, snapshot: ProjectSnaps
           const backupRel = `${backupDirectory}/${change.relPath}`;
           const backupAbs = await structureStorePath(root, backupRel);
           await mkdir(path.dirname(backupAbs), { recursive: true });
-          await atomicWriteFile(backupAbs, change.before, { allowedRoot: root });
+          await atomicWriteFile(backupAbs, change.before, { allowedRoot: realRoot });
           if (structureHash(await readFile(backupAbs, "utf8")) !== structureHash(change.before)) throw new Error(`备份校验失败：${change.relPath}`);
         }
       } catch (error: unknown) {
@@ -548,7 +549,7 @@ export async function saveStoryboard(projectRoot: string, snapshot: ProjectSnaps
           if (structureHash(current) !== file.beforeSha256) {
             throw new StoryboardEditError("storyboard-stale", `${change.relPath} 在备份后被外部修改；已保留外部内容，本次未写入这个文件。`);
           }
-          await atomicWriteFile(destination, change.after, { allowedRoot: root });
+          await atomicWriteFile(destination, change.after, { allowedRoot: realRoot });
           if (structureHash(await readFile(destination, "utf8")) !== file.afterSha256) throw new Error("写后文件校验不一致。");
           file.status = "written";
           await save();
@@ -829,9 +830,10 @@ export async function resolveDanglingSettingRef(
       { allowedRoot: root },
     );
 
+    const realRoot = await realpath(root);
     for (const item of pendingWrites) {
       const dest = await structureStorePath(root, item.relPath);
-      await atomicWriteFile(dest, item.after, { allowedRoot: root });
+      await atomicWriteFile(dest, item.after, { allowedRoot: realRoot });
     }
 
     if (pendingWrites.length > 0 || input.action === "create-setting") {
@@ -1086,9 +1088,10 @@ export async function updateShotSettingRef(
         { allowedRoot: root },
       );
 
+      const realRoot = await realpath(root);
       for (const item of pendingWrites) {
         const dest = await structureStorePath(root, item.relPath);
-        await atomicWriteFile(dest, item.after, { allowedRoot: root });
+        await atomicWriteFile(dest, item.after, { allowedRoot: realRoot });
       }
       const assembled = await assembleContentTree(root);
       await syncBaselineAfterDesktopWrite(root, [

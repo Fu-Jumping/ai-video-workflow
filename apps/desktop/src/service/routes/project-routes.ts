@@ -575,10 +575,11 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
             position = content.indexOf(candidate.oldText, position + 1);
             if (position < 0) throw new Error(`${candidate.relPath} 中找不到第 ${candidate.occurrence + 1} 处引用 ${candidate.oldText}`);
           }
-          const lineStart = content.lastIndexOf("\n", position - 1) + 1;
-          const lineEnd = content.indexOf("\n", position);
+          const lineStart = position === 0 ? 0 : content.lastIndexOf("\n", position - 1) + 1;
+          const lineEnd = content.indexOf("\n", position + candidate.oldText.length);
           anchorText = content.slice(lineStart, lineEnd < 0 ? content.length : lineEnd);
-          replacement = anchorText.replace(candidate.oldText, candidate.newText);
+          const relPos = position - lineStart;
+          replacement = anchorText.slice(0, relPos) + candidate.newText + anchorText.slice(relPos + candidate.oldText.length);
         }
         const first = content.indexOf(anchorText);
         if (first < 0 || content.indexOf(anchorText, first + 1) >= 0) {

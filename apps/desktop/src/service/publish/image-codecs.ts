@@ -614,10 +614,12 @@ function readVp8lHuffmanCode(reader: Vp8lBitReader, alphabetSize: number): Vp8lH
       return { singleSymbol: sym0, codes: new Map(), maxLen: 0, byLen: [] };
     }
     const sym1 = reader.readBits(8);
-    const lengths = new Int32Array(Math.max(alphabetSize, Math.max(sym0, sym1) + 1));
-    lengths[sym0] = 1;
-    lengths[sym1] = 1;
-    return buildVp8lHuffmanFromLengths(lengths);
+    // RFC 9649 §3.5.2.1: 2-symbol simple Huffman code always assigns bit 0 -> sym0, bit 1 -> sym1.
+    return {
+      codes: new Map(),
+      maxLen: 1,
+      byLen: [new Map(), new Map([[0, sym0], [1, sym1]])],
+    };
   }
 
   const numCodeLengthCodes = reader.readBits(4) + 4;
@@ -1432,6 +1434,7 @@ function vp8DecodeTokens(
   let i = startCoeff;
   let ctx = initCtx;
   let skipEob = false;
+  let hasNonZero = 0;
   while (i < 16) {
     const band = VP8_COEFF_BANDS[i]!;
     const p = probs[band]![ctx]!;
@@ -1478,58 +1481,347 @@ function vp8DecodeTokens(
     const signed = sign ? -absVal : absVal;
     const q = i === 0 ? dcQ : acQ;
     coeffs[VP8_ZIGZAG[i]!] = signed * q;
+    hasNonZero = 1;
     i += 1;
   }
-  return i > startCoeff ? 1 : 0;
+  return hasNonZero;
 }
 
-const VP8_B_MODES_PROBS = [
-  148, 128, 134, 152, 136, 140, 148, 158, 140,
-];
-const VP8_B_MODES_TREE = [-0, 2, -1, 4, -2, 6, -3, 8, -4, 10, -5, 12, -6, 14, -7, 16, -8, -9];
+/** RFC 6386 §11.3 / libvpx vp8_bmode_tree */
+const VP8_B_MODES_TREE = [-0, 2, -1, 4, -2, 6, 8, 12, -3, 10, -5, -6, -4, 14, -7, 16, -8, -9];
 
-function vp8PredictB4x4(plane: Uint8Array, stride: number, x: number, y: number, mode: number): void {
-  if (mode <= 3) {
-    // 0=B_DC_PRED, 1=B_TM_PRED, 2=B_VE_PRED, 3=B_HE_PRED
-    vp8PredictBlock(plane, stride, x, y, 4, mode === 0 ? 0 : mode === 1 ? 3 : mode === 2 ? 1 : 2);
-    return;
-  }
+/** RFC 6386 §11.3 / libvpx vp8/common/vp8_entropymodedata.h vp8_kf_bmode_prob (10×10×9 = 900 entries). */
+const VP8_KF_B_MODE_PROBS: readonly (readonly (readonly number[])[])[] = [
+  [
+    [231, 120, 48, 89, 115, 113, 120, 152, 112],
+    [152, 179, 64, 126, 170, 118, 46, 70, 95],
+    [175, 69, 143, 80, 85, 82, 72, 155, 103],
+    [56, 58, 10, 171, 218, 189, 17, 13, 152],
+    [144, 71, 10, 38, 171, 213, 144, 34, 26],
+    [114, 26, 17, 163, 44, 195, 21, 10, 173],
+    [121, 24, 80, 195, 26, 62, 44, 64, 85],
+    [170, 46, 55, 19, 136, 160, 33, 206, 71],
+    [63, 20, 8, 114, 114, 208, 12, 9, 226],
+    [81, 40, 11, 96, 182, 84, 29, 16, 36],
+  ],
+  [
+    [134, 183, 89, 137, 98, 101, 106, 165, 148],
+    [72, 187, 100, 130, 157, 111, 32, 75, 80],
+    [66, 102, 167, 99, 74, 62, 40, 234, 128],
+    [41, 53, 9, 178, 241, 141, 26, 8, 107],
+    [104, 79, 12, 27, 217, 255, 87, 17, 7],
+    [74, 43, 26, 146, 73, 166, 49, 23, 157],
+    [65, 38, 105, 160, 51, 52, 31, 115, 128],
+    [87, 68, 71, 44, 114, 51, 15, 186, 23],
+    [47, 41, 14, 110, 182, 183, 21, 17, 194],
+    [66, 45, 25, 102, 197, 189, 23, 18, 22],
+  ],
+  [
+    [88, 88, 147, 150, 42, 46, 45, 196, 205],
+    [43, 97, 183, 117, 85, 38, 35, 179, 61],
+    [39, 53, 200, 87, 26, 21, 43, 232, 171],
+    [56, 34, 51, 104, 114, 102, 29, 93, 77],
+    [107, 54, 32, 26, 51, 1, 81, 43, 31],
+    [39, 28, 85, 171, 58, 165, 90, 98, 64],
+    [34, 22, 116, 206, 23, 34, 43, 166, 73],
+    [68, 25, 106, 22, 64, 171, 36, 225, 114],
+    [34, 19, 21, 102, 132, 188, 16, 76, 124],
+    [62, 18, 78, 95, 85, 57, 50, 48, 51],
+  ],
+  [
+    [193, 101, 35, 159, 215, 111, 89, 46, 111],
+    [60, 148, 31, 172, 219, 228, 21, 18, 111],
+    [112, 113, 77, 85, 179, 255, 38, 120, 114],
+    [40, 42, 1, 196, 245, 209, 10, 25, 109],
+    [100, 80, 8, 43, 154, 1, 51, 26, 71],
+    [88, 43, 29, 140, 166, 213, 37, 43, 154],
+    [61, 63, 30, 155, 67, 45, 68, 1, 209],
+    [142, 78, 78, 16, 255, 128, 34, 197, 171],
+    [41, 40, 5, 102, 211, 183, 4, 1, 221],
+    [51, 50, 17, 168, 209, 192, 23, 25, 82],
+  ],
+  [
+    [125, 98, 42, 88, 104, 85, 117, 175, 82],
+    [95, 84, 53, 89, 128, 100, 113, 101, 45],
+    [75, 79, 123, 47, 51, 128, 81, 171, 1],
+    [57, 17, 5, 71, 102, 57, 53, 41, 49],
+    [115, 21, 2, 10, 102, 255, 166, 23, 6],
+    [38, 33, 13, 121, 57, 73, 26, 1, 85],
+    [41, 10, 67, 138, 77, 110, 90, 47, 114],
+    [101, 29, 16, 10, 85, 128, 101, 196, 26],
+    [57, 18, 10, 102, 102, 213, 34, 20, 43],
+    [117, 20, 15, 36, 163, 128, 68, 1, 26],
+  ],
+  [
+    [138, 31, 36, 171, 27, 166, 38, 44, 229],
+    [67, 87, 58, 169, 82, 115, 26, 59, 179],
+    [63, 59, 90, 180, 59, 166, 93, 73, 154],
+    [40, 40, 21, 116, 143, 209, 34, 39, 175],
+    [57, 46, 22, 24, 128, 1, 54, 17, 37],
+    [47, 15, 16, 183, 34, 223, 49, 45, 183],
+    [46, 17, 33, 183, 6, 98, 15, 32, 183],
+    [65, 32, 73, 115, 28, 128, 23, 128, 205],
+    [40, 3, 9, 115, 51, 192, 18, 6, 223],
+    [87, 37, 9, 115, 59, 77, 64, 21, 47],
+  ],
+  [
+    [104, 55, 44, 218, 9, 54, 53, 130, 226],
+    [64, 90, 70, 205, 40, 41, 23, 26, 57],
+    [54, 57, 112, 184, 5, 41, 38, 166, 213],
+    [30, 34, 26, 133, 152, 116, 10, 32, 134],
+    [75, 32, 12, 51, 192, 255, 160, 43, 51],
+    [39, 19, 53, 221, 26, 114, 32, 73, 255],
+    [31, 9, 65, 234, 2, 15, 1, 118, 73],
+    [88, 31, 35, 67, 102, 85, 55, 186, 85],
+    [56, 21, 23, 111, 59, 205, 45, 37, 192],
+    [55, 38, 70, 124, 73, 102, 1, 34, 98],
+  ],
+  [
+    [102, 61, 71, 37, 34, 53, 31, 243, 192],
+    [69, 60, 71, 38, 73, 119, 28, 222, 37],
+    [68, 45, 128, 34, 1, 47, 11, 245, 171],
+    [62, 17, 19, 70, 146, 85, 55, 62, 70],
+    [75, 15, 9, 9, 64, 255, 184, 119, 16],
+    [37, 43, 37, 154, 100, 163, 85, 160, 1],
+    [63, 9, 92, 136, 28, 64, 32, 201, 85],
+    [86, 6, 28, 5, 64, 255, 25, 248, 1],
+    [56, 8, 17, 132, 137, 255, 55, 116, 128],
+    [58, 15, 20, 82, 135, 57, 26, 121, 40],
+  ],
+  [
+    [164, 50, 31, 137, 154, 133, 25, 35, 218],
+    [51, 103, 44, 131, 131, 123, 31, 6, 158],
+    [86, 40, 64, 135, 148, 224, 45, 183, 128],
+    [22, 26, 17, 131, 240, 154, 14, 1, 209],
+    [83, 12, 13, 54, 192, 255, 68, 47, 28],
+    [45, 16, 21, 91, 64, 222, 7, 1, 197],
+    [56, 21, 39, 155, 60, 138, 23, 102, 213],
+    [85, 26, 85, 85, 128, 128, 32, 146, 171],
+    [18, 11, 7, 63, 144, 171, 4, 4, 246],
+    [35, 27, 10, 146, 174, 171, 12, 26, 128],
+  ],
+  [
+    [190, 80, 35, 99, 180, 80, 126, 54, 45],
+    [85, 126, 47, 87, 176, 51, 41, 20, 32],
+    [101, 75, 128, 139, 118, 146, 116, 128, 85],
+    [56, 41, 15, 176, 236, 85, 37, 9, 62],
+    [146, 36, 19, 30, 171, 255, 97, 27, 20],
+    [71, 30, 17, 119, 118, 255, 17, 18, 138],
+    [101, 38, 60, 138, 55, 70, 43, 26, 142],
+    [138, 45, 61, 62, 219, 1, 81, 188, 64],
+    [32, 41, 20, 117, 151, 142, 20, 21, 163],
+    [112, 19, 12, 61, 195, 128, 48, 4, 24],
+  ],
+];
+
+function vp8Avg3(a: number, b: number, c: number): number {
+  return (a + 2 * b + c + 2) >> 2;
+}
+
+function vp8Avg2(a: number, b: number): number {
+  return (a + b + 1) >> 1;
+}
+
+function vp8PredictB4x4(
+  plane: Uint8Array,
+  stride: number,
+  x: number,
+  y: number,
+  mode: number,
+  mbX: number,
+  mbY: number,
+  mx: number,
+  my: number,
+  mbW: number,
+): void {
   const hasTop = y > 0;
   const hasLeft = x > 0;
-  const A = hasTop ? [0, 1, 2, 3].map((i) => plane[(y - 1) * stride + x + i]!) : [127, 127, 127, 127];
-  const L = hasLeft ? [0, 1, 2, 3].map((i) => plane[(y + i) * stride + x - 1]!) : [129, 129, 129, 129];
-  const P = hasTop && hasLeft ? plane[(y - 1) * stride + x - 1]! : 128;
-  const E = (c: number) => plane[(y - 1) * stride + Math.min(stride - 1, x + c)] ?? A[3]!;
-  // For directional modes 4..9 use nearest neighbor / simple average fallback per RFC 6386
-  const topExt = [A[0]!, A[1]!, A[2]!, A[3]!, hasTop ? E(4) : 127, hasTop ? E(5) : 127, hasTop ? E(6) : 127, hasTop ? E(7) : 127];
-  for (let r = 0; r < 4; r += 1) {
-    for (let c = 0; c < 4; c += 1) {
-      let v = 128;
-      if (mode === 4) {
-        // B_LD_PRED
-        const idx = r + c;
-        v = (topExt[idx]! + 2 * topExt[idx + 1]! + topExt[idx + 2]! + 2) >> 2;
-      } else if (mode === 5) {
-        // B_RD_PRED
-        const d = c - r;
-        v = d > 0 ? (d === 1 ? (P + 2 * A[0]! + A[1]! + 2) >> 2 : (A[d - 2]! + 2 * A[d - 1]! + A[d]! + 2) >> 2)
-          : d === 0 ? (L[0]! + 2 * P + A[0]! + 2) >> 2
-            : (r - c === 1 ? (L[1]! + 2 * L[0]! + P + 2) >> 2 : (L[r - c]! + 2 * L[r - c - 1]! + L[r - c - 2]! + 2) >> 2);
-      } else if (mode === 6) {
-        // B_VR_PRED
-        const z = 2 * c - r;
-        v = z >= 0 ? ((z & 1) === 0 ? (A[z >> 1]! + A[(z >> 1) + 1]! + 1) >> 1 : A[c - (r >> 1)]!) : L[Math.min(3, r - 2 * c)]!;
-      } else if (mode === 7) {
-        // B_VL_PRED
-        v = (topExt[c + (r >> 1)]! + topExt[c + (r >> 1) + 1]! + 1) >> 1;
-      } else if (mode === 8) {
-        // B_HD_PRED
-        v = L[Math.min(3, r)]!;
+  const a0 = hasTop ? plane[(y - 1) * stride + x]! : 127;
+  const a1 = hasTop ? plane[(y - 1) * stride + x + 1]! : 127;
+  const a2 = hasTop ? plane[(y - 1) * stride + x + 2]! : 127;
+  const a3 = hasTop ? plane[(y - 1) * stride + x + 3]! : 127;
+  let a4 = 127;
+  let a5 = 127;
+  let a6 = 127;
+  let a7 = 127;
+  if (x === mbX + 12) {
+    // RFC 6386 §12.3: right-edge subblocks (3, 7, 11, 15) reuse the MB top-right row (pxY - 1).
+    if (my > 0) {
+      const trRow = (mbY - 1) * stride;
+      if (mx === mbW - 1) {
+        const edge = plane[trRow + mbX + 15]!;
+        a4 = edge;
+        a5 = edge;
+        a6 = edge;
+        a7 = edge;
       } else {
-        // B_HU_PRED
-        v = L[Math.min(3, r + (c >> 1))]!;
+        a4 = plane[trRow + mbX + 16]!;
+        a5 = plane[trRow + mbX + 17]!;
+        a6 = plane[trRow + mbX + 18]!;
+        a7 = plane[trRow + mbX + 19]!;
       }
-      plane[(y + r) * stride + x + c] = clampByte(v);
+    }
+  } else if (hasTop) {
+    const row = (y - 1) * stride;
+    a4 = plane[row + x + 4]!;
+    a5 = plane[row + x + 5]!;
+    a6 = plane[row + x + 6]!;
+    a7 = plane[row + x + 7]!;
+  }
+  const l0 = hasLeft ? plane[y * stride + x - 1]! : 129;
+  const l1 = hasLeft ? plane[(y + 1) * stride + x - 1]! : 129;
+  const l2 = hasLeft ? plane[(y + 2) * stride + x - 1]! : 129;
+  const l3 = hasLeft ? plane[(y + 3) * stride + x - 1]! : 129;
+  const p = !hasTop ? 127 : !hasLeft ? 129 : plane[(y - 1) * stride + x - 1]!;
+
+  const r0 = y * stride + x;
+  const r1 = r0 + stride;
+  const r2 = r1 + stride;
+  const r3 = r2 + stride;
+
+  switch (mode) {
+    case 0: {
+      // B_DC_PRED
+      const dc = (a0 + a1 + a2 + a3 + l0 + l1 + l2 + l3 + 4) >> 3;
+      plane.fill(dc, r0, r0 + 4);
+      plane.fill(dc, r1, r1 + 4);
+      plane.fill(dc, r2, r2 + 4);
+      plane.fill(dc, r3, r3 + 4);
+      break;
+    }
+    case 1: {
+      // B_TM_PRED
+      const ls = [l0, l1, l2, l3];
+      const as = [a0, a1, a2, a3];
+      for (let r = 0; r < 4; r += 1) {
+        const off = r0 + r * stride;
+        const lv = ls[r]!;
+        for (let c = 0; c < 4; c += 1) {
+          plane[off + c] = clampByte(lv + as[c]! - p);
+        }
+      }
+      break;
+    }
+    case 2: {
+      // B_VE_PRED
+      const v0 = vp8Avg3(p, a0, a1);
+      const v1 = vp8Avg3(a0, a1, a2);
+      const v2 = vp8Avg3(a1, a2, a3);
+      const v3 = vp8Avg3(a2, a3, a4);
+      for (const off of [r0, r1, r2, r3]) {
+        plane[off] = v0;
+        plane[off + 1] = v1;
+        plane[off + 2] = v2;
+        plane[off + 3] = v3;
+      }
+      break;
+    }
+    case 3: {
+      // B_HE_PRED
+      plane.fill(vp8Avg3(p, l0, l1), r0, r0 + 4);
+      plane.fill(vp8Avg3(l0, l1, l2), r1, r1 + 4);
+      plane.fill(vp8Avg3(l1, l2, l3), r2, r2 + 4);
+      plane.fill(vp8Avg3(l2, l3, l3), r3, r3 + 4);
+      break;
+    }
+    case 4: {
+      // B_LD_PRED
+      const p0 = vp8Avg3(a0, a1, a2);
+      const p1 = vp8Avg3(a1, a2, a3);
+      const p2 = vp8Avg3(a2, a3, a4);
+      const p3 = vp8Avg3(a3, a4, a5);
+      const p4 = vp8Avg3(a4, a5, a6);
+      const p5 = vp8Avg3(a5, a6, a7);
+      const p6 = vp8Avg3(a6, a7, a7);
+      plane[r0] = p0; plane[r0 + 1] = p1; plane[r0 + 2] = p2; plane[r0 + 3] = p3;
+      plane[r1] = p1; plane[r1 + 1] = p2; plane[r1 + 2] = p3; plane[r1 + 3] = p4;
+      plane[r2] = p2; plane[r2 + 1] = p3; plane[r2 + 2] = p4; plane[r2 + 3] = p5;
+      plane[r3] = p3; plane[r3 + 1] = p4; plane[r3 + 2] = p5; plane[r3 + 3] = p6;
+      break;
+    }
+    case 5: {
+      // B_RD_PRED
+      const p0 = vp8Avg3(l0, p, a0);
+      const p1 = vp8Avg3(p, a0, a1);
+      const p2 = vp8Avg3(a0, a1, a2);
+      const p3 = vp8Avg3(a1, a2, a3);
+      const p4 = vp8Avg3(l1, l0, p);
+      const p5 = vp8Avg3(l2, l1, l0);
+      const p6 = vp8Avg3(l3, l2, l1);
+      plane[r0] = p0; plane[r0 + 1] = p1; plane[r0 + 2] = p2; plane[r0 + 3] = p3;
+      plane[r1] = p4; plane[r1 + 1] = p0; plane[r1 + 2] = p1; plane[r1 + 3] = p2;
+      plane[r2] = p5; plane[r2 + 1] = p4; plane[r2 + 2] = p0; plane[r2 + 3] = p1;
+      plane[r3] = p6; plane[r3 + 1] = p5; plane[r3 + 2] = p4; plane[r3 + 3] = p0;
+      break;
+    }
+    case 6: {
+      // B_VR_PRED
+      const p0 = vp8Avg2(p, a0);
+      const p1 = vp8Avg2(a0, a1);
+      const p2 = vp8Avg2(a1, a2);
+      const p3 = vp8Avg2(a2, a3);
+      const p4 = vp8Avg3(l0, p, a0);
+      const p5 = vp8Avg3(p, a0, a1);
+      const p6 = vp8Avg3(a0, a1, a2);
+      const p7 = vp8Avg3(a1, a2, a3);
+      const p8 = vp8Avg3(l1, l0, p);
+      const p9 = vp8Avg3(l2, l1, l0);
+      plane[r0] = p0; plane[r0 + 1] = p1; plane[r0 + 2] = p2; plane[r0 + 3] = p3;
+      plane[r1] = p4; plane[r1 + 1] = p5; plane[r1 + 2] = p6; plane[r1 + 3] = p7;
+      plane[r2] = p8; plane[r2 + 1] = p0; plane[r2 + 2] = p1; plane[r2 + 3] = p2;
+      plane[r3] = p9; plane[r3 + 1] = p4; plane[r3 + 2] = p5; plane[r3 + 3] = p6;
+      break;
+    }
+    case 7: {
+      // B_VL_PRED
+      const p0 = vp8Avg2(a0, a1);
+      const p1 = vp8Avg2(a1, a2);
+      const p2 = vp8Avg2(a2, a3);
+      const p3 = vp8Avg2(a3, a4);
+      const p4 = vp8Avg3(a0, a1, a2);
+      const p5 = vp8Avg3(a1, a2, a3);
+      const p6 = vp8Avg3(a2, a3, a4);
+      const p7 = vp8Avg3(a3, a4, a5);
+      const p8 = vp8Avg3(a4, a5, a6);
+      const p9 = vp8Avg3(a5, a6, a7);
+      plane[r0] = p0; plane[r0 + 1] = p1; plane[r0 + 2] = p2; plane[r0 + 3] = p3;
+      plane[r1] = p4; plane[r1 + 1] = p5; plane[r1 + 2] = p6; plane[r1 + 3] = p7;
+      plane[r2] = p1; plane[r2 + 1] = p2; plane[r2 + 2] = p3; plane[r2 + 3] = p8;
+      plane[r3] = p5; plane[r3 + 1] = p6; plane[r3 + 2] = p7; plane[r3 + 3] = p9;
+      break;
+    }
+    case 8: {
+      // B_HD_PRED
+      const p0 = vp8Avg2(l0, p);
+      const p1 = vp8Avg3(l0, p, a0);
+      const p2 = vp8Avg3(p, a0, a1);
+      const p3 = vp8Avg3(a0, a1, a2);
+      const p4 = vp8Avg2(l1, l0);
+      const p5 = vp8Avg3(l1, l0, p);
+      const p6 = vp8Avg2(l2, l1);
+      const p7 = vp8Avg3(l2, l1, l0);
+      const p8 = vp8Avg2(l3, l2);
+      const p9 = vp8Avg3(l3, l2, l1);
+      plane[r0] = p0; plane[r0 + 1] = p1; plane[r0 + 2] = p2; plane[r0 + 3] = p3;
+      plane[r1] = p4; plane[r1 + 1] = p5; plane[r1 + 2] = p0; plane[r1 + 3] = p1;
+      plane[r2] = p6; plane[r2 + 1] = p7; plane[r2 + 2] = p4; plane[r2 + 3] = p5;
+      plane[r3] = p8; plane[r3 + 1] = p9; plane[r3 + 2] = p6; plane[r3 + 3] = p7;
+      break;
+    }
+    default: {
+      // B_HU_PRED (9)
+      const p0 = vp8Avg2(l0, l1);
+      const p1 = vp8Avg3(l0, l1, l2);
+      const p2 = vp8Avg2(l1, l2);
+      const p3 = vp8Avg3(l1, l2, l3);
+      const p4 = vp8Avg2(l2, l3);
+      const p5 = vp8Avg3(l2, l3, l3);
+      const p6 = l3;
+      plane[r0] = p0; plane[r0 + 1] = p1; plane[r0 + 2] = p2; plane[r0 + 3] = p3;
+      plane[r1] = p2; plane[r1 + 1] = p3; plane[r1 + 2] = p4; plane[r1 + 3] = p5;
+      plane[r2] = p4; plane[r2 + 1] = p5; plane[r2 + 2] = p6; plane[r2 + 3] = p6;
+      plane[r3] = p6; plane[r3 + 1] = p6; plane[r3 + 2] = p6; plane[r3 + 3] = p6;
+      break;
     }
   }
 }
@@ -1781,15 +2073,27 @@ function decodeVp8LossyPayload(payload: Buffer): DecodedRgbaImage {
   const probSkipFalse = mbNoSkipCoeff ? hdr.readLiteral(8) : 0;
 
   const partStart = 10 + firstPartitionLen;
+  if (partStart >= payload.length) {
+    throw new Error("VP8 分区偏移超出数据范围。");
+  }
   const partitions: Vp8BoolDecoder[] = [];
   if (numTokenPartitions === 1) {
     partitions.push(new Vp8BoolDecoder(payload, partStart));
   } else {
     let cur = partStart + 3 * (numTokenPartitions - 1);
+    if (cur > payload.length) {
+      throw new Error("VP8 分区表超出数据范围。");
+    }
     for (let p = 0; p < numTokenPartitions - 1; p += 1) {
       const sz = payload[partStart + p * 3]! | (payload[partStart + p * 3 + 1]! << 8) | (payload[partStart + p * 3 + 2]! << 16);
+      if (cur > payload.length || cur + sz > payload.length) {
+        throw new Error("VP8 token 分区长度超出数据范围。");
+      }
       partitions.push(new Vp8BoolDecoder(payload, cur));
       cur += sz;
+    }
+    if (cur > payload.length) {
+      throw new Error("VP8 末分区偏移超出数据范围。");
     }
     partitions.push(new Vp8BoolDecoder(payload, cur));
   }
@@ -1802,11 +2106,22 @@ function decodeVp8LossyPayload(payload: Buffer): DecodedRgbaImage {
   const uPlane = new Uint8Array(uvStride * mbH * 8);
   const vPlane = new Uint8Array(uvStride * mbH * 8);
 
+  const aboveNzY2 = new Uint8Array(mbW);
+  const aboveNzY = new Uint8Array(mbW * 4);
+  const aboveNzU = new Uint8Array(mbW * 2);
+  const aboveNzV = new Uint8Array(mbW * 2);
+  const aboveBMode = new Uint8Array(mbW * 4);
+
   const coeffs = new Int32Array(16);
   const y2Out = new Int32Array(16);
 
   for (let my = 0; my < mbH; my += 1) {
     const tok = partitions[my % numTokenPartitions]!;
+    let leftNzY2 = 0;
+    const leftNzY = new Uint8Array(4);
+    const leftNzU = new Uint8Array(2);
+    const leftNzV = new Uint8Array(2);
+    const leftBMode = new Uint8Array(4);
     for (let mx = 0; mx < mbW; mx += 1) {
       let segId = 0;
       if (segmentationEnabled && updateMap) {
@@ -1817,15 +2132,26 @@ function decodeVp8LossyPayload(payload: Buffer): DecodedRgbaImage {
       const mbYAcQ = VP8_AC_QLOOKUP[Math.max(0, Math.min(127, mbQi))]!;
       const mbY2DcQ = VP8_DC_QLOOKUP[Math.max(0, Math.min(127, mbQi + y2DcDelta))]! * 2;
       const mbY2AcQ = Math.max(8, (VP8_AC_QLOOKUP[Math.max(0, Math.min(127, mbQi + y2AcDelta))]! * 155) / 100) | 0;
-      const mbUvDcQ = VP8_DC_QLOOKUP[Math.max(0, Math.min(127, mbQi + uvDcDelta))]!;
+      const mbUvDcQ = Math.min(132, VP8_DC_QLOOKUP[Math.max(0, Math.min(127, mbQi + uvDcDelta))]!);
       const mbUvAcQ = VP8_AC_QLOOKUP[Math.max(0, Math.min(127, mbQi + uvAcDelta))]!;
       const skipCoeff = mbNoSkipCoeff ? hdr.readBool(probSkipFalse) === 1 : false;
       const yMode = vp8ReadTree(hdr, VP8_KF_Y_MODE_PROBS, VP8_YMODES_TREE);
       const bModes = new Uint8Array(16);
       if (yMode === 4) {
         for (let bi = 0; bi < 16; bi += 1) {
-          bModes[bi] = vp8ReadTree(hdr, VP8_B_MODES_PROBS, VP8_B_MODES_TREE);
+          const br = bi >> 2;
+          const bc = bi & 3;
+          const aboveMode = br === 0 ? aboveBMode[mx * 4 + bc]! : bModes[bi - 4]!;
+          const leftMode = bc === 0 ? leftBMode[br]! : bModes[bi - 1]!;
+          bModes[bi] = vp8ReadTree(hdr, VP8_KF_B_MODE_PROBS[aboveMode]![leftMode]! as number[], VP8_B_MODES_TREE);
         }
+        for (let bc = 0; bc < 4; bc += 1) aboveBMode[mx * 4 + bc] = bModes[12 + bc]!;
+        for (let br = 0; br < 4; br += 1) leftBMode[br] = bModes[br * 4 + 3]!;
+      } else {
+        // RFC 6386 §11.3: DC_PRED->B_DC_PRED(0), V_PRED->B_VE_PRED(2), H_PRED->B_HE_PRED(3), TM_PRED->B_TM_PRED(1)
+        const mapped = yMode === 1 ? 2 : yMode === 2 ? 3 : yMode === 3 ? 1 : 0;
+        aboveBMode.fill(mapped, mx * 4, mx * 4 + 4);
+        leftBMode.fill(mapped);
       }
       const uvMode = vp8ReadTree(hdr, VP8_KF_UV_MODE_PROBS, VP8_UVMODES_TREE);
 
@@ -1840,40 +2166,70 @@ function decodeVp8LossyPayload(payload: Buffer): DecodedRgbaImage {
 
       if (!skipCoeff) {
         if (yMode !== 4) {
-          vp8DecodeTokens(tok, probs[1]!, 0, mbY2DcQ, mbY2AcQ, 0, coeffs);
+          const nzY2 = vp8DecodeTokens(tok, probs[1]!, 0, mbY2DcQ, mbY2AcQ, aboveNzY2[mx]! + leftNzY2, coeffs);
+          aboveNzY2[mx] = nzY2;
+          leftNzY2 = nzY2;
           vp8Iwht4x4(coeffs, y2Out);
           for (let bi = 0; bi < 16; bi += 1) {
-            const bx = pxX + (bi & 3) * 4;
-            const by = pxY + (bi >> 2) * 4;
-            vp8DecodeTokens(tok, probs[0]!, 1, mbYDcQ, mbYAcQ, 0, coeffs);
+            const br = bi >> 2;
+            const bc = bi & 3;
+            const bx = pxX + bc * 4;
+            const by = pxY + br * 4;
+            const nz = vp8DecodeTokens(tok, probs[0]!, 1, mbYDcQ, mbYAcQ, aboveNzY[mx * 4 + bc]! + leftNzY[br]!, coeffs);
+            aboveNzY[mx * 4 + bc] = nz;
+            leftNzY[br] = nz;
             coeffs[0] = y2Out[bi]!;
             vp8Idct4x4(coeffs, yPlane, yStride, by * yStride + bx);
           }
         } else {
           for (let bi = 0; bi < 16; bi += 1) {
-            const bx = pxX + (bi & 3) * 4;
-            const by = pxY + (bi >> 2) * 4;
-            vp8PredictB4x4(yPlane, yStride, bx, by, bModes[bi]!);
-            vp8DecodeTokens(tok, probs[3]!, 0, mbYDcQ, mbYAcQ, 0, coeffs);
+            const br = bi >> 2;
+            const bc = bi & 3;
+            const bx = pxX + bc * 4;
+            const by = pxY + br * 4;
+            vp8PredictB4x4(yPlane, yStride, bx, by, bModes[bi]!, pxX, pxY, mx, my, mbW);
+            const nz = vp8DecodeTokens(tok, probs[3]!, 0, mbYDcQ, mbYAcQ, aboveNzY[mx * 4 + bc]! + leftNzY[br]!, coeffs);
+            aboveNzY[mx * 4 + bc] = nz;
+            leftNzY[br] = nz;
             vp8Idct4x4(coeffs, yPlane, yStride, by * yStride + bx);
           }
         }
 
         for (let ci = 0; ci < 4; ci += 1) {
-          const cx = mx * 8 + (ci & 1) * 4;
-          const cy = my * 8 + (ci >> 1) * 4;
-          vp8DecodeTokens(tok, probs[2]!, 0, mbUvDcQ, mbUvAcQ, 0, coeffs);
+          const cr = ci >> 1;
+          const cc = ci & 1;
+          const cx = mx * 8 + cc * 4;
+          const cy = my * 8 + cr * 4;
+          const nz = vp8DecodeTokens(tok, probs[2]!, 0, mbUvDcQ, mbUvAcQ, aboveNzU[mx * 2 + cc]! + leftNzU[cr]!, coeffs);
+          aboveNzU[mx * 2 + cc] = nz;
+          leftNzU[cr] = nz;
           vp8Idct4x4(coeffs, uPlane, uvStride, cy * uvStride + cx);
         }
         for (let ci = 0; ci < 4; ci += 1) {
-          const cx = mx * 8 + (ci & 1) * 4;
-          const cy = my * 8 + (ci >> 1) * 4;
-          vp8DecodeTokens(tok, probs[2]!, 0, mbUvDcQ, mbUvAcQ, 0, coeffs);
+          const cr = ci >> 1;
+          const cc = ci & 1;
+          const cx = mx * 8 + cc * 4;
+          const cy = my * 8 + cr * 4;
+          const nz = vp8DecodeTokens(tok, probs[2]!, 0, mbUvDcQ, mbUvAcQ, aboveNzV[mx * 2 + cc]! + leftNzV[cr]!, coeffs);
+          aboveNzV[mx * 2 + cc] = nz;
+          leftNzV[cr] = nz;
           vp8Idct4x4(coeffs, vPlane, uvStride, cy * uvStride + cx);
         }
-      } else if (yMode === 4) {
-        for (let bi = 0; bi < 16; bi += 1) {
-          vp8PredictB4x4(yPlane, yStride, pxX + (bi & 3) * 4, pxY + (bi >> 2) * 4, bModes[bi]!);
+      } else {
+        if (yMode !== 4) {
+          aboveNzY2[mx] = 0;
+          leftNzY2 = 0;
+        }
+        aboveNzY.fill(0, mx * 4, mx * 4 + 4);
+        leftNzY.fill(0);
+        aboveNzU.fill(0, mx * 2, mx * 2 + 2);
+        leftNzU.fill(0);
+        aboveNzV.fill(0, mx * 2, mx * 2 + 2);
+        leftNzV.fill(0);
+        if (yMode === 4) {
+          for (let bi = 0; bi < 16; bi += 1) {
+            vp8PredictB4x4(yPlane, yStride, pxX + (bi & 3) * 4, pxY + (bi >> 2) * 4, bModes[bi]!, pxX, pxY, mx, my, mbW);
+          }
         }
       }
     }
@@ -1901,18 +2257,52 @@ function decodeWebpAlphaPlane(alphChunk: Buffer, width: number, height: number):
   if (alphChunk.length < 1) return null;
   const flags = alphChunk[0]!;
   const compression = flags & 0x03;
+  const filtering = (flags >> 2) & 0x03;
   const raw = alphChunk.subarray(1);
+  let out: Uint8Array | null = null;
   if (compression === 0 && raw.length >= width * height) {
-    return new Uint8Array(raw.subarray(0, width * height));
-  }
-  if (compression === 1) {
+    out = new Uint8Array(raw.subarray(0, width * height));
+  } else if (compression === 1) {
     const reader = new Vp8lBitReader(raw);
     const argb = decodeVp8lImageData(reader, width, height, true);
-    const out = new Uint8Array(width * height);
+    out = new Uint8Array(width * height);
     for (let i = 0; i < out.length; i += 1) out[i] = (argb[i]! >>> 8) & 0xff;
-    return out;
   }
-  return null;
+  if (out === null) return null;
+  // RFC 9649 §2.7.2: reverse alpha filtering in-place (1=Horizontal, 2=Vertical, 3=Gradient).
+  if (filtering === 1) {
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const idx = y * width + x;
+        const pred = x > 0 ? out[idx - 1]! : y > 0 ? out[(y - 1) * width]! : 0;
+        out[idx] = (out[idx]! + pred) & 0xff;
+      }
+    }
+  } else if (filtering === 2) {
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const idx = y * width + x;
+        const pred = y > 0 ? out[(y - 1) * width + x]! : x > 0 ? out[x - 1]! : 0;
+        out[idx] = (out[idx]! + pred) & 0xff;
+      }
+    }
+  } else if (filtering === 3) {
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const idx = y * width + x;
+        const pred =
+          x === 0 && y === 0
+            ? 0
+            : y === 0
+              ? out[x - 1]!
+              : x === 0
+                ? out[(y - 1) * width]!
+                : clampByte(out[idx - 1]! + out[idx - width]! - out[idx - width - 1]!);
+        out[idx] = (out[idx]! + pred) & 0xff;
+      }
+    }
+  }
+  return out;
 }
 
 export function decodeWebpPixels(bytes: Buffer): DecodedRgbaImage {

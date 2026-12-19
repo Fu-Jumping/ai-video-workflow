@@ -69,32 +69,20 @@ const REGISTRY_UNINSTALL_HIVES = [
   "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
 ] as const;
 
-async function jianyingInstallRootFromRegistryAsync(signal?: AbortSignal): Promise<string | null> {
-  for (const hive of REGISTRY_UNINSTALL_HIVES) {
-    if (signal?.aborted) return null;
+function decodeRegistryOutput(output: Buffer | string): string {
+  if (typeof output === "string") return output;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(output);
+  } catch {
     try {
-      const { stdout } = await execFileAsync("reg", ["query", hive, "/s", "/f", "JianyingPro", "/d"], {
-        encoding: "latin1",
-        windowsHide: true,
-        timeout: 15000,
-        ...(signal === undefined ? {} : { signal }),
-      });
-      for (const line of String(stdout).split("\n")) {
-        const matched = line.match(/[A-Za-z]:\\[^"\r\n]*?JianyingPro\\uninst\.exe/u);
-        if (matched !== null) return path.dirname(matched[0]);
-      }
+      return new TextDecoder("gbk").decode(output);
     } catch {
-      if (signal?.aborted) return null;
+      return output.toString("utf8");
     }
   }
-  return null;
 }
 
-async function discoverJianyingDirAsync(signal?: AbortSignal): Promise<string | null> {
-  const fromEnv = process.env["AVW_JIANYING_DIR"];
-  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
-  const root = await jianyingInstallRootFromRegistryAsync(signal);
-  if (root === null) return null;
+async function resolveLatestJianyingVersionDir(root: string): Promise<string | null> {
   let candidates: { version: number[]; dir: string }[] = [];
   try {
     const entries = await readdir(root, { withFileTypes: true });
@@ -117,6 +105,44 @@ async function discoverJianyingDirAsync(signal?: AbortSignal): Promise<string | 
     return 0;
   });
   return candidates[candidates.length - 1]!.dir;
+}
+
+async function jianyingInstallRootFromRegistryAsync(signal?: AbortSignal): Promise<string | null> {
+  for (const hive of REGISTRY_UNINSTALL_HIVES) {
+    if (signal?.aborted) return null;
+    try {
+      const { stdout } = await execFileAsync("reg", ["query", hive, "/s", "/f", "JianyingPro", "/d"], {
+        encoding: "buffer",
+        windowsHide: true,
+        timeout: 15000,
+        ...(signal === undefined ? {} : { signal }),
+      });
+      const decoded = decodeRegistryOutput(stdout);
+      for (const line of decoded.split("\n")) {
+        const matched = line.match(/[A-Za-z]:\\[^"\r\n]*?JianyingPro\\uninst\.exe/u);
+        if (matched !== null) return path.dirname(matched[0]);
+      }
+    } catch {
+      if (signal?.aborted) return null;
+    }
+  }
+  return null;
+}
+
+async function discoverJianyingDirAsync(signal?: AbortSignal): Promise<string | null> {
+  const fromEnv = process.env["AVW_JIANYING_DIR"];
+  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+  const localAppData = process.env["LOCALAPPDATA"];
+  if (localAppData !== undefined && localAppData !== "") {
+    const localRoot = path.join(localAppData, "JianyingPro");
+    if (existsSync(localRoot)) {
+      const localMatch = await resolveLatestJianyingVersionDir(localRoot);
+      if (localMatch !== null) return localMatch;
+    }
+  }
+  const root = await jianyingInstallRootFromRegistryAsync(signal);
+  if (root === null) return null;
+  return resolveLatestJianyingVersionDir(root);
 }
 
 async function jianyingIsRunningAsync(signal?: AbortSignal): Promise<boolean> {

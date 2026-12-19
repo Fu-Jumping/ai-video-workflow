@@ -1,18 +1,18 @@
 import type { ExportPlanClip, ExportSubtitleCue } from "./types.js";
 
-function rationalTime(seconds: number, fps: number) {
+function rationalTimeFrames(frames: number, fps: number) {
   return {
     OTIO_SCHEMA: "RationalTime.1",
     rate: fps,
-    value: Math.round(seconds * fps),
+    value: frames,
   };
 }
 
-function timeRange(startSeconds: number, durationSeconds: number, fps: number) {
+function timeRangeFrames(startFrames: number, durationFrames: number, fps: number) {
   return {
     OTIO_SCHEMA: "TimeRange.1",
-    start_time: rationalTime(startSeconds, fps),
-    duration: rationalTime(durationSeconds, fps),
+    start_time: rationalTimeFrames(startFrames, fps),
+    duration: rationalTimeFrames(durationFrames, fps),
   };
 }
 
@@ -31,12 +31,15 @@ export function renderOtioTimeline(params: {
   const { name, fps, aspectRatio, clips, subtitles } = params;
 
   const videoChildren = clips.map((clip) => {
+    const inFrame = Math.round(clip.trimStartSeconds * fps);
+    const durFrame = Math.max(1, Math.round(clip.effectiveSeconds * fps));
     const sourceTotal = clip.sourceDurationSeconds ?? (clip.trimStartSeconds + clip.effectiveSeconds);
+    const availableFrames = Math.max(Math.round(sourceTotal * fps), inFrame + durFrame);
     const mediaReference = clip.packageMediaRelativePath !== null
       ? {
           OTIO_SCHEMA: "ExternalReference.1",
           target_url: clip.packageMediaRelativePath,
-          available_range: timeRange(0, sourceTotal, fps),
+          available_range: timeRangeFrames(0, availableFrames, fps),
           metadata: {
             avw_clip_type: clip.clipType,
             avw_fit_mode: clip.fitMode,
@@ -44,7 +47,7 @@ export function renderOtioTimeline(params: {
         }
       : {
           OTIO_SCHEMA: "MissingReference.1",
-          available_range: timeRange(0, clip.effectiveSeconds, fps),
+          available_range: timeRangeFrames(0, inFrame + durFrame, fps),
           metadata: {
             avw_clip_type: clip.clipType,
             avw_missing_reason: clip.missingReason ?? "缺素材占位",
@@ -54,7 +57,7 @@ export function renderOtioTimeline(params: {
     return {
       OTIO_SCHEMA: "Clip.2",
       name: clip.timelineClipName,
-      source_range: timeRange(clip.trimStartSeconds, clip.effectiveSeconds, fps),
+      source_range: timeRangeFrames(inFrame, durFrame, fps),
       media_reference: mediaReference,
       metadata: {
         avw_usage_id: clip.usageId,
@@ -68,7 +71,7 @@ export function renderOtioTimeline(params: {
   const timeline = {
     OTIO_SCHEMA: "Timeline.1",
     name,
-    global_start_time: rationalTime(0, fps),
+    global_start_time: rationalTimeFrames(0, fps),
     tracks: {
       OTIO_SCHEMA: "Stack.1",
       name: "tracks",
