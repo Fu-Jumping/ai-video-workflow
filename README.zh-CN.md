@@ -44,6 +44,14 @@
 - 外部 AI 智能体修改正式步骤文件或 `内容/` 后，先运行 `content assemble` 与 `verify`，再执行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或调用 MCP 工具 `review_push`）将变更差异与体检结果写入 `.avw/review-queue/`。
 - 导演在桌面端 `#/review` 查看字段级红绿差异后可「保留」（推进 `.avw/review-baseline/`）、「撤销」或「提修改」（写入 `文档/智能体工作区/待返修批注.md`，外部智能体读取返修后重推）。
 
+### Windows 桌面版下载与安装（v0.1.0）
+
+- 下载入口：[GitHub Releases](https://github.com/Fu-Jumping/ai-video-workflow/releases)（下载 `AVW-Desktop-0.1.0-x64-Setup.exe` 与校验文件 `SHA256SUMS.txt`；随发布同步附带匹配源码包 `ffmpeg-7.1.1.tar.xz` 与许可证说明）。
+- 免管理员安装：仅安装到当前用户目录，卸载或升级均不会修改个人配置、本地加密密钥与创作者项目目录（三层目录隔离）。
+- 开箱本地导出：内置精简纯 LGPL FFmpeg 7.1.1 与中文字幕字体 `NotoSansCJKsc-Regular.otf`，无需额外安装即可在粗剪交付页直出带中文字幕的 MP4 成片。
+- 敏捷直出视频：支持新建或进行中项目按需跳过画面参考图直接进入视频生成，也可逐镜自由切换是否先画参考图。
+- 首次启动提示：当前版本暂未配置代码签名证书，如 Windows SmartScreen 弹出提示，核对下载来源与 `SHA256SUMS.txt` 校验值无误后点击「更多信息 → 仍要运行」。
+
 ## 跨智能体工作目录
 
 `sync --ide codex|cursor|claude-code|trae` 会为每个项目初始化共享智能体工作目录：

@@ -18,6 +18,7 @@ import {
 } from "../src/service/export/ffmpeg-runner.js";
 import {
   checkForAppUpdates,
+  DEFAULT_UPDATE_FEED_URL,
   getAboutInfo,
   OFFICIAL_FFMPEG_NOTICE,
   probeConfiguredFfmpeg,
@@ -236,6 +237,7 @@ describe("B4 · C-27 8 项法定许可与纯 LGPL 构建配置", () => {
     expect(ci).toContain("pnpm --filter avw-desktop exec tsc --noEmit");
     expect(ci).toContain("--exclude tests/electron-smoke.test.ts --exclude tests/electron-smoke-child.test.ts");
     expect(ci).not.toContain("settings-connection.test.ts");
+    expect(DEFAULT_UPDATE_FEED_URL).toBe("https://api.github.com/repos/Fu-Jumping/ai-video-workflow/releases/latest");
   });
 });
 
