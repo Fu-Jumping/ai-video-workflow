@@ -6,22 +6,23 @@
 // - 复用/闪回视频去重复制至 materials/video/，并生成唯一片段 id；
 // - 写入双语字幕文本轨（materials.texts + text track）；
 // - 索引 root_meta_info.json 改写采用同卷临时文件 + 原子改名，失败时删草稿目录并从 .avw/root_meta_info.backup.json 恢复原索引。
-import { spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import {
   buildDraftJson,
   defaultJianyingIndexFilePath,
-  discoverJianyingDir,
   draftsRootFromIndex,
-  jianyingIsRunning,
   resolveJianyingProfile,
   type DraftPlan,
 } from "ai-video-workflow/lib/jianying-draft";
+
+const execFileAsync = promisify(execFile);
 
 import type { ExportDraftGenerator, ExportDraftOutcome, ExportDraftRequest } from "./export.js";
 import { resolveAspectRatioDimensions } from "../export/subtitles.js";
@@ -48,17 +49,89 @@ export type JycryptoRunner = (
   jycryptoPath: string,
   jianyingDir: string,
   args: string[],
-) => { ok: boolean; output: string };
+  signal?: AbortSignal,
+) => { ok: boolean; output: string } | Promise<{ ok: boolean; output: string }>;
 
 export interface JianyingRunnerDeps {
-  discoverJianyingDir?: () => string | null;
+  discoverJianyingDir?: (signal?: AbortSignal) => string | null | Promise<string | null>;
   resolveJianyingProfile?: typeof resolveJianyingProfile;
   resolveJycryptoPath?: () => string | null;
-  jianyingIsRunning?: () => boolean;
+  jianyingIsRunning?: (signal?: AbortSignal) => boolean | Promise<boolean>;
   defaultJianyingIndexFilePath?: () => string;
   draftsRootFromIndex?: (indexPath: string) => Promise<string | null>;
   runJycrypto?: JycryptoRunner;
   env?: NodeJS.ProcessEnv;
+}
+
+const REGISTRY_UNINSTALL_HIVES = [
+  "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+  "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+  "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+] as const;
+
+async function jianyingInstallRootFromRegistryAsync(signal?: AbortSignal): Promise<string | null> {
+  for (const hive of REGISTRY_UNINSTALL_HIVES) {
+    if (signal?.aborted) return null;
+    try {
+      const { stdout } = await execFileAsync("reg", ["query", hive, "/s", "/f", "JianyingPro", "/d"], {
+        encoding: "latin1",
+        windowsHide: true,
+        timeout: 15000,
+        ...(signal === undefined ? {} : { signal }),
+      });
+      for (const line of String(stdout).split("\n")) {
+        const matched = line.match(/[A-Za-z]:\\[^"\r\n]*?JianyingPro\\uninst\.exe/u);
+        if (matched !== null) return path.dirname(matched[0]);
+      }
+    } catch {
+      if (signal?.aborted) return null;
+    }
+  }
+  return null;
+}
+
+async function discoverJianyingDirAsync(signal?: AbortSignal): Promise<string | null> {
+  const fromEnv = process.env["AVW_JIANYING_DIR"];
+  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+  const root = await jianyingInstallRootFromRegistryAsync(signal);
+  if (root === null) return null;
+  let candidates: { version: number[]; dir: string }[] = [];
+  try {
+    const entries = await readdir(root, { withFileTypes: true });
+    candidates = entries
+      .filter((entry) => entry.isDirectory() && /^\d+\.\d+\.\d+\.\d+$/u.test(entry.name))
+      .map((entry) => ({
+        version: entry.name.split(".").map((part) => Number.parseInt(part, 10)),
+        dir: path.join(root, entry.name),
+      }))
+      .filter((entry) => existsSync(path.join(entry.dir, "videoeditor.dll")));
+  } catch {
+    return null;
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((left, right) => {
+    for (let index = 0; index < 4; index += 1) {
+      const diff = (left.version[index] ?? 0) - (right.version[index] ?? 0);
+      if (diff !== 0) return diff;
+    }
+    return 0;
+  });
+  return candidates[candidates.length - 1]!.dir;
+}
+
+async function jianyingIsRunningAsync(signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return false;
+  try {
+    const { stdout } = await execFileAsync("tasklist", ["/FO", "CSV", "/NH"], {
+      encoding: "latin1",
+      windowsHide: true,
+      timeout: 15000,
+      ...(signal === undefined ? {} : { signal }),
+    });
+    return String(stdout).toLowerCase().includes("jianying");
+  } catch {
+    return false;
+  }
 }
 
 /** CLI 随包分发的加解密工具（apps/cli/vendor/win-x64/jycrypto.exe）；找不到即降级。 */
@@ -74,21 +147,70 @@ function defaultResolveJycryptoPath(): string | null {
 }
 
 export function createDefaultJycryptoRunner(sourceEnv: NodeJS.ProcessEnv = process.env): JycryptoRunner {
-  return (jycryptoPath: string, jianyingDir: string, args: string[]) => {
-    try {
-      const result = spawnSync(jycryptoPath, args, {
-        env: buildJycryptoEnv(jianyingDir, sourceEnv),
-        windowsHide: true,
-        shell: false,
-        timeout: 60000,
-        encoding: "utf8",
+  return (jycryptoPath: string, jianyingDir: string, args: string[], signal?: AbortSignal) =>
+    new Promise<{ ok: boolean; output: string }>((resolve) => {
+      if (signal?.aborted) {
+        resolve({ ok: false, output: "操作已取消" });
+        return;
+      }
+      let settled = false;
+      const finish = (outcome: { ok: boolean; output: string }): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(outcome);
+      };
+      let child: ReturnType<typeof spawn>;
+      try {
+        child = spawn(jycryptoPath, args, {
+          env: buildJycryptoEnv(jianyingDir, sourceEnv),
+          windowsHide: true,
+          shell: false,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+      } catch (error) {
+        resolve({ ok: false, output: String(error) });
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      const maxOutputBytes = 4 * 1024 * 1024;
+      const collect = (chunk: Buffer | string): void => {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
+        if (totalBytes >= maxOutputBytes) return;
+        const slice = buf.subarray(0, maxOutputBytes - totalBytes);
+        chunks.push(slice);
+        totalBytes += slice.length;
+      };
+      child.stdout?.on("data", collect);
+      child.stderr?.on("data", collect);
+      const onAbort = (): void => {
+        try {
+          child.kill();
+        } catch {
+          // ignore kill error
+        }
+        finish({ ok: false, output: "操作已取消" });
+      };
+      const timer = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          // ignore kill error
+        }
+        finish({ ok: false, output: "加解密子进程执行超时（60s）" });
+      }, 60_000);
+      timer.unref?.();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      child.once("error", (error) => {
+        finish({ ok: false, output: String(error) });
       });
-      const output = ((result.stdout ?? "") + (result.stderr ?? "")).trim();
-      return { ok: result.status === 0, output };
-    } catch (error) {
-      return { ok: false, output: String(error) };
-    }
-  };
+      child.once("close", (code) => {
+        const output = Buffer.concat(chunks).toString("utf8").trim();
+        finish({ ok: code === 0, output });
+      });
+    });
 }
 
 function degraded(reason: string): ExportDraftOutcome {
@@ -104,16 +226,20 @@ function toPosix(filePath: string): string {
  * 任何写盘/加密/索引写错均清理本次草稿目录并尽量从备份恢复索引。
  */
 export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}): ExportDraftGenerator {
-  const findDir = deps.discoverJianyingDir ?? discoverJianyingDir;
+  const findDir = deps.discoverJianyingDir ?? discoverJianyingDirAsync;
   const resolveProfile = deps.resolveJianyingProfile ?? resolveJianyingProfile;
   const findJycrypto = deps.resolveJycryptoPath ?? defaultResolveJycryptoPath;
-  const checkRunning = deps.jianyingIsRunning ?? jianyingIsRunning;
+  const checkRunning = deps.jianyingIsRunning ?? jianyingIsRunningAsync;
   const findIndexFile = deps.defaultJianyingIndexFilePath ?? defaultJianyingIndexFilePath;
   const findDraftsRoot = deps.draftsRootFromIndex ?? draftsRootFromIndex;
   const execCrypto = deps.runJycrypto ?? createDefaultJycryptoRunner(deps.env);
 
   return async (request: ExportDraftRequest): Promise<ExportDraftOutcome> => {
-    const jianyingDir = findDir();
+    const signal = request.signal;
+    if (signal?.aborted) {
+      return degraded("导出已取消，已跳过剪映草稿生成。");
+    }
+    const jianyingDir = await findDir(signal);
     if (jianyingDir === null) {
       return degraded(
         "未找到剪映安装目录（注册表无 JianyingPro 或版本目录里没有 videoeditor.dll）；可用环境变量 AVW_JIANYING_DIR 指定剪映版本目录后重试。",
@@ -127,8 +253,11 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
     if (jycryptoPath === null) {
       return degraded("找不到加解密工具 jycrypto.exe；已降级输出跨平台素材包与粗剪顺序说明。");
     }
-    if (checkRunning()) {
+    if (await checkRunning(signal)) {
       return degraded("剪映正在运行（检测到进程）。运行中的剪映会锁住并重写草稿目录；请先完全退出剪映（含托盘）后重试导出。");
+    }
+    if (signal?.aborted) {
+      return degraded("导出已取消，已跳过剪映草稿生成。");
     }
     const indexFilePath = findIndexFile();
     if (indexFilePath === "" || !existsSync(indexFilePath)) {
@@ -289,7 +418,7 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
       }
     }
 
-    const selfCheck = execCrypto(jycryptoPath, jianyingDir, ["self"]);
+    const selfCheck = await execCrypto(jycryptoPath, jianyingDir, ["self"], signal);
     if (!selfCheck.ok || !selfCheck.output.includes("match=1")) {
       return degraded("加解密引擎自检失败（" + selfCheck.output + "）；请确认剪映目录完整且版本未变。");
     }
@@ -313,12 +442,22 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
       await writeFile(plainContentPath, contentText, "utf8");
       await writeFile(plainMetaPath, metaText, "utf8");
 
-      const encContent = execCrypto(jycryptoPath, jianyingDir, ["enc", plainContentPath, path.join(draftDir, "draft_content.json")]);
+      const encContent = await execCrypto(
+        jycryptoPath,
+        jianyingDir,
+        ["enc", plainContentPath, path.join(draftDir, "draft_content.json")],
+        signal,
+      );
       if (!encContent.ok || !encContent.output.includes("roundtrip=1")) {
         await cleanup();
         return degraded("草稿正文加密失败：" + encContent.output);
       }
-      const encMeta = execCrypto(jycryptoPath, jianyingDir, ["enc", plainMetaPath, path.join(draftDir, "draft_meta_info.json")]);
+      const encMeta = await execCrypto(
+        jycryptoPath,
+        jianyingDir,
+        ["enc", plainMetaPath, path.join(draftDir, "draft_meta_info.json")],
+        signal,
+      );
       if (!encMeta.ok || !encMeta.output.includes("roundtrip=1")) {
         await cleanup();
         return degraded("草稿元信息加密失败：" + encMeta.output);
@@ -454,7 +593,12 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
       rootIndex.draft_ids = entries.length;
       const indexTmpPath = path.join(path.dirname(indexFilePath), `.tmp-root_meta_${process.pid}_${Date.now()}.json`);
       await writeFile(indexTmpPath, JSON.stringify(rootIndex), "utf8");
-      await rename(indexTmpPath, indexFilePath);
+      try {
+        await rename(indexTmpPath, indexFilePath);
+      } catch (renameError) {
+        await unlink(indexTmpPath).catch(() => undefined);
+        throw renameError;
+      }
 
       return {
         generated: true,
@@ -467,7 +611,12 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
     } catch (error: unknown) {
       if (backupContent !== null) {
         const restoreTmp = path.join(path.dirname(indexFilePath), `.restore-root_meta_${process.pid}_${Date.now()}.json`);
-        await writeFile(restoreTmp, backupContent, "utf8").then(() => rename(restoreTmp, indexFilePath)).catch(() => undefined);
+        try {
+          await writeFile(restoreTmp, backupContent, "utf8");
+          await rename(restoreTmp, indexFilePath);
+        } catch {
+          await unlink(restoreTmp).catch(() => undefined);
+        }
       }
       await cleanup();
       return degraded("剪映草稿落盘出现意外（已安全清除半成品并保留备份）：" + translateExportFsError(error, draftDir).message);

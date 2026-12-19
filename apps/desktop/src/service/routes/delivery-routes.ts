@@ -856,11 +856,20 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
     let rawBytes: Buffer;
     let originalName = parsed.data.fileName ?? "cover.png";
     if (parsed.data.sourceFilePath) {
-      const candidatePath = path.resolve(parsed.data.sourceFilePath);
+      const rawSourcePath = parsed.data.sourceFilePath.trim();
+      if (/^[\\/]{2}[?.][\\/]/u.test(rawSourcePath)) {
+        writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
+        return true;
+      }
+      const candidatePath = path.resolve(rawSourcePath);
       const realProjectRoot = await realpath(path.resolve(projectRoot)).catch(() => path.resolve(projectRoot));
       const realAvwRoot = await realpath(path.join(realProjectRoot, ".avw")).catch(() => path.join(realProjectRoot, ".avw"));
       const realGitRoot = await realpath(path.join(realProjectRoot, ".git")).catch(() => path.join(realProjectRoot, ".git"));
       const resolvedReal = await realpath(candidatePath).catch(() => null);
+      if (resolvedReal && /^[\\/]{2}[?.][\\/]/u.test(resolvedReal)) {
+        writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
+        return true;
+      }
       const norm = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
       const isInsideOrSame = (parent: string, child: string) => {
         const rel = path.relative(norm(parent), norm(child));

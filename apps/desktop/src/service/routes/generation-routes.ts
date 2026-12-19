@@ -10,6 +10,7 @@ import {
   type GenerationSlotModality,
 } from "../extensions/generation-slot.js";
 import { CorruptDreaminaBindingsError } from "../extensions/dreamina-bindings.js";
+import { RELEASABLE_PRE_ENQUEUE_ERROR_CODES } from "../extensions/extension-registry.js";
 import { redactSecrets } from "../log/secret-redactor.js";
 import { testLibTvConnection } from "../settings/libtv-connection.js";
 import { checkVideoDuration, VIDEO_MODEL_OPTIONS } from "../project/model-duration.js";
@@ -62,18 +63,6 @@ const TASK_ACTION_PATTERN = /^\/api\/tasks\/([^/]+)\/(redownload|recheck-remote|
 /** Base64 图片上传/裁切端点专用请求体上限（44 MB，兼容常规 1080p/2K/4K PNG/JPEG/WEBP）。 */
 const MAX_IMAGE_UPLOAD_BODY_BYTES = 44_000_000;
 const MAX_BASE64_IMAGE_CHARS = 42_000_000;
-/** 仅在入队前即被本地门禁确定性拒绝、且从未触达远端发单时允许释放已锁定的报价单，防止死锁。 */
-const RELEASABLE_PRE_ENQUEUE_ERROR_CODES: ReadonlySet<string> = new Set([
-  "keyframe-review-required",
-  "generation-batch-invalid",
-  "invalid-reference",
-  "write-mode-readonly",
-  "not-open",
-  "task-manager-closed",
-  "generation-platform-not-ready",
-  "invalid-input",
-  "generate-unauthorized",
-]);
 const REF_ITEM_DATA_URL_PATTERN = /^\/api\/project\/references\/([^/]+)\/data-url$/u;
 const REF_ITEM_ACTION_PATTERN = /^\/api\/project\/references\/([^/]+)\/(crop|meta|relink)$/u;
 
@@ -1314,12 +1303,20 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       ...(Object.keys(params).length > 0 ? { params } : {}),
     };
 
-    const receipt =
-      ext === session.generationExtension.provider
-        ? await session.generationExtension.dispatchAuthorizedGeneration(dispatchPayload, {
-            ...(consumedRecord ? { quoteId: consumedRecord.quoteId, consumedRecord } : {}),
-          })
-        : await ext.dispatchGeneration(dispatchPayload);
+    let receipt;
+    try {
+      receipt =
+        ext === session.generationExtension.provider
+          ? await session.generationExtension.dispatchAuthorizedGeneration(dispatchPayload, {
+              ...(consumedRecord ? { quoteId: consumedRecord.quoteId, consumedRecord } : {}),
+            })
+          : await ext.dispatchGeneration(dispatchPayload);
+    } catch (error: unknown) {
+      if (consumedRecord !== undefined) {
+        session.generationExtension.releaseUnqueuedQuote(consumedRecord.quoteId);
+      }
+      throw error;
+    }
 
     // D3-09: 若派发在入队前即被本地门禁确定性拒绝（未创建任务、未锁定草稿、未触达远端发单），
     // 安全释放本次报价消费锁，避免修正门禁后重试被 409 dreamina-quote-already-consumed 死锁。

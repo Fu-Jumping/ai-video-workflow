@@ -21,6 +21,7 @@ import {
 } from "../persist/proposal-store.js";
 import { canonicalMediaObjectId } from "ai-video-workflow/lib/media-records";
 import { atomicWriteFile } from "./atomic-write.js";
+import { clearOnceExternalRefs } from "./external-refs.js";
 import { acquireProjectLock, type ProjectLockHandle } from "./project-lock.js";
 import {
   applyMediaReview,
@@ -469,6 +470,16 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
   // E6：会话日志发射器（打开项目时创建；首事件才落文件）。
   let sessionLog: SessionLog | null = null;
   let projectLock: ProjectLockHandle | null = null;
+  let sessionClosed = false;
+  let lifecycleQueue: Promise<unknown> = Promise.resolve();
+  const runLifecycle = <T>(operation: () => Promise<T>): Promise<T> => {
+    const next = lifecycleQueue.then(operation, operation);
+    lifecycleQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
   const settings = deps.settings ?? createSettingsRuntime({ directory: null, env: deps.env });
   const generationExtension =
     deps.generationExtension
@@ -689,6 +700,10 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
       };
     },
     async openProject(projectPath: string, options?: OpenProjectOptions): Promise<StructuredToolResult<OpenProjectSummary>> {
+      return runLifecycle(async () => {
+      if (sessionClosed) {
+        return { ok: false, error: { code: "session-closed", message: "当前会话已关闭，无法再打开项目。" } };
+      }
       let opened: CliProjectDataSource;
       try {
         opened = await createCliProjectDataSource(projectPath);
@@ -702,6 +717,7 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
 
       const nextRoot = opened.snapshot.projectRoot;
       const normalize = (value: string) => (process.platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value));
+      const previousRoot = dataSource?.snapshot.projectRoot ?? null;
       const sameLockedProject =
         projectLock !== null &&
         dataSource !== null &&
@@ -728,6 +744,9 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
       }
 
       if (!sameLockedProject) {
+        if (previousRoot !== null) {
+          clearOnceExternalRefs(previousRoot);
+        }
         const oldTasks = tasks;
         tasks = null;
         await oldTasks?.close().catch(() => undefined);
@@ -746,68 +765,92 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
         projectLock = acquiredNewLock;
       }
 
-      dataSource = wrapSingleFlightRebuild(opened);
-      structureEditor = createStructureEditor(opened.snapshot.projectRoot);
-      proposalStore = createFileProposalStore(opened.snapshot.projectRoot);
-      // 会话日志：打开项目即建发射器（首事件才落文件，零写入纪律不变）。
-      sessionLog = createSessionLog(opened.snapshot.projectRoot);
-      // E6 恢复补强：崩溃可能让提案停在 applying（写入中断）。流转表允许 applying → pending，
-      // 打开项目即扫描回退并补标志，让提案恢复可操作（确认/应用/评论/迭代/拒绝）。
       try {
-        const pendingRecords = await proposalStore.listPending();
-        for (const stuck of pendingRecords) {
-          if (stuck.status !== "applying") continue;
-          try {
-            await proposalStore.transition(stuck.id, "pending");
-            await proposalStore.update(stuck.id, (rec) => ({
-              ...rec,
-              flags: rec.flags.includes("recovered-from-applying")
-                ? rec.flags
-                : [...rec.flags, "recovered-from-applying"],
-            }));
-          } catch {
-            /* 单条恢复失败不阻断打开 */
+        dataSource = wrapSingleFlightRebuild(opened);
+        structureEditor = createStructureEditor(opened.snapshot.projectRoot);
+        proposalStore = createFileProposalStore(opened.snapshot.projectRoot);
+        // 会话日志：打开项目即建发射器（首事件才落文件，零写入纪律不变）。
+        sessionLog = createSessionLog(opened.snapshot.projectRoot);
+        // E6 恢复补强：崩溃可能让提案停在 applying（写入中断）。流转表允许 applying → pending，
+        // 打开项目即扫描回退并补标志，让提案恢复可操作（确认/应用/评论/迭代/拒绝）。
+        try {
+          const pendingRecords = await proposalStore.listPending();
+          for (const stuck of pendingRecords) {
+            if (stuck.status !== "applying") continue;
+            try {
+              await proposalStore.transition(stuck.id, "pending");
+              await proposalStore.update(stuck.id, (rec) => ({
+                ...rec,
+                flags: rec.flags.includes("recovered-from-applying")
+                  ? rec.flags
+                  : [...rec.flags, "recovered-from-applying"],
+              }));
+            } catch {
+              /* 单条恢复失败不阻断打开 */
+            }
           }
+        } catch {
+          /* 扫描失败不阻断打开 */
         }
-      } catch {
-        /* 扫描失败不阻断打开 */
-      }
-      try {
-        tasks = await createTaskManager({
-          projectRoot: opened.snapshot.projectRoot,
-          ...(deps.generationPlatform === undefined ? {} : { generationPlatform: deps.generationPlatform }),
-          ...(deps.generationPlatform !== undefined
-            ? {}
-            : {
-                dreaminaPlatform: generationExtension.getDreaminaPlatform(),
-                libtvPlatform: generationExtension.getLibTvPlatform(),
-                mockPlatform: generationExtension.getMockPlatform(),
-              }),
-          ...(deps.generationPollIntervalMs === undefined ? {} : { generationPollIntervalMs: deps.generationPollIntervalMs }),
-          ...(deps.exportDraftGenerator === undefined ? {} : { exportDraftGenerator: deps.exportDraftGenerator }),
-          globalConcurrencyLimit: () => settings.generationConcurrency(),
-          settings,
-        });
+        try {
+          tasks = await createTaskManager({
+            projectRoot: opened.snapshot.projectRoot,
+            ...(deps.generationPlatform === undefined ? {} : { generationPlatform: deps.generationPlatform }),
+            ...(deps.generationPlatform !== undefined
+              ? {}
+              : {
+                  dreaminaPlatform: generationExtension.getDreaminaPlatform(),
+                  libtvPlatform: generationExtension.getLibTvPlatform(),
+                  mockPlatform: generationExtension.getMockPlatform(),
+                }),
+            ...(deps.generationPollIntervalMs === undefined ? {} : { generationPollIntervalMs: deps.generationPollIntervalMs }),
+            ...(deps.exportDraftGenerator === undefined ? {} : { exportDraftGenerator: deps.exportDraftGenerator }),
+            globalConcurrencyLimit: () => settings.generationConcurrency(),
+            settings,
+          });
+        } catch (error: unknown) {
+          console.warn("[session] 任务管理器初始化异常：", error instanceof Error ? error.message : String(error));
+          tasks = null;
+        }
       } catch (error: unknown) {
-        console.warn("[session] 任务管理器初始化异常：", error instanceof Error ? error.message : String(error));
+        dataSource = null;
+        structureEditor = null;
+        proposalStore = null;
+        sessionLog = null;
         tasks = null;
+        if (acquiredNewLock !== null) {
+          if (projectLock === acquiredNewLock) projectLock = null;
+          await acquiredNewLock.release().catch(() => undefined);
+        }
+        return {
+          ok: false,
+          error: { code: "open-failed", message: `打开项目初始化失败：${errorToMessage(error)}` },
+        };
       }
       return { ok: true, data: summaryOf(opened) };
+      });
     },
     async close(): Promise<void> {
-      const activeTasks = tasks;
-      tasks = null;
-      await activeTasks?.close().catch(() => undefined);
-      await sessionLog?.flush().catch(() => undefined);
-      if (projectLock !== null) {
-        const lock = projectLock;
-        projectLock = null;
-        await lock.release().catch(() => undefined);
-      }
-      dataSource = null;
-      structureEditor = null;
-      proposalStore = null;
-      sessionLog = null;
+      return runLifecycle(async () => {
+        sessionClosed = true;
+        const previousRoot = dataSource?.snapshot.projectRoot ?? null;
+        if (previousRoot !== null) {
+          clearOnceExternalRefs(previousRoot);
+        }
+        const activeTasks = tasks;
+        tasks = null;
+        await activeTasks?.close().catch(() => undefined);
+        await sessionLog?.flush().catch(() => undefined);
+        if (projectLock !== null) {
+          const lock = projectLock;
+          projectLock = null;
+          await lock.release().catch(() => undefined);
+        }
+        dataSource = null;
+        structureEditor = null;
+        proposalStore = null;
+        sessionLog = null;
+      });
     },
     async refreshAfterResume(): Promise<void> {
       await projectLock?.refreshHeartbeat().catch(() => undefined);

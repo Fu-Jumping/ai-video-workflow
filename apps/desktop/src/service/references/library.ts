@@ -148,7 +148,11 @@ export async function isSafeProjectFilePresent(projectRoot: string, relativePath
     const realRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
     const resolvedReal = await realpath(safeAbs);
     const rel = path.relative(realRoot, resolvedReal);
-    if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      return { present: false };
+    }
+    const info = await lstat(resolvedReal);
+    if (!info.isFile()) {
       return { present: false };
     }
     return { present: true, absolutePath: resolvedReal };
@@ -657,19 +661,21 @@ export async function cleanOrphanReferences(
       : [...targets];
 
     const trashed: Array<{ relativePath: string; method: "os-trash" | "avw-trash"; trashPath?: string }> = [];
-    for (const rel of selectedTargets) {
-      const safeAbs = resolveSafeProjectRelativePath(projectRoot, rel);
-      if (safeAbs === null) continue;
-      const check = await isSafeProjectFilePresent(projectRoot, rel);
-      if (!check.present || check.absolutePath === undefined) continue;
-      const moved = await moveFileToSafeTrash(projectRoot, check.absolutePath, options.trashItem);
-      trashed.push({ relativePath: rel, method: moved.method, ...(moved.trashPath === undefined ? {} : { trashPath: moved.trashPath }) });
-    }
-
-    if (options.includeUnreferencedItems && trashed.length > 0) {
-      const removedPaths = new Set(trashed.map((t) => t.relativePath));
-      nextItems = index.items.filter((item) => !removedPaths.has(item.relativePath.replaceAll("\\", "/")));
-      await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: new Date().toISOString() });
+    try {
+      for (const rel of selectedTargets) {
+        const safeAbs = resolveSafeProjectRelativePath(projectRoot, rel);
+        if (safeAbs === null) continue;
+        const check = await isSafeProjectFilePresent(projectRoot, rel);
+        if (!check.present || check.absolutePath === undefined) continue;
+        const moved = await moveFileToSafeTrash(projectRoot, check.absolutePath, options.trashItem);
+        trashed.push({ relativePath: rel, method: moved.method, ...(moved.trashPath === undefined ? {} : { trashPath: moved.trashPath }) });
+      }
+    } finally {
+      if (options.includeUnreferencedItems && trashed.length > 0) {
+        const removedPaths = new Set(trashed.map((t) => t.relativePath));
+        nextItems = index.items.filter((item) => !removedPaths.has(item.relativePath.replaceAll("\\", "/")));
+        await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: new Date().toISOString() });
+      }
     }
 
     return { ok: true as const, trashed };

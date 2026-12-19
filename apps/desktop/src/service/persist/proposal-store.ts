@@ -530,12 +530,20 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
         await ensureDirectories();
         const timestamp = now();
         const dateSegment = formatLocalDate(timestamp);
-        const existing = [...(await readDirectoryRecords(pendingDir)), ...(await readDirectoryRecords(handledDir))];
+        // 直接扫描文件名（含损坏但保留在磁盘的 .proposal.json），防止新分配 ID 覆盖损坏文件。
         let sequence = 0;
-        for (const record of existing) {
-          const matched = record.id.match(/^prop-(\d{8})-(\d{4})$/u);
-          if (matched !== null && matched[1] === dateSegment) {
-            sequence = Math.max(sequence, Number(matched[2]));
+        for (const directory of [pendingDir, handledDir]) {
+          let names: string[];
+          try {
+            names = await readdir(directory);
+          } catch {
+            continue;
+          }
+          for (const name of names) {
+            const matched = name.match(PROPOSAL_FILE_PATTERN);
+            if (matched !== null && matched[1] === dateSegment) {
+              sequence = Math.max(sequence, Number(matched[2]));
+            }
           }
         }
         sequence += 1;

@@ -158,8 +158,21 @@ export function wrapUntrustedContent(raw: string, options: UntrustedWrapperOptio
   return `<untrusted_content${origin}${label}>\n${neutralized}\n</untrusted_content>`;
 }
 
+const WIN_DEVICE_PATH_PREFIX = /^[\\/]{2}[?.][\\/]/u;
+
+function stripWindowsExtendedPrefix(targetPath: string): string {
+  if (process.platform !== "win32") return targetPath;
+  if (/^[\\/]{2}\?[\\/]UNC[\\/]/iu.test(targetPath)) {
+    return `\\\\${targetPath.slice(8)}`;
+  }
+  if (WIN_DEVICE_PATH_PREFIX.test(targetPath)) {
+    return targetPath.slice(4);
+  }
+  return targetPath;
+}
+
 function normalizePathForCompare(targetPath: string): string {
-  const normalized = path.resolve(targetPath);
+  const normalized = path.resolve(stripWindowsExtendedPrefix(targetPath));
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
@@ -252,7 +265,7 @@ export function classifyExternalFileName(filePath: string): {
 }
 
 export function assertSafeExternalLocation(resolvedRealPath: string): void {
-  if (!path.isAbsolute(resolvedRealPath)) {
+  if (!path.isAbsolute(resolvedRealPath) || WIN_DEVICE_PATH_PREFIX.test(resolvedRealPath)) {
     throw new ExternalRefError("external-path-invalid", "项目外路径必须是绝对路径。");
   }
   if (isDriveOrFilesystemRoot(resolvedRealPath)) {
@@ -284,7 +297,7 @@ async function resolveVerifiedExternalPath(
   fileCategory?: ExternalFileCategory;
 }> {
   const trimmed = rawPath.trim();
-  if (!trimmed || /[\u0000-\u001f]/u.test(trimmed) || !path.isAbsolute(trimmed)) {
+  if (!trimmed || /[\u0000-\u001f]/u.test(trimmed) || WIN_DEVICE_PATH_PREFIX.test(trimmed) || !path.isAbsolute(trimmed)) {
     throw new ExternalRefError("external-path-invalid", "外部参考路径无效，请提供完整绝对路径。");
   }
   let statResult;

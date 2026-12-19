@@ -576,7 +576,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
   }
 
   const taskTargetPlatforms = new Map<string, string>();
-  const generationPollIntervalMs = options.generationPollIntervalMs ?? 100;
+  const generationPollIntervalMs = options.generationPollIntervalMs;
   const exportDraftGenerator = options.exportDraftGenerator ?? createRealJianyingDraftGenerator();
 
   const readWriteMode = options.readWriteMode ?? options.settings?.writeMode.bind(options.settings) ?? (() => "approval" as WriteMode);
@@ -1058,7 +1058,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
       "network-parallel",
       async (signal) => {
         const current = index.get(id);
-        if (current === undefined || current.last.state === "finished") return;
+        if (current === undefined || current.last.state === "finished" || current.last.cancelRequested) return;
         if (current.last.lifecycleState === "paused-for-auth" || current.last.lifecycleState === "paused-stale") return;
         const targetPlatformHint =
           current.last.platformReceipt?.platform ?? current.last.targetPlatform ?? taskTargetPlatforms.get(id) ?? binding.item.platform;
@@ -1145,7 +1145,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
                 progressHint: "平台已出图并锁存直链，正在保存到本地…",
               }),
             onCheckpoint: (checkpoint) => appendLine(id, { checkpoint }),
-            pollIntervalMs: generationPollIntervalMs,
+            ...(generationPollIntervalMs === undefined ? {} : { pollIntervalMs: generationPollIntervalMs }),
           });
 
           platformConsecutiveNetworkErrors.set(activePlatformKey, 0);
@@ -1255,8 +1255,18 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
                   ? `平台触发限流（${error.platformCode ?? error.httpStatus}），冷却退避 ${backoffMs}ms 后沿原任务续传追踪…`
                   : `平台触发限流（${error.platformCode ?? error.httpStatus}），冷却退避 ${backoffMs}ms 后按原幂等键重试…`,
               });
-              scheduleGeneration(binding, authorizedBy, id, hasReceipt);
-              settledNormally = true;
+              const latestAfterWait = index.get(id)?.last;
+              if (signal.aborted || latestAfterWait?.cancelRequested) {
+                if (hasReceipt) {
+                  await finalizeAbandoned(id, latestAfterWait?.platformReceipt?.platformTaskId ?? latestBeforeRetry?.platformReceipt?.platformTaskId ?? id);
+                } else {
+                  await finalizeCancelled(id, true);
+                }
+                settledNormally = true;
+              } else {
+                scheduleGeneration(binding, authorizedBy, id, hasReceipt);
+                settledNormally = true;
+              }
             } else {
               const exhaustedFailureClass: GenerationFailureClass = hasReceipt ? "remote-unknown" : "remote-failed";
               const taskIdempotencyKey = latestBeforeRetry?.idempotencyKey ?? binding.idempotencyKey;
@@ -1342,6 +1352,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
   }
 
   const authorizing = new Set<string>();
+  const retryingTaskIds = new Set<string>();
 
   async function prepareGenerationBatch(input: unknown): Promise<StructuredToolResult<BatchSnapshot>> {
     return prepareBatchInternal(input, false);
@@ -1616,6 +1627,9 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     if (readWriteMode() === "readonly") {
       return { ok: false, error: { code: "write-mode-readonly", message: "当前处于只读保护模式，禁止补下载写入项目文件。" } };
     }
+    if (closed) {
+      return { ok: false, error: { code: "task-manager-closed", message: "任务管理器已关闭，无法执行补下载。" } };
+    }
     const entry = index.get(taskId);
     if (entry === undefined) {
       return { ok: false, error: { code: "task-not-found", message: `任务不存在：${taskId}` } };
@@ -1623,6 +1637,9 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     const last = entry.last;
     if (last.type !== "generation" || last.generation === undefined) {
       return { ok: false, error: { code: "redownload-not-supported", message: "仅支持对生成任务执行补下载。" } };
+    }
+    if (last.state === "running") {
+      return { ok: false, error: { code: "invalid-task-state", message: "任务仍在运行中，请等待结束后再补下载。" } };
     }
     const cdnUrl = last.cdnUrl ?? last.platformReceipt?.cdnUrl;
     const receipt = last.platformReceipt;
@@ -1645,48 +1662,71 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
       };
     }
     return new Promise<StructuredToolResult<TaskView>>((resolve) => {
+      let settled = false;
+      const finish = (outcome: StructuredToolResult<TaskView>): void => {
+        if (settled) return;
+        settled = true;
+        resolve(outcome);
+      };
       scheduler.submit(
         `${taskId}-redownload-${randomUUID().slice(0, 6)}`,
         "lightweight-poll",
         async (signal) => {
-          const result = await redownloadGenerationArtifact({
-            projectRoot,
-            taskId,
-            request: req,
-            platform: redownloadPlatform,
-            receipt,
-            cdnUrl,
-            signal,
-            ...(existingMediaVersion === undefined ? {} : { existingMediaVersion }),
-            ...(prevSummary?.candidate === undefined ? {} : { existingCandidate: prevSummary.candidate }),
-            ...(prevSummary?.fileName === undefined ? {} : { existingFileName: prevSummary.fileName }),
-          });
-          if (result.ok) {
-            await appendLine(taskId, {
-              state: "finished",
-              lifecycleState: "succeeded",
-              failureClass: undefined,
-              checkpoint: {
-                receipt,
-                ...(result.data.version > 0 ? { mediaVersion: result.data.version } : {}),
-                summary: result.data,
+          try {
+            const result = await redownloadGenerationArtifact({
+              projectRoot,
+              taskId,
+              request: req,
+              platform: redownloadPlatform,
+              receipt,
+              cdnUrl,
+              signal,
+              ...(existingMediaVersion === undefined ? {} : { existingMediaVersion }),
+              ...(prevSummary?.candidate === undefined ? {} : { existingCandidate: prevSummary.candidate }),
+              ...(prevSummary?.fileName === undefined ? {} : { existingFileName: prevSummary.fileName }),
+            });
+            if (result.ok) {
+              await appendLine(taskId, {
+                state: "finished",
+                lifecycleState: "succeeded",
+                failureClass: undefined,
+                checkpoint: {
+                  receipt,
+                  ...(result.data.version > 0 ? { mediaVersion: result.data.version } : {}),
+                  summary: result.data,
+                },
+                progressHint: "已通过免费补下载重新保存并归档。",
+                result,
+              });
+              await noteStreakSuccess(last.generation!.item);
+              finish({ ok: true, data: viewOf(index.get(taskId)!) });
+            } else {
+              await appendLine(taskId, {
+                state: "finished",
+                lifecycleState: "failed",
+                failureClass: "local-save-failed",
+                progressHint: result.error.message,
+                result,
+              });
+              await noteStreakFailure(last.generation!.item, "local-save-failed", result.error.message, taskId);
+              finish({ ok: false, error: result.error });
+            }
+          } catch (error: unknown) {
+            finish({
+              ok: false,
+              error: {
+                code: "redownload-failed",
+                message: `补下载失败请稍后再试：${error instanceof Error ? error.message : String(error)}`,
               },
-              progressHint: "已通过免费补下载重新保存并归档。",
-              result,
             });
-            await noteStreakSuccess(last.generation!.item);
-            resolve({ ok: true, data: viewOf(index.get(taskId)!) });
-          } else {
-            await appendLine(taskId, {
-              state: "finished",
-              lifecycleState: "failed",
-              failureClass: "local-save-failed",
-              progressHint: result.error.message,
-              result,
-            });
-            await noteStreakFailure(last.generation!.item, "local-save-failed", result.error.message, taskId);
-            resolve({ ok: false, error: result.error });
           }
+        },
+        {
+          onDrop: () =>
+            finish({
+              ok: false,
+              error: { code: "task-manager-closed", message: "任务管理器已关闭，补下载任务已取消。" },
+            }),
         },
       );
     });
@@ -1720,6 +1760,9 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     if (readWriteMode() === "readonly") {
       return { ok: false, error: { code: "write-mode-readonly", message: "当前处于只读保护模式，禁止重查远端并写入任务或归档文件。" } };
     }
+    if (closed) {
+      return { ok: false, error: { code: "task-manager-closed", message: "任务管理器已关闭，无法执行重查远端。" } };
+    }
     const entry = index.get(taskId);
     if (entry === undefined) {
       return { ok: false, error: { code: "task-not-found", message: `任务不存在：${taskId}` } };
@@ -1727,6 +1770,18 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     const last = entry.last;
     if (last.type !== "generation" || last.generation === undefined) {
       return { ok: false, error: { code: "recheck-not-supported", message: "仅支持对生成任务核查远端状态。" } };
+    }
+    if (last.state === "running" || last.lifecycleState === "succeeded") {
+      return {
+        ok: false,
+        error: {
+          code: "invalid-task-state",
+          message:
+            last.lifecycleState === "succeeded"
+              ? "任务已成功归档，禁止重查远端覆盖已完成记录。"
+              : "任务仍在运行中，请等待结束后再核查远端状态。",
+        },
+      };
     }
     const idempotencyKey = last.idempotencyKey ?? last.generation.idempotencyKey;
     const persistedPlatform =
@@ -1747,6 +1802,12 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     const lookupContext = resolveTaskLookupContext(last);
 
     return new Promise<StructuredToolResult<TaskView>>((resolve) => {
+      let settled = false;
+      const finish = (outcome: StructuredToolResult<TaskView>): void => {
+        if (settled) return;
+        settled = true;
+        resolve(outcome);
+      };
       scheduler.submit(
         `${taskId}-recheck-${randomUUID().slice(0, 6)}`,
         "lightweight-poll",
@@ -1772,7 +1833,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
                   error: { code: "remote-not-found", message: "平台未检索到该幂等键订单。", failureClass: "remote-unknown" },
                 },
               });
-              resolve({ ok: true, data: viewOf(index.get(taskId)!) });
+              finish({ ok: true, data: viewOf(index.get(taskId)!) });
               return;
             }
 
@@ -1829,7 +1890,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
                   await noteStreakFailure(last.generation!.item, "local-save-failed", dlResult.error.message, taskId);
                 }
               }
-              resolve({ ok: true, data: viewOf(index.get(taskId)!) });
+              finish({ ok: true, data: viewOf(index.get(taskId)!) });
               return;
             }
 
@@ -1843,7 +1904,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
                 result: { ok: false, error: { code: errCode, message: remoteSnapshot.message ?? "远端核查确认失败。", failureClass: "remote-failed" } },
               });
               await noteStreakFailure(last.generation!.item, errCode, remoteSnapshot.message ?? "远端核查确认失败。", taskId);
-              resolve({ ok: true, data: viewOf(index.get(taskId)!) });
+              finish({ ok: true, data: viewOf(index.get(taskId)!) });
               return;
             }
 
@@ -1861,9 +1922,9 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
               ...(discoveredReceipt === undefined ? {} : { platformReceipt: discoveredReceipt }),
               progressHint: `远端状态仍为「${remoteSnapshot.status}」，稍后可再次核查。`,
             });
-            resolve({ ok: true, data: viewOf(index.get(taskId)!) });
+            finish({ ok: true, data: viewOf(index.get(taskId)!) });
           } catch (error: unknown) {
-            resolve({
+            finish({
               ok: false,
               error: {
                 code: "recheck-failed",
@@ -1871,6 +1932,13 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
               },
             });
           }
+        },
+        {
+          onDrop: () =>
+            finish({
+              ok: false,
+              error: { code: "task-manager-closed", message: "任务管理器已关闭，重查远端任务已取消。" },
+            }),
         },
       );
     });
@@ -1959,40 +2027,54 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
       };
     }
 
-    const prepared = await prepareGenerationBatch({
-      items: [{
-        objectId: last.generation.item.objectId,
-        category: last.generation.item.category,
-        purpose: last.generation.item.purpose,
-        prompt: last.generation.item.prompt,
-        count: 1,
-        duration: last.generation.item.duration,
-        aspect: last.generation.item.aspect,
-        resolution: last.generation.item.resolution,
-        modeType: last.generation.item.modeType,
-        platform: last.generation.item.platform,
-        model: last.generation.item.model,
-        scenario: last.generation.item.scenario,
-        references: last.generation.item.references,
-        ...(last.generation.item.extraParams === undefined ? {} : { extraParams: last.generation.item.extraParams }),
-        ...(last.generation.item.skipKeyframeGate === undefined ? {} : { skipKeyframeGate: last.generation.item.skipKeyframeGate }),
-        ...(last.generation.item.targetOutputDir === undefined ? {} : { targetOutputDir: last.generation.item.targetOutputDir }),
-      }],
-      concurrencyLimit: last.generation.concurrencyLimit,
-    });
-    if (!prepared.ok) return prepared;
-    const authorized = await authorizeGenerationBatch({
-      authorized: true,
-      authorizedBy: last.authorizedBy ?? "单条失败重试",
-      snapshot: prepared.data,
-      initiator: last.initiator,
-      conversationId: last.conversationId,
-      continuationBatchId: last.continuationBatchId,
-    });
-    if (!authorized.ok) return authorized;
-    const newTask = authorized.data.tasks[0]!;
-    await markTaskRetried(taskId, newTask.id);
-    return { ok: true, data: newTask };
+    if (retryingTaskIds.has(taskId)) {
+      return {
+        ok: false,
+        error: {
+          code: "retry-in-flight",
+          message: "该失败任务正在重试提交中，请勿重复操作。",
+        },
+      };
+    }
+    retryingTaskIds.add(taskId);
+    try {
+      const prepared = await prepareGenerationBatch({
+        items: [{
+          objectId: last.generation.item.objectId,
+          category: last.generation.item.category,
+          purpose: last.generation.item.purpose,
+          prompt: last.generation.item.prompt,
+          count: 1,
+          duration: last.generation.item.duration,
+          aspect: last.generation.item.aspect,
+          resolution: last.generation.item.resolution,
+          modeType: last.generation.item.modeType,
+          platform: last.generation.item.platform,
+          model: last.generation.item.model,
+          scenario: last.generation.item.scenario,
+          references: last.generation.item.references,
+          ...(last.generation.item.extraParams === undefined ? {} : { extraParams: last.generation.item.extraParams }),
+          ...(last.generation.item.skipKeyframeGate === undefined ? {} : { skipKeyframeGate: last.generation.item.skipKeyframeGate }),
+          ...(last.generation.item.targetOutputDir === undefined ? {} : { targetOutputDir: last.generation.item.targetOutputDir }),
+        }],
+        concurrencyLimit: last.generation.concurrencyLimit,
+      });
+      if (!prepared.ok) return prepared;
+      const authorized = await authorizeGenerationBatch({
+        authorized: true,
+        authorizedBy: last.authorizedBy ?? "单条失败重试",
+        snapshot: prepared.data,
+        initiator: last.initiator,
+        conversationId: last.conversationId,
+        continuationBatchId: last.continuationBatchId,
+      });
+      if (!authorized.ok) return authorized;
+      const newTask = authorized.data.tasks[0]!;
+      await markTaskRetried(taskId, newTask.id);
+      return { ok: true, data: newTask };
+    } finally {
+      retryingTaskIds.delete(taskId);
+    }
   }
 
   async function markTaskRetried(sourceTaskId: string, newTaskId: string): Promise<void> {
@@ -2182,7 +2264,18 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     }
 
     // Step 5 分镜存在性 / 时长完整性 / 模型适配校验 + 源文件指纹计算
-    const tree = await buildContentTree(projectRoot);
+    let tree: Awaited<ReturnType<typeof buildContentTree>>;
+    try {
+      tree = await buildContentTree(projectRoot);
+    } catch (error: unknown) {
+      return {
+        ok: false,
+        error: {
+          code: "generation-batch-invalid",
+          message: `读取项目内容树失败：${error instanceof Error ? error.message : String(error)}`,
+        },
+      };
+    }
     const shotId = canonicalMediaObjectId(input.objectId);
     const shot = isFreeformTarget ? undefined : tree.shots.find((entry) => entry.shotId === shotId);
     if (shot !== undefined && shot.storyboards.length === 0) {

@@ -12,6 +12,7 @@ interface QueueEntry {
   id: string;
   run: TaskRunner;
   controller: AbortController;
+  onDrop?: () => void;
 }
 
 interface NetworkEntry extends QueueEntry {
@@ -34,7 +35,7 @@ export interface TaskScheduler {
     id: string,
     lane: TaskLane,
     run: TaskRunner,
-    options?: { platformId?: string; userLimit?: number; batchId?: string },
+    options?: { platformId?: string; userLimit?: number; batchId?: string; onDrop?: () => void },
   ): void;
   requestCancel(id: string): CancelOutcome;
   isPending(id: string): boolean;
@@ -285,9 +286,30 @@ export function createTaskScheduler(options: SchedulerOptions = {}): TaskSchedul
       clearTimeout(timer);
     }
     cooldownTimers.clear();
-    for (const entry of serialQueue.splice(0)) entry.controller.abort();
-    for (const entry of networkQueue.splice(0)) entry.controller.abort();
-    for (const entry of lightweightQueue.splice(0)) entry.controller.abort();
+    for (const entry of serialQueue.splice(0)) {
+      entry.controller.abort();
+      try {
+        entry.onDrop?.();
+      } catch {
+        // 忽略 onDrop 异常以免阻断其余排队项清理
+      }
+    }
+    for (const entry of networkQueue.splice(0)) {
+      entry.controller.abort();
+      try {
+        entry.onDrop?.();
+      } catch {
+        // 忽略 onDrop 异常以免阻断其余排队项清理
+      }
+    }
+    for (const entry of lightweightQueue.splice(0)) {
+      entry.controller.abort();
+      try {
+        entry.onDrop?.();
+      } catch {
+        // 忽略 onDrop 异常以免阻断其余排队项清理
+      }
+    }
     for (const entry of running.values()) entry.controller.abort();
     notifyIfSettled();
   }
@@ -304,10 +326,20 @@ export function createTaskScheduler(options: SchedulerOptions = {}): TaskSchedul
   return {
     submit(id, lane, run, opts = {}) {
       if (closed) {
+        try {
+          opts.onDrop?.();
+        } catch {
+          // 忽略关闭后 onDrop 异常
+        }
         notifyIfSettled();
         return;
       }
-      const entry: QueueEntry = { id, run, controller: new AbortController() };
+      const entry: QueueEntry = {
+        id,
+        run,
+        controller: new AbortController(),
+        ...(opts.onDrop === undefined ? {} : { onDrop: opts.onDrop }),
+      };
       if (lane === "lightweight-poll") {
         lightweightQueue.push(entry);
         pumpLightweight();

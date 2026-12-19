@@ -48,6 +48,19 @@ export interface GenerationExtensionProjectContext {
   tasks: TaskManager | null;
 }
 
+/** 仅在入队前即被本地门禁确定性拒绝、且从未触达远端发单时允许释放已锁定的报价单，防止死锁。 */
+export const RELEASABLE_PRE_ENQUEUE_ERROR_CODES: ReadonlySet<string> = new Set([
+  "keyframe-review-required",
+  "generation-batch-invalid",
+  "invalid-reference",
+  "write-mode-readonly",
+  "not-open",
+  "task-manager-closed",
+  "generation-platform-not-ready",
+  "invalid-input",
+  "generate-unauthorized",
+]);
+
 export interface ExtensionQuoteRecord {
   quoteId: string;
   providerId: string;
@@ -1101,6 +1114,7 @@ export function createGenerationExtensionRegistry(
         if (active === "dreamina" && consumed.record.canvasId) {
           const bound = await dreaminaPlatform.getProjectCanvas(ctx.projectRoot).catch(() => null);
           if (bound !== null && bound.canvasId !== consumed.record.canvasId) {
+            releaseUnqueuedQuote(consumed.record.quoteId);
             return {
               accepted: false,
               providerId: active,
@@ -1109,10 +1123,23 @@ export function createGenerationExtensionRegistry(
             };
           }
         }
-        return dispatchAuthorizedGeneration(ctx, {
-          quoteId: consumed.record.quoteId,
-          consumedRecord: consumed.record,
-        });
+        try {
+          const receipt = await dispatchAuthorizedGeneration(ctx, {
+            quoteId: consumed.record.quoteId,
+            consumedRecord: consumed.record,
+          });
+          if (
+            receipt.accepted === false
+            && receipt.code !== undefined
+            && RELEASABLE_PRE_ENQUEUE_ERROR_CODES.has(receipt.code)
+          ) {
+            releaseUnqueuedQuote(consumed.record.quoteId);
+          }
+          return receipt;
+        } catch (error: unknown) {
+          releaseUnqueuedQuote(consumed.record.quoteId);
+          throw error;
+        }
       }
 
       return dispatchAuthorizedGeneration(ctx);

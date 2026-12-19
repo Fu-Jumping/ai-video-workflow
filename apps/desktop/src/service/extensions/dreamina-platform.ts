@@ -7,7 +7,7 @@
 // - operation status 轮询完成后经 resource download 下载至安全临时文件读入 Buffer 并清理，交由 TaskManager 原子归档入暗房选片台。
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { acquireTemporaryRedactedSecret, redactSecrets } from "../log/secret-redactor.js";
@@ -1443,9 +1443,15 @@ export function createDreaminaGenerationPlatform(
     title: string,
     signal?: AbortSignal,
   ): Promise<{ resourceId: string; nodeId: string; fromCache: boolean }> {
+    if (signal?.aborted) {
+      throw new TaskCancelledError();
+    }
     const cached = await getCachedDreaminaReference(projectRoot, canvasId, safeFile.sha256);
     if (cached) {
       return { resourceId: cached.resourceId, nodeId: cached.nodeId, fromCache: true };
+    }
+    if (signal?.aborted) {
+      throw new TaskCancelledError();
     }
 
     const flightKey = `${normalizeProjectRootForQuote(projectRoot)}::${canvasId}::${safeFile.sha256}`;
@@ -1533,6 +1539,7 @@ export function createDreaminaGenerationPlatform(
           inFlightRefUploads.delete(flightKey);
         }
       });
+      promise.catch(() => undefined);
       flight = { promise, activeWaiters: 0, controller };
       inFlightRefUploads.set(flightKey, flight);
     }
@@ -1645,6 +1652,13 @@ export function createDreaminaGenerationPlatform(
             readTarget = resolvedReported;
           }
         }
+      }
+      const targetStat = await stat(readTarget);
+      if (targetStat.size === 0) {
+        throw new Error("即梦下载的产物文件为空（0 字节）。");
+      }
+      if (targetStat.size > maxDownloadBytes) {
+        throw new Error(`即梦下载的产物超出最大体积限制（${Math.round(maxDownloadBytes / (1024 * 1024))} MiB）。`);
       }
       const bytes = await readFile(readTarget);
       if (bytes.length === 0) {

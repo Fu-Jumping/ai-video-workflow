@@ -78,7 +78,9 @@ export function createConcurrencyPolicy(options: ConcurrencyPolicyOptions = {}):
         : load.cpuRatio >= 0.6 || load.freeMemoryRatio < 0.3
           ? 2
           : MAX_GENERATION_CONCURRENCY;
-      const configured = options.platformLimits?.[platformId] ?? (platformId === "mock" || platformId === "libtv" ? MAX_GENERATION_CONCURRENCY : 1);
+      const configured =
+        options.platformLimits?.[platformId]
+        ?? (platformId === "mock" || platformId === "libtv" || platformId === "dreamina" ? MAX_GENERATION_CONCURRENCY : 1);
       const platformLimit = Number.isFinite(configured) ? Math.max(1, Math.floor(configured)) : 1;
       const userLimit = upperLimit === undefined ? platformLimit : Number.isFinite(upperLimit) ? Math.max(1, Math.floor(upperLimit)) : 1;
       const settingsLimit = normalizeGlobalLimit(options.globalLimit?.());

@@ -143,11 +143,16 @@ export function decodePngToRgba(bytes: Buffer): { width: number; height: number;
   if (width <= 0 || height <= 0 || bitDepth !== 8 || interlace !== 0 || ![0, 2, 4, 6].includes(colorType)) {
     throw new Error(`不支持的 PNG 编码格式（bitDepth=${bitDepth}, colorType=${colorType}, interlace=${interlace}）。`);
   }
+  const MAX_PNG_DIMENSION = 8192;
+  const MAX_PNG_PIXELS = 67_108_864;
+  if (width > MAX_PNG_DIMENSION || height > MAX_PNG_DIMENSION || width * height > MAX_PNG_PIXELS) {
+    throw new Error(`PNG 尺寸超出安全解码上限（${width}x${height}）。`);
+  }
 
   const channels = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 4 ? 2 : 4;
   const stride = width * channels;
-  const inflated = inflateSync(Buffer.concat(idatChunks));
   const expectedLen = height * (1 + stride);
+  const inflated = inflateSync(Buffer.concat(idatChunks), { maxOutputLength: expectedLen });
   if (inflated.length < expectedLen) {
     throw new Error("PNG IDAT 解压数据长度不足。");
   }
