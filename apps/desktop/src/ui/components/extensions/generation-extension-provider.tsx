@@ -70,6 +70,7 @@ export function GenerationExtensionHost({ projectRoot }: { projectRoot?: string 
   }, []);
 
   useEffect(() => {
+    setStatus(null);
     setActiveRequest(null);
     void refreshStatus();
   }, [projectRoot, refreshStatus]);
@@ -120,7 +121,7 @@ export function GenerationExtensionHost({ projectRoot }: { projectRoot?: string 
 
   return (
     <GenerationDispatchModal
-      key={status.providerId ?? "none"}
+      key={`${projectRoot ?? ""}::${status.providerId ?? "none"}`}
       request={activeRequest}
       status={status}
       onClose={() => setActiveRequest(null)}

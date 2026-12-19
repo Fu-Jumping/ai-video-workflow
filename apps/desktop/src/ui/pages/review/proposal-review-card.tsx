@@ -26,6 +26,7 @@ import {
   sanitizeForCreatorView,
   type RebaseProposalResult,
 } from "../../lib/review-peek-client.js";
+import { getOpenSummary } from "../../lib/session-store.js";
 import { useWriteMode } from "../../lib/shell-status.js";
 import type {
   ProposalDetail,
@@ -140,6 +141,8 @@ export function ProposalReviewCard({
   const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
   const compareSeqRef = useRef(0);
+  const opBusyRef = useRef<string | null>(null);
+  const opSeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -159,12 +162,13 @@ export function ProposalReviewCard({
 
   const loadDetail = useCallback(async (id: string, background = false): Promise<void> => {
     const seq = ++loadSeqRef.current;
+    const startedRoot = getOpenSummary()?.projectRoot ?? null;
     if (!background) setDetailLoading(true);
     setDetailError(null);
     setCompare(null);
     try {
       const data = await desktopClient.proposalDetail(id);
-      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current || (getOpenSummary()?.projectRoot ?? null) !== startedRoot) return;
       setDetail(data);
       onDetailLoaded?.(data);
       const paths = [...new Set(data.targetDiffs.map((d) => d.relPath))];
@@ -173,7 +177,7 @@ export function ProposalReviewCard({
         current?.proposalId === id && data.record.writeResult?.status === "written" ? null : current,
       );
     } catch (loadError: unknown) {
-      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current || (getOpenSummary()?.projectRoot ?? null) !== startedRoot) return;
       setDetail(null);
       setDetailError(
         loadError instanceof ApiError
@@ -181,13 +185,16 @@ export function ProposalReviewCard({
           : { code: "unexpected-response", title: "加载失败", message: String(loadError), advice: "请重试。" },
       );
     } finally {
-      if (mountedRef.current && seq === loadSeqRef.current) {
+      if (mountedRef.current && seq === loadSeqRef.current && (getOpenSummary()?.projectRoot ?? null) === startedRoot) {
         setDetailLoading(false);
       }
     }
   }, [onDetailLoaded]);
 
   useEffect(() => {
+    opSeqRef.current += 1;
+    opBusyRef.current = null;
+    setOpBusy(null);
     setRebaseOutcome(null);
     setCommentDraft("");
     setCommentTarget(null);
@@ -237,113 +244,149 @@ export function ProposalReviewCard({
   }, [detail, showTechFingerprint]);
 
   const applyNow = async (): Promise<void> => {
-    if (effectiveReadOnly || detail === null || opBusy !== null) return;
+    if (effectiveReadOnly || detail === null || opBusyRef.current !== null) return;
     const selectedIds = detail.changes
       .filter((c) => visibleChangeIdSet.has(c.changeId) && checked.has(c.changeId))
       .map((c) => c.changeId);
     if (selectedIds.length === 0) return;
+    const startedRoot = getOpenSummary()?.projectRoot ?? null;
+    const seq = ++opSeqRef.current;
+    const isSameContext = () =>
+      mountedRef.current && seq === opSeqRef.current && (getOpenSummary()?.projectRoot ?? null) === startedRoot;
+    opBusyRef.current = "apply";
     setOpBusy("apply");
     setOpError(null);
     setOpNotice(null);
     const id = detail.record.id;
     try {
-      const applied = await applySelectedProposal(detail, selectedIds);
-      if (!mountedRef.current) return;
-      const files = applied.writeResult?.files.filter((file) => file.status === "written").length ?? selectedIds.length;
-      recordCompletion({ kind: "proposal", id: detail.record.id, ok: true, text: `已写入 ${files} 份` });
-      const unapplied = applied.unappliedChangeIds ?? [];
-      setApplyReceipt({
-        proposalId: detail.record.id,
-        version: detail.record.version,
-        selectedChangeIds: applied.confirmedChangeIds,
-        unappliedChangeIds: unapplied,
-      });
-      setOpNotice(
-        unapplied.length === 0
-          ? `已写入 ${files} 处`
-          : `已写入 ${files} 处，${unapplied.length} 处未应用`,
-      );
-      if (applied.status === "archived") {
-        onHandled?.({ id, outcome: "written" });
+      try {
+        const applied = await applySelectedProposal(detail, selectedIds);
+        if (!isSameContext()) return;
+        const files = applied.writeResult?.files.filter((file) => file.status === "written").length ?? selectedIds.length;
+        recordCompletion({ kind: "proposal", id: detail.record.id, ok: true, text: `已写入 ${files} 份` });
+        const unapplied = applied.unappliedChangeIds ?? [];
+        setApplyReceipt({
+          proposalId: detail.record.id,
+          version: detail.record.version,
+          selectedChangeIds: applied.confirmedChangeIds,
+          unappliedChangeIds: unapplied,
+        });
+        setOpNotice(
+          unapplied.length === 0
+            ? `已写入 ${files} 处`
+            : `已写入 ${files} 处，${unapplied.length} 处未应用`,
+        );
+        if (applied.status === "archived") {
+          onHandled?.({ id, outcome: "written" });
+        }
+      } catch (applyError: unknown) {
+        if (!isSameContext()) return;
+        recordCompletion({
+          kind: "proposal",
+          id: detail.record.id,
+          ok: false,
+          text: applyError instanceof Error ? applyError.message : "写入未能完成，请重试。",
+        });
+        setOpError(
+          applyError instanceof ApiError
+            ? toErrorView(applyError)
+            : { code: "unexpected-response", title: "写入失败", message: String(applyError), advice: "请核对磁盘变化或重算基线后重试。" },
+        );
       }
-    } catch (applyError: unknown) {
-      if (!mountedRef.current) return;
-      recordCompletion({
-        kind: "proposal",
-        id: detail.record.id,
-        ok: false,
-        text: applyError instanceof Error ? applyError.message : "写入未能完成，请重试。",
-      });
-      setOpError(
-        applyError instanceof ApiError
-          ? toErrorView(applyError)
-          : { code: "unexpected-response", title: "写入失败", message: String(applyError), advice: "请核对磁盘变化或重算基线后重试。" },
-      );
+      if (!isSameContext()) return;
+      await loadDetail(id, true);
+      if (!isSameContext()) return;
+      onIndexOutdated?.();
+    } finally {
+      if (seq === opSeqRef.current) {
+        opBusyRef.current = null;
+        if (mountedRef.current) setOpBusy(null);
+      }
     }
-    if (!mountedRef.current) return;
-    await loadDetail(id, true);
-    if (!mountedRef.current) return;
-    onIndexOutdated?.();
-    setOpBusy(null);
   };
 
   const rejectNow = async (): Promise<void> => {
-    if (effectiveReadOnly || detail === null || opBusy !== null) return;
+    if (effectiveReadOnly || detail === null || opBusyRef.current !== null) return;
+    const startedRoot = getOpenSummary()?.projectRoot ?? null;
+    const seq = ++opSeqRef.current;
+    const isSameContext = () =>
+      mountedRef.current && seq === opSeqRef.current && (getOpenSummary()?.projectRoot ?? null) === startedRoot;
+    opBusyRef.current = "reject";
     setOpBusy("reject");
     setOpError(null);
     const id = detail.record.id;
     try {
-      await desktopClient.rejectProposal(id);
-      if (!mountedRef.current) return;
-      recordCompletion({ kind: "proposal", id: detail.record.id, ok: true, text: "已拒绝该修改建议，正式文稿未修改" });
-      setOpNotice(`已拒绝：${PROPOSAL_REJECTED_NOTICE}`);
-      onHandled?.({ id, outcome: "archived" });
-    } catch (rejectError: unknown) {
-      if (!mountedRef.current) return;
-      setOpError(
-        rejectError instanceof ApiError
-          ? toErrorView(rejectError)
-          : { code: "unexpected-response", title: "拒绝失败", message: String(rejectError), advice: "请重试。" },
-      );
+      try {
+        await desktopClient.rejectProposal(id);
+        if (!isSameContext()) return;
+        recordCompletion({ kind: "proposal", id: detail.record.id, ok: true, text: "已拒绝该修改建议，正式文稿未修改" });
+        setOpNotice(`已拒绝：${PROPOSAL_REJECTED_NOTICE}`);
+        onHandled?.({ id, outcome: "archived" });
+      } catch (rejectError: unknown) {
+        if (!isSameContext()) return;
+        setOpError(
+          rejectError instanceof ApiError
+            ? toErrorView(rejectError)
+            : { code: "unexpected-response", title: "拒绝失败", message: String(rejectError), advice: "请重试。" },
+        );
+      }
+      if (!isSameContext()) return;
+      await loadDetail(id, true);
+      if (!isSameContext()) return;
+      onIndexOutdated?.();
+    } finally {
+      if (seq === opSeqRef.current) {
+        opBusyRef.current = null;
+        if (mountedRef.current) setOpBusy(null);
+      }
     }
-    if (!mountedRef.current) return;
-    await loadDetail(id, true);
-    if (!mountedRef.current) return;
-    onIndexOutdated?.();
-    setOpBusy(null);
   };
 
   const rebaseNow = async (): Promise<void> => {
-    if (effectiveReadOnly || detail === null || opBusy !== null) return;
+    if (effectiveReadOnly || detail === null || opBusyRef.current !== null) return;
+    const startedRoot = getOpenSummary()?.projectRoot ?? null;
+    const seq = ++opSeqRef.current;
+    const isSameContext = () =>
+      mountedRef.current && seq === opSeqRef.current && (getOpenSummary()?.projectRoot ?? null) === startedRoot;
+    opBusyRef.current = "rebase";
     setOpBusy("rebase");
     setOpError(null);
     setOpNotice(null);
     const id = detail.record.id;
     try {
       const res = await reviewPeekClient.rebaseProposal(id);
-      if (!mountedRef.current) return;
+      if (!isSameContext()) return;
       setRebaseOutcome(res);
       setOpNotice(res.summary);
       await loadDetail(id, true);
-      if (!mountedRef.current) return;
+      if (!isSameContext()) return;
       onIndexOutdated?.();
     } catch (rebaseErr: unknown) {
-      if (!mountedRef.current) return;
+      if (!isSameContext()) return;
       setOpError(
         rebaseErr instanceof ApiError
           ? toErrorView(rebaseErr)
           : { code: "unexpected-response", title: "基线重算失败", message: String(rebaseErr), advice: "请检查最新原文后再试。" },
       );
+    } finally {
+      if (seq === opSeqRef.current) {
+        opBusyRef.current = null;
+        if (mountedRef.current) setOpBusy(null);
+      }
     }
-    if (mountedRef.current) setOpBusy(null);
   };
 
   /** 一键「批注并重改」：把填写的意见提交并立即触发重算新版本（若输入为空且已有未消耗批注则直接重改）。 */
   const commentAndIterateNow = async (): Promise<void> => {
-    if (effectiveReadOnly || detail === null || opBusy !== null) return;
+    if (effectiveReadOnly || detail === null || opBusyRef.current !== null) return;
     const trimmed = commentDraft.trim();
     const existingDiscussion = detail.record.discussion;
     if (trimmed.length === 0 && existingDiscussion.length === 0) return;
+    const startedRoot = getOpenSummary()?.projectRoot ?? null;
+    const seq = ++opSeqRef.current;
+    const isSameContext = () =>
+      mountedRef.current && seq === opSeqRef.current && (getOpenSummary()?.projectRoot ?? null) === startedRoot;
+    opBusyRef.current = "iterate";
     setOpBusy("iterate");
     setOpError(null);
     setOpNotice(null);
@@ -351,72 +394,97 @@ export function ProposalReviewCard({
     try {
       if (trimmed.length > 0) {
         await desktopClient.commentProposal(id, trimmed, commentTarget?.relPath);
-        if (!mountedRef.current) return;
+        if (!isSameContext()) return;
         setCommentDraft("");
         setCommentTarget(null);
       }
       const iterated = await desktopClient.iterateProposal(id);
-      if (!mountedRef.current) return;
+      if (!isSameContext()) return;
       setRebaseOutcome(null);
       setOpNotice(
         `已生成 v${iterated.version}（重算 ${iterated.revisedRelPaths.length} · 继承 ${iterated.inheritedRelPaths.length}）`,
       );
       await loadDetail(id, true);
-      if (!mountedRef.current) return;
+      if (!isSameContext()) return;
       onIndexOutdated?.();
       const cmpSeq = ++compareSeqRef.current;
       setCompareBusy(true);
       try {
         const compared = await desktopClient.proposalDetail(id, iterated.version - 1);
-        if (mountedRef.current && cmpSeq === compareSeqRef.current) {
+        if (isSameContext() && cmpSeq === compareSeqRef.current) {
           setCompare(compared.versionCompare ?? null);
         }
       } catch {
-        if (mountedRef.current && cmpSeq === compareSeqRef.current) setCompare(null);
+        if (isSameContext() && cmpSeq === compareSeqRef.current) setCompare(null);
       } finally {
-        if (mountedRef.current && cmpSeq === compareSeqRef.current) setCompareBusy(false);
+        if (isSameContext() && cmpSeq === compareSeqRef.current) setCompareBusy(false);
       }
-      if (!mountedRef.current) return;
+      if (!isSameContext()) return;
       onHandled?.({ id, outcome: "other" });
     } catch (iterErr: unknown) {
-      if (!mountedRef.current) return;
+      if (!isSameContext()) return;
       setOpError(
         iterErr instanceof ApiError
           ? toErrorView(iterErr)
           : { code: "unexpected-response", title: "批注并重改失败", message: String(iterErr), advice: "请重试。" },
       );
       await loadDetail(id);
+    } finally {
+      if (seq === opSeqRef.current) {
+        opBusyRef.current = null;
+        if (mountedRef.current) setOpBusy(null);
+      }
     }
-    if (mountedRef.current) setOpBusy(null);
   };
 
   const rollbackNow = async (): Promise<void> => {
-    if (!effectiveAllowRollback || detail === null || opBusy !== null) return;
+    const currentWriteResult = detail?.record.writeResult;
+    if (
+      isGlobalReadonly
+      || (!effectiveAllowRollback && effectiveReadOnly)
+      || detail === null
+      || currentWriteResult?.status !== "written"
+      || Boolean(currentWriteResult.rolledBack)
+      || opBusyRef.current !== null
+    ) {
+      return;
+    }
+    const startedRoot = getOpenSummary()?.projectRoot ?? null;
+    const seq = ++opSeqRef.current;
+    const isSameContext = () =>
+      mountedRef.current && seq === opSeqRef.current && (getOpenSummary()?.projectRoot ?? null) === startedRoot;
+    opBusyRef.current = "rollback";
     setOpBusy("rollback");
     setOpError(null);
     const id = detail.record.id;
     try {
-      const result = await desktopClient.rollbackProposal(id);
-      if (!mountedRef.current) return;
-      const rolled = result.rolledBack;
-      setOpNotice(
-        rolled !== null && rolled !== undefined
-          ? `已撤回（恢复 ${rolled.files.length} 份）`
-          : "已撤回",
-      );
-    } catch (rollbackError: unknown) {
-      if (!mountedRef.current) return;
-      setOpError(
-        rollbackError instanceof ApiError
-          ? toErrorView(rollbackError)
-          : { code: "unexpected-response", title: "撤回失败", message: String(rollbackError), advice: "文稿后续又被修改过时请核对后手工调整。" },
-      );
+      try {
+        const result = await desktopClient.rollbackProposal(id);
+        if (!isSameContext()) return;
+        const rolled = result.rolledBack;
+        setOpNotice(
+          rolled !== null && rolled !== undefined
+            ? `已撤回（恢复 ${rolled.files.length} 份）`
+            : "已撤回",
+        );
+      } catch (rollbackError: unknown) {
+        if (!isSameContext()) return;
+        setOpError(
+          rollbackError instanceof ApiError
+            ? toErrorView(rollbackError)
+            : { code: "unexpected-response", title: "撤回失败", message: String(rollbackError), advice: "文稿后续又被修改过时请核对后手工调整。" },
+        );
+      }
+      if (!isSameContext()) return;
+      await loadDetail(id);
+      if (!isSameContext()) return;
+      onIndexOutdated?.();
+    } finally {
+      if (seq === opSeqRef.current) {
+        opBusyRef.current = null;
+        if (mountedRef.current) setOpBusy(null);
+      }
     }
-    if (!mountedRef.current) return;
-    await loadDetail(id);
-    if (!mountedRef.current) return;
-    onIndexOutdated?.();
-    setOpBusy(null);
   };
 
   const openCompare = async (): Promise<void> => {
@@ -1205,9 +1273,11 @@ export function ProposalReviewCard({
               <span className="stage-foot-info">
                 {isGlobalReadonly && detail.record.status === "pending"
                   ? "只读模式，不可修改"
-                  : writeResult?.status === "written"
+                  : canRollback
                     ? "已采用，可撤回"
-                    : "已处理"}
+                    : writeResult?.rolledBack
+                      ? "已撤回"
+                      : "已处理"}
               </span>
             </div>
           )}

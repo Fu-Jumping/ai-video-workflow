@@ -245,6 +245,14 @@ export function OverviewPage() {
   const autoExpandedRef = useRef<string | null>(null);
   const prevRootRef = useRef(projectRoot);
   const loadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (prevRootRef.current === projectRoot) return;
@@ -276,18 +284,18 @@ export function OverviewPage() {
       if (withProjectRefresh) {
         try {
           const refreshed = await desktopClient.refreshProject();
-          if (seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+          if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
           setOpenSummary(refreshed);
         } catch (refreshError: unknown) {
           if (refreshError instanceof ApiError && refreshError.code === "not-open") throw refreshError;
         }
-        if (seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+        if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
       }
       const [dashboardData, healthData] = await Promise.all([
         overviewGenerationClient.getOverviewDashboard(),
         overviewGenerationClient.runAutoHealthCheck(),
       ]);
-      if (seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
       setDashboard(dashboardData);
       const contextKey = `${activeRoot}::${dashboardData.projectName}`;
       if (autoExpandedRef.current !== contextKey) {
@@ -298,7 +306,7 @@ export function OverviewPage() {
       setHealth(healthData);
       void refreshShellStatus();
     } catch (caught: unknown) {
-      if (seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
       if (caught instanceof ApiError && caught.code === "not-open") {
         navigate("open");
         return;
@@ -308,7 +316,7 @@ export function OverviewPage() {
         message: caught instanceof Error ? caught.message : String(caught),
       });
     } finally {
-      if (seq === loadSeqRef.current && rootRef.current === activeRoot) {
+      if (mountedRef.current && seq === loadSeqRef.current && rootRef.current === activeRoot) {
         setLoading(false);
         setRefreshing(false);
       }

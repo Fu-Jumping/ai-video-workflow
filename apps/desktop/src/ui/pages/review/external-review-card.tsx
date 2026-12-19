@@ -12,6 +12,7 @@ import {
   type ExternalReviewBatch,
   type ExternalReviewFileEntry,
 } from "../../lib/review-peek-client.js";
+import { getOpenSummary } from "../../lib/session-store.js";
 import { useWriteMode } from "../../lib/shell-status.js";
 import { shortTime } from "../../lib/task-format.js";
 import { FieldDiffView, isTechnicalFingerprintLabel } from "./field-diff.js";
@@ -160,8 +161,23 @@ export function ExternalReviewCard({
   const [copySuccess, setCopySuccess] = useState<boolean>(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef(true);
+  const batchIdRef = useRef(batch.batchId);
+  batchIdRef.current = batch.batchId;
+  const busyRef = useRef<string | null>(null);
+  const opSeqRef = useRef(0);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    opSeqRef.current += 1;
+    busyRef.current = null;
+    setBusyAction(null);
     setExpandedCheck(null);
     setOpError(null);
     setOpNotice(null);
@@ -217,74 +233,127 @@ export function ExternalReviewCard({
   }, [annotateFieldOptionKey, visibleAnnotateFields]);
 
   const handleKeepFiles = async (relPaths: string[]): Promise<void> => {
-    if (effectiveReadOnly || relPaths.length === 0 || busyAction !== null) return;
+    if (effectiveReadOnly || relPaths.length === 0 || busyRef.current !== null) return;
+    const startedRoot = getOpenSummary()?.projectRoot ?? null;
+    const startedBatchId = batch.batchId;
+    const seq = ++opSeqRef.current;
+    const isSameContext = () =>
+      mountedRef.current
+      && seq === opSeqRef.current
+      && batchIdRef.current === startedBatchId
+      && (getOpenSummary()?.projectRoot ?? null) === startedRoot;
+    busyRef.current = "keep";
     setBusyAction("keep");
     setOpError(null);
     setOpNotice(null);
     try {
-      const res = await reviewPeekClient.keepExternal({ batchId: batch.batchId, relPaths });
+      const res = await reviewPeekClient.keepExternal({ batchId: startedBatchId, relPaths });
+      if (!isSameContext()) return;
       setOpNotice(`已保留 ${res.acceptedRelPaths.length} 份`);
       onBatchUpdated?.("kept", {
-        batchId: batch.batchId,
-        batchResolved: res.resolvedBatchIds.includes(batch.batchId),
+        batchId: startedBatchId,
+        batchResolved: res.resolvedBatchIds.includes(startedBatchId),
       });
     } catch (err: unknown) {
+      if (!isSameContext()) return;
       setOpError(formatExternalReviewActionError(err, relPaths));
     } finally {
-      setBusyAction(null);
+      if (seq === opSeqRef.current) {
+        busyRef.current = null;
+        if (mountedRef.current) setBusyAction(null);
+      }
     }
   };
 
   const handleRevertFiles = async (relPaths: string[]): Promise<void> => {
-    if (effectiveReadOnly || relPaths.length === 0 || busyAction !== null) return;
+    if (effectiveReadOnly || relPaths.length === 0 || busyRef.current !== null) return;
+    const startedRoot = getOpenSummary()?.projectRoot ?? null;
+    const startedBatchId = batch.batchId;
+    const seq = ++opSeqRef.current;
+    const isSameContext = () =>
+      mountedRef.current
+      && seq === opSeqRef.current
+      && batchIdRef.current === startedBatchId
+      && (getOpenSummary()?.projectRoot ?? null) === startedRoot;
+    busyRef.current = "revert";
     setBusyAction("revert");
     setOpError(null);
     setOpNotice(null);
     try {
-      const res = await reviewPeekClient.revertExternal({ batchId: batch.batchId, relPaths });
+      const res = await reviewPeekClient.revertExternal({ batchId: startedBatchId, relPaths });
+      if (!isSameContext()) return;
       setOpNotice(
         res.reassembled
           ? `已撤销 ${res.revertedRelPaths.length} 份并已刷新关联`
           : `已撤销 ${res.revertedRelPaths.length} 份`,
       );
       onBatchUpdated?.("reverted", {
-        batchId: batch.batchId,
-        batchResolved: res.resolvedBatchIds.includes(batch.batchId),
+        batchId: startedBatchId,
+        batchResolved: res.resolvedBatchIds.includes(startedBatchId),
       });
     } catch (err: unknown) {
+      if (!isSameContext()) return;
       setOpError(formatExternalReviewActionError(err, relPaths));
     } finally {
-      setBusyAction(null);
+      if (seq === opSeqRef.current) {
+        busyRef.current = null;
+        if (mountedRef.current) setBusyAction(null);
+      }
     }
   };
 
   const handleDismissFiles = async (relPaths?: string[], reason?: string): Promise<void> => {
-    if (effectiveReadOnly || isCatchall || busyAction !== null) return;
+    if (effectiveReadOnly || isCatchall || busyRef.current !== null) return;
     if (relPaths !== undefined && relPaths.length === 0) return;
+    const startedRoot = getOpenSummary()?.projectRoot ?? null;
+    const startedBatchId = batch.batchId;
+    const seq = ++opSeqRef.current;
+    const isSameContext = () =>
+      mountedRef.current
+      && seq === opSeqRef.current
+      && batchIdRef.current === startedBatchId
+      && (getOpenSummary()?.projectRoot ?? null) === startedRoot;
+    busyRef.current = "dismiss";
     setBusyAction("dismiss");
     setOpError(null);
     setOpNotice(null);
     try {
       const res = await reviewPeekClient.dismissExternal({
-        batchId: batch.batchId,
+        batchId: startedBatchId,
         ...(relPaths !== undefined ? { relPaths } : {}),
         ...(reason !== undefined ? { reason } : {}),
       });
+      if (!isSameContext()) return;
       setOpNotice(`已归档 ${res.dismissedRelPaths.length} 份`);
       onBatchUpdated?.("dismissed", {
-        batchId: batch.batchId,
+        batchId: startedBatchId,
         batchResolved: res.batchResolved,
       });
     } catch (err: unknown) {
+      if (!isSameContext()) return;
       setOpError(formatExternalReviewActionError(err, relPaths));
     } finally {
-      setBusyAction(null);
+      if (seq === opSeqRef.current) {
+        busyRef.current = null;
+        if (mountedRef.current) setBusyAction(null);
+      }
     }
   };
 
   const handleAnnotateSubmit = async (): Promise<void> => {
     const trimmed = instruction.trim();
-    if (effectiveReadOnly || !trimmed || !targetFile || busyAction !== null) return;
+    if (effectiveReadOnly || !trimmed || !targetFile || busyRef.current !== null) return;
+    const startedRoot = getOpenSummary()?.projectRoot ?? null;
+    const startedBatchId = batch.batchId;
+    const startedBatchTitle = batch.title;
+    const startedRelPath = targetFile.relPath;
+    const seq = ++opSeqRef.current;
+    const isSameContext = () =>
+      mountedRef.current
+      && seq === opSeqRef.current
+      && batchIdRef.current === startedBatchId
+      && (getOpenSummary()?.projectRoot ?? null) === startedRoot;
+    busyRef.current = "annotate";
     setBusyAction("annotate");
     setOpError(null);
     setOpNotice(null);
@@ -294,14 +363,16 @@ export function ExternalReviewCard({
         ? selectedAnnotateField.after || selectedAnnotateField.before || ""
         : "";
       const res = await reviewPeekClient.annotateExternal({
-        batchId: batch.batchId,
-        batchTitle: batch.title,
-        relPath: targetFile.relPath,
+        batchId: startedBatchId,
+        batchTitle: startedBatchTitle,
+        relPath: startedRelPath,
         ...(selectedLabel ? { fieldLabel: selectedLabel } : {}),
         ...(selectedExcerpt ? { originalExcerpt: selectedExcerpt } : {}),
         instruction: trimmed,
       });
+      if (!isSameContext()) return;
       const copied = await copyTextSafely(res.clipboardText);
+      if (!isSameContext()) return;
       setLastClipboardText(res.clipboardText);
       setCopySuccess(copied);
       setInstruction("");
@@ -310,11 +381,15 @@ export function ExternalReviewCard({
           ? "已写入 待返修批注.md，已复制指令"
           : "已写入 待返修批注.md，请点击下方复制",
       );
-      onBatchUpdated?.("annotated", { batchId: batch.batchId, batchResolved: false });
+      onBatchUpdated?.("annotated", { batchId: startedBatchId, batchResolved: false });
     } catch (err: unknown) {
+      if (!isSameContext()) return;
       setOpError(formatExternalReviewActionError(err));
     } finally {
-      setBusyAction(null);
+      if (seq === opSeqRef.current) {
+        busyRef.current = null;
+        if (mountedRef.current) setBusyAction(null);
+      }
     }
   };
 

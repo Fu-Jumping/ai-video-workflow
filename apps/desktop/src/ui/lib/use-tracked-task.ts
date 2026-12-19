@@ -84,7 +84,12 @@ export function useTrackedTask(): UseTrackedTask {
       }
       failuresRef.current = 0;
       setTask(view);
-      if (view.state !== "finished") schedulePoll(BASE_INTERVAL_MS);
+      if (view.state === "finished") {
+        idRef.current = null;
+        clearTimer();
+      } else {
+        schedulePoll(BASE_INTERVAL_MS);
+      }
     } catch (error: unknown) {
       if (!mountedRef.current || token !== tokenRef.current || idRef.current !== id) return;
       if (!isProjectStillOpen(startedRoot)) {
@@ -121,12 +126,17 @@ export function useTrackedTask(): UseTrackedTask {
   }, []);
 
   const start = useCallback((initial: TaskView): void => {
-    idRef.current = initial.id;
-    startedRootRef.current = getOpenSummary()?.projectRoot ?? null;
     tokenRef.current += 1;
     failuresRef.current = 0;
     clearTimer();
     setTask(initial);
+    if (initial.state === "finished") {
+      idRef.current = null;
+      startedRootRef.current = null;
+      return;
+    }
+    idRef.current = initial.id;
+    startedRootRef.current = getOpenSummary()?.projectRoot ?? null;
     if (isPageHidden()) return;
     schedulePoll(BASE_INTERVAL_MS);
   }, []);
