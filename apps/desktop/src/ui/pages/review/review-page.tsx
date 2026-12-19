@@ -4,7 +4,7 @@
 // 3. 中区 review-stage：stage-head / stage-body（字段级业务语义差异）/ stage-foot（拒绝 · 批注 · 确认采用）；
 // 4. 右栏 peek-pane：原内容速览，被本条提案修改的字段用柔和琥珀金框 + 「● 本条拟改」徽章标亮。
 // 业务行为（队列读取、批量写入与拒绝、重算基线、撤回、批注重改、速览跳转与返回栈）全部保持原状。
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Check, ChevronLeft, MoreHorizontal, PanelLeft, PanelRight, RefreshCw, X } from "lucide-react";
 
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
@@ -13,6 +13,7 @@ import { applySelectedProposal, currentProposalSelection } from "../../component
 import { ApiError, desktopClient } from "../../lib/api-client.js";
 import { recordCompletion } from "../../lib/completion-store.js";
 import { errorGuidance } from "../../lib/error-guidance.js";
+import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import {
   categoriesForProposalDetail,
   friendlyObjectLabelFromRelPath,
@@ -25,12 +26,12 @@ import {
   type ReviewPeekResult,
 } from "../../lib/review-peek-client.js";
 import { navigate, onRouteChange, resolveRoute } from "../../lib/router.js";
-import { getOpenSummary } from "../../lib/session-store.js";
+import { getOpenSummary, subscribeOpenSummary } from "../../lib/session-store.js";
 import { refreshShellStatus, useWriteMode } from "../../lib/shell-status.js";
 import { useNarrowViewport } from "../../lib/use-narrow-viewport.js";
 import { cn } from "../../lib/utils.js";
 import type { ProposalDetail, ProposalSummaryItem } from "../../lib/workbench-contracts.js";
-import { ExternalReviewCard } from "./external-review-card.js";
+import { ExternalReviewCard, type ExternalToolbarState } from "./external-review-card.js";
 import { isTechnicalFingerprintLabel, isTechnicalFingerprintLine } from "./field-diff.js";
 import { ProposalReviewCard, type ProposalHandledInfo, type ProposalToolbarState } from "./proposal-review-card.js";
 import "./review-external.css";
@@ -100,17 +101,14 @@ function writeAutoNext(value: boolean): void {
   }
 }
 
-function isImeComposing(event: { isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number } }): boolean {
-  return Boolean(
-    event.isComposing ||
-    event.nativeEvent?.isComposing ||
-    event.keyCode === 229 ||
-    event.nativeEvent?.keyCode === 229,
-  );
-}
-
-function hasOpenModalDialog(): boolean {
-  return document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]') !== null;
+function hasForeignModalDialog(ownContainer: HTMLElement | null): boolean {
+  if (typeof document === "undefined") return false;
+  const dialogs = document.querySelectorAll("dialog[open], [role='dialog'][aria-modal='true']");
+  for (const dialog of dialogs) {
+    if (ownContainer && ownContainer.contains(dialog)) continue;
+    return true;
+  }
+  return false;
 }
 
 function toErrorView(error: ApiError): { code: string; title: string; message: string; advice: string } {
@@ -142,7 +140,8 @@ function ReviewUnavailable() {
 }
 
 export function ReviewPage() {
-  const [summary, setSummary] = useState(() => getOpenSummary());
+  const summary = useSyncExternalStore(subscribeOpenSummary, getOpenSummary);
+  const projectRoot = summary?.projectRoot ?? "";
   const [route, setRoute] = useState(() => resolveRoute());
   const writeMode = useWriteMode();
   const isGlobalReadonly = writeMode === "readonly";
@@ -164,18 +163,19 @@ export function ReviewPage() {
   const [showTechFingerprint, setShowTechFingerprint] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const moreMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const queueRailRef = useRef<HTMLElement | null>(null);
+  const peekPaneRef = useRef<HTMLElement | null>(null);
   const queueToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const peekToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const queueCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const peekCloseBtnRef = useRef<HTMLButtonElement | null>(null);
-  const wasQueueDrawerOpenRef = useRef(false);
-  const wasPeekDrawerOpenRef = useRef(false);
   const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
   const loadingRef = useRef(true);
   const batchBusyRef = useRef<string | null>(null);
   const lastFocusRefreshAtRef = useRef(0);
   const selectedProposalIdRef = useRef<string | null>(null);
+  const prevProjectRootRef = useRef(projectRoot);
   const [queueTab, setQueueTab] = useState<"pending" | "handled">("pending");
   const [categoryFilter, setCategoryFilter] = useState<ReviewCategoryFilter>("all");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -185,6 +185,7 @@ export function ReviewPage() {
   const [adoptSignal, setAdoptSignal] = useState(0);
   const [adoptExternalSignal, setAdoptExternalSignal] = useState(0);
   const [toolbarState, setToolbarState] = useState<ProposalToolbarState | null>(null);
+  const [externalToolbarState, setExternalToolbarState] = useState<ExternalToolbarState | null>(null);
 
   // 多选批量
   const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
@@ -223,31 +224,13 @@ export function ReviewPage() {
   }, [isPeekDrawerMode]);
 
   useEffect(() => {
-    const isOpen = isQueueDrawerMode && queueDrawerOpen;
-    if (isOpen && !wasQueueDrawerOpenRef.current) {
-      queueCloseBtnRef.current?.focus();
-    } else if (!isOpen && wasQueueDrawerOpenRef.current && !(isPeekDrawerMode && peekDrawerOpen)) {
-      queueToggleBtnRef.current?.focus();
-    }
-    wasQueueDrawerOpenRef.current = isOpen;
-  }, [isQueueDrawerMode, queueDrawerOpen, isPeekDrawerMode, peekDrawerOpen]);
-
-  useEffect(() => {
-    const isOpen = isPeekDrawerMode && peekDrawerOpen;
-    if (isOpen && !wasPeekDrawerOpenRef.current) {
-      peekCloseBtnRef.current?.focus();
-    } else if (!isOpen && wasPeekDrawerOpenRef.current && !(isQueueDrawerMode && queueDrawerOpen)) {
-      peekToggleBtnRef.current?.focus();
-    }
-    wasPeekDrawerOpenRef.current = isOpen;
-  }, [isPeekDrawerMode, peekDrawerOpen, isQueueDrawerMode, queueDrawerOpen]);
-
-  useEffect(() => {
     const queueOpen = isQueueDrawerMode && queueDrawerOpen;
     const peekOpen = isPeekDrawerMode && peekDrawerOpen;
     if (!queueOpen && !peekOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isImeComposing(event) || hasOpenModalDialog()) return;
+      if (isImeComposing(event)) return;
+      const ownContainer = queueOpen ? queueRailRef.current : peekPaneRef.current;
+      if (hasForeignModalDialog(ownContainer)) return;
       if (event.key !== "Escape" || moreMenuOpen) return;
       setQueueDrawerOpen(false);
       setPeekDrawerOpen(false);
@@ -281,7 +264,7 @@ export function ReviewPage() {
 
   const loadAll = useCallback(async (preserveSelection = true, silent = false): Promise<void> => {
     const seq = ++loadSeqRef.current;
-    setSummary(getOpenSummary());
+    const startedRoot = getOpenSummary()?.projectRoot;
     if (!silent) {
       loadingRef.current = true;
       setLoading(true);
@@ -293,7 +276,7 @@ export function ReviewPage() {
         desktopClient.listProposals("handled"),
         reviewPeekClient.getExternalQueue(),
       ]);
-      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
 
       let firstError: unknown = null;
       const pending = queueSettled.status === "fulfilled" ? (queueSettled.value?.proposals ?? []) : [];
@@ -311,7 +294,9 @@ export function ReviewPage() {
       setExternalPendingBatches(extPending);
       setExternalResolvedBatches(extResolved);
 
-      if (firstError !== null && !silent) {
+      if (firstError === null) {
+        setError(null);
+      } else if (!silent) {
         setError(
           firstError instanceof ApiError
             ? toErrorView(firstError)
@@ -391,6 +376,27 @@ export function ReviewPage() {
   }, []);
 
   batchBusyRef.current = batchBusy;
+
+  useEffect(() => {
+    if (prevProjectRootRef.current === projectRoot) return;
+    prevProjectRootRef.current = projectRoot;
+    loadSeqRef.current += 1;
+    batchBusyRef.current = null;
+    setBatchBusy(null);
+    setBatchProgress(null);
+    setBatchResults(null);
+    setBatchConfirm(null);
+    setCheckedIds(new Set());
+    setToolbarState(null);
+    setExternalToolbarState(null);
+    setSelectedKey(null);
+    setStayOnHandledKey(null);
+    setCategoryFilter("all");
+    setError(null);
+    if (projectRoot) {
+      void loadAll(false);
+    }
+  }, [projectRoot, loadAll]);
 
   useEffect(() => {
     if (getOpenSummary() === null) {
@@ -717,10 +723,12 @@ export function ReviewPage() {
 
   const runBatchApplyPlan = useCallback(
     async (plan: BatchPlanItem[]) => {
+      const startedRoot = getOpenSummary()?.projectRoot;
       setBatchConfirm(null);
       setBatchBusy("apply");
       const results: Array<{ id: string; label: string; ok: boolean; text: string }> = [];
       for (let i = 0; i < plan.length; i += 1) {
+        if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
         const entry = plan[i]!;
         const title = sanitizeForCreatorView(entry.detail?.record.requirements.newGoal ?? "文稿建议");
         setBatchProgress(`写入 ${i + 1} / ${plan.length}…`);
@@ -734,13 +742,16 @@ export function ReviewPage() {
         }
         try {
           const applied = await applySelectedProposal(entry.detail, entry.ids);
+          if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
           const count = applied.writeResult?.files.filter((f) => f.status === "written").length ?? entry.files.length;
           recordCompletion({ kind: "proposal", id: entry.id, ok: true, text: `已写入 ${count} 份` });
           results.push({ id: entry.id, label: title, ok: true, text: `已写入 ${count} 份` });
         } catch (err: unknown) {
+          if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
           results.push({ id: entry.id, label: title, ok: false, text: err instanceof Error ? sanitizeForCreatorView(err.message) : "写入失败" });
         }
       }
+      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
       setBatchResults(results);
       setBatchBusy(null);
       setBatchProgress(null);
@@ -756,24 +767,29 @@ export function ReviewPage() {
     if (isGlobalReadonly) return;
     const ids = [...checkedIds];
     if (ids.length === 0 || batchBusy !== null) return;
+    const startedRoot = getOpenSummary()?.projectRoot;
     setBatchBusy("preflight");
     setBatchResults(null);
     const plan: BatchPlanItem[] = [];
     const fileCounts = new Map<string, number>();
 
     for (const id of ids) {
+      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
       try {
         const detail = await desktopClient.proposalDetail(id);
+        if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
         const selected = currentProposalSelection(detail);
         const selIds = selected.length > 0 ? selected : detail.changes.map((c) => c.changeId);
         const files = [...new Set(detail.changes.filter((c) => selIds.includes(c.changeId)).map((c) => c.relPath))];
         for (const f of files) fileCounts.set(f, (fileCounts.get(f) ?? 0) + 1);
         plan.push({ id, detail, ids: selIds, files });
       } catch (err: unknown) {
+        if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
         plan.push({ id, ids: [], files: [], error: err instanceof Error ? err.message : "读取详情失败" });
       }
     }
 
+    if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
     const overlapFiles = [...fileCounts.entries()].filter(([, n]) => n > 1).map(([f]) => friendlyObjectLabelFromRelPath(f));
     setBatchBusy(null);
     if (overlapFiles.length > 0) {
@@ -781,34 +797,39 @@ export function ReviewPage() {
       return;
     }
     await runBatchApplyPlan(plan);
-  }, [checkedIds, batchBusy, runBatchApplyPlan]);
+  }, [checkedIds, batchBusy, isGlobalReadonly, runBatchApplyPlan]);
 
   const batchReject = useCallback(async () => {
     if (isGlobalReadonly) return;
     const ids = [...checkedIds];
     if (ids.length === 0 || batchBusy !== null) return;
+    const startedRoot = getOpenSummary()?.projectRoot;
     setBatchBusy("reject");
     setBatchResults(null);
     const results: Array<{ id: string; label: string; ok: boolean; text: string }> = [];
     for (let i = 0; i < ids.length; i += 1) {
+      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
       const id = ids[i]!;
       const item = pendingProposals.find((p) => p.id === id);
       const label = sanitizeForCreatorView(item?.newGoal ?? "文稿建议");
       setBatchProgress(`拒绝 ${i + 1} / ${ids.length}…`);
       try {
         await desktopClient.rejectProposal(id);
+        if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
         results.push({ id, label, ok: true, text: "已拒绝" });
       } catch (err: unknown) {
+        if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
         results.push({ id, label, ok: false, text: err instanceof Error ? sanitizeForCreatorView(err.message) : "拒绝失败" });
       }
     }
+    if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
     setBatchResults(results);
     setBatchBusy(null);
     setBatchProgress(null);
     setCheckedIds(new Set());
     refreshShellStatus();
     await loadAll(true);
-  }, [checkedIds, batchBusy, pendingProposals, loadAll]);
+  }, [checkedIds, batchBusy, isGlobalReadonly, pendingProposals, loadAll]);
 
   if (summary === null) return <ReviewUnavailable />;
 
@@ -840,7 +861,7 @@ export function ReviewPage() {
       : queueTab !== "pending"
         ? true
         : isExternalSelected
-          ? selectedEntry.batch.status === "resolved" || selectedEntry.batch.files.every((f) => f.resolution !== undefined)
+          ? selectedEntry.batch.status === "resolved" || selectedEntry.batch.files.every((f) => f.resolution !== undefined) || Boolean(externalToolbarState?.busy)
           : toolbarState === null || !toolbarState.canApply;
 
   const adoptPrimary = () => {
@@ -1092,6 +1113,7 @@ export function ReviewPage() {
 
         {/* 1. 左栏：审核队列 */}
         <aside
+          ref={queueRailRef}
           className={cn(
             "queue-rail",
             !isQueueDrawerMode && queueCollapsed && "is-collapsed-desktop",
@@ -1100,6 +1122,9 @@ export function ReviewPage() {
           aria-label="审核队列"
           data-testid="review-queue-rail"
         >
+          {(() => {
+            const queueContent = (
+              <>
           <div className="queue-top">
             {isQueueDrawerMode && (
               <div className="queue-drawer-head">
@@ -1150,7 +1175,7 @@ export function ReviewPage() {
             <div className="rail-filter-bar filter-chips" role="tablist" aria-label="按类别筛选">
               {CATEGORY_OPTIONS.map((opt) => {
                 const count = categoryCounts.get(opt.key) ?? 0;
-                if (opt.key !== "all" && count === 0) return null;
+                if (opt.key !== "all" && count === 0 && categoryFilter !== opt.key) return null;
                 return (
                   <button
                     key={opt.key}
@@ -1310,6 +1335,19 @@ export function ReviewPage() {
               })
             )}
           </div>
+              </>
+            );
+            return isQueueDrawerMode && queueDrawerOpen ? (
+              <FocusTrapDialog
+                label="审核队列"
+                onClose={() => setQueueDrawerOpen(false)}
+                {...(isPeekDrawerMode && peekDrawerOpen ? {} : { returnFocusRef: queueToggleBtnRef })}
+                className="contents"
+              >
+                {queueContent}
+              </FocusTrapDialog>
+            ) : queueContent;
+          })()}
         </aside>
 
         {/* 2. 中区：结构化改动画布 */}
@@ -1419,6 +1457,7 @@ export function ReviewPage() {
               writeModeReadOnly={isGlobalReadonly}
               adoptSignal={adoptExternalSignal}
               showTechFingerprint={showTechFingerprint}
+              onToolbarState={setExternalToolbarState}
               onPeekTarget={(target, bId) => openPeekTarget(target, undefined, true, bId)}
               onBatchUpdated={handleExternalUpdated}
             />
@@ -1479,6 +1518,7 @@ export function ReviewPage() {
 
         {/* 3. 右栏：原内容速览（被本条提案修改的字段黄框标亮） */}
         <aside
+          ref={peekPaneRef}
           hidden={isPeekDrawerMode && !peekDrawerOpen}
           className={cn(
             "peek-pane",
@@ -1488,6 +1528,9 @@ export function ReviewPage() {
           aria-label="原内容速览"
           data-testid="review-peek-pane"
         >
+          {(() => {
+            const peekContent = (
+              <>
           <div className="peek-head">
             <div className="peek-head-left">
               <button
@@ -1710,6 +1753,19 @@ export function ReviewPage() {
               </>
             )}
           </div>
+              </>
+            );
+            return isPeekDrawerMode && peekDrawerOpen ? (
+              <FocusTrapDialog
+                label="原内容速览"
+                onClose={() => setPeekDrawerOpen(false)}
+                {...(isQueueDrawerMode && queueDrawerOpen ? {} : { returnFocusRef: peekToggleBtnRef })}
+                className="contents"
+              >
+                {peekContent}
+              </FocusTrapDialog>
+            ) : peekContent;
+          })()}
         </aside>
       </div>
       {batchConfirm !== null && (

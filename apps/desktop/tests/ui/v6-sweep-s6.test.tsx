@@ -299,10 +299,10 @@ describe("SW-P0-12 / SW-P0-13 / SW-P1-08 / SW-P1-27 / SW-P1-29 · Step 6 EDL 报
     // 等待防抖预检报错显现
     await waitFor(() => expect(screen.getByTestId("preflight-error")).toHaveTextContent("预检服务异常"));
 
-    // 默认 EDL 模式下点击开始导出失败 -> saveError 与 exportConflict 均在导出区可见
+    // 默认 EDL 模式下点击开始导出失败 -> exportConflict 可见且不污染顶栏保存出错状态
     fireEvent.click(screen.getByTestId("export-trigger"));
-    await waitFor(() => expect(screen.getByTestId("sequence-save-error")).toBeInTheDocument());
-    expect(screen.getByTestId("export-conflict-error")).toHaveTextContent("版本冲突");
+    await waitFor(() => expect(screen.getByTestId("export-conflict-error")).toHaveTextContent("版本冲突"));
+    expect(screen.queryByTestId("sequence-save-error")).not.toBeInTheDocument();
   });
 
   it("readonly 模式下 SequencePage 展示只读横幅并禁用写操作，保留预演与预检", async () => {
@@ -398,24 +398,34 @@ describe("SW-P0-12 / SW-P0-13 / SW-P1-08 / SW-P1-27 / SW-P1-29 · Step 6 EDL 报
     });
     expect(screen.getAllByTestId("sequence-row").length).toBeGreaterThanOrEqual(3);
 
-    // 5. 脏状态下触发 avw:project-config-updated({ roughCutEnabled: false }) 弹出确认而非直接切换，且弹窗打开时 Ctrl+Z 不生效
-    const rowsWithDraft = screen.getAllByTestId("sequence-row").length;
-    act(() => {
-      window.dispatchEvent(new CustomEvent("avw:project-config-updated", { detail: { roughCutEnabled: false } }));
-    });
-    expect(screen.getByTestId("roughcut-disable-dialog")).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
-    expect(screen.getAllByTestId("sequence-row")).toHaveLength(rowsWithDraft);
-    fireEvent.click(screen.getByTestId("roughcut-disable-cancel"));
-    expect(screen.queryByTestId("roughcut-disable-dialog")).toBeNull();
-
-    // 6. 脏状态下点击重新载入 -> 确认后清除 hotExitStash 并重载
+    // 5. 脏状态下点击重新载入 -> 确认后清除 hotExitStash 并重载
     saveHotExitStash(`sequence:${SUMMARY_FIXTURE.projectRoot}`, { usages: [], subtitles: [] });
     fireEvent.click(screen.getByTestId("sequence-reload"));
     expect(screen.getByTestId("sequence-reload-dialog")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("sequence-reload-confirm"));
     await waitFor(() => expect(screen.queryByTestId("sequence-reload-dialog")).toBeNull());
     expect(readHotExitStash(`sequence:${SUMMARY_FIXTURE.projectRoot}`)).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId("sequence-loading")).not.toBeInTheDocument());
+    await screen.findByTestId("sequence-dropzone");
+
+    // 6. 再次拖放制造脏态后触发 avw:project-config-updated({ roughCutEnabled: false })：外部配置已关闭时不提供脱节的「留在此页」，且弹窗打开时 Ctrl+Z 不生效
+    fireEvent.drop(screen.getByTestId("sequence-dropzone"), {
+      dataTransfer: {
+        types: ["application/x-avw-draft-video"],
+        getData: (t: string) => (t === "application/x-avw-draft-video" ? "assets/library/drafts/free.mp4" : ""),
+      },
+    });
+    const rowsWithDraft = screen.getAllByTestId("sequence-row").length;
+    act(() => {
+      window.dispatchEvent(new CustomEvent("avw:project-config-updated", { detail: { roughCutEnabled: false } }));
+    });
+    expect(screen.getByTestId("roughcut-disable-dialog")).toBeInTheDocument();
+    expect(screen.queryByTestId("roughcut-disable-cancel")).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(screen.getAllByTestId("sequence-row")).toHaveLength(rowsWithDraft);
+    fireEvent.click(screen.getByTestId("roughcut-disable-discard"));
+    await waitFor(() => expect(screen.queryByTestId("roughcut-disable-dialog")).toBeNull());
+    await waitFor(() => expect(screen.getByTestId("step6-edl-progress")).toBeInTheDocument());
   });
 });
 
@@ -545,6 +555,7 @@ describe("SW-P1-06 / SW-P1-26 / SW-P2-07 / SW-P2-08 · 对比度令牌、complet
             exportRelPath: "导出/1",
             manifestPath: "m",
             instructionsPath: "i",
+            routes: ["cross-platform", "jianying-draft"],
             segments: { total: 1, copied: 1, missing: 0, unreviewed: 0 },
             totalDurationSeconds: 3,
             jianying: { generated: false, degraded: true, reason: "未找到" },

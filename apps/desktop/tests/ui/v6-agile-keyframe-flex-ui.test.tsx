@@ -668,6 +668,9 @@ describe("D63 Wave 2 · 第 5 步视频工作台与派发弹窗门禁", () => {
     expect(await screen.findByTestId("step5-gate-warning")).toBeInTheDocument();
     expect(screen.getByTestId("step5-gate-review-btn")).toHaveTextContent("去审图");
     fireEvent.click(screen.getByTestId("step5-gate-skip-btn"));
+    expect(toggleSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId("step5-skip-confirm-box")).toHaveTextContent("仅移除关键帧任务，历史图片保留在素材库");
+    fireEvent.click(screen.getByTestId("step5-skip-confirm"));
     await waitFor(() => expect(toggleSpy).toHaveBeenCalledWith({ shotId: "shot-001", action: "skip" }));
   });
 
@@ -861,6 +864,8 @@ describe("D63 Wave 2 · 第 5 步视频工作台与派发弹窗门禁", () => {
     expect(promptTextarea.value).toBe("尚未保存的镜头运动草稿");
 
     fireEvent.click(screen.getByTestId("step5-gate-skip-btn"));
+    expect(screen.getByTestId("step5-skip-confirm-box")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("step5-skip-confirm"));
     await waitFor(() => expect(toggleSpy).toHaveBeenCalledWith({ shotId: "shot-001", action: "skip" }));
     expect(await screen.findByTestId("step5-direct-drive-chip")).toHaveTextContent("设定图直驱");
     expect((screen.getByTestId("step5-assembled-prompt") as HTMLTextAreaElement).value).toBe("尚未保存的镜头运动草稿");
@@ -1020,6 +1025,7 @@ describe("D63 Wave 2 · 第 5 步视频工作台与派发弹窗门禁", () => {
     const { rerender, unmount } = render(<VideosWorkspace projectRoot={currentRoot} />);
     await screen.findByTestId("step5-gate-skip-btn");
     fireEvent.click(screen.getByTestId("step5-gate-skip-btn"));
+    fireEvent.click(screen.getByTestId("step5-skip-confirm"));
     expect(screen.getByTestId("step5-gate-skip-btn")).toBeDisabled();
 
     fireEvent.click(screen.getByTestId("step5-shot-shot-002"));
@@ -1038,6 +1044,7 @@ describe("D63 Wave 2 · 第 5 步视频工作台与派发弹窗门禁", () => {
     // 场景 2：切项目立即复位 kfToggleBusy 且丢弃旧项目回执
     resolveToggle = null;
     fireEvent.click(screen.getByTestId("step5-gate-skip-btn"));
+    fireEvent.click(screen.getByTestId("step5-skip-confirm"));
     expect(screen.getByTestId("step5-gate-skip-btn")).toBeDisabled();
 
     currentRoot = secondRoot;

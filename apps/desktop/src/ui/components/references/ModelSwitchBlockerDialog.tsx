@@ -35,6 +35,9 @@ export function ModelSwitchBlockerDialog({
       label="参考图超限"
       testId="model-switch-blocker-dialog"
       onClose={onCancel}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onCancel();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
     >
       <div className="wb-dialog w-full max-w-md border-[var(--wb-warn)]/40 p-4 text-[var(--wb-ink)]">

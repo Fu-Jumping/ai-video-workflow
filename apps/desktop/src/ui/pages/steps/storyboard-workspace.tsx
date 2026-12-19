@@ -14,6 +14,7 @@ import { getDesktopBridge } from "../../lib/desktop.js";
 import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExitStash } from "../../lib/hot-exit-stash.js";
 import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
+import { setSettingEntityHandoff } from "../../lib/overview-generation-client.js";
 import { navigate, registerNavigationGuard } from "../../lib/router.js";
 import { promptClient } from "../../lib/prompt-client.js";
 import { refreshShellStatus, useWriteMode } from "../../lib/shell-status.js";
@@ -304,7 +305,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     busy: boolean;
     error: string | null;
   } | null>(null);
-  const [leave, setLeave] = useState<null | { proceed: () => void; over: boolean; target: "segment" | "shot" | "mode" | "add" | "route" | "setting" | "structure" }>(null);
+  const [leave, setLeave] = useState<null | { proceed: () => void; over: boolean; target: "segment" | "shot" | "mode" | "add" | "route" | "setting" | "structure" | "keyframes" }>(null);
   const allowLeaveRef = useRef(false);
   const [durationLimit, setDurationLimit] = useState<null | { relPath: string; number: number; previous: number | null; attempted: number; total: number }>(null);
   const [candidateDialog, setCandidateDialog] = useState(false);
@@ -529,6 +530,8 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   }, [memory, projectRoot, shotId]);
 
   currentRootRef.current = projectRoot;
+  const selectedShotIdRef = useRef<string | null>(null);
+  selectedShotIdRef.current = selectedShot?.shotId ?? null;
 
   // 切换 projectRoot 时清理旧状态并立即重载；首屏挂载由下方 mount 逻辑负责
   useEffect(() => {
@@ -637,24 +640,31 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     && selectedShot.segments.some((seg) => seg.candidates.length > 0);
   const boundSettingPreviews = selectedShot?.boundSettingPreviews ?? [];
 
-  const handleToggleShotKeyframes = useCallback(async (action: "skip" | "enable") => {
+  const runToggleShotKeyframes = useCallback(async (action: "skip" | "enable") => {
     if (isReadOnly || kfToggleBusy || selectedShot === null) return;
+    const startedRoot = currentRootRef.current;
+    const startedShotId = selectedShot.shotId;
     setKfToggleBusy(true);
     setBanner(null);
     try {
       await promptClient.toggleShotKeyframes({
-        shotId: selectedShot.shotId,
+        shotId: startedShotId,
         action,
         ...(action === "enable" ? { segmentNumber: currentSegment?.number ?? 1 } : {}),
       });
+      if (currentRootRef.current !== startedRoot || selectedShotIdRef.current !== startedShotId) return;
       setConfirmSkipOpen(false);
-      await load(selectedShot.shotId, false);
+      await load(startedShotId, false);
+      if (currentRootRef.current !== startedRoot || selectedShotIdRef.current !== startedShotId) return;
       refreshShellStatus();
       setBanner({ tone: "ok", text: action === "skip" ? "已改为直出视频" : "已补回关键帧" });
     } catch (error: unknown) {
+      if (currentRootRef.current !== startedRoot || selectedShotIdRef.current !== startedShotId) return;
       setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
     } finally {
-      setKfToggleBusy(false);
+      if (currentRootRef.current === startedRoot) {
+        setKfToggleBusy(false);
+      }
     }
   }, [isReadOnly, kfToggleBusy, selectedShot, currentSegment?.number, load]);
 
@@ -711,6 +721,16 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   };
 
   const shouldGuardSwitch = dirty || docDraft !== null || hasDurationBlock;
+
+  const handleToggleShotKeyframes = useCallback((action: "skip" | "enable") => {
+    if (isReadOnly || kfToggleBusy || selectedShot === null) return;
+    if (shouldGuardSwitch) {
+      setConfirmSkipOpen(false);
+      setLeave({ proceed: () => { void runToggleShotKeyframes(action); }, over: hasDurationBlock, target: "keyframes" });
+      return;
+    }
+    void runToggleShotKeyframes(action);
+  }, [isReadOnly, kfToggleBusy, selectedShot, shouldGuardSwitch, hasDurationBlock, runToggleShotKeyframes]);
 
   const openStructureModal = (): void => {
     if (isReadOnly) return;
@@ -1351,7 +1371,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
             className="btn-primary"
             data-testid="storyboard-next-step"
             onClick={() => {
-              navigate("images", selectedShot ? { shot: selectedShot.shotId } : undefined);
+              navigate(view?.keyframeMode === "skip" ? "videos" : "images", selectedShot ? { shot: selectedShot.shotId } : undefined);
             }}
           >
             下一步
@@ -1672,7 +1692,15 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           onZoom={setViewer} onClose={() => setCandidateDialog(false)} />
       )}
       {viewer !== null && (
-        <FocusTrapDialog label="查看候选大图" onClose={() => setViewer(null)} className="fixed top-[var(--app-titlebar-h,38px)] bottom-0 inset-x-0 z-[85] flex items-center justify-center bg-black/70 p-6" testId="storyboard-viewer">
+        <FocusTrapDialog
+          label="查看候选大图"
+          onClose={() => setViewer(null)}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setViewer(null);
+          }}
+          className="fixed top-[var(--app-titlebar-h,38px)] bottom-0 inset-x-0 z-[85] flex items-center justify-center bg-black/70 p-6"
+          testId="storyboard-viewer"
+        >
           <div className="relative max-h-full max-w-full">
             <button type="button" aria-label="关闭大图" className="icon-btn icon-btn--sm absolute -top-9 right-0 bg-[var(--wb-panel)] text-[var(--wb-ink)]" onClick={() => setViewer(null)}><X size={22} /></button>
             {viewer.absolutePath !== undefined
@@ -2516,7 +2544,10 @@ function PreviewPanel({
                     className="m3-sb-direct-item"
                     title={`去第 2 步查看 ${item.title}`}
                     data-testid={`storyboard-direct-ref-${item.id}`}
-                    onClick={() => navigate("settings")}
+                    onClick={() => {
+                      setSettingEntityHandoff(item.id);
+                      navigate("settings");
+                    }}
                   >
                     <span className="m3-sb-direct-thumb" aria-hidden="true">
                       {item.fileFound && item.relativePath ? (
@@ -2653,13 +2684,15 @@ function PreviewPanel({
           </div>
           {status.detail && <p className="m3-sb-status-detail">{status.detail}</p>}
         </div>
-        <div className="m3-sb-insp-cands">
-          <button type="button" ref={candidateRef} onClick={onOpenCandidates} aria-label={`候选图（${candidates.length}）`}
-            data-testid="storyboard-preview-candidates"
-            className="btn btn-soft btn-sm w-full">
-            <ImageIcon size={13} aria-hidden />候选图 {candidates.length}
-          </button>
-        </div>
+        {!isDirectVideo && (
+          <div className="m3-sb-insp-cands">
+            <button type="button" ref={candidateRef} onClick={onOpenCandidates} aria-label={`候选图（${candidates.length}）`}
+              data-testid="storyboard-preview-candidates"
+              className="btn btn-soft btn-sm w-full">
+              <ImageIcon size={13} aria-hidden />候选图 {candidates.length}
+            </button>
+          </div>
+        )}
       </section>
     </aside>
   );
@@ -2706,7 +2739,7 @@ function DocumentEditor({ shot, documents, docTarget, setDocTarget, value, edita
 }
 
 function LeaveDialog({ over, creativeLimit = 30, target, saving, onContinue, onDiscard, onKeepDraft, onSave }: {
-  over: boolean; creativeLimit?: number; target: "segment" | "shot" | "mode" | "add" | "route" | "setting" | "structure"; saving: boolean;
+  over: boolean; creativeLimit?: number; target: "segment" | "shot" | "mode" | "add" | "route" | "setting" | "structure" | "keyframes"; saving: boolean;
   onContinue: () => void; onDiscard: () => void; onKeepDraft: () => void; onSave: () => void;
 }) {
   const sameShotSegment = target === "segment";

@@ -159,15 +159,23 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
   );
 
   useEffect(() => {
+    let cancelled = false;
     const onProjectConfigUpdated = (): void => {
-      if (getOpenSummary() === null) return;
+      const expectedRoot = getOpenSummary()?.projectRoot;
+      if (!expectedRoot) return;
       desktopClient
         .refreshProject()
-        .then((data) => setOpenSummary(data))
+        .then((data) => {
+          if (cancelled) return;
+          if (getOpenSummary()?.projectRoot === expectedRoot && data.projectRoot === expectedRoot) {
+            setOpenSummary(data);
+          }
+        })
         .catch(() => undefined);
     };
     window.addEventListener("avw:project-config-updated", onProjectConfigUpdated);
     return () => {
+      cancelled = true;
       window.removeEventListener("avw:project-config-updated", onProjectConfigUpdated);
     };
   }, []);

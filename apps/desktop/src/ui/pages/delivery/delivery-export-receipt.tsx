@@ -5,12 +5,14 @@
 import { useState } from "react";
 
 import { Badge } from "../../components/ui/badge.js";
+import type { ExportRouteId } from "../../lib/delivery-client.js";
 import { getDesktopBridge } from "../../lib/desktop.js";
 import { formatTimestamp } from "../../lib/task-format.js";
 import type { ExportSummary } from "../../lib/types.js";
 import { DeliveryNextSteps, type NextStepAction } from "./delivery-next-steps.js";
 
 export type ExportSummaryWithV2 = ExportSummary & {
+  routes?: ExportRouteId[];
   otioPath?: string;
   fcp7XmlPath?: string;
   srtPath?: string;
@@ -82,12 +84,15 @@ export function DeliveryExportReceipt({
     }
   };
 
+  const jianyingRequested = Array.isArray(receipt.routes) && receipt.routes.includes("jianying-draft");
+  const showJianyingDegraded = jianyingRequested && !receipt.jianying.generated;
+
   const steps: NextStepAction[] = [];
   if (receipt.segments.missing > 0) steps.push({ key: "locate-missing", label: "定位缺片", title: "定位缺素材片段", onSelect: onLocateMissing });
   if (receipt.segments.missing > 0 && onOpenVideosStep) steps.push({ key: "goto-videos", label: "去补视频", title: "前往第 5 步补生成视频", onSelect: onOpenVideosStep });
   if (receipt.segments.unreviewed > 0) steps.push({ key: "review-unreviewed", label: "去审核", title: "前往集中审核处理未审素材", onSelect: onReviewUnreviewed });
   if (recheckCount !== null && recheckCount > 0) steps.push({ key: "recheck", label: "去重看", title: "处理需要重看的镜头", onSelect: onHandleRecheck });
-  if (!receipt.jianying.generated) steps.push({ key: "retry-export", label: "重新导出", onSelect: onRetryExport, title: "检查剪映配置后重新导出" });
+  if (showJianyingDegraded) steps.push({ key: "retry-export", label: "重新导出", onSelect: onRetryExport, title: "检查剪映配置后重新导出" });
   steps.push({ key: "open-folder", label: "打开目录", title: "打开输出文件夹", onSelect: () => void openExportFolder() });
   steps.push({ key: "view-materials", label: "去发布", title: "前往发布物料", onSelect: onViewMaterials });
   steps.push({ key: "copy-dir", label: "复制路径", title: "复制导出目录路径", onSelect: () => void copyExportDir() });
@@ -145,13 +150,13 @@ export function DeliveryExportReceipt({
           </div>
           {receipt.otioPath !== undefined && (
             <div className="flex gap-2">
-              <dt className="text-ink-secondary w-20 shrink-0">OTIO</dt>
+              <dt className="text-ink-secondary w-28 shrink-0">OTIO（剪辑工程）</dt>
               <dd className="break-all font-mono" data-testid="export-receipt-otio">{receipt.otioPath}</dd>
             </div>
           )}
           {receipt.fcp7XmlPath !== undefined && (
             <div className="flex gap-2">
-              <dt className="text-ink-secondary w-20 shrink-0">FCP XML</dt>
+              <dt className="text-ink-secondary w-28 shrink-0">FCP XML（剪辑工程）</dt>
               <dd className="break-all font-mono">{receipt.fcp7XmlPath}</dd>
             </div>
           )}
@@ -192,7 +197,7 @@ export function DeliveryExportReceipt({
           </span>
           <Badge variant="outline" data-testid="export-jianying-unverified">未验证</Badge>
         </p>
-      ) : (
+      ) : showJianyingDegraded ? (
         <div className="bg-[var(--diff-warn-bg)] border border-[var(--diff-warn-border)] mt-1.5 rounded-md px-2 py-1.5" data-testid="export-jianying-degraded">
           <p className="text-body-sm font-medium text-[var(--diff-warn-ink)]">
             剪映草稿未生成，已输出素材包与顺序说明
@@ -201,8 +206,10 @@ export function DeliveryExportReceipt({
             如需生成剪映草稿：安装剪映专业版，或设置环境变量 <code className="font-mono">AVW_JIANYING_DIR</code> 指向剪映安装目录后重启再导出。
           </p></details>
         </div>
+      ) : null}
+      {(receipt.jianying.generated || showJianyingDegraded) && (
+        <p className="text-ink-secondary text-body-sm mt-2" data-testid="delivery-human-check">剪映结果请在剪映中核对；本页仅做导出</p>
       )}
-      <p className="text-ink-secondary text-body-sm mt-2" data-testid="delivery-human-check">剪映结果请在剪映中核对；本页仅做导出</p>
       <DeliveryNextSteps steps={steps} prefix="export-next" testId="export-next-steps" />
       {copyNotice !== null && <p className="text-ink-secondary text-body-sm mt-1" role="status" data-testid="export-copy-notice">{copyNotice}</p>}
     </div>

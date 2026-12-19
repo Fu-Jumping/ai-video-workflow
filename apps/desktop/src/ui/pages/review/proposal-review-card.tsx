@@ -16,6 +16,7 @@ import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { ApiError, desktopClient } from "../../lib/api-client.js";
 import { recordCompletion } from "../../lib/completion-store.js";
 import { errorGuidance } from "../../lib/error-guidance.js";
+import { isImeComposing } from "../../lib/keyboard-guards.js";
 import {
   friendlyObjectLabelFromRelPath,
   friendlyStepNameFromRelPath,
@@ -1124,6 +1125,12 @@ export function ProposalReviewCard({
                     className="comment-input"
                     value={commentDraft}
                     onChange={(e) => setCommentDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter" || e.shiftKey || isImeComposing(e)) return;
+                      if (opBusy !== null || (commentDraft.trim().length === 0 && discussion.length === 0)) return;
+                      e.preventDefault();
+                      void commentAndIterateNow();
+                    }}
                     placeholder={commentTarget === null ? "输入修改意见…" : `针对「${commentTarget.label}」提意见…`}
                     aria-label="修改意见"
                     data-testid="review-comment-input"
@@ -1181,9 +1188,9 @@ export function ProposalReviewCard({
                   <button
                     type="button"
                     className="btn btn-sm btn-confirm"
-                    disabled={opBusy !== null || visibleCheckedCount === 0}
+                    disabled={opBusy !== null || visibleCheckedCount === 0 || hasConflict}
                     onClick={() => void applyNow()}
-                    title="采用勾选的改动"
+                    title={hasConflict ? "存在冲突，请先按最新内容重算基线" : "采用勾选的改动"}
                     data-testid="review-apply"
                   >
                     {opBusy === "apply" ? "写入中…" : "采用"}

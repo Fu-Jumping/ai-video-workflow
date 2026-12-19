@@ -130,7 +130,7 @@ function exportTaskView(id: string, state: "running" | "finished", overrides: Pa
   };
 }
 
-function exportSummaryFixture(options: { generated?: boolean; segments?: ExportSummary["segments"] } = {}): ExportSummary {
+function exportSummaryFixture(options: { generated?: boolean; segments?: ExportSummary["segments"]; routes?: Array<"cross-platform" | "ffmpeg-mp4" | "jianying-draft"> } = {}): ExportSummary & { routes: Array<"cross-platform" | "ffmpeg-mp4" | "jianying-draft"> } {
   return {
     exportedAt: "2026-10-28T08:01:00.000Z",
     sequenceFingerprint: "a".repeat(64),
@@ -138,6 +138,7 @@ function exportSummaryFixture(options: { generated?: boolean; segments?: ExportS
     exportRelPath: "导出/素材包-20261028-080100-000",
     manifestPath: "E:/夹具/夹具项目/导出/素材包-20261028-080100-000/00_素材包清单.md",
     instructionsPath: "E:/夹具/夹具项目/导出/素材包-20261028-080100-000/01_粗剪顺序说明.md",
+    routes: options.routes ?? ["cross-platform", "jianying-draft"],
     segments: options.segments ?? { total: 1, copied: 1, missing: 0, unreviewed: 0 },
     totalDurationSeconds: 4,
     jianying:

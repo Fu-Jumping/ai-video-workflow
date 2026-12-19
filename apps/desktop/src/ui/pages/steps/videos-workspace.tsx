@@ -487,6 +487,7 @@ export function VideosWorkspace({
   const dirtyRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const [kfToggleBusy, setKfToggleBusy] = useState(false);
+  const [confirmSkipOpen, setConfirmSkipOpen] = useState(false);
   const [conflictBusy, setConflictBusy] = useState(false);
   const [candBusy, setCandBusy] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
@@ -635,8 +636,8 @@ export function VideosWorkspace({
     [applyShotWithStash, commitDraft, markDirty],
   );
 
-  const loadWorkspace = useCallback(
-    async (preferShotId?: string, options?: { preserveDirtyDraft?: boolean; suppressDirtyConfigBanner?: boolean }) => {
+    const loadWorkspace = useCallback(
+    async (preferShotId?: string, options?: { preserveDirtyDraft?: boolean; suppressDirtyConfigBanner?: boolean; syncKeyframeRefs?: boolean }) => {
       const seq = ++loadSeqRef.current;
       const startedRoot = projectRoot;
       const keepDirty = Boolean(options?.preserveDirtyDraft && dirtyRef.current && draftRef.current);
@@ -652,6 +653,16 @@ export function VideosWorkspace({
         }
         setWorkspace(data);
         if (options?.preserveDirtyDraft && dirtyRef.current && draftRef.current) {
+          if (options.syncKeyframeRefs) {
+            const refreshedShot = data.shots.find((s) => s.shotId === activeShotIdRef.current);
+            if (refreshedShot) {
+              commitDraft({
+                ...draftRef.current,
+                referenceOrder: refreshedShot.referenceOrder.map((s) => ({ ...s })),
+                leadBinding: refreshedShot.leadBinding,
+              });
+            }
+          }
           if (!options.suppressDirtyConfigBanner) {
             setBanner({ tone: "warn", text: "配置已更新，已保留未保存修改" });
           }
@@ -708,6 +719,7 @@ export function VideosWorkspace({
       setConflictOpen(false);
       setCropTarget(null);
       setLibraryPickerOpen(false);
+      setConfirmSkipOpen(false);
       setBanner(null);
       applyShotWithStash(shot);
       window.requestAnimationFrame?.(() => {
@@ -922,6 +934,7 @@ export function VideosWorkspace({
       setConflictOpen(false);
       setCropTarget(null);
       setLibraryPickerOpen(false);
+      setConfirmSkipOpen(false);
       setBanner(null);
       applyShotWithStash(shot);
       onShotChange?.(shot.shotId);
@@ -1019,7 +1032,11 @@ export function VideosWorkspace({
         return;
       }
       const expectedSelSeq = dirtyRef.current && draftRef.current ? startedSelSeq : startedSelSeq + 1;
-      const refreshPromise = loadWorkspace(shotId, { preserveDirtyDraft: true, suppressDirtyConfigBanner: true });
+      const refreshPromise = loadWorkspace(shotId, {
+        preserveDirtyDraft: true,
+        suppressDirtyConfigBanner: true,
+        syncKeyframeRefs: true,
+      });
       const refreshLoadSeq = loadSeqRef.current;
       await refreshPromise;
       if (
@@ -1029,6 +1046,7 @@ export function VideosWorkspace({
       ) {
         return;
       }
+      setConfirmSkipOpen(false);
       refreshShellStatus();
       setBanner({ tone: "ok", text: action === "skip" ? "已改为设定图直驱" : "已补回关键帧" });
     } catch (error: unknown) {
@@ -2327,30 +2345,65 @@ export function VideosWorkspace({
                 </div>
                 <div className="cc-sec__body">
                   {!activeShot.keyframeGate.passed ? (
-                    <div className="m4-notice-bar m4-notice-bar--warn" data-testid="step5-gate-warning">
-                      <span>{formatStep5GateText(activeShot.keyframeGate)}</span>
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          data-testid="step5-gate-review-btn"
-                          onClick={() => navigate("images", { shot: activeShot.shotId })}
-                        >
-                          <ImageIcon className="h-3.5 w-3.5" aria-hidden />
-                          <span>去审图</span>
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={isReadOnly || kfToggleBusy}
-                          data-testid="step5-gate-skip-btn"
-                          onClick={() => void handleToggleShotKeyframes("skip")}
-                        >
-                          <SkipForward className="h-3.5 w-3.5" aria-hidden />
-                          <span>本镜跳过</span>
-                        </Button>
+                    <>
+                      <div className="m4-notice-bar m4-notice-bar--warn" data-testid="step5-gate-warning">
+                        <span>{formatStep5GateText(activeShot.keyframeGate)}</span>
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            data-testid="step5-gate-review-btn"
+                            onClick={() => navigate("images", { shot: activeShot.shotId })}
+                          >
+                            <ImageIcon className="h-3.5 w-3.5" aria-hidden />
+                            <span>去审图</span>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={isReadOnly || kfToggleBusy}
+                            data-testid="step5-gate-skip-btn"
+                            onClick={() => {
+                              if (activeShot.keyframeGate.total > 0) {
+                                setConfirmSkipOpen(true);
+                              } else {
+                                void handleToggleShotKeyframes("skip");
+                              }
+                            }}
+                          >
+                            <SkipForward className="h-3.5 w-3.5" aria-hidden />
+                            <span>本镜跳过</span>
+                          </Button>
+                        </div>
                       </div>
-                    </div>
+                      {confirmSkipOpen && activeShot.keyframeGate.total > 0 ? (
+                        <div className="m4-notice-bar m4-notice-bar--warn" role="alert" data-testid="step5-skip-confirm-box">
+                          <span>仅移除关键帧任务，历史图片保留在素材库</span>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={kfToggleBusy}
+                              data-testid="step5-skip-cancel"
+                              onClick={() => setConfirmSkipOpen(false)}
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden />
+                              <span>取消</span>
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="default"
+                              disabled={isReadOnly || kfToggleBusy}
+                              data-testid="step5-skip-confirm"
+                              onClick={() => void handleToggleShotKeyframes("skip")}
+                            >
+                              <Check className="h-3.5 w-3.5" aria-hidden />
+                              <span>确认跳过</span>
+                            </Button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </>
                   ) : activeShot.keyframeGate.total === 0 ? (
                     <div className="m4-notice-bar m4-notice-bar--accent" data-testid="step5-keyframe-mode-notice">
                       <span>

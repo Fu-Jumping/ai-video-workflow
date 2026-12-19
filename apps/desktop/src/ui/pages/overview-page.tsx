@@ -146,10 +146,24 @@ function stepSubLabel(step: OverviewStepNode, state: StepDisplayState): string {
   return step.statusText !== "" && step.statusText !== "未开始" ? step.statusText : "未开始";
 }
 
-function lineTone(current: StepDisplayState, next: StepDisplayState | null): "done" | "active" | "idle" {
-  if (next === null) return "idle";
-  if (current === "done" && (next === "done" || next === "active")) return "done";
-  if (current === "active" && next === "active") return "active";
+function lineTone(states: readonly StepDisplayState[], index: number): "done" | "active" | "idle" {
+  let prevEffective: StepDisplayState | null = null;
+  for (let i = index; i >= 0; i -= 1) {
+    if (states[i] !== "skipped") {
+      prevEffective = states[i] ?? null;
+      break;
+    }
+  }
+  let nextEffective: StepDisplayState | null = null;
+  for (let i = index + 1; i < states.length; i += 1) {
+    if (states[i] !== "skipped") {
+      nextEffective = states[i] ?? null;
+      break;
+    }
+  }
+  if (prevEffective === null || nextEffective === null) return "idle";
+  if (prevEffective === "done" && (nextEffective === "done" || nextEffective === "active")) return "done";
+  if (prevEffective === "active" && nextEffective === "active") return "active";
   return "idle";
 }
 
@@ -687,36 +701,38 @@ export function OverviewPage() {
         <section className="flow-band" aria-label="全片 7 步创作进度" data-testid="overview-step-chain">
           <div className="flow-track">
             <div className="stepper-main">
-              {visibleSteps.map((step, index) => {
-                const state = stepState(step);
-                const next = visibleSteps[index + 1];
-                const tone = lineTone(state, next ? stepState(next) : null);
-                return (
-                  <button
-                    key={step.key}
-                    type="button"
-                    className="step-item"
-                    data-state={state}
-                    data-step={step.key}
-                    {...(index < visibleSteps.length - 1 ? { "data-line": tone } : {})}
-                    title={step.title}
-                    data-testid={`overview-step-${step.key}`}
-                    onClick={() => navigate(step.route)}
-                  >
-                    <span className="step-dot" aria-hidden="true">
-                      {state === "done" ? (
-                        <Check size={13} strokeWidth={2.6} />
-                      ) : state === "active" ? (
-                        <span className="step-dot__core" />
-                      ) : state === "skipped" ? (
-                        <SkipForward size={12} strokeWidth={2.2} />
-                      ) : null}
-                    </span>
-                    <span className="step-label">{step.title}</span>
-                    <span className="step-sub">{stepSubLabel(step, state)}</span>
-                  </button>
-                );
-              })}
+              {(() => {
+                const visibleStates = visibleSteps.map((s) => stepState(s));
+                return visibleSteps.map((step, index) => {
+                  const state = visibleStates[index]!;
+                  const tone = lineTone(visibleStates, index);
+                  return (
+                    <button
+                      key={step.key}
+                      type="button"
+                      className="step-item"
+                      data-state={state}
+                      data-step={step.key}
+                      {...(index < visibleSteps.length - 1 ? { "data-line": tone } : {})}
+                      title={step.title}
+                      data-testid={`overview-step-${step.key}`}
+                      onClick={() => navigate(step.route)}
+                    >
+                      <span className="step-dot" aria-hidden="true">
+                        {state === "done" ? (
+                          <Check size={13} strokeWidth={2.6} />
+                        ) : state === "active" ? (
+                          <span className="step-dot__core" />
+                        ) : state === "skipped" ? (
+                          <SkipForward size={12} strokeWidth={2.2} />
+                        ) : null}
+                      </span>
+                      <span className="step-label">{step.title}</span>
+                      <span className="step-sub">{stepSubLabel(step, state)}</span>
+                    </button>
+                  );
+                });
+              })()}
             </div>
           </div>
         </section>
