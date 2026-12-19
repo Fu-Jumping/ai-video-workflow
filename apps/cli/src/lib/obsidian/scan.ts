@@ -80,16 +80,47 @@ export async function scanProjectForObsidian(projectRoot: string): Promise<Obsid
 
 // 内容树是正文唯一事实源（content.format_version=1 时）。它不在 activeWorkflowSteps 里，
 // 必须单独扫描并投影，否则内容树页面在观看层里不存在，索引页指向它们的链接全部失效。
-const contentStoryboardFilePattern = /^(?:分镜[-_ ]?\d+|00_镜头[-_ ]?\d+[a-z]?(?:[_-][^\r\n]+)?)\.md$/iu;
-// 分镜文件与单文件镜头汇总（00_镜头-NNN*.md）都可能声明关键帧小节。
-const contentStoryboardOnlyFilePattern = /^(?:分镜[-_ ]?\d+|00_镜头[-_ ]?\d+[a-z]?(?:[_-][^\r\n]+)?)\.md$/iu;
+const contentStoryboardFilePattern = /^(?:分镜[-_ ]?\d+|(?:00_)?镜头[-_ ]?\d+[a-z]?(?:[_-][^\r\n]+)?)\.md$/iu;
+// 分镜文件与单文件镜头汇总（00_镜头-NNN*.md 或 镜头-NNN*.md）都可能声明关键帧小节。
+const contentStoryboardOnlyFilePattern = /^(?:分镜[-_ ]?\d+|(?:00_)?镜头[-_ ]?\d+[a-z]?(?:[_-][^\r\n]+)?)\.md$/iu;
 const keyframeHeadingPattern = /^#{2,5}\s*关键帧\s*0*(\d{1,3})\s*$/u;
+
+function updateCodeFenceState(
+  line: string,
+  current: { char: "`" | "~"; len: number } | null
+): { next: { char: "`" | "~"; len: number } | null; isFenceLine: boolean } {
+  const matched = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/u);
+  if (!matched) {
+    return { next: current, isFenceLine: false };
+  }
+  const marker = matched[1]!;
+  const char = marker[0] as "`" | "~";
+  const len = marker.length;
+  const rest = matched[2] ?? "";
+  if (!current) {
+    if (char === "`" && rest.includes("`")) {
+      return { next: null, isFenceLine: false };
+    }
+    return { next: { char, len }, isFenceLine: true };
+  }
+  if (char === current.char && len >= current.len && rest.trim().length === 0) {
+    return { next: null, isFenceLine: true };
+  }
+  return { next: current, isFenceLine: false };
+}
 
 /** 从分镜正文里读出 `#### 关键帧 01` 声明，转成内部 id keyframe-01。 */
 function keyframeIdsFromContent(content: string): string[] {
   const ids: string[] = [];
+  let fence: { char: "`" | "~"; len: number } | null = null;
   for (const line of content.split(/\r?\n/)) {
-    const matched = keyframeHeadingPattern.exec(line.trim());
+    const updated = updateCodeFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = updated.next;
+    if (updated.isFenceLine || wasInFence) {
+      continue;
+    }
+    const matched = line.trim().match(keyframeHeadingPattern);
     if (!matched) {
       continue;
     }

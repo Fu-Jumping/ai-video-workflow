@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "fs-extra";
 import path from "node:path";
 
@@ -43,8 +44,48 @@ const userNotesDirectory = "04_个人笔记";
 const mediaReviewAssetsVaultDirectory = `${mediaReviewDirectory}/_素材`;
 
 function isInsidePath(child: string, parent: string): boolean {
-  const relative = path.relative(path.resolve(parent), path.resolve(child));
-  return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
+  const resolvedParent = path.resolve(parent);
+  const resolvedChild = path.resolve(child);
+  const normParent = process.platform === "win32" ? resolvedParent.toLowerCase() : resolvedParent;
+  const normChild = process.platform === "win32" ? resolvedChild.toLowerCase() : resolvedChild;
+  const relative = path.relative(normParent, normChild);
+  return relative.length > 0 && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+function isSafeVaultRelativePath(vaultPath: string): boolean {
+  if (
+    vaultPath.length === 0 ||
+    vaultPath.includes("\0") ||
+    vaultPath.includes("\\") ||
+    vaultPath.startsWith("/") ||
+    /^[A-Za-z]:/u.test(vaultPath) ||
+    path.isAbsolute(vaultPath)
+  ) {
+    return false;
+  }
+  const segments = vaultPath.split("/");
+  return segments.every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
+}
+
+function resolveSafeVaultPath(outRoot: string, vaultPath: string): string | null {
+  if (!isSafeVaultRelativePath(vaultPath)) {
+    return null;
+  }
+  const fullPath = vaultFsPath(outRoot, vaultPath);
+  return isInsidePath(fullPath, outRoot) ? fullPath : null;
+}
+
+async function writeFileAtomic(targetPath: string, content: string): Promise<void> {
+  const dir = path.dirname(targetPath);
+  await fs.ensureDir(dir);
+  const tempPath = path.join(dir, `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.${crypto.randomUUID()}.tmp`);
+  try {
+    await fs.writeFile(tempPath, content, "utf8");
+    await fs.rename(tempPath, targetPath);
+  } catch (error) {
+    await fs.remove(tempPath).catch(() => undefined);
+    throw error;
+  }
 }
 
 async function assertExportableProject(projectRoot: string): Promise<void> {
@@ -175,7 +216,8 @@ function vaultFsPath(outRoot: string, vaultPath: string): string {
 }
 
 async function currentFileHash(fullPath: string): Promise<string | null> {
-  if (!(await fs.pathExists(fullPath))) {
+  const stat = await fs.lstat(fullPath).catch(() => null);
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
     return null;
   }
   return hashContent(await fs.readFile(fullPath, "utf8"));
@@ -228,7 +270,7 @@ async function listMarkdownFiles(root: string, current = root): Promise<string[]
     const fullPath = path.join(current, entry.name);
     if (entry.isDirectory()) {
       files.push(...await listMarkdownFiles(root, fullPath));
-    } else if (entry.isFile() && entry.name.endsWith(".md")) {
+    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
       files.push(path.relative(root, fullPath).replace(/\\/g, "/"));
     }
   }
@@ -297,11 +339,24 @@ async function removeSafeOrphanedGeneratedFiles(outRoot: string, operations: Obs
   if (dryRun) {
     return;
   }
+  const realOutRoot = await fs.realpath(outRoot).catch(() => null);
+  if (!realOutRoot) {
+    return;
+  }
   for (const operation of operations.filter((candidate) => candidate.status === "orphaned-generated")) {
-    const fullPath = vaultFsPath(outRoot, operation.vaultPath);
-    if (await fs.pathExists(fullPath)) {
-      await fs.remove(fullPath);
+    const fullPath = resolveSafeVaultPath(outRoot, operation.vaultPath);
+    if (!fullPath) {
+      continue;
     }
+    const stat = await fs.lstat(fullPath).catch(() => null);
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+      continue;
+    }
+    const realParent = await fs.realpath(path.dirname(fullPath)).catch(() => null);
+    if (!realParent || (!sameFsPath(realParent, realOutRoot) && !isInsidePath(realParent, realOutRoot))) {
+      continue;
+    }
+    await fs.unlink(fullPath);
   }
 }
 
@@ -385,8 +440,18 @@ async function planGeneratedFiles(
 
   for (const entry of previousEntries.values()) {
     if (!nextPaths.has(entry.vaultPath)) {
+      const safeFullPath = resolveSafeVaultPath(outRoot, entry.vaultPath);
+      if (!safeFullPath) {
+        operations.push({
+          status: "skipped-user-modified",
+          vaultPath: entry.vaultPath,
+          sourcePath: entry.sourcePath,
+          reason: "previous manifest vaultPath is unsafe and will not be touched"
+        });
+        continue;
+      }
       if (!forceRebuild) {
-        const currentHash = await currentFileHash(vaultFsPath(outRoot, entry.vaultPath));
+        const currentHash = await currentFileHash(safeFullPath);
         if (currentHash !== null && currentHash !== entry.contentHash) {
           operations.push({
             status: "skipped-user-modified",
@@ -416,11 +481,62 @@ async function planGeneratedFiles(
  * 「文件缺失：<原相对路径>」，导出不因此失败。
  */
 async function copyMediaReviewAssets(outRoot: string, assets: MediaReviewAsset[]): Promise<void> {
+  const mediaReviewRoot = vaultFsPath(outRoot, mediaReviewDirectory);
+  const assetsRoot = vaultFsPath(outRoot, mediaReviewAssetsVaultDirectory);
   for (const asset of assets) {
     if (!asset.exists) {
       continue;
     }
+    if (!isSafeVaultRelativePath(asset.vaultPath)) {
+      throw new CliUserError(`Refusing unsafe media asset vaultPath: ${asset.vaultPath}`);
+    }
     const destinationPath = vaultFsPath(outRoot, asset.vaultPath);
+    if (!isInsidePath(destinationPath, assetsRoot)) {
+      throw new CliUserError(`Refusing media asset outside ${mediaReviewAssetsVaultDirectory}: ${asset.vaultPath}`);
+    }
+    const rootExists = await fs.pathExists(outRoot);
+    const realOutRoot = rootExists ? await fs.realpath(outRoot) : path.resolve(outRoot);
+    if (await fs.pathExists(mediaReviewRoot)) {
+      const mediaReviewStat = await fs.lstat(mediaReviewRoot);
+      if (mediaReviewStat.isSymbolicLink()) {
+        throw new CliUserError(`Refusing to copy media assets through symlink directory: ${mediaReviewDirectory}`);
+      }
+      const realMediaReviewRoot = await fs.realpath(mediaReviewRoot);
+      if (!isInsidePath(realMediaReviewRoot, realOutRoot)) {
+        throw new CliUserError(`Media review directory escapes output vault: ${mediaReviewDirectory}`);
+      }
+    }
+    if (await fs.pathExists(assetsRoot)) {
+      const assetsRootStat = await fs.lstat(assetsRoot);
+      if (assetsRootStat.isSymbolicLink()) {
+        throw new CliUserError(`Refusing to copy media assets through symlink directory: ${mediaReviewAssetsVaultDirectory}`);
+      }
+      const realAssetsRoot = await fs.realpath(assetsRoot);
+      if (!isInsidePath(realAssetsRoot, realOutRoot)) {
+        throw new CliUserError(`Media assets root escapes output vault: ${mediaReviewAssetsVaultDirectory}`);
+      }
+      const relSegments = path.relative(path.resolve(assetsRoot), path.resolve(destinationPath)).split(path.sep).filter(Boolean);
+      let cursor = assetsRoot;
+      let deepestExisting = assetsRoot;
+      for (const segment of relSegments) {
+        cursor = path.join(cursor, segment);
+        const stat = await fs.lstat(cursor).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        if (!stat) {
+          break;
+        }
+        if (stat.isSymbolicLink()) {
+          throw new CliUserError(`Refusing to copy media asset onto symlink path: ${asset.vaultPath}`);
+        }
+        deepestExisting = cursor;
+      }
+      const realDeepest = await fs.realpath(deepestExisting);
+      if (!sameFsPath(realDeepest, realAssetsRoot) && !isInsidePath(realDeepest, realAssetsRoot)) {
+        throw new CliUserError(`Media asset destination escapes ${mediaReviewAssetsVaultDirectory}: ${asset.vaultPath}`);
+      }
+    }
     await fs.ensureDir(path.dirname(destinationPath));
     await fs.copy(asset.sourcePath, destinationPath);
   }
@@ -516,7 +632,7 @@ function createManifest(
     .map((file) => manifestEntryForFile(file));
   for (const vaultPath of skippedPaths) {
     const previousEntry = previousEntries.get(vaultPath);
-    if (previousEntry) {
+    if (previousEntry && isSafeVaultRelativePath(vaultPath)) {
       nextEntries.push(previousEntry);
     }
   }
@@ -588,7 +704,7 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
           }
         }
       }
-      if (sourceFile.shotId && sourceFile.sourceKind === "storyboard" && /00_镜头[-_ ]?\d+[a-z]?(?:[_-][^/]+)?\.md$/iu.test(sourceFile.sourcePath)) {
+      if (sourceFile.shotId && sourceFile.sourceKind === "storyboard" && /(?:^|\/)(?:00_)?镜头[-_ ]?\d+[a-z]?(?:[_-][^/]+)?\.md$/iu.test(sourceFile.sourcePath)) {
         entityTargets.set(sourceFile.shotId, targetBase);
       }
       if (sourceFile.shotGroupId && path.posix.basename(sourceFile.sourcePath) === "00_镜头组总览.md") {
@@ -648,17 +764,34 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
     const operations = await planGeneratedFiles(outRoot, files, previousManifest, Boolean(options.force));
     const manifest = createManifest(projectRoot, outRoot, projectName, files, operations, previousManifest);
     if (!options.dryRun) {
-      if (options.force) {
-        await fs.remove(outRoot);
+      let forceWiped = false;
+      let backupsRestored = false;
+      try {
+        if (options.force) {
+          await fs.remove(outRoot);
+          forceWiped = true;
+        }
+        await fs.ensureDir(outRoot);
+        await writeGeneratedFiles(outRoot, files, operations, Boolean(options.force));
+        await copyMediaReviewAssets(outRoot, mediaReviewAssets);
+        // 素材记录被删掉或候选被移除后，vault 里对应的旧副本要跟着清理（dryRun 分支不会走到这里）。
+        await removeOrphanedMediaAssets(outRoot, mediaReviewAssets);
+        if (!options.force) {
+          await removeSafeOrphanedGeneratedFiles(outRoot, operations, false);
+        }
+        await restoreUserNoteBackups(outRoot, userNoteBackups, false, operations);
+        backupsRestored = true;
+        await writeFileAtomic(vaultFsPath(outRoot, projectionManifestPath), renderProjectionManifest(manifest));
+      } finally {
+        if (forceWiped && !backupsRestored) {
+          try {
+            await fs.ensureDir(outRoot);
+            await restoreUserNoteBackups(outRoot, userNoteBackups, false, operations);
+          } catch {
+            // Preserve the original failure while attempting best-effort recovery.
+          }
+        }
       }
-      await fs.ensureDir(outRoot);
-      await writeGeneratedFiles(outRoot, files, operations, Boolean(options.force));
-      await copyMediaReviewAssets(outRoot, mediaReviewAssets);
-      // 素材记录被删掉或候选被移除后，vault 里对应的旧副本要跟着清理（dryRun 分支不会走到这里）。
-      await removeOrphanedMediaAssets(outRoot, mediaReviewAssets);
-      await removeSafeOrphanedGeneratedFiles(outRoot, operations, false);
-      await restoreUserNoteBackups(outRoot, userNoteBackups, false, operations);
-      await fs.writeFile(vaultFsPath(outRoot, projectionManifestPath), renderProjectionManifest(manifest), "utf8");
     } else {
       await restoreUserNoteBackups(outRoot, userNoteBackups, true, operations);
     }

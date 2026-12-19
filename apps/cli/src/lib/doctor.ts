@@ -746,6 +746,9 @@ export async function checkProjectFreshness(
         if (!staleReason && parsed && Array.isArray(parsed.files)) {
           const resolvedProjectRoot = path.resolve(projectRoot);
           const normProjectRoot = process.platform === "win32" ? resolvedProjectRoot.toLowerCase() : resolvedProjectRoot;
+          const realProjectRoot = await fs.realpath(resolvedProjectRoot).catch(() => null);
+          const normRealProjectRoot =
+            realProjectRoot && process.platform === "win32" ? realProjectRoot.toLowerCase() : realProjectRoot;
           for (const entry of parsed.files) {
             if (!entry.sourcePath || !entry.sourceContentHash) continue;
             const normEntryPath = normalizePosix(entry.sourcePath);
@@ -765,11 +768,24 @@ export async function checkProjectFreshness(
               staleUpstream = normEntryPath;
               break;
             }
-            const srcStat = await fs.stat(srcAbs).catch(() => null);
-            if (!srcStat || !srcStat.isFile()) {
-              staleReason = srcStat && !srcStat.isFile()
+            const srcStat = await fs.lstat(srcAbs).catch(() => null);
+            if (!srcStat || srcStat.isSymbolicLink() || !srcStat.isFile()) {
+              staleReason = srcStat && (srcStat.isSymbolicLink() || !srcStat.isFile())
                 ? "manifest 引用的源文件不是普通文件"
                 : "manifest 引用的源文件已不存在";
+              staleUpstream = normEntryPath;
+              break;
+            }
+            const realSrcAbs = await fs.realpath(srcAbs).catch(() => null);
+            const normRealSrcAbs = realSrcAbs && process.platform === "win32" ? realSrcAbs.toLowerCase() : realSrcAbs;
+            const realRel = normRealProjectRoot && normRealSrcAbs ? path.relative(normRealProjectRoot, normRealSrcAbs) : "..";
+            if (
+              !realRel ||
+              realRel === ".." ||
+              realRel.startsWith(`..${path.sep}`) ||
+              path.isAbsolute(realRel)
+            ) {
+              staleReason = "manifest 引用的源文件路径解析后越出项目目录";
               staleUpstream = normEntryPath;
               break;
             }

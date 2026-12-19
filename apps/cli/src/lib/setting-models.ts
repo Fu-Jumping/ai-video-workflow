@@ -307,6 +307,30 @@ export function settingIdKindOf(id: string): SettingIdKind | null {
   return null;
 }
 
+function updateSettingFenceState(
+  line: string,
+  current: { char: "`" | "~"; len: number } | null
+): { next: { char: "`" | "~"; len: number } | null; isFenceLine: boolean } {
+  const matched = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/u);
+  if (!matched) {
+    return { next: current, isFenceLine: false };
+  }
+  const marker = matched[1]!;
+  const char = marker[0] as "`" | "~";
+  const len = marker.length;
+  const rest = matched[2] ?? "";
+  if (!current) {
+    if (char === "`" && rest.includes("`")) {
+      return { next: null, isFenceLine: false };
+    }
+    return { next: { char, len }, isFenceLine: true };
+  }
+  if (char === current.char && len >= current.len && rest.trim().length === 0) {
+    return { next: null, isFenceLine: true };
+  }
+  return { next: current, isFenceLine: false };
+}
+
 /** 解析单份正式设定文档；只接受新格式，不按名称或顺序回退。 */
 export function parseSettingDocument(content: string, relPath: string): SettingParseResult {
   const lines = content.replace(/^\uFEFF/u, "").split(/\r?\n/u);
@@ -315,7 +339,12 @@ export function parseSettingDocument(content: string, relPath: string): SettingP
   const ids = new Set<string>();
   const docKind = inferDocumentSettingKind(relPath, lines);
   const allH2: Array<{ name: string; start: number; isStructure: boolean }> = [];
+  let h2Fence: { char: "`" | "~"; len: number } | null = null;
   lines.forEach((line, index) => {
+    const updated = updateSettingFenceState(line, h2Fence);
+    const wasInFence = h2Fence !== null;
+    h2Fence = updated.next;
+    if (updated.isFenceLine || wasInFence) return;
     const match = line.match(H2);
     if (match) {
       const name = match[1]!.trim();
@@ -331,7 +360,14 @@ export function parseSettingDocument(content: string, relPath: string): SettingP
     const fields: SettingField[] = [];
     const children: SettingChild[] = [];
     let current: SettingChild | null = null;
+    let chunkFence: { char: "`" | "~"; len: number } | null = null;
     chunk.forEach((line, offset) => {
+      const updated = updateSettingFenceState(line, chunkFence);
+      const wasInFence = chunkFence !== null;
+      chunkFence = updated.next;
+      if (updated.isFenceLine || wasInFence) {
+        return;
+      }
       const lineNo = heading.start + offset + 1;
       const sub = line.match(H3);
       if (sub) {

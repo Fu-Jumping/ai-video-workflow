@@ -87,11 +87,23 @@ export interface MediaReviewAsset {
   exists: boolean;
 }
 
+function sanitizeMediaAssetFileName(fileName: string): string {
+  const normalized = fileName.replace(/\\/gu, "/").replace(/^[A-Za-z]:/u, "");
+  const leaf = path.posix.basename(normalized);
+  const cleaned = leaf.replace(/[\u0000-\u001f\u007f]/gu, "").trim();
+  if (!cleaned || cleaned === "." || cleaned === "..") {
+    return "asset";
+  }
+  return cleaned;
+}
+
 /** 素材副本的 vault 内路径：05_素材审阅/_素材/<类别目录>/<objectId>/<文件名>。 */
 function mediaAssetVaultPath(record: MediaRecord, candidate: MediaCandidateRecord): string {
   const identity = record.identity;
   const categoryDirectory = path.posix.basename(mediaReviewCategoryDirectory(identity.category));
-  return [mediaReviewDirectory, mediaAssetsDirectory, categoryDirectory, identity.objectId, candidate.fileName].join("/");
+  const objectId = sanitizeMediaAssetFileName(identity.objectId);
+  const fileName = sanitizeMediaAssetFileName(candidate.fileName);
+  return [mediaReviewDirectory, mediaAssetsDirectory, categoryDirectory, objectId, fileName].join("/");
 }
 
 /**

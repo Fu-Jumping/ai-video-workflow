@@ -664,10 +664,9 @@ function extractStep2AssetDefects(
     const lineForMatch = unwrapInlineCodeAtTokens(rawLine).replace(/\*\*/gu, "");
     const tokens = extractTags(lineForMatch);
     if (tokens.length === 0) continue;
-    const matched =
-      /(重要纠偏|画面中必须避免的内容|必须避免|禁止项)(?:\s*(?:（[^）]*）|\([^)]*\)))?\s*[：:]\s*([^\r\n|]+)/u.exec(
-        lineForMatch
-      );
+    const matched = lineForMatch.match(
+      /(重要纠偏|画面中必须避免的内容|必须避免|禁止项)(?:\s*(?:（[^）]*）|\([^)]*\)))?\s*[：:]\s*([^\r\n|]+)/u
+    );
     if (!matched) continue;
     const label = matched[1] ?? "";
     const snippet = (matched[2] ?? "").trim();
@@ -746,10 +745,9 @@ function extractStep2AssetDefects(
     const lines = sectionBody.split(/\r?\n/u);
     for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
       const line = lines[lineIdx]!;
-      const avoidMatch =
-        /^\s*[-*]\s*\*{0,2}(画面中必须避免的内容|必须避免|禁止项|重要纠偏|禁止变化)(?:\s*(?:（[^）]*）|\([^)]*\)))?(\s*&[^：:]+)?\*{0,2}\s*[：:]\s*(.*)$/u.exec(
-          line
-        );
+      const avoidMatch = line.match(
+        /^\s*[-*]\s*\*{0,2}(画面中必须避免的内容|必须避免|禁止项|重要纠偏|禁止变化)(?:\s*(?:（[^）]*）|\([^)]*\)))?(\s*&[^：:]+)?\*{0,2}\s*[：:]\s*(.*)$/u
+      );
       if (!avoidMatch) continue;
       const fieldLabel = avoidMatch[1] ?? "";
       const hasExtraSuffix = Boolean(avoidMatch[2]?.trim());
@@ -774,7 +772,7 @@ function extractStep2AssetDefects(
         if (!bulletText) continue;
 
         const bulletTags = extractVersionedCandidateTags(bulletText);
-        const boldHead = /^\*\*([^*]+)\*\*\s*[：:]\s*(.+)$/u.exec(bulletText);
+        const boldHead = bulletText.match(/^\*\*([^*]+)\*\*\s*[：:]\s*(.+)$/u);
         const scopedItems: Array<{ text: string; tags: string[] }> = [];
 
         if (boldHead) {
@@ -1257,7 +1255,10 @@ export function renderStoryboardOverviewBody(tree: ContentTree, index: MaterialI
 export function renderSceneGroupTable(scene: ContentTreeScene, tree: ContentTree): string {
   const lines = ["| 镜头组 | 内容 | 镜头数 | 打开 |", "| --- | --- | --- | --- |"];
   for (const group of scene.groups) {
-    const names = group.shots.map((shot) => singleLine(shot.document.displayName) || shotLabel(shot)).join("、");
+    const sortedShots = [...group.shots].sort(
+      (left, right) => shotSortKey(left.shotId) - shotSortKey(right.shotId) || left.shotId.localeCompare(right.shotId)
+    );
+    const names = sortedShots.map((shot) => singleLine(shot.document.displayName) || shotLabel(shot)).join("、");
     lines.push(
       "| " +
         [
@@ -1452,8 +1453,8 @@ function splitNegativeItemsOutsideParens(raw: string): string[] {
 }
 
 function extractCommonSectionNegativeItems(rawShotContent: string): string[] {
-  const sectionMatch = /^##\s+六[、.．]?\s*共同要求[^\r\n]*\r?\n([\s\S]*?)(?=^#{1,2}\s|\*\*整镜生成设置\*\*|$(?![\s\S]))/mu.exec(
-    rawShotContent
+  const sectionMatch = rawShotContent.match(
+    /^##\s+六[、.．]?\s*共同要求[^\r\n]*\r?\n([\s\S]*?)(?=^#{1,2}\s|\*\*整镜生成设置\*\*|$(?![\s\S]))/mu
   );
   if (!sectionMatch) return [];
   const sectionBody = sectionMatch[1] ?? "";
@@ -1471,14 +1472,11 @@ function extractCommonSectionNegativeItems(rawShotContent: string): string[] {
   const exclusionPrefixPattern = /(?:平台)?负面(?:约束)?(?:栏)?(?:需|须)?(?:追加)?排除\s*[：:]/gu;
   for (const line of sectionBody.split(/\r?\n/u)) {
     let extractedPrefixFromLine = false;
-    exclusionPrefixPattern.lastIndex = 0;
-    for (;;) {
-      const prefixMatch = exclusionPrefixPattern.exec(line);
-      if (!prefixMatch) break;
+    for (const prefixMatch of line.matchAll(exclusionPrefixPattern)) {
       extractedPrefixFromLine = true;
-      const after = line.slice(prefixMatch.index + prefixMatch[0].length);
+      const after = line.slice((prefixMatch.index ?? 0) + prefixMatch[0].length);
       let captured = "";
-      const boldMatch = /^\s*\*\*([\s\S]*?)\*\*/u.exec(after);
+      const boldMatch = after.match(/^\s*\*\*([\s\S]*?)\*\*/u);
       if (boldMatch) {
         captured = boldMatch[1] ?? "";
       } else {
@@ -1606,8 +1604,8 @@ function isCanvasSelfGenKeyframe(
   ) {
     return true;
   }
-  const commonMatch = /^##\s+六[、.．]?\s*共同要求[^\r\n]*\r?\n([\s\S]*?)(?=^#{1,2}\s|\*\*整镜生成设置\*\*|$(?![\s\S]))/mu.exec(
-    shot.document.raw
+  const commonMatch = shot.document.raw.match(
+    /^##\s+六[、.．]?\s*共同要求[^\r\n]*\r?\n([\s\S]*?)(?=^#{1,2}\s|\*\*整镜生成设置\*\*|$(?![\s\S]))/mu
   );
   if (!commonMatch) return false;
   const commonBody = commonMatch[1] ?? "";

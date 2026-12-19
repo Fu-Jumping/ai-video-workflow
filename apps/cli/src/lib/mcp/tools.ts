@@ -1,9 +1,10 @@
+import path from "node:path";
 import { z } from "zod";
 
 import { pushReviewBatch } from "../review-queue.js";
-import type { Ide } from "../types.js";
+import type { Ide, VerificationIssue } from "../types.js";
 import { verifyProject } from "../verify.js";
-import { buildMcpContext } from "./context.js";
+import { buildMcpContext, redactLocalPathsForMcp } from "./context.js";
 
 export interface BuildMcpToolsOptions {
   projectRoot: string;
@@ -72,7 +73,31 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
       name: "run_project_verify",
       description: "Run project verification and return issues without repairing files.",
       readOnly: true,
-      handler: async () => verifyProject({ projectRoot: options.projectRoot, ide: options.ide, pack: options.pack })
+      handler: async () => {
+        const result = await verifyProject({ projectRoot: options.projectRoot, ide: options.ide, pack: options.pack });
+        const resolvedRoot = path.resolve(options.projectRoot);
+        const sanitizeIssuePath = (issuePath: string | undefined): string | undefined => {
+          if (issuePath === undefined) return undefined;
+          const resolvedIssuePath = path.resolve(issuePath);
+          const isSameRoot =
+            process.platform === "win32"
+              ? resolvedIssuePath.toLowerCase() === resolvedRoot.toLowerCase()
+              : resolvedIssuePath === resolvedRoot;
+          if (isSameRoot) return ".";
+          return redactLocalPathsForMcp(issuePath);
+        };
+        const sanitizeIssue = (issue: VerificationIssue): VerificationIssue => ({
+          ...issue,
+          ...(issue.path !== undefined ? { path: sanitizeIssuePath(issue.path) } : {}),
+          message: redactLocalPathsForMcp(issue.message)
+        });
+        return {
+          ...result,
+          issues: result.issues.map(sanitizeIssue),
+          ...(result.warnings ? { warnings: result.warnings.map(sanitizeIssue) } : {}),
+          ...(result.acceptedDeviations ? { acceptedDeviations: result.acceptedDeviations.map(sanitizeIssue) } : {})
+        };
+      }
     },
     {
       name: "review_push",
