@@ -30,7 +30,7 @@ import {
   sequencePutInputSchema,
   writeSequenceTable,
 } from "../src/service/project/sequence-store.js";
-import { checkForAppUpdates, compareSemverVersions } from "../src/service/settings/about-and-update.js";
+import { checkForAppUpdates, compareSemverVersions, DEFAULT_UPDATE_FEED_URL } from "../src/service/settings/about-and-update.js";
 import { createProviderFetch, readResponseTextBounded, sanitizeProviderError } from "../src/service/settings/provider-fetch.js";
 import { runExport } from "../src/service/tasks/export.js";
 import { createE8Fixture, createFakeDraftGenerator, writeVideoCandidate, type E8Fixture } from "./helpers/e8-fixture.js";
@@ -353,13 +353,21 @@ describe("Goal A · 3. 检查更新 404/限流/SemVer/URL 防护/query 参数与
   });
 
   it("checkForAppUpdates 处理 404、403/429、不回退 JSON API url、拒绝 xn--/私网、支持 query 参数", async () => {
-    const r404 = await checkForAppUpdates({
+    const r404Default = await checkForAppUpdates({
       currentVersion: "0.1.0",
-      feedUrl: "https://example.invalid/latest",
+      feedUrl: DEFAULT_UPDATE_FEED_URL,
       fetchImpl: async () => new Response("not found", { status: 404 }),
     });
-    expect(r404).toMatchObject({ ok: true, hasUpdate: false });
-    expect(r404.message).toContain("暂未公开发布");
+    expect(r404Default).toMatchObject({ ok: true, hasUpdate: false });
+    expect(r404Default.message).toContain("暂未公开发布");
+
+    const r404Custom = await checkForAppUpdates({
+      currentVersion: "0.1.0",
+      feedUrl: "https://example.invalid/custom-latest",
+      fetchImpl: async () => new Response("not found", { status: 404 }),
+    });
+    expect(r404Custom.ok).toBe(false);
+    expect(r404Custom.message).toContain("HTTP 404");
 
     const r429 = await checkForAppUpdates({
       currentVersion: "0.1.0",

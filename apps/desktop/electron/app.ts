@@ -907,7 +907,7 @@ app.whenReady().then(async () => {
   });
 }).catch((error: unknown) => handleIncident("main-exception", error, false));
 
-const SHELL_SHUTDOWN_TIMEOUT_MS = 5_000;
+const SHELL_SHUTDOWN_TIMEOUT_MS = 6_500;
 let shellShutdownPromise: Promise<void> | null = null;
 function shutdownShellResources(): Promise<void> {
   if (shellShutdownPromise !== null) return shellShutdownPromise;

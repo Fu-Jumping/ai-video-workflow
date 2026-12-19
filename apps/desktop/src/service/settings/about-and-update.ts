@@ -442,9 +442,13 @@ export async function checkForAppUpdates(options: {
   }
 
   try {
-    const targetOrigin = new URL(targetUrl).origin;
+    const parsedTargetUrl = new URL(targetUrl);
+    const defaultFeedUrl = new URL(DEFAULT_UPDATE_FEED_URL);
+    const isDefaultGithubReleases =
+      parsedTargetUrl.origin === defaultFeedUrl.origin &&
+      parsedTargetUrl.pathname === defaultFeedUrl.pathname;
     const guardedFetch = createProviderFetch({
-      baseUrl: targetOrigin,
+      baseUrl: parsedTargetUrl.origin,
       timeoutMs: 8000,
       maxResponseBytes: MAX_UPDATE_FEED_BYTES,
       allowInsecureLan: false,
@@ -459,7 +463,7 @@ export async function checkForAppUpdates(options: {
     });
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
-      if (response.status === 404) {
+      if (response.status === 404 && isDefaultGithubReleases) {
         return {
           ok: true,
           checkedAt,

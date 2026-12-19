@@ -13,7 +13,7 @@ import { defineConfig } from "electron-vite";
 
 function resolveDesktopVersion(): string {
   try {
-    const pkg = JSON.parse(readFileSync(resolve("package.json"), "utf8")) as { version?: unknown };
+    const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, "package.json"), "utf8")) as { version?: unknown };
     return typeof pkg.version === "string" && pkg.version.trim().length > 0 ? pkg.version.trim() : "0.1.0";
   } catch {
     return "0.1.0";
