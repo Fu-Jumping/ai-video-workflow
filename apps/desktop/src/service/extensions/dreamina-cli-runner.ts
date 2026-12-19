@@ -529,12 +529,31 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
 
         const spawnEnv = buildSafeChildEnv(env, { isNodeScript: resolved.isNodeScript });
 
-        const child = spawn(resolved.command, finalArgs, {
-          shell: false,
-          windowsHide: true,
-          stdio: ["ignore", "pipe", "pipe"],
-          env: spawnEnv,
-        });
+        let child: ReturnType<typeof spawn>;
+        try {
+          child = spawn(resolved.command, finalArgs, {
+            shell: false,
+            windowsHide: true,
+            stdio: ["ignore", "pipe", "pipe"],
+            env: spawnEnv,
+          });
+        } catch (error: unknown) {
+          const err = error as NodeJS.ErrnoException;
+          const isMissing = err?.code === "ENOENT";
+          resolve({
+            ok: false,
+            exitCode: null,
+            exitKind: "spawn-error",
+            envelope: null,
+            data: null,
+            errorCode: isMissing ? "dreamina-cli-not-installed" : err?.code ?? "dreamina-cli-spawn-failed",
+            errorMessage: isMissing
+              ? "未检测到即梦官方命令行工具（dreamina-canvas）。请先安装并在 PATH 中可见，或在设置页手动指认其可执行文件路径。"
+              : redactSecrets(`即梦 CLI 启动失败：${error instanceof Error ? error.message : String(error)}`),
+            diagnostics: [],
+          });
+          return;
+        }
 
         const stdoutChunks: Buffer[] = [];
         const stderrChunks: Buffer[] = [];
@@ -666,7 +685,7 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
           killChild();
         }, timeoutMs);
 
-        child.stdout.on("data", (chunk: Buffer) => {
+        child.stdout?.on("data", (chunk: Buffer) => {
           if (stdoutBytes < MAX_STDOUT_BYTES) {
             const remaining = MAX_STDOUT_BYTES - stdoutBytes;
             const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
@@ -675,7 +694,7 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
           }
         });
 
-        child.stderr.on("data", (chunk: Buffer) => {
+        child.stderr?.on("data", (chunk: Buffer) => {
           if (stderrBytes < MAX_STDERR_BYTES) {
             const remaining = MAX_STDERR_BYTES - stderrBytes;
             const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
@@ -882,6 +901,9 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
       }
       const count = input.count !== undefined && Number.isInteger(input.count) && input.count > 0 ? input.count : 1;
       args.push("--count", String(count));
+      if (input.prompt.includes("\0")) {
+        throw new Error("prompt 包含非法空字符");
+      }
       args.push("--prompt", input.prompt);
       if (input.title && input.title.trim().length > 0) {
         args.push("--title", assertNoControlChars(input.title.trim(), "title"));

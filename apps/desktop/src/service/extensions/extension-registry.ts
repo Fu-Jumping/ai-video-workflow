@@ -624,6 +624,9 @@ export function createGenerationExtensionRegistry(
     if (effectiveQuoteId !== undefined && effectiveQuoteId.length > 0) {
       extraParams.quoteId = effectiveQuoteId;
     }
+    if (targetOutputDir !== undefined) {
+      extraParams.targetOutputDir = targetOutputDir;
+    }
 
     const authoritativeEstimatedCredits =
       consumedRecord !== undefined

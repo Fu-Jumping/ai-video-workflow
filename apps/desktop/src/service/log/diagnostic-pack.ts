@@ -1,10 +1,10 @@
-import { readFile } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { deflateRawSync } from "node:zlib";
 
 import { humanText } from "../persist/human-projection.js";
-import { atomicWriteFile } from "../project/atomic-write.js";
+import { atomicWriteFile, AtomicWriteError } from "../project/atomic-write.js";
 import type { TaskView } from "../tasks/types.js";
 import type { AppSettingsView } from "../settings/types.js";
 import { listRedactedSecrets, redactSecrets } from "./secret-redactor.js";
@@ -195,7 +195,10 @@ function sanitizeJsonValue(value: unknown, key = ""): unknown {
   }
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, sanitizeJsonValue(v, k)]),
+      Object.entries(value as Record<string, unknown>).map(([k, v]) => [
+        humanText(redactSecrets(k, "[凭据已隐藏]")),
+        sanitizeJsonValue(v, k),
+      ]),
     );
   }
   return value;
@@ -298,8 +301,10 @@ const REDACTED_SECRET_LEAK_PATTERNS: readonly RegExp[] = [
   /\bsk-[A-Za-z0-9_-]{8,}/iu,
   /\bAIza[A-Za-z0-9_-]{10,}/u,
   /\bgh[pous]_[A-Za-z0-9]{10,}/u,
+  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/u,
+  /(https?:\/\/)(?!\[(?:凭据已隐藏|REDACTED)\]@)[^/\s:@"'`<>]+:[^/\s:@"'`<>]+@/iu,
   /\bBearer\s+(?!\[(?:凭据已隐藏|REDACTED)\])[^\s,;"}]+/iu,
-  /[?&](?:key|api[-_]?key|token|access_token|secret|auth)=(?!\[(?:凭据已隐藏|REDACTED)\])[^&\s"'<>]+/iu,
+  /[?&](?:key|api[-_]?key|token|access_token|refresh_token|signature|x-amz-signature|x-amz-security-token|x-oss-signature|x-tos-signature|secret|auth)=(?!\[(?:凭据已隐藏|REDACTED)\])[^&\s"'<>]+/iu,
 ];
 
 const LOCAL_PATH_LEAK_PATTERNS: readonly RegExp[] = [
@@ -429,6 +434,26 @@ function isInsideDirectory(parentDir: string, candidateDir: string): boolean {
   return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
+async function resolveWithDeepestExistingAncestor(target: string): Promise<string> {
+  const missingSegments: string[] = [];
+  let cursor = path.resolve(target);
+  for (;;) {
+    try {
+      const realAncestor = await realpath(cursor);
+      return missingSegments.length === 0
+        ? realAncestor
+        : path.join(realAncestor, ...missingSegments.reverse());
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return path.resolve(target);
+      missingSegments.push(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
 async function buildDiagnosticEntries(input: DiagnosticBuildInput): Promise<{
   generatedAt: string;
   nowDate: Date;
@@ -497,13 +522,46 @@ export async function exportDiagnosticPack(
     };
   }
   const diagnosticsDir = resolveDiagnosticsDirectory(input.settingsDirectory);
-  if (input.projectRoot && isInsideDirectory(input.projectRoot, diagnosticsDir)) {
+  let diagnosticsStat: Awaited<ReturnType<typeof lstat>> | null = null;
+  try {
+    diagnosticsStat = await lstat(diagnosticsDir);
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      return {
+        ok: false,
+        generatedAt,
+        checks: [],
+        error: {
+          code: "diagnostic-path-unsafe",
+          message: "无法核验诊断目录安全性，已阻止导出。",
+        },
+      };
+    }
+  }
+  if (diagnosticsStat !== null && (diagnosticsStat.isSymbolicLink() || !diagnosticsStat.isDirectory())) {
     return {
       ok: false,
       generatedAt,
       checks: [],
-      error: { code: "diagnostic-path-unsafe", message: "诊断日志包禁止写入创作项目目录。" },
+      error: { code: "diagnostic-path-unsafe", message: "诊断目录为符号链接或非目录，已阻止导出。" },
     };
+  }
+  if (input.projectRoot) {
+    const realProjectRoot = await realpath(input.projectRoot).catch(() => path.resolve(input.projectRoot!));
+    const resolvedDiagnosticsDir = await resolveWithDeepestExistingAncestor(diagnosticsDir).catch(() =>
+      path.resolve(diagnosticsDir),
+    );
+    if (
+      isInsideDirectory(input.projectRoot, diagnosticsDir)
+      || isInsideDirectory(realProjectRoot, resolvedDiagnosticsDir)
+    ) {
+      return {
+        ok: false,
+        generatedAt,
+        checks: [],
+        error: { code: "diagnostic-path-unsafe", message: "诊断日志包禁止写入创作项目目录。" },
+      };
+    }
   }
 
   const built = await buildDiagnosticEntries({ ...input, now: () => nowDate });
@@ -524,7 +582,21 @@ export async function exportDiagnosticPack(
   }
 
   const destination = path.join(diagnosticsDir, fileName);
-  await atomicWriteFile(destination, zipBuffer);
+  try {
+    await atomicWriteFile(destination, zipBuffer, { allowedRoot: diagnosticsDir });
+  } catch (error: unknown) {
+    const code = error instanceof AtomicWriteError ? error.code : "diagnostic-write-failed";
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      generatedAt: built.generatedAt,
+      checks,
+      error: {
+        code,
+        message: `诊断日志包写入失败：${humanText(redactSecrets(rawMessage))}`,
+      },
+    };
+  }
   return {
     ok: true,
     fileName,

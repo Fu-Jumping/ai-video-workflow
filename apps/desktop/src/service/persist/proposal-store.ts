@@ -397,6 +397,9 @@ export const proposalBackupManifestFileName = "manifest.json";
  * 备份与版本快照都记相对本目录的路径，随提案迁移保持有效。
  */
 export function proposalAttachmentRoot(projectRoot: string, id: string, status: ProposalStatus): string {
+  if (!PROPOSAL_ID_PATTERN.test(id)) {
+    throw new ProposalStoreError("invalid_record", `提案 ID 不合法：${id}`);
+  }
   const base = isHandledStatus(status) ? handledProposalsDirPath(projectRoot) : pendingProposalsDirPath(projectRoot);
   return path.join(base, id);
 }
@@ -507,6 +510,7 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
   }
 
   async function findRecord(id: string): Promise<ProposalRecord | null> {
+    if (!PROPOSAL_ID_PATTERN.test(id)) return null;
     for (const directory of [pendingDir, handledDir]) {
       const content = await readFile(path.join(directory, proposalFileName(id)), "utf8").catch(
         (error: unknown) => {

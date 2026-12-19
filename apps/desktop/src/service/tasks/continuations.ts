@@ -35,25 +35,49 @@ interface ContinuationsStoreFile {
   updatedAt: string;
 }
 
-async function readStoreUnsafe(projectRoot: string): Promise<ContinuationsStoreFile> {
+interface ReadStoreResult {
+  store: ContinuationsStoreFile;
+  corrupt: boolean;
+  rawBytes?: Buffer;
+}
+
+async function readStoreUnsafe(projectRoot: string): Promise<ReadStoreResult> {
   const filePath = batchContinuationsPath(projectRoot);
+  let rawBytes: Buffer;
   try {
-    const raw = await readFile(filePath, "utf8");
-    const parsed = JSON.parse(raw) as Partial<ContinuationsStoreFile>;
-    if (!Array.isArray(parsed?.batches)) {
-      return { version: 1, batches: [], updatedAt: new Date().toISOString() };
-    }
-    return {
-      version: 1,
-      batches: parsed.batches.filter((item): item is ContinuationBatchRecord => typeof item?.batchId === "string"),
-      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
-    };
+    rawBytes = await readFile(filePath);
   } catch (error: unknown) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { version: 1, batches: [], updatedAt: new Date().toISOString() };
+      return { store: { version: 1, batches: [], updatedAt: new Date().toISOString() }, corrupt: false };
     }
+    console.warn("[batch-continuations] 读取失败，已回退为空列表。", error);
+    return { store: { version: 1, batches: [], updatedAt: new Date().toISOString() }, corrupt: false };
+  }
+  try {
+    const parsed = JSON.parse(rawBytes.toString("utf8")) as Partial<ContinuationsStoreFile>;
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.batches)) {
+      console.warn("[batch-continuations] 文件结构不合法，已回退为空列表。");
+      return {
+        store: { version: 1, batches: [], updatedAt: new Date().toISOString() },
+        corrupt: true,
+        rawBytes,
+      };
+    }
+    return {
+      store: {
+        version: 1,
+        batches: parsed.batches.filter((item): item is ContinuationBatchRecord => typeof item?.batchId === "string"),
+        updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
+      },
+      corrupt: false,
+    };
+  } catch (error: unknown) {
     console.warn("[batch-continuations] 解析失败，已回退为空列表。", error);
-    return { version: 1, batches: [], updatedAt: new Date().toISOString() };
+    return {
+      store: { version: 1, batches: [], updatedAt: new Date().toISOString() },
+      corrupt: true,
+      rawBytes,
+    };
   }
 }
 
@@ -70,19 +94,24 @@ async function writeStoreUnsafe(projectRoot: string, batches: ContinuationBatchR
 }
 
 export async function listContinuationBatches(projectRoot: string): Promise<ContinuationBatchRecord[]> {
-  const store = await readStoreUnsafe(projectRoot);
+  const { store } = await readStoreUnsafe(projectRoot);
   return structuredClone(store.batches);
 }
 
 export async function getContinuationBatch(projectRoot: string, batchId: string): Promise<ContinuationBatchRecord | null> {
-  const store = await readStoreUnsafe(projectRoot);
+  const { store } = await readStoreUnsafe(projectRoot);
   const found = store.batches.find((entry) => entry.batchId === batchId);
   return found === undefined ? null : structuredClone(found);
 }
 
 export async function upsertContinuationBatch(projectRoot: string, record: ContinuationBatchRecord): Promise<ContinuationBatchRecord> {
   return withProjectWriteLock(projectRoot, async () => {
-    const store = await readStoreUnsafe(projectRoot);
+    const { store, corrupt, rawBytes } = await readStoreUnsafe(projectRoot);
+    if (corrupt && rawBytes !== undefined) {
+      const filePath = batchContinuationsPath(projectRoot);
+      const backupPath = `${filePath}.corrupt-${Date.now()}.bak`;
+      await atomicWriteFile(backupPath, rawBytes, { allowedRoot: projectRoot });
+    }
     const next = store.batches.filter((entry) => entry.batchId !== record.batchId);
     next.push(structuredClone(record));
     await writeStoreUnsafe(projectRoot, next);
@@ -96,7 +125,7 @@ export async function mutateContinuationBatch(
   updater: (current: ContinuationBatchRecord) => ContinuationBatchRecord,
 ): Promise<ContinuationBatchRecord | null> {
   return withProjectWriteLock(projectRoot, async () => {
-    const store = await readStoreUnsafe(projectRoot);
+    const { store } = await readStoreUnsafe(projectRoot);
     const index = store.batches.findIndex((entry) => entry.batchId === batchId);
     if (index < 0) return null;
     const updated = updater(structuredClone(store.batches[index]!));

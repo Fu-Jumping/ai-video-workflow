@@ -217,10 +217,10 @@ export function dedupeSignatureOf(item: {
   return createHash("sha256")
     .update(
       JSON.stringify({
-        objectId: canonicalMediaObjectId(item.objectId),
+        objectId: canonicalMediaObjectId(String(item.objectId ?? "")),
         category: item.category,
         purpose: item.purpose,
-        prompt: item.prompt.trim(),
+        prompt: String(item.prompt ?? "").trim(),
         model: modelKey,
         duration: item.duration ?? null,
         aspect: item.aspect ?? null,
@@ -296,6 +296,12 @@ export async function previewAiGenerationGate(
     const refs = Array.isArray(raw.references) ? raw.references : [];
     const prompt = typeof raw.prompt === "string" ? raw.prompt : "";
     const objectId = typeof raw.objectId === "string" ? raw.objectId : "";
+    if (prompt.trim().length === 0) {
+      errors.push(`第 ${idx + 1} 项提示词不能为空。`);
+    }
+    if (objectId.trim().length === 0) {
+      errors.push(`第 ${idx + 1} 项镜头或对象编号（objectId）不能为空。`);
+    }
     parsedSimpleItems.push({ objectId, category });
 
     let modelKey: string;
@@ -760,6 +766,9 @@ export async function continueContinuationBatchGate(
   // 检查前序已触发任务是否存在失败/需核查/停顿，或是否被人工标记重看：若存在则自动暂停续跑！
   const reviewStore = await readMediaReviewStore(host.projectRoot);
   const predecessorIssues: string[] = [];
+  if (reviewStore.status === "invalid" && existing.enqueuedTaskIds.length > 0) {
+    predecessorIssues.push(reviewStore.warning);
+  }
   for (const tid of existing.enqueuedTaskIds) {
     const t = host.getTask(tid);
     if (t === null) continue;

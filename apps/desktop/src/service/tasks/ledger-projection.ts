@@ -138,7 +138,7 @@ export async function rebuildLedgerProjection(projectRoot: string): Promise<Proj
       "类型：" + row.category,
       "平台：" + platformLabel,
       "时间：" + row.at,
-      "状态：" + (statusNames[row.status] ?? "未验证"),
+      "状态：" + (Object.hasOwn(statusNames, row.status) ? statusNames[row.status]! : "未验证"),
       "按表估算点数：" + row.estimatedAmount + pricingSuffix,
       "平台实扣点数：" + actualDisplay,
       "结算：" + settlementNames[row.settlement],

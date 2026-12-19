@@ -1,5 +1,5 @@
 export interface ResumeProbeOptions {
-  port: number;
+  port: number | (() => number);
   delayMs?: number;
   probeTimeoutMs?: number;
   probeHealth?: (port: number) => Promise<boolean>;
@@ -35,16 +35,17 @@ export async function probeAndRecoverAfterResume(options: ResumeProbeOptions): P
   if (delayMs > 0) {
     await wait(delayMs);
   }
+  const targetPort = typeof options.port === "function" ? options.port() : options.port;
   const probe = options.probeHealth ?? ((port: number) => defaultProbeHealth(port, probeTimeoutMs));
-  const healthy = await probe(options.port);
+  const healthy = await probe(targetPort);
   if (healthy) {
-    options.onLog?.("info", "power-resume-service-healthy", { port: options.port });
+    options.onLog?.("info", "power-resume-service-healthy", { port: targetPort });
     return { healthy: true, recovered: false };
   }
-  options.onLog?.("warn", "power-resume-service-unhealthy", { port: options.port });
+  options.onLog?.("warn", "power-resume-service-unhealthy", { port: targetPort });
   try {
     await options.restartService();
-    options.onLog?.("info", "power-resume-service-restarted", { previousPort: options.port });
+    options.onLog?.("info", "power-resume-service-restarted", { previousPort: targetPort });
     return { healthy: false, recovered: true };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);

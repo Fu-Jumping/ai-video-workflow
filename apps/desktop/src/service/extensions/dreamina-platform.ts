@@ -7,7 +7,7 @@
 // - operation status 轮询完成后经 resource download 下载至安全临时文件读入 Buffer 并清理，交由 TaskManager 原子归档入暗房选片台。
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { acquireTemporaryRedactedSecret, redactSecrets } from "../log/secret-redactor.js";
@@ -1640,19 +1640,28 @@ export function createDreaminaGenerationPlatform(
       if (!res.ok) {
         throw mapCliFailureToHttpError(res, "下载产物");
       }
+      const resolvedTempDir = await realpath(tempDir);
       const data = asRecord(res.data);
       const reportedPath = pickString(data, ["outputPath", "path"]);
-      let readTarget = tempFile;
-      if (reportedPath) {
-        const resolvedTempDir = await realpath(tempDir);
-        const resolvedReported = await realpath(reportedPath).catch(() => null);
-        if (resolvedReported) {
-          const rel = path.relative(resolvedTempDir, resolvedReported);
-          if (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) {
-            readTarget = resolvedReported;
-          }
-        }
+      const candidatePath = reportedPath ?? tempFile;
+      const candidateLstat = await lstat(candidatePath);
+      if (candidateLstat.isSymbolicLink() || !candidateLstat.isFile()) {
+        throw new Error("即梦下载的产物路径不是安全的普通文件（拒绝符号链接或非常规文件）。");
       }
+      const resolvedCandidate = await realpath(candidatePath);
+      const normCompare = (value: string): string =>
+        process.platform === "win32" ? value.toLowerCase() : value;
+      const rel = path.relative(normCompare(resolvedTempDir), normCompare(resolvedCandidate));
+      if (
+        rel.length === 0
+        || rel === "."
+        || rel === ".."
+        || rel.startsWith(`..${path.sep}`)
+        || path.isAbsolute(rel)
+      ) {
+        throw new Error("即梦下载的产物路径越出安全临时目录，已拒绝读取。");
+      }
+      const readTarget = resolvedCandidate;
       const targetStat = await stat(readTarget);
       if (targetStat.size === 0) {
         throw new Error("即梦下载的产物文件为空（0 字节）。");
