@@ -358,8 +358,19 @@ describe("F-P1-53: JSONL 纯读零改盘、写前锁内修复、大小写队列�
     expect(factsAfter.records.length).toBe(2);
   });
 
-  it("Windows 混合大小写路径共用串行队列，单条畸形 JSON 对象行跳过而不令 session.tasks 置空", async () => {
+  it("同路径规范化及 Windows 混合大小写路径共用串行队列，单条畸形 JSON 对象行跳过而不令 session.tasks 置空", async () => {
     const dir = await makeTempDir("v6-r2c-mixed-case-");
+    const sameA = path.join(dir, "same.jsonl");
+    const sameB = path.join(dir, ".", "same.jsonl");
+    await Promise.all([
+      appendJsonlRecord(sameA, { n: 1 }),
+      appendJsonlRecord(sameB, { n: 2 }),
+      appendJsonlRecord(sameA, { n: 3 }),
+    ]);
+    const readSame = await readJsonlRecordsDetailed<{ n: number }>(sameA);
+    expect(readSame.corruptLineCount).toBe(0);
+    expect(readSame.records).toHaveLength(3);
+
     const mixedA = path.join(dir, "MixedCase.jsonl");
     const mixedB = path.join(dir, "mixedcase.jsonl");
     await Promise.all([
@@ -369,7 +380,14 @@ describe("F-P1-53: JSONL 纯读零改盘、写前锁内修复、大小写队列�
     ]);
     const readMixed = await readJsonlRecordsDetailed<{ n: number }>(mixedA);
     expect(readMixed.corruptLineCount).toBe(0);
-    expect(readMixed.records).toHaveLength(3);
+    if (process.platform === "win32") {
+      expect(readMixed.records).toHaveLength(3);
+    } else {
+      const readMixedB = await readJsonlRecordsDetailed<{ n: number }>(mixedB);
+      expect(readMixed.records).toEqual([{ n: 1 }, { n: 3 }]);
+      expect(readMixedB.corruptLineCount).toBe(0);
+      expect(readMixedB.records).toEqual([{ n: 2 }]);
+    }
 
     const fixture = await createHealthCheckFixture("v6-r2c-malformed-obj");
     fixtures.push(fixture);

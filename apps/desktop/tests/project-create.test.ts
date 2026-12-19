@@ -457,7 +457,11 @@ describe("失败清理的安全性（临时根被换成链接 / 目标目录恢�
     expect(readdirSync(target)).toEqual([]);
 
     // 自己摘掉链接：避免测试夹具清理去碰哨兵目录（链接只摘重解析点，不动目标内容）。
-    rmdirSync(stagingRoot);
+    if (process.platform === "win32") {
+      rmdirSync(stagingRoot);
+    } else {
+      unlinkSync(stagingRoot);
+    }
   });
 
   it("换名失败但空文件夹放得回去：回执写明确认恢复，且不残留临时目录", async () => {
