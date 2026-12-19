@@ -251,7 +251,7 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
     expect(latestSnap.contentBefore).toContain("合并融合版");
   });
 
-  it("只读模式严禁写入，Step 4 关键帧 1..4 增删与单镜覆盖项统一隔离在 .avw/shot-overrides.json 且不污染 Step 3", async () => {
+  it("只读模式严禁写入，Step 4 关键帧 1..4 增删同步写回分镜底稿，单镜覆盖项保存在 .avw/shot-overrides.json", async () => {
     await startTestServer();
     const sbAbs = path.join(fixture!.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const sbShaBefore = sha256(readFileSync(sbAbs, "utf8"));
@@ -300,8 +300,13 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
     expect(mjPreview.data!.assembledPrompt).not.toMatch(/[\u4e00-\u9fff]/u);
     expect(mjPreview.data!.warnings.some((w) => w.includes("禁止混入中文"))).toBe(true);
 
-    // 验证 Step 3 分镜原文件一字未动，所有覆盖项存在 .avw/shot-overrides.json
-    expect(sha256(readFileSync(sbAbs, "utf8"))).toBe(sbShaBefore);
+    // 验证 D63 决策 3：Step 4 关键帧增删已同步写回分镜底稿，单镜覆盖项仍存在 .avw/shot-overrides.json
+    const sbAfter = readFileSync(sbAbs, "utf8");
+    expect(sha256(sbAfter)).not.toBe(sbShaBefore);
+    expect(sbAfter).toContain("#### 关键帧 01");
+    expect(sbAfter).toContain("#### 关键帧 02");
+    expect(sbAfter).toContain("#### 关键帧 04");
+    expect(sbAfter).not.toContain("#### 关键帧 03");
     expect(existsSync(path.join(fixture!.projectRoot, ".avw", "shot-overrides.json"))).toBe(true);
 
     // 切换只读保护模式后，所有写入全部阻断，读取与 preview 仍可工作
@@ -318,6 +323,7 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
       ["/api/project/prompts/step4/save", { shotId: "shot-001", keyframeId: "keyframe-01", assembledPrompt: "x" }],
       ["/api/project/prompts/step5/save", { shotId: "shot-001", assembledPrompt: "x" }],
       ["/api/project/prompts/step4/keyframes/add", { shotId: "shot-001" }],
+      ["/api/project/prompts/step4/keyframes/toggle-shot", { shotId: "shot-001", action: "skip" }],
       ["/api/project/prompts/step4/resolve-conflict", { shotId: "shot-001", keyframeId: "keyframe-01", action: "acknowledge-upstream" }],
       ["/api/project/prompts/step5/resolve-conflict", { shotId: "shot-001", action: "acknowledge-upstream" }],
     ] as const) {

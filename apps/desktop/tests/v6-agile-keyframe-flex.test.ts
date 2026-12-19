@@ -950,4 +950,64 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
       { relPath: "04_图片提示词/场-001/镜头组-001/镜头-002-关键帧-01.md", message: "EPERM" },
     ]);
   });
+
+  it("15. [收口] Step 5 unlinkedRefs 严格走 compactSettingKey 等值匹配，不再因宽松子串误判已绑定", async () => {
+    const { projectRoot } = await seedStandardMultiFileProject({
+      workflowProfile: "agile",
+      keyframeMode: "on_demand",
+      withKeyframe: false,
+      withSettings: true,
+    });
+    const sb1Path = path.join(projectRoot, "内容", "场-001_雨夜", "镜头组-001_巷口", "镜头-001_推门", "分镜-01.md");
+    const sb2Path = path.join(projectRoot, "内容", "场-001_雨夜", "镜头组-001_巷口", "镜头-002_回头", "分镜-01.md");
+    await writeFile(
+      sb1Path,
+      (await readFile(sb1Path, "utf8")).replace(
+        "@林晚三视图 推开 @雨夜巷口场景图",
+        "@林舟三视图 与 @林舟_雨夜三视图 同框出现",
+      ),
+      "utf8",
+    );
+    await writeFile(
+      sb2Path,
+      (await readFile(sb2Path, "utf8")).replace("@陆沉三视图", "@岚三视图 与 @岚桥场景图"),
+      "utf8",
+    );
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+
+    const imgDir = await makeTempDir("avw-d63-unlinked-");
+    const nowIso = new Date().toISOString();
+    const assets = [
+      { fileName: "林舟_雨夜_三视图.png", targetId: "base:chr-linzhou-rain", color: [20, 40, 60, 255] as [number, number, number, number] },
+      { fileName: "岚.png", targetId: "base:chr-lan", color: [80, 90, 100, 255] as [number, number, number, number] },
+    ];
+    for (const entry of assets) {
+      const srcPath = path.join(imgDir, entry.fileName);
+      await writeFile(srcPath, buildValidMockPngBuffer(8, 8, entry.color));
+      const imported = await importReferenceAsset(projectRoot, {
+        sourceFilePath: srcPath,
+        fileName: entry.fileName,
+        origin: "external",
+        sourceNote: entry.fileName,
+        intent: "character",
+      });
+      expect(imported.ok).toBe(true);
+      if (imported.ok) {
+        await bindReferenceUsage(projectRoot, imported.item.id, {
+          targetType: "setting",
+          targetId: entry.targetId,
+          mountedSha256: imported.item.sha256,
+          boundAt: nowIso,
+        });
+      }
+    }
+
+    const ws5 = await readStep5Workspace(projectRoot);
+    const shot1 = ws5.shots.find((s) => s.shotId === "shot-001")!;
+    const shot2 = ws5.shots.find((s) => s.shotId === "shot-002")!;
+    expect(shot1.unlinkedRefs.map((r) => r.token)).toContain("@林舟三视图");
+    expect(shot1.unlinkedRefs.map((r) => r.token)).not.toContain("@林舟_雨夜三视图");
+    expect(shot2.unlinkedRefs.map((r) => r.token)).toContain("@岚桥场景图");
+    expect(shot2.unlinkedRefs.map((r) => r.token)).not.toContain("@岚三视图");
+  });
 });

@@ -565,6 +565,7 @@ export function VideosWorkspace({
     setDraft(null);
     setDirty(false);
     setSaving(false);
+    setKfToggleBusy(false);
     setConflictBusy(false);
     setCandBusy(false);
     setResetBusy(false);
@@ -999,7 +1000,9 @@ export function VideosWorkspace({
 
   const handleToggleShotKeyframes = async (action: "skip" | "enable") => {
     if (isReadOnly || kfToggleBusy || !activeShot) return;
-    const startedRoot = projectRoot;
+    const startedRoot = rootRef.current;
+    const startedSelSeq = selectionSeqRef.current;
+    const startedLoadSeq = loadSeqRef.current;
     const shotId = activeShot.shotId;
     setKfToggleBusy(true);
     setBanner(null);
@@ -1008,13 +1011,34 @@ export function VideosWorkspace({
         shotId,
         action,
       });
-      if (rootRef.current !== startedRoot) return;
-      await loadWorkspace(shotId, { preserveDirtyDraft: true, suppressDirtyConfigBanner: true });
-      if (rootRef.current !== startedRoot) return;
+      if (
+        rootRef.current !== startedRoot
+        || selectionSeqRef.current !== startedSelSeq
+        || loadSeqRef.current !== startedLoadSeq
+      ) {
+        return;
+      }
+      const expectedSelSeq = dirtyRef.current && draftRef.current ? startedSelSeq : startedSelSeq + 1;
+      const refreshPromise = loadWorkspace(shotId, { preserveDirtyDraft: true, suppressDirtyConfigBanner: true });
+      const refreshLoadSeq = loadSeqRef.current;
+      await refreshPromise;
+      if (
+        rootRef.current !== startedRoot
+        || selectionSeqRef.current !== expectedSelSeq
+        || loadSeqRef.current !== refreshLoadSeq
+      ) {
+        return;
+      }
       refreshShellStatus();
       setBanner({ tone: "ok", text: action === "skip" ? "已改为设定图直驱" : "已补回关键帧" });
     } catch (error: unknown) {
-      if (rootRef.current !== startedRoot) return;
+      if (
+        rootRef.current !== startedRoot
+        || selectionSeqRef.current !== startedSelSeq
+        || loadSeqRef.current !== startedLoadSeq
+      ) {
+        return;
+      }
       setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
     } finally {
       if (rootRef.current === startedRoot) {

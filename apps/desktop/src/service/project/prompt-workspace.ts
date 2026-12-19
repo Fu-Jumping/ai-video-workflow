@@ -824,15 +824,28 @@ function collectSeedReferencesAndUnlinked(
 
   const unlinkedRefs: UnlinkedReferenceNotice[] = [];
   for (const token of refTokens) {
-    const tokenKey = compactSettingKey(token.name);
+    const tokenNameKey = compactSettingKey(token.name);
+    const tokenRawKey = compactSettingKey(token.token);
+    const refIdMatch =
+      token.token.match(/\(ref:([A-Za-z0-9_-]+)\)/iu)
+      ?? token.token.match(/\bref:([A-Za-z0-9_-]+)/iu)
+      ?? token.name.match(/\bref:([A-Za-z0-9_-]+)/iu);
+    const tokenRefId = refIdMatch?.[1]?.trim().toLowerCase() ?? "";
     const matched = slots.some((slot) => {
+      if (tokenRefId.length > 0) {
+        const slotRefId = (slot.referenceId ?? "").trim().toLowerCase();
+        const slotId = slot.id.trim().toLowerCase();
+        if (slotRefId === tokenRefId || slotId === tokenRefId) {
+          return true;
+        }
+      }
       const slotTitleKey = compactSettingKey(slot.title);
       const slotStemKey = compactSettingKey(path.basename(slot.path).replace(/\.[^.\\/]+$/u, ""));
+      const slotKeys = [slotTitleKey, slotStemKey].filter((k) => k.length > 0);
+      if (slotKeys.length === 0) return false;
       return (
-        (tokenKey.length > 0 && (slotTitleKey === tokenKey || slotStemKey === tokenKey))
-        || slot.title.includes(token.name)
-        || slot.path.includes(token.name)
-        || token.token.includes(slot.title)
+        (tokenNameKey.length > 0 && slotKeys.includes(tokenNameKey))
+        || (tokenRawKey.length > 0 && slotKeys.includes(tokenRawKey))
       );
     });
     if (matched) continue;

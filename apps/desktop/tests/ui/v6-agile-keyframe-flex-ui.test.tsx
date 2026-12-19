@@ -976,4 +976,104 @@ describe("D63 Wave 2 · 第 5 步视频工作台与派发弹窗门禁", () => {
     fireEvent.click(screen.getByRole("button", { name: "第 2 段" }));
     await waitFor(() => expect(screen.queryByTestId("storyboard-skip-confirm-box")).not.toBeInTheDocument());
   });
+
+  it("[收口] 第 5 步切项目复位 kfToggleBusy 且切镜/切项目丢弃过期 toggleShotKeyframes 回执", async () => {
+    let resolveToggle: ((value: unknown) => void) | null = null;
+    let step5Calls = 0;
+    let currentRoot = FIXTURE_ROOT;
+    const secondRoot = "/fixture/agile-demo-b";
+    const makeTwoShotWs = (root: string): Step5WorkspaceView => {
+      const base = makeStep5Workspace(
+        { passed: false, total: 1, accepted: 0, unreviewedKeyframeIds: ["keyframe-01"], message: "有未审关键帧" },
+        "all",
+      );
+      return {
+        ...base,
+        projectRoot: root,
+        shots: [
+          base.shots[0]!,
+          {
+            ...base.shots[0]!,
+            shotId: "shot-002",
+            shotNumberLabel: "02",
+            displayName: "巷口转身",
+            relPath: "05_视频提示词/场-001/镜头组-001/镜头-002.md",
+          },
+        ],
+      };
+    };
+    const api = vi.fn(async (method: string, reqPath: string) => {
+      if (method === "GET" && reqPath === "/api/project/prompts/step5") {
+        step5Calls += 1;
+        return okBody(makeTwoShotWs(currentRoot));
+      }
+      if (method === "POST" && reqPath === "/api/project/prompts/step4/keyframes/toggle-shot") {
+        return await new Promise((resolve) => {
+          resolveToggle = resolve;
+        });
+      }
+      return okBody({});
+    });
+    installDesktopStub({ apiRequest: api });
+
+    // 场景 1：切镜头后过期 toggle 返回不得拉回原镜头或弹旧横幅
+    const { rerender, unmount } = render(<VideosWorkspace projectRoot={currentRoot} />);
+    await screen.findByTestId("step5-gate-skip-btn");
+    fireEvent.click(screen.getByTestId("step5-gate-skip-btn"));
+    expect(screen.getByTestId("step5-gate-skip-btn")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("step5-shot-shot-002"));
+    await waitFor(() => expect(screen.getByTestId("step5-shot-shot-002")).toHaveAttribute("aria-current", "true"));
+    const callsBeforeResolve = step5Calls;
+
+    await act(async () => {
+      resolveToggle?.(okBody(makeStep4Workspace("all", []).shots[0]!));
+      await Promise.resolve();
+    });
+    expect(step5Calls).toBe(callsBeforeResolve);
+    expect(screen.queryByTestId("step5-banner")).not.toBeInTheDocument();
+    expect(screen.getByTestId("step5-shot-shot-002")).toHaveAttribute("aria-current", "true");
+    await waitFor(() => expect(screen.getByTestId("step5-gate-skip-btn")).not.toBeDisabled());
+
+    // 场景 2：切项目立即复位 kfToggleBusy 且丢弃旧项目回执
+    resolveToggle = null;
+    fireEvent.click(screen.getByTestId("step5-gate-skip-btn"));
+    expect(screen.getByTestId("step5-gate-skip-btn")).toBeDisabled();
+
+    currentRoot = secondRoot;
+    rerender(<VideosWorkspace projectRoot={secondRoot} />);
+    await screen.findByTestId("step5-gate-skip-btn");
+    expect(screen.getByTestId("step5-gate-skip-btn")).not.toBeDisabled();
+    const callsAfterSwitch = step5Calls;
+
+    await act(async () => {
+      resolveToggle?.(okBody(makeStep4Workspace("all", []).shots[0]!));
+      await Promise.resolve();
+    });
+    expect(step5Calls).toBe(callsAfterSwitch);
+    expect(screen.queryByTestId("step5-banner")).not.toBeInTheDocument();
+    unmount();
+  });
+
+  it("[收口] 第 4 步切项目后自动关闭残留的最后关键帧删帧确认条", async () => {
+    let currentRoot = FIXTURE_ROOT;
+    const secondRoot = "/fixture/agile-demo-b";
+    const api = routingApiRequest([
+      {
+        method: "GET",
+        path: "/api/project/prompts/step4",
+        respond: () => okBody({ ...makeStep4Workspace("all", [makeStep4Kf(true)]), projectRoot: currentRoot }),
+      },
+    ]);
+    installDesktopStub({ apiRequest: api });
+
+    const { rerender } = render(<ImagesWorkspace projectRoot={currentRoot} />);
+    fireEvent.click(await screen.findByTestId("delete-keyframe-btn"));
+    expect(screen.getByTestId("step4-delete-last-confirm")).toBeInTheDocument();
+
+    currentRoot = secondRoot;
+    rerender(<ImagesWorkspace projectRoot={secondRoot} />);
+    await screen.findByTestId("delete-keyframe-btn");
+    expect(screen.queryByTestId("step4-delete-last-confirm")).not.toBeInTheDocument();
+  });
 });

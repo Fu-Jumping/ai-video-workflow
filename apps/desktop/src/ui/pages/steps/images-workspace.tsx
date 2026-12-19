@@ -576,6 +576,7 @@ export function ImagesWorkspace({
     setLibraryPickerOpen(false);
     setBanner(null);
     setConflictOpen(false);
+    setConfirmDeleteLastOpen(false);
     setCropTarget(null);
     setLightboxState(null);
     setNavConfirmProceed(null);
