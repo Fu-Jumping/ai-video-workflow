@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
@@ -73,7 +74,7 @@ const requireFromGlobal = createRequire(path.join(resolvePlaywrightGlobalRoot(),
 const { _electron } = requireFromGlobal("playwright");
 
 const OUT_DIR = parseOutDirArg(process.argv, process.env.OUT_DIR);
-const TEMP_WORK = path.join(REPO_ROOT, ".tmp", "v6-m5-verify-runtime");
+const TEMP_WORK = path.join(os.tmpdir(), "avw-v6-m5-verify-runtime");
 const EMPTY_PROJECT_DIR = path.join(TEMP_WORK, "empty-project");
 const SAMPLE_PROJECT_DIR = path.join(TEMP_WORK, "官方示例-云上早市");
 const APP_DATA_DIR = path.join(TEMP_WORK, "app-data");
