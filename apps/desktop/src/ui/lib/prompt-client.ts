@@ -269,6 +269,15 @@ export const promptClient = {
     return callPromptApi("POST", "/api/project/prompts/step4/keyframes/delete", input);
   },
 
+  toggleShotKeyframes(input: {
+    shotId: string;
+    action: "skip" | "enable";
+    segmentNumber?: number;
+    moment?: string;
+  }): Promise<Step4ShotWorkspaceView> {
+    return callPromptApi("POST", "/api/project/prompts/step4/keyframes/toggle-shot", input);
+  },
+
   resolveStep4Conflict(input: {
     shotId: string;
     keyframeId: string;

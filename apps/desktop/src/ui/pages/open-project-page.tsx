@@ -6,11 +6,15 @@ import {
   ChevronRight,
   ChevronUp,
   Clapperboard,
+  FastForward,
   FileText,
   FolderOpen,
   FolderPlus,
   FolderSearch,
+  ImagePlus,
   Info,
+  Layers,
+  ListChecks,
   ListTree,
   Loader2,
   RefreshCw,
@@ -18,6 +22,7 @@ import {
   Sparkles,
   Upload,
   X,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
@@ -29,7 +34,7 @@ import { isImeComposing } from "../lib/keyboard-guards.js";
 import { navigate } from "../lib/router.js";
 import { forgetRecentProject, formatOpenedAt, getRecentProjects, relinkRecentProject, subscribeRecentProjects } from "../lib/recent-projects.js";
 import { setOpenSummary } from "../lib/session-store.js";
-import type { CreateProjectInput, RecentProjectCheckItem, StarterMode } from "../lib/types.js";
+import type { CreateProjectInput, KeyframeMode, RecentProjectCheckItem, StarterMode, WorkflowProfile } from "../lib/types.js";
 
 /** 壳侧状态快照里界面关心的最小切片（完整形状留在壳侧，这里只读健康位）。 */
 interface StatusSlice {
@@ -112,6 +117,17 @@ const STARTER_MODE_OPTIONS: ReadonlyArray<{ value: StarterMode; label: string; i
   { value: "script", label: "有剧本", icon: FileText },
 ];
 
+const KEYFRAME_MODE_OPTIONS: ReadonlyArray<{ value: KeyframeMode; label: string; icon: LucideIcon }> = [
+  { value: "on_demand", label: "按需出图", icon: ImagePlus },
+  { value: "skip", label: "跳过直出", icon: FastForward },
+  { value: "all", label: "逐镜出图", icon: Layers },
+];
+
+const WORKFLOW_PROFILE_OPTIONS: ReadonlyArray<{ value: WorkflowProfile; label: string; icon: LucideIcon }> = [
+  { value: "standard", label: "标准", icon: ListChecks },
+  { value: "agile", label: "敏捷", icon: Zap },
+];
+
 export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {}) {
   const [projectPath, setProjectPath] = useState("");
   const [manualPathOpen, setManualPathOpen] = useState(false);
@@ -135,6 +151,8 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
   const [serviceWarning, setServiceWarning] = useState<string | null>(null);
   const [recentChecks, setRecentChecks] = useState<ReadonlyMap<string, RecentProjectCheckItem>>(new Map());
   const [starterMode, setStarterMode] = useState<StarterMode>("idea");
+  const [workflowProfile, setWorkflowProfile] = useState<WorkflowProfile>("standard");
+  const [keyframeMode, setKeyframeMode] = useState<KeyframeMode>("on_demand");
   const [projectName, setProjectName] = useState("");
   const [defaultWorkspaceDir, setDefaultWorkspaceDir] = useState<string | null>(null);
   const [createParentDir, setCreateParentDir] = useState("");
@@ -228,16 +246,15 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
     };
   }, [recent]);
 
-  const buildCreatePayload = (selectedPath: string): string | CreateProjectInput => {
+  const buildCreatePayload = (selectedPath: string): CreateProjectInput => {
     const trimmedName = projectName.trim();
     const trimmedScript = initialScript.trim();
-    if (starterMode === "idea" && trimmedName.length === 0 && trimmedScript.length === 0) {
-      return selectedPath;
-    }
     return {
       path: selectedPath,
       ...(trimmedName.length > 0 ? { projectName: trimmedName } : {}),
       starterMode,
+      workflowProfile,
+      keyframeMode,
       ...(starterMode === "script" && trimmedScript.length > 0 ? { initialScript } : {}),
     };
   };
@@ -380,6 +397,8 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
     setCreateParentDir("");
     setCreateDirPickedExplicitly(false);
     setStarterMode("idea");
+    setWorkflowProfile("standard");
+    setKeyframeMode("on_demand");
     setInitialScript("");
     setScriptImportError(null);
     setCreateNotice(null);
@@ -771,6 +790,54 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                         data-checked={checked ? "true" : "false"}
                         className="start-mode-option"
                         onClick={() => setStarterMode(option.value)}
+                      >
+                        <Icon aria-hidden size={14} strokeWidth={1.8} />
+                        <span>{option.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="start-field">
+                <span className="start-field__label">关键帧</span>
+                <div className="start-mode-grid start-mode-grid--compact" role="radiogroup" aria-label="关键帧策略" data-testid="create-keyframe-mode">
+                  {KEYFRAME_MODE_OPTIONS.map((option) => {
+                    const Icon = option.icon;
+                    const checked = keyframeMode === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={checked}
+                        data-checked={checked ? "true" : "false"}
+                        className="start-mode-option"
+                        onClick={() => setKeyframeMode(option.value)}
+                      >
+                        <Icon aria-hidden size={14} strokeWidth={1.8} />
+                        <span>{option.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="start-field">
+                <span className="start-field__label">流程</span>
+                <div className="start-mode-grid start-mode-grid--two start-mode-grid--compact" role="radiogroup" aria-label="流程模式" data-testid="create-workflow-profile">
+                  {WORKFLOW_PROFILE_OPTIONS.map((option) => {
+                    const Icon = option.icon;
+                    const checked = workflowProfile === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={checked}
+                        data-checked={checked ? "true" : "false"}
+                        className="start-mode-option"
+                        onClick={() => setWorkflowProfile(option.value)}
                       >
                         <Icon aria-hidden size={14} strokeWidth={1.8} />
                         <span>{option.label}</span>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import {
   ArrowRight, BookOpen, Camera, Check, ChevronDown, ChevronRight, Clapperboard, Copy, Eye, EyeOff, Film,
-  Image as ImageIcon, Link2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, PanelRightClose, PanelRightOpen, Paperclip, Plus, Rows3, Save, Scan, ShieldAlert, SlidersHorizontal, Trash2, X, ZoomIn,
+  Image as ImageIcon, Link2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, PanelRightClose, PanelRightOpen, Paperclip, Plus, Rows3, Save, Scan, ShieldAlert, SkipForward, SlidersHorizontal, Trash2, X, ZoomIn,
 } from "lucide-react";
 
 import allReferencesFan from "../../assets/all-references-fan.png";
@@ -15,7 +15,8 @@ import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExit
 import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { navigate, registerNavigationGuard } from "../../lib/router.js";
-import { useWriteMode } from "../../lib/shell-status.js";
+import { promptClient } from "../../lib/prompt-client.js";
+import { refreshShellStatus, useWriteMode } from "../../lib/shell-status.js";
 import { steps13Client } from "../../lib/steps13-client.js";
 import { isViewportNarrow, useNarrowViewport } from "../../lib/use-narrow-viewport.js";
 import { cn } from "../../lib/utils.js";
@@ -238,7 +239,7 @@ function previewStatusOf(
   candidate: StoryboardCandidateView | null,
 ): { label: string; detail: string; tone: "ok" | "warn" | "muted" } {
   if (segment === null) return { label: "无分镜", detail: "", tone: "muted" };
-  if (keyframe === null) return { label: "无关键帧", detail: "", tone: "muted" };
+  if (keyframe === null) return { label: "直出视频", detail: "", tone: "muted" };
   if (candidates.length === 0) return { label: "待生成", detail: "", tone: "warn" };
   if (!candidates.some((entry) => entry.fileFound && entry.absolutePath !== undefined)) {
     return { label: "文件缺失", detail: "候选文件读取失败", tone: "warn" };
@@ -308,6 +309,8 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   const [durationLimit, setDurationLimit] = useState<null | { relPath: string; number: number; previous: number | null; attempted: number; total: number }>(null);
   const [candidateDialog, setCandidateDialog] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [kfToggleBusy, setKfToggleBusy] = useState(false);
+  const [confirmSkipOpen, setConfirmSkipOpen] = useState(false);
   const previewToggleRef = useRef<HTMLButtonElement | null>(null);
   const candidateEntryRef = useRef<HTMLButtonElement | null>(null);
   const [previewCandidate, setPreviewCandidate] = useState<StoryboardCandidateView | null>(null);
@@ -470,6 +473,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       : currentSegment.candidateKeyframe ?? currentSegment.keyframes[0]?.id ?? null);
     setPreviewCandidate(null);
     setCompare(null);
+    setConfirmSkipOpen(false);
   }, [currentSegment?.relPath]);
 
   const selectedCandidate = activeCandidates.find((candidate) => candidate.selected && candidate.fileFound && candidate.absolutePath !== undefined) ?? null;
@@ -566,6 +570,8 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     setStructureModalOpen(false);
     setSettingPickerOpen(false);
     setSettingBusyId(null);
+    setKfToggleBusy(false);
+    setConfirmSkipOpen(false);
     setMoreOpen(false);
     if (materialsMenuRef.current) materialsMenuRef.current.open = false;
     void load(nextInitial, true);
@@ -627,6 +633,31 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       return Math.max(1, Math.min(current, Math.max(selectedShot.segments.length, 1)));
     });
   }, [selectedShot?.shotId, selectedShot?.summarySha256, selectedShot?.segments.map((segment) => segment.sha256).join(",")]);
+  const hasShotCandidates = selectedShot !== null
+    && selectedShot.segments.some((seg) => seg.candidates.length > 0);
+  const boundSettingPreviews = selectedShot?.boundSettingPreviews ?? [];
+
+  const handleToggleShotKeyframes = useCallback(async (action: "skip" | "enable") => {
+    if (isReadOnly || kfToggleBusy || selectedShot === null) return;
+    setKfToggleBusy(true);
+    setBanner(null);
+    try {
+      await promptClient.toggleShotKeyframes({
+        shotId: selectedShot.shotId,
+        action,
+        ...(action === "enable" ? { segmentNumber: currentSegment?.number ?? 1 } : {}),
+      });
+      setConfirmSkipOpen(false);
+      await load(selectedShot.shotId, false);
+      refreshShellStatus();
+      setBanner({ tone: "ok", text: action === "skip" ? "已改为直出视频" : "已补回关键帧" });
+    } catch (error: unknown) {
+      setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setKfToggleBusy(false);
+    }
+  }, [isReadOnly, kfToggleBusy, selectedShot, currentSegment?.number, load]);
+
   const onShotChangeRef = useRef(onShotChange);
   onShotChangeRef.current = onShotChange;
   useEffect(() => {
@@ -1510,11 +1541,21 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
         </div>
         </div>
         {!narrow && mode === "review" && selectedShot !== null && (
-          <PreviewPanel shotId={selectedShot.shotId} open={rightOpen} readOnly={isReadOnly} onToggle={() => setPreviewOpen((current) => !current)} toggleRef={previewToggleRef} candidateRef={candidateEntryRef}
+          <PreviewPanel projectRoot={projectRoot} shotId={selectedShot.shotId} open={rightOpen} readOnly={isReadOnly} onToggle={() => setPreviewOpen((current) => !current)} toggleRef={previewToggleRef} candidateRef={candidateEntryRef}
             keyframe={activeKeyframe} keyframes={currentSegment?.keyframes ?? []} candidates={activeCandidates}
             candidate={shownCandidate} status={previewStatus}
             videoStatus={selectedShot.videoStatus ?? { label: "待同步", tone: "muted" }}
             hasRefChanges={refChangeTarget !== undefined}
+            boundSettingPreviews={boundSettingPreviews}
+            kfToggleBusy={kfToggleBusy}
+            confirmSkipOpen={confirmSkipOpen}
+            onRequestSkip={() => {
+              if (hasShotCandidates) setConfirmSkipOpen(true);
+              else void handleToggleShotKeyframes("skip");
+            }}
+            onCancelSkip={() => setConfirmSkipOpen(false)}
+            onConfirmSkip={() => void handleToggleShotKeyframes("skip")}
+            onEnableKeyframe={() => void handleToggleShotKeyframes("enable")}
             onResolveRefs={refChangeTarget === undefined ? undefined : () => openDanglingResolver(refChangeTarget)}
             onSelectKeyframe={(id) => { setActiveKeyframeId(id); setPreviewCandidate(null); setCompare(null); }}
             onOpenCandidates={() => setCandidateDialog(true)} onZoom={(candidate) => setViewer(candidate)} />
@@ -1602,10 +1643,20 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
             <h2 className="text-headline-sm">关键帧预览</h2>
             <button type="button" aria-label="关闭关键帧预览" onClick={() => setPreviewOpen(false)} className="icon-btn icon-btn--sm ml-auto"><X size={18} /></button>
           </div>
-          <PreviewPanel shotId={selectedShot.shotId} open inOverlay readOnly={isReadOnly} keyframe={activeKeyframe} keyframes={currentSegment?.keyframes ?? []}
+          <PreviewPanel projectRoot={projectRoot} shotId={selectedShot.shotId} open inOverlay readOnly={isReadOnly} keyframe={activeKeyframe} keyframes={currentSegment?.keyframes ?? []}
             candidates={activeCandidates} candidate={shownCandidate} status={previewStatus}
             videoStatus={selectedShot.videoStatus ?? { label: "待同步", tone: "muted" }}
             hasRefChanges={refChangeTarget !== undefined}
+            boundSettingPreviews={boundSettingPreviews}
+            kfToggleBusy={kfToggleBusy}
+            confirmSkipOpen={confirmSkipOpen}
+            onRequestSkip={() => {
+              if (hasShotCandidates) setConfirmSkipOpen(true);
+              else void handleToggleShotKeyframes("skip");
+            }}
+            onCancelSkip={() => setConfirmSkipOpen(false)}
+            onConfirmSkip={() => void handleToggleShotKeyframes("skip")}
+            onEnableKeyframe={() => void handleToggleShotKeyframes("enable")}
             onResolveRefs={refChangeTarget === undefined ? undefined : () => openDanglingResolver(refChangeTarget)}
             toggleRef={undefined} candidateRef={candidateEntryRef}
             onToggle={() => setPreviewOpen(false)}
@@ -2384,7 +2435,35 @@ function PreviewToggle({ expanded, onToggle, toggleRef, inOverlay }: {
   );
 }
 
-function PreviewPanel({ shotId, open, readOnly = false, onToggle, toggleRef, candidateRef, keyframe, keyframes, candidates, candidate, status, videoStatus, hasRefChanges, onResolveRefs, onSelectKeyframe, onOpenCandidates, onZoom, inOverlay }: {
+function PreviewPanel({
+  projectRoot,
+  shotId,
+  open,
+  readOnly = false,
+  onToggle,
+  toggleRef,
+  candidateRef,
+  keyframe,
+  keyframes,
+  candidates,
+  candidate,
+  status,
+  videoStatus,
+  hasRefChanges,
+  boundSettingPreviews = [],
+  kfToggleBusy = false,
+  confirmSkipOpen = false,
+  onRequestSkip,
+  onCancelSkip,
+  onConfirmSkip,
+  onEnableKeyframe,
+  onResolveRefs,
+  onSelectKeyframe,
+  onOpenCandidates,
+  onZoom,
+  inOverlay,
+}: {
+  projectRoot: string;
   shotId: string;
   open: boolean;
   readOnly?: boolean;
@@ -2398,56 +2477,156 @@ function PreviewPanel({ shotId, open, readOnly = false, onToggle, toggleRef, can
   status: { label: string; detail: string; tone: "ok" | "warn" | "muted" };
   videoStatus: { label: string; tone: "ok" | "warn" | "muted" };
   hasRefChanges: boolean;
+  boundSettingPreviews?: StoryboardShotView["boundSettingPreviews"];
+  kfToggleBusy?: boolean;
+  confirmSkipOpen?: boolean;
+  onRequestSkip?: () => void;
+  onCancelSkip?: () => void;
+  onConfirmSkip?: () => void;
+  onEnableKeyframe?: () => void;
   onResolveRefs?: () => void;
   onSelectKeyframe: (id: string) => void;
   onOpenCandidates: () => void;
   onZoom: (candidate: StoryboardCandidateView) => void;
   inOverlay?: boolean;
 }) {
+  const isDirectVideo = keyframes.length === 0;
   return (
     <aside aria-label="关键帧预览" data-testid="storyboard-preview-panel"
       className={cn(inOverlay === true ? "m3-sb-inspector m3-sb-inspector--overlay" : "ws-right-rail m3-sb-inspector", inOverlay !== true && !open && "is-collapsed-desktop")}>
-      <section className="m3-sb-kf-card" aria-label="关键帧画面">
+      <section className="m3-sb-kf-card" aria-label={isDirectVideo ? "直出参考" : "关键帧画面"} data-testid={isDirectVideo ? "storyboard-direct-ref-card" : undefined}>
         <div className="panel-head m3-sb-insp-head">
-          <h2 className="panel-head__title">关键帧</h2>
+          <h2 className="panel-head__title">{isDirectVideo ? "直出参考" : "关键帧"}</h2>
           {inOverlay === true && (
             <div className="m3-sb-insp-actions">
               <PreviewToggle expanded={open} onToggle={onToggle} toggleRef={toggleRef} inOverlay />
             </div>
           )}
         </div>
-        <div className="m3-sb-kf-tabs" role="tablist" aria-label="关键帧选择">
-          {keyframes.length === 0 ? (
-            <span className="m3-sb-kf-tab is-static" aria-hidden="true">01</span>
-          ) : keyframes.map((frame) => (
-            <button key={frame.id} type="button" role="tab" aria-selected={frame.id === keyframe?.id}
-              aria-label={`关键帧 ${frame.id}`} onClick={() => onSelectKeyframe(frame.id)}
-              className="m3-sb-kf-tab">
-              {String(frame.number).padStart(2, "0")}
-            </button>
-          ))}
-        </div>
-        <div className="m3-sb-kf-stage">
-          <MainFrame candidate={candidate} keyframe={keyframe} onZoom={onZoom} />
-        </div>
-        <div className="m3-sb-kf-links">
-          <button type="button" className="icon-btn icon-btn--sm" aria-label="去设定" title="去第 2 步世界设定"
-            onClick={() => { navigate("settings"); }}>
-            <SlidersHorizontal size={14} aria-hidden />
-          </button>
-          <button type="button" className="icon-btn icon-btn--sm" aria-label="去生图" title="去第 4 步图片"
-            onClick={() => { navigate("images", { shot: shotId }); }}>
-            <ImageIcon size={14} aria-hidden />
-          </button>
-          <button type="button" className="icon-btn icon-btn--sm" aria-label="去生视频" title="去第 5 步视频"
-            onClick={() => { navigate("videos", { shot: shotId }); }}>
-            <Clapperboard size={14} aria-hidden />
-          </button>
-          <button type="button" className="icon-btn icon-btn--sm" aria-label="去成片" title="去第 6 步成片"
-            onClick={() => { navigate("production"); }}>
-            <Film size={14} aria-hidden />
-          </button>
-        </div>
+        {isDirectVideo ? (
+          <>
+            {boundSettingPreviews.length === 0 ? (
+              <p className="m3-sb-direct-empty" data-testid="storyboard-direct-ref-empty">暂无绑定设定图</p>
+            ) : (
+              <div className="m3-sb-direct-grid" data-testid="storyboard-direct-ref-list">
+                {boundSettingPreviews.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="m3-sb-direct-item"
+                    title={`去第 2 步查看 ${item.title}`}
+                    data-testid={`storyboard-direct-ref-${item.id}`}
+                    onClick={() => navigate("settings")}
+                  >
+                    <span className="m3-sb-direct-thumb" aria-hidden="true">
+                      {item.fileFound && item.relativePath ? (
+                        <img
+                          src={mediaFileUrl(item.relativePath, projectRoot)}
+                          alt={item.title}
+                          className="m3-sb-direct-thumb__img"
+                        />
+                      ) : (
+                        <ImageIcon size={15} />
+                      )}
+                    </span>
+                    <span className="m3-sb-direct-title">{item.title}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="m3-sb-direct-actions">
+              <button
+                type="button"
+                className="btn btn-soft btn-sm"
+                data-testid="storyboard-enable-keyframe"
+                disabled={readOnly || kfToggleBusy}
+                onClick={onEnableKeyframe}
+              >
+                <Plus size={13} aria-hidden />
+                <span>补关键帧</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-soft btn-sm"
+                data-testid="storyboard-goto-video"
+                onClick={() => navigate("videos", { shot: shotId })}
+              >
+                <Clapperboard size={13} aria-hidden />
+                <span>去生视频</span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="m3-sb-kf-tabs" role="tablist" aria-label="关键帧选择">
+              {keyframes.map((frame) => (
+                <button key={frame.id} type="button" role="tab" aria-selected={frame.id === keyframe?.id}
+                  aria-label={`关键帧 ${frame.id}`} onClick={() => onSelectKeyframe(frame.id)}
+                  className="m3-sb-kf-tab">
+                  {String(frame.number).padStart(2, "0")}
+                </button>
+              ))}
+            </div>
+            <div className="m3-sb-kf-stage">
+              <MainFrame candidate={candidate} keyframe={keyframe} onZoom={onZoom} />
+            </div>
+            <div className="m3-sb-kf-links">
+              <button type="button" className="icon-btn icon-btn--sm" aria-label="去设定" title="去第 2 步世界设定"
+                onClick={() => { navigate("settings"); }}>
+                <SlidersHorizontal size={14} aria-hidden />
+              </button>
+              <button type="button" className="icon-btn icon-btn--sm" aria-label="去生图" title="去第 4 步图片"
+                onClick={() => { navigate("images", { shot: shotId }); }}>
+                <ImageIcon size={14} aria-hidden />
+              </button>
+              <button type="button" className="icon-btn icon-btn--sm" aria-label="去生视频" title="去第 5 步视频"
+                onClick={() => { navigate("videos", { shot: shotId }); }}>
+                <Clapperboard size={14} aria-hidden />
+              </button>
+              <button type="button" className="icon-btn icon-btn--sm" aria-label="去成片" title="去第 6 步成片"
+                onClick={() => { navigate("production"); }}>
+                <Film size={14} aria-hidden />
+              </button>
+              <button
+                type="button"
+                className="btn btn-soft btn-sm ml-auto"
+                data-testid="storyboard-skip-keyframe"
+                disabled={readOnly || kfToggleBusy}
+                onClick={onRequestSkip}
+              >
+                <SkipForward size={13} aria-hidden />
+                <span>跳过出图</span>
+              </button>
+            </div>
+            {confirmSkipOpen && (
+              <div className="m3-sb-skip-confirm" role="alert" data-testid="storyboard-skip-confirm-box">
+                <p className="m3-sb-skip-confirm__text">仅移除关键帧任务，历史图片保留在素材库</p>
+                <div className="m3-sb-skip-confirm__actions">
+                  <button
+                    type="button"
+                    className="btn btn-soft btn-sm"
+                    data-testid="storyboard-skip-cancel"
+                    disabled={kfToggleBusy}
+                    onClick={onCancelSkip}
+                  >
+                    <X size={12} aria-hidden />
+                    <span>取消</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    data-testid="storyboard-skip-confirm"
+                    disabled={readOnly || kfToggleBusy}
+                    onClick={onConfirmSkip}
+                  >
+                    <Check size={12} aria-hidden />
+                    <span>确认跳过</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
       </section>
       <section className="m3-sb-state-card" aria-label="状态">
         <h3 className="m3-sb-state-title">状态</h3>

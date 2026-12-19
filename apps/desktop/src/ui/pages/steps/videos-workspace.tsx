@@ -24,9 +24,11 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
+  SkipForward,
   Wand2,
   X,
 } from "lucide-react";
@@ -58,7 +60,7 @@ import {
 } from "../../lib/prompt-client.js";
 import { type ReferenceViewItem } from "../../lib/references-client.js";
 import { navigate, registerNavigationGuard } from "../../lib/router.js";
-import { useWriteMode } from "../../lib/shell-status.js";
+import { refreshShellStatus, useWriteMode } from "../../lib/shell-status.js";
 import { useNarrowViewport } from "../../lib/use-narrow-viewport.js";
 import { cn } from "../../lib/utils.js";
 
@@ -484,6 +486,7 @@ export function VideosWorkspace({
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(false);
   const [saving, setSaving] = useState(false);
+  const [kfToggleBusy, setKfToggleBusy] = useState(false);
   const [conflictBusy, setConflictBusy] = useState(false);
   const [candBusy, setCandBusy] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
@@ -991,6 +994,25 @@ export function VideosWorkspace({
       if ((resetSelf || selSeq === selectionSeqRef.current) && seq === loadSeqRef.current && rootRef.current === startedRoot) {
         setResetBusy(false);
       }
+    }
+  };
+
+  const handleToggleShotKeyframes = async (action: "skip" | "enable") => {
+    if (isReadOnly || kfToggleBusy || !activeShot) return;
+    setKfToggleBusy(true);
+    setBanner(null);
+    try {
+      await promptClient.toggleShotKeyframes({
+        shotId: activeShot.shotId,
+        action,
+      });
+      await loadWorkspace(activeShot.shotId, { preserveDirtyDraft: false });
+      refreshShellStatus();
+      setBanner({ tone: "ok", text: action === "skip" ? "已改为设定图直驱" : "已补回关键帧" });
+    } catch (error: unknown) {
+      setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setKfToggleBusy(false);
     }
   };
 
@@ -2276,14 +2298,47 @@ export function VideosWorkspace({
                   {!activeShot.keyframeGate.passed ? (
                     <div className="m4-notice-bar m4-notice-bar--warn" data-testid="step5-gate-warning">
                       <span>{formatStep5GateText(activeShot.keyframeGate)}</span>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          data-testid="step5-gate-review-btn"
+                          onClick={() => navigate("images", { shot: activeShot.shotId })}
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" aria-hidden />
+                          <span>去审图</span>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isReadOnly || kfToggleBusy}
+                          data-testid="step5-gate-skip-btn"
+                          onClick={() => void handleToggleShotKeyframes("skip")}
+                        >
+                          <SkipForward className="h-3.5 w-3.5" aria-hidden />
+                          <span>本镜跳过</span>
+                        </Button>
+                      </div>
                     </div>
-                  ) : activeShot.keyframeGate.total === 0 && (workspace.keyframeMode === "on_demand" || workspace.keyframeMode === "skip") ? (
+                  ) : activeShot.keyframeGate.total === 0 ? (
                     <div className="m4-notice-bar m4-notice-bar--accent" data-testid="step5-keyframe-mode-notice">
                       <span>
                         {workspace.keyframeMode === "skip"
                           ? "已跳过关键帧，可直接生成"
-                          : "无需关键帧，可直接生成"}
+                          : workspace.keyframeMode === "all"
+                            ? "本镜已跳过关键帧，可直接生成"
+                            : "无需关键帧，可直接生成"}
                       </span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={isReadOnly || kfToggleBusy}
+                        data-testid="step5-enable-keyframe-btn"
+                        onClick={() => void handleToggleShotKeyframes("enable")}
+                      >
+                        <Plus className="h-3.5 w-3.5" aria-hidden />
+                        <span>补关键帧</span>
+                      </Button>
                     </div>
                   ) : null}
 
@@ -2323,8 +2378,10 @@ export function VideosWorkspace({
                   {/* 复合视频提示词生成台 */}
                   <div className="m4-compose-wrap">
                     <div className="m4-ref-chips">
-                      {activeShot.keyframeGate.passed ? (
+                      {activeShot.keyframeGate.total > 0 && activeShot.keyframeGate.passed ? (
                         <span className="m4-ref-chip is-keyframe">关键帧就绪</span>
+                      ) : activeShot.keyframeGate.total === 0 ? (
+                        <span className="m4-ref-chip" data-testid="step5-direct-drive-chip">设定图直驱</span>
                       ) : null}
                       {draft.referenceOrder.map((slot, idx) => (
                         <span key={`${slot.id}-${idx}`} className="m4-ref-chip">
@@ -2498,6 +2555,7 @@ export function VideosWorkspace({
                             modelKey={draft.modelKey}
                             aspect={readStep5Ratio(draft.params, workspace.aspectRatio ?? "16:9")}
                             duration={activeDurationSec ?? targetSec ?? 5}
+                            keyframeGate={activeShot.keyframeGate}
                             references={draft.referenceOrder.map((slot) => ({
                               path: slot.path,
                               ...(slot.sha256 ? { sha256: slot.sha256 } : {}),

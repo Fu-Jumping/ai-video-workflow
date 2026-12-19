@@ -8,7 +8,7 @@ import { getOpenSummary } from "./session-store.js";
 import type { AppSettingsView, ProjectOverview, TaskView, WriteMode } from "./types.js";
 import type { ReviewQueueView } from "./workbench-contracts.js";
 
-export type StepProgressState = "done" | "active" | "idle";
+export type StepProgressState = "done" | "active" | "idle" | "skipped";
 
 export interface StepProgressEntry {
   route: StepRoute;
@@ -132,6 +132,19 @@ export function computeStepProgress(overview: ProjectOverview | null): Record<St
         tooltip: `${STEP_LABELS.videos}（视频已生成 ${vid.generated}/${vid.total}）`,
       };
     }
+  }
+
+  const kfTotal = overview.libtv && overview.libtv.available ? overview.libtv.keyframes.total : 0;
+  if (overview.step4Skipped === true || (overview.keyframeMode === "skip" && kfTotal === 0)) {
+    result.images = {
+      route: "images",
+      label: STEP_LABELS.images,
+      state: "skipped",
+      tooltip:
+        overview.keyframeMode === "skip"
+          ? `${STEP_LABELS.images}（已跳过 · 直出视频）`
+          : `${STEP_LABELS.images}（按需 · 可跳过）`,
+    };
   }
 
   return result;

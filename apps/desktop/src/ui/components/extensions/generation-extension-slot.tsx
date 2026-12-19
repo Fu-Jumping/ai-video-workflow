@@ -26,6 +26,13 @@ export interface GenerationSlotActionProps {
   modeType?: string;
   targetOutputDir?: string;
   references?: readonly GenerationExtensionReferenceInput[];
+  keyframeGate?: {
+    passed: boolean;
+    total: number;
+    accepted: number;
+    unreviewedKeyframeIds: string[];
+    message?: string;
+  };
   onDispatched?: (receipt: GenerationDispatchView) => void;
 }
 
@@ -85,6 +92,7 @@ export function GenerationExtensionSlot(
     ...(props.modeType !== undefined ? { modeType: props.modeType } : {}),
     ...(props.targetOutputDir !== undefined ? { targetOutputDir: props.targetOutputDir } : {}),
     ...(props.references !== undefined ? { references: props.references } : {}),
+    ...(props.keyframeGate !== undefined ? { keyframeGate: props.keyframeGate } : {}),
     ...(props.onDispatched !== undefined ? { onDispatched: props.onDispatched } : {}),
   };
   const rendered = extension.renderAction(actionProps);

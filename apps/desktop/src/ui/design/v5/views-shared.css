@@ -1620,6 +1620,9 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: .5rem;
 }
+.start-mode-grid--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .start-mode-option {
   display: inline-flex;
   align-items: center;
@@ -1627,21 +1630,23 @@
   gap: .4rem;
   height: 40px;
   padding: 0 .65rem;
-  border: 0;
+  border: 1px solid var(--wb-control-border);
   border-radius: 9px;
   background: var(--wb-panel-2);
   color: var(--wb-ink-variant);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color .14s ease, color .14s ease;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
 }
 .start-mode-option:hover {
   background: var(--wb-hover);
+  border-color: var(--wb-ink-3);
   color: var(--wb-ink);
 }
 .start-mode-option:active { background: var(--wb-panel-3); }
 .start-mode-option[aria-checked="true"] {
+  border-color: var(--wb-accent);
   background: var(--wb-accent);
   color: var(--wb-accent-ink);
   font-weight: 600;
@@ -1710,8 +1715,11 @@
 @media (max-width: 780px), (max-height: 620px) {
   .start-recent-panel { min-height: 14rem; }
   .start-recent-list { max-height: 12rem; }
-  .start-mode-grid { grid-template-columns: 1fr; }
+  .start-mode-grid:not(.start-mode-grid--compact) { grid-template-columns: 1fr; }
   .app-recent-menu { width: 18rem; }
+}
+@media (max-width: 440px) {
+  .start-mode-grid--compact { grid-template-columns: 1fr; }
 }
 
 /* ============================================================
