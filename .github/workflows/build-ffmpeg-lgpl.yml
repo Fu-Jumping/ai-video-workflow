@@ -56,8 +56,7 @@ jobs:
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-pkgconf
             mingw-w64-x86_64-nasm
-            mingw-w64-x86_64-yasm
-            mingw-w64-x86_64-tools
+            mingw-w64-x86_64-binutils
             mingw-w64-x86_64-libass
             mingw-w64-x86_64-freetype
             mingw-w64-x86_64-fribidi
@@ -154,15 +153,21 @@ jobs:
           echo "${OPENH264_DLL_SHA256} *${WORK_DIR}/${DLL_NAME}" | sha256sum -c -
           cp "${WORK_DIR}/${DLL_NAME}" "${BIN_DEST}/${DLL_NAME}"
 
-          # Generate MinGW import library (.dll.a) from Cisco's precompiled DLL + install official headers (NEVER compile libopenh264 from source)
+          # Generate MinGW import library (.dll.a) from Cisco's authoritative openh264.def + install official headers (NEVER compile libopenh264 from source)
           tar -xzf "${WORK_DIR}/openh264-${OPENH264_VERSION}.tar.gz" -C "${WORK_DIR}"
           cp "${WORK_DIR}/openh264-${OPENH264_VERSION}/codec/api/wels/"*.h "${OPENH264_PREFIX}/include/wels/"
-          gendef - "${WORK_DIR}/${DLL_NAME}" > "${WORK_DIR}/openh264.def"
+          tr -d '\r' < "${WORK_DIR}/openh264-${OPENH264_VERSION}/openh264.def" > "${WORK_DIR}/openh264.def"
+          EXPORTS_TEXT="$(objdump -p "${WORK_DIR}/${DLL_NAME}")"
+          if ! echo "${EXPORTS_TEXT}" | grep -q 'WelsCreateSVCEncoder' || ! echo "${EXPORTS_TEXT}" | grep -q 'WelsGetCodecVersion'; then
+            echo "ERROR: Expected Cisco OpenH264 export symbols not found in ${DLL_NAME}" >&2
+            exit 1
+          fi
           dlltool -d "${WORK_DIR}/openh264.def" -l "${OPENH264_PREFIX}/lib/libopenh264.dll.a" -D "${DLL_NAME}"
+          OPENH264_PREFIX_MIXED="$(cygpath -m "${OPENH264_PREFIX}")"
           cat > "${OPENH264_PREFIX}/lib/pkgconfig/openh264.pc" <<EOF
-          prefix=${OPENH264_PREFIX}
-          includedir=${OPENH264_PREFIX}/include
-          libdir=${OPENH264_PREFIX}/lib
+          prefix=${OPENH264_PREFIX_MIXED}
+          includedir=${OPENH264_PREFIX_MIXED}/include
+          libdir=${OPENH264_PREFIX_MIXED}/lib
 
           Name: OpenH264
           Description: Cisco precompiled OpenH264 binary linkage wrapper
@@ -205,8 +210,8 @@ jobs:
             --enable-libfribidi \
             --enable-libharfbuzz \
             --enable-libxml2 \
-            --extra-cflags="-I${OPENH264_PREFIX}/include" \
-            --extra-ldflags="-L${OPENH264_PREFIX}/lib"
+            --extra-cflags="-I${OPENH264_PREFIX_MIXED}/include" \
+            --extra-ldflags="-L${OPENH264_PREFIX_MIXED}/lib"
 
           make -j"$(nproc)"
           make install
@@ -294,7 +299,9 @@ jobs:
           ) -join "`n"
           [System.IO.File]::WriteAllText($assPath, $assContent + "`n", $utf8NoBom)
 
-          $escapedFontsDir = ($fontsDir -replace "\\", "/") -replace ":", "\:"
+          $escapedFontsDir = $fontsDir.Replace("\", "/")
+          $escapedFontsDir = $escapedFontsDir.Replace("\", "\\").Replace(":", "\:").Replace("'", "\'").Replace("=", "\=")
+          $escapedFontsDir = $escapedFontsDir.Replace("\", "\\").Replace("'", "\'").Replace(",", "\,").Replace(";", "\;").Replace("[", "\[").Replace("]", "\]")
           Push-Location $smokeDir
           try {
             & $ffmpegExe -y -hide_banner -loglevel error `
