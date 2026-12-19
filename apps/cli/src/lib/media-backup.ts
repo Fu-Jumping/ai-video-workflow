@@ -831,13 +831,14 @@ export async function rewriteRestoredReferences(
 }
 
 const windowsAbsolutePathPattern = /(?<![A-Za-z])[A-Za-z]:[\\/][^\s"'\u0060|<>]+/gu;
-const posixAbsolutePathPattern = /(?:\/Users\/|\/home\/)[^\s"'\u0060|<>]+/gu;
+const posixAbsolutePathPattern =
+  /(?<![A-Za-z0-9_./-])(?<![A-Za-z]:)\/(?:Users|home|tmp|var|private|opt|mnt|Volumes|srv|media|data)\/[^\s"'\u0060|<>]+/gu;
 
 function stripTrailingPunctuation(value: string): string {
   return value.replace(/[.,;:)\]}>、，。；：）】」』]+$/u, "");
 }
 
-/** 从一段文本里取出所有 Windows 与 macOS/Linux 用户目录绝对路径（去重）。 */
+/** 从一段文本里取出所有 Windows 与 macOS/Linux 常见绝对路径（去重）。 */
 export function collectAbsolutePaths(content: string): string[] {
   const found = new Set<string>();
   for (const pattern of [windowsAbsolutePathPattern, posixAbsolutePathPattern]) {

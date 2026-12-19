@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  collectAbsolutePaths,
   createMediaBackup,
   inspectProjectReferences,
   restoreMediaBackup,
@@ -224,5 +225,28 @@ describe("media backup", () => {
     const inspection = await inspectProjectReferences(restoredRoot);
     expect(inspection.valid).toBe(false);
     expect(inspection.issues.length).toBeGreaterThan(0);
+  });
+
+  it("collects Windows and POSIX absolute paths without matching URLs or relative paths", () => {
+    const sample = [
+      "原位置：/tmp/avw-media-backup-123/old-project",
+      "macOS: /var/folders/ab/cdef/T/old-project",
+      "外接盘: /Volumes/Media/project",
+      "家目录 /home/example/project 与 /Users/example/project",
+      "Windows 路径 C:\\Users\\example\\proj",
+      "正斜杠 Windows 路径 C:/Users/example/proj",
+      "不应匹配 https://example.com/tmp/a ./tmp/a ../tmp/a dir/tmp/a"
+    ].join("\n");
+
+    const paths = collectAbsolutePaths(sample);
+    expect(paths).toContain("/tmp/avw-media-backup-123/old-project");
+    expect(paths).toContain("/var/folders/ab/cdef/T/old-project");
+    expect(paths).toContain("/Volumes/Media/project");
+    expect(paths).toContain("/home/example/project");
+    expect(paths).toContain("/Users/example/project");
+    expect(paths).toContain("C:\\Users\\example\\proj");
+    expect(paths).toContain("C:/Users/example/proj");
+    expect(paths).not.toContain("/Users/example/proj");
+    expect(paths.some((item) => item.includes("example.com") || item.endsWith("/tmp/a"))).toBe(false);
   });
 });
