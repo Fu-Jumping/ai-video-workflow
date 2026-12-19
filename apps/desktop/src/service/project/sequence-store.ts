@@ -443,11 +443,11 @@ const storedTableV2Schema = z
           storyboardIds: z.array(z.string()),
           clipType: clipTypeSchema,
           draftRelativePath: z.string().optional(),
-          trimStartSeconds: z.number().optional(),
-          trimEndSeconds: z.number().optional(),
+          trimStartSeconds: z.number().min(0).optional(),
+          trimEndSeconds: z.number().min(0).optional(),
           availableDurationSnapshot: z.number().nullable().optional(),
           audioEnabled: z.boolean().optional(),
-          audioVolume: z.number().optional(),
+          audioVolume: z.number().min(0).max(2).optional(),
           fitModeOverride: fitModeSchema.optional(),
           note: z.string().optional(),
         })
@@ -1159,19 +1159,20 @@ export async function validateAgainstTree(
 
     const start = usage.trimStartSeconds === undefined ? undefined : quantizeSecondsToFps(usage.trimStartSeconds, fps);
     const end = usage.trimEndSeconds === undefined ? undefined : quantizeSecondsToFps(usage.trimEndSeconds, fps);
-    if (start !== undefined && end !== undefined) {
-      if (start >= end) {
+    if (end !== undefined) {
+      const effectiveStart = start ?? 0;
+      if (effectiveStart >= end) {
         return {
           ok: false,
-          error: { code: "sequence-invalid-trim", message: `${at}的裁切入点必须早于出点（${start}s ≥ ${end}s）。` },
+          error: { code: "sequence-invalid-trim", message: `${at}的裁切入点必须早于出点（${effectiveStart}s ≥ ${end}s）。` },
         };
       }
-      if (end - start + 1e-6 < MIN_CLIP_DURATION_SECONDS) {
+      if (end - effectiveStart + 1e-6 < MIN_CLIP_DURATION_SECONDS) {
         return {
           ok: false,
           error: {
             code: "sequence-invalid-trim",
-            message: `${at}的有效裁切时长不能少于 ${MIN_CLIP_DURATION_SECONDS} 秒（当前 ${(end - start).toFixed(3)}s）。`,
+            message: `${at}的有效裁切时长不能少于 ${MIN_CLIP_DURATION_SECONDS} 秒（当前 ${(end - effectiveStart).toFixed(3)}s）。`,
           },
         };
       }

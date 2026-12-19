@@ -6,9 +6,21 @@
 // B0-B 升级：预加载脚本强制输出 CommonJS（out/preload/preload.cjs）以支持 BrowserWindow sandbox: true；
 // 生产构建阶段通过 renderer 插件收紧 out/renderer/**/index.html 的 CSP（剥离 dev server 连接源，保留 avw-media:）。
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "electron-vite";
+
+function resolveDesktopVersion(): string {
+  try {
+    const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, "package.json"), "utf8")) as { version?: unknown };
+    return typeof pkg.version === "string" && pkg.version.trim().length > 0 ? pkg.version.trim() : "0.1.0";
+  } catch {
+    return "0.1.0";
+  }
+}
+
+const DESKTOP_VERSION = resolveDesktopVersion();
 
 function resolveGitShortSha(): string {
   try {
@@ -55,6 +67,9 @@ function tightenProductionCspPlugin() {
 
 export default defineConfig({
   main: {
+    define: {
+      __AVW_DESKTOP_VERSION__: JSON.stringify(DESKTOP_VERSION),
+    },
     build: {
       // 双入口：main=壳主进程；service-child=方式乙独立服务子进程（纯 Node，无 electron 依赖）。
       rollupOptions: {

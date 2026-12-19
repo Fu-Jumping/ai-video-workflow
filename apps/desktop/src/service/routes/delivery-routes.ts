@@ -1025,9 +1025,26 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
           writeJson(res, 200, { ok: false, error: authorized.error });
           return true;
         }
-        await session.tasks.whenSettled();
         const taskId = authorized.data.tasks[0]?.id;
-        const settledTask = taskId ? session.tasks.getTask(taskId) : null;
+        let clientClosed = false;
+        const onClientClose = (): void => {
+          if (!res.writableEnded) clientClosed = true;
+        };
+        res.once("close", onClientClose);
+        let settledTask = taskId ? session.tasks.getTask(taskId) : null;
+        try {
+          if (taskId && settledTask && settledTask.state !== "finished") {
+            const deadline = Date.now() + 180_000;
+            while (Date.now() < deadline && !clientClosed && !res.destroyed) {
+              await new Promise<void>((resolve) => setTimeout(resolve, 50));
+              settledTask = session.tasks.getTask(taskId);
+              if (!settledTask || settledTask.state === "finished") break;
+            }
+          }
+        } finally {
+          res.off("close", onClientClose);
+        }
+        if (clientClosed || res.destroyed || res.writableEnded) return true;
         if (!settledTask || settledTask.state !== "finished" || settledTask.result?.ok !== true) {
           const errMessage =
             settledTask?.result && !settledTask.result.ok

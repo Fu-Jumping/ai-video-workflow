@@ -418,18 +418,32 @@ function createWindow(initialTheme: ResolvedWindowTheme = currentWindowTheme): B
 function loadRendererWithRetry(win: BrowserWindow, devUrl: string): void {
   const candidates = [devUrl, devUrl.replace("//localhost:", "//[::1]:")];
   let attempt = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearRetryTimer = (): void => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
   const tryLoad = (): void => {
+    if (win.isDestroyed()) return;
     void win.loadURL(candidates[attempt % candidates.length] as string).catch(() => undefined);
   };
+  win.on("closed", clearRetryTimer);
   win.webContents.on("did-fail-load", (_event, errorCode, _desc, _validatedURL, isMainFrame) => {
     // -3 = ABORTED（重载/竞态取消），不当作失败。
-    if (errorCode === -3 || !isMainFrame) return;
+    if (errorCode === -3 || !isMainFrame || win.isDestroyed()) return;
     if (attempt >= 6) {
+      clearRetryTimer();
       void handleIncident("renderer-load", { errorCode }, true);
       return;
     }
     attempt += 1;
-    setTimeout(tryLoad, 800);
+    clearRetryTimer();
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      tryLoad();
+    }, 800);
   });
   tryLoad();
 }
@@ -797,12 +811,7 @@ app.whenReady().then(async () => {
   } catch (error) {
     await recordRuntimeIncident(runtimeLog, "service-start", error, false);
     if (!SMOKE) dialog.showErrorBox("本地服务未启动", "已有项目事实保留。请重新打开应用；如仍无法启动，可查看应用文件日志。");
-    void serviceChild?.close().catch(() => undefined);
-    if (safeStorageProxy) {
-      unregisterForbiddenLocalPort(safeStorageProxy.port);
-      void safeStorageProxy.close().catch(() => undefined);
-      safeStorageProxy = null;
-    }
+    await shutdownShellResources();
     app.quit();
     return;
   }
@@ -898,19 +907,38 @@ app.whenReady().then(async () => {
   });
 }).catch((error: unknown) => handleIncident("main-exception", error, false));
 
+const SHELL_SHUTDOWN_TIMEOUT_MS = 6_500;
 let shellShutdownPromise: Promise<void> | null = null;
 function shutdownShellResources(): Promise<void> {
   if (shellShutdownPromise !== null) return shellShutdownPromise;
   const activeBridge = bridge;
   bridge = null;
+  const activeChild = serviceChild;
+  serviceChild = null;
   const proxy = safeStorageProxy;
   safeStorageProxy = null;
   if (proxy) unregisterForbiddenLocalPort(proxy.port);
-  shellShutdownPromise = Promise.allSettled([
-    activeBridge?.close().catch((error: unknown) => runtimeLog.write("error", "service-close", error)),
+  const cleanupWork = Promise.allSettled([
+    activeBridge
+      ? activeBridge.close().catch((error: unknown) => runtimeLog.write("error", "service-close", error))
+      : activeChild?.close().catch((error: unknown) => runtimeLog.write("error", "service-child-close", error)),
     proxy?.close().catch((error: unknown) => runtimeLog.write("error", "safe-storage-proxy-close", error)),
     runtimeLog.flush().catch(() => undefined),
   ]).then(() => undefined);
+  let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutGuard = new Promise<void>((resolve) => {
+    timeoutTimer = setTimeout(() => {
+      timeoutTimer = null;
+      resolve();
+    }, SHELL_SHUTDOWN_TIMEOUT_MS);
+    timeoutTimer.unref?.();
+  });
+  shellShutdownPromise = Promise.race([cleanupWork, timeoutGuard]).finally(() => {
+    if (timeoutTimer !== null) {
+      clearTimeout(timeoutTimer);
+      timeoutTimer = null;
+    }
+  });
   return shellShutdownPromise;
 }
 

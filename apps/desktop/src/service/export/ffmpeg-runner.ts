@@ -2,8 +2,10 @@ import { spawn } from "node:child_process";
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 import { buildSafeChildEnv } from "../extensions/dreamina-cli-runner.js";
+import { redactSecrets } from "../log/secret-redactor.js";
 import { isSafeUsageId } from "../project/sequence-store.js";
 import { escapeFfmpegFilterPath, resolveAspectRatioDimensions } from "./subtitles.js";
 import type { ExportPlanClip } from "./types.js";
@@ -33,12 +35,18 @@ export interface FfmpegProbeResult {
 }
 
 function defaultBundledSearchRoots(): string[] {
-  return [
-    process.cwd(),
+  const roots: string[] = [];
+  if (process.resourcesPath) {
+    roots.push(process.resourcesPath);
+  }
+  roots.push(
     path.resolve(import.meta.dirname, "..", "..", ".."),
     path.resolve(import.meta.dirname, "..", "..", "..", ".."),
-    ...(process.resourcesPath ? [process.resourcesPath] : []),
-  ];
+  );
+  if (!process.resourcesPath) {
+    roots.push(process.cwd());
+  }
+  return roots;
 }
 
 function isExistingFile(candidate: string): boolean {
@@ -128,6 +136,46 @@ export function resolveBundledFontsDir(options: { bundledSearchRoots?: string[] 
 
 const FFMPEG_KILL_GRACE_MS = 2000;
 const FFMPEG_FORCE_SETTLE_MS = 500;
+const MAX_FFMPEG_STREAM_BYTES = 64 * 1024;
+const PROBE_DEFAULT_TIMEOUT_MS = 5_000;
+const MAX_FFMPEG_ERROR_CHARS = 300;
+
+function formatFfmpegErrorDetail(rawStderr: string, fallback: string): string {
+  const redacted = redactSecrets(rawStderr)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, " ")
+    .trim();
+  if (redacted.length === 0) return fallback;
+  if (redacted.length <= MAX_FFMPEG_ERROR_CHARS) return redacted;
+  return `…${redacted.slice(-MAX_FFMPEG_ERROR_CHARS)}`;
+}
+
+function trimIncompleteUtf8Tail(buffer: Buffer): Buffer {
+  let end = buffer.byteLength;
+  if (end === 0) return buffer;
+  let cont = 0;
+  while (end - 1 - cont >= 0 && cont < 3 && (buffer[end - 1 - cont]! & 0xc0) === 0x80) {
+    cont += 1;
+  }
+  const leadIdx = end - 1 - cont;
+  if (leadIdx >= 0) {
+    const lead = buffer[leadIdx]!;
+    const expectedLen = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+    if (expectedLen > cont + 1) {
+      end = leadIdx;
+    }
+  }
+  return buffer.subarray(0, end);
+}
+
+function decodeUtf8TailBuffer(buffer: Buffer): string {
+  if (buffer.length === 0) return "";
+  let start = 0;
+  // 若尾部截断落在多字节 UTF-8 字符中间，跳过最多 3 个续字节避免开头出现替换乱码。
+  while (start < Math.min(3, buffer.length) && (buffer[start]! & 0xc0) === 0x80) {
+    start += 1;
+  }
+  return new StringDecoder("utf8").write(buffer.subarray(start));
+}
 
 /** 唯一原生执行接缝：严格使用 spawn 参数数组（shell 恒为 false，绝不调用 exec，环境变量走严格白名单）。 */
 export const defaultFfmpegExecutor: FfmpegExecutor = (executablePath, args, options) =>
@@ -144,8 +192,10 @@ export const defaultFfmpegExecutor: FfmpegExecutor = (executablePath, args, opti
       stdio: ["ignore", "pipe", "pipe"],
       env: buildSafeChildEnv(process.env),
     });
-    let stdout = "";
-    let stderr = "";
+    const stdoutHeadChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stdoutTruncated = false;
+    let stderrTail: Buffer = Buffer.alloc(0);
     let settled = false;
     let killStarted = false;
     let killGraceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -163,6 +213,15 @@ export const defaultFfmpegExecutor: FfmpegExecutor = (executablePath, args, opti
       options.signal?.removeEventListener("abort", onAbort);
     };
 
+    const readStdout = (): string => {
+      const merged = stdoutHeadChunks.length === 0 ? Buffer.alloc(0) : Buffer.concat(stdoutHeadChunks);
+      const decoder = new StringDecoder("utf8");
+      return stdoutTruncated
+        ? decoder.write(trimIncompleteUtf8Tail(merged))
+        : decoder.write(merged) + decoder.end();
+    };
+    const readStderr = (): string => decodeUtf8TailBuffer(stderrTail);
+
     const finish = (outcome: { ok: boolean; stdout?: string; stderr: string; exitCode: number | null }) => {
       if (settled) return;
       settled = true;
@@ -171,10 +230,32 @@ export const defaultFfmpegExecutor: FfmpegExecutor = (executablePath, args, opti
     };
 
     child.stdout?.on("data", (chunk: Buffer | string) => {
-      stdout += String(chunk);
+      const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      if (stdoutBytes >= MAX_FFMPEG_STREAM_BYTES) {
+        if (buf.byteLength > 0) stdoutTruncated = true;
+        return;
+      }
+      const remaining = MAX_FFMPEG_STREAM_BYTES - stdoutBytes;
+      if (buf.byteLength > remaining) {
+        stdoutTruncated = true;
+        stdoutHeadChunks.push(Buffer.from(buf.subarray(0, remaining)));
+        stdoutBytes += remaining;
+      } else {
+        stdoutHeadChunks.push(Buffer.from(buf));
+        stdoutBytes += buf.byteLength;
+      }
     });
     child.stderr?.on("data", (chunk: Buffer | string) => {
-      stderr += String(chunk);
+      const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      if (buf.byteLength === 0) return;
+      if (buf.byteLength >= MAX_FFMPEG_STREAM_BYTES) {
+        stderrTail = Buffer.from(buf.subarray(buf.byteLength - MAX_FFMPEG_STREAM_BYTES));
+      } else {
+        const combined = stderrTail.byteLength === 0 ? buf : Buffer.concat([stderrTail, buf]);
+        stderrTail = combined.byteLength > MAX_FFMPEG_STREAM_BYTES
+          ? Buffer.from(combined.subarray(combined.byteLength - MAX_FFMPEG_STREAM_BYTES))
+          : Buffer.from(combined);
+      }
     });
 
     const onAbort = () => {
@@ -218,7 +299,7 @@ export const defaultFfmpegExecutor: FfmpegExecutor = (executablePath, args, opti
           } catch {
             // ignore
           }
-          finish({ ok: false, stdout, stderr: stderr || "FFmpeg 执行已中止。", exitCode: null });
+          finish({ ok: false, stdout: readStdout(), stderr: readStderr() || "FFmpeg 执行已中止。", exitCode: null });
         }, FFMPEG_FORCE_SETTLE_MS);
         forceSettleTimer.unref?.();
       }, FFMPEG_KILL_GRACE_MS);
@@ -229,10 +310,10 @@ export const defaultFfmpegExecutor: FfmpegExecutor = (executablePath, args, opti
       else options.signal.addEventListener("abort", onAbort, { once: true });
     }
     child.on("error", (err) => {
-      finish({ ok: false, stdout, stderr: err.message, exitCode: null });
+      finish({ ok: false, stdout: readStdout(), stderr: err.message, exitCode: null });
     });
     child.on("close", (code) => {
-      finish({ ok: code === 0, stdout, stderr, exitCode: code });
+      finish({ ok: code === 0, stdout: readStdout(), stderr: readStderr(), exitCode: code });
     });
   });
 
@@ -256,10 +337,7 @@ export async function probeFfmpegExecutable(
     };
   }
   const executor = options.executor ?? defaultFfmpegExecutor;
-  if (
-    options.executor === undefined &&
-    (trimmed.includes("/") || trimmed.includes("\\") || trimmed.toLowerCase().endsWith(".exe"))
-  ) {
+  if (options.executor === undefined) {
     if (!existsSync(trimmed)) {
       return {
         ok: false,
@@ -284,7 +362,9 @@ export async function probeFfmpegExecutable(
     }
   }
 
-  const outcome = await executor(trimmed, ["-version"], { signal: options.signal });
+  const timeoutSignal = AbortSignal.timeout(PROBE_DEFAULT_TIMEOUT_MS);
+  const combinedSignal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
+  const outcome = await executor(trimmed, ["-version"], { signal: combinedSignal });
   const combined = [outcome.stdout ?? "", outcome.stderr ?? ""]
     .map((part) => part.trim())
     .filter((part) => part.length > 0)
@@ -292,16 +372,17 @@ export async function probeFfmpegExecutable(
   const lines = combined.split(/\r?\n/u).map((line) => line.trim()).filter((line) => line.length > 0);
   const firstLine = (lines[0] ?? "").slice(0, 200);
   const versionMatch = combined.match(/\bffmpeg\s+version\s+([^\s]+)/iu);
-  const version = versionMatch?.[1] ?? (firstLine.length > 0 ? firstLine : null);
+  const version = versionMatch?.[1] ?? null;
 
   const hasEnableGplFlag = /--enable-gpl\b|--enable-nonfree\b/iu.test(combined);
   const hasGplBanner =
     (/\bGNU General Public License\b/iu.test(combined) && !/\bGNU Lesser General Public License\b/iu.test(combined)) ||
     /\blicense:\s*(?:nonfree|GPL)\b/iu.test(combined);
+  const hasConfigurationLine = /\bconfiguration:/iu.test(combined);
   const isGpl = hasEnableGplFlag || hasGplBanner;
   const isLgpl =
     !isGpl &&
-    (/--disable-gpl\b|\bLGPL\b|GNU Lesser General Public License/iu.test(combined));
+    (/--disable-gpl\b|\bLGPL\b|GNU Lesser General Public License/iu.test(combined) || hasConfigurationLine);
 
   if (!outcome.ok) {
     return {
@@ -311,7 +392,21 @@ export async function probeFfmpegExecutable(
       isGpl,
       isLgpl,
       summary: firstLine,
-      message: firstLine.length > 0 ? `无法运行 FFmpeg 版本探测：${firstLine}` : "无法运行所选文件，请确认它是有效的 FFmpeg 可执行程序。",
+      message: firstLine.length > 0
+        ? `无法运行 FFmpeg 版本探测：${formatFfmpegErrorDetail(firstLine, "执行失败")}`
+        : "无法运行所选文件，请确认它是有效的 FFmpeg 可执行程序。",
+    };
+  }
+
+  if (version === null) {
+    return {
+      ok: false,
+      executablePath: trimmed,
+      version: null,
+      isGpl: false,
+      isLgpl: false,
+      summary: firstLine,
+      message: "所选程序输出不包含有效的 FFmpeg 版本标识，请确认它是真正的 ffmpeg 可执行文件。",
     };
   }
 
@@ -323,7 +418,7 @@ export async function probeFfmpegExecutable(
       isGpl: true,
       isLgpl: false,
       summary: firstLine,
-      message: `已识别 FFmpeg ${version ?? "未知版本"}，检测到含 GPL/nonfree 编译选项，仅作本机个人调用提示。`,
+      message: `已识别 FFmpeg ${version}，检测到含 GPL/nonfree 编译选项，仅作本机个人调用提示。`,
     };
   }
 
@@ -334,7 +429,7 @@ export async function probeFfmpegExecutable(
     isGpl: false,
     isLgpl,
     summary: firstLine,
-    message: `已识别 FFmpeg ${version ?? "可用版本"}${isLgpl ? "（纯 LGPL 配置）" : ""}。`,
+    message: `已识别 FFmpeg ${version}${isLgpl ? "（纯 LGPL 配置）" : ""}。`,
   };
 }
 
@@ -357,16 +452,25 @@ export function probeMediaHasAudioStream(filePath: string): boolean {
     const type = hdr.toString("latin1", 4, 8);
     let bodyStart = offset + 8;
     if (totalSize === 1) {
+      if (bodyStart + 8 > end) return null;
       const large = Buffer.alloc(8);
       if (readSync(fd, large, 0, 8, bodyStart) < 8) return null;
       const hi = BigInt(large.readUInt32BE(0));
       const lo = BigInt(large.readUInt32BE(4));
-      totalSize = Number((hi << 32n) | lo);
+      const size64 = (hi << 32n) | lo;
       bodyStart += 8;
+      if (
+        size64 < BigInt(bodyStart - offset) ||
+        size64 > BigInt(end - offset) ||
+        size64 > BigInt(Number.MAX_SAFE_INTEGER)
+      ) {
+        return null;
+      }
+      totalSize = Number(size64);
     } else if (totalSize === 0) {
       totalSize = end - offset;
     }
-    if (totalSize < bodyStart - offset || totalSize <= 0) return null;
+    if (!Number.isSafeInteger(totalSize) || totalSize < bodyStart - offset || totalSize <= 0) return null;
     return { type, totalSize, bodyStart, bodySize: offset + totalSize - bodyStart };
   };
   const scanRange = (start: number, end: number, depth: number): boolean => {
@@ -415,6 +519,18 @@ export function buildVideoNormalizeFilter(params: {
   return `${scaleStep},setsar=1,fps=${fps},format=yuv420p`;
 }
 
+/** 按目标分辨率像素量分档设置清晰视频码率，避免回落到 FFmpeg 默认 200 kb/s 低码率糊片。 */
+export function resolveVideoBitrateArgs(width: number, height: number): string[] {
+  const pixels = width * height;
+  if (pixels >= 1920 * 1080 * 1.8) {
+    return ["-b:v", "12M", "-maxrate", "18M", "-bufsize", "24M"];
+  }
+  if (pixels >= 1280 * 720 * 1.3) {
+    return ["-b:v", "8M", "-maxrate", "12M", "-bufsize", "16M"];
+  }
+  return ["-b:v", "4M", "-maxrate", "6M", "-bufsize", "8M"];
+}
+
 export function buildSegmentFfmpegArgs(params: {
   clip: ExportPlanClip;
   outputPath: string;
@@ -440,11 +556,18 @@ export function buildSegmentFfmpegArgs(params: {
       args.push("-map", "0:v:0", "-map", "0:a:0?");
     }
     const af = useAudio
-      ? `aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo${Math.abs(clip.audioVolume - 1) > 1e-3 ? `,volume=${clip.audioVolume}` : ""}`
+      ? `aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo${Math.abs(clip.audioVolume - 1) > 1e-3 ? `,volume=${clip.audioVolume}` : ""},apad`
       : "anull";
     args.push("-vf", vf, "-af", af);
   } else if (hasRealStill) {
-    args.push("-loop", "1", "-t", String(clip.effectiveSeconds), "-i", clip.stagedMediaAbsolutePath!);
+    const stillPath = clip.stagedMediaAbsolutePath!;
+    const ext = path.extname(stillPath).toLowerCase();
+    if (ext === ".gif") {
+      // 实测随包 FFmpeg 7.1.1 的 gif demuxer 不支持 -stream_loop -1 回绕 seek（报 Operation not permitted）；使用 -f gif -ignore_loop 0 避免失败。
+      args.push("-f", "gif", "-ignore_loop", "0", "-t", String(clip.effectiveSeconds), "-i", stillPath);
+    } else {
+      args.push("-f", "image2", "-pattern_type", "none", "-loop", "1", "-t", String(clip.effectiveSeconds), "-i", stillPath);
+    }
     args.push("-f", "lavfi", "-t", String(clip.effectiveSeconds), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
     args.push("-map", "0:v:0", "-map", "1:a:0", "-vf", vf);
   } else {
@@ -456,11 +579,13 @@ export function buildSegmentFfmpegArgs(params: {
 
   args.push(
     "-c:v", videoCodec,
+    ...resolveVideoBitrateArgs(width, height),
     "-pix_fmt", "yuv420p",
     "-c:a", "aac",
+    "-b:a", "192k",
     "-ar", "48000",
     "-ac", "2",
-    "-shortest",
+    "-t", String(clip.effectiveSeconds),
     outputPath,
   );
   return args;
@@ -518,8 +643,11 @@ export function buildConcatFfmpegArgs(params: {
   assPath: string | null;
   fontsDir: string | null;
   videoCodec: "h264_mf" | "libopenh264";
+  width?: number;
+  height?: number;
+  forceReencode?: boolean;
 }): string[] {
-  const { concatListPath, outputMp4Path, assPath, fontsDir, videoCodec } = params;
+  const { concatListPath, outputMp4Path, assPath, fontsDir, videoCodec, width = 1920, height = 1080, forceReencode = false } = params;
   if (FORBIDDEN_PATH_CTRL_RE.test(concatListPath) || FORBIDDEN_PATH_CTRL_RE.test(outputMp4Path)) {
     throw new Error("FFmpeg 输入或输出路径包含非法控制字符。");
   }
@@ -533,7 +661,9 @@ export function buildConcatFfmpegArgs(params: {
   if (assPath !== null) {
     const escapedAss = escapeFfmpegFilterPath(assPath);
     const fontsPart = fontsDir ? `:fontsdir=${escapeFfmpegFilterPath(fontsDir)}` : "";
-    args.push("-vf", `ass=${escapedAss}${fontsPart}`, "-c:v", videoCodec, "-pix_fmt", "yuv420p", "-c:a", "copy");
+    args.push("-vf", `ass=${escapedAss}${fontsPart}`, "-c:v", videoCodec, ...resolveVideoBitrateArgs(width, height), "-pix_fmt", "yuv420p", "-c:a", "copy");
+  } else if (forceReencode) {
+    args.push("-c:v", videoCodec, ...resolveVideoBitrateArgs(width, height), "-pix_fmt", "yuv420p", "-c:a", "copy");
   } else {
     args.push("-c", "copy");
   }
@@ -553,19 +683,22 @@ async function runWithCodecFallback(
   ffmpegPath: string,
   preferredCodec: "h264_mf" | "libopenh264",
   makeArgs: (codec: "h264_mf" | "libopenh264") => string[],
-  options: { cwd: string; signal?: AbortSignal },
+  options: { cwd: string; signal?: AbortSignal; partialOutputPath?: string; allowFallback?: boolean },
 ): Promise<{ ok: boolean; codecUsed: "h264_mf" | "libopenh264"; stderr: string }> {
   if (options.signal?.aborted) {
     return { ok: false, codecUsed: preferredCodec, stderr: "导出已取消。" };
   }
-  const first = await executor(ffmpegPath, makeArgs(preferredCodec), options);
+  const first = await executor(ffmpegPath, makeArgs(preferredCodec), { cwd: options.cwd, signal: options.signal });
   if (first.ok) return { ok: true, codecUsed: preferredCodec, stderr: first.stderr };
   // D3-06: 已被用户取消时直接早退，绝不白跑二次回退编码 libopenh264。
   if (options.signal?.aborted) {
     return { ok: false, codecUsed: preferredCodec, stderr: first.stderr || "导出已取消。" };
   }
-  if (preferredCodec === "h264_mf") {
-    const second = await executor(ffmpegPath, makeArgs("libopenh264"), options);
+  if (preferredCodec === "h264_mf" && options.allowFallback !== false) {
+    if (options.partialOutputPath) {
+      await rm(options.partialOutputPath, { force: true }).catch(() => undefined);
+    }
+    const second = await executor(ffmpegPath, makeArgs("libopenh264"), { cwd: options.cwd, signal: options.signal });
     if (second.ok) return { ok: true, codecUsed: "libopenh264", stderr: second.stderr };
     return { ok: false, codecUsed: "libopenh264", stderr: `${first.stderr}\n[fallback libopenh264]: ${second.stderr}`.trim() };
   }
@@ -616,87 +749,119 @@ export async function runFfmpegMp4Pipeline(params: {
   }
 
   const partsDir = path.join(stagingDir, ".ffmpeg-parts");
+  const outputMp4Path = path.join(stagingDir, "成片粗剪.mp4");
   await mkdir(partsDir, { recursive: true });
 
+  let succeeded = false;
   const normalizedPartPaths: string[] = [];
   let activeCodec: "h264_mf" | "libopenh264" = "h264_mf";
+  let firstSegmentCodec: "h264_mf" | "libopenh264" | null = null;
+  let mixedCodecs = false;
 
-  for (const [index, clip] of clips.entries()) {
-    if (signal?.aborted) {
-      await rm(partsDir, { recursive: true, force: true }).catch(() => undefined);
-      return { ok: false, outputMp4Path: null, codecUsed: null, errorMessage: "导出已取消。" };
-    }
-    const resolvedClip: ExportPlanClip =
-      clip.clipType === "video" && clip.stagedMediaAbsolutePath !== null && clip.hasAudioStream === undefined
-        ? { ...clip, hasAudioStream: probeMediaHasAudioStream(clip.stagedMediaAbsolutePath) }
-        : clip;
-    // 彻底隔绝用户输入进入临时分段文件名：始终使用纯数字序号命名（001.mp4、002.mp4…）。
-    const partPath = path.join(partsDir, `${String(index + 1).padStart(3, "0")}.mp4`);
-    assertPartPathInsidePartsDir(partsDir, partPath);
-    const step = await runWithCodecFallback(
-      executor,
-      ffmpegPath,
-      activeCodec,
-      (codec) => buildSegmentFfmpegArgs({ clip: resolvedClip, outputPath: partPath, width, height, fps, videoCodec: codec }),
-      { cwd: stagingDir, signal },
-    );
-    if (!step.ok) {
+  try {
+    for (const [index, clip] of clips.entries()) {
       if (signal?.aborted) {
-        await rm(partsDir, { recursive: true, force: true }).catch(() => undefined);
         return { ok: false, outputMp4Path: null, codecUsed: null, errorMessage: "导出已取消。" };
       }
-      return { ok: false, outputMp4Path: null, codecUsed: step.codecUsed, errorMessage: `片段 ${clip.order} 规格统一失败：${step.stderr || "未知编码错误"}` };
-    }
-    activeCodec = step.codecUsed;
-    normalizedPartPaths.push(partPath);
-  }
-
-  if (signal?.aborted) {
-    await rm(partsDir, { recursive: true, force: true }).catch(() => undefined);
-    return { ok: false, outputMp4Path: null, codecUsed: null, errorMessage: "导出已取消。" };
-  }
-
-  const concatListPath = path.join(partsDir, "concat.txt");
-  const concatBody = buildSafeConcatList(partsDir, normalizedPartPaths);
-  await writeFile(concatListPath, concatBody, "utf8");
-
-  // 双保险字幕烧录：将 ASS 复制到 partsDir/subtitles.ass，并在 cwd=partsDir 下传入纯 ASCII 相对路径，
-  // 彻底免疫含单引号、分号、中文或空格的任意 Windows 项目路径。
-  let burnAssArg: string | null = null;
-  if (assPath !== null) {
-    const stagedAssPath = path.join(partsDir, "subtitles.ass");
-    try {
-      if (path.resolve(assPath) !== path.resolve(stagedAssPath)) {
-        await copyFile(assPath, stagedAssPath);
+      const resolvedClip: ExportPlanClip =
+        clip.clipType === "video" && clip.stagedMediaAbsolutePath !== null && clip.hasAudioStream === undefined
+          ? { ...clip, hasAudioStream: probeMediaHasAudioStream(clip.stagedMediaAbsolutePath) }
+          : clip;
+      // 彻底隔绝用户输入进入临时分段文件名：始终使用纯数字序号命名（001.mp4、002.mp4…）。
+      const partPath = path.join(partsDir, `${String(index + 1).padStart(3, "0")}.mp4`);
+      assertPartPathInsidePartsDir(partsDir, partPath);
+      const step = await runWithCodecFallback(
+        executor,
+        ffmpegPath,
+        activeCodec,
+        (codec) => buildSegmentFfmpegArgs({ clip: resolvedClip, outputPath: partPath, width, height, fps, videoCodec: codec }),
+        { cwd: stagingDir, signal, partialOutputPath: partPath },
+      );
+      if (!step.ok) {
+        if (signal?.aborted) {
+          return { ok: false, outputMp4Path: null, codecUsed: null, errorMessage: "导出已取消。" };
+        }
+        return {
+          ok: false,
+          outputMp4Path: null,
+          codecUsed: step.codecUsed,
+          errorMessage: `片段 ${clip.order} 规格统一失败：${formatFfmpegErrorDetail(step.stderr, "未知编码错误")}`,
+        };
       }
-    } catch {
-      await rm(partsDir, { recursive: true, force: true }).catch(() => undefined);
-      return { ok: false, outputMp4Path: null, codecUsed: activeCodec, errorMessage: "无法读取字幕文件用于烧录。" };
+      if (firstSegmentCodec === null) firstSegmentCodec = step.codecUsed;
+      else if (firstSegmentCodec !== step.codecUsed) mixedCodecs = true;
+      activeCodec = step.codecUsed;
+      normalizedPartPaths.push(partPath);
     }
-    burnAssArg = "subtitles.ass";
-  }
 
-  const outputMp4Path = path.join(stagingDir, "成片粗剪.mp4");
-  const concatRes = await runWithCodecFallback(
-    executor,
-    ffmpegPath,
-    activeCodec,
-    (codec) => buildConcatFfmpegArgs({ concatListPath: "concat.txt", outputMp4Path, assPath: burnAssArg, fontsDir, videoCodec: codec }),
-    { cwd: partsDir, signal },
-  );
-  if (!concatRes.ok) {
     if (signal?.aborted) {
-      await rm(partsDir, { recursive: true, force: true }).catch(() => undefined);
       return { ok: false, outputMp4Path: null, codecUsed: null, errorMessage: "导出已取消。" };
     }
-    return { ok: false, outputMp4Path: null, codecUsed: concatRes.codecUsed, errorMessage: `成片拼接或字幕烧录失败：${concatRes.stderr || "未知错误"}` };
-  }
-  if (!existsSync(outputMp4Path) || statSync(outputMp4Path).size <= 0) {
-    return { ok: false, outputMp4Path: null, codecUsed: concatRes.codecUsed, errorMessage: "FFmpeg 执行完成但未产出有效的 MP4 文件。" };
-  }
 
-  // I-3：成片 MP4 落盘验真后立刻清掉临时分段目录 .ffmpeg-parts/。
-  await rm(partsDir, { recursive: true, force: true }).catch(() => undefined);
+    const concatListPath = path.join(partsDir, "concat.txt");
+    const concatBody = buildSafeConcatList(partsDir, normalizedPartPaths);
+    await writeFile(concatListPath, concatBody, "utf8");
 
-  return { ok: true, outputMp4Path, codecUsed: concatRes.codecUsed };
+    // 双保险字幕烧录：将 ASS 复制到 partsDir/subtitles.ass，并在 cwd=partsDir 下传入纯 ASCII 相对路径，
+    // 彻底免疫含单引号、分号、中文或空格的任意 Windows 项目路径。
+    let burnAssArg: string | null = null;
+    if (assPath !== null) {
+      const stagedAssPath = path.join(partsDir, "subtitles.ass");
+      try {
+        if (path.resolve(assPath) !== path.resolve(stagedAssPath)) {
+          await copyFile(assPath, stagedAssPath);
+        }
+      } catch {
+        return { ok: false, outputMp4Path: null, codecUsed: activeCodec, errorMessage: "无法读取字幕文件用于烧录。" };
+      }
+      burnAssArg = "subtitles.ass";
+    }
+
+    const needReencode = burnAssArg !== null || mixedCodecs;
+    const concatPreferredCodec = mixedCodecs ? "libopenh264" : activeCodec;
+    const concatRes = await runWithCodecFallback(
+      executor,
+      ffmpegPath,
+      concatPreferredCodec,
+      (codec) => buildConcatFfmpegArgs({
+        concatListPath: "concat.txt",
+        outputMp4Path,
+        assPath: burnAssArg,
+        fontsDir,
+        videoCodec: codec,
+        width,
+        height,
+        forceReencode: mixedCodecs && burnAssArg === null,
+      }),
+      {
+        cwd: partsDir,
+        signal,
+        partialOutputPath: outputMp4Path,
+        allowFallback: needReencode,
+      },
+    );
+    if (!concatRes.ok) {
+      if (signal?.aborted) {
+        return { ok: false, outputMp4Path: null, codecUsed: null, errorMessage: "导出已取消。" };
+      }
+      return {
+        ok: false,
+        outputMp4Path: null,
+        codecUsed: concatRes.codecUsed,
+        errorMessage: `成片拼接或字幕烧录失败：${formatFfmpegErrorDetail(concatRes.stderr, "未知错误")}`,
+      };
+    }
+    if (!existsSync(outputMp4Path) || statSync(outputMp4Path).size <= 0) {
+      return { ok: false, outputMp4Path: null, codecUsed: concatRes.codecUsed, errorMessage: "FFmpeg 执行完成但未产出有效的 MP4 文件。" };
+    }
+
+    succeeded = true;
+    return { ok: true, outputMp4Path, codecUsed: concatRes.codecUsed };
+  } finally {
+    // I-3：无论成功、失败或取消，一律清理临时分段目录 .ffmpeg-parts/；失败时同步清除半成品输出文件。
+    await rm(partsDir, { recursive: true, force: true }).catch(() => undefined);
+    if (!succeeded) {
+      await rm(outputMp4Path, { force: true }).catch(() => undefined);
+    }
+  }
 }

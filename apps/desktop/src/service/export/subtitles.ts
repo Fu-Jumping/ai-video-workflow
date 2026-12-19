@@ -73,6 +73,7 @@ export function buildExportSubtitleCues(
   const cues: ExportSubtitleCue[] = [];
   for (const sub of subtitles) {
     if (sub.anchorUsageId === null || sub.obsoleteReason !== undefined) continue;
+    if (sub.primaryText.trim().length === 0 && sub.secondaryText.trim().length === 0) continue;
     const clip = clipByUsageId.get(sub.anchorUsageId);
     if (clip === undefined || clip.effectiveSeconds <= 0) continue;
 
@@ -125,7 +126,7 @@ function formatAssTimestamp(seconds: number): string {
 export const BUNDLED_SUBTITLE_FONT_FAMILY = "Noto Sans CJK SC";
 
 function escapeAssText(text: string): string {
-  return text.replace(/\\/gu, "\\\\").replace(/\{/gu, "\\{").replace(/\}/gu, "\\}");
+  return text.replace(/\\(?=[Nnh])/gu, "\\\u2060").replace(/\{/gu, "\\{").replace(/\}/gu, "\\}");
 }
 
 /**
@@ -266,16 +267,18 @@ export function renderAss(cues: ExportSubtitleCue[], aspectRatio = "16:9"): stri
     const primaryWrapped = wrapMultilineSubtitle(cue.primaryText, primaryMaxWidth)
       .map(escapeAssText)
       .join("\\N");
+    const secondaryWrappedLines = cue.secondaryText.trim().length > 0
+      ? wrapMultilineSubtitle(cue.secondaryText, secondaryMaxWidth).map(escapeAssText)
+      : [];
+    const dynamicPrimaryMarginV = secondaryWrappedLines.length > 0
+      ? secondaryMarginV + secondaryWrappedLines.length * Math.round(secondaryFontSize * 1.28) + 14
+      : secondaryMarginV;
     if (primaryWrapped.length > 0) {
-      lines.push(`Dialogue: 1,${start},${end},PrimaryLang,${speaker},0,0,0,,${primaryWrapped}`);
+      lines.push(`Dialogue: 1,${start},${end},PrimaryLang,${speaker},0,0,${dynamicPrimaryMarginV},,${primaryWrapped}`);
     }
-    if (cue.secondaryText.trim().length > 0) {
-      const secondaryWrapped = wrapMultilineSubtitle(cue.secondaryText, secondaryMaxWidth)
-        .map(escapeAssText)
-        .join("\\N");
-      if (secondaryWrapped.length > 0) {
-        lines.push(`Dialogue: 0,${start},${end},SecondaryLang,${speaker},0,0,0,,${secondaryWrapped}`);
-      }
+    if (secondaryWrappedLines.length > 0) {
+      const secondaryWrapped = secondaryWrappedLines.join("\\N");
+      lines.push(`Dialogue: 0,${start},${end},SecondaryLang,${speaker},0,0,0,,${secondaryWrapped}`);
     }
   }
   lines.push("");

@@ -62,11 +62,23 @@ export async function handleSettingsRoutes(ctx: RouteContext): Promise<boolean> 
       writeInvalidInput(res, `入参不符合要求：${parsed.error.issues.map((issue) => issue.message).join("；")}`);
       return true;
     }
-    const result = await probeConfiguredFfmpeg({
-      path: parsed.data.path,
-      configuredPath: session.settings.externalFfmpegPath(),
-    });
-    writeJson(res, 200, { ok: true, data: result });
+    const abortController = new AbortController();
+    const onResponseClose = (): void => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    };
+    res.once("close", onResponseClose);
+    try {
+      const result = await probeConfiguredFfmpeg({
+        path: parsed.data.path,
+        configuredPath: session.settings.externalFfmpegPath(),
+        signal: abortController.signal,
+      });
+      writeJson(res, 200, { ok: true, data: result });
+    } finally {
+      res.off("close", onResponseClose);
+    }
     return true;
   }
 

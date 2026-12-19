@@ -286,7 +286,7 @@ class ManagedServiceChild implements ServiceChildHandle {
     return new Promise<{ ready: ServiceChildReadyMessage; child: ChildProcess }>((resolve, reject) => {
       const timer = setTimeout(() => {
         cleanup();
-        void this.killChildAwait();
+        void this.killChildAwait(child);
         reject(new Error(`服务子进程就绪超时（${this.readyTimeoutMs}ms）：未收到端口回报`));
       }, this.readyTimeoutMs);
       const onMessage = (message: unknown): void => {
@@ -296,7 +296,7 @@ class ManagedServiceChild implements ServiceChildHandle {
           resolve({ ready, child });
         } else if ((message as { type?: string } | null)?.type === SERVICE_CHILD_ERROR) {
           cleanup();
-          void this.killChildAwait();
+          void this.killChildAwait(child);
           const rawMessage = (message as { message?: string }).message ?? "未知原因";
           reject(new Error(formatChildStartupFailure(rawMessage, stderrSnippet, configuredPort)));
         }
@@ -456,10 +456,10 @@ class ManagedServiceChild implements ServiceChildHandle {
     this.options.onExit?.({ code, signal, restartScheduled: false, uptimeMs });
   }
 
-  private async killChildAwait(): Promise<void> {
-    const child = this.childProcess;
+  private async killChildAwait(targetChild: ChildProcess | null = this.childProcess): Promise<void> {
+    const child = targetChild;
     if (child === null || child.exitCode !== null) {
-      this.childProcess = null;
+      if (this.childProcess === child) this.childProcess = null;
       return;
     }
     try {
@@ -473,7 +473,9 @@ class ManagedServiceChild implements ServiceChildHandle {
       forceKill(child);
       await waitForExit(child, 3_000);
     }
-    this.childProcess = null;
+    if (this.childProcess === child) {
+      this.childProcess = null;
+    }
   }
 }
 

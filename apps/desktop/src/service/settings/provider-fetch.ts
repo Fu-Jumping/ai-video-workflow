@@ -60,6 +60,42 @@ export function assertAllowedProviderUrl(
   return checked.url;
 }
 
+function describeNetworkErrorCode(code: string): string | null {
+  if (code === "ECONNREFUSED") return "目标服务拒绝连接，请检查服务是否启动及端口是否正确。";
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "无法解析服务域名，请检查 API 地址与网络状态。";
+  if (code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT") return "连接服务超时，请稍后重试。";
+  if (code === "ECONNRESET" || code === "EPIPE") return "与服务商的连接被意外断开。";
+  if (code.startsWith("CERT_") || code.startsWith("ERR_TLS_") || code === "DEPTH_ZERO_SELF_SIGNED_CERT") {
+    return "HTTPS 安全证书校验失败。";
+  }
+  return null;
+}
+
+function extractNetworkErrorCode(error: unknown): string | null {
+  if (error === null || typeof error !== "object") return null;
+  const candidate = error as { code?: unknown; cause?: unknown; errors?: unknown };
+  if (typeof candidate.code === "string" && candidate.code.length > 0) {
+    return candidate.code;
+  }
+  if (Array.isArray(candidate.errors)) {
+    for (const inner of candidate.errors) {
+      const code = extractNetworkErrorCode(inner);
+      if (code !== null) return code;
+    }
+  }
+  if (candidate.cause !== undefined) {
+    return extractNetworkErrorCode(candidate.cause);
+  }
+  return null;
+}
+
+function formatByteLimitLabel(maxBytes: number): string {
+  if (maxBytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(maxBytes / 1024))} KB`;
+  }
+  return `${Math.round(maxBytes / (1024 * 1024))} MB`;
+}
+
 /**
  * 脱敏底层网络/协议错误：绝不将令牌、内嵌账号密码或原始 URL 透传至前端/日志。
  */
@@ -70,16 +106,10 @@ export function sanitizeProviderError(error: unknown): string {
   if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
     return "连接超时或请求已取消。";
   }
-  const causeCode = (error as { cause?: { code?: unknown }; code?: unknown } | null)?.cause?.code
-    ?? (error as { code?: unknown } | null)?.code;
-  if (typeof causeCode === "string") {
-    if (causeCode === "ECONNREFUSED") return "目标服务拒绝连接，请检查服务是否启动及端口是否正确。";
-    if (causeCode === "ENOTFOUND" || causeCode === "EAI_AGAIN") return "无法解析服务域名，请检查 API 地址与网络状态。";
-    if (causeCode === "ETIMEDOUT" || causeCode === "UND_ERR_CONNECT_TIMEOUT") return "连接服务超时，请稍后重试。";
-    if (causeCode === "ECONNRESET" || causeCode === "EPIPE") return "与服务商的连接被意外断开。";
-    if (causeCode.startsWith("CERT_") || causeCode.startsWith("ERR_TLS_") || causeCode === "DEPTH_ZERO_SELF_SIGNED_CERT") {
-      return "HTTPS 安全证书校验失败。";
-    }
+  const causeCode = extractNetworkErrorCode(error);
+  if (causeCode !== null) {
+    const described = describeNetworkErrorCode(causeCode);
+    if (described !== null) return described;
   }
   const raw = error instanceof Error ? error.message : String(error);
   const redacted = raw
@@ -105,7 +135,7 @@ function wrapStreamWithLimit(body: ReadableStream<Uint8Array>, maxBytes: number)
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel().catch(() => undefined);
-        controller.error(new ProviderFetchError("response-too-large", `供应商返回内容超过 ${Math.round(maxBytes / (1024 * 1024))} MB 上限，已中止读取。`));
+        controller.error(new ProviderFetchError("response-too-large", `供应商返回内容超过 ${formatByteLimitLabel(maxBytes)} 上限，已中止读取。`));
         return;
       }
       controller.enqueue(value);
@@ -124,7 +154,7 @@ async function checkContentLength(response: Response, maxBytes: number): Promise
   const parsed = Number(trimmed);
   if (Number.isFinite(parsed) && parsed > maxBytes) {
     await response.body?.cancel().catch(() => undefined);
-    throw new ProviderFetchError("response-too-large", `供应商返回内容超过 ${Math.round(maxBytes / (1024 * 1024))} MB 上限，已中止读取。`);
+    throw new ProviderFetchError("response-too-large", `供应商返回内容超过 ${formatByteLimitLabel(maxBytes)} 上限，已中止读取。`);
   }
 }
 
@@ -150,7 +180,7 @@ export async function readResponseTextBounded(
       await reader.cancel().catch(() => undefined);
       throw new ProviderFetchError(
         "response-too-large",
-        `供应商返回内容超过 ${Math.round(maxBytes / (1024 * 1024))} MB 上限，已中止读取。`,
+        `供应商返回内容超过 ${formatByteLimitLabel(maxBytes)} 上限，已中止读取。`,
       );
     }
     parts.push(decoder.decode(value, { stream: true }));
@@ -211,7 +241,7 @@ export function createProviderFetch(options: ProviderFetchOptions = {}): typeof 
       const shown = response.status > 0 ? `HTTP ${response.status}` : "HTTP 3xx";
       throw new ProviderFetchError(
         "redirect-refused",
-        `provider-redirect-refused: 连接未完成，目标返回了 ${shown} 重定向，已拒绝自动跳转以防凭据泄露。`,
+        `连接未完成，目标返回了 ${shown} 重定向，已拒绝自动跳转以防凭据泄露。`,
         response.status > 0 ? response.status : undefined,
       );
     }

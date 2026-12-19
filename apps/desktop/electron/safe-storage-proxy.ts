@@ -36,6 +36,7 @@ function parseBearer(header: string | undefined): string | null {
 }
 
 function writeJson(res: ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>): void {
+  if (res.writableEnded || res.destroyed) return;
   res.statusCode = status;
   res.setHeader("content-type", "application/json; charset=utf-8");
   if (extraHeaders) {
@@ -46,27 +47,74 @@ function writeJson(res: ServerResponse, status: number, body: unknown, extraHead
 
 class PayloadTooLargeError extends Error {}
 
+class RequestAbortedError extends Error {}
+
 function readLimitedJson(req: IncomingMessage, maxBodyBytes: number): Promise<unknown> {
   return new Promise((resolve, reject) => {
+    if (req.aborted || req.destroyed) {
+      reject(new RequestAbortedError("request-aborted"));
+      return;
+    }
     const chunks: Buffer[] = [];
     let total = 0;
-    req.on("data", (chunk: Buffer) => {
+    let settled = false;
+    const cleanup = (): void => {
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("error", onError);
+      req.off("aborted", onAborted);
+      req.off("close", onClose);
+    };
+    const finishResolve = (value: unknown): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+    const finishReject = (err: unknown): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const parseAccumulated = (): void => {
+      try {
+        finishResolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown);
+      } catch {
+        finishReject(new SyntaxError("invalid-json"));
+      }
+    };
+    const onData = (chunk: Buffer): void => {
+      if (settled) return;
       total += chunk.byteLength;
       if (total > maxBodyBytes) {
-        reject(new PayloadTooLargeError());
+        finishReject(new PayloadTooLargeError());
         req.destroy();
         return;
       }
       chunks.push(chunk);
-    });
-    req.on("end", () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown);
-      } catch {
-        reject(new SyntaxError("invalid-json"));
+    };
+    const onEnd = (): void => {
+      parseAccumulated();
+    };
+    const onError = (err: Error): void => {
+      finishReject(err);
+    };
+    const onAborted = (): void => {
+      finishReject(new RequestAbortedError("request-aborted"));
+    };
+    const onClose = (): void => {
+      if (!req.complete) {
+        finishReject(new RequestAbortedError("request-aborted"));
+      } else {
+        parseAccumulated();
       }
-    });
-    req.on("error", reject);
+    };
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("error", onError);
+    req.on("aborted", onAborted);
+    req.on("close", onClose);
   });
 }
 
@@ -120,6 +168,9 @@ export async function startSafeStorageProxy(options: SafeStorageProxyOptions): P
         } catch (error: unknown) {
           if (error instanceof PayloadTooLargeError) {
             writeJson(res, 413, { ok: false, error: "payload-too-large" });
+            return;
+          }
+          if (error instanceof RequestAbortedError) {
             return;
           }
           writeJson(res, 400, { ok: false, error: "invalid-json" });

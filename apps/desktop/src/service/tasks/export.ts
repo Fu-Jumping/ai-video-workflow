@@ -130,7 +130,7 @@ export interface ExportDraftSuccess {
 
 export interface ExportDraftDegraded {
   generated: false;
-  degraded: true;
+  degraded: boolean;
   reason: string;
 }
 
@@ -349,9 +349,11 @@ function renderInstructions(
   if (jianying.generated) {
     lines.push("> 剪映草稿已由程序生成：「" + jianying.draftName + "」（" + jianying.draftDir + "）；本说明作对照备查。");
     lines.push("> 必做核对：打开剪映确认草稿存在并核对顺序、时长与素材；人工确认前产物按未验证对待。");
-  } else {
+  } else if (jianying.degraded) {
     lines.push("> ⚠️ 剪映草稿未生成，本包已降级为「跨平台交付包 + 本顺序说明」：请按下面步骤导入或手工搭建。");
     lines.push("> 降级原因：" + jianying.reason);
+  } else {
+    lines.push("> 剪映草稿：" + jianying.reason);
   }
   if (extraInfo.hasMp4) lines.push("> 直出成片 MP4：`成片粗剪.mp4` 已完成拼接与快启优化。");
   if (extraInfo.hasOtio) lines.push("> 跨平台工程：`成片时间线.otio` / `成片时间线.fcpxml` / `双语字幕.srt` / `双语字幕.ass`。");
@@ -421,15 +423,14 @@ function renderMissingNote(row: ExportSegmentRow): string {
   ].join("\n");
 }
 
-function renderMissingGapReport(rows: ExportSegmentRow[]): string {
-  const skipped = rows.filter((r) => r.view.selection.status === "missing" && r.view.clipType !== "intentional_still");
+function renderMissingGapReport(skippedRows: ExportSegmentRow[]): string {
   const lines = [
     "# 缺口清单（跳过缺片模式）",
     "",
     "以下片段在本次「跳过缺片仅拼已有视频」导出中被跳出成片流：",
     "",
   ];
-  for (const row of skipped) {
+  for (const row of skippedRows) {
     lines.push(`- 第 ${row.view.order} 段｜${row.view.shotKey ?? row.view.shotId}｜${row.skippedReason ?? "缺少可用视频"}`);
   }
   lines.push("");
@@ -622,6 +623,7 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
     // 计算成片时间线坐标与构造 ExportPlanClip（用于字幕、OTIO、FCP7XML 与 FFmpeg）。
     let timelineCursor = 0;
     const planClips: ExportPlanClip[] = [];
+    const skippedGapRows: ExportSegmentRow[] = [];
     for (const row of rows) {
       const view = row.view;
       const staged = stagedMediaPaths.get(view.usageId);
@@ -633,6 +635,7 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
         row.effectiveSeconds = null;
         row.startSeconds = null;
         row.endSeconds = null;
+        skippedGapRows.push(row);
         continue;
       }
 
@@ -748,9 +751,9 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
       assRel = assName;
     }
 
-    if (missingStrategy === "skip-missing" && missing > 0) {
+    if (missingStrategy === "skip-missing" && skippedGapRows.length > 0) {
       missingReportRel = "02_缺口清单.md";
-      await writeFile(path.join(stagingDir, missingReportRel), renderMissingGapReport(rows), "utf8");
+      await writeFile(path.join(stagingDir, missingReportRel), renderMissingGapReport(skippedGapRows), "utf8");
     }
 
     if (wantMp4) {
@@ -865,7 +868,7 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
     let jianying: ExportDraftSuccess | ExportDraftDegraded;
 
     if (!wantJianying) {
-      jianying = { generated: false, degraded: true, reason: "本次未勾选 Windows 剪映草稿导出路线。" };
+      jianying = { generated: false, degraded: false, reason: "本次未勾选 Windows 剪映草稿导出路线。" };
     } else {
       const skipped = [
         ...rows

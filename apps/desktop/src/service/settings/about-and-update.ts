@@ -13,7 +13,10 @@ import {
   type FfmpegExecutor,
   type FfmpegProbeResult,
 } from "../export/ffmpeg-runner.js";
+import { classifyProviderHost } from "./provider-address.js";
 import { createProviderFetch, readResponseTextBounded, sanitizeProviderError } from "./provider-fetch.js";
+
+declare const __AVW_DESKTOP_VERSION__: string | undefined;
 
 export const OFFICIAL_FFMPEG_NOTICE = "This software uses libraries from the FFmpeg project under the LGPLv2.1.";
 export const UPDATE_CHECK_ENV_VAR = "AVW_DESKTOP_UPDATE_URL";
@@ -152,6 +155,9 @@ export interface UpdateCheckResult {
 
 export function resolveDesktopVersion(override?: string): string {
   if (override && override.trim().length > 0) return override.trim();
+  if (typeof __AVW_DESKTOP_VERSION__ === "string" && __AVW_DESKTOP_VERSION__.trim().length > 0) {
+    return __AVW_DESKTOP_VERSION__.trim();
+  }
   const candidates = [
     path.resolve(import.meta.dirname, "..", "..", "..", "package.json"),
     path.resolve(import.meta.dirname, "..", "..", "package.json"),
@@ -173,12 +179,18 @@ export function resolveDesktopVersion(override?: string): string {
 }
 
 function defaultSearchRoots(): string[] {
-  return [
-    process.cwd(),
+  const roots: string[] = [];
+  if (process.resourcesPath) {
+    roots.push(process.resourcesPath);
+  }
+  roots.push(
     path.resolve(import.meta.dirname, "..", "..", ".."),
     path.resolve(import.meta.dirname, "..", "..", "..", ".."),
-    ...(process.resourcesPath ? [process.resourcesPath] : []),
-  ];
+  );
+  if (!process.resourcesPath) {
+    roots.push(process.cwd());
+  }
+  return roots;
 }
 
 export function resolveLicensesDirectory(searchRoots?: string[]): string | null {
@@ -328,7 +340,7 @@ export async function probeConfiguredFfmpeg(options: {
 
 function parseSemverParts(raw: string): [number, number, number, string] | null {
   const cleaned = raw.trim().replace(/^v/iu, "");
-  const match = cleaned.match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/u);
+  const match = cleaned.match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u);
   if (!match) return null;
   return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] ?? ""];
 }
@@ -341,14 +353,29 @@ export function compareSemverVersions(candidate: string, current: string): numbe
     const diff = (a[i] as number) - (b[i] as number);
     if (diff !== 0) return diff > 0 ? 1 : -1;
   }
+  if (a[3] === "" && b[3] === "") return 0;
   if (a[3] === "" && b[3] !== "") return 1;
   if (a[3] !== "" && b[3] === "") return -1;
-  return a[3].localeCompare(b[3]);
-}
-
-function isLoopbackHost(hostname: string): boolean {
-  const normalized = hostname.replace(/^\[|\]$/gu, "").toLowerCase();
-  return normalized === "127.0.0.1" || normalized === "localhost" || normalized === "::1";
+  // 按 SemVer 2.0.0 §11.4 逐段比较预发布标识（纯数字按数值比较，数字优先级低于非数字）。
+  const partsA = a[3].split(".");
+  const partsB = b[3].split(".");
+  const commonLen = Math.min(partsA.length, partsB.length);
+  for (let i = 0; i < commonLen; i += 1) {
+    const idA = partsA[i]!;
+    const idB = partsB[i]!;
+    if (idA === idB) continue;
+    const isNumA = /^\d+$/u.test(idA);
+    const isNumB = /^\d+$/u.test(idB);
+    if (isNumA && isNumB) {
+      const diff = Number(idA) - Number(idB);
+      if (diff !== 0) return diff > 0 ? 1 : -1;
+      continue;
+    }
+    if (isNumA !== isNumB) return isNumA ? -1 : 1;
+    return idA < idB ? -1 : 1;
+  }
+  if (partsA.length === partsB.length) return 0;
+  return partsA.length > partsB.length ? 1 : -1;
 }
 
 function sanitizeHttpDownloadUrl(
@@ -363,10 +390,21 @@ function sanitizeHttpDownloadUrl(
     if (parsed.username !== "" || parsed.password !== "" || !parsed.hostname) {
       return null;
     }
-    if (parsed.protocol === "https:") {
-      return parsed.href;
+    const labels = parsed.hostname.toLowerCase().replace(/\.$/u, "").split(".");
+    if (labels.some((label) => label.startsWith("xn--"))) {
+      return null;
     }
-    if (parsed.protocol === "http:" && options.allowLoopbackHttp === true && isLoopbackHost(parsed.hostname)) {
+    const hostCategory = classifyProviderHost(parsed.hostname);
+    if (hostCategory === "forbidden" || hostCategory === "lan") {
+      return null;
+    }
+    if (hostCategory === "loopback") {
+      if (options.allowLoopbackHttp === true && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
+        return parsed.href;
+      }
+      return null;
+    }
+    if (parsed.protocol === "https:") {
       return parsed.href;
     }
     return null;
@@ -404,8 +442,13 @@ export async function checkForAppUpdates(options: {
   }
 
   try {
+    const parsedTargetUrl = new URL(targetUrl);
+    const defaultFeedUrl = new URL(DEFAULT_UPDATE_FEED_URL);
+    const isDefaultGithubReleases =
+      parsedTargetUrl.origin === defaultFeedUrl.origin &&
+      parsedTargetUrl.pathname === defaultFeedUrl.pathname;
     const guardedFetch = createProviderFetch({
-      baseUrl: targetUrl,
+      baseUrl: parsedTargetUrl.origin,
       timeoutMs: 8000,
       maxResponseBytes: MAX_UPDATE_FEED_BYTES,
       allowInsecureLan: false,
@@ -420,6 +463,32 @@ export async function checkForAppUpdates(options: {
     });
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
+      if (response.status === 404 && isDefaultGithubReleases) {
+        return {
+          ok: true,
+          checkedAt,
+          currentVersion,
+          hasUpdate: false,
+          latestVersion: null,
+          downloadUrl: null,
+          releaseNotes: null,
+          publishedAt: null,
+          message: "当前仓库暂未公开发布正式版本，当前已是最新版本。",
+        };
+      }
+      if (response.status === 403 || response.status === 429) {
+        return {
+          ok: false,
+          checkedAt,
+          currentVersion,
+          hasUpdate: false,
+          latestVersion: null,
+          downloadUrl: null,
+          releaseNotes: null,
+          publishedAt: null,
+          message: `检查更新触发接口限流（HTTP ${response.status}），请稍后再试或前往发布页手动查看。`,
+        };
+      }
       return {
         ok: false,
         checkedAt,
@@ -478,7 +547,7 @@ export async function checkForAppUpdates(options: {
       };
     }
 
-    const downloadUrl = sanitizeHttpDownloadUrl(parsed.downloadUrl ?? parsed.html_url ?? parsed.url, {
+    const downloadUrl = sanitizeHttpDownloadUrl(parsed.downloadUrl ?? parsed.html_url, {
       allowLoopbackHttp,
     });
     const rawNotes = typeof parsed.releaseNotes === "string"

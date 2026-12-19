@@ -77,7 +77,9 @@ function errorToMessage(error: unknown): string {
 }
 
 const DEFAULT_BRIDGE_TIMEOUT_MS = 30_000;
+const HEALTH_PROBE_TIMEOUT_MS = 3_000;
 const PROJECT_CREATE_BRIDGE_TIMEOUT_MS = 60_000;
+const COVER_GENERATE_BRIDGE_TIMEOUT_MS = 195_000;
 const DREAMINA_AUTH_WAIT_MIN_TIMEOUT_MS = 90_000;
 const DREAMINA_AUTH_WAIT_MAX_TIMEOUT_MS = 315_000;
 const DREAMINA_AUTH_WAIT_DEFAULT_SECONDS = 60;
@@ -85,6 +87,7 @@ const DREAMINA_AUTH_WAIT_DEFAULT_SECONDS = 60;
 /**
  * 按端点解析桥接代理超时上限（U1-05）：
  * - `/api/extensions/generation/dreamina/auth/wait` 跟随请求体 timeoutSeconds 放宽到 [90s, 315s]；
+ * - `/api/publish/cover/generate` 放宽到 195s 以匹配服务端单任务等待窗口（180s）；
  * - `/api/project/create` 放宽到 60s 以配合前端 45s 守卫；
  * - 其余端点维持 30s。
  */
@@ -103,6 +106,9 @@ export function resolveBridgeRequestTimeoutMs(apiPath: string, body?: unknown): 
       DREAMINA_AUTH_WAIT_MAX_TIMEOUT_MS,
       Math.max(DREAMINA_AUTH_WAIT_MIN_TIMEOUT_MS, Math.round((rawTimeoutSeconds + 15) * 1000)),
     );
+  }
+  if (pathname === "/api/publish/cover/generate") {
+    return COVER_GENERATE_BRIDGE_TIMEOUT_MS;
   }
   if (pathname === "/api/project/create") {
     return PROJECT_CREATE_BRIDGE_TIMEOUT_MS;
@@ -141,7 +147,9 @@ export async function startShellBridge(options: ShellBridgeOptions = {}): Promis
   const getStatus = async (): Promise<DesktopStatus> => {
     let health: DesktopStatus["health"];
     try {
-      const res = await fetch(`http://127.0.0.1:${service.port}/api/health`);
+      const res = await fetch(`http://127.0.0.1:${service.port}/api/health`, {
+        signal: AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS),
+      });
       health = res.ok
         ? { ok: true, service: "avw-desktop" }
         : { ok: false, error: `HTTP ${res.status}` };

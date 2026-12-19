@@ -46,6 +46,7 @@ export function writeJson(
   body: unknown,
   extraHeaders?: Record<string, string>,
 ): void {
+  if (res.writableEnded || res.destroyed) return;
   res.statusCode = status;
   res.setHeader("content-type", "application/json; charset=utf-8");
   if (extraHeaders) {
