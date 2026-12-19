@@ -514,9 +514,21 @@ function renderShotHub(
   const contentStoryboards = contentStoryboardLinksForShot(shotId, allSourceFiles);
   const shotMedia = shotMediaRecords(shotId, mediaDisplay);
   const hasShotMediaRecords = shotMedia.keyframes.length + shotMedia.videos.length > 0;
-  const shotHasContentTree = contentTreeEntries(allSourceFiles).some((entry) => entry.shotId === shotId);
+  const contentPathsForShot = new Set(
+    contentTreeEntries(allSourceFiles)
+      .filter((entry) => entry.shotId === shotId)
+      .map((entry) => entry.sourcePath)
+  );
+  const shotHasContentTree = contentPathsForShot.size > 0;
+  const shotHasDeclaredKeyframes = allSourceFiles.some(
+    (file) =>
+      (file.shotId === shotId || contentPathsForShot.has(file.sourcePath)) &&
+      (file.keyframeIds?.length ?? 0) > 0
+  );
   const imagePromptFiles = filesForKind(shotFiles, "image-prompt");
-  const noKeyframeExpected = keyframeMode === "skip" || keyframeMode === "on_demand" || shotHasContentTree;
+  const noKeyframeExpected =
+    keyframeMode === "skip" ||
+    (!shotHasDeclaredKeyframes && (shotHasContentTree || keyframeMode === "on_demand"));
   const emptyKeyframeLabel = keyframeMode === "skip" ? "已跳过" : noKeyframeExpected ? "无独立关键帧" : "缺失";
   // 旧格式项目（没有内容树、没有素材记录）不追加任何媒体行，页面保持原样。
   const showShotMedia = mediaDisplay !== undefined && (hasShotMediaRecords || shotHasContentTree);

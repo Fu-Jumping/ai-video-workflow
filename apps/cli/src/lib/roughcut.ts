@@ -17,6 +17,7 @@ import {
 import { orderedShots } from "./content-assemble.js";
 import { mediaDurationSeconds } from "./media-duration.js";
 import {
+  candidateMediaDirectory,
   listMediaRecords,
   mediaIdentityCanonicalKey,
   mediaOutputDirectory,
@@ -498,9 +499,10 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
         await fs.copy(source, path.join(segmentDir, row.videoFile));
         copiedFiles.push(row.videoFile);
       } else {
+        const expectedDir = candidate ? candidateMediaDirectory(identity, candidate) : mediaOutputDirectory(identity);
         issues.push({
           code: "media-pack-conflict",
-          message: "镜头「" + row.shotKey + "」的选用文件「" + row.videoFile + "」在项目里不存在（" + mediaOutputDirectory(identity) + "）；片段目录已建并写入缺文件说明。",
+          message: "镜头「" + row.shotKey + "」的选用文件「" + row.videoFile + "」在项目里不存在（" + expectedDir + "）；片段目录已建并写入缺文件说明。",
           path: segment.directoryName
         });
       }

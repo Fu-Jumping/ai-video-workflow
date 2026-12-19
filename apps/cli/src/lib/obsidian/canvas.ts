@@ -17,6 +17,7 @@ import {
 } from "./routes.js";
 import type { ObsidianGeneratedFile, ObsidianSourceFile } from "./types.js";
 import type { KeyframeMode } from "../types.js";
+import { shotIdFromDirectory } from "../content-tree.js";
 import { formatReferenceAssets } from "../reference-assets.js";
 import type { ReferenceAssetToken } from "../reference-assets.js";
 
@@ -356,8 +357,24 @@ export function renderShotReviewCanvases(
       edgeLabel: "审阅起点 / 画面"
     });
     if (imagePrompts.length === 0) {
-      const isContentTreeShot = shotFiles.some((file) => file.sourcePath.startsWith("内容/"));
-      const noKeyframeExpected = keyframeMode === "skip" || keyframeMode === "on_demand" || isContentTreeShot;
+      const contentPathsForShot = new Set(
+        sourceFiles
+          .filter((file) => {
+            if (!file.sourcePath.startsWith("内容/")) return false;
+            const segments = file.sourcePath.split("/");
+            return Boolean(segments[3]) && shotIdFromDirectory(segments[3]!) === shotId;
+          })
+          .map((file) => file.sourcePath)
+      );
+      const isContentTreeShot = contentPathsForShot.size > 0;
+      const shotHasDeclaredKeyframes = sourceFiles.some(
+        (file) =>
+          (file.shotId === shotId || contentPathsForShot.has(file.sourcePath)) &&
+          (file.keyframeIds?.length ?? 0) > 0
+      );
+      const noKeyframeExpected =
+        keyframeMode === "skip" ||
+        (!shotHasDeclaredKeyframes && (isContentTreeShot || keyframeMode === "on_demand"));
       const missingText =
         keyframeMode === "skip"
           ? `${shotId} 已跳过图片提示词`

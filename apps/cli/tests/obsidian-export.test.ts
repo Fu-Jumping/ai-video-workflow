@@ -1439,6 +1439,37 @@ describe("Obsidian 带标题路径、插镜排序、单文件关键帧与 D63 �
     expect(zeroKfShotHub).toContain("图片提示词：无独立关键帧");
     expect(zeroKfShotHub).not.toContain("图片提示词：缺失");
 
+    // P2-2 回归：内容树 all 模式下，已在分镜声明关键帧但未组装 Step 4 的镜头仍须提示缺失（不误标无独立关键帧）。
+    const declaredShotHub = zeroKfDashboards.find((file) => file.vaultPath === "02_按镜头联查/单镜头/shot-007a.md")?.content ?? "";
+    expect(declaredShotHub).toContain("图片提示词：缺失");
+    expect(declaredShotHub).not.toContain("图片提示词：无独立关键帧");
+
+    // 多文件分镜（分镜-01.md 的 file.shotId 为 undefined）声明关键帧同样必须识别。
+    const multiFileSources = [
+      ...mockSourceFiles,
+      {
+        sourcePath: "内容/场-002_云上早市/镜头组-001_开摊/镜头-008_收摊/分镜-01.md",
+        sourceKind: "storyboard" as const,
+        step: 3,
+        title: "分镜-01",
+        headingTitle: "分镜-01",
+        shotGroupId: "group-001",
+        shotId: undefined,
+        referenceAssets: [],
+        keyframeIds: ["keyframe-01"]
+      }
+    ];
+    const multiDashboards = renderDashboardFiles("demo", multiFileSources, false, undefined, null, false, undefined, "all");
+    const shot8Hub = multiDashboards.find((file) => file.vaultPath === "02_按镜头联查/单镜头/shot-008.md")?.content ?? "";
+    expect(shot8Hub).toContain("图片提示词：缺失");
+    const multiCanvasesAll = renderShotReviewCanvases(multiFileSources, "all");
+    const canvas7aAll = multiCanvasesAll.find((file) => file.vaultPath.endsWith("shot-007a.canvas"))?.content ?? "";
+    const canvas8All = multiCanvasesAll.find((file) => file.vaultPath.endsWith("shot-008.canvas"))?.content ?? "";
+    const canvas7All = multiCanvasesAll.find((file) => file.vaultPath.endsWith("shot-007.canvas"))?.content ?? "";
+    expect(canvas7aAll).toContain("缺少图片提示词");
+    expect(canvas8All).toContain("缺少图片提示词");
+    expect(canvas7All).toContain("无独立关键帧");
+
     const canvases = renderShotReviewCanvases(mockSourceFiles, "skip");
     const canvas7 = canvases.find((file) => file.vaultPath.endsWith("shot-007.canvas"))?.content ?? "";
     expect(canvas7).toContain("已跳过图片提示词");

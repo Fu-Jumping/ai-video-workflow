@@ -223,6 +223,53 @@ describe("verify gate refactor", () => {
     expect(skipBadStep5.ok).toBe(false);
     expect(skipBadStep5.issues.some((i) => i.code === "invalid-step5-contract")).toBe(true);
 
+    // P1 回归：旧非内容树 skip 项目中，一镜补帧（hasStep4Files=true）时，另一 0 帧镜头不误报 missing-step3-step4-link。
+    await fs.writeFile(
+      path.join(skipRoot, "03_分镜脚本/镜头组-001/镜头-001.md"),
+      "# 镜头-001\n\n### 分镜 1\n\n固定镜头。\n\n[关键帧](../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(skipRoot, "03_分镜脚本/镜头组-001/镜头-002.md"),
+      "# 镜头-002\n\n### 分镜 1\n\n0 帧直出镜头。\n",
+      "utf8"
+    );
+    await fs.ensureDir(path.join(skipRoot, "04_图片提示词/镜头组-001"));
+    await fs.writeFile(
+      path.join(skipRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"),
+      [
+        "# 镜头-001 关键帧 01：图片提示词",
+        "",
+        "## 快速导读",
+        "",
+        "- 画面内容：静物。",
+        "",
+        "## 维护元信息",
+        "",
+        "- 镜头组：镜头组-001",
+        "- 镜头编号：镜头-001",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：起幅",
+        "",
+        "## 中文完整版本",
+        "",
+        "桌面静物。",
+        "",
+        "## 可复制提示词",
+        "",
+        "桌面静物。",
+        "避免：现代塑料。"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(skipRoot, "05_视频提示词/镜头组-001/镜头-002.md"),
+      validStep5FileContent(),
+      "utf8"
+    );
+    const mixedSkip = await verifyProject({ projectRoot: skipRoot, ide: "codex", pack: "official-ai-video" });
+    expect(mixedSkip.issues.filter((i) => i.code === "missing-step3-step4-link")).toEqual([]);
+
     // on_demand: placeholder Step 4 exempts MJ strict checks, but still checks forbidden text
     const onDemandRoot = await makeTempProject("avw-ondemand-");
     await writeMinimalProjectScaffold(onDemandRoot, {

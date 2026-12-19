@@ -397,12 +397,16 @@ describe("roughcut 插镜编号排序与自由草稿目录名安全化（F-P1-18
     expect(draftPlan.segments).toHaveLength(1);
     expect(draftPlan.segments[0]?.sourceAbsolutePath.replace(/\\/gu, "/")).toContain(frozenDir);
 
-    // 删除物理文件后，exportMediaPack 必须返回 ok:false 且记录缺文件 issue。
+    // 删除物理文件后，exportMediaPack 必须返回 ok:false 且记录缺文件 issue 与真实冻结目录路径。
     await fs.remove(path.join(projectRoot, ...frozenDir.split("/"), fileName));
     const missingOut = path.join(path.dirname(projectRoot), "pack-missing-file");
     const missingRes = await exportMediaPack(projectRoot, missingOut);
     expect(missingRes.ok).toBe(false);
     expect(missingRes.issues.some((issue) => issue.code === "media-pack-conflict")).toBe(true);
+    expect(missingRes.issues.map((issue) => issue.message).join("\n")).toContain(frozenDir);
+    const missingDraftPlan = await buildDraftPlan(projectRoot, "frozen-missing-draft");
+    // buildDraftPlan 时长探测失败时会跳过；直接用 row 指向缺失冻结目录场景也在 exportMediaPack 中已校验。
+    expect(missingDraftPlan.skipped.some((item) => item.shotKey.includes("镜头-001"))).toBe(true);
 
     // 既有镜头手改大序号（5）后新增镜头-002：新镜头必须排在既有镜头之后。
     const currentPlan = await readFile(projectRoot, ROUGH_CUT_PLAN_FILE);

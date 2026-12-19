@@ -1132,7 +1132,10 @@ async function verifyStep3Step4Traceability(
     }
     const linkedPaths = linkedStepFiles(shot.storyboard, 4);
     if (linkedPaths.length === 0) {
-      if (keyframeMode === "on_demand" && shot.imagePrompts.length === 0 && /按需|画布.*自生|无独立关键帧|无关键帧/u.test(content)) {
+      if (
+        (keyframeMode === "skip" && shot.imagePrompts.length === 0) ||
+        (keyframeMode === "on_demand" && shot.imagePrompts.length === 0 && /按需|画布.*自生|无独立关键帧|无关键帧/u.test(content))
+      ) {
         continue;
       }
       pushIssue(issues, {

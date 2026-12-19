@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { mp4VideoTrackSize } from "./media-duration.js";
 import { primaryMediaCandidate } from "./media-human-state.js";
-import { listMediaRecords, mediaIdentityCanonicalKey, mediaOutputDirectory, resolveMediaFilePath, videoPurpose, type MediaRecord } from "./media-records.js";
+import { candidateMediaDirectory, listMediaRecords, mediaIdentityCanonicalKey, mediaOutputDirectory, resolveMediaFilePath, videoPurpose, type MediaRecord } from "./media-records.js";
 import { checkRoughCutPlan, type RoughCutRow } from "./roughcut.js";
 import type { VerificationIssue } from "./types.js";
 
@@ -209,7 +209,8 @@ export async function buildDraftPlan(projectRoot: string, draftName?: string): P
       ? await resolveMediaFilePath(projectRoot, identity, candidate, record?.candidates ?? [])
       : path.join(projectRoot, mediaOutputDirectory(identity), row.videoFile);
     if (!absPath || !(await fs.pathExists(absPath))) {
-      skipped.push({ shotKey: row.shotKey, reason: "选用文件在项目里不存在（" + mediaOutputDirectory(identity) + "）" });
+      const expectedDir = candidate ? candidateMediaDirectory(identity, candidate) : mediaOutputDirectory(identity);
+      skipped.push({ shotKey: row.shotKey, reason: "选用文件在项目里不存在（" + expectedDir + "）" });
       issues.push({
         code: "jianying-draft-skip",
         message: "镜头「" + row.shotKey + "」的选用文件「" + row.videoFile + "」不存在，本轮跳过。",
