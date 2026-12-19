@@ -129,6 +129,9 @@ export async function createCliProjectDataSource(projectPath: string): Promise<C
         pendingProposals: snapshot.pendingProposals,
         pendingProposalSummaries: snapshot.pendingProposalSummaries,
         libtv: snapshot.libtv,
+        ...(snapshot.workflowProfile !== undefined ? { workflowProfile: snapshot.workflowProfile } : {}),
+        ...(snapshot.keyframeMode !== undefined ? { keyframeMode: snapshot.keyframeMode } : {}),
+        ...(snapshot.step4Skipped !== undefined ? { step4Skipped: snapshot.step4Skipped } : {}),
       };
     },
     getShotContext(shotId: string): ShotContext {

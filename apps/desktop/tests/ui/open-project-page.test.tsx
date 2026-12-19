@@ -242,7 +242,13 @@ it.each([
     render(<OpenProjectPage />);
 
     await triggerActionForTest(action, projectPath);
-    expect(stub.apiRequest).toHaveBeenCalledWith("POST", `/api/project/${action}`, { path: projectPath });
+    expect(stub.apiRequest).toHaveBeenCalledWith(
+      "POST",
+      `/api/project/${action}`,
+      action === "create"
+        ? { path: projectPath, starterMode: "idea", workflowProfile: "standard", keyframeMode: "on_demand" }
+        : { path: projectPath },
+    );
     expect(stub.apiRequest.mock.calls.filter(([m, u]) => m === "POST" && String(u).startsWith("/api/project/"))).toHaveLength(1);
     expect(screen.getByTestId(triggerId)).toHaveTextContent(busy);
     expect(screen.getByTestId(triggerId)).toBeDisabled();
@@ -307,10 +313,14 @@ it.each([
       expect(screen.getByTestId("open-error")).toHaveTextContent("打开超时");
     }
 
+    const expectedBody = (actName: "create" | "open", root: string) =>
+      actName === "create"
+        ? { path: root, starterMode: "idea", workflowProfile: "standard", keyframeMode: "on_demand" }
+        : { path: root };
     await triggerActionForTest(newer, rootB);
     expect(stub.apiRequest.mock.calls.filter(([m, u]) => m === "POST" && (u === "/api/project/open" || u === "/api/project/create"))).toEqual([
-      ["POST", `/api/project/${older}`, { path: rootA }],
-      ["POST", `/api/project/${newer}`, { path: rootB }],
+      ["POST", `/api/project/${older}`, expectedBody(older, rootA)],
+      ["POST", `/api/project/${newer}`, expectedBody(newer, rootB)],
     ]);
     expect(getOpenSummary()).toEqual(summaryB);
 
@@ -381,6 +391,8 @@ describe("打开项目页 · 新建作品弹窗", () => {
         path: "E:/新建/夜雨长街",
         projectName: "夜雨长街",
         starterMode: "script",
+        workflowProfile: "standard",
+        keyframeMode: "on_demand",
         initialScript: "第一场 夜 雨落青石街",
       });
     });
@@ -415,6 +427,8 @@ describe("打开项目页 · 新建作品弹窗", () => {
     await waitFor(() => expect(stub.apiRequest).toHaveBeenCalledWith("POST", "/api/project/create", {
       path: "/workspace/outline-film",
       starterMode: "outline",
+      workflowProfile: "standard",
+      keyframeMode: "on_demand",
     }));
     await waitFor(() => expect(window.location.hash).toBe("#/planning"));
   });

@@ -27,6 +27,7 @@ import {
   type ProjectConfigResetScope,
   type ProjectConfigView,
 } from "../lib/project-config-client.js";
+import { refreshShellStatus } from "../lib/shell-status.js";
 import "./project-config-roughcut.css";
 
 export type ProjectConfigTabId = "specs" | "style" | "image" | "video";
@@ -49,6 +50,8 @@ const FPS_OPTIONS = [24, 25, 30, 60] as const;
 interface ConfigDraft {
   aspectRatio: string;
   fps: number;
+  workflowProfile: "standard" | "agile";
+  keyframeMode: "all" | "on_demand" | "skip";
   researchStepEnabled: boolean;
   roughCutEnabled: boolean;
   imageModel: string;
@@ -68,6 +71,8 @@ function draftFromConfig(view: ProjectConfigView): ConfigDraft {
   return {
     aspectRatio: view.aspectRatio,
     fps: view.fps,
+    workflowProfile: view.workflowProfile ?? "standard",
+    keyframeMode: view.keyframeMode ?? "on_demand",
     researchStepEnabled: view.researchStepEnabled,
     roughCutEnabled: view.roughCutEnabled ?? false,
     imageModel: view.imageModel,
@@ -158,6 +163,8 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
       const updated = await projectConfigClient.saveConfig({
         aspectRatio: draft.aspectRatio,
         fps: draft.fps,
+        workflowProfile: draft.workflowProfile,
+        keyframeMode: draft.keyframeMode,
         researchStepEnabled: draft.researchStepEnabled,
         roughCutEnabled: draft.roughCutEnabled,
         imageModel: draft.imageModel,
@@ -180,6 +187,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
       setPendingResetScope(null);
       setNotice("已保存");
       window.dispatchEvent(new CustomEvent("avw:project-config-updated", { detail: updated }));
+      refreshShellStatus();
     } catch (cause: unknown) {
       if (!mountedRef.current || seq !== mutationSeqRef.current) return;
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -208,6 +216,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
             : "已重置单镜改写",
       );
       window.dispatchEvent(new CustomEvent("avw:project-config-updated", { detail: updated }));
+      refreshShellStatus();
     } catch (cause: unknown) {
       if (!mountedRef.current || seq !== mutationSeqRef.current) return;
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -344,6 +353,40 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                           {fpsOptions.map((fps) => (
                             <option key={fps} value={String(fps)}>{fps} fps</option>
                           ))}
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="settings-field">
+                        <span>流程模式</span>
+                        <select
+                          value={draft.workflowProfile}
+                          data-testid="project-config-workflow-profile"
+                          onChange={(event) =>
+                            updateDraft({ workflowProfile: event.target.value === "agile" ? "agile" : "standard" })
+                          }
+                        >
+                          <option value="standard">标准模式</option>
+                          <option value="agile">敏捷模式</option>
+                        </select>
+                      </label>
+
+                      <label className="settings-field">
+                        <span>关键帧策略</span>
+                        <select
+                          value={draft.keyframeMode}
+                          data-testid="project-config-keyframe-mode"
+                          onChange={(event) => {
+                            const val = event.target.value;
+                            updateDraft({
+                              keyframeMode: val === "skip" || val === "all" ? val : "on_demand",
+                            });
+                          }}
+                        >
+                          <option value="on_demand">按需关键帧</option>
+                          <option value="skip">跳过关键帧</option>
+                          <option value="all">逐镜关键帧</option>
                         </select>
                       </label>
                     </div>
@@ -654,7 +697,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
               </p>
             )}
 
-            <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--wb-hairline)] px-4 py-3">
+            <footer className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--wb-hairline)] px-4 py-3">
               <div className="min-h-[1.25rem] text-xs">
                 {error === null && notice !== null && (
                   <span className="text-[var(--wb-diff-added)]" role="status" data-testid="project-config-notice">

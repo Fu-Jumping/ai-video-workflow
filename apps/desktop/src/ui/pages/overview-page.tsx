@@ -16,6 +16,7 @@ import {
   MoreHorizontal,
   RefreshCw,
   ShieldCheck,
+  SkipForward,
   SlidersHorizontal,
   Video as VideoIcon,
   X,
@@ -129,19 +130,23 @@ function todoActionLabel(todo: OverviewTodoItem): string {
   return "去处理";
 }
 
-function stepState(step: OverviewStepNode): "done" | "active" | "idle" {
+type StepDisplayState = "done" | "active" | "idle" | "skipped";
+
+function stepState(step: OverviewStepNode): StepDisplayState {
   if (step.status === "done") return "done";
   if (step.status === "active") return "active";
+  if (step.status === "skipped") return "skipped";
   return "idle";
 }
 
-function stepSubLabel(step: OverviewStepNode, state: "done" | "active" | "idle"): string {
+function stepSubLabel(step: OverviewStepNode, state: StepDisplayState): string {
   if (state === "done") return "已完成";
+  if (state === "skipped") return step.statusText !== "" ? step.statusText : "已跳过";
   if (state === "active") return step.statusText !== "" && step.statusText !== "已完成" ? step.statusText : "进行中";
   return step.statusText !== "" && step.statusText !== "未开始" ? step.statusText : "未开始";
 }
 
-function lineTone(current: "done" | "active" | "idle", next: "done" | "active" | "idle" | null): "done" | "active" | "idle" {
+function lineTone(current: StepDisplayState, next: StepDisplayState | null): "done" | "active" | "idle" {
   if (next === null) return "idle";
   if (current === "done" && (next === "done" || next === "active")) return "done";
   if (current === "active" && next === "active") return "active";
@@ -154,6 +159,7 @@ function mediaClass(status: ShotNode["kf"]): string {
   if (status === "ok") return "media-ico media-ico--ok";
   if (status === "pending") return "media-ico media-ico--pending";
   if (status === "sync") return "media-ico media-ico--sync";
+  if (status === "skipped") return "media-ico media-ico--skipped";
   return "media-ico media-ico--todo";
 }
 
@@ -162,6 +168,7 @@ function mediaLabel(kind: "kf" | "vid", status: ShotNode["kf"]): string {
   if (status === "ok") return `${prefix}：已就绪`;
   if (status === "pending") return `${prefix}：待选定`;
   if (status === "sync") return `${prefix}：需同步`;
+  if (status === "skipped") return `${prefix}：已跳过`;
   return `${prefix}：未生成`;
 }
 
@@ -697,7 +704,13 @@ export function OverviewPage() {
                     onClick={() => navigate(step.route)}
                   >
                     <span className="step-dot" aria-hidden="true">
-                      {state === "done" ? <Check size={13} strokeWidth={2.6} /> : state === "active" ? <span className="step-dot__core" /> : null}
+                      {state === "done" ? (
+                        <Check size={13} strokeWidth={2.6} />
+                      ) : state === "active" ? (
+                        <span className="step-dot__core" />
+                      ) : state === "skipped" ? (
+                        <SkipForward size={12} strokeWidth={2.2} />
+                      ) : null}
                     </span>
                     <span className="step-label">{step.title}</span>
                     <span className="step-sub">{stepSubLabel(step, state)}</span>
@@ -729,15 +742,25 @@ export function OverviewPage() {
                   )}
                 </div>
                 {dashboard.workflowProfile && (
-                  <span className="diag-band__mode" data-testid="overview-workflow-summary">
-                    {dashboard.workflowProfile === "agile" ? "敏捷模式" : "标准模式"}
-                    {dashboard.keyframeMode === "skip"
-                      ? " · 跳过关键帧"
-                      : dashboard.keyframeMode === "on_demand"
-                        ? " · 按需关键帧"
-                        : " · 全关键帧"}
-                    {dashboard.maxShotSeconds ? ` · 单镜上限 ${dashboard.maxShotSeconds}s` : ""}
-                  </span>
+                  <button
+                    type="button"
+                    className="diag-band__mode"
+                    aria-label="修改流程与关键帧策略"
+                    title="修改流程与关键帧策略"
+                    data-testid="overview-workflow-summary"
+                    onClick={() => navigate("project-config", { tab: "specs" })}
+                  >
+                    <SlidersHorizontal size={12} aria-hidden="true" />
+                    <span>
+                      {dashboard.workflowProfile === "agile" ? "敏捷模式" : "标准模式"}
+                      {dashboard.keyframeMode === "skip"
+                        ? " · 跳过关键帧"
+                        : dashboard.keyframeMode === "on_demand"
+                          ? " · 按需关键帧"
+                          : " · 全关键帧"}
+                      {dashboard.maxShotSeconds ? ` · 单镜上限 ${dashboard.maxShotSeconds}s` : ""}
+                    </span>
+                  </button>
                 )}
               </div>
               {totalCount > 0 && (
@@ -961,7 +984,11 @@ export function OverviewPage() {
                 <div className="scene-list">
                   {dashboard.scenes.map((scene: OverviewSceneNode) => {
                     const total = scene.shots.length;
-                    const pct = total === 0 ? 0 : Math.round((scene.readyUnits / (total * 2)) * 100);
+                    const pct = Number.isFinite(scene.readyPct)
+                      ? scene.readyPct
+                      : total === 0
+                        ? 0
+                        : Math.round((scene.readyUnits / (total * 2)) * 100);
                     const expanded = expandedScenes.has(scene.sceneId);
                     return (
                       <div

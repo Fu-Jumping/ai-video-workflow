@@ -61,7 +61,7 @@ import {
 } from "../../lib/prompt-client.js";
 import { type ReferenceViewItem } from "../../lib/references-client.js";
 import { navigate, registerNavigationGuard } from "../../lib/router.js";
-import { useWriteMode } from "../../lib/shell-status.js";
+import { refreshShellStatus, useWriteMode } from "../../lib/shell-status.js";
 import { useNarrowViewport } from "../../lib/use-narrow-viewport.js";
 import { cn } from "../../lib/utils.js";
 
@@ -481,6 +481,7 @@ export function ImagesWorkspace({
   const dirtyRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const [keyframeBusy, setKeyframeBusy] = useState(false);
+  const [confirmDeleteLastOpen, setConfirmDeleteLastOpen] = useState(false);
   const [conflictBusy, setConflictBusy] = useState(false);
   const [candBusy, setCandBusy] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
@@ -575,6 +576,7 @@ export function ImagesWorkspace({
     setLibraryPickerOpen(false);
     setBanner(null);
     setConflictOpen(false);
+    setConfirmDeleteLastOpen(false);
     setCropTarget(null);
     setLightboxState(null);
     setNavConfirmProceed(null);
@@ -736,6 +738,7 @@ export function ImagesWorkspace({
       setLightboxState(null);
       setLibraryPickerOpen(false);
       setBanner(null);
+      setConfirmDeleteLastOpen(false);
       applyKeyframeWithStash(shot.shotId, kf);
       window.requestAnimationFrame?.(() => {
         triggerRefPulseById(shot.shotId, workspaceRootRef.current);
@@ -967,6 +970,7 @@ export function ImagesWorkspace({
       setLightboxState(null);
       setLibraryPickerOpen(false);
       setBanner(null);
+      setConfirmDeleteLastOpen(false);
       applyKeyframeWithStash(shot.shotId, kf);
       onShotChange?.(shot.shotId);
     });
@@ -986,6 +990,7 @@ export function ImagesWorkspace({
       setLibraryPickerOpen(false);
       setCopiedAction(null);
       setBanner(null);
+      setConfirmDeleteLastOpen(false);
       applyKeyframeWithStash(activeShot.shotId, kf);
     });
   };
@@ -1023,6 +1028,7 @@ export function ImagesWorkspace({
           markDirty(false);
         }
         setBanner({ tone: "ok", text: "已添加关键帧" });
+        refreshShellStatus();
       } catch (error: unknown) {
         if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
         setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
@@ -1040,8 +1046,13 @@ export function ImagesWorkspace({
     });
   };
 
-  const handleDeleteKeyframe = async () => {
+  const handleDeleteKeyframe = async (confirmed = false) => {
     if (isReadOnly || keyframeBusyRef.current || !activeShot || !activeKf) return;
+    if (!confirmed && activeShot.keyframes.length === 1 && activeKf.candidates.length > 0) {
+      setConfirmDeleteLastOpen(true);
+      return;
+    }
+    setConfirmDeleteLastOpen(false);
     const deletedShotId = activeShot.shotId;
     const deletedKfId = activeKf.id;
     const executeDelete = async () => {
@@ -1077,6 +1088,7 @@ export function ImagesWorkspace({
           markDirty(false);
         }
         setBanner({ tone: "ok", text: "已删除关键帧" });
+        refreshShellStatus();
       } catch (error: unknown) {
         if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
         setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
@@ -2092,18 +2104,16 @@ export function ImagesWorkspace({
                     <h1 className="m4-head-title">{`镜头-${activeShotNo} ${stripTechnicalEntityCodes(activeShot.displayName)}`}</h1>
                   </div>
                   <div className="m4-head-actions">
-                    {workspace.keyframeMode !== "skip" && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={isReadOnly || keyframeBusy}
-                        data-testid="add-keyframe-btn"
-                        onClick={() => void handleAddKeyframe()}
-                      >
-                        <Plus className="h-3.5 w-3.5" aria-hidden />
-                        <span>补帧</span>
-                      </Button>
-                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isReadOnly || keyframeBusy}
+                      data-testid="add-keyframe-btn"
+                      onClick={() => void handleAddKeyframe()}
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden />
+                      <span>补帧</span>
+                    </Button>
                     <Button
                       size="sm"
                       variant="outline"
@@ -2116,8 +2126,10 @@ export function ImagesWorkspace({
                 </div>
                 <div className="m4-notice-bar m4-notice-bar--accent" data-testid="step4-keyframe-mode-notice">
                   {workspace.keyframeMode === "skip"
-                    ? "已跳过关键帧，可直接前往第 5 步"
-                    : "按需关键帧：可点「补帧」添加，或直接前往第 5 步"}
+                    ? "已跳过关键帧，可点「补帧」为此镜加图，或去第 5 步"
+                    : workspace.keyframeMode === "all"
+                      ? "本镜已跳过关键帧，可点「补帧」恢复，或去第 5 步"
+                      : "按需关键帧：可点「补帧」添加，或直接去第 5 步"}
                 </div>
               </div>
             ) : (
@@ -2156,21 +2168,47 @@ export function ImagesWorkspace({
                     <Plus className="h-3.5 w-3.5" aria-hidden />
                     <span>补帧</span>
                   </Button>
-                  {activeShot.keyframes.length > 1 || workspace.keyframeMode === "on_demand" || workspace.keyframeMode === "skip" ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={isReadOnly || keyframeBusy}
+                    data-testid="delete-keyframe-btn"
+                    aria-label="删帧"
+                    onClick={() => void handleDeleteKeyframe()}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                    <span>删帧</span>
+                  </Button>
+                </div>
+              </div>
+
+              {confirmDeleteLastOpen ? (
+                <div className="m4-notice-bar m4-notice-bar--warn" role="alert" data-testid="step4-delete-last-confirm">
+                  <span>仅移除关键帧任务，历史候选图保留在素材库</span>
+                  <div className="flex items-center gap-2">
                     <Button
                       size="sm"
                       variant="outline"
+                      disabled={keyframeBusy}
+                      data-testid="step4-delete-last-cancel"
+                      onClick={() => setConfirmDeleteLastOpen(false)}
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden />
+                      <span>取消</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="default"
                       disabled={isReadOnly || keyframeBusy}
-                      data-testid="delete-keyframe-btn"
-                      aria-label="删帧"
-                      onClick={() => void handleDeleteKeyframe()}
+                      data-testid="step4-delete-last-confirm-btn"
+                      onClick={() => void handleDeleteKeyframe(true)}
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                      <span>删帧</span>
+                      <span>确认删帧</span>
                     </Button>
-                  ) : null}
+                  </div>
                 </div>
-              </div>
+              ) : null}
 
               {/* 区块 1：信息（4 格紧凑栅格 + 回第 3 步分镜按钮） */}
               <section className={`cc-sec ${collapsedSections.info ? "is-collapsed" : ""}`} aria-label="信息">

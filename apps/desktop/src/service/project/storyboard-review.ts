@@ -167,6 +167,14 @@ export interface StoryboardReferenceCategory {
   matchedCount: number;
 }
 
+export interface StoryboardBoundSettingPreview {
+  id: string;
+  title: string;
+  category: string;
+  relativePath: string;
+  fileFound: boolean;
+}
+
 export interface StoryboardVideoStatusView {
   label: string;
   tone: "ok" | "warn" | "muted";
@@ -195,6 +203,8 @@ export interface StoryboardShotView {
   referenceTokens: string[];
   referenceCategories: StoryboardReferenceCategory[];
   settingReferences: StoryboardSettingReference[];
+  keyframeSkipped: boolean;
+  boundSettingPreviews: StoryboardBoundSettingPreview[];
   imagePromptFiles: string[];
   videoStatus?: StoryboardVideoStatusView;
   notes: string[];
@@ -921,6 +931,29 @@ export async function readStoryboardReview(projectRoot: string, snapshot: Projec
           review,
         );
         const script = scriptReference(shot.document.raw) ?? shot.storyboards.map((storyboard) => scriptReference(storyboard.document.bodySection)).find((value) => value !== null) ?? null;
+        const previewSeen = new Set<string>();
+        const boundSettingPreviews: StoryboardBoundSettingPreview[] = [];
+        for (const ref of references.settingReferences) {
+          if (ref.dangling === true) continue;
+          const previewId = ref.entityId ?? ref.objectId ?? ref.identityKey;
+          if (previewSeen.has(previewId)) continue;
+          previewSeen.add(previewId);
+          let relativePath = "";
+          if (ref.absolutePath) {
+            const rel = path.relative(root, ref.absolutePath);
+            if (rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) {
+              relativePath = rel.split(path.sep).join("/");
+            }
+          }
+          boundSettingPreviews.push({
+            id: previewId,
+            title: ref.name,
+            category: ref.category,
+            relativePath,
+            fileFound: !ref.missingImage && relativePath.length > 0,
+          });
+        }
+        boundSettingPreviews.sort((a, b) => Number(b.fileFound) - Number(a.fileFound));
         shots.push({
           shotId: shot.shotId,
           shotNumberLabel: formatShotNumberLabel(shot.shotId),
@@ -953,6 +986,8 @@ export async function readStoryboardReview(projectRoot: string, snapshot: Projec
           referenceTokens: tokens.map((token) => token.token),
           referenceCategories: references.categories,
           settingReferences: references.settingReferences,
+          keyframeSkipped: keyframes.length === 0,
+          boundSettingPreviews,
           imagePromptFiles: snapshot.shots.find((entry) => entry.shotId === shot.shotId)?.imagePromptFiles ?? [],
           videoStatus,
           notes: [

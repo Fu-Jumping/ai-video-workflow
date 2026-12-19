@@ -13,6 +13,8 @@ import {
   STEP_DIR_BY_NUMBER,
   STORY_KERNEL_FILE,
   activeWorkflowSteps,
+  effectiveKeyframeMode,
+  effectiveWorkflowProfile,
 } from "ai-video-workflow/lib/constants";
 import {
   buildContentTree,
@@ -47,9 +49,10 @@ import {
   shotReferenceAssets,
   type MaterialIndex,
 } from "ai-video-workflow/lib/content-assemble";
-import type { ContentMode, VerificationIssue } from "ai-video-workflow/lib/types";
+import type { ContentMode, KeyframeMode, VerificationIssue, WorkflowProfile } from "ai-video-workflow/lib/types";
 import { AVW_PROPOSALS_PENDING_REL_DIR } from "../persist/avw-paths.js";
 
+import { readShotOverrides } from "./cascade-engine.js";
 import { pathExists, readTextFileOrNull, type OpenProjectResult } from "./open-project.js";
 import { readMediaReviewStore, type MediaReviewRead } from "../persist/media-review-store.js";
 import { deriveMediaReviewState, type MediaReviewReason } from "./media-review-state.js";
@@ -263,6 +266,9 @@ export interface ProjectSnapshot {
   pendingProposals: string[];
   /** 待确认提案概要（E4 二轮：读 .proposal.json 取 id/状态/概要；坏文件不进概要但仍在路径清单）。 */
   pendingProposalSummaries: Array<{ id: string; status: string; summary: string }>;
+  workflowProfile?: WorkflowProfile;
+  keyframeMode?: KeyframeMode;
+  step4Skipped?: boolean;
   openedAt: string;
 }
 
@@ -520,6 +526,25 @@ export async function buildProjectSnapshot(open: OpenProjectResult): Promise<Pro
       }
     : { available: false };
 
+  const workflowProfile = effectiveWorkflowProfile(open.config);
+  const keyframeMode = effectiveKeyframeMode(open.config);
+  const totalPlannedKeyframes = shotMaterials.reduce(
+    (sum, shot) => sum + shot.storyboards.reduce((s, sb) => s + sb.keyframeIds.length, 0),
+    0,
+  );
+  let allShotsExplicitlySkipped = false;
+  if (shotMaterials.length > 0 && totalPlannedKeyframes === 0 && keyframeMode === "all") {
+    const shotOverrides = await readShotOverrides(projectRoot);
+    allShotsExplicitlySkipped = shotMaterials.every((shot) => {
+      const entry = shotOverrides.shots[shot.shotId] ?? shotOverrides.shots[canonicalMediaObjectId(shot.shotId)];
+      return entry?.skipKeyframes === true;
+    });
+  }
+  const step4Skipped =
+    shotMaterials.length > 0
+    && totalPlannedKeyframes === 0
+    && (keyframeMode !== "all" || allShotsExplicitlySkipped);
+
   return {
     projectRoot,
     projectName: open.projectName,
@@ -550,6 +575,9 @@ export async function buildProjectSnapshot(open: OpenProjectResult): Promise<Pro
     warnings,
     pendingProposals: pendingScan.paths,
     pendingProposalSummaries: pendingScan.summaries,
+    workflowProfile,
+    keyframeMode,
+    step4Skipped,
     openedAt: new Date().toISOString(),
   };
 }

@@ -16,7 +16,7 @@ import {
   effectiveMaxShotSeconds,
   effectiveWorkflowProfile,
 } from "ai-video-workflow/lib/constants";
-import { extractBoundReferenceAssets } from "ai-video-workflow/lib/reference-assets";
+import { extractBoundReferenceAssets, extractEntityRefs, stripEntityRefSyntax } from "ai-video-workflow/lib/reference-assets";
 import {
   assembleShotVideoPrompt,
   buildContentTree,
@@ -65,13 +65,7 @@ import {
   MODEL_PRICING_UPDATED_AT,
   type ModelPricingEntry,
 } from "ai-video-workflow/lib/libtv/model-pricing";
-import {
-  PROJECT_CONFIG_DEFAULTS,
-  readProjectConfig,
-  type ExtendedProjectConfig,
-  type ProjectStyleMode,
-} from "ai-video-workflow/lib/project-config";
-import { stripEntityRefSyntax } from "ai-video-workflow/lib/reference-assets";
+import { PROJECT_CONFIG_DEFAULTS, readProjectConfig, type ExtendedProjectConfig, type ProjectStyleMode } from "ai-video-workflow/lib/project-config";
 import {
   canonicalMediaObjectId,
   describeMediaFile,
@@ -90,6 +84,7 @@ import { importReferenceAsset, isSafeProjectFilePresent, listReferences } from "
 import type { ReferenceViewItem } from "../references/types.js";
 import { atomicWriteFile } from "./atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
+import { addKeyframeToSourceUnlocked, removeKeyframesFromSourceUnlocked } from "./keyframe-source-sync.js";
 import {
   readShotOverrides,
   referenceSlotSchema,
@@ -203,6 +198,7 @@ export interface Step4ShotWorkspaceView {
   groupName?: string;
   displayName: string;
   activeKeyframeId: string;
+  keyframeSkipped: boolean;
   isOverridden: boolean;
   recheckReasons: RecheckReason[];
   keyframes: Step4KeyframeView[];
@@ -305,6 +301,7 @@ export interface Step5ShotWorkspaceView {
   manualText: string;
   wordCount: number;
   warnings: string[];
+  keyframeSkipped: boolean;
   keyframeGate: Step5KeyframeGateSummary;
   canvasCardText?: string;
   negativeConstraints?: string[];
@@ -386,6 +383,15 @@ export const step4KeyframeDeleteInputSchema = z
   .object({
     shotId: z.string().min(1).max(120),
     keyframeId: z.string().regex(/^keyframe-0[1-4]$/u),
+  })
+  .strict();
+
+export const step4ToggleShotKeyframesInputSchema = z
+  .object({
+    shotId: z.string().min(1).max(120),
+    action: z.enum(["skip", "enable"]),
+    segmentNumber: z.number().int().min(1).max(6).optional(),
+    moment: z.string().max(240).optional(),
   })
   .strict();
 
@@ -706,10 +712,36 @@ function replaceCopyableSectionInMd(mdBody: string, newCopyable: string, newChin
   return stripTrailingNewlines(next);
 }
 
+const SETTING_REF_SUFFIX_RE = /(?:三视图|场景图|道具图|风格图|参考图|定妆图|角色图)$/u;
+const NON_SETTING_ENTITY_CATEGORIES = new Set(["shot", "scene-unit", "group", "segment"]);
+
+function compactSettingKey(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^@+/u, "")
+    .replace(/\.[a-z0-9]{2,5}$/iu, "")
+    .replace(SETTING_REF_SUFFIX_RE, "")
+    .replace(/[\s_·•\-—]+/gu, "")
+    .toLowerCase();
+}
+
+function extractUsageEntityIds(targetId: string): string[] {
+  const ids = new Set<string>();
+  const trimmed = targetId.trim().toLowerCase();
+  if (trimmed.length === 0) return [];
+  ids.add(trimmed);
+  for (const seg of trimmed.split(":")) {
+    const part = seg.trim();
+    if (part.length > 0) ids.add(part);
+  }
+  return [...ids];
+}
+
 function collectSeedReferencesAndUnlinked(
   shot: ContentTreeShot,
   libraryItems: readonly ReferenceViewItem[],
   verifiedFileHashes: ReadonlyMap<string, string>,
+  styleMode: ProjectStyleMode = "text",
 ): { slots: PromptReferenceSlot[]; unlinkedRefs: UnlinkedReferenceNotice[] } {
   const slots: PromptReferenceSlot[] = [];
   const seen = new Set<string>();
@@ -723,12 +755,55 @@ function collectSeedReferencesAndUnlinked(
     }
   }
 
-  // 仅挂载经过 realpath 与真盘 sha256 校验通过的真实参考文件，绝不为缺失文件合成假路径或假哈希
+  const referencedEntityIds = new Set<string>();
+  const referencedNames = new Set<string>();
+  for (const token of refTokens) {
+    const key = compactSettingKey(token.name);
+    if (key.length > 0) referencedNames.add(key);
+  }
+  for (const rawText of [shot.document.raw, ...shot.storyboards.map((sb) => sb.document.raw)]) {
+    for (const entityRef of extractEntityRefs(rawText)) {
+      if (NON_SETTING_ENTITY_CATEGORIES.has(entityRef.category)) continue;
+      referencedEntityIds.add(entityRef.entityId.toLowerCase());
+      const key = compactSettingKey(entityRef.displayName);
+      if (key.length > 0) referencedNames.add(key);
+    }
+  }
+
+  const canonicalShotId = canonicalMediaObjectId(shot.shotId);
+  // 仅挂载经过 realpath 与真盘 sha256 校验通过的真实参考文件，绝不为缺失文件合成假路径或假哈希；
+  // 设定图仅按本镜实际引用的实体 ID 或分隔符归一化后的完整名称精准挂载，避免把全片设定图或近似子名串入本镜。
   for (const item of libraryItems) {
     if (item.missingOnDisk) continue;
-    const isBound = item.usages.some(
-      (u) => canonicalMediaObjectId(u.targetId) === canonicalMediaObjectId(shot.shotId) || u.targetType === "setting",
-    );
+    const titleKey = compactSettingKey(item.creatorView.title || "");
+    const fileStem = (item.fileName || "").replace(/\.[^.\\/]+$/u, "");
+    const fileStemKey = compactSettingKey(fileStem);
+    const matchesReferencedName =
+      referencedNames.size > 0
+      && (
+        (titleKey.length > 0 && referencedNames.has(titleKey))
+        || (fileStemKey.length > 0 && referencedNames.has(fileStemKey))
+      );
+    const isStyleRefItem = (item.intent as string | undefined) === "style" || item.intent === "color_style";
+
+    const isBound = item.usages.some((u) => {
+      if (u.targetType !== "setting" && canonicalMediaObjectId(u.targetId) === canonicalShotId) {
+        return true;
+      }
+      if (u.targetType === "setting") {
+        const usageEntityIds = extractUsageEntityIds(u.targetId);
+        if (styleMode === "reference" && (isStyleRefItem || usageEntityIds.some((eid) => eid.startsWith("sty-")))) {
+          return true;
+        }
+        if (usageEntityIds.some((eid) => referencedEntityIds.has(eid))) {
+          return true;
+        }
+        if (matchesReferencedName) {
+          return true;
+        }
+      }
+      return false;
+    });
     if (!isBound) continue;
     const diskSha = verifiedFileHashes.get(item.relativePath);
     if (diskSha === undefined) continue;
@@ -749,9 +824,30 @@ function collectSeedReferencesAndUnlinked(
 
   const unlinkedRefs: UnlinkedReferenceNotice[] = [];
   for (const token of refTokens) {
-    const matched = slots.some(
-      (slot) => slot.title.includes(token.name) || slot.path.includes(token.name) || token.token.includes(slot.title),
-    );
+    const tokenNameKey = compactSettingKey(token.name);
+    const tokenRawKey = compactSettingKey(token.token);
+    const refIdMatch =
+      token.token.match(/\(ref:([A-Za-z0-9_-]+)\)/iu)
+      ?? token.token.match(/\bref:([A-Za-z0-9_-]+)/iu)
+      ?? token.name.match(/\bref:([A-Za-z0-9_-]+)/iu);
+    const tokenRefId = refIdMatch?.[1]?.trim().toLowerCase() ?? "";
+    const matched = slots.some((slot) => {
+      if (tokenRefId.length > 0) {
+        const slotRefId = (slot.referenceId ?? "").trim().toLowerCase();
+        const slotId = slot.id.trim().toLowerCase();
+        if (slotRefId === tokenRefId || slotId === tokenRefId) {
+          return true;
+        }
+      }
+      const slotTitleKey = compactSettingKey(slot.title);
+      const slotStemKey = compactSettingKey(path.basename(slot.path).replace(/\.[^.\\/]+$/u, ""));
+      const slotKeys = [slotTitleKey, slotStemKey].filter((k) => k.length > 0);
+      if (slotKeys.length === 0) return false;
+      return (
+        (tokenNameKey.length > 0 && slotKeys.includes(tokenNameKey))
+        || (tokenRawKey.length > 0 && slotKeys.includes(tokenRawKey))
+      );
+    });
     if (matched) continue;
     unlinkedRefs.push({
       token: token.token,
@@ -1513,7 +1609,10 @@ function resolveSyncedKeyframeList(
       isCustomAdded: true,
     });
   }
-  if (fromTree.length === 0 && keyframeMode === "all") {
+  const explicitlyCleared =
+    shotOverride?.skipKeyframes === true
+    || (Array.isArray(shotOverride?.keyframes) && shotOverride.keyframes.length === 0);
+  if (fromTree.length === 0 && keyframeMode === "all" && !explicitlyCleared) {
     const firstSb = shot.storyboards[0];
     fromTree.push({
       id: "keyframe-01",
@@ -1959,7 +2058,7 @@ function buildStep4KeyframeViewSync(input: {
     input.kfOverride?.platform ??
     (isMidjourneyPlatformOrModel(defaultPlatform, modelKey) ? "midjourney" : "gpt-image-2");
 
-  const seeded = collectSeedReferencesAndUnlinked(input.shot, input.libraryItems, input.verifiedFileHashes);
+  const seeded = collectSeedReferencesAndUnlinked(input.shot, input.libraryItems, input.verifiedFileHashes, cfg.styleMode);
   const draftSlots = filterVerifiedSlotsSync(input.overrideDraft?.referenceOrder, input.verifiedFileHashes);
   const overrideSlots = filterVerifiedSlotsSync(input.kfOverride?.referenceOrder, input.verifiedFileHashes);
   const refs = draftSlots ?? overrideSlots ?? seeded.slots;
@@ -2211,6 +2310,7 @@ export async function readStep4Workspace(projectRoot: string): Promise<Step4Work
       ...(groupName ? { groupName } : {}),
       displayName: shot.document.displayName?.trim() || shot.shotId,
       activeKeyframeId,
+      keyframeSkipped: keyframes.length === 0,
       isOverridden: keyframes.some((k) => k.isOverridden),
       recheckReasons: shotRechecks,
       keyframes,
@@ -2427,54 +2527,75 @@ export async function saveStep4Prompt(
   });
 }
 
+async function addStep4KeyframeUnlocked(
+  projectRoot: string,
+  input: z.infer<typeof step4KeyframeAddInputSchema>,
+): Promise<Step4ShotWorkspaceView> {
+  const { tree, config, overrides } = await loadWorkspaceContext(projectRoot);
+  const shot = tree.shots.find((s) => s.shotId === input.shotId);
+  if (!shot) {
+    throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+  }
+  const targetSb =
+    shot.storyboards.find((sb) => sb.document.storyboardNumber === input.segmentNumber) ?? shot.storyboards[0];
+  if (!targetSb) {
+    throw new PromptWorkspaceError("storyboard-not-found", `镜头 ${input.shotId} 还没有分镜，无法补写关键帧。`);
+  }
+  const keyframeMode = effectiveKeyframeMode(config);
+  const shotOverride = overrides.shots[shot.shotId] ?? {};
+  const existingSeeds = resolveSyncedKeyframeList(shot, shotOverride, keyframeMode);
+  if (existingSeeds.length >= MAX_KEYFRAMES) {
+    throw new PromptWorkspaceError("keyframe-limit-reached", `单镜最多支持 ${MAX_KEYFRAMES} 张关键帧。`);
+  }
+  const usedIds = new Set(existingSeeds.map((item) => item.id));
+  let nextNum = 1;
+  while (nextNum <= MAX_KEYFRAMES && usedIds.has(`keyframe-0${nextNum}`)) nextNum += 1;
+  const no = `0${nextNum}`;
+  const id = `keyframe-${no}`;
+  const moment = input.moment.trim() || `新增关键帧 ${no}`;
+
+  await addKeyframeToSourceUnlocked({
+    projectRoot,
+    shot,
+    storyboard: targetSb,
+    keyframeNo: no,
+    segmentNumber: targetSb.document.storyboardNumber,
+    moment,
+  });
+
+  const nextEntry: ShotPromptOverrideEntry = {
+    ...shotOverride,
+    activeKeyframeId: id,
+  };
+  delete nextEntry.skipKeyframes;
+  const nextDeleted = (shotOverride.deletedKeyframeIds ?? []).filter((d) => d !== id);
+  if (nextDeleted.length > 0) {
+    nextEntry.deletedKeyframeIds = nextDeleted;
+  } else {
+    delete nextEntry.deletedKeyframeIds;
+  }
+  if (Array.isArray(nextEntry.keyframes) && nextEntry.keyframes.length === 0) {
+    delete nextEntry.keyframes;
+  }
+  await writeShotOverridesUnlocked(projectRoot, {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    shots: {
+      ...overrides.shots,
+      [shot.shotId]: nextEntry,
+    },
+  });
+  const ws = await readStep4Workspace(projectRoot);
+  const updatedShot = ws.shots.find((s) => s.shotId === input.shotId);
+  if (!updatedShot) throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+  return updatedShot;
+}
+
 export async function addStep4Keyframe(
   projectRoot: string,
   input: z.infer<typeof step4KeyframeAddInputSchema>,
 ): Promise<Step4ShotWorkspaceView> {
-  return withProjectWriteLock(projectRoot, async () => {
-    const { tree, config, overrides } = await loadWorkspaceContext(projectRoot);
-    const shot = tree.shots.find((s) => s.shotId === input.shotId);
-    if (!shot) {
-      throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
-    }
-    const keyframeMode = effectiveKeyframeMode(config);
-    const shotOverride = overrides.shots[shot.shotId] ?? {};
-    const existingSeeds = resolveSyncedKeyframeList(shot, shotOverride, keyframeMode);
-    if (existingSeeds.length >= MAX_KEYFRAMES) {
-      throw new PromptWorkspaceError("keyframe-limit-reached", `单镜最多支持 ${MAX_KEYFRAMES} 张关键帧。`);
-    }
-    const usedIds = new Set(existingSeeds.map((item) => item.id));
-    let nextNum = 1;
-    while (nextNum <= MAX_KEYFRAMES && usedIds.has(`keyframe-0${nextNum}`)) nextNum += 1;
-    const no = `0${nextNum}`;
-    const id = `keyframe-${no}`;
-
-    const nextOverride: Step4KeyframeOverride = {
-      id,
-      no,
-      segmentNumber: input.segmentNumber,
-      moment: input.moment.trim() || `新增关键帧 ${no}`,
-    };
-    const nextList = [...(shotOverride.keyframes ?? []), nextOverride].sort((a, b) => a.no.localeCompare(b.no));
-    const nextDeleted = (shotOverride.deletedKeyframeIds ?? []).filter((d) => d !== id);
-    await writeShotOverridesUnlocked(projectRoot, {
-      version: 1,
-      updatedAt: new Date().toISOString(),
-      shots: {
-        ...overrides.shots,
-        [shot.shotId]: {
-          ...shotOverride,
-          activeKeyframeId: id,
-          ...(nextDeleted.length > 0 ? { deletedKeyframeIds: nextDeleted } : { deletedKeyframeIds: undefined }),
-          keyframes: nextList,
-        },
-      },
-    });
-    const ws = await readStep4Workspace(projectRoot);
-    const updatedShot = ws.shots.find((s) => s.shotId === input.shotId);
-    if (!updatedShot) throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
-    return updatedShot;
-  });
+  return withProjectWriteLock(projectRoot, () => addStep4KeyframeUnlocked(projectRoot, input));
 }
 
 export async function deleteStep4Keyframe(
@@ -2494,25 +2615,116 @@ export async function deleteStep4Keyframe(
     if (!target) {
       throw new PromptWorkspaceError("keyframe-not-found", `镜头 ${input.shotId} 不存在关键帧 ${input.keyframeId}`);
     }
-    if (existingSeeds.length <= 1 && keyframeMode === "all") {
-      throw new PromptWorkspaceError("keyframe-min-one", "每个镜头至少需保留 1 张关键帧，不可删除最后一张。");
-    }
+
+    await removeKeyframesFromSourceUnlocked({
+      projectRoot,
+      shot,
+      keyframeIds: [input.keyframeId],
+    });
+
     const nextList = (shotOverride.keyframes ?? []).filter((k) => k.id !== input.keyframeId);
-    const nextDeleted = target.isCustomAdded
-      ? (shotOverride.deletedKeyframeIds ?? [])
-      : [...new Set([...(shotOverride.deletedKeyframeIds ?? []), input.keyframeId])];
+    const nextDeleted = (shotOverride.deletedKeyframeIds ?? []).filter((d) => d !== input.keyframeId);
     const remaining = existingSeeds.filter((k) => k.id !== input.keyframeId);
+    const nextEntry: ShotPromptOverrideEntry = {
+      ...shotOverride,
+      activeKeyframeId: remaining[0]?.id ?? "keyframe-01",
+      keyframes: remaining.length === 0 ? [] : nextList,
+    };
+    if (remaining.length === 0) {
+      nextEntry.skipKeyframes = true;
+    } else {
+      delete nextEntry.skipKeyframes;
+    }
+    if (nextDeleted.length > 0) {
+      nextEntry.deletedKeyframeIds = nextDeleted;
+    } else {
+      delete nextEntry.deletedKeyframeIds;
+    }
+
     await writeShotOverridesUnlocked(projectRoot, {
       version: 1,
       updatedAt: new Date().toISOString(),
       shots: {
         ...overrides.shots,
-        [shot.shotId]: {
-          ...shotOverride,
-          activeKeyframeId: remaining[0]?.id ?? "keyframe-01",
-          ...(nextDeleted.length > 0 ? { deletedKeyframeIds: nextDeleted } : {}),
-          keyframes: nextList,
+        [shot.shotId]: nextEntry,
+      },
+    });
+    const ws = await readStep4Workspace(projectRoot);
+    const updatedShot = ws.shots.find((s) => s.shotId === input.shotId);
+    if (!updatedShot) throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+    return updatedShot;
+  });
+}
+
+export async function toggleShotKeyframes(
+  projectRoot: string,
+  input: z.infer<typeof step4ToggleShotKeyframesInputSchema>,
+): Promise<Step4ShotWorkspaceView> {
+  return withProjectWriteLock(projectRoot, async () => {
+    const { tree, config, overrides } = await loadWorkspaceContext(projectRoot);
+    const shot = tree.shots.find((s) => s.shotId === input.shotId);
+    if (!shot) {
+      throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+    }
+    const keyframeMode = effectiveKeyframeMode(config);
+    const shotOverride = overrides.shots[shot.shotId] ?? {};
+    const existingSeeds = resolveSyncedKeyframeList(shot, shotOverride, keyframeMode);
+
+    if (input.action === "skip") {
+      const allKeyframeIds = [...new Set([
+        ...shot.storyboards.flatMap((sb) => sb.document.keyframes.map((kf) => kf.id)),
+        ...existingSeeds.map((item) => item.id),
+      ])];
+      if (allKeyframeIds.length > 0) {
+        await removeKeyframesFromSourceUnlocked({
+          projectRoot,
+          shot,
+          keyframeIds: allKeyframeIds,
+        });
+      }
+      const nextEntry: ShotPromptOverrideEntry = {
+        ...shotOverride,
+        activeKeyframeId: "keyframe-01",
+        skipKeyframes: true,
+        keyframes: [],
+      };
+      delete nextEntry.deletedKeyframeIds;
+      await writeShotOverridesUnlocked(projectRoot, {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        shots: {
+          ...overrides.shots,
+          [shot.shotId]: nextEntry,
         },
+      });
+      const ws = await readStep4Workspace(projectRoot);
+      const updatedShot = ws.shots.find((s) => s.shotId === input.shotId);
+      if (!updatedShot) throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
+      return updatedShot;
+    }
+
+    // action === "enable"
+    const sourceHasKeyframes = shot.storyboards.some((sb) => sb.document.keyframes.length > 0);
+    if (!sourceHasKeyframes && existingSeeds.length === 0) {
+      const firstSegNo = input.segmentNumber ?? shot.storyboards[0]?.document.storyboardNumber ?? 1;
+      return addStep4KeyframeUnlocked(projectRoot, {
+        shotId: input.shotId,
+        segmentNumber: firstSegNo,
+        moment: input.moment ?? "",
+      });
+    }
+
+    const nextEntry: ShotPromptOverrideEntry = { ...shotOverride };
+    delete nextEntry.skipKeyframes;
+    if (Array.isArray(nextEntry.keyframes) && nextEntry.keyframes.length === 0) {
+      delete nextEntry.keyframes;
+    }
+    await writeShotOverridesUnlocked(projectRoot, {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      shots: {
+        ...overrides.shots,
+        [shot.shotId]: nextEntry,
       },
     });
     const ws = await readStep4Workspace(projectRoot);
@@ -2633,7 +2845,7 @@ function buildStep5ShotViewSync(input: {
     ?? input.shotOverride?.video?.soundConstraints
     ?? defaultSound;
 
-  const seeded = collectSeedReferencesAndUnlinked(input.shot, input.libraryItems, input.verifiedFileHashes);
+  const seeded = collectSeedReferencesAndUnlinked(input.shot, input.libraryItems, input.verifiedFileHashes, cfg.styleMode);
   const draftSlots = filterVerifiedSlotsSync(input.overrideDraft?.referenceOrder, input.verifiedFileHashes);
   const overrideSlots = filterVerifiedSlotsSync(input.shotOverride?.video?.referenceOrder, input.verifiedFileHashes);
   const refs = draftSlots ?? overrideSlots ?? seeded.slots;
@@ -2809,10 +3021,13 @@ function buildStep5ShotViewSync(input: {
   const keyframeMode = effectiveKeyframeMode(input.config);
   const keyframeSeeds = resolveSyncedKeyframeList(input.shot, input.shotOverride, keyframeMode);
   const explicitlyClearedKeyframes =
-    Array.isArray(input.shotOverride?.keyframes) &&
-    input.shotOverride.keyframes.length === 0 &&
-    keyframeSeeds.length === 0;
+    keyframeSeeds.length === 0
+    && (
+      input.shotOverride?.skipKeyframes === true
+      || (Array.isArray(input.shotOverride?.keyframes) && input.shotOverride.keyframes.length === 0)
+    );
   const gateKeyframeIds = explicitlyClearedKeyframes ? [] : keyframeSeeds.map((k) => k.id);
+  const keyframeSkipped = keyframeSeeds.length === 0;
   const keyframeGate = computeStep4KeyframeGateForShot(
     input.shot,
     gateKeyframeIds,
@@ -2882,6 +3097,7 @@ function buildStep5ShotViewSync(input: {
     manualText: state.manualText,
     wordCount: effectiveText.length,
     warnings,
+    keyframeSkipped,
     keyframeGate,
     canvasCardText: step5CardAndNeg.canvasCardText,
     negativeConstraints: step5CardAndNeg.negativeConstraints,
@@ -3737,6 +3953,7 @@ export async function resetShotPromptOverride(
     const nextShots = { ...store.shots };
     const hasMeaningfulEntry =
       Boolean(nextEntry.activeKeyframeId)
+      || nextEntry.skipKeyframes === true
       || Boolean(nextEntry.deletedKeyframeIds?.length)
       || Boolean(nextEntry.keyframes?.length)
       || nextEntry.video !== undefined;

@@ -411,6 +411,7 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
           groupId: "group-001",
           displayName: "插入脚部特写",
           activeKeyframeId: "keyframe-01",
+          keyframeSkipped: true,
           isOverridden: false,
           recheckReasons: [],
           keyframes: [],
@@ -422,6 +423,7 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
           groupId: "group-001",
           displayName: "巷尾转身",
           activeKeyframeId: "keyframe-01",
+          keyframeSkipped: false,
           isOverridden: false,
           recheckReasons: [],
           keyframes: [
@@ -622,6 +624,7 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
           displayName: "插入脚部特写",
           relPath: "05_视频提示词/场-001/镜头组-001/镜头-007a.md",
           fileExists: true,
+          keyframeSkipped: true,
           syncState: "auto",
           autoUpdatedFromUpstream: false,
           fileSha256: "1".repeat(64),

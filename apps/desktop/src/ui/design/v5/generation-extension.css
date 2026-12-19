@@ -709,6 +709,29 @@
   color: var(--wb-ink-2);
 }
 
+.gen-ext-gate-warn {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--diff-warn-border);
+  background: var(--diff-warn-bg);
+  color: var(--diff-warn-ink);
+}
+
+.gen-ext-gate-warn__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.gen-ext-gate-warn__label input[type="checkbox"] {
+  flex-shrink: 0;
+  accent-color: var(--wb-accent);
+  cursor: pointer;
+}
+
 @media (max-width: 920px) {
   .gen-ext-provider-grid,
   .gen-ext-meta-grid,

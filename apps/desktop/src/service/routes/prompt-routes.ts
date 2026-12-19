@@ -32,9 +32,11 @@ import {
   step4KeyframeDeleteInputSchema,
   step4PreviewInputSchema,
   step4SaveInputSchema,
+  step4ToggleShotKeyframesInputSchema,
   step5PreviewInputSchema,
   step5SaveInputSchema,
   syncAutoPromptFiles,
+  toggleShotKeyframes,
 } from "../project/prompt-workspace.js";
 import {
   addStep2SettingVariant,
@@ -73,6 +75,7 @@ const EXACT_PROMPT_METHODS: Readonly<Record<string, readonly string[]>> = {
   "/api/project/recheck/acknowledge": ["POST"],
   "/api/project/prompts/step4/keyframes/add": ["POST"],
   "/api/project/prompts/step4/keyframes/delete": ["POST"],
+  "/api/project/prompts/step4/keyframes/toggle-shot": ["POST"],
   "/api/project/prompts/step4/resolve-conflict": ["POST"],
   "/api/project/prompts/step5/resolve-conflict": ["POST"],
   "/api/project/prompts/promote-candidate": ["POST"],
@@ -267,7 +270,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await addStep4Keyframe(projectRoot, parsed.data);
-      await session.refreshProject();
+      await notifyStaleTasksAndRefresh(ctx, "单镜关键帧已新增并同步分镜底稿，待发单任务已暂停等待重新确认");
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -281,7 +284,26 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await deleteStep4Keyframe(projectRoot, parsed.data);
-      await session.refreshProject();
+      await notifyStaleTasksAndRefresh(ctx, "单镜关键帧已删除并同步分镜底稿，待发单任务已暂停等待重新确认");
+      writeJson(res, 200, { ok: true, data });
+      return true;
+    }
+
+    if (pathname === "/api/project/prompts/step4/keyframes/toggle-shot") {
+      const read = await readParsedJsonBody(req, res);
+      if (!read.ok) return true;
+      const parsed = step4ToggleShotKeyframesInputSchema.safeParse(read.body);
+      if (!parsed.success) {
+        writeInvalidInput(res, `切换单镜关键帧状态参数不合法：${parsed.error.issues.map((i) => i.message).join("；")}`);
+        return true;
+      }
+      const data = await toggleShotKeyframes(projectRoot, parsed.data);
+      await notifyStaleTasksAndRefresh(
+        ctx,
+        parsed.data.action === "skip"
+          ? "已跳过本镜关键帧并同步分镜底稿，待发单任务已暂停等待重新确认"
+          : "已启用本镜关键帧并同步分镜底稿，待发单任务已暂停等待重新确认",
+      );
       writeJson(res, 200, { ok: true, data });
       return true;
     }

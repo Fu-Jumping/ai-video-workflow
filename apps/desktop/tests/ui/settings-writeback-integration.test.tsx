@@ -51,6 +51,7 @@ function reviewEvidence(): StoryboardReviewView {
     duration: { seconds: 10, complete: true, missingCount: 0, limit: 30, overBy: 0, targetSeconds: 10, source: "segments" as const },
     segments: [], script: null, referenceTokens: ["@沈安三视图"], referenceCategories: [],
     settingReferences: [{ identityKey: "declared:@沈安三视图", category: "character" as const, categoryLabel: "人物", name: "沈安", token: "@沈安三视图", objectId: null, version: 1, candidate: 1, fileName: "沈安-三视图.png", stateLabel: "已审可用", missingImage: true, absolutePath: undefined }],
+    keyframeSkipped: false, boundSettingPreviews: [],
     imagePromptFiles: [], notes: [],
   });
   return {

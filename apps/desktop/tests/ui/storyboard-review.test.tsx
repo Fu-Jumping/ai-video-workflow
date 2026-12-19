@@ -57,6 +57,8 @@ function shotFixture(overrides: Partial<StoryboardShotView> = {}): StoryboardSho
       { category: "style", label: "风格", items: [], matchedCount: 0 },
     ],
     settingReferences: [{ identityKey: "declared:@沈安三视图", category: "character", categoryLabel: "人物", name: "沈安", token: "@沈安三视图", objectId: null, version: null, candidate: null, fileName: null, stateLabel: "图片缺失", missingImage: true }],
+    keyframeSkipped: false,
+    boundSettingPreviews: [],
     imagePromptFiles: [],
     notes: [],
     ...overrides,

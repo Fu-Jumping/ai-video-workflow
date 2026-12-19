@@ -47,6 +47,9 @@ export interface SceneNode {
   groups: GroupNode[];
 }
 
+export type WorkflowProfile = "standard" | "agile";
+export type KeyframeMode = "all" | "on_demand" | "skip";
+
 /** GET /api/project/overview 成功返回（E0 基础投影 + 界面线扩展附加盘，扩展字段可缺省）。 */
 export interface ProjectOverview {
   projectName: string;
@@ -61,6 +64,9 @@ export interface ProjectOverview {
   pendingProposals?: string[];
   /** LibTV 绑定与生成状态（未绑定为 { available:false }）。 */
   libtv?: LibTvState;
+  workflowProfile?: WorkflowProfile;
+  keyframeMode?: KeyframeMode;
+  step4Skipped?: boolean;
 }
 
 /** 结构性问题条目。 */
@@ -550,4 +556,6 @@ export interface CreateProjectInput {
   projectName?: string;
   starterMode?: StarterMode;
   initialScript?: string;
+  workflowProfile?: WorkflowProfile;
+  keyframeMode?: KeyframeMode;
 }

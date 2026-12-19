@@ -231,6 +231,11 @@ export function GenerationDispatchModal({
     || (request.slotId === "library-freeform" ? "assets/library/drafts" : undefined);
   const isFreeformLibrarySlot =
     request.slotId === "library-freeform" || resolvedTargetOutputDir === "assets/library/drafts";
+  const requiresKeyframeSkipConfirm =
+    request.modality === "video"
+    && !isFreeformLibrarySlot
+    && request.keyframeGate !== undefined
+    && !request.keyframeGate.passed;
   const resolvedObjectId = request.targetId?.trim() || (isFreeformLibrarySlot ? "自由创作草稿" : "custom-target");
   const resolvedPurpose =
     request.purpose?.trim()
@@ -271,6 +276,7 @@ export function GenerationDispatchModal({
   const [dispatching, setDispatching] = useState(false);
   const [dispatchError, setDispatchError] = useState<string | null>(null);
   const [dispatchReceipt, setDispatchReceipt] = useState<GenerationDispatchView | null>(null);
+  const [skipKeyframeGateConfirmed, setSkipKeyframeGateConfirmed] = useState(false);
 
   const [pendingExternalUrl, setPendingExternalUrl] = useState<string | null>(null);
   const externalReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -478,6 +484,18 @@ export function GenerationDispatchModal({
   ]);
 
   const currentPayloadKey = useMemo(() => JSON.stringify(buildQuotePayload()), [buildQuotePayload]);
+  const unreviewedKeyframeKey = request.keyframeGate?.unreviewedKeyframeIds?.join(",") ?? "";
+
+  useEffect(() => {
+    setSkipKeyframeGateConfirmed(false);
+  }, [
+    currentPayloadKey,
+    request.keyframeGate?.passed,
+    request.modality,
+    request.slotId,
+    request.targetId,
+    unreviewedKeyframeKey,
+  ]);
 
   const runQuote = useCallback(async (): Promise<void> => {
     if (isReadOnly) {
@@ -645,6 +663,7 @@ export function GenerationDispatchModal({
     && quote !== null
     && quote.supported === true
     && quotedPayloadKey === currentPayloadKey
+    && (!requiresKeyframeSkipConfirm || skipKeyframeGateConfirmed)
     && (status.providerId !== "dreamina" || Boolean(quote.draftNodeId));
 
   const handleConfirmDispatch = async (): Promise<void> => {
@@ -667,7 +686,9 @@ export function GenerationDispatchModal({
         ...(quote.requiresConfirmation !== undefined ? { requiresConfirmation: quote.requiresConfirmation } : {}),
         estimatedCredits: quote.estimatedCredits,
         ...(isDreaminaProvider && quote.canvasWebUrl !== undefined ? { canvasWebUrl: quote.canvasWebUrl } : {}),
-        ...(isFreeformLibrarySlot && request.modality === "video" ? { skipKeyframeGate: true } : {}),
+        ...((isFreeformLibrarySlot && request.modality === "video") || (requiresKeyframeSkipConfirm && skipKeyframeGateConfirmed)
+          ? { skipKeyframeGate: true }
+          : {}),
       };
       const receipt = await dispatchGenerationExtension(payload);
       if (!mountedRef.current) return;
@@ -1083,6 +1104,21 @@ export function GenerationDispatchModal({
                 <p className="gen-ext-feedback" data-tone="danger" role="alert" data-testid="gen-ext-dispatch-error">
                   {dispatchError}
                 </p>
+              )}
+
+              {requiresKeyframeSkipConfirm && (
+                <div className="gen-ext-gate-warn" role="alert" data-testid="gen-ext-keyframe-gate-warn">
+                  <label className="gen-ext-gate-warn__label">
+                    <input
+                      type="checkbox"
+                      checked={skipKeyframeGateConfirmed}
+                      data-testid="dispatch-skip-keyframe-gate"
+                      onChange={(event) => setSkipKeyframeGateConfirmed(event.target.checked)}
+                    />
+                    <AlertTriangle size={14} aria-hidden className="shrink-0" />
+                    <span>跳过第 4 步未审关键帧，直接按当前参考图生成视频</span>
+                  </label>
+                </div>
               )}
             </>
           )}

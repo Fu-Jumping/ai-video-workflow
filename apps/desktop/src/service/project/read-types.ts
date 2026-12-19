@@ -1,3 +1,5 @@
+import type { KeyframeMode, WorkflowProfile } from "ai-video-workflow/lib/types";
+
 /** 项目概览附加盘：结构性问题。 */
 export interface ProjectOverviewIssue {
   code: string;
@@ -25,6 +27,9 @@ export interface ProjectOverview {
   pendingProposals?: string[];
   pendingProposalSummaries?: Array<{ id: string; status: string; summary: string }>;
   libtv?: ProjectLibTvState;
+  workflowProfile?: WorkflowProfile;
+  keyframeMode?: KeyframeMode;
+  step4Skipped?: boolean;
 }
 
 /** 单镜头上下文。 */

@@ -39,8 +39,8 @@ export type OverviewStepRoute =
   | "production"
   | "publish";
 
-export type OverviewStepStatus = "done" | "active" | "idle";
-export type OverviewMediaLamp = "ok" | "pending" | "sync" | "todo";
+export type OverviewStepStatus = "done" | "active" | "idle" | "skipped";
+export type OverviewMediaLamp = "ok" | "pending" | "sync" | "todo" | "skipped";
 export type OverviewTodoKind = "proposal" | "media" | "sync";
 
 export interface OverviewStepNode {
@@ -590,11 +590,16 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
       kfByPurpose.set(asset.purpose, list);
     }
 
-    const slotIds = expectedKfIds.length > 0
-      ? expectedKfIds
-      : kfByPurpose.size > 0
-        ? [...kfByPurpose.keys()]
-        : (keyframeMode === "on_demand" || keyframeMode === "skip" ? [] : ["keyframe-01"]);
+    const shotKfSkipped =
+      step4Shot?.keyframeSkipped === true
+      || (expectedKfIds.length === 0 && (keyframeMode === "skip" || keyframeMode === "on_demand"));
+    const slotIds = shotKfSkipped
+      ? []
+      : expectedKfIds.length > 0
+        ? expectedKfIds
+        : kfByPurpose.size > 0
+          ? [...kfByPurpose.keys()]
+          : ["keyframe-01"];
     kfSlotTotal += slotIds.length;
     for (const kfId of slotIds) {
       const slotAssets = kfByPurpose.get(kfId) ?? [];
@@ -616,8 +621,8 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
     const hasStructurePending = (structurePending.get(cid)?.length ?? 0) > 0;
 
     let kfLamp: OverviewMediaLamp;
-    if (slotIds.length === 0 && (keyframeMode === "on_demand" || keyframeMode === "skip")) {
-      kfLamp = "ok";
+    if (shotKfSkipped) {
+      kfLamp = "skipped";
     } else {
       const slotLamps = slotIds.map((kfId) =>
         lampFromAssets(kfByPurpose.get(kfId) ?? [], hasKfRunning, hasKfUpstreamConflict, hasStructurePending),
@@ -628,7 +633,7 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
       else kfLamp = "todo";
     }
     const vidLamp = lampFromAssets(vidAssets, hasVidRunning, hasVidUpstreamConflict, hasStructurePending);
-    const todoCount = (kfLamp === "ok" ? 0 : 1) + (vidLamp === "ok" ? 0 : 1);
+    const todoCount = (kfLamp === "ok" || kfLamp === "skipped" ? 0 : 1) + (vidLamp === "ok" ? 0 : 1);
 
     shotMetricsById.set(cid, { kf: kfLamp, vid: vidLamp, todoCount, durationSec: sec });
   }
@@ -965,18 +970,26 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
     : "未开始";
 
   const imagePromptCount = snapshot.shots.reduce((sum, s) => sum + s.imagePromptFiles.length, 0);
-  const step4SkippedOrOptional = (keyframeMode === "skip" || keyframeMode === "on_demand") && kfSlotTotal === 0 && snapshot.shots.length > 0;
-  const step4Status: OverviewStepStatus = (kfSlotTotal > 0 && kfReadyTotal >= kfSlotTotal) || step4SkippedOrOptional
-    ? "done"
-    : kfReadyTotal > 0 || imagePromptCount > 0 || (step4Res?.shots.length ?? 0) > 0
-      ? "active"
-      : "idle";
+  const allShotsKfSkipped =
+    snapshot.shots.length > 0
+    && snapshot.shots.every((s) => shotMetricsById.get(canonicalMediaObjectId(s.shotId))?.kf === "skipped");
+  const step4SkippedOrOptional =
+    kfSlotTotal === 0
+    && snapshot.shots.length > 0
+    && (keyframeMode === "skip" || keyframeMode === "on_demand" || allShotsKfSkipped);
+  const step4Status: OverviewStepStatus = step4SkippedOrOptional
+    ? "skipped"
+    : kfSlotTotal > 0 && kfReadyTotal >= kfSlotTotal
+      ? "done"
+      : kfReadyTotal > 0 || imagePromptCount > 0 || (step4Res?.shots.some((s) => s.keyframes.length > 0) ?? false)
+        ? "active"
+        : "idle";
   const step4Text = kfSlotTotal > 0
     ? `${kfReadyTotal}/${kfSlotTotal}`
-    : keyframeMode === "skip"
-      ? "已跳过（纯视频）"
+    : keyframeMode === "skip" || (allShotsKfSkipped && keyframeMode === "all")
+      ? "已跳过"
       : keyframeMode === "on_demand"
-        ? "按需跳过"
+        ? "按需（0 帧）"
         : "待编写";
 
   const videoPromptCount = snapshot.shots.filter((s) => s.videoPromptFile !== null).length;
@@ -1064,10 +1077,11 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
         const cid = canonicalMediaObjectId(shot.shotId);
         assignedShotIds.add(cid);
         const m = shotMetricsById.get(cid) ?? { kf: "todo" as const, vid: "todo" as const, todoCount: 2, durationSec: 0 };
+        const kfSkipped = m.kf === "skipped";
         const kfDone = m.kf === "ok" ? 1 : 0;
         const vidDone = m.vid === "ok" ? 1 : 0;
-        readyUnits += kfDone + vidDone;
-        totalUnits += 2;
+        readyUnits += (kfSkipped ? 0 : kfDone) + vidDone;
+        totalUnits += kfSkipped ? 1 : 2;
         shotNodes.push({
           shotId: cid,
           number: parseOrderNumber(shot.shotId, shotSeq),
@@ -1095,10 +1109,13 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
   const orphanShots = snapshot.shots.filter((s) => !assignedShotIds.has(canonicalMediaObjectId(s.shotId)));
   if (orphanShots.length > 0) {
     let readyUnits = 0;
+    let totalUnits = 0;
     const shotNodes: OverviewShotNode[] = orphanShots.map((shot, idx) => {
       const cid = canonicalMediaObjectId(shot.shotId);
       const m = shotMetricsById.get(cid) ?? { kf: "todo" as const, vid: "todo" as const, todoCount: 2, durationSec: 0 };
-      readyUnits += (m.kf === "ok" ? 1 : 0) + (m.vid === "ok" ? 1 : 0);
+      const kfSkipped = m.kf === "skipped";
+      readyUnits += (kfSkipped ? 0 : (m.kf === "ok" ? 1 : 0)) + (m.vid === "ok" ? 1 : 0);
+      totalUnits += kfSkipped ? 1 : 2;
       return {
         shotId: cid,
         number: parseOrderNumber(shot.shotId, idx),
@@ -1110,7 +1127,6 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
         todoCount: m.todoCount,
       };
     });
-    const totalUnits = shotNodes.length * 2;
     scenes.push({
       sceneId: "scene-unassigned",
       number: scenes.length + 1,

@@ -11,11 +11,11 @@ import path from "node:path";
 import { z } from "zod";
 
 import { DEFAULT_PACK, DEFAULT_VIDEO_PLATFORM, SCRIPT_FILE, STEP_DIR_BY_NUMBER } from "ai-video-workflow/lib/constants";
-import { createProject } from "ai-video-workflow/lib/init";
+import { createProject, type ExtendedCreateProjectOptions } from "ai-video-workflow/lib/init";
 import { validateSafeDirectoryName } from "ai-video-workflow/lib/name-validation";
 import { findContainingProjectRoot, isToolRepositoryRoot } from "ai-video-workflow/lib/project-root";
 import { initOrReadReviewBaseline } from "ai-video-workflow/lib/review-queue";
-import type { CreateProjectOptions } from "ai-video-workflow/lib/types";
+import type { KeyframeMode, WorkflowProfile } from "ai-video-workflow/lib/types";
 
 import { atomicWriteFile } from "./atomic-write.js";
 import { openProject } from "./open-project.js";
@@ -27,6 +27,8 @@ export interface CreateProjectRequest {
   projectName?: string;
   starterMode?: StarterMode;
   initialScript?: string;
+  workflowProfile?: WorkflowProfile;
+  keyframeMode?: KeyframeMode;
 }
 
 /** 新建失败的错误码（与 error-guidance.ts 的界面做法一一对应）。 */
@@ -494,7 +496,7 @@ export async function createProjectAt(input: string | CreateProjectRequest): Pro
   }
 
   const projectName = requestedName && requestedName.length > 0 ? requestedName : plan.projectName;
-  const options: CreateProjectOptions = {
+  const options: ExtendedCreateProjectOptions = {
     targetRoot: plan.targetRoot,
     projectName,
     pack: DEFAULT_PACK,
@@ -503,6 +505,8 @@ export async function createProjectAt(input: string | CreateProjectRequest): Pro
     videoPlatform: DEFAULT_VIDEO_PLATFORM,
     startFrom: starterMode === "script" ? "script" : "research",
     force: false,
+    ...(normalized.workflowProfile ? { profile: normalized.workflowProfile } : {}),
+    ...(normalized.keyframeMode ? { keyframeMode: normalized.keyframeMode } : {}),
   };
 
   let stagingRoot: string | null = null;
@@ -543,4 +547,6 @@ export const createProjectInputSchema = z.object({
   projectName: z.string().trim().min(1).max(120).optional(),
   starterMode: z.enum(["idea", "outline", "script"]).optional(),
   initialScript: z.string().max(500_000).optional(),
+  workflowProfile: z.enum(["standard", "agile"]).optional(),
+  keyframeMode: z.enum(["all", "on_demand", "skip"]).optional(),
 }).strict();

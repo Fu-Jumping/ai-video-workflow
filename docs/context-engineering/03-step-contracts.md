@@ -208,6 +208,9 @@
   - **路径与写盘纪律**：固定落盘于 `<项目根>/.avw/dreamina-bindings.json`，必须经项目边界校验（严禁路径穿越或符号链接逃逸）、`withProjectWriteLock` 串行锁与 `atomicWriteFile` 原子写盘。
   - **唯一允许保存的字段**：① 当前项目绑定的即梦画布公开身份（`canvasId`、`title`、`webUrl`、`boundAt`/`updatedAt`）；② 本机项目参考图内容指纹（`sha256`）到即梦远端公开标识（`resourceId`、`nodeId`、`canvasId`、`mediaType`、可选相对路径 `relativePath`、`uploadedAt`）的去重映射表。
   - **严格禁存清单**：严禁保存任何 OAuth 凭据、access token、refresh token、cookie、signed URL（含临时签名查询参数的链接）、provider 内部载荷、临时下载链接或积分确认令牌（`creditToken`）；相关令牌仅允许驻留调用内存并实时纳入脱敏黑名单，绝不落盘、绝不写入日志。
+- **建项与项目配置敏捷扩展（已签核 `D63`）**：
+  - `POST /api/project/create` 与 `GET/PUT /api/project/config` 新增可选 `workflowProfile`（`standard | agile`）与 `keyframeMode`（`all | on_demand | skip`），分别对应 `project.config.yaml` 的 `workflow.profile` 与 `workflow.keyframe_mode`；未传时旧调用仍回退默认 `standard` + `all`；中途切换只改规则与展示，不删除已有提示词或 `_媒体/`。
+  - 桌面端单镜「补帧 / 删帧 / 跳过关键帧」（含 `POST /api/project/prompts/step4/keyframes/toggle-shot`）同步写回正式分镜底稿（`内容/.../分镜-NN.md` 与单文件 `00_镜头-NNN.md`），仅删除孤立派生 `04_图片提示词/.../*.md`（严禁触碰 `_媒体/` 或 `素材记录/`），并自动重跑 `assembleContentTree` 与 `syncBaselineAfterDesktopWrite`。
 
 ---
 

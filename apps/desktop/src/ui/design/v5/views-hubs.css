@@ -345,6 +345,19 @@
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--wb-accent) 18%, transparent);
 }
 
+.pg-overview .step-item[data-state="skipped"] .step-dot {
+  border-style: dashed;
+  border-color: var(--wb-hairline-strong);
+  background: transparent;
+  color: var(--wb-ink-3);
+}
+
+.pg-overview .step-item[data-state="skipped"]:hover .step-dot {
+  border-style: dashed;
+  border-color: var(--wb-ink-2);
+  color: var(--wb-ink);
+}
+
 .pg-overview .step-dot__core {
   inline-size: 8px;
   block-size: 8px;
@@ -399,6 +412,15 @@
   color: var(--wb-ink-2);
 }
 
+.pg-overview .step-item[data-state="skipped"] .step-label {
+  font-weight: 500;
+  color: var(--wb-ink-3);
+}
+
+.pg-overview .step-item[data-state="skipped"]:hover .step-label {
+  color: var(--wb-ink-2);
+}
+
 .pg-overview .step-sub {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -420,6 +442,12 @@
 .pg-overview .step-item[data-state="idle"] .step-sub {
   color: var(--wb-ink-3);
   font-weight: 400;
+}
+
+.pg-overview .step-item[data-state="skipped"] .step-sub {
+  color: var(--wb-ink-3);
+  font-weight: 400;
+  font-style: italic;
 }
 
 /* === 分区 3：满高无缝双拼板（卡头 --wb-panel-head + 1px 凹槽接缝 + 主体 --wb-panel） === */
@@ -1026,6 +1054,13 @@
   opacity: 0.65;
 }
 
+.pg-overview .media-ico--skipped {
+  color: var(--wb-ink-3);
+  background: transparent;
+  border: 1px dashed var(--wb-hairline-strong);
+  opacity: 0.78;
+}
+
 /* === 规则体检与过期提醒 === */
 .pg-overview .diag-band {
   margin-block: 0;
@@ -1066,8 +1101,29 @@
 }
 
 .pg-overview .diag-band__mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--wb-control-border);
+  border-radius: 999px;
+  background: var(--wb-panel);
+  color: var(--wb-ink-2);
   font-size: 11.5px;
-  color: var(--wb-ink-3);
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.pg-overview .diag-band__mode:hover {
+  background: var(--wb-hover);
+  border-color: var(--wb-accent);
+  color: var(--wb-ink);
+}
+
+.pg-overview .diag-band__mode:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 2px;
 }
 
 .pg-overview .diag-ico--ok {

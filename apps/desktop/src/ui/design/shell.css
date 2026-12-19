@@ -819,6 +819,25 @@ html[data-theme="light"] {
   color: var(--wb-accent);
 }
 
+.app-stepbar__link[data-progress="skipped"]::after {
+  background: color-mix(in oklab, var(--wb-hairline-strong) 70%, transparent);
+}
+
+.app-stepbar__link[data-progress="skipped"] .app-stepbar__node {
+  border-style: dashed;
+  border-color: var(--wb-hairline-strong);
+  background: transparent;
+  color: var(--wb-ink-3);
+  opacity: 0.72;
+}
+
+.app-stepbar__link[data-progress="skipped"]:hover .app-stepbar__node {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--wb-ink-2);
+  color: var(--wb-ink);
+}
+
 .app-stepbar__link[data-progress="current"] .app-stepbar__node,
 .app-stepbar__link[aria-current="page"] .app-stepbar__node {
   border-color: var(--wb-accent);

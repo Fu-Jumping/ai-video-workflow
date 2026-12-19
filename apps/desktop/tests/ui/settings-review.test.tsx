@@ -102,7 +102,7 @@ function reviewFixture(): StoryboardReviewView {
             status: "complete", introduction: null, introductionSource: null, targetDuration: null,
             duration: { seconds: 10, complete: true, missingCount: 0, limit: 30, overBy: 0, targetSeconds: 10, source: "segments" },
             segments: [], script: null, referenceTokens: ["@沈安三视图"], referenceCategories: [],
-            settingReferences: [reference()], imagePromptFiles: [], notes: [],
+            settingReferences: [reference()], keyframeSkipped: false, boundSettingPreviews: [], imagePromptFiles: [], notes: [],
           },
         ],
       }],

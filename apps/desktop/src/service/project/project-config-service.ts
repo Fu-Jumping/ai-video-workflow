@@ -16,8 +16,11 @@ import {
 import { MODEL_PRICING_UPDATED_AT } from "ai-video-workflow/lib/libtv/model-pricing";
 import {
   DEFAULT_MAX_SHOT_SECONDS,
+  effectiveKeyframeMode,
   effectiveMaxShotSeconds,
+  effectiveWorkflowProfile,
 } from "ai-video-workflow/lib/constants";
+import type { KeyframeMode, WorkflowProfile } from "ai-video-workflow/lib/types";
 import {
   PROJECT_CONFIG_DEFAULTS,
   effectiveRoughCutEnabled,
@@ -54,6 +57,8 @@ export interface ProjectConfigView {
   researchStepEnabled: boolean;
   enhancedFlowEnabled: boolean;
   roughCutEnabled: boolean;
+  workflowProfile: WorkflowProfile;
+  keyframeMode: KeyframeMode;
   imageModel: string;
   videoModel: string;
   imageSettings: Record<string, unknown>;
@@ -77,6 +82,8 @@ export const projectConfigUpdateSchema = z
     fps: z.number().finite().positive("帧率必须大于 0").max(240, "帧率不能超过 240").optional(),
     researchStepEnabled: z.boolean().optional(),
     roughCutEnabled: z.boolean().optional(),
+    workflowProfile: z.enum(["standard", "agile"]).optional(),
+    keyframeMode: z.enum(["all", "on_demand", "skip"]).optional(),
     imageModel: z.string().trim().min(1).max(120).optional(),
     videoModel: z.string().trim().min(1).max(120).optional(),
     imageSettings: z.record(z.string(), z.unknown()).optional(),
@@ -348,6 +355,8 @@ function buildConfigView(config: ExtendedProjectConfig, overrides: ProjectConfig
     researchStepEnabled: config.workflow.research_step?.enabled ?? false,
     enhancedFlowEnabled: config.workflow.enhanced_flow.enabled,
     roughCutEnabled: effectiveRoughCutEnabled(config),
+    workflowProfile: effectiveWorkflowProfile(config),
+    keyframeMode: effectiveKeyframeMode(config),
     imageModel: config.libtv?.image_model?.trim() || DEFAULT_IMAGE_MODEL_KEY,
     videoModel: resolvedVideo,
     imageSettings: config.libtv?.image_settings ?? {},
@@ -485,7 +494,12 @@ export async function updateProjectConfig(
     if (input.videoKeepAmbient !== undefined) raw.video_keep_ambient = input.videoKeepAmbient;
     if (input.videoIncludeSegDuration !== undefined) raw.video_include_seg_duration = input.videoIncludeSegDuration;
 
-    if (input.researchStepEnabled !== undefined || input.roughCutEnabled !== undefined) {
+    if (
+      input.researchStepEnabled !== undefined
+      || input.roughCutEnabled !== undefined
+      || input.workflowProfile !== undefined
+      || input.keyframeMode !== undefined
+    ) {
       const wf = (raw.workflow !== null && typeof raw.workflow === "object" && !Array.isArray(raw.workflow)
         ? raw.workflow
         : {}) as Record<string, unknown>;
@@ -494,6 +508,12 @@ export async function updateProjectConfig(
       }
       if (input.roughCutEnabled !== undefined) {
         wf.rough_cut = { enabled: input.roughCutEnabled };
+      }
+      if (input.workflowProfile !== undefined) {
+        wf.profile = input.workflowProfile;
+      }
+      if (input.keyframeMode !== undefined) {
+        wf.keyframe_mode = input.keyframeMode;
       }
       raw.workflow = wf;
     }
