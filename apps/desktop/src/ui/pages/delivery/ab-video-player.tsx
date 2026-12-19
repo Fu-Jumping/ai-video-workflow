@@ -255,9 +255,51 @@ export function AbVideoPlayer({
       safePause(activeEl);
     }
 
+    let disposed = false;
     let frameHandle: number | null = null;
     let intervalHandle: number | null = null;
+    let endedListener: (() => void) | null = null;
     const stepSeconds = 1 / Math.max(1, fps);
+
+    const cancelPendingFrame = () => {
+      if (frameHandle !== null && activeEl && typeof activeEl.cancelVideoFrameCallback === "function") {
+        activeEl.cancelVideoFrameCallback(frameHandle);
+        frameHandle = null;
+      }
+    };
+
+    const handleSegmentEnd = (requeueFrame?: () => void) => {
+      if (!activeEl) return;
+      if (activeWindow.endSeconds >= totalDurationSeconds - 1e-4) {
+        if (loopEnabled) {
+          fromRvfcRef.current = false;
+          setTime(0);
+          if (activeWindow.index === 0) {
+            const loopTargetTime = Math.max(0, activeWindow.segment.trimStartSeconds);
+            try {
+              activeEl.currentTime = loopTargetTime;
+            } catch {
+              // ignore unseekable state
+            }
+            if (typeof activeEl.play === "function") {
+              try {
+                void Promise.resolve(activeEl.play()).catch(() => undefined);
+              } catch {
+                // ignore autoplay rejection in headless tests
+              }
+            }
+            requeueFrame?.();
+          }
+          return;
+        }
+        safePause(activeEl);
+        setIsPlaying(false);
+        setTime(totalDurationSeconds);
+        return;
+      }
+      fromRvfcRef.current = false;
+      setTime(activeWindow.endSeconds);
+    };
 
     const advanceByTick = () => {
       const next = currentTimeRef.current + stepSeconds;
@@ -290,40 +332,16 @@ export function AbVideoPlayer({
 
     if (isVideoSegment && activeEl && typeof activeEl.requestVideoFrameCallback === "function") {
       const onFrame = (_now: number, metadata: { mediaTime: number }) => {
+        if (disposed) return;
+        frameHandle = null;
         const rawMediaTime = Number.isFinite(metadata?.mediaTime) ? metadata.mediaTime : activeEl.currentTime;
         const localOffset = Math.max(0, rawMediaTime - activeWindow.segment.trimStartSeconds);
         if (localOffset + stepSeconds * 0.25 >= activeWindow.durationSeconds) {
-          if (activeWindow.endSeconds >= totalDurationSeconds - 1e-4) {
-            if (loopEnabled) {
-              fromRvfcRef.current = false;
-              setTime(0);
-              if (activeWindow.index === 0) {
-                const loopTargetTime = Math.max(0, activeWindow.segment.trimStartSeconds);
-                try {
-                  activeEl.currentTime = loopTargetTime;
-                } catch {
-                  // ignore unseekable state
-                }
-                if (typeof activeEl.play === "function") {
-                  try {
-                    void Promise.resolve(activeEl.play()).catch(() => undefined);
-                  } catch {
-                    // ignore autoplay rejection in headless tests
-                  }
-                }
-                if (typeof activeEl.requestVideoFrameCallback === "function") {
-                  frameHandle = activeEl.requestVideoFrameCallback(onFrame);
-                }
-              }
-              return;
+          handleSegmentEnd(() => {
+            if (!disposed && typeof activeEl.requestVideoFrameCallback === "function") {
+              frameHandle = activeEl.requestVideoFrameCallback(onFrame);
             }
-            safePause(activeEl);
-            setIsPlaying(false);
-            setTime(totalDurationSeconds);
-            return;
-          }
-          fromRvfcRef.current = false;
-          setTime(activeWindow.endSeconds);
+          });
           return;
         }
         fromRvfcRef.current = true;
@@ -332,15 +350,34 @@ export function AbVideoPlayer({
           frameHandle = activeEl.requestVideoFrameCallback(onFrame);
         }
       };
+      endedListener = () => {
+        if (disposed) return;
+        cancelPendingFrame();
+        handleSegmentEnd(() => {
+          if (!disposed && typeof activeEl.requestVideoFrameCallback === "function") {
+            frameHandle = activeEl.requestVideoFrameCallback(onFrame);
+          }
+        });
+      };
+      activeEl.addEventListener("ended", endedListener);
       frameHandle = activeEl.requestVideoFrameCallback(onFrame);
     } else {
+      if (isVideoSegment && activeEl) {
+        endedListener = () => {
+          if (disposed) return;
+          handleSegmentEnd();
+        };
+        activeEl.addEventListener("ended", endedListener);
+      }
       const intervalMs = Math.max(16, Math.round(1000 / Math.max(1, fps)));
       intervalHandle = window.setInterval(advanceByTick, intervalMs);
     }
 
     return () => {
-      if (frameHandle !== null && activeEl && typeof activeEl.cancelVideoFrameCallback === "function") {
-        activeEl.cancelVideoFrameCallback(frameHandle);
+      disposed = true;
+      cancelPendingFrame();
+      if (endedListener && activeEl) {
+        activeEl.removeEventListener("ended", endedListener);
       }
       if (intervalHandle !== null) window.clearInterval(intervalHandle);
     };
