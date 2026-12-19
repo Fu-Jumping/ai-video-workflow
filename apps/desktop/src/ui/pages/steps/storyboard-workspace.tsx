@@ -467,14 +467,14 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     ? null
     : { ...currentSegment, candidates: activeCandidates, candidateKeyframe: activeKeyframe?.id ?? null };
   useEffect(() => {
-    if (currentSegment === null) { setActiveKeyframeId(null); return; }
+    if (currentSegment === null) { setActiveKeyframeId(null); setConfirmSkipOpen(false); return; }
     setActiveKeyframeId((current) => current !== null && currentSegment.keyframes.some((keyframe) => keyframe.id === current)
       ? current
       : currentSegment.candidateKeyframe ?? currentSegment.keyframes[0]?.id ?? null);
     setPreviewCandidate(null);
     setCompare(null);
     setConfirmSkipOpen(false);
-  }, [currentSegment?.relPath]);
+  }, [currentSegment?.relPath, currentSegment?.number, selectedShot?.shotId]);
 
   const selectedCandidate = activeCandidates.find((candidate) => candidate.selected && candidate.fileFound && candidate.absolutePath !== undefined) ?? null;
   const readableCandidate = activeCandidates.find((candidate) => candidate.fileFound && candidate.absolutePath !== undefined) ?? null;

@@ -737,6 +737,7 @@ export function ImagesWorkspace({
       setLightboxState(null);
       setLibraryPickerOpen(false);
       setBanner(null);
+      setConfirmDeleteLastOpen(false);
       applyKeyframeWithStash(shot.shotId, kf);
       window.requestAnimationFrame?.(() => {
         triggerRefPulseById(shot.shotId, workspaceRootRef.current);
@@ -968,6 +969,7 @@ export function ImagesWorkspace({
       setLightboxState(null);
       setLibraryPickerOpen(false);
       setBanner(null);
+      setConfirmDeleteLastOpen(false);
       applyKeyframeWithStash(shot.shotId, kf);
       onShotChange?.(shot.shotId);
     });

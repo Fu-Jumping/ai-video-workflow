@@ -52,6 +52,7 @@ import {
 import type { ContentMode, KeyframeMode, VerificationIssue, WorkflowProfile } from "ai-video-workflow/lib/types";
 import { AVW_PROPOSALS_PENDING_REL_DIR } from "../persist/avw-paths.js";
 
+import { readShotOverrides } from "./cascade-engine.js";
 import { pathExists, readTextFileOrNull, type OpenProjectResult } from "./open-project.js";
 import { readMediaReviewStore, type MediaReviewRead } from "../persist/media-review-store.js";
 import { deriveMediaReviewState, type MediaReviewReason } from "./media-review-state.js";
@@ -531,7 +532,18 @@ export async function buildProjectSnapshot(open: OpenProjectResult): Promise<Pro
     (sum, shot) => sum + shot.storyboards.reduce((s, sb) => s + sb.keyframeIds.length, 0),
     0,
   );
-  const step4Skipped = shotMaterials.length > 0 && totalPlannedKeyframes === 0;
+  let allShotsExplicitlySkipped = false;
+  if (shotMaterials.length > 0 && totalPlannedKeyframes === 0 && keyframeMode === "all") {
+    const shotOverrides = await readShotOverrides(projectRoot);
+    allShotsExplicitlySkipped = shotMaterials.every((shot) => {
+      const entry = shotOverrides.shots[shot.shotId] ?? shotOverrides.shots[canonicalMediaObjectId(shot.shotId)];
+      return entry?.skipKeyframes === true;
+    });
+  }
+  const step4Skipped =
+    shotMaterials.length > 0
+    && totalPlannedKeyframes === 0
+    && (keyframeMode !== "all" || allShotsExplicitlySkipped);
 
   return {
     projectRoot,

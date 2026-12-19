@@ -484,6 +484,18 @@ export function GenerationDispatchModal({
   ]);
 
   const currentPayloadKey = useMemo(() => JSON.stringify(buildQuotePayload()), [buildQuotePayload]);
+  const unreviewedKeyframeKey = request.keyframeGate?.unreviewedKeyframeIds?.join(",") ?? "";
+
+  useEffect(() => {
+    setSkipKeyframeGateConfirmed(false);
+  }, [
+    currentPayloadKey,
+    request.keyframeGate?.passed,
+    request.modality,
+    request.slotId,
+    request.targetId,
+    unreviewedKeyframeKey,
+  ]);
 
   const runQuote = useCallback(async (): Promise<void> => {
     if (isReadOnly) {

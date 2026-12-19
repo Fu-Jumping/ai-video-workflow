@@ -6,7 +6,12 @@
 import { lstat, readFile, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 
-import { assembleContentTree, shotReferenceAssets, step4FileRelPath } from "ai-video-workflow/lib/content-assemble";
+import {
+  assembleContentTree,
+  shotReferenceAssets,
+  step4FileRelPath,
+  type AssembleResult,
+} from "ai-video-workflow/lib/content-assemble";
 import type { ContentTreeShot, ContentTreeStoryboard } from "ai-video-workflow/lib/content-tree";
 import { extractBoundReferenceAssets, stripEntityRefSyntax } from "ai-video-workflow/lib/reference-assets";
 
@@ -28,6 +33,7 @@ export interface KeyframeSourceSyncResult {
   deletedDerivedRelPaths: string[];
   assembledChangedRelPaths: string[];
   touchedRelPaths: string[];
+  writeFailures?: Array<{ relPath: string; message: string }>;
 }
 
 function detectEol(content: string): "\r\n" | "\n" {
@@ -430,10 +436,29 @@ export async function removeOrphanStep4PromptFile(projectRoot: string, relPath: 
   }
 
   const resolvedRoot = path.resolve(projectRoot);
+  const realRoot = await realpath(resolvedRoot).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    throw error;
+  });
+  if (realRoot === null) return false;
+
   const step4RootAbs = path.resolve(resolvedRoot, "04_图片提示词");
   const targetAbs = path.resolve(resolvedRoot, ...segments);
   if (!isInsideDirectory(step4RootAbs, targetAbs)) {
     throw new Error(`派生提示词路径越出 04_图片提示词/ 边界：${relPath}`);
+  }
+
+  let currentAbs = resolvedRoot;
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    currentAbs = path.join(currentAbs, segments[i]!);
+    const dirStat = await lstat(currentAbs).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+      throw error;
+    });
+    if (dirStat === null) return false;
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      throw new Error(`拒绝删除经过符号链接或非普通目录的文件：${relPath}`);
+    }
   }
 
   const targetStat = await lstat(targetAbs).catch((error: unknown) => {
@@ -446,14 +471,66 @@ export async function removeOrphanStep4PromptFile(projectRoot: string, relPath: 
   }
 
   const realStep4Root = await realpath(step4RootAbs);
-  const realParent = await realpath(path.dirname(targetAbs));
   const realTarget = await realpath(targetAbs);
-  if (!isInsideDirectory(realStep4Root, realTarget) || (realParent !== realStep4Root && !isInsideDirectory(realStep4Root, realParent))) {
+  if (!isInsideDirectory(realRoot, realStep4Root) || !isInsideDirectory(realStep4Root, realTarget)) {
     throw new Error(`派生提示词真实路径越出 04_图片提示词/ 边界：${relPath}`);
+  }
+  const realRelSegments = path.relative(realStep4Root, realTarget).split(/[\\/]+/u).filter((part) => part.length > 0);
+  if (
+    realRelSegments.length === 0
+    || realRelSegments.some((seg) => seg === "." || seg === ".." || seg === "_媒体" || seg === "素材记录")
+  ) {
+    throw new Error(`拒绝删除真实路径包含受保护或越界目录段的文件：${relPath}`);
+  }
+  if (path.extname(realTarget).toLowerCase() !== ".md") {
+    throw new Error(`拒绝删除非 .md 派生文件：${relPath}`);
   }
 
   await unlink(realTarget);
   return true;
+}
+
+function normalizeRelPathKey(relPath: string): string {
+  return relPath.replace(/\\/gu, "/").trim().replace(/^\.\/+/u, "");
+}
+
+export function filterAssembledTouchedPaths(input: {
+  modifiedSourceRelPaths: readonly string[];
+  deletedDerivedRelPaths: readonly string[];
+  assembleResult: Pick<AssembleResult, "changes" | "issues" | "writeFailures">;
+}): {
+  assembledChangedRelPaths: string[];
+  touchedRelPaths: string[];
+  writeFailures: Array<{ relPath: string; message: string }>;
+} {
+  const writeFailures = (input.assembleResult.writeFailures ?? []).map((failure) => ({
+    relPath: failure.relPath,
+    message: failure.message,
+  }));
+  const failedSet = new Set(writeFailures.map((failure) => normalizeRelPathKey(failure.relPath)));
+  const manualDriftSet = new Set(
+    (input.assembleResult.issues ?? [])
+      .filter((issue) => issue.code === "content-summary-manual-drift" && typeof issue.path === "string" && issue.path.length > 0)
+      .map((issue) => normalizeRelPathKey(issue.path!)),
+  );
+  const assembledChangedRelPaths = input.assembleResult.changes
+    .filter(
+      (change) =>
+        change.kind !== "unchanged"
+        && !failedSet.has(normalizeRelPathKey(change.relPath))
+        && !manualDriftSet.has(normalizeRelPathKey(change.relPath)),
+    )
+    .map((change) => change.relPath);
+  const touchedRelPaths = [...new Set([
+    ...input.modifiedSourceRelPaths,
+    ...input.deletedDerivedRelPaths,
+    ...assembledChangedRelPaths,
+  ])].filter((relPath) => !failedSet.has(normalizeRelPathKey(relPath)));
+  return {
+    assembledChangedRelPaths,
+    touchedRelPaths,
+    writeFailures,
+  };
 }
 
 async function syncAfterSourceMutationUnlocked(
@@ -462,22 +539,20 @@ async function syncAfterSourceMutationUnlocked(
   deletedDerivedRelPaths: readonly string[],
 ): Promise<KeyframeSourceSyncResult> {
   const assembleResult = await assembleContentTree(projectRoot, { force: false });
-  const assembledChangedRelPaths = assembleResult.changes
-    .filter((change) => change.kind !== "unchanged")
-    .map((change) => change.relPath);
-  const touchedRelPaths = [...new Set([
-    ...modifiedSourceRelPaths,
-    ...deletedDerivedRelPaths,
-    ...assembledChangedRelPaths,
-  ])];
-  if (touchedRelPaths.length > 0) {
-    await syncBaselineAfterDesktopWrite(projectRoot, touchedRelPaths);
+  const filtered = filterAssembledTouchedPaths({
+    modifiedSourceRelPaths,
+    deletedDerivedRelPaths,
+    assembleResult,
+  });
+  if (filtered.touchedRelPaths.length > 0) {
+    await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
   }
   return {
     modifiedSourceRelPaths: [...modifiedSourceRelPaths],
     deletedDerivedRelPaths: [...deletedDerivedRelPaths],
-    assembledChangedRelPaths,
-    touchedRelPaths,
+    assembledChangedRelPaths: filtered.assembledChangedRelPaths,
+    touchedRelPaths: filtered.touchedRelPaths,
+    ...(filtered.writeFailures.length > 0 ? { writeFailures: filtered.writeFailures } : {}),
   };
 }
 

@@ -999,20 +999,27 @@ export function VideosWorkspace({
 
   const handleToggleShotKeyframes = async (action: "skip" | "enable") => {
     if (isReadOnly || kfToggleBusy || !activeShot) return;
+    const startedRoot = projectRoot;
+    const shotId = activeShot.shotId;
     setKfToggleBusy(true);
     setBanner(null);
     try {
       await promptClient.toggleShotKeyframes({
-        shotId: activeShot.shotId,
+        shotId,
         action,
       });
-      await loadWorkspace(activeShot.shotId, { preserveDirtyDraft: false });
+      if (rootRef.current !== startedRoot) return;
+      await loadWorkspace(shotId, { preserveDirtyDraft: true, suppressDirtyConfigBanner: true });
+      if (rootRef.current !== startedRoot) return;
       refreshShellStatus();
       setBanner({ tone: "ok", text: action === "skip" ? "已改为设定图直驱" : "已补回关键帧" });
     } catch (error: unknown) {
+      if (rootRef.current !== startedRoot) return;
       setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
     } finally {
-      setKfToggleBusy(false);
+      if (rootRef.current === startedRoot) {
+        setKfToggleBusy(false);
+      }
     }
   };
 

@@ -590,11 +590,16 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
       kfByPurpose.set(asset.purpose, list);
     }
 
-    const slotIds = expectedKfIds.length > 0
-      ? expectedKfIds
-      : kfByPurpose.size > 0
-        ? [...kfByPurpose.keys()]
-        : (keyframeMode === "on_demand" || keyframeMode === "skip" || step4Shot?.keyframeSkipped === true ? [] : ["keyframe-01"]);
+    const shotKfSkipped =
+      step4Shot?.keyframeSkipped === true
+      || (expectedKfIds.length === 0 && (keyframeMode === "skip" || keyframeMode === "on_demand"));
+    const slotIds = shotKfSkipped
+      ? []
+      : expectedKfIds.length > 0
+        ? expectedKfIds
+        : kfByPurpose.size > 0
+          ? [...kfByPurpose.keys()]
+          : ["keyframe-01"];
     kfSlotTotal += slotIds.length;
     for (const kfId of slotIds) {
       const slotAssets = kfByPurpose.get(kfId) ?? [];
@@ -616,7 +621,7 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
     const hasStructurePending = (structurePending.get(cid)?.length ?? 0) > 0;
 
     let kfLamp: OverviewMediaLamp;
-    if (slotIds.length === 0 && (keyframeMode === "on_demand" || keyframeMode === "skip" || step4Shot?.keyframeSkipped === true)) {
+    if (shotKfSkipped) {
       kfLamp = "skipped";
     } else {
       const slotLamps = slotIds.map((kfId) =>

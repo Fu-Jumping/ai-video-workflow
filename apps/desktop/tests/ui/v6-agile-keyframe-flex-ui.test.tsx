@@ -749,4 +749,231 @@ describe("D63 Wave 2 · 第 5 步视频工作台与派发弹窗门禁", () => {
     await waitFor(() => expect(dispatchedBodies).toHaveLength(1));
     expect(dispatchedBodies[0]?.skipKeyframeGate).toBe(true);
   });
+
+  it("[P2 #4] 派发弹窗切换请求或修改报价参数时重置 skipKeyframeGateConfirmed", async () => {
+    const status: GenerationExtensionStatusView = {
+      mounted: true,
+      available: true,
+      providerId: "mock",
+      displayName: "模拟模式",
+      statusMessage: "模拟模式",
+      dreaminaInstalled: false,
+      dreaminaVersion: null,
+      dreaminaLoggedIn: false,
+      dreaminaAccountLabel: null,
+      canvas: null,
+    };
+    const api = routingApiRequest([
+      {
+        method: "GET",
+        path: /^\/api\/extensions\/generation\/models/u,
+        respond: () => okBody({
+          mounted: true,
+          providerId: "mock",
+          modality: "video",
+          message: "ok",
+          items: [{ key: "star-video2.5", name: "Star 2.5", maxRefs: 4, modes: ["text2video"], ratios: ["16:9"], resolutions: ["720P"], durations: [5] }],
+        }),
+      },
+      {
+        method: "POST",
+        path: "/api/extensions/generation/quote",
+        respond: () => okBody({ supported: true, estimatedCredits: 0, creditUnit: "积分", quoteId: "q-2", requiresConfirmation: false }),
+      },
+    ]);
+    installDesktopStub({ apiRequest: api });
+
+    const baseRequest = {
+      slotId: "step5-video" as const,
+      modality: "video" as const,
+      category: "video" as const,
+      targetId: "shot-001",
+      purpose: "视频",
+      prompt: "林澈推开木门。",
+      modelKey: "star-video2.5",
+      aspect: "16:9",
+      duration: 5,
+      keyframeGate: { passed: false, total: 1, accepted: 0, unreviewedKeyframeIds: ["keyframe-01"] },
+    };
+
+    const { rerender } = render(
+      <GenerationDispatchModal status={status} onClose={vi.fn()} request={baseRequest} />,
+    );
+
+    const checkbox = await screen.findByTestId("dispatch-skip-keyframe-gate");
+    await waitFor(() =>
+      expect(screen.getByTestId("gen-ext-quote-credits")).toHaveTextContent("预计消耗：0 积分（本地模拟）"),
+    );
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+
+    // 修改报价参数（提示词）应重置勾选状态
+    fireEvent.change(screen.getByTestId("gen-ext-prompt-input"), { target: { value: "林澈转身离开。" } });
+    await waitFor(() => expect(screen.getByTestId("dispatch-skip-keyframe-gate")).not.toBeChecked());
+
+    // 再次勾选后切换 targetId，也应重置勾选状态
+    fireEvent.click(screen.getByTestId("dispatch-skip-keyframe-gate"));
+    expect(screen.getByTestId("dispatch-skip-keyframe-gate")).toBeChecked();
+    rerender(
+      <GenerationDispatchModal
+        status={status}
+        onClose={vi.fn()}
+        request={{ ...baseRequest, targetId: "shot-002" }}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("dispatch-skip-keyframe-gate")).not.toBeChecked());
+  });
+
+  it("[P2 #7] 第 5 步存在未保存视频提示词草稿时点击「本镜跳过」不丢失草稿并刷新直驱状态", async () => {
+    let skipped = false;
+    const toggleSpy = vi.fn((_body?: unknown) => {
+      skipped = true;
+    });
+    const api = routingApiRequest([
+      {
+        method: "GET",
+        path: "/api/project/prompts/step5",
+        respond: () =>
+          okBody(
+            makeStep5Workspace(
+              skipped
+                ? { passed: true, total: 0, accepted: 0, unreviewedKeyframeIds: [], message: "无关键帧门槛" }
+                : { passed: false, total: 1, accepted: 0, unreviewedKeyframeIds: ["keyframe-01"], message: "有未审关键帧" },
+              "all",
+            ),
+          ),
+      },
+      {
+        method: "POST",
+        path: "/api/project/prompts/step4/keyframes/toggle-shot",
+        respond: (_m, _p, body) => {
+          toggleSpy(body);
+          return okBody(makeStep4Workspace("all", []).shots[0]!);
+        },
+      },
+    ]);
+    installDesktopStub({ apiRequest: api });
+    render(<VideosWorkspace projectRoot={FIXTURE_ROOT} />);
+
+    await screen.findByTestId("step5-gate-warning");
+    const promptTextarea = screen.getByTestId("step5-assembled-prompt") as HTMLTextAreaElement;
+    fireEvent.change(promptTextarea, { target: { value: "尚未保存的镜头运动草稿" } });
+    expect(promptTextarea.value).toBe("尚未保存的镜头运动草稿");
+
+    fireEvent.click(screen.getByTestId("step5-gate-skip-btn"));
+    await waitFor(() => expect(toggleSpy).toHaveBeenCalledWith({ shotId: "shot-001", action: "skip" }));
+    expect(await screen.findByTestId("step5-direct-drive-chip")).toHaveTextContent("设定图直驱");
+    expect((screen.getByTestId("step5-assembled-prompt") as HTMLTextAreaElement).value).toBe("尚未保存的镜头运动草稿");
+  });
+
+  it("[P2 #8a] 第 4 步切换镜头后自动关闭残留的最后关键帧删帧确认条", async () => {
+    const baseWs = makeStep4Workspace("all", [makeStep4Kf(true)]);
+    const twoShotWs: Step4WorkspaceView = {
+      ...baseWs,
+      shots: [
+        baseWs.shots[0]!,
+        {
+          ...baseWs.shots[0]!,
+          shotId: "shot-002",
+          shotNumberLabel: "02",
+          displayName: "巷口转身",
+          keyframes: [
+            {
+              ...makeStep4Kf(true),
+              relPath: "04_图片提示词/场-001/镜头组-001/镜头-002/01.md",
+            },
+          ],
+        },
+      ],
+    };
+    const api = routingApiRequest([
+      { method: "GET", path: "/api/project/prompts/step4", respond: () => okBody(twoShotWs) },
+    ]);
+    installDesktopStub({ apiRequest: api });
+    render(<ImagesWorkspace projectRoot={FIXTURE_ROOT} />);
+
+    fireEvent.click(await screen.findByTestId("delete-keyframe-btn"));
+    expect(screen.getByTestId("step4-delete-last-confirm")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /巷口转身/u }));
+    await waitFor(() => expect(screen.queryByTestId("step4-delete-last-confirm")).not.toBeInTheDocument());
+  });
+
+  it("[P2 #8b] 第 3 步单文件镜头切换分镜段（相同 relPath）后自动关闭跳过确认条", async () => {
+    const singleRel = "内容/场-001/镜头组-001/镜头-001.md";
+    const shot = makeStoryboardShot({
+      keyframeSkipped: false,
+      segments: [
+        {
+          number: 1,
+          relPath: singleRel,
+          sha256: SHA_B,
+          title: "分镜-01",
+          name: "第 1 段",
+          fields: { shotSize: "中景", camera: "平视", action: "推门。", movementType: "推进", movement: "缓推", sound: "雨声", durationSeconds: 5 },
+          durationSeconds: 5,
+          videoPrompt: "推门。",
+          keyframes: [{ id: "keyframe-01", number: 1, moment: "推门", mappedSegment: 1, prompt: "提示词", copyablePrompt: null }],
+          candidateKeyframe: "keyframe-01",
+          candidates: [
+            {
+              identityKey: "keyframe:shot-001/keyframe-01",
+              categoryLabel: "关键帧",
+              objectId: "shot-001",
+              purpose: "keyframe-01",
+              displayName: "keyframe-01",
+              version: 1,
+              candidate: 1,
+              fileName: "kf.png",
+              fileFound: true,
+              humanState: "waiting",
+              humanStateLabel: "未审",
+              reviewStatusLabel: "未审",
+              selected: true,
+              matchedKeyframe: "keyframe-01",
+            },
+          ],
+          notes: [],
+        },
+        {
+          number: 2,
+          relPath: singleRel,
+          sha256: SHA_B,
+          title: "分镜-02",
+          name: "第 2 段",
+          fields: { shotSize: "近景", camera: "平视", action: "停步。", movementType: "固定", movement: "不动", sound: "雨声", durationSeconds: 5 },
+          durationSeconds: 5,
+          videoPrompt: "停步。",
+          keyframes: [{ id: "keyframe-02", number: 2, moment: "停步", mappedSegment: 2, prompt: "提示词2", copyablePrompt: null }],
+          candidateKeyframe: "keyframe-02",
+          candidates: [],
+          notes: [],
+        },
+      ],
+    });
+    const review: StoryboardReviewView = {
+      projectRoot: FIXTURE_ROOT,
+      projectName: "敏捷测试片",
+      mode: "content-tree",
+      scenes: [{ sceneId: "scene-001", name: "雨夜长街", overviewRelPath: "内容/场-001/00_场总览.md", groupCount: 1, pendingCount: 0, groups: [{ groupId: "group-001", sceneId: "scene-001", name: "组 1", overviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md", shotCount: 1, pendingCount: 0, shots: [shot] }] }],
+      shotCount: 1,
+      segmentCount: 2,
+      overallPending: 0,
+      warnings: [],
+      generatedAt: "2026-12-19T00:00:00.000Z",
+    };
+    const api = routingApiRequest([
+      { method: "GET", path: "/api/project/storyboard", respond: () => okBody(review) },
+      { method: "GET", path: /^\/api\/project\/documents\?step=storyboard/u, respond: () => okBody({ documents: [] }) },
+      { method: "GET", path: "/api/drafts", respond: () => okBody({ schemaVersion: 1, revision: 0, updatedAt: "", drafts: [] }) },
+    ]);
+    installDesktopStub({ apiRequest: api });
+    render(<StoryboardWorkspace projectRoot={FIXTURE_ROOT} />);
+
+    fireEvent.click(await screen.findByTestId("storyboard-skip-keyframe"));
+    expect(screen.getByTestId("storyboard-skip-confirm-box")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "第 2 段" }));
+    await waitFor(() => expect(screen.queryByTestId("storyboard-skip-confirm-box")).not.toBeInTheDocument());
+  });
 });
