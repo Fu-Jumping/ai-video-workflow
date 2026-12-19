@@ -279,6 +279,23 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   const prevInitialShotIdRef = useRef(initialShotId);
   const currentRootRef = useRef(projectRoot);
   const loadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+  const retryingSelfCheckRef = useRef(false);
+  const danglingBusyRef = useRef(false);
+  const settingBusyRef = useRef(false);
+  const previewAddSeqRef = useRef(0);
+  const previewAddBusyRef = useRef(false);
+  const structureApplyingRef = useRef(false);
+  const selectCandidateBusyRef = useRef(false);
+  const kfToggleBusyRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [view, setView] = useState<StoryboardReviewView | null>(null);
   const [documents, setDocuments] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -490,7 +507,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     setLoading(true);
     try {
       const [review, docs] = await Promise.all([desktopClient.storyboardReview(), desktopClient.projectDocuments("storyboard")]);
-      if (seq !== loadSeqRef.current || currentRootRef.current !== reqRoot) return null;
+      if (!mountedRef.current || seq !== loadSeqRef.current || currentRootRef.current !== reqRoot) return null;
       setView(review);
       setLoadedRoot(reqRoot);
       setDocuments(Object.fromEntries(docs.documents.map((document) => [document.id, document.content])));
@@ -518,12 +535,12 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       setLoadError(null);
       return shot;
     } catch (error: unknown) {
-      if (seq !== loadSeqRef.current || currentRootRef.current !== reqRoot) return null;
+      if (!mountedRef.current || seq !== loadSeqRef.current || currentRootRef.current !== reqRoot) return null;
       setLoadedRoot(reqRoot);
       setLoadError(error instanceof ApiError ? error.message : String(error));
       return null;
     } finally {
-      if (seq === loadSeqRef.current && currentRootRef.current === reqRoot) {
+      if (mountedRef.current && seq === loadSeqRef.current && currentRootRef.current === reqRoot) {
         setLoading(false);
       }
     }
@@ -542,6 +559,19 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     }
     currentRootRef.current = projectRoot;
     loadSeqRef.current += 1;
+    previewAddSeqRef.current += 1;
+    savingRef.current = false;
+    retryingSelfCheckRef.current = false;
+    danglingBusyRef.current = false;
+    settingBusyRef.current = false;
+    previewAddBusyRef.current = false;
+    structureApplyingRef.current = false;
+    selectCandidateBusyRef.current = false;
+    kfToggleBusyRef.current = false;
+    setSaving(false);
+    setRetryingSelfCheck(false);
+    setStructureApplying(false);
+    setPreviewOpen(false);
     const nextMem = getStoryboardMemory(projectRoot);
     const nextInitial = initialShotIdRef.current ?? nextMem.shotId;
     setView(null);
@@ -641,9 +671,10 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   const boundSettingPreviews = selectedShot?.boundSettingPreviews ?? [];
 
   const runToggleShotKeyframes = useCallback(async (action: "skip" | "enable") => {
-    if (isReadOnly || kfToggleBusy || selectedShot === null) return;
+    if (isReadOnly || kfToggleBusyRef.current || kfToggleBusy || selectedShot === null) return;
     const startedRoot = currentRootRef.current;
     const startedShotId = selectedShot.shotId;
+    kfToggleBusyRef.current = true;
     setKfToggleBusy(true);
     setBanner(null);
     try {
@@ -652,18 +683,19 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
         action,
         ...(action === "enable" ? { segmentNumber: currentSegment?.number ?? 1 } : {}),
       });
-      if (currentRootRef.current !== startedRoot || selectedShotIdRef.current !== startedShotId) return;
+      if (!mountedRef.current || currentRootRef.current !== startedRoot || selectedShotIdRef.current !== startedShotId) return;
       setConfirmSkipOpen(false);
       await load(startedShotId, false);
-      if (currentRootRef.current !== startedRoot || selectedShotIdRef.current !== startedShotId) return;
+      if (!mountedRef.current || currentRootRef.current !== startedRoot || selectedShotIdRef.current !== startedShotId) return;
       refreshShellStatus();
       setBanner({ tone: "ok", text: action === "skip" ? "已改为直出视频" : "已补回关键帧" });
     } catch (error: unknown) {
-      if (currentRootRef.current !== startedRoot || selectedShotIdRef.current !== startedShotId) return;
+      if (!mountedRef.current || currentRootRef.current !== startedRoot || selectedShotIdRef.current !== startedShotId) return;
       setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
     } finally {
       if (currentRootRef.current === startedRoot) {
-        setKfToggleBusy(false);
+        kfToggleBusyRef.current = false;
+        if (mountedRef.current) setKfToggleBusy(false);
       }
     }
   }, [isReadOnly, kfToggleBusy, selectedShot, currentSegment?.number, load]);
@@ -786,16 +818,22 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   };
 
   const refreshStoryboardDocuments = async (): Promise<void> => {
+    const startedRoot = currentRootRef.current;
     invalidateWorkspaceDocuments();
     const docs = await desktopClient.projectDocuments("storyboard").catch(() => null);
+    if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
     if (docs !== null) {
       setDocuments(Object.fromEntries(docs.documents.map((document) => [document.id, document.content])));
     }
   };
 
   async function save(): Promise<boolean> {
-    if (isReadOnly || selectedShot === null || baseline === null || hasDurationBlock) return false;
-    setSaving(true); setBanner(null);
+    if (isReadOnly || selectedShot === null || baseline === null || hasDurationBlock || savingRef.current) return false;
+    const startedRoot = currentRootRef.current;
+    const startedShotId = selectedShot.shotId;
+    savingRef.current = true;
+    setSaving(true);
+    setBanner(null);
     try {
       let result: StoryboardSaveResult;
       if (docDraft !== null) {
@@ -804,7 +842,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           return false;
         }
         result = await desktopClient.saveStoryboard({
-          shotId: selectedShot.shotId,
+          shotId: startedShotId,
           baseline,
           documentEdit: docDraft,
         });
@@ -819,7 +857,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           return fields;
         };
         result = await desktopClient.saveStoryboard({
-          shotId: selectedShot.shotId,
+          shotId: startedShotId,
           baseline,
           shot: {
             ...(draft.name !== base.name ? { name: draft.name } : {}),
@@ -830,6 +868,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
             .filter((segment) => Object.keys(segment.fields).length > 0),
         });
       }
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return false;
       // 无论成功、partial 还是 self-check-failed，一律无条件同步服务端返回的最新 baseline 与 shot，绝不卡死在 storyboard-stale。
       if (result.baseline !== undefined) {
         setBaseline(result.baseline);
@@ -839,13 +878,13 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       }
       if (result.receipt.status === "success") {
         setSelfCheckFailed(false);
-        const refreshed = await load(selectedShot.shotId, true);
+        const refreshed = await load(startedShotId, true);
+        if (!mountedRef.current || currentRootRef.current !== startedRoot) return false;
         if (refreshed !== null) {
           setDraft(draftFromShot(refreshed));
           setBaseline(baselineOf(refreshed));
         }
-        clearHotExitStash(`storyboard:${projectRoot}:${selectedShot.shotId}`);
-        setBaseline(result.baseline);
+        clearHotExitStash(`storyboard:${startedRoot}:${startedShotId}`);
         setDocDraft(null);
         setBanner({ tone: "ok", text: result.notes.length > 0 ? result.notes.join(" ") : "已保存" });
         return true;
@@ -856,8 +895,9 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           setDraft(draftFromShot(result.shot));
         }
         setDocDraft(null);
-        clearHotExitStash(`storyboard:${projectRoot}:${selectedShot.shotId}`);
+        clearHotExitStash(`storyboard:${startedRoot}:${startedShotId}`);
         await refreshStoryboardDocuments();
+        if (!mountedRef.current || currentRootRef.current !== startedRoot) return false;
         setBanner({
           tone: "error",
           text: `${result.receipt.error ?? "自检未通过"}；可点「重试整理」恢复`,
@@ -866,29 +906,38 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       }
       setSelfCheckFailed(false);
       await refreshStoryboardDocuments();
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return false;
       setBanner({ tone: "error", text: result.receipt.error ?? "保存未完成，请重试" });
       return false;
     } catch (error: unknown) {
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return false;
       const message = error instanceof ApiError ? error.message : String(error);
       setBanner({ tone: "error", text: `保存失败：${message}` });
       return false;
     } finally {
-      setSaving(false);
+      if (currentRootRef.current === startedRoot) {
+        savingRef.current = false;
+        if (mountedRef.current) setSaving(false);
+      }
     }
   }
 
   async function retryAssembleAndSelfCheck(): Promise<void> {
-    if (isReadOnly || selectedShot === null || baseline === null) return;
+    if (isReadOnly || selectedShot === null || baseline === null || retryingSelfCheckRef.current) return;
+    const startedRoot = currentRootRef.current;
+    const startedShotId = selectedShot.shotId;
+    retryingSelfCheckRef.current = true;
     setRetryingSelfCheck(true);
     setBanner(null);
     try {
       const res = await getDesktopBridge().apiRequest("POST", "/api/project/storyboard/save", {
-        shotId: selectedShot.shotId,
+        shotId: startedShotId,
         baseline,
         shot: {},
         segments: [],
         retrySelfCheck: true,
       });
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       const payload = res.body as { ok?: boolean; data?: StoryboardSaveResult; error?: { message?: string } };
       if (!payload || payload.ok === false || !payload.data) {
         throw new Error(payload?.error?.message ?? "重试整理失败");
@@ -900,18 +949,26 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       }
       if (result.receipt.status === "success") {
         setSelfCheckFailed(false);
-        await load(selectedShot.shotId, true);
-        setBaseline(result.baseline);
+        const refreshed = await load(startedShotId, true);
+        if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
+        if (refreshed !== null) {
+          setBaseline(baselineOf(refreshed));
+        }
         setBanner({ tone: "ok", text: "已通过自检" });
       } else {
         setSelfCheckFailed(result.receipt.status === "self-check-failed");
         await refreshStoryboardDocuments();
+        if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
         setBanner({ tone: "error", text: result.receipt.error ?? "自检未通过，请查看报错" });
       }
     } catch (error: unknown) {
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       setBanner({ tone: "error", text: `重试失败：${error instanceof Error ? error.message : String(error)}` });
     } finally {
-      setRetryingSelfCheck(false);
+      if (currentRootRef.current === startedRoot) {
+        retryingSelfCheckRef.current = false;
+        if (mountedRef.current) setRetryingSelfCheck(false);
+      }
     }
   }
 
@@ -944,7 +1001,11 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   }
 
   async function applyDanglingResolution(): Promise<void> {
-    if (isReadOnly || danglingDialog === null || selectedShot === null) return;
+    if (isReadOnly || danglingDialog === null || selectedShot === null || danglingBusyRef.current) return;
+    const startedRoot = currentRootRef.current;
+    const startedShotId = selectedShot.shotId;
+    const refName = danglingDialog.reference.name;
+    danglingBusyRef.current = true;
     setDanglingDialog((prev) => (prev ? { ...prev, busy: true, error: null } : null));
     try {
       const ref = danglingDialog.reference;
@@ -953,9 +1014,9 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
         ? (ref.entityId ?? ref.token ?? ref.name)
         : (ref.token ?? ref.entityId ?? ref.name);
       const body = {
-        shotId: selectedShot.shotId,
+        shotId: startedShotId,
         danglingRef: refIdOrToken,
-        displayName: danglingDialog.reference.name,
+        displayName: refName,
         action: danglingDialog.action,
         ...(danglingDialog.action === "rebind" ? { targetEntityId: danglingDialog.targetEntityId } : {}),
         ...(danglingDialog.action === "create-setting"
@@ -963,6 +1024,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           : {}),
       };
       const res = await getDesktopBridge().apiRequest("POST", "/api/project/storyboard/resolve-dangling", body);
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       const payload = res.body as {
         ok?: boolean;
         data?: { view?: StoryboardReviewView; resolvedEntityId?: string | null; resolvedName?: string; snapshotRelPath?: string };
@@ -972,34 +1034,45 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
         throw new Error(payload?.error?.message ?? "悬空引用修复失败");
       }
       setDanglingDialog(null);
-      await load(selectedShot.shotId, true);
+      await load(startedShotId, true);
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       setBanner({
         tone: "ok",
-        text: `已修复引用「${danglingDialog.reference.name}」`,
+        text: `已修复引用「${refName}」`,
       });
     } catch (error: unknown) {
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       setDanglingDialog((prev) => (prev ? { ...prev, busy: false, error: error instanceof Error ? error.message : String(error) } : null));
+    } finally {
+      if (currentRootRef.current === startedRoot) {
+        danglingBusyRef.current = false;
+      }
     }
   }
 
   async function executeSettingBinding(entityId: string, currentlyBound: boolean): Promise<void> {
-    if (isReadOnly || selectedShot === null) return;
+    if (isReadOnly || selectedShot === null || settingBusyRef.current) return;
+    const startedRoot = currentRootRef.current;
+    const startedShotId = selectedShot.shotId;
+    settingBusyRef.current = true;
     setSettingBusyId(entityId);
     setBanner(null);
     try {
       const result = await steps13Client.updateStoryboardSettingRef({
-        shotId: selectedShot.shotId,
+        shotId: startedShotId,
         action: currentlyBound ? "unbind" : "bind",
         entityId,
       });
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       setView(result.view);
-      clearHotExitStash(`storyboard:${projectRoot}:${selectedShot.shotId}`);
+      clearHotExitStash(`storyboard:${startedRoot}:${startedShotId}`);
       setDocDraft(null);
       if (result.shot !== null) {
         setDraft(draftFromShot(result.shot));
         setBaseline(baselineOf(result.shot));
       }
       await refreshStoryboardDocuments();
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       setBanner({
         tone: "ok",
         text: currentlyBound
@@ -1007,9 +1080,13 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           : `已绑定「${result.entityName}」`,
       });
     } catch (error: unknown) {
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       setBanner({ tone: "error", text: `设定引用更新失败：${error instanceof ApiError ? error.message : String(error)}` });
     } finally {
-      setSettingBusyId(null);
+      if (currentRootRef.current === startedRoot) {
+        settingBusyRef.current = false;
+        if (mountedRef.current) setSettingBusyId(null);
+      }
     }
   }
 
@@ -1063,7 +1140,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   };
 
   async function previewAdd(): Promise<void> {
-    if (isReadOnly || addState === null) return;
+    if (isReadOnly || addState === null || previewAddBusyRef.current) return;
     const name = addState.name.trim();
     if (addState.kind !== "storyboard" && name.length === 0) { setBanner({ tone: "error", text: "请填写名称" }); return; }
     if ((addState.kind === "scene" || addState.kind === "group") && Array.from(name).length > NAME_LIMIT) {
@@ -1080,20 +1157,33 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       name: name.length > 0 ? name : `第 ${position ?? 1} 段`,
       ...(position === undefined ? {} : { position }),
     };
+    const startedRoot = currentRootRef.current;
+    const seq = ++previewAddSeqRef.current;
+    previewAddBusyRef.current = true;
     try {
       const preview = await desktopClient.previewStructure([operation]);
+      if (!mountedRef.current || currentRootRef.current !== startedRoot || seq !== previewAddSeqRef.current) return;
       setStructurePreview(preview);
       setAddState(null);
     } catch (error: unknown) {
+      if (!mountedRef.current || currentRootRef.current !== startedRoot || seq !== previewAddSeqRef.current) return;
       setBanner({ tone: "error", text: `新增预览没有完成：${error instanceof ApiError ? error.message : String(error)}` });
+    } finally {
+      if (seq === previewAddSeqRef.current) {
+        previewAddBusyRef.current = false;
+      }
     }
   }
 
   async function applyAdd(): Promise<void> {
-    if (isReadOnly || structurePreview === null) return;
+    if (isReadOnly || structurePreview === null || structureApplyingRef.current) return;
+    const startedRoot = currentRootRef.current;
+    const startedShotId = shotId;
+    structureApplyingRef.current = true;
     setStructureApplying(true);
     try {
       const receipt = await desktopClient.applyStructure(structurePreview);
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       if (receipt.status !== "success") {
         setBanner({ tone: "error", text: receipt.error ?? friendlyStructureReceiptStatus(receipt.status) });
         setStructurePreview(null);
@@ -1103,8 +1193,10 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       setStructurePreview(null);
       invalidateWorkspaceDocuments();
       const summary = await desktopClient.refreshProject();
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       setOpenSummary(summary);
       const [review, docs] = await Promise.all([desktopClient.storyboardReview(), desktopClient.projectDocuments("storyboard")]);
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       setView(review);
       setDocuments(Object.fromEntries(docs.documents.map((document) => [document.id, document.content])));
       let matchedShotId: string | null = null;
@@ -1126,19 +1218,19 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       }
       const targetShot =
         (matchedShotId !== null ? findShot(review, matchedShotId) : null)
-        ?? (shotId !== null ? findShot(review, shotId) : null)
+        ?? (startedShotId !== null ? findShot(review, startedShotId) : null)
         ?? flatShots(review)[0]?.shot
         ?? null;
       if (targetShot !== null) {
-        const shotChanged = targetShot.shotId !== shotId;
+        const shotChanged = targetShot.shotId !== startedShotId;
         setShotId(targetShot.shotId);
-        rememberStoryboardShot(projectRoot, targetShot.shotId);
+        rememberStoryboardShot(startedRoot, targetShot.shotId);
         if (shotChanged) onShotChange?.(targetShot.shotId);
         setDraft(draftFromShot(targetShot));
         setBaseline(baselineOf(targetShot));
         if (matchedSegmentNumber !== null && targetShot.segments.some((s) => s.number === matchedSegmentNumber)) {
           setSegmentNumber(matchedSegmentNumber);
-          rememberStoryboardSegment(projectRoot, targetShot.shotId, matchedSegmentNumber);
+          rememberStoryboardSegment(startedRoot, targetShot.shotId, matchedSegmentNumber);
         } else if (shotChanged) {
           setSegmentNumber(targetShot.segments[0]?.number ?? 1);
         }
@@ -1147,24 +1239,38 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       }
       setBanner({ tone: "ok", text: "已新增" });
     } catch (error: unknown) {
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       setBanner({ tone: "error", text: `新增失败：${error instanceof ApiError ? error.message : String(error)}` });
       setStructurePreview(null);
     } finally {
-      setStructureApplying(false);
+      if (currentRootRef.current === startedRoot) {
+        structureApplyingRef.current = false;
+        if (mountedRef.current) setStructureApplying(false);
+      }
     }
   }
 
   async function selectCandidate(candidate: StoryboardCandidateView): Promise<void> {
-    if (isReadOnly || selectedShot === null) return;
+    if (isReadOnly || selectedShot === null || selectCandidateBusyRef.current) return;
+    const startedRoot = currentRootRef.current;
+    const startedShotId = selectedShot.shotId;
+    selectCandidateBusyRef.current = true;
     try {
-      await desktopClient.mediaSelect({ shotId: selectedShot.shotId, identityKey: candidate.identityKey, version: candidate.version, candidate: candidate.candidate });
+      await desktopClient.mediaSelect({ shotId: startedShotId, identityKey: candidate.identityKey, version: candidate.version, candidate: candidate.candidate });
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       setPreviewCandidate(null);
       setCompare(null);
       setCandidateDialog(false);
-      await load(selectedShot.shotId, false);
+      await load(startedShotId, false);
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       setBanner({ tone: "ok", text: `已选用 v${candidate.version}c${candidate.candidate}` });
     } catch (error: unknown) {
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
       setBanner({ tone: "error", text: `选用失败：${error instanceof ApiError ? error.message : String(error)}` });
+    } finally {
+      if (currentRootRef.current === startedRoot) {
+        selectCandidateBusyRef.current = false;
+      }
     }
   }
 
@@ -1823,7 +1929,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           </div>
           {danglingDialog.error !== null && <p role="alert" className="text-destructive text-label-xs">{danglingDialog.error}</p>}
           <div className="flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setDanglingDialog(null)}>取消</Button>
+            <Button variant="outline" size="sm" disabled={danglingDialog.busy} onClick={() => setDanglingDialog(null)}>取消</Button>
             <Button
               size="sm"
               disabled={danglingDialog.busy || (danglingDialog.action === "rebind" && !danglingDialog.targetEntityId) || (danglingDialog.action === "create-setting" && !danglingDialog.createName.trim())}
@@ -1837,7 +1943,16 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
         </div>
       )}
       {addState !== null && (
-        <AddDialog state={addState} onChange={(name) => setAddState({ ...addState, name })} onCancel={() => setAddState(null)} onConfirm={() => void previewAdd()} />
+        <AddDialog
+          state={addState}
+          onChange={(name) => setAddState({ ...addState, name })}
+          onCancel={() => {
+            previewAddSeqRef.current += 1;
+            previewAddBusyRef.current = false;
+            setAddState(null);
+          }}
+          onConfirm={() => void previewAdd()}
+        />
       )}
       {structurePreview !== null && (
         <StructureConfirmDialog preview={structurePreview} applying={structureApplying} onCancel={() => setStructurePreview(null)} onConfirm={() => void applyAdd()} />
@@ -1912,9 +2027,13 @@ function StoryboardDirectory({ view, shotId, segmentNumber, open, narrow, width,
     const onUp = (): void => setResizing(false);
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp, { once: true });
+    window.addEventListener("pointercancel", onUp, { once: true });
+    window.addEventListener("blur", onUp, { once: true });
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("blur", onUp);
     };
   }, [resizing, onResize]);
   return (
@@ -2749,7 +2868,7 @@ function LeaveDialog({ over, creativeLimit = 30, target, saving, onContinue, onD
       role="presentation"
       onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onContinue(); }}
     >
-      <FocusTrapDialog label="有未保存的修改" onClose={onContinue} className="wave3a-dialog h-fit max-h-[calc(100dvh-60px)] w-[min(92vw,420px)] overflow-y-auto p-4 shadow-xl" testId="storyboard-leave-dialog">
+      <FocusTrapDialog label="有未保存的修改" onClose={() => { if (!saving) onContinue(); }} className="wave3a-dialog h-fit max-h-[calc(100dvh-60px)] w-[min(92vw,420px)] overflow-y-auto p-4 shadow-xl" testId="storyboard-leave-dialog">
         <h2 className="text-headline-sm mb-1">有未保存的修改</h2>
         <p className="text-ink-secondary text-body-sm mb-3">
           {over
@@ -2757,10 +2876,10 @@ function LeaveDialog({ over, creativeLimit = 30, target, saving, onContinue, onD
             : "离开后当前修改不会写入文件。"}
         </p>
         <div className="flex flex-col gap-1.5">
-          <Button variant="outline" onClick={onContinue} data-testid="storyboard-leave-continue">留在此页</Button>
+          <Button variant="outline" disabled={saving} onClick={onContinue} data-testid="storyboard-leave-continue">留在此页</Button>
           {!over && <Button onClick={onSave} disabled={saving} data-testid="storyboard-leave-save">{saving ? "保存中…" : "保存离开"}</Button>}
-          {over && sameShotSegment && <Button variant="outline" onClick={onKeepDraft}>保留草稿</Button>}
-          <Button variant="outline" className="border-destructive/40 text-destructive hover:bg-destructive/10" onClick={onDiscard} data-testid="storyboard-leave-discard">不保存</Button>
+          {over && sameShotSegment && <Button variant="outline" disabled={saving} onClick={onKeepDraft}>保留草稿</Button>}
+          <Button variant="outline" disabled={saving} className="border-destructive/40 text-destructive hover:bg-destructive/10" onClick={onDiscard} data-testid="storyboard-leave-discard">不保存</Button>
         </div>
       </FocusTrapDialog>
     </div>

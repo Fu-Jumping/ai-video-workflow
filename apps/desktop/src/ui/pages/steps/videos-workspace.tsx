@@ -455,6 +455,7 @@ export function VideosWorkspace({
   const ackBusyRef = useRef(false);
   const resetBusyRef = useRef(false);
   const candBusyRef = useRef(false);
+  const kfToggleBusyRef = useRef(false);
   const navSaveLockRef = useRef(false);
   const syncedInitialShotRef = useRef<string | undefined>(initialShotId);
   const initialShotRef = useRef<string | undefined>(initialShotId);
@@ -548,6 +549,7 @@ export function VideosWorkspace({
     ackBusyRef.current = false;
     resetBusyRef.current = false;
     candBusyRef.current = false;
+    kfToggleBusyRef.current = false;
     navSaveLockRef.current = false;
     syncedInitialShotRef.current = undefined;
     dirtyRef.current = false;
@@ -1013,11 +1015,12 @@ export function VideosWorkspace({
   };
 
   const handleToggleShotKeyframes = async (action: "skip" | "enable") => {
-    if (isReadOnly || kfToggleBusy || !activeShot) return;
+    if (isReadOnly || kfToggleBusyRef.current || kfToggleBusy || !activeShot) return;
     const startedRoot = rootRef.current;
     const startedSelSeq = selectionSeqRef.current;
     const startedLoadSeq = loadSeqRef.current;
     const shotId = activeShot.shotId;
+    kfToggleBusyRef.current = true;
     setKfToggleBusy(true);
     setBanner(null);
     try {
@@ -1061,6 +1064,7 @@ export function VideosWorkspace({
       setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
     } finally {
       if (rootRef.current === startedRoot) {
+        kfToggleBusyRef.current = false;
         setKfToggleBusy(false);
       }
     }
@@ -1811,15 +1815,16 @@ export function VideosWorkspace({
                     {!sceneCollapsed ? (
                       <div className="flex flex-col gap-0.5">
                         {scene.groups.map((group) => {
-                          const groupCollapsed = collapsedGroups[group.groupId] === true;
+                          const groupKey = `${scene.sceneId}/${group.groupId}`;
+                          const groupCollapsed = collapsedGroups[groupKey] === true;
                           return (
-                            <div key={group.groupId} className="wb-tree-group">
+                            <div key={groupKey} className="wb-tree-group">
                               <button
                                 type="button"
                                 data-nav-item="group"
                                 className="wb-tree-group-head"
                                 aria-expanded={!groupCollapsed}
-                                onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.groupId]: !groupCollapsed }))}
+                                onClick={() => setCollapsedGroups((prev) => ({ ...prev, [groupKey]: !groupCollapsed }))}
                               >
                                 <span className="wb-tree-group-label">
                                   <Folder size={12} aria-hidden />

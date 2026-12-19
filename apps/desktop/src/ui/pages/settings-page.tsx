@@ -151,9 +151,14 @@ function GenerationExtensionSettingsPane({
   const [libtvTestResult, setLibtvTestResult] = useState<LibTvConnectionTestView | null>(null);
 
   const mountedRef = useRef(true);
+  const projectRootRef = useRef(projectRoot);
+  projectRootRef.current = projectRoot;
+  const prevProjectRootRef = useRef(projectRoot);
   const dreaminaWaitSeqRef = useRef(0);
   const dreaminaAuthSeqRef = useRef(0);
   const dreaminaCanvasSeqRef = useRef(0);
+  const dreaminaAuthStartBusyRef = useRef(false);
+  const canvasMutationBusyRef = useRef(false);
   const activeDreaminaDeviceCodeRef = useRef<string | null>(null);
   const cancelActiveDreaminaWait = useCallback(async (clearUi: boolean): Promise<void> => {
     dreaminaWaitSeqRef.current += 1;
@@ -238,14 +243,18 @@ function GenerationExtensionSettingsPane({
 
   const loadDreaminaCanvas = useCallback(async (): Promise<void> => {
     const seq = ++dreaminaCanvasSeqRef.current;
-    if (!projectRoot) {
-      setCanvasState(null);
+    const startedRoot = projectRootRef.current;
+    if (!startedRoot) {
+      if (mountedRef.current) {
+        setCanvasState(null);
+        setCanvasBusy(false);
+      }
       return;
     }
     setCanvasBusy(true);
     try {
       const state = await getDreaminaCanvasState({ includeList: true });
-      if (!mountedRef.current || seq !== dreaminaCanvasSeqRef.current) return;
+      if (!mountedRef.current || seq !== dreaminaCanvasSeqRef.current || projectRootRef.current !== startedRoot) return;
       setCanvasState(state);
       const list = state.items ?? [];
       setSelectedExistingCanvasId((prev) => {
@@ -256,11 +265,23 @@ function GenerationExtensionSettingsPane({
         return list[0]?.projectId ?? "";
       });
     } catch (cause: unknown) {
-      if (!mountedRef.current || seq !== dreaminaCanvasSeqRef.current) return;
+      if (!mountedRef.current || seq !== dreaminaCanvasSeqRef.current || projectRootRef.current !== startedRoot) return;
       setCanvasFeedback({ tone: "danger", text: `读取即梦画布失败：${toMessage(cause)}` });
     } finally {
-      if (mountedRef.current && seq === dreaminaCanvasSeqRef.current) setCanvasBusy(false);
+      if (mountedRef.current && seq === dreaminaCanvasSeqRef.current && projectRootRef.current === startedRoot) setCanvasBusy(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (prevProjectRootRef.current === projectRoot) return;
+    prevProjectRootRef.current = projectRoot;
+    dreaminaCanvasSeqRef.current += 1;
+    canvasMutationBusyRef.current = false;
+    setCanvasState(null);
+    setCanvasFeedback(null);
+    setNewCanvasTitle("");
+    setSelectedExistingCanvasId("");
+    setCanvasBusy(false);
   }, [projectRoot]);
 
   useEffect(() => {
@@ -307,8 +328,10 @@ function GenerationExtensionSettingsPane({
   };
 
   const handleStartDreaminaAuth = async (): Promise<void> => {
-    if (isReadOnly) return;
+    if (isReadOnly || dreaminaAuthStartBusyRef.current) return;
     const seq = ++dreaminaWaitSeqRef.current;
+    const startedRoot = projectRootRef.current;
+    dreaminaAuthStartBusyRef.current = true;
     activeDreaminaDeviceCodeRef.current = null;
     setDreaminaAuthFlowBusy(true);
     setDreaminaMessage(null);
@@ -319,7 +342,8 @@ function GenerationExtensionSettingsPane({
       if (started.status === "reused" || started.status === "logged_in") {
         setDreaminaMessage({ tone: "ok", text: started.message || "即梦已登录" });
         await loadDreaminaAuth();
-        if (projectRoot) await loadDreaminaCanvas();
+        if (!mountedRef.current || dreaminaWaitSeqRef.current !== seq) return;
+        if (startedRoot && projectRootRef.current === startedRoot) await loadDreaminaCanvas();
         notifyGenerationExtensionChanged();
         return;
       }
@@ -344,7 +368,8 @@ function GenerationExtensionSettingsPane({
               : "已授权",
           });
           await loadDreaminaAuth();
-          if (projectRoot) await loadDreaminaCanvas();
+          if (!mountedRef.current || dreaminaWaitSeqRef.current !== seq) return;
+          if (startedRoot && projectRootRef.current === startedRoot) await loadDreaminaCanvas();
           notifyGenerationExtensionChanged();
         } else {
           setDreaminaMessage({
@@ -361,6 +386,7 @@ function GenerationExtensionSettingsPane({
       }
     } finally {
       if (dreaminaWaitSeqRef.current === seq) {
+        dreaminaAuthStartBusyRef.current = false;
         activeDreaminaDeviceCodeRef.current = null;
         if (mountedRef.current) setDreaminaAuthFlowBusy(false);
       }
@@ -388,7 +414,9 @@ function GenerationExtensionSettingsPane({
   };
 
   const handleCreateCanvas = async (): Promise<void> => {
-    if (isReadOnly) return;
+    if (isReadOnly || !projectRootRef.current || canvasMutationBusyRef.current) return;
+    const startedRoot = projectRootRef.current;
+    canvasMutationBusyRef.current = true;
     setCanvasBusy(true);
     setCanvasFeedback(null);
     try {
@@ -397,24 +425,30 @@ function GenerationExtensionSettingsPane({
         action: "create",
         ...(title ? { title } : {}),
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || projectRootRef.current !== startedRoot) return;
       setNewCanvasTitle("");
       setCanvasFeedback({ tone: "ok", text: `已绑定画布「${res.canvas.title}」` });
       await loadDreaminaCanvas();
+      if (!mountedRef.current || projectRootRef.current !== startedRoot) return;
       notifyGenerationExtensionChanged();
     } catch (cause: unknown) {
-      if (mountedRef.current) {
+      if (mountedRef.current && projectRootRef.current === startedRoot) {
         setCanvasFeedback({ tone: "danger", text: `新建画布失败：${toMessage(cause)}` });
       }
     } finally {
-      if (mountedRef.current) setCanvasBusy(false);
+      if (projectRootRef.current === startedRoot) {
+        canvasMutationBusyRef.current = false;
+        if (mountedRef.current) setCanvasBusy(false);
+      }
     }
   };
 
   const handleBindExistingCanvas = async (): Promise<void> => {
-    if (isReadOnly) return;
+    if (isReadOnly || !projectRootRef.current || canvasMutationBusyRef.current) return;
     const chosen = (canvasState?.items ?? []).find((item) => item.projectId === selectedExistingCanvasId);
     if (!chosen) return;
+    const startedRoot = projectRootRef.current;
+    canvasMutationBusyRef.current = true;
     setCanvasBusy(true);
     setCanvasFeedback(null);
     try {
@@ -424,16 +458,20 @@ function GenerationExtensionSettingsPane({
         title: chosen.title,
         webUrl: chosen.webUrl,
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || projectRootRef.current !== startedRoot) return;
       setCanvasFeedback({ tone: "ok", text: `已切换至「${res.canvas.title}」` });
       await loadDreaminaCanvas();
+      if (!mountedRef.current || projectRootRef.current !== startedRoot) return;
       notifyGenerationExtensionChanged();
     } catch (cause: unknown) {
-      if (mountedRef.current) {
+      if (mountedRef.current && projectRootRef.current === startedRoot) {
         setCanvasFeedback({ tone: "danger", text: `绑定失败：${toMessage(cause)}` });
       }
     } finally {
-      if (mountedRef.current) setCanvasBusy(false);
+      if (projectRootRef.current === startedRoot) {
+        canvasMutationBusyRef.current = false;
+        if (mountedRef.current) setCanvasBusy(false);
+      }
     }
   };
 
@@ -1070,6 +1108,11 @@ export function ExternalRefsSettingsPane({ projectKey }: { projectKey: string | 
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const mountedRef = useRef(true);
+  const projectKeyRef = useRef(projectKey);
+  projectKeyRef.current = projectKey;
+  const prevProjectKeyRef = useRef(projectKey);
+  const addBusyRef = useRef(false);
+  const refActionBusyRef = useRef<string | null>(null);
   const loadSeqRef = useRef(0);
 
   useEffect(() => {
@@ -1079,57 +1122,80 @@ export function ExternalRefsSettingsPane({ projectKey }: { projectKey: string | 
     };
   }, []);
 
+  useEffect(() => {
+    if (prevProjectKeyRef.current === projectKey) return;
+    prevProjectKeyRef.current = projectKey;
+    loadSeqRef.current += 1;
+    addBusyRef.current = false;
+    refActionBusyRef.current = null;
+    setAddBusy(false);
+    setBusyId(null);
+    setRefs([]);
+    setError(null);
+    setLoading(Boolean(projectKey));
+  }, [projectKey]);
+
   const loadRefs = useCallback(async (options?: { preserveError?: boolean }) => {
     const seq = ++loadSeqRef.current;
-    if (!projectKey) {
-      if (mountedRef.current) setRefs([]);
+    const startedKey = projectKeyRef.current;
+    if (!startedKey) {
+      if (mountedRef.current) {
+        setRefs([]);
+        setLoading(false);
+      }
       return;
     }
     setLoading(true);
     if (!options?.preserveError) setError(null);
     try {
       const res = await externalRefsClient.listExternalRefs();
-      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current || projectKeyRef.current !== startedKey) return;
       setRefs(res.refs);
     } catch (err) {
-      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current || projectKeyRef.current !== startedKey) return;
       if (!options?.preserveError) {
         setError(err instanceof Error ? err.message : "外部参考清单读取失败");
       }
     } finally {
-      if (mountedRef.current && seq === loadSeqRef.current) setLoading(false);
+      if (mountedRef.current && seq === loadSeqRef.current && projectKeyRef.current === startedKey) setLoading(false);
     }
-  }, [projectKey]);
+  }, []);
 
   useEffect(() => {
     void loadRefs();
-  }, [loadRefs]);
+  }, [projectKey, loadRefs]);
 
   const handleAddRefs = useCallback(async () => {
-    if (addBusy) return;
+    if (!projectKeyRef.current || addBusyRef.current) return;
+    const startedKey = projectKeyRef.current;
+    addBusyRef.current = true;
     setAddBusy(true);
     setError(null);
     let addedAny = false;
     let failed = false;
     try {
       const paths = await getDesktopBridge().selectFiles({ multiple: true });
-      if (!mountedRef.current || !Array.isArray(paths) || paths.length === 0) return;
+      if (!mountedRef.current || projectKeyRef.current !== startedKey || !Array.isArray(paths) || paths.length === 0) return;
       for (const p of paths) {
+        if (!mountedRef.current || projectKeyRef.current !== startedKey) return;
         await externalRefsClient.addExternalRef({ path: p, grant: "persistent", source: "settings" });
         addedAny = true;
       }
     } catch (err: unknown) {
       failed = true;
-      if (mountedRef.current) {
+      if (mountedRef.current && projectKeyRef.current === startedKey) {
         setError(err instanceof Error ? err.message : "添加外部参考失败");
       }
     } finally {
-      if (addedAny && mountedRef.current) {
+      if (addedAny && mountedRef.current && projectKeyRef.current === startedKey) {
         await loadRefs({ preserveError: failed });
       }
-      if (mountedRef.current) setAddBusy(false);
+      if (projectKeyRef.current === startedKey) {
+        addBusyRef.current = false;
+        if (mountedRef.current) setAddBusy(false);
+      }
     }
-  }, [addBusy, loadRefs]);
+  }, [loadRefs]);
 
   if (!projectKey) {
     return (
@@ -1206,20 +1272,29 @@ export function ExternalRefsSettingsPane({ projectKey }: { projectKey: string | 
                     className="settings-btn"
                     disabled={busyId === item.id}
                     onClick={() => {
-                      void getDesktopBridge().selectFiles({ multiple: false }).then(async ([picked]) => {
-                        if (!picked || !mountedRef.current) return;
-                        setBusyId(item.id);
-                        try {
+                      if (!projectKeyRef.current || refActionBusyRef.current !== null) return;
+                      const startedKey = projectKeyRef.current;
+                      refActionBusyRef.current = item.id;
+                      setBusyId(item.id);
+                      void getDesktopBridge()
+                        .selectFiles({ multiple: false })
+                        .then(async (pickedPaths) => {
+                          const picked = Array.isArray(pickedPaths) ? pickedPaths[0] : undefined;
+                          if (!picked || !mountedRef.current || projectKeyRef.current !== startedKey) return;
                           await externalRefsClient.relinkExternalRef(item.id, picked);
-                          if (mountedRef.current) await loadRefs();
-                        } finally {
-                          if (mountedRef.current) setBusyId(null);
-                        }
-                      }).catch((err: unknown) => {
-                        if (mountedRef.current) {
-                          setError(err instanceof Error ? err.message : "重新关联失败");
-                        }
-                      });
+                          if (mountedRef.current && projectKeyRef.current === startedKey) await loadRefs();
+                        })
+                        .catch((err: unknown) => {
+                          if (mountedRef.current && projectKeyRef.current === startedKey) {
+                            setError(err instanceof Error ? err.message : "重新关联失败");
+                          }
+                        })
+                        .finally(() => {
+                          if (projectKeyRef.current === startedKey) {
+                            refActionBusyRef.current = null;
+                            if (mountedRef.current) setBusyId(null);
+                          }
+                        });
                     }}
                     data-testid="external-ref-relink"
                   >
@@ -1231,20 +1306,26 @@ export function ExternalRefsSettingsPane({ projectKey }: { projectKey: string | 
                   className="settings-btn settings-btn--ghost"
                   disabled={busyId === item.id}
                   onClick={() => {
+                    if (!projectKeyRef.current || refActionBusyRef.current !== null) return;
+                    const startedKey = projectKeyRef.current;
+                    refActionBusyRef.current = item.id;
                     setBusyId(item.id);
                     void externalRefsClient
                       .removeExternalRef(item.id)
                       .then(() => {
-                        if (mountedRef.current) return loadRefs();
+                        if (mountedRef.current && projectKeyRef.current === startedKey) return loadRefs();
                         return undefined;
                       })
                       .catch((err: unknown) => {
-                        if (mountedRef.current) {
+                        if (mountedRef.current && projectKeyRef.current === startedKey) {
                           setError(err instanceof Error ? err.message : "移除失败");
                         }
                       })
                       .finally(() => {
-                        if (mountedRef.current) setBusyId(null);
+                        if (projectKeyRef.current === startedKey) {
+                          refActionBusyRef.current = null;
+                          if (mountedRef.current) setBusyId(null);
+                        }
                       });
                   }}
                   data-testid="external-ref-remove"
@@ -1382,6 +1463,10 @@ export function SettingsPage({
   const persistSeqRef = useRef(0);
   const viewReadSeqRef = useRef(0);
   const aboutSeqRef = useRef(0);
+  const diagBusyRef = useRef(false);
+  const diagSeqRef = useRef(0);
+  const ffmpegPickBusyRef = useRef(false);
+  const ffmpegProbeSeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1537,33 +1622,45 @@ export function SettingsPage({
   }, []);
 
   const loadDiagnosticPreview = useCallback(async (): Promise<void> => {
+    if (diagBusyRef.current) return;
     diagAttemptedRef.current = true;
+    diagBusyRef.current = true;
+    const seq = ++diagSeqRef.current;
     setDiagBusy(true);
     setDiagError(null);
     try {
       const preview = await desktopClient.previewDiagnosticPack();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || seq !== diagSeqRef.current) return;
       setDiagPreview(preview);
       if (!preview.ok && preview.error) setDiagError(preview.error.message);
     } catch (cause: unknown) {
-      if (mountedRef.current) setDiagError(toMessage(cause));
+      if (mountedRef.current && seq === diagSeqRef.current) setDiagError(toMessage(cause));
     } finally {
-      if (mountedRef.current) setDiagBusy(false);
+      if (seq === diagSeqRef.current) {
+        diagBusyRef.current = false;
+        if (mountedRef.current) setDiagBusy(false);
+      }
     }
   }, []);
 
   const exportDiagnosticZip = async (): Promise<void> => {
+    if (diagBusyRef.current) return;
+    diagBusyRef.current = true;
+    const seq = ++diagSeqRef.current;
     setDiagBusy(true);
     setDiagError(null);
     try {
       const exported = await desktopClient.exportDiagnosticPack();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || seq !== diagSeqRef.current) return;
       setDiagExport(exported);
       if (!exported.ok && exported.error) setDiagError(exported.error.message);
     } catch (cause: unknown) {
-      if (mountedRef.current) setDiagError(toMessage(cause));
+      if (mountedRef.current && seq === diagSeqRef.current) setDiagError(toMessage(cause));
     } finally {
-      if (mountedRef.current) setDiagBusy(false);
+      if (seq === diagSeqRef.current) {
+        diagBusyRef.current = false;
+        if (mountedRef.current) setDiagBusy(false);
+      }
     }
   };
 
@@ -1643,6 +1740,8 @@ export function SettingsPage({
   };
 
   const handlePickExternalFfmpeg = async (): Promise<void> => {
+    if (ffmpegPickBusyRef.current) return;
+    ffmpegPickBusyRef.current = true;
     setFfmpegActionMessage(null);
     try {
       const isWindows = typeof navigator !== "undefined" && /win/i.test(navigator.platform || navigator.userAgent);
@@ -1651,24 +1750,28 @@ export function SettingsPage({
         multiple: false,
         ...(isWindows ? { filters: [{ name: "FFmpeg 可执行文件", extensions: ["exe"] }] } : {}),
       });
+      if (!mountedRef.current) return;
       const first = picked[0]?.trim();
       if (!first) return;
       setFfmpegPathInput(first);
       await handleSaveExternalFfmpeg(first);
     } catch (cause: unknown) {
       if (mountedRef.current) setFfmpegActionMessage(`未能打开文件选择器：${toMessage(cause)}`);
+    } finally {
+      ffmpegPickBusyRef.current = false;
     }
   };
 
   const handleProbeFfmpeg = async (): Promise<void> => {
     const candidate = ffmpegPathInput.trim();
+    const seq = ++ffmpegProbeSeqRef.current;
     setFfmpegProbeBusy(true);
     setFfmpegActionMessage(null);
     try {
       const res = await desktopClient.probeFfmpeg(candidate.length > 0 ? candidate : undefined);
-      if (mountedRef.current) setFfmpegProbeResult(res);
+      if (mountedRef.current && seq === ffmpegProbeSeqRef.current) setFfmpegProbeResult(res);
     } catch (cause: unknown) {
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === ffmpegProbeSeqRef.current) {
         setFfmpegProbeResult({
           ok: false,
           executablePath: candidate,
@@ -1680,7 +1783,7 @@ export function SettingsPage({
         });
       }
     } finally {
-      if (mountedRef.current) setFfmpegProbeBusy(false);
+      if (mountedRef.current && seq === ffmpegProbeSeqRef.current) setFfmpegProbeBusy(false);
     }
   };
 
@@ -2162,7 +2265,7 @@ export function SettingsPage({
               data-testid="diagnostics-open-folder"
               onClick={() => {
                 void getDesktopBridge().revealProject({ target: "diagnostics" }).catch((err: unknown) => {
-                  setDiagError(toMessage(err));
+                  if (mountedRef.current) setDiagError(toMessage(err));
                 });
               }}
             >

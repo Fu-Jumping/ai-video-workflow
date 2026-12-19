@@ -1990,15 +1990,16 @@ export function ImagesWorkspace({
                     {!sceneCollapsed ? (
                       <div className="flex flex-col gap-0.5">
                         {scene.groups.map((group) => {
-                          const groupCollapsed = collapsedGroups[group.groupId] === true;
+                          const groupKey = `${scene.sceneId}/${group.groupId}`;
+                          const groupCollapsed = collapsedGroups[groupKey] === true;
                           return (
-                            <div key={group.groupId} className="wb-tree-group">
+                            <div key={groupKey} className="wb-tree-group">
                               <button
                                 type="button"
                                 data-nav-item="group"
                                 className="wb-tree-group-head"
                                 aria-expanded={!groupCollapsed}
-                                onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.groupId]: !groupCollapsed }))}
+                                onClick={() => setCollapsedGroups((prev) => ({ ...prev, [groupKey]: !groupCollapsed }))}
                               >
                                 <span className="wb-tree-group-label">
                                   <Folder size={12} aria-hidden />

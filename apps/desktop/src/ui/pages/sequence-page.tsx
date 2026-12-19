@@ -393,6 +393,7 @@ export function SequencePage({
 
   const [snapshot, setSnapshot] = useState<EditorSnapshot>({ usages: [], subtitles: [] });
   const [confirmedJson, setConfirmedJson] = useState<string>("");
+  const [hydratedRoot, setHydratedRoot] = useState<string | null>(null);
   const [audioExtension, setAudioExtension] = useState<AudioTracksExtensionStored>({ tracks: [] });
 
   const undoStackRef = useRef<EditorSnapshot[]>([]);
@@ -455,8 +456,19 @@ export function SequencePage({
   const [edlCategoryFilter, setEdlCategoryFilter] = useState<string>("all");
   const [edlToggleBusyId, setEdlToggleBusyId] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+  const roughCutToggleBusyRef = useRef(false);
+  const edlToggleBusyRef = useRef(false);
   const projectRootRef = useRef(summary?.projectRoot ?? "");
   projectRootRef.current = summary?.projectRoot ?? "";
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const treeRef = useRef<HTMLElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -487,6 +499,7 @@ export function SequencePage({
   // 载入顺序表 v2 与自由视频列表
   useEffect(() => {
     let cancelled = false;
+    setHydratedRoot(null);
     setStashRestored(false);
     setLoading(true);
     setLoadError(null);
@@ -551,6 +564,7 @@ export function SequencePage({
       setAudioExtension(data.audioTracksExtension ?? { tracks: [] });
       setConfirmedJson(confirmedStr);
       setSnapshot(initial);
+      setHydratedRoot(summary?.projectRoot ?? null);
       setFreeDraftVideos(draftItems);
       setStashRestored(stashedRaw !== null && JSON.stringify(initial) !== confirmedStr);
     })()
@@ -582,6 +596,16 @@ export function SequencePage({
     preflightSeqRef.current += 1;
     exportTracked.clear();
     exportStartingRef.current = false;
+    savingRef.current = false;
+    roughCutToggleBusyRef.current = false;
+    edlToggleBusyRef.current = false;
+    setSaveState("idle");
+    setPreflightLoading(false);
+    setRoughCutToggleBusy(false);
+    setEdlToggleBusyId(null);
+    setRoughCutToggleError(null);
+    setStashRestored(false);
+    setHydratedRoot(null);
     setExportStarting(false);
     setCancellingExport(false);
     setCancelExportError(null);
@@ -707,10 +731,14 @@ export function SequencePage({
   }, [shouldBlockLeave, dirty, saveState, draftInvalid, summary?.projectRoot]);
 
   useEffect(() => {
-    if (summary?.projectRoot && dirty) {
+    if (!summary?.projectRoot || hydratedRoot !== summary.projectRoot) return;
+    if (dirty) {
       saveHotExitStash(stashKey, snapshot);
+    } else if (!loading && confirmedJson !== "" && saveState === "idle") {
+      clearHotExitStash(stashKey);
+      setStashRestored(false);
     }
-  }, [dirty, snapshot, stashKey, summary?.projectRoot]);
+  }, [dirty, snapshot, stashKey, summary?.projectRoot, hydratedRoot, loading, confirmedJson, saveState]);
 
   const buildPayload = useCallback(
     (target: EditorSnapshot): { usages: SequenceUsagePutPayload[]; subtitles: SequenceSubtitlePutPayload[] } | null => {
@@ -727,7 +755,7 @@ export function SequencePage({
 
   const commitSave = useCallback(
     async (target: EditorSnapshot): Promise<boolean> => {
-      if (isReadOnly || view === null || saveState === "saving") return false;
+      if (isReadOnly || view === null || savingRef.current || saveState === "saving") return false;
       const payload = buildPayload(target);
       if (payload === null) {
         setDraftInvalid(true);
@@ -736,6 +764,7 @@ export function SequencePage({
       setDraftInvalid(false);
       const root = projectRootRef.current;
       const targetSnapshotJson = JSON.stringify(target);
+      savingRef.current = true;
       setSaveState("saving");
       setSaveError(null);
       try {
@@ -745,7 +774,7 @@ export function SequencePage({
           audioTracksExtension: audioExtension,
           expectedSequenceFingerprint: view.sequenceFingerprint ?? null,
         });
-        if (root !== projectRootRef.current) return false;
+        if (!mountedRef.current || root !== projectRootRef.current) return false;
         failedSnapshotJsonRef.current = null;
         clearHotExitStash(`sequence:${root}`);
         setStashRestored(false);
@@ -760,7 +789,7 @@ export function SequencePage({
         setSavedNotice(`已保存 · ${savedSnap.usages.length} 段 · ${formatTimestamp(data.updatedAt ?? new Date().toISOString())}`);
         return true;
       } catch (error: unknown) {
-        if (root !== projectRootRef.current) return false;
+        if (!mountedRef.current || root !== projectRootRef.current) return false;
         failedSnapshotJsonRef.current = targetSnapshotJson;
         setSaveError(
           error instanceof ApiError
@@ -774,7 +803,10 @@ export function SequencePage({
         );
         return false;
       } finally {
-        if (root === projectRootRef.current) setSaveState("idle");
+        if (root === projectRootRef.current) {
+          savingRef.current = false;
+          if (mountedRef.current) setSaveState("idle");
+        }
       }
     },
     [audioExtension, buildPayload, isReadOnly, saveState, view],
@@ -1526,24 +1558,31 @@ export function SequencePage({
   };
 
   const commitRoughCutMode = async (nextEnabled: boolean): Promise<void> => {
-    if (isReadOnly || roughCutToggleBusy) return;
+    if (isReadOnly || roughCutToggleBusyRef.current || roughCutToggleBusy) return;
+    const root = projectRootRef.current;
+    roughCutToggleBusyRef.current = true;
     setRoughCutToggleBusy(true);
     setRoughCutToggleError(null);
     try {
       const updated = await projectConfigClient.saveConfig({ roughCutEnabled: nextEnabled });
+      if (!mountedRef.current || root !== projectRootRef.current) return;
       setRoughCutEnabled(updated.roughCutEnabled ?? nextEnabled);
       if (!nextEnabled) {
         await reloadEdlChecklist();
       }
     } catch (error: unknown) {
+      if (!mountedRef.current || root !== projectRootRef.current) return;
       setRoughCutToggleError(error instanceof Error ? error.message : "切换内置粗剪模式失败。");
     } finally {
-      setRoughCutToggleBusy(false);
+      if (root === projectRootRef.current) {
+        roughCutToggleBusyRef.current = false;
+        if (mountedRef.current) setRoughCutToggleBusy(false);
+      }
     }
   };
 
   const handleToggleRoughCut = async (nextEnabled: boolean): Promise<void> => {
-    if (isReadOnly || roughCutToggleBusy) return;
+    if (isReadOnly || roughCutToggleBusyRef.current || roughCutToggleBusy) return;
     if (!nextEnabled && (dirty || draftInvalid)) {
       setRoughCutConfigExternallyDisabled(false);
       setRoughCutDisableConfirm(true);
@@ -1553,8 +1592,10 @@ export function SequencePage({
   };
 
   const handleToggleEdlItem = async (item: EdlChecklistItem): Promise<void> => {
-    if (isReadOnly || edlToggleBusyId !== null) return;
+    if (isReadOnly || edlToggleBusyRef.current || edlToggleBusyId !== null) return;
+    const root = projectRootRef.current;
     const nextChecked = !item.checked;
+    edlToggleBusyRef.current = true;
     setEdlToggleBusyId(item.id);
     setRoughCutToggleError(null);
     setEdlChecklist((prev) => {
@@ -1568,6 +1609,7 @@ export function SequencePage({
     });
     try {
       const res = await deliveryClient.toggleEdlChecklistItem({ itemId: item.id, checked: nextChecked });
+      if (!mountedRef.current || root !== projectRootRef.current) return;
       setEdlChecklist((prev) => {
         if (!prev) return prev;
         const nextItems = prev.items.map((it) =>
@@ -1581,6 +1623,7 @@ export function SequencePage({
         };
       });
     } catch (error: unknown) {
+      if (!mountedRef.current || root !== projectRootRef.current) return;
       setRoughCutToggleError(error instanceof Error ? error.message : "保存剪辑清单勾选状态失败。");
       setEdlChecklist((prev) => {
         if (!prev) return prev;
@@ -1592,7 +1635,10 @@ export function SequencePage({
         };
       });
     } finally {
-      setEdlToggleBusyId(null);
+      if (root === projectRootRef.current) {
+        edlToggleBusyRef.current = false;
+        if (mountedRef.current) setEdlToggleBusyId(null);
+      }
     }
   };
 
@@ -2676,14 +2722,14 @@ export function SequencePage({
         <div
           className="wb-modal-backdrop"
           onMouseDown={(e) => {
-            if (!roughCutConfigExternallyDisabled && e.target === e.currentTarget) setRoughCutDisableConfirm(false);
+            if (!roughCutConfigExternallyDisabled && saveState !== "saving" && e.target === e.currentTarget) setRoughCutDisableConfirm(false);
           }}
         >
           <FocusTrapDialog
             className="wb-dialog w-full max-w-md p-5"
             label="关闭内置粗剪确认"
             onClose={() => {
-              if (!roughCutConfigExternallyDisabled) setRoughCutDisableConfirm(false);
+              if (!roughCutConfigExternallyDisabled && saveState !== "saving") setRoughCutDisableConfirm(false);
             }}
             testId="roughcut-disable-dialog"
           >
@@ -2700,12 +2746,13 @@ export function SequencePage({
             </p>
             <div className="flex flex-wrap justify-end gap-2">
               {!roughCutConfigExternallyDisabled && (
-                <Button data-testid="roughcut-disable-cancel" onClick={() => setRoughCutDisableConfirm(false)} size="sm" variant="outline">
+                <Button data-testid="roughcut-disable-cancel" disabled={saveState === "saving"} onClick={() => setRoughCutDisableConfirm(false)} size="sm" variant="outline">
                   留在此页
                 </Button>
               )}
               <Button
                 data-testid="roughcut-disable-discard"
+                disabled={saveState === "saving"}
                 onClick={() => {
                   undoStackRef.current = [];
                   redoStackRef.current = [];
@@ -2727,7 +2774,7 @@ export function SequencePage({
               </Button>
               <Button
                 data-testid="roughcut-disable-save"
-                disabled={draftInvalid || saveState === "saving"}
+                disabled={isReadOnly || draftInvalid || saveState === "saving"}
                 onClick={() => {
                   void commitSave(snapshot).then((ok) => {
                     if (!ok) return;
@@ -2787,13 +2834,13 @@ export function SequencePage({
         <div
           className="wb-modal-backdrop"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setLeaveConfirm(null);
+            if (saveState !== "saving" && e.target === e.currentTarget) setLeaveConfirm(null);
           }}
         >
           <FocusTrapDialog
             className="wb-dialog w-full max-w-md p-5"
             label="未保存的改动"
-            onClose={() => setLeaveConfirm(null)}
+            onClose={() => { if (saveState !== "saving") setLeaveConfirm(null); }}
             testId="sequence-leave-dialog"
           >
           <div className="space-y-3">
@@ -2804,11 +2851,12 @@ export function SequencePage({
                 : "离开前是否保存当前改动？"}
             </p>
             <div className="flex flex-wrap justify-end gap-2">
-              <Button data-testid="sequence-leave-stay" onClick={() => setLeaveConfirm(null)} size="sm" variant="outline">
+              <Button data-testid="sequence-leave-stay" disabled={saveState === "saving"} onClick={() => setLeaveConfirm(null)} size="sm" variant="outline">
                 留在此页
               </Button>
               <Button
                 data-testid="sequence-leave-discard"
+                disabled={saveState === "saving"}
                 onClick={() => {
                   allowLeaveRef.current = true;
                   undoStackRef.current = [];
@@ -2826,7 +2874,7 @@ export function SequencePage({
               </Button>
               <Button
                 data-testid="sequence-leave-save"
-                disabled={draftInvalid || saveState === "saving"}
+                disabled={isReadOnly || draftInvalid || saveState === "saving"}
                 onClick={() => {
                   void commitSave(snapshot).then((ok) => {
                     if (!ok) return;

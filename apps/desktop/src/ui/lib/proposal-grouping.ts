@@ -34,7 +34,12 @@ function shotLookupOf(summary: OpenProjectSummary | null): Array<{ token: string
   const sceneLabelOf = (scene: SceneNode): string => scene.overviewName ?? scene.sceneId;
   const visit = (scene: SceneNode, group: GroupNode, shot: GroupShotNode): void => {
     const sceneLabel = sceneLabelOf(scene);
-    for (const token of new Set([shot.shotId, shotKeyOf(shot.shotId)])) {
+    const tokens = new Set([shot.shotId, shotKeyOf(shot.shotId)]);
+    const suffixMatch = shot.shotId.trim().match(/^shot-(\d+)([A-Za-z]+)$/u);
+    if (suffixMatch !== null) {
+      tokens.add(`镜头-${suffixMatch[1]!.padStart(3, "0")}${suffixMatch[2]!}`);
+    }
+    for (const token of tokens) {
       if (token.length < 4) continue; // 防过短 id 误命中路径片段
       lookup.push({ token, entry: { shotId: shot.shotId, ...(shot.displayName === undefined ? {} : { displayName: shot.displayName }), sceneLabel } });
     }
@@ -44,7 +49,22 @@ function shotLookupOf(summary: OpenProjectSummary | null): Array<{ token: string
       for (const shot of group.shots) visit(scene, group, shot);
     }
   }
+  lookup.sort((a, b) => b.token.length - a.token.length);
   return lookup;
+}
+
+function matchesPathToken(relPath: string, token: string): boolean {
+  let start = 0;
+  for (;;) {
+    const idx = relPath.indexOf(token, start);
+    if (idx === -1) return false;
+    const prev = idx > 0 ? relPath[idx - 1]! : "";
+    const next = idx + token.length < relPath.length ? relPath[idx + token.length]! : "";
+    const prevBoundary = prev === "" || !/[A-Za-z0-9]/u.test(prev);
+    const nextBoundary = next === "" || !/[A-Za-z0-9]/u.test(next);
+    if (prevBoundary && nextBoundary) return true;
+    start = idx + 1;
+  }
 }
 
 /** 把提案目标 diff 按镜头归组（未命中镜头的进「其他文件」组，组键 "__other__"）。 */
@@ -62,7 +82,7 @@ export function groupTargetsByShot(
     return created;
   };
   for (const diff of diffs) {
-    const hit = lookup.find(({ token }) => diff.relPath.includes(token));
+    const hit = lookup.find(({ token }) => matchesPathToken(diff.relPath, token));
     const group =
       hit === undefined
         ? ensure("__other__", "其他文件", null)

@@ -99,6 +99,7 @@ export async function saveProposalSelection(detail: ProposalDetail): Promise<voi
         if (!current) return;
         update(key, { ...current, saved: ids, savedRevision: revision, saving: false, error: null });
       } catch (error: unknown) {
+        if (generation !== selectionGeneration) return;
         const current = selections.get(key);
         if (current) update(key, { ...current, saving: false, error: error instanceof Error ? error.message : String(error) });
         throw error;

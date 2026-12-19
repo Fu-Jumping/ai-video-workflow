@@ -254,10 +254,10 @@ async function fetchReviewBadgeLight(scopeKey: string, force = false): Promise<R
     if (hit && hit.expiresAt > Date.now()) {
       return hit.data;
     }
-  }
-  const existing = inFlight.get(scopeKey);
-  if (existing) {
-    return existing;
+    const existing = inFlight.get(scopeKey);
+    if (existing) {
+      return existing;
+    }
   }
 
   const startedOpenRoot = getOpenSummary()?.projectRoot ?? null;
@@ -272,6 +272,7 @@ async function fetchReviewBadgeLight(scopeKey: string, force = false): Promise<R
         if (
           stillSameScope
           && reviewBadgeCacheByBridge.get(bridge) === cache
+          && inFlight.get(scopeKey) === promise
         ) {
           cache.set(scopeKey, { expiresAt: Date.now() + REVIEW_BADGE_TTL_MS, data: res });
         }

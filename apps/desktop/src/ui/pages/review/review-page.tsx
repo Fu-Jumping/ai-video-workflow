@@ -318,7 +318,7 @@ export function ReviewPage() {
             return [id, detail.targetDiffs.map((td) => td.relPath)] as const;
           }),
         ).then((settled) => {
-          if (!mountedRef.current || seq !== loadSeqRef.current) return;
+          if (!mountedRef.current || seq !== loadSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
           const map: Record<string, string[]> = {};
           for (const entry of settled) {
             if (entry.status === "fulfilled") {
@@ -375,8 +375,6 @@ export function ReviewPage() {
     }
   }, []);
 
-  batchBusyRef.current = batchBusy;
-
   useEffect(() => {
     if (prevProjectRootRef.current === projectRoot) return;
     prevProjectRootRef.current = projectRoot;
@@ -389,12 +387,29 @@ export function ReviewPage() {
     setCheckedIds(new Set());
     setToolbarState(null);
     setExternalToolbarState(null);
+    setPendingProposals([]);
+    setHandledProposals([]);
+    setExternalPendingBatches([]);
+    setExternalResolvedBatches([]);
+    setRelPathsByProposal({});
+    setPeekRequest(null);
+    setPeekData(null);
+    setPeekHistory([]);
+    setPeekError(null);
+    setPeekLoading(false);
+    lastAutoPeekKey.current = "";
+    routeFocusApplied.current = "";
     setSelectedKey(null);
     setStayOnHandledKey(null);
     setCategoryFilter("all");
     setError(null);
     if (projectRoot) {
+      loadingRef.current = true;
+      setLoading(true);
       void loadAll(false);
+    } else {
+      loadingRef.current = false;
+      setLoading(false);
     }
   }, [projectRoot, loadAll]);
 
@@ -723,42 +738,50 @@ export function ReviewPage() {
 
   const runBatchApplyPlan = useCallback(
     async (plan: BatchPlanItem[]) => {
+      if (batchBusyRef.current !== null) return;
       const startedRoot = getOpenSummary()?.projectRoot;
+      batchBusyRef.current = "apply";
       setBatchConfirm(null);
       setBatchBusy("apply");
-      const results: Array<{ id: string; label: string; ok: boolean; text: string }> = [];
-      for (let i = 0; i < plan.length; i += 1) {
+      try {
+        const results: Array<{ id: string; label: string; ok: boolean; text: string }> = [];
+        for (let i = 0; i < plan.length; i += 1) {
+          if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+          const entry = plan[i]!;
+          const title = sanitizeForCreatorView(entry.detail?.record.requirements.newGoal ?? "文稿建议");
+          setBatchProgress(`写入 ${i + 1} / ${plan.length}…`);
+          if (entry.error || !entry.detail) {
+            results.push({ id: entry.id, label: title, ok: false, text: entry.error ?? "读取详情失败" });
+            continue;
+          }
+          if (entry.ids.length === 0) {
+            results.push({ id: entry.id, label: title, ok: false, text: "未选改动，已跳过" });
+            continue;
+          }
+          try {
+            const applied = await applySelectedProposal(entry.detail, entry.ids);
+            if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+            const count = applied.writeResult?.files.filter((f) => f.status === "written").length ?? entry.files.length;
+            recordCompletion({ kind: "proposal", id: entry.id, ok: true, text: `已写入 ${count} 份` });
+            results.push({ id: entry.id, label: title, ok: true, text: `已写入 ${count} 份` });
+          } catch (err: unknown) {
+            if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+            results.push({ id: entry.id, label: title, ok: false, text: err instanceof Error ? sanitizeForCreatorView(err.message) : "写入失败" });
+          }
+        }
         if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
-        const entry = plan[i]!;
-        const title = sanitizeForCreatorView(entry.detail?.record.requirements.newGoal ?? "文稿建议");
-        setBatchProgress(`写入 ${i + 1} / ${plan.length}…`);
-        if (entry.error || !entry.detail) {
-          results.push({ id: entry.id, label: title, ok: false, text: entry.error ?? "读取详情失败" });
-          continue;
-        }
-        if (entry.ids.length === 0) {
-          results.push({ id: entry.id, label: title, ok: false, text: "未选改动，已跳过" });
-          continue;
-        }
-        try {
-          const applied = await applySelectedProposal(entry.detail, entry.ids);
-          if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
-          const count = applied.writeResult?.files.filter((f) => f.status === "written").length ?? entry.files.length;
-          recordCompletion({ kind: "proposal", id: entry.id, ok: true, text: `已写入 ${count} 份` });
-          results.push({ id: entry.id, label: title, ok: true, text: `已写入 ${count} 份` });
-        } catch (err: unknown) {
-          if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
-          results.push({ id: entry.id, label: title, ok: false, text: err instanceof Error ? sanitizeForCreatorView(err.message) : "写入失败" });
+        setBatchResults(results);
+        setCheckedIds(new Set());
+        refreshShellStatus();
+        setPeekNonce((n) => n + 1);
+        await loadAll(true);
+      } finally {
+        if (mountedRef.current && getOpenSummary()?.projectRoot === startedRoot && batchBusyRef.current === "apply") {
+          batchBusyRef.current = null;
+          setBatchBusy(null);
+          setBatchProgress(null);
         }
       }
-      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
-      setBatchResults(results);
-      setBatchBusy(null);
-      setBatchProgress(null);
-      setCheckedIds(new Set());
-      refreshShellStatus();
-      setPeekNonce((n) => n + 1);
-      await loadAll(true);
     },
     [loadAll],
   );
@@ -766,70 +789,84 @@ export function ReviewPage() {
   const prepareBatchApply = useCallback(async () => {
     if (isGlobalReadonly) return;
     const ids = [...checkedIds];
-    if (ids.length === 0 || batchBusy !== null) return;
+    if (ids.length === 0 || batchBusyRef.current !== null) return;
     const startedRoot = getOpenSummary()?.projectRoot;
+    batchBusyRef.current = "preflight";
     setBatchBusy("preflight");
     setBatchResults(null);
     const plan: BatchPlanItem[] = [];
     const fileCounts = new Map<string, number>();
 
-    for (const id of ids) {
-      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
-      try {
-        const detail = await desktopClient.proposalDetail(id);
+    try {
+      for (const id of ids) {
         if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
-        const selected = currentProposalSelection(detail);
-        const selIds = selected.length > 0 ? selected : detail.changes.map((c) => c.changeId);
-        const files = [...new Set(detail.changes.filter((c) => selIds.includes(c.changeId)).map((c) => c.relPath))];
-        for (const f of files) fileCounts.set(f, (fileCounts.get(f) ?? 0) + 1);
-        plan.push({ id, detail, ids: selIds, files });
-      } catch (err: unknown) {
-        if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
-        plan.push({ id, ids: [], files: [], error: err instanceof Error ? err.message : "读取详情失败" });
+        try {
+          const detail = await desktopClient.proposalDetail(id);
+          if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+          const selected = currentProposalSelection(detail);
+          const selIds = selected.length > 0 ? selected : detail.changes.map((c) => c.changeId);
+          const files = [...new Set(detail.changes.filter((c) => selIds.includes(c.changeId)).map((c) => c.relPath))];
+          for (const f of files) fileCounts.set(f, (fileCounts.get(f) ?? 0) + 1);
+          plan.push({ id, detail, ids: selIds, files });
+        } catch (err: unknown) {
+          if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+          plan.push({ id, ids: [], files: [], error: err instanceof Error ? err.message : "读取详情失败" });
+        }
+      }
+    } finally {
+      if (mountedRef.current && getOpenSummary()?.projectRoot === startedRoot && batchBusyRef.current === "preflight") {
+        batchBusyRef.current = null;
+        setBatchBusy(null);
       }
     }
 
     if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
     const overlapFiles = [...fileCounts.entries()].filter(([, n]) => n > 1).map(([f]) => friendlyObjectLabelFromRelPath(f));
-    setBatchBusy(null);
     if (overlapFiles.length > 0) {
       setBatchConfirm({ overlapFiles, plan });
       return;
     }
     await runBatchApplyPlan(plan);
-  }, [checkedIds, batchBusy, isGlobalReadonly, runBatchApplyPlan]);
+  }, [checkedIds, isGlobalReadonly, runBatchApplyPlan]);
 
   const batchReject = useCallback(async () => {
     if (isGlobalReadonly) return;
     const ids = [...checkedIds];
-    if (ids.length === 0 || batchBusy !== null) return;
+    if (ids.length === 0 || batchBusyRef.current !== null) return;
     const startedRoot = getOpenSummary()?.projectRoot;
+    batchBusyRef.current = "reject";
     setBatchBusy("reject");
     setBatchResults(null);
-    const results: Array<{ id: string; label: string; ok: boolean; text: string }> = [];
-    for (let i = 0; i < ids.length; i += 1) {
+    try {
+      const results: Array<{ id: string; label: string; ok: boolean; text: string }> = [];
+      for (let i = 0; i < ids.length; i += 1) {
+        if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+        const id = ids[i]!;
+        const item = pendingProposals.find((p) => p.id === id);
+        const label = sanitizeForCreatorView(item?.newGoal ?? "文稿建议");
+        setBatchProgress(`拒绝 ${i + 1} / ${ids.length}…`);
+        try {
+          await desktopClient.rejectProposal(id);
+          if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+          results.push({ id, label, ok: true, text: "已拒绝" });
+        } catch (err: unknown) {
+          if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+          results.push({ id, label, ok: false, text: err instanceof Error ? sanitizeForCreatorView(err.message) : "拒绝失败" });
+        }
+      }
       if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
-      const id = ids[i]!;
-      const item = pendingProposals.find((p) => p.id === id);
-      const label = sanitizeForCreatorView(item?.newGoal ?? "文稿建议");
-      setBatchProgress(`拒绝 ${i + 1} / ${ids.length}…`);
-      try {
-        await desktopClient.rejectProposal(id);
-        if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
-        results.push({ id, label, ok: true, text: "已拒绝" });
-      } catch (err: unknown) {
-        if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
-        results.push({ id, label, ok: false, text: err instanceof Error ? sanitizeForCreatorView(err.message) : "拒绝失败" });
+      setBatchResults(results);
+      setCheckedIds(new Set());
+      refreshShellStatus();
+      await loadAll(true);
+    } finally {
+      if (mountedRef.current && getOpenSummary()?.projectRoot === startedRoot && batchBusyRef.current === "reject") {
+        batchBusyRef.current = null;
+        setBatchBusy(null);
+        setBatchProgress(null);
       }
     }
-    if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
-    setBatchResults(results);
-    setBatchBusy(null);
-    setBatchProgress(null);
-    setCheckedIds(new Set());
-    refreshShellStatus();
-    await loadAll(true);
-  }, [checkedIds, batchBusy, isGlobalReadonly, pendingProposals, loadAll]);
+  }, [checkedIds, isGlobalReadonly, pendingProposals, loadAll]);
 
   if (summary === null) return <ReviewUnavailable />;
 
@@ -1451,7 +1488,7 @@ export function ReviewPage() {
             </div>
           ) : selectedEntry?.kind === "external" ? (
             <ExternalReviewCard
-              key={selectedEntry.batch.batchId}
+              key={`${projectRoot ?? ""}::${selectedEntry.batch.batchId}`}
               batch={selectedEntry.batch}
               readOnly={queueTab === "handled" || selectedEntry.batch.status === "resolved" || isGlobalReadonly}
               writeModeReadOnly={isGlobalReadonly}
@@ -1463,7 +1500,7 @@ export function ReviewPage() {
             />
           ) : selectedEntry?.kind === "proposal" ? (
             <ProposalReviewCard
-              key={selectedEntry.item.id}
+              key={`${projectRoot ?? ""}::${selectedEntry.item.id}`}
               proposalId={selectedEntry.item.id}
               readOnly={queueTab === "handled" || isGlobalReadonly}
               writeModeReadOnly={isGlobalReadonly}
@@ -1810,6 +1847,7 @@ export function ReviewPage() {
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
+                disabled={batchBusy !== null}
                 onClick={() => void runBatchApplyPlan(batchConfirm.plan)}
                 data-testid="review-batch-confirm-proceed"
               >

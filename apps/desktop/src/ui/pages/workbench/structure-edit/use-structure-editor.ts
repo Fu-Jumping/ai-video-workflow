@@ -171,6 +171,11 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const projectRoot = summary?.projectRoot ?? null;
+  const projectRootRef = useRef(projectRoot);
+  projectRootRef.current = projectRoot;
+  const lastProjectRootRef = useRef(projectRoot);
+  const busyRef = useRef(false);
   const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
   const actionSeqRef = useRef(0);
@@ -184,19 +189,39 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     };
   }, []);
 
+  useEffect(() => {
+    if (lastProjectRootRef.current === projectRoot) return;
+    lastProjectRootRef.current = projectRoot;
+    loadSeqRef.current += 1;
+    actionSeqRef.current += 1;
+    busyRef.current = false;
+    setSnapshot(null);
+    setDraft(null);
+    setPreview(null);
+    setReceipt(null);
+    setForm(EMPTY_FORM);
+    setConfirmed(false);
+    setRestoreConfirmed(false);
+    setBusy(false);
+    setError(null);
+    setLoadError(null);
+    setStage("idle");
+  }, [projectRoot]);
+
   const load = useCallback(async () => {
     const seq = ++loadSeqRef.current;
+    const startedRoot = projectRootRef.current;
     setLoadError(null);
     setError(null);
     setStage("loading");
     try {
       const [nextSnapshot, nextDraft] = await Promise.all([desktopClient.structureSnapshot(), desktopClient.structureDraft()]);
-      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current || projectRootRef.current !== startedRoot) return;
       setSnapshot(nextSnapshot);
       setDraft(nextDraft);
       setStage(receiptRef.current === null ? "ready" : receiptStage(receiptRef.current.status));
     } catch (loadFailure) {
-      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current || projectRootRef.current !== startedRoot) return;
       setLoadError(messageOf(loadFailure));
       setStage("failed");
     }
@@ -241,6 +266,7 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     if (shotChanged) {
       lastShotId.current = shotId;
       actionSeqRef.current += 1;
+      busyRef.current = false;
       setPreview(null);
       setReceipt(null);
       setError(null);
@@ -320,9 +346,10 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
 
   const reloadSnapshot = useCallback(async () => {
     const seq = ++loadSeqRef.current;
+    const startedRoot = projectRootRef.current;
     try {
       const fresh = await desktopClient.structureSnapshot();
-      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current || projectRootRef.current !== startedRoot) return;
       setSnapshot(fresh);
       setDraft(null);
     } catch {
@@ -335,7 +362,7 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
       setError("只读模式，不可修改");
       return;
     }
-    if (busy || snapshot === null) return;
+    if (busyRef.current || busy || snapshot === null) return;
     let operation: StructureOperation;
     try {
       operation = buildOperation();
@@ -344,6 +371,8 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
       return;
     }
     const seq = ++actionSeqRef.current;
+    const startedRoot = projectRootRef.current;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setConfirmed(false);
@@ -354,17 +383,18 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     setStage("previewing");
     try {
       const nextPreview = await desktopClient.previewStructure([operation]);
-      if (!mountedRef.current || seq !== actionSeqRef.current) return;
+      if (!mountedRef.current || seq !== actionSeqRef.current || projectRootRef.current !== startedRoot) return;
       setPreview(nextPreview);
       setDraft(null);
       setStage("awaiting-confirmation");
     } catch (previewFailure) {
-      if (!mountedRef.current || seq !== actionSeqRef.current) return;
+      if (!mountedRef.current || seq !== actionSeqRef.current || projectRootRef.current !== startedRoot) return;
       setError(messageOf(previewFailure));
       setStage("failed");
     } finally {
-      if (mountedRef.current && seq === actionSeqRef.current) {
-        setBusy(false);
+      if (seq === actionSeqRef.current && projectRootRef.current === startedRoot) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(false);
       }
     }
   }, [buildOperation, busy, isReadOnly, snapshot]);
@@ -374,8 +404,10 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
       setError("只读模式，不可修改");
       return;
     }
-    if (preview === null || !confirmed || busy) return;
+    if (preview === null || !confirmed || busyRef.current || busy) return;
     const seq = ++actionSeqRef.current;
+    const startedRoot = projectRootRef.current;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setConfirmed(false);
@@ -383,21 +415,22 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     setStage("writing");
     try {
       const nextReceipt = await desktopClient.applyStructure(preview);
-      if (!mountedRef.current || seq !== actionSeqRef.current) return;
+      if (!mountedRef.current || seq !== actionSeqRef.current || projectRootRef.current !== startedRoot) return;
       setReceipt(nextReceipt);
       setStage(receiptStage(nextReceipt.status));
       if (nextReceipt.files.some((file) => file.status === "written")) {
         await reloadSnapshot();
-        if (!mountedRef.current || seq !== actionSeqRef.current) return;
+        if (!mountedRef.current || seq !== actionSeqRef.current || projectRootRef.current !== startedRoot) return;
         onApplied?.();
       }
     } catch (applyFailure) {
-      if (!mountedRef.current || seq !== actionSeqRef.current) return;
+      if (!mountedRef.current || seq !== actionSeqRef.current || projectRootRef.current !== startedRoot) return;
       setError(messageOf(applyFailure));
       setStage("failed");
     } finally {
-      if (mountedRef.current && seq === actionSeqRef.current) {
-        setBusy(false);
+      if (seq === actionSeqRef.current && projectRootRef.current === startedRoot) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(false);
       }
     }
   }, [busy, confirmed, isReadOnly, onApplied, preview, reloadSnapshot]);
@@ -407,30 +440,33 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
       setError("只读模式，不可恢复");
       return;
     }
-    if (receipt === null || !restoreConfirmed || busy) return;
+    if (receipt === null || !restoreConfirmed || busyRef.current || busy) return;
     const seq = ++actionSeqRef.current;
+    const startedRoot = projectRootRef.current;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setRestoreConfirmed(false);
     setStage("writing");
     try {
       const nextReceipt = await desktopClient.restoreStructure(receipt);
-      if (!mountedRef.current || seq !== actionSeqRef.current) return;
+      if (!mountedRef.current || seq !== actionSeqRef.current || projectRootRef.current !== startedRoot) return;
       setReceipt(nextReceipt);
       const restore = nextReceipt.restore;
       setStage(restore === undefined ? receiptStage(nextReceipt.status) : restore.status === "success" ? "success" : restore.status === "partial" ? "partial" : "failed");
       if (restore !== undefined && (restore.status === "success" || restore.files.some((file) => file.status === "restored"))) {
         await reloadSnapshot();
-        if (!mountedRef.current || seq !== actionSeqRef.current) return;
+        if (!mountedRef.current || seq !== actionSeqRef.current || projectRootRef.current !== startedRoot) return;
         onApplied?.();
       }
     } catch (restoreFailure) {
-      if (!mountedRef.current || seq !== actionSeqRef.current) return;
+      if (!mountedRef.current || seq !== actionSeqRef.current || projectRootRef.current !== startedRoot) return;
       setError(messageOf(restoreFailure));
       setStage("failed");
     } finally {
-      if (mountedRef.current && seq === actionSeqRef.current) {
-        setBusy(false);
+      if (seq === actionSeqRef.current && projectRootRef.current === startedRoot) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(false);
       }
     }
   }, [busy, isReadOnly, onApplied, receipt, reloadSnapshot, restoreConfirmed]);
@@ -440,8 +476,10 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
       setError("只读模式，不可恢复");
       return;
     }
-    if (draft === null || draft.operations.length === 0 || busy) return;
+    if (draft === null || draft.operations.length === 0 || busyRef.current || busy) return;
     const seq = ++actionSeqRef.current;
+    const startedRoot = projectRootRef.current;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setConfirmed(false);
@@ -450,19 +488,20 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     setStage("previewing");
     try {
       const nextPreview = await desktopClient.previewStructure(draft.operations);
-      if (!mountedRef.current || seq !== actionSeqRef.current) return;
+      if (!mountedRef.current || seq !== actionSeqRef.current || projectRootRef.current !== startedRoot) return;
       setPreview(nextPreview);
       setDraft(null);
       setStage("awaiting-confirmation");
       const first = draft.operations[0];
       if (first !== undefined) setForm((current) => formFromOperation(first, current));
     } catch (recoverFailure) {
-      if (!mountedRef.current || seq !== actionSeqRef.current) return;
+      if (!mountedRef.current || seq !== actionSeqRef.current || projectRootRef.current !== startedRoot) return;
       setError(messageOf(recoverFailure));
       setStage("failed");
     } finally {
-      if (mountedRef.current && seq === actionSeqRef.current) {
-        setBusy(false);
+      if (seq === actionSeqRef.current && projectRootRef.current === startedRoot) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(false);
       }
     }
   }, [busy, draft, isReadOnly]);
