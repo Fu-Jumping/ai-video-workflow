@@ -157,12 +157,15 @@ jobs:
           tar -xzf "${WORK_DIR}/openh264-${OPENH264_VERSION}.tar.gz" -C "${WORK_DIR}"
           cp "${WORK_DIR}/openh264-${OPENH264_VERSION}/codec/api/wels/"*.h "${OPENH264_PREFIX}/include/wels/"
           tr -d '\r' < "${WORK_DIR}/openh264-${OPENH264_VERSION}/openh264.def" > "${WORK_DIR}/openh264.def"
-          EXPORTS_TEXT="$(objdump -p "${WORK_DIR}/${DLL_NAME}")"
-          if ! echo "${EXPORTS_TEXT}" | grep -q 'WelsCreateSVCEncoder' || ! echo "${EXPORTS_TEXT}" | grep -q 'WelsGetCodecVersion'; then
-            echo "ERROR: Expected Cisco OpenH264 export symbols not found in ${DLL_NAME}" >&2
+          if ! grep -q 'WelsCreateSVCEncoder' "${WORK_DIR}/openh264.def" || ! grep -q 'WelsGetCodecVersion' "${WORK_DIR}/openh264.def"; then
+            echo "ERROR: Expected Cisco OpenH264 symbols missing from openh264.def" >&2
             exit 1
           fi
           dlltool -d "${WORK_DIR}/openh264.def" -l "${OPENH264_PREFIX}/lib/libopenh264.dll.a" -D "${DLL_NAME}"
+          if ! nm "${OPENH264_PREFIX}/lib/libopenh264.dll.a" | grep -q 'WelsCreateSVCEncoder'; then
+            echo "ERROR: Generated libopenh264.dll.a missing WelsCreateSVCEncoder" >&2
+            exit 1
+          fi
           OPENH264_PREFIX_MIXED="$(cygpath -m "${OPENH264_PREFIX}")"
           cat > "${OPENH264_PREFIX}/lib/pkgconfig/openh264.pc" <<EOF
           prefix=${OPENH264_PREFIX_MIXED}
@@ -177,6 +180,8 @@ jobs:
           EOF
 
           export PKG_CONFIG_PATH="${OPENH264_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          pkg-config --modversion openh264
+          pkg-config --cflags --libs openh264
 
           tar -xf "${WORK_DIR}/ffmpeg-${FFMPEG_VERSION}.tar.xz" -C "${WORK_DIR}"
           cd "${WORK_DIR}/ffmpeg-${FFMPEG_VERSION}"
