@@ -16,6 +16,7 @@ import { createDreaminaGenerationPlatform } from "../src/service/extensions/drea
 import { createGenerationExtensionRegistry } from "../src/service/extensions/extension-registry.js";
 import {
   exportDiagnosticPack,
+  formatDiagnosticFileName,
   previewDiagnosticPack,
   validateDiagnosticRedlines,
   type DiagnosticEntryName,
@@ -35,6 +36,7 @@ import { createSettingsRuntime } from "../src/service/settings/store.js";
 import { MAX_PROVIDER_RESPONSE_BYTES } from "../src/service/settings/provider-fetch.js";
 import {
   continueContinuationBatchGate,
+  dedupeSignatureOf,
   previewAiGenerationGate,
   submitAiGenerationGate,
   type AiGateHost,
@@ -48,7 +50,6 @@ import { runExport } from "../src/service/tasks/export.js";
 import { runHealthCheck, TaskCancelledError } from "../src/service/tasks/health-check.js";
 import { rebuildLedgerProjection } from "../src/service/tasks/ledger-projection.js";
 import { createLibTvGenerationPlatform } from "../src/service/tasks/libtv-platform.js";
-import { GenerationPlatformHttpError } from "../src/service/tasks/platform-types.js";
 import { rebuildTaskProjection } from "../src/service/tasks/task-projection.js";
 import { createE8Fixture, createFakeDraftGenerator, writeVideoCandidate, type E8Fixture } from "./helpers/e8-fixture.js";
 
@@ -231,8 +232,8 @@ describe("Round 5 Track A: P0 fixes", () => {
       scenario: "success" as const,
     };
 
-    // 1) body-read exceeds MAX_PROVIDER_RESPONSE_BYTES -> GenerationPlatformHttpError
-    const overflowPlatform = makeLibTvTestPlatform(async () => {
+    // 1) body-read exceeds MAX_PROVIDER_RESPONSE_BYTES -> uncertain on submit, invalid-response on poll
+    const makeOverflowFetch = (): typeof fetch => async () => {
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(new Uint8Array(MAX_PROVIDER_RESPONSE_BYTES + 16));
@@ -240,8 +241,17 @@ describe("Round 5 Track A: P0 fixes", () => {
         },
       });
       return new Response(stream, { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const overflowPlatform = makeLibTvTestPlatform(makeOverflowFetch());
+    await expect(overflowPlatform.submit(baseSubmitInput)).rejects.toMatchObject({
+      code: "generation-submission-uncertain",
+      httpStatus: 502,
+      uncertainSubmission: true,
     });
-    await expect(overflowPlatform.submit(baseSubmitInput)).rejects.toBeInstanceOf(GenerationPlatformHttpError);
+    await expect(overflowPlatform.lookupByIdempotencyKey!("idem-overflow-poll")).rejects.toMatchObject({
+      code: "generation-invalid-response",
+      httpStatus: 502,
+    });
 
     // 2) body-read ECONNRESET during submit -> uncertainSubmission: true
     const resetPlatform = makeLibTvTestPlatform(async () => {
@@ -447,10 +457,23 @@ describe("Round 5 Track A: P1 fixes", () => {
       prompt: "测试",
       authorized: true,
       authorizedBy: "creator",
-      params: { targetOutputDir: "assets/library/drafts" },
-    });
+      targetOutputDir: "assets/library/drafts",
+    } as never);
     expect(receipt.accepted).toBe(true);
     expect(capturedExtra?.targetOutputDir).toBe("assets/library/drafts");
+
+    capturedExtra = undefined;
+    const strippedReceipt = await registry.dispatchAuthorizedGeneration({
+      projectRoot: settingsDir,
+      modality: "image",
+      targetId: "镜头-001",
+      prompt: "测试",
+      authorized: true,
+      authorizedBy: "creator",
+      params: { targetOutputDir: "../evil" },
+    });
+    expect(strippedReceipt.accepted).toBe(true);
+    expect(Object.hasOwn(capturedExtra ?? {}, "targetOutputDir")).toBe(false);
   });
 
   it("P1-2: preview validates prompt/objectId, dedupeSignatureOf survives non-strings, continuation pauses on invalid media-review", async () => {
@@ -467,6 +490,14 @@ describe("Round 5 Track A: P1 fixes", () => {
       expect(badPreview.data.errors.some((e) => e.includes("提示词"))).toBe(true);
       expect(badPreview.data.errors.some((e) => e.includes("objectId"))).toBe(true);
     }
+
+    const nonStringSig = dedupeSignatureOf({
+      objectId: undefined as unknown as string,
+      category: "keyframe",
+      purpose: "关键帧-01",
+      prompt: null as unknown as string,
+    });
+    expect(nonStringSig).toMatch(/^[0-9a-f]{64}$/u);
 
     const badSubmit = await submitAiGenerationGate(host, {
       items: [{ category: "keyframe", objectId: undefined as unknown as string, purpose: "p", prompt: null as unknown as string, count: 1, references: [] }],
@@ -535,6 +566,7 @@ describe("Round 5 Track A: P1 fixes", () => {
 
     const dreamina = session.generationExtension.getDreaminaPlatform();
     const origCreate = dreamina.createAndBindProjectCanvas;
+    registerRedactedSecret("tok-r5-secret-value-1234");
     dreamina.createAndBindProjectCanvas = async () => {
       throw new Error("boom with tok-r5-secret-value-1234");
     };
@@ -547,8 +579,10 @@ describe("Round 5 Track A: P1 fixes", () => {
       });
       expect(errRes.status).toBe(400);
       expect(errRes.json.ok).toBe(false);
+      expect(JSON.stringify(errRes.json)).not.toContain("tok-r5-secret-value-1234");
     } finally {
       dreamina.createAndBindProjectCanvas = origCreate;
+      unregisterRedactedSecret("tok-r5-secret-value-1234");
     }
 
     const nulQuoteRes = await invokeRoute(handleGenerationRoutes, {
@@ -628,14 +662,21 @@ describe("Round 5 Track A: P1 fixes", () => {
     await mkdir(path.join(dir, "resources", "TESTS"), { recursive: true });
     await writeFile(path.join(dir, "resources", "TESTS", "BAD.TS"), "ok", "utf8");
     const usersWord = "Us" + "ers";
+    const homeWord = "ho" + "me";
     await writeFile(
       path.join(dir, "resources", "custom", "leak.txt"),
-      `path=C:\\${usersWord}\\张三\\file.txt`,
+      `path=C:\\${usersWord}\\张三\\secret`,
       "utf8",
     );
     await writeFile(
       path.join(dir, "resources", "custom", "safe.txt"),
-      `ok=C:\\${usersWord}\\示例\\file.txt; ok2=C:\\${usersWord}\\用户名\\file.txt`,
+      [
+        `ok=C:\\${usersWord}\\示例\\file.txt`,
+        `ok2=C:\\${usersWord}\\用户名\\file.txt`,
+        `ok3=C:\\${usersWord}\\%USERNAME%\\a.txt`,
+        `ok4=/${homeWord}/$USER/a`,
+        `ok5=/${usersWord}/\${USER}/a`,
+      ].join("\n"),
       "utf8",
     );
     const brokenLink = path.join(dir, "resources", "broken-link.txt");
@@ -714,7 +755,21 @@ describe("Round 5 Track A: P1 fixes", () => {
       logsDirectory: null,
     });
     expect(obsRes.ok).toBe(false);
-    expect(obsRes.error?.code).toBeDefined();
+    expect(obsRes.error?.code).toBe("diagnostic-path-unsafe");
+
+    // Pre-create target zip path as a directory so atomicWriteFile throws target-is-directory inside try/catch
+    const writeFailSettings = await makeTempDir("avw-r5-p1-8-wf-");
+    const fixedNow = new Date(2026, 11, 19, 12, 0, 0);
+    const blockedZip = path.join(writeFailSettings, "diagnostics", formatDiagnosticFileName(fixedNow));
+    await mkdir(blockedZip, { recursive: true });
+    const writeFailRes = await exportDiagnosticPack({
+      settingsDirectory: writeFailSettings,
+      projectRoot,
+      logsDirectory: null,
+      now: () => fixedNow,
+    });
+    expect(writeFailRes.ok).toBe(false);
+    expect(writeFailRes.error?.code).toBe("target-is-directory");
   });
 
   it("P1-9: /api/health-check delegates body parsing to readEmptyJsonObjectBody", async () => {
@@ -771,12 +826,35 @@ describe("Round 5 Track A: P2 fixes", () => {
     const bak = afterFiles.find((f) => f.startsWith("batch-continuations.json.corrupt-") && f.endsWith(".bak"));
     expect(bak).toBeDefined();
     expect(await readFile(path.join(path.dirname(storePath), bak!), "utf8")).toBe("{corrupt-continuations");
+
+    // Non-ENOENT read error (EISDIR) must reject upsertContinuationBatch instead of silently overwriting
+    const eisDirProj = await makeTempDir("avw-r5-p2-1-eisdir-");
+    await mkdir(batchContinuationsPath(eisDirProj), { recursive: true });
+    await expect(
+      upsertContinuationBatch(eisDirProj, {
+        batchId: "b-eisdir",
+        mode: "all",
+        status: "active",
+        authorizedBy: "creator",
+        initiator: "creator",
+        totalCount: 0,
+        enqueuedTaskIds: [],
+        remainingItems: [],
+        concurrencyLimit: 1,
+        createdAt: now,
+        updatedAt: now,
+      }),
+    ).rejects.toThrow();
   });
 
   it("P2-2: diagnostic-pack sanitizes object keys and detects PEM/basic-auth/signed-URL query secrets", async () => {
     const fakeKey = "sk-" + "abcdefgh123456";
     const fakePem = "-----BEGIN " + "PRIVATE KEY-----\nabc\n-----END " + "PRIVATE KEY-----";
+    const fakeDsaPem = "-----BEGIN " + "DSA PRIVATE KEY-----\nabc";
+    const fakeEncPem = "-----BEGIN " + "ENCRYPTED PRIVATE KEY-----\nabc";
+    const fakePgpPem = "-----BEGIN " + "PGP PRIVATE KEY-----\nabc";
     const fakeBasicUrl = "https://" + "alice:pass123" + "@example.invalid/a";
+    const redactedBasicUrl = "https://[凭据已隐藏]:[凭据已隐藏]@example.invalid/a";
     const fakeSigned = "https://example.invalid/a?X-Amz-Signature=deadbeef&refresh_token=abc123";
     const makeFiles = (logLine: string): ReadonlyArray<{ name: DiagnosticEntryName; content: string }> => [
       { name: "脱敏运行日志.jsonl", content: logLine },
@@ -785,7 +863,11 @@ describe("Round 5 Track A: P2 fixes", () => {
       { name: "最近任务状态码摘要.json", content: "{}" },
     ];
     expect(validateDiagnosticRedlines(makeFiles(fakePem)).find((c) => c.id === "no-plaintext-secrets")?.passed).toBe(false);
+    expect(validateDiagnosticRedlines(makeFiles(fakeDsaPem)).find((c) => c.id === "no-plaintext-secrets")?.passed).toBe(false);
+    expect(validateDiagnosticRedlines(makeFiles(fakeEncPem)).find((c) => c.id === "no-plaintext-secrets")?.passed).toBe(false);
+    expect(validateDiagnosticRedlines(makeFiles(fakePgpPem)).find((c) => c.id === "no-plaintext-secrets")?.passed).toBe(false);
     expect(validateDiagnosticRedlines(makeFiles(fakeBasicUrl)).find((c) => c.id === "no-plaintext-secrets")?.passed).toBe(false);
+    expect(validateDiagnosticRedlines(makeFiles(redactedBasicUrl)).find((c) => c.id === "no-plaintext-secrets")?.passed).toBe(true);
     expect(validateDiagnosticRedlines(makeFiles(fakeSigned)).find((c) => c.id === "no-plaintext-secrets")?.passed).toBe(false);
     expect(validateDiagnosticRedlines(makeFiles(JSON.stringify({ [fakeKey]: "ok" }))).find((c) => c.id === "no-plaintext-secrets")?.passed).toBe(false);
 
@@ -825,8 +907,9 @@ describe("Round 5 Track A: P2 fixes", () => {
     await bridge.apiRequest("POST", "/api/project/open", {}, Number.NaN);
     await bridge.apiRequest("POST", "/api/project/open", {}, 1.5);
     await bridge.apiRequest("POST", "/api/project/open", {}, "99" as unknown as number);
+    await bridge.apiRequest("POST", "/api/project/open", {}, Number.MAX_SAFE_INTEGER);
     await bridge.apiRequest("POST", "/api/project/open", {}, 10);
-    expect(seenHeaders).toEqual(["1", "2", "3", "4", "5", "10"]);
+    expect(seenHeaders).toEqual(["1", "2", "3", "4", "5", "6", "10"]);
   });
 
   it("P2-4: service-supervisor decodes split multi-byte UTF-8 stderr chunks cleanly", async () => {

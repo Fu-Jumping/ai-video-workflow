@@ -301,8 +301,8 @@ const REDACTED_SECRET_LEAK_PATTERNS: readonly RegExp[] = [
   /\bsk-[A-Za-z0-9_-]{8,}/iu,
   /\bAIza[A-Za-z0-9_-]{10,}/u,
   /\bgh[pous]_[A-Za-z0-9]{10,}/u,
-  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/u,
-  /(https?:\/\/)(?!\[(?:凭据已隐藏|REDACTED)\]@)[^/\s:@"'`<>]+:[^/\s:@"'`<>]+@/iu,
+  /-----BEGIN (?:RSA |DSA |EC |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY-----/u,
+  /(https?:\/\/)(?!\[(?:凭据已隐藏|REDACTED)\](?::\[(?:凭据已隐藏|REDACTED)\])?@)[^/\s:@"'`<>]+:[^/\s:@"'`<>]+@/iu,
   /\bBearer\s+(?!\[(?:凭据已隐藏|REDACTED)\])[^\s,;"}]+/iu,
   /[?&](?:key|api[-_]?key|token|access_token|refresh_token|signature|x-amz-signature|x-amz-security-token|x-oss-signature|x-tos-signature|secret|auth)=(?!\[(?:凭据已隐藏|REDACTED)\])[^&\s"'<>]+/iu,
 ];
@@ -547,10 +547,31 @@ export async function exportDiagnosticPack(
     };
   }
   if (input.projectRoot) {
-    const realProjectRoot = await realpath(input.projectRoot).catch(() => path.resolve(input.projectRoot!));
-    const resolvedDiagnosticsDir = await resolveWithDeepestExistingAncestor(diagnosticsDir).catch(() =>
-      path.resolve(diagnosticsDir),
-    );
+    let realProjectRoot: string;
+    let resolvedDiagnosticsDir: string;
+    try {
+      realProjectRoot = await realpath(input.projectRoot);
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        return {
+          ok: false,
+          generatedAt,
+          checks: [],
+          error: { code: "diagnostic-path-unsafe", message: "无法核验创作项目根目录安全性，已阻止导出。" },
+        };
+      }
+      realProjectRoot = path.resolve(input.projectRoot);
+    }
+    try {
+      resolvedDiagnosticsDir = await resolveWithDeepestExistingAncestor(diagnosticsDir);
+    } catch {
+      return {
+        ok: false,
+        generatedAt,
+        checks: [],
+        error: { code: "diagnostic-path-unsafe", message: "无法核验诊断目录祖先安全性，已阻止导出。" },
+      };
+    }
     if (
       isInsideDirectory(input.projectRoot, diagnosticsDir)
       || isInsideDirectory(realProjectRoot, resolvedDiagnosticsDir)

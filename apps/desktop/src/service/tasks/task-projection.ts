@@ -77,7 +77,7 @@ export async function rebuildTaskProjection(projectRoot: string): Promise<Projec
     const latest = history.at(-1)!;
     const stateLabel = latest.lifecycleState && Object.hasOwn(lifecycleNames, latest.lifecycleState)
       ? lifecycleNames[latest.lifecycleState]!
-      : stateNames[latest.state];
+      : (Object.hasOwn(stateNames, latest.state) ? stateNames[latest.state]! : "未验证");
     const failureNote = latest.failureClass === "local-save-failed"
       ? "（远端已出图但本地保存失败，可在应用里免费重新保存）"
       : latest.failureClass === "remote-unknown"
@@ -85,7 +85,7 @@ export async function rebuildTaskProjection(projectRoot: string): Promise<Projec
         : "";
     lines.push(
       "",
-      "## " + typeNames[latest.type],
+      "## " + (Object.hasOwn(typeNames, latest.type) ? typeNames[latest.type]! : "未知任务"),
       "",
       "状态：" + stateLabel,
       "创建：" + history[0]!.at,
@@ -106,7 +106,7 @@ export async function rebuildTaskProjection(projectRoot: string): Promise<Projec
       const events = [
         line.lifecycleState && Object.hasOwn(lifecycleNames, line.lifecycleState)
           ? lifecycleNames[line.lifecycleState]!
-          : stateNames[line.state],
+          : (Object.hasOwn(stateNames, line.state) ? stateNames[line.state]! : "未验证"),
       ];
       if (line.flags?.includes("cancelled")) events.push("已取消（提交前撤队）");
       if (line.flags?.includes("abandoned")) events.push("已放弃跟踪；平台可能继续执行");

@@ -90,7 +90,7 @@ const PERSONAL_PATH_PATTERNS = [
   },
 ];
 
-const USER_CAPTURE = "([^\\s\\\\/\"'<>:|?*`()\\[\\]{},;，。！？、：；]+)";
+const USER_CAPTURE = "((?:\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}|[^\\s\\\\/\"'<>:|?*`()\\[\\]{},;，。！？、：；]+))";
 
 const USERS_DIR_PATTERNS = [
   {
@@ -144,8 +144,15 @@ function findPersonalPathLeaks(content, relPath, problems) {
   const reportedLabels = new Set();
   for (const rule of USERS_DIR_PATTERNS) {
     for (const match of content.matchAll(rule.regex)) {
-      const user = (match[1] ?? "").toLowerCase();
+      const rawUser = match[1] ?? "";
+      const user = rawUser.replace(/\.+$/u, "").toLowerCase();
       if (!user || SAFE_PLACEHOLDER_USERS.has(user)) continue;
+      if (
+        /^%[^%]+%$/u.test(rawUser)
+        || /^\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$/u.test(rawUser)
+      ) {
+        continue;
+      }
       if (!reportedLabels.has(rule.label)) {
         reportedLabels.add(rule.label);
         problems.push(`随包文件包含未脱敏${rule.label}：${relPath}`);

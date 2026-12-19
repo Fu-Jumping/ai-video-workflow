@@ -275,8 +275,10 @@ class ManagedServiceChild implements ServiceChildHandle {
       this.diagnostic("service-stderr", { bytes: chunk.byteLength });
     });
     child.on("exit", (code, signal) => {
-      flushStderrDecoder();
       this.handleExit(child, code, signal);
+    });
+    child.on("close", () => {
+      flushStderrDecoder();
     });
     child.on("error", () => {
       flushStderrDecoder();
@@ -320,7 +322,7 @@ class ManagedServiceChild implements ServiceChildHandle {
           reject(new Error(formatChildStartupFailure(rawMessage, stderrSnippet, configuredPort)));
         }
       };
-      const onExit = (code: number | null, signal: NodeJS.Signals | null): void => {
+      const onClose = (code: number | null, signal: NodeJS.Signals | null): void => {
         flushStderrDecoder();
         cleanup();
         if (/EADDRINUSE/iu.test(stderrSnippet)) {
@@ -337,11 +339,11 @@ class ManagedServiceChild implements ServiceChildHandle {
       function cleanup(): void {
         clearTimeout(timer);
         child.off("message", onMessage);
-        child.off("exit", onExit);
+        child.off("close", onClose);
         child.off("error", onError);
       }
       child.on("message", onMessage);
-      child.once("exit", onExit);
+      child.once("close", onClose);
       child.once("error", onError);
     });
   }

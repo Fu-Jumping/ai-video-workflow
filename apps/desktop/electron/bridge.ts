@@ -218,6 +218,7 @@ export async function startShellBridge(options: ShellBridgeOptions = {}): Promis
         typeof projectRequestId === "number"
         && Number.isSafeInteger(projectRequestId)
         && projectRequestId > 0
+        && projectRequestId < Number.MAX_SAFE_INTEGER
           ? projectRequestId
           : undefined;
       const order = method === "POST" && projectSwitchEndpoint(path) !== null

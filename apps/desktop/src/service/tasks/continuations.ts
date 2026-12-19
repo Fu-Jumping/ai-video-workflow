@@ -39,6 +39,7 @@ interface ReadStoreResult {
   store: ContinuationsStoreFile;
   corrupt: boolean;
   rawBytes?: Buffer;
+  readError?: unknown;
 }
 
 async function readStoreUnsafe(projectRoot: string): Promise<ReadStoreResult> {
@@ -50,8 +51,12 @@ async function readStoreUnsafe(projectRoot: string): Promise<ReadStoreResult> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return { store: { version: 1, batches: [], updatedAt: new Date().toISOString() }, corrupt: false };
     }
-    console.warn("[batch-continuations] 读取失败，已回退为空列表。", error);
-    return { store: { version: 1, batches: [], updatedAt: new Date().toISOString() }, corrupt: false };
+    console.warn("[batch-continuations] 读取失败，已阻止静默覆盖。", error);
+    return {
+      store: { version: 1, batches: [], updatedAt: new Date().toISOString() },
+      corrupt: true,
+      readError: error,
+    };
   }
   try {
     const parsed = JSON.parse(rawBytes.toString("utf8")) as Partial<ContinuationsStoreFile>;
@@ -106,7 +111,10 @@ export async function getContinuationBatch(projectRoot: string, batchId: string)
 
 export async function upsertContinuationBatch(projectRoot: string, record: ContinuationBatchRecord): Promise<ContinuationBatchRecord> {
   return withProjectWriteLock(projectRoot, async () => {
-    const { store, corrupt, rawBytes } = await readStoreUnsafe(projectRoot);
+    const { store, corrupt, rawBytes, readError } = await readStoreUnsafe(projectRoot);
+    if (readError !== undefined) {
+      throw readError;
+    }
     if (corrupt && rawBytes !== undefined) {
       const filePath = batchContinuationsPath(projectRoot);
       const backupPath = `${filePath}.corrupt-${Date.now()}.bak`;
@@ -125,7 +133,10 @@ export async function mutateContinuationBatch(
   updater: (current: ContinuationBatchRecord) => ContinuationBatchRecord,
 ): Promise<ContinuationBatchRecord | null> {
   return withProjectWriteLock(projectRoot, async () => {
-    const { store } = await readStoreUnsafe(projectRoot);
+    const { store, readError } = await readStoreUnsafe(projectRoot);
+    if (readError !== undefined) {
+      throw readError;
+    }
     const index = store.batches.findIndex((entry) => entry.batchId === batchId);
     if (index < 0) return null;
     const updated = updater(structuredClone(store.batches[index]!));

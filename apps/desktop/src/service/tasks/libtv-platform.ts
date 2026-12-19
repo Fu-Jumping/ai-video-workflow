@@ -433,6 +433,21 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
           httpStatus: error.status ?? 302,
         });
       }
+      if (error instanceof ProviderFetchError && error.code === "response-too-large") {
+        if (phase === "submit") {
+          throw new GenerationPlatformHttpError({
+            code: "generation-submission-uncertain",
+            message: `提交请求已发出，但 LibTV 响应体超过安全上限：${redactSecrets(error.message)}`,
+            httpStatus: 502,
+            uncertainSubmission: true,
+          });
+        }
+        throw new GenerationPlatformHttpError({
+          code: "generation-invalid-response",
+          message: redactSecrets(error.message),
+          httpStatus: 502,
+        });
+      }
       if (error instanceof ProviderFetchError && error.code !== "timeout") {
         throw new GenerationPlatformHttpError({
           code: "generation-platform-config-invalid",
