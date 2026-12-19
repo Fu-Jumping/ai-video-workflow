@@ -121,27 +121,44 @@ function createSupervisorTrashItem(
   });
   report({ type: SERVICE_CHILD_READY, port: service.port, tokenSource: service.tokenSource });
 
+  const SHUTDOWN_FORCE_EXIT_MS = 5_000;
   let closing = false;
-  const shutdown = (): void => {
+  const shutdown = (exitCode = 0): void => {
     for (const resolvePending of pendingTrash.values()) {
       resolvePending(false);
     }
     pendingTrash.clear();
     if (closing) return;
     closing = true;
+    const forceExitTimer = setTimeout(() => process.exit(exitCode), SHUTDOWN_FORCE_EXIT_MS);
+    forceExitTimer.unref?.();
     void service
       .close()
       .catch((error: unknown) => console.error("[service-child] 服务关闭失败", error))
-      .finally(() => process.exit(0));
+      .finally(() => {
+        clearTimeout(forceExitTimer);
+        process.exit(exitCode);
+      });
   };
-  process.on("SIGTERM", shutdown);
-  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", () => shutdown(0));
+  process.on("SIGINT", () => shutdown(0));
   // 父进程死亡时 IPC 通道关闭：孤儿自清，不留僵尸服务。
-  process.on("disconnect", shutdown);
+  process.on("disconnect", () => shutdown(0));
+  process.on("uncaughtException", (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("[service-child] 未捕获异常", message);
+    report({ type: SERVICE_CHILD_ERROR, message });
+    shutdown(1);
+  });
+  process.on("unhandledRejection", (reason: unknown) => {
+    const message = reason instanceof Error ? reason.message : String(reason);
+    console.error("[service-child] 未处理的 Promise 拒绝", message);
+    report({ type: SERVICE_CHILD_ERROR, message });
+  });
   process.on("message", (message: unknown) => {
     const msg = message as { type?: string; id?: unknown; ok?: unknown } | null;
     if (msg?.type === SERVICE_CHILD_SHUTDOWN) {
-      shutdown();
+      shutdown(0);
       return;
     }
     if (msg?.type === "avw-service-trash-response" && typeof msg.id === "string") {

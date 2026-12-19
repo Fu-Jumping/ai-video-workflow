@@ -343,9 +343,10 @@ async function handleRequest(
   } catch (error: unknown) {
     if (error instanceof RequestAbortedError || res.writableEnded || res.destroyed) return;
     const rawMessage = error instanceof Error ? error.message : String(error);
+    console.error("[avw-desktop] 未捕获请求异常", redactSecrets(rawMessage));
     writeJson(res, 500, {
       ok: false,
-      error: { code: "internal-error", message: redactSecrets(rawMessage) },
+      error: { code: "internal-error", message: "本地服务处理请求时发生内部异常，请稍后重试或查看应用日志。" },
     });
   }
 }

@@ -453,7 +453,7 @@ describe("F-P0-08 · 2. FFmpeg 分段纯序号命名、concat.txt 防注入与 W
 describe("F-P0-08 · 3. ASS 发言人防逗号/换行错列与随包开源字体对齐", () => {
   it("renderAss 传入含逗号与换行的 speaker 时，Dialogue 精确维持 9 个前导逗号、正文零截断", () => {
     expect(sanitizeAssSpeaker("角色A,角色B\n第二行")).toBe("角色A，角色B 第二行");
-    expect(sanitizeAssSpeaker("甲,乙\r\n丙\0丁{style}\\x")).toBe("甲，乙 丙丁\\{style\\}\\\\x");
+    expect(sanitizeAssSpeaker("甲,乙\r\n丙\0丁{style}\\x\\N\\n\\h")).toBe("甲，乙 丙丁\\{style\\}\\x\\\u2060N\\\u2060n\\\u2060h");
 
     const ass = renderAss(
       [
@@ -483,10 +483,10 @@ describe("F-P0-08 · 3. ASS 发言人防逗号/换行错列与随包开源字体
     // cue-1 产出 PrimaryLang + SecondaryLang 两条，cue-2 产出 PrimaryLang 一条，绝不被 speaker 里的 \n 劈裂
     expect(dialogueLines).toHaveLength(3);
 
-    // 校验 cue-1 两条（正文无逗号，整行精确只有 9 个 ASCII 逗号）
-    for (const [idx, expectedText] of [
-      [0, "这是完整台词正文不被截断"],
-      [1, "Full secondary line intact"],
+    // 校验 cue-1 两条（正文无逗号，整行精确只有 9 个 ASCII 逗号；PrimaryLang MarginV 动态抬高避让副语）
+    for (const [idx, expectedMarginV, expectedText] of [
+      [0, "101", "这是完整台词正文不被截断"],
+      [1, "0", "Full secondary line intact"],
     ] as const) {
       const line = dialogueLines[idx]!;
       expect(line.split(",").length - 1).toBe(9);
@@ -494,17 +494,17 @@ describe("F-P0-08 · 3. ASS 发言人防逗号/换行错列与随包开源字体
       expect(parts[4]).toBe("角色A，角色B 第二行");
       expect(parts[5]).toBe("0");
       expect(parts[6]).toBe("0");
-      expect(parts[7]).toBe("0");
+      expect(parts[7]).toBe(expectedMarginV);
       expect(parts[8]).toBe("");
       expect(parts[9]).toBe(expectedText);
     }
 
-    // 校验 cue-2（正文自身含逗号：前 9 个逗号严格对应 9 个元数据列，第 9 个逗号之后是完整正文）
+    // 校验 cue-2（无副语时 PrimaryLang 使用 secondaryMarginV=36；正文自身含逗号完整保留）
     const line2 = dialogueLines[2]!;
     const firstNineFields = line2.split(",").slice(0, 9);
     const textField = line2.split(",").slice(9).join(",");
     expect(firstNineFields[4]).toBe("旁白，合声 第三行");
-    expect(firstNineFields.slice(5, 9)).toEqual(["0", "0", "0", ""]);
+    expect(firstNineFields.slice(5, 9)).toEqual(["0", "0", "36", ""]);
     expect(textField).toBe("带逗号的正文,依然保持完整");
   });
 

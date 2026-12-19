@@ -73,7 +73,7 @@ describe("F-P1-25 & F-P1-45: service/main.ts 500 脱敏与 GET // 400 折叠", (
       expect(body500.ok).toBe(false);
       expect(body500.error.code).toBe("internal-error");
       expect(body500.error.message).not.toContain(secret);
-      expect(body500.error.message).toContain("[凭据已隐藏]");
+      expect(body500.error.message).toContain("内部异常");
 
       const rawBadUrlResponse = await new Promise<string>((resolve, reject) => {
         let received = "";
