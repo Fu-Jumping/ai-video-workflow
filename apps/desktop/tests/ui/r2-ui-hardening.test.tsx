@@ -518,7 +518,7 @@ describe("R2 UI 加固 · P1 回归", () => {
     expect(screen.queryByTestId("script-leave-dialog")).toBeNull();
   });
 
-  it("P1-3: GenerationDispatchModal 空提示词逐字输入防抖 250ms，且即梦失败后不随按键自动重试", async () => {
+  it("P1-3: GenerationDispatchModal 空提示词与失败后改词均防抖 250ms（保留 SW-P1-25 自动重报）", async () => {
     vi.useFakeTimers();
     let quoteCalls = 0;
     installDesktopStub({
@@ -588,12 +588,15 @@ describe("R2 UI 加固 · P1 回归", () => {
     });
     expect(quoteCalls).toBe(1);
 
-    // 失败/未授权后继续打字不再自动重试
+    // 失败/未授权后继续快速打字仍做 250ms 防抖：先不发请求，停顿后合并为 1 次自动重报（保留 SW-P1-25）
     fireEvent.change(promptInput, { target: { value: "abcd" } });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
-    });
+    fireEvent.change(promptInput, { target: { value: "abcde" } });
+    fireEvent.change(promptInput, { target: { value: "abcdef" } });
     expect(quoteCalls).toBe(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(260);
+    });
+    expect(quoteCalls).toBe(2);
   });
 
   it("P1-4: ReferenceSlotBar 占位符重排与移除在 indexOffset > 0 时保留 {{Image 1}}", () => {

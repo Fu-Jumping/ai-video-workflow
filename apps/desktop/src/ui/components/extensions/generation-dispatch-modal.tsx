@@ -288,7 +288,6 @@ export function GenerationDispatchModal({
   const lastQuotedPromptRef = useRef<string | null>(null);
   const prevPromptRef = useRef<string>(prompt.trim());
   const hasQuotedOnceRef = useRef(false);
-  const dreaminaAutoQuoteBlockedRef = useRef(false);
   const dispatchingRef = useRef(false);
 
   const requestOpenExternal = useCallback((url: string | null | undefined, triggerEl?: HTMLElement | null): void => {
@@ -334,7 +333,6 @@ export function GenerationDispatchModal({
     let cancelled = false;
     quoteSeqRef.current += 1;
     hasQuotedOnceRef.current = false;
-    dreaminaAutoQuoteBlockedRef.current = false;
     lastQuotedPromptRef.current = null;
     prevPromptRef.current = (request.prompt ?? "").trim();
     const initialPlatformMode = normalizeInitialMode(
@@ -505,7 +503,6 @@ export function GenerationDispatchModal({
     if (isReadOnly) {
       quoteSeqRef.current += 1;
       hasQuotedOnceRef.current = false;
-      dreaminaAutoQuoteBlockedRef.current = false;
       lastQuotedPromptRef.current = null;
       setQuote(null);
       setQuotedPayloadKey(null);
@@ -517,7 +514,6 @@ export function GenerationDispatchModal({
     if (trimmedPrompt.length === 0) {
       quoteSeqRef.current += 1;
       hasQuotedOnceRef.current = false;
-      dreaminaAutoQuoteBlockedRef.current = false;
       lastQuotedPromptRef.current = null;
       setQuote(null);
       setQuotedPayloadKey(null);
@@ -539,16 +535,13 @@ export function GenerationDispatchModal({
       setQuotedPayloadKey(result.supported ? payloadKey : null);
       if (result.supported) {
         hasQuotedOnceRef.current = true;
-        dreaminaAutoQuoteBlockedRef.current = false;
       } else {
         hasQuotedOnceRef.current = false;
-        if (isDreaminaProvider) dreaminaAutoQuoteBlockedRef.current = true;
         setQuoteError(result.message || "当前参数未能取得有效报价。");
       }
     } catch (cause: unknown) {
       if (!mountedRef.current || seq !== quoteSeqRef.current) return;
       hasQuotedOnceRef.current = false;
-      if (isDreaminaProvider) dreaminaAutoQuoteBlockedRef.current = true;
       setQuote(null);
       setQuotedPayloadKey(null);
       setQuoteError(cause instanceof Error ? cause.message : String(cause));
@@ -560,13 +553,12 @@ export function GenerationDispatchModal({
   }, [buildQuotePayload, isDreaminaProvider, isReadOnly, prompt]);
 
   // 等模型列表加载完成后再发起首次自动报价，避免重复初始报价；
-  // 独立于首次报价成功状态对提示词编辑做 250ms 防抖；
-  // 即梦模式下首次报价或报错/未授权后不再随按键自动重试，需用户显式刷新或完成授权。
+  // 独立于首次报价成功状态对所有提示词编辑做 250ms 防抖（杜绝首次或失败后逐字刷报价）；
+  // 保留 SW-P1-25：首报失败后改词仍可防抖自动重报；即梦报价成功后改词不自动重报。
   useEffect(() => {
     if (isReadOnly) {
       quoteSeqRef.current += 1;
       hasQuotedOnceRef.current = false;
-      dreaminaAutoQuoteBlockedRef.current = false;
       lastQuotedPromptRef.current = null;
       prevPromptRef.current = prompt.trim();
       setQuote(null);
@@ -581,7 +573,6 @@ export function GenerationDispatchModal({
     if (trimmedPrompt.length === 0) {
       quoteSeqRef.current += 1;
       hasQuotedOnceRef.current = false;
-      dreaminaAutoQuoteBlockedRef.current = false;
       lastQuotedPromptRef.current = null;
       prevPromptRef.current = "";
       setQuote(null);
@@ -592,7 +583,7 @@ export function GenerationDispatchModal({
     }
     const promptChanged = prevPromptRef.current !== trimmedPrompt;
     prevPromptRef.current = trimmedPrompt;
-    if (isDreaminaProvider && (hasQuotedOnceRef.current || dreaminaAutoQuoteBlockedRef.current)) {
+    if (isDreaminaProvider && hasQuotedOnceRef.current) {
       return;
     }
     if (!promptChanged) {
