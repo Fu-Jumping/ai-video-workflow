@@ -277,7 +277,14 @@ export function registerLibTvCommands(program: Command): void {
         server.on("error", rejectOnce);
         server.on("close", resolveOnce);
         server.on("request", (req, res) => {
-          const url = new URL(req.url ?? "/", "http://127.0.0.1");
+          let url: URL;
+          try {
+            url = new URL(req.url ?? "/", "http://127.0.0.1");
+          } catch {
+            res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+            res.end("无效的请求地址");
+            return;
+          }
           if (url.pathname === "/callback") {
             const token = url.searchParams.get("token");
             if (!token) {
@@ -940,8 +947,8 @@ ${loginUrl}
         filePath,
         kind,
         groupNodeKey: options.group,
-        x: Number(options.x),
-        y: Number(options.y)
+        x: parseFiniteNumberOption(options.x, "--x"),
+        y: parseFiniteNumberOption(options.y, "--y")
       });
       console.log(JSON.stringify(result, null, 2));
     }, () => getAncestorOption(command, "debug") === true));

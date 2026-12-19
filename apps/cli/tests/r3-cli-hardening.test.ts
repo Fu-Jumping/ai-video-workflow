@@ -9,10 +9,13 @@ import { CliUserError } from "../src/lib/cli-errors.js";
 import { renderAutoBlock, renderManualBlock } from "../src/lib/content-tree.js";
 import { createProject } from "../src/lib/init.js";
 import {
+  atomicWriteFileWithRetry,
   buildJycryptoEnv,
+  copyDraftVideosDedup,
   decodeRegistryOutput,
   discoverJianyingDir,
-  generateJianyingDraft
+  generateJianyingDraft,
+  parseJianyingRootIndex
 } from "../src/lib/jianying-draft.js";
 import { LibTvApiClient } from "../src/lib/libtv/api.js";
 import { applyPlan } from "../src/lib/libtv/apply.js";
@@ -184,15 +187,18 @@ describe("R3 CLI hardening regressions", () => {
     await fs.outputFile(path.join(shotDir, "分镜-01.md"), "# 分镜-01\n\n- **画面与动作**：人物走动。\n");
     await refreshRoughCutPlan(projectRoot);
 
-    const draftsRoot = await makeTempDir("avw-r3-drafts-");
+    const draftsParent = await makeTempDir("avw-r3-drafts-parent-");
+    const draftsRoot = path.join(draftsParent, "sub", "drafts");
+    await fs.ensureDir(draftsRoot);
+    const outsideSentinelDir = path.join(draftsParent, "outside");
+    await fs.ensureDir(outsideSentinelDir);
+    await fs.writeFile(path.join(outsideSentinelDir, "keep.txt"), "safe", "utf8");
     const indexFilePath = path.join(draftsRoot, "root_meta_info.json");
     await fs.writeFile(indexFilePath, "null", "utf8");
     const jycryptoPath = path.join(draftsRoot, "jycrypto.exe");
     await fs.writeFile(jycryptoPath, "dummy");
 
-    // Non-matching dll fingerprint fails before traversal; use real supported hash check?
-    // Test traversal directly by hashing a fake dll only if needed — wait: resolveJianyingProfile checks SHA256.
-    // Verify generateJianyingDraft doesn't crash on non-plain-object root index and rejects missing/traversal cleanly.
+    // Traversal must be rejected BEFORE resolveJianyingProfile (no DLL mismatch masked as pass, no side effects).
     const traversalResult = await generateJianyingDraft({
       projectRoot,
       jianyingDir: verDir,
@@ -202,7 +208,66 @@ describe("R3 CLI hardening regressions", () => {
       draftName: "../../outside"
     });
     expect(traversalResult.ok).toBe(false);
-    expect(await fs.pathExists(path.resolve(draftsRoot, "../../outside"))).toBe(false);
+    expect(traversalResult.issues[0]?.code).toBe("jianying-draft-error");
+    expect(traversalResult.issues[0]?.message).toContain("草稿名称");
+    expect(traversalResult.issues[0]?.message).not.toContain("videoeditor.dll");
+    expect(await fs.readFile(path.join(outsideSentinelDir, "keep.txt"), "utf8")).toBe("safe");
+
+    // parseJianyingRootIndex rejects non-plain-object JSON values.
+    expect(() => parseJianyingRootIndex("null")).toThrow();
+    expect(() => parseJianyingRootIndex("[]")).toThrow();
+    expect(() => parseJianyingRootIndex('"str"')).toThrow();
+    expect(() => parseJianyingRootIndex("{bad")).toThrow();
+    expect(parseJianyingRootIndex('{"all_draft_store":[]}')).toEqual({ all_draft_store: [] });
+
+    // atomicWriteFileWithRetry retries transient EPERM and cleans temp file on permanent failure.
+    const atomicTarget = path.join(draftsRoot, "atomic-index.json");
+    await fs.writeFile(atomicTarget, '{"orig":true}', "utf8");
+    const origRename = fs.rename.bind(fs);
+    let renameAttempts = 0;
+    const renameSpy = vi.spyOn(fs, "rename").mockImplementation(async (oldPath, newPath) => {
+      renameAttempts += 1;
+      if (renameAttempts === 1) {
+        const err = new Error("busy") as NodeJS.ErrnoException;
+        err.code = "EPERM";
+        throw err;
+      }
+      return origRename(oldPath, newPath);
+    });
+    await atomicWriteFileWithRetry(atomicTarget, '{"updated":true}', "tmp-root_meta");
+    expect(renameAttempts).toBe(2);
+    expect(await fs.readFile(atomicTarget, "utf8")).toBe('{"updated":true}');
+    expect((await fs.readdir(draftsRoot)).some((n) => n.startsWith(".tmp-root_meta-"))).toBe(false);
+
+    renameSpy.mockImplementation(async () => {
+      const err = new Error("disk error") as NodeJS.ErrnoException;
+      err.code = "EIO";
+      throw err;
+    });
+    await expect(atomicWriteFileWithRetry(atomicTarget, '{"broken":true}', "tmp-fail")).rejects.toThrow("disk error");
+    renameSpy.mockRestore();
+    expect(await fs.readFile(atomicTarget, "utf8")).toBe('{"updated":true}');
+    expect((await fs.readdir(draftsRoot)).some((n) => n.startsWith(".tmp-fail-"))).toBe(false);
+
+    // copyDraftVideosDedup deduplicates identical source paths and renames distinct files sharing a basename.
+    const srcA = await makeTempDir("avw-r3-vid-a-");
+    const srcB = await makeTempDir("avw-r3-vid-b-");
+    const fileA = path.join(srcA, "clip.mp4");
+    const fileB = path.join(srcB, "clip.mp4");
+    await fs.writeFile(fileA, "content-a", "utf8");
+    await fs.writeFile(fileB, "content-b", "utf8");
+    const videoOut = path.join(draftsRoot, "materials", "video");
+    const copied = await copyDraftVideosDedup(
+      [
+        { sourceAbsolutePath: fileA, row: { cutOrder: 1, watchOrder: 1, shotKey: "s1", storyboardNames: [], videoFile: "clip.mp4", videoIdentity: null, availability: "accepted", durationSeconds: 1, startSeconds: 0, endSeconds: 1 } },
+        { sourceAbsolutePath: fileA, row: { cutOrder: 2, watchOrder: 2, shotKey: "s2", storyboardNames: [], videoFile: "clip.mp4", videoIdentity: null, availability: "accepted", durationSeconds: 1, startSeconds: 1, endSeconds: 2 } },
+        { sourceAbsolutePath: fileB, row: { cutOrder: 3, watchOrder: 3, shotKey: "s3", storyboardNames: [], videoFile: "clip.mp4", videoIdentity: null, availability: "accepted", durationSeconds: 1, startSeconds: 2, endSeconds: 3 } }
+      ],
+      videoOut
+    );
+    expect(copied).toEqual(["clip.mp4", "clip_2.mp4"]);
+    expect(await fs.readFile(path.join(videoOut, "clip.mp4"), "utf8")).toBe("content-a");
+    expect(await fs.readFile(path.join(videoOut, "clip_2.mp4"), "utf8")).toBe("content-b");
   });
 
   test("P0-2 & P1-3: libtv login phone works without credentials, and unwrapResponse catches code!==0 without data", async () => {
@@ -611,6 +676,19 @@ describe("R3 CLI hardening regressions", () => {
       getNodeSpy.mockRestore();
       updateSpy.mockRestore();
     }
+    // P2-1: libtv upload rejects non-finite --x / --y
+    process.exitCode = undefined;
+    errSpy.mockClear();
+    const program6 = new Command();
+    program6.exitOverride();
+    registerLibTvCommands(program6);
+    await program6.parseAsync([
+      "node", "cli", "libtv", "--mock", "upload", "bad-coord",
+      "-p", "mock-project", "-f", "demo.png", "--x", "abc", "--y", "0"
+    ]);
+    expect(process.exitCode).toBe(1);
+    expect(errSpy.mock.calls.flat().join(" ")).toContain("--x");
+    process.exitCode = undefined;
     expect(capturedPrompt).toBe("参考 {{Image 1}}");
   });
 
@@ -693,9 +771,13 @@ describe("R3 CLI hardening regressions", () => {
     expect(packResult.issues.some((i) => i.code === "media-pack-conflict" && i.message.includes(MEDIA_PACK_INSTRUCTIONS_FILE))).toBe(true);
     expect(await fs.readFile(instrFile, "utf8")).toBe("DO NOT OVERWRITE");
 
-    // Corrupt a shot file slightly so checkRoughCutPlan / refreshRoughCutPlan sees any tree issues without dropping them.
+    // Corrupt 分镜-01.md (missing required sections) so buildContentTree emits content-identity-invalid;
+    // both refreshRoughCutPlan and checkRoughCutPlan must propagate it.
+    await fs.outputFile(path.join(shotDir, "分镜-01.md"), "# 分镜-01\n\n仅标题无必需区块。\n", "utf8");
+    const refreshed = await refreshRoughCutPlan(projectRoot);
+    expect(refreshed.issues.some((i) => i.code === "content-identity-invalid")).toBe(true);
     const checked = await checkRoughCutPlan(projectRoot);
-    expect(Array.isArray(checked.issues)).toBe(true);
+    expect(checked.issues.some((i) => i.code === "content-identity-invalid")).toBe(true);
   });
 
   test("P1-8 & P2-3: BOM+CRLF frontmatter, yamlString shotIndex, encoded link rewrite, code-block verify, and corrupt manifest CliUserError", async () => {
@@ -824,7 +906,7 @@ describe("R3 CLI hardening regressions", () => {
     expect(mediaDurationSeconds(corruptWebmPath)).toBeUndefined();
   });
 
-  test("P2-1: libtv login web catches callback write errors and server listen errors", async () => {
+  test("P2-1: libtv login web handles malformed URL (400), callback write error (500), and server error events", async () => {
     const credsModule = await import("../src/lib/libtv/credentials.js");
     vi.spyOn(credsModule, "writeLibTvCredentials").mockRejectedValueOnce(new Error("disk full"));
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -833,12 +915,10 @@ describe("R3 CLI hardening regressions", () => {
     registerLibTvCommands(program);
 
     let loginUrl = "";
-    const origError = console.error;
     errorSpy.mockImplementation((...args: unknown[]) => {
       const text = args.map(String).join(" ");
-      const match = /https:\/\/www\.liblib\.tv[^\s]+/.exec(text);
+      const match = text.match(/https:\/\/www\.liblib\.tv[^\s]+/);
       if (match) loginUrl = match[0];
-      void origError;
     });
 
     const parsePromise = program.parseAsync(["node", "cli", "libtv", "login", "web"]);
@@ -847,6 +927,22 @@ describe("R3 CLI hardening regressions", () => {
     }
     expect(loginUrl).toContain("callback_url=");
     const callbackUrl = new URL(loginUrl).searchParams.get("callback_url")!;
+    const badUrlStatus = await new Promise<number>((resolve, reject) => {
+      const parsed = new URL(callbackUrl);
+      const req = http.request({
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: "http://[invalid",
+        method: "GET"
+      }, (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode ?? 0));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    expect(badUrlStatus).toBe(400);
+
     const status = await new Promise<number>((resolve, reject) => {
       http.get(`${callbackUrl}?token=test-tok`, (res) => {
         res.resume();
@@ -856,5 +952,23 @@ describe("R3 CLI hardening regressions", () => {
     await parsePromise;
     expect(status).toBe(500);
     expect(process.exitCode).toBe(1);
+
+    // Server listen error must reject cleanly through runCliAction instead of crashing unhandled.
+    process.exitCode = undefined;
+    errorSpy.mockClear();
+    const fakeServer = new http.Server();
+    vi.spyOn(fakeServer, "listen").mockImplementation(function (this: http.Server) {
+      queueMicrotask(() => {
+        this.emit("error", new Error("EADDRINUSE fake"));
+      });
+      return this;
+    });
+    vi.spyOn(http, "createServer").mockReturnValueOnce(fakeServer);
+    const programErr = new Command();
+    programErr.exitOverride();
+    registerLibTvCommands(programErr);
+    await programErr.parseAsync(["node", "cli", "libtv", "login", "web"]);
+    expect(process.exitCode).toBe(1);
+    expect(errorSpy.mock.calls.flat().join(" ")).toContain("EADDRINUSE fake");
   });
 });

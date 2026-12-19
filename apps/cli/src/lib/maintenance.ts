@@ -394,8 +394,8 @@ function readFrontmatter(content: string): Record<string, string> | null {
   if (!normalized.startsWith("---\n")) {
     return null;
   }
-  const closeMatch = /\n---(?:\n|$)/u.exec(normalized.slice(4));
-  if (!closeMatch) {
+  const closeMatch = normalized.slice(4).match(/\n---(?:\n|$)/u);
+  if (!closeMatch || closeMatch.index === undefined) {
     return null;
   }
   const frontmatter = normalized.slice(4, 4 + closeMatch.index);

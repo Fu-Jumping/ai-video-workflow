@@ -128,8 +128,8 @@ export function hasGeneratedFrontmatterMarker(content: string): boolean {
   if (!normalized.startsWith("---\n")) {
     return false;
   }
-  const closeMatch = /\n---(?:\n|$)/u.exec(normalized.slice(4));
-  if (!closeMatch) {
+  const closeMatch = normalized.slice(4).match(/\n---(?:\n|$)/u);
+  if (!closeMatch || closeMatch.index === undefined) {
     return false;
   }
   const header = normalized.slice(0, 4 + closeMatch.index + 1);

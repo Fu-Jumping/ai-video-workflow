@@ -542,7 +542,7 @@ async function sleepMs(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function atomicWriteFileWithRetry(filePath: string, content: string, tag: string): Promise<void> {
+export async function atomicWriteFileWithRetry(filePath: string, content: string, tag: string): Promise<void> {
   const dir = path.dirname(filePath);
   const tmpPath = path.join(dir, `.${tag}-${process.pid}-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
   await fs.writeFile(tmpPath, content, "utf8");
@@ -581,6 +581,77 @@ function runJycrypto(jycryptoPath: string, jianyingDir: string, args: string[]):
 
 /* ------------------------------ 主流程 ------------------------------ */
 
+function validateDraftTargetDir(
+  draftsRoot: string,
+  draftName: string
+): { ok: true; draftDir: string; resolvedDraftsRoot: string } | { ok: false; issue: VerificationIssue } {
+  try {
+    validateSafeDirectoryName(draftName, "草稿名称");
+  } catch (error) {
+    return {
+      ok: false,
+      issue: {
+        code: "jianying-draft-error",
+        message: error instanceof Error ? error.message : String(error),
+        path: draftName
+      }
+    };
+  }
+  const resolvedDraftsRoot = path.resolve(draftsRoot);
+  const draftDir = path.resolve(resolvedDraftsRoot, draftName);
+  if (!isStrictlyInsideDir(draftDir, resolvedDraftsRoot)) {
+    return {
+      ok: false,
+      issue: {
+        code: "jianying-draft-error",
+        message: "草稿目录超出 draftsRoot 边界：" + draftDir,
+        path: draftDir
+      }
+    };
+  }
+  return { ok: true, draftDir, resolvedDraftsRoot };
+}
+
+/** 校验剪映根索引文本为合法的 JSON 普通对象（拒绝 null、数组和基本类型）。 */
+export function parseJianyingRootIndex(indexRaw: string): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(indexRaw);
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("not a plain object");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/** 将草稿视频复制到 materials/video/：相同源路径去重，不同源路径同名自动加后缀防覆盖。 */
+export async function copyDraftVideosDedup(
+  segments: readonly Pick<DraftSegment, "sourceAbsolutePath" | "row">[],
+  videoDir: string
+): Promise<string[]> {
+  await fs.ensureDir(videoDir);
+  const copiedBySource = new Set<string>();
+  const usedVideoNames = new Set<string>();
+  const copiedFiles: string[] = [];
+  for (const segment of segments) {
+    const sourceKey = process.platform === "win32"
+      ? path.resolve(segment.sourceAbsolutePath).toLowerCase()
+      : path.resolve(segment.sourceAbsolutePath);
+    if (copiedBySource.has(sourceKey)) continue;
+    copiedBySource.add(sourceKey);
+    const rawBase = path.basename(segment.row.videoFile!);
+    const ext = path.extname(rawBase);
+    const stem = rawBase.slice(0, rawBase.length - ext.length);
+    let targetName = rawBase;
+    let suffix = 2;
+    while (usedVideoNames.has(process.platform === "win32" ? targetName.toLowerCase() : targetName)) {
+      targetName = `${stem}_${suffix}${ext}`;
+      suffix += 1;
+    }
+    usedVideoNames.add(process.platform === "win32" ? targetName.toLowerCase() : targetName);
+    await fs.copy(segment.sourceAbsolutePath, path.join(videoDir, targetName));
+    copiedFiles.push(targetName);
+  }
+  return copiedFiles;
+}
+
 /**
  * 生成剪映原生草稿（D3）：明文构造 → jycrypto 加密 → 全新目录落盘 → 注册索引。
  * 落盘前拒绝覆盖任何已存在内容；索引改动前把原文件备份进草稿目录的 .avw/。
@@ -588,6 +659,15 @@ function runJycrypto(jycryptoPath: string, jianyingDir: string, args: string[]):
 export async function generateJianyingDraft(options: GenerateDraftOptions): Promise<DraftResult> {
   const issues: VerificationIssue[] = [];
   const fail = (plan: DraftPlan | null): DraftResult => ({ ok: false, plan, draftDir: null, draftId: null, timelineId: null, issues });
+
+  // 最先拦截非法草稿名与目录越界（无副作用，即使没有匹配的剪映 DLL 也立即报错）。
+  if (options.draftName !== undefined) {
+    const earlyTarget = validateDraftTargetDir(options.draftsRoot, options.draftName);
+    if (!earlyTarget.ok) {
+      issues.push(earlyTarget.issue);
+      return fail(null);
+    }
+  }
 
   if (jianyingIsRunning()) {
     issues.push({
@@ -625,26 +705,12 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
   }
   issues.push(...plan.issues);
 
-  try {
-    validateSafeDirectoryName(plan.draftName, "草稿名称");
-  } catch (error) {
-    issues.push({
-      code: "jianying-draft-error",
-      message: error instanceof Error ? error.message : String(error),
-      path: plan.draftName
-    });
+  const targetCheck = validateDraftTargetDir(options.draftsRoot, plan.draftName);
+  if (!targetCheck.ok) {
+    issues.push(targetCheck.issue);
     return fail(plan);
   }
-  const resolvedDraftsRoot = path.resolve(options.draftsRoot);
-  const draftDir = path.resolve(resolvedDraftsRoot, plan.draftName);
-  if (!isStrictlyInsideDir(draftDir, resolvedDraftsRoot)) {
-    issues.push({
-      code: "jianying-draft-error",
-      message: "草稿目录超出 draftsRoot 边界：" + draftDir,
-      path: draftDir
-    });
-    return fail(plan);
-  }
+  const { draftDir, resolvedDraftsRoot } = targetCheck;
   const safeRemoveDraftDir = async (): Promise<void> => {
     if (isStrictlyInsideDir(draftDir, resolvedDraftsRoot)) {
       await fs.remove(draftDir).catch(() => undefined);
@@ -736,26 +802,7 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     await fs.writeFile(path.join(draftDir, "Timelines", "project.json"), JSON.stringify(json.project), "utf8");
     await fs.copy(path.join(draftDir, "Timelines", "project.json"), path.join(draftDir, "Timelines", "project.json.bak"));
 
-    const copiedBySource = new Set<string>();
-    const usedVideoNames = new Set<string>();
-    for (const segment of plan.segments) {
-      const sourceKey = process.platform === "win32"
-        ? path.resolve(segment.sourceAbsolutePath).toLowerCase()
-        : path.resolve(segment.sourceAbsolutePath);
-      if (copiedBySource.has(sourceKey)) continue;
-      copiedBySource.add(sourceKey);
-      const rawBase = path.basename(segment.row.videoFile!);
-      const ext = path.extname(rawBase);
-      const stem = rawBase.slice(0, rawBase.length - ext.length);
-      let targetName = rawBase;
-      let suffix = 2;
-      while (usedVideoNames.has(process.platform === "win32" ? targetName.toLowerCase() : targetName)) {
-        targetName = `${stem}_${suffix}${ext}`;
-        suffix += 1;
-      }
-      usedVideoNames.add(process.platform === "win32" ? targetName.toLowerCase() : targetName);
-      await fs.copy(segment.sourceAbsolutePath, path.join(draftDir, "materials", "video", targetName));
-    }
+    await copyDraftVideosDedup(plan.segments, path.join(draftDir, "materials", "video"));
 
     const nowSeconds = Math.floor(ctx.nowMicros / 1_000_000);
     await fs.writeFile(
@@ -806,11 +853,7 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
   await fs.writeFile(path.join(plainDir, "root_meta_info.backup.json"), indexRaw, "utf8");
   let rootIndex: Record<string, unknown>;
   try {
-    const parsed: unknown = JSON.parse(indexRaw);
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("not a plain object");
-    }
-    rootIndex = parsed as Record<string, unknown>;
+    rootIndex = parseJianyingRootIndex(indexRaw);
   } catch {
     issues.push({ code: "jianying-draft-error", message: "剪映草稿索引不是合法 JSON 对象（" + options.indexFilePath + "）；为不破坏索引，本次未注册（草稿目录已生成，可手工登记）。", path: options.indexFilePath });
     return { ok: false, plan, draftDir, draftId: ctx.ids.draftId, timelineId: ctx.ids.timelineId, issues };

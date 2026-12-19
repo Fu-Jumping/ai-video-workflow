@@ -139,8 +139,8 @@ function stripFrontmatter(content: string): string {
   if (!normalized.startsWith("---\n")) {
     return normalized;
   }
-  const closeMatch = /\n---(?:\n|$)/u.exec(normalized.slice(4));
-  if (!closeMatch) {
+  const closeMatch = normalized.slice(4).match(/\n---(?:\n|$)/u);
+  if (!closeMatch || closeMatch.index === undefined) {
     return normalized;
   }
   const afterClose = 4 + closeMatch.index + closeMatch[0].length;
