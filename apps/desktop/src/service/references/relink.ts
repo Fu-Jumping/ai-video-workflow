@@ -1,6 +1,7 @@
 // 缺失原图恢复（单条重连 / 选定目录按 sha256 优先、文件名回退批量重连）：
 // 仅恢复原图文件与相对路径，绝不篡改已定稿/已生成镜头的 mountedSha256 版本快照锁。
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { lstat, mkdir, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { assetLibraryDraftsDirectory, assetLibraryReferencesDirectory } from "ai-video-workflow/lib/media-records";
@@ -141,18 +142,27 @@ export async function relinkMissingReferencesFromFolder(
     return { ok: false, code: "relink-folder-empty", message: "所选文件夹下未扫描到图片或视频文件。" };
   }
 
-  const bySha256 = new Map<string, { absPath: string; bytes: Buffer }>();
-  const byFileName = new Map<string, { absPath: string; bytes: Buffer }>();
+  const hashFileSha256 = (absPath: string): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const hash = createHash("sha256");
+      const stream = createReadStream(absPath);
+      stream.on("data", (chunk) => hash.update(chunk));
+      stream.on("error", reject);
+      stream.on("end", () => resolve(hash.digest("hex")));
+    });
+
+  const bySha256 = new Map<string, { absPath: string; size: number }>();
+  const byFileName = new Map<string, { absPath: string; size: number }>();
   for (const absPath of candidates) {
     try {
       const info = await lstat(absPath);
       if (!info.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size > 32 * 1024 * 1024) continue;
-      const bytes = await readFile(absPath);
-      const sha = createHash("sha256").update(bytes).digest("hex");
-      bySha256.set(sha, { absPath, bytes });
+      const sha = await hashFileSha256(absPath);
+      const entry = { absPath, size: info.size };
+      bySha256.set(sha, entry);
       const lowerName = path.basename(absPath).toLowerCase();
       if (!byFileName.has(lowerName)) {
-        byFileName.set(lowerName, { absPath, bytes });
+        byFileName.set(lowerName, entry);
       }
     } catch {
       continue;
@@ -176,7 +186,17 @@ export async function relinkMissingReferencesFromFolder(
         continue;
       }
 
-      const rawBytes = match.bytes;
+      let rawBytes: Buffer;
+      try {
+        rawBytes = await readFile(match.absPath);
+      } catch {
+        stillMissingIds.push(item.id);
+        continue;
+      }
+      if (rawBytes.length <= 0 || rawBytes.length > 32 * 1024 * 1024) {
+        stillMissingIds.push(item.id);
+        continue;
+      }
       let writeKind: "png" | "jpeg" | "webp" | "mp4" = "png";
       let width = item.width;
       let height = item.height;

@@ -184,8 +184,10 @@ function sanitizeJsonValue(value: unknown, key = ""): unknown {
     return "[凭据已隐藏]";
   }
   if (typeof value === "string") {
-    // 路由接口路径（/api/...）允许原样保留，其余字符串统一走脱敏管道。
-    if (value.startsWith("/api/")) return value;
+    // 仅纯路由接口路径（key === "path" 且无查询串/本机路径）保留路径形态，且仍经过凭据脱敏。
+    if (key === "path" && /^\/api\/[A-Za-z0-9/_-]+$/u.test(value)) {
+      return redactSecrets(value, "[凭据已隐藏]");
+    }
     return humanText(redactSecrets(value, "[凭据已隐藏]"));
   }
   if (Array.isArray(value)) {

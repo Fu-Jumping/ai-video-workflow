@@ -559,18 +559,29 @@ async function executeProposalWriteLocked(
   }
 
   /* ---- 影响面（E6）：受影响镜头 = 提案 shotIds ∪ 体检同款路径映射；媒体指纹供待重看清单哈希派生 ---- */
-  const graph = await buildShotGraph(projectRoot);
   const writtenRecord = { ...record, targets: selected.targets };
-  const affectedShots = await resolveAffectedShots(projectRoot, writtenRecord, graph);
-  const refresh = await refreshContentTree(projectRoot, writtenRecord, graph, affectedShots);
-  const mediaFingerprints = await scopedMediaFingerprints(projectRoot, affectedShots);
-  const impact: ProposalWriteImpact = {
-    affectedShotIds: affectedShots,
-    shots: affectedShots.flatMap((shotId) => {
-      const mediaFingerprint = mediaFingerprints.get(shotId);
-      return mediaFingerprint === undefined ? [] : [{ shotId, mediaFingerprint }];
-    }),
-  };
+  let graph: ShotGraph | undefined;
+  let affectedShots: string[] = [];
+  let refresh: ProposalRefreshSummary | undefined;
+  let impact: ProposalWriteImpact = { affectedShotIds: [], shots: [] };
+  try {
+    graph = await buildShotGraph(projectRoot);
+    affectedShots = await resolveAffectedShots(projectRoot, writtenRecord, graph);
+    refresh = await refreshContentTree(projectRoot, writtenRecord, graph, affectedShots);
+    const mediaFingerprints = await scopedMediaFingerprints(projectRoot, affectedShots);
+    impact = {
+      affectedShotIds: affectedShots,
+      shots: affectedShots.flatMap((shotId) => {
+        const mediaFingerprint = mediaFingerprints.get(shotId);
+        return mediaFingerprint === undefined ? [] : [{ shotId, mediaFingerprint }];
+      }),
+    };
+  } catch (error: unknown) {
+    console.warn(
+      `[write-executor] 提案 ${record.id} 写后分析或刷新失败，已降级保留写入回执与可撤回备份：`,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
 
   await store.transition(record.id, "archived");
   const writeResult: ProposalWriteResult = {
@@ -579,7 +590,7 @@ async function executeProposalWriteLocked(
     status: "written",
     files: writtenFiles,
     impact,
-    refresh,
+    ...(refresh === undefined ? {} : { refresh }),
     ...(auto ? { autoApplied: true } : {}),
   };
   const updated = await store.update(record.id, (rec) => ({
@@ -605,14 +616,14 @@ async function executeProposalWriteLocked(
   await syncBaselineAfterDesktopWrite(projectRoot, [
     ...writtenPaths,
     ...(refresh?.assemble.changedFiles ?? []),
-  ]);
+  ]).catch(() => undefined);
   await applyUpstreamCascadeForPathsUnlocked(projectRoot, {
     relPaths: writtenPaths,
     shotIds: affectedShots,
-    graph,
+    ...(graph === undefined ? {} : { graph }),
     proposalId: record.id,
     reason: `AI 提案 ${record.id} 已修改上游文档`,
-  });
+  }).catch(() => undefined);
   await markPendingProposalsStaleForFiles(
     store,
     writtenFiles.filter((f) => f.status === "written").map((f) => f.relPath),

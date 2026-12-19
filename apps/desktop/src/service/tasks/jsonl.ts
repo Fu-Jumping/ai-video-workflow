@@ -92,9 +92,24 @@ export async function appendJsonlRecord(
       await repairTrailingPartialUnlocked(filePath);
     }
     await mkdir(path.dirname(filePath), { recursive: true });
+    // 若非空文件末尾缺少换行符（例如上次在 } 与 \n 之间中断），追加前先补 \n 避免两行粘连丢记录。
+    let prefix = "";
+    const existingInfo = await stat(filePath).catch(() => null);
+    if (existingInfo !== null && existingInfo.size > 0) {
+      const readHandle = await open(filePath, "r");
+      try {
+        const lastByte = Buffer.alloc(1);
+        const { bytesRead } = await readHandle.read(lastByte, 0, 1, existingInfo.size - 1);
+        if (bytesRead === 1 && lastByte[0] !== 0x0a) {
+          prefix = "\n";
+        }
+      } finally {
+        await readHandle.close();
+      }
+    }
     const handle = await open(filePath, "a");
     try {
-      await handle.write(line, undefined, "utf8");
+      await handle.write(`${prefix}${line}`, undefined, "utf8");
       if (shouldSync) {
         await handle.sync();
       }

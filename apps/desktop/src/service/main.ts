@@ -369,6 +369,7 @@ export interface StartOptions {
   settings?: SettingsRuntime;
   logsDirectory?: string | null;
   trashItem?: TrashItemFn;
+  generationPollIntervalMs?: number;
 }
 
 export async function startDesktopService(options: StartOptions = {}): Promise<RunningService> {
@@ -419,7 +420,11 @@ export async function startDesktopService(options: StartOptions = {}): Promise<R
             : null,
         env,
       });
-    session = createProjectSession({ ...(options.env === undefined ? {} : { env: options.env }), settings });
+    session = createProjectSession({
+      ...(options.env === undefined ? {} : { env: options.env }),
+      settings,
+      generationPollIntervalMs: options.generationPollIntervalMs ?? 2_000,
+    });
   } catch (error: unknown) {
     releaseTokenLease();
     releaseRegisteredPort();

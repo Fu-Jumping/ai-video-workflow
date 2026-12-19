@@ -654,18 +654,30 @@ export async function acknowledgeRecheck(
       if (fp) ackedReasonFingerprints[key] = fp;
     }
 
+    const store = await readRecheckAcks(projectRoot);
+    const prevShot = store.shots[parsed.shotId] ?? {};
+    const prevScopeAck = prevShot[parsed.scope];
+    const canMergePrev = isAckRecordValid(prevScopeAck, digest);
+    const mergedReasonFingerprints = canMergePrev
+      ? { ...prevScopeAck.reasonFingerprints, ...ackedReasonFingerprints }
+      : ackedReasonFingerprints;
+    const mergedReasonKinds = (() => {
+      if (!parsed.reasonKinds) return undefined;
+      if (canMergePrev) {
+        if (!Array.isArray(prevScopeAck.reasonKinds)) return undefined;
+        return [...new Set([...prevScopeAck.reasonKinds, ...parsed.reasonKinds])];
+      }
+      return parsed.reasonKinds;
+    })();
     const now = new Date().toISOString();
     const record: RecheckAckRecord = {
       acknowledgedAt: now,
       mediaFingerprint: digest.mediaFingerprint,
       upstreamFingerprint: digest.upstreamFingerprint,
       upstreamSourceHash: digest.upstreamSourceHash,
-      reasonFingerprints: ackedReasonFingerprints,
-      ...(parsed.reasonKinds ? { reasonKinds: parsed.reasonKinds } : {}),
+      reasonFingerprints: mergedReasonFingerprints,
+      ...(mergedReasonKinds ? { reasonKinds: mergedReasonKinds } : {}),
     };
-
-    const store = await readRecheckAcks(projectRoot);
-    const prevShot = store.shots[parsed.shotId] ?? {};
     const nextShot = {
       ...prevShot,
       [parsed.scope]: record,

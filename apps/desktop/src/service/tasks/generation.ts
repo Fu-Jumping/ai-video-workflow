@@ -303,6 +303,8 @@ export interface GenerationRunContext {
   platform: GenerationPlatform;
   onStageUpdate: StageUpdateHandler;
   pollIntervalMs?: number;
+  /** 单任务轮询最长等待时间（毫秒，默认 30 分钟）；超时安全收敛为 remote-unknown 并保留远端任务号。 */
+  maxPollDurationMs?: number;
   resume?: GenerationCheckpoint;
   onPlatformReceipt?: (receipt: PlatformReceipt) => Promise<void>;
   onRemoteReady?: (info: { receipt: PlatformReceipt; cdnUrl?: string; actualCredits?: number }) => Promise<void>;
@@ -650,7 +652,8 @@ async function saveAndArchiveArtifacts(input: {
 export async function runGeneration(ctx: GenerationRunContext): Promise<TaskResult<GenerationSummary>> {
   const stages = initialGenerationStages();
   const { projectRoot, taskId, request, signal, platform, onStageUpdate } = ctx;
-  const pollIntervalMs = ctx.pollIntervalMs ?? 100;
+  const pollIntervalMs = ctx.pollIntervalMs ?? (platform.platformId === "mock" ? 100 : 2_000);
+  const maxPollDurationMs = ctx.maxPollDurationMs ?? 30 * 60 * 1_000;
   const identity = requestIdentity(request);
 
   let acceptedTaskId: string | undefined = ctx.resume?.receipt.platformTaskId;
@@ -827,8 +830,21 @@ export async function runGeneration(ctx: GenerationRunContext): Promise<TaskResu
     /* -------- 阶段 3：等平台（轮询到 完成 / 付费失败 / 远端失败 / 远端未知） -------- */
     await enterStage(stages, 2, `等待平台生成（平台任务 ${job.platformTaskId}）`, onStageUpdate, signal);
     let finalSnapshot: GenerationJobSnapshot = job;
+    const pollStartedAt = Date.now();
     for (;;) {
       if (signal.aborted) throw new TaskAbandonedError(job.platformTaskId);
+      if (Date.now() - pollStartedAt >= maxPollDurationMs) {
+        failStage(stages, 2);
+        await onStageUpdate(stages, "远端轮询超时，等待人工核查结果");
+        return failure(
+          "remote-unknown",
+          `平台已受理任务（${job.platformTaskId}），轮询等待超时，请使用「重查远端」按原幂等键确认结果，切勿直接重下新单。`,
+          {
+            failureClass: "remote-unknown",
+            ...(request.idempotencyKey === undefined ? {} : { idempotencyKey: request.idempotencyKey }),
+          },
+        );
+      }
       let snapshot: GenerationJobSnapshot;
       try {
         snapshot = await platform.poll(job.platformTaskId, signal);

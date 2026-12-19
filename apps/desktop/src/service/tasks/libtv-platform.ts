@@ -960,15 +960,19 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
           ) {
             const waitMs = Math.min(error.retryAfterMs ?? 500, 3000);
             await new Promise<void>((resolve, reject) => {
-              const timer = setTimeout(resolve, waitMs);
-              signal?.addEventListener(
-                "abort",
-                () => {
-                  clearTimeout(timer);
-                  reject(new TaskCancelledError());
-                },
-                { once: true },
-              );
+              if (signal?.aborted) {
+                reject(new TaskCancelledError());
+                return;
+              }
+              const onAbort = () => {
+                clearTimeout(timer);
+                reject(new TaskCancelledError());
+              };
+              const timer = setTimeout(() => {
+                signal?.removeEventListener("abort", onAbort);
+                resolve();
+              }, waitMs);
+              signal?.addEventListener("abort", onAbort, { once: true });
             });
             continue;
           }

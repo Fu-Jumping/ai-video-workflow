@@ -1,5 +1,6 @@
 // AI 生成双对话共享限额闸门 + 65 模型预检 + 队列去重 + 走法 1/走法 2 续做编排 + AI 撤队边界。
 import { createHash } from "node:crypto";
+import path from "node:path";
 import { buildContentTree } from "ai-video-workflow/lib/content-tree";
 import { loadMaterialIndex } from "ai-video-workflow/lib/content-assemble";
 import {
@@ -207,7 +208,12 @@ export function dedupeSignatureOf(item: {
   modeType?: string;
   references?: ReadonlyArray<{ path: string; sha256: string }>;
 }): string {
-  const modelKey = resolveCatalogModelKey(item.category as BatchItem["category"], item.model);
+  let modelKey: string;
+  try {
+    modelKey = resolveCatalogModelKey(item.category as BatchItem["category"], item.model);
+  } catch {
+    modelKey = item.model?.trim() ?? "";
+  }
   return createHash("sha256")
     .update(
       JSON.stringify({
@@ -692,6 +698,13 @@ function stripPreparedItem(item: BatchItem): Record<string, unknown> {
   };
 }
 
+const continuingBatchIds = new Set<string>();
+
+function continuationGuardKey(projectRoot: string, batchId: string): string {
+  const normalizedRoot = process.platform === "win32" ? path.resolve(projectRoot).toLowerCase() : path.resolve(projectRoot);
+  return `${normalizedRoot}::${batchId}`;
+}
+
 export async function continueContinuationBatchGate(
   host: AiGateHost,
   input: {
@@ -704,6 +717,15 @@ export async function continueContinuationBatchGate(
   if (host.readWriteMode() === "readonly") {
     return { ok: false, error: { code: "readonly-mode-forbidden", message: "当前处于只读保护模式，禁止变更续做清单或任务队列。" } };
   }
+  const guardKey = continuationGuardKey(host.projectRoot, input.batchId);
+  if (continuingBatchIds.has(guardKey)) {
+    return {
+      ok: false,
+      error: { code: "continuation-in-flight", message: "该续做批次正在处理中，请勿重复点击提交。" },
+    };
+  }
+  continuingBatchIds.add(guardKey);
+  try {
   const existing = await getContinuationBatch(host.projectRoot, input.batchId);
   if (existing === null) {
     return { ok: false, error: { code: "continuation-not-found", message: `未找到待续做清单：${input.batchId}` } };
@@ -805,6 +827,9 @@ export async function continueContinuationBatchGate(
   })))!;
 
   return { ok: true, data: { continuation: updated, tasks: authorized.data.tasks } };
+  } finally {
+    continuingBatchIds.delete(guardKey);
+  }
 }
 
 export async function manageGenerationTaskGate(

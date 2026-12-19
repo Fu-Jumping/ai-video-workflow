@@ -1,9 +1,9 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { canonicalMediaObjectId } from "ai-video-workflow/lib/media-records";
 import { resolveAvwSafePath } from "../persist/avw-paths.js";
+import { atomicWriteFile } from "./atomic-write.js";
 
 const FAILURE_STREAK_FILE = "failure-streak.json";
 export const FAILURE_LOCK_THRESHOLD = 2;
@@ -129,12 +129,37 @@ async function readManifest(projectRoot: string): Promise<FailureStreakManifest>
   };
 }
 
+const streakProjectLocks = new Map<string, Promise<unknown>>();
+
+function streakLockKey(projectRoot: string): string {
+  const resolved = path.resolve(projectRoot);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/** 独立于 withProjectWriteLock 的进程内每项目异步互斥锁，避免与任务管理器等调用方形成锁顺序死锁。 */
+function withFailureStreakLock<T>(projectRoot: string, operation: () => Promise<T>): Promise<T> {
+  const key = streakLockKey(projectRoot);
+  const previous = streakProjectLocks.get(key) ?? Promise.resolve();
+  const next = previous.then(operation, operation);
+  const tail = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  streakProjectLocks.set(key, tail);
+  void tail.then(() => {
+    if (streakProjectLocks.get(key) === tail) {
+      streakProjectLocks.delete(key);
+    }
+  });
+  return next;
+}
+
 async function writeManifest(projectRoot: string, manifest: FailureStreakManifest): Promise<void> {
   const filePath = manifestPath(projectRoot);
-  await mkdir(path.dirname(filePath), { recursive: true });
-  const tempPath = `${filePath}.${randomUUID()}.tmp`;
-  await writeFile(tempPath, JSON.stringify(manifest, null, 2), "utf8");
-  await rename(tempPath, filePath);
+  await atomicWriteFile(filePath, JSON.stringify(manifest, null, 2), {
+    encoding: "utf8",
+    allowedRoot: projectRoot,
+  });
 }
 
 /**
@@ -215,6 +240,7 @@ export async function recordGenerationFailure(input: {
     const existing = (await readFailureStreak(input.projectRoot, { shotId: input.shotId, modality: input.modality })).targets[0] ?? null;
     return { counted: false, record: existing };
   }
+  return withFailureStreakLock(input.projectRoot, async () => {
   const manifest = await readManifest(input.projectRoot);
   const canonShotId = normalizeFailureShotId(input.shotId) || input.shotId.trim();
   const key = streakTargetKey(canonShotId, input.modality);
@@ -262,6 +288,7 @@ export async function recordGenerationFailure(input: {
   manifest.updatedAt = now;
   await writeManifest(input.projectRoot, manifest);
   return { counted: true, record: nextRecord };
+  });
 }
 
 export async function recordGenerationSuccess(input: {
@@ -269,6 +296,7 @@ export async function recordGenerationSuccess(input: {
   shotId: string;
   modality: FailureModality;
 }): Promise<FailureStreakTargetRecord | null> {
+  return withFailureStreakLock(input.projectRoot, async () => {
   const manifest = await readManifest(input.projectRoot);
   const canonShotId = normalizeFailureShotId(input.shotId) || input.shotId.trim();
   const key = streakTargetKey(canonShotId, input.modality);
@@ -308,6 +336,7 @@ export async function recordGenerationSuccess(input: {
   manifest.updatedAt = now;
   await writeManifest(input.projectRoot, manifest);
   return updated;
+  });
 }
 
 /**
@@ -319,6 +348,7 @@ export async function unlockFailureStreak(input: {
   modality?: FailureModality;
   trigger: FailureResetTrigger;
 }): Promise<FailureStreakTargetRecord[]> {
+  return withFailureStreakLock(input.projectRoot, async () => {
   const manifest = await readManifest(input.projectRoot);
   const now = new Date().toISOString();
   const canonShotId = normalizeFailureShotId(input.shotId);
@@ -358,4 +388,5 @@ export async function unlockFailureStreak(input: {
     await writeManifest(input.projectRoot, manifest);
   }
   return unlocked;
+  });
 }

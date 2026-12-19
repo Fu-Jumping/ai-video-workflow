@@ -117,6 +117,7 @@ export interface ExportDraftRequest {
   /** D3-07: 非视频片段被剪映草稿跳过时，对被省略的锚定字幕给出说明。 */
   skippedSubtitleNotes?: string[];
   skipped: { shotKey: string; reason: string }[];
+  signal?: AbortSignal;
 }
 
 export interface ExportDraftSuccess {
@@ -986,6 +987,7 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
           subtitles: draftSubtitles,
           ...(skippedSubtitleNotes.length > 0 ? { skippedSubtitleNotes } : {}),
           skipped,
+          signal,
         });
         if (jianying.generated && skippedSubtitleNotes.length > 0) {
           const mergedWarnings = [...(jianying.warnings ?? [])];

@@ -2,7 +2,7 @@
 // - 设为定妆（Step 2）：0 额度免二审直接写入 accepted+selected（锁定 sha256 与 POSIX 相对路径）；
 // - 设为关键帧（Step 4）：0 额度直接写入关键帧 MediaRecord accepted+selected；
 // - 挂载到镜头参考槽位（Step 5 / 自由创作台）：绑定 mountedSha256 快照隔离。
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   canonicalMediaObjectId,
@@ -60,6 +60,13 @@ export type AssignReferenceResult =
       extra?: Record<string, unknown>;
     }
   | { ok: false; code: string; message: string };
+
+function isSafeKeyframeSegment(segment: string): boolean {
+  if (!segment || segment === "." || segment === ".." || segment.includes("..")) return false;
+  if (/[\\/<>:"|?*\u0000-\u001f\u007f]/u.test(segment)) return false;
+  if (segment.endsWith(".") || segment.endsWith(" ")) return false;
+  return true;
+}
 
 export async function assignReferenceToTarget(
   projectRoot: string,
@@ -125,8 +132,12 @@ export async function assignReferenceToTarget(
       return { ok: false, code: "invalid-media-format", message: "关键帧参考必须是合法的 PNG、JPEG 或 WEBP 图片。" };
     }
     const ext = format === "jpeg" ? ".jpg" : `.${format}`;
-    const canonicalShot = canonicalMediaObjectId(input.shotId);
+    const rawShotId = input.shotId.trim();
     const purpose = input.purpose?.trim() || "关键帧-01";
+    const canonicalShot = canonicalMediaObjectId(rawShotId);
+    if (!isSafeKeyframeSegment(rawShotId) || !isSafeKeyframeSegment(canonicalShot) || !isSafeKeyframeSegment(purpose)) {
+      return { ok: false, code: "invalid-keyframe-target", message: "镜头编号或关键帧用途包含非法路径字符，已拒绝写入。" };
+    }
     const identity: MediaIdentity = { category: "keyframe", objectId: canonicalShot, purpose };
 
     const adoptedInfo = await withProjectWriteLock(projectRoot, async () => {
@@ -137,8 +148,12 @@ export async function assignReferenceToTarget(
       const fileName = `${canonicalShot}_${purpose}_${formatMediaVersion(version)}_${formatMediaCandidate(candidateNumber)}${ext}`;
       const libDirRel = mediaLibraryDirectory(canonicalShot);
       const relPosix = `${libDirRel}/${fileName}`.replaceAll("\\", "/");
-      const targetAbs = path.join(projectRoot, libDirRel, fileName);
-      await mkdir(path.dirname(targetAbs), { recursive: true });
+      const libDirAbs = path.resolve(projectRoot, libDirRel);
+      const targetAbs = path.resolve(libDirAbs, fileName);
+      const relInsideLib = path.relative(libDirAbs, targetAbs);
+      if (relInsideLib === "" || relInsideLib === ".." || relInsideLib.startsWith(`..${path.sep}`) || path.isAbsolute(relInsideLib)) {
+        throw new Error("直设关键帧目标路径越界，已拒绝写入。");
+      }
       await atomicWriteFile(targetAbs, imageBytes, { mediaKind: format, allowedRoot: projectRoot });
       const described = await describeMediaFile(targetAbs);
       if (described === undefined || described.bytes <= 0) {

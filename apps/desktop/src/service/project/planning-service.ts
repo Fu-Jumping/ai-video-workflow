@@ -281,8 +281,9 @@ function normalizePlanningRelPath(rawPath: string): string {
   if (normalized.startsWith("../") || normalized === ".." || path.posix.isAbsolute(normalized)) {
     throw new PlanningServiceError("planning-invalid-path", "文档路径不能超出项目目录边界。");
   }
+  const lowerNormalized = normalized.toLowerCase();
   for (const prefix of DISALLOWED_STEP_PREFIXES) {
-    if (normalized.startsWith(prefix)) {
+    if (lowerNormalized.startsWith(prefix.toLowerCase())) {
       throw new PlanningServiceError("planning-protected-path", `策划保存仅允许修改研究、策划或补充材料，不能直接改写「${prefix.replace(/\/$/u, "")}」。`);
     }
   }

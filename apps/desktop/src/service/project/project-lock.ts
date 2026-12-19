@@ -127,8 +127,10 @@ async function writeExclusiveNewLock(lockFilePath: string, payload: ProjectLockR
   const { mkdir } = await import("node:fs/promises");
   await mkdir(path.dirname(lockFilePath), { recursive: true });
   let handle = null;
+  let created = false;
   try {
     handle = await open(lockFilePath, "wx", 0o666);
+    created = true;
     const buffer = Buffer.from(`${JSON.stringify(payload, null, 2)}\n`, "utf8");
     let offset = 0;
     while (offset < buffer.length) {
@@ -142,6 +144,9 @@ async function writeExclusiveNewLock(lockFilePath: string, payload: ProjectLockR
   } catch (error: unknown) {
     if (handle !== null) {
       await handle.close().catch(() => undefined);
+    }
+    if (created) {
+      await rm(lockFilePath, { force: true }).catch(() => undefined);
     }
     if ((error as NodeJS.ErrnoException | undefined)?.code === "EEXIST") {
       return false;
@@ -284,11 +289,13 @@ export async function acquireProjectLock(
         if (renewing !== null) {
           await renewing.catch(() => undefined);
         }
-        const current = await readExistingLock(lockFilePath).catch(() => ({ exists: false, record: null }));
-        if (current.exists && current.record?.instanceId === instanceId) {
-          await rm(lockFilePath, { force: true }).catch(() => undefined);
-          await cleanupAvwDirIfEmpty(avwDir);
-        }
+        await withProcessQueue(projectRoot, async () => {
+          const current = await readExistingLock(lockFilePath).catch(() => ({ exists: false, record: null }));
+          if (current.exists && current.record?.instanceId === instanceId) {
+            await rm(lockFilePath, { force: true }).catch(() => undefined);
+            await cleanupAvwDirIfEmpty(avwDir);
+          }
+        });
       },
     };
 

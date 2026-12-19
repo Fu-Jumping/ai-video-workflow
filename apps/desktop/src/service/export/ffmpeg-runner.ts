@@ -434,8 +434,10 @@ export async function probeFfmpegExecutable(
 }
 
 /**
- * 探测视频容器是否存在真实音轨（纯 Node 扫描 MP4/MOV/M4V 的 moov -> trak -> mdia -> hdlr === "soun"）。
- * 若为无声 AI 视频（无 soun 轨）或未知容器头，返回 false，触发 FFmpeg anullsrc 补齐 48kHz 立体声。
+ * 探测视频容器是否存在真实音轨：
+ * - MP4/MOV/M4V：纯 Node 扫描 moov -> trak -> mdia -> hdlr === "soun"；
+ * - WebM/MKV（EBML/Matroska，魔数 1A 45 DF A3）：纯 Node 解析 VINT 扫描 Segment -> Tracks -> TrackEntry -> TrackType === 2。
+ * 若为无声 AI 视频或未知/损坏容器头，返回 false，触发 FFmpeg anullsrc 补齐 48kHz 立体声。
  */
 export function probeMediaHasAudioStream(filePath: string): boolean {
   let fd: number;
@@ -444,6 +446,141 @@ export function probeMediaHasAudioStream(filePath: string): boolean {
   } catch {
     return false;
   }
+  const readBytes = (offset: number, length: number, end: number): Buffer | null => {
+    if (offset < 0 || length <= 0 || offset + length > end) return null;
+    const buf = Buffer.alloc(length);
+    return readSync(fd, buf, 0, length, offset) === length ? buf : null;
+  };
+  const readEbmlVint = (
+    offset: number,
+    end: number,
+    stripMarker: boolean,
+  ): { value: bigint; width: number; unknown: boolean } | null => {
+    const firstBuf = readBytes(offset, 1, end);
+    if (!firstBuf) return null;
+    const first = firstBuf[0]!;
+    if (first === 0) return null;
+    let width = 1;
+    let mask = 0x80;
+    while (width <= 8 && (first & mask) === 0) {
+      width += 1;
+      mask >>= 1;
+    }
+    if (width > 8) return null;
+    if (!stripMarker && width > 4) return null;
+    const fullBuf = width === 1 ? firstBuf : readBytes(offset, width, end);
+    if (!fullBuf) return null;
+    let val = BigInt(stripMarker ? first & (mask - 1) : first);
+    for (let i = 1; i < width; i += 1) {
+      val = (val << 8n) | BigInt(fullBuf[i]!);
+    }
+    const unknown = stripMarker && val === ((1n << BigInt(7 * width)) - 1n);
+    return { value: val, width, unknown };
+  };
+  const scanEbmlTrackEntry = (start: number, end: number): boolean => {
+    let off = start;
+    let iters = 0;
+    while (off < end && iters < 2000) {
+      iters += 1;
+      const id = readEbmlVint(off, end, false);
+      if (!id) return false;
+      const size = readEbmlVint(off + id.width, end, true);
+      if (!size || size.unknown) return false;
+      const dataStart = off + id.width + size.width;
+      if (size.value > BigInt(end - dataStart) || size.value > BigInt(Number.MAX_SAFE_INTEGER)) return false;
+      const dataLen = Number(size.value);
+      const nextOff = dataStart + dataLen;
+      if (nextOff <= off) return false;
+      if (id.value === 0x83n && dataLen >= 1 && dataLen <= 8) {
+        const typeBuf = readBytes(dataStart, dataLen, end);
+        if (!typeBuf) return false;
+        let trackType = 0n;
+        for (let i = 0; i < dataLen; i += 1) {
+          trackType = (trackType << 8n) | BigInt(typeBuf[i]!);
+        }
+        if (trackType === 2n) return true;
+      }
+      off = nextOff;
+    }
+    return false;
+  };
+  const scanEbmlTracks = (start: number, end: number): boolean => {
+    let off = start;
+    let iters = 0;
+    while (off < end && iters < 2000) {
+      iters += 1;
+      const id = readEbmlVint(off, end, false);
+      if (!id) return false;
+      const size = readEbmlVint(off + id.width, end, true);
+      if (!size || size.unknown) return false;
+      const dataStart = off + id.width + size.width;
+      if (size.value > BigInt(end - dataStart) || size.value > BigInt(Number.MAX_SAFE_INTEGER)) return false;
+      const nextOff = dataStart + Number(size.value);
+      if (nextOff <= off) return false;
+      if (id.value === 0xaen && scanEbmlTrackEntry(dataStart, nextOff)) {
+        return true;
+      }
+      off = nextOff;
+    }
+    return false;
+  };
+  const scanEbmlFile = (fileEnd: number): boolean => {
+    let off = 0;
+    let iters = 0;
+    while (off < fileEnd && iters < 2000) {
+      iters += 1;
+      const id = readEbmlVint(off, fileEnd, false);
+      if (!id) return false;
+      const size = readEbmlVint(off + id.width, fileEnd, true);
+      if (!size) return false;
+      const dataStart = off + id.width + size.width;
+      if (id.value === 0x18538067n) {
+        const segEnd = size.unknown
+          ? fileEnd
+          : size.value > BigInt(fileEnd - dataStart) || size.value > BigInt(Number.MAX_SAFE_INTEGER)
+            ? fileEnd
+            : dataStart + Number(size.value);
+        let segOff = dataStart;
+        let segIters = 0;
+        while (segOff < segEnd && segIters < 10_000) {
+          segIters += 1;
+          const childId = readEbmlVint(segOff, segEnd, false);
+          if (!childId) return false;
+          const childSize = readEbmlVint(segOff + childId.width, segEnd, true);
+          if (!childSize) return false;
+          const childStart = segOff + childId.width + childSize.width;
+          if (childId.value === 0x1654ae6bn) {
+            if (childSize.unknown) {
+              return scanEbmlTracks(childStart, segEnd);
+            }
+            if (childSize.value > BigInt(segEnd - childStart) || childSize.value > BigInt(Number.MAX_SAFE_INTEGER)) {
+              return false;
+            }
+            const tracksEnd = childStart + Number(childSize.value);
+            if (tracksEnd <= segOff) return false;
+            return scanEbmlTracks(childStart, tracksEnd);
+          }
+          if (childSize.unknown) {
+            // 非 Tracks 元素使用未知长度时无法安全跳过，终止避免死循环。
+            return false;
+          }
+          if (childSize.value > BigInt(segEnd - childStart) || childSize.value > BigInt(Number.MAX_SAFE_INTEGER)) {
+            return false;
+          }
+          const nextSegOff = childStart + Number(childSize.value);
+          if (nextSegOff <= segOff) return false;
+          segOff = nextSegOff;
+        }
+        return false;
+      }
+      if (size.unknown) return false;
+      if (size.value > BigInt(fileEnd - dataStart) || size.value > BigInt(Number.MAX_SAFE_INTEGER)) return false;
+      const nextOff = dataStart + Number(size.value);
+      if (nextOff <= off) return false;
+      off = nextOff;
+    }
+    return false;
+  };
   const readBox = (offset: number, end: number): { type: string; totalSize: number; bodyStart: number; bodySize: number } | null => {
     if (offset + 8 > end) return null;
     const hdr = Buffer.alloc(8);
@@ -494,6 +631,10 @@ export function probeMediaHasAudioStream(filePath: string): boolean {
   };
   try {
     const fileEnd = fstatSync(fd).size;
+    const magic = readBytes(0, 4, fileEnd);
+    if (magic && magic[0] === 0x1a && magic[1] === 0x45 && magic[2] === 0xdf && magic[3] === 0xa3) {
+      return scanEbmlFile(fileEnd);
+    }
     return scanRange(0, fileEnd, 0);
   } catch {
     return false;
