@@ -44,6 +44,14 @@ Future Obsidian, LibTV, MCP, and agent-platform work should attach as adapters, 
 - After editing formal Step files or `内容/`, external AI agents run `content assemble` + `verify` and submit a review batch with `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"` (or the MCP `review_push` tool) into `.avw/review-queue/`.
 - Directors inspect field-level diffs in Desktop `#/review` and either keep (advancing `.avw/review-baseline/`), revert, or request revisions (written to `文档/智能体工作区/待返修批注.md` for the agent to address and re-push).
 
+### Windows Desktop Download & Quick Start (v0.1.0)
+
+- Download from [GitHub Releases](https://github.com/Fu-Jumping/ai-video-workflow/releases): grab `AVW-Desktop-0.1.0-x64-Setup.exe` and `SHA256SUMS.txt` (exact matching `ffmpeg-7.1.1.tar.xz` source tarball and license notices are attached per LGPL v2.1 Section 6).
+- Zero-elevation installer: installs per-user (`perMachine: false`) with three-layer isolation — upgrading or uninstalling preserves user settings, encrypted local keys, and creator project directories.
+- Built-in local MP4 export: ships with a slim pure-LGPL FFmpeg 7.1.1 build and `NotoSansCJKsc-Regular.otf` for out-of-the-box rough-cut MP4 export with Chinese subtitle burn-in.
+- Agile direct-to-video: supports skipping reference keyframes to go straight from settings/storyboards to video generation, with per-shot toggling at any time.
+- First-launch note: this release is currently unsigned; after verifying the download against `SHA256SUMS.txt`, choose **More info → Run anyway** if Windows SmartScreen prompts.
+
 ## Cross-Agent Workspace
 
 `sync --ide codex|cursor|claude-code|trae` initializes a shared agent workspace in each project:

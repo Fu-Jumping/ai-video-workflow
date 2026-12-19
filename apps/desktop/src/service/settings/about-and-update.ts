@@ -17,7 +17,7 @@ import { createProviderFetch, readResponseTextBounded, sanitizeProviderError } f
 
 export const OFFICIAL_FFMPEG_NOTICE = "This software uses libraries from the FFmpeg project under the LGPLv2.1.";
 export const UPDATE_CHECK_ENV_VAR = "AVW_DESKTOP_UPDATE_URL";
-export const DEFAULT_UPDATE_FEED_URL = "https://api.github.com/repos/avw-desktop/ai-video-workflow/releases/latest";
+export const DEFAULT_UPDATE_FEED_URL = "https://api.github.com/repos/Fu-Jumping/ai-video-workflow/releases/latest";
 
 const MAX_UPDATE_FEED_BYTES = 512 * 1024;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;

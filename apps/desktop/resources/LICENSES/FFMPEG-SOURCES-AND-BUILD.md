@@ -28,14 +28,16 @@ AVW Desktop configures FFmpeg strictly under LGPL v2.1+ with shared libraries an
   --disable-doc \
   --disable-debug \
   --disable-everything \
+  --enable-mediafoundation \
   --enable-protocol=file,concat \
-  --enable-decoder=png,mjpeg,webp,h264,aac,mp3,pcm_s16le,pcm_f32le,pcm_u8 \
-  --enable-demuxer=mov,image2,concat,wav,mp3,aac \
-  --enable-parser=h264,aac,mpegaudio \
+  --enable-indev=lavfi \
+  --enable-decoder=png,mjpeg,webp,gif,bmp,h264,hevc,vp8,vp9,aac,mp3,opus,vorbis,flac,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le,pcm_u8,rawvideo,wrapped_avframe \
+  --enable-demuxer=mov,matroska,ogg,image2,concat,wav,mp3,aac,flac,gif \
+  --enable-parser=h264,hevc,vp8,vp9,aac,mpegaudio,opus \
   --enable-encoder=aac,h264_mf,libopenh264,png,mjpeg \
   --enable-muxer=mp4,mov,wav \
   --enable-bsf=aac_adtstoasc,h264_mp4toannexb \
-  --enable-filter=scale,crop,pad,fps,setsar,setdar,format,concat,subtitles,ass,apad,amix,aresample,aformat,anull,anullsrc,color,volume \
+  --enable-filter=scale,crop,pad,fps,setsar,setdar,format,concat,subtitles,ass,apad,amix,aresample,aformat,null,anull,anullsrc,color,volume \
   --enable-libopenh264 \
   --enable-libass \
   --enable-libfreetype \

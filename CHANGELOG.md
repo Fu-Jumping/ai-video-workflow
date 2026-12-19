@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Desktop v0.1.0 (First Public Windows x64 Release)
+
+- Shipped the AVW Desktop V6 director workbench covering Steps 1–7, media review, rough-cut sequencing, delivery export, and centralized external-AI review (`#/review`).
+- Added agile direct-to-video & keyframe flexibility: skip reference keyframes project-wide or toggle per shot between direct-to-video and keyframe-assisted generation while keeping canonical storyboard sync intact.
+- Completed pure-LGPL FFmpeg 7.1.1 shared library Windows CI build pipeline with standalone MP4 + Chinese ASS subtitle smoke testing, strict packaging compliance audit (`--require-ffmpeg-binaries`), NSIS per-user installer packaging, `SHA256SUMS.txt`, matching `ffmpeg-7.1.1.tar.xz` source tarball archival, and draft-only GitHub Release staging.
+- Fixed the desktop in-app update feed URL (`DEFAULT_UPDATE_FEED_URL`) to point to `Fu-Jumping/ai-video-workflow/releases/latest` instead of the legacy placeholder repo.
+- Upgraded GitHub Actions workflows (`ci.yml` and `build-ffmpeg-lgpl.yml`) to Node 24-native major versions (`actions/checkout@v7`, `actions/setup-node@v7`, `pnpm/action-setup@v6`, `actions/upload-artifact@v7`) and removed the duplicate `pnpm` version specifier that conflicted with `packageManager`.
+- Added Desktop `v0.1.0` Windows x64 download and installation sections to `README.zh-CN.md` and `README.md`.
+
+### Earlier Unreleased Changes
+
 - Added a confirmation gate for `libtv project delete`: non-interactive runs require an explicit `--yes`, TTY runs get a confirm prompt (default false).
 - Added a stderr credential-source notice (environment variable or credentials file path with a masked account identity) before any real LibTV backend call; `--mock` stays silent.
 - Added a `--allow-generation` hard gate to `libtv node create --run`, the default `libtv node [node] --run` usage, and `libtv group create --run`, matching the refine gate.

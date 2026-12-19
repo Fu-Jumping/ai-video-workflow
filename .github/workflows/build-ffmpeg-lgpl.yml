@@ -1,5 +1,8 @@
 name: Build FFmpeg LGPL Win64
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
     inputs:
@@ -23,6 +26,16 @@ on:
         description: "Expected SHA-256 of NotoSansCJKsc-Regular.otf (SIL OFL 1.1)"
         required: true
         default: "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"
+      release_tag:
+        description: "Target release tag for installer artifact & draft release (e.g. v0.1.0)"
+        required: false
+        type: string
+        default: "v0.1.0"
+      create_draft_release:
+        description: "Create or replace a draft-only GitHub Release (never published publicly)"
+        required: false
+        type: boolean
+        default: true
 
 jobs:
   build-ffmpeg-win64-lgpl:
@@ -32,7 +45,7 @@ jobs:
         shell: pwsh
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup MSYS2 MINGW64 toolchain
         uses: msys2/setup-msys2@v2
@@ -65,6 +78,23 @@ jobs:
           NOTO_FONT_SHA256: ${{ inputs.noto_font_sha256 }}
         run: |
           $ErrorActionPreference = "Stop"
+          $FFMPEG_VERSION = $env:FFMPEG_VERSION
+          $FFMPEG_SOURCE_SHA256 = $env:FFMPEG_SOURCE_SHA256
+          $OPENH264_VERSION = $env:OPENH264_VERSION
+          $OPENH264_DLL_SHA256 = $env:OPENH264_DLL_SHA256
+          $NOTO_FONT_SHA256 = $env:NOTO_FONT_SHA256
+          foreach ($pair in @(
+            @{ Name = "FFMPEG_VERSION"; Value = $FFMPEG_VERSION },
+            @{ Name = "FFMPEG_SOURCE_SHA256"; Value = $FFMPEG_SOURCE_SHA256 },
+            @{ Name = "OPENH264_VERSION"; Value = $OPENH264_VERSION },
+            @{ Name = "OPENH264_DLL_SHA256"; Value = $OPENH264_DLL_SHA256 },
+            @{ Name = "NOTO_FONT_SHA256"; Value = $NOTO_FONT_SHA256 }
+          )) {
+            if ([string]::IsNullOrWhiteSpace($pair.Value)) {
+              throw "Missing required env var: $($pair.Name)"
+            }
+          }
+
           $work = Join-Path $env:RUNNER_TEMP "ffmpeg-lgpl-work"
           $binDir = "apps/desktop/resources/ffmpeg/win32-x64/bin"
           $fontsDir = "apps/desktop/resources/ffmpeg/win32-x64/fonts"
@@ -159,14 +189,16 @@ jobs:
             --disable-doc \
             --disable-debug \
             --disable-everything \
+            --enable-mediafoundation \
             --enable-protocol=file,concat \
-            --enable-decoder=png,mjpeg,webp,h264,aac,mp3,pcm_s16le,pcm_f32le,pcm_u8 \
-            --enable-demuxer=mov,image2,concat,wav,mp3,aac \
-            --enable-parser=h264,aac,mpegaudio \
+            --enable-indev=lavfi \
+            --enable-decoder=png,mjpeg,webp,gif,bmp,h264,hevc,vp8,vp9,aac,mp3,opus,vorbis,flac,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le,pcm_u8,rawvideo,wrapped_avframe \
+            --enable-demuxer=mov,matroska,ogg,image2,concat,wav,mp3,aac,flac,gif \
+            --enable-parser=h264,hevc,vp8,vp9,aac,mpegaudio,opus \
             --enable-encoder=aac,h264_mf,libopenh264,png,mjpeg \
             --enable-muxer=mp4,mov,wav \
             --enable-bsf=aac_adtstoasc,h264_mp4toannexb \
-            --enable-filter=scale,crop,pad,fps,setsar,setdar,format,concat,subtitles,ass,apad,amix,aresample,aformat,anull,anullsrc,color,volume \
+            --enable-filter=scale,crop,pad,fps,setsar,setdar,format,concat,subtitles,ass,apad,amix,aresample,aformat,null,anull,anullsrc,color,volume \
             --enable-libopenh264 \
             --enable-libass \
             --enable-libfreetype \
@@ -183,12 +215,22 @@ jobs:
           cp "${PREFIX_DIR}/bin/ffmpeg.exe" "${BIN_DEST}/"
           cp "${PREFIX_DIR}/bin/"*.dll "${BIN_DEST}/"
 
-          # Collect non-system MinGW64 DLL dependencies required by ffmpeg.exe and libass
-          for dep in $(ldd "${BIN_DEST}/ffmpeg.exe" "${BIN_DEST}/"av*.dll | awk '/\/mingw64\/bin\// {print $3}' | sort -u); do
-            cp -n "${dep}" "${BIN_DEST}/"
+          # Iteratively collect all transitive non-system MinGW64 DLL dependencies required by ffmpeg.exe and every DLL in bin/
+          while true; do
+            copied=0
+            for dep in $(ldd "${BIN_DEST}/ffmpeg.exe" "${BIN_DEST}/"*.dll 2>/dev/null | awk '/\/mingw64\/bin\// {print $3}' | sort -u); do
+              base="$(basename "${dep}")"
+              if [ ! -f "${BIN_DEST}/${base}" ]; then
+                cp "${dep}" "${BIN_DEST}/${base}"
+                copied=1
+              fi
+            done
+            if [ "${copied}" -eq 0 ]; then
+              break
+            fi
           done
 
-          # Verify pure LGPL configuration and absence of GPL/nonfree codecs at runtime
+          # Verify pure LGPL configuration and required/forbidden codecs at runtime
           BUILDCONF="$("${BIN_DEST}/ffmpeg.exe" -hide_banner -buildconf)"
           ENCODERS="$("${BIN_DEST}/ffmpeg.exe" -hide_banner -encoders)"
           echo "${BUILDCONF}"
@@ -200,6 +242,75 @@ jobs:
             echo "ERROR: Forbidden encoder detected in runtime output" >&2
             exit 1
           fi
+          if ! echo "${ENCODERS}" | grep -q 'libopenh264'; then
+            echo "ERROR: Expected encoder libopenh264 not found" >&2
+            exit 1
+          fi
+          if ! echo "${ENCODERS}" | grep -q 'h264_mf'; then
+            echo "ERROR: Expected encoder h264_mf not found" >&2
+            exit 1
+          fi
+
+      - name: Smoke test standalone FFmpeg MP4 concat and Chinese ASS subtitle burn-in (without MSYS2 PATH)
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ffmpegExe = (Resolve-Path "apps/desktop/resources/ffmpeg/win32-x64/bin/ffmpeg.exe").Path
+          $fontsDir = (Resolve-Path "apps/desktop/resources/ffmpeg/win32-x64/fonts").Path
+          $smokeDir = Join-Path $env:RUNNER_TEMP "ffmpeg-smoke"
+          New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
+
+          & $ffmpegExe -version
+          if ($LASTEXITCODE -ne 0) { throw "Standalone ffmpeg -version failed" }
+
+          # Stage 1: normalize synthetic black card + silent stereo audio
+          $part1 = Join-Path $smokeDir "001.mp4"
+          & $ffmpegExe -y -hide_banner -loglevel error `
+            -f lavfi -t 1 -i "color=c=black:s=640x360:r=24" `
+            -f lavfi -t 1 -i "anullsrc=channel_layout=stereo:sample_rate=48000" `
+            -map "0:v:0" -map "1:a:0" `
+            -vf "scale=640:360,setsar=1,fps=24,format=yuv420p" `
+            -c:v libopenh264 -pix_fmt yuv420p -c:a aac -ar 48000 -ac 2 -shortest $part1
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg Stage 1 smoke encode failed" }
+
+          # Stage 2: concat + burn Chinese ASS subtitle using bundled Noto Sans CJK SC font
+          $concatPath = Join-Path $smokeDir "concat.txt"
+          $assPath = Join-Path $smokeDir "subtitles.ass"
+          $outPath = Join-Path $smokeDir "out.mp4"
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText($concatPath, "file '001.mp4'`n", $utf8NoBom)
+          $assContent = @(
+            "[Script Info]",
+            "ScriptType: v4.00+",
+            "PlayResX: 640",
+            "PlayResY: 360",
+            "",
+            "[V4+ Styles]",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+            "Style: Default,Noto Sans CJK SC,28,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,20,20,24,1",
+            "",
+            "[Events]",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+            "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,云上早市测试字幕"
+          ) -join "`n"
+          [System.IO.File]::WriteAllText($assPath, $assContent + "`n", $utf8NoBom)
+
+          $escapedFontsDir = ($fontsDir -replace "\\", "/") -replace ":", "\:"
+          Push-Location $smokeDir
+          try {
+            & $ffmpegExe -y -hide_banner -loglevel error `
+              -f concat -safe 1 -i "concat.txt" `
+              -vf "ass=subtitles.ass:fontsdir=$escapedFontsDir" `
+              -c:v libopenh264 -pix_fmt yuv420p -c:a copy -movflags +faststart $outPath
+            if ($LASTEXITCODE -ne 0) { throw "FFmpeg Stage 2 concat + Chinese ASS burn-in failed" }
+          } finally {
+            Pop-Location
+          }
+
+          $outInfo = Get-Item $outPath
+          if ($outInfo.Length -le 1024) {
+            throw "Smoke output MP4 unexpectedly small: $($outInfo.Length) bytes"
+          }
+          Write-Host "FFmpeg standalone MP4 + Chinese ASS smoke test passed: $($outInfo.Length) bytes"
 
       - name: Write BUILD_CONFIG.txt manifest
         env:
@@ -209,6 +320,24 @@ jobs:
           OPENH264_DLL_SHA256: ${{ inputs.openh264_dll_sha256 }}
           NOTO_FONT_SHA256: ${{ inputs.noto_font_sha256 }}
         run: |
+          $ErrorActionPreference = "Stop"
+          $FFMPEG_VERSION = $env:FFMPEG_VERSION
+          $FFMPEG_SOURCE_SHA256 = $env:FFMPEG_SOURCE_SHA256
+          $OPENH264_VERSION = $env:OPENH264_VERSION
+          $OPENH264_DLL_SHA256 = $env:OPENH264_DLL_SHA256
+          $NOTO_FONT_SHA256 = $env:NOTO_FONT_SHA256
+          foreach ($pair in @(
+            @{ Name = "FFMPEG_VERSION"; Value = $FFMPEG_VERSION },
+            @{ Name = "FFMPEG_SOURCE_SHA256"; Value = $FFMPEG_SOURCE_SHA256 },
+            @{ Name = "OPENH264_VERSION"; Value = $OPENH264_VERSION },
+            @{ Name = "OPENH264_DLL_SHA256"; Value = $OPENH264_DLL_SHA256 },
+            @{ Name = "NOTO_FONT_SHA256"; Value = $NOTO_FONT_SHA256 }
+          )) {
+            if ([string]::IsNullOrWhiteSpace($pair.Value)) {
+              throw "Missing required env var: $($pair.Name)"
+            }
+          }
+
           $configPath = "apps/desktop/resources/ffmpeg/win32-x64/BUILD_CONFIG.txt"
           $lines = @(
             "COMPONENT=FFmpeg",
@@ -218,7 +347,7 @@ jobs:
             "LICENSE=LGPL-2.1-or-later",
             "TARGET=win32-x64",
             "STATUS=ci-built-shared-lgpl",
-            "CONFIGURE_FLAGS=--arch=x86_64 --target-os=mingw64 --disable-gpl --disable-nonfree --enable-shared --disable-static --disable-programs --enable-ffmpeg --disable-doc --disable-debug --disable-everything --enable-protocol=file,concat --enable-decoder=png,mjpeg,webp,h264,aac,mp3,pcm_s16le,pcm_f32le,pcm_u8 --enable-demuxer=mov,image2,concat,wav,mp3,aac --enable-parser=h264,aac,mpegaudio --enable-encoder=aac,h264_mf,libopenh264,png,mjpeg --enable-muxer=mp4,mov,wav --enable-bsf=aac_adtstoasc,h264_mp4toannexb --enable-filter=scale,crop,pad,fps,setsar,setdar,format,concat,subtitles,ass,apad,amix,aresample,aformat,anull,anullsrc,color,volume --enable-libopenh264 --enable-libass --enable-libfreetype --enable-libfribidi --enable-libharfbuzz --enable-libxml2",
+            "CONFIGURE_FLAGS=--arch=x86_64 --target-os=mingw64 --disable-gpl --disable-nonfree --enable-shared --disable-static --disable-programs --enable-ffmpeg --disable-doc --disable-debug --disable-everything --enable-mediafoundation --enable-protocol=file,concat --enable-indev=lavfi --enable-decoder=png,mjpeg,webp,gif,bmp,h264,hevc,vp8,vp9,aac,mp3,opus,vorbis,flac,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le,pcm_u8,rawvideo,wrapped_avframe --enable-demuxer=mov,matroska,ogg,image2,concat,wav,mp3,aac,flac,gif --enable-parser=h264,hevc,vp8,vp9,aac,mpegaudio,opus --enable-encoder=aac,h264_mf,libopenh264,png,mjpeg --enable-muxer=mp4,mov,wav --enable-bsf=aac_adtstoasc,h264_mp4toannexb --enable-filter=scale,crop,pad,fps,setsar,setdar,format,concat,subtitles,ass,apad,amix,aresample,aformat,null,anull,anullsrc,color,volume --enable-libopenh264 --enable-libass --enable-libfreetype --enable-libfribidi --enable-libharfbuzz --enable-libxml2",
             "FONT_PROVIDER=DirectWrite",
             "OPENH264_BINARY_SOURCE=https://ciscobinary.openh264.org/openh264-$OPENH264_VERSION-win64.dll.bz2",
             "OPENH264_DLL_SHA256=$OPENH264_DLL_SHA256",
@@ -228,14 +357,13 @@ jobs:
             "BUNDLED_FONT_SHA256=$NOTO_FONT_SHA256",
             "NOTES=Pure LGPL v2.1+ shared library build with GPL and nonfree components explicitly excluded via --disable-gpl --disable-nonfree. Original FFmpeg DLL filenames are preserved in bin/."
           )
-          Set-Content -Path $configPath -Value ($lines -join "`n") -Encoding utf8
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText((Resolve-Path $configPath).Path, ($lines -join "`n") + "`n", $utf8NoBom)
 
       - name: Setup pnpm and Node.js
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
+        uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -243,14 +371,56 @@ jobs:
       - name: Install dependencies and package unpacked Windows app
         run: |
           pnpm install --frozen-lockfile
+          pnpm audit:public-release:strict
+          pnpm --filter ./apps/cli build
           pnpm desktop:build
-          pnpm --filter avw-desktop exec electron-builder --win --dir --x64
+          pnpm --filter avw-desktop exec electron-builder --win --dir --x64 -c.electronDownload.mirror=https://github.com/electron/electron/releases/download/
 
       - name: Run strict packaging audit (requiring FFmpeg binaries and fonts)
         run: node apps/desktop/scripts/run-packaging-audit.mjs --dir apps/desktop/release/win-unpacked --require-ffmpeg-binaries
 
+      - name: Package NSIS Windows x64 installer and stage release assets
+        env:
+          FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          pnpm --filter avw-desktop exec electron-builder --win nsis --x64 --prepackaged release/win-unpacked
+
+          $desktopPkg = Get-Content "apps/desktop/package.json" -Raw | ConvertFrom-Json
+          $pkgVersion = $desktopPkg.version
+          $installerName = "AVW-Desktop-${pkgVersion}-x64-Setup.exe"
+          $installerPath = Join-Path "apps/desktop/release" $installerName
+          if (-not (Test-Path $installerPath)) {
+            throw "Expected NSIS installer not found: $installerPath"
+          }
+
+          $releaseDir = Join-Path $env:RUNNER_TEMP "release-assets"
+          if (Test-Path $releaseDir) {
+            Remove-Item $releaseDir -Recurse -Force
+          }
+          New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+
+          Copy-Item $installerPath (Join-Path $releaseDir $installerName)
+          $blockmapPath = "${installerPath}.blockmap"
+          if (Test-Path $blockmapPath) {
+            Copy-Item $blockmapPath (Join-Path $releaseDir "${installerName}.blockmap")
+          }
+          $ffmpegTarName = "ffmpeg-$($env:FFMPEG_VERSION).tar.xz"
+          $ffmpegTarPath = Join-Path $env:RUNNER_TEMP "ffmpeg-lgpl-work/${ffmpegTarName}"
+          Copy-Item $ffmpegTarPath (Join-Path $releaseDir $ffmpegTarName)
+          Copy-Item "apps/desktop/resources/ffmpeg/win32-x64/BUILD_CONFIG.txt" (Join-Path $releaseDir "BUILD_CONFIG.txt")
+
+          $files = Get-ChildItem -Path $releaseDir -File | Sort-Object Name
+          $sumLines = foreach ($file in $files) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText((Join-Path $releaseDir "SHA256SUMS.txt"), ($sumLines -join "`n") + "`n", $utf8NoBom)
+          Get-Content (Join-Path $releaseDir "SHA256SUMS.txt")
+
       - name: Upload FFmpeg LGPL binaries, BUILD_CONFIG.txt, and matching source tarball
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ffmpeg-win32-x64-lgpl-${{ inputs.ffmpeg_version }}
           path: |
@@ -259,3 +429,85 @@ jobs:
             apps/desktop/resources/ffmpeg/win32-x64/bin/
             apps/desktop/resources/ffmpeg/win32-x64/fonts/
           if-no-files-found: error
+
+      - name: Upload Windows x64 installer release bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: avw-desktop-win64-release-${{ inputs.release_tag }}
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+
+      - name: Create or replace draft-only GitHub Release
+        if: ${{ inputs.create_draft_release }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
+          OPENH264_VERSION: ${{ inputs.openh264_version }}
+          REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:RELEASE_TAG.Trim()
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            throw "release_tag must not be empty when create_draft_release is true"
+          }
+          $repo = $env:REPO
+          $releaseDir = Join-Path $env:RUNNER_TEMP "release-assets"
+          $assets = @(Get-ChildItem -Path $releaseDir -File | Sort-Object Name | ForEach-Object { $_.FullName })
+          if ($assets.Count -eq 0) {
+            throw "No release assets found in $releaseDir"
+          }
+
+          $existingJson = gh api "repos/$repo/releases" --paginate
+          if ($LASTEXITCODE -ne 0) { throw "Failed to query existing GitHub releases" }
+          $existingList = @($existingJson | ConvertFrom-Json)
+          foreach ($rel in $existingList) {
+            if ($rel.tag_name -eq $tag) {
+              if (-not $rel.draft) {
+                throw "Refusing to modify already published non-draft release for tag $tag"
+              }
+              Write-Host "Deleting existing draft release id=$($rel.id) for tag=$tag"
+              gh api -X DELETE "repos/$repo/releases/$($rel.id)"
+              if ($LASTEXITCODE -ne 0) { throw "Failed to delete existing draft release $($rel.id)" }
+            }
+          }
+
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          $notesTemplate = @'
+          ## AVW Desktop __TAG__ (Windows x64)
+
+          ### 中文说明
+          - **内置精简纯 LGPL FFmpeg __FFMPEG_VER__**：开箱支持本地粗剪直出 MP4 与中文字幕（`NotoSansCJKsc-Regular.otf`，SIL OFL 1.1），使用 `h264_mf` 与 Cisco 预编译 OpenH264 `__OPENH264_VER__` 动态库；随发行附件同步提供精确匹配源码包 `ffmpeg-__FFMPEG_VER__.tar.xz` 与 `BUILD_CONFIG.txt`。
+          - **免管理员安装与三层目录隔离**：采用仅当前用户（`perMachine: false`）零提权 NSIS 安装包，卸载或升级均不会修改个人设置、密钥及创作者项目文件夹。
+          - **核心工作台能力**：涵盖 Step 1–7 导演工作台、外置 AI 推审与返修闭环（`#/review`）、敏捷跳过关键帧直出视频与逐镜自由切换。
+          - **校验文件**：请下载 `SHA256SUMS.txt` 核对安装包与源码包校验值。
+          - **首次运行提示**：本版本暂未配置代码签名证书，Windows SmartScreen 若弹出提示，核对来源与校验值无误后点击“更多信息 → 仍要运行”。
+
+          ### English Notes
+          - **Bundled pure-LGPL FFmpeg __FFMPEG_VER__**: Ready for local MP4 rough-cut export with Chinese subtitle burn-in (`NotoSansCJKsc-Regular.otf`, SIL OFL 1.1), using `h264_mf` and Cisco's precompiled OpenH264 `__OPENH264_VER__` binary. Exact matching source archive `ffmpeg-__FFMPEG_VER__.tar.xz` and `BUILD_CONFIG.txt` are attached per LGPL v2.1 Section 6.
+          - **Per-user NSIS installer & three-layer isolation**: Installs without elevation (`perMachine: false`) and preserves user settings, encrypted keys, and creator project folders across upgrades and uninstalls.
+          - **Workbench highlights**: Full Step 1–7 director workbench, external AI review queue (`#/review`), and agile skip-keyframe / per-shot direct-to-video flexibility.
+          - **Integrity & SmartScreen**: Verify downloads against `SHA256SUMS.txt`. This build is currently unsigned; Windows SmartScreen may show a warning on first launch.
+
+          ### Compliance
+          This software uses libraries from the FFmpeg project under the LGPLv2.1.
+          '@
+          $notes = $notesTemplate.
+            Replace("__TAG__", $tag).
+            Replace("__FFMPEG_VER__", $env:FFMPEG_VERSION).
+            Replace("__OPENH264_VER__", $env:OPENH264_VERSION)
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText($notesPath, $notes + "`n", $utf8NoBom)
+
+          & gh release create $tag @assets --draft --target $env:TARGET_SHA --title "AVW Desktop $tag (Windows x64)" --notes-file $notesPath
+          if ($LASTEXITCODE -ne 0) { throw "Failed to create draft GitHub Release for $tag" }
+
+          $verifyJson = gh api "repos/$repo/releases" --paginate
+          if ($LASTEXITCODE -ne 0) { throw "Failed to verify created draft release" }
+          $verifyList = @($verifyJson | ConvertFrom-Json)
+          $created = $verifyList | Where-Object { $_.tag_name -eq $tag } | Select-Object -First 1
+          if (-not $created -or -not $created.draft) {
+            throw "Safety check failed: release for $tag is missing or not marked as draft!"
+          }
+          Write-Host "Draft release verified: id=$($created.id), draft=$($created.draft), url=$($created.html_url)"
