@@ -912,6 +912,20 @@
   2. 运行时默认版本常量与界面兜底版本（`apps/cli/src/lib/constants.ts` 的 `CURRENT_APP_VERSION`、`apps/desktop/src/service/settings/about-and-update.ts` 的 `resolveDesktopVersion` 回退值、`apps/desktop/src/ui/pages/settings-page.tsx` 关于区与检查更新回退值）统一回归 `"0.1.0"`；项目配置最低支持版本维持 `DEFAULT_MIN_APP_VERSION = "0.1.0"`，项目打开与配置校验继续严格拒绝声明高于当前版本的项目。
   3. 同步移除 `apps/desktop/package.json` 中自 V6 轻量化转型后已完全无引用的 5 个旧 AI SDK 依赖（`@ai-sdk/anthropic`、`@ai-sdk/openai-compatible`、`@ai-sdk/provider`、`@ai-sdk/zai`、`ai`）并刷新 `pnpm-lock.yaml`。
 
+### D63 桌面端敏捷直出视频与关键帧灵活性改造（含 D29 建项与项目配置扩展字段） `[用户已确认]` 2026-12-19
+
+- **授权依据**：用户于 2026-12-19 完成全部 4 项决策拍板（决策序列 **`1111`**），授权在独立桌面工作树推进敏捷直出视频与关键帧灵活性改造。
+- **一、建项预选与项目配置扩展（选 1）**：
+  - 桌面「新建作品」默认预选 `workflowProfile: "standard"` + `keyframeMode: "on_demand"`（未传该两字段的旧项目/旧调用继续保持默认回退 `all`，不改变既有行为）。
+  - 建项接口 `POST /api/project/create`（D29）与项目配置接口 `GET/PUT /api/project/config` 新增可选 `workflowProfile`（`standard | agile`）与 `keyframeMode`（`all | on_demand | skip`）；中途切换只改规则与展示，绝不删除已有提示词或媒体。
+- **二、全放开单镜关键帧例外（选 1）**：
+  - `skip` 模式下允许单镜点击「补帧」；`all` 模式下允许单镜点击「删帧 / 本镜跳过」（取消桌面端 `keyframe-min-one` 硬拦截）。
+- **三、正式分镜底稿同步与孤立派生文件安全清理（选 1）**：
+  - 桌面单镜「补帧 / 删帧 / 跳过关键帧」同步写回正式分镜底稿（多文件 `内容/.../分镜-NN.md` 与单文件镜头 `00_镜头-NNN.md`），仅在严格边界校验通过后删除孤立派生 `04_图片提示词/.../*.md`（绝不删除 `_媒体/` 下任何图片/视频或 `素材记录/` 下任何记录）。
+  - 写回后自动重跑 `assembleContentTree` 与 `syncBaselineAfterDesktopWrite` 保持总表、执行文件与审阅基线一致。
+- **四、前端确认通道、灯态与设定挂载同步（选 1）**：
+  - 打通 `skipKeyframeGate` 前端确认勾选通道、总览 `skipped` 灯态（不计分母，杜绝 0 视频虚标 50%）、底部导航可选跳过态、第 3 步右栏直出参考自适应与第 5 步设定图按本镜真实引用精准挂载。
+
 ## 3. 缺口登记规则 `[通用规则]`
 
 发现"规则与实际代码/文档不一致"时：在本文件追加 Q 编号条目（现象 + 证据路径 + 影响），并在对话中报告；**不擅自修改业务行为**；修复需用户确认后按 [05-task-routing.md](./05-task-routing.md) 对应路由执行。

@@ -26,6 +26,8 @@ function makeProjectConfig(overrides: Partial<ProjectConfigView> = {}): ProjectC
     researchStepEnabled: false,
     enhancedFlowEnabled: true,
     roughCutEnabled: false,
+    workflowProfile: "standard",
+    keyframeMode: "all",
     imageModel: "lib-image-2.6-s",
     videoModel: "star-video2.5",
     imageSettings: {},

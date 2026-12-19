@@ -75,6 +75,7 @@ export interface Step5VideoOverride {
 
 export interface ShotPromptOverrideEntry {
   activeKeyframeId?: string;
+  skipKeyframes?: boolean;
   deletedKeyframeIds?: string[];
   keyframes?: Step4KeyframeOverride[];
   video?: Step5VideoOverride;
@@ -151,6 +152,7 @@ export const shotOverridesFileSchema = z
       z
         .object({
           activeKeyframeId: z.string().optional(),
+          skipKeyframes: z.boolean().optional(),
           deletedKeyframeIds: z.array(z.string().regex(/^keyframe-0[1-4]$/u)).max(MAX_KEYFRAMES).optional(),
           keyframes: z.array(step4KeyframeOverrideSchema).max(MAX_KEYFRAMES).optional(),
           video: step5VideoOverrideSchema.optional(),

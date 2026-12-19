@@ -95,6 +95,7 @@ function makeStep4View(overrides: Partial<Step4WorkspaceView> = {}): Step4Worksp
         groupId: "group-001",
         displayName: "雨夜推门",
         activeKeyframeId: "keyframe-01",
+        keyframeSkipped: false,
         isOverridden: false,
         recheckReasons: [],
         keyframes: [
@@ -171,6 +172,7 @@ function makeStep4View(overrides: Partial<Step4WorkspaceView> = {}): Step4Worksp
         groupId: "group-001",
         displayName: "零关键帧镜头",
         activeKeyframeId: "keyframe-01",
+        keyframeSkipped: true,
         isOverridden: false,
         recheckReasons: [],
         keyframes: [],
@@ -210,6 +212,7 @@ function makeStep5View(overrides: Partial<Step5WorkspaceView> = {}): Step5Worksp
         displayName: "雨夜推门",
         relPath: "05_视频提示词/场-001/镜头组-001/镜头-001.md",
         fileExists: true,
+        keyframeSkipped: false,
         syncState: "auto",
         autoUpdatedFromUpstream: false,
         fileSha256: SHA_A,
