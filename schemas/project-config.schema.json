@@ -15,6 +15,12 @@
       "default": "0.1.0",
       "description": "Minimum desktop/CLI semver required to open this project safely."
     },
+    "projectName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "Optional human-readable project name."
+    },
     "pack": { "type": "string" },
     "ide": { "type": "string", "enum": ["codex", "cursor", "claude-code", "trae"] },
     "aspect_ratio": {
@@ -83,8 +89,25 @@
           "type": "object",
           "required": ["default"],
           "properties": {
-            "default": { "type": "string" },
-            "model": { "type": "string" },
+            "default": {
+              "type": "string",
+              "enum": [
+                "openai",
+                "gpt-image-2",
+                "dreamina",
+                "veo",
+                "runway",
+                "luma",
+                "minimax",
+                "seedance",
+                "midjourney",
+                "libtv",
+                "nanobanana",
+                "gpt-image",
+                "none"
+              ]
+            },
+            "model": { "type": "string", "minLength": 1 },
             "stylize": {
               "type": "integer",
               "minimum": 0,
@@ -96,8 +119,25 @@
           "type": "object",
           "required": ["default"],
           "properties": {
-            "default": { "type": "string" },
-            "model": { "type": "string" },
+            "default": {
+              "type": "string",
+              "enum": [
+                "openai",
+                "gpt-image-2",
+                "dreamina",
+                "veo",
+                "runway",
+                "luma",
+                "minimax",
+                "seedance",
+                "midjourney",
+                "libtv",
+                "nanobanana",
+                "gpt-image",
+                "none"
+              ]
+            },
+            "model": { "type": "string", "minLength": 1 },
             "max_shot_seconds": {
               "type": "integer",
               "minimum": 1,
@@ -166,9 +206,15 @@
         },
         "rules": {
           "type": "object",
-          "additionalProperties": {
-            "type": "string",
-            "enum": ["off", "warn", "error"]
+          "additionalProperties": false,
+          "properties": {
+            "prompt-compass-word": { "type": "string", "enum": ["off", "warn", "error"] },
+            "prompt-meta-language": { "type": "string", "enum": ["off", "warn", "error"] },
+            "prompt-negative-in-positive": { "type": "string", "enum": ["off", "warn", "error"] },
+            "prompt-slot-overload": { "type": "string", "enum": ["off", "warn", "error"] },
+            "dialogue-coverage-check": { "type": "string", "enum": ["off", "warn", "error"] },
+            "prompt-body-drift": { "type": "string", "enum": ["off", "warn", "error"] },
+            "dialect-reminder-check": { "type": "string", "enum": ["off", "warn", "error"] }
           }
         }
       }
@@ -193,6 +239,7 @@
         "video_settings": { "type": "object" },
         "targets": {
           "type": "object",
+          "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9:_-]{0,80}$" },
           "additionalProperties": {
             "type": "object",
             "required": ["model"],

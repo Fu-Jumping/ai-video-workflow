@@ -147,7 +147,7 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
   );
 }
 
-async function syncCursor(projectRoot: string, packRoot: string): Promise<void> {
+async function syncCursor(repoRoot: string, projectRoot: string, packRoot: string): Promise<void> {
   await copyPackDirectoryIfExists(packRoot, "skills", path.join(projectRoot, ".cursor", "skills"));
   await copyPackDirectoryIfExists(packRoot, "workflow", path.join(projectRoot, ".cursor", "ai-video-workflow", "workflow"));
   await copyPackDirectoryIfExists(packRoot, "skills-longform", path.join(projectRoot, ".cursor", "ai-video-workflow", "skills"));
@@ -156,7 +156,7 @@ async function syncCursor(projectRoot: string, packRoot: string): Promise<void> 
   await copyPackDirectoryIfExists(packRoot, "workflow/indexes", path.join(projectRoot, ".cursor", "ai-video-workflow", "indexes"));
   await writeGeneratedRuntimeFile(
     path.join(projectRoot, ".cursor", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"),
-    await fs.readFile(path.resolve(packRoot, "..", "..", "WORKFLOW_OVERVIEW.md"), "utf8")
+    await fs.readFile(path.join(repoRoot, "WORKFLOW_OVERVIEW.md"), "utf8")
   );
   await writeGeneratedRuntimeFile(
     path.join(projectRoot, ".cursor", "rules", "ai-video-workflow.mdc"),
@@ -296,7 +296,7 @@ async function syncIde(repoRoot: string, projectRoot: string, packRoot: string, 
       await syncCodex(repoRoot, projectRoot, packRoot);
       break;
     case "cursor":
-      await syncCursor(projectRoot, packRoot);
+      await syncCursor(repoRoot, projectRoot, packRoot);
       break;
     case "claude-code":
       await syncClaudeCode(repoRoot, projectRoot, packRoot);

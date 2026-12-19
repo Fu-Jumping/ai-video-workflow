@@ -895,7 +895,7 @@ async function readManifestIfExists(projectRoot: string): Promise<ReviewBaseline
     return null;
   }
   const raw = await fs.readJson(manifestPath) as ReviewBaselineManifest;
-  if (!raw || raw.version !== 1 || typeof raw.files !== "object" || raw.files === null) {
+  if (!raw || raw.version !== 1 || typeof raw.files !== "object" || raw.files === null || Array.isArray(raw.files)) {
     throw new Error("审核基线 manifest.json 格式无效。");
   }
   return raw;
@@ -965,12 +965,72 @@ export async function initOrReadReviewBaseline(
   );
 }
 
+async function resolveSafeBaselineSnapshotPath(
+  projectRoot: string,
+  relPosixPath: string
+): Promise<{ status: "ok"; realSnap: string } | { status: "missing" } | { status: "unsafe"; reason: string }> {
+  const resolvedRoot = path.resolve(projectRoot);
+  const baselineFilesRoot = path.join(resolvedRoot, ".avw", "review-baseline", "files");
+  const snapAbs = baselineSnapshotAbsPath(resolvedRoot, relPosixPath);
+  if (!isInsideOrSame(baselineFilesRoot, snapAbs) || normalizeCompare(path.resolve(baselineFilesRoot)) === normalizeCompare(path.resolve(snapAbs))) {
+    return { status: "unsafe", reason: "快照路径越出基线目录。" };
+  }
+  const relSegments = path.relative(path.resolve(baselineFilesRoot), path.resolve(snapAbs)).split(path.sep).filter(Boolean);
+  let cursor = baselineFilesRoot;
+  const rootStat = await fs.lstat(baselineFilesRoot).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!rootStat) {
+    return { status: "missing" };
+  }
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    return { status: "unsafe", reason: "基线目录包含符号链接或非目录。" };
+  }
+  for (let i = 0; i < relSegments.length; i += 1) {
+    cursor = path.join(cursor, relSegments[i]!);
+    const segStat = await fs.lstat(cursor).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT") return null;
+      throw err;
+    });
+    if (!segStat) {
+      return { status: "missing" };
+    }
+    if (segStat.isSymbolicLink()) {
+      return { status: "unsafe", reason: "基线快照路径包含符号链接。" };
+    }
+    if (i === relSegments.length - 1 && !segStat.isFile()) {
+      return { status: "unsafe", reason: "基线快照目标不是普通文件。" };
+    }
+  }
+  const realProjectRoot = await fs.realpath(resolvedRoot).catch(() => null);
+  const realBaselineFilesRoot = await fs.realpath(baselineFilesRoot).catch(() => null);
+  const realSnap = await fs.realpath(snapAbs).catch(() => null);
+  if (
+    !realProjectRoot ||
+    !realBaselineFilesRoot ||
+    !realSnap ||
+    !isInsideOrSame(realProjectRoot, realBaselineFilesRoot) ||
+    !isInsideOrSame(realBaselineFilesRoot, realSnap) ||
+    normalizeCompare(realBaselineFilesRoot) === normalizeCompare(realSnap)
+  ) {
+    return { status: "unsafe", reason: "基线快照解析后越出基线目录。" };
+  }
+  return { status: "ok", realSnap };
+}
+
+async function readSafeBaselineSnapshotBuffer(projectRoot: string, relPosixPath: string): Promise<Buffer | null> {
+  const checked = await resolveSafeBaselineSnapshotPath(projectRoot, relPosixPath);
+  if (checked.status !== "ok") {
+    return null;
+  }
+  return fs.readFile(checked.realSnap);
+}
+
 async function readBaselineSnapshotBuffer(projectRoot: string, relPath: string): Promise<Buffer | null> {
   const safe = await safeResolveProjectPath(projectRoot, relPath);
   if (!safe.ok) return null;
-  const snapAbs = baselineSnapshotAbsPath(projectRoot, safe.relPosixPath);
-  if (!(await fs.pathExists(snapAbs))) return null;
-  return fs.readFile(snapAbs);
+  return readSafeBaselineSnapshotBuffer(projectRoot, safe.relPosixPath);
 }
 
 export async function readBaselineSnapshotText(projectRoot: string, relPath: string): Promise<string | null> {
@@ -1875,7 +1935,12 @@ function lookupCaseInsensitive<T>(
   index: CaseInsensitiveIndex<T>,
   relPosixPath: string
 ): { key: string; value: T } | undefined {
-  return index.exact.get(relPosixPath) ?? index.lower.get(relPosixPath.toLowerCase());
+  const exact = index.exact.get(relPosixPath);
+  if (exact) return exact;
+  if (process.platform === "win32" || process.platform === "darwin") {
+    return index.lower.get(relPosixPath.toLowerCase());
+  }
+  return undefined;
 }
 
 interface PreparedReviewTarget {
@@ -2169,12 +2234,14 @@ async function prepareReviewTargets(
   if (mode === "revert") {
     for (const target of targets) {
       if (target.baselineEntry) {
-        const snapAbs = baselineSnapshotAbsPath(resolvedRoot, target.canonicalRelPath);
-        if (!(await fs.pathExists(snapAbs))) {
+        const checked = await resolveSafeBaselineSnapshotPath(resolvedRoot, target.canonicalRelPath);
+        if (checked.status !== "ok") {
           throw new ReviewQueueError(
             "review-snapshot-missing",
             409,
-            `审核基线快照缺失，无法恢复：${target.canonicalRelPath}`,
+            checked.status === "unsafe"
+              ? `审核基线快照不安全（${checked.reason}），无法恢复：${target.canonicalRelPath}`
+              : `审核基线快照缺失，无法恢复：${target.canonicalRelPath}`,
             { relPaths: [target.canonicalRelPath] }
           );
         }
@@ -2448,7 +2515,16 @@ export async function acceptReviewFiles(
 
     for (const target of targets) {
       const snapAbs = baselineSnapshotAbsPath(resolvedRoot, target.canonicalRelPath);
-      const prevBuffer = (await fs.pathExists(snapAbs)) ? await fs.readFile(snapAbs) : null;
+      const checked = await resolveSafeBaselineSnapshotPath(resolvedRoot, target.canonicalRelPath);
+      if (checked.status === "unsafe") {
+        throw new ReviewQueueError(
+          "review-snapshot-missing",
+          409,
+          `基线快照「${target.canonicalRelPath}」不安全（${checked.reason}），已拒绝保留。`,
+          { relPaths: [target.canonicalRelPath] }
+        );
+      }
+      const prevBuffer = checked.status === "ok" ? await fs.readFile(checked.realSnap) : null;
       snapshotRollbacks.push({ snapAbs, prevBuffer });
     }
 
@@ -2463,7 +2539,18 @@ export async function acceptReviewFiles(
             updatedAt: now
           };
         } else {
-          await fs.unlink(snapAbs).catch(() => undefined);
+          const checked = await resolveSafeBaselineSnapshotPath(resolvedRoot, target.canonicalRelPath);
+          if (checked.status === "unsafe") {
+            throw new ReviewQueueError(
+              "review-snapshot-missing",
+              409,
+              `基线快照「${target.canonicalRelPath}」不安全（${checked.reason}），已拒绝删除。`,
+              { relPaths: [target.canonicalRelPath] }
+            );
+          }
+          if (checked.status === "ok") {
+            await fs.unlink(checked.realSnap).catch(() => undefined);
+          }
           delete manifest.files[target.canonicalRelPath];
         }
         acceptedRelPaths.push(target.canonicalRelPath);
@@ -2642,8 +2729,16 @@ export async function revertReviewFiles(
     const snapBuffers = new Map<string, Buffer>();
     for (const target of targets) {
       if (target.baselineEntry) {
-        const snapAbs = baselineSnapshotAbsPath(resolvedRoot, target.canonicalRelPath);
-        snapBuffers.set(target.canonicalRelPath, await fs.readFile(snapAbs));
+        const buf = await readSafeBaselineSnapshotBuffer(resolvedRoot, target.canonicalRelPath);
+        if (!buf) {
+          throw new ReviewQueueError(
+            "review-snapshot-missing",
+            409,
+            `基线快照「${target.canonicalRelPath}」缺失、不是普通文件或越出基线目录，已拒绝恢复。`,
+            { relPaths: [target.canonicalRelPath] }
+          );
+        }
+        snapBuffers.set(target.canonicalRelPath, buf);
       }
     }
 

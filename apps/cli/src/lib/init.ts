@@ -357,9 +357,9 @@ export async function createProject(options: ExtendedCreateProjectOptions): Prom
 
   try {
     await fs.ensureDir(stagedProjectRoot);
-    await seedStarterFiles(repoRoot, stagedProjectRoot, options.pack);
-    await seedProjectDirectories(repoRoot, stagedProjectRoot, startFrom, options.pack, profile);
-    await writeProjectConfig(stagedProjectRoot, options);
+    await seedStarterFiles(repoRoot, stagedProjectRoot, packName);
+    await seedProjectDirectories(repoRoot, stagedProjectRoot, startFrom, packName, profile);
+    await writeProjectConfig(stagedProjectRoot, { ...options, pack: packName });
     // 内容树骨架播种完之后立刻整理一次：把两张总表的自动区块刷成当前数据，并生成
     // 03_分镜脚本/00_内容树索引.md。整理结果确定，空项目整理出来就是一份合法骨架。
     await assembleContentTree(stagedProjectRoot, { force: true, skipBackup: true });
@@ -368,7 +368,7 @@ export async function createProject(options: ExtendedCreateProjectOptions): Prom
       repoRoot,
       projectRoot: stagedProjectRoot,
       ide: options.ide,
-      pack: options.pack
+      pack: packName
     });
 
     const { config, issues } = await readProjectConfig(stagedProjectRoot);

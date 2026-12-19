@@ -54,7 +54,7 @@ const SCENE_DIRECTORY_PATTERN = /^场[-_ ]?(\d{1,4})(?:[_-][^\r\n]+)?$/u;
 const SHOT_GROUP_DIRECTORY_PATTERN = /^镜头组[-_ ]?(\d{1,4})(?:[_-][^\r\n]+)?$/u;
 const SHOT_DIRECTORY_PATTERN = /^镜头[-_ ]?(\d{1,4}[a-z]?)(?:[_-][^\r\n]+)?$/iu;
 const SINGLE_FILE_SHOT_PATTERN = /^镜头[-_ ]?(\d{1,4})([a-z])?(?:[_-][^\r\n]+)?\.md$/iu;
-const STORYBOARD_FILE_PATTERN = /^分镜[-_ ]?(\d{1,3})\.md$/u;
+const STORYBOARD_FILE_PATTERN = /^分镜[-_ ]?(\d{1,3})\.md$/iu;
 const KEYFRAME_HEADING_PATTERN = /^#{2,5}\s*关键帧\s*0*(\d{1,3})\s*$/u;
 
 /** 场-001 → scene-001；不匹配返回 null。 */
@@ -73,7 +73,7 @@ export function shotGroupIdFromDirectory(name: string): string | null {
 
 /** 镜头-001 → shot-001；镜头-007a → shot-007a；不匹配返回 null。 */
 export function shotIdFromDirectory(name: string): string | null {
-  const matched = /^镜头[-_ ]?(\d{1,4})([a-z])?(?:[_-][^\r\n]+)?$/iu.exec(name.trim());
+  const matched = name.trim().match(/^镜头[-_ ]?(\d{1,4})([a-z])?(?:[_-][^\r\n]+)?$/iu);
   if (!matched) return null;
   const suffix = (matched[2] ?? "").toLowerCase();
   return `shot-${padNumber(Number(matched[1]), 3)}${suffix}`;
@@ -136,11 +136,18 @@ export function resolveShotSummaryFileName(
 ): { fileName: string; exists: boolean; bareFileName: string; titledFileName: string } {
   const titledFileName = "00_" + shotDirectory + ".md";
   const bareFileName = "00_" + shotDirectoryName(shotId) + ".md";
-  if (existingMarkdownFiles.includes(titledFileName)) {
-    return { fileName: titledFileName, exists: true, bareFileName, titledFileName };
+  const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
+  const findMatch = (target: string): string | undefined =>
+    caseInsensitive
+      ? existingMarkdownFiles.find((file) => file.toLowerCase() === target.toLowerCase())
+      : existingMarkdownFiles.find((file) => file === target);
+  const titledMatch = findMatch(titledFileName);
+  if (titledMatch !== undefined) {
+    return { fileName: titledMatch, exists: true, bareFileName, titledFileName };
   }
-  if (existingMarkdownFiles.includes(bareFileName)) {
-    return { fileName: bareFileName, exists: true, bareFileName, titledFileName };
+  const bareMatch = findMatch(bareFileName);
+  if (bareMatch !== undefined) {
+    return { fileName: bareMatch, exists: true, bareFileName, titledFileName };
   }
   return { fileName: titledFileName, exists: false, bareFileName, titledFileName };
 }
@@ -151,13 +158,13 @@ export function storyboardFileName(storyboardId: string): string {
 
 /** 编号部分转数字：shot-001 → 1；shot-007a → 7；无法解析返回 null。 */
 export function idNumber(id: string): number | null {
-  const matched = /(\d+)[a-z]?$/iu.exec(id);
+  const matched = id.match(/(\d+)[a-z]?$/iu);
   return matched ? Number(matched[1]) : null;
 }
 
 /** 镜头排序键：shot-007 → 700，shot-007a → 701，shot-008 → 800。 */
 export function shotSortKey(shotId: string): number {
-  const matched = /(\d+)([a-z])?$/iu.exec(shotId);
+  const matched = shotId.match(/(\d+)([a-z])?$/iu);
   if (!matched) return 0;
   const num = Number(matched[1]);
   const suffix = matched[2] ? matched[2].toLowerCase().charCodeAt(0) - 96 : 0;
@@ -486,11 +493,45 @@ interface RawSection {
   body: string;
 }
 
+interface FenceState {
+  char: "`" | "~";
+  len: number;
+}
+
+function updateFenceState(line: string, current: FenceState | null): { next: FenceState | null; isFenceLine: boolean } {
+  const matched = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+  if (!matched) {
+    return { next: current, isFenceLine: false };
+  }
+  const marker = matched[1]!;
+  const char = marker[0] as "`" | "~";
+  const len = marker.length;
+  const rest = matched[2] ?? "";
+  if (!current) {
+    if (char === "`" && rest.includes("`")) {
+      return { next: null, isFenceLine: false };
+    }
+    return { next: { char, len }, isFenceLine: true };
+  }
+  if (char === current.char && len >= current.len && rest.trim().length === 0) {
+    return { next: null, isFenceLine: true };
+  }
+  return { next: current, isFenceLine: false };
+}
+
 function splitSections(content: string): RawSection[] {
   const sections: RawSection[] = [];
   let current: { heading: string; level: number; bodyLines: string[] } | null = null;
+  let fence: FenceState | null = null;
   // 兼容 UTF-8 BOM 与整文件 CRLF（J9）；切行时统一归一。
   for (const line of normalizeLf(content).split("\n")) {
+    const updated = updateFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = updated.next;
+    if (updated.isFenceLine || wasInFence) {
+      if (current) current.bodyLines.push(line);
+      continue;
+    }
     const matched = line.match(SECTION_HEADING_PATTERN);
     if (matched) {
       if (current) sections.push({ heading: current.heading, level: current.level, body: current.bodyLines.join("\n") });
@@ -629,16 +670,22 @@ function sectionRanges(content: string): SectionRange[] {
   const ranges: SectionRange[] = [];
   let offset = 0;
   let current: SectionRange | null = null;
+  let fence: FenceState | null = null;
   const rawLines = content.split("\n");
   for (let idx = 0; idx < rawLines.length; idx += 1) {
     const rawLine = rawLines[idx]!;
     const lineEnd = offset + rawLine.length;
     const withoutCr = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     const cleanLine = idx === 0 && withoutCr.charCodeAt(0) === 0xfeff ? withoutCr.slice(1) : withoutCr;
-    const heading = cleanLine.match(SECTION_HEADING_PATTERN);
-    if (heading) {
-      if (current) { current.end = offset; ranges.push(current); }
-      current = { heading: (heading[2] ?? "").trim(), level: heading[1]!.length, start: offset, bodyStart: Math.min(lineEnd + 1, content.length), end: content.length };
+    const updated = updateFenceState(cleanLine, fence);
+    const wasInFence = fence !== null;
+    fence = updated.next;
+    if (!updated.isFenceLine && !wasInFence) {
+      const heading = cleanLine.match(SECTION_HEADING_PATTERN);
+      if (heading) {
+        if (current) { current.end = offset; ranges.push(current); }
+        current = { heading: (heading[2] ?? "").trim(), level: heading[1]!.length, start: offset, bodyStart: Math.min(lineEnd + 1, content.length), end: content.length };
+      }
     }
     offset = lineEnd + 1;
   }
@@ -859,7 +906,7 @@ export function durationSecondsOfTarget(target: string | null | undefined): numb
 
 function parseTargetDurationSeconds(targetDuration: string | null): number | null {
   if (!targetDuration) return null;
-  const matched = /^(\d+)\s*(?:秒|s)$/iu.exec(targetDuration.trim());
+  const matched = targetDuration.trim().match(/^(\d+)\s*(?:秒|s)$/iu);
   return matched ? Number(matched[1]) : null;
 }
 
@@ -926,7 +973,7 @@ export function parseSingleFileShot(
   explicitShotId?: string
 ): { document: ShotDocument; storyboards: ContentTreeStoryboard[] } {
   const fileName = path.basename(relPath);
-  const fileMatched = SINGLE_FILE_SHOT_PATTERN.exec(fileName);
+  const fileMatched = fileName.match(SINGLE_FILE_SHOT_PATTERN);
   const derivedId = fileMatched
     ? `shot-${padNumber(Number(fileMatched[1]), 3)}${(fileMatched[2] ?? "").toLowerCase()}`
     : shotIdFromDirectory(path.basename(path.dirname(relPath))) ?? fileName.replace(/\.md$/iu, "");
@@ -966,7 +1013,7 @@ export function parseSingleFileShot(
   // 提取 `### 分镜 N`（或 `## 分镜 N`）段落；遇到下一个同级/更高级非关键帧标题或 `<!-- avw:(auto|manual):start` 结束。
   const storyboards: ContentTreeStoryboard[] = [];
   const lines = normalizeLf(content).split("\n");
-  const segmentHeadingPattern = /^(#{2,3})\s+分镜\s*0*(\d+)(?:[：:_\s-].*)?$/u;
+  const segmentHeadingPattern = /^(#{2,3})\s+分镜[-_\s]*0*(\d+)(?:[：:_\s-].*)?$/u;
   const segments: Array<{ number: number; level: number; heading: string; lines: string[] }> = [];
   let current: { number: number; level: number; heading: string; lines: string[] } | null = null;
   let inOuterFence = false;
@@ -1639,7 +1686,6 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
             issues: shotIssues
           };
           group.shots.push(shot);
-          allShots.push(shot);
           issues.push(...shotIssues);
           continue;
         }
@@ -1661,7 +1707,11 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
 
         const storyboards: ContentTreeStoryboard[] = [];
         for (const markdownFile of dirMarkdownFiles) {
-          if (markdownFile === shotFileName) continue;
+          const isSummaryFile =
+            process.platform === "win32" || process.platform === "darwin"
+              ? markdownFile.toLowerCase() === shotFileName.toLowerCase()
+              : markdownFile === shotFileName;
+          if (isSummaryFile) continue;
           const storyboardRelPath = toPosix(
             path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory, shotDirectory, markdownFile)
           );
@@ -1709,14 +1759,13 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
           issues: shotIssues
         };
         group.shots.push(shot);
-        allShots.push(shot);
         issues.push(...shotIssues);
       }
 
       if (singleFileShotMode) {
         for (const markdownFile of await listMarkdownFiles(groupDirAbs)) {
           if (markdownFile === SHOT_GROUP_OVERVIEW_FILE) continue;
-          const fileMatched = SINGLE_FILE_SHOT_PATTERN.exec(markdownFile);
+          const fileMatched = markdownFile.match(SINGLE_FILE_SHOT_PATTERN);
           if (!fileMatched) continue;
           const singleShotId = `shot-${padNumber(Number(fileMatched[1]), 3)}${(fileMatched[2] ?? "").toLowerCase()}`;
           if (group.shots.some((existing) => existing.shotId === singleShotId)) continue;
@@ -1751,10 +1800,13 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
             issues: shotIssues
           };
           group.shots.push(shot);
-          allShots.push(shot);
           issues.push(...shotIssues);
         }
       }
+
+      group.shots.sort(
+        (left, right) => shotSortKey(left.shotId) - shotSortKey(right.shotId) || left.shotId.localeCompare(right.shotId)
+      );
 
       if (group.shots.length === 0) {
         issues.push({
@@ -1765,8 +1817,9 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
       }
 
       scene.groups.push(group);
-      allGroups.push(group);
     }
+
+    scene.groups.sort((left, right) => left.groupId.localeCompare(right.groupId));
 
     if (scene.groups.length === 0) {
       issues.push({
@@ -1777,6 +1830,14 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
     }
 
     scenes.push(scene);
+  }
+
+  scenes.sort((left, right) => left.sceneId.localeCompare(right.sceneId));
+  for (const scene of scenes) {
+    for (const group of scene.groups) {
+      allGroups.push(group);
+      allShots.push(...group.shots);
+    }
   }
 
   const shotIds = new Set<string>();

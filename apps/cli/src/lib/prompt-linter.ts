@@ -84,15 +84,57 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function updateCodeFenceState(
+  line: string,
+  current: { char: "`" | "~"; len: number } | null
+): { next: { char: "`" | "~"; len: number } | null; isFenceLine: boolean } {
+  const matched = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+  if (!matched) {
+    return { next: current, isFenceLine: false };
+  }
+  const marker = matched[1]!;
+  const char = marker[0] as "`" | "~";
+  const len = marker.length;
+  const rest = matched[2] ?? "";
+  if (!current) {
+    if (char === "`" && rest.includes("`")) {
+      return { next: null, isFenceLine: false };
+    }
+    return { next: { char, len }, isFenceLine: true };
+  }
+  if (char === current.char && len >= current.len && rest.trim().length === 0) {
+    return { next: null, isFenceLine: true };
+  }
+  return { next: current, isFenceLine: false };
+}
+
 function sectionAfterHeading(content: string, headingText: string): string {
   const lines = content.split(/\r?\n/);
-  const headingIndex = lines.findIndex((line) => line.trim().replace(/#+\s*$/u, "").trim() === headingText);
+  let headingIndex = -1;
+  let fence: { char: "`" | "~"; len: number } | null = null;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const updated = updateCodeFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = updated.next;
+    if (updated.isFenceLine || wasInFence) {
+      continue;
+    }
+    if (line.trim().replace(/#+\s*$/u, "").trim() === headingText) {
+      headingIndex = i;
+      break;
+    }
+  }
   if (headingIndex === -1) {
     return "";
   }
   const body: string[] = [];
+  fence = null;
   for (const line of lines.slice(headingIndex + 1)) {
-    if (/^#{1,6}\s/u.test(line)) {
+    const updated = updateCodeFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = updated.next;
+    if (!updated.isFenceLine && !wasInFence && /^#{1,6}\s/u.test(line)) {
       break;
     }
     body.push(line);
@@ -105,7 +147,7 @@ function extractFencedOrPlainSection(content: string, headingText: string): stri
   if (!section.trim()) {
     return "";
   }
-  const fenced = FENCED_BLOCK_PATTERN.exec(section);
+  const fenced = section.match(FENCED_BLOCK_PATTERN);
   const body = fenced ? (fenced[1] ?? "") : section;
   return body.replace(/避免[：:][\s\S]*$/u, "").trim();
 }

@@ -66,7 +66,7 @@ function normalizeRelPath(value: string): string {
 }
 
 function canonicalNumber(value: string, width: number): string {
-  const matched = /^(\d+)([a-z])?$/iu.exec(value.trim());
+  const matched = value.trim().match(/^(\d+)([a-z])?$/iu);
   if (!matched) {
     return Number.parseInt(value, 10).toString().padStart(width, "0");
   }
@@ -355,7 +355,24 @@ export async function buildShotGraph(projectRoot: string): Promise<ShotGraph> {
       return buildContentTreeShotGraph(projectRoot, { shots: [], groups: [] }, []);
     }
     const tree = await buildContentTree(projectRoot);
+    const groupOverviewFiles: ShotGraphFile[] = [];
+    for (const group of tree.groups) {
+      const relPath = normalizeRelPath(group.overviewRelPath);
+      const overviewAbs = path.join(projectRoot, ...relPath.split("/"));
+      const stat = await fs.stat(overviewAbs).catch(() => null);
+      if (!stat || !stat.isFile()) {
+        continue;
+      }
+      groupOverviewFiles.push({
+        step: 3,
+        relPath,
+        fileName: path.posix.basename(relPath),
+        content: await fs.readFile(overviewAbs, "utf8"),
+        groupId: group.groupId
+      });
+    }
     const extraFiles = [
+      ...groupOverviewFiles,
       ...(await listStepMarkdownFiles(projectRoot, 4)),
       ...(await listStepMarkdownFiles(projectRoot, 5))
     ];

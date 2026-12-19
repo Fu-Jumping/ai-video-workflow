@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { activeStepDirs } from "../constants.js";
 import { readProjectConfig } from "../project-config.js";
-import { listStepMarkdownFiles } from "../shot-graph.js";
+import { buildShotGraph } from "../shot-graph.js";
 import type { VerificationIssue, VerificationResult } from "../types.js";
 import { projectRootIssues } from "../project-root.js";
 import { parseYaml } from "../yaml.js";
@@ -249,15 +249,38 @@ function decodeAnchor(value: string): string {
   }
 }
 
+function updateFenceState(
+  line: string,
+  current: { char: "`" | "~"; len: number } | null
+): { next: { char: "`" | "~"; len: number } | null; isFenceLine: boolean } {
+  const matched = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+  if (!matched) {
+    return { next: current, isFenceLine: false };
+  }
+  const marker = matched[1]!;
+  const char = marker[0] as "`" | "~";
+  const len = marker.length;
+  const rest = matched[2] ?? "";
+  if (!current) {
+    if (char === "`" && rest.includes("`")) {
+      return { next: null, isFenceLine: false };
+    }
+    return { next: { char, len }, isFenceLine: true };
+  }
+  if (char === current.char && len >= current.len && rest.trim().length === 0) {
+    return { next: null, isFenceLine: true };
+  }
+  return { next: current, isFenceLine: false };
+}
+
 function markdownHeadingAnchors(content: string): Set<string> {
   const headings = new Set<string>();
-  let inFence = false;
-  for (const line of content.split(/\r?\n/)) {
-    if (/^\s*(```|~~~)/.test(line)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) {
+  let fence: { char: "`" | "~"; len: number } | null = null;
+  for (const line of content.replace(/^\uFEFF/u, "").split(/\r?\n/)) {
+    const updated = updateFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = updated.next;
+    if (updated.isFenceLine || wasInFence) {
       continue;
     }
     const match = line.match(/^#{1,6}\s+(.+?)\s*#*\s*$/u);
@@ -290,15 +313,15 @@ async function baseViewIndex(vaultRoot: string, files: string[]): Promise<Map<st
 }
 
 function readFrontmatter(content: string): Record<string, string> | null {
-  const normalized = content.replace(/\r\n/g, "\n");
+  const normalized = content.replace(/^\uFEFF/u, "").replace(/\r\n/g, "\n");
   if (!normalized.startsWith("---\n")) {
     return null;
   }
-  const end = normalized.indexOf("\n---\n", 4);
-  if (end === -1) {
+  const closeMatch = normalized.slice(4).match(/\n---(?:\n|$)/u);
+  if (!closeMatch || closeMatch.index === undefined) {
     return null;
   }
-  const frontmatter = normalized.slice(4, end);
+  const frontmatter = normalized.slice(4, 4 + closeMatch.index);
   const values: Record<string, string> = {};
   for (const line of frontmatter.split("\n")) {
     const match = line.match(/^([^:\n]+):\s*(.*)$/u);
@@ -391,8 +414,8 @@ async function verifyAgentHandoff(projectRoot: string, vaultRoot: string, files:
     // Shot-specific markers (for example 分镜脚本源文件) only exist in per-shot handoff
     // entries. A freshly seeded project without any storyboard cards exports a placeholder
     // ("尚未发现镜头文件。") instead, so these markers must not be required in that case.
-    const step3Files = await listStepMarkdownFiles(projectRoot, 3);
-    const hasStoryboardShots = step3Files.some((file) => file.shotId !== undefined);
+    const graph = await buildShotGraph(projectRoot);
+    const hasStoryboardShots = graph.shots.some((shot) => Boolean(shot.storyboard));
     const markers = hasStoryboardShots ? requiredAgentHandoffMarkers : requiredAgentHandoffMarkers.filter((marker) => marker !== "分镜脚本源文件");
     for (const marker of markers) {
       if (!content.includes(marker)) {
@@ -523,31 +546,62 @@ async function verifyManifest(projectRoot: string, vaultRoot: string, issues: Ve
     return null;
   }
 
+  const realVaultRoot = await fs.realpath(vaultRoot).catch(() => null);
+  const realProjectRoot = await fs.realpath(projectRoot).catch(() => null);
+  const isContainedRealPath = (parent: string | null, child: string | null): boolean => {
+    if (!parent || !child) return false;
+    const normParent = process.platform === "win32" ? parent.toLowerCase() : parent;
+    const normChild = process.platform === "win32" ? child.toLowerCase() : child;
+    const rel = path.relative(normParent, normChild);
+    return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+  };
+
   for (const entry of manifest.files) {
     if (!entry.vaultPath || !isRelativeVaultPath(entry.vaultPath) || !entry.contentHash) {
       pushIssue(issues, { code: "invalid-obsidian-manifest", message: "Obsidian projection manifest entry is invalid", path: projectionManifestPath });
       continue;
     }
     const fullPath = vaultFsPath(vaultRoot, entry.vaultPath);
-    if (!(await fs.pathExists(fullPath))) {
+    const fullStat = await fs.lstat(fullPath).catch(() => null);
+    if (!fullStat) {
       pushIssue(issues, { code: "missing-obsidian-manifest-file", message: `Manifest file is missing: ${entry.vaultPath}`, path: entry.vaultPath });
       continue;
     }
-    const content = await fs.readFile(fullPath, "utf8");
+    if (fullStat.isSymbolicLink()) {
+      pushIssue(issues, { code: "invalid-obsidian-manifest", message: `Manifest file must not be a symlink: ${entry.vaultPath}`, path: entry.vaultPath });
+      continue;
+    }
+    if (!fullStat.isFile()) {
+      pushIssue(issues, { code: "missing-obsidian-manifest-file", message: `Manifest file is not a regular file: ${entry.vaultPath}`, path: entry.vaultPath });
+      continue;
+    }
+    const realFullPath = await fs.realpath(fullPath).catch(() => null);
+    if (!isContainedRealPath(realVaultRoot, realFullPath)) {
+      pushIssue(issues, { code: "invalid-obsidian-manifest", message: `Manifest file resolves outside vault: ${entry.vaultPath}`, path: entry.vaultPath });
+      continue;
+    }
+    const content = await fs.readFile(realFullPath!, "utf8");
     if (hashContent(content) !== entry.contentHash) {
       pushIssue(issues, { code: "obsidian-manifest-hash-mismatch", message: `Manifest hash does not match generated file: ${entry.vaultPath}`, path: entry.vaultPath });
     }
-    if (entry.sourcePath && (!isRelativeVaultPath(entry.sourcePath) || !(await fs.pathExists(sourceFsPath(projectRoot, entry.sourcePath))))) {
-      pushIssue(issues, { code: "obsidian-manifest-source-mismatch", message: `Manifest source path does not resolve: ${entry.sourcePath}`, path: entry.vaultPath });
-    }
-    if (manifest.schemaVersion === 2 && entry.sourcePath && entry.sourceContentHash) {
-      const sourcePath = sourceFsPath(projectRoot, entry.sourcePath);
-      if ((await fs.pathExists(sourcePath)) && hashContent(await fs.readFile(sourcePath, "utf8")) !== entry.sourceContentHash) {
-        pushIssue(issues, {
-          code: "obsidian-view-stale",
-          message: `Obsidian projection is stale for source file: ${entry.sourcePath}`,
-          path: entry.vaultPath
-        });
+    if (entry.sourcePath) {
+      if (!isRelativeVaultPath(entry.sourcePath)) {
+        pushIssue(issues, { code: "obsidian-manifest-source-mismatch", message: `Manifest source path does not resolve: ${entry.sourcePath}`, path: entry.vaultPath });
+      } else {
+        const sourcePath = sourceFsPath(projectRoot, entry.sourcePath);
+        const sourceStat = await fs.lstat(sourcePath).catch(() => null);
+        const realSourcePath = sourceStat ? await fs.realpath(sourcePath).catch(() => null) : null;
+        if (!sourceStat || sourceStat.isSymbolicLink() || !sourceStat.isFile() || !isContainedRealPath(realProjectRoot, realSourcePath)) {
+          pushIssue(issues, { code: "obsidian-manifest-source-mismatch", message: `Manifest source path does not resolve: ${entry.sourcePath}`, path: entry.vaultPath });
+        } else if (manifest.schemaVersion === 2 && entry.sourceContentHash) {
+          if (hashContent(await fs.readFile(realSourcePath!, "utf8")) !== entry.sourceContentHash) {
+            pushIssue(issues, {
+              code: "obsidian-view-stale",
+              message: `Obsidian projection is stale for source file: ${entry.sourcePath}`,
+              path: entry.vaultPath
+            });
+          }
+        }
       }
     }
   }

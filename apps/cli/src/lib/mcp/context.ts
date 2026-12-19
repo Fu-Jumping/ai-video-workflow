@@ -120,6 +120,13 @@ function titleFromMarkdown(content: string, fallback: string): string {
 const MCP_LOCAL_PATH_PATTERN =
   /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|(?<![A-Za-z0-9_./-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/[^\s]+|(?<![A-Za-z0-9_./-])\/(?:[^/\s]+\/){2,}|(?:^|\s)\\\\)/iu;
 
+const MCP_LOCAL_PATH_SPAN_PATTERN =
+  /(?:(?<=["'])(?:[A-Za-z]:[\\/]|\\\\|file:\/\/|vscode:\/\/|\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/|\/(?:[^/\r\n"'<>|]+\/){2,})[^"'\r\n<>|]+|(?<![A-Za-z])[A-Za-z]:\\(?:[^\\/\s"'<>|:,;，。；]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'<>|:,;，。；]+){0,3}\\)*[^\s\\/"'<>|:,;，。；]+|(?<![A-Za-z])[A-Za-z]:\/(?:[^\\/\s"'<>|:,;，。；]+\/)*[^\s\\/"'<>|:,;，。；]+|(?:file|vscode):\/\/[^\s"'<>|]+|\\\\(?:[^\\/\s"'<>|:,;，。；]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'<>|:,;，。；]+){0,3}\\)+[^\s\\/"'<>|:,;，。；]+|(?<![A-Za-z0-9_./\]-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/(?:[^\\/\s"'<>|:,;，。；]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'<>|:,;，。；]+){0,3}\/)*[^\s\\/"'<>|:,;，。；]+|(?<![A-Za-z0-9_./\]-])\/(?:[^\\/\s"'<>|:,;，。；]+\/){2,}[^\s\\/"'<>|:,;，。；]*)/giu;
+
+export function redactLocalPathsForMcp(value: string): string {
+  return value.replace(MCP_LOCAL_PATH_SPAN_PATTERN, "<redacted-local-path>");
+}
+
 function sanitizeConfigValueForMcp(value: unknown): unknown {
   if (typeof value === "string") {
     return MCP_LOCAL_PATH_PATTERN.test(value.trim()) ? "<redacted-local-path>" : value;
@@ -235,7 +242,7 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
       refineRounds: item.refineRounds?.length ?? 0,
       taskId: item.taskId,
       progressPercent: item.progressPercent,
-      generationError: item.generationError,
+      generationError: item.generationError === undefined ? undefined : redactLocalPathsForMcp(item.generationError),
       attempts: item.attempts
     })),
     videos: (libtvState?.videos ?? []).map((item) => ({
@@ -244,7 +251,7 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
       nodeId: item.nodeId,
       taskId: item.taskId,
       progressPercent: item.progressPercent,
-      generationError: item.generationError,
+      generationError: item.generationError === undefined ? undefined : redactLocalPathsForMcp(item.generationError),
       attempts: item.attempts
     })),
     summary: libtvState ? {

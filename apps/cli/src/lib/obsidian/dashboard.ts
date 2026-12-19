@@ -236,7 +236,14 @@ function shotGroupDisplayName(groupId: string, sourceFiles: ObsidianSourceFile[]
 function renderShotGroupHub(groupId: string, sourceFiles: ObsidianSourceFile[]): ObsidianGeneratedFile {
   const groupFiles = sourceFiles.filter((file) => file.shotGroupId === groupId);
   const groupShotIds = uniqueShotIds(groupFiles);
-  const description = groupFiles.find((file) => file.sourceKind === "storyboard" && !file.shotId);
+  const description =
+    groupFiles.find((file) => file.sourcePath.endsWith("/00_镜头组总览.md")) ??
+    groupFiles.find(
+      (file) =>
+        file.sourceKind === "storyboard" &&
+        !file.shotId &&
+        !/分镜[-_ ]?\d+\.md$/iu.test(file.sourcePath)
+    );
   const sourcePath = description?.sourcePath ?? groupFiles[0]?.sourcePath;
   const sourcePathLine = sourcePath ? `${obsidianProperties.sourcePath}: ${sourcePath}\n` : "";
   const title = shotGroupDisplayName(groupId, sourceFiles);
@@ -802,7 +809,7 @@ function contentTreeEntries(sourceFiles: ObsidianSourceFile[]): ContentTreeEntry
         sourcePath: file.sourcePath,
         sceneId: segments[1] ? sceneIdFromDirectory(segments[1]) : null,
         groupId: segments[2] ? shotGroupIdFromDirectory(segments[2]) : null,
-        shotId: segments[3] ? shotIdFromDirectory(segments[3]) : null,
+        shotId: file.shotId ?? (segments[3] ? shotIdFromDirectory(segments[3].replace(/\.md$/iu, "")) : null),
         storyboardId: storyboardIdFromFileName(fileName)
       };
     });

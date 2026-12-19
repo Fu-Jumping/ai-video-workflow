@@ -362,7 +362,8 @@ export function renderShotReviewCanvases(
           .filter((file) => {
             if (!file.sourcePath.startsWith("内容/")) return false;
             const segments = file.sourcePath.split("/");
-            return Boolean(segments[3]) && shotIdFromDirectory(segments[3]!) === shotId;
+            const resolvedShotId = file.shotId ?? (segments[3] ? shotIdFromDirectory(segments[3].replace(/\.md$/iu, "")) : null);
+            return resolvedShotId === shotId;
           })
           .map((file) => file.sourcePath)
       );

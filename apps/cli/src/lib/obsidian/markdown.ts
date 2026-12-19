@@ -79,7 +79,7 @@ export function wikiLinkTargetForVaultPath(vaultPath: string): string {
 }
 
 function shotOrder(shotId: string | undefined): number | undefined {
-  const match = shotId?.match(/(\d+)$/);
+  const match = shotId?.match(/(\d+)[a-z]?$/iu);
   return match ? Number.parseInt(match[1], 10) : undefined;
 }
 
