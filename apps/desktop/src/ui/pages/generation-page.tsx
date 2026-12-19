@@ -915,6 +915,7 @@ export function GenerationPage() {
     cand: { version: number; candidate: number },
   ) => {
     if (isReadOnly || actionBusyRef.current) return;
+    const startedRoot = rootRef.current;
     actionBusyRef.current = true;
     setActionBusy(true);
     setBannerError(null);
@@ -926,14 +927,19 @@ export function GenerationPage() {
         version: cand.version,
         candidate: cand.candidate,
       });
+      if (rootRef.current !== startedRoot) return;
       setBannerNotice(`已选用 ${entry.objectLabel} · v${cand.version}-${cand.candidate}`);
       await loadWorkspaceData(true);
+      if (rootRef.current !== startedRoot) return;
       void refreshShellStatus();
     } catch (caught: unknown) {
+      if (rootRef.current !== startedRoot) return;
       setBannerError(caught instanceof Error ? caught.message : String(caught));
     } finally {
-      actionBusyRef.current = false;
-      setActionBusy(false);
+      if (rootRef.current === startedRoot) {
+        actionBusyRef.current = false;
+        setActionBusy(false);
+      }
     }
   };
 
@@ -944,6 +950,7 @@ export function GenerationPage() {
     subtag?: string,
   ) => {
     if (isReadOnly || actionBusyRef.current) return;
+    const startedRoot = rootRef.current;
     actionBusyRef.current = true;
     setActionBusy(true);
     setBannerError(null);
@@ -955,14 +962,19 @@ export function GenerationPage() {
         enabled: nextEnabled,
         ...(subtag ? { subtag } : {}),
       });
+      if (rootRef.current !== startedRoot) return;
       setBannerNotice(`${subtag ?? fileName} 已${nextEnabled ? "启用" : "停用"}`);
       await loadWorkspaceData(true);
+      if (rootRef.current !== startedRoot) return;
       void refreshShellStatus();
     } catch (caught: unknown) {
+      if (rootRef.current !== startedRoot) return;
       setBannerError(caught instanceof Error ? caught.message : String(caught));
     } finally {
-      actionBusyRef.current = false;
-      setActionBusy(false);
+      if (rootRef.current === startedRoot) {
+        actionBusyRef.current = false;
+        setActionBusy(false);
+      }
     }
   };
 
@@ -972,6 +984,7 @@ export function GenerationPage() {
     nextDefects: string[],
   ): Promise<boolean> => {
     if (isReadOnly || actionBusyRef.current) return false;
+    const startedRoot = rootRef.current;
     actionBusyRef.current = true;
     setActionBusy(true);
     setBannerError(null);
@@ -984,19 +997,24 @@ export function GenerationPage() {
         candidate: cand.candidate,
         knownDefects: dedupedDefects,
       });
+      if (rootRef.current !== startedRoot) return false;
       setBannerNotice(
         res.knownDefects.length > 0
           ? `已标记 ${res.knownDefects.length} 项瑕疵`
           : "已清空瑕疵标记",
       );
       await loadWorkspaceData(true);
+      if (rootRef.current !== startedRoot) return false;
       return true;
     } catch (caught: unknown) {
+      if (rootRef.current !== startedRoot) return false;
       setBannerError(caught instanceof Error ? caught.message : String(caught));
       return false;
     } finally {
-      actionBusyRef.current = false;
-      setActionBusy(false);
+      if (rootRef.current === startedRoot) {
+        actionBusyRef.current = false;
+        setActionBusy(false);
+      }
     }
   };
 
@@ -1066,6 +1084,7 @@ export function GenerationPage() {
 
   const handleSubmitIngest = async () => {
     if (isReadOnly || actionBusyRef.current) return;
+    const startedRoot = rootRef.current;
     actionBusyRef.current = true;
     setActionBusy(true);
     setIngestError(null);
@@ -1079,6 +1098,7 @@ export function GenerationPage() {
           category: ingestCategory,
           enable: ingestEnableVariants,
         });
+        if (rootRef.current !== startedRoot) return;
         setIngestOpen(false);
         setBannerNotice(
           `已导入 ${res.importedCount} 个素材${res.duplicateCount > 0 ? `，重复 ${res.duplicateCount} 个` : ""}`,
@@ -1089,20 +1109,25 @@ export function GenerationPage() {
           targets: [ingestTarget.trim()],
           files: effectiveIngestFiles,
         });
+        if (rootRef.current !== startedRoot) return;
         setIngestOpen(false);
         setIngestFilesList([]);
         setIngestManualPathInput("");
         setBannerNotice(`已导入 ${res.importedCount} 个素材至「${ingestTarget.trim()}」`);
       }
       await loadWorkspaceData(true);
+      if (rootRef.current !== startedRoot) return;
       void refreshShellStatus();
     } catch (caught: unknown) {
+      if (rootRef.current !== startedRoot) return;
       const msg = caught instanceof Error ? caught.message : String(caught);
       setIngestError(msg);
       setBannerError(msg);
     } finally {
-      actionBusyRef.current = false;
-      setActionBusy(false);
+      if (rootRef.current === startedRoot) {
+        actionBusyRef.current = false;
+        setActionBusy(false);
+      }
     }
   };
 
@@ -1112,6 +1137,7 @@ export function GenerationPage() {
     decision: "accepted" | "needs-recheck" | "rejected",
   ) => {
     if (isReadOnly || actionBusyRef.current) return;
+    const startedRoot = rootRef.current;
     actionBusyRef.current = true;
     setActionBusy(true);
     setBannerError(null);
@@ -1124,15 +1150,20 @@ export function GenerationPage() {
         candidate: cand.candidate,
         decision,
       });
+      if (rootRef.current !== startedRoot) return;
       const label = decision === "accepted" ? "已通过" : decision === "needs-recheck" ? "需重看" : "已淘汰";
       setBannerNotice(`${entry.objectLabel} · ${label}`);
       await loadWorkspaceData(true);
+      if (rootRef.current !== startedRoot) return;
       void refreshShellStatus();
     } catch (caught: unknown) {
+      if (rootRef.current !== startedRoot) return;
       setBannerError(caught instanceof Error ? caught.message : String(caught));
     } finally {
-      actionBusyRef.current = false;
-      setActionBusy(false);
+      if (rootRef.current === startedRoot) {
+        actionBusyRef.current = false;
+        setActionBusy(false);
+      }
     }
   };
 
@@ -1198,6 +1229,7 @@ export function GenerationPage() {
   // Task Recovery & Continuations actions
   const handleTaskAction = async (taskId: string, kind: "redownload" | "recheck" | "retry" | "cancel") => {
     if (isReadOnly || actionBusyRef.current) return;
+    const startedRoot = rootRef.current;
     actionBusyRef.current = true;
     setActionBusy(true);
     setBannerError(null);
@@ -1205,24 +1237,32 @@ export function GenerationPage() {
     try {
       if (kind === "redownload") {
         await referencesClient.redownloadTask(taskId);
+        if (rootRef.current !== startedRoot) return;
         setBannerNotice("已开始免费重下");
       } else if (kind === "recheck") {
         await referencesClient.recheckRemoteTask(taskId);
+        if (rootRef.current !== startedRoot) return;
         setBannerNotice("已重查远端状态");
       } else if (kind === "retry") {
         await referencesClient.retryFailedTask(taskId);
+        if (rootRef.current !== startedRoot) return;
         setBannerNotice("已重新排队");
       } else {
         await desktopClient.cancelTask(taskId);
+        if (rootRef.current !== startedRoot) return;
         setBannerNotice("已停止本端跟踪");
       }
       await loadWorkspaceData(true);
+      if (rootRef.current !== startedRoot) return;
       void refreshShellStatus();
     } catch (caught: unknown) {
+      if (rootRef.current !== startedRoot) return;
       setBannerError(caught instanceof Error ? caught.message : String(caught));
     } finally {
-      actionBusyRef.current = false;
-      setActionBusy(false);
+      if (rootRef.current === startedRoot) {
+        actionBusyRef.current = false;
+        setActionBusy(false);
+      }
     }
   };
 

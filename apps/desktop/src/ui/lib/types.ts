@@ -291,7 +291,7 @@ export interface ExportDraftSuccessView {
 /** export 任务终态 result.data 的剪映明细：能力不可用降级（回执明示，不算任务失败）。 */
 export interface ExportDraftDegradedView {
   generated: false;
-  degraded: true;
+  degraded: boolean;
   reason: string;
 }
 

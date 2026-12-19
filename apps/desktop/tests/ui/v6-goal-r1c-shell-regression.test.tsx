@@ -357,7 +357,7 @@ describe("V6 Goal R1-C Part A 回归（U1-03..U1-16）", () => {
 
     // 2) U1-08: 关于与诊断页显示真实降级状态（外部路径无效时绝不谎报「外部 FFmpeg」）
     await user.click(screen.getByTestId("settings-tab-diagnostics"));
-    expect(await screen.findByTestId("about-ffmpeg-mode")).toHaveTextContent("已降级内置 LGPL 版（外部路径无效）");
+    expect(await screen.findByTestId("about-ffmpeg-mode")).toHaveTextContent("已改用内置组件（自选路径无效）");
     // 未保存的外部 FFmpeg 输入在外部配置刷新且 externalFfmpegPath 未变时不被冲掉
     const ffmpegInput = screen.getByTestId("settings-external-ffmpeg-input");
     fireEvent.change(ffmpegInput, { target: { value: "D:/my-unsaved/ffmpeg.exe" } });

@@ -51,28 +51,44 @@ export function ExportPreflightPanel({
     <div className="space-y-3" data-testid="export-preflight-panel">
       {/* 三路线勾选 */}
       <div className="flex flex-wrap items-center gap-3 text-body-sm">
-        <label className="flex items-center gap-1.5" title="包含 OTIO、FCP7 XML 与双语字幕">
+        <label
+          className="flex items-center gap-1.5"
+          title={
+            selection.routes.includes("cross-platform") && selection.routes.length <= 1
+              ? "至少保留一条导出路线"
+              : "包含通用剪辑工程（OTIO / FCP7 XML）与双语字幕"
+          }
+        >
           <input
             checked={selection.routes.includes("cross-platform")}
             data-testid="route-cross-platform"
+            disabled={selection.routes.includes("cross-platform") && selection.routes.length <= 1}
             onChange={() => toggleRoute("cross-platform")}
             type="checkbox"
           />
           <span>跨平台交付包</span>
         </label>
-        <label className="flex items-center gap-1.5">
+        <label
+          className="flex items-center gap-1.5"
+          title={selection.routes.includes("ffmpeg-mp4") && selection.routes.length <= 1 ? "至少保留一条导出路线" : undefined}
+        >
           <input
             checked={selection.routes.includes("ffmpeg-mp4")}
             data-testid="route-ffmpeg-mp4"
+            disabled={selection.routes.includes("ffmpeg-mp4") && selection.routes.length <= 1}
             onChange={() => toggleRoute("ffmpeg-mp4")}
             type="checkbox"
           />
           <span>直出 MP4</span>
         </label>
-        <label className="flex items-center gap-1.5">
+        <label
+          className="flex items-center gap-1.5"
+          title={selection.routes.includes("jianying-draft") && selection.routes.length <= 1 ? "至少保留一条导出路线" : undefined}
+        >
           <input
             checked={selection.routes.includes("jianying-draft")}
             data-testid="route-jianying-draft"
+            disabled={selection.routes.includes("jianying-draft") && selection.routes.length <= 1}
             onChange={() => toggleRoute("jianying-draft")}
             type="checkbox"
           />

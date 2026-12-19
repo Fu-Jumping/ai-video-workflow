@@ -25,7 +25,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { IconArrowDown, IconArrowUp, IconBranch, IconExport, IconSequence } from "../components/icons.js";
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
@@ -51,11 +51,12 @@ import { projectConfigClient } from "../lib/project-config-client.js";
 import "./project-config-roughcut.css";
 import { errorGuidance } from "../lib/error-guidance.js";
 import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExitStash } from "../lib/hot-exit-stash.js";
+import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
 import { navigate, registerNavigationGuard, type RouteParams } from "../lib/router.js";
 import { useWriteMode } from "../lib/shell-status.js";
 import { useNarrowViewport } from "../lib/use-narrow-viewport.js";
 import { cn } from "../lib/utils.js";
-import { getOpenSummary } from "../lib/session-store.js";
+import { getOpenSummary, subscribeOpenSummary } from "../lib/session-store.js";
 import { formatTimestamp, readExportSummary } from "../lib/task-format.js";
 import { useTrackedTask } from "../lib/use-tracked-task.js";
 import { type DocumentLoader } from "../components/workspace/document-source.js";
@@ -67,19 +68,6 @@ import type { ReferenceViewItem } from "../lib/references-client.js";
 
 const MAX_UNDO_HISTORY = 60;
 const MIN_CLIP_SECONDS = 0.2;
-
-function isImeComposing(event: { isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number } }): boolean {
-  return Boolean(
-    event.isComposing ||
-    event.nativeEvent?.isComposing ||
-    event.keyCode === 229 ||
-    event.nativeEvent?.keyCode === 229,
-  );
-}
-
-function hasOpenModalDialog(): boolean {
-  return document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]') !== null;
-}
 
 interface ErrorView {
   code: string;
@@ -395,7 +383,7 @@ export function SequencePage({
   params?: RouteParams;
   initialRoughCutEnabled?: boolean;
 } = {}) {
-  const summary = getOpenSummary();
+  const summary = useSyncExternalStore(subscribeOpenSummary, getOpenSummary);
   const writeMode = useWriteMode();
   const isReadOnly = writeMode === "readonly";
   const [summaryRefreshTick, setSummaryRefreshTick] = useState(0);
@@ -435,6 +423,10 @@ export function SequencePage({
   const [dragUsageIdx, setDragUsageIdx] = useState<number | null>(null);
 
   const exportTracked = useTrackedTask();
+  const [exportStarting, setExportStarting] = useState(false);
+  const exportStartingRef = useRef(false);
+  const [cancellingExport, setCancellingExport] = useState(false);
+  const [cancelExportError, setCancelExportError] = useState<string | null>(null);
   const [exportConflict, setExportConflict] = useState<string | null>(null);
   const [routeSelection, setRouteSelection] = useState<ExportRouteSelection>({
     routes: ["cross-platform", "ffmpeg-mp4"],
@@ -455,6 +447,7 @@ export function SequencePage({
   const [roughCutToggleBusy, setRoughCutToggleBusy] = useState(false);
   const [roughCutToggleError, setRoughCutToggleError] = useState<string | null>(null);
   const [roughCutDisableConfirm, setRoughCutDisableConfirm] = useState(false);
+  const [roughCutConfigExternallyDisabled, setRoughCutConfigExternallyDisabled] = useState(false);
   const [reloadConfirm, setReloadConfirm] = useState(false);
   const [quickExportBusy, setQuickExportBusy] = useState(false);
   const [edlChecklist, setEdlChecklist] = useState<EdlChecklistView | null>(null);
@@ -463,6 +456,7 @@ export function SequencePage({
   const [edlToggleBusyId, setEdlToggleBusyId] = useState<string | null>(null);
 
   const projectRootRef = useRef(summary?.projectRoot ?? "");
+  projectRootRef.current = summary?.projectRoot ?? "";
   const pageRef = useRef<HTMLDivElement | null>(null);
   const treeRef = useRef<HTMLElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -587,6 +581,11 @@ export function SequencePage({
     recheckSeq.current += 1;
     preflightSeqRef.current += 1;
     exportTracked.clear();
+    exportStartingRef.current = false;
+    setExportStarting(false);
+    setCancellingExport(false);
+    setCancelExportError(null);
+    setQuickExportBusy(false);
     setView(null);
     setSnapshot({ usages: [], subtitles: [] });
     setConfirmedJson("");
@@ -597,6 +596,7 @@ export function SequencePage({
     setEdlLoadError(null);
     setObsoleteOpen(false);
     setRoughCutDisableConfirm(false);
+    setRoughCutConfigExternallyDisabled(false);
     setReloadConfirm(false);
     setLeaveConfirm(null);
     setDragUsageIdx(null);
@@ -874,8 +874,11 @@ export function SequencePage({
       if (typeof detail.roughCutEnabled === "boolean" && initialRoughCutEnabled === undefined) {
         const nextRc = detail.roughCutEnabled;
         if (!nextRc && roughCutEnabledRef.current && (dirtyRef.current || draftInvalidRef.current)) {
+          setRoughCutConfigExternallyDisabled(true);
           setRoughCutDisableConfirm(true);
         } else {
+          setRoughCutConfigExternallyDisabled(false);
+          setRoughCutDisableConfirm(false);
           setRoughCutEnabled(nextRc);
           if (!nextRc) {
             void reloadEdlChecklist();
@@ -1251,9 +1254,9 @@ export function SequencePage({
   };
 
   const addSubtitle = (): void => {
-    const firstUsage = liveSegmentsForPlayer[0];
-    if (!firstUsage) return;
-    const maxDur = firstUsage.selection.effectiveSeconds ?? 2;
+    const anchorUsage = liveSegmentsForPlayer.find((s) => s.usageId === selectedUsageId) ?? liveSegmentsForPlayer[0];
+    if (!anchorUsage) return;
+    const maxDur = anchorUsage.selection.effectiveSeconds ?? 2;
     applyEdit((prev) => {
       const usedSubIds = new Set(prev.subtitles.map((s) => s.id));
       return {
@@ -1265,7 +1268,7 @@ export function SequencePage({
             primaryText: "新对白字幕",
             secondaryText: "",
             speaker: "",
-            anchorUsageId: firstUsage.usageId,
+            anchorUsageId: anchorUsage.usageId,
             offsetStart: 0,
             offsetEnd: Math.max(MIN_CLIP_SECONDS, Math.min(2, maxDur)),
             absStart: null,
@@ -1290,10 +1293,16 @@ export function SequencePage({
     }));
   };
 
+  const exportTask = exportTrackedTask;
+  const exportInFlight = exportStarting || (exportTask !== null && exportTask.state !== "finished");
+
   const startExport = (): void => {
-    if (isReadOnly || dirty || !view?.sequenceFingerprint || saveState !== "idle" || loading) return;
+    if (isReadOnly || dirty || !view?.sequenceFingerprint || saveState !== "idle" || loading || exportStartingRef.current || (exportTask !== null && exportTask.state !== "finished")) return;
     const root = projectRootRef.current;
+    exportStartingRef.current = true;
+    setExportStarting(true);
     setExportConflict(null);
+    setCancelExportError(null);
     void deliveryClient
       .triggerExportV2({
         sequenceFingerprint: view.sequenceFingerprint,
@@ -1309,8 +1318,31 @@ export function SequencePage({
       .catch((error: unknown) => {
         if (root !== projectRootRef.current) return;
         setExportConflict(error instanceof Error ? error.message : "导出检查失败");
-        setSaveError(error instanceof ApiError ? toErrorView(error) : null);
+      })
+      .finally(() => {
+        if (root === projectRootRef.current) {
+          exportStartingRef.current = false;
+          setExportStarting(false);
+        }
       });
+  };
+
+  const handleCancelExport = async (taskId: string): Promise<void> => {
+    if (cancellingExport) return;
+    const root = projectRootRef.current;
+    setCancellingExport(true);
+    setCancelExportError(null);
+    try {
+      await desktopClient.cancelTask(taskId);
+    } catch (error: unknown) {
+      if (root === projectRootRef.current) {
+        setCancelExportError(error instanceof Error ? error.message : "取消导出失败，请重试");
+      }
+    } finally {
+      if (root === projectRootRef.current) {
+        setCancellingExport(false);
+      }
+    }
   };
 
   const displayNameOf = (shotId: string, draftRelPath: string | null): string => {
@@ -1341,8 +1373,7 @@ export function SequencePage({
   };
 
   const confirmedReady = !loading && saveState === "idle" && !dirty && view?.sequenceFingerprint != null;
-  const exportBlocked = isReadOnly || loading || snapshot.usages.length === 0 || dirty || !view?.sequenceFingerprint || saveState !== "idle";
-  const exportTask = exportTrackedTask;
+  const exportBlocked = isReadOnly || loading || snapshot.usages.length === 0 || dirty || !view?.sequenceFingerprint || saveState !== "idle" || exportInFlight;
   const receipt = (exportTask !== null && exportTask.state === "finished" ? readExportSummary(exportTask) : null) as ExportSummaryWithV2 | null;
   const exportFailure = exportTask !== null && exportTask.state === "finished" && exportTask.result !== undefined && !exportTask.result.ok ? exportTask.result.error : null;
 
@@ -1427,10 +1458,13 @@ export function SequencePage({
   const statusText = saveError !== null ? "保存出错" : saveState === "saving" ? "保存中…" : dirty ? "待保存" : "已保存";
 
   const startTreeExport = async (): Promise<void> => {
-    if (isReadOnly || quickExportBusy || saveState !== "idle" || loading || availableShots.length === 0) return;
+    if (isReadOnly || quickExportBusy || exportStartingRef.current || (exportTask !== null && exportTask.state !== "finished") || saveState !== "idle" || loading || availableShots.length === 0) return;
     const root = projectRootRef.current;
+    exportStartingRef.current = true;
+    setExportStarting(true);
     setQuickExportBusy(true);
     setExportConflict(null);
+    setCancelExportError(null);
     setSaveError(null);
     try {
       const usages: SequenceUsagePutPayload[] = availableShots.map((shot, idx) => ({
@@ -1441,12 +1475,20 @@ export function SequencePage({
         audioEnabled: true,
         audioVolume: 1,
       }));
-      const savedView = await deliveryClient.putSequenceV2({
-        usages,
-        subtitles: snapshot.subtitles,
-        audioTracksExtension: audioExtension,
-        expectedSequenceFingerprint: view?.sequenceFingerprint ?? null,
-      });
+      let savedView: SequenceTableView;
+      try {
+        savedView = await deliveryClient.putSequenceV2({
+          usages,
+          subtitles: snapshot.subtitles,
+          audioTracksExtension: audioExtension,
+          expectedSequenceFingerprint: view?.sequenceFingerprint ?? null,
+        });
+      } catch (error: unknown) {
+        if (root !== projectRootRef.current) return;
+        setExportConflict(error instanceof Error ? error.message : "按内容树生成顺序并导出失败");
+        setSaveError(error instanceof ApiError ? toErrorView(error) : null);
+        return;
+      }
       if (root !== projectRootRef.current) return;
       const savedSnap: EditorSnapshot = {
         usages: (savedView.usages ?? savedView.segments).map(draftUsageOf),
@@ -1460,21 +1502,26 @@ export function SequencePage({
         setExportConflict("顺序表尚未保存，请先保存后再导出");
         return;
       }
-      const taskView = await deliveryClient.triggerExportV2({
-        sequenceFingerprint: savedView.sequenceFingerprint,
-        routes: routeSelection.routes,
-        missingStrategy: routeSelection.missingStrategy,
-        burnSubtitles: routeSelection.burnSubtitles,
-        ...(routeSelection.ffmpegPath.trim() ? { ffmpegPath: routeSelection.ffmpegPath.trim() } : {}),
-      });
-      if (root !== projectRootRef.current) return;
-      exportTracked.start(taskView);
-    } catch (error: unknown) {
-      if (root !== projectRootRef.current) return;
-      setExportConflict(error instanceof Error ? error.message : "按内容树生成顺序并导出失败");
-      setSaveError(error instanceof ApiError ? toErrorView(error) : null);
+      try {
+        const taskView = await deliveryClient.triggerExportV2({
+          sequenceFingerprint: savedView.sequenceFingerprint,
+          routes: routeSelection.routes,
+          missingStrategy: routeSelection.missingStrategy,
+          burnSubtitles: routeSelection.burnSubtitles,
+          ...(routeSelection.ffmpegPath.trim() ? { ffmpegPath: routeSelection.ffmpegPath.trim() } : {}),
+        });
+        if (root !== projectRootRef.current) return;
+        exportTracked.start(taskView);
+      } catch (error: unknown) {
+        if (root !== projectRootRef.current) return;
+        setExportConflict(error instanceof Error ? error.message : "导出检查失败");
+      }
     } finally {
-      if (root === projectRootRef.current) setQuickExportBusy(false);
+      if (root === projectRootRef.current) {
+        exportStartingRef.current = false;
+        setExportStarting(false);
+        setQuickExportBusy(false);
+      }
     }
   };
 
@@ -1498,6 +1545,7 @@ export function SequencePage({
   const handleToggleRoughCut = async (nextEnabled: boolean): Promise<void> => {
     if (isReadOnly || roughCutToggleBusy) return;
     if (!nextEnabled && (dirty || draftInvalid)) {
+      setRoughCutConfigExternallyDisabled(false);
       setRoughCutDisableConfirm(true);
       return;
     }
@@ -1614,7 +1662,7 @@ export function SequencePage({
               </p>
               <Button
                 data-testid="sequence-populate-export"
-                disabled={isReadOnly || quickExportBusy || loading || saveState !== "idle"}
+                disabled={isReadOnly || quickExportBusy || exportInFlight || loading || saveState !== "idle"}
                 onClick={() => void startTreeExport()}
                 size="sm"
                 variant="default"
@@ -1637,9 +1685,20 @@ export function SequencePage({
         <div className="space-y-1.5 rounded border border-dashed border-[var(--wb-hairline-strong)] p-2" data-testid="export-progress">
           <StagePips stages={exportTask.stages} />
           {exportTask.progressHint !== undefined && <p className="text-[11px] text-[var(--wb-ink-2)]" data-testid="export-progress-hint">{exportTask.progressHint}</p>}
-          <Button variant="outline" size="sm" onClick={() => void desktopClient.cancelTask(exportTask.id).catch(() => undefined)} data-testid="export-cancel">
-            取消导出
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={cancellingExport}
+            onClick={() => void handleCancelExport(exportTask.id)}
+            data-testid="export-cancel"
+          >
+            {cancellingExport ? "取消中…" : "取消导出"}
           </Button>
+          {cancelExportError !== null && (
+            <p className="text-[11.5px] text-[var(--wb-danger)]" role="alert" data-testid="export-cancel-error">
+              {cancelExportError}
+            </p>
+          )}
         </div>
       )}
 
@@ -2105,6 +2164,13 @@ export function SequencePage({
               <AbVideoPlayer
                 aspectRatio={aspectRatio}
                 fps={fps}
+                {...(canEdit
+                  ? {
+                      onActiveFitOverrideChange: (usageId: string, fitMode: SequenceFitMode) => {
+                        patchUsage(usageId, { fitModeOverride: fitMode });
+                      },
+                    }
+                  : {})}
                 onPlayheadChange={setPlayheadSeconds}
                 playheadSeconds={playheadSeconds}
                 projectRoot={summary.projectRoot}
@@ -2324,6 +2390,23 @@ export function SequencePage({
               const rect = e.currentTarget.getBoundingClientRect();
               const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
               setPlayheadSeconds(Number((ratio * totalDurationSeconds).toFixed(3)));
+            }}
+            onKeyDown={(e) => {
+              if (isImeComposing(e) || totalDurationSeconds <= 0) return;
+              const step = e.shiftKey ? 5 : 1;
+              if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                setPlayheadSeconds(Math.max(0, Number((playheadSeconds - step).toFixed(3))));
+              } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                setPlayheadSeconds(Math.min(totalDurationSeconds, Number((playheadSeconds + step).toFixed(3))));
+              } else if (e.key === "Home") {
+                e.preventDefault();
+                setPlayheadSeconds(0);
+              } else if (e.key === "End") {
+                e.preventDefault();
+                setPlayheadSeconds(Number(totalDurationSeconds.toFixed(3)));
+              }
             }}
             role="slider"
             aria-label="时间标尺定位"
@@ -2593,26 +2676,34 @@ export function SequencePage({
         <div
           className="wb-modal-backdrop"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setRoughCutDisableConfirm(false);
+            if (!roughCutConfigExternallyDisabled && e.target === e.currentTarget) setRoughCutDisableConfirm(false);
           }}
         >
           <FocusTrapDialog
             className="wb-dialog w-full max-w-md p-5"
             label="关闭内置粗剪确认"
-            onClose={() => setRoughCutDisableConfirm(false)}
+            onClose={() => {
+              if (!roughCutConfigExternallyDisabled) setRoughCutDisableConfirm(false);
+            }}
             testId="roughcut-disable-dialog"
           >
           <div className="space-y-3">
             <h2 className="text-body-md font-medium">时间线有未保存改动</h2>
             <p className="text-body-sm text-ink-secondary">
-              {draftInvalid
-                ? "当前片段入出点有误，切换前需先修正或放弃改动"
-                : "切换前是否保存当前顺序？"}
+              {roughCutConfigExternallyDisabled
+                ? draftInvalid
+                  ? "项目配置已关闭内置粗剪，且当前片段入出点有误，请放弃草稿以同步切换。"
+                  : "项目配置已关闭内置粗剪，请选择保存草稿并切换或放弃草稿并切换。"
+                : draftInvalid
+                  ? "当前片段入出点有误，切换前需先修正或放弃改动"
+                  : "切换前是否保存当前顺序？"}
             </p>
             <div className="flex flex-wrap justify-end gap-2">
-              <Button data-testid="roughcut-disable-cancel" onClick={() => setRoughCutDisableConfirm(false)} size="sm" variant="outline">
-                留在此页
-              </Button>
+              {!roughCutConfigExternallyDisabled && (
+                <Button data-testid="roughcut-disable-cancel" onClick={() => setRoughCutDisableConfirm(false)} size="sm" variant="outline">
+                  留在此页
+                </Button>
+              )}
               <Button
                 data-testid="roughcut-disable-discard"
                 onClick={() => {
@@ -2621,12 +2712,18 @@ export function SequencePage({
                   syncHistoryFlags();
                   discardChanges();
                   setRoughCutDisableConfirm(false);
-                  void commitRoughCutMode(false);
+                  if (roughCutConfigExternallyDisabled) {
+                    setRoughCutConfigExternallyDisabled(false);
+                    setRoughCutEnabled(false);
+                    void reloadEdlChecklist();
+                  } else {
+                    void commitRoughCutMode(false);
+                  }
                 }}
                 size="sm"
                 variant="destructive"
               >
-                不保存
+                {roughCutConfigExternallyDisabled ? "放弃草稿并切换" : "不保存"}
               </Button>
               <Button
                 data-testid="roughcut-disable-save"
@@ -2635,13 +2732,19 @@ export function SequencePage({
                   void commitSave(snapshot).then((ok) => {
                     if (!ok) return;
                     setRoughCutDisableConfirm(false);
-                    void commitRoughCutMode(false);
+                    if (roughCutConfigExternallyDisabled) {
+                      setRoughCutConfigExternallyDisabled(false);
+                      setRoughCutEnabled(false);
+                      void reloadEdlChecklist();
+                    } else {
+                      void commitRoughCutMode(false);
+                    }
                   });
                 }}
                 size="sm"
                 variant="default"
               >
-                保存离开
+                {roughCutConfigExternallyDisabled ? "保存草稿并切换" : "保存离开"}
               </Button>
             </div>
           </div>

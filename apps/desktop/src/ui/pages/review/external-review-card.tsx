@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Archive, Check, CheckCircle2, ClipboardCopy, Eye, MessageSquarePlus, RotateCcw } from "lucide-react";
 
 import { ApiError } from "../../lib/api-client.js";
+import { isImeComposing } from "../../lib/keyboard-guards.js";
 import {
   friendlyObjectLabelFromRelPath,
   friendlyStepNameFromRelPath,
@@ -15,11 +16,17 @@ import { useWriteMode } from "../../lib/shell-status.js";
 import { shortTime } from "../../lib/task-format.js";
 import { FieldDiffView, isTechnicalFingerprintLabel } from "./field-diff.js";
 
+export interface ExternalToolbarState {
+  busy: boolean;
+  canKeepAll: boolean;
+}
+
 export interface ExternalReviewCardProps {
   batch: ExternalReviewBatch;
   readOnly?: boolean;
   writeModeReadOnly?: boolean;
   adoptSignal?: number;
+  onToolbarState?: (state: ExternalToolbarState) => void;
   onPeekTarget?: (targetKey: string, batchId?: string) => void;
   onBatchUpdated?: (
     action: "kept" | "reverted" | "dismissed" | "annotated",
@@ -124,6 +131,7 @@ export function ExternalReviewCard({
   readOnly = false,
   writeModeReadOnly = false,
   adoptSignal,
+  onToolbarState,
   onPeekTarget,
   onBatchUpdated,
   showTechFingerprint = false,
@@ -322,6 +330,17 @@ export function ExternalReviewCard({
       }
     }
   }, [adoptSignal, isPending]);
+
+  const busyNow = busyAction !== null;
+  const canKeepAll = isPending && !busyNow && unresolvedFiles.length > 0;
+  const toolbarSig = `${busyNow ? 1 : 0}:${canKeepAll ? 1 : 0}`;
+  const lastToolbarSigRef = useRef("");
+  useEffect(() => {
+    if (!onToolbarState) return;
+    if (lastToolbarSigRef.current === toolbarSig) return;
+    lastToolbarSigRef.current = toolbarSig;
+    onToolbarState({ busy: busyNow, canKeepAll });
+  }, [onToolbarState, toolbarSig, busyNow, canKeepAll]);
 
   const primaryRelPath = batch.files[0]?.relPath;
   const primaryPeekTarget = primaryRelPath ? guessPeekTargetFromRelPath(primaryRelPath) : "doc:core";
@@ -665,6 +684,12 @@ export function ExternalReviewCard({
                     className="comment-input"
                     value={instruction}
                     onChange={(e) => setInstruction(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter" || e.shiftKey || isImeComposing(e)) return;
+                      if (busyAction !== null || instruction.trim().length === 0 || !targetFile) return;
+                      e.preventDefault();
+                      void handleAnnotateSubmit();
+                    }}
                     placeholder="输入修改意见…"
                     aria-label="修改意见"
                     data-testid="external-annotate-input"

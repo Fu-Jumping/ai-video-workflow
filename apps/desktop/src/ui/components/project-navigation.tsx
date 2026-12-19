@@ -31,6 +31,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 
 import { ApiError, desktopClient } from "../lib/api-client.js";
 import { getDesktopBridge } from "../lib/desktop.js";
+import { errorGuidance } from "../lib/error-guidance.js";
 import { hasUnsavedChanges, subscribeUnsavedChanges } from "../lib/hot-exit-stash.js";
 import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
 import { formatOpenedAt, getRecentProjects, subscribeRecentProjects } from "../lib/recent-projects.js";
@@ -335,7 +336,16 @@ function AppTitlebar({
   const [revealError, setRevealError] = useState<string | null>(null);
   const projectMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const recentMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const mountedRef = useRef(true);
+  const quickOpenSeqRef = useRef(0);
   const canReveal = typeof window !== "undefined" && typeof window.desktop?.revealProject === "function";
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!projectMenuOpen && !recentMenuOpen) return;
@@ -383,14 +393,24 @@ function AppTitlebar({
     setQuickError(null);
   }, [current, summary?.projectRoot]);
 
+  const formatNavigationError = (error: unknown): string => {
+    if (error instanceof ApiError) {
+      const guidance = errorGuidance(error.code);
+      return error.message ? `${guidance.title}：${error.message}` : `${guidance.title}：${guidance.advice}`;
+    }
+    return error instanceof Error ? error.message : String(error);
+  };
+
   const quickOpen = (projectRoot: string): void => {
     if (openingPath !== null) return;
     setQuickError(null);
     const immediate = requestWorkspaceNavigation(() => {
+      const seq = ++quickOpenSeqRef.current;
       setOpeningPath(projectRoot);
       void (async () => {
         try {
           const opened = await desktopClient.openProject(projectRoot);
+          if (!mountedRef.current || seq !== quickOpenSeqRef.current) return;
           setProjectMenuOpen(false);
           setRecentMenuOpen(false);
           // 先同步切路由至 overview，再提交新项目摘要并复位工作流步骤记忆，避免旧项目步骤在帧间回写新项目。
@@ -399,9 +419,12 @@ function AppTitlebar({
           navigate("overview", {}, { skipGuards: true });
           setOpenSummary(opened);
         } catch (error: unknown) {
-          setQuickError(error instanceof ApiError ? error.message : String(error));
+          if (!mountedRef.current || seq !== quickOpenSeqRef.current) return;
+          setQuickError(formatNavigationError(error));
         } finally {
-          setOpeningPath(null);
+          if (mountedRef.current && seq === quickOpenSeqRef.current) {
+            setOpeningPath(null);
+          }
         }
       })();
     });
@@ -415,9 +438,11 @@ function AppTitlebar({
     setRevealError(null);
     try {
       const revealed = await getDesktopBridge().revealProject();
+      if (!mountedRef.current) return;
       if (!revealed) setRevealError("无法打开目录：项目未打开或文件夹已移动");
     } catch (error: unknown) {
-      setRevealError(error instanceof Error ? error.message : String(error));
+      if (!mountedRef.current) return;
+      setRevealError(formatNavigationError(error));
     }
   };
 

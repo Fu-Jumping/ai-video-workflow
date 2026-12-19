@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { Button } from "../../components/ui/button.js";
+import { isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import type { SequenceFitMode, SequenceSegmentView, SequenceSubtitleView } from "../../lib/delivery-client.js";
 
@@ -58,10 +59,6 @@ type RvfVideoElement = HTMLVideoElement & {
   cancelVideoFrameCallback?: (handle: number) => void;
 };
 
-function isImeComposing(event: { isComposing?: boolean; keyCode?: number }): boolean {
-  return Boolean(event.isComposing || event.keyCode === 229);
-}
-
 export function AbVideoPlayer({
   projectRoot,
   segments,
@@ -70,6 +67,7 @@ export function AbVideoPlayer({
   aspectRatio = "16:9",
   playheadSeconds,
   onPlayheadChange,
+  onActiveFitOverrideChange,
 }: {
   projectRoot: string;
   segments: SequenceSegmentView[];
@@ -78,6 +76,7 @@ export function AbVideoPlayer({
   aspectRatio?: string;
   playheadSeconds?: number;
   onPlayheadChange?: (seconds: number) => void;
+  onActiveFitOverrideChange?: (usageId: string, fitMode: SequenceFitMode) => void;
 }) {
   const { windows, totalDurationSeconds } = useMemo(() => buildTimelineWindows(segments), [segments]);
   const [internalTime, setInternalTime] = useState(0);
@@ -110,6 +109,14 @@ export function AbVideoPlayer({
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const lightboxTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const wasLightboxOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (wasLightboxOpenRef.current && !lightboxOpen) {
+      lightboxTriggerRef.current?.focus();
+    }
+    wasLightboxOpenRef.current = lightboxOpen;
+  }, [lightboxOpen]);
 
   const togglePlay = useCallback(() => {
     if (totalDurationRef.current <= 0) return;
@@ -492,9 +499,31 @@ export function AbVideoPlayer({
             {loopEnabled ? "循环" : "单遍"}
           </Button>
           <Button
+            aria-label={
+              activeSeg?.fitModeOverride != null
+                ? onActiveFitOverrideChange
+                  ? `切换本段画面适配（当前${activeFit === "cover" ? "铺满" : "留边"}）`
+                  : "画面适配（当前片段已单独设置）"
+                : `切换画面适配（当前${activeFit === "cover" ? "铺满" : "留边"}）`
+            }
             data-testid="player-fit-toggle"
-            onClick={() => setGlobalFit((prev) => (prev === "contain" ? "cover" : "contain"))}
+            disabled={activeSeg?.fitModeOverride != null && !onActiveFitOverrideChange}
+            onClick={() => {
+              const nextFit: SequenceFitMode = activeFit === "cover" ? "contain" : "cover";
+              if (activeSeg?.fitModeOverride != null) {
+                if (onActiveFitOverrideChange) onActiveFitOverrideChange(activeSeg.usageId, nextFit);
+                return;
+              }
+              setGlobalFit((prev) => (prev === "contain" ? "cover" : "contain"));
+            }}
             size="sm"
+            title={
+              activeSeg?.fitModeOverride != null
+                ? onActiveFitOverrideChange
+                  ? "本段已单独设置画面适配，点击同步切换本段"
+                  : "本段已单独设置画面适配"
+                : "切换预览画面适配"
+            }
             variant="outline"
           >
             {activeFit === "cover" ? "铺满" : "留边"}

@@ -1356,6 +1356,8 @@ export function SettingsPage({
   const [diagError, setDiagError] = useState<string | null>(null);
   const diagAttemptedRef = useRef(false);
   const [aboutInfo, setAboutInfo] = useState<AboutInfoView | null>(null);
+  const [aboutError, setAboutError] = useState<string | null>(null);
+  const [aboutLoading, setAboutLoading] = useState(false);
   const aboutAttemptedRef = useRef(false);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
@@ -1379,6 +1381,7 @@ export function SettingsPage({
   const inFlightRef = useRef<Set<Promise<boolean>>>(new Set());
   const persistSeqRef = useRef(0);
   const viewReadSeqRef = useRef(0);
+  const aboutSeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1425,16 +1428,16 @@ export function SettingsPage({
         if (!mountedRef.current) return true;
         if (isLatest) {
           absorbView(saved);
+          broadcastViewUpdated(saved);
+          setError(null);
         }
-        broadcastViewUpdated(saved);
         if (patch.generationExtension !== undefined) {
           notifyGenerationExtensionChanged();
         }
-        setError(null);
         return true;
       } catch (cause: unknown) {
         isLatest = seq === persistSeqRef.current;
-        if (mountedRef.current) {
+        if (mountedRef.current && isLatest) {
           setError(`保存没有成功：${toMessage(cause)}`);
         }
         return false;
@@ -1565,12 +1568,19 @@ export function SettingsPage({
   };
 
   const loadAboutInfo = useCallback(async (): Promise<void> => {
+    const seq = ++aboutSeqRef.current;
+    setAboutLoading(true);
+    setAboutError(null);
     try {
       const info = await desktopClient.getAboutInfo();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || seq !== aboutSeqRef.current) return;
       setAboutInfo(info);
-    } catch {
-      // 旧测试桩未挂载 /api/settings/about 时保留静态法定文案，不打断诊断预览与导出。
+      setAboutError(null);
+    } catch (cause: unknown) {
+      if (!mountedRef.current || seq !== aboutSeqRef.current) return;
+      setAboutError(toMessage(cause) || "环境信息检测失败");
+    } finally {
+      if (mountedRef.current && seq === aboutSeqRef.current) setAboutLoading(false);
     }
   }, []);
 
@@ -1635,10 +1645,11 @@ export function SettingsPage({
   const handlePickExternalFfmpeg = async (): Promise<void> => {
     setFfmpegActionMessage(null);
     try {
+      const isWindows = typeof navigator !== "undefined" && /win/i.test(navigator.platform || navigator.userAgent);
       const picked = await getDesktopBridge().selectFiles({
-        title: "选择本地 ffmpeg.exe",
+        title: isWindows ? "选择本地 ffmpeg.exe" : "选择本地 ffmpeg",
         multiple: false,
-        filters: [{ name: "FFmpeg 可执行文件", extensions: ["exe"] }],
+        ...(isWindows ? { filters: [{ name: "FFmpeg 可执行文件", extensions: ["exe"] }] } : {}),
       });
       const first = picked[0]?.trim();
       if (!first) return;
@@ -1919,9 +1930,26 @@ export function SettingsPage({
           >
             {aboutInfo?.ffmpegNotice ?? OFFICIAL_FFMPEG_NOTICE}
           </p>
-          {updateResult !== null && (
-            <div className="rounded bg-[var(--wb-input-bg)] p-2.5 text-xs space-y-2" data-testid="about-update-result">
+          {!updateBusy && updateResult !== null && (
+            <div
+              className={
+                updateResult.ok
+                  ? "rounded bg-[var(--wb-input-bg)] p-2.5 text-xs space-y-2"
+                  : "rounded border border-[var(--wb-danger)]/40 bg-[var(--diff-del-bg)] p-2.5 text-xs text-[var(--wb-danger)] space-y-2"
+              }
+              data-ok={updateResult.ok ? "true" : "false"}
+              data-testid="about-update-result"
+              role={updateResult.ok ? "status" : "alert"}
+            >
               <p>{updateResult.message}</p>
+              {updateResult.releaseNotes && updateResult.releaseNotes.trim().length > 0 && (
+                <pre
+                  className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/15 p-2 text-[11px] text-[var(--wb-ink-2)]"
+                  data-testid="about-update-notes"
+                >
+                  {updateResult.releaseNotes}
+                </pre>
+              )}
               {updateResult.hasUpdate && updateResult.downloadUrl && (
                 <button
                   type="button"
@@ -1963,27 +1991,55 @@ export function SettingsPage({
               <Info aria-hidden size={14} />
               <h3 className="text-xs font-semibold">本地 FFmpeg</h3>
             </div>
-            <span
-              className="text-[11px] text-[var(--wb-ink-2)]"
-              data-testid="about-ffmpeg-mode"
-            >
-              {ffmpegStatus?.mode === "external-configured"
-                ? "外部 FFmpeg"
-                : ffmpegStatus?.mode === "bundled-lgpl"
-                  ? effectiveExternalFfmpeg
-                    ? "已降级内置 LGPL 版（外部路径无效）"
-                    : "内置 LGPL 版"
-                  : ffmpegStatus?.mode === "external-env"
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="text-[11px] text-[var(--wb-ink-2)]"
+                data-testid="about-ffmpeg-mode"
+              >
+                {ffmpegStatus?.mode === "external-configured"
+                  ? "外部 FFmpeg"
+                  : ffmpegStatus?.mode === "bundled-lgpl"
                     ? effectiveExternalFfmpeg
-                      ? "已降级环境变量 FFmpeg（外部路径无效）"
-                      : "环境变量 FFmpeg"
-                    : ffmpegStatus?.mode === "missing"
+                      ? "已改用内置组件（自选路径无效）"
+                      : "内置 LGPL 版"
+                    : ffmpegStatus?.mode === "external-env"
                       ? effectiveExternalFfmpeg
-                        ? "外部路径无效 · 未检测到 FFmpeg"
-                        : "未检测到内置版"
-                      : "检测中…"}
-            </span>
+                        ? "已改用系统工具（自选路径无效）"
+                        : "环境变量 FFmpeg"
+                      : ffmpegStatus?.mode === "missing"
+                        ? effectiveExternalFfmpeg
+                          ? "自选路径无效 · 未检测到 FFmpeg"
+                          : "未检测到内置版"
+                        : aboutError !== null && !aboutLoading
+                          ? "检测失败"
+                          : "检测中…"}
+              </span>
+              {ffmpegStatus && (
+                <span
+                  className={ffmpegStatus.fontsAvailable ? "text-[11px] text-[var(--wb-ok)]" : "text-[11px] text-[var(--wb-warn)]"}
+                  data-testid="about-ffmpeg-fonts"
+                >
+                  {`中文字幕字体：${ffmpegStatus.fontsAvailable ? "已就绪" : "未检测到"}`}
+                </span>
+              )}
+              {aboutError !== null && !aboutLoading && (
+                <button
+                  type="button"
+                  className="settings-btn settings-btn--ghost inline-flex items-center gap-1"
+                  data-testid="about-info-retry"
+                  onClick={() => void loadAboutInfo()}
+                >
+                  <RefreshCw aria-hidden size={12} />
+                  <span>重试检测</span>
+                </button>
+              )}
+            </div>
           </div>
+          {aboutError !== null && !aboutLoading && (
+            <p className="text-xs text-[var(--wb-danger)]" role="alert" data-testid="about-info-error">
+              {`环境信息检测失败：${aboutError}`}
+            </p>
+          )}
           <label className="settings-field">
             <span>外部 FFmpeg 路径</span>
             <input

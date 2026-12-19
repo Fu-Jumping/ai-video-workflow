@@ -1751,8 +1751,8 @@ export function ImagesWorkspace({
   const isZeroKeyframeShot = activeShot.keyframes.length === 0 || !activeKf || !draft;
   const recheckList = activeKf?.recheckReasons ?? activeShot.recheckReasons ?? [];
   const syncBadge = syncBadgeText(activeKf?.syncState ?? "auto");
-  const readyShotCount = workspace.shots.filter((shot) =>
-    shot.keyframes.length > 0 &&
+  const keyframeShots = workspace.shots.filter((shot) => shot.keyframes.length > 0);
+  const readyShotCount = keyframeShots.filter((shot) =>
     shot.keyframes.every((k) => k.candidates.some((c) => c.selected && c.humanState === "accepted")),
   ).length;
   const activeShotIndex = workspace.shots.findIndex((s) => s.shotId === activeShot.shotId);
@@ -1799,7 +1799,7 @@ export function ImagesWorkspace({
             {isLeftVisible ? <PanelLeftClose size={14} aria-hidden /> : <PanelLeftOpen size={14} aria-hidden />}
           </button>
           <h2 className="toolbar-section-title">第 4 步 图片</h2>
-          <span className="m4-toolbar-meta">{`${readyShotCount} / ${workspace.shots.length} 镜`}</span>
+          <span className="m4-toolbar-meta">{`${readyShotCount} / ${keyframeShots.length} 镜`}</span>
           {!isZeroKeyframeShot && (
             <span className={syncBadge.tone} data-testid="step4-sync-badge">
               {syncBadge.text}
@@ -2021,15 +2021,13 @@ export function ImagesWorkspace({
                                       ? "待重看"
                                       : hasConflict
                                         ? "有冲突"
-                                        : shotZeroKf && workspace.keyframeMode === "skip"
+                                        : shotZeroKf
                                           ? "跳过"
-                                          : shotZeroKf && workspace.keyframeMode === "on_demand"
-                                            ? "按需"
-                                            : allAccepted
-                                              ? "就绪"
-                                              : hasAnyPicked
-                                                ? "已选"
-                                                : "待补";
+                                          : allAccepted
+                                            ? "就绪"
+                                            : hasAnyPicked
+                                              ? "已选"
+                                              : "待补";
                                     const metaTone = hasRecheck || hasConflict
                                       ? "wb-tree-meta--warn"
                                       : allAccepted
@@ -2449,7 +2447,12 @@ export function ImagesWorkspace({
                     <Button
                       size="sm"
                       variant="outline"
-                      title="复制提示词"
+                      disabled={promptLang === "en" && draft.platform !== "midjourney" && enPreviewPrompt.trim().length === 0}
+                      title={
+                        promptLang === "en" && draft.platform !== "midjourney" && enPreviewPrompt.trim().length === 0
+                          ? "当前暂无可复制的英文参数"
+                          : "复制提示词"
+                      }
                       aria-label="复制提示词"
                       data-testid="step4-copy-prompt"
                       onClick={() => {
@@ -2865,7 +2868,10 @@ export function ImagesWorkspace({
                         type="button"
                         data-nav-item="preview-zoom"
                         onClick={() => {
-                          if (lightboxItems.length > 0) setLightboxState({ items: lightboxItems, initialIndex: 0 });
+                          if (lightboxItems.length > 0) {
+                            const pickedIndex = lightboxItems.findIndex((item) => item.src === pickedCandidateUrl);
+                            setLightboxState({ items: lightboxItems, initialIndex: pickedIndex >= 0 ? pickedIndex : 0 });
+                          }
                         }}
                         className="relative aspect-video w-full cursor-pointer border-0 bg-transparent p-0"
                         aria-label="放大预览关键帧"
