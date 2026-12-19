@@ -115,8 +115,8 @@ function buildIdDisplayMap(snapshot: ProjectSnapshot): Map<string, string> {
     }
   }
   for (const shot of snapshot.shots) {
-    const sMatch = shot.shotId.match(/(\d+)/u);
-    const sBase = sMatch ? `第 ${Number(sMatch[1])} 镜` : "镜头";
+    const sMatch = shot.shotId.match(/(\d+)([a-z]?)$/iu);
+    const sBase = sMatch ? `第 ${Number(sMatch[1])}${(sMatch[2] ?? "").toLowerCase()} 镜` : "镜头";
     const safeShotName = shot.displayName ? sanitizeCreatorText(shot.displayName) : "";
     map.set(shot.shotId.toLowerCase(), safeShotName ? `${sBase} · ${safeShotName}` : sBase);
   }
@@ -146,11 +146,11 @@ export function sanitizeCreatorText(raw: string, snapshot?: ProjectSnapshot): st
       const mapped = idMap.get(full.toLowerCase());
       if (mapped) return mapped;
       const lower = String(prefix).toLowerCase();
-      const numMatch = String(suffix).match(/^(\d+)$/u);
-      const num = numMatch ? Number(numMatch[1]) : null;
-      if (lower === "shot") return num !== null ? `第 ${num} 镜` : "对应镜头";
-      if (lower === "scn" || lower === "scene") return num !== null ? `第 ${num} 场` : "对应场次";
-      if (lower === "grp" || lower === "group") return num !== null ? `第 ${num} 组` : "对应镜头组";
+      const numMatch = String(suffix).match(/^(\d+)([a-z]?)$/iu);
+      const numLabel = numMatch ? `${Number(numMatch[1])}${(numMatch[2] ?? "").toLowerCase()}` : null;
+      if (lower === "shot") return numLabel !== null ? `第 ${numLabel} 镜` : "对应镜头";
+      if (lower === "scn" || lower === "scene") return numMatch && !numMatch[2] ? `第 ${Number(numMatch[1])} 场` : "对应场次";
+      if (lower === "grp" || lower === "group") return numMatch && !numMatch[2] ? `第 ${Number(numMatch[1])} 组` : "对应镜头组";
       if (lower === "chr") return "角色设定";
       if (lower === "style" || lower === "sty") return "视觉风格";
       if (lower === "sta") return "角色状态";
@@ -284,8 +284,8 @@ export function friendlyTargetDescriptor(
 }
 
 function friendlyNumLabel(id: string, unit: "场" | "组" | "镜"): string {
-  const m = id.match(/(\d+)/u);
-  return m ? `第 ${Number(m[1])} ${unit}` : unit;
+  const m = id.match(/(\d+)([a-z]?)$/iu);
+  return m ? `第 ${Number(m[1])}${(m[2] ?? "").toLowerCase()} ${unit}` : unit;
 }
 
 const SENSITIVE_FILE_SUFFIX_RE = /\.(?:key|pem|p12|pfx|crt|der|jks|secret|credentials?)$/iu;
@@ -335,7 +335,10 @@ async function validateSafeProjectReadPath(
   if (!realRoot || !realTarget) {
     return { ok: false, blocked: linkStat.isSymbolicLink() };
   }
-  if (realTarget !== realRoot && !realTarget.startsWith(realRoot + path.sep)) {
+  const cmpRoot = process.platform === "win32" ? path.resolve(realRoot).toLowerCase() : path.resolve(realRoot);
+  const cmpTarget = process.platform === "win32" ? path.resolve(realTarget).toLowerCase() : path.resolve(realTarget);
+  const relCheck = path.relative(cmpRoot, cmpTarget);
+  if (relCheck === ".." || relCheck.startsWith(`..${path.sep}`) || path.isAbsolute(relCheck)) {
     return { ok: false, blocked: true };
   }
   const realRel = normalizeSlashes(path.relative(realRoot, realTarget));
@@ -493,13 +496,14 @@ export function parseMarkdownSections(
 
 function findMatchingShot(snapshot: ProjectSnapshot, rawId: string): ShotMaterial | undefined {
   const targetLower = rawId.trim().toLowerCase();
-  const numMatch = targetLower.match(/(\d+)$/u);
+  const numMatch = targetLower.match(/(\d+)([a-z]?)$/iu);
   const num = numMatch ? Number(numMatch[1]) : null;
+  const suffix = numMatch ? (numMatch[2] ?? "").toLowerCase() : "";
   return snapshot.shots.find((shot) => {
     if (shot.shotId.toLowerCase() === targetLower) return true;
     if (num !== null) {
-      const sNum = shot.shotId.match(/(\d+)$/u);
-      if (sNum && Number(sNum[1]) === num) return true;
+      const sNum = shot.shotId.match(/(\d+)([a-z]?)$/iu);
+      if (sNum && Number(sNum[1]) === num && (sNum[2] ?? "").toLowerCase() === suffix) return true;
     }
     return false;
   });
@@ -1462,6 +1466,7 @@ export async function rebaseProposal(
           nextTargets.push({
             ...target,
             mode: "edit",
+            newText: disk,
             anchor: { oldText: disk },
             baselineSha256: sha256Of(disk),
             confirmation: { confirmed: false, at: null },

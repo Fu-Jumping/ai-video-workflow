@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath } from "node:fs/promises";
+import { readFile, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 
@@ -424,9 +424,7 @@ async function writeSettingsSnapshotUnlocked(input: {
 }): Promise<string> {
   const snapshotId = `set-${Date.now()}-${randomUUID().slice(0, 8)}`;
   const relSnapshot = path.posix.join(".avw", SNAPSHOTS_DIR_NAME, SETTINGS_SNAPSHOT_SUBDIR, `${snapshotId}.json`);
-  const dirAbs = resolveAvwSafePath(input.projectRoot, SNAPSHOTS_DIR_NAME, SETTINGS_SNAPSHOT_SUBDIR);
   const fileAbs = resolveAvwSafePath(input.projectRoot, SNAPSHOTS_DIR_NAME, SETTINGS_SNAPSHOT_SUBDIR, `${snapshotId}.json`);
-  await mkdir(dirAbs, { recursive: true });
   const payload = {
     schemaVersion: 1,
     snapshotId,
@@ -821,7 +819,10 @@ export async function readStep2SettingsWorkspace(
           materialIndex,
           mediaReview,
         );
-        const childOverview = firstMatchingFieldValue(childSpan.fields, OVERVIEW_LABELS);
+        const childOverview = firstMatchingFieldValue(
+          childSpan.fields,
+          childKind === "state" ? [...OVERVIEW_LABELS, "外观特征"] : OVERVIEW_LABELS,
+        );
         const childPrompt = firstMatchingFieldValue(childSpan.fields, PROMPT_LABELS);
         variants.push({
           entityId: childSpan.entityId,
@@ -940,34 +941,51 @@ export async function createStep2SettingEntity(
   return withProjectWriteLock(root, async () => {
     const absPath = path.join(root, spec.relPath);
     const contentBefore = await readFile(absPath, "utf8").catch(() => null);
-    const created = await createStep2SettingEntryUnlocked(root, {
-      category: input.category,
-      name: validName,
-      overview: input.overview,
-      basePrompt: input.basePrompt,
-    });
+    let created: Awaited<ReturnType<typeof createStep2SettingEntryUnlocked>>;
+    let finalSha256: string;
+    let verified = false;
+    try {
+      created = await createStep2SettingEntryUnlocked(root, {
+        category: input.category,
+        name: validName,
+        overview: input.overview,
+        basePrompt: input.basePrompt,
+        skipCascade: true,
+      });
 
-    let finalSha256 = created.sha256;
-    if (
-      (input.category === "character" && input.isMain === false)
-      || (input.category === "scene" && input.needsImage === false)
-    ) {
-      const updatedContent = await readFile(absPath, "utf8");
-      const spans = findEntitySpansInDocument(spec.relPath, absPath, updatedContent);
-      const targetSpan = spans.find((item) => item.entityId === created.entity.entityId);
-      if (targetSpan) {
-        const nextSectionLines = applyStructuredFieldUpdates(targetSpan, {
-          isMain: input.category === "character" ? input.isMain : undefined,
-          needsImage: input.category === "scene" ? input.needsImage : undefined,
-        });
-        const spliced = replaceSectionLines(targetSpan.lines, targetSpan.sectionStartIdx, targetSpan.sectionEndIdx, nextSectionLines, targetSpan.eol);
-        await atomicWriteFile(absPath, spliced, { allowedRoot: root });
-        finalSha256 = sha256Of(spliced);
+      finalSha256 = created.sha256;
+      if (
+        (input.category === "character" && input.isMain === false)
+        || (input.category === "scene" && input.needsImage === false)
+      ) {
+        const updatedContent = await readFile(absPath, "utf8");
+        const spans = findEntitySpansInDocument(spec.relPath, absPath, updatedContent);
+        const targetSpan = spans.find((item) => item.entityId === created.entity.entityId);
+        if (targetSpan) {
+          const nextSectionLines = applyStructuredFieldUpdates(targetSpan, {
+            isMain: input.category === "character" ? input.isMain : undefined,
+            needsImage: input.category === "scene" ? input.needsImage : undefined,
+          });
+          const spliced = replaceSectionLines(targetSpan.lines, targetSpan.sectionStartIdx, targetSpan.sectionEndIdx, nextSectionLines, targetSpan.eol);
+          await atomicWriteFile(absPath, spliced, { allowedRoot: root });
+          finalSha256 = sha256Of(spliced);
+        }
       }
-    }
 
-    const docsAfter = await resolveSettingDirectoryDocs(root);
-    verifyAllSettingDocsOrThrow(docsAfter, created.relPath);
+      const docsAfter = await resolveSettingDirectoryDocs(root);
+      verifyAllSettingDocsOrThrow(docsAfter, created.relPath);
+      verified = true;
+    } catch (error) {
+      if (!verified) {
+        if (contentBefore === null) {
+          await unlink(absPath).catch(() => undefined);
+        } else {
+          await atomicWriteFile(absPath, contentBefore, { allowedRoot: root }).catch(() => undefined);
+        }
+        await syncBaselineAfterDesktopWrite(root, [spec.relPath]).catch(() => undefined);
+      }
+      throw error;
+    }
     await syncBaselineAfterDesktopWrite(root, [created.relPath]);
 
     const snapshotRelPath = await writeSettingsSnapshotUnlocked({
@@ -1075,7 +1093,10 @@ function applyStructuredFieldUpdates(
       setUpdate("三视图引用", `@${effectiveName}三视图`);
     } else if (updates.isMain === false) {
       setUpdate("三视图引用", "无（配角不声明三视图）");
-    } else if (updates.name !== undefined && span.fields.some((item) => item.label === "三视图引用")) {
+    } else if (
+      updates.name !== undefined
+      && span.fields.some((item) => item.label === "三视图引用" && item.value.trim().startsWith("@"))
+    ) {
       setUpdate("三视图引用", `@${effectiveName}三视图`);
     }
   }
@@ -1092,7 +1113,10 @@ function applyStructuredFieldUpdates(
       setUpdate("场景图引用", `@${effectiveName}场景图`);
     } else if (updates.needsImage === false) {
       setUpdate("场景图引用", "无（通用空间无需独立场景图）");
-    } else if (updates.name !== undefined && span.fields.some((item) => item.label === "场景图引用")) {
+    } else if (
+      updates.name !== undefined
+      && span.fields.some((item) => item.label === "场景图引用" && item.value.trim().startsWith("@"))
+    ) {
       setUpdate("场景图引用", `@${effectiveName}场景图`);
     }
   }

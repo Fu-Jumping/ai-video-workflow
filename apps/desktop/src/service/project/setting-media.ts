@@ -2,7 +2,7 @@
  * Step 2 设定素材链：基底按人物 ID 共用，状态图按状态 ID、角度图按角度 ID 独立。
  * 只接替身任务：不发起平台调用、不下载文件、不消耗额度；选用由用户显式确认。
  */
-import { access, copyFile, mkdir, readdir, readFile, realpath } from "node:fs/promises";
+import { access, copyFile, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
@@ -590,10 +590,18 @@ export async function adoptReferenceAsSetting(
       return { ok: false, code: "media-file-missing", message: `找不到自带定妆原图：${input.sourceRelativePath}` };
     }
     const relFromRoot = path.relative(realRoot, resolvedReal);
-    if (relFromRoot === ".." || relFromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(relFromRoot)) {
-      return { ok: false, code: "media-file-missing", message: "自带定妆原图链接不能指向项目外。" };
+    if (relFromRoot === "" || relFromRoot === ".." || relFromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(relFromRoot)) {
+      return { ok: false, code: "media-file-missing", message: "自带定妆原图链接不能指向项目外或项目根目录本身。" };
     }
-    imageBytes = await readFile(resolvedReal);
+    try {
+      const info = await stat(resolvedReal);
+      if (!info.isFile()) {
+        return { ok: false, code: "media-file-missing", message: `自带定妆原图不是常规文件：${input.sourceRelativePath}` };
+      }
+      imageBytes = await readFile(resolvedReal);
+    } catch {
+      return { ok: false, code: "media-file-missing", message: `无法读取自带定妆原图：${input.sourceRelativePath}` };
+    }
     const parsedExt = path.extname(resolvedReal).toLowerCase();
     if ([".png", ".jpg", ".jpeg", ".webp"].includes(parsedExt)) extHint = parsedExt;
   } else {
@@ -615,7 +623,6 @@ export async function adoptReferenceAsSetting(
     const libRelDir = mediaLibraryDirectory(canonicalMediaObjectId(identity.objectId));
     const targetRelPosix = `${libRelDir}/${fileName}`.replaceAll("\\", "/");
     const targetAbs = path.join(projectRoot, libRelDir, fileName);
-    await mkdir(path.dirname(targetAbs), { recursive: true });
     await atomicWriteFile(targetAbs, imageBytes, { mediaKind, allowedRoot: projectRoot });
     const described = await describeMediaFile(targetAbs);
     if (described === undefined || described.bytes <= 0) {
@@ -643,7 +650,10 @@ export async function adoptReferenceAsSetting(
       displayName: previous?.displayName ?? identity.objectId,
       source: previous?.source ?? "imported",
       currentSelection: fileName,
+      ...(previous?.active_variants !== undefined ? { active_variants: previous.active_variants } : {}),
+      ...(previous?.totalCredits !== undefined ? { totalCredits: previous.totalCredits } : {}),
       candidates,
+      ...(previous?.notes !== undefined ? { notes: previous.notes } : {}),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     };

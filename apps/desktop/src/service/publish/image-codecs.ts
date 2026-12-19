@@ -1410,7 +1410,7 @@ function vp8PredictBlock(
     }
   } else {
     // TM
-    const tl = hasTop && hasLeft ? plane[(y - 1) * stride + x - 1]! : hasTop ? 129 : hasLeft ? 127 : 128;
+    const tl = !hasTop ? 127 : !hasLeft ? 129 : plane[(y - 1) * stride + x - 1]!;
     for (let r = 0; r < size; r += 1) {
       const l = hasLeft ? plane[(y + r) * stride + x - 1]! : 129;
       for (let c = 0; c < size; c += 1) {

@@ -138,6 +138,11 @@ async function readCandidates(root: string, candidates: readonly { relPath: stri
         warnings.push(`${candidate.relPath}：拒绝读取指向项目外的软链。`);
         continue;
       }
+      const relativePosix = relative.split(path.sep).join("/");
+      if (relative.length === 0 || !isFormalDocumentPath(relativePosix)) {
+        warnings.push(`${candidate.relPath}：拒绝读取非正式文档或受保护路径。`);
+        continue;
+      }
       if (!(await stat(absolute)).isFile()) { warnings.push(`${candidate.relPath}：不是可读正式文件。`); continue; }
       const content = await readFile(absolute, "utf8");
       if (content.includes("\0")) { warnings.push(`${candidate.relPath}：拒绝读取二进制内容。`); continue; }

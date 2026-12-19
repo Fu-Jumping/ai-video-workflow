@@ -189,7 +189,9 @@ export async function buildStaticPreview(projectRoot: string, source: StaticPrev
 
     const dialogue: string[] = [];
     for (const storyboard of storyboards) {
-      const content = await formalText(projectRoot, storyboard.relPath);
+      const content = shot?.document.isSingleFile
+        ? storyboard.document.raw
+        : await formalText(projectRoot, storyboard.relPath);
       const text = content === null ? null : dialogueFromDocument(content);
       if (text !== null) dialogue.push(text);
     }

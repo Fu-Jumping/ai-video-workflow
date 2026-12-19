@@ -188,7 +188,7 @@ export interface GenerationPickingQueueData {
   items: PickingQueueEntry[];
 }
 
-const RAW_OBJECT_ID_PATTERN = /(?:chr|sta|ang|scn|prop|sty|rev)-[0-9a-f]{6,}|\bshot-\d+\b|\b[0-9a-f]{24}\b/iu;
+const RAW_OBJECT_ID_PATTERN = /(?:chr|sta|ang|scn|prop|sty|rev)-[0-9a-f]{6,}|\bshot-\d+[a-z]?\b|\b[0-9a-f]{24}\b/iu;
 
 function orphanSettingFallbackLabel(category: string, purpose: string): string {
   if (category === "character") {
@@ -1004,8 +1004,8 @@ async function readBatchHistoryMeta(projectRoot: string): Promise<Map<string, { 
 }
 
 function humanShotDisplayName(shotId: string): string {
-  const matched = shotId.trim().match(/^shot-(\d+)$/iu);
-  return matched ? `镜头-${matched[1]!.padStart(3, "0")}` : shotId;
+  const matched = shotId.trim().match(/^shot-(\d+)([a-z]?)$/iu);
+  return matched ? `镜头-${matched[1]!.padStart(3, "0")}${(matched[2] ?? "").toLowerCase()}` : shotId;
 }
 
 function buildShotLabelMap(snapshot: ProjectSnapshot): Map<string, { displayName: string; sceneId?: string }> {

@@ -289,7 +289,12 @@ export function assertSafeProjectMediaReferenceSync(
   if (rootStat.isSymbolicLink()) {
     throw new SafeMediaRefError("media-ref-symlink-blocked", "项目根目录为符号链接，已拒绝读取参考媒体。", 403);
   }
-  const realRoot = realpathSync(resolvedRoot);
+  let realRoot: string;
+  try {
+    realRoot = realpathSync(resolvedRoot);
+  } catch {
+    throw new SafeMediaRefError("media-ref-missing", "项目根目录不存在或无法解析，无法校验参考媒体。", 400);
+  }
 
   let cursor = resolvedRoot;
   let targetStat: ReturnType<typeof lstatSync> | null = null;
@@ -314,20 +319,44 @@ export function assertSafeProjectMediaReferenceSync(
   if (!targetStat || !targetStat.isFile()) {
     throw new SafeMediaRefError("media-ref-not-file", `参考媒体路径不是常规文件：${relPath}`, 400);
   }
-  const realTarget = realpathSync(cursor);
+  let realTarget: string;
+  try {
+    realTarget = realpathSync(cursor);
+  } catch {
+    throw new SafeMediaRefError("media-ref-escape", `安全拦截：无法解析参考媒体真实路径：${relPath}`, 403);
+  }
   if (!isStrictlyInsideRoot(realRoot, realTarget)) {
     throw new SafeMediaRefError("media-ref-escape", `安全拦截：参考媒体解析路径越出当前项目根目录：${relPath}`, 403);
+  }
+  const realExt = path.extname(realTarget).toLowerCase();
+  if (!realExt || !allowedExtensions.has(realExt)) {
+    throw new SafeMediaRefError(
+      "media-ref-extension-invalid",
+      `不支持的参考媒体文件扩展名（${realExt || "无扩展名"}）。`,
+      400,
+    );
   }
   if (targetStat.size <= 0 || targetStat.size > maxBytes) {
     throw new SafeMediaRefError("media-ref-size-invalid", `参考媒体文件为空或超出大小上限：${relPath}`, 400);
   }
   const headerBuf = Buffer.alloc(32);
   let bytesRead = 0;
-  const fd = openSync(realTarget, "r");
+  let fd: number;
+  try {
+    fd = openSync(realTarget, "r");
+  } catch {
+    throw new SafeMediaRefError("media-ref-missing", `无法打开参考媒体文件：${relPath}`, 400);
+  }
   try {
     bytesRead = readSync(fd, headerBuf, 0, 32, 0);
+  } catch {
+    throw new SafeMediaRefError("media-ref-missing", `无法读取参考媒体文件：${relPath}`, 400);
   } finally {
-    closeSync(fd);
+    try {
+      closeSync(fd);
+    } catch {
+      // ignore close errors
+    }
   }
   if (!hasValidMediaMagicForExtension(headerBuf.subarray(0, bytesRead), ext)) {
     throw new SafeMediaRefError("media-ref-magic-invalid", `安全拦截：参考媒体文件头魔数签名与扩展名不匹配：${relPath}`, 400);

@@ -73,15 +73,16 @@ function shotContextOf(snapshot: ProjectSnapshot, material: ShotMaterial): ShotC
 /** 查询媒体状态：按镜头取快照汇总；镜头存在但没有素材记录是正常态（全零，不是错误）。 */
 function mediaStatusOf(snapshot: ProjectSnapshot, query: { shotId?: string }): MediaStatus {
   // 按镜头分组汇总（界面线扩展）：全局查询带全部镜头，单镜头查询只带该镜头。
-  const scopedSummaries =
-    query.shotId === undefined ? [...snapshot.media.byShot.entries()] : filterEntries(snapshot.media.byShot.entries(), query.shotId);
-  const byShot = scopedSummaries.map(([shotId, summary]) => ({ shotId, ...summary }));
   if (query.shotId === undefined) {
+    const byShot = [...snapshot.media.byShot.entries()].map(([shotId, summary]) => ({ shotId, ...summary }));
     return { shotId: undefined, ...snapshot.media.all, byShot };
   }
-  const scoped = snapshot.media.byShot.get(query.shotId);
+  const canonical = canonicalMediaObjectId(query.shotId);
+  const scopedSummaries = filterEntries(snapshot.media.byShot.entries(), canonical);
+  const byShot = scopedSummaries.map(([shotId, summary]) => ({ shotId, ...summary }));
+  const scoped = snapshot.media.byShot.get(canonical);
   if (scoped === undefined) {
-    if (!snapshot.shots.some((shot) => shot.shotId === query.shotId)) {
+    if (!snapshot.shots.some((shot) => canonicalMediaObjectId(shot.shotId) === canonical)) {
       throw new ShotNotFoundError(query.shotId);
     }
     return { shotId: query.shotId, totalAssets: 0, readyAssets: 0, pending: [], byShot };
