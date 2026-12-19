@@ -1,3 +1,4 @@
+import { CliUserError } from "../cli-errors.js";
 import type { LibTvPlan } from "./types.js";
 
 /**
@@ -13,27 +14,43 @@ export interface LibTvTargetSelector {
 
 function canonicalPart(value: string): Partial<Pick<LibTvTargetSelector, "group" | "shot" | "keyframe">> {
   const text = value.trim().replace(/^@/u, "");
-  const group = /^(?:镜头组|group)[-_ ]?(\d{1,4})$/iu.exec(text);
+  const group = text.match(/^(?:镜头组|group)[-_ ]?(\d{1,4})$/iu);
   if (group) return { group: "group-" + group[1]!.padStart(3, "0") };
-  const shot = /^(?:镜头|shot)[-_ ]?(\d{1,4})$/iu.exec(text);
-  if (shot) return { shot: "shot-" + shot[1]!.padStart(3, "0") };
-  const keyframe = /^(?:关键帧|keyframe)[-_ ]?(\d{1,3})$/iu.exec(text);
+  const shot = text.match(/^(?:镜头|shot)[-_ ]?(\d{1,4})([a-z])?$/iu);
+  if (shot) return { shot: "shot-" + shot[1]!.padStart(3, "0") + (shot[2] ?? "").toLowerCase() };
+  const keyframe = text.match(/^(?:关键帧|keyframe)[-_ ]?(\d{1,3})$/iu);
   if (keyframe) return { keyframe: "keyframe-" + keyframe[1]!.padStart(2, "0") };
   return {};
 }
 
 export function parseLibTvTargets(values: readonly string[] | undefined): LibTvTargetSelector[] {
   if (!values || values.length === 0) return [];
-  return values
+  const rawTokens = values
     .flatMap((value) => value.split(/[,，]/u))
-    .map((raw) => {
-      const selector: LibTvTargetSelector = { raw: raw.trim() };
-      for (const part of raw.split(/\//u)) {
-        Object.assign(selector, canonicalPart(part));
+    .map((raw) => raw.trim())
+    .filter((raw) => raw.length > 0);
+  if (rawTokens.length === 0) return [];
+  const selectors: LibTvTargetSelector[] = [];
+  for (const raw of rawTokens) {
+    const parts = raw.split(/\//u).map((part) => part.trim());
+    if (parts.some((part) => part.length === 0)) {
+      throw new CliUserError(
+        `无法识别 --target 参数「${raw}」；支持镜头组（group-001 / 镜头组-001）、镜头（shot-001 / shot-007a / 镜头-001 / 镜头-007a）、关键帧（keyframe-01 / 关键帧-01）或其斜杠组合。`
+      );
+    }
+    const selector: LibTvTargetSelector = { raw };
+    for (const part of parts) {
+      const parsed = canonicalPart(part);
+      if (!parsed.group && !parsed.shot && !parsed.keyframe) {
+        throw new CliUserError(
+          `无法识别 --target 参数「${raw}」中的片段「${part}」；支持镜头组（group-001 / 镜头组-001）、镜头（shot-001 / shot-007a / 镜头-001 / 镜头-007a）、关键帧（keyframe-01 / 关键帧-01）或其斜杠组合。`
+        );
       }
-      return selector;
-    })
-    .filter((selector) => selector.group || selector.shot || selector.keyframe);
+      Object.assign(selector, parsed);
+    }
+    selectors.push(selector);
+  }
+  return selectors;
 }
 
 export function matchesLibTvTarget(

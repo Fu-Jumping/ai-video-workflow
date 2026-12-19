@@ -88,7 +88,12 @@ export function storyboardIdFromFileName(fileName: string): string | null {
 
 /** 短标题写进目录名前的净化：去掉文件系统不安全字符并限长。 */
 export function safeShortTitle(value: string): string {
-  return value.replace(/[\\/:*?"<>|\r\n]/gu, "_").trim().slice(0, 40);
+  return value
+    .replace(/[\\/:*?"<>|\r\n]/gu, "_")
+    .trim()
+    .slice(0, 40)
+    .trim()
+    .replace(/[. ]+$/u, "");
 }
 
 /** 从 H1 标题的冒号后取人读短标题；没有冒号返回 null（不拿「总览」当短标题）。 */
@@ -1060,11 +1065,25 @@ export function parseSingleFileShot(
       });
     }
     const proseRanges = sectionRanges(proseWithoutCode);
-    const segmentItems = parseSegmentItems(
-      proseWithoutCode,
-      proseRanges[0] ?? { heading: segment.heading, level: 3, start: 0, bodyStart: 0, end: proseWithoutCode.length }
+    const explicitBodyRange = proseRanges.find(
+      (range) => range.heading.includes("本段") && (range.heading.includes("正文") || range.heading.includes("画面"))
     );
-    const { fields: segmentFields, ambiguous: ambiguousFields } = readSegmentFields(segmentItems);
+    const beforeFirstHeading = {
+      heading: segment.heading,
+      level: 3,
+      start: 0,
+      bodyStart: 0,
+      end: proseRanges[0]?.start ?? proseWithoutCode.length
+    };
+    let segmentItems = parseSegmentItems(proseWithoutCode, explicitBodyRange ?? beforeFirstHeading);
+    let { fields: segmentFields, ambiguous: ambiguousFields } = readSegmentFields(segmentItems);
+    const hasParsedField = Object.values(segmentFields).some((value) =>
+      Array.isArray(value) ? value.length > 0 : value !== null && value !== undefined && value !== ""
+    );
+    if (!explicitBodyRange && !hasParsedField && proseRanges[0]) {
+      segmentItems = parseSegmentItems(proseWithoutCode, proseRanges[0]);
+      ({ fields: segmentFields, ambiguous: ambiguousFields } = readSegmentFields(segmentItems));
+    }
     storyboards.push({
       relPath,
       document: {

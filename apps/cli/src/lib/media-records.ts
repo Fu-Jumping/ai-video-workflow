@@ -256,7 +256,10 @@ export function parseMediaIdentityKey(key: string): MediaIdentity | undefined {
   if (!match) return undefined;
   const category = match[1] as MediaCategory;
   if (!(category in mediaCategoryLabels)) return undefined;
-  return { category, objectId: match[2], purpose: match[3] };
+  const objectId = match[2]!;
+  const purpose = match[3]!;
+  if (!isSafeMediaSegment(objectId) || !isSafeMediaSegment(purpose)) return undefined;
+  return { category, objectId, purpose };
 }
 
 /** 身份键期望格式的人读口径：校验报错与素材记录说明共用同一段话（K4）。 */
@@ -269,10 +272,15 @@ export function describeMediaIdentityKeyError(key: string): string | undefined {
   return "「身份键」的值 `" + key + "` 无法解析；" + mediaIdentityKeyHint;
 }
 
-const mediaSegmentPattern = /^[^\\/:*?"<>|\r\n]{1,60}$/u;
+const mediaSegmentPattern = /^[^\\/:*?"<>|\u0000-\u001f\u007f]{1,60}$/u;
 
 export function isSafeMediaSegment(value: string): boolean {
-  return mediaSegmentPattern.test(value) && value !== "." && value !== "..";
+  return (
+    mediaSegmentPattern.test(value) &&
+    value.trim() === value &&
+    value !== "." &&
+    value !== ".."
+  );
 }
 
 export function formatMediaVersion(version: number): string {
@@ -638,7 +646,42 @@ export function mediaLibraryDirectory(objectId: string): string {
   return assetLibraryDirectory + "/" + objectId;
 }
 
+function assertSafeRelativeDirectory(dir: string, label: string): string {
+  if (
+    !dir ||
+    dir.includes("\\") ||
+    /[\u0000-\u001f\u007f]/u.test(dir) ||
+    dir.startsWith("/") ||
+    /^[A-Za-z]:/u.test(dir)
+  ) {
+    throw new CliUserError(`${label}路径不合法：${dir}`);
+  }
+  const segments = dir.split("/");
+  if (segments.some((segment) => !segment || segment === "." || segment === "..")) {
+    throw new CliUserError(`${label}路径包含非法目录段：${dir}`);
+  }
+  return dir;
+}
+
+function assertContainedPath(targetPath: string, allowedRoot: string, label: string): string {
+  const resolvedRoot = path.resolve(allowedRoot);
+  const resolvedTarget = path.resolve(targetPath);
+  const normRoot = process.platform === "win32" ? resolvedRoot.toLowerCase() : resolvedRoot;
+  const normTarget = process.platform === "win32" ? resolvedTarget.toLowerCase() : resolvedTarget;
+  const rel = path.relative(normRoot, normTarget);
+  if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new CliUserError(`${label}越出允许目录：${resolvedTarget}`);
+  }
+  return resolvedTarget;
+}
+
 function mediaRecordStem(identity: MediaIdentity): string {
+  if (!isSafeMediaSegment(identity.objectId)) {
+    throw new CliUserError("素材对象编号不合法：" + identity.objectId);
+  }
+  if (identity.purpose && !isSafeMediaSegment(identity.purpose)) {
+    throw new CliUserError("素材用途不合法：" + identity.purpose);
+  }
   return identity.purpose === videoPurpose || !identity.purpose
     ? identity.objectId + "_" + videoPurpose
     : identity.objectId + "_" + identity.purpose;
@@ -848,6 +891,18 @@ function stripCandidatePrefix(value: string | undefined): string | undefined {
   return value ? value.replace(/^c/u, "") : undefined;
 }
 
+const defaultMediaNotesBoilerplate =
+  "生成成功和下载成功属于任务状态，不能顶替人工判断；审核与选用只由用户确认后写入。";
+
+function extractNotesSection(body: string): string | undefined {
+  const normalized = body.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+  const match = normalized.match(/(?:^|\n)##\s+说明\s*\n+([\s\S]*?)(?=\n##\s+|$)/u);
+  if (!match) return undefined;
+  const text = match[1]!.trim();
+  if (!text || text === defaultMediaNotesBoilerplate) return undefined;
+  return text;
+}
+
 export function renderMediaRecord(record: MediaRecord): string {
   const identity = record.identity;
   const enabledVariantCount = (record.active_variants ?? []).filter((variant) => variant.enabled).length;
@@ -971,7 +1026,7 @@ export function renderMediaRecord(record: MediaRecord): string {
     "",
     "## 说明",
     "",
-    record.notes?.trim() || "生成成功和下载成功属于任务状态，不能顶替人工判断；审核与选用只由用户确认后写入。",
+    record.notes?.trim() || defaultMediaNotesBoilerplate,
     ""
   ].join("\n");
 }
@@ -1064,6 +1119,7 @@ export function parseMediaRecord(content: string): MediaRecord | undefined {
     ...(storedDir ? { mediaDir: storedDir } : {}),
     ...(storedTitle ? { shortTitle: storedTitle } : {})
   };
+  const notes = asText(data["说明"]) ?? extractNotesSection(block.body);
   return {
     identity: enrichedIdentity,
     displayName: asText(data["展示名"]) ?? identity.objectId,
@@ -1072,14 +1128,19 @@ export function parseMediaRecord(content: string): MediaRecord | undefined {
     ...(activeVariants ? { active_variants: activeVariants } : {}),
     ...(totalCredits !== undefined ? { totalCredits } : {}),
     candidates,
-    ...(asText(data["说明"]) ? { notes: asText(data["说明"]) } : {}),
+    ...(notes ? { notes } : {}),
     createdAt: asText(data["创建时间"]) ?? "",
     updatedAt: asText(data["更新时间"]) ?? ""
   };
 }
 
 export async function readMediaRecord(projectRoot: string, identity: MediaIdentity): Promise<MediaRecord | undefined> {
-  const recordFile = path.join(projectRoot, mediaRecordPath(identity));
+  const recordsRoot = path.join(projectRoot, mediaRecordsDirectory);
+  const recordFile = assertContainedPath(
+    path.join(projectRoot, mediaRecordPath(identity)),
+    recordsRoot,
+    "素材记录读取路径"
+  );
   if (!(await fs.pathExists(recordFile))) return undefined;
   return parseMediaRecord(await fs.readFile(recordFile, "utf8"));
 }
@@ -1106,14 +1167,7 @@ async function renameWithWindowsRetry(tempPath: string, targetPath: string): Pro
 }
 
 async function atomicWriteUtf8(targetPath: string, content: string, allowedRoot: string): Promise<void> {
-  const resolvedRoot = path.resolve(allowedRoot);
-  const resolvedTarget = path.resolve(targetPath);
-  const normRoot = process.platform === "win32" ? resolvedRoot.toLowerCase() : resolvedRoot;
-  const normTarget = process.platform === "win32" ? resolvedTarget.toLowerCase() : resolvedTarget;
-  const rel = path.relative(normRoot, normTarget);
-  if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
-    throw new CliUserError("素材记录写入路径越出项目目录：" + resolvedTarget);
-  }
+  const resolvedTarget = assertContainedPath(targetPath, allowedRoot, "素材记录写入路径");
   const dir = path.dirname(resolvedTarget);
   await fsp.mkdir(dir, { recursive: true });
   const existingStat = await fsp.lstat(resolvedTarget).catch(() => null);
@@ -1144,8 +1198,9 @@ async function atomicWriteUtf8(targetPath: string, content: string, allowedRoot:
 }
 
 export async function writeMediaRecord(projectRoot: string, record: MediaRecord): Promise<string> {
+  const recordsRoot = path.join(projectRoot, mediaRecordsDirectory);
   const recordFile = path.join(projectRoot, mediaRecordPath(record.identity));
-  await atomicWriteUtf8(recordFile, renderMediaRecord(record), projectRoot);
+  await atomicWriteUtf8(recordFile, renderMediaRecord(record), recordsRoot);
   return recordFile;
 }
 
@@ -1432,8 +1487,9 @@ export async function reserveMediaBatch(
       version,
       createdAt: batch.createdAt ?? new Date().toISOString()
     };
+    const batchesRoot = path.join(projectRoot, generationBatchesDirectory);
     const batchFile = path.join(projectRoot, mediaBatchRecordPath(identity, version));
-    await atomicWriteUtf8(batchFile, renderMediaBatchRecord(record), projectRoot);
+    await atomicWriteUtf8(batchFile, renderMediaBatchRecord(record), batchesRoot);
     return record;
   });
 }
@@ -1455,19 +1511,23 @@ export async function allocateMediaTarget(
 ): Promise<MediaTarget> {
   const normalizedExtension = extension.startsWith(".") ? extension : "." + extension;
   return withMediaLock(mediaIdentityKey(identity), async () => {
-    const directory = mediaOutputDirectory(identity);
-    const absoluteDir = path.join(projectRoot, directory);
+    if (!isSafeMediaSegment(identity.objectId) || (identity.purpose && !isSafeMediaSegment(identity.purpose))) {
+      throw new CliUserError("素材身份键包含非法字符：" + mediaIdentityKey(identity));
+    }
+    const directory = assertSafeRelativeDirectory(mediaOutputDirectory(identity), "媒体输出目录");
+    const absoluteDir = assertContainedPath(path.join(projectRoot, directory), projectRoot, "媒体输出目录");
     await fs.ensureDir(absoluteDir);
     const existing = new Set(await fs.readdir(absoluteDir));
     let candidate = 1;
     for (;;) {
       const fileName = mediaFileStem(identity, version, candidate) + normalizedExtension;
       if (!existing.has(fileName)) {
+        const filePath = assertContainedPath(path.join(absoluteDir, fileName), absoluteDir, "媒体落盘路径");
         return {
           version,
           candidate,
           fileName,
-          filePath: path.join(absoluteDir, fileName),
+          filePath,
           relativePath: directory + "/" + fileName
         };
       }
@@ -1934,7 +1994,7 @@ export async function markShotVideoProgress(args: MarkShotVideoProgressArgs): Pr
       candidate: 1,
       fileName,
       platformStatus,
-      downloadStatus: "not-downloaded",
+      downloadStatus: existingCandidate?.downloadStatus === "downloaded" ? "downloaded" : "not-downloaded",
       reviewStatus,
       selected,
       ...(credits !== undefined ? { credits } : {}),
@@ -1972,7 +2032,11 @@ export async function markShotVideoProgress(args: MarkShotVideoProgressArgs): Pr
       : existing?.totalCredits;
 
     const now = new Date().toISOString();
-    const currentSelection = selected ? nextCandidate.fileName : existing?.currentSelection;
+    const currentSelection = selected
+      ? nextCandidate.fileName
+      : existing?.currentSelection === nextCandidate.fileName
+        ? undefined
+        : existing?.currentSelection;
     const record: MediaRecord = {
       identity,
       displayName: existing?.displayName ?? objectId,

@@ -43,7 +43,7 @@ import {
   workRecordsDirectory
 } from "./media-records.js";
 import { validateSafeDirectoryName } from "./name-validation.js";
-import { packRootExists, resolvePackRoot, resolveRepoRoot } from "./paths.js";
+import { packRootExists, resolvePackRoot, resolveRepoRoot, validatePackName } from "./paths.js";
 import { readProjectConfig } from "./project-config.js";
 import { assertCanInitializeProject } from "./project-root.js";
 import { initOrReadReviewBaseline } from "./review-queue.js";
@@ -343,11 +343,12 @@ export async function createProject(options: ExtendedCreateProjectOptions): Prom
   const startFrom = normalizeStartFrom(options.startFrom);
   const profile = options.profile ?? DEFAULT_WORKFLOW_PROFILE;
   const projectName = validateSafeDirectoryName(options.projectName, "Project name");
+  const packName = validatePackName(options.pack);
   const resolvedTargetRoot = path.resolve(options.targetRoot);
   const projectRoot = await assertCanInitializeProject(resolvedTargetRoot, projectName, options.force === true);
   const repoRoot = resolveRepoRoot(moduleDir);
-  if (!packRootExists(repoRoot, options.pack)) {
-    throw new CliUserError(`Pack not found: ${options.pack} (expected at ${path.join(repoRoot, "packs", options.pack)}).`);
+  if (!packRootExists(repoRoot, packName)) {
+    throw new CliUserError(`Pack not found: ${packName} (expected at ${resolvePackRoot(repoRoot, packName)}).`);
   }
   const targetRootExisted = await fs.pathExists(resolvedTargetRoot);
   await fs.ensureDir(resolvedTargetRoot);

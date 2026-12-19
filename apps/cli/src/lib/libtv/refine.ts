@@ -67,7 +67,13 @@ export function resolveRefineBase(target: LibTvImageTarget, base: LibTvRefineBas
     return target.item.nodeId;
   }
   const rounds = target.item.refineRounds ?? [];
-  return rounds.length > 0 ? rounds[rounds.length - 1]?.refineNodeId : target.item.nodeId;
+  for (let i = rounds.length - 1; i >= 0; i -= 1) {
+    const candidate = rounds[i];
+    if (candidate?.status === "generated" && candidate.refineNodeId) {
+      return candidate.refineNodeId;
+    }
+  }
+  return target.item.nodeId;
 }
 
 export function buildRefinePrompt(instruction: string, negativeConstraints: string[] = []): string {
@@ -116,6 +122,15 @@ export async function recordReview(projectRoot: string, id: string, options: Rec
   }
   if (options.decision === "refine") {
     target.item.finalNodeId = undefined;
+  }
+  if (options.decision === "regenerate") {
+    target.item.finalNodeId = undefined;
+    if (
+      target.kind === "keyframe" &&
+      (target.item.status === "approved" || target.item.status === "final_approved")
+    ) {
+      target.item.status = "pending-approval";
+    }
   }
   state.updatedAt = new Date().toISOString();
   await writeState(projectRoot, state);
@@ -326,7 +341,7 @@ export async function runRefine(
       const identity =
         target.kind === "keyframe"
           ? keyframeMediaIdentity(target.item.shotId, target.item.keyframeId, locations)
-          : referenceMediaIdentity(target.item.token, target.item.kind);
+          : referenceMediaIdentity(target.item.name || target.item.token, target.item.kind);
       const mediaTarget = await resolveLibtvMediaTarget(projectRoot, identity, round.taskId);
       const saved = await saveUrlOutput(refineCdnUrl, {
         outputDir: mediaTarget.outputDir,

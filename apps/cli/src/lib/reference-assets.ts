@@ -419,16 +419,26 @@ export function safeDecodeUriPath(target: string): string {
 
 function normalizeStep2MediaTarget(rawTarget: string, baseDir: string): string | null {
   const parsed = parseMarkdownLinkDestination(rawTarget);
-  if (!parsed || /^(?:[a-z][a-z0-9+.-]*:|\/|[A-Za-z]:[\\/])/iu.test(parsed)) {
+  if (!parsed) {
     return null;
   }
-  const posixTarget = safeDecodeUriPath(parsed.replace(/\\/gu, "/"));
+  const decoded = safeDecodeUriPath(parsed).replace(/\\/gu, "/");
+  if (
+    !decoded ||
+    decoded.includes("\0") ||
+    /^(?:[a-z][a-z0-9+.-]*:|\/|[A-Za-z]:)/iu.test(decoded)
+  ) {
+    return null;
+  }
   const joined =
-    baseDir && baseDir !== "." && posixTarget.startsWith(baseDir + "/")
-      ? posixTarget
-      : path.posix.join(baseDir, posixTarget);
+    baseDir && baseDir !== "." && decoded.startsWith(baseDir + "/")
+      ? decoded
+      : path.posix.join(baseDir, decoded);
   const normalized = path.posix.normalize(joined);
-  return normalized.startsWith("..") ? null : normalized;
+  if (normalized === ".." || normalized.startsWith("../") || normalized.startsWith("/")) {
+    return null;
+  }
+  return normalized;
 }
 
 /**

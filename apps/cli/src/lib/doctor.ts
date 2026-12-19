@@ -735,29 +735,57 @@ export async function checkProjectFreshness(
         const manifestStat = await fs.stat(manifestAbs);
         let staleReason: string | null = null;
         let staleUpstream = newestAllUpstream.relPath;
+        let parsed: { files?: Array<{ sourcePath?: string; sourceContentHash?: string }> } | null = null;
         try {
-          const parsed = (await fs.readJson(manifestAbs)) as {
+          parsed = (await fs.readJson(manifestAbs)) as {
             files?: Array<{ sourcePath?: string; sourceContentHash?: string }>;
           };
-          if (Array.isArray(parsed.files)) {
-            for (const entry of parsed.files) {
-              if (!entry.sourcePath || !entry.sourceContentHash) continue;
-              const srcAbs = path.join(projectRoot, ...normalizePosix(entry.sourcePath).split("/"));
-              if (!(await fs.pathExists(srcAbs))) {
-                staleReason = "manifest 引用的源文件已不存在";
-                staleUpstream = normalizePosix(entry.sourcePath);
-                break;
-              }
+        } catch {
+          staleReason = "manifest JSON 无法解析";
+        }
+        if (!staleReason && parsed && Array.isArray(parsed.files)) {
+          const resolvedProjectRoot = path.resolve(projectRoot);
+          const normProjectRoot = process.platform === "win32" ? resolvedProjectRoot.toLowerCase() : resolvedProjectRoot;
+          for (const entry of parsed.files) {
+            if (!entry.sourcePath || !entry.sourceContentHash) continue;
+            const normEntryPath = normalizePosix(entry.sourcePath);
+            const srcAbs = path.resolve(resolvedProjectRoot, ...normEntryPath.split("/").filter(Boolean));
+            const normSrcAbs = process.platform === "win32" ? srcAbs.toLowerCase() : srcAbs;
+            const rel = path.relative(normProjectRoot, normSrcAbs);
+            if (
+              normEntryPath.startsWith("/") ||
+              /^[A-Za-z]:/u.test(normEntryPath) ||
+              normEntryPath.includes("\0") ||
+              !rel ||
+              rel === ".." ||
+              rel.startsWith(`..${path.sep}`) ||
+              path.isAbsolute(rel)
+            ) {
+              staleReason = "manifest 引用的源文件路径越出项目目录";
+              staleUpstream = normEntryPath;
+              break;
+            }
+            const srcStat = await fs.stat(srcAbs).catch(() => null);
+            if (!srcStat || !srcStat.isFile()) {
+              staleReason = srcStat && !srcStat.isFile()
+                ? "manifest 引用的源文件不是普通文件"
+                : "manifest 引用的源文件已不存在";
+              staleUpstream = normEntryPath;
+              break;
+            }
+            try {
               const currentHash = sha256Text(await fs.readFile(srcAbs, "utf8"));
               if (currentHash !== entry.sourceContentHash) {
                 staleReason = "manifest 记录的源文件内容哈希已过期";
-                staleUpstream = normalizePosix(entry.sourcePath);
+                staleUpstream = normEntryPath;
                 break;
               }
+            } catch {
+              staleReason = "manifest 引用的源文件无法读取";
+              staleUpstream = normEntryPath;
+              break;
             }
           }
-        } catch {
-          staleReason = "manifest JSON 无法解析";
         }
         if (!staleReason && newestAllUpstream.mtimeMs - manifestStat.mtimeMs > skewMs) {
           const diffSec = Math.round((newestAllUpstream.mtimeMs - manifestStat.mtimeMs) / 1000);

@@ -548,12 +548,16 @@ async function withReviewFileLock<T>(
         acquired = true;
       } catch (error: unknown) {
         const code = (error as NodeJS.ErrnoException | undefined)?.code;
-        if (code !== "EEXIST") {
+        const isWinTransient =
+          process.platform === "win32" && (code === "EPERM" || code === "EBUSY" || code === "EACCES");
+        if (code !== "EEXIST" && !isWinTransient) {
           throw error;
         }
-        const recovered = await tryRecoverStaleReviewLock(lockPath);
-        if (recovered) {
-          continue;
+        if (code === "EEXIST") {
+          const recovered = await tryRecoverStaleReviewLock(lockPath);
+          if (recovered) {
+            continue;
+          }
         }
         if (Date.now() >= deadline) {
           throw new Error(`等待审核队列跨进程文件锁超时（${AVW_REVIEW_LOCK_REL_PATH}），请确认没有其他进程占用后重试。`);

@@ -113,12 +113,12 @@ const CONTENT_TREE_STEP = 3;
 const CONTENT_TREE_STEP_LABEL = "内容树";
 
 function titleFromMarkdown(content: string, fallback: string): string {
-  const heading = content.match(/^#\s+(.+)$/m);
+  const heading = content.replace(/^\uFEFF/u, "").match(/^#\s+(.+)$/m);
   return heading?.[1]?.trim() || fallback;
 }
 
 const MCP_LOCAL_PATH_PATTERN =
-  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|^\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/[^\s]+|^\/(?:[^/\s]+\/){2,}|^\\\\)/iu;
+  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|(?<![A-Za-z0-9_./-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/[^\s]+|(?<![A-Za-z0-9_./-])\/(?:[^/\s]+\/){2,}|(?:^|\s)\\\\)/iu;
 
 function sanitizeConfigValueForMcp(value: unknown): unknown {
   if (typeof value === "string") {
