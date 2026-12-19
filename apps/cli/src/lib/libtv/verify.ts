@@ -8,9 +8,9 @@ import { readProjectConfig } from "../project-config.js";
 
 export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBackend): Promise<LibTvVerifyIssue[]> {
   const issues: LibTvVerifyIssue[] = [];
-  const binding = await readBinding(projectRoot);
-  if (!binding) {
-    issues.push({ code: "missing-libtv-binding", message: "缺少 .libtv/project.json，请先执行 libtv project use" });
+  const binding = await readBinding(projectRoot, { strict: true });
+  if (!binding?.projectUuid) {
+    issues.push({ code: "missing-libtv-binding", message: "缺少 .libtv/project.json 或其中未配置 projectUuid，请先执行 libtv project use" });
     return issues;
   }
 
@@ -18,7 +18,7 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
   const keyframeMode = effectiveKeyframeMode(config);
   const contentTreeMode = (await resolveContentMode(projectRoot)).mode === "content-tree";
   const plan = await buildLibTvPlan(projectRoot);
-  const state = await readState(projectRoot);
+  const state = await readState(projectRoot, { strict: true });
 
   for (const anchor of plan.anchors) {
     if (!anchor.localPath) {
@@ -70,16 +70,19 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
     const remote = await backend.getProjectDetail(binding.projectUuid);
     const remoteIds = new Set(remote.nodes.map((node) => node.id));
     for (const anchor of state.anchors) {
+      if (!anchor.nodeId) continue;
       if (!remoteIds.has(anchor.nodeId)) {
         issues.push({ code: "remote-anchor-missing", message: `画布缺少已记录锚点节点: ${anchor.token} (${anchor.nodeId})` });
       }
     }
     for (const keyframe of state.keyframes) {
+      if (!keyframe.nodeId) continue;
       if (!remoteIds.has(keyframe.nodeId)) {
         issues.push({ code: "remote-keyframe-missing", message: `画布缺少已记录关键帧节点: ${keyframe.nodeId}` });
       }
     }
     for (const video of state.videos) {
+      if (!video.nodeId) continue;
       if (!remoteIds.has(video.nodeId)) {
         issues.push({ code: "remote-video-missing", message: `画布缺少已记录视频节点: ${video.nodeId}` });
       }

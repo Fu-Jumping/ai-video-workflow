@@ -2,19 +2,17 @@ import type { Command } from "commander";
 import path from "node:path";
 import http from "node:http";
 import { execFile, type ExecFileOptions } from "node:child_process";
-import { promisify } from "node:util";
 import fs from "fs-extra";
 import { confirm } from "@inquirer/prompts";
 import { runCliAction, runCliPrompt, CliUserError } from "../cli-errors.js";
 import { sanitizeMediaFileNameBase, saveUrlOutput } from "./download.js";
 import { requireLibTvCredentials, writeLibTvCredentials, libTvCredentialsPath, printLibTvCredentialsSource } from "./credentials.js";
 import { LibTvApiClient } from "./api.js";
-import { HttpLibTvBackend, requireLocalLibtvBinary } from "./http-backend.js";
+import { execLocalLibtvBinary, HttpLibTvBackend, requireLocalLibtvBinary } from "./http-backend.js";
 import { MockLibTvBackend } from "./mock-backend.js";
 import type { LibTvBackend } from "./backend.js";
 import { readBinding, resolveProjectRoot, writeBinding, clearBinding, writeGroupBinding, clearGroupBinding, readState, writeState, writeWorkspaceBinding, clearWorkspaceBinding } from "./project-binding.js";
-import { buildLibTvPlan } from "./assets.js";
-import { renderPlan } from "./plan.js";
+import { buildPlan, renderPlan } from "./plan.js";
 import { applyPlan, pullLibTvTargets, redownloadLibTvOutputs, renderApplySummary, renderPullSummary, renderRedownloadSummary } from "./apply.js";
 import { describeLibTvTargets } from "./targets.js";
 import { buildStatus, renderStatus } from "./status.js";
@@ -22,7 +20,6 @@ import { verifyLibtvProject, renderVerifyIssues } from "./verify.js";
 import { verifyLibtvOrder, renderOrderVerifyIssues, writeOrderContracts } from "./order.js";
 import { recordReview, runRefine } from "./refine.js";
 
-const execFileAsync = promisify(execFile);
 const LOGIN_URL_CONTROL_OR_QUOTE_PATTERN = /[\u0000-\u001f\u007f"'`]/u;
 
 export function validateLibTvLoginWebUrl(rawUrl: string): URL {
@@ -126,19 +123,55 @@ function backendWithoutRequiredCredentials(command: Command): LibTvBackend {
 }
 
 function parsePositiveIntegerOption(raw: unknown, label: string): number {
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value <= 0) {
+  const trimmed = typeof raw === "string" ? raw.trim() : String(raw ?? "").trim();
+  if (!/^\d+$/u.test(trimmed)) {
+    throw new CliUserError(`无效的 ${label}: ${String(raw)}，必须是正整数`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value <= 0) {
     throw new CliUserError(`无效的 ${label}: ${String(raw)}，必须是正整数`);
   }
   return value;
 }
 
+function parseNonNegativeIntegerOption(raw: unknown, label: string): number {
+  const trimmed = typeof raw === "string" ? raw.trim() : String(raw ?? "").trim();
+  if (!/^\d+$/u.test(trimmed)) {
+    throw new CliUserError(`无效的 ${label}: ${String(raw)}，必须是非负整数`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new CliUserError(`无效的 ${label}: ${String(raw)}，必须是非负整数`);
+  }
+  return value;
+}
+
 function parseFiniteNumberOption(raw: unknown, label: string): number {
-  const value = Number(raw);
+  const trimmed = typeof raw === "string" ? raw.trim() : String(raw ?? "").trim();
+  if (trimmed.length === 0) {
+    throw new CliUserError(`无效的 ${label}: ${String(raw)}，必须是有限数字`);
+  }
+  const value = Number(trimmed);
   if (!Number.isFinite(value)) {
     throw new CliUserError(`无效的 ${label}: ${String(raw)}，必须是有限数字`);
   }
   return value;
+}
+
+function parseOnlyOption<T extends string>(
+  rawValues: readonly string[] | undefined,
+  allowed: readonly T[],
+  commandName: string
+): T[] | undefined {
+  if (!rawValues || rawValues.length === 0) return undefined;
+  const allowedSet = new Set<string>(allowed);
+  const invalid = rawValues.filter((item) => !allowedSet.has(item));
+  if (invalid.length > 0) {
+    throw new CliUserError(
+      `无效的 --only 参数 (${commandName}): ${invalid.join(", ")}。可选值：${allowed.join(" | ")}`
+    );
+  }
+  return [...rawValues] as T[];
 }
 
 function renderProjectList(projects: Array<{ uuid: string; name: string; id?: number }>): string {
@@ -392,9 +425,13 @@ ${loginUrl}
     .argument("<account>", "accountId 或 accountName")
     .description("切换当前生效账户")
     .action((accountRef, _options, command) => runCliAction(async () => {
+      const trimmed = typeof accountRef === "string" ? accountRef.trim() : "";
+      if (trimmed.length === 0) {
+        throw new CliUserError("无效的 <account>: 不能为空");
+      }
       const backend = await backendWithCredentials(command);
-      const numeric = Number(accountRef);
-      const result = await backend.activateAccount(Number.isFinite(numeric) ? numeric : accountRef);
+      const numeric = Number(trimmed);
+      const result = await backend.activateAccount(Number.isFinite(numeric) ? numeric : trimmed);
       console.log(JSON.stringify(result, null, 2));
     }, () => getAncestorOption(command, "debug") === true));
 
@@ -410,19 +447,21 @@ ${loginUrl}
     .action((name, options, command) => runCliAction(async () => {
       const backend = await backendWithCredentials(command);
       const binding = await readBinding(process.cwd());
-      const workspaceId = options.folderId !== undefined
-        ? Number(options.folderId)
+      const teamId = options.teamId === undefined ? undefined : parseNonNegativeIntegerOption(options.teamId, "--team-id");
+      const folderId = options.folderId === undefined ? undefined : parseNonNegativeIntegerOption(options.folderId, "--folder-id");
+      const workspaceId = folderId !== undefined
+        ? folderId
         : options.workspace !== undefined
-          ? Number(options.workspace)
+          ? parseNonNegativeIntegerOption(options.workspace, "--workspace")
           : binding?.workspaceId !== undefined
-            ? Number(binding.workspaceId)
+            ? parseNonNegativeIntegerOption(binding.workspaceId, "workspaceId")
             : undefined;
       const meta = await backend.createProject({
         name,
         description: options.description,
         coverUrl: options.coverUrl,
-        teamId: options.teamId === undefined ? undefined : Number(options.teamId),
-        folderId: options.folderId === undefined ? undefined : Number(options.folderId),
+        teamId,
+        folderId,
         workspaceId
       });
       console.log(JSON.stringify(meta, null, 2));
@@ -442,16 +481,16 @@ ${loginUrl}
       const backend = await backendWithCredentials(command);
       const binding = await readBinding(process.cwd());
       const workspaceId = options.workspace !== undefined
-        ? Number(options.workspace)
+        ? parseNonNegativeIntegerOption(options.workspace, "--workspace")
         : binding?.workspaceId !== undefined
-          ? Number(binding.workspaceId)
+          ? parseNonNegativeIntegerOption(binding.workspaceId, "workspaceId")
           : undefined;
       const projects = await backend.listProjects({
-        page: Number(options.page),
-        pageSize: Number(options.pageSize),
+        page: parsePositiveIntegerOption(options.page, "--page"),
+        pageSize: parsePositiveIntegerOption(options.pageSize, "--page-size"),
         orderBy: options.orderBy,
         name: options.name,
-        teamId: options.teamId === undefined ? undefined : Number(options.teamId),
+        teamId: options.teamId === undefined ? undefined : parseNonNegativeIntegerOption(options.teamId, "--team-id"),
         workspaceId
       });
       console.log(renderProjectList(projects));
@@ -470,7 +509,7 @@ ${loginUrl}
         name: options.name,
         description: options.description,
         coverUrl: options.coverUrl,
-        folderId: options.folderId === undefined ? undefined : Number(options.folderId)
+        folderId: options.folderId === undefined ? undefined : parseNonNegativeIntegerOption(options.folderId, "--folder-id")
       });
       console.log(JSON.stringify(meta, null, 2));
     }, () => getAncestorOption(command, "debug") === true));
@@ -482,6 +521,7 @@ ${loginUrl}
     .option("-t, --team-id <n>", "团队空间 ID")
     .option("-y, --yes", "跳过二次确认：显式同意删除该画布项目（破坏性操作，不可恢复）", false)
     .action((projectUuid, options, command) => runCliAction(async () => {
+      const teamId = options.teamId === undefined ? undefined : parseNonNegativeIntegerOption(options.teamId, "--team-id");
       if (options.yes !== true) {
         if (process.stdin.isTTY && process.stdout.isTTY) {
           const confirmed = await runCliPrompt(
@@ -501,7 +541,7 @@ ${loginUrl}
         }
       }
       const backend = await backendWithCredentials(command);
-      await backend.deleteProject(projectUuid, options.teamId === undefined ? undefined : Number(options.teamId));
+      await backend.deleteProject(projectUuid, teamId);
       console.log(`已删除项目 ${projectUuid}`);
     }, () => getAncestorOption(command, "debug") === true));
 
@@ -561,7 +601,7 @@ ${loginUrl}
         name,
         description: options.description,
         coverUrl: options.coverUrl,
-        teamId: options.teamId === undefined ? undefined : Number(options.teamId)
+        teamId: options.teamId === undefined ? undefined : parseNonNegativeIntegerOption(options.teamId, "--team-id")
       });
       console.log(JSON.stringify(workspace, null, 2));
     }, () => getAncestorOption(command, "debug") === true));
@@ -578,11 +618,11 @@ ${loginUrl}
     .action((options, command) => runCliAction(async () => {
       const backend = await backendWithCredentials(command);
       const result = await backend.listWorkspaces({
-        page: Number(options.page),
-        pageSize: Number(options.pageSize),
+        page: parsePositiveIntegerOption(options.page, "--page"),
+        pageSize: parsePositiveIntegerOption(options.pageSize, "--page-size"),
         orderBy: options.orderBy,
         name: options.name,
-        teamId: options.teamId === undefined ? undefined : Number(options.teamId)
+        teamId: options.teamId === undefined ? undefined : parseNonNegativeIntegerOption(options.teamId, "--team-id")
       });
       console.log(JSON.stringify(result, null, 2));
     }, () => getAncestorOption(command, "debug") === true));
@@ -600,7 +640,7 @@ ${loginUrl}
         name: options.name,
         description: options.description,
         coverUrl: options.coverUrl,
-        teamId: options.teamId === undefined ? undefined : Number(options.teamId)
+        teamId: options.teamId === undefined ? undefined : parseNonNegativeIntegerOption(options.teamId, "--team-id")
       });
       console.log(JSON.stringify(workspace, null, 2));
     }, () => getAncestorOption(command, "debug") === true));
@@ -613,7 +653,7 @@ ${loginUrl}
     .action((workspaceId, options, command) => runCliAction(async () => {
       const backend = await backendWithCredentials(command);
       const workspace = await backend.getWorkspaceDetail(workspaceId);
-      const teamId = options.teamId !== undefined ? Number(options.teamId) : workspace.teamId;
+      const teamId = options.teamId !== undefined ? parseNonNegativeIntegerOption(options.teamId, "--team-id") : workspace.teamId;
       await writeWorkspaceBinding(process.cwd(), String(workspace.id), teamId);
       console.log(JSON.stringify({ ok: true, cwd: process.cwd(), workspaceId: String(workspace.id), name: workspace.name, teamId }, null, 2));
     }, () => getAncestorOption(command, "debug") === true));
@@ -718,8 +758,8 @@ ${loginUrl}
         left: resolvedLeft,
         leftUrls,
         right: resolvedRight,
-        x: Number(getOption(command, "x") ?? 0),
-        y: Number(getOption(command, "y") ?? 0),
+        x: parseFiniteNumberOption(getOption(command, "x") ?? "0", "--x"),
+        y: parseFiniteNumberOption(getOption(command, "y") ?? "0", "--y"),
         run: getOption(command, "run") === true
       });
       console.log(JSON.stringify(result, null, 2));
@@ -797,8 +837,20 @@ ${loginUrl}
       const rightAddResolved: string[] = [];
       for (const rightRef of options.rightAdd ?? []) {
         const node = await backend.getNode(projectUuid, rightRef);
-        if (!node) throw new Error(`未找到右侧节点: ${rightRef}`);
+        if (!node) throw new CliUserError(`未找到右侧节点: ${rightRef}`);
         rightAddResolved.push(node.nodeKey);
+      }
+      const leftRemoveResolved: string[] = [];
+      for (const leftRef of options.leftRm ?? []) {
+        const node = await backend.getNode(projectUuid, leftRef);
+        if (!node) throw new CliUserError(`未找到左侧待移除节点: ${leftRef}`);
+        leftRemoveResolved.push(node.nodeKey);
+      }
+      const rightRemoveResolved: string[] = [];
+      for (const rightRef of options.rightRm ?? []) {
+        const node = await backend.getNode(projectUuid, rightRef);
+        if (!node) throw new CliUserError(`未找到右侧待移除节点: ${rightRef}`);
+        rightRemoveResolved.push(node.nodeKey);
       }
       const result = await backend.updateNode({
         projectUuid,
@@ -809,9 +861,9 @@ ${loginUrl}
         data: parsePairs(options.update),
         leftAdd: leftAddResolved,
         leftUrls,
-        leftRemove: options.leftRm,
+        leftRemove: leftRemoveResolved,
         rightAdd: rightAddResolved,
-        rightRemove: options.rightRm,
+        rightRemove: rightRemoveResolved,
         run: options.run === true
       });
       console.log(JSON.stringify(result, null, 2));
@@ -868,11 +920,24 @@ ${loginUrl}
       const backend = await backendWithCredentials(command);
       const projectUuid = getOption(command, "project") as string | undefined ?? (await readBinding(process.cwd()))?.projectUuid;
       if (!projectUuid) throw new Error("缺少项目：请使用 -p/--project 或先 libtv project use");
+      const groupRef = getOption(command, "group") as string | undefined;
+      let parentGroupNodeKey: string | undefined;
+      if (groupRef) {
+        const parentGroup = await backend.getNode(projectUuid, groupRef);
+        if (!parentGroup) throw new CliUserError(`未找到父级分组: ${groupRef}`);
+        parentGroupNodeKey = parentGroup.nodeKey;
+      }
+      const resolvedNodeKeys: string[] = [];
+      for (const childRef of options.node ?? []) {
+        const childNode = await backend.getNode(projectUuid, childRef);
+        if (!childNode) throw new CliUserError(`未找到子节点: ${childRef}`);
+        resolvedNodeKeys.push(childNode.nodeKey);
+      }
       const created = await backend.createGroup({
         projectUuid,
         name,
-        parentGroupNodeKey: getOption(command, "group") as string | undefined,
-        nodeKeys: options.node,
+        parentGroupNodeKey,
+        nodeKeys: resolvedNodeKeys,
         run: options.run === true
       });
       console.log(JSON.stringify(created, null, 2));
@@ -988,7 +1053,7 @@ ${loginUrl}
           ...(options.withoutAiWatermark ? ["--without-ai-watermark"] : []),
           ...(options.vip ? ["--vip"] : [])
         ];
-        const { stdout } = await execFileAsync(binary, args);
+        const { stdout } = await execLocalLibtvBinary(binary, args);
         console.log(stdout.trim());
         return;
       }
@@ -1011,7 +1076,7 @@ ${loginUrl}
     .option("--project <path>", "本地项目目录")
     .action((options, command) => runCliAction(async () => {
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
-      const plan = await buildLibTvPlan(projectRoot);
+      const plan = await buildPlan(projectRoot);
       const binding = await readBinding(projectRoot);
       console.log(renderPlan(plan, binding?.projectUuid));
     }, () => getAncestorOption(command, "debug") === true));
@@ -1031,10 +1096,10 @@ ${loginUrl}
     .action((options, command) => runCliAction(async () => {
       // 生成门禁在鉴权之前（I6）：缺 --allow-generation 时先报门禁提示，
       // 不让凭据错误（如未登录）抢在前面，导致门禁文案本身无法验证。
-      const only = options.only.length > 0 ? options.only : undefined;
+      const only = parseOnlyOption(options.only, ["anchors", "keyframes", "videos"] as const, "libtv apply");
       const willRunGenerationSections =
         options.dryRun !== true &&
-        (only === undefined || only.some((kind: string) => kind === "keyframes" || kind === "videos"));
+        (only === undefined || only.some((kind) => kind === "keyframes" || kind === "videos"));
       if (willRunGenerationSections && options.allowGeneration !== true) {
         throw new CliUserError(
           "关键帧/视频生成会消耗真实额度，必须显式传入 --allow-generation；只想预演请加 --dry-run。"
@@ -1067,11 +1132,12 @@ ${loginUrl}
     .option("--target <id>", "只补指定镜头组／镜头／关键帧，可重复或用逗号分隔", collect, [])
     .option("--only <kind>", "只补 keyframes|videos，可重复", collect, [])
     .action((options, command) => runCliAction(async () => {
+      const only = parseOnlyOption(options.only, ["keyframes", "videos"] as const, "libtv redownload");
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
       const result = await redownloadLibTvOutputs(projectRoot, {
         ids: options.id.length > 0 ? options.id : undefined,
         targets: options.target.length > 0 ? options.target : undefined,
-        only: options.only.length > 0 ? (options.only as Array<"keyframes" | "videos">) : undefined
+        only
       });
       console.log(renderRedownloadSummary(result));
       if (result.failed > 0) process.exitCode = 1;
@@ -1084,11 +1150,12 @@ ${loginUrl}
     .option("--target <id>", "只拉取指定镜头组／镜头／关键帧，可重复或用逗号分隔", collect, [])
     .option("--only <kind>", "只拉取 keyframes|videos，可重复", collect, [])
     .action((options, command) => runCliAction(async () => {
+      const only = parseOnlyOption(options.only, ["keyframes", "videos"] as const, "libtv pull");
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
       const targets = options.target.length > 0 ? options.target : undefined;
       const result = await pullLibTvTargets(projectRoot, {
         targets,
-        only: options.only.length > 0 ? (options.only as Array<"keyframes" | "videos">) : undefined
+        only
       });
       console.log(`拉取范围：${describeLibTvTargets(targets)}`);
       console.log(renderPullSummary(result));
@@ -1144,7 +1211,7 @@ ${loginUrl}
     .option("--project <path>", "本地项目目录")
     .action((id, options, command) => runCliAction(async () => {
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
-      const state = await readState(projectRoot);
+      const state = await readState(projectRoot, { strict: true });
       if (!state) throw new Error("没有本地状态，请先执行 libtv apply --only anchors/keyframes");
       const keyframe = state.keyframes.find((candidate) => `${candidate.groupId}/${candidate.shotId}/${candidate.keyframeId}` === id);
       const anchor = state.anchors.find((candidate) => candidate.token === id || candidate.token.replace(/^@/, "") === id.replace(/^@/, ""));
@@ -1159,7 +1226,7 @@ ${loginUrl}
           break;
         }
       }
-      if (rounds.length > 0 && !lastValidRefine && !item.nodeId) {
+      if (!lastValidRefine && !item.nodeId) {
         throw new CliUserError(`没有可用于批准的有效节点: ${id}`);
       }
       item.finalNodeId = lastValidRefine?.refineNodeId ?? item.nodeId;

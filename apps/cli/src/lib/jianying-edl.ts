@@ -170,7 +170,8 @@ function stripNonManualBlocks(content: string): ScannedLine[] {
   let inSkippedSection = false;
   let currentH2 = "";
 
-  for (const rawLine of content.split(/\r?\n/u)) {
+  const normalized = content.replace(/^\uFEFF/u, "");
+  for (const rawLine of normalized.split(/\r?\n/u)) {
     const trimmed = rawLine.trim();
     if (/<!--\s*avw:auto:start\b/u.test(trimmed)) {
       if (!/<!--\s*avw:auto:end\b/u.test(trimmed)) {
@@ -498,7 +499,8 @@ function tableCell(value: string): string {
 function relativeLinkFromEdl(targetRelPath: string): string {
   const edlRelPath = step6EdlRelPath();
   const relative = path.posix.relative(path.posix.dirname(edlRelPath), targetRelPath);
-  return relative.startsWith(".") ? relative : "./" + relative;
+  const withDot = relative.startsWith(".") ? relative : "./" + relative;
+  return /\s/u.test(withDot) ? `<${withDot}>` : withDot;
 }
 
 export function renderJianyingEdlMarkdown(entries: readonly EdlEntry[]): string {

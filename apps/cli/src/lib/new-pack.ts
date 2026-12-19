@@ -2,8 +2,9 @@ import fs from "fs-extra";
 import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
-import { validateSafeDirectoryName } from "./name-validation.js";
+import { validatePackName } from "./paths.js";
 import { isSourceSubtree, isToolRepositoryRoot } from "./project-root.js";
+import { stringifyYaml } from "./yaml.js";
 
 const step6Files = [
   "00_执行计划.md",
@@ -50,7 +51,7 @@ export async function createPackScaffold({
   targetRoot: string;
   packName: string;
 }): Promise<void> {
-  const safePackName = validateSafeDirectoryName(packName, "Pack name");
+  const safePackName = validatePackName(packName);
   const packRoot = path.join(targetRoot, safePackName);
   if (await fs.pathExists(packRoot)) {
     const stat = await fs.stat(packRoot);
@@ -67,7 +68,7 @@ export async function createPackScaffold({
   await fs.ensureDir(path.join(packRoot, "templates", step7TemplateDir));
   await fs.writeFile(
     path.join(packRoot, "pack.yaml"),
-    ["name: " + safePackName, "version: 0.1.0", "displayName: " + safePackName].join("\n"),
+    stringifyYaml({ name: safePackName, version: "0.1.0", displayName: safePackName }),
     "utf8"
   );
   await fs.writeFile(path.join(packRoot, "checks", "required-files.yaml"), "requiredFiles: []\n", "utf8");

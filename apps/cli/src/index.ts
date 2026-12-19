@@ -188,7 +188,7 @@ const SUPPORTED_BATCH_MEDIA_CATEGORIES: readonly BatchMediaCategoryOption[] = [
   "transition"
 ];
 const SUPPORTED_SHOT_VIDEO_STATUSES: readonly ShotVideoProgressStatus[] = ["passed", "generated", "failed"];
-const ASPECT_RATIO_PATTERN = /^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/u;
+const ASPECT_RATIO_PATTERN = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/u;
 
 const PROMPT_LINT_RULE_SET = new Set<string>(SUPPORTED_PROMPT_LINT_RULES);
 const PROMPT_LINT_SUGGESTIONS: Record<string, string> = {
@@ -226,8 +226,14 @@ function parseAspectRatioOption(value: string | undefined): string | undefined {
     return undefined;
   }
   const trimmed = value.trim();
-  if (!ASPECT_RATIO_PATTERN.test(trimmed)) {
+  const match = trimmed.match(ASPECT_RATIO_PATTERN);
+  if (!match) {
     throw new CliUserError(`Invalid aspect-ratio: ${value}. Expected a ratio such as 16:9 or 21:9.`);
+  }
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    throw new CliUserError(`Invalid aspect-ratio: ${value}. Both width and height must be positive numbers.`);
   }
   return trimmed;
 }
@@ -972,6 +978,7 @@ mediaCommand
   .option("--yes", "确认执行删除；不使用此参数时需要交互式确认", false)
   .option("--keep-recent <n>", "每条记录保留最近 N 轮（默认 0）", "0")
   .action((options) => runCliAction(async () => {
+    const keepRecentVersions = parseNonNegativeInteger(options.keepRecent, "keep-recent", 0);
     if (options.dryRun !== true && options.yes !== true) {
       const confirmed = await runCliPrompt(
         () => confirm({ message: "确认删除符合条件的本地素材文件？", default: false }),
@@ -985,7 +992,7 @@ mediaCommand
     const result = await pruneMediaFiles({
       projectRoot: path.resolve(options.project),
       dryRun: options.dryRun === true,
-      keepRecentVersions: parseNonNegativeInteger(options.keepRecent, "keep-recent", 0)
+      keepRecentVersions
     });
     console.log(renderMediaPruneSummary(result));
     if (options.dryRun) {

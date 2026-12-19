@@ -179,9 +179,12 @@ async function assertResearchProject(projectRoot: string): Promise<void> {
 }
 
 function toolboxCommandFor(source: string, platform: ResearchPlatform, withComments: boolean, commentLimit: number): string | undefined {
+  if (!isUrl(source)) {
+    return undefined;
+  }
   const mediaCrawlerPlatform = mediaCrawlerPlatformMap[platform];
   if (mediaCrawlerPlatform) {
-    const sourceArg = isUrl(source) ? `--specified_id "${source}" --type detail` : `--keywords "${source}" --type search`;
+    const sourceArg = `--specified_id "${source}" --type detail`;
     return [
       `cd ${toolboxRootPlaceholder}/vendor/MediaCrawler && .venv/Scripts/python.exe`,
       "main.py",
@@ -356,7 +359,10 @@ async function ingestResearchSourceWithId(options: ResearchIngestOptions, alloca
   const platform = inferPlatform(options.source, options.platform);
   const runtime = options.runtime === "auto" ? "toolbox" : options.runtime;
   const sourceRoot = path.join(projectRoot, researchDir, researchLibraryDir, sourceId);
-  const toolboxCommand = runtime === "toolbox" ? toolboxCommandFor(options.source, platform, options.withComments, options.commentLimit) : undefined;
+  const toolboxCommand =
+    runtime === "toolbox" && isUrl(options.source)
+      ? toolboxCommandFor(options.source, platform, options.withComments, options.commentLimit)
+      : undefined;
   const archivedSource = await archiveSourceInput(projectRoot, sourceRoot, options.source, options.dryRun === true);
   const metadata = metadataFor({
     sourceId,

@@ -63,7 +63,7 @@ function isInsideProject(projectRoot: string, filePath: string): boolean {
 async function isStrictlyInsideRealProject(projectRootReal: string, filePath: string): Promise<boolean> {
   try {
     const stat = await fs.lstat(filePath);
-    if (stat.isSymbolicLink()) return false;
+    if (stat.isSymbolicLink() || !stat.isFile()) return false;
     const realFile = normalizeForContainment(await fs.realpath(filePath));
     const realRoot = normalizeForContainment(projectRootReal);
     const prefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
@@ -123,7 +123,7 @@ export async function pruneMediaFiles(args: PruneMediaFilesArgs): Promise<MediaP
         continue;
       }
       if (!(await isStrictlyInsideRealProject(projectRootReal, filePath))) {
-        skipped.push(mediaRecordPath(record.identity) + " " + candidate.fileName + "：是符号链接或真实路径不在项目内，跳过。");
+        skipped.push(mediaRecordPath(record.identity) + " " + candidate.fileName + "：不是普通文件、是符号链接或真实路径不在项目内，跳过。");
         continue;
       }
       recordItems.push({
@@ -158,10 +158,10 @@ export async function pruneMediaFiles(args: PruneMediaFilesArgs): Promise<MediaP
     });
     for (const item of recordItems) {
       if (!(await isStrictlyInsideRealProject(projectRootReal, item.filePath))) {
-        skipped.push(item.recordPath + " " + item.candidate.fileName + "：删除前复核发现符号链接或真实路径不在项目内，跳过删除。");
+        skipped.push(item.recordPath + " " + item.candidate.fileName + "：删除前复核发现不是普通文件、是符号链接或真实路径不在项目内，跳过删除。");
         continue;
       }
-      await fs.remove(item.filePath);
+      await fs.unlink(item.filePath);
     }
   }
 
