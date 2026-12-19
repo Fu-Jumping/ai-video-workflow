@@ -140,6 +140,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
   const pickerBusyRef = useRef(false);
   const createDialogOpenRef = useRef(createDialogOpen);
   createDialogOpenRef.current = createDialogOpen;
+  const createDialogSessionRef = useRef(0);
   const openCreateBtnRef = useRef<HTMLButtonElement | null>(null);
   const scriptFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -224,6 +225,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
 
   useEffect(() => {
     if (initialAction === "new") {
+      createDialogSessionRef.current += 1;
       setCreateNotice(null);
       setScriptImportError(null);
       setError(null);
@@ -285,6 +287,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
       timer: setTimeout(() => {
         if (!mountedRef.current || projectRequest.current !== request) return;
         request.timedOut = true;
+        createDialogSessionRef.current += 1;
         setCreateDialogOpen(false);
         setPendingAction(null);
         setProjectPath(selectedPath);
@@ -309,6 +312,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
       if (options?.relinkOldRoot) {
         relinkRecentProject(options.relinkOldRoot, summary);
       }
+      createDialogSessionRef.current += 1;
       setCreateDialogOpen(false);
       presentError(null);
       setOpenSummary(summary);
@@ -316,6 +320,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
     } catch (requestError: unknown) {
       if (!mountedRef.current || projectRequest.current !== request) return;
       if (request.timedOut && createDialogOpenRef.current) return;
+      createDialogSessionRef.current += 1;
       setCreateDialogOpen(false);
       // 快捷入口或选目录失败时把路径回填并展开手动输入，方便核对后重试；记忆不因一次失败被抹掉。
       if (action === "open") {
@@ -407,6 +412,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
     if (projectRequest.current?.timedOut) {
       projectRequest.current = null;
     }
+    createDialogSessionRef.current += 1;
     setCreateNotice(null);
     setScriptImportError(null);
     presentError(null);
@@ -417,6 +423,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
   };
 
   const closeCreateDialog = (): void => {
+    createDialogSessionRef.current += 1;
     setCreateDialogOpen(false);
     setProjectName("");
     setCreateParentDir("");
@@ -457,11 +464,12 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    const session = createDialogSessionRef.current;
     setScriptImportError(null);
     setCreateNotice(null);
     try {
       const text = await readLocalScriptText(file);
-      if (!mountedRef.current || !createDialogOpenRef.current) return;
+      if (!mountedRef.current || !createDialogOpenRef.current || createDialogSessionRef.current !== session) return;
       if (text.trim().length === 0) {
         setScriptImportError("文件内容为空");
         return;
@@ -469,7 +477,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
       setInitialScript(text);
       setCreateNotice(`已导入 ${file.name}`);
     } catch (importError: unknown) {
-      if (!mountedRef.current || !createDialogOpenRef.current) return;
+      if (!mountedRef.current || !createDialogOpenRef.current || createDialogSessionRef.current !== session) return;
       setScriptImportError(importError instanceof Error ? importError.message : "读取文件失败");
     }
   };
@@ -495,6 +503,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
         return;
       }
       const landingRoute = landingRouteForCreate();
+      createDialogSessionRef.current += 1;
       setCreateDialogOpen(false);
       void requestProject("create", picked, { landingRoute });
     } catch (createError: unknown) {
@@ -502,6 +511,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
       const apiError = createError instanceof ApiError
         ? createError
         : new ApiError("unexpected-response", String(createError), 0);
+      createDialogSessionRef.current += 1;
       setCreateDialogOpen(false);
       presentError(toErrorView(apiError));
     } finally {

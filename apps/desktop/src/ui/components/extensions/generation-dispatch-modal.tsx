@@ -430,7 +430,10 @@ export function GenerationDispatchModal({
   }, [activeModel, duration]);
 
   const modeChoices = useMemo(() => {
-    const modelModes = (activeModel?.modes ?? []).map((raw) => raw.trim()).filter(Boolean);
+    const modelModes = (Array.isArray(activeModel?.modes) ? activeModel.modes : [])
+      .filter((raw): raw is string => typeof raw === "string")
+      .map((raw) => raw.trim())
+      .filter(Boolean);
     const map = new Map<string, string>();
     if (modelModes.length > 0) {
       for (const mode of modelModes) {

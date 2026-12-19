@@ -230,6 +230,7 @@ export function OverviewPage() {
   const [health, setHealth] = useState<AutoHealthCheckResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [healthChecking, setHealthChecking] = useState(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [todoFilter, setTodoFilter] = useState<TodoFilterKind>("all");
   const [expandedScenes, setExpandedScenes] = useState<Set<string>>(() => new Set());
@@ -271,6 +272,7 @@ export function OverviewPage() {
     setError(null);
     setLoading(true);
     setRefreshing(false);
+    setHealthChecking(false);
     setHighlightedShotId(null);
     setExpandedScenes(new Set());
   }, [projectRoot]);
@@ -292,16 +294,27 @@ export function OverviewPage() {
         }
         if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
       }
-      const healthPromise = overviewGenerationClient.runAutoHealthCheck().catch((healthError: unknown) => {
-        if (healthError instanceof ApiError && healthError.code === "not-open") {
-          throw healthError;
-        }
-        return null;
-      });
-      const [dashboardData, healthData] = await Promise.all([
-        overviewGenerationClient.getOverviewDashboard(),
-        healthPromise,
-      ]);
+      setHealthChecking(true);
+      void overviewGenerationClient
+        .runAutoHealthCheck()
+        .then((healthData) => {
+          if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+          if (healthData !== null) {
+            setHealth(healthData);
+          }
+        })
+        .catch((healthError: unknown) => {
+          if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+          if (healthError instanceof ApiError && healthError.code === "not-open") {
+            navigate("open");
+          }
+        })
+        .finally(() => {
+          if (mountedRef.current && seq === loadSeqRef.current && rootRef.current === activeRoot) {
+            setHealthChecking(false);
+          }
+        });
+      const dashboardData = await overviewGenerationClient.getOverviewDashboard();
       if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
       setDashboard(dashboardData);
       const contextKey = `${activeRoot}::${dashboardData.projectName}`;
@@ -310,7 +323,6 @@ export function OverviewPage() {
         // 对齐原型：默认只展开前两场，其余收起。
         setExpandedScenes(new Set(dashboardData.scenes.slice(0, 2).map((scene) => scene.sceneId)));
       }
-      setHealth(healthData);
       void refreshShellStatus();
     } catch (caught: unknown) {
       if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
@@ -1210,9 +1222,9 @@ export function OverviewPage() {
               )}
             </div>
             <div className="wb-dialog-foot">
-              <button type="button" className="btn btn-sm" disabled={refreshing} onClick={() => void loadAll(true)}>
+              <button type="button" className="btn btn-sm" disabled={refreshing || healthChecking} onClick={() => void loadAll(true)}>
                 <RefreshCw size={13} />
-                {refreshing ? "检查中…" : "重检"}
+                {refreshing || healthChecking ? "检查中…" : "重检"}
               </button>
               <button type="button" className="btn btn-primary btn-sm" onClick={() => setHealthDialogOpen(false)}>
                 关闭

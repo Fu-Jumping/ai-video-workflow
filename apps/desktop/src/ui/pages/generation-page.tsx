@@ -817,8 +817,11 @@ export function GenerationPage() {
   useEffect(() => {
     pauseStageVideos();
     setVideoTimeSec(0);
-    setDefectDraftInput("");
   }, [selectedEntry?.entryKey, activeCandKey, showRejected, compareMode, pauseStageVideos]);
+
+  useEffect(() => {
+    setDefectDraftInput("");
+  }, [selectedEntry?.entryKey, activeCandKey, showRejected]);
 
   useEffect(() => {
     if (visibleCandidates.length === 0) {

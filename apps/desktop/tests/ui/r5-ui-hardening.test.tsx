@@ -495,6 +495,9 @@ describe("Round 5 Track B UI 加固回归", () => {
               items: [
                 { key: "model-no-modes", name: "无模式字段" },
                 { key: "model-bad-modes", name: "异常模式字段", modes: null },
+                { key: "model-str-modes", name: "字符串模式字段", modes: "t2i" },
+                { key: "model-obj-modes", name: "对象模式字段", modes: { t2i: true } },
+                { key: "model-num-modes", name: "数字模式字段", modes: 42 },
               ],
             }),
         },
@@ -518,10 +521,16 @@ describe("Round 5 Track B UI 加固回归", () => {
     await waitFor(() => expect(modelSelect).toHaveValue("model-no-modes"));
     fireEvent.change(modelSelect, { target: { value: "model-bad-modes" } });
     expect(modelSelect).toHaveValue("model-bad-modes");
+    fireEvent.change(modelSelect, { target: { value: "model-str-modes" } });
+    expect(modelSelect).toHaveValue("model-str-modes");
+    fireEvent.change(modelSelect, { target: { value: "model-obj-modes" } });
+    expect(modelSelect).toHaveValue("model-obj-modes");
+    fireEvent.change(modelSelect, { target: { value: "model-num-modes" } });
+    expect(modelSelect).toHaveValue("model-num-modes");
   });
 
-  it("P1-1: 即梦内联授权通过 authBusyRef 防同步重入，并在取消/卸载后迟到返回时主动取消 deviceCode", async () => {
-    const startDeferred = deferred<ReturnType<typeof okBody>>();
+  it("P1-1: 即梦内联授权通过 authBusyRef 防同步重入，并在取消等待/卸载后迟到返回时主动取消 deviceCode", async () => {
+    let currentStart = deferred<ReturnType<typeof okBody>>();
     let startCalls = 0;
     const canceledCodes: string[] = [];
 
@@ -555,7 +564,7 @@ describe("Round 5 Track B UI 加固回归", () => {
           path: "/api/extensions/generation/dreamina/auth/start",
           respond: () => {
             startCalls += 1;
-            return startDeferred.promise;
+            return currentStart.promise;
           },
         },
         {
@@ -579,15 +588,36 @@ describe("Round 5 Track B UI 加固回归", () => {
 
     fireEvent.click(await screen.findByTestId("gen-ext-trigger-step2-setting"));
     const authBtn = await screen.findByTestId("gen-ext-modal-dreamina-auth");
-    // 同步双击只应发出 1 次 start 请求
+    // 1) 同步双击只发出 1 次 start 请求；点击弹窗内「取消等待」后迟到返回的 deviceCode 必须主动回收
     fireEvent.click(authBtn);
     fireEvent.click(authBtn);
     expect(startCalls).toBe(1);
 
-    // 卸载后再收到 start 返回的 deviceCode，必须主动发 cancel 回收会话
+    const cancelWaitBtn = await screen.findByTestId("gen-ext-modal-dreamina-cancel-wait");
+    fireEvent.click(cancelWaitBtn);
+    const firstStart = currentStart;
+    await act(async () => {
+      firstStart.resolve(
+        okBody({
+          status: "authorization_required",
+          deviceCode: "dev-cancelled-001",
+          verificationUri: "https://jimeng.jianying.com/auth",
+          message: "待授权",
+        }),
+      );
+    });
+    await waitFor(() => expect(canceledCodes).toEqual(["dev-cancelled-001"]));
+
+    // 2) 取消后锁已解除，可重新发起；卸载后再收到 start 返回的 deviceCode 同样主动回收
+    currentStart = deferred<ReturnType<typeof okBody>>();
+    const retryAuthBtn = await screen.findByTestId("gen-ext-modal-dreamina-auth");
+    await waitFor(() => expect(retryAuthBtn).not.toBeDisabled());
+    fireEvent.click(retryAuthBtn);
+    expect(startCalls).toBe(2);
+
     view.unmount();
     await act(async () => {
-      startDeferred.resolve(
+      currentStart.resolve(
         okBody({
           status: "authorization_required",
           deviceCode: "dev-leaked-123",
@@ -596,7 +626,7 @@ describe("Round 5 Track B UI 加固回归", () => {
         }),
       );
     });
-    await waitFor(() => expect(canceledCodes).toEqual(["dev-leaked-123"]));
+    await waitFor(() => expect(canceledCodes).toEqual(["dev-cancelled-001", "dev-leaked-123"]));
   });
 
   it("P1-2: OpenProjectPage 在 initialAction='new' 下异步更新 defaultWorkspaceDir 不重开已关闭弹层", async () => {
@@ -643,7 +673,7 @@ describe("Round 5 Track B UI 加固回归", () => {
     });
     await waitFor(() => expect(openBtn).not.toBeDisabled());
 
-    // 打开新建弹窗，导入迟到文件后立即关闭弹窗，再重开弹窗确认未被写入旧内容
+    // 打开新建弹窗，导入迟到文件后立即关闭并重开弹窗（此时 dialogOpen 仍为 true），会话编号必须拦截迟到内容
     fireEvent.click(screen.getByTestId("open-create-modal"));
     const scriptRadio = within(screen.getByTestId("create-starter-mode")).getByRole("radio", { name: "有剧本" });
     fireEvent.click(scriptRadio);
@@ -653,20 +683,22 @@ describe("Round 5 Track B UI 加固回归", () => {
     const fileInput = screen.getByTestId("import-script-file-input");
     fireEvent.change(fileInput, { target: { files: [fakeFile] } });
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(screen.getByTestId("open-create-modal"));
+    fireEvent.click(within(screen.getByTestId("create-starter-mode")).getByRole("radio", { name: "有剧本" }));
 
     await act(async () => {
       readTextDeferred.resolve("迟到剧本正文");
     });
 
-    fireEvent.click(screen.getByTestId("open-create-modal"));
-    fireEvent.click(within(screen.getByTestId("create-starter-mode")).getByRole("radio", { name: "有剧本" }));
     expect(screen.getByTestId("create-initial-script")).toHaveValue("");
     view.unmount();
   });
 
-  it("P1-4: OverviewPage 体检失败降级不拦主视图，刷新失败展示可关闭行内提示，切项目收起更多菜单", async () => {
+  it("P1-4: OverviewPage 慢体检不阻塞主看板、刷新体检失败保留旧状态、刷新看板失败可关闭且切项目收起更多菜单", async () => {
     let dashboardFails = false;
-    let healthFails = true;
+    let healthFails = false;
+    const slowHealth = deferred<ReturnType<typeof okBody>>();
+    let useSlowHealth = true;
     installDesktopStub({
       apiRequest: routingApiRequest([
         {
@@ -677,32 +709,57 @@ describe("Round 5 Track B UI 加固回归", () => {
         {
           method: "POST",
           path: "/api/project/auto-health-check",
-          respond: () => (healthFails ? errorBody("health-boom", "体检暂不可用") : okBody({
-            checkedAt: "2026-12-09T00:00:00.000Z",
-            writeMode: "approval",
-            autoFixedCount: 0,
-            remainingIssueCount: 0,
-            status: "ok",
-            summaryText: "正常",
-            details: { issues: [], autoFixedItems: [], warnings: [] },
-          })),
+          respond: () => {
+            if (useSlowHealth) return slowHealth.promise;
+            return healthFails
+              ? errorBody("health-boom", "体检暂不可用")
+              : okBody({
+                  checkedAt: "2026-12-09T00:00:00.000Z",
+                  writeMode: "approval",
+                  autoFixedCount: 0,
+                  remainingIssueCount: 0,
+                  status: "ok",
+                  summaryText: "体检通过",
+                  details: { issues: [], autoFixedItems: [], warnings: [] },
+                });
+          },
         },
         { method: "POST", path: "/api/project/refresh", respond: () => okBody(SUMMARY_FIXTURE) },
       ]),
     });
 
     const { rerender } = render(<OverviewPage />);
+    // 慢体检尚未返回时，主看板已先行渲染
     expect(await screen.findByTestId("overview-project-name")).toHaveTextContent(SUMMARY_FIXTURE.projectName);
     expect(screen.queryByTestId("overview-error")).not.toBeInTheDocument();
     expect(screen.queryByTestId("overview-health-badge")).not.toBeInTheDocument();
 
-    // 已有 dashboard 时刷新失败：展示可关闭行内错误条，保留原页面
+    // 体检返回后展示徽标
+    await act(async () => {
+      slowHealth.resolve(
+        okBody({
+          checkedAt: "2026-12-09T00:00:00.000Z",
+          writeMode: "approval",
+          autoFixedCount: 0,
+          remainingIssueCount: 0,
+          status: "ok",
+          summaryText: "结构完整",
+          details: { issues: [], autoFixedItems: [], warnings: [] },
+        }),
+      );
+    });
+    expect(await screen.findByTestId("overview-health-badge")).toHaveTextContent("结构完整");
+
+    // 已有 dashboard 时刷新失败（且体检也瞬时失败）：展示可关闭行内错误条并保留原页面与旧体检徽标
+    useSlowHealth = false;
     dashboardFails = true;
+    healthFails = true;
     fireEvent.click(screen.getByTestId("overview-refresh"));
     const inlineErr = await screen.findByTestId("overview-inline-error");
     expect(inlineErr).toHaveAttribute("role", "alert");
     expect(inlineErr).toHaveTextContent("刷新总览失败");
     expect(screen.getByTestId("overview-project-name")).toBeInTheDocument();
+    expect(screen.getByTestId("overview-health-badge")).toHaveTextContent("结构完整");
 
     fireEvent.click(screen.getByTestId("overview-inline-error-dismiss"));
     expect(screen.queryByTestId("overview-inline-error")).not.toBeInTheDocument();
@@ -767,15 +824,17 @@ describe("Round 5 Track B UI 加固回归", () => {
     await waitFor(() => expect(playSpy).toHaveBeenCalled());
     await waitFor(() => expect(toggleBtn).toHaveTextContent("播放"));
 
-    // 切换 compareMode 触发 pause
+    // 切换 compareMode 触发 pause 且保留同一候选尚未保存的瑕疵输入草稿
+    const defectInput = screen.getByTestId("gen-defect-input");
+    fireEvent.change(defectInput, { target: { value: "穿帮瑕疵" } });
     pauseSpy.mockClear();
     fireEvent.click(screen.getByTestId("gen-compare-toggle"));
     expect(pauseSpy).toHaveBeenCalled();
+    expect(screen.getByTestId("gen-defect-input")).toHaveValue("穿帮瑕疵");
     fireEvent.click(screen.getByTestId("gen-compare-toggle"));
+    expect(screen.getByTestId("gen-defect-input")).toHaveValue("穿帮瑕疵");
 
     // P2-6: 共享 keyboard-guards.ts 支持 key === "Process" 的 IME 合成态拦截
-    const defectInput = screen.getByTestId("gen-defect-input");
-    fireEvent.change(defectInput, { target: { value: "穿帮瑕疵" } });
     fireEvent.keyDown(defectInput, { key: "Process" });
     expect(defectCalls).toBe(0);
 
@@ -948,7 +1007,7 @@ describe("Round 5 Track B UI 加固回归", () => {
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
   });
 
-  it("P2-4: WriteModeBadge 用 inFlightRef 防重入，并在并发 avw-settings-updated 后仍能正确恢复可点击", async () => {
+  it("P2-4: WriteModeBadge 用 inFlightRef 防同步重入（switchMode 与 retryLoadMode），并在并发 avw-settings-updated 后仍能恢复可点击", async () => {
     const saveDeferred = deferred<ReturnType<typeof okBody>>();
     let saveCalls = 0;
     installDesktopStub({
@@ -965,10 +1024,13 @@ describe("Round 5 Track B UI 加固回归", () => {
       ]),
     });
 
-    render(<WriteModeBadge />);
+    const view1 = render(<WriteModeBadge />);
     const badge = await screen.findByTestId("write-mode-notice");
     fireEvent.click(badge);
-    fireEvent.click(screen.getByTestId("write-mode-option-direct"));
+    const directOption = screen.getByTestId("write-mode-option-direct");
+    // 同步双击切换写入模式只应发起 1 次保存请求
+    fireEvent.click(directOption);
+    fireEvent.click(directOption);
     expect(saveCalls).toBe(1);
     expect(badge).toBeDisabled();
 
@@ -982,6 +1044,37 @@ describe("Round 5 Track B UI 加固回归", () => {
       saveDeferred.resolve(okBody({ writeMode: { value: "direct", source: "settings" } }));
     });
     await waitFor(() => expect(badge).not.toBeDisabled());
+    view1.unmount();
+
+    // retryLoadMode 同步双击只应发起 1 次重试请求
+    let getCalls = 0;
+    const retryDeferred = deferred<ReturnType<typeof okBody>>();
+    installDesktopStub({
+      apiRequest: routingApiRequest([
+        {
+          method: "GET",
+          path: "/api/settings/write-mode",
+          respond: () => {
+            getCalls += 1;
+            return getCalls === 1 ? errorBody("temp-fail", "临时失败") : retryDeferred.promise;
+          },
+        },
+      ]),
+    });
+    render(<WriteModeBadge />);
+    const unknownBadge = await screen.findByTestId("write-mode-notice");
+    expect(unknownBadge).toHaveAttribute("data-mode", "unknown");
+    expect(getCalls).toBe(1);
+    fireEvent.click(unknownBadge);
+    fireEvent.click(unknownBadge);
+    expect(getCalls).toBe(2);
+    expect(unknownBadge).toBeDisabled();
+
+    await act(async () => {
+      retryDeferred.resolve(okBody({ mode: "approval", source: "settings", envVar: "AVW_DESKTOP_WRITE_MODE" }));
+    });
+    await waitFor(() => expect(unknownBadge).not.toBeDisabled());
+    expect(unknownBadge).toHaveAttribute("data-mode", "approval");
   });
 
   it("P2-5: ReferenceSlotBar 缩略图禁拖且非内部拖拽不阻止默认 dragOver/drop", () => {
