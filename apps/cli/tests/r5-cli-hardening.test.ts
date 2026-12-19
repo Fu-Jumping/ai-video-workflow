@@ -30,6 +30,7 @@ import { verifyObsidianVault } from "../src/lib/obsidian/verify.js";
 import { lintProjectPrompts } from "../src/lib/prompt-linter.js";
 import { readProjectConfig } from "../src/lib/project-config.js";
 import {
+  acceptReviewFiles,
   initOrReadReviewBaseline,
   pushReviewBatch,
   readBaselineSnapshotText,
@@ -176,6 +177,13 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     const junctionLink = path.join(outRoot, "orphan-link");
     await fs.symlink(siblingRoot, junctionLink, "junction");
 
+    // 组内符号链接目录重定向：试图把 `redir-dir/note.md` 当作孤儿文件删除，必须被跳过，真实笔记完好
+    const protectedNote = path.join(outRoot, "04_个人笔记", "note.md");
+    await fs.ensureDir(path.dirname(protectedNote));
+    await fs.writeFile(protectedNote, "# 真实个人笔记\n", "utf8");
+    const intraVaultLink = path.join(outRoot, "redir-dir");
+    await fs.symlink(path.join(outRoot, "04_个人笔记"), intraVaultLink, "junction");
+
     const manifestPath = path.join(outRoot, projectionManifestPath);
     const manifest = (await fs.readJson(manifestPath)) as ObsidianProjectionManifest;
     const unsafePaths = [
@@ -187,7 +195,8 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
       "dir/./file.md",
       "bad\0name.md",
       "orphan-dir",
-      "orphan-link"
+      "orphan-link",
+      "redir-dir/note.md"
     ];
     for (const vaultPath of unsafePaths) {
       manifest.files.push({
@@ -204,15 +213,31 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     expect(await fs.pathExists(siblingFile)).toBe(true);
     expect(await fs.pathExists(path.join(orphanDir, "inside.txt"))).toBe(true);
     expect(await fs.pathExists(junctionLink)).toBe(true);
-    expect(
-      result.operations.find((op) => op.vaultPath === "../escape.md")?.status
-    ).not.toBe("orphaned-generated");
-    expect(
-      result.operations.find((op) => op.vaultPath === "../vault-evil/keep.md")?.status
-    ).not.toBe("orphaned-generated");
+    expect(await fs.readFile(protectedNote, "utf8")).toBe("# 真实个人笔记\n");
+    for (const skippedPath of [
+      "../escape.md",
+      "../vault-evil/keep.md",
+      "orphan-dir",
+      "orphan-link",
+      "redir-dir/note.md"
+    ]) {
+      expect(result.operations.find((op) => op.vaultPath === skippedPath)?.status).not.toBe("orphaned-generated");
+    }
     const nextManifest = (await fs.readJson(manifestPath)) as ObsidianProjectionManifest;
-    expect(nextManifest.files.some((entry) => entry.vaultPath.includes(".."))).toBe(false);
-    expect(nextManifest.files.some((entry) => entry.vaultPath.includes("\\"))).toBe(false);
+    for (const forbidden of [
+      "../escape.md",
+      "../vault-evil/keep.md",
+      "..\\escape.md",
+      "/etc/passwd",
+      "C:/escape.md",
+      "dir/./file.md",
+      "bad\0name.md",
+      "orphan-dir",
+      "orphan-link",
+      "redir-dir/note.md"
+    ]) {
+      expect(nextManifest.files.some((entry) => entry.vaultPath === forbidden)).toBe(false);
+    }
   });
 
   test("P0-2: mediaAssetVaultPath 净化文件名，copyMediaReviewAssets 拒绝越界符号链接目录", async () => {
@@ -242,6 +267,51 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
           downloadStatus: "downloaded",
           reviewStatus: "unreviewed",
           selected: false
+        },
+        {
+          version: 1,
+          candidate: 3,
+          fileName: ".",
+          platformStatus: "completed",
+          downloadStatus: "downloaded",
+          reviewStatus: "unreviewed",
+          selected: false
+        },
+        {
+          version: 1,
+          candidate: 4,
+          fileName: "a/pic.png",
+          platformStatus: "completed",
+          downloadStatus: "downloaded",
+          reviewStatus: "unreviewed",
+          selected: false
+        },
+        {
+          version: 1,
+          candidate: 5,
+          fileName: "b/pic.png",
+          platformStatus: "completed",
+          downloadStatus: "downloaded",
+          reviewStatus: "unreviewed",
+          selected: false
+        },
+        {
+          version: 1,
+          candidate: 6,
+          fileName: "CON.png",
+          platformStatus: "completed",
+          downloadStatus: "downloaded",
+          reviewStatus: "unreviewed",
+          selected: false
+        },
+        {
+          version: 1,
+          candidate: 7,
+          fileName: "bad:name?.png...",
+          platformStatus: "completed",
+          downloadStatus: "downloaded",
+          reviewStatus: "unreviewed",
+          selected: false
         }
       ]
     };
@@ -250,14 +320,22 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     await fs.writeFile(recordAbs, renderMediaRecord(record), "utf8");
 
     const assets = await planMediaReviewAssets(projectRoot);
-    expect(assets).toHaveLength(2);
+    expect(assets).toHaveLength(7);
+    expect(new Set(assets.map((asset) => asset.vaultPath)).size).toBe(7);
     for (const asset of assets) {
       expect(asset.vaultPath.startsWith("05_素材审阅/_素材/")).toBe(true);
       expect(asset.vaultPath).not.toContain("..");
       expect(asset.vaultPath).not.toContain("\\");
       expect(asset.vaultPath).not.toContain("\u0007");
+      const leaf = path.posix.basename(asset.vaultPath);
+      expect(leaf).not.toMatch(/[<>:"|?*]/u);
+      expect(leaf).not.toMatch(/[. ]$/u);
+      expect(leaf).not.toMatch(/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/iu);
     }
-    expect(assets.some((asset) => asset.vaultPath.endsWith("/asset"))).toBe(true);
+    expect(assets.filter((asset) => /\/asset-[0-9a-f]{8}$/u.test(asset.vaultPath))).toHaveLength(2);
+    expect(assets.some((asset) => /\/_CON-[0-9a-f]{8}\.png$/u.test(asset.vaultPath))).toBe(true);
+    expect(assets.some((asset) => /\/pic-[0-9a-f]{8}\.png$/u.test(asset.vaultPath))).toBe(true);
+    expect(assets.some((asset) => /\/badname-[0-9a-f]{8}\.png$/u.test(asset.vaultPath))).toBe(true);
 
     // 创建一个真实可复制素材，并把 vault 的 05_素材审阅/_素材 指到外部目录
     const realMediaRel = path.posix.join(mediaOutputDirectory(record.identity), "chr-001_v1_c1.png");
@@ -361,7 +439,7 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
           batchId: pushed.batch.batchId,
           relPaths: ["01_概念策划/故事内核.MD"]
         })
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ code: "review-file-not-in-batch" });
     } finally {
       if (originalDescriptor) {
         Object.defineProperty(process, "platform", originalDescriptor);
@@ -489,13 +567,25 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
 
   test("P1-8: MCP 脱敏 generationError 与 run_project_verify 输出中的本机路径", async () => {
     const winSamplePath = ["C:", "Users", "demo", "a.png"].join("\\");
+    const winSpacePath = ["C:", "Users", "Alice Smith", "project", "ref.png"].join("\\");
     const posixSamplePath = ["", "tmp", "secret", "b.md"].join("/");
+    const posixSpacePath = ["", "Users", "Alice Smith", "work", "out.mp4"].join("/");
+    const uncSpacePath = "\\\\" + ["fileserver", "My Share", "secret.txt"].join("\\");
     const fileUriSample = "file:" + "//" + ["", "opt", "x", "y"].join("/");
     expect(redactLocalPathsForMcp(`ENOENT ${winSamplePath} and ${posixSamplePath} and ${fileUriSample}`)).toBe(
       "ENOENT <redacted-local-path> and <redacted-local-path> and <redacted-local-path>"
     );
+    expect(redactLocalPathsForMcp(`Cannot read ${winSpacePath} or ${posixSpacePath}`)).toBe(
+      "Cannot read <redacted-local-path> or <redacted-local-path>"
+    );
+    expect(redactLocalPathsForMcp(`Denied ${uncSpacePath} in step 4`)).toBe(
+      "Denied <redacted-local-path> in step 4"
+    );
     expect(redactLocalPathsForMcp("see https://example.com/a/b/c for details")).toBe(
       "see https://example.com/a/b/c for details"
+    );
+    expect(redactLocalPathsForMcp("see http://[::1]/a/b/c for details")).toBe(
+      "see http://[::1]/a/b/c for details"
     );
 
     const projectRoot = await createVerifiedContentProject();
@@ -537,16 +627,19 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     expect(context.libtv.keyframes[0]?.generationError).toBe("Cannot read <redacted-local-path> or <redacted-local-path>");
     expect(context.libtv.videos[0]?.generationError).toBe("Failed at <redacted-local-path>");
 
-    // 破坏 project.config.yaml 触发 verifyProject 返回 issue，检查 run_project_verify 脱敏路径
-    const badRoot = await makeTempDir("avw-r5-mcp-bad-");
+    // 含空格的 projectRoot 触发 verifyProject 返回 issue，检查 run_project_verify 脱敏且相对化路径
+    const badParent = await makeTempDir("avw-r5-mcp-bad-");
+    const badRoot = path.join(badParent, "My Test Project");
+    await fs.ensureDir(badRoot);
     const tools = buildMcpTools({ projectRoot: badRoot, pack: "official-ai-video", ide: "codex" });
     const verifyTool = tools.find((tool) => tool.name === "run_project_verify");
     expect(verifyTool).toBeDefined();
     const verifyResult = (await verifyTool!.handler()) as { ok: boolean; issues: Array<{ path?: string; message: string }> };
     expect(verifyResult.ok).toBe(false);
+    expect(verifyResult.issues.length).toBeGreaterThan(0);
     for (const issue of verifyResult.issues) {
       if (issue.path) {
-        expect(issue.path).not.toBe(badRoot);
+        expect(issue.path).not.toContain(badRoot);
       }
       expect(issue.message).not.toContain(badRoot);
     }
@@ -680,11 +773,11 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     expect(lintResult.warnings.some((w) => w.code === "prompt-compass-word" && w.path?.includes("镜头-001-关键帧-01"))).toBe(false);
     await fs.remove(step4Path);
 
-    // obsidian verify: BOM + EOF --- frontmatter 与 嵌套围栏标题
+    // obsidian verify: BOM + EOF --- frontmatter 真正被解析 + 嵌套围栏标题被忽略
     const outRoot = await makeTempDir("avw-r5-verify-bom-");
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
     const bomNoteRel = "04_个人笔记/bom-eof.md";
-    const bomNoteContent = "\uFEFF---\n标题: BOM测试\n---";
+    const bomNoteContent = "\uFEFF---\n投影生成: 是\n源文件路径: 01_概念策划/不存在的源文件.md\n---";
     await fs.writeFile(path.join(outRoot, bomNoteRel), bomNoteContent, "utf8");
     const fencedTargetRel = "04_个人笔记/fenced-heading.md";
     await fs.writeFile(
@@ -695,6 +788,9 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     const linkNoteRel = "04_个人笔记/link-check.md";
     await fs.writeFile(path.join(outRoot, linkNoteRel), "[[04_个人笔记/fenced-heading#假锚点]]\n", "utf8");
     const verified = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
+    expect(
+      verified.issues.some((issue) => issue.code === "broken-obsidian-source-path" && issue.path === bomNoteRel)
+    ).toBe(true);
     expect(
       verified.issues.some((issue) => issue.code === "broken-obsidian-markdown-anchor" && issue.path === linkNoteRel)
     ).toBe(true);
@@ -734,7 +830,10 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     await fs.symlink(outsideDir, baselineConceptDir, "junction");
     await expect(
       revertReviewFiles(projectRoot, { batchId: pushed.batch.batchId, relPaths: ["01_概念策划/故事内核.md"] })
-    ).rejects.toThrow(/基线快照/);
+    ).rejects.toMatchObject({ code: "review-snapshot-missing" });
+    await expect(
+      acceptReviewFiles(projectRoot, { batchId: pushed.batch.batchId, relPaths: ["01_概念策划/故事内核.md"] })
+    ).rejects.toMatchObject({ code: "review-snapshot-missing" });
 
     // doctor: manifest 指向项目内符号链接目录逃逸到外部
     const doctorProject = await createVerifiedContentProject();
@@ -780,7 +879,7 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     ).toBe(true);
   });
 
-  test("P2-5: 分镜扩展名大小写、汇总文件名匹配、init 裁剪 pack 名与 cursor sync repoRoot", async () => {
+  test("P2-5: 分镜扩展名大小写、汇总文件名匹配、init 拒绝空白 pack 名与 cursor sync repoRoot", async () => {
     expect(storyboardIdFromFileName("分镜-01.MD")).toBe("storyboard-01");
     const originalDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
     Object.defineProperty(process, "platform", { value: "win32", configurable: true });

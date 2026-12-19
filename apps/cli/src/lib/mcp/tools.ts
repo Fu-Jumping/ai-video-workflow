@@ -76,20 +76,39 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
       handler: async () => {
         const result = await verifyProject({ projectRoot: options.projectRoot, ide: options.ide, pack: options.pack });
         const resolvedRoot = path.resolve(options.projectRoot);
+        const normalizeCompare = (target: string): string =>
+          process.platform === "win32" ? target.toLowerCase() : target;
+        const rootVariants = [...new Set([resolvedRoot, resolvedRoot.replace(/\\/gu, "/")])].sort(
+          (left, right) => right.length - left.length
+        );
+        const replaceProjectRoot = (text: string): string => {
+          let next = text;
+          const flags = process.platform === "win32" ? "giu" : "gu";
+          for (const variant of rootVariants) {
+            const escaped = variant.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+            next = next.replace(new RegExp(escaped, flags), ".");
+          }
+          return next;
+        };
         const sanitizeIssuePath = (issuePath: string | undefined): string | undefined => {
           if (issuePath === undefined) return undefined;
-          const resolvedIssuePath = path.resolve(issuePath);
-          const isSameRoot =
-            process.platform === "win32"
-              ? resolvedIssuePath.toLowerCase() === resolvedRoot.toLowerCase()
-              : resolvedIssuePath === resolvedRoot;
-          if (isSameRoot) return ".";
-          return redactLocalPathsForMcp(issuePath);
+          if (path.isAbsolute(issuePath)) {
+            const resolvedIssuePath = path.resolve(issuePath);
+            const cmpRoot = normalizeCompare(resolvedRoot);
+            const cmpIssue = normalizeCompare(resolvedIssuePath);
+            if (cmpIssue === cmpRoot) return ".";
+            const cmpRel = path.relative(cmpRoot, cmpIssue);
+            if (cmpRel.length > 0 && cmpRel !== ".." && !cmpRel.startsWith(`..${path.sep}`) && !path.isAbsolute(cmpRel)) {
+              return path.relative(resolvedRoot, resolvedIssuePath).replace(/\\/gu, "/");
+            }
+            return redactLocalPathsForMcp(replaceProjectRoot(issuePath));
+          }
+          return redactLocalPathsForMcp(replaceProjectRoot(issuePath));
         };
         const sanitizeIssue = (issue: VerificationIssue): VerificationIssue => ({
           ...issue,
           ...(issue.path !== undefined ? { path: sanitizeIssuePath(issue.path) } : {}),
-          message: redactLocalPathsForMcp(issue.message)
+          message: redactLocalPathsForMcp(replaceProjectRoot(issue.message))
         });
         return {
           ...result,

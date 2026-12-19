@@ -546,37 +546,62 @@ async function verifyManifest(projectRoot: string, vaultRoot: string, issues: Ve
     return null;
   }
 
+  const realVaultRoot = await fs.realpath(vaultRoot).catch(() => null);
+  const realProjectRoot = await fs.realpath(projectRoot).catch(() => null);
+  const isContainedRealPath = (parent: string | null, child: string | null): boolean => {
+    if (!parent || !child) return false;
+    const normParent = process.platform === "win32" ? parent.toLowerCase() : parent;
+    const normChild = process.platform === "win32" ? child.toLowerCase() : child;
+    const rel = path.relative(normParent, normChild);
+    return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+  };
+
   for (const entry of manifest.files) {
     if (!entry.vaultPath || !isRelativeVaultPath(entry.vaultPath) || !entry.contentHash) {
       pushIssue(issues, { code: "invalid-obsidian-manifest", message: "Obsidian projection manifest entry is invalid", path: projectionManifestPath });
       continue;
     }
     const fullPath = vaultFsPath(vaultRoot, entry.vaultPath);
-    if (!(await fs.pathExists(fullPath))) {
+    const fullStat = await fs.lstat(fullPath).catch(() => null);
+    if (!fullStat) {
       pushIssue(issues, { code: "missing-obsidian-manifest-file", message: `Manifest file is missing: ${entry.vaultPath}`, path: entry.vaultPath });
       continue;
     }
-    const fullStat = await fs.stat(fullPath).catch(() => null);
-    if (!fullStat || !fullStat.isFile()) {
+    if (fullStat.isSymbolicLink()) {
+      pushIssue(issues, { code: "invalid-obsidian-manifest", message: `Manifest file must not be a symlink: ${entry.vaultPath}`, path: entry.vaultPath });
+      continue;
+    }
+    if (!fullStat.isFile()) {
       pushIssue(issues, { code: "missing-obsidian-manifest-file", message: `Manifest file is not a regular file: ${entry.vaultPath}`, path: entry.vaultPath });
       continue;
     }
-    const content = await fs.readFile(fullPath, "utf8");
+    const realFullPath = await fs.realpath(fullPath).catch(() => null);
+    if (!isContainedRealPath(realVaultRoot, realFullPath)) {
+      pushIssue(issues, { code: "invalid-obsidian-manifest", message: `Manifest file resolves outside vault: ${entry.vaultPath}`, path: entry.vaultPath });
+      continue;
+    }
+    const content = await fs.readFile(realFullPath!, "utf8");
     if (hashContent(content) !== entry.contentHash) {
       pushIssue(issues, { code: "obsidian-manifest-hash-mismatch", message: `Manifest hash does not match generated file: ${entry.vaultPath}`, path: entry.vaultPath });
     }
-    if (entry.sourcePath && (!isRelativeVaultPath(entry.sourcePath) || !(await fs.pathExists(sourceFsPath(projectRoot, entry.sourcePath))))) {
-      pushIssue(issues, { code: "obsidian-manifest-source-mismatch", message: `Manifest source path does not resolve: ${entry.sourcePath}`, path: entry.vaultPath });
-    }
-    if (manifest.schemaVersion === 2 && entry.sourcePath && entry.sourceContentHash) {
-      const sourcePath = sourceFsPath(projectRoot, entry.sourcePath);
-      const sourceStat = await fs.stat(sourcePath).catch(() => null);
-      if (sourceStat?.isFile() && hashContent(await fs.readFile(sourcePath, "utf8")) !== entry.sourceContentHash) {
-        pushIssue(issues, {
-          code: "obsidian-view-stale",
-          message: `Obsidian projection is stale for source file: ${entry.sourcePath}`,
-          path: entry.vaultPath
-        });
+    if (entry.sourcePath) {
+      if (!isRelativeVaultPath(entry.sourcePath)) {
+        pushIssue(issues, { code: "obsidian-manifest-source-mismatch", message: `Manifest source path does not resolve: ${entry.sourcePath}`, path: entry.vaultPath });
+      } else {
+        const sourcePath = sourceFsPath(projectRoot, entry.sourcePath);
+        const sourceStat = await fs.lstat(sourcePath).catch(() => null);
+        const realSourcePath = sourceStat ? await fs.realpath(sourcePath).catch(() => null) : null;
+        if (!sourceStat || sourceStat.isSymbolicLink() || !sourceStat.isFile() || !isContainedRealPath(realProjectRoot, realSourcePath)) {
+          pushIssue(issues, { code: "obsidian-manifest-source-mismatch", message: `Manifest source path does not resolve: ${entry.sourcePath}`, path: entry.vaultPath });
+        } else if (manifest.schemaVersion === 2 && entry.sourceContentHash) {
+          if (hashContent(await fs.readFile(realSourcePath!, "utf8")) !== entry.sourceContentHash) {
+            pushIssue(issues, {
+              code: "obsidian-view-stale",
+              message: `Obsidian projection is stale for source file: ${entry.sourcePath}`,
+              path: entry.vaultPath
+            });
+          }
+        }
       }
     }
   }

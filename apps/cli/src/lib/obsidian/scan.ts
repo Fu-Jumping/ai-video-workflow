@@ -89,7 +89,7 @@ function updateCodeFenceState(
   line: string,
   current: { char: "`" | "~"; len: number } | null
 ): { next: { char: "`" | "~"; len: number } | null; isFenceLine: boolean } {
-  const matched = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/u);
+  const matched = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
   if (!matched) {
     return { next: current, isFenceLine: false };
   }
@@ -186,7 +186,7 @@ async function walkMarkdownFiles(root: string, current = root): Promise<string[]
         continue;
       }
       files.push(...(await walkMarkdownFiles(root, fullPath)));
-    } else if (entry.isFile() && entry.name.endsWith(".md")) {
+    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
       files.push(toVaultPath(path.relative(root, fullPath)));
     }
   }

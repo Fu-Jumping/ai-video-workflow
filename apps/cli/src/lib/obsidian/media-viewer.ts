@@ -8,6 +8,7 @@
  * 项目里没有「素材记录/」目录（或目录里没有可解析的素材记录）时不生成任何文件，
  * 导出结果与新增本模块之前完全一致。
  */
+import crypto from "node:crypto";
 import fs from "fs-extra";
 import path from "node:path";
 
@@ -87,12 +88,29 @@ export interface MediaReviewAsset {
   exists: boolean;
 }
 
-function sanitizeMediaAssetFileName(fileName: string): string {
-  const normalized = fileName.replace(/\\/gu, "/").replace(/^[A-Za-z]:/u, "");
+const WINDOWS_RESERVED_DEVICE_NAME = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/iu;
+
+function sanitizeMediaAssetFileName(raw: string): string {
+  const normalized = raw.replace(/\\/gu, "/").replace(/^[A-Za-z]:/u, "");
   const leaf = path.posix.basename(normalized);
-  const cleaned = leaf.replace(/[\u0000-\u001f\u007f]/gu, "").trim();
+  let cleaned = leaf
+    .replace(/[\u0000-\u001f\u007f<>:"|?*]/gu, "")
+    .trim()
+    .replace(/[. ]+$/u, "");
+  let isFallback = false;
   if (!cleaned || cleaned === "." || cleaned === "..") {
-    return "asset";
+    cleaned = "asset";
+    isFallback = true;
+  }
+  const isReserved = WINDOWS_RESERVED_DEVICE_NAME.test(cleaned);
+  if (isReserved) {
+    cleaned = `_${cleaned}`;
+  }
+  if (isFallback || isReserved || cleaned !== raw) {
+    const shortHash = crypto.createHash("sha256").update(raw, "utf8").digest("hex").slice(0, 8);
+    const ext = path.posix.extname(cleaned);
+    const stem = ext ? cleaned.slice(0, -ext.length) : cleaned;
+    return `${stem}-${shortHash}${ext}`;
   }
   return cleaned;
 }

@@ -499,7 +499,7 @@ interface FenceState {
 }
 
 function updateFenceState(line: string, current: FenceState | null): { next: FenceState | null; isFenceLine: boolean } {
-  const matched = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/u);
+  const matched = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
   if (!matched) {
     return { next: current, isFenceLine: false };
   }

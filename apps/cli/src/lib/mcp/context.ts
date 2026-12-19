@@ -121,7 +121,7 @@ const MCP_LOCAL_PATH_PATTERN =
   /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|(?<![A-Za-z0-9_./-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/[^\s]+|(?<![A-Za-z0-9_./-])\/(?:[^/\s]+\/){2,}|(?:^|\s)\\\\)/iu;
 
 const MCP_LOCAL_PATH_SPAN_PATTERN =
-  /(?:(?<![A-Za-z])[A-Za-z]:[\\/][^\s"'<>|]+|file:\/\/[^\s"'<>|]+|vscode:\/\/[^\s"'<>|]+|\\\\[^\s"'<>|]+|(?<![A-Za-z0-9_./-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/[^\s"'<>|]+|(?<![A-Za-z0-9_./-])\/(?:[^/\s"'<>|]+\/){2,}[^\s"'<>|]*)/giu;
+  /(?:(?<=["'])(?:[A-Za-z]:[\\/]|\\\\|file:\/\/|vscode:\/\/|\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/|\/(?:[^/\r\n"'<>|]+\/){2,})[^"'\r\n<>|]+|(?<![A-Za-z])[A-Za-z]:\\(?:[^\\/\s"'<>|:,;，。；]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'<>|:,;，。；]+){0,3}\\)*[^\s\\/"'<>|:,;，。；]+|(?<![A-Za-z])[A-Za-z]:\/(?:[^\\/\s"'<>|:,;，。；]+\/)*[^\s\\/"'<>|:,;，。；]+|(?:file|vscode):\/\/[^\s"'<>|]+|\\\\(?:[^\\/\s"'<>|:,;，。；]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'<>|:,;，。；]+){0,3}\\)+[^\s\\/"'<>|:,;，。；]+|(?<![A-Za-z0-9_./\]-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/(?:[^\\/\s"'<>|:,;，。；]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'<>|:,;，。；]+){0,3}\/)*[^\s\\/"'<>|:,;，。；]+|(?<![A-Za-z0-9_./\]-])\/(?:[^\\/\s"'<>|:,;，。；]+\/){2,}[^\s\\/"'<>|:,;，。；]*)/giu;
 
 export function redactLocalPathsForMcp(value: string): string {
   return value.replace(MCP_LOCAL_PATH_SPAN_PATTERN, "<redacted-local-path>");

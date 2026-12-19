@@ -75,13 +75,54 @@ function resolveSafeVaultPath(outRoot: string, vaultPath: string): string | null
   return isInsidePath(fullPath, outRoot) ? fullPath : null;
 }
 
+async function hasSymlinkAncestor(root: string, targetPath: string): Promise<boolean> {
+  const resolvedRoot = path.resolve(root);
+  const resolvedTarget = path.resolve(targetPath);
+  const relative = path.relative(resolvedRoot, resolvedTarget);
+  const segments = relative.split(path.sep).filter((segment) => segment.length > 0 && segment !== ".");
+  let cursor = resolvedRoot;
+  for (const segment of segments) {
+    cursor = path.join(cursor, segment);
+    const stat = await fs.lstat(cursor).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (!stat) {
+      return false;
+    }
+    if (stat.isSymbolicLink()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function renameWithWindowsRetry(tempPath: string, targetPath: string): Promise<void> {
+  const retryDelays = [20, 40, 80, 160, 250];
+  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    try {
+      await fs.rename(tempPath, targetPath);
+      return;
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      const retryable = code === "EPERM" || code === "EBUSY" || code === "EACCES";
+      if (!retryable || attempt === retryDelays.length) {
+        throw error;
+      }
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, retryDelays[attempt]!);
+      });
+    }
+  }
+}
+
 async function writeFileAtomic(targetPath: string, content: string): Promise<void> {
   const dir = path.dirname(targetPath);
   await fs.ensureDir(dir);
   const tempPath = path.join(dir, `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.${crypto.randomUUID()}.tmp`);
   try {
     await fs.writeFile(tempPath, content, "utf8");
-    await fs.rename(tempPath, targetPath);
+    await renameWithWindowsRetry(tempPath, targetPath);
   } catch (error) {
     await fs.remove(tempPath).catch(() => undefined);
     throw error;
@@ -348,6 +389,9 @@ async function removeSafeOrphanedGeneratedFiles(outRoot: string, operations: Obs
     if (!fullPath) {
       continue;
     }
+    if (await hasSymlinkAncestor(outRoot, fullPath)) {
+      continue;
+    }
     const stat = await fs.lstat(fullPath).catch(() => null);
     if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
       continue;
@@ -368,6 +412,10 @@ async function removeSafeOrphanedGeneratedFiles(outRoot: string, operations: Obs
  * 被手改的文件不跳过（--force 语义即覆盖重建，跳过会让删除后的 vault 缺文件），
  * UI 配置也不再当作本地用户状态保留。
  */
+const UNSAFE_MANIFEST_VAULT_PATH_REASON = "previous manifest vaultPath is unsafe and will not be touched";
+const NON_REGULAR_OR_SYMLINK_MANIFEST_PATH_REASON =
+  "previous manifest path is a directory, symlink, or behind a symlink and will not be removed";
+
 async function planGeneratedFiles(
   outRoot: string,
   files: ObsidianGeneratedFile[],
@@ -446,7 +494,17 @@ async function planGeneratedFiles(
           status: "skipped-user-modified",
           vaultPath: entry.vaultPath,
           sourcePath: entry.sourcePath,
-          reason: "previous manifest vaultPath is unsafe and will not be touched"
+          reason: UNSAFE_MANIFEST_VAULT_PATH_REASON
+        });
+        continue;
+      }
+      const orphanStat = await fs.lstat(safeFullPath).catch(() => null);
+      if ((orphanStat && (orphanStat.isSymbolicLink() || !orphanStat.isFile())) || (await hasSymlinkAncestor(outRoot, safeFullPath))) {
+        operations.push({
+          status: "skipped-user-modified",
+          vaultPath: entry.vaultPath,
+          sourcePath: entry.sourcePath,
+          reason: NON_REGULAR_OR_SYMLINK_MANIFEST_PATH_REASON
         });
         continue;
       }
@@ -496,20 +554,26 @@ async function copyMediaReviewAssets(outRoot: string, assets: MediaReviewAsset[]
     }
     const rootExists = await fs.pathExists(outRoot);
     const realOutRoot = rootExists ? await fs.realpath(outRoot) : path.resolve(outRoot);
-    if (await fs.pathExists(mediaReviewRoot)) {
-      const mediaReviewStat = await fs.lstat(mediaReviewRoot);
-      if (mediaReviewStat.isSymbolicLink()) {
-        throw new CliUserError(`Refusing to copy media assets through symlink directory: ${mediaReviewDirectory}`);
+    const mediaReviewStat = await fs.lstat(mediaReviewRoot).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (mediaReviewStat) {
+      if (mediaReviewStat.isSymbolicLink() || !mediaReviewStat.isDirectory()) {
+        throw new CliUserError(`Refusing to copy media assets through symlink or non-directory: ${mediaReviewDirectory}`);
       }
       const realMediaReviewRoot = await fs.realpath(mediaReviewRoot);
       if (!isInsidePath(realMediaReviewRoot, realOutRoot)) {
         throw new CliUserError(`Media review directory escapes output vault: ${mediaReviewDirectory}`);
       }
     }
-    if (await fs.pathExists(assetsRoot)) {
-      const assetsRootStat = await fs.lstat(assetsRoot);
-      if (assetsRootStat.isSymbolicLink()) {
-        throw new CliUserError(`Refusing to copy media assets through symlink directory: ${mediaReviewAssetsVaultDirectory}`);
+    const assetsRootStat = await fs.lstat(assetsRoot).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (assetsRootStat) {
+      if (assetsRootStat.isSymbolicLink() || !assetsRootStat.isDirectory()) {
+        throw new CliUserError(`Refusing to copy media assets through symlink or non-directory: ${mediaReviewAssetsVaultDirectory}`);
       }
       const realAssetsRoot = await fs.realpath(assetsRoot);
       if (!isInsidePath(realAssetsRoot, realOutRoot)) {
@@ -630,7 +694,20 @@ function createManifest(
   const nextEntries = files
     .filter((file) => !skippedPaths.has(file.vaultPath) && !isDirectObsidianUiConfigPath(file.vaultPath))
     .map((file) => manifestEntryForFile(file));
+  const droppedUnsafePaths = new Set(
+    operations
+      .filter(
+        (operation) =>
+          operation.status === "skipped-user-modified" &&
+          (operation.reason === UNSAFE_MANIFEST_VAULT_PATH_REASON ||
+            operation.reason === NON_REGULAR_OR_SYMLINK_MANIFEST_PATH_REASON)
+      )
+      .map((operation) => operation.vaultPath)
+  );
   for (const vaultPath of skippedPaths) {
+    if (droppedUnsafePaths.has(vaultPath)) {
+      continue;
+    }
     const previousEntry = previousEntries.get(vaultPath);
     if (previousEntry && isSafeVaultRelativePath(vaultPath)) {
       nextEntries.push(previousEntry);
