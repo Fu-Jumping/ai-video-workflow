@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { assembleContentTree, stripGeneratedFileHash } from "ai-video-workflow/lib/content-assemble";
 import { createProject } from "ai-video-workflow/lib/init";
 import {
@@ -195,15 +195,21 @@ describe("V6-R1A 外部审阅 P0 止血 HTTP 路由回归", () => {
       writeFileSync(path.join(projectRoot, "01_概念策划", "故事内核.md"), "# 故事内核\n\n改后 V1。\n", "utf8");
     });
 
-    const rev = await postJson(h, "/api/review/external/revert", {
-      batchId: UNPUSHED_BATCH_ID,
-      relPaths: ["01_概念策划/故事内核.MD"],
-    });
-    expect(rev.status).toBe(200);
-    expect(rev.body.ok).toBe(true);
-    expect((rev.body.data as { revertedRelPaths: string[] }).revertedRelPaths).toEqual([coreRel]);
-    expect(existsSync(path.join(h.projectRoot, "01_概念策划", "故事内核.md"))).toBe(true);
-    expect(readFileSync(path.join(h.projectRoot, "01_概念策划", "故事内核.md"), "utf8")).toBe("# 故事内核\n\n基线 V0。\n");
+    // 显式模拟 win32 平台验证大小写规范化防误删（Linux 区分大小写环境下同名不同大小写属于两个文件）
+    const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      const rev = await postJson(h, "/api/review/external/revert", {
+        batchId: UNPUSHED_BATCH_ID,
+        relPaths: ["01_概念策划/故事内核.MD"],
+      });
+      expect(rev.status).toBe(200);
+      expect(rev.body.ok).toBe(true);
+      expect((rev.body.data as { revertedRelPaths: string[] }).revertedRelPaths).toEqual([coreRel]);
+      expect(existsSync(path.join(h.projectRoot, "01_概念策划", "故事内核.md"))).toBe(true);
+      expect(readFileSync(path.join(h.projectRoot, "01_概念策划", "故事内核.md"), "utf8")).toBe("# 故事内核\n\n基线 V0。\n");
+    } finally {
+      platformSpy.mockRestore();
+    }
   });
 
   it("4. 多批次冲突拦截：B1 后改 V2 并推 B2，/keep 与 /revert B1 均返 409 review-file-drifted 且列出漂移文件", async () => {
