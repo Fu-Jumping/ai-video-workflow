@@ -288,6 +288,7 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
   }, [open, shotId, snapshot]);
 
   const invalidateUnappliedPreview = useCallback(() => {
+    if (busyRef.current) return;
     if (preview !== null && receipt === null) {
       setPreview(null);
       setConfirmed(false);
