@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import {
   SERVICE_CHILD_ERROR,
@@ -253,20 +254,35 @@ class ManagedServiceChild implements ServiceChildHandle {
       windowsHide: true,
     });
     this.childProcess = child;
+    const stderrDecoder = new StringDecoder("utf8");
     let stderrSnippet = "";
+    let stderrDecoderEnded = false;
+    const appendStderr = (text: string): void => {
+      if (text.length > 0 && stderrSnippet.length < 4096) {
+        stderrSnippet += text.slice(0, 4096 - stderrSnippet.length);
+      }
+    };
+    const flushStderrDecoder = (): void => {
+      if (stderrDecoderEnded) return;
+      stderrDecoderEnded = true;
+      appendStderr(stderrDecoder.end());
+    };
     child.stdout?.on("data", (chunk: Buffer) => {
       this.diagnostic("service-stdout", { bytes: chunk.byteLength });
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderrSnippet.length < 4096) {
-        stderrSnippet += chunk.toString("utf8").slice(0, 4096 - stderrSnippet.length);
-      }
+      appendStderr(stderrDecoder.write(chunk));
       this.diagnostic("service-stderr", { bytes: chunk.byteLength });
     });
     child.on("exit", (code, signal) => {
       this.handleExit(child, code, signal);
     });
-    child.on("error", () => undefined);
+    child.on("close", () => {
+      flushStderrDecoder();
+    });
+    child.on("error", () => {
+      flushStderrDecoder();
+    });
     child.on("message", (message: unknown) => {
       if (
         message &&
@@ -306,7 +322,8 @@ class ManagedServiceChild implements ServiceChildHandle {
           reject(new Error(formatChildStartupFailure(rawMessage, stderrSnippet, configuredPort)));
         }
       };
-      const onExit = (code: number | null, signal: NodeJS.Signals | null): void => {
+      const onClose = (code: number | null, signal: NodeJS.Signals | null): void => {
+        flushStderrDecoder();
         cleanup();
         if (/EADDRINUSE/iu.test(stderrSnippet)) {
           reject(new Error(formatChildStartupFailure("EADDRINUSE", stderrSnippet, configuredPort)));
@@ -315,17 +332,18 @@ class ManagedServiceChild implements ServiceChildHandle {
         reject(new Error(`服务子进程在就绪前退出：code=${code} signal=${signal ?? "-"}`));
       };
       const onError = (error: Error): void => {
+        flushStderrDecoder();
         cleanup();
         reject(error);
       };
       function cleanup(): void {
         clearTimeout(timer);
         child.off("message", onMessage);
-        child.off("exit", onExit);
+        child.off("close", onClose);
         child.off("error", onError);
       }
       child.on("message", onMessage);
-      child.once("exit", onExit);
+      child.once("close", onClose);
       child.once("error", onError);
     });
   }

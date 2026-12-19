@@ -249,6 +249,14 @@ export async function runHealthCheck(ctx: HealthCheckRunContext): Promise<TaskRe
     if (error instanceof TaskCancelledError) {
       throw error;
     }
+    for (let i = 0; i < stages.length; i += 1) {
+      if (stages[i]!.status === "running") {
+        stages[i] = { name: stages[i]!.name, status: "failed" as StageStatus };
+      }
+    }
+    await Promise.resolve()
+      .then(() => onStageUpdate(stages, "体检执行失败"))
+      .catch(() => undefined);
     const message = error instanceof Error ? error.message : String(error);
     return failure("health-check-failed", `体检执行失败：${message}`);
   }

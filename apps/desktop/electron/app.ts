@@ -889,7 +889,7 @@ app.whenReady().then(async () => {
     // D3-13: 串行合并系统唤醒恢复探测，防止连续 resume 事件并发触发服务子进程重启竞态。
     if (resumeRecoveryInFlight !== null) return;
     resumeRecoveryInFlight = probeAndRecoverAfterResume({
-      port: activeChild.port,
+      port: () => activeChild.port,
       restartService: () => activeChild.restart(),
       onLog: (level, event, details) => runtimeLog.write(level, event, details),
     })

@@ -54,6 +54,17 @@ export async function rebuildTaskProjection(projectRoot: string): Promise<Projec
     "paused-stale": "上游已变更，暂停等待刷新",
     "submission-uncertain": "发单失联，等待按原单号核查",
   };
+  const stageStatusNames: Record<string, string> = {
+    pending: "尚未开始",
+    running: "执行中",
+    done: "完成",
+    failed: "失败",
+  };
+  const recoveryNames: Record<string, string> = {
+    "reauthorization-required": "恢复需重新授权",
+    "accepted-interrupted": "已受理但未安全恢复",
+    "completed-from-checkpoint": "已从检查点恢复完成",
+  };
   const lines = [
     "# 任务记录",
     "",
@@ -64,9 +75,9 @@ export async function rebuildTaskProjection(projectRoot: string): Promise<Projec
   ];
   for (const history of tasks.values()) {
     const latest = history.at(-1)!;
-    const stateLabel = latest.lifecycleState && lifecycleNames[latest.lifecycleState]
+    const stateLabel = latest.lifecycleState && Object.hasOwn(lifecycleNames, latest.lifecycleState)
       ? lifecycleNames[latest.lifecycleState]!
-      : stateNames[latest.state];
+      : (Object.hasOwn(stateNames, latest.state) ? stateNames[latest.state]! : "未验证");
     const failureNote = latest.failureClass === "local-save-failed"
       ? "（远端已出图但本地保存失败，可在应用里免费重新保存）"
       : latest.failureClass === "remote-unknown"
@@ -74,7 +85,7 @@ export async function rebuildTaskProjection(projectRoot: string): Promise<Projec
         : "";
     lines.push(
       "",
-      "## " + typeNames[latest.type],
+      "## " + (Object.hasOwn(typeNames, latest.type) ? typeNames[latest.type]! : "未知任务"),
       "",
       "状态：" + stateLabel,
       "创建：" + history[0]!.at,
@@ -88,23 +99,21 @@ export async function rebuildTaskProjection(projectRoot: string): Promise<Projec
       "阶段：",
     );
     for (const stage of latest.stages ?? []) {
-      lines.push("- " + stage.name + "：" + ({ pending: "尚未开始", running: "执行中", done: "完成", failed: "失败" }[stage.status] ?? "未验证"));
+      lines.push("- " + stage.name + "：" + (Object.hasOwn(stageStatusNames, stage.status) ? stageStatusNames[stage.status]! : "未验证"));
     }
     lines.push("", "### 事实经过", "");
     for (const line of history) {
-      const events = [line.lifecycleState && lifecycleNames[line.lifecycleState] ? lifecycleNames[line.lifecycleState]! : stateNames[line.state]];
+      const events = [
+        line.lifecycleState && Object.hasOwn(lifecycleNames, line.lifecycleState)
+          ? lifecycleNames[line.lifecycleState]!
+          : (Object.hasOwn(stateNames, line.state) ? stateNames[line.state]! : "未验证"),
+      ];
       if (line.flags?.includes("cancelled")) events.push("已取消（提交前撤队）");
       if (line.flags?.includes("abandoned")) events.push("已放弃跟踪；平台可能继续执行");
       if (line.flags?.includes("interrupted")) events.push("应用中断，未自动重新提交");
       if (line.cancelRequested) events.push("已记录取消请求");
       if (line.recovery) {
-        events.push(
-          {
-            "reauthorization-required": "恢复需重新授权",
-            "accepted-interrupted": "已受理但未安全恢复",
-            "completed-from-checkpoint": "已从检查点恢复完成",
-          }[line.recovery] ?? "恢复状态未验证",
-        );
+        events.push(Object.hasOwn(recoveryNames, line.recovery) ? recoveryNames[line.recovery]! : "恢复状态未验证");
       }
       lines.push("- " + line.at + "：" + events.join("；"));
     }

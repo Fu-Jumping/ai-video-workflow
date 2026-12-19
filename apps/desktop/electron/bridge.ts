@@ -214,8 +214,15 @@ export async function startShellBridge(options: ShellBridgeOptions = {}): Promis
       };
     }
     try {
+      const validProjectRequestId =
+        typeof projectRequestId === "number"
+        && Number.isSafeInteger(projectRequestId)
+        && projectRequestId > 0
+        && projectRequestId < Number.MAX_SAFE_INTEGER
+          ? projectRequestId
+          : undefined;
       const order = method === "POST" && projectSwitchEndpoint(path) !== null
-        ? projectRequestId ?? projectRequestSequence + 1 : null;
+        ? validProjectRequestId ?? projectRequestSequence + 1 : null;
       if (order !== null) projectRequestSequence = Math.max(projectRequestSequence, order);
       const timeoutMs = resolveBridgeRequestTimeoutMs(path, body);
       const response = await fetch(`http://127.0.0.1:${service.port}${path}`, {

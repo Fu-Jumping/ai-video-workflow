@@ -413,6 +413,7 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
     });
     const url = new URL(apiPath, ctx.canvasUrl).toString();
     let response: Response;
+    let rawText: string;
     try {
       response = await providerFetch(url, {
         method: "POST",
@@ -420,6 +421,7 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
         body: JSON.stringify(body),
         ...(signal !== undefined ? { signal } : {}),
       });
+      rawText = await readResponseTextBounded(response, MAX_PROVIDER_RESPONSE_BYTES);
     } catch (error: unknown) {
       if (signal?.aborted) {
         throw new TaskCancelledError();
@@ -429,6 +431,21 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
           code: "provider-redirect-refused",
           message: redactSecrets(error.message),
           httpStatus: error.status ?? 302,
+        });
+      }
+      if (error instanceof ProviderFetchError && error.code === "response-too-large") {
+        if (phase === "submit") {
+          throw new GenerationPlatformHttpError({
+            code: "generation-submission-uncertain",
+            message: `提交请求已发出，但 LibTV 响应体超过安全上限：${redactSecrets(error.message)}`,
+            httpStatus: 502,
+            uncertainSubmission: true,
+          });
+        }
+        throw new GenerationPlatformHttpError({
+          code: "generation-invalid-response",
+          message: redactSecrets(error.message),
+          httpStatus: 502,
         });
       }
       if (error instanceof ProviderFetchError && error.code !== "timeout") {
@@ -453,7 +470,6 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
       });
     }
 
-    const rawText = await readResponseTextBounded(response, MAX_PROVIDER_RESPONSE_BYTES);
     const envelope = tryParseEnvelope<T>(rawText);
     const platformCode = typeof envelope?.code === "number" ? envelope.code : undefined;
     const msg = typeof envelope?.msg === "string" ? envelope.msg : undefined;
@@ -730,7 +746,15 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
       throw new Error(`下载产物返回 HTTP ${response.status}`);
     }
 
-    const arrayBuf = await response.arrayBuffer();
+    let arrayBuf: ArrayBuffer;
+    try {
+      arrayBuf = await response.arrayBuffer();
+    } catch (error: unknown) {
+      if (signal?.aborted) {
+        throw new TaskCancelledError();
+      }
+      throw new Error(safeNetworkMessage(error));
+    }
     const content = Buffer.from(arrayBuf);
     if (content.byteLength === 0) {
       throw new Error("平台返回了空的生成文件（0 字节）。");

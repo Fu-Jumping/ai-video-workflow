@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { open, readdir, readFile, stat } from "node:fs/promises";
+import { lstat, open, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 export const REQUIRED_LICENSE_FILES = [
@@ -14,7 +14,7 @@ export const REQUIRED_LICENSE_FILES = [
 ];
 
 const FORBIDDEN_UNPACKED_PATH_RE =
-  /(?:^|\/)(?:tests?|fixtures?|node_modules|src|\.tmp)(?:\/|$)|\.map$|\.tsx?$|\.tmp$|renderer\/renderer\/index\.html$/u;
+  /(?:^|\/)(?:tests?|fixtures?|node_modules|src|\.tmp)(?:\/|$)|\.map$|\.tsx?$|\.tmp$|renderer\/renderer\/index\.html$/iu;
 const FORBIDDEN_EXECUTABLE_RE = /(?:^|\/)jycrypto\.exe$/iu;
 
 const FORBIDDEN_CODEC_BINARY_RE = /(?:lib)?x264|(?:lib)?x265|libfdk[-_]?aac|fdk-aac|libvidstab/iu;
@@ -52,6 +52,9 @@ const SAFE_PLACEHOLDER_USERS = new Set([
   "your_name",
   "demo",
   "test",
+  "用户名",
+  "你的用户名",
+  "示例",
 ]);
 
 const USERS_TOKEN = "Us" + "ers";
@@ -87,25 +90,27 @@ const PERSONAL_PATH_PATTERNS = [
   },
 ];
 
+const USER_CAPTURE = "((?:\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}|[^\\s\\\\/\"'<>:|?*`()\\[\\]{},;，。！？、：；]+))";
+
 const USERS_DIR_PATTERNS = [
   {
     label: "个人用户目录路径",
     regex: new RegExp(
-      `(?:[A-Za-z]:(?:\\\\\\\\|[\\\\/])|(?<![A-Za-z0-9_.-])\\/)${USERS_TOKEN}(?:\\\\\\\\|[\\\\/])([A-Za-z0-9._-]+)`,
+      `(?:[A-Za-z]:(?:\\\\\\\\|[\\\\/])|(?<![A-Za-z0-9_.-])\\/)${USERS_TOKEN}(?:\\\\\\\\|[\\\\/])${USER_CAPTURE}`,
       "giu",
     ),
   },
   {
     label: "个人用户目录路径",
     regex: new RegExp(
-      `(?:^|[^A-Za-z0-9_.-])${USERS_TOKEN}(?:\\\\\\\\|[\\\\/])([A-Za-z0-9._-]+)`,
+      `(?:^|[^A-Za-z0-9_.-])${USERS_TOKEN}(?:\\\\\\\\|[\\\\/])${USER_CAPTURE}`,
       "gu",
     ),
   },
   {
     label: "个人宿主目录路径",
     regex: new RegExp(
-      `(?<![A-Za-z0-9_.-])\\/${HOME_TOKEN}\\/([A-Za-z0-9._-]+)`,
+      `(?<![A-Za-z0-9_.-])\\/${HOME_TOKEN}\\/${USER_CAPTURE}`,
       "giu",
     ),
   },
@@ -127,12 +132,7 @@ const TEXT_SCAN_EXTENSIONS = new Set([
 function shouldScanFileForLeaks(relPath) {
   const ext = path.posix.extname(relPath).toLowerCase();
   if (!TEXT_SCAN_EXTENSIONS.has(ext)) return false;
-  return (
-    relPath.startsWith("resources/app.asar.unpacked/") ||
-    relPath.startsWith("resources/LICENSES/") ||
-    relPath.startsWith("resources/ffmpeg/") ||
-    relPath.startsWith("resources/packs/")
-  );
+  return relPath.startsWith("resources/");
 }
 
 function findPersonalPathLeaks(content, relPath, problems) {
@@ -144,8 +144,15 @@ function findPersonalPathLeaks(content, relPath, problems) {
   const reportedLabels = new Set();
   for (const rule of USERS_DIR_PATTERNS) {
     for (const match of content.matchAll(rule.regex)) {
-      const user = (match[1] ?? "").toLowerCase();
+      const rawUser = match[1] ?? "";
+      const user = rawUser.replace(/\.+$/u, "").toLowerCase();
       if (!user || SAFE_PLACEHOLDER_USERS.has(user)) continue;
+      if (
+        /^%[^%]+%$/u.test(rawUser)
+        || /^\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$/u.test(rawUser)
+      ) {
+        continue;
+      }
       if (!reportedLabels.has(rule.label)) {
         reportedLabels.add(rule.label);
         problems.push(`随包文件包含未脱敏${rule.label}：${relPath}`);
@@ -315,23 +322,35 @@ export async function auditUnpackedRuntime(directory, options = {}) {
   }
 
   const files = [];
+  const problems = [];
   let bytes = 0;
 
   async function walk(current) {
     for (const entry of await readdir(current, { withFileTypes: true })) {
       const target = path.join(current, entry.name);
-      if (entry.isDirectory()) {
+      const rel = path.relative(directory, target).replaceAll("\\", "/");
+      let entryStat;
+      try {
+        entryStat = await lstat(target);
+      } catch (error) {
+        problems.push(`无法读取发布目录条目：${rel}（${error instanceof Error ? error.message : String(error)}）`);
+        continue;
+      }
+      if (entryStat.isSymbolicLink()) {
+        problems.push(`禁止随包包含符号链接或损坏链接：${rel}`);
+        continue;
+      }
+      if (entryStat.isDirectory()) {
         await walk(target);
       } else {
-        files.push(path.relative(directory, target).replaceAll("\\", "/"));
-        bytes += (await stat(target)).size;
+        files.push(rel);
+        bytes += entryStat.size;
       }
     }
   }
 
   await walk(directory);
 
-  const problems = [];
   const fileSet = new Set(files);
 
   for (const file of files) {

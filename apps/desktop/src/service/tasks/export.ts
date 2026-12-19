@@ -6,7 +6,7 @@
 // 取消或报错时净删临时目录，绝不留下半成品或覆盖历史导出目录。
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { copyFile, mkdir, rm, rename, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { z } from "zod";
@@ -25,6 +25,7 @@ import {
   type SequenceSegmentView,
   type SequenceSelectionInfo,
 } from "../project/sequence-store.js";
+import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
 import { buildExportSubtitleCues, normalizeAspectRatio, renderAss, renderSrt } from "../export/subtitles.js";
 import { renderOtioTimeline } from "../export/otio.js";
@@ -505,7 +506,40 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
     await enterStage(stages, 1, "正在同卷暂存并构建成片交付文件", onStageUpdate, signal);
     const exportedAt = new Date().toISOString();
     const stamp = exportStamp(new Date());
-    const exportRoot = path.join(projectRoot, exportDirName);
+    const realProjectRoot = await realpath(projectRoot);
+    const exportRoot = path.join(realProjectRoot, exportDirName);
+    let existingExportRootStat: Awaited<ReturnType<typeof lstat>> | null = null;
+    try {
+      existingExportRootStat = await lstat(exportRoot);
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        throw error;
+      }
+    }
+    if (existingExportRootStat !== null) {
+      if (existingExportRootStat.isSymbolicLink() || !existingExportRootStat.isDirectory()) {
+        failStage(stages, 1);
+        const msg = "导出目录是符号链接或非目录，已阻止导出以防越界写入。";
+        await onStageUpdate(stages, msg);
+        return failure("export-path-unsafe", msg);
+      }
+      const realExportRoot = await realpath(exportRoot);
+      const normCompare = (value: string): string =>
+        process.platform === "win32" ? value.toLowerCase() : value;
+      const relExportRoot = path.relative(normCompare(realProjectRoot), normCompare(realExportRoot));
+      if (
+        relExportRoot.length === 0
+        || relExportRoot === "."
+        || relExportRoot === ".."
+        || relExportRoot.startsWith(`..${path.sep}`)
+        || path.isAbsolute(relExportRoot)
+      ) {
+        failStage(stages, 1);
+        const msg = "导出目录解析后越出项目根目录，已阻止导出。";
+        await onStageUpdate(stages, msg);
+        return failure("export-path-unsafe", msg);
+      }
+    }
     await mkdir(exportRoot, { recursive: true });
     stagingDir = path.join(exportRoot, `.tmp-export-${stamp}-${randomUUID().slice(0, 8)}`);
     const finalDir = path.join(exportRoot, `成片交付-${stamp}`);
@@ -999,14 +1033,14 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
       }
     }
 
-    await writeFile(
+    await atomicWriteFile(
       instructionsPath,
       versionNotice + renderInstructions(rows, jianying, {
         hasOtio: otioRel !== undefined,
         hasMp4: mp4Rel !== undefined,
         missingSkipped: missingReportRel !== undefined,
       }),
-      "utf8",
+      { encoding: "utf8", allowedRoot: committedDir },
     );
     completeStage(stages, 2);
     await onStageUpdate(

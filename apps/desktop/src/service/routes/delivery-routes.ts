@@ -973,12 +973,21 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
       extPlatformStatus?.effectivePlatform ?? session.tasks?.getPlatformStatus().effectivePlatform;
     if (effectivePlatform === "libtv" && session.tasks !== null) {
       const modelKey = parsed.data.model?.trim() || DEFAULT_IMAGE_MODEL_KEY;
-      const estimate = estimateGenerationCredits({
-        modelKey,
-        modality: "image",
-        count: 1,
-        settings: { aspect: parsed.data.orientation },
-      });
+      let estimate: ReturnType<typeof estimateGenerationCredits>;
+      try {
+        estimate = estimateGenerationCredits({
+          modelKey,
+          modality: "image",
+          count: 1,
+          settings: { aspect: parsed.data.orientation },
+        });
+      } catch (error: unknown) {
+        writeInvalidInput(
+          res,
+          `主封面生成模型参数不合法：${error instanceof Error ? error.message : String(error)}`,
+        );
+        return true;
+      }
       const estimatedCredits = estimate.credits ?? 20;
 
       if (parsed.data.authorized !== true) {

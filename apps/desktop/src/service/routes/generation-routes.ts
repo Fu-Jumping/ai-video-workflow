@@ -1,5 +1,5 @@
 // 暗房选片、参考图库、任务历史与扩展槽位统一 HTTP 路由。
-import { realpath, stat } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
@@ -47,8 +47,6 @@ import {
 import { relinkMissingReferencesFromFolder, relinkSingleReference } from "../references/relink.js";
 import type { ReferenceFilterTab } from "../references/types.js";
 import {
-  BodyTooLargeError,
-  readBody,
   readEmptyJsonObjectBody,
   readParsedJsonBody,
   TASK_CANCEL_PATTERN,
@@ -122,6 +120,7 @@ const dreaminaCanvasBindSchema = z.discriminatedUnion("action", [
         .trim()
         .max(200, "画布标题不能超过 200 个字符")
         .refine((value) => !CONTROL_CHAR_PATTERN.test(value), "画布标题包含非法控制字符")
+        .refine((value) => !value.startsWith("-"), "画布标题不能以 '-' 开头")
         .optional(),
     })
     .strict(),
@@ -139,6 +138,7 @@ const dreaminaCanvasBindSchema = z.discriminatedUnion("action", [
         .trim()
         .max(200, "画布标题不能超过 200 个字符")
         .refine((value) => !CONTROL_CHAR_PATTERN.test(value), "画布标题包含非法控制字符")
+        .refine((value) => !value.startsWith("-"), "画布标题不能以 '-' 开头")
         .optional(),
       webUrl: z
         .union([
@@ -222,7 +222,12 @@ const generationQuoteFields = {
     .min(1, "purpose 不能为空")
     .max(200, "purpose 长度超出上限")
     .refine((value) => !CONTROL_CHAR_PATTERN.test(value), "purpose 包含非法控制字符"),
-  prompt: z.string().trim().min(1, "提示词不能为空").max(16_000, "提示词长度超出上限"),
+  prompt: z
+    .string()
+    .trim()
+    .min(1, "提示词不能为空")
+    .max(16_000, "提示词长度超出上限")
+    .refine((value) => !value.includes("\0"), "提示词不能包含空字符"),
   title: z
     .string()
     .trim()
@@ -936,7 +941,8 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
           });
           return true;
         }
-        throw error;
+        writeInvalidInput(res, redactSecrets(error instanceof Error ? error.message : String(error)));
+        return true;
       }
     }
 
@@ -1461,6 +1467,8 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
         if (normalizedRel.split("/").some((seg) => seg === "..")) return null;
       }
       const resolved = isAbs ? path.resolve(trimmed) : path.resolve(projectRoot, trimmed);
+      const lst = await lstat(resolved).catch(() => null);
+      if (!lst || lst.isSymbolicLink()) return null;
       const realRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
       const realTarget = await realpath(resolved).catch(() => null);
       if (!realTarget) return null;
@@ -1469,9 +1477,15 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       const normRoot = normPath(realRoot);
       const normTarget = normPath(realTarget);
 
-      // 拒绝项目根目录本身，防止把整个项目所有受管目录当成外部来源扫描入库
+      // 拒绝项目根目录本身（及目录模式下项目根目录的任意祖先目录），防止把受管目录当成外部来源扫描入库
       if (normTarget === normRoot) {
         return null;
+      }
+      if (expectedKind === "directory") {
+        const targetPrefix = normTarget.endsWith(path.sep) ? normTarget : `${normTarget}${path.sep}`;
+        if (normRoot.startsWith(targetPrefix)) {
+          return null;
+        }
       }
 
       const protectedDirs = [
@@ -1646,34 +1660,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       writeJson(res, 200, notOpenError());
       return true;
     }
-    let raw = "";
-    try {
-      raw = await readBody(req);
-    } catch (error: unknown) {
-      if (error instanceof BodyTooLargeError) {
-        writeJson(res, 413, { ok: false, error: { code: "payload-too-large", message: "请求体超过大小上限。" } });
-        return true;
-      }
-      throw error;
-    }
-    if (raw.trim().length > 0) {
-      let parsedBody: unknown;
-      try {
-        parsedBody = JSON.parse(raw) as unknown;
-      } catch {
-        writeInvalidInput(res, "请求体不是合法 JSON。");
-        return true;
-      }
-      if (
-        parsedBody === null ||
-        typeof parsedBody !== "object" ||
-        Array.isArray(parsedBody) ||
-        Object.keys(parsedBody).length > 0
-      ) {
-        writeInvalidInput(res, "POST /api/health-check 本期无入参：请求体应为空或 {}。");
-        return true;
-      }
-    }
+    if ((await readEmptyJsonObjectBody(req, res, "/api/health-check")) === false) return true;
     writeJson(res, 200, await session.tasks.triggerHealthCheck());
     return true;
   }
