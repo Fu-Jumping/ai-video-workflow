@@ -731,6 +731,7 @@ export function SettingsWorkspace({
 
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [baseline, setBaseline] = useState<SettingsDraft | null>(null);
+  const [hydratedStashKey, setHydratedStashKey] = useState<string | null>(null);
   const [leave, setLeave] = useState<{ proceed: () => void; isRouter?: boolean } | null>(null);
   const allowLeaveRef = useRef(false);
   const [banner, setBanner] = useState<string | null>(null);
@@ -961,6 +962,7 @@ export function SettingsWorkspace({
       } else {
         setDraft(clone(base));
       }
+      setHydratedStashKey(stashKey);
 
       const handoffId = preferredEntityId ?? consumeSettingEntityHandoff() ?? consumePendingRefJump();
       if (handoffId === "prop-inventory") {
@@ -1022,6 +1024,7 @@ export function SettingsWorkspace({
     setWorkspaceView(null);
     setDraft(null);
     setBaseline(null);
+    setHydratedStashKey(null);
     setLoadError(null);
     setWriteStatus(null);
     setBanner(null);
@@ -1145,13 +1148,13 @@ export function SettingsWorkspace({
   );
 
   useEffect(() => {
-    if (draft === null || baseline === null) return;
+    if (draft === null || baseline === null || hydratedStashKey !== stashKey) return;
     if (dirty) {
       saveHotExitStash(stashKey, { draft });
     } else {
       clearHotExitStash(stashKey);
     }
-  }, [dirty, draft, baseline, stashKey]);
+  }, [dirty, draft, baseline, hydratedStashKey, stashKey]);
 
   useEffect(() => {
     if (!dirty) {

@@ -351,6 +351,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const [leaveConfirm, setLeaveConfirm] = useState<{ proceed: () => void } | null>(null);
   const allowLeaveRef = useRef(false);
   const saveSeqRef = useRef(0);
+  const failedSerializedRef = useRef<string | null>(null);
   const cropBusyRef = useRef(false);
   const cleanBusyRef = useRef(false);
   const cropBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -398,6 +399,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     let cancelled = false;
     const activeRoot = projectRoot;
     saveSeqRef.current += 1;
+    failedSerializedRef.current = null;
     cropBusyRef.current = false;
     cleanBusyRef.current = false;
     setLoading(true);
@@ -490,11 +492,13 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     const activeRoot = rootRef.current;
     const seq = ++saveSeqRef.current;
     const targetSerialized = JSON.stringify(target);
+    failedSerializedRef.current = null;
     setSaveStatus("saving");
     setSaveError(null);
     try {
       const saved = await publishClient.saveWorkspace(target);
       if (rootRef.current !== activeRoot || seq !== saveSeqRef.current) return false;
+      failedSerializedRef.current = null;
       setSavedSnapshot(JSON.stringify(saved.bundle));
       if (latestSerializedRef.current === targetSerialized) {
         dispatchHistory({ type: "replace", bundle: saved.bundle });
@@ -505,21 +509,25 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
       return true;
     } catch (error: unknown) {
       if (rootRef.current !== activeRoot || seq !== saveSeqRef.current) return false;
+      failedSerializedRef.current = targetSerialized;
       setSaveStatus("error");
       setSaveError(error instanceof Error ? error.message : "保存发布物料失败");
       return false;
     }
   }, [isReadOnly]);
 
-  // 防抖自动保存（拖拽裁切框、裁切导出或正在保存时暂停自动落盘）
+  // 防抖自动保存（拖拽裁切框、裁切导出或正在保存时暂停自动落盘；
+  // 同一份快照保存失败后保持 error 状态，直到内容再次变动或用户手动保存重试）
   useEffect(() => {
     if (!isDirty || isReadOnly || isDraggingCrop || cropBusy || saveStatus === "saving") return;
+    if (saveStatus === "error" && failedSerializedRef.current === currentSerialized) return;
+    failedSerializedRef.current = null;
     setSaveStatus("dirty");
     const timer = window.setTimeout(() => {
       void persistBundle(bundleRef.current);
     }, 650);
     return () => window.clearTimeout(timer);
-  }, [bundle, cropBusy, isDirty, isDraggingCrop, isReadOnly, persistBundle, saveStatus]);
+  }, [bundle, cropBusy, currentSerialized, isDirty, isDraggingCrop, isReadOnly, persistBundle, saveStatus]);
 
   const visibleCoverSources = useMemo(() => {
     const masterNorm = normalizeRelPathForCompare(bundle.cover.masterCoverRelPath);
@@ -656,6 +664,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     cropBusyRef.current = true;
     setCropBusy(true);
     setSaveError(null);
+    let coverOnlySaving = false;
     try {
       const bytesBase64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -776,6 +785,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     cropBusyRef.current = true;
     setCropBusy(true);
     setSaveError(null);
+    let coverOnlySaving = false;
     try {
       const res = await publishClient.cropCover({
         sourceRelPath: effectiveCropSourceRel,
@@ -819,14 +829,20 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
       if (parsedSaved !== null && JSON.stringify(parsedSaved.platforms) !== JSON.stringify(nextBundle.platforms)) {
         // 平台文案仍有未保存草稿时，仅将本次封面裁切落盘，保留文案脏态与离开提醒。
         const seq = ++saveSeqRef.current;
+        coverOnlySaving = true;
         const savedCoverOnly = await publishClient.saveWorkspace({ ...parsedSaved, cover: nextCover });
         if (rootRef.current !== activeRoot || seq !== saveSeqRef.current) return;
-        setSavedSnapshot(JSON.stringify(savedCoverOnly.bundle));
+        const nextSavedStr = JSON.stringify(savedCoverOnly.bundle);
+        setSavedSnapshot(nextSavedStr);
+        setSaveStatus(latestSerializedRef.current === nextSavedStr ? "saved" : "dirty");
       } else {
         await persistBundle(nextBundle);
       }
     } catch (error: unknown) {
       if (rootRef.current !== activeRoot) return;
+      if (coverOnlySaving) {
+        setSaveStatus((prev) => (prev === "saving" ? "dirty" : prev));
+      }
       setSaveError(error instanceof Error ? error.message : "导出失败");
     } finally {
       if (rootRef.current === activeRoot) {
@@ -1099,7 +1115,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
             <Copy aria-hidden size={13} />
             复制全部
           </Button>
-          <Button data-testid="publish-save-now" disabled={isReadOnly || saveStatus === "saving"} onClick={() => void persistBundle(bundle)} size="sm" variant="default">
+          <Button data-testid="publish-save-now" disabled={isReadOnly || saveStatus === "saving" || cropBusy} onClick={() => void persistBundle(bundle)} size="sm" variant="default">
             <Check aria-hidden size={13} />
             保存
           </Button>
@@ -2070,6 +2086,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                   if (savedSnapshotRef.current) {
                     dispatchHistory({ type: "reset", bundle: JSON.parse(savedSnapshotRef.current) as PublishBundle });
                   }
+                  failedSerializedRef.current = null;
                   setSaveError(null);
                   setSaveStatus("saved");
                   const proceed = leaveConfirm.proceed;

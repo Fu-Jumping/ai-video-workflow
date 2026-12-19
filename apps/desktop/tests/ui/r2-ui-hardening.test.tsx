@@ -1080,3 +1080,191 @@ describe("R2 UI 加固 · P2 回归", () => {
     expect(Number(resizer.getAttribute("aria-valuenow"))).toBe(widthAfterDrag);
   });
 });
+
+describe("R2 冷审返修回归", () => {
+  it("CR-P1-1: Step 7 持久保存失败后不触发 650ms 无限重试，保持 error 与离开错误可见，再次编辑后恢复自动保存", async () => {
+    vi.useFakeTimers();
+    const initial = createEmptyPublishBundle();
+    let shouldFail = true;
+    let putCalls = 0;
+
+    installDesktopStub({
+      apiRequest: routingApiRequest([
+        { method: "GET", path: "/api/publish", respond: () => okBody(makePublishPayload(initial)) },
+        { method: "GET", path: "/api/publish/cover/sources", respond: () => okBody({ sources: [] }) },
+        {
+          method: "PUT",
+          path: "/api/publish",
+          respond: (_m, _p, body) => {
+            putCalls += 1;
+            if (shouldFail) return errorBody("disk-full", "磁盘已满");
+            return okBody(makePublishPayload(body as typeof initial));
+          },
+        },
+        { method: "GET", path: "/api/settings/write-mode", respond: () => okBody({ mode: "approval", source: "settings", envVar: "AVW_DESKTOP_WRITE_MODE" }) },
+      ]),
+    });
+
+    render(<PublishWorkspace projectRoot={SUMMARY_FIXTURE.projectRoot} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const titleInput = screen.getByTestId("publish-title-input") as HTMLInputElement;
+    fireEvent.change(titleInput, { target: { value: "草稿一" } });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(700);
+    });
+    expect(putCalls).toBe(1);
+    expect(screen.getByTestId("publish-save-status")).toHaveTextContent("保存失败");
+    expect(screen.getByTestId("publish-save-error")).toHaveTextContent("磁盘已满");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    expect(putCalls).toBe(1);
+    expect(screen.getByTestId("publish-save-status")).toHaveTextContent("保存失败");
+
+    act(() => {
+      navigate("overview");
+    });
+    expect(screen.getByTestId("publish-leave-error")).toHaveTextContent("磁盘已满");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1400);
+    });
+    expect(putCalls).toBe(1);
+    expect(screen.getByTestId("publish-leave-error")).toHaveTextContent("磁盘已满");
+    fireEvent.click(screen.getByTestId("publish-leave-stay"));
+
+    shouldFail = false;
+    fireEvent.change(titleInput, { target: { value: "草稿二" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(700);
+    });
+    expect(putCalls).toBe(2);
+    expect(screen.getByTestId("publish-save-status")).toHaveTextContent("已保存");
+  });
+
+  it("CR-P1-2: Step 2 从项目 A 切到项目 B（含干净与脏态 A）不会清空或覆盖项目 B 热退出草稿", async () => {
+    const rootA = "E:/夹具/项目甲";
+    const rootB = "E:/夹具/项目乙";
+    const stashKeyB = `settings:${rootB}`;
+
+    for (const dirtyA of [false, true]) {
+      resetUiState();
+      saveHotExitStash(stashKeyB, { draft: { [CHR_ID]: { overview: "项目B待恢复草稿" } } });
+      let currentRoot = rootA;
+      let releaseB!: () => void;
+      const gateB = new Promise<void>((resolve) => {
+        releaseB = resolve;
+      });
+      installDesktopStub({
+        apiRequest: routingApiRequest([
+          {
+            method: "GET",
+            path: "/api/project/settings-entities",
+            respond: async () => {
+              if (currentRoot === rootB) await gateB;
+              return okBody({
+                ...makeStep2Workspace(),
+                projectRoot: currentRoot,
+              });
+            },
+          },
+          { method: "GET", path: "/api/references", respond: () => okBody({ items: [], counts: {}, orphans: [] }) },
+          { method: "GET", path: "/api/project/setting-media", respond: () => okBody({ identityKey: "x", kind: "foundation", selected: null, candidates: [], base: null, history: [] }) },
+          { method: "GET", path: "/api/settings/write-mode", respond: () => okBody({ mode: "approval", source: "settings", envVar: "AVW_DESKTOP_WRITE_MODE" }) },
+        ]),
+      });
+
+      const { rerender, unmount } = render(<SettingsWorkspace projectRoot={rootA} />);
+      await screen.findByDisplayValue("云端摊主");
+      if (dirtyA) {
+        fireEvent.change(screen.getByLabelText("概述"), { target: { value: "项目A未保存草稿" } });
+        expect(readHotExitStash<{ draft: Record<string, { overview?: string }> }>(`settings:${rootA}`)?.draft[CHR_ID]?.overview).toBe("项目A未保存草稿");
+      }
+
+      currentRoot = rootB;
+      rerender(<SettingsWorkspace projectRoot={rootB} />);
+      expect(readHotExitStash<{ draft: Record<string, { overview?: string }> }>(stashKeyB)?.draft[CHR_ID]?.overview).toBe("项目B待恢复草稿");
+
+      await act(async () => {
+        releaseB();
+      });
+      expect(await screen.findByDisplayValue("项目B待恢复草稿")).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("CR-P2: Step 7 裁切导出期间禁用 publish-save-now，且仅保存封面分支不让 saveStatus 停留在 saving", async () => {
+    const initial = createEmptyPublishBundle();
+    let releaseCrop!: (body: ReturnType<typeof okBody>) => void;
+    let releaseCoverSave!: (body: ReturnType<typeof okBody>) => void;
+    let sentCoverOnlyBody: typeof initial | null = null;
+
+    installDesktopStub({
+      apiRequest: routingApiRequest([
+        { method: "GET", path: "/api/publish", respond: () => okBody(makePublishPayload(initial)) },
+        {
+          method: "GET",
+          path: "/api/publish/cover/sources",
+          respond: () =>
+            okBody({
+              sources: [
+                {
+                  relPath: "assets/cover.png",
+                  label: "cover.png",
+                  group: "封面素材",
+                  width: 1200,
+                  height: 1200,
+                  format: "png",
+                },
+              ],
+            }),
+        },
+        {
+          method: "POST",
+          path: "/api/publish/cover/crop",
+          respond: () => new Promise((resolve) => { releaseCrop = resolve; }),
+        },
+        {
+          method: "PUT",
+          path: "/api/publish",
+          respond: (_m, _p, body) => {
+            sentCoverOnlyBody = body as typeof initial;
+            return new Promise((resolve) => { releaseCoverSave = resolve; });
+          },
+        },
+        { method: "GET", path: "/api/settings/write-mode", respond: () => okBody({ mode: "approval", source: "settings", envVar: "AVW_DESKTOP_WRITE_MODE" }) },
+      ]),
+    });
+
+    render(<PublishWorkspace projectRoot={SUMMARY_FIXTURE.projectRoot} />);
+    const titleInput = (await screen.findByTestId("publish-title-input")) as HTMLInputElement;
+    fireEvent.change(titleInput, { target: { value: "未保存的新标题" } });
+
+    fireEvent.click(screen.getByTestId("publish-open-crop-modal"));
+    fireEvent.click(await screen.findByTestId("crop-source-cover.png"));
+    fireEvent.click(screen.getByTestId("crop-export-btn"));
+    expect(screen.getByTestId("publish-save-now")).toBeDisabled();
+
+    await act(async () => {
+      releaseCrop(
+        okBody({
+          exportedRelPath: "assets/cover-16x9.png",
+          exportedWidth: 1200,
+          exportedHeight: 675,
+          lowResolutionWarning: false,
+          lowResolutionMessage: null,
+        }),
+      );
+    });
+    await waitFor(() => expect(sentCoverOnlyBody).not.toBeNull());
+    await act(async () => {
+      releaseCoverSave(okBody(makePublishPayload(sentCoverOnlyBody!)));
+    });
+    await waitFor(() => expect(screen.getByTestId("publish-save-now")).not.toBeDisabled());
+    expect(screen.getByTestId("publish-save-status")).toHaveTextContent("待保存");
+  });
+});
