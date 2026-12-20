@@ -20,12 +20,12 @@
 | 层 | 位置 | 角色 |
 | --- | --- | --- |
 | 母版源 | `packs/official-ai-video/` | 规则、模板、skill、质量门槛、checks 的唯一权威来源 |
-| 创作项目源文件 | 创作项目内 `00_前期研究/` ~ `07_发布物料/` 与 `内容/` 的 Markdown | 创作事实源（project-step-files） |
+| 创作项目源文件 | 创作项目内 `00_前期研究/` ~ `07_发布物料/`（Step 2 单实体目录 `02_世界设定/<类别>/<对象名>/`，Step 3 唯一正文事实源 `03_分镜与镜头/`）的 Markdown | 创作事实源（project-step-files） |
 | IDE 运行镜像 | 创作项目内 `.codex/`、`.cursor/`、`.claude/`、`.trae/` | 由 `sync` 按固定映射生成的运行表面，**不是第二套规则**（`WORKFLOW_OVERVIEW.md` §2.4） |
-| 桌面端与外部推审状态 | 创作项目内 `.avw/`（`review-baseline/`、`review-queue/`、`sequence.json` 等）与按需写入的 `文档/智能体工作区/待返修批注.md` | gitignored 运行态与外部 AI 集中推审队列，**不是第二套正文事实源** |
+| 桌面端与外部推审状态 | 创作项目内 `.avw/`（`review-baseline/`、`review-queue/`、`shot-overrides.json`、`sequence.json` 等）与按需写入的 `文档/智能体工作区/待返修批注.md` | gitignored 运行态与外部 AI 集中推审队列，**不是第二套正文事实源** |
 | Obsidian 观看层 | 创作项目内 `_views/obsidian/` | 生成的浏览/审阅投影，**不是事实源**；Obsidian 只打开这个目录 |
 | LibTV 执行面 | 创作项目内 `.libtv/` | gitignored 本地执行状态，**不是事实源** |
-| 过程媒体 | 创作项目内 `02_世界设定/_媒体/`、`04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`、`05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/` | gitignored 过程图/视频，放在使用它的步骤旁，**不是事实源** |
+| 过程媒体 | 创作项目内 `02_世界设定/<角色|场景|道具|风格>/<主对象名>/`、`04_关键帧生成/<场>/<镜头组>/<镜头>/`、`05_视频生成/<场>/<镜头组>/<镜头>/` 与 `05_视频生成/_衔接帧/`（D64 起不再包裹 `_媒体/`） | gitignored 过程图/视频，放在使用它的对象或镜头目录下，**不是事实源** |
 | 成片与粗剪包 | 创作项目内 `outputs/` | 只放 Step 6 成片导出与粗剪素材包，不放过程媒体；gitignored |
 | 宿主表面 | `SOUL.md`、`USER.md`、`memory/`（Cherry Studio 等） | 智能体宿主文件，保留但不当项目事实源 |
 
@@ -41,7 +41,7 @@ skill 双层：`packs/official-ai-video/skills-longform/*.md` 是内容源；`pa
 
 - 构建产物：`node_modules/`、`dist/`、`docs/.vitepress/cache|dist/`、`coverage/`。
 - 临时目录：`tmp/`、`.tmp/`、`temp/`、`*.log`。
-- 创作项目本地表面：`_views/`、`.obsidian/`、`.libtv/`、`.avw/`、`.tmp/`、过程媒体目录 `**/_媒体/`、`outputs/`（仅成片与粗剪包）、`SOUL.md`、`USER.md`、`memory/`。模板的 `.gitignore` 忽略 `**/_媒体/` 与 `.avw/`；`content assemble` 不会删除或覆盖 `_媒体/` 下的文件。
+- 创作项目本地表面：`_views/`、`.obsidian/`、`.libtv/`、`.avw/`、`.tmp/`、`02_世界设定/` 与 `04_关键帧生成/` 与 `05_视频生成/` 下的图片/视频文件（`outputs/` 仅放成片与粗剪包）、`SOUL.md`、`USER.md`、`memory/`。模板的 `.gitignore` 忽略上述媒体后缀与 `.avw/`（保留 `**/_媒体/` 作旧数据保护）；`content assemble` 不会删除或覆盖这些媒体文件。
 - 研究原始采集：raw captures、媒体文件、完整评论转储、浏览器 profile、cookie（Step 0 边界，README.md "Step 0 Research"）。
 - 本地规划与过程材料统一放在 Git 忽略的本地忽略目录、`docs/plans/` 或 `docs/context-engineering/record/`（完整忽略路径见仓库根 `.gitignore`）；仅经筛选的公开候选文档继续跟踪。历史上已进入 Git 的文件不会因此从旧提交中消失。
 

@@ -60,10 +60,15 @@ content:
 `;
 
 async function seedMinimalTree(projectRoot: string): Promise<void> {
-  const contentDir = path.join(projectRoot, "内容");
+  const contentDir = path.join(projectRoot, "03_分镜与镜头");
   await fs.ensureDir(contentDir);
   await fs.writeFile(path.join(contentDir, "00_镜头总表.md"), "# 镜头总表\n", "utf8");
   await fs.writeFile(path.join(contentDir, "01_分镜总表.md"), "# 分镜总表\n", "utf8");
+}
+
+function dispatchSection(sheetContent: string, shotId: string): string {
+  const marker = new RegExp(`<!--\\s*avw:dispatch:start\\b[^>]*\\bshot=${shotId}(?:\\s|-->)[\\s\\S]*?<!--\\s*avw:dispatch:end\\s*-->`, "u");
+  return sheetContent.match(marker)?.[0] ?? "";
 }
 
 afterEach(async () => {
@@ -76,36 +81,34 @@ describe("content assemble upgrade (Module 2)", () => {
     await seedMinimalTree(projectRoot);
 
     const step2Dir = path.join(projectRoot, "02_世界设定");
-    const mediaPropsDir = path.join(step2Dir, "_媒体", "道具");
-    const mediaSceneDir = path.join(step2Dir, "_媒体", "场景");
-    await fs.ensureDir(mediaPropsDir);
-    await fs.ensureDir(mediaSceneDir);
-    await fs.writeFile(path.join(mediaPropsDir, "道具-017_塑料袋_v001_c01.jpg"), "fake-jpg", "utf8");
-    await fs.writeFile(path.join(mediaSceneDir, "老陈家卧室_西面_v002_c02.jpg"), "fake-jpg", "utf8");
+    const propDir = path.join(step2Dir, "道具", "旧盘与红白塑料袋");
+    const sceneSettingDir = path.join(step2Dir, "场景", "老陈家卧室");
+    await fs.ensureDir(propDir);
+    await fs.ensureDir(sceneSettingDir);
+    await fs.writeFile(path.join(propDir, "道具-017_塑料袋_v001_c01.jpg"), "fake-jpg", "utf8");
+    await fs.writeFile(path.join(sceneSettingDir, "老陈家卧室_西面_v002_c02.jpg"), "fake-jpg", "utf8");
 
     await fs.writeFile(
-      path.join(step2Dir, "道具清单.md"),
+      path.join(propDir, "00_旧盘与红白塑料袋.md"),
       [
-        "# 道具清单",
+        "# 旧盘与红白塑料袋",
         "",
         "| 道具 | 引用 | 文件 | 重要纠偏 |",
         "| --- | --- | --- | --- |",
-        "| 塑料袋 | @旧盘与红白塑料袋道具图 | [图](_媒体/道具/道具-017_塑料袋_v001_c01.jpg) | **重要纠偏**：绝不将旧搪瓷盘带入上坟画面 |"
+        "| 塑料袋 | @旧盘与红白塑料袋道具图 | [图](道具-017_塑料袋_v001_c01.jpg) | **重要纠偏**：绝不将旧搪瓷盘带入上坟画面 |"
       ].join("\n"),
       "utf8"
     );
 
     await fs.writeFile(
-      path.join(step2Dir, "场景设定.md"),
+      path.join(sceneSettingDir, "00_老陈家卧室.md"),
       [
-        "# 场景设定",
-        "",
-        "## 老陈家卧室",
+        "# 老陈家卧室",
         "- 需要场景图：是",
         "- 场景图引用：@老陈家卧室场景图",
         "- 已入库候选对应：",
-        "  - @老陈家卧室_白天西面场景图 → [c02 西面](_媒体/场景/老陈家卧室_西面_v002_c02.jpg)：朝西拍衣柜。",
-        "  - @老陈家卧室_白天南面场景图 → [c01 南面](_媒体/场景/老陈家卧室_南面_v002_c01.jpg)：朝南拍火炕。",
+        "  - @老陈家卧室_白天西面场景图 → [c02 西面](老陈家卧室_西面_v002_c02.jpg)：朝西拍衣柜。",
+        "  - @老陈家卧室_白天南面场景图 → [c01 南面](老陈家卧室_南面_v002_c01.jpg)：朝南拍火炕。",
         "- 画面中必须避免的内容：",
         "  - **西柜右镜门人影穿帮**：严禁复现 v002_c02 右镜门内黑影人像。",
         "  - **南窗漏橘**：仅 c01 需注意窗台橘子。"
@@ -155,15 +158,15 @@ describe("content assemble upgrade (Module 2)", () => {
       "utf8"
     );
 
-    const shotDir = path.join(projectRoot, "内容", "场-001_开篇", "镜头组-001_对白", "镜头-029_明年还整不");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001_开篇", "镜头组-001_对白", "镜头-029_明年还整不");
     await fs.ensureDir(shotDir);
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001_开篇", "00_场总览.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001_开篇", "00_场总览.md"),
       "# 场-001 场总览\n\n<!-- avw:auto:start name=场镜头组表 -->\n<!-- avw:auto:end name=场镜头组表 -->\n",
       "utf8"
     );
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001_开篇", "镜头组-001_对白", "00_镜头组总览.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001_开篇", "镜头组-001_对白", "00_镜头组总览.md"),
       "# 镜头组-001 镜头组总览\n\n<!-- avw:auto:start name=组镜头表 -->\n<!-- avw:auto:end name=组镜头表 -->\n",
       "utf8"
     );
@@ -224,8 +227,9 @@ describe("content assemble upgrade (Module 2)", () => {
     expect(res.issues).toEqual([]);
     expect(res.ok).toBe(true);
 
-    const step5Path = path.join(projectRoot, "05_视频提示词", "场-001_开篇", "镜头组-001_对白", "镜头-029.md");
-    const step5Content = await fs.readFile(step5Path, "utf8");
+    const step5Path = path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md");
+    const step5Sheet = await fs.readFile(step5Path, "utf8");
+    const step5Content = dispatchSection(step5Sheet, "shot-029");
     expect(step5Content).toContain("- 排除：手指畸变");
     expect(step5Content).toContain("- 排除：衣柜右镜门内模糊黑影人像");
     expect(step5Content).toContain("- 排除：把大窗户错误画到老陈身后");
@@ -242,28 +246,30 @@ describe("content assemble upgrade (Module 2)", () => {
     // 自定义与重复条目应去重
     expect(step5Content.match(/镜面边缘反光过亮/gu)?.length).toBe(2); // 1 in 负面约束, 1 in 画布执行卡
 
-    // 引号内断句修复验证
+    // 引号内断句修复验证 & 完整视频提示词预览自动区块
     const shotSummary = await fs.readFile(path.join(shotDir, "00_镜头-029_明年还整不.md"), "utf8");
     expect(shotSummary).toContain("“那啥……明年我还帮你们整不？”");
+    expect(shotSummary).toContain("<!-- avw:auto:start name=完整视频提示词预览 -->");
     // 无关键帧输入方式与画布执行卡验证
     expect(step5Content).toContain("| 输入方式 | 多图参考直驱 + 文字提示词（无独立关键帧） |");
     expect(step5Content).toContain("## 画布执行卡");
     expect(step5Content).toContain("`{{Mixed 1}}`");
     expect(step5Content).toContain("`{{Mixed 2}}`");
     // 哈希注释在文件末尾
-    expect(step5Content.trimEnd().endsWith("-->")).toBe(true);
-    expect(step5Content.startsWith("# 镜头-029：")).toBe(true);
+    expect(step5Sheet.trimEnd().endsWith("-->")).toBe(true);
+    expect(step5Sheet.startsWith("# 视频发片提示词总单")).toBe(true);
+    expect(step5Content).toContain("### 镜头-029：");
   });
 
   it("strictly scopes @ asset extraction to prompt segments with clause-level negation filtering", async () => {
     const projectRoot = await makeTempProject(DEFAULT_CONFIG);
     await seedMinimalTree(projectRoot);
-    await fs.ensureDir(path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-012"));
-    await fs.ensureDir(path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-026"));
+    await fs.ensureDir(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-012"));
+    await fs.ensureDir(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-026"));
 
     // 镜头-012：前段第一句含「排除白天窗光...」，同一段后续子句包含 5 个合法 @ 资产
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-012", "00_镜头-012.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-012", "00_镜头-012.md"),
       [
         "# 镜头 012：取冻菜",
         "- 观看顺序：12",
@@ -283,7 +289,7 @@ describe("content assemble upgrade (Module 2)", () => {
       "utf8"
     );
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-012", "分镜-01.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-012", "分镜-01.md"),
       [
         "# 分镜-01：开冰箱",
         "## 一、本段正文",
@@ -300,7 +306,7 @@ describe("content assemble upgrade (Module 2)", () => {
 
     // 镜头-026：分镜-03 的文字说明段落含 @南方鲜亮大橘子_完整态道具图，但视频提示词代码块和前段都没有它
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-026", "00_镜头-026.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-026", "00_镜头-026.md"),
       [
         "# 镜头 026：归程",
         "- 观看顺序：26",
@@ -318,7 +324,7 @@ describe("content assemble upgrade (Module 2)", () => {
       "utf8"
     );
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-026", "分镜-01.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-026", "分镜-01.md"),
       [
         "# 分镜-01：踏冰",
         "## 一、本段正文",
@@ -388,7 +394,7 @@ content:
   format_version: 1
 `);
     await seedMinimalTree(projectRoot);
-    const groupDir = path.join(projectRoot, "内容", "场-001", "镜头组-001");
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
     for (const [dirName, order, dur] of [
       ["镜头-007", "7", "25 秒"],
       ["镜头-007a_补拍", "8", "35 秒"],
@@ -430,8 +436,8 @@ content:
     }
 
     // 确认 _衔接帧 目录不会被 listStepMarkdownFiles 当成镜头文件
-    await fs.ensureDir(path.join(projectRoot, "05_视频提示词", "_衔接帧"));
-    await fs.writeFile(path.join(projectRoot, "05_视频提示词", "_衔接帧", "镜头-007_衔接帧.md"), "# 衔接帧", "utf8");
+    await fs.ensureDir(path.join(projectRoot, "05_视频生成", "_衔接帧"));
+    await fs.writeFile(path.join(projectRoot, "05_视频生成", "_衔接帧", "镜头-007_衔接帧.md"), "# 衔接帧", "utf8");
     const step5Files = await listStepMarkdownFiles(projectRoot, 5);
     expect(step5Files).toEqual([]);
 
@@ -442,8 +448,8 @@ content:
     expect(durationIssues[0]!.path).toContain("00_镜头-007a");
 
     // Step 4 验证：无现代服装、nanobanana 平台渲染、画布自生关键帧提示
-    const kfPath = path.join(projectRoot, "04_图片提示词", "场-001", "镜头组-001", "镜头-007a-关键帧-01.md");
-    const kfContent = await fs.readFile(kfPath, "utf8");
+    const kfPath = path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md");
+    const kfContent = dispatchSection(await fs.readFile(kfPath, "utf8"), "shot-007a");
     expect(kfContent).not.toContain("现代服装");
     expect(kfContent).toContain("NanoBanana");
     expect(kfContent).toContain("nanobanana");
@@ -467,7 +473,10 @@ content:
     expect(mjWithStylize).toContain("--stylize 150");
 
     // Step 5 无素材也无关键帧时素材上传顺序为「无额外参考素材」
-    const step5_008 = await fs.readFile(path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001", "镜头-008.md"), "utf8");
+    const step5_008 = dispatchSection(
+      await fs.readFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8"),
+      "shot-008"
+    );
     expect(step5_008).toContain("| 素材上传顺序 | 无额外参考素材 |");
 
     // ShotGraph 包含 shot-007a
@@ -503,10 +512,10 @@ content:
   format_version: 1
 `);
     await seedMinimalTree(projectRoot);
-    const groupDir = path.join(projectRoot, "内容", "场-001", "镜头组-001");
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
     await fs.ensureDir(groupDir);
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001", "00_场总览.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
       [
         "# 场 001 总览",
         "",
@@ -572,9 +581,9 @@ content:
     const singleFileText = await fs.readFile(path.join(groupDir, "镜头-001_单文件测试.md"), "utf8");
     expect(singleFileText).not.toContain("avw:auto:start name=镜头段拼装");
 
-    const step5Text = await fs.readFile(
-      path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001", "镜头-001.md"),
-      "utf8"
+    const step5Text = dispatchSection(
+      await fs.readFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8"),
+      "shot-001"
     );
     expect(step5Text).toContain("以 @老陈三视图 固定人物。");
     expect(step5Text).toContain("镜头1：老陈走在雪路上。");
@@ -602,7 +611,7 @@ content:
     expect(negs.merged).toEqual([]);
 
     const emptyEdl = renderJianyingEdlMarkdown([]);
-    expect(emptyEdl).toContain("暂未在「内容/」中检测到剪映后期剪辑");
+    expect(emptyEdl).toContain("暂未在「03_分镜与镜头/」中检测到剪映后期剪辑");
     expect(await extractEdlEntries(projectRoot, loadedTree)).toHaveLength(3);
   });
 
@@ -610,20 +619,20 @@ content:
     const projectRoot = await makeTempProject(DEFAULT_CONFIG);
     await seedMinimalTree(projectRoot);
 
-    const transitionDir = path.join(projectRoot, "05_视频提示词", "_衔接帧");
+    const transitionDir = path.join(projectRoot, "05_视频生成", "_衔接帧");
     await fs.ensureDir(transitionDir);
     await fs.writeFile(path.join(transitionDir, "镜头006尾帧_衔接帧_v001_c01.png"), "fake-png", "utf8");
     await fs.writeFile(path.join(transitionDir, "镜头008尾帧.jpg"), "fake-jpg", "utf8");
 
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-007");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-007");
     await fs.ensureDir(shotDir);
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001", "00_场总览.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
       "# 场 001\n\n<!-- avw:auto:start name=场镜头组表 --><!-- avw:auto:end name=场镜头组表 -->\n",
       "utf8"
     );
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
       "# 镜头组 001\n\n<!-- avw:auto:start name=组镜头表 --><!-- avw:auto:end name=组镜头表 -->\n",
       "utf8"
     );
@@ -646,7 +655,7 @@ content:
         "<!-- avw:manual:end name=自定义负面约束 -->",
         "",
         "## 六、共同要求",
-        "- 参考 [镜头-006-关键帧-01.md](../../../../04_图片提示词/场-001/镜头组-001/镜头-006-关键帧-01.md) 在剪映后期剪辑软件中完成叠化。"
+        "- 参考 [镜头-006-关键帧-01.md](../../../../04_关键帧生成/00_图片发片提示词总单.md#shot-006-keyframe-01) 在剪映后期剪辑软件中完成叠化。"
       ].join("\n"),
       "utf8"
     );
@@ -673,18 +682,18 @@ content:
     // EDL 剥离 4 级相对链接，且跳过自定义负面约束区块
     const edlText = await fs.readFile(path.join(projectRoot, step6EdlRelPath()), "utf8");
     expect(edlText).toContain("参考 镜头-006-关键帧-01.md 在剪映后期剪辑软件中完成叠化");
-    expect(edlText).not.toContain("../../../../04_图片提示词/");
+    expect(edlText).not.toContain("../../../../04_关键帧生成/");
     expect(edlText).not.toContain("剪映片名误入正面画面");
 
     // Step 5 衔接帧在「参考素材映射」和「画布执行卡」中解析为真实相对链接
-    const step5Text = await fs.readFile(
-      path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001", "镜头-007.md"),
-      "utf8"
+    const step5Text = dispatchSection(
+      await fs.readFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8"),
+      "shot-007"
     );
     expect(step5Text).toContain("| 参考素材 | @镜头006尾帧_衔接帧、@镜头008尾帧衔接帧 |");
-    expect(step5Text).toContain("@镜头006尾帧_衔接帧：[镜头006尾帧_衔接帧_v001_c01.png](../../_衔接帧/镜头006尾帧_衔接帧_v001_c01.png)");
-    expect(step5Text).toContain("@镜头008尾帧衔接帧：[镜头008尾帧.jpg](../../_衔接帧/镜头008尾帧.jpg)");
-    const mappingAndCard = step5Text.slice(step5Text.indexOf("## 参考素材映射"));
+    expect(step5Text).toContain("@镜头006尾帧_衔接帧：[镜头006尾帧_衔接帧_v001_c01.png](./_衔接帧/镜头006尾帧_衔接帧_v001_c01.png)");
+    expect(step5Text).toContain("@镜头008尾帧衔接帧：[镜头008尾帧.jpg](./_衔接帧/镜头008尾帧.jpg)");
+    const mappingAndCard = step5Text.slice(step5Text.indexOf("#### 参考素材映射"));
     expect(mappingAndCard).not.toContain("@禁用衔接帧");
     expect(step5Text).not.toContain("待绑定本地文件");
   });
@@ -694,75 +703,83 @@ content:
     await seedMinimalTree(projectRoot);
 
     const step2Dir = path.join(projectRoot, "02_世界设定");
-    await fs.ensureDir(path.join(step2Dir, "_媒体", "角色"));
-    await fs.ensureDir(path.join(step2Dir, "_媒体", "场景"));
-    await fs.ensureDir(path.join(step2Dir, "_媒体", "道具"));
-    await fs.writeFile(path.join(step2Dir, "_媒体", "角色", "老陈_三视图_v001_c08.jpeg"), "fake", "utf8");
-    await fs.writeFile(path.join(step2Dir, "_媒体", "角色", "小周_三视图_v002_c01.jpg"), "fake", "utf8");
-    await fs.writeFile(path.join(step2Dir, "_媒体", "场景", "老陈家卧室_场景图_v002_c01.jpg"), "fake", "utf8");
-    await fs.writeFile(path.join(step2Dir, "_媒体", "场景", "老陈家卧室_场景图_v002_c02.jpg"), "fake", "utf8");
-    await fs.writeFile(path.join(step2Dir, "_媒体", "场景", "田边孤坟_场景图_v003_c03.jpg"), "fake", "utf8");
-    await fs.writeFile(path.join(step2Dir, "_媒体", "道具", "道具-017_旧盘与红白塑料袋_v017_c01.jpg"), "fake", "utf8");
+    await fs.ensureDir(path.join(step2Dir, "角色", "老陈"));
+    await fs.ensureDir(path.join(step2Dir, "角色", "小周"));
+    await fs.ensureDir(path.join(step2Dir, "场景", "老陈家卧室"));
+    await fs.ensureDir(path.join(step2Dir, "场景", "田边孤坟"));
+    await fs.ensureDir(path.join(step2Dir, "道具", "旧盘与红白塑料袋"));
+    await fs.writeFile(path.join(step2Dir, "角色", "老陈", "老陈_三视图_v001_c08.jpeg"), "fake", "utf8");
+    await fs.writeFile(path.join(step2Dir, "角色", "小周", "小周_三视图_v002_c01.jpg"), "fake", "utf8");
+    await fs.writeFile(path.join(step2Dir, "场景", "老陈家卧室", "老陈家卧室_场景图_v002_c01.jpg"), "fake", "utf8");
+    await fs.writeFile(path.join(step2Dir, "场景", "老陈家卧室", "老陈家卧室_场景图_v002_c02.jpg"), "fake", "utf8");
+    await fs.writeFile(path.join(step2Dir, "场景", "田边孤坟", "田边孤坟_场景图_v003_c03.jpg"), "fake", "utf8");
+    await fs.writeFile(path.join(step2Dir, "道具", "旧盘与红白塑料袋", "道具-017_旧盘与红白塑料袋_v017_c01.jpg"), "fake", "utf8");
 
     await fs.writeFile(
-      path.join(step2Dir, "角色设定.md"),
+      path.join(step2Dir, "角色", "老陈", "00_老陈.md"),
       [
-        "# 角色设定",
-        "",
-        "## 老陈",
+        "# 老陈",
         "- 三视图引用：@老陈三视图",
-        "  - @老陈_年长室内居家衫三视图 → [c08](_媒体/角色/老陈_三视图_v001_c08.jpeg)",
-        "- 禁止变化：严禁变成苦情邋遢老人形象；严禁改变国字偏长脸骨相；在同一场连续动作内严禁无故切换夹克/军大衣/羽绒服或突然多出老花镜；左半区参考图虽无头，正片所有镜头必须保持完整头部与对应年龄白发比例。",
-        "",
-        "## 小周",
+        "  - @老陈_年长室内居家衫三视图 → [c08](老陈_三视图_v001_c08.jpeg)",
+        "- 禁止变化：严禁变成苦情邋遢老人形象；严禁改变国字偏长脸骨相；在同一场连续动作内严禁无故切换夹克/军大衣/羽绒服或突然多出老花镜；左半区参考图虽无头，正片所有镜头必须保持完整头部与对应年龄白发比例。"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(step2Dir, "角色", "小周", "00_小周.md"),
+      [
+        "# 小周",
         "- 三视图引用：@小周三视图",
-        "  - @小周_23岁藏青棉服三视图 → [c01](_媒体/角色/小周_三视图_v002_c01.jpg)",
+        "  - @小周_23岁藏青棉服三视图 → [c01](小周_三视图_v002_c01.jpg)",
         "- 禁止变化：清瘦单眼皮北方骨相、直浓眉与左侧颧骨外缘小痣；23 岁与 19 岁严禁变脸或出现现代潮牌 Logo；告别时不能露出任何察觉老陈要离开的眼神。"
       ].join("\n"),
       "utf8"
     );
 
     await fs.writeFile(
-      path.join(step2Dir, "道具清单.md"),
+      path.join(step2Dir, "道具", "旧盘与红白塑料袋", "00_旧盘与红白塑料袋.md"),
       [
-        "# 道具清单",
+        "# 旧盘与红白塑料袋",
         "",
         "| 编号 | 道具名 | 引用标记 | 资产 | 选用边界与注意点 |",
         "| --- | --- | --- | --- | --- |",
-        "| 道具-017 | 旧盘与红白塑料袋 | @旧盘与红白塑料袋道具图 | [图](_媒体/道具/道具-017_旧盘与红白塑料袋_v017_c01.jpg) | **重要纠偏**：剧本第 5 场仅提塑料袋渡河、鲜橘直接摆在雪地上；因此本图**仅拆用塑料袋特征，绝不将旧搪瓷盘带入上坟画面** |"
+        "| 道具-017 | 旧盘与红白塑料袋 | @旧盘与红白塑料袋道具图 | [图](道具-017_旧盘与红白塑料袋_v017_c01.jpg) | **重要纠偏**：剧本第 5 场仅提塑料袋渡河、鲜橘直接摆在雪地上；因此本图**仅拆用塑料袋特征，绝不将旧搪瓷盘带入上坟画面** |"
       ].join("\n"),
       "utf8"
     );
 
     await fs.writeFile(
-      path.join(step2Dir, "场景设定.md"),
+      path.join(step2Dir, "场景", "老陈家卧室", "00_老陈家卧室.md"),
       [
-        "# 场景设定",
-        "",
-        "## 老陈家卧室",
+        "# 老陈家卧室",
         "- 场景图引用：@老陈家卧室场景图",
-        "  - @老陈家卧室_白天南面场景图 → [c01](_媒体/场景/老陈家卧室_场景图_v002_c01.jpg)",
-        "  - @老陈家卧室_白天西面场景图 → [c02](_媒体/场景/老陈家卧室_场景图_v002_c02.jpg)",
+        "  - @老陈家卧室_白天南面场景图 → [c01](老陈家卧室_场景图_v002_c01.jpg)",
+        "  - @老陈家卧室_白天西面场景图 → [c02](老陈家卧室_场景图_v002_c02.jpg)",
         "- 画面中必须避免的内容 & 穿帮规避提醒：",
         "  - **西墙镜面人影与衣柜门贴“福”字统一**：严禁复现 `v002_c02`/`v002_c06` 及 `v013_c03` 右镜门内站立人影穿帮；`v011_c01` 误改透明玻璃门；正片衣柜一律按 `v002_c01`～`c08` 双镜门执行。",
         "  - **第 3 场餐桌席位、酒杯与折叠凳避坑**：`v011_c02` 与 `v013_c01`～`c04` 两把折叠圆凳在 `v013` 四图间跳变（`c01`/`c04` 在西南、`c02`/`c03` 在东南）；第 3 场敬酒分镜必须锁定席位，优先采用中近景避开折叠圆凳位置跳变。",
-        "  - **南窗台无叶鲜橘、窗霜与第 3 场结尾关灯交接**：`v011_c03` 窗内东端误露花被（正片东端按 `v002_c01` 为搪瓷锅盆），且紧贴屋角不可充当厨房外墙。",
-        "",
-        "## 田边孤坟",
+        "  - **南窗台无叶鲜橘、窗霜与第 3 场结尾关灯交接**：`v011_c03` 窗内东端误露花被（正片东端按 `v002_c01` 为搪瓷锅盆），且紧贴屋角不可充当厨房外墙。"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(step2Dir, "场景", "田边孤坟", "00_田边孤坟.md"),
+      [
+        "# 田边孤坟",
         "- 场景图引用：@田边孤坟场景图",
-        "  - @田边孤坟_远景侧拍全景场景图 → [c03](_媒体/场景/田边孤坟_场景图_v003_c03.jpg)",
+        "  - @田边孤坟_远景侧拍全景场景图 → [c03](田边孤坟_场景图_v003_c03.jpg)",
         "- 画面中必须避免的内容：严禁多座坟头、塑料花/花圈/香烛/多余民俗供品，严禁给橘子误加绿叶。"
       ].join("\n"),
       "utf8"
     );
 
-    const groupDir = path.join(projectRoot, "内容", "场-001", "镜头组-001");
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
     const shot29Dir = path.join(groupDir, "镜头-029_喝茶");
     const shot22Dir = path.join(groupDir, "镜头-022_烧纸");
     await fs.ensureDir(shot29Dir);
     await fs.ensureDir(shot22Dir);
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001", "00_场总览.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
       "# 场-001\n\n<!-- avw:auto:start name=场镜头组表 --><!-- avw:auto:end name=场镜头组表 -->\n",
       "utf8"
     );
@@ -846,7 +863,8 @@ content:
     expect(res.issues).toEqual([]);
     expect(res.ok).toBe(true);
 
-    const step5_29 = await fs.readFile(path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001", "镜头-029.md"), "utf8");
+    const step5Sheet = await fs.readFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8");
+    const step5_29 = dispatchSection(step5Sheet, "shot-029");
     // 绝不把正面相貌、保留规则、元标签小标题或跨版本 v013/v011 说明塞进负面约束或画布执行卡
     for (const forbidden of [
       "清瘦单眼皮北方骨相",
@@ -873,7 +891,7 @@ content:
     expect(step5_29).not.toContain("排除：告别时不能露出");
     expect(step5_29).toContain("- 严禁复现 v002_c02/v002_c06 及 v013_c03 右镜门内站立人影穿帮");
 
-    const step5_22 = await fs.readFile(path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001", "镜头-022.md"), "utf8");
+    const step5_22 = dispatchSection(step5Sheet, "shot-022");
     for (const forbidden of [
       "剧本第 5 场仅提塑料袋渡河",
       "鲜橘直接摆在雪地上",
@@ -896,7 +914,7 @@ content:
     const projectRoot = await makeTempProject(DEFAULT_CONFIG);
     await seedMinimalTree(projectRoot);
 
-    const sceneDir = path.join(projectRoot, "内容", "场-002_叠化与收尾");
+    const sceneDir = path.join(projectRoot, "03_分镜与镜头", "场-002_叠化与收尾");
     const groupDir = path.join(sceneDir, "镜头组-004_东屋备药与三年叠化");
     const shot07Dir = path.join(groupDir, "镜头-007_同机位叠化空屋与冰箱嗡鸣");
     const shot34Dir = path.join(groupDir, "镜头-034_车厢掰橘与雪光掠面");
@@ -1070,7 +1088,7 @@ content:
     const projectRoot = await makeTempProject(DEFAULT_CONFIG);
     await seedMinimalTree(projectRoot);
 
-    const sceneDir = path.join(projectRoot, "内容", "场-001_渡口");
+    const sceneDir = path.join(projectRoot, "03_分镜与镜头", "场-001_渡口");
     const groupDir = path.join(sceneDir, "镜头组-001_码头");
     const shot1Dir = path.join(groupDir, "镜头-001_黄昏石阶回头");
     const shot2Dir = path.join(groupDir, "镜头-002_晨雾过江");
@@ -1165,57 +1183,66 @@ content:
     const projectRoot = await makeTempProject(config);
     await seedMinimalTree(projectRoot);
 
-    const roleImg = path.join(projectRoot, "02_世界设定/_媒体/角色/老周_三视图_v001_c01.png");
-    const sceneImg = path.join(projectRoot, "02_世界设定/_媒体/场景/老渡口码头_场景图_v001_c01.png");
-    const propImg1 = path.join(projectRoot, "02_世界设定/_媒体/道具/旧铁皮手电筒_道具图_v001_c01.png");
-    const propImg2 = path.join(projectRoot, "02_世界设定/_媒体/道具/铁链挂锁_道具图_v001_c01.png");
+    const roleImg = path.join(projectRoot, "02_世界设定/角色/老周/老周_三视图_v001_c01.png");
+    const sceneImg = path.join(projectRoot, "02_世界设定/场景/老渡口码头/老渡口码头_场景图_v001_c01.png");
+    const propImg1 = path.join(projectRoot, "02_世界设定/道具/旧铁皮手电筒/旧铁皮手电筒_道具图_v001_c01.png");
+    const propImg2 = path.join(projectRoot, "02_世界设定/道具/铁链挂锁/铁链挂锁_道具图_v001_c01.png");
     for (const p of [roleImg, sceneImg, propImg1, propImg2]) {
       await fs.ensureDir(path.dirname(p));
       await fs.writeFile(p, "fake-png", "utf8");
     }
 
     const roleMd = [
-      "# 角色设定",
+      "# 老周",
       "## 模板提示",
-      "- `` `@角色名_日常装束三视图` `` → `_媒体/...`",
-      "## 老周",
+      "- `` `@角色名_日常装束三视图` `` → `角色示例.png`",
       "- 主角色：是",
       "- 三视图引用：@老周三视图",
       "- 多装束参考映射：",
-      "  - `@老周_江边深蓝外套三视图` → `_媒体/角色/老周_三视图_v001_c01.png`",
+      "  - `@老周_江边深蓝外套三视图` → `老周_三视图_v001_c01.png`",
       "- 画面中必须避免的内容（参考图已知瑕疵，透传至 Step 5 负面约束）：严禁出现现代墨镜与塑料反光；禁止过度磨皮。"
     ].join("\n");
     const sceneMd = [
-      "# 场景设定",
-      "## 老渡口码头",
+      "# 老渡口码头",
       "- 需要场景图：是",
       "- 场景图引用：@老渡口码头场景图",
       "- 多机位参考映射：",
-      "  - `@老渡口码头_黄昏石阶场景图` → `_媒体/场景/老渡口码头_场景图_v001_c01.png`",
+      "  - `@老渡口码头_黄昏石阶场景图` → `老渡口码头_场景图_v001_c01.png`",
       "- 画面中必须避免的内容（含参考图已知瑕疵，透传至 Step 5 负面约束）：排除：岸边多余现代广告牌；禁止出现霓虹招牌。"
     ].join("\n");
-    const propMd = [
-      "# 道具清单",
+    const propMd1 = [
+      "# 旧铁皮手电筒",
       "| 编号 | 道具名称 | 所属 | 需要道具图 | 道具图引用标记 | 描述 | 参考图相对路径或预留槽位 | 画面中必须避免的内容（已知瑕疵） |",
       "| --- | --- | --- | --- | --- | --- | --- | --- |",
-      "| 道具-001 | 旧铁皮手电筒 | 老周 | 是 | @旧铁皮手电筒道具图 | 圆柱镀锌铁皮 | _媒体/道具/旧铁皮手电筒_道具图_v001_c01.png | 禁止变成现代 LED 强光战术手电 |",
-      "| 道具-002 | 铁链挂锁 | 老渡口 | 是 | `@铁链挂锁_道具图` | 粗环锈迹铁链 | [铁链挂锁](_媒体/道具/铁链挂锁_道具图_v001_c01.png) | 禁止出现现代密码锁或亮银不锈钢链 |"
+      "| 道具-001 | 旧铁皮手电筒 | 老周 | 是 | @旧铁皮手电筒道具图 | 圆柱镀锌铁皮 | 旧铁皮手电筒_道具图_v001_c01.png | 禁止变成现代 LED 强光战术手电 |"
+    ].join("\n");
+    const propMd2 = [
+      "# 铁链挂锁",
+      "| 编号 | 道具名称 | 所属 | 需要道具图 | 道具图引用标记 | 描述 | 参考图相对路径或预留槽位 | 画面中必须避免的内容（已知瑕疵） |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- |",
+      "| 道具-002 | 铁链挂锁 | 老渡口 | 是 | `@铁链挂锁_道具图` | 粗环锈迹铁链 | [铁链挂锁](铁链挂锁_道具图_v001_c01.png) | 禁止出现现代密码锁或亮银不锈钢链 |"
     ].join("\n");
 
-    await fs.writeFile(path.join(projectRoot, "02_世界设定/角色设定.md"), roleMd, "utf8");
-    await fs.writeFile(path.join(projectRoot, "02_世界设定/场景设定.md"), sceneMd, "utf8");
-    await fs.writeFile(path.join(projectRoot, "02_世界设定/道具清单.md"), propMd, "utf8");
+    const roleRel = "02_世界设定/角色/老周/00_老周.md";
+    const sceneRel = "02_世界设定/场景/老渡口码头/00_老渡口码头.md";
+    const propRel1 = "02_世界设定/道具/旧铁皮手电筒/00_旧铁皮手电筒.md";
+    const propRel2 = "02_世界设定/道具/铁链挂锁/00_铁链挂锁.md";
+    await fs.writeFile(path.join(projectRoot, roleRel), roleMd, "utf8");
+    await fs.writeFile(path.join(projectRoot, sceneRel), sceneMd, "utf8");
+    await fs.writeFile(path.join(projectRoot, propRel1), propMd1, "utf8");
+    await fs.writeFile(path.join(projectRoot, propRel2), propMd2, "utf8");
 
     // H2 & M4 直接验证解析函数
-    const declaredRoles = declaredReferenceAssetTokens(roleMd).map((t) => t.token);
+    const declaredRoles = declaredReferenceAssetTokens(roleMd, { relPath: roleRel }).map((t) => t.token);
     expect(declaredRoles).toContain("@老周_江边深蓝外套三视图");
     expect(declaredRoles).not.toContain("@角色名_日常装束三视图");
-    const propLinks = extractDeclaredTokenFileLinks(propMd, "02_世界设定/道具清单.md");
-    expect(propLinks.get("@旧铁皮手电筒道具图")).toBe("02_世界设定/_媒体/道具/旧铁皮手电筒_道具图_v001_c01.png");
-    expect(propLinks.get("@铁链挂锁_道具图")).toBe("02_世界设定/_媒体/道具/铁链挂锁_道具图_v001_c01.png");
+    const propLinks1 = extractDeclaredTokenFileLinks(propMd1, propRel1);
+    const propLinks2 = extractDeclaredTokenFileLinks(propMd2, propRel2);
+    expect(propLinks1.get("@旧铁皮手电筒道具图")).toBe("02_世界设定/道具/旧铁皮手电筒/旧铁皮手电筒_道具图_v001_c01.png");
+    expect(propLinks2.get("@铁链挂锁_道具图")).toBe("02_世界设定/道具/铁链挂锁/铁链挂锁_道具图_v001_c01.png");
 
     // 搭内容树：含 M6 顶部 blockquote、M5 按需自生关键帧、L4 重复观看顺序与 on_demand 0 关键帧
-    const sceneDir = path.join(projectRoot, "内容", "场-001_渡口");
+    const sceneDir = path.join(projectRoot, "03_分镜与镜头", "场-001_渡口");
     const groupDir = path.join(sceneDir, "镜头组-001_码头");
     const s1 = path.join(groupDir, "镜头-001_石阶");
     const s2 = path.join(groupDir, "镜头-002_过江");
@@ -1332,9 +1359,10 @@ content:
     expect(res.issues).toEqual([]);
     expect(res.ok).toBe(true);
 
-    const v1 = await fs.readFile(path.join(projectRoot, "05_视频提示词/场-001_渡口/镜头组-001_码头/镜头-001.md"), "utf8");
-    const v2 = await fs.readFile(path.join(projectRoot, "05_视频提示词/场-001_渡口/镜头组-001_码头/镜头-002.md"), "utf8");
-    const v2a = await fs.readFile(path.join(projectRoot, "05_视频提示词/场-001_渡口/镜头组-001_码头/镜头-002a.md"), "utf8");
+    const step5Sheet = await fs.readFile(path.join(projectRoot, "05_视频生成/00_视频发片提示词总单.md"), "utf8");
+    const v1 = dispatchSection(step5Sheet, "shot-001");
+    const v2 = dispatchSection(step5Sheet, "shot-002");
+    const v2a = dispatchSection(step5Sheet, "shot-002a");
 
     // H2 + M2: 带括号注释的 Step 2 负面项与道具表负面列全部透传
     expect(v1).toContain("严禁出现现代墨镜与塑料反光");
@@ -1343,9 +1371,9 @@ content:
     expect(v2a).toContain("禁止出现现代密码锁或亮银不锈钢链");
 
     // M4: 画布执行卡解析出道具本地路径，不出现 待绑定本地文件
-    expect(v1).toContain("[旧铁皮手电筒_道具图_v001_c01.png](../../../02_世界设定/_媒体/道具/旧铁皮手电筒_道具图_v001_c01.png)");
+    expect(v1).toContain("[旧铁皮手电筒_道具图_v001_c01.png](../02_世界设定/道具/旧铁皮手电筒/旧铁皮手电筒_道具图_v001_c01.png)");
     expect(v1).not.toContain("待绑定本地文件");
-    expect(v2a).toContain("[铁链挂锁_道具图_v001_c01.png](../../../02_世界设定/_媒体/道具/铁链挂锁_道具图_v001_c01.png)");
+    expect(v2a).toContain("[铁链挂锁_道具图_v001_c01.png](../02_世界设定/道具/铁链挂锁/铁链挂锁_道具图_v001_c01.png)");
     expect(v2a).not.toContain("待绑定本地文件");
 
     // M5: 画布执行卡准确填充「画布对话自生关键帧」
@@ -1359,7 +1387,7 @@ content:
     expect(edl).toContain("《渡口最后一班船》");
 
     // L4: on_demand 下不唠叨「没有关键帧」，重复观看顺序 3 自动排为 1, 2, 3, 4
-    const shotTable = await fs.readFile(path.join(projectRoot, "内容/00_镜头总表.md"), "utf8");
+    const shotTable = await fs.readFile(path.join(projectRoot, "03_分镜与镜头/00_镜头总表.md"), "utf8");
     expect(shotTable).not.toContain("没有关键帧");
     expect(shotTable).toContain("| 1 | 镜头-001 |");
     expect(shotTable).toContain("| 2 | 镜头-002 |");

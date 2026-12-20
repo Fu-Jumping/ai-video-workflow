@@ -45,6 +45,7 @@ import { readProjectConfig } from "../project-config.js";
 export interface LibTvMediaLocation {
   sceneDirectory: string;
   groupDirectory: string;
+  shotDirectory?: string;
   shortTitle?: string;
 }
 
@@ -53,7 +54,7 @@ export interface LibTvMediaLocations {
   groups: Map<string, LibTvMediaLocation>;
 }
 
-/** 从内容树（或 04/05 目录）建立 shot/group → 场目录、组目录、镜头短标题 的映射。 */
+/** 从 03_分镜与镜头/ 建立 shot/group → 场目录、组目录、镜头目录、镜头短标题 的映射。 */
 export async function buildLibTvMediaLocations(projectRoot: string): Promise<LibTvMediaLocations> {
   const result: LibTvMediaLocations = { shots: new Map(), groups: new Map() };
   const contentRoot = path.join(projectRoot, CONTENT_ROOT_DIRECTORY);
@@ -88,7 +89,7 @@ export async function buildLibTvMediaLocations(projectRoot: string): Promise<Lib
           if (resolvedSummary.exists) {
             shortTitle = shortTitleFromTitle(firstHeading(await fs.readFile(shotOverview, "utf8"))) ?? undefined;
           }
-          result.shots.set(shotId, { ...groupLocation, shortTitle });
+          result.shots.set(shotId, { ...groupLocation, shotDirectory: shotEntry.name, shortTitle });
         } else if (shotEntry.isFile() && shotEntry.name.toLowerCase().endsWith(".md")) {
           const singleMatch = shotEntry.name.match(/^镜头[-_ ]?(\d{1,4})([a-z])?(?:[_-][^\r\n]+)?\.md$/iu);
           if (!singleMatch) continue;
@@ -96,7 +97,11 @@ export async function buildLibTvMediaLocations(projectRoot: string): Promise<Lib
           if (result.shots.has(shotId)) continue;
           const singleAbs = path.join(groupDirAbs, shotEntry.name);
           const shortTitle = shortTitleFromTitle(firstHeading(await fs.readFile(singleAbs, "utf8"))) ?? undefined;
-          result.shots.set(shotId, { ...groupLocation, shortTitle });
+          result.shots.set(shotId, {
+            ...groupLocation,
+            shotDirectory: shotEntry.name.replace(/\.md$/iu, ""),
+            shortTitle
+          });
         }
       }
     }
@@ -127,7 +132,8 @@ export function keyframeMediaIdentity(
     mediaDir: deriveProcessMediaDirectory({
       category: "keyframe",
       sceneDirectory: location?.sceneDirectory,
-      groupDirectory: location?.groupDirectory
+      groupDirectory: location?.groupDirectory,
+      shotDirectory: location?.shotDirectory
     })
   };
 }
@@ -142,12 +148,17 @@ export function videoMediaIdentity(shotId: string, locations: LibTvMediaLocation
     mediaDir: deriveProcessMediaDirectory({
       category: "video",
       sceneDirectory: location?.sceneDirectory,
-      groupDirectory: location?.groupDirectory
+      groupDirectory: location?.groupDirectory,
+      shotDirectory: location?.shotDirectory
     })
   };
 }
 
-export function referenceMediaIdentity(token: string, kind: LibTvAssetKind): MediaIdentity {
+export function referenceMediaIdentity(
+  token: string,
+  kind: LibTvAssetKind,
+  entityDirectory?: string
+): MediaIdentity {
   const category: MediaCategory =
     kind === "character-triview"
       ? "character"
@@ -174,7 +185,10 @@ export function referenceMediaIdentity(token: string, kind: LibTvAssetKind): Med
     category,
     objectId,
     purpose,
-    mediaDir: deriveProcessMediaDirectory({ category })
+    mediaDir: deriveProcessMediaDirectory({
+      category,
+      ...(entityDirectory ? { entityDirectory } : {})
+    })
   };
 }
 
@@ -319,7 +333,7 @@ export async function recordLibtvOutcome(projectRoot: string, args: RecordLibtvO
       }
     ],
     sources: [
-      { kind: "执行文件", path: args.sourcePath ?? "未知" },
+      { kind: "镜头源文件", path: args.sourcePath ?? "未知" },
       { kind: "生成模型口径", path: "project.config.yaml" }
     ],
     createdAt: existing?.createdAt ?? now
@@ -344,7 +358,7 @@ export function libtvMediaRecordPath(identity: MediaIdentity): string {
   return mediaRecordPath(identity);
 }
 
-/** 落盘目标：目录走新 _媒体/ 口径，文件名带人读短标题与版本／候选号。 */
+/** 落盘目标：目录走 D64 就近落盘口径，文件名带人读短标题与版本／候选号。 */
 export async function resolveLibtvMediaTarget(
   projectRoot: string,
   identity: MediaIdentity,

@@ -36,15 +36,15 @@ describe("V-F App 统一对象行为", () => {
     setup(); window.location.hash = "#/storyboard?shot=shot-002"; render(<App />);
     await screen.findByTestId("storyboard-workspace");
     expect(screen.queryByTestId("workspace-documents")).toBeNull();
-    await clickLink(/图片提示词/);
+    await clickLink(/关键帧生成/);
     await screen.findByTestId("images-workspace");
     expect(screen.queryByTestId("workspace-documents")).toBeNull();
     expect(screen.queryByTestId("storyboard-workspace")).not.toBeInTheDocument();
-    await clickLink(/视频提示词/);
+    await clickLink(/视频生成/);
     await screen.findByTestId("videos-workspace");
     expect(screen.queryByTestId("workspace-documents")).toBeNull();
     await clickLink("集中审核"); await screen.findByTestId("review-page");
-    await clickLink(/分镜脚本/);
+    await clickLink(/分镜与镜头/);
     await screen.findByTestId("storyboard-workspace");
     expect(window.location.hash).toContain("shot=shot-002");
   });

@@ -84,14 +84,14 @@ describe("parseCleanViewFilter", () => {
         kinds: ["canvas,base", "dashboard"],
         steps: ["0", "4", "5", "7"],
         shots: ["2", "shot-003", "镜头 002"],
-      dirs: ["01_阶段审核/04_图片提示词/"],
+      dirs: ["01_阶段审核/04_关键帧生成/"],
         properties: ["源文件类型=图片提示词", "审阅状态=镜头审阅"]
       })
     ).toEqual({
       kinds: ["base", "canvas", "dashboard"],
       steps: [0, 4, 5, 7],
       shots: ["shot-002", "shot-003"],
-      dirs: ["01_阶段审核/04_图片提示词"],
+      dirs: ["01_阶段审核/04_关键帧生成"],
       properties: [
         { key: "源文件类型", value: "图片提示词" },
         { key: "审阅状态", value: "镜头审阅" }
@@ -173,13 +173,13 @@ describe("cleanInProjectObsidianView", () => {
 
     const paths = operationPaths(result);
     expect(paths.length).toBeGreaterThan(0);
-    expect(paths.every((vaultPath) => vaultPath.startsWith("01_阶段审核/04_图片提示词/"))).toBe(true);
-    expect(paths).not.toEqual(expect.arrayContaining([expect.stringContaining("03_分镜脚本")]));
+    expect(paths.every((vaultPath) => vaultPath.startsWith("01_阶段审核/04_关键帧生成/"))).toBe(true);
+    expect(paths).not.toEqual(expect.arrayContaining([expect.stringContaining("03_分镜与镜头")]));
     const summary = renderCleanViewSummary(result);
     expect(summary).toContain("cleanup risk: low");
     expect(summary).toContain("matched generated files by type:");
-    expect(summary).toContain("workflow-notes: 4");
-    expect(summary).toContain("01_阶段审核/04_图片提示词/镜头组-001/镜头 002 关键帧 01 - 图片提示词.md");
+    expect(summary).toContain("workflow-notes: 2");
+    expect(summary).toContain("01_阶段审核/04_关键帧生成/图片发片提示词总单.md");
     expect(summary).toContain("next command:");
     expect(summary).toContain("clean-view --project");
     expect(summary).toContain("--step 4");
@@ -216,8 +216,8 @@ describe("cleanInProjectObsidianView", () => {
       expect.arrayContaining([
         "02_按镜头联查/单镜头/shot-002.md",
         "02_按镜头联查/逐镜头审阅画布/shot-002.canvas",
-        "01_阶段审核/03_分镜脚本/镜头组-001/镜头 002 - 分镜脚本.md",
-        "01_阶段审核/04_图片提示词/镜头组-001/镜头 002 关键帧 01 - 图片提示词.md"
+        "01_阶段审核/03_分镜与镜头/镜头组-001/镜头-002.md",
+        "01_阶段审核/04_关键帧生成/镜头组-001/镜头 002 关键帧 01 - 图片提示词.md"
       ])
     );
     expect(paths).not.toEqual(expect.arrayContaining(["02_按镜头联查/单镜头/shot-001.md", "02_按镜头联查/逐镜头审阅画布/shot-001.canvas"]));
@@ -230,12 +230,12 @@ describe("cleanInProjectObsidianView", () => {
     const result = await cleanInProjectObsidianView({
       projectRoot,
       dryRun: true,
-      filter: parseCleanViewFilter({ dirs: ["01_阶段审核/04_图片提示词"] })
+      filter: parseCleanViewFilter({ dirs: ["01_阶段审核/04_关键帧生成"] })
     });
 
     const paths = operationPaths(result);
     expect(paths.length).toBeGreaterThan(0);
-    expect(paths.every((vaultPath) => vaultPath.startsWith("01_阶段审核/04_图片提示词/"))).toBe(true);
+    expect(paths.every((vaultPath) => vaultPath.startsWith("01_阶段审核/04_关键帧生成/"))).toBe(true);
   });
 
   test("dry-run can be scoped by generated Markdown property", async () => {
@@ -250,7 +250,7 @@ describe("cleanInProjectObsidianView", () => {
 
     const paths = operationPaths(result);
     expect(paths.length).toBeGreaterThan(0);
-    expect(paths.every((vaultPath) => vaultPath.startsWith("01_阶段审核/04_图片提示词/") && vaultPath.endsWith(".md"))).toBe(true);
+    expect(paths.every((vaultPath) => vaultPath.startsWith("01_阶段审核/04_关键帧生成/") && vaultPath.endsWith(".md"))).toBe(true);
     expect(paths).not.toContain("02_按镜头联查/单镜头/shot-002.md");
   });
 
@@ -272,7 +272,7 @@ describe("cleanInProjectObsidianView", () => {
     expect(manifest?.files.map((entry) => entry.vaultPath)).not.toEqual(expect.arrayContaining(removedPaths));
     await expect(fs.pathExists(path.join(vaultRoot, projectionManifestPath))).resolves.toBe(true);
     await expect(fs.readFile(userNote, "utf8")).resolves.toContain("局部清理也应该保留");
-    await expect(fs.pathExists(path.join(projectRoot, "04_图片提示词", "场-001_云上早市", "镜头组-001_清晨邀约", "镜头-002-关键帧-01.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"))).resolves.toBe(true);
   });
 
   test("filtered clean is a no-op when generated files do not match", async () => {
@@ -400,8 +400,8 @@ describe("rebuildInProjectObsidianView", () => {
   test("filtered rebuild recreates only the matched missing projection files and verifies", async () => {
     const projectRoot = await seedOfficialExampleProject();
     const { vaultRoot } = await exportView(projectRoot);
-    const shotTwoSource = path.join(projectRoot, "04_图片提示词", "场-001_云上早市", "镜头组-001_清晨邀约", "镜头-002-关键帧-01.md");
-    await fs.appendFile(shotTwoSource, "\n局部重建后应该出现在镜头 002 图片提示词观看层。\n", "utf8");
+    const shotTwoSource = path.join(projectRoot, "03_分镜与镜头", "场-001_云上早市", "镜头组-001_清晨邀约", "镜头-002_云上早市的黑伞", "00_镜头-002_云上早市的黑伞.md");
+    await fs.appendFile(shotTwoSource, "\n局部重建后应该出现在镜头 002 观看层。\n", "utf8");
 
     const result = await rebuildInProjectObsidianView({
       repoRoot: path.resolve(__dirname, "../../.."),
@@ -409,12 +409,12 @@ describe("rebuildInProjectObsidianView", () => {
       filter: parseCleanViewFilter({ shots: ["shot-002"] })
     });
     const updatedProjectionPath = result.exportResult.operations.find(
-      (operation) => operation.status === "created" && operation.vaultPath.includes("镜头 002") && operation.vaultPath.includes("图片提示词")
+      (operation) => operation.status === "created" && operation.vaultPath.includes("00_镜头-002_云上早市的黑伞.md")
     )?.vaultPath;
 
     expect(updatedProjectionPath).toBeDefined();
     await expect(fs.readFile(path.join(vaultRoot, ...(updatedProjectionPath ?? "").split("/")), "utf8")).resolves.toContain(
-      "局部重建后应该出现在镜头 002 图片提示词观看层"
+      "局部重建后应该出现在镜头 002 观看层"
     );
     await expect(verifyObsidianVault({ projectRoot, vaultRoot })).resolves.toEqual({ ok: true, issues: [] });
   });

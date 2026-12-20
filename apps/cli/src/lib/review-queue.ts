@@ -4,7 +4,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { researchStepEnabled } from "./constants.js";
+import { SETTING_CATEGORY_DIR_NAMES, researchStepEnabled } from "./constants.js";
 import { assembleContentTree } from "./content-assemble.js";
 import { checkProjectFreshness } from "./doctor.js";
 import { readProjectConfig } from "./project-config.js";
@@ -48,13 +48,12 @@ const RESEARCH_RAW_EXCLUDED_DIR_NAMES_LOWER = new Set([
   "cookies"
 ]);
 
-const TOP_LEVEL_FORMAL_DIRS = ["01_概念策划", "02_世界设定", "06_执行计划", "07_发布物料"] as const;
+const TOP_LEVEL_FORMAL_DIRS = ["01_概念策划", "04_关键帧生成", "05_视频生成", "06_执行计划", "07_发布物料"] as const;
 const TOP_LEVEL_FORMAL_DIRS_LOWER = new Set(TOP_LEVEL_FORMAL_DIRS.map((dir) => dir.toLowerCase()));
-const RECURSIVE_FORMAL_DIRS = ["内容", "04_图片提示词", "05_视频提示词"] as const;
+const RECURSIVE_FORMAL_DIRS = ["02_世界设定", "03_分镜与镜头"] as const;
 const RECURSIVE_FORMAL_DIRS_LOWER = new Set(RECURSIVE_FORMAL_DIRS.map((dir) => dir.toLowerCase()));
 const ROOT_FORMAL_FILES = ["project.config.yaml", "deviations.yaml"] as const;
 const ROOT_FORMAL_FILES_LOWER = new Set(ROOT_FORMAL_FILES.map((file) => file.toLowerCase()));
-const STEP3_CONTENT_INDEX_REL = "03_分镜脚本/00_内容树索引.md";
 const SAFE_BATCH_ID_RE = /^[A-Za-z0-9._-]+$/u;
 
 export interface ReviewBaselineFileEntry {
@@ -757,9 +756,6 @@ export function isTrackedFormalRelPath(relPath: string, includeResearch = true):
   if (parts.length === 1) {
     return ROOT_FORMAL_FILES_LOWER.has(normLower);
   }
-  if (normLower === STEP3_CONTENT_INDEX_REL.toLowerCase()) {
-    return true;
-  }
   const topLower = (parts[0] ?? "").toLowerCase();
   const leaf = parts[parts.length - 1] ?? "";
   if (!isMarkdownFileName(leaf)) {
@@ -837,16 +833,6 @@ async function listTrackedFormalFilesWithMeta(
   for (const entry of rootEntries) {
     if (entry.isFile() && ROOT_FORMAL_FILES_LOWER.has(entry.name.toLowerCase())) {
       collected.push(entry.name);
-    }
-  }
-
-  const step3DirAbs = path.join(projectRoot, "03_分镜脚本");
-  if (await fs.pathExists(step3DirAbs)) {
-    const step3Entries = await fs.readdir(step3DirAbs, { withFileTypes: true }).catch(() => []);
-    for (const entry of step3Entries) {
-      if (entry.isFile() && `03_分镜脚本/${entry.name}`.toLowerCase() === STEP3_CONTENT_INDEX_REL.toLowerCase()) {
-        collected.push(`03_分镜脚本/${entry.name}`);
-      }
     }
   }
 
@@ -2259,7 +2245,13 @@ async function cleanupEmptyAncestorDirs(resolvedRoot: string, deletedCanonicalRe
   const parts = deletedCanonicalRelPath.split("/");
   const topDir = parts[0] ?? "";
   let stopRoot: string | null = null;
-  if ((RECURSIVE_FORMAL_DIRS as readonly string[]).includes(topDir)) {
+  if (
+    topDir === "02_世界设定" &&
+    parts.length >= 4 &&
+    (SETTING_CATEGORY_DIR_NAMES as readonly string[]).includes(parts[1] ?? "")
+  ) {
+    stopRoot = path.resolve(resolvedRoot, topDir, parts[1]!);
+  } else if ((RECURSIVE_FORMAL_DIRS as readonly string[]).includes(topDir)) {
     stopRoot = path.resolve(resolvedRoot, topDir);
   } else if (
     (topDir === "00_前期研究" && parts[1] === "_资料库" && parts.length >= 4) ||
@@ -2427,7 +2419,7 @@ async function resolveQueueEntries(
             nextFiles.push({ ...file, resolution: "reverted", resolvedAt: now });
             continue;
           }
-          // 局部撤销上游 内容/ 后重跑 assembleContentTree 改写了共享派生文件（如 01_分镜总表.md）：
+          // 局部撤销上游 03_分镜与镜头/ 或 02_世界设定/ 后重跑 assembleContentTree 改写了共享派生文件（如 01_分镜总表.md）：
           // 仅当该条目在重拼前尚未漂移（trackedPreState === true）时才同步刷新其派生快照，
           // 绝不覆写用户在推审后手改过的混合文件条目，确保乐观锁 409 review-file-drifted 保护不被绕过。
           if (
@@ -2708,7 +2700,7 @@ export async function dismissReviewFiles(
 /**
  * 「撤销」：先全量预检（正式文件白名单、Windows 大小写规范化、目录/符号链接阻断、批次归属、磁盘哈希乐观锁），
  * 恢复基线快照或通过 `fs.unlink` 删除新增普通文件并清理残留空子目录；
- * 仅当本次撤销包含上游 `内容/` 文件时才以非破坏模式（`force: false`，保留备份）重跑 `assembleContentTree`。
+ * 仅当本次撤销包含上游 `03_分镜与镜头/` 或 `02_世界设定/` 文件时才以非破坏模式（`force: false`，保留备份）重跑 `assembleContentTree`。
  */
 export async function revertReviewFiles(
   projectRoot: string,
@@ -2778,7 +2770,10 @@ export async function revertReviewFiles(
           deletedRelPaths.push(target.canonicalRelPath);
         }
 
-        if (target.canonicalRelPath.startsWith("内容/")) {
+        if (
+          target.canonicalRelPath.startsWith("03_分镜与镜头/") ||
+          target.canonicalRelPath.startsWith("02_世界设定/")
+        ) {
           affectedUpstreamContent = true;
         }
         revertedRelPaths.push(target.canonicalRelPath);

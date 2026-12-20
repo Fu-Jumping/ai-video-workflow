@@ -5,6 +5,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
 import { buildContentTree } from "ai-video-workflow/lib/content-tree";
 import {
   DEFAULT_IMAGE_MODEL_KEY,
@@ -35,6 +36,7 @@ import { resolveAvwSafePath } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "./atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
 import { applyCascadeImpactUnlocked } from "./cascade-engine.js";
+import { filterAssembledTouchedPaths } from "./keyframe-source-sync.js";
 import { videoDurationCapability } from "./model-duration.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
 import type { ShotOverridesStore } from "./prompt-workspace.js";
@@ -672,6 +674,18 @@ export async function updateProjectConfig(
       });
     }
 
+    const assembled = await assembleContentTree(projectRoot, { force: false }).catch(() => null);
+    if (assembled !== null) {
+      const filtered = filterAssembledTouchedPaths({
+        modifiedSourceRelPaths: [],
+        deletedDerivedRelPaths: [],
+        assembleResult: assembled,
+      });
+      if (filtered.touchedRelPaths.length > 0) {
+        await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
+      }
+    }
+
     return nextView;
   });
 }
@@ -703,6 +717,17 @@ export async function resetProjectConfigOverrides(
           `${JSON.stringify(loaded.store, null, 2)}\n`,
           { allowedRoot: projectRoot },
         );
+      }
+    }
+    const assembled = await assembleContentTree(projectRoot, { force: false }).catch(() => null);
+    if (assembled !== null) {
+      const filtered = filterAssembledTouchedPaths({
+        modifiedSourceRelPaths: [],
+        deletedDerivedRelPaths: [],
+        assembleResult: assembled,
+      });
+      if (filtered.touchedRelPaths.length > 0) {
+        await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
       }
     }
     const tree = await buildContentTree(projectRoot).catch(() => null);

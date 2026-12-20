@@ -26,15 +26,15 @@ afterEach(async () => {
 
 describe("template compliance", () => {
   test("Step 4 template self-check must not contain literal reference asset placeholders", async () => {
-    const template = await fs.readFile(path.join(packTemplatesRoot, "04_图片提示词", "图片提示词.md"), "utf8");
+    const template = await fs.readFile(path.join(packTemplatesRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "utf8");
     const selfCheck = template.slice(template.indexOf("## 中文自检"));
     expect(selfCheck).not.toMatch(/@[^@\s，。、；;：:（）()【】\[\]<>《》"'`]+?(三视图|场景图)/u);
   });
 
   test("Step 4/5 top-level templates are marked as reference templates, not execution files", async () => {
     for (const templateRelPath of [
-      path.join("04_图片提示词", "图片提示词.md"),
-      path.join("05_视频提示词", "视频提示词.md")
+      path.join("04_关键帧生成", "00_图片发片提示词总单.md"),
+      path.join("05_视频生成", "00_视频发片提示词总单.md")
     ]) {
       const template = await fs.readFile(path.join(packTemplatesRoot, templateRelPath), "utf8");
       expect(template).toContain("参考模板，不是执行文件");
@@ -44,7 +44,7 @@ describe("template compliance", () => {
 
   test("storyboard template explains how gpt-image-2 handles the second prompt segment", async () => {
     const storyboard = await fs.readFile(
-      path.join(packTemplatesRoot, "内容", "场-XXX", "镜头组-XXX", "镜头-NNN", "分镜-NN.md"),
+      path.join(packTemplatesRoot, "03_分镜与镜头", "场-XXX", "镜头组-XXX", "镜头-NNN", "分镜-NN.md"),
       "utf8"
     );
     expect(storyboard).toContain("删掉这一整段");
@@ -76,40 +76,67 @@ describe("template compliance", () => {
     expect(assets.map((asset) => asset.token)).toEqual(["@测试角色三视图"]);
   });
 
-  test("Step 2 templates use flat ## entity sections matching the checker contract", async () => {
-    const characters = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "角色设定.md"), "utf8");
-    const scenes = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "场景设定.md"), "utf8");
+  test("Step 2 D64 per-entity templates and overview table match the checker contract", async () => {
+    const overview = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "00_设定总表.md"), "utf8");
+    expect(overview).toContain("<!-- avw:auto:start name=设定总表 -->");
+    expect(overview).toContain("<!-- avw:auto:end name=设定总表 -->");
 
+    const characters = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "角色", "角色示例", "00_角色示例.md"), "utf8");
+    const scenes = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "场景", "场景示例", "00_场景示例.md"), "utf8");
+    const props = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "道具", "道具示例", "00_道具示例.md"), "utf8");
+    const styles = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "风格", "风格示例", "00_风格示例.md"), "utf8");
+
+    expect(characters).toMatch(/^#\s*角色示例\s*$/mu);
+    expect(characters).toContain("- ID：chr-");
+    expect(characters).toMatch(/^##\s*状态：/mu);
+    expect(characters).toContain("@角色示例三视图");
     expect(characters).not.toMatch(/^##\s*角色细节\s*$/mu);
+
+    expect(scenes).toMatch(/^#\s*场景示例\s*$/mu);
+    expect(scenes).toContain("- ID：scn-");
+    expect(scenes).toMatch(/^##\s*角度：/mu);
+    expect(scenes).toContain("@场景示例场景图");
     expect(scenes).not.toMatch(/^##\s*场景细节\s*$/mu);
-    expect(characters).toMatch(/^##\s*角色一\s*$/mu);
-    expect(scenes).toMatch(/^##\s*场景一\s*$/mu);
-    expect(characters).toContain("@角色一三视图");
-    expect(scenes).toContain("@场景一场景图");
+
+    expect(props).toMatch(/^#\s*道具示例\s*$/mu);
+    expect(props).toContain("- ID：prop-");
+    expect(props).toContain("@道具示例道具图");
+
+    expect(styles).toMatch(/^#\s*风格示例\s*$/mu);
+    expect(styles).toContain("- ID：sty-");
+    expect(styles).toContain("@风格示例风格图");
+
+    for (const flatLegacy of ["角色设定.md", "场景设定.md", "道具清单.md"]) {
+      expect(await fs.pathExists(path.join(packTemplatesRoot, "02_世界设定", flatLegacy))).toBe(false);
+    }
   });
 
-  test("Step 3 storyboard card template declares segments as ### 分镜 N headings", async () => {
-    const storyboard = await fs.readFile(path.join(packTemplatesRoot, "03_分镜脚本", "分镜卡.md"), "utf8");
-    expect(storyboard).toMatch(/^###\s*分镜 1\s*$/mu);
+  test("Step 3 D64 templates replace legacy 03_分镜脚本/分镜卡.md with 03_分镜与镜头/", async () => {
+    expect(await fs.pathExists(path.join(packTemplatesRoot, "03_分镜脚本", "分镜卡.md"))).toBe(false);
+    const storyboard = await fs.readFile(
+      path.join(packTemplatesRoot, "03_分镜与镜头", "场-XXX", "镜头组-XXX", "镜头-NNN", "分镜-NN.md"),
+      "utf8"
+    );
+    expect(storyboard).toMatch(/^####\s*关键帧 01\s*$/mu);
     expect(storyboard).not.toMatch(/^-\s*分镜 \d+[：:]/mu);
   });
 
   test("unfilled Step 2 templates produce no missing-asset false positives", async () => {
-    const characters = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "角色设定.md"), "utf8");
-    const scenes = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "场景设定.md"), "utf8");
+    const characters = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "角色", "角色示例", "00_角色示例.md"), "utf8");
+    const scenes = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "场景", "场景示例", "00_场景示例.md"), "utf8");
     expect(findMissingCharacterTriViews(characters)).toEqual([]);
     expect(findMissingSceneReferenceImages(scenes)).toEqual([]);
   });
 
   test("content tree templates exist at the spec paths", async () => {
     const expected = [
-      path.join("内容", "00_镜头总表.md"),
-      path.join("内容", "01_分镜总表.md"),
-      path.join("内容", "场-XXX", "00_场总览.md"),
-      path.join("内容", "场-XXX", "镜头组-XXX", "00_镜头组总览.md"),
-      path.join("内容", "场-XXX", "镜头组-XXX", "镜头-NNN", "00_镜头-NNN.md"),
-      path.join("内容", "场-XXX", "镜头组-XXX", "镜头-NNN", "分镜-NN.md"),
-      path.join("内容", "场-XXX", "镜头组-XXX", "镜头-NNN", "分镜-NN-无关键帧示例.md")
+      path.join("03_分镜与镜头", "00_镜头总表.md"),
+      path.join("03_分镜与镜头", "01_分镜总表.md"),
+      path.join("03_分镜与镜头", "场-XXX", "00_场总览.md"),
+      path.join("03_分镜与镜头", "场-XXX", "镜头组-XXX", "00_镜头组总览.md"),
+      path.join("03_分镜与镜头", "场-XXX", "镜头组-XXX", "镜头-NNN", "00_镜头-NNN.md"),
+      path.join("03_分镜与镜头", "场-XXX", "镜头组-XXX", "镜头-NNN", "分镜-NN.md"),
+      path.join("03_分镜与镜头", "场-XXX", "镜头组-XXX", "镜头-NNN", "分镜-NN-无关键帧示例.md")
     ];
     for (const relPath of expected) {
       expect(await fs.pathExists(path.join(packTemplatesRoot, relPath))).toBe(true);
@@ -118,13 +145,13 @@ describe("template compliance", () => {
 
   test("content tree templates stay placeholder-only and use relative paths", async () => {
     const expected = [
-      path.join("内容", "00_镜头总表.md"),
-      path.join("内容", "01_分镜总表.md"),
-      path.join("内容", "场-XXX", "00_场总览.md"),
-      path.join("内容", "场-XXX", "镜头组-XXX", "00_镜头组总览.md"),
-      path.join("内容", "场-XXX", "镜头组-XXX", "镜头-NNN", "00_镜头-NNN.md"),
-      path.join("内容", "场-XXX", "镜头组-XXX", "镜头-NNN", "分镜-NN.md"),
-      path.join("内容", "场-XXX", "镜头组-XXX", "镜头-NNN", "分镜-NN-无关键帧示例.md")
+      path.join("03_分镜与镜头", "00_镜头总表.md"),
+      path.join("03_分镜与镜头", "01_分镜总表.md"),
+      path.join("03_分镜与镜头", "场-XXX", "00_场总览.md"),
+      path.join("03_分镜与镜头", "场-XXX", "镜头组-XXX", "00_镜头组总览.md"),
+      path.join("03_分镜与镜头", "场-XXX", "镜头组-XXX", "镜头-NNN", "00_镜头-NNN.md"),
+      path.join("03_分镜与镜头", "场-XXX", "镜头组-XXX", "镜头-NNN", "分镜-NN.md"),
+      path.join("03_分镜与镜头", "场-XXX", "镜头组-XXX", "镜头-NNN", "分镜-NN-无关键帧示例.md")
     ];
     for (const relPath of expected) {
       const template = await fs.readFile(path.join(packTemplatesRoot, relPath), "utf8");
@@ -137,11 +164,11 @@ describe("template compliance", () => {
   });
 
   test("content tree overview templates declare their auto blocks", async () => {
-    const shotOverview = await fs.readFile(path.join(packTemplatesRoot, "内容", "00_镜头总表.md"), "utf8");
-    const storyboardOverview = await fs.readFile(path.join(packTemplatesRoot, "内容", "01_分镜总表.md"), "utf8");
-    const sceneOverview = await fs.readFile(path.join(packTemplatesRoot, "内容", "场-XXX", "00_场总览.md"), "utf8");
+    const shotOverview = await fs.readFile(path.join(packTemplatesRoot, "03_分镜与镜头", "00_镜头总表.md"), "utf8");
+    const storyboardOverview = await fs.readFile(path.join(packTemplatesRoot, "03_分镜与镜头", "01_分镜总表.md"), "utf8");
+    const sceneOverview = await fs.readFile(path.join(packTemplatesRoot, "03_分镜与镜头", "场-XXX", "00_场总览.md"), "utf8");
     const groupOverview = await fs.readFile(
-      path.join(packTemplatesRoot, "内容", "场-XXX", "镜头组-XXX", "00_镜头组总览.md"),
+      path.join(packTemplatesRoot, "03_分镜与镜头", "场-XXX", "镜头组-XXX", "00_镜头组总览.md"),
       "utf8"
     );
 
@@ -155,23 +182,23 @@ describe("template compliance", () => {
     expect(groupOverview).toContain("<!-- avw:auto:end name=组镜头表 -->");
   });
 
-  test("shot summary template declares the five content tree blocks", async () => {
+  test("shot summary template declares the D64 content tree blocks", async () => {
     const shotSummary = await fs.readFile(
-      path.join(packTemplatesRoot, "内容", "场-XXX", "镜头组-XXX", "镜头-NNN", "00_镜头-NNN.md"),
+      path.join(packTemplatesRoot, "03_分镜与镜头", "场-XXX", "镜头组-XXX", "镜头-NNN", "00_镜头-NNN.md"),
       "utf8"
     );
-    for (const name of ["分镜速览", "图片提示词", "镜头段拼装"]) {
+    for (const name of ["分镜速览", "图片提示词", "镜头段拼装", "完整视频提示词预览"]) {
       expect(shotSummary).toContain(`<!-- avw:auto:start name=${name} -->`);
       expect(shotSummary).toContain(`<!-- avw:auto:end name=${name} -->`);
     }
-    for (const name of ["视频提示词前段", "视频提示词后段"]) {
+    for (const name of ["视频提示词前段", "整镜介绍", "视频提示词后段", "自定义负面约束"]) {
       expect(shotSummary).toContain(`<!-- avw:manual:start name=${name} -->`);
       expect(shotSummary).toContain(`<!-- avw:manual:end name=${name} -->`);
     }
   });
 
   test("storyboard template keeps the three required parts and a prompt code fence", async () => {
-    const storyboardDir = path.join(packTemplatesRoot, "内容", "场-XXX", "镜头组-XXX", "镜头-NNN");
+    const storyboardDir = path.join(packTemplatesRoot, "03_分镜与镜头", "场-XXX", "镜头组-XXX", "镜头-NNN");
     for (const fileName of ["分镜-NN.md", "分镜-NN-无关键帧示例.md"]) {
       const storyboard = await fs.readFile(path.join(storyboardDir, fileName), "utf8");
       // 解析器按小节标题识别三部分：含「本段正文」的小节、含「关键帧」的小节、含「视频提示词」的小节。
@@ -187,7 +214,7 @@ describe("template compliance", () => {
 
   test("storyboard template keeps keyframe headings at level four", async () => {
     const storyboard = await fs.readFile(
-      path.join(packTemplatesRoot, "内容", "场-XXX", "镜头组-XXX", "镜头-NNN", "分镜-NN.md"),
+      path.join(packTemplatesRoot, "03_分镜与镜头", "场-XXX", "镜头组-XXX", "镜头-NNN", "分镜-NN.md"),
       "utf8"
     );
     // 解析器只在 ##/### 处切小节：关键帧标题若写成 ### 级，会被当成新小节，导致本段关键帧解析为空。
@@ -198,8 +225,8 @@ describe("template compliance", () => {
   });
 
   test("content tree templates parse cleanly with the content tree reader", async () => {
-    const storyboardDir = path.join(packTemplatesRoot, "内容", "场-XXX", "镜头组-XXX", "镜头-NNN");
-    const shotDirRel = "内容/场-001/镜头组-001/镜头-001";
+    const storyboardDir = path.join(packTemplatesRoot, "03_分镜与镜头", "场-XXX", "镜头组-XXX", "镜头-NNN");
+    const shotDirRel = "03_分镜与镜头/场-001/镜头组-001/镜头-001";
 
     const withKeyframes = await fs.readFile(path.join(storyboardDir, "分镜-NN.md"), "utf8");
     const withKeyframeDoc = parseStoryboardDocument(path.posix.join(shotDirRel, "分镜-01.md"), withKeyframes);
@@ -216,7 +243,14 @@ describe("template compliance", () => {
     const shotSummary = await fs.readFile(path.join(storyboardDir, "00_镜头-NNN.md"), "utf8");
     const shotDoc = parseShotDocument(path.posix.join(shotDirRel, "00_镜头-001.md"), shotSummary);
     expect(shotDoc.issues).toEqual([]);
-    for (const body of [shotDoc.segmentDigest, shotDoc.imagePrompt, shotDoc.segmentsBody, shotDoc.promptBefore, shotDoc.promptAfter]) {
+    for (const body of [
+      shotDoc.segmentDigest,
+      shotDoc.imagePrompt,
+      shotDoc.segmentsBody,
+      shotDoc.promptBefore,
+      shotDoc.promptAfter,
+      shotDoc.videoPromptPreview
+    ]) {
       expect(body).toBeTruthy();
     }
   });
@@ -280,10 +314,17 @@ describe("template compliance", () => {
     });
     const projectRoot = path.join(root, "compliance-project");
 
-    expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "角色设定.md"))).toBe(true);
-    expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "场景设定.md"))).toBe(true);
-    expect(await fs.pathExists(path.join(projectRoot, "04_图片提示词", "镜头组-001", "图片提示词.md"))).toBe(true);
-    expect(await fs.pathExists(path.join(projectRoot, "05_视频提示词", "镜头组-001", "视频提示词.md"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "00_设定总表.md"))).toBe(true);
+    for (const categoryDir of ["角色", "场景", "道具", "风格"]) {
+      expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", categoryDir))).toBe(true);
+    }
+    expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "角色设定.md"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "场景设定.md"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "道具清单.md"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "04_图片提示词"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "05_视频提示词"))).toBe(false);
     // 工作记录三份模板播种后不应影响完整校验。
     expect(await fs.pathExists(path.join(projectRoot, "工作记录", "00_工作记录说明.md"))).toBe(true);
     expect(await fs.pathExists(path.join(projectRoot, "工作记录", "修改提案", "00_修改提案模板.md"))).toBe(true);

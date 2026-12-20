@@ -117,7 +117,7 @@ const STATES_SEED = `### 状态：日常修伞态
 // 青色时长滑条与「01 2s / 02 3s」药丸，仅在隔离副本内按标准字段重写这两段正文。
 const SEGMENT_1_SEED = `# 分镜-01
 
-> 所属镜头：[00_镜头-001.md](00_镜头-001.md) ｜ 顺序：第 1 段
+> 所属镜头：[00_镜头-001_清晨前的邀请.md](00_镜头-001_清晨前的邀请.md) ｜ 顺序：第 1 段
 
 ## 一、本段画面与动作
 
@@ -151,7 +151,7 @@ const SEGMENT_1_SEED = `# 分镜-01
 
 const SEGMENT_2_SEED = `# 分镜-02
 
-> 所属镜头：[00_镜头-001.md](00_镜头-001.md) ｜ 顺序：第 2 段
+> 所属镜头：[00_镜头-001_清晨前的邀请.md](00_镜头-001_清晨前的邀请.md) ｜ 顺序：第 2 段
 
 ## 一、本段画面与动作
 
@@ -176,14 +176,12 @@ const SEGMENT_2_SEED = `# 分镜-02
 
 function seedProject(root) {
   writeFileSync(path.join(root, "01_概念策划", "剧本.md"), SCRIPT_SEED);
-  const castPath = path.join(root, "02_世界设定", "角色设定.md");
+  const castPath = path.join(root, "02_世界设定", "角色", "沈安", "00_沈安.md");
   const cast = readFileSync(castPath, "utf8");
   if (!cast.includes("### 状态：日常修伞态")) {
-    const at = cast.search(/\r?\n## 小满/u);
-    if (at < 0) throw new Error("角色设定.md 未找到「## 小满」小节，无法播种状态子项。");
-    writeFileSync(castPath, `${cast.slice(0, at)}\n${STATES_SEED}${cast.slice(at + 1)}`);
+    writeFileSync(castPath, `${cast.trimEnd()}\n\n${STATES_SEED}`);
   }
-  const shotDir = path.join(root, "内容", "场-001", "镜头组-001", "镜头-001");
+  const shotDir = path.join(root, "03_分镜与镜头", "场-001_云上早市", "镜头组-001_清晨邀约", "镜头-001_清晨前的邀请");
   writeFileSync(path.join(shotDir, "分镜-01.md"), SEGMENT_1_SEED);
   writeFileSync(path.join(shotDir, "分镜-02.md"), SEGMENT_2_SEED);
 }
@@ -281,7 +279,7 @@ try {
   await page.waitForTimeout(900);
   await shot("p2-02-settings.png");
 
-  // 3/3 第 3 步分镜（对照 05-第3步分镜-dark.png）：选中第一镜，中央出现概览/小段药丸与
+  // 3/3 第 3 步分镜与镜头（对照 05-第3步分镜-dark.png）：选中第一镜，中央出现概览/小段药丸与
   // 「景别·机位·运镜·描述·时长」横向一行控件条，右栏关键帧卡与状态卡常驻同屏。
   await goto("#/storyboard");
   await page.waitForSelector('[data-testid="storyboard-workspace"]', { timeout: 30000 });

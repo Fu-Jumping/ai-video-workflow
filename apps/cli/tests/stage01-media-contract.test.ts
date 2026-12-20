@@ -82,21 +82,21 @@ function storyboardContent(index: number): string {
 async function seedContentScene(projectRoot: string): Promise<void> {
   await writeFile(
     projectRoot,
-    "内容/场-001/00_场总览.md",
+    "03_分镜与镜头/场-001/00_场总览.md",
     "# 场-001 场总览\n\n## 这一场讲什么\n\n雾塔门前。\n\n## 所属镜头组\n\n" +
       renderAutoBlock("场镜头组表", "| a |\n| --- |") +
       "\n"
   );
   await writeFile(
     projectRoot,
-    "内容/场-001/镜头组-001/00_镜头组总览.md",
+    "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
     "# 镜头组-001 镜头组总览\n\n## 这一组讲什么\n\n开场。\n\n## 所属镜头\n\n" +
       renderAutoBlock("组镜头表", "| a |\n| --- |") +
       "\n"
   );
   await writeFile(
     projectRoot,
-    "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+    "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
     [
       "# 镜头 001：雾塔门前",
       "",
@@ -121,7 +121,7 @@ async function seedContentScene(projectRoot: string): Promise<void> {
       ""
     ].join("\n")
   );
-  await writeFile(projectRoot, "内容/场-001/镜头组-001/镜头-001/分镜-01.md", storyboardContent(1));
+  await writeFile(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md", storyboardContent(1));
 }
 
 async function listFiles(dir: string, prefix = ""): Promise<string[]> {
@@ -135,19 +135,21 @@ async function listFiles(dir: string, prefix = ""): Promise<string[]> {
   return found.sort();
 }
 
-describe("阶段一：04／05 场景级目录与 _媒体 隔离", () => {
-  test("assemble 与 verify 都在场／镜头组目录写 04／05，且 _媒体 里的哨兵文件逐字节不变", async () => {
+describe("阶段一：04／05 D64 顶层发片总单与媒体目录隔离", () => {
+  test("assemble 与 verify 只写顶层 04／05 发片总单，且镜头媒体目录与旧 _媒体 里的哨兵文件逐字节不变", async () => {
     const projectRoot = await createContentProject();
     await seedContentScene(projectRoot);
 
-    const step4 = "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md";
-    const step5 = "05_视频提示词/场-001/镜头组-001/镜头-001.md";
+    const step4 = "04_关键帧生成/00_图片发片提示词总单.md";
+    const step5 = "05_视频生成/00_视频发片提示词总单.md";
 
-    // 在 04／05 的 _媒体 子目录放哨兵：整理与校验都不得碰它。
+    // 在 D64 三级镜头媒体目录及旧 _媒体 子目录放哨兵：整理与校验都不得碰它。
     const sentinelBytes = Buffer.from([0x00, 0x01, 0x02, 0xff, 0x7f]);
     const sentinels = [
-      "04_图片提示词/场-001/镜头组-001/_媒体/sentinel.bin",
-      "05_视频提示词/场-001/镜头组-001/_媒体/sentinel.bin"
+      "04_关键帧生成/场-001/镜头组-001/镜头-001/sentinel.bin",
+      "05_视频生成/场-001/镜头组-001/镜头-001/sentinel.bin",
+      "04_关键帧生成/场-001/镜头组-001/_媒体/sentinel.bin",
+      "05_视频生成/场-001/镜头组-001/_媒体/sentinel.bin"
     ];
     for (const rel of sentinels) {
       await writeFile(projectRoot, rel, "");
@@ -158,9 +160,11 @@ describe("阶段一：04／05 场景级目录与 _媒体 隔离", () => {
     expect(assembled.issues).toEqual([]);
     expect(await fs.pathExists(path.join(projectRoot, step4))).toBe(true);
     expect(await fs.pathExists(path.join(projectRoot, step5))).toBe(true);
-    // 旧平铺路径不应再被写成执行文件。
+    // 旧平铺路径及逐镜执行文件不应再被写入。
     expect(await fs.pathExists(path.join(projectRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"))).toBe(false);
     expect(await fs.pathExists(path.join(projectRoot, "05_视频提示词/镜头组-001/镜头-001.md"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "04_关键帧生成/场-001/镜头组-001/镜头-001-关键帧-01.md"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "05_视频生成/场-001/镜头组-001/镜头-001.md"))).toBe(false);
 
     for (const rel of sentinels) {
       expect(await fs.readFile(path.join(projectRoot, rel))).toEqual(sentinelBytes);
@@ -188,7 +192,8 @@ describe("阶段一：短标题改名不搬运已落盘媒体", () => {
       mediaDir: deriveProcessMediaDirectory({
         category: "keyframe",
         sceneDirectory: "场-001_云上早市",
-        groupDirectory: "镜头组-001_清晨邀约"
+        groupDirectory: "镜头组-001_清晨邀约",
+        shotDirectory: "镜头-001_清晨前的邀请"
       })
     };
     const oldFileName = mediaFileStem(identity, 1, 1) + ".png";

@@ -10,13 +10,13 @@ steps:
     directory: 02_世界设定
   - id: step-03
     slug: storyboard
-    directory: 03_分镜脚本
+    directory: 03_分镜与镜头
   - id: step-04
     slug: image-prompts
-    directory: 04_图片提示词
+    directory: 04_关键帧生成
   - id: step-05
     slug: video-prompts
-    directory: 05_视频提示词
+    directory: 05_视频生成
   - id: step-06
     slug: execution-plan
     directory: 06_执行计划

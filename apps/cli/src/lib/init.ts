@@ -24,7 +24,6 @@ import {
   STEP6_FILES,
   STEP6_PACKAGING_DIR,
   STEP7_FILES,
-  STEP_DIR_BY_NUMBER,
   STORY_KERNEL_FILE,
   TRANSITION_FRAMES_DIR,
   activeStepDirs
@@ -144,31 +143,9 @@ async function seedProjectDirectories(
   for (const seed of workRecordSeeds) {
     await writeSeededFile(path.join(projectRoot, seed.targetPath), await readPackTemplate(repoRoot, pack, seed.templatePath));
   }
-  // 03 只留内容树索引（规范 §9.3.2）：新建项目一律声明 formatVersion 与 content.format_version，
-  // 镜头组描述的唯一来源是 内容/场-XXX/镜头组-XXX/00_镜头组总览.md，不在 03 下留空组目录。
-  for (const step of [4, 5]) {
-    await fs.ensureDir(path.join(projectRoot, STEP_DIR_BY_NUMBER[step], "镜头组-001"));
-  }
-  // Step 2 世界设定 templates are seeded directly: the character/scene/prop setting files are the
-  // deliverables themselves, filled in place rather than copied per shot.
-  for (const file of ["角色设定.md", "场景设定.md", "道具清单.md"]) {
-    await writeSeededFile(
-      path.join(projectRoot, STEP_DIR_BY_NUMBER[2], file),
-      await readPackTemplate(repoRoot, pack, path.join("02_世界设定", file))
-    );
-  }
-  // Step 4/5 templates are seeded inside the first shot group as ready-to-copy references for
-  // each per-shot prompt file. Both templates satisfy the Step 4/5 contracts, so a freshly
-  // initialized project still passes `verify`.
-  await writeSeededFile(
-    path.join(projectRoot, STEP_DIR_BY_NUMBER[4], "镜头组-001", "图片提示词.md"),
-    await readPackTemplate(repoRoot, pack, path.join("04_图片提示词", "图片提示词.md"))
-  );
-  await writeSeededFile(
-    path.join(projectRoot, STEP_DIR_BY_NUMBER[5], "镜头组-001", "视频提示词.md"),
-    await readPackTemplate(repoRoot, pack, path.join("05_视频提示词", "视频提示词.md"))
-  );
-  // 内容树（C0）：新项目声明 content.format_version，所以必须自带「内容/」骨架，
+  // Step 2 按 02_世界设定/{角色,场景,道具,风格}/<实体名>/ 分目录存放（由 mediaProjectDirectories 创建），
+  // 不再预置平铺模板；Step 4/5 发片提示词总单与 Step 2 设定总表由随后的 assembleContentTree 生成。
+  // 内容树（C0）：新项目声明 content.format_version，所以必须自带「03_分镜与镜头/」骨架，
   // 否则一建出来就是「声明了新格式却没有内容树」。只播种两张总表：空项目本来没有场／
   // 镜头组／镜头，场与组目录由创作过程按需建立（内容树校验不会因空树报错）。
   for (const file of [CONTENT_SHOT_OVERVIEW_FILE, CONTENT_STORYBOARD_OVERVIEW_FILE]) {
@@ -279,9 +256,11 @@ function renderProjectReadme(projectName: string, ide: string, startFrom: StartF
     startFrom === "research" ? "4. 以步骤零到步骤七的源文件作为事实源。" : "4. 以步骤一到步骤七的源文件作为事实源。",
     `5. 按场完整剧情写在 \`01_概念策划/${SCRIPT_FILE}\`。`,
     "",
-    "## 提示词模板与执行文件",
+    "## 目录结构与发片总单",
     "",
-    "`04_图片提示词/镜头组-001/图片提示词.md` 与 `05_视频提示词/镜头组-001/视频提示词.md` 只是初始化时的参考模板，不是执行文件；每个镜头的执行文件由 `content assemble` 按「场-XXX/<组>/镜头」两级目录生成，过程媒体就近落在对应步骤的 `_媒体/` 下。",
+    "- `02_世界设定/` 按 `角色/`、`场景/`、`道具/`、`风格/` 分目录存放单实体设定卡与参考图；`02_世界设定/00_设定总表.md` 由 `content assemble` 自动生成。",
+    "- `03_分镜与镜头/` 按「场-XXX/镜头组-XXX/镜头-NNN」存放唯一权威正文与两张总表（`00_镜头总表.md`、`01_分镜总表.md`）。",
+    "- `04_关键帧生成/` 与 `05_视频生成/` 按「场-XXX/镜头组-XXX/镜头-NNN」就近存放生成的关键帧图片与镜头视频（衔接帧在 `05_视频生成/_衔接帧/`）；`04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 由 `content assemble` 自动生成。",
     "",
     "## 常用命令",
     "",
@@ -360,8 +339,8 @@ export async function createProject(options: ExtendedCreateProjectOptions): Prom
     await seedStarterFiles(repoRoot, stagedProjectRoot, packName);
     await seedProjectDirectories(repoRoot, stagedProjectRoot, startFrom, packName, profile);
     await writeProjectConfig(stagedProjectRoot, { ...options, pack: packName });
-    // 内容树骨架播种完之后立刻整理一次：把两张总表的自动区块刷成当前数据，并生成
-    // 03_分镜脚本/00_内容树索引.md。整理结果确定，空项目整理出来就是一份合法骨架。
+    // 内容树骨架播种完之后立刻整理一次：刷两张总表的自动区块，并生成
+    // 02_世界设定/00_设定总表.md、04_关键帧生成/00_图片发片提示词总单.md 与 05_视频生成/00_视频发片提示词总单.md。
     await assembleContentTree(stagedProjectRoot, { force: true, skipBackup: true });
     await fs.writeFile(path.join(stagedProjectRoot, "README.md"), renderProjectReadme(projectName, options.ide, startFrom), "utf8");
     await syncProject({

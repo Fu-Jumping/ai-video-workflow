@@ -1,7 +1,7 @@
 // Step 2 正式写回真实落盘专项：稳定 ID 定位父项/子项、改名同步下游引用、
 // 指纹冲突如实回执且保留外部改动，写后再跑 verify。
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -16,8 +16,9 @@ import { verifyProject } from "ai-video-workflow/lib/verify";
 const CHARACTER = "chr-aaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER = "chr-bbbbbbbbbbbbbbbbbbbbbbbb";
 const STATE = "sta-aaaaaaaaaaaaaaaaaaaaaaaa";
-const ROLE_REL = "02_世界设定/角色设定.md";
-const DOWNSTREAM_REL = "04_图片提示词/沈安-关键帧.md";
+const ROLE_REL = "02_世界设定/角色/沈安/00_沈安.md";
+const OTHER_REL = "02_世界设定/角色/同名乙/00_同名乙.md";
+const DOWNSTREAM_REL = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md";
 const createdRoots: string[] = [];
 const running: Array<{ server: Server; close(): Promise<void> }> = [];
 
@@ -36,14 +37,18 @@ beforeAll(async () => {
   createdRoots.push(sandbox);
   projectRoot = path.join(sandbox, "写回项目");
   await createProject({ targetRoot: sandbox, projectName: "写回项目", pack: "official-ai-video", ide: "codex", imagePlatform: "openai", videoPlatform: "seedance" });
+  mkdirSync(path.dirname(path.join(projectRoot, ROLE_REL)), { recursive: true });
   writeFileSync(path.join(projectRoot, ROLE_REL), [
-    "# 角色设定", "", "## 沈安", `- ID：${CHARACTER}`, "- 核心身份：小镇修伞匠。", "- 三视图引用：@沈安三视图",
-    `### 状态：工作时`, `- ID：${STATE}`, "- 外观特征：浅灰短衫。", "- 关键道具：黄铜钥匙。",
-    "", "## 沈安", `- ID：${OTHER}`, "- 核心身份：渡口修伞匠，同名。", "- 三视图引用：@同名乙三视图", "",
+    "# 沈安", `- ID：${CHARACTER}`, "- 核心身份：小镇修伞匠。", "- 三视图引用：@沈安三视图",
+    "", `### 状态：工作时`, `- ID：${STATE}`, "- 外观特征：浅灰短衫。", "- 关键道具：黄铜钥匙。", "",
   ].join("\n"), "utf8");
-  writeFileSync(path.join(projectRoot, "02_世界设定", "场景设定.md"), "# 场景设定\n", "utf8");
+  mkdirSync(path.dirname(path.join(projectRoot, OTHER_REL)), { recursive: true });
+  writeFileSync(path.join(projectRoot, OTHER_REL), [
+    "# 同名乙", `- ID：${OTHER}`, "- 核心身份：渡口修伞匠。", "- 三视图引用：@同名乙三视图", "",
+  ].join("\n"), "utf8");
   const downstream = path.join(projectRoot, DOWNSTREAM_REL);
-  writeFileSync(downstream, `# 沈安关键帧\n\n- 参考资产：@沈安三视图\n- 第二处：@沈安三视图 继续沿用。\n`, "utf8");
+  mkdirSync(path.dirname(downstream), { recursive: true });
+  writeFileSync(downstream, `# 分镜-01\n\n## 一、本段画面与动作\n\n- 参考资产：@沈安三视图\n- 第二处：@沈安三视图 继续沿用。\n`, "utf8");
 
   const session = createProjectSession();
   const config: AccessConfig = { token, allowedOrigins: [] };
@@ -67,20 +72,17 @@ function readFormal(): string {
 describe("Step 2 正式写回", () => {
   it("按稳定 ID 精确落盘父项与子项，保留 ID，改名同步逐处下游引用，verify 通过", async () => {
     const before = readFormal();
-    const first = before.indexOf("## 沈安");
-    const second = before.indexOf("## 沈安", first + 1);
-    const roleBlock = before.slice(first, second).trimEnd();
-    const editedRole = roleBlock
-      .replace("## 沈安", "## 沈安改名")
+    const otherBefore = readFileSync(path.join(projectRoot, OTHER_REL), "utf8");
+    const editedRole = before
       .replace("- 核心身份：小镇修伞匠。", "- 核心身份：改名后的修伞匠。")
       .replace("### 状态：工作时", "### 状态：工作改名")
       .replace("- 关键道具：黄铜钥匙。", "- 关键道具：新钥匙。");
     // 同一份下游文件的两处引用必须一起改；D25 每文件只应用一个目标，所以整块替换。
     const downstreamBefore = readFileSync(path.join(projectRoot, DOWNSTREAM_REL), "utf8");
-    const downstreamAfter = downstreamBefore.replaceAll("@沈安三视图", "@沈安改名三视图");
+    const downstreamAfter = downstreamBefore.replaceAll("@沈安三视图", "@沈安新装三视图");
 
     const proposed = await post("/api/project/settings/propose", { userMessage: "Step 2 真实写回", targets: [
-      { relPath: ROLE_REL, oldText: roleBlock, newText: editedRole, reason: "父项与状态的 ID 锚定改名和属性修改" },
+      { relPath: ROLE_REL, oldText: before.trimEnd(), newText: editedRole.trimEnd(), reason: "父项与状态的 ID 锚定属性修改与子状态改名" },
       { relPath: DOWNSTREAM_REL, oldText: downstreamBefore, newText: downstreamAfter, reason: "下游引用两处同步改名" },
     ] });
     expect(proposed.ok).toBe(true);
@@ -93,15 +95,16 @@ describe("Step 2 正式写回", () => {
     expect(files.every((file) => file.status === "written")).toBe(true);
 
     const after = readFormal();
-    expect(after).toContain("## 沈安改名");
+    expect(after).toContain("# 沈安");
     expect(after).toContain("- 核心身份：改名后的修伞匠。");
     expect(after).toContain("### 状态：工作改名");
     expect(after).toContain("- 关键道具：新钥匙。");
     expect(after).toContain(`- ID：${CHARACTER}`);
     expect(after).toContain(`- ID：${STATE}`);
-    expect(after).toContain(`- ID：${OTHER}`);
+    expect(readFileSync(path.join(projectRoot, OTHER_REL), "utf8")).toBe(otherBefore);
+    expect(readFileSync(path.join(projectRoot, OTHER_REL), "utf8")).toContain(`- ID：${OTHER}`);
     const downstream = readFileSync(path.join(projectRoot, DOWNSTREAM_REL), "utf8");
-    expect(downstream).toContain("@沈安改名三视图");
+    expect(downstream).toContain("@沈安新装三视图");
     expect(downstream).not.toContain("@沈安三视图");
     const parsed = parseSettingDocument(after, ROLE_REL);
     expect(parsed.issues).toEqual([]);

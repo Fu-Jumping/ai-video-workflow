@@ -56,7 +56,7 @@ export function proposalDetailFixture(overrides: {
     origin: { userMessage: "开场有点慢，帮我把第一镜压紧凑一点。", agentRestatement: "压缩开场节奏：镜头-001 目标时长由 10 秒压到 6 秒。" },
     targets: [
       {
-        relPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+        relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
         anchor: { oldText: "- 目标时长：10秒" },
         newText: "- 目标时长：6秒",
         reason: "开场节奏偏慢",
@@ -64,7 +64,7 @@ export function proposalDetailFixture(overrides: {
         confirmation: { confirmed: false, at: null },
       },
       {
-        relPath: "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
+        relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
         anchor: { oldText: "- 目标时长：10秒" },
         newText: "- 目标时长：6秒\n- 开场节奏：压缩铺垫",
         reason: "同步分镜节奏",
@@ -89,7 +89,7 @@ export function proposalDetailFixture(overrides: {
     overrides.targetDiffs ??
     [
       {
-        relPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+        relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
         diffStatus: "ok" as const,
         added: 1,
         removed: 1,
@@ -101,7 +101,7 @@ export function proposalDetailFixture(overrides: {
         ],
       },
       {
-        relPath: "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
+        relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
         diffStatus: "ok" as const,
         added: 2,
         removed: 1,
@@ -125,11 +125,11 @@ export function writeResultFixture(overrides: Partial<ProposalWriteResult> = {})
     mode: "content-tree",
     status: "written",
     files: [
-      { relPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md", status: "written", preSha256: "a".repeat(64), postSha256: "c".repeat(64) },
-      { relPath: "内容/场-001/镜头组-001/镜头-001/分镜-01.md", status: "written", preSha256: "b".repeat(64), postSha256: "d".repeat(64) },
+      { relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md", status: "written", preSha256: "a".repeat(64), postSha256: "c".repeat(64) },
+      { relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md", status: "written", preSha256: "b".repeat(64), postSha256: "d".repeat(64) },
     ],
     refresh: {
-      assemble: { ok: true, changedFiles: ["内容/00_镜头总表.md"], issues: 0, writeFailures: [] },
+      assemble: { ok: true, changedFiles: ["03_分镜与镜头/00_镜头总表.md"], issues: 0, writeFailures: [] },
       verify: { ok: true, affectedShots: ["shot-001"], issues: [] },
     },
     rolledBack: null,

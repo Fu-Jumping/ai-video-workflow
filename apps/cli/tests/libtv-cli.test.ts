@@ -94,7 +94,7 @@ describe("libtv CLI", () => {
           groupId: "group-001",
           shotId: "shot-001",
           keyframeId: "keyframe-01",
-          sourcePath: "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md",
+          sourcePath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
           prompt: "中文提示词",
           referenceTokens: [],
           nodeId: "i-keyframe-1",
@@ -105,14 +105,60 @@ describe("libtv CLI", () => {
       updatedAt: new Date().toISOString()
     };
     await writeState(projectRoot, state);
-    for (const [dir, groupDir, file, content] of [
-      ["03_分镜脚本", "镜头组-001", "镜头-001.md", "# 镜头 001\n"],
-      ["04_图片提示词", "镜头组-001", "镜头-001-关键帧-01.md", "# 关键帧 01\n"],
-      ["05_视频提示词", "镜头组-001", "镜头-001.md", "# 镜头 001 视频\n"]
-    ]) {
-      await fs.ensureDir(path.join(projectRoot, dir, groupDir));
-      await fs.writeFile(path.join(projectRoot, dir, groupDir, file), content, "utf8");
-    }
+    await fs.writeFile(
+      path.join(projectRoot, "project.config.yaml"),
+      [
+        "formatVersion: 1",
+        'minAppVersion: "0.1.0"',
+        "pack: official-ai-video",
+        "ide: codex",
+        "platforms:",
+        "  image:",
+        "    default: openai",
+        "  video:",
+        "    default: seedance",
+        "workflow:",
+        "  enhanced_flow:",
+        "    enabled: true",
+        "content:",
+        "  format_version: 1"
+      ].join("\n"),
+      "utf8"
+    );
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
+    await fs.ensureDir(shotDir);
+    await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
+    await fs.writeFile(path.join(shotDir, "00_镜头-001.md"), "# 镜头 001\n\n- 观看顺序：1\n- 目标时长：15 秒\n", "utf8");
+    await fs.writeFile(
+      path.join(shotDir, "分镜-01.md"),
+      [
+        "# 分镜-01",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **景别**：中景",
+        "",
+        "## 二、关键帧",
+        "",
+        "#### 关键帧 01",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：抬手",
+        "",
+        "```text",
+        "中文提示词",
+        "```",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：中景。",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
 
     const review = await runCli(entry, [
       "libtv", "--mock", "review", "group-001/shot-001/keyframe-01",
@@ -144,8 +190,8 @@ describe("libtv CLI", () => {
     const impact = await runCli(entry, [
       "impact", "--project", projectRoot, "--image", r2?.refineNodeId ?? ""
     ]);
-    expect(impact.stdout).toContain("04_图片提示词/镜头组-001/镜头-001-关键帧-01.md");
-    expect(impact.stdout).toContain("05_视频提示词/镜头组-001/镜头-001.md");
+    expect(impact.stdout).toContain("03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md");
+    expect(impact.stdout).toContain("03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md");
     expect(impact.stdout).not.toContain("undefined");
   });
   test("libtv apply requires --allow-generation for keyframe generation", { timeout: 30000 }, async () => {

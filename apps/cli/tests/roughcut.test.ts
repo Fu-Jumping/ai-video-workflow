@@ -87,7 +87,7 @@ function storyboardContent(prompt: string): string {
 }
 
 async function seedShot(projectRoot: string, shotDir: string, watchOrder: number, prompt: string): Promise<string> {
-  const directory = "内容/场-001/镜头组-001/" + shotDir;
+  const directory = "03_分镜与镜头/场-001/镜头组-001/" + shotDir;
   await writeFile(projectRoot, directory + "/00_" + shotDir + ".md", shotOverviewContent(shotDir, watchOrder));
   await writeFile(projectRoot, directory + "/分镜-01.md", storyboardContent(prompt));
   return directory;

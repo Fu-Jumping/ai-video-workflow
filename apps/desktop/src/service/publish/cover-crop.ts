@@ -635,7 +635,7 @@ async function collectCandidateImagesInDir(
   }
 }
 
-/** 扫描项目内可用作封面裁切底图的本地图片（07_发布物料/封面素材、02_世界设定、04_分镜关键帧；绝不读取成片顺序文件）。 */
+/** 扫描项目内可用作封面裁切底图的本地图片（07_发布物料/封面素材、02_世界设定、04_关键帧生成；绝不读取成片顺序文件）。 */
 export async function listCoverCandidateImages(projectRoot: string): Promise<CoverCandidateImage[]> {
   const seen = new Set<string>();
   const out: CoverCandidateImage[] = [];
@@ -643,7 +643,6 @@ export async function listCoverCandidateImages(projectRoot: string): Promise<Cov
     { dir: path.join(projectRoot, PUBLISH_DIR_NAME, COVER_ASSETS_DIR_NAME), group: "封面素材" },
     { dir: path.join(projectRoot, STEP_DIR_BY_NUMBER[2]), group: "设定原图" },
     { dir: path.join(projectRoot, STEP_DIR_BY_NUMBER[4]), group: "关键帧" },
-    { dir: path.join(projectRoot, "内容"), group: "关键帧" },
   ];
   for (const item of roots) {
     await collectCandidateImagesInDir(projectRoot, item.dir, item.group, seen, out);

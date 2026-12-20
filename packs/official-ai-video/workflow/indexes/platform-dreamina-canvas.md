@@ -106,12 +106,12 @@
 
 ### 4.1 事实源语义引用与执行期画布引用严格分离
 
-- 本项目 Step 2、Step 3、Step 4、Step 5 与 `内容/` 事实源中，参考素材一律使用语义标记：`@角色名三视图`、`@角色名_装束三视图`、`@场景名场景图`、`@场景名_机位场景图`、`@道具名道具图`、`@道具名_状态道具图`、`@名称衔接帧` 以及关键帧相对路径。
+- 本项目 Step 2、Step 3（`03_分镜与镜头/`）、Step 4（`04_关键帧生成/`）、Step 5（`05_视频生成/`）事实源中，参考素材一律使用语义标记：`@角色名三视图`、`@角色名_装束三视图`、`@场景名场景图`、`@场景名_机位场景图`、`@道具名道具图`、`@道具名_状态道具图`、`@风格名风格图`、`@名称衔接帧` 以及关键帧相对路径。
 - **严禁**把 `{{node:<id>}}`、`{{res:<id>}}`、`{{Mixed N}}` 或画布 `nodeId` / `resourceId` 写回项目 Markdown 事实源或 `## 可复制提示词`。
 
 ### 4.2 Step 2 / Step 4 素材上传与画布节点绑定
 
-1. **查本地已审选用版本**：优先从项目 `素材记录/` 核对当前选用且「已审可用」的本地文件（Step 2 参考图在 `02_世界设定/_媒体/`，Step 4 关键帧在 `04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`，Step 5 衔接帧在 `05_视频提示词/_衔接帧/`）。
+1. **查本地已审选用版本**：优先从项目 `素材记录/` 核对当前选用且「已审可用」的本地文件（Step 2 参考图直接放在 `02_世界设定/<类别>/<主对象名>/`，Step 4 关键帧直接放在 `04_关键帧生成/<场目录>/<镜头组目录>/<镜头目录>/`，Step 5 衔接帧放在 `05_视频生成/_衔接帧/`）。
 2. **上传登记为画布资源**：执行 `dreamina-canvas resource upload --project-id <projectId> --file <本地相对或工作路径> --type image --import-kind local_upload --name "<语义名称>" --format json`（建议先 `--dry-run` 校验；跨进程重试时复用同一 `--resource-id <UUID>` 保证幂等），获得 `resourceId`。
 3. **挂为画布图片节点（优先建立节点上游）**：执行 `dreamina-canvas node create image --project-id <projectId> --title "<语义名称>" --resource-id <resourceId> --import-kind local_upload --format json`，获得稳定 `nodeId`（格式为 `node_` 前缀，如 `node_xxx`）。若当前画布中已有对应素材节点（由桌面端或本轮先期创建并经项目级画布绑定记录），直接复用该 `nodeId`，不重复上传。
 
@@ -151,5 +151,5 @@
      - Step 5 镜头视频：
        - `ai-video-workflow media ingest --project <项目路径> --target 镜头-001 --file <临时文件>`
        - 若远端大体积视频暂不下载本地而只登记生成进度与积分消耗，可用 `ai-video-workflow media mark-generated --project <项目路径> --shot 镜头-001 --status generated --credits <消耗积分>` 轻量回写记录。
-  3. **刷新执行预览**：运行 `ai-video-workflow content assemble --project <项目路径>`，自动刷新 Step 4 / Step 5 执行文件末尾的 `## 媒体预览` 只读区块。
+  3. **刷新发片总单预览**：运行 `ai-video-workflow content assemble --project <项目路径>`，自动刷新 `04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 中的「媒体预览」只读区块。
   4. **人审选片与废片瘦身**：`media ingest` 收编后的记录四态固定为「平台已完成 / 已下载 / 审核状态：未审 / 选用：否」，由用户审阅后在 `素材记录/`（或 Obsidian 审阅队列）决定可用性与选用；已审不可用且未选用的本地大文件通过 `ai-video-workflow media prune --project <项目路径> --dry-run` 预览后再清理。

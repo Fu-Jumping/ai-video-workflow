@@ -56,7 +56,7 @@ function realBridge(baseUrl: string, bearerToken: string): DesktopBridge {
 beforeAll(async () => {
   fixture = await createE8Fixture("ui-final-integration");
   // 生成面板的视频预检读取 Step 3 已保存时长；给夹具镜头补 5 秒，走真实读取链路。
-  const segmentPath = path.join(fixture.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+  const segmentPath = path.join(fixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
   const segmentText = readFileSync(segmentPath, "utf8");
   if (!segmentText.includes("- 分镜时长：")) {
     writeFileSync(segmentPath, segmentText.replace("## 二、本段关键帧", "- 分镜时长：5 秒\n\n## 二、本段关键帧"), "utf8");
@@ -93,11 +93,12 @@ beforeAll(async () => {
   });
   const docsBody = (await docsRes.json()) as {
     ok: boolean;
-    data?: { documents: Array<{ id: string; shotId?: string }> };
+    data?: { documents: Array<{ id: string; relPath: string; shotId?: string }> };
   };
   expect(docsBody.ok).toBe(true);
-  step4DocumentId = docsBody.data?.documents.find((doc) => doc.shotId === "shot-001")?.id ?? "";
-  expect(step4DocumentId.length).toBeGreaterThan(0);
+  // D64：第 4 步文档接口仅返回只读总单 04_关键帧生成/00_图片发片提示词总单.md（不再按单镜拆文件）。
+  step4DocumentId = docsBody.data?.documents.find((doc) => doc.relPath === "04_关键帧生成/00_图片发片提示词总单.md")?.id ?? "";
+  expect(step4DocumentId).toBe("04_关键帧生成/00_图片发片提示词总单.md");
 }, 60000);
 
 afterAll(async () => {

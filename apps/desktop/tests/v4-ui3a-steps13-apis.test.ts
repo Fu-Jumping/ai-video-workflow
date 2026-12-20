@@ -113,12 +113,11 @@ async function seedPlanningAndStoryboardProject(prefix = "avw-ui3a-"): Promise<s
     "utf8",
   );
 
+  await mkdir(path.join(projectRoot, "02_世界设定/角色/沈安"), { recursive: true });
   await writeFile(
-    path.join(projectRoot, "02_世界设定/角色设定.md"),
+    path.join(projectRoot, "02_世界设定/角色/沈安/00_沈安.md"),
     [
-      "# 角色设定",
-      "",
-      "## 沈安",
+      "# 沈安",
       `- ID：${CHR_ID}`,
       "- 主角色：是",
       "- 核心特征：青年修伞匠，青灰粗布衫。",
@@ -128,12 +127,11 @@ async function seedPlanningAndStoryboardProject(prefix = "avw-ui3a-"): Promise<s
     "utf8",
   );
 
+  await mkdir(path.join(projectRoot, "02_世界设定/场景/修伞铺"), { recursive: true });
   await writeFile(
-    path.join(projectRoot, "02_世界设定/场景设定.md"),
+    path.join(projectRoot, "02_世界设定/场景/修伞铺/00_修伞铺.md"),
     [
-      "# 场景设定",
-      "",
-      "## 修伞铺",
+      "# 修伞铺",
       `- ID：${SCN_ID}`,
       "- 需要场景图：是",
       "- 环境描述：木质老铺，纸伞悬梁。",
@@ -143,7 +141,7 @@ async function seedPlanningAndStoryboardProject(prefix = "avw-ui3a-"): Promise<s
     "utf8",
   );
 
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
   await mkdir(shotDir, { recursive: true });
   await writeFile(
     path.join(shotDir, "00_镜头-001.md"),
@@ -387,7 +385,7 @@ describe("UI-3A Step 1 & Step 3 服务端与 HTTP 接口", () => {
     // 拦截非法路径或受保护目录写操作（含 02-07 全部步骤目录、素材记录等）
     for (const protectedRel of [
       "../../outside.md",
-      "03_分镜脚本/x.md",
+      "03_分镜与镜头/x.md",
       "06_执行计划/00_执行计划.md",
       "07_发布物料/00_发布总表.md",
       "素材记录/记录.md",

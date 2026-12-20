@@ -26,7 +26,6 @@ import {
   tryAllocateProportionalDurations,
 } from "../src/service/project/cascade-engine.js";
 import {
-  parsePromptFileHeader,
   readStep4Workspace,
   readStep5Workspace,
 } from "../src/service/project/prompt-workspace.js";
@@ -112,19 +111,19 @@ beforeEach(async () => {
 
   fixture = await createHealthCheckFixture("v4-ui4-cascade");
   // 添加第二段分镜并统一镜头总创意时长为 9s（3s + 6s），验证 Step 5 多段等比分配
-  const shotMetaAbs = path.join(fixture.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md");
+  const shotMetaAbs = path.join(fixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md");
   writeFileSync(
     shotMetaAbs,
     readFileSync(shotMetaAbs, "utf8").replace("- 目标时长：10秒", "- 目标时长：9秒"),
     "utf8",
   );
-  const sb1Abs = path.join(fixture.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+  const sb1Abs = path.join(fixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
   writeFileSync(
     sb1Abs,
     readFileSync(sb1Abs, "utf8").replace("## 二、本段关键帧", "- 分镜时长：3 秒\n\n## 二、本段关键帧"),
     "utf8",
   );
-  const sb2Abs = path.join(fixture.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-02.md");
+  const sb2Abs = path.join(fixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-02.md");
   writeFileSync(
     sb2Abs,
     [
@@ -482,9 +481,16 @@ describe("V4-UI4 全 65 模型透传、4 级联动、等比时长与通用「确
     const ws4After = await readStep4Workspace(projectRoot);
     expect(ws4After.shots[0]!.keyframes[0]!.referenceOrder.map((s) => s.id)).toEqual(["r2", "r1"]);
 
-    const step5Md = readFileSync(path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001", "镜头-001.md"), "utf8");
-    expect(parsePromptFileHeader(step5Md).mode).toBe("manual-locked");
-    expect(step5Md).toContain("手工锁定第 5 步正文");
+    const overrides = JSON.parse(readFileSync(path.join(projectRoot, ".avw", "shot-overrides.json"), "utf8")) as {
+      shots: Record<string, { video?: { syncMode?: string; manualPrompt?: string; promptSha256?: string; manualUpdatedAt?: string } }>;
+    };
+    const videoOv = overrides.shots["shot-001"]?.video;
+    expect(videoOv?.syncMode).toBe("manual-locked");
+    expect(videoOv?.manualPrompt).toContain("手工锁定第 5 步正文");
+    expect(videoOv?.promptSha256).toMatch(/^[0-9a-f]{64}$/u);
+    expect(videoOv?.manualUpdatedAt).toBeTruthy();
+    const step5Sheet = readFileSync(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8");
+    expect(step5Sheet).toContain("手工锁定第 5 步正文");
   });
 
   it("4 级联动（0 级静默 / 1-2 级局部标记与暂停队列 / 3 级全局波及）与通用「确认仍用」+ 指纹漂移重亮", async () => {
@@ -582,7 +588,7 @@ describe("V4-UI4 全 65 模型透传、4 级联动、等比时长与通用「确
     expect(ws5Cleared.shots[0]!.recheckReasons).toEqual([]);
 
     // 上游再改导致指纹漂移（直接改写 Step 3 分镜正文）-> 待重看标必须自动重新亮起！
-    const sb1Abs = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const sb1Abs = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     writeFileSync(sb1Abs, `${readFileSync(sb1Abs, "utf8")}\n- 追加动作：手腕袖口在阳光下反光。\n`, "utf8");
 
     const recheckReLit = await session!.recheckList();
@@ -1165,7 +1171,7 @@ describe("V4-UI4 全 65 模型透传、4 级联动、等比时长与通用「确
   it("Round-2 Major 1：直写模式（executeProposalWrite auto）修改上游分镜后写入联动标记并亮起待重看，不发生写锁死锁", async () => {
     const projectRoot = fixture!.projectRoot;
     const store = createFileProposalStore(projectRoot);
-    const relPath = "内容/场-001/镜头组-001/镜头-001/分镜-01.md";
+    const relPath = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md";
     const before = readFileSync(path.join(projectRoot, relPath), "utf8");
     expect(before).toContain("画面与动作");
 

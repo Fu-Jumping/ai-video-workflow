@@ -43,7 +43,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 应读 | `packs/official-ai-video/skills-longform/film-storyboarder.md`、`docs/zh/workflow/step-03-storyboard.md`、[03-step-contracts.md](./03-step-contracts.md) Step 3 |
-| 可改 | `内容/`（内容树事实源，修改后跑 `content assemble` 刷新 Step 4/5 执行文件）；旧格式项目改 `03_分镜脚本/` 及受影响 Step 4/5 文件；镜头编号重排时注意观看层 orphaned 残留（`docs/zh/workflow/rewrite-handbook.md`） |
+| 可改 | `03_分镜与镜头/`（唯一正文事实源，修改后跑 `content assemble` 刷新总表、`完整视频提示词预览` 与 Step 4/5 发片总单）；镜头编号重排时注意观看层 orphaned 残留（`docs/zh/workflow/rewrite-handbook.md`） |
 | 验证 | `content assemble` + `verify --step 3`（Step 4 未建时）或全量；外部智能体改稿后 `review push`；`clean-view --dry-run` 预览再重建观看层 |
 
 ### A6 关键帧或参考图处理（Step 2/4 层）
@@ -51,7 +51,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 应读 | `packs/official-ai-video/skills-longform/film-setter.md`、`film-image-prompter.md`、quality-gates.md §1.2/§4、[04-domain-glossary.md](./04-domain-glossary.md) LibTV 精修节 |
-| 可改 | `02_世界设定/`（锚点声明）、`04_图片提示词/`（关键帧文件，gpt-image-2 项目含可选 `## 精修配置`）；Step 3 参考资产要求联动 |
+| 可改 | `02_世界设定/<类别>/<对象名>/00_<对象名>.md`（锚点声明，改后跑 `content assemble` 刷新 `00_设定总表.md`）、`03_分镜与镜头/` 中分镜关键帧区块（以及桌面端 `.avw/shot-overrides.json` 临时改写）；`04_关键帧生成/00_图片发片提示词总单.md` 为只读自动生成产物，不手改 |
 | 验证 | `verify --step 2` / `--step 4`（含 gpt-image-2 平台参数检查）；LibTV 执行链：首版生成后 `libtv review`（direct/refine/regenerate）→ 需要精修时 `libtv refine`（真实生成，须用户确认并显式 `--allow-generation`）→ `libtv approve`；改动执行面图片后用 `impact --image <节点>` 反查受影响 Step 4/5 文件 |
 
 ### A7 视频提示词编写（Step 5 层）
@@ -59,7 +59,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 应读 | `packs/official-ai-video/skills-longform/film-video-prompter.md`、workflow-spec.md §3.2、[03-step-contracts.md](./03-step-contracts.md) Step 5 |
-| 可改 | `05_视频提示词/` |
+| 可改 | `03_分镜与镜头/` 中的镜头汇总人工区块与分镜视频提示词片段（以及桌面端 `.avw/shot-overrides.json`）；改后跑 `content assemble` 刷新 `05_视频生成/00_视频发片提示词总单.md`（只读自动生成，不手改） |
 | 验证 | `verify --step 5`；`libtv verify-order`（LibTV 场景）；人审连续性重述 |
 
 ### A8 平台执行参数调整
@@ -75,7 +75,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 应读 | [02-workflow-map.md](./02-workflow-map.md) §4-5、项目内 `文档/智能体工作区/待返修批注.md`（若导演在桌面端 `#/review` 发起返修）、[templates/step-review-record.md](./templates/step-review-record.md)、[templates/change-request.md](./templates/change-request.md) |
-| 可改 | 意见指向的步骤文件（含 `内容/`）及其下游受影响文件 |
+| 可改 | 意见指向的步骤文件（含 `02_世界设定/` 单实体目录与 `03_分镜与镜头/`）及其下游受影响文件 |
 | 验证 | 每条意见记录原文/处理/理由/修改文件 → `content assemble` + `verify` → 外部 AI 执行 `review push`（或 MCP `review_push`）推送到桌面端复审；跨步修改先做影响分析并回报 |
 
 ### A10 流程偏离请求（跳步、轻量镜头、口径不一致）

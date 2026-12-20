@@ -478,7 +478,7 @@ function runCli(args, cwd = SAMPLE_PROJECT_DIR) {
 }
 
 function seedIsolatedSampleProject() {
-  const settingMediaDir = path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "_媒体", "角色");
+  const settingMediaDir = path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "角色", "沈安");
   mkdirSync(settingMediaDir, { recursive: true });
   const c1Name = "chr-000000000000000000000001_沈安_foundation_v001_c01.png";
   const c1Buf = createCinematicGradientPng(480, 270, [34, 62, 88], [18, 28, 42], [90, 160, 210]);
@@ -499,7 +499,7 @@ function seedIsolatedSampleProject() {
       "用途: foundation",
       "展示名: 沈安 · 三视图",
       "短标题: 沈安",
-      "目录: 02_世界设定/_媒体/角色",
+      "目录: 02_世界设定/角色/沈安",
       "来源: 导入",
       "当前选用: 已启用 1 张定妆图",
       "启用清单:",
@@ -513,14 +513,14 @@ function seedIsolatedSampleProject() {
       "  - 版本: v001",
       "    候选: c01",
       `    文件: ${c1Name}`,
-      `    相对路径: 02_世界设定/_媒体/角色/${c1Name}`,
+      `    相对路径: 02_世界设定/角色/沈安/${c1Name}`,
       "    平台: 平台已完成",
       "    下载: 已下载",
       "    审核: 通过",
       "    选用: 是",
       '    子标签: "@沈安_正面三视图"',
       `    字节: ${c1Buf.length}`,
-      "    目录: 02_世界设定/_媒体/角色",
+      "    目录: 02_世界设定/角色/沈安",
       "    说明: 外部定妆导入",
       "---",
       "",
@@ -1195,13 +1195,14 @@ async function main() {
     assert(countStubCommand("operation", "status") >= 2, "Shot 13: stub recorded operation status polling");
     assert(countStubCommand("resource", "download") >= 1, "Shot 13: stub recorded resource download");
 
-    // 校验新生成的 PNG 已真实落盘且 creditToken 零泄露到配置文件或绑定文件
-    const projectPngFiles = collectFilesRecursive(SAMPLE_PROJECT_DIR).filter(
-      (f) => f.toLowerCase().endsWith(".png") && !f.includes("02_世界设定"),
+    // 校验新生成的 PNG 已真实落盘至 D64 04_关键帧生成/<场>/<组>/<镜>/（无 _媒体/）且 creditToken 零泄露到配置文件或绑定文件
+    const keyframeRoot = path.join(SAMPLE_PROJECT_DIR, "04_关键帧生成");
+    const projectPngFiles = collectFilesRecursive(keyframeRoot).filter(
+      (f) => f.toLowerCase().endsWith(".png") && !f.includes(`${path.sep}_媒体${path.sep}`),
     );
     assert(
       projectPngFiles.length >= 1,
-      `Shot 13: newly generated keyframe PNG archived on disk (count=${projectPngFiles.length}, sample=${projectPngFiles[0] ? path.basename(projectPngFiles[0]) : "none"})`,
+      `Shot 13: newly generated keyframe PNG archived under 04_关键帧生成/ without _媒体/ (count=${projectPngFiles.length}, sample=${projectPngFiles[0] ? path.relative(SAMPLE_PROJECT_DIR, projectPngFiles[0]) : "none"})`,
     );
 
     const secretToken = readStubState().creditTokenSecret;

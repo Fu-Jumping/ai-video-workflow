@@ -8,6 +8,7 @@ import {
   sharedAgentEntryContent,
   sharedAiWorkspaceDocs
 } from "../src/lib/agent-workspace.js";
+import { assembleContentTree } from "../src/lib/content-assemble.js";
 import { checkProjectFreshness, diagnoseProject, renderFreshnessReport } from "../src/lib/doctor.js";
 import { verifyLibtvProject } from "../src/lib/libtv/verify.js";
 import { extractBoundReferenceAssets, lintProjectPrompts } from "../src/lib/prompt-linter.js";
@@ -181,16 +182,16 @@ describe("verify gate refactor", () => {
       keyframeMode: "skip",
       agentLayout: "new2"
     });
-    await fs.ensureDir(path.join(skipRoot, "03_分镜脚本/镜头组-001"));
-    await fs.writeFile(path.join(skipRoot, "03_分镜脚本/镜头组-001/00_镜头组说明.md"), "# 镜头组-001\n", "utf8");
+    await fs.ensureDir(path.join(skipRoot, "03_分镜与镜头/镜头组-001"));
+    await fs.writeFile(path.join(skipRoot, "03_分镜与镜头/镜头组-001/00_镜头组说明.md"), "# 镜头组-001\n", "utf8");
     await fs.writeFile(
-      path.join(skipRoot, "03_分镜脚本/镜头组-001/镜头-001.md"),
+      path.join(skipRoot, "03_分镜与镜头/镜头组-001/镜头-001.md"),
       "# 镜头-001\n\n### 分镜 1\n\n固定镜头。\n",
       "utf8"
     );
-    await fs.ensureDir(path.join(skipRoot, "05_视频提示词/镜头组-001"));
+    await fs.ensureDir(path.join(skipRoot, "05_视频生成/镜头组-001"));
     await fs.writeFile(
-      path.join(skipRoot, "05_视频提示词/镜头组-001/镜头-001.md"),
+      path.join(skipRoot, "05_视频生成/镜头组-001/镜头-001.md"),
       validStep5FileContent(),
       "utf8"
     );
@@ -201,9 +202,9 @@ describe("verify gate refactor", () => {
     expect(skipResult.issues).toEqual([]);
 
     // skip 模式下若存在畸形 Step 4 补帧文件，照常执行 Step 4 小节与映射校验（D63）
-    await fs.ensureDir(path.join(skipRoot, "04_图片提示词/镜头组-001"));
+    await fs.ensureDir(path.join(skipRoot, "04_关键帧生成/镜头组-001"));
     await fs.writeFile(
-      path.join(skipRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"),
+      path.join(skipRoot, "04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md"),
       "# 坏占位\n（尚未写）\n",
       "utf8"
     );
@@ -213,9 +214,9 @@ describe("verify gate refactor", () => {
     expect(skipBadStep4.issues.some((i) => i.code === "invalid-keyframe-mapping")).toBe(true);
 
     // skip 模式下 0 帧镜头仍必须执行 Step 5 契约检查（镜头N 与分镜数一致）
-    await fs.remove(path.join(skipRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"));
+    await fs.remove(path.join(skipRoot, "04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md"));
     await fs.writeFile(
-      path.join(skipRoot, "03_分镜脚本/镜头组-001/镜头-001.md"),
+      path.join(skipRoot, "03_分镜与镜头/镜头组-001/镜头-001.md"),
       "# 镜头-001\n\n### 分镜 1\n\n固定镜头。\n\n### 分镜 2\n\n抬眼。\n",
       "utf8"
     );
@@ -225,18 +226,18 @@ describe("verify gate refactor", () => {
 
     // P1 回归：旧非内容树 skip 项目中，一镜补帧（hasStep4Files=true）时，另一 0 帧镜头不误报 missing-step3-step4-link。
     await fs.writeFile(
-      path.join(skipRoot, "03_分镜脚本/镜头组-001/镜头-001.md"),
-      "# 镜头-001\n\n### 分镜 1\n\n固定镜头。\n\n[关键帧](../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)\n",
+      path.join(skipRoot, "03_分镜与镜头/镜头组-001/镜头-001.md"),
+      "# 镜头-001\n\n### 分镜 1\n\n固定镜头。\n\n[关键帧](../../04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md)\n",
       "utf8"
     );
     await fs.writeFile(
-      path.join(skipRoot, "03_分镜脚本/镜头组-001/镜头-002.md"),
+      path.join(skipRoot, "03_分镜与镜头/镜头组-001/镜头-002.md"),
       "# 镜头-002\n\n### 分镜 1\n\n0 帧直出镜头。\n",
       "utf8"
     );
-    await fs.ensureDir(path.join(skipRoot, "04_图片提示词/镜头组-001"));
+    await fs.ensureDir(path.join(skipRoot, "04_关键帧生成/镜头组-001"));
     await fs.writeFile(
-      path.join(skipRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"),
+      path.join(skipRoot, "04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md"),
       [
         "# 镜头-001 关键帧 01：图片提示词",
         "",
@@ -263,7 +264,7 @@ describe("verify gate refactor", () => {
       "utf8"
     );
     await fs.writeFile(
-      path.join(skipRoot, "05_视频提示词/镜头组-001/镜头-002.md"),
+      path.join(skipRoot, "05_视频生成/镜头组-001/镜头-002.md"),
       validStep5FileContent(),
       "utf8"
     );
@@ -277,22 +278,22 @@ describe("verify gate refactor", () => {
       keyframeMode: "on_demand",
       agentLayout: "legacy6"
     });
-    await fs.ensureDir(path.join(onDemandRoot, "03_分镜脚本/镜头组-001"));
-    await fs.writeFile(path.join(onDemandRoot, "03_分镜脚本/镜头组-001/00_镜头组说明.md"), "# 镜头组-001\n", "utf8");
+    await fs.ensureDir(path.join(onDemandRoot, "03_分镜与镜头/镜头组-001"));
+    await fs.writeFile(path.join(onDemandRoot, "03_分镜与镜头/镜头组-001/00_镜头组说明.md"), "# 镜头组-001\n", "utf8");
     await fs.writeFile(
-      path.join(onDemandRoot, "03_分镜脚本/镜头组-001/镜头-001.md"),
-      "# 镜头-001\n\n### 分镜 1\n\n绑定 @老陈三视图。\n\n[关键帧](../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)\n",
+      path.join(onDemandRoot, "03_分镜与镜头/镜头组-001/镜头-001.md"),
+      "# 镜头-001\n\n### 分镜 1\n\n绑定 @老陈三视图。\n\n[关键帧](../../04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md)\n",
       "utf8"
     );
-    await fs.ensureDir(path.join(onDemandRoot, "02_世界设定"));
+    await fs.ensureDir(path.join(onDemandRoot, "02_世界设定/角色/老陈"));
     await fs.writeFile(
-      path.join(onDemandRoot, "02_世界设定/角色设定.md"),
-      "# 角色设定\n\n## 老陈\n\n- 主角色：是\n- 三视图引用：@老陈三视图\n",
+      path.join(onDemandRoot, "02_世界设定/角色/老陈/00_老陈.md"),
+      "# 老陈\n\n- 主角色：是\n- 三视图引用：@老陈三视图\n",
       "utf8"
     );
-    await fs.ensureDir(path.join(onDemandRoot, "04_图片提示词/镜头组-001"));
+    await fs.ensureDir(path.join(onDemandRoot, "04_关键帧生成/镜头组-001"));
     await fs.writeFile(
-      path.join(onDemandRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"),
+      path.join(onDemandRoot, "04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md"),
       [
         "# 镜头-001 关键帧 01：图片提示词",
         "",
@@ -325,21 +326,21 @@ describe("verify gate refactor", () => {
       ].join("\n"),
       "utf8"
     );
-    await fs.ensureDir(path.join(onDemandRoot, "05_视频提示词/镜头组-001"));
+    await fs.ensureDir(path.join(onDemandRoot, "05_视频生成/镜头组-001"));
     await fs.writeFile(
-      path.join(onDemandRoot, "05_视频提示词/镜头组-001/镜头-001.md"),
-      validStep5FileContent({ keyframes: "[关键帧 01](../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)" }),
+      path.join(onDemandRoot, "05_视频生成/镜头组-001/镜头-001.md"),
+      validStep5FileContent({ keyframes: "[关键帧 01](../../04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md)" }),
       "utf8"
     );
 
     const onDemandPass = await verifyProject({ projectRoot: onDemandRoot, ide: "codex", pack: "official-ai-video" });
     expect(onDemandPass.issues).toEqual([]);
     expect(onDemandPass.ok).toBe(true);
-    expect(onDemandPass.warnings?.some((w) => w.path?.includes("04_图片提示词")) ?? false).toBe(false);
+    expect(onDemandPass.warnings?.some((w) => w.path?.includes("04_关键帧生成")) ?? false).toBe(false);
 
     // In on_demand mode, forbidden words like 参考前文 are STILL caught
     await fs.appendFile(
-      path.join(onDemandRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"),
+      path.join(onDemandRoot, "04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md"),
       "\n参考前文。\n",
       "utf8"
     );
@@ -349,7 +350,7 @@ describe("verify gate refactor", () => {
 
     // Real filled Step 4 file under midjourney + on_demand STILL triggers MJ strict check
     await fs.writeFile(
-      path.join(onDemandRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"),
+      path.join(onDemandRoot, "04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md"),
       [
         "# 镜头-001 关键帧 01：图片提示词",
         "",
@@ -400,18 +401,18 @@ describe("verify gate refactor", () => {
       maxShotSeconds: 15,
       agentLayout: "new2"
     });
-    await fs.ensureDir(path.join(root, "03_分镜脚本/镜头组-001"));
-    await fs.writeFile(path.join(root, "03_分镜脚本/镜头组-001/00_镜头组说明.md"), "# 镜头组-001\n", "utf8");
+    await fs.ensureDir(path.join(root, "03_分镜与镜头/镜头组-001"));
+    await fs.writeFile(path.join(root, "03_分镜与镜头/镜头组-001/00_镜头组说明.md"), "# 镜头组-001\n", "utf8");
     await fs.writeFile(
-      path.join(root, "03_分镜脚本/镜头组-001/镜头-001.md"),
+      path.join(root, "03_分镜与镜头/镜头组-001/镜头-001.md"),
       "# 镜头-001\n\n### 分镜 1\n\n固定镜头。\n",
       "utf8"
     );
-    await fs.ensureDir(path.join(root, "05_视频提示词/镜头组-001"));
+    await fs.ensureDir(path.join(root, "05_视频生成/镜头组-001"));
 
     // 1) 画布执行卡 containing {{Mixed 1}} must pass; 14秒 generic-only must trigger step5-generic-negative-only
     await fs.writeFile(
-      path.join(root, "05_视频提示词/镜头组-001/镜头-001.md"),
+      path.join(root, "05_视频生成/镜头组-001/镜头-001.md"),
       validStep5FileContent({
         durationSec: 14,
         negatives: ["- 不得超过 14秒。", "- 不得超过 6 个连续编号的镜头段。"],
@@ -425,7 +426,7 @@ describe("verify gate refactor", () => {
 
     // 2) {{Mixed 1}} inside 可复制提示词 + duration 20 > 15 triggers both errors
     await fs.writeFile(
-      path.join(root, "05_视频提示词/镜头组-001/镜头-001.md"),
+      path.join(root, "05_视频生成/镜头组-001/镜头-001.md"),
       validStep5FileContent({
         durationSec: 20,
         copyPrompt: "镜头1：参考 {{Mixed 1}} 站立；无配乐、无字幕。",
@@ -492,16 +493,16 @@ describe("verify gate refactor", () => {
       keyframeMode: "skip",
       agentLayout: "new2"
     });
-    await fs.ensureDir(path.join(root, "02_世界设定"));
+    await fs.ensureDir(path.join(root, "02_世界设定/角色/老陈"));
     await fs.writeFile(
-      path.join(root, "02_世界设定/角色设定.md"),
-      "# 角色设定\n\n## 老陈\n\n- 主角色：是\n- 三视图引用：@老陈三视图\n",
+      path.join(root, "02_世界设定/角色/老陈/00_老陈.md"),
+      "# 老陈\n\n- 主角色：是\n- 三视图引用：@老陈三视图\n",
       "utf8"
     );
-    await fs.ensureDir(path.join(root, "03_分镜脚本/镜头组-001"));
-    await fs.writeFile(path.join(root, "03_分镜脚本/镜头组-001/00_镜头组说明.md"), "# 镜头组-001\n", "utf8");
+    await fs.ensureDir(path.join(root, "03_分镜与镜头/镜头组-001"));
+    await fs.writeFile(path.join(root, "03_分镜与镜头/镜头组-001/00_镜头组说明.md"), "# 镜头组-001\n", "utf8");
     await fs.writeFile(
-      path.join(root, "03_分镜脚本/镜头组-001/镜头-001.md"),
+      path.join(root, "03_分镜与镜头/镜头组-001/镜头-001.md"),
       [
         "# 镜头-001",
         "",
@@ -514,8 +515,8 @@ describe("verify gate refactor", () => {
       ].join("\n"),
       "utf8"
     );
-    await fs.ensureDir(path.join(root, "05_视频提示词/_衔接帧"));
-    await fs.writeFile(path.join(root, "05_视频提示词/_衔接帧/镜头006尾帧_衔接帧_v001_c01.png"), "png", "utf8");
+    await fs.ensureDir(path.join(root, "05_视频生成/_衔接帧"));
+    await fs.writeFile(path.join(root, "05_视频生成/_衔接帧/镜头006尾帧_衔接帧_v001_c01.png"), "png", "utf8");
     const res = await verifyProject({ projectRoot: root, ide: "codex", pack: "official-ai-video" });
     expect(res.issues.some((i) => i.code === "undeclared-reference-asset")).toBe(false);
   });
@@ -529,20 +530,18 @@ describe("verify gate refactor", () => {
       singleFileShot: true,
       agentLayout: "new2"
     });
-    await fs.ensureDir(path.join(root, "03_分镜脚本"));
-    await fs.writeFile(path.join(root, "03_分镜脚本/00_内容树索引.md"), "# 索引\n", "utf8");
-    await fs.ensureDir(path.join(root, "内容/场-001/镜头组-001/镜头-001"));
-    await fs.writeFile(path.join(root, "内容/00_镜头总表.md"), "# 镜头总表\n", "utf8");
-    await fs.writeFile(path.join(root, "内容/01_分镜总表.md"), "# 分镜总表\n", "utf8");
-    await fs.writeFile(path.join(root, "内容/场-001/00_场总览.md"), "# 场-001\n", "utf8");
-    await fs.writeFile(path.join(root, "内容/场-001/镜头组-001/00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
+    await fs.ensureDir(path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001"));
+    await fs.writeFile(path.join(root, "03_分镜与镜头/00_镜头总表.md"), "# 镜头总表\n", "utf8");
+    await fs.writeFile(path.join(root, "03_分镜与镜头/01_分镜总表.md"), "# 分镜总表\n", "utf8");
+    await fs.writeFile(path.join(root, "03_分镜与镜头/场-001/00_场总览.md"), "# 场-001\n", "utf8");
+    await fs.writeFile(path.join(root, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
     await fs.writeFile(
-      path.join(root, "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md"),
+      path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"),
       "# 镜头-001\n\n- 观看顺序：1\n- 目标时长：15 秒\n",
       "utf8"
     );
     await fs.writeFile(
-      path.join(root, "内容/场-001/镜头组-001/镜头-001/分镜-01.md"),
+      path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"),
       [
         "# 分镜-01",
         "",
@@ -562,10 +561,16 @@ describe("verify gate refactor", () => {
       ].join("\n"),
       "utf8"
     );
-    await fs.ensureDir(path.join(root, "05_视频提示词/场-001/镜头组-001"));
+    await fs.ensureDir(path.join(root, "05_视频生成"));
     await fs.writeFile(
-      path.join(root, "05_视频提示词/场-001/镜头组-001/镜头-001.md"),
-      validStep5FileContent({ copyPrompt: "镜头1：老陈站在门前；无配乐、无字幕。" }),
+      path.join(root, "05_视频生成/00_视频发片提示词总单.md"),
+      [
+        "# 视频发片提示词总单",
+        "",
+        "<!-- avw:dispatch:start kind=video scene=scene-001 group=group-001 shot=shot-001 -->",
+        validStep5FileContent({ copyPrompt: "镜头1：老陈站在门前；无配乐、无字幕。" }),
+        "<!-- avw:dispatch:end -->"
+      ].join("\n"),
       "utf8"
     );
 
@@ -588,22 +593,22 @@ describe("verify gate refactor", () => {
         '    - "大舌头"'
       ].join("\n")
     });
-    await fs.ensureDir(path.join(root, "02_世界设定"));
+    await fs.ensureDir(path.join(root, "02_世界设定/角色/老陈"));
     await fs.writeFile(
-      path.join(root, "02_世界设定/角色设定.md"),
-      "# 角色设定\n\n## 老陈\n\n- 主角色：是\n- 三视图引用：@老陈三视图\n- 说话方式：东北口音、大舌头。\n",
+      path.join(root, "02_世界设定/角色/老陈/00_老陈.md"),
+      "# 老陈\n\n- 主角色：是\n- 三视图引用：@老陈三视图\n- 说话方式：东北口音、大舌头。\n",
       "utf8"
     );
-    await fs.ensureDir(path.join(root, "03_分镜脚本/镜头组-001"));
-    await fs.writeFile(path.join(root, "03_分镜脚本/镜头组-001/00_镜头组说明.md"), "# 镜头组-001\n", "utf8");
+    await fs.ensureDir(path.join(root, "03_分镜与镜头/镜头组-001"));
+    await fs.writeFile(path.join(root, "03_分镜与镜头/镜头组-001/00_镜头组说明.md"), "# 镜头组-001\n", "utf8");
     await fs.writeFile(
-      path.join(root, "03_分镜脚本/镜头组-001/镜头-007a.md"),
-      "# 镜头-007a\n\n### 分镜 1\n\n[关键帧](../../04_图片提示词/镜头组-001/镜头-007a-关键帧-01.md)\n",
+      path.join(root, "03_分镜与镜头/镜头组-001/镜头-007a.md"),
+      "# 镜头-007a\n\n### 分镜 1\n\n[关键帧](../../04_关键帧生成/镜头组-001/镜头-007a-关键帧-01.md)\n",
       "utf8"
     );
-    await fs.ensureDir(path.join(root, "04_图片提示词/镜头组-001"));
+    await fs.ensureDir(path.join(root, "04_关键帧生成/镜头组-001"));
     await fs.writeFile(
-      path.join(root, "04_图片提示词/镜头组-001/镜头-007a-关键帧-01.md"),
+      path.join(root, "04_关键帧生成/镜头组-001/镜头-007a-关键帧-01.md"),
       [
         "# 镜头-007a 关键帧 01",
         "",
@@ -620,13 +625,13 @@ describe("verify gate refactor", () => {
       ].join("\n"),
       "utf8"
     );
-    await fs.ensureDir(path.join(root, "05_视频提示词/镜头组-001"));
+    await fs.ensureDir(path.join(root, "05_视频生成/镜头组-001"));
     await fs.writeFile(
-      path.join(root, "05_视频提示词/镜头组-001/镜头-007a.md"),
+      path.join(root, "05_视频生成/镜头组-001/镜头-007a.md"),
       validStep5FileContent({
         shotNum: "007a",
         copyPrompt: "镜头1：朝南窗前，老陈带着东北口音说道：“天气真冷。”；无配乐、无字幕。",
-        keyframes: "[关键帧 01](../../04_图片提示词/镜头组-001/镜头-007a-关键帧-01.md)"
+        keyframes: "[关键帧 01](../../04_关键帧生成/镜头组-001/镜头-007a-关键帧-01.md)"
       }),
       "utf8"
     );
@@ -654,13 +659,11 @@ describe("Prompt Linter & Doctor Freshness", () => {
       "# 剧本\n\n> “今天天气真冷啊，快进屋暖和暖和。”\n",
       "utf8"
     );
-    await fs.ensureDir(path.join(root, "02_世界设定"));
+    await fs.ensureDir(path.join(root, "02_世界设定/角色/老陈"));
     await fs.writeFile(
-      path.join(root, "02_世界设定/角色设定.md"),
+      path.join(root, "02_世界设定/角色/老陈/00_老陈.md"),
       [
-        "# 角色设定",
-        "",
-        "## 老陈",
+        "# 老陈",
         "",
         "- 主角色：是",
         "- 三视图引用：@老陈三视图",
@@ -668,46 +671,45 @@ describe("Prompt Linter & Doctor Freshness", () => {
       ].join("\n"),
       "utf8"
     );
-    await fs.writeFile(
-      path.join(root, "02_世界设定/道具清单.md"),
-      [
-        "# 道具清单",
-        "",
-        "- @c道具图 @d道具图 @e道具图 @f道具图 @g道具图 @h道具图"
-      ].join("\n"),
-      "utf8"
-    );
-    await fs.writeFile(
-      path.join(root, "02_世界设定/场景设定.md"),
-      [
-        "# 场景设定",
-        "",
-        "## a",
-        "- 需要场景图：是",
-        "- @a场景图",
-        "",
-        "## b",
-        "- 需要场景图：是",
-        "- @b场景图"
-      ].join("\n"),
-      "utf8"
-    );
-    await fs.ensureDir(path.join(root, "03_分镜脚本"));
-    await fs.writeFile(path.join(root, "03_分镜脚本/00_内容树索引.md"), "# 索引\n", "utf8");
-    await fs.ensureDir(path.join(root, "内容/场-001/镜头组-001/镜头-001"));
-    await fs.writeFile(path.join(root, "内容/00_镜头总表.md"), "# 镜头总表\n", "utf8");
-    await fs.writeFile(path.join(root, "内容/01_分镜总表.md"), "# 分镜总表\n", "utf8");
-    await fs.writeFile(path.join(root, "内容/场-001/00_场总览.md"), "# 场-001\n", "utf8");
-    await fs.writeFile(path.join(root, "内容/场-001/镜头组-001/00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
-    await fs.writeFile(
-      path.join(root, "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md"),
-      "# 镜头-001\n\n- 观看顺序：1\n- 目标时长：15 秒\n",
-      "utf8"
-    );
+    for (const propName of ["c", "d", "e", "f", "g", "h"]) {
+      await fs.ensureDir(path.join(root, `02_世界设定/道具/${propName}`));
+      await fs.writeFile(
+        path.join(root, `02_世界设定/道具/${propName}/00_${propName}.md`),
+        [`# ${propName}`, "", "- 需要道具图：是", `- 道具图引用：@${propName}道具图`].join("\n"),
+        "utf8"
+      );
+    }
+    for (const sceneName of ["a", "b"]) {
+      await fs.ensureDir(path.join(root, `02_世界设定/场景/${sceneName}`));
+      await fs.writeFile(
+        path.join(root, `02_世界设定/场景/${sceneName}/00_${sceneName}.md`),
+        [`# ${sceneName}`, "", "- 需要场景图：是", `- 场景图引用：@${sceneName}场景图`].join("\n"),
+        "utf8"
+      );
+    }
+    await fs.ensureDir(path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001"));
+    await fs.writeFile(path.join(root, "03_分镜与镜头/00_镜头总表.md"), "# 镜头总表\n", "utf8");
+    await fs.writeFile(path.join(root, "03_分镜与镜头/01_分镜总表.md"), "# 分镜总表\n", "utf8");
+    await fs.writeFile(path.join(root, "03_分镜与镜头/场-001/00_场总览.md"), "# 场-001\n", "utf8");
+    await fs.writeFile(path.join(root, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
     const sharedPrompt =
       "镜头1：@老陈三视图 坐在南席，朝北看去，参考图中承接001，路边没有任何还在停靠的汽车，老陈开口说道：“别走太急了。”；无配乐、无字幕。";
     await fs.writeFile(
-      path.join(root, "内容/场-001/镜头组-001/镜头-001/分镜-01.md"),
+      path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"),
+      [
+        "# 镜头-001",
+        "",
+        "- 观看顺序：1",
+        "- 目标时长：15 秒",
+        "",
+        "<!-- avw:manual:start name=视频提示词前段 -->",
+        "参考 @老陈三视图、@a场景图、@b场景图、@c道具图、@d道具图、@e道具图、@f道具图、@g道具图、@h道具图。",
+        "<!-- avw:manual:end name=视频提示词前段 -->"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"),
       [
         "# 分镜-01",
         "",
@@ -727,29 +729,7 @@ describe("Prompt Linter & Doctor Freshness", () => {
       ].join("\n"),
       "utf8"
     );
-    await fs.ensureDir(path.join(root, "05_视频提示词/场-001/镜头组-001"));
-    await fs.writeFile(
-      path.join(root, "05_视频提示词/场-001/镜头组-001/镜头-001.md"),
-      validStep5FileContent({
-        assets: [
-          "@老陈三视图",
-          "@a场景图",
-          "@b场景图",
-          "@c道具图",
-          "@d道具图",
-          "@e道具图",
-          "@f道具图",
-          "@g道具图",
-          "@h道具图"
-        ],
-        copyPrompt: sharedPrompt,
-        canvasCard: [
-          "- **画布对话自生关键帧**：无（回归校验：此行不得触发 Step 5 Prompt Linter 误跳过）",
-          "| 1 | `{{Mixed 1}}` | @老陈三视图 | 角色图 |"
-        ].join("\n")
-      }),
-      "utf8"
-    );
+    await assembleContentTree(root, { force: true, skipBackup: true });
 
     const warnResult = await verifyProject({ projectRoot: root, ide: "codex", pack: "official-ai-video" });
     expect(warnResult.issues).toEqual([]);
@@ -816,26 +796,26 @@ describe("Prompt Linter & Doctor Freshness", () => {
   it("detects stale downstream documents in checkProjectFreshness and formats report", async () => {
     const root = await makeTempProject("avw-fresh-");
     await fs.ensureDir(path.join(root, "01_概念策划"));
-    await fs.ensureDir(path.join(root, "02_世界设定"));
+    await fs.ensureDir(path.join(root, "02_世界设定/角色/老陈"));
     await fs.ensureDir(path.join(root, "00_前期研究"));
     await fs.ensureDir(path.join(root, "对外合作"));
     await fs.ensureDir(path.join(root, "_views/obsidian"));
-    await fs.ensureDir(path.join(root, "内容/场-001/镜头组-001/镜头-001"));
+    await fs.ensureDir(path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001"));
 
     const scriptPath = path.join(root, "01_概念策划/剧本.md");
-    const rolePath = path.join(root, "02_世界设定/角色设定.md");
+    const rolePath = path.join(root, "02_世界设定/角色/老陈/00_老陈.md");
     const kernelPath = path.join(root, "01_概念策划/故事内核.md");
     const briefPath = path.join(root, "00_前期研究/04_创作简报.md");
     const coopPath = path.join(root, "对外合作/报价单.md");
-    const shotPath = path.join(root, "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md");
+    const shotPath = path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md");
     const manifestPath = path.join(root, "_views/obsidian/投影清单.json");
 
     await fs.writeFile(scriptPath, "# 剧本\n新版剧本\n", "utf8");
-    await fs.writeFile(rolePath, "# 角色设定\n新版设定\n", "utf8");
+    await fs.writeFile(rolePath, "# 老陈\n新版设定\n", "utf8");
     await fs.writeFile(kernelPath, "# 故事内核\n", "utf8");
     await fs.writeFile(briefPath, "# 创作简报\n", "utf8");
     await fs.writeFile(coopPath, "# 报价单\n", "utf8");
-    await fs.writeFile(shotPath, "# 镜头-001\n\n来源：[角色设定](../../../../02_世界设定/角色设定.md)\n", "utf8");
+    await fs.writeFile(shotPath, "# 镜头-001\n\n来源：[老陈](../../../../02_世界设定/角色/老陈/00_老陈.md)\n", "utf8");
     await fs.writeJson(manifestPath, {
       files: [
         {
@@ -862,7 +842,7 @@ describe("Prompt Linter & Doctor Freshness", () => {
     expect(staleTargets.has("00_前期研究/04_创作简报.md")).toBe(true);
     expect(staleTargets.has("对外合作/报价单.md")).toBe(true);
     expect(staleTargets.has("_views/obsidian/投影清单.json")).toBe(true);
-    expect(staleTargets.has("内容/场-001/镜头组-001/镜头-001/00_镜头-001.md")).toBe(true);
+    expect(staleTargets.has("03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md")).toBe(true);
 
     const rendered = renderFreshnessReport(report);
     expect(rendered).toContain("全仓新鲜度巡检报告");
@@ -873,20 +853,20 @@ describe("Prompt Linter & Doctor Freshness", () => {
   it("enforces 2s default freshness threshold, supports custom thresholdSeconds, never marks Step 1 stale from Step 2, and gives non-misleading shot remediation (M1 + M8)", async () => {
     const root = await makeTempProject("avw-fresh-m1-m8-");
     await fs.ensureDir(path.join(root, "01_概念策划"));
-    await fs.ensureDir(path.join(root, "02_世界设定"));
-    await fs.ensureDir(path.join(root, "内容/场-001/镜头组-001/镜头-001"));
+    await fs.ensureDir(path.join(root, "02_世界设定/道具/信物"));
+    await fs.ensureDir(path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001"));
 
     const scriptPath = path.join(root, "01_概念策划/剧本.md");
     const kernelPath = path.join(root, "01_概念策划/故事内核.md");
     const decisionPath = path.join(root, "01_概念策划/00_决策记录.md");
-    const propPath = path.join(root, "02_世界设定/道具清单.md");
-    const shotPath = path.join(root, "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md");
+    const propPath = path.join(root, "02_世界设定/道具/信物/00_信物.md");
+    const shotPath = path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md");
 
     await fs.writeFile(scriptPath, "# 剧本\n", "utf8");
     await fs.writeFile(kernelPath, "# 故事内核\n", "utf8");
     await fs.writeFile(decisionPath, "# 决策记录\n", "utf8");
-    await fs.writeFile(propPath, "# 道具清单\n", "utf8");
-    await fs.writeFile(shotPath, "# 镜头-001\n\n来源：[道具清单](../../../../02_世界设定/道具清单.md)\n", "utf8");
+    await fs.writeFile(propPath, "# 信物\n", "utf8");
+    await fs.writeFile(shotPath, "# 镜头-001\n\n来源：[信物](../../../../02_世界设定/道具/信物/00_信物.md)\n", "utf8");
 
     // M1: 10 秒快速改稿在默认 2 秒阈值下必须检出，传入 thresholdSeconds=30 则静默通过
     const baseSec = Math.floor(Date.now() / 1000) - 200;
@@ -907,8 +887,8 @@ describe("Prompt Linter & Doctor Freshness", () => {
     expect(relaxedReport.ok).toBe(true);
     expect(relaxedReport.thresholdSeconds).toBe(30);
 
-    // M8: 仅更新 Step 2 道具清单时，绝不能反向把 Step 1（故事内核 / 决策记录）判为过期，
-    // 但引用了道具清单的 00_镜头-001.md 会报过期，且建议先复核镜头文件再运行 content assemble。
+    // M8: 仅更新 Step 2 道具设定时，绝不能反向把 Step 1（故事内核 / 决策记录）判为过期，
+    // 但引用了道具设定的 00_镜头-001.md 会报过期，且建议先复核镜头文件再运行 content assemble。
     await fs.utimes(scriptPath, baseSec, baseSec);
     await fs.utimes(propPath, baseSec + 120, baseSec + 120);
 
@@ -916,7 +896,7 @@ describe("Prompt Linter & Doctor Freshness", () => {
     const stalePaths = step2Report.staleItems.map((i) => i.downstreamPath);
     expect(stalePaths).not.toContain("01_概念策划/故事内核.md");
     expect(stalePaths).not.toContain("01_概念策划/00_决策记录.md");
-    expect(stalePaths).toContain("内容/场-001/镜头组-001/镜头-001/00_镜头-001.md");
+    expect(stalePaths).toContain("03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md");
 
     const shotStale = step2Report.staleItems.find((i) => i.downstreamPath.endsWith("00_镜头-001.md"));
     expect(shotStale?.suggestion).toContain("先复核并按需更新");
@@ -944,20 +924,64 @@ describe("Prompt Linter & Doctor Freshness", () => {
     );
     await fs.ensureDir(path.join(root, ".libtv"));
     await fs.writeJson(path.join(root, ".libtv/project.json"), { projectUuid: "proj-1" });
-    await fs.ensureDir(path.join(root, "05_视频提示词/镜头组-001"));
+    await fs.ensureDir(path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001"));
+    await fs.writeFile(path.join(root, "03_分镜与镜头/00_镜头总表.md"), "# 镜头总表\n", "utf8");
+    await fs.writeFile(path.join(root, "03_分镜与镜头/01_分镜总表.md"), "# 分镜总表\n", "utf8");
+    await fs.writeFile(path.join(root, "03_分镜与镜头/场-001/00_场总览.md"), "# 场-001\n", "utf8");
+    await fs.writeFile(path.join(root, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
     await fs.writeFile(
-      path.join(root, "05_视频提示词/镜头组-001/镜头-001.md"),
-      validStep5FileContent({ assets: [] }),
+      path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"),
+      "# 镜头-001\n\n- 目标时长：15秒\n",
+      "utf8"
+    );
+    const storyboardPath = path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md");
+    await fs.writeFile(
+      storyboardPath,
+      [
+        "# 分镜-01",
+        "",
+        "## 一、本段正文",
+        "",
+        "- **画面与动作**：老陈站在门前。",
+        "",
+        "## 二、关键帧",
+        "",
+        "无。",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：老陈站在门前；无配乐、无字幕。",
+        "```"
+      ].join("\n"),
       "utf8"
     );
     const issues = await verifyLibtvProject(root);
     expect(issues.some((i) => i.code === "keyframe-not-approved")).toBe(false);
 
     // D63：skip 模式下单镜补帧（有计划关键帧）时，必须检查提示词与审核状态。
-    await fs.ensureDir(path.join(root, "04_图片提示词/镜头组-001"));
     await fs.writeFile(
-      path.join(root, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"),
-      "# 镜头-001 关键帧 01\n",
+      storyboardPath,
+      [
+        "# 分镜-01",
+        "",
+        "## 一、本段正文",
+        "",
+        "- **画面与动作**：老陈站在门前。",
+        "",
+        "## 二、关键帧",
+        "",
+        "#### 关键帧 01",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：门口站立",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：老陈站在门前；无配乐、无字幕。",
+        "```"
+      ].join("\n"),
       "utf8"
     );
     const skipWithKeyframeIssues = await verifyLibtvProject(root);
@@ -965,7 +989,27 @@ describe("Prompt Linter & Doctor Freshness", () => {
     expect(skipWithKeyframeIssues.some((i) => i.code === "keyframe-not-approved")).toBe(true);
 
     // 旧非内容树 all 模式下 0 帧镜头仍必须报 keyframe-not-approved。
-    await fs.remove(path.join(root, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"));
+    await fs.writeFile(
+      storyboardPath,
+      [
+        "# 分镜-01",
+        "",
+        "## 一、本段正文",
+        "",
+        "- **画面与动作**：老陈站在门前。",
+        "",
+        "## 二、关键帧",
+        "",
+        "无。",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：老陈站在门前；无配乐、无字幕。",
+        "```"
+      ].join("\n"),
+      "utf8"
+    );
     await fs.writeFile(
       path.join(root, "project.config.yaml"),
       [

@@ -76,9 +76,9 @@ function makeDashboard(overrides: Partial<OverviewDashboardData> = {}): Overview
     steps: [
       { index: 1, key: "planning", title: "策划与剧本", status: "done", statusText: "已完成", route: "planning" },
       { index: 2, key: "settings", title: "世界设定", status: "done", statusText: "已完成", route: "settings" },
-      { index: 3, key: "storyboard", title: "分镜脚本", status: "done", statusText: "已完成", route: "storyboard" },
-      { index: 4, key: "images", title: "图片提示词", status: "skipped", statusText: "已跳过", route: "images" },
-      { index: 5, key: "videos", title: "视频提示词", status: "active", statusText: "进行中", route: "videos" },
+      { index: 3, key: "storyboard", title: "分镜与镜头", status: "done", statusText: "已完成", route: "storyboard" },
+      { index: 4, key: "images", title: "关键帧生成", status: "skipped", statusText: "已跳过", route: "images" },
+      { index: 5, key: "videos", title: "视频生成", status: "active", statusText: "进行中", route: "videos" },
       { index: 6, key: "production", title: "成片制作与导出", status: "idle", statusText: "未开始", route: "production" },
       { index: 7, key: "publish", title: "发布物料", status: "idle", statusText: "未开始", route: "publish" },
     ],
@@ -109,11 +109,11 @@ function makeStoryboardShot(overrides: Partial<StoryboardShotView> = {}): Storyb
     groupId: "group-001",
     name: "推门入巷",
     title: "# 镜头 001：推门入巷",
-    summaryRelPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+    summaryRelPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
     summarySha256: SHA_A,
-    sceneOverviewRelPath: "内容/场-001/00_场总览.md",
+    sceneOverviewRelPath: "03_分镜与镜头/场-001/00_场总览.md",
     sceneOverviewSha256: SHA_A,
-    groupOverviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md",
+    groupOverviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
     groupOverviewSha256: SHA_A,
     status: "complete",
     introduction: "林澈推门。",
@@ -123,7 +123,7 @@ function makeStoryboardShot(overrides: Partial<StoryboardShotView> = {}): Storyb
     segments: [
       {
         number: 1,
-        relPath: "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
+        relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
         sha256: SHA_B,
         title: "分镜-01",
         name: "第 1 段",
@@ -209,7 +209,8 @@ function makeStep4Kf(hasCandidate = false): Step4WorkspaceView["shots"][number][
     no: "01",
     segmentNumber: 1,
     moment: "推门瞬间",
-    relPath: "04_图片提示词/场-001/镜头组-001/镜头-001/01.md",
+    relPath: "04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01",
+    mediaDirRelPath: "04_关键帧生成/场-001/镜头组-001/镜头-001",
     fileExists: true,
     isCustomAdded: false,
     syncState: "auto",
@@ -288,7 +289,8 @@ function makeStep5Workspace(gate: Step5WorkspaceView["shots"][number]["keyframeG
         sceneId: "scene-001",
         groupId: "group-001",
         displayName: "推门入巷",
-        relPath: "05_视频提示词/场-001/镜头组-001/镜头-001.md",
+        relPath: "05_视频生成/00_视频发片提示词总单.md#shot-001",
+        mediaDirRelPath: "05_视频生成/场-001/镜头组-001/镜头-001",
         fileExists: true,
         keyframeSkipped: gate.total === 0,
         syncState: "auto",
@@ -454,26 +456,26 @@ describe("D63 Wave 2 · 底部导航条 skipped 状态与总览页模式胶囊",
     const skipRes = computeStepProgress({
       projectName: "测试",
       logline: "",
-      currentStep: "05_视频提示词",
+      currentStep: "05_视频生成",
       shotCount: 1,
       workflowProfile: "agile",
       keyframeMode: "skip",
       step4Skipped: true,
     });
     expect(skipRes.images.state).toBe("skipped");
-    expect(skipRes.images.tooltip).toBe("图片提示词（已跳过 · 直出视频）");
+    expect(skipRes.images.tooltip).toBe("关键帧生成（已跳过 · 直出视频）");
 
     const onDemandRes = computeStepProgress({
       projectName: "测试",
       logline: "",
-      currentStep: "05_视频提示词",
+      currentStep: "05_视频生成",
       shotCount: 1,
       workflowProfile: "standard",
       keyframeMode: "on_demand",
       step4Skipped: true,
     });
     expect(onDemandRes.images.state).toBe("skipped");
-    expect(onDemandRes.images.tooltip).toBe("图片提示词（按需 · 可跳过）");
+    expect(onDemandRes.images.tooltip).toBe("关键帧生成（按需 · 可跳过）");
   });
 
   it("总览页渲染 skipped 步骤态、skipped 灯态与可点击模式按钮（点击跳项目配置 specs）", async () => {
@@ -508,7 +510,7 @@ describe("D63 Wave 2 · 第 3 步分镜右栏自适应", () => {
       projectRoot: FIXTURE_ROOT,
       projectName: "敏捷测试片",
       mode: "content-tree",
-      scenes: [{ sceneId: "scene-001", name: "雨夜长街", overviewRelPath: "内容/场-001/00_场总览.md", groupCount: 1, pendingCount: 0, groups: [{ groupId: "group-001", sceneId: "scene-001", name: "组 1", overviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md", shotCount: 1, pendingCount: 0, shots: [shot] }] }],
+      scenes: [{ sceneId: "scene-001", name: "雨夜长街", overviewRelPath: "03_分镜与镜头/场-001/00_场总览.md", groupCount: 1, pendingCount: 0, groups: [{ groupId: "group-001", sceneId: "scene-001", name: "组 1", overviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md", shotCount: 1, pendingCount: 0, shots: [shot] }] }],
       shotCount: 1,
       segmentCount: 1,
       overallPending: 0,
@@ -540,7 +542,7 @@ describe("D63 Wave 2 · 第 3 步分镜右栏自适应", () => {
       segments: [
         {
           number: 1,
-          relPath: "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
+          relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
           sha256: SHA_B,
           title: "分镜-01",
           name: "第 1 段",
@@ -575,7 +577,7 @@ describe("D63 Wave 2 · 第 3 步分镜右栏自适应", () => {
       projectRoot: FIXTURE_ROOT,
       projectName: "敏捷测试片",
       mode: "content-tree",
-      scenes: [{ sceneId: "scene-001", name: "雨夜长街", overviewRelPath: "内容/场-001/00_场总览.md", groupCount: 1, pendingCount: 0, groups: [{ groupId: "group-001", sceneId: "scene-001", name: "组 1", overviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md", shotCount: 1, pendingCount: 0, shots: [shot] }] }],
+      scenes: [{ sceneId: "scene-001", name: "雨夜长街", overviewRelPath: "03_分镜与镜头/场-001/00_场总览.md", groupCount: 1, pendingCount: 0, groups: [{ groupId: "group-001", sceneId: "scene-001", name: "组 1", overviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md", shotCount: 1, pendingCount: 0, shots: [shot] }] }],
       shotCount: 1,
       segmentCount: 1,
       overallPending: 0,
@@ -885,7 +887,8 @@ describe("D63 Wave 2 · 第 5 步视频工作台与派发弹窗门禁", () => {
           keyframes: [
             {
               ...makeStep4Kf(true),
-              relPath: "04_图片提示词/场-001/镜头组-001/镜头-002/01.md",
+              relPath: "04_关键帧生成/00_图片发片提示词总单.md#shot-002-keyframe-01",
+              mediaDirRelPath: "04_关键帧生成/场-001/镜头组-001/镜头-002",
             },
           ],
         },
@@ -905,7 +908,7 @@ describe("D63 Wave 2 · 第 5 步视频工作台与派发弹窗门禁", () => {
   });
 
   it("[P2 #8b] 第 3 步单文件镜头切换分镜段（相同 relPath）后自动关闭跳过确认条", async () => {
-    const singleRel = "内容/场-001/镜头组-001/镜头-001.md";
+    const singleRel = "03_分镜与镜头/场-001/镜头组-001/镜头-001.md";
     const shot = makeStoryboardShot({
       keyframeSkipped: false,
       segments: [
@@ -960,7 +963,7 @@ describe("D63 Wave 2 · 第 5 步视频工作台与派发弹窗门禁", () => {
       projectRoot: FIXTURE_ROOT,
       projectName: "敏捷测试片",
       mode: "content-tree",
-      scenes: [{ sceneId: "scene-001", name: "雨夜长街", overviewRelPath: "内容/场-001/00_场总览.md", groupCount: 1, pendingCount: 0, groups: [{ groupId: "group-001", sceneId: "scene-001", name: "组 1", overviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md", shotCount: 1, pendingCount: 0, shots: [shot] }] }],
+      scenes: [{ sceneId: "scene-001", name: "雨夜长街", overviewRelPath: "03_分镜与镜头/场-001/00_场总览.md", groupCount: 1, pendingCount: 0, groups: [{ groupId: "group-001", sceneId: "scene-001", name: "组 1", overviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md", shotCount: 1, pendingCount: 0, shots: [shot] }] }],
       shotCount: 1,
       segmentCount: 2,
       overallPending: 0,
@@ -1002,7 +1005,8 @@ describe("D63 Wave 2 · 第 5 步视频工作台与派发弹窗门禁", () => {
             shotId: "shot-002",
             shotNumberLabel: "02",
             displayName: "巷口转身",
-            relPath: "05_视频提示词/场-001/镜头组-001/镜头-002.md",
+            relPath: "05_视频生成/00_视频发片提示词总单.md#shot-002",
+            mediaDirRelPath: "05_视频生成/场-001/镜头组-001/镜头-002",
           },
         ],
       };

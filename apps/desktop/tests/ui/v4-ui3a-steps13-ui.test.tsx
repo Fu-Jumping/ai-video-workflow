@@ -93,7 +93,7 @@ function buildStoryboardReviewFixture(overrides: Partial<{
         name: "沈安",
         parentId: null,
         parentName: null,
-        relPath: "02_世界设定/角色设定.md",
+        relPath: "02_世界设定/角色/沈安/00_沈安.md",
         hasImage: true,
       },
       {
@@ -103,7 +103,7 @@ function buildStoryboardReviewFixture(overrides: Partial<{
         name: "修伞铺",
         parentId: null,
         parentName: null,
-        relPath: "02_世界设定/场景设定.md",
+        relPath: "02_世界设定/场景/修伞铺/00_修伞铺.md",
         hasImage: false,
       },
     ],
@@ -111,7 +111,7 @@ function buildStoryboardReviewFixture(overrides: Partial<{
       {
         sceneId: "scene-001",
         name: "云上早市",
-        overviewRelPath: "内容/场-001/00_场总览.md",
+        overviewRelPath: "03_分镜与镜头/场-001/00_场总览.md",
         groupCount: 1,
         pendingCount: 0,
         groups: [
@@ -119,7 +119,7 @@ function buildStoryboardReviewFixture(overrides: Partial<{
             groupId: "group-001",
             sceneId: "scene-001",
             name: "铺内清晨",
-            overviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md",
+            overviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
             shotCount: 1,
             pendingCount: 0,
             shots: [
@@ -129,11 +129,11 @@ function buildStoryboardReviewFixture(overrides: Partial<{
                 groupId: "group-001",
                 name: "开场点灯",
                 title: "镜头 001：开场点灯",
-                summaryRelPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+                summaryRelPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
                 summarySha256: "a".repeat(64),
-                sceneOverviewRelPath: "内容/场-001/00_场总览.md",
+                sceneOverviewRelPath: "03_分镜与镜头/场-001/00_场总览.md",
                 sceneOverviewSha256: "b".repeat(64),
-                groupOverviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md",
+                groupOverviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
                 groupOverviewSha256: "c".repeat(64),
                 status: "complete" as const,
                 introduction: "沈安点燃桌上铜灯。",
@@ -152,7 +152,7 @@ function buildStoryboardReviewFixture(overrides: Partial<{
                 segments: [
                   {
                     number: 1,
-                    relPath: "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
+                    relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
                     sha256: "d".repeat(64),
                     title: "分镜-01",
                     name: "点灯",
@@ -174,7 +174,7 @@ function buildStoryboardReviewFixture(overrides: Partial<{
                   },
                   {
                     number: 2,
-                    relPath: "内容/场-001/镜头组-001/镜头-001/分镜-02.md",
+                    relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-02.md",
                     sha256: "e".repeat(64),
                     title: "分镜-02",
                     name: "抬头",
@@ -265,8 +265,8 @@ describe("UI-3A：StepPage 拆壳 + Step 1/Step 3 重建与质量门禁", () => 
     const deep = render(
       <StepPage
         step="images"
-        params={{ document: "04_图片提示词/镜头-001-关键帧-01.md" }}
-        documents={[{ id: "04_图片提示词/镜头-001-关键帧-01.md", title: "第一镜", relPath: "04_图片提示词/镜头-001-关键帧-01.md", content: "# 第一镜正文", shotId: "shot-001" }]}
+        params={{ document: "04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01" }}
+        documents={[{ id: "04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01", title: "第一镜", relPath: "04_关键帧生成/00_图片发片提示词总单.md", content: "# 第一镜正文", shotId: "shot-001" }]}
       />,
     );
     expect(deep.container.querySelector(".workspace-toolbar")).toBeNull();
@@ -415,7 +415,7 @@ describe("UI-3A：StepPage 拆壳 + Step 1/Step 3 重建与质量门禁", () => 
             summary: "静态影响检查完成：波及 1 个场次，波及 1 个下游镜头。",
             affectedScenes: [{ sceneNumber: 1, title: "第 1 场 修伞铺", reason: "正在编辑当前场" }],
             affectedSettings: [{ name: "沈安", categoryLabel: "人物", reason: "提及角色设定" }],
-            affectedShots: [{ sceneName: "云上早市", groupName: "铺内清晨", shotName: "开场点灯", summaryRelPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md", reason: "行号重合" }],
+            affectedShots: [{ sceneName: "云上早市", groupName: "铺内清晨", shotName: "开场点灯", summaryRelPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md", reason: "行号重合" }],
           });
         },
       },
@@ -721,7 +721,7 @@ describe("UI-3A：StepPage 拆壳 + Step 1/Step 3 重建与质量门禁", () => 
           return okBody({
             receipt: { id: "rec-ui3a", status: "success", files: [], notes: [] },
             shot: updated.scenes[0]!.groups[0]!.shots[0]!,
-            baseline: { summarySha256: "a".repeat(64), segments: [{ relPath: "内容/场-001/镜头组-001/镜头-001/分镜-01.md", sha256: "d".repeat(64) }, { relPath: "内容/场-001/镜头组-001/镜头-001/分镜-02.md", sha256: "e".repeat(64) }] },
+            baseline: { summarySha256: "a".repeat(64), segments: [{ relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md", sha256: "d".repeat(64) }, { relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-02.md", sha256: "e".repeat(64) }] },
             notes: [],
           });
         },
@@ -738,7 +738,7 @@ describe("UI-3A：StepPage 拆壳 + Step 1/Step 3 重建与质量门禁", () => 
             entityId: req.entityId,
             entityName: "修伞铺",
             snapshotRelPath: ".avw/snapshots/storyboard-refs/sr-1.json",
-            updatedFiles: [{ relPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md", changeCount: 1 }],
+            updatedFiles: [{ relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md", changeCount: 1 }],
             view: currentReview,
             shot: currentReview.scenes[0]!.groups[0]!.shots[0]!,
           });

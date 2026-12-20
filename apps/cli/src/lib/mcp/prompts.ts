@@ -12,8 +12,8 @@ export interface McpPromptDefinition {
 }
 
 const boundaryText = [
-  "先读取步骤源文件（分镜与提示词正文唯一事实源在 内容/）。",
-  "需要修改时只编辑步骤源文件，不要直接手改由 content assemble 派生的 03_分镜脚本/00_内容树索引.md、04_图片提示词/ 或 05_视频提示词/ 执行文件。",
+  "先读取步骤源文件（分镜与提示词正文唯一事实源在 03_分镜与镜头/，实体设定在 02_世界设定/<类别>/<对象名>/）。",
+  "需要修改时只编辑步骤源文件，不要直接手改只读自动生成的 02_世界设定/00_设定总表.md、04_关键帧生成/00_图片发片提示词总单.md 或 05_视频生成/00_视频发片提示词总单.md。",
   "将 _views/obsidian 视为生成的观看层。",
   "04_个人笔记/ 可以包含用户观察，但不能替代步骤文件。",
   "不要把 _views/obsidian 下的 Obsidian 投影、IDE 运行镜像或 MCP 资源当作源文件编辑。",
@@ -51,7 +51,7 @@ export function buildMcpPrompts(): McpPromptDefinition[] {
         { name: "shotId", required: true, description: "镜头 id，例如 shot-001。" },
         { name: "focus", required: false, description: "可选检查重点。" }
       ],
-      template: `${boundaryText}\n\n跨步骤三、步骤四、步骤五和步骤六检查 {{shotId}}。针对每个问题说明应该修改哪个源文件。`
+      template: `${boundaryText}\n\n跨步骤三（03_分镜与镜头/）、步骤四与步骤五只读总单（04_关键帧生成/00_图片发片提示词总单.md、05_视频生成/00_视频发片提示词总单.md）和步骤六检查 {{shotId}}。针对每个问题说明应该修改哪个源文件。`
     },
     {
       name: "revise_storyboard",
@@ -60,7 +60,7 @@ export function buildMcpPrompts(): McpPromptDefinition[] {
         { name: "shotId", required: true, description: "镜头 id，例如 shot-001。" },
         { name: "focus", required: false, description: "请求的故事或画面修改。" }
       ],
-      template: `${boundaryText}\n\n对于 {{shotId}} 的故事、连续性或画面级修改，检查并编辑 内容/ 下对应的镜头与分镜源文件（步骤三正文唯一事实源），再运行 content assemble 刷新 03_分镜脚本/00_内容树索引.md 及派生执行文件。保持步骤三和步骤四逐镜头对齐。`
+      template: `${boundaryText}\n\n对于 {{shotId}} 的故事、连续性或画面级修改，检查并编辑 03_分镜与镜头/ 下对应的镜头与分镜源文件（步骤三正文唯一事实源），再运行 content assemble 刷新汇总表以及只读总单 04_关键帧生成/00_图片发片提示词总单.md、05_视频生成/00_视频发片提示词总单.md。`
     },
     {
       name: "revise_image_prompt",
@@ -69,7 +69,7 @@ export function buildMcpPrompts(): McpPromptDefinition[] {
         { name: "shotId", required: true, description: "镜头 id，例如 shot-001。" },
         { name: "focus", required: false, description: "请求的视觉提示词修改。" }
       ],
-      template: `${boundaryText}\n\n对于 {{shotId}} 的视觉风格、主体一致性或图片提示词修改，检查并编辑 内容/ 下对应分镜的关键帧段落（不要直接手改派生的 04_图片提示词/ 文件），再运行 content assemble 刷新步骤四图片提示词并保持步骤四文件合同完整。`
+      template: `${boundaryText}\n\n对于 {{shotId}} 的视觉风格、主体一致性或图片提示词修改，检查并编辑 03_分镜与镜头/ 下对应分镜的关键帧段落（不要直接手改只读总单 04_关键帧生成/00_图片发片提示词总单.md），再运行 content assemble 刷新该只读总单。`
     },
     {
       name: "revise_video_prompt",
@@ -78,7 +78,7 @@ export function buildMcpPrompts(): McpPromptDefinition[] {
         { name: "shotId", required: true, description: "镜头 id，例如 shot-001。" },
         { name: "focus", required: false, description: "请求的运动或镜头修改。" }
       ],
-      template: `${boundaryText}\n\n对于 {{shotId}} 的运动、镜头行为、时长或动画修改，检查并编辑 内容/ 下对应镜头与分镜的视频提示词段落（不要直接手改派生的 05_视频提示词/ 文件），再运行 content assemble 刷新步骤五视频提示词。`
+      template: `${boundaryText}\n\n对于 {{shotId}} 的运动、镜头行为、时长或动画修改，检查并编辑 03_分镜与镜头/ 下对应镜头与分镜的视频提示词段落（不要直接手改只读总单 05_视频生成/00_视频发片提示词总单.md），再运行 content assemble 刷新该只读总单。`
     },
     {
       name: "verify_project",

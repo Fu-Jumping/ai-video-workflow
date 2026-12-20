@@ -29,8 +29,8 @@ vi.mock("../src/service/project/atomic-write.js", async (importOriginal) => {
 async function setupTwoSegments() {
   const fixture = await createHealthCheckFixture("storyboard-write-race");
   fixtures.push(fixture);
-  const first = "内容/场-001/镜头组-001/镜头-001/分镜-01.md";
-  const second = "内容/场-001/镜头组-001/镜头-001/分镜-02.md";
+  const first = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md";
+  const second = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-02.md";
   const firstText = await readFile(path.join(fixture.projectRoot, first), "utf8");
   await writeFile(path.join(fixture.projectRoot, second), firstText.replaceAll("分镜-01", "分镜-02").replace("镜头1：", "镜头2：").replaceAll("关键帧 01", "关键帧 02"), "utf8");
   const assemble = await import("ai-video-workflow/lib/content-assemble");

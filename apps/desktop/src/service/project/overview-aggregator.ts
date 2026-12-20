@@ -3,11 +3,17 @@ import path from "node:path";
 
 import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
 import {
+  CONTENT_ROOT_DIRECTORY,
   DEFAULT_PACK,
+  SETTING_OVERVIEW_REL_PATH,
+  STEP4_PROMPT_SHEET_REL_PATH,
+  STEP5_PROMPT_SHEET_REL_PATH,
+  STEP_DIR_BY_NUMBER,
   effectiveKeyframeMode,
   effectiveMaxShotSeconds,
   effectiveWorkflowProfile,
 } from "ai-video-workflow/lib/constants";
+import { parseDispatchSheetSections } from "ai-video-workflow/lib/shot-graph";
 import { buildContentTree, shotCreativeDuration, type ContentTreeShot } from "ai-video-workflow/lib/content-tree";
 import { checkProjectFreshness, DEFAULT_FRESHNESS_THRESHOLD_SECONDS } from "ai-video-workflow/lib/doctor";
 import { canonicalMediaObjectId, canonicalMediaPurpose, videoPurpose } from "ai-video-workflow/lib/media-records";
@@ -24,7 +30,6 @@ import { readStep4Workspace, readStep5Workspace } from "./prompt-workspace.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
 import { buildSequenceTableView } from "./sequence-store.js";
 import { notOpenError, type ProjectSession } from "./session.js";
-import { parsePropInventoryTable } from "./setting-entities-service.js";
 import { scanStep2SettingsCatalog } from "./setting-rename.js";
 import { pendingStructureRechecks } from "./structure-recheck.js";
 import type { StructuredToolResult } from "./read-types.js";
@@ -173,16 +178,17 @@ const SAFE_INDEX_FIX_CODES = new Set([
   "content-execution-stale",
 ]);
 const SAFE_AUTO_INDEX_PATHS = new Set([
-  "03_分镜脚本/00_内容树索引.md",
-  "内容/00_目录索引.md",
-  "内容/00_镜头总表.md",
-  "内容/01_分镜总表.md",
+  `${CONTENT_ROOT_DIRECTORY}/00_镜头总表.md`,
+  `${CONTENT_ROOT_DIRECTORY}/01_分镜总表.md`,
+  SETTING_OVERVIEW_REL_PATH,
+  STEP4_PROMPT_SHEET_REL_PATH,
+  STEP5_PROMPT_SHEET_REL_PATH,
 ]);
 
 function isSafeInternalIndexPath(relPath: string): boolean {
   const normalized = relPath.replaceAll("\\", "/");
   if (SAFE_AUTO_INDEX_PATHS.has(normalized)) return true;
-  if (normalized.startsWith("内容/") && (normalized.endsWith("/00_场总览.md") || normalized.endsWith("/00_镜头组总览.md"))) {
+  if (normalized.startsWith(`${CONTENT_ROOT_DIRECTORY}/`) && (normalized.endsWith("/00_场总览.md") || normalized.endsWith("/00_镜头组总览.md"))) {
     return true;
   }
   return false;
@@ -272,25 +278,25 @@ function resolveDiagnosticNavigation(
   const canonicalShot = rawShotId ? canonicalMediaObjectId(rawShotId) : undefined;
   const shotLabel = canonicalShot ? (shotLabelMap.get(canonicalShot) ?? shotLabelMap.get(rawShotId!.toLowerCase())) : undefined;
 
-  if (normalized.startsWith("04_图片提示词") || normalized.includes("/04_图片提示词")) {
+  if (normalized.startsWith(STEP_DIR_BY_NUMBER[4]) || normalized.includes(`/${STEP_DIR_BY_NUMBER[4]}`)) {
     return {
       route: "images",
       ...(canonicalShot ? { shotId: canonicalShot, params: { shot: canonicalShot } } : {}),
-      targetLabel: shotLabel ? `第 4 步关键帧 · ${shotLabel}` : "第 4 步图片提示词",
+      targetLabel: shotLabel ? `第 4 步关键帧 · ${shotLabel}` : "第 4 步关键帧生成",
     };
   }
-  if (normalized.startsWith("05_视频提示词") || normalized.includes("/05_视频提示词")) {
+  if (normalized.startsWith(STEP_DIR_BY_NUMBER[5]) || normalized.includes(`/${STEP_DIR_BY_NUMBER[5]}`)) {
     return {
       route: "videos",
       ...(canonicalShot ? { shotId: canonicalShot, params: { shot: canonicalShot } } : {}),
-      targetLabel: shotLabel ? `第 5 步视频提示词 · ${shotLabel}` : "第 5 步视频提示词",
+      targetLabel: shotLabel ? `第 5 步视频生成 · ${shotLabel}` : "第 5 步视频生成",
     };
   }
-  if (normalized.startsWith("03_分镜脚本") || normalized.startsWith("内容/")) {
+  if (normalized.startsWith(CONTENT_ROOT_DIRECTORY)) {
     return {
       route: "storyboard",
       ...(canonicalShot ? { shotId: canonicalShot, params: { shot: canonicalShot } } : {}),
-      targetLabel: shotLabel ? `第 3 步分镜 · ${shotLabel}` : "第 3 步分镜脚本",
+      targetLabel: shotLabel ? `第 3 步分镜 · ${shotLabel}` : "第 3 步分镜与镜头",
     };
   }
   if (normalized.startsWith("02_世界设定")) {
@@ -484,12 +490,14 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
     ? Math.max(1, capabilityMax !== null ? Math.min(capabilityMax, effectiveMaxShotSeconds(projectConfig)) : effectiveMaxShotSeconds(projectConfig))
     : capabilityMax ?? effectiveMaxShotSeconds(projectConfig);
 
-  const [reviewQueueRes, externalReviewQueue, step4Res, step5Res, settingsCatalog, shotDurations, sequenceView, publishBundle, hasExportArtifacts, promptLintRes, freshnessRes, scriptContent, kernelContent] =
+  const [reviewQueueRes, externalReviewQueue, step4Res, step5Res, step4DispatchSections, step5DispatchSections, settingsCatalog, shotDurations, sequenceView, publishBundle, hasExportArtifacts, promptLintRes, freshnessRes, scriptContent, kernelContent] =
     await Promise.all([
       session.reviewQueue().catch(() => null),
       listExternalReviewQueue(projectRoot, { includeChecks: false }).catch(() => null),
       readStep4Workspace(projectRoot).catch(() => null),
       readStep5Workspace(projectRoot).catch(() => null),
+      parseDispatchSheetSections(projectRoot, 4).catch(() => []),
+      parseDispatchSheetSections(projectRoot, 5).catch(() => []),
       scanStep2SettingsCatalog(projectRoot).catch(() => ({ documents: [], entities: [], byId: new Map() })),
       computeShotDurations(projectRoot, snapshot),
       buildSequenceTableView(projectRoot).catch(() => null),
@@ -943,8 +951,6 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
   const settingEntities = settingsCatalog.entities.filter(
     (entity) => entity.category === "character" || entity.category === "scene" || entity.category === "prop" || entity.category === "style",
   );
-  const propDoc = settingsCatalog.documents.find((doc) => doc.relPath === "02_世界设定/道具清单.md");
-  const realPropRows = propDoc ? parsePropInventoryTable(propDoc.content).length : 0;
   const readySettingIds = new Set(
     snapshot.media.assets
       .filter((item) => item.relatedShotId === undefined && (item.primary || item.selected) && item.fileFound && item.humanState === "accepted")
@@ -952,7 +958,7 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
   );
   const settingTotalCount = settingEntities.length;
   const settingReadyCount = settingEntities.filter((entity) => readySettingIds.has(entity.entityId)).length;
-  const hasRealSettings = settingTotalCount > 0 || realPropRows > 0;
+  const hasRealSettings = settingTotalCount > 0;
   const step2Status: OverviewStepStatus = settingTotalCount > 0 && settingReadyCount >= settingTotalCount
     ? "done"
     : hasRealSettings
@@ -960,9 +966,7 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
       : "idle";
   const step2Text = settingTotalCount > 0
     ? `${settingReadyCount}/${settingTotalCount} 定妆`
-    : realPropRows > 0
-      ? "已建设定"
-      : "未开始";
+    : "未开始";
 
   const step3Status: OverviewStepStatus = snapshot.shots.length > 0 && snapshot.shots.every((s) => s.storyboards.length > 0)
     ? "done"
@@ -973,7 +977,10 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
     ? `${snapshot.scenes.length}场 ${snapshot.shots.length}镜`
     : "未开始";
 
-  const imagePromptCount = snapshot.shots.reduce((sum, s) => sum + s.imagePromptFiles.length, 0);
+  const imagePromptCount = Math.max(
+    snapshot.shots.reduce((sum, s) => sum + s.imagePromptFiles.length, 0),
+    step4DispatchSections.length,
+  );
   const allShotsKfSkipped =
     snapshot.shots.length > 0
     && snapshot.shots.every((s) => shotMetricsById.get(canonicalMediaObjectId(s.shotId))?.kf === "skipped");
@@ -996,7 +1003,10 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
         ? "按需（0 帧）"
         : "待编写";
 
-  const videoPromptCount = snapshot.shots.filter((s) => s.videoPromptFile !== null).length;
+  const videoPromptCount = Math.max(
+    snapshot.shots.filter((s) => s.videoPromptFile !== null).length,
+    step5DispatchSections.length,
+  );
   const step5Status: OverviewStepStatus = vidSlotTotal > 0 && vidReadyTotal >= vidSlotTotal
     ? "done"
     : vidReadyTotal > 0 || videoPromptCount > 0 || (step5Res?.shots.length ?? 0) > 0
@@ -1037,9 +1047,9 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
   const steps: OverviewStepNode[] = [
     { index: 1, key: "planning", title: "策划与剧本", status: step1Status, statusText: step1Text, route: "planning" },
     { index: 2, key: "settings", title: "世界设定", status: step2Status, statusText: step2Text, route: "settings" },
-    { index: 3, key: "storyboard", title: "分镜脚本", status: step3Status, statusText: step3Text, route: "storyboard" },
-    { index: 4, key: "images", title: "图片提示词", status: step4Status, statusText: step4Text, route: "images" },
-    { index: 5, key: "videos", title: "视频提示词", status: step5Status, statusText: step5Text, route: "videos" },
+    { index: 3, key: "storyboard", title: "分镜与镜头", status: step3Status, statusText: step3Text, route: "storyboard" },
+    { index: 4, key: "images", title: "关键帧生成", status: step4Status, statusText: step4Text, route: "images" },
+    { index: 5, key: "videos", title: "视频生成", status: step5Status, statusText: step5Text, route: "videos" },
     { index: 6, key: "production", title: "成片制作与导出", status: step6Status, statusText: step6Text, route: "production" },
     { index: 7, key: "publish", title: "发布物料", status: step7Status, statusText: step7Text, route: "publish" },
   ];
@@ -1168,7 +1178,7 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
     let advice = "建议核对并同步更新，使其与最新上游内容保持一致。";
     if (downstreamRel.startsWith("_views/obsidian")) {
       advice = "建议重新整理阅读视图，使其与最新剧本和设定保持一致。";
-    } else if (downstreamRel.startsWith("内容/")) {
+    } else if (downstreamRel.startsWith(`${CONTENT_ROOT_DIRECTORY}/`)) {
       advice = "建议先核对对应镜头分镜并同步更新第 4/5 步提示词。";
     } else if (downstreamRel.startsWith("01_概念策划/00_决策记录")) {
       advice = "建议核对并补充决策记录，确保关键剧本改动已留痕。";

@@ -14,8 +14,8 @@
 
 1. **Step 1 story core**: rewrite structural anchors, asset lists, and the visual engineering baseline — this is the master switch for everything downstream.
 2. **Step 2 world settings**: rebuild character/scene sections per the new sequence (keep reusable details, renumber).
-3. **Step 3 storyboard (content tree `内容/`)**: restructure scene/shot-group directories, renumber shots, rewrite shot summaries and storyboard files (or `03_分镜脚本/` in legacy projects).
-4. **Step 4/5**: run `content assemble` to regenerate keyframe and video prompt execution files from `内容/` (or delete/reorder and regenerate in legacy projects).
+3. **Step 3 storyboard (`03_分镜与镜头/`)**: restructure scene/shot-group directories, renumber shots, rewrite shot summaries and storyboard files.
+4. **Step 4/5**: run `content assemble` to regenerate `04_关键帧生成/00_图片发片提示词总单.md` and `05_视频生成/00_视频发片提示词总单.md` from `03_分镜与镜头/`.
 5. **Step 6 execution plan & Step 7 publish materials**: regenerate execution plans and refresh publishing highlights.
 6. **Step 0** (if enabled): add the rewrite decision to the research files; handle new source cards as needed.
 

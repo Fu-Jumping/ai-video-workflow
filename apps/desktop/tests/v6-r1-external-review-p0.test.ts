@@ -29,7 +29,7 @@ afterAll(async () => {
 });
 
 function seedShotDoc(projectRoot: string, sceneNumber: string, groupNumber: string, shotNumber: string): void {
-  const sceneDir = path.join(projectRoot, "内容", `场-${sceneNumber}`);
+  const sceneDir = path.join(projectRoot, "03_分镜与镜头", `场-${sceneNumber}`);
   const groupDir = path.join(sceneDir, `镜头组-${groupNumber}`);
   const shotDir = path.join(groupDir, `镜头-${shotNumber}`);
   mkdirSync(shotDir, { recursive: true });
@@ -151,7 +151,7 @@ describe("V6-R1A 外部审阅 P0 止血 HTTP 路由回归", () => {
       writeFileSync(path.join(projectRoot, "01_概念策划", "目录伪装.md", "child.txt"), "keep", "utf8");
       symlinkSync(
         path.join(projectRoot, "assets", "keep"),
-        path.join(projectRoot, "04_图片提示词", "联接目录"),
+        path.join(projectRoot, "04_关键帧生成", "联接目录"),
         process.platform === "win32" ? "junction" : "dir",
       );
       await initOrReadReviewBaseline(projectRoot, { force: true });
@@ -159,7 +159,7 @@ describe("V6-R1A 外部审阅 P0 止血 HTTP 路由回归", () => {
 
     const configBefore = readFileSync(path.join(h.projectRoot, "project.config.yaml"), "utf8");
 
-    for (const badPath of ["README.md", "assets", "内容", ".avw", ".env", "04_图片提示词/_媒体"]) {
+    for (const badPath of ["README.md", "assets", "03_分镜与镜头", ".avw", ".env", "04_关键帧生成/_媒体", "05_视频生成/_衔接帧"]) {
       const rev = await postJson(h, "/api/review/external/revert", { relPaths: [badPath] });
       expect(rev.status).toBe(400);
       expect(rev.body.ok).toBe(false);
@@ -175,7 +175,7 @@ describe("V6-R1A 外部审阅 P0 止血 HTTP 路由回归", () => {
     expect(fakeDirRev.status).toBe(400);
     expect((fakeDirRev.body.error as { code: string }).code).toBe("non-file-target");
 
-    const junctionRev = await postJson(h, "/api/review/external/revert", { relPaths: ["04_图片提示词/联接目录/raw.md"] });
+    const junctionRev = await postJson(h, "/api/review/external/revert", { relPaths: ["04_关键帧生成/联接目录/raw.md"] });
     expect(junctionRev.status).toBe(400);
     expect((junctionRev.body.error as { code: string }).code).toBe("non-file-target");
 
@@ -183,7 +183,7 @@ describe("V6-R1A 外部审阅 P0 止血 HTTP 路由回归", () => {
     expect(readFileSync(path.join(h.projectRoot, "project.config.yaml"), "utf8")).toBe(configBefore);
     expect(readFileSync(path.join(h.projectRoot, "assets", "keep", "raw.png"), "utf8")).toBe("png-bytes");
     expect(readFileSync(path.join(h.projectRoot, ".env"), "utf8")).toBe("API_KEY=do-not-delete\n");
-    expect(existsSync(path.join(h.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md"))).toBe(true);
+    expect(existsSync(path.join(h.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md"))).toBe(true);
     expect(readFileSync(path.join(h.projectRoot, "01_概念策划", "目录伪装.md", "child.txt"), "utf8")).toBe("keep");
   });
 
@@ -246,9 +246,9 @@ describe("V6-R1A 外部审阅 P0 止血 HTTP 路由回归", () => {
   });
 
   it("5, 6, 7. 单文件撤销 04 不被重拼覆写 + 保护无关镜头人工精修 + 清理新建场次空目录", async () => {
-    const step4Rel = "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md";
-    const shot1SbRel = "内容/场-001/镜头组-001/镜头-001/分镜-01.md";
-    const shot2Step5Rel = "05_视频提示词/场-001/镜头组-001/镜头-002.md";
+    const step4Rel = "04_关键帧生成/00_图片发片提示词总单.md";
+    const shot1SbRel = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md";
+    const shot2Step5Rel = "05_视频生成/00_视频发片提示词总单.md";
 
     let step4V0 = "";
     let manualShot2Step5 = "";
@@ -272,7 +272,7 @@ describe("V6-R1A 外部审阅 P0 止血 HTTP 路由回归", () => {
       await assembleContentTree(projectRoot, { force: false });
 
       // 新建场-099 单文件
-      const newSceneSbAbs = path.join(projectRoot, "内容", "场-099", "镜头组-001", "镜头-099", "分镜-01.md");
+      const newSceneSbAbs = path.join(projectRoot, "03_分镜与镜头", "场-099", "镜头组-001", "镜头-099", "分镜-01.md");
       mkdirSync(path.dirname(newSceneSbAbs), { recursive: true });
       writeFileSync(newSceneSbAbs, "# 分镜-01：临时场-099\n", "utf8");
     });
@@ -295,15 +295,15 @@ describe("V6-R1A 外部审阅 P0 止血 HTTP 路由回归", () => {
     // 6 & 7. 撤销镜头 001 分镜与新建场-099：无关镜头 002 人工精修完好，场-099 空目录清除且无僵尸 00_场总览
     const revContent = await postJson(h, "/api/review/external/revert", {
       batchId: UNPUSHED_BATCH_ID,
-      relPaths: [shot1SbRel, "内容/场-099/镜头组-001/镜头-099/分镜-01.md"],
+      relPaths: [shot1SbRel, "03_分镜与镜头/场-099/镜头组-001/镜头-099/分镜-01.md"],
     });
     expect(revContent.status).toBe(200);
     expect(revContent.body.ok).toBe(true);
     expect((revContent.body.data as { reassembled: boolean }).reassembled).toBe(true);
     expect(readFileSync(path.join(h.projectRoot, ...shot2Step5Rel.split("/")), "utf8")).toBe(manualShot2Step5);
-    expect(existsSync(path.join(h.projectRoot, "内容", "场-099"))).toBe(false);
-    expect(existsSync(path.join(h.projectRoot, "内容", "场-099", "00_场总览.md"))).toBe(false);
-    expect(readFileSync(path.join(h.projectRoot, "内容", "00_镜头总表.md"), "utf8")).not.toContain("场-099");
+    expect(existsSync(path.join(h.projectRoot, "03_分镜与镜头", "场-099"))).toBe(false);
+    expect(existsSync(path.join(h.projectRoot, "03_分镜与镜头", "场-099", "00_场总览.md"))).toBe(false);
+    expect(readFileSync(path.join(h.projectRoot, "03_分镜与镜头", "00_镜头总表.md"), "utf8")).not.toContain("场-099");
   });
 
   it("8. __unpushed__ 保留与撤销绝不误消另一条哈希不同的 pending 推送批次，且严格校验批次归属", async () => {

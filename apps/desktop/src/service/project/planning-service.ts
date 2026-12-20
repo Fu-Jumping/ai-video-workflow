@@ -192,7 +192,6 @@ export interface PlanningImpactResult {
 
 const DISALLOWED_STEP_PREFIXES = [
   ".avw/",
-  "内容/",
   "工作记录/",
   "素材记录/",
   `${STEP_DIR_BY_NUMBER[2]}/`,

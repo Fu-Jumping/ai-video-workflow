@@ -9,8 +9,16 @@ import path from "node:path";
 import { z } from "zod";
 import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
 import {
+  buildContentTree,
+  sceneDirectoryName,
+  shotDirectoryName,
+  shotGroupDirectoryName,
+} from "ai-video-workflow/lib/content-tree";
+import {
   allocateMediaTarget,
   assetLibraryDraftsDirectory,
+  canonicalMediaObjectId,
+  deriveProcessMediaDirectory,
   describeMediaFile,
   isSafeMediaSegment,
   mediaBatchRecordPath,
@@ -26,6 +34,7 @@ import {
   type MediaIdentity,
   type MediaRecord,
 } from "ai-video-workflow/lib/media-records";
+import { resolveSettingEntityDir } from "ai-video-workflow/lib/setting-models";
 
 import {
   DEFAULT_IMAGE_MODEL_KEY,
@@ -378,6 +387,45 @@ function requestIdentity(request: GenerationRequest): MediaIdentity {
   return { category: request.category, objectId: request.objectId, purpose: request.purpose };
 }
 
+async function resolveMediaIdentity(projectRoot: string, request: GenerationRequest): Promise<MediaIdentity> {
+  const base = requestIdentity(request);
+  if (isFreeformDraftRequest(request)) {
+    return base;
+  }
+  let mediaDir: string | undefined;
+  if (
+    request.category === "character"
+    || request.category === "scene"
+    || request.category === "prop"
+    || request.category === "style"
+  ) {
+    const resolved = await resolveSettingEntityDir(projectRoot, request.objectId).catch(() => null);
+    if (resolved !== null) {
+      mediaDir = resolved.relDir;
+    }
+  } else if (request.category === "keyframe" || request.category === "video") {
+    const tree = await buildContentTree(projectRoot).catch(() => null);
+    const canonicalId = canonicalMediaObjectId(request.objectId);
+    const shot = tree?.shots.find(
+      (item) => item.shotId === request.objectId || canonicalMediaObjectId(item.shotId) === canonicalId,
+    );
+    if (shot !== undefined) {
+      const sceneDirectory = shot.sceneDirectoryName ?? sceneDirectoryName(shot.sceneId);
+      const groupDirectory = shot.groupDirectoryName ?? shotGroupDirectoryName(shot.groupId);
+      const shotDirectory = shot.directoryName ?? shotDirectoryName(shot.shotId);
+      mediaDir = deriveProcessMediaDirectory({
+        category: request.category,
+        sceneDirectory,
+        groupDirectory,
+        shotDirectory,
+      });
+    }
+  } else if (request.category === "transition") {
+    mediaDir = deriveProcessMediaDirectory({ category: "transition" });
+  }
+  return mediaDir ? { ...base, mediaDir } : base;
+}
+
 function detectWrittenMediaKind(extension: string, category: MediaCategory): AtomicWriteMediaKind {
   const ext = extension.trim().toLowerCase();
   if (ext === ".mp4" || category === "video") return "mp4";
@@ -589,16 +637,26 @@ async function saveAndArchiveArtifacts(input: {
   const now = new Date().toISOString();
   await withProjectWriteLock(projectRoot, async () => {
     const existing: MediaRecord | undefined = await readMediaRecord(projectRoot, identity);
+    const effectiveIdentity: MediaIdentity =
+      identity.mediaDir !== undefined
+        ? identity
+        : existing?.identity.mediaDir !== undefined
+          ? { ...identity, mediaDir: existing.identity.mediaDir }
+          : identity;
     const baseCandidates = (existing?.candidates ?? [])
       .filter((c) => !(c.version === effectiveBatch.version && replacedCandidateNums.has(c.candidate)))
       .map((candidate) => (candidate.selected ? { ...candidate, selected: false } : candidate));
     for (let idx = 0; idx < archivedItems.length; idx += 1) {
       const item = archivedItems[idx]!;
+      const normRel = item.targetRelativePath.replaceAll("\\", "/");
+      const slashIdx = normRel.lastIndexOf("/");
+      const candidateMediaDir = slashIdx > 0 ? normRel.slice(0, slashIdx) : effectiveIdentity.mediaDir;
       baseCandidates.push({
         version: effectiveBatch.version,
         candidate: item.targetCandidate,
         fileName: item.targetFileName,
-        relativePath: item.targetRelativePath,
+        relativePath: normRel,
+        ...(candidateMediaDir ? { mediaDir: candidateMediaDir } : {}),
         platformStatus: "completed",
         downloadStatus: "downloaded",
         reviewStatus: "unreviewed",
@@ -609,7 +667,7 @@ async function saveAndArchiveArtifacts(input: {
       });
     }
     await writeMediaRecord(projectRoot, {
-      identity,
+      identity: effectiveIdentity,
       displayName: existing?.displayName ?? `${request.objectId}·${request.purpose}`,
       source: existing?.source ?? "generated",
       currentSelection: archivedItems[0]!.targetFileName,
@@ -654,7 +712,7 @@ export async function runGeneration(ctx: GenerationRunContext): Promise<TaskResu
   const { projectRoot, taskId, request, signal, platform, onStageUpdate } = ctx;
   const pollIntervalMs = ctx.pollIntervalMs ?? (platform.platformId === "mock" ? 100 : 2_000);
   const maxPollDurationMs = ctx.maxPollDurationMs ?? 30 * 60 * 1_000;
-  const identity = requestIdentity(request);
+  const identity = await resolveMediaIdentity(projectRoot, request);
 
   let acceptedTaskId: string | undefined = ctx.resume?.receipt.platformTaskId;
   let persistedCdnUrl: string | undefined = ctx.resume?.receipt.cdnUrl;
@@ -1015,7 +1073,7 @@ export async function redownloadGenerationArtifact(ctx: {
   existingFileName?: string;
 }): Promise<TaskResult<GenerationSummary>> {
   const { projectRoot, taskId, request, platform, receipt, cdnUrl, signal } = ctx;
-  const identity = requestIdentity(request);
+  const identity = await resolveMediaIdentity(projectRoot, request);
   const isFreeform = isFreeformDraftRequest(request);
   const requestedCount = resolveRequestedCount(request);
   const effectiveModelKey = resolveEffectiveModelForPlatform(platform.platformId, request);
@@ -1101,13 +1159,14 @@ export async function inspectArchivedGeneration(
   request: GenerationRequest,
   receipt: GenerationCheckpoint["receipt"],
 ): Promise<GenerationSummary | undefined> {
-  const identity = requestIdentity(request);
+  const identity = await resolveMediaIdentity(projectRoot, request);
   const record = await readMediaRecord(projectRoot, identity);
   const candidate = record?.candidates.find(
     (entry) => entry.taskId === taskId && entry.platformStatus === "completed" && entry.downloadStatus === "downloaded",
   );
   if (candidate === undefined) return undefined;
-  const relativePath = candidate.relativePath?.replaceAll("\\", "/") || `${mediaOutputDirectory(identity)}/${candidate.fileName}`;
+  const fallbackDir = candidate.mediaDir ?? record?.identity.mediaDir ?? mediaOutputDirectory(identity);
+  const relativePath = candidate.relativePath?.replaceAll("\\", "/") || `${fallbackDir}/${candidate.fileName}`;
   try {
     const root = await realpath(projectRoot);
     const resolved = resolveSafeProjectRelativePath(projectRoot, relativePath);

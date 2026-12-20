@@ -63,14 +63,15 @@ beforeAll(async () => {
   createdRoots.push(sandbox);
   projectRoot = path.join(sandbox, "覆盖项目");
   await createProject({ targetRoot: sandbox, projectName: "覆盖项目", pack: "official-ai-video", ide: "codex", imagePlatform: "openai", videoPlatform: "seedance" });
-  mkdirSync(path.join(projectRoot, "02_世界设定"), { recursive: true });
-  writeFileSync(path.join(projectRoot, "02_世界设定", "角色设定.md"), [
-    "# 角色设定", "", "## 甲", `- ID：${CHARACTER}`, "- 主角色：是", "- 三视图引用：@甲三视图",
-    `### 状态：工作时`, `- ID：${STATE}`, "- 外观特征：浅灰短衫。", "",
+  mkdirSync(path.join(projectRoot, "02_世界设定", "角色", "甲"), { recursive: true });
+  writeFileSync(path.join(projectRoot, "02_世界设定", "角色", "甲", "00_甲.md"), [
+    "# 甲", `- ID：${CHARACTER}`, "- 主角色：是", "- 三视图引用：@甲三视图",
+    "", "### 状态：工作时", `- ID：${STATE}`, "- 外观特征：浅灰短衫。", "",
   ].join("\n"), "utf8");
-  writeFileSync(path.join(projectRoot, "02_世界设定", "场景设定.md"), [
-    "# 场景设定", "", "## 早市街口", `- ID：${SCENE}`, "- 场景图引用：@早市街口场景图",
-    `### 角度：入口`, `- ID：${ANGLE}`, "- 前景元素：竹筐。", "",
+  mkdirSync(path.join(projectRoot, "02_世界设定", "场景", "早市街口"), { recursive: true });
+  writeFileSync(path.join(projectRoot, "02_世界设定", "场景", "早市街口", "00_早市街口.md"), [
+    "# 早市街口", `- ID：${SCENE}`, "- 场景图引用：@早市街口场景图",
+    "", "### 角度：入口", `- ID：${ANGLE}`, "- 前景元素：竹筐。", "",
   ].join("\n"), "utf8");
   configPath = path.join(projectRoot, "project.config.yaml");
   const opened = await openServer("first");

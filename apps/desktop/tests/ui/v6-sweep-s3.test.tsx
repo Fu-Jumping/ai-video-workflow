@@ -36,7 +36,7 @@ function makeStep2Workspace(projectRoot = "E:/夹具/S3设置项目", variantCou
     name: idx === variantCount - 1 && variantCount > 8 ? "状态12" : `雨夜状态-${idx + 1}`,
     parentId: CHR_1,
     parentName: "沈安",
-    relPath: "02_世界设定/角色设定.md",
+    relPath: "02_世界设定/角色/沈安/00_沈安.md",
     startLine: 15 + idx * 5,
     endLine: 19 + idx * 5,
     fileSha256: "1".repeat(64),
@@ -66,13 +66,13 @@ function makeStep2Workspace(projectRoot = "E:/夹具/S3设置项目", variantCou
       {
         category: "character",
         label: "角色",
-        relPath: "02_世界设定/角色设定.md",
+        relPath: "02_世界设定/角色",
         entities: [
           {
             entityId: CHR_1,
             category: "character",
             name: "沈安",
-            relPath: "02_世界设定/角色设定.md",
+            relPath: "02_世界设定/角色/沈安/00_沈安.md",
             startLine: 5,
             endLine: 14,
             fileSha256: "1".repeat(64),
@@ -122,17 +122,17 @@ function makeStep2Workspace(projectRoot = "E:/夹具/S3设置项目", variantCou
           },
         ],
       },
-      { category: "scene", label: "场景", relPath: "02_世界设定/场景设定.md", entities: [] },
+      { category: "scene", label: "场景", relPath: "02_世界设定/场景", entities: [] },
       {
         category: "prop",
         label: "道具",
-        relPath: "02_世界设定/道具设定.md",
+        relPath: "02_世界设定/道具",
         entities: [
           {
             entityId: PROP_1,
             category: "prop",
             name: "油纸伞",
-            relPath: "02_世界设定/道具设定.md",
+            relPath: "02_世界设定/道具/油纸伞/00_油纸伞.md",
             startLine: 4,
             endLine: 8,
             fileSha256: "3".repeat(64),
@@ -159,16 +159,14 @@ function makeStep2Workspace(projectRoot = "E:/夹具/S3设置项目", variantCou
           },
         ],
       },
-      { category: "style", label: "风格", relPath: "02_世界设定/风格设定.md", entities: [] },
+      { category: "style", label: "风格", relPath: "02_世界设定/风格", entities: [] },
     ],
+    overviewRelPath: "02_世界设定/00_设定总表.md",
     documents: [
-      { relPath: "02_世界设定/角色设定.md", title: "角色设定", content: "# 角色设定\n\n## 沈安\n", sha256: "1".repeat(64), defaultCategory: "character" },
-      { relPath: "02_世界设定/道具清单.md", title: "道具清单", content: "| 编号 | 道具名称 | 所属 | 需要道具图 | 引用标记 | 外观 | 避免 |\n| --- | --- | --- | --- | --- | --- | --- |\n| P1 | 油纸伞 | 沈安 | 是 | @油纸伞 | 竹骨油纸 | 现代塑料 |\n", sha256: "5".repeat(64), defaultCategory: "prop" },
+      { relPath: "02_世界设定/00_设定总表.md", title: "世界设定总表", content: "# 世界设定总表\n", sha256: "5".repeat(64), defaultCategory: "character" },
+      { relPath: "02_世界设定/角色/沈安/00_沈安.md", title: "沈安", content: "# 沈安\n", sha256: "1".repeat(64), defaultCategory: "character" },
+      { relPath: "02_世界设定/道具/油纸伞/00_油纸伞.md", title: "油纸伞", content: "# 油纸伞\n\n- 所属：沈安\n- 避免：现代塑料\n", sha256: "3".repeat(64), defaultCategory: "prop" },
     ],
-    propInventory: {
-      relPath: "02_世界设定/道具清单.md",
-      rows: [{ code: "P1", name: "油纸伞", owner: "沈安", needsImage: "是", referenceToken: "@油纸伞", appearance: "竹骨油纸", imageRelPath: "预留槽位", avoidTerms: "现代塑料" }],
-    },
     entityCount: 2,
     variantCount,
     warnings: [],
@@ -201,7 +199,7 @@ function makeStoryboardReview(projectRoot = "E:/夹具/S3分镜项目", maxSecon
         name: "沈安",
         parentId: null,
         parentName: null,
-        relPath: "02_世界设定/角色设定.md",
+        relPath: "02_世界设定/角色/沈安/00_沈安.md",
         hasImage: true,
       },
     ],
@@ -209,7 +207,7 @@ function makeStoryboardReview(projectRoot = "E:/夹具/S3分镜项目", maxSecon
       {
         sceneId: "scene-001",
         name: "Rainy Street",
-        overviewRelPath: "内容/场-001/00_场总览.md",
+        overviewRelPath: "03_分镜与镜头/场-001/00_场总览.md",
         groupCount: 1,
         pendingCount: 0,
         groups: [
@@ -217,7 +215,7 @@ function makeStoryboardReview(projectRoot = "E:/夹具/S3分镜项目", maxSecon
             groupId: "group-001",
             sceneId: "scene-001",
             name: "开场组",
-            overviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md",
+            overviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
             shotCount: 1,
             pendingCount: 0,
             shots: [
@@ -228,11 +226,11 @@ function makeStoryboardReview(projectRoot = "E:/夹具/S3分镜项目", maxSecon
                 groupId: "group-001",
                 name: "Opening Door",
                 title: "镜头 001：Opening Door",
-                summaryRelPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+                summaryRelPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
                 summarySha256: "a".repeat(64),
-                sceneOverviewRelPath: "内容/场-001/00_场总览.md",
+                sceneOverviewRelPath: "03_分镜与镜头/场-001/00_场总览.md",
                 sceneOverviewSha256: "b".repeat(64),
-                groupOverviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md",
+                groupOverviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
                 groupOverviewSha256: "c".repeat(64),
                 status: "complete" as const,
                 introduction: "推门见雨。",
@@ -242,7 +240,7 @@ function makeStoryboardReview(projectRoot = "E:/夹具/S3分镜项目", maxSecon
                 segments: [
                   {
                     number: 1,
-                    relPath: "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
+                    relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
                     sha256: "d".repeat(64),
                     title: "分镜-01",
                     name: "推门",
@@ -286,7 +284,7 @@ function makeStoryboardReview(projectRoot = "E:/夹具/S3分镜项目", maxSecon
       {
         sceneId: "scene-002",
         name: "Quiet Alley",
-        overviewRelPath: "内容/场-002/00_场总览.md",
+        overviewRelPath: "03_分镜与镜头/场-002/00_场总览.md",
         groupCount: 1,
         pendingCount: 0,
         groups: [
@@ -294,7 +292,7 @@ function makeStoryboardReview(projectRoot = "E:/夹具/S3分镜项目", maxSecon
             groupId: "group-002",
             sceneId: "scene-002",
             name: "巷尾组",
-            overviewRelPath: "内容/场-002/镜头组-002/00_镜头组总览.md",
+            overviewRelPath: "03_分镜与镜头/场-002/镜头组-002/00_镜头组总览.md",
             shotCount: 1,
             pendingCount: 0,
             shots: [
@@ -305,11 +303,11 @@ function makeStoryboardReview(projectRoot = "E:/夹具/S3分镜项目", maxSecon
                 groupId: "group-002",
                 name: "Alley Walk",
                 title: "镜头 002：Alley Walk",
-                summaryRelPath: "内容/场-002/镜头组-002/镜头-002/00_镜头-002.md",
+                summaryRelPath: "03_分镜与镜头/场-002/镜头组-002/镜头-002/00_镜头-002.md",
                 summarySha256: "e".repeat(64),
-                sceneOverviewRelPath: "内容/场-002/00_场总览.md",
+                sceneOverviewRelPath: "03_分镜与镜头/场-002/00_场总览.md",
                 sceneOverviewSha256: "f".repeat(64),
-                groupOverviewRelPath: "内容/场-002/镜头组-002/00_镜头组总览.md",
+                groupOverviewRelPath: "03_分镜与镜头/场-002/镜头组-002/00_镜头组总览.md",
                 groupOverviewSha256: "g".repeat(64),
                 status: "complete" as const,
                 introduction: "独行巷尾。",
@@ -319,7 +317,7 @@ function makeStoryboardReview(projectRoot = "E:/夹具/S3分镜项目", maxSecon
                 segments: [
                   {
                     number: 1,
-                    relPath: "内容/场-002/镜头组-002/镜头-002/分镜-01.md",
+                    relPath: "03_分镜与镜头/场-002/镜头组-002/镜头-002/分镜-01.md",
                     sha256: "h".repeat(64),
                     title: "分镜-01",
                     name: "背影",
@@ -506,7 +504,7 @@ describe("V6 Full UI Sweep · S3 Steps 1-3 & Structure Edit", () => {
                 message: "冲突",
                 details: {
                   entityId: CHR_1,
-                  relPath: "02_世界设定/角色设定.md",
+                  relPath: "02_世界设定/角色/沈安/00_沈安.md",
                   expectedSectionSha256: "2".repeat(64),
                   currentSectionSha256: "9".repeat(64),
                   expectedFileSha256: null,
@@ -632,7 +630,7 @@ describe("V6 Full UI Sweep · S3 Steps 1-3 & Structure Edit", () => {
       {
         method: "GET",
         path: /^\/api\/project\/documents\?step=storyboard/,
-        respond: () => okBody({ documents: [{ id: "内容/场-001/镜头组-001/镜头-001/分镜-01.md", title: "分镜-01", relPath: "内容/场-001/镜头组-001/镜头-001/分镜-01.md", content: "# 分镜" }], warnings: [] }),
+        respond: () => okBody({ documents: [{ id: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md", title: "分镜-01", relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md", content: "# 分镜" }], warnings: [] }),
       },
     ]);
     installDesktopStub({ apiRequest: api });
@@ -705,12 +703,13 @@ describe("V6 Full UI Sweep · S3 Steps 1-3 & Structure Edit", () => {
     fireEvent.click(rightToggle);
     expect(rightToggle).toHaveAttribute("aria-expanded", "true");
 
-    // 按角色过滤时隐藏道具清单总表；恢复全类型点击道具清单同步清理 entryId 记忆
-    fireEvent.change(screen.getByLabelText("类型筛选"), { target: { value: "character" } });
+    // 旧道具清单总表已退役；按角色过滤时隐藏道具实体，恢复全类型后点击道具实体同步更新 entryId 记忆
     expect(screen.queryByTestId("settings-prop-inventory-nav")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("类型筛选"), { target: { value: "character" } });
+    expect(screen.queryByTestId(`settings-entry-${PROP_1}`)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("类型筛选"), { target: { value: "all" } });
-    fireEvent.click(screen.getByTestId("settings-prop-inventory-nav"));
-    expect(getSettingsMemory(wsA.projectRoot).entryId).toBeNull();
+    fireEvent.click(screen.getByTestId(`settings-entry-${PROP_1}`));
+    expect(getSettingsMemory(wsA.projectRoot).entryId).toBe(PROP_1);
 
     // 切换 projectRoot 后清理旧项目媒体缓存
     currentRoot = wsB.projectRoot;

@@ -3,17 +3,28 @@ import path from "node:path";
 import {
   DEFAULT_LIBTV_IMAGE_MODEL,
   DEFAULT_LIBTV_VIDEO_MODEL,
-  STEP_DIR_BY_NUMBER,
-  TRANSITION_FRAMES_DIR
+  SETTING_OVERVIEW_FILE,
+  SETTING_OVERVIEW_REL_PATH,
+  TRANSITION_FRAMES_DIR,
+  effectiveKeyframeMode
 } from "../constants.js";
-import { buildShotGraph, listStepMarkdownFiles } from "../shot-graph.js";
-import { parseMediaFileName } from "../media-records.js";
+import { buildContentTree, unwrapFencedBlock, type ContentTreeStoryboard } from "../content-tree.js";
+import {
+  buildCanvasExecutionCard,
+  loadMaterialIndex,
+  shotKeyframeIds,
+  shotReferenceAssets
+} from "../content-assemble.js";
+import { mediaIdentityCanonicalKey, parseMediaFileName } from "../media-records.js";
 import {
   declaredReferenceAssetTokens,
+  extractBoundReferenceAssetsWithEntityRefs,
   extractDeclaredTokenFileLinks,
   extractReferenceAssets,
-  type ReferenceAssetKind
+  type ReferenceAssetKind,
+  type ReferenceAssetToken
 } from "../reference-assets.js";
+import { listStep2SettingDocuments } from "../setting-models.js";
 import { readProjectConfig } from "../project-config.js";
 import { resolveLegacyVideoModelKey } from "./model-catalog.js";
 import type { KeyframeMode } from "../types.js";
@@ -121,6 +132,156 @@ export async function resolveLibtvVideoModel(projectRoot: string): Promise<strin
   return platform ? (DEFAULT_VIDEO_MODEL_MAP[platform] ?? DEFAULT_LIBTV_VIDEO_MODEL) : undefined;
 }
 
+function normalizeAssetMatchKey(value: string): string {
+  return value.replace(/^@/u, "").replace(/[_\-\s]+/gu, "").toLowerCase();
+}
+
+function stripMediaVersionSuffix(stem: string): string {
+  return stem.replace(/_v\d{1,4}_c\d{1,3}$/iu, "");
+}
+
+function pickLatestIfUnambiguous(entityFolder: string, candidates: string[]): string | undefined {
+  if (candidates.length === 0) return undefined;
+  const groups = new Set(
+    candidates.map((file) =>
+      normalizeAssetMatchKey(stripMediaVersionSuffix(path.basename(file, path.extname(file))))
+    )
+  );
+  if (groups.size !== 1) return undefined;
+  const sorted = [...candidates].sort();
+  return path.join(entityFolder, sorted[sorted.length - 1]!);
+}
+
+function purposeLooksPrimary(purpose: string, kindSuffix: string): boolean {
+  const norm = normalizeAssetMatchKey(purpose);
+  if (!norm) return true;
+  if (kindSuffix && norm.includes(normalizeAssetMatchKey(kindSuffix))) return true;
+  return /^(?:主图|基础|定妆|默认|全景|正面|常规|标准)(?:三视图|场景图|道具图|风格图)?$/u.test(norm);
+}
+
+function findEntityFolderImage(
+  projectRoot: string,
+  docRelPath: string,
+  token: ReferenceAssetToken
+): string | undefined {
+  const segments = docRelPath.replace(/\\/gu, "/").split("/");
+  // 仅在 02_世界设定/<类别>/<对象名>/<文件>.md 的实体目录下扫描同层图片。
+  if (segments.length < 4) return undefined;
+  const entityFolder = path.dirname(path.join(projectRoot, ...segments));
+  if (!fs.existsSync(entityFolder)) return undefined;
+  const images = fs
+    .readdirSync(entityFolder, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && IMAGE_EXTENSIONS.includes(path.extname(entry.name).toLowerCase()))
+    .map((entry) => entry.name)
+    .sort();
+  if (images.length === 0) return undefined;
+
+  const safeTokenName = token.token.replace(/^@/u, "").replace(/[\/:*?"<>|]/g, "_");
+  const fullTokenKey = normalizeAssetMatchKey(safeTokenName);
+  const nameKey = normalizeAssetMatchKey(token.name);
+  const kindSuffix =
+    token.kind === "character-triview"
+      ? "三视图"
+      : token.kind === "scene-image"
+        ? "场景图"
+        : token.kind === "prop-image"
+          ? "道具图"
+          : token.kind === "style-image"
+            ? "风格图"
+            : "";
+  const underscoreIndex = token.name.indexOf("_");
+  const variantPart = underscoreIndex >= 0 ? token.name.slice(underscoreIndex + 1).trim() : "";
+  const variantKey = variantPart ? normalizeAssetMatchKey(variantPart) : "";
+
+  // 1) 精确主干匹配（去掉版本号后缀）。
+  const exactMatches = images.filter((file) => {
+    const stemBase = stripMediaVersionSuffix(path.basename(file, path.extname(file)));
+    const stemKey = normalizeAssetMatchKey(stemBase);
+    return stemKey === fullTokenKey || stemKey === nameKey;
+  });
+  const exactPicked = pickLatestIfUnambiguous(entityFolder, exactMatches);
+  if (exactPicked) return exactPicked;
+
+  // 2) 结构化媒体文件名匹配（对象名 + 用途/变体）。
+  const structuredMatches = images.filter((file) => {
+    const parsed = parseMediaFileName(file);
+    if (!parsed) return false;
+    const objKey = normalizeAssetMatchKey(parsed.objectId);
+    const purpose = parsed.purpose ?? "";
+    const purposeKey = normalizeAssetMatchKey(purpose);
+    if (variantKey) {
+      return (objKey === nameKey || objKey === normalizeAssetMatchKey(token.name.slice(0, underscoreIndex))) &&
+        purposeKey.includes(variantKey);
+    }
+    return objKey === nameKey && purposeLooksPrimary(purpose, kindSuffix);
+  });
+  const structuredPicked = pickLatestIfUnambiguous(entityFolder, structuredMatches);
+  if (structuredPicked) return structuredPicked;
+
+  // 3) 变体标记：只允许包含对应变体关键词且唯一的候选，宁可缺失也不误选别的变体。
+  if (variantKey) {
+    const variantMatches = images.filter((file) => {
+      const stemBase = stripMediaVersionSuffix(path.basename(file, path.extname(file)));
+      return normalizeAssetMatchKey(stemBase).includes(variantKey);
+    });
+    return pickLatestIfUnambiguous(entityFolder, variantMatches);
+  }
+
+  // 4) 基础标记：单图且未标为其他变体时可直接采用；多图仅在主图/类型词唯一命中时采用。
+  if (images.length === 1) {
+    const onlyFile = images[0]!;
+    const parsed = parseMediaFileName(onlyFile);
+    if (!parsed || purposeLooksPrimary(parsed.purpose ?? "", kindSuffix)) {
+      return path.join(entityFolder, onlyFile);
+    }
+    return undefined;
+  }
+
+  const primaryMatches = images.filter((file) => {
+    const stemBase = stripMediaVersionSuffix(path.basename(file, path.extname(file)));
+    const stemKey = normalizeAssetMatchKey(stemBase);
+    if (kindSuffix && stemKey.includes(normalizeAssetMatchKey(kindSuffix))) return true;
+    return /(?:主图|基础|定妆|默认|全景)/u.test(stemBase);
+  });
+  return pickLatestIfUnambiguous(entityFolder, primaryMatches);
+}
+
+interface ShotOverrideKeyframe {
+  id?: string;
+  manualPrompt?: string;
+  model?: string;
+  params?: Record<string, unknown>;
+}
+
+interface ShotOverrideVideo {
+  manualPrompt?: string;
+  model?: string;
+  params?: Record<string, unknown>;
+}
+
+interface ShotOverrideEntry {
+  skipKeyframes?: boolean;
+  deletedKeyframeIds?: string[];
+  keyframes?: ShotOverrideKeyframe[];
+  video?: ShotOverrideVideo;
+}
+
+async function readOptionalShotOverrides(projectRoot: string): Promise<Record<string, ShotOverrideEntry>> {
+  const overridesPath = path.join(projectRoot, ".avw", "shot-overrides.json");
+  if (!(await fs.pathExists(overridesPath))) {
+    return {};
+  }
+  try {
+    const raw = JSON.parse(await fs.readFile(overridesPath, "utf8")) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const shots = (raw as { shots?: unknown }).shots;
+    if (!shots || typeof shots !== "object" || Array.isArray(shots)) return {};
+    return shots as Record<string, ShotOverrideEntry>;
+  } catch {
+    return {};
+  }
+}
+
 export async function discoverAnchorAssets(projectRoot: string): Promise<LibTvAssetRef[]> {
   const refsByToken = new Map<string, LibTvAssetRef>();
   const registerRef = (ref: LibTvAssetRef): void => {
@@ -134,33 +295,34 @@ export async function discoverAnchorAssets(projectRoot: string): Promise<LibTvAs
     }
   };
 
-  const step2DirPath = path.join(projectRoot, STEP_DIR_BY_NUMBER[2]);
-  if (await fs.pathExists(step2DirPath)) {
-    const files = (await fs.readdir(step2DirPath)).filter((name) => name.endsWith(".md")).sort();
-    for (const file of files) {
-      const filePath = path.join(step2DirPath, file);
-      const content = await fs.readFile(filePath, "utf8");
-      const step2Rel = path.posix.join(STEP_DIR_BY_NUMBER[2], file);
-      const linkedFiles = extractDeclaredTokenFileLinks(content, step2Rel);
-      for (const token of declaredReferenceAssetTokens(content)) {
-        const libtvKind = toLibTvAssetKind(token.kind);
-        let localPath = findByToken(projectRoot, token.token, libtvKind);
-        if (!localPath) {
-          const mediaRel = linkedFiles.get(token.token);
-          if (mediaRel) {
-            const candidate = path.join(projectRoot, ...mediaRel.split("/"));
-            if (fs.existsSync(candidate)) {
-              localPath = candidate;
-            }
+  const settingDocs = await listStep2SettingDocuments(projectRoot);
+  for (const doc of settingDocs) {
+    const normalizedRel = doc.relPath.replace(/\\/gu, "/");
+    if (normalizedRel === SETTING_OVERVIEW_REL_PATH || doc.fileName === SETTING_OVERVIEW_FILE) {
+      continue;
+    }
+    const linkedFiles = extractDeclaredTokenFileLinks(doc.content, normalizedRel);
+    for (const token of declaredReferenceAssetTokens(doc.content, { relPath: normalizedRel })) {
+      const libtvKind = toLibTvAssetKind(token.kind);
+      let localPath = findByToken(projectRoot, token.token, libtvKind);
+      if (!localPath) {
+        const mediaRel = linkedFiles.get(token.token);
+        if (mediaRel) {
+          const candidate = path.join(projectRoot, ...mediaRel.split("/"));
+          if (fs.existsSync(candidate)) {
+            localPath = candidate;
           }
         }
-        registerRef({
-          token: token.token,
-          name: token.name,
-          kind: libtvKind,
-          localPath
-        });
       }
+      if (!localPath) {
+        localPath = findEntityFolderImage(projectRoot, normalizedRel, token);
+      }
+      registerRef({
+        token: token.token,
+        name: token.name,
+        kind: libtvKind,
+        localPath
+      });
     }
   }
 
@@ -226,139 +388,203 @@ export async function discoverAnchorAssets(projectRoot: string): Promise<LibTvAs
   return [...refsByToken.values()].sort((a, b) => a.token.localeCompare(b.token, "zh-CN"));
 }
 
-function extractCopyablePrompt(content: string): string {
-  const headingMatch = content.match(/^##\s*可复制提示词\s*$/mu);
-  if (!headingMatch) return "";
-  const after = content.slice((headingMatch.index ?? 0) + headingMatch[0].length);
-  const lines = after.split(/\r?\n/u);
-  const sectionLines: string[] = [];
-  let fenceChar: string | null = null;
-  let fenceLen = 0;
-  let firstBlockLines: string[] | null = null;
-  let currentBlockLines: string[] | null = null;
+function isPlaceholderKeyframePromptText(prompt: string | null | undefined): boolean {
+  if (!prompt) return true;
+  const trimmed = unwrapFencedBlock(prompt).trim();
+  if (trimmed.length === 0) return true;
+  return /^(?:（?本段关键帧(?:图片)?(?:可复制)?提示词尚未写）?|（?尚未写）?)$/u.test(trimmed);
+}
 
-  for (const line of lines) {
-    if (fenceChar === null) {
-      if (/^##\s/u.test(line)) {
-        break;
-      }
-      const openMatch = line.match(/^\s{0,3}(`{3,}|~{3,})[^\r\n]*$/u);
-      if (openMatch) {
-        fenceChar = openMatch[1]![0]!;
-        fenceLen = openMatch[1]!.length;
-        if (firstBlockLines === null) {
-          currentBlockLines = [];
-        }
-        sectionLines.push(line);
-        continue;
-      }
-      sectionLines.push(line);
-      continue;
+function extractStoryboardReferenceAssets(storyboard: ContentTreeStoryboard): ReferenceAssetToken[] {
+  const promptSources: string[] = [unwrapFencedBlock(storyboard.document.videoPromptSegment)];
+  for (const keyframe of storyboard.document.keyframes) {
+    if (!isPlaceholderKeyframePromptText(keyframe.prompt)) {
+      promptSources.push(unwrapFencedBlock(keyframe.prompt));
     }
-
-    const closeMatch = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/u);
-    if (closeMatch && closeMatch[1]![0] === fenceChar && closeMatch[1]!.length >= fenceLen) {
-      if (currentBlockLines !== null) {
-        firstBlockLines = currentBlockLines;
-        currentBlockLines = null;
-      }
-      fenceChar = null;
-      fenceLen = 0;
-      sectionLines.push(line);
-      continue;
+    if (!isPlaceholderKeyframePromptText(keyframe.copyablePrompt)) {
+      promptSources.push(unwrapFencedBlock(keyframe.copyablePrompt));
     }
-    if (currentBlockLines !== null) {
-      currentBlockLines.push(line);
-    }
-    sectionLines.push(line);
   }
+  const directTokens = extractBoundReferenceAssetsWithEntityRefs(promptSources.join("\n\n"), {
+    step: 4,
+    excludeSections: true
+  });
+  if (directTokens.length > 0) return directTokens;
+  return extractBoundReferenceAssetsWithEntityRefs(storyboard.document.bodySection, {
+    step: 4,
+    excludeSections: true
+  });
+}
 
-  if (firstBlockLines !== null) {
-    return firstBlockLines.join("\n").trim();
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function keyframeNumberSuffix(keyframeId: string): string {
+  return keyframeId.replace(/^keyframe-/u, "");
+}
+
+function isDeletedKeyframeSlot(shotId: string, token: string, deletedIds: ReadonlySet<string>): boolean {
+  if (deletedIds.size === 0) return false;
+  const shotPrefix = shotId.replace(/^shot-/u, "镜头-");
+  for (const deletedId of deletedIds) {
+    if (token === `${shotPrefix} 关键帧 ${keyframeNumberSuffix(deletedId)}`) {
+      return true;
+    }
   }
-  return sectionLines.join("\n").trim();
-}
-
-function parseKeyframeId(fileName: string): string | undefined {
-  const match = fileName.match(/(?:关键帧|keyframe)[-_ ]?(\d+)/iu);
-  return match ? `keyframe-${Number.parseInt(match[1], 10).toString().padStart(2, "0")}` : undefined;
-}
-
-function parseShotId(fileName: string): string | undefined {
-  const match = fileName.match(/(?:镜头|shot)[-_ ]?(\d+)([a-z]?)/iu);
-  return match
-    ? `shot-${Number.parseInt(match[1], 10).toString().padStart(3, "0")}${(match[2] ?? "").toLowerCase()}`
-    : undefined;
-}
-
-function parseGroupId(relPath: string): string | undefined {
-  const match = relPath.match(/镜头组[-_ ]?(\d+)/iu);
-  return match ? `group-${Number.parseInt(match[1], 10).toString().padStart(3, "0")}` : undefined;
+  return false;
 }
 
 export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyframeRef[]> {
-  const files = await listStepMarkdownFiles(projectRoot, 4);
-  const modelKey = await resolveLibtvImageModel(projectRoot);
-  const { config } = await readProjectConfig(projectRoot);
-  const imageSettings = config?.libtv?.image_settings;
+  const [tree, overrides, defaultModelKey, configResult] = await Promise.all([
+    buildContentTree(projectRoot),
+    readOptionalShotOverrides(projectRoot),
+    resolveLibtvImageModel(projectRoot),
+    readProjectConfig(projectRoot)
+  ]);
+  const keyframeMode = effectiveKeyframeMode(configResult.config);
+  const imageSettings = configResult.config?.libtv?.image_settings;
   const refs: LibTvKeyframeRef[] = [];
-  for (const file of files) {
-    const keyframeId = parseKeyframeId(file.fileName);
-    const shotId = parseShotId(file.fileName);
-    const groupId = parseGroupId(file.relPath);
-    if (!keyframeId || !shotId || !groupId) continue;
-    const tokens = extractReferenceAssets(file.content);
-    refs.push({
-      groupId,
-      shotId,
-      keyframeId,
-      sourcePath: file.relPath,
-      prompt: extractCopyablePrompt(file.content),
-      referenceTokens: tokens.map((token) => token.token),
-      modelKey,
-      params: imageSettings,
-      status: "planned"
-    });
+
+  for (const shot of tree.shots) {
+    const shotOverride = overrides[shot.shotId];
+    if (shotOverride?.skipKeyframes === true) continue;
+    const deletedIds = new Set(
+      Array.isArray(shotOverride?.deletedKeyframeIds)
+        ? shotOverride.deletedKeyframeIds.filter((item): item is string => typeof item === "string")
+        : []
+    );
+    const overrideKeyframes = new Map<string, ShotOverrideKeyframe>();
+    if (Array.isArray(shotOverride?.keyframes)) {
+      for (const item of shotOverride.keyframes) {
+        if (item && typeof item.id === "string" && item.id.trim().length > 0) {
+          overrideKeyframes.set(item.id.trim(), item);
+        }
+      }
+    }
+
+    const declaredCount = shot.storyboards.reduce(
+      (sum, storyboard) =>
+        sum + storyboard.document.keyframes.filter((kf) => !deletedIds.has(kf.id)).length,
+      0
+    );
+    const addedCount = [...overrideKeyframes.keys()].filter(
+      (id) => !deletedIds.has(id) && !shot.storyboards.some((sb) => sb.document.keyframes.some((kf) => kf.id === id))
+    ).length;
+    if (keyframeMode === "skip" && declaredCount === 0 && addedCount === 0) {
+      continue;
+    }
+
+    const seenKeyframeIds = new Set<string>();
+    for (const storyboard of shot.storyboards) {
+      const fallbackTokens = extractStoryboardReferenceAssets(storyboard);
+      for (const keyframe of storyboard.document.keyframes) {
+        if (deletedIds.has(keyframe.id)) continue;
+        seenKeyframeIds.add(keyframe.id);
+        const kfOverride = overrideKeyframes.get(keyframe.id);
+        const manualPrompt = typeof kfOverride?.manualPrompt === "string" ? kfOverride.manualPrompt.trim() : "";
+        const prompt = manualPrompt || (keyframe.copyablePrompt ?? keyframe.prompt ?? "").trim();
+        const tokens = manualPrompt
+          ? extractBoundReferenceAssetsWithEntityRefs(manualPrompt, { step: 4, excludeSections: true })
+          : fallbackTokens;
+        refs.push({
+          groupId: shot.groupId,
+          shotId: shot.shotId,
+          keyframeId: keyframe.id,
+          sourcePath: storyboard.relPath,
+          prompt,
+          referenceTokens: tokens.map((token) => token.token),
+          modelKey: typeof kfOverride?.model === "string" && kfOverride.model.trim() ? kfOverride.model.trim() : defaultModelKey,
+          params: isPlainRecord(kfOverride?.params) ? kfOverride.params : imageSettings,
+          status: "planned"
+        });
+      }
+    }
+
+    const fallbackShotTokens = shotReferenceAssets(shot);
+    for (const [kfId, kfOverride] of overrideKeyframes.entries()) {
+      if (seenKeyframeIds.has(kfId) || deletedIds.has(kfId)) continue;
+      const manualPrompt = typeof kfOverride.manualPrompt === "string" ? kfOverride.manualPrompt.trim() : "";
+      if (!manualPrompt) continue;
+      const tokens = extractBoundReferenceAssetsWithEntityRefs(manualPrompt, { step: 4, excludeSections: true });
+      refs.push({
+        groupId: shot.groupId,
+        shotId: shot.shotId,
+        keyframeId: kfId,
+        sourcePath: shot.relPath,
+        prompt: manualPrompt,
+        referenceTokens: (tokens.length > 0 ? tokens : fallbackShotTokens).map((token) => token.token),
+        modelKey: typeof kfOverride.model === "string" && kfOverride.model.trim() ? kfOverride.model.trim() : defaultModelKey,
+        params: isPlainRecord(kfOverride.params) ? kfOverride.params : imageSettings,
+        status: "planned"
+      });
+    }
   }
+
   return refs.sort((a, b) => a.groupId.localeCompare(b.groupId) || a.shotId.localeCompare(b.shotId) || a.keyframeId.localeCompare(b.keyframeId));
 }
 
 export async function buildVideoRefs(projectRoot: string): Promise<LibTvVideoRef[]> {
-  const files = await listStepMarkdownFiles(projectRoot, 5);
-  const modelKey = await resolveLibtvVideoModel(projectRoot);
-  const { config } = await readProjectConfig(projectRoot);
-  const videoSettings = config?.libtv?.video_settings;
+  const [tree, overrides, materialIndex, defaultModelKey, configResult] = await Promise.all([
+    buildContentTree(projectRoot),
+    readOptionalShotOverrides(projectRoot),
+    loadMaterialIndex(projectRoot),
+    resolveLibtvVideoModel(projectRoot),
+    readProjectConfig(projectRoot)
+  ]);
+  const videoSettings = configResult.config?.libtv?.video_settings;
   const refs: LibTvVideoRef[] = [];
-  for (const file of files) {
-    const shotId = parseShotId(file.fileName);
-    const groupId = parseGroupId(file.relPath);
-    if (!shotId || !groupId) continue;
-    const tokens = extractReferenceAssets(file.content);
-    const keyframePaths = [...file.content.matchAll(/关键帧文件[^：:]*[：:]\s*`([^`]+)`/gu)].map((match) => match[1] ?? "");
-    // 05 执行文件把「素材上传顺序」写成表格行（| 素材上传顺序 | A、B、C |），
-    // 旧模板写的是列表行（- 素材上传顺序：A、B、C）。两种写法都要认，否则内容树项目的
-    // 引用顺序校验会因为取不到 orderTokens 而静默失效。
-    const orderMatch = file.content.match(/素材上传顺序\s*(?:\||[：:])\s*([^\n|]+)/u);
-    const parsedOrderTokens = orderMatch
-      ? orderMatch[1]
-          .split(/[、,，]/u)
-          .map((item) => item.trim())
-          .filter((item) => item.length > 0 && !/^(?:无|暂无|无额外参考素材|无参考素材|只上传本镜关键帧|-|—)$/u.test(item))
-      : [];
+
+  for (const shot of tree.shots) {
+    const shotOverride = overrides[shot.shotId];
+    const videoOverride = shotOverride?.video;
+    const skipKeyframes = shotOverride?.skipKeyframes === true;
+    const deletedIds = new Set(
+      Array.isArray(shotOverride?.deletedKeyframeIds)
+        ? shotOverride.deletedKeyframeIds.filter((item): item is string => typeof item === "string")
+        : []
+    );
+    const manualPrompt = typeof videoOverride?.manualPrompt === "string" ? videoOverride.manualPrompt.trim() : "";
+    const prompt = manualPrompt || (shot.assembly?.text ?? "").trim();
+    const tokens = shotReferenceAssets(shot);
+    const activeKeyframeIds = skipKeyframes
+      ? []
+      : shotKeyframeIds(shot).filter((id) => !deletedIds.has(id));
+    const keyframePaths = activeKeyframeIds.map((keyframeId) => {
+      const canonicalKey = mediaIdentityCanonicalKey({
+        category: "keyframe",
+        objectId: shot.shotId,
+        purpose: keyframeId
+      });
+      return materialIndex.previewPaths.get(canonicalKey) ?? keyframeId;
+    });
+    const card = buildCanvasExecutionCard(shot, materialIndex);
+    const parsedOrderTokens = card.uploadSlots
+      .filter((slot) => {
+        if (!slot.isKeyframe) return true;
+        if (skipKeyframes) return false;
+        return !isDeletedKeyframeSlot(shot.shotId, slot.token, deletedIds);
+      })
+      .map((slot) => slot.token);
     const orderTokens = parsedOrderTokens.length > 0 ? parsedOrderTokens : undefined;
+    const modelKey =
+      typeof videoOverride?.model === "string" && videoOverride.model.trim()
+        ? resolveLegacyVideoModelKey(videoOverride.model.trim())
+        : defaultModelKey;
     refs.push({
-      groupId,
-      shotId,
-      sourcePath: file.relPath,
-      prompt: extractCopyablePrompt(file.content),
+      groupId: shot.groupId,
+      shotId: shot.shotId,
+      sourcePath: shot.relPath,
+      prompt,
       referenceTokens: tokens.map((token) => token.token),
       keyframePaths,
       modelKey,
       orderTokens,
-      params: videoSettings,
+      params: isPlainRecord(videoOverride?.params) ? videoOverride.params : videoSettings,
       status: "planned"
     });
   }
+
   return refs.sort((a, b) => a.groupId.localeCompare(b.groupId) || a.shotId.localeCompare(b.shotId));
 }
 

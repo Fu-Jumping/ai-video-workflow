@@ -93,7 +93,7 @@ describe("干净夹具上的体检（与手动 CLI 校验一致）", () => {
 
 /** 在分镜正文里追加一句画面描述（模拟「改完没重新整理」→ 自动区块过期）。 */
 function injectStaleStoryboardDefect(root: string): void {
-  const storyboardPath = path.join(root, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+  const storyboardPath = path.join(root, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
   const injected = "（此处是新改的一句话：黄昏的逆光把影子拉长。）";
   const content = readFileSync(storyboardPath, "utf8");
   writeFileSync(storyboardPath, content.replace("- 画面与动作：", `- 画面与动作：${injected}`), "utf8");

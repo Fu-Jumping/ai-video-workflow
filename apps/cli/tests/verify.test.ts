@@ -14,10 +14,10 @@ const tempRoots: string[] = [];
 const repoRoot = path.resolve(__dirname, "../../..");
 
 /**
- * 把这个测试项目改回「旧格式项目」：删掉 project.config.yaml 里的 content 键。
+ * 把这个测试项目改回「非内容树平铺模式」：删掉 project.config.yaml 里的 content 键，
+ * 并移除 init 播种的发片提示词总单（避免总单被平铺扫描误当成单镜文件）。
  *
- * 本文件所有用例检验的都是旧的 03／04／05 目录合同，所以项目必须是缺
- * content.format_version 的旧格式；新格式（内容树）的等价覆盖在 content-tree.test.ts。
+ * 内容树模式的等价覆盖在 content-tree.test.ts 与 example-verify.test.ts。
  */
 async function dropContentFormatVersion(projectRoot: string): Promise<void> {
   const { parseYaml, stringifyYaml } = await import("../src/lib/yaml.js");
@@ -25,17 +25,23 @@ async function dropContentFormatVersion(projectRoot: string): Promise<void> {
   const parsed = parseYaml<Record<string, unknown>>(await fs.readFile(configPath, "utf8"));
   delete parsed.content;
   await fs.writeFile(configPath, stringifyYaml(parsed), "utf8");
+  await fs.remove(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"));
+  await fs.remove(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"));
 }
 
 /**
- * 旧格式项目在 Step 3 组目录必须有 `00_镜头组说明.md`（quality-gates §Step 3）。
- * init 现在按内容树口径播种（03 只留索引，不再带这份组说明），所以旧格式夹具改回
- * 旧口径时自己补回来：内容取自 pack 模板，与改动前 init 播种的完全一致。
+ * 非内容树项目在 Step 3 组目录需要 `00_镜头组说明.md`。
+ * D64 已退役 `packs/official-ai-video/templates/03_分镜脚本/镜头组说明.md`，夹具直接写入最小组说明。
  */
 async function seedLegacyShotGroupDescription(projectRoot: string): Promise<void> {
   await fs.outputFile(
-    path.join(projectRoot, "03_分镜脚本", shotGroupDir, "00_镜头组说明.md"),
-    await fs.readFile(path.join(repoRoot, "packs", "official-ai-video", "templates", "03_分镜脚本", "镜头组说明.md"), "utf8"),
+    path.join(projectRoot, "03_分镜与镜头", shotGroupDir, "00_镜头组说明.md"),
+    [
+      "# 镜头组 001：测试组",
+      "",
+      "- 镜头组编号：group-001",
+      "- 目标：测试项目校验契约。"
+    ].join("\n"),
     "utf8"
   );
 }
@@ -70,9 +76,9 @@ const requiredRuntimeFileByIde: Record<Ide, string> = {
 };
 
 const shotGroupDir = "镜头组-001";
-const storyboardRelPath = "03_分镜脚本/镜头组-001/镜头-001.md";
-const imagePromptRelPath = "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md";
-const videoPromptRelPath = "05_视频提示词/镜头组-001/镜头-001.md";
+const storyboardRelPath = "03_分镜与镜头/镜头组-001/镜头-001.md";
+const imagePromptRelPath = "04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md";
+const videoPromptRelPath = "05_视频生成/镜头组-001/镜头-001.md";
 
 interface SeedShotContractOptions {
   storyboardAssets?: string[];
@@ -96,8 +102,8 @@ async function seedShotContract(projectRoot: string, options: SeedShotContractOp
   const imageAssetsText = formatAssets(imagePromptAssets);
   const videoAssetsText = formatAssets(videoPromptAssets);
 
-  await fs.writeFile(
-    path.join(projectRoot, "03_分镜脚本", shotGroupDir, "镜头-001.md"),
+  await fs.outputFile(
+    path.join(projectRoot, "03_分镜与镜头", shotGroupDir, "镜头-001.md"),
     [
       "# 镜头 001：雾塔门前",
       "",
@@ -111,7 +117,7 @@ async function seedShotContract(projectRoot: string, options: SeedShotContractOp
       "",
       "### 分镜 1",
       "",
-      "阿岚站在雾塔门前，停顿后抬头。",
+      "主体站在雾塔门前，停顿后抬头。",
       "",
       "## 关键帧选择",
       "",
@@ -123,13 +129,13 @@ async function seedShotContract(projectRoot: string, options: SeedShotContractOp
       "",
       "## 下游文件",
       "",
-      "- 对应图片提示词：[镜头 001 关键帧 01](../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)",
-      "- 对应视频提示词：[镜头 001](../../05_视频提示词/镜头组-001/镜头-001.md)"
+      "- 对应图片提示词：[镜头 001 关键帧 01](../../04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md)",
+      "- 对应视频提示词：[镜头 001](../../05_视频生成/镜头组-001/镜头-001.md)"
     ].join("\n"),
     "utf8"
   );
-  await fs.writeFile(
-    path.join(projectRoot, "04_图片提示词", shotGroupDir, "镜头-001-关键帧-01.md"),
+  await fs.outputFile(
+    path.join(projectRoot, "04_关键帧生成", shotGroupDir, "镜头-001-关键帧-01.md"),
     [
       "# 镜头 001 关键帧 01 图片提示词",
       "",
@@ -161,8 +167,8 @@ async function seedShotContract(projectRoot: string, options: SeedShotContractOp
   if (!includeVideoPrompt) {
     return;
   }
-  await fs.writeFile(
-    path.join(projectRoot, "05_视频提示词", shotGroupDir, "镜头-001.md"),
+  await fs.outputFile(
+    path.join(projectRoot, "05_视频生成", shotGroupDir, "镜头-001.md"),
     [
       "# 镜头 001 视频提示词",
       "",
@@ -240,23 +246,23 @@ async function seedSegmentContract(projectRoot: string, segmentCount: number, ke
     "",
     ...keyframeSegments.map((_, index) => {
       const number = String(index + 1).padStart(2, "0");
-      return `- 对应图片提示词：[关键帧 ${number}](../../04_图片提示词/镜头组-001/镜头-001-关键帧-${number}.md)`;
+      return `- 对应图片提示词：[关键帧 ${number}](../../04_关键帧生成/镜头组-001/镜头-001-关键帧-${number}.md)`;
     }),
-    "- 对应视频提示词：[镜头 001](../../05_视频提示词/镜头组-001/镜头-001.md)"
+    "- 对应视频提示词：[镜头 001](../../05_视频生成/镜头组-001/镜头-001.md)"
   ].join("\n");
-  await fs.writeFile(path.join(projectRoot, "03_分镜脚本", shotGroupDir, "镜头-001.md"), storyboard, "utf8");
+  await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", shotGroupDir, "镜头-001.md"), storyboard, "utf8");
 
-  const keyframeTemplate = await fs.readFile(path.join(projectRoot, "04_图片提示词", shotGroupDir, "镜头-001-关键帧-01.md"), "utf8");
+  const keyframeTemplate = await fs.readFile(path.join(projectRoot, "04_关键帧生成", shotGroupDir, "镜头-001-关键帧-01.md"), "utf8");
   for (const [index, segment] of keyframeSegments.entries()) {
     const number = String(index + 1).padStart(2, "0");
     const content = keyframeTemplate
       .replaceAll("关键帧 01", `关键帧 ${number}`)
       .replace("对应分镜：分镜 1", `对应分镜：分镜 ${segment}`)
       .replace("关键时刻：抬头前", `关键时刻：分镜 ${segment} 中段`);
-    await fs.writeFile(path.join(projectRoot, "04_图片提示词", shotGroupDir, `镜头-001-关键帧-${number}.md`), content, "utf8");
+    await fs.writeFile(path.join(projectRoot, "04_关键帧生成", shotGroupDir, `镜头-001-关键帧-${number}.md`), content, "utf8");
   }
 
-  const videoPath = path.join(projectRoot, "05_视频提示词", shotGroupDir, "镜头-001.md");
+  const videoPath = path.join(projectRoot, "05_视频生成", shotGroupDir, "镜头-001.md");
   const videoPrompt = await fs.readFile(videoPath, "utf8");
   const shotSections = Array.from(
     { length: segmentCount },
@@ -281,8 +287,8 @@ function step5PlatformExecutionSettings(platform = "veo"): string[] {
 }
 
 async function writeStep4File(projectRoot: string, content: string): Promise<void> {
-  await fs.ensureDir(path.join(projectRoot, "04_图片提示词"));
-  await fs.writeFile(path.join(projectRoot, "04_图片提示词", "shot-01.md"), content, "utf8");
+  await fs.ensureDir(path.join(projectRoot, "04_关键帧生成"));
+  await fs.writeFile(path.join(projectRoot, "04_关键帧生成", "shot-01.md"), content, "utf8");
 }
 
 async function writeMidjourneyConfig(projectRoot: string): Promise<void> {
@@ -541,7 +547,7 @@ describe("verifyProject", () => {
       ].join("\n"),
       "utf8"
     );
-    for (const dir of ["01_概念策划", "02_世界设定", "03_分镜脚本", "04_图片提示词", "05_视频提示词", "06_执行计划"]) {
+    for (const dir of ["01_概念策划", "02_世界设定", "03_分镜与镜头", "04_关键帧生成", "05_视频生成", "06_执行计划"]) {
       await fs.ensureDir(path.join(projectRoot, dir));
     }
     await fs.writeFile(path.join(projectRoot, "06_执行计划", "00_执行计划.md"), "# 计划\n", "utf8");
@@ -638,8 +644,10 @@ describe("verifyProject", () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-reference-assets-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
-    await fs.writeFile(path.join(projectRoot, "02_世界设定", "角色设定.md"), "# 角色设定\n\n## 阿岚\n\n- 主角色：是\n- 三视图引用：\n", "utf8");
-    await fs.writeFile(path.join(projectRoot, "02_世界设定", "场景设定.md"), "# 场景设定\n\n## 雾塔\n\n- 需要场景图：是\n- 场景图引用：\n", "utf8");
+    const charPath = path.join(projectRoot, "02_世界设定", "角色", "阿岚", "00_阿岚.md");
+    const scenePath = path.join(projectRoot, "02_世界设定", "场景", "雾塔", "00_雾塔.md");
+    await fs.outputFile(charPath, "# 阿岚\n\n- 主角色：是\n- 三视图引用：\n", "utf8");
+    await fs.outputFile(scenePath, "# 雾塔\n\n- 需要场景图：是\n- 场景图引用：\n", "utf8");
 
     const result = await verifyProject({
       projectRoot,
@@ -650,8 +658,8 @@ describe("verifyProject", () => {
     expect(result.ok).toBe(false);
     expect(result.issues).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ code: "missing-character-triview", path: path.join("02_世界设定", "角色设定.md") }),
-        expect.objectContaining({ code: "missing-scene-reference-image", path: path.join("02_世界设定", "场景设定.md") })
+        expect.objectContaining({ code: "missing-character-triview", path: "02_世界设定/角色/阿岚/00_阿岚.md" }),
+        expect.objectContaining({ code: "missing-scene-reference-image", path: "02_世界设定/场景/雾塔/00_雾塔.md" })
       ])
     );
   });
@@ -660,14 +668,14 @@ describe("verifyProject", () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-reference-placeholders-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
-    await fs.writeFile(
-      path.join(projectRoot, "02_世界设定", "角色设定.md"),
-      "# 角色设定\n\n## 角色细节\n\n### 角色一\n\n- 主角色：是 / 否\n- 三视图引用：@角色名三视图\n",
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定", "角色", "角色一", "00_角色一.md"),
+      "# 角色一\n\n- 主角色：是 / 否\n- 三视图引用：@角色名三视图\n",
       "utf8"
     );
-    await fs.writeFile(
-      path.join(projectRoot, "02_世界设定", "场景设定.md"),
-      "# 场景设定\n\n## 场景细节\n\n### 场景一\n\n- 需要场景图：是 / 否\n- 场景图引用：@场景名场景图\n",
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定", "场景", "场景一", "00_场景一.md"),
+      "# 场景一\n\n- 需要场景图：是 / 否\n- 场景图引用：@场景名场景图\n",
       "utf8"
     );
 
@@ -690,13 +698,13 @@ describe("verifyProject", () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-undeclared-asset-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
-    await fs.writeFile(
-      path.join(projectRoot, "02_世界设定", "角色设定.md"),
-      "# 角色设定\n\n## 驿卒阿远\n\n- 主角色：是\n- 三视图引用：@驿卒阿远三视图\n",
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定", "角色", "驿卒阿远", "00_驿卒阿远.md"),
+      "# 驿卒阿远\n\n- 主角色：是\n- 三视图引用：@驿卒阿远三视图\n",
       "utf8"
     );
     await fs.writeFile(
-      path.join(projectRoot, "03_分镜脚本", shotGroupDir, "镜头-001.md"),
+      path.join(projectRoot, "03_分镜与镜头", shotGroupDir, "镜头-001.md"),
       [
         "# 镜头 001",
         "",
@@ -734,7 +742,7 @@ describe("verifyProject", () => {
       expect.arrayContaining([
         expect.objectContaining({
           code: "undeclared-reference-asset",
-          path: "03_分镜脚本/镜头组-001/镜头-001.md",
+          path: "03_分镜与镜头/镜头组-001/镜头-001.md",
           message: expect.stringContaining("主角色：是")
         })
       ])
@@ -782,47 +790,8 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-reference-trace-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
-    await fs.writeFile(path.join(projectRoot, "02_世界设定", "角色设定.md"), "# 角色设定\n\n## 阿岚\n\n- 主角色：是\n- 三视图引用：@阿岚三视图\n", "utf8");
-    await fs.writeFile(path.join(projectRoot, "02_世界设定", "场景设定.md"), "# 场景设定\n\n## 雾塔\n\n- 需要场景图：是\n- 场景图引用：@雾塔场景图\n", "utf8");
-    await fs.writeFile(
-      path.join(projectRoot, "03_分镜脚本", "镜头-001.md"),
-      [
-        "# 镜头 001：雾塔门前",
-        "",
-        "## 镜头目标",
-        "- 对应步骤四：[镜头 001 关键帧图片提示词](../04_图片提示词/镜头-001-关键帧.md)",
-        "",
-        "## 参考资产要求",
-        "",
-        "- 主角色三视图：@阿岚三视图",
-        "- 场景设定图：@雾塔场景图"
-      ].join("\n"),
-      "utf8"
-    );
-    await fs.writeFile(
-      path.join(projectRoot, "04_图片提示词", "镜头-001-关键帧.md"),
-      [
-        "# 镜头 001 关键帧图片提示词",
-        "",
-        "## 快速导读",
-        "",
-        "- 画面内容：阿岚站在雾塔门前。",
-        "",
-        "## 中文完整版本",
-        "",
-        "阿岚站在雾塔门前。",
-        "",
-        "## 可复制提示词",
-        "",
-        "```text",
-        "阿岚站在雾塔门前。",
-        "避免：现代城市。",
-        "```"
-      ].join("\n"),
-      "utf8"
-    );
-    await fs.remove(path.join(projectRoot, "03_分镜脚本", "镜头-001.md"));
-    await fs.remove(path.join(projectRoot, "04_图片提示词", "镜头-001-关键帧.md"));
+    await fs.outputFile(path.join(projectRoot, "02_世界设定", "角色", "阿岚", "00_阿岚.md"), "# 阿岚\n\n- 主角色：是\n- 三视图引用：@阿岚三视图\n", "utf8");
+    await fs.outputFile(path.join(projectRoot, "02_世界设定", "场景", "雾塔", "00_雾塔.md"), "# 雾塔\n\n- 需要场景图：是\n- 场景图引用：@雾塔场景图\n", "utf8");
     await seedShotContract(projectRoot, {
       storyboardAssets: ["@阿岚三视图", "@雾塔场景图"],
       imagePromptAssets: [],
@@ -847,59 +816,8 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-reference-video-trace-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
-    await fs.writeFile(path.join(projectRoot, "02_世界设定", "角色设定.md"), "# 角色设定\n\n## 阿岚\n\n- 主角色：是\n- 三视图引用：@阿岚三视图\n", "utf8");
-    await fs.writeFile(path.join(projectRoot, "02_世界设定", "场景设定.md"), "# 场景设定\n\n## 雾塔\n\n- 需要场景图：是\n- 场景图引用：@雾塔场景图\n", "utf8");
-    await fs.writeFile(
-      path.join(projectRoot, "03_分镜脚本", "镜头-001.md"),
-      [
-        "# 镜头 001：雾塔门前",
-        "",
-        "## 镜头目标",
-        "- 对应步骤四：[镜头 001 关键帧图片提示词](../04_图片提示词/镜头-001-关键帧.md)",
-        "",
-        "## 参考资产要求",
-        "",
-        "- 主角色三视图：@阿岚三视图",
-        "- 场景设定图：@雾塔场景图"
-      ].join("\n"),
-      "utf8"
-    );
-    await fs.writeFile(
-      path.join(projectRoot, "04_图片提示词", "镜头-001-关键帧.md"),
-      [
-        "# 镜头 001 关键帧图片提示词",
-        "",
-        "## 快速导读",
-        "",
-        "- 必带参考资产：@阿岚三视图、@雾塔场景图",
-        "",
-        "## 中文完整版本",
-        "",
-        "参考 @阿岚三视图、@雾塔场景图。阿岚站在雾塔门前。",
-        "",
-        "## 可复制提示词",
-        "",
-        "```text",
-        "参考 @阿岚三视图、@雾塔场景图。阿岚站在雾塔门前。",
-        "避免：现代城市。",
-        "```"
-      ].join("\n"),
-      "utf8"
-    );
-    await fs.writeFile(
-      path.join(projectRoot, "05_视频提示词", "镜头-001.md"),
-      [
-        "# 镜头 001 视频提示词",
-        "",
-        "## 视频动作链",
-        "",
-        "以已通过的关键帧作为首帧，阿岚在雾塔门前停顿后抬头。"
-      ].join("\n"),
-      "utf8"
-    );
-    await fs.remove(path.join(projectRoot, "03_分镜脚本", "镜头-001.md"));
-    await fs.remove(path.join(projectRoot, "04_图片提示词", "镜头-001-关键帧.md"));
-    await fs.remove(path.join(projectRoot, "05_视频提示词", "镜头-001.md"));
+    await fs.outputFile(path.join(projectRoot, "02_世界设定", "角色", "阿岚", "00_阿岚.md"), "# 阿岚\n\n- 主角色：是\n- 三视图引用：@阿岚三视图\n", "utf8");
+    await fs.outputFile(path.join(projectRoot, "02_世界设定", "场景", "雾塔", "00_雾塔.md"), "# 雾塔\n\n- 需要场景图：是\n- 场景图引用：@雾塔场景图\n", "utf8");
     await seedShotContract(projectRoot, {
       storyboardAssets: ["@阿岚三视图", "@雾塔场景图"],
       imagePromptAssets: ["@阿岚三视图", "@雾塔场景图"],
@@ -925,64 +843,8 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-reference-video-pass-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
-    await fs.writeFile(path.join(projectRoot, "02_世界设定", "角色设定.md"), "# 角色设定\n\n## 阿岚\n\n- 主角色：是\n- 三视图引用：@阿岚三视图\n", "utf8");
-    await fs.writeFile(path.join(projectRoot, "02_世界设定", "场景设定.md"), "# 场景设定\n\n## 雾塔\n\n- 需要场景图：是\n- 场景图引用：@雾塔场景图\n", "utf8");
-    await fs.writeFile(
-      path.join(projectRoot, "03_分镜脚本", "镜头-001.md"),
-      [
-        "# 镜头 001：雾塔门前",
-        "",
-        "## 镜头目标",
-        "- 对应步骤四：[镜头 001 关键帧图片提示词](../04_图片提示词/镜头-001-关键帧.md)",
-        "",
-        "## 参考资产要求",
-        "",
-        "- 主角色三视图：@阿岚三视图",
-        "- 场景设定图：@雾塔场景图"
-      ].join("\n"),
-      "utf8"
-    );
-    await fs.writeFile(
-      path.join(projectRoot, "04_图片提示词", "镜头-001-关键帧.md"),
-      [
-        "# 镜头 001 关键帧图片提示词",
-        "",
-        "## 快速导读",
-        "",
-        "- 必带参考资产：@阿岚三视图、@雾塔场景图",
-        "",
-        "## 中文完整版本",
-        "",
-        "参考 @阿岚三视图、@雾塔场景图。阿岚站在雾塔门前。",
-        "",
-        "## 可复制提示词",
-        "",
-        "```text",
-        "参考 @阿岚三视图、@雾塔场景图。阿岚站在雾塔门前。",
-        "避免：现代城市。",
-        "```"
-      ].join("\n"),
-      "utf8"
-    );
-    await fs.writeFile(
-      path.join(projectRoot, "05_视频提示词", "镜头-001.md"),
-      [
-        "# 镜头 001 视频提示词",
-        "",
-        "## 视觉参考来源",
-        "",
-        "- 继承参考资产：@阿岚三视图、@雾塔场景图",
-        "",
-        ...step5PlatformExecutionSettings(),
-        "## 视频动作链",
-        "",
-        "以已通过的关键帧作为首帧，延续 @阿岚三视图、@雾塔场景图。阿岚在雾塔门前停顿后抬头。"
-      ].join("\n"),
-      "utf8"
-    );
-    await fs.remove(path.join(projectRoot, "03_分镜脚本", "镜头-001.md"));
-    await fs.remove(path.join(projectRoot, "04_图片提示词", "镜头-001-关键帧.md"));
-    await fs.remove(path.join(projectRoot, "05_视频提示词", "镜头-001.md"));
+    await fs.outputFile(path.join(projectRoot, "02_世界设定", "角色", "阿岚", "00_阿岚.md"), "# 阿岚\n\n- 主角色：是\n- 三视图引用：@阿岚三视图\n", "utf8");
+    await fs.outputFile(path.join(projectRoot, "02_世界设定", "场景", "雾塔", "00_雾塔.md"), "# 雾塔\n\n- 需要场景图：是\n- 场景图引用：@雾塔场景图\n", "utf8");
     await seedShotContract(projectRoot, {
       storyboardAssets: ["@阿岚三视图", "@雾塔场景图"],
       imagePromptAssets: ["@阿岚三视图", "@雾塔场景图"],
@@ -1003,18 +865,6 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-video-platform-settings-missing-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
-    await fs.writeFile(
-      path.join(projectRoot, "05_视频提示词", "镜头-001.md"),
-      [
-        "# 镜头 001 视频提示词",
-        "",
-        "## 视频动作链",
-        "",
-        "以已通过的关键帧作为首帧，阿岚在雾塔门前停顿后抬头。"
-      ].join("\n"),
-      "utf8"
-    );
-    await fs.remove(path.join(projectRoot, "05_视频提示词", "镜头-001.md"));
     await seedShotContract(projectRoot, { missingPlatformMarker: true });
 
     const result = await verifyProject({
@@ -1039,19 +889,6 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-video-platform-settings-pass-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
-    await fs.writeFile(
-      path.join(projectRoot, "05_视频提示词", "镜头-001.md"),
-      [
-        "# 镜头 001 视频提示词",
-        "",
-        ...step5PlatformExecutionSettings(),
-        "## 视频动作链",
-        "",
-        "以已通过的关键帧作为首帧，阿岚在雾塔门前停顿后抬头。"
-      ].join("\n"),
-      "utf8"
-    );
-    await fs.remove(path.join(projectRoot, "05_视频提示词", "镜头-001.md"));
     await seedShotContract(projectRoot);
 
     const result = await verifyProject({
@@ -1146,7 +983,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await seedShotContract(projectRoot);
-    const videoPath = path.join(projectRoot, "05_视频提示词", shotGroupDir, "镜头-001.md");
+    const videoPath = path.join(projectRoot, "05_视频生成", shotGroupDir, "镜头-001.md");
     const content = await fs.readFile(videoPath, "utf8");
     await fs.writeFile(videoPath, content.replace("无配乐、无字幕", replacement), "utf8");
     // 被替换掉的那个词才是缺失项：音乐用例缺「无配乐」，字幕用例缺「无字幕」。
@@ -1171,7 +1008,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await seedShotContract(projectRoot);
-    const videoPath = path.join(projectRoot, "05_视频提示词", shotGroupDir, "镜头-001.md");
+    const videoPath = path.join(projectRoot, "05_视频生成", shotGroupDir, "镜头-001.md");
     const content = await fs.readFile(videoPath, "utf8");
     await fs.writeFile(videoPath, content.replace("伴随风声和衣料摩擦声。", "伴随风声、衣料摩擦声和台词：‘停下！’。"), "utf8");
 
@@ -1413,7 +1250,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     tempRoots.push(root);
 
     const projectRoot = path.join(root, "bad-project");
-    await fs.ensureDir(path.join(projectRoot, "04_图片提示词"));
+    await fs.ensureDir(path.join(projectRoot, "04_关键帧生成"));
     await fs.ensureDir(path.join(projectRoot, "06_执行计划"));
     await fs.writeFile(
       path.join(projectRoot, "project.config.yaml"),
@@ -1430,7 +1267,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
       "utf8"
     );
     await fs.writeFile(
-      path.join(projectRoot, "04_图片提示词", "shot-01.md"),
+      path.join(projectRoot, "04_关键帧生成", "shot-01.md"),
       [
         "# Shot 01",
         "",
@@ -1550,7 +1387,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
 
     await fs.writeFile(
       path.join(projectRoot, "06_执行计划", "00_执行计划.md"),
-      "# 计划\n\n[不存在的关键帧](04_图片提示词/镜头组-001/镜头-001-不存在.md)\n",
+      "# 计划\n\n[不存在的关键帧](04_关键帧生成/镜头组-001/镜头-001-不存在.md)\n",
       "utf8"
     );
 
@@ -1576,15 +1413,15 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
 
-    await fs.ensureDir(path.join(projectRoot, "04_图片提示词", "镜头组-001"));
+    await fs.ensureDir(path.join(projectRoot, "04_关键帧生成", "镜头组-001"));
     await fs.writeFile(
-      path.join(projectRoot, "04_图片提示词", "镜头组-001", "镜头-001-关键帧-01.md"),
+      path.join(projectRoot, "04_关键帧生成", "镜头组-001", "镜头-001-关键帧-01.md"),
       "# 关键帧\n",
       "utf8"
     );
     await fs.writeFile(
       path.join(projectRoot, "06_执行计划", "00_执行计划.md"),
-      "# 计划\n\n[已有文件](../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)\n\n`../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md`\n",
+      "# 计划\n\n[已有文件](../04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md)\n\n`../04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md`\n",
       "utf8"
     );
     await fs.writeFile(path.join(projectRoot, "06_执行计划", "01_图片执行计划.md"), "# 图片\n", "utf8");
@@ -1686,8 +1523,8 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     tempRoots.push(root);
 
     const projectRoot = path.join(root, "bad-trace");
-    await fs.ensureDir(path.join(projectRoot, "03_分镜脚本", shotGroupDir));
-    await fs.ensureDir(path.join(projectRoot, "04_图片提示词", shotGroupDir));
+    await fs.ensureDir(path.join(projectRoot, "03_分镜与镜头", shotGroupDir));
+    await fs.ensureDir(path.join(projectRoot, "04_关键帧生成", shotGroupDir));
     await fs.ensureDir(path.join(projectRoot, "06_执行计划"));
     await fs.writeFile(
       path.join(projectRoot, "project.config.yaml"),
@@ -1708,9 +1545,9 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     await fs.writeFile(path.join(projectRoot, "06_执行计划", "00_执行计划.md"), "# 计划\n", "utf8");
     await fs.writeFile(path.join(projectRoot, "06_执行计划", "01_图片执行计划.md"), "# 图片\n", "utf8");
     await fs.writeFile(path.join(projectRoot, "06_执行计划", "02_视频执行计划.md"), "# 视频\n", "utf8");
-    await fs.writeFile(path.join(projectRoot, "03_分镜脚本", shotGroupDir, "00_镜头组说明.md"), "# 镜头组 001\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", shotGroupDir, "00_镜头组说明.md"), "# 镜头组 001\n", "utf8");
     await fs.writeFile(
-      path.join(projectRoot, "03_分镜脚本", shotGroupDir, "镜头-001.md"),
+      path.join(projectRoot, "03_分镜与镜头", shotGroupDir, "镜头-001.md"),
       [
         "# 镜头 001",
         "",
@@ -1720,7 +1557,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
         "",
         "测试画面。",
         "",
-        "[missing](../../04_图片提示词/镜头组-001/missing.md)"
+        "[missing](../../04_关键帧生成/镜头组-001/missing.md)"
       ].join("\n"),
       "utf8"
     );
@@ -1942,7 +1779,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex", "seedance");
     await seedShotContract(projectRoot, { platform: "seedance" });
-    const videoPath = path.join(projectRoot, "05_视频提示词", shotGroupDir, "镜头-001.md");
+    const videoPath = path.join(projectRoot, "05_视频生成", shotGroupDir, "镜头-001.md");
     const content = await fs.readFile(videoPath, "utf8");
     await fs.writeFile(videoPath, `${content}\n\n--v 8.2 --ar 21:9 --style raw --stylize 80\n`, "utf8");
     const result = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
@@ -1958,15 +1795,14 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex", "seedance");
     await seedShotContract(projectRoot, { platform: "seedance" });
-    const groupTemplatePath = path.join(projectRoot, "05_视频提示词", shotGroupDir, "视频提示词.md");
-    const content = await fs.readFile(groupTemplatePath, "utf8");
-    await fs.writeFile(groupTemplatePath, `${content}\n\n--ar 21:9\n`, "utf8");
+    const groupTemplatePath = path.join(projectRoot, "05_视频生成", shotGroupDir, "视频提示词.md");
+    await fs.outputFile(groupTemplatePath, "# 镜头组视频提示词模板\n\n--ar 21:9\n", "utf8");
     const result = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
     expect(result.issues).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           code: "step5-forbidden-image-platform-parameter",
-          path: `05_视频提示词/${shotGroupDir}/视频提示词.md`
+          path: `05_视频生成/${shotGroupDir}/视频提示词.md`
         })
       ])
     );
@@ -2001,14 +1837,14 @@ test("accepts a custom pack name in project.config.yaml", async () => {
       [
         "# 待返修批注",
         "",
-        "## 2026-12-17T00:00:00.000Z · 内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+        "## 2026-12-17T00:00:00.000Z · 03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
         "",
         "- **原修改片段**：",
         "",
         "````text",
         "```text",
         "[分镜](./分镜-01.md)",
-        "[越界](../../../02_世界设定/_媒体/ref.png)",
+        "[越界](../../../02_世界设定/角色/测试/ref.png)",
         "C:\\Users\\example\\secret.png",
         "```",
         "````",

@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  mediaOutputDirectory,
+  deriveProcessMediaDirectory,
   parseMediaRecord,
   writeMediaRecord,
   type MediaRecord,
@@ -48,8 +48,8 @@ describe("V6-R5B · F-P1-32 active_variants 同步、磁盘 SHA256 校验与 sub
   });
 
   it("rejected 与 select 同步 active_variants[]；toggleMediaVariant 校验磁盘真实文件并更新 subtag", async () => {
-    const identity = { category: "character" as const, objectId: "阿岚", purpose: "三视图" };
-    const dirRel = mediaOutputDirectory(identity);
+    const dirRel = deriveProcessMediaDirectory({ category: "character", entityDirectory: "阿岚" });
+    const identity = { category: "character" as const, objectId: "阿岚", purpose: "三视图", mediaDir: dirRel };
     const dirAbs = path.join(fixture.projectRoot, dirRel);
     await mkdir(dirAbs, { recursive: true });
 
@@ -228,89 +228,94 @@ describe("V6-R5B · F-P1-54 & F-P2-08 大盘性能缓存、并发 rebuild 单飞
   });
 
   it("100 镜头 / 1000 候选 (mtimeMs, size) 缓存基准测试：二次轮询零重算，改盘即失效检测漂移", async () => {
-    const fixture = await createHealthCheckFixture("v6-r5b-1000-perf");
-    try {
-      // 构造 100 组关键帧素材记录 × 每组 10 张候选 = 1000 个真实磁盘 PNG 文件
-      const SHOT_COUNT = 100;
-      const CANDS_PER_SHOT = 10;
-      let targetEditPath = "";
-      let targetEditKey = "";
+      const fixture = await createHealthCheckFixture("v6-r5b-1000-perf");
+      try {
+        // 构造 100 组关键帧素材记录 × 每组 10 张候选 = 1000 个真实磁盘 PNG 文件
+        const SHOT_COUNT = 100;
+        const CANDS_PER_SHOT = 10;
+        let targetEditPath = "";
+        let targetEditKey = "";
 
-      for (let s = 1; s <= SHOT_COUNT; s += 1) {
-        const padded = String(s).padStart(3, "0");
-        const identity = { category: "keyframe" as const, objectId: `镜头-${padded}`, purpose: "关键帧-01" };
-        const dirRel = mediaOutputDirectory(identity);
-        const dirAbs = path.join(fixture.projectRoot, dirRel);
-        await mkdir(dirAbs, { recursive: true });
+        for (let s = 1; s <= SHOT_COUNT; s += 1) {
+          const padded = String(s).padStart(3, "0");
+          const dirRel = deriveProcessMediaDirectory({
+            category: "keyframe",
+            sceneDirectory: "场-001",
+            groupDirectory: "镜头组-001",
+            shotDirectory: `镜头-${padded}`,
+          });
+          const identity = { category: "keyframe" as const, objectId: `镜头-${padded}`, purpose: "关键帧-01", mediaDir: dirRel };
+          const dirAbs = path.join(fixture.projectRoot, dirRel);
+          await mkdir(dirAbs, { recursive: true });
 
-        const candidates: MediaRecord["candidates"] = [];
-        for (let c = 1; c <= CANDS_PER_SHOT; c += 1) {
-          const fileName = `镜头-${padded}_压测_关键帧-01_v001_c${String(c).padStart(2, "0")}.png`;
-          const buf = pngWithTag(`shot-${padded}-cand-${c}-payload-bytes`);
-          const abs = path.join(dirAbs, fileName);
-          await writeFile(abs, buf);
-          if (s === 1 && c === 1) {
-            targetEditPath = abs;
-            targetEditKey = `keyframe:shot-001/keyframe-01`;
+          const candidates: MediaRecord["candidates"] = [];
+          for (let c = 1; c <= CANDS_PER_SHOT; c += 1) {
+            const fileName = `镜头-${padded}_压测_关键帧-01_v001_c${String(c).padStart(2, "0")}.png`;
+            const buf = pngWithTag(`shot-${padded}-cand-${c}-payload-bytes`);
+            const abs = path.join(dirAbs, fileName);
+            await writeFile(abs, buf);
+            if (s === 1 && c === 1) {
+              targetEditPath = abs;
+              targetEditKey = `keyframe:shot-001/keyframe-01`;
+            }
+            candidates.push({
+              version: 1,
+              candidate: c,
+              fileName,
+              platformStatus: "completed",
+              downloadStatus: "downloaded",
+              reviewStatus: c === 1 ? "accepted" : "unreviewed",
+              selected: c === 1,
+              bytes: buf.length,
+              sha256: sha256Hex(buf),
+              mediaDir: dirRel,
+            });
           }
-          candidates.push({
-            version: 1,
-            candidate: c,
-            fileName,
-            platformStatus: "completed",
-            downloadStatus: "downloaded",
-            reviewStatus: c === 1 ? "accepted" : "unreviewed",
-            selected: c === 1,
-            bytes: buf.length,
-            sha256: sha256Hex(buf),
-            mediaDir: dirRel,
+          await writeMediaRecord(fixture.projectRoot, {
+            identity,
+            displayName: `镜头-${padded} 关键帧-01`,
+            source: "generated",
+            currentSelection: candidates[0]!.fileName,
+            candidates,
+            createdAt: "2026-12-17T00:00:00.000Z",
+            updatedAt: "2026-12-17T00:00:00.000Z",
           });
         }
-        await writeMediaRecord(fixture.projectRoot, {
-          identity,
-          displayName: `镜头-${padded} 关键帧-01`,
-          source: "generated",
-          currentSelection: candidates[0]!.fileName,
-          candidates,
-          createdAt: "2026-12-17T00:00:00.000Z",
-          updatedAt: "2026-12-17T00:00:00.000Z",
-        });
-      }
 
-      const session = createProjectSession({ generationPlatform: createMockGenerationPlatform() });
-      await session.openProject(fixture.projectRoot);
-      try {
-        clearMediaHashCache();
-        expect(getMediaHashCacheStats().size).toBe(0);
+        const session = createProjectSession({ generationPlatform: createMockGenerationPlatform() });
+        await session.openProject(fixture.projectRoot);
+        try {
+          clearMediaHashCache();
+          expect(getMediaHashCacheStats().size).toBe(0);
 
-        const t1Start = performance.now();
-        const queue1 = await buildGenerationPickingQueue(session);
-        const t1Ms = performance.now() - t1Start;
-        expect(queue1.ok).toBe(true);
-        if (!queue1.ok) throw new Error(queue1.error.message);
-        const statsAfterCold = getMediaHashCacheStats();
-        expect(queue1.data.items.length).toBeGreaterThanOrEqual(SHOT_COUNT);
-        expect(statsAfterCold.size).toBeGreaterThanOrEqual(1000);
-        expect(statsAfterCold.misses).toBeGreaterThanOrEqual(1000);
-        const missesAfterCold = statsAfterCold.misses;
+          const t1Start = performance.now();
+          const queue1 = await buildGenerationPickingQueue(session);
+          const t1Ms = performance.now() - t1Start;
+          expect(queue1.ok).toBe(true);
+          if (!queue1.ok) throw new Error(queue1.error.message);
+          const statsAfterCold = getMediaHashCacheStats();
+          expect(queue1.data.items.length).toBeGreaterThanOrEqual(SHOT_COUNT);
+          expect(statsAfterCold.size).toBeGreaterThanOrEqual(1000);
+          expect(statsAfterCold.misses).toBeGreaterThanOrEqual(1000);
+          const missesAfterCold = statsAfterCold.misses;
 
-        // 第二次与 catalog 构建：命中 (absPath, mtimeMs, size) 缓存，不再产生新的 hash cache miss
-        const t2Start = performance.now();
-        const queue2 = await buildGenerationPickingQueue(session);
-        const t2Ms = performance.now() - t2Start;
-        expect(queue2.ok).toBe(true);
-        if (!queue2.ok) throw new Error(queue2.error.message);
-        const statsAfterWarm = getMediaHashCacheStats();
-        expect(statsAfterWarm.hits).toBeGreaterThanOrEqual(1000);
-        expect(statsAfterWarm.misses).toBe(missesAfterCold);
-        expect(queue2.data.items.length).toBe(queue1.data.items.length);
-        // 仅做合理性记录，避免 CI 抖动误伤，同时验证命中缓存远低于首次读取门槛
-        expect(t2Ms).toBeLessThan(Math.max(t1Ms * 2, 1500));
+          // 第二次与 catalog 构建：命中 (absPath, mtimeMs, size) 缓存，不再产生新的 hash cache miss
+          const t2Start = performance.now();
+          const queue2 = await buildGenerationPickingQueue(session);
+          const t2Ms = performance.now() - t2Start;
+          expect(queue2.ok).toBe(true);
+          if (!queue2.ok) throw new Error(queue2.error.message);
+          const statsAfterWarm = getMediaHashCacheStats();
+          expect(statsAfterWarm.hits).toBeGreaterThanOrEqual(1000);
+          expect(statsAfterWarm.misses).toBe(missesAfterCold);
+          expect(queue2.data.items.length).toBe(queue1.data.items.length);
+          // 仅做合理性记录，避免 CI 抖动误伤，同时验证命中缓存远低于首次读取门槛
+          expect(t2Ms).toBeLessThan(Math.max(t1Ms * 2, 1500));
 
-        // 篡改磁盘上其中 1 个文件（改变内容与 size/mtimeMs）-> 仅重算该文件并立即检出 hashDrifted: true
-        const mutated = pngWithTag("shot-001-cand-1-mutated-content-longer-bytes");
-        await writeFile(targetEditPath, mutated);
-        const queue3 = await buildGenerationPickingQueue(session);
+          // 篡改磁盘上其中 1 个文件（改变内容与 size/mtimeMs）-> 仅重算该文件并立即检出 hashDrifted: true
+          const mutated = pngWithTag("shot-001-cand-1-mutated-content-longer-bytes");
+          await writeFile(targetEditPath, mutated);
+          const queue3 = await buildGenerationPickingQueue(session);
         expect(queue3.ok).toBe(true);
         if (!queue3.ok) throw new Error(queue3.error.message);
         const statsAfterMutate = getMediaHashCacheStats();

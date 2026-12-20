@@ -38,9 +38,9 @@ Step2 anchors -> Step4 keyframes -> Step5 videos
 Local layout:
 
 ```text
-02_世界设定/_媒体/<object-id>_<short-title>[_<usage>]_v<NNN>_c<NN>.png
-04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/<object-id>_<short-title>_keyframe-NN_v<NNN>_c<NN>.png
-05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/<object-id>_<short-title>_v<NNN>_c<NN>.mp4
+02_世界设定/<角色|场景|道具|风格>/<主对象名>/<object-id>_<short-title>[_<usage>]_v<NNN>_c<NN>.png
+04_关键帧生成/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/<object-id>_<short-title>_keyframe-NN_v<NNN>_c<NN>.png
+05_视频生成/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/<object-id>_<short-title>_v<NNN>_c<NN>.mp4
 .libtv/project.json
 .libtv/state.json
 ```

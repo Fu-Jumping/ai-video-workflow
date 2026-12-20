@@ -1,5 +1,5 @@
 import path from "node:path";
-import { access, readFile, realpath } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 
 import { effectiveKeyframeMode, effectiveMaxShotSeconds, effectiveWorkflowProfile } from "ai-video-workflow/lib/constants";
 import { readProjectConfig } from "ai-video-workflow/lib/project-config";
@@ -15,7 +15,7 @@ import {
   type StoryboardDocument,
 } from "ai-video-workflow/lib/content-tree";
 import type { KeyframeMode, ProjectConfig, WorkflowProfile } from "ai-video-workflow/lib/types";
-import { loadMaterialIndex, step5FileRelPath, type MaterialIndex } from "ai-video-workflow/lib/content-assemble";
+import { loadMaterialIndex, type MaterialIndex } from "ai-video-workflow/lib/content-assemble";
 import { extractEntityRefs, extractReferenceAssets, type EntityRefToken, type ReferenceAssetToken } from "ai-video-workflow/lib/reference-assets";
 import {
   canonicalMediaObjectId,
@@ -29,6 +29,7 @@ import type { SettingKind } from "ai-video-workflow/lib/setting-models";
 import type { ProjectSnapshot } from "./read-model.js";
 import { candidateFileInfo, mediaAssetViewOf, type MediaAssetView } from "./read-model.js";
 import { readMediaReviewStore } from "../persist/media-review-store.js";
+import { readShotOverrides, type ShotOverridesStore } from "./cascade-engine.js";
 import { DEFAULT_VIDEO_MODEL, videoDurationCapability, type VideoDurationCapability } from "./model-duration.js";
 import { readSettingMediaChain, type SettingMediaKind } from "./setting-media.js";
 import { scanStep2SettingsCatalog, type Step2CatalogDocument, type Step2CatalogEntity, type Step2SettingsCatalog } from "./setting-rename.js";
@@ -799,6 +800,7 @@ async function shotVideoStatus(
   index: MaterialIndex,
   shot: ContentTreeShot,
   review: Awaited<ReturnType<typeof readMediaReviewStore>>,
+  hasManualVideoPrompt: boolean,
 ): Promise<StoryboardVideoStatusView> {
   const videoKey = mediaIdentityCanonicalKey({ category: "video", objectId: shot.shotId, purpose: videoPurpose });
   const record = index.canonicalRecords.get(videoKey);
@@ -819,8 +821,7 @@ async function shotVideoStatus(
       return { label: "待选片", tone: "muted" };
     }
   }
-  const hasPromptFile = await access(path.join(projectRoot, step5FileRelPath(shot))).then(() => true).catch(() => false);
-  if (hasPromptFile) {
+  if (Boolean(shot.assembly?.text?.trim()) || hasManualVideoPrompt) {
     return { label: "待生成", tone: "muted" };
   }
   return { label: "待同步", tone: "muted" };
@@ -864,6 +865,9 @@ export async function readStoryboardReview(projectRoot: string, snapshot: Projec
   const tree: ContentTree = await buildContentTree(root);
   const index = await loadMaterialIndex(root);
   const review = await readMediaReviewStore(root).catch((): { status: "missing"; needsRecheck: [] } => ({ status: "missing", needsRecheck: [] }));
+  const shotOverrides = await readShotOverrides(root).catch(
+    (): ShotOverridesStore => ({ version: 1, updatedAt: "", shots: {} }),
+  );
   const step2Catalog = await scanStep2SettingsCatalog(root);
   const configResult = await readProjectConfig(root).catch(() => null);
   const projectConfig = configResult?.config ?? null;
@@ -910,7 +914,8 @@ export async function readStoryboardReview(projectRoot: string, snapshot: Projec
         }
         const keyframes = shot.storyboards.flatMap((storyboard) => storyboard.document.keyframes.map((keyframe) => ({ id: keyframe.id, number: keyframe.number, moment: keyframe.moment, mappedSegment: keyframe.mappedSegment, prompt: keyframe.prompt, copyablePrompt: keyframe.copyablePrompt })));
         const candidates = await keyframeCandidates(root, index, shot.shotId, keyframes, review);
-        const videoStatus = await shotVideoStatus(root, index, shot, review);
+        const hasManualVideoPrompt = Boolean(shotOverrides.shots[shot.shotId]?.video?.manualPrompt?.trim());
+        const videoStatus = await shotVideoStatus(root, index, shot, review, hasManualVideoPrompt);
         const segments = segmentsOf(shot, candidates.byKeyframe, hashes);
         segmentCount += segments.length;
         const duration = shotCreativeDuration(shot.document, shot.storyboards.map((storyboard) => storyboard.document));

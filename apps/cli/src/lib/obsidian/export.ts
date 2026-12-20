@@ -35,7 +35,7 @@ import { readState } from "../libtv/project-binding.js";
 import { readProjectConfig } from "../project-config.js";
 import { assertExistingDirectory } from "../project-root.js";
 import { parseSettingDocument } from "../setting-models.js";
-import { sceneIdFromDirectory } from "../content-tree.js";
+import { resolveContentMode, sceneIdFromDirectory } from "../content-tree.js";
 import { verifyProject } from "../verify.js";
 
 const legacyUserNotesDirectory = "笔记";
@@ -808,6 +808,8 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
 
     const { config: projectConfig } = await readProjectConfig(projectRoot);
     const keyframeMode = effectiveKeyframeMode(projectConfig);
+    const contentMode = await resolveContentMode(projectRoot);
+    const isContentTreeMode = contentMode.supported && contentMode.mode === "content-tree";
     const deviationContext = await readDeviations(projectRoot);
     const libtvState = await readState(projectRoot);
     // 素材审阅（B3／C3）：读一次记录、算一次哈希，素材页、镜头页与分镜页共用这份展示数据。
@@ -826,7 +828,8 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
         libtvState,
         mediaReviewFiles.length > 0,
         mediaDisplay,
-        keyframeMode
+        keyframeMode,
+        isContentTreeMode
       ),
       ...mediaReviewFiles,
       ...renderBaseFiles(),

@@ -1,15 +1,14 @@
 // 桌面端单镜关键帧 ↔ 正式分镜底稿双向同步模块：
-// - 支持多文件分镜（内容/.../分镜-NN.md）与单文件镜头（内容/.../00_镜头-NNN.md）；
+// - 支持多文件分镜（03_分镜与镜头/.../分镜-NN.md）与单文件镜头（03_分镜与镜头/.../00_镜头-NNN.md）；
 // - 全部正则采用 match / matchAll / 行扫描，严禁 RegExp exec 调用（D13）；
-// - 删帧仅清理严格通过路径边界与 realpath 核验的 04_图片提示词/.../*.md 孤立派生文件，绝不触碰 _媒体/ 或 素材记录/；
+// - D64 起 Step 4 不再生成独立单帧 .md 文件，删帧仅同步源分镜并通过 assembleContentTree 刷新发片提示词总单；
 // - 写回后自动执行 assembleContentTree({ force: false }) 与 syncBaselineAfterDesktopWrite。
-import { lstat, readFile, realpath, unlink } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import {
   assembleContentTree,
   shotReferenceAssets,
-  step4FileRelPath,
   type AssembleResult,
 } from "ai-video-workflow/lib/content-assemble";
 import type { ContentTreeShot, ContentTreeStoryboard } from "ai-video-workflow/lib/content-tree";
@@ -409,87 +408,6 @@ export function removeKeyframeFromSourceMarkdown(
   };
 }
 
-function isInsideDirectory(parentDir: string, candidatePath: string): boolean {
-  const rel = path.relative(parentDir, candidatePath);
-  return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-}
-
-/**
- * 仅安全删除位于 projectRoot/04_图片提示词/ 内、扩展名为 .md、且绝不包含 _媒体 或 素材记录 的孤立派生文件。
- * 任何越界或符号链接一律拒绝；文件不存在静默返回 false。
- */
-export async function removeOrphanStep4PromptFile(projectRoot: string, relPath: string): Promise<boolean> {
-  const normalized = relPath.replace(/\\/gu, "/").trim().replace(/^\.\/+/u, "");
-  if (!normalized || normalized.startsWith("/") || /^[A-Za-z]:/u.test(normalized)) {
-    throw new Error(`拒绝删除非相对路径文件：${relPath}`);
-  }
-  const segments = normalized.split("/").filter((part) => part.length > 0);
-  if (segments.length < 2 || segments[0] !== "04_图片提示词") {
-    throw new Error(`拒绝删除非 04_图片提示词/ 目录下的文件：${relPath}`);
-  }
-  if (segments.some((seg) => seg === "." || seg === ".." || seg === "_媒体" || seg === "素材记录")) {
-    throw new Error(`拒绝删除包含受保护或越界路径段的文件：${relPath}`);
-  }
-  const fileName = segments[segments.length - 1]!;
-  if (!fileName.toLowerCase().endsWith(".md")) {
-    throw new Error(`拒绝删除非 .md 派生文件：${relPath}`);
-  }
-
-  const resolvedRoot = path.resolve(projectRoot);
-  const realRoot = await realpath(resolvedRoot).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
-    throw error;
-  });
-  if (realRoot === null) return false;
-
-  const step4RootAbs = path.resolve(resolvedRoot, "04_图片提示词");
-  const targetAbs = path.resolve(resolvedRoot, ...segments);
-  if (!isInsideDirectory(step4RootAbs, targetAbs)) {
-    throw new Error(`派生提示词路径越出 04_图片提示词/ 边界：${relPath}`);
-  }
-
-  let currentAbs = resolvedRoot;
-  for (let i = 0; i < segments.length - 1; i += 1) {
-    currentAbs = path.join(currentAbs, segments[i]!);
-    const dirStat = await lstat(currentAbs).catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
-      throw error;
-    });
-    if (dirStat === null) return false;
-    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
-      throw new Error(`拒绝删除经过符号链接或非普通目录的文件：${relPath}`);
-    }
-  }
-
-  const targetStat = await lstat(targetAbs).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
-    throw error;
-  });
-  if (targetStat === null) return false;
-  if (targetStat.isSymbolicLink() || !targetStat.isFile()) {
-    throw new Error(`拒绝删除符号链接或非普通文件：${relPath}`);
-  }
-
-  const realStep4Root = await realpath(step4RootAbs);
-  const realTarget = await realpath(targetAbs);
-  if (!isInsideDirectory(realRoot, realStep4Root) || !isInsideDirectory(realStep4Root, realTarget)) {
-    throw new Error(`派生提示词真实路径越出 04_图片提示词/ 边界：${relPath}`);
-  }
-  const realRelSegments = path.relative(realStep4Root, realTarget).split(/[\\/]+/u).filter((part) => part.length > 0);
-  if (
-    realRelSegments.length === 0
-    || realRelSegments.some((seg) => seg === "." || seg === ".." || seg === "_媒体" || seg === "素材记录")
-  ) {
-    throw new Error(`拒绝删除真实路径包含受保护或越界目录段的文件：${relPath}`);
-  }
-  if (path.extname(realTarget).toLowerCase() !== ".md") {
-    throw new Error(`拒绝删除非 .md 派生文件：${relPath}`);
-  }
-
-  await unlink(realTarget);
-  return true;
-}
-
 function normalizeRelPathKey(relPath: string): string {
   return relPath.replace(/\\/gu, "/").trim().replace(/^\.\/+/u, "");
 }
@@ -639,14 +557,6 @@ export async function removeKeyframesFromSourceUnlocked(input: {
     }
   }
 
-  const deletedDerivedRelPaths: string[] = [];
-  for (const keyframeId of input.keyframeIds) {
-    const derivedRel = step4FileRelPath(input.shot, keyframeId);
-    const deleted = await removeOrphanStep4PromptFile(input.projectRoot, derivedRel);
-    if (deleted) {
-      deletedDerivedRelPaths.push(derivedRel);
-    }
-  }
-
-  return syncAfterSourceMutationUnlocked(input.projectRoot, modifiedSourceRelPaths, deletedDerivedRelPaths);
+  // D64 起 Step 4 不再维护单关键帧 .md 文件；删帧后交由 assembleContentTree 刷新发片总单。
+  return syncAfterSourceMutationUnlocked(input.projectRoot, modifiedSourceRelPaths, []);
 }

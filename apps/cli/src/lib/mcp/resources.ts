@@ -19,10 +19,14 @@ function projectHandoffMarkdown(context: McpProjectContext): string {
         ? [shot.sourcePaths.imagePrompt]
         : [];
     const paths = [
-      shot.sourcePaths.storyboard,
-      ...keyframePaths,
-      shot.sourcePaths.videoPrompt
-    ].filter((item) => item.length > 0);
+      ...new Set(
+        [
+          shot.sourcePaths.storyboard,
+          ...keyframePaths,
+          shot.sourcePaths.videoPrompt
+        ].filter((item) => item.length > 0)
+      )
+    ];
     return `- ${shot.id}: ${paths.join(", ")}`;
   });
   return [
@@ -30,9 +34,9 @@ function projectHandoffMarkdown(context: McpProjectContext): string {
     "",
     "使用步骤源文件作为可编辑事实源。",
     "",
-    "- 故事、分镜和画面修改：编辑 `内容/` 下的镜头与分镜源文件（不要手改生成的 `03_分镜脚本/00_内容树索引.md`）。",
-    "- 视觉提示词、关键帧和一致性修改：编辑 `内容/` 下的对应分镜关键帧段落（及 `02_世界设定/` 参考图），再运行 `content assemble` 刷新派生的 `04_图片提示词/` 执行文件；不要直接手改 `04_图片提示词/` 生成文件。",
-    "- 运动、时长和镜头行为修改：编辑 `内容/` 下的镜头与分镜视频提示词段落，再运行 `content assemble` 刷新派生的 `05_视频提示词/` 执行文件；不要直接手改 `05_视频提示词/` 生成文件。",
+    "- 故事、分镜和画面修改：编辑 `03_分镜与镜头/` 下的镜头与分镜源文件（不要手改只读自动生成的 `02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md` 或 `05_视频生成/00_视频发片提示词总单.md`）。",
+    "- 视觉提示词、关键帧和一致性修改：编辑 `03_分镜与镜头/` 下的对应分镜关键帧段落（及 `02_世界设定/<类别>/<对象名>/` 设定与参考图），再运行 `content assemble` 刷新只读总单 `04_关键帧生成/00_图片发片提示词总单.md`。",
+    "- 运动、时长和镜头行为修改：编辑 `03_分镜与镜头/` 下的镜头与分镜视频提示词段落，再运行 `content assemble` 刷新只读总单 `05_视频生成/00_视频发片提示词总单.md`。",
     "- 执行组织：步骤六执行计划文件。",
     "- `_views/obsidian/` 是生成的 Obsidian 观看层；修改源文件后要刷新它。",
     "- `_views/obsidian/04_个人笔记/` 可以存放用户观察，但不能替代步骤文件。",
@@ -130,8 +134,7 @@ export function buildWorkflowStepMcpResources(context: McpProjectContext): McpRe
   const resources: McpResourceDefinition[] = [];
   const usedStepUris = new Set<string>();
   for (const step of context.steps) {
-    // 内容树（内容/）与步骤三共用编号 3：两个步骤各有自己的目录，必须各自拿到唯一地址，
-    // 否则 MCP 客户端会因为重复 URI 直接拒绝启动。
+    // 若某项目配置出现同编号多目录，给后续条目追加目录编码以保证每个 MCP 资源 URI 唯一。
     let uri = `ai-video-workflow://workflow/step/${step.step}`;
     if (usedStepUris.has(uri)) {
       uri = `ai-video-workflow://workflow/step/${step.step}/${encodeURIComponent(step.directory)}`;

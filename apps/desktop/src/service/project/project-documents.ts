@@ -2,7 +2,17 @@ import { lstatSync } from "node:fs";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { CONTENT_INDEX_FILE, STEP0_FILES, STEP6_FILES, STEP7_FILES, STEP_DIR_BY_NUMBER, researchStepEnabled } from "ai-video-workflow/lib/constants";
+import {
+  SETTING_OVERVIEW_REL_PATH,
+  STEP0_FILES,
+  STEP4_PROMPT_SHEET_REL_PATH,
+  STEP5_PROMPT_SHEET_REL_PATH,
+  STEP6_FILES,
+  STEP7_FILES,
+  STEP_DIR_BY_NUMBER,
+  researchStepEnabled,
+} from "ai-video-workflow/lib/constants";
+import { listStep2SettingDocuments } from "ai-video-workflow/lib/setting-models";
 import { readProjectConfig } from "ai-video-workflow/lib/project-config";
 import type { ProjectSnapshot } from "./read-model.js";
 
@@ -22,12 +32,6 @@ const OPTIONAL_PLANNING_FILES = [
   "01_概念策划/00_决策记录.md",
   "01_概念策划/01_自由抽卡沙盒.md",
   "01_概念策划/自由抽卡对比沙盒.md",
-] as const;
-
-const OPTIONAL_SETTINGS_FILES = [
-  "02_世界设定/道具设定.md",
-  "02_世界设定/道具清单.md",
-  "02_世界设定/风格设定.md",
 ] as const;
 
 function optionalFormalFilePresentSync(projectRoot: string, relPath: string): boolean {
@@ -56,13 +60,16 @@ export function documentCandidates(snapshot: ProjectSnapshot, step: ProjectStepI
       if (optionalFormalFilePresentSync(snapshot.projectRoot, relPath)) add(relPath);
     }
   } else if (step === "settings") {
-    add(snapshot.settings.characters.relPath);
-    add(snapshot.settings.scenes.relPath);
-    for (const relPath of OPTIONAL_SETTINGS_FILES) {
-      if (optionalFormalFilePresentSync(snapshot.projectRoot, relPath)) add(relPath);
+    if (optionalFormalFilePresentSync(snapshot.projectRoot, SETTING_OVERVIEW_REL_PATH)) {
+      add(SETTING_OVERVIEW_REL_PATH);
+    }
+    if (snapshot.settings.documents !== undefined) {
+      for (const doc of snapshot.settings.documents) add(doc.relPath);
+    } else {
+      add(snapshot.settings.characters.relPath);
+      add(snapshot.settings.scenes.relPath);
     }
   } else if (step === "storyboard") {
-    fixed(3, [CONTENT_INDEX_FILE]);
     add(snapshot.overviewTables.shotOverview?.relPath);
     add(snapshot.overviewTables.storyboardOverview?.relPath);
     for (const scene of snapshot.scenes) {
@@ -74,9 +81,9 @@ export function documentCandidates(snapshot: ProjectSnapshot, step: ProjectStepI
       for (const storyboard of shot.storyboards) add(storyboard.relPath, shot.shotId);
     }
   } else if (step === "images") {
-    for (const shot of snapshot.shots) for (const relPath of shot.imagePromptFiles) add(relPath, shot.shotId);
+    add(STEP4_PROMPT_SHEET_REL_PATH);
   } else if (step === "videos") {
-    for (const shot of snapshot.shots) add(shot.videoPromptFile ?? undefined, shot.shotId);
+    add(STEP5_PROMPT_SHEET_REL_PATH);
   } else if (step === "production" || step === "delivery") fixed(6, STEP6_FILES);
   else if (step === "publish") fixed(7, STEP7_FILES);
   return [...new Map(candidates.map((candidate) => [candidate.relPath, candidate])).values()];
@@ -165,7 +172,17 @@ export async function readProjectDocuments(snapshot: ProjectSnapshot, step: Proj
   const warnings: string[] = [];
   const projectConfig = step === "planning" ? await readProjectConfig(snapshot.projectRoot).then((result) => result.config).catch(() => null) : null;
   const researchEnabled = projectConfig === null ? undefined : researchStepEnabled(projectConfig);
-  const candidates = documentCandidates(snapshot, step, researchEnabled !== false);
+  let candidates = documentCandidates(snapshot, step, researchEnabled !== false);
+  if (step === "settings") {
+    const liveSettingDocs = await listStep2SettingDocuments(root).catch(() => []);
+    const merged = new Map(candidates.map((item) => [item.relPath, item]));
+    for (const doc of liveSettingDocs) {
+      if (isFormalDocumentPath(doc.relPath) && !merged.has(doc.relPath)) {
+        merged.set(doc.relPath, { relPath: doc.relPath });
+      }
+    }
+    candidates = [...merged.values()];
+  }
   const documents = await readCandidates(root, candidates, warnings);
   return { documents, ...(warnings.length === 0 ? {} : { warnings }), ...(researchEnabled === undefined ? {} : { researchEnabled }) };
 }

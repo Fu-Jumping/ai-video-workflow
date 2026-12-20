@@ -171,11 +171,11 @@ describe("分镜可读字段与整镜介绍", () => {
 describe("内容树：合法空节点", () => {
   test("空场、空组与空镜头都是待补齐，整理不写占位提示词，verify 仍报缺项", async () => {
     const projectRoot = await createContentProject();
-    await write(projectRoot, "内容/场-001/00_场总览.md", "# 场-001 场总览\n\n## 所属镜头组\n\n" + renderAutoBlock("场镜头组表", "| a |\n| --- |") + "\n");
-    await write(projectRoot, "内容/场-001/镜头组-001/00_镜头组总览.md", "# 镜头组-001 镜头组总览\n\n## 所属镜头\n\n" + renderAutoBlock("组镜头表", "| a |\n| --- |") + "\n");
-    await write(projectRoot, "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md", shotText());
-    await write(projectRoot, "内容/场-002/00_场总览.md", "# 场-002 场总览\n\n## 所属镜头组\n\n" + renderAutoBlock("场镜头组表", "| a |\n| --- |") + "\n");
-    await write(projectRoot, "内容/场-001/镜头组-002/00_镜头组总览.md", "# 镜头组-002 镜头组总览\n\n## 所属镜头\n\n" + renderAutoBlock("组镜头表", "| a |\n| --- |") + "\n");
+    await write(projectRoot, "03_分镜与镜头/场-001/00_场总览.md", "# 场-001 场总览\n\n## 所属镜头组\n\n" + renderAutoBlock("场镜头组表", "| a |\n| --- |") + "\n");
+    await write(projectRoot, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md", "# 镜头组-001 镜头组总览\n\n## 所属镜头\n\n" + renderAutoBlock("组镜头表", "| a |\n| --- |") + "\n");
+    await write(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md", shotText());
+    await write(projectRoot, "03_分镜与镜头/场-002/00_场总览.md", "# 场-002 场总览\n\n## 所属镜头组\n\n" + renderAutoBlock("场镜头组表", "| a |\n| --- |") + "\n");
+    await write(projectRoot, "03_分镜与镜头/场-001/镜头组-002/00_镜头组总览.md", "# 镜头组-002 镜头组总览\n\n## 所属镜头\n\n" + renderAutoBlock("组镜头表", "| a |\n| --- |") + "\n");
 
     const tree = await buildContentTree(projectRoot);
     expect(tree.issues.filter((issue) => issue.code === "content-tree-pending")).toHaveLength(3);
@@ -183,7 +183,9 @@ describe("内容树：合法空节点", () => {
 
     const assembled = await assembleContentTree(projectRoot, { force: true });
     expect(assembled.ok).toBe(true);
-    expect(await fs.pathExists(path.join(projectRoot, "05_视频提示词/镜头组-001/镜头-001.md"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "05_视频生成/场-001/镜头组-001/镜头-001.md"))).toBe(false);
+    const step5Sheet = await fs.readFile(path.join(projectRoot, "05_视频生成/00_视频发片提示词总单.md"), "utf8");
+    expect(step5Sheet).not.toContain("shot=shot-001");
 
     const verified = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
     expect(verified.issues.map((issue) => issue.code)).toContain("content-tree-pending");

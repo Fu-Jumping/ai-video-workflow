@@ -168,13 +168,14 @@ describe("agent adapter contract", () => {
     expect(contract.outputs).toEqual(expect.arrayContaining(["MCP resources", "MCP prompts", "read-only MCP tools"]));
     expect(contract.forbiddenWrites).toEqual(
       expect.arrayContaining([
-        "01_概念策划/",
         "00_前期研究/",
+        "01_概念策划/",
         "02_世界设定/",
-        "03_分镜脚本/",
-        "04_图片提示词/",
-        "05_视频提示词/",
+        "03_分镜与镜头/",
+        "04_关键帧生成/",
+        "05_视频生成/",
         "06_执行计划/",
+        "07_发布物料/",
         "_views/obsidian/01_阶段审核/",
         "_views/obsidian/02_按镜头联查/",
         "_views/obsidian/03_审阅工具/",

@@ -13,20 +13,20 @@ const SUMMARY: OpenProjectSummary = {
   formatVersion: 1,
   contentRootExists: true,
   overviewTables: {
-    shotOverview: { relPath: "内容/00_镜头总表.md", exists: true },
-    storyboardOverview: { relPath: "内容/01_分镜总表.md", exists: true },
+    shotOverview: { relPath: "03_分镜与镜头/00_镜头总表.md", exists: true },
+    storyboardOverview: { relPath: "03_分镜与镜头/01_分镜总表.md", exists: true },
   },
   shotCount: 3,
   scenes: [
     {
       sceneId: "scene-001",
-      directoryRelPath: "内容/场-001",
-      overviewRelPath: "内容/场-001/00_场总览.md",
+      directoryRelPath: "03_分镜与镜头/场-001",
+      overviewRelPath: "03_分镜与镜头/场-001/00_场总览.md",
       overviewName: "开市清晨",
       groups: [
         {
           groupId: "group-001",
-          overviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md",
+          overviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
           overviewName: "入场与热气",
           shots: [
             { shotId: "shot-001", displayName: "开场推门", pendingCount: 2 },
@@ -35,19 +35,19 @@ const SUMMARY: OpenProjectSummary = {
         },
         {
           groupId: "group-002",
-          overviewRelPath: "内容/场-001/镜头组-002/00_镜头组总览.md",
+          overviewRelPath: "03_分镜与镜头/场-001/镜头组-002/00_镜头组总览.md",
           shots: [{ shotId: "shot-003", pendingCount: 1 }],
         },
       ],
     },
-    { sceneId: "scene-002", directoryRelPath: "内容/场-002", overviewRelPath: "内容/场-002/00_场总览.md", groups: [] },
+    { sceneId: "scene-002", directoryRelPath: "03_分镜与镜头/场-002", overviewRelPath: "03_分镜与镜头/场-002/00_场总览.md", groups: [] },
   ],
 };
 
 const OVERVIEW: ProjectOverview = {
   projectName: SUMMARY.projectName,
   logline: "一位年轻摊主在云端市集的一日经营与治愈。",
-  currentStep: "04_图片提示词",
+  currentStep: "04_关键帧生成",
   shotCount: 3,
   issues: [{ code: "missing-table-row", message: "镜头 shot-001 未列入镜头总表。" }],
   warnings: ["素材记录「assets/library/关键帧/记录.md」声明的记录版本是 1，本工具按版本 2 解析。"],

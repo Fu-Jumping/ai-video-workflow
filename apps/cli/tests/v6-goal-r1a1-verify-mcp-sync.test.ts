@@ -63,8 +63,8 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
       : `${existingCfg}\nlibtv:\n  image_settings:\n    local_hint: "${fakeLocalPath.replace(/\\/gu, "\\\\")}"\n    short_posix_hint: "/tmp/vault"\n`;
     await fs.writeFile(cfgPath, updatedCfg, "utf8");
 
-    const groupDir = path.join(projectRoot, "内容", "场-001", "镜头组-001");
-    await fs.outputFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
     await fs.outputFile(path.join(groupDir, "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
     await fs.outputFile(
       path.join(groupDir, "镜头-001", "00_镜头-001.md"),
@@ -81,13 +81,13 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
     const ctx = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
     expect(ctx.verificationCommands).toContain("ai-video-workflow verify --project <path> --ide claude-code");
 
-    // A2-08: boundaries & resources & prompts point to 内容/ + content assemble; 边界与交接.md updated MCP row
-    expect(ctx.editBoundaries.story).toContain("内容/");
+    // A2-08: boundaries & resources & prompts point to 03_分镜与镜头/ + content assemble; 边界与交接.md updated MCP row
+    expect(ctx.editBoundaries.story).toContain("03_分镜与镜头/");
     expect(ctx.editBoundaries.image).toContain("content assemble");
     expect(ctx.editBoundaries.motion).toContain("content assemble");
     const resources = buildMcpResources(ctx);
     const handoffRes = resources.find((r) => r.uri === "ai-video-workflow://handoff/project")!;
-    expect(handoffRes.text).toContain("内容/");
+    expect(handoffRes.text).toContain("03_分镜与镜头/");
     expect(handoffRes.text).toContain("content assemble");
     const boundaryDoc = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"), "utf8");
     expect(boundaryDoc).toContain("review_push");
@@ -175,7 +175,7 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
       });
       const promptText = (promptRes.messages[0]?.content as { text?: string })?.text ?? "";
       expect(promptText).toContain("放慢推镜节奏");
-      expect(promptText).toContain("内容/");
+      expect(promptText).toContain("03_分镜与镜头/");
       expect(promptText).toContain("content assemble");
     } finally {
       await client.close();
@@ -204,18 +204,22 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
       "utf8"
     );
 
-    const sceneFile = path.join(projectRoot, "02_世界设定", "场景设定.md");
+    const sceneFile = path.join(projectRoot, "02_世界设定", "场景", "石桥", "00_石桥.md");
     await fs.outputFile(
       sceneFile,
       [
-        "# 场景设定",
-        "",
-        "## 石桥",
+        "# 石桥",
         "- ID：scn-000000000000000000000001",
         "- 需要场景图：是",
         "- 场景图引用：@石桥场景图",
-        "",
-        "## 茶馆",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定", "场景", "茶馆", "00_茶馆.md"),
+      [
+        "# 茶馆",
         "- ID：scn-000000000000000000000002",
         "- 需要场景图：是",
         "- 场景图引用：@茶馆场景图",
@@ -223,8 +227,8 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
       ].join("\n"),
       "utf8"
     );
-    const groupDir = path.join(projectRoot, "内容", "场-001", "镜头组-001");
-    await fs.outputFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
     await fs.outputFile(path.join(groupDir, "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
     const shotFile = path.join(groupDir, "镜头-001.md");
     await fs.outputFile(
@@ -234,7 +238,7 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
         "",
         "- 观看顺序：1",
         "- 目标时长：12 秒",
-        "- 参考来源：场景设定.md",
+        "- 参考来源：00_石桥.md",
         "",
         "<!-- avw:manual:start name=自定义负面约束 -->",
         "- 不得出现现代车辆或柏油路面。",
@@ -280,17 +284,17 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
     expect(verified.issues).toEqual([]);
     expect(verified.ok).toBe(true);
 
-    // Doctor freshness: touch 场景设定.md newer than single-file 镜头-001.md
+    // Doctor freshness: touch 00_石桥.md newer than single-file 镜头-001.md
     const oldMs = new Date(Date.now() - 60_000);
     await fs.utimes(shotFile, oldMs, oldMs);
     const nowMs = new Date();
     await fs.utimes(sceneFile, nowMs, nowMs);
     const freshness = await checkProjectFreshness(projectRoot, { thresholdSeconds: 2 });
-    expect(freshness.staleItems.some((item) => item.downstreamPath === "内容/场-001/镜头组-001/镜头-001.md")).toBe(true);
+    expect(freshness.staleItems.some((item) => item.downstreamPath === "03_分镜与镜头/场-001/镜头组-001/镜头-001.md")).toBe(true);
 
     // Impact: single-file 镜头-001.md appears ONCE (no duplicates)
     const impact = await analyzeImpact(projectRoot, "石桥");
-    const matchingSingleFile = impact.matches.filter((m) => m.relPath === "内容/场-001/镜头组-001/镜头-001.md");
+    const matchingSingleFile = impact.matches.filter((m) => m.relPath === "03_分镜与镜头/场-001/镜头组-001/镜头-001.md");
     expect(matchingSingleFile).toHaveLength(1);
   });
 
@@ -306,11 +310,9 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
       startFrom: "script"
     });
     await fs.outputFile(
-      path.join(projectRoot, "02_世界设定", "角色设定.md"),
+      path.join(projectRoot, "02_世界设定", "角色", "老陈", "00_老陈.md"),
       [
-        "# 角色设定",
-        "",
-        "## 老陈",
+        "# 老陈",
         "- ID：chr-000000000000000000000001",
         "- 主角色：是",
         "- 三视图引用：@老陈三视图",
@@ -319,27 +321,44 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
       "utf8"
     );
 
-    // Step 5 文件使用 V6 实体引用（9 个槽位 > 默认上限 8）+ 含老陈台词但缺口音提醒词
-    const v6Step5 = [
-      "# 镜头-001 视频提示词",
-      "",
-      "## 元信息",
-      "- 关键帧文件：无独立关键帧",
-      "",
-      "## 平台执行设置",
-      "| 项目 | 值 |",
-      "| --- | --- |",
-      "| 参考素材 | [@老陈](ref:chr-000000000000000000000001)、[@甲](ref:scn-000000000000000000000001)、[@乙](ref:scn-000000000000000000000002)、[@丙](ref:prop-000000000000000000000001)、[@丁](ref:prop-000000000000000000000002)、[@戊](ref:prop-000000000000000000000003)、[@己](ref:prop-000000000000000000000004)、[@庚](ref:prop-000000000000000000000005)、[@辛](ref:sty-000000000000000000000001) |",
-      "",
-      "## 可复制提示词",
-      "```text",
-      "镜头1：老陈站在门前开口说道：“快进屋吧。”；无配乐、无字幕。",
-      "```"
-    ].join("\n");
-    await fs.outputFile(path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001", "镜头-001.md"), v6Step5, "utf8");
+    // Step 3 内容树使用 V6 实体引用（9 个槽位 > 默认上限 8）+ 含老陈台词但缺口音提醒词
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
+    const shotDir = path.join(groupDir, "镜头-001");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001：测试\n", "utf8");
+    await fs.outputFile(path.join(groupDir, "00_镜头组总览.md"), "# 镜头组-001：测试\n", "utf8");
+    await fs.outputFile(
+      path.join(shotDir, "00_镜头-001.md"),
+      [
+        "# 镜头-001：方言与槽位检查",
+        "",
+        "- 观看顺序：1",
+        "- 目标时长：10 秒",
+        "",
+        "<!-- avw:manual:start name=视频提示词前段 -->",
+        "参考 [@老陈](ref:chr-000000000000000000000001)、[@甲](ref:scn-000000000000000000000001)、[@乙](ref:scn-000000000000000000000002)、[@丙](ref:prop-000000000000000000000001)、[@丁](ref:prop-000000000000000000000002)、[@戊](ref:prop-000000000000000000000003)、[@己](ref:prop-000000000000000000000004)、[@庚](ref:prop-000000000000000000000005)、[@辛](ref:sty-000000000000000000000001)。",
+        "<!-- avw:manual:end name=视频提示词前段 -->"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(shotDir, "分镜-01.md"),
+      [
+        "# 分镜-01：老陈开口",
+        "## 一、本段正文（画面与动作）",
+        "- 画面与动作：老陈站在门前开口说话。",
+        "## 二、关键帧",
+        "无。",
+        "## 三、视频提示词片段",
+        "```text",
+        "镜头1：老陈站在门前开口说道：“快进屋吧。”；无配乐、无字幕。",
+        "```"
+      ].join("\n"),
+      "utf8"
+    );
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
 
     // 放一个已迁移的旧版 Step 4 文件（带罗盘词，但 已迁移/ 中已有同名快照）-> 必须跳过
-    const legacyRel = "04_图片提示词/镜头组-001/镜头-099-关键帧-01.md";
+    const legacyRel = "04_关键帧生成/镜头组-001/镜头-099-关键帧-01.md";
     const legacyBody = "# 旧版\n\n## 可复制提示词\n\n```text\n朝东面看去的旧草稿。\n```\n";
     await fs.outputFile(path.join(projectRoot, ...legacyRel.split("/")), legacyBody, "utf8");
     await fs.outputFile(path.join(projectRoot, "已迁移", ...legacyRel.split("/")), legacyBody, "utf8");
@@ -380,9 +399,9 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
 
     // 2) max_shot_seconds: 15 rejects 20s with shot-duration-exceeded (platform cap 15s) and 35s with invalid-shot-duration (30s creative cap); --step 1/2 do not leak Step 3+ errors
     await fs.writeFile(cfgPath, baseCfg.replace("default: seedance", "default: seedance\n    max_shot_seconds: 15"), "utf8");
-    const groupDir = path.join(projectRoot, "内容", "场-001", "镜头组-001");
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
     const shotDir = path.join(groupDir, "镜头-001");
-    await fs.outputFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
     await fs.outputFile(path.join(groupDir, "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
     await fs.outputFile(
       path.join(shotDir, "00_镜头-001.md"),
@@ -418,14 +437,14 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
 
     // Assemble then corrupt Step 5 execution file so Step 5 is stale while Step 4 is fresh
     await assembleContentTree(projectRoot, { force: true });
-    const step4Abs = path.join(projectRoot, "04_图片提示词", "场-001", "镜头组-001", "镜头-001-关键帧-01.md");
-    const step5Abs = path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001", "镜头-001.md");
+    const step4Abs = path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md");
+    const step5Abs = path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md");
 
     // Put `--v 8.2 --ar 16:9 --style raw --stylize 1500` on ONE line + `--q 2` in Step 4 to verify both regex fixes
     const step4Orig = await fs.readFile(step4Abs, "utf8");
     const patchedStep4 = step4Orig.replace(
-      /## 平台执行参数[\s\S]*?(?=\n## |$)/u,
-      "## 平台执行参数\n\n- 平台：midjourney\n- 参数：--v 8.2 --ar 16:9 --style raw --stylize 1500 --q 2\n"
+      /#### 平台执行参数[\s\S]*?(?=\n#### |$)/u,
+      "#### 平台执行参数\n\n- 平台：midjourney\n- 参数：--v 8.2 --ar 16:9 --style raw --stylize 1500 --q 2\n"
     );
     await fs.writeFile(step4Abs, patchedStep4, "utf8");
 
@@ -458,7 +477,7 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
     expect(step3Res.issues.some((i) => i.code === "invalid-shot-duration" || i.code === "shot-duration-exceeded")).toBe(false);
 
     const step4Res = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video", step: 4 });
-    expect(step4Res.issues.some((i) => i.code === "content-execution-stale" && i.path?.startsWith("05_视频提示词"))).toBe(false);
+    expect(step4Res.issues.some((i) => i.code === "content-execution-stale" && i.path?.startsWith("05_视频生成"))).toBe(false);
   });
 
   test("A2-18: built CLI `doctor --project <path> --freshness` works without --ide", async () => {
@@ -570,11 +589,9 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
 
     const charId = "chr-000000000000000000000099";
     await fs.outputFile(
-      path.join(projectRoot, "02_世界设定", "角色设定.md"),
+      path.join(projectRoot, "02_世界设定", "角色", "林青", "00_林青.md"),
       [
-        "# 角色设定",
-        "",
-        "## 林青",
+        "# 林青",
         `- ID：${charId}`,
         "- 主角色：是",
         "- 三视图引用：@林青三视图",
@@ -584,9 +601,9 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
       "utf8"
     );
 
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
-    await fs.outputFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
-    await fs.outputFile(path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
     await fs.outputFile(path.join(shotDir, "00_镜头-001.md"), "# 镜头 001：晨茶\n\n- 观看顺序：1\n- 目标时长：10 秒\n", "utf8");
     // 分镜中只写别名与 V6 ref:<id>，不含关键词“青瓷茶盏”
     await fs.outputFile(
@@ -606,17 +623,17 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
 
     // 放噪音文件到 _媒体、_衔接帧、00_前期研究 raw、已迁移快照对应的旧文件 -> 全部应忽略
     await fs.outputFile(path.join(projectRoot, "02_世界设定", "_媒体", "noise.md"), "青瓷茶盏\n", "utf8");
-    await fs.outputFile(path.join(projectRoot, "05_视频提示词", "_衔接帧", "noise.md"), "青瓷茶盏\n", "utf8");
+    await fs.outputFile(path.join(projectRoot, "05_视频生成", "_衔接帧", "noise.md"), "青瓷茶盏\n", "utf8");
     await fs.outputFile(path.join(projectRoot, "00_前期研究", "_资料库", "SRC-0001", "raw", "raw.md"), "青瓷茶盏\n", "utf8");
     const migratedLegacy = "03_分镜脚本/镜头组-001/镜头-099.md";
     await fs.outputFile(path.join(projectRoot, ...migratedLegacy.split("/")), "青瓷茶盏\n", "utf8");
     await fs.outputFile(path.join(projectRoot, "已迁移", ...migratedLegacy.split("/")), "青瓷茶盏\n", "utf8");
 
     const result = await analyzeImpact(projectRoot, "青瓷茶盏");
-    expect(result.matches.map((m) => m.relPath)).toEqual(["02_世界设定/角色设定.md"]);
+    expect(result.matches.map((m) => m.relPath)).toEqual(["02_世界设定/角色/林青/00_林青.md"]);
     const reviewPaths = result.reviewCandidates.map((r) => r.relPath);
-    expect(reviewPaths).toContain("内容/场-001/镜头组-001/镜头-001/分镜-01.md");
-    expect(reviewPaths).toContain("05_视频提示词/场-001/镜头组-001/镜头-001.md");
+    expect(reviewPaths).toContain("03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md");
+    expect(reviewPaths).toContain("05_视频生成/00_视频发片提示词总单.md#shot-001");
     expect(reviewPaths.some((p) => p.includes("_媒体") || p.includes("_衔接帧") || p.includes("/raw/") || p === migratedLegacy)).toBe(false);
   });
 

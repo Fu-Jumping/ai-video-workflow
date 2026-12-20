@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 
+import { assembleContentTree } from "../src/lib/content-assemble.js";
 import {
   addDeviation,
   modeSuppressesIssue,
@@ -33,13 +34,15 @@ async function createSyncedProject(root: string, ide: Ide = "codex"): Promise<st
   return projectRoot;
 }
 
+const missingCharacterRelPath = "02_世界设定/角色/测试角色/00_测试角色.md";
+
 async function seedMissingCharacterTriView(projectRoot: string): Promise<void> {
+  const filePath = path.join(projectRoot, ...missingCharacterRelPath.split("/"));
+  await fs.ensureDir(path.dirname(filePath));
   await fs.writeFile(
-    path.join(projectRoot, "02_世界设定", "角色设定.md"),
+    filePath,
     [
-      "# 角色设定",
-      "",
-      "## 测试角色",
+      "# 测试角色",
       "",
       "- ID：chr-000000000000000000000009",
       "- 主角色：是",
@@ -47,6 +50,7 @@ async function seedMissingCharacterTriView(projectRoot: string): Promise<void> {
     ].join("\n"),
     "utf8"
   );
+  await assembleContentTree(projectRoot, { force: true, skipBackup: true });
 }
 
 afterEach(async () => {
@@ -69,7 +73,7 @@ describe("workflow deviation registry", () => {
 
     await addDeviation(projectRoot, {
       rule: "missing-character-triview",
-      scope: "02_世界设定/角色设定.md",
+      scope: missingCharacterRelPath,
       reason: "scene-basis"
     });
 
@@ -94,7 +98,7 @@ describe("workflow deviation registry", () => {
 
     await addDeviation(projectRoot, {
       rule: "missing-character-triview",
-      scope: "02_世界设定/场景设定.md",
+      scope: "02_世界设定/场景/测试场景/00_测试场景.md",
       reason: "wrong file"
     });
 
@@ -110,7 +114,7 @@ describe("workflow deviation registry", () => {
 
     await addDeviation(projectRoot, {
       rule: "missing-scene-reference-image",
-      scope: "02_世界设定/场景设定.md#大漠",
+      scope: "02_世界设定/场景/大漠/00_大漠.md#大漠",
       reason: "scene-basis"
     });
 
@@ -118,10 +122,10 @@ describe("workflow deviation registry", () => {
     expect(listed.deviations).toHaveLength(1);
     expect(listed.deviations[0]).toMatchObject({
       rule: "missing-scene-reference-image",
-      scope: "02_世界设定/场景设定.md#大漠"
+      scope: "02_世界设定/场景/大漠/00_大漠.md#大漠"
     });
 
-    await removeDeviation(projectRoot, "missing-scene-reference-image", "02_世界设定/场景设定.md#大漠");
+    await removeDeviation(projectRoot, "missing-scene-reference-image", "02_世界设定/场景/大漠/00_大漠.md#大漠");
     const afterRemove = await readDeviations(projectRoot);
     expect(afterRemove.deviations).toHaveLength(0);
   });

@@ -12,7 +12,7 @@ The recommended production layout is:
 
 ```text
 project/
-├─ 00_前期研究/ ... 07_发布物料/   # research mode (with 内容/ as storyboard/prompt source of truth)
+├─ 00_前期研究/ ... 07_发布物料/   # research mode (with 03_分镜与镜头/ as storyboard/prompt source of truth)
 └─ _views/
    └─ obsidian/
       ├─ 00_开始审阅/
@@ -76,7 +76,7 @@ Starting in v0.3.6, release hardening treats real-vault QA as an explicit gate. 
 
 Generated view-layer control pages, stage review pages, single-shot pages, agent handoff pages, and templates use explicit numbered headings, such as `## 1. 打开路线`, `## 2. 审核顺序`, `## 5. 视频提示词`, and `### 4.1 单镜头检查`. The numbering supports Obsidian outlines, scanning, and handoff anchors. Projected Step-file bodies under `01_阶段审核/` still preserve source Markdown headings and are not automatically renumbered.
 
-Projected pages under `01_阶段审核/` rewrite source-relative links that can be mapped to project Step Markdown files into vault-internal links. For example, `../../04_图片提示词/场-001_<场名>/镜头组-001_<组名>/镜头-002-关键帧-01.md` from a Step 3 shot-group file points to the real projected file under `01_阶段审核/04_图片提示词/场-001_<场名>/镜头组-001_<组名>/...`, so Obsidian does not try to create a missing path when users click it. Obsidian wiki links that target Markdown notes use native targets without the `.md` suffix; Canvas and Base links still keep their `.canvas` / `.base` extensions. Project process media now lives in each step's `_媒体/`, but the `05_素材审阅/_素材` asset copies in the view vault are a separate projection whose layout and behavior are unchanged.
+Projected pages under `01_阶段审核/` rewrite source-relative links that can be mapped to project Step Markdown files into vault-internal links. For example, `../04_关键帧生成/00_图片发片提示词总单.md` from `06_执行计划/00_执行计划.md` points to the real projected file under `01_阶段审核/04_关键帧生成/00_图片发片提示词总单.md`, so Obsidian does not try to create a missing path when users click it. Obsidian wiki links that target Markdown notes use native targets without the `.md` suffix; Canvas and Base links still keep their `.canvas` / `.base` extensions. Project process media lives directly inside matching entity or 3-level shot directories (no `_媒体/` wrapper), while the `05_素材审阅/_素材` asset copies in the view vault are a separate projection whose layout and behavior are unchanged.
 
 `verify-obsidian` also checks these navigation surfaces: Markdown and wiki links must resolve to existing vault files; `#` anchors on Markdown links must land on a real heading; `#` anchors on Base embeds must land on a real view; Canvas file nodes and edge endpoints must resolve; optional `.obsidian` UI suggestions must point at real vault files.
 

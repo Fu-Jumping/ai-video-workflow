@@ -108,9 +108,9 @@ MCP adapter 不能写入：
 - `00_前期研究/`（启用 Step 0 时）
 - `01_概念策划/`
 - `02_世界设定/`
-- `03_分镜脚本/`
-- `04_图片提示词/`
-- `05_视频提示词/`
+- `03_分镜与镜头/`
+- `04_关键帧生成/`
+- `05_视频生成/`
 - `06_执行计划/`
 - `07_发布物料/`
 - `_views/obsidian/` 下的生成 Obsidian 投影目录，包括 `00_开始审阅/`、`01_阶段审核/`、`02_按镜头联查/`、`03_审阅工具/` 和 `投影清单.json`
@@ -182,8 +182,8 @@ server 只绑定一个项目路径。每个项目单独启动一个 server。
 
 如果某个镜头没有出现在 MCP resources 中：
 
-- 内容树项目（`content.format_version: 1`）：确认该镜头在 `内容/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/` 下有 `00_镜头-NNN.md` 与 `分镜-NN.md`，并已运行 `ai-video-workflow content assemble --project <project-path>` 生成 04/05 执行文件
-- 仅历史旧格式项目（缺 `content.format_version`）：确认该镜头在 `03_分镜脚本/` 下有 Markdown 文件且链接到 Step 4 与 Step 5
+- D64 结构项目（`content.format_version: 1`）：确认该镜头在 `03_分镜与镜头/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/` 下有 `00_镜头-NNN[_短标题].md` 与 `分镜-NN.md`，并已运行 `ai-video-workflow content assemble --project <project-path>` 刷新 `00_设定总表.md`、`完整视频提示词预览` 与 04/05 顶层发片总单
+- 仅历史旧格式项目（缺 `content.format_version`）：确认该镜头在旧 `03_分镜脚本/` 下有 Markdown 文件且链接到旧 Step 4 与 Step 5
 - 重新运行 `mcp-context` 并检查 `shots` 数组
 
 如果 verification 报错：

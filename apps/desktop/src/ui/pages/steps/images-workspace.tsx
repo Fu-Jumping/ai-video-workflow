@@ -778,7 +778,7 @@ export function ImagesWorkspace({
   useEffect(() => {
     if (!dirty || !draft) return;
     saveHotExitStash(stashKey, { assembledPrompt: draft.assembledPrompt });
-    return registerUnsavedSource(stashKey, `第 4 步关键帧提示词（${activeShotId}）`);
+    return registerUnsavedSource(stashKey, `第 4 步关键帧生成（${activeShotId}）`);
   }, [dirty, draft, stashKey, activeShotId]);
 
   // 三级目录树：场 → 镜头组 → 镜头
@@ -1626,7 +1626,7 @@ export function ImagesWorkspace({
             >
               {isLeftVisible ? <PanelLeftClose size={14} aria-hidden /> : <PanelLeftOpen size={14} aria-hidden />}
             </button>
-            <h2 className="toolbar-section-title">第 4 步 图片</h2>
+            <h2 className="toolbar-section-title">第 4 步 关键帧生成</h2>
             <span className="m4-toolbar-meta">0 / 0 镜</span>
           </div>
           <div className="ws-toolbar-right">
@@ -1804,7 +1804,7 @@ export function ImagesWorkspace({
           >
             {isLeftVisible ? <PanelLeftClose size={14} aria-hidden /> : <PanelLeftOpen size={14} aria-hidden />}
           </button>
-          <h2 className="toolbar-section-title">第 4 步 图片</h2>
+          <h2 className="toolbar-section-title">第 4 步 关键帧生成</h2>
           <span className="m4-toolbar-meta">{`${readyShotCount} / ${keyframeShots.length} 镜`}</span>
           {!isZeroKeyframeShot && (
             <span className={syncBadge.tone} data-testid="step4-sync-badge">
@@ -2515,7 +2515,7 @@ export function ImagesWorkspace({
                       onClick={() => {
                         const live = buildLiveStep4CopyPayload(workspace, activeKf, draft);
                         const textToCopy = formatExternalAiRepairCopyText({
-                          stepLabel: "第 4 步关键帧图片提示词",
+                          stepLabel: "第 4 步关键帧生成",
                           shotLabel: `镜头-${activeShotNo} 关键帧 ${activeKf.no}`,
                           relPath: activeKf.relPath,
                           currentPrompt: live.promptText,
@@ -2900,7 +2900,15 @@ export function ImagesWorkspace({
                   <details className="m4-tech-details">
                     <summary className="cursor-pointer text-xs text-[var(--wb-ink-2)]">文件信息</summary>
                     <div className="mt-1.5 flex flex-col gap-1 break-all font-mono text-[11px] text-[var(--wb-ink-3)]">
-                      <div>{`文件：${activeKf.relPath}`}</div>
+                      <div>
+                        {activeKf.relPath.replace(/\\/gu, "/").split("#", 1)[0] === "04_关键帧生成/00_图片发片提示词总单.md"
+                          ? `总单：${activeKf.relPath}（只读汇总）`
+                          : `文件：${activeKf.relPath}`}
+                      </div>
+                      {activeKf.mediaDirRelPath ? <div>{`素材目录：${activeKf.mediaDirRelPath}`}</div> : null}
+                      {activeKf.relPath.replace(/\\/gu, "/").split("#", 1)[0] === "04_关键帧生成/00_图片发片提示词总单.md" ? (
+                        <div>来源：请编辑 03_分镜与镜头/ 或在本工作台调整</div>
+                      ) : null}
                       <div>{`模型：${draft.modelKey || "默认"}`}</div>
                       {lastSnapshotRelPath ? <div>{`备份：${lastSnapshotRelPath}`}</div> : null}
                     </div>

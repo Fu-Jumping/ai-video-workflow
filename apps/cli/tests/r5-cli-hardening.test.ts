@@ -82,7 +82,7 @@ async function createVerifiedContentProject(
 }
 
 async function seedStandardShot(projectRoot: string, shotNum = "001"): Promise<void> {
-  const sceneDir = path.join(projectRoot, "内容", "场-001");
+  const sceneDir = path.join(projectRoot, "03_分镜与镜头", "场-001");
   const groupDir = path.join(sceneDir, "镜头组-001");
   const shotDir = path.join(groupDir, `镜头-${shotNum}`);
   await fs.ensureDir(shotDir);
@@ -488,7 +488,7 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
   test("P1-5, P1-6, P1-7, P1-9, P1-11: 内容树镜头组总览、平铺单文件镜头、verify 检查、shot-007a 顺序与 shot-graph 组描述", async () => {
     const projectRoot = await createVerifiedContentProject({ singleFileShot: true });
     await seedStandardShot(projectRoot, "001");
-    const groupDir = path.join(projectRoot, "内容", "场-001", "镜头组-001");
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
     await fs.writeFile(
       path.join(groupDir, "镜头-007a.md"),
       [
@@ -526,7 +526,7 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     // P1-6 scan
     const scanned = await scanProjectForObsidian(projectRoot);
     const flatShotFile = scanned.find(
-      (file) => file.sourcePath.startsWith("内容/") && file.sourcePath.endsWith("/镜头-007a.md")
+      (file) => file.sourcePath.startsWith("03_分镜与镜头/") && file.sourcePath.endsWith("/镜头-007a.md")
     );
     expect(flatShotFile?.sourceKind).toBe("storyboard");
     expect(flatShotFile?.shotId).toBe("shot-007a");
@@ -547,7 +547,7 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
 
     // P1-9: shot-007a frontmatter 保留 镜头顺序: 7
     const flatNote = await fs.readFile(
-      path.join(outRoot, "01_阶段审核", "内容", "场-001", "镜头组-001", "镜头-007a.md"),
+      path.join(outRoot, "01_阶段审核", "03_分镜与镜头", "场-001", "镜头组-001", "镜头-007a.md"),
       "utf8"
     );
     expect(flatNote).toMatch(/镜头顺序:\s*7\b/u);
@@ -648,7 +648,7 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
   test("P1-10: buildContentTree 与 renderSceneGroupTable 对混合目录/平铺镜头按 shotSortKey 排序", async () => {
     const projectRoot = await createVerifiedContentProject({ singleFileShot: true });
     await seedStandardShot(projectRoot, "010");
-    const groupDir = path.join(projectRoot, "内容", "场-001", "镜头组-001");
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
     await fs.writeFile(path.join(groupDir, "镜头-002.md"), "# 镜头 002：二号\n\n## 分镜-01\n- **景别与视角**：远景。\n", "utf8");
     await fs.writeFile(path.join(groupDir, "镜头-007a.md"), "# 镜头 007a：插镜\n\n## 分镜-01\n- **景别与视角**：特写。\n", "utf8");
 
@@ -725,7 +725,7 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
 
     const projectRoot = await createVerifiedContentProject();
     await seedStandardShot(projectRoot, "001");
-    const sbPath = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const sbPath = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const originalSbContent = await fs.readFile(sbPath, "utf8");
     await fs.writeFile(
       sbPath,
@@ -751,7 +751,7 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     await fs.writeFile(sbPath, originalSbContent, "utf8");
 
     // prompt-linter 忽略围栏内标题
-    const step4Path = path.join(projectRoot, "04_图片提示词", "镜头组-001", "镜头-001-关键帧-01.md");
+    const step4Path = path.join(projectRoot, "04_关键帧生成", "镜头组-001", "镜头-001-关键帧-01.md");
     await fs.ensureDir(path.dirname(step4Path));
     await fs.writeFile(
       step4Path,

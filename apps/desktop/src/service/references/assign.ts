@@ -4,8 +4,10 @@
 // - 挂载到镜头参考槽位（Step 5 / 自由创作台）：绑定 mountedSha256 快照隔离。
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { buildContentTree } from "ai-video-workflow/lib/content-tree";
 import {
   canonicalMediaObjectId,
+  deriveProcessMediaDirectory,
   describeMediaFile,
   formatMediaCandidate,
   formatMediaVersion,
@@ -142,16 +144,26 @@ export async function assignReferenceToTarget(
 
     const adoptedInfo = await withProjectWriteLock(projectRoot, async () => {
       const previous = await readMediaRecord(projectRoot, identity);
+      const tree = await buildContentTree(projectRoot).catch(() => null);
+      const shot = tree?.shots.find((entry) => canonicalMediaObjectId(entry.shotId) === canonicalShot);
+      const targetDirRel =
+        shot && shot.sceneDirectoryName && shot.groupDirectoryName && shot.directoryName
+          ? deriveProcessMediaDirectory({
+              category: "keyframe",
+              sceneDirectory: shot.sceneDirectoryName,
+              groupDirectory: shot.groupDirectoryName,
+              shotDirectory: shot.directoryName,
+            }).replaceAll("\\", "/")
+          : mediaLibraryDirectory(canonicalShot).replaceAll("\\", "/");
       const maxVersion = (previous?.candidates ?? []).reduce((m, c) => Math.max(m, c.version), 0);
       const version = maxVersion + 1;
       const candidateNumber = 1;
       const fileName = `${canonicalShot}_${purpose}_${formatMediaVersion(version)}_${formatMediaCandidate(candidateNumber)}${ext}`;
-      const libDirRel = mediaLibraryDirectory(canonicalShot);
-      const relPosix = `${libDirRel}/${fileName}`.replaceAll("\\", "/");
-      const libDirAbs = path.resolve(projectRoot, libDirRel);
-      const targetAbs = path.resolve(libDirAbs, fileName);
-      const relInsideLib = path.relative(libDirAbs, targetAbs);
-      if (relInsideLib === "" || relInsideLib === ".." || relInsideLib.startsWith(`..${path.sep}`) || path.isAbsolute(relInsideLib)) {
+      const relPosix = `${targetDirRel}/${fileName}`.replaceAll("\\", "/");
+      const targetDirAbs = path.resolve(projectRoot, ...targetDirRel.split("/"));
+      const targetAbs = path.resolve(targetDirAbs, fileName);
+      const relInsideDir = path.relative(targetDirAbs, targetAbs);
+      if (relInsideDir === "" || relInsideDir === ".." || relInsideDir.startsWith(`..${path.sep}`) || path.isAbsolute(relInsideDir)) {
         throw new Error("直设关键帧目标路径越界，已拒绝写入。");
       }
       await atomicWriteFile(targetAbs, imageBytes, { mediaKind: format, allowedRoot: projectRoot });
@@ -166,6 +178,7 @@ export async function assignReferenceToTarget(
           version,
           candidate: candidateNumber,
           fileName,
+          mediaDir: targetDirRel,
           relativePath: relPosix,
           platformStatus: "completed",
           downloadStatus: "downloaded",
@@ -177,7 +190,10 @@ export async function assignReferenceToTarget(
         },
       ];
       const record: MediaRecord = {
-        identity,
+        identity: {
+          ...(previous?.identity ?? identity),
+          mediaDir: targetDirRel,
+        },
         displayName: previous?.displayName ?? `${canonicalShot}·${purpose}`,
         source: previous?.source ?? "imported",
         currentSelection: fileName,

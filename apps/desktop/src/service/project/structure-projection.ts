@@ -1,4 +1,4 @@
-import { cp, lstat, mkdir, mkdtemp, readFile, rm, unlink } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
@@ -18,17 +18,49 @@ async function readOptional(root: string, relPath: string): Promise<string | nul
   }
 }
 
+const SKIP_BINARY_MEDIA_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif",
+  ".bmp",
+  ".mp4",
+  ".mov",
+  ".webm",
+  ".mkv",
+  ".avi",
+  ".wav",
+  ".mp3",
+  ".flac",
+]);
+
+async function copyEntryIntoStage(from: string, to: string): Promise<void> {
+  const info = await lstat(from);
+  if (!info.isFile() && !info.isDirectory()) {
+    throw new Error("结构相关目录含符号链接或特殊文件，拒绝复制进预览沙盒。");
+  }
+  if (info.isDirectory()) {
+    await mkdir(to, { recursive: true });
+    for (const entry of await readdir(from)) {
+      await copyEntryIntoStage(path.join(from, entry), path.join(to, entry));
+    }
+    return;
+  }
+  await mkdir(path.dirname(to), { recursive: true });
+  if (SKIP_BINARY_MEDIA_EXTENSIONS.has(path.extname(from).toLowerCase())) {
+    await writeFile(to, "");
+    return;
+  }
+  await copyFile(from, to);
+}
+
 async function copyIfExists(root: string, stage: string, relPath: string): Promise<void> {
   const from = await structureStorePath(root, relPath);
   try { await lstat(from); }
   catch (error) { if ((error as { code?: string }).code === "ENOENT") return; throw error; }
   const target = path.join(stage, relPath);
-  await mkdir(path.dirname(target), { recursive: true });
-  await cp(from, target, { recursive: true, filter: async (candidate) => {
-    const info = await lstat(candidate);
-    if (!info.isFile() && !info.isDirectory()) throw new Error("结构相关目录含符号链接或特殊文件，拒绝复制进预览沙盒。");
-    return true;
-  } });
+  await copyEntryIntoStage(from, target);
 }
 
 export async function projectStructureFiles(root: string, primary: StructureFileChange[]): Promise<StructureFileChange[]> {
@@ -41,7 +73,18 @@ export async function projectStructureFiles(root: string, primary: StructureFile
   }
   const stage = await mkdtemp(path.join(tmpdir(), "avw-structure-preview-"));
   try {
-    for (const relPath of ["project.config.yaml", "02_世界设定", "内容", "03_分镜脚本", "04_图片提示词", "05_视频提示词", "06_执行计划", "素材记录", "outputs", "素材库"]) {
+    for (const relPath of [
+      "project.config.yaml",
+      "02_世界设定",
+      "03_分镜与镜头",
+      "04_关键帧生成",
+      "05_视频生成",
+      "06_执行计划",
+      "素材记录",
+      "outputs",
+      "assets",
+      ".avw/shot-overrides.json",
+    ]) {
       await copyIfExists(root, stage, relPath);
     }
     for (const change of primary) {

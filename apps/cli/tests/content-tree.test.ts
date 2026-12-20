@@ -103,14 +103,14 @@ function replaceAutoBlockBody(content: string, name: string, body: string): stri
   return content.slice(0, index.start) + head + NL + body + NL + content.slice(index.end);
 }
 
-/** 删掉「## 可复制提示词」小节里的代码块，保留小节标题。 */
+/** 删掉「## 可复制提示词」或「#### 可复制提示词」小节里的代码块，保留小节标题。 */
 function dropCopyableFence(content: string): string {
-  const heading = "## 可复制提示词";
-  const headingAt = content.indexOf(heading);
-  if (headingAt < 0) return content;
-  const afterHeading = headingAt + heading.length;
-  const nextHeadingAt = content.indexOf(NL + "## ", afterHeading);
-  const end = nextHeadingAt < 0 ? content.length : nextHeadingAt;
+  const match = content.match(/^#{2,4}\s*可复制提示词\s*$/mu);
+  if (!match || match.index === undefined) return content;
+  const afterHeading = match.index + match[0].length;
+  const rest = content.slice(afterHeading);
+  const nextBoundary = rest.search(/\n(?:#{2,4}\s+|<!--\s*avw:dispatch:end)/u);
+  const end = nextBoundary < 0 ? content.length : afterHeading + nextBoundary;
   const section = content.slice(afterHeading, end);
   const fenceAt = section.indexOf(FENCE);
   if (fenceAt < 0) return content;
@@ -118,6 +118,12 @@ function dropCopyableFence(content: string): string {
   if (closeAt < 0) return content;
   const replaced = section.slice(0, fenceAt) + "（这里没有代码块）" + section.slice(closeAt + (NL + FENCE).length);
   return content.slice(0, afterHeading) + replaced + content.slice(end);
+}
+
+function dispatchSection(sheetContent: string, shotId: string, keyframeId?: string): string {
+  const kfPattern = keyframeId ? `[^>]*\\bkeyframe=${keyframeId}(?:\\s|-->)` : "";
+  const re = new RegExp(`<!--\\s*avw:dispatch:start\\b[^>]*\\bshot=${shotId}(?:\\s|-->)${kfPattern}[\\s\\S]*?<!--\\s*avw:dispatch:end\\s*-->`, "u");
+  return sheetContent.match(re)?.[0] ?? "";
 }
 
 /* ------------------------------ 夹具 ------------------------------ */
@@ -219,14 +225,14 @@ function shotOverviewContent(displayName: string, watchOrder: number): string {
 async function seedScene(projectRoot: string, sceneDir = "场-001", groupDirs: string[] = ["镜头组-001"]): Promise<void> {
   await writeFile(
     projectRoot,
-    "内容/" + sceneDir + "/00_场总览.md",
+    "03_分镜与镜头/" + sceneDir + "/00_场总览.md",
     "# " + sceneDir + " 场总览\n\n## 这一场讲什么\n\n雾塔门前。\n\n## 所属镜头组\n\n" +
       renderAutoBlock("场镜头组表", "| a |\n| --- |") + "\n"
   );
   for (const groupDir of groupDirs) {
     await writeFile(
       projectRoot,
-      "内容/" + sceneDir + "/" + groupDir + "/00_镜头组总览.md",
+      "03_分镜与镜头/" + sceneDir + "/" + groupDir + "/00_镜头组总览.md",
       "# " + groupDir + " 镜头组总览\n\n## 这一组讲什么\n\n开场。\n\n## 所属镜头\n\n" +
         renderAutoBlock("组镜头表", "| a |\n| --- |") + "\n"
     );
@@ -246,7 +252,7 @@ async function seedShot(projectRoot: string, options: ShotOptions): Promise<stri
   const sceneDir = options.sceneDir ?? "场-001";
   const groupDir = options.groupDir ?? "镜头组-001";
   const shotDir = options.shotDir ?? "镜头-001";
-  const directory = "内容/" + sceneDir + "/" + groupDir + "/" + shotDir;
+  const directory = "03_分镜与镜头/" + sceneDir + "/" + groupDir + "/" + shotDir;
   await writeFile(
     projectRoot,
     directory + "/00_" + shotDir + ".md",
@@ -307,8 +313,9 @@ async function seedHumanNumberedMedia(projectRoot: string): Promise<void> {
   await writeFile(projectRoot, mediaRecordPath(videoIdentity), renderMediaRecord(videoRecord));
 }
 
-const SHOT_OVERVIEW = "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md";
-const STEP5_FILE = "05_视频提示词/场-001/镜头组-001/镜头-001.md";
+const SHOT_OVERVIEW = "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md";
+const STEP4_SHEET = "04_关键帧生成/00_图片发片提示词总单.md";
+const STEP5_SHEET = "05_视频生成/00_视频发片提示词总单.md";
 
 /* ------------------------------ 用例 ------------------------------ */
 
@@ -520,9 +527,9 @@ describe("内容树：格式版本判定与拦截", () => {
     expect(resolution.issues).toEqual([]);
   });
 
-  test("声明了新格式但没有 内容/ 目录报 content-tree-missing", async () => {
+  test("声明了新格式但没有 03_分镜与镜头/ 目录报 content-tree-missing", async () => {
     const projectRoot = await createContentProject();
-    await fs.remove(path.join(projectRoot, "内容"));
+    await fs.remove(path.join(projectRoot, "03_分镜与镜头"));
 
     const verified = await verify(projectRoot);
     expect(codesOf(verified.issues)).toContain("content-tree-missing");
@@ -545,7 +552,7 @@ describe("内容树：稳定身份", () => {
     ]);
 
     // 整组挪到另一个镜头组：身份来自「类别+编号」，与所在组、顺序无关。
-    const moved = "内容/场-001/镜头组-002/镜头-001";
+    const moved = "03_分镜与镜头/场-001/镜头组-002/镜头-001";
     await fs.move(path.join(projectRoot, directory), path.join(projectRoot, moved));
 
     const after = await buildContentTree(projectRoot);
@@ -662,8 +669,8 @@ describe("内容树：汇总与执行文件一致性", () => {
     await seedShot(projectRoot, { segments: [{}] });
     await assemble(projectRoot);
 
-    const step5 = await readFile(projectRoot, STEP5_FILE);
-    await writeFile(projectRoot, STEP5_FILE, step5.replace("停步抬头", "手改执行文件"));
+    const step5 = await readFile(projectRoot, STEP5_SHEET);
+    await writeFile(projectRoot, STEP5_SHEET, step5.replace("停步抬头", "手改执行文件"));
 
     const verified = await verify(projectRoot);
     expect(codesOf(verified.issues)).toContain("content-execution-stale");
@@ -675,10 +682,10 @@ describe("内容树：汇总与执行文件一致性", () => {
     await seedShot(projectRoot, { segments: [{}] });
     await assemble(projectRoot);
 
-    const step5 = await readFile(projectRoot, STEP5_FILE);
+    const step5 = await readFile(projectRoot, STEP5_SHEET);
     const broken = dropCopyableFence(step5);
     expect(broken).not.toBe(step5);
-    await writeFile(projectRoot, STEP5_FILE, broken);
+    await writeFile(projectRoot, STEP5_SHEET, broken);
 
     const verified = await verify(projectRoot);
     expect(codesOf(verified.issues)).toContain("content-summary-execution-mismatch");
@@ -693,7 +700,7 @@ describe("内容树：执行文件整份新鲜度与素材诊断", () => {
     await assemble(projectRoot);
     expect(codesOf((await checkContentConsistency(projectRoot)).issues)).toEqual([]);
 
-    // 只改正文（人物与位置进 04 执行文件的「主体状态」），提示词与汇总都没动：
+    // 只改正文（人物与位置进 04 发片总单的「主体状态」），提示词与汇总都没动：
     // 提示词级比对发现不了，整份新鲜度检查必须能发现。
     const storyboardPath = directory + "/分镜-01.md";
     await writeFile(
@@ -704,9 +711,9 @@ describe("内容树：执行文件整份新鲜度与素材诊断", () => {
 
     const checked = await checkContentConsistency(projectRoot);
     const stalePaths = checked.issues.filter((issue) => issue.code === "content-execution-stale").map((issue) => issue.path);
-    expect(stalePaths).toContain(STEP5_FILE);
-    // 04 的「主体状态」来自该行、05 的正文指纹也来自正文：两份执行文件都要报。
-    expect(stalePaths.some((path) => path!.startsWith("04_图片提示词/"))).toBe(true);
+    expect(stalePaths).toContain(STEP5_SHEET);
+    // 04 的「主体状态」来自该行、05 的正文指纹也来自正文：两份总单都要报。
+    expect(stalePaths).toContain(STEP4_SHEET);
 
     const verified = await verify(projectRoot);
     expect(codesOf(verified.issues)).toContain("content-execution-stale");
@@ -794,11 +801,11 @@ describe("内容树：执行文件整份新鲜度与素材诊断", () => {
 
     const result = await assemble(projectRoot);
     expect(result.issues).toEqual([]);
-    const step5 = await readFile(projectRoot, STEP5_FILE);
+    const step5 = dispatchSection(await readFile(projectRoot, STEP5_SHEET), "shot-001");
     expect(step5).toContain("素材状态：已选用");
     expect(step5).not.toContain("下载了但尚未选用");
 
-    const overview = await readFile(projectRoot, "内容/00_镜头总表.md");
+    const overview = await readFile(projectRoot, "03_分镜与镜头/00_镜头总表.md");
     const row = overview.split("\n").find((line) => line.startsWith("| ") && line.includes("镜头-001"));
     expect(row).toContain("| 已选用 |");
   });
@@ -852,8 +859,8 @@ describe("内容树：执行文件整份新鲜度与素材诊断", () => {
 
     const checked = await checkContentConsistency(projectRoot);
     const stalePaths = checked.issues.filter((issue) => issue.code === "content-execution-stale").map((issue) => issue.path);
-    expect(stalePaths).toContain(STEP5_FILE);
-    const step5 = await readFile(projectRoot, STEP5_FILE);
+    expect(stalePaths).toContain(STEP5_SHEET);
+    const step5 = dispatchSection(await readFile(projectRoot, STEP5_SHEET), "shot-001");
     expect(step5).toContain("正文指纹：");
   });
 
@@ -870,17 +877,17 @@ describe("内容树：执行文件整份新鲜度与素材诊断", () => {
     });
     await assemble(projectRoot);
 
-    const step4Path = "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md";
-    const first = await readFile(projectRoot, step4Path);
+    const first = await readFile(projectRoot, STEP4_SHEET);
+    const kfSection = dispatchSection(first, "shot-001", "keyframe-01");
     // 顺序断言只看「参考资产」小节：提示词全文里罗婆婆本来就先出现，但分镜视频提示词片段中的 @场景三视图 先于关键帧提示词提取。
-    const assetsSection = first.slice(first.indexOf("## 参考资产"));
+    const assetsSection = kfSection.slice(kfSection.indexOf("#### 参考资产与目标存放目录"));
     expect(assetsSection.indexOf("@场景三视图")).toBeGreaterThan(-1);
     expect(assetsSection.indexOf("@场景三视图")).toBeLessThan(assetsSection.indexOf("@罗婆婆三视图"));
 
     // 第二次整理必须不再有变化：自动区块是渲染输出，不能反过来改变素材顺序。
     const again = await assemble(projectRoot);
     expect(again.changes.every((change) => change.kind === "unchanged")).toBe(true);
-    expect(await readFile(projectRoot, step4Path)).toBe(first);
+    expect(await readFile(projectRoot, STEP4_SHEET)).toBe(first);
   });
 });
 
@@ -896,9 +903,9 @@ describe("内容树：assemble 写盘逐项报告与只读处理", () => {
     await writeFile(projectRoot, storyboardPath, (await readFile(projectRoot, storyboardPath)).replace("停步抬头", "转身离开"));
     await assemble(projectRoot);
 
-    // 上一轮失败留下的现场：目标执行文件与备份都带只读位。
-    const backupPath = path.join(".tmp", "content-backup", STEP5_FILE);
-    for (const relPath of [STEP5_FILE, backupPath]) {
+    // 上一轮失败留下的现场：目标发片总单与备份都带只读位。
+    const backupPath = path.join(".tmp", "content-backup", STEP5_SHEET);
+    for (const relPath of [STEP5_SHEET, backupPath]) {
       await fs.chmod(path.join(projectRoot, relPath), 0o444);
     }
     try {
@@ -907,14 +914,14 @@ describe("内容树：assemble 写盘逐项报告与只读处理", () => {
       const result = await assembleContentTree(projectRoot, { force: true });
       expect(result.writeFailures).toEqual([]);
       expect(result.ok).toBe(true);
-      const step5 = await readFile(projectRoot, STEP5_FILE);
+      const step5 = await readFile(projectRoot, STEP5_SHEET);
       expect(step5).toContain("推门张望");
 
       // 再跑一次幂等：不再有变化。
       const again = await assembleContentTree(projectRoot, { force: true });
       expect(again.changes.every((change) => change.kind === "unchanged")).toBe(true);
     } finally {
-      for (const relPath of [STEP5_FILE, backupPath]) {
+      for (const relPath of [STEP5_SHEET, backupPath]) {
         await fs.chmod(path.join(projectRoot, relPath), 0o644);
       }
     }
@@ -926,10 +933,10 @@ describe("内容树：assemble 写盘逐项报告与只读处理", () => {
     const directory = await seedShot(projectRoot, { segments: [{ keyframes: [{ number: 1, mappedSegment: 1 }] }] });
     await assemble(projectRoot);
 
-    // 把 05 的镜头组目录变成一个同名文件：这一项写不进去，其他项不受牵连。
-    const groupDir = path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001");
-    await fs.remove(groupDir);
-    await fs.writeFile(groupDir, "占位", "utf8");
+    // 把 05 的视频目录替换成同名文件：这一项写不进去，其他项不受牵连。
+    const step5DirAbs = path.join(projectRoot, "05_视频生成");
+    await fs.remove(step5DirAbs);
+    await fs.writeFile(step5DirAbs, "占位", "utf8");
     try {
       const storyboardPath = directory + "/分镜-01.md";
       await writeFile(
@@ -939,19 +946,17 @@ describe("内容树：assemble 写盘逐项报告与只读处理", () => {
       );
 
       const result = await assembleContentTree(projectRoot, { force: true });
-      expect(result.writeFailures.map((failure) => failure.relPath)).toEqual([STEP5_FILE]);
+      expect(result.writeFailures.map((failure) => failure.relPath)).toEqual([STEP5_SHEET]);
       expect(result.ok).toBe(false);
       const summary = renderAssembleSummary(result);
       expect(summary).toContain("未写 1 个");
-      expect(summary).toContain("x " + STEP5_FILE);
-      // 其余执行文件照常刷新：04 的主体状态所在行没变，但素材状态行与提示词都在，检查它的哈希刷新即可。
-      const indexContent = await readFile(projectRoot, "03_分镜脚本/00_内容树索引.md");
-      expect(indexContent.length).toBeGreaterThan(0);
-      const checked = await checkContentConsistency(projectRoot);
-      const stalePaths = checked.issues.filter((issue) => issue.code === "content-execution-stale").map((issue) => issue.path);
-      expect(stalePaths).toContain(STEP5_FILE);
+      expect(summary).toContain("x " + STEP5_SHEET);
+      // 其余生成文件照常刷新。
+      const settingOverview = await readFile(projectRoot, "02_世界设定/00_设定总表.md");
+      expect(settingOverview.length).toBeGreaterThan(0);
+      expect(await readFile(projectRoot, STEP4_SHEET)).toContain("阿岚");
     } finally {
-      await fs.remove(groupDir);
+      await fs.remove(step5DirAbs);
     }
   });
 });
@@ -966,12 +971,12 @@ describe("内容树：人读编号素材记录", () => {
     const result = await assemble(projectRoot);
     expect(result.issues).toEqual([]);
 
-    const step4 = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
+    const step4 = dispatchSection(await readFile(projectRoot, STEP4_SHEET), "shot-001", "keyframe-01");
     expect(step4).toContain("素材状态：已选用");
-    const step5 = await readFile(projectRoot, STEP5_FILE);
+    const step5 = dispatchSection(await readFile(projectRoot, STEP5_SHEET), "shot-001");
     expect(step5).toContain("素材状态：已选用");
 
-    const overview = await readFile(projectRoot, "内容/00_镜头总表.md");
+    const overview = await readFile(projectRoot, "03_分镜与镜头/00_镜头总表.md");
     const row = overview.split("\n").find((line) => line.startsWith("| ") && line.includes("镜头-001"));
     expect(row, "镜头总表里有这个镜头的一行").toBeDefined();
     expect(row).toContain("1 张（已选用）");
@@ -979,25 +984,25 @@ describe("内容树：人读编号素材记录", () => {
     expect(row).not.toContain("未生成");
   });
 
-  test("缺少 05 执行文件时报出的路径使用镜头组中文目录", async () => {
+  test("缺少 05 视频发片提示词总单时按 D64 总单路径报缺失", async () => {
     const projectRoot = await createContentProject();
     await seedScene(projectRoot);
     await seedShot(projectRoot, { segments: [{}] });
     await assemble(projectRoot);
-    await fs.remove(path.join(projectRoot, STEP5_FILE));
+    await fs.remove(path.join(projectRoot, STEP5_SHEET));
 
     const verified = await verify(projectRoot);
     const missing = verified.issues.filter(
-      (issue) => issue.code === "content-execution-stale" && issue.message.includes("缺少 05 执行文件")
+      (issue) => issue.code === "content-execution-stale" && issue.message.includes("00_视频发片提示词总单.md")
     );
     expect(missing).toHaveLength(1);
-    expect(missing[0]!.path).toBe(STEP5_FILE);
+    expect(missing[0]!.path).toBe(`${STEP5_SHEET}#shot-001`);
     expect(verified.issues.filter((issue) => issue.path?.includes("group-001"))).toEqual([]);
   });
 });
 
 describe("内容树：人读位置使用中文编号", () => {
-  test("镜头总表、场总览、索引与 04/05 元信息显示 场-001 / 镜头组-001 / 镜头-001", async () => {
+  test("镜头总表、场总览与 04/05 总单元信息显示 场-001 / 镜头组-001 / 镜头-001，且不生成 00_内容树索引.md", async () => {
     const projectRoot = await createContentProject();
     await seedScene(projectRoot);
     await seedShot(projectRoot, { segments: [{ keyframes: [{ number: 1, mappedSegment: 1 }] }] });
@@ -1005,34 +1010,33 @@ describe("内容树：人读位置使用中文编号", () => {
     const result = await assemble(projectRoot);
     expect(result.issues).toEqual([]);
 
-    const shotOverview = await readFile(projectRoot, "内容/00_镜头总表.md");
+    const shotOverview = await readFile(projectRoot, "03_分镜与镜头/00_镜头总表.md");
     expect(shotOverview).toContain("| 场-001 / 镜头组-001 |");
     expect(shotOverview).not.toContain("scene-001");
     expect(shotOverview).not.toContain("group-001");
 
-    const sceneOverview = await readFile(projectRoot, "内容/场-001/00_场总览.md");
+    const sceneOverview = await readFile(projectRoot, "03_分镜与镜头/场-001/00_场总览.md");
     expect(sceneOverview).toContain("| 镜头组-001 |");
     expect(sceneOverview).not.toContain("group-001");
 
-    const index = await readFile(projectRoot, "03_分镜脚本/00_内容树索引.md");
-    expect(index).toContain("### 场-001");
-    expect(index).toContain("- [镜头组-001](");
-    expect(index).not.toContain("镜头组 镜头组-001");
-    expect(index).not.toContain("scene-001");
-    expect(index).not.toContain("group-001");
+    expect(await fs.pathExists(path.join(projectRoot, "03_分镜脚本/00_内容树索引.md"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "03_分镜与镜头/00_内容树索引.md"))).toBe(false);
 
-    const step4 = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
+    const shotSummary = await readFile(projectRoot, SHOT_OVERVIEW);
+    expect(shotSummary).toContain("<!-- avw:auto:start name=完整视频提示词预览 -->");
+
+    const step4 = dispatchSection(await readFile(projectRoot, STEP4_SHEET), "shot-001", "keyframe-01");
     expect(step4).toContain("- 镜头组：镜头组-001");
     expect(step4).toContain("- 镜头编号：镜头-001");
-    expect(step4).not.toContain("group-001");
-    expect(step4).not.toContain("shot-001");
+    expect(step4).toContain("目标图片存放目录：`04_关键帧生成/场-001/镜头组-001/镜头-001/`");
+    expect(step4).not.toContain("_媒体");
 
-    const step5 = await readFile(projectRoot, STEP5_FILE);
+    const step5 = dispatchSection(await readFile(projectRoot, STEP5_SHEET), "shot-001");
     expect(step5).toContain("- 镜头组：镜头组-001");
     expect(step5).toContain("- 镜头编号：镜头-001");
     expect(step5).toContain("- 场景事件范围：场-001 / 镜头组-001");
-    expect(step5).not.toContain("group-001");
-    expect(step5).not.toContain("shot-001");
+    expect(step5).toContain("目标视频存放目录：`05_视频生成/场-001/镜头组-001/镜头-001/`");
+    expect(step5).not.toContain("_媒体");
   });
 
   test("删掉场总览后重新整理，新建文件 H1 是「场-001 场总览」", async () => {
@@ -1040,12 +1044,12 @@ describe("内容树：人读位置使用中文编号", () => {
     await seedScene(projectRoot);
     await seedShot(projectRoot, { segments: [{}] });
     await assemble(projectRoot);
-    await fs.remove(path.join(projectRoot, "内容/场-001/00_场总览.md"));
+    await fs.remove(path.join(projectRoot, "03_分镜与镜头/场-001/00_场总览.md"));
 
     const result = await assemble(projectRoot);
     expect(result.issues).toEqual([]);
 
-    const sceneOverview = await readFile(projectRoot, "内容/场-001/00_场总览.md");
+    const sceneOverview = await readFile(projectRoot, "03_分镜与镜头/场-001/00_场总览.md");
     expect(sceneOverview.split("\n")[0]).toBe("# 场-001 场总览");
     expect(sceneOverview).not.toContain("scene-001");
     expect(sceneOverview).toContain("| 镜头组-001 |");
@@ -1109,7 +1113,7 @@ describe("内容树：空文件与半文件", () => {
     const projectRoot = await createContentProject();
     await seedScene(projectRoot);
     await seedShot(projectRoot, { segments: [{}] });
-    await fs.remove(path.join(projectRoot, "内容/场-001/00_场总览.md"));
+    await fs.remove(path.join(projectRoot, "03_分镜与镜头/场-001/00_场总览.md"));
 
     const tree = await buildContentTree(projectRoot);
     expect(codesOf(tree.issues)).toContain("content-tree-incomplete");
@@ -1138,14 +1142,15 @@ describe("内容树：镜内关键帧编号唯一（J1）", () => {
     expect(duplicates[0]!.message).toContain("分镜-02");
     expect(duplicates[0]!.message).toContain("整镜连续");
 
-    // 整理：输出冲突并整份不写，不静默按其中一份渲染写入。
+    // 整理：输出冲突并跳过争用关键帧，不写入发片总单或单帧文件。
     const result = await assembleContentTree(projectRoot, { force: true });
     const conflicts = result.issues.filter((issue) => issue.message.includes("关键帧声明争用"));
     expect(conflicts).toHaveLength(1);
-    expect(conflicts[0]!.path).toBe("04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
-    expect(await fs.pathExists(path.join(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md"))).toBe(false);
-    // 其余文件照常生成。
-    expect(await fs.pathExists(path.join(projectRoot, STEP5_FILE))).toBe(true);
+    expect(conflicts[0]!.path).toBe("04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01");
+    expect(await fs.pathExists(path.join(projectRoot, "04_关键帧生成/场-001/镜头组-001/镜头-001-关键帧-01.md"))).toBe(false);
+    expect(await readFile(projectRoot, STEP4_SHEET)).not.toContain("shot=shot-001 keyframe=keyframe-01");
+    // 其余分段照常生成。
+    expect(await readFile(projectRoot, STEP5_SHEET)).toContain("shot=shot-001");
 
     // check 同样给出冲突输出。
     const check = await checkContentConsistency(projectRoot);
@@ -1181,9 +1186,9 @@ describe("content check 恢复指引（I1）", () => {
     await seedShot(projectRoot, { segments: [{}] });
     await assembleContentTree(projectRoot, { force: true });
 
-    // 手改 05 执行文件：删掉可复制提示词代码块。
-    const step5 = await readFile(projectRoot, STEP5_FILE);
-    await writeFile(projectRoot, STEP5_FILE, dropCopyableFence(step5));
+    // 手改 05 视频发片提示词总单：删掉可复制提示词代码块。
+    const step5 = await readFile(projectRoot, STEP5_SHEET);
+    await writeFile(projectRoot, STEP5_SHEET, dropCopyableFence(step5));
 
     const check = await checkContentConsistency(projectRoot);
     const mismatch = check.issues.filter((issue) => issue.code === "content-summary-execution-mismatch");
@@ -1222,7 +1227,7 @@ describe("内容树：CRLF 分镜项目 verify 与 check 双绿（J8）", () => 
     // 模拟旧项目迁移保留的 CRLF 内容：分镜文件的视频提示词代码块内行尾带回车符（\r），
     // 拼装正文因此保留回车符，而 verify 取 05 小节时把它规范成 LF（J8 的现场形态）。
     // 整文件 CRLF 会连小节解析一起失败，属 J9，另行登记。
-    const storyboardPath = path.join(projectRoot, "内容/场-001/镜头组-001/镜头-001/分镜-01.md");
+    const storyboardPath = path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md");
     const firstLine = "第一行：中景正面，主体停步抬头。";
     const raw = await fs.readFile(storyboardPath, "utf8");
     expect(raw).toContain(firstLine);
@@ -1249,7 +1254,7 @@ describe("内容树：整文件 CRLF 分镜项目解析与 verify 双绿（J9）
     // 分镜文件整体转为 CRLF 行尾：Windows 编辑器保存或 autocrlf 检出的典型形态。
     // 修复前（J9）：小节标题行尾带回车符导致 splitSections 一个小节都认不出，
     // verify 连报三条 content-identity-invalid（缺本段正文/关键帧/视频提示词）。
-    const storyboardPath = path.join(projectRoot, "内容/场-001/镜头组-001/镜头-001/分镜-01.md");
+    const storyboardPath = path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md");
     const raw = await fs.readFile(storyboardPath, "utf8");
     await fs.writeFile(storyboardPath, raw.split("\n").join("\r\n"), "utf8");
     const rewritten = await fs.readFile(storyboardPath, "utf8");
@@ -1296,7 +1301,7 @@ describe("midjourney 平台执行参数口径（J3）", () => {
     await seedShot(projectRoot, { segments: [{ keyframes: [{ number: 1, mappedSegment: 1 }] }] });
     await assembleContentTree(projectRoot, { force: true });
 
-    const step4 = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
+    const step4 = dispatchSection(await readFile(projectRoot, STEP4_SHEET), "shot-001", "keyframe-01");
     expect(step4).toContain("| 图片平台 | midjourney |");
     expect(step4).toContain("| 平台显示名 | Midjourney |");
   });
@@ -1304,7 +1309,7 @@ describe("midjourney 平台执行参数口径（J3）", () => {
   test("midjourney 项目 assemble 后 verify 通过（不再报 missing-step4-platform-execution-setting）", async () => {
     const projectRoot = await createMidjourneyProject();
     await seedScene(projectRoot);
-    const directory = "内容/场-001/镜头组-001/镜头-001";
+    const directory = "03_分镜与镜头/场-001/镜头组-001/镜头-001";
     await writeFile(projectRoot, directory + "/00_镜头-001.md", shotOverviewContent("雾塔门前", 1));
     await writeFile(
       projectRoot,
@@ -1358,7 +1363,7 @@ describe("midjourney 平台执行参数口径（J3）", () => {
     await seedShot(projectRoot, { segments: [{ keyframes: [{ number: 1, mappedSegment: 1 }] }] });
     await assembleContentTree(projectRoot, { force: true });
 
-    const step4 = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
+    const step4 = dispatchSection(await readFile(projectRoot, STEP4_SHEET), "shot-001", "keyframe-01");
     expect(step4).toContain("| 图片平台 | GPT Image 2（LibTV） |");
     expect(step4).toContain("gpt-image-2");
     expect(step4).not.toContain("midjourney");
@@ -1374,7 +1379,7 @@ describe("midjourney 平台执行参数口径（J3）", () => {
     await writeFile(projectRoot, "project.config.yaml", updatedConfig);
 
     await seedScene(projectRoot);
-    const directory = "内容/场-001/镜头组-001/镜头-001";
+    const directory = "03_分镜与镜头/场-001/镜头组-001/镜头-001";
     await writeFile(projectRoot, directory + "/00_镜头-001.md", shotOverviewContent("雾塔门前", 1));
     await writeFile(
       projectRoot,
@@ -1416,12 +1421,11 @@ describe("midjourney 平台执行参数口径（J3）", () => {
     const result = await assembleContentTree(projectRoot, { force: true });
     expect(result.issues).toEqual([]);
 
-    const step4 = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
+    const step4 = dispatchSection(await readFile(projectRoot, STEP4_SHEET), "shot-001", "keyframe-01");
     expect(step4).toContain("| 画幅参数 | --ar 21:9 |");
     expect(step4).toContain("--v 8.2 --ar 21:9 --style raw --stylize 200");
 
-    const step5Rel = "05_视频提示词/场-001/镜头组-001/镜头-001.md";
-    const step5 = await readFile(projectRoot, step5Rel);
+    const step5 = await readFile(projectRoot, STEP5_SHEET);
     expect(step5).toContain("| 执行模型 | Seedance 2.5 |");
     expect(step5).toContain("| 画幅 | 21:9 |");
 
@@ -1429,29 +1433,29 @@ describe("midjourney 平台执行参数口径（J3）", () => {
     expect(verified.issues).toEqual([]);
     expect(verified.ok).toBe(true);
 
-    // 若把 05 文件手改回旧模型名 Seedance 2.0，则显式配置了 Seedance 2.5 的项目应报 missing-step5-platform-execution-setting
-    await writeFile(projectRoot, step5Rel, step5.replace("| 执行模型 | Seedance 2.5 |", "| 执行模型 | Seedance 2.0 |"));
+    // 若把 05 总单手改回旧模型名 Seedance 2.0，则显式配置了 Seedance 2.5 的项目应报 missing-step5-platform-execution-setting
+    await writeFile(projectRoot, STEP5_SHEET, step5.replace("| 执行模型 | Seedance 2.5 |", "| 执行模型 | Seedance 2.0 |"));
     const tampered = await verify(projectRoot);
     expect(codesOf(tampered.issues)).toContain("missing-step5-platform-execution-setting");
   });
 
-  test("Step 2 道具清单声明 @名称道具图 后，04/05 自动收录道具参考且未声明道具会被 verify 拦截", async () => {
+  test("Step 2 道具实体声明 @名称道具图 后，04/05 自动收录道具参考且未声明道具会被 verify 拦截", async () => {
     const projectRoot = await createContentProject();
     await writeFile(
       projectRoot,
-      "02_世界设定/角色设定.md",
-      ["# 角色设定", "", "## 阿岚", "- 主角色：是", "- 三视图：@阿岚三视图", ""].join("\n")
+      "02_世界设定/角色/阿岚/00_阿岚.md",
+      ["# 阿岚", "- 主角色：是", "- 三视图：@阿岚三视图", ""].join("\n")
     );
     await writeFile(
       projectRoot,
-      "02_世界设定/场景设定.md",
-      ["# 场景设定", "", "## 雾塔", "- 需要场景图：是", "- 场景图：@雾塔场景图", ""].join("\n")
+      "02_世界设定/场景/雾塔/00_雾塔.md",
+      ["# 雾塔", "- 需要场景图：是", "- 场景图：@雾塔场景图", ""].join("\n")
     );
     await writeFile(
       projectRoot,
-      "02_世界设定/道具清单.md",
+      "02_世界设定/道具/旧手机与纸箱/00_旧手机与纸箱.md",
       [
-        "# 道具清单",
+        "# 旧手机与纸箱",
         "",
         "| 编号 | 道具名 | 引用口径 |",
         "| --- | --- | --- |",
@@ -1460,7 +1464,7 @@ describe("midjourney 平台执行参数口径（J3）", () => {
       ].join("\n")
     );
     await seedScene(projectRoot);
-    const directory = "内容/场-001/镜头组-001/镜头-001";
+    const directory = "03_分镜与镜头/场-001/镜头组-001/镜头-001";
     await writeFile(
       projectRoot,
       directory + "/00_镜头-001.md",
@@ -1502,10 +1506,10 @@ describe("midjourney 平台执行参数口径（J3）", () => {
     const assembled = await assembleContentTree(projectRoot, { force: true });
     expect(assembled.issues).toEqual([]);
 
-    const step4 = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
+    const step4 = dispatchSection(await readFile(projectRoot, STEP4_SHEET), "shot-001", "keyframe-01");
     expect(step4).toContain("- @旧手机与纸箱道具图");
 
-    const step5 = await readFile(projectRoot, "05_视频提示词/场-001/镜头组-001/镜头-001.md");
+    const step5 = dispatchSection(await readFile(projectRoot, STEP5_SHEET), "shot-001");
     expect(step5).toContain("@旧手机与纸箱道具图");
     expect(step5).toContain("旧手机与纸箱道具图、镜头-001 关键帧 01");
 
@@ -1526,42 +1530,38 @@ describe("midjourney 平台执行参数口径（J3）", () => {
 
   test("一图一标记子视角绑定：Step 2 多角度场景/装束映射到具体图片，04 按分镜过滤参考图、05 汇总全镜", async () => {
     const projectRoot = await createContentProject();
-    await writeFile(projectRoot, "02_世界设定/_媒体/角色/阿岚_冬装.jpg", "fake-jpg");
-    await writeFile(projectRoot, "02_世界设定/_媒体/场景/雾塔_北侧大门.jpg", "fake-jpg");
-    await writeFile(projectRoot, "02_世界设定/_媒体/场景/雾塔_南侧台阶.jpg", "fake-jpg");
+    await writeFile(projectRoot, "02_世界设定/角色/阿岚/阿岚_冬装.jpg", "fake-jpg");
+    await writeFile(projectRoot, "02_世界设定/场景/雾塔/雾塔_北侧大门.jpg", "fake-jpg");
+    await writeFile(projectRoot, "02_世界设定/场景/雾塔/雾塔_南侧台阶.jpg", "fake-jpg");
 
     await writeFile(
       projectRoot,
-      "02_世界设定/角色设定.md",
+      "02_世界设定/角色/阿岚/00_阿岚.md",
       [
-        "# 角色设定",
-        "",
-        "## 阿岚",
+        "# 阿岚",
         "",
         "- 主角色：是",
         "- 三视图引用：@阿岚三视图",
         "- 具体定装：",
-        "  - @阿岚_冬装三视图 → [阿岚_冬装.jpg](_媒体/角色/阿岚_冬装.jpg)"
+        "  - @阿岚_冬装三视图 → [阿岚_冬装.jpg](阿岚_冬装.jpg)"
       ].join("\n")
     );
     await writeFile(
       projectRoot,
-      "02_世界设定/场景设定.md",
+      "02_世界设定/场景/雾塔/00_雾塔.md",
       [
-        "# 场景设定",
-        "",
-        "## 雾塔",
+        "# 雾塔",
         "",
         "- 需要场景图：是",
         "- 场景图引用：@雾塔场景图",
         "- 多角度参考图：",
-        "  - @雾塔_北侧大门场景图 → [雾塔_北侧大门.jpg](_媒体/场景/雾塔_北侧大门.jpg)",
-        "  - @雾塔_南侧台阶场景图 → [雾塔_南侧台阶.jpg](_媒体/场景/雾塔_南侧台阶.jpg)"
+        "  - @雾塔_北侧大门场景图 → [雾塔_北侧大门.jpg](雾塔_北侧大门.jpg)",
+        "  - @雾塔_南侧台阶场景图 → [雾塔_南侧台阶.jpg](雾塔_南侧台阶.jpg)"
       ].join("\n")
     );
 
     await seedScene(projectRoot);
-    const directory = "内容/场-001/镜头组-001/镜头-001";
+    const directory = "03_分镜与镜头/场-001/镜头组-001/镜头-001";
     await writeFile(
       projectRoot,
       directory + "/00_镜头-001.md",
@@ -1632,18 +1632,19 @@ describe("midjourney 平台执行参数口径（J3）", () => {
     const assembled = await assembleContentTree(projectRoot, { force: true });
     expect(assembled.issues).toEqual([]);
 
-    const kf1 = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
-    expect(kf1).toContain("- @阿岚_冬装三视图（[阿岚_冬装.jpg](../../../02_世界设定/_媒体/角色/阿岚_冬装.jpg)）");
-    expect(kf1).toContain("- @雾塔_北侧大门场景图（[雾塔_北侧大门.jpg](../../../02_世界设定/_媒体/场景/雾塔_北侧大门.jpg)）");
+    const step4Sheet = await readFile(projectRoot, STEP4_SHEET);
+    const kf1 = dispatchSection(step4Sheet, "shot-001", "keyframe-01");
+    expect(kf1).toContain("- @阿岚_冬装三视图（[阿岚_冬装.jpg](../02_世界设定/角色/阿岚/阿岚_冬装.jpg)）");
+    expect(kf1).toContain("- @雾塔_北侧大门场景图（[雾塔_北侧大门.jpg](../02_世界设定/场景/雾塔/雾塔_北侧大门.jpg)）");
     expect(kf1).not.toContain("@雾塔_南侧台阶场景图");
 
-    const kf2 = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-02.md");
-    expect(kf2).toContain("- @雾塔_南侧台阶场景图（[雾塔_南侧台阶.jpg](../../../02_世界设定/_媒体/场景/雾塔_南侧台阶.jpg)）");
+    const kf2 = dispatchSection(step4Sheet, "shot-001", "keyframe-02");
+    expect(kf2).toContain("- @雾塔_南侧台阶场景图（[雾塔_南侧台阶.jpg](../02_世界设定/场景/雾塔/雾塔_南侧台阶.jpg)）");
     expect(kf2).not.toContain("@雾塔_北侧大门场景图");
 
-    const step5 = await readFile(projectRoot, "05_视频提示词/场-001/镜头组-001/镜头-001.md");
-    expect(step5).toContain("- @雾塔_北侧大门场景图：[雾塔_北侧大门.jpg](../../../02_世界设定/_媒体/场景/雾塔_北侧大门.jpg)");
-    expect(step5).toContain("- @雾塔_南侧台阶场景图：[雾塔_南侧台阶.jpg](../../../02_世界设定/_媒体/场景/雾塔_南侧台阶.jpg)");
+    const step5 = dispatchSection(await readFile(projectRoot, STEP5_SHEET), "shot-001");
+    expect(step5).toContain("- @雾塔_北侧大门场景图：[雾塔_北侧大门.jpg](../02_世界设定/场景/雾塔/雾塔_北侧大门.jpg)");
+    expect(step5).toContain("- @雾塔_南侧台阶场景图：[雾塔_南侧台阶.jpg](../02_世界设定/场景/雾塔/雾塔_南侧台阶.jpg)");
 
     const verified = await verify(projectRoot);
     expect(verified.issues).toEqual([]);
@@ -1652,25 +1653,23 @@ describe("midjourney 平台执行参数口径（J3）", () => {
 
   test("支持 @...参考图 预留槽位说明，并在截图文件落盘后自动切换为可点击文件链接", async () => {
     const projectRoot = await createContentProject();
-    await writeFile(projectRoot, "02_世界设定/_媒体/场景/卧室_白天南面.jpg", "fake-jpg");
+    await writeFile(projectRoot, "02_世界设定/场景/卧室/卧室_白天南面.jpg", "fake-jpg");
     await writeFile(
       projectRoot,
-      "02_世界设定/场景设定.md",
+      "02_世界设定/场景/卧室/00_卧室.md",
       [
-        "# 场景设定",
-        "",
-        "## 卧室",
+        "# 卧室",
         "",
         "- 需要场景图：是",
         "- 场景图引用：@卧室场景图",
         "- 已入库候选：",
-        "  - @卧室_白天南面场景图 → [卧室_白天南面.jpg](_媒体/场景/卧室_白天南面.jpg)",
-        "  - @镜头001尾帧_同帧参考图 → 预留槽位：待镜头-001视频生成后截取尾帧存入 `02_世界设定/_媒体/场景/卧室_镜头001尾帧_同帧参考图.png` 作首帧构图参考"
+        "  - @卧室_白天南面场景图 → [卧室_白天南面.jpg](卧室_白天南面.jpg)",
+        "  - @镜头001尾帧_同帧参考图 → 预留槽位：待镜头-001视频生成后截取尾帧存入 `02_世界设定/场景/卧室/卧室_镜头001尾帧_同帧参考图.png` 作首帧构图参考"
       ].join("\n")
     );
 
     await seedScene(projectRoot);
-    const directory = "内容/场-001/镜头组-001/镜头-001";
+    const directory = "03_分镜与镜头/场-001/镜头组-001/镜头-001";
     await writeFile(
       projectRoot,
       directory + "/00_镜头-001.md",
@@ -1713,14 +1712,14 @@ describe("midjourney 平台执行参数口径（J3）", () => {
     const assembledBefore = await assembleContentTree(projectRoot, { force: true });
     expect(assembledBefore.issues).toEqual([]);
 
-    const kfBefore = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
+    const kfBefore = dispatchSection(await readFile(projectRoot, STEP4_SHEET), "shot-001", "keyframe-01");
     expect(kfBefore).toContain(
-      "- @镜头001尾帧_同帧参考图（预留槽位：待镜头-001视频生成后截取尾帧存入 `02_世界设定/_媒体/场景/卧室_镜头001尾帧_同帧参考图.png` 作首帧构图参考）"
+      "- @镜头001尾帧_同帧参考图（预留槽位：待镜头-001视频生成后截取尾帧存入 `02_世界设定/场景/卧室/卧室_镜头001尾帧_同帧参考图.png` 作首帧构图参考）"
     );
-    const step5Before = await readFile(projectRoot, "05_视频提示词/场-001/镜头组-001/镜头-001.md");
+    const step5Before = dispatchSection(await readFile(projectRoot, STEP5_SHEET), "shot-001");
     expect(step5Before).toContain("| 参考素材 | @镜头001尾帧_同帧参考图、@卧室_白天南面场景图 |");
     expect(step5Before).toContain(
-      "- @镜头001尾帧_同帧参考图：预留槽位（待镜头-001视频生成后截取尾帧存入 `02_世界设定/_媒体/场景/卧室_镜头001尾帧_同帧参考图.png` 作首帧构图参考）— 按上传顺序绑定到本镜对应主体或场景。"
+      "- @镜头001尾帧_同帧参考图：预留槽位（待镜头-001视频生成后截取尾帧存入 `02_世界设定/场景/卧室/卧室_镜头001尾帧_同帧参考图.png` 作首帧构图参考）— 按上传顺序绑定到本镜对应主体或场景。"
     );
 
     const verifiedBefore = await verify(projectRoot);
@@ -1728,17 +1727,17 @@ describe("midjourney 平台执行参数口径（J3）", () => {
     expect(verifiedBefore.ok).toBe(true);
 
     // 2. 截图文件落盘后重新 assemble：自动从预留槽位升级为可点击相对链接
-    await writeFile(projectRoot, "02_世界设定/_媒体/场景/卧室_镜头001尾帧_同帧参考图.png", "fake-png");
+    await writeFile(projectRoot, "02_世界设定/场景/卧室/卧室_镜头001尾帧_同帧参考图.png", "fake-png");
     const assembledAfter = await assembleContentTree(projectRoot, { force: true });
     expect(assembledAfter.issues).toEqual([]);
 
-    const kfAfter = await readFile(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md");
+    const kfAfter = dispatchSection(await readFile(projectRoot, STEP4_SHEET), "shot-001", "keyframe-01");
     expect(kfAfter).toContain(
-      "- @镜头001尾帧_同帧参考图（[卧室_镜头001尾帧_同帧参考图.png](../../../02_世界设定/_媒体/场景/卧室_镜头001尾帧_同帧参考图.png)）"
+      "- @镜头001尾帧_同帧参考图（[卧室_镜头001尾帧_同帧参考图.png](../02_世界设定/场景/卧室/卧室_镜头001尾帧_同帧参考图.png)）"
     );
-    const step5After = await readFile(projectRoot, "05_视频提示词/场-001/镜头组-001/镜头-001.md");
+    const step5After = dispatchSection(await readFile(projectRoot, STEP5_SHEET), "shot-001");
     expect(step5After).toContain(
-      "- @镜头001尾帧_同帧参考图：[卧室_镜头001尾帧_同帧参考图.png](../../../02_世界设定/_媒体/场景/卧室_镜头001尾帧_同帧参考图.png) — 按上传顺序绑定到本镜对应主体或场景。"
+      "- @镜头001尾帧_同帧参考图：[卧室_镜头001尾帧_同帧参考图.png](../02_世界设定/场景/卧室/卧室_镜头001尾帧_同帧参考图.png) — 按上传顺序绑定到本镜对应主体或场景。"
     );
   });
 });

@@ -1,22 +1,29 @@
-// D63 敏捷直出视频与关键帧灵活性改造 —— Wave 1 后端专项测试：
+// D63/D64 敏捷直出视频与关键帧灵活性改造 —— Wave 1 后端专项测试：
 // 覆盖：
 // 1. 建项 POST /api/project/create（createProjectInputSchema strict + createProjectAt 透传 workflowProfile/keyframeMode + 未传回退 all）；
-// 2. 项目配置 GET/PUT /api/project/config（读写 workflowProfile/keyframeMode、不删已有 04 文件与 _媒体/、基线同步无假 __unpushed__）；
+// 2. 项目配置 GET/PUT /api/project/config（读写 workflowProfile/keyframeMode、不删已有发片总单与关键帧媒体、基线同步无假 __unpushed__）；
 // 3. all 模式下允许删最后一帧、skip 模式下允许补帧、toggleShotKeyframes（多文件 分镜-NN.md 与单文件 00_镜头-NNN.md）；
-// 4. 仅删孤立 04_图片提示词/.../*.md，绝不碰 _媒体/ 候选图与 素材记录/；路径穿越/非 .md/_媒体 拒绝删除；
+// 4. D64 下 Step 4 不再维护单关键帧 .md，删帧仅同步源分镜并刷新 00_图片发片提示词总单.md，deletedDerivedRelPaths 为 []，绝不碰媒体目录与 素材记录/；
 // 5. buildContentTree + verifyProject 零错误；syncBaselineAfterDesktopWrite 后 listExternalReviewQueue 无假 __unpushed__；
 // 6. Step 5 设定图精准自动挂载（不串入其他镜头设定图，styleMode === "reference" 自动挂载 sty- 风格图）；
 // 7. 总览 skipped 灯态（不计分母，0 视频时 readyPct === 0）、step4Skipped 与 /api/project/overview 字段、第 3 步 boundSettingPreviews。
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
+import { STEP4_PROMPT_SHEET_REL_PATH } from "ai-video-workflow/lib/constants";
 import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
 import { buildContentTree } from "ai-video-workflow/lib/content-tree";
 import { createProject } from "ai-video-workflow/lib/init";
-import { describeMediaFile, mediaOutputDirectory, writeMediaRecord, type MediaIdentity } from "ai-video-workflow/lib/media-records";
+import {
+  deriveProcessMediaDirectory,
+  describeMediaFile,
+  mediaOutputDirectory,
+  writeMediaRecord,
+  type MediaIdentity,
+} from "ai-video-workflow/lib/media-records";
 import { readProjectConfig } from "ai-video-workflow/lib/project-config";
 import { initOrReadReviewBaseline } from "ai-video-workflow/lib/review-queue";
 import { verifyProject } from "ai-video-workflow/lib/verify";
@@ -24,7 +31,7 @@ import { parseYaml, stringifyYaml } from "ai-video-workflow/lib/yaml";
 
 import { createProjectAt, createProjectInputSchema } from "../src/service/project/create-project.js";
 import { listExternalReviewQueue } from "../src/service/project/external-review-service.js";
-import { filterAssembledTouchedPaths, removeOrphanStep4PromptFile } from "../src/service/project/keyframe-source-sync.js";
+import { filterAssembledTouchedPaths, removeKeyframesFromSourceUnlocked } from "../src/service/project/keyframe-source-sync.js";
 import { buildOverviewDashboard } from "../src/service/project/overview-aggregator.js";
 import { projectConfigUpdateSchema, readProjectConfigView, updateProjectConfig } from "../src/service/project/project-config-service.js";
 import {
@@ -82,18 +89,28 @@ async function seedStandardMultiFileProject(options: {
   }
 
   if (options.withSettings) {
+    const linWanDir = path.join(projectRoot, "02_世界设定", "角色", "林晚");
+    const luChenDir = path.join(projectRoot, "02_世界设定", "角色", "陆沉");
+    const alleyDir = path.join(projectRoot, "02_世界设定", "场景", "雨夜巷口");
+    await mkdir(linWanDir, { recursive: true });
+    await mkdir(luChenDir, { recursive: true });
+    await mkdir(alleyDir, { recursive: true });
     await writeFile(
-      path.join(projectRoot, "02_世界设定", "角色设定.md"),
+      path.join(linWanDir, "00_林晚.md"),
       [
-        "# 角色设定",
-        "",
-        "## 林晚",
+        "# 林晚",
         "",
         "- ID：chr-000000000000000000000001",
         "- 主角色：是",
         "- 参考图锚点：@林晚三视图",
         "",
-        "## 陆沉",
+      ].join("\n"),
+      "utf8",
+    );
+    await writeFile(
+      path.join(luChenDir, "00_陆沉.md"),
+      [
+        "# 陆沉",
         "",
         "- ID：chr-000000000000000000000002",
         "- 主角色：是",
@@ -103,11 +120,9 @@ async function seedStandardMultiFileProject(options: {
       "utf8",
     );
     await writeFile(
-      path.join(projectRoot, "02_世界设定", "场景设定.md"),
+      path.join(alleyDir, "00_雨夜巷口.md"),
       [
-        "# 场景设定",
-        "",
-        "## 雨夜巷口",
+        "# 雨夜巷口",
         "",
         "- ID：scn-000000000000000000000001",
         "- 需要场景图：是",
@@ -118,7 +133,7 @@ async function seedStandardMultiFileProject(options: {
     );
   }
 
-  const sceneDir = path.join(projectRoot, "内容", "场-001_雨夜");
+  const sceneDir = path.join(projectRoot, "03_分镜与镜头", "场-001_雨夜");
   const groupDir = path.join(sceneDir, "镜头组-001_巷口");
   const shot1Dir = path.join(groupDir, "镜头-001_推门");
   const shot2Dir = path.join(groupDir, "镜头-002_回头");
@@ -247,7 +262,13 @@ async function seedStandardMultiFileProject(options: {
   let kfMediaPath: string | undefined;
   let kfRecordPath: string | undefined;
   if (options.withMedia && withKf) {
-    const kfIdentity: MediaIdentity = { category: "keyframe", objectId: "shot-001", purpose: "keyframe-01" };
+    const kfMediaDir = deriveProcessMediaDirectory({
+      category: "keyframe",
+      sceneDirectory: "场-001_雨夜",
+      groupDirectory: "镜头组-001_巷口",
+      shotDirectory: "镜头-001_推门",
+    });
+    const kfIdentity: MediaIdentity = { category: "keyframe", objectId: "shot-001", purpose: "keyframe-01", mediaDir: kfMediaDir };
     const mediaDirRel = mediaOutputDirectory(kfIdentity);
     const fileName = "shot-001-keyframe-01-v1-c1.png";
     kfMediaPath = path.join(projectRoot, mediaDirRel, fileName);
@@ -303,7 +324,7 @@ async function seedSingleFileShotProject(): Promise<string> {
   cfg.workflow = wf;
   await writeFile(cfgPath, stringifyYaml(cfg), "utf8");
 
-  const sceneDir = path.join(projectRoot, "内容", "场-001_雨夜");
+  const sceneDir = path.join(projectRoot, "03_分镜与镜头", "场-001_雨夜");
   const groupDir = path.join(sceneDir, "镜头组-001_单文件");
   await mkdir(groupDir, { recursive: true });
   await writeFile(path.join(sceneDir, "00_场总览.md"), "# 场-001：雨夜\n", "utf8");
@@ -381,15 +402,16 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
     expect(agileCfg.keyframeMode).toBe("on_demand");
   });
 
-  it("2. 配置切换 workflowProfile / keyframeMode 不删已有 04 文件与 _媒体/ 且无假 __unpushed__", async () => {
+  it("2. 配置切换 workflowProfile / keyframeMode 不删已有发片总单与关键帧媒体且无假 __unpushed__", async () => {
     const { projectRoot, kfMediaPath } = await seedStandardMultiFileProject({
       workflowProfile: "standard",
       keyframeMode: "all",
       withKeyframe: true,
       withMedia: true,
     });
-    const step4File = path.join(projectRoot, "04_图片提示词", "场-001_雨夜", "镜头组-001_巷口", "镜头-001-关键帧-01.md");
-    expect(existsSync(step4File)).toBe(true);
+    const step4Sheet = path.join(projectRoot, STEP4_PROMPT_SHEET_REL_PATH);
+    expect(existsSync(step4Sheet)).toBe(true);
+    expect(await readFile(step4Sheet, "utf8")).toContain("推门站定瞬间");
     expect(kfMediaPath && existsSync(kfMediaPath)).toBe(true);
 
     const updated = await updateProjectConfig(projectRoot, {
@@ -398,22 +420,24 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
     });
     expect(updated.workflowProfile).toBe("agile");
     expect(updated.keyframeMode).toBe("skip");
-    expect(existsSync(step4File)).toBe(true);
+    expect(existsSync(step4Sheet)).toBe(true);
+    expect(await readFile(step4Sheet, "utf8")).toContain("推门站定瞬间");
     expect(kfMediaPath && existsSync(kfMediaPath)).toBe(true);
 
     const reviewQueue = await listExternalReviewQueue(projectRoot, { includeChecks: false });
     expect(reviewQueue.pendingBatches.filter((b) => b.batchId === "__unpushed__")).toHaveLength(0);
   });
 
-  it("3. all 模式可删最后一帧，仅删孤立 04 .md 而保留 _媒体/ 与 素材记录/，底稿同步且 0 假 __unpushed__", async () => {
+  it("3. all 模式可删最后一帧，刷新发片总单并保留就近媒体与 素材记录/，底稿同步且 0 假 __unpushed__", async () => {
     const { projectRoot, kfMediaPath, kfRecordPath } = await seedStandardMultiFileProject({
       workflowProfile: "standard",
       keyframeMode: "all",
       withKeyframe: true,
       withMedia: true,
     });
-    const sbPath = path.join(projectRoot, "内容", "场-001_雨夜", "镜头组-001_巷口", "镜头-001_推门", "分镜-01.md");
-    const step4Path = path.join(projectRoot, "04_图片提示词", "场-001_雨夜", "镜头组-001_巷口", "镜头-001-关键帧-01.md");
+    const sbPath = path.join(projectRoot, "03_分镜与镜头", "场-001_雨夜", "镜头组-001_巷口", "镜头-001_推门", "分镜-01.md");
+    const step4Sheet = path.join(projectRoot, STEP4_PROMPT_SHEET_REL_PATH);
+    expect(await readFile(step4Sheet, "utf8")).toContain("推门站定瞬间");
 
     const afterDelete = await deleteStep4Keyframe(projectRoot, { shotId: "shot-001", keyframeId: "keyframe-01" });
     expect(afterDelete.keyframes).toHaveLength(0);
@@ -422,7 +446,9 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
     const sbText = await readFile(sbPath, "utf8");
     expect(sbText).not.toContain("#### 关键帧 01");
     expect(sbText).toContain("本段没有单独关键帧。");
-    expect(existsSync(step4Path)).toBe(false);
+    expect(existsSync(step4Sheet)).toBe(true);
+    expect(await readFile(step4Sheet, "utf8")).not.toContain("推门站定瞬间");
+    expect(existsSync(path.join(projectRoot, "04_关键帧生成", "场-001_雨夜", "镜头组-001_巷口", "镜头-001-关键帧-01.md"))).toBe(false);
     expect(kfMediaPath && existsSync(kfMediaPath)).toBe(true);
     expect(kfRecordPath && existsSync(kfRecordPath)).toBe(true);
 
@@ -440,7 +466,7 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
     expect(reviewQueue.pendingBatches.filter((b) => b.batchId === "__unpushed__")).toHaveLength(0);
   });
 
-  it("4. skip 模式允许单镜补帧并写回底稿，toggleShotKeyframes 覆盖 skip/enable 且不碰 _媒体/", async () => {
+  it("4. skip 模式允许单镜补帧并写回底稿，toggleShotKeyframes 覆盖 skip/enable 且刷新发片总单（不生成单帧 .md）", async () => {
     const { projectRoot } = await seedStandardMultiFileProject({
       workflowProfile: "agile",
       keyframeMode: "skip",
@@ -454,14 +480,15 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
     expect(added.keyframes.map((k) => k.id)).toEqual(["keyframe-01"]);
     expect(added.keyframeSkipped).toBe(false);
 
-    const sbPath = path.join(projectRoot, "内容", "场-001_雨夜", "镜头组-001_巷口", "镜头-001_推门", "分镜-01.md");
+    const sbPath = path.join(projectRoot, "03_分镜与镜头", "场-001_雨夜", "镜头组-001_巷口", "镜头-001_推门", "分镜-01.md");
     const sbAfterAdd = await readFile(sbPath, "utf8");
     expect(sbAfterAdd).toContain("#### 关键帧 01");
     expect(sbAfterAdd).toContain("门缝透光定格");
     expect(sbAfterAdd).not.toContain("本段没有单独关键帧。");
 
-    const step4Path = path.join(projectRoot, "04_图片提示词", "场-001_雨夜", "镜头组-001_巷口", "镜头-001-关键帧-01.md");
-    expect(existsSync(step4Path)).toBe(true);
+    const step4Sheet = path.join(projectRoot, STEP4_PROMPT_SHEET_REL_PATH);
+    expect(await readFile(step4Sheet, "utf8")).toContain("门缝透光定格");
+    expect(await readdir(path.join(projectRoot, "04_关键帧生成"))).toEqual(["00_图片发片提示词总单.md"]);
 
     const verified = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video", strict: false });
     expect(verified.issues.filter((i) => i.code === "invalid-keyframe-mapping" || i.code === "content-summary-stale")).toEqual([]);
@@ -469,7 +496,7 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
     const skipped = await toggleShotKeyframes(projectRoot, { shotId: "shot-001", action: "skip" });
     expect(skipped.keyframes).toHaveLength(0);
     expect(skipped.keyframeSkipped).toBe(true);
-    expect(existsSync(step4Path)).toBe(false);
+    expect(await readFile(step4Sheet, "utf8")).not.toContain("门缝透光定格");
 
     const reEnabled = await toggleShotKeyframes(projectRoot, {
       shotId: "shot-001",
@@ -479,12 +506,12 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
     });
     expect(reEnabled.keyframes.map((k) => k.id)).toEqual(["keyframe-01"]);
     expect(reEnabled.keyframeSkipped).toBe(false);
-    expect(existsSync(step4Path)).toBe(true);
+    expect(await readFile(step4Sheet, "utf8")).toContain("重新启用定格");
   });
 
   it("5. 单文件镜头 镜头-001.md 新增/删除关键帧且保持视频提示词代码块完整", async () => {
     const projectRoot = await seedSingleFileShotProject();
-    const shotPath = path.join(projectRoot, "内容", "场-001_雨夜", "镜头组-001_单文件", "镜头-001.md");
+    const shotPath = path.join(projectRoot, "03_分镜与镜头", "场-001_雨夜", "镜头组-001_单文件", "镜头-001.md");
 
     const added = await addStep4Keyframe(projectRoot, {
       shotId: "shot-001",
@@ -512,24 +539,40 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
     expect(shotAfterDelete.storyboards[0]!.document.videoPromptSegment).toContain("镜头1：中景平视缓慢前推");
   });
 
-  it("6. removeOrphanStep4PromptFile 严格拒绝 _媒体 / 素材记录 / 路径穿越 / 非 .md", async () => {
-    const projectRoot = await makeTempDir("avw-d63-guard-");
-    await mkdir(path.join(projectRoot, "04_图片提示词", "场-001", "镜头组-001", "_媒体"), { recursive: true });
-    await expect(
-      removeOrphanStep4PromptFile(projectRoot, "04_图片提示词/场-001/镜头组-001/_媒体/a.md"),
-    ).rejects.toThrow();
-    await expect(
-      removeOrphanStep4PromptFile(projectRoot, "04_图片提示词/场-001/镜头组-001/a.png"),
-    ).rejects.toThrow();
-    await expect(
-      removeOrphanStep4PromptFile(projectRoot, "素材记录/镜头-001.md"),
-    ).rejects.toThrow();
-    await expect(
-      removeOrphanStep4PromptFile(projectRoot, "04_图片提示词/../project.config.yaml"),
-    ).rejects.toThrow();
-    expect(
-      await removeOrphanStep4PromptFile(projectRoot, "04_图片提示词/场-001/镜头组-001/不存在.md"),
-    ).toBe(false);
+  it("6. D64 removeKeyframesFromSourceUnlocked 返回 deletedDerivedRelPaths: [] 并刷新发片总单且保留媒体与素材记录", async () => {
+    const { projectRoot, kfMediaPath, kfRecordPath } = await seedStandardMultiFileProject({
+      workflowProfile: "standard",
+      keyframeMode: "all",
+      withKeyframe: true,
+      withMedia: true,
+    });
+    const tree = await buildContentTree(projectRoot);
+    const shot1 = tree.shots.find((s) => s.shotId === "shot-001")!;
+
+    const noopRes = await removeKeyframesFromSourceUnlocked({
+      projectRoot,
+      shot: shot1,
+      keyframeIds: ["invalid-id"],
+    });
+    expect(noopRes).toEqual({
+      modifiedSourceRelPaths: [],
+      deletedDerivedRelPaths: [],
+      assembledChangedRelPaths: [],
+      touchedRelPaths: [],
+    });
+
+    const res = await removeKeyframesFromSourceUnlocked({
+      projectRoot,
+      shot: shot1,
+      keyframeIds: ["keyframe-01"],
+    });
+    expect(res.deletedDerivedRelPaths).toEqual([]);
+    expect(res.modifiedSourceRelPaths).toEqual([
+      "03_分镜与镜头/场-001_雨夜/镜头组-001_巷口/镜头-001_推门/分镜-01.md",
+    ]);
+    expect(res.assembledChangedRelPaths).toContain(STEP4_PROMPT_SHEET_REL_PATH);
+    expect(kfMediaPath && existsSync(kfMediaPath)).toBe(true);
+    expect(kfRecordPath && existsSync(kfRecordPath)).toBe(true);
   });
 
   it("7. Step 5 设定图精准自动挂载不串图，styleMode=reference 时附带 sty- 风格图", async () => {
@@ -733,41 +776,33 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
     }
   });
 
-  it("10. [P1 #2] removeOrphanStep4PromptFile 拒绝符号链接/目录联接点父级逃逸至 _媒体 或项目外", async () => {
-    const sandbox = await makeTempDir("avw-d63-link-");
-    const projectRoot = path.join(sandbox, "proj");
-    const outsideDir = path.join(sandbox, "outside");
-    const protectedMedia = path.join(projectRoot, "04_图片提示词", "_媒体");
-    await mkdir(path.join(projectRoot, "04_图片提示词", "场-001"), { recursive: true });
-    await mkdir(outsideDir, { recursive: true });
-    await mkdir(protectedMedia, { recursive: true });
-
+  it("10. [P1 #2] D64 removeKeyframesFromSourceUnlocked 不触碰 04_关键帧生成 下的符号链接/项目外文件且 deletedDerivedRelPaths 为 []", async () => {
+    const { projectRoot } = await seedStandardMultiFileProject({
+      workflowProfile: "standard",
+      keyframeMode: "all",
+      withKeyframe: true,
+      withMedia: false,
+    });
+    const outsideDir = await makeTempDir("avw-d64-outside-");
     const outsideFile = path.join(outsideDir, "escape.md");
-    const mediaFile = path.join(protectedMedia, "keep.md");
     await writeFile(outsideFile, "outside", "utf8");
-    await writeFile(mediaFile, "keep", "utf8");
-
+    const shotMediaDir = path.join(projectRoot, "04_关键帧生成", "场-001_雨夜", "镜头组-001_巷口", "镜头-001_推门");
+    await mkdir(shotMediaDir, { recursive: true });
+    const keepPng = path.join(shotMediaDir, "keep.png");
+    await writeFile(keepPng, buildValidMockPngBuffer(4, 4, [10, 20, 30, 255]));
     const linkType = process.platform === "win32" ? "junction" : "dir";
-    await symlink(outsideDir, path.join(projectRoot, "04_图片提示词", "场-001", "链接组"), linkType);
-    await symlink(protectedMedia, path.join(projectRoot, "04_图片提示词", "场-001", "伪媒体"), linkType);
+    await symlink(outsideDir, path.join(projectRoot, "04_关键帧生成", "场-001_雨夜", "链接组"), linkType);
 
-    await expect(
-      removeOrphanStep4PromptFile(projectRoot, "04_图片提示词/场-001/链接组/escape.md"),
-    ).rejects.toThrow();
-    await expect(
-      removeOrphanStep4PromptFile(projectRoot, "04_图片提示词/场-001/伪媒体/keep.md"),
-    ).rejects.toThrow();
+    const tree = await buildContentTree(projectRoot);
+    const shot1 = tree.shots.find((s) => s.shotId === "shot-001")!;
+    const res = await removeKeyframesFromSourceUnlocked({
+      projectRoot,
+      shot: shot1,
+      keyframeIds: ["keyframe-01"],
+    });
+    expect(res.deletedDerivedRelPaths).toEqual([]);
     expect(existsSync(outsideFile)).toBe(true);
-    expect(existsSync(mediaFile)).toBe(true);
-
-    // 顶层 04_图片提示词 本身为目录联接点时也必须拒绝
-    const root2 = path.join(sandbox, "proj2");
-    await mkdir(root2, { recursive: true });
-    await symlink(outsideDir, path.join(root2, "04_图片提示词"), linkType);
-    await expect(
-      removeOrphanStep4PromptFile(root2, "04_图片提示词/escape.md"),
-    ).rejects.toThrow();
-    expect(existsSync(outsideFile)).toBe(true);
+    expect(existsSync(keepPng)).toBe(true);
   });
 
   it("11. [P1 #3] 分镜底稿补回关键帧但残留 skipKeyframes: true 时，第 5 步仍严格拦截未审关键帧", async () => {
@@ -814,8 +849,8 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
       withSettings: true,
     });
     // 重写两个镜头的分镜引用：shot-001 用 @岚三视图 + @老街清晨场景图，shot-002 用 @林舟三视图
-    const sb1Path = path.join(projectRoot, "内容", "场-001_雨夜", "镜头组-001_巷口", "镜头-001_推门", "分镜-01.md");
-    const sb2Path = path.join(projectRoot, "内容", "场-001_雨夜", "镜头组-001_巷口", "镜头-002_回头", "分镜-01.md");
+    const sb1Path = path.join(projectRoot, "03_分镜与镜头", "场-001_雨夜", "镜头组-001_巷口", "镜头-001_推门", "分镜-01.md");
+    const sb2Path = path.join(projectRoot, "03_分镜与镜头", "场-001_雨夜", "镜头组-001_巷口", "镜头-002_回头", "分镜-01.md");
     await writeFile(
       sb1Path,
       (await readFile(sb1Path, "utf8")).replace("@林晚三视图 推开 @雨夜巷口场景图", "@岚三视图 走过 @老街清晨场景图"),
@@ -924,30 +959,29 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
 
   it("14. [P2 #9] filterAssembledTouchedPaths 剔除 writeFailures 与 manual-drift，不将未成功写入文件推进基线", () => {
     const filtered = filterAssembledTouchedPaths({
-      modifiedSourceRelPaths: ["内容/场-001/镜头组-001/镜头-001/分镜-01.md"],
-      deletedDerivedRelPaths: ["04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md"],
+      modifiedSourceRelPaths: ["03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"],
+      deletedDerivedRelPaths: [],
       assembleResult: {
         changes: [
-          { relPath: "05_视频提示词/场-001/镜头组-001/镜头-001.md", kind: "update", blocks: ["（整份文件）"] },
-          { relPath: "04_图片提示词/场-001/镜头组-001/镜头-002-关键帧-01.md", kind: "update", blocks: ["（整份文件）"] },
-          { relPath: "03_分镜/场-001.md", kind: "update", blocks: ["（整份文件）"] },
+          { relPath: "05_视频生成/00_视频发片提示词总单.md", kind: "update", blocks: ["（整份文件）"] },
+          { relPath: "04_关键帧生成/00_图片发片提示词总单.md", kind: "update", blocks: ["（整份文件）"] },
+          { relPath: "03_分镜与镜头/00_镜头总表.md", kind: "update", blocks: ["（整份文件）"] },
         ],
         issues: [
-          { code: "content-summary-manual-drift", message: "手工改过", path: "03_分镜/场-001.md" },
+          { code: "content-summary-manual-drift", message: "手工改过", path: "03_分镜与镜头/00_镜头总表.md" },
         ],
         writeFailures: [
-          { relPath: "04_图片提示词/场-001/镜头组-001/镜头-002-关键帧-01.md", message: "EPERM" },
+          { relPath: "04_关键帧生成/00_图片发片提示词总单.md", message: "EPERM" },
         ],
       },
     });
-    expect(filtered.assembledChangedRelPaths).toEqual(["05_视频提示词/场-001/镜头组-001/镜头-001.md"]);
+    expect(filtered.assembledChangedRelPaths).toEqual(["05_视频生成/00_视频发片提示词总单.md"]);
     expect(filtered.touchedRelPaths).toEqual([
-      "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
-      "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md",
-      "05_视频提示词/场-001/镜头组-001/镜头-001.md",
+      "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
+      "05_视频生成/00_视频发片提示词总单.md",
     ]);
     expect(filtered.writeFailures).toEqual([
-      { relPath: "04_图片提示词/场-001/镜头组-001/镜头-002-关键帧-01.md", message: "EPERM" },
+      { relPath: "04_关键帧生成/00_图片发片提示词总单.md", message: "EPERM" },
     ]);
   });
 
@@ -958,8 +992,8 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
       withKeyframe: false,
       withSettings: true,
     });
-    const sb1Path = path.join(projectRoot, "内容", "场-001_雨夜", "镜头组-001_巷口", "镜头-001_推门", "分镜-01.md");
-    const sb2Path = path.join(projectRoot, "内容", "场-001_雨夜", "镜头组-001_巷口", "镜头-002_回头", "分镜-01.md");
+    const sb1Path = path.join(projectRoot, "03_分镜与镜头", "场-001_雨夜", "镜头组-001_巷口", "镜头-001_推门", "分镜-01.md");
+    const sb2Path = path.join(projectRoot, "03_分镜与镜头", "场-001_雨夜", "镜头组-001_巷口", "镜头-002_回头", "分镜-01.md");
     await writeFile(
       sb1Path,
       (await readFile(sb1Path, "utf8")).replace(

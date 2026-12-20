@@ -86,7 +86,8 @@ function makeStep4View(overrides: Record<string, unknown> = {}) {
             no: "01",
             segmentNumber: 1,
             moment: "推门瞬间",
-            relPath: "04_图片提示词/shot-001/keyframe-01.md",
+            relPath: "04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01",
+            mediaDirRelPath: "04_关键帧生成/场-001/镜头组-001/镜头-001",
             modelKey: "lib-image-2.6-s",
             platform: "libtv",
             modeType: "image2image",
@@ -168,7 +169,8 @@ function makeStep5View(overrides: Record<string, unknown> = {}) {
         groupName: "开场组",
         displayName: "开场推门",
         shotNumberLabel: "01",
-        relPath: "05_视频提示词/shot-001.md",
+        relPath: "05_视频生成/00_视频发片提示词总单.md#shot-001",
+        mediaDirRelPath: "05_视频生成/场-001/镜头组-001/镜头-001",
         modelKey: "seedance-2.5",
         modeType: "mixed2video",
         isFrames2Video: false,
@@ -210,8 +212,10 @@ function makeStep5View(overrides: Record<string, unknown> = {}) {
 function makeStep2WorkspaceView(extraEntities: Array<Record<string, unknown>> = []) {
   return {
     projectRoot: SUMMARY_FIXTURE.projectRoot,
+    overviewRelPath: "02_世界设定/00_设定总表.md",
     documents: [
-      { relPath: "02_世界设定/角色设定.md", title: "角色设定", content: "# 角色设定\n", sha256: SHA_1, defaultCategory: "character" },
+      { relPath: "02_世界设定/00_设定总表.md", title: "世界设定总表", content: "# 世界设定总表\n", sha256: SHA_1, defaultCategory: "character" },
+      { relPath: "02_世界设定/角色/沈安/00_沈安.md", title: "沈安", content: "# 沈安\n", sha256: SHA_1, defaultCategory: "character" },
     ],
     entityCount: 1 + extraEntities.length,
     variantCount: 1,
@@ -220,13 +224,13 @@ function makeStep2WorkspaceView(extraEntities: Array<Record<string, unknown>> = 
       {
         category: "character",
         label: "人物",
-        relPath: "02_世界设定/角色设定.md",
+        relPath: "02_世界设定/角色/沈安/00_沈安.md",
         entities: [
           {
             entityId: CHR_ID,
             category: "character",
             name: "沈安",
-            relPath: "02_世界设定/角色设定.md",
+            relPath: "02_世界设定/角色/沈安/00_沈安.md",
             startLine: 5,
             endLine: 14,
             fileSha256: SHA_1,
@@ -259,7 +263,7 @@ function makeStep2WorkspaceView(extraEntities: Array<Record<string, unknown>> = 
                 name: "雨夜斗笠",
                 parentId: CHR_ID,
                 parentName: "沈安",
-                relPath: "02_世界设定/角色设定.md",
+                relPath: "02_世界设定/角色/沈安/00_沈安.md",
                 startLine: 15,
                 endLine: 20,
                 fileSha256: SHA_1,
@@ -290,9 +294,9 @@ function makeStep2WorkspaceView(extraEntities: Array<Record<string, unknown>> = 
           ...extraEntities,
         ],
       },
-      { category: "scene", label: "场景", relPath: "02_世界设定/场景设定.md", entities: [] },
-      { category: "prop", label: "道具", relPath: "02_世界设定/道具设定.md", entities: [] },
-      { category: "style", label: "风格", relPath: "02_世界设定/风格设定.md", entities: [] },
+      { category: "scene", label: "场景", relPath: "02_世界设定/场景", entities: [] },
+      { category: "prop", label: "道具", relPath: "02_世界设定/道具", entities: [] },
+      { category: "style", label: "风格", relPath: "02_世界设定/风格", entities: [] },
     ],
   };
 }
@@ -310,7 +314,7 @@ function makeStoryboardReviewView() {
       maxShotSeconds: 10,
     },
     declaredSettings: [
-      { entityId: CHR_ID, category: "character", categoryLabel: "角色", name: "沈安（少年）", parentId: null, parentName: null, relPath: "02_世界设定/角色设定.md", hasImage: true },
+      { entityId: CHR_ID, category: "character", categoryLabel: "角色", name: "沈安（少年）", parentId: null, parentName: null, relPath: "02_世界设定/角色/沈安/00_沈安.md", hasImage: true },
     ],
     scenes: [
       {
@@ -329,11 +333,11 @@ function makeStoryboardReviewView() {
                 title: "镜头 001：开场推门",
                 shotNumberLabel: "01",
                 status: "pending",
-                summaryRelPath: "内容/场-001/镜头组-001/镜头-001/00_镜头概述.md",
+                summaryRelPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头概述.md",
                 summarySha256: SHA_1,
-                sceneOverviewRelPath: "内容/场-001/00_场总览.md",
+                sceneOverviewRelPath: "03_分镜与镜头/场-001/00_场总览.md",
                 sceneOverviewSha256: SHA_1,
-                groupOverviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md",
+                groupOverviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
                 groupOverviewSha256: SHA_1,
                 introduction: "初始介绍",
                 script: null,
@@ -362,7 +366,7 @@ function makeStoryboardReviewView() {
                 videoStatus: { label: "待同步", tone: "muted" },
                 segments: [
                   {
-                    relPath: "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
+                    relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
                     sha256: SHA_1,
                     number: 1,
                     durationSeconds: 6,
@@ -377,7 +381,7 @@ function makeStoryboardReviewView() {
                     videoPrompt: null,
                   },
                   {
-                    relPath: "内容/场-001/镜头组-001/镜头-001/分镜-02.md",
+                    relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-02.md",
                     sha256: SHA_2,
                     number: 2,
                     durationSeconds: 10,
@@ -398,11 +402,11 @@ function makeStoryboardReviewView() {
                 title: "镜头 002：次镜回眸",
                 shotNumberLabel: "02",
                 status: "complete",
-                summaryRelPath: "内容/场-001/镜头组-001/镜头-002/00_镜头概述.md",
+                summaryRelPath: "03_分镜与镜头/场-001/镜头组-001/镜头-002/00_镜头概述.md",
                 summarySha256: SHA_2,
-                sceneOverviewRelPath: "内容/场-001/00_场总览.md",
+                sceneOverviewRelPath: "03_分镜与镜头/场-001/00_场总览.md",
                 sceneOverviewSha256: SHA_1,
-                groupOverviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md",
+                groupOverviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
                 groupOverviewSha256: SHA_1,
                 introduction: "第二镜",
                 script: null,
@@ -413,7 +417,7 @@ function makeStoryboardReviewView() {
                 videoStatus: { label: "待同步", tone: "muted" },
                 segments: [
                   {
-                    relPath: "内容/场-001/镜头组-001/镜头-002/分镜-01.md",
+                    relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-002/分镜-01.md",
                     sha256: SHA_2,
                     number: 1,
                     durationSeconds: 8,
@@ -680,7 +684,7 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
                     message: "磁盘冲突",
                     details: {
                       entityId: CHR_ID,
-                      relPath: "02_世界设定/角色设定.md",
+                      relPath: "02_世界设定/角色/沈安/00_沈安.md",
                       diskSectionText: "外部修改版本",
                       proposedSectionText: "本地修改版本",
                     },
@@ -690,7 +694,7 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
             }
             return okBody({
               entityId: String(b.entityId ?? CHR_ID),
-              relPath: "02_世界设定/角色设定.md",
+              relPath: "02_世界设定/角色/沈安/00_沈安.md",
               fileSha256: SHA_2,
               sectionSha256: SHA_2,
               snapshotRelPath: ".avw/snapshots/s2.json",
@@ -710,7 +714,7 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
               newName: b.newName,
               totalReplacements: 1,
               skippedAutoMatches: 0,
-              files: [{ relPath: "02_世界设定/角色设定.md", beforeSha256: SHA_1, occurrenceCount: 1 }],
+              files: [{ relPath: "02_世界设定/角色/沈安/00_沈安.md", beforeSha256: SHA_1, occurrenceCount: 1 }],
             });
           },
         },
@@ -723,7 +727,7 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
                 entityId: NEW_CHR_ID,
                 category: "character",
                 name: "新角色阿青",
-                relPath: "02_世界设定/角色设定.md",
+                relPath: "02_世界设定/角色/新角色阿青/00_新角色阿青.md",
                 startLine: 22,
                 endLine: 30,
                 fileSha256: SHA_2,
@@ -750,7 +754,7 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
                 linkedShots: [],
               },
             ]);
-            return okBody({ entityId: NEW_CHR_ID, category: "character", name: "新角色阿青", relPath: "02_世界设定/角色设定.md", sha256: SHA_2, snapshotRelPath: ".avw/snapshots/create.json" });
+            return okBody({ entityId: NEW_CHR_ID, category: "character", name: "新角色阿青", relPath: "02_世界设定/角色/新角色阿青/00_新角色阿青.md", sha256: SHA_2, snapshotRelPath: ".avw/snapshots/create.json" });
           },
         },
       ]),
@@ -936,8 +940,8 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
             fingerprint: "fp-1",
             operations: [],
             changes: [],
-            confirmationScope: ["内容/00_总表.md"],
-            backupPaths: ["内容/00_总表.md"],
+            confirmationScope: ["03_分镜与镜头/00_总表.md"],
+            backupPaths: ["03_分镜与镜头/00_总表.md"],
             expiresAt: "2026-12-18T12:00:00.000Z",
             impact: { changedNodes: [], affectedFiles: [], needsRecheck: [], deletion: null },
           }),
@@ -951,8 +955,8 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
                 id: "ed-1",
                 status: "success",
                 files: [
-                  { relPath: "内容/00_总表.md", action: "update", status: "written" },
-                  { relPath: "内容/场-002/00_场总览.md", action: "create", status: "written" },
+                  { relPath: "03_分镜与镜头/00_总表.md", action: "update", status: "written" },
+                  { relPath: "03_分镜与镜头/场-002/00_场总览.md", action: "create", status: "written" },
                 ],
               });
             }
@@ -960,7 +964,7 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
             shot2.segments = [
               ...shot2.segments,
               {
-                relPath: "内容/场-001/镜头组-001/镜头-002/分镜-02.md",
+                relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-002/分镜-02.md",
                 sha256: SHA_1,
                 number: 2,
                 durationSeconds: 5,
@@ -976,8 +980,8 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
               id: "ed-2",
               status: "success",
               files: [
-                { relPath: "内容/00_总表.md", action: "update", status: "written" },
-                { relPath: "内容/场-001/镜头组-001/镜头-002/分镜-02.md", action: "create", status: "written" },
+                { relPath: "03_分镜与镜头/00_总表.md", action: "update", status: "written" },
+                { relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-002/分镜-02.md", action: "create", status: "written" },
               ],
             });
           },

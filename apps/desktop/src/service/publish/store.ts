@@ -2,7 +2,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { STEP_DIR_BY_NUMBER, STEP7_FILES } from "ai-video-workflow/lib/constants";
+import { SETTING_OVERVIEW_FILE, STEP_DIR_BY_NUMBER, STEP7_FILES } from "ai-video-workflow/lib/constants";
 
 import { atomicWriteFile } from "../project/atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "../project/external-review-service.js";
@@ -77,7 +77,7 @@ function sourceHighlightsBlock(): string[] {
     "",
     "- Step 1 故事内核：`../01_概念策划/故事内核.md` → 主题卖点、钩子、一句话故事",
     "- Step 2 世界设定：`../02_世界设定/` → 角色与场景核心记忆点",
-    "- Step 3 分镜高光：`../内容/01_分镜总表.md` → 高光场面、情绪爆点",
+    "- Step 3 分镜高光：`../03_分镜与镜头/01_分镜总表.md` → 高光场面、情绪爆点",
     "",
   ];
 }
@@ -164,7 +164,7 @@ function renderSummaryMarkdown(bundle: PublishBundle, existingSummaryMarkdown: s
     "| --- | --- | --- |",
     "| Step 1 故事内核 | `../01_概念策划/` | 主题卖点、钩子、一句话故事 |",
     "| Step 2 世界设定 | `../02_世界设定/` | 视觉与人设亮点 |",
-    "| Step 3 分镜高光 | `../内容/01_分镜总表.md` | 高光场面、情绪转折 |",
+    "| Step 3 分镜高光 | `../03_分镜与镜头/01_分镜总表.md` | 高光场面、情绪转折 |",
     "",
     "## 三、物料文件与锁版状态",
     "",
@@ -724,8 +724,9 @@ async function collectMarkdownTextFromDir(
 }
 
 const STEP1_SKIP_FILES = new Set(["00_决策记录.md", "01_自由抽卡沙盒.md", "自由抽卡对比沙盒.md"]);
+const STEP2_SKIP_FILES = new Set([SETTING_OVERVIEW_FILE]);
 const STEP1_PRIORITY_FILES = ["01_故事大纲.md", "剧本.md", "故事内核.md"] as const;
-const PLACEHOLDER_HEADLINE_RE = /^(?:故事内核|决策记录|世界设定|角色设定|场景设定|道具设定|分镜脚本)模板$/u;
+const PLACEHOLDER_HEADLINE_RE = /^(?:设定总表|(?:故事内核|决策记录|世界设定|角色设定|场景设定|道具设定|分镜脚本)模板)$/u;
 
 function cleanExcerptFromMarkdown(rawDocs: string[]): { headline: string; logline: string; themes: string[] } {
   let headline = "";
@@ -784,10 +785,11 @@ export async function collectStep1To3SummaryContext(projectRoot: string): Promis
     skipNames: STEP1_SKIP_FILES,
     priorityNames: STEP1_PRIORITY_FILES,
   });
-  const step2Texts = await collectMarkdownTextFromDir(path.join(projectRoot, STEP_DIR_BY_NUMBER[2]));
+  const step2Texts = await collectMarkdownTextFromDir(path.join(projectRoot, STEP_DIR_BY_NUMBER[2]), {
+    skipNames: STEP2_SKIP_FILES,
+  });
   const step3Texts = await collectMarkdownTextFromDir(path.join(projectRoot, STEP_DIR_BY_NUMBER[3]));
-  const contentTexts = await collectMarkdownTextFromDir(path.join(projectRoot, "内容"));
-  const allDocs = [...step1Texts, ...step2Texts, ...step3Texts, ...contentTexts];
+  const allDocs = [...step1Texts, ...step2Texts, ...step3Texts];
   const { headline, logline, themes } = cleanExcerptFromMarkdown(allDocs);
   const excerptText = allDocs
     .map((doc) => doc.replace(INTERNAL_CODE_REGEX, "").trim())
@@ -798,7 +800,7 @@ export async function collectStep1To3SummaryContext(projectRoot: string): Promis
 }
 
 /**
- * 基于 Step 1–3（01_概念策划 / 02_世界设定 / 内容树文本）离线确定性起草 6 平台发布物料：
+ * 基于 Step 1–3（01_概念策划 / 02_世界设定 / 03_分镜与镜头）离线确定性起草 6 平台发布物料：
  * - 零真实模型外呼，零额度消耗；
  * - 严格隔离 Step 6（绝不读 .avw/ 下时间线文件）。
  */
@@ -807,15 +809,15 @@ export async function draftPublishBundleFromStep1To3(projectRoot: string): Promi
     skipNames: STEP1_SKIP_FILES,
     priorityNames: STEP1_PRIORITY_FILES,
   });
-  const step2Texts = await collectMarkdownTextFromDir(path.join(projectRoot, STEP_DIR_BY_NUMBER[2]));
+  const step2Texts = await collectMarkdownTextFromDir(path.join(projectRoot, STEP_DIR_BY_NUMBER[2]), {
+    skipNames: STEP2_SKIP_FILES,
+  });
   const step3Texts = await collectMarkdownTextFromDir(path.join(projectRoot, STEP_DIR_BY_NUMBER[3]));
-  const contentTexts = await collectMarkdownTextFromDir(path.join(projectRoot, "内容"));
 
   const { headline, logline, themes } = cleanExcerptFromMarkdown([
     ...step1Texts,
     ...step2Texts,
     ...step3Texts,
-    ...contentTexts,
   ]);
   const tags = themes.length > 0 ? themes : ["短片创作", "故事分享", "视觉叙事"];
   const current = await readPublishWorkspace(projectRoot);

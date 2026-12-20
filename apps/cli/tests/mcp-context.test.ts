@@ -44,23 +44,19 @@ async function createChineseMcpProject({ research = false }: { research?: boolea
     ...(research ? ["00_前期研究"] : []),
     "01_概念策划",
     "02_世界设定",
-    "03_分镜脚本",
-    "04_图片提示词",
-    "05_视频提示词",
-    "06_执行计划",
-    "内容"
+    "03_分镜与镜头",
+    "04_关键帧生成",
+    "05_视频生成",
+    "06_执行计划"
   ]) {
     await fs.ensureDir(path.join(projectRoot, dir));
   }
-  for (const step of ["04_图片提示词", "05_视频提示词"]) {
-    await fs.ensureDir(path.join(projectRoot, step, "镜头组-001"));
-  }
-  await fs.ensureDir(path.join(projectRoot, "内容", "场-001", "镜头组-001"));
-  await fs.writeFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
-  await fs.writeFile(path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
+  await fs.ensureDir(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001"));
+  await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+  await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
 
   for (const shotNumber of ["001", "002", "003"]) {
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", `镜头-${shotNumber}`);
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", `镜头-${shotNumber}`);
     await fs.ensureDir(shotDir);
     await fs.writeFile(
       path.join(shotDir, `00_镜头-${shotNumber}.md`),
@@ -68,9 +64,7 @@ async function createChineseMcpProject({ research = false }: { research?: boolea
         `# 镜头 ${shotNumber}`,
         "",
         `- 观看顺序：${Number.parseInt(shotNumber, 10)}`,
-        "- 目标时长：15 秒",
-        `- 图片提示词：[镜头-${shotNumber}-关键帧](../../../../04_图片提示词/镜头组-001/镜头-${shotNumber}-关键帧-01.md)`,
-        `- 视频提示词：[镜头-${shotNumber}](../../../../05_视频提示词/镜头组-001/镜头-${shotNumber}.md)`
+        "- 目标时长：15 秒"
       ].join("\n"),
       "utf8"
     );
@@ -79,14 +73,14 @@ async function createChineseMcpProject({ research = false }: { research?: boolea
       `# 分镜-01：镜头 ${shotNumber} 第 1 段\n\n## 一、本段正文（画面与动作）\n\n- **景别与视角**：中景。\n`,
       "utf8"
     );
-    await fs.writeFile(path.join(projectRoot, "04_图片提示词", "镜头组-001", `镜头-${shotNumber}-关键帧-01.md`), `# 镜头 ${shotNumber} 关键帧\n`, "utf8");
-    await fs.writeFile(path.join(projectRoot, "05_视频提示词", "镜头组-001", `镜头-${shotNumber}.md`), `# 镜头 ${shotNumber} 视频\n`, "utf8");
   }
+  await fs.writeFile(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "# 图片发片提示词总单\n", "utf8");
+  await fs.writeFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "# 视频发片提示词总单\n", "utf8");
 
   return projectRoot;
 }
 
-/** 内容树项目夹具：声明 content.format_version=1，正文放在 内容/ 下。 */
+/** 内容树项目夹具：声明 content.format_version=1，正文放在 03_分镜与镜头/ 下。 */
 async function createContentTreeMcpProject(): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mcp-content-"));
   tempRoots.push(root);
@@ -101,15 +95,15 @@ async function createContentTreeMcpProject(): Promise<string> {
   const projectRoot = path.join(root, "content-mcp");
   await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
 
-  const shotDirectory = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+  const shotDirectory = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
   await fs.ensureDir(shotDirectory);
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "00_场总览.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
     "# 场-001 场总览\n\n## 这一场讲什么\n\n雾塔门前的清晨。\n",
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
     "# 镜头组-001 镜头组总览\n\n## 这一组讲什么\n\n开场。\n",
     "utf8"
   );
@@ -136,14 +130,13 @@ describe("MCP read-only context", () => {
 
     expect(context.project.pack).toBe("official-ai-video");
     expect(context.project.projectRoot).toBe(".");
-    expect(context.steps.map((step) => step.step)).toEqual([1, 2, 3, 3, 4, 5, 6, 7]);
+    expect(context.steps.map((step) => step.step)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(context.steps.map((step) => step.directory)).toEqual([
       "01_概念策划",
       "02_世界设定",
-      "03_分镜脚本",
-      "内容",
-      "04_图片提示词",
-      "05_视频提示词",
+      "03_分镜与镜头",
+      "04_关键帧生成",
+      "05_视频生成",
       "06_执行计划",
       "07_发布物料"
     ]);
@@ -170,20 +163,18 @@ describe("MCP read-only context", () => {
     const context = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
 
     expect(context.contentMode).toBe("content-tree");
-    expect(context.contentRoot).toBe("内容");
-    // 内容树是步骤三的正文，归到 step 3；目录不在 WORKFLOW_STEPS 里，所以单独一项。
-    const contentStep = context.steps.find((step) => step.directory === "内容");
+    expect(context.contentRoot).toBe("03_分镜与镜头");
+    const contentStep = context.steps.find((step) => step.directory === "03_分镜与镜头");
     expect(contentStep).toBeDefined();
     expect(contentStep?.step).toBe(3);
-    expect(context.steps.some((step) => step.directory === "03_分镜脚本")).toBe(true);
-    // 新建项目默认带步骤零（研究模式），内容树那一项排在步骤三之后。
-    expect(context.steps.map((step) => step.step)).toEqual([0, 1, 2, 3, 3, 4, 5, 6, 7]);
-    expect(context.steps.filter((step) => step.step === 3).map((step) => step.directory)).toEqual(["03_分镜脚本", "内容"]);
+    // 新建项目默认带步骤零（研究模式），D64 下步骤三已统一为 03_分镜与镜头。
+    expect(context.steps.map((step) => step.step)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(context.steps.filter((step) => step.step === 3).map((step) => step.directory)).toEqual(["03_分镜与镜头"]);
 
     // 镜头的正文路径来自内容树，分镜身份也要能带出来。
     expect(context.shots.map((shot) => shot.id)).toContain("shot-001");
     const shot = context.shots.find((candidate) => candidate.id === "shot-001");
-    expect(shot?.sourcePaths.storyboard).toBe("内容/场-001/镜头组-001/镜头-001/00_镜头-001.md");
+    expect(shot?.sourcePaths.storyboard).toBe("03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md");
     expect(shot?.storyboards?.map((storyboard) => storyboard.id)).toEqual(["storyboard-01"]);
     expect(JSON.stringify(context)).not.toMatch(/[A-Z]:\\|[A-Z]:\/|file:\/\/|vscode:\/\//);
   });
@@ -191,7 +182,7 @@ describe("MCP read-only context", () => {
 
   test("内容树模式下分镜身份带出序号、路径与关键帧", async () => {
     const projectRoot = await createContentTreeMcpProject();
-    const shotDirectory = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+    const shotDirectory = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
     await fs.writeFile(
       path.join(shotDirectory, "分镜-02.md"),
       [
@@ -227,8 +218,8 @@ describe("MCP read-only context", () => {
     expect(shot?.storyboards?.map((storyboard) => storyboard.id)).toEqual(["storyboard-01", "storyboard-02"]);
     expect(shot?.storyboards?.map((storyboard) => storyboard.number)).toEqual([1, 2]);
     expect(shot?.storyboards?.map((storyboard) => storyboard.sourcePath)).toEqual([
-      "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
-      "内容/场-001/镜头组-001/镜头-001/分镜-02.md"
+      "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
+      "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-02.md"
     ]);
     // 展示名可以改，身份不变：标题取 H1 冒号后的文字。
     expect(shot?.storyboards?.[0]?.title).toBe("停步抬头");
@@ -268,7 +259,7 @@ describe("MCP read-only context", () => {
       pack: "official-ai-video"
     });
 
-    expect(context.steps.map((step) => step.step)).toEqual([0, 1, 2, 3, 3, 4, 5, 6, 7]);
+    expect(context.steps.map((step) => step.step)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     expect(context.steps[0]).toEqual({ step: 0, label: "前期研究", directory: "00_前期研究" });
     expect(context.editBoundaries.research).toContain("步骤零前期研究");
   });
@@ -284,10 +275,10 @@ describe("MCP read-only context", () => {
     for (const shot of context.shots) {
       const number = shot.id.replace("shot-", "");
       expect(shot.groupId).toBe("group-001");
-      expect(shot.sourcePaths.storyboard).toBe(`内容/场-001/镜头组-001/镜头-${number}/00_镜头-${number}.md`);
-      expect(shot.sourcePaths.imagePrompt).toBe(`04_图片提示词/镜头组-001/镜头-${number}-关键帧-01.md`);
-      expect(shot.sourcePaths.imagePrompts).toEqual([`04_图片提示词/镜头组-001/镜头-${number}-关键帧-01.md`]);
-      expect(shot.sourcePaths.videoPrompt).toBe(`05_视频提示词/镜头组-001/镜头-${number}.md`);
+      expect(shot.sourcePaths.storyboard).toBe(`03_分镜与镜头/场-001/镜头组-001/镜头-${number}/00_镜头-${number}.md`);
+      expect(shot.sourcePaths.imagePrompt).toBe("04_关键帧生成/00_图片发片提示词总单.md");
+      expect(shot.sourcePaths.imagePrompts).toEqual(["04_关键帧生成/00_图片发片提示词总单.md"]);
+      expect(shot.sourcePaths.videoPrompt).toBe("05_视频生成/00_视频发片提示词总单.md");
       expect(shot.sourcePaths.executionPlan).toEqual([
         "06_执行计划/00_执行计划.md",
         "06_执行计划/01_图片执行计划.md",
@@ -376,7 +367,7 @@ describe("MCP read-only context", () => {
         groupId: "group-001",
         shotId: "shot-001",
         keyframeId: "keyframe-01",
-        sourcePath: "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md",
+        sourcePath: "04_关键帧生成/00_图片发片提示词总单.md",
         prompt: "test",
         referenceTokens: [],
         nodeId: "i-keyframe-1",
@@ -389,7 +380,7 @@ describe("MCP read-only context", () => {
       videos: [{
         groupId: "group-001",
         shotId: "shot-001",
-        sourcePath: "05_视频提示词/镜头组-001/镜头-001.md",
+        sourcePath: "05_视频生成/00_视频发片提示词总单.md",
         prompt: "test",
         referenceTokens: [],
         keyframePaths: [],

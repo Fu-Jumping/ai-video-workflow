@@ -18,7 +18,7 @@ Claude Code uses `CLAUDE.md` as the root entrypoint, `.claude/skills/` as adapte
 - `.claude/ai-video-workflow/templates/`
 - `.claude/ai-video-workflow/indexes/`
 
-Claude Code should read the root entry first, then follow the mirror and skill bundle links. When changing the project, edit the source Step files (including `内容/`), not the generated runtime mirror or Obsidian projection files. After running `content assemble` + `verify`, push a centralized review batch with `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"` (or MCP `review_push`); if the director requests revisions in Desktop, read `文档/智能体工作区/待返修批注.md`, apply the fixes, and push again.
+Claude Code should read the root entry first, then follow the mirror and skill bundle links. When changing the project, edit the source Step files (including `02_世界设定/` entity folders and `03_分镜与镜头/`), not the generated runtime mirror or Obsidian projection files. After running `content assemble` + `verify`, push a centralized review batch with `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"` (or MCP `review_push`); if the director requests revisions in Desktop, read `文档/智能体工作区/待返修批注.md`, apply the fixes, and push again.
 
 ## Adapter Contract
 

@@ -111,53 +111,56 @@ async function seedDreaminaContentProject(options?: {
     "utf8"
   );
 
-  // Step 2 参考资产（人物、场景、道具）
-  const roleImg = path.join(projectRoot, "02_世界设定", "_媒体", "角色-001_林青_三视图_v001_c01.png");
-  const sceneImg = path.join(projectRoot, "02_世界设定", "_媒体", "场景-001_老茶馆_场景图_v001_c01.png");
-  const propImg = path.join(projectRoot, "02_世界设定", "_媒体", "道具-001_漆木匣_道具图_v001_c01.png");
+  // Step 2 参考资产（人物、场景、道具 — D64 单实体一目录，无 _媒体/）
+  const roleDir = path.join(projectRoot, "02_世界设定", "角色", "林青");
+  const sceneAssetDir = path.join(projectRoot, "02_世界设定", "场景", "老茶馆");
+  const propDir = path.join(projectRoot, "02_世界设定", "道具", "漆木匣");
+  const roleImg = path.join(roleDir, "角色-001_林青_三视图_v001_c01.png");
+  const sceneImg = path.join(sceneAssetDir, "场景-001_老茶馆_场景图_v001_c01.png");
+  const propImg = path.join(propDir, "道具-001_漆木匣_道具图_v001_c01.png");
   for (const imgPath of [roleImg, sceneImg, propImg]) {
     await fs.ensureDir(path.dirname(imgPath));
     await fs.writeFile(imgPath, "fake-png-bytes", "utf8");
   }
   await fs.writeFile(
-    path.join(projectRoot, "02_世界设定", "角色设定.md"),
+    path.join(roleDir, "00_林青.md"),
     [
-      "# 角色设定",
+      "# 林青",
       "",
-      "## 林青",
       "- 主角色：是",
-      "- 三视图引用：[@林青三视图](_媒体/角色-001_林青_三视图_v001_c01.png)",
+      "- 三视图引用：[@林青三视图](角色-001_林青_三视图_v001_c01.png)",
       ""
     ].join("\n"),
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "02_世界设定", "场景设定.md"),
+    path.join(sceneAssetDir, "00_老茶馆.md"),
     [
-      "# 场景设定",
+      "# 老茶馆",
       "",
-      "## 老茶馆",
       "- 需要场景图：是",
-      "- 场景图引用：[@老茶馆场景图](_媒体/场景-001_老茶馆_场景图_v001_c01.png)",
+      "- 场景图引用：[@老茶馆场景图](场景-001_老茶馆_场景图_v001_c01.png)",
       ""
     ].join("\n"),
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "02_世界设定", "道具清单.md"),
+    path.join(propDir, "00_漆木匣.md"),
     [
-      "# 道具清单",
+      "# 漆木匣",
       "",
-      "| 编号 | 道具名称 | 所属 | 需要道具图 | 道具图引用标记 | 描述 | 参考图相对路径或预留槽位 | 画面中必须避免的内容（已知瑕疵） |",
-      "| --- | --- | --- | --- | --- | --- | --- | --- |",
-      "| 道具-001 | 漆木匣 | 林青 | 是 | @漆木匣道具图 | 深褐色旧漆木匣 | [漆木匣](_媒体/道具-001_漆木匣_道具图_v001_c01.png) | 禁止出现现代金属密码扣 |",
+      "- 所属：林青",
+      "- 需要道具图：是",
+      "- 道具图引用：[@漆木匣道具图](道具-001_漆木匣_道具图_v001_c01.png)",
+      "- 描述：深褐色旧漆木匣",
+      "- 画面中必须避免的内容（已知瑕疵）：禁止出现现代金属密码扣",
       ""
     ].join("\n"),
     "utf8"
   );
 
-  // 内容树（场-001 / 镜头组-001 / 镜头-001 / 分镜-01）
-  const sceneDir = path.join(projectRoot, "内容", "场-001_清晨茶馆");
+  // 内容树（03_分镜与镜头/场-001 / 镜头组-001 / 镜头-001 / 分镜-01）
+  const sceneDir = path.join(projectRoot, "03_分镜与镜头", "场-001_清晨茶馆");
   const groupDir = path.join(sceneDir, "镜头组-001_推门入室");
   const shotDir = path.join(groupDir, "镜头-001_林青落座");
   await fs.ensureDir(shotDir);
@@ -338,13 +341,7 @@ describe("dreamina non-desktop compatibility", () => {
     expect(assembled.ok).toBe(true);
     expect(assembled.issues).toEqual([]);
 
-    const step4Path = path.join(
-      projectRoot,
-      "04_图片提示词",
-      "场-001_清晨茶馆",
-      "镜头组-001_推门入室",
-      "镜头-001-关键帧-01.md"
-    );
+    const step4Path = path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md");
     const step4Content = await fs.readFile(step4Path, "utf8");
     expect(step4Content).toContain("| 图片平台 | dreamina |");
     expect(step4Content).toContain("| 平台显示名 | 即梦（Dreamina） |");
@@ -355,19 +352,13 @@ describe("dreamina non-desktop compatibility", () => {
     expect(step4Content).not.toContain("--v 8.2");
     expect(step4Content).not.toContain("--style raw");
 
-    const step5Path = path.join(
-      projectRoot,
-      "05_视频提示词",
-      "场-001_清晨茶馆",
-      "镜头组-001_推门入室",
-      "镜头-001.md"
-    );
+    const step5Path = path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md");
     const step5Content = await fs.readFile(step5Path, "utf8");
     expect(step5Content).toContain("| 默认视频平台 | 即梦（Dreamina）（dreamina） |");
     expect(step5Content).toContain("| 执行模型 | Seedance 2.5 |");
     expect(step5Content).toContain("m2v");
     expect(step5Content).toContain("first_last_frame");
-    expect(step5Content).toContain("## 画布执行卡");
+    expect(step5Content).toContain("#### 画布执行卡");
     expect(step5Content).toContain("即梦画布节点映射");
     expect(step5Content).toContain("--ref node:<id>");
 
@@ -383,10 +374,19 @@ describe("dreamina non-desktop compatibility", () => {
     expect(cleanLint.issues).toEqual([]);
     expect(cleanLint.warnings).toEqual([]);
 
-    // 确认 dreamina 的 Step 4 平台块不会被误判为占位而跳过 Prompt Linter 检查
+    // 确认 dreamina 在内容树模式下的关键帧提示词不会被误判为占位而跳过 Prompt Linter 检查
+    const storyboardPath = path.join(
+      projectRoot,
+      "03_分镜与镜头",
+      "场-001_清晨茶馆",
+      "镜头组-001_推门入室",
+      "镜头-001_林青落座",
+      "分镜-01.md"
+    );
+    const storyboardContent = await fs.readFile(storyboardPath, "utf8");
     await fs.writeFile(
-      step4Path,
-      step4Content.replace("林青站在木桌旁", "林青站在朝东墙角木桌旁"),
+      storyboardPath,
+      storyboardContent.replace("林青站在木桌旁", "林青站在朝东墙角木桌旁"),
       "utf8"
     );
     const dirtyLint = await lintProjectPrompts({ projectRoot, config });
@@ -399,17 +399,11 @@ describe("dreamina non-desktop compatibility", () => {
     const projectRoot = await seedDreaminaContentProject({ imagePlatform: "dreamina", videoPlatform: "dreamina" });
     await assembleContentTree(projectRoot, { skipBackup: true });
 
-    const step4Path = path.join(
-      projectRoot,
-      "04_图片提示词",
-      "场-001_清晨茶馆",
-      "镜头组-001_推门入室",
-      "镜头-001-关键帧-01.md"
-    );
+    const step4Path = path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md");
     const validStep4 = await fs.readFile(step4Path, "utf8");
 
     // 1. 缺少 dreamina 平台参数
-    await fs.writeFile(step4Path, validStep4.replace("## 平台执行参数", "## 平台参数缺失"), "utf8");
+    await fs.writeFile(step4Path, validStep4.replace("#### 平台执行参数", "#### 平台参数缺失"), "utf8");
     const missingResult = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
     expect(missingResult.issues).toEqual(
       expect.arrayContaining([expect.objectContaining({ code: "missing-step4-dreamina-platform-setting" })])
@@ -423,8 +417,8 @@ describe("dreamina non-desktop compatibility", () => {
 
     // 2. 可复制提示词写成纯英文
     const englishCopyable = validStep4.replace(
-      /## 可复制提示词\s*```text\s*[\s\S]*?```/u,
-      "## 可复制提示词\n\n```text\nA cinematic still inside an old tea house.\n\nAvoid: plastic skin\n```"
+      /#### 可复制提示词\s*```text\s*[\s\S]*?```/u,
+      "#### 可复制提示词\n\n```text\nA cinematic still inside an old tea house.\n\nAvoid: plastic skin\n```"
     );
     await fs.writeFile(step4Path, englishCopyable, "utf8");
     const langResult = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
@@ -458,9 +452,9 @@ describe("dreamina non-desktop compatibility", () => {
     for (const dir of [
       "01_概念策划",
       "02_世界设定",
-      "03_分镜脚本/镜头组-001",
-      "04_图片提示词/镜头组-001",
-      "05_视频提示词/镜头组-001",
+      "03_分镜与镜头/镜头组-001",
+      "04_关键帧生成/镜头组-001",
+      "05_视频生成/镜头组-001",
       "06_执行计划"
     ]) {
       await fs.ensureDir(path.join(hybridProject, ...dir.split("/")));
@@ -487,17 +481,17 @@ describe("dreamina non-desktop compatibility", () => {
       await fs.writeFile(path.join(hybridProject, "06_执行计划", f), `# ${f}\n`, "utf8");
     }
     await fs.writeFile(
-      path.join(hybridProject, "03_分镜脚本", "镜头组-001", "00_镜头组说明.md"),
+      path.join(hybridProject, "03_分镜与镜头", "镜头组-001", "00_镜头组说明.md"),
       "# 镜头组-001\n\n- 镜头顺序：镜头-001\n",
       "utf8"
     );
     await fs.writeFile(
-      path.join(hybridProject, "03_分镜脚本", "镜头组-001", "镜头-001.md"),
+      path.join(hybridProject, "03_分镜与镜头", "镜头组-001", "镜头-001.md"),
       "# 镜头-001：晨光入室\n\n### 分镜 1\n\n- 画面：林青走入木屋茶馆。\n",
       "utf8"
     );
     await fs.writeFile(
-      path.join(hybridProject, "05_视频提示词", "镜头组-001", "镜头-001.md"),
+      path.join(hybridProject, "05_视频生成", "镜头组-001", "镜头-001.md"),
       [
         "# 镜头-001：晨光入室",
         "",

@@ -23,8 +23,8 @@ const repoRoot = path.resolve(__dirname, "..", "..", "..");
 const tempRoots: string[] = [];
 const oldGroup = "镜头组-001_清晨邀约";
 const newGroup = "镜头组-001_另一标题";
-const oldMediaDir = "04_图片提示词/场-001_云上早市/" + oldGroup + "/_媒体";
-const newMediaDir = "04_图片提示词/场-001_云上早市/" + newGroup + "/_媒体";
+const oldMediaDir = "04_关键帧生成/场-001_云上早市/" + oldGroup + "/镜头-001_雾塔门前";
+const newMediaDir = "04_关键帧生成/场-001_云上早市/" + newGroup + "/镜头-001_雾塔门前";
 const oldFileName = "镜头-001_雾塔门前_关键帧-01_v001_c01.png";
 
 afterEach(async () => {
@@ -49,7 +49,7 @@ async function makeProject(): Promise<string> {
 
 async function seedScene(projectRoot: string, group: string, heading: string): Promise<void> {
   await fs.outputFile(
-    path.join(projectRoot, "内容/场-001_云上早市", group, "镜头-001_雾塔门前", "00_镜头-001_雾塔门前.md"),
+    path.join(projectRoot, "03_分镜与镜头/场-001_云上早市", group, "镜头-001_雾塔门前", "00_镜头-001_雾塔门前.md"),
     "# " + heading + "\n"
   );
 }
@@ -101,8 +101,8 @@ describe("阶段二：跨镜头组改名回溯", () => {
 
     // 只改内容树目录名与短标题，绝不搬动已落盘文件。
     await fs.move(
-      path.join(projectRoot, "内容/场-001_云上早市", oldGroup),
-      path.join(projectRoot, "内容/场-001_云上早市", newGroup)
+      path.join(projectRoot, "03_分镜与镜头/场-001_云上早市", oldGroup),
+      path.join(projectRoot, "03_分镜与镜头/场-001_云上早市", newGroup)
     );
     await seedScene(projectRoot, newGroup, "镜头 001：另一短标题");
 
@@ -146,8 +146,8 @@ describe("阶段二：跨镜头组改名回溯", () => {
     await seedOldRecord(projectRoot, true);
 
     await fs.move(
-      path.join(projectRoot, "内容/场-001_云上早市", oldGroup),
-      path.join(projectRoot, "内容/场-001_云上早市", newGroup)
+      path.join(projectRoot, "03_分镜与镜头/场-001_云上早市", oldGroup),
+      path.join(projectRoot, "03_分镜与镜头/场-001_云上早市", newGroup)
     );
     await seedScene(projectRoot, newGroup, "镜头 001：另一短标题");
     const identity = await currentIdentity(projectRoot);

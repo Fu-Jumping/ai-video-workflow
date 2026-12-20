@@ -14,7 +14,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { buildProposedContent } from "../src/service/project/diff-engine.js";
-import { executeProposalWrite, rollbackProposalWrite } from "../src/service/project/write-executor.js";
+import { executeProposalWrite, isReadOnlySummarySheet, rollbackProposalWrite } from "../src/service/project/write-executor.js";
 import {
   createFileProposalStore,
   proposalAttachmentRoot,
@@ -43,10 +43,10 @@ function sha256Of(content: string): string {
 }
 
 function shotDocRel(shotNumber: string): string {
-  return `内容/场-001/镜头组-001/镜头-${shotNumber}/00_镜头-${shotNumber}.md`;
+  return `03_分镜与镜头/场-001/镜头组-001/镜头-${shotNumber}/00_镜头-${shotNumber}.md`;
 }
 function storyboardRel(shotNumber: string): string {
-  return `内容/场-001/镜头组-001/镜头-${shotNumber}/分镜-01.md`;
+  return `03_分镜与镜头/场-001/镜头组-001/镜头-${shotNumber}/分镜-01.md`;
 }
 /** 分镜正文的锚点行（人工正文区；其内容会流入汇总层与执行文件，写入后 assemble 有实际刷新量）。 */
 function storyboardAnchor(shotNumber: string): string {
@@ -57,7 +57,7 @@ function storyboardNewText(shotNumber: string): string {
 }
 
 function seedShotDoc(projectRoot: string, shotNumber: string): void {
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", `镜头-${shotNumber}`);
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", `镜头-${shotNumber}`);
   mkdirSync(shotDir, { recursive: true });
   writeFileSync(
     path.join(shotDir, `00_镜头-${shotNumber}.md`),
@@ -398,5 +398,46 @@ describe("E5 写入执行器 · 撤回全链（archived）", () => {
     expect(drifted.code).toBe("rollback-drift");
     expect(drifted.message).toContain(storyboardRel("002"));
     expect(readFileSync(doc002, "utf8")).toBe(external);
+  });
+});
+
+describe("E5 写入执行器 · D64 只读总表/发片总单拦截", () => {
+  it("isReadOnlySummarySheet 与 executeProposalWrite 拒绝直接写入 00_设定总表 / 00_图片发片提示词总单 / 00_视频发片提示词总单", async () => {
+    const { projectRoot } = await createTwoShotFixture("readonly-sheet");
+    const store = createFileProposalStore(projectRoot, { now: FIXED_NOW });
+    const readonlySheets = [
+      "02_世界设定/00_设定总表.md",
+      "04_关键帧生成/00_图片发片提示词总单.md",
+      "05_视频生成/00_视频发片提示词总单.md",
+    ];
+    expect(isReadOnlySummarySheet(storyboardRel("001"))).toBe(false);
+    expect(isReadOnlySummarySheet("02_世界设定/角色/林昼/00_林昼.md")).toBe(false);
+
+    for (const relPath of readonlySheets) {
+      expect(isReadOnlySummarySheet(relPath)).toBe(true);
+      const absPath = path.join(projectRoot, relPath);
+      const original = readFileSync(absPath, "utf8");
+      const firstLine = original.split("\n")[0] ?? "# 总表";
+      const record = await store.save({
+        origin: { userMessage: "尝试改只读总单", agentRestatement: "尝试改只读总单" },
+        targets: [
+          {
+            relPath,
+            anchor: { oldText: firstLine },
+            newText: `${firstLine}（篡改）`,
+            reason: "D64 只读总单回归验证",
+            baselineSha256: sha256Of(original),
+          },
+        ],
+        shotIds: [],
+        requirements: { original: [], newGoal: "测试拦截", candidateKeeps: [], conflicts: [] },
+      });
+      const confirmed = await confirmAll(store, record.id);
+      const outcome = await executeProposalWrite(executorOptions(projectRoot, store), confirmed);
+      expect(outcome.ok).toBe(false);
+      if (outcome.ok === true) return;
+      expect(outcome.code).toBe("readonly-summary-sheet");
+      expect(readFileSync(absPath, "utf8")).toBe(original);
+    }
   });
 });

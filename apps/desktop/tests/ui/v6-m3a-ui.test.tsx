@@ -54,9 +54,9 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
       steps: [
         { index: 1, key: "planning", title: "策划与剧本", status: "done", statusText: "已完成", route: "planning" },
         { index: 2, key: "settings", title: "世界设定", status: "done", statusText: "2/2 定妆", route: "settings" },
-        { index: 3, key: "storyboard", title: "分镜脚本", status: "done", statusText: "1场 2镜", route: "storyboard" },
-        { index: 4, key: "images", title: "图片提示词", status: "done", statusText: "1/1", route: "images" },
-        { index: 5, key: "videos", title: "视频提示词", status: "active", statusText: "0/2", route: "videos" },
+        { index: 3, key: "storyboard", title: "分镜与镜头", status: "done", statusText: "1场 2镜", route: "storyboard" },
+        { index: 4, key: "images", title: "关键帧生成", status: "done", statusText: "1/1", route: "images" },
+        { index: 5, key: "videos", title: "视频生成", status: "active", statusText: "0/2", route: "videos" },
         { index: 6, key: "production", title: "成片制作与导出", status: "idle", statusText: "未开始", route: "production" },
         { index: 7, key: "publish", title: "发布物料", status: "idle", statusText: "未开始", route: "publish" },
       ],
@@ -87,7 +87,7 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
             severity: "error",
             code: "prompt-meta-language",
             message: "正文出现元语言“作为提示词”，建议改为直接画面描述。",
-            relPath: "04_图片提示词/场-001/镜头组-001/镜头-007-关键帧-01.md",
+            relPath: "04_关键帧生成/00_图片发片提示词总单.md#shot-007-keyframe-01",
             shotId: "shot-007",
             targetLabel: "第 4 步关键帧 · 推门入巷",
             route: "images",
@@ -97,9 +97,9 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
             severity: "warning",
             code: "prompt-compass-word",
             message: "出现方位词“左边”，建议改为朝向与构图关系。",
-            relPath: "05_视频提示词/场-001/镜头组-001/镜头-007a.md",
+            relPath: "05_视频生成/00_视频发片提示词总单.md#shot-007a",
             shotId: "shot-007a",
-            targetLabel: "第 5 步视频提示词 · 插入脚部特写",
+            targetLabel: "第 5 步视频生成 · 插入脚部特写",
             route: "videos",
             params: { shot: "shot-007a" },
           },
@@ -109,7 +109,7 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
         staleCount: 1,
         items: [
           {
-            relPath: "内容/场-001/镜头组-001/镜头-007a/分镜-01.md",
+            relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-007a/分镜-01.md",
             upstreamRelPath: "01_概念策划/剧本.md",
             reason: "第 3 步分镜 · 插入脚部特写落后于第 1 步剧本（修改时间晚于下游 30 秒）",
             shotId: "shot-007a",
@@ -119,7 +119,7 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
           },
           {
             relPath: "06_执行计划/01_剪映后期.md",
-            upstreamRelPath: "内容/场-001/镜头组-001/镜头-007a/分镜-01.md",
+            upstreamRelPath: "03_分镜与镜头/场-001/镜头组-001/镜头-007a/分镜-01.md",
             reason: "第 6 步成片制作与导出落后于上游分镜",
             targetLabel: "第 6 步成片制作与导出",
             route: "production",
@@ -219,40 +219,72 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
     });
   });
 
-  it("Step 2 导航并结构化渲染 02_世界设定/道具清单.md", async () => {
+  it("Step 2 按 D64 导航单对象道具文档 02_世界设定/道具/<对象名>/00_<对象名>.md 并阅读 00_设定总表.md（旧道具清单已退役）", async () => {
+    const propId = "prop-111111111111111111111111";
     const step2View: Step2SettingsWorkspaceView = {
       projectRoot: PROJECT_ROOT,
+      overviewRelPath: "02_世界设定/00_设定总表.md",
       groups: [
-        { category: "character", label: "人物", relPath: "02_世界设定/角色设定.md", entities: [] },
-        { category: "scene", label: "场景", relPath: "02_世界设定/场景设定.md", entities: [] },
-        { category: "prop", label: "道具", relPath: "02_世界设定/道具设定.md", entities: [] },
-        { category: "style", label: "风格", relPath: "02_世界设定/风格设定.md", entities: [] },
+        { category: "character", label: "人物", relPath: "02_世界设定/角色", entities: [] },
+        { category: "scene", label: "场景", relPath: "02_世界设定/场景", entities: [] },
+        {
+          category: "prop",
+          label: "道具",
+          relPath: "02_世界设定/道具",
+          entities: [
+            {
+              entityId: propId,
+              category: "prop",
+              name: "黄铜修伞钳",
+              relPath: "02_世界设定/道具/黄铜修伞钳/00_黄铜修伞钳.md",
+              startLine: 4,
+              endLine: 10,
+              fileSha256: "a".repeat(64),
+              sectionSha256: "b".repeat(64),
+              overview: "老式磨砂黄铜修伞钳",
+              basePrompt: "黄铜修伞钳道具图，避免现代塑料手柄",
+              referenceToken: "@黄铜修伞钳道具图",
+              fields: [
+                { label: "所属", value: "沈安", line: 6 },
+                { label: "避免", value: "现代塑料手柄", line: 8 },
+              ],
+              media: {
+                identityKey: `prop:${propId}/prop`,
+                kind: "prop",
+                selected: null,
+                candidateCount: 0,
+                acceptedCount: 0,
+                recheckCount: 0,
+                unreviewedCount: 0,
+                candidates: [],
+                base: null,
+                blocker: null,
+                history: [],
+              },
+              variants: [],
+              linkedShots: [],
+            },
+          ],
+        },
+        { category: "style", label: "风格", relPath: "02_世界设定/风格", entities: [] },
       ],
       documents: [
         {
-          relPath: "02_世界设定/道具清单.md",
-          title: "道具清单",
+          relPath: "02_世界设定/00_设定总表.md",
+          title: "世界设定总表",
           defaultCategory: "prop",
-          content: "| 编号 | 道具名称 |\n| --- | --- |\n| 道具-001 | 黄铜修伞钳 |\n",
+          content: "# 世界设定总表\n\n| 类别 | 名称 | 主文档 |\n| --- | --- | --- |\n| 道具 | 黄铜修伞钳 | `02_世界设定/道具/黄铜修伞钳/00_黄铜修伞钳.md` |\n",
           sha256: "a".repeat(64),
         },
+        {
+          relPath: "02_世界设定/道具/黄铜修伞钳/00_黄铜修伞钳.md",
+          title: "黄铜修伞钳",
+          defaultCategory: "prop",
+          content: "# 黄铜修伞钳\n\n- 所属：沈安\n- 避免：现代塑料手柄\n",
+          sha256: "b".repeat(64),
+        },
       ],
-      propInventory: {
-        relPath: "02_世界设定/道具清单.md",
-        rows: [
-          {
-            code: "道具-001",
-            name: "黄铜修伞钳",
-            owner: "沈安",
-            needsImage: "是",
-            referenceToken: "@黄铜修伞钳道具图",
-            appearance: "老式磨砂黄铜",
-            imageRelPath: "预留槽位",
-            avoidTerms: "现代塑料手柄",
-          },
-        ],
-      },
-      entityCount: 0,
+      entityCount: 1,
       variantCount: 0,
       warnings: [],
     };
@@ -267,16 +299,18 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
 
     render(<SettingsWorkspace projectRoot={PROJECT_ROOT} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId("settings-prop-inventory-nav")).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByTestId("settings-prop-inventory-nav"));
+    const propNav = await screen.findByTestId(`settings-entry-${propId}`);
+    expect(screen.queryByTestId("settings-prop-inventory-nav")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("settings-prop-inventory-table")).not.toBeInTheDocument();
+    fireEvent.click(propNav);
+    expect(await screen.findByDisplayValue("黄铜修伞钳")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("老式磨砂黄铜修伞钳")).toBeInTheDocument();
 
-    await waitFor(() => {
-      expect(screen.getByTestId("settings-prop-inventory-table")).toBeInTheDocument();
-    });
-    expect(screen.getByTestId("settings-prop-inventory-table")).toHaveTextContent("黄铜修伞钳");
-    expect(screen.getByTestId("settings-prop-inventory-table")).toHaveTextContent("现代塑料手柄");
+    fireEvent.click(screen.getByTestId("settings-mode-review"));
+    const docView = await screen.findByTestId("settings-document-view");
+    expect(docView).toHaveTextContent("世界设定总表");
+    expect(docView).toHaveTextContent("道具 · 黄铜修伞钳");
+    expect(docView).toHaveTextContent("现代塑料手柄");
   });
 
   it("Step 3 展示工作流模式、Seedance 2.5 上限 30s 与插入镜头 07a", async () => {
@@ -312,7 +346,7 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
                 {
                   sceneId: "scene-001",
                   name: "早市巷口",
-                  overviewRelPath: "内容/场-001/00_场总览.md",
+                  overviewRelPath: "03_分镜与镜头/场-001/00_场总览.md",
                   groupCount: 1,
                   pendingCount: 0,
                   groups: [
@@ -320,7 +354,7 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
                       groupId: "group-001",
                       sceneId: "scene-001",
                       name: "对峙",
-                      overviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md",
+                      overviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
                       shotCount: 1,
                       pendingCount: 0,
                       shots: [
@@ -331,11 +365,11 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
                           groupId: "group-001",
                           name: "插入脚部特写",
                           title: "镜头-007a：插入脚部特写",
-                          summaryRelPath: "内容/场-001/镜头组-001/镜头-007a/00_镜头-007a.md",
+                          summaryRelPath: "03_分镜与镜头/场-001/镜头组-001/镜头-007a/00_镜头-007a.md",
                           summarySha256: "1".repeat(64),
-                          sceneOverviewRelPath: "内容/场-001/00_场总览.md",
+                          sceneOverviewRelPath: "03_分镜与镜头/场-001/00_场总览.md",
                           sceneOverviewSha256: "2".repeat(64),
-                          groupOverviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md",
+                          groupOverviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
                           groupOverviewSha256: "3".repeat(64),
                           status: "complete",
                           introduction: "木屐踩过水洼。",
@@ -345,7 +379,7 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
                           segments: [
                             {
                               number: 1,
-                              relPath: "内容/场-001/镜头组-001/镜头-007a/分镜-01.md",
+                              relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-007a/分镜-01.md",
                               sha256: "4".repeat(64),
                               title: "分镜 01",
                               name: "分镜 01",
@@ -432,7 +466,8 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
               no: "01",
               segmentNumber: 1,
               moment: "转身定格",
-              relPath: "04_图片提示词/场-001/镜头组-001/镜头-008-关键帧-01.md",
+              relPath: "04_关键帧生成/00_图片发片提示词总单.md#shot-008-keyframe-01",
+              mediaDirRelPath: "04_关键帧生成/场-001/镜头组-001/镜头-008",
               fileExists: true,
               isCustomAdded: false,
               syncState: "auto",
@@ -503,7 +538,8 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
               no: "01",
               segmentNumber: 1,
               moment: "木屐落水瞬间",
-              relPath: "04_图片提示词/场-001/镜头组-001/镜头-007a-关键帧-01.md",
+              relPath: "04_关键帧生成/00_图片发片提示词总单.md#shot-007a-keyframe-01",
+              mediaDirRelPath: "04_关键帧生成/场-001/镜头组-001/镜头-007a",
               fileExists: true,
               isCustomAdded: false,
               syncState: "auto",
@@ -571,10 +607,15 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
       fireEvent.click(screen.getByTestId("step4-copy-external-ai"));
     });
     expect(clipboardSpy).toHaveBeenCalledTimes(2);
-    expect(clipboardSpy.mock.calls[1]![0]).toContain("第 4 步关键帧图片提示词");
+    expect(clipboardSpy.mock.calls[1]![0]).toContain("第 4 步关键帧生成");
+    expect(clipboardSpy.mock.calls[1]![0]).toContain("04_关键帧生成/00_图片发片提示词总单.md#shot-007a-keyframe-01");
+    expect(clipboardSpy.mock.calls[1]![0]).toContain("只读汇总总单");
+    expect(clipboardSpy.mock.calls[1]![0]).toContain("03_分镜与镜头/");
     expect(clipboardSpy.mock.calls[1]![0]).toContain("木屐踏过水洼");
     expect(clipboardSpy.mock.calls[1]![0]).toContain("不要出现水印");
     expect(clipboardSpy.mock.calls[1]![0]).toContain("review push");
+    expect(screen.getByText(/总单：04_关键帧生成\/00_图片发片提示词总单\.md#shot-007a-keyframe-01（只读汇总）/u)).toBeInTheDocument();
+    expect(screen.getByText(/素材目录：04_关键帧生成\/场-001\/镜头组-001\/镜头-007a/u)).toBeInTheDocument();
 
     // 剪贴板写入失败时不误报已复制
     Object.defineProperty(navigator, "clipboard", {
@@ -608,7 +649,7 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
       transitionFrames: [
         {
           fileName: "镜头-007a_衔接帧.png",
-          relPath: "05_视频提示词/_衔接帧/镜头-007a_衔接帧.png",
+          relPath: "05_视频生成/_衔接帧/镜头-007a_衔接帧.png",
           token: "@镜头-007a_衔接帧",
           matchedShotIds: ["shot-007a"],
           boundToCurrentShot: true,
@@ -622,7 +663,8 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
           sceneId: "scene-001",
           groupId: "group-001",
           displayName: "插入脚部特写",
-          relPath: "05_视频提示词/场-001/镜头组-001/镜头-007a.md",
+          relPath: "05_视频生成/00_视频发片提示词总单.md#shot-007a",
+          mediaDirRelPath: "05_视频生成/场-001/镜头组-001/镜头-007a",
           fileExists: true,
           keyframeSkipped: true,
           syncState: "auto",
@@ -671,7 +713,7 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
           transitionFrames: [
             {
               fileName: "镜头-007a_衔接帧.png",
-              relPath: "05_视频提示词/_衔接帧/镜头-007a_衔接帧.png",
+              relPath: "05_视频生成/_衔接帧/镜头-007a_衔接帧.png",
               token: "@镜头-007a_衔接帧",
               matchedShotIds: ["shot-007a"],
               boundToCurrentShot: true,
@@ -713,8 +755,13 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
       fireEvent.click(screen.getByTestId("step5-copy-external-ai"));
     });
     expect(clipboardSpy).toHaveBeenCalledTimes(2);
-    expect(clipboardSpy.mock.calls[1]![0]).toContain("第 5 步视频提示词");
+    expect(clipboardSpy.mock.calls[1]![0]).toContain("第 5 步视频生成");
+    expect(clipboardSpy.mock.calls[1]![0]).toContain("05_视频生成/00_视频发片提示词总单.md#shot-007a");
+    expect(clipboardSpy.mock.calls[1]![0]).toContain("只读汇总总单");
+    expect(clipboardSpy.mock.calls[1]![0]).toContain("03_分镜与镜头/");
     expect(clipboardSpy.mock.calls[1]![0]).toContain("低机位跟拍木屐踏过水洼");
     expect(clipboardSpy.mock.calls[1]![0]).toContain("review push");
+    expect(screen.getByText(/总单：05_视频生成\/00_视频发片提示词总单\.md#shot-007a（只读汇总）/u)).toBeInTheDocument();
+    expect(screen.getByText(/素材目录：05_视频生成\/场-001\/镜头组-001\/镜头-007a/u)).toBeInTheDocument();
   });
 });

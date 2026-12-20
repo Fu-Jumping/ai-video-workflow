@@ -1074,7 +1074,7 @@ ${loginUrl}
 
   libtv
     .command("plan")
-    .description("解析本地 Step 2/4/5，输出 LibTV 素材执行计划")
+    .description("解析本地 Step 2/3，输出 LibTV 素材执行计划")
     .option("--project <path>", "本地项目目录")
     .action((options, command) => runCliAction(async () => {
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());

@@ -202,7 +202,7 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
     // 6 类新增/修改
     const srcCardRel = "00_前期研究/_资料库/SRC-0001/source-card.md";
     const pkgMatRel = "06_执行计划/包装物料/片名花字.md";
-    const step3IdxRel = "03_分镜脚本/00_内容树索引.md";
+    const step3IdxRel = "03_分镜与镜头/00_镜头总表.md";
     const upperMdRel = "01_概念策划/UPPER_NOTE.MD";
     const deviationsRel = "deviations.yaml";
     const configRel = "project.config.yaml";
@@ -227,8 +227,8 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
     );
 
     // 隐藏目录必须被跳过
-    await fs.ensureDir(path.join(projectRoot, "内容", ".hidden-cache"));
-    await fs.writeFile(path.join(projectRoot, "内容", ".hidden-cache", "temp.md"), "# hidden\n", "utf8");
+    await fs.ensureDir(path.join(projectRoot, "03_分镜与镜头", ".hidden-cache"));
+    await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", ".hidden-cache", "temp.md"), "# hidden\n", "utf8");
     await fs.ensureDir(path.join(projectRoot, "00_前期研究", "_资料库", ".secret"));
     await fs.writeFile(path.join(projectRoot, "00_前期研究", "_资料库", ".secret", "hidden.md"), "# hidden\n", "utf8");
 
@@ -247,7 +247,7 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
 
     const tracked = await listTrackedFormalFiles(projectRoot);
     expect(tracked).toEqual(expect.arrayContaining([srcCardRel, pkgMatRel, step3IdxRel, upperMdRel, deviationsRel, configRel]));
-    expect(tracked).not.toContain("内容/.hidden-cache/temp.md");
+    expect(tracked).not.toContain("03_分镜与镜头/.hidden-cache/temp.md");
     expect(tracked).not.toContain("00_前期研究/_资料库/.secret/hidden.md");
     expect(tracked).not.toContain("00_前期研究/_资料库/SRC-0001/raw/dump.md");
 
@@ -288,15 +288,15 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
     expect(withRefs.find((r) => r.token === "@茶壶参考图")?.kind).toBe("reference-image");
 
     const projectRoot = await makeProject("fp107-tree", "script");
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
     await fs.ensureDir(shotDir);
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001", "00_场总览.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
       "# 场-001：测试\n\n<!-- avw:auto:start name=场镜头组表 -->\n<!-- avw:auto:end name=场镜头组表 -->\n",
       "utf8"
     );
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
       "# 镜头组-001：测试\n\n<!-- avw:auto:start name=组镜头表 -->\n<!-- avw:auto:end name=组镜头表 -->\n",
       "utf8"
     );

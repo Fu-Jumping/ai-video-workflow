@@ -164,7 +164,7 @@ describe("R3 CLI hardening regressions", () => {
     expect(discoverJianyingDir()).toBe(verDir);
 
     const projectRoot = await createBasicContentProject();
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
     await fs.outputFile(
       path.join(shotDir, "00_镜头-001.md"),
       [
@@ -724,7 +724,7 @@ describe("R3 CLI hardening regressions", () => {
 
   test("P1-6: roughcut table parser keeps rows containing ---, detects 01_粗剪顺序说明.md conflict, and propagates issues", async () => {
     const projectRoot = await createBasicContentProject();
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
     await fs.outputFile(
       path.join(shotDir, "00_镜头-001.md"),
       [

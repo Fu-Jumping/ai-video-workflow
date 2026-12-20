@@ -757,7 +757,7 @@ export function VideosWorkspace({
   useEffect(() => {
     if (!dirty || !draft) return;
     saveHotExitStash(stashKey, { assembledPrompt: draft.assembledPrompt });
-    return registerUnsavedSource(stashKey, `第 5 步视频提示词（${activeShotId}）`);
+    return registerUnsavedSource(stashKey, `第 5 步视频生成（${activeShotId}）`);
   }, [dirty, draft, stashKey, activeShotId]);
 
   const sceneTree = useMemo(() => {
@@ -1464,7 +1464,7 @@ export function VideosWorkspace({
             >
               {isLeftVisible ? <PanelLeftClose size={14} aria-hidden /> : <PanelLeftOpen size={14} aria-hidden />}
             </button>
-            <h2 className="toolbar-section-title">第 5 步 视频</h2>
+            <h2 className="toolbar-section-title">第 5 步 视频生成</h2>
             <span className="m4-toolbar-meta">0 / 0 镜</span>
           </div>
           <div className="ws-toolbar-right">
@@ -1636,7 +1636,7 @@ export function VideosWorkspace({
           >
             {isLeftVisible ? <PanelLeftClose size={14} aria-hidden /> : <PanelLeftOpen size={14} aria-hidden />}
           </button>
-          <h2 className="toolbar-section-title">第 5 步 视频</h2>
+          <h2 className="toolbar-section-title">第 5 步 视频生成</h2>
           <span className="m4-toolbar-meta">{`${readyShotCount} / ${workspace.shots.length} 镜`}</span>
           <span className={syncBadge.tone} data-testid="step5-sync-badge">
             {syncBadge.text}
@@ -2617,7 +2617,7 @@ export function VideosWorkspace({
                               allConflicts,
                             );
                             const textToCopy = formatExternalAiRepairCopyText({
-                              stepLabel: "第 5 步视频提示词",
+                              stepLabel: "第 5 步视频生成",
                               shotLabel: `镜头-${activeShotNo} ${stripTechnicalEntityCodes(activeShot.displayName)}`,
                               relPath: activeShot.relPath,
                               currentPrompt: live.promptText,
@@ -2875,7 +2875,15 @@ export function VideosWorkspace({
                   <details className="m4-tech-details">
                     <summary className="cursor-pointer text-xs text-[var(--wb-ink-2)]">文件信息</summary>
                     <div className="mt-1.5 flex flex-col gap-1 break-all font-mono text-[11px] text-[var(--wb-ink-3)]">
-                      <div>{`文件：${activeShot.relPath}`}</div>
+                      <div>
+                        {activeShot.relPath.replace(/\\/gu, "/").split("#", 1)[0] === "05_视频生成/00_视频发片提示词总单.md"
+                          ? `总单：${activeShot.relPath}（只读汇总）`
+                          : `文件：${activeShot.relPath}`}
+                      </div>
+                      {activeShot.mediaDirRelPath ? <div>{`素材目录：${activeShot.mediaDirRelPath}`}</div> : null}
+                      {activeShot.relPath.replace(/\\/gu, "/").split("#", 1)[0] === "05_视频生成/00_视频发片提示词总单.md" ? (
+                        <div>来源：请编辑 03_分镜与镜头/ 或在本工作台调整</div>
+                      ) : null}
                       <div>{`模型：${draft.modelKey || "默认"}（${formatVideoModeLabel(draft.modeType)}）`}</div>
                       {lastSnapshotRelPath ? <div>{`备份：${lastSnapshotRelPath}`}</div> : null}
                     </div>

@@ -2,6 +2,11 @@ import { createHash } from "node:crypto";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import {
+  SETTING_OVERVIEW_REL_PATH,
+  STEP4_PROMPT_SHEET_REL_PATH,
+  STEP5_PROMPT_SHEET_REL_PATH,
+} from "ai-video-workflow/lib/constants";
 import { readProjectConfig, setLibtvTargetOverride } from "ai-video-workflow/lib/project-config";
 import { validateImageModelSettings } from "ai-video-workflow/lib/libtv/image-model-catalog";
 import { parseSettingDocument } from "ai-video-workflow/lib/setting-models";
@@ -185,6 +190,12 @@ async function readSafeFormalDocumentContent(projectRoot: string, relPath: strin
   }
   return content;
 }
+
+const READONLY_GENERATED_SHEETS: ReadonlyMap<string, string> = new Map([
+  [SETTING_OVERVIEW_REL_PATH.toLowerCase(), "请修改对应对象文件夹内的 00_<对象名>.md，设定总表会自动重新生成。"],
+  [STEP4_PROMPT_SHEET_REL_PATH.toLowerCase(), "请修改对应镜头或分镜文档（或使用提示词工作台修改），图片发片提示词总单会自动重新生成。"],
+  [STEP5_PROMPT_SHEET_REL_PATH.toLowerCase(), "请修改对应镜头或分镜文档（或使用提示词工作台修改），视频发片提示词总单会自动重新生成。"],
+]);
 
 const checkRecentInputSchema = z
   .object({
@@ -560,6 +571,20 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     if (!parsed.success) {
       writeInvalidInput(res, "设定写回提案参数不合法。");
       return true;
+    }
+    for (const candidate of parsed.data.targets) {
+      const normalizedRel = path.posix.normalize(candidate.relPath.replace(/\\/gu, "/")).replace(/^\.\/+/u, "");
+      const redirectHint = READONLY_GENERATED_SHEETS.get(normalizedRel.toLowerCase());
+      if (redirectHint !== undefined) {
+        writeJson(res, 400, {
+          ok: false,
+          error: {
+            code: "readonly-generated-sheet",
+            message: `${normalizedRel} 为系统自动生成的只读总表，不允许直接提出修改提案。${redirectHint}`,
+          },
+        });
+        return true;
+      }
     }
     try {
       const root = source.snapshot.projectRoot;

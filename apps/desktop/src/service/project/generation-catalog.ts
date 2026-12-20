@@ -420,6 +420,30 @@ async function safeRelPathOfCandidate(
       }
     }
   }
+  if (typeof candidate.mediaDir === "string" && candidate.mediaDir.trim().length > 0) {
+    const safeCandidateDir = resolveSafeProjectRelativePath(
+      projectRoot,
+      path.posix.join(candidate.mediaDir.trim().replaceAll("\\", "/"), candidate.fileName),
+    );
+    if (safeCandidateDir !== null) {
+      const candidateDirHit = await cachedDescribeCandidatePath(realRoot, safeCandidateDir);
+      if (candidateDirHit !== undefined) {
+        return { relativePath: candidateDirHit.relativePath, sha256: candidateDirHit.sha256, fileFound: true };
+      }
+    }
+  }
+  if (typeof record.identity.mediaDir === "string" && record.identity.mediaDir.trim().length > 0) {
+    const safeIdentityDir = resolveSafeProjectRelativePath(
+      projectRoot,
+      path.posix.join(record.identity.mediaDir.trim().replaceAll("\\", "/"), candidate.fileName),
+    );
+    if (safeIdentityDir !== null) {
+      const identityDirHit = await cachedDescribeCandidatePath(realRoot, safeIdentityDir);
+      if (identityDirHit !== undefined) {
+        return { relativePath: identityDirHit.relativePath, sha256: identityDirHit.sha256, fileFound: true };
+      }
+    }
+  }
   const outputAbs = path.join(projectRoot, mediaOutputDirectory(record.identity), candidate.fileName);
   const outputHit = await cachedDescribeCandidatePath(realRoot, outputAbs);
   if (outputHit !== undefined) {

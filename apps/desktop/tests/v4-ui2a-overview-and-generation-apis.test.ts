@@ -63,13 +63,14 @@ async function api(method: string, route: string, body?: unknown, withToken = tr
 beforeAll(async () => {
   fixture = await createHealthCheckFixture("wave2a-apis");
 
-  // 写入 Step 2 设定人物（带提示词字段，供 catalog 扫描）
+  // 写入 Step 2 设定人物（D64 单对象一目录 + H1，供 catalog 扫描）
+  const shenQingDir = path.join(fixture.projectRoot, "02_世界设定", "角色", "沈清");
+  mkdirSync(shenQingDir, { recursive: true });
   writeFileSync(
-    path.join(fixture.projectRoot, "02_世界设定", "角色设定.md"),
+    path.join(shenQingDir, "00_沈清.md"),
     [
-      "# 角色设定",
+      "# 沈清",
       "",
-      "## 沈清",
       `- ID：${CHAR_ID}`,
       "- 核心身份：早市点心摊年轻摊主。",
       "- 生图提示词：年轻女摊主站在木质蒸汽早点摊前，晨光柔和，写实电影质感。",
@@ -77,6 +78,7 @@ beforeAll(async () => {
     ].join("\n"),
     "utf8",
   );
+  await assembleContentTree(fixture.projectRoot, { force: true, skipBackup: true });
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -216,7 +218,7 @@ describe("Wave 2A 新增总览与生成目录接口", () => {
   });
 
   it("auto-health-check 正常时零改动；缺失内部索引表时在备份保护下补建索引且不动创作正文", async () => {
-    const storyboardPath = path.join(fixture.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const storyboardPath = path.join(fixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const storyboardBefore = readFileSync(storyboardPath, "utf8");
 
     const cleanRes = await api("POST", "/api/project/auto-health-check", {});
@@ -224,8 +226,8 @@ describe("Wave 2A 新增总览与生成目录接口", () => {
     expect(cleanRes.body.data.status).toBe("ok");
     expect(cleanRes.body.data.autoFixedCount).toBe(0);
 
-    // 删掉安全内部索引表 内容/00_镜头总表.md 与 03_分镜脚本/00_内容树索引.md
-    const indexTable = path.join(fixture.projectRoot, "内容", "00_镜头总表.md");
+    // 删掉安全内部索引表 03_分镜与镜头/00_镜头总表.md
+    const indexTable = path.join(fixture.projectRoot, "03_分镜与镜头", "00_镜头总表.md");
     unlinkSync(indexTable);
     expect(existsSync(indexTable)).toBe(false);
 
@@ -379,16 +381,16 @@ describe("Wave 2A 新增总览与生成目录接口", () => {
     // 2) Step 2 设定目录支持按 entity.category 映射 state 子项，且选片队列无批次历史时回查基底参考
     const STATE_ID = "sta-222222222222222222222222";
     writeFileSync(
-      path.join(fixture.projectRoot, "02_世界设定", "角色设定.md"),
+      path.join(fixture.projectRoot, "02_世界设定", "角色", "沈清", "00_沈清.md"),
       [
-        "# 角色设定",
+        "# 沈清",
         "",
-        "## 沈清",
         `- ID：${CHAR_ID}`,
         "- 核心身份：早市点心摊年轻摊主。",
         "- 生图提示词：年轻女摊主站在木质蒸汽早点摊前，晨光柔和，写实电影质感。",
         "",
-        "### 状态：早市忙碌态",
+        "## 状态：早市忙碌态",
+        "",
         `- ID：${STATE_ID}`,
         "- 生图提示词：参考 {{Image 1}} 沈清，忙碌盛点心。",
         "",
@@ -592,7 +594,7 @@ describe("Wave 2A 新增总览与生成目录接口", () => {
   it("buildGenerationCatalog 对无自定义展示名的镜头统一转为人读「镜头-NNN」，不直出 shot-001", async () => {
     const unnamedFixture = await createHealthCheckFixture("unnamed-shot");
     try {
-      const shotDir = path.join(unnamedFixture.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+      const shotDir = path.join(unnamedFixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
       writeFileSync(
         path.join(shotDir, "00_镜头-001.md"),
         [

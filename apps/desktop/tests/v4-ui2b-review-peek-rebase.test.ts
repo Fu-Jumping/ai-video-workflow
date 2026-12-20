@@ -15,7 +15,7 @@ import { createProject } from "ai-video-workflow/lib/init";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createFileProposalStore } from "../src/service/persist/proposal-store.js";
-import { rebaseProposal, sanitizeCreatorText } from "../src/service/project/review-peek-rebase.js";
+import { friendlyTargetDescriptor, rebaseProposal, sanitizeCreatorText } from "../src/service/project/review-peek-rebase.js";
 import { createProjectSession, type ProjectSession } from "../src/service/project/session.js";
 
 const createdRoots: string[] = [];
@@ -33,8 +33,8 @@ function sha256(text: string): string {
 }
 
 function seedFixtureShots(projectRoot: string): void {
-  const shot1Dir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
-  const shot2Dir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-002");
+  const shot1Dir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
+  const shot2Dir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-002");
   mkdirSync(shot1Dir, { recursive: true });
   mkdirSync(shot2Dir, { recursive: true });
 
@@ -121,7 +121,7 @@ describe("UI-2B · GET /api/review/peek 与 POST /api/proposals/:id/rebase", () 
   it("GET /api/review/peek 安全只读返回脱敏原文上下文、高亮受影响项，并拦截越界路径", async () => {
     const env = await setupServerFixture();
     const store = await createFileProposalStore(env.projectRoot);
-    const shotRel = "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md";
+    const shotRel = "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md";
     const kernelRel = "01_概念策划/故事内核.md";
     const shotDisk = readFileSync(path.join(env.projectRoot, shotRel), "utf8");
     const kernelDisk = readFileSync(path.join(env.projectRoot, kernelRel), "utf8");
@@ -236,7 +236,7 @@ describe("UI-2B · GET /api/review/peek 与 POST /api/proposals/:id/rebase", () 
   it("POST /api/proposals/:id/rebase：非重叠修改自动重锚并可成功落盘；同段语义冲突保留磁盘原文并明示", async () => {
     const env = await setupServerFixture();
     const store = await createFileProposalStore(env.projectRoot);
-    const shotRel = "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md";
+    const shotRel = "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md";
     const shotAbs = path.join(env.projectRoot, shotRel);
     const initialDisk = readFileSync(shotAbs, "utf8");
 
@@ -432,5 +432,95 @@ describe("UI-2B · GET /api/review/peek 与 POST /api/proposals/:id/rebase", () 
       expect(stratRebase.data.targets[0]?.reason).not.toContain("chr-001");
       expect(stratRebase.data.targets[0]?.reason).not.toContain("rev-3");
     }
+  });
+
+  it("D64 契约：friendlyTargetDescriptor 与 doc:characters/doc:scenes/entity: 多文件聚合速览", async () => {
+    const env = await setupServerFixture();
+    const char1Dir = path.join(env.projectRoot, "02_世界设定", "角色", "林昼");
+    const char2Dir = path.join(env.projectRoot, "02_世界设定", "角色", "老陈");
+    const scene1Dir = path.join(env.projectRoot, "02_世界设定", "场景", "旧站台");
+    mkdirSync(char1Dir, { recursive: true });
+    mkdirSync(char2Dir, { recursive: true });
+    mkdirSync(scene1Dir, { recursive: true });
+    writeFileSync(
+      path.join(char1Dir, "00_林昼.md"),
+      "# 林昼\n\n- 身份：雨夜侦探\n- 造型：深灰风衣\n",
+      "utf8",
+    );
+    writeFileSync(
+      path.join(char2Dir, "00_老陈.md"),
+      "# 老陈\n\n- 身份：旧船票摊主\n- 特征：花白络腮胡\n",
+      "utf8",
+    );
+    writeFileSync(
+      path.join(scene1Dir, "00_旧站台.md"),
+      "# 旧站台\n\n- 氛围：湿冷霓虹倒影\n",
+      "utf8",
+    );
+    writeFileSync(
+      path.join(env.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md"),
+      [
+        "# 分镜-01",
+        "",
+        "## 一、本段画面与动作",
+        "",
+        "- 画面与动作：主角林昼推门望向雨夜街口。",
+        "",
+        "## 二、本段关键帧",
+        "",
+        "#### 关键帧 01",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：林昼推门停顿。",
+        "",
+        "```text",
+        "Close-up shot: detective opening door in neon rain.",
+        "```",
+        "",
+        "## 三、视频提示词",
+        "",
+        "```text",
+        "镜头1：林昼推门望向雨夜街口，无配乐，无字幕。",
+        "```",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    await assembleContentTree(env.projectRoot, { force: true, skipBackup: true });
+    await env.session.refreshProject();
+
+    const snap = env.session.dataSource!.snapshot;
+    expect(friendlyTargetDescriptor("02_世界设定/00_设定总表.md", snap).targetKey).toBe("rel:02_世界设定/00_设定总表.md");
+    expect(friendlyTargetDescriptor("02_世界设定/角色/林昼/00_林昼.md", snap).targetKey).toBe("entity:林昼");
+    expect(friendlyTargetDescriptor("04_关键帧生成/场-001/镜头组-001/镜头-001/关键帧-01.png", snap).targetKey).toBe("shot:shot-001");
+    expect(friendlyTargetDescriptor("05_视频生成/场-001/镜头组-001/镜头-002/视频.mp4", snap).targetKey).toBe("shot:shot-002");
+
+    const shot1 = snap.shots.find((s) => s.shotId === "shot-001")!;
+    expect(shot1.imagePromptFiles.length).toBeGreaterThan(0);
+    expect(friendlyTargetDescriptor(shot1.imagePromptFiles[0]!, snap).targetKey).toBe("shot:shot-001");
+    expect(shot1.videoPromptFile).not.toBeNull();
+    expect(friendlyTargetDescriptor(shot1.videoPromptFile!, snap).targetKey).toBe("shot:shot-001");
+
+    const headers = { authorization: `Bearer ${env.token}` };
+    const charsRes = await fetch(`${env.base}/api/review/peek?target=doc:characters`, { headers });
+    const charsJson = (await charsRes.json()) as { ok: true; data: { exists: boolean; sections: Array<{ title?: string }> } };
+    expect(charsJson.ok).toBe(true);
+    expect(charsJson.data.exists).toBe(true);
+    const charsBlob = JSON.stringify(charsJson.data);
+    expect(charsBlob).toContain("雨夜侦探");
+    expect(charsBlob).toContain("旧船票摊主");
+
+    const scenesRes = await fetch(`${env.base}/api/review/peek?target=doc:scenes`, { headers });
+    const scenesJson = (await scenesRes.json()) as { ok: true; data: { exists: boolean } };
+    expect(scenesJson.ok).toBe(true);
+    expect(scenesJson.data.exists).toBe(true);
+    expect(JSON.stringify(scenesJson.data)).toContain("湿冷霓虹倒影");
+
+    const entityRes = await fetch(`${env.base}/api/review/peek?target=${encodeURIComponent("entity:林昼")}`, { headers });
+    const entityJson = (await entityRes.json()) as { ok: true; data: { exists: boolean; title: string } };
+    expect(entityJson.ok).toBe(true);
+    expect(entityJson.data.exists).toBe(true);
+    expect(entityJson.data.title).toContain("林昼");
+    expect(JSON.stringify(entityJson.data)).toContain("深灰风衣");
   });
 });

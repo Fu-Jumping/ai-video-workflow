@@ -65,10 +65,10 @@ Scope:
 - Create Step 4 keyframe image nodes with reference edges to anchor assets.
 - Create Step 5 video nodes with reference edges to keyframes and anchor assets.
 - Run image/video generation through LibTV HTTP API and record results in `.libtv/state.json`.
-- Download generated assets into the `_媒体/` next to where they are used: Step 4 keyframes to `04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`, Step 5 videos to `05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`; Step 2 reference images go to `02_世界设定/_媒体/`.
+- Download generated assets directly into the matching entity or 3-level shot directory (no `_媒体/` wrapper): Step 2 reference images to `02_世界设定/<角色|场景|道具|风格>/<主对象名>/`, Step 4 keyframes to `04_关键帧生成/<场>/<镜头组>/<镜头>/`, and Step 5 videos to `05_视频生成/<场>/<镜头组>/<镜头>/` (transition frames to `05_视频生成/_衔接帧/`).
 - Auto-write `素材记录/` and `素材记录/生成批次/` for every download outcome (saved, no URL, local save failed); never write review status or selection on behalf of a human.
 - Support image review and two-stage refine: `libtv review` (direct/refine/regenerate) → `libtv refine` (GPT Image 2 / `lib-image-2` refine nodes) → `libtv approve` (the refined image joins the main chain via `finalNodeId`, status `final_approved`).
-- Manually downloaded files are imported into the same `_媒体/` and media records with `media ingest`; disposable large files are cleaned by `media prune` after preview and confirmation, with download status "pruned (no local copy)", while review and selection stay human-only. Shot-group renames never move landed files: candidates keep a frozen directory and lookup falls back by group-number prefix.
+- Manually downloaded files are imported into the same entity/3-level shot directories and media records with `media ingest`; disposable large files are cleaned by `media prune` after preview and confirmation, with download status "pruned (no local copy)", while review and selection stay human-only. Shot-group renames never move landed files: candidates keep a frozen directory and lookup falls back by group-number prefix.
 
 Out of scope:
 
@@ -79,7 +79,7 @@ Out of scope:
 Boundary rules:
 
 - Step files remain the only creative source of truth.
-- `.libtv/` is a gitignored local execution surface; `**/_媒体/` is ignored by the `.gitignore` template and is never deleted or overwritten by `content assemble`; `outputs/` holds only the Step 6 final export and roughcut material package.
+- `.libtv/` is a gitignored local execution surface; image/video files under `02_世界设定/`, `04_关键帧生成/`, and `05_视频生成/` are ignored by the `.gitignore` template (`**/_媒体/` is kept only for legacy protection) and are never deleted or overwritten by `content assemble`; `outputs/` holds only the Step 6 final export and roughcut material package.
 - Keyframes must be manually approved (`libtv approve`) before video generation is allowed; when refine rounds exist, the main chain uses the latest refined image.
 - `libtv refine` triggers real generation; the CLI requires an explicit `--allow-generation` flag and refuses to run without it.
 - Edge order is written to `imageListOrder` / `mixedListOrder` in `--left` order, and `libtv verify-order` checks the Step 5 upload-order contract; `&#123;&#123;Node "name"&#125;&#125;` placeholders are rewritten to `&#123;&#123;Image n&#125;&#125;` / `&#123;&#123;Mixed n&#125;&#125;` by reference order (see the [LibTV asset adapter](./libtv-asset-adapter.md)).

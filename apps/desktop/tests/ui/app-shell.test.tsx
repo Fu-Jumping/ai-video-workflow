@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 临时 UI 修补 —— App Shell 结构与关键交互回归：框架、步骤页无大标题、
-// 内容树拖拽/键盘/复位、三级节点层级、首页大卡片、交付视图定位。
+// 分镜与镜头拖拽/键盘/复位、三级节点层级、首页大卡片、交付视图定位。
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -76,7 +76,7 @@ describe("App Shell · 框架结构", () => {
 
     const step = screen.getByTestId("step-images");
     expect(step.querySelector(".workspace-page-header h1")).toBeNull();
-    expect(screen.getByTestId("app-titlebar")).toHaveTextContent("图片提示词");
+    expect(screen.getByTestId("app-titlebar")).toHaveTextContent("关键帧生成");
     expect(screen.queryByTestId("titlebar-assistant-toggle")).toBeNull();
     expect(within(step).queryByRole("button", { name: "打开助手" })).toBeNull();
     expect(within(step).queryByRole("tab", { name: /修订提案/ })).toBeNull();
@@ -110,7 +110,7 @@ describe("App Shell · 框架结构", () => {
     expect(step.querySelector(".workspace-toolbar")).toBeNull();
 
     // 旧 ?document= 深链接收敛到专属工作台且绝不挂载旧文档兜底、旧工具栏或助手开关
-    window.location.hash = "#/images?document=04_图片提示词/示例.md";
+    window.location.hash = "#/images?document=04_关键帧生成/00_图片发片提示词总单.md";
     window.dispatchEvent(new HashChangeEvent("hashchange"));
     view.rerender(<App loadDocuments={emptyDocuments} />);
     const migratedStep = await screen.findByTestId("step-images");
@@ -244,10 +244,10 @@ describe("内容树 · 拖拽调宽与层级", () => {
     const resizer = renderTree();
     fireEvent.keyDown(resizer, { key: "ArrowRight" });
     expect(resizer).toHaveAttribute("aria-valuenow", "272");
-    fireEvent.click(screen.getByRole("button", { name: "收起内容树" }));
+    fireEvent.click(screen.getByRole("button", { name: "收起分镜与镜头" }));
     expect(screen.queryByTestId("content-tree-resizer")).not.toBeInTheDocument();
     expect(screen.getByTestId("workspace-content-tree")).toHaveAttribute("data-collapsed", "true");
-    fireEvent.click(screen.getByRole("button", { name: "展开内容树" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开分镜与镜头" }));
     expect(screen.getByTestId("content-tree-resizer")).toHaveAttribute("aria-valuenow", "272");
   });
 });

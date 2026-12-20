@@ -333,19 +333,19 @@ describe("Module 3: Multi-variant asset packs, batch ingest, transition slots & 
     );
     expect(declared.map((t) => t.token)).toContain("@镜头006尾帧衔接帧");
 
-    // Transition directory routing (never pollutes 02_世界设定/_媒体/)
+    // Transition directory routing (never pollutes 02_世界设定/)
     expect(mediaCategoryLabels.transition).toBe("衔接帧");
     expect(deriveProcessMediaDirectory({ category: "transition" })).toBe(TRANSITION_FRAMES_DIR);
     expect(
       mediaOutputDirectory({ category: "transition", objectId: "镜头006尾帧", purpose: "衔接帧" })
     ).toBe(TRANSITION_FRAMES_DIR);
-    expect(transitionFramesDir(projectRoot)).toBe(path.join(projectRoot, "05_视频提示词", "_衔接帧"));
+    expect(transitionFramesDir(projectRoot)).toBe(path.join(projectRoot, "05_视频生成", "_衔接帧"));
 
     const bridgeIdentity = referenceMediaIdentity("@镜头006尾帧衔接帧", "transition-frame");
     expect(bridgeIdentity.category).toBe("transition");
     expect(bridgeIdentity.mediaDir).toBe(TRANSITION_FRAMES_DIR);
 
-    // Ingest @镜头006尾帧衔接帧 into 05_视频提示词/_衔接帧/
+    // Ingest @镜头006尾帧衔接帧 into 05_视频生成/_衔接帧/
     const srcImg = path.join(projectRoot, "tmp-tail.png");
     await fs.writeFile(
       srcImg,
@@ -356,15 +356,16 @@ describe("Module 3: Multi-variant asset packs, batch ingest, transition slots & 
       targets: ["@镜头006尾帧衔接帧"],
       files: [srcImg]
     });
-    expect(ingestRes.items[0]?.relativePath).toBe("05_视频提示词/_衔接帧/镜头006尾帧_衔接帧_v001_c01.png");
+    expect(ingestRes.items[0]?.relativePath).toBe("05_视频生成/_衔接帧/镜头006尾帧_衔接帧_v001_c01.png");
     expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "_媒体", "衔接帧"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "衔接帧"))).toBe(false);
 
-    // discoverAnchorAssets discovers 05_视频提示词/_衔接帧/
+    // discoverAnchorAssets discovers 05_视频生成/_衔接帧/
     const anchors = await discoverAnchorAssets(projectRoot);
     const transitionAnchor = anchors.find((a) => a.token === "@镜头006尾帧衔接帧");
     expect(transitionAnchor?.kind).toBe("transition-frame");
     expect(transitionAnchor?.localPath).toBe(
-      path.join(projectRoot, "05_视频提示词", "_衔接帧", "镜头006尾帧_衔接帧_v001_c01.png")
+      path.join(projectRoot, "05_视频生成", "_衔接帧", "镜头006尾帧_衔接帧_v001_c01.png")
     );
 
     // obsidian media-viewer renders transition only when present
@@ -385,12 +386,17 @@ describe("Module 3: Multi-variant asset packs, batch ingest, transition slots & 
     const withTransitionIndex = withTransitionPages.find((p) => p.vaultPath === "05_素材审阅/00_素材总览.md");
     expect(withTransitionIndex?.content).toContain("## 5. 衔接帧");
 
-    // Step 5 shot-007a discovery in libtv/assets.ts
-    const step5GroupDir = path.join(projectRoot, "05_视频提示词", "镜头组-001");
-    await fs.ensureDir(step5GroupDir);
+    // Step 3 shot-007a discovery in libtv/assets.ts
+    const step3ShotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-007a");
+    await fs.ensureDir(step3ShotDir);
     await fs.writeFile(
-      path.join(step5GroupDir, "镜头-007a.md"),
-      "## 可复制提示词\n\n```text\n@镜头006尾帧衔接帧 缓缓推近\n```\n",
+      path.join(step3ShotDir, "00_镜头-007a.md"),
+      "# 镜头 007a：插镜\n\n- 观看顺序：7\n- 目标时长：5 秒\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(step3ShotDir, "分镜-01.md"),
+      "# 分镜-01：插镜\n\n## 三、视频提示词片段\n\n```text\n@镜头006尾帧衔接帧 缓缓推近\n```\n",
       "utf8"
     );
     const videos = await buildVideoRefs(projectRoot);
@@ -586,7 +592,7 @@ describe("Module 3: Multi-variant asset packs, batch ingest, transition slots & 
 
   it("writes group-scoped mediaDir in markShotVideoProgress and skips not-downloaded entries in check-media-references (M7)", async () => {
     const projectRoot = await makeTempDir("avw-mark-gen-group-");
-    const shotDir = path.join(projectRoot, "内容", "场-001_渡口", "镜头组-001_码头", "镜头-002_晨雾过江");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001_渡口", "镜头组-001_码头", "镜头-002_晨雾过江");
     await fs.ensureDir(shotDir);
     await fs.writeFile(path.join(shotDir, "00_镜头-002.md"), "# 镜头 002\n", "utf8");
 
@@ -596,7 +602,7 @@ describe("Module 3: Multi-variant asset packs, batch ingest, transition slots & 
       status: "passed",
       credits: 800
     });
-    expect(res.record.identity.mediaDir).toBe("05_视频提示词/场-001_渡口/镜头组-001_码头/_媒体");
+    expect(res.record.identity.mediaDir).toBe("05_视频生成/场-001_渡口/镜头组-001_码头/镜头-002_晨雾过江");
 
     const refCheck = await inspectProjectReferences(projectRoot);
     expect(refCheck.valid).toBe(true);

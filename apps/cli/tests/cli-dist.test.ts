@@ -11,7 +11,7 @@ const execFileAsync = promisify(execFile);
 // 显式超时预算统一放宽到 60 秒（满载最坏估值的 3 倍以上，参照 Q45 先例），只放宽预算、不改断言语义。
 const CLI_TEST_TIMEOUT_MS = 60000;
 const tempRoots: string[] = [];
-const stepDirs = ["01_概念策划", "02_世界设定", "03_分镜脚本", "04_图片提示词", "05_视频提示词", "06_执行计划"];
+const stepDirs = ["01_概念策划", "02_世界设定", "03_分镜与镜头", "04_关键帧生成", "05_视频生成", "06_执行计划"];
 
 async function run(command: string, args: string[], cwd: string): Promise<{ stdout: string; stderr: string }> {
   return await execFileAsync(command, args, {
@@ -651,7 +651,7 @@ describe("built CLI", () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
     const projectRoot = await seedOfficialExampleProject("ai-video-workflow-cli-clean-view-step-");
-    const stepFourProjection = path.join(projectRoot, "_views", "obsidian", "01_阶段审核", "04_图片提示词", "镜头组-001", "镜头 002 关键帧 01 - 图片提示词.md");
+    const stepFourProjection = path.join(projectRoot, "_views", "obsidian", "01_阶段审核", "04_关键帧生成", "图片发片提示词总单.md");
 
     await buildCli(cliRoot);
     await exportInProjectView(cliRoot, projectRoot);
@@ -667,8 +667,9 @@ describe("built CLI", () => {
     expect(stdout).toContain("would remove generated files");
     expect(stdout).toContain("cleanup risk: low");
     expect(stdout).toContain("matched generated files by type:");
-    expect(stdout).toContain("workflow-notes: 4");
-    expect(stdout).toContain("01_阶段审核/04_图片提示词/镜头组-001/镜头 002 关键帧 01 - 图片提示词.md");
+    expect(stdout).toContain("workflow-notes: 2");
+    expect(stdout).toContain("01_阶段审核/04_关键帧生成/00_阶段审核.md");
+    expect(stdout).toContain("01_阶段审核/04_关键帧生成/图片发片提示词总单.md");
     expect(stdout).toContain("next command:");
     expect(stdout).toContain("--step 4");
     await expect(fs.pathExists(stepFourProjection)).resolves.toBe(true);
@@ -704,8 +705,24 @@ describe("built CLI", () => {
     const repoRoot = path.resolve(cliRoot, "..", "..");
     const projectRoot = await seedOfficialExampleProject("ai-video-workflow-cli-rebuild-view-shot-");
     const vaultRoot = path.join(projectRoot, "_views", "obsidian");
-    const shotTwoProjection = path.join(vaultRoot, "01_阶段审核", "04_图片提示词", "镜头组-001", "镜头 002 关键帧 01 - 图片提示词.md");
-    const shotOneProjection = path.join(vaultRoot, "01_阶段审核", "04_图片提示词", "镜头组-001", "镜头 001 关键帧 01 - 图片提示词.md");
+    const shotTwoProjection = path.join(
+      vaultRoot,
+      "01_阶段审核",
+      "03_分镜与镜头",
+      "场-001_云上早市",
+      "镜头组-001_清晨邀约",
+      "镜头-002_云上早市的黑伞",
+      "00_镜头-002_云上早市的黑伞.md"
+    );
+    const shotOneProjection = path.join(
+      vaultRoot,
+      "01_阶段审核",
+      "03_分镜与镜头",
+      "场-001_云上早市",
+      "镜头组-001_清晨邀约",
+      "镜头-001_清晨前的邀请",
+      "00_镜头-001_清晨前的邀请.md"
+    );
     const userNote = path.join(vaultRoot, "04_个人笔记", "manual-review.md");
 
     await buildCli(cliRoot);
@@ -713,7 +730,14 @@ describe("built CLI", () => {
     const shotOneBefore = await fs.readFile(shotOneProjection, "utf8");
     await fs.writeFile(userNote, "# 手写审阅\n\n局部重建也应该保留。\n", "utf8");
     await fs.appendFile(
-      path.join(projectRoot, "04_图片提示词", "场-001_云上早市", "镜头组-001_清晨邀约", "镜头-002-关键帧-01.md"),
+      path.join(
+        projectRoot,
+        "03_分镜与镜头",
+        "场-001_云上早市",
+        "镜头组-001_清晨邀约",
+        "镜头-002_云上早市的黑伞",
+        "00_镜头-002_云上早市的黑伞.md"
+      ),
       "\nCLI 局部重建后应该进入镜头 002。\n",
       "utf8"
     );
@@ -920,7 +944,9 @@ describe("built CLI", () => {
 
     expect(stdout).toContain("\"shots\"");
     expect(stdout).toContain("\"verificationCommands\"");
-    expect(stdout).toContain("04_图片提示词/场-001_云上早市/镜头组-001_清晨邀约/镜头-001-关键帧-01.md");
+    expect(stdout).toContain("\"contentRoot\": \"03_分镜与镜头\"");
+    expect(stdout).toContain("04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01");
+    expect(stdout).toContain("05_视频生成/00_视频发片提示词总单.md#shot-001");
     expect(stdout).not.toMatch(/[A-Z]:\\\\|[A-Z]:\\\/|file:\/\/|vscode:\/\//);
   });
 

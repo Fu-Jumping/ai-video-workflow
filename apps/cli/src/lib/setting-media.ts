@@ -1,6 +1,13 @@
 /** Step 2 新格式素材身份：基底按人物/场景 ID，状态图按状态 ID，角度图按角度 ID，道具/风格按对应 ID。 */
 
-import { mediaIdentityKey, parseMediaIdentityKey, type MediaCategory, type MediaIdentity } from "./media-records.js";
+import {
+  deriveProcessMediaDirectory,
+  mediaIdentityKey,
+  parseMediaIdentityKey,
+  type MediaCategory,
+  type MediaIdentity
+} from "./media-records.js";
+import { resolveSettingEntityDir } from "./setting-models.js";
 
 export type SettingMediaKind = "foundation" | "state" | "angle" | "scene-foundation" | "prop" | "style";
 
@@ -13,10 +20,40 @@ const SETTING_MEDIA_SPEC: Record<SettingMediaKind, { category: MediaCategory; pa
   style: { category: "style", pattern: /^sty-[0-9a-f]{24}$/u },
 };
 
-export function settingMediaIdentity(kind: SettingMediaKind, stableId: string): MediaIdentity | null {
+export function settingMediaIdentity(
+  kind: SettingMediaKind,
+  stableId: string,
+  options?: { entityDirectory?: string; mediaDir?: string }
+): MediaIdentity | null {
   const spec = SETTING_MEDIA_SPEC[kind];
   if (!spec.pattern.test(stableId)) return null;
-  return { category: spec.category, objectId: stableId, purpose: kind };
+  const mediaDir = options?.mediaDir
+    ? options.mediaDir
+    : options?.entityDirectory
+      ? deriveProcessMediaDirectory({ category: spec.category, entityDirectory: options.entityDirectory })
+      : undefined;
+  return {
+    category: spec.category,
+    objectId: stableId,
+    purpose: kind,
+    ...(mediaDir ? { mediaDir } : {}),
+  };
+}
+
+/** 解析稳定 ID 对应的 Step 2 单实体目录，并把 `mediaDir` 绑定到该主实体目录。 */
+export async function resolveSettingMediaIdentity(
+  projectRoot: string,
+  kind: SettingMediaKind,
+  stableId: string
+): Promise<MediaIdentity | null> {
+  const base = settingMediaIdentity(kind, stableId);
+  if (!base) return null;
+  const resolved = await resolveSettingEntityDir(projectRoot, stableId);
+  if (!resolved) return base;
+  return {
+    ...base,
+    mediaDir: resolved.relDir,
+  };
 }
 
 export function settingMediaIdentityKey(kind: SettingMediaKind, stableId: string): string | null {

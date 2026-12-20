@@ -36,17 +36,17 @@ describe("步骤工作区骨架", () => {
   it("窄短窗初始收树，显式展开选择后再次收放仍保留文档和内部树状态", () => {
     installCompactViewport(true);
     render(<WorkspaceDocuments step="storyboard" documents={documents} />);
-    expect(screen.getByRole("button", { name: "展开内容树" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "展开分镜与镜头" })).toHaveAttribute("aria-expanded", "false");
     // 正文按 Markdown 渲染，软换行合并进同一段落，精确文本匹配改为读阅读区整体文本。
     expect(screen.getByTestId("document-reader")).toHaveTextContent("第一镜结尾");
-    fireEvent.click(screen.getByRole("button", { name: "展开内容树" }));
-    expect(screen.getByRole("button", { name: "收起内容树" })).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("button", { name: "展开分镜与镜头" }));
+    expect(screen.getByRole("button", { name: "收起分镜与镜头" })).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(screen.getByRole("button", { name: "全部展开" }));
     fireEvent.click(screen.getByRole("button", { name: "第二镜分镜" }));
     expect(screen.getAllByTestId("tree-shot")).toHaveLength(3);
-    fireEvent.click(screen.getByRole("button", { name: "收起内容树" }));
+    fireEvent.click(screen.getByRole("button", { name: "收起分镜与镜头" }));
     expect(screen.getByRole("button", { name: "第二镜分镜", hidden: true })).not.toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "展开内容树" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开分镜与镜头" }));
     expect(screen.getByRole("button", { name: "第二镜分镜" })).toHaveAttribute("aria-current", "true");
     expect(screen.getAllByTestId("tree-shot")).toHaveLength(3);
     expect(screen.getByTestId("document-reader")).toHaveTextContent("第二镜结尾");
@@ -57,15 +57,15 @@ describe("步骤工作区骨架", () => {
     render(<WorkspaceDocuments step="storyboard" documents={documents} />);
     fireEvent.click(screen.getByRole("button", { name: "第二镜分镜" }));
     resize(true);
-    expect(screen.getByRole("button", { name: "展开内容树" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "展开分镜与镜头" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByTestId("document-reader")).toHaveTextContent("第二镜结尾");
     resize(false);
-    expect(screen.getByRole("button", { name: "收起内容树" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "收起分镜与镜头" })).toHaveAttribute("aria-expanded", "true");
     resize(true);
-    fireEvent.click(screen.getByRole("button", { name: "展开内容树" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开分镜与镜头" }));
     resize(false);
     resize(true);
-    expect(screen.getByRole("button", { name: "收起内容树" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "收起分镜与镜头" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: "第二镜分镜" })).toHaveAttribute("aria-current", "true");
   });
 
@@ -74,10 +74,10 @@ describe("步骤工作区骨架", () => {
     fireEvent.click(screen.getByRole("button", { name: "第二镜分镜" }));
     expect(window.location.hash).toContain("document=");
     expect(screen.getByTestId("document-reader")).toHaveTextContent("第二镜结尾");
-    fireEvent.click(screen.getByRole("button", { name: "收起内容树" }));
+    fireEvent.click(screen.getByRole("button", { name: "收起分镜与镜头" }));
     expect(screen.getByTestId("workspace-content-tree")).toHaveAttribute("data-collapsed", "true");
     expect(screen.getByTestId("document-reader")).toHaveTextContent("第二镜结尾");
-    fireEvent.click(screen.getByRole("button", { name: "展开内容树" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开分镜与镜头" }));
     expect(screen.getByRole("button", { name: "第二镜分镜" })).toHaveAttribute("aria-current", "true");
     view.rerender(<WorkspaceDocuments step="storyboard" params={{ shot: "shot-001" }} documents={documents} />);
     expect(screen.getByTestId("document-reader")).toHaveTextContent("第一镜结尾");
@@ -171,7 +171,8 @@ describe("步骤工作区骨架", () => {
               no: "01",
               segmentNumber: 1,
               moment: "推门入画",
-              relPath: "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md",
+              relPath: "04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01",
+              mediaDirRelPath: "04_关键帧生成/场-001/镜头组-001/镜头-001",
               fileExists: true,
               isCustomAdded: false,
               syncState: "auto",
@@ -215,7 +216,8 @@ describe("步骤工作区骨架", () => {
           sceneId: "scene-001",
           groupId: "group-001",
           displayName: "开场推门",
-          relPath: "05_视频提示词/镜头组-001/镜头-001.md",
+          relPath: "05_视频生成/00_视频发片提示词总单.md#shot-001",
+          mediaDirRelPath: "05_视频生成/场-001/镜头组-001/镜头-001",
           fileExists: true,
           syncState: "auto",
           autoUpdatedFromUpstream: false,

@@ -1,5 +1,6 @@
 import { CliUserError } from "../cli-errors.js";
 import { readProjectConfig } from "../project-config.js";
+import { listStep2SettingDocuments } from "../setting-models.js";
 import type { LibTvBackend } from "./backend.js";
 import { LibTvGenerationError, runNodeGeneration } from "./execution.js";
 import { saveUrlOutput } from "./download.js";
@@ -359,10 +360,29 @@ export async function runRefine(
     if (refineCdnUrl) {
       try {
         const locations = await buildLibTvMediaLocations(projectRoot);
-        const identity =
-          target.kind === "keyframe"
-            ? keyframeMediaIdentity(target.item.shotId, target.item.keyframeId, locations)
-            : referenceMediaIdentity(target.item.name || target.item.token, target.item.kind);
+        let identity;
+        if (target.kind === "keyframe") {
+          identity = keyframeMediaIdentity(target.item.shotId, target.item.keyframeId, locations);
+        } else {
+          const baseName = target.item.name || target.item.token.replace(/^@/u, "");
+          const tokenStem = target.item.token.replace(/^@/u, "");
+          const expectedCategory =
+            target.item.kind === "character-triview"
+              ? "character"
+              : target.item.kind === "scene-image"
+                ? "scene"
+                : target.item.kind === "prop-image"
+                  ? "prop"
+                  : null;
+          const docs = await listStep2SettingDocuments(projectRoot).catch(() => []);
+          const scopedDocs = expectedCategory ? docs.filter((doc) => doc.category === expectedCategory) : docs;
+          const sortedByLen = [...scopedDocs].sort((a, b) => b.entityDir.length - a.entityDir.length);
+          const matchedDoc =
+            sortedByLen.find((doc) => doc.entityDir === baseName) ??
+            sortedByLen.find((doc) => baseName.startsWith(doc.entityDir + "_")) ??
+            sortedByLen.find((doc) => tokenStem.startsWith(doc.entityDir));
+          identity = referenceMediaIdentity(baseName, target.item.kind, matchedDoc?.entityDir);
+        }
         const mediaTarget = await resolveLibtvMediaTarget(projectRoot, identity, round.taskId);
         const saved = await saveUrlOutput(refineCdnUrl, {
           outputDir: mediaTarget.outputDir,

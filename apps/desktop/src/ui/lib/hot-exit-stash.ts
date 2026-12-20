@@ -24,7 +24,16 @@ function ensureBeforeUnload(): void {
 
 function localStorageSafe(): Storage | null {
   try {
-    return typeof window === "undefined" ? null : window.localStorage;
+    const storage = typeof window === "undefined" ? null : window.localStorage;
+    if (
+      !storage ||
+      typeof storage.getItem !== "function" ||
+      typeof storage.setItem !== "function" ||
+      typeof storage.removeItem !== "function"
+    ) {
+      return null;
+    }
+    return storage;
   } catch {
     return null;
   }
@@ -92,7 +101,7 @@ export function clearHotExitStash(key: string): void {
 export function resetHotExitForTests(): void {
   unsavedSources.clear();
   const store = localStorageSafe();
-  if (store !== null) {
+  if (store !== null && typeof store.length === "number" && typeof store.key === "function") {
     const keys: string[] = [];
     for (let index = 0; index < store.length; index += 1) {
       const key = store.key(index);

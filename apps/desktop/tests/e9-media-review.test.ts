@@ -41,13 +41,13 @@ function sha256Of(content: string): string {
 }
 
 function shotDocRel(shotNumber: string): string {
-  return `内容/场-001/镜头组-001/镜头-${shotNumber}/00_镜头-${shotNumber}.md`;
+  return `03_分镜与镜头/场-001/镜头组-001/镜头-${shotNumber}/00_镜头-${shotNumber}.md`;
 }
 
 const SHOT_DOC_ANCHOR = "- 目标时长：10秒";
 
 function seedShotDoc(projectRoot: string, shotNumber: string): void {
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", `镜头-${shotNumber}`);
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", `镜头-${shotNumber}`);
   mkdirSync(shotDir, { recursive: true });
   writeFileSync(
     path.join(shotDir, `00_镜头-${shotNumber}.md`),

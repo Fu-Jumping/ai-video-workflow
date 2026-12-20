@@ -41,31 +41,26 @@ async function createChineseMcpProject(): Promise<string> {
     ].join("\n"),
     "utf8"
   );
-  for (const dir of ["01_概念策划", "02_世界设定", "03_分镜脚本", "04_图片提示词", "05_视频提示词", "06_执行计划", "内容"]) {
+  for (const dir of ["01_概念策划", "02_世界设定", "03_分镜与镜头", "04_关键帧生成", "05_视频生成", "06_执行计划"]) {
     await fs.ensureDir(path.join(projectRoot, dir));
   }
-  for (const step of ["04_图片提示词", "05_视频提示词"]) {
-    await fs.ensureDir(path.join(projectRoot, step, "镜头组-001"));
-  }
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
   await fs.ensureDir(shotDir);
-  await fs.writeFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
-  await fs.writeFile(path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
+  await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+  await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
   await fs.writeFile(
     path.join(shotDir, "00_镜头-001.md"),
     [
       "# 镜头 001",
       "",
       "- 观看顺序：1",
-      "- 目标时长：15 秒",
-      "- 图片提示词：[镜头-001-关键帧](../../../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)",
-      "- 视频提示词：[镜头-001](../../../../05_视频提示词/镜头组-001/镜头-001.md)"
+      "- 目标时长：15 秒"
     ].join("\n"),
     "utf8"
   );
   await fs.writeFile(path.join(shotDir, "分镜-01.md"), "# 分镜-01：第 1 段\n\n## 一、本段正文（画面与动作）\n\n- **景别与视角**：中景。\n", "utf8");
-  await fs.writeFile(path.join(projectRoot, "04_图片提示词", "镜头组-001", "镜头-001-关键帧-01.md"), "# 镜头 001 关键帧\n", "utf8");
-  await fs.writeFile(path.join(projectRoot, "05_视频提示词", "镜头组-001", "镜头-001.md"), "# 镜头 001 视频\n", "utf8");
+  await fs.writeFile(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "# 图片发片提示词总单\n", "utf8");
+  await fs.writeFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "# 视频发片提示词总单\n", "utf8");
   return projectRoot;
 }
 
@@ -189,14 +184,12 @@ describe("MCP tools", () => {
     const { initOrReadReviewBaseline } = await import("../src/lib/review-queue.js");
     await initOrReadReviewBaseline(projectRoot);
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"),
       [
         "# 镜头 001",
         "",
         "- 观看顺序：1",
-        "- 目标时长：12 秒",
-        "- 图片提示词：[镜头-001-关键帧](../../../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)",
-        "- 视频提示词：[镜头-001](../../../../05_视频提示词/镜头组-001/镜头-001.md)"
+        "- 目标时长：12 秒"
       ].join("\n"),
       "utf8"
     );
@@ -226,7 +219,7 @@ describe("MCP tools", () => {
     const textItem = contentList[0]!;
     const parsed = JSON.parse(textItem.text) as { batch: { status: string; files: Array<{ relPath: string }> } };
     expect(parsed.batch.status).toBe("pending");
-    expect(parsed.batch.files.some((f) => f.relPath === "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md")).toBe(true);
+    expect(parsed.batch.files.some((f) => f.relPath === "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md")).toBe(true);
 
     await client.close();
   }, 20000);
@@ -245,8 +238,8 @@ describe("MCP tools", () => {
         id: "shot-001",
         groupId: "group-001",
         sourcePaths: expect.objectContaining({
-          imagePrompt: "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md",
-          imagePrompts: ["04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"]
+          imagePrompt: "04_关键帧生成/00_图片发片提示词总单.md",
+          imagePrompts: ["04_关键帧生成/00_图片发片提示词总单.md"]
         })
       })
     );

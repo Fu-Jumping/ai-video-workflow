@@ -275,11 +275,23 @@ describe("createProject", () => {
     await expect(fs.pathExists(path.join(projectRoot, "00_前期研究", "00_研究总览.md"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(projectRoot, "00_前期研究", "04_创作简报.md"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(projectRoot, "01_概念策划"))).resolves.toBe(true);
-    // 内容树项目 03 只留索引（规范 §9.3.2）：不播种 00_镜头组说明.md，也不留空的 镜头组-001。
-    await expect(fs.readdir(path.join(projectRoot, "03_分镜脚本"))).resolves.toEqual(["00_内容树索引.md"]);
-    await expect(fs.pathExists(path.join(projectRoot, "03_分镜脚本", "镜头组-001"))).resolves.toBe(false);
-    await expect(fs.pathExists(path.join(projectRoot, "04_图片提示词", "镜头组-001"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, "05_视频提示词", "镜头组-001"))).resolves.toBe(true);
+    // D64 目录契约：02_世界设定/ 顶层仅自动总表 + 四类实体目录（无平铺模板、无 _媒体/）。
+    await expect(fs.readdir(path.join(projectRoot, "02_世界设定"))).resolves.toEqual(
+      expect.arrayContaining(["00_设定总表.md", "角色", "场景", "道具", "风格"])
+    );
+    await expect(fs.pathExists(path.join(projectRoot, "02_世界设定", "角色设定.md"))).resolves.toBe(false);
+    await expect(fs.pathExists(path.join(projectRoot, "02_世界设定", "场景设定.md"))).resolves.toBe(false);
+    await expect(fs.pathExists(path.join(projectRoot, "02_世界设定", "道具清单.md"))).resolves.toBe(false);
+    await expect(fs.pathExists(path.join(projectRoot, "02_世界设定", "_媒体"))).resolves.toBe(false);
+    // D64 目录契约：03_分镜与镜头/ 只播种两张总表，不留空的 镜头组-001 或旧索引文件。
+    await expect(fs.readdir(path.join(projectRoot, "03_分镜与镜头"))).resolves.toEqual(["00_镜头总表.md", "01_分镜总表.md"]);
+    await expect(fs.pathExists(path.join(projectRoot, "03_分镜与镜头", "镜头组-001"))).resolves.toBe(false);
+    await expect(fs.pathExists(path.join(projectRoot, "03_分镜脚本"))).resolves.toBe(false);
+    // D64 目录契约：04_关键帧生成/ 顶层仅自动生成发片提示词总单；05_视频生成/ 含总单与 _衔接帧/。
+    await expect(fs.readdir(path.join(projectRoot, "04_关键帧生成"))).resolves.toEqual(["00_图片发片提示词总单.md"]);
+    await expect(fs.readdir(path.join(projectRoot, "05_视频生成"))).resolves.toEqual(["00_视频发片提示词总单.md", "_衔接帧"]);
+    await expect(fs.pathExists(path.join(projectRoot, "04_图片提示词"))).resolves.toBe(false);
+    await expect(fs.pathExists(path.join(projectRoot, "05_视频提示词"))).resolves.toBe(false);
     await expect(fs.pathExists(path.join(projectRoot, "06_执行计划", "00_执行计划.md"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(projectRoot, "07_发布物料", "00_发布总表.md"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(projectRoot, "07_发布物料", "01_标题.md"))).resolves.toBe(true);
@@ -295,12 +307,22 @@ describe("createProject", () => {
     expect(readme).toContain("00_前期研究/00_研究总览.md");
     expect(readme).toContain("01_概念策划/剧本.md");
     expect(readme).toContain("_views/obsidian/");
-    expect(readme).toContain("只是初始化时的参考模板");
+    expect(readme).toContain("02_世界设定/00_设定总表.md");
+    expect(readme).toContain("03_分镜与镜头/");
+    expect(readme).toContain("04_关键帧生成/00_图片发片提示词总单.md");
+    expect(readme).toContain("05_视频生成/00_视频发片提示词总单.md");
 
-    const imagePromptTemplate = await fs.readFile(path.join(projectRoot, "04_图片提示词", "镜头组-001", "图片提示词.md"), "utf8");
-    expect(imagePromptTemplate).toContain("参考模板，不是执行文件");
-    const videoPromptTemplate = await fs.readFile(path.join(projectRoot, "05_视频提示词", "镜头组-001", "视频提示词.md"), "utf8");
-    expect(videoPromptTemplate).toContain("参考模板，不是执行文件");
+    const settingOverview = await fs.readFile(path.join(projectRoot, "02_世界设定", "00_设定总表.md"), "utf8");
+    expect(settingOverview).toContain("设定总表");
+    expect(settingOverview).toContain("<!-- avw:auto:hash=");
+    const imagePromptSheet = await fs.readFile(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "utf8");
+    expect(imagePromptSheet).toContain("自动生成");
+    expect(imagePromptSheet).toContain("content assemble");
+    expect(imagePromptSheet).toContain("<!-- avw:auto:hash=");
+    const videoPromptSheet = await fs.readFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8");
+    expect(videoPromptSheet).toContain("自动生成");
+    expect(videoPromptSheet).toContain("content assemble");
+    expect(videoPromptSheet).toContain("<!-- avw:auto:hash=");
 
     // 工作记录（C4／C6）：说明、修改提案模板与交接模板随初始化播种；提案模板不得落进 待确认/。
     await expect(fs.pathExists(path.join(projectRoot, "工作记录", "探索"))).resolves.toBe(true);

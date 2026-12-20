@@ -29,12 +29,12 @@
 | 镜头组 | 同一场景或事件的一组镜头，目录 `镜头组-XXX_<组名>/`（短标题取自 H1 标题冒号后的文字；裸编号 `镜头组-001/` 仍可读取） | workflow-spec.md §3.1 |
 | 镜头（shot） | 一次视频生成任务；编号项目内全局唯一；默认目标 15 秒（可由 `max_shot_seconds` 配置，如 `30` 秒），整镜创作时长可缩短不可超配置上限 | workflow-spec.md §3.1 |
 | 分镜 | 镜头内部的画面段，默认 1-2 个、最多 6 个；Step 3 写"分镜 N"，Step 5 写"镜头N：" | workflow-spec.md §3.1 |
-| 关键帧 | Step 4 的图片提示词对象，默认 1 张、必要时增加但不多于本镜分镜数且不超过 4 张；不绑定首帧/尾帧；文件路径 `04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN-关键帧-NN.md`，文件名不带短标题 | workflow-spec.md §3.1、§9.3 |
+| 关键帧 | Step 4 的图片提示词对象，默认 1 张、必要时增加但不多于本镜分镜数且不超过 4 张；不绑定首帧/尾帧；发片区块统一汇总在 `04_关键帧生成/00_图片发片提示词总单.md`，图片落在 `04_关键帧生成/<场>/<镜头组>/<镜头>/` | workflow-spec.md §3.1、§9.3 |
 | 稳定状态 | 单一可见画面状态；一个 Step 4 文件只服务一个稳定状态 | quality-gates.md §4.3 |
 | 帧级映射 | 已拆帧镜头在 Step 3 镜头卡内显式写出分镜 ↔ 关键帧对应关系 | quality-gates.md §3.2 |
 | 三区块合同 | Step 4 文件固定包含 `快速导读` / `中文完整版本` / `可复制提示词` | workflow-spec.md §5 |
 | 五区块合同 | Step 5 文件固定包含 `元信息` / `平台执行设置` / `参考素材映射` / `可复制提示词` / `负面约束` | workflow-spec.md §3.2 |
-| 媒体预览 | 04/05 执行文件末尾由 content assemble 自动维护的只读区块 `## 媒体预览`；只展示真实已落盘候选，无素材时文字占位，不计入三／五区块合同 | workflow-spec.md §3.2、§9.3.8 |
+| 媒体预览 | 04/05 发片总单各区块末尾由 `content assemble` 自动维护的只读预览；只展示已落盘候选，无素材时文字占位，不计入三／五区块合同 | workflow-spec.md §3.2、§9.3.8 |
 | 已清理（未本地保留） | 下载状态的一种：本地大文件已被 media prune 删除，但候选元数据、哈希与远端地址保留；不等于「未下载」 | workflow-spec.md §9.1 |
 
 ## 一致性与参考资产
@@ -45,7 +45,7 @@
 | `@场景名场景图` | 强视觉一致性场景（建筑、特殊区域、特殊布景）的锚点引用口径 | workflow-spec.md §8 |
 | 锚点体系 | 通用一致性能力：主人物/主空间锚点、三视图标准板、二级一致性锚点、器物手部锚点、实拍标准图优先对象 | workflow-spec.md §8 |
 | 参考资产要求 | Step 3 镜头卡列出的本镜头图片生成必须携带的锚点集合 | quality-gates.md §1.2 |
-| `&#123;&#123;Mixed n&#125;&#125;` | Seedance/LibTV 执行层按素材上传顺序生成的槽位标记；**不写入事实源** | `packs/official-ai-video/templates/05_视频提示词/视频提示词.md` 文件用途节 |
+| `&#123;&#123;Mixed n&#125;&#125;` | Seedance/LibTV 执行层按素材上传顺序生成的槽位标记；**不写入事实源** | `packs/official-ai-video/templates/05_视频生成/00_视频发片提示词总单.md` |
 
 ## 研究与来源
 
@@ -75,7 +75,7 @@
 | Adapter | 把同一工作流落到平台可执行位置的适配层（IDE、Obsidian、LibTV、MCP、Cherry Studio）；不创建第二套工作流 | `docs/zh/contributors/adapter-boundaries.md` |
 | 观看层（`_views/obsidian/`） | 生成的 Obsidian vault 投影；Obsidian 只打开此目录；含 `流程/`、`镜头/`、`数据表/`、`画布/`、`00_项目首页.md`、`投影清单.json`；`笔记/`（用户手写）被增量导出保留但非事实源 | `README.md` Obsidian Vault Projection |
 | `.libtv/` | LibTV 本地执行状态；gitignored | `docs/zh/contributors/adapter-boundaries.md` |
-| `_媒体/` 与 `outputs/` | `**/_媒体/` 是 Step 2/4/5 过程媒体（gitignored，`content assemble` 不删改）；`outputs/` 只放 Step 6 成片与粗剪包，不放过程媒体 | `docs/zh/contributors/adapter-boundaries.md` |
+| 过程媒体目录与 `outputs/` | D64 起取消 `_媒体/` 子目录：Step 2 参考图直接存 `02_世界设定/<角色|场景|道具|风格>/<主对象名>/`，Step 4/5 关键帧与视频直接存 `04_关键帧生成/`、`05_视频生成/` 的对称三级镜头目录（尾帧衔接帧存 `05_视频生成/_衔接帧/`），均被 `.gitignore` 忽略且 `content assemble` 不删改；`outputs/` 只放 Step 6 成片与粗剪包 | `docs/zh/contributors/adapter-boundaries.md` |
 | `libtv review` | 图片节点人工审阅决策：`--decision direct\|refine\|regenerate`（直接可用/需要精修/需要重生成），可附 `--feedback` | `docs/zh/contributors/libtv-asset-adapter.md`、`apps/cli/src/lib/libtv/refine.ts` |
 | `libtv refine` | 两阶段精修：基于人工反馈用 GPT Image 2（LibTV 模型 `lib-image-2`）创建精修节点；`--instruction` 中文修改指令、`--base first\|current` 精修基准；触发真实生成，CLI 强制显式 `--allow-generation` | `docs/zh/contributors/libtv-asset-adapter.md`、`apps/cli/src/lib/libtv/refine.ts` |
 | `libtv approve` | 关键帧人工通过动作；通过后才能执行视频生成；若存在精修轮，`finalNodeId` 指向最近精修节点、关键帧状态置 `final_approved`，精修版进入主链 | `apps/cli/src/lib/libtv/register.ts`、`docs/zh/contributors/adapter-boundaries.md` |

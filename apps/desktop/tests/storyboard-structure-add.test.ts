@@ -47,7 +47,7 @@ describe("四级新增：空节点可写入、重开可继续补齐", () => {
     const fixture = await setup();
     const scene = await fixture.add({ type: "add", parentId: "root", kind: "scene", id: randomUUID(), name: "新场" });
     expect(scene.body.data.status, scene.body.data.error).toBe("success");
-    expect(await readFile(path.join(fixture.projectRoot, "内容/场-002/00_场总览.md"), "utf8")).toContain("新场");
+    expect(await readFile(path.join(fixture.projectRoot, "03_分镜与镜头/场-002/00_场总览.md"), "utf8")).toContain("新场");
 
     let nodes = (await fixture.request("/api/project/structure")).body.data.nodes;
     const newScene = nodes.find((node: any) => node.kind === "scene" && node.relPath.includes("场-002"));
@@ -76,7 +76,7 @@ describe("四级新增：空节点可写入、重开可继续补齐", () => {
 
     const storyboard = await fixture.add({ type: "add", parentId: newShot.id, kind: "storyboard", id: randomUUID(), name: "第一段", position: 1 });
     expect(storyboard.body.data.status, storyboard.body.data.error).toBe("success");
-    const segmentPath = path.join(fixture.projectRoot, "内容/场-002/镜头组-001/镜头-002/分镜-01.md");
+    const segmentPath = path.join(fixture.projectRoot, "03_分镜与镜头/场-002/镜头组-001/镜头-002/分镜-01.md");
     const segment = await readFile(segmentPath, "utf8");
     expect(segment).toContain("## 一、本段画面与动作");
     expect(segment).toContain("- 分镜时长：15 秒");

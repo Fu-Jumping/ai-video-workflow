@@ -125,17 +125,18 @@ function makeSettingsView(mode: WriteMode = "approval", source: "settings" | "en
 function makeStep2Workspace(): Step2SettingsWorkspaceView {
   return {
     projectRoot: SUMMARY_FIXTURE.projectRoot,
+    overviewRelPath: "02_世界设定/00_设定总表.md",
     groups: [
       {
         category: "character",
         label: "角色",
-        relPath: "02_世界设定/角色设定.md",
+        relPath: "02_世界设定/角色",
         entities: [
           {
             entityId: CHR_ID,
             category: "character",
             name: "沈安",
-            relPath: "02_世界设定/角色设定.md",
+            relPath: "02_世界设定/角色/沈安/00_沈安.md",
             startLine: 5,
             endLine: 14,
             fileSha256: SHA_A,
@@ -164,15 +165,14 @@ function makeStep2Workspace(): Step2SettingsWorkspaceView {
         ],
       },
     ],
-    propInventory: { relPath: "02_世界设定/道具清单.md", rows: [] },
     entityCount: 1,
     variantCount: 0,
     warnings: [],
     documents: [
       {
-        title: "角色设定",
-        relPath: "02_世界设定/角色设定.md",
-        content: "# 角色设定\n\n## 沈安\n- ID：chr-aaaaaaaaaaaaaaaaaaaaaaaa\n- 核心身份：云端摊主\n",
+        title: "沈安",
+        relPath: "02_世界设定/角色/沈安/00_沈安.md",
+        content: "# 沈安\n\n- ID：chr-aaaaaaaaaaaaaaaaaaaaaaaa\n- 核心身份：云端摊主\n",
         sha256: SHA_A,
         defaultCategory: "character",
       },

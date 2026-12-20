@@ -12,13 +12,13 @@ To keep deviations from becoming invisible silent behavior, the CLI supports an 
 mode: hybrid
 deviations:
   - rule: missing-character-triview
-    scope: 02_世界设定/角色设定.md
+    scope: 02_世界设定/角色/<角色名>/00_<角色名>.md
     reason: 场景图已包含人物形象描述，本镜头走 scene-basis 轻量流程
     confirmed_by: creator
     confirmed_at: "2026-08-20T10:30:00.000Z"
 
   - rule: broken-step3-step4-link
-    scope: 03_分镜脚本/镜头组-001/镜头-002.md
+    scope: 03_分镜与镜头/场-001_<场名>/镜头组-001_<组名>/镜头-002_<短标题>/00_镜头-002_<短标题>.md
     reason: 镜头 002 明确不生成 Step 4 关键帧
 shots:
   - id: shot-002
@@ -61,10 +61,10 @@ ai-video-workflow deviation set-shot-mode --project <path> --shot shot-002 --mod
 ai-video-workflow deviation remove-shot-mode --project <path> --shot shot-002
 
 # Register a deviation
-ai-video-workflow deviation add --project <path> --rule missing-character-triview --scope 02_世界设定/角色设定.md --reason "scene image doubles as baseline" --by creator
+ai-video-workflow deviation add --project <path> --rule missing-character-triview --scope 02_世界设定/角色/<角色名>/00_<角色名>.md --reason "scene image doubles as baseline" --by creator
 
 # Remove a deviation
-ai-video-workflow deviation remove --project <path> --rule missing-character-triview --scope 02_世界设定/角色设定.md
+ai-video-workflow deviation remove --project <path> --rule missing-character-triview --scope 02_世界设定/角色/<角色名>/00_<角色名>.md
 ```
 
 ## Interactive confirmation
@@ -73,7 +73,7 @@ When `verify` runs in an interactive terminal and unregistered issues exist, the
 
 ```text
 ? 将以下问题登记为已接受偏离？
-  missing-character-triview: Main character ... (02_世界设定\角色设定.md) (y/N)
+  missing-character-triview: Main character ... (02_世界设定\角色\<角色名>\00_<角色名>.md) (y/N)
 ```
 
 - Answering "yes" writes `deviations.yaml` and re-verifies; registered issues then show as `Accepted deviations`.

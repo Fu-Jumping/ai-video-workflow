@@ -313,7 +313,7 @@ export type WorkflowMode = "standard" | "scene-basis" | "minimal-video" | "hybri
 /**
  * 正文读取模式。
  *
- * content-tree：声明 content.format_version=1，统一读 内容/ 内容树；
+ * content-tree：声明 content.format_version=1，统一读 03_分镜与镜头/ 内容树；
  * legacy：早期 03/04/05 格式（CLI 可读取，桌面端只读拦截）。
  */
 export type ContentMode = "legacy" | "content-tree";

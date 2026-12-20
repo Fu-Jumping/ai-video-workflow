@@ -237,10 +237,10 @@ describe("R1-A1 Core, Security, BOM+CRLF, Media & Setting Models Regressions", (
     expect(parsedRoles.items[0]?.id).toBe("chr-000000000000000000000001");
 
     // BOM + CRLF 内容树镜头与分镜
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
-    await fs.outputFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "\uFEFF# 场-001 场总览\r\n", "utf8");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "\uFEFF# 场-001 场总览\r\n", "utf8");
     await fs.outputFile(
-      path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
       "\uFEFF# 镜头组-001 镜头组总览\r\n",
       "utf8"
     );
@@ -315,11 +315,11 @@ describe("R1-A1 Core, Security, BOM+CRLF, Media & Setting Models Regressions", (
     const assembled = await assembleContentTree(projectRoot, { force: true });
     expect(assembled.ok).toBe(true);
 
-    // 将生成的 04/05 与汇总文件也改写成单个 UTF-8 BOM + CRLF，模拟外部编辑器重新保存
+    // 将生成的 04/05 总单与汇总文件也改写成单个 UTF-8 BOM + CRLF，模拟外部编辑器重新保存
     for (const rel of [
-      "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
-      "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md",
-      "05_视频提示词/场-001/镜头组-001/镜头-001.md"
+      "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+      "04_关键帧生成/00_图片发片提示词总单.md",
+      "05_视频生成/00_视频发片提示词总单.md"
     ]) {
       const abs = path.join(projectRoot, ...rel.split("/"));
       const raw = (await fs.readFile(abs, "utf8")).replace(/^\uFEFF/u, "");
@@ -412,16 +412,20 @@ describe("R1-A1 Core, Security, BOM+CRLF, Media & Setting Models Regressions", (
       "utf8"
     );
     await fs.outputFile(
-      path.join(projectRoot, "02_世界设定", "场景设定.md"),
+      path.join(projectRoot, "02_世界设定", "场景", "院口", "00_院口.md"),
       [
-        "# 场景设定",
-        "",
-        "## 院口",
+        "# 院口",
         "- ID：scn-000000000000000000000001",
         "- 需要场景图：是",
         "- 场景图引用：@院口场景图",
-        "",
-        "## 堂屋",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定", "场景", "堂屋", "00_堂屋.md"),
+      [
+        "# 堂屋",
         "- ID：scn-000000000000000000000002",
         "- 需要场景图：是",
         "- 场景图引用：@堂屋场景图",
@@ -429,8 +433,8 @@ describe("R1-A1 Core, Security, BOM+CRLF, Media & Setting Models Regressions", (
       ].join("\n"),
       "utf8"
     );
-    const groupDir = path.join(projectRoot, "内容", "场-001", "镜头组-001");
-    await fs.outputFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
     await fs.outputFile(path.join(groupDir, "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
     await fs.outputFile(
       path.join(groupDir, "镜头-001.md"),
@@ -479,12 +483,11 @@ describe("R1-A1 Core, Security, BOM+CRLF, Media & Setting Models Regressions", (
     const assembled = await assembleContentTree(projectRoot, { force: true });
     expect(assembled.ok).toBe(true);
 
-    const kf1Abs = path.join(projectRoot, "04_图片提示词", "场-001", "镜头组-001", "镜头-001-关键帧-01.md");
-    const kf2Abs = path.join(projectRoot, "04_图片提示词", "场-001", "镜头组-001", "镜头-001-关键帧-02.md");
-    expect(await fs.pathExists(kf1Abs)).toBe(true);
-    expect(await fs.pathExists(kf2Abs)).toBe(true);
-    const kf1 = await fs.readFile(kf1Abs, "utf8");
-    const kf2 = await fs.readFile(kf2Abs, "utf8");
+    const step4SheetAbs = path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md");
+    expect(await fs.pathExists(step4SheetAbs)).toBe(true);
+    const step4Sheet = await fs.readFile(step4SheetAbs, "utf8");
+    const kf1 = step4Sheet.match(/<!-- avw:dispatch:start [^>]*shot=shot-001 keyframe=keyframe-01 -->[\s\S]*?<!-- avw:dispatch:end -->/u)?.[0] ?? "";
+    const kf2 = step4Sheet.match(/<!-- avw:dispatch:start [^>]*shot=shot-001 keyframe=keyframe-02 -->[\s\S]*?<!-- avw:dispatch:end -->/u)?.[0] ?? "";
     expect(kf1).toContain("对应分镜：分镜 1");
     expect(kf1).toContain("@院口场景图");
     expect(kf2).toContain("对应分镜：分镜 2");
@@ -510,9 +513,9 @@ describe("R1-A1 Core, Security, BOM+CRLF, Media & Setting Models Regressions", (
       imagePlatform: "openai",
       videoPlatform: "seedance"
     });
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
-    await fs.outputFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
-    await fs.outputFile(path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
     await fs.outputFile(
       path.join(shotDir, "00_镜头-001.md"),
       "# 镜头 001：待拆镜\n\n- 观看顺序：1\n- 目标时长：10 秒\n",

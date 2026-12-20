@@ -1,7 +1,18 @@
 import fs from "fs-extra";
 import path from "node:path";
 
-import { DEFAULT_LINT_SLOT_LIMIT, SCRIPT_FILE, STEP_DIR_BY_NUMBER } from "./constants.js";
+import {
+  DEFAULT_LINT_SLOT_LIMIT,
+  SCRIPT_FILE,
+  SETTING_OVERVIEW_FILE,
+  STEP_DIR_BY_NUMBER,
+  effectiveKeyframeMode
+} from "./constants.js";
+import {
+  buildCanvasExecutionCard,
+  loadMaterialIndex,
+  readShotOverridesForAssemble
+} from "./content-assemble.js";
 import { buildContentTree, hasMigrationSnapshot, resolveContentMode, unwrapFencedBlock } from "./content-tree.js";
 import {
   extractBoundReferenceAssets,
@@ -9,6 +20,7 @@ import {
   extractReferenceAssets,
   stripEntityRefSyntax
 } from "./reference-assets.js";
+import { listStep2SettingDocuments, parseSettingDocument } from "./setting-models.js";
 import type { LintLevel, ProjectConfig, PromptLintRuleId, VerificationIssue } from "./types.js";
 
 export { extractBoundReferenceAssets } from "./reference-assets.js";
@@ -416,13 +428,33 @@ interface RoleSpeechProfile {
   dialectKeywords: string[];
 }
 
-function parseRoleProfiles(roleContent: string, dialectWhitelist: string[]): RoleSpeechProfile[] {
+function parseRoleProfiles(roleContent: string, dialectWhitelist: string[], relPath?: string): RoleSpeechProfile[] {
   const whitelistSet = new Set(dialectWhitelist.map((item) => item.trim()).filter(Boolean));
   const profiles: RoleSpeechProfile[] = [];
-  const matches = [...roleContent.matchAll(/^##\s+(.+?)\s*#*\s*$/gmu)];
   const dialectPattern =
     /(?:东北|南方|北方|川渝|四川|湖北|湖南|河南|河北|山东|山西|陕西|广东|广西|福建|浙江|江苏|安徽|江西|云南|贵州|新疆|青海|甘肃|宁夏|内蒙古|海南|北京|天津|上海|重庆|台湾|香港|客家|粤语|闽南|吴语|湘语|赣语)[^\s，。、；;：:（）()]{0,4}(?:口音|普通话|方言|话|腔|音)|[\u4e00-\u9fff]{2,4}口音|大舌头/gu;
 
+  if (relPath) {
+    const parsed = parseSettingDocument(roleContent, relPath);
+    if (parsed.items.length > 0) {
+      for (const item of parsed.items) {
+        const isMain = /^\s*[-*]?\s*(?:主角色|角色类型|类型)\s*[：:]\s*(?:是|主角色)\s*$/mu.test(item.raw);
+        const speechLine =
+          item.raw.match(/^\s*[-*]?\s*\*{0,2}说话方式(?:\s*[（(][^）)\r\n]*[）)])?\*{0,2}\s*[：:]\s*(.+)$/mu)?.[1] ?? "";
+        const keywords = [...new Set([...speechLine.matchAll(dialectPattern)].map((m) => m[0]))].filter(
+          (kw) => !whitelistSet.has(kw)
+        );
+        if (isMain || keywords.length > 0) {
+          profiles.push({ name: item.name, isMain, dialectKeywords: keywords });
+        }
+      }
+      if (profiles.length > 0) {
+        return profiles;
+      }
+    }
+  }
+
+  const matches = [...roleContent.matchAll(/^##\s+(.+?)\s*#*\s*$/gmu)];
   for (let i = 0; i < matches.length; i += 1) {
     const name = (matches[i]?.[1] ?? "").trim();
     const start = (matches[i]?.index ?? 0) + (matches[i]?.[0]?.length ?? 0);
@@ -501,42 +533,105 @@ export async function lintProjectPrompts({
     return { issues, warnings };
   }
 
-  const roleSettingPath = path.join(projectRoot, STEP_DIR_BY_NUMBER[2], "角色设定.md");
-  const roleContent = (await fs.pathExists(roleSettingPath)) ? await fs.readFile(roleSettingPath, "utf8") : "";
-  const roleProfiles = roleContent ? parseRoleProfiles(roleContent, config?.lint?.dialect_whitelist ?? []) : [];
+  const step2Docs = await listStep2SettingDocuments(projectRoot);
+  const roleDocs = step2Docs.filter(
+    (doc) =>
+      doc.category === "character" &&
+      path.posix.basename(doc.relPath.replace(/\\/gu, "/")) !== SETTING_OVERVIEW_FILE
+  );
+  const roleProfiles: RoleSpeechProfile[] = [];
+  for (const doc of roleDocs) {
+    roleProfiles.push(
+      ...parseRoleProfiles(doc.content, config?.lint?.dialect_whitelist ?? [], normalizeRelPath(doc.relPath))
+    );
+  }
+
+  const contentMode = await resolveContentMode(projectRoot);
+  const useContentTree = contentMode.mode === "content-tree" && contentMode.contentRootExists;
+  const tree = useContentTree ? await buildContentTree(projectRoot) : null;
+  const materialIndex = useContentTree ? await loadMaterialIndex(projectRoot) : null;
+  const overrides = useContentTree ? await readShotOverridesForAssemble(projectRoot) : null;
+  const keyframeMode = effectiveKeyframeMode(config);
 
   const step4PromptCorpus: string[] = [];
   if (step === undefined || step >= 4) {
-    const step4Files = await listStepMarkdownRelPaths(projectRoot, STEP_DIR_BY_NUMBER[4]);
-    for (const relPath of step4Files) {
-      const content = await fs.readFile(path.join(projectRoot, ...relPath.split("/")), "utf8");
-      if (STEP4_PLACEHOLDER_PATTERN.test(content)) {
-        continue;
-      }
-      const chineseBody = extractFencedOrPlainSection(content, "## 中文完整版本");
-      const copyableBody = extractFencedOrPlainSection(content, "## 可复制提示词");
-      const combined = [chineseBody, copyableBody].filter((item) => item.length > 0).join("\n");
-      if (!combined) {
-        continue;
-      }
-      step4PromptCorpus.push(combined);
-      checkCompassWords(combined, relPath, config, issues, warnings);
-      checkMetaLanguage(combined, relPath, config, issues, warnings);
-      checkNegativeInPositive(combined, relPath, config, issues, warnings);
+    if (tree) {
+      for (const shot of tree.shots) {
+        const shotOverride = overrides?.shots?.[shot.shotId];
+        if (shotOverride?.skipKeyframes === true) continue;
+        const deletedSet = new Set(shotOverride?.deletedKeyframeIds ?? []);
+        const kfOverrides = new Map((shotOverride?.keyframes ?? []).map((entry) => [entry.id, entry]));
 
-      if (ruleLevel(config, "prompt-body-drift") !== "off") {
-        const quickGuide = sectionAfterHeading(content, "## 快速导读");
-        if (quickGuide.trim()) {
-          const conflicts = findBodyPromptConflicts(quickGuide, combined);
-          if (conflicts.length > 0) {
-            emitRuleFinding(
-              config,
-              "prompt-body-drift",
-              `Step 4 快速导读与提示词存在方位/席位冲突（${conflicts.join("；")}）`,
-              relPath,
-              issues,
-              warnings
-            );
+        for (const storyboard of shot.storyboards) {
+          for (const keyframe of storyboard.document.keyframes) {
+            if (deletedSet.has(keyframe.id)) continue;
+            if (keyframeMode === "skip" && !keyframe.prompt && !keyframe.copyablePrompt) continue;
+            const override = kfOverrides.get(keyframe.id);
+            const chineseBody = stripEntityRefSyntax(unwrapFencedBlock(keyframe.prompt));
+            const copyableBody = override?.manualPrompt
+              ? override.manualPrompt.trim()
+              : stripEntityRefSyntax(unwrapFencedBlock(keyframe.copyablePrompt ?? keyframe.prompt));
+            const combined = [chineseBody, copyableBody].filter((item) => item.length > 0).join("\n");
+            if (!combined || STEP4_PLACEHOLDER_PATTERN.test(combined)) {
+              continue;
+            }
+            const sourceRelPath = normalizeRelPath(storyboard.relPath);
+            step4PromptCorpus.push(combined);
+            checkCompassWords(combined, sourceRelPath, config, issues, warnings);
+            checkMetaLanguage(combined, sourceRelPath, config, issues, warnings);
+            checkNegativeInPositive(combined, sourceRelPath, config, issues, warnings);
+
+            if (ruleLevel(config, "prompt-body-drift") !== "off") {
+              const guideText = [keyframe.moment ?? "", storyboard.document.bodySection].filter(Boolean).join("\n");
+              if (guideText.trim()) {
+                const conflicts = findBodyPromptConflicts(guideText, combined);
+                if (conflicts.length > 0) {
+                  emitRuleFinding(
+                    config,
+                    "prompt-body-drift",
+                    `分镜关键帧 ${keyframe.id} 描述与提示词存在方位/席位冲突（${conflicts.join("；")}）`,
+                    sourceRelPath,
+                    issues,
+                    warnings
+                  );
+                }
+              }
+            }
+          }
+        }
+      }
+    } else {
+      const step4Files = await listStepMarkdownRelPaths(projectRoot, STEP_DIR_BY_NUMBER[4]);
+      for (const relPath of step4Files) {
+        const content = await fs.readFile(path.join(projectRoot, ...relPath.split("/")), "utf8");
+        if (STEP4_PLACEHOLDER_PATTERN.test(content)) {
+          continue;
+        }
+        const chineseBody = extractFencedOrPlainSection(content, "## 中文完整版本");
+        const copyableBody = extractFencedOrPlainSection(content, "## 可复制提示词");
+        const combined = [chineseBody, copyableBody].filter((item) => item.length > 0).join("\n");
+        if (!combined) {
+          continue;
+        }
+        step4PromptCorpus.push(combined);
+        checkCompassWords(combined, relPath, config, issues, warnings);
+        checkMetaLanguage(combined, relPath, config, issues, warnings);
+        checkNegativeInPositive(combined, relPath, config, issues, warnings);
+
+        if (ruleLevel(config, "prompt-body-drift") !== "off") {
+          const quickGuide = sectionAfterHeading(content, "## 快速导读");
+          if (quickGuide.trim()) {
+            const conflicts = findBodyPromptConflicts(quickGuide, combined);
+            if (conflicts.length > 0) {
+              emitRuleFinding(
+                config,
+                "prompt-body-drift",
+                `Step 4 快速导读与提示词存在方位/席位冲突（${conflicts.join("；")}）`,
+                relPath,
+                issues,
+                warnings
+              );
+            }
           }
         }
       }
@@ -547,65 +642,132 @@ export async function lintProjectPrompts({
   const step5PromptCorpus: string[] = [];
 
   if (step === undefined || step >= 5) {
-    const step5Files = await listStepMarkdownRelPaths(projectRoot, STEP_DIR_BY_NUMBER[5]);
-    for (const relPath of step5Files) {
-      const content = await fs.readFile(path.join(projectRoot, ...relPath.split("/")), "utf8");
-      const copyPrompt = extractFencedOrPlainSection(content, "## 可复制提示词");
-      if (!copyPrompt || copyPrompt.includes(PLACEHOLDER_MARKER)) {
-        continue;
-      }
-      step5PromptCorpus.push(copyPrompt);
-      const shotMatch = path.posix.basename(relPath).match(/(?:镜头|shot)[-_ ]?(\d+[a-z]?)/iu);
-      if (shotMatch?.[1]) {
-        const shotKey = `shot-${shotMatch[1].replace(/^(\d+)([a-z]?)$/iu, (_, n: string, s: string) => n.padStart(3, "0") + s.toLowerCase())}`;
-        step5CopyPromptByShot.set(shotKey, copyPrompt);
-      }
+    if (tree && materialIndex) {
+      for (const shot of tree.shots) {
+        if (shot.storyboards.length === 0) continue;
+        const shotOverride = overrides?.shots?.[shot.shotId];
+        const videoOverride = shotOverride?.video;
+        const copyPrompt = videoOverride?.manualPrompt?.trim() || (shot.assembly.text ?? "").trim();
+        if (!copyPrompt || copyPrompt.includes(PLACEHOLDER_MARKER)) {
+          continue;
+        }
+        const sourceRelPath = normalizeRelPath(shot.relPath);
+        step5PromptCorpus.push(copyPrompt);
+        step5CopyPromptByShot.set(shot.shotId, copyPrompt);
 
-      checkCompassWords(copyPrompt, relPath, config, issues, warnings);
-      checkMetaLanguage(copyPrompt, relPath, config, issues, warnings);
-      checkNegativeInPositive(copyPrompt, relPath, config, issues, warnings);
+        checkCompassWords(copyPrompt, sourceRelPath, config, issues, warnings);
+        checkMetaLanguage(copyPrompt, sourceRelPath, config, issues, warnings);
+        checkNegativeInPositive(copyPrompt, sourceRelPath, config, issues, warnings);
 
-      // 4. prompt-slot-overload
-      if (ruleLevel(config, "prompt-slot-overload") !== "off") {
-        const slotLimit = config?.lint?.slot_limit ?? DEFAULT_LINT_SLOT_LIMIT;
-        const slotCount = countStep5UploadSlots(content, copyPrompt);
-        if (slotCount > slotLimit) {
-          emitRuleFinding(
-            config,
-            "prompt-slot-overload",
-            `本镜上传槽位总数 ${slotCount} 个（参考素材 + 关键帧），超过上限 ${slotLimit} 个，建议精简无关视角图或拆分镜头`,
-            relPath,
-            issues,
-            warnings
-          );
+        if (ruleLevel(config, "prompt-slot-overload") !== "off") {
+          const slotLimit = config?.lint?.slot_limit ?? DEFAULT_LINT_SLOT_LIMIT;
+          const canvasCard = buildCanvasExecutionCard(shot, materialIndex);
+          const slotCount =
+            videoOverride?.referenceOrder && videoOverride.referenceOrder.length > 0
+              ? videoOverride.referenceOrder.length
+              : canvasCard.uploadSlots.length;
+          if (slotCount > slotLimit) {
+            emitRuleFinding(
+              config,
+              "prompt-slot-overload",
+              `本镜上传槽位总数 ${slotCount} 个（参考素材 + 关键帧），超过上限 ${slotLimit} 个，建议精简无关视角图或拆分镜头`,
+              sourceRelPath,
+              issues,
+              warnings
+            );
+          }
+        }
+
+        if (ruleLevel(config, "dialect-reminder-check") !== "off" && roleProfiles.length > 0) {
+          const spokenSpans = extractSpokenDialogueSpans(copyPrompt);
+          if (spokenSpans.length > 0) {
+            const boundTokens = extractBoundReferenceAssets(copyPrompt, { step: 5, excludeSections: true });
+            for (const profile of roleProfiles) {
+              if (profile.dialectKeywords.length === 0) continue;
+              const roleIsBound =
+                boundTokens.some((token) => token.name.startsWith(profile.name)) ||
+                copyPrompt.includes(`@${profile.name}`);
+              const roleExplicitlySpeaks = spokenSpans.some((span) => span.before.includes(profile.name));
+              const hasUnattributedDialogue = spokenSpans.some((span) => !span.isOffscreenOrOther);
+              if (!roleExplicitlySpeaks && !(roleIsBound && hasUnattributedDialogue)) {
+                continue;
+              }
+              const missingKeywords = profile.dialectKeywords.filter((kw) => !copyPrompt.includes(kw));
+              if (missingKeywords.length > 0) {
+                emitRuleFinding(
+                  config,
+                  "dialect-reminder-check",
+                  `提示词包含「${profile.name}」的台词，但缺失角色设定口音提醒词（${missingKeywords.join("、")}）`,
+                  sourceRelPath,
+                  issues,
+                  warnings
+                );
+              }
+            }
+          }
         }
       }
+    } else {
+      const step5Files = await listStepMarkdownRelPaths(projectRoot, STEP_DIR_BY_NUMBER[5]);
+      for (const relPath of step5Files) {
+        const content = await fs.readFile(path.join(projectRoot, ...relPath.split("/")), "utf8");
+        const copyPrompt = extractFencedOrPlainSection(content, "## 可复制提示词");
+        if (!copyPrompt || copyPrompt.includes(PLACEHOLDER_MARKER)) {
+          continue;
+        }
+        step5PromptCorpus.push(copyPrompt);
+        const shotMatch = path.posix.basename(relPath).match(/(?:镜头|shot)[-_ ]?(\d+[a-z]?)/iu);
+        if (shotMatch?.[1]) {
+          const shotKey = `shot-${shotMatch[1].replace(/^(\d+)([a-z]?)$/iu, (_, n: string, s: string) => n.padStart(3, "0") + s.toLowerCase())}`;
+          step5CopyPromptByShot.set(shotKey, copyPrompt);
+        }
 
-      // 7. dialect-reminder-check
-      if (ruleLevel(config, "dialect-reminder-check") !== "off" && roleProfiles.length > 0) {
-        const spokenSpans = extractSpokenDialogueSpans(copyPrompt);
-        if (spokenSpans.length > 0) {
-          const boundTokens = extractBoundReferenceAssets(copyPrompt, { step: 5, excludeSections: true });
-          for (const profile of roleProfiles) {
-            if (profile.dialectKeywords.length === 0) continue;
-            const roleIsBound =
-              boundTokens.some((token) => token.name.startsWith(profile.name)) ||
-              copyPrompt.includes(`@${profile.name}`);
-            const roleExplicitlySpeaks = spokenSpans.some((span) => span.before.includes(profile.name));
-            const hasUnattributedDialogue = spokenSpans.some((span) => !span.isOffscreenOrOther);
-            if (!roleExplicitlySpeaks && !(roleIsBound && hasUnattributedDialogue)) {
-              continue;
-            }
-            const missingKeywords = profile.dialectKeywords.filter((kw) => !copyPrompt.includes(kw));
-            if (missingKeywords.length > 0) {
-              emitRuleFinding(
-                config,
-                "dialect-reminder-check",
-                `提示词包含「${profile.name}」的台词，但缺失角色设定口音提醒词（${missingKeywords.join("、")}）`,
-                relPath,
-                issues,
-                warnings
-              );
+        checkCompassWords(copyPrompt, relPath, config, issues, warnings);
+        checkMetaLanguage(copyPrompt, relPath, config, issues, warnings);
+        checkNegativeInPositive(copyPrompt, relPath, config, issues, warnings);
+
+        // 4. prompt-slot-overload
+        if (ruleLevel(config, "prompt-slot-overload") !== "off") {
+          const slotLimit = config?.lint?.slot_limit ?? DEFAULT_LINT_SLOT_LIMIT;
+          const slotCount = countStep5UploadSlots(content, copyPrompt);
+          if (slotCount > slotLimit) {
+            emitRuleFinding(
+              config,
+              "prompt-slot-overload",
+              `本镜上传槽位总数 ${slotCount} 个（参考素材 + 关键帧），超过上限 ${slotLimit} 个，建议精简无关视角图或拆分镜头`,
+              relPath,
+              issues,
+              warnings
+            );
+          }
+        }
+
+        // 7. dialect-reminder-check
+        if (ruleLevel(config, "dialect-reminder-check") !== "off" && roleProfiles.length > 0) {
+          const spokenSpans = extractSpokenDialogueSpans(copyPrompt);
+          if (spokenSpans.length > 0) {
+            const boundTokens = extractBoundReferenceAssets(copyPrompt, { step: 5, excludeSections: true });
+            for (const profile of roleProfiles) {
+              if (profile.dialectKeywords.length === 0) continue;
+              const roleIsBound =
+                boundTokens.some((token) => token.name.startsWith(profile.name)) ||
+                copyPrompt.includes(`@${profile.name}`);
+              const roleExplicitlySpeaks = spokenSpans.some((span) => span.before.includes(profile.name));
+              const hasUnattributedDialogue = spokenSpans.some((span) => !span.isOffscreenOrOther);
+              if (!roleExplicitlySpeaks && !(roleIsBound && hasUnattributedDialogue)) {
+                continue;
+              }
+              const missingKeywords = profile.dialectKeywords.filter((kw) => !copyPrompt.includes(kw));
+              if (missingKeywords.length > 0) {
+                emitRuleFinding(
+                  config,
+                  "dialect-reminder-check",
+                  `提示词包含「${profile.name}」的台词，但缺失角色设定口音提醒词（${missingKeywords.join("、")}）`,
+                  relPath,
+                  issues,
+                  warnings
+                );
+              }
             }
           }
         }
@@ -613,10 +775,8 @@ export async function lintProjectPrompts({
     }
 
     // Content-tree based checks: prompt-body-drift & storyboard prompt corpus for dialogue coverage
-    const contentMode = await resolveContentMode(projectRoot);
     const storyboardPromptCorpus: string[] = [];
-    if (contentMode.mode === "content-tree" && contentMode.contentRootExists) {
-      const tree = await buildContentTree(projectRoot);
+    if (tree) {
       for (const shot of tree.shots) {
         const shotPrompt = step5CopyPromptByShot.get(shot.shotId);
         const activeBodies: string[] = [];

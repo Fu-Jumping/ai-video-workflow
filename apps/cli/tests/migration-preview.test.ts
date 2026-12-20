@@ -161,7 +161,7 @@ describe("迁移预览：逐文件可读", () => {
     expect(sources.has(LEGACY_VIDEO)).toBe(true);
     for (const entry of preview.entries) {
       expect(entry.snapshotRelPath.startsWith("已迁移/")).toBe(true);
-      expect(entry.targetRelPath.startsWith("内容/")).toBe(true);
+      expect(entry.targetRelPath.startsWith("03_分镜与镜头/")).toBe(true);
     }
 
     // conflict 必须有说明，且预览里带一条需要人工处理的提示。
@@ -184,7 +184,7 @@ describe("迁移预览：逐文件可读", () => {
     expect(text).toContain("[create] " + LEGACY_STORYBOARD);
     expect(text).toContain("[merge] " + LEGACY_KEYFRAME_MERGE);
     expect(text).toContain("[conflict] " + LEGACY_KEYFRAME_CONFLICT);
-    expect(text).toContain(" -> 内容/");
+    expect(text).toContain(" -> 03_分镜与镜头/");
     expect(text).toContain("旧文件另存为只读快照：已迁移/");
     expect(text).toContain("需要注意：");
 
@@ -243,21 +243,21 @@ describe("迁移执行：保留原件、快照标注、不覆盖冲突目标", (
     const keptFirstLine = keptStoryboard.split(NL)[0]!;
     expect(keptFirstLine.startsWith("> 已迁移：")).toBe(true);
     expect(keptFirstLine).toContain("非当前正文");
-    expect(keptFirstLine).toContain("正文以「内容/」为准");
+    expect(keptFirstLine).toContain("正文以「03_分镜与镜头/」为准");
     expect(keptFirstLine).toMatch(/\d{4}-\d{2}-\d{2}/u);
     // 除了这一行标注和它后面的空行，原件正文一个字都不改。
     expect(keptStoryboard.slice(keptFirstLine.length + 2)).toBe(originalStoryboard);
 
-    // 04／05 的执行文件现在多一层场目录：重新生成的正文落在场内路径，旧平铺路径只保留原件；
+    // 04／05 迁移后改为生成到发片提示词总单，旧平铺路径保留原件；
     // 旧 05 原文不丢，完整保存在「已迁移」快照里（下面校验）。
     const regeneratedVideo = await fs.readFile(
-      path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001", "镜头-001.md"),
+      path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"),
       "utf8"
     );
     expect(await fs.readFile(path.join(projectRoot, LEGACY_VIDEO), "utf8")).toBe(originalVideo);
     expect(regeneratedVideo).not.toBe(originalVideo);
-    expect(regeneratedVideo).toContain("## 可复制提示词");
-    // 新路径上的执行文件不打「已迁移」标注。
+    expect(regeneratedVideo).toContain("#### 可复制提示词");
+    // 发片总单不打「已迁移」标注。
     expect(regeneratedVideo.startsWith("> 已迁移：")).toBe(false);
 
     // 只读快照存在，首行是迁移标注。
@@ -318,10 +318,11 @@ describe("迁移执行：保留原件、快照标注、不覆盖冲突目标", (
     const codes = result.issues.map((issue) => issue.code);
     expect(codes).not.toContain("content-legacy-and-tree-coexist");
 
-    // 03 原件保留原位并带标注，同时 03 下补出内容树索引（正文不复制到 03）。
+    // 03 原件保留原位并带标注，D64 下不再生成旧的 03_分镜脚本/00_内容树索引.md。
     const kept = await fs.readFile(path.join(projectRoot, LEGACY_STORYBOARD), "utf8");
     expect(kept.split(NL)[0]).toContain("非当前正文");
-    expect(await fs.pathExists(path.join(projectRoot, "03_分镜脚本/00_内容树索引.md"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "03_分镜脚本/00_内容树索引.md"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "05_视频生成/00_视频发片提示词总单.md"))).toBe(true);
   });
 
   test("迁移后项目按内容树读取", async () => {
@@ -335,9 +336,9 @@ describe("迁移执行：保留原件、快照标注、不覆盖冲突目标", (
       content?: { format_version?: number };
     };
     expect(config.content?.format_version).toBe(1);
-    expect(await fs.pathExists(path.join(projectRoot, "内容"))).toBe(true);
-    expect(await fs.pathExists(path.join(projectRoot, "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md"))).toBe(true);
-    expect(await fs.pathExists(path.join(projectRoot, "内容/场-001/镜头组-001/镜头-001/分镜-01.md"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "03_分镜与镜头"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"))).toBe(true);
   });
 
   test("迁移生成的场总览与 content assemble 共用同一份骨架（Q43）", async () => {
@@ -347,7 +348,7 @@ describe("迁移执行：保留原件、快照标注、不覆盖冲突目标", (
     const preview = await buildMigrationPreview(projectRoot);
     await applyMigration(projectRoot, preview);
 
-    const overview = await fs.readFile(path.join(projectRoot, "内容/场-001/00_场总览.md"), "utf8");
+    const overview = await fs.readFile(path.join(projectRoot, "03_分镜与镜头/场-001/00_场总览.md"), "utf8");
     expect(overview).toContain("# 场-001 场总览");
     expect(overview).not.toContain("# 场 001 总览");
     expect(overview).toContain("## 对应剧本");
@@ -452,7 +453,7 @@ describe("迁移保留镜内关键帧编号（J1）", () => {
     const applied = await applyMigration(projectRoot, preview);
     expect(applied.ok).toBe(true);
 
-    const storyboardDir = "内容/场-001/镜头组-001/镜头-001";
+    const storyboardDir = "03_分镜与镜头/场-001/镜头组-001/镜头-001";
     const storyboardOne = await fs.readFile(path.join(projectRoot, storyboardDir, "分镜-01.md"), "utf8");
     const storyboardTwo = await fs.readFile(path.join(projectRoot, storyboardDir, "分镜-02.md"), "utf8");
     // 旧项目镜内全局编号原样保留：分镜 1 拿关键帧 01，分镜 2 拿关键帧 02。
@@ -547,7 +548,7 @@ describe("迁移支持同一分镜多张关键帧", () => {
     expect(applied.ok).toBe(true);
 
     const storyboard1 = await fs.readFile(
-      path.join(projectRoot, "内容/场-001/镜头组-001/镜头-001/分镜-01.md"),
+      path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"),
       "utf8"
     );
     expect(storyboard1).toContain("#### 关键帧 01");
@@ -555,7 +556,7 @@ describe("迁移支持同一分镜多张关键帧", () => {
     expect(storyboard1).toContain("#### 关键帧 02");
     expect(storyboard1).toContain("阿岚抬手推门，门缝透光。");
     const storyboard2 = await fs.readFile(
-      path.join(projectRoot, "内容/场-001/镜头组-001/镜头-001/分镜-02.md"),
+      path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-02.md"),
       "utf8"
     );
     expect(storyboard2).toContain("本段没有单独关键帧");

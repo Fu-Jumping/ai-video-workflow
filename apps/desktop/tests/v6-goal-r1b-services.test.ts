@@ -574,17 +574,25 @@ describe("R1-B 跨层桌面服务修复回归", () => {
     const projectRoot = await createTempProject("u2-13");
     const chr1 = "chr-aaaaaaaaaaaaaaaaaaaaaaaa";
     const chr2 = "chr-bbbbbbbbbbbbbbbbbbbbbbbb";
+    const alanDir = path.join(projectRoot, "02_世界设定", "角色", "阿岚");
+    const alanOldDir = path.join(projectRoot, "02_世界设定", "角色", "阿岚老年版");
+    mkdirSync(alanDir, { recursive: true });
+    mkdirSync(alanOldDir, { recursive: true });
     writeFileSync(
-      path.join(projectRoot, "02_世界设定", "角色设定.md"),
+      path.join(alanDir, "00_阿岚.md"),
       [
-        "# 角色设定",
-        "",
-        "## 阿岚",
+        "# 阿岚",
         `- ID：${chr1}`,
         "- 核心身份：主角年轻态",
         "- 三视图引用：@阿岚三视图",
         "",
-        "## 阿岚老年版",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      path.join(alanOldDir, "00_阿岚老年版.md"),
+      [
+        "# 阿岚老年版",
         `- ID：${chr2}`,
         "- 核心身份：主角老年态",
         "- 三视图引用：@阿岚老年版三视图",
@@ -594,16 +602,14 @@ describe("R1-B 跨层桌面服务修复回归", () => {
     );
 
     // 写入两条同名 displayName="阿岚" 的媒体记录，触发 matches.ambiguousTokens.has("@阿岚三视图")
-    for (const [id, verFile] of [
-      [chr1, "alan1.png"],
-      [chr2, "alan2.png"],
+    for (const [id, dirRel, dirAbs, verFile] of [
+      [chr1, "02_世界设定/角色/阿岚", alanDir, "alan1.png"],
+      [chr2, "02_世界设定/角色/阿岚老年版", alanOldDir, "alan2.png"],
     ] as const) {
-      const dir = path.join(projectRoot, "02_世界设定", "_媒体", "角色");
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(path.join(dir, verFile), PNG);
-      const desc = (await describeMediaFile(path.join(dir, verFile)))!;
+      writeFileSync(path.join(dirAbs, verFile), PNG);
+      const desc = (await describeMediaFile(path.join(dirAbs, verFile)))!;
       await writeMediaRecord(projectRoot, {
-        identity: { category: "character", objectId: id, purpose: "三视图", mediaDir: "02_世界设定/_媒体/角色" },
+        identity: { category: "character", objectId: id, purpose: "三视图", mediaDir: dirRel },
         displayName: "阿岚",
         source: "imported",
         currentSelection: verFile,
@@ -625,7 +631,7 @@ describe("R1-B 跨层桌面服务修复回归", () => {
       });
     }
 
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
     mkdirSync(shotDir, { recursive: true });
     writeFileSync(
       path.join(shotDir, "00_镜头-001.md"),

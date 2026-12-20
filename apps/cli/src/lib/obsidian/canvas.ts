@@ -16,6 +16,11 @@ import {
   shotPipelineCanvasPath
 } from "./routes.js";
 import type { ObsidianGeneratedFile, ObsidianSourceFile } from "./types.js";
+import {
+  CONTENT_ROOT_DIRECTORY,
+  STEP4_PROMPT_SHEET_REL_PATH,
+  STEP5_PROMPT_SHEET_REL_PATH
+} from "../constants.js";
 import type { KeyframeMode } from "../types.js";
 import { shotIdFromDirectory } from "../content-tree.js";
 import { formatReferenceAssets } from "../reference-assets.js";
@@ -343,6 +348,25 @@ export function renderShotReviewCanvases(
     const storyboard = shotFileForKind(sourceFiles, shotId, "storyboard");
     const imagePrompts = shotFilesForKind(sourceFiles, shotId, "image-prompt");
     const videoPrompt = shotFileForKind(sourceFiles, shotId, "video-prompt");
+    const step4Sheet = sourceFiles.find((file) => file.sourcePath === STEP4_PROMPT_SHEET_REL_PATH);
+    const step5Sheet = sourceFiles.find((file) => file.sourcePath === STEP5_PROMPT_SHEET_REL_PATH);
+    const contentPrefix = `${CONTENT_ROOT_DIRECTORY}/`;
+    const contentPathsForShot = new Set(
+      sourceFiles
+        .filter((file) => {
+          if (!file.sourcePath.startsWith(contentPrefix)) return false;
+          const segments = file.sourcePath.split("/");
+          const resolvedShotId = file.shotId ?? (segments[3] ? shotIdFromDirectory(segments[3].replace(/\.md$/iu, "")) : null);
+          return resolvedShotId === shotId;
+        })
+        .map((file) => file.sourcePath)
+    );
+    const isContentTreeShot = contentPathsForShot.size > 0;
+    const shotHasDeclaredKeyframes = sourceFiles.some(
+      (file) =>
+        (file.shotId === shotId || contentPathsForShot.has(file.sourcePath)) &&
+        (file.keyframeIds?.length ?? 0) > 0
+    );
 
     let previousNodeId = addSourceOrMissingNode({
       nodes,
@@ -357,43 +381,44 @@ export function renderShotReviewCanvases(
       edgeLabel: "审阅起点 / 画面"
     });
     if (imagePrompts.length === 0) {
-      const contentPathsForShot = new Set(
-        sourceFiles
-          .filter((file) => {
-            if (!file.sourcePath.startsWith("内容/")) return false;
-            const segments = file.sourcePath.split("/");
-            const resolvedShotId = file.shotId ?? (segments[3] ? shotIdFromDirectory(segments[3].replace(/\.md$/iu, "")) : null);
-            return resolvedShotId === shotId;
-          })
-          .map((file) => file.sourcePath)
-      );
-      const isContentTreeShot = contentPathsForShot.size > 0;
-      const shotHasDeclaredKeyframes = sourceFiles.some(
-        (file) =>
-          (file.shotId === shotId || contentPathsForShot.has(file.sourcePath)) &&
-          (file.keyframeIds?.length ?? 0) > 0
-      );
       const noKeyframeExpected =
         keyframeMode === "skip" ||
         (!shotHasDeclaredKeyframes && (isContentTreeShot || keyframeMode === "on_demand"));
-      const missingText =
-        keyframeMode === "skip"
-          ? `${shotId} 已跳过图片提示词`
-          : noKeyframeExpected
-            ? `${shotId} 无独立关键帧`
-            : `${shotId} 缺少图片提示词`;
-      previousNodeId = addSourceOrMissingNode({
-        nodes,
-        edges,
-        nodeId: noKeyframeExpected ? "image-prompt-none" : "image-prompt-missing",
-        previousNodeId,
-        sourceFile: undefined,
-        missingText,
-        x: layout.shotReview.columnGap * 2,
-        y: layout.shotReview.sourceY,
-        color: "4",
-        edgeLabel: "图片提示词"
-      });
+      if (!noKeyframeExpected && isContentTreeShot && step4Sheet) {
+        previousNodeId = addSourceOrMissingNode({
+          nodes,
+          edges,
+          nodeId: "image-prompt-sheet",
+          previousNodeId,
+          sourceFile: step4Sheet,
+          missingText: "",
+          x: layout.shotReview.columnGap * 2,
+          y: layout.shotReview.sourceY,
+          color: "4",
+          edgeLabel: "图片发片提示词总单"
+        });
+      } else {
+        const missingText =
+          keyframeMode === "skip"
+            ? `${shotId} 已跳过图片提示词`
+            : noKeyframeExpected
+              ? `${shotId} 无独立关键帧`
+              : isContentTreeShot
+                ? `${shotId} 图片发片提示词总单未生成（运行 content assemble）`
+                : `${shotId} 缺少图片提示词`;
+        previousNodeId = addSourceOrMissingNode({
+          nodes,
+          edges,
+          nodeId: noKeyframeExpected ? "image-prompt-none" : "image-prompt-missing",
+          previousNodeId,
+          sourceFile: undefined,
+          missingText,
+          x: layout.shotReview.columnGap * 2,
+          y: layout.shotReview.sourceY,
+          color: "4",
+          edgeLabel: "图片提示词"
+        });
+      }
     } else {
       imagePrompts.forEach((imagePrompt, index) => {
         previousNodeId = addSourceOrMissingNode({
@@ -411,17 +436,20 @@ export function renderShotReviewCanvases(
       });
     }
     const videoColumn = 2 + Math.max(imagePrompts.length, 1);
+    const resolvedVideoNode = videoPrompt ?? (isContentTreeShot ? step5Sheet : undefined);
     previousNodeId = addSourceOrMissingNode({
       nodes,
       edges,
       nodeId: "video-prompt",
       previousNodeId,
-      sourceFile: videoPrompt,
-      missingText: `${shotId} 缺少视频提示词`,
+      sourceFile: resolvedVideoNode,
+      missingText: isContentTreeShot
+        ? `${shotId} 视频发片提示词总单未生成（运行 content assemble）`
+        : `${shotId} 缺少视频提示词`,
       x: layout.shotReview.columnGap * (videoColumn + 1),
       y: layout.shotReview.sourceY,
       color: "5",
-      edgeLabel: "视频提示词"
+      edgeLabel: resolvedVideoNode && !videoPrompt ? "视频发片提示词总单" : "视频提示词"
     });
 
     nodes.push(

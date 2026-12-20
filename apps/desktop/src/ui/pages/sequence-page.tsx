@@ -1517,7 +1517,7 @@ export function SequencePage({
         });
       } catch (error: unknown) {
         if (root !== projectRootRef.current) return;
-        setExportConflict(error instanceof Error ? error.message : "按内容树生成顺序并导出失败");
+        setExportConflict(error instanceof Error ? error.message : "按分镜与镜头生成顺序并导出失败");
         setSaveError(error instanceof ApiError ? toErrorView(error) : null);
         return;
       }

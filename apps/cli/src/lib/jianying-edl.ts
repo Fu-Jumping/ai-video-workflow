@@ -1,7 +1,7 @@
 import fs from "fs-extra";
 import path from "node:path";
 
-import { STEP6_EDL_FILE, STEP_DIR_BY_NUMBER } from "./constants.js";
+import { CONTENT_ROOT_DIRECTORY, STEP6_EDL_FILE, STEP_DIR_BY_NUMBER } from "./constants.js";
 import { shotSortKey, type ContentTree, type ContentTreeShot } from "./content-tree.js";
 import type { EdlEntry } from "./types.js";
 
@@ -228,7 +228,7 @@ function stripNonManualBlocks(content: string): ScannedLine[] {
 }
 
 function findReferencedShotId(text: string): string | null {
-  const matched = SHOT_REF_PATTERN.exec(text);
+  const matched = text.match(SHOT_REF_PATTERN);
   if (!matched) return null;
   const num = Number(matched[1]);
   const suffix = (matched[2] ?? "").toLowerCase();
@@ -521,7 +521,7 @@ export function renderJianyingEdlMarkdown(entries: readonly EdlEntry[]): string 
   const lines: string[] = [
     "# 剪映后期剪辑清单（EDL）",
     "",
-    "> 本文件由 `content assemble` 从 `内容/` 自动汇总生成，请勿手工覆盖；如需新增后期剪辑事项，请在对应场总览或镜头文件的「六、共同要求」中写明后重新整理。",
+    `> 本文件由 \`content assemble\` 从 \`${CONTENT_ROOT_DIRECTORY}/\` 自动汇总生成，请勿手工覆盖；如需新增后期剪辑事项，请在对应场总览或镜头文件的「六、共同要求」中写明后重新整理。`,
     "",
     "## 汇总概览",
     "",
@@ -533,7 +533,7 @@ export function renderJianyingEdlMarkdown(entries: readonly EdlEntry[]): string 
   ];
 
   if (entries.length === 0) {
-    lines.push("> 暂未在「内容/」中检测到剪映后期剪辑、叠化、切黑、日期字幕或片段拼贴标记。");
+    lines.push(`> 暂未在「${CONTENT_ROOT_DIRECTORY}/」中检测到剪映后期剪辑、叠化、切黑、日期字幕或片段拼贴标记。`);
   } else {
     lines.push("| 观看顺序 | 场 | 镜头 | 类别 | 后期处理说明 | 来源 |");
     lines.push("| --- | --- | --- | --- | --- | --- |");

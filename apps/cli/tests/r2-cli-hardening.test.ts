@@ -542,10 +542,31 @@ describe("Round 2 CLI Core hardening", () => {
     expect(await fs.pathExists(path.join(projectRoot, "素材记录", "角色一三视图_三视图.md"))).toBe(false);
 
     // P1-6: status includes reviewDecision / finalNodeId / refineRounds for keyframes
-    await fs.ensureDir(path.join(projectRoot, "04_图片提示词", "镜头组-001"));
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
+    await fs.ensureDir(shotDir);
     await fs.writeFile(
-      path.join(projectRoot, "04_图片提示词", "镜头组-001", "镜头-001-关键帧-01.md"),
-      "# 关键帧 01\n\n## 图片提示词\n```text\ntest prompt\n```\n",
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
+      "# 场-001：测试\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
+      "# 镜头组-001：测试\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(shotDir, "00_镜头-001.md"),
+      "# 镜头-001：测试\n\n- 观看顺序：1\n- 目标时长：10 秒\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(shotDir, "分镜-01.md"),
+      "# 分镜-01：测试\n\n## 一、本段正文\n- 画面与动作：测试。\n\n## 二、关键帧\n\n#### 关键帧 01\n- 对应分镜：分镜 1\n- 关键时刻：测试\n```text\ntest prompt\n```\n\n## 三、视频提示词片段\n```text\n镜头1：测试，无配乐、无字幕。\n```\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(projectRoot, "project.config.yaml"),
+      "formatVersion: 1\npack: official-ai-video\nide: codex\ncontent:\n  format_version: 1\nplatforms:\n  image:\n    default: openai\n  video:\n    default: seedance\nworkflow:\n  start_from: script\n",
       "utf8"
     );
     const status = await buildStatus(projectRoot, fakeBackend);
@@ -648,7 +669,7 @@ describe("Round 2 CLI Core hardening", () => {
       startFrom: "script"
     });
     void repoRoot;
-    const overviewPath = path.join(projectRoot, "内容", "00_镜头总表.md");
+    const overviewPath = path.join(projectRoot, "03_分镜与镜头", "00_镜头总表.md");
     const original = await fs.readFile(overviewPath, "utf8");
     const corrupted = original.replace(/<!--\s*avw:auto:end[^>]*-->/u, "");
     await fs.writeFile(overviewPath, corrupted, "utf8");
@@ -806,8 +827,8 @@ describe("Round 2 CLI Core hardening", () => {
     const obsidianDir = path.join(projectRoot, "_views", "obsidian");
     await fs.ensureDir(obsidianDir);
     await fs.writeFile(path.join(projectRoot, "upstream.md"), "# hello\n", "utf8");
-    await fs.ensureDir(path.join(projectRoot, "02_世界设定"));
-    await fs.writeFile(path.join(projectRoot, "02_世界设定", "角色设定.md"), "# 角色设定\n", "utf8");
+    await fs.ensureDir(path.join(projectRoot, "02_世界设定", "角色", "林青"));
+    await fs.writeFile(path.join(projectRoot, "02_世界设定", "角色", "林青", "00_林青.md"), "# 林青\n", "utf8");
     await fs.writeJson(path.join(obsidianDir, "manifest.json"), {
       files: [{ sourcePath: "../../outside.md", sourceContentHash: "abc" }]
     });
@@ -846,15 +867,15 @@ describe("Round 2 CLI Core hardening", () => {
       }
     };
     await fs.writeFile(configPath, stringifyYaml(parsedConfig), "utf8");
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
     await fs.ensureDir(shotDir);
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001", "00_场总览.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
       "# 场-001 场总览\n",
       "utf8"
     );
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
       "# 镜头组-001 镜头组总览\n",
       "utf8"
     );

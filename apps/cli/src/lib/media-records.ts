@@ -4,7 +4,7 @@ import fs from "fs-extra";
 import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
-import { CONTENT_ROOT_DIRECTORY, TRANSITION_FRAMES_DIR } from "./constants.js";
+import { CONTENT_ROOT_DIRECTORY, SETTING_CATEGORY_DIRS, TRANSITION_FRAMES_DIR } from "./constants.js";
 import { parseYaml, stringifyYaml } from "./yaml.js";
 import type { MediaVariantEntry, VerificationIssue } from "./types.js";
 
@@ -27,18 +27,20 @@ export const outputsReferencesDirectory = "outputs/references";
 export const outputsImagesDirectory = "outputs/images";
 export const outputsVideoDirectory = "outputs/video";
 /**
- * 过程媒体的就近落盘目录名（阶段 1 新口径）。
+ * 过程媒体的就近落盘目录口径（D64）。
  *
- * - Step 2 参考图：02_世界设定/_媒体/
- * - Step 4 关键帧：04_图片提示词/<场目录>/<组目录>/_媒体/
- * - Step 5 镜头视频：05_视频提示词/<场目录>/<组目录>/_媒体/
+ * - Step 2 参考图：02_世界设定/<类别>/<实体名>/
+ * - Step 4 关键帧：04_关键帧生成/<场目录>/<组目录>/<镜头目录>/
+ * - Step 5 镜头视频：05_视频生成/<场目录>/<组目录>/<镜头目录>/
+ * - Step 5 衔接帧：05_视频生成/_衔接帧/
  *
  * outputs/ 只保留 Step 6 最终成片导出与粗剪素材包，不再存放过程图片／视频。
  */
+/** @deprecated D64 起新落盘媒体不再放入 _媒体/ 子目录；仅保留常量供旧数据保护与兼容检查。 */
 export const processMediaDirectoryName = "_媒体";
-export const settingMediaDirectory = "02_世界设定/" + processMediaDirectoryName;
-export const imageStepDirectory = "04_图片提示词";
-export const videoStepDirectory = "05_视频提示词";
+export const settingMediaDirectory = "02_世界设定";
+export const imageStepDirectory = "04_关键帧生成";
+export const videoStepDirectory = "05_视频生成";
 export const assetLibraryDirectory = "assets/library";
 export const assetLibraryReferencesDirectory = "assets/library/references";
 export const assetLibraryDraftsDirectory = "assets/library/drafts";
@@ -62,7 +64,10 @@ export const mediaProjectDirectories = [
   assetLibraryDirectory,
   assetLibraryReferencesDirectory,
   assetLibraryDraftsDirectory,
-  settingMediaDirectory,
+  settingMediaDirectory + "/" + SETTING_CATEGORY_DIRS.character,
+  settingMediaDirectory + "/" + SETTING_CATEGORY_DIRS.scene,
+  settingMediaDirectory + "/" + SETTING_CATEGORY_DIRS.prop,
+  settingMediaDirectory + "/" + SETTING_CATEGORY_DIRS.style,
   mediaRecordsDirectory,
   generationBatchesDirectory,
   workRecordsDirectory,
@@ -391,8 +396,10 @@ export function matchMediaFileName(
   return false;
 }
 
-/** 组内编号前缀：镜头组-001 / group-001；短标题改名只改后缀，编号前缀不动。 */
-const mediaGroupPrefixPattern = /(?:镜头组|group)-\d+/u;
+/** 场／镜头组／镜头目录编号前缀；短标题改名只改后缀，编号前缀不动。 */
+const mediaScenePrefixPattern = /^((?:场|scene)-\d+)(?=$|[^0-9])/u;
+const mediaGroupPrefixPattern = /^((?:镜头组|group)-\d+)(?=$|[^0-9])/u;
+const mediaShotPrefixPattern = /^((?:镜头|shot)-\d+[a-z]?)(?=$|[^0-9a-z])/iu;
 
 function toPosixPath(value: string): string {
   return value.split(path.sep).join("/");
@@ -405,12 +412,26 @@ function safeProjectPath(projectRoot: string, relative: string): string | undefi
   return absolute;
 }
 
-function groupTokenFromDirectory(directory: string): string | undefined {
-  for (const segment of directory.split("/")) {
-    const matched = mediaGroupPrefixPattern.exec(segment);
-    if (matched) return matched[0];
+function extractPrefixToken(segment: string, pattern: RegExp): string | undefined {
+  return segment.match(pattern)?.[1];
+}
+
+async function listMatchingSiblingDirs(
+  projectRoot: string,
+  parentRel: string,
+  token: string,
+  pattern: RegExp
+): Promise<string[]> {
+  const parentAbs = safeProjectPath(projectRoot, parentRel);
+  if (!parentAbs || !(await fs.pathExists(parentAbs))) return [];
+  const matches: string[] = [];
+  for (const entry of await fs.readdir(parentAbs, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    if (extractPrefixToken(entry.name, pattern) === token) {
+      matches.push(parentRel + "/" + entry.name);
+    }
   }
-  return undefined;
+  return matches.sort();
 }
 
 /** 候选落盘的目录：候选冻结目录优先，其次记录冻结目录与历史推导目录。 */
@@ -424,8 +445,8 @@ export function candidateMediaDirectory(
 /**
  * 候选可能落盘的全部目录（项目相对，POSIX）。
  *
- * 顺序：候选冻结目录 → 记录冻结目录 → 历史 outputs 目录 → 同组编号前缀的兄弟目录。
- * 镜头组短标题改名后，旧文件留在旧目录里，靠编号前缀仍能被找到；新文件写入当前推导目录。
+ * 顺序：候选冻结目录 → 记录冻结目录 → 推导/历史 outputs 目录 → 04_关键帧生成/ 与 05_视频生成/ 下按编号前缀匹配的改名兄弟目录。
+ * 场/镜头组/镜头短标题改名后，旧文件留在旧目录里，靠编号前缀仍能被找到；新文件写入当前推导目录（不再附加 _媒体）。
  */
 export async function collectMediaDirectories(
   projectRoot: string,
@@ -441,19 +462,31 @@ export async function collectMediaDirectories(
   add(mediaOutputDirectory({ ...identity, mediaDir: undefined }));
 
   for (const seed of [...dirs]) {
-    const token = groupTokenFromDirectory(seed);
-    if (!token) continue;
-    const segments = seed.split("/");
-    const groupIndex = segments.findIndex((segment) => mediaGroupPrefixPattern.test(segment));
-    if (groupIndex < 0) continue;
-    const parentSegments = segments.slice(0, groupIndex);
-    const parent = safeProjectPath(projectRoot, parentSegments.join("/"));
-    if (!parent || !(await fs.pathExists(parent))) continue;
-    for (const entry of await fs.readdir(parent, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !entry.name.startsWith(token)) continue;
-      const sibling = [...parentSegments, entry.name, processMediaDirectoryName].join("/");
-      const absolute = safeProjectPath(projectRoot, sibling);
-      if (absolute && (await fs.pathExists(absolute))) add(sibling);
+    const segments = seed.split("/").filter(Boolean);
+    const stepDir = segments[0];
+    if (stepDir !== imageStepDirectory && stepDir !== videoStepDirectory) continue;
+    const sceneSeg = segments[1];
+    const sceneToken = sceneSeg ? extractPrefixToken(sceneSeg, mediaScenePrefixPattern) : undefined;
+    if (!sceneToken) continue;
+
+    const sceneDirs = await listMatchingSiblingDirs(projectRoot, stepDir, sceneToken, mediaScenePrefixPattern);
+    const groupSeg = segments[2];
+    const groupToken = groupSeg ? extractPrefixToken(groupSeg, mediaGroupPrefixPattern) : undefined;
+    if (!groupToken) continue;
+
+    const shotSeg = segments[3];
+    const shotToken = shotSeg ? extractPrefixToken(shotSeg, mediaShotPrefixPattern) : undefined;
+
+    for (const sceneDir of sceneDirs) {
+      const groupDirs = await listMatchingSiblingDirs(projectRoot, sceneDir, groupToken, mediaGroupPrefixPattern);
+      for (const groupDir of groupDirs) {
+        if (shotToken) {
+          const shotDirs = await listMatchingSiblingDirs(projectRoot, groupDir, shotToken, mediaShotPrefixPattern);
+          for (const shotDir of shotDirs) add(shotDir);
+        } else {
+          add(groupDir);
+        }
+      }
     }
   }
   return dirs;
@@ -588,30 +621,41 @@ export function mediaTimecodeSeconds(timecode?: string): number | undefined {
 }
 
 /**
- * 由场／组目录名推导过程媒体的就近落盘目录（项目相对路径，分隔符为 /）。
+ * 由场／组／镜头或设定实体目录名推导过程媒体的就近落盘目录（项目相对路径，分隔符为 /）。
  * 新落盘的记录会把返回值存进 mediaDir，之后改短标题也不会改变这个目录。
  */
 export function deriveProcessMediaDirectory(input: {
   category: MediaCategory;
   sceneDirectory?: string;
   groupDirectory?: string;
+  shotDirectory?: string;
+  entityDirectory?: string;
 }): string {
   if (input.category === "transition") {
     return TRANSITION_FRAMES_DIR;
   }
   if (input.category === "keyframe") {
     const base = imageStepDirectory;
+    if (input.sceneDirectory && input.groupDirectory && input.shotDirectory) {
+      return base + "/" + input.sceneDirectory + "/" + input.groupDirectory + "/" + input.shotDirectory;
+    }
     return input.sceneDirectory && input.groupDirectory
-      ? base + "/" + input.sceneDirectory + "/" + input.groupDirectory + "/" + processMediaDirectoryName
-      : base + "/" + processMediaDirectoryName;
+      ? base + "/" + input.sceneDirectory + "/" + input.groupDirectory
+      : base;
   }
   if (input.category === "video") {
     const base = videoStepDirectory;
+    if (input.sceneDirectory && input.groupDirectory && input.shotDirectory) {
+      return base + "/" + input.sceneDirectory + "/" + input.groupDirectory + "/" + input.shotDirectory;
+    }
     return input.sceneDirectory && input.groupDirectory
-      ? base + "/" + input.sceneDirectory + "/" + input.groupDirectory + "/" + processMediaDirectoryName
-      : base + "/" + processMediaDirectoryName;
+      ? base + "/" + input.sceneDirectory + "/" + input.groupDirectory
+      : base;
   }
-  return settingMediaDirectory + "/" + mediaCategoryLabels[input.category];
+  const categoryDir = SETTING_CATEGORY_DIRS[input.category];
+  return input.entityDirectory
+    ? settingMediaDirectory + "/" + categoryDir + "/" + input.entityDirectory
+    : settingMediaDirectory + "/" + categoryDir;
 }
 
 /**
@@ -1908,14 +1952,15 @@ async function resolveShotVideoMediaDirectory(projectRoot: string, objectId: str
         const groupDirAbs = path.join(sceneDirAbs, groupEntry.name);
         const shotEntries = await fs.readdir(groupDirAbs, { withFileTypes: true });
         for (const shotEntry of shotEntries) {
-          const matched = /^镜头[-_ ]?(\d+)([a-z])?(?:[_-].*)?(?:\.md)?$/iu.exec(shotEntry.name);
+          const matched = shotEntry.name.match(/^镜头[-_ ]?(\d+)([a-z])?(?:[_-].*)?(?:\.md)?$/iu);
           if (!matched) continue;
           const entryCanonical = "shot-" + padDigits(matched[1]!, 3) + (matched[2] ?? "").toLowerCase();
           if (entryCanonical === targetCanonical) {
             return deriveProcessMediaDirectory({
               category: "video",
               sceneDirectory: sceneEntry.name,
-              groupDirectory: groupEntry.name
+              groupDirectory: groupEntry.name,
+              shotDirectory: shotEntry.isDirectory() ? shotEntry.name : shotEntry.name.replace(/\.md$/iu, "")
             });
           }
         }
@@ -2057,7 +2102,7 @@ export async function markShotVideoProgress(args: MarkShotVideoProgressArgs): Pr
       `已更新 ${objectId} 视频进度：${statusText}（${formatMediaVersion(targetVersion)}${formatMediaCandidate(1)} ${fileName}）`,
       `- 素材记录：${relRecordPath}`,
       ...(totalCredits !== undefined ? [`- 累计积分：${totalCredits}`] : []),
-      "- 提示：可运行 `content assemble` 刷新 `内容/00_镜头总表.md` 状态。"
+      "- 提示：可运行 `content assemble` 刷新 `03_分镜与镜头/00_镜头总表.md` 状态。"
     ];
     return {
       recordPath: relRecordPath,

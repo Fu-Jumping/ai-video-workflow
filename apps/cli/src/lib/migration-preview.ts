@@ -7,8 +7,7 @@ import { CliUserError } from "./cli-errors.js";
 import {
   CONTENT_FORMAT_VERSION,
   CONTENT_ROOT_DIRECTORY,
-  MIGRATED_SNAPSHOT_DIRECTORY,
-  STEP_DIR_BY_NUMBER
+  MIGRATED_SNAPSHOT_DIRECTORY
 } from "./constants.js";
 import {
   buildContentTree,
@@ -19,7 +18,7 @@ import {
   resolveContentMode
 } from "./content-tree.js";
 import { assembleContentTree, sceneOverviewSkeleton } from "./content-assemble.js";
-import { buildShotGraph, shotFileNumber } from "./shot-graph.js";
+import { assembleShotGraph, listStepMarkdownFilesFromDir, shotFileNumber, type ShotGraph } from "./shot-graph.js";
 import { readProjectConfig } from "./project-config.js";
 import { parseYaml, stringifyYaml } from "./yaml.js";
 import type { VerificationIssue } from "./types.js";
@@ -73,7 +72,7 @@ function sceneDirectoryForLegacy(): string {
 }
 
 function shotDirectoryRelPath(groupDirectoryName: string, shotDirectoryName: string): string {
-  return path.posix.join("内容", sceneDirectoryForLegacy(), groupDirectoryName, shotDirectoryName);
+  return path.posix.join(CONTENT_ROOT_DIRECTORY, sceneDirectoryForLegacy(), groupDirectoryName, shotDirectoryName);
 }
 
 function stripTrailingNewlines(value: string): string {
@@ -198,6 +197,16 @@ export function splitLegacyVideoPrompt(content: string): Array<{ number: number;
 
 /* ------------------------------ 预览 ------------------------------ */
 
+/** 按旧版 D64 前目录名（03_分镜脚本 / 04_图片提示词 / 05_视频提示词）构建迁移用镜头图。 */
+async function buildLegacyMigrationShotGraph(projectRoot: string): Promise<ShotGraph> {
+  const stepFiles = await Promise.all([
+    listStepMarkdownFilesFromDir(projectRoot, "03_分镜脚本", 3),
+    listStepMarkdownFilesFromDir(projectRoot, "04_图片提示词", 4),
+    listStepMarkdownFilesFromDir(projectRoot, "05_视频提示词", 5)
+  ]);
+  return assembleShotGraph(stepFiles.flat());
+}
+
 /**
  * 扫描旧 03/04/05，逐文件给出迁移计划。不写任何文件。
  */
@@ -221,14 +230,14 @@ export async function buildMigrationPreview(projectRoot: string): Promise<Migrat
     return { projectRoot, canApply: false, entries, issues: resolution.issues };
   }
 
-  const graph = await buildShotGraph(projectRoot);
+  const graph = await buildLegacyMigrationShotGraph(projectRoot);
   // 判定「有没有可迁移内容」必须看镜头数，不能看文件数：新建项目自带 03/04/05 的空白模板，
   // 文件数永远大于 0，但模板里没有镜头编号，拆不出任何镜头。
   if (graph.shots.length === 0) {
     issues.push({
       code: "content-tree-missing",
-      message: "没有找到任何旧格式镜头文件（03/04/05 里只有空白模板），也没有内容树；没有可迁移的内容。",
-      path: STEP_DIR_BY_NUMBER[3]
+      message: "没有找到任何旧格式镜头文件（03_分镜脚本/04_图片提示词/05_视频提示词 里只有空白模板），也没有内容树；没有可迁移的内容。",
+      path: "03_分镜脚本"
     });
     return { projectRoot, canApply: false, entries, issues };
   }
@@ -276,7 +285,7 @@ export async function buildMigrationPreview(projectRoot: string): Promise<Migrat
         reason:
           mapped === null
             ? "旧图片提示词没有写「对应分镜」，无法判断该并入哪一段，需要人工指定"
-            : `并入分镜 ${mapped} 的「关键帧」部分；这个旧路径之后会放按内容树重新生成的 04 执行文件，原文完整保留在「已迁移」快照里`,
+            : `并入分镜 ${mapped} 的「关键帧」部分；汇总提示词会刷新到 04_关键帧生成/00_图片发片提示词总单.md，原文完整保留在「已迁移」快照里`,
         snapshotRelPath: snapshotRelPath(normalizeRelPath(imageFile.relPath))
       });
     }
@@ -288,7 +297,7 @@ export async function buildMigrationPreview(projectRoot: string): Promise<Migrat
         targetRelPath: targetShotRelPath,
         action: "merge",
         reason:
-          "整镜视频提示词并入「镜头汇总」的完整视频提示词，并按镜头段拆到各分镜；这个旧路径之后会放按内容树重新生成的 05 执行文件，原文完整保留在「已迁移」快照里",
+          "整镜视频提示词并入「镜头汇总」的完整视频提示词，并按镜头段拆到各分镜；汇总提示词会刷新到 05_视频生成/00_视频发片提示词总单.md，原文完整保留在「已迁移」快照里",
         snapshotRelPath: snapshotRelPath(normalizeRelPath(videoFile.relPath))
       });
     }
@@ -305,7 +314,7 @@ export async function buildMigrationPreview(projectRoot: string): Promise<Migrat
     issues.push({
       code: "content-identity-invalid",
       message: "有旧文件无法自动判断归属（见标记为 conflict 的行），需要人工处理后再迁移。",
-      path: STEP_DIR_BY_NUMBER[4]
+      path: "04_图片提示词"
     });
   }
 
@@ -412,7 +421,7 @@ async function writeSnapshot(projectRoot: string, entry: MigrationPreviewEntry):
 /**
  * 旧 03 正文原件留在原位时补一行标注。
  *
- * 03 在迁移后不再被生成器覆盖，原件就停在原位；不标注的话，读的人分不清它和「内容/」里
+ * 03 在迁移后不再被生成器覆盖，原件就停在原位；不标注的话，读的人分不清它和「03_分镜与镜头/」里
  * 哪一份算数。04／05 的原件位置会被按内容树重新生成的执行文件占用，没有「原位旧正文」这回事，
  * 所以只处理 03。已经有标注的跳过，重跑迁移不会叠加。
  */
@@ -424,7 +433,7 @@ async function markKeptLegacyOriginals(projectRoot: string, preview: MigrationPr
     const relPath = normalizeRelPath(entry.sourceRelPath);
     if (seen.has(relPath)) continue;
     seen.add(relPath);
-    if (relPath.split("/")[0] !== STEP_DIR_BY_NUMBER[3]) continue;
+    if (relPath.split("/")[0] !== "03_分镜脚本") continue;
     const absPath = path.join(projectRoot, relPath);
     if (!(await fs.pathExists(absPath))) continue;
     const original = await fs.readFile(absPath, "utf8");
@@ -552,7 +561,7 @@ export async function applyMigration(projectRoot: string, preview: MigrationPrev
     return { ok: false, summary: "预览不允许迁移，未写入任何文件。", written, issues: preview.issues };
   }
 
-  const graph = await buildShotGraph(projectRoot);
+  const graph = await buildLegacyMigrationShotGraph(projectRoot);
   for (const shot of graph.shots) {
     const groupDirectoryName = shot.groupId
       ? graph.groups.find((group) => group.id === shot.groupId)?.directoryName ?? "镜头组-001"
@@ -654,7 +663,7 @@ export async function applyMigration(projectRoot: string, preview: MigrationPrev
     await fs.writeFile(path.join(projectRoot, shotRelPath), shotContent, "utf8");
     written.push(shotRelPath);
 
-    const groupOverviewRelPath = path.posix.join("内容", sceneDirectoryForLegacy(), groupDirectoryName, "00_镜头组总览.md");
+    const groupOverviewRelPath = path.posix.join(CONTENT_ROOT_DIRECTORY, sceneDirectoryForLegacy(), groupDirectoryName, "00_镜头组总览.md");
     if (!(await fs.pathExists(path.join(projectRoot, groupOverviewRelPath)))) {
       await fs.ensureDir(path.dirname(path.join(projectRoot, groupOverviewRelPath)));
       await fs.writeFile(
@@ -666,7 +675,7 @@ export async function applyMigration(projectRoot: string, preview: MigrationPrev
     }
   }
 
-  const sceneOverviewRelPath = path.posix.join("内容", sceneDirectoryForLegacy(), "00_场总览.md");
+  const sceneOverviewRelPath = path.posix.join(CONTENT_ROOT_DIRECTORY, sceneDirectoryForLegacy(), "00_场总览.md");
   if (!(await fs.pathExists(path.join(projectRoot, sceneOverviewRelPath)))) {
     await fs.ensureDir(path.dirname(path.join(projectRoot, sceneOverviewRelPath)));
     // 与 content assemble 共用同一份场总览骨架：标题「场-001 场总览」带「对应剧本」小节，
@@ -717,9 +726,7 @@ export async function applyMigration(projectRoot: string, preview: MigrationPrev
     summaryLines.push(
       "  已给 " +
         String(markedOriginals.length) +
-        " 个留在原位的旧 " +
-        STEP_DIR_BY_NUMBER[3] +
-        " 正文原件加上「已迁移」标注：" +
+        " 个留在原位的旧 03_分镜脚本 正文原件加上「已迁移」标注：" +
         markedOriginals.join("、")
     );
   }

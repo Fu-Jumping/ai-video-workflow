@@ -67,7 +67,7 @@ describe("分镜读取模型与正式写回", () => {
     const segmentFile = await readFile(path.join(projectRoot, shot.segments[0]!.relPath), "utf8");
     expect(segmentFile).toContain("- 画面与动作：沈安低头缝伞，小满把湿纸条递到桌边。");
     expect(segmentFile).toContain("- 分镜时长：12 秒");
-    const step5 = await readFile(path.join(projectRoot, "05_视频提示词/场-001/镜头组-001/镜头-001.md"), "utf8");
+    const step5 = await readFile(path.join(projectRoot, "05_视频生成/00_视频发片提示词总单.md"), "utf8");
     expect(step5.split("小满把纸条递给沈安").length - 1).toBe(1);
     expect(step5.indexOf("小满把纸条递给沈安")).toBeLessThan(step5.indexOf("镜头1："));
     expect(result.baseline.summarySha256).not.toBe(baseline.summarySha256);
@@ -206,7 +206,7 @@ describe("分镜读取模型与正式写回", () => {
     expect(after).toContain("- 运镜描述：镜头快速推近");
     expect(after).toContain("镜头快速推近");
     expect(after).not.toContain("镜头缓慢推进");
-    const step5 = await readFile(path.join(projectRoot, "05_视频提示词/场-001/镜头组-001/镜头-001.md"), "utf8");
+    const step5 = await readFile(path.join(projectRoot, "05_视频生成/00_视频发片提示词总单.md"), "utf8");
     expect(step5).toContain("镜头快速推近");
 
     // 第二次：把视频提示词改成出现两次同一旧描述，保存时必须保留原片段并说明。

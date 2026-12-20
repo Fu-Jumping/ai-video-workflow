@@ -1,7 +1,14 @@
 import fs from "fs-extra";
 import path from "node:path";
 
-import { CONTENT_ROOT_DIRECTORY, activeWorkflowSteps } from "../constants.js";
+import {
+  CONTENT_ROOT_DIRECTORY,
+  SETTING_OVERVIEW_FILE,
+  SETTING_OVERVIEW_REL_PATH,
+  STEP4_PROMPT_SHEET_REL_PATH,
+  STEP5_PROMPT_SHEET_REL_PATH,
+  activeWorkflowSteps
+} from "../constants.js";
 import { expectedExecutionPaths } from "../content-assemble.js";
 import { hasMigrationSnapshot, resolveContentMode } from "../content-tree.js";
 import { readWorkflowProjectConfig } from "../project-root.js";
@@ -44,11 +51,17 @@ export async function scanProjectForObsidian(projectRoot: string): Promise<Obsid
     step: step.step,
     sourceKind: step.sourceKind
   }));
-  // 内容树模式下，04／05 的原路径已被重新生成的执行文件占用；只有「有迁移快照、又不是当前执行文件」
-  // 的才是旧正文。这类旧正文只是历史快照（规范 §7.8）：原件留在原路径，但不再投影，
-  // 否则观看层里会同时出现两套正文，读者分不清哪套是当前原文。
+  const contentMode = await resolveContentMode(projectRoot);
+  const isContentTreeMode = contentMode.supported && contentMode.mode === "content-tree";
+  // 内容树模式下，04／05 原路径仅保留只读汇总总单（00_图片发片提示词总单.md、00_视频发片提示词总单.md）；
+  // 只有「有迁移快照、又不是当前汇总文件」的才是历史旧正文，不再重复投影。
   const executionPaths = await expectedExecutionPaths(projectRoot);
   for (const stepDir of stepDirs) {
+    // 仅在内容树模式下跳过 03_分镜与镜头/，由 scanContentTree() 按分层结构扫描避免重复投影碰撞；
+    // 非内容树模式下仍需扫描 Step 3 目录下的镜头组与分镜文件。
+    if (isContentTreeMode && stepDir.dir === CONTENT_ROOT_DIRECTORY) {
+      continue;
+    }
     const fullDir = path.join(projectRoot, stepDir.dir);
     if (!(await fs.pathExists(fullDir))) {
       continue;
@@ -61,13 +74,22 @@ export async function scanProjectForObsidian(projectRoot: string): Promise<Obsid
         continue;
       }
       const content = await fs.readFile(filePath, "utf8");
-      const sourcePath = toVaultPath(path.posix.join(stepDir.dir, entry));
+      const sourcePath = toVaultPath(projectRelPath);
+      const isSettingOverview =
+        projectRelPath === SETTING_OVERVIEW_REL_PATH ||
+        (stepDir.step === 2 && path.posix.basename(entry) === SETTING_OVERVIEW_FILE);
+      const isMasterPromptSheet =
+        projectRelPath === STEP4_PROMPT_SHEET_REL_PATH || projectRelPath === STEP5_PROMPT_SHEET_REL_PATH;
+      const isStep2EntityDoc = stepDir.step === 2 && !isSettingOverview && entry.includes("/");
+      const fallbackTitle = titleForEntry(entry);
+      const headingTitle = titleFromMarkdownContent(content, fallbackTitle);
+      const sourceKind: ObsidianSourceKind = isSettingOverview ? "index" : stepDir.sourceKind;
       files.push({
         sourcePath,
-        sourceKind: stepDir.sourceKind,
+        sourceKind,
         step: stepDir.step,
-        title: titleForEntry(entry),
-        headingTitle: titleFromMarkdownContent(content, titleForEntry(entry)),
+        title: isStep2EntityDoc || isSettingOverview || isMasterPromptSheet ? headingTitle : fallbackTitle,
+        headingTitle,
         shotGroupId: shotGroupIdFromPath(sourcePath),
         shotId: shotIdFromFileName(entry),
         referenceAssets: extractReferenceAssets(content)
@@ -78,8 +100,8 @@ export async function scanProjectForObsidian(projectRoot: string): Promise<Obsid
   return files;
 }
 
-// 内容树是正文唯一事实源（content.format_version=1 时）。它不在 activeWorkflowSteps 里，
-// 必须单独扫描并投影，否则内容树页面在观看层里不存在，索引页指向它们的链接全部失效。
+// 03_分镜与镜头/ 是正文唯一事实源（content.format_version=1 时）。上方步骤循环已跳过它，
+// 这里单独扫描并保留关键帧声明与 H1 标题，避免与通用扫描冲突。
 const contentStoryboardFilePattern = /^(?:分镜[-_ ]?\d+|(?:00_)?镜头[-_ ]?\d+[a-z]?(?:[_-][^\r\n]+)?)\.md$/iu;
 // 分镜文件与单文件镜头汇总（00_镜头-NNN*.md 或 镜头-NNN*.md）都可能声明关键帧小节。
 const contentStoryboardOnlyFilePattern = /^(?:分镜[-_ ]?\d+|(?:00_)?镜头[-_ ]?\d+[a-z]?(?:[_-][^\r\n]+)?)\.md$/iu;

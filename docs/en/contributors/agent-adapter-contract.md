@@ -71,7 +71,7 @@ Agent handoff surfaces must tell the agent:
 
 For video workflow changes:
 
-- Storyboard, keyframe, and video-prompt source edits go to `内容/` (content-tree source of truth), followed by `content assemble` to refresh Step 4/5 execution files
+- Setting, storyboard, keyframe, and video-prompt source edits go to `02_世界设定/` entity folders and `03_分镜与镜头/` (single source of truth), followed by `content assemble` to refresh `00_设定总表.md`, `完整视频提示词预览`, and the Step 4/5 dispatch sheets
 - Centralized external-AI review goes through `review push` (or MCP `review_push`) into Desktop `#/review`; when the director requests revisions, read `文档/智能体工作区/待返修批注.md`, apply fixes, and push again
 
 ## Verification Rules

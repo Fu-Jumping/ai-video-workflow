@@ -888,7 +888,7 @@ describe("Round 3 桌面 UI 加固回归", () => {
     const firstQueue = createDeferred<ReturnType<typeof okBody>>();
     let queueCalls = 0;
     const api = routingApiRequest([
-      { method: "GET", path: "/api/overview", respond: () => okBody({ currentStep: "04_图片提示词", shotCount: 1, issues: [], warnings: [] }) },
+      { method: "GET", path: "/api/overview", respond: () => okBody({ currentStep: "04_关键帧生成", shotCount: 1, issues: [], warnings: [] }) },
       {
         method: "GET",
         path: "/api/review/queue",

@@ -50,40 +50,40 @@ describe("Obsidian viewing-layer route contract", () => {
   test("projects shot-aligned sources under their stage and group directories", () => {
     expect(
       workflowVaultPath({
-        sourcePath: "03_分镜脚本/镜头组-001/镜头-001.md",
+        sourcePath: "03_分镜与镜头/镜头组-001/镜头-001.md",
         sourceKind: "storyboard",
         step: 3,
         title: "镜头 001",
         shotGroupId: "group-001",
         shotId: "shot-001"
       })
-    ).toBe("01_阶段审核/03_分镜脚本/镜头组-001/镜头 001 - 分镜脚本.md");
+    ).toBe("01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001.md");
     expect(
       workflowVaultPath({
-        sourcePath: "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md",
+        sourcePath: "04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md",
         sourceKind: "image-prompt",
         step: 4,
         title: "镜头 001 关键帧 01",
         shotGroupId: "group-001",
         shotId: "shot-001"
       })
-    ).toBe("01_阶段审核/04_图片提示词/镜头组-001/镜头 001 关键帧 01 - 图片提示词.md");
+    ).toBe("01_阶段审核/04_关键帧生成/镜头组-001/镜头 001 关键帧 01 - 图片提示词.md");
     expect(
       workflowVaultPath({
-        sourcePath: "05_视频提示词/镜头组-001/镜头-001.md",
+        sourcePath: "05_视频生成/镜头组-001/镜头-001.md",
         sourceKind: "video-prompt",
         step: 5,
         title: "镜头 001",
         shotGroupId: "group-001",
         shotId: "shot-001"
       })
-    ).toBe("01_阶段审核/05_视频提示词/镜头组-001/镜头 001 - 视频提示词.md");
+    ).toBe("01_阶段审核/05_视频生成/镜头组-001/镜头 001 - 视频提示词.md");
   });
 
   test("exposes stage, shot, canvas, notes, and global tool routes", () => {
     expect(stageReviewDirectory).toBe("01_阶段审核");
-    expect(stageReviewPath(3)).toBe("01_阶段审核/03_分镜脚本");
-    expect(stageReviewHubPath(3)).toBe("01_阶段审核/03_分镜脚本/00_阶段审核.md");
+    expect(stageReviewPath(3)).toBe("01_阶段审核/03_分镜与镜头");
+    expect(stageReviewHubPath(3)).toBe("01_阶段审核/03_分镜与镜头/00_阶段审核.md");
     expect(singleShotPagePath("shot-001")).toBe("02_按镜头联查/单镜头/shot-001.md");
     expect(shotGroupPagePath("group-001")).toBe("02_按镜头联查/镜头组/group-001.md");
     expect(shotReviewCanvasPath("shot-001")).toBe("02_按镜头联查/逐镜头审阅画布/shot-001.canvas");

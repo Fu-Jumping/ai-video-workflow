@@ -174,7 +174,7 @@ async function createRichFixture(tag: string): Promise<string> {
     imagePlatform: "openai",
     videoPlatform: "seedance",
   });
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
   mkdirSync(shotDir, { recursive: true });
   writeFileSync(
     path.join(shotDir, "00_镜头-001.md"),
@@ -687,13 +687,13 @@ describe("AVW Desktop V6 Round 2 R2-B 回归矩阵", () => {
 
   it("D2-03 + D3-11 (P1): 桌面 7 处写入/重拼路径全部同步审阅基线不产生假 __unpushed__，adopt 触发重拼/刷新/暂停任务", async () => {
     const projectRoot = await createRichFixture("d2-03");
-    // 先准备角色设定文档（02_世界设定/角色设定.md），使 generation-config 与 adopt 有合法目标
+    // 先准备角色设定文档（02_世界设定/角色/林渡/00_林渡.md），使 generation-config 与 adopt 有合法目标
     const charId = "chr-a1b2c3d4e5f60718293a4b5c";
-    const charDocAbs = path.join(projectRoot, "02_世界设定", "角色设定.md");
+    const charDocAbs = path.join(projectRoot, "02_世界设定", "角色", "林渡", "00_林渡.md");
     mkdirSync(path.dirname(charDocAbs), { recursive: true });
     writeFileSync(
       charDocAbs,
-      ["# 角色设定", "", "## 林渡", `- ID：${charId}`, "- 核心身份：主角", ""].join("\n"),
+      ["# 林渡", `- ID：${charId}`, "- 核心身份：主角", ""].join("\n"),
       "utf8",
     );
     await assembleContentTree(projectRoot, { skipBackup: true });
@@ -788,7 +788,7 @@ describe("AVW Desktop V6 Round 2 R2-B 回归矩阵", () => {
     expect(await detectUnpushedChanges(projectRoot)).toBeNull();
 
     // 7. overview-aggregator.ts runAutoHealthCheck（删除索引文件制造安全自动补齐场景）
-    const indexOverviewAbs = path.join(projectRoot, "内容", "场-001", "00_场-001总览.md");
+    const indexOverviewAbs = path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场-001总览.md");
     if (existsSync(indexOverviewAbs)) {
       unlinkSync(indexOverviewAbs);
       await initOrReadReviewBaseline(projectRoot, { force: true });
@@ -806,35 +806,36 @@ describe("AVW Desktop V6 Round 2 R2-B 回归矩阵", () => {
     const styId = "sty-dddddddddddddddddddddddd";
 
     const settingsDir = path.join(projectRoot, "02_世界设定");
-    mkdirSync(settingsDir, { recursive: true });
+    const chrADir = path.join(settingsDir, "角色", "小兰_幼年");
+    const chrBDir = path.join(settingsDir, "角色", "小兰_成年");
+    const propDir = path.join(settingsDir, "道具", "秘宝");
+    const styDir = path.join(settingsDir, "风格", "胶片");
+    mkdirSync(chrADir, { recursive: true });
+    mkdirSync(chrBDir, { recursive: true });
+    mkdirSync(propDir, { recursive: true });
+    mkdirSync(styDir, { recursive: true });
     writeFileSync(
-      path.join(settingsDir, "角色设定.md"),
-      [
-        "# 角色设定",
-        "",
-        "## 小兰",
-        `- ID：${chrA}`,
-        "- 核心身份：幼年小兰",
-        "",
-        "## 小兰",
-        `- ID：${chrB}`,
-        "- 核心身份：成年小兰",
-        "",
-      ].join("\n"),
+      path.join(chrADir, "00_小兰_幼年.md"),
+      ["# 小兰", `- ID：${chrA}`, "- 核心身份：幼年小兰", ""].join("\n"),
       "utf8",
     );
     writeFileSync(
-      path.join(settingsDir, "道具设定.md"),
-      ["# 道具设定", "", "## 秘宝", `- ID：${propId}`, "- 用途：关键道具", ""].join("\n"),
+      path.join(chrBDir, "00_小兰_成年.md"),
+      ["# 小兰", `- ID：${chrB}`, "- 核心身份：成年小兰", ""].join("\n"),
       "utf8",
     );
     writeFileSync(
-      path.join(settingsDir, "风格设定.md"),
-      ["# 风格设定", "", "## 胶片", `- ID：${styId}`, "- 视觉倾向：胶片质感", ""].join("\n"),
+      path.join(propDir, "00_秘宝.md"),
+      ["# 秘宝", `- ID：${propId}`, "- 用途：关键道具", ""].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      path.join(styDir, "00_胶片.md"),
+      ["# 胶片", `- ID：${styId}`, "- 视觉倾向：胶片质感", ""].join("\n"),
       "utf8",
     );
 
-    const segAbs = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const segAbs = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     writeFileSync(
       segAbs,
       [
@@ -877,7 +878,7 @@ describe("AVW Desktop V6 Round 2 R2-B 回归矩阵", () => {
       shotId: "shot-001",
       action: "bind",
       entityId: chrA,
-      segmentRelPath: "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
+      segmentRelPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
     });
     expect(bindA.updatedFiles.length).toBeGreaterThan(0);
     const afterBindA = readFileSync(segAbs, "utf8");

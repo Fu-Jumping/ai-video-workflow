@@ -341,21 +341,74 @@ describe("D63 libtv apply 关键帧审核门禁对齐", () => {
     const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-d63-apply-"));
     tempRoots.push(projectRoot);
     await writeBinding(projectRoot, { projectUuid: "mock-project" });
-    await fs.ensureDir(path.join(projectRoot, "05_视频提示词/镜头组-001"));
+    const shotDir = path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001");
+    await fs.ensureDir(shotDir);
     await fs.writeFile(
-      path.join(projectRoot, "05_视频提示词/镜头组-001/镜头-001.md"),
+      path.join(projectRoot, "03_分镜与镜头/场-001/00_场总览.md"),
+      "# 场-001 场总览\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md"),
+      "# 镜头组-001 镜头组总览\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(shotDir, "00_镜头-001.md"),
       [
         "# 镜头-001",
         "",
-        "## 可复制提示词",
-        "",
-        "```text",
-        "镜头1：固定镜头，雨落屋檐，无配乐、无字幕。",
-        "```",
+        "- 观看顺序：1",
+        "- 目标时长：15 秒",
         ""
       ].join("\n"),
       "utf8"
     );
+    const storyboardPath = path.join(shotDir, "分镜-01.md");
+    const storyboardWithoutKf = [
+      "# 分镜-01：雨落屋檐",
+      "",
+      "## 一、本段正文（画面与动作）",
+      "",
+      "- **景别**：中景",
+      "",
+      "## 二、关键帧",
+      "",
+      "本段无独立关键帧。",
+      "",
+      "## 三、视频提示词片段",
+      "",
+      "```text",
+      "镜头1：固定镜头，雨落屋檐，无配乐、无字幕。",
+      "```",
+      ""
+    ].join("\n");
+    const storyboardWithKf = [
+      "# 分镜-01：雨落屋檐",
+      "",
+      "## 一、本段正文（画面与动作）",
+      "",
+      "- **景别**：中景",
+      "",
+      "## 二、关键帧",
+      "",
+      "#### 关键帧 01",
+      "",
+      "- 对应分镜：分镜 1",
+      "- 关键时刻：雨滴落下",
+      "",
+      "```text",
+      "雨落屋檐",
+      "```",
+      "",
+      "## 三、视频提示词片段",
+      "",
+      "```text",
+      "镜头1：固定镜头，雨落屋檐，无配乐、无字幕。",
+      "```",
+      ""
+    ].join("\n");
+    await fs.writeFile(storyboardPath, storyboardWithoutKf, "utf8");
 
     const writeCfg = async (keyframeMode: "skip" | "all", contentTree: boolean) => {
       await fs.writeFile(
@@ -396,12 +449,7 @@ describe("D63 libtv apply 关键帧审核门禁对齐", () => {
 
     // 2. skip 模式单镜补帧但未审核时拦截视频生成
     await fs.remove(path.join(projectRoot, ".libtv/state.json"));
-    await fs.ensureDir(path.join(projectRoot, "04_图片提示词/镜头组-001"));
-    await fs.writeFile(
-      path.join(projectRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"),
-      "# 镜头-001 关键帧 01\n\n## 可复制提示词\n\n```text\n雨落屋檐\n```\n",
-      "utf8"
-    );
+    await fs.writeFile(storyboardPath, storyboardWithKf, "utf8");
     const skipWithKf = await applyPlan(projectRoot, new MockLibTvBackend(), {
       only: ["videos"],
       allowGeneration: true,
@@ -413,7 +461,7 @@ describe("D63 libtv apply 关键帧审核门禁对齐", () => {
 
     // 3. 内容树 all 模式 0 帧镜头放行视频生成
     await fs.remove(path.join(projectRoot, ".libtv/state.json"));
-    await fs.remove(path.join(projectRoot, "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md"));
+    await fs.writeFile(storyboardPath, storyboardWithoutKf, "utf8");
     await writeCfg("all", true);
     const contentAllRes = await applyPlan(projectRoot, new MockLibTvBackend(), {
       only: ["videos"],

@@ -78,7 +78,8 @@ describe("Batch 4 Line 4A 服务层回归（F-P1-10/11/12/14, F-P2-05/06/07）",
 
     const workspace = await readStep2SettingsWorkspace(emptyFolder);
     expect(workspace.entityCount).toBe(0);
-    expect(workspace.propInventory?.rows).toHaveLength(0);
+    expect(workspace.overviewRelPath).toBe("02_世界设定/00_设定总表.md");
+    expect(workspace.propInventory).toBeUndefined();
 
     const session = createProjectSession();
     expect((await session.openProject(emptyFolder)).ok).toBe(true);
@@ -115,7 +116,7 @@ describe("Batch 4 Line 4A 服务层回归（F-P1-10/11/12/14, F-P2-05/06/07）",
     seedShot(fixture.projectRoot);
 
     // 给镜头 001 加第 2 个关键帧槽位，验证 D54/D55 必须全槽位 accepted 才亮绿灯
-    const sbPath = path.join(fixture.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const sbPath = path.join(fixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const sbRaw = readFileSync(sbPath, "utf8").replace(
       "## 三、视频提示词",
       [
@@ -135,7 +136,7 @@ describe("Batch 4 Line 4A 服务层回归（F-P1-10/11/12/14, F-P2-05/06/07）",
     await assembleContentTree(fixture.projectRoot);
 
     // 写入关键帧 01 已通过、关键帧 02 未审核（待选），以及一条待重看衔接帧
-    const kfDir = path.join(fixture.projectRoot, "04_图片提示词", "场-001", "镜头组-001", "_媒体");
+    const kfDir = path.join(fixture.projectRoot, "04_关键帧生成", "场-001", "镜头组-001", "镜头-001");
     mkdirSync(kfDir, { recursive: true });
     writeFileSync(path.join(kfDir, "镜头-001_关键帧-01_v001_c01.png"), "png-kf1", "utf8");
     writeFileSync(path.join(kfDir, "镜头-001_关键帧-02_v001_c01.png"), "png-kf2", "utf8");
@@ -143,7 +144,7 @@ describe("Batch 4 Line 4A 服务层回归（F-P1-10/11/12/14, F-P2-05/06/07）",
     const kf1Sha = createHash("sha256").update("png-kf1").digest("hex");
     const now = new Date().toISOString();
     await writeMediaRecord(fixture.projectRoot, {
-      identity: { category: "keyframe", objectId: "镜头-001", purpose: "关键帧-01", mediaDir: "04_图片提示词/场-001/镜头组-001/_媒体" },
+      identity: { category: "keyframe", objectId: "镜头-001", purpose: "关键帧-01", mediaDir: "04_关键帧生成/场-001/镜头组-001/镜头-001" },
       displayName: "关键帧 01",
       source: "generated",
       currentSelection: "v001_c01",
@@ -152,7 +153,7 @@ describe("Batch 4 Line 4A 服务层回归（F-P1-10/11/12/14, F-P2-05/06/07）",
       updatedAt: now,
     });
     await writeMediaRecord(fixture.projectRoot, {
-      identity: { category: "keyframe", objectId: "镜头-001", purpose: "关键帧-02", mediaDir: "04_图片提示词/场-001/镜头组-001/_媒体" },
+      identity: { category: "keyframe", objectId: "镜头-001", purpose: "关键帧-02", mediaDir: "04_关键帧生成/场-001/镜头组-001/镜头-001" },
       displayName: "关键帧 02",
       source: "generated",
       candidates: [{ version: 1, candidate: 1, fileName: "镜头-001_关键帧-02_v001_c01.png", platformStatus: "completed", downloadStatus: "downloaded", reviewStatus: "unreviewed", selected: false }],
@@ -161,14 +162,14 @@ describe("Batch 4 Line 4A 服务层回归（F-P1-10/11/12/14, F-P2-05/06/07）",
     });
 
     // 写入一条需要重看的衔接帧记录与一个 导出/ 成片文件
-    const transDir = path.join(fixture.projectRoot, "05_视频提示词", "_衔接帧");
+    const transDir = path.join(fixture.projectRoot, "05_视频生成", "_衔接帧");
     mkdirSync(transDir, { recursive: true });
     writeFileSync(path.join(transDir, "衔接帧-001_衔接帧_v001_c01.png"), "png-trans", "utf8");
     await writeMediaRecord(fixture.projectRoot, {
-      identity: { category: "transition", objectId: "衔接帧-001", purpose: "衔接帧", mediaDir: "05_视频提示词/_衔接帧" },
+      identity: { category: "transition", objectId: "衔接帧-001", purpose: "衔接帧", mediaDir: "05_视频生成/_衔接帧" },
       displayName: "场1衔接帧",
       source: "generated",
-      candidates: [{ version: 1, candidate: 1, fileName: "衔接帧-001_衔接帧_v001_c01.png", relativePath: "05_视频提示词/_衔接帧/衔接帧-001_衔接帧_v001_c01.png", sha256: "0".repeat(64), platformStatus: "completed", downloadStatus: "downloaded", reviewStatus: "accepted", selected: true }],
+      candidates: [{ version: 1, candidate: 1, fileName: "衔接帧-001_衔接帧_v001_c01.png", relativePath: "05_视频生成/_衔接帧/衔接帧-001_衔接帧_v001_c01.png", sha256: "0".repeat(64), platformStatus: "completed", downloadStatus: "downloaded", reviewStatus: "accepted", selected: true }],
       createdAt: now,
       updatedAt: now,
     });
@@ -247,13 +248,15 @@ describe("Batch 4 Line 4A 服务层回归（F-P1-10/11/12/14, F-P2-05/06/07）",
     seedShot(fixture.projectRoot);
 
     const charId = "chr-1234567890abcdef12345678";
+    const linwuDir = path.join(fixture.projectRoot, "02_世界设定", "角色", "林雾");
+    mkdirSync(linwuDir, { recursive: true });
     writeFileSync(
-      path.join(fixture.projectRoot, "02_世界设定", "角色设定.md"),
-      `# 角色设定\n\n## 林雾\n- ID：${charId}\n- 核心身份：茶馆店主。\n- 三视图引用：@林雾三视图\n`,
+      path.join(linwuDir, "00_林雾.md"),
+      `# 林雾\n- ID：${charId}\n- 核心身份：茶馆店主。\n- 三视图引用：@林雾三视图\n`,
       "utf8",
     );
 
-    const shot007aDir = path.join(fixture.projectRoot, "内容", "场-001", "镜头组-001", "镜头-007a");
+    const shot007aDir = path.join(fixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-007a");
     mkdirSync(shot007aDir, { recursive: true });
     writeFileSync(
       path.join(shot007aDir, "00_镜头-007a.md"),
@@ -293,7 +296,7 @@ describe("Batch 4 Line 4A 服务层回归（F-P1-10/11/12/14, F-P2-05/06/07）",
       readFileSync(cfgPath, "utf8").replace("profile: agile", "profile: agile\n  single_file_shot: true"),
       "utf8",
     );
-    const sceneDir = path.join(projectRoot, "内容", "场-001");
+    const sceneDir = path.join(projectRoot, "03_分镜与镜头", "场-001");
     const groupDir = path.join(sceneDir, "镜头组-001");
     mkdirSync(groupDir, { recursive: true });
     writeFileSync(path.join(sceneDir, "00_场总览.md"), "# 场 001：茶馆\n", "utf8");
@@ -328,7 +331,7 @@ describe("Batch 4 Line 4A 服务层回归（F-P1-10/11/12/14, F-P2-05/06/07）",
     const changes = await buildStructureFilePlan(projectRoot, preview, ops, new Map());
 
     expect(changes.every((c) => !/分镜-\d+\.md$/u.test(c.relPath))).toBe(true);
-    const shotChange = changes.find((c) => c.relPath === "内容/场-001/镜头组-001/镜头-001_推门.md");
+    const shotChange = changes.find((c) => c.relPath === "03_分镜与镜头/场-001/镜头组-001/镜头-001_推门.md");
     expect(shotChange).toBeDefined();
     expect(shotChange!.after).toContain("### 分镜 01：推开木门");
     expect(shotChange!.after).toContain("### 分镜 02：第二段特写");

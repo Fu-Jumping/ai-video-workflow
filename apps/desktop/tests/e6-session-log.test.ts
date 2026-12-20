@@ -59,14 +59,14 @@ function typesOf(lines: Array<{ type: string }>): string[] {
 
 const sampleEvents: SessionLogEvent[] = [
   { type: "loop.step", runId: "run-1", step: 1, toolNames: ["get_project_overview"] },
-  { type: "proposal.created", proposalId: "prop-20261027-0001", shotIds: ["shot-001"], relPaths: ["内容/x.md"] },
-  { type: "proposal.confirmed", proposalId: "prop-20261027-0001", confirmedRelPaths: ["内容/x.md"] },
-  { type: "write.fingerprint", proposalId: "prop-20261027-0001", relPath: "内容/x.md", preSha256: "a".repeat(64), postSha256: "b".repeat(64) },
+  { type: "proposal.created", proposalId: "prop-20261027-0001", shotIds: ["shot-001"], relPaths: ["03_分镜与镜头/x.md"] },
+  { type: "proposal.confirmed", proposalId: "prop-20261027-0001", confirmedRelPaths: ["03_分镜与镜头/x.md"] },
+  { type: "write.fingerprint", proposalId: "prop-20261027-0001", relPath: "03_分镜与镜头/x.md", preSha256: "a".repeat(64), postSha256: "b".repeat(64) },
   {
     type: "write.applied",
     proposalId: "prop-20261027-0001",
     mode: "content-tree",
-    files: [{ relPath: "内容/x.md", postSha256: "b".repeat(64) }],
+    files: [{ relPath: "03_分镜与镜头/x.md", postSha256: "b".repeat(64) }],
     autoApplied: true,
   },
   { type: "verify.passed", proposalId: "prop-20261027-0001", affectedShots: ["shot-001"] },
@@ -100,9 +100,9 @@ describe("E6 会话日志 · 文件合同与逐行形状（单元面）", () => 
     expect(byType.get("proposal.created")).toMatchObject({
       proposalId: "prop-20261027-0001",
       shotIds: ["shot-001"],
-      relPaths: ["内容/x.md"],
+      relPaths: ["03_分镜与镜头/x.md"],
     });
-    expect(byType.get("write.applied")).toMatchObject({ mode: "content-tree", autoApplied: true, files: [{ relPath: "内容/x.md", postSha256: "b".repeat(64) }] });
+    expect(byType.get("write.applied")).toMatchObject({ mode: "content-tree", autoApplied: true, files: [{ relPath: "03_分镜与镜头/x.md", postSha256: "b".repeat(64) }] });
     expect(byType.get("proposal.applied")).toMatchObject({ status: "written", autoApplied: true });
     expect(byType.get("proposal.iterated")).toMatchObject({ version: 2 });
   });
@@ -181,7 +181,7 @@ afterEach(async () => {
 });
 
 function seedShotDoc(projectRoot: string, shotNumber: string): void {
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", `镜头-${shotNumber}`);
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", `镜头-${shotNumber}`);
   mkdirSync(shotDir, { recursive: true });
   writeFileSync(
     path.join(shotDir, `00_镜头-${shotNumber}.md`),
@@ -287,7 +287,7 @@ async function postEmpty(handle: Handle, pathName: string): Promise<Record<strin
 
 async function seedPendingProposal(projectRoot: string, shotNumber: string): Promise<string> {
   const store = createFileProposalStore(projectRoot, { now: () => new Date("2026-10-27T09:00:00Z") });
-  const relPath = `内容/场-001/镜头组-001/镜头-${shotNumber}/00_镜头-${shotNumber}.md`;
+  const relPath = `03_分镜与镜头/场-001/镜头组-001/镜头-${shotNumber}/00_镜头-${shotNumber}.md`;
   const baseline = readFileSync(path.join(projectRoot, relPath), "utf8");
   const saved = await store.save({
     origin: { userMessage: "把开场压紧凑一点", agentRestatement: "把开场压紧凑一点" },
@@ -317,7 +317,7 @@ describe("E6 会话日志 · HTTP 全链逐行断言", () => {
     const proposalId = await seedPendingProposal(handle.projectRoot, "001");
 
     const confirmed = await postJson(handle, `/api/proposals/${proposalId}/confirm`, {
-      confirmedRelPaths: ["内容/场-001/镜头组-001/镜头-001/00_镜头-001.md"],
+      confirmedRelPaths: ["03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"],
     });
     expect(confirmed.ok).toBe(true);
     const applied = await postEmpty(handle, `/api/proposals/${proposalId}/apply`);
@@ -337,7 +337,7 @@ describe("E6 会话日志 · HTTP 全链逐行断言", () => {
     const fingerprint = lines.find((line) => line.type === "write.fingerprint");
     expect(fingerprint).toMatchObject({
       proposalId,
-      relPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+      relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
       preSha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
       postSha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
     });
@@ -351,7 +351,7 @@ describe("E6 会话日志 · HTTP 全链逐行断言", () => {
 
     const commented = await postJson(handle, `/api/proposals/${proposalId}/comments`, {
       text: "语气再硬一点",
-      targetRelPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+      targetRelPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
     });
     expect(commented.ok).toBe(true);
     const iterated = await postEmpty(handle, `/api/proposals/${proposalId}/iterate`);

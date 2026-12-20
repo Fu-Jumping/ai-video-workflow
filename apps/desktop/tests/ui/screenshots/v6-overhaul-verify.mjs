@@ -181,25 +181,59 @@ function runCli(args, cwd = SAMPLE_PROJECT_DIR) {
 }
 
 function seedIsolatedSampleProject() {
-  const propListPath = path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "道具清单.md");
-  if (!existsSync(propListPath)) {
-    writeFileSync(
-      propListPath,
-      [
-        "# 道具清单",
-        "",
-        "| 编号 | 道具名称 | 归属 | 是否出图 | 引用标记 | 外观描述 | 图片路径 | 避免词 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
-        "| 道具-001 | 青色油纸伞 | 沈安 | 是 | @青色油纸伞道具图 | 桐油青伞面，细竹骨，边缘微磨旧 | 预留槽位 | 现代塑料伞柄 |",
-        "| 道具-002 | 黄铜修伞钳 | 沈安 | 否 | @黄铜修伞钳道具图 | 老式磨砂黄铜，钳口略带手工锤痕 | 预留槽位 | 镀铬新金属 |",
-        "| 道具-003 | 竹编风篓 | 罗婆婆 | 是 | @竹编风篓道具图 | 密织旧竹篓，口沿缠深青布条 | 预留槽位 | 化纤编织篮 |",
-        "",
-      ].join("\n"),
-      "utf8",
-    );
+  const propsSeed = [
+    {
+      id: "prop-000000000000000000000001",
+      name: "青色油纸伞",
+      owner: "沈安",
+      needsImage: "是",
+      refToken: "@青色油纸伞道具图",
+      appearance: "桐油青伞面，细竹骨，边缘微磨旧",
+      avoid: "现代塑料伞柄",
+    },
+    {
+      id: "prop-000000000000000000000002",
+      name: "黄铜修伞钳",
+      owner: "沈安",
+      needsImage: "否",
+      refToken: "@黄铜修伞钳道具图",
+      appearance: "老式磨砂黄铜，钳口略带手工锤痕",
+      avoid: "镀铬新金属",
+    },
+    {
+      id: "prop-000000000000000000000003",
+      name: "竹编风篓",
+      owner: "罗婆婆",
+      needsImage: "是",
+      refToken: "@竹编风篓道具图",
+      appearance: "密织旧竹篓，口沿缠深青布条",
+      avoid: "化纤编织篮",
+    },
+  ];
+  for (const prop of propsSeed) {
+    const propDir = path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "道具", prop.name);
+    mkdirSync(propDir, { recursive: true });
+    const propPath = path.join(propDir, `00_${prop.name}.md`);
+    if (!existsSync(propPath)) {
+      writeFileSync(
+        propPath,
+        [
+          `# ${prop.name}`,
+          "",
+          `- ID：${prop.id}`,
+          `- 所属角色 / 场景：${prop.owner}`,
+          `- 需要道具图：${prop.needsImage}`,
+          `- 道具图引用：${prop.refToken}`,
+          `- 绑定层外观：${prop.appearance}`,
+          `- 画面中必须避免的内容：${prop.avoid}`,
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+    }
   }
 
-  const settingMediaDir = path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "_媒体", "角色");
+  const settingMediaDir = path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "角色", "沈安");
   mkdirSync(settingMediaDir, { recursive: true });
   const c1Name = "chr-000000000000000000000001_沈安_foundation_v001_c01.png";
   const c2Name = "chr-000000000000000000000001_沈安_foundation_v001_c02.png";
@@ -223,7 +257,7 @@ function seedIsolatedSampleProject() {
       "用途: foundation",
       "展示名: 沈安 · 三视图",
       "短标题: 沈安",
-      "目录: 02_世界设定/_媒体/角色",
+      "目录: 02_世界设定/角色/沈安",
       "来源: 导入",
       "当前选用: 已启用 2 张视角图（多视角包）",
       "启用清单:",
@@ -243,7 +277,7 @@ function seedIsolatedSampleProject() {
       "  - 版本: v001",
       "    候选: c01",
       `    文件: ${c1Name}`,
-      `    相对路径: 02_世界设定/_媒体/角色/${c1Name}`,
+      `    相对路径: 02_世界设定/角色/沈安/${c1Name}`,
       "    平台: 平台已完成",
       "    下载: 已下载",
       "    审核: 未审",
@@ -252,19 +286,19 @@ function seedIsolatedSampleProject() {
       "    已知瑕疵:",
       "      - 衣领纹理偏现代",
       `    字节: ${c1Buf.length}`,
-      "    目录: 02_世界设定/_媒体/角色",
+      "    目录: 02_世界设定/角色/沈安",
       "    说明: 外部多视角定妆导入",
       "  - 版本: v001",
       "    候选: c02",
       `    文件: ${c2Name}`,
-      `    相对路径: 02_世界设定/_媒体/角色/${c2Name}`,
+      `    相对路径: 02_世界设定/角色/沈安/${c2Name}`,
       "    平台: 平台已完成",
       "    下载: 已下载",
       "    审核: 未审",
       "    选用: 否",
       "    子标签: \"@沈安_侧面三视图\"",
       `    字节: ${c2Buf.length}`,
-      "    目录: 02_世界设定/_媒体/角色",
+      "    目录: 02_世界设定/角色/沈安",
       "    说明: 外部多视角定妆导入",
       "---",
       "",
@@ -280,7 +314,7 @@ function seedIsolatedSampleProject() {
 
   const shotOverviewPath = path.join(
     SAMPLE_PROJECT_DIR,
-    "内容",
+    "03_分镜与镜头",
     "场-001_云上早市",
     "镜头组-001_清晨邀约",
     "镜头-001_清晨前的邀请",
@@ -302,7 +336,7 @@ function seedIsolatedSampleProject() {
 
   const sb1Path = path.join(
     SAMPLE_PROJECT_DIR,
-    "内容",
+    "03_分镜与镜头",
     "场-001_云上早市",
     "镜头组-001_清晨邀约",
     "镜头-001_清晨前的邀请",
@@ -881,6 +915,33 @@ async function runScenarioB(page) {
   copyDirSafe(EXAMPLE_SRC, SAMPLE_PROJECT_DIR);
   seedIsolatedSampleProject();
 
+  // D64 磁盘结构校验：单实体一目录、顶层只读总表/发片总单、无旧平铺清单与 _媒体/
+  const settingOverviewPath = path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "00_设定总表.md");
+  assert(existsSync(settingOverviewPath), "D64: 02_世界设定/00_设定总表.md exists after content assemble");
+  const settingOverviewText = readFileSync(settingOverviewPath, "utf8");
+  assert(
+    settingOverviewText.includes("沈安") && settingOverviewText.includes("青色油纸伞"),
+    "D64: 02_世界设定/00_设定总表.md lists seeded character and prop entities",
+  );
+  assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "道具清单.md")), "D64: no legacy 02_世界设定/道具清单.md");
+  assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "_媒体")), "D64: no legacy 02_世界设定/_媒体/");
+  assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "内容")), "D64: no legacy 内容/ directory");
+  assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "03_分镜脚本")), "D64: no legacy 03_分镜脚本/ directory");
+  assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "04_图片提示词")), "D64: no legacy 04_图片提示词/ directory");
+  assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "05_视频提示词")), "D64: no legacy 05_视频提示词/ directory");
+  assert(
+    existsSync(path.join(SAMPLE_PROJECT_DIR, "03_分镜与镜头", "00_镜头总表.md")),
+    "D64: 03_分镜与镜头/00_镜头总表.md exists",
+  );
+  assert(
+    existsSync(path.join(SAMPLE_PROJECT_DIR, "04_关键帧生成", "00_图片发片提示词总单.md")),
+    "D64: 04_关键帧生成/00_图片发片提示词总单.md exists",
+  );
+  assert(
+    existsSync(path.join(SAMPLE_PROJECT_DIR, "05_视频生成", "00_视频发片提示词总单.md")),
+    "D64: 05_视频生成/00_视频发片提示词总单.md exists",
+  );
+
   await openProjectViaManualInput(page, SAMPLE_PROJECT_DIR);
 
   // 1) Start page & Overview (dark)
@@ -934,19 +995,38 @@ async function runScenarioB(page) {
   await verifyCollapseToggle(page, '[data-testid="settings-right-toggle"]', ".pg-settings .ws-right-rail", "Step 2 right");
   await verifyMoreMenuPopover(page, '[data-testid="settings-more-toggle"]', "F-06 Step 2", path.join(OUT_DIR, "menu-step2.png"));
 
-  // F-09: 点击「道具清单总表」，清空其他条目高亮且中栏徽章显示「道具」
-  await page.click('[data-testid="settings-prop-inventory-nav"]');
-  await page.waitForSelector('[data-testid="settings-prop-inventory-table"]', { timeout: 10000 });
+  // D64: 校验旧道具总表入口已退役，改为校验 角色/道具 分类组、单实体高亮与文档视图
+  const retiredPropNavCount = await page.locator('[data-testid="settings-prop-inventory-nav"]').count();
+  const retiredPropTableCount = await page.locator('[data-testid="settings-prop-inventory-table"]').count();
+  assert(retiredPropNavCount === 0, `D64 Step 2: retired settings-prop-inventory-nav removed (got ${retiredPropNavCount})`);
+  assert(retiredPropTableCount === 0, `D64 Step 2: retired settings-prop-inventory-table removed (got ${retiredPropTableCount})`);
+  assert((await page.locator('[data-testid="settings-group-character"]').count()) === 1, "D64 Step 2: character category group visible");
+  assert((await page.locator('[data-testid="settings-group-prop"]').count()) === 1, "D64 Step 2: prop category group visible");
+
+  await page.click('[data-testid="settings-mode-review"]');
+  await page.waitForSelector('[data-testid="settings-document-view"]', { timeout: 10000 });
+  const docViewText = await page.locator('[data-testid="settings-document-view"]').innerText();
+  assert(
+    docViewText.includes("沈安") && docViewText.includes("青色油纸伞"),
+    "D64 Step 2: Document Mode displays per-entity character and prop docs",
+  );
+  await page.click('.pg-settings [role="tab"]:has-text("编辑")');
+  await page.waitForTimeout(250);
+
+  await page.click('[data-testid="settings-entry-prop-000000000000000000000001"]');
+  await page.waitForSelector('[data-testid="settings-entry-prop-000000000000000000000001"][data-active="true"]', { timeout: 10000 });
   await page.waitForTimeout(300);
   const propCheck = await page.evaluate(() => {
-    const propNavActive = document.querySelector('[data-testid="settings-prop-inventory-nav"]')?.getAttribute("data-active");
+    const propEntryActive = document
+      .querySelector('[data-testid="settings-entry-prop-000000000000000000000001"]')
+      ?.getAttribute("data-active");
     const activeEntries = Array.from(document.querySelectorAll('[data-testid^="settings-entry-"][data-active="true"]')).length;
     const badge = document.querySelector(".pg-settings .ws-center .panel-head .status-chip")?.textContent?.trim() ?? "";
-    return { propNavActive, activeEntries, badge };
+    return { propEntryActive, activeEntries, badge };
   });
-  assert(propCheck.propNavActive === "true", `F-09: prop nav is active (got ${propCheck.propNavActive})`);
-  assert(propCheck.activeEntries === 0, `F-09: clicking prop inventory clears other active entry (got ${propCheck.activeEntries})`);
-  assert(propCheck.badge === "道具", `F-09: center card category badge === "道具" (got "${propCheck.badge}")`);
+  assert(propCheck.propEntryActive === "true", `D64 Step 2: prop entity entry is active (got ${propCheck.propEntryActive})`);
+  assert(propCheck.activeEntries === 1, `D64 Step 2: exactly one active entity entry selected (got ${propCheck.activeEntries})`);
+  assert(propCheck.badge === "道具", `D64 Step 2: center card category badge === "道具" (got "${propCheck.badge}")`);
   await page.screenshot({ path: path.join(OUT_DIR, "sample-04-step2-settings-dark.png") });
 
   // 4) Step 3: Storyboard (F-03 + F-06 + R2 shot cap)
@@ -977,6 +1057,8 @@ async function runScenarioB(page) {
   await assertInputsBorderlessAndContrasty(page, "Sample Step 3 (dark)");
   await page.screenshot({ path: path.join(OUT_DIR, "sample-05-step3-storyboard-dark.png") });
 
+  const step3Title = (await page.locator(".pg-storyboard .toolbar-section-title").first().textContent())?.trim() ?? "";
+  assert(step3Title.includes("分镜与镜头"), `D64 Step 3: toolbar title includes "分镜与镜头" (got "${step3Title}")`);
   const step3BadgeText = await page.locator('[data-testid="storyboard-workflow-badge"]').textContent();
   assert(
     Boolean(step3BadgeText && step3BadgeText.includes("单镜上限 30s")),
@@ -993,6 +1075,8 @@ async function runScenarioB(page) {
   // 5) Step 4: Images (F-03 + narrow <= 920px drawer check)
   await gotoRoute(page, "#/images", '[data-testid="images-workspace"]');
   await page.waitForSelector('[data-testid="step4-copy-canvas-card"]', { timeout: 15000 });
+  const step4Title = (await page.locator(".pg-images .toolbar-section-title").first().textContent())?.trim() ?? "";
+  assert(step4Title.includes("关键帧生成"), `D64 Step 4: toolbar title includes "关键帧生成" (got "${step4Title}")`);
   await assertGutterBackground(page, "rgb(4, 5, 7)", "Sample Step 4 (dark)");
   await assertIconButtonsBorderless(page, "Sample Step 4 (dark)");
   await assertNoBareTextButtons(page, "Sample Step 4 (dark)");
@@ -1026,6 +1110,8 @@ async function runScenarioB(page) {
   // 6) Step 5: Videos (F-03 + R2 copy)
   await gotoRoute(page, "#/videos", '[data-testid="videos-workspace"]');
   await page.waitForSelector('[data-testid="step5-copy-canvas-card"]', { timeout: 15000 });
+  const step5Title = (await page.locator(".pg-videos .toolbar-section-title").first().textContent())?.trim() ?? "";
+  assert(step5Title.includes("视频生成"), `D64 Step 5: toolbar title includes "视频生成" (got "${step5Title}")`);
   await assertGutterBackground(page, "rgb(4, 5, 7)", "Sample Step 5 (dark)");
   await assertIconButtonsBorderless(page, "Sample Step 5 (dark)");
   await assertNoBareTextButtons(page, "Sample Step 5 (dark)");

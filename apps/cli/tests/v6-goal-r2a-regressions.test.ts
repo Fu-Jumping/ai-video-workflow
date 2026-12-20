@@ -61,9 +61,9 @@ describe("AVW V6 Round 2 R2-A Regressions (R2-INT-01, D1-06, D2-01, D2-04, D2-06
     expect(parsedCfg.issues).toEqual([]);
     expect(parsedCfg.config?.platforms.video.max_shot_seconds).toBe(60);
 
-    const groupDir = path.join(projectRoot, "内容", "场-001", "镜头组-001");
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
     const shotDir = path.join(groupDir, "镜头-001");
-    await fs.outputFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
     await fs.outputFile(path.join(groupDir, "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
     await fs.outputFile(
       path.join(shotDir, "00_镜头-001.md"),
@@ -174,7 +174,7 @@ describe("AVW V6 Round 2 R2-A Regressions (R2-INT-01, D1-06, D2-01, D2-04, D2-06
       videoPlatform: "seedance",
       startFrom: "script"
     });
-    const step4Rel = "04_图片提示词/镜头组-001/图片提示词.md";
+    const step4Rel = "04_关键帧生成/00_图片发片提示词总单.md";
     const step4Abs = path.join(projectRoot, ...step4Rel.split("/"));
     await fs.outputFile(
       step4Abs,
@@ -264,7 +264,7 @@ describe("AVW V6 Round 2 R2-A Regressions (R2-INT-01, D1-06, D2-01, D2-04, D2-06
       "<!-- avw:manual:end name=视频提示词后段 -->"
     ].join("\n");
 
-    const parsed = parseSingleFileShot("内容/场-001/镜头组-001/镜头-001.md", singleFileMarkdown, "shot-001");
+    const parsed = parseSingleFileShot("03_分镜与镜头/场-001/镜头组-001/镜头-001.md", singleFileMarkdown, "shot-001");
     expect(parsed.storyboards).toHaveLength(2);
 
     const seg1 = parsed.storyboards[0]!.document;
@@ -306,42 +306,43 @@ describe("AVW V6 Round 2 R2-A Regressions (R2-INT-01, D1-06, D2-01, D2-04, D2-06
       "utf8"
     );
     await fs.outputFile(
-      path.join(projectRoot, "02_世界设定", "场景设定.md"),
+      path.join(projectRoot, "02_世界设定", "场景", "石桥", "00_石桥.md"),
       [
-        "# 场景设定",
-        "",
-        "## 石桥",
+        "# 石桥",
         "- ID：scn-000000000000000000000001",
         "- 需要场景图：是",
-        "- 场景图引用：@石桥场景图",
-        "",
-        "## 茶馆",
+        "- 场景图引用：@石桥场景图"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定", "场景", "茶馆", "00_茶馆.md"),
+      [
+        "# 茶馆",
         "- ID：scn-000000000000000000000002",
         "- 需要场景图：是",
         "- 场景图引用：@茶馆场景图"
       ].join("\n"),
       "utf8"
     );
-    const groupDir = path.join(projectRoot, "内容", "场-001", "镜头组-001");
-    await fs.outputFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
     await fs.outputFile(path.join(groupDir, "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
     await fs.outputFile(path.join(groupDir, "镜头-001.md"), singleFileMarkdown, "utf8");
 
     await assembleContentTree(projectRoot, { force: true });
 
-    const kf1 = await fs.readFile(
-      path.join(projectRoot, "04_图片提示词", "场-001", "镜头组-001", "镜头-001-关键帧-01.md"),
+    const step4Sheet = await fs.readFile(
+      path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"),
       "utf8"
     );
-    const kf1Copyable = kf1.match(/## 可复制提示词[\s\S]*?(?=\n## |$)/u)?.[0] ?? "";
+    const kf1 = step4Sheet.match(/<!-- avw:dispatch:start [^>]*shot=shot-001 keyframe=keyframe-01 -->[\s\S]*?<!-- avw:dispatch:end -->/u)?.[0] ?? "";
+    const kf1Copyable = kf1.match(/#### 可复制提示词[\s\S]*?(?=\n#### |$)/u)?.[0] ?? "";
     expect(kf1Copyable).toContain("@石桥场景图，清晨石桥薄雾");
     expect(kf1Copyable).not.toContain("镜头1：");
 
-    const kf3 = await fs.readFile(
-      path.join(projectRoot, "04_图片提示词", "场-001", "镜头组-001", "镜头-001-关键帧-03.md"),
-      "utf8"
-    );
-    const kf3Copyable = kf3.match(/## 可复制提示词[\s\S]*?(?=\n## |$)/u)?.[0] ?? "";
+    const kf3 = step4Sheet.match(/<!-- avw:dispatch:start [^>]*shot=shot-001 keyframe=keyframe-03 -->[\s\S]*?<!-- avw:dispatch:end -->/u)?.[0] ?? "";
+    const kf3Copyable = kf3.match(/#### 可复制提示词[\s\S]*?(?=\n#### |$)/u)?.[0] ?? "";
     expect(kf3Copyable).toContain("@茶馆场景图，窗边木桌热茶升腾");
     expect(kf3Copyable).not.toContain("镜头2：");
   });

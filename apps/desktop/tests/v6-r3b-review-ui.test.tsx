@@ -41,7 +41,7 @@ function makeBatch(overrides: Partial<ExternalReviewBatch> = {}): ExternalReview
     },
     files: [
       {
-        relPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+        relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
         changeType: "modified",
         baselineSha256: "a".repeat(64),
         currentSha256: "b".repeat(64),
@@ -99,16 +99,21 @@ describe("Batch 3 Line 3B · ReviewPage & ExternalReviewCard 回归", () => {
   });
 
   it("F-P1-06：目录前缀优先于关键字，且单文件撤销/保留递增 peekNonce 立即刷新右栏速览", async () => {
-    const newsShot = "内容/场-001/镜头组-001/镜头-001_新闻发布会/00_镜头-001.md";
-    const imgPromptShot = "04_图片提示词/场-001/镜头组-001/镜头-002_排练剧本-关键帧-01.md";
+    const newsShot = "03_分镜与镜头/场-001/镜头组-001/镜头-001_新闻发布会/00_镜头-001.md";
+    const imgPromptSheetAnchor = "04_关键帧生成/00_图片发片提示词总单.md#shot-002_排练剧本-keyframe-01";
+    const imgPromptMedia = "04_关键帧生成/场-001/镜头组-001/镜头-002_排练剧本/关键帧-01.png";
     expect(guessPeekTargetFromRelPath(newsShot)).toBe("shot:shot-001");
     expect(friendlyStepNameFromRelPath(newsShot)).toBe("分镜");
     expect(friendlyObjectLabelFromRelPath(newsShot)).toBe("第 1 场 · 第 1 镜");
     expect(categoryForRelPath(newsShot)).toBe("storyboard");
 
-    expect(guessPeekTargetFromRelPath(imgPromptShot)).toBe("shot:shot-002");
-    expect(friendlyStepNameFromRelPath(imgPromptShot)).toBe("图片");
-    expect(categoryForRelPath(imgPromptShot)).toBe("prompt");
+    expect(guessPeekTargetFromRelPath(imgPromptSheetAnchor)).toBe("shot:shot-002");
+    expect(friendlyStepNameFromRelPath(imgPromptSheetAnchor)).toBe("关键帧");
+    expect(categoryForRelPath(imgPromptSheetAnchor)).toBe("prompt");
+
+    expect(guessPeekTargetFromRelPath(imgPromptMedia)).toBe("shot:shot-002");
+    expect(friendlyStepNameFromRelPath(imgPromptMedia)).toBe("关键帧");
+    expect(categoryForRelPath(imgPromptMedia)).toBe("prompt");
 
     const user = userEvent.setup();
     let reverted = false;
@@ -117,7 +122,7 @@ describe("Batch 3 Line 3B · ReviewPage & ExternalReviewCard 回归", () => {
       batchId: "batch-multi-001",
       files: [
         {
-          relPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+          relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
           changeType: "modified",
           baselineSha256: "a".repeat(64),
           currentSha256: "b".repeat(64),
@@ -125,7 +130,7 @@ describe("Batch 3 Line 3B · ReviewPage & ExternalReviewCard 回归", () => {
           lineDiffSummary: { added: 1, removed: 1 },
         },
         {
-          relPath: "内容/场-001/镜头组-001/镜头-002/00_镜头-002.md",
+          relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-002/00_镜头-002.md",
           changeType: "modified",
           baselineSha256: "c".repeat(64),
           currentSha256: "d".repeat(64),
@@ -185,7 +190,7 @@ describe("Batch 3 Line 3B · ReviewPage & ExternalReviewCard 回归", () => {
         respond: () => {
           reverted = true;
           return okBody({
-            revertedRelPaths: ["内容/场-001/镜头组-001/镜头-001/00_镜头-001.md"],
+            revertedRelPaths: ["03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"],
             reassembled: false,
             updatedBatchIds: ["batch-multi-001"],
             resolvedBatchIds: [],
@@ -198,7 +203,7 @@ describe("Batch 3 Line 3B · ReviewPage & ExternalReviewCard 回归", () => {
     await waitFor(() => expect(peek).toHaveTextContent("6秒"));
     expect(peekCount).toBe(1);
 
-    await user.click(screen.getByTestId("external-file-revert-内容/场-001/镜头组-001/镜头-001/00_镜头-001.md"));
+    await user.click(screen.getByTestId("external-file-revert-03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"));
     await waitFor(() => expect(peek).toHaveTextContent("10秒"));
     expect(peekCount).toBeGreaterThanOrEqual(2);
   });
@@ -304,7 +309,7 @@ describe("Batch 3 Line 3B · ReviewPage & ExternalReviewCard 回归", () => {
     const fpOnlyBatch = makeBatch({
       files: [
         {
-          relPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+          relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
           changeType: "modified",
           baselineSha256: "a".repeat(64),
           currentSha256: "b".repeat(64),
@@ -355,7 +360,7 @@ describe("Batch 3 Line 3B · ReviewPage & ExternalReviewCard 回归", () => {
       title: "第二批",
       files: [
         {
-          relPath: "内容/场-001/镜头组-001/镜头-002/00_镜头-002.md",
+          relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-002/00_镜头-002.md",
           changeType: "modified",
           baselineSha256: "c".repeat(64),
           currentSha256: "d".repeat(64),
@@ -425,7 +430,7 @@ describe("Batch 3 Line 3B · ReviewPage & ExternalReviewCard 回归", () => {
 
   it("F-P2-04：useShellStatus 对审阅角标做短 TTL 与 single-flight 去重，refreshShellStatus 立即失效缓存", async () => {
     const api = routingApiRequest([
-      { method: "GET", path: "/api/project/overview", respond: () => okBody({ currentStep: "03_分镜脚本", shotCount: 1 }) },
+      { method: "GET", path: "/api/project/overview", respond: () => okBody({ currentStep: "03_分镜与镜头", shotCount: 1 }) },
       { method: "GET", path: "/api/review/queue", respond: () => okBody({ derivedAt: "now", proposals: [], shots: [], totalPendingCount: 3 }) },
       { method: "GET", path: "/api/tasks", respond: () => okBody({ tasks: [] }) },
       { method: "GET", path: "/api/settings", respond: () => okBody({ aiAutoGenerate: false }) },

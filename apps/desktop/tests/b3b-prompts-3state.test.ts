@@ -11,8 +11,51 @@ import { parseYaml, stringifyYaml } from "ai-video-workflow/lib/yaml";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createProjectSession, type ProjectSession } from "../src/service/project/session.js";
-import { parsePromptFileHeader } from "../src/service/project/prompt-workspace.js";
 import { createHealthCheckFixture, type HealthCheckFixture } from "./helpers/project-fixture.js";
+
+const STEP4_SHEET_REL = "04_关键帧生成/00_图片发片提示词总单.md";
+const STEP5_SHEET_REL = "05_视频生成/00_视频发片提示词总单.md";
+const SHOT_OVERRIDES_REL = ".avw/shot-overrides.json";
+
+interface ShotOverridesJson {
+  version: number;
+  shots: Record<
+    string,
+    {
+      keyframes?: Array<{
+        id: string;
+        syncMode?: string;
+        manualPrompt?: string;
+        storedBaseSha256?: string;
+        promptSha256?: string;
+        manualUpdatedAt?: string;
+      }>;
+      video?: {
+        syncMode?: string;
+        manualPrompt?: string;
+        storedBaseSha256?: string;
+        promptSha256?: string;
+        manualUpdatedAt?: string;
+        tailStyle?: string;
+      };
+    }
+  >;
+}
+
+function readOverrides(projectRoot: string): ShotOverridesJson {
+  return JSON.parse(readFileSync(path.join(projectRoot, SHOT_OVERRIDES_REL), "utf8")) as ShotOverridesJson;
+}
+
+function findPerShotMarkdownFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...findPerShotMarkdownFiles(full));
+    else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) out.push(full);
+  }
+  return out;
+}
 
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -79,7 +122,7 @@ beforeEach(async () => {
   cfgObj.video_style_limit = "冷峻写实电影质感，保持角色三视图一致";
   writeFileSync(cfgPath, stringifyYaml(cfgObj), "utf8");
   // 补齐分镜时长，供 Step 5 时长切换测试使用
-  const sbPath = path.join(fixture.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+  const sbPath = path.join(fixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
   const sbRaw = readFileSync(sbPath, "utf8");
   writeFileSync(sbPath, sbRaw.replace("## 二、本段关键帧", "- 分镜时长：5 秒\n\n## 二、本段关键帧"), "utf8");
   await assembleContentTree(fixture.projectRoot, { force: true, skipBackup: true });
@@ -99,14 +142,13 @@ afterEach(async () => {
 });
 
 describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
-  it("支持旧头回退读取、分离头三态流转、三大冲突处理动作、快照与过期队列暂停", async () => {
+  it("支持 .avw/shot-overrides.json 三态流转、三大冲突处理动作、快照与过期队列暂停，且不生成单帧 .md", async () => {
     await startTestServer();
 
-    // 1. 初始读取：兼容 CLI 产出的旧单哈希头，判定为 auto
-    const step4Rel = "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md";
-    const step4Abs = path.join(fixture!.projectRoot, step4Rel);
-    const legacyParsed = parsePromptFileHeader(readFileSync(step4Abs, "utf8"));
-    expect(legacyParsed.kind).toBe("legacy");
+    // 1. 初始读取：D64 起无独立单帧 .md，仅有顶层只读发片提示词总单；初始状态为 auto
+    const step4SheetAbs = path.join(fixture!.projectRoot, STEP4_SHEET_REL);
+    expect(existsSync(step4SheetAbs)).toBe(true);
+    expect(findPerShotMarkdownFiles(path.join(fixture!.projectRoot, "04_关键帧生成", "场-001"))).toEqual([]);
 
     const initGet = await callApi<{ shots: Array<{ shotId: string; keyframes: Array<{ id: string; syncState: string; upstreamText: string }> }> }>(
       "GET",
@@ -115,8 +157,8 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
     expect(initGet.ok).toBe(true);
     expect(initGet.data!.shots[0]!.keyframes[0]!.syncState).toBe("auto");
 
-    // 2. auto 态下上游分镜变更 -> syncAuto 无感重拼更新 base 与 hash
-    const sbAbs = path.join(fixture!.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    // 2. auto 态下上游分镜变更 -> syncAuto 写入 shot-overrides.json 并刷新发片总单
+    const sbAbs = path.join(fixture!.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     writeFileSync(
       sbAbs,
       readFileSync(sbAbs, "utf8").replace(
@@ -134,12 +176,14 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
 
     const syncRes = await callApi<{ updatedRelPaths: string[] }>("POST", "/api/project/prompts/step4/sync-auto", {});
     expect(syncRes.ok).toBe(true);
-    expect(syncRes.data!.updatedRelPaths).toContain(step4Rel);
-    const syncedHeader = parsePromptFileHeader(readFileSync(step4Abs, "utf8"));
-    expect(syncedHeader.kind).toBe("separated");
-    expect(syncedHeader.mode).toBe("auto");
+    expect(syncRes.data!.updatedRelPaths).toContain(STEP4_SHEET_REL);
+    const syncedKfOverride = readOverrides(fixture!.projectRoot).shots["shot-001"]?.keyframes?.find((k) => k.id === "keyframe-01");
+    expect(syncedKfOverride?.syncMode).toBe("auto");
+    expect(syncedKfOverride?.storedBaseSha256).toMatch(/^[0-9a-f]{64}$/u);
+    expect(readFileSync(step4SheetAbs, "utf8")).toContain("frosted dawn light");
+    expect(findPerShotMarkdownFiles(path.join(fixture!.projectRoot, "04_关键帧生成", "场-001"))).toEqual([]);
 
-    // 3. 用户手工保存 -> 锁定为 manual-locked，记录当时的 base
+    // 3. 用户手工保存 -> 锁定为 manual-locked，记录当时的 base 与指纹到 .avw/shot-overrides.json
     const pauseSpy = vi.spyOn(session!.tasks!, "pauseStaleBatchTasks");
     const manualBody = "手工精修第一帧：晨雾透过门缝洒落在人物指节。\n\n避免：现代文字、水印。";
     const saveRes = await callApi<{ keyframe: { syncState: string; storedBaseSha256: string }; snapshotRelPath: string }>(
@@ -157,9 +201,14 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
     expect(existsSync(path.join(fixture!.projectRoot, saveRes.data!.snapshotRelPath))).toBe(true);
     expect(pauseSpy).toHaveBeenCalled();
 
-    const lockedHeader = parsePromptFileHeader(readFileSync(step4Abs, "utf8"));
-    expect(lockedHeader.kind).toBe("separated");
-    expect(lockedHeader.mode).toBe("manual-locked");
+    const lockedKfOverride = readOverrides(fixture!.projectRoot).shots["shot-001"]?.keyframes?.find((k) => k.id === "keyframe-01");
+    expect(lockedKfOverride?.syncMode).toBe("manual-locked");
+    expect(lockedKfOverride?.manualPrompt).toContain("手工精修第一帧");
+    expect(lockedKfOverride?.storedBaseSha256).toBe(saveRes.data!.keyframe.storedBaseSha256);
+    expect(lockedKfOverride?.promptSha256).toMatch(/^[0-9a-f]{64}$/u);
+    expect(lockedKfOverride?.manualUpdatedAt).toBeTruthy();
+    expect(readFileSync(step4SheetAbs, "utf8")).toContain("手工精修第一帧");
+    expect(findPerShotMarkdownFiles(path.join(fixture!.projectRoot, "04_关键帧生成", "场-001"))).toEqual([]);
 
     // 4. 上游再次修改分镜 -> 绝不静默覆盖，读取返回 manual-upstream-changed + 两栏对照正文
     writeFileSync(
@@ -177,7 +226,7 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
     expect(conflictKf.syncState).toBe("manual-upstream-changed");
     expect(conflictKf.upstreamText).toContain("evening neon reflection");
     expect(conflictKf.manualText).toContain("手工精修第一帧");
-    expect(readFileSync(step4Abs, "utf8")).toContain("手工精修第一帧");
+    expect(readOverrides(fixture!.projectRoot).shots["shot-001"]?.keyframes?.find((k) => k.id === "keyframe-01")?.manualPrompt).toContain("手工精修第一帧");
 
     // 4b. 【I-4】在 manual-upstream-changed 状态下执行普通保存，必须继续保留原 base 与橙标冲突态，绝不静默消除冲突
     const ordinarySaveInConflict = await callApi<{ keyframe: { syncState: string; storedBaseSha256: string; manualText: string } }>(
@@ -248,12 +297,13 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
     expect(resetRes.data!.keyframe.assembledPrompt).toContain("Aerial shot: quiet rooftop tiles");
     expect(readdirSync(snapDir).length).toBe(snapsBefore + 1);
     const latestSnap = JSON.parse(readFileSync(path.join(fixture!.projectRoot, resetRes.data!.snapshotRelPath), "utf8"));
-    expect(latestSnap.contentBefore).toContain("合并融合版");
+    expect(latestSnap.schemaVersion).toBe(2);
+    expect(JSON.stringify(latestSnap.entryBefore)).toContain("合并融合版");
   });
 
   it("只读模式严禁写入，Step 4 关键帧 1..4 增删同步写回分镜底稿，单镜覆盖项保存在 .avw/shot-overrides.json", async () => {
     await startTestServer();
-    const sbAbs = path.join(fixture!.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const sbAbs = path.join(fixture!.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const sbShaBefore = sha256(readFileSync(sbAbs, "utf8"));
 
     // 新增到 4 帧，第 5 帧拒绝
@@ -335,7 +385,7 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
 
   it("验证 Step 5 时长开关默认关、全片默认风格限制、声音冲突红警、frames2video 锁定、图参剥离与候选晋升入库", async () => {
     await startTestServer();
-    const sbAbs = path.join(fixture!.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const sbAbs = path.join(fixture!.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const sbShaBefore = sha256(readFileSync(sbAbs, "utf8"));
 
     // 写入一条待审 Step 4 关键帧候选图，验证 Step 5 门禁默认拦截且支持候选晋升
@@ -462,7 +512,7 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
 
   it("B-2 与 Step 5 完整闭环：未绑定 @ 引用不合成假 sha256 且准备生成正常放行；Step 5 sync-auto、普通保存保冲突与三态解决全链路", async () => {
     await startTestServer();
-    const sbAbs = path.join(fixture!.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const sbAbs = path.join(fixture!.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     // 在第 3 步分镜写入一个未入库的 @林澈三视图 引用
     writeFileSync(
       sbAbs,
@@ -508,11 +558,12 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
     // Step 5 sync-auto -> save -> 上游改分镜 -> 普通 save 保持冲突橙标 -> resolve-conflict 三动作
     const step5Sync = await callApi<{ updatedRelPaths: string[] }>("POST", "/api/project/prompts/step5/sync-auto", { shotId: "shot-001" });
     expect(step5Sync.ok).toBe(true);
-    expect(step5Sync.data!.updatedRelPaths).toContain("05_视频提示词/场-001/镜头组-001/镜头-001.md");
+    expect(step5Sync.data!.updatedRelPaths).toContain(STEP5_SHEET_REL);
 
-    const step5Rel = "05_视频提示词/场-001/镜头组-001/镜头-001.md";
-    const step5Abs = path.join(fixture!.projectRoot, step5Rel);
-    expect(parsePromptFileHeader(readFileSync(step5Abs, "utf8")).mode).toBe("auto");
+    const step5SheetAbs = path.join(fixture!.projectRoot, STEP5_SHEET_REL);
+    expect(existsSync(step5SheetAbs)).toBe(true);
+    expect(readOverrides(fixture!.projectRoot).shots["shot-001"]?.video?.syncMode).toBe("auto");
+    expect(findPerShotMarkdownFiles(path.join(fixture!.projectRoot, "05_视频生成", "场-001"))).toEqual([]);
 
     const save5Manual = await callApi<{ shot: { syncState: string; storedBaseSha256: string } }>(
       "POST",
@@ -526,6 +577,13 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
     expect(save5Manual.ok).toBe(true);
     expect(save5Manual.data!.shot.syncState).toBe("manual-locked");
     const lockedBase = save5Manual.data!.shot.storedBaseSha256;
+    const savedVideoOv = readOverrides(fixture!.projectRoot).shots["shot-001"]?.video;
+    expect(savedVideoOv?.syncMode).toBe("manual-locked");
+    expect(savedVideoOv?.manualPrompt).toContain("手工锁定第5步视频提示词");
+    expect(savedVideoOv?.storedBaseSha256).toBe(lockedBase);
+    expect(savedVideoOv?.promptSha256).toMatch(/^[0-9a-f]{64}$/u);
+    expect(savedVideoOv?.manualUpdatedAt).toBeTruthy();
+    expect(readFileSync(step5SheetAbs, "utf8")).toContain("手工锁定第5步视频提示词");
 
     // 改写第 3 步视频片段触发 Step 5 上游冲突
     writeFileSync(

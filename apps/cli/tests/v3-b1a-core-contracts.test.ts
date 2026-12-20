@@ -157,7 +157,7 @@ describe("模块 C（C-03）：30 秒硬限、自动区块防篡改与 6 类实�
       videoPlatform: "seedance"
     });
     await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
-    const shotOverviewPath = path.join(projectRoot, "内容", "00_镜头总表.md");
+    const shotOverviewPath = path.join(projectRoot, "03_分镜与镜头", "00_镜头总表.md");
     await fs.writeFile(shotOverviewPath, "# 镜头总表\n\n<!-- avw:auto:start name=镜头总表 -->\n未闭合内容\n", "utf8");
     const assembled = await assembleContentTree(projectRoot, { force: true });
     expect(assembled.issues.some((issue) => issue.code === "content-block-marker-invalid")).toBe(true);
@@ -177,14 +177,14 @@ describe("模块 C（C-03）：30 秒硬限、自动区块防篡改与 6 类实�
     });
     await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
     await fs.outputFile(
-      path.join(projectRoot, "02_世界设定", "角色设定.md"),
-      "# 角色设定\n\n## 阿岚\n\n- ID：chr-000000000000000000000001\n- 主角色：是\n- 三视图引用：@阿岚三视图\n",
+      path.join(projectRoot, "02_世界设定", "角色", "阿岚", "00_阿岚.md"),
+      "# 阿岚\n\n- ID：chr-000000000000000000000001\n- 主角色：是\n- 三视图引用：@阿岚三视图\n",
       "utf8"
     );
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
     await fs.ensureDir(shotDir);
-    await fs.writeFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
-    await fs.writeFile(path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
     await fs.writeFile(
       path.join(shotDir, "00_镜头-001.md"),
       [
@@ -207,7 +207,9 @@ describe("模块 C（C-03）：30 秒硬限、自动区块防篡改与 6 类实�
         "",
         renderAutoBlock("镜头段拼装", "（待拼装）"),
         "",
-        renderManualBlock("视频提示词后段", "写实光影，无配乐、无字幕。")
+        renderManualBlock("视频提示词后段", "写实光影，无配乐、无字幕。"),
+        "",
+        renderAutoBlock("完整视频提示词预览", "（待拼装）")
       ].join("\n"),
       "utf8"
     );
@@ -252,32 +254,30 @@ describe("模块 C（C-03）：30 秒硬限、自动区块防篡改与 6 类实�
     expect(stripEntityRefSyntax(sampleLine)).toContain("@沈安三视图");
     expect(stripEntityRefSyntax(sampleLine)).toContain("@青伞");
 
-    // 设定文档识别 prop 与 sty 顶级段落，以及 chr/scn 子项 sta/ang。
+    // 设定文档识别 prop 与 sty 顶级段落，以及 chr/scn 子项 sta/ang（D64 单实体一目录）。
     const parsedChar = parseSettingDocument(
       [
-        "# 角色设定",
-        "",
-        "## 沈安",
+        "# 沈安",
         "- ID：chr-000000000000000000000001",
         "- 主角色：是",
         "- 三视图引用：@沈安三视图",
         "",
-        "### 状态：雨夜湿衣",
+        "## 状态：雨夜湿衣",
         "- ID：sta-000000000000000000000001",
         ""
       ].join("\n"),
-      "02_世界设定/角色设定.md"
+      "02_世界设定/角色/沈安/00_沈安.md"
     );
     expect(parsedChar.items[0]?.id).toBe("chr-000000000000000000000001");
     expect(parsedChar.items[0]?.children[0]?.id).toBe("sta-000000000000000000000001");
 
     const parsedProp = parseSettingDocument(
-      "# 道具设定\n\n## 青伞\n- ID：prop-000000000000000000000001\n",
-      "02_世界设定/道具设定.md"
+      "# 青伞\n- ID：prop-000000000000000000000001\n",
+      "02_世界设定/道具/青伞/00_青伞.md"
     );
     expect(parsedProp.items[0]?.kind).toBe("prop");
 
-    // Step 4 / Step 5 生成文件剥离 (ref:...) 语法。
+    // Step 4 / Step 5 生成总单剥离 (ref:...) 语法。
     const base = await makeTempDir("avw-entity-ref-obsidian-");
     const projectRoot = await createProject({
       targetRoot: base,
@@ -289,39 +289,41 @@ describe("模块 C（C-03）：30 秒硬限、自动区块防篡改与 6 类实�
     });
     await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
     await fs.outputFile(
-      path.join(projectRoot, "02_世界设定", "角色设定.md"),
+      path.join(projectRoot, "02_世界设定", "角色", "沈安", "00_沈安.md"),
       [
-        "# 角色设定",
-        "",
-        "## 沈安",
+        "# 沈安",
         "- ID：chr-000000000000000000000001",
         "- 主角色：是",
         "- 三视图引用：@沈安三视图",
         "",
-        "### 状态：雨夜湿衣",
+        "## 状态：雨夜湿衣",
         "- ID：sta-000000000000000000000001",
         ""
       ].join("\n"),
       "utf8"
     );
     await fs.outputFile(
-      path.join(projectRoot, "02_世界设定", "道具与风格.md"),
+      path.join(projectRoot, "02_世界设定", "道具", "青伞", "00_青伞.md"),
       [
-        "# 道具与风格",
-        "",
-        "## 青伞",
+        "# 青伞",
         "- ID：prop-000000000000000000000001",
-        "",
-        "## 胶片感",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定", "风格", "胶片感", "00_胶片感.md"),
+      [
+        "# 胶片感",
         "- ID：sty-000000000000000000000001",
         ""
       ].join("\n"),
       "utf8"
     );
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
     await fs.ensureDir(shotDir);
-    await fs.writeFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
-    await fs.writeFile(path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
     await fs.writeFile(
       path.join(shotDir, "00_镜头-001.md"),
       [
@@ -350,7 +352,9 @@ describe("模块 C（C-03）：30 秒硬限、自动区块防篡改与 6 类实�
         renderManualBlock(
           "视频提示词后段",
           "[@胶片感](ref:sty-000000000000000000000001) 质感，保留环境声，无配乐、无字幕。"
-        )
+        ),
+        "",
+        renderAutoBlock("完整视频提示词预览", "（待拼装）")
       ].join("\n"),
       "utf8"
     );
@@ -391,8 +395,12 @@ describe("模块 C（C-03）：30 秒硬限、自动区块防篡改与 6 类实�
     expect(assembledPrompt).not.toContain("(ref:");
     expect(assembledPrompt).toContain("@沈安");
 
-    const step4Text = await fs.readFile(path.join(projectRoot, "04_图片提示词", "场-001", "镜头组-001", "镜头-001-关键帧-01.md"), "utf8");
-    const step5Text = await fs.readFile(path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001", "镜头-001.md"), "utf8");
+    const step4Text = await fs.readFile(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "utf8");
+    const step5Text = await fs.readFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8");
+    expect(step4Text).toContain('<a id="shot-001-keyframe-01"></a>');
+    expect(step4Text).toContain("<!-- avw:dispatch:start");
+    expect(step5Text).toContain('<a id="shot-001"></a>');
+    expect(step5Text).toContain("<!-- avw:dispatch:start");
     expect(step4Text).not.toContain("(ref:");
     expect(step5Text).not.toContain("(ref:");
     expect(step4Text).toContain("@沈安三视图");
@@ -402,14 +410,14 @@ describe("模块 C（C-03）：30 秒硬限、自动区块防篡改与 6 类实�
     const vaultRoot = await makeTempDir("avw-entity-vault-");
     await exportObsidianVault({ projectRoot, outRoot: vaultRoot, force: true, includePluginRecipes: true });
     const projectedShot = await fs.readFile(
-      path.join(vaultRoot, "01_阶段审核", "内容", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"),
+      path.join(vaultRoot, "01_阶段审核", "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"),
       "utf8"
     );
     expect(projectedShot).not.toContain("(ref:");
-    expect(projectedShot).toContain("[[01_阶段审核/02_世界设定/角色设定#沈安|@沈安三视图]]");
-    expect(projectedShot).toContain("[[01_阶段审核/02_世界设定/角色设定#状态：雨夜湿衣|@雨夜湿衣]]");
-    expect(projectedShot).toContain("[[01_阶段审核/02_世界设定/道具与风格#青伞|@青伞]]");
-    expect(projectedShot).toContain("[[01_阶段审核/02_世界设定/道具与风格#胶片感|@胶片感]]");
+    expect(projectedShot).toContain("[[01_阶段审核/02_世界设定/角色/沈安/00_沈安#沈安|@沈安三视图]]");
+    expect(projectedShot).toContain("[[01_阶段审核/02_世界设定/角色/沈安/00_沈安#状态：雨夜湿衣|@雨夜湿衣]]");
+    expect(projectedShot).toContain("[[01_阶段审核/02_世界设定/道具/青伞/00_青伞#青伞|@青伞]]");
+    expect(projectedShot).toContain("[[01_阶段审核/02_世界设定/风格/胶片感/00_胶片感#胶片感|@胶片感]]");
 
     // 确认 renderStep4File 单元测试出口同样剥离实体语法。
     const tree = await buildContentTree(projectRoot);

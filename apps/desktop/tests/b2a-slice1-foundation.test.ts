@@ -36,7 +36,7 @@ import {
 import { createFileProposalStore } from "../src/service/persist/proposal-store.js";
 import { buildEnclosingSpanFromEdits, sha256Of } from "../src/service/project/diff-engine.js";
 import { proposalChanges } from "../src/service/project/proposal-selection.js";
-import { executeProposalWrite, isManualLockedStep45Content, rollbackProposalWrite } from "../src/service/project/write-executor.js";
+import { executeProposalWrite, isReadOnlySummarySheet, rollbackProposalWrite } from "../src/service/project/write-executor.js";
 
 const createdDirs: string[] = [];
 
@@ -255,9 +255,9 @@ describe("B2-A Slice 1 · D-469 同镜连败锁与只读查询", () => {
 describe("B2-A Slice 1 · 直写快照、多处合并、create/stale/手工润色保护", () => {
   it("直写快照支持跨重开一键撤回（还原改文件、删除新建文件、冲突拒覆）", async () => {
     const projectRoot = makeTempDir("de-snap");
-    const existingRel = "内容/场-001/00_场总览.md";
-    const createdRel = "内容/场-001/新增补充.md";
-    mkdirSync(path.join(projectRoot, "内容", "场-001"), { recursive: true });
+    const existingRel = "03_分镜与镜头/场-001/00_场总览.md";
+    const createdRel = "03_分镜与镜头/场-001/新增补充.md";
+    mkdirSync(path.join(projectRoot, "03_分镜与镜头", "场-001"), { recursive: true });
     writeFileSync(path.join(projectRoot, existingRel), "原文 A\n", "utf8");
     writeFileSync(path.join(projectRoot, createdRel), "新建内容\n", "utf8");
     writeFileSync(path.join(projectRoot, existingRel), "直写改后 B\n", "utf8");
@@ -312,7 +312,7 @@ describe("B2-A Slice 1 · 直写快照、多处合并、create/stale/手工润�
       imagePlatform: "openai",
       videoPlatform: "seedance",
     });
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
     mkdirSync(shotDir, { recursive: true });
     writeFileSync(path.join(shotDir, "00_镜头-001.md"), "# 镜头 001：雨夜\n\n> 所属场与组：场-001 ｜ 镜头组-001\n\n- 目标时长：5秒\n", "utf8");
     const sbPath = path.join(shotDir, "分镜-01.md");
@@ -345,13 +345,17 @@ describe("B2-A Slice 1 · 直写快照、多处合并、create/stale/手工润�
     writeFileSync(sbPath, sbContent, "utf8");
     await assembleContentTree(projectRoot);
 
-    // 验证 Step 4/5 手工润色保护检测
-    const imgRel = "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md";
+    // 验证 D64 只读总表/发片总单识别（单帧/单镜 .md 已取消，总单禁止提案直改）
+    const imgRel = "04_关键帧生成/00_图片发片提示词总单.md";
+    const vidRel = "05_视频生成/00_视频发片提示词总单.md";
+    const setRel = "02_世界设定/00_设定总表.md";
     const imgAbs = path.join(projectRoot, imgRel);
     const derivedImg = readFileSync(imgAbs, "utf8");
-    expect(isManualLockedStep45Content(imgRel, derivedImg)).toBe(false);
-    writeFileSync(imgAbs, derivedImg + "\n手工润色备注\n", "utf8");
-    expect(isManualLockedStep45Content(imgRel, readFileSync(imgAbs, "utf8"))).toBe(true);
+    expect(isReadOnlySummarySheet(imgRel)).toBe(true);
+    expect(isReadOnlySummarySheet(vidRel)).toBe(true);
+    expect(isReadOnlySummarySheet(setRel)).toBe(true);
+    expect(isReadOnlySummarySheet("03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md")).toBe(false);
+    expect(isReadOnlySummarySheet("02_世界设定/角色/林栖/00_林栖.md")).toBe(false);
 
     // 验证同文件多处 edits 合成与句子级细选
     const span = buildEnclosingSpanFromEdits(
@@ -360,7 +364,7 @@ describe("B2-A Slice 1 · 直写快照、多处合并、create/stale/手工润�
         { oldText: "- 景别与视角：近景跟拍。", newText: "- 景别与视角：特写推镜。" },
         { oldText: "雨点打在青石板上。", newText: "霓虹倒映在积水里。" },
       ],
-      "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
+      "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
     );
     expect(span.ok).toBe(true);
     if (!span.ok) return;
@@ -372,7 +376,7 @@ describe("B2-A Slice 1 · 直写快照、多处合并、create/stale/手工润�
       origin: { userMessage: "改特写并添霓虹", agentRestatement: "将分镜01调整为特写并补充霓虹倒影" },
       targets: [
         {
-          relPath: "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
+          relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
           anchor: { oldText: span.anchorOldText },
           edits: [
             { oldText: "- 景别与视角：近景跟拍。", newText: "- 景别与视角：特写推镜。" },
@@ -392,7 +396,7 @@ describe("B2-A Slice 1 · 直写快照、多处合并、create/stale/手工润�
       origin: { userMessage: "备选", agentRestatement: "同文件另一改法" },
       targets: [
         {
-          relPath: "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
+          relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
           anchor: { oldText: "- 景别与视角：近景跟拍。" },
           newText: "- 景别与视角：全景俯拍。",
           reason: "备选构图",
@@ -405,25 +409,26 @@ describe("B2-A Slice 1 · 直写快照、多处合并、create/stale/手工润�
     const changes = proposalChanges(prop1);
     expect(changes).toHaveLength(2);
 
-    // 验证 auto: true 试图覆盖手工润色 Step 4 文件被安全拦截
+    // 验证 auto: true 试图覆盖只读发片提示词总单被安全拦截
     const lockedProposal = await store.save({
-      origin: { userMessage: "覆盖生图词", agentRestatement: "直接覆盖 Step 4" },
+      origin: { userMessage: "覆盖生图总单", agentRestatement: "直接覆盖只读总单" },
       targets: [
         {
           relPath: imgRel,
-          anchor: { oldText: "手工润色备注" },
+          anchor: { oldText: "A character in black umbrella" },
           newText: "被自动覆写",
-          reason: "测试保护",
-          baselineSha256: sha256Of(readFileSync(imgAbs, "utf8")),
+          reason: "测试只读保护",
+          baselineSha256: sha256Of(derivedImg),
         },
       ],
-      requirements: { original: ["覆盖"], newGoal: "测试手工锁定", candidateKeeps: [], conflicts: [] },
+      requirements: { original: ["覆盖"], newGoal: "测试只读总单拦截", candidateKeeps: [], conflicts: [] },
     });
     const blockedRes = await executeProposalWrite({ projectRoot, store }, lockedProposal, { auto: true });
     expect(blockedRes.ok).toBe(false);
     if (!blockedRes.ok) {
-      expect(blockedRes.code).toBe("manual-upstream-changed");
+      expect(blockedRes.code).toBe("readonly-summary-sheet");
     }
+    expect(readFileSync(imgAbs, "utf8")).toBe(derivedImg);
 
     // 应用 prop1 后，同文件 prop2 自动标为 stale
     const written = await executeProposalWrite({ projectRoot, store }, prop1, { auto: true });
@@ -453,7 +458,7 @@ describe("B2-A 审计回归 · 安全边界与外读防护", () => {
       videoPlatform: "seedance",
     });
 
-    const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
     mkdirSync(shotDir, { recursive: true });
     writeFileSync(path.join(shotDir, "00_镜头-001.md"), "# 镜头 001\n\n> 所属场与组：场-001 ｜ 镜头组-001\n\n- 目标时长：5秒\n", "utf8");
     const sbPath = path.join(shotDir, "分镜-01.md");
@@ -463,27 +468,28 @@ describe("B2-A 审计回归 · 安全边界与外读防护", () => {
       "utf8",
     );
     await assembleContentTree(projectRoot);
-    const derivedRel = "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md";
+    const derivedRel = "04_关键帧生成/00_图片发片提示词总单.md";
     const derivedAbs = path.join(projectRoot, derivedRel);
-    writeFileSync(derivedAbs, readFileSync(derivedAbs, "utf8") + "\n人工精修\n", "utf8");
+    const derivedBefore = readFileSync(derivedAbs, "utf8");
 
     const store = createFileProposalStore(projectRoot);
     const lockProposal = await store.save({
-      title: "覆盖手工锁定文件",
-      origin: { userMessage: "改衍生文件", agentRestatement: "尝试改手工锁定文件" },
+      title: "覆盖只读发片总单",
+      origin: { userMessage: "改衍生总单", agentRestatement: "尝试改只读总单" },
       targets: [
         {
           relPath: derivedRel,
-          anchor: { oldText: "人工精修" },
+          anchor: { oldText: "frame one" },
           newText: "被覆写",
-          reason: "测试保护",
-          baselineSha256: sha256Of(readFileSync(derivedAbs, "utf8")),
+          reason: "测试只读保护",
+          baselineSha256: sha256Of(derivedBefore),
         },
       ],
       requirements: { original: ["改"], newGoal: "覆盖", candidateKeeps: [], conflicts: [] },
     });
     const lockRes = await executeProposalWrite({ projectRoot, store }, lockProposal, { auto: true });
-    expect(lockRes).toMatchObject({ ok: false, code: "manual-upstream-changed" });
+    expect(lockRes).toMatchObject({ ok: false, code: "readonly-summary-sheet" });
+    expect(readFileSync(derivedAbs, "utf8")).toBe(derivedBefore);
 
     // 2. 外部读取阻断 NUL/二进制，且单次行数严格钳制在 <= 400 行，目录扫描跳过符号链接子目录
     const extDir = makeExternalDir("ext-guard");

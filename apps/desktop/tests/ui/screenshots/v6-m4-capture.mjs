@@ -167,27 +167,61 @@ function runCli(args) {
 }
 
 function seedIsolatedProject() {
-  // 1) 为 Step 2 补充道具清单结构化表（展示 V6-M3A 道具表渲染）
-  const propListPath = path.join(PROJECT_FIXTURE, "02_世界设定", "道具清单.md");
-  if (!existsSync(propListPath)) {
-    writeFileSync(
-      propListPath,
-      [
-        "# 道具清单",
-        "",
-        "| 编号 | 道具名称 | 归属 | 是否出图 | 引用标记 | 外观描述 | 图片路径 | 避免词 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
-        "| 道具-001 | 青色油纸伞 | 沈安 | 是 | @青色油纸伞道具图 | 桐油青伞面，细竹骨，边缘微磨旧 | 预留槽位 | 现代塑料伞柄 |",
-        "| 道具-002 | 黄铜修伞钳 | 沈安 | 否 | @黄铜修伞钳道具图 | 老式磨砂黄铜，钳口略带手工锤痕 | 预留槽位 | 镀铬新金属 |",
-        "| 道具-003 | 竹编风篓 | 罗婆婆 | 是 | @竹编风篓道具图 | 密织旧竹篓，口沿缠深青布条 | 预留槽位 | 化纤编织篮 |",
-        "",
-      ].join("\n"),
-      "utf8",
-    );
+  // 1) 为 Step 2 补充单实体道具目录（D64：02_世界设定/道具/<对象名>/00_<对象名>.md）
+  const propsSeed = [
+    {
+      id: "prop-000000000000000000000001",
+      name: "青色油纸伞",
+      owner: "沈安",
+      needsImage: "是",
+      refToken: "@青色油纸伞道具图",
+      appearance: "桐油青伞面，细竹骨，边缘微磨旧",
+      avoid: "现代塑料伞柄",
+    },
+    {
+      id: "prop-000000000000000000000002",
+      name: "黄铜修伞钳",
+      owner: "沈安",
+      needsImage: "否",
+      refToken: "@黄铜修伞钳道具图",
+      appearance: "老式磨砂黄铜，钳口略带手工锤痕",
+      avoid: "镀铬新金属",
+    },
+    {
+      id: "prop-000000000000000000000003",
+      name: "竹编风篓",
+      owner: "罗婆婆",
+      needsImage: "是",
+      refToken: "@竹编风篓道具图",
+      appearance: "密织旧竹篓，口沿缠深青布条",
+      avoid: "化纤编织篮",
+    },
+  ];
+  for (const prop of propsSeed) {
+    const propDir = path.join(PROJECT_FIXTURE, "02_世界设定", "道具", prop.name);
+    mkdirSync(propDir, { recursive: true });
+    const propPath = path.join(propDir, `00_${prop.name}.md`);
+    if (!existsSync(propPath)) {
+      writeFileSync(
+        propPath,
+        [
+          `# ${prop.name}`,
+          "",
+          `- ID：${prop.id}`,
+          `- 所属角色 / 场景：${prop.owner}`,
+          `- 需要道具图：${prop.needsImage}`,
+          `- 道具图引用：${prop.refToken}`,
+          `- 绑定层外观：${prop.appearance}`,
+          `- 画面中必须避免的内容：${prop.avoid}`,
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+    }
   }
 
-  // 2) 为暗房选片台（#/generation）与 Step 7 裁切来源写入两张本地合成 PNG 与多视角/瑕疵媒体记录
-  const settingMediaDir = path.join(PROJECT_FIXTURE, "02_世界设定", "_媒体", "角色");
+  // 2) 为暗房选片台（#/generation）与 Step 7 裁切来源写入两张本地合成 PNG 与多视角/瑕疵媒体记录（D64 去 _媒体/）
+  const settingMediaDir = path.join(PROJECT_FIXTURE, "02_世界设定", "角色", "沈安");
   mkdirSync(settingMediaDir, { recursive: true });
   const c1Name = "chr-000000000000000000000001_沈安_foundation_v001_c01.png";
   const c2Name = "chr-000000000000000000000001_沈安_foundation_v001_c02.png";
@@ -211,7 +245,7 @@ function seedIsolatedProject() {
       "用途: foundation",
       "展示名: 沈安 · 三视图",
       "短标题: 沈安",
-      "目录: 02_世界设定/_媒体/角色",
+      "目录: 02_世界设定/角色/沈安",
       "来源: 导入",
       "当前选用: 已启用 2 张视角图（多视角包）",
       "启用清单:",
@@ -231,7 +265,7 @@ function seedIsolatedProject() {
       "  - 版本: v001",
       "    候选: c01",
       `    文件: ${c1Name}`,
-      `    相对路径: 02_世界设定/_媒体/角色/${c1Name}`,
+      `    相对路径: 02_世界设定/角色/沈安/${c1Name}`,
       "    平台: 平台已完成",
       "    下载: 已下载",
       "    审核: 未审",
@@ -240,19 +274,19 @@ function seedIsolatedProject() {
       "    已知瑕疵:",
       "      - 衣领纹理偏现代",
       `    字节: ${c1Buf.length}`,
-      "    目录: 02_世界设定/_媒体/角色",
+      "    目录: 02_世界设定/角色/沈安",
       "    说明: 外部多视角定妆导入",
       "  - 版本: v001",
       "    候选: c02",
       `    文件: ${c2Name}`,
-      `    相对路径: 02_世界设定/_媒体/角色/${c2Name}`,
+      `    相对路径: 02_世界设定/角色/沈安/${c2Name}`,
       "    平台: 平台已完成",
       "    下载: 已下载",
       "    审核: 未审",
       "    选用: 否",
       "    子标签: \"@沈安_侧面三视图\"",
       `    字节: ${c2Buf.length}`,
-      "    目录: 02_世界设定/_媒体/角色",
+      "    目录: 02_世界设定/角色/沈安",
       "    说明: 外部多视角定妆导入",
       "---",
       "",
@@ -269,7 +303,7 @@ function seedIsolatedProject() {
 
   const shotOverviewPath = path.join(
     PROJECT_FIXTURE,
-    "内容",
+    "03_分镜与镜头",
     "场-001_云上早市",
     "镜头组-001_清晨邀约",
     "镜头-001_清晨前的邀请",
@@ -292,7 +326,7 @@ function seedIsolatedProject() {
 
   const sb1Path = path.join(
     PROJECT_FIXTURE,
-    "内容",
+    "03_分镜与镜头",
     "场-001_云上早市",
     "镜头组-001_清晨邀约",
     "镜头-001_清晨前的邀请",
@@ -438,29 +472,29 @@ async function main() {
     await page.screenshot({ path: path.join(OUT_DIR, "v6-03-step1-script.png") });
     console.log("[shot] v6-03-step1-script.png");
 
-    // 4) 第 2 步 世界设定（点开道具清单表以展示结构化道具表）
+    // 4) 第 2 步 世界设定（点击道具分类下的单实体设定「青色油纸伞」以展示 D64 单实体结构）
     await gotoRoute(page, "#/settings", '[data-testid="settings-workspace"]');
-    const propNav = page.locator('[data-testid="settings-prop-inventory-nav"]');
-    if ((await propNav.count()) > 0) {
-      await propNav.click();
-      await page.waitForSelector('[data-testid="settings-prop-inventory-table"]', { timeout: 10000 }).catch(() => undefined);
+    const propEntry = page.locator('[data-testid="settings-entry-prop-000000000000000000000001"]');
+    if ((await propEntry.count()) > 0) {
+      await propEntry.click();
+      await page.waitForSelector('[data-testid="settings-entry-prop-000000000000000000000001"][data-active="true"]', { timeout: 10000 }).catch(() => undefined);
       await page.waitForTimeout(400);
     }
     await page.screenshot({ path: path.join(OUT_DIR, "v6-04-step2-settings.png") });
     console.log("[shot] v6-04-step2-settings.png");
 
-    // 5) 第 3 步 分镜脚本
+    // 5) 第 3 步 分镜与镜头
     await gotoRoute(page, "#/storyboard", '[data-testid="storyboard-workspace"]');
     await page.screenshot({ path: path.join(OUT_DIR, "v6-05-step3-storyboard.png") });
     console.log("[shot] v6-05-step3-storyboard.png");
 
-    // 6) 第 4 步 图片提示词
+    // 6) 第 4 步 关键帧生成
     await gotoRoute(page, "#/images", '[data-testid="images-workspace"]');
     await page.waitForSelector('[data-testid="step4-copy-canvas-card"]', { timeout: 15000 });
     await page.screenshot({ path: path.join(OUT_DIR, "v6-06-step4-images.png") });
     console.log("[shot] v6-06-step4-images.png");
 
-    // 7) 第 5 步 视频提示词（滚动展示提示词拼装区与画布执行/外部返修复制按钮）
+    // 7) 第 5 步 视频生成（滚动展示提示词拼装区与画布执行/外部返修复制按钮）
     await gotoRoute(page, "#/videos", '[data-testid="videos-workspace"]');
     await page.waitForSelector('[data-testid="step5-copy-canvas-card"]', { timeout: 15000 });
     await page.locator('[data-testid="step5-copy-canvas-card"]').scrollIntoViewIfNeeded();

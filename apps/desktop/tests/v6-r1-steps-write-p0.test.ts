@@ -90,18 +90,17 @@ async function seedRenameProject(prefix: string): Promise<string> {
     "utf8",
   );
 
+  await mkdir(path.join(projectRoot, "02_世界设定/角色/老陈"), { recursive: true });
   await writeFile(
-    path.join(projectRoot, "02_世界设定/角色设定.md"),
+    path.join(projectRoot, "02_世界设定/角色/老陈/00_老陈.md"),
     [
-      "# 角色设定",
-      "",
-      "## 老陈",
+      "# 老陈",
       `- ID：${CHR_ID}`,
       "- 核心身份与概述（简版）：古董店老掌柜",
       "- 主角色：是",
       "- 三视图引用：@老陈三视图",
       "- 多装束参考映射（一图一标记，按需填写）：",
-      "  - `` `@老陈_雨夜三视图` `` → `_媒体/老陈_雨夜.png`",
+      "  - `` `@老陈_雨夜三视图` `` → `老陈_雨夜.png`",
       "- 随身物件（示例：折扇）：竹骨折扇",
       "- 基础外观提示词（中文）：旧外观提示词",
       "",
@@ -109,31 +108,29 @@ async function seedRenameProject(prefix: string): Promise<string> {
     "utf8",
   );
 
+  await mkdir(path.join(projectRoot, "02_世界设定/场景/老茶馆"), { recursive: true });
   await writeFile(
-    path.join(projectRoot, "02_世界设定/场景设定.md"),
+    path.join(projectRoot, "02_世界设定/场景/老茶馆/00_老茶馆.md"),
     [
-      "# 场景设定",
-      "",
-      "## 老茶馆",
+      "# 老茶馆",
       `- ID：${SCN_ID}`,
       "- 空间概述：二层临河木结构老茶馆",
       "- 空间位置：早市东口青石桥头",
       "- 需要场景图：是",
       "- 场景图引用：@老茶馆场景图",
       "- 多机位 / 多状态参考映射（一图一标记，按需填写）：",
-      "  - `` `@老茶馆_正门机位场景图` `` → `_媒体/茶馆_正门.png`",
+      "  - `` `@老茶馆_正门机位场景图` `` → `茶馆_正门.png`",
       "- 基础场景提示词（中文）：旧场景提示词",
       "",
     ].join("\n"),
     "utf8",
   );
 
+  await mkdir(path.join(projectRoot, "02_世界设定/道具/黄铜钳"), { recursive: true });
   await writeFile(
-    path.join(projectRoot, "02_世界设定/道具设定.md"),
+    path.join(projectRoot, "02_世界设定/道具/黄铜钳/00_黄铜钳.md"),
     [
-      "# 道具设定",
-      "",
-      "## 黄铜钳",
+      "# 黄铜钳",
       `- ID：${PROP_ID}`,
       "- 需要道具图：是",
       "- 道具图引用：@黄铜钳道具图",
@@ -144,7 +141,7 @@ async function seedRenameProject(prefix: string): Promise<string> {
     "utf8",
   );
 
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
   await mkdir(shotDir, { recursive: true });
   await writeFile(
     path.join(shotDir, "00_镜头-001.md"),
@@ -211,7 +208,7 @@ describe("V6-R1B F-P0-03：$ 特殊替换序列写入防护（Step 4/5 提示词
   it("Step 4 与 Step 5 提示词保存含 $2 / $& / $` / $' / $$ 时代码围栏完好且重载原文一致", async () => {
     const fixture = await createHealthCheckFixture("r1b-p0-03-prompts");
     fixtures.push(fixture);
-    const sbPath = path.join(fixture.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const sbPath = path.join(fixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const sbRaw = await readFile(sbPath, "utf8");
     await writeFile(sbPath, sbRaw.replace("## 二、本段关键帧", "- 分镜时长：5 秒\n\n## 二、本段关键帧"), "utf8");
     await assembleContentTree(fixture.projectRoot, { force: true, skipBackup: true });
@@ -224,6 +221,7 @@ describe("V6-R1B F-P0-03：$ 特殊替换序列写入防护（Step 4/5 提示词
       assembledPrompt: trickyPrompt,
       manualEdit: true,
     });
+    expect(step4Saved.keyframe.relPath).toBe("04_关键帧生成/00_图片发片提示词总单.md");
     const step4Disk = await readFile(path.join(fixture.projectRoot, step4Saved.keyframe.relPath), "utf8");
     expect(step4Disk).toContain(trickyPrompt);
     // 每个代码块成对闭合（偶数量 ``` 围栏），绝不被 $2 提前插入闭合围栏撕裂文档
@@ -239,6 +237,7 @@ describe("V6-R1B F-P0-03：$ 特殊替换序列写入防护（Step 4/5 提示词
       assembledPrompt: trickyPrompt,
       manualEdit: true,
     });
+    expect(step5Saved.shot.relPath).toBe("05_视频生成/00_视频发片提示词总单.md");
     const step5Disk = await readFile(path.join(fixture.projectRoot, step5Saved.shot.relPath), "utf8");
     expect(step5Disk).toContain(trickyPrompt);
     const step5FenceCount = (step5Disk.match(/^```/gmu) ?? []).length;
@@ -247,6 +246,11 @@ describe("V6-R1B F-P0-03：$ 特殊替换序列写入防护（Step 4/5 提示词
     const step5Reloaded = await readStep5Workspace(fixture.projectRoot);
     expect(step5Reloaded.shots[0]!.manualText).toBe(trickyPrompt);
     expect(step5Reloaded.shots[0]!.copyablePromptSection).toBe(trickyPrompt);
+    const overridesDisk = JSON.parse(await readFile(path.join(fixture.projectRoot, ".avw/shot-overrides.json"), "utf8")) as {
+      shots: Record<string, { keyframes?: Array<{ manualPrompt?: string }>; video?: { manualPrompt?: string } }>;
+    };
+    expect(overridesDisk.shots["shot-001"]?.keyframes?.[0]?.manualPrompt).toBe(trickyPrompt);
+    expect(overridesDisk.shots["shot-001"]?.video?.manualPrompt).toBe(trickyPrompt);
   });
 
   it("Step 3 镜头标题、分镜标题与结构语境含 $2 / $& / $` / $' 时保存与改名不裂文", async () => {
@@ -337,7 +341,7 @@ describe("V6-R1B F-P0-04：Step 2 长括号字段解析、提示词/概述原地
       overview: "古董店老掌柜",
     });
 
-    const roleMd1 = await readFile(path.join(projectRoot, "02_世界设定/角色设定.md"), "utf8");
+    const roleMd1 = await readFile(path.join(projectRoot, "02_世界设定/角色/老陈/00_老陈.md"), "utf8");
     expect(roleMd1).toContain("- 随身物件（示例：折扇）：檀木折扇");
     expect(roleMd1).toContain("- 基础外观提示词（中文）：新外观提示词");
     expect(roleMd1.match(/基础外观提示词/gu)?.length).toBe(1);
@@ -355,7 +359,7 @@ describe("V6-R1B F-P0-04：Step 2 长括号字段解析、提示词/概述原地
       overview: "古董铺资深老掌柜",
       basePrompt: "再次更新的外观提示词",
     });
-    const roleMd2 = await readFile(path.join(projectRoot, "02_世界设定/角色设定.md"), "utf8");
+    const roleMd2 = await readFile(path.join(projectRoot, "02_世界设定/角色/老陈/00_老陈.md"), "utf8");
     expect(roleMd2).toContain("- 核心身份与概述（简版）：古董铺资深老掌柜");
     expect(roleMd2).toContain("- 基础外观提示词（中文）：再次更新的外观提示词");
     expect(roleMd2.match(/核心身份与概述/gu)?.length).toBe(1);
@@ -374,7 +378,7 @@ describe("V6-R1B F-P0-04：Step 2 长括号字段解析、提示词/概述原地
     expect(newUnclosedErr).toBeInstanceOf(SettingEntityError);
     expect((newUnclosedErr as SettingEntityError).code).toBe("invalid-input");
 
-    const rolePath = path.join(projectRoot, "02_世界设定/角色设定.md");
+    const rolePath = path.join(projectRoot, "02_世界设定/角色/老陈/00_老陈.md");
     await writeFile(
       rolePath,
       `${(await readFile(rolePath, "utf8")).trimEnd()}\n- 说话方式（未闭合提示说明：语速偏慢\n`,
@@ -405,7 +409,7 @@ describe("V6-R1B F-P0-04：Step 2 长括号字段解析、提示词/概述原地
       overview: "翻修后的临河木质老茶馆",
     });
 
-    const sceneMd = await readFile(path.join(projectRoot, "02_世界设定/场景设定.md"), "utf8");
+    const sceneMd = await readFile(path.join(projectRoot, "02_世界设定/场景/老茶馆/00_老茶馆.md"), "utf8");
     expect(sceneMd).toContain("- 空间概述：翻修后的临河木质老茶馆");
     expect(sceneMd).toContain("- 空间位置：早市东口青石桥头");
 
@@ -467,20 +471,23 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
     });
     expect(propReceipt.assembledOk).toBe(true);
 
-    const roleAfter = await readFile(path.join(projectRoot, "02_世界设定/角色设定.md"), "utf8");
-    expect(roleAfter).toContain("## 陈掌柜");
+    expect(existsSync(path.join(projectRoot, "02_世界设定/角色/老陈"))).toBe(false);
+    const roleAfter = await readFile(path.join(projectRoot, "02_世界设定/角色/陈掌柜/00_陈掌柜.md"), "utf8");
+    expect(roleAfter).toContain("# 陈掌柜");
     expect(roleAfter).toContain("- 三视图引用：@陈掌柜三视图");
     expect(roleAfter).toContain("`@陈掌柜_雨夜三视图`");
     expect(roleAfter).not.toContain("@老陈_雨夜三视图");
 
-    const sceneAfter = await readFile(path.join(projectRoot, "02_世界设定/场景设定.md"), "utf8");
-    expect(sceneAfter).toContain("## 江南茶馆");
+    expect(existsSync(path.join(projectRoot, "02_世界设定/场景/老茶馆"))).toBe(false);
+    const sceneAfter = await readFile(path.join(projectRoot, "02_世界设定/场景/江南茶馆/00_江南茶馆.md"), "utf8");
+    expect(sceneAfter).toContain("# 江南茶馆");
     expect(sceneAfter).toContain("- 场景图引用：@江南茶馆场景图");
     expect(sceneAfter).toContain("`@江南茶馆_正门机位场景图`");
     expect(sceneAfter).not.toContain("@老茶馆_正门机位场景图");
 
-    const propAfter = await readFile(path.join(projectRoot, "02_世界设定/道具设定.md"), "utf8");
-    expect(propAfter).toContain("## 老铜钳");
+    expect(existsSync(path.join(projectRoot, "02_世界设定/道具/黄铜钳"))).toBe(false);
+    const propAfter = await readFile(path.join(projectRoot, "02_世界设定/道具/老铜钳/00_老铜钳.md"), "utf8");
+    expect(propAfter).toContain("# 老铜钳");
     expect(propAfter).toContain("- 道具图引用：@老铜钳道具图");
     expect(propAfter).not.toContain("@黄铜钳道具图");
 
@@ -491,7 +498,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
     expect(scriptAfter).toContain(`[@江南茶馆场景图](ref:${SCN_ID})`);
     expect(scriptAfter).toContain(`[@老铜钳道具图](ref:${PROP_ID})`);
 
-    const segAfter = await readFile(path.join(projectRoot, "内容/场-001/镜头组-001/镜头-001/分镜-01.md"), "utf8");
+    const segAfter = await readFile(path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"), "utf8");
     expect(segAfter).toContain(`[@陈掌柜三视图](ref:${CHR_ID})`);
     expect(segAfter).toContain(`[@陈掌柜_雨夜三视图](ref:${CHR_ID})`);
     expect(segAfter).toContain(`[@江南茶馆场景图](ref:${SCN_ID})`);
@@ -499,7 +506,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
     expect(segAfter).toContain(`[@老铜钳道具图](ref:${PROP_ID})`);
 
     // assemble 渲染后的 Step 4/5 必须产出合法 @陈掌柜三视图 / @陈掌柜_雨夜三视图 / @江南茶馆场景图 / @江南茶馆_正门机位场景图 且 verify 零报错
-    const step4After = await readFile(path.join(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md"), "utf8");
+    const step4After = await readFile(path.join(projectRoot, "04_关键帧生成/00_图片发片提示词总单.md"), "utf8");
     expect(step4After).toContain("@陈掌柜三视图");
     expect(step4After).toContain("@陈掌柜_雨夜三视图");
     expect(step4After).toContain("@江南茶馆场景图");
@@ -521,10 +528,10 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
       previewId: p1.previewId,
       expectedFingerprints: Object.fromEntries(p1.files.map((f) => [f.relPath, f.beforeSha256])),
     });
-    const roleDollar1 = await readFile(path.join(projectRoot, "02_世界设定/角色设定.md"), "utf8");
-    expect(roleDollar1).toContain(`## ${dollarBacktickName}`);
+    const roleDollar1 = await readFile(path.join(projectRoot, `02_世界设定/角色/${dollarBacktickName}/00_${dollarBacktickName}.md`), "utf8");
+    expect(roleDollar1).toContain(`# ${dollarBacktickName}`);
     expect(roleDollar1).toContain(`- 三视图引用：@${dollarBacktickName}三视图`);
-    const segDollar1 = await readFile(path.join(projectRoot, "内容/场-001/镜头组-001/镜头-001/分镜-01.md"), "utf8");
+    const segDollar1 = await readFile(path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"), "utf8");
     expect(segDollar1).toContain(`[@${dollarBacktickName}三视图](ref:${CHR_ID})`);
 
     const dollarAmpName = "老$&陈";
@@ -533,10 +540,10 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
       previewId: p2.previewId,
       expectedFingerprints: Object.fromEntries(p2.files.map((f) => [f.relPath, f.beforeSha256])),
     });
-    const roleDollar2 = await readFile(path.join(projectRoot, "02_世界设定/角色设定.md"), "utf8");
-    expect(roleDollar2).toContain(`## ${dollarAmpName}`);
+    const roleDollar2 = await readFile(path.join(projectRoot, `02_世界设定/角色/${dollarAmpName}/00_${dollarAmpName}.md`), "utf8");
+    expect(roleDollar2).toContain(`# ${dollarAmpName}`);
     expect(roleDollar2).toContain(`- 三视图引用：@${dollarAmpName}三视图`);
-    const segDollar2 = await readFile(path.join(projectRoot, "内容/场-001/镜头组-001/镜头-001/分镜-01.md"), "utf8");
+    const segDollar2 = await readFile(path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"), "utf8");
     expect(segDollar2).toContain(`[@${dollarAmpName}三视图](ref:${CHR_ID})`);
   });
 
@@ -579,7 +586,8 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
       expectedFingerprints: Object.fromEntries(cleanPreview.files.map((f) => [f.relPath, f.beforeSha256])),
     });
     expect(receipt.assembledOk).toBe(true);
-    expect(await readFile(path.join(projectRoot, "02_世界设定/角色设定.md"), "utf8")).toContain("## 陈掌柜");
+    expect(existsSync(path.join(projectRoot, "02_世界设定/角色/老陈"))).toBe(false);
+    expect(await readFile(path.join(projectRoot, "02_世界设定/角色/陈掌柜/00_陈掌柜.md"), "utf8")).toContain("# 陈掌柜");
 
     const restored = await restoreSettingRenameSnapshot(projectRoot, receipt.snapshotId);
     expect(restored.assembledOk).toBe(true);
@@ -587,7 +595,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
     for (const [relPath, original] of beforeByRel.entries()) {
       expect(await readFile(path.join(projectRoot, relPath), "utf8")).toBe(original);
     }
-    const step4Restored = await readFile(path.join(projectRoot, "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md"), "utf8");
+    const step4Restored = await readFile(path.join(projectRoot, "04_关键帧生成/00_图片发片提示词总单.md"), "utf8");
     expect(step4Restored).toContain("@老陈三视图");
     expect(step4Restored).not.toContain("@陈掌柜三视图");
 
@@ -634,7 +642,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
       ".avw./media-review.json",
       ".avw /media-review.json",
       ".GIT/HEAD",
-      "02_世界设定/角色设定.md.",
+      "02_世界设定/角色/老陈/00_老陈.md.",
     ]) {
       const bypassSnapId = `rename-bypass-${Math.random().toString(16).slice(2, 8)}`;
       await writeFile(
@@ -728,7 +736,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
       // 写盘中段失败时，已新建的第 1 个文件必须被逆序 unlink 清理，不留残留垃圾文件
       const midFailSnapId = "rename-newfile-midfail";
       const createdThenRemovedRel = "02_世界设定/中途失败应清理.md";
-      const existingRolePath = path.join(projectRoot, "02_世界设定/角色设定.md");
+      const existingRolePath = path.join(projectRoot, "02_世界设定/角色/老陈/00_老陈.md");
       const existingRoleBefore = await readFile(existingRolePath, "utf8");
       await writeFile(
         path.join(projectRoot, ".avw", "snapshots", "setting-rename", `${midFailSnapId}.json`),
@@ -747,7 +755,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
               contentBefore: "临时新建内容",
             },
             {
-              relPath: "02_世界设定/角色设定.md",
+              relPath: "02_世界设定/角色/老陈/00_老陈.md",
               sha256Before: sha256Of("不会被写入"),
               sha256After: sha256Of("不会被写入"),
               contentBefore: "不会被写入",
@@ -785,7 +793,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
         newName: "陈掌柜",
         files: [
           {
-            relPath: "02_世界设定/角色设定.md",
+            relPath: "02_世界设定/角色/老陈/00_老陈.md",
             sha256Before: sha256Of("来自项目外快照的篡改内容"),
             sha256After: sha256Of("来自项目外快照的篡改内容"),
             contentBefore: "来自项目外快照的篡改内容",
@@ -795,14 +803,14 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
       "utf8",
     );
     const snapParentDir = path.join(projectRoot, ".avw", "snapshots", "setting-rename");
-    const roleBeforeInject = await readFile(path.join(projectRoot, "02_世界设定/角色设定.md"), "utf8");
+    const roleBeforeInject = await readFile(path.join(projectRoot, "02_世界设定/角色/老陈/00_老陈.md"), "utf8");
     await rm(snapParentDir, { recursive: true, force: true });
     await symlink(externalSnapDir, snapParentDir, linkType);
     try {
       const injectErr = await restoreSettingRenameSnapshot(projectRoot, injectedSnapId).catch((e: unknown) => e);
       expect(injectErr).toBeInstanceOf(SettingRenameError);
       expect((injectErr as SettingRenameError).code).toBe("snapshot-invalid");
-      expect(await readFile(path.join(projectRoot, "02_世界设定/角色设定.md"), "utf8")).toBe(roleBeforeInject);
+      expect(await readFile(path.join(projectRoot, "02_世界设定/角色/老陈/00_老陈.md"), "utf8")).toBe(roleBeforeInject);
     } finally {
       await rm(snapParentDir, { force: true }).catch(() => undefined);
     }

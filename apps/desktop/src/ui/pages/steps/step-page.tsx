@@ -1,11 +1,10 @@
-// 工作流步骤页（策划与剧本 / 世界设定 / 分镜脚本 / 图片提示词 / 视频提示词 / 发布物料）：
+// 工作流步骤页（策划与剧本 / 世界设定 / 分镜与镜头 / 关键帧生成 / 视频生成 / 发布物料）：
 import { useEffect, useRef } from "react";
 
 import { Button } from "../../components/ui/button.js";
 import { useMarkdownRefPulse } from "../../components/ui/ref-pulse.js";
 import type { DocumentLoader, WorkspaceDocument } from "../../components/workspace/document-source.js";
 import { rememberWorkspaceShot, useWorkspaceShot } from "../../components/workspace/workspace-selection.js";
-import { setSettingEntityHandoff } from "../../lib/overview-generation-client.js";
 import { parseShotIdFromRelPath } from "../../lib/review-peek-client.js";
 import { navigate, type RouteParams, type StepRoute } from "../../lib/router.js";
 import { getOpenSummary } from "../../lib/session-store.js";
@@ -78,10 +77,6 @@ function StepDocumentWorkspace({
   // 旧 ?document= 深链接收敛回对应专属工作台并清理冗余查询串
   useEffect(() => {
     if (params.document === undefined) return;
-    const norm = params.document.replace(/\\/gu, "/");
-    if (step === "settings" && norm.includes("道具清单")) {
-      setSettingEntityHandoff("prop-inventory");
-    }
     const nextParams: RouteParams = {};
     if (resolvedShotId !== undefined && (step === "storyboard" || step === "images" || step === "videos")) {
       nextParams.shot = resolvedShotId;

@@ -9,8 +9,14 @@
 import { readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 
-import { assembleContentTree, readGeneratedFileHash, stripGeneratedFileHash } from "ai-video-workflow/lib/content-assemble";
-import { DEFAULT_PACK, STEP_DIR_BY_NUMBER } from "ai-video-workflow/lib/constants";
+import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
+import {
+  DEFAULT_PACK,
+  SETTING_OVERVIEW_REL_PATH,
+  STEP4_PROMPT_SHEET_REL_PATH,
+  STEP5_PROMPT_SHEET_REL_PATH,
+  STEP_DIR_BY_NUMBER,
+} from "ai-video-workflow/lib/constants";
 import { shotIdFromDirectory, resolveContentMode } from "ai-video-workflow/lib/content-tree";
 import { buildShotGraph, shotIdFromFileName, type ShotGraph } from "ai-video-workflow/lib/shot-graph";
 import { readProjectConfig } from "ai-video-workflow/lib/project-config";
@@ -79,17 +85,15 @@ interface BackupManifestEntry {
   created?: boolean;
 }
 
-export function isStep45DerivedFile(relPath: string): boolean {
-  const posix = toPosix(relPath);
-  return posix.startsWith(`${STEP_DIR_BY_NUMBER[4]}/`) || posix.startsWith(`${STEP_DIR_BY_NUMBER[5]}/`);
-}
+const READ_ONLY_SUMMARY_SHEETS = new Set(
+  [SETTING_OVERVIEW_REL_PATH, STEP4_PROMPT_SHEET_REL_PATH, STEP5_PROMPT_SHEET_REL_PATH].map((p) =>
+    p.toLowerCase(),
+  ),
+);
 
-export function isManualLockedStep45Content(relPath: string, content: string): boolean {
-  if (!isStep45DerivedFile(relPath)) return false;
-  const recorded = readGeneratedFileHash(content);
-  if (recorded === null) return true;
-  const current = stripGeneratedFileHash(content).replace(/\n+$/u, "");
-  return sha256Of(current) !== recorded;
+export function isReadOnlySummarySheet(relPath: string): boolean {
+  const normalized = path.posix.normalize(toPosix(relPath)).replace(/^\.\/+/u, "").toLowerCase();
+  return READ_ONLY_SUMMARY_SHEETS.has(normalized);
 }
 
 /** Windows 反斜杠路径转 posix（回执与备份相对路径统一 posix 风格）。 */
@@ -312,7 +316,19 @@ async function executeProposalWriteLocked(
   }
   const mode = resolution.mode;
 
-  /* ---- 写前批检（外部盘符拦截 / Step 4·5 手工润色锁定 / 逐目标基线冲突预检） ---- */
+  /* ---- 写前批检（只读总单拦截 / 外部盘符拦截 / 逐目标基线冲突预检） ---- */
+  for (const target of selected.targets) {
+    if (isReadOnlySummarySheet(target.relPath)) {
+      return {
+        ok: false,
+        code: "readonly-summary-sheet",
+        message:
+          `文件「${target.relPath}」是系统自动汇总的只读总表/发片总单，禁止提案直接修改；` +
+          "请改为修改对应可编辑源文件（02_世界设定/<类别>/<对象名>/00_<对象名>.md 或 03_分镜与镜头/），或在桌面端 Step 4/5 工作台调整提示词。",
+        record,
+      };
+    }
+  }
   const extRefs = await listExternalRefs(projectRoot).catch(() => []);
   const extPaths = extRefs.map((e) => e.path);
   for (const target of selected.targets) {
@@ -366,14 +382,6 @@ async function executeProposalWriteLocked(
     }
     const diskContent = await readFile(resolved.absolutePath, "utf8").catch(() => null);
     if (diskContent === null) continue;
-    if (auto && isManualLockedStep45Content(target.relPath, diskContent)) {
-      return {
-        ok: false,
-        code: "manual-upstream-changed",
-        message: `文件「${target.relPath}」处于手工润色保护中，已禁止自动覆盖，请人工复核后再决定。`,
-        record,
-      };
-    }
     const diskSha = sha256Of(diskContent);
     if (diskSha !== target.baselineSha256) {
       hasPreConflict = true;
@@ -644,7 +652,14 @@ export async function applyUpstreamCascadeForPathsUnlocked(
     reason: string;
   },
 ): Promise<void> {
-  const upstreamTouched = input.relPaths.some((rel) => !isStep45DerivedFile(rel));
+  const upstreamTouched = input.relPaths.some((rel) => {
+    const posix = toPosix(rel);
+    return (
+      !isReadOnlySummarySheet(posix)
+      && !posix.startsWith(`${STEP_DIR_BY_NUMBER[4]}/`)
+      && !posix.startsWith(`${STEP_DIR_BY_NUMBER[5]}/`)
+    );
+  });
   if (!upstreamTouched) return;
   const graph = input.graph ?? (await buildShotGraph(projectRoot));
   const affectedShots = await resolveAffectedShots(

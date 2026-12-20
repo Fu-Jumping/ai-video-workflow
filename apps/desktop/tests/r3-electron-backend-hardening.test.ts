@@ -21,12 +21,12 @@ import { DREAMINA_CLI_PATH_ENV_VAR } from "../src/service/extensions/dreamina-cl
 import { unregisterGenerationExtension } from "../src/service/extensions/generation-slot.js";
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import {
-  formatPromptFileWithHeader,
   parsePromptFileHeader,
   previewStep5Prompt,
   readStep4Workspace,
   readStep5Workspace,
   resolveStep4Conflict,
+  saveStep5Prompt,
   syncAutoPromptFiles,
 } from "../src/service/project/prompt-workspace.js";
 import { createProjectSession, type ProjectSession } from "../src/service/project/session.js";
@@ -553,7 +553,7 @@ describe("Round 3: Electron supervisor, HTTP 413 delivery, export timing, realpa
   it("P1-6: replaces exact occurrence, preserves literal $-patterns, and handles offset-0/multi-line oldText in settings/propose", async () => {
     const fx = await createHealthCheckFixture("r3-propose");
     fixtures.push(fx);
-    const docRel = "设定/角色/测试角色.md";
+    const docRel = "02_世界设定/角色/测试角色/00_测试角色.md";
     const docAbs = path.join(fx.projectRoot, docRel);
     await mkdir(path.dirname(docAbs), { recursive: true });
     await writeFile(docAbs, "\n甲甲\n第一行\n第二行\n", "utf8");
@@ -668,7 +668,7 @@ describe("Round 3: Electron supervisor, HTTP 413 delivery, export timing, realpa
     cfgObj.image_avoid_words = ["水印"];
     await writeFile(cfgPath, stringifyYaml(cfgObj), "utf8");
 
-    const sbPath = path.join(fx.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const sbPath = path.join(fx.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const sbRaw = await readFile(sbPath, "utf8");
     const patchedSb = sbRaw.replace(
       "## 二、本段关键帧",
@@ -699,6 +699,10 @@ describe("Round 3: Electron supervisor, HTTP 413 delivery, export timing, realpa
       keyframeId: kf4.id,
       action: "reset-to-upstream",
     });
+    expect(resetRes.keyframe.syncState).toBe("auto");
+    expect(resetRes.keyframe.relPath).toBe("04_关键帧生成/00_图片发片提示词总单.md");
+    expect(resetRes.keyframe.assembledPrompt).not.toContain("[@");
+    expect(resetRes.keyframe.assembledPrompt).not.toContain("--no ");
     const resetRaw = await readFile(path.join(fx.projectRoot, resetRes.keyframe.relPath), "utf8");
     const resetBody = parsePromptFileHeader(resetRaw).body;
     expect(resetBody).not.toContain("[@");
@@ -709,17 +713,16 @@ describe("Round 3: Electron supervisor, HTTP 413 delivery, export timing, realpa
     const afterSyncRaw = await readFile(path.join(fx.projectRoot, resetRes.keyframe.relPath), "utf8");
     expect(parsePromptFileHeader(afterSyncRaw).body).not.toContain("[@");
 
-    // P2-2: tailStyle-only draft on manual-locked step5 shot
+    // P2-2: tailStyle-only draft on manual-locked step5 shot (D64 stores lock state in .avw/shot-overrides.json)
     const ws5 = await readStep5Workspace(fx.projectRoot);
     const shot5 = ws5.shots[0]!;
-    const s5Abs = path.join(fx.projectRoot, shot5.relPath);
-    const s5Orig = await readFile(s5Abs, "utf8");
-    const locked = formatPromptFileWithHeader({
-      body: parsePromptFileHeader(s5Orig).body,
-      mode: "manual-locked",
-      baseSha256: shot5.upstreamBaseSha256,
+    expect(shot5.relPath).toBe("05_视频生成/00_视频发片提示词总单.md");
+    const saved = await saveStep5Prompt(fx.projectRoot, {
+      shotId: shot5.shotId,
+      manualEdit: true,
+      assembledPrompt: shot5.assembledPrompt,
     });
-    await writeFile(s5Abs, locked, "utf8");
+    expect(saved.shot.syncState).toBe("manual-locked");
 
     const preview = await previewStep5Prompt(fx.projectRoot, {
       shotId: shot5.shotId,

@@ -889,6 +889,8 @@ export interface ShotDocument {
   introductionSource: "block" | null;
   /** 自定义负面约束（人工区块）。 */
   customNegatives: string | null;
+  /** 完整视频提示词预览（自动区块）。 */
+  videoPromptPreview?: string;
   /** 是否为单镜一体化精简文件（workflow.single_file_shot）。 */
   isSingleFile?: boolean;
   issues: VerificationIssue[];
@@ -939,6 +941,7 @@ export function parseShotDocument(relPath: string, content: string): ShotDocumen
   const title = firstHeading(content);
   const introductionBlock = getContentBlockBody(content, "整镜介绍");
   const promptBefore = getContentBlockBody(content, "视频提示词前段");
+  const videoPromptPreview = getContentBlockBody(content, CONTENT_BLOCK_NAMES.shotVideoPromptPreview);
   const introduction = introductionBlock === null ? null : unwrapFencedBlock(introductionBlock) || null;
 
   return {
@@ -959,6 +962,7 @@ export function parseShotDocument(relPath: string, content: string): ShotDocumen
     introduction,
     introductionSource: introductionBlock !== null ? "block" : null,
     customNegatives: getContentBlockBody(content, CONTENT_BLOCK_NAMES.customNegatives),
+    ...(videoPromptPreview !== null ? { videoPromptPreview } : {}),
     issues
   };
 }
@@ -988,6 +992,8 @@ export function parseSingleFileShot(
   const durationMatched = normalized.match(DURATION_PATTERN);
   const title = firstHeading(content);
 
+  const videoPromptPreview = getContentBlockBody(content, CONTENT_BLOCK_NAMES.shotVideoPromptPreview);
+
   const document: ShotDocument = {
     relPath,
     fileName,
@@ -1006,6 +1012,7 @@ export function parseSingleFileShot(
     introduction: null,
     introductionSource: null,
     customNegatives: getContentBlockBody(content, CONTENT_BLOCK_NAMES.customNegatives),
+    ...(videoPromptPreview !== null ? { videoPromptPreview } : {}),
     isSingleFile: true,
     issues
   };
@@ -1511,7 +1518,7 @@ export async function resolveContentMode(projectRoot: string): Promise<ContentMo
 /**
  * 读取整个内容树。
  *
- * 结构固定：内容/{00_镜头总表.md, 01_分镜总表.md, 场-XXX/{00_场总览.md, 镜头组-XXX/{00_镜头组总览.md, 镜头-NNN/{00_镜头-NNN.md, 分镜-NN.md}}}}。
+ * 结构固定：03_分镜与镜头/{00_镜头总表.md, 01_分镜总表.md, 场-XXX/{00_场总览.md, 镜头组-XXX/{00_镜头组总览.md, 镜头-NNN/{00_镜头-NNN.md, 分镜-NN.md}}}}。
  * 目录名、文件名、层级不匹配时记 content-identity-invalid，不猜测别名。
  */
 export async function buildContentTree(projectRoot: string): Promise<ContentTree> {

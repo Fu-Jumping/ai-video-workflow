@@ -39,13 +39,12 @@ async function createImpactProject(): Promise<string> {
     ].join("\n"),
     "utf8"
   );
-  for (const dir of ["01_概念策划", "02_世界设定", "03_分镜脚本", "04_图片提示词", "05_视频提示词", "内容"]) {
+  for (const dir of ["01_概念策划", "02_世界设定", "03_分镜与镜头", "04_关键帧生成", "05_视频生成"]) {
     await fs.ensureDir(path.join(projectRoot, dir));
   }
-  await fs.ensureDir(path.join(projectRoot, "04_图片提示词", "镜头组-001"));
-  await fs.ensureDir(path.join(projectRoot, "05_视频提示词", "镜头组-001"));
-  await fs.ensureDir(path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001"));
-  await fs.ensureDir(path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-002"));
+  await fs.ensureDir(path.join(projectRoot, "02_世界设定", "角色", "荆轲"));
+  await fs.ensureDir(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001"));
+  await fs.ensureDir(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-002"));
 
   await fs.writeFile(
     path.join(projectRoot, "01_概念策划", "故事内核.md"),
@@ -53,67 +52,100 @@ async function createImpactProject(): Promise<string> {
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "02_世界设定", "角色设定.md"),
-    "## 荆轲\n\n- ID：chr-000000000000000000000001\n- 主角色：是\n- 三视图引用：@荆轲三视图\n",
+    path.join(projectRoot, "02_世界设定", "角色", "荆轲", "00_荆轲.md"),
+    "# 荆轲\n\n- ID：chr-000000000000000000000001\n- 主角色：是\n- 三视图引用：@荆轲三视图\n",
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "00_场总览.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
     "# 场-001 场总览\n\n## 这一场讲什么\n\n易水边。\n",
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
     "# 镜头组-001 镜头组总览\n\n## 这一组讲什么\n\n告别。\n",
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"),
     "# 镜头 001\n\n- 观看顺序：1\n- 目标时长：15 秒\n",
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md"),
-    "# 分镜-01：河边告别\n\n## 一、本段正文（画面与动作）\n\n荆轲站在河边。\n",
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md"),
+    [
+      "# 分镜-01：河边告别",
+      "",
+      "## 一、本段正文（画面与动作）",
+      "",
+      "荆轲站在河边。",
+      "",
+      "## 二、关键帧",
+      "",
+      "#### 关键帧 01",
+      "",
+      "- 对应分镜：分镜 1",
+      "- 关键时刻： river bank",
+      "",
+      "```text",
+      "主体站在河边。",
+      "```",
+      ""
+    ].join("\n"),
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "04_图片提示词", "镜头组-001", "镜头-001-关键帧-01.md"),
-    "# 镜头 001 关键帧\n\n主体站在河边。\n",
+    path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"),
+    [
+      "# 图片发片提示词总单",
+      "",
+      "<!-- avw:dispatch:start kind=image scene=scene-001 group=group-001 shot=shot-001 keyframe=keyframe-01 -->",
+      "### 镜头-001 关键帧 01",
+      "主体站在河边。",
+      "<!-- avw:dispatch:end -->",
+      "",
+      "<!-- avw:dispatch:start kind=image scene=scene-001 group=group-001 shot=shot-002 keyframe=keyframe-01 -->",
+      "### 镜头-002 关键帧 01",
+      "无关画面。",
+      "<!-- avw:dispatch:end -->",
+      ""
+    ].join("\n"),
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "05_视频提示词", "镜头组-001", "镜头-001.md"),
-    "# 镜头 001 视频\n\n河边告别的镜头。\n",
+    path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"),
+    [
+      "# 视频发片提示词总单",
+      "",
+      "<!-- avw:dispatch:start kind=video scene=scene-001 group=group-001 shot=shot-001 -->",
+      "### 镜头-001 视频",
+      "河边告别的镜头。",
+      "<!-- avw:dispatch:end -->",
+      "",
+      "<!-- avw:dispatch:start kind=video scene=scene-001 group=group-001 shot=shot-002 -->",
+      "### 镜头-002 视频",
+      "无关画面。",
+      "<!-- avw:dispatch:end -->",
+      ""
+    ].join("\n"),
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-002", "00_镜头-002.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-002", "00_镜头-002.md"),
     "# 镜头 002\n\n- 观看顺序：2\n- 目标时长：15 秒\n",
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-002", "分镜-01.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-002", "分镜-01.md"),
     "# 分镜-01：无关戏\n\n## 一、本段正文（画面与动作）\n\n另一场无关戏。\n",
-    "utf8"
-  );
-  await fs.writeFile(
-    path.join(projectRoot, "04_图片提示词", "镜头组-001", "镜头-002-关键帧-01.md"),
-    "# 镜头 002 关键帧\n\n无关画面。\n",
-    "utf8"
-  );
-  await fs.writeFile(
-    path.join(projectRoot, "05_视频提示词", "镜头组-001", "镜头-002.md"),
-    "# 镜头 002 视频\n\n无关画面。\n",
     "utf8"
   );
   return projectRoot;
 }
 
 /**
- * 内容树项目夹具：声明 content.format_version=1，正文放在 内容/ 下。
+ * 内容树项目夹具：声明 content.format_version=1，正文放在 03_分镜与镜头/ 下。
  *
- * 旧格式的 01/03/04/05 目录由 createProject 一并建好，这里只补内容树的三层结构，
  * 用来验证影响分析在内容树模式下不会漏掉正文。
  */
 async function createContentTreeImpactProject(): Promise<string> {
@@ -130,15 +162,15 @@ async function createContentTreeImpactProject(): Promise<string> {
   const projectRoot = path.join(root, "content-impact");
   await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
 
-  const shotDirectory = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+  const shotDirectory = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
   await fs.ensureDir(shotDirectory);
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "00_场总览.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
     "# 场-001 场总览\n\n## 这一场讲什么\n\n雾塔门前的清晨。\n",
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
     "# 镜头组-001 镜头组总览\n\n## 这一组讲什么\n\n雾塔门前的开场。\n",
     "utf8"
   );
@@ -162,12 +194,12 @@ describe("impact analysis", () => {
 
     expect(result.matches.map((hit) => hit.relPath)).toEqual([
       "01_概念策划/故事内核.md",
-      "02_世界设定/角色设定.md",
-      "内容/场-001/镜头组-001/镜头-001/分镜-01.md"
+      "02_世界设定/角色/荆轲/00_荆轲.md",
+      "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"
     ]);
     expect(result.reviewCandidates.map((hit) => hit.relPath)).toEqual([
-      "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md",
-      "05_视频提示词/镜头组-001/镜头-001.md"
+      "04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01",
+      "05_视频生成/00_视频发片提示词总单.md#shot-001"
     ]);
     expect(result.affectedShots).toContain("shot-001");
     expect(result.affectedShots).not.toContain("shot-002");
@@ -176,9 +208,9 @@ describe("impact analysis", () => {
 
   test("is case-insensitive for Latin keywords", async () => {
     const projectRoot = await createImpactProject();
-    await fs.writeFile(path.join(projectRoot, "02_世界设定", "角色设定.md"), "## Hero\n\n- 主角色：是\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, "02_世界设定", "角色", "荆轲", "00_荆轲.md"), "# Hero\n\n- 主角色：是\n", "utf8");
     const result = await analyzeImpact(projectRoot, "hero");
-    expect(result.matches.some((hit) => hit.relPath === "02_世界设定/角色设定.md")).toBe(true);
+    expect(result.matches.some((hit) => hit.relPath === "02_世界设定/角色/荆轲/00_荆轲.md")).toBe(true);
   });
 
   test("rejects an empty keyword", async () => {
@@ -197,7 +229,7 @@ describe("impact analysis", () => {
           groupId: "group-001",
           shotId: "shot-001",
           keyframeId: "keyframe-01",
-          sourcePath: "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md",
+          sourcePath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
           prompt: "中文提示词",
           referenceTokens: [],
           nodeId: "i-keyframe-1",
@@ -216,14 +248,14 @@ describe("impact analysis", () => {
     const result = await analyzeImageNodeImpact(projectRoot, "i-refine-1");
     expect(result.affectedShots).toEqual(["shot-001"]);
     expect(result.reviewCandidates.map((hit) => hit.relPath)).toEqual([
-      "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md",
-      "05_视频提示词/镜头组-001/镜头-001.md"
+      "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+      "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"
     ]);
     expect(result.reviewCandidates.every((hit) => hit.step > 0 && hit.relPath.length > 0)).toBe(true);
 
     const rendered = renderImpactResult(result);
-    expect(rendered).toContain("04_图片提示词/镜头组-001/镜头-001-关键帧-01.md");
-    expect(rendered).toContain("05_视频提示词/镜头组-001/镜头-001.md");
+    expect(rendered).toContain("03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md");
+    expect(rendered).toContain("03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md");
     expect(rendered).not.toContain("undefined");
   });
 
@@ -241,10 +273,10 @@ describe("impact analysis", () => {
     const projectRoot = await createContentTreeImpactProject();
     const result = await analyzeImpact(projectRoot, "雾塔");
 
-    const storyboardHit = result.matches.find((hit) => hit.relPath === "内容/场-001/镜头组-001/镜头-001/分镜-01.md");
+    const storyboardHit = result.matches.find((hit) => hit.relPath === "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md");
     expect(storyboardHit).toBeDefined();
     expect(storyboardHit?.step).toBe(3);
-    expect(storyboardHit?.stepDir).toBe("内容");
+    expect(storyboardHit?.stepDir).toBe("03_分镜与镜头");
     expect(storyboardHit?.groupId).toBe("group-001");
     // 分镜-01.md 的文件名推不出镜头编号，必须按所属目录 镜头-001 回退。
     expect(storyboardHit?.shotId).toBe("shot-001");
@@ -253,9 +285,9 @@ describe("impact analysis", () => {
 
     // 内容树里的场总览、镜头组总览、镜头汇总同样要被扫到，不能只扫镜头文件。
     const matchedPaths = result.matches.map((hit) => hit.relPath);
-    expect(matchedPaths).toContain("内容/场-001/00_场总览.md");
-    expect(matchedPaths).toContain("内容/场-001/镜头组-001/00_镜头组总览.md");
-    expect(matchedPaths).toContain("内容/场-001/镜头组-001/镜头-001/00_镜头-001.md");
+    expect(matchedPaths).toContain("03_分镜与镜头/场-001/00_场总览.md");
+    expect(matchedPaths).toContain("03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md");
+    expect(matchedPaths).toContain("03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md");
 
     const rendered = renderImpactResult(result);
     expect(rendered).toContain("分镜-01.md");

@@ -2,11 +2,24 @@ import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import {
   SCRIPT_FILE,
+  SETTING_CATEGORY_DIRS,
+  SETTING_OVERVIEW_REL_PATH,
+  STEP4_PROMPT_SHEET_REL_PATH,
+  STEP5_PROMPT_SHEET_REL_PATH,
   STEP7_FILES,
   STEP_DIR_BY_NUMBER,
   STORY_KERNEL_FILE,
+  TRANSITION_FRAMES_DIR,
 } from "ai-video-workflow/lib/constants";
+import { canonicalMediaObjectId } from "ai-video-workflow/lib/media-records";
 import { stripEntityRefSyntax } from "ai-video-workflow/lib/reference-assets";
+import {
+  listStep2SettingDocuments,
+  parseSettingDocument,
+  type Step2SettingDocument,
+  type TopLevelSettingKind,
+} from "ai-video-workflow/lib/setting-models";
+import { parseDispatchSheetSections } from "ai-video-workflow/lib/shot-graph";
 
 import {
   proposalAttachmentRoot,
@@ -30,8 +43,22 @@ type ReviewResult<T> = { ok: true; data: T } | { ok: false; error: { code: strin
 
 /* ------------------------------ 面向创作者脱敏与友好命名 ------------------------------ */
 
-const CHARACTERS_FILE_REL = path.posix.join(STEP_DIR_BY_NUMBER[2], "角色设定.md");
-const SCENES_FILE_REL = path.posix.join(STEP_DIR_BY_NUMBER[2], "场景设定.md");
+const SETTING_CATEGORY_LABEL: Record<TopLevelSettingKind, string> = {
+  character: "角色",
+  scene: "场景",
+  prop: "道具",
+  style: "风格",
+};
+
+const STEP2_ENTITY_DOC_RE = /^02_世界设定\/(角色|场景|道具|风格)\/([^/]+)\/([^/]+\.md)$/u;
+const STEP4_MEDIA_SHOT_RE = /^04_关键帧生成\/[^/]+\/[^/]+\/((?:镜头|shot)-(\d+[a-z]?)(?:[_-][^/]*)?)(?:\/.*)?$/iu;
+const STEP5_MEDIA_SHOT_RE = /^05_视频生成\/[^/]+\/[^/]+\/((?:镜头|shot)-(\d+[a-z]?)(?:[_-][^/]*)?)(?:\/.*)?$/iu;
+
+function stripHashAnchor(relPath: string): string {
+  const norm = normalizeSlashes(relPath);
+  const idx = norm.indexOf("#");
+  return idx >= 0 ? norm.slice(0, idx) : norm;
+}
 
 export type PeekSection =
   | {
@@ -180,58 +207,77 @@ export function friendlyTargetDescriptor(
   snapshot?: ProjectSnapshot,
 ): { stepLabel: string; objectLabel: string; typeLabel: string; targetKey: string } {
   const norm = normalizeSlashes(relPath);
-  if (norm === ".avw/sequence.json") {
+  const baseNorm = stripHashAnchor(norm);
+  if (baseNorm === ".avw/sequence.json") {
     return { stepLabel: "粗剪合成", objectLabel: "粗剪顺序表", typeLabel: "时间线序列", targetKey: "doc:publish" };
   }
-  const hasKnownStepPrefix =
-    /^(?:00_|01_|02_|03_|04_|05_|06_|07_|内容\/)/u.test(norm);
+  const hasKnownStepPrefix = /^(?:00_|01_|02_|03_|04_|05_|06_|07_)/u.test(baseNorm);
 
-  if (norm.startsWith("07_")) {
+  if (baseNorm.startsWith("07_")) {
     return { stepLabel: "成片交付", objectLabel: "成片与发布文案", typeLabel: "发布准备", targetKey: "doc:publish" };
   }
-  if (norm.startsWith("01_")) {
-    if (norm.includes("故事内核")) {
+  if (baseNorm.startsWith("01_")) {
+    if (baseNorm.includes("故事内核")) {
       return { stepLabel: "概念策划", objectLabel: "故事内核与立意", typeLabel: "核心设定", targetKey: "doc:core" };
     }
-    if (norm.includes("剧本")) {
+    if (baseNorm.includes("剧本")) {
       return { stepLabel: "概念策划", objectLabel: "剧本正文", typeLabel: "剧本文稿", targetKey: "doc:script" };
     }
   }
-  if (norm.startsWith("02_")) {
-    if (norm.includes("角色设定")) {
+  if (baseNorm.startsWith("02_")) {
+    if (baseNorm === SETTING_OVERVIEW_REL_PATH) {
+      return { stepLabel: "核心设定", objectLabel: "世界设定总表", typeLabel: "设定总表", targetKey: `rel:${SETTING_OVERVIEW_REL_PATH}` };
+    }
+    const entityMatch = baseNorm.match(STEP2_ENTITY_DOC_RE);
+    if (entityMatch) {
+      const categoryLabel = entityMatch[1]!;
+      const entityDir = entityMatch[2]!;
+      const fileName = entityMatch[3]!;
+      const cleanEntityName = sanitizeCreatorText(entityDir, snapshot) || categoryLabel;
+      const isPrimary = fileName.startsWith("00_");
+      return {
+        stepLabel: "核心设定",
+        objectLabel: isPrimary
+          ? `${categoryLabel} · ${cleanEntityName}`
+          : `${categoryLabel} · ${cleanEntityName}（${sanitizeCreatorText(path.posix.basename(fileName, ".md"), snapshot)}）`,
+        typeLabel: `${categoryLabel}档案`,
+        targetKey: isPrimary ? `entity:${entityDir}` : `rel:${baseNorm}`,
+      };
+    }
+    if (baseNorm.includes("角色设定")) {
       return { stepLabel: "核心设定", objectLabel: "角色设定", typeLabel: "角色档案", targetKey: "doc:characters" };
     }
-    if (norm.includes("场景设定")) {
+    if (baseNorm.includes("场景设定")) {
       return { stepLabel: "核心设定", objectLabel: "场景设定", typeLabel: "场景档案", targetKey: "doc:scenes" };
     }
   }
   if (!hasKnownStepPrefix) {
-    if (norm.includes("故事内核")) {
+    if (baseNorm.includes("故事内核")) {
       return { stepLabel: "概念策划", objectLabel: "故事内核与立意", typeLabel: "核心设定", targetKey: "doc:core" };
     }
-    if (norm.includes("剧本")) {
+    if (baseNorm.includes("剧本")) {
       return { stepLabel: "概念策划", objectLabel: "剧本正文", typeLabel: "剧本文稿", targetKey: "doc:script" };
     }
-    if (norm.includes("角色设定")) {
+    if (baseNorm.includes("角色设定")) {
       return { stepLabel: "核心设定", objectLabel: "角色设定", typeLabel: "角色档案", targetKey: "doc:characters" };
     }
-    if (norm.includes("场景设定")) {
+    if (baseNorm.includes("场景设定")) {
       return { stepLabel: "核心设定", objectLabel: "场景设定", typeLabel: "场景档案", targetKey: "doc:scenes" };
     }
-    if (norm.includes("发布")) {
+    if (baseNorm.includes("发布")) {
       return { stepLabel: "成片交付", objectLabel: "成片与发布文案", typeLabel: "发布准备", targetKey: "doc:publish" };
     }
   }
 
   if (snapshot) {
     for (const scene of snapshot.scenes) {
-      if (normalizeSlashes(scene.overviewRelPath) === norm) {
+      if (normalizeSlashes(scene.overviewRelPath) === baseNorm) {
         const cleanOverview = scene.overviewName ? sanitizeCreatorText(scene.overviewName, snapshot) : "";
         const label = cleanOverview ? `${friendlyNumLabel(scene.sceneId, "场")} · ${cleanOverview}` : friendlyNumLabel(scene.sceneId, "场");
         return { stepLabel: "分镜拆解", objectLabel: label, typeLabel: "场次总览", targetKey: `scene:${scene.sceneId}` };
       }
       for (const group of scene.groups) {
-        if (normalizeSlashes(group.overviewRelPath) === norm) {
+        if (normalizeSlashes(group.overviewRelPath) === baseNorm) {
           const cleanOverview = group.overviewName ? sanitizeCreatorText(group.overviewName, snapshot) : "";
           const label = cleanOverview ? `${friendlyNumLabel(group.groupId, "组")} · ${cleanOverview}` : friendlyNumLabel(group.groupId, "组");
           return { stepLabel: "分镜拆解", objectLabel: label, typeLabel: "镜头组总览", targetKey: `group:${group.groupId}` };
@@ -243,36 +289,114 @@ export function friendlyTargetDescriptor(
       const shotLabel = cleanName
         ? `${friendlyNumLabel(shot.shotId, "镜")} · ${cleanName}`
         : friendlyNumLabel(shot.shotId, "镜");
-      if (normalizeSlashes(shot.summaryRelPath) === norm) {
+      if (normalizeSlashes(shot.summaryRelPath) === baseNorm) {
         return { stepLabel: "分镜拆解", objectLabel: shotLabel, typeLabel: "镜头分镜", targetKey: `shot:${shot.shotId}` };
       }
       if (shot.videoPromptFile && normalizeSlashes(shot.videoPromptFile) === norm) {
-        return { stepLabel: "分镜视频", objectLabel: `${shotLabel}（视频提示词）`, typeLabel: "视频提示词", targetKey: `shot:${shot.shotId}` };
+        return { stepLabel: "视频生成", objectLabel: `${shotLabel}（视频提示词）`, typeLabel: "视频提示词", targetKey: `shot:${shot.shotId}` };
       }
       if (shot.imagePromptFiles.some((p) => normalizeSlashes(p) === norm)) {
-        return { stepLabel: "关键帧图片", objectLabel: `${shotLabel}（图片提示词）`, typeLabel: "关键帧提示词", targetKey: `shot:${shot.shotId}` };
+        return { stepLabel: "关键帧生成", objectLabel: `${shotLabel}（图片提示词）`, typeLabel: "关键帧提示词", targetKey: `shot:${shot.shotId}` };
       }
-      if (shot.storyboards.some((sb) => normalizeSlashes(sb.relPath) === norm)) {
+      if (shot.storyboards.some((sb) => normalizeSlashes(sb.relPath) === baseNorm)) {
         return { stepLabel: "分镜拆解", objectLabel: `${shotLabel}（分镜段落）`, typeLabel: "分镜段落", targetKey: `shot:${shot.shotId}` };
       }
     }
   }
 
-  const baseName = path.posix.basename(norm, path.posix.extname(norm));
+  if (baseNorm === STEP4_PROMPT_SHEET_REL_PATH) {
+    const hashIdx = norm.indexOf("#");
+    const anchor = hashIdx >= 0 ? norm.slice(hashIdx + 1) : "";
+    const shotMatch = anchor.match(/^(shot-\d{1,4}[a-z]?)(?:-(keyframe-\d{1,3}))?$/iu);
+    if (shotMatch) {
+      const canonicalShot = canonicalMediaObjectId(shotMatch[1]!);
+      const kfLabel = shotMatch[2] ? ` · ${friendlyNumLabel(shotMatch[2], "关键帧")}` : "";
+      return {
+        stepLabel: "关键帧生成",
+        objectLabel: `${friendlyNumLabel(canonicalShot, "镜")}${kfLabel}（图片提示词）`,
+        typeLabel: "关键帧提示词",
+        targetKey: `shot:${canonicalShot}`,
+      };
+    }
+    return {
+      stepLabel: "关键帧生成",
+      objectLabel: "图片发片提示词总单",
+      typeLabel: "图片发片提示词总单",
+      targetKey: `rel:${STEP4_PROMPT_SHEET_REL_PATH}`,
+    };
+  }
+  if (baseNorm === STEP5_PROMPT_SHEET_REL_PATH) {
+    const hashIdx = norm.indexOf("#");
+    const anchor = hashIdx >= 0 ? norm.slice(hashIdx + 1) : "";
+    const shotMatch = anchor.match(/^(shot-\d{1,4}[a-z]?)$/iu);
+    if (shotMatch) {
+      const canonicalShot = canonicalMediaObjectId(shotMatch[1]!);
+      return {
+        stepLabel: "视频生成",
+        objectLabel: `${friendlyNumLabel(canonicalShot, "镜")}（视频提示词）`,
+        typeLabel: "视频提示词",
+        targetKey: `shot:${canonicalShot}`,
+      };
+    }
+    return {
+      stepLabel: "视频生成",
+      objectLabel: "视频发片提示词总单",
+      typeLabel: "视频发片提示词总单",
+      targetKey: `rel:${STEP5_PROMPT_SHEET_REL_PATH}`,
+    };
+  }
+  if (baseNorm === TRANSITION_FRAMES_DIR || baseNorm.startsWith(`${TRANSITION_FRAMES_DIR}/`)) {
+    return {
+      stepLabel: "视频生成",
+      objectLabel: "衔接帧素材",
+      typeLabel: "衔接帧目录",
+      targetKey: `rel:${baseNorm}`,
+    };
+  }
+  const step4MediaMatch = baseNorm.match(STEP4_MEDIA_SHOT_RE);
+  if (step4MediaMatch) {
+    const rawToken = step4MediaMatch[1]!.split("_", 1)[0] ?? step4MediaMatch[1]!;
+    const canonicalShot = canonicalMediaObjectId(rawToken);
+    const matchedShot = snapshot?.shots.find((s) => canonicalMediaObjectId(s.shotId) === canonicalShot);
+    const cleanName = matchedShot?.displayName ? sanitizeCreatorText(matchedShot.displayName, snapshot) : "";
+    const shotLabel = cleanName ? `${friendlyNumLabel(canonicalShot, "镜")} · ${cleanName}` : friendlyNumLabel(canonicalShot, "镜");
+    return {
+      stepLabel: "关键帧生成",
+      objectLabel: `${shotLabel}（关键帧素材）`,
+      typeLabel: "关键帧素材目录",
+      targetKey: `shot:${canonicalShot}`,
+    };
+  }
+  const step5MediaMatch = baseNorm.match(STEP5_MEDIA_SHOT_RE);
+  if (step5MediaMatch) {
+    const rawToken = step5MediaMatch[1]!.split("_", 1)[0] ?? step5MediaMatch[1]!;
+    const canonicalShot = canonicalMediaObjectId(rawToken);
+    const matchedShot = snapshot?.shots.find((s) => canonicalMediaObjectId(s.shotId) === canonicalShot);
+    const cleanName = matchedShot?.displayName ? sanitizeCreatorText(matchedShot.displayName, snapshot) : "";
+    const shotLabel = cleanName ? `${friendlyNumLabel(canonicalShot, "镜")} · ${cleanName}` : friendlyNumLabel(canonicalShot, "镜");
+    return {
+      stepLabel: "视频生成",
+      objectLabel: `${shotLabel}（视频素材）`,
+      typeLabel: "视频素材目录",
+      targetKey: `shot:${canonicalShot}`,
+    };
+  }
+
+  const baseName = path.posix.basename(baseNorm, path.posix.extname(baseNorm));
   const cleanName = sanitizeCreatorText(baseName.replace(/^\d+_/u, ""), snapshot) || "项目文稿";
-  const stepLabel = norm.startsWith("01_")
+  const stepLabel = baseNorm.startsWith("01_")
     ? "概念策划"
-    : norm.startsWith("02_")
+    : baseNorm.startsWith("02_")
       ? "核心设定"
-      : norm.startsWith("03_") || norm.startsWith("内容/")
+      : baseNorm.startsWith("03_")
         ? "分镜拆解"
-        : norm.startsWith("04_")
-          ? "关键帧图片"
-          : norm.startsWith("05_")
-            ? "分镜视频"
-            : norm.startsWith("06_")
+        : baseNorm.startsWith("04_")
+          ? "关键帧生成"
+          : baseNorm.startsWith("05_")
+            ? "视频生成"
+            : baseNorm.startsWith("06_")
               ? "粗剪合成"
-              : norm.startsWith("07_")
+              : baseNorm.startsWith("07_")
                 ? "成片交付"
                 : "项目文稿";
   return {
@@ -283,7 +407,7 @@ export function friendlyTargetDescriptor(
   };
 }
 
-function friendlyNumLabel(id: string, unit: "场" | "组" | "镜"): string {
+function friendlyNumLabel(id: string, unit: "场" | "组" | "镜" | "关键帧"): string {
   const m = id.match(/(\d+)([a-z]?)$/iu);
   return m ? `第 ${Number(m[1])}${(m[2] ?? "").toLowerCase()} ${unit}` : unit;
 }
@@ -370,7 +494,22 @@ function proposalTargetMatchesPeekKey(
   if (targetKey === "doc:publish") {
     return norm.startsWith("07_") || descKey === "doc:publish";
   }
+  if (targetKey === "doc:characters") {
+    return descKey === "doc:characters" || stripHashAnchor(norm).startsWith(`02_世界设定/${SETTING_CATEGORY_DIRS.character}/`);
+  }
+  if (targetKey === "doc:scenes") {
+    return descKey === "doc:scenes" || stripHashAnchor(norm).startsWith(`02_世界设定/${SETTING_CATEGORY_DIRS.scene}/`);
+  }
   if (targetKey.startsWith("entity:")) {
+    const query = targetKey.slice("entity:".length).trim().toLowerCase();
+    const baseNorm = stripHashAnchor(norm);
+    const entityMatch = baseNorm.match(STEP2_ENTITY_DOC_RE);
+    if (entityMatch) {
+      const dirName = entityMatch[2]!.toLowerCase();
+      if (query.length === 0 || dirName === query || dirName.includes(query)) return true;
+      if (/^(?:chr|scn|sta|ang|prop|sty)-[0-9a-f]{24}$/u.test(query)) return true;
+      return descKey.toLowerCase() === targetKey.toLowerCase();
+    }
     return descKey === "doc:characters" || descKey === "doc:scenes";
   }
   if (targetKey.startsWith("shot:") && descKey.startsWith("shot:")) {
@@ -648,14 +787,36 @@ export async function peekReviewTarget(
     };
   }
 
-  // doc:characters / doc:scenes
+  // doc:characters / doc:scenes（D64 按类别聚合 02_世界设定/<类别>/<对象名>/ 下的实体文档）
   if (target === "doc:characters" || target === "doc:scenes") {
     const isChar = target === "doc:characters";
-    const relPath = isChar
-      ? (snapshot.settings.characters.relPath || CHARACTERS_FILE_REL)
-      : (snapshot.settings.scenes.relPath || SCENES_FILE_REL);
-    const md = await readSafeProjectText(projectRoot, relPath);
-    const parsed = parseMarkdownSections(md ?? "", touchedHints, snapshot);
+    const category: TopLevelSettingKind = isChar ? "character" : "scene";
+    const categoryLabel = SETTING_CATEGORY_LABEL[category];
+    const allSettingDocs = await listStep2SettingDocuments(projectRoot).catch((): Step2SettingDocument[] => []);
+    const categoryDocs = allSettingDocs.filter((doc) => doc.category === category);
+    const allKvRows: Array<{ key: string; label: string; value: string; touched?: boolean }> = [];
+    const proseSections: PeekSection[] = [];
+    for (const doc of categoryDocs) {
+      const safeContent = await readSafeProjectText(projectRoot, doc.relPath);
+      if (safeContent === null) continue;
+      const effectiveHints = proposal ? extractTouchedHints(proposal, snapshot, `rel:${doc.relPath}`) : touchedHints;
+      const parsed = parseMarkdownSections(safeContent, effectiveHints, snapshot);
+      const docTitle = doc.fileName.startsWith("00_")
+        ? (sanitizeCreatorText(doc.entityDir, snapshot) || `${categoryLabel}设定`)
+        : (sanitizeCreatorText(`${doc.entityDir} · ${path.posix.basename(doc.fileName, ".md")}`, snapshot) || `${categoryLabel}设定`);
+      for (const row of parsed.kvRows) {
+        allKvRows.push({ ...row, key: `${doc.relPath}-${row.key}` });
+      }
+      if (parsed.proseLines.length > 0) {
+        proseSections.push({
+          kind: "prose" as const,
+          title: docTitle,
+          text: parsed.proseLines.map((l) => l.text).join("\n"),
+          lines: parsed.proseLines,
+        });
+      }
+    }
+    const exists = proseSections.length > 0 || categoryDocs.length > 0;
     return {
       ok: true,
       data: {
@@ -663,22 +824,24 @@ export async function peekReviewTarget(
         typeLabel: isChar ? "角色档案" : "场景档案",
         title: isChar ? "角色设定" : "场景设定",
         subtitle: "第 2 步 · 核心设定",
-        summary: md ? `当前已保存的${isChar ? "角色" : "场景"}设定正文。` : `暂未建立${isChar ? "角色" : "场景"}设定正文。`,
+        summary: exists ? `当前已保存的${categoryLabel}设定档案（共 ${proseSections.length} 项）。` : `暂未建立${categoryLabel}设定档案。`,
         stepLabel: "核心设定",
         touchedHints,
-        exists: md !== null,
+        exists,
         relatedTargets: [
+          ...categoryDocs.slice(0, 8).map((doc) => ({
+            targetKey: `entity:${doc.entityDir}`,
+            label: sanitizeCreatorText(doc.entityDir, snapshot) || doc.entityDir,
+            kindLabel: `${categoryLabel}档案`,
+          })),
           { targetKey: isChar ? "doc:scenes" : "doc:characters", label: isChar ? "场景设定" : "角色设定", kindLabel: "核心设定" },
           { targetKey: "doc:script", label: "剧本正文", kindLabel: "概念策划" },
         ],
         sections: [
-          ...(parsed.kvRows.length > 0 ? [{ kind: "kv" as const, title: "关键属性", rows: parsed.kvRows }] : []),
-          {
-            kind: "prose" as const,
-            title: "设定全文",
-            text: parsed.proseLines.map((l) => l.text).join("\n"),
-            lines: parsed.proseLines,
-          },
+          ...(allKvRows.length > 0 ? [{ kind: "kv" as const, title: "关键属性", rows: allKvRows }] : []),
+          ...(proseSections.length > 0
+            ? proseSections
+            : [{ kind: "prose" as const, title: "设定全文", text: "", lines: [] }]),
         ],
       },
     };
@@ -769,50 +932,148 @@ export async function peekReviewTarget(
     };
   }
 
-  // entity:<nameOrId>
+  // entity:<nameOrId>（D64 跨四类单实体目录及状态/角度变体查找）
   if (target.startsWith("entity:")) {
     const queryEntity = target.slice("entity:".length).trim();
-    const charText = await readSafeProjectText(projectRoot, snapshot.settings.characters.relPath || CHARACTERS_FILE_REL);
-    const sceneText = await readSafeProjectText(projectRoot, snapshot.settings.scenes.relPath || SCENES_FILE_REL);
-    const candidates = [
-      { source: "角色设定", targetKey: "doc:characters", md: charText ?? "" },
-      { source: "场景设定", targetKey: "doc:scenes", md: sceneText ?? "" },
-    ];
-    for (const item of candidates) {
-      if (!item.md) continue;
-      const lines = item.md.split(/\r?\n/u);
-      const startIdx = lines.findIndex((line) => /^#{1,3}\s+/u.test(line) && line.toLowerCase().includes(queryEntity.toLowerCase()));
-      if (startIdx >= 0) {
-        let endIdx = lines.length;
-        for (let i = startIdx + 1; i < lines.length; i += 1) {
-          if (/^#{1,2}\s+/u.test(lines[i] ?? "")) {
-            endIdx = i;
-            break;
-          }
+    const queryLower = queryEntity.toLowerCase();
+    const allSettingDocs = await listStep2SettingDocuments(projectRoot).catch((): Step2SettingDocument[] => []);
+    const parsedDocs: Array<{
+      doc: Step2SettingDocument;
+      safeContent: string;
+      parsed: ReturnType<typeof parseSettingDocument>;
+    }> = [];
+    for (const doc of allSettingDocs) {
+      const safeContent = await readSafeProjectText(projectRoot, doc.relPath);
+      if (safeContent === null) continue;
+      parsedDocs.push({ doc, safeContent, parsed: parseSettingDocument(safeContent, doc.relPath) });
+    }
+
+    const parentRelatedTarget = (kind: TopLevelSettingKind): { targetKey: string; label: string; kindLabel: string } => {
+      if (kind === "character") return { targetKey: "doc:characters", label: "查看全部角色设定", kindLabel: "核心设定" };
+      if (kind === "scene") return { targetKey: "doc:scenes", label: "查看全部场景设定", kindLabel: "核心设定" };
+      return { targetKey: `rel:${SETTING_OVERVIEW_REL_PATH}`, label: "查看世界设定总表", kindLabel: "核心设定" };
+    };
+
+    const buildEntityResult = (
+      kind: TopLevelSettingKind,
+      displayTitle: string,
+      typeLabel: string,
+      sectionMd: string,
+      relatedTargets: Array<{ targetKey: string; label: string; kindLabel?: string }>,
+    ): ReviewResult<ReviewPeekResult> => {
+      const sectionParsed = parseMarkdownSections(sectionMd, touchedHints, snapshot);
+      return {
+        ok: true,
+        data: {
+          targetKey: target,
+          typeLabel,
+          title: sanitizeCreatorText(displayTitle, snapshot) || typeLabel,
+          subtitle: "第 2 步 · 核心设定",
+          summary: `来自${SETTING_CATEGORY_LABEL[kind]}档案的当前条目原文。`,
+          stepLabel: "核心设定",
+          touchedHints,
+          exists: true,
+          relatedTargets,
+          sections: [
+            ...(sectionParsed.kvRows.length > 0 ? [{ kind: "kv" as const, title: "属性详情", rows: sectionParsed.kvRows }] : []),
+            {
+              kind: "prose" as const,
+              title: "条目正文",
+              text: sectionParsed.proseLines.map((l) => l.text).join("\n"),
+              lines: sectionParsed.proseLines,
+            },
+          ],
+        },
+      };
+    };
+
+    // 1) 精确 ID 匹配（主实体 / 状态 / 角度）
+    for (const { doc, safeContent, parsed } of parsedDocs) {
+      for (const item of parsed.items) {
+        if (item.id && item.id.toLowerCase() === queryLower) {
+          return buildEntityResult(
+            item.kind,
+            item.name,
+            `${SETTING_CATEGORY_LABEL[item.kind]}设定`,
+            safeContent,
+            [parentRelatedTarget(item.kind)],
+          );
         }
-        const sectionMd = lines.slice(startIdx, endIdx).join("\n");
-        const parsed = parseMarkdownSections(sectionMd, touchedHints, snapshot);
-        const cleanEntityTitle = sanitizeCreatorText((lines[startIdx] ?? "").replace(/^#+\s*/u, ""), snapshot) || item.source;
-        return {
-          ok: true,
-          data: {
-            targetKey: target,
-            typeLabel: item.source,
-            title: cleanEntityTitle,
-            subtitle: "第 2 步 · 核心设定",
-            summary: `来自${item.source}的当前条目原文。`,
-            stepLabel: "核心设定",
-            touchedHints,
-            exists: true,
-            relatedTargets: [{ targetKey: item.targetKey, label: `查看完整${item.source}`, kindLabel: "核心设定" }],
-            sections: [
-              ...(parsed.kvRows.length > 0 ? [{ kind: "kv" as const, title: "属性详情", rows: parsed.kvRows }] : []),
-              { kind: "prose" as const, title: "条目正文", text: parsed.proseLines.map((l) => l.text).join("\n"), lines: parsed.proseLines },
+        const matchedChild = item.children.find((child) => child.id && child.id.toLowerCase() === queryLower);
+        if (matchedChild) {
+          const childKindLabel = matchedChild.kind === "angle" ? "场景角度" : "角色状态";
+          return buildEntityResult(
+            item.kind,
+            `${item.name} · ${matchedChild.name}`,
+            childKindLabel,
+            matchedChild.raw,
+            [
+              { targetKey: `entity:${item.id || doc.entityDir}`, label: `查看主档案 · ${item.name}`, kindLabel: `${SETTING_CATEGORY_LABEL[item.kind]}设定` },
+              parentRelatedTarget(item.kind),
             ],
-          },
-        };
+          );
+        }
       }
     }
+
+    // 2) 精确名称/目录名匹配（主实体 / 状态 / 角度）
+    for (const { doc, safeContent, parsed } of parsedDocs) {
+      for (const item of parsed.items) {
+        if (item.name.toLowerCase() === queryLower || doc.entityDir.toLowerCase() === queryLower) {
+          return buildEntityResult(
+            item.kind,
+            item.name,
+            `${SETTING_CATEGORY_LABEL[item.kind]}设定`,
+            safeContent,
+            [parentRelatedTarget(item.kind)],
+          );
+        }
+        const matchedChild = item.children.find((child) => child.name.toLowerCase() === queryLower);
+        if (matchedChild) {
+          const childKindLabel = matchedChild.kind === "angle" ? "场景角度" : "角色状态";
+          return buildEntityResult(
+            item.kind,
+            `${item.name} · ${matchedChild.name}`,
+            childKindLabel,
+            matchedChild.raw,
+            [
+              { targetKey: `entity:${item.id || doc.entityDir}`, label: `查看主档案 · ${item.name}`, kindLabel: `${SETTING_CATEGORY_LABEL[item.kind]}设定` },
+              parentRelatedTarget(item.kind),
+            ],
+          );
+        }
+      }
+    }
+
+    // 3) 模糊名称/标题匹配
+    for (const { doc, safeContent, parsed } of parsedDocs) {
+      for (const item of parsed.items) {
+        if (item.name.toLowerCase().includes(queryLower) || doc.entityDir.toLowerCase().includes(queryLower)) {
+          return buildEntityResult(
+            item.kind,
+            item.name,
+            `${SETTING_CATEGORY_LABEL[item.kind]}设定`,
+            safeContent,
+            [parentRelatedTarget(item.kind)],
+          );
+        }
+        const matchedChild = item.children.find((child) => child.name.toLowerCase().includes(queryLower));
+        if (matchedChild) {
+          const childKindLabel = matchedChild.kind === "angle" ? "场景角度" : "角色状态";
+          return buildEntityResult(
+            item.kind,
+            `${item.name} · ${matchedChild.name}`,
+            childKindLabel,
+            matchedChild.raw,
+            [
+              { targetKey: `entity:${item.id || doc.entityDir}`, label: `查看主档案 · ${item.name}`, kindLabel: `${SETTING_CATEGORY_LABEL[item.kind]}设定` },
+              parentRelatedTarget(item.kind),
+            ],
+          );
+        }
+      }
+    }
+
     return peekReviewTarget(session, { target: "doc:characters", ...(requestedProposalId ? { proposalId: requestedProposalId } : {}) });
   }
 
@@ -1013,7 +1274,20 @@ export async function peekReviewTarget(
         },
       };
     }
-    const summaryMd = await readSafeProjectText(projectRoot, shot.summaryRelPath);
+    const [summaryMd, step4Sections, step5Sections] = await Promise.all([
+      readSafeProjectText(projectRoot, shot.summaryRelPath),
+      parseDispatchSheetSections(projectRoot, 4).catch(() => []),
+      parseDispatchSheetSections(projectRoot, 5).catch(() => []),
+    ]);
+    const canonicalTargetShot = canonicalMediaObjectId(shot.shotId);
+    const matchedStep4Sections = step4Sections.filter((sec) =>
+      (sec.shotId && canonicalMediaObjectId(sec.shotId) === canonicalTargetShot)
+      || shot.imagePromptFiles.some((p) => normalizeSlashes(p) === normalizeSlashes(sec.relPath)),
+    );
+    const matchedStep5Section = step5Sections.find((sec) =>
+      (sec.shotId && canonicalMediaObjectId(sec.shotId) === canonicalTargetShot)
+      || (shot.videoPromptFile !== null && normalizeSlashes(shot.videoPromptFile) === normalizeSlashes(sec.relPath)),
+    );
     const parsed = parseMarkdownSections(summaryMd ?? "", touchedHints, snapshot);
     const cleanShotDisplayName = shot.displayName ? sanitizeCreatorText(shot.displayName, snapshot) : "";
     const shotLabel = cleanShotDisplayName
@@ -1084,26 +1358,23 @@ export async function peekReviewTarget(
         })),
       });
     }
-    for (const imgPromptRel of shot.imagePromptFiles) {
-      const imgPromptDisk = await readSafeProjectText(projectRoot, imgPromptRel);
-      if (imgPromptDisk) {
-        const cleanImgPrompt = sanitizeCreatorLines(imgPromptDisk, snapshot);
-        const baseName = path.posix.basename(normalizeSlashes(imgPromptRel), ".md");
-        const kfMatch = baseName.match(/关键帧-(\d+[a-z]?)/iu);
-        const secTitle = kfMatch ? `关键帧 ${kfMatch[1]} 图片提示词` : "关键帧图片提示词";
-        sections.push({
-          kind: "prose",
-          title: secTitle,
-          text: cleanImgPrompt,
-          lines: cleanImgPrompt.split("\n").slice(0, 60).map((line, i) => ({
-            lineNumber: i + 1,
-            text: line,
-            ...(lineMatchesTouched(line, touchedHints) ? { touched: true } : {}),
-          })),
-        });
-      }
+    for (const imgSection of matchedStep4Sections) {
+      if (!imgSection.content.trim()) continue;
+      const cleanImgPrompt = sanitizeCreatorLines(imgSection.content, snapshot);
+      const kfMatch = (imgSection.keyframeId ?? "").match(/(\d+[a-z]?)$/iu);
+      const secTitle = kfMatch ? `关键帧 ${kfMatch[1]} 图片提示词` : "关键帧图片提示词";
+      sections.push({
+        kind: "prose",
+        title: secTitle,
+        text: cleanImgPrompt,
+        lines: cleanImgPrompt.split("\n").slice(0, 60).map((line, i) => ({
+          lineNumber: i + 1,
+          text: line,
+          ...(lineMatchesTouched(line, touchedHints) ? { touched: true } : {}),
+        })),
+      });
     }
-    const videoPromptDisk = shot.videoPromptFile ? await readSafeProjectText(projectRoot, shot.videoPromptFile) : null;
+    const videoPromptDisk = matchedStep5Section?.content?.trim() ? matchedStep5Section.content : null;
     const promptBody = videoPromptDisk ?? shot.assembledVideoPrompt;
     if (promptBody) {
       const cleanPrompt = sanitizeCreatorLines(promptBody, snapshot);
@@ -1118,10 +1389,11 @@ export async function peekReviewTarget(
         })),
       });
     }
+    const hasStep4Prompt = matchedStep4Sections.length > 0 || shot.imagePromptFiles.length > 0;
     // A1-14：即使 04/05 提示词已存在，也保留 00_镜头-*.md 中的手工块与正文（剔除自动生成汇总块防重复）
     if (summaryMd) {
       const summaryWithoutAuto =
-        promptBody || shot.imagePromptFiles.length > 0
+        promptBody || hasStep4Prompt
           ? summaryMd.replace(/<!--\s*avw:auto:start\b[\s\S]*?<!--\s*avw:auto:end\b[^>]*-->/gu, "").trim()
           : summaryMd;
       const summaryManualParsed =
@@ -1131,12 +1403,12 @@ export async function peekReviewTarget(
       if (summaryManualParsed.proseLines.length > 0) {
         sections.push({
           kind: "prose",
-          title: promptBody || shot.imagePromptFiles.length > 0 ? "镜头说明与手工区块" : "镜头原文",
+          title: promptBody || hasStep4Prompt ? "镜头说明与手工区块" : "镜头原文",
           text: summaryManualParsed.proseLines.map((l) => l.text).join("\n"),
           lines: summaryManualParsed.proseLines,
         });
       }
-    } else if (!promptBody && parsed.proseLines.length > 0 && shot.imagePromptFiles.length === 0) {
+    } else if (!promptBody && parsed.proseLines.length > 0 && !hasStep4Prompt) {
       sections.push({
         kind: "prose",
         title: "镜头原文",
@@ -1155,7 +1427,7 @@ export async function peekReviewTarget(
         summary: `包含 ${shot.storyboards.length} 个分镜段落。`,
         stepLabel: "分镜拆解",
         touchedHints,
-        exists: summaryMd !== null || shot.storyboards.length > 0 || shot.imagePromptFiles.length > 0 || videoPromptDisk !== null,
+        exists: summaryMd !== null || shot.storyboards.length > 0 || hasStep4Prompt || videoPromptDisk !== null,
         relatedTargets: buildShotRelatedLinks(shot, snapshot),
         sections,
       },
@@ -1164,22 +1436,23 @@ export async function peekReviewTarget(
 
   // rel:<relPath> 或直接相对路径
   const rawRelPath = target.startsWith("rel:") ? target.slice("rel:".length).trim() : target;
-  const readGuard = await validateSafeProjectReadPath(projectRoot, rawRelPath);
+  const diskRelPath = stripHashAnchor(rawRelPath);
+  const readGuard = await validateSafeProjectReadPath(projectRoot, diskRelPath);
   if (!readGuard.ok && readGuard.blocked) {
     return { ok: false, error: { code: "invalid-target", message: "禁止查看隐藏目录、配置密钥或项目目录外的文件。" } };
   }
   const descriptor = friendlyTargetDescriptor(rawRelPath, snapshot);
   const normRawRelPath = normalizeSlashes(rawRelPath);
   // A1-14：显式请求具体 Step 7 文件（rel:07_发布物料/<file>.md）时直接读取单文件原文，不折叠回聚合 doc:publish
-  const isExplicitStep7File = target.startsWith("rel:") && normRawRelPath.startsWith("07_");
-  if (!isExplicitStep7File && descriptor.targetKey !== `rel:${normRawRelPath}`) {
+  const isExplicitStep7File = target.startsWith("rel:") && diskRelPath.startsWith("07_");
+  if (!isExplicitStep7File && descriptor.targetKey !== `rel:${normRawRelPath}` && descriptor.targetKey !== `rel:${diskRelPath}`) {
     return peekReviewTarget(session, {
       target: descriptor.targetKey,
       ...(requestedProposalId ? { proposalId: requestedProposalId } : {}),
     });
   }
 
-  const diskText = await readSafeProjectText(projectRoot, rawRelPath);
+  const diskText = await readSafeProjectText(projectRoot, diskRelPath);
   if (diskText === null) {
     return {
       ok: true,

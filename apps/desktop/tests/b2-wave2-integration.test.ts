@@ -18,7 +18,7 @@ import { createHealthCheckFixture } from "./helpers/project-fixture.js";
 
 const FIXTURE_SHOT_DOC = {
   shotId: "shot-001",
-  relPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+  relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
 } as const;
 
 const cleanupQueue: Array<() => Promise<void> | void> = [];

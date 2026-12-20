@@ -1500,8 +1500,11 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
         path.join(realRoot, "00_前期研究"),
         path.join(realRoot, "01_概念策划"),
         path.join(realRoot, "02_世界设定"),
+        path.join(realRoot, "03_分镜与镜头"),
         path.join(realRoot, "03_分镜脚本"),
+        path.join(realRoot, "04_关键帧生成"),
         path.join(realRoot, "04_图片提示词"),
+        path.join(realRoot, "05_视频生成"),
         path.join(realRoot, "05_视频提示词"),
         path.join(realRoot, "06_执行计划"),
         path.join(realRoot, "07_发布物料"),
@@ -1514,7 +1517,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       }
       if (normTarget.startsWith(`${normRoot}${path.sep}`)) {
         const relSegments = path.relative(realRoot, realTarget).split(path.sep).filter(Boolean);
-        if (relSegments.some((seg) => seg.startsWith(".") || seg === "_媒体")) {
+        if (relSegments.some((seg) => seg.startsWith(".") || seg === "_媒体" || seg === "_衔接帧")) {
           return null;
         }
       }

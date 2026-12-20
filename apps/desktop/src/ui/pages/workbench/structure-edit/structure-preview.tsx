@@ -15,7 +15,7 @@ import type { StructureEditorController } from "./use-structure-editor.js";
 type PreviewChange = NonNullable<StructureEditorController["preview"]>["changes"][number];
 
 function parentLabel(nodesById: ReadonlyMap<string, StructureNode>, parentId: string | null): string {
-  if (parentId === null) return "内容根";
+  if (parentId === null) return "分镜与镜头根";
   return nodeLabel(nodesById, parentId);
 }
 

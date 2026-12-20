@@ -9,19 +9,30 @@ import { SettingsWorkspace } from "../../src/ui/pages/steps/settings-workspace.j
 import { installDesktopStub, okBody, resetUiState, routingApiRequest } from "./helpers.js";
 import { expectNoExternalCalls, installZeroExternalProbe, restoreZeroExternalProbe } from "./zero-external.js";
 
-const CHARACTERS = "02_世界设定/角色设定.md";
-const SCENES = "02_世界设定/场景设定.md";
+const OVERVIEW = "02_世界设定/00_设定总表.md";
+const CHARACTERS = "02_世界设定/角色/沈安/00_沈安.md";
+const CHARACTER_B = "02_世界设定/角色/沈安-2/00_沈安-2.md";
+const SCENES = "02_世界设定/场景/云上早市/00_云上早市.md";
+
+const overviewDoc: ProjectDocument = {
+  id: OVERVIEW, title: "世界设定总表", relPath: OVERVIEW,
+  content: [
+    "# 世界设定总表",
+    "",
+    "| 类别 | 名称 | 主文档 |",
+    "| --- | --- | --- |",
+    `| 角色 | 沈安 | \`${CHARACTERS}\` |`,
+    `| 角色 | 沈安 | \`${CHARACTER_B}\` |`,
+    `| 场景 | 云上早市 | \`${SCENES}\` |`,
+    "",
+  ].join("\n"),
+};
 
 const characterDoc: ProjectDocument = {
-  id: CHARACTERS, title: "角色设定", relPath: CHARACTERS,
+  id: CHARACTERS, title: "沈安", relPath: CHARACTERS,
   content: [
-    "# 角色设定",
+    "# 沈安",
     "",
-    "## 角色清单",
-    "| 角色 | 身份 | 主角色 | 三视图引用 |",
-    "| --- | --- | --- | --- |",
-    "",
-    "## 沈安",
     "- ID：chr-aaaaaaaaaaaaaaaaaaaaaaaa",
     "- 核心身份：小镇修伞匠，常在铺口整理伞骨。",
     "- 主角色：是",
@@ -46,25 +57,31 @@ const characterDoc: ProjectDocument = {
     "- 常见服装：浅灰短衫，衣襟潮湿。",
     "- 关键道具：湿伞。",
     "",
-    "## 沈安",
-    "- ID：chr-bbbbbbbbbbbbbbbbbbbbbbbb",
-    "- 核心身份：渡口修伞匠，与铺口修伞匠同名。",
-    "- 主角色：否",
-    "- 三视图引用：@同名乙三视图",
-    "- 说话方式：声音低。",
-    "",
     "## 连续性规则",
     "- 不能随镜头改变的特征：左耳缺角。",
     "",
   ].join("\n"),
 };
 
-const sceneDoc: ProjectDocument = {
-  id: SCENES, title: "场景设定", relPath: SCENES,
+const characterDocB: ProjectDocument = {
+  id: CHARACTER_B, title: "沈安（同名）", relPath: CHARACTER_B,
   content: [
-    "# 场景设定",
+    "# 沈安",
     "",
-    "## 云上早市",
+    "- ID：chr-bbbbbbbbbbbbbbbbbbbbbbbb",
+    "- 核心身份：渡口修伞匠，与铺口修伞匠同名。",
+    "- 主角色：否",
+    "- 三视图引用：@同名乙三视图",
+    "- 说话方式：声音低。",
+    "",
+  ].join("\n"),
+};
+
+const sceneDoc: ProjectDocument = {
+  id: SCENES, title: "云上早市", relPath: SCENES,
+  content: [
+    "# 云上早市",
+    "",
     "- ID：scn-aaaaaaaaaaaaaaaaaaaaaaaa",
     "- 空间位置：镇中心街口。",
     "- 需要场景图：是",
@@ -115,7 +132,7 @@ function install(overrides: { width?: number; draftRevision?: number; review?: S
   const saved: Array<{ path: string; body: unknown }> = [];
   let savedConfig: unknown = null;
   const api = routingApiRequest([
-    { method: "GET", path: /^\/api\/project\/documents\?step=settings/u, respond: () => okBody({ documents: [overrides.characterDoc ?? characterDoc, sceneDoc], warnings: [] }) },
+    { method: "GET", path: /^\/api\/project\/documents\?step=settings/u, respond: () => okBody({ documents: [overviewDoc, overrides.characterDoc ?? characterDoc, characterDocB, sceneDoc], warnings: [] }) },
     { method: "GET", path: "/api/project/storyboard", respond: () => okBody(overrides.review === null ? { scenes: [] } : reviewFixture()) },
     { method: "GET", path: "/api/drafts", respond: () => okBody({ schemaVersion: 1, revision: overrides.draftRevision ?? 0, updatedAt: "", drafts: [] }) },
     { method: "GET", path: /^\/api\/project\/document-content\?/u, respond: () => okBody({ relPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md", content: "# 镜头 001\n\n- 参考资产：@沈安三视图\n" }) },
@@ -357,7 +374,7 @@ describe("第 2 步设定查阅工作区", () => {
     expect(screen.queryByRole("menu", { name: "更多操作" })).toBeNull();
   });
 
-  it("长括号字段名仅在展示层切分且写回保留原键，道具清单总表切换清空左侧选中并显示道具徽章", async () => {
+  it("长括号字段名仅在展示层切分且写回保留原键，道具条目切换清空左侧选中并显示道具徽章且不渲染已退役道具清单总表入口", async () => {
     const parenDoc: ProjectDocument = {
       ...characterDoc,
       content: characterDoc.content
@@ -371,13 +388,13 @@ describe("第 2 步设定查阅工作区", () => {
         ),
     };
     const propDoc: ProjectDocument = {
-      id: "02_世界设定/道具清单.md",
-      title: "道具清单",
-      relPath: "02_世界设定/道具清单.md",
-      content: "| 编号 | 道具名称 |\n| --- | --- |\n| 道具-001 | 铜铃 |\n",
+      id: "02_世界设定/道具/铜铃/00_铜铃.md",
+      title: "铜铃",
+      relPath: "02_世界设定/道具/铜铃/00_铜铃.md",
+      content: "# 铜铃\n\n- ID：prop-aaaaaaaaaaaaaaaaaaaaaaaa\n- 道具概述：檐角旧铜铃。\n- 需要道具图：是\n- 道具图引用：@铜铃参考图\n",
     };
     const api = routingApiRequest([
-      { method: "GET", path: /^\/api\/project\/documents\?step=settings/u, respond: () => okBody({ documents: [parenDoc, sceneDoc, propDoc], warnings: [] }) },
+      { method: "GET", path: /^\/api\/project\/documents\?step=settings/u, respond: () => okBody({ documents: [overviewDoc, parenDoc, characterDocB, sceneDoc, propDoc], warnings: [] }) },
       { method: "GET", path: "/api/project/storyboard", respond: () => okBody(reviewFixture()) },
       { method: "GET", path: "/api/drafts", respond: () => okBody({ schemaVersion: 1, revision: 0, updatedAt: "", drafts: [] }) },
       { method: "POST", path: "/api/project/settings/propose", respond: () => okBody({ id: "prop-1", version: 1, status: "pending", targets: [] }) },
@@ -407,27 +424,30 @@ describe("第 2 步设定查阅工作区", () => {
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     fireEvent.click(screen.getByTestId("settings-discard"));
 
-    // 点击「道具清单总表」时清除原条目选中态，并显示「道具」徽章
+    // 已退役道具清单总表入口不再渲染，总表不误解析为条目；切换 D64 道具实体清除原条目选中态并显示「道具」徽章
+    expect(screen.queryByTestId("settings-prop-inventory-nav")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId(/^settings-entry-/u)).toHaveLength(4);
     const charBtn = screen.getByTestId("settings-entry-chr-aaaaaaaaaaaaaaaaaaaaaaaa");
+    const propBtn = screen.getByTestId("settings-entry-prop-aaaaaaaaaaaaaaaaaaaaaaaa");
     expect(charBtn).toHaveAttribute("data-active", "true");
-    fireEvent.click(screen.getByTestId("settings-prop-inventory-nav"));
-    expect(screen.getByTestId("settings-prop-inventory-nav")).toHaveAttribute("data-active", "true");
+    fireEvent.click(propBtn);
+    expect(propBtn).toHaveAttribute("data-active", "true");
     expect(charBtn).toHaveAttribute("data-active", "false");
     expect(charBtn).not.toHaveClass("is-selected");
     const centerHead = document.querySelector(".set-center > .panel-head");
-    expect(centerHead).toHaveTextContent("道具清单总表");
+    expect(centerHead).toHaveTextContent("铜铃");
     expect(centerHead).toHaveTextContent("道具");
     expect(centerHead).not.toHaveTextContent("人物");
   });
 
   it("窄窗逐个切换 12 个状态，字段随状态变化且返回后焦点回到条目", async () => {
-    const first = characterDoc.content.indexOf("## 沈安");
-    const second = characterDoc.content.indexOf("## 沈安", first + 1);
+    const marker = "## 连续性规则";
+    const insertAt = characterDoc.content.indexOf(marker);
     const extra = Array.from({ length: 9 }, (_, index) => {
       const number = index + 4;
       return `### 状态：状态${number}\n- ID：sta-${String(number).padStart(24, "0")}\n- 外观特征：第${number}种外观。\n- 关键道具：第${number}件道具。\n`;
     }).join("\n");
-    const twelveStates: ProjectDocument = { ...characterDoc, content: characterDoc.content.slice(0, second) + extra + characterDoc.content.slice(second) };
+    const twelveStates: ProjectDocument = { ...characterDoc, content: characterDoc.content.slice(0, insertAt) + extra + "\n" + characterDoc.content.slice(insertAt) };
     install({ width: 600, characterDoc: twelveStates });
     render(<SettingsWorkspace projectRoot="/virtual-project/夹具项目" />);
     await screen.findByTestId("settings-workspace");

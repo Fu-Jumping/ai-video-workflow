@@ -21,7 +21,7 @@
 ## 输入
 
 - Step 1 到 Step 5 的完成态文件
-- 项目正文格式：以内容树 v1（`project.config.yaml` 声明 `formatVersion: 1` 与 `content.format_version: 1`）为规范口径按 `内容/` 核对；仅在接手缺 `content.format_version` 键的历史遗留项目时按旧 03／04／05 目录只读核对（不混读新旧格式）
+- 项目正文格式：以 D64 契约 v1（`project.config.yaml` 声明 `formatVersion: 1` 与 `content.format_version: 1`）为规范口径按 `03_分镜与镜头/`、`04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 核对（不混读新旧格式）
 - 项目映射中的 `production_dir`
 
 ## 输出
@@ -72,7 +72,7 @@ Step 6 技能。负责把前五步产物整理成生产清单和交付清单。
 - Step 5 的平台执行设置是否存在，且是否写清默认视频平台/模型（如 `seedance` / `dreamina`、`Seedance 2.0` / `Seedance 2.5`）、输入方式、时长上限（`platforms.video.max_shot_seconds`）、画幅（`aspect_ratio`）和负面约束
 - `06_执行计划/03_剪映后期剪辑清单.md` 是否已由 `content assemble` 同步更新，所需片名/花字/贴图等后期包装物料是否已归入 `06_执行计划/包装物料/`
 - Step 3 镜头汇总、Step 4 关键帧、Step 5 视频段之间是否存在一对一或明确例外的映射关系
-- 内容树模式下：Step 4／Step 5 执行文件是否能追溯到内容树里唯一的来源文件，`03_分镜脚本/` 下是否只有 `00_内容树索引.md` 索引而没有复制正文
+- D64 模式下：Step 4／Step 5 顶层发片总单（`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`）是否能追溯到 `03_分镜与镜头/` 中唯一的来源文件，且过程媒体直接落在对称三级目录下（无 `_媒体/`）
 - 日志或状态信息是否可追溯
 - 若项目存在高复用人物、空间或器物，是否需要独立的重复主体 / 锚点统筹 / 锁版清单
 - 若存在多人图片或视频执行，执行单里是否已经写清执行人、覆盖范围、预计数量、样张状态、批量放行状态与回传位置
@@ -98,7 +98,7 @@ Step 6 引用项目的 `素材记录/` 表达执行状态，不另造一套平�
 - 展示名可以改，改展示名不改变素材身份、不丢历史
 - 不得把平台完成写成"用户已接受"，也不得把自动化通过写成"内容已验收"
 - 手动下载的素材由 `media ingest` / `media import-batch` 收编、视频进度与积分消耗可用 `media mark-generated` 轻量回写、废弃大文件由 `media prune` 清理；下载状态新增「已清理（未本地保留）」，只表示本地文件已瘦身，元数据、哈希与远端地址仍可追溯
-- 经即梦画布 `dreamina-canvas` 非桌面生成的图片与视频（公开流程见 `workflow/indexes/platform-dreamina-canvas.md`）：执行单须落实「样张先行 + 提交前先经 `node quote`（或退出码 `10`）向用户展示预计积分与上限并获明确同意」；终态 `resource download` 到临时路径后，统一用 `ai-video-workflow media ingest` 收编进对应步骤的 `_媒体/` 与 `素材记录/`（或轻量登记视频进度与积分用 `media mark-generated --credits <积分>`），绝不堆在 `outputs/`，审核与选用仍由人填写。
+- 经即梦画布 `dreamina-canvas` 非桌面生成的图片与视频（公开流程见 `workflow/indexes/platform-dreamina-canvas.md`）：执行单须落实「样张先行 + 提交前先经 `node quote`（或退出码 `10`）向用户展示预计积分与上限并获明确同意」；终态 `resource download` 到临时路径后，统一用 `ai-video-workflow media ingest` 收编进对应对象或对称三级镜头目录（无 `_媒体/`）与 `素材记录/`（或轻量登记视频进度与积分用 `media mark-generated --credits <积分>`），绝不堆在 `outputs/`，审核与选用仍由人填写。
 - 镜头组或短标题改名不改已落盘文件；凭候选冻结目录与组编号前缀定位旧候选，新文件写当前目录且轮次不重排
 
 ### 不负责的内容

@@ -1,4 +1,12 @@
-import { CONTENT_ROOT_DIRECTORY, STEP6_FILES, STEP_DIR_BY_NUMBER, activeWorkflowSteps } from "../constants.js";
+import {
+  CONTENT_ROOT_DIRECTORY,
+  SETTING_OVERVIEW_REL_PATH,
+  STEP4_PROMPT_SHEET_REL_PATH,
+  STEP5_PROMPT_SHEET_REL_PATH,
+  STEP6_FILES,
+  STEP_DIR_BY_NUMBER,
+  activeWorkflowSteps
+} from "../constants.js";
 import { buildContentTree, resolveContentMode } from "../content-tree.js";
 import { readState } from "../libtv/project-binding.js";
 import { readWorkflowProjectConfig } from "../project-root.js";
@@ -102,15 +110,11 @@ export interface McpProjectContext {
   libtv: McpLibtvContext;
   /** 正文读取模式（仅支持 content-tree v1）。 */
   contentMode: "content-tree";
-  /** 内容树相对路径（内容）。 */
+  /** 内容树相对路径（03_分镜与镜头）。 */
   contentRoot: string;
 }
 
 const step6Dir = STEP_DIR_BY_NUMBER[6];
-
-/** 内容树在步骤列表里的归类：它是步骤三的正文，目录却不在 WORKFLOW_STEPS 里。 */
-const CONTENT_TREE_STEP = 3;
-const CONTENT_TREE_STEP_LABEL = "内容树";
 
 function titleFromMarkdown(content: string, fallback: string): string {
   const heading = content.replace(/^\uFEFF/u, "").match(/^#\s+(.+)$/m);
@@ -186,23 +190,20 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
     directory: step.directory
   }));
 
-  // 内容树（内容/）是唯一正文事实源，不在 WORKFLOW_STEPS 里，需单独插入步骤三位置。
   const contentResolution = await resolveContentMode(options.projectRoot);
-  if (contentResolution.supported && contentResolution.mode === "content-tree") {
-    const insertAt = workflowSteps.findIndex((step) => step.step > CONTENT_TREE_STEP);
-    workflowSteps.splice(insertAt < 0 ? workflowSteps.length : insertAt, 0, {
-      step: CONTENT_TREE_STEP,
-      label: CONTENT_TREE_STEP_LABEL,
-      directory: CONTENT_ROOT_DIRECTORY
-    });
-  }
-
+  const isContentTree = contentResolution.supported && contentResolution.mode === "content-tree";
   const graph = await buildShotGraph(options.projectRoot);
   const storyboardsByShot = await readStoryboardsByShot(options.projectRoot);
   const shots: McpShotContext[] = graph.shots
     .filter((shot) => shot.storyboard)
     .map((shot) => {
-      const imagePrompts = shot.imagePrompts.map((file) => file.relPath);
+      const legacyImagePrompts = shot.imagePrompts.map((file) => file.relPath);
+      const imagePrompts = legacyImagePrompts.length > 0
+        ? legacyImagePrompts
+        : isContentTree
+          ? [STEP4_PROMPT_SHEET_REL_PATH]
+          : [];
+      const videoPrompt = shot.videoPrompt?.relPath ?? (isContentTree ? STEP5_PROMPT_SHEET_REL_PATH : "");
       const context: McpShotContext = {
         id: shot.id,
         groupId: shot.groupId ?? "ungrouped",
@@ -211,7 +212,7 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
           storyboard: shot.storyboard?.relPath ?? "",
           imagePrompt: imagePrompts[0] ?? "",
           imagePrompts,
-          videoPrompt: shot.videoPrompt?.relPath ?? "",
+          videoPrompt,
           executionPlan: STEP6_FILES.map((file) => `${step6Dir}/${file}`)
         }
       };
@@ -291,12 +292,12 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
     ],
     editBoundaries: {
       research: "真实资料、来源台账、摘录卡片、主题归纳和创作简报修改写入步骤零前期研究文件。",
-      story: "故事、分镜和画面叙事修改写入内容树（内容/）源文件（步骤三分镜脚本正文唯一事实源），不要手改生成的 03_分镜脚本/00_内容树索引.md；修改后运行 content assemble 刷新汇总与执行文件。",
-      image: "视觉一致性、关键帧和图片提示词修改写入 内容/ 下的对应分镜源文件（必要时核对 02_世界设定/ 参考图），再运行 content assemble 刷新派生的 04_图片提示词/ 执行文件；不要直接手改 04_图片提示词/ 生成文件。",
-      motion: "运动、镜头行为和视频提示词修改写入 内容/ 下的镜头与分镜源文件，再运行 content assemble 刷新派生的 05_视频提示词/ 执行文件；不要直接手改 05_视频提示词/ 生成文件。",
+      story: `故事、分镜和画面叙事修改写入步骤三分镜脚本正文唯一事实源（${CONTENT_ROOT_DIRECTORY}/ 下的镜头与分镜源文件）；修改后运行 content assemble 刷新汇总表、${STEP4_PROMPT_SHEET_REL_PATH} 与 ${STEP5_PROMPT_SHEET_REL_PATH}。`,
+      image: `视觉一致性、关键帧和图片提示词修改写入 ${CONTENT_ROOT_DIRECTORY}/ 下的对应分镜源文件（必要时核对 02_世界设定/<类别>/<对象名>/ 设定与参考图，不要手改只读自动生成的 ${SETTING_OVERVIEW_REL_PATH}），再运行 content assemble 刷新只读总单 ${STEP4_PROMPT_SHEET_REL_PATH}。`,
+      motion: `运动、镜头行为和视频提示词修改写入 ${CONTENT_ROOT_DIRECTORY}/ 下的镜头与分镜源文件，再运行 content assemble 刷新只读总单 ${STEP5_PROMPT_SHEET_REL_PATH}。`,
       execution: "执行组织和生产排期修改写入步骤六执行计划文件。",
       review: "完成正式步骤文件修改并跑通 content assemble 与 verify 后，调用 MCP review_push（或 CLI review push）推送待审批次；收到返修批注时读取 文档/智能体工作区/待返修批注.md。",
-      generated: "不要把 03_分镜脚本/00_内容树索引.md、由 content assemble 派生的 04_图片提示词/ 与 05_视频提示词/ 执行文件、_views/obsidian 下的 Obsidian 投影、IDE 运行镜像、Cherry Studio 的 SOUL/USER/memory 宿主表面或 MCP 资源当作源文件编辑。"
+      generated: `不要把只读自动生成的 ${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}、_views/obsidian 下的 Obsidian 投影、IDE 运行镜像、Cherry Studio 的 SOUL/USER/memory 宿主表面或 MCP 资源当作源文件编辑。`
     },
     viewLayers: {
       obsidian: {

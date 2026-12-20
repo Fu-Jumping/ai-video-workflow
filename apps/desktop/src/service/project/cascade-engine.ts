@@ -8,19 +8,21 @@ import path from "node:path";
 import { z } from "zod";
 
 import { buildContentTree } from "ai-video-workflow/lib/content-tree";
-import { step4FileRelPath, step5FileRelPath } from "ai-video-workflow/lib/content-assemble";
+import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
 import { resolveSafeProjectRelativePath } from "ai-video-workflow/lib/media-records";
+import { listStep2SettingDocuments } from "ai-video-workflow/lib/setting-models";
 
 import { resolveAvwSafePath } from "../persist/avw-paths.js";
 import { isSafeProjectFilePresent } from "../references/library.js";
 import type { ReferenceAdherenceStrength, ReferenceIntentTag } from "../references/types.js";
 import { atomicWriteFile } from "./atomic-write.js";
+import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
+import { filterAssembledTouchedPaths } from "./keyframe-source-sync.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
 
 const MAX_KEYFRAMES = 4;
 const SHOT_OVERRIDES_FILE_NAME = "shot-overrides.json";
 const CASCADE_IMPACTS_FILE_NAME = "cascade-impacts.json";
-const PROMPT_MANUAL_LOCKED_RE = /^<!--\s*avw:auto:hash=[0-9a-f]{64}\s+mode=manual-locked\s+base=[0-9a-f]{64}\s*-->/u;
 
 export type PromptOverrideMode = "inherit" | "override";
 
@@ -37,6 +39,8 @@ export interface PromptReferenceSlot {
   realisticFaceNotice?: boolean;
 }
 
+export type PromptSyncMode = "auto" | "manual-locked";
+
 export interface Step4KeyframeOverride {
   id: string;
   no: string;
@@ -51,6 +55,11 @@ export interface Step4KeyframeOverride {
   leadText?: string;
   visualBody?: string;
   referenceOrder?: PromptReferenceSlot[];
+  syncMode?: PromptSyncMode;
+  manualPrompt?: string;
+  storedBaseSha256?: string;
+  promptSha256?: string;
+  manualUpdatedAt?: string;
 }
 
 export interface SoundSubtitleConstraints {
@@ -70,7 +79,13 @@ export interface Step5VideoOverride {
   leadBinding?: string;
   overviewTask?: string;
   segmentLines?: string[];
+  tailStyle?: string;
   referenceOrder?: PromptReferenceSlot[];
+  syncMode?: PromptSyncMode;
+  manualPrompt?: string;
+  storedBaseSha256?: string;
+  promptSha256?: string;
+  manualUpdatedAt?: string;
 }
 
 export interface ShotPromptOverrideEntry {
@@ -117,6 +132,11 @@ export const step4KeyframeOverrideSchema = z
     leadText: z.string().max(2_000).optional(),
     visualBody: z.string().max(12_000).optional(),
     referenceOrder: z.array(referenceSlotSchema).max(20).optional(),
+    syncMode: z.enum(["auto", "manual-locked"]).optional(),
+    manualPrompt: z.string().max(20_000).optional(),
+    storedBaseSha256: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+    promptSha256: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+    manualUpdatedAt: z.string().max(64).optional(),
   })
   .strict();
 
@@ -139,7 +159,13 @@ export const step5VideoOverrideSchema = z
     leadBinding: z.string().max(4_000).optional(),
     overviewTask: z.string().max(4_000).optional(),
     segmentLines: z.array(z.string().max(4_000)).max(6).optional(),
+    tailStyle: z.string().max(4_000).optional(),
     referenceOrder: z.array(referenceSlotSchema).max(20).optional(),
+    syncMode: z.enum(["auto", "manual-locked"]).optional(),
+    manualPrompt: z.string().max(20_000).optional(),
+    storedBaseSha256: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+    promptSha256: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+    manualUpdatedAt: z.string().max(64).optional(),
   })
   .strict();
 
@@ -525,19 +551,26 @@ export async function computeShotUpstreamSourceHash(projectRoot: string, shotId:
     }
   }
 
-  for (const upstreamDir of ["01_概念策划", "02_世界设定"]) {
-    const dirAbs = resolveSafeProjectRelativePath(projectRoot, upstreamDir);
-    if (dirAbs === null) continue;
-    const names = (await readdir(dirAbs).catch(() => [])).slice().sort((a, b) => a.localeCompare(b));
+  const conceptDirAbs = resolveSafeProjectRelativePath(projectRoot, "01_概念策划");
+  if (conceptDirAbs !== null) {
+    const names = (await readdir(conceptDirAbs).catch(() => [])).slice().sort((a, b) => a.localeCompare(b));
     for (const fileName of names) {
       if (!fileName.endsWith(".md")) continue;
-      const relFile = path.posix.join(upstreamDir, fileName);
+      const relFile = path.posix.join("01_概念策划", fileName);
       const absFile = resolveSafeProjectRelativePath(projectRoot, relFile);
       if (absFile === null) continue;
       const content = await readTextIfPresent(absFile);
       if (content === null) continue;
       hash.update(`upstream:${relFile}:${createHash("sha256").update(content, "utf8").digest("hex")}\n`, "utf8");
     }
+  }
+
+  const settingDocs = (await listStep2SettingDocuments(projectRoot).catch(() => []))
+    .slice()
+    .sort((a, b) => a.relPath.localeCompare(b.relPath));
+  for (const doc of settingDocs) {
+    const relFile = doc.relPath.replace(/\\/gu, "/");
+    hash.update(`upstream:${relFile}:${createHash("sha256").update(doc.content, "utf8").digest("hex")}\n`, "utf8");
   }
 
   try {
@@ -761,13 +794,6 @@ export async function applyCascadeImpact(
 
 /* ------------------------------ Step 4 ↔ Step 5 参考图顺序双向同步 ------------------------------ */
 
-async function isFileManualLocked(absPath: string | null): Promise<boolean> {
-  if (absPath === null) return false;
-  const content = await readTextIfPresent(absPath);
-  if (content === null) return false;
-  return PROMPT_MANUAL_LOCKED_RE.test(content);
-}
-
 export interface SyncReferenceOrderResult {
   shotId: string;
   sourceStep: "step4" | "step5";
@@ -896,10 +922,20 @@ export async function syncShotReferenceOrder(
       },
     });
 
-    const kfMdRel = step4FileRelPath(shot, targetKeyframeId);
-    const vidMdRel = step5FileRelPath(shot);
-    const step4ManualLocked = await isFileManualLocked(resolveSafeProjectRelativePath(projectRoot, kfMdRel));
-    const step5ManualLocked = await isFileManualLocked(resolveSafeProjectRelativePath(projectRoot, vidMdRel));
+    const step4ManualLocked = existingKf?.syncMode === "manual-locked";
+    const step5ManualLocked = existingShot.video?.syncMode === "manual-locked";
+
+    const assembleResult = await assembleContentTree(projectRoot, { force: false }).catch(() => null);
+    if (assembleResult !== null) {
+      const filtered = filterAssembledTouchedPaths({
+        modifiedSourceRelPaths: [],
+        deletedDerivedRelPaths: [],
+        assembleResult,
+      });
+      if (filtered.touchedRelPaths.length > 0) {
+        await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths).catch(() => undefined);
+      }
+    }
 
     const equalVisualReferenceOrder = nextVideoOverride.modeType !== "frames2video";
     return {

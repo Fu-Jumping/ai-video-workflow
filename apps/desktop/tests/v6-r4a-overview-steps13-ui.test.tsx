@@ -53,7 +53,7 @@ function buildStoryboardReviewFixture(overrides: Partial<{ projectRoot: string; 
       {
         sceneId: "scene-001",
         name: "云上早市",
-        overviewRelPath: "内容/场-001/00_场总览.md",
+        overviewRelPath: "03_分镜与镜头/场-001/00_场总览.md",
         shotCount: 1,
         pendingCount: 0,
         groups: [
@@ -61,7 +61,7 @@ function buildStoryboardReviewFixture(overrides: Partial<{ projectRoot: string; 
             groupId: "group-001",
             sceneId: "scene-001",
             name: "开场",
-            overviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md",
+            overviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
             shotCount: 1,
             pendingCount: 0,
             shots: [
@@ -72,11 +72,11 @@ function buildStoryboardReviewFixture(overrides: Partial<{ projectRoot: string; 
                 groupId: "group-001",
                 name: "推门入店",
                 title: "推门入店",
-                summaryRelPath: "内容/场-001/镜头组-001/镜头-002/00_镜头-002.md",
+                summaryRelPath: "03_分镜与镜头/场-001/镜头组-001/镜头-002/00_镜头-002.md",
                 summarySha256: "a".repeat(64),
-                sceneOverviewRelPath: "内容/场-001/00_场总览.md",
+                sceneOverviewRelPath: "03_分镜与镜头/场-001/00_场总览.md",
                 sceneOverviewSha256: "b".repeat(64),
-                groupOverviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md",
+                groupOverviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
                 groupOverviewSha256: "c".repeat(64),
                 status: "complete",
                 introduction: "主角推门进入茶馆。",
@@ -95,7 +95,7 @@ function buildStoryboardReviewFixture(overrides: Partial<{ projectRoot: string; 
                 segments: [
                   {
                     number: 1,
-                    relPath: "内容/场-001/镜头组-001/镜头-002/分镜-01.md",
+                    relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-002/分镜-01.md",
                     sha256: "d".repeat(64),
                     title: "分镜-01",
                     name: "推门",
@@ -144,40 +144,41 @@ afterEach(() => {
 
 describe("Batch 4 Line 4A UI 回归（F-P1-10/13/14/16, F-P2-05/06/07）", () => {
   it("F-P1-10 & F-P2-05: review-peek-client 统一保留 007a 插镜并剥离旧 { document } 导航", () => {
-    expect(parseShotIdFromRelPath("04_图片提示词/场-001/镜头-007a-关键帧-01.md")).toBe("shot-007a");
-    expect(parseShotIdFromRelPath("05_视频提示词/shot-007end.png")).toBe("shot-007");
-    expect(guessPeekTargetFromRelPath("内容/场-001/镜头组-001/镜头-007a/00_镜头-007a.md")).toBe("shot:shot-007a");
-    expect(friendlyObjectLabelFromRelPath("04_图片提示词/场-001/镜头-007a-关键帧-01.md")).toBe("第 7a 镜 · 关键帧 1 图片提示词");
+    expect(parseShotIdFromRelPath("04_关键帧生成/场-001/镜头-007a-关键帧-01.md")).toBe("shot-007a");
+    expect(parseShotIdFromRelPath("05_视频生成/shot-007end.png")).toBe("shot-007");
+    expect(guessPeekTargetFromRelPath("03_分镜与镜头/场-001/镜头组-001/镜头-007a/00_镜头-007a.md")).toBe("shot:shot-007a");
+    expect(friendlyObjectLabelFromRelPath("04_关键帧生成/场-001/镜头-007a-关键帧-01.md")).toBe("第 7a 镜 · 关键帧 1 图片提示词");
     expect(sanitizeForCreatorView("修改 shot-007a 的关键帧")).toBe("修改 第 7a 镜 的关键帧");
 
-    navigateForProjectRef("02_世界设定/道具清单.md");
+    navigateForProjectRef("02_世界设定/00_设定总表.md");
     expect(window.location.hash).toBe("#/settings");
-    expect(consumeSettingEntityHandoff()).toBe("prop-inventory");
+    expect(consumeSettingEntityHandoff()).toBeNull();
 
     navigateForProjectRef("01_概念策划/剧本.md");
     expect(window.location.hash).toBe("#/planning");
   });
 
-  it("F-P1-13: 切到道具清单总表时右栏与「…」菜单隔离上一个实体，看原文指向 道具清单.md", async () => {
+  it("F-P1-13: D64 单实体一目录架构下不再渲染旧道具清单总表，看原文指向单实体 00_沈安.md", async () => {
     setOpenSummary(SUMMARY_FIXTURE);
     const wsPayload = {
       projectRoot: SUMMARY_FIXTURE.projectRoot,
+      overviewRelPath: "02_世界设定/00_设定总表.md",
       groups: [
         {
           category: "character",
           label: "角色",
-          relPath: "02_世界设定/角色设定.md",
+          relPath: "02_世界设定/角色",
           entities: [
             {
               entityId: CHR_ID,
               category: "character",
               name: "沈安",
-              relPath: "02_世界设定/角色设定.md",
-              startLine: 5,
-              endLine: 10,
+              relPath: "02_世界设定/角色/沈安/00_沈安.md",
+              startLine: 1,
+              endLine: 6,
               fileSha256: "a".repeat(64),
               sectionSha256: "b".repeat(64),
-              fields: [{ label: "核心身份", value: "茶馆掌柜", line: 7 }],
+              fields: [{ label: "核心身份", value: "茶馆掌柜", line: 3 }],
               overview: "茶馆掌柜",
               basePrompt: "中式木质茶馆内的青年掌柜",
               referenceToken: "@沈安三视图",
@@ -188,18 +189,14 @@ describe("Batch 4 Line 4A UI 回归（F-P1-10/13/14/16, F-P2-05/06/07）", () =>
             },
           ],
         },
-        { category: "scene", label: "场景", relPath: "02_世界设定/场景设定.md", entities: [] },
-        { category: "prop", label: "道具", relPath: "02_世界设定/道具清单.md", entities: [] },
-        { category: "style", label: "风格", relPath: "02_世界设定/风格规范.md", entities: [] },
+        { category: "scene", label: "场景", relPath: "02_世界设定/场景", entities: [] },
+        { category: "prop", label: "道具", relPath: "02_世界设定/道具", entities: [] },
+        { category: "style", label: "风格", relPath: "02_世界设定/风格", entities: [] },
       ],
       documents: [
-        { relPath: "02_世界设定/角色设定.md", title: "角色设定", content: "# 角色设定\n\n## 沈安\n", sha256: "a".repeat(64), defaultCategory: "character" },
-        { relPath: "02_世界设定/道具清单.md", title: "道具清单", content: "# 道具清单原文\n\n| 道具-001 | 青瓷茶壶 |\n", sha256: "c".repeat(64), defaultCategory: "prop" },
+        { relPath: "02_世界设定/00_设定总表.md", title: "设定总表", content: "# 设定总表\n", sha256: "c".repeat(64), defaultCategory: null },
+        { relPath: "02_世界设定/角色/沈安/00_沈安.md", title: "沈安", content: "# 沈安\n- 核心身份：茶馆掌柜\n", sha256: "a".repeat(64), defaultCategory: "character" },
       ],
-      propInventory: {
-        relPath: "02_世界设定/道具清单.md",
-        rows: [{ code: "道具-001", name: "青瓷茶壶", owner: "沈安", needsImage: "是", referenceToken: "@青瓷茶壶道具图", appearance: "青瓷温润质感", imageRelPath: "", avoidTerms: "" }],
-      },
       entityCount: 1,
       variantCount: 0,
       warnings: [],
@@ -218,20 +215,13 @@ describe("Batch 4 Line 4A UI 回归（F-P1-10/13/14/16, F-P2-05/06/07）", () =>
     render(<SettingsWorkspace projectRoot={SUMMARY_FIXTURE.projectRoot} />);
     await screen.findByTestId(`settings-entry-${CHR_ID}`);
     expect(screen.getByText("人物基底图")).toBeInTheDocument();
-
-    await user.click(screen.getByTestId("settings-prop-inventory-nav"));
-    expect(await screen.findByTestId("settings-prop-inventory-view")).toBeInTheDocument();
-    expect(await screen.findByTestId("settings-prop-inventory-inspector")).toBeInTheDocument();
-    expect(screen.queryByText("人物基底图")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("settings-prop-inventory-nav")).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId("settings-more-toggle"));
-    expect(screen.queryByTestId("settings-rename-open")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("settings-pin")).not.toBeInTheDocument();
-
     await user.click(screen.getByTestId("settings-source"));
     const sourceDialog = await screen.findByTestId("settings-source-dialog");
-    expect(sourceDialog).toHaveTextContent("道具清单原文");
-    expect(sourceDialog).not.toHaveTextContent("沈安");
+    expect(sourceDialog).toHaveTextContent("茶馆掌柜");
+    expect(sourceDialog).toHaveTextContent("沈安");
   });
 
   it("F-P1-14 & F-P1-16: 保存项目配置广播事件刷新已挂载分镜上限；Step 3 跳转 Step 4/5 携带 shot 参数", async () => {

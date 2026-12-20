@@ -297,7 +297,16 @@ describe("createProjectAt —— 空文件夹初始化", () => {
     expect(existsSync(path.join(target, "project.config.yaml"))).toBe(true);
     expect(existsSync(path.join(target, "01_概念策划", "故事内核.md"))).toBe(true);
     expect(existsSync(path.join(target, "07_发布物料"))).toBe(true);
-    expect(existsSync(path.join(target, "内容", "00_镜头总表.md"))).toBe(true);
+    expect(existsSync(path.join(target, "02_世界设定", "00_设定总表.md"))).toBe(true);
+    expect(existsSync(path.join(target, "03_分镜与镜头", "00_镜头总表.md"))).toBe(true);
+    expect(existsSync(path.join(target, "03_分镜与镜头", "01_分镜总表.md"))).toBe(true);
+    expect(existsSync(path.join(target, "04_关键帧生成", "00_图片发片提示词总单.md"))).toBe(true);
+    expect(existsSync(path.join(target, "05_视频生成", "00_视频发片提示词总单.md"))).toBe(true);
+    expect(existsSync(path.join(target, "05_视频生成", "_衔接帧"))).toBe(true);
+    expect(existsSync(path.join(target, "内容"))).toBe(false);
+    expect(existsSync(path.join(target, "03_分镜脚本"))).toBe(false);
+    expect(existsSync(path.join(target, "04_图片提示词"))).toBe(false);
+    expect(existsSync(path.join(target, "05_视频提示词"))).toBe(false);
     expect(existsSync(path.join(target, ".codex", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"))).toBe(true);
     // 项目名取自所选文件夹名，与现有打开流程的 basename 口径一致。
     const opened = await openProject(target);

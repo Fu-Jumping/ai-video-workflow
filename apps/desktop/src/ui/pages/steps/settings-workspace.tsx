@@ -45,7 +45,6 @@ import {
   type SettingConflictDetails,
   type Step2EntityMediaCandidate,
   type Step2LinkedShotSummary,
-  type Step2PropInventoryRow,
   type Step2SettingsWorkspaceView,
   type Step2WorkspaceEntity,
   type Step2WorkspaceVariant,
@@ -64,10 +63,7 @@ type AssetStatus = "ready" | "missing" | "unbound";
 type ExtendedSettingMediaKind = "foundation" | "state" | "scene-foundation" | "angle" | "prop" | "style";
 type ExtendedSettingMediaChainView = Omit<SettingMediaChainView, "kind"> & { kind: ExtendedSettingMediaKind };
 type EntitySourceMode = "live" | "fallback-documents";
-type SettingsSelection =
-  | { kind: "entity"; entityId: string }
-  | { kind: "prop-inventory" }
-  | null;
+type SettingsSelection = { kind: "entity"; entityId: string } | null;
 
 interface SettingField {
   label: string;
@@ -148,6 +144,12 @@ interface SettingRenamePreviewData {
   newName: string;
   totalReplacements: number;
   skippedAutoMatches: number;
+  dirRename?: {
+    fromDirRel: string;
+    toDirRel: string;
+    fromFileRel: string;
+    toFileRel: string;
+  };
   files: Array<{
     relPath: string;
     beforeSha256: string;
@@ -195,42 +197,25 @@ function fieldValue(fields: readonly SettingField[], label: string): string {
 }
 
 function friendlyDocLabel(relPath: string): string {
-  if (relPath.includes("角色设定")) return "角色设定文档";
-  if (relPath.includes("场景设定")) return "场景设定文档";
-  if (relPath.includes("道具清单")) return "道具清单总表";
-  if (relPath.includes("道具设定")) return "道具设定文档";
-  if (relPath.includes("风格设定")) return "风格设定文档";
-  if (relPath.includes("剧本")) return "故事剧本";
-  if (relPath.includes("04_图片提示词")) return "第 4 步关键帧提示词";
-  if (relPath.includes("05_视频提示词")) return "第 5 步视频提示词";
-  const seg = relPath.split("/").pop() ?? relPath;
-  return seg.replace(/\.md$/iu, "") || "相关文稿";
-}
-
-function parsePropInventoryMarkdownRows(content: string): Step2PropInventoryRow[] {
-  const rows: Step2PropInventoryRow[] = [];
-  let headerSeen = false;
-  for (const rawLine of content.replace(/\r\n/gu, "\n").split("\n")) {
-    const line = rawLine.trim();
-    if (!line.startsWith("|")) {
-      headerSeen = false;
-      continue;
-    }
-    const cells = line
-      .slice(1, line.endsWith("|") ? -1 : undefined)
-      .split("|")
-      .map((cell) => cell.trim().replace(/^`|`$/gu, ""));
-    if (cells.length < 2) continue;
-    if (cells.every((cell) => /^:?-{2,}:?$/u.test(cell))) {
-      headerSeen = true;
-      continue;
-    }
-    if (!headerSeen) continue;
-    const [code = "", name = "", owner = "", needsImage = "", referenceToken = "", appearance = "", imageRelPath = "", avoidTerms = ""] = cells;
-    if (!code && !name) continue;
-    rows.push({ code, name, owner, needsImage, referenceToken, appearance, imageRelPath, avoidTerms });
+  const norm = relPath.replace(/\\/gu, "/");
+  if (norm === ".avw/shot-overrides.json") return "单镜微调配置";
+  if (norm === "02_世界设定/00_设定总表.md") return "世界设定总表";
+  const entityDocMatch = norm.match(/^02_世界设定\/(角色|场景|道具|风格)\/([^/]+)\/00_[^/]+\.md$/u);
+  if (entityDocMatch) return `${entityDocMatch[1]} · ${entityDocMatch[2]}`;
+  const entityAnyMatch = norm.match(/^02_世界设定\/(角色|场景|道具|风格)\/([^/]+)\//u);
+  if (entityAnyMatch) return `${entityAnyMatch[1]} · ${entityAnyMatch[2]}`;
+  if (norm === "04_关键帧生成/00_图片发片提示词总单.md") return "图片发片提示词总单";
+  if (norm.startsWith("04_关键帧生成/")) return "第 4 步关键帧生成";
+  if (norm === "05_视频生成/00_视频发片提示词总单.md") return "视频发片提示词总单";
+  if (norm.startsWith("05_视频生成/")) return "第 5 步视频生成";
+  if (norm.startsWith("03_分镜与镜头/")) {
+    const seg = norm.split("/").pop() ?? norm;
+    const cleaned = seg.replace(/\.md$/iu, "").replace(/^\d+_/u, "");
+    return cleaned ? `分镜与镜头 · ${cleaned}` : "分镜与镜头文档";
   }
-  return rows;
+  if (norm.includes("剧本")) return "故事剧本";
+  const seg = norm.split("/").pop() ?? norm;
+  return seg.replace(/\.md$/iu, "") || "相关文稿";
 }
 
 function mediaKeyOf(kind: ExtendedSettingMediaKind, id: string): string {
@@ -724,7 +709,6 @@ export function SettingsWorkspace({
   const [asset, setAsset] = useState<SettingsAssetFilter>(memory.asset);
   const [query, setQuery] = useState(memory.query);
   const [selection, setSelection] = useState<SettingsSelection>(() => (memory.entryId ? { kind: "entity", entityId: memory.entryId } : null));
-  const propInventoryOpen = selection?.kind === "prop-inventory";
   const currentId = selection?.kind === "entity" ? selection.entityId : null;
   const [stateByEntry, setStateByEntry] = useState<Record<string, string>>({ ...memory.stateIdByEntry });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ ...memory.expanded });
@@ -905,18 +889,24 @@ export function SettingsWorkspace({
         }
         nextDocuments = [...docByRel.values()];
         nextWarnings = [...(documentsView.warnings ?? [])];
-        const parsed = nextDocuments.map((doc) => {
-          const hint: Category | undefined = doc.relPath.includes("场景")
-            ? "scene"
-            : doc.relPath.includes("道具")
-              ? "prop"
-              : doc.relPath.includes("风格")
-                ? "style"
-                : doc.relPath.includes("角色")
-                  ? "character"
-                  : undefined;
-          return parseSettingDocument(doc, hint);
-        });
+        const parsed = nextDocuments
+          .filter((doc) => doc.relPath.replace(/\\/gu, "/") !== "02_世界设定/00_设定总表.md")
+          .map((doc) => {
+            const normPath = doc.relPath.replace(/\\/gu, "/");
+            const dirCatMatch = normPath.match(/^02_世界设定\/(角色|场景|道具|风格)\//u);
+            const dirCat = dirCatMatch?.[1];
+            const hint: Category | undefined =
+              dirCat === "场景"
+                ? "scene"
+                : dirCat === "道具"
+                  ? "prop"
+                  : dirCat === "风格"
+                    ? "style"
+                    : dirCat === "角色"
+                      ? "character"
+                      : undefined;
+            return parseSettingDocument(doc, hint);
+          });
         for (const item of parsed) nextWarnings.push(...item.issues);
         nextEntries = parsed.flatMap((item) => item.entries).map((entry) => {
           const image = entry.token === null ? entry.image : evidence.images.get(entry.token) ?? entry.image;
@@ -965,43 +955,39 @@ export function SettingsWorkspace({
       setHydratedStashKey(stashKey);
 
       const handoffId = preferredEntityId ?? consumeSettingEntityHandoff() ?? consumePendingRefJump();
-      if (handoffId === "prop-inventory") {
-        setSelection({ kind: "prop-inventory" });
-      } else {
-        let selectedEntryId: string | null = null;
-        let selectedVariantId: string | null = null;
-        if (handoffId) {
-          const directMatch = nextEntries.find((item) => item.id === handoffId);
-          if (directMatch) {
-            selectedEntryId = directMatch.id;
-          } else {
-            const parentMatch = nextEntries.find((item) => item.states.some((st) => st.id === handoffId));
-            if (parentMatch) {
-              selectedEntryId = parentMatch.id;
-              selectedVariantId = handoffId;
-            }
+      let selectedEntryId: string | null = null;
+      let selectedVariantId: string | null = null;
+      if (handoffId) {
+        const directMatch = nextEntries.find((item) => item.id === handoffId);
+        if (directMatch) {
+          selectedEntryId = directMatch.id;
+        } else {
+          const parentMatch = nextEntries.find((item) => item.states.some((st) => st.id === handoffId));
+          if (parentMatch) {
+            selectedEntryId = parentMatch.id;
+            selectedVariantId = handoffId;
           }
         }
-        const nextCurrent = selectedEntryId ?? (nextEntries.some((item) => item.id === memory.entryId) ? memory.entryId : nextEntries[0]?.id ?? null);
-        setSelection(nextCurrent !== null ? { kind: "entity", entityId: nextCurrent } : null);
-        if (selectedVariantId && selectedEntryId) {
-          setStateByEntry((prev) => ({ ...prev, [selectedEntryId]: selectedVariantId! }));
-        } else if (nextCurrent) {
-          const targetEntry = nextEntries.find((item) => item.id === nextCurrent);
-          if (targetEntry && targetEntry.states.length > 0 && memory.stateIdByEntry[nextCurrent] === undefined) {
-            setStateByEntry((prev) => ({ ...prev, [nextCurrent]: targetEntry.states[0]!.id }));
-          }
+      }
+      const nextCurrent = selectedEntryId ?? (nextEntries.some((item) => item.id === memory.entryId) ? memory.entryId : nextEntries[0]?.id ?? null);
+      setSelection(nextCurrent !== null ? { kind: "entity", entityId: nextCurrent } : null);
+      if (selectedVariantId && selectedEntryId) {
+        setStateByEntry((prev) => ({ ...prev, [selectedEntryId]: selectedVariantId! }));
+      } else if (nextCurrent) {
+        const targetEntry = nextEntries.find((item) => item.id === nextCurrent);
+        if (targetEntry && targetEntry.states.length > 0 && memory.stateIdByEntry[nextCurrent] === undefined) {
+          setStateByEntry((prev) => ({ ...prev, [nextCurrent]: targetEntry.states[0]!.id }));
         }
-        if (handoffId && (selectedEntryId !== null || selectedVariantId !== null)) {
-          if (selectedEntryId) {
-            setExpanded((prev) => ({ ...prev, [selectedEntryId!]: true }));
-          }
-          if (narrowRef.current) {
-            setDrilled(true);
-            setLeftDrawer(false);
-          }
-          triggerTargetPulse(handoffId);
+      }
+      if (handoffId && (selectedEntryId !== null || selectedVariantId !== null)) {
+        if (selectedEntryId) {
+          setExpanded((prev) => ({ ...prev, [selectedEntryId!]: true }));
         }
+        if (narrowRef.current) {
+          setDrilled(true);
+          setLeftDrawer(false);
+        }
+        triggerTargetPulse(handoffId);
       }
     } catch (error: unknown) {
       if (loadSeqRef.current !== seq || rootRef.current !== requestedRoot) return;
@@ -1065,14 +1051,6 @@ export function SettingsWorkspace({
     const consumeHandoff = () => {
       const targetId = consumeSettingEntityHandoff() ?? consumePendingRefJump();
       if (!targetId || view === null) return;
-      if (targetId === "prop-inventory") {
-        setSelection({ kind: "prop-inventory" });
-        if (narrowRef.current) {
-          setDrilled(true);
-          setLeftDrawer(false);
-        }
-        return;
-      }
       const direct = view.entries.find((e) => e.id === targetId);
       const parent = direct ?? view.entries.find((e) => e.states.some((st) => st.id === targetId));
       if (!parent) return;
@@ -1194,19 +1172,9 @@ export function SettingsWorkspace({
     }));
   }, [visible]);
 
-  const propInventoryDoc = useMemo(
-    () => (view?.documents ?? []).find((doc) => doc.relPath === "02_世界设定/道具清单.md") ?? null,
-    [view?.documents],
-  );
-  const propInventoryRows = useMemo((): Step2PropInventoryRow[] => {
-    if (workspaceView?.propInventory) return workspaceView.propInventory.rows;
-    if (propInventoryDoc) return parsePropInventoryMarkdownRows(propInventoryDoc.content);
-    return [];
-  }, [workspaceView?.propInventory, propInventoryDoc]);
-
   const current = useMemo(
-    () => (propInventoryOpen ? null : entries.find((entry) => entry.id === currentId) ?? visible[0] ?? entries[0] ?? null),
-    [propInventoryOpen, entries, visible, currentId],
+    () => entries.find((entry) => entry.id === currentId) ?? visible[0] ?? entries[0] ?? null,
+    [entries, visible, currentId],
   );
   const currentBaseline = useMemo(
     () => (current === null || view === null ? null : view.entries.find((entry) => entry.id === current.id) ?? null),
@@ -1469,7 +1437,7 @@ export function SettingsWorkspace({
       }
       afterProceed?.();
     };
-    if (entry.id === currentId && !propInventoryOpen) { proceed(); return; }
+    if (entry.id === currentId) { proceed(); return; }
     requestSwitch(proceed);
   }
 
@@ -2078,19 +2046,7 @@ export function SettingsWorkspace({
   }
 
   function openSource(trigger: HTMLElement | null): void {
-    if (view === null) return;
-    if (propInventoryOpen && propInventoryDoc !== null) {
-      sourceTriggerRef.current = trigger;
-      setSource({
-        title: "道具清单总表",
-        relPath: propInventoryDoc.relPath,
-        content: propInventoryDoc.content,
-        focus: "道具总表",
-        trigger,
-      });
-      return;
-    }
-    if (current === null) return;
+    if (view === null || current === null) return;
     const doc = view.documents.find((item) => item.relPath === current.relPath);
     if (!doc) return;
     sourceTriggerRef.current = trigger;
@@ -2131,7 +2087,7 @@ export function SettingsWorkspace({
         </div>
       ) : loadError !== null ? (
         <div className="p-6 text-body-sm text-destructive" role="alert">{loadError}</div>
-      ) : view === null || (entries.length === 0 && propInventoryDoc === null) ? (
+      ) : view === null || (entries.length === 0 && view.documents.length === 0) ? (
         <div className="set-root" data-testid="settings-workspace">
           <div className="ws-toolbar set-toolbar">
             <div className="ws-toolbar-left">
@@ -2441,7 +2397,7 @@ export function SettingsWorkspace({
                         安全改名
                       </button>
                     )}
-                    {(current !== null || (propInventoryOpen && propInventoryDoc !== null)) && (
+                    {current !== null && (
                       <button
                         type="button"
                         role="menuitem"
@@ -2653,39 +2609,12 @@ export function SettingsWorkspace({
                               )}
                             </div>
                             <div className="tree-children" data-collapsed={collapsed ? "true" : "false"}>
-                              {group.category === "prop" && propInventoryDoc !== null && (category === "all" || category === "prop") && (needle.length === 0 || "道具清单总表 一图一标记 结构化登记表".includes(needle) || propInventoryRows.some((row) => `${row.code} ${row.name} ${row.owner} ${row.referenceToken} ${row.appearance}`.toLowerCase().includes(needle))) && (
-                                <button
-                                  type="button"
-                                  data-testid="settings-prop-inventory-nav"
-                                  data-active={propInventoryOpen ? "true" : "false"}
-                                  className={cn("tree-row set-entry-row mb-1", propInventoryOpen && "is-selected")}
-                                  onClick={() => {
-                                    requestSwitch(() => {
-                                      if (mode === "document") setMode("review");
-                                      setSelection({ kind: "prop-inventory" });
-                                      applyMemory({ entryId: null });
-                                      if (narrowRef.current) {
-                                        setDrilled(true);
-                                        setLeftDrawer(false);
-                                      }
-                                    });
-                                  }}
-                                >
-                                  <span className="set-entry-main">
-                                    <span className="wb-tree-title">道具清单总表</span>
-                                    <span className="set-entry-overview">一图一标记</span>
-                                  </span>
-                                  <span className="wb-tree-meta-group">
-                                    <span className="wb-tree-meta m3-sans-num">{propInventoryRows.length}</span>
-                                  </span>
-                                </button>
-                              )}
                               {group.entries.length === 0 ? (
                                 <p className="set-empty">暂无</p>
                               ) : (
                                 <div className="set-entry-list" role="group" aria-label={`${group.label}列表`}>
                                   {group.entries.map((entry) => {
-                                    const selected = !propInventoryOpen && current?.id === entry.id;
+                                    const selected = current?.id === entry.id;
                                     const isExpanded = expanded[entry.id] ?? selected;
                                     const isPulsing = pendingHighlightId === entry.id;
                                     return (
@@ -2795,15 +2724,13 @@ export function SettingsWorkspace({
                   <h2 className="panel-head__title">
                     {mode === "document"
                       ? "设定原文"
-                      : propInventoryOpen
-                        ? "道具清单总表"
-                        : current === null
-                          ? "设定"
-                          : current.name}
+                      : current === null
+                        ? "设定"
+                        : current.name}
                   </h2>
                   <div className="m3-inline-actions">
-                    {mode === "review" && (propInventoryOpen || current !== null) && (
-                      <span className="status-chip">{propInventoryOpen ? "道具" : CATEGORY_META[current!.category].label}</span>
+                    {mode === "review" && current !== null && (
+                      <span className="status-chip">{CATEGORY_META[current.category].label}</span>
                     )}
                     {narrow && (
                       <Button type="button" size="sm" variant="outline" onClick={backToList} data-testid="settings-back">
@@ -2828,51 +2755,6 @@ export function SettingsWorkspace({
                           </article>
                         </section>
                       ))}
-                    </div>
-                  ) : (propInventoryOpen || current === null) && propInventoryDoc !== null ? (
-                    <div className="set-prop-inventory" data-testid="settings-prop-inventory-view">
-                      <div className="set-doc-head">
-                        <div>
-                          <h2 className="set-doc-title">道具清单总表</h2>
-                        </div>
-                        <Button type="button" size="sm" variant="outline" onClick={() => nextMode("document")}>
-                          原文
-                        </Button>
-                      </div>
-                      {propInventoryRows.length > 0 ? (
-                        <div className="set-prop-table-wrap">
-                          <table className="set-prop-table" data-testid="settings-prop-inventory-table">
-                            <thead>
-                              <tr>
-                                <th>编号</th>
-                                <th>道具名称</th>
-                                <th>所属角色 / 场景</th>
-                                <th>需要道具图</th>
-                                <th>引用标记</th>
-                                <th>绑定层外观</th>
-                                <th>画面中必须避免</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {propInventoryRows.map((row, idx) => (
-                                <tr key={`${row.code}-${row.name}-${idx}`}>
-                                  <td className="m3-sans-num">{row.code || "—"}</td>
-                                  <td><strong>{row.name || "—"}</strong></td>
-                                  <td>{row.owner || "—"}</td>
-                                  <td>{row.needsImage || "—"}</td>
-                                  <td>{row.referenceToken ? <code>{row.referenceToken}</code> : "—"}</td>
-                                  <td>{row.appearance || "—"}</td>
-                                  <td>{row.avoidTerms || "—"}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      ) : (
-                        <article className="document-prose">
-                          <MarkdownView content={propInventoryDoc.content} />
-                        </article>
-                      )}
                     </div>
                   ) : current === null ? (
                     <div className="set-center-empty">
@@ -3208,11 +3090,7 @@ export function SettingsWorkspace({
                   </div>
                 </div>
                 <div className="panel-body set-inspector">
-                  {propInventoryOpen ? (
-                    <p className="set-empty" data-testid="settings-prop-inventory-inspector">
-                      选择左侧道具可单独生图定妆
-                    </p>
-                  ) : current === null ? (
+                  {current === null ? (
                     <p className="set-empty">未选择条目</p>
                   ) : (
                     <>
@@ -3643,6 +3521,27 @@ export function SettingsWorkspace({
                   涉及 {renameDialog.preview.files.length} 个文件、{renameDialog.preview.totalReplacements} 处替换
                   {renameDialog.preview.skippedAutoMatches > 0 ? `，跳过同名 ${renameDialog.preview.skippedAutoMatches} 处` : ""}
                 </p>
+                {renameDialog.preview.dirRename &&
+                  (renameDialog.preview.dirRename.fromDirRel !== renameDialog.preview.dirRename.toDirRel ||
+                    renameDialog.preview.dirRename.fromFileRel !== renameDialog.preview.dirRename.toFileRel) && (
+                    <div
+                      className="rounded-md bg-[var(--wb-panel)] p-2 text-[12px]"
+                      data-testid="settings-rename-dir-preview"
+                    >
+                      <div className="font-medium">
+                        目录更名：{renameDialog.preview.dirRename.fromDirRel.split("/").pop() ?? renameDialog.preview.dirRename.fromDirRel}
+                        {" → "}
+                        {renameDialog.preview.dirRename.toDirRel.split("/").pop() ?? renameDialog.preview.dirRename.toDirRel}
+                      </div>
+                      <details className="mt-1 text-[11px] text-ink-muted">
+                        <summary className="cursor-pointer">目录路径</summary>
+                        <div>原目录：<code>{renameDialog.preview.dirRename.fromDirRel}</code></div>
+                        <div>新目录：<code>{renameDialog.preview.dirRename.toDirRel}</code></div>
+                        <div>原主档：<code>{renameDialog.preview.dirRename.fromFileRel}</code></div>
+                        <div>新主档：<code>{renameDialog.preview.dirRename.toFileRel}</code></div>
+                      </details>
+                    </div>
+                  )}
                 <div className="max-h-52 space-y-2 overflow-y-auto">
                   {renameDialog.preview.files.map((file) => (
                     <div key={file.relPath} className="rounded-md bg-[var(--wb-panel)] p-2 text-[12px]">

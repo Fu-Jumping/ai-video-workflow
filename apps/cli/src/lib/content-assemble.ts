@@ -7,11 +7,13 @@ import {
   CONTENT_BLOCK_NAMES,
   CONTENT_INDEX_FILE,
   CONTENT_ROOT_DIRECTORY,
-  CONTENT_SHOT_OVERVIEW_FILE,
-  CONTENT_STORYBOARD_OVERVIEW_FILE,
   PLATFORM_DISPLAY_NAMES,
-  SCENE_OVERVIEW_FILE,
-  SHOT_GROUP_OVERVIEW_FILE,
+  SETTING_CATEGORY_DIRS,
+  SETTING_CATEGORY_DIR_NAMES,
+  SETTING_OVERVIEW_FILE,
+  SETTING_OVERVIEW_REL_PATH,
+  STEP4_PROMPT_SHEET_REL_PATH,
+  STEP5_PROMPT_SHEET_REL_PATH,
   STEP_DIR_BY_NUMBER,
   TRANSITION_FRAMES_DIR,
   effectiveKeyframeMode
@@ -41,6 +43,7 @@ import {
 import { extractEdlEntries, renderJianyingEdlMarkdown, step6EdlRelPath } from "./jianying-edl.js";
 import { primaryMediaCandidate } from "./media-human-state.js";
 import {
+  deriveProcessMediaDirectory,
   describeMediaCandidateState,
   listMediaRecords,
   mediaIdentityCanonicalKey,
@@ -54,6 +57,7 @@ import {
 } from "./media-records.js";
 import { readProjectConfig } from "./project-config.js";
 import {
+  declaredReferenceAssetTokens,
   extractBoundReferenceAssetsWithEntityRefs,
   extractDeclaredTokenFileLinks,
   extractDeclaredTokenPendingNotes,
@@ -62,19 +66,25 @@ import {
   unwrapInlineCodeAtTokens,
   type ReferenceAssetToken
 } from "./reference-assets.js";
+import {
+  listStep2SettingDocuments,
+  parseSettingDocument,
+  type TopLevelSettingKind
+} from "./setting-models.js";
 import type {
   CanvasExecutionCard,
   ContentMode,
   KeyframeMode,
   MediaVariantEntry,
   Platform,
+  ProjectConfig,
   ShotNegativeConstraints,
   VerificationIssue
 } from "./types.js";
 import { parseYaml } from "./yaml.js";
 
 /* ------------------------------------------------------------------ *
- * 内容树整理：总表、场／组总览、镜头汇总、04／05 完整执行文件、内容树索引
+ * 内容树整理：总表、场／组总览、镜头汇总、02 设定总表、04／05 发片提示词总单、06 剪映清单
  *
  * 约定：
  * - 自动区块内部第一行是哈希注释，用于判断「自动内容有没有被人手改过」；
@@ -648,10 +658,122 @@ function registerTokenPathWithAlias(map: Map<string, string>, token: string, med
   }
 }
 
+function extractAvoidFromSectionBody(
+  sectionBody: string,
+  declaredInSection: ReadonlySet<string>,
+  tokenFilePaths: ReadonlyMap<string, string>,
+  targetMap: Map<string, string[]>
+): void {
+  if (declaredInSection.size === 0) return;
+  const lines = sectionBody.split(/\r?\n/u);
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+    const line = lines[lineIdx]!;
+    const avoidMatch = line.match(
+      /^\s*[-*]\s*\*{0,2}(画面中必须避免的内容|必须避免|禁止项|重要纠偏|禁止变化)(?:\s*(?:（[^）]*）|\([^)]*\)))?(\s*&[^：:]+)?\*{0,2}\s*[：:]\s*(.*)$/u
+    );
+    if (!avoidMatch) continue;
+    const fieldLabel = avoidMatch[1] ?? "";
+    const hasExtraSuffix = Boolean(avoidMatch[2]?.trim());
+    const isStrictAvoidList =
+      !hasExtraSuffix && (fieldLabel === "画面中必须避免的内容" || fieldLabel === "必须避免" || fieldLabel === "禁止项");
+    const inlineTail = (avoidMatch[3] ?? "").trim();
+    const collectedInline =
+      inlineTail.length > 0
+        ? isStrictAvoidList
+          ? extractAvoidListItems(inlineTail)
+          : extractProhibitiveClauses(inlineTail)
+        : [];
+
+    // 读取紧邻缩进子项：严禁把加粗小标题/元标签或无禁止词的正向说明收入负面约束
+    const baseIndent = line.search(/\S/u);
+    for (let subIdx = lineIdx + 1; subIdx < lines.length; subIdx += 1) {
+      const subLine = lines[subIdx]!;
+      if (subLine.trim().length === 0) break;
+      const subIndent = subLine.search(/\S/u);
+      if (subIndent <= baseIndent) break;
+      const bulletText = subLine.replace(/^\s*[-*]\s*/u, "").trim();
+      if (!bulletText) continue;
+
+      const bulletTags = extractVersionedCandidateTags(bulletText);
+      const boldHead = bulletText.match(/^\*\*([^*]+)\*\*\s*[：:]\s*(.+)$/u);
+      const scopedItems: Array<{ text: string; tags: string[] }> = [];
+
+      if (boldHead) {
+        const subHeading = boldHead[1]!.replace(/\*\*/gu, "").replace(/`/gu, "").trim();
+        const body = boldHead[2]!.trim();
+        const cleanBody = body.replace(/\*\*/gu, "").replace(/`/gu, "").trim().replace(/[。；;]+$/u, "");
+        if (cleanBody.length <= 80 && hasExplicitProhibition(cleanBody)) {
+          const combined = `${subHeading}：${cleanBody}`;
+          if (combined.length <= 120) {
+            scopedItems.push({ text: combined, tags: bulletTags });
+          }
+        } else {
+          for (const sentence of splitByDelimitersOutsideParens(body, SENTENCE_DELIMITERS)) {
+            if (!hasExplicitProhibition(sentence)) continue;
+            const sentenceTags = extractVersionedCandidateTags(sentence);
+            const effectiveTags = sentenceTags.length > 0 ? sentenceTags : bulletTags;
+            for (const clause of extractProhibitiveClauses(sentence)) {
+              scopedItems.push({ text: clause, tags: effectiveTags });
+            }
+          }
+        }
+      } else {
+        const cleanLine = bulletText.replace(/\*\*/gu, "").replace(/`/gu, "").trim().replace(/[。；;]+$/u, "");
+        if (
+          isStrictAvoidList &&
+          cleanLine.length > 0 &&
+          cleanLine.length <= 32 &&
+          !hasExplicitProhibition(cleanLine) &&
+          !POSITIVE_OR_META_CLAUSE_PATTERN.test(cleanLine)
+        ) {
+          scopedItems.push({ text: cleanLine, tags: bulletTags });
+        } else {
+          for (const sentence of splitByDelimitersOutsideParens(bulletText, SENTENCE_DELIMITERS)) {
+            if (!hasExplicitProhibition(sentence)) continue;
+            const sentenceTags = extractVersionedCandidateTags(sentence);
+            const effectiveTags = sentenceTags.length > 0 ? sentenceTags : bulletTags;
+            for (const clause of extractProhibitiveClauses(sentence)) {
+              scopedItems.push({ text: clause, tags: effectiveTags });
+            }
+          }
+        }
+      }
+
+      for (const entry of scopedItems) {
+        for (const token of declaredInSection) {
+          if (entry.tags.length > 0) {
+            const linkedPath = tokenFilePaths.get(token)?.toLowerCase() ?? "";
+            const matchesAnyTag = entry.tags.some((tag) => pathMatchesCandidateTag(linkedPath, tag));
+            if (!matchesAnyTag) continue;
+          }
+          appendUniqueItems(targetMap, token, [entry.text]);
+        }
+      }
+    }
+
+    if (collectedInline.length > 0) {
+      for (const token of declaredInSection) {
+        appendUniqueItems(targetMap, token, collectedInline);
+      }
+    }
+  }
+}
+
+function isStep2SingleEntityPath(relPath?: string): boolean {
+  if (!relPath) return false;
+  const parts = relPath.replace(/\\/gu, "/").split("/").filter(Boolean);
+  return (
+    parts.length >= 4 &&
+    parts[0] === STEP_DIR_BY_NUMBER[2] &&
+    (SETTING_CATEGORY_DIR_NAMES as readonly string[]).includes(parts[1] ?? "")
+  );
+}
+
 function extractStep2AssetDefects(
   step2Content: string,
   tokenFilePaths: ReadonlyMap<string, string>,
-  targetMap: Map<string, string[]>
+  targetMap: Map<string, string[]>,
+  relPath?: string
 ): void {
   const tokenPattern = /@([^@\s，。、；;：:（）()【】\[\]<>《》"'`|]+?(?:三视图|场景图|道具图|参考图|风格图|衔接帧))/gu;
   const extractTags = (text: string): string[] =>
@@ -713,6 +835,7 @@ function extractStep2AssetDefects(
 
   // 2) `## <Section>` 段落级提取：仅提取段落本身声明的 @token（兼容反引号包裹的子标签与引用行）
   const h2Matches = [...step2Content.matchAll(/^##\s+(.+?)\s*$/gmu)];
+  let matchedAnyH2Section = false;
   for (let index = 0; index < h2Matches.length; index += 1) {
     const heading = (h2Matches[index]![1] ?? "").trim();
     if (
@@ -740,99 +863,33 @@ function extractStep2AssetDefects(
       }
     }
     if (declaredInSection.size === 0) continue;
+    matchedAnyH2Section = true;
+    extractAvoidFromSectionBody(sectionBody, declaredInSection, tokenFilePaths, targetMap);
+  }
 
-    // 找 `画面中必须避免的内容（可带括号说明）` / `必须避免` / `禁止项` / `重要纠偏` / `禁止变化` 行及其紧随的子列表
-    const lines = sectionBody.split(/\r?\n/u);
-    for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
-      const line = lines[lineIdx]!;
-      const avoidMatch = line.match(
-        /^\s*[-*]\s*\*{0,2}(画面中必须避免的内容|必须避免|禁止项|重要纠偏|禁止变化)(?:\s*(?:（[^）]*）|\([^)]*\)))?(\s*&[^：:]+)?\*{0,2}\s*[：:]\s*(.*)$/u
-      );
-      if (!avoidMatch) continue;
-      const fieldLabel = avoidMatch[1] ?? "";
-      const hasExtraSuffix = Boolean(avoidMatch[2]?.trim());
-      const isStrictAvoidList =
-        !hasExtraSuffix && (fieldLabel === "画面中必须避免的内容" || fieldLabel === "必须避免" || fieldLabel === "禁止项");
-      const inlineTail = (avoidMatch[3] ?? "").trim();
-      const collectedInline =
-        inlineTail.length > 0
-          ? isStrictAvoidList
-            ? extractAvoidListItems(inlineTail)
-            : extractProhibitiveClauses(inlineTail)
-          : [];
-
-      // 读取紧邻缩进子项：严禁把加粗小标题/元标签或无禁止词的正向说明收入负面约束
-      const baseIndent = line.search(/\S/u);
-      for (let subIdx = lineIdx + 1; subIdx < lines.length; subIdx += 1) {
-        const subLine = lines[subIdx]!;
-        if (subLine.trim().length === 0) break;
-        const subIndent = subLine.search(/\S/u);
-        if (subIndent <= baseIndent) break;
-        const bulletText = subLine.replace(/^\s*[-*]\s*/u, "").trim();
-        if (!bulletText) continue;
-
-        const bulletTags = extractVersionedCandidateTags(bulletText);
-        const boldHead = bulletText.match(/^\*\*([^*]+)\*\*\s*[：:]\s*(.+)$/u);
-        const scopedItems: Array<{ text: string; tags: string[] }> = [];
-
-        if (boldHead) {
-          const subHeading = boldHead[1]!.replace(/\*\*/gu, "").replace(/`/gu, "").trim();
-          const body = boldHead[2]!.trim();
-          const cleanBody = body.replace(/\*\*/gu, "").replace(/`/gu, "").trim().replace(/[。；;]+$/u, "");
-          if (cleanBody.length <= 80 && hasExplicitProhibition(cleanBody)) {
-            const combined = `${subHeading}：${cleanBody}`;
-            if (combined.length <= 120) {
-              scopedItems.push({ text: combined, tags: bulletTags });
-            }
-          } else {
-            for (const sentence of splitByDelimitersOutsideParens(body, SENTENCE_DELIMITERS)) {
-              if (!hasExplicitProhibition(sentence)) continue;
-              const sentenceTags = extractVersionedCandidateTags(sentence);
-              const effectiveTags = sentenceTags.length > 0 ? sentenceTags : bulletTags;
-              for (const clause of extractProhibitiveClauses(sentence)) {
-                scopedItems.push({ text: clause, tags: effectiveTags });
-              }
-            }
-          }
-        } else {
-          const cleanLine = bulletText.replace(/\*\*/gu, "").replace(/`/gu, "").trim().replace(/[。；;]+$/u, "");
-          if (
-            isStrictAvoidList &&
-            cleanLine.length > 0 &&
-            cleanLine.length <= 32 &&
-            !hasExplicitProhibition(cleanLine) &&
-            !POSITIVE_OR_META_CLAUSE_PATTERN.test(cleanLine)
-          ) {
-            scopedItems.push({ text: cleanLine, tags: bulletTags });
-          } else {
-            for (const sentence of splitByDelimitersOutsideParens(bulletText, SENTENCE_DELIMITERS)) {
-              if (!hasExplicitProhibition(sentence)) continue;
-              const sentenceTags = extractVersionedCandidateTags(sentence);
-              const effectiveTags = sentenceTags.length > 0 ? sentenceTags : bulletTags;
-              for (const clause of extractProhibitiveClauses(sentence)) {
-                scopedItems.push({ text: clause, tags: effectiveTags });
-              }
-            }
-          }
-        }
-
-        for (const entry of scopedItems) {
-          for (const token of declaredInSection) {
-            if (entry.tags.length > 0) {
-              const linkedPath = tokenFilePaths.get(token)?.toLowerCase() ?? "";
-              const matchesAnyTag = entry.tags.some((tag) => pathMatchesCandidateTag(linkedPath, tag));
-              if (!matchesAnyTag) continue;
-            }
-            appendUniqueItems(targetMap, token, [entry.text]);
-          }
-        }
+  // 3) H1 单对象文档兜底（D64 一对象一目录）：当文档本身用 `# <对象名>` 作为实体标题、
+  //    且没有 `## <实体>` 重复声明时，将整份文档中声明的参考标记视为同一对象的范围并扫描禁用/纠偏行。
+  const parsedDoc = relPath ? parseSettingDocument(step2Content, relPath) : null;
+  const isSingleEntityH1 =
+    !matchedAnyH2Section &&
+    (/^#\s+\S/mu.test(step2Content) &&
+      (isStep2SingleEntityPath(relPath) || (parsedDoc !== null && parsedDoc.items.length === 1 && parsedDoc.items[0]!.startLine <= 3)));
+  if (isSingleEntityH1) {
+    const entityTokens = new Set<string>();
+    for (const token of declaredReferenceAssetTokens(step2Content, relPath ? { relPath } : undefined)) {
+      entityTokens.add(token.token);
+    }
+    for (const line of allLines) {
+      const unwrapped = unwrapInlineCodeAtTokens(line);
+      if (
+        /^\s*[-*]?\s*(?:三视图引用|场景图引用|道具图引用|风格图引用|引用标记)\s*[：:]/u.test(unwrapped) ||
+        /^\s*[-*]\s*(?:\*\*[^*]+\*\*\s*[：:]\s*)?@/u.test(unwrapped)
+      ) {
+        for (const token of extractTags(unwrapped)) entityTokens.add(token);
       }
-
-      if (collectedInline.length > 0) {
-        for (const token of declaredInSection) {
-          appendUniqueItems(targetMap, token, collectedInline);
-        }
-      }
+    }
+    if (entityTokens.size > 0) {
+      extractAvoidFromSectionBody(step2Content, entityTokens, tokenFilePaths, targetMap);
     }
   }
 }
@@ -875,31 +932,77 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
   const tokenFilePaths = new Map<string, string>();
   const tokenPendingNotes = new Map<string, string>();
   const step2AssetDefects = new Map<string, string[]>();
-  const step2Dir = path.join(projectRoot, STEP_DIR_BY_NUMBER[2]);
-  const step2Contents: string[] = [];
-  if (await fs.pathExists(step2Dir)) {
-    const step2Files = (await fs.readdir(step2Dir)).filter((name) => name.endsWith(".md")).sort();
-    for (const file of step2Files) {
-      const step2Rel = toPosix(path.join(STEP_DIR_BY_NUMBER[2], file));
-      const step2Content = await fs.readFile(path.join(step2Dir, file), "utf8");
-      step2Contents.push(step2Content);
-      for (const [token, mediaRel] of extractDeclaredTokenFileLinks(step2Content, step2Rel)) {
-        if (await fs.pathExists(path.join(projectRoot, ...mediaRel.split("/")))) {
-          registerTokenPathWithAlias(tokenFilePaths, token, mediaRel);
-        }
-      }
-      for (const [token, pendingNote] of extractDeclaredTokenPendingNotes(step2Content)) {
-        if (!tokenPendingNotes.has(token)) {
-          tokenPendingNotes.set(token, pendingNote);
-        }
+  const step2Docs = (await listStep2SettingDocuments(projectRoot)).filter(
+    (doc) => path.posix.basename(doc.relPath.replace(/\\/gu, "/")) !== SETTING_OVERVIEW_FILE
+  );
+  const imageFileExtPattern = /\.(?:jpg|jpeg|png|webp|gif|bmp)$/iu;
+  for (const doc of step2Docs) {
+    const step2Rel = toPosix(doc.relPath.replace(/\\/gu, "/"));
+    const step2Content = doc.content;
+    for (const [token, mediaRel] of extractDeclaredTokenFileLinks(step2Content, step2Rel)) {
+      if (await fs.pathExists(path.join(projectRoot, ...mediaRel.split("/")))) {
+        registerTokenPathWithAlias(tokenFilePaths, token, mediaRel);
       }
     }
-    for (const step2Content of step2Contents) {
-      extractStep2AssetDefects(step2Content, tokenFilePaths, step2AssetDefects);
+    for (const [token, pendingNote] of extractDeclaredTokenPendingNotes(step2Content)) {
+      if (!tokenPendingNotes.has(token)) {
+        tokenPendingNotes.set(token, pendingNote);
+      }
+    }
+
+    // 扫描同实体目录内的真实图片文件（无 `_媒体/` 中间层）并补齐 tokenFilePaths
+    const entityRelDir = path.posix.dirname(step2Rel);
+    const entityAbsDir = path.join(projectRoot, ...entityRelDir.split("/"));
+    if (await fs.pathExists(entityAbsDir)) {
+      const dirEntries = (await fs.readdir(entityAbsDir, { withFileTypes: true })).sort((a, b) =>
+        a.name.localeCompare(b.name)
+      );
+      const imageFiles = dirEntries
+        .filter((entry) => entry.isFile() && !entry.name.startsWith(".") && imageFileExtPattern.test(entry.name))
+        .map((entry) => entry.name);
+      const declaredTokens = declaredReferenceAssetTokens(step2Content, { relPath: step2Rel });
+      for (const fileName of imageFiles) {
+        const mediaRel = toPosix(path.posix.join(entityRelDir, fileName));
+        const stem = path.posix.basename(fileName, path.posix.extname(fileName));
+        const parsed = parseMediaFileName(fileName);
+        if (/(?:三视图|场景图|道具图|风格图|参考图)$/u.test(stem)) {
+          registerTokenPathWithAlias(tokenFilePaths, `@${stem}`, mediaRel);
+        }
+        if (parsed) {
+          const objectClean = parsed.objectId.replace(/^@/u, "");
+          if (/(?:三视图|场景图|道具图|风格图|参考图)$/u.test(objectClean)) {
+            registerTokenPathWithAlias(tokenFilePaths, `@${objectClean}`, mediaRel);
+          }
+          if (parsed.purpose && /(?:三视图|场景图|道具图|风格图|参考图)$/u.test(parsed.purpose)) {
+            registerTokenPathWithAlias(tokenFilePaths, `@${parsed.purpose}`, mediaRel);
+            registerTokenPathWithAlias(tokenFilePaths, `@${objectClean}_${parsed.purpose}`, mediaRel);
+          }
+        }
+        for (const declared of declaredTokens) {
+          const bareName = declared.token.replace(/^@/u, "");
+          if (
+            stem === bareName ||
+            stem.startsWith(`${bareName}_v`) ||
+            (parsed && (`${parsed.objectId}${parsed.purpose ? `_${parsed.purpose}` : ""}` === bareName))
+          ) {
+            registerTokenPathWithAlias(tokenFilePaths, declared.token, mediaRel);
+          }
+        }
+      }
+      if (imageFiles.length === 1) {
+        const onlyMediaRel = toPosix(path.posix.join(entityRelDir, imageFiles[0]!));
+        const primaryUnbound = declaredTokens.filter((token) => !getTokenMapValue(tokenFilePaths, token.token));
+        if (primaryUnbound.length === 1) {
+          registerTokenPathWithAlias(tokenFilePaths, primaryUnbound[0]!.token, onlyMediaRel);
+        }
+      }
     }
   }
+  for (const doc of step2Docs) {
+    extractStep2AssetDefects(doc.content, tokenFilePaths, step2AssetDefects, toPosix(doc.relPath.replace(/\\/gu, "/")));
+  }
 
-  // 扫描 Step 5 专属衔接帧目录（05_视频提示词/_衔接帧/）中的 .md 声明与 transition 素材记录
+  // 扫描 Step 5 专属衔接帧目录（05_视频生成/_衔接帧/）中的 .md 声明与 transition 素材记录
   const transitionDir = path.join(projectRoot, ...TRANSITION_FRAMES_DIR.split("/"));
   const transitionImageFiles: string[] = [];
   if (await fs.pathExists(transitionDir)) {
@@ -1094,10 +1197,16 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
  * 受控的只读预览区块。放在 04/05 生成文件末尾，不计入 Step 4 三块 / Step 5 五块合同。
  * 没有真实文件时只输出文字，不产生任何指向不存在文件的链接。
  */
-function mediaPreviewBlock(index: MaterialIndex, canonicalKey: string, relPath: string, label: string): string[] {
+function mediaPreviewBlock(
+  index: MaterialIndex,
+  canonicalKey: string,
+  relPath: string,
+  label: string,
+  headingPrefix = "##"
+): string[] {
   const preview = index.previewPaths?.get(canonicalKey);
   return [
-    "## 媒体预览",
+    `${headingPrefix} 媒体预览`,
     "",
     preview
       ? "![" + label + "](" + relativeLink(relPath, preview) + ")"
@@ -1351,6 +1460,14 @@ export function renderShotSegments(shot: ContentTreeShot): string {
     return "（分镜视频提示词片段还没写齐，暂不能拼装整镜正文。）";
   }
   return shot.assembly.segments.map((segment) => stripTrailingNewlines(segment.text)).join("\n\n");
+}
+
+/** 镜头汇总「完整视频提示词预览」自动区块：展示拼装后的完整整镜视频提示词。 */
+export function renderShotVideoPromptPreview(shot: ContentTreeShot): string {
+  if (!shot.assembly.text || shot.assembly.text.trim().length === 0) {
+    return "（暂无分镜，补齐分镜后会自动拼装完整视频提示词预览。）";
+  }
+  return [FENCE + "text", stripTrailingNewlines(shot.assembly.text), FENCE].join("\n");
 }
 
 /* ------------------------------ 参考资产 ------------------------------ */
@@ -1675,7 +1792,227 @@ export function buildCanvasExecutionCard(shot: ContentTreeShot, index: MaterialI
   };
 }
 
-/* ------------------------------ 04／05 完整执行文件 ------------------------------ */
+/* ------------------------------ 总表路径与只读覆写 ------------------------------ */
+
+/** 02_世界设定/00_设定总表.md 相对路径。 */
+export function settingOverviewRelPath(): string {
+  return SETTING_OVERVIEW_REL_PATH;
+}
+
+/** 04_关键帧生成/00_图片发片提示词总单.md 相对路径。 */
+export function step4PromptSheetRelPath(): string {
+  return STEP4_PROMPT_SHEET_REL_PATH;
+}
+
+/** 05_视频生成/00_视频发片提示词总单.md 相对路径。 */
+export function step5PromptSheetRelPath(): string {
+  return STEP5_PROMPT_SHEET_REL_PATH;
+}
+
+export interface OverrideReferenceSlotForAssemble {
+  id?: string;
+  path?: string;
+  title?: string;
+  intent?: string;
+}
+
+/**
+ * 下列字段（avoidTermsEn、leadText、visualBody、styleLimitMode、includeSegmentDuration、
+ * leadBinding、overviewTask、segmentLines）由桌面端用于还原表单并在锁定时预拼入 manualPrompt，
+ * CLI 只在未锁定且具备明确语义时消费直接影响总单渲染的字段。
+ */
+export interface Step4KeyframeOverrideForAssemble {
+  id: string;
+  no?: string;
+  segmentNumber?: number;
+  moment?: string;
+  model?: string;
+  platform?: Platform;
+  params?: Record<string, unknown>;
+  avoidMode?: "inherit" | "override";
+  avoidTerms?: string[];
+  avoidTermsEn?: string[];
+  leadText?: string;
+  visualBody?: string;
+  referenceOrder?: OverrideReferenceSlotForAssemble[];
+  syncMode?: string;
+  manualPrompt?: string;
+}
+
+export interface Step5VideoOverrideForAssemble {
+  model?: string;
+  modeType?: string;
+  params?: Record<string, unknown>;
+  includeSegmentDuration?: boolean;
+  styleLimitMode?: "inherit" | "override";
+  styleLimit?: string;
+  tailStyle?: string;
+  soundConstraints?: {
+    keepAmbient?: boolean;
+    noMusic?: boolean;
+    noSubtitle?: boolean;
+  };
+  leadBinding?: string;
+  overviewTask?: string;
+  segmentLines?: string[];
+  referenceOrder?: OverrideReferenceSlotForAssemble[];
+  syncMode?: string;
+  manualPrompt?: string;
+}
+
+export function isManualPromptOverrideActive(
+  override: { syncMode?: string; manualPrompt?: string } | undefined
+): boolean {
+  if (!override || override.manualPrompt === undefined) return false;
+  if (override.syncMode === "auto") return false;
+  return true;
+}
+
+export interface ShotOverrideEntryForAssemble {
+  skipKeyframes?: boolean;
+  deletedKeyframeIds?: string[];
+  keyframes?: Step4KeyframeOverrideForAssemble[];
+  video?: Step5VideoOverrideForAssemble;
+}
+
+export interface ShotOverridesForAssemble {
+  version: number;
+  shots: Record<string, ShotOverrideEntryForAssemble>;
+}
+
+/**
+ * 只读读取桌面端覆写文件 `.avw/shot-overrides.json`。
+ *
+ * 文件缺失、JSON 损坏或结构不合法时一律安静返回 null，绝不写入、绝不抛错。
+ */
+export async function readShotOverridesForAssemble(
+  projectRoot: string
+): Promise<ShotOverridesForAssemble | null> {
+  const overridePath = path.join(projectRoot, ".avw", "shot-overrides.json");
+  if (!(await fs.pathExists(overridePath))) {
+    return null;
+  }
+  try {
+    const raw = await fs.readFile(overridePath, "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const record = parsed as Record<string, unknown>;
+    if (record.version !== 1 || !record.shots || typeof record.shots !== "object" || Array.isArray(record.shots)) {
+      return null;
+    }
+    return {
+      version: 1,
+      shots: record.shots as Record<string, ShotOverrideEntryForAssemble>
+    };
+  } catch {
+    return null;
+  }
+}
+
+/* ------------------------------ 02 设定总表 ------------------------------ */
+
+/** 渲染只读总览 `02_世界设定/00_设定总表.md`（确定性排序，无时间戳）。 */
+export async function renderSettingOverview(projectRoot: string): Promise<string> {
+  const settingDocs = (await listStep2SettingDocuments(projectRoot)).filter(
+    (doc) => path.posix.basename(doc.relPath.replace(/\\/gu, "/")) !== SETTING_OVERVIEW_FILE
+  );
+  const imageFileExtPattern = /\.(?:jpg|jpeg|png|webp|gif|bmp)$/iu;
+  const kindByDir = new Map<string, TopLevelSettingKind>();
+  for (const [kind, dirName] of Object.entries(SETTING_CATEGORY_DIRS) as Array<[TopLevelSettingKind, string]>) {
+    kindByDir.set(dirName, kind);
+  }
+
+  const lines: string[] = [
+    "# 设定总表",
+    "",
+    "> 本文档由系统自动生成，仅供总览查阅；修改设定请进入对应对象文件夹内的 00_<对象名>.md。",
+    ""
+  ];
+
+  for (const categoryDirName of SETTING_CATEGORY_DIR_NAMES) {
+    const categoryKind = kindByDir.get(categoryDirName);
+    const docs = settingDocs
+      .filter((doc) => doc.category === categoryKind)
+      .sort((left, right) => left.entityDir.localeCompare(right.entityDir, "zh-CN") || left.relPath.localeCompare(right.relPath));
+
+    lines.push(`## ${categoryDirName}`);
+    lines.push("");
+    if (docs.length === 0) {
+      lines.push("> 当前分类暂无设定对象。");
+      lines.push("");
+      continue;
+    }
+
+    lines.push("| 对象名 | 稳定 ID | 子变体（状态/角度） | 参考标记 | 参考图数 | 打开 |");
+    lines.push("| --- | --- | --- | --- | --- | --- |");
+
+    for (const doc of docs) {
+      const relPath = toPosix(doc.relPath.replace(/\\/gu, "/"));
+      const parsed = parseSettingDocument(doc.content, relPath);
+      const item = parsed.items[0];
+      const name = item?.name || doc.entityDir;
+      const stableId = item?.id || "—";
+      const variants =
+        item && item.children.length > 0
+          ? item.children.map((child) => `${child.kind === "angle" ? "角度" : "状态"}：${child.name}`).join("、")
+          : "—";
+      const tokens = declaredReferenceAssetTokens(doc.content, { relPath }).map((token) => token.token);
+      const tokenText = tokens.length > 0 ? tokens.join("、") : "—";
+
+      const entityRelDir = path.posix.dirname(relPath);
+      const entityAbsDir = path.join(projectRoot, ...entityRelDir.split("/"));
+      let imageCount = 0;
+      if (await fs.pathExists(entityAbsDir)) {
+        const entries = await fs.readdir(entityAbsDir, { withFileTypes: true });
+        imageCount = entries.filter(
+          (entry) => entry.isFile() && !entry.name.startsWith(".") && imageFileExtPattern.test(entry.name)
+        ).length;
+      }
+
+      lines.push(
+        "| " +
+          [
+            tableCell(name),
+            tableCell(stableId),
+            tableCell(variants),
+            tableCell(tokenText),
+            String(imageCount),
+            `[打开](${relativeLink(SETTING_OVERVIEW_REL_PATH, relPath)})`
+          ].join(" | ") +
+          " |"
+      );
+    }
+    lines.push("");
+  }
+
+  return lines.join("\n");
+}
+
+/* ------------------------------ 04／05 完整执行文件与发片提示词总单 ------------------------------ */
+
+function formatOverrideParamsText(params: Record<string, unknown> | undefined): string | null {
+  if (!params) return null;
+  const entries = Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== "");
+  if (entries.length === 0) return null;
+  return entries
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `${key}=${typeof value === "object" ? JSON.stringify(value) : String(value)}`)
+    .join("; ");
+}
+
+function shotMediaTargetDirectory(shot: ContentTreeShot, category: "keyframe" | "video"): string {
+  const sceneDirectory = shot.sceneDirectoryName ?? sceneDirectoryName(shot.sceneId);
+  const groupDirectory = shot.groupDirectoryName ?? shotGroupDirectoryName(shot.groupId);
+  const shotDir = shot.directoryName ?? shotLabel(shot);
+  return deriveProcessMediaDirectory({
+    category,
+    sceneDirectory,
+    groupDirectory,
+    shotDirectory: shotDir
+  });
+}
 
 function platformExecutionBlock(
   platform: Platform,
@@ -1793,7 +2130,10 @@ export function stepExecutionDirectory(shot: ContentTreeShot, step: 4 | 5): stri
   return toPosix(path.join(STEP_DIR_BY_NUMBER[step], sceneDirectory, groupDirectory));
 }
 
-/** 04 执行文件相对路径：04_图片提示词/场-XXX_<场名>/镜头组-NNN_<组名>/镜头-NNN-关键帧-NN.md。 */
+/**
+ * @deprecated D64 起已改为写入 `04_关键帧生成/00_图片发片提示词总单.md`，本函数仅保留供桌面端 Wave 3 过渡编译。
+ * 04 执行文件相对路径。
+ */
 export function step4FileRelPath(shot: ContentTreeShot, keyframeId: string): string {
   return toPosix(
     path.join(
@@ -1814,7 +2154,7 @@ export function step4PathConflicts(tree: ContentTree): Map<string, string[]> {
   for (const shot of tree.shots) {
     for (const storyboard of shot.storyboards) {
       for (const keyframe of storyboard.document.keyframes) {
-        const relPath = step4FileRelPath(shot, keyframe.id);
+        const relPath = `${STEP4_PROMPT_SHEET_REL_PATH}#${shot.shotId}-${keyframe.id}`;
         const sources = sourcesByPath.get(relPath) ?? [];
         sources.push(storyboardLabel(storyboard.document.storyboardId));
         sourcesByPath.set(relPath, sources);
@@ -1828,45 +2168,193 @@ export function step4PathConflicts(tree: ContentTree): Map<string, string[]> {
   return conflicts;
 }
 
-/** 05 执行文件相对路径：05_视频提示词/场-XXX_<场名>/镜头组-NNN_<组名>/镜头-NNN.md。 */
+/**
+ * @deprecated D64 起已改为写入 `05_视频生成/00_视频发片提示词总单.md`，本函数仅保留供桌面端 Wave 3 过渡编译。
+ * 05 执行文件相对路径。
+ */
 export function step5FileRelPath(shot: ContentTreeShot): string {
   return toPosix(path.join(stepExecutionDirectory(shot, 5), shotLabel(shot) + ".md"));
 }
 
 /**
- * 内容树自己生成的 04／05 执行文件路径集合。
+ * 内容树自动生成的只读汇总与发片总单路径集合。
  *
- * 迁移后旧文件仍留在原路径，但 04／05 的原路径已被重新生成的执行文件占用；
- * 判断「这份文件是旧正文还是当前执行文件」只能靠这份集合，不能只看有没有迁移快照。
+ * 包含：`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`。
  */
 export async function expectedExecutionPaths(projectRoot: string): Promise<Set<string>> {
   const resolution = await resolveContentMode(projectRoot);
   if (!resolution.supported || resolution.mode !== "content-tree") return new Set();
-  const tree = await buildContentTree(projectRoot);
-  const conflicts = step4PathConflicts(tree);
-  const paths = new Set<string>();
-  for (const shot of tree.shots) {
-    if (shot.storyboards.length > 0) {
-      paths.add(step5FileRelPath(shot));
-    }
-    for (const storyboard of shot.storyboards) {
-      for (const keyframe of storyboard.document.keyframes) {
-        const relPath = step4FileRelPath(shot, keyframe.id);
-        // 冲突路径（同镜关键帧同号）无法唯一对应一份执行文件，不算当前执行文件。
-        if (conflicts.has(relPath)) continue;
-        paths.add(relPath);
-      }
-    }
-  }
-  return paths;
+  return new Set([SETTING_OVERVIEW_REL_PATH, STEP4_PROMPT_SHEET_REL_PATH, STEP5_PROMPT_SHEET_REL_PATH]);
 }
 
-/** 03 内容树索引相对路径：03_分镜脚本/00_内容树索引.md。 */
+/**
+ * @deprecated D64 起已不再生成 `03_分镜脚本/00_内容树索引.md`。
+ */
 export function contentIndexRelPath(): string {
   return toPosix(path.join(STEP_DIR_BY_NUMBER[3], CONTENT_INDEX_FILE));
 }
 
-/** 单关键帧的 04 完整执行文件正文（保持 Step 4 文件合同三件套）。 */
+export interface RenderStep4SectionOptions {
+  aspectRatio?: string;
+  stylize?: number;
+  imageModel?: string;
+  override?: Step4KeyframeOverrideForAssemble;
+}
+
+/** 渲染单关键帧在 `04_关键帧生成/00_图片发片提示词总单.md` 中的发片分段（含 dispatch 边界标记）。 */
+export function renderStep4Section(
+  shot: ContentTreeShot,
+  storyboardRelPath: string,
+  keyframeId: string,
+  platform: Platform,
+  index: MaterialIndex,
+  options?: RenderStep4SectionOptions
+): string | null {
+  const storyboard =
+    shot.storyboards.find(
+      (entry) =>
+        entry.relPath === storyboardRelPath &&
+        entry.document.keyframes.some((entryKeyframe) => entryKeyframe.id === keyframeId)
+    ) ?? shot.storyboards.find((entry) => entry.relPath === storyboardRelPath);
+  if (!storyboard) return null;
+  const keyframe = storyboard.document.keyframes.find((entry) => entry.id === keyframeId);
+  if (!keyframe) return null;
+
+  const override = options?.override;
+  const effectivePlatform: Platform = override?.platform ?? platform;
+  const effectiveImageModel = override?.model?.trim() || options?.imageModel;
+  const sheetRelPath = STEP4_PROMPT_SHEET_REL_PATH;
+  const mediaTargetDir = shotMediaTargetDirectory(shot, "keyframe");
+  const ownAssets = storyboardOwnReferenceAssets(storyboard);
+  const assets = ownAssets.length > 0 ? ownAssets : shotReferenceAssets(shot);
+  const chinese = stripEntityRefSyntax(stripTrailingNewlines(keyframe.prompt ?? ""));
+  const useManualOverride = isManualPromptOverrideActive(override);
+  const baseCopyable = stripEntityRefSyntax(stripTrailingNewlines(keyframe.copyablePrompt ?? keyframe.prompt ?? ""));
+  const copyable = useManualOverride ? stripTrailingNewlines(override!.manualPrompt!) : baseCopyable;
+  const momentText = keyframe.moment ? stripEntityRefSyntax(keyframe.moment) : null;
+  const isCanvasSelfGen = isCanvasSelfGenKeyframe(shot, storyboard, keyframe);
+  const placeholderText = isCanvasSelfGen
+    ? "（画布对话直接生成：请结合「快速导读」「参考资产」与「关键时刻」在画布内直接生成本帧）"
+    : "（本段关键帧提示词尚未写）";
+  const copyablePlaceholder = isCanvasSelfGen
+    ? "（画布对话直接生成：按「关键时刻」与「参考资产」顺序在画布中直接生图）"
+    : "（本段关键帧可复制提示词尚未写）";
+
+  const baseAvoidLines = [
+    "- 避免：现代城市天际线、违和现代元素、塑料质感与过度磨皮。",
+    "- 避免：画面出现文字、水印、平台角标或分屏拼贴。",
+    "- 避免：改变已定角色三视图的脸型、发型与服装主色。"
+  ];
+  const overrideAvoidTerms = (override?.avoidTerms ?? []).map((item) => item.trim()).filter(Boolean);
+  const negativeLines =
+    override?.avoidMode === "override"
+      ? overrideAvoidTerms.length > 0
+        ? overrideAvoidTerms.map((term) => `- 避免：${term}`)
+        : ["- （桌面端已覆写清空避免词）"]
+      : [...baseAvoidLines, ...overrideAvoidTerms.map((term) => `- 避免：${term}`)];
+
+  const paramLines = platformExecutionBlock(effectivePlatform, {
+    aspectRatio: options?.aspectRatio,
+    stylize: options?.stylize,
+    imageModel: effectiveImageModel
+  });
+  const extraParamText = formatOverrideParamsText(override?.params);
+  if (extraParamText) {
+    paramLines.push("", `- 桌面端覆写参数：\`${extraParamText}\``);
+  }
+
+  const referenceLines =
+    override?.referenceOrder && override.referenceOrder.length > 0
+      ? override.referenceOrder.map((slot, slotIdx) => {
+          const title = slot.title || slot.id || `参考图 ${slotIdx + 1}`;
+          if (slot.path) {
+            return `${String(slotIdx + 1)}. ${title}（[${path.posix.basename(slot.path)}](${relativeLink(sheetRelPath, slot.path)})）`;
+          }
+          return `${String(slotIdx + 1)}. ${title}`;
+        })
+      : assets.length > 0
+        ? assets.map((token) => {
+            const mediaPath = getTokenMapValue(index.tokenFilePaths, token.token);
+            if (mediaPath) {
+              return `- ${token.token}（[${path.posix.basename(mediaPath)}](${relativeLink(sheetRelPath, mediaPath)})）`;
+            }
+            const pendingNote = getTokenMapValue(index.tokenPendingNotes, token.token);
+            if (pendingNote) {
+              return `- ${token.token}（预留槽位：${pendingNote}）`;
+            }
+            return `- ${token.token}`;
+          })
+        : ["本段不引用额外参考资产；只使用项目内已登记的角色三视图与场景图。"];
+
+  const startMarker = `<!-- avw:dispatch:start kind=image scene=${shot.sceneId} group=${shot.groupId} shot=${shot.shotId} keyframe=${keyframeId} -->`;
+  const lines: string[] = [
+    startMarker,
+    `<a id="${shot.shotId}-${keyframeId}"></a>`,
+    `### ${shotLabel(shot)} 关键帧 ${keyframeLabel(keyframeId)}：${singleLine(shot.document.displayName) || "图片提示词"}`,
+    "",
+    "#### 快速导读",
+    "",
+    "- **画面内容**：" + (momentText ?? "见中文完整版本。"),
+    "- **机位关系**：" + (storyboard.document.shotSize ?? "见本段分镜。"),
+    "- **主体状态**：" +
+      (labeledLine(storyboard.document.bodySection, ["人物与位置", "主体状态", "画面与动作"]) ??
+        (singleLine(shot.document.displayName) || shotLabel(shot)) + " 的当前状态以本段分镜为准。"),
+    ...(isCanvasSelfGen ? ["- **生成方式**：交由画布上传对话在执行时按需直接生成。"] : []),
+    "",
+    "#### 维护元信息",
+    "",
+    "- 镜头组：" + shotGroupDirectoryName(shot.groupId),
+    "- 镜头编号：" + shotLabel(shot),
+    "- 对应分镜：分镜 " + String(keyframe.mappedSegment ?? "?"),
+    "- 关键时刻：" + (momentText ?? "（未写）"),
+    `- 目标图片存放目录：\`${mediaTargetDir}/\``,
+    "- 来源：[" + storyboardLabel(storyboard.document.storyboardId) + "](" + relativeLink(sheetRelPath, storyboard.relPath) + ")",
+    ...(useManualOverride ? ["- 提示词模式：已采用桌面端手工锁定提示词"] : []),
+    "",
+    "#### 中文完整版本",
+    "",
+    FENCE + "text",
+    chinese.length > 0 ? chinese : placeholderText,
+    FENCE,
+    "",
+    "#### 可复制提示词",
+    "",
+    FENCE + "text",
+    copyable.length > 0 ? copyable : copyablePlaceholder,
+    FENCE,
+    "",
+    "#### 负面约束",
+    "",
+    ...negativeLines,
+    "",
+    "#### 平台执行参数",
+    "",
+    ...paramLines,
+    "",
+    "#### 参考资产与目标存放目录",
+    "",
+    `- 目标图片存放目录：\`${mediaTargetDir}/\``,
+    "",
+    ...referenceLines,
+    "",
+    ...mediaPreviewBlock(
+      index,
+      mediaIdentityCanonicalKey({ category: "keyframe", objectId: shot.shotId, purpose: keyframe.id }),
+      sheetRelPath,
+      "关键帧预览",
+      "####"
+    ),
+    "",
+    `> 素材状态：${keyframeStatusText(index, shot, keyframe.id)}。本段由 \`content assemble\` 自动汇总，改提示词请改 \`03_分镜与镜头/\` 对应分镜或桌面端 Step 4 工作台。`,
+    "<!-- avw:dispatch:end -->"
+  ];
+  return lines.join("\n");
+}
+
+/**
+ * @deprecated D64 起已改为写入 `04_关键帧生成/00_图片发片提示词总单.md`，本函数仅保留供桌面端 Wave 3 过渡编译。
+ * 单关键帧的 04 完整执行文件正文（保持 Step 4 文件合同三件套）。
+ */
 export function renderStep4File(
   shot: ContentTreeShot,
   storyboardRelPath: string,
@@ -1997,7 +2485,347 @@ function defaultVideoModelLabel(platform: Platform, configuredModel?: string): s
   return PLATFORM_DISPLAY_NAMES[platform];
 }
 
-/** 单镜的 05 完整执行文件正文（可复制提示词与镜头汇总逐字一致）。 */
+export interface RenderStep5SectionOptions {
+  aspectRatio?: string;
+  videoModel?: string;
+  override?: Step5VideoOverrideForAssemble;
+}
+
+/** 渲染单镜在 `05_视频生成/00_视频发片提示词总单.md` 中的发片分段（含 dispatch 边界标记）。 */
+export function renderStep5Section(
+  shot: ContentTreeShot,
+  platform: Platform,
+  index: MaterialIndex,
+  options?: RenderStep5SectionOptions
+): string {
+  const override = options?.override;
+  const sheetRelPath = STEP5_PROMPT_SHEET_REL_PATH;
+  const mediaTargetDir = shotMediaTargetDirectory(shot, "video");
+  const assets = shotReferenceAssets(shot);
+  const displayName = singleLine(shot.document.displayName) || shotLabel(shot);
+  const creative = shotCreativeDuration(shot.document, shot.storyboards.map((storyboard) => storyboard.document));
+  const targetDuration = creative.complete && creative.seconds !== null ? creative.seconds + " 秒" : shot.document.targetDuration ?? "15 秒";
+  const aspectRatio = options?.aspectRatio?.trim() || "16:9";
+  const videoModel = override?.model?.trim() || defaultVideoModelLabel(platform, options?.videoModel);
+  const defaultReferenceModeText =
+    platform === "dreamina"
+      ? "全能参考模式（即梦画布 m2v；支持首尾帧 first_last_frame）"
+      : "全能参考模式";
+  const referenceModeText = override?.modeType?.trim() || defaultReferenceModeText;
+  const keyframeIds = shotKeyframeIds(shot);
+  const keyframeLink =
+    keyframeIds.length > 0
+      ? keyframeIds
+          .map((id) => `[关键帧 ${keyframeLabel(id)}](${relativeLink(sheetRelPath, STEP4_PROMPT_SHEET_REL_PATH)}#${shot.shotId}-${id})`)
+          .join("、")
+      : "无独立关键帧";
+
+  const hasOverrideRefs = Boolean(override?.referenceOrder && override.referenceOrder.length > 0);
+  const uploadOrder = hasOverrideRefs
+    ? override!.referenceOrder!.map((slot, idx) => slot.title || slot.id || `参考图 ${idx + 1}`).join("、")
+    : [
+        ...assets.map((token) => token.token.replace(/^@/u, "")),
+        ...keyframeIds.map((id) => shotLabel(shot) + " 关键帧 " + keyframeLabel(id))
+      ].join("、");
+  const inputModeText =
+    keyframeIds.length === 0 ? "多图参考直驱 + 文字提示词（无独立关键帧）" : "关键帧图片 + 文字提示词";
+  const uploadOrderText =
+    !hasOverrideRefs && assets.length === 0 && keyframeIds.length === 0
+      ? "无额外参考素材"
+      : uploadOrder || "无额外参考素材，只上传本镜关键帧";
+
+  const useManualOverride = isManualPromptOverrideActive(override);
+  const copyablePromptText = useManualOverride
+    ? stripTrailingNewlines(override!.manualPrompt!)
+    : stripTrailingNewlines(shot.assembly.text ?? "（分镜视频提示词片段还没写齐，暂不能生成整镜正文。）");
+
+  const sc = override?.soundConstraints;
+  const soundNegativeLine =
+    sc === undefined
+      ? "- 无配乐、无字幕。"
+      : (() => {
+          const parts: string[] = [];
+          if (sc.keepAmbient === true) parts.push("保留环境声");
+          if (sc.noMusic !== false) parts.push("无配乐");
+          if (sc.noSubtitle !== false) parts.push("无字幕");
+          return parts.length > 0 ? `- ${parts.join("、")}。` : null;
+        })();
+  const baseNegatives = [
+    ...(soundNegativeLine ? [soundNegativeLine] : []),
+    "- 画面里不要出现文字、字幕条、水印或平台角标。",
+    "- 不得把本镜「" + displayName + "」拍成与分镜描述无关的场景或动作。",
+    "- 不得改变角色三视图已定的脸型、发型与服装主色。",
+    "- 不得超过 " + targetDuration + "。",
+    "- 不得超过 6 个连续编号的镜头段。"
+  ];
+  const seenNegKeys = new Set(baseNegatives.map((line) => normalizeNegativeKey(line)));
+  const shotNegatives = collectShotNegativeConstraints(shot, index);
+  const extraNegativeLines: string[] = [];
+  for (const item of shotNegatives.merged) {
+    const key = normalizeNegativeKey(item);
+    if (!key || seenNegKeys.has(key)) continue;
+    seenNegKeys.add(key);
+    extraNegativeLines.push(hasExplicitProhibition(item) ? `- ${item}` : `- 排除：${item}`);
+  }
+  if (override?.styleLimit?.trim()) {
+    extraNegativeLines.push(`- 风格限制：${override.styleLimit.trim()}`);
+  }
+
+  const canvasCard = buildCanvasExecutionCard(shot, index);
+  const canvasSlotRows = hasOverrideRefs
+    ? [
+        "| 上传顺序 | 槽位占位 | 素材 / 关键帧 | 文件路径 / 状态 |",
+        "| --- | --- | --- | --- |",
+        ...override!.referenceOrder!.map((slot, idx) => {
+          const title = slot.title || slot.id || `参考图 ${idx + 1}`;
+          const pathOrStatus = slot.path
+            ? `[${path.posix.basename(slot.path)}](${relativeLink(sheetRelPath, slot.path)})`
+            : "桌面端指定槽位";
+          return `| ${String(idx + 1)} | \`{{Mixed ${String(idx + 1)}}}\` | ${tableCell(title)} | ${tableCell(pathOrStatus)} |`;
+        })
+      ]
+    : canvasCard.uploadSlots.length > 0
+      ? [
+          "| 上传顺序 | 槽位占位 | 素材 / 关键帧 | 文件路径 / 状态 |",
+          "| --- | --- | --- | --- |",
+          ...canvasCard.uploadSlots.map((slot) => {
+            const pathOrStatus = slot.filePath
+              ? `[${path.posix.basename(slot.filePath)}](${relativeLink(sheetRelPath, slot.filePath)})`
+              : slot.pendingNote
+                ? `预留槽位：${slot.pendingNote}`
+                : slot.isKeyframe
+                  ? "见上方关键帧链接"
+                  : "待绑定本地文件";
+            return `| ${String(slot.index)} | \`${slot.mixedPlaceholder}\` | ${tableCell(slot.token)} | ${tableCell(pathOrStatus)} |`;
+          })
+        ]
+      : ["> 本镜无需上传额外图片参考素材，直接使用文字提示词。"];
+
+  const overrideParamText = formatOverrideParamsText(override?.params);
+  const startMarker = `<!-- avw:dispatch:start kind=video scene=${shot.sceneId} group=${shot.groupId} shot=${shot.shotId} -->`;
+  const lines: string[] = [
+    startMarker,
+    `<a id="${shot.shotId}"></a>`,
+    `### ${shotLabel(shot)}：${displayName}`,
+    "",
+    "#### 元信息",
+    "",
+    "- 镜头组：" + shotGroupDirectoryName(shot.groupId),
+    "- 镜头编号：" + shotLabel(shot),
+    "- 场景事件范围：" + sceneDirectoryName(shot.sceneId) + " / " + shotGroupDirectoryName(shot.groupId),
+    "- 目标时长：" + targetDuration,
+    "- 分镜数量：" + String(shot.storyboards.length) + "（1—6 段）",
+    "- 正文指纹：" + shotBodyFingerprint(shot) + "（分镜正文改动后此行会变，重新整理即可更新）",
+    "- 关键帧文件：" + keyframeLink,
+    `- 目标视频存放目录：\`${mediaTargetDir}/\``,
+    ...(useManualOverride ? ["- 提示词模式：已采用桌面端手工锁定提示词"] : []),
+    "",
+    "#### 可复制提示词",
+    "",
+    FENCE + "text",
+    copyablePromptText,
+    FENCE,
+    "",
+    "#### 负面约束",
+    "",
+    ...baseNegatives,
+    ...extraNegativeLines,
+    "",
+    "#### 平台执行设置",
+    "",
+    "| 项目 | 值 |",
+    "| --- | --- |",
+    "| 默认视频平台 | " + PLATFORM_DISPLAY_NAMES[platform] + "（" + platform + "） |",
+    "| 执行模型 | " + videoModel + " |",
+    "| 参考模式 | " + referenceModeText + " |",
+    "| 输入方式 | " + inputModeText + " |",
+    "| 目标时长 | " + targetDuration + " |",
+    "| 画幅 | " + aspectRatio + " |",
+    "| 参考素材 | " + (assets.length > 0 ? assets.map((token) => token.token).join("、") : "无额外参考素材") + " |",
+    "| 素材上传顺序 | " + uploadOrderText + " |",
+    "| 负面约束 | 见上方「负面约束」区块，逐条粘贴到平台 |",
+    `| 目标视频存放目录 | \`${mediaTargetDir}/\` |`,
+    ...(overrideParamText ? [`| 覆写参数 | \`${overrideParamText}\` |`] : []),
+    ...(override?.styleLimit?.trim() ? [`| 风格限制 | ${tableCell(override.styleLimit.trim())} |`] : []),
+    ...(override?.tailStyle?.trim() ? [`| 风格与收束覆写 | ${tableCell(override.tailStyle.trim())} |`] : []),
+    "",
+    "#### 参考素材映射",
+    "",
+    hasOverrideRefs
+      ? override!.referenceOrder!
+          .map((slot, idx) => {
+            const title = slot.title || slot.id || `参考图 ${idx + 1}`;
+            return slot.path
+              ? `- ${title}：[${path.posix.basename(slot.path)}](${relativeLink(sheetRelPath, slot.path)}) — 按上传顺序绑定。`
+              : `- ${title}：按上传顺序绑定。`;
+          })
+          .join("\n")
+      : assets.length > 0
+        ? assets
+            .map((token) => {
+              const mediaPath = getTokenMapValue(index.tokenFilePaths, token.token);
+              if (mediaPath) {
+                return (
+                  "- " +
+                  token.token +
+                  "：[" +
+                  path.posix.basename(mediaPath) +
+                  "](" +
+                  relativeLink(sheetRelPath, mediaPath) +
+                  ") — 按上传顺序绑定到本镜对应主体或场景。"
+                );
+              }
+              const pendingNote = getTokenMapValue(index.tokenPendingNotes, token.token);
+              if (pendingNote) {
+                return "- " + token.token + "：预留槽位（" + pendingNote + "）— 按上传顺序绑定到本镜对应主体或场景。";
+              }
+              return "- " + token.token + "：按上传顺序绑定到本镜对应主体或场景。";
+            })
+            .join("\n")
+        : "本镜只使用项目内已登记的角色三视图与场景图，无额外参考素材。",
+    "",
+    "#### 画布执行卡",
+    "",
+    ...canvasSlotRows,
+    "",
+    "- **画布对话自生关键帧**：" +
+      (canvasCard.selfGenKeyframeNotes.length > 0
+        ? canvasCard.selfGenKeyframeNotes.join("；")
+        : "无（本镜无需画布对话临时自生关键帧）"),
+    ...(canvasCard.negativeConstraints.length > 0
+      ? ["- **专属负面约束（可直接复制给画布对话）**：" + canvasCard.negativeConstraints.join("；")]
+      : ["- **专属负面约束（可直接复制给画布对话）**：按上方「负面约束」基础条执行"]),
+    ...(platform === "dreamina"
+      ? [
+          "- **即梦画布节点映射**：将上述顺序中的本地素材上传并挂为画布节点后，优先以 `--ref node:<id>` 与执行提示词内的 `{{node:<id>}}` 关联（保留上游连线）；节点 ID 仅限执行期使用，不写回事实源。"
+        ]
+      : []),
+    "",
+    ...mediaPreviewBlock(
+      index,
+      mediaIdentityCanonicalKey({ category: "video", objectId: shot.shotId, purpose: videoPurpose }),
+      sheetRelPath,
+      "镜头视频预览",
+      "####"
+    ),
+    "",
+    `> 素材状态：${videoStatusText(index, shot)}。本段由 \`content assemble\` 自动汇总，改提示词请改 \`03_分镜与镜头/\` 对应分镜或桌面端 Step 5 工作台。`,
+    "<!-- avw:dispatch:end -->"
+  ];
+  return lines.join("\n");
+}
+
+/** 渲染 `04_关键帧生成/00_图片发片提示词总单.md`（只读总单，确定性排序）。 */
+export function renderStep4PromptSheet(
+  tree: ContentTree,
+  config: ProjectConfig | null,
+  index: MaterialIndex,
+  overrides?: ShotOverridesForAssemble | null
+): string {
+  const platforms = platformDefaults(config);
+  const keyframeMode = effectiveKeyframeMode(config);
+  const pathConflicts = step4PathConflicts(tree);
+  const sections: string[] = [];
+  const skippedNotes: string[] = [];
+
+  for (const shot of orderedShots(tree)) {
+    const shotOverride = overrides?.shots?.[shot.shotId];
+    if (shotOverride?.skipKeyframes === true) {
+      skippedNotes.push(`- ${shotLabel(shot)}：已跳过关键帧（桌面端覆写 \`skipKeyframes: true\`）`);
+      continue;
+    }
+    const deletedSet = new Set(shotOverride?.deletedKeyframeIds ?? []);
+    const kfOverrides = new Map((shotOverride?.keyframes ?? []).map((entry) => [entry.id, entry]));
+
+    for (const storyboard of shot.storyboards) {
+      for (const keyframe of storyboard.document.keyframes) {
+        if (deletedSet.has(keyframe.id)) continue;
+        const conflictKey = `${STEP4_PROMPT_SHEET_REL_PATH}#${shot.shotId}-${keyframe.id}`;
+        if (pathConflicts.has(conflictKey)) continue;
+        const rendered = renderStep4Section(shot, storyboard.relPath, keyframe.id, platforms.image, index, {
+          aspectRatio: platforms.aspectRatio,
+          stylize: platforms.stylize,
+          imageModel: platforms.imageModel,
+          override: kfOverrides.get(keyframe.id)
+        });
+        if (rendered) {
+          sections.push(rendered);
+        }
+      }
+    }
+  }
+
+  const lines: string[] = [
+    "# 图片发片提示词总单",
+    "",
+    "> 本文档由 `content assemble` 自动生成，仅供发片查阅与复制；修改提示词请编辑 `03_分镜与镜头/` 对应分镜或桌面端 Step 4 工作台。",
+    `> 当前关键帧模式：\`${keyframeMode}\` · 默认图片平台：${PLATFORM_DISPLAY_NAMES[platforms.image]}（\`${platforms.image}\`） · 画幅：\`${platforms.aspectRatio ?? "16:9"}\``,
+    ""
+  ];
+
+  if (skippedNotes.length > 0) {
+    lines.push("## 已跳过关键帧的镜头", "", ...skippedNotes, "");
+  }
+
+  if (sections.length === 0) {
+    lines.push(
+      keyframeMode === "skip"
+        ? "> 当前项目处于跳过独立关键帧模式（`workflow.keyframe_mode: skip`），暂无计划关键帧。"
+        : keyframeMode === "on_demand"
+          ? "> 当前项目处于按需关键帧模式（`workflow.keyframe_mode: on_demand`），暂无计划关键帧。"
+          : "> 当前尚无已声明的关键帧提示词；请在 `03_分镜与镜头/` 分镜文件中补充后重新运行 `content assemble`。",
+      ""
+    );
+  } else {
+    lines.push("## 关键帧发片清单", "", sections.join("\n\n---\n\n"), "");
+  }
+
+  return lines.join("\n");
+}
+
+/** 渲染 `05_视频生成/00_视频发片提示词总单.md`（只读总单，确定性排序）。 */
+export function renderStep5PromptSheet(
+  tree: ContentTree,
+  config: ProjectConfig | null,
+  index: MaterialIndex,
+  overrides?: ShotOverridesForAssemble | null
+): string {
+  const platforms = platformDefaults(config);
+  const sections: string[] = [];
+
+  for (const shot of orderedShots(tree)) {
+    if (shot.storyboards.length === 0) continue;
+    const videoOverride = overrides?.shots?.[shot.shotId]?.video;
+    sections.push(
+      renderStep5Section(shot, platforms.video, index, {
+        aspectRatio: platforms.aspectRatio,
+        videoModel: platforms.videoModel,
+        override: videoOverride
+      })
+    );
+  }
+
+  const lines: string[] = [
+    "# 视频发片提示词总单",
+    "",
+    "> 本文档由 `content assemble` 自动生成，仅供发片查阅与复制；修改提示词请编辑 `03_分镜与镜头/` 对应镜头/分镜或桌面端 Step 5 工作台。",
+    `> 默认视频平台：${PLATFORM_DISPLAY_NAMES[platforms.video]}（\`${platforms.video}\`） · 执行模型：${platforms.videoModel ?? "—"} · 画幅：\`${platforms.aspectRatio ?? "16:9"}\``,
+    ""
+  ];
+
+  if (sections.length === 0) {
+    lines.push("> 当前尚无已包含分镜的镜头；补齐 `03_分镜与镜头/` 分镜文件后重新运行 `content assemble`。", "");
+  } else {
+    lines.push("## 镜头视频发片清单", "", sections.join("\n\n---\n\n"), "");
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * @deprecated D64 起已改为写入 `05_视频生成/00_视频发片提示词总单.md`，本函数仅保留供桌面端 Wave 3 过渡编译。
+ * 单镜的 05 完整执行文件正文（可复制提示词与镜头汇总逐字一致）。
+ */
 export function renderStep5File(
   shot: ContentTreeShot,
   platform: Platform,
@@ -2167,7 +2995,9 @@ export function renderStep5File(
   return lines.join("\n") + "\n";
 }
 
-/** 03_分镜脚本/00_内容树索引.md 正文：只做索引，不复制正文。 */
+/**
+ * @deprecated D64 起已不再生成 `03_分镜脚本/00_内容树索引.md`。
+ */
 export function renderContentIndex(tree: ContentTree): string {
   const indexRelPath = contentIndexRelPath();
   const lines: string[] = [
@@ -2430,6 +3260,10 @@ export function shotSummarySkeleton(shotNumber: number, name: string): string {
     "",
     renderManualBlock(BLOCK.shotPromptAfter, "（整镜收束部分：全局风格收束与「无配乐、无字幕」等硬性要求。）"),
     "",
+    "### 完整视频提示词预览（自动生成）",
+    "",
+    renderAutoBlock(BLOCK.shotVideoPromptPreview, "（暂无分镜，补齐分镜后会自动拼装完整视频提示词预览。）"),
+    "",
     "## 四、参考图与当前结果",
     "",
     "| 用途 | 版本与候选 | 状态 | 位置 |",
@@ -2564,7 +3398,9 @@ export function platformDefaults(
 }
 
 /**
- * 从内容树整理出两张总表、场／组总览、镜头汇总三块、04／05 完整执行文件与 03 索引。
+ * 从内容树整理出两张总表、场／组总览、镜头汇总自动区块（含完整视频提示词预览）、
+ * `02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、
+ * `05_视频生成/00_视频发片提示词总单.md` 与 `06_执行计划/03_剪映后期剪辑清单.md`。
  *
  * 幂等：同样输入重复整理，文件内容逐字不变。
  */
@@ -2605,8 +3441,8 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
     });
   }
   const { config } = await readProjectConfig(projectRoot);
-  const platforms = platformDefaults(config);
   const keyframeMode = effectiveKeyframeMode(config);
+  const overrides = await readShotOverridesForAssemble(projectRoot);
 
   const plans: WritePlan[] = [];
   const blockPlans: Array<{ relPath: string; skeleton: string; specs: BlockSpec[] }> = [];
@@ -2639,7 +3475,8 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
     const allSpecs: BlockSpec[] = [
       { name: BLOCK.shotSegmentDigest, body: renderShotSegmentDigest(shot) },
       { name: BLOCK.shotImagePrompts, body: renderShotImagePrompts(shot) },
-      { name: BLOCK.shotSegments, body: renderShotSegments(shot) }
+      { name: BLOCK.shotSegments, body: renderShotSegments(shot) },
+      { name: BLOCK.shotVideoPromptPreview, body: renderShotVideoPromptPreview(shot) }
     ];
     if (shot.document.isSingleFile) {
       const presentSpecs = allSpecs.filter((spec) => getContentBlockBody(shot.document.raw, spec.name) !== null);
@@ -2694,48 +3531,33 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
     }
   }
 
-  // 同镜跨分镜关键帧同号时，同一 04 执行文件被多份渲染争用：显式报错并整份不写，
-  // 不静默按其中一份写入（写入哪份都错，用户必须先改编号）。
+  // 同镜跨分镜关键帧同号时显式报错并跳过冲突条目，避免静默择一。
   const pathConflicts = step4PathConflicts(tree);
   for (const [conflictRelPath, sources] of pathConflicts) {
     issues.push({
       code: "content-identity-invalid",
       message:
         "「" + conflictRelPath + "」被 " + sources.join("、") +
-        " 的关键帧声明争用（同一镜头里的关键帧编号重复）；关键帧编号必须整镜连续、跨分镜不重启。本次整理不写这份文件，改好编号后重新整理。",
+        " 的关键帧声明争用（同一镜头里的关键帧编号重复）；关键帧编号必须整镜连续、跨分镜不重启。改好编号后重新整理。",
       path: conflictRelPath
     });
   }
 
-  for (const shot of tree.shots) {
-    for (const storyboard of shot.storyboards) {
-      for (const keyframe of storyboard.document.keyframes) {
-        const relPath = step4FileRelPath(shot, keyframe.id);
-        if (pathConflicts.has(relPath)) continue;
-        const content = renderStep4File(shot, storyboard.relPath, keyframe.id, platforms.image, index, {
-          aspectRatio: platforms.aspectRatio,
-          stylize: platforms.stylize,
-          imageModel: platforms.imageModel
-        });
-        if (content) plans.push({ relPath, content: stampGeneratedFile(content), generated: true });
-      }
-    }
-    const step5RelPath = step5FileRelPath(shot);
-    // 空镜头是合法未完成结构：不生成占位提示词，也不能作为生成依据。
-    if (shot.storyboards.length > 0) {
-      plans.push({
-        relPath: step5RelPath,
-        content: stampGeneratedFile(
-          renderStep5File(shot, platforms.video, index, {
-            aspectRatio: platforms.aspectRatio,
-            videoModel: platforms.videoModel
-          })
-        ),
-        generated: true
-      });
-    }
-  }
-  plans.push({ relPath: contentIndexRelPath(), content: stampGeneratedFile(renderContentIndex(tree)), generated: true });
+  plans.push({
+    relPath: settingOverviewRelPath(),
+    content: stampGeneratedFile(await renderSettingOverview(projectRoot)),
+    generated: true
+  });
+  plans.push({
+    relPath: step4PromptSheetRelPath(),
+    content: stampGeneratedFile(renderStep4PromptSheet(tree, config, index, overrides)),
+    generated: true
+  });
+  plans.push({
+    relPath: step5PromptSheetRelPath(),
+    content: stampGeneratedFile(renderStep5PromptSheet(tree, config, index, overrides)),
+    generated: true
+  });
   const edlEntries = await extractEdlEntries(projectRoot, tree);
   plans.push({
     relPath: step6EdlRelPath(),
@@ -2743,10 +3565,21 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
     generated: true
   });
 
-  // 硬护栏：整理只允许写 Markdown 正文/执行文件，绝不触碰 _媒体/ 下的图片与视频。
-  const mediaTarget = plans.find((plan) => plan.relPath.split(/[\\/]/u).includes("_媒体"));
-  if (mediaTarget) {
-    throw new Error("content assemble 拒绝写入 _媒体/ 目录：" + mediaTarget.relPath);
+  // 硬护栏：整理只允许写 Markdown 文件，拒绝 _媒体/，且拒绝在 04_关键帧生成/ 或 05_视频生成/ 任意子目录内写入。
+  for (const plan of plans) {
+    const segments = plan.relPath.split(/[\\/]/u).filter(Boolean);
+    if (!plan.relPath.toLowerCase().endsWith(".md")) {
+      throw new Error("content assemble 拒绝写入非 Markdown 文件：" + plan.relPath);
+    }
+    if (segments.includes("_媒体")) {
+      throw new Error("content assemble 拒绝写入 _媒体/ 目录：" + plan.relPath);
+    }
+    if (
+      (segments[0] === STEP_DIR_BY_NUMBER[4] || segments[0] === STEP_DIR_BY_NUMBER[5]) &&
+      segments.length > 2
+    ) {
+      throw new Error("content assemble 拒绝在发片目录子目录内写入文件：" + plan.relPath);
+    }
   }
 
   for (const plan of plans) {
@@ -2861,7 +3694,7 @@ export interface ConsistencyCheckResult {
 
 function extractCopyablePrompt(content: string): string | null {
   const normalized = normalizeLf(content);
-  const section = normalized.match(/^##\s*可复制提示词\s*$([\s\S]*?)(?=^##\s|$(?![\s\S]))/mu);
+  const section = normalized.match(/^#{2,4}\s*可复制提示词\s*$([\s\S]*?)(?=^#{2,4}\s|$(?![\s\S]))/mu);
   if (!section) return null;
   const fenced = section[1].match(new RegExp("\u0060{3,}[^\\n]*\\n([\\s\\S]*?)\u0060{3,}", "u"));
   return fenced ? stripTrailingNewlines(fenced[1]) : null;
@@ -2876,47 +3709,47 @@ function extractCopyablePrompt(content: string): string | null {
  * 覆盖与否由 assemble --force 决定，不在这里替用户下判断）。
  */
 export interface ExecutionFreshnessScope {
+  includeStep2?: boolean;
   includeStep4?: boolean;
   includeStep5?: boolean;
+  config?: ProjectConfig | null;
+  overrides?: ShotOverridesForAssemble | null;
 }
 
 export async function checkExecutionFileFreshness(
   projectRoot: string,
   tree: ContentTree,
   index: MaterialIndex,
-  platforms: ExecutionPlatformOptions,
+  _platforms: ExecutionPlatformOptions,
   issues: VerificationIssue[],
-  /** 同镜关键帧同号的争用路径：跳过逐字比对，冲突由调用方显式报错。 */
-  pathConflicts?: ReadonlyMap<string, unknown>,
+  /** 保留向后兼容参数位置（争用报错由调用方显式给出）。 */
+  _pathConflicts?: ReadonlyMap<string, unknown>,
   scope?: ExecutionFreshnessScope
 ): Promise<void> {
+  const includeStep2 = scope?.includeStep2 !== false;
   const includeStep4 = scope?.includeStep4 !== false;
   const includeStep5 = scope?.includeStep5 !== false;
+  const config = scope?.config !== undefined ? scope.config : (await readProjectConfig(projectRoot)).config;
+  const overrides = scope?.overrides !== undefined ? scope.overrides : await readShotOverridesForAssemble(projectRoot);
   const rendered: Array<{ relPath: string; content: string }> = [];
-  for (const shot of tree.shots) {
-    if (includeStep4) {
-      for (const storyboard of shot.storyboards) {
-        for (const keyframe of storyboard.document.keyframes) {
-          const relPath = step4FileRelPath(shot, keyframe.id);
-          if (pathConflicts?.has(relPath)) continue;
-          const content = renderStep4File(shot, storyboard.relPath, keyframe.id, platforms.image, index, {
-            aspectRatio: platforms.aspectRatio,
-            stylize: platforms.stylize,
-            imageModel: platforms.imageModel
-          });
-          if (content) rendered.push({ relPath, content });
-        }
-      }
-    }
-    if (includeStep5 && shot.storyboards.length > 0) {
-      rendered.push({
-        relPath: step5FileRelPath(shot),
-        content: renderStep5File(shot, platforms.video, index, {
-          aspectRatio: platforms.aspectRatio,
-          videoModel: platforms.videoModel
-        })
-      });
-    }
+
+  if (includeStep2) {
+    rendered.push({
+      relPath: settingOverviewRelPath(),
+      content: await renderSettingOverview(projectRoot)
+    });
+  }
+  if (includeStep4) {
+    rendered.push({
+      relPath: step4PromptSheetRelPath(),
+      content: renderStep4PromptSheet(tree, config, index, overrides)
+    });
+  }
+  if (includeStep5) {
+    rendered.push({
+      relPath: step5PromptSheetRelPath(),
+      content: renderStep5PromptSheet(tree, config, index, overrides)
+    });
   }
 
   for (const plan of rendered) {
@@ -2931,15 +3764,42 @@ export async function checkExecutionFileFreshness(
       issues.push({
         code: "content-execution-stale",
         message:
-          "「" + plan.relPath + "」与内容树当前正文不一致（正文或素材状态改过之后没有重新整理）；请重新整理（content assemble）。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/），不要手改执行文件。",
+          "「" + plan.relPath + "」与内容树当前正文不一致（正文或素材状态改过之后没有重新整理）；请重新整理（content assemble）。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/），不要手改总单文件。",
         path: plan.relPath
       });
     }
   }
 }
 
+function parseDispatchSectionsFromSheet(sheetContent: string): Map<string, string> {
+  const byShotId = new Map<string, string>();
+  const lines = normalizeLf(sheetContent).split("\n");
+  let activeShotId: string | null = null;
+  let buffer: string[] = [];
+  for (const line of lines) {
+    if (activeShotId === null) {
+      const startMatch = line.match(/^<!--\s*avw:dispatch:start\s+([^>]+?)\s*-->\s*$/u);
+      if (!startMatch) continue;
+      const shotMatch = (startMatch[1] ?? "").match(/\bshot=([^\s>]+)/u);
+      activeShotId = shotMatch?.[1] ?? "";
+      buffer = [];
+      continue;
+    }
+    if (/^<!--\s*avw:dispatch:end\s*-->\s*$/u.test(line)) {
+      if (activeShotId) {
+        byShotId.set(activeShotId, buffer.join("\n"));
+      }
+      activeShotId = null;
+      buffer = [];
+      continue;
+    }
+    buffer.push(line);
+  }
+  return byShotId;
+}
+
 /**
- * 内容树、汇总与执行文件三者的一致性检查。
+ * 内容树、汇总、设定总表与发片总单的一致性检查。
  *
  * 只报差异，不写盘；用于 verify 与整理后的自检。
  */
@@ -2981,6 +3841,7 @@ export async function checkContentConsistency(projectRoot: string): Promise<Cons
   }
   const { config } = await readProjectConfig(projectRoot);
   const keyframeMode = effectiveKeyframeMode(config);
+  const overrides = await readShotOverridesForAssemble(projectRoot);
   // 同镜关键帧同号的争用路径无法唯一渲染：跳过逐字比对，改报可读的冲突错误。
   const pathConflicts = step4PathConflicts(tree);
   for (const [conflictRelPath, sources] of pathConflicts) {
@@ -2992,7 +3853,10 @@ export async function checkContentConsistency(projectRoot: string): Promise<Cons
       path: conflictRelPath
     });
   }
-  await checkExecutionFileFreshness(projectRoot, tree, index, platformDefaults(config), issues, pathConflicts);
+  await checkExecutionFileFreshness(projectRoot, tree, index, platformDefaults(config), issues, pathConflicts, {
+    config,
+    overrides
+  });
 
   const overviewSpecs: Array<{ relPath: string; name: string; body: string }> = [
     { relPath: tree.shotOverviewRelPath, name: BLOCK.shotOverview, body: renderShotOverviewBody(tree, index, { keyframeMode }) },
@@ -3008,6 +3872,7 @@ export async function checkContentConsistency(projectRoot: string): Promise<Cons
     overviewSpecs.push({ relPath: shot.relPath, name: BLOCK.shotSegmentDigest, body: renderShotSegmentDigest(shot) });
     overviewSpecs.push({ relPath: shot.relPath, name: BLOCK.shotImagePrompts, body: renderShotImagePrompts(shot) });
     overviewSpecs.push({ relPath: shot.relPath, name: BLOCK.shotSegments, body: renderShotSegments(shot) });
+    overviewSpecs.push({ relPath: shot.relPath, name: BLOCK.shotVideoPromptPreview, body: renderShotVideoPromptPreview(shot) });
   }
 
   const checkedMarkerPaths = new Set<string>();
@@ -3035,46 +3900,52 @@ export async function checkContentConsistency(projectRoot: string): Promise<Cons
     }
   }
 
-  for (const shot of tree.shots) {
-    if (shot.storyboards.length === 0) continue;
-    const step5RelPath = step5FileRelPath(shot);
-    const absPath = path.join(projectRoot, step5RelPath);
-    if (!(await fs.pathExists(absPath))) {
+  const shotsWithStoryboards = tree.shots.filter((shot) => shot.storyboards.length > 0);
+  if (shotsWithStoryboards.length > 0) {
+    const sheetRelPath = step5PromptSheetRelPath();
+    const sheetAbsPath = path.join(projectRoot, ...sheetRelPath.split("/"));
+    if (!(await fs.pathExists(sheetAbsPath))) {
       issues.push({
         code: "content-execution-stale",
-        message: "镜头 " + shotLabel(shot) + " 缺少 05 执行文件「" + step5RelPath + "」；请重新整理（content assemble）。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/）。",
-        path: step5RelPath
+        message: "缺少视频发片提示词总单「" + sheetRelPath + "」；请重新整理（content assemble）。",
+        path: sheetRelPath
       });
-      continue;
+    } else {
+      const sheetContent = await fs.readFile(sheetAbsPath, "utf8");
+      const sectionsByShot = parseDispatchSectionsFromSheet(sheetContent);
+      for (const shot of shotsWithStoryboards) {
+        const section = sectionsByShot.get(shot.shotId);
+        if (section === undefined) {
+          issues.push({
+            code: "content-execution-stale",
+            message: "镜头 " + shotLabel(shot) + " 在「" + sheetRelPath + "」中缺少发片分段；请重新整理（content assemble）。",
+            path: `${sheetRelPath}#${shot.shotId}`
+          });
+          continue;
+        }
+        if (isManualPromptOverrideActive(overrides?.shots?.[shot.shotId]?.video)) {
+          continue;
+        }
+        const copyable = extractCopyablePrompt(section);
+        const expected = shot.assembly.text;
+        if (copyable === null) {
+          issues.push({
+            code: "content-summary-execution-mismatch",
+            message: "「" + sheetRelPath + "#" + shot.shotId + "」没有「#### 可复制提示词」区块；请运行 content assemble --force 恢复。",
+            path: `${sheetRelPath}#${shot.shotId}`
+          });
+          continue;
+        }
+        if (expected !== null && stripTrailingNewlines(copyable) !== stripTrailingNewlines(expected)) {
+          issues.push({
+            code: "content-summary-execution-mismatch",
+            message:
+              "「" + sheetRelPath + "#" + shot.shotId + "」的可复制提示词与镜头汇总的整镜正文不是逐字一致；请重新整理（content assemble）。",
+            path: `${sheetRelPath}#${shot.shotId}`
+          });
+        }
+      }
     }
-    const content = await fs.readFile(absPath, "utf8");
-    const copyable = extractCopyablePrompt(content);
-    const expected = shot.assembly.text;
-    if (copyable === null) {
-      issues.push({
-        code: "content-summary-execution-mismatch",
-        message: "「" + step5RelPath + "」没有「## 可复制提示词」区块；05 必须保持 Step 5 文件合同五区块。区块被手改删除时需 content assemble --force（覆盖前会备份到 .tmp/）恢复。",
-        path: step5RelPath
-      });
-      continue;
-    }
-    if (expected !== null && stripTrailingNewlines(copyable) !== stripTrailingNewlines(expected)) {
-      issues.push({
-        code: "content-summary-execution-mismatch",
-        message:
-          "「" + step5RelPath + "」的可复制提示词与镜头汇总的整镜正文不是逐字一致；请重新整理（content assemble）。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/），不要手改执行文件。",
-        path: step5RelPath
-      });
-    }
-  }
-
-  const indexRelPath = contentIndexRelPath();
-  if (!(await fs.pathExists(path.join(projectRoot, indexRelPath)))) {
-    issues.push({
-      code: "content-index-missing",
-      message: "缺少「" + indexRelPath + "」；03_分镜脚本 需要一份指向内容树的索引。",
-      path: indexRelPath
-    });
   }
 
   return { issues };

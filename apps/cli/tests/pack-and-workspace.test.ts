@@ -89,21 +89,22 @@ describe("official-ai-video pack purification and 4-way consistency", () => {
     }
   });
 
-  it("fixes Step 7 publish template links to point to ../内容/ instead of 03_分镜脚本/镜头组-001", async () => {
+  it("fixes Step 7 publish template links to point to ../03_分镜与镜头/ instead of 03_分镜脚本/镜头组-001", async () => {
     const step7Files = ["00_发布总表.md", "01_标题.md", "02_简介正文.md", "03_话题标签.md", "04_封面文案.md"];
     for (const file of step7Files) {
       const content = await fs.readFile(path.join(packRoot, "templates", "07_发布物料", file), "utf8");
       expect(content).not.toContain("03_分镜脚本/镜头组-001");
-      expect(content).toContain("../内容/01_分镜总表.md");
+      expect(content).not.toContain("../内容/");
+      expect(content).toContain("../03_分镜与镜头/01_分镜总表.md");
     }
   });
 
   it("aligns Step 5 section order 100% across skill, longform, template, workflow-spec, and quality-gates", async () => {
     const expectedHeadings = ["元信息", "可复制提示词", "负面约束", "平台执行设置", "参考素材映射"];
 
-    const templateContent = await fs.readFile(path.join(packRoot, "templates", "05_视频提示词", "视频提示词.md"), "utf8");
+    const templateContent = await fs.readFile(path.join(packRoot, "templates", "05_视频生成", "00_视频发片提示词总单.md"), "utf8");
     const positions = expectedHeadings.map((heading) => {
-      const match = new RegExp(`^## ${heading}\\r?$`, "mu").exec(templateContent);
+      const match = new RegExp(`^#### ${heading}\\r?$`, "mu").exec(templateContent);
       return match?.index ?? -1;
     });
     for (let i = 0; i < positions.length; i++) {
@@ -112,8 +113,9 @@ describe("official-ai-video pack purification and 4-way consistency", () => {
         expect(positions[i]).toBeGreaterThan(positions[i - 1]!);
       }
     }
-    expect(templateContent).toMatch(/^## 画布执行卡\r?$/mu);
-    expect(templateContent).toMatch(/^## 媒体预览\r?$/mu);
+    expect(templateContent).toContain("<!-- avw:dispatch:start kind=video ");
+    expect(templateContent).toMatch(/^#### 画布执行卡\r?$/mu);
+    expect(templateContent).toMatch(/^#### 媒体预览\r?$/mu);
 
     const skillContent = await fs.readFile(path.join(packRoot, "skills", "film-video-prompter", "SKILL.md"), "utf8");
     const longformContent = await fs.readFile(path.join(packRoot, "skills-longform", "film-video-prompter.md"), "utf8");
@@ -143,9 +145,13 @@ describe("official-ai-video pack purification and 4-way consistency", () => {
   });
 
   it("encodes the 7 production rules and new Step 1/2/6 templates in both skills and skills-longform", async () => {
-    const propManifest = await fs.readFile(path.join(packRoot, "templates", "02_世界设定", "道具清单.md"), "utf8");
-    expect(propManifest).toContain("道具总表");
-    expect(propManifest).toContain("一图一标记");
+    const settingOverview = await fs.readFile(path.join(packRoot, "templates", "02_世界设定", "00_设定总表.md"), "utf8");
+    expect(settingOverview).toContain("设定总表");
+    expect(settingOverview).toContain("道具");
+    const propTemplate = await fs.readFile(path.join(packRoot, "templates", "02_世界设定", "道具", "道具示例", "00_道具示例.md"), "utf8");
+    expect(propTemplate).toContain("道具示例");
+    expect(propTemplate).toContain("prop-");
+    expect(propTemplate).toContain("一图一标记");
 
     const sandboxTemplate = await fs.readFile(path.join(packRoot, "templates", "01_概念策划", "01_自由抽卡沙盒.md"), "utf8");
     expect(sandboxTemplate).toContain("自由抽卡对比沙盒");
@@ -155,10 +161,11 @@ describe("official-ai-video pack purification and 4-way consistency", () => {
     expect(edlTemplate).toContain("06_执行计划/包装物料/");
 
     const shotTemplate = await fs.readFile(
-      path.join(packRoot, "templates", "内容", "场-XXX", "镜头组-XXX", "镜头-NNN", "00_镜头-NNN.md"),
+      path.join(packRoot, "templates", "03_分镜与镜头", "场-XXX", "镜头组-XXX", "镜头-NNN", "00_镜头-NNN.md"),
       "utf8"
     );
     expect(shotTemplate).toContain("<!-- avw:manual:start name=自定义负面约束 -->");
+    expect(shotTemplate).toContain("<!-- avw:auto:start name=完整视频提示词预览 -->");
 
     for (const pair of [
       ["skills/film-setter/SKILL.md", "skills-longform/film-setter.md"],
@@ -169,8 +176,8 @@ describe("official-ai-video pack purification and 4-way consistency", () => {
       const longformText = await fs.readFile(path.join(packRoot, pair[1]!), "utf8");
       expect(skillText).toContain("一图一标记");
       expect(longformText).toContain("一图一标记");
-      expect(skillText).toContain("05_视频提示词/_衔接帧/");
-      expect(longformText).toContain("05_视频提示词/_衔接帧/");
+      expect(skillText).toContain("05_视频生成/_衔接帧/");
+      expect(longformText).toContain("05_视频生成/_衔接帧/");
     }
 
     const plannerSkill = await fs.readFile(path.join(packRoot, "skills", "film-planner", "SKILL.md"), "utf8");
@@ -276,7 +283,10 @@ describe("official-ai-video pack purification and 4-way consistency", () => {
       .map((line) => line.trim())
       .filter((line) => line.length > 0 && !line.startsWith("#"));
 
-    expect(expectedEntries.length).toBe(25);
+    expect(expectedEntries.length).toBe(51);
+    expect(expectedEntries).toEqual(
+      expect.arrayContaining(["02_世界设定/**/*.png", "04_关键帧生成/**/*.png", "05_视频生成/**/*.mp4"])
+    );
     for (const entry of expectedEntries) {
       expect(actualLines.has(entry), `examples/官方示例-云上早市/.gitignore missing rule: ${entry}`).toBe(true);
     }
@@ -311,7 +321,7 @@ describe("agent-workspace slimming and sync backward compatibility", () => {
 
   it("writes only the 2 core docs for fresh projects and preserves legacy 6-file workspaces", async () => {
     const tempRoot = await makeTempRoot("avw-sync-");
-    const stepDirs = ["01_概念策划", "02_世界设定", "03_分镜脚本", "04_图片提示词", "05_视频提示词", "06_执行计划", "07_发布物料"];
+    const stepDirs = ["01_概念策划", "02_世界设定", "03_分镜与镜头", "04_关键帧生成", "05_视频生成", "06_执行计划", "07_发布物料"];
     const freshProject = path.join(tempRoot, "fresh");
     for (const dir of stepDirs) {
       await fs.ensureDir(path.join(freshProject, dir));
@@ -356,7 +366,7 @@ describe("agent-workspace slimming and sync backward compatibility", () => {
 });
 
 describe("init.ts agile profile and directory seeding", () => {
-  it("seeds standard projects with props manifest, sandbox, transition dir, packaging dir, and hashed EDL", async () => {
+  it("seeds standard projects with setting overview, category dirs, prompt sheets, sandbox, transition dir, packaging dir, and hashed EDL", async () => {
     const tempRoot = await makeTempRoot("avw-init-std-");
     const projectRoot = await createProject({
       targetRoot: tempRoot,
@@ -368,7 +378,17 @@ describe("init.ts agile profile and directory seeding", () => {
       startFrom: "script"
     });
 
-    expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "道具清单.md"))).toBe(true);
+    const settingOverviewPath = path.join(projectRoot, "02_世界设定", "00_设定总表.md");
+    expect(await fs.pathExists(settingOverviewPath)).toBe(true);
+    expect(await fs.readFile(settingOverviewPath, "utf8")).toContain("<!-- avw:auto:hash=");
+    for (const categoryDir of ["角色", "场景", "道具", "风格"]) {
+      expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", categoryDir))).toBe(true);
+    }
+    expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "道具清单.md"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "角色设定.md"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "场景设定.md"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"))).toBe(true);
     expect(await fs.pathExists(path.join(projectRoot, "01_概念策划", "01_自由抽卡沙盒.md"))).toBe(true);
     expect(await fs.pathExists(path.join(projectRoot, TRANSITION_FRAMES_DIR))).toBe(true);
     expect(await fs.pathExists(path.join(projectRoot, STEP6_PACKAGING_DIR))).toBe(true);

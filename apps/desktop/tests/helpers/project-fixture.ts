@@ -20,7 +20,7 @@ export interface HealthCheckFixture {
  * （分镜带关键帧小节；执行文件由 assembleContentTree 生成）。
  */
 export function seedShot(projectRoot: string): void {
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
   mkdirSync(shotDir, { recursive: true });
   writeFileSync(
     path.join(shotDir, "00_镜头-001.md"),

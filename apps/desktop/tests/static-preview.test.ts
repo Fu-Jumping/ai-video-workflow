@@ -16,7 +16,7 @@ it("明确台词小节和续行不夹带导演、心理及内部说明", () => {
 
 it("顺序表驱动图像、多行台词、未审状态和裁切时长，只读不选择候选", async () => {
   const fixture = await createE8Fixture("static"); fixtures.push(fixture);
-  const document = path.join(fixture.projectRoot, "内容/场-001/镜头组-001/镜头-001/分镜-01.md");
+  const document = path.join(fixture.projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md");
   writeFileSync(document, readFileSync(document, "utf8").replace("## 二、", "- 台词：小林：你好。\n  小林：再见。\n- 内部说明：不能成为字幕\n\n## 二、"));
   const identity = { category: "keyframe" as const, objectId: "镜头-001", purpose: "关键帧-01" };
   const directory = path.join(fixture.projectRoot, mediaOutputDirectory(identity));

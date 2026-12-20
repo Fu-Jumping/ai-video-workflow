@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { rm } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
+import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
 import { createProject } from "ai-video-workflow/lib/init";
 
 import { buildOverviewDashboard } from "../src/service/project/overview-aggregator.js";
@@ -42,7 +43,7 @@ async function seedShot(
   shotTitle: string,
   options: { withKeyframe?: boolean; durationSec?: number } = {},
 ): Promise<void> {
-  const shotDir = path.join(projectRoot, "内容/场-001_雨夜巷口/镜头组-001_对峙", shotDirName);
+  const shotDir = path.join(projectRoot, "03_分镜与镜头/场-001_雨夜巷口/镜头组-001_对峙", shotDirName);
   await mkdir(shotDir, { recursive: true });
   const shotIdMatch = shotDirName.match(/镜头-(\d{1,4}[a-z]?)/iu);
   const rawNum = shotIdMatch?.[1] ?? "001";
@@ -103,39 +104,43 @@ async function seedShot(
 describe("V6-M3A 诊断聚合与 1-5 步对齐服务", () => {
   it("buildOverviewDashboard 聚合真实 prompt-lint 与 freshness 诊断并保持旧字段兼容", async () => {
     const projectRoot = await makeProjectRoot("avw-m3a-diag-");
-    const sceneDir = path.join(projectRoot, "内容/场-001_雨夜巷口");
+    const sceneDir = path.join(projectRoot, "03_分镜与镜头/场-001_雨夜巷口");
     const groupDir = path.join(sceneDir, "镜头组-001_对峙");
     await mkdir(groupDir, { recursive: true });
     await writeFile(path.join(sceneDir, "00_场总览.md"), "# 第 1 场：雨夜巷口\n", "utf8");
     await writeFile(path.join(groupDir, "00_镜头组总览.md"), "# 镜头组 001：对峙\n", "utf8");
     await seedShot(projectRoot, "镜头-001_开场", "雨夜开场", { withKeyframe: true });
 
-    const step4Rel = "04_图片提示词/场-001_雨夜巷口/镜头组-001_对峙/镜头-001-关键帧-01.md";
-    await mkdir(path.dirname(path.join(projectRoot, step4Rel)), { recursive: true });
-    await writeFile(
-      path.join(projectRoot, step4Rel),
-      [
-        "# 镜头-001 关键帧 01：图片提示词",
-        "",
-        "## 快速导读",
-        "",
-        "- 画面内容：雨夜巷口站定",
-        "",
-        "## 中文完整版本",
-        "",
-        "```text",
-        "主角站在画面左边，不要出现现代文字。",
-        "```",
-        "",
-        "## 可复制提示词",
-        "",
-        "```text",
-        "主角站在画面左边，不要出现现代文字。",
-        "```",
-        "",
-      ].join("\n"),
-      "utf8",
-    );
+    const sbRel = "03_分镜与镜头/场-001_雨夜巷口/镜头组-001_对峙/镜头-001_开场/分镜-01.md";
+    const sbAbs = path.join(projectRoot, sbRel);
+    const sbRaw = [
+      "# 分镜 01",
+      "",
+      "- 时长：5 秒",
+      "- 景别：中景",
+      "- 机位：平视",
+      "- 运动方式：推镜",
+      "- 画面运动：镜头缓慢推进",
+      "- 声音：雨声",
+      "",
+      "## 一、本段画面与动作",
+      "",
+      "主角在巷口站定，雨夜开场。",
+      "",
+      "## 二、本段关键帧",
+      "",
+      "#### 关键帧 01",
+      "",
+      "- 对应分镜：分镜 1",
+      "- 关键时刻：主角回头望向雨幕",
+      "",
+      "```text",
+      "主角站在画面左边，不要出现现代文字。",
+      "```",
+      "",
+    ].join("\n");
+    await writeFile(sbAbs, sbRaw, "utf8");
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
 
     const scriptPath = path.join(projectRoot, "01_概念策划/剧本.md");
     const kernelPath = path.join(projectRoot, "01_概念策划/故事内核.md");
@@ -166,9 +171,9 @@ describe("V6-M3A 诊断聚合与 1-5 步对齐服务", () => {
     expect(data.steps).toHaveLength(7);
     expect(data.promptLintSummary).toBeDefined();
     expect(data.promptLintSummary!.errorCount + data.promptLintSummary!.warningCount).toBeGreaterThan(0);
-    const lintItem = data.promptLintSummary!.items.find((item) => item.relPath === step4Rel);
+    const lintItem = data.promptLintSummary!.items.find((item) => item.relPath === sbRel);
     expect(lintItem).toBeDefined();
-    expect(lintItem?.route).toBe("images");
+    expect(lintItem?.route).toBe("storyboard");
     expect(lintItem?.shotId).toBe("shot-001");
 
     expect(data.freshnessSummary).toBeDefined();
@@ -205,20 +210,24 @@ describe("V6-M3A 诊断聚合与 1-5 步对齐服务", () => {
       "# 自由抽卡对比沙盒\n\n| 候选 | 结论 |\n| --- | --- |\n| 方案A | 保留 |\n",
       "utf8",
     );
+    const propDir = path.join(projectRoot, "02_世界设定/道具/黄铜修伞钳");
+    await mkdir(propDir, { recursive: true });
     await writeFile(
-      path.join(projectRoot, "02_世界设定/道具清单.md"),
+      path.join(propDir, "00_黄铜修伞钳.md"),
       [
-        "# 道具清单",
-        "",
-        "## 道具总表（一图一标记）",
-        "",
-        "| 编号 | 道具名称 | 所属角色 / 场景 | 需要道具图 | 道具图引用标记 | 绑定层外观描述（窄款式 / 材质 / 尺寸） | 参考图相对路径或预留槽位 | 画面中必须避免的内容（已知瑕疵） |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
-        "| 道具-001 | 黄铜修伞钳 | 沈安 | 是 | `@黄铜修伞钳道具图` | 巴掌大小老式黄铜钳 | 预留槽位：待出图 | 现代塑料手柄 |",
+        "# 黄铜修伞钳",
+        "- ID：prop-111122223333444455556666",
+        "- 所属角色：沈安",
+        "- 需要道具图：是",
+        "- 道具图引用：@黄铜修伞钳道具图",
+        "- 道具概述：巴掌大小老式黄铜钳",
+        "- 外观与材质提示词：复古黄铜修伞钳，微锈质感",
+        "- 避免：现代塑料手柄",
         "",
       ].join("\n"),
       "utf8",
     );
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
 
     const session = createProjectSession();
     cleanups.push(async () => session.close());
@@ -237,16 +246,19 @@ describe("V6-M3A 诊断聚合与 1-5 步对齐服务", () => {
     expect(checklist.p0Done).toBe(1);
 
     const settingsDocs = await readProjectDocuments(snapshot, "settings");
-    expect(settingsDocs.documents.map((doc) => doc.relPath)).toContain("02_世界设定/道具清单.md");
+    expect(settingsDocs.documents.map((doc) => doc.relPath)).toContain("02_世界设定/00_设定总表.md");
+    expect(settingsDocs.documents.map((doc) => doc.relPath)).toContain("02_世界设定/道具/黄铜修伞钳/00_黄铜修伞钳.md");
 
     const step2Ws = await readStep2SettingsWorkspace(projectRoot, snapshot);
-    expect(step2Ws.propInventory).toBeDefined();
-    expect(step2Ws.propInventory!.rows.some((r) => r.name === "黄铜修伞钳" && r.avoidTerms === "现代塑料手柄")).toBe(true);
+    expect(step2Ws.overviewRelPath).toBe("02_世界设定/00_设定总表.md");
+    expect(step2Ws.propInventory).toBeUndefined();
+    const propGroup = step2Ws.groups.find((group) => group.category === "prop");
+    expect(propGroup?.entities.some((e) => e.name === "黄铜修伞钳" && e.fields.some((f) => f.value === "现代塑料手柄"))).toBe(true);
   });
 
   it("支持插入镜头 007a 排序、agile+on_demand 零关键帧不误报、Seedance 2.5 30s 与 Step 4/5 执行卡/衔接帧读取", async () => {
     const projectRoot = await makeProjectRoot("avw-m3a-align-");
-    const sceneDir = path.join(projectRoot, "内容/场-001_雨夜巷口");
+    const sceneDir = path.join(projectRoot, "03_分镜与镜头/场-001_雨夜巷口");
     const groupDir = path.join(sceneDir, "镜头组-001_对峙");
     await mkdir(groupDir, { recursive: true });
     await writeFile(path.join(sceneDir, "00_场总览.md"), "# 第 1 场：雨夜巷口\n", "utf8");
@@ -282,62 +294,9 @@ describe("V6-M3A 诊断聚合与 1-5 步对齐服务", () => {
       "utf8",
     );
 
-    const step4Rel = "04_图片提示词/场-001_雨夜巷口/镜头组-001_对峙/镜头-007-关键帧-01.md";
-    await mkdir(path.dirname(path.join(projectRoot, step4Rel)), { recursive: true });
-    await writeFile(
-      path.join(projectRoot, step4Rel),
-      [
-        "# 镜头-007 关键帧 01：图片提示词",
-        "",
-        "## 画布执行卡",
-        "",
-        "- 上传顺序 1：主角三视图",
-        "- 比例：16:9",
-        "",
-        "## 负面约束",
-        "",
-        "- 现代塑料材质",
-        "- 水印、字幕",
-        "",
-        "## 可复制提示词",
-        "",
-        "```text",
-        "主角冲入雨夜巷口，避免：现代塑料材质、水印。",
-        "```",
-        "",
-      ].join("\n"),
-      "utf8",
-    );
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
 
-    const step5Rel = "05_视频提示词/场-001_雨夜巷口/镜头组-001_对峙/镜头-007a.md";
-    await mkdir(path.dirname(path.join(projectRoot, step5Rel)), { recursive: true });
-    await writeFile(
-      path.join(projectRoot, step5Rel),
-      [
-        "# 镜头-007a：插入脚部特写",
-        "",
-        "## 负面约束",
-        "",
-        "- 无配乐、无字幕。",
-        "- 不要出现现代球鞋。",
-        "",
-        "## 可复制提示词",
-        "",
-        "```text",
-        "特写镜头，木屐踏过积水青石板，无配乐、无字幕。",
-        "```",
-        "",
-        "## 画布执行卡",
-        "",
-        "| 上传顺序 | 槽位占位 | 素材 / 关键帧 | 文件路径 / 状态 |",
-        "| --- | --- | --- | --- |",
-        "| 1 | `{{Mixed 1}}` | `@镜头-007a_衔接帧` | 衔接帧直驱 |",
-        "",
-      ].join("\n"),
-      "utf8",
-    );
-
-    const transitionDir = path.join(projectRoot, "05_视频提示词/_衔接帧");
+    const transitionDir = path.join(projectRoot, "05_视频生成/_衔接帧");
     await mkdir(transitionDir, { recursive: true });
     await writeFile(path.join(transitionDir, "镜头-007a_衔接帧.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 
@@ -364,8 +323,9 @@ describe("V6-M3A 诊断聚合与 1-5 步对齐服务", () => {
     expect(step4Shot7a.shotNumberLabel).toBe("07a");
     expect(step4Shot7a.keyframes).toHaveLength(0);
     const step4Shot7Kf = step4Ws.shots[0]!.keyframes[0]!;
-    expect(step4Shot7Kf.canvasCardText).toContain("主角三视图");
-    expect(step4Shot7Kf.negativeConstraints).toContain("现代塑料材质");
+    expect(step4Shot7Kf.relPath).toBe("04_关键帧生成/00_图片发片提示词总单.md");
+    expect(step4Shot7Kf.canvasCardText).toContain("16:9");
+    expect(step4Shot7Kf.negativeConstraints?.length).toBeGreaterThan(0);
 
     const step5Ws = await readStep5Workspace(projectRoot);
     expect(step5Ws.shots.map((s) => s.shotId)).toEqual(["shot-007", "shot-007a", "shot-008"]);
@@ -376,11 +336,12 @@ describe("V6-M3A 诊断聚合与 1-5 步对齐服务", () => {
     expect(step5Ws.transitionFrames?.some((tf) => tf.fileName === "镜头-007a_衔接帧.png")).toBe(true);
 
     const step5Shot7a = step5Ws.shots.find((s) => s.shotId === "shot-007a")!;
+    expect(step5Shot7a.relPath).toBe("05_视频生成/00_视频发片提示词总单.md");
     expect(step5Shot7a.shotNumberLabel).toBe("07a");
     expect(step5Shot7a.keyframeGate.passed).toBe(true);
     expect(step5Shot7a.keyframeGate.total).toBe(0);
-    expect(step5Shot7a.canvasCardText).toContain("衔接帧直驱");
-    expect(step5Shot7a.negativeConstraints).toContain("不要出现现代球鞋。");
+    expect(step5Shot7a.canvasCardText).toContain("Seedance 2.5");
+    expect(step5Shot7a.negativeConstraints?.length).toBeGreaterThan(0);
     expect(step5Shot7a.transitionFrames?.some((tf) => tf.fileName === "镜头-007a_衔接帧.png")).toBe(true);
 
     // on_demand 零关键帧镜头手动补帧应创建 keyframe-01 而非 keyframe-02

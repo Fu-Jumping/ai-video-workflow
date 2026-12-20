@@ -38,7 +38,7 @@ async function makeProject(): Promise<{ projectRoot: string; tempRoot: string }>
   });
   const projectRoot = path.join(tempRoot, "ingest-project");
   await fs.outputFile(
-    path.join(projectRoot, "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md"),
+    path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"),
     "# 镜头 001：雾塔门前\n"
   );
   return { projectRoot, tempRoot };
@@ -86,7 +86,8 @@ describe("阶段二：media ingest 外部素材收编", () => {
 
     expect(result.items).toHaveLength(1);
     const item = result.items[0]!;
-    expect(item.relativePath).toContain("04_图片提示词/场-001/镜头组-001/_媒体/");
+    expect(item.relativePath).toContain("04_关键帧生成/场-001/镜头组-001/镜头-001/");
+    expect(item.relativePath).not.toContain("_媒体");
     expect(item.relativePath).toContain("雾塔门前");
     expect(item.relativePath).toMatch(/_v001_c01\.png$/u);
     expect(await fs.pathExists(path.join(projectRoot, item.relativePath))).toBe(true);
@@ -149,8 +150,10 @@ describe("阶段二：media ingest 外部素材收编", () => {
       files: [video, image]
     });
 
-    expect(result.items[0]!.relativePath).toContain("05_视频提示词/场-001/镜头组-001/_媒体/");
-    expect(result.items[1]!.relativePath).toContain("02_世界设定/_媒体/角色/");
+    expect(result.items[0]!.relativePath).toContain("05_视频生成/场-001/镜头组-001/镜头-001/");
+    expect(result.items[0]!.relativePath).not.toContain("_媒体");
+    expect(result.items[1]!.relativePath).toContain("02_世界设定/角色/阿岚/");
+    expect(result.items[1]!.relativePath).not.toContain("_媒体");
     expect(await readMediaRecord(projectRoot, { category: "video", objectId: "镜头-001", purpose: "视频" })).toBeDefined();
     expect(await readMediaRecord(projectRoot, { category: "character", objectId: "阿岚", purpose: "三视图" })).toBeDefined();
   });
@@ -221,7 +224,7 @@ describe("阶段二：media ingest 外部素材收编", () => {
     expect(record?.currentSelection).toContain("旧标题");
     expect(record?.candidates[0]).toMatchObject({ reviewStatus: "accepted", selected: true, mediaDir: oldDir });
     expect(record?.candidates[1]).toMatchObject({ reviewStatus: "unreviewed", selected: false });
-    expect(record?.identity.mediaDir).toContain("04_图片提示词");
+    expect(record?.identity.mediaDir).toBe("04_关键帧生成/场-001/镜头组-001/镜头-001");
 
     const issues: VerificationIssue[] = [];
     await verifyMediaRecords(projectRoot, issues);
@@ -230,7 +233,7 @@ describe("阶段二：media ingest 外部素材收编", () => {
 
   test("F-P1-33：阻止工程根目录与受管子目录自吞递归收编，支持大小写归一化检查", async () => {
     const { projectRoot, tempRoot } = await makeProject();
-    const managedMediaDir = path.join(projectRoot, "04_图片提示词/场-001/镜头组-001/_媒体");
+    const managedMediaDir = path.join(projectRoot, "04_关键帧生成/场-001/镜头组-001/镜头-001");
     await fs.ensureDir(managedMediaDir);
     const managedFile = await externalFile(managedMediaDir, "existing.png", "already-inside");
     const outputsDir = path.join(projectRoot, "outputs");

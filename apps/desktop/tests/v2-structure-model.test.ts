@@ -17,7 +17,7 @@ async function setup(): Promise<HealthCheckFixture> {
 describe("V2′ 结构快照与影响", () => {
   it("只读投影四层结构，读取时不修改磁盘上的分镜文件", async () => {
     const fixture = await setup();
-    const relPath = "内容/场-001/镜头组-001/镜头-001/分镜-01.md";
+    const relPath = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md";
     const before = await readFile(path.join(fixture.projectRoot, relPath), "utf8");
     const beforeStat = await stat(path.join(fixture.projectRoot, relPath));
     const snapshot = await readStructureSnapshot(fixture.projectRoot);

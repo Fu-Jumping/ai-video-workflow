@@ -38,15 +38,15 @@ async function createSampleProject(): Promise<string> {
     startFrom: "script"
   });
 
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
   await fs.ensureDir(shotDir);
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "00_场总览.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
     "# 场-001：晨光集市\n\n<!-- avw:auto:start name=场镜头组表 -->\n<!-- avw:auto:end name=场镜头组表 -->\n",
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
     "# 镜头组-001：开场推门\n\n<!-- avw:auto:start name=组镜头表 -->\n<!-- avw:auto:end name=组镜头表 -->\n",
     "utf8"
   );
@@ -116,9 +116,9 @@ async function createSampleProject(): Promise<string> {
 describe("review-queue baseline, diff, push, catch-all, accept & revert", () => {
   test("initializes baseline idempotently and excludes _媒体/ and .avw/", async () => {
     const projectRoot = await createSampleProject();
-    await fs.ensureDir(path.join(projectRoot, "04_图片提示词", "场-001", "镜头组-001", "_媒体"));
+    await fs.ensureDir(path.join(projectRoot, "04_关键帧生成", "场-001", "镜头组-001", "_媒体"));
     await fs.writeFile(
-      path.join(projectRoot, "04_图片提示词", "场-001", "镜头组-001", "_媒体", "ignore.md"),
+      path.join(projectRoot, "04_关键帧生成", "场-001", "镜头组-001", "_媒体", "ignore.md"),
       "ignored",
       "utf8"
     );
@@ -127,7 +127,7 @@ describe("review-queue baseline, diff, push, catch-all, accept & revert", () => 
     expect(first.initialized).toBe(true);
     expect(first.fileCount).toBeGreaterThan(0);
     expect(Object.keys(first.manifest.files)).not.toContain(
-      "04_图片提示词/场-001/镜头组-001/_媒体/ignore.md"
+      "04_关键帧生成/场-001/镜头组-001/_媒体/ignore.md"
     );
     expect(await fs.pathExists(path.join(projectRoot, ".avw", "review-baseline", "manifest.json"))).toBe(true);
 
@@ -140,7 +140,7 @@ describe("review-queue baseline, diff, push, catch-all, accept & revert", () => 
     const projectRoot = await createSampleProject();
     await initOrReadReviewBaseline(projectRoot);
 
-    const storyboardPath = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const storyboardPath = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const original = await fs.readFile(storyboardPath, "utf8");
     const updated = original
       .replace("- **景别与视角**：中景。", "- **景别与视角**：近景特写。")
@@ -149,7 +149,7 @@ describe("review-queue baseline, diff, push, catch-all, accept & revert", () => 
     await assembleContentTree(projectRoot, { force: true, skipBackup: true });
 
     const diffs = await diffAgainstReviewBaseline(projectRoot);
-    const sbDiff = diffs.find((d) => d.relPath === "内容/场-001/镜头组-001/镜头-001/分镜-01.md");
+    const sbDiff = diffs.find((d) => d.relPath === "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md");
     expect(sbDiff).toBeDefined();
     expect(sbDiff?.changeType).toBe("modified");
     expect(sbDiff?.fieldDiffs.some((f) => f.fieldLabel === "景别与视角" && f.before === "中景。" && f.after === "近景特写。")).toBe(true);
@@ -184,7 +184,7 @@ describe("review-queue baseline, diff, push, catch-all, accept & revert", () => 
     const projectRoot = await createSampleProject();
     await initOrReadReviewBaseline(projectRoot);
 
-    const storyboardRel = "内容/场-001/镜头组-001/镜头-001/分镜-01.md";
+    const storyboardRel = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md";
     const storyboardAbs = path.join(projectRoot, ...storyboardRel.split("/"));
     const baselineText = await fs.readFile(storyboardAbs, "utf8");
     await fs.writeFile(storyboardAbs, baselineText.replace("中景。", "全景远眺。"), "utf8");

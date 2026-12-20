@@ -18,7 +18,6 @@ import type {
   ReviewPeekResult,
 } from "../../service/project/review-peek-rebase.js";
 import { ApiError } from "./api-client.js";
-import { setSettingEntityHandoff } from "./overview-generation-client.js";
 import { navigate } from "./router.js";
 import { getDesktopBridge } from "./desktop.js";
 import type { EndpointBody, TaskView } from "./types.js";
@@ -187,36 +186,88 @@ export function sanitizeForCreatorMultiline(raw: string): string {
     .trim();
 }
 
-const STEP_DIR_PREFIX_RE = /^(?:00_|01_|02_|03_|04_|05_|06_|07_|内容\/)/u;
+const STEP_DIR_PREFIX_RE = /^(?:00_|01_|02_|03_|04_|05_|06_|07_)/u;
+const STEP2_OVERVIEW_REL_PATH = "02_世界设定/00_设定总表.md";
+const STEP2_ENTITY_DIR_RE = /^02_世界设定\/(角色|场景|道具|风格)\/([^/]+)\//u;
+const STEP2_ENTITY_PRIMARY_RE = /^02_世界设定\/(角色|场景|道具|风格)\/([^/]+)\/00_[^/]+\.md$/u;
+const STEP4_MASTER_SHEET_REL_PATH = "04_关键帧生成/00_图片发片提示词总单.md";
+const STEP5_MASTER_SHEET_REL_PATH = "05_视频生成/00_视频发片提示词总单.md";
+const STEP5_TRANSITION_FRAMES_DIR_REL_PATH = "05_视频生成/_衔接帧";
+const MEDIA_FILE_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp|avif|mp4|mov|webm|mkv)$/iu;
+
+function stripHashAnchor(relPath: string): { baseNorm: string; anchor: string } {
+  const norm = relPath.replace(/\\/gu, "/");
+  const idx = norm.indexOf("#");
+  if (idx < 0) return { baseNorm: norm, anchor: "" };
+  return { baseNorm: norm.slice(0, idx), anchor: norm.slice(idx + 1) };
+}
+
+function parseShotTitleFromText(text: string): string | null {
+  const shotMatch = text.match(/(?:镜头|shot|镜)[-_]?0*(\d+)([a-z](?![a-z0-9]))?/iu);
+  if (!shotMatch) return null;
+  return `第 ${Number(shotMatch[1])}${(shotMatch[2] ?? "").toLowerCase()} 镜`;
+}
+
+function parseKeyframeLabelFromText(text: string): string | null {
+  const kfMatch = text.match(/(?:关键帧|keyframe|kf)[-_]?0*(\d+[a-z]?)/iu);
+  if (!kfMatch) return null;
+  const kfNumMatch = kfMatch[1]!.match(/^(\d+)([a-z]?)$/iu);
+  return kfNumMatch ? `${Number(kfNumMatch[1])}${(kfNumMatch[2] ?? "").toLowerCase()}` : kfMatch[1]!;
+}
 
 export function friendlyStepNameFromRelPath(relPath: string): string {
-  const norm = relPath.replace(/\\/gu, "/");
+  const { baseNorm: norm } = stripHashAnchor(relPath);
   if (norm === ".avw/sequence.json" || norm.startsWith("06_")) return "成片";
+  if (norm === ".avw/shot-overrides.json") return "关键帧";
   if (norm.startsWith("00_")) return "策划";
   if (norm.startsWith("01_")) return "策划";
   if (norm.startsWith("02_")) return "设定";
-  if (norm.startsWith("03_") || norm.startsWith("内容/")) return "分镜";
-  if (norm.startsWith("04_")) return "图片";
+  if (norm.startsWith("03_")) return "分镜";
+  if (norm.startsWith("04_")) return "关键帧";
   if (norm.startsWith("05_")) return "视频";
   if (norm.startsWith("07_")) return "发布";
   if (norm.includes("剧本") || norm.includes("故事内核")) return "策划";
-  if (norm.includes("角色设定") || norm.includes("场景设定")) return "设定";
-  if (norm.includes("图片提示词")) return "图片";
-  if (norm.includes("视频提示词")) return "视频";
+  if (norm.includes("00_设定总表") || norm.includes("世界设定") || norm.includes("角色设定") || norm.includes("场景设定")) return "设定";
+  if (norm.includes("关键帧生成") || norm.includes("图片发片") || norm.includes("图片提示词")) return "关键帧";
+  if (norm.includes("视频生成") || norm.includes("视频发片") || norm.includes("视频提示词")) return "视频";
   if (norm.includes("发布")) return "发布";
   return "文稿";
 }
 
 export function friendlyObjectLabelFromRelPath(relPath: string): string {
-  const norm = relPath.replace(/\\/gu, "/");
+  const { baseNorm: norm, anchor } = stripHashAnchor(relPath);
   if (norm === ".avw/sequence.json") return "顺序表";
+  if (norm === ".avw/shot-overrides.json") return "单镜微调配置";
   if (norm.startsWith("07_")) return "平台发布文案";
   if (norm.startsWith("01_")) {
     if (norm.includes("故事内核")) return "故事内核与立意";
     if (norm.includes("剧本")) return "剧本正文";
   } else if (norm.startsWith("02_")) {
+    if (norm === STEP2_OVERVIEW_REL_PATH) return "世界设定总表";
+    const entityMatch = norm.match(STEP2_ENTITY_DIR_RE);
+    if (entityMatch) {
+      const categoryLabel = entityMatch[1]!;
+      const entityName = sanitizeForCreatorView(entityMatch[2]!) || categoryLabel;
+      return `${categoryLabel} · ${entityName}`;
+    }
     if (norm.includes("角色设定")) return "角色设定";
     if (norm.includes("场景设定")) return "场景设定";
+  } else if (norm === STEP4_MASTER_SHEET_REL_PATH) {
+    if (anchor) {
+      const shotTitle = parseShotTitleFromText(anchor);
+      const kfLabel = parseKeyframeLabelFromText(anchor);
+      if (shotTitle && kfLabel) return `图片发片提示词总单 · ${shotTitle} 关键帧 ${kfLabel}`;
+      if (shotTitle) return `图片发片提示词总单 · ${shotTitle}`;
+    }
+    return "图片发片提示词总单";
+  } else if (norm === STEP5_MASTER_SHEET_REL_PATH) {
+    if (anchor) {
+      const shotTitle = parseShotTitleFromText(anchor);
+      if (shotTitle) return `视频发片提示词总单 · ${shotTitle}`;
+    }
+    return "视频发片提示词总单";
+  } else if (norm === STEP5_TRANSITION_FRAMES_DIR_REL_PATH || norm.startsWith(`${STEP5_TRANSITION_FRAMES_DIR_REL_PATH}/`)) {
+    return "衔接帧素材";
   } else if (!STEP_DIR_PREFIX_RE.test(norm)) {
     if (norm.includes("故事内核")) return "故事内核与立意";
     if (norm.includes("剧本")) return "剧本正文";
@@ -233,18 +284,20 @@ export function friendlyObjectLabelFromRelPath(relPath: string): string {
   const groupMatch = groupSeg?.match(/(\d+)/u);
   const shotMatch = shotSeg?.match(/(\d+)([a-z](?![a-z0-9]))?/iu) ?? norm.match(/(?:镜头|shot|镜)[-_]?0*(\d+)([a-z](?![a-z0-9]))?/iu);
 
-  const fileName = segments.at(-1)?.replace(/\.md$/iu, "") ?? "";
+  const rawFileName = segments.at(-1) ?? "";
+  const fileName = rawFileName.replace(/\.md$/iu, "");
+  const isMediaFile = MEDIA_FILE_EXT_RE.test(rawFileName);
   if (shotMatch) {
     const shotTitle = `第 ${Number(shotMatch[1])}${(shotMatch[2] ?? "").toLowerCase()} 镜`;
-    if (norm.startsWith("05_") || norm.includes("视频提示词")) return `${shotTitle} · 视频提示词`;
+    if (norm.startsWith("05_") || norm.includes("视频提示词")) {
+      return isMediaFile ? `${shotTitle} · 视频素材` : `${shotTitle} · 视频提示词`;
+    }
     if (norm.startsWith("04_") || norm.includes("图片提示词")) {
-      const kfMatch = fileName.match(/关键帧[-_]?0*(\d+[a-z]?)/iu) ?? norm.match(/关键帧[-_]?0*(\d+[a-z]?)/iu);
-      if (kfMatch) {
-        const kfNumMatch = kfMatch[1]!.match(/^(\d+)([a-z]?)$/iu);
-        const kfLabel = kfNumMatch ? `${Number(kfNumMatch[1])}${(kfNumMatch[2] ?? "").toLowerCase()}` : kfMatch[1]!;
-        return `${shotTitle} · 关键帧 ${kfLabel} 图片提示词`;
+      const kfLabel = parseKeyframeLabelFromText(fileName) ?? parseKeyframeLabelFromText(norm);
+      if (kfLabel) {
+        return isMediaFile ? `${shotTitle} · 关键帧 ${kfLabel}` : `${shotTitle} · 关键帧 ${kfLabel} 图片提示词`;
       }
-      return `${shotTitle} · 图片提示词`;
+      return isMediaFile ? `${shotTitle} · 关键帧素材` : `${shotTitle} · 图片提示词`;
     }
     if (sceneMatch) return `第 ${Number(sceneMatch[1])} 场 · ${shotTitle}`;
     return shotTitle;
@@ -262,14 +315,17 @@ export function friendlyObjectLabelFromRelPath(relPath: string): string {
 }
 
 export function parseShotIdFromRelPath(relPath: string): string | undefined {
-  const norm = relPath.replace(/\\/gu, "/");
-  const match = norm.match(/(?:镜头|shot|镜)[-_]?0*(\d+)([a-z](?![a-z0-9]))?/iu);
+  const { baseNorm, anchor } = stripHashAnchor(relPath);
+  const match =
+    baseNorm.match(/(?:镜头|shot|镜)[-_]?0*(\d+)([a-z](?![a-z0-9]))?/iu) ??
+    anchor.match(/(?:镜头|shot|镜)[-_]?0*(\d+)([a-z](?![a-z0-9]))?/iu);
   if (!match) return undefined;
   return `shot-${match[1]!.padStart(3, "0")}${(match[2] ?? "").toLowerCase()}`;
 }
 
 export function guessPeekTargetFromRelPath(relPath: string): string {
-  const norm = relPath.replace(/\\/gu, "/");
+  const { baseNorm: norm, anchor } = stripHashAnchor(relPath);
+  if (norm === ".avw/shot-overrides.json") return "rel:.avw/shot-overrides.json";
   if (norm.startsWith("07_")) return "doc:publish";
   if (norm.startsWith("01_")) {
     if (norm.includes("故事内核")) return "doc:core";
@@ -277,8 +333,18 @@ export function guessPeekTargetFromRelPath(relPath: string): string {
     return `rel:${norm}`;
   }
   if (norm.startsWith("02_")) {
-    if (norm.includes("角色设定")) return "doc:characters";
-    if (norm.includes("场景设定")) return "doc:scenes";
+    if (norm === STEP2_OVERVIEW_REL_PATH) return `rel:${STEP2_OVERVIEW_REL_PATH}`;
+    const primaryEntityMatch = norm.match(STEP2_ENTITY_PRIMARY_RE);
+    if (primaryEntityMatch) return `entity:${primaryEntityMatch[2]}`;
+    if (norm.startsWith("02_世界设定/角色/") || norm.includes("角色设定")) return "doc:characters";
+    if (norm.startsWith("02_世界设定/场景/") || norm.includes("场景设定")) return "doc:scenes";
+    return `rel:${norm}`;
+  }
+  if (norm === STEP4_MASTER_SHEET_REL_PATH || norm === STEP5_MASTER_SHEET_REL_PATH) {
+    const anchoredShotId = anchor ? parseShotIdFromRelPath(anchor) : undefined;
+    return anchoredShotId ? `shot:${anchoredShotId}` : `rel:${norm}`;
+  }
+  if (norm === STEP5_TRANSITION_FRAMES_DIR_REL_PATH || norm.startsWith(`${STEP5_TRANSITION_FRAMES_DIR_REL_PATH}/`)) {
     return `rel:${norm}`;
   }
   if (norm.startsWith("00_") || norm.startsWith("06_")) {
@@ -292,7 +358,7 @@ export function guessPeekTargetFromRelPath(relPath: string): string {
     if (norm.includes("发布")) return "doc:publish";
   }
 
-  const shotId = parseShotIdFromRelPath(norm);
+  const shotId = parseShotIdFromRelPath(relPath);
   if (shotId) {
     return `shot:${shotId}`;
   }
@@ -310,8 +376,8 @@ export function guessPeekTargetFromRelPath(relPath: string): string {
 }
 
 export function navigateForProjectRef(documentId: string): void {
-  const norm = documentId.replace(/\\/gu, "/");
-  const shotParam = parseShotIdFromRelPath(norm);
+  const { baseNorm: norm } = stripHashAnchor(documentId);
+  const shotParam = parseShotIdFromRelPath(documentId);
 
   if (norm.startsWith("04_")) {
     navigate("images", shotParam ? { shot: shotParam } : undefined);
@@ -330,7 +396,6 @@ export function navigateForProjectRef(documentId: string): void {
     return;
   }
   if (norm.startsWith("02_")) {
-    if (norm.includes("道具清单")) setSettingEntityHandoff("prop-inventory");
     navigate("settings");
     return;
   }
@@ -338,16 +403,25 @@ export function navigateForProjectRef(documentId: string): void {
     navigate("planning");
     return;
   }
-  if (norm.startsWith("03_") || norm.startsWith("内容/")) {
+  if (norm.startsWith("03_")) {
     navigate("storyboard", shotParam ? { shot: shotParam } : undefined);
     return;
   }
-  if (norm.includes("图片提示词") || norm.includes("关键帧提示词")) {
+  if (
+    norm.includes("关键帧生成") ||
+    norm.includes("图片发片") ||
+    norm.includes("图片提示词") ||
+    norm.includes("关键帧提示词")
+  ) {
     navigate("images", shotParam ? { shot: shotParam } : undefined);
     return;
   }
-  if (norm.includes("视频提示词")) {
+  if (norm.includes("视频生成") || norm.includes("视频发片") || norm.includes("视频提示词")) {
     navigate("videos", shotParam ? { shot: shotParam } : undefined);
+    return;
+  }
+  if (norm.includes("分镜与镜头")) {
+    navigate("storyboard", shotParam ? { shot: shotParam } : undefined);
     return;
   }
   if (norm.includes("粗剪")) {
@@ -358,8 +432,7 @@ export function navigateForProjectRef(documentId: string): void {
     navigate("publish");
     return;
   }
-  if (norm.includes("角色设定") || norm.includes("场景设定") || norm.includes("道具清单")) {
-    if (norm.includes("道具清单")) setSettingEntityHandoff("prop-inventory");
+  if (norm.includes("世界设定") || norm.includes("00_设定总表") || norm.includes("角色设定") || norm.includes("场景设定")) {
     navigate("settings");
     return;
   }
@@ -375,15 +448,26 @@ export function navigateForProjectRef(documentId: string): void {
 }
 
 export function categoryForRelPath(relPath: string): Exclude<ReviewCategoryFilter, "all"> {
-  const norm = relPath.replace(/\\/gu, "/");
+  const { baseNorm: norm } = stripHashAnchor(relPath);
   if (norm === ".avw/sequence.json" || norm.startsWith("06_") || norm.startsWith("07_")) return "publish";
-  if (norm.startsWith("04_") || norm.startsWith("05_")) return "prompt";
+  if (norm === ".avw/shot-overrides.json" || norm.startsWith("04_") || norm.startsWith("05_")) return "prompt";
   if (norm.startsWith("02_")) return "setting";
-  if (norm.startsWith("03_") || norm.startsWith("内容/")) return "storyboard";
+  if (norm.startsWith("03_")) return "storyboard";
   if (norm.startsWith("00_") || norm.startsWith("01_")) return "script";
   if (norm.includes("发布")) return "publish";
-  if (norm.includes("提示词")) return "prompt";
-  if (norm.includes("角色设定") || norm.includes("场景设定")) return "setting";
+  if (
+    norm.includes("提示词") ||
+    norm.includes("关键帧生成") ||
+    norm.includes("图片发片") ||
+    norm.includes("视频生成") ||
+    norm.includes("视频发片")
+  ) {
+    return "prompt";
+  }
+  if (norm.includes("世界设定") || norm.includes("00_设定总表") || norm.includes("角色设定") || norm.includes("场景设定")) {
+    return "setting";
+  }
+  if (norm.includes("分镜与镜头")) return "storyboard";
   return "script";
 }
 

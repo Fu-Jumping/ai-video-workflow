@@ -86,7 +86,7 @@ function expectOnlyDefaultVisibleColumns(baseContent: string, viewNames: string[
 const FENCE = "\u0060\u0060\u0060";
 const NL = String.fromCharCode(10);
 
-/** 内容树项目夹具：声明 content.format_version=1，正文在 内容/ 下，04／05 由内容树整理生成。 */
+/** 内容树项目夹具：声明 content.format_version=1，正文在 03_分镜与镜头/ 下，04／05 为只读发片提示词总单。 */
 async function createContentTreeObsidianProject(): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-content-"));
   tempRoots.push(root);
@@ -101,15 +101,15 @@ async function createContentTreeObsidianProject(): Promise<string> {
   const projectRoot = path.join(root, "content-obsidian");
   await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
 
-  const shotDirectory = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+  const shotDirectory = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
   await fs.ensureDir(shotDirectory);
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "00_场总览.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
     "# 场-001 场总览" + NL + NL + "## 这一场讲什么" + NL + NL + "雾塔门前的清晨。" + NL,
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
     "# 镜头组-001 镜头组总览" + NL + NL + "## 这一组讲什么" + NL + NL + "开场。" + NL,
     "utf8"
   );
@@ -299,10 +299,10 @@ describe("Obsidian export of a content-tree project", () => {
 
     // 内容树源文件本身也要投影出来（镜头汇总与分镜）。
     await expect(
-      fs.pathExists(path.join(outRoot, "01_阶段审核", "内容", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"))
+      fs.pathExists(path.join(outRoot, "01_阶段审核", "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"))
     ).resolves.toBe(true);
     await expect(
-      fs.pathExists(path.join(outRoot, "01_阶段审核", "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md"))
+      fs.pathExists(path.join(outRoot, "01_阶段审核", "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md"))
     ).resolves.toBe(true);
 
     const index = await fs.readFile(path.join(outRoot, "02_按镜头联查", "00_内容树.md"), "utf8");
@@ -342,12 +342,12 @@ describe("Obsidian export of a content-tree project", () => {
     expect(secondVerified.ok).toBe(true);
 
     // 改一个源文件再 force：它投影出的页面报 updated，其余仍是 unchanged。
-    const storyboardPath = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const storyboardPath = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const original = await fs.readFile(storyboardPath, "utf8");
     await fs.writeFile(storyboardPath, original.replace("停步抬头", "转身离开"), "utf8");
     const third = await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
     const updatedPaths = third.operations.filter((operation) => operation.status === "updated").map((operation) => operation.vaultPath);
-    expect(updatedPaths).toContain("01_阶段审核/内容/场-001/镜头组-001/镜头-001/分镜-01.md");
+    expect(updatedPaths).toContain("01_阶段审核/03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md");
     const thirdVerified = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
     expect(thirdVerified.ok).toBe(true);
   });
@@ -391,8 +391,8 @@ describe("Obsidian export of a content-tree project", () => {
     expect(bodyIndex).toBeGreaterThan(promptIndex);
     expect(storyboard).not.toContain("## 2. 本段正文");
     expect(storyboard).toContain("#### 关键帧 01（等你看）");
-    expect(storyboard).toContain("Step 4 执行文件（关键帧图片提示词）：[[");
-    expect(storyboard).toContain("Step 5 执行文件（整镜视频提示词）：[[");
+    expect(storyboard).toContain("图片发片提示词总单（只读总单）：[[");
+    expect(storyboard).toContain("视频发片提示词总单（只读总单）：[[");
     expect(storyboard).toContain("第 4 节「本段正文」");
 
     const verified = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
@@ -526,11 +526,11 @@ describe("exportObsidianVault", () => {
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
 
-    const storyboardHub = await fs.readFile(path.join(outRoot, "01_阶段审核", "03_分镜脚本", "00_阶段审核.md"), "utf8");
-    const imageHub = await fs.readFile(path.join(outRoot, "01_阶段审核", "04_图片提示词", "00_阶段审核.md"), "utf8");
-    const videoHub = await fs.readFile(path.join(outRoot, "01_阶段审核", "05_视频提示词", "00_阶段审核.md"), "utf8");
+    const storyboardHub = await fs.readFile(path.join(outRoot, "01_阶段审核", "03_分镜与镜头", "00_阶段审核.md"), "utf8");
+    const imageHub = await fs.readFile(path.join(outRoot, "01_阶段审核", "04_关键帧生成", "00_阶段审核.md"), "utf8");
+    const videoHub = await fs.readFile(path.join(outRoot, "01_阶段审核", "05_视频生成", "00_阶段审核.md"), "utf8");
     expect(storyboardHub).toContain("## 1. 审核顺序");
-    expect(storyboardHub).toContain("[[01_阶段审核/03_分镜脚本/镜头组-001/镜头 001 - 分镜脚本|镜头 001]]");
+    expect(storyboardHub).toContain("[[01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001|镜头 001]]");
     expect(storyboardHub.indexOf("镜头 001")).toBeLessThan(storyboardHub.indexOf("镜头 002"));
     expect(storyboardHub.indexOf("镜头 002")).toBeLessThan(storyboardHub.indexOf("镜头 003"));
     expect(storyboardHub).toContain("下一阶段");
@@ -666,8 +666,8 @@ describe("exportObsidianVault", () => {
     expect(manifest?.files).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          vaultPath: "01_阶段审核/03_分镜脚本/镜头组-001/镜头 001 - 分镜脚本.md",
-          sourcePath: "03_分镜脚本/镜头组-001/镜头-001.md",
+          vaultPath: "01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001.md",
+          sourcePath: "03_分镜与镜头/镜头组-001/镜头-001.md",
           sourceContentHash: expect.any(String)
         })
       ])
@@ -700,11 +700,11 @@ describe("exportObsidianVault", () => {
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
 
-    const storyboard = await fs.readFile(path.join(outRoot, "01_阶段审核", "03_分镜脚本", "镜头组-001", "镜头 001 - 分镜脚本.md"), "utf8");
+    const storyboard = await fs.readFile(path.join(outRoot, "01_阶段审核", "03_分镜与镜头", "镜头组-001", "镜头-001.md"), "utf8");
     expect(storyboard).toContain("投影生成: 是");
     expect(storyboard).toContain('标题: "镜头 001：清晨前的邀请"');
     expect(storyboard).toContain('镜头标题: "镜头 001：清晨前的邀请"');
-    expect(storyboard).toContain("源文件路径: 03_分镜脚本/镜头组-001/镜头-001.md");
+    expect(storyboard).toContain("源文件路径: 03_分镜与镜头/镜头组-001/镜头-001.md");
     expect(storyboard).toContain("镜头组ID: group-001");
     expect(storyboard).toContain("源文件类型: 分镜脚本");
     expect(storyboard).toContain('参考资产: "@沈安三视图、@小满三视图、@小镇修伞铺场景图"');
@@ -713,10 +713,10 @@ describe("exportObsidianVault", () => {
     expect(storyboard).toContain("执行状态: 不适用");
     expect(storyboard).toContain("镜头顺序: 1");
     expect(storyboard).toContain('镜头索引: "[[02_按镜头联查/单镜头/shot-001.md|镜头 001：清晨前的邀请]]"');
-    expect(storyboard).toContain("> 源文件：`03_分镜脚本/镜头组-001/镜头-001.md`");
-    expect(storyboard).toContain("对应图片提示词：[[01_阶段审核/04_图片提示词/镜头组-001/镜头 001 关键帧 01 - 图片提示词|镜头 001 关键帧 01]]");
-    expect(storyboard).not.toContain("01_阶段审核/04_图片提示词/镜头组-001/镜头 001 关键帧 01 - 图片提示词.md|镜头 001 关键帧 01");
-    expect(storyboard).not.toContain("](../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)");
+    expect(storyboard).toContain("> 源文件：`03_分镜与镜头/镜头组-001/镜头-001.md`");
+    expect(storyboard).toContain("对应图片提示词：[[01_阶段审核/04_关键帧生成/镜头组-001/镜头 001 关键帧 01 - 图片提示词|镜头 001 关键帧 01]]");
+    expect(storyboard).not.toContain("01_阶段审核/04_关键帧生成/镜头组-001/镜头 001 关键帧 01 - 图片提示词.md|镜头 001 关键帧 01");
+    expect(storyboard).not.toContain("](../../04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md)");
     expect(storyboard).not.toContain('镜头索引: "[[shot-001]]"');
     expect(storyboard).not.toContain("- 镜头索引：[[shot-001]]");
     expect(storyboard).not.toContain("## Obsidian 导航");
@@ -725,9 +725,9 @@ describe("exportObsidianVault", () => {
     expect(storyboard).not.toContain("review_status:");
     expect(storyboard).toContain("ai-video/step/03-storyboard");
     expect(storyboard).toContain("tags:");
-    const imagePrompt = await fs.readFile(path.join(outRoot, "01_阶段审核", "04_图片提示词", "镜头组-001", "镜头 001 关键帧 01 - 图片提示词.md"), "utf8");
-    expect(imagePrompt).toContain("[[01_阶段审核/03_分镜脚本/镜头组-001/镜头 001 - 分镜脚本]]");
-    expect(imagePrompt).not.toContain("[[../../03_分镜脚本/镜头组-001/镜头-001.md]]");
+    const imagePrompt = await fs.readFile(path.join(outRoot, "01_阶段审核", "04_关键帧生成", "镜头组-001", "镜头 001 关键帧 01 - 图片提示词.md"), "utf8");
+    expect(imagePrompt).toContain("[[01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001]]");
+    expect(imagePrompt).not.toContain("[[../../03_分镜与镜头/镜头组-001/镜头-001.md]]");
     const researchBrief = await fs.readFile(path.join(outRoot, "01_阶段审核", "00_前期研究", "04 创作简报.md"), "utf8");
     expect(researchBrief).toContain("源文件类型: 前期研究");
     expect(researchBrief).toContain("源文件路径: 00_前期研究/04_创作简报.md");
@@ -832,17 +832,16 @@ describe("exportObsidianVault", () => {
     expect(handoff).toContain("## 5. 验证命令");
     expect(handoff).toContain("### 2.1 [[02_按镜头联查/单镜头/shot-001.md|镜头 001：清晨前的邀请]]");
     expect(handoff).toContain("### 4.1 单镜头检查");
-    expect(handoff).toContain("只编辑步骤源文件");
-    expect(handoff).toContain("不要编辑生成的 Obsidian 观看层文件");
+    expect(handoff).toContain("只编辑 03_分镜与镜头/ 或 02_世界设定/<类别>/<对象名>/ 源文件");
+    expect(handoff).toContain("不要编辑只读总单或生成的 Obsidian 观看层文件");
     expect(handoff).toContain("node apps/cli/dist/index.js verify --project <project-path> --ide codex");
     expect(handoff).toContain("[[02_按镜头联查/单镜头/shot-001.md|镜头 001：清晨前的邀请]]");
-    expect(handoff).toContain("分镜脚本源文件：`03_分镜脚本/镜头组-001/镜头-001.md`");
-    expect(handoff).toContain("步骤四图片提示词源文件：`04_图片提示词/镜头组-001/镜头-001-关键帧-01.md`");
-    expect(handoff).toContain("步骤五视频提示词源文件：`05_视频提示词/镜头组-001/镜头-001.md`");
+    expect(handoff).toContain("分镜脚本源文件：`03_分镜与镜头/镜头组-001/镜头-001.md`");
+    expect(handoff).toContain("步骤四图片提示词总单：`04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md`");
+    expect(handoff).toContain("步骤五视频提示词总单：`05_视频生成/镜头组-001/镜头-001.md`");
     expect(handoff).toContain("必带参考资产：@沈安三视图、@小满三视图、@小镇修伞铺场景图");
-    expect(handoff).toContain("检查 Step 4 是否携带单镜头交接中的全部 `@xx三视图` / `@xx场景图`。");
-    expect(handoff).toContain("检查 Step 5 是否延续单镜头交接中的全部 `@xx三视图` / `@xx场景图`。");
-    expect(handoff).toContain("检查 Step 5 是否写清默认视频平台、输入方式、开场参考、时长上限、画幅和负面约束。");
+    expect(handoff).toContain("检查是否携带单镜头交接中的全部 `@xx三视图` / `@xx场景图`。");
+    expect(handoff).toContain("检查是否延续单镜头交接中的全部 `@xx三视图` / `@xx场景图`，并写清默认视频平台、输入方式、开场参考、时长上限、画幅和负面约束。");
     expect(handoff).not.toContain("[[02_按镜头联查/单镜头/shot-001.md|shot-001]]");
   });
 
@@ -876,8 +875,8 @@ describe("exportObsidianVault", () => {
     expect(shotReview).toContain("尚无 LibTV 关键帧执行状态");
     expect(shotReview).toContain("## 5. 视频提示词");
     expect(shotReview).toContain("## 6. 执行检查");
-    expect(shotReview).toContain("Step 5 已延续同镜头 Step 4 的角色三视图和场景图。");
-    expect(shotReview).toContain("Step 5 已写清默认视频平台、输入方式、开场参考、时长上限、画幅和负面约束。");
+    expect(shotReview).toContain("视频提示词已延续同镜头关键帧的角色三视图和场景图。");
+    expect(shotReview).toContain("视频提示词已写清默认视频平台、输入方式、开场参考、时长上限、画幅和负面约束。");
     expect(shotReview).toContain("## 7. 修改入口");
     expect(shotReview).toContain("[[03_审阅工具/01_智能体交接.md#2. 单镜头交接|智能体交接]]");
     expect(shotReview).not.toContain("## 沉浸式审阅");
@@ -885,15 +884,15 @@ describe("exportObsidianVault", () => {
     expect(shotReview).not.toContain("可复制提示词");
     expect(shotReview).not.toContain("验证命令");
     expect(shotReview).toContain("## 8. 审阅画布");
-    expect(shotReview).toContain("![[01_阶段审核/03_分镜脚本/镜头组-001/镜头 001 - 分镜脚本]]");
-    expect(shotReview).toContain("![[01_阶段审核/04_图片提示词/镜头组-001/镜头 001 关键帧 01 - 图片提示词]]");
-    expect(shotReview).toContain("![[01_阶段审核/05_视频提示词/镜头组-001/镜头 001 - 视频提示词]]");
+    expect(shotReview).toContain("![[01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001]]");
+    expect(shotReview).toContain("![[01_阶段审核/04_关键帧生成/镜头组-001/镜头 001 关键帧 01 - 图片提示词]]");
+    expect(shotReview).toContain("![[01_阶段审核/05_视频生成/镜头组-001/镜头 001 - 视频提示词]]");
     expect(shotReview).toContain("# 镜头 001：清晨前的邀请");
     expect(shotReview).toContain("[[04_个人笔记/镜头审阅/shot-001.md|镜头 001：清晨前的邀请 审阅笔记]]");
     expect(shotReview).not.toContain("[[04_个人笔记/镜头审阅/shot-001.md|04_个人笔记/镜头审阅/shot-001]]");
-    expect(shotReview).toContain("03_分镜脚本/镜头组-001/镜头-001.md");
-    expect(shotReview).not.toContain("04_图片提示词/镜头组-001/镜头-001-关键帧-01.md");
-    expect(shotReview).not.toContain("05_视频提示词/镜头组-001/镜头-001.md");
+    expect(shotReview).toContain("03_分镜与镜头/镜头组-001/镜头-001.md");
+    expect(shotReview).not.toContain("04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md");
+    expect(shotReview).not.toContain("05_视频生成/镜头组-001/镜头-001.md");
     expect(shotReview).not.toContain("不要编辑生成的 Obsidian 观看层文件");
   });
 
@@ -1014,7 +1013,7 @@ describe("exportObsidianVault", () => {
     const workflowStep3Group = workflowMap.nodes.find((node: { label?: string }) => node.label === "步骤 3");
     expect(workflowStep3Group.width).toBeGreaterThanOrEqual(560);
     expect(workflowStep3Group.height).toBeGreaterThanOrEqual(900);
-    const workflowStoryboard = workflowMap.nodes.find((node: { file?: string }) => node.file === "01_阶段审核/03_分镜脚本/镜头组-001/镜头 001 - 分镜脚本.md");
+    const workflowStoryboard = workflowMap.nodes.find((node: { file?: string }) => node.file === "01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001.md");
     expect(workflowStoryboard.width).toBeGreaterThanOrEqual(480);
     expect(workflowStoryboard.height).toBeGreaterThanOrEqual(170);
 
@@ -1024,8 +1023,8 @@ describe("exportObsidianVault", () => {
     const shotPipelineGroup = shotPipeline.nodes.find((node: { label?: string }) => node.label === "镜头 001：清晨前的邀请");
     expect(shotPipelineGroup.width).toBeGreaterThanOrEqual(2000);
     expect(shotPipelineGroup.height).toBeGreaterThanOrEqual(520);
-    const pipelineStoryboard = shotPipeline.nodes.find((node: { file?: string }) => node.file === "01_阶段审核/03_分镜脚本/镜头组-001/镜头 001 - 分镜脚本.md");
-    const pipelineImagePrompt = shotPipeline.nodes.find((node: { file?: string }) => node.file === "01_阶段审核/04_图片提示词/镜头组-001/镜头 001 关键帧 01 - 图片提示词.md");
+    const pipelineStoryboard = shotPipeline.nodes.find((node: { file?: string }) => node.file === "01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001.md");
+    const pipelineImagePrompt = shotPipeline.nodes.find((node: { file?: string }) => node.file === "01_阶段审核/04_关键帧生成/镜头组-001/镜头 001 关键帧 01 - 图片提示词.md");
     expect(pipelineStoryboard.width).toBeGreaterThanOrEqual(520);
     expect(pipelineStoryboard.height).toBeGreaterThanOrEqual(200);
     expect(pipelineImagePrompt.x - pipelineStoryboard.x).toBeGreaterThanOrEqual(640);
@@ -1047,13 +1046,13 @@ describe("exportObsidianVault", () => {
     expect(shotReview.nodes).toEqual(expect.arrayContaining([expect.objectContaining({ type: "file", file: "03_审阅工具/00_制作看板.md" })]));
     expect(shotReview.nodes).toEqual(expect.arrayContaining([expect.objectContaining({ type: "file", file: "04_个人笔记/说明.md" })]));
     expect(shotReview.nodes).toEqual(
-      expect.arrayContaining([expect.objectContaining({ type: "file", file: "01_阶段审核/03_分镜脚本/镜头组-001/镜头 001 - 分镜脚本.md" })])
+      expect.arrayContaining([expect.objectContaining({ type: "file", file: "01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001.md" })])
     );
     expect(shotReview.nodes).toEqual(
-      expect.arrayContaining([expect.objectContaining({ type: "file", file: "01_阶段审核/04_图片提示词/镜头组-001/镜头 001 关键帧 01 - 图片提示词.md" })])
+      expect.arrayContaining([expect.objectContaining({ type: "file", file: "01_阶段审核/04_关键帧生成/镜头组-001/镜头 001 关键帧 01 - 图片提示词.md" })])
     );
     expect(shotReview.nodes).toEqual(
-      expect.arrayContaining([expect.objectContaining({ type: "file", file: "01_阶段审核/05_视频提示词/镜头组-001/镜头 001 - 视频提示词.md" })])
+      expect.arrayContaining([expect.objectContaining({ type: "file", file: "01_阶段审核/05_视频生成/镜头组-001/镜头 001 - 视频提示词.md" })])
     );
     expect(shotReview.nodes).toEqual(expect.arrayContaining([expect.objectContaining({ type: "text", text: expect.stringContaining("@沈安三视图") })]));
     expect(
@@ -1197,7 +1196,7 @@ describe("exportObsidianVault", () => {
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
-    const generatedFile = path.join(outRoot, "01_阶段审核", "03_分镜脚本", "镜头组-001", "镜头 001 - 分镜脚本.md");
+    const generatedFile = path.join(outRoot, "01_阶段审核", "03_分镜与镜头", "镜头组-001", "镜头-001.md");
     await fs.appendFile(generatedFile, "\nUser edit inside Obsidian.\n", "utf8");
     const result = await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: false, includePluginRecipes: true });
 
@@ -1205,7 +1204,7 @@ describe("exportObsidianVault", () => {
       expect.arrayContaining([
         expect.objectContaining({
           status: "skipped-user-modified",
-          vaultPath: "01_阶段审核/03_分镜脚本/镜头组-001/镜头 001 - 分镜脚本.md"
+          vaultPath: "01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001.md"
         })
       ])
     );
@@ -1219,15 +1218,15 @@ describe("exportObsidianVault", () => {
     await fs.copy(await legacyExampleRoot(), projectRoot);
 
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
-    await fs.appendFile(path.join(projectRoot, "03_分镜脚本", "镜头组-001", "镜头-001.md"), "\nUpdated source beat.\n", "utf8");
+    await fs.appendFile(path.join(projectRoot, "03_分镜与镜头", "镜头组-001", "镜头-001.md"), "\nUpdated source beat.\n", "utf8");
     const result = await exportObsidianVault({ projectRoot, outRoot, force: false, includePluginRecipes: true });
-    const generatedFile = path.join(outRoot, "01_阶段审核", "03_分镜脚本", "镜头组-001", "镜头 001 - 分镜脚本.md");
+    const generatedFile = path.join(outRoot, "01_阶段审核", "03_分镜与镜头", "镜头组-001", "镜头-001.md");
 
     expect(result.operations).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           status: "updated",
-          vaultPath: "01_阶段审核/03_分镜脚本/镜头组-001/镜头 001 - 分镜脚本.md"
+          vaultPath: "01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001.md"
         })
       ])
     );
@@ -1391,14 +1390,14 @@ describe("Obsidian 带标题路径、插镜排序、单文件关键帧与 D63 �
   test("扫描单文件 00_镜头-NNN*.md 的 2-5 级关键帧标题，且插镜排序 007 -> 007a -> 008", async () => {
     const projectRoot = await createContentTreeObsidianProject();
     // 添加带短标题场目录、插镜 007/007a/008 与含 ### 关键帧 01 的单文件镜头
-    await fs.ensureDir(path.join(projectRoot, "内容", "场-002_云上早市", "镜头组-001_开摊"));
+    await fs.ensureDir(path.join(projectRoot, "03_分镜与镜头", "场-002_云上早市", "镜头组-001_开摊"));
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-002_云上早市", "00_场总览.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-002_云上早市", "00_场总览.md"),
       "# 场-002：云上早市\n",
       "utf8"
     );
     await fs.writeFile(
-      path.join(projectRoot, "内容", "场-002_云上早市", "镜头组-001_开摊", "00_镜头组总览.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-002_云上早市", "镜头组-001_开摊", "00_镜头组总览.md"),
       "# 镜头组-001：开摊\n",
       "utf8"
     );
@@ -1407,9 +1406,9 @@ describe("Obsidian 带标题路径、插镜排序、单文件关键帧与 D63 �
       ["镜头-007a_补镜", "00_镜头-007a_补镜.md", "# 镜头 007a：补镜\n\n### 关键帧 01\n\n- 对应分镜：分镜 1\n"],
       ["镜头-007_主镜", "00_镜头-007_主镜.md", "# 镜头 007：主镜\n"]
     ] as const) {
-      await fs.ensureDir(path.join(projectRoot, "内容", "场-002_云上早市", "镜头组-001_开摊", dir));
+      await fs.ensureDir(path.join(projectRoot, "03_分镜与镜头", "场-002_云上早市", "镜头组-001_开摊", dir));
       await fs.writeFile(
-        path.join(projectRoot, "内容", "场-002_云上早市", "镜头组-001_开摊", dir, file),
+        path.join(projectRoot, "03_分镜与镜头", "场-002_云上早市", "镜头组-001_开摊", dir, file),
         heading,
         "utf8"
       );
@@ -1425,7 +1424,7 @@ describe("Obsidian 带标题路径、插镜排序、单文件关键帧与 D63 �
     const { renderShotReviewCanvases } = await import("../src/lib/obsidian/canvas.js");
     const mockSourceFiles = scanned.filter((file) => file.shotId && file.shotId.startsWith("shot-00"));
     const dashboards = renderDashboardFiles("demo", mockSourceFiles, false, undefined, null, false, undefined, "skip");
-    const stageHub = dashboards.find((file) => file.vaultPath === "01_阶段审核/03_分镜脚本/00_阶段审核.md")?.content ?? "";
+    const stageHub = dashboards.find((file) => file.vaultPath === "01_阶段审核/03_分镜与镜头/00_阶段审核.md")?.content ?? "";
     expect(stageHub.indexOf("主镜")).toBeGreaterThanOrEqual(0);
     expect(stageHub.indexOf("主镜")).toBeLessThan(stageHub.indexOf("补镜"));
     expect(stageHub.indexOf("补镜")).toBeLessThan(stageHub.indexOf("收摊"));
@@ -1439,16 +1438,16 @@ describe("Obsidian 带标题路径、插镜排序、单文件关键帧与 D63 �
     expect(zeroKfShotHub).toContain("图片提示词：无独立关键帧");
     expect(zeroKfShotHub).not.toContain("图片提示词：缺失");
 
-    // P2-2 回归：内容树 all 模式下，已在分镜声明关键帧但未组装 Step 4 的镜头仍须提示缺失（不误标无独立关键帧）。
+    // P2-2 回归：内容树 all 模式下，已在分镜声明关键帧但未组装 Step 4 总单的镜头仍须提示未生成（不误标无独立关键帧）。
     const declaredShotHub = zeroKfDashboards.find((file) => file.vaultPath === "02_按镜头联查/单镜头/shot-007a.md")?.content ?? "";
-    expect(declaredShotHub).toContain("图片提示词：缺失");
+    expect(declaredShotHub).toContain("04_关键帧生成/00_图片发片提示词总单.md`（未生成，运行 content assemble）");
     expect(declaredShotHub).not.toContain("图片提示词：无独立关键帧");
 
     // 多文件分镜（分镜-01.md 的 file.shotId 为 undefined）声明关键帧同样必须识别。
     const multiFileSources = [
       ...mockSourceFiles,
       {
-        sourcePath: "内容/场-002_云上早市/镜头组-001_开摊/镜头-008_收摊/分镜-01.md",
+        sourcePath: "03_分镜与镜头/场-002_云上早市/镜头组-001_开摊/镜头-008_收摊/分镜-01.md",
         sourceKind: "storyboard" as const,
         step: 3,
         title: "分镜-01",
@@ -1461,13 +1460,13 @@ describe("Obsidian 带标题路径、插镜排序、单文件关键帧与 D63 �
     ];
     const multiDashboards = renderDashboardFiles("demo", multiFileSources, false, undefined, null, false, undefined, "all");
     const shot8Hub = multiDashboards.find((file) => file.vaultPath === "02_按镜头联查/单镜头/shot-008.md")?.content ?? "";
-    expect(shot8Hub).toContain("图片提示词：缺失");
+    expect(shot8Hub).toContain("04_关键帧生成/00_图片发片提示词总单.md`（未生成，运行 content assemble）");
     const multiCanvasesAll = renderShotReviewCanvases(multiFileSources, "all");
     const canvas7aAll = multiCanvasesAll.find((file) => file.vaultPath.endsWith("shot-007a.canvas"))?.content ?? "";
     const canvas8All = multiCanvasesAll.find((file) => file.vaultPath.endsWith("shot-008.canvas"))?.content ?? "";
     const canvas7All = multiCanvasesAll.find((file) => file.vaultPath.endsWith("shot-007.canvas"))?.content ?? "";
-    expect(canvas7aAll).toContain("缺少图片提示词");
-    expect(canvas8All).toContain("缺少图片提示词");
+    expect(canvas7aAll).toContain("图片发片提示词总单未生成（运行 content assemble）");
+    expect(canvas8All).toContain("图片发片提示词总单未生成（运行 content assemble）");
     expect(canvas7All).toContain("无独立关键帧");
 
     const canvases = renderShotReviewCanvases(mockSourceFiles, "skip");

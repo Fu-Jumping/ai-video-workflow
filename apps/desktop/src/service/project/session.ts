@@ -278,7 +278,7 @@ export interface OpenProjectSummary {
   mode: "content-tree";
   /** 项目声明的内容格式版本；未声明为 null。 */
   formatVersion: number | null;
-  /** 内容树目录（内容/）是否存在。 */
+  /** 内容树目录（03_分镜与镜头/）是否存在。 */
   contentRootExists: boolean;
   /** 两张总表入口（相对路径 + 文件是否真实存在；content-tree 模式才有）。 */
   overviewTables: { shotOverview?: MaterialFileEntry; storyboardOverview?: MaterialFileEntry };

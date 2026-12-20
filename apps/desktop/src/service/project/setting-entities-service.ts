@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { lstat, readFile, realpath, unlink } from "node:fs/promises";
+import { lstat, readFile, realpath, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 
-import { loadMaterialIndex, type MaterialIndex } from "ai-video-workflow/lib/content-assemble";
+import { SETTING_OVERVIEW_REL_PATH } from "ai-video-workflow/lib/constants";
+import { assembleContentTree, loadMaterialIndex, type MaterialIndex } from "ai-video-workflow/lib/content-assemble";
 import type { HumanReviewState } from "ai-video-workflow/lib/media-human-state";
 import { mediaIdentityCanonicalKey, mediaOutputDirectory } from "ai-video-workflow/lib/media-records";
 import { extractBoundReferenceAssets } from "ai-video-workflow/lib/reference-assets";
@@ -12,6 +13,7 @@ import {
   isValidSettingFieldLabel,
   parseSettingDocument,
   parseSettingFieldLine,
+  resolveSettingEntityDir,
   verifySettingIds,
 } from "ai-video-workflow/lib/setting-models";
 import { resolveAvwSafePath, SNAPSHOTS_DIR_NAME } from "../persist/avw-paths.js";
@@ -30,10 +32,22 @@ import {
   generateSettingId,
   isTemplatePlaceholderSettingEntity,
   scanStep2SettingsCatalog,
+  settingEntityDirRel,
+  settingEntityFileRel,
   validateSettingEntityName,
   type Step2CatalogDocument,
   type TopLevelSettingCategory,
 } from "./setting-rename.js";
+
+const SINGLE_ENTITY_PATH_PATTERN = /^02_世界设定\/(?:角色|场景|道具|风格)\/[^/]+\/[^/]+\.md$/u;
+
+async function refreshSummariesAndSyncBaseline(projectRoot: string, touchedRelPaths: readonly string[]): Promise<void> {
+  const assembled = await assembleContentTree(projectRoot, { force: false, skipBackup: true }).catch(() => null);
+  const changedRelPaths = assembled
+    ? assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath)
+    : [];
+  await syncBaselineAfterDesktopWrite(projectRoot, [...new Set([...touchedRelPaths, ...changedRelPaths])]);
+}
 
 const SETTINGS_SNAPSHOT_SUBDIR = "settings";
 const EMPTY_MEDIA_REVIEW: MediaReviewRead = { status: "missing", needsRecheck: [] };
@@ -161,6 +175,7 @@ export interface Step2PropInventoryRow {
 
 export interface Step2SettingsWorkspaceView {
   projectRoot: string;
+  overviewRelPath?: string;
   groups: Array<{
     category: SettingWorkspaceCategory;
     label: string;
@@ -308,24 +323,29 @@ function findEntitySpansInDocument(relPath: string, absPath: string, content: st
   const lines = content.split(/\r?\n/u);
   const fileSha256 = sha256Of(content);
   const parsed = parseSettingDocument(content, relPath);
+  const isSingle = SINGLE_ENTITY_PATH_PATTERN.test(relPath.replace(/\\/gu, "/"));
   const spans: SectionSpan[] = [];
 
   for (const item of parsed.items) {
     const itemStartIdx = Math.max(0, item.startLine - 1);
     const rawParentEnd = Math.min(lines.length, Math.max(itemStartIdx + 1, item.endLine));
-    // parseSettingDocument 会跳过末尾 ## 连续性规则 / ## 下游继承规则 等结构节，须按真实 ## 边界截断最后一条实体。
+    // 旧多条目文档按真实 ## 边界截断最后一条实体；D64 单实体文档内 ## 属于同实体小节，不截断。
     let parentEndIdx = rawParentEnd;
-    for (let scan = itemStartIdx + 1; scan < rawParentEnd; scan += 1) {
-      if (/^\s*#{1,2}\s+/u.test(lines[scan]!)) {
-        parentEndIdx = scan;
-        break;
+    if (!isSingle) {
+      for (let scan = itemStartIdx + 1; scan < rawParentEnd; scan += 1) {
+        if (/^\s*#{1,2}\s+/u.test(lines[scan]!)) {
+          parentEndIdx = scan;
+          break;
+        }
       }
     }
     const sortedChildren = [...item.children].sort((a, b) => a.startLine - b.startLine);
     const firstChildIdx = sortedChildren.length > 0 ? sortedChildren[0]!.startLine - 1 : parentEndIdx;
     const ownEndIdx = trimTrailingBlankIndices(lines, itemStartIdx, Math.min(parentEndIdx, firstChildIdx));
     const ownSectionText = lines.slice(itemStartIdx, ownEndIdx).join("\n");
-    const ownFields = item.fields.filter((f) => f.line >= item.startLine && f.line <= ownEndIdx);
+    const ownFields = isSingle
+      ? [...item.fields]
+      : item.fields.filter((f) => f.line >= item.startLine && f.line <= ownEndIdx);
 
     if (item.id.length > 0) {
       spans.push({
@@ -655,9 +675,15 @@ async function buildMediaSummary(
     else if (humanState === "needs-recheck") recheckCount += 1;
     else if (humanState === "waiting") unreviewedCount += 1;
 
+    const candRelPath = (cand as { relativePath?: string }).relativePath;
+    const hasExplicitPath = Boolean(candRelPath || recCand?.relativePath || recCand?.mediaDir || record?.identity.mediaDir);
+    const resolvedEntityDir = hasExplicitPath ? null : await resolveSettingEntityDir(projectRoot, stableId).catch(() => null);
     const rawRelPath =
-      (cand as { relativePath?: string }).relativePath
+      candRelPath
       ?? recCand?.relativePath
+      ?? (recCand?.mediaDir ? `${recCand.mediaDir.replace(/\/+$/u, "")}/${cand.fileName}` : undefined)
+      ?? (record?.identity.mediaDir ? `${record.identity.mediaDir.replace(/\/+$/u, "")}/${cand.fileName}` : undefined)
+      ?? (resolvedEntityDir ? `${resolvedEntityDir.relDir}/${cand.fileName}` : undefined)
       ?? (record ? `${mediaOutputDirectory(record.identity)}/${cand.fileName}` : "");
     const relPath = rawRelPath.replaceAll("\\", "/");
     enrichedCandidates.push({
@@ -898,25 +924,17 @@ export async function readStep2SettingsWorkspace(
   const groups = orderedCategories.map((category) => ({
     category,
     label: SETTING_FILE_BY_CATEGORY[category].label,
-    relPath: SETTING_FILE_BY_CATEGORY[category].relPath,
+    relPath: SETTING_FILE_BY_CATEGORY[category].dirRelPath,
     entities: groupsMap[category],
   }));
-
-  const propInventoryDoc = catalog.documents.find((doc) => doc.relPath === "02_世界设定/道具清单.md");
-  const propInventory = propInventoryDoc
-    ? {
-        relPath: propInventoryDoc.relPath,
-        rows: parsePropInventoryTable(propInventoryDoc.content),
-      }
-    : undefined;
 
   const entityCount = groups.reduce((sum, group) => sum + group.entities.length, 0);
 
   return {
     projectRoot: root,
+    overviewRelPath: SETTING_OVERVIEW_REL_PATH,
     groups,
     documents: catalog.documents,
-    ...(propInventory !== undefined ? { propInventory } : {}),
     entityCount,
     variantCount,
     warnings,
@@ -936,12 +954,23 @@ export async function createStep2SettingEntity(
 }> {
   const root = await realpath(projectRoot);
   const validName = validateSettingEntityName(input.name);
-  const spec = SETTING_FILE_BY_CATEGORY[input.category];
+  const entityDirRel = settingEntityDirRel(input.category, validName);
+  const entityFileRel = settingEntityFileRel(input.category, validName);
 
   return withProjectWriteLock(root, async () => {
-    const absPath = path.join(root, spec.relPath);
+    const entityDirAbs = path.join(root, entityDirRel);
+    const absPath = path.join(root, entityFileRel);
     let contentBefore: string | null = null;
     let fileExistedBefore = false;
+    let dirExistedBefore = false;
+    try {
+      await lstat(entityDirAbs);
+      dirExistedBefore = true;
+    } catch (error: unknown) {
+      if ((error as { code?: string }).code !== "ENOENT") {
+        throw error;
+      }
+    }
     try {
       await lstat(absPath);
       fileExistedBefore = true;
@@ -956,6 +985,7 @@ export async function createStep2SettingEntity(
     let created: Awaited<ReturnType<typeof createStep2SettingEntryUnlocked>>;
     let finalSha256: string;
     let verified = false;
+    let extraWrite = false;
     try {
       created = await createStep2SettingEntryUnlocked(root, {
         category: input.category,
@@ -971,7 +1001,7 @@ export async function createStep2SettingEntity(
         || (input.category === "scene" && input.needsImage === false)
       ) {
         const updatedContent = await readFile(absPath, "utf8");
-        const spans = findEntitySpansInDocument(spec.relPath, absPath, updatedContent);
+        const spans = findEntitySpansInDocument(created.relPath, absPath, updatedContent);
         const targetSpan = spans.find((item) => item.entityId === created.entity.entityId);
         if (targetSpan) {
           const nextSectionLines = applyStructuredFieldUpdates(targetSpan, {
@@ -981,6 +1011,7 @@ export async function createStep2SettingEntity(
           const spliced = replaceSectionLines(targetSpan.lines, targetSpan.sectionStartIdx, targetSpan.sectionEndIdx, nextSectionLines, targetSpan.eol);
           await atomicWriteFile(absPath, spliced, { allowedRoot: root });
           finalSha256 = sha256Of(spliced);
+          extraWrite = true;
         }
       }
 
@@ -991,14 +1022,21 @@ export async function createStep2SettingEntity(
       if (!verified) {
         if (!fileExistedBefore) {
           await unlink(absPath).catch(() => undefined);
+          if (!dirExistedBefore) {
+            await rmdir(entityDirAbs).catch(() => undefined);
+          }
         } else if (contentBefore !== null) {
           await atomicWriteFile(absPath, contentBefore, { allowedRoot: root }).catch(() => undefined);
         }
-        await syncBaselineAfterDesktopWrite(root, [spec.relPath]).catch(() => undefined);
+        await refreshSummariesAndSyncBaseline(root, [entityFileRel]).catch(() => undefined);
       }
       throw error;
     }
-    await syncBaselineAfterDesktopWrite(root, [created.relPath]);
+    if (extraWrite) {
+      await refreshSummariesAndSyncBaseline(root, [created.relPath]);
+    } else {
+      await syncBaselineAfterDesktopWrite(root, created.touchedRelPaths);
+    }
 
     const snapshotRelPath = await writeSettingsSnapshotUnlocked({
       projectRoot: root,
@@ -1050,9 +1088,13 @@ function applyStructuredFieldUpdates(
   // 1. 首行标题
   if (span.isChild) {
     const prefix = span.category === "angle" ? "角度" : "状态";
-    sectionLines[0] = `### ${prefix}：${effectiveName}`;
+    const headingMatch = sectionLines[0]!.match(/^(\s*#{2,3})\s+/u);
+    const hashes = headingMatch ? headingMatch[1]!.trim() : "###";
+    sectionLines[0] = `${hashes} ${prefix}：${effectiveName}`;
   } else {
-    sectionLines[0] = `## ${effectiveName}`;
+    const isSingle = SINGLE_ENTITY_PATH_PATTERN.test(span.relPath.replace(/\\/gu, "/"));
+    const hashes = isSingle || /^\s*#\s+/u.test(sectionLines[0]!) ? "#" : "##";
+    sectionLines[0] = `${hashes} ${effectiveName}`;
   }
 
   // 2. 合并有序字段改动（保留 ID 与既有非冲突字段）
@@ -1200,6 +1242,16 @@ export async function saveStep2SettingEntity(
 
   return withProjectWriteLock(root, async () => {
     const { span, allDocs } = await findSpanByEntityId(root, input.entityId);
+    if (!span.isChild && input.name !== undefined) {
+      const requestedName = validateSettingEntityName(input.name);
+      if (requestedName !== span.name) {
+        throw new SettingEntityError(
+          "invalid-input",
+          "请使用“改名”功能修改名称，以确保文件夹、参考图与引用同步更新。",
+          400,
+        );
+      }
+    }
     const nextSectionLines = applyStructuredFieldUpdates(span, input);
     const proposedSectionText = nextSectionLines.join("\n");
 
@@ -1242,7 +1294,7 @@ export async function saveStep2SettingEntity(
     });
 
     await atomicWriteFile(span.absPath, nextContent, { allowedRoot: root });
-    await syncBaselineAfterDesktopWrite(root, [span.relPath]);
+    await refreshSummariesAndSyncBaseline(root, [span.relPath]);
     const updatedSpans = findEntitySpansInDocument(span.relPath, span.absPath, nextContent);
     const refreshed = updatedSpans.find((item) => item.entityId === span.entityId);
 
@@ -1365,7 +1417,7 @@ export async function addStep2SettingVariant(
     });
 
     await atomicWriteFile(parentSpan.absPath, nextContent, { allowedRoot: root });
-    await syncBaselineAfterDesktopWrite(root, [parentSpan.relPath]);
+    await refreshSummariesAndSyncBaseline(root, [parentSpan.relPath]);
     const refreshed = findEntitySpansInDocument(parentSpan.relPath, parentSpan.absPath, nextContent).find(
       (item) => item.entityId === variantId,
     );
@@ -1455,7 +1507,7 @@ export async function deleteStep2SettingVariant(
     });
 
     await atomicWriteFile(span.absPath, nextContent, { allowedRoot: root });
-    await syncBaselineAfterDesktopWrite(root, [span.relPath]);
+    await refreshSummariesAndSyncBaseline(root, [span.relPath]);
 
     const impactedShots = await findShotsReferencingEntity(
       root,

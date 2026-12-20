@@ -28,7 +28,7 @@ export interface E8Fixture {
 
 /** 种第二个镜头（镜头-002，与镜头-001 同组），给顺序表一个可排序的第二席。 */
 export function seedSecondShot(projectRoot: string): void {
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-002");
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-002");
   mkdirSync(shotDir, { recursive: true });
   writeFileSync(
     path.join(shotDir, "00_镜头-002.md"),

@@ -154,7 +154,7 @@ describe("verifyObsidianVault", () => {
     tempRoots.push(outRoot);
     const projectRoot = await legacyExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, inProjectView: true });
-    await fs.appendFile(path.join(outRoot, "01_阶段审核", "03_分镜脚本", "镜头组-001", "镜头 001 - 分镜脚本.md"), "\nManual generated-file edit.\n", "utf8");
+    await fs.appendFile(path.join(outRoot, "01_阶段审核", "03_分镜与镜头", "镜头组-001", "镜头-001.md"), "\nManual generated-file edit.\n", "utf8");
 
     const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
 
@@ -167,9 +167,9 @@ describe("verifyObsidianVault", () => {
     tempRoots.push(outRoot);
     const projectRoot = await legacyExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
-    const vaultPath = "01_阶段审核/03_分镜脚本/镜头组-001/镜头 001 - 分镜脚本.md";
+    const vaultPath = "01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001.md";
     const generatedPath = path.join(outRoot, ...vaultPath.split("/"));
-    const nextContent = `${await fs.readFile(generatedPath, "utf8")}\n[断链](../../04_图片提示词/missing.md)\n`;
+    const nextContent = `${await fs.readFile(generatedPath, "utf8")}\n[断链](../../04_关键帧生成/missing.md)\n`;
     await fs.writeFile(generatedPath, nextContent, "utf8");
     const manifest = (await readProjectionManifest(outRoot)) as ObsidianProjectionManifest;
     await fs.writeFile(
@@ -188,7 +188,7 @@ describe("verifyObsidianVault", () => {
       expect.arrayContaining([
         expect.objectContaining({
           code: "broken-obsidian-markdown-link",
-          message: expect.stringContaining("01_阶段审核/04_图片提示词/missing.md")
+          message: expect.stringContaining("01_阶段审核/04_关键帧生成/missing.md")
         })
       ])
     );
@@ -243,7 +243,7 @@ describe("verifyObsidianVault", () => {
     tempRoots.push(outRoot);
     const projectRoot = await legacyExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
-    const generatedPath = path.join(outRoot, "01_阶段审核", "03_分镜脚本", "镜头组-001", "镜头 001 - 分镜脚本.md");
+    const generatedPath = path.join(outRoot, "01_阶段审核", "03_分镜与镜头", "镜头组-001", "镜头-001.md");
     const content = await fs.readFile(generatedPath, "utf8");
     await fs.writeFile(generatedPath, content.replace(/^源文件路径: .*$/m, ""), "utf8");
 
@@ -259,7 +259,7 @@ describe("verifyObsidianVault", () => {
     await fs.copy(await legacyExampleRoot(), projectRoot);
     const outRoot = path.join(projectRoot, "_views", "obsidian");
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, inProjectView: true });
-    await fs.appendFile(path.join(projectRoot, "03_分镜脚本", "镜头组-001", "镜头-001.md"), "\nSource changed after projection export.\n", "utf8");
+    await fs.appendFile(path.join(projectRoot, "03_分镜与镜头", "镜头组-001", "镜头-001.md"), "\nSource changed after projection export.\n", "utf8");
 
     const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
 
@@ -268,7 +268,7 @@ describe("verifyObsidianVault", () => {
       expect.arrayContaining([
         expect.objectContaining({
           code: "obsidian-view-stale",
-          message: expect.stringContaining("03_分镜脚本/镜头组-001/镜头-001.md")
+          message: expect.stringContaining("03_分镜与镜头/镜头组-001/镜头-001.md")
         })
       ])
     );
@@ -543,7 +543,7 @@ describe("verifyObsidianVault", () => {
     tempRoots.push(outRoot);
     const projectRoot = await legacyExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
-    const vaultPath = "01_阶段审核/03_分镜脚本/镜头组-001/镜头 001 - 分镜脚本.md";
+    const vaultPath = "01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001.md";
     const filePath = path.join(outRoot, ...vaultPath.split("/"));
     const crlf = (await fs.readFile(filePath, "utf8")).replace(/\r?\n/g, "\r\n");
     await fs.writeFile(filePath, crlf, "utf8");

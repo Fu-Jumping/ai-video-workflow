@@ -1,7 +1,7 @@
 /**
  * 外部素材收编（media ingest）。
  *
- * 用户在别的网页平台手动下载的文件，按稳定编号与当前短标题归档到对应步骤的 _媒体/，
+ * 用户在别的网页平台手动下载的文件，按稳定编号与当前短标题归档到对应步骤的实体目录或镜头目录，
  * 同时写主记录与生成批次记录。四态契约不变：工具只写平台状态与下载状态，
  * 审核状态固定「未审」、选用固定「否」，绝不替人做判断。
  *
@@ -19,6 +19,14 @@ import {
   referenceMediaIdentity,
   videoMediaIdentity
 } from "./libtv/media-bridge.js";
+import {
+  listStep2SettingDocuments,
+  parseSettingDocument,
+  resolveSettingEntityDir,
+  validateEntityDirectoryName,
+  type Step2SettingDocument,
+  type TopLevelSettingKind
+} from "./setting-models.js";
 import {
   deriveProcessMediaDirectory,
   describeMediaFile,
@@ -72,8 +80,11 @@ const MANAGED_TOP_DIRS_LOWER = new Set([
   "00_前期研究",
   "01_概念策划",
   "02_世界设定",
+  "03_分镜与镜头",
   "03_分镜脚本",
+  "04_关键帧生成",
   "04_图片提示词",
+  "05_视频生成",
   "05_视频提示词",
   "06_执行计划",
   "07_发布物料",
@@ -305,21 +316,81 @@ function padShotToken(token: string): string {
   return pad(matched[1]!, 3) + (matched[2] ?? "").toLowerCase();
 }
 
+function isStep2SettingCategory(category: MediaIdentity["category"]): category is TopLevelSettingKind {
+  return category === "character" || category === "scene" || category === "prop" || category === "style";
+}
+
+function sanitizeEntityDirectoryFallback(objectId: string): string | undefined {
+  const cleaned = objectId
+    .replace(/^@/u, "")
+    .replace(/<!--|-->/gu, "_")
+    .replace(/[\\/:*?"<>|\u0000-\u001f\u007f\[\]()]/gu, "_")
+    .replace(/^[.\s]+|[.\s]+$/gu, "")
+    .slice(0, 80)
+    .replace(/[.\s]+$/gu, "");
+  if (!cleaned) return undefined;
+  const validated = validateEntityDirectoryName(cleaned);
+  return validated.ok ? validated.name : undefined;
+}
+
+async function resolveSettingEntityMediaDir(
+  projectRoot: string,
+  category: TopLevelSettingKind,
+  objectId: string,
+  cachedDocs?: readonly Step2SettingDocument[]
+): Promise<string> {
+  const cleanId = objectId.replace(/^@/u, "").trim();
+  if (cleanId) {
+    const resolvedById = await resolveSettingEntityDir(projectRoot, cleanId);
+    if (resolvedById && resolvedById.category === category) {
+      return resolvedById.relDir;
+    }
+    const docs = cachedDocs ?? (await listStep2SettingDocuments(projectRoot));
+    const categoryDocs = docs.filter((doc) => doc.category === category);
+    const candidates = [cleanId];
+    const sepIdx = cleanId.indexOf("_");
+    if (sepIdx > 0) {
+      candidates.push(cleanId.slice(0, sepIdx));
+    }
+    for (const candidate of candidates) {
+      const dirMatch = categoryDocs.find((doc) => doc.entityDir === candidate);
+      if (dirMatch) {
+        return deriveProcessMediaDirectory({ category, entityDirectory: dirMatch.entityDir });
+      }
+      for (const doc of categoryDocs) {
+        const parsed = parseSettingDocument(doc.content, doc.relPath);
+        if (
+          parsed.items.some(
+            (item) =>
+              item.name === candidate || item.children.some((child) => child.name === candidate)
+          )
+        ) {
+          return deriveProcessMediaDirectory({ category, entityDirectory: doc.entityDir });
+        }
+      }
+    }
+  }
+  const fallbackEntityDir = sanitizeEntityDirectoryFallback(cleanId);
+  return fallbackEntityDir
+    ? deriveProcessMediaDirectory({ category, entityDirectory: fallbackEntityDir })
+    : deriveProcessMediaDirectory({ category });
+}
+
 /**
- * 解析人读目标；镜头类目标从内容树推导当前场/组目录与短标题，
- * 让新文件写入当前口径的 _媒体/，旧文件仍由记录里的冻结目录定位。
+ * 解析人读目标；镜头类目标从内容树推导当前场/组/镜头目录与短标题，
+ * 设定类目标解析到 02_世界设定/<类别>/<实体目录>/，旧文件仍由记录里的冻结目录定位。
  */
 export async function resolveMediaIngestTarget(projectRoot: string, target: string): Promise<MediaIdentity> {
   const trimmed = target.trim();
   if (!trimmed) throw new CliUserError("目标不能为空；用 --target 指定对象，如 镜头-001/关键帧-01。");
 
   const locations = await buildLibTvMediaLocations(projectRoot);
-  const keyframeMatch = /^(?:镜头|shot)-(\d+[a-z]?)\/(?:关键帧|keyframe)[-_\s]*(\d+)$/iu.exec(trimmed);
+  const keyframeMatch = trimmed.match(/^(?:镜头|shot)-(\d+[a-z]?)\/(?:关键帧|keyframe)[-_\s]*(\d+)$/iu);
   if (keyframeMatch) {
     const keyframeId = "keyframe-" + pad(keyframeMatch[2]!, 2);
     return keyframeMediaIdentity("shot-" + padShotToken(keyframeMatch[1]!), keyframeId, locations);
   }
-  const videoMatch = /^(?:镜头|shot)-(\d+[a-z]?)$/iu.exec(trimmed);
+  const videoMatch = trimmed.match(/^(?:镜头|shot)-(\d+[a-z]?)$/iu);
   if (videoMatch) {
     return videoMediaIdentity("shot-" + padShotToken(videoMatch[1]!), locations);
   }
@@ -353,6 +424,12 @@ export async function resolveMediaIngestTarget(projectRoot: string, target: stri
     if (!isSafeMediaSegment(refIdentity.objectId) || !isSafeMediaSegment(refIdentity.purpose)) {
       throw new CliUserError("参考素材目标名称包含非法字符或路径段：" + trimmed);
     }
+    if (isStep2SettingCategory(refIdentity.category)) {
+      refIdentity = {
+        ...refIdentity,
+        mediaDir: await resolveSettingEntityMediaDir(projectRoot, refIdentity.category, refIdentity.objectId)
+      };
+    }
     return refIdentity;
   }
 
@@ -372,7 +449,10 @@ export async function resolveMediaIngestTarget(projectRoot: string, target: stri
       }
       return videoMediaIdentity(shotId, locations);
     }
-    return { ...parsed, mediaDir: deriveProcessMediaDirectory({ category: parsed.category }) };
+    const mediaDir = isStep2SettingCategory(parsed.category)
+      ? await resolveSettingEntityMediaDir(projectRoot, parsed.category, parsed.objectId)
+      : deriveProcessMediaDirectory({ category: parsed.category });
+    return { ...parsed, mediaDir };
   }
 
   throw new CliUserError(
@@ -725,13 +805,20 @@ const batchCategorySuffix: Record<BatchMediaResolvedCategory, string> = {
   transition: "衔接帧"
 };
 
-function buildBatchMediaIdentity(objectId: string, category: BatchMediaResolvedCategory): MediaIdentity {
+async function buildBatchMediaIdentity(
+  projectRoot: string,
+  objectId: string,
+  category: BatchMediaResolvedCategory,
+  cachedDocs?: readonly Step2SettingDocument[]
+): Promise<MediaIdentity> {
   if (category === "style") {
+    const cleanObjectId = objectId.replace(/^@/u, "");
+    const mediaDir = await resolveSettingEntityMediaDir(projectRoot, "style", cleanObjectId, cachedDocs);
     return {
       category: "style",
-      objectId: objectId.replace(/^@/u, ""),
+      objectId: cleanObjectId,
       purpose: "风格图",
-      mediaDir: deriveProcessMediaDirectory({ category: "style" })
+      mediaDir
     };
   }
   const kind =
@@ -742,7 +829,14 @@ function buildBatchMediaIdentity(objectId: string, category: BatchMediaResolvedC
         : category === "prop"
           ? "prop-image"
           : "transition-frame";
-  return referenceMediaIdentity(objectId, kind);
+  const base = referenceMediaIdentity(objectId, kind);
+  if (isStep2SettingCategory(base.category)) {
+    return {
+      ...base,
+      mediaDir: await resolveSettingEntityMediaDir(projectRoot, base.category, base.objectId, cachedDocs)
+    };
+  }
+  return base;
 }
 
 function classifyBatchImage(
@@ -1001,10 +1095,11 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     }
   }
 
+  const settingDocs = await listStep2SettingDocuments(projectRoot);
   for (const entry of candidateImages) {
     const { filePath, relFromSource, ext, category, classificationSource, needsReview, parsed } = entry;
     const subjectKey = `${category}::${parsed.subjectPrefix}`;
-    const subjectIdentity = buildBatchMediaIdentity(parsed.subjectPrefix, category);
+    const subjectIdentity = await buildBatchMediaIdentity(projectRoot, parsed.subjectPrefix, category, settingDocs);
     const hasExistingSubjectRecord =
       category !== "transition" &&
       parsed.subjectPrefix !== parsed.fullObjectId &&
@@ -1012,7 +1107,7 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     const shouldGroupBySubject =
       category !== "transition" && ((subjectCounts.get(subjectKey) ?? 0) >= 2 || hasExistingSubjectRecord);
     const objectId = shouldGroupBySubject ? parsed.subjectPrefix : parsed.fullObjectId;
-    const identity = buildBatchMediaIdentity(objectId, category);
+    const identity = await buildBatchMediaIdentity(projectRoot, objectId, category, settingDocs);
     const idKey = mediaIdentityKey(identity);
     const subtag = parsed.subtag;
 

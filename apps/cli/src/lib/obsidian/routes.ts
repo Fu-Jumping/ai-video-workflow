@@ -15,9 +15,9 @@ export const stepDisplayDirectories: Readonly<Record<number, string>> = Object.f
   0: "00_前期研究",
   1: "01_概念策划",
   2: "02_世界设定",
-  3: "03_分镜脚本",
-  4: "04_图片提示词",
-  5: "05_视频提示词",
+  3: "03_分镜与镜头",
+  4: "04_关键帧生成",
+  5: "05_视频生成",
   6: "06_执行计划",
   7: "07_发布物料"
 });
@@ -50,7 +50,7 @@ export function shotReviewCanvasPath(shotId: string): string {
 
 export const shotLookupIndexPath = `${shotLookupDirectory}/00_镜头联查.md`;
 
-// 内容树（内容/）在观看层里的入口：内容树是分层目录，按场／镜头组／镜头／分镜投影，
+// 内容树（03_分镜与镜头/）在观看层里的入口：内容树是分层目录，按场／镜头组／镜头／分镜投影，
 // 让「这个镜头有几段分镜」可以直接点开看。
 export const contentTreeDirectory = `${shotLookupDirectory}/内容树`;
 export const contentTreeIndexPath = `${shotLookupDirectory}/00_内容树.md`;

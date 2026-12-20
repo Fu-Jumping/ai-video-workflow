@@ -8,10 +8,15 @@ import {
   CONTENT_ROOT_DIRECTORY,
   DECISION_LOG_FILE,
   SCRIPT_FILE,
+  SETTING_OVERVIEW_FILE,
+  SETTING_OVERVIEW_REL_PATH,
+  STEP4_PROMPT_SHEET_REL_PATH,
+  STEP5_PROMPT_SHEET_REL_PATH,
   STEP_DIR_BY_NUMBER,
   STORY_KERNEL_FILE
 } from "./constants.js";
 import { projectionManifestPath } from "./obsidian/manifest.js";
+import { listStep2SettingDocuments } from "./setting-models.js";
 
 const groups: Record<IssueCode, string> = {
   "missing-project-root": "Project Root",
@@ -223,7 +228,7 @@ export async function diagnoseProject({
         lines.push("  Fix the Markdown link so its target exists relative to the referencing file, or use a backtick path text instead of a Markdown link.");
       }
       if (issue.code === "undeclared-reference-asset") {
-        lines.push("  Align the Step 3/4/5 reference asset name with the Step 2 declaration (角色设定/场景设定): rename the @xx三视图/@xx场景图 token or update Step 2 to declare the same name.");
+        lines.push("  Align the Step 3/4/5 reference asset name with the Step 2 declaration (02_世界设定/{角色,场景,道具,风格}/<实体>/00_<实体>.md): rename the @xx三视图/@xx场景图 token or update Step 2 to declare the same name.");
       }
       if (issue.code === "missing-step6-file") {
         lines.push("  Restore the missing Step 6 execution plan file.");
@@ -321,7 +326,7 @@ export async function diagnoseProject({
         lines.push("  按 `元信息 / 平台执行设置 / 参考素材映射 / 可复制提示词 / 负面约束` 重建文件；镜头段从 `镜头1：` 连续编号，并在全局收束中显式写 `无配乐、无字幕`。");
       }
       if (issue.code === "missing-shot-group") {
-        lines.push("  把镜头与分镜整理到内容树匹配的 `内容/场-001/镜头组-001/` 目录及对应的 `00_镜头组总览.md` 下。");
+        lines.push(`  把镜头与分镜整理到内容树匹配的 \`${CONTENT_ROOT_DIRECTORY}/场-001/镜头组-001/\` 目录及对应的 \`00_镜头组总览.md\` 下。`);
       }
       if (issue.code === "duplicate-shot-id" || issue.code === "shot-group-mismatch") {
         lines.push("  保证镜头编号在项目内全局唯一，并让同一镜头的 Step 3/4/5 文件位于同一个镜头组。");
@@ -362,19 +367,19 @@ export async function diagnoseProject({
         lines.push("  Fix the Step 4 link target or create the referenced image prompt file.");
       }
       if (issue.code === "missing-character-triview") {
-        lines.push("  在 `02_世界设定/角色设定.md` 的对应主角色段落补齐 `@角色名三视图` 声明。");
+        lines.push("  在 `02_世界设定/角色/<角色名>/00_<角色名>.md` 中补齐 `@角色名三视图` 声明。");
       }
       if (issue.code === "missing-scene-reference-image") {
-        lines.push("  在 `02_世界设定/场景设定.md` 的对应特殊场景段落补齐 `@场景名场景图` 声明。");
+        lines.push("  在 `02_世界设定/场景/<场景名>/00_<场景名>.md` 中补齐 `@场景名场景图` 声明。");
       }
       if (issue.code === "missing-storyboard-reference-assets") {
         lines.push("  在分镜文件的 `## 参考资产要求` 段落补齐所需 `@角色三视图` / `@场景场景图` 声明。");
       }
       if (issue.code === "missing-step4-reference-asset") {
-        lines.push("  在 Step 4 图片提示词（或对应的 `内容/` 分镜源文件后重跑 `content assemble`）中补齐分镜要求的 `@` 参考资产。");
+        lines.push(`  在对应的 \`${CONTENT_ROOT_DIRECTORY}/\` 分镜源文件中补齐要求的 \`@\` 参考资产，然后重跑 \`content assemble\` 刷新 \`${STEP4_PROMPT_SHEET_REL_PATH}\`。`);
       }
       if (issue.code === "missing-step5-reference-asset") {
-        lines.push("  在 Step 5 视频提示词（或对应的 `内容/` 镜头与分镜源文件后重跑 `content assemble`）中补齐关键帧与参考资产引用。");
+        lines.push(`  在对应的 \`${CONTENT_ROOT_DIRECTORY}/\` 镜头与分镜源文件中补齐关键帧与参考资产引用，然后重跑 \`content assemble\` 刷新 \`${STEP5_PROMPT_SHEET_REL_PATH}\`。`);
       }
       if (issue.code === "invalid-reference-asset-token") {
         lines.push("  检查 `[@名称](ref:id)` 或 `@资产` 标记，确保引用的实体编号与名称在 `02_世界设定/` 或内容树中已正确声明。");
@@ -411,7 +416,7 @@ export async function diagnoseProject({
         issue.code === "media-identity-conflict" ||
         issue.code === "media-pack-conflict"
       ) {
-        lines.push("  检查 `素材记录/` 与对应 `_媒体/` 文件的一致性：使用 `ai-video-workflow media ingest` / `media import-batch` 重新规范入库，移除重复或损坏记录后重跑 `verify`。");
+        lines.push("  检查 `素材记录/` 与对应媒体目录（`02_世界设定/<类别>/<实体>/`、`04_关键帧生成/<场>/<组>/<镜>/`、`05_视频生成/<场>/<组>/<镜>/`）的一致性：使用 `ai-video-workflow media ingest` / `media import-batch` 重新规范入库，移除重复或损坏记录后重跑 `verify`。");
       }
       if (issue.code === "unsupported-content-format") {
         lines.push("  检查 `project.config.yaml` 的 `formatVersion`、`minAppVersion` 与 `content.format_version`；若为新版项目请先升级工具后再打开。");
@@ -423,7 +428,7 @@ export async function diagnoseProject({
         issue.code === "content-identity-invalid" ||
         issue.code === "content-segment-prefix-mismatch"
       ) {
-        lines.push("  按内容树结构（`内容/场-XXX/镜头组-XXX/镜头-NNN/` 及 `分镜-NN.md`、`镜头N：` 前缀）补齐或修正命名后，运行 `ai-video-workflow content assemble --project <path>`。");
+        lines.push(`  按内容树结构（\`${CONTENT_ROOT_DIRECTORY}/场-XXX/镜头组-XXX/镜头-NNN/\` 及 \`分镜-NN.md\`、\`镜头N：\` 前缀）补齐或修正命名后，运行 \`ai-video-workflow content assemble --project <path>\`。`);
       }
       if (
         issue.code === "content-index-missing" ||
@@ -432,13 +437,13 @@ export async function diagnoseProject({
         issue.code === "content-execution-stale" ||
         issue.code === "content-summary-execution-mismatch"
       ) {
-        lines.push("  运行 `ai-video-workflow content assemble --project <path>` 刷新 `03_分镜脚本/00_内容树索引.md`、内容树总表与 `04/05` 执行文件（不要直接手改派生文件）。");
+        lines.push(`  运行 \`ai-video-workflow content assemble --project <path>\` 刷新 \`${SETTING_OVERVIEW_REL_PATH}\`、内容树总表、\`${STEP4_PROMPT_SHEET_REL_PATH}\` 与 \`${STEP5_PROMPT_SHEET_REL_PATH}\`（不要直接手改派生总单文件）。`);
       }
       if (issue.code === "content-block-marker-invalid" || issue.code === "content-summary-manual-drift") {
-        lines.push("  自动区块标记损坏或被手改：请将改动写入 `内容/` 对应的分镜源文件，再运行 `ai-video-workflow content assemble --project <path> --force` 恢复自动区块（覆盖前会备份到 `.tmp/`）。");
+        lines.push(`  自动区块标记损坏或被手改：请将改动写入 \`${CONTENT_ROOT_DIRECTORY}/\` 对应的分镜源文件，再运行 \`ai-video-workflow content assemble --project <path> --force\` 恢复自动区块（覆盖前会备份到 \`.tmp/\`）。`);
       }
       if (issue.code === "content-legacy-and-tree-coexist") {
-        lines.push("  内容树模式下请勿保留旧版 `03/04/05` 镜头正文：将其迁入 `已迁移/` 只读快照目录并保留 `内容/` 为唯一事实源。");
+        lines.push(`  内容树模式下请勿保留旧版 \`03_分镜脚本\`/\`04_图片提示词\`/\`05_视频提示词\`/\`内容\` 镜头正文：将其迁入 \`已迁移/\` 只读快照目录并保留 \`${CONTENT_ROOT_DIRECTORY}/\` 为唯一事实源。`);
       }
       if (issue.code === "content-write-failed") {
         lines.push("  检查目标文件是否被外部程序占用或权限受限，关闭占用后重试 `ai-video-workflow content assemble --project <path>`。");
@@ -449,7 +454,7 @@ export async function diagnoseProject({
         issue.code === "duplicate-setting-id" ||
         issue.code === "wrong-setting-id-kind"
       ) {
-        lines.push("  核对 `02_世界设定/`（`角色设定.md`、`场景设定.md`、`道具清单.md`、`风格设定.md`）中各条目的稳定 `- ID：` 字段，确保前缀（`chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-`）正确且全局唯一。");
+        lines.push("  核对 `02_世界设定/{角色,场景,道具,风格}/<实体>/00_<实体>.md` 中各条目的稳定 `- ID：` 字段，确保前缀（`chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-`）正确且全局唯一。");
       }
       if (
         issue.code === "roughcut-plan-mismatch" ||
@@ -523,7 +528,7 @@ export async function diagnoseProject({
         lines.push("  核对分镜正文 / 快速导读与提示词中的席位、方位和出场主要角色是否一致，修复后重新运行 `content assemble`。");
       }
       if (issue.code === "dialect-reminder-check") {
-        lines.push("  在包含角色台词的提示词中补全 `02_世界设定/角色设定.md` 约定的说话方式/口音提醒词，或在 `lint.dialect_whitelist` 添加豁免项。");
+        lines.push("  在包含角色台词的提示词中补全 `02_世界设定/角色/<角色名>/00_<角色名>.md` 约定的说话方式/口音提醒词，或在 `lint.dialect_whitelist` 添加豁免项。");
       }
       if (issue.code === "stale-downstream-document") {
         lines.push("  上游设定或剧本已更新，请按提示刷新对应下游产物（如运行 `content assemble` 或 `export-obsidian --in-project-view`）。");
@@ -623,17 +628,15 @@ async function collectUpstreamSources(projectRoot: string): Promise<CollectedUps
   }
 
   const step2Sources: UpstreamSourceMeta[] = [];
-  const step2Dir = STEP_DIR_BY_NUMBER[2];
-  const step2AbsDir = path.join(projectRoot, step2Dir);
-  if (await fs.pathExists(step2AbsDir)) {
-    const entries = await fs.readdir(step2AbsDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isFile() && entry.name.endsWith(".md")) {
-        const relPath = normalizePosix(path.posix.join(step2Dir, entry.name));
-        const stat = await fs.stat(path.join(step2AbsDir, entry.name));
-        step2Sources.push({ relPath, fileName: entry.name, mtimeMs: stat.mtimeMs });
-      }
-    }
+  const step2Docs = await listStep2SettingDocuments(projectRoot);
+  for (const doc of step2Docs) {
+    const relPath = normalizePosix(doc.relPath);
+    const fileName = path.posix.basename(relPath);
+    if (fileName === SETTING_OVERVIEW_FILE) continue;
+    const absPath = path.join(projectRoot, ...relPath.split("/"));
+    if (!(await fs.pathExists(absPath))) continue;
+    const stat = await fs.stat(absPath);
+    step2Sources.push({ relPath, fileName, mtimeMs: stat.mtimeMs });
   }
   step2Sources.sort((left, right) => right.mtimeMs - left.mtimeMs);
 
@@ -821,7 +824,7 @@ export async function checkProjectFreshness(
       }
     }
 
-    // Check 内容/ 00_镜头-*.md referencing modified upstream files
+    // Check 03_分镜与镜头/ 00_镜头-*.md referencing modified upstream files
     const contentRoot = path.join(projectRoot, CONTENT_ROOT_DIRECTORY);
     if (await fs.pathExists(contentRoot)) {
       const contentFiles = await listMarkdownRecursive(contentRoot);
@@ -845,7 +848,7 @@ export async function checkProjectFreshness(
             downstreamPath: shotRelPath,
             upstreamPath: newerReferenced.relPath,
             reason: `直接引用的上游文档较新 ${diffSec} 秒`,
-            suggestion: `先复核并按需更新 ${shotRelPath}（及对应分镜正文）以同步 ${newerReferenced.relPath} 的变更；确认更新后再运行 ai-video-workflow content assemble --project "${projectRoot}" 刷新 04/05 执行文件（仅执行 content assemble 在自动区块无变化时不会刷新本镜头文件时间）`,
+            suggestion: `先复核并按需更新 ${shotRelPath}（及对应分镜正文）以同步 ${newerReferenced.relPath} 的变更；确认更新后再运行 ai-video-workflow content assemble --project "${projectRoot}" 刷新发片提示词总单（仅执行 content assemble 在自动区块无变化时不会刷新本镜头文件时间）`,
             upstreamMtimeMs: newerReferenced.mtimeMs,
             downstreamMtimeMs: shotStat.mtimeMs
           });

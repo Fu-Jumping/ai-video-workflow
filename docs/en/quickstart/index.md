@@ -71,7 +71,7 @@ node apps/cli/dist/index.js export-obsidian --project <project-path> --in-projec
 node apps/cli/dist/index.js verify-obsidian --project <project-path> --in-project-view
 ```
 
-After an agent changes Step files (including `内容/`), run:
+After an agent changes Step files (including `02_世界设定/` entity folders and `03_分镜与镜头/`), run:
 
 ```powershell
 ai-video-workflow content assemble --project <path>
@@ -122,7 +122,7 @@ You can also clean or rebuild only part of the generated viewing layer:
 node apps/cli/dist/index.js clean-view --project <project-path> --step 4 --dry-run
 node apps/cli/dist/index.js rebuild-view --project <project-path> --shot shot-002
 node apps/cli/dist/index.js clean-view --project <project-path> --kind canvas --dry-run
-node apps/cli/dist/index.js clean-view --project <project-path> --dir "01_阶段审核/04_图片提示词" --dry-run
+node apps/cli/dist/index.js clean-view --project <project-path> --dir "01_阶段审核/04_关键帧生成" --dry-run
 node apps/cli/dist/index.js rebuild-view --project <project-path> --property 源文件类型=图片提示词
 ```
 

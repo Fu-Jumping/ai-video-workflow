@@ -190,14 +190,50 @@ describe("65 模型统一能力目录（C-17）", () => {
     );
     await fs.ensureDir(path.join(projectRoot, ".libtv"));
     await fs.writeJson(path.join(projectRoot, ".libtv", "project.json"), { projectUuid: "mock-order-project" });
+    const kfRelPath = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md";
+    const shotRelPath = "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md";
     await fs.outputFile(
-      path.join(projectRoot, "04_图片提示词", "镜头组-001", "镜头-001-关键帧-01.md"),
-      "# 镜头-001-关键帧-01\n\n- 参考素材：@主角三视图、@集市场景图\n",
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
+      "# 场-001\n",
       "utf8"
     );
     await fs.outputFile(
-      path.join(projectRoot, "05_视频提示词", "镜头组-001", "镜头-001.md"),
-      "# 镜头-001\n\n| 字段 | 内容 |\n| --- | --- |\n| 素材上传顺序 | @主角三视图、镜头-001-关键帧-01 |\n",
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
+      "# 镜头组-001\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, ...shotRelPath.split("/")),
+      "# 镜头-001\n\n- 观看顺序：1\n- 目标时长：15 秒\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, ...kfRelPath.split("/")),
+      [
+        "# 分镜-01",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **景别**：中景",
+        "",
+        "## 二、关键帧",
+        "",
+        "#### 关键帧 01",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：主角站在集市",
+        "",
+        "```text",
+        "参考 @主角三视图、@集市场景图 绘制关键帧。",
+        "```",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：中景，参考 @主角三视图 与 @集市场景图。",
+        "```",
+        ""
+      ].join("\n"),
       "utf8"
     );
 
@@ -213,7 +249,7 @@ describe("65 模型统一能力目录（C-17）", () => {
           nodes: [
             { id: "n-char", name: "@主角三视图", type: "image", data: {} },
             { id: "n-scene", name: "@集市场景图", type: "image", data: {} },
-            { id: "n-kf1-img", name: "镜头-001-关键帧-01", type: "image", data: {} },
+            { id: "n-kf1-img", name: "镜头-001 关键帧 01", type: "image", data: {} },
             {
               id: "node-kf-001",
               name: "group-001 shot-001 keyframe-01",
@@ -233,7 +269,7 @@ describe("65 模型统一能力目录（C-17）", () => {
               data: {
                 params: {
                   modeType: "mixed2video",
-                  mixedListOrder: opts.mixedListOrder ?? ["n-char", "n-kf1-img"],
+                  mixedListOrder: opts.mixedListOrder ?? ["n-char", "n-scene", "n-kf1-img"],
                   prompt: opts.videoPrompt
                 }
               }
@@ -245,7 +281,7 @@ describe("65 模型统一能力目录（C-17）", () => {
 
     const cleanBackend = makeBackend({
       keyframePrompt: "根据 {{Image 1}} 角色造型与 {{Image 2}} 环境绘制关键帧",
-      videoPrompt: "保持 {{Mixed 1}} 主体外观并以 {{Mixed 2}} 作为首帧运镜"
+      videoPrompt: "保持 {{Mixed 1}} 主体外观、{{Mixed 2}} 场景，并以 {{Mixed 3}} 作为首帧运镜"
     });
 
     const contractFile = await writeOrderContracts(projectRoot, cleanBackend);
@@ -262,7 +298,7 @@ describe("65 模型统一能力目录（C-17）", () => {
     expect(saved.contracts["group-001 shot-001 视频"]).toMatchObject({
       referenceKind: "Mixed",
       orderSource: "mixedListOrder",
-      expected: ["@主角三视图", "镜头-001-关键帧-01"]
+      expected: ["@主角三视图", "@集市场景图", "镜头-001 关键帧 01"]
     });
     expect(saved.contracts["group-001 shot-001 视频"]!.orderHash).toMatch(/^[0-9a-f]{64}$/u);
 
@@ -275,22 +311,22 @@ describe("65 模型统一能力目录（C-17）", () => {
     });
     const outOfRangeIssues = await verifyLibtvOrder(projectRoot, outOfRangeBackend);
     expect(outOfRangeIssues.filter((issue) => issue.code === "order-placeholder-out-of-range").map((issue) => issue.path).sort()).toEqual([
-      "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md",
-      "05_视频提示词/镜头组-001/镜头-001.md"
+      shotRelPath,
+      kfRelPath
     ]);
     expect(outOfRangeIssues.some((issue) => issue.code === "order-placeholder-count-mismatch")).toBe(true);
 
     // 远端顺序列表被篡改后触发 order-contract-hash-mismatch：
     const tamperedOrderBackend = makeBackend({
       keyframePrompt: "根据 {{Image 1}} 与 {{Image 2}} 绘制",
-      videoPrompt: "保持 {{Mixed 1}} 与 {{Mixed 2}}",
+      videoPrompt: "保持 {{Mixed 1}}、{{Mixed 2}} 与 {{Mixed 3}}",
       imageListOrder: ["n-scene", "n-char"],
-      mixedListOrder: ["n-kf1-img", "n-char"]
+      mixedListOrder: ["n-kf1-img", "n-char", "n-scene"]
     });
     const hashIssues = await verifyLibtvOrder(projectRoot, tamperedOrderBackend);
     expect(hashIssues.filter((issue) => issue.code === "order-contract-hash-mismatch").map((issue) => issue.path).sort()).toEqual([
-      "04_图片提示词/镜头组-001/镜头-001-关键帧-01.md",
-      "05_视频提示词/镜头组-001/镜头-001.md"
+      shotRelPath,
+      kfRelPath
     ]);
   });
 

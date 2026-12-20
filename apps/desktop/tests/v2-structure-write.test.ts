@@ -67,8 +67,8 @@ describe("V2′ 结构确认写入", () => {
 
   it("跨镜头移动保留稳定身份与正文，只按目标镜头重排位置", async () => {
     const fixture = await setup();
-    const first = path.join(fixture.projectRoot, "内容/场-001/镜头组-001/镜头-001");
-    const second = path.join(fixture.projectRoot, "内容/场-001/镜头组-001/镜头-002");
+    const first = path.join(fixture.projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001");
+    const second = path.join(fixture.projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-002");
     await mkdir(second, { recursive: true });
     await writeFile(path.join(second, "00_镜头-002.md"), (await readFile(path.join(first, "00_镜头-001.md"), "utf8")).replace("镜头 001", "镜头 002"));
     await writeFile(path.join(second, "分镜-01.md"), await readFile(path.join(first, "分镜-01.md"), "utf8"));
@@ -141,8 +141,8 @@ describe("V2′ 结构确认写入", () => {
 
   it("有实际顺序差异的镜头重排更新观看顺序，但不派生 P4 重看", async () => {
     const fixture = await setup();
-    const first = path.join(fixture.projectRoot, "内容/场-001/镜头组-001/镜头-001");
-    const second = path.join(fixture.projectRoot, "内容/场-001/镜头组-001/镜头-002");
+    const first = path.join(fixture.projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001");
+    const second = path.join(fixture.projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-002");
     await mkdir(second, { recursive: true });
     await writeFile(path.join(second, "00_镜头-002.md"), (await readFile(path.join(first, "00_镜头-001.md"), "utf8")).replace("镜头 001", "镜头 002"));
     await writeFile(path.join(second, "分镜-01.md"), await readFile(path.join(first, "分镜-01.md"), "utf8"));

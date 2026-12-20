@@ -73,9 +73,9 @@ describe("App Shell · 左侧项目导航与底部 7 步工作流条", () => {
     expect(stepLinks.map((link) => link.getAttribute("aria-label"))).toEqual([
       "策划与剧本",
       "世界设定",
-      "分镜脚本",
-      "图片提示词",
-      "视频提示词",
+      "分镜与镜头",
+      "关键帧生成",
+      "视频生成",
       "成片制作与导出",
       "发布物料",
     ]);
@@ -84,7 +84,7 @@ describe("App Shell · 左侧项目导航与底部 7 步工作流条", () => {
 
   it("底栏根据真实项目概览点亮完成态，且当前步骤高亮为 current", () => {
     const status = deriveShellStatus({
-      overview: { projectName: "测试短片", logline: "", currentStep: "04_图片提示词", shotCount: 3 },
+      overview: { projectName: "测试短片", logline: "", currentStep: "04_关键帧生成", shotCount: 3 },
       reviewQueue: { derivedAt: "2026-12-09T00:00:00Z", proposals: [], shots: [] },
       tasks: [],
       settings: null,
@@ -121,7 +121,7 @@ describe("App Shell · 左侧项目导航与底部 7 步工作流条", () => {
     const current = screen.getAllByRole("link").filter((link) => link.getAttribute("aria-current") === "page");
     expect(current).toHaveLength(1);
     expect(current[0]).toHaveAttribute("href", "#/images");
-    expect(current[0]).toHaveAttribute("aria-label", "图片提示词");
+    expect(current[0]).toHaveAttribute("aria-label", "关键帧生成");
 
     view.rerender(<ProjectNavigation current="review" />);
     const next = screen.getAllByRole("link").filter((link) => link.getAttribute("aria-current") === "page");
@@ -135,7 +135,7 @@ describe("App Shell · 左侧项目导航与底部 7 步工作流条", () => {
     expect(workflow).toHaveAttribute("aria-current", "true");
     expect(workflow).toHaveAttribute("data-active", "true");
     expect(workflow).not.toHaveAttribute("aria-current", "page");
-    expect(stepEntries().getByRole("link", { name: "分镜脚本" })).toHaveAttribute("aria-current", "page");
+    expect(stepEntries().getByRole("link", { name: "分镜与镜头" })).toHaveAttribute("aria-current", "page");
   });
 
   it("旧工作台、顺序表、交付与任务聚焦链接统一规范化导向新路由并保留对象参数", () => {

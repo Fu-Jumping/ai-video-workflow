@@ -35,7 +35,7 @@ afterAll(async () => {
 
 function seedShot(projectRoot: string, shotNumber: string, suffix = "", refsLine = "- 引用参考：[@老陈三视图](ref:chr-001)"): void {
   const folderName = `镜头-${shotNumber}${suffix}`;
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", folderName);
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", folderName);
   mkdirSync(shotDir, { recursive: true });
   writeFileSync(
     path.join(shotDir, `00_镜头-${shotNumber}.md`),
@@ -110,9 +110,9 @@ describe("Batch 3 Line 3B · 外部审阅服务与右栏速览修复", () => {
     const res = await writeRevisionAnnotation(projectRoot, {
       batchId: "batch-001",
       batchTitle: "第一行\n第二行",
-      relPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+      relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
       fieldLabel: '动作 "特写" $HOME `test`',
-      originalExcerpt: "```text\n[分镜](./分镜-01.md)\n[越界](../../../02_世界设定/_媒体/ref.png)\n```",
+      originalExcerpt: "```text\n[分镜](./分镜-01.md)\n[越界](../../../02_世界设定/角色/老陈/ref.png)\n```",
       instruction: '改为 "8秒" $(calc) `whoami` \\path\n第二行要求',
     });
     expect(res.ok).toBe(true);
@@ -158,7 +158,7 @@ describe("Batch 3 Line 3B · 外部审阅服务与右栏速览修复", () => {
     const cleanAnnRes = await writeRevisionAnnotation(cleanRoot, {
       batchId: "batch-001",
       relPath: "01_概念策划/01_故事内核与立意.md",
-      originalExcerpt: "```text\n[分镜](./分镜-01.md)\n[越界](../../../02_世界设定/_媒体/ref.png)\nC:\\Users\\example\\secret.png\n```",
+      originalExcerpt: "```text\n[分镜](./分镜-01.md)\n[越界](../../../02_世界设定/角色/老陈/ref.png)\nC:\\Users\\example\\secret.png\n```",
       instruction: "补充故事核心冲突描述",
     });
     expect(cleanAnnRes.ok).toBe(true);
@@ -213,7 +213,7 @@ describe("Batch 3 Line 3B · 外部审阅服务与右栏速览修复", () => {
 
     // 建基线后同时改 00_镜头-001.md（含25+字段与参考图变更）与 00_镜头-002.md
     await initOrReadReviewBaseline(projectRoot);
-    const shot1SummaryAbs = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md");
+    const shot1SummaryAbs = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md");
     const extraFields = Array.from({ length: 24 }, (_, idx) => `- 参数${idx + 1}：新值${idx + 1}`).join("\n");
     writeFileSync(
       shot1SummaryAbs,
@@ -231,7 +231,7 @@ describe("Batch 3 Line 3B · 外部审阅服务与右栏速览修复", () => {
       ].join("\n"),
       "utf8",
     );
-    const shot2SummaryAbs = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-002", "00_镜头-002.md");
+    const shot2SummaryAbs = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-002", "00_镜头-002.md");
     writeFileSync(
       shot2SummaryAbs,
       readFileSync(shot2SummaryAbs, "utf8").replace("- 目标时长：10秒", "- 目标时长：15秒"),
@@ -298,7 +298,7 @@ describe("Batch 3 Line 3B · 外部审阅服务与右栏速览修复", () => {
   it("F-P2-04：countPendingExternalReviewBatches 与 keep/revert 缓存失效链路正常", async () => {
     const { projectRoot } = await createFixtureProject("fp204");
     await initOrReadReviewBaseline(projectRoot, { force: true });
-    const shot1Abs = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md");
+    const shot1Abs = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md");
     writeFileSync(shot1Abs, readFileSync(shot1Abs, "utf8").replace("- 目标时长：10秒", "- 目标时长：7秒"), "utf8");
 
     invalidateExternalReviewCache(projectRoot);
@@ -307,7 +307,7 @@ describe("Batch 3 Line 3B · 外部审阅服务与右栏速览修复", () => {
 
     const keepRes = await keepExternalReviewItems(projectRoot, {
       batchId: UNPUSHED_BATCH_ID,
-      relPaths: ["内容/场-001/镜头组-001/镜头-001/00_镜头-001.md"],
+      relPaths: ["03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"],
     });
     expect(keepRes.ok).toBe(true);
     // keep 后缓存应立即失效，计数回到 0

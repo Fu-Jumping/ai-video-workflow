@@ -14,7 +14,6 @@ import {
   formatMediaCandidate,
   formatMediaVersion,
   generationBatchesDirectory,
-  mediaCategoryLabels,
   mediaIdentityKey,
   mediaLibraryDirectory,
   mediaOutputDirectory,
@@ -23,7 +22,6 @@ import {
   readMediaRecord,
   reserveMediaBatch,
   resolveSafeProjectRelativePath,
-  settingMediaDirectory,
   writeMediaRecord,
   type MediaBatchRecord,
   type MediaCandidateRecord,
@@ -31,6 +29,7 @@ import {
   type MediaRecord,
 } from "ai-video-workflow/lib/media-records";
 import { settingMediaIdentity } from "ai-video-workflow/lib/setting-media";
+import { resolveSettingEntityDir } from "ai-video-workflow/lib/setting-models";
 
 import { atomicWriteFile } from "./atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
@@ -164,9 +163,8 @@ async function resolveSettingCandidatePath(
     pushRelCandidate(`${cleanDir}/${candidate.fileName}`);
   };
 
-  // A2-13：优先检查 candidate.relativePath、candidate.mediaDir、identity.mediaDir，
-  // 再依次回退到 mediaOutputDirectory / 02_世界设定/_媒体/<类别> / assets/library/<objectId>，
-  // 完整兼容 CLI `media ingest` 入库到 `02_世界设定/_媒体/...` 的设定图。
+  // 优先检查 candidate.relativePath、candidate.mediaDir、identity.mediaDir，
+  // 再依次回退到 mediaOutputDirectory / 实体目录（D64）/ assets/library/<objectId>。
   if (typeof candidate.relativePath === "string" && candidate.relativePath.trim().length > 0) {
     const trimmedRel = candidate.relativePath.trim();
     if (
@@ -186,13 +184,9 @@ async function resolveSettingCandidatePath(
   pushDirAndFileCandidate(candidate.mediaDir);
   pushDirAndFileCandidate(identity.mediaDir);
   pushDirAndFileCandidate(mediaOutputDirectory(identity));
-  if (
-    identity.category === "character" ||
-    identity.category === "scene" ||
-    identity.category === "prop" ||
-    identity.category === "style"
-  ) {
-    pushDirAndFileCandidate(`${settingMediaDirectory}/${mediaCategoryLabels[identity.category]}`);
+  const resolvedEntity = await resolveSettingEntityDir(projectRoot, identity.objectId).catch(() => null);
+  if (resolvedEntity !== null) {
+    pushDirAndFileCandidate(resolvedEntity.relDir);
   }
   pushDirAndFileCandidate(mediaLibraryDirectory(canonicalMediaObjectId(identity.objectId)));
 
@@ -620,9 +614,12 @@ export async function adoptReferenceAsSetting(
     const version = maxVersion + 1;
     const candidateNumber = 1;
     const fileName = `${identity.objectId}_${identity.purpose}_${formatMediaVersion(version)}_${formatMediaCandidate(candidateNumber)}${normalizedExt}`;
-    const libRelDir = mediaLibraryDirectory(canonicalMediaObjectId(identity.objectId));
-    const targetRelPosix = `${libRelDir}/${fileName}`.replaceAll("\\", "/");
-    const targetAbs = path.join(projectRoot, libRelDir, fileName);
+    const resolvedEntity = await resolveSettingEntityDir(projectRoot, identity.objectId).catch(() => null);
+    const targetRelDir = (
+      resolvedEntity?.relDir ?? mediaLibraryDirectory(canonicalMediaObjectId(identity.objectId))
+    ).replaceAll("\\", "/");
+    const targetRelPosix = `${targetRelDir}/${fileName}`.replaceAll("\\", "/");
+    const targetAbs = path.join(projectRoot, ...targetRelDir.split("/"), fileName);
     await atomicWriteFile(targetAbs, imageBytes, { mediaKind, allowedRoot: projectRoot });
     const described = await describeMediaFile(targetAbs);
     if (described === undefined || described.bytes <= 0) {
@@ -635,6 +632,7 @@ export async function adoptReferenceAsSetting(
         version,
         candidate: candidateNumber,
         fileName,
+        mediaDir: targetRelDir,
         relativePath: targetRelPosix,
         platformStatus: "completed",
         downloadStatus: "downloaded",
@@ -646,7 +644,10 @@ export async function adoptReferenceAsSetting(
       },
     ];
     const nextRecord: MediaRecord = {
-      identity: previous?.identity ?? identity,
+      identity: {
+        ...(previous?.identity ?? identity),
+        mediaDir: targetRelDir,
+      },
       displayName: previous?.displayName ?? identity.objectId,
       source: previous?.source ?? "imported",
       currentSelection: fileName,

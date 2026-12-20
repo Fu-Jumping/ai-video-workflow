@@ -107,9 +107,9 @@ The MCP adapter must not write:
 - `00_前期研究/` when Step 0 is enabled
 - `01_概念策划/`
 - `02_世界设定/`
-- `03_分镜脚本/`
-- `04_图片提示词/`
-- `05_视频提示词/`
+- `03_分镜与镜头/`
+- `04_关键帧生成/`
+- `05_视频生成/`
 - `06_执行计划/`
 - `07_发布物料/`
 - generated Obsidian projection folders under `_views/obsidian/`, including `00_开始审阅/`, `01_阶段审核/`, `02_按镜头联查/`, `03_审阅工具/`, and `投影清单.json`
@@ -181,8 +181,8 @@ If the client does not show resources, prompts, or tools:
 
 If a shot is missing from MCP resources:
 
-- for content-tree projects (`content.format_version: 1`), confirm the shot has `00_镜头-NNN.md` and `分镜-NN.md` under `内容/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/` and run `ai-video-workflow content assemble --project <project-path>`
-- for legacy pre-v1 projects without `content.format_version`, confirm the shot has a Markdown file under `03_分镜脚本/` linking to its Step 4 image prompt and Step 5 video prompt
+- for D64 projects (`content.format_version: 1`), confirm the shot has `00_镜头-NNN[_短标题].md` and `分镜-NN.md` under `03_分镜与镜头/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/` and run `ai-video-workflow content assemble --project <project-path>` to refresh `00_设定总表.md`, `完整视频提示词预览`, and the Step 4/5 dispatch sheets
+- for legacy pre-v1 projects without `content.format_version`, confirm the shot has a Markdown file under legacy `03_分镜脚本/` linking to its legacy Step 4 image prompt and Step 5 video prompt
 - rerun `mcp-context` and inspect the `shots` array
 
 If verification reports issues:

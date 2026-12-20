@@ -20,7 +20,7 @@ Trae uses `.trae/skills/` as native skill bundles, `.trae/rules/` as runtime rul
 
 It does not write `CLAUDE.md`; use the Claude Code adapter when Claude Code needs a root entrypoint.
 
-Trae should read `AGENTS.md`, then `.trae/rules/ai-video-workflow.md`, then the documents mirror and skill bundles. When changing the project, edit the source Step files (including `内容/`), not the generated Trae mirror or Obsidian projection files. After running `content assemble` + `verify`, push a centralized review batch with `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"` (or MCP `review_push`); if the director requests revisions in Desktop, read `文档/智能体工作区/待返修批注.md`, apply the fixes, and push again.
+Trae should read `AGENTS.md`, then `.trae/rules/ai-video-workflow.md`, then the documents mirror and skill bundles. When changing the project, edit the source Step files (including `02_世界设定/` entity folders and `03_分镜与镜头/`), not the generated Trae mirror or Obsidian projection files. After running `content assemble` + `verify`, push a centralized review batch with `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"` (or MCP `review_push`); if the director requests revisions in Desktop, read `文档/智能体工作区/待返修批注.md`, apply the fixes, and push again.
 
 ## Adapter Contract
 

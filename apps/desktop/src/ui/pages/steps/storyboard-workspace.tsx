@@ -1350,7 +1350,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           >
             {(narrow ? leftDrawer : directoryOpen) ? <PanelLeftClose aria-hidden size={15} /> : <PanelLeftOpen aria-hidden size={15} />}
           </button>
-          <h1 className="toolbar-section-title">第 3 步 分镜</h1>
+          <h1 className="toolbar-section-title">第 3 步 分镜与镜头</h1>
           <span className="ws-subtle m3-sans-num text-[11px]" data-testid="storyboard-stats">{sceneCount} 场 {shotCount} 镜 · {total.total}s</span>
           {(view?.workflowProfile || view?.keyframeMode || modelLimitDisplayName) && (
             <span className="ws-subtle text-[11px] m3-sb-workflow-badge" title={workflowTitleText} data-testid="storyboard-workflow-badge">
@@ -1530,7 +1530,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           onClose={() => setLeftDrawer(false)}
           onSelectShot={requestShot}
           onSelectSegment={requestSegment}
-          onAddScene={() => openAdd("scene", "root", "内容树根")}
+          onAddScene={() => openAdd("scene", "root", "分镜与镜头根")}
           onAddChild={(kind, parentId, label) => openAdd(kind, parentId, label)}
         />
         <div className="ws-center" data-testid="storyboard-center-pane">
@@ -1540,7 +1540,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           {selectedShot === null ? (
             <div className="p-6" data-testid="storyboard-empty">
               <p className="text-body-md mb-3">暂无镜头</p>
-              <Button size="sm" disabled={isReadOnly} onClick={() => openAdd("scene", "root", "内容树根")}><Plus size={14} />新增场</Button>
+              <Button size="sm" disabled={isReadOnly} onClick={() => openAdd("scene", "root", "分镜与镜头根")}><Plus size={14} />新增场</Button>
             </div>
           ) : mode === "review" ? (
             <div className="storyboard-review m3-sb-page" data-testid="storyboard-review-text">

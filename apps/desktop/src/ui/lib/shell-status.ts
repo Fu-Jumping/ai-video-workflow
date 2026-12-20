@@ -30,9 +30,9 @@ export interface ShellStatusSnapshot {
 const STEP_LABELS: Record<StepRoute, string> = {
   planning: "策划与剧本",
   settings: "世界设定",
-  storyboard: "分镜脚本",
-  images: "图片提示词",
-  videos: "视频提示词",
+  storyboard: "分镜与镜头",
+  images: "关键帧生成",
+  videos: "视频生成",
   production: "成片制作与导出",
   publish: "发布物料",
 };
@@ -70,7 +70,7 @@ export function resolveOverviewStepIndex(rawStep: string | undefined | null): nu
   if (text.match(/^(?:02_|settings)/iu) || text.includes("设定")) {
     return 1;
   }
-  if (text.match(/^(?:03_|storyboard)/iu) || text === "内容" || text.includes("分镜")) {
+  if (text.match(/^(?:03_|storyboard)/iu) || text.includes("分镜")) {
     return 2;
   }
   if (text.match(/^(?:04_|images)/iu) || text.includes("图片") || text.includes("关键帧")) {

@@ -37,13 +37,18 @@ afterEach(async () => {
 
 function seedFullStep2Project(projectRoot: string): void {
   const settingsDir = path.join(projectRoot, "02_世界设定");
-  mkdirSync(settingsDir, { recursive: true });
+  const shenAnDir = path.join(settingsDir, "角色", "沈安");
+  const zhouDir = path.join(settingsDir, "角色", "周老板");
+  const shopDir = path.join(settingsDir, "场景", "临河修伞铺");
+  const propDir = path.join(settingsDir, "道具", "黄铜修伞钳");
+  const styleDir = path.join(settingsDir, "风格", "江南晨雾胶片");
+  for (const dir of [shenAnDir, zhouDir, shopDir, propDir, styleDir]) {
+    mkdirSync(dir, { recursive: true });
+  }
   writeFileSync(
-    path.join(settingsDir, "角色设定.md"),
+    path.join(shenAnDir, "00_沈安.md"),
     [
-      "# 角色设定",
-      "",
-      "## 沈安",
+      "# 沈安",
       `- ID：${CHR_1}`,
       "- 核心身份：修伞匠",
       "- 主角色：是",
@@ -65,7 +70,13 @@ function seedFullStep2Project(projectRoot: string): void {
       "- 常见服装：防水旧油布披风",
       "- 关键道具：油纸伞",
       "",
-      "## 周老板",
+    ].join("\n"),
+    "utf8",
+  );
+  writeFileSync(
+    path.join(zhouDir, "00_周老板.md"),
+    [
+      "# 周老板",
       `- ID：${CHR_2}`,
       "- 核心身份：茶铺掌柜",
       "- 主角色：是",
@@ -77,11 +88,9 @@ function seedFullStep2Project(projectRoot: string): void {
     "utf8",
   );
   writeFileSync(
-    path.join(settingsDir, "场景设定.md"),
+    path.join(shopDir, "00_临河修伞铺.md"),
     [
-      "# 场景设定",
-      "",
-      "## 临河修伞铺",
+      "# 临河修伞铺",
       `- ID：${SCN_1}`,
       "- 空间位置：早市巷口东侧临河木屋",
       "- 需要场景图：是",
@@ -98,11 +107,9 @@ function seedFullStep2Project(projectRoot: string): void {
     "utf8",
   );
   writeFileSync(
-    path.join(settingsDir, "道具设定.md"),
+    path.join(propDir, "00_黄铜修伞钳.md"),
     [
-      "# 道具设定",
-      "",
-      "## 黄铜修伞钳",
+      "# 黄铜修伞钳",
       `- ID：${PROP_1}`,
       "- 道具概述：传家老式弯嘴黄铜钳",
       "- 外观与材质提示词：斑驳氧化黄铜表面，带木纹握柄",
@@ -111,11 +118,9 @@ function seedFullStep2Project(projectRoot: string): void {
     "utf8",
   );
   writeFileSync(
-    path.join(settingsDir, "风格设定.md"),
+    path.join(styleDir, "00_江南晨雾胶片.md"),
     [
-      "# 风格设定",
-      "",
-      "## 江南晨雾胶片",
+      "# 江南晨雾胶片",
       `- ID：${STY_1}`,
       "- 风格基调：低饱和青灰胶片影调搭配暖黄点光源",
       "- 风格提示词：35mm film still, desaturated cyan mist, warm tungsten accent",
@@ -124,7 +129,7 @@ function seedFullStep2Project(projectRoot: string): void {
     "utf8",
   );
   writeFileSync(
-    path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"),
     [
       "# 镜头 001：修伞铺开张",
       "",
@@ -183,22 +188,20 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
     if (!minOpen.ok) return;
     const minDocs = await readProjectDocuments(minSession.dataSource!.snapshot, "settings");
     expect(minDocs.documents.map((d) => d.relPath).sort()).toEqual([
-      "02_世界设定/场景设定.md",
-      "02_世界设定/道具清单.md",
-      "02_世界设定/角色设定.md",
-    ].sort());
+      "02_世界设定/00_设定总表.md",
+    ]);
     expect(minDocs.warnings ?? []).toEqual([]);
 
-    writeFileSync(path.join(minimal.projectRoot, "02_世界设定/道具设定.md"), "# 道具设定\n\n## 测试怀表\n- ID：prop-aaaaaaaaaaaaaaaaaaaaaaaa\n", "utf8");
-    writeFileSync(path.join(minimal.projectRoot, "02_世界设定/风格设定.md"), "# 风格设定\n\n## 胶片调色\n- ID：sty-aaaaaaaaaaaaaaaaaaaaaaaa\n", "utf8");
+    mkdirSync(path.join(minimal.projectRoot, "02_世界设定/道具/测试怀表"), { recursive: true });
+    mkdirSync(path.join(minimal.projectRoot, "02_世界设定/风格/胶片调色"), { recursive: true });
+    writeFileSync(path.join(minimal.projectRoot, "02_世界设定/道具/测试怀表/00_测试怀表.md"), "# 测试怀表\n- ID：prop-aaaaaaaaaaaaaaaaaaaaaaaa\n", "utf8");
+    writeFileSync(path.join(minimal.projectRoot, "02_世界设定/风格/胶片调色/00_胶片调色.md"), "# 胶片调色\n- ID：sty-aaaaaaaaaaaaaaaaaaaaaaaa\n", "utf8");
     await minSession.refreshProject();
     const fullDocs = await readProjectDocuments(minSession.dataSource!.snapshot, "settings");
     expect(fullDocs.documents.map((d) => d.relPath).sort()).toEqual([
-      "02_世界设定/场景设定.md",
-      "02_世界设定/道具清单.md",
-      "02_世界设定/道具设定.md",
-      "02_世界设定/角色设定.md",
-      "02_世界设定/风格设定.md",
+      "02_世界设定/00_设定总表.md",
+      "02_世界设定/道具/测试怀表/00_测试怀表.md",
+      "02_世界设定/风格/胶片调色/00_胶片调色.md",
     ].sort());
     expect(fullDocs.warnings ?? []).toEqual([]);
   });
@@ -214,9 +217,10 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
     expect(res.body.data.groups.map((g: any) => g.category)).toEqual(["character", "scene", "prop", "style"]);
     const chars = res.body.data.groups[0].entities;
     expect(chars).toHaveLength(2);
-    expect(chars[0].entityId).toBe(CHR_1);
-    expect(chars[0].variants.map((v: any) => v.entityId)).toEqual([STA_1, STA_2]);
-    expect(chars[0].linkedShots.some((s: any) => s.shotId === "shot-001")).toBe(true);
+    const shenAn = chars.find((c: any) => c.entityId === CHR_1);
+    expect(shenAn).toBeTruthy();
+    expect(shenAn.variants.map((v: any) => v.entityId)).toEqual([STA_1, STA_2]);
+    expect(shenAn.linkedShots.some((s: any) => s.shotId === "shot-001")).toBe(true);
     expect(res.body.data.groups[1].entities[0].variants[0].entityId).toBe(ANG_1);
     expect(res.body.data.groups[2].entities[0].entityId).toBe(PROP_1);
     expect(res.body.data.groups[3].entities[0].entityId).toBe(STY_1);
@@ -275,12 +279,13 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
     const deletedState = await h.api("POST", "/api/project/settings-entities/variant/delete", { entityId: STA_1 });
     expect(deletedState.status).toBe(200);
     expect(deletedState.body.data.deletedEntityId).toBe(STA_1);
-    const roleMdAfter = readFileSync(path.join(h.projectRoot, "02_世界设定/角色设定.md"), "utf8");
-    expect(roleMdAfter).not.toContain(STA_1);
-    expect(roleMdAfter).toContain(STA_2);
-    expect(roleMdAfter).toContain("### 状态：雨夜外出");
-    expect(roleMdAfter).toContain(CHR_2);
-    expect(roleMdAfter).toContain("## 周老板");
+    const shenAnMdAfter = readFileSync(path.join(h.projectRoot, "02_世界设定/角色/沈安/00_沈安.md"), "utf8");
+    expect(shenAnMdAfter).not.toContain(STA_1);
+    expect(shenAnMdAfter).toContain(STA_2);
+    expect(shenAnMdAfter).toContain("### 状态：雨夜外出");
+    const zhouMdAfter = readFileSync(path.join(h.projectRoot, "02_世界设定/角色/周老板/00_周老板.md"), "utf8");
+    expect(zhouMdAfter).toContain(CHR_2);
+    expect(zhouMdAfter).toContain("# 周老板");
 
     // 5. 拒绝删除主实体
     const forbidMain = await h.api("POST", "/api/project/settings-entities/variant/delete", { entityId: CHR_1 });
@@ -312,7 +317,7 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
   it("直写保存写入结构化字段并落盘轻快照，检测到磁盘外部修改时返回 409 三方冲突对比详情", async () => {
     const h = await setupServer(true);
     const initial = await h.api("GET", "/api/project/settings-entities");
-    const entity = initial.body.data.groups[0].entities[0];
+    const entity = initial.body.data.groups[0].entities.find((item: any) => item.entityId === CHR_1)!;
     const baseSha = entity.sectionSha256 as string;
 
     const okSave = await h.api("POST", "/api/project/settings-entities/save", {
@@ -330,7 +335,7 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
     expect(readdirSync(snapshotsDir).length).toBeGreaterThanOrEqual(1);
 
     // 模拟外部磁盘改动同一设定区块
-    const rolePath = path.join(h.projectRoot, "02_世界设定/角色设定.md");
+    const rolePath = path.join(h.projectRoot, "02_世界设定/角色/沈安/00_沈安.md");
     writeFileSync(rolePath, readFileSync(rolePath, "utf8").replace("左手戴磨旧牛皮指套，鬓角微白", "外部工具改写了外观特征"), "utf8");
 
     const conflictSave = await h.api("POST", "/api/project/settings-entities/save", {
@@ -358,8 +363,8 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
 
   it("Blocker 2 回归：带末尾连续性规则/下游继承规则的官方模板格式下，末尾实体新增状态角度、保存与新建主项均不吞并规则节", async () => {
     const h = await setupServer(true);
-    const rolePath = path.join(h.projectRoot, "02_世界设定/角色设定.md");
-    const scenePath = path.join(h.projectRoot, "02_世界设定/场景设定.md");
+    const rolePath = path.join(h.projectRoot, "02_世界设定/角色/周老板/00_周老板.md");
+    const scenePath = path.join(h.projectRoot, "02_世界设定/场景/临河修伞铺/00_临河修伞铺.md");
 
     writeFileSync(
       rolePath,
@@ -377,8 +382,8 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
     expect(wsRes.status).toBe(200);
     const chars = wsRes.body.data.groups[0].entities as Array<{ entityId: string; fields: Array<{ label: string }> }>;
     const scenes = wsRes.body.data.groups[1].entities as Array<{ entityId: string; fields: Array<{ label: string }> }>;
-    const lastChar = chars[chars.length - 1]!;
-    const lastScene = scenes[scenes.length - 1]!;
+    const lastChar = chars.find((c) => c.entityId === CHR_2)!;
+    const lastScene = scenes.find((s) => s.entityId === SCN_1)!;
     expect(lastChar.fields.some((f) => f.label.includes("连续性规则"))).toBe(false);
     expect(lastScene.fields.some((f) => f.label.includes("下游继承规则"))).toBe(false);
 
@@ -405,7 +410,7 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
     });
     expect(saveLastChar.status).toBe(200);
 
-    // 3. 新建顶级角色与场景
+    // 3. 新建顶级角色与场景（D64 单实体一目录）
     const createNewChar = await h.api("POST", "/api/project/settings-entities/create", {
       category: "character",
       name: "季掌柜",
@@ -422,16 +427,14 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
     const roleAfter = readFileSync(rolePath, "utf8");
     const sceneAfter = readFileSync(scenePath, "utf8");
     expect(roleAfter.indexOf("### 状态：末尾角色新状态")).toBeGreaterThan(-1);
-    expect(roleAfter.indexOf("## 季掌柜")).toBeGreaterThan(-1);
     expect(roleAfter.indexOf("## 连续性规则")).toBeGreaterThan(roleAfter.indexOf("### 状态：末尾角色新状态"));
-    expect(roleAfter.indexOf("## 连续性规则")).toBeGreaterThan(roleAfter.indexOf("## 季掌柜"));
     expect(roleAfter.trimEnd().endsWith("- 未声明状态变化时继承基础服装。")).toBe(true);
+    expect(readFileSync(path.join(h.projectRoot, "02_世界设定/角色/季掌柜/00_季掌柜.md"), "utf8")).toContain("# 季掌柜");
 
     expect(sceneAfter.indexOf("### 角度：临河低机位")).toBeGreaterThan(-1);
-    expect(sceneAfter.indexOf("## 青石拱桥")).toBeGreaterThan(-1);
     expect(sceneAfter.indexOf("## 下游继承规则")).toBeGreaterThan(sceneAfter.indexOf("### 角度：临河低机位"));
-    expect(sceneAfter.indexOf("## 下游继承规则")).toBeGreaterThan(sceneAfter.indexOf("## 青石拱桥"));
     expect(sceneAfter.trimEnd().endsWith("- 下游分镜优先继承本场自然光方向。")).toBe(true);
+    expect(readFileSync(path.join(h.projectRoot, "02_世界设定/场景/青石拱桥/00_青石拱桥.md"), "utf8")).toContain("# 青石拱桥");
   });
 
   it("Blocker 1 & Major 1 回归：fields 提示词不被旧 basePrompt 覆盖，且基底图 + 垫图 {{Image 2}} 预校验按总张数放行", async () => {
@@ -444,12 +447,12 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
       basePrompt: "修伞匠沈安三视图，写实电影质感",
     });
     expect(saveRes.status).toBe(200);
-    const roleMd = readFileSync(path.join(h.projectRoot, "02_世界设定/角色设定.md"), "utf8");
+    const roleMd = readFileSync(path.join(h.projectRoot, "02_世界设定/角色/沈安/00_沈安.md"), "utf8");
     expect(roleMd).toContain("- 基础外观提示词：全新提示词：雨中手持竹伞三视图");
 
-    // Major 1: 写入 CHR_1 选定基底图，再用 state + 1 张额外垫图校验 {{Image 2}} 合法与 {{Image 3}} 超限拒审
+    // Major 1: 写入 CHR_1 选定基底图（D64 直落角色目录，无 _媒体/），再用 state + 1 张额外垫图校验 {{Image 2}} 合法与 {{Image 3}} 超限拒审
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64");
-    const identity = settingMediaIdentity("foundation", CHR_1)!;
+    const identity = settingMediaIdentity("foundation", CHR_1, { mediaDir: "02_世界设定/角色/沈安" })!;
     const dir = path.join(h.projectRoot, mediaOutputDirectory(identity));
     mkdirSync(dir, { recursive: true });
     const fileName = `${CHR_1}_v001_c01.png`;
@@ -506,16 +509,15 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
 
   it("Blocker 2 真官方模板回归：带中文冒号的连续性规则与下游继承规则不得被末项或其末状态 fields/basePrompt 吞并或复制", async () => {
     const h = await setupServer(true);
-    const rolePath = path.join(h.projectRoot, "02_世界设定/角色设定.md");
-    const scenePath = path.join(h.projectRoot, "02_世界设定/场景设定.md");
+    const shenAnPath = path.join(h.projectRoot, "02_世界设定/角色/沈安/00_沈安.md");
+    const rolePath = path.join(h.projectRoot, "02_世界设定/角色/周老板/00_周老板.md");
+    const scenePath = path.join(h.projectRoot, "02_世界设定/场景/临河修伞铺/00_临河修伞铺.md");
 
-    // 按官方 packs/official-ai-video/templates/02_世界设定 真实格式追加末尾带中文冒号的规则块
+    // 按 D64 单实体文件格式写入末尾带中文冒号的连续性规则/下游继承规则块
     writeFileSync(
-      rolePath,
+      shenAnPath,
       [
-        "# 角色设定",
-        "",
-        "## 沈安",
+        "# 沈安",
         `- ID：${CHR_1}`,
         "- 核心身份：修伞匠",
         "- 主角色：是",
@@ -528,7 +530,13 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
         "- 外观特征：卷起袖口，专注修伞",
         "- 关键道具：黄铜修伞钳",
         "",
-        "## 周老板",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      rolePath,
+      [
+        "# 周老板",
         `- ID：${CHR_2}`,
         "- 核心身份：茶铺掌柜",
         "- 主角色：是",
@@ -551,9 +559,7 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
     writeFileSync(
       scenePath,
       [
-        "# 场景设定",
-        "",
-        "## 临河修伞铺",
+        "# 临河修伞铺",
         `- ID：${SCN_1}`,
         "- 空间位置：江南老街东头",
         "- 需要场景图：是",
@@ -639,8 +645,8 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
     const roleAfter = readFileSync(rolePath, "utf8");
     expect(roleAfter.match(/## 连续性规则/gu)?.length).toBe(1);
     expect(roleAfter.match(/- 不能随镜头改变的特征：/gu)?.length).toBe(1);
-    expect(roleAfter.indexOf("## 连续性规则")).toBeGreaterThan(roleAfter.indexOf("## 陆先生"));
     expect(roleAfter.indexOf("## 连续性规则")).toBeGreaterThan(roleAfter.indexOf("### 状态：深夜收账"));
     expect(roleAfter.trimEnd().endsWith("- 需要在步骤三到步骤五持续继承的细节：黄铜算盘不离身")).toBe(true);
+    expect(readFileSync(path.join(h.projectRoot, "02_世界设定/角色/陆先生/00_陆先生.md"), "utf8")).toContain("# 陆先生");
   });
 });

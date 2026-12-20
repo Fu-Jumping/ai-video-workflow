@@ -125,10 +125,14 @@ export function formatExternalAiRepairCopyText(input: {
   negativeConstraints?: readonly string[];
   warnings?: readonly string[];
 }): string {
+  const normRel = input.relPath?.replace(/\\/gu, "/").split("#", 1)[0];
+  const isMasterPromptSheet =
+    normRel === "04_关键帧生成/00_图片发片提示词总单.md" ||
+    normRel === "05_视频生成/00_视频发片提示词总单.md";
   const lines: string[] = [
     `优化或返修「${input.stepLabel}」提示词：`,
     "",
-    `- 目标位置：${input.shotLabel}${input.relPath ? `（${input.relPath}）` : ""}`,
+    `- 目标位置：${input.shotLabel}${input.relPath ? `（${input.relPath}${isMasterPromptSheet ? "，只读汇总总单" : ""}）` : ""}`,
   ];
   const card = input.canvasCardText?.trim();
   if (card) {
@@ -149,6 +153,9 @@ export function formatExternalAiRepairCopyText(input: {
   lines.push(
     "",
     "## 回写要求",
+    ...(isMasterPromptSheet
+      ? ["- 该提示词总单为只读汇总，请勿直接修改总单；请改为编辑 `03_分镜与镜头/` 对应源文件，或在桌面端第 4/5 步工作台调整后保存。"]
+      : []),
     "- 修改后请执行 `content assemble`、`verify` 与 `review push`。",
     "",
     "## 调整方向",

@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { CONTENT_ROOT_DIRECTORY } from "../constants.js";
+import { CONTENT_ROOT_DIRECTORY, STEP_DIR_BY_NUMBER } from "../constants.js";
 import { formatReferenceAssets, safeDecodeUriPath } from "../reference-assets.js";
 import { shotGroupDirectoryName } from "../shot-graph.js";
 import { sanitizeVaultFileName, toVaultPath } from "./paths.js";
@@ -12,9 +12,9 @@ const stepNames: Record<number, string> = {
   0: "前期研究",
   1: "概念策划",
   2: "世界设定",
-  3: "分镜脚本",
-  4: "图片提示词",
-  5: "视频提示词",
+  3: "分镜与镜头",
+  4: "关键帧生成",
+  5: "视频生成",
   6: "执行计划",
   7: "发布物料"
 };
@@ -65,9 +65,15 @@ export function generatedFileName(sourceFile: ObsidianSourceFile): string {
 }
 
 export function workflowVaultPath(sourceFile: ObsidianSourceFile): string {
-  // 内容树页面按原目录结构投影到 01_阶段审核/内容/ 下：内容树自己就是分层目录，
-  // 重命名会让同一镜头下的 00_镜头-NNN.md 与 分镜-NN.md 撞名，也会让树内相对链接失真。
-  if (sourceFile.sourcePath === CONTENT_ROOT_DIRECTORY || sourceFile.sourcePath.startsWith(`${CONTENT_ROOT_DIRECTORY}/`)) {
+  // 03_分镜与镜头/ 与 02_世界设定/ 按原目录结构投影到 01_阶段审核/ 下：
+  // 二者本身就是分层目录，保留相对子路径可避免同名实体或镜头/分镜文件撞名，并维持树内相对链接有效。
+  const step2Dir = STEP_DIR_BY_NUMBER[2];
+  if (
+    sourceFile.sourcePath === CONTENT_ROOT_DIRECTORY ||
+    sourceFile.sourcePath.startsWith(`${CONTENT_ROOT_DIRECTORY}/`) ||
+    sourceFile.sourcePath === step2Dir ||
+    sourceFile.sourcePath.startsWith(`${step2Dir}/`)
+  ) {
     return toVaultPath(path.posix.join(stageReviewDirectory, sourceFile.sourcePath));
   }
   const groupDirectory = sourceFile.shotGroupId ? shotGroupDirectoryName(sourceFile.shotGroupId) : undefined;

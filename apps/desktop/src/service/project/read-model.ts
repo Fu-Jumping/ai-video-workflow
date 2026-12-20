@@ -7,15 +7,19 @@ import type { Dirent } from "node:fs";
 import path from "node:path";
 
 import {
-  CONTENT_INDEX_FILE,
-  CONTENT_ROOT_DIRECTORY,
   SCRIPT_FILE,
+  SETTING_OVERVIEW_REL_PATH,
   STEP_DIR_BY_NUMBER,
   STORY_KERNEL_FILE,
   activeWorkflowSteps,
   effectiveKeyframeMode,
   effectiveWorkflowProfile,
 } from "ai-video-workflow/lib/constants";
+import {
+  listStep2SettingDocuments,
+  type Step2SettingDocument,
+  type TopLevelSettingKind,
+} from "ai-video-workflow/lib/setting-models";
 import {
   buildContentTree,
   displayNameFromTitle,
@@ -57,13 +61,6 @@ import { pathExists, readTextFileOrNull, type OpenProjectResult } from "./open-p
 import { readMediaReviewStore, type MediaReviewRead } from "../persist/media-review-store.js";
 import { deriveMediaReviewState, type MediaReviewReason } from "./media-review-state.js";
 import { candidateNeedsStructureRecheck, pendingStructureRechecks } from "./structure-recheck.js";
-
-/**
- * 02_世界设定 下的设定文件名。CLI 的 constants.ts 未给这两个文件出常量，
- * 文件名取自 CLI 建项目模板（init 播种）并经 examples/官方示例-云上早市 印证。
- */
-const CHARACTERS_SETTING_FILE = "角色设定.md";
-const SCENES_SETTING_FILE = "场景设定.md";
 
 /** 一句话梗概的标签行（示例项目故事内核.md 使用「一句话梗概」，兼容「一句话故事/梗概」写法）。 */
 const LOGLINE_PATTERN = /^[^\S\r\n]*[-*>]*[^\S\r\n]*\**(?:一句话梗概|一句话故事|梗概)\**[^\S\r\n]*[：:]([^\r\n]*)$/mu;
@@ -211,13 +208,20 @@ export interface ShotMaterial {
   summaryRelPath: string;
   /** 项目级剧本与设定入口（同一份对象被各镜头共享引用）。 */
   script: MaterialFileEntry;
-  settings: { characters: MaterialFileEntry; scenes: MaterialFileEntry };
+  settings: {
+    characters: MaterialFileEntry;
+    scenes: MaterialFileEntry;
+    /** D64 设定总表入口（02_世界设定/00_设定总表.md）。 */
+    overview?: MaterialFileEntry;
+    /** D64 单实体设定文档列表（覆盖角色/场景/道具/风格四类）。 */
+    documents?: Array<{ relPath: string; category: TopLevelSettingKind }>;
+  };
   storyboards: StoryboardView[];
   /** 整镜视频提示词拼装正文；拼不出来为 null。 */
   assembledVideoPrompt: string | null;
-  /** 04 图片提示词执行文件相对路径清单。 */
+  /** 04 图片发片提示词总单分段路径（带 #anchor，如 ...总单.md#shot-001-keyframe-01）。 */
   imagePromptFiles: string[];
-  /** 05 视频提示词执行文件相对路径；缺失为 null。 */
+  /** 05 视频发片提示词总单分段路径（带 #anchor，如 ...总单.md#shot-001）；缺失为 null。 */
   videoPromptFile: string | null;
   /** 镜头正文声明的参考图（@名称三视图 / @名称场景图）。 */
   referenceAssets: Array<{ token: string; name: string; kind: string }>;
@@ -232,7 +236,7 @@ export interface ProjectSnapshot {
   projectName: string;
   mode: ContentMode;
   formatVersion: number | null;
-  /** 内容树目录（内容/）是否存在。 */
+  /** 内容树目录（03_分镜与镜头/）是否存在。 */
   contentRootExists: boolean;
   /** 一句话梗概；取自 01_概念策划 故事内核/剧本的标签行，项目没写时为空串。 */
   logline: string;
@@ -241,7 +245,14 @@ export interface ProjectSnapshot {
   /** 两张总表的入口（相对路径 + 打开时文件是否真实存在；content-tree 模式才有）。 */
   overviewTables: { shotOverview?: MaterialFileEntry; storyboardOverview?: MaterialFileEntry };
   concept: { kernel: MaterialFileEntry; script: MaterialFileEntry };
-  settings: { characters: MaterialFileEntry; scenes: MaterialFileEntry };
+  settings: {
+    characters: MaterialFileEntry;
+    scenes: MaterialFileEntry;
+    /** D64 设定总表入口（02_世界设定/00_设定总表.md）。 */
+    overview?: MaterialFileEntry;
+    /** D64 单实体设定文档列表（覆盖角色/场景/道具/风格四类）。 */
+    documents?: Array<{ relPath: string; category: TopLevelSettingKind }>;
+  };
   scenes: SceneNode[];
   shots: ShotMaterial[];
   media: {
@@ -294,7 +305,7 @@ async function readLogline(projectRoot: string): Promise<string> {
   return "";
 }
 
-/** 当前步骤：活跃步骤里最后一个目录实际存在的；只有内容树时步骤 3 显示为「内容」。 */
+/** 当前步骤：活跃步骤里最后一个目录实际存在的。 */
 async function resolveCurrentStep(open: OpenProjectResult): Promise<string> {
   const steps = activeWorkflowSteps(open.config);
   let current: string = steps[0].directory;
@@ -304,7 +315,7 @@ async function resolveCurrentStep(open: OpenProjectResult): Promise<string> {
     const present = step.step === 3 ? dirExists || open.contentRootExists : dirExists;
     if (!present || step.step < bestStep) continue;
     bestStep = step.step;
-    current = step.step === 3 && !dirExists ? CONTENT_ROOT_DIRECTORY : step.directory;
+    current = step.directory;
   }
   return current;
 }
@@ -319,7 +330,8 @@ async function readOverviewName(projectRoot: string, overviewRelPath: string): P
 }
 
 /**
- * 候选文件的当前位置与内容指纹：先找 outputs/ 落点，找不到再回退 assets/library/；都读不到返回空。
+ * 候选文件的当前位置与内容指纹：依次查 relativePath、candidate.mediaDir、identity.mediaDir、
+ * mediaOutputDirectory(record.identity) 落点，最后回退 assets/library/；都读不到返回空。
  * 审核屏（V1）读取面用 absolutePath 给界面拼本地文件地址；sha256 与四态派生同源，避免「看的是 A 标的是 B」。
  */
 export async function candidateFileInfo(
@@ -348,6 +360,13 @@ export async function candidateFileInfo(
       const hit = await checkCandidatePath(safeRel);
       if (hit !== undefined) return hit;
     }
+  }
+  for (const mediaDir of [candidate.mediaDir, record.identity.mediaDir]) {
+    if (typeof mediaDir !== "string" || mediaDir.trim().length === 0) continue;
+    const safeDir = resolveSafeProjectRelativePath(projectRoot, mediaDir);
+    if (safeDir === null) continue;
+    const hit = await checkCandidatePath(path.join(safeDir, candidate.fileName));
+    if (hit !== undefined) return hit;
   }
   const outputAbs = path.join(projectRoot, mediaOutputDirectory(record.identity), candidate.fileName);
   const outputHit = await checkCandidatePath(outputAbs);
@@ -411,20 +430,28 @@ export async function buildProjectSnapshot(open: OpenProjectResult): Promise<Pro
 
   const [logline, currentStep] = await Promise.all([readLogline(projectRoot), resolveCurrentStep(open)]);
 
-  // 内容树 / 镜头图 / 素材索引：读取方一律走 resolveContentMode / buildShotGraph，不自行判断格式。
-  const [tree, graph, materialIndex] = await Promise.all([
+  // 内容树 / 镜头图 / 素材索引 / Step 2 单实体文档：读取方一律走 CLI 统一入口，不自行判断格式。
+  const [tree, graph, materialIndex, step2Docs] = await Promise.all([
     open.contentRootExists ? buildContentTree(projectRoot) : Promise.resolve<ContentTree | null>(null),
     buildShotGraph(projectRoot),
     loadMaterialIndex(projectRoot),
+    listStep2SettingDocuments(projectRoot).catch((): Step2SettingDocument[] => []),
   ]);
 
   // ---- 项目级材料入口（先取好，镜头材料与快照顶层共享同一批对象） ----
   const conceptDir = STEP_DIR_BY_NUMBER[1];
-  const settingDir = STEP_DIR_BY_NUMBER[2];
   const kernelEntry = await entryFor(projectRoot, path.posix.join(conceptDir, STORY_KERNEL_FILE));
   const scriptEntry = await entryFor(projectRoot, path.posix.join(conceptDir, SCRIPT_FILE));
-  const charactersEntry = await entryFor(projectRoot, path.posix.join(settingDir, CHARACTERS_SETTING_FILE));
-  const scenesEntry = await entryFor(projectRoot, path.posix.join(settingDir, SCENES_SETTING_FILE));
+  const settingsOverviewEntry = await entryFor(projectRoot, SETTING_OVERVIEW_REL_PATH);
+  const firstCharacterDoc = step2Docs.find((doc) => doc.category === "character");
+  const firstSceneDoc = step2Docs.find((doc) => doc.category === "scene");
+  const charactersEntry: MaterialFileEntry = firstCharacterDoc
+    ? { relPath: firstCharacterDoc.relPath, exists: true }
+    : settingsOverviewEntry;
+  const scenesEntry: MaterialFileEntry = firstSceneDoc
+    ? { relPath: firstSceneDoc.relPath, exists: true }
+    : settingsOverviewEntry;
+  const settingDocumentEntries = step2Docs.map((doc) => ({ relPath: doc.relPath, category: doc.category }));
 
   // ---- 媒体资产四态视图 + 记录版本自查 ----
   const assets: MediaAssetView[] = [];
@@ -561,7 +588,12 @@ export async function buildProjectSnapshot(open: OpenProjectResult): Promise<Pro
             storyboardOverview: await entryFor(projectRoot, tree.storyboardOverviewRelPath),
           },
     concept: { kernel: kernelEntry, script: scriptEntry },
-    settings: { characters: charactersEntry, scenes: scenesEntry },
+    settings: {
+      characters: charactersEntry,
+      scenes: scenesEntry,
+      overview: settingsOverviewEntry,
+      documents: settingDocumentEntries,
+    },
     scenes: sceneNodes,
     shots: shotMaterials,
     media: {

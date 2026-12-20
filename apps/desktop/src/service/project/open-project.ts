@@ -73,6 +73,9 @@ export interface OpenProjectResult {
 
 const PROJECT_TRACE_NAMES = new Set<string>([
   "内容",
+  "03_分镜脚本",
+  "04_图片提示词",
+  "05_视频提示词",
   ...Object.values(STEP_DIR_BY_NUMBER),
   "工作记录",
   "素材记录",

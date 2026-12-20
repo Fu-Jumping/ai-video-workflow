@@ -861,7 +861,7 @@ describe("F-P0-06 · 即梦服务端报价单绑定、单次消费防重放与 c
   it("4D. 回归：视频镜头切换 modeType='t2v' 且携带非空 references 时，/quote → /dispatch 正常通过并执行 nodeConfirm + nodeRun（不误报 400 死循环）", async () => {
     const projectRoot = await makeProjectFixture("video-t2v-with-refs");
     // Step 5 视频门禁要求分镜具备完整时长：为夹具分镜补齐时长以配合视频门禁校验
-    const storyboardPath = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const storyboardPath = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const sbRaw = await readFile(storyboardPath, "utf8");
     await writeFile(storyboardPath, sbRaw.replace("## 一、本段画面与动作\n", "## 一、本段画面与动作\n\n- 时长：5秒\n"), "utf8");
     const mock = createInMemoryDreaminaRunner({ quoteCredits: 32, quoteCeiling: 40 });

@@ -296,7 +296,7 @@ describe("B2-B 调度防重、防后门、失败三态与恢复", () => {
     const fixture = await createE8Fixture("b2b-ai-gate");
     cleanups.push(() => fixture.cleanup());
     // 给第 1 场第 1 镜第 1 段补分镜时长 5 秒，以测试第 5 步视频门禁。
-    const segPath = path.join(fixture.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const segPath = path.join(fixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const segRaw = await readFile(segPath, "utf8");
     await writeFile(segPath, segRaw.replace("## 二、本段关键帧", "- 分镜时长：5 秒\n\n## 二、本段关键帧"), "utf8");
     const { assembleContentTree } = await import("ai-video-workflow/lib/content-assemble");

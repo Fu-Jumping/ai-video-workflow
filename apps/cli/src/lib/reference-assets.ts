@@ -49,12 +49,22 @@ interface MarkdownSection {
 
 const referenceAssetPattern = /@([^@\s，。、；;：:（）()【】\[\]<>《》"'`]+?)(三视图|场景图|道具图|风格图|参考图|衔接帧)/gu;
 const entityRefPattern = /\[@([^\]\r\n]+?)\]\(ref:([A-Za-z0-9_-]+)\)/gu;
+const levelOneHeadingPattern = /^#\s+(.+?)\s*#*\s*$/mu;
 const levelTwoHeadingPattern = /^##\s+(.+?)\s*#*\s*$/gmu;
+const singleEntityRelPathPattern = /^02_世界设定\/(?:角色|场景|道具|风格)\/[^/]+\//u;
+const variantHeadingPattern = /^(?:状态|角度)\s*[：:]/u;
+const structuralBodyHeadingSet = new Set([
+  "基本信息", "外观特征", "外观", "参考资产", "参考图版式与用途", "连续性规则",
+  "角色清单", "场景清单", "道具清单", "道具总表", "道具说明", "风格说明",
+  "画风基调", "美术风格", "摄影与光线", "材质与色彩", "参考与禁忌", "资产清单",
+  "文件用途", "场景图用途", "下游继承规则", "核心道具详述", "关键道具", "重要道具",
+  "核心道具", "道具与载体", "声音与台词", "台词与口音", "性格与动机", "备注", "说明"
+]);
 const mainCharacterPattern = /^\s*[-*]?\s*(?:主角色|角色类型|类型)\s*[：:]\s*(?:是|主角色)\s*$/mu;
 const specialScenePattern = /^\s*[-*]?\s*(?:需要场景(?:设定)?图|特殊场景|特殊区域|特殊布景)\s*[：:]\s*是\s*$/mu;
 const specialPropPattern = /^\s*[-*]?\s*(?:需要道具(?:设定|参考)?图|核心道具|关键道具)\s*[：:]\s*是\s*$/mu;
 const illustrativePlaceholderNamePattern =
-  /^(?:x+|X+|某+|名称|示例[^\s]*|角色名(?:_.*)?|场景名(?:_.*)?|道具名(?:_.*)?|参考名(?:_.*)?|衔接名(?:_.*)?|衔接帧名(?:_.*)?|角色|场景|道具|参考|衔接|衔接帧)$/u;
+  /^(?:x+|X+|某+|名称|示例[^\s]*|(?:角色|场景|道具|风格|参考|衔接|衔接帧)示例|角色名(?:_.*)?|场景名(?:_.*)?|道具名(?:_.*)?|参考名(?:_.*)?|衔接名(?:_.*)?|衔接帧名(?:_.*)?|角色|场景|道具|参考|衔接|衔接帧)$/u;
 
 /** 解包行内反引号里的 `@...` 标记（兼容 Step 2 官方模板 `` `@角色名_日常装束三视图` `` 与单反引号写法）。 */
 export function unwrapInlineCodeAtTokens(text: string): string {
@@ -62,8 +72,8 @@ export function unwrapInlineCodeAtTokens(text: string): string {
 }
 // Self-check blocks carry illustrative tokens such as `@xx三视图` that must not be read as
 // declared reference assets. Strip them before extraction so templates can keep a self-check.
-const selfCheckHeadingPattern = /^##\s*(?:中文?)?自检(?:\s|#|$|[：:])/u;
-const excludedBindingHeadingPattern = /^##\s*(?:(?:六、\s*)?共同要求|负面约束|(?:中文?)?自检)(?:\s|#|$|[：:])/u;
+const selfCheckHeadingPattern = /^#{2,4}\s*(?:中文?)?自检(?:\s|#|$|[：:])/u;
+const excludedBindingHeadingPattern = /^#{2,4}\s*(?:(?:六、\s*)?共同要求|负面约束|(?:中文?)?自检)(?:\s|#|$|[：:])/u;
 const negatedFullWidthParenPattern =
   /（[^（）\r\n]*(?:不绑定|禁用|勿绑|严禁[^（）\r\n]*(?:绑定|带入)|绝不[^（）\r\n]*带入|不出现|排除)[^（）\r\n]*）/gu;
 const negatedAsciiParenPattern =
@@ -76,13 +86,20 @@ const transitionFrameNameHintPattern = /(?:尾帧|首帧|过渡帧)/u;
 function stripMarkdownSections(content: string, headingPattern: RegExp): string {
   const lines = content.split(/\r?\n/u);
   const kept: string[] = [];
-  let skipping = false;
+  let skipLevel: number | null = null;
   for (const line of lines) {
-    if (/^##\s+/u.test(line)) {
-      skipping = headingPattern.test(line);
-      if (skipping) continue;
+    const headingMatch = line.match(/^(#{1,6})\s+/u);
+    if (headingMatch) {
+      const level = headingMatch[1]!.length;
+      if (skipLevel !== null && level <= skipLevel) {
+        skipLevel = null;
+      }
+      if (skipLevel === null && headingPattern.test(line)) {
+        skipLevel = level;
+        continue;
+      }
     }
-    if (!skipping) {
+    if (skipLevel === null) {
       kept.push(line);
     }
   }
@@ -150,8 +167,35 @@ function uniqueReferenceAssets(tokens: ReferenceAssetToken[]): ReferenceAssetTok
   return unique;
 }
 
-function markdownSections(content: string): MarkdownSection[] {
+function isStructuralOrVariantHeading(heading: string): boolean {
+  const trimmed = heading.trim();
+  if (variantHeadingPattern.test(trimmed)) return true;
+  if (structuralBodyHeadingSet.has(trimmed)) return true;
+  const stem = trimmed.replace(/[（(][^（）()]*[）)]/gu, "").trim();
+  return structuralBodyHeadingSet.has(stem);
+}
+
+function markdownSections(content: string, options?: { relPath?: string }): MarkdownSection[] {
+  const normalizedRelPath = options?.relPath?.replace(/\\/gu, "/").replace(/^\.\//u, "") ?? "";
+  const isSingleEntityPath = normalizedRelPath.length > 0 && singleEntityRelPathPattern.test(normalizedRelPath);
   const matches = [...content.matchAll(levelTwoHeadingPattern)];
+  const h1Match = content.match(levelOneHeadingPattern);
+  const hasOnlyStructuralOrVariantH2 = matches.every((match) => {
+    const heading = (match[1] ?? "").trim();
+    const rawLine = `## ${heading}`;
+    return excludedBindingHeadingPattern.test(rawLine) || isStructuralOrVariantHeading(heading);
+  });
+
+  if (h1Match && (isSingleEntityPath || hasOnlyStructuralOrVariantH2)) {
+    const bodyWithoutExcluded = stripMarkdownSections(content, excludedBindingHeadingPattern);
+    return [
+      {
+        heading: (h1Match[1] ?? "").trim(),
+        body: bodyWithoutExcluded
+      }
+    ];
+  }
+
   return matches.map((match, index) => {
     const heading = (match[1] ?? "").trim();
     const bodyStart = (match.index ?? 0) + match[0].length;
@@ -279,9 +323,12 @@ export function hasReferenceAssetRequirementSection(content: string): boolean {
   return /^##\s+参考资产要求\s*$/mu.test(content);
 }
 
-export function findMissingCharacterTriViews(content: string): MissingReferenceAsset[] {
+export function findMissingCharacterTriViews(
+  content: string,
+  options?: { relPath?: string }
+): MissingReferenceAsset[] {
   const missing: MissingReferenceAsset[] = [];
-  for (const section of markdownSections(content)) {
+  for (const section of markdownSections(content, options)) {
     if (!mainCharacterPattern.test(section.body)) {
       continue;
     }
@@ -297,9 +344,12 @@ export function findMissingCharacterTriViews(content: string): MissingReferenceA
   return missing;
 }
 
-export function findMissingSceneReferenceImages(content: string): MissingReferenceAsset[] {
+export function findMissingSceneReferenceImages(
+  content: string,
+  options?: { relPath?: string }
+): MissingReferenceAsset[] {
   const missing: MissingReferenceAsset[] = [];
-  for (const section of markdownSections(content)) {
+  for (const section of markdownSections(content, options)) {
     if (!specialScenePattern.test(section.body)) {
       continue;
     }
@@ -319,9 +369,12 @@ export function findMissingSceneReferenceImages(content: string): MissingReferen
 // scenes (需要场景图：是), and props (either flat `## <道具名>` with `需要道具图：是` or explicit
 // `@<道具名>道具图` tokens registered in a Step 2 prop manifest such as `道具清单.md`).
 // Seeded template placeholders (主角色：是 / 否 or `@xxx道具图`) never match.
-export function declaredReferenceAssetTokens(content: string): ReferenceAssetToken[] {
+export function declaredReferenceAssetTokens(
+  content: string,
+  options?: { relPath?: string }
+): ReferenceAssetToken[] {
   const declared: ReferenceAssetToken[] = [];
-  for (const section of markdownSections(content)) {
+  for (const section of markdownSections(content, options)) {
     const isMainCharacter = mainCharacterPattern.test(section.body);
     const isSpecialScene = specialScenePattern.test(section.body);
     const isSpecialProp = specialPropPattern.test(section.body);
@@ -379,7 +432,7 @@ const markdownLinkInnerPattern = /\[[^\]\r\n]*\]\((<[^>\r\n]+>(?:\s+(?:"[^"\r\n]
 const imageExtensionPattern = /\.(?:jpg|jpeg|png|webp|gif|bmp)$/iu;
 const inlineCodeImageFilePathPattern = /`([^`\r\n]+?\.(?:jpg|jpeg|png|webp|gif|bmp))`/giu;
 const plainRelativeImagePathPattern =
-  /(?:^|[\s|→:：])((?:\.\.?\/)?[^\s|()\[\]`"'<>→:：]+\/[^\s|()\[\]`"'<>→:：]+?\.(?:jpg|jpeg|png|webp|gif|bmp))(?=$|[\s|，。；;）)\],])/giu;
+  /(?:^|[\s|→:：])((?:\.\.?\/)?[^\s|()（）\[\]`"'<>→:：、，。；;*?]+?\.(?:png|jpg|jpeg|webp|gif|bmp))(?=$|[\s|，。；;）)\],])/giu;
 const pendingSlotNotePattern = /(?:预留槽位|预留位置)[：:]\s*([^\r\n|]+)/u;
 
 /** 解析 CommonMark 链接目标：支持 `<含空格路径>`、末尾标题后缀（"title"/'title'/(title)），并剥离 `?query` 与 `#fragment`。 */

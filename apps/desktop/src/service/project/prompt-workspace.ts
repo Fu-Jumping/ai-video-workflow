@@ -1,7 +1,7 @@
 // Step 4 关键帧提示词与 Step 5 视频提示词专属工作台服务端核心：
-// - 三态文件头分离指纹（<!-- avw:auto:hash=<currentSha256> mode=<auto|manual-locked> base=<upstreamAutoSha256> -->）与旧头兼容；
-// - 单镜/单帧覆盖项统一收口至 <projectRoot>/.avw/shot-overrides.json，绝不回写污染 Step 3 源文件；
-// - 写前必存 <projectRoot>/.avw/snapshots/prompts/ 轻快照并受 withProjectWriteLock + atomicWriteFile 保护；
+// - D64 起取消独立单帧/单镜提示词 .md 文件，三态指纹（syncMode / manualPrompt / storedBaseSha256 / promptSha256 / manualUpdatedAt）与单镜覆盖项统一收口至 <projectRoot>/.avw/shot-overrides.json；
+// - 写前必存 <projectRoot>/.avw/snapshots/prompts/ 轻快照（schemaVersion: 2）并受 withProjectWriteLock + atomicWriteFile 保护；
+// - 每次写入 .avw/shot-overrides.json 后调用 assembleContentTree 刷新 04/05 发片提示词总单并同步基线；
 // - Step 4 三段 \n\n 拼装（中文 避免： vs Midjourney --no <ascii> --ar --stylize）与 1..4 关键帧平等增删；
 // - Step 5 四区块 \n\n + 动作行 \n、时长附带默认关、「全片默认风格限制」、声音三开关冲突预警、frames2video 锁定与 Step 4 未审门禁。
 import { createHash, randomUUID } from "node:crypto";
@@ -10,8 +10,10 @@ import path from "node:path";
 import { z } from "zod";
 
 import {
-  TRANSITION_FRAMES_DIR,
   DEFAULT_MAX_SHOT_SECONDS,
+  STEP4_PROMPT_SHEET_REL_PATH,
+  STEP5_PROMPT_SHEET_REL_PATH,
+  TRANSITION_FRAMES_DIR,
   effectiveKeyframeMode,
   effectiveMaxShotSeconds,
   effectiveWorkflowProfile,
@@ -20,21 +22,21 @@ import { extractBoundReferenceAssets, extractEntityRefs, stripEntityRefSyntax } 
 import {
   assembleShotVideoPrompt,
   buildContentTree,
+  sceneDirectoryName,
   shotCreativeDuration,
+  shotDirectoryName,
+  shotGroupDirectoryName,
   shotSortKey,
   type ContentTree,
   type ContentTreeShot,
 } from "ai-video-workflow/lib/content-tree";
 import {
+  assembleContentTree,
   buildCanvasExecutionCard,
   collectShotNegativeConstraints,
   loadMaterialIndex,
-  renderStep4File,
-  renderStep5File,
   shotKeyframeIds,
   shotReferenceAssets,
-  step4FileRelPath,
-  step5FileRelPath,
   type MaterialIndex,
 } from "ai-video-workflow/lib/content-assemble";
 import {
@@ -68,6 +70,7 @@ import {
 import { PROJECT_CONFIG_DEFAULTS, readProjectConfig, type ExtendedProjectConfig, type ProjectStyleMode } from "ai-video-workflow/lib/project-config";
 import {
   canonicalMediaObjectId,
+  deriveProcessMediaDirectory,
   describeMediaFile,
   mediaIdentityCanonicalKey,
   mediaOutputDirectory,
@@ -76,7 +79,7 @@ import {
   type MediaCandidateRecord,
   type MediaRecord,
 } from "ai-video-workflow/lib/media-records";
-import type { KeyframeMode, Platform, ProjectConfig, WorkflowProfile } from "ai-video-workflow/lib/types";
+import type { KeyframeMode, ProjectConfig, WorkflowProfile } from "ai-video-workflow/lib/types";
 
 import { resolveAvwSafePath, SNAPSHOTS_DIR_NAME } from "../persist/avw-paths.js";
 import { readMediaReviewStore, type MediaReviewRead } from "../persist/media-review-store.js";
@@ -84,7 +87,11 @@ import { importReferenceAsset, isSafeProjectFilePresent, listReferences } from "
 import type { ReferenceViewItem } from "../references/types.js";
 import { atomicWriteFile } from "./atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
-import { addKeyframeToSourceUnlocked, removeKeyframesFromSourceUnlocked } from "./keyframe-source-sync.js";
+import {
+  addKeyframeToSourceUnlocked,
+  filterAssembledTouchedPaths,
+  removeKeyframesFromSourceUnlocked,
+} from "./keyframe-source-sync.js";
 import {
   readShotOverrides,
   referenceSlotSchema,
@@ -92,6 +99,7 @@ import {
   writeShotOverridesUnlocked,
   type PromptOverrideMode,
   type PromptReferenceSlot,
+  type PromptSyncMode,
   type ShotOverridesStore,
   type ShotPromptOverrideEntry,
   type SoundSubtitleConstraints,
@@ -105,6 +113,7 @@ export type {
   MediaAssetView,
   PromptOverrideMode,
   PromptReferenceSlot,
+  PromptSyncMode,
   ShotOverridesStore,
   ShotPromptOverrideEntry,
   SoundSubtitleConstraints,
@@ -114,7 +123,6 @@ export type {
 export { readShotOverrides };
 import { withProjectWriteLock } from "./project-write-lock.js";
 
-const FENCE = "```";
 const MAX_KEYFRAMES = 4;
 const PROMPT_SNAPSHOTS_SUBDIR = "prompts";
 
@@ -149,6 +157,7 @@ export interface Step4KeyframeView {
   segmentNumber: number;
   moment: string;
   relPath: string;
+  mediaDirRelPath?: string;
   fileExists: boolean;
   isCustomAdded: boolean;
   syncState: PromptSyncState;
@@ -261,6 +270,7 @@ export interface Step5ShotWorkspaceView {
   groupName?: string;
   displayName: string;
   relPath: string;
+  mediaDirRelPath?: string;
   fileExists: boolean;
   syncState: PromptSyncState;
   autoUpdatedFromUpstream: boolean;
@@ -599,22 +609,58 @@ function readExtendedConfigDefaults(config: ProjectConfig | null): {
   };
 }
 
+function normalizePromptText(value: string): string {
+  return stripTrailingNewlines(normalizeNewlines(value));
+}
+
+function shotMediaDirRelPath(shot: ContentTreeShot, category: "keyframe" | "video"): string {
+  return deriveProcessMediaDirectory({
+    category,
+    sceneDirectory: shot.sceneDirectoryName ?? sceneDirectoryName(shot.sceneId),
+    groupDirectory: shot.groupDirectoryName ?? shotGroupDirectoryName(shot.groupId),
+    shotDirectory: shot.directoryName ?? shotDirectoryName(shot.shotId),
+  });
+}
+
+async function checkPromptSheetExists(projectRoot: string, relPath: string): Promise<boolean> {
+  const abs = resolveSafeProjectRelativePath(projectRoot, relPath);
+  if (abs === null) return false;
+  const info = await lstat(abs).catch(() => null);
+  return Boolean(info?.isFile());
+}
+
+async function refreshSummarySheetsAndBaselineUnlocked(projectRoot: string): Promise<string[]> {
+  const assembleResult = await assembleContentTree(projectRoot, { force: false }).catch(() => null);
+  if (assembleResult === null) return [];
+  const filtered = filterAssembledTouchedPaths({
+    modifiedSourceRelPaths: [],
+    deletedDerivedRelPaths: [],
+    assembleResult,
+  });
+  if (filtered.touchedRelPaths.length > 0) {
+    await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
+  }
+  return filtered.touchedRelPaths;
+}
+
 async function savePromptSnapshotUnlocked(input: {
   projectRoot: string;
   step: "step4" | "step5";
-  relPath: string;
-  previousContent: string | null;
+  shotId: string;
+  keyframeId?: string;
+  entryBefore: ShotPromptOverrideEntry | null;
 }): Promise<string> {
   const snapshotId = `${input.step}-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}.json`;
   const snapshotAbs = resolveAvwSafePath(input.projectRoot, SNAPSHOTS_DIR_NAME, PROMPT_SNAPSHOTS_SUBDIR, snapshotId);
+  const serializedBefore = input.entryBefore === null ? null : JSON.stringify(input.entryBefore);
   const payload = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     step: input.step,
-    relPath: input.relPath,
-    existedBefore: input.previousContent !== null,
-    sha256Before: input.previousContent === null ? null : sha256(input.previousContent),
-    contentBefore: input.previousContent,
+    shotId: input.shotId,
+    ...(input.keyframeId !== undefined ? { keyframeId: input.keyframeId } : {}),
     createdAt: new Date().toISOString(),
+    entryBefore: input.entryBefore,
+    sha256Before: serializedBefore === null ? null : sha256(serializedBefore),
   };
   await atomicWriteFile(snapshotAbs, `${JSON.stringify(payload, null, 2)}\n`, { allowedRoot: input.projectRoot });
   return toPosix(path.relative(input.projectRoot, snapshotAbs));
@@ -1158,78 +1204,103 @@ interface VerifiedCandidateDiskState {
 
 type VerifiedCandidateDiskMap = WeakMap<MediaCandidateRecord, VerifiedCandidateDiskState>;
 
+interface ShotDirLookupEntry {
+  sceneDirectory: string;
+  groupDirectory: string;
+  shotDirectory: string;
+}
+
+async function tryVerifyCandidateRelPath(
+  projectRoot: string,
+  realRoot: string,
+  candidateRel: string,
+): Promise<VerifiedCandidateDiskState | null> {
+  const safeAbs = resolveSafeProjectRelativePath(projectRoot, candidateRel);
+  if (safeAbs === null) return null;
+  try {
+    const resolvedReal = await realpath(safeAbs);
+    const rel = path.relative(realRoot, resolvedReal);
+    if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
+    const fileStat = await lstat(safeAbs).catch(() => null);
+    if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile() || fileStat.size <= 0) return null;
+    const described = await describeMediaFile(resolvedReal).catch(() => undefined);
+    if (described === undefined || described.bytes <= 0) return null;
+    return {
+      currentSha256: described.sha256,
+      relativePath: toPosix(path.relative(realRoot, resolvedReal)),
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function resolveVerifiedCandidateDiskState(
   projectRoot: string,
   realRoot: string,
   record: MediaRecord,
   candidate: MediaCandidateRecord,
+  shotDirs?: ReadonlyMap<string, ShotDirLookupEntry>,
 ): Promise<VerifiedCandidateDiskState> {
-  const dir = toPosix(candidate.mediaDir ?? mediaOutputDirectory(record.identity));
-  const fallbackRel = toPosix(path.posix.join(dir, candidate.fileName));
+  const fallbackDir = toPosix(
+    candidate.mediaDir ?? record.identity.mediaDir ?? mediaOutputDirectory(record.identity),
+  );
+  const fallbackRel = toPosix(path.posix.join(fallbackDir, candidate.fileName));
   const hasExplicitRel = typeof candidate.relativePath === "string" && candidate.relativePath.trim().length > 0;
   if (hasExplicitRel) {
     const rawExplicit = candidate.relativePath!.trim();
-    const safeExplicit = resolveSafeProjectRelativePath(projectRoot, rawExplicit);
-    if (safeExplicit === null) {
-      return { currentSha256: undefined, relativePath: fallbackRel };
-    }
-    try {
-      const resolvedReal = await realpath(safeExplicit);
-      const rel = path.relative(realRoot, resolvedReal);
-      if (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) {
-        const stat = await lstat(safeExplicit).catch(() => null);
-        if (stat && !stat.isSymbolicLink() && stat.isFile() && stat.size > 0) {
-          const described = await describeMediaFile(resolvedReal).catch(() => undefined);
-          if (described !== undefined && described.bytes > 0) {
-            return {
-              currentSha256: described.sha256,
-              relativePath: toPosix(path.relative(realRoot, resolvedReal)),
-            };
-          }
-        }
-      }
-    } catch {
-      // 显式相对路径缺失或不可读时绝不回退默认路径或轻信历史 sha256
-    }
+    const hit = await tryVerifyCandidateRelPath(projectRoot, realRoot, rawExplicit);
+    if (hit !== null) return hit;
+    // 显式相对路径缺失或不可读时绝不回退默认路径或轻信历史 sha256
     return {
       currentSha256: undefined,
       relativePath: toPosix(rawExplicit),
     };
   }
 
+  if (candidate.mediaDir) {
+    const hit = await tryVerifyCandidateRelPath(
+      projectRoot,
+      realRoot,
+      toPosix(path.posix.join(candidate.mediaDir, candidate.fileName)),
+    );
+    if (hit !== null) return hit;
+  }
+
+  if (record.identity.mediaDir) {
+    const hit = await tryVerifyCandidateRelPath(
+      projectRoot,
+      realRoot,
+      toPosix(path.posix.join(record.identity.mediaDir, candidate.fileName)),
+    );
+    if (hit !== null) return hit;
+  }
+
+  if (record.identity.category === "keyframe" || record.identity.category === "video") {
+    const shotEntry = shotDirs?.get(canonicalMediaObjectId(record.identity.objectId));
+    if (shotEntry !== undefined) {
+      const derivedDir = deriveProcessMediaDirectory({
+        category: record.identity.category,
+        sceneDirectory: shotEntry.sceneDirectory,
+        groupDirectory: shotEntry.groupDirectory,
+        shotDirectory: shotEntry.shotDirectory,
+      });
+      const hit = await tryVerifyCandidateRelPath(
+        projectRoot,
+        realRoot,
+        toPosix(path.posix.join(derivedDir, candidate.fileName)),
+      );
+      if (hit !== null) return hit;
+    }
+  }
+
   const info = await candidateFileInfo(projectRoot, record, candidate);
   if (info.sha256 !== undefined && info.absolutePath !== undefined) {
-    const stat = await lstat(info.absolutePath).catch(() => null);
-    if (stat && stat.isFile() && !stat.isSymbolicLink() && stat.size > 0) {
+    const fileStat = await lstat(info.absolutePath).catch(() => null);
+    if (fileStat && fileStat.isFile() && !fileStat.isSymbolicLink() && fileStat.size > 0) {
       return {
         currentSha256: info.sha256,
         relativePath: toPosix(path.relative(realRoot, info.absolutePath)),
       };
-    }
-  }
-
-  if (candidate.mediaDir) {
-    const mediaDirRel = toPosix(path.posix.join(candidate.mediaDir, candidate.fileName));
-    const safeMediaDir = resolveSafeProjectRelativePath(projectRoot, mediaDirRel);
-    if (safeMediaDir !== null) {
-      try {
-        const resolvedReal = await realpath(safeMediaDir);
-        const rel = path.relative(realRoot, resolvedReal);
-        if (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) {
-          const stat = await lstat(safeMediaDir).catch(() => null);
-          if (stat && !stat.isSymbolicLink() && stat.isFile() && stat.size > 0) {
-            const described = await describeMediaFile(resolvedReal).catch(() => undefined);
-            if (described !== undefined && described.bytes > 0) {
-              return {
-                currentSha256: described.sha256,
-                relativePath: toPosix(path.relative(realRoot, resolvedReal)),
-              };
-            }
-          }
-        }
-      } catch {
-        // ignore missing candidate in frozen mediaDir
-      }
     }
   }
 
@@ -1350,7 +1421,6 @@ function parseConstraintLines(sectionText: string | null): string[] {
 }
 
 function buildStep4CardAndNegatives(input: {
-  rawFile: string | null;
   shot: ContentTreeShot;
   index: MaterialIndex;
   platform: "gpt-image-2" | "midjourney";
@@ -1366,34 +1436,22 @@ function buildStep4CardAndNegatives(input: {
   negativeConstraintsText: string;
   copyablePromptSection: string;
 } {
-  const fromRawCopyable = input.rawFile ? extractCopyableSectionFromMd(parsePromptFileHeader(input.rawFile).body) : null;
-  const copyablePromptSection = (fromRawCopyable?.trim() || input.effectiveText).trim();
+  const copyablePromptSection = input.effectiveText.trim();
 
-  const rawNegSection = extractMarkdownSectionByHeading(input.rawFile, "负面约束");
   const shotNeg = collectShotNegativeConstraints(input.shot, input.index);
   const negativeConstraints: string[] = [];
   const pushNeg = (value: string): void => {
     const cleaned = value.trim();
     if (cleaned && !negativeConstraints.includes(cleaned)) negativeConstraints.push(cleaned);
   };
-  for (const line of parseConstraintLines(rawNegSection)) pushNeg(line);
   if (input.avoidTail.trim()) pushNeg(input.avoidTail.trim());
   for (const term of input.avoidTerms) {
     if (term.trim()) pushNeg(`避免：${term.trim()}`);
   }
   for (const merged of shotNeg.merged) pushNeg(merged);
 
-  const negativeConstraintsText = rawNegSection ?? negativeConstraints.map((item) => `- ${item}`).join("\n");
+  const negativeConstraintsText = negativeConstraints.map((item) => `- ${item}`).join("\n");
 
-  const rawCanvasCard = extractMarkdownSectionByHeading(input.rawFile, "画布执行卡");
-  if (rawCanvasCard) {
-    return {
-      canvasCardText: rawCanvasCard,
-      negativeConstraints,
-      negativeConstraintsText,
-      copyablePromptSection,
-    };
-  }
   const slotLines =
     input.refs.length > 0
       ? input.refs.map((slot, idx) => `- {{Image ${idx + 1}}}：${slot.title}（${slot.path}）`)
@@ -1415,7 +1473,6 @@ function buildStep4CardAndNegatives(input: {
 }
 
 function buildStep5CardAndNegatives(input: {
-  rawFile: string | null;
   shot: ContentTreeShot;
   index: MaterialIndex;
   modelDisplay: string;
@@ -1429,17 +1486,14 @@ function buildStep5CardAndNegatives(input: {
   negativeConstraintsText: string;
   copyablePromptSection: string;
 } {
-  const fromRawCopyable = input.rawFile ? extractCopyableSectionFromMd(parsePromptFileHeader(input.rawFile).body) : null;
-  const copyablePromptSection = (fromRawCopyable?.trim() || input.effectiveText).trim();
+  const copyablePromptSection = input.effectiveText.trim();
 
-  const rawNegSection = extractMarkdownSectionByHeading(input.rawFile, "负面约束");
   const shotNeg = collectShotNegativeConstraints(input.shot, input.index);
   const negativeConstraints: string[] = [];
   const pushNeg = (value: string): void => {
     const cleaned = value.trim();
     if (cleaned && !negativeConstraints.includes(cleaned)) negativeConstraints.push(cleaned);
   };
-  for (const line of parseConstraintLines(rawNegSection)) pushNeg(line);
   if (input.soundConstraints.noMusic || input.soundConstraints.noSubtitle) {
     const parts = [
       input.soundConstraints.noMusic ? "无配乐" : "",
@@ -1453,17 +1507,8 @@ function buildStep5CardAndNegatives(input: {
   }
   for (const merged of shotNeg.merged) pushNeg(merged);
 
-  const negativeConstraintsText = rawNegSection ?? negativeConstraints.map((item) => `- ${item}`).join("\n");
+  const negativeConstraintsText = negativeConstraints.map((item) => `- ${item}`).join("\n");
 
-  const rawCanvasCard = extractMarkdownSectionByHeading(input.rawFile, "画布执行卡");
-  if (rawCanvasCard) {
-    return {
-      canvasCardText: rawCanvasCard,
-      negativeConstraints,
-      negativeConstraintsText,
-      copyablePromptSection,
-    };
-  }
   const card = buildCanvasExecutionCard(input.shot, input.index);
   const slotLines =
     card.uploadSlots.length > 0
@@ -1629,64 +1674,16 @@ function resolveSyncedKeyframeList(
   return fromTree.slice(0, MAX_KEYFRAMES);
 }
 
-function buildUpstreamStep4MdBody(input: {
-  shot: ContentTreeShot;
-  storyboardRelPath: string;
-  keyframeId: string;
-  moment: string;
-  platform: Platform;
-  index: MaterialIndex;
-  copyableOverride: string;
-  visualBodyOverride?: string;
-}): string {
-  const rendered =
-    input.storyboardRelPath
-      ? renderStep4File(input.shot, input.storyboardRelPath, input.keyframeId, input.platform, input.index)
-      : null;
-  if (rendered !== null) {
-    return replaceCopyableSectionInMd(rendered, input.copyableOverride, input.visualBodyOverride);
-  }
-  const relPath = step4FileRelPath(input.shot, input.keyframeId);
-  const labelNo = input.keyframeId.replace(/^keyframe-/u, "");
-  const cleanVisual = (input.visualBodyOverride ?? input.copyableOverride).trim() || "（本段关键帧提示词尚未写）";
-  const cleanCopy = input.copyableOverride.trim() || cleanVisual;
-  return [
-    `# 镜头-${input.shot.shotId.replace(/^shot-/u, "")} 关键帧 ${labelNo}：图片提示词`,
-    "",
-    "## 快速导读",
-    "",
-    `- **画面内容**：${input.moment || "见中文完整版本。"}`,
-    "",
-    "## 中文完整版本",
-    "",
-    `${FENCE}text`,
-    cleanVisual,
-    FENCE,
-    "",
-    "## 可复制提示词",
-    "",
-    `${FENCE}text`,
-    cleanCopy,
-    FENCE,
-    "",
-    `> 文件路径：${relPath}`,
-  ].join("\n");
-}
-
-function buildUpstreamStep5MdBody(input: {
-  shot: ContentTreeShot;
-  platform: Platform;
-  index: MaterialIndex;
-  copyableOverride: string;
-}): string {
-  const rendered = renderStep5File(input.shot, input.platform, input.index);
-  return replaceCopyableSectionInMd(rendered, input.copyableOverride);
-}
-
-function resolve3StateFromDisk(input: {
-  rawFile: string | null;
-  upstreamFileBody: string;
+function resolve3StateFromOverride(input: {
+  override?: {
+    syncMode?: PromptSyncMode;
+    manualPrompt?: string;
+    storedBaseSha256?: string;
+    promptSha256?: string;
+  };
+  upstreamCanonical: string;
   upstreamCopyable: string;
+  currentAssembledPrompt: string;
 }): {
   syncState: PromptSyncState;
   autoUpdatedFromUpstream: boolean;
@@ -1697,104 +1694,38 @@ function resolve3StateFromDisk(input: {
   manualText: string;
   effectiveCopyable: string;
 } {
-  const upstreamBaseSha256 = sha256(stripTrailingNewlines(normalizeNewlines(input.upstreamFileBody)));
-  if (input.rawFile === null) {
+  const upstreamBaseSha256 = sha256(normalizePromptText(input.upstreamCanonical));
+  const ov = input.override;
+  const isManualLocked =
+    ov !== undefined &&
+    ov.syncMode !== "auto" &&
+    (ov.syncMode === "manual-locked" || ov.manualPrompt !== undefined);
+  if (!isManualLocked) {
+    const storedBase = ov?.storedBaseSha256 ?? null;
+    const effectiveCopyable = input.currentAssembledPrompt;
     return {
       syncState: "auto",
-      autoUpdatedFromUpstream: false,
-      fileSha256: null,
-      storedBaseSha256: null,
+      autoUpdatedFromUpstream: storedBase !== null && storedBase !== upstreamBaseSha256,
+      fileSha256: effectiveCopyable.length > 0 ? sha256(normalizePromptText(effectiveCopyable)) : null,
+      storedBaseSha256: storedBase,
       upstreamBaseSha256,
       upstreamText: input.upstreamCopyable,
-      manualText: input.upstreamCopyable,
-      effectiveCopyable: input.upstreamCopyable,
+      manualText: effectiveCopyable,
+      effectiveCopyable,
     };
   }
-
-  const parsed = parsePromptFileHeader(input.rawFile);
-  const actualBodySha = sha256(parsed.body);
-  const extractedManual = extractCopyableSectionFromMd(parsed.body) ?? parsed.body;
-
-  if (parsed.kind === "separated") {
-    const fileUneditedSinceWrite = parsed.recordedHash === actualBodySha;
-    if (parsed.mode === "auto" && fileUneditedSinceWrite) {
-      const changedFromBase = parsed.base !== upstreamBaseSha256;
-      return {
-        syncState: "auto",
-        autoUpdatedFromUpstream: changedFromBase,
-        fileSha256: actualBodySha,
-        storedBaseSha256: parsed.base,
-        upstreamBaseSha256,
-        upstreamText: input.upstreamCopyable,
-        manualText: extractedManual,
-        effectiveCopyable: input.upstreamCopyable,
-      };
-    }
-    // manual-locked 或文件在磁盘被人工外部修改
-    const effectiveBase = parsed.base ?? actualBodySha;
-    const upstreamChanged = effectiveBase !== upstreamBaseSha256;
-    return {
-      syncState: upstreamChanged ? "manual-upstream-changed" : "manual-locked",
-      autoUpdatedFromUpstream: false,
-      fileSha256: actualBodySha,
-      storedBaseSha256: effectiveBase,
-      upstreamBaseSha256,
-      upstreamText: input.upstreamCopyable,
-      manualText: extractedManual,
-      effectiveCopyable: extractedManual,
-    };
-  }
-
-  if (parsed.kind === "legacy") {
-    const legacyMatch = parsed.recordedHash === actualBodySha;
-    if (legacyMatch) {
-      return {
-        syncState: "auto",
-        autoUpdatedFromUpstream: parsed.recordedHash !== upstreamBaseSha256,
-        fileSha256: actualBodySha,
-        storedBaseSha256: parsed.recordedHash,
-        upstreamBaseSha256,
-        upstreamText: input.upstreamCopyable,
-        manualText: extractedManual,
-        effectiveCopyable: input.upstreamCopyable,
-      };
-    }
-    const base = parsed.recordedHash!;
-    const upstreamChanged = base !== upstreamBaseSha256;
-    return {
-      syncState: upstreamChanged ? "manual-upstream-changed" : "manual-locked",
-      autoUpdatedFromUpstream: false,
-      fileSha256: actualBodySha,
-      storedBaseSha256: base,
-      upstreamBaseSha256,
-      upstreamText: input.upstreamCopyable,
-      manualText: extractedManual,
-      effectiveCopyable: extractedManual,
-    };
-  }
-
-  // 无头部旧文件：未修改时视为 auto，被改过视为锁定防覆盖
-  if (actualBodySha === upstreamBaseSha256) {
-    return {
-      syncState: "auto",
-      autoUpdatedFromUpstream: false,
-      fileSha256: actualBodySha,
-      storedBaseSha256: actualBodySha,
-      upstreamBaseSha256,
-      upstreamText: input.upstreamCopyable,
-      manualText: extractedManual,
-      effectiveCopyable: input.upstreamCopyable,
-    };
-  }
+  const effectiveBase = ov.storedBaseSha256 ?? upstreamBaseSha256;
+  const upstreamChanged = effectiveBase !== upstreamBaseSha256;
+  const manualText = ov.manualPrompt ?? input.currentAssembledPrompt;
   return {
-    syncState: "manual-locked",
+    syncState: upstreamChanged ? "manual-upstream-changed" : "manual-locked",
     autoUpdatedFromUpstream: false,
-    fileSha256: actualBodySha,
-    storedBaseSha256: actualBodySha,
+    fileSha256: ov.promptSha256 ?? sha256(normalizePromptText(manualText)),
+    storedBaseSha256: effectiveBase,
     upstreamBaseSha256,
     upstreamText: input.upstreamCopyable,
-    manualText: extractedManual,
-    effectiveCopyable: extractedManual,
+    manualText,
+    effectiveCopyable: manualText,
   };
 }
 
@@ -1947,12 +1878,21 @@ async function loadWorkspaceContext(
   const verifiedCandidates: VerifiedCandidateDiskMap = new WeakMap();
   const realRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
 
+  const shotDirs = new Map<string, ShotDirLookupEntry>();
+  for (const shot of tree.shots) {
+    shotDirs.set(canonicalMediaObjectId(shot.shotId), {
+      sceneDirectory: shot.sceneDirectoryName ?? sceneDirectoryName(shot.sceneId),
+      groupDirectory: shot.groupDirectoryName ?? shotGroupDirectoryName(shot.groupId),
+      shotDirectory: shot.directoryName ?? shotDirectoryName(shot.shotId),
+    });
+  }
+
   const mediaVerifyTasks: Array<Promise<void>> = [];
   const seenRecords = new Set<MediaRecord>([...index.canonicalRecords.values(), ...index.records.values()]);
   for (const record of seenRecords) {
     for (const candidate of record.candidates) {
       mediaVerifyTasks.push(
-        resolveVerifiedCandidateDiskState(projectRoot, realRoot, record, candidate).then((state) => {
+        resolveVerifiedCandidateDiskState(projectRoot, realRoot, record, candidate, shotDirs).then((state) => {
           verifiedCandidates.set(candidate, state);
         }),
       );
@@ -2029,7 +1969,7 @@ function buildStep4KeyframeViewSync(input: {
   shot: ContentTreeShot;
   kfSeed: ReturnType<typeof resolveSyncedKeyframeList>[number];
   kfOverride: Step4KeyframeOverride | undefined;
-  rawFile: string | null;
+  sheetExists: boolean;
   config: ProjectConfig | null;
   index: MaterialIndex;
   review: MediaReviewRead;
@@ -2119,17 +2059,6 @@ function buildStep4KeyframeViewSync(input: {
     stylize: 200,
   });
 
-  const upstreamFileBody = buildUpstreamStep4MdBody({
-    shot: input.shot,
-    storyboardRelPath: input.kfSeed.storyboardRelPath,
-    keyframeId: input.kfSeed.id,
-    moment: input.kfSeed.moment,
-    platform: defaultPlatform,
-    index: input.index,
-    copyableOverride: upstreamAssembled.assembledPrompt,
-    visualBodyOverride: upstreamAssembled.visualBody,
-  });
-
   // 当前预览拼装版本（响应 UI 参数、参考顺序、规避词等实时编辑）
   const stylizeNum = typeof params.stylize === "number" ? params.stylize : 200;
   const ratioStr =
@@ -2152,10 +2081,17 @@ function buildStep4KeyframeViewSync(input: {
     stylize: stylizeNum,
   });
 
-  const state = resolve3StateFromDisk({
-    rawFile: input.rawFile,
-    upstreamFileBody,
+  const upstreamCanonical = JSON.stringify({
+    kind: "step4",
+    segmentNumber: input.kfSeed.segmentNumber,
+    moment: normalizePromptText(input.kfSeed.moment),
+    prompt: normalizePromptText(upstreamAssembled.assembledPrompt),
+  });
+  const state = resolve3StateFromOverride({
+    override: input.kfOverride,
+    upstreamCanonical,
     upstreamCopyable: upstreamAssembled.assembledPrompt,
+    currentAssembledPrompt: currentAssembled.assembledPrompt,
   });
 
   // 若显式 manualEdit=true 或处于手工锁定/冲突态且无结构性文案草稿改动，绝不悄然用自动重拼覆写手工正文
@@ -2194,7 +2130,6 @@ function buildStep4KeyframeViewSync(input: {
   const camera = segDoc?.segmentFields.camera?.trim() || undefined;
 
   const cardAndNeg = buildStep4CardAndNegatives({
-    rawFile: input.rawFile,
     shot: input.shot,
     index: input.index,
     platform,
@@ -2211,8 +2146,9 @@ function buildStep4KeyframeViewSync(input: {
     no: input.kfSeed.no,
     segmentNumber: input.kfSeed.segmentNumber,
     moment: input.kfSeed.moment,
-    relPath: step4FileRelPath(input.shot, input.kfSeed.id),
-    fileExists: input.rawFile !== null,
+    relPath: STEP4_PROMPT_SHEET_REL_PATH,
+    mediaDirRelPath: shotMediaDirRelPath(input.shot, "keyframe"),
+    fileExists: input.sheetExists,
     isCustomAdded: input.kfSeed.isCustomAdded,
     syncState: state.syncState,
     autoUpdatedFromUpstream: state.autoUpdatedFromUpstream,
@@ -2267,6 +2203,7 @@ export async function readStep4Workspace(projectRoot: string): Promise<Step4Work
   const defaultImagePlatform: "gpt-image-2" | "midjourney" =
     config?.platforms?.image?.default === "midjourney" ? "midjourney" : "gpt-image-2";
 
+  const sheetExists = await checkPromptSheetExists(projectRoot, STEP4_PROMPT_SHEET_REL_PATH);
   const shots: Step4ShotWorkspaceView[] = [];
   const sortedShots = [...tree.shots].sort((a, b) => shotSortKey(a.shotId) - shotSortKey(b.shotId));
   for (const shot of sortedShots) {
@@ -2275,8 +2212,6 @@ export async function readStep4Workspace(projectRoot: string): Promise<Step4Work
     const shotRechecks = recheckByShot.get(shot.shotId) ?? [];
     const keyframes: Step4KeyframeView[] = [];
     for (const seed of seeds) {
-      const relPath = step4FileRelPath(shot, seed.id);
-      const rawFile = await readTextIfPresent(path.join(projectRoot, relPath));
       const kfOverride = shotOverride?.keyframes?.find((k) => k.id === seed.id);
       keyframes.push(
         buildStep4KeyframeViewSync({
@@ -2284,7 +2219,7 @@ export async function readStep4Workspace(projectRoot: string): Promise<Step4Work
           shot,
           kfSeed: seed,
           kfOverride,
-          rawFile,
+          sheetExists,
           config,
           index,
           review,
@@ -2357,15 +2292,14 @@ export async function previewStep4Prompt(
   if (!seed) {
     throw new PromptWorkspaceError("keyframe-not-found", `镜头 ${input.shotId} 不存在关键帧 ${input.keyframeId}`);
   }
-  const relPath = step4FileRelPath(shot, seed.id);
-  const rawFile = await readTextIfPresent(path.join(projectRoot, relPath));
+  const sheetExists = await checkPromptSheetExists(projectRoot, STEP4_PROMPT_SHEET_REL_PATH);
   const kfOverride = shotOverride?.keyframes?.find((k) => k.id === seed.id);
   return buildStep4KeyframeViewSync({
     projectRoot,
     shot,
     kfSeed: seed,
     kfOverride,
-    rawFile,
+    sheetExists,
     config,
     index,
     review,
@@ -2399,9 +2333,7 @@ export async function saveStep4Prompt(
       throw new PromptWorkspaceError("keyframe-not-found", `镜头 ${input.shotId} 不存在关键帧 ${input.keyframeId}`);
     }
 
-    const relPath = step4FileRelPath(shot, seed.id);
-    const absPath = path.join(projectRoot, relPath);
-    const existingRaw = await readTextIfPresent(absPath);
+    const sheetExistsBefore = await checkPromptSheetExists(projectRoot, STEP4_PROMPT_SHEET_REL_PATH);
     const kfOverride = shotOverride.keyframes?.find((k) => k.id === seed.id);
 
     const previewed = buildStep4KeyframeViewSync({
@@ -2409,7 +2341,7 @@ export async function saveStep4Prompt(
       shot,
       kfSeed: seed,
       kfOverride,
-      rawFile: existingRaw,
+      sheetExists: sheetExistsBefore,
       config,
       index,
       review,
@@ -2425,43 +2357,27 @@ export async function saveStep4Prompt(
       input.manualEdit === true ||
       previewed.syncState === "manual-locked" ||
       previewed.syncState === "manual-upstream-changed" ||
-      finalCopyable !== previewed.upstreamText;
+      normalizePromptText(finalCopyable) !== normalizePromptText(previewed.upstreamText);
 
-    // 处于冲突态或既定锁定态的普通保存绝不悄悄刷新 base，冲突消标必须由用户显式操作 resolve-conflict 完成
+    // 处于冲突态或既定锁定态的普通保存绝不悄悄刷新 storedBaseSha256；auto 态基于最新上游首次手改时记录最新 upstreamBaseSha256
+    const alreadyManual =
+      previewed.syncState === "manual-locked" || previewed.syncState === "manual-upstream-changed";
     const preservedBaseSha =
-      isManual &&
-      (previewed.syncState === "manual-locked" || previewed.syncState === "manual-upstream-changed") &&
-      previewed.storedBaseSha256 !== null
+      isManual && alreadyManual && previewed.storedBaseSha256 !== null
         ? previewed.storedBaseSha256
         : previewed.upstreamBaseSha256;
 
+    const entryBefore = overrides.shots[shot.shotId] ? structuredClone(overrides.shots[shot.shotId]!) : null;
     const snapshotRelPath = await savePromptSnapshotUnlocked({
       projectRoot,
       step: "step4",
-      relPath,
-      previousContent: existingRaw,
-    });
-
-    const nextBody = buildUpstreamStep4MdBody({
-      shot,
-      storyboardRelPath: seed.storyboardRelPath,
+      shotId: shot.shotId,
       keyframeId: seed.id,
-      moment: seed.moment,
-      platform: previewed.platform,
-      index,
-      copyableOverride: finalCopyable,
-      visualBodyOverride: previewed.visualBody,
+      entryBefore,
     });
-    const stamped = formatPromptFileWithHeader({
-      body: nextBody,
-      mode: isManual ? "manual-locked" : "auto",
-      baseSha256: preservedBaseSha,
-    });
-    await atomicWriteFile(absPath, stamped, { allowedRoot: projectRoot });
-    await syncBaselineAfterDesktopWrite(projectRoot, [relPath]);
 
-    // 保存覆盖项到 .avw/shot-overrides.json，绝不触碰 Step 3 源文件；仅在偏离全片默认时落盘 model/params/avoidMode，
-    // 同时持久化手工修改过的 leadText / visualBody，彻底杜绝保存后刷新表单回弹旧值（D1-01）。
+    // 保存覆盖项与三态指纹到 .avw/shot-overrides.json，绝不写回独立单帧 .md 或 Step 3 源文件；
+    // 持久化手工修改过的 leadText / visualBody / manualPrompt，彻底杜绝保存后刷新表单回弹旧值（D1-01）。
     const defaultLeadText = buildStep4Lead(previewed.referenceOrder, previewed.platform).trim();
     const defaultVisualBody = stripCopyableAvoidTail(stripEntityRefSyntax(seed.copyablePrompt || seed.prompt));
     const candidateLeadText = input.leadText !== undefined ? previewed.leadText : kfOverride?.leadText;
@@ -2474,6 +2390,7 @@ export async function saveStep4Prompt(
       isManual && candidateVisualBody !== undefined && candidateVisualBody !== defaultVisualBody
         ? candidateVisualBody
         : undefined;
+    const nowIso = new Date().toISOString();
     const existingList = (shotOverride.keyframes ?? []).filter((item) => item.id !== seed.id);
     const nextKfOverride: Step4KeyframeOverride = {
       id: seed.id,
@@ -2494,10 +2411,19 @@ export async function saveStep4Prompt(
       ...(persistedLeadText !== undefined ? { leadText: persistedLeadText } : {}),
       ...(persistedVisualBody !== undefined ? { visualBody: persistedVisualBody } : {}),
       referenceOrder: previewed.referenceOrder,
+      syncMode: isManual ? "manual-locked" : "auto",
+      storedBaseSha256: preservedBaseSha,
+      ...(isManual
+        ? {
+            manualPrompt: finalCopyable,
+            promptSha256: sha256(normalizePromptText(finalCopyable)),
+            manualUpdatedAt: nowIso,
+          }
+        : {}),
     };
     const nextStore: ShotOverridesStore = {
       version: 1,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
       shots: {
         ...overrides.shots,
         [shot.shotId]: {
@@ -2508,13 +2434,15 @@ export async function saveStep4Prompt(
       },
     };
     await writeShotOverridesUnlocked(projectRoot, nextStore);
+    await refreshSummarySheetsAndBaselineUnlocked(projectRoot);
+    const sheetExistsAfter = await checkPromptSheetExists(projectRoot, STEP4_PROMPT_SHEET_REL_PATH);
 
     const updatedView = buildStep4KeyframeViewSync({
       projectRoot,
       shot,
       kfSeed: seed,
       kfOverride: nextKfOverride,
-      rawFile: stamped,
+      sheetExists: sheetExistsAfter,
       config,
       index,
       review,
@@ -2554,15 +2482,6 @@ async function addStep4KeyframeUnlocked(
   const id = `keyframe-${no}`;
   const moment = input.moment.trim() || `新增关键帧 ${no}`;
 
-  await addKeyframeToSourceUnlocked({
-    projectRoot,
-    shot,
-    storyboard: targetSb,
-    keyframeNo: no,
-    segmentNumber: targetSb.document.storyboardNumber,
-    moment,
-  });
-
   const nextEntry: ShotPromptOverrideEntry = {
     ...shotOverride,
     activeKeyframeId: id,
@@ -2577,6 +2496,7 @@ async function addStep4KeyframeUnlocked(
   if (Array.isArray(nextEntry.keyframes) && nextEntry.keyframes.length === 0) {
     delete nextEntry.keyframes;
   }
+  // 先落盘 shot-overrides.json，再调用源分镜写回与 assembleContentTree，确保总单读取最新状态
   await writeShotOverridesUnlocked(projectRoot, {
     version: 1,
     updatedAt: new Date().toISOString(),
@@ -2585,6 +2505,19 @@ async function addStep4KeyframeUnlocked(
       [shot.shotId]: nextEntry,
     },
   });
+  try {
+    await addKeyframeToSourceUnlocked({
+      projectRoot,
+      shot,
+      storyboard: targetSb,
+      keyframeNo: no,
+      segmentNumber: targetSb.document.storyboardNumber,
+      moment,
+    });
+  } catch (error) {
+    await writeShotOverridesUnlocked(projectRoot, overrides);
+    throw error;
+  }
   const ws = await readStep4Workspace(projectRoot);
   const updatedShot = ws.shots.find((s) => s.shotId === input.shotId);
   if (!updatedShot) throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
@@ -2616,12 +2549,6 @@ export async function deleteStep4Keyframe(
       throw new PromptWorkspaceError("keyframe-not-found", `镜头 ${input.shotId} 不存在关键帧 ${input.keyframeId}`);
     }
 
-    await removeKeyframesFromSourceUnlocked({
-      projectRoot,
-      shot,
-      keyframeIds: [input.keyframeId],
-    });
-
     const nextList = (shotOverride.keyframes ?? []).filter((k) => k.id !== input.keyframeId);
     const nextDeleted = (shotOverride.deletedKeyframeIds ?? []).filter((d) => d !== input.keyframeId);
     const remaining = existingSeeds.filter((k) => k.id !== input.keyframeId);
@@ -2641,6 +2568,7 @@ export async function deleteStep4Keyframe(
       delete nextEntry.deletedKeyframeIds;
     }
 
+    // 先落盘 shot-overrides.json，再执行源分镜删帧与 assembleContentTree，确保总单读取最新状态
     await writeShotOverridesUnlocked(projectRoot, {
       version: 1,
       updatedAt: new Date().toISOString(),
@@ -2649,6 +2577,16 @@ export async function deleteStep4Keyframe(
         [shot.shotId]: nextEntry,
       },
     });
+    try {
+      await removeKeyframesFromSourceUnlocked({
+        projectRoot,
+        shot,
+        keyframeIds: [input.keyframeId],
+      });
+    } catch (error) {
+      await writeShotOverridesUnlocked(projectRoot, overrides);
+      throw error;
+    }
     const ws = await readStep4Workspace(projectRoot);
     const updatedShot = ws.shots.find((s) => s.shotId === input.shotId);
     if (!updatedShot) throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
@@ -2675,13 +2613,6 @@ export async function toggleShotKeyframes(
         ...shot.storyboards.flatMap((sb) => sb.document.keyframes.map((kf) => kf.id)),
         ...existingSeeds.map((item) => item.id),
       ])];
-      if (allKeyframeIds.length > 0) {
-        await removeKeyframesFromSourceUnlocked({
-          projectRoot,
-          shot,
-          keyframeIds: allKeyframeIds,
-        });
-      }
       const nextEntry: ShotPromptOverrideEntry = {
         ...shotOverride,
         activeKeyframeId: "keyframe-01",
@@ -2689,6 +2620,7 @@ export async function toggleShotKeyframes(
         keyframes: [],
       };
       delete nextEntry.deletedKeyframeIds;
+      // 先落盘 shot-overrides.json，再执行源分镜删帧与 assembleContentTree
       await writeShotOverridesUnlocked(projectRoot, {
         version: 1,
         updatedAt: new Date().toISOString(),
@@ -2697,6 +2629,20 @@ export async function toggleShotKeyframes(
           [shot.shotId]: nextEntry,
         },
       });
+      try {
+        if (allKeyframeIds.length > 0) {
+          await removeKeyframesFromSourceUnlocked({
+            projectRoot,
+            shot,
+            keyframeIds: allKeyframeIds,
+          });
+        } else {
+          await refreshSummarySheetsAndBaselineUnlocked(projectRoot);
+        }
+      } catch (error) {
+        await writeShotOverridesUnlocked(projectRoot, overrides);
+        throw error;
+      }
       const ws = await readStep4Workspace(projectRoot);
       const updatedShot = ws.shots.find((s) => s.shotId === input.shotId);
       if (!updatedShot) throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
@@ -2727,6 +2673,7 @@ export async function toggleShotKeyframes(
         [shot.shotId]: nextEntry,
       },
     });
+    await refreshSummarySheetsAndBaselineUnlocked(projectRoot);
     const ws = await readStep4Workspace(projectRoot);
     const updatedShot = ws.shots.find((s) => s.shotId === input.shotId);
     if (!updatedShot) throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
@@ -2777,7 +2724,7 @@ function buildStep5ShotViewSync(input: {
   projectRoot: string;
   shot: ContentTreeShot;
   shotOverride: ShotPromptOverrideEntry | undefined;
-  rawFile: string | null;
+  sheetExists: boolean;
   config: ProjectConfig | null;
   index: MaterialIndex;
   review: MediaReviewRead;
@@ -2915,15 +2862,10 @@ function buildStep5ShotViewSync(input: {
   });
 
   const upstreamCopyable = upstreamModular.assembledPrompt || (upstreamAssembled.text ?? "");
-  const upstreamFileBody = buildUpstreamStep5MdBody({
-    shot: input.shot,
-    platform: (input.config?.platforms?.video?.default ?? "seedance-2.0") as Platform,
-    index: input.index,
-    copyableOverride: upstreamCopyable,
-  });
 
   const effectiveLeadBinding = input.overrideDraft?.leadBinding ?? persistedVideoOverride?.leadBinding;
   const effectiveOverviewTask = input.overrideDraft?.overviewTask ?? persistedVideoOverride?.overviewTask ?? upstreamOverview;
+  const effectiveTailStyle = input.overrideDraft?.tailStyle ?? persistedVideoOverride?.tailStyle;
   const currentAssembled = assembleStep5PromptParts({
     modeType: normalizedMode,
     refs,
@@ -2934,14 +2876,19 @@ function buildStep5ShotViewSync(input: {
     ...(proportionalDurations.length === baseSegments.length ? { allocatedDurations: proportionalDurations } : {}),
     includeSegmentDuration,
     styleLimit,
-    ...(input.overrideDraft?.tailStyle !== undefined ? { tailOverride: input.overrideDraft.tailStyle } : {}),
+    ...(effectiveTailStyle !== undefined ? { tailOverride: effectiveTailStyle } : {}),
     soundConstraints,
   });
 
-  const state = resolve3StateFromDisk({
-    rawFile: input.rawFile,
-    upstreamFileBody,
+  const upstreamCanonical = JSON.stringify({
+    kind: "step5",
+    prompt: normalizePromptText(upstreamCopyable),
+  });
+  const state = resolve3StateFromOverride({
+    override: persistedVideoOverride,
+    upstreamCanonical,
     upstreamCopyable,
+    currentAssembledPrompt: currentAssembled.assembledPrompt,
   });
 
   const modelMaxShotSeconds = resolveModelMaxShotSeconds(input.config);
@@ -3041,7 +2988,6 @@ function buildStep5ShotViewSync(input: {
   const candidates = collectCandidateViews(input.projectRoot, input.index, input.review, input.index.canonicalRecords.get(videoKey), input.verifiedCandidates);
   const modelDisplay = formatVideoModelPlatformDisplay(input.config, videoModel?.name ?? modelKey);
   const step5CardAndNeg = buildStep5CardAndNegatives({
-    rawFile: input.rawFile,
     shot: input.shot,
     index: input.index,
     modelDisplay,
@@ -3057,8 +3003,9 @@ function buildStep5ShotViewSync(input: {
     sceneId: input.shot.sceneId,
     groupId: input.shot.groupId,
     displayName: input.shot.document.displayName?.trim() || input.shot.shotId,
-    relPath: step5FileRelPath(input.shot),
-    fileExists: input.rawFile !== null,
+    relPath: STEP5_PROMPT_SHEET_REL_PATH,
+    mediaDirRelPath: shotMediaDirRelPath(input.shot, "video"),
+    fileExists: input.sheetExists,
     syncState: state.syncState,
     autoUpdatedFromUpstream: state.autoUpdatedFromUpstream,
     fileSha256: state.fileSha256,
@@ -3125,16 +3072,15 @@ export async function readStep5Workspace(projectRoot: string): Promise<Step5Work
   const fallbackModelName = findModelByKey(cfg.defaultVideoModelKey)?.name ?? cfg.defaultVideoModelKey;
   const videoModelDisplayName = formatVideoModelPlatformDisplay(config, fallbackModelName);
 
+  const sheetExists = await checkPromptSheetExists(projectRoot, STEP5_PROMPT_SHEET_REL_PATH);
   const shots: Step5ShotWorkspaceView[] = [];
   const sortedShots = [...tree.shots].sort((a, b) => shotSortKey(a.shotId) - shotSortKey(b.shotId));
   for (const shot of sortedShots) {
-    const relPath = step5FileRelPath(shot);
-    const rawFile = await readTextIfPresent(path.join(projectRoot, relPath));
     const built = buildStep5ShotViewSync({
       projectRoot,
       shot,
       shotOverride: overrides.shots[shot.shotId],
-      rawFile,
+      sheetExists,
       config,
       index,
       review,
@@ -3195,13 +3141,12 @@ export async function previewStep5Prompt(
   if (!shot) {
     throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
   }
-  const relPath = step5FileRelPath(shot);
-  const rawFile = await readTextIfPresent(path.join(projectRoot, relPath));
+  const sheetExists = await checkPromptSheetExists(projectRoot, STEP5_PROMPT_SHEET_REL_PATH);
   return buildStep5ShotViewSync({
     projectRoot,
     shot,
     shotOverride: overrides.shots[shot.shotId],
-    rawFile,
+    sheetExists,
     config,
     index,
     review,
@@ -3227,16 +3172,14 @@ export async function saveStep5Prompt(
     if (!shot) {
       throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
     }
-    const relPath = step5FileRelPath(shot);
-    const absPath = path.join(projectRoot, relPath);
-    const existingRaw = await readTextIfPresent(absPath);
+    const sheetExistsBefore = await checkPromptSheetExists(projectRoot, STEP5_PROMPT_SHEET_REL_PATH);
     const shotOverride = overrides.shots[shot.shotId] ?? {};
 
     const previewed = buildStep5ShotViewSync({
       projectRoot,
       shot,
       shotOverride,
-      rawFile: existingRaw,
+      sheetExists: sheetExistsBefore,
       config,
       index,
       review,
@@ -3252,36 +3195,23 @@ export async function saveStep5Prompt(
       input.manualEdit === true ||
       previewed.syncState === "manual-locked" ||
       previewed.syncState === "manual-upstream-changed" ||
-      finalCopyable !== previewed.upstreamText;
+      normalizePromptText(finalCopyable) !== normalizePromptText(previewed.upstreamText);
 
-    // 处于冲突态或既定锁定态的普通保存绝不悄悄刷新 base，冲突消标必须由用户显式操作 resolve-conflict 完成
+    // 处于冲突态或既定锁定态的普通保存绝不悄悄刷新 storedBaseSha256；auto 态基于最新上游首次手改时记录最新 upstreamBaseSha256
+    const alreadyManual =
+      previewed.syncState === "manual-locked" || previewed.syncState === "manual-upstream-changed";
     const preservedBaseSha =
-      isManual &&
-      (previewed.syncState === "manual-locked" || previewed.syncState === "manual-upstream-changed") &&
-      previewed.storedBaseSha256 !== null
+      isManual && alreadyManual && previewed.storedBaseSha256 !== null
         ? previewed.storedBaseSha256
         : previewed.upstreamBaseSha256;
 
+    const entryBefore = overrides.shots[shot.shotId] ? structuredClone(overrides.shots[shot.shotId]!) : null;
     const snapshotRelPath = await savePromptSnapshotUnlocked({
       projectRoot,
       step: "step5",
-      relPath,
-      previousContent: existingRaw,
+      shotId: shot.shotId,
+      entryBefore,
     });
-
-    const nextBody = buildUpstreamStep5MdBody({
-      shot,
-      platform: (config?.platforms?.video?.default ?? "seedance-2.0") as Platform,
-      index,
-      copyableOverride: finalCopyable,
-    });
-    const stamped = formatPromptFileWithHeader({
-      body: nextBody,
-      mode: isManual ? "manual-locked" : "auto",
-      baseSha256: preservedBaseSha,
-    });
-    await atomicWriteFile(absPath, stamped, { allowedRoot: projectRoot });
-    await syncBaselineAfterDesktopWrite(projectRoot, [relPath]);
 
     const defaultLeadBinding = stripAccidentalImageFlags(
       buildStep5Lead({
@@ -3294,10 +3224,14 @@ export async function saveStep5Prompt(
       stripEntityRefSyntax(shot.document.introduction ?? "").trim(),
     ).cleaned;
     const defaultSegmentLines = shot.assembly.segments.map((seg) => seg.text);
+    const defaultTailStyle = stripAccidentalImageFlags(
+      buildStep5Tail(previewed.styleLimit, previewed.soundConstraints),
+    ).cleaned;
     const candidateLeadBinding = input.leadBinding !== undefined ? previewed.leadBinding : shotOverride.video?.leadBinding;
     const candidateOverviewTask = input.overviewTask !== undefined ? previewed.overviewTask : shotOverride.video?.overviewTask;
     const candidateSegmentLines =
       input.segmentLines !== undefined ? previewed.segments.map((seg) => seg.rawText) : shotOverride.video?.segmentLines;
+    const candidateTailStyle = input.tailStyle !== undefined ? previewed.tailStyle : shotOverride.video?.tailStyle;
     const persistedLeadBinding =
       isManual && candidateLeadBinding !== undefined && candidateLeadBinding !== defaultLeadBinding
         ? candidateLeadBinding
@@ -3313,7 +3247,12 @@ export async function saveStep5Prompt(
         || candidateSegmentLines.some((line, idx) => line !== defaultSegmentLines[idx]))
         ? candidateSegmentLines
         : undefined;
+    const persistedTailStyle =
+      isManual && candidateTailStyle !== undefined && candidateTailStyle !== defaultTailStyle
+        ? candidateTailStyle
+        : undefined;
 
+    const nowIso = new Date().toISOString();
     const nextVideoOverride: Step5VideoOverride = {
       ...(previewed.isOverridden
         ? {
@@ -3329,11 +3268,21 @@ export async function saveStep5Prompt(
       ...(persistedLeadBinding !== undefined ? { leadBinding: persistedLeadBinding } : {}),
       ...(persistedOverviewTask !== undefined ? { overviewTask: persistedOverviewTask } : {}),
       ...(persistedSegmentLines !== undefined ? { segmentLines: persistedSegmentLines } : {}),
+      ...(persistedTailStyle !== undefined ? { tailStyle: persistedTailStyle } : {}),
       referenceOrder: previewed.referenceOrder,
+      syncMode: isManual ? "manual-locked" : "auto",
+      storedBaseSha256: preservedBaseSha,
+      ...(isManual
+        ? {
+            manualPrompt: finalCopyable,
+            promptSha256: sha256(normalizePromptText(finalCopyable)),
+            manualUpdatedAt: nowIso,
+          }
+        : {}),
     };
     await writeShotOverridesUnlocked(projectRoot, {
       version: 1,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
       shots: {
         ...overrides.shots,
         [shot.shotId]: {
@@ -3342,12 +3291,14 @@ export async function saveStep5Prompt(
         },
       },
     });
+    await refreshSummarySheetsAndBaselineUnlocked(projectRoot);
+    const sheetExistsAfter = await checkPromptSheetExists(projectRoot, STEP5_PROMPT_SHEET_REL_PATH);
 
     const updatedShot = buildStep5ShotViewSync({
       projectRoot,
       shot,
       shotOverride: { ...shotOverride, video: nextVideoOverride },
-      rawFile: stamped,
+      sheetExists: sheetExistsAfter,
       config,
       index,
       review,
@@ -3379,16 +3330,14 @@ export async function resolveStep4Conflict(
     const seed = seeds.find((k) => k.id === keyframeId);
     if (!seed) throw new PromptWorkspaceError("keyframe-not-found", `找不到关键帧 ${keyframeId}`);
 
-    const relPath = step4FileRelPath(shot, seed.id);
-    const absPath = path.join(projectRoot, relPath);
-    const existingRaw = await readTextIfPresent(absPath);
+    const sheetExistsBefore = await checkPromptSheetExists(projectRoot, STEP4_PROMPT_SHEET_REL_PATH);
     const kfOverride = shotOverride.keyframes?.find((k) => k.id === seed.id);
     const currentView = buildStep4KeyframeViewSync({
       projectRoot,
       shot,
       kfSeed: seed,
       kfOverride,
-      rawFile: existingRaw,
+      sheetExists: sheetExistsBefore,
       config,
       index,
       review,
@@ -3397,94 +3346,74 @@ export async function resolveStep4Conflict(
       verifiedCandidates,
     });
 
+    const entryBefore = overrides.shots[shot.shotId] ? structuredClone(overrides.shots[shot.shotId]!) : null;
     const snapshotRelPath = await savePromptSnapshotUnlocked({
       projectRoot,
       step: "step4",
-      relPath,
-      previousContent: existingRaw,
+      shotId: shot.shotId,
+      keyframeId: seed.id,
+      entryBefore,
     });
 
-    let nextStamped: string;
+    const nowIso = new Date().toISOString();
+    const baseKf: Step4KeyframeOverride = kfOverride
+      ? { ...kfOverride }
+      : {
+          id: seed.id,
+          no: seed.no,
+          segmentNumber: seed.segmentNumber,
+          moment: seed.moment,
+        };
+    let nextKfOverride: Step4KeyframeOverride;
     if (input.action === "reset-to-upstream") {
-      const defaultPlatform: "gpt-image-2" | "midjourney" =
-        config?.platforms?.image?.default === "midjourney" ? "midjourney" : "gpt-image-2";
-      const upstreamBody = buildUpstreamStep4MdBody({
-        shot,
-        storyboardRelPath: seed.storyboardRelPath,
-        keyframeId: seed.id,
-        moment: seed.moment,
-        platform: defaultPlatform,
-        index,
-        copyableOverride: currentView.upstreamText,
-        visualBodyOverride: stripCopyableAvoidTail(stripEntityRefSyntax(seed.copyablePrompt || seed.prompt)),
-      });
-      nextStamped = formatPromptFileWithHeader({
-        body: upstreamBody,
-        mode: "auto",
-        baseSha256: currentView.upstreamBaseSha256,
-      });
+      nextKfOverride = { ...baseKf, syncMode: "auto", storedBaseSha256: currentView.upstreamBaseSha256 };
+      delete nextKfOverride.manualPrompt;
+      delete nextKfOverride.promptSha256;
+      delete nextKfOverride.manualUpdatedAt;
+      delete nextKfOverride.leadText;
+      delete nextKfOverride.visualBody;
     } else if (input.action === "acknowledge-upstream") {
-      const bodyKeep = existingRaw !== null ? parsePromptFileHeader(existingRaw).body : buildUpstreamStep4MdBody({
-        shot,
-        storyboardRelPath: seed.storyboardRelPath,
-        keyframeId: seed.id,
-        moment: seed.moment,
-        platform: currentView.platform,
-        index,
-        copyableOverride: currentView.manualText,
-      });
-      nextStamped = formatPromptFileWithHeader({
-        body: bodyKeep,
-        mode: "manual-locked",
-        baseSha256: currentView.upstreamBaseSha256,
-      });
+      const keptPrompt = kfOverride?.manualPrompt ?? currentView.manualText;
+      nextKfOverride = {
+        ...baseKf,
+        syncMode: "manual-locked",
+        manualPrompt: keptPrompt,
+        storedBaseSha256: currentView.upstreamBaseSha256,
+        promptSha256: sha256(normalizePromptText(keptPrompt)),
+        manualUpdatedAt: nowIso,
+      };
     } else {
       const merged = (input.mergedPrompt ?? currentView.manualText).trim();
-      const baseBody = existingRaw !== null ? parsePromptFileHeader(existingRaw).body : buildUpstreamStep4MdBody({
-        shot,
-        storyboardRelPath: seed.storyboardRelPath,
-        keyframeId: seed.id,
-        moment: seed.moment,
-        platform: currentView.platform,
-        index,
-        copyableOverride: merged,
-      });
-      const updatedBody = replaceCopyableSectionInMd(baseBody, merged);
-      nextStamped = formatPromptFileWithHeader({
-        body: updatedBody,
-        mode: "manual-locked",
-        baseSha256: currentView.upstreamBaseSha256,
-      });
+      nextKfOverride = {
+        ...baseKf,
+        syncMode: "manual-locked",
+        manualPrompt: merged,
+        storedBaseSha256: currentView.upstreamBaseSha256,
+        promptSha256: sha256(normalizePromptText(merged)),
+        manualUpdatedAt: nowIso,
+      };
     }
 
-    let nextKfOverride = kfOverride;
-    if (input.action === "reset-to-upstream" && kfOverride && (kfOverride.leadText !== undefined || kfOverride.visualBody !== undefined)) {
-      const cleanedKf: Step4KeyframeOverride = { ...kfOverride };
-      delete cleanedKf.leadText;
-      delete cleanedKf.visualBody;
-      nextKfOverride = cleanedKf;
-      const existingList = (shotOverride.keyframes ?? []).filter((item) => item.id !== seed.id);
-      await writeShotOverridesUnlocked(projectRoot, {
-        version: 1,
-        updatedAt: new Date().toISOString(),
-        shots: {
-          ...overrides.shots,
-          [shot.shotId]: {
-            ...shotOverride,
-            keyframes: [...existingList, cleanedKf].sort((a, b) => a.no.localeCompare(b.no)),
-          },
+    const existingList = (shotOverride.keyframes ?? []).filter((item) => item.id !== seed.id);
+    await writeShotOverridesUnlocked(projectRoot, {
+      version: 1,
+      updatedAt: nowIso,
+      shots: {
+        ...overrides.shots,
+        [shot.shotId]: {
+          ...shotOverride,
+          keyframes: [...existingList, nextKfOverride].sort((a, b) => a.no.localeCompare(b.no)),
         },
-      });
-    }
-
-    await atomicWriteFile(absPath, nextStamped, { allowedRoot: projectRoot });
-    await syncBaselineAfterDesktopWrite(projectRoot, [relPath]);
+      },
+    });
+    await refreshSummarySheetsAndBaselineUnlocked(projectRoot);
+    const sheetExistsAfter = await checkPromptSheetExists(projectRoot, STEP4_PROMPT_SHEET_REL_PATH);
     const nextKfView = buildStep4KeyframeViewSync({
       projectRoot,
       shot,
       kfSeed: seed,
       kfOverride: nextKfOverride,
-      rawFile: nextStamped,
+      sheetExists: sheetExistsAfter,
       config,
       index,
       review,
@@ -3510,15 +3439,13 @@ export async function resolveStep5Conflict(
     const shot = tree.shots.find((s) => s.shotId === input.shotId);
     if (!shot) throw new PromptWorkspaceError("shot-not-found", `找不到镜头 ${input.shotId}`);
 
-    const relPath = step5FileRelPath(shot);
-    const absPath = path.join(projectRoot, relPath);
-    const existingRaw = await readTextIfPresent(absPath);
-    const shotOverride = overrides.shots[shot.shotId];
+    const sheetExistsBefore = await checkPromptSheetExists(projectRoot, STEP5_PROMPT_SHEET_REL_PATH);
+    const shotOverride = overrides.shots[shot.shotId] ?? {};
     const currentView = buildStep5ShotViewSync({
       projectRoot,
       shot,
       shotOverride,
-      rawFile: existingRaw,
+      sheetExists: sheetExistsBefore,
       config,
       index,
       review,
@@ -3527,84 +3454,64 @@ export async function resolveStep5Conflict(
       verifiedCandidates,
     });
 
+    const entryBefore = overrides.shots[shot.shotId] ? structuredClone(overrides.shots[shot.shotId]!) : null;
     const snapshotRelPath = await savePromptSnapshotUnlocked({
       projectRoot,
       step: "step5",
-      relPath,
-      previousContent: existingRaw,
+      shotId: shot.shotId,
+      entryBefore,
     });
 
-    let nextStamped: string;
+    const nowIso = new Date().toISOString();
+    const baseVideo: Step5VideoOverride = shotOverride.video ? { ...shotOverride.video } : {};
+    let nextVideo: Step5VideoOverride;
     if (input.action === "reset-to-upstream") {
-      const upstreamBody = buildUpstreamStep5MdBody({
-        shot,
-        platform: (config?.platforms?.video?.default ?? "seedance-2.0") as Platform,
-        index,
-        copyableOverride: currentView.upstreamText,
-      });
-      nextStamped = formatPromptFileWithHeader({
-        body: upstreamBody,
-        mode: "auto",
-        baseSha256: currentView.upstreamBaseSha256,
-      });
+      nextVideo = { ...baseVideo, syncMode: "auto", storedBaseSha256: currentView.upstreamBaseSha256 };
+      delete nextVideo.manualPrompt;
+      delete nextVideo.promptSha256;
+      delete nextVideo.manualUpdatedAt;
+      delete nextVideo.leadBinding;
+      delete nextVideo.overviewTask;
+      delete nextVideo.segmentLines;
+      delete nextVideo.tailStyle;
     } else if (input.action === "acknowledge-upstream") {
-      const bodyKeep = existingRaw !== null ? parsePromptFileHeader(existingRaw).body : buildUpstreamStep5MdBody({
-        shot,
-        platform: (config?.platforms?.video?.default ?? "seedance-2.0") as Platform,
-        index,
-        copyableOverride: currentView.manualText,
-      });
-      nextStamped = formatPromptFileWithHeader({
-        body: bodyKeep,
-        mode: "manual-locked",
-        baseSha256: currentView.upstreamBaseSha256,
-      });
+      const keptPrompt = shotOverride.video?.manualPrompt ?? currentView.manualText;
+      nextVideo = {
+        ...baseVideo,
+        syncMode: "manual-locked",
+        manualPrompt: keptPrompt,
+        storedBaseSha256: currentView.upstreamBaseSha256,
+        promptSha256: sha256(normalizePromptText(keptPrompt)),
+        manualUpdatedAt: nowIso,
+      };
     } else {
       const merged = stripAccidentalImageFlags(input.mergedPrompt ?? currentView.manualText).cleaned;
-      const baseBody = existingRaw !== null ? parsePromptFileHeader(existingRaw).body : buildUpstreamStep5MdBody({
-        shot,
-        platform: (config?.platforms?.video?.default ?? "seedance-2.0") as Platform,
-        index,
-        copyableOverride: merged,
-      });
-      const updatedBody = replaceCopyableSectionInMd(baseBody, merged);
-      nextStamped = formatPromptFileWithHeader({
-        body: updatedBody,
-        mode: "manual-locked",
-        baseSha256: currentView.upstreamBaseSha256,
-      });
+      nextVideo = {
+        ...baseVideo,
+        syncMode: "manual-locked",
+        manualPrompt: merged,
+        storedBaseSha256: currentView.upstreamBaseSha256,
+        promptSha256: sha256(normalizePromptText(merged)),
+        manualUpdatedAt: nowIso,
+      };
     }
 
-    let nextShotOverride = shotOverride;
-    if (
-      input.action === "reset-to-upstream"
-      && shotOverride?.video
-      && (shotOverride.video.leadBinding !== undefined
-        || shotOverride.video.overviewTask !== undefined
-        || shotOverride.video.segmentLines !== undefined)
-    ) {
-      const cleanedVideo: Step5VideoOverride = { ...shotOverride.video };
-      delete cleanedVideo.leadBinding;
-      delete cleanedVideo.overviewTask;
-      delete cleanedVideo.segmentLines;
-      nextShotOverride = { ...shotOverride, video: cleanedVideo };
-      await writeShotOverridesUnlocked(projectRoot, {
-        version: 1,
-        updatedAt: new Date().toISOString(),
-        shots: {
-          ...overrides.shots,
-          [shot.shotId]: nextShotOverride,
-        },
-      });
-    }
-
-    await atomicWriteFile(absPath, nextStamped, { allowedRoot: projectRoot });
-    await syncBaselineAfterDesktopWrite(projectRoot, [relPath]);
+    const nextShotOverride: ShotPromptOverrideEntry = { ...shotOverride, video: nextVideo };
+    await writeShotOverridesUnlocked(projectRoot, {
+      version: 1,
+      updatedAt: nowIso,
+      shots: {
+        ...overrides.shots,
+        [shot.shotId]: nextShotOverride,
+      },
+    });
+    await refreshSummarySheetsAndBaselineUnlocked(projectRoot);
+    const sheetExistsAfter = await checkPromptSheetExists(projectRoot, STEP5_PROMPT_SHEET_REL_PATH);
     const nextView = buildStep5ShotViewSync({
       projectRoot,
       shot,
       shotOverride: nextShotOverride,
-      rawFile: nextStamped,
+      sheetExists: sheetExistsAfter,
       config,
       index,
       review,
@@ -3621,8 +3528,11 @@ export async function syncAutoPromptFiles(projectRoot: string, step: "step4" | "
   return withProjectWriteLock(projectRoot, async () => {
     const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates } = await loadWorkspaceContext(projectRoot);
     const targets = shotId ? tree.shots.filter((s) => s.shotId === shotId) : tree.shots;
-    const updatedRelPaths: string[] = [];
     const keyframeMode = effectiveKeyframeMode(config);
+    const sheetExists = await checkPromptSheetExists(
+      projectRoot,
+      step === "step4" ? STEP4_PROMPT_SHEET_REL_PATH : STEP5_PROMPT_SHEET_REL_PATH,
+    );
 
     let overridesDirty = false;
     const nextShotsOverrides: Record<string, ShotPromptOverrideEntry> = { ...overrides.shots };
@@ -3631,17 +3541,16 @@ export async function syncAutoPromptFiles(projectRoot: string, step: "step4" | "
       for (const shot of targets) {
         const shotOverride = nextShotsOverrides[shot.shotId];
         const seeds = resolveSyncedKeyframeList(shot, shotOverride, keyframeMode);
+        let shotSnapshotted = false;
         for (const seed of seeds) {
-          const relPath = step4FileRelPath(shot, seed.id);
-          const absPath = path.join(projectRoot, relPath);
-          const rawFile = await readTextIfPresent(absPath);
-          const kfOverride = shotOverride?.keyframes?.find((k) => k.id === seed.id);
+          const currentShotEntry = nextShotsOverrides[shot.shotId] ?? {};
+          const kfOverride = currentShotEntry.keyframes?.find((k) => k.id === seed.id);
           const view = buildStep4KeyframeViewSync({
             projectRoot,
             shot,
             kfSeed: seed,
             kfOverride,
-            rawFile,
+            sheetExists,
             config,
             index,
             review,
@@ -3650,39 +3559,43 @@ export async function syncAutoPromptFiles(projectRoot: string, step: "step4" | "
             verifiedCandidates,
           });
           if (view.syncState !== "auto") continue;
-          if (kfOverride && (kfOverride.leadText !== undefined || kfOverride.visualBody !== undefined)) {
-            const cleanedKf: Step4KeyframeOverride = { ...kfOverride };
-            delete cleanedKf.leadText;
-            delete cleanedKf.visualBody;
-            const currentEntry = nextShotsOverrides[shot.shotId] ?? {};
-            const others = (currentEntry.keyframes ?? []).filter((item) => item.id !== seed.id);
-            nextShotsOverrides[shot.shotId] = {
-              ...currentEntry,
-              keyframes: [...others, cleanedKf].sort((a, b) => a.no.localeCompare(b.no)),
-            };
-            overridesDirty = true;
+          const needsBaseUpdate = kfOverride?.storedBaseSha256 !== view.upstreamBaseSha256 || kfOverride?.syncMode !== "auto";
+          const needsStructClear = kfOverride !== undefined && (kfOverride.leadText !== undefined || kfOverride.visualBody !== undefined);
+          if (!needsBaseUpdate && !needsStructClear) continue;
+
+          if (!shotSnapshotted) {
+            await savePromptSnapshotUnlocked({
+              projectRoot,
+              step: "step4",
+              shotId: shot.shotId,
+              keyframeId: seed.id,
+              entryBefore: overrides.shots[shot.shotId] ? structuredClone(overrides.shots[shot.shotId]!) : null,
+            });
+            shotSnapshotted = true;
           }
-          if (!view.autoUpdatedFromUpstream && rawFile !== null) continue;
-          await savePromptSnapshotUnlocked({ projectRoot, step: "step4", relPath, previousContent: rawFile });
-          const defaultPlatform: "gpt-image-2" | "midjourney" =
-            config?.platforms?.image?.default === "midjourney" ? "midjourney" : "gpt-image-2";
-          const body = buildUpstreamStep4MdBody({
-            shot,
-            storyboardRelPath: seed.storyboardRelPath,
-            keyframeId: seed.id,
-            moment: seed.moment,
-            platform: defaultPlatform,
-            index,
-            copyableOverride: view.upstreamText,
-            visualBodyOverride: stripCopyableAvoidTail(stripEntityRefSyntax(seed.copyablePrompt || seed.prompt)),
-          });
-          const stamped = formatPromptFileWithHeader({
-            body,
-            mode: "auto",
-            baseSha256: view.upstreamBaseSha256,
-          });
-          await atomicWriteFile(absPath, stamped, { allowedRoot: projectRoot });
-          updatedRelPaths.push(relPath);
+
+          const updatedKf: Step4KeyframeOverride = kfOverride
+            ? { ...kfOverride }
+            : {
+                id: seed.id,
+                no: seed.no,
+                segmentNumber: seed.segmentNumber,
+                moment: seed.moment,
+              };
+          delete updatedKf.leadText;
+          delete updatedKf.visualBody;
+          delete updatedKf.manualPrompt;
+          delete updatedKf.promptSha256;
+          delete updatedKf.manualUpdatedAt;
+          updatedKf.syncMode = "auto";
+          updatedKf.storedBaseSha256 = view.upstreamBaseSha256;
+
+          const others = (currentShotEntry.keyframes ?? []).filter((item) => item.id !== seed.id);
+          nextShotsOverrides[shot.shotId] = {
+            ...currentShotEntry,
+            keyframes: [...others, updatedKf].sort((a, b) => a.no.localeCompare(b.no)),
+          };
+          overridesDirty = true;
         }
       }
       if (overridesDirty) {
@@ -3692,22 +3605,17 @@ export async function syncAutoPromptFiles(projectRoot: string, step: "step4" | "
           shots: nextShotsOverrides,
         });
       }
-      if (updatedRelPaths.length > 0) {
-        await syncBaselineAfterDesktopWrite(projectRoot, updatedRelPaths);
-      }
+      const updatedRelPaths = await refreshSummarySheetsAndBaselineUnlocked(projectRoot);
       return { updatedRelPaths };
     }
 
     for (const shot of targets) {
-      const relPath = step5FileRelPath(shot);
-      const absPath = path.join(projectRoot, relPath);
-      const rawFile = await readTextIfPresent(absPath);
       const currentEntry = nextShotsOverrides[shot.shotId];
       const view = buildStep5ShotViewSync({
         projectRoot,
         shot,
         shotOverride: currentEntry,
-        rawFile,
+        sheetExists,
         config,
         index,
         review,
@@ -3716,34 +3624,39 @@ export async function syncAutoPromptFiles(projectRoot: string, step: "step4" | "
         verifiedCandidates,
       });
       if (view.syncState !== "auto") continue;
-      if (
-        currentEntry?.video
-        && (currentEntry.video.leadBinding !== undefined
-          || currentEntry.video.overviewTask !== undefined
-          || currentEntry.video.segmentLines !== undefined)
-      ) {
-        const cleanedVideo: Step5VideoOverride = { ...currentEntry.video };
-        delete cleanedVideo.leadBinding;
-        delete cleanedVideo.overviewTask;
-        delete cleanedVideo.segmentLines;
-        nextShotsOverrides[shot.shotId] = { ...currentEntry, video: cleanedVideo };
-        overridesDirty = true;
-      }
-      if (!view.autoUpdatedFromUpstream && rawFile !== null) continue;
-      await savePromptSnapshotUnlocked({ projectRoot, step: "step5", relPath, previousContent: rawFile });
-      const body = buildUpstreamStep5MdBody({
-        shot,
-        platform: (config?.platforms?.video?.default ?? "seedance-2.0") as Platform,
-        index,
-        copyableOverride: view.upstreamText,
+      const vid = currentEntry?.video;
+      const needsBaseUpdate = vid?.storedBaseSha256 !== view.upstreamBaseSha256 || vid?.syncMode !== "auto";
+      const needsStructClear =
+        vid !== undefined
+        && (vid.leadBinding !== undefined
+          || vid.overviewTask !== undefined
+          || vid.segmentLines !== undefined
+          || vid.tailStyle !== undefined);
+      if (!needsBaseUpdate && !needsStructClear) continue;
+
+      await savePromptSnapshotUnlocked({
+        projectRoot,
+        step: "step5",
+        shotId: shot.shotId,
+        entryBefore: overrides.shots[shot.shotId] ? structuredClone(overrides.shots[shot.shotId]!) : null,
       });
-      const stamped = formatPromptFileWithHeader({
-        body,
-        mode: "auto",
-        baseSha256: view.upstreamBaseSha256,
-      });
-      await atomicWriteFile(absPath, stamped, { allowedRoot: projectRoot });
-      updatedRelPaths.push(relPath);
+
+      const updatedVideo: Step5VideoOverride = vid ? { ...vid } : {};
+      delete updatedVideo.leadBinding;
+      delete updatedVideo.overviewTask;
+      delete updatedVideo.segmentLines;
+      delete updatedVideo.tailStyle;
+      delete updatedVideo.manualPrompt;
+      delete updatedVideo.promptSha256;
+      delete updatedVideo.manualUpdatedAt;
+      updatedVideo.syncMode = "auto";
+      updatedVideo.storedBaseSha256 = view.upstreamBaseSha256;
+
+      nextShotsOverrides[shot.shotId] = {
+        ...(currentEntry ?? {}),
+        video: updatedVideo,
+      };
+      overridesDirty = true;
     }
     if (overridesDirty) {
       await writeShotOverridesUnlocked(projectRoot, {
@@ -3752,9 +3665,7 @@ export async function syncAutoPromptFiles(projectRoot: string, step: "step4" | "
         shots: nextShotsOverrides,
       });
     }
-    if (updatedRelPaths.length > 0) {
-      await syncBaselineAfterDesktopWrite(projectRoot, updatedRelPaths);
-    }
+    const updatedRelPaths = await refreshSummarySheetsAndBaselineUnlocked(projectRoot);
     return { updatedRelPaths };
   });
 }
@@ -3778,9 +3689,37 @@ export async function promoteCandidateAsset(
   if (!candidate) {
     throw new PromptWorkspaceError("candidate-not-found", `候选版本不存在：v${input.version}c${input.candidate}`);
   }
-  const relFile =
-    (candidate as { relativePath?: string }).relativePath ??
-    toPosix(path.join(mediaOutputDirectory(record.identity), candidate.fileName));
+  let relFile: string;
+  if (candidate.relativePath?.trim()) {
+    relFile = candidate.relativePath.trim();
+  } else {
+    const probes: string[] = [];
+    if (candidate.mediaDir) {
+      probes.push(toPosix(path.posix.join(candidate.mediaDir, candidate.fileName)));
+    }
+    if (record.identity.mediaDir) {
+      probes.push(toPosix(path.posix.join(record.identity.mediaDir, candidate.fileName)));
+    }
+    if (record.identity.category === "keyframe" || record.identity.category === "video") {
+      const tree = await buildContentTree(projectRoot).catch(() => null);
+      const shot = tree?.shots.find(
+        (item) => canonicalMediaObjectId(item.shotId) === canonicalMediaObjectId(record.identity.objectId),
+      );
+      if (shot !== undefined) {
+        probes.push(toPosix(path.posix.join(shotMediaDirRelPath(shot, record.identity.category), candidate.fileName)));
+      }
+    }
+    probes.push(toPosix(path.posix.join(mediaOutputDirectory(record.identity), candidate.fileName)));
+    let resolvedCandidate = probes[probes.length - 1]!;
+    for (const probe of probes) {
+      const check = await isSafeProjectFilePresent(projectRoot, probe);
+      if (check.present) {
+        resolvedCandidate = probe;
+        break;
+      }
+    }
+    relFile = resolvedCandidate;
+  }
   const safeCheck = await isSafeProjectFilePresent(projectRoot, relFile);
   if (!safeCheck.present || safeCheck.absolutePath === undefined) {
     throw new PromptWorkspaceError("candidate-path-invalid", `候选素材路径缺失或越界：${relFile}`);
@@ -3941,6 +3880,13 @@ export async function resetShotPromptOverride(
             segmentNumber: kf.segmentNumber,
             moment: kf.moment,
             ...(kf.referenceOrder !== undefined ? { referenceOrder: kf.referenceOrder } : {}),
+            ...(kf.leadText !== undefined ? { leadText: kf.leadText } : {}),
+            ...(kf.visualBody !== undefined ? { visualBody: kf.visualBody } : {}),
+            ...(kf.syncMode !== undefined ? { syncMode: kf.syncMode } : {}),
+            ...(kf.manualPrompt !== undefined ? { manualPrompt: kf.manualPrompt } : {}),
+            ...(kf.storedBaseSha256 !== undefined ? { storedBaseSha256: kf.storedBaseSha256 } : {}),
+            ...(kf.promptSha256 !== undefined ? { promptSha256: kf.promptSha256 } : {}),
+            ...(kf.manualUpdatedAt !== undefined ? { manualUpdatedAt: kf.manualUpdatedAt } : {}),
           };
           cleanedKfs.push(preserved);
         }
@@ -3948,10 +3894,25 @@ export async function resetShotPromptOverride(
       }
     }
     if (parsed.step === "step5" || parsed.step === "all") {
-      if (nextEntry.video?.referenceOrder !== undefined) {
-        nextEntry.video = { referenceOrder: nextEntry.video.referenceOrder };
-      } else {
-        delete nextEntry.video;
+      if (nextEntry.video !== undefined) {
+        const v = nextEntry.video;
+        const preservedVideo: Step5VideoOverride = {
+          ...(v.referenceOrder !== undefined ? { referenceOrder: v.referenceOrder } : {}),
+          ...(v.leadBinding !== undefined ? { leadBinding: v.leadBinding } : {}),
+          ...(v.overviewTask !== undefined ? { overviewTask: v.overviewTask } : {}),
+          ...(v.segmentLines !== undefined ? { segmentLines: v.segmentLines } : {}),
+          ...(v.tailStyle !== undefined ? { tailStyle: v.tailStyle } : {}),
+          ...(v.syncMode !== undefined ? { syncMode: v.syncMode } : {}),
+          ...(v.manualPrompt !== undefined ? { manualPrompt: v.manualPrompt } : {}),
+          ...(v.storedBaseSha256 !== undefined ? { storedBaseSha256: v.storedBaseSha256 } : {}),
+          ...(v.promptSha256 !== undefined ? { promptSha256: v.promptSha256 } : {}),
+          ...(v.manualUpdatedAt !== undefined ? { manualUpdatedAt: v.manualUpdatedAt } : {}),
+        };
+        if (Object.keys(preservedVideo).length > 0) {
+          nextEntry.video = preservedVideo;
+        } else {
+          delete nextEntry.video;
+        }
       }
     }
 
@@ -3973,6 +3934,7 @@ export async function resetShotPromptOverride(
       updatedAt: new Date().toISOString(),
       shots: nextShots,
     });
+    await refreshSummarySheetsAndBaselineUnlocked(projectRoot);
   });
 
   const [step4Ws, step5Ws] = await Promise.all([

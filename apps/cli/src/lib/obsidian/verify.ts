@@ -287,6 +287,13 @@ function markdownHeadingAnchors(content: string): Set<string> {
     if (match) {
       headings.add(match[1].trim());
     }
+    for (const anchorMatch of line.matchAll(/<a\s+[^>]*\b(?:id|name)=["']([^"'<>]+)["']/giu)) {
+      const id = anchorMatch[1]?.trim();
+      if (id) {
+        headings.add(id);
+        headings.add(decodeAnchor(id));
+      }
+    }
   }
   return headings;
 }

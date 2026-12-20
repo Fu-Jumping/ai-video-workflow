@@ -12,12 +12,16 @@ import {
 } from "./agent-workspace.js";
 import {
   CONTENT_BLOCK_NAMES,
-  CONTENT_INDEX_FILE,
+  CONTENT_ROOT_DIRECTORY,
   DECISION_LOG_FILE,
   DEFAULT_MAX_SHOT_SECONDS,
   MAX_SHOT_DURATION_SECONDS,
   MIGRATED_SNAPSHOT_DIRECTORY,
+  SETTING_OVERVIEW_FILE,
+  SETTING_OVERVIEW_REL_PATH,
   STEP0_FILES,
+  STEP4_PROMPT_SHEET_REL_PATH,
+  STEP5_PROMPT_SHEET_REL_PATH,
   STEP6_FILES,
   STEP7_FILES,
   STEP_DIR_BY_NUMBER,
@@ -33,10 +37,12 @@ import {
   autoBlockDrifted,
   checkExecutionFileFreshness,
   inspectAutoBlockDrift,
+  isManualPromptOverrideActive,
   loadMaterialIndex,
   platformDefaults,
+  readShotOverridesForAssemble,
   renderShotSegmentDigest,
-  step4FileRelPath,
+  renderShotVideoPromptPreview,
   step4PathConflicts,
   step5FileRelPath,
   stripBlockHash
@@ -53,7 +59,7 @@ import {
 } from "./content-tree.js";
 import { applyAcceptedDeviations, readDeviations } from "./deviations.js";
 import { listMediaRecords, verifyMediaRecords } from "./media-records.js";
-import { parseSettingDocument, verifySettingIds } from "./setting-models.js";
+import { listStep2SettingDocuments, parseSettingDocument, verifySettingIds } from "./setting-models.js";
 import { contentFormatVersion, isSupportedContentFormatVersion, readProjectConfig } from "./project-config.js";
 import { projectRootIssues } from "./project-root.js";
 import { lintProjectPrompts } from "./prompt-linter.js";
@@ -74,14 +80,13 @@ import { REVISION_ANNOTATION_REL_PATH } from "./review-queue.js";
 import { buildShotGraph, keyframeMappedSegment, linkedStepFiles, type ShotGraph } from "./shot-graph.js";
 import type { Ide, KeyframeMode, Platform, VerificationIssue, VerificationResult } from "./types.js";
 
-const step2Dir = STEP_DIR_BY_NUMBER[2];
 const step6Dir = STEP_DIR_BY_NUMBER[6];
 const step4RequiredSections = ["快速导读", "中文完整版本", "可复制提示词"];
 const step4ForbiddenText = ["参考前文", "同上", "模型应自行理解剧情", "same as previous"];
 // Quick-guide blocks must stay pure visual facts; these markers indicate maintenance or director
 // meta-language that belongs in the review conversation, not in the prompt file.
 const step4QuickGuideMetaMarkers = ["导演解释", "导演意图", "镜头设计意图", "画面设计意图"];
-const step5RequiredSections = ["## 元信息", "## 平台执行设置", "## 参考素材映射", "## 可复制提示词", "## 负面约束"];
+const step5RequiredSections = ["元信息", "平台执行设置", "参考素材映射", "可复制提示词", "负面约束"];
 const step5PlatformExecutionMarkers = ["默认视频平台", "目标时长", "画幅", "参考素材", "素材上传顺序", "负面约束"];
 const step4PlatformExecutionMarkers = ["## 平台执行参数", "midjourney", "--v 8.2", "--ar"];
 const step4MidjourneyForbiddenParameters = ["--cref", "--cw", "::"];
@@ -118,10 +123,18 @@ function normalizeNegativeLine(line: string): string {
     .toLowerCase();
 }
 
-/** Returns the body of the markdown section whose heading line equals `headingText`, or "". */
+/** Returns the body of the markdown section matching `headingText` (accepts H2–H4 when prefixed with `## `), or "". */
 function sectionAfterHeading(content: string, headingText: string): string {
   const lines = content.split(/\r?\n/);
-  const headingIndex = lines.findIndex((line) => line.trim().replace(/#+\s*$/u, "").trim() === headingText);
+  const normalizedTarget = headingText.replace(/^##\s+/u, "").trim();
+  const isFlexibleH2 = headingText.startsWith("## ");
+  const headingIndex = lines.findIndex((line) => {
+    const trimmed = line.trim().replace(/#+\s*$/u, "").trim();
+    if (trimmed === headingText) return true;
+    if (!isFlexibleH2) return false;
+    const match = trimmed.match(/^#{2,4}\s+(.+)$/u);
+    return match !== null && (match[1] ?? "").trim() === normalizedTarget;
+  });
   if (headingIndex === -1) {
     return "";
   }
@@ -133,6 +146,11 @@ function sectionAfterHeading(content: string, headingText: string): string {
     body.push(line);
   }
   return body.join("\n");
+}
+
+function hasFlexibleSectionHeading(content: string, title: string): boolean {
+  const escaped = title.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return new RegExp(`^#{2,4}\\s*${escaped}\\s*$`, "mu").test(content);
 }
 
 /** 逐字比对前统一剥离 UTF-8 BOM 与行尾：小节提取经 split/join 已是 LF，拼装正文保留分镜文件原样（可能是 CRLF/BOM，J8）。 */
@@ -531,7 +549,7 @@ async function verifyStep4(
   options?: { keyframeMode?: KeyframeMode; imagePlatform?: Platform }
 ): Promise<void> {
   const keyframeMode = options?.keyframeMode ?? "all";
-  for (const file of graph.files.filter((candidate) => candidate.step === 4)) {
+  for (const file of graph.files.filter((candidate) => candidate.step === 4 && candidate.shotId !== undefined)) {
     const relPath = file.relPath;
     const content = file.content;
     const exemptOnDemand = keyframeMode === "on_demand" && isOnDemandStep4Placeholder(content);
@@ -604,7 +622,7 @@ async function verifyStep4PlatformExecutionSettings(
     if (keyframeMode === "on_demand" && isOnDemandStep4Placeholder(content)) {
       continue;
     }
-    const hasHeading = /^##\s*平台执行参数\s*$/mu.test(content);
+    const hasHeading = /^#{2,4}\s*平台执行参数\s*$/mu.test(content);
     const platformSection = hasHeading ? sectionAfterHeading(content, "## 平台执行参数") : "";
 
     if (defaultImagePlatform === "midjourney") {
@@ -874,72 +892,69 @@ function verifyShotGraphContract(
 }
 
 async function verifyStep2ReferenceAssets(projectRoot: string, issues: VerificationIssue[]): Promise<void> {
-  const dir = path.join(projectRoot, step2Dir);
-  if (!(await fs.pathExists(dir))) {
+  const docs = (await listStep2SettingDocuments(projectRoot))
+    .filter((doc) => path.posix.basename(doc.relPath.replace(/\\/gu, "/")) !== SETTING_OVERVIEW_FILE)
+    .map((doc) => ({
+      relPath: normalizeProjectRelPath(doc.relPath),
+      content: doc.content
+    }));
+  if (docs.length === 0) {
     return;
   }
-  const files = (await fs.readdir(dir)).filter((name) => name.endsWith(".md"));
-  const docs = await Promise.all(files.map(async (file) => ({
-    relPath: path.join(step2Dir, file),
-    content: await fs.readFile(path.join(dir, file), "utf8")
-  })));
   const docsWithDeclaredIds = new Set(
     docs
       .filter((doc) => parseSettingDocument(doc.content, doc.relPath).ids.size > 0)
       .map((doc) => doc.relPath)
   );
   for (const issue of verifySettingIds(docs)) {
-    if (issue.code === "missing-setting-id" && !docsWithDeclaredIds.has(issue.path)) {
+    if (issue.code === "missing-setting-id" && !docsWithDeclaredIds.has(normalizeProjectRelPath(issue.path))) {
       continue;
     }
     pushIssue(issues, { code: issue.code, message: issue.message, path: issue.path });
   }
-  for (const file of files) {
-    const relPath = path.join(step2Dir, file);
-    const content = await fs.readFile(path.join(dir, file), "utf8");
-    for (const missing of findMissingCharacterTriViews(content)) {
+  for (const doc of docs) {
+    for (const missing of findMissingCharacterTriViews(doc.content, { relPath: doc.relPath })) {
       pushIssue(issues, {
         code: missing.code,
-        message: `Main character ${missing.name} must declare ${missing.expectedToken} — each character must be its own flat \`## <角色名>\` section with \`主角色：是\` and the tri-view reference in the same section (nested layouts like \`## 角色细节\` + \`### 角色一\` are not supported)`,
-        path: relPath
+        message: `Main character ${missing.name} must declare ${missing.expectedToken} — use \`# <角色名>\` (in \`02_世界设定/角色/<角色名>/00_<角色名>.md\`) or flat \`## <角色名>\` with \`主角色：是\` and the tri-view reference`,
+        path: doc.relPath
       });
     }
-    for (const missing of findMissingSceneReferenceImages(content)) {
+    for (const missing of findMissingSceneReferenceImages(doc.content, { relPath: doc.relPath })) {
       pushIssue(issues, {
         code: missing.code,
-        message: `Special scene ${missing.name} must declare ${missing.expectedToken} — each scene must be its own flat \`## <场景名>\` section with \`需要场景图：是\` and the scene image reference in the same section (nested layouts like \`## 场景细节\` + \`### 场景一\` are not supported)`,
-        path: relPath
+        message: `Special scene ${missing.name} must declare ${missing.expectedToken} — use \`# <场景名>\` (in \`02_世界设定/场景/<场景名>/00_<场景名>.md\`) or flat \`## <场景名>\` with \`需要场景图：是\` and the scene image reference`,
+        path: doc.relPath
       });
     }
   }
 }
 
 async function verifyStep2DeclaredAssetUsage(projectRoot: string, graph: ShotGraph, issues: VerificationIssue[]): Promise<void> {
-  const step2FullDir = path.join(projectRoot, step2Dir);
   const declaredTokens = new Set<string>();
   const declaredSettingIds = new Set<string>();
-  if (await fs.pathExists(step2FullDir)) {
-    const step2Files = (await fs.readdir(step2FullDir)).filter((name) => name.endsWith(".md"));
-    for (const file of step2Files) {
-      const relPath = normalizeProjectRelPath(path.posix.join(step2Dir, file));
-      const content = await fs.readFile(path.join(step2FullDir, file), "utf8");
-      for (const asset of declaredReferenceAssetTokens(content)) {
-        declaredTokens.add(asset.token);
-      }
-      for (const token of extractDeclaredTokenFileLinks(content, relPath).keys()) {
-        declaredTokens.add(token);
-      }
-      const parsed = parseSettingDocument(content, relPath);
-      for (const item of parsed.items) {
-        if (item.id.length > 0) declaredSettingIds.add(item.id);
-        for (const child of item.children) {
-          if (child.id.length > 0) declaredSettingIds.add(child.id);
-        }
+  const step2Docs = (await listStep2SettingDocuments(projectRoot)).filter(
+    (doc) => path.posix.basename(doc.relPath.replace(/\\/gu, "/")) !== SETTING_OVERVIEW_FILE
+  );
+  for (const doc of step2Docs) {
+    const relPath = normalizeProjectRelPath(doc.relPath);
+    const content = doc.content;
+    for (const asset of declaredReferenceAssetTokens(content, { relPath })) {
+      declaredTokens.add(asset.token);
+    }
+    for (const token of extractDeclaredTokenFileLinks(content, relPath).keys()) {
+      declaredTokens.add(token);
+    }
+    const parsed = parseSettingDocument(content, relPath);
+    for (const item of parsed.items) {
+      if (item.id.length > 0) declaredSettingIds.add(item.id);
+      for (const child of item.children) {
+        if (child.id.length > 0) declaredSettingIds.add(child.id);
       }
     }
   }
 
-  // Collect `@...衔接帧` declarations and image files under `05_视频提示词/_衔接帧/`
+  // Collect `@...衔接帧` declarations and image files under `05_视频生成/_衔接帧/`
   const transitionDirAbs = path.join(projectRoot, ...TRANSITION_FRAMES_DIR.split("/"));
   if (await fs.pathExists(transitionDirAbs)) {
     const transitionEntries = await fs.readdir(transitionDirAbs, { withFileTypes: true });
@@ -956,7 +971,7 @@ async function verifyStep2DeclaredAssetUsage(projectRoot: string, graph: ShotGra
         }
       } else if (/\.(?:jpg|jpeg|png|webp|gif|bmp)$/iu.test(entry.name)) {
         const stem = path.basename(entry.name, path.extname(entry.name));
-        const mediaStemMatch = /^(.+?)_衔接帧_v\d+_c\d+/u.exec(stem);
+        const mediaStemMatch = stem.match(/^(.+?)_衔接帧_v\d+_c\d+/u);
         const baseName = mediaStemMatch?.[1] ?? stem;
         const cleanBase = baseName.replace(/^@/u, "");
         declaredTokens.add(cleanBase.endsWith("衔接帧") ? `@${cleanBase}` : `@${cleanBase}衔接帧`);
@@ -1086,11 +1101,7 @@ async function verifyStep3Step4Traceability(
       // 若对应分镜文件（分镜-NN.md）自身声明了 @ 参考资产，则按该分镜声明的资产子集核对单张关键帧，
       // 避免把同镜头其他分镜的场景/道具参考图强塞进无关关键帧。
       for (const imagePrompt of shot.imagePrompts) {
-        const targetPath = path.join(projectRoot, ...imagePrompt.relPath.split("/"));
-        if (!(await fs.pathExists(targetPath))) {
-          continue;
-        }
-        const step4Content = await fs.readFile(targetPath, "utf8");
+        const step4Content = imagePrompt.content;
         if (keyframeMode === "on_demand" && isOnDemandStep4Placeholder(step4Content)) {
           continue;
         }
@@ -1244,9 +1255,9 @@ async function verifyStep5PlatformExecutionSettings(
   for (const file of graph.files.filter((candidate) => candidate.step === 5 && candidate.shotId !== undefined)) {
     const relPath = file.relPath;
     const content = file.content;
-    const missingSection = step5RequiredSections.find((section) => !content.includes(section));
+    const missingSection = step5RequiredSections.find((section) => !hasFlexibleSectionHeading(content, section));
     const missingMarker = step5PlatformExecutionMarkers.find((marker) => !content.includes(marker));
-    const copyPrompt = content.match(/## 可复制提示词\s*([\s\S]*?)(?=\n## |$)/u)?.[1] ?? "";
+    const copyPrompt = sectionAfterHeading(content, "## 可复制提示词");
     const platformExecSection = sectionAfterHeading(content, "## 平台执行设置");
     const hasSeedanceModel = expectedSeedanceModel
       ? content.includes(expectedSeedanceModel)
@@ -1473,8 +1484,8 @@ const contentTreeOverlappingCodes = new Set<string>(["invalid-storyboard-segment
  */
 async function listLegacyShotMarkdownFiles(projectRoot: string, expectedExecution: Set<string>): Promise<string[]> {
   const found: string[] = [];
-  for (const step of [3, 4, 5] as const) {
-    const stepDir = STEP_DIR_BY_NUMBER[step];
+  const legacyDirNames = ["03_分镜脚本", "04_图片提示词", "05_视频提示词", "内容"] as const;
+  for (const stepDir of legacyDirNames) {
     const absDir = path.join(projectRoot, stepDir);
     if (!(await fs.pathExists(absDir))) continue;
     for (const relPath of await listMarkdownFiles(absDir)) {
@@ -1532,7 +1543,7 @@ async function verifyContentTree(
   if (!resolution.supported || resolution.mode !== "content-tree") {
     return;
   }
-  // 声明了新格式但没有「内容/」目录：上面已经报 content-tree-missing，不再叠加结构问题。
+  // 声明了新格式但没有「03_分镜与镜头/」目录：上面已经报 content-tree-missing，不再叠加结构问题。
   if (!resolution.contentRootExists) {
     return;
   }
@@ -1586,46 +1597,36 @@ async function verifyContentTree(
     }
   }
 
-  // 内容树自己生成的 04／05 执行文件，不算「旧正文」。
-  const expectedExecution = new Set<string>();
-  for (const shot of tree.shots) {
-    expectedExecution.add(normalizeProjectRelPath(step5FileRelPath(shot)));
-    for (const storyboard of shot.storyboards) {
-      for (const keyframe of storyboard.document.keyframes) {
-        expectedExecution.add(normalizeProjectRelPath(step4FileRelPath(shot, keyframe.id)));
-      }
-    }
-  }
+  // 内容树模式下自动生成的汇总与发片总单不算「旧正文」。
+  const expectedExecution = new Set<string>([
+    SETTING_OVERVIEW_REL_PATH,
+    STEP4_PROMPT_SHEET_REL_PATH,
+    STEP5_PROMPT_SHEET_REL_PATH
+  ]);
 
-  // 2. 新旧两套正文并存：内容树模式以内容树为准。
+  // 2. 新旧两套正文并存：内容树模式以内容树（03_分镜与镜头/）为准。
   const legacyFiles = await listLegacyShotMarkdownFiles(projectRoot, expectedExecution);
   if (legacyFiles.length > 0) {
     pushIssue(issues, {
       code: "content-legacy-and-tree-coexist",
       message:
-        "项目已声明内容树格式（content.format_version），03／04／05 里却还留着旧格式镜头正文：" +
+        "项目已声明内容树格式（content.format_version），旧目录（03_分镜脚本/04_图片提示词/05_视频提示词/内容）里却还留着旧格式镜头正文：" +
         legacyFiles.join("、") +
-        "。以内容树「内容/」为准；旧正文请迁入「" +
+        "。以「" + CONTENT_ROOT_DIRECTORY + "/」为准；旧正文请迁入「" +
         MIGRATED_SNAPSHOT_DIRECTORY +
         "/」作为只读快照，不要两套并存。",
       path: legacyFiles[0]
     });
   }
 
-  // 5. Step 3 索引必须存在（索引里的相对链接由通用链接检查负责）。
-  const indexRelPath = normalizeProjectRelPath(path.join(STEP_DIR_BY_NUMBER[3], CONTENT_INDEX_FILE));
-  if (!(await fs.pathExists(path.join(projectRoot, indexRelPath)))) {
-    pushIssue(issues, {
-      code: "content-index-missing",
-      message: "内容树模式下 " + STEP_DIR_BY_NUMBER[3] + " 必须保留「" + CONTENT_INDEX_FILE + "」，指向内容树，不复制正文。",
-      path: indexRelPath
-    });
-  }
-
-  const step5ByShot = new Map<string, string>();
+  const overrides = await readShotOverridesForAssemble(projectRoot);
+  const step5ByShot = new Map<string, { relPath: string; content: string }>();
   for (const graphShot of shotGraph.shots) {
     if (graphShot.videoPrompt) {
-      step5ByShot.set(graphShot.id, normalizeProjectRelPath(graphShot.videoPrompt.relPath));
+      step5ByShot.set(graphShot.id, {
+        relPath: normalizeProjectRelPath(graphShot.videoPrompt.relPath),
+        content: graphShot.videoPrompt.content
+      });
     }
   }
 
@@ -1677,24 +1678,28 @@ async function verifyContentTree(
     }
 
     if (step === undefined || step >= 5) {
-      const step5RelPath = step5ByShot.get(shot.shotId);
-      if (step5RelPath === undefined) {
+      const step5Entry = step5ByShot.get(shot.shotId);
+      if (step5Entry === undefined) {
         pushIssue(issues, {
           code: "content-execution-stale",
           message:
-            shotLabel + " 缺少 05 执行文件（" + STEP_DIR_BY_NUMBER[5] + " 下应有一份由内容树生成的完整执行文件）；请重新整理（content assemble）。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/）。",
-          path: step5FileRelPath(shot)
+            shotLabel + " 在「" + STEP5_PROMPT_SHEET_REL_PATH + "」中缺少发片分段；请重新整理（content assemble）。",
+          path: `${STEP5_PROMPT_SHEET_REL_PATH}#${shot.shotId}`
         });
         continue;
       }
-      const step5Content = await fs.readFile(path.join(projectRoot, step5RelPath), "utf8");
+      if (isManualPromptOverrideActive(overrides?.shots?.[shot.shotId]?.video)) {
+        continue;
+      }
+      const step5RelPath = step5Entry.relPath;
+      const step5Content = step5Entry.content;
       const step5Copyable = copyablePromptBody(step5Content);
       if (step5Copyable === null) {
         pushIssue(issues, {
           code: "content-summary-execution-mismatch",
           message:
-            "「" + step5RelPath + "」没有「## 可复制提示词」代码块，无法与镜头汇总「" + shot.relPath + "」逐字核对；" +
-            "05 执行文件必须保持 Step 5 文件合同。区块被手改删除时需 content assemble --force（覆盖前会备份到 .tmp/）恢复。",
+            "「" + step5RelPath + "」没有「#### 可复制提示词」代码块，无法与镜头汇总「" + shot.relPath + "」逐字核对；" +
+            "请运行 content assemble --force（覆盖前会备份到 .tmp/）恢复。",
           path: step5RelPath
         });
         continue;
@@ -1705,15 +1710,15 @@ async function verifyContentTree(
             code: "content-execution-stale",
             message:
               "「" + step5RelPath + "」的可复制提示词与镜头 " + shotLabel + " 的当前拼装结果不一致（汇总「" +
-              shot.relPath + "」已是最新）；05 执行文件落后，请重新整理（content assemble）。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/），不要手改执行文件。",
+              shot.relPath + "」已是最新）；请重新整理（content assemble）。",
             path: step5RelPath
           });
         } else if (normalizeLineEndings(step5Copyable) !== normalizeLineEndings(summaryWholeText)) {
           pushIssue(issues, {
             code: "content-summary-execution-mismatch",
             message:
-              "镜头 " + shotLabel + " 的汇总「" + shot.relPath + "」与 05 执行文件「" + step5RelPath +
-              "」展示的整镜正文互不相等，且都与当前拼装结果不一致；请重新整理后再核对。自动区块被手改时需 content assemble --force（覆盖前会备份到 .tmp/）。",
+              "镜头 " + shotLabel + " 的汇总「" + shot.relPath + "」与发片总单分段「" + step5RelPath +
+              "」展示的整镜正文互不相等，且都与当前拼装结果不一致；请重新整理后再核对。",
             path: step5RelPath
           });
         }
@@ -1721,9 +1726,9 @@ async function verifyContentTree(
     }
   }
 
-  // 分镜速览区块与 04／05 执行文件的新鲜度，与 content check 同口径：
-  // 正文标注行、展示名、素材状态等改动后没有重新整理时，verify 也要能报出来。
-  if (step === undefined || step >= 4) {
+  // 设定总表、发片总单与汇总区块新鲜度：
+  // 正文、设定或素材状态改动后未重新整理时，verify 会显式报出。
+  if (step === undefined || step >= 2) {
     const materialIndex = await loadMaterialIndex(projectRoot);
     const keyframeMode = effectiveKeyframeMode(config);
     const hasStep4Files = shotGraph.files.some((file) => file.step === 4);
@@ -1736,8 +1741,11 @@ async function verifyContentTree(
       issues,
       pathConflicts,
       {
-        includeStep4: keyframeMode !== "skip" || hasStep4Files,
-        includeStep5: step === undefined || step >= 5
+        includeStep2: true,
+        includeStep4: (step === undefined || step >= 4) && (keyframeMode !== "skip" || hasStep4Files),
+        includeStep5: step === undefined || step >= 5,
+        config,
+        overrides
       }
     );
   }
@@ -1746,28 +1754,54 @@ async function verifyContentTree(
     if (!(await fs.pathExists(absPath))) continue;
     const content = await fs.readFile(absPath, "utf8");
     const digestBody = getContentBlockBody(content, CONTENT_BLOCK_NAMES.shotSegmentDigest);
-    if (digestBody === null) continue;
-    if (autoBlockDrifted(digestBody)) {
-      const driftState = inspectAutoBlockDrift(digestBody);
-      pushIssue(issues, {
-        code: "content-summary-manual-drift",
-        message:
-          driftState === "missing-hash"
-            ? "「" + shot.relPath + "」的自动区块「" + CONTENT_BLOCK_NAMES.shotSegmentDigest + "」缺少防篡改哈希；请运行 content assemble --force 恢复。"
-            : "「" + shot.relPath + "」的自动区块「" + CONTENT_BLOCK_NAMES.shotSegmentDigest + "」被手工改过（哈希与正文不符）；请改对应的分镜文件或运行 content assemble --force。",
-        path: shot.relPath
-      });
-      continue;
+    if (digestBody !== null) {
+      if (autoBlockDrifted(digestBody)) {
+        const driftState = inspectAutoBlockDrift(digestBody);
+        pushIssue(issues, {
+          code: "content-summary-manual-drift",
+          message:
+            driftState === "missing-hash"
+              ? "「" + shot.relPath + "」的自动区块「" + CONTENT_BLOCK_NAMES.shotSegmentDigest + "」缺少防篡改哈希；请运行 content assemble --force 恢复。"
+              : "「" + shot.relPath + "」的自动区块「" + CONTENT_BLOCK_NAMES.shotSegmentDigest + "」被手工改过（哈希与正文不符）；请改对应的分镜文件或运行 content assemble --force。",
+          path: shot.relPath
+        });
+      } else {
+        const expected = stripTrailingNewlines(renderShotSegmentDigest(shot));
+        const actual = stripTrailingNewlines(stripBlockHash(digestBody));
+        if (actual !== expected) {
+          pushIssue(issues, {
+            code: "content-summary-stale",
+            message:
+              "「" + shot.relPath + "」的自动区块「" + CONTENT_BLOCK_NAMES.shotSegmentDigest + "」与分镜正文不一致；正文改过之后要重新整理（content assemble）。",
+            path: shot.relPath
+          });
+        }
+      }
     }
-    const expected = stripTrailingNewlines(renderShotSegmentDigest(shot));
-    const actual = stripTrailingNewlines(stripBlockHash(digestBody));
-    if (actual !== expected) {
-      pushIssue(issues, {
-        code: "content-summary-stale",
-        message:
-          "「" + shot.relPath + "」的自动区块「" + CONTENT_BLOCK_NAMES.shotSegmentDigest + "」与分镜正文不一致；正文改过之后要重新整理（content assemble）。",
-        path: shot.relPath
-      });
+    const previewBody = getContentBlockBody(content, CONTENT_BLOCK_NAMES.shotVideoPromptPreview);
+    if (previewBody !== null) {
+      if (autoBlockDrifted(previewBody)) {
+        const driftState = inspectAutoBlockDrift(previewBody);
+        pushIssue(issues, {
+          code: "content-summary-manual-drift",
+          message:
+            driftState === "missing-hash"
+              ? "「" + shot.relPath + "」的自动区块「" + CONTENT_BLOCK_NAMES.shotVideoPromptPreview + "」缺少防篡改哈希；请运行 content assemble --force 恢复。"
+              : "「" + shot.relPath + "」的自动区块「" + CONTENT_BLOCK_NAMES.shotVideoPromptPreview + "」被手工改过（哈希与正文不符）；请改对应的分镜文件或运行 content assemble --force。",
+          path: shot.relPath
+        });
+      } else {
+        const expectedPreview = stripTrailingNewlines(renderShotVideoPromptPreview(shot));
+        const actualPreview = stripTrailingNewlines(stripBlockHash(previewBody));
+        if (actualPreview !== expectedPreview) {
+          pushIssue(issues, {
+            code: "content-summary-stale",
+            message:
+              "「" + shot.relPath + "」的自动区块「" + CONTENT_BLOCK_NAMES.shotVideoPromptPreview + "」与当前整镜拼装结果不一致；请重新整理（content assemble）。",
+            path: shot.relPath
+          });
+        }
+      }
     }
   }
 }

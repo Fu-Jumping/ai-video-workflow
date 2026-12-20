@@ -16,6 +16,7 @@ import { readLibTvCredentials, writeLibTvCredentials } from "../src/lib/libtv/cr
 import { saveUrlOutput } from "../src/lib/libtv/download.js";
 import { execLocalLibtvBinary } from "../src/lib/libtv/http-backend.js";
 import {
+  buildLibTvMediaLocations,
   keyframeMediaIdentity,
   recordLibtvOutcome,
   videoMediaIdentity,
@@ -193,23 +194,38 @@ describe("Round 4 P0 fixes", () => {
       };
     });
 
-    const kfDir = path.join(projectRoot, "04_图片提示词", "镜头组-001");
-    await fs.ensureDir(kfDir);
-    await fs.writeFile(
-      path.join(kfDir, "镜头-001-关键帧-01.md"),
-      "# 镜头 001 关键帧 01\n\n## 可复制提示词\n\n```text\n清晨古巷\n```\n",
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001：测试\n", "utf8");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001：测试\n", "utf8");
+    await fs.outputFile(
+      path.join(shotDir, "00_镜头-001.md"),
+      "# 镜头-001：古巷\n\n- 观看顺序：1\n- 目标时长：10 秒\n",
       "utf8"
     );
-    const vidDir = path.join(projectRoot, "05_视频提示词", "镜头组-001");
-    await fs.ensureDir(vidDir);
-    await fs.writeFile(
-      path.join(vidDir, "镜头-001.md"),
-      "# 镜头 001 视频\n\n## 可复制提示词\n\n```text\n镜头缓缓推进\n```\n",
+    await fs.outputFile(
+      path.join(shotDir, "分镜-01.md"),
+      [
+        "# 分镜-01：清晨古巷",
+        "## 一、本段正文",
+        "- 画面与动作：镜头缓缓推进。",
+        "## 二、关键帧",
+        "#### 关键帧 01",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：清晨古巷",
+        "```text",
+        "清晨古巷",
+        "```",
+        "## 三、视频提示词片段",
+        "```text",
+        "镜头1：镜头缓缓推进，无配乐、无字幕。",
+        "```"
+      ].join("\n"),
       "utf8"
     );
 
+    const locations = await buildLibTvMediaLocations(projectRoot);
     // Place a directory where the media record file should be so resolveLibtvMediaTarget throws EISDIR after remote generation succeeded.
-    const badRecordPath = path.join(projectRoot, mediaRecordPath(keyframeMediaIdentity("shot-001", "keyframe-01", emptyLocations)));
+    const badRecordPath = path.join(projectRoot, mediaRecordPath(keyframeMediaIdentity("shot-001", "keyframe-01", locations)));
     await fs.ensureDir(badRecordPath);
 
     const backend = makeFakeBackend();
@@ -233,7 +249,7 @@ describe("Round 4 P0 fixes", () => {
     kfResult.state.keyframes[0]!.finalNodeId = kfResult.state.keyframes[0]!.nodeId;
     await writeState(projectRoot, kfResult.state);
 
-    const badVideoRecord = path.join(projectRoot, mediaRecordPath(videoMediaIdentity("shot-001", emptyLocations)));
+    const badVideoRecord = path.join(projectRoot, mediaRecordPath(videoMediaIdentity("shot-001", locations)));
     await fs.ensureDir(badVideoRecord);
 
     const vidResult = await applyPlan(projectRoot, backend, {
@@ -321,75 +337,103 @@ describe("Round 4 P0 fixes", () => {
 describe("Round 4 P1 fixes", () => {
   test("P1-1 & P1-3: assets.ts filters placeholder orderTokens and isolates copyable prompt section", async () => {
     const projectRoot = await initBasicProject();
-    const kfDir = path.join(projectRoot, "04_图片提示词", "镜头组-001");
-    const vidDir = path.join(projectRoot, "05_视频提示词", "镜头组-001");
-    await fs.ensureDir(kfDir);
-    await fs.ensureDir(vidDir);
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001：测试\n", "utf8");
+    await fs.outputFile(path.join(groupDir, "00_镜头组总览.md"), "# 镜头组-001：测试\n", "utf8");
 
-    await fs.writeFile(
-      path.join(kfDir, "镜头-001-关键帧-01.md"),
+    await fs.outputFile(
+      path.join(groupDir, "镜头-001", "00_镜头-001.md"),
+      "# 镜头-001：空镜\n\n- 观看顺序：1\n- 目标时长：10 秒\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(groupDir, "镜头-001", "分镜-01.md"),
       [
-        "# 镜头 001 关键帧 01",
-        "",
-        "## 可复制提示词",
-        "",
-        "纯文本提示词，没有代码块",
-        "",
-        "## 平台执行参数",
-        "",
+        "# 分镜-01：空镜",
+        "## 一、本段正文",
+        "- 画面与动作：空镜推进。",
+        "## 二、关键帧",
+        "#### 关键帧 01",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：静止",
         "```text",
-        "model=should-not-leak; aspect=16:9",
+        "纯文本提示词，没有代码块",
+        "```",
+        "## 三、视频提示词片段",
+        "```text",
+        "镜头1：空镜推进，无配乐、无字幕。",
         "```"
       ].join("\n"),
       "utf8"
     );
-    await fs.writeFile(
-      path.join(kfDir, "镜头-002-关键帧-01.md"),
+    await fs.outputFile(
+      path.join(groupDir, "镜头-002", "00_镜头-002.md"),
+      "# 镜头-002：自定义语言\n\n- 观看顺序：2\n- 目标时长：10 秒\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(groupDir, "镜头-002", "分镜-01.md"),
       [
-        "# 镜头 002 关键帧 01",
-        "",
-        "## 可复制提示词",
-        "",
+        "# 分镜-01：自定义语言",
+        "## 一、本段正文",
+        "- 画面与动作：静止。",
+        "## 二、关键帧",
+        "#### 关键帧 01",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：静止",
         "```prompt",
         "带自定义语言标注的提示词",
+        "```",
+        "## 三、视频提示词片段",
+        "```text",
+        "镜头1：静止，无配乐、无字幕。",
         "```"
       ].join("\n"),
       "utf8"
     );
-    await fs.writeFile(
-      path.join(kfDir, "镜头-003-关键帧-01.md"),
+    await fs.outputFile(
+      path.join(groupDir, "镜头-003", "00_镜头-003.md"),
+      "# 镜头-003：围栏标题\n\n- 观看顺序：3\n- 目标时长：10 秒\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(groupDir, "镜头-003", "分镜-01.md"),
       [
-        "# 镜头 003 关键帧 01",
-        "",
-        "## 可复制提示词",
-        "",
+        "# 分镜-01：围栏标题",
+        "## 一、本段正文",
+        "- 画面与动作：静止。",
+        "## 二、关键帧",
+        "#### 关键帧 01",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：静止",
         "```text",
         "第一行",
         "## 围栏里的二级标题",
         "最后一行",
         "```",
-        "",
-        "## 平台执行参数",
-        "",
+        "## 三、视频提示词片段",
         "```text",
         "model=should-not-leak",
         "```"
       ].join("\n"),
       "utf8"
     );
-    await fs.writeFile(
-      path.join(vidDir, "镜头-001.md"),
+    await fs.outputFile(
+      path.join(groupDir, "镜头-004", "00_镜头-004.md"),
+      "# 镜头-004：无参考无关键帧\n\n- 观看顺序：4\n- 目标时长：10 秒\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(groupDir, "镜头-004", "分镜-01.md"),
       [
-        "# 镜头 001 视频",
-        "",
-        "| 字段 | 内容 |",
-        "| --- | --- |",
-        "| 素材上传顺序 | 无额外参考素材 |",
-        "",
-        "## 可复制提示词",
-        "",
+        "# 分镜-01：纯空镜",
+        "## 一、本段正文",
+        "- 画面与动作：空镜推进。",
+        "## 二、关键帧",
+        "无。",
+        "## 三、视频提示词片段",
         "```text",
-        "空镜推进",
+        "镜头1：空镜推进，无配乐、无字幕。",
         "```"
       ].join("\n"),
       "utf8"
@@ -401,7 +445,7 @@ describe("Round 4 P1 fixes", () => {
     expect(kfs.find((item) => item.shotId === "shot-003")?.prompt).toBe("第一行\n## 围栏里的二级标题\n最后一行");
 
     const videos = await buildVideoRefs(projectRoot);
-    expect(videos[0]?.orderTokens).toBeUndefined();
+    expect(videos.find((item) => item.shotId === "shot-004")?.orderTokens).toBeUndefined();
   });
 
   test("P1-2: LIBTV_TOKEN works without/corrupt credentials.json and atomic write avoids leftover tmp", async () => {
@@ -438,8 +482,8 @@ describe("Round 4 P1 fixes", () => {
 
     const projectRoot = await initBasicProject();
     const configPath = path.join(projectRoot, "project.config.yaml");
-    // Simulate a legacy project (remove content/ directory and set content: {} without format_version).
-    await fs.remove(path.join(projectRoot, "内容"));
+    // Simulate a legacy project (remove 03_分镜与镜头/ directory and set content: {} without format_version).
+    await fs.remove(path.join(projectRoot, "03_分镜与镜头"));
     await patchYamlConfig(projectRoot, (config) => {
       config.content = {};
     });
@@ -465,7 +509,7 @@ describe("Round 4 P1 fixes", () => {
 
     await applyMigration(projectRoot, preview);
     const migrated7a = await fs.readFile(
-      path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-007a", "分镜-01.md"),
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-007a", "分镜-01.md"),
       "utf8"
     );
     expect(migrated7a).toContain("价格 $$100 $& $` $'");
@@ -669,10 +713,17 @@ describe("Round 4 P2 fixes", () => {
 
   test("P2-2: redownload/pull continue past failing item and clear stale localOutput", async () => {
     const projectRoot = await initBasicProject();
-    const vidDir = path.join(projectRoot, "05_视频提示词", "镜头组-001");
-    await fs.ensureDir(vidDir);
-    await fs.writeFile(path.join(vidDir, "镜头-001.md"), "# 001\n\n## 可复制提示词\n\n```text\na\n```\n", "utf8");
-    await fs.writeFile(path.join(vidDir, "镜头-002.md"), "# 002\n\n## 可复制提示词\n\n```text\nb\n```\n", "utf8");
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001：测试\n", "utf8");
+    await fs.outputFile(path.join(groupDir, "00_镜头组总览.md"), "# 镜头组-001：测试\n", "utf8");
+    for (const [shotNo, promptText] of [["001", "a"], ["002", "b"]] as const) {
+      await fs.outputFile(path.join(groupDir, `镜头-${shotNo}`, `00_镜头-${shotNo}.md`), `# 镜头-${shotNo}\n`, "utf8");
+      await fs.outputFile(
+        path.join(groupDir, `镜头-${shotNo}`, "分镜-01.md"),
+        `# 分镜-01\n## 一、本段正文\n- 画面与动作：${promptText}\n## 三、视频提示词片段\n\`\`\`text\n镜头1：${promptText}\n\`\`\`\n`,
+        "utf8"
+      );
+    }
 
     await writeState(
       projectRoot,
@@ -705,7 +756,8 @@ describe("Round 4 P2 fixes", () => {
       })
     );
 
-    const badRecord = path.join(projectRoot, mediaRecordPath(videoMediaIdentity("shot-001", emptyLocations)));
+    const locations = await buildLibTvMediaLocations(projectRoot);
+    const badRecord = path.join(projectRoot, mediaRecordPath(videoMediaIdentity("shot-001", locations)));
     await fs.ensureDir(badRecord);
 
     const pullRes = await pullLibTvTargets(projectRoot, {
@@ -801,10 +853,10 @@ describe("Round 4 P2 fixes", () => {
     await patchYamlConfig(edlProj, (config) => {
       config.content = { format_version: 1 };
     });
-    const edlShotDir = path.join(edlProj, "内容", "场-001", "镜头组 1", "镜头-001");
+    const edlShotDir = path.join(edlProj, "03_分镜与镜头", "场-001", "镜头组 1", "镜头-001");
     await fs.ensureDir(edlShotDir);
-    await fs.writeFile(path.join(edlProj, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n\n## 对应剧本\n\n第一场\n", "utf8");
-    await fs.writeFile(path.join(edlProj, "内容", "场-001", "镜头组 1", "00_镜头组总览.md"), "# 镜头组 1 镜头组总览\n", "utf8");
+    await fs.writeFile(path.join(edlProj, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n\n## 对应剧本\n\n第一场\n", "utf8");
+    await fs.writeFile(path.join(edlProj, "03_分镜与镜头", "场-001", "镜头组 1", "00_镜头组总览.md"), "# 镜头组 1 镜头组总览\n", "utf8");
     await fs.writeFile(
       path.join(edlShotDir, "00_镜头-001.md"),
       "\uFEFF# 镜头 001：测试\n\n## 画面\n\n叠加日期字幕：1999年\n",
@@ -814,7 +866,7 @@ describe("Round 4 P2 fixes", () => {
     const entries = await extractEdlEntries(edlProj, edlTree);
     expect(entries.length).toBeGreaterThan(0);
     const md = renderJianyingEdlMarkdown(entries);
-    expect(md).toContain("<../内容/场-001/镜头组 1/镜头-001/00_镜头-001.md>");
+    expect(md).toContain("<../03_分镜与镜头/场-001/镜头组 1/镜头-001/00_镜头-001.md>");
 
     expect(projectConfigSchema.safeParse({
       pack: "official-ai-video",
@@ -856,7 +908,7 @@ describe("Round 4 P2 fixes", () => {
       };
       config.content = { format_version: 1 };
     });
-    const groupDir = path.join(sfProj, "内容", "场-001", "镜头组-001");
+    const groupDir = path.join(sfProj, "03_分镜与镜头", "场-001", "镜头组-001");
     await fs.ensureDir(groupDir);
     await fs.writeFile(
       path.join(groupDir, "00_镜头组总览.md"),
@@ -864,7 +916,7 @@ describe("Round 4 P2 fixes", () => {
       "utf8"
     );
     await fs.writeFile(
-      path.join(sfProj, "内容", "场-001", "00_场总览.md"),
+      path.join(sfProj, "03_分镜与镜头", "场-001", "00_场总览.md"),
       "# 场-001 场总览\n\n## 对应剧本\n\n第一场\n",
       "utf8"
     );
@@ -892,20 +944,14 @@ describe("Round 4 P2 fixes", () => {
     await patchYamlConfig(pRoot, (config) => {
       config.content = { format_version: 1 };
     });
-    const pShotDir = path.join(pRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+    const pShotDir = path.join(pRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
     await fs.ensureDir(pShotDir);
-    await fs.writeFile(path.join(pRoot, "内容", "场-001", "00_场总览.md"), "# 场-001 场总览\n\n## 对应剧本\n\n第一场\n", "utf8");
-    await fs.writeFile(path.join(pRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
+    await fs.writeFile(path.join(pRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n\n## 对应剧本\n\n第一场\n", "utf8");
+    await fs.writeFile(path.join(pRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
     await fs.writeFile(path.join(pShotDir, "00_镜头-001.md"), "# 镜头 001：测试\n", "utf8");
     await fs.writeFile(
       path.join(pShotDir, "分镜-01.md"),
       "# 分镜-01\n\n## 一、本段画面与动作\n\n清晨\n\n## 二、本段关键帧\n\n#### 关键帧 01\n\n- 对应分镜：分镜 1\n- 关键时刻：开场\n\n```text\n清晨街道\n```\n\n## 三、视频提示词\n\n```text\n镜头推进\n```\n",
-      "utf8"
-    );
-    await fs.ensureDir(path.join(pRoot, "04_图片提示词", "镜头组-001"));
-    await fs.writeFile(
-      path.join(pRoot, "04_图片提示词", "镜头组-001", "镜头-001-关键帧-01.md"),
-      "# 镜头 001 关键帧 01\n\n## 可复制提示词\n\n```text\n清晨街道\n```\n",
       "utf8"
     );
     const logs: string[] = [];

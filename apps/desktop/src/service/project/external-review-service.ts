@@ -618,7 +618,7 @@ function resolveBatchFileTargetKeys(
   // Fallback for newly added / unassembled / deleted shot, group, or scene files
   const segs = norm.split("/");
   const isShotScopedDir =
-    norm.startsWith("03_") || norm.startsWith("内容/") || norm.startsWith("04_") || norm.startsWith("05_");
+    norm.startsWith("03_") || norm.startsWith("04_") || norm.startsWith("05_");
   if (isShotScopedDir) {
     const shotSeg = segs.find((s) => /^(?:镜头|shot)-(\d+[a-z]?)/iu.test(s)) ?? norm;
     const shotMatch = shotSeg.match(/(?:镜头|shot)-(\d+)([a-z]?)/iu);

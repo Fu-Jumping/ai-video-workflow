@@ -16,7 +16,7 @@
 
 ## 事实源
 
-事实源始终是 `project-step-files`：项目中的已启用步骤 Markdown 文件（以及内容树 v1 下的 `内容/` 目录）。研究模式包含 Step 0 到 Step 7，剧本模式包含 Step 1 到 Step 7。
+事实源始终是 `project-step-files`：项目中的已启用步骤 Markdown 文件（含 `02_世界设定/` 单实体目录与 `03_分镜与镜头/`）。研究模式包含 Step 0 到 Step 7，剧本模式包含 Step 1 到 Step 7。
 
 以下内容只属于 adapter 表面：
 
@@ -56,7 +56,7 @@ Codex、Cursor、Claude Code 和 Trae 可以接收生成的 runtime mirror。Che
 
 Cherry Studio persona 文件、全局记忆、`@cherry/memory` 和 `MEMORY_FILE_PATH` 都属于用户或宿主平台表面。如果用户误把项目根目录作为 Obsidian vault 打开，根 `.obsidian/` 也属于本地 UI/config 状态。`ai-video-workflow` 默认不生成也不覆盖这些宿主表面。项目校验会跳过根 `_views/`、根 `.obsidian/`、根 `SOUL.md`、`USER.md`、大小写变体和 `memory/`，避免平台记忆和生成观看层污染项目级校验。
 
-`sync` 会写入项目 `.gitignore` 保护块，覆盖 `_views/`、`.avw/`、`**/_媒体/`、`.obsidian/`、`.codex/`、`.cursor/`、`.claude/`、`.trae/`、`00_前期研究/_资料库/*/raw/`、`00_前期研究/_inbox/cookies/`、`SOUL.md`、`USER.md`、大小写变体和 `memory/`。Codex、Cursor、Claude Code、Trae、Cherry Studio、MCP 和 Obsidian 都应读取 `AGENTS.md` 与 `文档/智能体工作区/`，但只有 Step 文件（与 `内容/`）是项目事实源。
+`sync` 会写入项目 `.gitignore` 保护块，覆盖 `_views/`、`.avw/`、`**/_媒体/`（旧数据保护）、`02_世界设定/` 与 `04_关键帧生成/` 与 `05_视频生成/` 下的图片/视频后缀、`.obsidian/`、`.codex/`、`.cursor/`、`.claude/`、`.trae/`、`00_前期研究/_资料库/*/raw/`、`00_前期研究/_inbox/cookies/`、`SOUL.md`、`USER.md`、大小写变体和 `memory/`。Codex、Cursor、Claude Code、Trae、Cherry Studio、MCP 和 Obsidian 都应读取 `AGENTS.md` 与 `文档/智能体工作区/`，但只有 Step 文件（含 `03_分镜与镜头/`）是项目事实源。
 
 ## 验证
 

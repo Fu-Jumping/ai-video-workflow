@@ -80,7 +80,7 @@ async function createTempProject(
   cfg.libtv = libtv;
   await writeFile(cfgPath, stringifyYaml(cfg), "utf8");
 
-  const sceneDir = path.join(projectRoot, "内容", "场-001_雨夜");
+  const sceneDir = path.join(projectRoot, "03_分镜与镜头", "场-001_雨夜");
   const groupDir = path.join(sceneDir, "镜头组-001_巷口");
   await mkdir(groupDir, { recursive: true });
   await writeFile(path.join(sceneDir, "00_场总览.md"), "# 第 1 场：雨夜\n", "utf8");
@@ -307,7 +307,7 @@ describe("V6-R4B Step 4/5 服务端 P1 修复与 P0 回归防护", () => {
     });
     const syncOd = await syncAutoPromptFiles(rootOnDemand, "step4");
     expect(syncOd.updatedRelPaths).toEqual([]);
-    const phantomKfPath = path.join(rootOnDemand, "04_图片提示词", "场-001_雨夜", "镜头组-001_巷口", "镜头-001-关键帧-01.md");
+    const phantomKfPath = path.join(rootOnDemand, "04_关键帧生成", "场-001_雨夜", "镜头组-001_巷口", "镜头-001-关键帧-01.md");
     await expect(readFile(phantomKfPath, "utf8")).rejects.toThrow();
 
     // 2. skip 模式同样不写出幽灵关键帧
@@ -355,7 +355,7 @@ describe("V6-R4B Step 4/5 服务端 P1 修复与 P0 回归防护", () => {
         { dirName: "镜头-008_转身", title: "巷尾转身", withKeyframe: false, durationSec: 5 },
       ],
     });
-    const transDir = path.join(projectRoot, "05_视频提示词", "_衔接帧");
+    const transDir = path.join(projectRoot, "05_视频生成", "_衔接帧");
     await mkdir(transDir, { recursive: true });
     const tinyPng = buildValidMockPngBuffer(4, 4, [10, 10, 10, 255]);
     await writeFile(path.join(transDir, "镜头-007_to_镜头-007a_衔接帧.png"), tinyPng);

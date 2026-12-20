@@ -13,24 +13,24 @@
 | --- | --- | --- | --- | --- | --- |
 | 0 | 前期研究 | `00_前期研究/` | 真实题材、新闻、采访、历史资料、评论样本、视觉依据 | 研究总览、资料索引、摘录卡片、主题归纳、创作简报 | 关键现实事实必须带 `SRC-xxxx` 来源 ID；事实/推断/改编三分 |
 | 1 | 策划 | `01_概念策划/` | 用户意图 + （启用时）Step 0 创作简报 | 故事内核、原始剧本、约束条件 | 不越级写设定/分镜/提示词 |
-| 2 | 设定 | `02_世界设定/` | Step 1 | 角色设定、场景设定（可复用视觉母本） | 主角色声明 `@角色名三视图`；特殊场景声明 `@场景名场景图`；不拆镜头不写最终 prompt |
-| 3 | 分镜 | `03_分镜脚本/` | Step 1 + Step 2 | 镜头组说明、分镜卡（含帧级映射、参考资产要求） | 主描述立足可见事实；已拆帧镜头写帧级状态映射 |
-| 4 | 图片提示词 | `04_图片提示词/` | Step 2 + Step 3 | `镜头-NNN-关键帧-NN.md`（三区块合同） | 纯画面事实、单画面稳定状态、自足可生图 |
-| 5 | 视频提示词 | `05_视频提示词/` | Step 3 + Step 4（必要时回读 Step 2） | `镜头-NNN.md`（五区块合同） | 消费 Step 4 可复制提示词；整镜创作时长按 Step 3 分镜合计、上限 30 秒；显式"无配乐、无字幕" |
+| 2 | 设定 | `02_世界设定/` | Step 1 | `00_设定总表.md`（自动只读）+ `<角色|场景|道具|风格>/<对象名>/00_<对象名>.md` | 主角色声明 `@角色名三视图`；特殊场景声明 `@场景名场景图`；参考图直放主对象目录（无 `_媒体/`）；不拆镜头不写最终 prompt |
+| 3 | 分镜与镜头 | `03_分镜与镜头/` | Step 1 + Step 2 | 两张总表、场/镜头组总览、`00_镜头-NNN[_短标题].md`（含 `完整视频提示词预览`）、`分镜-NN.md` | 主描述立足可见事实；已拆帧镜头写帧级状态映射 |
+| 4 | 关键帧生成 | `04_关键帧生成/` | Step 2 + Step 3 | `00_图片发片提示词总单.md`（自动只读，无逐镜 `.md`）+ 对称三级图片目录 | 纯画面事实、单画面稳定状态、保留三区块合同；图片直放三级镜头目录（无 `_媒体/`） |
+| 5 | 视频生成 | `05_视频生成/` | Step 3 + Step 4（必要时回读 Step 2） | `00_视频发片提示词总单.md`（自动只读，无逐镜 `.md`）+ 对称三级视频目录 + `_衔接帧/` | 消费 Step 4 可复制提示词；保留五区块合同；整镜创作时长上限 30 秒；显式"无配乐、无字幕" |
 | 6 | 成片排列与导出 / 生产清单 | `06_执行计划/`（桌面内含成片排列与导出） | 已启用上游步骤的正式完成态 | 桌面：成片排列、静态图停留段、双轨字幕与剪映/素材包导出（零画面转场，默认 24 帧）；命令行：`06_执行计划/` 生产总控表与执行单 | 执行项可追溯 Step 3/4/5；不偷改上游正文 |
 | 7 | 发布物料 | `07_发布物料/` | Step 1 + Step 3（只读消费） | 发布总表、标题、简介正文、话题标签、封面文案 | 不编造成片不存在的卖点；不宣传未锁版镜头 |
 
 每步的详细契约（允许读取范围、回流方式、验证命令、失败模式、禁改项）见 [03-step-contracts.md](./03-step-contracts.md)。
 
-### 2.1 内容树模式下的目录分工 [AVW 专用]
+### 2.1 D64 目录契约下的目录分工 `[AVW 专用]`
 
-项目配置 `project.config.yaml` 写了 `content.format_version: 1` 时，Step 3/4/5 的正文位置按内容树读取（规范正文见 `packs/official-ai-video/workflow/workflow-spec.md` `9.3）：
+项目配置 `project.config.yaml` 写了 `content.format_version: 1` 时，Step 2/3/4/5 按 D64 目录契约组织（规范正文见 `packs/official-ai-video/workflow/workflow-spec.md` §9.3）：
 
-- **正文唯一事实源在 `内容/`**：`内容/00_镜头总表.md`、`内容/01_分镜总表.md`、`内容/场-XXX_<场名>/00_场总览.md`、`内容/场-XXX_<场名>/镜头组-XXX_<组名>/00_镜头组总览.md`、`内容/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/00_镜头-NNN.md`（镜头汇总）、`内容/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/分镜-NN.md`（单分镜：本段正文 + 关键帧区块 + 视频提示词片段）。
-- **`03_分镜脚本/` 只放 `00_内容树索引.md`**：指向内容树，不复制正文。
-- **`04_图片提示词/`、`05_视频提示词/` 留完整执行文件**：由内容树生成，供平台直接复制，三区块／五区块合同不削减；05 的可复制提示词与 `00_镜头-NNN.md` 整镜正文逐字一致。
-- **两套正文并存**时报 `content-legacy-and-tree-coexist`，以内容树为准；缺 `content.format_version` 的旧项目仍按 `03/04/05` 同名目录读取。
-- 整理与检查命令：`content assemble`（刷新自动区块与执行文件）、`content check`（比对内容树／总表／执行文件）、`content migrate --preview`（旧项目迁移预览）。
+- **Step 2 单实体一目录**：`02_世界设定/00_设定总表.md`（自动生成只读索引）+ `02_世界设定/<角色|场景|道具|风格>/<对象名>/00_<对象名>.md`；全部参考图与子变体图直接放主对象目录内，无 `_媒体/`。
+- **Step 3 正文唯一事实源在 `03_分镜与镜头/`**：`00_镜头总表.md`、`01_分镜总表.md`、`场-XXX_<场名>/00_场总览.md`、`镜头组-XXX_<组名>/00_镜头组总览.md`、`镜头-NNN_<镜头短标题>/00_镜头-NNN[_短标题].md`（含自动只读区块 `完整视频提示词预览`）与 `分镜-NN.md`（单分镜：本段正文 + 关键帧区块 + 视频提示词片段）。不再创建空的 `03_分镜脚本/` 或独立 `00_内容树索引.md`。
+- **Step 4/5 顶层只读发片总单**：`04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 由 `03_分镜与镜头/`（叠加 `.avw/shot-overrides.json` 临时改写与三态锁定）自动生成，不设逐镜 `.md` 文件；图片与视频直接落在对称三级目录 `04_关键帧生成/<场>/<镜头组>/<镜头>/` 与 `05_视频生成/<场>/<镜头组>/<镜头>/`（尾帧衔接帧放 `05_视频生成/_衔接帧/`），均无 `_媒体/`。
+- **两套正文并存**时报 `content-legacy-and-tree-coexist`，以 `03_分镜与镜头/` 为准；`已迁移/` 只读快照不参与当前检查。
+- 整理与检查命令：`content assemble`（刷新设定总表、自动区块、完整视频提示词预览与 04/05 发片总单）、`content check`（比对内容树／总表／总单一致性）。
 
 ## 3. 继承链 `[AVW 专用]`
 
@@ -73,12 +73,12 @@ Step 7 ← Step 1 + Step 3（只读）
 
 ## 7. 执行与投放表面（Step 6 之后） `[AVW 专用]`
 
-- LibTV adapter：Step 2 锚点上传、Step 4 关键帧节点、Step 5 视频节点与引用边；关键帧须 `libtv approve` 人工通过后才能执行视频生成；结果写 `.libtv/state.json`，媒体下载到使用它的 `_媒体/`（Step 4 关键帧进 `04_图片提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`，Step 5 视频进 `05_视频提示词/场-XXX_<场名>/镜头组-XXX_<组名>/_媒体/`），并对成功保存、拿不到 URL、本地保存失败三种结果自动写 `素材记录/` 与 `素材记录/生成批次/`；`outputs/` 只放 Step 6 成片与粗剪包。边界见 `docs/zh/contributors/libtv-asset-adapter.md` 与 `docs/zh/contributors/adapter-boundaries.md`。
+- LibTV adapter：Step 2 锚点上传、Step 4 关键帧节点、Step 5 视频节点与引用边；关键帧须 `libtv approve` 人工通过后才能执行视频生成；结果写 `.libtv/state.json`，媒体直接下载到对象或对称三级镜头目录（Step 2 进 `02_世界设定/<类别>/<主对象名>/`，Step 4 关键帧进 `04_关键帧生成/<场>/<镜头组>/<镜头>/`，Step 5 视频进 `05_视频生成/<场>/<镜头组>/<镜头>/`，无 `_媒体/`），并对成功保存、拿不到 URL、本地保存失败三种结果自动写 `素材记录/` 与 `素材记录/生成批次/`；`outputs/` 只放 Step 6 成片与粗剪包。边界见 `docs/zh/contributors/libtv-asset-adapter.md` 与 `docs/zh/contributors/adapter-boundaries.md`。
 - **图片审阅与两阶段精修（gpt-image-2 执行链）**：关键帧/锚点首版生成后进入人工审阅——`libtv review <id> --decision direct|refine|regenerate [--feedback]`（直接可用 / 需要精修 / 需要重生成）；决策为 refine 时 `libtv refine <id> --instruction <中文修改指令> [--base first|current]` 基于 GPT Image 2（LibTV 模型 `lib-image-2`）创建精修节点，精修提示词由 CLI 按"只改指定问题点、其余保持不变"模板动态生成；`libtv approve` 通过时 `finalNodeId` 指向最近精修节点（无精修轮则指回首版），关键帧状态置 `final_approved`——精修版由此进入主链，供 Step 5 视频生成引用。`libtv refine` 触发真实生成，CLI 强制显式 `--allow-generation`（对应 [00-project-context.md](./00-project-context.md) §6 额度确认点）。
 - **图片节点影响追溯**：`impact --image <node> --project <path>` 从 `.libtv/state.json` 把某个 LibTV 图片节点（首版 / finalNodeId / 任一精修轮节点）反查到对应关键帧/锚点，列出会受影响的 Step 4/5 源文件作为待复核清单（`reviewCandidates`）；关键词模式 `impact <keyword>` 也输出同镜头下游链待复核候选。
-- **即梦画布执行渠道（`dreamina` / `dreamina-canvas`）**：`platforms.image.default` / `platforms.video.default` 配置为 `dreamina` 时，非桌面通过 `dreamina-canvas` 完成生图、Seedance 全能参考（`m2v`）与首尾帧（`first_last_frame`）生成，经只读报价与用户确认后执行，结果用 `media ingest` 收编进 `_媒体/` 与 `素材记录/`（公开口径见 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`）。
-- 桌面端导演工作台（`apps/desktop/`）：本地 Electron + React 应用，覆盖 Step 1–7 编辑、设定与关键帧/视频选片、粗剪排镜、交付导出与外部智能体集中审阅 `#/review`；所有落盘仍以项目 Markdown 源文件与 `内容/` 为唯一事实源。
-- 素材收编、进度标记、备份与瘦身：`media ingest` 把手动下载的本地文件按当前短标题与递增轮次归档到 `_媒体/` 并写素材记录（来源「导入」、审核「未审」、选用「否」）；`media mark-generated` 支持轻量登记生成进度与积分；`media backup` / `verify-backup` / `restore` 负责媒体与记录离线备份恢复；`media prune` 先 `--dry-run` 再确认删除「已审不可用且未选用」的大文件，删后写「已清理（未本地保留）」而保留元数据与远端地址。镜头组改名不搬动已落盘文件，凭候选冻结目录与组编号前缀仍能定位旧候选。
+- **即梦画布执行渠道（`dreamina` / `dreamina-canvas`）**：`platforms.image.default` / `platforms.video.default` 配置为 `dreamina` 时，非桌面通过 `dreamina-canvas` 完成生图、Seedance 全能参考（`m2v`）与首尾帧（`first_last_frame`）生成，经只读报价与用户确认后执行，结果用 `media ingest` 收编进对应对象/镜头目录与 `素材记录/`（公开口径见 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`）。
+- 桌面端导演工作台（`apps/desktop/`）：本地 Electron + React 应用，覆盖 Step 1–7 编辑、设定与关键帧/视频选片、粗剪排镜、交付导出与外部智能体集中审阅 `#/review`；所有落盘仍以项目 Markdown 源文件与 `03_分镜与镜头/` 为唯一事实源（临时改写与锁定存 `.avw/shot-overrides.json`）。
+- 素材收编、进度标记、备份与瘦身：`media ingest` 把手动下载的本地文件按当前短标题与递增轮次归档到对应对象或对称三级镜头目录并写素材记录（来源「导入」、审核「未审」、选用「否」）；`media mark-generated` 支持轻量登记生成进度与积分；`media backup` / `verify-backup` / `restore` 负责媒体与记录离线备份恢复；`media prune` 先 `--dry-run` 再确认删除「已审不可用且未选用」的大文件，删后写「已清理（未本地保留）」而保留元数据与远端地址。镜头组改名不搬动已落盘文件，凭候选冻结目录与组编号前缀仍能定位旧候选。
 - Obsidian 观看层：`export-obsidian`（增量）/ `verify-obsidian` / `clean-view` / `rebuild-view`；只打开 `_views/obsidian/`；仪表盘展示关键帧/锚点的精修轮数与最近精修节点；`05_素材审阅/` 总览页顶部有「待我审阅 / 新落盘未审」与「改过了需要重看」两个只读快捷队列。
 - MCP：`mcp-context`（只读 JSON，含关键帧/锚点精修轮数）/ `mcp-server`（单项目 stdio，暴露动态刷新只读 resources、prompts、只读 tools，以及受控 `review_push` 推审工具——仅写入 `.avw/review-queue/`，绝不直接编辑步骤源文件）。
 - 这些都是**执行与观看表面**，不反向成为创作事实源。

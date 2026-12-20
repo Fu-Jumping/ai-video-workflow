@@ -102,8 +102,8 @@ export function ContentTree({ summary, documents, selectedDocument, onSelectDocu
         style={collapsed ? undefined : { flexBasis: `${width}px` }}
       >
         <div className="workspace-content-tree__toolbar">
-          <span className="workspace-content-tree__label">内容树</span>
-          <Button variant="ghost" size="icon" onClick={() => setPreference(!collapsed)} aria-expanded={!collapsed} aria-controls={contentId} aria-label={collapsed ? "展开内容树" : "收起内容树"} title={collapsed ? "展开内容树" : "收起内容树"}>
+          <span className="workspace-content-tree__label">分镜与镜头</span>
+          <Button variant="ghost" size="icon" onClick={() => setPreference(!collapsed)} aria-expanded={!collapsed} aria-controls={contentId} aria-label={collapsed ? "展开分镜与镜头" : "收起分镜与镜头"} title={collapsed ? "展开分镜与镜头" : "收起分镜与镜头"}>
             {collapsed ? <ChevronsRight aria-hidden size={15} /> : <ChevronsLeft aria-hidden size={15} />}
           </Button>
         </div>
@@ -126,7 +126,7 @@ export function ContentTree({ summary, documents, selectedDocument, onSelectDocu
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label="调整内容树宽度"
+          aria-label="调整分镜与镜头宽度"
           aria-valuenow={width}
           aria-valuemin={MIN_WIDTH}
           aria-valuemax={MAX_WIDTH}

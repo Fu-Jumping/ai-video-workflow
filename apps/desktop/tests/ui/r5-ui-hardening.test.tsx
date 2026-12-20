@@ -113,7 +113,8 @@ function makeStep4View(overrides: Partial<Step4WorkspaceView> = {}): Step4Worksp
             no: "01",
             segmentNumber: 1,
             moment: "推门瞬间",
-            relPath: "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md",
+            relPath: "04_关键帧生成/00_图片发片提示词总单.md",
+            mediaDirRelPath: "04_关键帧生成/场-001/镜头组-001/镜头-001",
             fileExists: true,
             isCustomAdded: false,
             syncState: "auto",
@@ -188,7 +189,8 @@ function makeStep5View(overrides: Partial<Step5WorkspaceView> = {}): Step5Worksp
         sceneId: "scene-001",
         groupId: "group-001",
         displayName: "雨夜推门",
-        relPath: "05_视频提示词/场-001/镜头组-001/镜头-001.md",
+        relPath: "05_视频生成/00_视频发片提示词总单.md",
+        mediaDirRelPath: "05_视频生成/场-001/镜头组-001/镜头-001",
         fileExists: true,
         keyframeSkipped: false,
         syncState: "auto",
@@ -989,9 +991,9 @@ describe("Round 5 Track B UI 加固回归", () => {
 
     // 左键开始拖拽后折叠并重新展开，后续 mousemove 不得继续改变宽度
     fireEvent.mouseDown(resizer, { clientX: 200, button: 0 });
-    fireEvent.click(screen.getByRole("button", { name: "收起内容树" }));
+    fireEvent.click(screen.getByRole("button", { name: "收起分镜与镜头" }));
     fireEvent.mouseMove(window, { clientX: 340 });
-    fireEvent.click(screen.getByRole("button", { name: "展开内容树" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开分镜与镜头" }));
     expect(screen.getByTestId("content-tree-resizer")).toHaveAttribute("aria-valuenow", initialWidth);
     treeView.unmount();
   });

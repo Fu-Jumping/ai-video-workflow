@@ -75,7 +75,7 @@ describe("阶段一：LibTV 落盘自动写素材记录与生成批次", () => {
       filePath,
       taskId: "task-saved",
       model: "lib-image-2",
-      sourcePath: "04_图片提示词/场-001_云上早市/镜头组-001_清晨邀约/镜头-001-关键帧-01.md"
+      sourcePath: "03_分镜与镜头/场-001_云上早市/镜头组-001_清晨邀约/镜头-001_清晨前的邀请/分镜-01.md"
     });
 
     expect(await exists(path.join(projectRoot, ...mediaRecordPath(identity).split("/")))).toBe(true);
@@ -91,7 +91,8 @@ describe("阶段一：LibTV 落盘自动写素材记录与生成批次", () => {
 
     const reloaded = await readMediaRecord(projectRoot, identity);
     expect(reloaded?.candidates[0]?.sha256).toBe(saved.sha256);
-    expect(reloaded?.identity.mediaDir).toContain("_媒体");
+    expect(reloaded?.identity.mediaDir).toBe("04_关键帧生成/场-001_云上早市/镜头组-001_清晨邀约/镜头-001_清晨前的邀请");
+    expect(reloaded?.identity.mediaDir).not.toContain("_媒体");
   });
 
   test("无地址与本地保存失败也落记录与批次，平台态不被误降级且四态分离", async () => {
@@ -193,10 +194,11 @@ describe("阶段一：小批量 pull 只落选中目标且零生成调用", () =
     for (const item of after!.videos) {
       if (item.shotId !== "shot-002") expect(item.localOutput).toBeUndefined();
     }
-    // 落盘位置走新 _媒体 目录。
+    // 落盘位置走 D64 三级镜头目录（无 _媒体）。
     const locations = await buildLibTvMediaLocations(projectRoot);
     const videoIdentity = videoMediaIdentity("shot-002", locations);
-    expect(mediaOutputDirectory(videoIdentity)).toContain("_媒体");
+    expect(mediaOutputDirectory(videoIdentity)).toBe("05_视频生成/场-001_云上早市/镜头组-001_清晨邀约/镜头-002_云上早市的黑伞");
+    expect(mediaOutputDirectory(videoIdentity)).not.toContain("_媒体");
     const saved = after!.videos.find((item) => item.shotId === "shot-002");
     expect(saved?.localOutput).toBeTruthy();
     expect(await fs.pathExists(saved!.localOutput!)).toBe(true);

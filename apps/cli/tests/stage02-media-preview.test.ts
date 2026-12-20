@@ -40,21 +40,21 @@ async function createContentProject(): Promise<string> {
 async function seedContentScene(projectRoot: string): Promise<void> {
   await writeFile(
     projectRoot,
-    "内容/场-001/00_场总览.md",
+    "03_分镜与镜头/场-001/00_场总览.md",
     "# 场-001 场总览\n\n## 这一场讲什么\n\n雾塔门前。\n\n## 所属镜头组\n\n" +
       renderAutoBlock("场镜头组表", "| a |\n| --- |") +
       "\n"
   );
   await writeFile(
     projectRoot,
-    "内容/场-001/镜头组-001/00_镜头组总览.md",
+    "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
     "# 镜头组-001 镜头组总览\n\n## 这一组讲什么\n\n开场。\n\n## 所属镜头\n\n" +
       renderAutoBlock("组镜头表", "| a |\n| --- |") +
       "\n"
   );
   await writeFile(
     projectRoot,
-    "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+    "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
     [
       "# 镜头 001：雾塔门前",
       "",
@@ -81,7 +81,7 @@ async function seedContentScene(projectRoot: string): Promise<void> {
   );
   await writeFile(
     projectRoot,
-    "内容/场-001/镜头组-001/镜头-001/分镜-01.md",
+    "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
     [
       "# 分镜-01：第 1 段",
       "",
@@ -113,9 +113,9 @@ async function seedContentScene(projectRoot: string): Promise<void> {
   );
 }
 
-const step4Path = "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md";
-const step5Path = "05_视频提示词/场-001/镜头组-001/镜头-001.md";
-const mediaDir = "04_图片提示词/场-001/镜头组-001/_媒体";
+const step4Path = "04_关键帧生成/00_图片发片提示词总单.md";
+const step5Path = "05_视频生成/00_视频发片提示词总单.md";
+const mediaDir = "04_关键帧生成/场-001/镜头组-001/镜头-001";
 
 describe("阶段二：04／05 内嵌媒体预览", () => {
   test("无素材时生成纯文字占位，verify 与 content check 均通过且不产生图片链接", async () => {
@@ -128,19 +128,19 @@ describe("阶段二：04／05 内嵌媒体预览", () => {
     const step4 = await fs.readFile(path.join(projectRoot, step4Path), "utf8");
     const step5 = await fs.readFile(path.join(projectRoot, step5Path), "utf8");
     for (const content of [step4, step5]) {
-      expect(content).toContain("## 媒体预览");
+      expect(content).toContain("#### 媒体预览");
       expect(content).toContain("暂无本地已下载素材");
       expect(content).not.toContain("![");
-      expect(content).toContain("## 可复制提示词");
+      expect(content).toContain("#### 可复制提示词");
     }
-    expect(step4).toContain("## 快速导读");
-    expect(step5).toContain("## 平台执行设置");
+    expect(step4).toContain("#### 快速导读");
+    expect(step5).toContain("#### 平台执行设置");
 
     expect((await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" })).ok).toBe(true);
     expect((await checkContentConsistency(projectRoot)).issues).toEqual([]);
   });
 
-  test("导入素材后预览指向真实文件，二次整理幂等且 _媒体 哨兵逐字节不变", async () => {
+  test("导入素材后预览指向真实文件，二次整理幂等且镜头媒体目录哨兵逐字节不变", async () => {
     const projectRoot = await createContentProject();
     await seedContentScene(projectRoot);
     expect((await assembleContentTree(projectRoot)).ok).toBe(true);

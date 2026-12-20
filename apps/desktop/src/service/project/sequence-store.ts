@@ -918,7 +918,7 @@ export async function buildSequenceTableView(projectRoot: string, snapshot?: Seq
       ok: false,
       error: {
         code: "sequence-not-available",
-        message: "顺序表只支持完整的内容树项目，请先确认项目配置与「内容/」目录有效。",
+        message: "顺序表只支持完整的内容树项目，请先确认项目配置与「03_分镜与镜头/」目录有效。",
       },
     };
   }
@@ -1075,7 +1075,7 @@ export async function validateAgainstTree(
       ok: false,
       error: {
         code: "sequence-not-available",
-        message: "顺序表只支持完整的内容树项目，请先确认项目配置与「内容/」目录有效。",
+        message: "顺序表只支持完整的内容树项目，请先确认项目配置与「03_分镜与镜头/」目录有效。",
       },
     };
   }

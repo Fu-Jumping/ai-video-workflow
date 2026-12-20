@@ -1,7 +1,7 @@
 import fs from "fs-extra";
 import path from "node:path";
 
-import { STEP_DIR_BY_NUMBER } from "./constants.js";
+import { STEP4_PROMPT_SHEET_REL_PATH, STEP5_PROMPT_SHEET_REL_PATH, STEP_DIR_BY_NUMBER } from "./constants.js";
 import { buildContentTree, hasMigrationSnapshot, resolveContentMode, shotSortKey } from "./content-tree.js";
 
 export type ShotGraphStep = 3 | 4 | 5;
@@ -136,8 +136,80 @@ async function walkMarkdownFiles(root: string, current = root): Promise<string[]
   return files.sort();
 }
 
-export async function listStepMarkdownFiles(projectRoot: string, step: ShotGraphStep): Promise<ShotGraphFile[]> {
-  const stepDir = STEP_DIR_BY_NUMBER[step];
+const DISPATCH_START_PATTERN = /^<!--\s*avw:dispatch:start\s+([^>]+?)\s*-->\s*$/u;
+const DISPATCH_END_PATTERN = /^<!--\s*avw:dispatch:end\s*-->\s*$/u;
+
+/**
+ * 解析发片提示词总单（04_关键帧生成/00_图片发片提示词总单.md 或 05_视频生成/00_视频发片提示词总单.md）中的分段条目。
+ *
+ * 每个条目由 `<!-- avw:dispatch:start kind=... scene=... group=... shot=... [keyframe=...] -->` 与
+ * `<!-- avw:dispatch:end -->` 包裹，并返回唯一带锚点的 `relPath`（例如 `...总单.md#shot-001-keyframe-01`）。
+ */
+export async function parseDispatchSheetSections(
+  projectRoot: string,
+  step: 4 | 5
+): Promise<ShotGraphFile[]> {
+  const sheetRelPath = step === 4 ? STEP4_PROMPT_SHEET_REL_PATH : STEP5_PROMPT_SHEET_REL_PATH;
+  const sheetAbsPath = path.join(projectRoot, ...sheetRelPath.split("/"));
+  if (!(await fs.pathExists(sheetAbsPath))) {
+    return [];
+  }
+  const raw = await fs.readFile(sheetAbsPath, "utf8");
+  const normalized = raw.replace(/^\uFEFF/u, "").replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+  const lines = normalized.split("\n");
+  const fileName = path.posix.basename(sheetRelPath);
+  const results: ShotGraphFile[] = [];
+
+  let activeAttrs: Record<string, string> | null = null;
+  let buffer: string[] = [];
+
+  for (const line of lines) {
+    if (activeAttrs === null) {
+      const startMatch = line.match(DISPATCH_START_PATTERN);
+      if (!startMatch) continue;
+      const attrs: Record<string, string> = {};
+      for (const attrMatch of (startMatch[1] ?? "").matchAll(/([a-zA-Z]+)=([^\s>]+)/gu)) {
+        const key = attrMatch[1];
+        const value = attrMatch[2];
+        if (key && value) attrs[key] = value;
+      }
+      activeAttrs = attrs;
+      buffer = [];
+      continue;
+    }
+    if (DISPATCH_END_PATTERN.test(line)) {
+      const shotId = activeAttrs.shot || undefined;
+      const groupId = activeAttrs.group || undefined;
+      const keyframeId = step === 4 ? (activeAttrs.keyframe || undefined) : undefined;
+      const anchor = shotId
+        ? step === 4 && keyframeId
+          ? `#${shotId}-${keyframeId}`
+          : `#${shotId}`
+        : "";
+      results.push({
+        step,
+        relPath: `${sheetRelPath}${anchor}`,
+        fileName,
+        content: buffer.join("\n").replace(/^\n+|\n+$/gu, ""),
+        ...(groupId ? { groupId } : {}),
+        ...(shotId ? { shotId } : {}),
+        ...(keyframeId ? { keyframeId } : {})
+      });
+      activeAttrs = null;
+      buffer = [];
+      continue;
+    }
+    buffer.push(line);
+  }
+
+  return results;
+}
+
+export async function listStepMarkdownFilesFromDir(
+  projectRoot: string,
+  stepDir: string,
+  step: ShotGraphStep
+): Promise<ShotGraphFile[]> {
   const fullStepDir = path.join(projectRoot, stepDir);
   if (!(await fs.pathExists(fullStepDir))) {
     return [];
@@ -168,6 +240,10 @@ export async function listStepMarkdownFiles(projectRoot: string, step: ShotGraph
   );
 }
 
+export async function listStepMarkdownFiles(projectRoot: string, step: ShotGraphStep): Promise<ShotGraphFile[]> {
+  return listStepMarkdownFilesFromDir(projectRoot, STEP_DIR_BY_NUMBER[step], step);
+}
+
 export function resolveProjectMarkdownLink(sourceRelPath: string, rawTarget: string): string | undefined {
   const target = rawTarget.trim().split("#", 1)[0]?.replace(/\\/g, "/");
   if (!target || /^[a-z]+:/iu.test(target) || target.startsWith("/")) {
@@ -195,7 +271,7 @@ export interface ShotGraphBuildOptions {
   groupDescriptions?: Map<string, ShotGraphFile>;
 }
 
-function assembleShotGraph(files: ShotGraphFile[], options: ShotGraphBuildOptions = {}): ShotGraph {
+export function assembleShotGraph(files: ShotGraphFile[], options: ShotGraphBuildOptions = {}): ShotGraph {
   const segmentOverrides = options.segmentOverrides ?? new Map<string, number[]>();
   const groupDescriptions = options.groupDescriptions ?? new Map<string, ShotGraphFile>();
   const byShot = new Map<string, ShotGraphFile[]>();
@@ -281,7 +357,7 @@ function assembleShotGraph(files: ShotGraphFile[], options: ShotGraphBuildOption
  * 1. Step 3 视图由内容树的镜头汇总文件（00_镜头-NNN.md）提供；
  * 2. 分镜序号由分镜文件（分镜-NN.md）推导；
  * 3. 镜头组说明由 00_镜头组总览.md 提供；
- * 4. Step 4／Step 5 读执行文件，保持文件合同（快速导读／中文完整版本／可复制提示词）校验。
+ * 4. Step 4／Step 5 从发片提示词总单（04_关键帧生成/00_图片发片提示词总单.md、05_视频生成/00_视频发片提示词总单.md）解析分段，保持合同校验。
  */
 export function buildContentTreeShotGraph(
   projectRoot: string,
@@ -373,8 +449,8 @@ export async function buildShotGraph(projectRoot: string): Promise<ShotGraph> {
     }
     const extraFiles = [
       ...groupOverviewFiles,
-      ...(await listStepMarkdownFiles(projectRoot, 4)),
-      ...(await listStepMarkdownFiles(projectRoot, 5))
+      ...(await parseDispatchSheetSections(projectRoot, 4)),
+      ...(await parseDispatchSheetSections(projectRoot, 5))
     ];
     return buildContentTreeShotGraph(projectRoot, tree, extraFiles);
   }

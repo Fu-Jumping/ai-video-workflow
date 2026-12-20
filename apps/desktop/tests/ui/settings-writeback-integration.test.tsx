@@ -3,7 +3,7 @@
 // 覆盖同文件父项+多状态+多处下游引用合并为一个 target，以及冲突时原文与草稿保留。
 import "@testing-library/jest-dom/vitest";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -21,8 +21,12 @@ const CHARACTER = "chr-aaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER = "chr-bbbbbbbbbbbbbbbbbbbbbbbb";
 const STATE_A = "sta-aaaaaaaaaaaaaaaaaaaaaaaa";
 const STATE_B = "sta-bbbbbbbbbbbbbbbbbbbbbbbb";
-const ROLE_REL = "02_世界设定/角色设定.md";
-const DOWNSTREAM_REL = "04_图片提示词/沈安-关键帧.md";
+const OVERVIEW_REL = "02_世界设定/00_设定总表.md";
+const ROLE_REL = "02_世界设定/角色/沈安/00_沈安.md";
+const OTHER_ROLE_REL = "02_世界设定/角色/沈安-2/00_沈安-2.md";
+const RENAMED_ROLE_REL = "02_世界设定/角色/沈安改名/00_沈安改名.md";
+const SCENE_REL = "02_世界设定/场景/空场景/00_空场景.md";
+const DOWNSTREAM_REL = "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md";
 
 let projectRoot = "";
 let base = "";
@@ -31,14 +35,28 @@ const token = "token-ui-writeback-integration";
 let calls: Array<[string, string, unknown?]> = [];
 
 const roleDoc = [
-  "# 角色设定", "", "## 沈安",
+  "# 沈安",
   `- ID：${CHARACTER}`, "- 核心身份：小镇修伞匠。", "- 三视图引用：@沈安三视图", "- 基础外观提示词：修伞匠沈安三视图，旧版提示词。",
   `### 状态：工作时`, `- ID：${STATE_A}`, "- 外观特征：浅灰短衫。", "- 关键道具：黄铜钥匙。",
   `### 状态：出门`, `- ID：${STATE_B}`, "- 外观特征：加一件披肩。", "- 关键道具：竹伞。",
-  "", "## 沈安", `- ID：${OTHER}`, "- 核心身份：渡口修伞匠，同名。", "- 三视图引用：@同名乙三视图", "",
+  "",
 ].join("\n");
 
-const downstreamDoc = `# 沈安关键帧\n\n- 关联角色：[@沈安](ref:${CHARACTER}) 与普通同名文本 沈安 互不误伤。\n`;
+const otherRoleDoc = [
+  "# 沈安", `- ID：${OTHER}`, "- 核心身份：渡口修伞匠，同名。", "- 三视图引用：@同名乙三视图", "",
+].join("\n");
+
+const overviewDoc = [
+  "# 世界设定总表", "",
+  "| 类别 | 名称 | 主文档 |",
+  "| --- | --- | --- |",
+  `| 角色 | 沈安 | \`${ROLE_REL}\` |`,
+  `| 角色 | 沈安 | \`${OTHER_ROLE_REL}\` |`,
+  `| 场景 | 空场景 | \`${SCENE_REL}\` |`,
+  "",
+].join("\n");
+
+const downstreamDoc = `# 镜头 001\n\n- 关联角色：[@沈安](ref:${CHARACTER}) 与普通同名文本 沈安 互不误伤。\n`;
 
 /** 只桩读侧证据：写回端点仍全部走真实服务。 */
 function reviewEvidence(): StoryboardReviewView {
@@ -65,9 +83,17 @@ beforeAll(async () => {
   const sandbox = mkdtempSync(path.join(tmpdir(), "avw-ui-writeback-integration-"));
   projectRoot = path.join(sandbox, "写回页面项目");
   await createProject({ targetRoot: sandbox, projectName: "写回页面项目", pack: "official-ai-video", ide: "codex", imagePlatform: "openai", videoPlatform: "seedance" });
-  writeFileSync(path.join(projectRoot, ROLE_REL), roleDoc, "utf8");
-  writeFileSync(path.join(projectRoot, "02_世界设定", "场景设定.md"), "# 场景设定\n", "utf8");
-  writeFileSync(path.join(projectRoot, DOWNSTREAM_REL), downstreamDoc, "utf8");
+  for (const [rel, content] of [
+    [OVERVIEW_REL, overviewDoc],
+    [ROLE_REL, roleDoc],
+    [OTHER_ROLE_REL, otherRoleDoc],
+    [SCENE_REL, "# 空场景\n"],
+    [DOWNSTREAM_REL, downstreamDoc],
+  ] as const) {
+    const abs = path.join(projectRoot, rel);
+    mkdirSync(path.dirname(abs), { recursive: true });
+    writeFileSync(abs, content, "utf8");
+  }
 
   const session = createProjectSession();
   const config: AccessConfig = { token, allowedOrigins: [] };
@@ -81,7 +107,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await new Promise<void>((resolve) => { if (!server.listening) { resolve(); return; } server.closeAllConnections(); server.close(() => resolve()); });
+  await new Promise<void>((resolve) => { if (!server?.listening) { resolve(); return; } server.closeAllConnections(); server.close(() => resolve()); });
   rmSync(path.dirname(projectRoot), { recursive: true, force: true });
 });
 
@@ -139,12 +165,13 @@ describe("Step 2 页面→服务写回集成", () => {
     fireEvent.click(screen.getByTestId("settings-rename-apply-btn"));
     await waitFor(() => expect(dialog).not.toBeInTheDocument(), { timeout: 15000 });
 
-    const roleAfterRename = readFileSync(path.join(projectRoot, ROLE_REL), "utf8");
-    expect(roleAfterRename).toContain("## 沈安改名");
+    const roleAfterRename = readFileSync(path.join(projectRoot, RENAMED_ROLE_REL), "utf8");
+    expect(roleAfterRename).toContain("# 沈安改名");
     expect(roleAfterRename).toContain("- 三视图引用：@沈安改名三视图");
-    expect(roleAfterRename).toContain("## 沈安");
     expect(roleAfterRename).toContain(`- ID：${CHARACTER}`);
-    expect(roleAfterRename).toContain(`- ID：${OTHER}`);
+    const otherAfterRename = readFileSync(path.join(projectRoot, OTHER_ROLE_REL), "utf8");
+    expect(otherAfterRename).toContain("# 沈安");
+    expect(otherAfterRename).toContain(`- ID：${OTHER}`);
     const downstreamAfter = readFileSync(path.join(projectRoot, DOWNSTREAM_REL), "utf8");
     expect(downstreamAfter).toContain(`[@沈安改名](ref:${CHARACTER})`);
     expect(downstreamAfter).toContain("普通同名文本 沈安");
@@ -156,7 +183,7 @@ describe("Step 2 页面→服务写回集成", () => {
     fireEvent.click(await screen.findByTestId(`settings-entry-${CHARACTER}`));
     fireEvent.change(screen.getByLabelText("概述"), { target: { value: "冲突用概述" } });
 
-    const target = path.join(projectRoot, ROLE_REL);
+    const target = path.join(projectRoot, RENAMED_ROLE_REL);
     writeFileSync(target, readFileSync(target, "utf8").replace("改名后的概述", "外部改动：独立证据。"), "utf8");
 
     fireEvent.click(screen.getByTestId("settings-write-formal"));
@@ -176,7 +203,7 @@ describe("Step 2 页面→服务写回集成", () => {
     fireEvent.click(screen.getByTestId("settings-write-formal"));
     await waitFor(() => expect(screen.getByTestId("settings-write-status")).toHaveTextContent("已保存"), { timeout: 15000 });
 
-    const roleDisk = readFileSync(path.join(projectRoot, ROLE_REL), "utf8");
+    const roleDisk = readFileSync(path.join(projectRoot, RENAMED_ROLE_REL), "utf8");
     expect(roleDisk).toContain("- 基础外观提示词：修伞匠沈安三视图，雨夜灯笼新提示词。");
     expect(roleDisk).not.toContain("旧版提示词");
 

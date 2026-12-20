@@ -115,4 +115,4 @@
 - 认证与安全：使用 `auth login` + `auth wait` 官方浏览器授权，不把登录态、明文凭据或绝对路径写进项目目录。
 - 报价硬闸门：任何生成前必须先经只读报价（`node quote` 或 `--run` 退出码 `10`），向用户展示预计积分与上限并获明确同意后才能执行。
 - 跨镜头一致性：Step 2 / Step 4 已选参考图通过 `resource upload` + 挂为画布图片节点后，下游优先以 `--ref node:<id>` 与执行期 `{{node:<id>}}` 引用（跨端复用由项目级画布绑定承接），不把节点 ID 写回创作事实源。
-- 产物入库：等待终态并 `resource download` 后，统一使用 `ai-video-workflow media ingest` 收编进对应步骤的 `_媒体/` 与 `素材记录/`（绝不堆在 `outputs/`），审核与选用仍由人完成。
+- 产物入库：等待终态并 `resource download` 后，统一使用 `ai-video-workflow media ingest` 收编进对应对象或对称三级镜头目录（无 `_媒体/`）与 `素材记录/`（绝不堆在 `outputs/`），审核与选用仍由人完成。

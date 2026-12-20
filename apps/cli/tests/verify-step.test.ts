@@ -22,9 +22,9 @@ afterEach(async () => {
 });
 
 /**
- * 本文件的用例检验的是旧的 03／04／05 目录合同，所以项目必须是「旧格式项目」：
- * 建好之后删掉 project.config.yaml 里的 content 键（缺这个键＝按旧格式读取）。
- * 新格式（内容树）的等价覆盖在 content-tree.test.ts。
+ * 本文件的用例检验的是平铺 03_分镜与镜头／04_关键帧生成／05_视频生成 目录合同的门禁，
+ * 所以把项目切回「缺 content.format_version 的非内容树口径」，并移除 init 生成的总单避免被当作单镜文件校验。
+ * 内容树模式的等价覆盖在 content-tree.test.ts 与 example-verify.test.ts。
  */
 async function dropContentFormatVersion(projectRoot: string): Promise<void> {
   const { parseYaml, stringifyYaml } = await import("../src/lib/yaml.js");
@@ -32,17 +32,23 @@ async function dropContentFormatVersion(projectRoot: string): Promise<void> {
   const parsed = parseYaml<Record<string, unknown>>(await fs.readFile(configPath, "utf8"));
   delete parsed.content;
   await fs.writeFile(configPath, stringifyYaml(parsed), "utf8");
+  await fs.remove(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"));
+  await fs.remove(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"));
 }
 
 /**
- * 旧格式项目在 Step 3 组目录必须有 `00_镜头组说明.md`（quality-gates §Step 3）。
- * init 现在按内容树口径播种（03 只留索引，不再带这份组说明），所以旧格式夹具改回
- * 旧口径时自己补回来：内容取自 pack 模板，与改动前 init 播种的完全一致。
+ * 非内容树项目在 Step 3 组目录需要 `00_镜头组说明.md`。
+ * D64 已退役 `packs/official-ai-video/templates/03_分镜脚本/镜头组说明.md`，夹具直接写入最小组说明。
  */
 async function seedLegacyShotGroupDescription(projectRoot: string): Promise<void> {
   await fs.outputFile(
-    path.join(projectRoot, "03_分镜脚本", shotGroupDir, "00_镜头组说明.md"),
-    await fs.readFile(path.join(repoRoot, "packs", "official-ai-video", "templates", "03_分镜脚本", "镜头组说明.md"), "utf8"),
+    path.join(projectRoot, "03_分镜与镜头", shotGroupDir, "00_镜头组说明.md"),
+    [
+      "# 镜头组 001：测试组",
+      "",
+      "- 镜头组编号：group-001",
+      "- 目标：测试分步验证与提示词门禁。"
+    ].join("\n"),
     "utf8"
   );
 }
@@ -66,7 +72,7 @@ async function createSyncedProject(root: string): Promise<string> {
 
 async function seedStoryboard(projectRoot: string): Promise<void> {
   await fs.writeFile(
-    path.join(projectRoot, "03_分镜脚本", shotGroupDir, "镜头-001.md"),
+    path.join(projectRoot, "03_分镜与镜头", shotGroupDir, "镜头-001.md"),
     [
       "# 镜头 001：雾塔门前",
       "",
@@ -92,15 +98,15 @@ async function seedStoryboard(projectRoot: string): Promise<void> {
       "",
       "## 下游文件",
       "",
-      "- 对应图片提示词：[镜头 001 关键帧 01](../../04_图片提示词/镜头组-001/镜头-001-关键帧-01.md)"
+      "- 对应图片提示词：[镜头 001 关键帧 01](../../04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md)"
     ].join("\n"),
     "utf8"
   );
 }
 
 async function seedKeyframe(projectRoot: string, keyframeBody: string): Promise<void> {
-  await fs.writeFile(
-    path.join(projectRoot, "04_图片提示词", shotGroupDir, "镜头-001-关键帧-01.md"),
+  await fs.outputFile(
+    path.join(projectRoot, "04_关键帧生成", shotGroupDir, "镜头-001-关键帧-01.md"),
     [
       "# 镜头 001 关键帧 01 图片提示词",
       "",
@@ -133,8 +139,8 @@ async function seedKeyframe(projectRoot: string, keyframeBody: string): Promise<
 }
 
 async function seedVideoPrompt(projectRoot: string, negativeLines: string[]): Promise<void> {
-  await fs.writeFile(
-    path.join(projectRoot, "05_视频提示词", shotGroupDir, "镜头-001.md"),
+  await fs.outputFile(
+    path.join(projectRoot, "05_视频生成", shotGroupDir, "镜头-001.md"),
     [
       "# 镜头 001 视频提示词",
       "",
@@ -230,7 +236,7 @@ describe("Step 4 content gates", () => {
     await seedStoryboard(projectRoot);
     await seedKeyframe(projectRoot, "");
 
-    const keyframePath = path.join(projectRoot, "04_图片提示词", shotGroupDir, "镜头-001-关键帧-01.md");
+    const keyframePath = path.join(projectRoot, "04_关键帧生成", shotGroupDir, "镜头-001-关键帧-01.md");
     const content = await fs.readFile(keyframePath, "utf8");
     await fs.writeFile(keyframePath, content.replace("- 画面内容：主体站在雾塔门前。", "- 画面内容：导演意图：表现坚定。"), "utf8");
 

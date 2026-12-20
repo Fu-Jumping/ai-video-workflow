@@ -40,19 +40,18 @@ for (const item of WORKFLOW_STEPS) {
   stepByDirectory.set(item.directory, { step: item.step, label: item.label });
 }
 
-/** 内容树（内容/）的步骤归类：它是步骤三的正文，目录却不在 WORKFLOW_STEPS 里。 */
+/** 内容树（03_分镜与镜头/）的步骤归类：它是步骤三的正文。 */
 const CONTENT_TREE_STEP = 3;
-const CONTENT_TREE_STEP_LABEL = "内容树";
+const CONTENT_TREE_STEP_LABEL = "分镜与镜头";
 
 function normalizeRelPath(value: string): string {
   return value.replace(/\\/g, "/");
 }
 
 /**
- * 内容树（内容/）在影响分析里的检索索引。
+ * 内容树（03_分镜与镜头/）在影响分析里的检索索引。
  *
- * 内容树不在 WORKFLOW_STEPS 里，必须单独纳入检索集，否则改了某个分镜或镜头汇总，
- * 影响分析根本看不见它。旧格式项目返回 null，行为不变。
+ * 在内容树模式下提供精确的 shotId / groupId / storyboardId 映射。旧格式项目返回 null。
  */
 interface ContentTreeIndex {
   /** 项目相对路径，正斜杠。 */
@@ -250,7 +249,11 @@ async function collectFilesContainingAny(
   if (normalizedNeedles.length === 0) {
     return result;
   }
+  const seenScanned = new Set<string>();
   for (const item of WORKFLOW_STEPS) {
+    if (contentTree !== null && item.directory === CONTENT_ROOT_DIRECTORY) {
+      continue;
+    }
     const stepRoot = path.join(projectRoot, item.directory);
     if (!(await fs.pathExists(stepRoot))) {
       continue;
@@ -258,9 +261,10 @@ async function collectFilesContainingAny(
     const relFiles = await walkMarkdownFiles(stepRoot);
     for (const withinStep of relFiles) {
       const relPath = normalizeRelPath(path.posix.join(item.directory, withinStep));
-      if (directPaths.has(relPath)) {
+      if (directPaths.has(relPath) || seenScanned.has(relPath)) {
         continue;
       }
+      seenScanned.add(relPath);
       if (await hasMigrationSnapshot(projectRoot, relPath)) {
         continue;
       }
@@ -272,9 +276,10 @@ async function collectFilesContainingAny(
     }
   }
   for (const relPath of contentTree?.files ?? []) {
-    if (directPaths.has(relPath)) {
+    if (directPaths.has(relPath) || seenScanned.has(relPath)) {
       continue;
     }
+    seenScanned.add(relPath);
     const absPath = path.join(projectRoot, ...relPath.split("/"));
     if (!(await fs.pathExists(absPath))) {
       continue;
@@ -332,6 +337,9 @@ export async function analyzeImpact(projectRoot: string, keyword: string): Promi
   const contentTree = await readContentTreeIndex(projectRoot);
   const matches = new Map<string, ImpactFileHit>();
   for (const item of WORKFLOW_STEPS) {
+    if (contentTree !== null && item.directory === CONTENT_ROOT_DIRECTORY) {
+      continue;
+    }
     const stepRoot = path.join(projectRoot, item.directory);
     if (!(await fs.pathExists(stepRoot))) {
       continue;
@@ -349,7 +357,7 @@ export async function analyzeImpact(projectRoot: string, keyword: string): Promi
       }
     }
   }
-  // 内容树（内容/）是正文唯一事实源，必须一起检索；否则改分镜／镜头汇总会被漏掉。
+  // 内容树（03_分镜与镜头/）是正文唯一事实源，携带精确的镜头与分镜身份。
   for (const relPath of contentTree?.files ?? []) {
     const absPath = path.join(projectRoot, ...relPath.split("/"));
     if (!(await fs.pathExists(absPath))) {
@@ -392,7 +400,7 @@ export async function analyzeImpact(projectRoot: string, keyword: string): Promi
   for (const relPath of tokenFiles) {
     reviewPaths.add(relPath);
     const stepDir = relPath.split("/")[0] ?? "";
-    if (stepDir === CONTENT_ROOT_DIRECTORY || stepDir === "03_分镜脚本") {
+    if (stepDir === CONTENT_ROOT_DIRECTORY) {
       collectShotDownstream(graph, relPath, 3, reviewPaths, contentTree);
     }
   }

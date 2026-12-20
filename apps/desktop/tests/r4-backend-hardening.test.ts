@@ -94,7 +94,7 @@ function makePalettePng(): Buffer {
 }
 
 async function seedExtraShot(projectRoot: string, shotFolder: string, displayName: string, watchOrder: number): Promise<void> {
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", shotFolder);
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", shotFolder);
   await mkdir(shotDir, { recursive: true });
   await writeFile(
     path.join(shotDir, "00_镜头摘要.md"),
@@ -251,7 +251,7 @@ describe("Round 4 后端安全、结构、设定与编解码加固", () => {
     seedShot(fixture.projectRoot);
     await assembleContentTree(fixture.projectRoot, { skipBackup: true });
 
-    const kfDir = path.join(fixture.projectRoot, "04_图片提示词", "场-001", "镜头组-001", "_媒体");
+    const kfDir = path.join(fixture.projectRoot, "04_关键帧生成", "场-001", "镜头组-001", "镜头-001");
     await mkdir(kfDir, { recursive: true });
     const png = buildValidMockPngBuffer(4, 4, [10, 20, 30, 255]);
     const kfFile = "镜头-001_关键帧-01_v001_c01.png";
@@ -259,7 +259,7 @@ describe("Round 4 后端安全、结构、设定与编解码加固", () => {
     const pngSha = createHash("sha256").update(png).digest("hex");
     const now = new Date().toISOString();
     await writeMediaRecord(fixture.projectRoot, {
-      identity: { category: "keyframe", objectId: "镜头-001", purpose: "关键帧-01", mediaDir: "04_图片提示词/场-001/镜头组-001/_媒体" },
+      identity: { category: "keyframe", objectId: "镜头-001", purpose: "关键帧-01", mediaDir: "04_关键帧生成/场-001/镜头组-001/镜头-001" },
       displayName: "关键帧 01",
       source: "generated",
       currentSelection: kfFile,
@@ -268,12 +268,12 @@ describe("Round 4 后端安全、结构、设定与编解码加固", () => {
       updatedAt: now,
     });
 
-    const settingDir = path.join(fixture.projectRoot, "02_世界设定", "_媒体");
+    const settingDir = path.join(fixture.projectRoot, "02_世界设定", "角色", "林舟");
     await mkdir(settingDir, { recursive: true });
     const setFile = "chr-aabbccddeeff001122334455_base_v001_c01.png";
     await writeFile(path.join(settingDir, setFile), png);
     await writeMediaRecord(fixture.projectRoot, {
-      identity: { category: "character", objectId: "chr-aabbccddeeff001122334455", purpose: "base", mediaDir: "02_世界设定/_媒体" },
+      identity: { category: "character", objectId: "chr-aabbccddeeff001122334455", purpose: "base", mediaDir: "02_世界设定/角色/林舟" },
       displayName: "林舟基底",
       source: "generated",
       candidates: [{ version: 1, candidate: 1, fileName: setFile, sha256: pngSha, platformStatus: "completed", downloadStatus: "downloaded", reviewStatus: "unreviewed", selected: false }],
@@ -281,12 +281,12 @@ describe("Round 4 后端安全、结构、设定与编解码加固", () => {
       updatedAt: now,
     });
 
-    const transDir = path.join(fixture.projectRoot, "05_视频提示词", "_衔接帧");
+    const transDir = path.join(fixture.projectRoot, "05_视频生成", "_衔接帧");
     await mkdir(transDir, { recursive: true });
     const transFile = "衔接帧-001_衔接帧_v001_c01.png";
     await writeFile(path.join(transDir, transFile), png);
     await writeMediaRecord(fixture.projectRoot, {
-      identity: { category: "transition", objectId: "衔接帧-001", purpose: "衔接帧", mediaDir: "05_视频提示词/_衔接帧" },
+      identity: { category: "transition", objectId: "衔接帧-001", purpose: "衔接帧", mediaDir: "05_视频生成/_衔接帧" },
       displayName: "衔接帧",
       source: "generated",
       candidates: [{ version: 1, candidate: 1, fileName: transFile, sha256: pngSha, platformStatus: "completed", downloadStatus: "downloaded", reviewStatus: "unreviewed", selected: false }],
@@ -309,7 +309,7 @@ describe("Round 4 后端安全、结构、设定与编解码加固", () => {
     const acceptedFile = "chr-aabbccddeeff001122334455_base_v002_c01.png";
     await writeFile(path.join(settingDir, acceptedFile), png);
     await writeMediaRecord(fixture.projectRoot, {
-      identity: { category: "character", objectId: "chr-aabbccddeeff001122334455", purpose: "base", mediaDir: "02_世界设定/_媒体" },
+      identity: { category: "character", objectId: "chr-aabbccddeeff001122334455", purpose: "base", mediaDir: "02_世界设定/角色/林舟" },
       displayName: "林舟基底",
       source: "generated",
       currentSelection: acceptedFile,
@@ -347,7 +347,7 @@ describe("Round 4 后端安全、结构、设定与编解码加固", () => {
       "utf8",
     );
 
-    const sceneDir = path.join(projectRoot, "内容", "场-001");
+    const sceneDir = path.join(projectRoot, "03_分镜与镜头", "场-001");
     const groupDir = path.join(sceneDir, "镜头组-001");
     await mkdir(groupDir, { recursive: true });
     await writeFile(path.join(sceneDir, "00_场总览.md"), "# 场 001：茶馆\n", "utf8");
@@ -401,7 +401,7 @@ describe("Round 4 后端安全、结构、设定与编解码加固", () => {
     expect(sbNodes[0]!.id).toContain("#");
     expect(sbNodes[0]!.name).toBe("推开木门");
     expect(sbNodes[1]!.name).toBe("扫视屋内");
-    const shotFileEntries = snap.files.filter((f) => f.relPath === "内容/场-001/镜头组-001/镜头-001_推门.md");
+    const shotFileEntries = snap.files.filter((f) => f.relPath === "03_分镜与镜头/场-001/镜头组-001/镜头-001_推门.md");
     expect(shotFileEntries).toHaveLength(1);
 
     const editor = createStructureEditor(projectRoot);
@@ -474,29 +474,46 @@ describe("Round 4 后端安全、结构、设定与编解码加固", () => {
     const stateVar = charEntity.variants.find((v) => v.entityId === state.entityId)!;
     expect(stateVar.overview).toBe("肩膀湿透、发梢滴水");
 
-    await saveStep2SettingEntity(fixture.projectRoot, { entityId: sideChar.entityId, name: "老伙计" });
-    await saveStep2SettingEntity(fixture.projectRoot, { entityId: plainScene.entityId, name: "后廊" });
+    // D64 起 saveStep2SettingEntity 拒绝直接改主实体名称，改走 previewSettingRename + applySettingRename 原子改名
+    await expect(
+      saveStep2SettingEntity(fixture.projectRoot, { entityId: sideChar.entityId, name: "老伙计" }),
+    ).rejects.toThrow(/改名/u);
+    const charRenamePreview = await previewSettingRename(fixture.projectRoot, { entityId: sideChar.entityId, newName: "老伙计" });
+    await applySettingRename(fixture.projectRoot, {
+      previewId: charRenamePreview.previewId,
+      expectedFingerprints: Object.fromEntries(charRenamePreview.files.map((f) => [f.relPath, f.beforeSha256])),
+    });
+    const sceneRenamePreview = await previewSettingRename(fixture.projectRoot, { entityId: plainScene.entityId, newName: "后廊" });
+    await applySettingRename(fixture.projectRoot, {
+      previewId: sceneRenamePreview.previewId,
+      expectedFingerprints: Object.fromEntries(sceneRenamePreview.files.map((f) => [f.relPath, f.beforeSha256])),
+    });
 
-    const charDoc = await readFile(path.join(fixture.projectRoot, "02_世界设定", "角色设定.md"), "utf8");
-    const sceneDoc = await readFile(path.join(fixture.projectRoot, "02_世界设定", "场景设定.md"), "utf8");
+    const charDoc = await readFile(path.join(fixture.projectRoot, "02_世界设定", "角色", "老伙计", "00_老伙计.md"), "utf8");
+    const sceneDoc = await readFile(path.join(fixture.projectRoot, "02_世界设定", "场景", "后廊", "00_后廊.md"), "utf8");
     expect(charDoc).toContain("无（配角不声明三视图）");
     expect(charDoc).not.toContain("@老伙计三视图");
     expect(sceneDoc).toContain("无（通用空间无需独立场景图）");
     expect(sceneDoc).not.toContain("@后廊场景图");
 
     // P2-8: 若存在重复 ID 导致 verifyAllSettingDocsOrThrow 失败，新建设定会回滚磁盘文件
-    const propPath = path.join(fixture.projectRoot, "02_世界设定", "道具设定.md");
+    const propPathA = path.join(fixture.projectRoot, "02_世界设定", "道具", "甲", "00_甲.md");
+    const propPathB = path.join(fixture.projectRoot, "02_世界设定", "道具", "乙", "00_乙.md");
     const dupId = "prop-111111111111111111111111";
-    const badPropContent = `# 道具设定\n\n## 道具：甲\n- ID：${dupId}\n\n## 道具：乙\n- ID：${dupId}\n`;
-    await writeFile(propPath, badPropContent, "utf8");
+    const badPropContentA = `# 甲\n- ID：${dupId}\n`;
+    const badPropContentB = `# 乙\n- ID：${dupId}\n`;
+    await mkdir(path.dirname(propPathA), { recursive: true });
+    await mkdir(path.dirname(propPathB), { recursive: true });
+    await writeFile(propPathA, badPropContentA, "utf8");
+    await writeFile(propPathB, badPropContentB, "utf8");
     await expect(
       createStep2SettingEntity(fixture.projectRoot, { category: "prop", name: "茶壶" }),
     ).rejects.toThrow();
-    expect(await readFile(propPath, "utf8")).toBe(badPropContent);
+    expect(await readFile(propPathA, "utf8")).toBe(badPropContentA);
+    expect(existsSync(path.join(fixture.projectRoot, "02_世界设定", "道具", "茶壶"))).toBe(false);
 
-    // 非 ENOENT 读取失败（如目标路径是不可读取的目录或损坏软链）不得被当作不存在而误删
-    const stylePath = path.join(fixture.projectRoot, "02_世界设定", "风格设定.md");
-    await rm(stylePath, { force: true });
+    // 同名目录已存在或主文档为不可读取目录时，不得误删既有目录
+    const stylePath = path.join(fixture.projectRoot, "02_世界设定", "风格", "水墨", "00_水墨.md");
     await mkdir(stylePath, { recursive: true });
     await expect(
       createStep2SettingEntity(fixture.projectRoot, { category: "style", name: "水墨" }),

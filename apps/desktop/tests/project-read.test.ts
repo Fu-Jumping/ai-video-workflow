@@ -80,7 +80,7 @@ async function expectOpenError(projectPath: string, code: string): Promise<Proje
 
 /** 手写最小内容树：CLI 新建项目只有总表骨架（镜头是创作产物），这里播种 1 场 1 组 1 镜头 1 分镜供读取断言。 */
 function seedContentTree(projectRoot: string): void {
-  const contentDir = path.join(projectRoot, "内容");
+  const contentDir = path.join(projectRoot, "03_分镜与镜头");
   const shotDir = path.join(contentDir, "场-001", "镜头组-001", "镜头-001");
   mkdirSync(shotDir, { recursive: true });
 
@@ -208,9 +208,9 @@ describe("E1 夹具项目（CLI 生成于临时目录）", () => {
 
   it("内容树导航数据与项目文件对得上（场/镜头组/镜头目录逐层核对）", () => {
     const snapshot = fixtureSnapshot as ProjectSnapshot;
-    const contentDir = path.join(fixtureRoot, "内容");
+    const contentDir = path.join(fixtureRoot, "03_分镜与镜头");
 
-    // 场层：导航树里的场与 内容/ 下的场目录一一对应。
+    // 场层：导航树里的场与 03_分镜与镜头/ 下的场目录一一对应。
     const sceneDirs = readdirSync(contentDir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
     expect(snapshot.scenes.length).toBe(sceneDirs.length);
     for (const scene of snapshot.scenes) {
@@ -234,9 +234,10 @@ describe("E1 夹具项目（CLI 生成于临时目录）", () => {
       }
     }
 
-    // 两张总表入口指向真实文件（入口带存在性标志）。
-    expect(snapshot.overviewTables.shotOverview?.exists).toBe(true);
-    expect(snapshot.overviewTables.storyboardOverview?.exists).toBe(true);
+    // 两张总表入口与设定总表入口指向真实文件（入口带存在性标志）。
+    expect(snapshot.overviewTables.shotOverview).toEqual({ relPath: "03_分镜与镜头/00_镜头总表.md", exists: true });
+    expect(snapshot.overviewTables.storyboardOverview).toEqual({ relPath: "03_分镜与镜头/01_分镜总表.md", exists: true });
+    expect(snapshot.settings.overview).toEqual({ relPath: "02_世界设定/00_设定总表.md", exists: true });
     expect(existsSync(path.join(fixtureRoot, snapshot.overviewTables.shotOverview?.relPath ?? "missing"))).toBe(true);
     expect(existsSync(path.join(fixtureRoot, snapshot.overviewTables.storyboardOverview?.relPath ?? "missing"))).toBe(true);
   });
@@ -360,6 +361,8 @@ describe("示例项目只读断言（examples/官方示例-云上早市，只读
     expect(snapshot.media.all.totalAssets).toBe(0);
     expect(snapshot.libtv.available).toBe(false);
     expect(snapshot.pendingProposals).toEqual([]);
+    expect(snapshot.overviewTables.shotOverview).toEqual({ relPath: "03_分镜与镜头/00_镜头总表.md", exists: true });
+    expect(snapshot.settings.overview).toEqual({ relPath: "02_世界设定/00_设定总表.md", exists: true });
     expect(existsSync(path.join(EXAMPLE_PROJECT, snapshot.overviewTables.shotOverview?.relPath ?? "missing"))).toBe(true);
   });
 
@@ -384,7 +387,7 @@ describe("待确认提案扫描（读 .proposal.json；E4 二轮）", () => {
       origin: { userMessage: "压缩开场", agentRestatement: "10 秒改 6 秒" },
       targets: [
         {
-          relPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+          relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
           anchor: { oldText: "- 目标时长：15秒" },
           newText: "- 目标时长：8秒",
           reason: "开场压缩",

@@ -175,21 +175,22 @@ describe("生成全链：授权 → 五阶段 → 下载 → 素材记录 → �
     expect(summary.humanState).toBe("waiting");
     expect(summary.platform).toBe("mock");
     expect(summary.platformTaskId).toMatch(/^mock-gen-/u);
-    expect(summary.relativePath).toBe("outputs/images/镜头-001/关键帧-01/镜头-001_关键帧-01_v001_c01.png");
+    expect(summary.relativePath).toBe("04_关键帧生成/场-001/镜头组-001/镜头-001/镜头-001_关键帧-01_v001_c01.png");
 
-    // 磁盘断言 1：outputs/ 有合法 PNG 二进制媒体文件，sha256 与素材记录一致。
-    const outputRel = `${mediaOutputDirectory(identity)}/${summary.fileName}`;
+    // 磁盘断言 1：就近目录 04_关键帧生成/<场>/<组>/<镜>/ 有合法 PNG 二进制媒体文件，sha256 与素材记录一致。
+    const recordPath = path.join(projectRoot, mediaRecordPath(identity));
+    expect(existsSync(recordPath)).toBe(true);
+    const record = parseMediaRecord(readFileSync(recordPath, "utf8"));
+    expect(record).toBeDefined();
+    expect(record?.identity.mediaDir).toBe("04_关键帧生成/场-001/镜头组-001/镜头-001");
+    const outputRel = `${mediaOutputDirectory(record!.identity)}/${summary.fileName}`;
     const outputPath = path.join(projectRoot, outputRel);
-    expect(outputRel).toBe("outputs/images/镜头-001/关键帧-01/镜头-001_关键帧-01_v001_c01.png");
+    expect(outputRel).toBe("04_关键帧生成/场-001/镜头组-001/镜头-001/镜头-001_关键帧-01_v001_c01.png");
     expect(existsSync(outputPath)).toBe(true);
     const fileBytes = readFileSync(outputPath);
     expect(fileBytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(true);
 
     // 磁盘断言 2：素材记录（CLI 合同）——候选字段、指纹、任务对应、待审核。
-    const recordPath = path.join(projectRoot, mediaRecordPath(identity));
-    expect(existsSync(recordPath)).toBe(true);
-    const record = parseMediaRecord(readFileSync(recordPath, "utf8"));
-    expect(record).toBeDefined();
     const candidate = record?.candidates.at(-1);
     expect(candidate).toMatchObject({
       version: 1,
@@ -251,14 +252,15 @@ describe("生成全链：授权 → 五阶段 → 下载 → 素材记录 → �
     const summary = (finished.result as { ok: true; data: { version: number } }).data;
     expect(summary.version).toBe(2);
 
-    // 旧版文件仍在（不覆盖），新版落 v002。
-    const oldFile = path.join(projectRoot, mediaOutputDirectory(identity), "镜头-001_关键帧-01_v001_c01.png");
-    const newFile = path.join(projectRoot, mediaOutputDirectory(identity), "镜头-001_关键帧-01_v002_c01.png");
-    expect(existsSync(oldFile)).toBe(true);
-    expect(existsSync(newFile)).toBe(true);
-
     // 素材记录两个候选：v1 退出选用，v2 当前选用且待审核。
     const record = parseMediaRecord(readFileSync(path.join(projectRoot, mediaRecordPath(identity)), "utf8"));
+    expect(record?.identity.mediaDir).toBe("04_关键帧生成/场-001/镜头组-001/镜头-001");
+
+    // 旧版文件仍在（不覆盖），新版落 v002。
+    const oldFile = path.join(projectRoot, mediaOutputDirectory(record!.identity), "镜头-001_关键帧-01_v001_c01.png");
+    const newFile = path.join(projectRoot, mediaOutputDirectory(record!.identity), "镜头-001_关键帧-01_v002_c01.png");
+    expect(existsSync(oldFile)).toBe(true);
+    expect(existsSync(newFile)).toBe(true);
     expect(record?.candidates.map((item) => item.version)).toEqual([1, 2]);
     const first = record?.candidates[0];
     const second = record?.candidates[1];
@@ -535,7 +537,7 @@ describe("零网络外呼：生成全链不发起任何真实平台调用", () =
 
   beforeAll(async () => {
     projectRoot = await makeFixture("zero-net");
-    const segPath = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    const segPath = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     writeFileSync(segPath, readFileSync(segPath, "utf8").replace("## 二、本段关键帧", "- 分镜时长：5 秒\n\n## 二、本段关键帧"), "utf8");
     const { assembleContentTree } = await import("ai-video-workflow/lib/content-assemble");
     await assembleContentTree(projectRoot, { skipBackup: true });
@@ -577,11 +579,12 @@ describe("零网络外呼：生成全链不发起任何真实平台调用", () =
     const finished = await waitFinished(manager, submitted.data.id);
     expect(finished.result?.ok).toBe(true);
 
-    // 视频身份走 outputs/video/，文件名不含用途段（CLI mediaFileStem：视频只有对象编号），扩展名 .mp4。
+    // 视频身份落 05_视频生成/<场>/<组>/<镜>/，文件名不含用途段（CLI mediaFileStem：视频只有对象编号），扩展名 .mp4。
     const identity: MediaIdentity = { category: "video", objectId: "镜头-001", purpose: "视频" };
     const record = parseMediaRecord(readFileSync(path.join(projectRoot, mediaRecordPath(identity)), "utf8"));
+    expect(record?.identity.mediaDir).toBe("05_视频生成/场-001/镜头组-001/镜头-001");
     expect(record?.candidates[0]?.fileName).toBe("镜头-001_v001_c01.mp4");
-    expect(existsSync(path.join(projectRoot, mediaOutputDirectory(identity), "镜头-001_v001_c01.mp4"))).toBe(true);
+    expect(existsSync(path.join(projectRoot, mediaOutputDirectory(record!.identity), "镜头-001_v001_c01.mp4"))).toBe(true);
 
     expect(outbound).toEqual([]);
     expect(fetchSpy).not.toHaveBeenCalled();

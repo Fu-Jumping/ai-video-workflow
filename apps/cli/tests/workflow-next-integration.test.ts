@@ -122,9 +122,10 @@ describe("workflow-next Phase 3 cross-module CLI integration", () => {
       expect((parsedConfig["workflow"] as Record<string, unknown>)["profile"]).toBe("agile");
       expect((parsedConfig["workflow"] as Record<string, unknown>)["keyframe_mode"]).toBe("on_demand");
 
-      // 敏捷初始化目录与 2 文件共享工作区校验
-      expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "道具清单.md"))).toBe(true);
-      expect(await fs.pathExists(path.join(projectRoot, "05_视频提示词", "_衔接帧"))).toBe(true);
+      // 敏捷初始化目录与 2 文件共享工作区校验（D64）
+      expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "00_设定总表.md"))).toBe(true);
+      expect(await fs.pathExists(path.join(projectRoot, "02_世界设定", "道具"))).toBe(true);
+      expect(await fs.pathExists(path.join(projectRoot, "05_视频生成", "_衔接帧"))).toBe(true);
       expect(await fs.pathExists(path.join(projectRoot, "06_执行计划", "包装物料"))).toBe(true);
       expect(await fs.pathExists(path.join(projectRoot, "06_执行计划", "03_剪映后期剪辑清单.md"))).toBe(true);
       expect(await fs.pathExists(path.join(projectRoot, "工作记录", "修改提案", "PROPOSAL-0000_模板.md"))).toBe(false);
@@ -155,15 +156,17 @@ describe("workflow-next Phase 3 cross-module CLI integration", () => {
       );
       expect(importResult.code, importResult.stderr).toBe(0);
 
-      // 独立 v001 版本号与目录归属断言
-      const propDirFiles = await fs.readdir(path.join(projectRoot, "02_世界设定", "_媒体", "道具"));
+      // 独立 v001 版本号与目录归属断言（D64 单实体一目录，无 _媒体/ 子目录）
+      const propDirFiles = await fs.readdir(path.join(projectRoot, "02_世界设定", "道具", "老陈_室内"));
+      const teapotDirFiles = await fs.readdir(path.join(projectRoot, "02_世界设定", "道具", "旧茶壶_特写"));
       expect(propDirFiles.some((name) => name.includes("老陈_室内") && name.includes("_v001_c01.png"))).toBe(true);
-      expect(propDirFiles.some((name) => name.includes("旧茶壶_特写") && name.includes("_v001_c01.png"))).toBe(true);
+      expect(teapotDirFiles.some((name) => name.includes("旧茶壶_特写") && name.includes("_v001_c01.png"))).toBe(true);
 
-      const transitionDirFiles = await fs.readdir(path.join(projectRoot, "05_视频提示词", "_衔接帧"));
+      const transitionDirFiles = await fs.readdir(path.join(projectRoot, "05_视频生成", "_衔接帧"));
       expect(transitionDirFiles.some((name) => name.includes("场001尾帧") && name.includes("_v001_c01.png"))).toBe(true);
-      const worldMediaRootFiles = await fs.readdir(path.join(projectRoot, "02_世界设定", "_媒体"));
-      expect(worldMediaRootFiles).not.toContain("衔接帧");
+      const worldRootEntries = await fs.readdir(path.join(projectRoot, "02_世界设定"));
+      expect(worldRootEntries).not.toContain("_媒体");
+      expect(worldRootEntries).not.toContain("衔接帧");
 
       // 验证素材记录中的 active_variants[] 写入与 known_defects 注入
       const recordsDir = path.join(projectRoot, "素材记录");
@@ -227,61 +230,62 @@ describe("workflow-next Phase 3 cross-module CLI integration", () => {
       );
 
       const chenTriviewFile = (
-        await fs.readdir(path.join(projectRoot, "02_世界设定", "_媒体", "角色"))
+        await fs.readdir(path.join(projectRoot, "02_世界设定", "角色", "老陈_鸭舌帽"))
       ).find((name) => name.includes("老陈_鸭舌帽"))!;
       const hallSceneFile = (
-        await fs.readdir(path.join(projectRoot, "02_世界设定", "_媒体", "场景"))
+        await fs.readdir(path.join(projectRoot, "02_世界设定", "场景", "门厅"))
       ).find((name) => name.includes("门厅"))!;
       const chenPropFile = (
-        await fs.readdir(path.join(projectRoot, "02_世界设定", "_媒体", "道具"))
+        await fs.readdir(path.join(projectRoot, "02_世界设定", "道具", "老陈_室内"))
       ).find((name) => name.includes("老陈_室内"))!;
       const forbiddenPropFile = (
-        await fs.readdir(path.join(projectRoot, "02_世界设定", "_媒体", "道具"))
+        await fs.readdir(path.join(projectRoot, "02_世界设定", "道具", "禁用道具_测试"))
       ).find((name) => name.includes("禁用道具_测试"))!;
 
-      await fs.writeFile(
-        path.join(projectRoot, "02_世界设定", "角色设定.md"),
+      await fs.outputFile(
+        path.join(projectRoot, "02_世界设定", "角色", "老陈_鸭舌帽", "00_老陈_鸭舌帽.md"),
         [
-          "# 角色设定",
-          "",
-          "## 老陈_鸭舌帽",
+          "# 老陈_鸭舌帽",
           "- 主角色：是",
           "- 说话方式：东北口音",
-          `- 三视图：[@老陈_鸭舌帽三视图](_媒体/角色/${chenTriviewFile})`,
+          `- 三视图：[@老陈_鸭舌帽三视图](${chenTriviewFile})`,
           ""
         ].join("\n"),
         "utf8"
       );
-      await fs.writeFile(
-        path.join(projectRoot, "02_世界设定", "场景设定.md"),
+      await fs.outputFile(
+        path.join(projectRoot, "02_世界设定", "场景", "门厅", "00_门厅.md"),
         [
-          "# 场景设定",
-          "",
-          "## 门厅",
+          "# 门厅",
           "- 需要场景图：是",
-          `- 场景图：[@门厅场景图](_媒体/场景/${hallSceneFile})`,
+          `- 场景图：[@门厅场景图](${hallSceneFile})`,
           ""
         ].join("\n"),
         "utf8"
       );
-      await fs.writeFile(
-        path.join(projectRoot, "02_世界设定", "道具清单.md"),
+      await fs.outputFile(
+        path.join(projectRoot, "02_世界设定", "道具", "老陈_室内", "00_老陈_室内.md"),
         [
-          "# 道具清单",
-          "",
-          "| 道具 | 标记 | 媒体文件 |",
-          "| --- | --- | --- |",
-          `| 室内茶具 | @老陈_室内道具图 | [图](_媒体/道具/${chenPropFile}) |`,
-          `| 禁用测试道具 | @禁用道具_测试道具图 | [图](_媒体/道具/${forbiddenPropFile}) |`,
+          "# 室内茶具",
+          `- 道具图：[@老陈_室内道具图](${chenPropFile})`,
+          ""
+        ].join("\n"),
+        "utf8"
+      );
+      await fs.outputFile(
+        path.join(projectRoot, "02_世界设定", "道具", "禁用道具_测试", "00_禁用道具_测试.md"),
+        [
+          "# 禁用测试道具",
+          `- 道具图：[@禁用道具_测试道具图](${forbiddenPropFile})`,
           ""
         ].join("\n"),
         "utf8"
       );
 
-      const sceneDir = path.join(projectRoot, "内容", "场-001_门厅", "镜头组-001_初见");
+      const sceneDir = path.join(projectRoot, "03_分镜与镜头", "场-001_门厅", "镜头组-001_初见");
       await fs.ensureDir(sceneDir);
       await fs.writeFile(
-        path.join(projectRoot, "内容", "场-001_门厅", "00_场总览.md"),
+        path.join(projectRoot, "03_分镜与镜头", "场-001_门厅", "00_场总览.md"),
         ["# 场-001：门厅", "", "- 场景：门厅内景", ""].join("\n"),
         "utf8"
       );
@@ -525,10 +529,12 @@ describe("workflow-next Phase 3 cross-module CLI integration", () => {
       const assembleResult = await runCli(["content", "assemble", "--force", "--project", projectRoot], repoRoot);
       expect(assembleResult.code, `${assembleResult.stdout}\n${assembleResult.stderr}`).toBe(0);
 
-      const step5Shot001 = await fs.readFile(
-        path.join(projectRoot, "05_视频提示词", "场-001_门厅", "镜头组-001_初见", "镜头-001.md"),
+      const step5Sheet = await fs.readFile(
+        path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"),
         "utf8"
       );
+      const step5Shot001 =
+        step5Sheet.match(/<!-- avw:dispatch:start [^>]*shot=shot-001 -->[\s\S]*?<!-- avw:dispatch:end -->/u)?.[0] ?? "";
       // 自定义负面约束 + 共同要求排除 + 已知瑕疵透传
       expect(step5Shot001).toContain("禁止出现现代广告牌");
       expect(step5Shot001).toContain("窗外出现电线杆");
@@ -540,11 +546,11 @@ describe("workflow-next Phase 3 cross-module CLI integration", () => {
       expect(step5Shot001).toContain("@老陈_鸭舌帽三视图");
       expect(step5Shot001).toContain("@门厅场景图");
       expect(step5Shot001).toContain("@老陈_室内道具图");
-      expect(step5Shot001).toContain("## 画布执行卡");
+      expect(step5Shot001).toContain("#### 画布执行卡");
       expect(step5Shot001).toContain("{{Mixed 1}}");
 
       // 插镜 007a 排序与无关键帧/无参考图输入方式
-      const shotOverview = await fs.readFile(path.join(projectRoot, "内容", "00_镜头总表.md"), "utf8");
+      const shotOverview = await fs.readFile(path.join(projectRoot, "03_分镜与镜头", "00_镜头总表.md"), "utf8");
       const idx007 = shotOverview.indexOf("镜头-007 |");
       const idx007a = shotOverview.indexOf("镜头-007a");
       const idx008 = shotOverview.indexOf("镜头-008");
@@ -552,10 +558,8 @@ describe("workflow-next Phase 3 cross-module CLI integration", () => {
       expect(idx007a).toBeGreaterThan(idx007);
       expect(idx008).toBeGreaterThan(idx007a);
 
-      const step5Shot007a = await fs.readFile(
-        path.join(projectRoot, "05_视频提示词", "场-001_门厅", "镜头组-001_初见", "镜头-007a.md"),
-        "utf8"
-      );
+      const step5Shot007a =
+        step5Sheet.match(/<!-- avw:dispatch:start [^>]*shot=shot-007a -->[\s\S]*?<!-- avw:dispatch:end -->/u)?.[0] ?? "";
       expect(step5Shot007a).toContain("多图参考直驱 + 文字提示词（无独立关键帧）");
       expect(step5Shot007a).toContain("无额外参考素材");
 
@@ -588,10 +592,10 @@ describe("workflow-next Phase 3 cross-module CLI integration", () => {
       expect(shot001VideoRecord).toContain("审核: 已审可用");
       expect(shot001VideoRecord).toContain("选用: 是");
 
-      // 回写视频进度后刷新内容树，使 00_镜头总表.md 与 05_视频提示词/ 同步
+      // 回写视频进度后刷新内容树，使 00_镜头总表.md 与 05_视频生成/ 总单同步
       const reassembleResult = await runCli(["content", "assemble", "--project", projectRoot], repoRoot);
       expect(reassembleResult.code, `${reassembleResult.stdout}\n${reassembleResult.stderr}`).toBe(0);
-      const updatedShotOverview = await fs.readFile(path.join(projectRoot, "内容", "00_镜头总表.md"), "utf8");
+      const updatedShotOverview = await fs.readFile(path.join(projectRoot, "03_分镜与镜头", "00_镜头总表.md"), "utf8");
       expect(updatedShotOverview).toContain("已选用");
 
       // 7. verify（on_demand 关键帧豁免、https:// 不误报、Prompt Linter 默认 warn 放行）
@@ -662,9 +666,9 @@ describe("workflow-next Phase 3 cross-module CLI integration", () => {
       for (const stepDir of [
         "01_概念策划",
         "02_世界设定",
-        "03_分镜脚本",
-        "04_图片提示词",
-        "05_视频提示词",
+        "03_分镜与镜头",
+        "04_关键帧生成",
+        "05_视频生成",
         "06_执行计划",
         "07_发布物料"
       ]) {

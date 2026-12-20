@@ -75,8 +75,8 @@ async function seedReviewProject(options: {
   );
 
   if (options.withTwoShots) {
-    const groupDir = path.join(projectRoot, "内容", "场-001", "镜头组-001");
-    await fs.outputFile(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), `# 场-001 场总览${nl}`, "utf8");
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), `# 场-001 场总览${nl}`, "utf8");
     await fs.outputFile(path.join(groupDir, "00_镜头组总览.md"), `# 镜头组-001 镜头组总览${nl}`, "utf8");
     for (const [shotNo, order, title, action] of [
       ["001", "1", "清晨开场", "林青推开木门望向街口"],
@@ -149,10 +149,10 @@ async function seedReviewProject(options: {
     if (options.crlf) {
       // 将已生成的正式 Markdown 统一转为 CRLF，模拟 Windows 编辑器保存后的基线
       for (const rel of [
-        "内容/00_镜头总表.md",
-        "内容/01_分镜总表.md",
-        "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
-        "内容/场-001/镜头组-001/镜头-001/分镜-01.md"
+        "03_分镜与镜头/00_镜头总表.md",
+        "03_分镜与镜头/01_分镜总表.md",
+        "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+        "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"
       ]) {
         const abs = path.join(projectRoot, ...rel.split("/"));
         const raw = await fs.readFile(abs, "utf8");
@@ -266,8 +266,8 @@ describe("R1-A1 Review Queue & Concurrency Regressions", () => {
 
   test("A1-03: partial revert in multi-shot content tree refreshes shared derived summaries without 409", async () => {
     const projectRoot = await seedReviewProject({ withTwoShots: true });
-    const shot1SbRel = "内容/场-001/镜头组-001/镜头-001/分镜-01.md";
-    const shot2SbRel = "内容/场-001/镜头组-001/镜头-002/分镜-01.md";
+    const shot1SbRel = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md";
+    const shot2SbRel = "03_分镜与镜头/场-001/镜头组-001/镜头-002/分镜-01.md";
     const shot1SbAbs = path.join(projectRoot, ...shot1SbRel.split("/"));
     const shot2SbAbs = path.join(projectRoot, ...shot2SbRel.split("/"));
 
@@ -290,9 +290,9 @@ describe("R1-A1 Review Queue & Concurrency Regressions", () => {
       title: "双镜同步改稿",
       summary: "修改镜头 001 与 002 并刷新总表"
     });
-    expect(pushed.batch.files.some((f) => f.relPath === "内容/01_分镜总表.md")).toBe(true);
+    expect(pushed.batch.files.some((f) => f.relPath === "03_分镜与镜头/01_分镜总表.md")).toBe(true);
 
-    // 仅撤销镜头 001（包含其分镜与镜头汇总），assembleContentTree 会重写共享的 内容/01_分镜总表.md
+    // 仅撤销镜头 001（包含其分镜与镜头汇总），assembleContentTree 会重写共享的 03_分镜与镜头/01_分镜总表.md
     const shot1Paths = pushed.batch.files
       .filter((f) => f.relPath.includes("镜头-001"))
       .map((f) => f.relPath);
@@ -320,8 +320,8 @@ describe("R1-A1 Review Queue & Concurrency Regressions", () => {
 
   test("A1-03 safety guard: partial revert must NOT bypass review-file-drifted optimistic lock on user-edited mixed files", async () => {
     const projectRoot = await seedReviewProject({ withTwoShots: true });
-    const shot1SbRel = "内容/场-001/镜头组-001/镜头-001/分镜-01.md";
-    const shot1SummaryRel = "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md";
+    const shot1SbRel = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md";
+    const shot1SummaryRel = "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md";
     const shot1SbAbs = path.join(projectRoot, ...shot1SbRel.split("/"));
     const shot1SummaryAbs = path.join(projectRoot, ...shot1SummaryRel.split("/"));
 
@@ -507,7 +507,7 @@ describe("R1-A1 Review Queue & Concurrency Regressions", () => {
     // CRLF 基线下立即可用，不应误报未推审改动
     expect(await diffAgainstReviewBaseline(projectRoot)).toEqual([]);
 
-    const sbRel = "内容/场-001/镜头组-001/镜头-001/分镜-01.md";
+    const sbRel = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md";
     const sbAbs = path.join(projectRoot, ...sbRel.split("/"));
     const original = await fs.readFile(sbAbs, "utf8");
     await fs.writeFile(sbAbs, original.replace("林青推开木门望向街口", "林青转身关紧木门"), "utf8");

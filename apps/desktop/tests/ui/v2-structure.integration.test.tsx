@@ -22,8 +22,8 @@ import type { DesktopBridge } from "../../src/ui/lib/desktop.js";
 import { createHealthCheckFixture, type HealthCheckFixture } from "../helpers/project-fixture.js";
 
 const TOKEN = "v2-ui-token";
-const SHOT_ONE_REL = "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md";
-const SHOT_TWO_REL = "内容/场-001/镜头组-001/镜头-002/00_镜头-002.md";
+const SHOT_ONE_REL = "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md";
+const SHOT_TWO_REL = "03_分镜与镜头/场-001/镜头组-001/镜头-002/00_镜头-002.md";
 /** 生成 / 对话 / 导出 / LibTV 一律不允许经渲染层发出。 */
 const EXTERNAL_ROUTE = /^\/api\/(generate|chat|export|libtv)/u;
 /** 结构编辑相关端点（懒加载断言用）。 */
@@ -58,8 +58,8 @@ function realFetchBridge(baseUrl: string): DesktopBridge {
  * 只改这份测试自建的临时项目，不动共享夹具文件。
  */
 async function seedSecondShot(projectRoot: string): Promise<void> {
-  const firstDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
-  const secondDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-002");
+  const firstDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
+  const secondDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-002");
   await mkdir(secondDir, { recursive: true });
   const shotText = await readFile(path.join(firstDir, "00_镜头-001.md"), "utf8");
   await writeFile(path.join(secondDir, "00_镜头-002.md"), shotText.replace("镜头 001", "镜头 002"), "utf8");

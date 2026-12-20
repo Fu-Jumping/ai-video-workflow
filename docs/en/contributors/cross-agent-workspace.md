@@ -16,7 +16,7 @@ Every newly synced project includes the canonical 2-file shared workspace:
 
 ## Source of Truth
 
-The source of truth is always `project-step-files`: enabled Step Markdown files in the project (plus `内容/` in content-tree v1). Research mode includes Step 0 through Step 7; script mode includes Step 1 through Step 7.
+The source of truth is always `project-step-files`: enabled Step Markdown files in the project (including `02_世界设定/` entity folders and `03_分镜与镜头/`). Research mode includes Step 0 through Step 7; script mode includes Step 1 through Step 7.
 
 Runtime mirrors are adapter surfaces only:
 
@@ -56,7 +56,7 @@ Codex, Cursor, Claude Code, and Trae can receive generated runtime mirrors. Cher
 
 Cherry Studio persona files, global memory, `@cherry/memory`, and `MEMORY_FILE_PATH` are user-owned or host-owned surfaces. The root `.obsidian/` folder is also local UI/config state if a user accidentally opens the project root as a vault. `ai-video-workflow` does not generate or overwrite those host surfaces by default. Project verification skips root `_views/`, root `.obsidian/`, root `SOUL.md`, `USER.md`, case variants, and `memory/` so local host memory and generated view files do not pollute project-level checks.
 
-`sync` writes a project `.gitignore` block for generated and local surfaces: `_views/`, `.avw/`, `**/_媒体/`, `.obsidian/`, `.codex/`, `.cursor/`, `.claude/`, `.trae/`, `00_前期研究/_资料库/*/raw/`, `00_前期研究/_inbox/cookies/`, `SOUL.md`, `USER.md`, case variants, and `memory/`. Codex, Cursor, Claude Code, Trae, Cherry Studio, MCP, and Obsidian should all read `AGENTS.md` and `文档/智能体工作区/`, but only Step files (and `内容/`) are project truth.
+`sync` writes a project `.gitignore` block for generated and local surfaces: `_views/`, `.avw/`, `**/_媒体/` (legacy protection), image/video extensions under `02_世界设定/`, `04_关键帧生成/`, and `05_视频生成/`, `.obsidian/`, `.codex/`, `.cursor/`, `.claude/`, `.trae/`, `00_前期研究/_资料库/*/raw/`, `00_前期研究/_inbox/cookies/`, `SOUL.md`, `USER.md`, case variants, and `memory/`. Codex, Cursor, Claude Code, Trae, Cherry Studio, MCP, and Obsidian should all read `AGENTS.md` and `文档/智能体工作区/`, but only Step files (including `03_分镜与镜头/`) are project truth.
 
 ## Verification
 

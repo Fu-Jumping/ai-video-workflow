@@ -10,12 +10,12 @@ import type {
   StructureSnapshot,
 } from "../../src/ui/lib/workbench-contracts.js";
 
-export const SCENE_REL = "内容/场-001/00_场总览.md";
-export const GROUP_REL = "内容/场-001/镜头组-001/00_镜头组总览.md";
-export const SHOT_REL = "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md";
-export const BOARD_ONE_REL = "内容/场-001/镜头组-001/镜头-001/01_分镜-01.md";
-export const BOARD_TWO_REL = "内容/场-001/镜头组-001/镜头-001/02_分镜-02.md";
-export const SHOT_TWO_REL = "内容/场-001/镜头组-001/镜头-002/00_镜头-002.md";
+export const SCENE_REL = "03_分镜与镜头/场-001/00_场总览.md";
+export const GROUP_REL = "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md";
+export const SHOT_REL = "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md";
+export const BOARD_ONE_REL = "03_分镜与镜头/场-001/镜头组-001/镜头-001/01_分镜-01.md";
+export const BOARD_TWO_REL = "03_分镜与镜头/场-001/镜头组-001/镜头-001/02_分镜-02.md";
+export const SHOT_TWO_REL = "03_分镜与镜头/场-001/镜头组-001/镜头-002/00_镜头-002.md";
 
 export const SCENE_NODE_ID = "scene:场-001";
 export const GROUP_NODE_ID = "group:场-001/镜头组-001";
@@ -213,7 +213,7 @@ export function restoreConflictReceiptFixture(overrides: Partial<StructureReceip
       at: "2026-10-28T09:10:00.000Z",
       status: "conflict",
       files: [{ relPath: SHOT_REL, status: "skipped" }],
-      error: "恢复前文件已被外部修改：内容/场-001/镜头组-001/镜头-001/00_镜头-001.md",
+      error: "恢复前文件已被外部修改：03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
     },
     ...overrides,
   });

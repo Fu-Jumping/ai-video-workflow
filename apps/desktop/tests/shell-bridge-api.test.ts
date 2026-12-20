@@ -34,15 +34,19 @@ const FIXTURE_CONFIG_LINES = [
 
 function seedMinimalProject(projectRoot: string): void {
   writeFileSync(path.join(projectRoot, "project.config.yaml"), FIXTURE_CONFIG_LINES.join("\n"), "utf8");
-  for (const dir of ["01_概念策划", "02_世界设定", "03_分镜脚本", "04_图片提示词", "05_视频提示词", "06_执行计划", "07_发布物料"]) {
+  for (const dir of ["01_概念策划", "02_世界设定", "03_分镜与镜头", "04_关键帧生成", "05_视频生成", "06_执行计划", "07_发布物料"]) {
     mkdirSync(path.join(projectRoot, dir), { recursive: true });
   }
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+  mkdirSync(path.join(projectRoot, "05_视频生成", "_衔接帧"), { recursive: true });
+  writeFileSync(path.join(projectRoot, "02_世界设定", "00_设定总表.md"), "# 设定总表\n", "utf8");
+  writeFileSync(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "# 图片发片提示词总单\n", "utf8");
+  writeFileSync(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "# 视频发片提示词总单\n", "utf8");
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
   mkdirSync(shotDir, { recursive: true });
-  writeFileSync(path.join(projectRoot, "内容", "00_镜头总表.md"), "# 镜头总表\n", "utf8");
-  writeFileSync(path.join(projectRoot, "内容", "01_分镜总表.md"), "# 分镜总表\n", "utf8");
-  writeFileSync(path.join(projectRoot, "内容", "场-001", "00_场总览.md"), "# 场 001 总览\n", "utf8");
-  writeFileSync(path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
+  writeFileSync(path.join(projectRoot, "03_分镜与镜头", "00_镜头总表.md"), "# 镜头总表\n", "utf8");
+  writeFileSync(path.join(projectRoot, "03_分镜与镜头", "01_分镜总表.md"), "# 分镜总表\n", "utf8");
+  writeFileSync(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场 001 总览\n", "utf8");
+  writeFileSync(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001 镜头组总览\n", "utf8");
   writeFileSync(
     path.join(shotDir, "00_镜头-001.md"),
     ["# 镜头 001：桥接夹具镜头", "", "> 所属场与组：场-001 ｜ 镜头组-001", "", "- 目标时长：10秒", ""].join("\n"),

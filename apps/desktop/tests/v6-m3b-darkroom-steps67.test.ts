@@ -74,7 +74,7 @@ describe("V6-M3B 服务端契约：rough_cut 开关、EDL 清单、多视角/瑕
     const { fixture, api } = await startFixtureApi("v6-m3b-step6");
 
     // 写入含后期剪辑标记的镜头文档与 06_执行计划/03_剪映后期剪辑清单.md
-    const shotPath = path.join(fixture.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md");
+    const shotPath = path.join(fixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md");
     const origShot = readFileSync(shotPath, "utf8");
     writeFileSync(
       shotPath,

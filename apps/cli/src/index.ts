@@ -198,7 +198,7 @@ const PROMPT_LINT_SUGGESTIONS: Record<string, string> = {
   "prompt-slot-overload": "精简本镜绑定的 @ 参考素材与关键帧数量，或在 lint.slot_limit 调整上限。",
   "dialogue-coverage-check": "核对 01_概念策划/剧本.md 遗漏台词并补入分镜视频提示词片段后重跑 content assemble。",
   "prompt-body-drift": "核对分镜正文/快速导读与提示词中的方位、席位及出场主要角色是否一致。",
-  "dialect-reminder-check": "在含台词的提示词中补全 02_世界设定/角色设定.md 约定的口音提醒词，或在 lint.dialect_whitelist 添加豁免。"
+  "dialect-reminder-check": "在含台词的提示词中补全 02_世界设定/角色/<角色名>/00_<角色名>.md 约定的口音提醒词，或在 lint.dialect_whitelist 添加豁免。"
 };
 
 function parseWorkflowProfileOption(value: string | undefined): WorkflowProfile | undefined {
@@ -887,7 +887,7 @@ const mediaCommand = program
 
 mediaCommand
   .command("ingest")
-  .description("把手动下载的本地图片或视频按稳定编号收编进项目的 _媒体/ 并写素材记录")
+  .description("把手动下载的本地图片或视频按稳定编号收编进项目的对应实体目录或镜头目录（02_世界设定/、04_关键帧生成/、05_视频生成/）并写素材记录")
   .requiredOption("--project <path>")
   .requiredOption("--target <target>", "目标对象，如 镜头-001/关键帧-01、镜头-001、@阿岚三视图；可重复", collectRepeatedOption)
   .requiredOption("--file <path>", "本地源文件，可重复 2~3 个小批量", collectRepeatedOption)
@@ -916,7 +916,7 @@ mediaCommand
 
 mediaCommand
   .command("import-batch")
-  .description("批量扫描本地图片目录，自动归类并按单资产独立版本入库到 _媒体/，生成图文冲突对账清单")
+  .description("批量扫描本地图片目录，自动归类并按单资产独立版本入库到对应实体目录或衔接帧目录，生成图文冲突对账清单")
   .argument("<dir>", "待批量导入的本地图片目录")
   .requiredOption("--project <path>")
   .option("--category <category>", "auto, character, scene, prop, style, or transition", "auto")
@@ -1069,11 +1069,11 @@ program
 
 const contentCommand = program
   .command("content")
-  .description("Maintain the content tree (内容/) that holds the canonical shot and storyboard text");
+  .description("Maintain the content tree (03_分镜与镜头/) that holds the canonical shot and storyboard text");
 
 contentCommand
   .command("assemble")
-  .description("Refresh the shot overview, storyboard overview, shot summaries and the 04/05 execution files from 内容/")
+  .description("Refresh the overviews (02/03), shot summaries and the 04/05 prompt dispatch sheets from 03_分镜与镜头/")
   .requiredOption("--project <path>")
   .option("--force", "Also overwrite auto blocks that were edited by hand (the old content is backed up first)", false)
   .option("--dry-run", "Only report what would change, do not write anything", false)
@@ -1090,7 +1090,7 @@ contentCommand
 
 contentCommand
   .command("check")
-  .description("Check that the content tree, the overview tables and the 04/05 execution files still agree")
+  .description("Check that 03_分镜与镜头/, the overview tables and the 04/05 prompt dispatch sheets still agree")
   .requiredOption("--project <path>")
   .action((options) => runCliAction(async () => {
     const result = await checkContentConsistency(path.resolve(options.project));

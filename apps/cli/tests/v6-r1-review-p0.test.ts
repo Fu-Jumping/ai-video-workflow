@@ -26,7 +26,7 @@ afterEach(async () => {
 });
 
 async function seedShot(projectRoot: string, sceneNum: string, groupNum: string, shotNum: string): Promise<void> {
-  const sceneDir = path.join(projectRoot, "内容", `场-${sceneNum}`);
+  const sceneDir = path.join(projectRoot, "03_分镜与镜头", `场-${sceneNum}`);
   const groupDir = path.join(sceneDir, `镜头组-${groupNum}`);
   const shotDir = path.join(groupDir, `镜头-${shotNum}`);
   await fs.ensureDir(shotDir);
@@ -150,8 +150,8 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
     const projectRoot = await createIsolatedProject();
     await fs.ensureDir(path.join(projectRoot, "assets", "sub"));
     await fs.writeFile(path.join(projectRoot, "assets", "sub", "keep.txt"), "precious asset", "utf8");
-    await fs.ensureDir(path.join(projectRoot, "04_图片提示词", "_媒体"));
-    await fs.writeFile(path.join(projectRoot, "04_图片提示词", "_媒体", "img.md"), "media note", "utf8");
+    await fs.ensureDir(path.join(projectRoot, "04_关键帧生成", "_媒体"));
+    await fs.writeFile(path.join(projectRoot, "04_关键帧生成", "_媒体", "img.md"), "media note", "utf8");
     await fs.writeFile(path.join(projectRoot, ".env"), "SECRET=keep-me\n", "utf8");
     await fs.ensureDir(path.join(projectRoot, ".git"));
     await fs.writeFile(path.join(projectRoot, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n", "utf8");
@@ -168,10 +168,10 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
       "README.md",
       "assets",
       "assets/sub/keep.txt",
-      "04_图片提示词/_媒体",
-      "04_图片提示词/_媒体/img.md",
-      "内容",
-      "内容/场-001",
+      "04_关键帧生成/_媒体",
+      "04_关键帧生成/_媒体/img.md",
+      "03_分镜与镜头",
+      "03_分镜与镜头/场-001",
       ".avw",
       ".avw/review-baseline/manifest.json",
       ".env",
@@ -195,10 +195,10 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
     expect(await fs.readFile(path.join(projectRoot, "README.md"), "utf8")).toBe(readmeBefore);
     expect(await fs.readFile(path.join(projectRoot, "project.config.yaml"), "utf8")).toBe(configBefore);
     expect(await fs.readFile(path.join(projectRoot, "assets", "sub", "keep.txt"), "utf8")).toBe("precious asset");
-    expect(await fs.readFile(path.join(projectRoot, "04_图片提示词", "_媒体", "img.md"), "utf8")).toBe("media note");
+    expect(await fs.readFile(path.join(projectRoot, "04_关键帧生成", "_媒体", "img.md"), "utf8")).toBe("media note");
     expect(await fs.readFile(path.join(projectRoot, ".env"), "utf8")).toBe("SECRET=keep-me\n");
     expect(await fs.readFile(path.join(projectRoot, ".git", "config"), "utf8")).toContain("repositoryformatversion");
-    expect(await fs.pathExists(path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md"))).toBe(
+    expect(await fs.pathExists(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md"))).toBe(
       true
     );
     expect(
@@ -277,11 +277,11 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
     const insideTargetDir = path.join(projectRoot, "assets", "protected");
     await fs.ensureDir(insideTargetDir);
     await fs.writeFile(path.join(insideTargetDir, "secret.md"), "protected-asset", "utf8");
-    const junctionAbs = path.join(projectRoot, "04_图片提示词", "联接点目录");
+    const junctionAbs = path.join(projectRoot, "04_关键帧生成", "联接点目录");
     await fs.symlink(insideTargetDir, junctionAbs, process.platform === "win32" ? "junction" : "dir");
 
     await expectReviewQueueError(
-      revertReviewFiles(projectRoot, { batchId: UNPUSHED_BATCH_ID, relPaths: ["04_图片提示词/联接点目录/secret.md"] }),
+      revertReviewFiles(projectRoot, { batchId: UNPUSHED_BATCH_ID, relPaths: ["04_关键帧生成/联接点目录/secret.md"] }),
       "non-file-target",
       400
     );
@@ -405,19 +405,19 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
     expect(await fs.readFile(coreAbs, "utf8")).toBe(v2);
   });
 
-  test("5. 单文件撤销 04_图片提示词/05_视频提示词 不触发重拼覆写，磁盘真回到基线 V0 且 __unpushed__ 不复现", async () => {
+  test("5. 单文件撤销 04_关键帧生成/05_视频生成 发片总单不触发重拼覆写，磁盘真回到基线 V0 且 __unpushed__ 不复现", async () => {
     const projectRoot = await createIsolatedProject();
     await initOrReadReviewBaseline(projectRoot);
 
-    const step4Rel = "04_图片提示词/场-001/镜头组-001/镜头-001-关键帧-01.md";
+    const step4Rel = "04_关键帧生成/00_图片发片提示词总单.md";
     const step4Abs = path.join(projectRoot, ...step4Rel.split("/"));
-    const step5Rel = "05_视频提示词/场-001/镜头组-001/镜头-001.md";
+    const step5Rel = "05_视频生成/00_视频发片提示词总单.md";
     const step5Abs = path.join(projectRoot, ...step5Rel.split("/"));
     const step4V0 = await fs.readFile(step4Abs, "utf8");
     const step5V0 = await fs.readFile(step5Abs, "utf8");
 
-    // 先修改上游分镜并重拼，让 04/05 变成与新上游一致的 V1
-    const sbAbs = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    // 先修改上游分镜并重拼，让 04/05 总单变成与新上游一致的 V1
+    const sbAbs = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     await fs.writeFile(
       sbAbs,
       (await fs.readFile(sbAbs, "utf8"))
@@ -429,7 +429,7 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
     const step4V1 = await fs.readFile(step4Abs, "utf8");
     expect(step4V1).not.toBe(step4V0);
 
-    // 仅撤销 04 执行文件（不包含上游 内容/）：严禁调用 assembleContentTree 把 04 盖回 V1
+    // 仅撤销 04 发片总单（不包含上游 03_分镜与镜头/）：严禁调用 assembleContentTree 把 04 盖回 V1
     const rev4 = await revertReviewFiles(projectRoot, {
       batchId: UNPUSHED_BATCH_ID,
       relPaths: [step4Rel]
@@ -441,7 +441,7 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
     const unpushedAfter4 = await detectUnpushedChanges(projectRoot);
     expect(unpushedAfter4?.files.some((f) => f.relPath === step4Rel)).toBe(false);
 
-    // 同样仅撤销 05 执行文件
+    // 同样仅撤销 05 发片总单
     const rev5 = await revertReviewFiles(projectRoot, {
       batchId: UNPUSHED_BATCH_ID,
       relPaths: [step5Rel]
@@ -452,32 +452,32 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
     expect(unpushedAfter5?.files.some((f) => f.relPath === step5Rel)).toBe(false);
   });
 
-  test("6. 撤销某镜头 内容/ 文件时采用非破坏重拼，无关镜头人工精修的 04/05（无哈希标记与哈希漂移）100% 保留", async () => {
+  test("6. 撤销某镜头 03_分镜与镜头/ 文件时采用非破坏重拼，人工精修的 04/05 总单（无哈希标记与哈希漂移）100% 保留", async () => {
     const projectRoot = await createIsolatedProject();
     await initOrReadReviewBaseline(projectRoot);
 
-    // 对无关镜头 002 的 05 做无生成标记人工精修，对 04 做带旧标记但正文已漂移的人工精修
-    const shot2Step5Abs = path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001", "镜头-002.md");
-    const manualStep5Content = `${stripGeneratedFileHash(await fs.readFile(shot2Step5Abs, "utf8"))}\n<!-- 导演手工精修：保留胶片颗粒与缓慢推镜 -->\n`;
-    await fs.writeFile(shot2Step5Abs, manualStep5Content, "utf8");
+    // 对 05 总单做无生成标记人工精修，对 04 总单做带旧标记但正文已漂移的人工精修
+    const step5SheetAbs = path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md");
+    const manualStep5Content = `${stripGeneratedFileHash(await fs.readFile(step5SheetAbs, "utf8"))}\n<!-- 导演手工精修：保留胶片颗粒与缓慢推镜 -->\n`;
+    await fs.writeFile(step5SheetAbs, manualStep5Content, "utf8");
 
-    const shot2Step4Abs = path.join(projectRoot, "04_图片提示词", "场-001", "镜头组-001", "镜头-002-关键帧-01.md");
-    const manualStep4Content = (await fs.readFile(shot2Step4Abs, "utf8")).replace(
+    const step4SheetAbs = path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md");
+    const manualStep4Content = (await fs.readFile(step4SheetAbs, "utf8")).replace(
       "protagonist pushes open wooden door",
       "protagonist slowly opens hand-carved oak door, director manual polish"
     );
-    await fs.writeFile(shot2Step4Abs, manualStep4Content, "utf8");
+    await fs.writeFile(step4SheetAbs, manualStep4Content, "utf8");
 
     // 修改镜头 001 的上游分镜并撤销
-    const shot1SbRel = "内容/场-001/镜头组-001/镜头-001/分镜-01.md";
+    const shot1SbRel = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md";
     const shot1SbAbs = path.join(projectRoot, ...shot1SbRel.split("/"));
     const shot1SbV0 = await fs.readFile(shot1SbAbs, "utf8");
-    const shot1Step5Abs = path.join(projectRoot, "05_视频提示词", "场-001", "镜头组-001", "镜头-001.md");
-    const shot1Step5V0 = await fs.readFile(shot1Step5Abs, "utf8");
+    const shot1SummaryAbs = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md");
+    const shot1SummaryV0 = await fs.readFile(shot1SummaryAbs, "utf8");
 
-    await fs.writeFile(shot1SbAbs, shot1SbV0.replace("中景。", "大特写。"), "utf8");
+    await fs.writeFile(shot1SbAbs, shot1SbV0.replaceAll("中景", "大特写"), "utf8");
     await assembleContentTree(projectRoot, { force: false });
-    expect(await fs.readFile(shot1Step5Abs, "utf8")).not.toBe(shot1Step5V0);
+    expect(await fs.readFile(shot1SummaryAbs, "utf8")).not.toBe(shot1SummaryV0);
 
     const reverted = await revertReviewFiles(projectRoot, {
       batchId: UNPUSHED_BATCH_ID,
@@ -485,21 +485,21 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
     });
     expect(reverted.reassembled).toBe(true);
     expect(await fs.readFile(shot1SbAbs, "utf8")).toBe(shot1SbV0);
-    expect(await fs.readFile(shot1Step5Abs, "utf8")).toBe(shot1Step5V0);
+    expect(await fs.readFile(shot1SummaryAbs, "utf8")).toBe(shot1SummaryV0);
 
-    // 无关镜头 002 的两份人工精修必须 100% 完好存活
-    expect(await fs.readFile(shot2Step5Abs, "utf8")).toBe(manualStep5Content);
-    expect(await fs.readFile(shot2Step4Abs, "utf8")).toBe(manualStep4Content);
+    // 人工精修的 04/05 总单必须 100% 完好存活
+    expect(await fs.readFile(step5SheetAbs, "utf8")).toBe(manualStep5Content);
+    expect(await fs.readFile(step4SheetAbs, "utf8")).toBe(manualStep4Content);
   });
 
-  test("7. 撤销新建场次 内容/场-099/... 后清理残留空目录，无僵尸 00_场总览.md 再生，也不污染 00_镜头总表.md", async () => {
+  test("7. 撤销新建场次 03_分镜与镜头/场-099/... 后清理残留空目录，无僵尸 00_场总览.md 再生，也不污染 00_镜头总表.md", async () => {
     const projectRoot = await createIsolatedProject();
     await initOrReadReviewBaseline(projectRoot);
-    const shotOverviewAbs = path.join(projectRoot, "内容", "00_镜头总表.md");
+    const shotOverviewAbs = path.join(projectRoot, "03_分镜与镜头", "00_镜头总表.md");
     const shotOverviewV0 = await fs.readFile(shotOverviewAbs, "utf8");
 
     // 7a. 未运行 assemble 时直接新建场-099 下的单分镜并撤销
-    const newSbRel = "内容/场-099/镜头组-001/镜头-099/分镜-01.md";
+    const newSbRel = "03_分镜与镜头/场-099/镜头组-001/镜头-099/分镜-01.md";
     const newSbAbs = path.join(projectRoot, ...newSbRel.split("/"));
     await fs.ensureDir(path.dirname(newSbAbs));
     await fs.writeFile(newSbAbs, "# 分镜-01：临时新建场次\n", "utf8");
@@ -509,11 +509,11 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
       relPaths: [newSbRel]
     });
     expect(revSingle.reassembled).toBe(true);
-    expect(await fs.pathExists(path.join(projectRoot, "内容", "场-099"))).toBe(false);
-    expect(await fs.pathExists(path.join(projectRoot, "内容", "场-099", "00_场总览.md"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "03_分镜与镜头", "场-099"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "03_分镜与镜头", "场-099", "00_场总览.md"))).toBe(false);
     expect(await fs.readFile(shotOverviewAbs, "utf8")).toBe(shotOverviewV0);
-    // 顶层 内容/ 目录绝不可被误删
-    expect(await fs.pathExists(path.join(projectRoot, "内容"))).toBe(true);
+    // 顶层 03_分镜与镜头/ 目录绝不可被误删
+    expect(await fs.pathExists(path.join(projectRoot, "03_分镜与镜头"))).toBe(true);
 
     // 7b. 新建完整场-099 并重拼、推送批次，随后整批撤销：空目录全部清理，00_镜头总表无污染
     await seedShot(projectRoot, "099", "001", "099");
@@ -530,12 +530,12 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
       relPaths: pushed.batch.files.map((f) => f.relPath)
     });
     expect(revBatch.reassembled).toBe(true);
-    expect(await fs.pathExists(path.join(projectRoot, "内容", "场-099"))).toBe(false);
-    expect(await fs.pathExists(path.join(projectRoot, "04_图片提示词", "场-099"))).toBe(false);
-    expect(await fs.pathExists(path.join(projectRoot, "05_视频提示词", "场-099"))).toBe(false);
-    expect(await fs.pathExists(path.join(projectRoot, "内容"))).toBe(true);
-    expect(await fs.pathExists(path.join(projectRoot, "04_图片提示词"))).toBe(true);
-    expect(await fs.pathExists(path.join(projectRoot, "05_视频提示词"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "03_分镜与镜头", "场-099"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "04_关键帧生成", "场-099"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "05_视频生成", "场-099"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, "03_分镜与镜头"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "04_关键帧生成"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "05_视频生成"))).toBe(true);
     expect(await fs.readFile(shotOverviewAbs, "utf8")).not.toContain("场-099");
     expect(await fs.readFile(shotOverviewAbs, "utf8")).not.toContain("镜头-099");
     expect(await diffAgainstReviewBaseline(projectRoot)).toEqual([]);

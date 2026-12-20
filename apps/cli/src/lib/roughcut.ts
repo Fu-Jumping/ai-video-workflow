@@ -64,7 +64,7 @@ export interface RoughCutRow {
    * 选用的素材记录身份（运行时携带，不写入顺序表）。
    *
    * 已下载文件的取径口径以记录身份为唯一标准（与素材记录自检同源）：
-   * 文件放在 outputs/video/<记录对象编号>/ 下，不按镜头内部编号另找一路径。
+   * 文件优先按候选冻结目录（新项目为 05_视频生成/<场>/<组>/<镜>/）定位，旧记录回退到 outputs/video/<记录对象编号>/。
    */
   videoIdentity: MediaIdentity | null;
   /** 选用状态：accepted=已审可用；unreviewed=未审试用；missing=缺素材（含已审不可用）。 */

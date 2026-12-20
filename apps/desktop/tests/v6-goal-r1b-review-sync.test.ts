@@ -75,7 +75,7 @@ function sha256(text: string): string {
 }
 
 function seedShot(projectRoot: string, shotNumber: string, extraManual = ""): void {
-  const shotDir = path.join(projectRoot, "内容", "场-001", "镜头组-001", `镜头-${shotNumber}`);
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", `镜头-${shotNumber}`);
   mkdirSync(shotDir, { recursive: true });
   writeFileSync(
     path.join(shotDir, `00_镜头-${shotNumber}.md`),
@@ -233,7 +233,7 @@ describe("R1-B 外部审阅基线同步、批注与速览回归", () => {
     expect(reverted.ok).toBe(true);
     expect(readFileSync(path.join(projectRoot, "01_概念策划", "剧本.md"), "utf8")).toContain("导演在桌面端写下的重要剧情");
     expect(readFileSync(path.join(projectRoot, "project.config.yaml"), "utf8")).toContain("9:16");
-    expect(readFileSync(path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"), "utf8")).toContain("雨夜重逢（桌面保存）");
+    expect(readFileSync(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md"), "utf8")).toContain("雨夜重逢（桌面保存）");
     expect(readFileSync(path.join(projectRoot, "07_发布物料", "01_标题.md"), "utf8")).toContain("桌面端保存的抖音标题");
 
     // 7. 若某文件正处于显式待审外部批次中，桌面端 syncBaselineAfterDesktopWrite 跳过该文件，不破坏外部批次基线
@@ -288,9 +288,9 @@ describe("R1-B 外部审阅基线同步、批注与速览回归", () => {
 
     // 1. 外部 AI 新增镜头 003（未手动点刷新）+ 编辑镜头组总览 + 编辑 00_镜头-001 手工块 + 删除镜头 002 + 新增未整理镜头 004
     seedShot(env.projectRoot, "003", "第三镜专属手工整镜说明。");
-    const groupOverviewAbs = path.join(env.projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md");
+    const groupOverviewAbs = path.join(env.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md");
     writeFileSync(groupOverviewAbs, "# 镜头组-001 镜头组总览\n\n- 组内氛围：冷雨霓虹强化版\n", "utf8");
-    const shot1SummaryAbs = path.join(env.projectRoot, "内容", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md");
+    const shot1SummaryAbs = path.join(env.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "00_镜头-001.md");
     writeFileSync(
       shot1SummaryAbs,
       readFileSync(shot1SummaryAbs, "utf8")
@@ -298,11 +298,11 @@ describe("R1-B 外部审阅基线同步、批注与速览回归", () => {
         .replace("镜头 001 手工整镜介绍内容。", "镜头 001 更新后的独特手工整镜说明。"),
       "utf8",
     );
-    rmTree(path.join(env.projectRoot, "内容", "场-001", "镜头组-001", "镜头-002"));
+    rmTree(path.join(env.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-002"));
     await assembleContentTree(env.projectRoot, { force: true, skipBackup: true });
 
     // 未整理镜头 004（仅有 分镜-01.md，无 00_镜头-004.md）
-    const shot4Dir = path.join(env.projectRoot, "内容", "场-001", "镜头组-001", "镜头-004");
+    const shot4Dir = path.join(env.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-004");
     mkdirSync(shot4Dir, { recursive: true });
     writeFileSync(
       path.join(shot4Dir, "分镜-01.md"),
@@ -538,7 +538,7 @@ describe("R1-B 外部审阅基线同步、批注与速览回归", () => {
     const headers = { authorization: `Bearer ${env.token}`, "content-type": "application/json" };
     const store = await createFileProposalStore(env.projectRoot);
 
-    const shot1Rel = "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md";
+    const shot1Rel = "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md";
     const shot1Disk = readFileSync(path.join(env.projectRoot, shot1Rel), "utf8");
 
     // 创建 3 条提案：1) 已采用写入；2) 已写入后撤回；3) 直接拒绝
@@ -636,7 +636,7 @@ describe("R1-B 外部审阅基线同步、批注与速览回归", () => {
     expect(pub03Prose?.lines?.some((l) => l.touched === true)).toBe(true);
 
     // 加固 6: 未整理草稿回退读盘严禁读取隐藏文件（如 .env / .secret.md）或非允许文本后缀（如 .bin），仅放行合法文本草稿
-    const hiddenShotDir = path.join(env.projectRoot, "内容", "场-001", "镜头组-001", "镜头-009");
+    const hiddenShotDir = path.join(env.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-009");
     mkdirSync(hiddenShotDir, { recursive: true });
     writeFileSync(path.join(hiddenShotDir, ".env"), "HIDDEN_ENV_VALUE=must-not-leak\n", "utf8");
     writeFileSync(path.join(hiddenShotDir, ".secret.md"), "# 隐藏文档\n\nHIDDEN_MD_SECRET\n", "utf8");
@@ -653,7 +653,7 @@ describe("R1-B 外部审阅基线同步、批注与速览回归", () => {
       status: "pending",
       files: [
         {
-          relPath: "内容/场-001/镜头组-001/镜头-009/.env",
+          relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-009/.env",
           changeType: "added",
           afterSha256: sha256("HIDDEN_ENV_VALUE=must-not-leak\n"),
           addedLines: 1,
@@ -662,7 +662,7 @@ describe("R1-B 外部审阅基线同步、批注与速览回归", () => {
           summary: "隐藏 env",
         },
         {
-          relPath: "内容/场-001/镜头组-001/镜头-009/.secret.md",
+          relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-009/.secret.md",
           changeType: "added",
           afterSha256: sha256("# 隐藏文档\n\nHIDDEN_MD_SECRET\n"),
           addedLines: 2,
@@ -671,7 +671,7 @@ describe("R1-B 外部审阅基线同步、批注与速览回归", () => {
           summary: "隐藏 md",
         },
         {
-          relPath: "内容/场-001/镜头组-001/镜头-009/payload.bin",
+          relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-009/payload.bin",
           changeType: "added",
           afterSha256: sha256("RAW_BINARY_MUST_NOT_LEAK\n"),
           addedLines: 1,
@@ -680,7 +680,7 @@ describe("R1-B 外部审阅基线同步、批注与速览回归", () => {
           summary: "非文本后缀",
         },
         {
-          relPath: "内容/场-001/镜头组-001/镜头-009/分镜-01.md",
+          relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-009/分镜-01.md",
           changeType: "added",
           afterSha256: sha256("# 分镜-01\n\n- 画面与动作：合法未整理草稿可见内容。\n"),
           addedLines: 3,

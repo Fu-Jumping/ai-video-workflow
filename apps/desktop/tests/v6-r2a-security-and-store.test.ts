@@ -170,9 +170,9 @@ describe("F-P1-42 · document-content 与 settings/propose 符号链接任意文
     expect(proposeOutside.json.error?.code).toBe("setting-propose-failed");
 
     // 合法正式文档仍正常读取
-    const validDoc = await api("GET", `/api/project/document-content?relPath=${encodeURIComponent("02_世界设定/角色设定.md")}`);
+    const validDoc = await api("GET", `/api/project/document-content?relPath=${encodeURIComponent("02_世界设定/00_设定总表.md")}`);
     expect(validDoc.json.ok).toBe(true);
-    expect(validDoc.json.data.content).toContain("角色");
+    expect(validDoc.json.data.content).toContain("设定总表");
   });
 });
 
@@ -388,18 +388,25 @@ describe("F-P1-52 · 并发写锁与设置读写竞态保护", () => {
   it("authorizeExternalRef 与 PUT /api/project/generation-config 并发不丢更新", async () => {
     const fx = await createHealthCheckFixture("v6-r2a-lock");
     fixtures.push(fx);
-    const charPath = path.join(fx.projectRoot, "02_世界设定", "角色设定.md");
+    const charADir = path.join(fx.projectRoot, "02_世界设定", "角色", "甲");
+    const charBDir = path.join(fx.projectRoot, "02_世界设定", "角色", "乙");
+    await mkdir(charADir, { recursive: true });
+    await mkdir(charBDir, { recursive: true });
     await writeFile(
-      charPath,
+      path.join(charADir, "00_甲.md"),
       [
-        "# 角色设定",
-        "",
-        "## 甲",
+        "# 甲",
         "- ID：chr-aaaaaaaaaaaaaaaaaaaaaaaa",
         "- 主角色：是",
         "- 三视图引用：@甲三视图",
         "",
-        "## 乙",
+      ].join("\n"),
+      "utf8",
+    );
+    await writeFile(
+      path.join(charBDir, "00_乙.md"),
+      [
+        "# 乙",
         "- ID：chr-bbbbbbbbbbbbbbbbbbbbbbbb",
         "- 主角色：否",
         "- 三视图引用：@乙三视图",

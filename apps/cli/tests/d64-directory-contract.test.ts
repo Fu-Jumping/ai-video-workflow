@@ -1,0 +1,614 @@
+import { execFile } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import fs from "fs-extra";
+import { afterEach, describe, expect, test } from "vitest";
+
+import { generatedLocalSurfaceIgnoreBlock } from "../src/lib/agent-workspace.js";
+import { assembleContentTree } from "../src/lib/content-assemble.js";
+import { createProject } from "../src/lib/init.js";
+import { discoverAnchorAssets } from "../src/lib/libtv/assets.js";
+import { deriveProcessMediaDirectory } from "../src/lib/media-records.js";
+import { exportObsidianVault } from "../src/lib/obsidian/export.js";
+import { workflowVaultPath } from "../src/lib/obsidian/markdown.js";
+import { scanProjectForObsidian } from "../src/lib/obsidian/scan.js";
+import { verifyObsidianVault } from "../src/lib/obsidian/verify.js";
+import { listStep2SettingDocuments, parseSettingDocument } from "../src/lib/setting-models.js";
+import { verifyProject } from "../src/lib/verify.js";
+
+const execFileAsync = promisify(execFile);
+const tempRoots: string[] = [];
+
+const MINIMAL_PNG = Buffer.from(
+  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+  "hex"
+);
+
+afterEach(async () => {
+  await Promise.all(tempRoots.splice(0).map((dir) => fs.remove(dir)));
+});
+
+async function makeTempRoot(prefix: string): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  tempRoots.push(dir);
+  return dir;
+}
+
+async function seedD64Project(options: { keyframeMode?: "all" | "on_demand" | "skip"; name?: string } = {}): Promise<string> {
+  const targetRoot = await makeTempRoot("avw-d64-");
+  const projectRoot = await createProject({
+    targetRoot,
+    projectName: options.name ?? "d64-contract-demo",
+    pack: "official-ai-video",
+    ide: "codex",
+    imagePlatform: "openai",
+    videoPlatform: "seedance",
+    startFrom: "script",
+    keyframeMode: options.keyframeMode ?? "all"
+  });
+
+  // Step 2: 4 categories with H1 single-entity folders + same-folder images (no _媒体/)
+  await fs.outputFile(
+    path.join(projectRoot, "02_世界设定", "角色", "林青", "00_林青.md"),
+    [
+      "# 林青",
+      "",
+      "- ID：chr-000000000000000000000001",
+      "- 主角色：是",
+      "- 三视图引用：@林青三视图",
+      "",
+      "## 外观特征",
+      "",
+      "- 服装：深灰棉布外套",
+      "",
+      "## 状态：雨夜",
+      "",
+      "- ID：sta-000000000000000000000011",
+      "- 外观变化：肩部微湿，手持折伞"
+    ].join("\n"),
+    "utf8"
+  );
+  await fs.writeFile(path.join(projectRoot, "02_世界设定", "角色", "林青", "林青三视图.png"), MINIMAL_PNG);
+
+  await fs.outputFile(
+    path.join(projectRoot, "02_世界设定", "场景", "早市", "00_早市.md"),
+    [
+      "# 早市",
+      "",
+      "- ID：scn-000000000000000000000002",
+      "- 需要场景图：是",
+      "- 场景图引用：@早市场景图",
+      "",
+      "## 角度：巷口平视",
+      "",
+      "- ID：ang-000000000000000000000021",
+      "- 机位说明：清晨巷口平视向内延伸"
+    ].join("\n"),
+    "utf8"
+  );
+  await fs.writeFile(path.join(projectRoot, "02_世界设定", "场景", "早市", "早市场景图.png"), MINIMAL_PNG);
+
+  await fs.outputFile(
+    path.join(projectRoot, "02_世界设定", "道具", "青瓷茶壶", "00_青瓷茶壶.md"),
+    [
+      "# 青瓷茶壶",
+      "",
+      "- ID：prop-000000000000000000000003",
+      "- 道具图引用：@青瓷茶壶道具图"
+    ].join("\n"),
+    "utf8"
+  );
+  await fs.writeFile(path.join(projectRoot, "02_世界设定", "道具", "青瓷茶壶", "青瓷茶壶道具图.png"), MINIMAL_PNG);
+
+  await fs.outputFile(
+    path.join(projectRoot, "02_世界设定", "风格", "写实纪实", "00_写实纪实.md"),
+    [
+      "# 写实纪实",
+      "",
+      "- ID：sty-000000000000000000000004",
+      "- 风格图引用：@写实纪实风格图"
+    ].join("\n"),
+    "utf8"
+  );
+  await fs.writeFile(path.join(projectRoot, "02_世界设定", "风格", "写实纪实", "写实纪实风格图.png"), MINIMAL_PNG);
+
+  // Step 3: 03_分镜与镜头/ with titled 3-level hierarchy
+  const sceneDirName = "场-001_晨光早市";
+  const groupDirName = "镜头组-001_开摊";
+  const shotDirName = "镜头-001_推门见光";
+  const shotDir = path.join(projectRoot, "03_分镜与镜头", sceneDirName, groupDirName, shotDirName);
+  await fs.outputFile(
+    path.join(projectRoot, "03_分镜与镜头", sceneDirName, "00_场总览.md"),
+    "# 场-001：晨光早市\n\n<!-- avw:auto:start name=场镜头组表 -->\n<!-- avw:auto:end name=场镜头组表 -->\n",
+    "utf8"
+  );
+  await fs.outputFile(
+    path.join(projectRoot, "03_分镜与镜头", sceneDirName, groupDirName, "00_镜头组总览.md"),
+    "# 镜头组-001：开摊\n\n<!-- avw:auto:start name=组镜头表 -->\n<!-- avw:auto:end name=组镜头表 -->\n",
+    "utf8"
+  );
+  await fs.outputFile(
+    path.join(shotDir, `00_${shotDirName}.md`),
+    [
+      "# 镜头 001：推门见光",
+      "",
+      "- 观看顺序：1",
+      "- 目标时长：10 秒",
+      "",
+      "## 一、分镜速览",
+      "",
+      "<!-- avw:auto:start name=分镜速览 -->",
+      "<!-- avw:auto:end name=分镜速览 -->",
+      "",
+      "## 二、图片提示词",
+      "",
+      "<!-- avw:auto:start name=图片提示词 -->",
+      "<!-- avw:auto:end name=图片提示词 -->",
+      "",
+      "## 三、完整视频提示词",
+      "",
+      "<!-- avw:manual:start name=视频提示词前段 -->",
+      "写实电影质感，使用 @林青三视图 与 @早市场景图。",
+      "<!-- avw:manual:end name=视频提示词前段 -->",
+      "",
+      "<!-- avw:auto:start name=镜头段拼装 -->",
+      "<!-- avw:auto:end name=镜头段拼装 -->",
+      "",
+      "<!-- avw:manual:start name=视频提示词后段 -->",
+      "自然晨光收尾，无配乐、无字幕。",
+      "<!-- avw:manual:end name=视频提示词后段 -->",
+      "",
+      "### 完整视频提示词预览（自动生成）",
+      "",
+      "<!-- avw:auto:start name=完整视频提示词预览 -->",
+      "<!-- avw:auto:end name=完整视频提示词预览 -->"
+    ].join("\n"),
+    "utf8"
+  );
+
+  const hasKeyframes = options.keyframeMode !== "skip";
+  await fs.outputFile(
+    path.join(shotDir, "分镜-01.md"),
+    [
+      "# 分镜-01：推门入市",
+      "",
+      "## 一、本段正文（画面与动作）",
+      "",
+      "- **景别与视角**：中景，平视。",
+      "- **画面与动作**：林青在早市摊前推开木门。",
+      "- **分镜时长**：5 秒",
+      "",
+      "## 二、本段关键帧",
+      "",
+      ...(hasKeyframes
+        ? [
+            "#### 关键帧 01",
+            "",
+            "- 对应分镜：分镜 1",
+            "- 关键时刻：门刚推开半扇",
+            "",
+            "```text",
+            "@林青三视图，@早市场景图，林青推开木门半扇，清晨暖光。避免：现代广告牌。",
+            "```"
+          ]
+        : ["无。"]),
+      "",
+      "## 三、视频提示词片段",
+      "",
+      "```text",
+      "镜头1：中景跟拍林青推开木门走进早市，@林青三视图 与 @早市场景图。",
+      "```"
+    ].join("\n"),
+    "utf8"
+  );
+  await fs.outputFile(
+    path.join(shotDir, "分镜-02.md"),
+    [
+      "# 分镜-02：抬手拎壶",
+      "",
+      "## 一、本段正文（画面与动作）",
+      "",
+      "- **景别与视角**：近景，微俯。",
+      "- **画面与动作**：林青抬手提起青瓷茶壶。",
+      "- **分镜时长**：5 秒",
+      "",
+      "## 二、本段关键帧",
+      "",
+      ...(hasKeyframes
+        ? [
+            "#### 关键帧 02",
+            "",
+            "- 对应分镜：分镜 2",
+            "- 关键时刻：手指扣住壶把",
+            "",
+            "```text",
+            "@林青三视图，@青瓷茶壶道具图，林青手指扣住壶把微抬。避免：塑料反光。",
+            "```"
+          ]
+        : ["无。"]),
+      "",
+      "## 三、视频提示词片段",
+      "",
+      "```text",
+      "镜头2：近景切至林青提起青瓷茶壶倒出热茶。",
+      "```"
+    ].join("\n"),
+    "utf8"
+  );
+
+  return projectRoot;
+}
+
+describe("D64 directory contract", () => {
+  test("Step 2 H1 single-entity parsing, 00_设定总表.md generation & exclusion, and same-folder image discovery", async () => {
+    const projectRoot = await seedD64Project();
+    const assembled = await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    expect(assembled.ok).toBe(true);
+
+    // 1. listStep2SettingDocuments finds all 4 categories and excludes 00_设定总表.md
+    const docs = await listStep2SettingDocuments(projectRoot);
+    expect(docs.map((doc) => doc.relPath).sort()).toEqual(
+      [
+        "02_世界设定/场景/早市/00_早市.md",
+        "02_世界设定/角色/林青/00_林青.md",
+        "02_世界设定/道具/青瓷茶壶/00_青瓷茶壶.md",
+        "02_世界设定/风格/写实纪实/00_写实纪实.md"
+      ].sort()
+    );
+
+    // 2. Single-entity H1 parsing preserves children and does not split non-variant H2 headings
+    const roleDoc = docs.find((doc) => doc.category === "character")!;
+    const parsedRole = parseSettingDocument(roleDoc.content, roleDoc.relPath);
+    expect(parsedRole.issues).toEqual([]);
+    expect(parsedRole.items).toHaveLength(1);
+    expect(parsedRole.items[0]?.name).toBe("林青");
+    expect(parsedRole.items[0]?.id).toBe("chr-000000000000000000000001");
+    expect(parsedRole.items[0]?.children.map((child) => ({ kind: child.kind, name: child.name, id: child.id }))).toEqual([
+      { kind: "state", name: "雨夜", id: "sta-000000000000000000000011" }
+    ]);
+
+    const sceneDoc = docs.find((doc) => doc.category === "scene")!;
+    const parsedScene = parseSettingDocument(sceneDoc.content, sceneDoc.relPath);
+    expect(parsedScene.items).toHaveLength(1);
+    expect(parsedScene.items[0]?.children.map((child) => child.kind)).toEqual(["angle"]);
+
+    expect(parseSettingDocument(docs.find((doc) => doc.category === "prop")!.content, "02_世界设定/道具/青瓷茶壶/00_青瓷茶壶.md").items[0]?.kind).toBe("prop");
+    expect(parseSettingDocument(docs.find((doc) => doc.category === "style")!.content, "02_世界设定/风格/写实纪实/00_写实纪实.md").items[0]?.kind).toBe("style");
+
+    // 3. 00_设定总表.md generated with all 4 sections + image counts + relative links, and excluded from parser
+    const overviewPath = path.join(projectRoot, "02_世界设定", "00_设定总表.md");
+    const overviewText = await fs.readFile(overviewPath, "utf8");
+    for (const heading of ["## 角色", "## 场景", "## 道具", "## 风格"]) {
+      expect(overviewText).toContain(heading);
+    }
+    expect(overviewText).toContain("chr-000000000000000000000001");
+    expect(overviewText).toContain("[打开](./角色/林青/00_林青.md)");
+    expect(overviewText).toContain("| 林青 | chr-000000000000000000000001 | 状态：雨夜 | @林青三视图 | 1 |");
+    expect(parseSettingDocument(overviewText, "02_世界设定/00_设定总表.md")).toEqual({
+      items: [],
+      ids: new Set(),
+      issues: []
+    });
+
+    // 4. Same-folder image discovery finds images directly in entity folder (no _媒体/)
+    const anchors = await discoverAnchorAssets(projectRoot);
+    const byToken = new Map(anchors.map((item) => [item.token, item.localPath]));
+    expect(byToken.get("@林青三视图")).toBe(path.join(projectRoot, "02_世界设定", "角色", "林青", "林青三视图.png"));
+    expect(byToken.get("@早市场景图")).toBe(path.join(projectRoot, "02_世界设定", "场景", "早市", "早市场景图.png"));
+    expect(byToken.get("@青瓷茶壶道具图")).toBe(path.join(projectRoot, "02_世界设定", "道具", "青瓷茶壶", "青瓷茶壶道具图.png"));
+    expect(byToken.get("@写实纪实风格图")).toBe(path.join(projectRoot, "02_世界设定", "风格", "写实纪实", "写实纪实风格图.png"));
+  });
+
+  test("Step 3 03_分镜与镜头/ preview block matches Step 5 verbatim and is not flagged as legacy coexist", async () => {
+    const projectRoot = await seedD64Project();
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+
+    const summaryPath = path.join(
+      projectRoot,
+      "03_分镜与镜头",
+      "场-001_晨光早市",
+      "镜头组-001_开摊",
+      "镜头-001_推门见光",
+      "00_镜头-001_推门见光.md"
+    );
+    const summaryText = await fs.readFile(summaryPath, "utf8");
+    const previewMatch = summaryText.match(
+      /<!-- avw:auto:start name=完整视频提示词预览 -->[\s\S]*?```text\n([\s\S]*?)\n```[\s\S]*?<!-- avw:auto:end name=完整视频提示词预览 -->/u
+    );
+    expect(previewMatch).not.toBeNull();
+    const previewPrompt = previewMatch![1]!;
+    expect(previewPrompt).toContain("写实电影质感");
+    expect(previewPrompt).toContain("镜头1：");
+    expect(previewPrompt).toContain("镜头2：");
+    expect(previewPrompt).toContain("自然晨光收尾，无配乐、无字幕。");
+
+    const step5Sheet = await fs.readFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8");
+    const step5Copyable = step5Sheet.match(/#### 可复制提示词\n\n```text\n([\s\S]*?)\n```/u)?.[1];
+    expect(step5Copyable).toBe(previewPrompt);
+
+    // 03_分镜与镜头/ MUST NOT trigger content-legacy-and-tree-coexist
+    const verifiedClean = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(verifiedClean.issues.filter((i) => i.code === "content-legacy-and-tree-coexist")).toEqual([]);
+    expect(verifiedClean.issues).toEqual([]);
+
+    // Negative check: putting an unmigrated legacy shot file inside 内容/ MUST trigger content-legacy-and-tree-coexist
+    await fs.outputFile(
+      path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001.md"),
+      "# 镜头-001：旧目录残留\n",
+      "utf8"
+    );
+    const verifiedLegacy = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(verifiedLegacy.issues.some((i) => i.code === "content-legacy-and-tree-coexist")).toBe(true);
+  });
+
+  test("Step 4/5 master sheets, anchors, dispatch markers, skip mode, and read-only .avw/shot-overrides.json merge", async () => {
+    // A. skip mode renders skip notice and no dispatch sections
+    const skipRoot = await seedD64Project({ keyframeMode: "skip", name: "d64-skip-mode" });
+    await assembleContentTree(skipRoot, { force: true, skipBackup: true });
+    const skipSheet = await fs.readFile(path.join(skipRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "utf8");
+    expect(skipSheet).toContain("workflow.keyframe_mode: skip");
+    expect(skipSheet).not.toContain("<!-- avw:dispatch:start");
+    const skipStep5 = await fs.readFile(path.join(skipRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8");
+    expect(skipStep5).toContain("无独立关键帧");
+
+    // B. standard mode master sheets + dispatch markers + anchors + no per-shot md files
+    const projectRoot = await seedD64Project({ keyframeMode: "all", name: "d64-master-sheets" });
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+
+    const step4SheetPath = path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md");
+    const step5SheetPath = path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md");
+    const step4Sheet = await fs.readFile(step4SheetPath, "utf8");
+    const step5Sheet = await fs.readFile(step5SheetPath, "utf8");
+
+    expect(step4Sheet).toContain(
+      "<!-- avw:dispatch:start kind=image scene=scene-001 group=group-001 shot=shot-001 keyframe=keyframe-01 -->"
+    );
+    expect(step4Sheet).toContain('<a id="shot-001-keyframe-01"></a>');
+    expect(step4Sheet).toContain('<a id="shot-001-keyframe-02"></a>');
+    expect(step4Sheet).toContain("<!-- avw:dispatch:end -->");
+    expect(step4Sheet).toContain("`04_关键帧生成/场-001_晨光早市/镜头组-001_开摊/镜头-001_推门见光/`");
+
+    expect(step5Sheet).toContain(
+      "<!-- avw:dispatch:start kind=video scene=scene-001 group=group-001 shot=shot-001 -->"
+    );
+    expect(step5Sheet).toContain('<a id="shot-001"></a>');
+    expect(step5Sheet).toContain("../04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01");
+    expect(step5Sheet).toContain("`05_视频生成/场-001_晨光早市/镜头组-001_开摊/镜头-001_推门见光/`");
+
+    expect(await fs.readdir(path.join(projectRoot, "04_关键帧生成"))).toEqual(["00_图片发片提示词总单.md"]);
+    const step5TopEntries = await fs.readdir(path.join(projectRoot, "05_视频生成"));
+    expect(step5TopEntries.filter((name) => name.endsWith(".md"))).toEqual(["00_视频发片提示词总单.md"]);
+
+    // C. .avw/shot-overrides.json read-only merge: manualPrompt + deletedKeyframeIds
+    const overridesPath = path.join(projectRoot, ".avw", "shot-overrides.json");
+    const overridePayload = JSON.stringify(
+      {
+        version: 1,
+        shots: {
+          "shot-001": {
+            deletedKeyframeIds: ["keyframe-02"],
+            keyframes: [
+              {
+                id: "keyframe-01",
+                syncMode: "manual-locked",
+                manualPrompt: "手工锁定关键帧提示词：晨光穿透木门形成丁达尔光柱。"
+              }
+            ],
+            video: {
+              syncMode: "manual-locked",
+              manualPrompt: "手工锁定视频提示词：镜头一镜到底推入早市，无配乐、无字幕。"
+            }
+          }
+        }
+      },
+      null,
+      2
+    );
+    await fs.outputFile(overridesPath, overridePayload, "utf8");
+    const sourceSbBefore = await fs.readFile(
+      path.join(projectRoot, "03_分镜与镜头", "场-001_晨光早市", "镜头组-001_开摊", "镜头-001_推门见光", "分镜-01.md"),
+      "utf8"
+    );
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+
+    const step4Merged = await fs.readFile(step4SheetPath, "utf8");
+    const step5Merged = await fs.readFile(step5SheetPath, "utf8");
+    expect(step4Merged).toContain("手工锁定关键帧提示词：晨光穿透木门形成丁达尔光柱。");
+    expect(step4Merged).not.toContain('id="shot-001-keyframe-02"');
+    expect(step5Merged).toContain("手工锁定视频提示词：镜头一镜到底推入早市，无配乐、无字幕。");
+    expect(await fs.readFile(overridesPath, "utf8")).toBe(overridePayload);
+    expect(
+      await fs.readFile(
+        path.join(projectRoot, "03_分镜与镜头", "场-001_晨光早市", "镜头组-001_开摊", "镜头-001_推门见光", "分镜-01.md"),
+        "utf8"
+      )
+    ).toBe(sourceSbBefore);
+
+    // D. skipKeyframes: true hides shot from Step 4 sections and notes it explicitly
+    await fs.outputFile(
+      overridesPath,
+      JSON.stringify({ version: 1, shots: { "shot-001": { skipKeyframes: true } } }, null, 2),
+      "utf8"
+    );
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    const step4Skipped = await fs.readFile(step4SheetPath, "utf8");
+    expect(step4Skipped).toContain("## 已跳过关键帧的镜头");
+    expect(step4Skipped).toContain("skipKeyframes: true");
+    expect(step4Skipped).not.toContain("<!-- avw:dispatch:start");
+
+    // E. Corrupt .avw/shot-overrides.json is silently ignored without crashing or modifying the file
+    await fs.outputFile(overridesPath, "{corrupt json", "utf8");
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    expect(await fs.readFile(overridesPath, "utf8")).toBe("{corrupt json");
+    expect(await fs.readFile(step4SheetPath, "utf8")).toContain('id="shot-001-keyframe-01"');
+  });
+
+  test("symmetric 3-level shot media folders contain no _媒体/ wrapper", () => {
+    expect(
+      deriveProcessMediaDirectory({
+        category: "keyframe",
+        sceneDirectory: "场-001_晨光早市",
+        groupDirectory: "镜头组-001_开摊",
+        shotDirectory: "镜头-001_推门见光"
+      })
+    ).toBe("04_关键帧生成/场-001_晨光早市/镜头组-001_开摊/镜头-001_推门见光");
+
+    expect(
+      deriveProcessMediaDirectory({
+        category: "video",
+        sceneDirectory: "场-001_晨光早市",
+        groupDirectory: "镜头组-001_开摊",
+        shotDirectory: "镜头-001_推门见光"
+      })
+    ).toBe("05_视频生成/场-001_晨光早市/镜头组-001_开摊/镜头-001_推门见光");
+
+    expect(deriveProcessMediaDirectory({ category: "character", entityDirectory: "林青" })).toBe("02_世界设定/角色/林青");
+    expect(deriveProcessMediaDirectory({ category: "scene", entityDirectory: "早市" })).toBe("02_世界设定/场景/早市");
+    expect(deriveProcessMediaDirectory({ category: "prop", entityDirectory: "青瓷茶壶" })).toBe("02_世界设定/道具/青瓷茶壶");
+    expect(deriveProcessMediaDirectory({ category: "style", entityDirectory: "写实纪实" })).toBe("02_世界设定/风格/写实纪实");
+    expect(deriveProcessMediaDirectory({ category: "transition" })).toBe("05_视频生成/_衔接帧");
+
+    for (const dir of [
+      deriveProcessMediaDirectory({ category: "keyframe", sceneDirectory: "场-001", groupDirectory: "镜头组-001", shotDirectory: "镜头-001" }),
+      deriveProcessMediaDirectory({ category: "video", sceneDirectory: "场-001", groupDirectory: "镜头组-001", shotDirectory: "镜头-001" }),
+      deriveProcessMediaDirectory({ category: "character", entityDirectory: "林青" })
+    ]) {
+      expect(dir).not.toContain("_媒体");
+    }
+  });
+
+  test(".gitignore uses extension-based media ignore rules without brace expansion and keeps .md tracked", async () => {
+    const projectRoot = await seedD64Project({ name: "d64-gitignore" });
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+
+    const gitignore = await fs.readFile(path.join(projectRoot, ".gitignore"), "utf8");
+    const lines = gitignore.split(/\r?\n/u).filter((line) => line.trim().length > 0 && !line.trim().startsWith("#"));
+
+    expect(lines.some((line) => line.includes("{") || line.includes("}"))).toBe(false);
+    expect(generatedLocalSurfaceIgnoreBlock).not.toMatch(/[{}]/u);
+    for (const expected of [
+      "02_世界设定/**/*.png",
+      "02_世界设定/**/*.jpg",
+      "04_关键帧生成/**/*.png",
+      "04_关键帧生成/**/*.mp4",
+      "05_视频生成/**/*.png",
+      "05_视频生成/**/*.mp4"
+    ]) {
+      expect(lines).toContain(expected);
+    }
+
+    await execFileAsync("git", ["init"], { cwd: projectRoot });
+    const checkIgnored = async (relPath: string): Promise<boolean> => {
+      try {
+        await execFileAsync("git", ["check-ignore", "-q", relPath], { cwd: projectRoot });
+        return true;
+      } catch (err) {
+        const code = (err as { code?: number }).code;
+        if (code === 1) return false;
+        throw err;
+      }
+    };
+
+    expect(await checkIgnored("02_世界设定/角色/林青/林青三视图.png")).toBe(true);
+    expect(await checkIgnored("04_关键帧生成/场-001_晨光早市/镜头组-001_开摊/镜头-001_推门见光/kf.png")).toBe(true);
+    expect(await checkIgnored("05_视频生成/场-001_晨光早市/镜头组-001_开摊/镜头-001_推门见光/vid.mp4")).toBe(true);
+
+    expect(await checkIgnored("02_世界设定/00_设定总表.md")).toBe(false);
+    expect(await checkIgnored("02_世界设定/角色/林青/00_林青.md")).toBe(false);
+    expect(await checkIgnored("03_分镜与镜头/00_镜头总表.md")).toBe(false);
+    expect(await checkIgnored("04_关键帧生成/00_图片发片提示词总单.md")).toBe(false);
+    expect(await checkIgnored("05_视频生成/00_视频发片提示词总单.md")).toBe(false);
+  });
+
+  test("Obsidian export has zero double-scanning and passes anchor verification on a D64 project", async () => {
+    const projectRoot = await seedD64Project({ name: "d64-obsidian" });
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+
+    const scanned = await scanProjectForObsidian(projectRoot);
+    const sourcePaths = scanned.map((entry) => entry.sourcePath);
+    // No duplicate sourcePaths (03_分镜与镜头/ must NOT be double-scanned)
+    expect(new Set(sourcePaths).size).toBe(sourcePaths.length);
+    expect(sourcePaths).toContain("02_世界设定/00_设定总表.md");
+    expect(sourcePaths).toContain("02_世界设定/角色/林青/00_林青.md");
+    expect(sourcePaths).toContain("04_关键帧生成/00_图片发片提示词总单.md");
+    expect(sourcePaths).toContain("05_视频生成/00_视频发片提示词总单.md");
+
+    const vaultRoot = path.join(await makeTempRoot("avw-d64-vault-"), "vault");
+    await exportObsidianVault({ projectRoot, outRoot: vaultRoot, force: false, includePluginRecipes: true });
+    const verification = await verifyObsidianVault({ projectRoot, vaultRoot });
+    expect(verification.issues).toEqual([]);
+    expect(verification.ok).toBe(true);
+
+    // Negative check: breaking an anchor target in the projected Step 5 master sheet fails anchor verification
+    const step5Entry = scanned.find((entry) => entry.sourcePath === "05_视频生成/00_视频发片提示词总单.md")!;
+    const projectedStep5 = path.join(vaultRoot, ...workflowVaultPath(step5Entry).split("/"));
+    const step5Text = await fs.readFile(projectedStep5, "utf8");
+    const brokenStep5Text = step5Text.replace("#shot-001-keyframe-01", "#shot-001-keyframe-99");
+    expect(brokenStep5Text).not.toBe(step5Text);
+    await fs.writeFile(projectedStep5, brokenStep5Text, "utf8");
+    const brokenVerification = await verifyObsidianVault({ projectRoot, vaultRoot });
+    expect(brokenVerification.issues.some((issue) => issue.code === "broken-obsidian-markdown-anchor")).toBe(true);
+  });
+
+  test(".avw/shot-overrides.json edge semantics match Desktop (auto ignores stale manualPrompt, empty override avoidTerms, soundConstraints, tailStyle)", async () => {
+    const projectRoot = await seedD64Project({ name: "d64-override-edges" });
+    const overridesPath = path.join(projectRoot, ".avw", "shot-overrides.json");
+    await fs.outputFile(
+      overridesPath,
+      JSON.stringify(
+        {
+          version: 1,
+          shots: {
+            "shot-001": {
+              keyframes: [
+                {
+                  id: "keyframe-01",
+                  syncMode: "auto",
+                  manualPrompt: "过期残留手工关键帧文案_绝不应出现",
+                  avoidMode: "override",
+                  avoidTerms: []
+                }
+              ],
+              video: {
+                syncMode: "auto",
+                manualPrompt: "过期残留手工视频文案_绝不应出现",
+                tailStyle: "柔和胶片颗粒收尾",
+                soundConstraints: {
+                  keepAmbient: true,
+                  noMusic: false,
+                  noSubtitle: false
+                }
+              }
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    const assembled = await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    expect(assembled.ok).toBe(true);
+
+    const step4Sheet = await fs.readFile(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "utf8");
+    const step5Sheet = await fs.readFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8");
+
+    expect(step4Sheet).not.toContain("过期残留手工关键帧文案_绝不应出现");
+    const kf1Section = step4Sheet.match(
+      /<!-- avw:dispatch:start[^>]*keyframe=keyframe-01[^>]*-->[\s\S]*?<!-- avw:dispatch:end -->/u
+    )?.[0];
+    expect(kf1Section).toBeDefined();
+    expect(kf1Section).toContain("（桌面端已覆写清空避免词）");
+    expect(kf1Section).not.toContain("避免：现代城市天际线");
+
+    expect(step5Sheet).not.toContain("过期残留手工视频文案_绝不应出现");
+    expect(step5Sheet).toContain("- 保留环境声。");
+    expect(step5Sheet).not.toContain("- 无配乐、无字幕。");
+    expect(step5Sheet).toContain("| 风格与收束覆写 | 柔和胶片颗粒收尾 |");
+
+    const verified = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(verified.issues).toEqual([]);
+  });
+});

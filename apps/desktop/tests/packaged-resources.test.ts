@@ -88,7 +88,10 @@ describe("安装版新建项目：随包资源合同与布局", () => {
     for (const anchor of [
       "packs/official-ai-video/pack.yaml",
       "packs/official-ai-video/starters/solo-director-project/README.md",
-      "packs/official-ai-video/templates/内容/00_镜头总表.md",
+      "packs/official-ai-video/templates/02_世界设定/00_设定总表.md",
+      "packs/official-ai-video/templates/03_分镜与镜头/00_镜头总表.md",
+      "packs/official-ai-video/templates/04_关键帧生成/00_图片发片提示词总单.md",
+      "packs/official-ai-video/templates/05_视频生成/00_视频发片提示词总单.md",
       "packs/official-ai-video/workflow/indexes/capability-index.md",
       "packs/official-ai-video/skills/film-planner/SKILL.md",
       "WORKFLOW_OVERVIEW.md",
@@ -135,7 +138,10 @@ describe.skipIf(!packagedReady)("安装版产物：真实 service bundle 新建�
       expect(payload.ok).toBe(true);
       expect(payload.data?.projectRoot).toBe(path.resolve(target));
       expect(existsSync(path.join(target, "project.config.yaml"))).toBe(true);
-      expect(existsSync(path.join(target, "内容", "00_镜头总表.md"))).toBe(true);
+      expect(existsSync(path.join(target, "02_世界设定", "00_设定总表.md"))).toBe(true);
+      expect(existsSync(path.join(target, "03_分镜与镜头", "00_镜头总表.md"))).toBe(true);
+      expect(existsSync(path.join(target, "04_关键帧生成", "00_图片发片提示词总单.md"))).toBe(true);
+      expect(existsSync(path.join(target, "05_视频生成", "00_视频发片提示词总单.md"))).toBe(true);
       expect(existsSync(path.join(target, ".codex", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"))).toBe(true);
 
       const again = await fetch(url, { method: "POST", headers, body: JSON.stringify({ path: target }) });

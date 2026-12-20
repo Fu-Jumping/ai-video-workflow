@@ -114,8 +114,8 @@ const FENCE = "\u0060\u0060\u0060";
 const NL = String.fromCharCode(10);
 
 /**
- * 内容树项目夹具：声明 content.format_version=1，正文写在 内容/ 下，
- * 再用 assembleContentTree 生成 04／05 执行文件（生成准备计划读的是这两个目录）。
+ * 内容树项目夹具：声明 content.format_version=1，正文写在 03_分镜与镜头/ 下，
+ * 再用 assembleContentTree 生成 04／05 只读发片提示词总单。
  */
 async function createContentTreePlanProject(): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-plan-content-"));
@@ -131,15 +131,15 @@ async function createContentTreePlanProject(): Promise<string> {
   const projectRoot = path.join(root, "content-plan");
   await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
 
-  const shotDirectory = path.join(projectRoot, "内容", "场-001", "镜头组-001", "镜头-001");
+  const shotDirectory = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
   await fs.ensureDir(shotDirectory);
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "00_场总览.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
     "# 场-001 场总览" + NL + NL + "## 这一场讲什么" + NL + NL + "雾塔门前的清晨。" + NL,
     "utf8"
   );
   await fs.writeFile(
-    path.join(projectRoot, "内容", "场-001", "镜头组-001", "00_镜头组总览.md"),
+    path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
     "# 镜头组-001 镜头组总览" + NL + NL + "## 这一组讲什么" + NL + NL + "开场。" + NL,
     "utf8"
   );

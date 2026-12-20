@@ -26,20 +26,20 @@ const OPEN_SUMMARY = {
   formatVersion: 1,
   contentRootExists: true,
   overviewTables: {
-    shotOverview: { relPath: "内容/00_镜头总表.md", exists: true },
-    storyboardOverview: { relPath: "内容/01_分镜总表.md", exists: true },
+    shotOverview: { relPath: "03_分镜与镜头/00_镜头总表.md", exists: true },
+    storyboardOverview: { relPath: "03_分镜与镜头/01_分镜总表.md", exists: true },
   },
   shotCount: 2,
   scenes: [
     {
       sceneId: "scene-001",
-      directoryRelPath: "内容/场-001",
-      overviewRelPath: "内容/场-001/00_场总览.md",
+      directoryRelPath: "03_分镜与镜头/场-001",
+      overviewRelPath: "03_分镜与镜头/场-001/00_场总览.md",
       overviewName: "云上早市的清晨",
       groups: [
         {
           groupId: "group-001",
-          overviewRelPath: "内容/场-001/镜头组-001/00_镜头组总览.md",
+          overviewRelPath: "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md",
           overviewName: "入场与热气",
           shots: [
             { shotId: "shot-001", displayName: "开场推门", pendingCount: 1 },
@@ -76,7 +76,7 @@ const GENERATION_SUMMARY = {
   version: 1,
   candidate: 1,
   fileName: "镜头-001_关键帧-01_v001_c01.png",
-  relativePath: "outputs/images/镜头-001/关键帧-01/镜头-001_关键帧-01_v001_c01.png",
+  relativePath: "04_关键帧生成/场-001/镜头组-001/镜头-001/镜头-001_关键帧-01_v001_c01.png",
   bytes: 45_821,
   sha256: "9a1f".padEnd(64, "0"),
   reviewStatus: "unreviewed",
@@ -108,7 +108,7 @@ function segmentOf(shotId, order, options = {}) {
     reviewStatus: "accepted",
     fileExists: true,
     durationSeconds: 4,
-    absolutePath: `${PROJECT_ROOT}\\outputs\\video\\${humanKey}\\${humanKey}_v001_c01.mp4`,
+    absolutePath: `${PROJECT_ROOT}\\05_视频生成\\场-001\\镜头组-001\\${humanKey}\\${humanKey}_v001_c01.mp4`,
     effectiveSeconds: options.trimEnd === undefined || options.trimEnd === null ? 4 : Math.max(0, options.trimEnd - (options.trimStart ?? 0)),
   };
   const missing = {
@@ -204,7 +204,7 @@ const server = createServer((req, res) => {
     if (req.method === "POST" && pathname === "/api/project/open") return json(res, { ok: true, data: OPEN_SUMMARY });
     if (req.method === "POST" && pathname === "/api/project/refresh") return json(res, { ok: true, data: OPEN_SUMMARY });
     if (req.method === "GET" && pathname === "/api/project/overview") {
-      return json(res, { ok: true, data: { projectName: "云端早市", logline: "一位年轻摊主在云端市集的一日经营与治愈。", currentStep: "04_图片提示词", shotCount: 2, issues: [], warnings: [], pendingProposals: [] } });
+      return json(res, { ok: true, data: { projectName: "云端早市", logline: "一位年轻摊主在云端市集的一日经营与治愈。", currentStep: "04_关键帧生成", shotCount: 2, issues: [], warnings: [], pendingProposals: [] } });
     }
     if (req.method === "GET" && pathname === "/api/project/media-status") {
       return json(res, { ok: true, data: { totalAssets: 1, readyAssets: 0, pending: ["关键帧·镜头-001·关键帧-01 候选1：等你看"] } });
