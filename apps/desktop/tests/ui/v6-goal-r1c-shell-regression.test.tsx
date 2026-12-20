@@ -348,7 +348,7 @@ describe("V6 Goal R1-C Part A 回归（U1-03..U1-16）", () => {
 
     // 1) U1-10: 常规页主题保存失败时回滚主题与 draft
     failThemePatch = true;
-    const lightRadio = within(screen.getByTestId("settings-theme-mode")).getByDisplayValue("light");
+    const lightRadio = within(await screen.findByTestId("settings-theme-mode")).getByDisplayValue("light");
     await user.click(lightRadio);
     await waitFor(() => expect(screen.getByTestId("settings-error")).toHaveTextContent("磁盘只读"));
     expect(document.documentElement.dataset.theme).toBe("dark");

@@ -733,7 +733,7 @@ describe("Track B 回归测试：竞态修复、D63 交互抛光与第 6 步交�
     await screen.findByTestId("settings-page");
 
     // 乱序保存：第 2 次先返回 light，第 1 次后返回 dark -> 不应再广播 dark
-    const themeGroup = screen.getByTestId("settings-theme-mode");
+    const themeGroup = await screen.findByTestId("settings-theme-mode");
     fireEvent.click(within(themeGroup).getByDisplayValue("light"));
     fireEvent.click(within(themeGroup).getByDisplayValue("system"));
     await act(async () => {
@@ -1111,7 +1111,7 @@ describe("Track B 回归测试：竞态修复、D63 交互抛光与第 6 步交�
     });
     const st = render(<SettingsPage />);
     await screen.findByTestId("settings-page");
-    fireEvent.click(screen.getByTestId("settings-tab-diagnostics"));
+    fireEvent.click(await screen.findByTestId("settings-tab-diagnostics"));
     await waitFor(() => expect(aboutCount).toBe(1));
     fireEvent.click(screen.getByTestId("settings-external-ffmpeg-save"));
     await waitFor(() => expect(aboutCount).toBe(2));
