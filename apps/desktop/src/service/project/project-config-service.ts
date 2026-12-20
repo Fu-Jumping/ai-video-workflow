@@ -674,16 +674,23 @@ export async function updateProjectConfig(
       });
     }
 
-    const assembled = await assembleContentTree(projectRoot, { force: false }).catch(() => null);
-    if (assembled !== null) {
+    try {
+      const assembled = await assembleContentTree(projectRoot, { force: false });
       const filtered = filterAssembledTouchedPaths({
         modifiedSourceRelPaths: [],
         deletedDerivedRelPaths: [],
         assembleResult: assembled,
       });
+      for (const failure of filtered.writeFailures) {
+        console.warn(`[project-config-service] summary write failure (${failure.relPath}): ${failure.message}`);
+      }
       if (filtered.touchedRelPaths.length > 0) {
         await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
       }
+    } catch (error: unknown) {
+      console.warn(
+        `[project-config-service] assembleContentTree failed for ${projectRoot}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
 
     return nextView;
@@ -719,16 +726,23 @@ export async function resetProjectConfigOverrides(
         );
       }
     }
-    const assembled = await assembleContentTree(projectRoot, { force: false }).catch(() => null);
-    if (assembled !== null) {
+    try {
+      const assembled = await assembleContentTree(projectRoot, { force: false });
       const filtered = filterAssembledTouchedPaths({
         modifiedSourceRelPaths: [],
         deletedDerivedRelPaths: [],
         assembleResult: assembled,
       });
+      for (const failure of filtered.writeFailures) {
+        console.warn(`[project-config-service] reset summary write failure (${failure.relPath}): ${failure.message}`);
+      }
       if (filtered.touchedRelPaths.length > 0) {
         await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
       }
+    } catch (error: unknown) {
+      console.warn(
+        `[project-config-service] reset assembleContentTree failed for ${projectRoot}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
     const tree = await buildContentTree(projectRoot).catch(() => null);
     const treeShotIds = tree?.shots.map((s) => s.shotId) ?? [];

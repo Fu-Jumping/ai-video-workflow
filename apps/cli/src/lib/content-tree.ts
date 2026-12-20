@@ -534,8 +534,19 @@ function splitSections(content: string): RawSection[] {
     }
     const matched = line.match(SECTION_HEADING_PATTERN);
     if (matched) {
+      const level = matched[1].length;
+      if (
+        current &&
+        current.level === 2 &&
+        level === 3 &&
+        current.heading.includes("关键帧") &&
+        KEYFRAME_HEADING_WITH_LEVEL_PATTERN.test(line)
+      ) {
+        current.bodyLines.push(line);
+        continue;
+      }
       if (current) sections.push({ heading: current.heading, level: current.level, body: current.bodyLines.join("\n") });
-      current = { heading: matched[2].trim(), level: matched[1].length, bodyLines: [] };
+      current = { heading: matched[2].trim(), level, bodyLines: [] };
       continue;
     }
     if (current) current.bodyLines.push(line);
@@ -683,8 +694,17 @@ function sectionRanges(content: string): SectionRange[] {
     if (!updated.isFenceLine && !wasInFence) {
       const heading = cleanLine.match(SECTION_HEADING_PATTERN);
       if (heading) {
-        if (current) { current.end = offset; ranges.push(current); }
-        current = { heading: (heading[2] ?? "").trim(), level: heading[1]!.length, start: offset, bodyStart: Math.min(lineEnd + 1, content.length), end: content.length };
+        const level = heading[1]!.length;
+        const keepInsideKeyframeSection =
+          current !== null &&
+          current.level === 2 &&
+          level === 3 &&
+          current.heading.includes("关键帧") &&
+          KEYFRAME_HEADING_WITH_LEVEL_PATTERN.test(cleanLine);
+        if (!keepInsideKeyframeSection) {
+          if (current) { current.end = offset; ranges.push(current); }
+          current = { heading: (heading[2] ?? "").trim(), level, start: offset, bodyStart: Math.min(lineEnd + 1, content.length), end: content.length };
+        }
       }
     }
     offset = lineEnd + 1;

@@ -41,6 +41,7 @@ function projectHandoffMarkdown(context: McpProjectContext): string {
     "- `_views/obsidian/` 是生成的 Obsidian 观看层；修改源文件后要刷新它。",
     "- `_views/obsidian/04_个人笔记/` 可以存放用户观察，但不能替代步骤文件。",
     "- 不要把 Obsidian 投影、IDE 运行镜像或 MCP 资源当作源文件编辑。",
+    "- 若存在 `.avw/shot-overrides.json`（桌面端覆写），其 `skipKeyframes`、`deletedKeyframeIds`、手工锁定提示词（`syncMode` 非 `auto`）与参考序在 `content assemble` 时优先反映至 Step 4/5 只读总单。",
     "- 完成正式步骤文件修改并运行 `content assemble` + `verify` 后，调用 MCP `review_push`（或 `ai-video-workflow review push`）推送待审批次到 `.avw/review-queue/`；收到导演返修意见时先读取 `文档/智能体工作区/待返修批注.md`。",
     "",
     "刷新命令：",

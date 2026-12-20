@@ -22,6 +22,7 @@ import {
 } from "../project/media-review.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
 import { syncBaselineAfterDesktopWrite } from "../project/external-review-service.js";
+import { filterAssembledTouchedPaths } from "../project/keyframe-source-sync.js";
 import { notOpenError } from "../project/session.js";
 import { buildGenerationCatalog, buildGenerationPickingQueue } from "../project/generation-catalog.js";
 import {
@@ -1547,12 +1548,23 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
             dryRun: batchInput.dryRun === true,
           });
           if (!imported.dryRun) {
-            const assembled = await assembleContentTree(projectRoot, { skipBackup: true }).catch(() => null);
-            const changedRelPaths = assembled
-              ? assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath)
-              : [];
-            if (changedRelPaths.length > 0) {
-              await syncBaselineAfterDesktopWrite(projectRoot, changedRelPaths);
+            try {
+              const assembled = await assembleContentTree(projectRoot, { skipBackup: true });
+              const filtered = filterAssembledTouchedPaths({
+                modifiedSourceRelPaths: [],
+                deletedDerivedRelPaths: [],
+                assembleResult: assembled,
+              });
+              for (const failure of filtered.writeFailures) {
+                console.warn(`[generation-routes] batch ingest summary write failure (${failure.relPath}): ${failure.message}`);
+              }
+              if (filtered.touchedRelPaths.length > 0) {
+                await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
+              }
+            } catch (error: unknown) {
+              console.warn(
+                `[generation-routes] batch ingest assembleContentTree failed for ${projectRoot}: ${error instanceof Error ? error.message : String(error)}`,
+              );
             }
           }
           return imported;
@@ -1616,12 +1628,23 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
           ...(fileInput.note !== undefined ? { note: fileInput.note } : {}),
         });
         if (!ingested.dryRun) {
-          const assembled = await assembleContentTree(projectRoot, { skipBackup: true }).catch(() => null);
-          const changedRelPaths = assembled
-            ? assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath)
-            : [];
-          if (changedRelPaths.length > 0) {
-            await syncBaselineAfterDesktopWrite(projectRoot, changedRelPaths);
+          try {
+            const assembled = await assembleContentTree(projectRoot, { skipBackup: true });
+            const filtered = filterAssembledTouchedPaths({
+              modifiedSourceRelPaths: [],
+              deletedDerivedRelPaths: [],
+              assembleResult: assembled,
+            });
+            for (const failure of filtered.writeFailures) {
+              console.warn(`[generation-routes] file ingest summary write failure (${failure.relPath}): ${failure.message}`);
+            }
+            if (filtered.touchedRelPaths.length > 0) {
+              await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
+            }
+          } catch (error: unknown) {
+            console.warn(
+              `[generation-routes] file ingest assembleContentTree failed for ${projectRoot}: ${error instanceof Error ? error.message : String(error)}`,
+            );
           }
         }
         return ingested;

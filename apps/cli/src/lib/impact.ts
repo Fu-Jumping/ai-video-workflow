@@ -175,8 +175,8 @@ function toHit(relPath: string, stepDir: string, occurrences: number, contentTre
   const inContentTree = stepDir === CONTENT_ROOT_DIRECTORY;
   const hit: ImpactFileHit = {
     relPath,
-    // 内容树是正文唯一事实源，归到步骤三分镜脚本的口径里；目录名不是 03 目录，
-    // 所以 stepDir 保留「内容」，另用 stepLabel 说明。
+    // 内容树是正文唯一事实源，归到步骤三分镜与镜头的口径里；
+    // stepDir 取内容树目录名（03_分镜与镜头），另用 stepLabel 说明。
     step: inContentTree ? CONTENT_TREE_STEP : (meta?.step ?? -1),
     stepDir,
     stepLabel: inContentTree ? CONTENT_TREE_STEP_LABEL : (meta?.label ?? stepDir),
@@ -197,7 +197,9 @@ function shotIdsForPath(graph: ShotGraph, relPath: string, contentTree?: Content
   if (contentTreeShotId) {
     return [contentTreeShotId];
   }
-  const matching = graph.files.filter((file) => file.relPath === relPath);
+  const matching = graph.files.filter(
+    (file) => file.relPath === relPath || (!relPath.includes("#") && file.relPath.startsWith(`${relPath}#`))
+  );
   if (matching.length > 0) {
     return [...new Set(matching.map((file) => file.shotId).filter((value): value is string => Boolean(value)))];
   }
@@ -405,9 +407,10 @@ export async function analyzeImpact(projectRoot: string, keyword: string): Promi
     }
   }
 
-  // Remove paths that are already direct matches from the "additional review" list.
+  // Remove paths that are already direct matches (or anchored entries under a directly matched sheet) from the "additional review" list.
   for (const relPath of reviewPaths) {
-    if (directPaths.has(relPath)) {
+    const barePath = relPath.includes("#") ? relPath.slice(0, relPath.indexOf("#")) : relPath;
+    if (directPaths.has(relPath) || (barePath !== relPath && directPaths.has(barePath))) {
       reviewPaths.delete(relPath);
     }
   }

@@ -573,7 +573,10 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
       return true;
     }
     for (const candidate of parsed.data.targets) {
-      const normalizedRel = path.posix.normalize(candidate.relPath.replace(/\\/gu, "/")).replace(/^\.\/+/u, "");
+      const normalizedRel = path.posix
+        .normalize(candidate.relPath.replace(/\\/gu, "/").trim())
+        .replace(/^\.\/+/u, "")
+        .replace(/\/+$/u, "");
       const redirectHint = READONLY_GENERATED_SHEETS.get(normalizedRel.toLowerCase());
       if (redirectHint !== undefined) {
         writeJson(res, 400, {

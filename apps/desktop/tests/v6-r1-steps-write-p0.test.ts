@@ -757,7 +757,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
             {
               relPath: "02_世界设定/角色/老陈/00_老陈.md",
               sha256Before: sha256Of("不会被写入"),
-              sha256After: sha256Of("不会被写入"),
+              sha256After: sha256Of(existingRoleBefore),
               contentBefore: "不会被写入",
             },
           ],

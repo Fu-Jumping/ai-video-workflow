@@ -55,6 +55,52 @@ export function findImageTarget(state: LibTvState, id: string): LibTvImageTarget
   return null;
 }
 
+export function matchSettingEntityDirForAnchor(
+  docs: ReadonlyArray<{ category: string; entityDir: string }>,
+  kind: "character-triview" | "scene-image" | "prop-image" | "style-image",
+  baseName: string,
+  tokenStem: string,
+  caseInsensitive: boolean = process.platform === "win32"
+): string | undefined {
+  const expectedCategory =
+    kind === "character-triview"
+      ? "character"
+      : kind === "scene-image"
+        ? "scene"
+        : kind === "prop-image"
+          ? "prop"
+          : "style";
+  const kindSuffix =
+    kind === "character-triview"
+      ? "三视图"
+      : kind === "scene-image"
+        ? "场景图"
+        : kind === "prop-image"
+          ? "道具图"
+          : "风格图";
+  const scopedDocs = docs.filter((doc) => doc.category === expectedCategory);
+  const norm = (value: string): string => (caseInsensitive ? value.toLowerCase() : value);
+  const normBase = norm(baseName);
+  const normToken = norm(tokenStem);
+  const sortedByLen = [...scopedDocs].sort(
+    (a, b) =>
+      b.entityDir.length - a.entityDir.length ||
+      (a.entityDir === b.entityDir ? 0 : a.entityDir < b.entityDir ? -1 : 1)
+  );
+  const matchedDoc =
+    sortedByLen.find((doc) => norm(doc.entityDir) === normBase) ??
+    sortedByLen.find((doc) => normBase.startsWith(norm(doc.entityDir + "_"))) ??
+    sortedByLen.find((doc) => {
+      const dirNorm = norm(doc.entityDir);
+      return (
+        normToken === dirNorm ||
+        normToken.startsWith(dirNorm + "_") ||
+        normToken === norm(doc.entityDir + kindSuffix)
+      );
+    });
+  return matchedDoc?.entityDir;
+}
+
 function displayNameForTarget(target: LibTvImageTarget): string {
   if (target.kind === "keyframe") {
     const item = target.item;
@@ -366,22 +412,16 @@ export async function runRefine(
         } else {
           const baseName = target.item.name || target.item.token.replace(/^@/u, "");
           const tokenStem = target.item.token.replace(/^@/u, "");
-          const expectedCategory =
-            target.item.kind === "character-triview"
-              ? "character"
-              : target.item.kind === "scene-image"
-                ? "scene"
-                : target.item.kind === "prop-image"
-                  ? "prop"
-                  : null;
-          const docs = await listStep2SettingDocuments(projectRoot).catch(() => []);
-          const scopedDocs = expectedCategory ? docs.filter((doc) => doc.category === expectedCategory) : docs;
-          const sortedByLen = [...scopedDocs].sort((a, b) => b.entityDir.length - a.entityDir.length);
-          const matchedDoc =
-            sortedByLen.find((doc) => doc.entityDir === baseName) ??
-            sortedByLen.find((doc) => baseName.startsWith(doc.entityDir + "_")) ??
-            sortedByLen.find((doc) => tokenStem.startsWith(doc.entityDir));
-          identity = referenceMediaIdentity(baseName, target.item.kind, matchedDoc?.entityDir);
+          if (target.item.kind === "transition-frame") {
+            identity = referenceMediaIdentity(baseName, target.item.kind);
+          } else {
+            const docs = await listStep2SettingDocuments(projectRoot).catch((err: unknown) => {
+              process.stderr.write(`读取 Step 2 设定目录失败，回退默认落盘路径：${errorMessage(err)}\n`);
+              return [];
+            });
+            const matchedEntityDir = matchSettingEntityDirForAnchor(docs, target.item.kind, baseName, tokenStem);
+            identity = referenceMediaIdentity(baseName, target.item.kind, matchedEntityDir);
+          }
         }
         const mediaTarget = await resolveLibtvMediaTarget(projectRoot, identity, round.taskId);
         const saved = await saveUrlOutput(refineCdnUrl, {
@@ -405,8 +445,9 @@ export async function runRefine(
             taskId: round.taskId,
             note: options.instruction
           });
-        } catch {
+        } catch (recordError) {
           // 记录失败不影响精修节点状态，后续可通过补下载再登记。
+          process.stderr.write(`精修素材记录写入失败（保留 generated 状态）：${errorMessage(recordError)}\n`);
         }
         state.updatedAt = new Date().toISOString();
         await writeState(projectRoot, state);

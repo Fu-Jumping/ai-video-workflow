@@ -10,7 +10,7 @@
 // 6. write-executor.ts isReadOnlySummarySheet 拦截直改三张只读总单
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -61,10 +61,12 @@ import {
 
 import { createFileProposalStore } from "../src/service/persist/proposal-store.js";
 import {
+  CascadeEngineError,
   readShotOverrides,
   writeShotOverridesUnlocked,
 } from "../src/service/project/cascade-engine.js";
 import {
+  previewStep5Prompt,
   readStep4Workspace,
   readStep5Workspace,
   resolveStep4Conflict,
@@ -72,6 +74,8 @@ import {
   saveStep4Prompt,
   saveStep5Prompt,
 } from "../src/service/project/prompt-workspace.js";
+import { peekReviewTarget } from "../src/service/project/review-peek-rebase.js";
+import { createProjectSession } from "../src/service/project/session.js";
 import {
   addStep2SettingVariant,
   createStep2SettingEntity,
@@ -908,5 +912,273 @@ describe("D64 桌面后端目录契约与护栏回归", () => {
     expect(existsSync(newDir)).toBe(false);
     expect(existsSync(path.join(projectRoot, noteRelOld))).toBe(true);
     expect(await readFile(path.join(projectRoot, noteRelOld), "utf8")).toBe(noteOriginal);
+  });
+
+  it("D64 回归：isReadOnlySummarySheet 拦截首尾空白与尾斜杠变体", () => {
+    expect(isReadOnlySummarySheet(`  ${SETTING_OVERVIEW_REL_PATH}  `)).toBe(true);
+    expect(isReadOnlySummarySheet(`${STEP4_PROMPT_SHEET_REL_PATH}/`)).toBe(true);
+    expect(isReadOnlySummarySheet(`  ./${STEP5_PROMPT_SHEET_REL_PATH}///  `)).toBe(true);
+    expect(isReadOnlySummarySheet(`\\${STEP4_PROMPT_SHEET_REL_PATH}`.replace(/^\//u, ""))).toBe(false);
+    expect(isReadOnlySummarySheet(`  04_关键帧生成\\00_图片发片提示词总单.MD\\  `)).toBe(true);
+  });
+
+  it("D64 回归：setting-rename 拦截主文档同目录冲突、符号链接主文档及改名后覆写恢复", async () => {
+    const projectRoot = await createD64Project("rename-guards");
+    const created = await createStep2SettingEntity(projectRoot, {
+      category: "character",
+      name: "阿宁",
+      overview: "测绘员",
+      basePrompt: "蓝袍测绘员",
+    });
+
+    // 1. 同目录主文档重名碰撞（目标主文档名与同目录已有文件大小写不敏感冲突）
+    const collideFile = path.join(projectRoot, "02_世界设定", "角色", "阿宁", "00_顾宁.MD");
+    await writeFile(collideFile, "占位碰撞文件", "utf8");
+    await expect(
+      previewSettingRename(projectRoot, { entityId: created.entityId, newName: "顾宁" }),
+    ).rejects.toThrow(SettingRenameError);
+    await rm(collideFile, { force: true });
+
+    // 2. 主文档被替换为符号链接时拒绝改名（Windows 无权限创建文件软链时跳过该断言）
+    const primaryPath = path.join(projectRoot, created.relPath);
+    const primaryRaw = await readFile(primaryPath, "utf8");
+    const outsideFile = path.join(tempDirs[tempDirs.length - 1]!, "external-primary.md");
+    await writeFile(outsideFile, primaryRaw, "utf8");
+    let symlinkCreated = false;
+    try {
+      await rm(primaryPath, { force: true });
+      await symlink(outsideFile, primaryPath, "file");
+      symlinkCreated = true;
+    } catch {
+      await writeFile(primaryPath, primaryRaw, "utf8");
+    }
+    if (symlinkCreated) {
+      try {
+        await expect(
+          previewSettingRename(projectRoot, { entityId: created.entityId, newName: "顾宁" }),
+        ).rejects.toThrow(SettingRenameError);
+      } finally {
+        await rm(primaryPath, { force: true });
+        await writeFile(primaryPath, primaryRaw, "utf8");
+      }
+    }
+
+    // 3. 改名后外部再次编辑了主文档 -> restoreSettingRenameSnapshot 必须拒绝覆写（rename-conflict）
+    const plan = await previewSettingRename(projectRoot, { entityId: created.entityId, newName: "顾宁" });
+    const receipt = await applySettingRename(projectRoot, {
+      previewId: plan.previewId,
+      expectedFingerprints: Object.fromEntries(plan.files.map((f) => [f.relPath, f.beforeSha256])),
+    });
+    const renamedPrimary = path.join(projectRoot, "02_世界设定", "角色", "顾宁", "00_顾宁.md");
+    const afterRenameText = await readFile(renamedPrimary, "utf8");
+    await writeFile(renamedPrimary, `${afterRenameText}\n- 改名后新增备注：保留这段内容。\n`, "utf8");
+    await expect(restoreSettingRenameSnapshot(projectRoot, receipt.snapshotId)).rejects.toMatchObject({
+      code: "rename-conflict",
+    });
+    expect(await readFile(renamedPrimary, "utf8")).toContain("改名后新增备注：保留这段内容。");
+  });
+
+  it("D64 回归：setting-entities-service 不把变体之后的非变体 ## 字段混入主实体 ownFields 导致保存重复", async () => {
+    const projectRoot = await createD64Project("ownfields-boundary");
+    const created = await createStep2SettingEntity(projectRoot, {
+      category: "character",
+      name: "沈岚",
+      overview: "掌灯人",
+      basePrompt: "暗红披风",
+    });
+    await addStep2SettingVariant(projectRoot, {
+      parentId: created.entityId,
+      kind: "state",
+      name: "雨夜",
+      overview: "披风湿透",
+      basePrompt: "湿发提灯",
+    });
+    const entityAbs = path.join(projectRoot, created.relPath);
+    const withTrailingSection = `${await readFile(entityAbs, "utf8")}\n## 附录备注\n- 附录标记：仅出现一次\n`;
+    await writeFile(entityAbs, withTrailingSection, "utf8");
+
+    await saveStep2SettingEntity(projectRoot, {
+      entityId: created.entityId,
+      overview: "更新后的掌灯人概述",
+    });
+    const savedText = await readFile(entityAbs, "utf8");
+    const occurrences = savedText.split("- 附录标记：仅出现一次").length - 1;
+    expect(occurrences).toBe(1);
+  });
+
+  it("D64 回归：Step 5 改动 soundConstraints/styleLimit 且省略 tailStyle 时重算尾句而非保留旧 tailStyle", async () => {
+    const projectRoot = await createD64Project("step5-tailstyle-recompute");
+    const initial = await saveStep5Prompt(projectRoot, {
+      shotId: "shot-001",
+      tailStyle: "旧版手工尾句：暖黄煤油灯。",
+    });
+    expect(initial.shot.tailStyle).toBe("旧版手工尾句：暖黄煤油灯。");
+
+    const previewed = await previewStep5Prompt(projectRoot, {
+      shotId: "shot-001",
+      styleLimitMode: "override",
+      styleLimit: "冷青胶片颗粒",
+      soundConstraints: { keepAmbient: false, noMusic: true, noSubtitle: true },
+    });
+    expect(previewed.tailStyle).toContain("冷青胶片颗粒");
+    expect(previewed.tailStyle).not.toContain("旧版手工尾句");
+
+    const saved = await saveStep5Prompt(projectRoot, {
+      shotId: "shot-001",
+      styleLimitMode: "override",
+      styleLimit: "冷青胶片颗粒",
+      soundConstraints: { keepAmbient: false, noMusic: true, noSubtitle: true },
+    });
+    expect(saved.shot.tailStyle).toContain("冷青胶片颗粒");
+    expect(saved.shot.tailStyle).not.toContain("旧版手工尾句");
+    const overrides = await readShotOverrides(projectRoot);
+    expect(overrides.shots["shot-001"]?.video?.tailStyle).toBeUndefined();
+  });
+
+  it("D64 回归：saveStep4Prompt / saveStep5Prompt 遇损坏 shot-overrides.json 拒绝覆盖写入", async () => {
+    const projectRoot = await createD64Project("corrupt-overrides");
+    const overridesAbs = path.join(projectRoot, ".avw", "shot-overrides.json");
+    await mkdir(path.dirname(overridesAbs), { recursive: true });
+    const corruptRaw = "{not-valid-json";
+    await writeFile(overridesAbs, corruptRaw, "utf8");
+
+    await expect(
+      saveStep4Prompt(projectRoot, {
+        shotId: "shot-001",
+        keyframeId: "keyframe-01",
+        assembledPrompt: "不应清空损坏文件",
+      }),
+    ).rejects.toBeInstanceOf(CascadeEngineError);
+    await expect(
+      saveStep5Prompt(projectRoot, {
+        shotId: "shot-001",
+        assembledPrompt: "不应清空损坏文件",
+      }),
+    ).rejects.toBeInstanceOf(CascadeEngineError);
+    expect(await readFile(overridesAbs, "utf8")).toBe(corruptRaw);
+  });
+
+  it("D64 回归：resolveStep4Conflict / resolveStep5Conflict merge 清空陈旧结构字段并拒绝空 mergedPrompt", async () => {
+    const projectRoot = await createD64Project("merge-clear-subfields");
+    await saveStep4Prompt(projectRoot, {
+      shotId: "shot-001",
+      keyframeId: "keyframe-01",
+      leadText: "陈旧引导句",
+      visualBody: "陈旧视觉正文",
+    });
+    await saveStep5Prompt(projectRoot, {
+      shotId: "shot-001",
+      leadBinding: "陈旧视频引导",
+      overviewTask: "陈旧视频概述",
+      segmentLines: ["镜头1：陈旧分段"],
+      tailStyle: "陈旧视频尾句",
+    });
+
+    await expect(
+      resolveStep4Conflict(projectRoot, {
+        shotId: "shot-001",
+        keyframeId: "keyframe-01",
+        action: "merge",
+        mergedPrompt: "   ",
+      }),
+    ).rejects.toThrow("不能为空");
+    await expect(
+      resolveStep5Conflict(projectRoot, {
+        shotId: "shot-001",
+        action: "merge",
+        mergedPrompt: "   ",
+      }),
+    ).rejects.toThrow("不能为空");
+
+    await resolveStep4Conflict(projectRoot, {
+      shotId: "shot-001",
+      keyframeId: "keyframe-01",
+      action: "merge",
+      mergedPrompt: "全新合并关键帧文案",
+    });
+    await resolveStep5Conflict(projectRoot, {
+      shotId: "shot-001",
+      action: "merge",
+      mergedPrompt: "全新合并视频文案",
+    });
+
+    const overrides = await readShotOverrides(projectRoot);
+    const kf = overrides.shots["shot-001"]?.keyframes?.find((item) => item.id === "keyframe-01");
+    expect(kf?.leadText).toBeUndefined();
+    expect(kf?.visualBody).toBeUndefined();
+    expect(kf?.manualPrompt).toBe("全新合并关键帧文案");
+    const vid = overrides.shots["shot-001"]?.video;
+    expect(vid?.leadBinding).toBeUndefined();
+    expect(vid?.overviewTask).toBeUndefined();
+    expect(vid?.segmentLines).toBeUndefined();
+    expect(vid?.tailStyle).toBeUndefined();
+    expect(vid?.manualPrompt).toBe("全新合并视频文案");
+  });
+
+  it("D64 回归：review-peek-rebase 受控放行 .avw/shot-overrides.json 摘要、阻断其他 .avw 文件且不跨实体误高亮 24 位 ID", async () => {
+    const projectRoot = await createD64Project("peek-overrides-and-entity");
+    const entityA = await createStep2SettingEntity(projectRoot, {
+      category: "character",
+      name: "陆青",
+      overview: "主角陆青独有特征：银色耳坠",
+      basePrompt: "银色耳坠",
+    });
+    const entityB = await createStep2SettingEntity(projectRoot, {
+      category: "character",
+      name: "周明",
+      overview: "配角周明独有特征：铜质怀表",
+      basePrompt: "铜质怀表",
+    });
+    await saveStep5Prompt(projectRoot, {
+      shotId: "shot-001",
+      assembledPrompt: "测试覆盖摘要展示，无配乐，无字幕。",
+      manualEdit: true,
+    });
+    await writeFile(path.join(projectRoot, ".avw", "settings.json"), '{"secret":"nope"}\n', "utf8");
+    const store = createFileProposalStore(projectRoot);
+    const docABefore = await readFile(path.join(projectRoot, entityA.relPath), "utf8");
+    const proposal = await store.save({
+      origin: { userMessage: "修改陆青特征", agentRestatement: "仅修改陆青" },
+      targets: [
+        {
+          relPath: entityA.relPath,
+          anchor: { oldText: "银色耳坠" },
+          newText: "黑曜石耳坠",
+          reason: "强化辨识度",
+          baselineSha256: sha256(docABefore),
+        },
+      ],
+      requirements: { original: [], newGoal: "改陆青", candidateKeeps: [], conflicts: [] },
+    });
+
+    const session = createProjectSession();
+    const opened = await session.openProject(projectRoot);
+    expect(opened.ok).toBe(true);
+
+    // 1. 受控只读放行 .avw/shot-overrides.json
+    const ovPeek = await peekReviewTarget(session, { target: "rel:.avw/shot-overrides.json" });
+    expect(ovPeek.ok).toBe(true);
+    if (ovPeek.ok) {
+      expect(ovPeek.data.exists).toBe(true);
+      expect(JSON.stringify(ovPeek.data)).toContain("手工锁定");
+      expect(JSON.stringify(ovPeek.data)).not.toContain(projectRoot);
+    }
+
+    // 2. 其他 .avw 文件仍被严格拦截
+    const settingsPeek = await peekReviewTarget(session, { target: "rel:.avw/settings.json" });
+    expect(settingsPeek.ok).toBe(false);
+    if (!settingsPeek.ok) {
+      expect(settingsPeek.error.code).toBe("invalid-target");
+    }
+
+    // 3. 24-hex 实体 ID 高亮不得从陆青泄漏到周明
+    const peekA = await peekReviewTarget(session, { target: `entity:${entityA.entityId}`, proposalId: proposal.id });
+    const peekB = await peekReviewTarget(session, { target: `entity:${entityB.entityId}`, proposalId: proposal.id });
+    expect(peekA.ok).toBe(true);
+    expect(peekB.ok).toBe(true);
+    if (peekA.ok && peekB.ok) {
+      expect(peekA.data.touchedHints.length).toBeGreaterThan(0);
+      expect(peekB.data.touchedHints.length).toBe(0);
+    }
   });
 });

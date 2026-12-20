@@ -17,7 +17,7 @@ function handleBeforeUnload(event: BeforeUnloadEvent): void {
 }
 
 function ensureBeforeUnload(): void {
-  if (beforeUnloadInstalled || typeof window === "undefined") return;
+  if (beforeUnloadInstalled || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
   beforeUnloadInstalled = true;
   window.addEventListener("beforeunload", handleBeforeUnload);
 }
@@ -101,13 +101,25 @@ export function clearHotExitStash(key: string): void {
 export function resetHotExitForTests(): void {
   unsavedSources.clear();
   const store = localStorageSafe();
-  if (store !== null && typeof store.length === "number" && typeof store.key === "function") {
-    const keys: string[] = [];
-    for (let index = 0; index < store.length; index += 1) {
-      const key = store.key(index);
-      if (key !== null && key.startsWith(HOT_EXIT_STASH_PREFIX)) keys.push(key);
+  if (store !== null) {
+    try {
+      if (typeof store.length === "number" && typeof store.key === "function") {
+        const keys: string[] = [];
+        for (let index = 0; index < store.length; index += 1) {
+          const key = store.key(index);
+          if (key !== null && key.startsWith(HOT_EXIT_STASH_PREFIX)) keys.push(key);
+        }
+        for (const key of keys) {
+          try {
+            store.removeItem(key);
+          } catch {
+            // 测试桩存储异常时忽略单项清理失败
+          }
+        }
+      }
+    } catch {
+      // 测试桩存储异常时忽略遍历失败
     }
-    for (const key of keys) store.removeItem(key);
   }
   notify();
 }

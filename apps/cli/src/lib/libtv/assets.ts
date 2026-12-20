@@ -11,7 +11,9 @@ import {
 import { buildContentTree, unwrapFencedBlock, type ContentTreeStoryboard } from "../content-tree.js";
 import {
   buildCanvasExecutionCard,
+  isManualPromptOverrideActive,
   loadMaterialIndex,
+  readShotOverridesForAssemble,
   shotKeyframeIds,
   shotReferenceAssets
 } from "../content-assemble.js";
@@ -47,7 +49,13 @@ export function shotRequiresApprovedKeyframe(
 }
 
 function toLibTvAssetKind(kind: ReferenceAssetKind): LibTvAssetKind {
-  if (kind === "character-triview" || kind === "scene-image" || kind === "prop-image" || kind === "transition-frame") {
+  if (
+    kind === "character-triview" ||
+    kind === "scene-image" ||
+    kind === "prop-image" ||
+    kind === "style-image" ||
+    kind === "transition-frame"
+  ) {
     return kind;
   }
   return "scene-image";
@@ -67,9 +75,11 @@ function findByToken(root: string, token: string, kind: LibTvAssetRef["kind"]): 
       ? "characters"
       : kind === "scene-image"
         ? "scenes"
-        : kind === "transition-frame"
-          ? "transitions"
-          : "props";
+        : kind === "style-image"
+          ? "styles"
+          : kind === "transition-frame"
+            ? "transitions"
+            : "props";
   for (const anchorRoot of ANCHOR_DIRS) {
     const base = anchorRoot(root);
     for (const ext of IMAGE_EXTENSIONS) {
@@ -152,10 +162,15 @@ function pickLatestIfUnambiguous(entityFolder: string, candidates: string[]): st
   return path.join(entityFolder, sorted[sorted.length - 1]!);
 }
 
+function stripLeadingEntityNumberPrefix(value: string): string {
+  return value.replace(/^(?:角色|场景|道具|风格|chr|scn|prop|sty)[-_ ]?\d{1,4}_/iu, "");
+}
+
 function purposeLooksPrimary(purpose: string, kindSuffix: string): boolean {
   const norm = normalizeAssetMatchKey(purpose);
   if (!norm) return true;
-  if (kindSuffix && norm.includes(normalizeAssetMatchKey(kindSuffix))) return true;
+  const suffixNorm = normalizeAssetMatchKey(kindSuffix);
+  if (suffixNorm && norm === suffixNorm) return true;
   return /^(?:主图|基础|定妆|默认|全景|正面|常规|标准)(?:三视图|场景图|道具图|风格图)?$/u.test(norm);
 }
 
@@ -193,27 +208,47 @@ function findEntityFolderImage(
   const variantPart = underscoreIndex >= 0 ? token.name.slice(underscoreIndex + 1).trim() : "";
   const variantKey = variantPart ? normalizeAssetMatchKey(variantPart) : "";
 
-  // 1) 精确主干匹配（去掉版本号后缀）。
+  // 1) 精确主干匹配（去掉版本号后缀及可选 `<类别>-NNN_` 前缀）。
   const exactMatches = images.filter((file) => {
     const stemBase = stripMediaVersionSuffix(path.basename(file, path.extname(file)));
     const stemKey = normalizeAssetMatchKey(stemBase);
-    return stemKey === fullTokenKey || stemKey === nameKey;
+    const strippedStemKey = normalizeAssetMatchKey(stripLeadingEntityNumberPrefix(stemBase));
+    return (
+      stemKey === fullTokenKey ||
+      stemKey === nameKey ||
+      strippedStemKey === fullTokenKey ||
+      strippedStemKey === nameKey
+    );
   });
   const exactPicked = pickLatestIfUnambiguous(entityFolder, exactMatches);
   if (exactPicked) return exactPicked;
 
-  // 2) 结构化媒体文件名匹配（对象名 + 用途/变体）。
+  // 2) 结构化媒体文件名匹配（对象名 + 用途/变体，兼容可选 `<类别>-NNN_` 前缀）。
+  const parseStrippedMedia = (file: string) => {
+    const ext = path.extname(file);
+    const rawStemBase = path.basename(file, ext);
+    const strippedRaw = stripLeadingEntityNumberPrefix(rawStemBase);
+    if (strippedRaw === rawStemBase) {
+      return parseMediaFileName(file);
+    }
+    return parseMediaFileName(`${strippedRaw}${ext}`) ?? parseMediaFileName(file);
+  };
   const structuredMatches = images.filter((file) => {
-    const parsed = parseMediaFileName(file);
+    const parsed = parseStrippedMedia(file);
     if (!parsed) return false;
     const objKey = normalizeAssetMatchKey(parsed.objectId);
+    const strippedObjKey = normalizeAssetMatchKey(stripLeadingEntityNumberPrefix(parsed.objectId));
     const purpose = parsed.purpose ?? "";
     const purposeKey = normalizeAssetMatchKey(purpose);
+    const baseNameKey = underscoreIndex >= 0 ? normalizeAssetMatchKey(token.name.slice(0, underscoreIndex)) : nameKey;
+    const matchesObj = objKey === nameKey || strippedObjKey === nameKey;
     if (variantKey) {
-      return (objKey === nameKey || objKey === normalizeAssetMatchKey(token.name.slice(0, underscoreIndex))) &&
-        purposeKey.includes(variantKey);
+      return (
+        (matchesObj || objKey === baseNameKey || strippedObjKey === baseNameKey) &&
+        purposeKey.includes(variantKey)
+      );
     }
-    return objKey === nameKey && purposeLooksPrimary(purpose, kindSuffix);
+    return matchesObj && purposeLooksPrimary(purpose, kindSuffix);
   });
   const structuredPicked = pickLatestIfUnambiguous(entityFolder, structuredMatches);
   if (structuredPicked) return structuredPicked;
@@ -230,7 +265,7 @@ function findEntityFolderImage(
   // 4) 基础标记：单图且未标为其他变体时可直接采用；多图仅在主图/类型词唯一命中时采用。
   if (images.length === 1) {
     const onlyFile = images[0]!;
-    const parsed = parseMediaFileName(onlyFile);
+    const parsed = parseStrippedMedia(onlyFile);
     if (!parsed || purposeLooksPrimary(parsed.purpose ?? "", kindSuffix)) {
       return path.join(entityFolder, onlyFile);
     }
@@ -238,48 +273,18 @@ function findEntityFolderImage(
   }
 
   const primaryMatches = images.filter((file) => {
-    const stemBase = stripMediaVersionSuffix(path.basename(file, path.extname(file)));
+    const parsed = parseStrippedMedia(file);
+    if (parsed) {
+      return purposeLooksPrimary(parsed.purpose ?? "", kindSuffix);
+    }
+    const stemBase = stripLeadingEntityNumberPrefix(stripMediaVersionSuffix(path.basename(file, path.extname(file))));
     const stemKey = normalizeAssetMatchKey(stemBase);
-    if (kindSuffix && stemKey.includes(normalizeAssetMatchKey(kindSuffix))) return true;
-    return /(?:主图|基础|定妆|默认|全景)/u.test(stemBase);
+    if (stemKey === fullTokenKey || stemKey === nameKey) return true;
+    const remainder = stemKey.startsWith(nameKey) ? stemKey.slice(nameKey.length) : stemKey;
+    if (remainder && purposeLooksPrimary(remainder, kindSuffix)) return true;
+    return /^(?:主图|基础|定妆|默认|全景)$/u.test(remainder || stemBase);
   });
   return pickLatestIfUnambiguous(entityFolder, primaryMatches);
-}
-
-interface ShotOverrideKeyframe {
-  id?: string;
-  manualPrompt?: string;
-  model?: string;
-  params?: Record<string, unknown>;
-}
-
-interface ShotOverrideVideo {
-  manualPrompt?: string;
-  model?: string;
-  params?: Record<string, unknown>;
-}
-
-interface ShotOverrideEntry {
-  skipKeyframes?: boolean;
-  deletedKeyframeIds?: string[];
-  keyframes?: ShotOverrideKeyframe[];
-  video?: ShotOverrideVideo;
-}
-
-async function readOptionalShotOverrides(projectRoot: string): Promise<Record<string, ShotOverrideEntry>> {
-  const overridesPath = path.join(projectRoot, ".avw", "shot-overrides.json");
-  if (!(await fs.pathExists(overridesPath))) {
-    return {};
-  }
-  try {
-    const raw = JSON.parse(await fs.readFile(overridesPath, "utf8")) as unknown;
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-    const shots = (raw as { shots?: unknown }).shots;
-    if (!shots || typeof shots !== "object" || Array.isArray(shots)) return {};
-    return shots as Record<string, ShotOverrideEntry>;
-  } catch {
-    return {};
-  }
 }
 
 export async function discoverAnchorAssets(projectRoot: string): Promise<LibTvAssetRef[]> {
@@ -420,28 +425,14 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function keyframeNumberSuffix(keyframeId: string): string {
-  return keyframeId.replace(/^keyframe-/u, "");
-}
-
-function isDeletedKeyframeSlot(shotId: string, token: string, deletedIds: ReadonlySet<string>): boolean {
-  if (deletedIds.size === 0) return false;
-  const shotPrefix = shotId.replace(/^shot-/u, "镜头-");
-  for (const deletedId of deletedIds) {
-    if (token === `${shotPrefix} 关键帧 ${keyframeNumberSuffix(deletedId)}`) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyframeRef[]> {
-  const [tree, overrides, defaultModelKey, configResult] = await Promise.all([
+  const [tree, overridesFile, defaultModelKey, configResult] = await Promise.all([
     buildContentTree(projectRoot),
-    readOptionalShotOverrides(projectRoot),
+    readShotOverridesForAssemble(projectRoot),
     resolveLibtvImageModel(projectRoot),
     readProjectConfig(projectRoot)
   ]);
+  const overrides = overridesFile?.shots ?? {};
   const keyframeMode = effectiveKeyframeMode(configResult.config);
   const imageSettings = configResult.config?.libtv?.image_settings;
   const refs: LibTvKeyframeRef[] = [];
@@ -454,7 +445,7 @@ export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyfr
         ? shotOverride.deletedKeyframeIds.filter((item): item is string => typeof item === "string")
         : []
     );
-    const overrideKeyframes = new Map<string, ShotOverrideKeyframe>();
+    const overrideKeyframes = new Map<string, NonNullable<typeof shotOverride.keyframes>[number]>();
     if (Array.isArray(shotOverride?.keyframes)) {
       for (const item of shotOverride.keyframes) {
         if (item && typeof item.id === "string" && item.id.trim().length > 0) {
@@ -468,8 +459,12 @@ export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyfr
         sum + storyboard.document.keyframes.filter((kf) => !deletedIds.has(kf.id)).length,
       0
     );
-    const addedCount = [...overrideKeyframes.keys()].filter(
-      (id) => !deletedIds.has(id) && !shot.storyboards.some((sb) => sb.document.keyframes.some((kf) => kf.id === id))
+    const addedCount = [...overrideKeyframes.entries()].filter(
+      ([id, entry]) =>
+        !deletedIds.has(id) &&
+        isManualPromptOverrideActive(entry) &&
+        entry.manualPrompt!.trim().length > 0 &&
+        !shot.storyboards.some((sb) => sb.document.keyframes.some((kf) => kf.id === id))
     ).length;
     if (keyframeMode === "skip" && declaredCount === 0 && addedCount === 0) {
       continue;
@@ -482,10 +477,14 @@ export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyfr
         if (deletedIds.has(keyframe.id)) continue;
         seenKeyframeIds.add(keyframe.id);
         const kfOverride = overrideKeyframes.get(keyframe.id);
-        const manualPrompt = typeof kfOverride?.manualPrompt === "string" ? kfOverride.manualPrompt.trim() : "";
-        const prompt = manualPrompt || (keyframe.copyablePrompt ?? keyframe.prompt ?? "").trim();
-        const tokens = manualPrompt
-          ? extractBoundReferenceAssetsWithEntityRefs(manualPrompt, { step: 4, excludeSections: true })
+        const useManual = isManualPromptOverrideActive(kfOverride);
+        const prompt = useManual
+          ? kfOverride!.manualPrompt!.trim()
+          : (keyframe.copyablePrompt ?? keyframe.prompt ?? "").trim();
+        const tokens = useManual
+          ? prompt
+            ? extractBoundReferenceAssetsWithEntityRefs(prompt, { step: 4, excludeSections: true })
+            : []
           : fallbackTokens;
         refs.push({
           groupId: shot.groupId,
@@ -504,7 +503,8 @@ export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyfr
     const fallbackShotTokens = shotReferenceAssets(shot);
     for (const [kfId, kfOverride] of overrideKeyframes.entries()) {
       if (seenKeyframeIds.has(kfId) || deletedIds.has(kfId)) continue;
-      const manualPrompt = typeof kfOverride.manualPrompt === "string" ? kfOverride.manualPrompt.trim() : "";
+      if (!isManualPromptOverrideActive(kfOverride)) continue;
+      const manualPrompt = kfOverride.manualPrompt!.trim();
       if (!manualPrompt) continue;
       const tokens = extractBoundReferenceAssetsWithEntityRefs(manualPrompt, { step: 4, excludeSections: true });
       refs.push({
@@ -525,13 +525,14 @@ export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyfr
 }
 
 export async function buildVideoRefs(projectRoot: string): Promise<LibTvVideoRef[]> {
-  const [tree, overrides, materialIndex, defaultModelKey, configResult] = await Promise.all([
+  const [tree, overridesFile, materialIndex, defaultModelKey, configResult] = await Promise.all([
     buildContentTree(projectRoot),
-    readOptionalShotOverrides(projectRoot),
+    readShotOverridesForAssemble(projectRoot),
     loadMaterialIndex(projectRoot),
     resolveLibtvVideoModel(projectRoot),
     readProjectConfig(projectRoot)
   ]);
+  const overrides = overridesFile?.shots ?? {};
   const videoSettings = configResult.config?.libtv?.video_settings;
   const refs: LibTvVideoRef[] = [];
 
@@ -544,8 +545,10 @@ export async function buildVideoRefs(projectRoot: string): Promise<LibTvVideoRef
         ? shotOverride.deletedKeyframeIds.filter((item): item is string => typeof item === "string")
         : []
     );
-    const manualPrompt = typeof videoOverride?.manualPrompt === "string" ? videoOverride.manualPrompt.trim() : "";
-    const prompt = manualPrompt || (shot.assembly?.text ?? "").trim();
+    const useManual = isManualPromptOverrideActive(videoOverride);
+    const prompt = useManual
+      ? videoOverride!.manualPrompt!.trim()
+      : (shot.assembly?.text ?? "").trim();
     const tokens = shotReferenceAssets(shot);
     const activeKeyframeIds = skipKeyframes
       ? []
@@ -558,14 +561,8 @@ export async function buildVideoRefs(projectRoot: string): Promise<LibTvVideoRef
       });
       return materialIndex.previewPaths.get(canonicalKey) ?? keyframeId;
     });
-    const card = buildCanvasExecutionCard(shot, materialIndex);
-    const parsedOrderTokens = card.uploadSlots
-      .filter((slot) => {
-        if (!slot.isKeyframe) return true;
-        if (skipKeyframes) return false;
-        return !isDeletedKeyframeSlot(shot.shotId, slot.token, deletedIds);
-      })
-      .map((slot) => slot.token);
+    const card = buildCanvasExecutionCard(shot, materialIndex, shotOverride);
+    const parsedOrderTokens = card.uploadSlots.map((slot) => slot.token);
     const orderTokens = parsedOrderTokens.length > 0 ? parsedOrderTokens : undefined;
     const modelKey =
       typeof videoOverride?.model === "string" && videoOverride.model.trim()

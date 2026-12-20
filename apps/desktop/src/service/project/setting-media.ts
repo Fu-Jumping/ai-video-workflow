@@ -2,7 +2,7 @@
  * Step 2 设定素材链：基底按人物 ID 共用，状态图按状态 ID、角度图按角度 ID 独立。
  * 只接替身任务：不发起平台调用、不下载文件、不消耗额度；选用由用户显式确认。
  */
-import { access, copyFile, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { access, lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
@@ -33,7 +33,10 @@ import { resolveSettingEntityDir } from "ai-video-workflow/lib/setting-models";
 
 import { atomicWriteFile } from "./atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
+import { filterAssembledTouchedPaths } from "./keyframe-source-sync.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
+
+const MAX_SETTING_IMAGE_BYTES = 25 * 1024 * 1024;
 
 export type SettingMediaKind = "foundation" | "state" | "angle" | "scene-foundation" | "prop" | "style";
 
@@ -192,6 +195,10 @@ async function resolveSettingCandidatePath(
 
   for (const item of candidatesToCheck) {
     try {
+      const linkInfo = await lstat(item.abs);
+      if (linkInfo.isSymbolicLink() || !linkInfo.isFile()) {
+        continue;
+      }
       const resolvedReal = await realpath(item.abs);
       const relFromRoot = path.relative(realRoot, resolvedReal);
       if (
@@ -558,7 +565,11 @@ export async function adoptReferenceAsSetting(
     fileName?: string;
     note?: string;
   },
-): Promise<{ ok: true; brief: SettingMediaBrief; adoptedRelativePath: string; sha256: string; creditsUsed: 0 } | SettingMediaFailure | { ok: false; code: "media-file-missing" | "invalid-media-format"; message: string }> {
+): Promise<
+  | { ok: true; brief: SettingMediaBrief; adoptedRelativePath: string; sha256: string; creditsUsed: 0; summaryWarnings?: string[] }
+  | SettingMediaFailure
+  | { ok: false; code: "media-file-missing" | "invalid-media-format"; message: string }
+> {
   const identity = identityOf(input.kind, input.stableId);
   if (identity === null) {
     return { ok: false, code: "invalid-setting-id", message: `${input.kind} 需要合法稳定 ID，收到 ${input.stableId}` };
@@ -566,7 +577,14 @@ export async function adoptReferenceAsSetting(
   let imageBytes: Buffer;
   let extHint = ".png";
   if (typeof input.bytesBase64 === "string" && input.bytesBase64.length > 0) {
+    const estimatedBytes = Math.ceil((input.bytesBase64.length * 3) / 4);
+    if (estimatedBytes > MAX_SETTING_IMAGE_BYTES + 4) {
+      return { ok: false, code: "invalid-media-format", message: "自带定妆图体积超过上限（25 MB），请压缩后再导入。" };
+    }
     imageBytes = Buffer.from(input.bytesBase64, "base64");
+    if (imageBytes.length > MAX_SETTING_IMAGE_BYTES) {
+      return { ok: false, code: "invalid-media-format", message: "自带定妆图体积超过上限（25 MB），请压缩后再导入。" };
+    }
     if (input.fileName) {
       const parsedExt = path.extname(input.fileName).toLowerCase();
       if ([".png", ".jpg", ".jpeg", ".webp"].includes(parsedExt)) extHint = parsedExt;
@@ -575,6 +593,13 @@ export async function adoptReferenceAsSetting(
     const safeAbs = resolveSafeProjectRelativePath(projectRoot, input.sourceRelativePath);
     if (safeAbs === null) {
       return { ok: false, code: "media-file-missing", message: "自带定妆图路径超出当前项目范围。" };
+    }
+    const linkInfo = await lstat(safeAbs).catch(() => null);
+    if (linkInfo === null) {
+      return { ok: false, code: "media-file-missing", message: `找不到自带定妆原图：${input.sourceRelativePath}` };
+    }
+    if (linkInfo.isSymbolicLink() || !linkInfo.isFile()) {
+      return { ok: false, code: "media-file-missing", message: `自带定妆原图不是常规文件或为符号链接：${input.sourceRelativePath}` };
     }
     const realRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
     let resolvedReal: string;
@@ -591,6 +616,9 @@ export async function adoptReferenceAsSetting(
       const info = await stat(resolvedReal);
       if (!info.isFile()) {
         return { ok: false, code: "media-file-missing", message: `自带定妆原图不是常规文件：${input.sourceRelativePath}` };
+      }
+      if (info.size > MAX_SETTING_IMAGE_BYTES) {
+        return { ok: false, code: "invalid-media-format", message: "自带定妆图体积超过上限（25 MB），请压缩后再导入。" };
       }
       imageBytes = await readFile(resolvedReal);
     } catch {
@@ -659,13 +687,41 @@ export async function adoptReferenceAsSetting(
       updatedAt: now,
     };
     await writeMediaRecord(projectRoot, nextRecord);
-    const assembled = await assembleContentTree(projectRoot, { skipBackup: true }).catch(() => null);
-    const changedRelPaths = assembled
-      ? assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath)
-      : [];
-    await syncBaselineAfterDesktopWrite(projectRoot, [mediaRecordPath(nextRecord.identity), ...changedRelPaths]);
+    const summaryWarnings: string[] = [];
+    let touchedRelPaths: string[] = [mediaRecordPath(nextRecord.identity)];
+    try {
+      const assembled = await assembleContentTree(projectRoot, { skipBackup: true });
+      const filtered = filterAssembledTouchedPaths({
+        modifiedSourceRelPaths: [mediaRecordPath(nextRecord.identity)],
+        deletedDerivedRelPaths: [],
+        assembleResult: assembled,
+      });
+      touchedRelPaths = filtered.touchedRelPaths;
+      for (const failure of filtered.writeFailures) {
+        summaryWarnings.push(`汇总单写入失败（${failure.relPath}）：${failure.message}`);
+      }
+      for (const issue of assembled.issues ?? []) {
+        if (issue.code === "content-summary-manual-drift") {
+          summaryWarnings.push(issue.message);
+        }
+      }
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      summaryWarnings.push(`自动汇总总单刷新失败：${msg}`);
+      console.warn(`[setting-media] assembleContentTree failed for ${projectRoot}: ${msg}`);
+    }
+    if (touchedRelPaths.length > 0) {
+      await syncBaselineAfterDesktopWrite(projectRoot, touchedRelPaths);
+    }
     const brief = (await briefOf(projectRoot, nextRecord))!;
-    return { ok: true as const, brief, adoptedRelativePath: targetRelPosix, sha256: described.sha256, creditsUsed: 0 as const };
+    return {
+      ok: true as const,
+      brief,
+      adoptedRelativePath: targetRelPosix,
+      sha256: described.sha256,
+      creditsUsed: 0 as const,
+      ...(summaryWarnings.length > 0 ? { summaryWarnings } : {}),
+    };
   });
 }
 

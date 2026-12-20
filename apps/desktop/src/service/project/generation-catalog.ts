@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { loadMaterialIndex, type MaterialIndex } from "ai-video-workflow/lib/content-assemble";
@@ -340,45 +340,77 @@ function hashFileStreaming(absPath: string): Promise<string> {
   });
 }
 
+const CANDIDATE_STAT_CONCURRENCY = 24;
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  for (let i = 0; i < items.length; i += concurrency) {
+    const slice = items.slice(i, i + concurrency);
+    const chunkResults = await Promise.all(slice.map((item) => fn(item)));
+    for (let j = 0; j < chunkResults.length; j += 1) {
+      results[i + j] = chunkResults[j]!;
+    }
+  }
+  return results;
+}
+
 async function cachedDescribeCandidatePath(
   realRoot: string,
   candidateAbs: string,
+  perCallDescribeCache?: Map<string, Promise<{ sha256: string; absolutePath: string; relativePath: string } | undefined>>,
 ): Promise<{ sha256: string; absolutePath: string; relativePath: string } | undefined> {
-  try {
-    const resolvedReal = await realpath(candidateAbs);
-    if (!isInsideRealRoot(realRoot, resolvedReal)) {
-      return undefined;
-    }
-    const info = await stat(resolvedReal);
-    if (!info.isFile() || info.size <= 0) {
-      return undefined;
-    }
-    const cacheKey = normalizeCachePath(resolvedReal);
-    const hit = mediaHashCache.get(cacheKey);
-    let sha256: string;
-    if (hit !== undefined && hit.mtimeMs === info.mtimeMs && hit.size === info.size) {
-      mediaHashCacheHits += 1;
-      mediaHashCache.delete(cacheKey);
-      mediaHashCache.set(cacheKey, hit);
-      sha256 = hit.sha256;
-    } else {
-      mediaHashCacheMisses += 1;
-      sha256 = await hashFileStreaming(resolvedReal);
-      if (mediaHashCache.has(cacheKey)) {
-        mediaHashCache.delete(cacheKey);
-      } else if (mediaHashCache.size >= MAX_MEDIA_HASH_CACHE_ENTRIES) {
-        const oldestKey = mediaHashCache.keys().next().value;
-        if (oldestKey !== undefined) {
-          mediaHashCache.delete(oldestKey);
-        }
+  const rawKey = normalizeCachePath(candidateAbs);
+  const existing = perCallDescribeCache?.get(rawKey);
+  if (existing !== undefined) return existing;
+
+  const task = (async () => {
+    try {
+      const linkInfo = await lstat(candidateAbs);
+      if (linkInfo.isSymbolicLink() || !linkInfo.isFile()) {
+        return undefined;
       }
-      mediaHashCache.set(cacheKey, { mtimeMs: info.mtimeMs, size: info.size, sha256 });
+      const resolvedReal = await realpath(candidateAbs);
+      if (!isInsideRealRoot(realRoot, resolvedReal)) {
+        return undefined;
+      }
+      const info = await stat(resolvedReal);
+      if (!info.isFile() || info.size <= 0) {
+        return undefined;
+      }
+      const cacheKey = normalizeCachePath(resolvedReal);
+      const hit = mediaHashCache.get(cacheKey);
+      let sha256: string;
+      if (hit !== undefined && hit.mtimeMs === info.mtimeMs && hit.size === info.size) {
+        mediaHashCacheHits += 1;
+        mediaHashCache.delete(cacheKey);
+        mediaHashCache.set(cacheKey, hit);
+        sha256 = hit.sha256;
+      } else {
+        mediaHashCacheMisses += 1;
+        sha256 = await hashFileStreaming(resolvedReal);
+        if (mediaHashCache.has(cacheKey)) {
+          mediaHashCache.delete(cacheKey);
+        } else if (mediaHashCache.size >= MAX_MEDIA_HASH_CACHE_ENTRIES) {
+          const oldestKey = mediaHashCache.keys().next().value;
+          if (oldestKey !== undefined) {
+            mediaHashCache.delete(oldestKey);
+          }
+        }
+        mediaHashCache.set(cacheKey, { mtimeMs: info.mtimeMs, size: info.size, sha256 });
+      }
+      const rel = path.relative(realRoot, resolvedReal).replaceAll("\\", "/");
+      return { sha256, absolutePath: resolvedReal, relativePath: rel };
+    } catch {
+      return undefined;
     }
-    const rel = path.relative(realRoot, resolvedReal).replaceAll("\\", "/");
-    return { sha256, absolutePath: resolvedReal, relativePath: rel };
-  } catch {
-    return undefined;
-  }
+  })();
+
+  perCallDescribeCache?.set(rawKey, task);
+  return task;
 }
 
 async function resolveSafeRelAndHash(
@@ -386,6 +418,7 @@ async function resolveSafeRelAndHash(
   realRoot: string,
   relPath: string,
   perCallCache?: Map<string, { path: string; sha256: string } | null>,
+  perCallDescribeCache?: Map<string, Promise<{ sha256: string; absolutePath: string; relativePath: string } | undefined>>,
 ): Promise<{ path: string; sha256: string } | null> {
   if (perCallCache?.has(relPath)) {
     return perCallCache.get(relPath) ?? null;
@@ -395,7 +428,7 @@ async function resolveSafeRelAndHash(
     perCallCache?.set(relPath, null);
     return null;
   }
-  const described = await cachedDescribeCandidatePath(realRoot, safeAbs);
+  const described = await cachedDescribeCandidatePath(realRoot, safeAbs, perCallDescribeCache);
   if (described === undefined || !/^[a-f0-9]{64}$/u.test(described.sha256)) {
     perCallCache?.set(relPath, null);
     return null;
@@ -410,11 +443,12 @@ async function safeRelPathOfCandidate(
   realRoot: string,
   record: MediaRecord,
   candidate: MediaCandidateRecord,
+  perCallDescribeCache?: Map<string, Promise<{ sha256: string; absolutePath: string; relativePath: string } | undefined>>,
 ): Promise<{ relativePath?: string; sha256?: string; fileFound: boolean }> {
   if (typeof candidate.relativePath === "string" && candidate.relativePath.trim().length > 0) {
     const safeRel = resolveSafeProjectRelativePath(projectRoot, candidate.relativePath);
     if (safeRel !== null) {
-      const hit = await cachedDescribeCandidatePath(realRoot, safeRel);
+      const hit = await cachedDescribeCandidatePath(realRoot, safeRel, perCallDescribeCache);
       if (hit !== undefined) {
         return { relativePath: hit.relativePath, sha256: hit.sha256, fileFound: true };
       }
@@ -426,7 +460,7 @@ async function safeRelPathOfCandidate(
       path.posix.join(candidate.mediaDir.trim().replaceAll("\\", "/"), candidate.fileName),
     );
     if (safeCandidateDir !== null) {
-      const candidateDirHit = await cachedDescribeCandidatePath(realRoot, safeCandidateDir);
+      const candidateDirHit = await cachedDescribeCandidatePath(realRoot, safeCandidateDir, perCallDescribeCache);
       if (candidateDirHit !== undefined) {
         return { relativePath: candidateDirHit.relativePath, sha256: candidateDirHit.sha256, fileFound: true };
       }
@@ -438,14 +472,14 @@ async function safeRelPathOfCandidate(
       path.posix.join(record.identity.mediaDir.trim().replaceAll("\\", "/"), candidate.fileName),
     );
     if (safeIdentityDir !== null) {
-      const identityDirHit = await cachedDescribeCandidatePath(realRoot, safeIdentityDir);
+      const identityDirHit = await cachedDescribeCandidatePath(realRoot, safeIdentityDir, perCallDescribeCache);
       if (identityDirHit !== undefined) {
         return { relativePath: identityDirHit.relativePath, sha256: identityDirHit.sha256, fileFound: true };
       }
     }
   }
   const outputAbs = path.join(projectRoot, mediaOutputDirectory(record.identity), candidate.fileName);
-  const outputHit = await cachedDescribeCandidatePath(realRoot, outputAbs);
+  const outputHit = await cachedDescribeCandidatePath(realRoot, outputAbs, perCallDescribeCache);
   if (outputHit !== undefined) {
     return { relativePath: outputHit.relativePath, sha256: outputHit.sha256, fileFound: true };
   }
@@ -454,7 +488,7 @@ async function safeRelPathOfCandidate(
     mediaLibraryDirectory(canonicalMediaObjectId(record.identity.objectId)),
     candidate.fileName,
   );
-  const libraryHit = await cachedDescribeCandidatePath(realRoot, libraryAbs);
+  const libraryHit = await cachedDescribeCandidatePath(realRoot, libraryAbs, perCallDescribeCache);
   if (libraryHit !== undefined) {
     return { relativePath: libraryHit.relativePath, sha256: libraryHit.sha256, fileFound: true };
   }
@@ -676,16 +710,21 @@ async function collectCandidateStates(
   projectRoot: string,
   realRoot: string,
   index: MaterialIndex,
+  perCallDescribeCache?: Map<string, Promise<{ sha256: string; absolutePath: string; relativePath: string } | undefined>>,
 ): Promise<Map<string, { relativePath?: string; sha256?: string; fileFound: boolean }>> {
-  const map = new Map<string, { relativePath?: string; sha256?: string; fileFound: boolean }>();
+  const workItems: Array<{ key: string; record: MediaRecord; candidate: MediaCandidateRecord }> = [];
   for (const record of index.records.values()) {
     const idKey = mediaIdentityCanonicalKey(record.identity);
     for (const candidate of record.candidates) {
-      const key = `${idKey}#${candidate.version}#${candidate.candidate}`;
-      map.set(key, await safeRelPathOfCandidate(projectRoot, realRoot, record, candidate));
+      workItems.push({ key: `${idKey}#${candidate.version}#${candidate.candidate}`, record, candidate });
     }
   }
-  return map;
+  const resolved = await mapWithConcurrency(
+    workItems,
+    CANDIDATE_STAT_CONCURRENCY,
+    async (item) => [item.key, await safeRelPathOfCandidate(projectRoot, realRoot, item.record, item.candidate, perCallDescribeCache)] as const,
+  );
+  return new Map(resolved);
 }
 
 export async function buildGenerationCatalog(session: ProjectSession): Promise<StructuredToolResult<GenerationCatalogData>> {
@@ -695,6 +734,7 @@ export async function buildGenerationCatalog(session: ProjectSession): Promise<S
   const { projectRoot } = source.snapshot;
   const realRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
   const refHashCache = new Map<string, { path: string; sha256: string } | null>();
+  const describeCache = new Map<string, Promise<{ sha256: string; absolutePath: string; relativePath: string } | undefined>>();
   const [platformMeta, configRead, materialIndex, mediaReview, settingsCatalog, step4Res, step5Res, refLib] =
     await Promise.all([
       resolvePlatformMeta(session),
@@ -710,7 +750,7 @@ export async function buildGenerationCatalog(session: ProjectSession): Promise<S
   const config = configRead?.config ?? null;
   const shotMap = buildShotLabelMap(source.snapshot);
   const structurePending = await pendingStructureRechecks(projectRoot, materialIndex).catch(() => new Map());
-  const candidateStates = await collectCandidateStates(projectRoot, realRoot, materialIndex);
+  const candidateStates = await collectCandidateStates(projectRoot, realRoot, materialIndex, describeCache);
   const activeTasks = (session.tasks?.listTasks() ?? []).filter(
     (task) => task.type === "generation" && (task.state === "queued" || task.state === "running"),
   );
@@ -815,7 +855,7 @@ export async function buildGenerationCatalog(session: ProjectSession): Promise<S
 
       const references: GenerationCatalogRefItem[] = [];
       for (const slot of kf.referenceOrder) {
-        const verified = await resolveSafeRelAndHash(projectRoot, realRoot, slot.path, refHashCache);
+        const verified = await resolveSafeRelAndHash(projectRoot, realRoot, slot.path, refHashCache, describeCache);
         if (verified === null) continue;
         references.push({
           path: verified.path,
@@ -902,7 +942,7 @@ export async function buildGenerationCatalog(session: ProjectSession): Promise<S
 
     const references: GenerationCatalogRefItem[] = [];
     for (const slot of shot.referenceOrder) {
-      const verified = await resolveSafeRelAndHash(projectRoot, realRoot, slot.path, refHashCache);
+      const verified = await resolveSafeRelAndHash(projectRoot, realRoot, slot.path, refHashCache, describeCache);
       if (verified === null) continue;
       references.push({
         path: verified.path,
@@ -1051,6 +1091,7 @@ export async function buildGenerationPickingQueue(session: ProjectSession): Prom
   const snapshot = source.snapshot;
   const { projectRoot } = snapshot;
   const realRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
+  const describeCache = new Map<string, Promise<{ sha256: string; absolutePath: string; relativePath: string } | undefined>>();
 
   const [materialIndex, mediaReview, settingsCatalog, step4Res, step5Res, batchMeta, refLib] = await Promise.all([
     loadMaterialIndex(projectRoot),
@@ -1062,7 +1103,10 @@ export async function buildGenerationPickingQueue(session: ProjectSession): Prom
     listReferences(projectRoot).catch(() => ({ items: [] as ReferenceViewItem[], counts: {}, orphans: [] })),
   ]);
 
-  const structurePending = await pendingStructureRechecks(projectRoot, materialIndex).catch(() => new Map());
+  const [structurePending, candidateStates] = await Promise.all([
+    pendingStructureRechecks(projectRoot, materialIndex).catch(() => new Map()),
+    collectCandidateStates(projectRoot, realRoot, materialIndex, describeCache),
+  ]);
   const shotMap = buildShotLabelMap(snapshot);
   const step4KfMap = new Map<string, {
     prompt: string;
@@ -1124,7 +1168,8 @@ export async function buildGenerationPickingQueue(session: ProjectSession): Prom
     const variantByFile = new Map((record.active_variants ?? []).map((variant) => [variant.fileName, variant]));
     const candidates: PickingCandidateItem[] = [];
     for (const cand of record.candidates) {
-      const resolved = await safeRelPathOfCandidate(projectRoot, realRoot, record, cand);
+      const stateKey = `${identityKey}#${cand.version}#${cand.candidate}`;
+      const resolved = candidateStates.get(stateKey) ?? { fileFound: false };
       const assetView = mediaAssetViewOf(
         record,
         cand,

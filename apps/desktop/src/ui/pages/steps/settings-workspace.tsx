@@ -12,7 +12,7 @@ import {
   findPrimarySettingField,
   matchesSettingFieldLabel,
   parseSettingDocument as parseFormalSetting,
-} from "ai-video-workflow/lib/setting-models";
+} from "ai-video-workflow/lib/setting-models-core";
 import type { HumanReviewState } from "ai-video-workflow/lib/media-human-state";
 import type { ProjectDocument } from "../../../service/project/project-documents.js";
 import { GenerationExtensionSlot } from "../../components/extensions/generation-extension-slot.js";
@@ -162,11 +162,11 @@ interface SettingRenamePreviewData {
 }
 
 const CATEGORY_ORDER: readonly Category[] = ["character", "scene", "prop", "style"];
-const CATEGORY_META: Record<Category, { label: string; docTitle: string; icon: typeof UserRound; createLabel: string }> = {
-  character: { label: "人物", docTitle: "角色设定", icon: UserRound, createLabel: "角色" },
-  scene: { label: "场景", docTitle: "场景设定", icon: Layers, createLabel: "场景" },
-  prop: { label: "道具", docTitle: "道具设定", icon: Package, createLabel: "道具" },
-  style: { label: "风格", docTitle: "风格设定", icon: Palette, createLabel: "风格" },
+const CATEGORY_META: Record<Category, { label: string; icon: typeof UserRound; createLabel: string }> = {
+  character: { label: "人物", icon: UserRound, createLabel: "角色" },
+  scene: { label: "场景", icon: Layers, createLabel: "场景" },
+  prop: { label: "道具", icon: Package, createLabel: "道具" },
+  style: { label: "风格", icon: Palette, createLabel: "风格" },
 };
 
 const OVERVIEW_FIELDS = ["核心身份与概述", "核心身份", "空间概述", "空间位置", "道具概述", "风格基调", "概述"];
@@ -725,6 +725,7 @@ export function SettingsWorkspace({
   const [zoom, setZoom] = useState<{ src: string; caption: string; trigger: HTMLElement | null } | null>(null);
 
   const [settingMedia, setSettingMedia] = useState<Record<string, ExtendedSettingMediaChainView>>({});
+  const [mediaError, setMediaError] = useState<string | null>(null);
   const [mediaFocusByEntry, setMediaFocusByEntry] = useState<Record<string, "base" | "sub">>({});
   const [mediaReloadNonce, setMediaReloadNonce] = useState(0);
 
@@ -835,7 +836,7 @@ export function SettingsWorkspace({
     window.requestAnimationFrame(applyPulse);
   }, []);
 
-  const load = useCallback(async (preferredEntityId?: string | null): Promise<void> => {
+  const load = useCallback(async (preferredEntityId?: string | null): Promise<boolean> => {
     const seq = loadSeqRef.current + 1;
     loadSeqRef.current = seq;
     const requestedRoot = projectRoot;
@@ -845,7 +846,7 @@ export function SettingsWorkspace({
         step2SettingsClient.fetchWorkspace(),
         referencesClient.list().catch(() => ({ items: [] as ReferenceViewItem[], counts: {}, orphans: [] })),
       ]);
-      if (loadSeqRef.current !== seq || rootRef.current !== requestedRoot) return;
+      if (loadSeqRef.current !== seq || rootRef.current !== requestedRoot) return false;
       setLibraryItems(Array.isArray(refRes?.items) ? refRes.items : []);
 
       let nextEntries: SettingEntry[] = [];
@@ -870,7 +871,7 @@ export function SettingsWorkspace({
           desktopClient.projectDocuments("settings"),
           desktopClient.storyboardReview().catch(() => null),
         ]);
-        if (loadSeqRef.current !== seq || rootRef.current !== requestedRoot) return;
+        if (loadSeqRef.current !== seq || rootRef.current !== requestedRoot) return false;
         const evidence = collectEvidence(reviewView);
         const docByRel = new Map<string, ProjectDocument>();
         for (const doc of documentsView.documents) {
@@ -989,9 +990,11 @@ export function SettingsWorkspace({
         }
         triggerTargetPulse(handoffId);
       }
+      return true;
     } catch (error: unknown) {
-      if (loadSeqRef.current !== seq || rootRef.current !== requestedRoot) return;
+      if (loadSeqRef.current !== seq || rootRef.current !== requestedRoot) return false;
       setLoadError(error instanceof Error ? error.message : "未能读取第 2 步设定数据。");
+      return false;
     } finally {
       if (loadSeqRef.current === seq && rootRef.current === requestedRoot) {
         setLoading(false);
@@ -1027,6 +1030,7 @@ export function SettingsWorkspace({
     allowLeaveRef.current = false;
     setWritePreview(null);
     setSettingMedia({});
+    setMediaError(null);
     setMediaFocusByEntry({});
     setLibraryItems([]);
     setPendingHighlightId(null);
@@ -1213,29 +1217,40 @@ export function SettingsWorkspace({
       if (currentState !== null) requests.push({ key: mediaKeyOf("state", currentState.id), request: { kind: "state", stableId: currentState.id, baseStableId: current.id } });
     } else if (current.category === "scene") {
       requests.push({ key: mediaKeyOf("scene-foundation", current.id), request: { kind: "scene-foundation", stableId: current.id } });
-      if (currentAngle !== null) requests.push({ key: mediaKeyOf("angle", currentAngle.id), request: { kind: "angle", stableId: currentAngle.id } });
+      if (currentAngle !== null) requests.push({ key: mediaKeyOf("angle", currentAngle.id), request: { kind: "angle", stableId: currentAngle.id, baseStableId: current.id } });
     } else if (current.category === "prop") {
       requests.push({ key: mediaKeyOf("prop", current.id), request: { kind: "prop", stableId: current.id } });
     } else if (current.category === "style") {
       requests.push({ key: mediaKeyOf("style", current.id), request: { kind: "style", stableId: current.id } });
     }
     let active = true;
+    setMediaError(null);
     Promise.all(
       requests.map(async ({ key, request }) => {
         try {
           const data = await step2SettingsClient.settingMedia(request);
-          return [key, data as ExtendedSettingMediaChainView] as const;
-        } catch {
-          return [key, null] as const;
+          return { key, data: data as ExtendedSettingMediaChainView, error: null as string | null };
+        } catch (error: unknown) {
+          return {
+            key,
+            data: null,
+            error: error instanceof Error ? error.message : String(error),
+          };
         }
       }),
-    ).then((pairs) => {
-      if (active) {
+    ).then((results) => {
+      if (!active) return;
+      const validEntries = results
+        .filter((item): item is { key: string; data: ExtendedSettingMediaChainView; error: null } => item.data !== null)
+        .map((item) => [item.key, item.data] as const);
+      if (validEntries.length > 0) {
         setSettingMedia((prev) => ({
           ...prev,
-          ...Object.fromEntries(pairs.filter((pair): pair is readonly [string, ExtendedSettingMediaChainView] => pair[1] !== null)),
+          ...Object.fromEntries(validEntries),
         }));
       }
+      const firstErr = results.find((item) => item.error !== null)?.error ?? null;
+      setMediaError(firstErr ? `参考图状态读取失败：${firstErr}` : null);
     });
     return () => { active = false; };
   }, [current?.id, current?.category, currentState?.id, currentAngle?.id, mediaReloadNonce]);
@@ -1828,8 +1843,8 @@ export function SettingsWorkspace({
         text: `已改名为「${receipt.newName}」，更新 ${receipt.updatedFiles.length} 个文件${receipt.skippedAutoMatches > 0 ? `，跳过同名 ${receipt.skippedAutoMatches} 处` : ""}`,
         snapshotPath: receipt.snapshotRelPath,
       });
-      await load(finishedEntityId);
-      if (rootRef.current !== reqRoot) return;
+      const reloaded = await load(finishedEntityId);
+      if (rootRef.current !== reqRoot || !reloaded) return;
       if (renameQueue.length > 0) {
         const [nextRename, ...rest] = renameQueue;
         setRenameQueue(rest);
@@ -2306,7 +2321,7 @@ export function SettingsWorkspace({
                   <button type="button" role="tab" className="seg-btn" aria-selected={mode === "review"} onClick={() => nextMode("review")}>
                     编辑
                   </button>
-                  <button type="button" role="tab" className="seg-btn" aria-selected={mode === "document"} data-testid="settings-mode-review" onClick={() => nextMode(mode === "document" ? "review" : "document")}>
+                  <button type="button" role="tab" className="seg-btn" aria-selected={mode === "document"} data-testid="settings-mode-review" onClick={() => nextMode("document")}>
                     文档
                   </button>
                 </div>
@@ -3094,6 +3109,11 @@ export function SettingsWorkspace({
                     <p className="set-empty">未选择条目</p>
                   ) : (
                     <>
+                      {mediaError ? (
+                        <p role="status" data-testid="settings-media-error" className="mb-2 rounded border border-[var(--wb-warn)]/40 bg-[var(--wb-panel-2)] px-2 py-1 text-[11px] text-[var(--wb-warn)]">
+                          {mediaError}
+                        </p>
+                      ) : null}
                       {((current.category === "character" && currentState !== null) || (current.category === "scene" && currentAngle !== null)) && (
                         <div className="seg-control mb-2" role="tablist" aria-label="候选与参考图视角" data-testid="settings-media-focus-switch">
                           <button
@@ -3559,7 +3579,7 @@ export function SettingsWorkspace({
               </div>
             )}
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" disabled={renameDialog.busy} onClick={() => { setRenameDialog(null); setRenameQueue([]); }}>取消</Button>
+              <Button type="button" variant="outline" disabled={renameDialog.busy} onClick={() => { renamePreviewSeqRef.current += 1; setRenameDialog(null); setRenameQueue([]); }}>取消</Button>
               <Button
                 type="button"
                 variant="outline"

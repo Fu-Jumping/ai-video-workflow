@@ -92,7 +92,11 @@ const READ_ONLY_SUMMARY_SHEETS = new Set(
 );
 
 export function isReadOnlySummarySheet(relPath: string): boolean {
-  const normalized = path.posix.normalize(toPosix(relPath)).replace(/^\.\/+/u, "").toLowerCase();
+  const normalized = path.posix
+    .normalize(toPosix(relPath).trim())
+    .replace(/^\.\/+/u, "")
+    .replace(/\/+$/u, "")
+    .toLowerCase();
   return READ_ONLY_SUMMARY_SHEETS.has(normalized);
 }
 

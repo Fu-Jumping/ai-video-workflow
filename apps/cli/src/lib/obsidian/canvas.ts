@@ -38,6 +38,7 @@ interface CanvasNode {
   color?: string;
   text?: string;
   file?: string;
+  subpath?: string;
   label?: string;
 }
 
@@ -154,6 +155,7 @@ function addSourceOrMissingNode({
   nodeId,
   previousNodeId,
   sourceFile,
+  subpath,
   missingText,
   x,
   y,
@@ -165,6 +167,7 @@ function addSourceOrMissingNode({
   nodeId: string;
   previousNodeId: string;
   sourceFile: ObsidianSourceFile | undefined;
+  subpath?: string;
   missingText: string;
   x: number;
   y: number;
@@ -176,6 +179,7 @@ function addSourceOrMissingNode({
       id: nodeId,
       type: "file",
       file: workflowVaultPath(sourceFile),
+      ...(subpath ? { subpath } : {}),
       x,
       y,
       width: layout.shotReview.fileWidth,
@@ -362,11 +366,14 @@ export function renderShotReviewCanvases(
         .map((file) => file.sourcePath)
     );
     const isContentTreeShot = contentPathsForShot.size > 0;
-    const shotHasDeclaredKeyframes = sourceFiles.some(
-      (file) =>
-        (file.shotId === shotId || contentPathsForShot.has(file.sourcePath)) &&
-        (file.keyframeIds?.length ?? 0) > 0
-    );
+    const declaredKeyframeIds = [
+      ...new Set(
+        sourceFiles
+          .filter((file) => file.shotId === shotId || contentPathsForShot.has(file.sourcePath))
+          .flatMap((file) => file.keyframeIds ?? [])
+      )
+    ].sort();
+    const shotHasDeclaredKeyframes = declaredKeyframeIds.length > 0;
 
     let previousNodeId = addSourceOrMissingNode({
       nodes,
@@ -380,23 +387,43 @@ export function renderShotReviewCanvases(
       color: "3",
       edgeLabel: "审阅起点 / 画面"
     });
+    let imageSlotCount = imagePrompts.length;
     if (imagePrompts.length === 0) {
       const noKeyframeExpected =
         keyframeMode === "skip" ||
         (!shotHasDeclaredKeyframes && (isContentTreeShot || keyframeMode === "on_demand"));
       if (!noKeyframeExpected && isContentTreeShot && step4Sheet) {
-        previousNodeId = addSourceOrMissingNode({
-          nodes,
-          edges,
-          nodeId: "image-prompt-sheet",
-          previousNodeId,
-          sourceFile: step4Sheet,
-          missingText: "",
-          x: layout.shotReview.columnGap * 2,
-          y: layout.shotReview.sourceY,
-          color: "4",
-          edgeLabel: "图片发片提示词总单"
-        });
+        if (declaredKeyframeIds.length > 0) {
+          imageSlotCount = declaredKeyframeIds.length;
+          declaredKeyframeIds.forEach((kfId, index) => {
+            previousNodeId = addSourceOrMissingNode({
+              nodes,
+              edges,
+              nodeId: index === 0 ? "image-prompt-sheet" : `image-prompt-sheet-${index + 1}`,
+              previousNodeId,
+              sourceFile: step4Sheet,
+              subpath: `#${shotId}-${kfId}`,
+              missingText: "",
+              x: layout.shotReview.columnGap * (2 + index),
+              y: layout.shotReview.sourceY,
+              color: "4",
+              edgeLabel: `关键帧 ${kfId.replace(/^keyframe-/u, "")}`
+            });
+          });
+        } else {
+          previousNodeId = addSourceOrMissingNode({
+            nodes,
+            edges,
+            nodeId: "image-prompt-sheet",
+            previousNodeId,
+            sourceFile: step4Sheet,
+            missingText: "",
+            x: layout.shotReview.columnGap * 2,
+            y: layout.shotReview.sourceY,
+            color: "4",
+            edgeLabel: "图片发片提示词总单"
+          });
+        }
       } else {
         const missingText =
           keyframeMode === "skip"
@@ -435,7 +462,7 @@ export function renderShotReviewCanvases(
         });
       });
     }
-    const videoColumn = 2 + Math.max(imagePrompts.length, 1);
+    const videoColumn = 2 + Math.max(imageSlotCount, 1);
     const resolvedVideoNode = videoPrompt ?? (isContentTreeShot ? step5Sheet : undefined);
     previousNodeId = addSourceOrMissingNode({
       nodes,
@@ -443,6 +470,7 @@ export function renderShotReviewCanvases(
       nodeId: "video-prompt",
       previousNodeId,
       sourceFile: resolvedVideoNode,
+      subpath: resolvedVideoNode && !videoPrompt ? `#${shotId}` : undefined,
       missingText: isContentTreeShot
         ? `${shotId} 视频发片提示词总单未生成（运行 content assemble）`
         : `${shotId} 缺少视频提示词`,

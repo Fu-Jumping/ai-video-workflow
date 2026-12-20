@@ -103,6 +103,26 @@ interface Step4Draft {
   referenceOrder: PromptReferenceSlot[];
 }
 
+const STEP4_MASTER_SHEET_REL_PATH = "04_关键帧生成/00_图片发片提示词总单.md";
+const DEFAULT_ENGLISH_AVOID_TERMS = ["watermark", "text", "blurry"] as const;
+
+function resolveDefaultEnglishAvoidTerms(activeKf: Step4KeyframeView): string[] {
+  const englishFromProject = activeKf.projectDefaultAvoidTerms
+    .map((term) => term.trim())
+    .filter((term) => term.length > 0 && !/[\u4e00-\u9fff]/u.test(term));
+  return englishFromProject.length > 0 ? englishFromProject : [...DEFAULT_ENGLISH_AVOID_TERMS];
+}
+
+function withStep4MasterAnchor(relPath: string, shotId: string, keyframeId: string): string {
+  const norm = relPath.replace(/\\/gu, "/");
+  if (norm.includes("#") || norm !== STEP4_MASTER_SHEET_REL_PATH) return norm;
+  return `${norm}#${shotId}-${keyframeId}`;
+}
+
+function isLegacyMissingEndpointError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { status?: unknown }).status === 404;
+}
+
 function splitTermsInput(raw: string): string[] {
   return raw
     .split(/[,，、;\n]+/u)
@@ -143,7 +163,10 @@ function computeLiveStep4PromptText(
   const ratioStr = readStep4Ratio(draft.params, workspace.aspectRatio ?? "16:9");
   const liveAvoidTerms =
     draft.avoidMode === "inherit" ? activeKf.projectDefaultAvoidTerms : splitTermsInput(draft.avoidTermsText);
-  const liveAvoidTermsEn = splitTermsInput(draft.avoidTermsEnText);
+  const liveAvoidTermsEn =
+    draft.avoidMode === "inherit"
+      ? resolveDefaultEnglishAvoidTerms(activeKf)
+      : splitTermsInput(draft.avoidTermsEnText);
   const liveAvoidTail =
     draft.platform === "midjourney"
       ? [
@@ -188,7 +211,10 @@ function buildLiveStep4CopyPayload(
 
   const liveAvoidTerms =
     draft.avoidMode === "inherit" ? activeKf.projectDefaultAvoidTerms : splitTermsInput(draft.avoidTermsText);
-  const liveAvoidTermsEn = splitTermsInput(draft.avoidTermsEnText);
+  const liveAvoidTermsEn =
+    draft.avoidMode === "inherit"
+      ? resolveDefaultEnglishAvoidTerms(activeKf)
+      : splitTermsInput(draft.avoidTermsEnText);
   const liveAvoidTail =
     draft.platform === "midjourney"
       ? [
@@ -271,7 +297,10 @@ function step4StructuredCandidates(
   const ratioStr = readStep4Ratio(draft.params, aspectRatioFallback);
   const liveAvoidTerms =
     draft.avoidMode === "inherit" ? kf.projectDefaultAvoidTerms : splitTermsInput(draft.avoidTermsText);
-  const liveAvoidTermsEn = splitTermsInput(draft.avoidTermsEnText);
+  const liveAvoidTermsEn =
+    draft.avoidMode === "inherit"
+      ? resolveDefaultEnglishAvoidTerms(kf)
+      : splitTermsInput(draft.avoidTermsEnText);
   const tails = new Set<string>();
   if (draft.platform === "midjourney") {
     const baseParts = [
@@ -509,7 +538,7 @@ export function ImagesWorkspace({
   const [cropTarget, setCropTarget] = useState<{ item: ReferenceViewItem; slotIndex: number } | null>(null);
   const [lightboxState, setLightboxState] = useState<{ items: LightboxImageItem[]; initialIndex: number } | null>(null);
   const [navConfirmProceed, setNavConfirmProceed] = useState<(() => void) | null>(null);
-  const [copiedAction, setCopiedAction] = useState<"prompt" | "canvas" | "external" | null>(null);
+  const [copiedAction, setCopiedAction] = useState<"prompt" | "canvas" | "external" | "relpath" | null>(null);
 
   const markDirty = useCallback((next: boolean) => {
     dirtyRef.current = next;
@@ -1212,8 +1241,13 @@ export function ImagesWorkspace({
           referenceOrder: promptSlots,
         });
         if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
-      } catch {
-        // 仅在旧测试桩未挂载该端点时跳过持久写，本地提示词已同步
+      } catch (error: unknown) {
+        if (isLegacyMissingEndpointError(error)) return;
+        if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
+        setBanner({
+          tone: "error",
+          text: `参考顺序保存失败：${error instanceof Error ? error.message : String(error)}`,
+        });
       }
     },
     [projectRoot],
@@ -1771,13 +1805,21 @@ export function ImagesWorkspace({
       : "";
   const ratioStrForPreview = draft ? readStep4Ratio(draft.params, workspace.aspectRatio ?? "16:9") : workspace.aspectRatio ?? "16:9";
   const hasCjkVisualBody = draft ? /[\u4e00-\u9fff]/u.test(draft.visualBody) : false;
+  const activeEnAvoidText = draft && activeKf
+    ? draft.avoidMode === "inherit"
+      ? draft.platform === "midjourney"
+        ? resolveDefaultEnglishAvoidTerms(activeKf).join(", ")
+        : ""
+      : draft.avoidTermsEnText.trim()
+    : "";
   const enPreviewPrompt = draft
     ? [
         !hasCjkVisualBody ? draft.visualBody.trim() : "",
-        draft.avoidTermsEnText.trim() ? `--no ${draft.avoidTermsEnText.trim()}` : "",
-        draft.avoidTermsEnText.trim() || !hasCjkVisualBody ? `--ar ${ratioStrForPreview}` : "",
+        activeEnAvoidText ? `--no ${activeEnAvoidText}` : "",
+        activeEnAvoidText || !hasCjkVisualBody ? `--ar ${ratioStrForPreview}` : "",
       ].filter(Boolean).join(" ")
     : "";
+  const activeKfDisplayRelPath = activeKf ? withStep4MasterAnchor(activeKf.relPath, activeShot.shotId, activeKf.id) : "";
   const promptCharCount = liveAssembledPrompt.length;
   const filteredLibraryItems = workspace.libraryItems.filter((item) => {
     if (item.missingOnDisk) return false;
@@ -2386,6 +2428,7 @@ export function ImagesWorkspace({
                               ...baseDraft,
                               avoidMode: "inherit",
                               avoidTermsText: activeKf.projectDefaultAvoidTerms.join("、"),
+                              avoidTermsEnText: resolveDefaultEnglishAvoidTerms(activeKf).join(", "),
                             };
                             if (!next.manualFullPromptEdited) {
                               next.assembledPrompt = computeLiveStep4PromptText(workspace, activeKf, next);
@@ -2517,7 +2560,7 @@ export function ImagesWorkspace({
                         const textToCopy = formatExternalAiRepairCopyText({
                           stepLabel: "第 4 步关键帧生成",
                           shotLabel: `镜头-${activeShotNo} 关键帧 ${activeKf.no}`,
-                          relPath: activeKf.relPath,
+                          relPath: activeKfDisplayRelPath,
                           currentPrompt: live.promptText,
                           canvasCardText: live.canvasCardText,
                           negativeConstraints: live.negativeConstraints,
@@ -2900,13 +2943,35 @@ export function ImagesWorkspace({
                   <details className="m4-tech-details">
                     <summary className="cursor-pointer text-xs text-[var(--wb-ink-2)]">文件信息</summary>
                     <div className="mt-1.5 flex flex-col gap-1 break-all font-mono text-[11px] text-[var(--wb-ink-3)]">
-                      <div>
-                        {activeKf.relPath.replace(/\\/gu, "/").split("#", 1)[0] === "04_关键帧生成/00_图片发片提示词总单.md"
-                          ? `总单：${activeKf.relPath}（只读汇总）`
-                          : `文件：${activeKf.relPath}`}
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <span>
+                          {activeKfDisplayRelPath.split("#", 1)[0] === STEP4_MASTER_SHEET_REL_PATH
+                            ? `总单：${activeKfDisplayRelPath}（只读汇总）`
+                            : `文件：${activeKfDisplayRelPath}`}
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="step4-copy-relpath"
+                          title="复制路径"
+                          aria-label="复制文件路径"
+                          className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--wb-border)] bg-[var(--wb-panel-2)] px-1.5 py-0.5 font-sans text-[11px] text-[var(--wb-ink-2)] transition-colors hover:border-[var(--wb-accent)] hover:text-[var(--wb-ink)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--wb-accent)]"
+                          onClick={() => {
+                            void copyTextToClipboard(activeKfDisplayRelPath).then((copied) => {
+                              if (copied) {
+                                setCopiedAction("relpath");
+                                setBanner({ tone: "ok", text: "已复制路径" });
+                              } else {
+                                setBanner({ tone: "warn", text: "无法写入剪贴板，请手动复制" });
+                              }
+                            });
+                          }}
+                        >
+                          {copiedAction === "relpath" ? <Check className="h-3 w-3" aria-hidden /> : <Copy className="h-3 w-3" aria-hidden />}
+                          <span>{copiedAction === "relpath" ? "已复制" : "复制路径"}</span>
+                        </button>
                       </div>
                       {activeKf.mediaDirRelPath ? <div>{`素材目录：${activeKf.mediaDirRelPath}`}</div> : null}
-                      {activeKf.relPath.replace(/\\/gu, "/").split("#", 1)[0] === "04_关键帧生成/00_图片发片提示词总单.md" ? (
+                      {activeKfDisplayRelPath.split("#", 1)[0] === STEP4_MASTER_SHEET_REL_PATH ? (
                         <div>来源：请编辑 03_分镜与镜头/ 或在本工作台调整</div>
                       ) : null}
                       <div>{`模型：${draft.modelKey || "默认"}`}</div>

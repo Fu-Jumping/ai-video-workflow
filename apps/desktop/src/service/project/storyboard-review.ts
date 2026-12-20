@@ -208,6 +208,7 @@ export interface StoryboardShotView {
   boundSettingPreviews: StoryboardBoundSettingPreview[];
   imagePromptFiles: string[];
   videoStatus?: StoryboardVideoStatusView;
+  videoPromptPreview?: string;
   notes: string[];
 }
 
@@ -996,6 +997,9 @@ export async function readStoryboardReview(projectRoot: string, snapshot: Projec
           boundSettingPreviews,
           imagePromptFiles: snapshot.shots.find((entry) => entry.shotId === shot.shotId)?.imagePromptFiles ?? [],
           videoStatus,
+          ...(shot.document.videoPromptPreview?.trim()
+            ? { videoPromptPreview: shot.document.videoPromptPreview.trim() }
+            : {}),
           notes: [
             ...(segments.length === 0 ? ["这个镜头还没有分镜，补齐后才能生成。"] : []),
             ...(duration.missingCount > 0 ? [`有 ${duration.missingCount} 段缺少分镜时长，整镜合计不完整。`] : []),

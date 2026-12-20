@@ -45,7 +45,8 @@ import {
   renderShotVideoPromptPreview,
   step4PathConflicts,
   step5FileRelPath,
-  stripBlockHash
+  stripBlockHash,
+  type ShotOverridesForAssemble
 } from "./content-assemble.js";
 import {
   buildContentTree,
@@ -59,7 +60,12 @@ import {
 } from "./content-tree.js";
 import { applyAcceptedDeviations, readDeviations } from "./deviations.js";
 import { listMediaRecords, verifyMediaRecords } from "./media-records.js";
-import { listStep2SettingDocuments, parseSettingDocument, verifySettingIds } from "./setting-models.js";
+import {
+  isSupplementalEntityDocumentPath,
+  listStep2SettingDocuments,
+  parseSettingDocument,
+  verifySettingIds
+} from "./setting-models.js";
 import { contentFormatVersion, isSupportedContentFormatVersion, readProjectConfig } from "./project-config.js";
 import { projectRootIssues } from "./project-root.js";
 import { lintProjectPrompts } from "./prompt-linter.js";
@@ -913,6 +919,9 @@ async function verifyStep2ReferenceAssets(projectRoot: string, issues: Verificat
     pushIssue(issues, { code: issue.code, message: issue.message, path: issue.path });
   }
   for (const doc of docs) {
+    if (isSupplementalEntityDocumentPath(doc.relPath)) {
+      continue;
+    }
     for (const missing of findMissingCharacterTriViews(doc.content, { relPath: doc.relPath })) {
       pushIssue(issues, {
         code: missing.code,
@@ -1249,7 +1258,8 @@ async function verifyStep5PlatformExecutionSettings(
   defaultVideoPlatform: Platform,
   issues: VerificationIssue[],
   configuredVideoModel?: string,
-  maxShotSeconds: number = DEFAULT_MAX_SHOT_SECONDS
+  maxShotSeconds: number = DEFAULT_MAX_SHOT_SECONDS,
+  overrides?: ShotOverridesForAssemble | null
 ): Promise<void> {
   const expectedSeedanceModel = configuredVideoModel?.trim() || null;
   for (const file of graph.files.filter((candidate) => candidate.step === 5 && candidate.shotId !== undefined)) {
@@ -1288,7 +1298,14 @@ async function verifyStep5PlatformExecutionSettings(
         missingSeedanceSettings.push("全能参考模式");
       }
     }
-    const missingCopyPromptMarkers = ["无配乐", "无字幕"].filter((word) => !copyPrompt.includes(word));
+    const videoOverride = file.shotId ? overrides?.shots?.[file.shotId]?.video : undefined;
+    const manualLocked = isManualPromptOverrideActive(videoOverride);
+    const expectedSoundWords: string[] = [];
+    if (!manualLocked) {
+      if (videoOverride?.soundConstraints?.noMusic !== false) expectedSoundWords.push("无配乐");
+      if (videoOverride?.soundConstraints?.noSubtitle !== false) expectedSoundWords.push("无字幕");
+    }
+    const missingCopyPromptMarkers = expectedSoundWords.filter((word) => !copyPrompt.includes(word));
     const missingItems: string[] = [];
     if (missingSection) missingItems.push("小节 " + missingSection);
     if (missingMarker) missingItems.push("平台执行项 " + missingMarker);
@@ -1300,12 +1317,11 @@ async function verifyStep5PlatformExecutionSettings(
       missingMarker ||
       !content.includes(defaultVideoPlatform) ||
       seedanceSettingsMissing ||
-      !copyPrompt.includes("无配乐") ||
-      !copyPrompt.includes("无字幕") ||
+      missingCopyPromptMarkers.length > 0 ||
       driftingMixedSlot
     ) {
       pushIssue(issues, {
-        code: missingSection || !copyPrompt.includes("无配乐") || !copyPrompt.includes("无字幕") || driftingMixedSlot
+        code: missingSection || missingCopyPromptMarkers.length > 0 || driftingMixedSlot
           ? "invalid-step5-contract"
           : "missing-step5-platform-execution-setting",
         message: `Step 5 缺少必需内容：${missingItems.join("、")}（平台 ${defaultVideoPlatform}；正式提示词契约见 workflow-spec Step 5）`,
@@ -1998,12 +2014,14 @@ export async function verifyProject({
     }
     await verifyStep5NegativeConstraints(shotGraph, issues);
     if (config?.platforms.video.default) {
+      const overrides = await readShotOverridesForAssemble(projectRoot);
       await verifyStep5PlatformExecutionSettings(
         shotGraph,
         config.platforms.video.default,
         issues,
         config.platforms.video.model,
-        maxShotSeconds
+        maxShotSeconds,
+        overrides
       );
     }
   }

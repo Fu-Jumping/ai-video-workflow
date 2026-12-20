@@ -58,7 +58,24 @@ async function createChineseMcpProject(): Promise<string> {
     ].join("\n"),
     "utf8"
   );
-  await fs.writeFile(path.join(shotDir, "分镜-01.md"), "# 分镜-01：第 1 段\n\n## 一、本段正文（画面与动作）\n\n- **景别与视角**：中景。\n", "utf8");
+  await fs.writeFile(
+    path.join(shotDir, "分镜-01.md"),
+    [
+      "# 分镜-01：第 1 段",
+      "",
+      "## 一、本段正文（画面与动作）",
+      "",
+      "- **景别与视角**：中景。",
+      "",
+      "## 二、本段关键帧",
+      "",
+      "#### 关键帧 01",
+      "",
+      "- 对应分镜：分镜 1",
+      "- 关键时刻：起势"
+    ].join("\n"),
+    "utf8"
+  );
   await fs.writeFile(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "# 图片发片提示词总单\n", "utf8");
   await fs.writeFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "# 视频发片提示词总单\n", "utf8");
   return projectRoot;

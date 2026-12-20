@@ -65,14 +65,17 @@ export function generatedFileName(sourceFile: ObsidianSourceFile): string {
 }
 
 export function workflowVaultPath(sourceFile: ObsidianSourceFile): string {
-  // 03_分镜与镜头/ 与 02_世界设定/ 按原目录结构投影到 01_阶段审核/ 下：
-  // 二者本身就是分层目录，保留相对子路径可避免同名实体或镜头/分镜文件撞名，并维持树内相对链接有效。
+  // 03_分镜与镜头/、02_世界设定/ 与 05_视频生成/_衔接帧/ 按原目录结构投影到 01_阶段审核/ 下：
+  // 保留相对子路径可避免同名实体、镜头/分镜或 _衔接帧/*.md 文件撞名，并维持树内相对链接有效。
   const step2Dir = STEP_DIR_BY_NUMBER[2];
+  const transitionDir = `${STEP_DIR_BY_NUMBER[5]}/_衔接帧`;
   if (
     sourceFile.sourcePath === CONTENT_ROOT_DIRECTORY ||
     sourceFile.sourcePath.startsWith(`${CONTENT_ROOT_DIRECTORY}/`) ||
     sourceFile.sourcePath === step2Dir ||
-    sourceFile.sourcePath.startsWith(`${step2Dir}/`)
+    sourceFile.sourcePath.startsWith(`${step2Dir}/`) ||
+    sourceFile.sourcePath === transitionDir ||
+    sourceFile.sourcePath.startsWith(`${transitionDir}/`)
   ) {
     return toVaultPath(path.posix.join(stageReviewDirectory, sourceFile.sourcePath));
   }
@@ -201,7 +204,12 @@ function rewriteSourceMarkdownLinks(
   const wikiLinkPattern = /(!?)\[\[([^\]\r\n]+)\]\]/g;
 
   const rewriteTarget = (target: string): string | undefined => {
-    const { pathPart, anchor } = splitLinkTarget(target);
+    const trimmed = target.trim();
+    const unwrapped =
+      trimmed.startsWith("<") && trimmed.endsWith(">") && trimmed.length > 2
+        ? trimmed.slice(1, -1).trim()
+        : trimmed;
+    const { pathPart, anchor } = splitLinkTarget(unwrapped);
     const decodedPathPart = safeDecodeUriPath(pathPart);
     if (!isRewritableSourceMarkdownTarget(decodedPathPart)) {
       return undefined;

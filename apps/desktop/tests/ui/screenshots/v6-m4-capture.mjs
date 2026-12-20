@@ -477,7 +477,7 @@ async function main() {
     const propEntry = page.locator('[data-testid="settings-entry-prop-000000000000000000000001"]');
     if ((await propEntry.count()) > 0) {
       await propEntry.click();
-      await page.waitForSelector('[data-testid="settings-entry-prop-000000000000000000000001"][data-active="true"]', { timeout: 10000 }).catch(() => undefined);
+      await page.waitForSelector('[data-testid="settings-entry-prop-000000000000000000000001"][data-active="true"]', { timeout: 10000 });
       await page.waitForTimeout(400);
     }
     await page.screenshot({ path: path.join(OUT_DIR, "v6-04-step2-settings.png") });

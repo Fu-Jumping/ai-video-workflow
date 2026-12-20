@@ -95,7 +95,7 @@ const SCRIPT_SEED = `# 云上早市
 沈安背起工具箱，向桥走去。低云散开，早市的方向传来一声很轻的鸡鸣。
 `;
 
-const STATES_SEED = `### 状态：日常修伞态
+const STATES_SEED = `## 状态：日常修伞态
 
 - ID：sta-0000000000000000000000a1
 - 外观特征：深色布衣外罩旧围裙，袖口卷起，指尖缠着补伞用的细线。
@@ -103,7 +103,7 @@ const STATES_SEED = `### 状态：日常修伞态
 - 关键道具：青色油纸伞、竹骨、线轴、木质工具箱。
 - 生图提示词：沈安（日常修伞态），保持三视图中的长相与身形一致，坐在修伞铺木案前低头缝补青色油纸伞。
 
-### 状态：雨夜出门态
+## 状态：雨夜出门态
 
 - ID：sta-0000000000000000000000a2
 - 外观特征：肩头被细雨打湿，背着木质工具箱，手里撑一把补好的青色油纸伞。
@@ -178,7 +178,7 @@ function seedProject(root) {
   writeFileSync(path.join(root, "01_概念策划", "剧本.md"), SCRIPT_SEED);
   const castPath = path.join(root, "02_世界设定", "角色", "沈安", "00_沈安.md");
   const cast = readFileSync(castPath, "utf8");
-  if (!cast.includes("### 状态：日常修伞态")) {
+  if (!cast.includes("## 状态：日常修伞态") && !cast.includes("### 状态：日常修伞态")) {
     writeFileSync(castPath, `${cast.trimEnd()}\n\n${STATES_SEED}`);
   }
   const shotDir = path.join(root, "03_分镜与镜头", "场-001_云上早市", "镜头组-001_清晨邀约", "镜头-001_清晨前的邀请");

@@ -397,8 +397,8 @@ export function matchMediaFileName(
 }
 
 /** 场／镜头组／镜头目录编号前缀；短标题改名只改后缀，编号前缀不动。 */
-const mediaScenePrefixPattern = /^((?:场|scene)-\d+)(?=$|[^0-9])/u;
-const mediaGroupPrefixPattern = /^((?:镜头组|group)-\d+)(?=$|[^0-9])/u;
+const mediaScenePrefixPattern = /^((?:场|scene)-\d+)(?=$|[^0-9])/iu;
+const mediaGroupPrefixPattern = /^((?:镜头组|group)-\d+)(?=$|[^0-9])/iu;
 const mediaShotPrefixPattern = /^((?:镜头|shot)-\d+[a-z]?)(?=$|[^0-9a-z])/iu;
 
 function toPosixPath(value: string): string {
@@ -408,7 +408,10 @@ function toPosixPath(value: string): string {
 function safeProjectPath(projectRoot: string, relative: string): string | undefined {
   const root = path.resolve(projectRoot);
   const absolute = path.resolve(root, ...relative.split("/").filter(Boolean));
-  if (absolute !== root && !absolute.startsWith(root + path.sep)) return undefined;
+  const normRoot = process.platform === "win32" ? root.toLowerCase() : root;
+  const normAbsolute = process.platform === "win32" ? absolute.toLowerCase() : absolute;
+  const rootPrefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
+  if (normAbsolute !== normRoot && !normAbsolute.startsWith(rootPrefix)) return undefined;
   return absolute;
 }
 
@@ -424,10 +427,12 @@ async function listMatchingSiblingDirs(
 ): Promise<string[]> {
   const parentAbs = safeProjectPath(projectRoot, parentRel);
   if (!parentAbs || !(await fs.pathExists(parentAbs))) return [];
+  const target = token.toLowerCase();
   const matches: string[] = [];
   for (const entry of await fs.readdir(parentAbs, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    if (extractPrefixToken(entry.name, pattern) === token) {
+    const found = extractPrefixToken(entry.name, pattern);
+    if (found && found.toLowerCase() === target) {
       matches.push(parentRel + "/" + entry.name);
     }
   }
@@ -509,7 +514,7 @@ export async function resolveMediaFilePath(
     const absoluteDir = safeProjectPath(projectRoot, directory);
     if (!absoluteDir || !(await fs.pathExists(absoluteDir))) continue;
     for (const entry of (await fs.readdir(absoluteDir)).sort()) {
-      if (path.extname(entry) !== path.extname(candidate.fileName)) continue;
+      if (path.extname(entry).toLowerCase() !== path.extname(candidate.fileName).toLowerCase()) continue;
       if (matchMediaFileName(entry, identity, { version: candidate.version, candidate: candidate.candidate })) {
         return path.join(absoluteDir, entry);
       }

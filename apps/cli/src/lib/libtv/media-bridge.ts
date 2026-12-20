@@ -166,7 +166,9 @@ export function referenceMediaIdentity(
         ? "scene"
         : kind === "prop-image"
           ? "prop"
-          : "transition";
+          : kind === "style-image"
+            ? "style"
+            : "transition";
   const purpose =
     kind === "character-triview"
       ? "三视图"
@@ -174,7 +176,9 @@ export function referenceMediaIdentity(
         ? "场景图"
         : kind === "prop-image"
           ? "道具图"
-          : "衔接帧";
+          : kind === "style-image"
+            ? "风格图"
+            : "衔接帧";
   const rawClean = token.replace(/^@/u, "");
   const stripped =
     rawClean.length > purpose.length && rawClean.endsWith(purpose)

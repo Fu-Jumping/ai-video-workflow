@@ -720,7 +720,7 @@ export async function applyMigration(projectRoot: string, preview: MigrationPrev
   const summaryLines = [
     "迁移完成",
     "  写入 " + String(written.length) + " 个文件；旧文件没有删除，已另存为「" + MIGRATED_SNAPSHOT_DIRECTORY + "」下的只读快照。",
-    "  已按内容树重新整理总表与 04/05 执行文件。"
+    "  已按内容树重新整理总表与 04/05 发片提示词总单。"
   ];
   if (markedOriginals.length > 0) {
     summaryLines.push(

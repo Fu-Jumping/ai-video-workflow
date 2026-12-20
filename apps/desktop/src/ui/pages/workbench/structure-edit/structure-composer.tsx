@@ -63,7 +63,7 @@ export function StructureComposer({ controller }: { controller: StructureEditorC
           <Input
             id="structure-edit-settings"
             value={form.settings}
-            placeholder="设定/人物、设定/场景"
+            placeholder="角色/沈安、场景/修伞铺"
             onChange={(event) => updateForm({ settings: event.target.value })}
             disabled={locked}
           />

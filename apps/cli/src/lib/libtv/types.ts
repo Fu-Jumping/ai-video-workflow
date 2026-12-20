@@ -212,7 +212,7 @@ export interface LibTvGenerationProgress {
   [key: string]: unknown;
 }
 
-export type LibTvAssetKind = "character-triview" | "scene-image" | "prop-image" | "transition-frame";
+export type LibTvAssetKind = "character-triview" | "scene-image" | "prop-image" | "style-image" | "transition-frame";
 
 export interface LibTvAssetRef {
   token: string;

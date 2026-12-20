@@ -111,7 +111,7 @@ function compareStageFiles(left: ObsidianSourceFile, right: ObsidianSourceFile):
   return left.sourcePath.localeCompare(right.sourcePath);
 }
 
-function stageReviewCheckList(step: number): string {
+function stageReviewCheckList(step: number, isContentTreeMode = true): string {
   if (step === 0) {
     return "- 研究资料是否有可追溯来源，摘录是否保留原文语义。\n- 创作简报是否提炼出可执行的主题、风格、规格与制作链路。";
   }
@@ -119,15 +119,27 @@ function stageReviewCheckList(step: number): string {
     return "- 故事内核是否给出清晰主题、冲突、人物动机与结局落点。\n- 是否与 Step 0 研究结论一致，且不编造事实。";
   }
   if (step === 2) {
+    if (!isContentTreeMode) {
+      return "- 角色、场景与道具设定是否保持一致，为 Step 3 正文及图片/视频提示词提供明确参考资产。\n- 修改设定请直接编辑 Step 2 设定源文件。";
+    }
     return `- 角色、场景、道具与风格设定按 \`02_世界设定/<类别>/<对象名>/\` 存放并保持一致，为 Step 3 正文及图片/视频提示词提供明确参考资产。\n- \`${SETTING_OVERVIEW_REL_PATH}\` 为只读自动汇总，修改设定请直接编辑对应实体目录内的源文件。`;
   }
   if (step === 3) {
+    if (!isContentTreeMode) {
+      return "- 分镜画面事实、构图、动作、关键帧规划是否清楚一致。\n- 每个镜头声明的关键帧是否与所属分镜一一对应。";
+    }
     return `- \`${CONTENT_ROOT_DIRECTORY}/\` 为正文唯一事实源，画面事实、构图、动作、关键帧与视频提示词段落是否清楚。\n- 每个镜头声明的关键帧是否与所属分镜一一对应。`;
   }
   if (step === 4) {
+    if (!isContentTreeMode) {
+      return "- 图片提示词是否与分镜画面逐帧对齐。\n- 图片提示词是否自足、完整，并携带全部必需参考资产。";
+    }
     return `- \`${STEP4_PROMPT_SHEET_REL_PATH}\` 为只读汇总总单；关键帧提示词是否与 \`${CONTENT_ROOT_DIRECTORY}/\` 中的分镜声明保持一致。\n- 图片提示词是否自足、完整，并携带全部必需参考资产。`;
   }
   if (step === 5) {
+    if (!isContentTreeMode) {
+      return "- 视频提示词是否继承对应关键帧的视觉状态。\n- 运动、时长、平台执行设置和负面约束是否可执行。";
+    }
     return `- \`${STEP5_PROMPT_SHEET_REL_PATH}\` 为只读汇总总单；视频提示词是否继承对应关键帧的视觉状态。\n- 运动、时长、平台执行设置和负面约束是否可执行。`;
   }
   if (step === 6) {
@@ -139,7 +151,12 @@ function stageReviewCheckList(step: number): string {
   return "- 本阶段文件是否完整，并与上下游保持一致。";
 }
 
-function renderStageReviewHub(step: number, sourceFiles: ObsidianSourceFile[], availableSteps: number[]): ObsidianGeneratedFile {
+function renderStageReviewHub(
+  step: number,
+  sourceFiles: ObsidianSourceFile[],
+  availableSteps: number[],
+  isContentTreeMode = true
+): ObsidianGeneratedFile {
   const stageFiles = sourceFiles.filter((file) => file.step === step).sort(compareStageFiles);
   const groupIds = [...new Set(stageFiles.map((file) => file.shotGroupId).filter((id): id is string => Boolean(id)))].sort();
   const groupSections = groupIds.map((groupId) => {
@@ -173,7 +190,7 @@ ${sequence}
 
 ## 2. 本阶段检查
 
-${stageReviewCheckList(step)}
+${stageReviewCheckList(step, isContentTreeMode)}
 
 ## 3. 上下游导航
 
@@ -317,8 +334,8 @@ function step5PromptSheetFile(allSourceFiles: ObsidianSourceFile[]): ObsidianSou
   return allSourceFiles.find((file) => file.sourcePath === STEP5_PROMPT_SHEET_REL_PATH);
 }
 
-function vaultNoteLink(file: ObsidianSourceFile, label: string): string {
-  return `[[${wikiLinkTargetForVaultPath(workflowVaultPath(file))}|${label}]]`;
+function vaultNoteLink(file: ObsidianSourceFile, label: string, anchor?: string): string {
+  return `[[${wikiLinkTargetForVaultPath(workflowVaultPath(file))}${anchor ? `#${anchor}` : ""}|${label}]]`;
 }
 
 function renderShotHandoffEntry(
@@ -342,11 +359,14 @@ function renderShotHandoffEntry(
       )
     : new Set<string>();
   const shotHasContentTree = contentPathsForShot.size > 0;
-  const shotHasDeclaredKeyframes = allSourceFiles.some(
-    (file) =>
-      (file.shotId === shotId || contentPathsForShot.has(file.sourcePath)) &&
-      (file.keyframeIds?.length ?? 0) > 0
-  );
+  const declaredKeyframeIds = [
+    ...new Set(
+      allSourceFiles
+        .filter((file) => file.shotId === shotId || contentPathsForShot.has(file.sourcePath))
+        .flatMap((file) => file.keyframeIds ?? [])
+    )
+  ].sort();
+  const shotHasDeclaredKeyframes = declaredKeyframeIds.length > 0;
   const step4Text = imagePromptFiles.length > 0
     ? sourcePathsForKind(shotFiles, "image-prompt")
     : shotHasDeclaredKeyframes
@@ -576,7 +596,7 @@ function renderShotHub(
   const groupLine = shotGroupId ? `${obsidianProperties.shotGroupId}: ${shotGroupId}\n` : "";
   const groupTag = shotGroupId ? `  - ai-video/shot-group/${shotGroupId}\n` : "";
   const groupNavigation = shotGroupId ? `- 镜头组：[[${shotGroupPagePath(shotGroupId)}|${shotGroupDisplayName(shotGroupId, allSourceFiles)}]]\n` : "";
-  const contentStoryboards = isContentTreeMode ? contentStoryboardLinksForShot(shotId, allSourceFiles) : [];
+  const contentStoryboards = isContentTreeMode ? contentStoryboardLinksForShot(shotId, allSourceFiles) : "";
   const shotMedia = shotMediaRecords(shotId, mediaDisplay);
   const hasShotMediaRecords = shotMedia.keyframes.length + shotMedia.videos.length > 0;
   const contentPathsForShot = isContentTreeMode
@@ -587,11 +607,14 @@ function renderShotHub(
       )
     : new Set<string>();
   const shotHasContentTree = contentPathsForShot.size > 0;
-  const shotHasDeclaredKeyframes = allSourceFiles.some(
-    (file) =>
-      (file.shotId === shotId || contentPathsForShot.has(file.sourcePath)) &&
-      (file.keyframeIds?.length ?? 0) > 0
-  );
+  const declaredKeyframeIds = [
+    ...new Set(
+      allSourceFiles
+        .filter((file) => file.shotId === shotId || contentPathsForShot.has(file.sourcePath))
+        .flatMap((file) => file.keyframeIds ?? [])
+    )
+  ].sort();
+  const shotHasDeclaredKeyframes = declaredKeyframeIds.length > 0;
   const imagePromptFiles = filesForKind(shotFiles, "image-prompt");
   const noKeyframeExpected =
     keyframeMode === "skip" ||
@@ -611,25 +634,29 @@ function renderShotHub(
   const imagePromptQuickLinks = imagePromptFiles.length > 0
     ? imagePromptFiles.map((file, index) => `[[${wikiLinkTargetForVaultPath(workflowVaultPath(file))}|关键帧 ${index + 1}]]`).join("、")
     : shotHasDeclaredKeyframes
-      ? (step4Sheet ? vaultNoteLink(step4Sheet, "图片发片提示词总单（只读总单）") : `\`${STEP4_PROMPT_SHEET_REL_PATH}\`（未生成，运行 content assemble）`)
+      ? (step4Sheet
+          ? declaredKeyframeIds
+              .map((kfId) => vaultNoteLink(step4Sheet, `关键帧 ${kfId.replace(/^keyframe-/u, "")}（只读总单）`, `${shotId}-${kfId}`))
+              .join("、")
+          : `\`${STEP4_PROMPT_SHEET_REL_PATH}\`（未生成，运行 content assemble）`)
       : emptyKeyframeLabel;
   const videoPromptQuickLink = videoPrompt
     ? linkForKind(shotFiles, "video-prompt", "视频提示词")
     : shotHasContentTree
-      ? (step5Sheet ? vaultNoteLink(step5Sheet, "视频发片提示词总单（只读总单）") : `\`${STEP5_PROMPT_SHEET_REL_PATH}\`（未生成，运行 content assemble）`)
+      ? (step5Sheet ? vaultNoteLink(step5Sheet, "视频发片提示词总单（只读总单）", shotId) : `\`${STEP5_PROMPT_SHEET_REL_PATH}\`（未生成，运行 content assemble）`)
       : "视频提示词: 缺失";
   const imagePromptContinuityBody = imagePromptFiles.length > 0
     ? embeddedFilesForKind(shotFiles, "image-prompt", "图片提示词")
     : shotHasDeclaredKeyframes
       ? (step4Sheet
-          ? `> 关键帧提示词写在 \`${CONTENT_ROOT_DIRECTORY}/\` 对应分镜源文件中；只读总单：${vaultNoteLink(step4Sheet, "图片发片提示词总单")}。`
+          ? `> 关键帧提示词写在 \`${CONTENT_ROOT_DIRECTORY}/\` 对应分镜源文件中；只读总单：${vaultNoteLink(step4Sheet, "图片发片提示词总单", declaredKeyframeIds[0] ? `${shotId}-${declaredKeyframeIds[0]}` : undefined)}。`
           : `> 关键帧提示词写在 \`${CONTENT_ROOT_DIRECTORY}/\` 对应分镜源文件中；只读总单 \`${STEP4_PROMPT_SHEET_REL_PATH}\` 尚未生成（运行 content assemble）。`)
       : `> 图片提示词: ${emptyKeyframeLabel}`;
   const videoPromptSectionBody = videoPrompt
     ? embeddedFileForKind(shotFiles, "video-prompt", "视频提示词")
     : shotHasContentTree
       ? (step5Sheet
-          ? `> 视频提示词写在 \`${CONTENT_ROOT_DIRECTORY}/\` 镜头与分镜源文件中；只读总单：${vaultNoteLink(step5Sheet, "视频发片提示词总单")}。`
+          ? `> 视频提示词写在 \`${CONTENT_ROOT_DIRECTORY}/\` 镜头与分镜源文件中；只读总单：${vaultNoteLink(step5Sheet, "视频发片提示词总单", shotId)}。`
           : `> 视频提示词写在 \`${CONTENT_ROOT_DIRECTORY}/\` 镜头与分镜源文件中；只读总单 \`${STEP5_PROMPT_SHEET_REL_PATH}\` 尚未生成（运行 content assemble）。`)
       : "> 视频提示词: 缺失";
   return {
@@ -686,7 +713,9 @@ ${embeddedFileForKind(shotFiles, "storyboard", "分镜脚本")}
 
 ## 4. 画面连续性
 
-审阅关键帧图片提示词连续性时，以 \`${CONTENT_ROOT_DIRECTORY}/\` 中的分镜画面为参照。
+${isContentTreeMode
+  ? `审阅关键帧图片提示词连续性时，以 \`${CONTENT_ROOT_DIRECTORY}/\` 中的分镜画面为参照。`
+  : "审阅图片提示词连续性时，以本镜分镜脚本为参照。"}
 
 ${imagePromptContinuityBody}
 
@@ -706,7 +735,9 @@ ${renderShotMediaSection(shotId, mediaDisplay)}
 ` : ""}
 ## 6. 执行检查
 
-- \`${CONTENT_ROOT_DIRECTORY}/\` 镜头/分镜源文件与只读总单（图片/视频发片提示词总单）保持一致。
+${isContentTreeMode
+  ? `- \`${CONTENT_ROOT_DIRECTORY}/\` 镜头/分镜源文件与只读总单（图片/视频发片提示词总单）保持一致。`
+  : "- 分镜脚本、图片提示词与视频提示词源文件保持一致。"}
 - 关键帧提示词已携带本页列出的必带参考资产。
 - 视频提示词已延续同镜头关键帧的角色三视图和场景图。
 - 视频提示词已写清默认视频平台、输入方式、开场参考、时长上限、画幅和负面约束。
@@ -761,9 +792,12 @@ ${shotHandoffEntries}
 
 ## 3. 源文件编辑边界
 
-- 实体设定与参考图修改写入 \`02_世界设定/<类别>/<对象名>/\` 下的源文件；不要手改只读自动生成的 \`${SETTING_OVERVIEW_REL_PATH}\`。
+${isContentTreeMode
+  ? `- 实体设定与参考图修改写入 \`02_世界设定/<类别>/<对象名>/\` 下的源文件；不要手改只读自动生成的 \`${SETTING_OVERVIEW_REL_PATH}\`。
 - 故事意图、分镜、关键帧图片提示词与视频提示词正文均唯一写入 \`${CONTENT_ROOT_DIRECTORY}/\` 下的镜头与分镜源文件。
-- 不要手改只读自动生成的 \`${STEP4_PROMPT_SHEET_REL_PATH}\` 与 \`${STEP5_PROMPT_SHEET_REL_PATH}\`；修改源文件后运行 \`content assemble\` 刷新汇总表与只读总单。
+- 不要手改只读自动生成的 \`${STEP4_PROMPT_SHEET_REL_PATH}\` 与 \`${STEP5_PROMPT_SHEET_REL_PATH}\`；修改源文件后运行 \`content assemble\` 刷新汇总表与只读总单。`
+  : `- 角色、场景与道具设定修改写入步骤二设定源文件。
+- 故事意图、分镜、图片提示词与视频提示词修改写入对应步骤源文件。`}
 - 不要把生成的 Obsidian 观看层文件当作工作流源文件编辑。
 
 ## 4. 可复制提示词
@@ -771,26 +805,39 @@ ${shotHandoffEntries}
 ### 4.1 单镜头检查
 
 \`\`\`text
-请检查选中镜头在 ${CONTENT_ROOT_DIRECTORY}/ 中的镜头与分镜源文件，并对照只读总单 ${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH} 与执行计划。
+${isContentTreeMode
+  ? `请检查选中镜头在 ${CONTENT_ROOT_DIRECTORY}/ 中的镜头与分镜源文件，并对照只读总单 ${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH} 与执行计划。
 使用“单镜头交接”中对应镜头的源文件路径。
-如果需要修改，只编辑 ${CONTENT_ROOT_DIRECTORY}/ 或 02_世界设定/<类别>/<对象名>/ 源文件，不要编辑只读总单或生成的 Obsidian 观看层文件。
+如果需要修改，只编辑 ${CONTENT_ROOT_DIRECTORY}/ 或 02_世界设定/<类别>/<对象名>/ 源文件，不要编辑只读总单或生成的 Obsidian 观看层文件。`
+  : `请检查选中镜头的分镜脚本、图片提示词、视频提示词与执行计划源文件。
+使用“单镜头交接”中对应镜头的源文件路径。
+如果需要修改，只编辑步骤源文件，不要编辑生成的 Obsidian 观看层文件。`}
 \`\`\`
 
 ### 4.2 关键帧图片提示词修改
 
 \`\`\`text
-请更新选中镜头在 ${CONTENT_ROOT_DIRECTORY}/ 对应分镜文件中的关键帧图片提示词，保持与本段分镜画面逐帧对齐。
+${isContentTreeMode
+  ? `请更新选中镜头在 ${CONTENT_ROOT_DIRECTORY}/ 对应分镜文件中的关键帧图片提示词，保持与本段分镜画面逐帧对齐。
 检查是否携带单镜头交接中的全部 \`@xx三视图\` / \`@xx场景图\`。
-修改后运行 content assemble 刷新只读总单 ${STEP4_PROMPT_SHEET_REL_PATH}；不要手改只读总单或生成的 Obsidian 观看层文件。
+修改后运行 content assemble 刷新只读总单 ${STEP4_PROMPT_SHEET_REL_PATH}；不要手改只读总单或生成的 Obsidian 观看层文件。`
+  : `请更新选中镜头的图片提示词源文件，保持与本镜分镜画面逐帧对齐。
+检查是否携带单镜头交接中的全部 \`@xx三视图\` / \`@xx场景图\`。
+修改后不要编辑生成的 Obsidian 观看层文件。`}
 \`\`\`
 
 ### 4.3 视频提示词修改
 
 \`\`\`text
-请更新选中镜头在 ${CONTENT_ROOT_DIRECTORY}/ 对应镜头与分镜文件中的视频提示词。
+${isContentTreeMode
+  ? `请更新选中镜头在 ${CONTENT_ROOT_DIRECTORY}/ 对应镜头与分镜文件中的视频提示词。
 保留关键帧视觉画面，只修改运动、时长、镜头行为、平台执行设置或视频专属细节。
 检查是否延续单镜头交接中的全部 \`@xx三视图\` / \`@xx场景图\`，并写清默认视频平台、输入方式、开场参考、时长上限、画幅和负面约束。
-修改后运行 content assemble 刷新只读总单 ${STEP5_PROMPT_SHEET_REL_PATH}；不要手改只读总单或生成的 Obsidian 观看层文件。
+修改后运行 content assemble 刷新只读总单 ${STEP5_PROMPT_SHEET_REL_PATH}；不要手改只读总单或生成的 Obsidian 观看层文件。`
+  : `请更新选中镜头的视频提示词源文件。
+保留关键帧视觉画面，只修改运动、时长、镜头行为、平台执行设置或视频专属细节。
+检查是否延续单镜头交接中的全部 \`@xx三视图\` / \`@xx场景图\`，并写清默认视频平台、输入方式、开场参考、时长上限、画幅和负面约束。
+修改后不要编辑生成的 Obsidian 观看层文件。`}
 \`\`\`
 
 ### 4.4 全项目验证
@@ -1035,8 +1082,8 @@ function renderStoryboardFrames(
   return keyframeIds.map((keyframeId) => renderStoryboardFrame(shotId, keyframeId, mediaDisplay)).join("\n\n");
 }
 
-function storyboardPromptLink(file: ObsidianSourceFile): string {
-  return "[[" + wikiLinkTargetForVaultPath(workflowVaultPath(file)) + "|" + (file.headingTitle?.trim() || file.title) + "]]";
+function storyboardPromptLink(file: ObsidianSourceFile, anchor?: string): string {
+  return "[[" + wikiLinkTargetForVaultPath(workflowVaultPath(file)) + (anchor ? `#${anchor}` : "") + "|" + (file.headingTitle?.trim() || file.title) + "]]";
 }
 
 function renderStoryboardPrompts(
@@ -1061,13 +1108,15 @@ function renderStoryboardPrompts(
       : keyframeLabels.length === 0
         ? "- 图片发片提示词：" + (keyframeMode === "skip" ? "已跳过" : "无独立关键帧")
         : step4Sheet
-          ? "- 图片发片提示词总单（只读总单）：" + storyboardPromptLink(step4Sheet)
+          ? keyframeLabels
+              .map((label) => "- 图片发片提示词总单（只读总单）：" + storyboardPromptLink(step4Sheet, `${shotId}-keyframe-${label}`))
+              .join("\n")
           : "- 图片发片提示词总单（只读总单）：缺失（运行 content assemble 生成 " + STEP4_PROMPT_SHEET_REL_PATH + "）";
   const step5Lines =
     step5Files.length > 0
       ? step5Files.map((file) => "- Step 5 视频提示词：" + storyboardPromptLink(file)).join("\n")
       : step5Sheet
-        ? "- 视频发片提示词总单（只读总单）：" + storyboardPromptLink(step5Sheet)
+        ? "- 视频发片提示词总单（只读总单）：" + storyboardPromptLink(step5Sheet, shotId)
         : "- 视频发片提示词总单（只读总单）：缺失（运行 content assemble 生成 " + STEP5_PROMPT_SHEET_REL_PATH + "）";
   return [
     step4Lines,
@@ -1161,7 +1210,7 @@ export function renderDashboardFiles(
     ? shotGroupIds.map((groupId) => `- [[${shotGroupPagePath(groupId)}|${shotGroupDisplayName(groupId, sourceFiles)}]]`).join("\n")
     : "- 尚未发现镜头组。";
   const availableSteps = [...new Set(sourceFiles.map((file) => file.step))].sort((left, right) => left - right);
-  const stageReviewHubs = availableSteps.map((step) => renderStageReviewHub(step, sourceFiles, availableSteps));
+  const stageReviewHubs = availableSteps.map((step) => renderStageReviewHub(step, sourceFiles, availableSteps, isContentTreeMode));
   const stageReviewLinks = availableSteps.map((step) => `- [[${stageReviewHubPath(step)}|${stageReviewPath(step).split("/").at(-1)}]]`).join("\n") || "- 尚未发现阶段文件。";
   const stageReviewOverview: ObsidianGeneratedFile = {
     vaultPath: stageReviewOverviewPath,

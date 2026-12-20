@@ -23,6 +23,7 @@ import { structureStorePath } from "../persist/structure-edit-store.js";
 import { atomicWriteFile } from "./atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
 import { autoZoneRanges } from "./diff-engine.js";
+import { filterAssembledTouchedPaths } from "./keyframe-source-sync.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
 import { readCreativeDurationLimit, readStoryboardReview, SCENE_GROUP_NAME_LIMIT, STORYBOARD_DURATION_LIMIT, type StoryboardBaseline, type StoryboardReviewView, type StoryboardShotView } from "./storyboard-review.js";
 import type { ProjectSnapshot } from "./read-model.js";
@@ -838,10 +839,17 @@ export async function resolveDanglingSettingRef(
 
     if (pendingWrites.length > 0 || input.action === "create-setting") {
       const assembled = await assembleContentTree(root);
-      await syncBaselineAfterDesktopWrite(root, [
-        ...pendingWrites.map((item) => item.relPath),
-        ...assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath),
-      ]);
+      const filtered = filterAssembledTouchedPaths({
+        modifiedSourceRelPaths: pendingWrites.map((item) => item.relPath),
+        deletedDerivedRelPaths: [],
+        assembleResult: assembled,
+      });
+      for (const failure of filtered.writeFailures) {
+        console.warn(`[storyboard-write] summary write failure (${failure.relPath}): ${failure.message}`);
+      }
+      if (filtered.touchedRelPaths.length > 0) {
+        await syncBaselineAfterDesktopWrite(root, filtered.touchedRelPaths);
+      }
       await applyCascadeImpactUnlocked(root, {
         changeKind: "shot-detail",
         targetShotIds: [input.shotId],
@@ -1094,10 +1102,17 @@ export async function updateShotSettingRef(
         await atomicWriteFile(dest, item.after, { allowedRoot: realRoot });
       }
       const assembled = await assembleContentTree(root);
-      await syncBaselineAfterDesktopWrite(root, [
-        ...pendingWrites.map((item) => item.relPath),
-        ...assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath),
-      ]);
+      const filtered = filterAssembledTouchedPaths({
+        modifiedSourceRelPaths: pendingWrites.map((item) => item.relPath),
+        deletedDerivedRelPaths: [],
+        assembleResult: assembled,
+      });
+      for (const failure of filtered.writeFailures) {
+        console.warn(`[storyboard-write] summary write failure (${failure.relPath}): ${failure.message}`);
+      }
+      if (filtered.touchedRelPaths.length > 0) {
+        await syncBaselineAfterDesktopWrite(root, filtered.touchedRelPaths);
+      }
       await applyCascadeImpactUnlocked(root, {
         changeKind: "shot-detail",
         targetShotIds: [input.shotId],

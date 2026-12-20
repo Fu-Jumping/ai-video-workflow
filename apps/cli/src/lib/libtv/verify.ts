@@ -24,7 +24,7 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
     if (!anchor.localPath) {
       issues.push({
         code: "missing-anchor-asset-file",
-        message: `锚点缺少本地文件: ${anchor.token}（应在 02_世界设定/<类别>/<对象名>/ 或 assets/anchors/characters|scenes/ 下）`
+        message: `锚点缺少本地文件: ${anchor.token}（应在 02_世界设定/<类别>/<对象名>/、05_视频生成/_衔接帧/ 或 assets/anchors/characters|scenes|props|styles|transitions/ 下）`
       });
     }
   }

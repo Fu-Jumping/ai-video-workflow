@@ -33,12 +33,12 @@ export function structureHash(text: string): string {
 }
 
 function refsOf(text: string): string[] {
-  const line = /^(?:\s*[-*>]\s*)?(?:继承设定|设定引用)[：:]\s*(.+)$/mu.exec(text)?.[1];
+  const line = text.match(/^(?:\s*[-*>]\s*)?(?:继承设定|设定引用)[：:]\s*(.+)$/mu)?.[1];
   return line === undefined || line.trim() === "无" ? [] : line.split(/[，,、]/u).map((part) => part.trim()).filter(Boolean);
 }
 
 function contextOf(text: string): string | null {
-  const value = /^(?:\s*[-*>]\s*)?(?:内容语境|结构语境)[：:]\s*(.+)$/mu.exec(text)?.[1]?.trim();
+  const value = text.match(/^(?:\s*[-*>]\s*)?(?:内容语境|结构语境)[：:]\s*(.+)$/mu)?.[1]?.trim();
   return value === "无" || value === undefined ? null : value;
 }
 

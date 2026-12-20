@@ -3,7 +3,7 @@
 // - allocateProportionalDurations 严格保证每段 >= 1s 且总和精确等于目标模型时长，退化场景显式校验报错；
 // - syncShotReferenceOrder 受 withProjectWriteLock + atomicWriteFile 保护，双向同步 .avw/shot-overrides.json，绝不覆盖手工锁定提示词。
 import { createHash, randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 
@@ -215,10 +215,45 @@ export class DurationAllocationError extends Error {
 
 async function readTextIfPresent(absPath: string): Promise<string | null> {
   try {
+    const info = await lstat(absPath);
+    if (info.isSymbolicLink() || !info.isFile()) return null;
     return await readFile(absPath, "utf8");
   } catch (error: unknown) {
     if ((error as { code?: string }).code === "ENOENT") return null;
     throw error;
+  }
+}
+
+function stripAutoPreviewBlocks(content: string): string {
+  return content.replace(
+    /<!--\s*avw:auto:start\s+name=完整视频提示词预览\s*-->[\s\S]*?<!--\s*avw:auto:end\s+name=完整视频提示词预览\s*-->/gu,
+    "",
+  );
+}
+
+function compareCodePoint(a: string, b: string): number {
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
+async function collectMarkdownRelPathsRecursive(
+  projectRoot: string,
+  baseRelDir: string,
+  out: string[],
+): Promise<void> {
+  const absDir = resolveSafeProjectRelativePath(projectRoot, baseRelDir);
+  if (absDir === null) return;
+  const dirInfo = await lstat(absDir).catch(() => null);
+  if (!dirInfo || dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) return;
+  const entries = await readdir(absDir, { withFileTypes: true }).catch(() => []);
+  entries.sort((a, b) => compareCodePoint(a.name, b.name));
+  for (const entry of entries) {
+    const relChild = path.posix.join(baseRelDir.replace(/\\/gu, "/"), entry.name);
+    if (entry.isSymbolicLink()) continue;
+    if (entry.isDirectory()) {
+      await collectMarkdownRelPathsRecursive(projectRoot, relChild, out);
+    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
+      out.push(relChild);
+    }
   }
 }
 
@@ -551,23 +586,19 @@ export async function computeShotUpstreamSourceHash(projectRoot: string, shotId:
     }
   }
 
-  const conceptDirAbs = resolveSafeProjectRelativePath(projectRoot, "01_概念策划");
-  if (conceptDirAbs !== null) {
-    const names = (await readdir(conceptDirAbs).catch(() => [])).slice().sort((a, b) => a.localeCompare(b));
-    for (const fileName of names) {
-      if (!fileName.endsWith(".md")) continue;
-      const relFile = path.posix.join("01_概念策划", fileName);
-      const absFile = resolveSafeProjectRelativePath(projectRoot, relFile);
-      if (absFile === null) continue;
-      const content = await readTextIfPresent(absFile);
-      if (content === null) continue;
-      hash.update(`upstream:${relFile}:${createHash("sha256").update(content, "utf8").digest("hex")}\n`, "utf8");
-    }
+  const conceptFiles: string[] = [];
+  await collectMarkdownRelPathsRecursive(projectRoot, "01_概念策划", conceptFiles);
+  for (const relFile of conceptFiles.sort(compareCodePoint)) {
+    const absFile = resolveSafeProjectRelativePath(projectRoot, relFile);
+    if (absFile === null) continue;
+    const content = await readTextIfPresent(absFile);
+    if (content === null) continue;
+    hash.update(`upstream:${relFile}:${createHash("sha256").update(content, "utf8").digest("hex")}\n`, "utf8");
   }
 
   const settingDocs = (await listStep2SettingDocuments(projectRoot).catch(() => []))
     .slice()
-    .sort((a, b) => a.relPath.localeCompare(b.relPath));
+    .sort((a, b) => compareCodePoint(a.relPath, b.relPath));
   for (const doc of settingDocs) {
     const relFile = doc.relPath.replace(/\\/gu, "/");
     hash.update(`upstream:${relFile}:${createHash("sha256").update(doc.content, "utf8").digest("hex")}\n`, "utf8");
@@ -577,22 +608,23 @@ export async function computeShotUpstreamSourceHash(projectRoot: string, shotId:
     const tree = await buildContentTree(projectRoot);
     const shot = tree.shots.find((item) => item.shotId === shotId);
     if (shot) {
-      const shotDirAbs = resolveSafeProjectRelativePath(projectRoot, shot.directoryRelPath);
-      if (shotDirAbs !== null) {
-        const names = (await readdir(shotDirAbs).catch(() => [])).slice().sort((a, b) => a.localeCompare(b));
-        for (const fileName of names) {
-          if (!fileName.endsWith(".md")) continue;
-          const relFile = path.posix.join(shot.directoryRelPath.replace(/\\/gu, "/"), fileName);
-          const absFile = resolveSafeProjectRelativePath(projectRoot, relFile);
-          if (absFile === null) continue;
-          const content = await readTextIfPresent(absFile);
-          if (content === null) continue;
-          hash.update(`file:${relFile}:${createHash("sha256").update(content, "utf8").digest("hex")}\n`, "utf8");
-        }
+      const shotFiles: string[] = [];
+      await collectMarkdownRelPathsRecursive(projectRoot, shot.directoryRelPath, shotFiles);
+      for (const relFile of shotFiles.sort(compareCodePoint)) {
+        const absFile = resolveSafeProjectRelativePath(projectRoot, relFile);
+        if (absFile === null) continue;
+        const content = await readTextIfPresent(absFile);
+        if (content === null) continue;
+        const normalizedContent = stripAutoPreviewBlocks(content);
+        hash.update(`file:${relFile}:${createHash("sha256").update(normalizedContent, "utf8").digest("hex")}\n`, "utf8");
       }
     }
-  } catch {
-    // 缺目录或结构暂不可读时回退为基线配置哈希
+  } catch (error: unknown) {
+    console.warn(
+      `[cascade-engine] computeShotUpstreamSourceHash buildContentTree failed for ${projectRoot} (${shotId}): ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
   }
 
   return hash.digest("hex");
@@ -637,6 +669,14 @@ export async function findShotsReferencingEntity(
   const cleanIds = entityIds.map((id) => id.trim()).filter(Boolean);
   const cleanName = entityName?.trim() ?? "";
   if (cleanIds.length === 0 && cleanName.length === 0) return [];
+  const escapedName = cleanName.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const nameRefRe =
+    cleanName.length > 0
+      ? new RegExp(
+          `@${escapedName}(?:(?:_[^@\\s，。、；;：:（）()【】\\[\\]<>《》"'\`]+)?(?:三视图|场景图|道具图|参考图|风格图|衔接帧))?(?=$|[\\s，。、；;：:（）()【】\\[\\]<>《》"'\`.,!?！？])`,
+          "u",
+        )
+      : null;
   try {
     const tree = await buildContentTree(projectRoot);
     const matchedShotIds: string[] = [];
@@ -652,7 +692,7 @@ export async function findShotsReferencingEntity(
           hit = true;
           break;
         }
-        if (cleanName.length > 0 && text.includes(`@${cleanName}`)) {
+        if (nameRefRe !== null && nameRefRe.test(text)) {
           hit = true;
           break;
         }
@@ -660,7 +700,12 @@ export async function findShotsReferencingEntity(
       if (hit) matchedShotIds.push(shot.shotId);
     }
     return matchedShotIds;
-  } catch {
+  } catch (error: unknown) {
+    console.warn(
+      `[cascade-engine] findShotsReferencingEntity buildContentTree failed for ${projectRoot}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
     return [];
   }
 }
@@ -680,7 +725,12 @@ export async function applyCascadeImpactUnlocked(
     try {
       const tree = await buildContentTree(projectRoot);
       resolvedShotIds = tree.shots.map((shot) => shot.shotId);
-    } catch {
+    } catch (error: unknown) {
+      console.warn(
+        `[cascade-engine] applyCascadeImpactUnlocked buildContentTree failed for ${projectRoot}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
       resolvedShotIds = [];
     }
   }
@@ -696,12 +746,25 @@ export async function applyCascadeImpactUnlocked(
     const raw = await readTextIfPresent(target);
     let existingEntries: CascadeImpactEntry[] = [];
     if (raw !== null) {
+      let json: unknown;
       try {
-        const parsed = cascadeImpactsFileSchema.safeParse(JSON.parse(raw));
-        if (parsed.success) existingEntries = parsed.data.entries;
-      } catch {
-        existingEntries = [];
+        json = JSON.parse(raw);
+      } catch (error: unknown) {
+        throw new CascadeEngineError(
+          "cascade-impacts-corrupt",
+          `联动记录文件损坏，已停止写入以防丢失历史标记：${error instanceof Error ? error.message : String(error)}`,
+          409,
+        );
       }
+      const parsed = cascadeImpactsFileSchema.safeParse(json);
+      if (!parsed.success) {
+        throw new CascadeEngineError(
+          "cascade-impacts-corrupt",
+          "联动记录文件结构不合法，已停止写入以防丢失历史标记。",
+          409,
+        );
+      }
+      existingEntries = parsed.data.entries;
     }
 
     const now = new Date().toISOString();
@@ -802,6 +865,7 @@ export interface SyncReferenceOrderResult {
   syncedSteps: ["step4", "step5"];
   equalVisualReferenceOrder: boolean;
   preservedManualLocks: { step4: boolean; step5: boolean };
+  summaryWarnings?: string[];
 }
 
 /**
@@ -883,6 +947,10 @@ export async function syncShotReferenceOrder(
       throw new CascadeEngineError("invalid-keyframe-id", `关键帧编号无效：${targetKeyframeId}`, 400);
     }
 
+    const isFrames2Video = existingShot.video?.modeType === "frames2video";
+    const skipStep4KfWrite = existingShot.skipKeyframes === true && keyframeId === undefined;
+    const skipStep5VideoWrite = sourceStep === "step4" && isFrames2Video;
+
     const existingKfList = existingShot.keyframes ?? [];
     const existingKf = existingKfList.find((item) => item.id === targetKeyframeId);
     const seedMeta = treeKeyframes.find((item) => item.id === targetKeyframeId);
@@ -890,54 +958,67 @@ export async function syncShotReferenceOrder(
     const kfSegmentNumber = Math.min(6, Math.max(1, existingKf?.segmentNumber ?? seedMeta?.segmentNumber ?? 1));
     const kfMoment = existingKf?.moment ?? seedMeta?.moment ?? "";
 
-    const updatedKf: Step4KeyframeOverride = {
-      ...(existingKf ?? {}),
-      id: targetKeyframeId,
-      no: /^0[1-4]$/u.test(kfNo) ? kfNo : "01",
-      segmentNumber: kfSegmentNumber,
-      moment: kfMoment,
-      referenceOrder: normalizedSlots.map((slot) => ({ ...slot })),
-    };
-    const nextKfList = [
-      ...existingKfList.filter((item) => item.id !== targetKeyframeId),
-      updatedKf,
-    ].sort((a, b) => a.no.localeCompare(b.no));
+    const updatedShotEntry: ShotPromptOverrideEntry = { ...existingShot };
+    if (!skipStep4KfWrite) {
+      const updatedKf: Step4KeyframeOverride = {
+        ...(existingKf ?? {}),
+        id: targetKeyframeId,
+        no: /^0[1-4]$/u.test(kfNo) ? kfNo : "01",
+        segmentNumber: kfSegmentNumber,
+        moment: kfMoment,
+        referenceOrder: normalizedSlots.map((slot) => ({ ...slot })),
+      };
+      const nextKfList = [
+        ...existingKfList.filter((item) => item.id !== targetKeyframeId),
+        updatedKf,
+      ].sort((a, b) => compareCodePoint(a.no, b.no));
+      updatedShotEntry.activeKeyframeId = existingShot.activeKeyframeId ?? targetKeyframeId;
+      updatedShotEntry.keyframes = nextKfList;
+    }
 
-    const nextVideoOverride: Step5VideoOverride = {
-      ...(existingShot.video ?? {}),
-      referenceOrder: normalizedSlots.map((slot) => ({ ...slot })),
-    };
+    const nextVideoOverride: Step5VideoOverride = skipStep5VideoWrite
+      ? (existingShot.video ?? {})
+      : {
+          ...(existingShot.video ?? {}),
+          referenceOrder: normalizedSlots.map((slot) => ({ ...slot })),
+        };
+    if (!skipStep5VideoWrite) {
+      updatedShotEntry.video = nextVideoOverride;
+    }
 
     await writeShotOverridesUnlocked(projectRoot, {
       version: 1,
       updatedAt: new Date().toISOString(),
       shots: {
         ...overrides.shots,
-        [shotId]: {
-          ...existingShot,
-          activeKeyframeId: existingShot.activeKeyframeId ?? targetKeyframeId,
-          keyframes: nextKfList,
-          video: nextVideoOverride,
-        },
+        [shotId]: updatedShotEntry,
       },
     });
 
     const step4ManualLocked = existingKf?.syncMode === "manual-locked";
     const step5ManualLocked = existingShot.video?.syncMode === "manual-locked";
 
-    const assembleResult = await assembleContentTree(projectRoot, { force: false }).catch(() => null);
-    if (assembleResult !== null) {
+    const summaryWarnings: string[] = [];
+    try {
+      const assembleResult = await assembleContentTree(projectRoot, { force: false });
       const filtered = filterAssembledTouchedPaths({
         modifiedSourceRelPaths: [],
         deletedDerivedRelPaths: [],
         assembleResult,
       });
-      if (filtered.touchedRelPaths.length > 0) {
-        await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths).catch(() => undefined);
+      for (const failure of filtered.writeFailures) {
+        summaryWarnings.push(`汇总单写入失败（${failure.relPath}）：${failure.message}`);
       }
+      if (filtered.touchedRelPaths.length > 0) {
+        await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
+      }
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      summaryWarnings.push(`自动汇总总单刷新失败：${msg}`);
+      console.warn(`[cascade-engine] syncShotReferenceOrder assembleContentTree failed for ${projectRoot}: ${msg}`);
     }
 
-    const equalVisualReferenceOrder = nextVideoOverride.modeType !== "frames2video";
+    const equalVisualReferenceOrder = !isFrames2Video && !skipStep4KfWrite && !skipStep5VideoWrite;
     return {
       shotId,
       sourceStep,
@@ -949,6 +1030,7 @@ export async function syncShotReferenceOrder(
         step4: step4ManualLocked,
         step5: step5ManualLocked,
       },
+      ...(summaryWarnings.length > 0 ? { summaryWarnings } : {}),
     };
   });
 }

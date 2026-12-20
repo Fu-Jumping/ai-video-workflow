@@ -28,6 +28,7 @@ import { atomicWriteFile } from "./atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
 import { applyCascadeImpactUnlocked, findShotsReferencingEntity } from "./cascade-engine.js";
 import { autoZoneRanges, sha256Of } from "./diff-engine.js";
+import { filterAssembledTouchedPaths } from "./keyframe-source-sync.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
 
 const SETTINGS_DIR = "02_世界设定";
@@ -538,7 +539,7 @@ export async function scanStep2SettingsCatalog(projectRoot: string): Promise<Ste
           relPath,
           startLine: item.startLine,
           endLine: parentEndIdx,
-          fields: isSingle ? [...item.fields] : item.fields.filter((f) => f.line >= item.startLine && f.line <= ownEndIdx),
+          fields: item.fields.filter((f) => f.line >= item.startLine && f.line <= ownEndIdx),
           raw: lines.slice(itemStartIdx, parentEndIdx).join("\n"),
         };
         entities.push(entity);
@@ -627,8 +628,8 @@ function buildNewEntryDocument(category: TopLevelSettingCategory, id: string, na
 
 export async function createStep2SettingEntryUnlocked(
   projectRoot: string,
-  input: { category: TopLevelSettingCategory; name: string; overview?: string; basePrompt?: string; skipCascade?: boolean },
-): Promise<{ entity: Step2CatalogEntity; relPath: string; sha256: string; touchedRelPaths: string[] }> {
+  input: { category: TopLevelSettingCategory; name: string; overview?: string; basePrompt?: string; skipCascade?: boolean; skipAssemble?: boolean },
+): Promise<{ entity: Step2CatalogEntity; relPath: string; sha256: string; touchedRelPaths: string[]; summaryWarnings?: string[] }> {
   const root = path.resolve(projectRoot);
   const spec = SETTING_CATEGORY_BY_TYPE[input.category];
   const name = trimName(input.name);
@@ -663,12 +664,32 @@ export async function createStep2SettingEntryUnlocked(
   const nextContent = buildNewEntryDocument(input.category, entityId, name, input.overview, input.basePrompt);
   await atomicWriteFile(absPath, nextContent, { allowedRoot: root });
 
-  const assembled = await assembleContentTree(root, { force: false, skipBackup: true }).catch(() => null);
-  const summaryChanged = assembled
-    ? assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath)
-    : [];
-  const touchedRelPaths = [...new Set([relPath, ...summaryChanged])];
-  await syncBaselineAfterDesktopWrite(root, touchedRelPaths);
+  let touchedRelPaths: string[] = [relPath];
+  const summaryWarnings: string[] = [];
+  if (!input.skipAssemble) {
+    try {
+      const assembled = await assembleContentTree(root, { force: false, skipBackup: true });
+      const filtered = filterAssembledTouchedPaths({
+        modifiedSourceRelPaths: [relPath],
+        deletedDerivedRelPaths: [],
+        assembleResult: assembled,
+      });
+      touchedRelPaths = filtered.touchedRelPaths;
+      for (const failure of filtered.writeFailures) {
+        summaryWarnings.push(`汇总单写入失败（${failure.relPath}）：${failure.message}`);
+      }
+      for (const issue of assembled.issues ?? []) {
+        if (issue.code === "content-summary-manual-drift") {
+          summaryWarnings.push(issue.message);
+        }
+      }
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      summaryWarnings.push(`自动汇总总单刷新失败：${msg}`);
+      console.warn(`[setting-rename] assembleContentTree failed for ${root}: ${msg}`);
+    }
+    await syncBaselineAfterDesktopWrite(root, touchedRelPaths);
+  }
 
   const catalog = await scanStep2SettingsCatalog(root);
   const entity = catalog.byId.get(entityId);
@@ -686,7 +707,13 @@ export async function createStep2SettingEntryUnlocked(
       });
     }
   }
-  return { entity, relPath, sha256: sha256Of(nextContent), touchedRelPaths };
+  return {
+    entity,
+    relPath,
+    sha256: sha256Of(nextContent),
+    touchedRelPaths,
+    ...(summaryWarnings.length > 0 ? { summaryWarnings } : {}),
+  };
 }
 
 export async function createStep2SettingEntry(
@@ -801,15 +828,20 @@ function computeDirRenamePlan(entity: Step2CatalogEntity, newName: string): Sett
 
 function rewriteFolderPathPrefix(raw: string, oldDirRel: string, newDirRel: string): string {
   const norm = raw.replace(/\\/gu, "/");
-  if (norm === oldDirRel) return newDirRel;
-  if (norm.startsWith(`${oldDirRel}/`)) return `${newDirRel}${norm.slice(oldDirRel.length)}`;
+  const oldNorm = oldDirRel.replace(/\\/gu, "/");
+  const normCmp = normalizePathForCompare(norm);
+  const oldCmp = normalizePathForCompare(oldNorm);
+  if (normCmp === oldCmp) return newDirRel;
+  if (normCmp.startsWith(`${oldCmp}/`)) return `${newDirRel}${norm.slice(oldNorm.length)}`;
   return raw;
 }
 
 function mapRenamedRelPath(relPath: string, dirRename: SettingRenameDirPlan | undefined): string {
   if (dirRename === undefined) return relPath;
-  if (relPath === dirRename.fromFileRel) return dirRename.toFileRel;
-  return rewriteFolderPathPrefix(relPath, dirRename.fromDirRel, dirRename.toDirRel);
+  const normRel = relPath.replace(/\\/gu, "/");
+  const normFrom = dirRename.fromFileRel.replace(/\\/gu, "/");
+  if (normalizePathForCompare(normRel) === normalizePathForCompare(normFrom)) return dirRename.toFileRel;
+  return rewriteFolderPathPrefix(normRel, dirRename.fromDirRel, dirRename.toDirRel);
 }
 
 function replaceFolderPathsInText(
@@ -819,17 +851,31 @@ function replaceFolderPathsInText(
   if (dirRename === undefined) return { text, count: 0 };
   let count = 0;
   let working = text;
-  if (dirRename.fromFileRel !== dirRename.toFileRel && working.includes(dirRename.fromFileRel)) {
-    const parts = working.split(dirRename.fromFileRel);
-    count += parts.length - 1;
-    working = parts.join(dirRename.toFileRel);
+  const replacements: Array<{ from: string; to: string }> = [];
+  if (dirRename.fromFileRel !== dirRename.toFileRel) {
+    replacements.push({ from: dirRename.fromFileRel, to: dirRename.toFileRel });
+    const fromFileWin = dirRename.fromFileRel.replaceAll("/", "\\");
+    const toFileWin = dirRename.toFileRel.replaceAll("/", "\\");
+    if (fromFileWin !== dirRename.fromFileRel) {
+      replacements.push({ from: fromFileWin, to: toFileWin });
+    }
   }
   const fromPrefix = `${dirRename.fromDirRel}/`;
   const toPrefix = `${dirRename.toDirRel}/`;
-  if (fromPrefix !== toPrefix && working.includes(fromPrefix)) {
-    const parts = working.split(fromPrefix);
-    count += parts.length - 1;
-    working = parts.join(toPrefix);
+  if (fromPrefix !== toPrefix) {
+    replacements.push({ from: fromPrefix, to: toPrefix });
+    const fromPrefixWin = fromPrefix.replaceAll("/", "\\");
+    const toPrefixWin = toPrefix.replaceAll("/", "\\");
+    if (fromPrefixWin !== fromPrefix) {
+      replacements.push({ from: fromPrefixWin, to: toPrefixWin });
+    }
+  }
+  for (const pair of replacements) {
+    if (working.includes(pair.from)) {
+      const parts = working.split(pair.from);
+      count += parts.length - 1;
+      working = parts.join(pair.to);
+    }
   }
   return { text: working, count };
 }
@@ -1021,6 +1067,8 @@ async function assertDirRenamePreconditions(root: string, dirRename: SettingRena
   const realRoot = await realpath(root);
   const fromDirAbs = resolveProjectSafeFilePath(root, dirRename.fromDirRel);
   const toDirAbs = resolveProjectSafeFilePath(root, dirRename.toDirRel);
+  const fromFileAbs = resolveProjectSafeFilePath(root, dirRename.fromFileRel);
+  resolveProjectSafeFilePath(root, dirRename.toFileRel);
 
   const fromDirStat = await lstat(fromDirAbs).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
@@ -1036,6 +1084,20 @@ async function assertDirRenamePreconditions(root: string, dirRename: SettingRena
     throw new SettingRenameError("invalid-input", `待改名设定目录越出项目根目录：${dirRename.fromDirRel}`);
   }
 
+  const fromFileStat = await lstat(fromFileAbs).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      throw new SettingRenameError("setting-not-found", `找不到待改名设定主文档：${dirRename.fromFileRel}`);
+    }
+    throw error;
+  });
+  if (fromFileStat.isSymbolicLink() || !fromFileStat.isFile()) {
+    throw new SettingRenameError("invalid-input", `待改名设定主文档非法或为符号链接：${dirRename.fromFileRel}`);
+  }
+  const realFromFile = await realpath(fromFileAbs);
+  if (!isPathStrictlyInsideRoot(realRoot, realFromFile)) {
+    throw new SettingRenameError("invalid-input", `待改名设定主文档越出项目根目录：${dirRename.fromFileRel}`);
+  }
+
   const fromDirName = path.posix.basename(dirRename.fromDirRel);
   const toDirName = path.posix.basename(dirRename.toDirRel);
   const isCaseOnlyDir = fromDirName.toLowerCase() === toDirName.toLowerCase() && fromDirName !== toDirName;
@@ -1047,6 +1109,20 @@ async function assertDirRenamePreconditions(root: string, dirRename: SettingRena
       throw new SettingRenameError(
         "rename-conflict",
         `目标名称「${toDirName}」与同目录下已有条目「${collision.name}」冲突（Windows 不区分大小写），请换一个名称。`,
+      );
+    }
+  }
+
+  const fromFileName = path.posix.basename(dirRename.fromFileRel);
+  const toFileName = path.posix.basename(dirRename.toFileRel);
+  const isCaseOnlyFile = fromFileName.toLowerCase() === toFileName.toLowerCase() && fromFileName !== toFileName;
+  if (fromFileName !== toFileName && !isCaseOnlyFile) {
+    const dirEntries = await readdir(path.dirname(fromFileAbs), { withFileTypes: true }).catch(() => []);
+    const fileCollision = dirEntries.find((entry) => entry.name.toLowerCase() === toFileName.toLowerCase());
+    if (fileCollision !== undefined) {
+      throw new SettingRenameError(
+        "rename-conflict",
+        `目标主文档名「${toFileName}」与同目录下已有条目「${fileCollision.name}」冲突（不区分大小写），请换一个名称。`,
       );
     }
   }
@@ -1074,7 +1150,6 @@ async function collectMediaRecordRenameChanges(
     if (parsed === undefined) continue;
 
     let count = 0;
-    const isAffectedId = affectedIds.has(parsed.identity.objectId);
     const nextIdentity: MediaRecord["identity"] = { ...parsed.identity };
     if (typeof parsed.identity.mediaDir === "string" && parsed.identity.mediaDir.length > 0) {
       const nextDir = rewriteFolderPathPrefix(parsed.identity.mediaDir, dirRename.fromDirRel, dirRename.toDirRel);
@@ -1105,7 +1180,6 @@ async function collectMediaRecordRenameChanges(
       return candChanged ? nextCand : cand;
     });
 
-    if (count === 0 && !isAffectedId) continue;
     if (count === 0) continue;
 
     const updated: MediaRecord = {
@@ -1295,11 +1369,21 @@ function replaceInFile(
     const targets: Array<{ from: string; to: string }> = [];
     if (dirRename.fromFileRel !== dirRename.toFileRel) {
       targets.push({ from: dirRename.fromFileRel, to: dirRename.toFileRel });
+      const fromFileWin = dirRename.fromFileRel.replaceAll("/", "\\");
+      const toFileWin = dirRename.toFileRel.replaceAll("/", "\\");
+      if (fromFileWin !== dirRename.fromFileRel) {
+        targets.push({ from: fromFileWin, to: toFileWin });
+      }
     }
     const fromPrefix = `${dirRename.fromDirRel}/`;
     const toPrefix = `${dirRename.toDirRel}/`;
     if (fromPrefix !== toPrefix) {
       targets.push({ from: fromPrefix, to: toPrefix });
+      const fromPrefixWin = fromPrefix.replaceAll("/", "\\");
+      const toPrefixWin = toPrefix.replaceAll("/", "\\");
+      if (fromPrefixWin !== fromPrefix) {
+        targets.push({ from: fromPrefixWin, to: toPrefixWin });
+      }
     }
     const covered: Array<{ start: number; end: number }> = [];
     for (const pair of targets) {
@@ -1428,32 +1512,37 @@ export async function previewSettingRename(
       });
       fileChanges.push(mc);
     }
+  }
 
-    const coverCopyAbs = path.join(root, COVER_COPY_REL_PATH);
-    const coverCopyBefore = await readFile(coverCopyAbs, "utf8").catch(() => null);
-    if (coverCopyBefore !== null) {
-      const coverReplaced = replaceFolderPathsInText(coverCopyBefore, dirRename);
-      if (coverReplaced.text !== coverCopyBefore) {
-        const beforeSha256 = sha256Of(coverCopyBefore);
-        const afterSha256 = sha256Of(coverReplaced.text);
-        totalReplacements += coverReplaced.count;
-        files.push({
-          relPath: COVER_COPY_REL_PATH,
-          beforeSha256,
-          afterSha256,
-          occurrenceCount: coverReplaced.count,
-          isStep2Declaration: false,
-          snippets: buildLineDiffSnippets(coverCopyBefore, coverReplaced.text),
-        });
-        fileChanges.push({
-          relPath: COVER_COPY_REL_PATH,
-          before: coverCopyBefore,
-          after: coverReplaced.text,
-          beforeSha256,
-          afterSha256,
-          occurrenceCount: coverReplaced.count,
-        });
-      }
+  const coverCopyAbs = path.join(root, COVER_COPY_REL_PATH);
+  const coverCopyStat = await lstat(coverCopyAbs).catch(() => null);
+  const coverCopyBefore =
+    coverCopyStat !== null && !coverCopyStat.isSymbolicLink() && coverCopyStat.isFile()
+      ? await readFile(coverCopyAbs, "utf8").catch(() => null)
+      : null;
+  if (coverCopyBefore !== null) {
+    const coverPatched = replaceInFile(COVER_COPY_REL_PATH, coverCopyBefore, entity, newName, dirRename);
+    skippedAutoMatches += coverPatched.skippedAutoMatches;
+    if (coverPatched.after !== coverCopyBefore) {
+      const beforeSha256 = sha256Of(coverCopyBefore);
+      const afterSha256 = sha256Of(coverPatched.after);
+      totalReplacements += coverPatched.occurrenceCount;
+      files.push({
+        relPath: COVER_COPY_REL_PATH,
+        beforeSha256,
+        afterSha256,
+        occurrenceCount: coverPatched.occurrenceCount,
+        isStep2Declaration: false,
+        snippets: coverPatched.snippets,
+      });
+      fileChanges.push({
+        relPath: COVER_COPY_REL_PATH,
+        before: coverCopyBefore,
+        after: coverPatched.after,
+        beforeSha256,
+        afterSha256,
+        occurrenceCount: coverPatched.occurrenceCount,
+      });
     }
   }
 
@@ -1598,35 +1687,32 @@ export async function applySettingRename(
     const snapshotId = `rename-${Date.now()}-${randomUUID().slice(0, 8)}`;
     const snapshotAbs = resolveAvwSafePath(root, SNAPSHOTS_DIR_NAME, "setting-rename", `${snapshotId}.json`);
     const snapshotRelPath = path.relative(root, snapshotAbs).replace(/\\/gu, "/");
-    await atomicWriteFile(
-      snapshotAbs,
-      `${JSON.stringify({
-        schemaVersion: 1,
-        snapshotId,
-        createdAt: new Date().toISOString(),
-        entityId: plan.entityId,
-        oldName: plan.oldName,
-        newName: plan.newName,
-        ...(dirRename !== undefined ? { dirRename } : {}),
-        ...(plan.shotOverridesChange !== undefined
-          ? {
-              shotOverrides: {
-                relPath: plan.shotOverridesChange.relPath,
-                sha256Before: plan.shotOverridesChange.beforeSha256,
-                sha256After: plan.shotOverridesChange.afterSha256,
-                contentBefore: plan.shotOverridesChange.before,
-              },
-            }
-          : {}),
-        files: plan.fileChanges.map((change) => ({
-          relPath: change.relPath,
-          sha256Before: change.beforeSha256,
-          sha256After: change.afterSha256,
-          contentBefore: change.before,
-        })),
-      }, null, 2)}\n`,
-      { allowedRoot: root },
-    );
+    const snapshotRecord = {
+      schemaVersion: 1,
+      snapshotId,
+      createdAt: new Date().toISOString(),
+      entityId: plan.entityId,
+      oldName: plan.oldName,
+      newName: plan.newName,
+      ...(dirRename !== undefined ? { dirRename } : {}),
+      ...(plan.shotOverridesChange !== undefined
+        ? {
+            shotOverrides: {
+              relPath: plan.shotOverridesChange.relPath,
+              sha256Before: plan.shotOverridesChange.beforeSha256,
+              sha256After: plan.shotOverridesChange.afterSha256,
+              contentBefore: plan.shotOverridesChange.before,
+            },
+          }
+        : {}),
+      files: plan.fileChanges.map((change) => ({
+        relPath: change.relPath,
+        sha256Before: change.beforeSha256,
+        sha256After: change.afterSha256,
+        contentBefore: change.before,
+      })),
+    };
+    await atomicWriteFile(snapshotAbs, `${JSON.stringify(snapshotRecord, null, 2)}\n`, { allowedRoot: root });
 
     const updatedFiles: SettingRenameReceipt["updatedFiles"] = [];
     const writtenChanges: Array<{ relPath: string; absPath: string; before: string }> = [];
@@ -1751,14 +1837,49 @@ export async function applySettingRename(
     const assembleIssues = assembled.issues
       .filter((issue) => issue.code !== "content-tree-pending")
       .map((issue) => issue.message);
-    for (const failure of assembled.writeFailures) {
+    const filteredApply = filterAssembledTouchedPaths({
+      modifiedSourceRelPaths: [
+        ...updatedFiles.map((f) => f.relPath).filter((rel) => !rel.startsWith(".avw/")),
+        ...(dirRename !== undefined ? [dirRename.fromFileRel, dirRename.toFileRel] : []),
+      ],
+      deletedDerivedRelPaths: [],
+      assembleResult: assembled,
+    });
+    for (const failure of filteredApply.writeFailures) {
       assembleIssues.push(`${failure.relPath}：${failure.message}`);
     }
-    await syncBaselineAfterDesktopWrite(root, [
-      ...updatedFiles.map((f) => f.relPath).filter((rel) => !rel.startsWith(".avw/")),
-      ...(dirRename !== undefined ? [dirRename.fromFileRel, dirRename.toFileRel] : []),
-      ...assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath),
-    ]);
+    if (filteredApply.touchedRelPaths.length > 0) {
+      await syncBaselineAfterDesktopWrite(root, filteredApply.touchedRelPaths);
+    }
+
+    // assembleContentTree 会刷新受改名影响的镜头汇总自动区块，同步更新快照内对应文件的 sha256After，
+    // 否则紧接着执行 restoreSettingRenameSnapshot 会把本工具自己的自动刷新误判为外部修改。
+    const failedRelSet = new Set(
+      filteredApply.writeFailures.map((failure) => failure.relPath.replace(/\\/gu, "/")),
+    );
+    const assembledRefreshedSet = new Set(
+      assembled.changes
+        .filter((change) => change.kind !== "unchanged" && !failedRelSet.has(change.relPath.replace(/\\/gu, "/")))
+        .map((change) => change.relPath.replace(/\\/gu, "/")),
+    );
+    let snapshotRefreshed = false;
+    for (const fileEntry of snapshotRecord.files) {
+      const effectiveRel = mapRenamedRelPath(fileEntry.relPath, dirRename).replace(/\\/gu, "/");
+      if (!assembledRefreshedSet.has(effectiveRel)) continue;
+      const effectiveAbs = resolveProjectSafeFilePath(root, effectiveRel);
+      const effectiveStat = await lstat(effectiveAbs).catch(() => null);
+      if (effectiveStat === null || effectiveStat.isSymbolicLink() || !effectiveStat.isFile()) continue;
+      const latestText = await readFile(effectiveAbs, "utf8").catch(() => null);
+      if (latestText === null) continue;
+      const latestSha = sha256Of(latestText);
+      if (latestSha !== fileEntry.sha256After) {
+        fileEntry.sha256After = latestSha;
+        snapshotRefreshed = true;
+      }
+    }
+    if (snapshotRefreshed) {
+      await atomicWriteFile(snapshotAbs, `${JSON.stringify(snapshotRecord, null, 2)}\n`, { allowedRoot: root });
+    }
 
     const impactedShots = await findShotsReferencingEntity(root, [plan.entityId], plan.newName);
     if (impactedShots.length > 0) {
@@ -1868,6 +1989,10 @@ export async function restoreSettingRenameSnapshot(
         || !/^02_世界设定\/(?:角色|场景|道具|风格)\/[^/]+$/u.test(dirRename.toDirRel.replace(/\\/gu, "/"))
         || !SINGLE_ENTITY_PATH_PATTERN.test(dirRename.fromFileRel.replace(/\\/gu, "/"))
         || !SINGLE_ENTITY_PATH_PATTERN.test(dirRename.toFileRel.replace(/\\/gu, "/"))
+        || normalizePathForCompare(path.posix.dirname(dirRename.fromFileRel.replace(/\\/gu, "/")))
+          !== normalizePathForCompare(dirRename.fromDirRel.replace(/\\/gu, "/"))
+        || normalizePathForCompare(path.posix.dirname(dirRename.toFileRel.replace(/\\/gu, "/")))
+          !== normalizePathForCompare(dirRename.toDirRel.replace(/\\/gu, "/"))
       ) {
         throw new SettingRenameError("snapshot-invalid", "改名快照中的目录重命名记录超出第 2 步实体目录范围。");
       }
@@ -1888,16 +2013,27 @@ export async function restoreSettingRenameSnapshot(
         );
       }
       const ovAbs = resolveAvwSafePath(root, "shot-overrides.json");
-      overridesRestoreBefore = await readFile(ovAbs, "utf8").catch(() => null);
+      const ovStat = await lstat(ovAbs).catch(() => null);
+      if (ovStat !== null && (ovStat.isSymbolicLink() || !ovStat.isFile())) {
+        throw new SettingRenameError("invalid-input", `${SHOT_OVERRIDES_REL_PATH} 为符号链接或非常规文件，已拒绝恢复快照。`);
+      }
+      overridesRestoreBefore = ovStat !== null ? await readFile(ovAbs, "utf8").catch(() => null) : null;
+      if (overridesRestoreBefore === null || sha256Of(overridesRestoreBefore) !== snapshot.shotOverrides.sha256After) {
+        throw new SettingRenameError(
+          "rename-conflict",
+          `${SHOT_OVERRIDES_REL_PATH} 在改名后已被其他操作修改或删除，已拒绝恢复快照以免覆盖最新内容。`,
+        );
+      }
     }
 
-    // 预校验全部目标文件路径、父链非符号链接/目录联结且 contentBefore 与 sha256Before 一致；任一非法整批拒绝，不触碰磁盘
-    const restorePlan: Array<{
-      relPath: string;
+    // 预校验分两遍：先对全部文件完成路径边界、重复目标、contentBefore/sha256Before 与父链非符号链接/NTFS 联结校验
+    //（确保任何篡改或越权路径一律报 snapshot-invalid），再校验已存在目标的 sha256After 是否漂移（避免覆盖改名后的新编辑）。
+    const validatedEntries: Array<{
+      file: (typeof snapshot.files)[number];
       absPath: string;
-      contentBefore: string;
-      sha256Before: string;
-      currentBeforeRestore: string | null;
+      checkRelPath: string;
+      checkAbsPath: string;
+      targetExists: boolean;
     }> = [];
     const seenTargetKeys = new Set<string>();
     for (const file of snapshot.files) {
@@ -1916,12 +2052,28 @@ export async function restoreSettingRenameSnapshot(
       const checkRelPath = mapRenamedRelPath(file.relPath, dirRename);
       const checkAbsPath = checkRelPath === file.relPath ? absPath : resolveProjectSafeFilePath(root, checkRelPath);
       const targetExists = await assertTargetPathSafeForRestore(root, checkRelPath, checkAbsPath);
-      const currentBeforeRestore = targetExists ? await readFile(checkAbsPath, "utf8") : null;
+      validatedEntries.push({ file, absPath, checkRelPath, checkAbsPath, targetExists });
+    }
+    const restorePlan: Array<{
+      relPath: string;
+      absPath: string;
+      contentBefore: string;
+      sha256Before: string;
+      currentBeforeRestore: string | null;
+    }> = [];
+    for (const entry of validatedEntries) {
+      const currentBeforeRestore = entry.targetExists ? await readFile(entry.checkAbsPath, "utf8") : null;
+      if (currentBeforeRestore !== null && sha256Of(currentBeforeRestore) !== entry.file.sha256After) {
+        throw new SettingRenameError(
+          "rename-conflict",
+          `${entry.checkRelPath} 在改名后已被外部修改或删除，已拒绝整批恢复以免覆盖最新内容。`,
+        );
+      }
       restorePlan.push({
-        relPath: file.relPath,
-        absPath,
-        contentBefore: file.contentBefore,
-        sha256Before: file.sha256Before,
+        relPath: entry.file.relPath,
+        absPath: entry.absPath,
+        contentBefore: entry.file.contentBefore,
+        sha256Before: entry.file.sha256Before,
         currentBeforeRestore,
       });
     }
@@ -2025,14 +2177,20 @@ export async function restoreSettingRenameSnapshot(
     const assembleIssues = assembled.issues
       .filter((issue) => issue.code !== "content-tree-pending")
       .map((issue) => issue.message);
-    for (const failure of assembled.writeFailures) {
+    const filteredRestore = filterAssembledTouchedPaths({
+      modifiedSourceRelPaths: [
+        ...restoredFiles.map((f) => f.relPath).filter((rel) => !rel.startsWith(".avw/")),
+        ...(dirRename !== undefined ? [dirRename.fromFileRel, dirRename.toFileRel] : []),
+      ],
+      deletedDerivedRelPaths: [],
+      assembleResult: assembled,
+    });
+    for (const failure of filteredRestore.writeFailures) {
       assembleIssues.push(`${failure.relPath}：${failure.message}`);
     }
-    await syncBaselineAfterDesktopWrite(root, [
-      ...restoredFiles.map((f) => f.relPath).filter((rel) => !rel.startsWith(".avw/")),
-      ...(dirRename !== undefined ? [dirRename.fromFileRel, dirRename.toFileRel] : []),
-      ...assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath),
-    ]);
+    if (filteredRestore.touchedRelPaths.length > 0) {
+      await syncBaselineAfterDesktopWrite(root, filteredRestore.touchedRelPaths);
+    }
 
     return {
       snapshotId: snapshot.snapshotId,

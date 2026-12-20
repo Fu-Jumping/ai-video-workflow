@@ -10,6 +10,7 @@ import {
 } from "./constants.js";
 import {
   buildCanvasExecutionCard,
+  isManualPromptOverrideActive,
   loadMaterialIndex,
   readShotOverridesForAssemble
 } from "./content-assemble.js";
@@ -568,8 +569,8 @@ export async function lintProjectPrompts({
             if (keyframeMode === "skip" && !keyframe.prompt && !keyframe.copyablePrompt) continue;
             const override = kfOverrides.get(keyframe.id);
             const chineseBody = stripEntityRefSyntax(unwrapFencedBlock(keyframe.prompt));
-            const copyableBody = override?.manualPrompt
-              ? override.manualPrompt.trim()
+            const copyableBody = isManualPromptOverrideActive(override)
+              ? override!.manualPrompt!.trim()
               : stripEntityRefSyntax(unwrapFencedBlock(keyframe.copyablePrompt ?? keyframe.prompt));
             const combined = [chineseBody, copyableBody].filter((item) => item.length > 0).join("\n");
             if (!combined || STEP4_PLACEHOLDER_PATTERN.test(combined)) {
@@ -647,7 +648,9 @@ export async function lintProjectPrompts({
         if (shot.storyboards.length === 0) continue;
         const shotOverride = overrides?.shots?.[shot.shotId];
         const videoOverride = shotOverride?.video;
-        const copyPrompt = videoOverride?.manualPrompt?.trim() || (shot.assembly.text ?? "").trim();
+        const copyPrompt = isManualPromptOverrideActive(videoOverride)
+          ? videoOverride!.manualPrompt!.trim()
+          : (shot.assembly.text ?? "").trim();
         if (!copyPrompt || copyPrompt.includes(PLACEHOLDER_MARKER)) {
           continue;
         }
@@ -661,7 +664,7 @@ export async function lintProjectPrompts({
 
         if (ruleLevel(config, "prompt-slot-overload") !== "off") {
           const slotLimit = config?.lint?.slot_limit ?? DEFAULT_LINT_SLOT_LIMIT;
-          const canvasCard = buildCanvasExecutionCard(shot, materialIndex);
+          const canvasCard = buildCanvasExecutionCard(shot, materialIndex, shotOverride);
           const slotCount =
             videoOverride?.referenceOrder && videoOverride.referenceOrder.length > 0
               ? videoOverride.referenceOrder.length

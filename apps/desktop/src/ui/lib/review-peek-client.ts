@@ -193,6 +193,8 @@ const STEP2_ENTITY_PRIMARY_RE = /^02_世界设定\/(角色|场景|道具|风格)
 const STEP4_MASTER_SHEET_REL_PATH = "04_关键帧生成/00_图片发片提示词总单.md";
 const STEP5_MASTER_SHEET_REL_PATH = "05_视频生成/00_视频发片提示词总单.md";
 const STEP5_TRANSITION_FRAMES_DIR_REL_PATH = "05_视频生成/_衔接帧";
+const STEP4_DISPATCH_ANCHOR_RE = /^(shot-\d{1,4}[a-z]?)(?:-(keyframe-\d{1,3}))?$/iu;
+const STEP5_DISPATCH_ANCHOR_RE = /^(shot-\d{1,4}[a-z]?)$/iu;
 const MEDIA_FILE_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp|avif|mp4|mov|webm|mkv)$/iu;
 
 function stripHashAnchor(relPath: string): { baseNorm: string; anchor: string } {
@@ -202,12 +204,6 @@ function stripHashAnchor(relPath: string): { baseNorm: string; anchor: string } 
   return { baseNorm: norm.slice(0, idx), anchor: norm.slice(idx + 1) };
 }
 
-function parseShotTitleFromText(text: string): string | null {
-  const shotMatch = text.match(/(?:镜头|shot|镜)[-_]?0*(\d+)([a-z](?![a-z0-9]))?/iu);
-  if (!shotMatch) return null;
-  return `第 ${Number(shotMatch[1])}${(shotMatch[2] ?? "").toLowerCase()} 镜`;
-}
-
 function parseKeyframeLabelFromText(text: string): string | null {
   const kfMatch = text.match(/(?:关键帧|keyframe|kf)[-_]?0*(\d+[a-z]?)/iu);
   if (!kfMatch) return null;
@@ -215,10 +211,35 @@ function parseKeyframeLabelFromText(text: string): string | null {
   return kfNumMatch ? `${Number(kfNumMatch[1])}${(kfNumMatch[2] ?? "").toLowerCase()}` : kfMatch[1]!;
 }
 
+function normalizeShotAnchorToken(rawShot: string): { shotId: string; shotTitle: string } | null {
+  const numPart = rawShot.toLowerCase().slice("shot-".length).match(/^(\d+)([a-z]?)$/iu);
+  if (!numPart) return null;
+  const suffix = (numPart[2] ?? "").toLowerCase();
+  return {
+    shotId: `shot-${numPart[1]!.padStart(3, "0")}${suffix}`,
+    shotTitle: `第 ${Number(numPart[1])}${suffix} 镜`,
+  };
+}
+
+function parseStep4DispatchAnchor(anchor: string): { shotId: string; shotTitle: string; keyframeLabel: string | null } | null {
+  const match = anchor.match(STEP4_DISPATCH_ANCHOR_RE);
+  if (!match) return null;
+  const normalized = normalizeShotAnchorToken(match[1]!);
+  if (!normalized) return null;
+  const keyframeLabel = match[2] ? parseKeyframeLabelFromText(match[2]) : null;
+  return { ...normalized, keyframeLabel };
+}
+
+function parseStep5DispatchAnchor(anchor: string): { shotId: string; shotTitle: string } | null {
+  const match = anchor.match(STEP5_DISPATCH_ANCHOR_RE);
+  if (!match) return null;
+  return normalizeShotAnchorToken(match[1]!);
+}
+
 export function friendlyStepNameFromRelPath(relPath: string): string {
   const { baseNorm: norm } = stripHashAnchor(relPath);
   if (norm === ".avw/sequence.json" || norm.startsWith("06_")) return "成片";
-  if (norm === ".avw/shot-overrides.json") return "关键帧";
+  if (norm === ".avw/shot-overrides.json") return "关键帧与视频";
   if (norm.startsWith("00_")) return "策划";
   if (norm.startsWith("01_")) return "策划";
   if (norm.startsWith("02_")) return "设定";
@@ -254,16 +275,15 @@ export function friendlyObjectLabelFromRelPath(relPath: string): string {
     if (norm.includes("场景设定")) return "场景设定";
   } else if (norm === STEP4_MASTER_SHEET_REL_PATH) {
     if (anchor) {
-      const shotTitle = parseShotTitleFromText(anchor);
-      const kfLabel = parseKeyframeLabelFromText(anchor);
-      if (shotTitle && kfLabel) return `图片发片提示词总单 · ${shotTitle} 关键帧 ${kfLabel}`;
-      if (shotTitle) return `图片发片提示词总单 · ${shotTitle}`;
+      const parsed = parseStep4DispatchAnchor(anchor);
+      if (parsed?.keyframeLabel) return `图片发片提示词总单 · ${parsed.shotTitle} 关键帧 ${parsed.keyframeLabel}`;
+      if (parsed) return `图片发片提示词总单 · ${parsed.shotTitle}`;
     }
     return "图片发片提示词总单";
   } else if (norm === STEP5_MASTER_SHEET_REL_PATH) {
     if (anchor) {
-      const shotTitle = parseShotTitleFromText(anchor);
-      if (shotTitle) return `视频发片提示词总单 · ${shotTitle}`;
+      const parsed = parseStep5DispatchAnchor(anchor);
+      if (parsed) return `视频发片提示词总单 · ${parsed.shotTitle}`;
     }
     return "视频发片提示词总单";
   } else if (norm === STEP5_TRANSITION_FRAMES_DIR_REL_PATH || norm.startsWith(`${STEP5_TRANSITION_FRAMES_DIR_REL_PATH}/`)) {
@@ -316,9 +336,13 @@ export function friendlyObjectLabelFromRelPath(relPath: string): string {
 
 export function parseShotIdFromRelPath(relPath: string): string | undefined {
   const { baseNorm, anchor } = stripHashAnchor(relPath);
-  const match =
-    baseNorm.match(/(?:镜头|shot|镜)[-_]?0*(\d+)([a-z](?![a-z0-9]))?/iu) ??
-    anchor.match(/(?:镜头|shot|镜)[-_]?0*(\d+)([a-z](?![a-z0-9]))?/iu);
+  if (baseNorm === STEP4_MASTER_SHEET_REL_PATH) {
+    return anchor ? parseStep4DispatchAnchor(anchor)?.shotId : undefined;
+  }
+  if (baseNorm === STEP5_MASTER_SHEET_REL_PATH) {
+    return anchor ? parseStep5DispatchAnchor(anchor)?.shotId : undefined;
+  }
+  const match = baseNorm.match(/(?:镜头|shot|镜)[-_]?0*(\d+)([a-z](?![a-z0-9]))?/iu);
   if (!match) return undefined;
   return `shot-${match[1]!.padStart(3, "0")}${(match[2] ?? "").toLowerCase()}`;
 }
@@ -336,13 +360,18 @@ export function guessPeekTargetFromRelPath(relPath: string): string {
     if (norm === STEP2_OVERVIEW_REL_PATH) return `rel:${STEP2_OVERVIEW_REL_PATH}`;
     const primaryEntityMatch = norm.match(STEP2_ENTITY_PRIMARY_RE);
     if (primaryEntityMatch) return `entity:${primaryEntityMatch[2]}`;
-    if (norm.startsWith("02_世界设定/角色/") || norm.includes("角色设定")) return "doc:characters";
-    if (norm.startsWith("02_世界设定/场景/") || norm.includes("场景设定")) return "doc:scenes";
+    if (norm.startsWith("02_世界设定/角色/") || norm.startsWith("02_世界设定/场景/")) return `rel:${norm}`;
+    if (norm.includes("角色设定")) return "doc:characters";
+    if (norm.includes("场景设定")) return "doc:scenes";
     return `rel:${norm}`;
   }
-  if (norm === STEP4_MASTER_SHEET_REL_PATH || norm === STEP5_MASTER_SHEET_REL_PATH) {
-    const anchoredShotId = anchor ? parseShotIdFromRelPath(anchor) : undefined;
-    return anchoredShotId ? `shot:${anchoredShotId}` : `rel:${norm}`;
+  if (norm === STEP4_MASTER_SHEET_REL_PATH) {
+    const parsed = anchor ? parseStep4DispatchAnchor(anchor) : null;
+    return parsed ? `shot:${parsed.shotId}` : `rel:${norm}`;
+  }
+  if (norm === STEP5_MASTER_SHEET_REL_PATH) {
+    const parsed = anchor ? parseStep5DispatchAnchor(anchor) : null;
+    return parsed ? `shot:${parsed.shotId}` : `rel:${norm}`;
   }
   if (norm === STEP5_TRANSITION_FRAMES_DIR_REL_PATH || norm.startsWith(`${STEP5_TRANSITION_FRAMES_DIR_REL_PATH}/`)) {
     return `rel:${norm}`;

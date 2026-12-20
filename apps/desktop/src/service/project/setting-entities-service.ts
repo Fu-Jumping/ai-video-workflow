@@ -22,6 +22,7 @@ import { atomicWriteFile } from "./atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
 import { applyCascadeImpactUnlocked, findShotsReferencingEntity } from "./cascade-engine.js";
 import { sha256Of } from "./diff-engine.js";
+import { filterAssembledTouchedPaths } from "./keyframe-source-sync.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
 import { candidateSha256, mediaAssetViewOf, type ProjectSnapshot } from "./read-model.js";
 import { readSettingMediaChain, type SettingMediaChainView, type SettingMediaKind, type SettingMediaSelection } from "./setting-media.js";
@@ -41,12 +42,37 @@ import {
 
 const SINGLE_ENTITY_PATH_PATTERN = /^02_世界设定\/(?:角色|场景|道具|风格)\/[^/]+\/[^/]+\.md$/u;
 
-async function refreshSummariesAndSyncBaseline(projectRoot: string, touchedRelPaths: readonly string[]): Promise<void> {
-  const assembled = await assembleContentTree(projectRoot, { force: false, skipBackup: true }).catch(() => null);
-  const changedRelPaths = assembled
-    ? assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath)
-    : [];
-  await syncBaselineAfterDesktopWrite(projectRoot, [...new Set([...touchedRelPaths, ...changedRelPaths])]);
+async function refreshSummariesAndSyncBaseline(projectRoot: string, touchedRelPaths: readonly string[]): Promise<string[]> {
+  const warnings: string[] = [];
+  let assembled: Awaited<ReturnType<typeof assembleContentTree>>;
+  try {
+    assembled = await assembleContentTree(projectRoot, { force: false, skipBackup: true });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    warnings.push(`自动汇总总单刷新失败：${msg}`);
+    console.warn(`[setting-entities-service] assembleContentTree failed for ${projectRoot}: ${msg}`);
+    if (touchedRelPaths.length > 0) {
+      await syncBaselineAfterDesktopWrite(projectRoot, [...new Set(touchedRelPaths)]);
+    }
+    return warnings;
+  }
+  const filtered = filterAssembledTouchedPaths({
+    modifiedSourceRelPaths: touchedRelPaths,
+    deletedDerivedRelPaths: [],
+    assembleResult: assembled,
+  });
+  for (const failure of filtered.writeFailures) {
+    warnings.push(`汇总单写入失败（${failure.relPath}）：${failure.message}`);
+  }
+  for (const issue of assembled.issues ?? []) {
+    if (issue.code === "content-summary-manual-drift") {
+      warnings.push(issue.message);
+    }
+  }
+  if (filtered.touchedRelPaths.length > 0) {
+    await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
+  }
+  return warnings;
 }
 
 const SETTINGS_SNAPSHOT_SUBDIR = "settings";
@@ -343,9 +369,7 @@ function findEntitySpansInDocument(relPath: string, absPath: string, content: st
     const firstChildIdx = sortedChildren.length > 0 ? sortedChildren[0]!.startLine - 1 : parentEndIdx;
     const ownEndIdx = trimTrailingBlankIndices(lines, itemStartIdx, Math.min(parentEndIdx, firstChildIdx));
     const ownSectionText = lines.slice(itemStartIdx, ownEndIdx).join("\n");
-    const ownFields = isSingle
-      ? [...item.fields]
-      : item.fields.filter((f) => f.line >= item.startLine && f.line <= ownEndIdx);
+    const ownFields = item.fields.filter((f) => f.line >= item.startLine && f.line <= ownEndIdx);
 
     if (item.id.length > 0) {
       spans.push({
@@ -724,55 +748,6 @@ async function buildMediaSummary(
   };
 }
 
-export function parsePropInventoryTable(content: string): Step2PropInventoryRow[] {
-  const rows: Step2PropInventoryRow[] = [];
-  const lines = content.replace(/\r\n/gu, "\n").split("\n");
-  let inTable = false;
-  let headerSeen = false;
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line.startsWith("|")) {
-      if (inTable && headerSeen) {
-        inTable = false;
-        headerSeen = false;
-      }
-      continue;
-    }
-    const cells = line
-      .slice(1, line.endsWith("|") ? -1 : undefined)
-      .split("|")
-      .map((cell) => cell.trim().replace(/^`|`$/gu, ""));
-    if (cells.length < 2) continue;
-    if (cells.every((cell) => /^:?-{2,}:?$/u.test(cell))) {
-      headerSeen = true;
-      inTable = true;
-      continue;
-    }
-    if (!headerSeen) {
-      inTable = true;
-      continue;
-    }
-    const [code = "", name = "", owner = "", needsImage = "", referenceToken = "", appearance = "", imageRelPath = "", avoidTerms = ""] = cells;
-    if (!code && !name) continue;
-    const isTemplatePropRow = (name === "示例道具名" || name === "示例多态道具")
-      && /^@道具名/u.test(referenceToken)
-      && appearance.trim().length === 0
-      && owner.trim().length === 0;
-    if (isTemplatePropRow) continue;
-    rows.push({
-      code,
-      name,
-      owner,
-      needsImage,
-      referenceToken,
-      appearance,
-      imageRelPath,
-      avoidTerms,
-    });
-  }
-  return rows;
-}
-
 export async function readStep2SettingsWorkspace(
   projectRoot: string,
   snapshot?: ProjectSnapshot | null,
@@ -951,6 +926,7 @@ export async function createStep2SettingEntity(
   relPath: string;
   sha256: string;
   snapshotRelPath: string;
+  summaryWarnings?: string[];
 }> {
   const root = await realpath(projectRoot);
   const validName = validateSettingEntityName(input.name);
@@ -985,7 +961,6 @@ export async function createStep2SettingEntity(
     let created: Awaited<ReturnType<typeof createStep2SettingEntryUnlocked>>;
     let finalSha256: string;
     let verified = false;
-    let extraWrite = false;
     try {
       created = await createStep2SettingEntryUnlocked(root, {
         category: input.category,
@@ -993,6 +968,7 @@ export async function createStep2SettingEntity(
         overview: input.overview,
         basePrompt: input.basePrompt,
         skipCascade: true,
+        skipAssemble: true,
       });
 
       finalSha256 = created.sha256;
@@ -1011,7 +987,6 @@ export async function createStep2SettingEntity(
           const spliced = replaceSectionLines(targetSpan.lines, targetSpan.sectionStartIdx, targetSpan.sectionEndIdx, nextSectionLines, targetSpan.eol);
           await atomicWriteFile(absPath, spliced, { allowedRoot: root });
           finalSha256 = sha256Of(spliced);
-          extraWrite = true;
         }
       }
 
@@ -1028,15 +1003,13 @@ export async function createStep2SettingEntity(
         } else if (contentBefore !== null) {
           await atomicWriteFile(absPath, contentBefore, { allowedRoot: root }).catch(() => undefined);
         }
-        await refreshSummariesAndSyncBaseline(root, [entityFileRel]).catch(() => undefined);
+        await refreshSummariesAndSyncBaseline(root, [entityFileRel]).catch((rbErr: unknown) => {
+          console.warn(`[setting-entities-service] rollback refresh failed for ${root}: ${rbErr instanceof Error ? rbErr.message : String(rbErr)}`);
+        });
       }
       throw error;
     }
-    if (extraWrite) {
-      await refreshSummariesAndSyncBaseline(root, [created.relPath]);
-    } else {
-      await syncBaselineAfterDesktopWrite(root, created.touchedRelPaths);
-    }
+    const summaryWarnings = await refreshSummariesAndSyncBaseline(root, [created.relPath]);
 
     const snapshotRelPath = await writeSettingsSnapshotUnlocked({
       projectRoot: root,
@@ -1064,6 +1037,7 @@ export async function createStep2SettingEntity(
       relPath: created.relPath,
       sha256: finalSha256,
       snapshotRelPath,
+      ...(summaryWarnings.length > 0 ? { summaryWarnings } : {}),
     };
   });
 }
@@ -1234,6 +1208,7 @@ export async function saveStep2SettingEntity(
   sectionSha256: string;
   snapshotRelPath: string;
   sectionText: string;
+  summaryWarnings?: string[];
 }> {
   const root = await realpath(projectRoot);
   if (input.name !== undefined) {
@@ -1249,6 +1224,24 @@ export async function saveStep2SettingEntity(
           "invalid-input",
           "请使用“改名”功能修改名称，以确保文件夹、参考图与引用同步更新。",
           400,
+        );
+      }
+    }
+    if (span.isChild && input.name !== undefined) {
+      const requestedName = validateSettingEntityName(input.name);
+      const siblingSpans = findEntitySpansInDocument(span.relPath, span.absPath, span.fileContent);
+      const dupSibling = siblingSpans.find(
+        (item) =>
+          item.isChild
+          && item.parentId === span.parentId
+          && item.entityId !== span.entityId
+          && item.name.toLowerCase() === requestedName.toLowerCase(),
+      );
+      if (dupSibling !== undefined) {
+        throw new SettingEntityError(
+          "setting-conflict",
+          `「${span.parentName ?? "主设定"}」下已存在同名子项「${dupSibling.name}」（不区分大小写），请换一个名称。`,
+          409,
         );
       }
     }
@@ -1294,7 +1287,7 @@ export async function saveStep2SettingEntity(
     });
 
     await atomicWriteFile(span.absPath, nextContent, { allowedRoot: root });
-    await refreshSummariesAndSyncBaseline(root, [span.relPath]);
+    const summaryWarnings = await refreshSummariesAndSyncBaseline(root, [span.relPath]);
     const updatedSpans = findEntitySpansInDocument(span.relPath, span.absPath, nextContent);
     const refreshed = updatedSpans.find((item) => item.entityId === span.entityId);
 
@@ -1319,6 +1312,7 @@ export async function saveStep2SettingEntity(
       sectionSha256: refreshed?.sectionSha256 ?? sha256Of(proposedSectionText),
       snapshotRelPath,
       sectionText: refreshed?.sectionText ?? proposedSectionText,
+      ...(summaryWarnings.length > 0 ? { summaryWarnings } : {}),
     };
   });
 }
@@ -1335,6 +1329,7 @@ export async function addStep2SettingVariant(
   fileSha256: string;
   sectionSha256: string;
   snapshotRelPath: string;
+  summaryWarnings?: string[];
 }> {
   const root = await realpath(projectRoot);
   const validName = validateSettingEntityName(input.name);
@@ -1417,7 +1412,7 @@ export async function addStep2SettingVariant(
     });
 
     await atomicWriteFile(parentSpan.absPath, nextContent, { allowedRoot: root });
-    await refreshSummariesAndSyncBaseline(root, [parentSpan.relPath]);
+    const summaryWarnings = await refreshSummariesAndSyncBaseline(root, [parentSpan.relPath]);
     const refreshed = findEntitySpansInDocument(parentSpan.relPath, parentSpan.absPath, nextContent).find(
       (item) => item.entityId === variantId,
     );
@@ -1441,6 +1436,7 @@ export async function addStep2SettingVariant(
       fileSha256: sha256Of(nextContent),
       sectionSha256: refreshed?.sectionSha256 ?? sha256Of(linesToInsert.join("\n")),
       snapshotRelPath,
+      ...(summaryWarnings.length > 0 ? { summaryWarnings } : {}),
     };
   });
 }
@@ -1454,6 +1450,7 @@ export async function deleteStep2SettingVariant(
   relPath: string;
   fileSha256: string;
   snapshotRelPath: string;
+  summaryWarnings?: string[];
 }> {
   const root = await realpath(projectRoot);
   return withProjectWriteLock(root, async () => {
@@ -1507,7 +1504,7 @@ export async function deleteStep2SettingVariant(
     });
 
     await atomicWriteFile(span.absPath, nextContent, { allowedRoot: root });
-    await refreshSummariesAndSyncBaseline(root, [span.relPath]);
+    const summaryWarnings = await refreshSummariesAndSyncBaseline(root, [span.relPath]);
 
     const impactedShots = await findShotsReferencingEntity(
       root,
@@ -1529,6 +1526,7 @@ export async function deleteStep2SettingVariant(
       relPath: span.relPath,
       fileSha256: sha256Of(nextContent),
       snapshotRelPath,
+      ...(summaryWarnings.length > 0 ? { summaryWarnings } : {}),
     };
   });
 }

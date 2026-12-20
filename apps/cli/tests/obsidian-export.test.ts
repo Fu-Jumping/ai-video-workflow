@@ -832,8 +832,8 @@ describe("exportObsidianVault", () => {
     expect(handoff).toContain("## 5. 验证命令");
     expect(handoff).toContain("### 2.1 [[02_按镜头联查/单镜头/shot-001.md|镜头 001：清晨前的邀请]]");
     expect(handoff).toContain("### 4.1 单镜头检查");
-    expect(handoff).toContain("只编辑 03_分镜与镜头/ 或 02_世界设定/<类别>/<对象名>/ 源文件");
-    expect(handoff).toContain("不要编辑只读总单或生成的 Obsidian 观看层文件");
+    expect(handoff).toContain("只编辑步骤源文件，不要编辑生成的 Obsidian 观看层文件");
+    expect(handoff).not.toContain("02_世界设定/<类别>/<对象名>/");
     expect(handoff).toContain("node apps/cli/dist/index.js verify --project <project-path> --ide codex");
     expect(handoff).toContain("[[02_按镜头联查/单镜头/shot-001.md|镜头 001：清晨前的邀请]]");
     expect(handoff).toContain("分镜脚本源文件：`03_分镜与镜头/镜头组-001/镜头-001.md`");

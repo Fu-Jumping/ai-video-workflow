@@ -9,7 +9,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIBTV_IMAGE_MODELS, LIBTV_VIDEO_MODELS, MODE_TYPE_LABELS } from "ai-video-workflow/lib/libtv/model-catalog";
 
-import { clearHotExitStash, saveHotExitStash } from "../../src/ui/lib/hot-exit-stash.js";
+import { clearHotExitStash, resetHotExitForTests, saveHotExitStash } from "../../src/ui/lib/hot-exit-stash.js";
+import {
+  friendlyObjectLabelFromRelPath,
+  friendlyStepNameFromRelPath,
+  guessPeekTargetFromRelPath,
+  parseShotIdFromRelPath,
+} from "../../src/ui/lib/review-peek-client.js";
 import { setOpenSummary } from "../../src/ui/lib/session-store.js";
 import type { MediaAssetView, PromptSyncState } from "../../src/ui/lib/prompt-client.js";
 import { ImagesWorkspace } from "../../src/ui/pages/steps/images-workspace.js";
@@ -1548,5 +1554,115 @@ describe("V4-UI4 Step 4 & Step 5 暗房三栏、65 模型、真实平台与并�
     fireEvent.click(screen.getByTestId("videos-right-toggle"));
     expect(screen.getByTestId("step5-left-rail")).toHaveClass("is-collapsed-desktop");
     expect(screen.getByTestId("step5-right-pane")).toHaveClass("is-collapsed-desktop");
+  });
+
+  it("D64 Track C 回归：参考顺序保存非 404 报错透出横幅、Step 5 徽章含 keyframeMode、总单锚点与复制路径、Midjourney 全片重置", async () => {
+    const clipboardSpy = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: clipboardSpy },
+    });
+
+    const view4 = makeStep4View();
+    const kf0 = view4.shots[0]!.keyframes[0]! as unknown as {
+      relPath: string;
+      platform: string;
+      avoidMode: "inherit" | "override";
+      avoidTermsEn: string[];
+      projectDefaultAvoidTerms: string[];
+    };
+    kf0.relPath = "04_关键帧生成/00_图片发片提示词总单.md";
+    kf0.platform = "midjourney";
+    kf0.avoidMode = "override";
+    kf0.avoidTermsEn = ["customterm"];
+    kf0.projectDefaultAvoidTerms = ["不要水印", "lowres"];
+
+    installDesktopStub({
+      apiRequest: routingApiRequest([
+        { method: "GET", path: "/api/project/prompts/step4", respond: () => okBody(view4) },
+        { method: "GET", path: "/api/project/prompts/model-catalog", respond: () => okBody(CATALOG_FIXTURE) },
+        { method: "GET", path: "/api/generation/platform-status", respond: () => okBody({ activePlatform: "mock", effectivePlatform: "mock", libtvReady: false, configured: false, message: "mock" }) },
+        {
+          method: "POST",
+          path: "/api/project/prompts/sync-reference-order",
+          respond: () => ({ status: 500, body: { ok: false, error: { code: "disk-full", message: "磁盘已满无法保存" } } }),
+        },
+      ]),
+    });
+
+    render(<ImagesWorkspace projectRoot={SUMMARY_FIXTURE.projectRoot} />);
+    expect(await screen.findByTestId("images-workspace")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "后移第1张" }));
+    expect(await screen.findByTestId("step4-banner")).toHaveTextContent("参考顺序保存失败：磁盘已满无法保存");
+
+    fireEvent.click(screen.getByRole("button", { name: "全片" }));
+    expect((screen.getByLabelText("规避词") as HTMLInputElement).value).toBe("lowres");
+
+    fireEvent.click(screen.getByTestId("step4-copy-relpath"));
+    await waitFor(() => expect(clipboardSpy).toHaveBeenCalledWith("04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01"));
+
+    cleanup();
+
+    const view5 = { ...makeStep5View(), workflowProfile: "agile", keyframeMode: "skip" as const };
+    view5.shots[0]!.relPath = "05_视频生成/00_视频发片提示词总单.md";
+    installDesktopStub({
+      apiRequest: routingApiRequest([
+        { method: "GET", path: "/api/project/prompts/step5", respond: () => okBody(view5) },
+        { method: "GET", path: "/api/project/prompts/model-catalog", respond: () => okBody(CATALOG_FIXTURE) },
+        { method: "GET", path: "/api/generation/platform-status", respond: () => okBody({ activePlatform: "mock", effectivePlatform: "mock", libtvReady: false, configured: false, message: "mock" }) },
+        {
+          method: "POST",
+          path: "/api/project/prompts/sync-reference-order",
+          respond: () => ({ status: 500, body: { ok: false, error: { code: "save-failed", message: "写入被拒绝" } } }),
+        },
+      ]),
+    });
+
+    render(<VideosWorkspace projectRoot={SUMMARY_FIXTURE.projectRoot} />);
+    expect(await screen.findByTestId("step5-workflow-badge")).toHaveTextContent("· 跳过");
+
+    fireEvent.click(screen.getByRole("button", { name: "后移第1张" }));
+    expect(await screen.findByTestId("step5-banner")).toHaveTextContent("参考顺序保存失败：写入被拒绝");
+
+    fireEvent.click(screen.getByTestId("step5-copy-relpath"));
+    await waitFor(() => expect(clipboardSpy).toHaveBeenCalledWith("05_视频生成/00_视频发片提示词总单.md#shot-001"));
+  });
+
+  it("D64 Track C 回归：review-peek-client 严格锚点与 shot-overrides 标签，以及 resetHotExitForTests 容忍异常存储", () => {
+    expect(friendlyStepNameFromRelPath(".avw/shot-overrides.json")).toBe("关键帧与视频");
+    expect(guessPeekTargetFromRelPath("02_世界设定/角色/沈安/补充设定.md")).toBe("rel:02_世界设定/角色/沈安/补充设定.md");
+    expect(guessPeekTargetFromRelPath("02_世界设定/场景/修伞铺/补充说明.md")).toBe("rel:02_世界设定/场景/修伞铺/补充说明.md");
+    expect(parseShotIdFromRelPath("04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01")).toBe("shot-001");
+    expect(parseShotIdFromRelPath("04_关键帧生成/00_图片发片提示词总单.md#shot-001-extra")).toBeUndefined();
+    expect(friendlyObjectLabelFromRelPath("04_关键帧生成/00_图片发片提示词总单.md#shot-001-extra")).toBe("图片发片提示词总单");
+    expect(parseShotIdFromRelPath("05_视频生成/00_视频发片提示词总单.md#shot-002a")).toBe("shot-002a");
+    expect(parseShotIdFromRelPath("05_视频生成/00_视频发片提示词总单.md#shot-002a-keyframe-01")).toBeUndefined();
+    expect(guessPeekTargetFromRelPath("05_视频生成/00_视频发片提示词总单.md#shot-002a-keyframe-01")).toBe(
+      "rel:05_视频生成/00_视频发片提示词总单.md",
+    );
+
+    const originalDescriptor = Object.getOwnPropertyDescriptor(window, "localStorage");
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      value: {
+        get length(): number {
+          throw new Error("storage length denied");
+        },
+        key: () => {
+          throw new Error("storage key denied");
+        },
+        getItem: () => null,
+        setItem: () => undefined,
+        removeItem: () => {
+          throw new Error("storage remove denied");
+        },
+      },
+    });
+    try {
+      expect(() => resetHotExitForTests()).not.toThrow();
+    } finally {
+      if (originalDescriptor) Object.defineProperty(window, "localStorage", originalDescriptor);
+    }
   });
 });

@@ -70,7 +70,20 @@ async function createChineseMcpProject({ research = false }: { research?: boolea
     );
     await fs.writeFile(
       path.join(shotDir, "分镜-01.md"),
-      `# 分镜-01：镜头 ${shotNumber} 第 1 段\n\n## 一、本段正文（画面与动作）\n\n- **景别与视角**：中景。\n`,
+      [
+        `# 分镜-01：镜头 ${shotNumber} 第 1 段`,
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **景别与视角**：中景。",
+        "",
+        "## 二、本段关键帧",
+        "",
+        "#### 关键帧 01",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：起势"
+      ].join("\n"),
       "utf8"
     );
   }

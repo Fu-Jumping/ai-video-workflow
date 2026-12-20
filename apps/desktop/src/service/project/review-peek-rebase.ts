@@ -208,15 +208,19 @@ export function friendlyTargetDescriptor(
 ): { stepLabel: string; objectLabel: string; typeLabel: string; targetKey: string } {
   const norm = normalizeSlashes(relPath);
   const baseNorm = stripHashAnchor(norm);
-  if (baseNorm === ".avw/sequence.json") {
+  const baseLower = baseNorm.toLowerCase();
+  if (baseLower === ".avw/sequence.json") {
     return { stepLabel: "粗剪合成", objectLabel: "粗剪顺序表", typeLabel: "时间线序列", targetKey: "doc:publish" };
+  }
+  if (baseLower === ".avw/shot-overrides.json") {
+    return { stepLabel: "关键帧与视频生成", objectLabel: "单镜提示词与参数覆盖记录", typeLabel: "覆盖记录", targetKey: "rel:.avw/shot-overrides.json" };
   }
   const hasKnownStepPrefix = /^(?:00_|01_|02_|03_|04_|05_|06_|07_)/u.test(baseNorm);
 
-  if (baseNorm.startsWith("07_")) {
+  if (baseLower.startsWith("07_")) {
     return { stepLabel: "成片交付", objectLabel: "成片与发布文案", typeLabel: "发布准备", targetKey: "doc:publish" };
   }
-  if (baseNorm.startsWith("01_")) {
+  if (baseLower.startsWith("01_")) {
     if (baseNorm.includes("故事内核")) {
       return { stepLabel: "概念策划", objectLabel: "故事内核与立意", typeLabel: "核心设定", targetKey: "doc:core" };
     }
@@ -224,8 +228,8 @@ export function friendlyTargetDescriptor(
       return { stepLabel: "概念策划", objectLabel: "剧本正文", typeLabel: "剧本文稿", targetKey: "doc:script" };
     }
   }
-  if (baseNorm.startsWith("02_")) {
-    if (baseNorm === SETTING_OVERVIEW_REL_PATH) {
+  if (baseLower.startsWith("02_")) {
+    if (baseLower === SETTING_OVERVIEW_REL_PATH.toLowerCase()) {
       return { stepLabel: "核心设定", objectLabel: "世界设定总表", typeLabel: "设定总表", targetKey: `rel:${SETTING_OVERVIEW_REL_PATH}` };
     }
     const entityMatch = baseNorm.match(STEP2_ENTITY_DOC_RE);
@@ -271,49 +275,53 @@ export function friendlyTargetDescriptor(
 
   if (snapshot) {
     for (const scene of snapshot.scenes) {
-      if (normalizeSlashes(scene.overviewRelPath) === baseNorm) {
+      if (normalizeSlashes(scene.overviewRelPath).toLowerCase() === baseLower) {
         const cleanOverview = scene.overviewName ? sanitizeCreatorText(scene.overviewName, snapshot) : "";
         const label = cleanOverview ? `${friendlyNumLabel(scene.sceneId, "场")} · ${cleanOverview}` : friendlyNumLabel(scene.sceneId, "场");
         return { stepLabel: "分镜拆解", objectLabel: label, typeLabel: "场次总览", targetKey: `scene:${scene.sceneId}` };
       }
       for (const group of scene.groups) {
-        if (normalizeSlashes(group.overviewRelPath) === baseNorm) {
+        if (normalizeSlashes(group.overviewRelPath).toLowerCase() === baseLower) {
           const cleanOverview = group.overviewName ? sanitizeCreatorText(group.overviewName, snapshot) : "";
           const label = cleanOverview ? `${friendlyNumLabel(group.groupId, "组")} · ${cleanOverview}` : friendlyNumLabel(group.groupId, "组");
           return { stepLabel: "分镜拆解", objectLabel: label, typeLabel: "镜头组总览", targetKey: `group:${group.groupId}` };
         }
       }
     }
+    const normLower = norm.toLowerCase();
     for (const shot of snapshot.shots) {
       const cleanName = shot.displayName ? sanitizeCreatorText(shot.displayName, snapshot) : "";
       const shotLabel = cleanName
         ? `${friendlyNumLabel(shot.shotId, "镜")} · ${cleanName}`
         : friendlyNumLabel(shot.shotId, "镜");
-      if (normalizeSlashes(shot.summaryRelPath) === baseNorm) {
+      if (normalizeSlashes(shot.summaryRelPath).toLowerCase() === baseLower) {
         return { stepLabel: "分镜拆解", objectLabel: shotLabel, typeLabel: "镜头分镜", targetKey: `shot:${shot.shotId}` };
       }
-      if (shot.videoPromptFile && normalizeSlashes(shot.videoPromptFile) === norm) {
+      if (shot.videoPromptFile && normalizeSlashes(shot.videoPromptFile).toLowerCase() === normLower) {
         return { stepLabel: "视频生成", objectLabel: `${shotLabel}（视频提示词）`, typeLabel: "视频提示词", targetKey: `shot:${shot.shotId}` };
       }
-      if (shot.imagePromptFiles.some((p) => normalizeSlashes(p) === norm)) {
+      if (shot.imagePromptFiles.some((p) => normalizeSlashes(p).toLowerCase() === normLower)) {
         return { stepLabel: "关键帧生成", objectLabel: `${shotLabel}（图片提示词）`, typeLabel: "关键帧提示词", targetKey: `shot:${shot.shotId}` };
       }
-      if (shot.storyboards.some((sb) => normalizeSlashes(sb.relPath) === baseNorm)) {
+      if (shot.storyboards.some((sb) => normalizeSlashes(sb.relPath).toLowerCase() === baseLower)) {
         return { stepLabel: "分镜拆解", objectLabel: `${shotLabel}（分镜段落）`, typeLabel: "分镜段落", targetKey: `shot:${shot.shotId}` };
       }
     }
   }
 
-  if (baseNorm === STEP4_PROMPT_SHEET_REL_PATH) {
+  if (baseLower === STEP4_PROMPT_SHEET_REL_PATH.toLowerCase()) {
     const hashIdx = norm.indexOf("#");
     const anchor = hashIdx >= 0 ? norm.slice(hashIdx + 1) : "";
     const shotMatch = anchor.match(/^(shot-\d{1,4}[a-z]?)(?:-(keyframe-\d{1,3}))?$/iu);
     if (shotMatch) {
       const canonicalShot = canonicalMediaObjectId(shotMatch[1]!);
+      const matchedShot = snapshot?.shots.find((s) => canonicalMediaObjectId(s.shotId) === canonicalShot);
+      const cleanName = matchedShot?.displayName ? sanitizeCreatorText(matchedShot.displayName, snapshot) : "";
+      const shotLabel = cleanName ? `${friendlyNumLabel(canonicalShot, "镜")} · ${cleanName}` : friendlyNumLabel(canonicalShot, "镜");
       const kfLabel = shotMatch[2] ? ` · ${friendlyNumLabel(shotMatch[2], "关键帧")}` : "";
       return {
         stepLabel: "关键帧生成",
-        objectLabel: `${friendlyNumLabel(canonicalShot, "镜")}${kfLabel}（图片提示词）`,
+        objectLabel: `${shotLabel}${kfLabel}（图片提示词）`,
         typeLabel: "关键帧提示词",
         targetKey: `shot:${canonicalShot}`,
       };
@@ -325,15 +333,18 @@ export function friendlyTargetDescriptor(
       targetKey: `rel:${STEP4_PROMPT_SHEET_REL_PATH}`,
     };
   }
-  if (baseNorm === STEP5_PROMPT_SHEET_REL_PATH) {
+  if (baseLower === STEP5_PROMPT_SHEET_REL_PATH.toLowerCase()) {
     const hashIdx = norm.indexOf("#");
     const anchor = hashIdx >= 0 ? norm.slice(hashIdx + 1) : "";
     const shotMatch = anchor.match(/^(shot-\d{1,4}[a-z]?)$/iu);
     if (shotMatch) {
       const canonicalShot = canonicalMediaObjectId(shotMatch[1]!);
+      const matchedShot = snapshot?.shots.find((s) => canonicalMediaObjectId(s.shotId) === canonicalShot);
+      const cleanName = matchedShot?.displayName ? sanitizeCreatorText(matchedShot.displayName, snapshot) : "";
+      const shotLabel = cleanName ? `${friendlyNumLabel(canonicalShot, "镜")} · ${cleanName}` : friendlyNumLabel(canonicalShot, "镜");
       return {
         stepLabel: "视频生成",
-        objectLabel: `${friendlyNumLabel(canonicalShot, "镜")}（视频提示词）`,
+        objectLabel: `${shotLabel}（视频提示词）`,
         typeLabel: "视频提示词",
         targetKey: `shot:${canonicalShot}`,
       };
@@ -345,7 +356,8 @@ export function friendlyTargetDescriptor(
       targetKey: `rel:${STEP5_PROMPT_SHEET_REL_PATH}`,
     };
   }
-  if (baseNorm === TRANSITION_FRAMES_DIR || baseNorm.startsWith(`${TRANSITION_FRAMES_DIR}/`)) {
+  const transitionLower = TRANSITION_FRAMES_DIR.toLowerCase();
+  if (baseLower === transitionLower || baseLower.startsWith(`${transitionLower}/`)) {
     return {
       stepLabel: "视频生成",
       objectLabel: "衔接帧素材",
@@ -450,14 +462,28 @@ async function validateSafeProjectReadPath(
   if (checked.ok === false) {
     return { ok: false, blocked: true };
   }
-  const linkStat = await lstat(checked.absolutePath).catch(() => null);
-  if (linkStat === null) {
-    return { ok: false, blocked: false };
-  }
   const realRoot = await realpath(projectRoot).catch(() => null);
+  if (!realRoot) {
+    return { ok: false, blocked: true };
+  }
+  const segments = normalizeSlashes(relPath).split("/").filter(Boolean);
+  let cursor = path.resolve(projectRoot);
+  for (let i = 0; i < segments.length; i += 1) {
+    cursor = path.join(cursor, segments[i]!);
+    const info = await lstat(cursor).catch(() => null);
+    if (info === null) {
+      return { ok: false, blocked: false };
+    }
+    if (info.isSymbolicLink()) {
+      return { ok: false, blocked: true };
+    }
+    if (i < segments.length - 1 && !info.isDirectory()) {
+      return { ok: false, blocked: true };
+    }
+  }
   const realTarget = await realpath(checked.absolutePath).catch(() => null);
-  if (!realRoot || !realTarget) {
-    return { ok: false, blocked: linkStat.isSymbolicLink() };
+  if (!realTarget) {
+    return { ok: false, blocked: true };
   }
   const cmpRoot = process.platform === "win32" ? path.resolve(realRoot).toLowerCase() : path.resolve(realRoot);
   const cmpTarget = process.platform === "win32" ? path.resolve(realTarget).toLowerCase() : path.resolve(realTarget);
@@ -472,6 +498,153 @@ async function validateSafeProjectReadPath(
   return { ok: true, absolutePath: realTarget };
 }
 
+async function readControlledShotOverridesSummary(
+  projectRoot: string,
+  snapshot: ProjectSnapshot,
+  touchedHints: string[],
+): Promise<ReviewResult<ReviewPeekResult>> {
+  const realRoot = await realpath(projectRoot).catch(() => null);
+  if (!realRoot) {
+    return { ok: false, error: { code: "invalid-target", message: "项目根目录不可读。" } };
+  }
+  const avwDir = path.join(realRoot, ".avw");
+  const avwStat = await lstat(avwDir).catch(() => null);
+  if (avwStat !== null && (avwStat.isSymbolicLink() || !avwStat.isDirectory())) {
+    return { ok: false, error: { code: "invalid-target", message: "拒绝通过符号链接访问覆盖记录。" } };
+  }
+  const targetAbs = path.join(avwDir, "shot-overrides.json");
+  const fileStat = await lstat(targetAbs).catch(() => null);
+  if (fileStat === null) {
+    return {
+      ok: true,
+      data: {
+        targetKey: "rel:.avw/shot-overrides.json",
+        typeLabel: "覆盖记录",
+        title: "单镜提示词与参数覆盖记录",
+        subtitle: "第 4/5 步 · 只读摘要",
+        summary: "当前项目尚未保存任何单镜提示词或参数覆盖。",
+        stepLabel: "关键帧与视频生成",
+        touchedHints,
+        exists: false,
+        relatedTargets: [{ targetKey: `rel:${STEP4_PROMPT_SHEET_REL_PATH}`, label: "图片发片提示词总单", kindLabel: "关键帧生成" }],
+        sections: [{ kind: "prose", title: "记录状态", text: "目前所有镜头都跟随上游默认配置。", lines: [] }],
+      },
+    };
+  }
+  if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+    return { ok: false, error: { code: "invalid-target", message: "拒绝通过符号链接或非普通文件访问覆盖记录。" } };
+  }
+  const realTarget = await realpath(targetAbs).catch(() => null);
+  if (!realTarget) {
+    return { ok: false, error: { code: "invalid-target", message: "无法解析覆盖记录路径。" } };
+  }
+  const cmpRoot = process.platform === "win32" ? realRoot.toLowerCase() : realRoot;
+  const cmpTarget = process.platform === "win32" ? realTarget.toLowerCase() : realTarget;
+  const relCheck = path.relative(cmpRoot, cmpTarget);
+  if (relCheck === ".." || relCheck.startsWith(`..${path.sep}`) || path.isAbsolute(relCheck)) {
+    return { ok: false, error: { code: "invalid-target", message: "覆盖记录路径越出项目根目录。" } };
+  }
+  const raw = await readFile(realTarget, "utf8").catch(() => null);
+  if (raw === null) {
+    return { ok: false, error: { code: "invalid-target", message: "无法读取覆盖记录文件。" } };
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    const json: unknown = JSON.parse(raw);
+    if (!json || typeof json !== "object" || Array.isArray(json)) {
+      throw new Error("格式不是 JSON 对象");
+    }
+    parsed = json as Record<string, unknown>;
+  } catch {
+    return {
+      ok: true,
+      data: {
+        targetKey: "rel:.avw/shot-overrides.json",
+        typeLabel: "覆盖记录",
+        title: "单镜提示词与参数覆盖记录",
+        subtitle: "第 4/5 步 · 只读摘要",
+        summary: "覆盖记录文件已损坏，暂无法解析摘要。",
+        stepLabel: "关键帧与视频生成",
+        touchedHints,
+        exists: true,
+        relatedTargets: [],
+        sections: [{ kind: "prose", title: "读取提示", text: "覆盖记录内容不是合法的 JSON 结构，请先恢复备份或核查。", lines: [] }],
+      },
+    };
+  }
+  const shotsObj = parsed.shots && typeof parsed.shots === "object" && !Array.isArray(parsed.shots)
+    ? (parsed.shots as Record<string, unknown>)
+    : {};
+  const idMap = buildIdDisplayMap(snapshot);
+  const kvRows: Array<{ key: string; label: string; value: string; touched?: boolean }> = [];
+  const proseLines: Array<{ lineNumber: number; text: string; touched?: boolean }> = [];
+  const shotIds = Object.keys(shotsObj).sort();
+  let lineNo = 1;
+  for (const shotId of shotIds) {
+    const entry = shotsObj[shotId];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const displayLabel = idMap.get(shotId.toLowerCase()) ?? sanitizeCreatorText(shotId, snapshot);
+    const notes: string[] = [];
+    if (rec.skipKeyframes === true) notes.push("跳过关键帧");
+    if (Array.isArray(rec.keyframes) && rec.keyframes.length > 0) {
+      const lockedCount = rec.keyframes.filter(
+        (kf) => kf && typeof kf === "object" && (kf as Record<string, unknown>).syncMode === "manual-locked",
+      ).length;
+      notes.push(`关键帧覆盖 ${rec.keyframes.length} 项${lockedCount > 0 ? `（含 ${lockedCount} 项手工锁定）` : ""}`);
+    }
+    if (rec.video && typeof rec.video === "object" && !Array.isArray(rec.video)) {
+      const vid = rec.video as Record<string, unknown>;
+      const vidParts: string[] = [];
+      if (vid.syncMode === "manual-locked") vidParts.push("手工锁定");
+      if (typeof vid.model === "string" && vid.model) vidParts.push("自定义模型");
+      if (vid.styleLimitMode === "override") vidParts.push("自定义风格限制");
+      if (Array.isArray(vid.referenceOrder) && vid.referenceOrder.length > 0) vidParts.push(`参考图 ${vid.referenceOrder.length} 张`);
+      notes.push(`视频设置${vidParts.length > 0 ? `：${vidParts.join("、")}` : "已覆盖"}`);
+    }
+    const summaryText = notes.length > 0 ? notes.join("；") : "保留默认设置";
+    const touched = lineMatchesTouched(displayLabel, touchedHints) || lineMatchesTouched(summaryText, touchedHints);
+    kvRows.push({
+      key: `ov-${shotId}`,
+      label: displayLabel,
+      value: summaryText,
+      ...(touched ? { touched: true } : {}),
+    });
+    proseLines.push({
+      lineNumber: lineNo,
+      text: `${displayLabel}：${summaryText}`,
+      ...(touched ? { touched: true } : {}),
+    });
+    lineNo += 1;
+  }
+  return {
+    ok: true,
+    data: {
+      targetKey: "rel:.avw/shot-overrides.json",
+      typeLabel: "覆盖记录",
+      title: "单镜提示词与参数覆盖记录",
+      subtitle: "第 4/5 步 · 只读摘要",
+      summary: shotIds.length > 0 ? `共记录 ${shotIds.length} 个镜头的覆盖摘要（已隐藏内部路径与编号）。` : "当前没有单镜覆盖条目。",
+      stepLabel: "关键帧与视频生成",
+      touchedHints,
+      exists: true,
+      relatedTargets: [
+        { targetKey: `rel:${STEP4_PROMPT_SHEET_REL_PATH}`, label: "图片发片提示词总单", kindLabel: "关键帧生成" },
+        { targetKey: `rel:${STEP5_PROMPT_SHEET_REL_PATH}`, label: "视频发片提示词总单", kindLabel: "视频生成" },
+      ],
+      sections: [
+        ...(kvRows.length > 0 ? [{ kind: "kv" as const, title: "覆盖概览", rows: kvRows }] : []),
+        {
+          kind: "prose" as const,
+          title: "条目明细",
+          text: proseLines.map((l) => l.text).join("\n") || "暂无覆盖条目。",
+          lines: proseLines,
+        },
+      ],
+    },
+  };
+}
+
 export async function readSafeProjectText(projectRoot: string, relPath: string): Promise<string | null> {
   const checked = await validateSafeProjectReadPath(projectRoot, relPath);
   if (!checked.ok) return null;
@@ -482,10 +655,17 @@ export async function readSafeProjectText(projectRoot: string, relPath: string):
   }
 }
 
+interface EntityDocIndexEntry {
+  relPathLower: string;
+  entityDirLower: string;
+  entityIdsLower: Set<string>;
+}
+
 function proposalTargetMatchesPeekKey(
   relPath: string,
   targetKey: string,
   snapshot: ProjectSnapshot,
+  entityDocs?: ReadonlyArray<EntityDocIndexEntry>,
 ): boolean {
   const norm = normalizeSlashes(relPath);
   if (targetKey === norm || targetKey === `rel:${norm}`) return true;
@@ -502,15 +682,23 @@ function proposalTargetMatchesPeekKey(
   }
   if (targetKey.startsWith("entity:")) {
     const query = targetKey.slice("entity:".length).trim().toLowerCase();
+    if (query.length === 0) return false;
     const baseNorm = stripHashAnchor(norm);
+    const baseLower = baseNorm.toLowerCase();
     const entityMatch = baseNorm.match(STEP2_ENTITY_DOC_RE);
     if (entityMatch) {
       const dirName = entityMatch[2]!.toLowerCase();
-      if (query.length === 0 || dirName === query || dirName.includes(query)) return true;
-      if (/^(?:chr|scn|sta|ang|prop|sty)-[0-9a-f]{24}$/u.test(query)) return true;
+      if (dirName === query) return true;
+      if (/^(?:chr|scn|sta|ang|prop|sty)-[0-9a-f]{24}$/u.test(query)) {
+        if (entityDocs !== undefined) {
+          const doc = entityDocs.find((d) => d.relPathLower === baseLower);
+          return doc !== undefined && doc.entityIdsLower.has(query);
+        }
+        return false;
+      }
       return descKey.toLowerCase() === targetKey.toLowerCase();
     }
-    return descKey === "doc:characters" || descKey === "doc:scenes";
+    return false;
   }
   if (targetKey.startsWith("shot:") && descKey.startsWith("shot:")) {
     const a = targetKey.slice("shot:".length).trim().toLowerCase();
@@ -537,11 +725,12 @@ function extractTouchedHints(
   proposal: ProposalRecord | null,
   snapshot: ProjectSnapshot,
   targetKey?: string,
+  entityDocs?: ReadonlyArray<EntityDocIndexEntry>,
 ): string[] {
   if (!proposal) return [];
   const scopedTargets =
     targetKey && targetKey.trim().length > 0
-      ? proposal.targets.filter((t) => proposalTargetMatchesPeekKey(t.relPath, targetKey, snapshot))
+      ? proposal.targets.filter((t) => proposalTargetMatchesPeekKey(t.relPath, targetKey, snapshot, entityDocs))
       : proposal.targets;
   const rawPhrases = new Set<string>();
   for (const target of scopedTargets) {
@@ -702,7 +891,34 @@ export async function peekReviewTarget(
   }
 
   // U3-03：仅提取匹配当前速览 target 的 proposal.targets，消除跨文件同名字段误高亮
-  const touchedHints = extractTouchedHints(proposal, snapshot, target);
+  let entityDocIndex: EntityDocIndexEntry[] | undefined;
+  let cachedEntityDocs:
+    | Array<{ doc: Step2SettingDocument; safeContent: string; parsed: ReturnType<typeof parseSettingDocument> }>
+    | undefined;
+  if (target.startsWith("entity:")) {
+    const allSettingDocs = await listStep2SettingDocuments(projectRoot).catch((): Step2SettingDocument[] => []);
+    cachedEntityDocs = [];
+    entityDocIndex = [];
+    for (const doc of allSettingDocs) {
+      const safeContent = await readSafeProjectText(projectRoot, doc.relPath);
+      if (safeContent === null) continue;
+      const parsedDoc = parseSettingDocument(safeContent, doc.relPath);
+      const entityIdsLower = new Set<string>();
+      for (const item of parsedDoc.items) {
+        if (item.id) entityIdsLower.add(item.id.toLowerCase());
+        for (const child of item.children) {
+          if (child.id) entityIdsLower.add(child.id.toLowerCase());
+        }
+      }
+      cachedEntityDocs.push({ doc, safeContent, parsed: parsedDoc });
+      entityDocIndex.push({
+        relPathLower: normalizeSlashes(doc.relPath).toLowerCase(),
+        entityDirLower: doc.entityDir.toLowerCase(),
+        entityIdsLower,
+      });
+    }
+  }
+  const touchedHints = extractTouchedHints(proposal, snapshot, target, entityDocIndex);
 
   // doc:core
   if (target === "doc:core") {
@@ -936,17 +1152,7 @@ export async function peekReviewTarget(
   if (target.startsWith("entity:")) {
     const queryEntity = target.slice("entity:".length).trim();
     const queryLower = queryEntity.toLowerCase();
-    const allSettingDocs = await listStep2SettingDocuments(projectRoot).catch((): Step2SettingDocument[] => []);
-    const parsedDocs: Array<{
-      doc: Step2SettingDocument;
-      safeContent: string;
-      parsed: ReturnType<typeof parseSettingDocument>;
-    }> = [];
-    for (const doc of allSettingDocs) {
-      const safeContent = await readSafeProjectText(projectRoot, doc.relPath);
-      if (safeContent === null) continue;
-      parsedDocs.push({ doc, safeContent, parsed: parseSettingDocument(safeContent, doc.relPath) });
-    }
+    const parsedDocs = cachedEntityDocs ?? [];
 
     const parentRelatedTarget = (kind: TopLevelSettingKind): { targetKey: string; label: string; kindLabel: string } => {
       if (kind === "character") return { targetKey: "doc:characters", label: "查看全部角色设定", kindLabel: "核心设定" };
@@ -1074,7 +1280,36 @@ export async function peekReviewTarget(
       }
     }
 
-    return peekReviewTarget(session, { target: "doc:characters", ...(requestedProposalId ? { proposalId: requestedProposalId } : {}) });
+    const fallbackParent = queryLower.startsWith("scn-") || queryLower.startsWith("ang-")
+      ? { targetKey: "doc:scenes", label: "查看全部场景设定", kindLabel: "核心设定" }
+      : queryLower.startsWith("prop-") || queryLower.startsWith("sty-")
+        ? { targetKey: `rel:${SETTING_OVERVIEW_REL_PATH}`, label: "查看世界设定总表", kindLabel: "核心设定" }
+        : { targetKey: "doc:characters", label: "查看全部角色设定", kindLabel: "核心设定" };
+    return {
+      ok: true,
+      data: {
+        targetKey: target,
+        typeLabel: queryLower.startsWith("scn-")
+          ? "场景设定"
+          : queryLower.startsWith("ang-")
+            ? "场景角度"
+            : queryLower.startsWith("prop-")
+              ? "道具设定"
+              : queryLower.startsWith("sty-")
+                ? "风格设定"
+                : queryLower.startsWith("sta-")
+                  ? "角色状态"
+                  : "设定档案",
+        title: sanitizeCreatorText(queryEntity, snapshot) || "未找到设定",
+        subtitle: "第 2 步 · 核心设定",
+        summary: "磁盘暂未找到对应的设定档案（可能已被移除或编号尚未入库）。",
+        stepLabel: "核心设定",
+        touchedHints,
+        exists: false,
+        relatedTargets: [fallbackParent],
+        sections: [{ kind: "prose", title: "内容状态", text: "未在当前设定库中找到对应条目。", lines: [] }],
+      },
+    };
   }
 
   // scene:<id>
@@ -1437,6 +1672,9 @@ export async function peekReviewTarget(
   // rel:<relPath> 或直接相对路径
   const rawRelPath = target.startsWith("rel:") ? target.slice("rel:".length).trim() : target;
   const diskRelPath = stripHashAnchor(rawRelPath);
+  if (normalizeSlashes(diskRelPath).toLowerCase() === ".avw/shot-overrides.json") {
+    return readControlledShotOverridesSummary(projectRoot, snapshot, touchedHints);
+  }
   const readGuard = await validateSafeProjectReadPath(projectRoot, diskRelPath);
   if (!readGuard.ok && readGuard.blocked) {
     return { ok: false, error: { code: "invalid-target", message: "禁止查看隐藏目录、配置密钥或项目目录外的文件。" } };

@@ -688,7 +688,7 @@ describe("Round 3: Electron supervisor, HTTP 413 delivery, export timing, realpa
         updatedAt: new Date().toISOString(),
         shots: {
           [shot4.shotId]: {
-            keyframes: [{ id: kf4.id, no: kf4.no, platform: "midjourney" }],
+            keyframes: [{ id: kf4.id, no: kf4.no, segmentNumber: kf4.segmentNumber, moment: kf4.moment, platform: "midjourney" }],
           },
         },
       }),

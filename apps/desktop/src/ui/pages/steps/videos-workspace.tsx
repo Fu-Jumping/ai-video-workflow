@@ -64,6 +64,18 @@ import { refreshShellStatus, useWriteMode } from "../../lib/shell-status.js";
 import { useNarrowViewport } from "../../lib/use-narrow-viewport.js";
 import { cn } from "../../lib/utils.js";
 
+const STEP5_MASTER_SHEET_REL_PATH = "05_视频生成/00_视频发片提示词总单.md";
+
+function withStep5MasterAnchor(relPath: string, shotId: string): string {
+  const norm = relPath.replace(/\\/gu, "/");
+  if (norm.includes("#") || norm !== STEP5_MASTER_SHEET_REL_PATH) return norm;
+  return `${norm}#${shotId}`;
+}
+
+function isLegacyMissingEndpointError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { status?: unknown }).status === 404;
+}
+
 function candidateStateBadge(
   humanState: string,
   fallbackLabel?: string,
@@ -515,7 +527,7 @@ export function VideosWorkspace({
   const [mergedText, setMergedText] = useState("");
   const [cropTarget, setCropTarget] = useState<{ item: ReferenceViewItem; slotIndex: number } | null>(null);
   const [navConfirmProceed, setNavConfirmProceed] = useState<(() => void) | null>(null);
-  const [copiedAction, setCopiedAction] = useState<"prompt" | "canvas" | "external" | null>(null);
+  const [copiedAction, setCopiedAction] = useState<"prompt" | "canvas" | "external" | "relpath" | null>(null);
 
   const markDirty = useCallback((next: boolean) => {
     dirtyRef.current = next;
@@ -1084,8 +1096,13 @@ export function VideosWorkspace({
         referenceOrder: promptSlots,
       });
       if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
-    } catch {
-      // 旧测试桩未挂载该端点时跳过持久写
+    } catch (error: unknown) {
+      if (isLegacyMissingEndpointError(error)) return;
+      if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
+      setBanner({
+        tone: "error",
+        text: `参考顺序保存失败：${error instanceof Error ? error.message : String(error)}`,
+      });
     }
   }, [projectRoot]);
 
@@ -1645,6 +1662,13 @@ export function VideosWorkspace({
             <span className="m4-toolbar-meta" data-testid="step5-workflow-badge">
               {workspace.videoModelDisplayName || (workspace.workflowProfile === "agile" ? "敏捷" : "标准")}
               {workspace.maxShotSeconds ? `（上限 ${workspace.maxShotSeconds}s）` : ""}
+              {workspace.keyframeMode === "skip"
+                ? " · 跳过"
+                : workspace.keyframeMode === "on_demand"
+                  ? " · 按需"
+                  : workspace.keyframeMode === "all"
+                    ? " · 全关键帧"
+                    : ""}
             </span>
           ) : null}
           {dirty ? (
@@ -2619,7 +2643,7 @@ export function VideosWorkspace({
                             const textToCopy = formatExternalAiRepairCopyText({
                               stepLabel: "第 5 步视频生成",
                               shotLabel: `镜头-${activeShotNo} ${stripTechnicalEntityCodes(activeShot.displayName)}`,
-                              relPath: activeShot.relPath,
+                              relPath: withStep5MasterAnchor(activeShot.relPath, activeShot.shotId),
                               currentPrompt: live.promptText,
                               canvasCardText: live.canvasCardText,
                               negativeConstraints: live.negativeConstraints,
@@ -2874,19 +2898,47 @@ export function VideosWorkspace({
 
                   <details className="m4-tech-details">
                     <summary className="cursor-pointer text-xs text-[var(--wb-ink-2)]">文件信息</summary>
-                    <div className="mt-1.5 flex flex-col gap-1 break-all font-mono text-[11px] text-[var(--wb-ink-3)]">
-                      <div>
-                        {activeShot.relPath.replace(/\\/gu, "/").split("#", 1)[0] === "05_视频生成/00_视频发片提示词总单.md"
-                          ? `总单：${activeShot.relPath}（只读汇总）`
-                          : `文件：${activeShot.relPath}`}
-                      </div>
-                      {activeShot.mediaDirRelPath ? <div>{`素材目录：${activeShot.mediaDirRelPath}`}</div> : null}
-                      {activeShot.relPath.replace(/\\/gu, "/").split("#", 1)[0] === "05_视频生成/00_视频发片提示词总单.md" ? (
-                        <div>来源：请编辑 03_分镜与镜头/ 或在本工作台调整</div>
-                      ) : null}
-                      <div>{`模型：${draft.modelKey || "默认"}（${formatVideoModeLabel(draft.modeType)}）`}</div>
-                      {lastSnapshotRelPath ? <div>{`备份：${lastSnapshotRelPath}`}</div> : null}
-                    </div>
+                    {(() => {
+                      const activeShotDisplayRelPath = withStep5MasterAnchor(activeShot.relPath, activeShot.shotId);
+                      const isMasterSheet = activeShotDisplayRelPath.split("#", 1)[0] === STEP5_MASTER_SHEET_REL_PATH;
+                      return (
+                        <div className="mt-1.5 flex flex-col gap-1 break-all font-mono text-[11px] text-[var(--wb-ink-3)]">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <span>
+                              {isMasterSheet
+                                ? `总单：${activeShotDisplayRelPath}（只读汇总）`
+                                : `文件：${activeShotDisplayRelPath}`}
+                            </span>
+                            <button
+                              type="button"
+                              data-testid="step5-copy-relpath"
+                              title="复制路径"
+                              aria-label="复制文件路径"
+                              className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--wb-border)] bg-[var(--wb-panel-2)] px-1.5 py-0.5 font-sans text-[11px] text-[var(--wb-ink-2)] transition-colors hover:border-[var(--wb-accent)] hover:text-[var(--wb-ink)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--wb-accent)]"
+                              onClick={() => {
+                                void copyTextToClipboard(activeShotDisplayRelPath).then((copied) => {
+                                  if (copied) {
+                                    setCopiedAction("relpath");
+                                    setBanner({ tone: "ok", text: "已复制路径" });
+                                  } else {
+                                    setBanner({ tone: "warn", text: "无法写入剪贴板，请手动复制" });
+                                  }
+                                });
+                              }}
+                            >
+                              {copiedAction === "relpath" ? <Check className="h-3 w-3" aria-hidden /> : <Copy className="h-3 w-3" aria-hidden />}
+                              <span>{copiedAction === "relpath" ? "已复制" : "复制路径"}</span>
+                            </button>
+                          </div>
+                          {activeShot.mediaDirRelPath ? <div>{`素材目录：${activeShot.mediaDirRelPath}`}</div> : null}
+                          {isMasterSheet ? (
+                            <div>来源：请编辑 03_分镜与镜头/ 或在本工作台调整</div>
+                          ) : null}
+                          <div>{`模型：${draft.modelKey || "默认"}（${formatVideoModeLabel(draft.modeType)}）`}</div>
+                          {lastSnapshotRelPath ? <div>{`备份：${lastSnapshotRelPath}`}</div> : null}
+                        </div>
+                      );
+                    })()}
                   </details>
                 </div>
               </section>

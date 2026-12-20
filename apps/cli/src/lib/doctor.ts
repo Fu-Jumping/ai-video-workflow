@@ -735,7 +735,18 @@ export async function checkProjectFreshness(
         const manifestAbs = path.join(obsidianRoot, candidate);
         if (!(await fs.pathExists(manifestAbs))) continue;
         const manifestRel = normalizePosix(path.posix.join("_views", "obsidian", candidate));
-        const manifestStat = await fs.stat(manifestAbs);
+        const manifestStat = await fs.lstat(manifestAbs).catch(() => null);
+        if (!manifestStat || manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
+          recordStale({
+            downstreamPath: manifestRel,
+            upstreamPath: newestAllUpstream.relPath,
+            reason: manifestStat?.isSymbolicLink() ? "manifest 是符号链接，已拒绝读取" : "manifest 不是普通文件",
+            suggestion: "重新运行 export-obsidian 生成普通文件清单",
+            upstreamMtimeMs: newestAllUpstream.mtimeMs,
+            downstreamMtimeMs: 0
+          });
+          continue;
+        }
         let staleReason: string | null = null;
         let staleUpstream = newestAllUpstream.relPath;
         let parsed: { files?: Array<{ sourcePath?: string; sourceContentHash?: string }> } | null = null;
@@ -753,6 +764,9 @@ export async function checkProjectFreshness(
           const normRealProjectRoot =
             realProjectRoot && process.platform === "win32" ? realProjectRoot.toLowerCase() : realProjectRoot;
           for (const entry of parsed.files) {
+            if (!entry || typeof entry !== "object" || typeof entry.sourcePath !== "string" || typeof entry.sourceContentHash !== "string") {
+              continue;
+            }
             if (!entry.sourcePath || !entry.sourceContentHash) continue;
             const normEntryPath = normalizePosix(entry.sourcePath);
             const srcAbs = path.resolve(resolvedProjectRoot, ...normEntryPath.split("/").filter(Boolean));

@@ -20,6 +20,7 @@ import {
   videoMediaIdentity
 } from "./libtv/media-bridge.js";
 import {
+  compareDeterministic,
   listStep2SettingDocuments,
   parseSettingDocument,
   resolveSettingEntityDir,
@@ -347,11 +348,13 @@ async function resolveSettingEntityMediaDir(
     }
     const docs = cachedDocs ?? (await listStep2SettingDocuments(projectRoot));
     const categoryDocs = docs.filter((doc) => doc.category === category);
-    const candidates = [cleanId];
-    const sepIdx = cleanId.indexOf("_");
-    if (sepIdx > 0) {
-      candidates.push(cleanId.slice(0, sepIdx));
+    const parts = cleanId.split("_").filter((part) => part.length > 0);
+    const candidates: string[] = [];
+    for (let len = parts.length; len >= 1; len -= 1) {
+      const candidate = parts.slice(0, len).join("_");
+      if (!candidates.includes(candidate)) candidates.push(candidate);
     }
+    if (!candidates.includes(cleanId)) candidates.unshift(cleanId);
     for (const candidate of candidates) {
       const dirMatch = categoryDocs.find((doc) => doc.entityDir === candidate);
       if (dirMatch) {
@@ -368,6 +371,15 @@ async function resolveSettingEntityMediaDir(
           return deriveProcessMediaDirectory({ category, entityDirectory: doc.entityDir });
         }
       }
+    }
+    const prefixSortedDirs = [...new Set(categoryDocs.map((doc) => doc.entityDir))].sort(
+      (a, b) => b.length - a.length || compareDeterministic(a, b)
+    );
+    const longestPrefixDir = prefixSortedDirs.find(
+      (dir) => cleanId === dir || cleanId.startsWith(`${dir}_`)
+    );
+    if (longestPrefixDir) {
+      return deriveProcessMediaDirectory({ category, entityDirectory: longestPrefixDir });
     }
   }
   const fallbackEntityDir = sanitizeEntityDirectoryFallback(cleanId);
@@ -398,7 +410,45 @@ export async function resolveMediaIngestTarget(projectRoot: string, target: stri
     let refIdentity: MediaIdentity | undefined;
     if (trimmed.endsWith("三视图")) refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), "character-triview");
     else if (trimmed.endsWith("场景图")) refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), "scene-image");
-    else if (trimmed.endsWith("参考图")) refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), "scene-image");
+    else if (trimmed.endsWith("参考图")) {
+      const baseName = trimmed.slice(1, -3).trim();
+      const docs = await listStep2SettingDocuments(projectRoot);
+      const parts = baseName.split("_").filter((part) => part.length > 0);
+      const candidates: string[] = [];
+      for (let len = parts.length; len >= 1; len -= 1) {
+        candidates.push(parts.slice(0, len).join("_"));
+      }
+      let matchedCategory: TopLevelSettingKind | null = null;
+      for (const candidate of candidates) {
+        const hit = docs.find((doc) => doc.entityDir === candidate);
+        if (hit) {
+          matchedCategory = hit.category;
+          break;
+        }
+      }
+      if (!matchedCategory) {
+        for (const candidate of candidates) {
+          const hit = docs.find((doc) =>
+            parseSettingDocument(doc.content, doc.relPath).items.some(
+              (item) => item.name === candidate || item.children.some((child) => child.name === candidate)
+            )
+          );
+          if (hit) {
+            matchedCategory = hit.category;
+            break;
+          }
+        }
+      }
+      const refKind =
+        matchedCategory === "character"
+          ? "character-triview"
+          : matchedCategory === "prop"
+            ? "prop-image"
+            : matchedCategory === "style"
+              ? "style-image"
+              : "scene-image";
+      refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), refKind);
+    }
     else if (trimmed.endsWith("道具图")) refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), "prop-image");
     else if (trimmed.endsWith("风格图")) {
       const cleanName = trimmed.slice(1, -3).trim();
@@ -926,7 +976,7 @@ async function collectFilesRecursively(rootDir: string): Promise<string[]> {
   const collected: string[] = [];
   const walk = async (dir: string): Promise<void> => {
     const entries = (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) =>
-      a.name.localeCompare(b.name, "zh-CN")
+      compareDeterministic(a.name, b.name)
     );
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue;
@@ -1017,17 +1067,14 @@ function renderBatchReconciliationReport(input: {
  */
 export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise<ImportBatchResult> {
   const projectRoot = path.resolve(args.projectRoot);
-  const rawSourceDir = path.isAbsolute(args.sourceDir)
-    ? path.resolve(args.sourceDir)
-    : path.resolve(projectRoot, args.sourceDir);
-  if (!(await fs.pathExists(rawSourceDir))) {
-    throw new CliUserError("批量导入目录不存在：" + args.sourceDir);
-  }
-  if (!(await fs.stat(rawSourceDir)).isDirectory()) {
-    throw new CliUserError("批量导入路径不是目录：" + args.sourceDir);
-  }
   const sourceDir = await validateExternalSourcePath(projectRoot, args.sourceDir, "directory");
   if (sourceDir === null) {
+    const rawSourceDir = path.isAbsolute(args.sourceDir)
+      ? path.resolve(args.sourceDir)
+      : path.resolve(projectRoot, args.sourceDir);
+    if (!(await fs.pathExists(rawSourceDir))) {
+      throw new CliUserError("批量导入目录不存在：" + args.sourceDir);
+    }
     throw new CliUserError("批量导入目录为项目根目录、符号链接或受保护托管目录，禁止自我倍增入库：" + args.sourceDir);
   }
 

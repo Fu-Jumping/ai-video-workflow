@@ -23,6 +23,7 @@ import {
   isSafeMediaSegment,
   mediaBatchRecordPath,
   mediaOutputDirectory,
+  mediaRecordPath,
   parseMediaBatchRecord,
   readMediaRecord,
   renderMediaBatchRecord,
@@ -47,6 +48,7 @@ import {
 } from "ai-video-workflow/lib/libtv/model-catalog";
 import { atomicWriteFile, type AtomicWriteMediaKind } from "../project/atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "../project/external-review-service.js";
+import { filterAssembledTouchedPaths } from "../project/keyframe-source-sync.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
 import { registerExistingDraftInLibrary } from "../references/library.js";
 import { TaskCancelledError, type StageUpdateHandler } from "./health-check.js";
@@ -676,12 +678,23 @@ async function saveAndArchiveArtifacts(input: {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     });
-    const assembled = await assembleContentTree(projectRoot, { skipBackup: true }).catch(() => null);
-    const changedRelPaths = assembled
-      ? assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath)
-      : [];
-    if (changedRelPaths.length > 0) {
-      await syncBaselineAfterDesktopWrite(projectRoot, changedRelPaths);
+    try {
+      const assembled = await assembleContentTree(projectRoot, { skipBackup: true });
+      const filtered = filterAssembledTouchedPaths({
+        modifiedSourceRelPaths: [mediaRecordPath(effectiveIdentity)],
+        deletedDerivedRelPaths: [],
+        assembleResult: assembled,
+      });
+      for (const failure of filtered.writeFailures) {
+        console.warn(`[tasks/generation] summary write failure (${failure.relPath}): ${failure.message}`);
+      }
+      if (filtered.touchedRelPaths.length > 0) {
+        await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
+      }
+    } catch (error: unknown) {
+      console.warn(
+        `[tasks/generation] assembleContentTree failed for ${projectRoot}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   });
 
@@ -702,7 +715,7 @@ async function saveAndArchiveArtifacts(input: {
     ...(actualCredits === undefined ? {} : { actualCredits }),
     reviewStatus: "unreviewed",
     humanState: "waiting",
-    mediaRecordPath: `素材记录/${request.objectId}_${request.purpose}.md`,
+    mediaRecordPath: mediaRecordPath(identity),
     batchRecordPath: mediaBatchRecordPath(identity, effectiveBatch.version),
   };
 }
@@ -1193,7 +1206,7 @@ export async function inspectArchivedGeneration(
       ...(receipt.actualCredits === undefined ? {} : { actualCredits: receipt.actualCredits }),
       reviewStatus: "unreviewed",
       humanState: "waiting",
-      mediaRecordPath: `素材记录/${request.objectId}_${request.purpose}.md`,
+      mediaRecordPath: mediaRecordPath(identity),
       batchRecordPath: mediaBatchRecordPath(identity, candidate.version),
     };
   } catch {

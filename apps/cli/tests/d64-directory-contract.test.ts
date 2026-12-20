@@ -7,14 +7,24 @@ import { afterEach, describe, expect, test } from "vitest";
 
 import { generatedLocalSurfaceIgnoreBlock } from "../src/lib/agent-workspace.js";
 import { assembleContentTree } from "../src/lib/content-assemble.js";
+import { parseStoryboardDocument } from "../src/lib/content-tree.js";
 import { createProject } from "../src/lib/init.js";
-import { discoverAnchorAssets } from "../src/lib/libtv/assets.js";
+import { buildKeyframeRefs, buildVideoRefs, discoverAnchorAssets } from "../src/lib/libtv/assets.js";
+import { referenceMediaIdentity } from "../src/lib/libtv/media-bridge.js";
+import { matchSettingEntityDirForAnchor } from "../src/lib/libtv/refine.js";
+import { buildMcpContext } from "../src/lib/mcp/context.js";
 import { deriveProcessMediaDirectory } from "../src/lib/media-records.js";
+import { renderShotReviewCanvases } from "../src/lib/obsidian/canvas.js";
+import { renderDashboardFiles } from "../src/lib/obsidian/dashboard.js";
 import { exportObsidianVault } from "../src/lib/obsidian/export.js";
-import { workflowVaultPath } from "../src/lib/obsidian/markdown.js";
+import { renderGeneratedWorkflowNote, workflowVaultPath } from "../src/lib/obsidian/markdown.js";
 import { scanProjectForObsidian } from "../src/lib/obsidian/scan.js";
 import { verifyObsidianVault } from "../src/lib/obsidian/verify.js";
-import { listStep2SettingDocuments, parseSettingDocument } from "../src/lib/setting-models.js";
+import { lintProjectPrompts } from "../src/lib/prompt-linter.js";
+import { parseSettingDocument as parseSettingDocumentCore } from "../src/lib/setting-models-core.js";
+import { listStep2SettingDocuments, parseSettingDocument, verifySettingIds } from "../src/lib/setting-models.js";
+import { readProjectConfig } from "../src/lib/project-config.js";
+import { parseDispatchSheetSections } from "../src/lib/shot-graph.js";
 import { verifyProject } from "../src/lib/verify.js";
 
 const execFileAsync = promisify(execFile);
@@ -610,5 +620,358 @@ describe("D64 directory contract", () => {
 
     const verified = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
     expect(verified.issues).toEqual([]);
+  });
+
+  test("D64 audit regressions: single-entity metadata headings, supplemental notes, H3 keyframes, linter/Step5/LibTV/MCP/Obsidian fixes", async () => {
+    // 1. setting-models-core split + ## 参考资产 / ## 风格说明 preserved + trailingStructureStartLine reset
+    const roleWithRefSection = [
+      "# 林青",
+      "",
+      "## 参考资产",
+      "",
+      "- ID：chr-000000000000000000000099",
+      "- 主角色：是",
+      "- 三视图引用：@林青三视图",
+      "",
+      "## 风格说明",
+      "",
+      "- 美术基调：柔和写实",
+      "",
+      "## 连续性规则",
+      "",
+      "- 规则说明：不可忽略",
+      "",
+      "## 参考图版式与用途",
+      "",
+      "- 版式：三视图",
+      "",
+      "## 外观补充",
+      "",
+      "- 披风：青灰色"
+    ].join("\n");
+    const parsedRole = parseSettingDocumentCore(roleWithRefSection, "02_世界设定/角色/林青/00_林青.md");
+    expect(parsedRole.issues).toEqual([]);
+    expect(parsedRole.items[0]?.id).toBe("chr-000000000000000000000099");
+    expect(parsedRole.items[0]?.fields.some((f) => f.label === "三视图引用" && f.value === "@林青三视图")).toBe(true);
+    expect(parsedRole.items[0]?.fields.some((f) => f.label === "美术基调")).toBe(true);
+    expect(parsedRole.items[0]?.fields.some((f) => f.label === "披风" && f.value === "青灰色")).toBe(true);
+
+    // Supplemental .md inside entity folder does not trigger missing-setting-id or duplicate overview rows/counts
+    const projectRoot = await seedD64Project({ name: "d64-audit-regressions" });
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定", "角色", "林青", "人物小传补充.md"),
+      ["# 林青补充笔记", "", "## 性格草稿", "", "- 主角色：是", "- 说明：背景笔记"].join("\n"),
+      "utf8"
+    );
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    const overviewText = await fs.readFile(path.join(projectRoot, "02_世界设定", "00_设定总表.md"), "utf8");
+    const linQingRows = overviewText.split(/\r?\n/u).filter((line) => line.startsWith("| 林青 "));
+    expect(linQingRows).toHaveLength(1);
+    expect(linQingRows[0]).toContain("| 1 |");
+    const verifiedSupp = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(verifiedSupp.issues.filter((i) => i.code === "missing-setting-id" || i.code === "missing-character-triview")).toEqual([]);
+    // Explicit invalid ID in supplemental note is still caught
+    const suppInvalidIssues = verifySettingIds([
+      {
+        relPath: "02_世界设定/角色/林青/坏补充.md",
+        content: "# 林青补充\n\n- ID：not-a-valid-id\n"
+      }
+    ]);
+    expect(suppInvalidIssues.some((i) => i.code === "invalid-setting-id")).toBe(true);
+
+    // 2. ### 关键帧 01 parsed properly under ## 二、本段关键帧
+    const sbWithH3Kf = parseStoryboardDocument(
+      "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
+      [
+        "# 分镜-01：测试",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **画面与动作**：测试画面。",
+        "",
+        "## 二、本段关键帧",
+        "",
+        "### 关键帧 01",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：推门瞬间",
+        "",
+        "```text",
+        "中文画面提示词",
+        "```",
+        "",
+        "### 关键帧 02",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：回眸瞬间",
+        "",
+        "```text",
+        "第二个画面提示词",
+        "```",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：测试视频提示词。",
+        "```"
+      ].join("\n")
+    );
+    expect(sbWithH3Kf.keyframes.map((kf) => kf.id)).toEqual(["keyframe-01", "keyframe-02"]);
+
+    // 3. prompt-linter + Step 5 dispatch sheet + MCP context + LibTV assets respect syncMode:auto, skipKeyframes, deletedKeyframeIds, traversal slot.path, locked empty manualPrompt
+    const overridesPath = path.join(projectRoot, ".avw", "shot-overrides.json");
+    await fs.outputFile(
+      overridesPath,
+      JSON.stringify(
+        {
+          version: 1,
+          shots: {
+            "shot-001": {
+              deletedKeyframeIds: ["keyframe-02"],
+              keyframes: [
+                {
+                  id: "keyframe-01",
+                  syncMode: "auto",
+                  manualPrompt: "过期禁词画面向东走去，绝对不应参与检查或出图。"
+                }
+              ],
+              video: {
+                syncMode: "auto",
+                manualPrompt: "过期禁词视频向北移动，绝对不应参与检查或出图。",
+                referenceOrder: [
+                  { id: "slot-1", title: "林青主图", path: "../../outside-secret.png" }
+                ]
+              }
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    const step4After = await fs.readFile(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "utf8");
+    const step5After = await fs.readFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8");
+    expect(step4After.match(/目标图片存放目录/gu)?.length).toBe(1);
+    expect(step5After).not.toContain("#shot-001-keyframe-02");
+    expect(step5After).toContain("| 参考素材 | 林青主图 |");
+    expect(step5After).not.toContain("outside-secret.png");
+
+    const { config } = await readProjectConfig(projectRoot);
+    const lintAuto = await lintProjectPrompts({ projectRoot, config });
+    expect([...lintAuto.issues, ...lintAuto.warnings].some((item) => item.message.includes("向东") || item.message.includes("向北"))).toBe(false);
+
+    const kfRefsAuto = await buildKeyframeRefs(projectRoot);
+    const vidRefsAuto = await buildVideoRefs(projectRoot);
+    expect(kfRefsAuto.find((item) => item.keyframeId === "keyframe-01")?.prompt).not.toContain("过期禁词画面");
+    expect(vidRefsAuto.find((item) => item.shotId === "shot-001")?.prompt).not.toContain("过期禁词视频");
+    expect(vidRefsAuto.find((item) => item.shotId === "shot-001")?.keyframePaths).toHaveLength(1);
+
+    // Locked empty manualPrompt does not crash and emits empty fenced block in Step 4 and Step 5
+    await fs.outputFile(
+      overridesPath,
+      JSON.stringify(
+        {
+          version: 1,
+          shots: {
+            "shot-001": {
+              keyframes: [{ id: "keyframe-01", syncMode: "manual-locked", manualPrompt: "" }],
+              video: { syncMode: "manual-locked", manualPrompt: "" }
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    const step4EmptySheet = await fs.readFile(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "utf8");
+    const step5EmptySheet = await fs.readFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8");
+    expect(step4EmptySheet).toMatch(/#### 可复制提示词\n\n```text\n\n```/u);
+    expect(step5EmptySheet).toMatch(/#### 可复制提示词\n\n```text\n\n```/u);
+    const step5EmptyVerified = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(step5EmptyVerified.issues.filter((i) => i.message.includes("无配乐") || i.message.includes("无字幕"))).toEqual([]);
+
+    // skipKeyframes: true hides keyframes in MCP context and omits Step 4 sheet path
+    await fs.outputFile(
+      overridesPath,
+      JSON.stringify(
+        {
+          version: 1,
+          shots: {
+            "shot-001": {
+              skipKeyframes: true
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    const mcpCtx = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
+    const shot001Ctx = mcpCtx.shots.find((s) => s.id === "shot-001")!;
+    expect(shot001Ctx.storyboards?.every((sb) => sb.keyframes.length === 0)).toBe(true);
+    expect(shot001Ctx.sourcePaths.imagePrompts).toEqual([]);
+    expect(shot001Ctx.sourcePaths.imagePrompt).toBe("");
+
+    // 4. dispatch end marker inside fenced code block does not truncate parsing
+    const dispatchSheetPath = path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md");
+    await fs.outputFile(
+      dispatchSheetPath,
+      [
+        "<!-- avw:dispatch:start kind=video scene=scene-001 group=group-001 shot=shot-001 -->",
+        "```text",
+        "前段内容",
+        "<!-- avw:dispatch:end -->",
+        "后段仍在代码块内",
+        "```",
+        "<!-- avw:dispatch:end -->"
+      ].join("\n"),
+      "utf8"
+    );
+    const parsedDispatch = await parseDispatchSheetSections(projectRoot, 5);
+    expect(parsedDispatch[0]?.content).toContain("后段仍在代码块内");
+
+    // 5. LibTV: child variant not matched as primary, style-image routes to 02_世界设定/风格/<名>/, refine boundary/case matching
+    const roleVariantRoot = await makeTempRoot("avw-d64-variant-");
+    await fs.outputFile(
+      path.join(roleVariantRoot, "02_世界设定", "角色", "林青", "00_林青.md"),
+      "# 林青\n\n- ID：chr-000000000000000000000001\n- 主角色：是\n- 三视图引用：@林青三视图\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(roleVariantRoot, "02_世界设定", "角色", "林青", "林青_雨夜三视图_v001_c01.png"),
+      MINIMAL_PNG
+    );
+    await fs.writeFile(
+      path.join(roleVariantRoot, "02_世界设定", "角色", "林青", "林青_雪夜三视图_v001_c01.png"),
+      MINIMAL_PNG
+    );
+    const variantAnchors = await discoverAnchorAssets(roleVariantRoot);
+    expect(variantAnchors.find((a) => a.token === "@林青三视图")?.localPath).toBeUndefined();
+
+    // Primary image (常规三视图) + leading <类别>-NNN_ prefix resolves cleanly
+    await fs.writeFile(
+      path.join(roleVariantRoot, "02_世界设定", "角色", "林青", "角色-001_林青_常规三视图_v001_c01.png"),
+      MINIMAL_PNG
+    );
+    const primaryAnchors = await discoverAnchorAssets(roleVariantRoot);
+    expect(primaryAnchors.find((a) => a.token === "@林青三视图")?.localPath).toBe(
+      path.join(roleVariantRoot, "02_世界设定", "角色", "林青", "角色-001_林青_常规三视图_v001_c01.png")
+    );
+
+    const styleIdentity = referenceMediaIdentity("@写实纪实风格图", "style-image", "写实纪实");
+    expect(styleIdentity.category).toBe("style");
+    expect(styleIdentity.mediaDir).toBe("02_世界设定/风格/写实纪实");
+
+    expect(
+      matchSettingEntityDirForAnchor(
+        [{ category: "character", entityDir: "阿林" }],
+        "character-triview",
+        "阿林娘",
+        "阿林娘三视图",
+        false
+      )
+    ).toBeUndefined();
+    expect(
+      matchSettingEntityDirForAnchor(
+        [{ category: "character", entityDir: "Hero" }],
+        "character-triview",
+        "hero",
+        "hero三视图",
+        true
+      )
+    ).toBe("Hero");
+
+    // 6. Obsidian: non-content-tree mode emits no stray empty `- 本镜分镜（内容树）：` bullet; markdown rewrites `<...>` links with spaces; canvas uses subpath
+    const nonCtDashboards = renderDashboardFiles(
+      "legacy-demo",
+      [
+        {
+          sourcePath: "03_分镜脚本/镜头组-001/镜头-001.md",
+          sourceKind: "storyboard",
+          step: 3,
+          title: "镜头-001",
+          headingTitle: "镜头 001",
+          shotGroupId: "group-001",
+          shotId: "shot-001"
+        }
+      ],
+      false,
+      undefined,
+      null,
+      false,
+      undefined,
+      "all",
+      false
+    );
+    const legacyShotPage = nonCtDashboards.find((file) => file.vaultPath.includes("shot-001"))!;
+    expect(legacyShotPage.content).not.toContain("- 本镜分镜（内容树）：");
+    expect(legacyShotPage.content).not.toContain("`03_分镜与镜头/`");
+    expect(legacyShotPage.content).toContain("审阅图片提示词连续性时，以本镜分镜脚本为参照。");
+    expect(legacyShotPage.content).toContain("- 分镜脚本、图片提示词与视频提示词源文件保持一致。");
+
+    const spacedTargetFile = {
+      sourcePath: "02_世界设定/角色/林 青/00_林 青.md",
+      sourceKind: "index" as const,
+      step: 2,
+      title: "林 青",
+      headingTitle: "林 青"
+    };
+    const fromFile = {
+      sourcePath: "02_世界设定/场景/早市/00_早市.md",
+      sourceKind: "index" as const,
+      step: 2,
+      title: "早市",
+      headingTitle: "早市"
+    };
+    const renderedSpaced = renderGeneratedWorkflowNote(
+      fromFile,
+      "参见 [林青](<../../角色/林 青/00_林 青.md#外观特征>)",
+      "demo",
+      [fromFile, spacedTargetFile]
+    );
+    expect(renderedSpaced).toContain("[[01_阶段审核/02_世界设定/角色/林 青/00_林 青#外观特征|林青]]");
+
+    const ctCanvases = renderShotReviewCanvases(
+      [
+        {
+          sourcePath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
+          sourceKind: "storyboard",
+          step: 3,
+          title: "分镜-01",
+          headingTitle: "分镜 01",
+          shotGroupId: "group-001",
+          shotId: "shot-001",
+          keyframeIds: ["keyframe-01"]
+        },
+        {
+          sourcePath: "04_关键帧生成/00_图片发片提示词总单.md",
+          sourceKind: "image-prompt",
+          step: 4,
+          title: "图片发片提示词总单"
+        },
+        {
+          sourcePath: "05_视频生成/00_视频发片提示词总单.md",
+          sourceKind: "video-prompt",
+          step: 5,
+          title: "视频发片提示词总单"
+        }
+      ],
+      "all"
+    );
+    const parsedCanvas = JSON.parse(ctCanvases[0]!.content) as {
+      nodes: Array<{ id: string; file?: string; subpath?: string }>;
+    };
+    const kfNode = parsedCanvas.nodes.find((n) => n.id === "image-prompt-sheet")!;
+    const vidNode = parsedCanvas.nodes.find((n) => n.id === "video-prompt")!;
+    expect(kfNode.file).not.toContain("#");
+    expect(kfNode.subpath).toBe("#shot-001-keyframe-01");
+    expect(vidNode.file).not.toContain("#");
+    expect(vidNode.subpath).toBe("#shot-001");
   });
 });

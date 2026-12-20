@@ -2842,7 +2842,11 @@ function DocumentEditor({ shot, documents, docTarget, setDocTarget, value, edita
             className={cn("btn btn-sm", docTarget === doc.relPath ? "btn-primary" : "btn-soft")}>{doc.label}</button>
         ))}
       </div>
-      <p className="text-ink-muted text-label-xs mb-1">直接编辑原文，编号与引用由系统保护</p>
+      <p className="text-ink-muted text-label-xs mb-1">
+        {docTarget === shot.summaryRelPath
+          ? "直接编辑原文，编号与引用由系统保护；其中「完整视频提示词预览」为自动生成，重新汇编时会被覆盖。"
+          : "直接编辑原文，编号与引用由系统保护"}
+      </p>
       <textarea aria-label="正式 Markdown 原文" value={value} onChange={(event) => onChange(event.target.value)} readOnly={readOnly} disabled={!readOnly && !editable}
         className="field-textarea text-body-sm min-h-0 flex-1 resize-none p-3 font-mono leading-relaxed outline-none" />
       <div className="mt-1 flex items-center gap-2">
@@ -3054,6 +3058,8 @@ function MaterialDialog({ kind, shot, segment, keyframe, documents, onClose }: {
   }, [kind, shot.script?.relPath]);
   const prompt = keyframe?.prompt ?? null;
   const promptValue = keyframe?.copyablePrompt ?? prompt;
+  const videoPromptPreview =
+    (shot as { videoPromptPreview?: string | null }).videoPromptPreview?.trim() ?? "";
   const title = kind === "script" ? "剧本段落" : kind === "raw" ? "分镜原文" : "图片提示词";
   return (
     <div
@@ -3089,7 +3095,21 @@ function MaterialDialog({ kind, shot, segment, keyframe, documents, onClose }: {
             </>
           )
         ) : kind === "raw" ? (
-          <pre className="bg-[var(--wb-panel-2)] max-h-[60vh] overflow-auto whitespace-pre-wrap rounded-md p-3 font-mono text-body-sm">{documents[segment.relPath] ?? "无法读取原文"}</pre>
+          <>
+            <pre className="bg-[var(--wb-panel-2)] max-h-[60vh] overflow-auto whitespace-pre-wrap rounded-md p-3 font-mono text-body-sm">{documents[segment.relPath] ?? "无法读取原文"}</pre>
+            {videoPromptPreview ? (
+              <div className="mt-3" data-testid="storyboard-material-video-preview">
+                <p className="text-ink-muted text-label-xs mb-1">完整视频提示词预览（只读，自动生成）</p>
+                <textarea
+                  readOnly
+                  aria-label="完整视频提示词预览"
+                  value={videoPromptPreview}
+                  rows={6}
+                  className="field-textarea text-body-sm w-full resize-y p-3 font-mono"
+                />
+              </div>
+            ) : null}
+          </>
         ) : prompt === null ? (
           <p className="text-ink-secondary text-body-sm">暂无提示词</p>
         ) : (

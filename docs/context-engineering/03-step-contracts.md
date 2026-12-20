@@ -209,7 +209,7 @@
   - **严格禁存清单**：严禁保存任何 OAuth 凭据、access token、refresh token、cookie、signed URL（含临时签名查询参数的链接）、provider 内部载荷、临时下载链接或积分确认令牌（`creditToken`）；相关令牌仅允许驻留调用内存并实时纳入脱敏黑名单，绝不落盘、绝不写入日志。
 - **建项与项目配置敏捷扩展（已签核 `D63`）**：
   - `POST /api/project/create` 与 `GET/PUT /api/project/config` 新增可选 `workflowProfile`（`standard | agile`）与 `keyframeMode`（`all | on_demand | skip`），分别对应 `project.config.yaml` 的 `workflow.profile` 与 `workflow.keyframe_mode`；未传时旧调用仍回退默认 `standard` + `all`；中途切换只改规则与展示，不删除已有提示词或 `_媒体/`。
-  - 桌面端单镜「补帧 / 删帧 / 跳过关键帧」（含 `POST /api/project/prompts/step4/keyframes/toggle-shot`）同步写回正式分镜底稿（`内容/.../分镜-NN.md` 与单文件 `00_镜头-NNN.md`），仅删除孤立派生 `04_图片提示词/.../*.md`（严禁触碰 `_媒体/` 或 `素材记录/`），并自动重跑 `assembleContentTree` 与 `syncBaselineAfterDesktopWrite`。
+  - 桌面端单镜「补帧 / 删帧 / 跳过关键帧」（含 `POST /api/project/prompts/step4/keyframes/toggle-shot`）同步写回正式分镜底稿（`内容/.../分镜-NN.md` 与单文件 `00_镜头-NNN.md`），仅删除孤立派生 `04_图片提示词/.../*.md`（严禁触碰 `_媒体/` 或 `素材记录/`），并自动重跑 `assembleContentTree` 与 `syncBaselineAfterDesktopWrite`。[路径已由下方 D64 取代]
 
 - **D64 目录契约重构补充（已签核 `D64`，取代上方 `D63` 条目中的旧路径写法）**：
   - Step 2 改为单实体目录 `02_世界设定/<角色|场景|道具|风格>/<对象名>/00_<对象名>.md` ＋ 顶层只读 `00_设定总表.md`；Step 3 合入 `03_分镜与镜头/`（新增自动只读区块 `完整视频提示词预览`）；Step 4/5 分别改为 `04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md`（无逐镜 `.md`）；所有参考图、关键帧与视频直接放主对象目录或对称三级镜头目录（尾帧衔接帧放 `05_视频生成/_衔接帧/`），不再包裹 `_媒体/`。

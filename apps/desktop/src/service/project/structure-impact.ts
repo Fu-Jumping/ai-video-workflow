@@ -113,7 +113,7 @@ function allocateRelPath(node: StructureNode, nodes: StructureNode[], parent: St
     return relPath;
   }
   if (node.kind === "shot") {
-    const used = nodes.map((item) => /镜头-(\d{1,4})/u.exec(item.relPath)?.[1]).filter((value): value is string => value !== undefined).map(Number);
+    const used = nodes.map((item) => item.relPath.match(/镜头-(\d{1,4})/u)?.[1]).filter((value): value is string => value !== undefined).map(Number);
     let number = (used.length === 0 ? 0 : Math.max(...used)) + 1;
     let relPath = path.posix.join(parentDirectory, shotDirectoryName(`shot-${pad(number)}`), `00_${shotDirectoryName(`shot-${pad(number)}`)}.md`);
     while (taken.has(relPath) || nodes.some((item) => item.kind === "shot" && item.id.endsWith(`shot-${pad(number)}`))) {

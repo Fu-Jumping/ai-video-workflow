@@ -162,6 +162,7 @@ export async function parseDispatchSheetSections(
 
   let activeAttrs: Record<string, string> | null = null;
   let buffer: string[] = [];
+  let fence: { char: "`" | "~"; len: number } | null = null;
 
   for (const line of lines) {
     if (activeAttrs === null) {
@@ -175,9 +176,26 @@ export async function parseDispatchSheetSections(
       }
       activeAttrs = attrs;
       buffer = [];
+      fence = null;
       continue;
     }
-    if (DISPATCH_END_PATTERN.test(line)) {
+    const fenceMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      const char = marker[0] as "`" | "~";
+      const len = marker.length;
+      const rest = fenceMatch[2] ?? "";
+      if (!fence) {
+        if (!(char === "`" && rest.includes("`"))) {
+          fence = { char, len };
+        }
+      } else if (char === fence.char && len >= fence.len && rest.trim().length === 0) {
+        fence = null;
+      }
+      buffer.push(line);
+      continue;
+    }
+    if (fence === null && DISPATCH_END_PATTERN.test(line)) {
       const shotId = activeAttrs.shot || undefined;
       const groupId = activeAttrs.group || undefined;
       const keyframeId = step === 4 ? (activeAttrs.keyframe || undefined) : undefined;

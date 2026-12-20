@@ -286,6 +286,7 @@ describe("B3-B Step 4 & Step 5 三栏工作台 UI 验收", () => {
 
     const api = routingApiRequest([
       { method: "GET", path: "/api/project/prompts/step4", respond: () => okBody(step4Data) },
+      { method: "POST", path: "/api/project/prompts/sync-reference-order", respond: () => okBody({ synced: true }) },
       { method: "GET", path: /^\/api\/project\/documents/, respond: () => okBody({ documents: [] }) },
       {
         method: "POST",

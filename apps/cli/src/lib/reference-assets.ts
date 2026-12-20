@@ -367,7 +367,7 @@ export function findMissingSceneReferenceImages(
 
 // Reference assets a Step 2 file genuinely declares: main characters (主角色：是), special
 // scenes (需要场景图：是), and props (either flat `## <道具名>` with `需要道具图：是` or explicit
-// `@<道具名>道具图` tokens registered in a Step 2 prop manifest such as `道具清单.md`).
+// `@<道具名>道具图` tokens registered in a Step 2 prop document such as `02_世界设定/道具/<道具名>/00_<道具名>.md`).
 // Seeded template placeholders (主角色：是 / 否 or `@xxx道具图`) never match.
 export function declaredReferenceAssetTokens(
   content: string,
@@ -411,7 +411,7 @@ export function declaredReferenceAssetTokens(
       }
     }
   }
-  // Allow prop inventory tables in Step 2 (e.g. `02_世界设定/道具清单.md`) to declare `@<道具名>道具图`
+  // Allow prop documents in Step 2 (e.g. `02_世界设定/道具/<道具名>/00_<道具名>.md`) to declare `@<道具名>道具图`
   // directly (with or without backticks) without forcing 20+ flat H2 sections, while filtering template placeholders.
   const unwrappedContent = unwrapInlineCodeAtTokens(content);
   for (const token of extractReferenceAssets(unwrappedContent)) {
@@ -498,8 +498,8 @@ function normalizeStep2MediaTarget(rawTarget: string, baseDir: string): string |
  * Extracts 1-to-1 `@token -> projectRelativeMediaPath` mappings from a Step 2 Markdown file.
  * Supports bare or backtick-wrapped `@...(三视图|场景图|道具图|参考图|衔接帧)` tokens alongside:
  * 1) Markdown links `[label](path.ext)`, `[label](<path with spaces.ext> "title")`, or percent-encoded URLs,
- * 2) backtick-wrapped relative paths `` `_媒体/...` ``, or
- * 3) plain relative image paths in tables or after `→` (e.g. `| @旧铁皮手电筒道具图 | _媒体/道具/....png |`).
+ * 2) backtick-wrapped relative paths `` `02_世界设定/道具/<道具名>/....png` `` (or entity-relative paths), or
+ * 3) plain relative image paths in tables or after `→` (e.g. `| @旧铁皮手电筒道具图 | 旧铁皮手电筒_道具图_v001_c01.png |`).
  */
 export function extractDeclaredTokenFileLinks(content: string, step2FileRelPath: string): Map<string, string> {
   const result = new Map<string, string>();

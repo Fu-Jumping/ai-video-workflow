@@ -7,11 +7,12 @@ import {
   STEP_DIR_BY_NUMBER,
   activeWorkflowSteps
 } from "../constants.js";
+import { readShotOverridesForAssemble, type ShotOverridesForAssemble } from "../content-assemble.js";
 import { buildContentTree, resolveContentMode } from "../content-tree.js";
 import { readState } from "../libtv/project-binding.js";
 import { readWorkflowProjectConfig } from "../project-root.js";
 import { buildShotGraph } from "../shot-graph.js";
-import type { ProjectConfig } from "../types.js";
+import type { ContentMode, ProjectConfig } from "../types.js";
 
 export interface BuildMcpContextOptions {
   projectRoot: string;
@@ -108,8 +109,8 @@ export interface McpProjectContext {
     };
   };
   libtv: McpLibtvContext;
-  /** 正文读取模式（仅支持 content-tree v1）。 */
-  contentMode: "content-tree";
+  /** 正文读取模式（content-tree 或 legacy）。 */
+  contentMode: ContentMode;
   /** 内容树相对路径（03_分镜与镜头）。 */
   contentRoot: string;
 }
@@ -157,7 +158,10 @@ async function assertValidProjectShape(projectRoot: string): Promise<ProjectConf
 /**
  * 内容树模式下的分镜身份：一个镜头下可能有 1—6 个分镜。
  */
-async function readStoryboardsByShot(projectRoot: string): Promise<Map<string, McpStoryboardContext[]>> {
+async function readStoryboardsByShot(
+  projectRoot: string,
+  overrides: ShotOverridesForAssemble | null
+): Promise<Map<string, McpStoryboardContext[]>> {
   const resolution = await resolveContentMode(projectRoot);
   if (!resolution.supported || resolution.mode !== "content-tree" || !resolution.contentRootExists) {
     return new Map();
@@ -168,6 +172,9 @@ async function readStoryboardsByShot(projectRoot: string): Promise<Map<string, M
     if (shot.storyboards.length === 0) {
       continue;
     }
+    const shotOverride = overrides?.shots?.[shot.shotId];
+    const skipKeyframes = shotOverride?.skipKeyframes === true;
+    const deletedIds = new Set(shotOverride?.deletedKeyframeIds ?? []);
     byShot.set(
       shot.shotId,
       shot.storyboards.map((storyboard) => ({
@@ -175,7 +182,11 @@ async function readStoryboardsByShot(projectRoot: string): Promise<Map<string, M
         title: storyboard.document.displayName?.trim() || storyboard.document.storyboardId,
         sourcePath: storyboard.relPath,
         number: storyboard.document.storyboardNumber,
-        keyframes: storyboard.document.keyframes.map((keyframe) => keyframe.id)
+        keyframes: skipKeyframes
+          ? []
+          : storyboard.document.keyframes
+              .filter((keyframe) => !deletedIds.has(keyframe.id))
+              .map((keyframe) => keyframe.id)
       }))
     );
   }
@@ -193,14 +204,19 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
   const contentResolution = await resolveContentMode(options.projectRoot);
   const isContentTree = contentResolution.supported && contentResolution.mode === "content-tree";
   const graph = await buildShotGraph(options.projectRoot);
-  const storyboardsByShot = await readStoryboardsByShot(options.projectRoot);
+  const overrides = isContentTree ? await readShotOverridesForAssemble(options.projectRoot) : null;
+  const storyboardsByShot = await readStoryboardsByShot(options.projectRoot, overrides);
   const shots: McpShotContext[] = graph.shots
     .filter((shot) => shot.storyboard)
     .map((shot) => {
+      const storyboards = storyboardsByShot.get(shot.id);
+      const hasActiveKeyframes = storyboards
+        ? storyboards.some((sb) => sb.keyframes.length > 0)
+        : false;
       const legacyImagePrompts = shot.imagePrompts.map((file) => file.relPath);
       const imagePrompts = legacyImagePrompts.length > 0
         ? legacyImagePrompts
-        : isContentTree
+        : isContentTree && hasActiveKeyframes
           ? [STEP4_PROMPT_SHEET_REL_PATH]
           : [];
       const videoPrompt = shot.videoPrompt?.relPath ?? (isContentTree ? STEP5_PROMPT_SHEET_REL_PATH : "");
@@ -216,7 +232,6 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
           executionPlan: STEP6_FILES.map((file) => `${step6Dir}/${file}`)
         }
       };
-      const storyboards = storyboardsByShot.get(shot.id);
       if (storyboards) {
         context.storyboards = storyboards;
       }
@@ -297,7 +312,7 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
       motion: `运动、镜头行为和视频提示词修改写入 ${CONTENT_ROOT_DIRECTORY}/ 下的镜头与分镜源文件，再运行 content assemble 刷新只读总单 ${STEP5_PROMPT_SHEET_REL_PATH}。`,
       execution: "执行组织和生产排期修改写入步骤六执行计划文件。",
       review: "完成正式步骤文件修改并跑通 content assemble 与 verify 后，调用 MCP review_push（或 CLI review push）推送待审批次；收到返修批注时读取 文档/智能体工作区/待返修批注.md。",
-      generated: `不要把只读自动生成的 ${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}、_views/obsidian 下的 Obsidian 投影、IDE 运行镜像、Cherry Studio 的 SOUL/USER/memory 宿主表面或 MCP 资源当作源文件编辑。`
+      generated: `不要把只读自动生成的 ${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}、_views/obsidian 下的 Obsidian 投影、IDE 运行镜像、Cherry Studio 的 SOUL/USER/memory 宿主表面或 MCP 资源当作源文件编辑。若存在 .avw/shot-overrides.json（桌面端覆写），其 skipKeyframes、deletedKeyframeIds、手工锁定提示词（syncMode 非 auto）及参考序会在 content assemble 时优先反映至 Step 4/5 只读总单。`
     },
     viewLayers: {
       obsidian: {
@@ -307,7 +322,7 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
       }
     },
     libtv,
-    contentMode: "content-tree",
+    contentMode: isContentTree ? "content-tree" : "legacy",
     contentRoot: CONTENT_ROOT_DIRECTORY
   };
 }

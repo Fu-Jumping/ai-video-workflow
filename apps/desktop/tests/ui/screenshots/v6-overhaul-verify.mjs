@@ -924,7 +924,12 @@ async function runScenarioB(page) {
     "D64: 02_世界设定/00_设定总表.md lists seeded character and prop entities",
   );
   assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "道具清单.md")), "D64: no legacy 02_世界设定/道具清单.md");
+  assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "角色设定.md")), "D64: no legacy 02_世界设定/角色设定.md");
+  assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "场景设定.md")), "D64: no legacy 02_世界设定/场景设定.md");
+  assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "道具设定.md")), "D64: no legacy 02_世界设定/道具设定.md");
+  assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "风格设定.md")), "D64: no legacy 02_世界设定/风格设定.md");
   assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "02_世界设定", "_媒体")), "D64: no legacy 02_世界设定/_媒体/");
+  assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "03_分镜与镜头", "00_内容树索引.md")), "D64: no legacy 03_分镜与镜头/00_内容树索引.md");
   assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "内容")), "D64: no legacy 内容/ directory");
   assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "03_分镜脚本")), "D64: no legacy 03_分镜脚本/ directory");
   assert(!existsSync(path.join(SAMPLE_PROJECT_DIR, "04_图片提示词")), "D64: no legacy 04_图片提示词/ directory");
@@ -933,13 +938,42 @@ async function runScenarioB(page) {
     existsSync(path.join(SAMPLE_PROJECT_DIR, "03_分镜与镜头", "00_镜头总表.md")),
     "D64: 03_分镜与镜头/00_镜头总表.md exists",
   );
+  const findShot001Summary = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        const hit = findShot001Summary(fullPath);
+        if (hit) return hit;
+      } else if (/^00_镜头-001_.*\.md$/u.test(entry.name)) {
+        return fullPath;
+      }
+    }
+    return null;
+  };
+  const shot001SummaryPath = findShot001Summary(path.join(SAMPLE_PROJECT_DIR, "03_分镜与镜头"));
+  assert(Boolean(shot001SummaryPath), "D64: 03_分镜与镜头/**/00_镜头-001_*.md exists");
+  const shot001SummaryText = readFileSync(shot001SummaryPath, "utf8");
   assert(
-    existsSync(path.join(SAMPLE_PROJECT_DIR, "04_关键帧生成", "00_图片发片提示词总单.md")),
+    shot001SummaryText.includes("完整视频提示词预览"),
+    "D64: 00_镜头-001_*.md contains 完整视频提示词预览",
+  );
+  const step4MasterSheetPath = path.join(SAMPLE_PROJECT_DIR, "04_关键帧生成", "00_图片发片提示词总单.md");
+  const step5MasterSheetPath = path.join(SAMPLE_PROJECT_DIR, "05_视频生成", "00_视频发片提示词总单.md");
+  assert(
+    existsSync(step4MasterSheetPath),
     "D64: 04_关键帧生成/00_图片发片提示词总单.md exists",
   );
   assert(
-    existsSync(path.join(SAMPLE_PROJECT_DIR, "05_视频生成", "00_视频发片提示词总单.md")),
+    readFileSync(step4MasterSheetPath, "utf8").includes("avw:dispatch"),
+    "D64: 04_关键帧生成/00_图片发片提示词总单.md contains avw:dispatch anchors",
+  );
+  assert(
+    existsSync(step5MasterSheetPath),
     "D64: 05_视频生成/00_视频发片提示词总单.md exists",
+  );
+  assert(
+    readFileSync(step5MasterSheetPath, "utf8").includes("avw:dispatch"),
+    "D64: 05_视频生成/00_视频发片提示词总单.md contains avw:dispatch anchors",
   );
 
   await openProjectViaManualInput(page, SAMPLE_PROJECT_DIR);
@@ -1005,10 +1039,19 @@ async function runScenarioB(page) {
 
   await page.click('[data-testid="settings-mode-review"]');
   await page.waitForSelector('[data-testid="settings-document-view"]', { timeout: 10000 });
+  const docViewTitles = await page.locator('[data-testid="settings-document-view"] .set-doc-section-title').allInnerTexts();
+  assert(
+    docViewTitles.includes("角色 · 沈安") && docViewTitles.includes("道具 · 青色油纸伞"),
+    `D64 Step 2: Document Mode renders per-entity sections for 沈安 and 青色油纸伞 (got ${JSON.stringify(docViewTitles)})`,
+  );
+  assert(
+    !docViewTitles.some((title) => title.includes("角色设定") || title.includes("道具设定") || title.includes("道具清单")),
+    `D64 Step 2: Document Mode has no legacy flat category section titles (got ${JSON.stringify(docViewTitles)})`,
+  );
   const docViewText = await page.locator('[data-testid="settings-document-view"]').innerText();
   assert(
-    docViewText.includes("沈安") && docViewText.includes("青色油纸伞"),
-    "D64 Step 2: Document Mode displays per-entity character and prop docs",
+    docViewText.includes("chr-000000000000000000000001") && docViewText.includes("prop-000000000000000000000001"),
+    "D64 Step 2: Document Mode displays formal entity IDs for character and prop docs",
   );
   await page.click('.pg-settings [role="tab"]:has-text("编辑")');
   await page.waitForTimeout(250);

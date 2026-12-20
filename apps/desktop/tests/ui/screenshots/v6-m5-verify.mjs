@@ -1195,14 +1195,22 @@ async function main() {
     assert(countStubCommand("operation", "status") >= 2, "Shot 13: stub recorded operation status polling");
     assert(countStubCommand("resource", "download") >= 1, "Shot 13: stub recorded resource download");
 
-    // 校验新生成的 PNG 已真实落盘至 D64 04_关键帧生成/<场>/<组>/<镜>/（无 _媒体/）且 creditToken 零泄露到配置文件或绑定文件
+    // 校验新生成的 PNG 已真实落盘至 D64 04_关键帧生成/<场>/<组>/<镜>/<file>.png（零 _媒体/）且 creditToken 零泄露到配置文件或绑定文件
     const keyframeRoot = path.join(SAMPLE_PROJECT_DIR, "04_关键帧生成");
-    const projectPngFiles = collectFilesRecursive(keyframeRoot).filter(
-      (f) => f.toLowerCase().endsWith(".png") && !f.includes(`${path.sep}_媒体${path.sep}`),
+    const allKeyframeFiles = collectFilesRecursive(keyframeRoot);
+    const legacyMediaDirFiles = allKeyframeFiles.filter((f) => f.includes(`${path.sep}_媒体${path.sep}`));
+    assert(
+      legacyMediaDirFiles.length === 0,
+      `Shot 13: zero files exist under 04_关键帧生成/**/_媒体/ (found=${legacyMediaDirFiles.length})`,
     );
+    const projectPngFiles = allKeyframeFiles.filter((f) => {
+      if (!f.toLowerCase().endsWith(".png")) return false;
+      const relParts = path.relative(keyframeRoot, f).split(path.sep);
+      return relParts.length === 4;
+    });
     assert(
       projectPngFiles.length >= 1,
-      `Shot 13: newly generated keyframe PNG archived under 04_关键帧生成/ without _媒体/ (count=${projectPngFiles.length}, sample=${projectPngFiles[0] ? path.relative(SAMPLE_PROJECT_DIR, projectPngFiles[0]) : "none"})`,
+      `Shot 13: newly generated keyframe PNG archived at exact 3-level depth 04_关键帧生成/<场>/<组>/<镜>/<file>.png (count=${projectPngFiles.length}, sample=${projectPngFiles[0] ? path.relative(SAMPLE_PROJECT_DIR, projectPngFiles[0]) : "none"})`,
     );
 
     const secretToken = readStubState().creditTokenSecret;

@@ -67,6 +67,7 @@ import {
   type ReferenceAssetToken
 } from "./reference-assets.js";
 import {
+  compareDeterministic,
   listStep2SettingDocuments,
   parseSettingDocument,
   type TopLevelSettingKind
@@ -312,7 +313,7 @@ export interface MaterialIndex {
    */
   previewPaths: Map<string, string>;
   /**
-   * Step 2 声明的 `@token` → 唯一绑定的具体媒体文件项目相对路径（POSIX，例如 `02_世界设定/_媒体/场景/...jpg`）。
+   * Step 2 声明的 `@token` → 唯一绑定的具体媒体文件项目相对路径（POSIX，例如 `02_世界设定/场景/<场景名>/...jpg`）。
    * 仅当文件在磁盘上真实存在时收录。
    */
   tokenFilePaths?: Map<string, string>;
@@ -326,7 +327,7 @@ export interface MaterialIndex {
    */
   tokenKnownDefects?: Map<string, string[]>;
   /**
-   * Step 2（`02_世界设定/*.md`）中绑定 `@token` 的 `画面中必须避免的内容` / `重要纠偏` 条目。
+   * Step 2（`02_世界设定/<类别>/<对象名>/*.md`）中绑定 `@token` 的 `画面中必须避免的内容` / `重要纠偏` 条目。
    */
   step2AssetDefects?: Map<string, string[]>;
 }
@@ -955,7 +956,7 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
     const entityAbsDir = path.join(projectRoot, ...entityRelDir.split("/"));
     if (await fs.pathExists(entityAbsDir)) {
       const dirEntries = (await fs.readdir(entityAbsDir, { withFileTypes: true })).sort((a, b) =>
-        a.name.localeCompare(b.name)
+        compareDeterministic(a.name, b.name)
       );
       const imageFiles = dirEntries
         .filter((entry) => entry.isFile() && !entry.name.startsWith(".") && imageFileExtPattern.test(entry.name))
@@ -1007,7 +1008,7 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
   const transitionImageFiles: string[] = [];
   if (await fs.pathExists(transitionDir)) {
     const entries = (await fs.readdir(transitionDir, { withFileTypes: true })).sort((a, b) =>
-      a.name.localeCompare(b.name)
+      compareDeterministic(a.name, b.name)
     );
     for (const entry of entries) {
       if (!entry.isFile()) continue;
@@ -1275,7 +1276,7 @@ export function orderedShots(tree: ContentTree): ContentTreeShot[] {
     const leftOrder = left.document.watchOrder !== null ? left.document.watchOrder * 100 : shotSortKey(left.shotId);
     const rightOrder = right.document.watchOrder !== null ? right.document.watchOrder * 100 : shotSortKey(right.shotId);
     if (leftOrder !== rightOrder) return leftOrder - rightOrder;
-    return shotSortKey(left.shotId) - shotSortKey(right.shotId) || left.shotId.localeCompare(right.shotId);
+    return shotSortKey(left.shotId) - shotSortKey(right.shotId) || compareDeterministic(left.shotId, right.shotId);
   });
 }
 
@@ -1365,7 +1366,7 @@ export function renderSceneGroupTable(scene: ContentTreeScene, tree: ContentTree
   const lines = ["| 镜头组 | 内容 | 镜头数 | 打开 |", "| --- | --- | --- | --- |"];
   for (const group of scene.groups) {
     const sortedShots = [...group.shots].sort(
-      (left, right) => shotSortKey(left.shotId) - shotSortKey(right.shotId) || left.shotId.localeCompare(right.shotId)
+      (left, right) => shotSortKey(left.shotId) - shotSortKey(right.shotId) || compareDeterministic(left.shotId, right.shotId)
     );
     const names = sortedShots.map((shot) => singleLine(shot.document.displayName) || shotLabel(shot)).join("、");
     lines.push(
@@ -1391,7 +1392,7 @@ export function renderGroupShotTable(group: ContentTreeGroup, tree: ContentTree)
     return (
       leftOrder - rightOrder ||
       shotSortKey(left.shotId) - shotSortKey(right.shotId) ||
-      left.shotId.localeCompare(right.shotId)
+      compareDeterministic(left.shotId, right.shotId)
     );
   });
   const orderLabels = resolvedOrderLabels(shots);
@@ -1742,7 +1743,11 @@ function isCanvasSelfGenKeyframe(
   return false;
 }
 
-export function buildCanvasExecutionCard(shot: ContentTreeShot, index: MaterialIndex): CanvasExecutionCard {
+export function buildCanvasExecutionCard(
+  shot: ContentTreeShot,
+  index: MaterialIndex,
+  shotOverride?: Pick<ShotOverrideEntryForAssemble, "skipKeyframes" | "deletedKeyframeIds">
+): CanvasExecutionCard {
   const assets = shotReferenceAssets(shot);
   const uploadSlots: CanvasExecutionCard["uploadSlots"] = [];
   let slotIndex = 0;
@@ -1762,23 +1767,28 @@ export function buildCanvasExecutionCard(shot: ContentTreeShot, index: MaterialI
   }
 
   const selfGenKeyframeNotes: string[] = [];
-  for (const storyboard of shot.storyboards) {
-    for (const keyframe of storyboard.document.keyframes) {
-      slotIndex += 1;
-      const kfToken = `${shotLabel(shot)} 关键帧 ${keyframeLabel(keyframe.id)}`;
-      const isSelfGen = isCanvasSelfGenKeyframe(shot, storyboard, keyframe);
-      if (isSelfGen) {
-        selfGenKeyframeNotes.push(
-          `${kfToken}（对应分镜 ${String(keyframe.mappedSegment ?? storyboard.document.storyboardNumber)}）：由画布对话直接生成 — ${(keyframe.moment ?? "").replace(/\s+/gu, " ").trim()}`
-        );
+  const skipAllKeyframes = shotOverride?.skipKeyframes === true;
+  const deletedKeyframeIds = new Set(shotOverride?.deletedKeyframeIds ?? []);
+  if (!skipAllKeyframes) {
+    for (const storyboard of shot.storyboards) {
+      for (const keyframe of storyboard.document.keyframes) {
+        if (deletedKeyframeIds.has(keyframe.id)) continue;
+        slotIndex += 1;
+        const kfToken = `${shotLabel(shot)} 关键帧 ${keyframeLabel(keyframe.id)}`;
+        const isSelfGen = isCanvasSelfGenKeyframe(shot, storyboard, keyframe);
+        if (isSelfGen) {
+          selfGenKeyframeNotes.push(
+            `${kfToken}（对应分镜 ${String(keyframe.mappedSegment ?? storyboard.document.storyboardNumber)}）：由画布对话直接生成 — ${(keyframe.moment ?? "").replace(/\s+/gu, " ").trim()}`
+          );
+        }
+        uploadSlots.push({
+          index: slotIndex,
+          mixedPlaceholder: `{{Mixed ${String(slotIndex)}}}`,
+          token: kfToken,
+          ...(isSelfGen ? { pendingNote: "画布对话直接生成起始帧" } : {}),
+          isKeyframe: true
+        });
       }
-      uploadSlots.push({
-        index: slotIndex,
-        mixedPlaceholder: `{{Mixed ${String(slotIndex)}}}`,
-        token: kfToken,
-        ...(isSelfGen ? { pendingNote: "画布对话直接生成起始帧" } : {}),
-        isKeyframe: true
-      });
     }
   }
 
@@ -1933,9 +1943,25 @@ export async function renderSettingOverview(projectRoot: string): Promise<string
 
   for (const categoryDirName of SETTING_CATEGORY_DIR_NAMES) {
     const categoryKind = kindByDir.get(categoryDirName);
-    const docs = settingDocs
-      .filter((doc) => doc.category === categoryKind)
-      .sort((left, right) => left.entityDir.localeCompare(right.entityDir, "zh-CN") || left.relPath.localeCompare(right.relPath));
+    const primaryByEntityDir = new Map<string, (typeof settingDocs)[number]>();
+    for (const doc of settingDocs) {
+      if (doc.category !== categoryKind) continue;
+      const existing = primaryByEntityDir.get(doc.entityDir);
+      if (!existing) {
+        primaryByEntityDir.set(doc.entityDir, doc);
+        continue;
+      }
+      const existingZero = existing.fileName.startsWith("00_") ? 0 : 1;
+      const nextZero = doc.fileName.startsWith("00_") ? 0 : 1;
+      if (nextZero < existingZero || (nextZero === existingZero && compareDeterministic(doc.fileName, existing.fileName) < 0)) {
+        primaryByEntityDir.set(doc.entityDir, doc);
+      }
+    }
+    const docs = [...primaryByEntityDir.values()].sort(
+      (left, right) =>
+        compareDeterministic(left.entityDir, right.entityDir) ||
+        compareDeterministic(left.relPath, right.relPath)
+    );
 
     lines.push(`## ${categoryDirName}`);
     lines.push("");
@@ -1997,9 +2023,24 @@ function formatOverrideParamsText(params: Record<string, unknown> | undefined): 
   const entries = Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== "");
   if (entries.length === 0) return null;
   return entries
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => compareDeterministic(a, b))
     .map(([key, value]) => `${key}=${typeof value === "object" ? JSON.stringify(value) : String(value)}`)
     .join("; ");
+}
+
+function safeOverrideSlotLink(sheetRelPath: string, rawPath: string | undefined): string | null {
+  if (typeof rawPath !== "string") return null;
+  const trimmed = rawPath.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/u.test(trimmed)) return null;
+  const slashed = trimmed.replace(/\\/gu, "/");
+  if (slashed.startsWith("/") || /^[a-z][a-z0-9+.-]*:/iu.test(slashed) || /^[A-Za-z]:/u.test(slashed)) {
+    return null;
+  }
+  const normalized = path.posix.normalize(slashed);
+  if (normalized === "." || normalized === ".." || normalized.startsWith("../") || normalized.startsWith("/")) {
+    return null;
+  }
+  return `[${path.posix.basename(normalized)}](${relativeLink(sheetRelPath, normalized)})`;
 }
 
 function shotMediaTargetDirectory(shot: ContentTreeShot, category: "keyframe" | "video"): string {
@@ -2267,8 +2308,9 @@ export function renderStep4Section(
     override?.referenceOrder && override.referenceOrder.length > 0
       ? override.referenceOrder.map((slot, slotIdx) => {
           const title = slot.title || slot.id || `参考图 ${slotIdx + 1}`;
-          if (slot.path) {
-            return `${String(slotIdx + 1)}. ${title}（[${path.posix.basename(slot.path)}](${relativeLink(sheetRelPath, slot.path)})）`;
+          const safeLink = safeOverrideSlotLink(sheetRelPath, slot.path);
+          if (safeLink) {
+            return `${String(slotIdx + 1)}. ${title}（${safeLink}）`;
           }
           return `${String(slotIdx + 1)}. ${title}`;
         })
@@ -2307,7 +2349,6 @@ export function renderStep4Section(
     "- 镜头编号：" + shotLabel(shot),
     "- 对应分镜：分镜 " + String(keyframe.mappedSegment ?? "?"),
     "- 关键时刻：" + (momentText ?? "（未写）"),
-    `- 目标图片存放目录：\`${mediaTargetDir}/\``,
     "- 来源：[" + storyboardLabel(storyboard.document.storyboardId) + "](" + relativeLink(sheetRelPath, storyboard.relPath) + ")",
     ...(useManualOverride ? ["- 提示词模式：已采用桌面端手工锁定提示词"] : []),
     "",
@@ -2320,7 +2361,7 @@ export function renderStep4Section(
     "#### 可复制提示词",
     "",
     FENCE + "text",
-    copyable.length > 0 ? copyable : copyablePlaceholder,
+    useManualOverride ? copyable : copyable.length > 0 ? copyable : copyablePlaceholder,
     FENCE,
     "",
     "#### 负面约束",
@@ -2489,6 +2530,7 @@ export interface RenderStep5SectionOptions {
   aspectRatio?: string;
   videoModel?: string;
   override?: Step5VideoOverrideForAssemble;
+  shotOverride?: Pick<ShotOverrideEntryForAssemble, "skipKeyframes" | "deletedKeyframeIds">;
 }
 
 /** 渲染单镜在 `05_视频生成/00_视频发片提示词总单.md` 中的发片分段（含 dispatch 边界标记）。 */
@@ -2512,7 +2554,11 @@ export function renderStep5Section(
       ? "全能参考模式（即梦画布 m2v；支持首尾帧 first_last_frame）"
       : "全能参考模式";
   const referenceModeText = override?.modeType?.trim() || defaultReferenceModeText;
-  const keyframeIds = shotKeyframeIds(shot);
+  const deletedKeyframeIds = new Set(options?.shotOverride?.deletedKeyframeIds ?? []);
+  const keyframeIds =
+    options?.shotOverride?.skipKeyframes === true
+      ? []
+      : shotKeyframeIds(shot).filter((id) => !deletedKeyframeIds.has(id));
   const keyframeLink =
     keyframeIds.length > 0
       ? keyframeIds
@@ -2571,16 +2617,15 @@ export function renderStep5Section(
     extraNegativeLines.push(`- 风格限制：${override.styleLimit.trim()}`);
   }
 
-  const canvasCard = buildCanvasExecutionCard(shot, index);
+  const canvasCard = buildCanvasExecutionCard(shot, index, options?.shotOverride);
   const canvasSlotRows = hasOverrideRefs
     ? [
         "| 上传顺序 | 槽位占位 | 素材 / 关键帧 | 文件路径 / 状态 |",
         "| --- | --- | --- | --- |",
         ...override!.referenceOrder!.map((slot, idx) => {
           const title = slot.title || slot.id || `参考图 ${idx + 1}`;
-          const pathOrStatus = slot.path
-            ? `[${path.posix.basename(slot.path)}](${relativeLink(sheetRelPath, slot.path)})`
-            : "桌面端指定槽位";
+          const safeLink = safeOverrideSlotLink(sheetRelPath, slot.path);
+          const pathOrStatus = safeLink ?? "桌面端指定槽位";
           return `| ${String(idx + 1)} | \`{{Mixed ${String(idx + 1)}}}\` | ${tableCell(title)} | ${tableCell(pathOrStatus)} |`;
         })
       ]
@@ -2641,7 +2686,13 @@ export function renderStep5Section(
     "| 输入方式 | " + inputModeText + " |",
     "| 目标时长 | " + targetDuration + " |",
     "| 画幅 | " + aspectRatio + " |",
-    "| 参考素材 | " + (assets.length > 0 ? assets.map((token) => token.token).join("、") : "无额外参考素材") + " |",
+    "| 参考素材 | " +
+      (hasOverrideRefs
+        ? tableCell(uploadOrder)
+        : assets.length > 0
+          ? assets.map((token) => token.token).join("、")
+          : "无额外参考素材") +
+      " |",
     "| 素材上传顺序 | " + uploadOrderText + " |",
     "| 负面约束 | 见上方「负面约束」区块，逐条粘贴到平台 |",
     `| 目标视频存放目录 | \`${mediaTargetDir}/\` |`,
@@ -2655,8 +2706,9 @@ export function renderStep5Section(
       ? override!.referenceOrder!
           .map((slot, idx) => {
             const title = slot.title || slot.id || `参考图 ${idx + 1}`;
-            return slot.path
-              ? `- ${title}：[${path.posix.basename(slot.path)}](${relativeLink(sheetRelPath, slot.path)}) — 按上传顺序绑定。`
+            const safeLink = safeOverrideSlotLink(sheetRelPath, slot.path);
+            return safeLink
+              ? `- ${title}：${safeLink} — 按上传顺序绑定。`
               : `- ${title}：按上传顺序绑定。`;
           })
           .join("\n")
@@ -2795,12 +2847,14 @@ export function renderStep5PromptSheet(
 
   for (const shot of orderedShots(tree)) {
     if (shot.storyboards.length === 0) continue;
-    const videoOverride = overrides?.shots?.[shot.shotId]?.video;
+    const shotOverride = overrides?.shots?.[shot.shotId];
+    const videoOverride = shotOverride?.video;
     sections.push(
       renderStep5Section(shot, platforms.video, index, {
         aspectRatio: platforms.aspectRatio,
         videoModel: platforms.videoModel,
-        override: videoOverride
+        override: videoOverride,
+        shotOverride
       })
     );
   }
@@ -3680,7 +3734,7 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
       issues.every((issue) => issue.code !== "content-tree-incomplete" && issue.code !== "content-block-marker-invalid") &&
       writeFailures.length === 0,
     mode: resolution.mode,
-    changes: [...merged.values()].sort((left, right) => left.relPath.localeCompare(right.relPath)),
+    changes: [...merged.values()].sort((left, right) => compareDeterministic(left.relPath, right.relPath)),
     issues,
     writeFailures
   };
@@ -3776,6 +3830,7 @@ function parseDispatchSectionsFromSheet(sheetContent: string): Map<string, strin
   const lines = normalizeLf(sheetContent).split("\n");
   let activeShotId: string | null = null;
   let buffer: string[] = [];
+  let fence: { char: "`" | "~"; len: number } | null = null;
   for (const line of lines) {
     if (activeShotId === null) {
       const startMatch = line.match(/^<!--\s*avw:dispatch:start\s+([^>]+?)\s*-->\s*$/u);
@@ -3783,9 +3838,26 @@ function parseDispatchSectionsFromSheet(sheetContent: string): Map<string, strin
       const shotMatch = (startMatch[1] ?? "").match(/\bshot=([^\s>]+)/u);
       activeShotId = shotMatch?.[1] ?? "";
       buffer = [];
+      fence = null;
       continue;
     }
-    if (/^<!--\s*avw:dispatch:end\s*-->\s*$/u.test(line)) {
+    const fenceMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      const char = marker[0] as "`" | "~";
+      const len = marker.length;
+      const rest = fenceMatch[2] ?? "";
+      if (!fence) {
+        if (!(char === "`" && rest.includes("`"))) {
+          fence = { char, len };
+        }
+      } else if (char === fence.char && len >= fence.len && rest.trim().length === 0) {
+        fence = null;
+      }
+      buffer.push(line);
+      continue;
+    }
+    if (fence === null && /^<!--\s*avw:dispatch:end\s*-->\s*$/u.test(line)) {
       if (activeShotId) {
         byShotId.set(activeShotId, buffer.join("\n"));
       }

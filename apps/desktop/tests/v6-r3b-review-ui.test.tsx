@@ -100,7 +100,7 @@ describe("Batch 3 Line 3B · ReviewPage & ExternalReviewCard 回归", () => {
 
   it("F-P1-06：目录前缀优先于关键字，且单文件撤销/保留递增 peekNonce 立即刷新右栏速览", async () => {
     const newsShot = "03_分镜与镜头/场-001/镜头组-001/镜头-001_新闻发布会/00_镜头-001.md";
-    const imgPromptSheetAnchor = "04_关键帧生成/00_图片发片提示词总单.md#shot-002_排练剧本-keyframe-01";
+    const imgPromptSheetAnchor = "04_关键帧生成/00_图片发片提示词总单.md#shot-002-keyframe-01";
     const imgPromptMedia = "04_关键帧生成/场-001/镜头组-001/镜头-002_排练剧本/关键帧-01.png";
     expect(guessPeekTargetFromRelPath(newsShot)).toBe("shot:shot-001");
     expect(friendlyStepNameFromRelPath(newsShot)).toBe("分镜");

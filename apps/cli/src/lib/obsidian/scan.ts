@@ -160,7 +160,7 @@ function keyframeIdsFromContent(content: string): string[] {
 
 async function scanContentTree(projectRoot: string): Promise<ObsidianSourceFile[]> {
   const resolution = await resolveContentMode(projectRoot);
-  if (resolution.mode !== "content-tree") {
+  if (!resolution.supported || resolution.mode !== "content-tree") {
     return [];
   }
   const contentRoot = path.join(projectRoot, CONTENT_ROOT_DIRECTORY);
