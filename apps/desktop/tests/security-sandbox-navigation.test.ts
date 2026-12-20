@@ -3,6 +3,7 @@ import type { EventEmitter } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import viteConfig from "../electron.vite.config.js";
@@ -31,6 +32,7 @@ vi.mock("electron", () => {
   class MockBrowserWindow {
     static getAllWindows() { return harness.windows; }
     readonly webContents = {
+      mainFrame: { url: "" },
       setWindowOpenHandler() {},
       on(event: string, listener: (...args: unknown[]) => void) {
         const list = harness.webContentsListeners.get(event) ?? [];
@@ -44,8 +46,8 @@ vi.mock("electron", () => {
     setTitleBarOverlay(overlay: unknown) { harness.setTitleBarOverlay(overlay); }
     setBackgroundColor(color: string) { harness.setBackgroundColor(color); }
     on() {}
-    async loadFile() {}
-    async loadURL() {}
+    async loadFile(filePath: string) { this.webContents.mainFrame.url = pathToFileURL(filePath).href; }
+    async loadURL(url: string) { this.webContents.mainFrame.url = url; }
   }
   return {
     app: {
@@ -230,18 +232,25 @@ describe("app.ts 主进程导航拦截、openExternalUrl 与 selectFiles IPC", (
     }
   });
 
-  it("IPC.openExternalUrl 仅对校验通过的 http/https 调用 shell.openExternal", async () => {
+  function trustedEvent(): { sender: unknown; senderFrame: unknown } {
+    const win = harness.windows[0] as { webContents: { mainFrame: unknown } };
+    return { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+  }
+
+  it("IPC.openExternalUrl 仅对校验通过的 http/https 调用 shell.openExternal，并拒绝非受信任来源", async () => {
     const handlers = await bootApp();
     const handler = handlers.get(IPC.openExternalUrl);
     expect(handler).toBeDefined();
 
-    await expect(handler!({}, "file:///C:/Windows/notepad.exe")).resolves.toBe(false);
-    await expect(handler!({}, "javascript:alert(1)")).resolves.toBe(false);
-    await expect(handler!({}, "https://u:p@example.com/")).resolves.toBe(false);
+    await expect(handler!({}, "https://example.com/guide")).rejects.toThrow(/未受信任/);
+
+    await expect(handler!(trustedEvent(), "file:///C:/Windows/notepad.exe")).resolves.toBe(false);
+    await expect(handler!(trustedEvent(), "javascript:alert(1)")).resolves.toBe(false);
+    await expect(handler!(trustedEvent(), "https://u:p@example.com/")).resolves.toBe(false);
     expect(harness.openExternal).not.toHaveBeenCalled();
 
     harness.openExternal.mockResolvedValueOnce(undefined);
-    await expect(handler!({}, "https://example.com/guide")).resolves.toBe(true);
+    await expect(handler!(trustedEvent(), "https://example.com/guide")).resolves.toBe(true);
     expect(harness.openExternal).toHaveBeenCalledWith("https://example.com/guide");
   });
 
@@ -251,7 +260,7 @@ describe("app.ts 主进程导航拦截、openExternalUrl 与 selectFiles IPC", (
     expect(handler).toBeDefined();
 
     harness.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ["E:/proj/a.png", "E:/proj/b.jpg"] });
-    const picked = await handler!({}, {
+    const picked = await handler!(trustedEvent(), {
       title: "挑选参考图",
       multiple: true,
       filters: [{ name: "图片", extensions: [".PNG", "jpg", "../bad"] }],
@@ -264,7 +273,7 @@ describe("app.ts 主进程导航拦截、openExternalUrl 与 selectFiles IPC", (
     });
 
     harness.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: ["E:/proj/ignored.png"] });
-    await expect(handler!({}, {})).resolves.toEqual([]);
+    await expect(handler!(trustedEvent(), {})).resolves.toEqual([]);
   });
 
   it("IPC.setWindowTheme 放行 dark/light/system 并拒绝非法载荷", async () => {
@@ -272,19 +281,19 @@ describe("app.ts 主进程导航拦截、openExternalUrl 与 selectFiles IPC", (
     const handler = handlers.get(IPC.setWindowTheme);
     expect(handler).toBeDefined();
 
-    await expect(Promise.resolve().then(() => handler!({}, "light"))).resolves.toBeUndefined();
+    await expect(Promise.resolve().then(() => handler!(trustedEvent(), "light"))).resolves.toBeUndefined();
     expect(harness.setTitleBarOverlay).toHaveBeenLastCalledWith({ color: "#d0d7e3", symbolColor: "#111318", height: 38 });
     expect(harness.setBackgroundColor).toHaveBeenLastCalledWith("#d0d7e3");
 
-    await expect(Promise.resolve().then(() => handler!({}, "dark"))).resolves.toBeUndefined();
+    await expect(Promise.resolve().then(() => handler!(trustedEvent(), "dark"))).resolves.toBeUndefined();
     expect(harness.setTitleBarOverlay).toHaveBeenLastCalledWith({ color: "#040507", symbolColor: "#f2f4f8", height: 38 });
     expect(harness.setBackgroundColor).toHaveBeenLastCalledWith("#040507");
 
-    await expect(Promise.resolve().then(() => handler!({}, "system"))).resolves.toBeUndefined();
+    await expect(Promise.resolve().then(() => handler!(trustedEvent(), "system"))).resolves.toBeUndefined();
 
     harness.setTitleBarOverlay.mockClear();
-    expect(() => handler!({}, "blue")).toThrow(/Invalid window theme/);
-    expect(() => handler!({}, { theme: "dark" })).toThrow(/Invalid window theme/);
+    expect(() => handler!(trustedEvent(), "blue")).toThrow(/Invalid window theme/);
+    expect(() => handler!(trustedEvent(), { theme: "dark" })).toThrow(/Invalid window theme/);
     expect(harness.setTitleBarOverlay).not.toHaveBeenCalled();
   });
 });

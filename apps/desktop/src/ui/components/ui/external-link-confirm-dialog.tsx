@@ -147,7 +147,7 @@ export function ExternalLinkConfirmDialog({
     }
     const openExternal = window.desktop?.openExternalUrl;
     if (typeof openExternal !== "function") {
-      onClose();
+      setBlockedError("当前环境不支持直接打开外部网页，请复制链接访问。");
       return;
     }
     openingRef.current = true;

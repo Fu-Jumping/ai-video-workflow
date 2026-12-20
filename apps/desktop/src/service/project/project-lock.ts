@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { open, readdir, readFile, rm, rmdir } from "node:fs/promises";
+import { open, readdir, readFile, rename, rm, rmdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -213,20 +213,68 @@ export async function acquireProjectLock(
         if (options?.takeoverStaleLock !== true) {
           return { ok: false, status: "stale-lock", holder: existing.record };
         }
-        // 接管失效锁：先原位原子改写再复核 instanceId 归属，防止跨进程抢写互相覆盖。
-        currentRecord = makeRecord();
-        await atomicWriteFile(lockFilePath, `${JSON.stringify(currentRecord, null, 2)}\n`, {
-          allowedRoot: avwDir,
-        });
-        const verify = await readExistingLock(lockFilePath);
-        if (verify.record?.instanceId !== instanceId) {
-          return {
-            ok: false,
-            status: "active-lock",
-            holder: verify.record,
-          };
+        // 接管失效锁：使用独占抢占文件（wx）+ 唯一改名核验，避免并发接管者误删他人活跃 claim 或锁。
+        const takeoverClaimPath = `${lockFilePath}.takeover`;
+        const claimRecord = makeRecord();
+        let ownsClaim = await writeExclusiveNewLock(takeoverClaimPath, claimRecord);
+        if (!ownsClaim) {
+          const claimExisting = await readExistingLock(takeoverClaimPath);
+          const claimActive = isLockActive(claimExisting.record, hostname, now(), staleMs, isPidAlive);
+          if (claimActive) {
+            return { ok: false, status: "active-lock", holder: claimExisting.record };
+          }
+          const quarantinedClaim = `${takeoverClaimPath}.stale-${claimRecord.instanceId}`;
+          const movedClaim = await rename(takeoverClaimPath, quarantinedClaim).then(() => true, () => false);
+          if (movedClaim) {
+            const movedRecord = await readExistingLock(quarantinedClaim);
+            const activeClaim = movedRecord.exists && isLockActive(movedRecord.record, hostname, now(), staleMs, isPidAlive);
+            if (activeClaim && movedRecord.record) {
+              // 抢到的是竞争者刚写入的活跃 claim，无覆写（wx）归还并清理临时隔离文件。
+              await writeExclusiveNewLock(takeoverClaimPath, movedRecord.record).catch(() => undefined);
+              await rm(quarantinedClaim, { force: true }).catch(() => undefined);
+              return { ok: false, status: "active-lock", holder: movedRecord.record };
+            }
+            await rm(quarantinedClaim, { force: true }).catch(() => undefined);
+          }
+          ownsClaim = await writeExclusiveNewLock(takeoverClaimPath, claimRecord);
+          if (!ownsClaim) {
+            return { ok: false, status: "active-lock", holder: existing.record };
+          }
         }
-        created = true;
+        try {
+          const latest = await readExistingLock(lockFilePath);
+          if (latest.exists && isLockActive(latest.record, hostname, now(), staleMs, isPidAlive)) {
+            return { ok: false, status: "active-lock", holder: latest.record };
+          }
+          if (latest.exists) {
+            if (latest.record?.instanceId !== existing.record?.instanceId) {
+              return { ok: false, status: "active-lock", holder: latest.record };
+            }
+            const quarantinedLock = `${lockFilePath}.expired-${claimRecord.instanceId}`;
+            const movedLock = await rename(lockFilePath, quarantinedLock).then(() => true, () => false);
+            if (movedLock) {
+              const movedLockRecord = await readExistingLock(quarantinedLock);
+              const activeMoved = movedLockRecord.exists && isLockActive(movedLockRecord.record, hostname, now(), staleMs, isPidAlive);
+              if (activeMoved && movedLockRecord.record) {
+                await writeExclusiveNewLock(lockFilePath, movedLockRecord.record).catch(() => undefined);
+                await rm(quarantinedLock, { force: true }).catch(() => undefined);
+                return { ok: false, status: "active-lock", holder: movedLockRecord.record };
+              }
+              await rm(quarantinedLock, { force: true }).catch(() => undefined);
+            }
+          }
+          currentRecord = makeRecord();
+          created = await writeExclusiveNewLock(lockFilePath, currentRecord);
+          if (!created) {
+            const winner = await readExistingLock(lockFilePath);
+            return { ok: false, status: "active-lock", holder: winner.record };
+          }
+        } finally {
+          const claimNow = await readExistingLock(takeoverClaimPath);
+          if (claimNow.exists && claimNow.record?.instanceId === claimRecord.instanceId) {
+            await rm(takeoverClaimPath, { force: true }).catch(() => undefined);
+          }
+        }
       }
     }
 

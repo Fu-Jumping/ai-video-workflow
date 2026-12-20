@@ -591,7 +591,7 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     }
     try {
       const root = source.snapshot.projectRoot;
-      const store = createFileProposalStore(root);
+      const store = session.proposalStore ?? createFileProposalStore(root);
       const targets = [];
       for (const candidate of parsed.data.targets) {
         const content = await readSafeFormalDocumentContent(root, candidate.relPath);

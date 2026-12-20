@@ -60,7 +60,7 @@ async function readStoreUnsafe(projectRoot: string): Promise<ReadStoreResult> {
   }
   try {
     const parsed = JSON.parse(rawBytes.toString("utf8")) as Partial<ContinuationsStoreFile>;
-    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.batches)) {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.batches)) {
       console.warn("[batch-continuations] 文件结构不合法，已回退为空列表。");
       return {
         store: { version: 1, batches: [], updatedAt: new Date().toISOString() },
@@ -68,10 +68,21 @@ async function readStoreUnsafe(projectRoot: string): Promise<ReadStoreResult> {
         rawBytes,
       };
     }
+    const validStatuses = new Set<string>(["active", "paused", "completed", "cancelled"]);
+    const validBatches = parsed.batches.filter(
+      (item): item is ContinuationBatchRecord =>
+        item !== null
+        && typeof item === "object"
+        && typeof item.batchId === "string"
+        && item.batchId.length > 0
+        && Array.isArray(item.enqueuedTaskIds)
+        && Array.isArray(item.remainingItems)
+        && validStatuses.has(item.status),
+    );
     return {
       store: {
         version: 1,
-        batches: parsed.batches.filter((item): item is ContinuationBatchRecord => typeof item?.batchId === "string"),
+        batches: validBatches,
         updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
       },
       corrupt: false,

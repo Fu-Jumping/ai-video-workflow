@@ -30,7 +30,7 @@ export function sessionLogFilePath(projectRoot: string): string {
 }
 
 /** 疑似密钥的键名（大小写不敏感；命中即脱敏）。 */
-const SENSITIVE_KEY_PATTERN = /(token|secret|pass(?:word)?|api[-_]?key|authorization|credential|cookie)/iu;
+const SENSITIVE_KEY_PATTERN = /(token|secret|pass(?:word|wd)?|api[-_]?key|access[-_]?key|private[-_]?key|signing[-_]?key|authorization|credential|cookie|useruuid|webid)/iu;
 
 /** 脱敏占位符（只说明「此处有值且被隐去」，不保留任何原值信息）。 */
 export const REDACTED_PLACEHOLDER = "[REDACTED]";

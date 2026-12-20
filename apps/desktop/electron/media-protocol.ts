@@ -17,6 +17,7 @@ export const ALLOWED_MEDIA_MIME_TYPES: Readonly<Record<string, string>> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
+  ".avif": "image/avif",
   ".gif": "image/gif",
   ".bmp": "image/bmp",
   ".mp4": "video/mp4",

@@ -164,6 +164,11 @@ describe("R3 CLI hardening regressions", () => {
     expect(discoverJianyingDir()).toBe(verDir);
 
     const projectRoot = await createBasicContentProject();
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n");
+    await fs.outputFile(
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
+      "# 镜头组-001 镜头组总览\n"
+    );
     const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
     await fs.outputFile(
       path.join(shotDir, "00_镜头-001.md"),
@@ -724,6 +729,11 @@ describe("R3 CLI hardening regressions", () => {
 
   test("P1-6: roughcut table parser keeps rows containing ---, detects 01_粗剪顺序说明.md conflict, and propagates issues", async () => {
     const projectRoot = await createBasicContentProject();
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001 场总览\n");
+    await fs.outputFile(
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
+      "# 镜头组-001 镜头组总览\n"
+    );
     const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
     await fs.outputFile(
       path.join(shotDir, "00_镜头-001.md"),
@@ -744,7 +754,27 @@ describe("R3 CLI hardening regressions", () => {
         renderManualBlock("视频提示词后段", "后段")
       ].join("\n")
     );
-    await fs.outputFile(path.join(shotDir, "分镜-01.md"), "# 分镜-01\n\n- **画面与动作**：动作。\n");
+    await fs.outputFile(
+      path.join(shotDir, "分镜-01.md"),
+      [
+        "# 分镜-01",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **画面与动作**：动作。",
+        "",
+        "## 二、关键帧",
+        "",
+        "本段没有单独关键帧。",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：动作。",
+        "```",
+        ""
+      ].join("\n")
+    );
 
     const customPlan = [
       "# 粗剪顺序表",

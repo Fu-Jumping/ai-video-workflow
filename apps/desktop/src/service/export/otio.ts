@@ -28,12 +28,18 @@ export function renderOtioTimeline(params: {
   clips: ExportPlanClip[];
   subtitles: ExportSubtitleCue[];
 }): string {
-  const { name, fps, aspectRatio, clips, subtitles } = params;
+  const { name, aspectRatio, clips, subtitles } = params;
+  const fps = Number.isFinite(params.fps) && params.fps > 0 ? params.fps : 25;
 
   const videoChildren = clips.map((clip) => {
-    const inFrame = Math.round(clip.trimStartSeconds * fps);
-    const durFrame = Math.max(1, Math.round(clip.effectiveSeconds * fps));
-    const sourceTotal = clip.sourceDurationSeconds ?? (clip.trimStartSeconds + clip.effectiveSeconds);
+    const trimStart = Number.isFinite(clip.trimStartSeconds) && clip.trimStartSeconds >= 0 ? clip.trimStartSeconds : 0;
+    const effSec = Number.isFinite(clip.effectiveSeconds) && clip.effectiveSeconds >= 0 ? clip.effectiveSeconds : 0;
+    const inFrame = Math.round(trimStart * fps);
+    const durFrame = Math.max(1, Math.round(effSec * fps));
+    const sourceTotal =
+      typeof clip.sourceDurationSeconds === "number" && Number.isFinite(clip.sourceDurationSeconds) && clip.sourceDurationSeconds >= 0
+        ? clip.sourceDurationSeconds
+        : trimStart + effSec;
     const availableFrames = Math.max(Math.round(sourceTotal * fps), inFrame + durFrame);
     const mediaReference = clip.packageMediaRelativePath !== null
       ? {

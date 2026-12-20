@@ -7,7 +7,17 @@ export interface NdjsonLineFeed {
   flush(): string[];
 }
 
-export function createNdjsonLineFeed(): NdjsonLineFeed {
+export const DEFAULT_MAX_NDJSON_BUFFER_CHARS = 8 * 1024 * 1024;
+
+export interface NdjsonLineFeedOptions {
+  maxBufferChars?: number;
+}
+
+export function createNdjsonLineFeed(options: NdjsonLineFeedOptions = {}): NdjsonLineFeed {
+  const maxBufferChars =
+    typeof options.maxBufferChars === "number" && Number.isFinite(options.maxBufferChars) && options.maxBufferChars > 0
+      ? Math.floor(options.maxBufferChars)
+      : DEFAULT_MAX_NDJSON_BUFFER_CHARS;
   let buffer = "";
   const takeLines = (includeTail: boolean): string[] => {
     const lines: string[] = [];
@@ -27,6 +37,10 @@ export function createNdjsonLineFeed(): NdjsonLineFeed {
   };
   return {
     push: (chunk: string) => {
+      if (buffer.length + chunk.length > maxBufferChars) {
+        buffer = "";
+        throw new Error(`NDJSON 行缓冲区超过上限（${maxBufferChars} 字符），已中止缓冲以防止内存溢出。`);
+      }
       buffer += chunk;
       return takeLines(false);
     },

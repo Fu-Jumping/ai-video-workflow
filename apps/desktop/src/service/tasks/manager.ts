@@ -892,6 +892,9 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
   }
 
   async function writeLine(id: string, patch: Partial<TaskRecordLine>): Promise<void> {
+    if (readWriteMode() === "readonly") {
+      throw new Error("当前处于只读保护模式，禁止写入任务记录。");
+    }
     const entry = index.get(id);
     if (entry === undefined) return;
     const last = entry.last;
@@ -2084,6 +2087,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
   }
 
   async function pauseStaleBatchTasks(reason = "上游分镜/设定/素材已变动，已暂停等待重新确认"): Promise<number> {
+    if (readWriteMode() === "readonly") return 0;
     let pausedCount = 0;
     for (const entry of index.values()) {
       if (entry.last.type !== "generation") continue;
@@ -2342,6 +2346,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     }
 
     // 在所有前置门禁通过后，同步锁定 (providerId, canvasId, draftNodeId)，防止并发/跨重启重复派发扣费。
+    let lockedDraftKey: string | null = null;
     if (draftNodeId.length > 0) {
       const draftLockKey = draftLockKeyOf(targetPlatform.platformId, effectiveCanvasId, draftNodeId);
       if (dispatchedDraftKeys.has(draftLockKey)) {
@@ -2354,6 +2359,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
         };
       }
       dispatchedDraftKeys.add(draftLockKey);
+      lockedDraftKey = draftLockKey;
     }
 
     const id = randomUUID();
@@ -2451,28 +2457,42 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     };
 
     // 持久化 batch 与 authorization 事实，确保重启后 validBinding() 校验通过并打通断点续传与归档恢复。
-    await facts.append({ kind: "batch", record: { snapshot, authorization } });
+    let entry: IndexEntry;
+    let taskPersisted = false;
+    try {
+      await facts.append({ kind: "batch", record: { snapshot, authorization } });
 
-    taskTargetPlatforms.set(id, targetPlatform.platformId);
-    const line: TaskRecordLine = {
-      at: nowIso,
-      id,
-      type: "generation",
-      state: "queued",
-      lifecycleState: "queued",
-      flags: [],
-      authorizedBy: authorization.authorizedBy,
-      generation: binding,
-      targetPlatform: targetPlatform.platformId,
-      idempotencyKey,
-      initiator: "creator",
-      stages: initialGenerationStages(),
-      progressHint: "扩展生成任务已授权并排队，等待执行。",
-    };
-    await persistTaskRecord(line);
-    const entry: IndexEntry = { firstAt: nowIso, last: line };
-    index.set(id, entry);
-    await facts.append({ kind: "ledger", row: taskLedgerRow(viewOf(entry), binding) });
+      taskTargetPlatforms.set(id, targetPlatform.platformId);
+      const line: TaskRecordLine = {
+        at: nowIso,
+        id,
+        type: "generation",
+        state: "queued",
+        lifecycleState: "queued",
+        flags: [],
+        authorizedBy: authorization.authorizedBy,
+        generation: binding,
+        targetPlatform: targetPlatform.platformId,
+        idempotencyKey,
+        initiator: "creator",
+        stages: initialGenerationStages(),
+        progressHint: "扩展生成任务已授权并排队，等待执行。",
+      };
+      await persistTaskRecord(line);
+      taskPersisted = true;
+      entry = { firstAt: nowIso, last: line };
+      index.set(id, entry);
+      await facts.append({ kind: "ledger", row: taskLedgerRow(viewOf(entry), binding) });
+    } catch (error: unknown) {
+      if (!taskPersisted) {
+        if (lockedDraftKey !== null) {
+          dispatchedDraftKeys.delete(lockedDraftKey);
+        }
+        taskTargetPlatforms.delete(id);
+        index.delete(id);
+      }
+      throw error;
+    }
 
     // 统一通过 scheduleGeneration 调度执行：复用 validBinding / verifyReferences、429/503/1303 限流退避、401 鉴权暂停与断点续传。
     scheduleGeneration(binding, authorization.authorizedBy, id);
@@ -2513,6 +2533,9 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     authorizeGenerationBatch,
 
     async triggerHealthCheck(): Promise<StructuredToolResult<TaskView>> {
+      if (readWriteMode() === "readonly") {
+        return { ok: false, error: { code: "write-mode-readonly", message: "当前处于只读保护模式，禁止发起体检任务。" } };
+      }
       if (closed) {
         return { ok: false, error: { code: "task-manager-closed", message: "项目会话正在关闭，已停止发起新任务。" } };
       }
@@ -2627,6 +2650,9 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     },
 
     async triggerExport(input: ExportInput = {}): Promise<StructuredToolResult<TaskView>> {
+      if (readWriteMode() === "readonly") {
+        return { ok: false, error: { code: "write-mode-readonly", message: "当前处于只读保护模式，禁止发起导出任务。" } };
+      }
       if (closed) {
         return { ok: false, error: { code: "task-manager-closed", message: "项目会话正在关闭，已停止发起新任务。" } };
       }
@@ -2701,6 +2727,9 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     },
 
     async clearTaskHistory(ids: string[]): Promise<StructuredToolResult<{ cleared: number }>> {
+      if (readWriteMode() === "readonly") {
+        return { ok: false, error: { code: "write-mode-readonly", message: "当前处于只读保护模式，禁止清理任务记录。" } };
+      }
       const uniqueIds = new Set(ids);
       const selected = [...uniqueIds].filter((id) => {
         const last = index.get(id)?.last;
@@ -2748,6 +2777,9 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     },
 
     async cancelTask(id: string): Promise<StructuredToolResult<TaskView>> {
+      if (readWriteMode() === "readonly") {
+        return { ok: false, error: { code: "write-mode-readonly", message: "当前处于只读保护模式，禁止取消或修改任务状态。" } };
+      }
       const entry = index.get(id);
       if (entry === undefined) {
         return { ok: false, error: { code: "task-not-found", message: `任务不存在：${id}` } };

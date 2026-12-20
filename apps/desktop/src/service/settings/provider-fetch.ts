@@ -1,7 +1,13 @@
 // B0-B —— 供应商请求统一安全门禁（SSRF 防护 / 协议策略 / 手动重定向拦截 / 2MB 响应体上限 / 错误脱敏）。
 // test-connection 与 chat-model-resolver 共用同一套 fetch 包装与端口登记表。
 
-import { validateProviderAddress, type ProviderAddressRejectionCode } from "./provider-address.js";
+import {
+  assertResolvedHostSafe,
+  classifyProviderHost,
+  validateProviderAddress,
+  type AssertResolvedHostSafeOptions,
+  type ProviderAddressRejectionCode,
+} from "./provider-address.js";
 
 export const MAX_PROVIDER_RESPONSE_BYTES = 2 * 1024 * 1024;
 
@@ -193,6 +199,8 @@ export interface ProviderFetchOptions {
   baseUrl?: string;
   timeoutMs?: number;
   allowInsecureLan?: boolean;
+  allowInsecureLocalHttp?: boolean;
+  lookupImpl?: AssertResolvedHostSafeOptions["lookupImpl"];
   maxResponseBytes?: number;
   fetchImpl?: typeof fetch;
 }
@@ -224,6 +232,22 @@ export function createProviderFetch(options: ProviderFetchOptions = {}): typeof 
     });
     if (boundBase !== null && target.origin !== boundBase.origin) {
       throw new ProviderFetchError("provider-request-refused", "请求地址超出已配置的服务商来源。");
+    }
+    if (!options.fetchImpl || options.lookupImpl !== undefined) {
+      const category = classifyProviderHost(target.hostname);
+      try {
+        await assertResolvedHostSafe(target.hostname, {
+          allowLan:
+            category === "lan" && (options.allowInsecureLan === true || target.protocol === "https:"),
+          allowLoopback: category === "loopback" && options.allowInsecureLocalHttp !== false,
+          ...(options.lookupImpl ? { lookupImpl: options.lookupImpl } : {}),
+        });
+      } catch (dnsError: unknown) {
+        throw new ProviderFetchError(
+          "forbidden-host",
+          dnsError instanceof Error ? dnsError.message : "目标域名解析校验未通过，已拒绝访问。",
+        );
+      }
     }
 
     const timeout = timeoutMs !== undefined ? AbortSignal.timeout(timeoutMs) : undefined;

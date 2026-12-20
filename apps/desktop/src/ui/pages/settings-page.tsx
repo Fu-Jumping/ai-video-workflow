@@ -154,6 +154,7 @@ function GenerationExtensionSettingsPane({
   const projectRootRef = useRef(projectRoot);
   projectRootRef.current = projectRoot;
   const prevProjectRootRef = useRef(projectRoot);
+  const libtvTestSeqRef = useRef(0);
   const dreaminaWaitSeqRef = useRef(0);
   const dreaminaAuthSeqRef = useRef(0);
   const dreaminaCanvasSeqRef = useRef(0);
@@ -162,15 +163,16 @@ function GenerationExtensionSettingsPane({
   const activeDreaminaDeviceCodeRef = useRef<string | null>(null);
   const cancelActiveDreaminaWait = useCallback(async (clearUi: boolean): Promise<void> => {
     dreaminaWaitSeqRef.current += 1;
+    dreaminaAuthStartBusyRef.current = false;
     const deviceCode = activeDreaminaDeviceCodeRef.current;
     activeDreaminaDeviceCodeRef.current = null;
-    if (deviceCode) {
-      await cancelDreaminaAuth({ deviceCode }).catch(() => undefined);
-    }
     if (clearUi && mountedRef.current) {
       setDreaminaAuthFlowBusy(false);
       setDreaminaChallenge(null);
       setDreaminaMessage({ tone: "info", text: "已取消等待即梦授权。" });
+    }
+    if (deviceCode) {
+      await cancelDreaminaAuth({ deviceCode }).catch(() => undefined);
     }
   }, []);
 
@@ -178,6 +180,9 @@ function GenerationExtensionSettingsPane({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      dreaminaWaitSeqRef.current += 1;
+      libtvTestSeqRef.current += 1;
+      dreaminaAuthStartBusyRef.current = false;
       const pendingDeviceCode = activeDreaminaDeviceCodeRef.current;
       activeDreaminaDeviceCodeRef.current = null;
       if (pendingDeviceCode) {
@@ -188,12 +193,14 @@ function GenerationExtensionSettingsPane({
 
   useEffect(() => {
     if (!ext.enabled || ext.provider !== "libtv") {
+      libtvTestSeqRef.current += 1;
+      setLibtvTestBusy(false);
       setLibtvTokenInput("");
       setLibtvMessage(null);
       setLibtvTestResult(null);
     }
     if (!ext.enabled || ext.provider !== "dreamina") {
-      if (activeDreaminaDeviceCodeRef.current) {
+      if (activeDreaminaDeviceCodeRef.current || dreaminaAuthStartBusyRef.current) {
         void cancelActiveDreaminaWait(true);
       }
     }
@@ -294,10 +301,12 @@ function GenerationExtensionSettingsPane({
 
   const handleToggleEnabled = async (nextEnabled: boolean): Promise<void> => {
     if (!nextEnabled) {
+      libtvTestSeqRef.current += 1;
+      setLibtvTestBusy(false);
       setLibtvTokenInput("");
       setLibtvMessage(null);
       setLibtvTestResult(null);
-      if (activeDreaminaDeviceCodeRef.current || dreaminaAuthFlowBusy) {
+      if (activeDreaminaDeviceCodeRef.current || dreaminaAuthStartBusyRef.current || dreaminaAuthFlowBusy) {
         void cancelActiveDreaminaWait(true);
       }
     }
@@ -312,11 +321,13 @@ function GenerationExtensionSettingsPane({
   const handleSelectProvider = async (nextProvider: GenerationPlatformId): Promise<void> => {
     if (ext.provider === nextProvider) return;
     if (nextProvider !== "libtv") {
+      libtvTestSeqRef.current += 1;
+      setLibtvTestBusy(false);
       setLibtvTokenInput("");
       setLibtvMessage(null);
       setLibtvTestResult(null);
     }
-    if (nextProvider !== "dreamina" && (activeDreaminaDeviceCodeRef.current || dreaminaAuthFlowBusy)) {
+    if (nextProvider !== "dreamina" && (activeDreaminaDeviceCodeRef.current || dreaminaAuthStartBusyRef.current || dreaminaAuthFlowBusy)) {
       void cancelActiveDreaminaWait(true);
     }
     setSavingToggle(true);
@@ -481,6 +492,9 @@ function GenerationExtensionSettingsPane({
       setLibtvMessage({ tone: "warn", text: "请输入 UserToken" });
       return;
     }
+    libtvTestSeqRef.current += 1;
+    setLibtvTestBusy(false);
+    setLibtvTestResult(null);
     setLibtvBusy(true);
     setLibtvMessage(null);
     try {
@@ -541,6 +555,9 @@ function GenerationExtensionSettingsPane({
   };
 
   const handleClearLibTvCredentials = async (): Promise<void> => {
+    libtvTestSeqRef.current += 1;
+    setLibtvTestBusy(false);
+    setLibtvTestResult(null);
     setLibtvBusy(true);
     setLibtvMessage(null);
     try {
@@ -561,6 +578,7 @@ function GenerationExtensionSettingsPane({
   };
 
   const handleTestLibTvConnection = async (): Promise<void> => {
+    const seq = ++libtvTestSeqRef.current;
     setLibtvTestBusy(true);
     setLibtvTestResult(null);
     try {
@@ -575,16 +593,16 @@ function GenerationExtensionSettingsPane({
         ...(trimmedCanvasUrl ? { canvasBaseUrl: trimmedCanvasUrl } : {}),
         ...(trimmedToken ? { usertoken: trimmedToken } : {}),
       });
-      if (mountedRef.current) setLibtvTestResult(result);
+      if (mountedRef.current && seq === libtvTestSeqRef.current) setLibtvTestResult(result);
     } catch (cause: unknown) {
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === libtvTestSeqRef.current) {
         setLibtvTestResult({
           ok: false,
           message: `连接测试未能完成：${toMessage(cause)}`,
         });
       }
     } finally {
-      if (mountedRef.current) setLibtvTestBusy(false);
+      if (mountedRef.current && seq === libtvTestSeqRef.current) setLibtvTestBusy(false);
     }
   };
 
@@ -1270,7 +1288,7 @@ export function ExternalRefsSettingsPane({ projectKey }: { projectKey: string | 
                   <button
                     type="button"
                     className="settings-btn"
-                    disabled={busyId === item.id}
+                    disabled={busyId !== null}
                     onClick={() => {
                       if (!projectKeyRef.current || refActionBusyRef.current !== null) return;
                       const startedKey = projectKeyRef.current;
@@ -1304,7 +1322,7 @@ export function ExternalRefsSettingsPane({ projectKey }: { projectKey: string | 
                 <button
                   type="button"
                   className="settings-btn settings-btn--ghost"
-                  disabled={busyId === item.id}
+                  disabled={busyId !== null}
                   onClick={() => {
                     if (!projectKeyRef.current || refActionBusyRef.current !== null) return;
                     const startedKey = projectKeyRef.current;

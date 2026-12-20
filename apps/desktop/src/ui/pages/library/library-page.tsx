@@ -817,6 +817,7 @@ export function LibraryPage() {
           <button
             type="button"
             data-testid="library-ingest-select-dir"
+            disabled={isReadOnly || busyAction}
             title="选择本地目录"
             onClick={() => {
               const startedRoot = rootRef.current;
@@ -883,6 +884,7 @@ export function LibraryPage() {
           <button
             type="button"
             data-testid="library-select-relink-dir"
+            disabled={isReadOnly || busyAction}
             title="选择本地目录"
             onClick={() => {
               const startedRoot = rootRef.current;

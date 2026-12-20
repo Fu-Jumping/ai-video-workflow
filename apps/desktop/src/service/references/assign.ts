@@ -2,7 +2,7 @@
 // - 设为定妆（Step 2）：0 额度免二审直接写入 accepted+selected（锁定 sha256 与 POSIX 相对路径）；
 // - 设为关键帧（Step 4）：0 额度直接写入关键帧 MediaRecord accepted+selected；
 // - 挂载到镜头参考槽位（Step 5 / 自由创作台）：绑定 mountedSha256 快照隔离。
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildContentTree } from "ai-video-workflow/lib/content-tree";
 import {
@@ -128,7 +128,14 @@ export async function assignReferenceToTarget(
   }
 
   if (input.targetType === "keyframe") {
+    const info = await lstat(present.absolutePath).catch(() => null);
+    if (!info || !info.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size > 32 * 1024 * 1024) {
+      return { ok: false, code: "reference-too-large", message: "所选参考图为空、不是常规文件或超过 32MB 上限。" };
+    }
     const imageBytes = await readFile(present.absolutePath);
+    if (imageBytes.length <= 0 || imageBytes.length > 32 * 1024 * 1024) {
+      return { ok: false, code: "reference-too-large", message: "所选参考图为空或超过 32MB 上限。" };
+    }
     const format = detectImageContainer(imageBytes);
     if (format === null) {
       return { ok: false, code: "invalid-media-format", message: "关键帧参考必须是合法的 PNG、JPEG 或 WEBP 图片。" };
@@ -144,8 +151,14 @@ export async function assignReferenceToTarget(
 
     const adoptedInfo = await withProjectWriteLock(projectRoot, async () => {
       const previous = await readMediaRecord(projectRoot, identity);
-      const tree = await buildContentTree(projectRoot).catch(() => null);
+      const tree = await buildContentTree(projectRoot).catch((error: unknown) => {
+        console.warn("[assign] buildContentTree failed:", error);
+        return null;
+      });
       const shot = tree?.shots.find((entry) => canonicalMediaObjectId(entry.shotId) === canonicalShot);
+      if (tree === null) {
+        throw new Error("无法解析项目分镜目录树，已阻止静默写入兜底目录。");
+      }
       const targetDirRel =
         shot && shot.sceneDirectoryName && shot.groupDirectoryName && shot.directoryName
           ? deriveProcessMediaDirectory({

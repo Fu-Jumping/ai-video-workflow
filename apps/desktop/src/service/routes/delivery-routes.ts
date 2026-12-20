@@ -6,11 +6,13 @@ import { buildContentTree, sceneIdFromDirectory, shotIdFromDirectory } from "ai-
 import { extractEdlEntries, step6EdlRelPath } from "ai-video-workflow/lib/jianying-edl";
 import { DEFAULT_IMAGE_MODEL_KEY } from "ai-video-workflow/lib/libtv/model-catalog";
 import { estimateGenerationCredits } from "ai-video-workflow/lib/libtv/model-pricing";
+import { resolveSafeProjectRelativePath } from "ai-video-workflow/lib/media-records";
 import { effectiveRoughCutEnabled, readProjectConfig } from "ai-video-workflow/lib/project-config";
 import type { EdlEntry } from "ai-video-workflow/lib/types";
 import { avwDirPath, resolveAvwSafePath } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
+import { verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
 import { mediaReviewInputSchema } from "../project/media-review.js";
 import { mediaSelectInputSchema } from "../project/media-select.js";
 import {
@@ -478,8 +480,11 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
     let edlMarkdown = "";
     let edlFileExists = false;
     try {
-      edlMarkdown = await readFile(edlAbsPath, "utf8");
-      edlFileExists = true;
+      const edlCheck = await verifyNoSymlinkInsideRoot(projectRoot, edlAbsPath, { expect: "file" });
+      if (edlCheck.ok && edlCheck.realPath !== undefined) {
+        edlMarkdown = await readFile(edlCheck.realPath, "utf8");
+        edlFileExists = true;
+      }
     } catch {
       edlFileExists = false;
     }
@@ -548,6 +553,9 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
         updatedAt: stored.updatedAt || null,
         totalCount: items.length,
         checkedCount: items.filter((item) => item.checked).length,
+        ...(storedState.status === "corrupt"
+          ? { warning: "剪映核对清单状态文件已损坏，本次按未勾选状态读取；下次勾选将先备份损坏文件后重建。" }
+          : {}),
         items,
       },
     });
@@ -582,11 +590,15 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
     const updated = await withProjectWriteLock(projectRoot, async () => {
       const currentState = await readEdlChecklistStore(projectRoot);
       const filePath = resolveAvwSafePath(projectRoot, EDL_CHECKLIST_FILE_NAME);
+      let corruptWarning: string | undefined;
       if (currentState.status === "corrupt") {
         const corruptBytes = await readFile(filePath).catch(() => null);
         if (corruptBytes !== null) {
           const backupPath = `${filePath}.corrupt-${Date.now()}.bak`;
           await atomicWriteFile(backupPath, corruptBytes, { allowedRoot: avwDirPath(projectRoot) });
+          corruptWarning = `原剪映清单状态文件已损坏，已备份至 ${path.basename(backupPath)} 并重建。`;
+        } else {
+          corruptWarning = "原剪映清单状态文件已损坏，已重建。";
         }
       }
       const next: EdlChecklistStored = {
@@ -598,14 +610,15 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
         },
       };
       await atomicWriteFile(filePath, `${JSON.stringify(next, null, 2)}\n`, { allowedRoot: projectRoot });
-      return next;
+      return { next, corruptWarning };
     });
     writeJson(res, 200, {
       ok: true,
       data: {
         itemId: parsed.data.itemId,
         checked: parsed.data.checked,
-        updatedAt: updated.updatedAt,
+        updatedAt: updated.next.updatedAt,
+        ...(updated.corruptWarning !== undefined ? { warning: updated.corruptWarning } : {}),
       },
     });
     return true;
@@ -913,7 +926,8 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
       });
       return true;
     }
-    const ext = dims.format === "jpeg" ? ".jpg" : dims.format === "webp" ? ".webp" : ".png";
+    const coverFormat = dims.format;
+    const ext = coverFormat === "jpeg" ? ".jpg" : coverFormat === "webp" ? ".webp" : ".png";
     const safeStem = path.basename(originalName, path.extname(originalName))
       .replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]+/gu, "_")
       .replace(/^_+|_+$/gu, "")
@@ -921,9 +935,17 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
     const outFileName = `master-${safeStem}-${Date.now().toString(36)}${ext}`;
     const coverRelDir = path.posix.join(PUBLISH_DIR_NAME, COVER_ASSETS_DIR_NAME);
     const coverAbsDir = path.join(projectRoot, PUBLISH_DIR_NAME, COVER_ASSETS_DIR_NAME);
+    const coverDirCheck = await verifyNoSymlinkInsideRoot(projectRoot, coverAbsDir, { allowMissing: true, expect: "dir" });
+    if (!coverDirCheck.ok) {
+      writeInvalidInput(res, "发布封面目录包含符号链接或越界，已拒绝写入。");
+      return true;
+    }
     const masterCoverRelPath = path.posix.join(coverRelDir, outFileName);
     await withProjectWriteLock(projectRoot, async () => {
-      await atomicWriteFile(path.join(coverAbsDir, outFileName), rawBytes, { allowedRoot: coverAbsDir });
+      await atomicWriteFile(path.join(coverAbsDir, outFileName), rawBytes, {
+        allowedRoot: projectRoot,
+        mediaKind: coverFormat,
+      });
     });
     writeJson(res, 200, {
       ok: true,
@@ -965,6 +987,20 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
         error: {
           code: "cover-dreamina-quote-required",
           message: "当前已启用即梦（Dreamina）生成平台，禁止降级为本地模拟封面；请先通过即梦报价确认弹窗（报价并确认积分上限）后再生成主封面。",
+        },
+      });
+      return true;
+    }
+    if (
+      extPlatformStatus?.extensionEnabled === true
+      && extPlatformStatus.activePlatform === "libtv"
+      && !extPlatformStatus.libtvReady
+    ) {
+      writeJson(res, 200, {
+        ok: false,
+        error: {
+          code: "generation-platform-not-ready",
+          message: "当前已启用 LibTV 生成平台，但尚未就绪（请先完善凭据与接口地址），已禁止降级为本地模拟封面。",
         },
       });
       return true;
@@ -1078,9 +1114,15 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
           return true;
         }
         const coverAbsDir = path.join(projectRoot, PUBLISH_DIR_NAME, COVER_ASSETS_DIR_NAME);
-        const entries = await readdir(coverAbsDir).catch(() => []);
+        const dirCheck = await verifyNoSymlinkInsideRoot(projectRoot, coverAbsDir, { expect: "dir" });
+        const entries = dirCheck.ok ? await readdir(coverAbsDir).catch(() => []) : [];
         const matched = entries
-          .filter((name) => name.includes(objectId) && /\.(?:png|jpg|jpeg|webp)$/iu.test(name))
+          .filter(
+            (name) =>
+              !name.startsWith(".")
+              && (name.startsWith(`${objectId}_`) || name.startsWith(`${objectId}-`) || name.startsWith(`${objectId}.`))
+              && /\.(?:png|jpg|jpeg|webp)$/iu.test(name),
+          )
           .sort()
           .at(-1);
         const resultData = settledTask.result.data as { outputRelativePath?: string; relativePath?: string } | undefined;
@@ -1095,7 +1137,23 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
           });
           return true;
         }
-        const rawBytes = await readFile(path.join(projectRoot, outputRelPath));
+        const safeOutputAbs = resolveSafeProjectRelativePath(projectRoot, outputRelPath);
+        if (safeOutputAbs === null) {
+          writeJson(res, 200, {
+            ok: false,
+            error: { code: "cover-crop-path-escaped", message: "生成的主封面路径越界，已拒绝读取。" },
+          });
+          return true;
+        }
+        const outCheck = await verifyNoSymlinkInsideRoot(projectRoot, safeOutputAbs, { expect: "file" });
+        if (!outCheck.ok || outCheck.realPath === undefined) {
+          writeJson(res, 200, {
+            ok: false,
+            error: { code: "cover-crop-path-escaped", message: "生成的主封面文件不存在或为符号链接，已拒绝读取。" },
+          });
+          return true;
+        }
+        const rawBytes = await readFile(outCheck.realPath);
         const dims = parseImageDimensions(rawBytes);
         writeJson(res, 200, {
           ok: true,

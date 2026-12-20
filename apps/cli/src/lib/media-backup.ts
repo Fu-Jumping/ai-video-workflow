@@ -10,10 +10,12 @@
  * - 不联网、不调用任何平台、不消耗生成额度。
  */
 
+import { randomUUID } from "node:crypto";
 import fs from "fs-extra";
 import path from "node:path";
 
 import { CONTENT_ROOT_DIRECTORY } from "./constants.js";
+import { writeTextAtomic } from "./fs-utils.js";
 import {
   assetLibraryDirectory,
   describeMediaFile,
@@ -79,11 +81,12 @@ export const backupCredentialNamePatterns: readonly RegExp[] = [
 ];
 
 export function isBackupExcludedSegment(segment: string): boolean {
-  if (backupExcludedDirectoryNames.includes(segment)) return true;
+  const lower = segment.toLowerCase();
+  if (backupExcludedDirectoryNames.includes(lower)) return true;
   return backupCredentialNamePatterns.some((pattern) => pattern.test(segment));
 }
 
-/** 相对路径里任何一段命中排除规则，或命中 .avw/cache，整条路径都不进备份。 */
+/** 相对路径里任何一段命中排除规则，或命中任意层级的 .avw/cache（忽略大小写），整条路径都不进备份。 */
 export function isBackupExcludedRelativePath(relativePath: string): boolean {
   const segments = relativePath
     .split(/[\\/]+/u)
@@ -91,8 +94,12 @@ export function isBackupExcludedRelativePath(relativePath: string): boolean {
   if (segments.some(isBackupExcludedSegment)) {
     return true;
   }
-  const avwIndex = segments.indexOf(".avw");
-  if (avwIndex !== -1 && segments[avwIndex + 1] === "cache") {
+  if (
+    segments.some(
+      (segment, index) =>
+        segment.toLowerCase() === ".avw" && segments[index + 1]?.toLowerCase() === "cache"
+    )
+  ) {
     return true;
   }
   return false;
@@ -118,6 +125,28 @@ function isInsideDirectory(child: string, parent: string): boolean {
   return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
+async function resolveRealForOverlapCheck(targetPath: string): Promise<string> {
+  let cursor = path.resolve(targetPath);
+  const trailing: string[] = [];
+  while (true) {
+    try {
+      const realAncestor = await fs.realpath(cursor);
+      return trailing.length > 0 ? path.join(realAncestor, ...trailing.reverse()) : realAncestor;
+    } catch (err: unknown) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        throw err;
+      }
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
+        return path.resolve(targetPath);
+      }
+      trailing.push(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
 const BACKUP_DRIVE_PREFIX_RE = /^[A-Za-z]:/u;
 
 /** 严格校验备份清单中的相对路径，拒绝 `..`、`.`、绝对路径、盘符、UNC 与控制字符（防 Zip-Slip）。 */
@@ -134,7 +163,11 @@ export function sanitizeBackupRelativePath(rawRelativePath: string): string | nu
   }
   const normalized = trimmed.replace(/\\/gu, "/");
   const segments = normalized.split("/");
-  if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
+  if (
+    segments.some(
+      (segment) => segment.length === 0 || segment === "." || segment === ".." || segment.includes(":")
+    )
+  ) {
     return null;
   }
   return segments.join("/");
@@ -322,10 +355,14 @@ function manifestText(source: Record<string, unknown>, key: string): string | un
 
 function manifestNumber(source: Record<string, unknown>, key: string): number | undefined {
   const value = source[key];
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.trim()) {
-    const parsed = Number.parseInt(value, 10);
-    if (Number.isFinite(parsed)) return parsed;
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) ? value : undefined;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!/^\d+$/u.test(trimmed)) return undefined;
+    const parsed = Number.parseInt(trimmed, 10);
+    return Number.isSafeInteger(parsed) ? parsed : undefined;
   }
   return undefined;
 }
@@ -341,9 +378,17 @@ export function parseBackupManifest(text: string): MediaBackupManifest | undefin
   const record = data as Record<string, unknown>;
   if (manifestText(record, "备份格式") !== backupFormatId) return undefined;
 
+  let schemaVersion = backupManifestSchemaVersion;
+  if ("清单版本" in record && record["清单版本"] !== undefined) {
+    const parsedVersion = manifestNumber(record, "清单版本");
+    if (parsedVersion !== backupManifestSchemaVersion) return undefined;
+    schemaVersion = parsedVersion;
+  }
+
   if (!Array.isArray(record["文件"])) return undefined;
   const rawFiles = record["文件"];
   const entries: BackupScanEntry[] = [];
+  const seenPaths = new Set<string>();
   for (const item of rawFiles) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
     const file = item as Record<string, unknown>;
@@ -358,6 +403,11 @@ export function parseBackupManifest(text: string): MediaBackupManifest | undefin
       // 任何非法相对路径（.. / 盘符 / UNC / 绝对路径）直接判定整份备份清单无效，防止静默跳过
       return undefined;
     }
+    const dedupKey = process.platform === "win32" ? safeRelativePath.toLowerCase() : safeRelativePath;
+    if (seenPaths.has(dedupKey)) {
+      return undefined;
+    }
+    seenPaths.add(dedupKey);
     entries.push({ relativePath: safeRelativePath, bytes, sha256 });
   }
 
@@ -367,12 +417,19 @@ export function parseBackupManifest(text: string): MediaBackupManifest | undefin
     if (typeof item === "string" && item.trim()) excluded.push(item.trim());
   }
 
-  const totalBytes =
-    manifestNumber(record, "总字节") ?? entries.reduce((sum, entry) => sum + entry.bytes, 0);
+  const computedTotalBytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
+  let totalBytes = computedTotalBytes;
+  if ("总字节" in record && record["总字节"] !== undefined) {
+    const parsedTotal = manifestNumber(record, "总字节");
+    if (parsedTotal === undefined || parsedTotal !== computedTotalBytes) {
+      return undefined;
+    }
+    totalBytes = parsedTotal;
+  }
 
   return {
     format: backupFormatId,
-    schemaVersion: manifestNumber(record, "清单版本") ?? backupManifestSchemaVersion,
+    schemaVersion,
     createdAt: manifestText(record, "生成时间") ?? "",
     sourceProjectRoot: manifestText(record, "源项目目录") ?? "",
     entries,
@@ -383,7 +440,11 @@ export function parseBackupManifest(text: string): MediaBackupManifest | undefin
 
 export async function readBackupManifest(backupRoot: string): Promise<MediaBackupManifest | undefined> {
   const manifestPath = path.join(backupRoot, backupManifestFileName);
-  if (!(await fs.pathExists(manifestPath))) return undefined;
+  const stat = await fs.lstat(manifestPath).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) return undefined;
   return parseBackupManifest(await fs.readFile(manifestPath, "utf8"));
 }
 
@@ -416,7 +477,14 @@ export async function createMediaBackup(
   if (!(await fs.pathExists(sourceRoot))) {
     throw new Error("源项目目录不存在：" + sourceRoot);
   }
-  if (isInsideDirectory(targetRoot, sourceRoot) || isInsideDirectory(sourceRoot, targetRoot)) {
+  const realSourceRoot = await resolveRealForOverlapCheck(sourceRoot);
+  const realTargetRoot = await resolveRealForOverlapCheck(targetRoot);
+  if (
+    isInsideDirectory(targetRoot, sourceRoot) ||
+    isInsideDirectory(sourceRoot, targetRoot) ||
+    isInsideDirectory(realTargetRoot, realSourceRoot) ||
+    isInsideDirectory(realSourceRoot, realTargetRoot)
+  ) {
     throw new Error("备份目录不能放在源项目目录里，也不能包含源项目目录：" + targetRoot);
   }
 
@@ -436,7 +504,10 @@ export async function createMediaBackup(
     if (!source) {
       throw new Error(`拒绝备份越界或符号链接条目：${entry.relativePath}`);
     }
-    const destination = path.join(targetRoot, entry.relativePath);
+    const destination = await resolveSafeBackupFilePath(targetRoot, entry.relativePath);
+    if (!destination) {
+      throw new Error(`拒绝写入越界或符号链接备份目标：${entry.relativePath}`);
+    }
     await fs.ensureDir(path.dirname(destination));
     await fs.copyFile(source, destination);
   }
@@ -570,9 +641,11 @@ export async function verifyBackup(backupRoot: string): Promise<BackupVerificati
     }
   }
 
-  const manifestPaths = new Set(manifest.entries.map((entry) => entry.relativePath));
+  const manifestKey = (rel: string): string => (process.platform === "win32" ? rel.toLowerCase() : rel);
+  const manifestPaths = new Set(manifest.entries.map((entry) => manifestKey(entry.relativePath)));
+  const manifestFileKey = manifestKey(backupManifestFileName);
   const extraFiles = (await collectRelativeFiles(root)).filter(
-    (relativePath) => relativePath !== backupManifestFileName && !manifestPaths.has(relativePath)
+    (relativePath) => manifestKey(relativePath) !== manifestFileKey && !manifestPaths.has(manifestKey(relativePath))
   );
 
   for (const issue of issues) {
@@ -642,7 +715,14 @@ export async function restoreMediaBackup(
   const allowOverwrite = options.allowOverwrite === true;
   const rewriteReferences = options.rewriteReferences !== false;
 
-  if (isInsideDirectory(destinationRoot, sourceRoot) || isInsideDirectory(sourceRoot, destinationRoot)) {
+  const realSourceRoot = await resolveRealForOverlapCheck(sourceRoot);
+  const realDestinationRoot = await resolveRealForOverlapCheck(destinationRoot);
+  if (
+    isInsideDirectory(destinationRoot, sourceRoot) ||
+    isInsideDirectory(sourceRoot, destinationRoot) ||
+    isInsideDirectory(realDestinationRoot, realSourceRoot) ||
+    isInsideDirectory(realSourceRoot, realDestinationRoot)
+  ) {
     throw new Error("还原目标目录不能与备份目录相同或互相包含：" + destinationRoot);
   }
 
@@ -686,17 +766,42 @@ export async function restoreMediaBackup(
       }
     }
     await fs.ensureDir(path.dirname(destination));
-    await fs.copyFile(source, destination);
-    const verifiedCopy = await describeMediaFile(destination);
-    if (!verifiedCopy || verifiedCopy.sha256 !== entry.sha256) {
-      await fs.remove(destination).catch(() => {});
-      throw new Error(`还原文件指纹校验失败：${entry.relativePath}`);
+    const tempDestination = path.join(
+      path.dirname(destination),
+      `.${path.basename(destination)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
+    );
+    try {
+      await fs.copyFile(source, tempDestination);
+      const verifiedCopy = await describeMediaFile(tempDestination);
+      if (!verifiedCopy || verifiedCopy.bytes !== entry.bytes || verifiedCopy.sha256 !== entry.sha256) {
+        throw new Error(`还原文件指纹校验失败：${entry.relativePath}`);
+      }
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        try {
+          await fs.rename(tempDestination, destination);
+          break;
+        } catch (renameErr: unknown) {
+          const code = (renameErr as NodeJS.ErrnoException | undefined)?.code;
+          if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 4) {
+            await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
+            continue;
+          }
+          throw renameErr;
+        }
+      }
+    } catch (error) {
+      await fs.unlink(tempDestination).catch(() => undefined);
+      throw error;
     }
     restored.push(entry.relativePath);
   }
 
   const rewrittenReferences = rewriteReferences
-    ? (await rewriteRestoredReferences(destinationRoot, [manifest.sourceProjectRoot], destinationRoot)).changed
+    ? (
+        await rewriteRestoredReferences(destinationRoot, [manifest.sourceProjectRoot], destinationRoot, {
+          ...(skippedExisting.length > 0 || !allowOverwrite ? { onlyRelativePaths: restored } : {})
+        })
+      ).changed
     : [];
 
   lines.push("还原文件：" + restored.length + " 个");
@@ -785,7 +890,8 @@ const referenceRewriteExtensions = new Set([".md", ".json", ".jsonl", ".yaml"]);
 export async function rewriteRestoredReferences(
   projectRoot: string,
   fromRoots: readonly string[],
-  toRoot: string = projectRoot
+  toRoot: string = projectRoot,
+  options: { onlyRelativePaths?: readonly string[] } = {}
 ): Promise<ReferenceRewriteResult> {
   const variants: Array<{ from: string; to: string; caseInsensitive: boolean }> = [];
   const seenFrom = new Set<string>();
@@ -814,24 +920,44 @@ export async function rewriteRestoredReferences(
     pushVariant(forwardFrom, forwardTo, windowsDrive);
   }
 
+  const allowedPaths = options.onlyRelativePaths
+    ? new Set(
+        options.onlyRelativePaths.map((rel) =>
+          process.platform === "win32" ? rel.replace(/\\/gu, "/").toLowerCase() : rel.replace(/\\/gu, "/")
+        )
+      )
+    : null;
   const scanned: string[] = [];
-  const rootConfig = path.join(projectRoot, projectConfigFileName);
-  if (await fs.pathExists(rootConfig)) {
-    scanned.push(projectConfigFileName);
+  const rootConfig = await resolveSafeBackupFilePath(projectRoot, projectConfigFileName);
+  if (rootConfig && (await fs.pathExists(rootConfig))) {
+    const configKey = process.platform === "win32" ? projectConfigFileName.toLowerCase() : projectConfigFileName;
+    if (!allowedPaths || allowedPaths.has(configKey)) {
+      scanned.push(projectConfigFileName);
+    }
   }
   for (const directory of referenceRewriteDirectories) {
     const absoluteDirectory = path.join(projectRoot, directory);
-    if (!(await fs.pathExists(absoluteDirectory))) continue;
+    const dirStat = await fs.lstat(absoluteDirectory).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      throw err;
+    });
+    if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
     for (const relativePath of await collectRelativeFiles(absoluteDirectory)) {
       const ext = path.extname(relativePath).toLowerCase();
       if (!referenceRewriteExtensions.has(ext)) continue;
-      scanned.push(directory + "/" + relativePath);
+      const fullRelPath = directory + "/" + relativePath;
+      const relKey = process.platform === "win32" ? fullRelPath.toLowerCase() : fullRelPath;
+      if (allowedPaths && !allowedPaths.has(relKey)) continue;
+      scanned.push(fullRelPath);
     }
   }
 
   const changed: { relativePath: string; replacements: number }[] = [];
   for (const relativePath of scanned) {
-    const absolutePath = path.join(projectRoot, relativePath);
+    const absolutePath = await resolveSafeBackupFilePath(projectRoot, relativePath);
+    if (!absolutePath) continue;
+    const fileStat = await fs.lstat(absolutePath).catch(() => null);
+    if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) continue;
     const original = await fs.readFile(absolutePath, "utf8");
     let text = original;
     let replacements = 0;
@@ -841,7 +967,7 @@ export async function rewriteRestoredReferences(
       replacements += result.count;
     }
     if (replacements > 0 && text !== original) {
-      await fs.writeFile(absolutePath, text, "utf8");
+      await writeTextAtomic(absolutePath, text);
       changed.push({ relativePath, replacements });
     }
   }

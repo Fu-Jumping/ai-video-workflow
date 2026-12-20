@@ -186,6 +186,31 @@ let bridge: ShellBridge | null = null;
 let serviceChild: ServiceChildHandle | null = null;
 let safeStorageProxy: SafeStorageProxyHandle | null = null;
 let mainWindow: BrowserWindow | null = null;
+let allowedAppEntryUrls: string[] = [];
+
+function assertTrustedIpcSender(event: Electron.IpcMainInvokeEvent | undefined): void {
+  const win = mainWindow;
+  if (!win || win.isDestroyed?.()) {
+    throw new Error("未受信任的 IPC 调用：主窗口不存在。");
+  }
+  const sender = event?.sender;
+  const senderFrame = event?.senderFrame;
+  if (!sender || sender !== win.webContents) {
+    runtimeLog.write("warn", "ipc-sender-rejected", { reason: "unexpected-webcontents" });
+    throw new Error("未受信任的 IPC 调用来源。");
+  }
+  if (!senderFrame || senderFrame !== win.webContents.mainFrame) {
+    runtimeLog.write("warn", "ipc-sender-rejected", { reason: "non-main-frame" });
+    throw new Error("拒绝来自子框架的 IPC 调用。");
+  }
+  if (allowedAppEntryUrls.length === 0 || !isAllowedAppNavigation(senderFrame.url, allowedAppEntryUrls)) {
+    runtimeLog.write("warn", "ipc-sender-rejected", {
+      reason: "disallowed-url",
+      url: sanitizeUrlForLog(senderFrame.url ?? ""),
+    });
+    throw new Error("未受信任的页面地址发起 IPC 调用，已拦截。");
+  }
+}
 
 type StoredThemeMode = WindowTheme;
 
@@ -379,6 +404,7 @@ function createWindow(initialTheme: ResolvedWindowTheme = currentWindowTheme): B
         pathToFileURL(resolveOutAsset(UI_INDEX)).href,
         pathToFileURL(resolveOutAsset(DEBUG_INDEX)).href,
       ];
+  allowedAppEntryUrls = allowedEntryUrls;
   const blockDisallowedNavigation = (event: { preventDefault: () => void }, targetUrl: string, kind: string): void => {
     if (!isAllowedAppNavigation(targetUrl, allowedEntryUrls)) {
       event.preventDefault();
@@ -541,14 +567,16 @@ export async function openExternalSafely(rawUrl: unknown): Promise<boolean> {
 }
 
 function registerIpc(settingsDirectory: string): void {
-  ipcMain.handle(IPC.getStatus, async () => {
+  ipcMain.handle(IPC.getStatus, async (event) => {
+    assertTrustedIpcSender(event);
     if (!bridge) throw new Error("本地服务未启动");
     return bridge.getStatus();
   });
   let projectRequestSequence = 0;
   let lastOpenedProjectRequest = 0;
   // 渲染层不直连 HTTP：API 请求经此代理，由桥接层附加 Bearer 启动令牌（令牌值不出主进程）。
-  ipcMain.handle(IPC.apiRequest, async (_event, method: unknown, path: unknown, body: unknown): Promise<ApiRequestResult> => {
+  ipcMain.handle(IPC.apiRequest, async (event, method: unknown, path: unknown, body: unknown): Promise<ApiRequestResult> => {
+    assertTrustedIpcSender(event);
     if (!bridge) {
       return { status: 0, body: { ok: false, error: { code: "service-unreachable", message: "本地服务未启动" } } };
     }
@@ -589,7 +617,8 @@ function registerIpc(settingsDirectory: string): void {
     return result;
   });
   // 原生文件夹选择对话框（操作系统目录选择窗）；取消或未选返回 null，路径校验交给服务端点。
-  ipcMain.handle(IPC.selectDirectory, async (_event, rawOptions?: unknown): Promise<string | null> => {
+  ipcMain.handle(IPC.selectDirectory, async (event, rawOptions?: unknown): Promise<string | null> => {
+    assertTrustedIpcSender(event);
     const rawWin = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? undefined;
     const win = rawWin && !rawWin.isDestroyed?.() ? rawWin : undefined;
     const explicitDefaultPath =
@@ -610,7 +639,8 @@ function registerIpc(settingsDirectory: string): void {
     return result.filePaths[0] ?? null;
   });
   // C-20: 原生文件/图片选择对话框；主进程校验并过滤扩展名列表，取消返回 []。
-  ipcMain.handle(IPC.selectFiles, async (_event, rawOptions: unknown): Promise<string[]> => {
+  ipcMain.handle(IPC.selectFiles, async (event, rawOptions: unknown): Promise<string[]> => {
+    assertTrustedIpcSender(event);
     const options = sanitizeSelectFilesOptions(rawOptions);
     const rawWin = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? undefined;
     const win = rawWin && !rawWin.isDestroyed?.() ? rawWin : undefined;
@@ -629,9 +659,13 @@ function registerIpc(settingsDirectory: string): void {
     return result.filePaths;
   });
   // C-24 & F-P1-43: 在系统浏览器打开外部网页链接（强制 https:、拒绝 xn-- 仿冒域与空白/控制字符）。
-  ipcMain.handle(IPC.openExternalUrl, async (_event, rawUrl: unknown): Promise<boolean> => openExternalSafely(rawUrl));
+  ipcMain.handle(IPC.openExternalUrl, async (event, rawUrl: unknown): Promise<boolean> => {
+    assertTrustedIpcSender(event);
+    return openExternalSafely(rawUrl);
+  });
   // 在资源管理器里打开当前项目文件夹或设置诊断目录：路径只取主进程自己记录的目标，渲染层不传路径。
-  ipcMain.handle(IPC.revealProject, async (_event, input: unknown): Promise<boolean> => {
+  ipcMain.handle(IPC.revealProject, async (event, input: unknown): Promise<boolean> => {
+    assertTrustedIpcSender(event);
     if (
       input !== undefined &&
       typeof input === "object" &&
@@ -674,7 +708,8 @@ function registerIpc(settingsDirectory: string): void {
     return true;
   });
   // 运行时切换窗口主题模式（允许 "dark" | "light" | "system"，同步更新 nativeTheme.themeSource、标题栏控制区与底色）。
-  ipcMain.handle(IPC.setWindowTheme, (_event, rawTheme: unknown): void => {
+  ipcMain.handle(IPC.setWindowTheme, (event, rawTheme: unknown): void => {
+    assertTrustedIpcSender(event);
     if (rawTheme !== "dark" && rawTheme !== "light" && rawTheme !== "system") {
       throw new Error(`Invalid window theme: ${String(rawTheme)}`);
     }
@@ -728,6 +763,7 @@ app.whenReady().then(async () => {
       const forbiddenPortsEnv = [...new Set([...inheritedForbidden, String(safeStorageProxy.port)])].join(",");
       let serviceChildStartedOnce = false;
       serviceChild = await startServiceChild({
+        getAllowedTrashRoot: () => openedProjectRoot,
         onDiagnostic: (event, details) => {
           runtimeLog.write("info", event, details);
           if (event === "service-ready") {

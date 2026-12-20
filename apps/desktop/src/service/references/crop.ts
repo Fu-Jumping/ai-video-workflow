@@ -1,6 +1,6 @@
 // 非破坏局部裁切：原图在磁盘与哈希上保持一像素不改，裁切结果写到 .avw/cache/crops/<cropSha256>.png。
 import { createHash, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { cacheCropsDirPath } from "../persist/avw-paths.js";
@@ -8,7 +8,10 @@ import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
 import { decodePngToRgba, detectImageContainer, encodeRgbaToPng, inspectImageBuffer } from "./dedupe.js";
 import { isSafeProjectFilePresent, readReferencesIndex, toReferenceViewItem, writeReferencesIndexUnsafe } from "./library.js";
+import { isBase64WithinMaxBytes } from "./safe-media-ref.js";
 import type { ReferenceCropRect, ReferenceCropRecord, ReferenceViewItem } from "./types.js";
+
+const MAX_CROP_BYTES = 32 * 1024 * 1024;
 
 export type CropReferenceResult =
   | { ok: true; crop: ReferenceCropRecord; item: ReferenceViewItem }
@@ -53,6 +56,10 @@ export async function cropReferenceImage(
       return { ok: false as const, code: "reference-file-missing", message: "原图在磁盘缺失，请先重连原图后再裁切。" };
     }
 
+    const origStat = await lstat(fileCheck.absolutePath).catch(() => null);
+    if (!origStat || !origStat.isFile() || origStat.isSymbolicLink() || origStat.size <= 0 || origStat.size > MAX_CROP_BYTES) {
+      return { ok: false as const, code: "reference-too-large", message: "原图为空、不是常规文件或超过 32MB 上限。" };
+    }
     const originalBytes = await readFile(fileCheck.absolutePath);
     let origInspected: ReturnType<typeof inspectImageBuffer>;
     try {
@@ -93,7 +100,13 @@ export async function cropReferenceImage(
       }
       croppedPngBuffer = encodeRgbaToPng(croppedRgba, width, height);
     } else if (typeof input.croppedPngBase64 === "string" && input.croppedPngBase64.length > 0) {
+      if (!isBase64WithinMaxBytes(input.croppedPngBase64, MAX_CROP_BYTES)) {
+        return { ok: false as const, code: "reference-too-large", message: "裁切输出数据超过 32MB 上限。" };
+      }
       const supplied = Buffer.from(input.croppedPngBase64, "base64");
+      if (supplied.length <= 0 || supplied.length > MAX_CROP_BYTES) {
+        return { ok: false as const, code: "reference-too-large", message: "裁切输出数据为空或超过 32MB 上限。" };
+      }
       if (detectImageContainer(supplied) !== "png") {
         return { ok: false as const, code: "invalid-media-format", message: "裁切输出数据必须是合法 PNG。" };
       }

@@ -13,9 +13,9 @@
 ## 2. Rewrite execution order
 
 1. **Step 1 story core**: rewrite structural anchors, asset lists, and the visual engineering baseline — this is the master switch for everything downstream.
-2. **Step 2 world settings**: rebuild character/scene sections per the new sequence (keep reusable details, renumber).
+2. **Step 2 world settings**: rebuild per-entity directories at `02_世界设定/<类别>/<对象名>/00_<对象名>.md` per the new sequence (keep stable IDs and reusable details).
 3. **Step 3 storyboard (`03_分镜与镜头/`)**: restructure scene/shot-group directories, renumber shots, rewrite shot summaries and storyboard files.
-4. **Step 4/5**: run `content assemble` to regenerate `04_关键帧生成/00_图片发片提示词总单.md` and `05_视频生成/00_视频发片提示词总单.md` from `03_分镜与镜头/`.
+4. **Step 4/5**: run `content assemble` to regenerate `00_设定总表.md`, the `完整视频提示词预览` block, `04_关键帧生成/00_图片发片提示词总单.md`, and `05_视频生成/00_视频发片提示词总单.md` from `03_分镜与镜头/`.
 5. **Step 6 execution plan & Step 7 publish materials**: regenerate execution plans and refresh publishing highlights.
 6. **Step 0** (if enabled): add the rewrite decision to the research files; handle new source cards as needed.
 

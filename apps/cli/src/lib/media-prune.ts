@@ -9,6 +9,7 @@ import fs from "fs-extra";
 import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
+import { assertNoSymlinkInsideRoot } from "./fs-utils.js";
 import {
   formatMediaCandidate,
   formatMediaVersion,
@@ -60,8 +61,21 @@ function isInsideProject(projectRoot: string, filePath: string): boolean {
   return absolute === root || absolute.startsWith(prefix);
 }
 
-async function isStrictlyInsideRealProject(projectRootReal: string, filePath: string): Promise<boolean> {
+function normalizeFileNameForCompare(fileName: string): string {
+  return process.platform === "win32" ? fileName.toLowerCase() : fileName;
+}
+
+function sameMediaFileName(left: string, right: string): boolean {
+  return normalizeFileNameForCompare(left) === normalizeFileNameForCompare(right);
+}
+
+async function isStrictlyInsideRealProject(
+  projectRoot: string,
+  projectRootReal: string,
+  filePath: string
+): Promise<boolean> {
   try {
+    await assertNoSymlinkInsideRoot(projectRoot, filePath, "待清理媒体文件");
     const stat = await fs.lstat(filePath);
     if (stat.isSymbolicLink() || !stat.isFile()) return false;
     const realFile = normalizeForContainment(await fs.realpath(filePath));
@@ -76,12 +90,20 @@ async function isStrictlyInsideRealProject(projectRootReal: string, filePath: st
 function eligible(candidate: MediaCandidateRecord, record: MediaRecord): boolean {
   if (candidate.reviewStatus !== "rejected") return false;
   if (candidate.selected) return false;
-  if (record.currentSelection && candidate.fileName === record.currentSelection) return false;
-  if (record.active_variants?.some((variant) => variant.enabled && variant.fileName === candidate.fileName)) {
+  if (record.currentSelection && sameMediaFileName(candidate.fileName, record.currentSelection)) return false;
+  if (
+    record.active_variants?.some(
+      (variant) => variant.enabled && sameMediaFileName(variant.fileName, candidate.fileName)
+    )
+  ) {
     return false;
   }
   if (candidate.downloadStatus === "pruned") return false;
   return true;
+}
+
+function candidatePruneKey(candidate: Pick<MediaCandidateRecord, "version" | "candidate">): string {
+  return `${candidate.version}:${candidate.candidate}`;
 }
 
 /** 预览或执行废片清理；返回可追溯的清理清单。 */
@@ -94,41 +116,77 @@ export async function pruneMediaFiles(args: PruneMediaFilesArgs): Promise<MediaP
     throw new CliUserError("--keep-recent 需要非负整数。");
   }
 
-  const items: MediaPruneItem[] = [];
-  const skipped: string[] = [];
+  const allRecords = await listMediaRecords(projectRoot);
+  const globalProtectedPaths = new Set<string>();
+  const protectedFileNamesByRecord = new Map<string, Set<string>>();
+  const protectedVersionsByRecord = new Map<string, Set<number>>();
 
-  for (const record of await listMediaRecords(projectRoot)) {
+  for (const record of allRecords) {
+    const recPath = mediaRecordPath(record.identity);
     const protectedVersions = new Set(
       [...new Set(record.candidates.map((candidate) => candidate.version))]
         .sort((left, right) => right - left)
         .slice(0, keepRecent)
     );
+    protectedVersionsByRecord.set(recPath, protectedVersions);
+    const protectedNames = new Set<string>();
+    for (const candidate of record.candidates) {
+      const isProtected = !eligible(candidate, record) || protectedVersions.has(candidate.version);
+      if (!isProtected) continue;
+      protectedNames.add(normalizeFileNameForCompare(candidate.fileName));
+      const resolvedPath = await resolveMediaFilePath(projectRoot, record.identity, candidate, record.candidates);
+      if (resolvedPath) {
+        globalProtectedPaths.add(normalizeForContainment(resolvedPath));
+      }
+    }
+    protectedFileNamesByRecord.set(recPath, protectedNames);
+  }
+
+  const items: MediaPruneItem[] = [];
+  const skipped: string[] = [];
+
+  for (const record of allRecords) {
+    const recPath = mediaRecordPath(record.identity);
+    const protectedVersions = protectedVersionsByRecord.get(recPath) ?? new Set<number>();
+    const protectedNames = protectedFileNamesByRecord.get(recPath) ?? new Set<string>();
     const recordItems: MediaPruneItem[] = [];
 
     for (const candidate of record.candidates) {
       if (!eligible(candidate, record)) continue;
       if (protectedVersions.has(candidate.version)) {
         skipped.push(
-          mediaRecordPath(record.identity) + " " + formatMediaVersion(candidate.version) + "：最近轮次，按 --keep-recent 保留。"
+          recPath + " " + formatMediaVersion(candidate.version) + "：最近轮次，按 --keep-recent 保留。"
+        );
+        continue;
+      }
+      if (protectedNames.has(normalizeFileNameForCompare(candidate.fileName))) {
+        skipped.push(
+          recPath + " " + candidate.fileName + "：与同记录受保护候选同名，跳过清理。"
         );
         continue;
       }
       const filePath = await resolveMediaFilePath(projectRoot, record.identity, candidate, record.candidates);
       if (!filePath || !(await fs.pathExists(filePath))) {
-        skipped.push(mediaRecordPath(record.identity) + " " + candidate.fileName + "：本地文件已不存在，跳过。");
+        skipped.push(recPath + " " + candidate.fileName + "：本地文件已不存在，跳过。");
+        continue;
+      }
+      if (globalProtectedPaths.has(normalizeForContainment(filePath))) {
+        skipped.push(
+          recPath + " " + candidate.fileName + "：与受保护候选指向同一文件路径，跳过清理。"
+        );
         continue;
       }
       if (!isInsideProject(projectRoot, filePath)) {
-        skipped.push(mediaRecordPath(record.identity) + " " + candidate.fileName + "：路径不在项目内，跳过。");
+        skipped.push(recPath + " " + candidate.fileName + "：路径不在项目内，跳过。");
         continue;
       }
-      if (!(await isStrictlyInsideRealProject(projectRootReal, filePath))) {
-        skipped.push(mediaRecordPath(record.identity) + " " + candidate.fileName + "：不是普通文件、是符号链接或真实路径不在项目内，跳过。");
+      if (!(await isStrictlyInsideRealProject(projectRoot, projectRootReal, filePath))) {
+        skipped.push(recPath + " " + candidate.fileName + "：不是普通文件、是符号链接或真实路径不在项目内，跳过。");
         continue;
       }
       recordItems.push({
         identity: record.identity,
-        recordPath: mediaRecordPath(record.identity),
+        recordPath: recPath,
         candidate,
         filePath,
         relativePath: toPosix(path.relative(projectRoot, filePath)),
@@ -141,9 +199,9 @@ export async function pruneMediaFiles(args: PruneMediaFilesArgs): Promise<MediaP
     if (dryRun) continue;
 
     // 先写记录再删文件：中途失败时最坏是「已清理但文件还在」，不会反过来误报缺文件。
-    const toPrune = new Set(recordItems.map((item) => item.candidate.fileName));
+    const toPrune = new Set(recordItems.map((item) => candidatePruneKey(item.candidate)));
     const candidates = record.candidates.map((candidate) => {
-      if (!toPrune.has(candidate.fileName)) return candidate;
+      if (!toPrune.has(candidatePruneKey(candidate))) return candidate;
       const cleanedNote = "media prune 已清理本地文件，元数据与远端地址保留。";
       return {
         ...candidate,
@@ -157,7 +215,7 @@ export async function pruneMediaFiles(args: PruneMediaFilesArgs): Promise<MediaP
       updatedAt: new Date().toISOString()
     });
     for (const item of recordItems) {
-      if (!(await isStrictlyInsideRealProject(projectRootReal, item.filePath))) {
+      if (!(await isStrictlyInsideRealProject(projectRoot, projectRootReal, item.filePath))) {
         skipped.push(item.recordPath + " " + item.candidate.fileName + "：删除前复核发现不是普通文件、是符号链接或真实路径不在项目内，跳过删除。");
         continue;
       }

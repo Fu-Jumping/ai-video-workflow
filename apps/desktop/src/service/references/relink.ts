@@ -2,7 +2,7 @@
 // 仅恢复原图文件与相对路径，绝不篡改已定稿/已生成镜头的 mountedSha256 版本快照锁。
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, mkdir, readdir, readFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { assetLibraryDraftsDirectory, assetLibraryReferencesDirectory } from "ai-video-workflow/lib/media-records";
 
@@ -10,7 +10,25 @@ import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
 import { detectVideoContainer, inspectImageBuffer } from "./dedupe.js";
 import { isSafeProjectFilePresent, readReferencesIndex, toReferenceViewItem, writeReferencesIndexUnsafe } from "./library.js";
+import { DEVICE_PATH_PREFIX_PATTERN, isBase64WithinMaxBytes, verifyNoSymlinkInsideRoot } from "./safe-media-ref.js";
 import type { ReferenceViewItem } from "./types.js";
+
+const MAX_RELINK_BYTES = 32 * 1024 * 1024;
+const MAX_SCAN_FILES = 5000;
+
+function isInsidePathLex(root: string, candidate: string): boolean {
+  const normRoot = process.platform === "win32" ? path.resolve(root).toLowerCase() : path.resolve(root);
+  const normCand = process.platform === "win32" ? path.resolve(candidate).toLowerCase() : path.resolve(candidate);
+  const rel = path.relative(normRoot, normCand);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+async function resolvesInsideProjectReal(projectRoot: string, candidate: string): Promise<boolean> {
+  const realRoot = await realpath(projectRoot).catch(() => null);
+  const realCand = await realpath(candidate).catch(() => null);
+  if (!realRoot || !realCand) return false;
+  return isInsidePathLex(realRoot, realCand);
+}
 
 export async function relinkSingleReference(
   projectRoot: string,
@@ -24,15 +42,46 @@ export async function relinkSingleReference(
   let rawBytes: Buffer;
   let suppliedName = input.fileName?.trim() || "";
   if (typeof input.bytesBase64 === "string" && input.bytesBase64.length > 0) {
+    if (!isBase64WithinMaxBytes(input.bytesBase64, MAX_RELINK_BYTES)) {
+      return { ok: false, code: "relink-source-unreadable", message: "重连源文件体积超过 32MB 上限。" };
+    }
     rawBytes = Buffer.from(input.bytesBase64, "base64");
+    if (rawBytes.length <= 0 || rawBytes.length > MAX_RELINK_BYTES) {
+      return { ok: false, code: "relink-source-unreadable", message: "重连源文件必须是不超过 32MB 的有效文件。" };
+    }
   } else if (typeof input.sourceFilePath === "string" && input.sourceFilePath.trim().length > 0) {
-    const abs = path.resolve(input.sourceFilePath);
+    const trimmedSource = input.sourceFilePath.trim();
+    if (DEVICE_PATH_PREFIX_PATTERN.test(trimmedSource)) {
+      return { ok: false, code: "relink-source-unreadable", message: "不支持从设备路径重连源文件。" };
+    }
+    const abs = path.resolve(trimmedSource);
+    if (DEVICE_PATH_PREFIX_PATTERN.test(abs)) {
+      return { ok: false, code: "relink-source-unreadable", message: "不支持从设备路径重连源文件。" };
+    }
     try {
+      const lexInside = (() => {
+        const normRoot = process.platform === "win32" ? path.resolve(projectRoot).toLowerCase() : path.resolve(projectRoot);
+        const normCand = process.platform === "win32" ? path.resolve(abs).toLowerCase() : path.resolve(abs);
+        const rel = path.relative(normRoot, normCand);
+        return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+      })();
+      if (!lexInside && (await resolvesInsideProjectReal(projectRoot, abs))) {
+        return { ok: false, code: "relink-source-unreadable", message: "重连源文件经外部符号链接指向项目内部，已拒绝。" };
+      }
+      if (lexInside) {
+        const verified = await verifyNoSymlinkInsideRoot(projectRoot, abs, { expect: "file" });
+        if (!verified.ok) {
+          return { ok: false, code: "relink-source-unreadable", message: "重连源文件包含符号链接或已越界。" };
+        }
+      }
       const info = await lstat(abs);
-      if (!info.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size > 32 * 1024 * 1024) {
+      if (!info.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size > MAX_RELINK_BYTES) {
         return { ok: false, code: "relink-source-unreadable", message: "重连源文件必须是不超过 32MB 的常规非链接文件。" };
       }
       rawBytes = await readFile(abs);
+      if (rawBytes.length <= 0 || rawBytes.length > MAX_RELINK_BYTES) {
+        return { ok: false, code: "relink-source-unreadable", message: "重连源文件必须是不超过 32MB 的常规非链接文件。" };
+      }
       if (!suppliedName) suppliedName = path.basename(abs);
     } catch {
       return { ok: false, code: "relink-source-unreadable", message: "无法读取重连源文件。" };
@@ -53,7 +102,7 @@ export async function relinkSingleReference(
     let height = curr.height;
     let dHash = curr.dHash;
     let mime = curr.mime;
-    if (curr.mediaKind === "video" || detectVideoContainer(rawBytes) === "mp4") {
+    if (curr.mediaKind === "video") {
       if (detectVideoContainer(rawBytes) !== "mp4") {
         return { ok: false as const, code: "invalid-media-format", message: "所选文件不是合法的 MP4 视频。" };
       }
@@ -76,9 +125,14 @@ export async function relinkSingleReference(
 
     const targetDirRel = curr.origin === "freeform_gen" ? assetLibraryDraftsDirectory : assetLibraryReferencesDirectory;
     const ext = mediaKind === "jpeg" ? ".jpg" : `.${mediaKind}`;
-    const targetName = path.basename(curr.relativePath, path.extname(curr.relativePath)) + "_" + sha256.slice(0, 6) + ext;
+    const rawStem = path.basename(curr.relativePath, path.extname(curr.relativePath)).replace(/_[0-9a-f]{6}$/iu, "");
+    const targetName = `${rawStem || "reference"}_${sha256.slice(0, 6)}${ext}`;
     const relativePath = `${targetDirRel}/${targetName}`.replaceAll("\\", "/");
     const targetAbs = path.join(projectRoot, targetDirRel, targetName);
+    const dirCheck = await verifyNoSymlinkInsideRoot(projectRoot, path.dirname(targetAbs), { allowMissing: true, expect: "dir" });
+    if (!dirCheck.ok) {
+      return { ok: false as const, code: "path-unsafe", message: "目标参考目录包含符号链接或越界，已拒绝写入。" };
+    }
     await mkdir(path.dirname(targetAbs), { recursive: true });
     await atomicWriteFile(targetAbs, rawBytes, { mediaKind, allowedRoot: projectRoot });
 
@@ -102,8 +156,13 @@ export async function relinkSingleReference(
   });
 }
 
-async function scanFolderFiles(rootDir: string, depth = 0, maxDepth = 3): Promise<string[]> {
-  if (depth > maxDepth) return [];
+async function scanFolderFiles(
+  rootDir: string,
+  depth = 0,
+  maxDepth = 3,
+  counter: { count: number } = { count: 0 },
+): Promise<string[]> {
+  if (depth > maxDepth || counter.count >= MAX_SCAN_FILES) return [];
   let entries;
   try {
     entries = await readdir(rootDir, { withFileTypes: true });
@@ -112,12 +171,15 @@ async function scanFolderFiles(rootDir: string, depth = 0, maxDepth = 3): Promis
   }
   const files: string[] = [];
   for (const entry of entries) {
+    if (counter.count >= MAX_SCAN_FILES) break;
+    if (entry.isSymbolicLink()) continue;
     const full = path.join(rootDir, entry.name);
     if (entry.isDirectory()) {
-      files.push(...(await scanFolderFiles(full, depth + 1, maxDepth)));
+      files.push(...(await scanFolderFiles(full, depth + 1, maxDepth, counter)));
     } else if (entry.isFile()) {
       const ext = path.extname(entry.name).toLowerCase();
       if ([".png", ".jpg", ".jpeg", ".webp", ".mp4"].includes(ext)) {
+        counter.count += 1;
         files.push(full);
       }
     }
@@ -137,7 +199,34 @@ export async function relinkMissingReferencesFromFolder(
     }
   | { ok: false; code: string; message: string }
 > {
-  const candidates = await scanFolderFiles(path.resolve(folderPath));
+  const trimmedFolder = folderPath.trim();
+  if (!trimmedFolder || DEVICE_PATH_PREFIX_PATTERN.test(trimmedFolder)) {
+    return { ok: false, code: "relink-folder-invalid", message: "所选文件夹路径无效或属于设备路径。" };
+  }
+  const resolvedFolder = path.resolve(trimmedFolder);
+  if (DEVICE_PATH_PREFIX_PATTERN.test(resolvedFolder)) {
+    return { ok: false, code: "relink-folder-invalid", message: "所选文件夹路径无效或属于设备路径。" };
+  }
+  const folderInfo = await lstat(resolvedFolder).catch(() => null);
+  if (!folderInfo || folderInfo.isSymbolicLink() || !folderInfo.isDirectory()) {
+    return { ok: false, code: "relink-folder-invalid", message: "所选重连目录不存在、不是文件夹或为符号链接。" };
+  }
+  const folderLexInside = (() => {
+    const normRoot = process.platform === "win32" ? path.resolve(projectRoot).toLowerCase() : path.resolve(projectRoot);
+    const normCand = process.platform === "win32" ? path.resolve(resolvedFolder).toLowerCase() : path.resolve(resolvedFolder);
+    const rel = path.relative(normRoot, normCand);
+    return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+  })();
+  if (!folderLexInside && (await resolvesInsideProjectReal(projectRoot, resolvedFolder))) {
+    return { ok: false, code: "relink-folder-invalid", message: "所选重连目录经外部符号链接指向项目内部，已拒绝。" };
+  }
+  if (folderLexInside) {
+    const folderCheck = await verifyNoSymlinkInsideRoot(projectRoot, resolvedFolder, { expect: "dir" });
+    if (!folderCheck.ok) {
+      return { ok: false, code: "relink-folder-invalid", message: "所选重连目录路径包含符号链接或越界。" };
+    }
+  }
+  const candidates = await scanFolderFiles(resolvedFolder);
   if (candidates.length === 0) {
     return { ok: false, code: "relink-folder-empty", message: "所选文件夹下未扫描到图片或视频文件。" };
   }
@@ -156,7 +245,7 @@ export async function relinkMissingReferencesFromFolder(
   for (const absPath of candidates) {
     try {
       const info = await lstat(absPath);
-      if (!info.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size > 32 * 1024 * 1024) continue;
+      if (!info.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size > MAX_RELINK_BYTES) continue;
       const sha = await hashFileSha256(absPath);
       const entry = { absPath, size: info.size };
       bySha256.set(sha, entry);
@@ -188,12 +277,17 @@ export async function relinkMissingReferencesFromFolder(
 
       let rawBytes: Buffer;
       try {
+        const recheck = await lstat(match.absPath);
+        if (!recheck.isFile() || recheck.isSymbolicLink() || recheck.size <= 0 || recheck.size > MAX_RELINK_BYTES) {
+          stillMissingIds.push(item.id);
+          continue;
+        }
         rawBytes = await readFile(match.absPath);
       } catch {
         stillMissingIds.push(item.id);
         continue;
       }
-      if (rawBytes.length <= 0 || rawBytes.length > 32 * 1024 * 1024) {
+      if (rawBytes.length <= 0 || rawBytes.length > MAX_RELINK_BYTES) {
         stillMissingIds.push(item.id);
         continue;
       }
@@ -227,9 +321,16 @@ export async function relinkMissingReferencesFromFolder(
       }
 
       const targetDirRel = item.origin === "freeform_gen" ? assetLibraryDraftsDirectory : assetLibraryReferencesDirectory;
-      const targetName = path.basename(item.relativePath);
+      const ext = writeKind === "jpeg" ? ".jpg" : `.${writeKind}`;
+      const stem = path.basename(item.relativePath, path.extname(item.relativePath));
+      const targetName = `${stem}${ext}`;
       const relativePath = `${targetDirRel}/${targetName}`.replaceAll("\\", "/");
       const targetAbs = path.join(projectRoot, targetDirRel, targetName);
+      const dirCheck = await verifyNoSymlinkInsideRoot(projectRoot, path.dirname(targetAbs), { allowMissing: true, expect: "dir" });
+      if (!dirCheck.ok) {
+        stillMissingIds.push(item.id);
+        continue;
+      }
       await mkdir(path.dirname(targetAbs), { recursive: true });
       await atomicWriteFile(targetAbs, rawBytes, { mediaKind: writeKind, allowedRoot: projectRoot });
 

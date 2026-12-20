@@ -87,6 +87,8 @@ function storyboardContent(prompt: string): string {
 }
 
 async function seedShot(projectRoot: string, shotDir: string, watchOrder: number, prompt: string): Promise<string> {
+  await writeFile(projectRoot, "03_分镜与镜头/场-001/00_场总览.md", "# 场-001 场总览\n");
+  await writeFile(projectRoot, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md", "# 镜头组-001 镜头组总览\n");
   const directory = "03_分镜与镜头/场-001/镜头组-001/" + shotDir;
   await writeFile(projectRoot, directory + "/00_" + shotDir + ".md", shotOverviewContent(shotDir, watchOrder));
   await writeFile(projectRoot, directory + "/分镜-01.md", storyboardContent(prompt));
@@ -241,7 +243,7 @@ describe("roughcut plan（D1 顺序与选用）", () => {
   test("素材包导出（D2）：片段按成片顺序编号、清单齐备、缺素材占位与冲突拒绝", async () => {
     const projectRoot = await createContentProject();
     await seedShot(projectRoot, "镜头-001", 1, "镜头1：开门。");
-    await seedShot(projectRoot, "镜头-002", 2, "镜头2：回头。");
+    await seedShot(projectRoot, "镜头-002", 2, "镜头1：回头。");
     await seedVideoRecord(projectRoot, "shot-001", [candidate({ fileName: "shot-001_v001_c01.mp4", reviewStatus: "accepted" })]);
     await placeVideo(projectRoot, "shot-001", "shot-001_v001_c01.mp4", 1000);
     await refreshRoughCutPlan(projectRoot);

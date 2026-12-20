@@ -711,10 +711,11 @@ async function collectMarkdownTextFromDir(
     });
   const texts: string[] = [];
   for (const entry of entries) {
+    if (entry.name.startsWith(".") || entry.name === "已迁移" || entry.name === "backups") continue;
     if (options?.skipNames?.has(entry.name)) continue;
     const full = path.join(dirPath, entry.name);
     if (entry.isDirectory()) {
-      texts.push(...(await collectMarkdownTextFromDir(full)));
+      texts.push(...(await collectMarkdownTextFromDir(full, options)));
     } else if (entry.isFile() && entry.name.endsWith(".md")) {
       const content = await readFile(full, "utf8").catch(() => "");
       if (content.trim().length > 0) texts.push(content);

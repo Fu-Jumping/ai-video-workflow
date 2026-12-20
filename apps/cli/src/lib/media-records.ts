@@ -214,7 +214,7 @@ export function canonicalMediaObjectId(objectId: string): string {
     const head = prefix + "-";
     if (!trimmed.startsWith(head)) continue;
     const rest = trimmed.slice(head.length);
-    const matched = /^(\d+)([a-z]?)$/iu.exec(rest);
+    const matched = rest.match(/^(\d+)([a-z]?)$/iu);
     if (matched) {
       return canonical + "-" + padDigits(matched[1]!, 3) + (matched[2] ?? "").toLowerCase();
     }
@@ -344,7 +344,7 @@ export function matchMediaFileName(
   identity: MediaIdentity,
   expected?: { version?: number; candidate?: number }
 ): boolean {
-  const stemMatch = mediaFileStemVersionPattern.exec(fileName);
+  const stemMatch = fileName.match(mediaFileStemVersionPattern);
   if (!stemMatch) return false;
   const rawStem = stemMatch[1]!;
   const version = Number.parseInt(stemMatch[2]!.slice(1), 10);
@@ -497,6 +497,16 @@ export async function collectMediaDirectories(
   return dirs;
 }
 
+function isSafeMediaFileName(fileName: string): boolean {
+  if (!fileName || fileName.includes("\0") || fileName.includes("/") || fileName.includes("\\")) {
+    return false;
+  }
+  if (/^[A-Za-z]:/u.test(fileName) || fileName === "." || fileName === "..") {
+    return false;
+  }
+  return true;
+}
+
 /** 凭冻结目录与组编号前缀定位已落盘候选；找不到返回 undefined，绝不创建或搬动文件。 */
 export async function resolveMediaFilePath(
   projectRoot: string,
@@ -504,6 +514,9 @@ export async function resolveMediaFilePath(
   candidate: MediaCandidateRecord,
   candidates: readonly Pick<MediaCandidateRecord, "mediaDir">[] = []
 ): Promise<string | undefined> {
+  if (!isSafeMediaFileName(candidate.fileName)) {
+    return undefined;
+  }
   const dirs = await collectMediaDirectories(projectRoot, identity, candidates);
   for (const directory of dirs) {
     const absolute = safeProjectPath(projectRoot, directory + "/" + candidate.fileName);
@@ -559,7 +572,7 @@ export async function findExistingMediaFile(
     if (absoluteDir && (await fs.pathExists(absoluteDir))) absoluteDirs.push(absoluteDir);
   }
   // 指定文件名时先在所有目录里精确找一次：新目录里的其它候选不能抢在旧文件前面。
-  if (expected?.fileName) {
+  if (expected?.fileName && isSafeMediaFileName(expected.fileName)) {
     for (const absoluteDir of absoluteDirs) {
       const exact = path.join(absoluteDir, expected.fileName);
       if (await fs.pathExists(exact)) return exact;
@@ -1932,11 +1945,11 @@ export interface MarkShotVideoProgressResult {
 
 function normalizeShotObjectId(shot: string): string {
   const trimmed = shot.trim();
-  const prefixed = /^(?:镜头|shot)[-_ ]?(\d+)([a-z]?)(?:[_-].*)?$/iu.exec(trimmed);
+  const prefixed = trimmed.match(/^(?:镜头|shot)[-_ ]?(\d+)([a-z]?)(?:[_-].*)?$/iu);
   if (prefixed) {
     return "镜头-" + padDigits(prefixed[1]!, 3) + (prefixed[2] ?? "").toLowerCase();
   }
-  const bare = /^(\d+)([a-z]?)$/iu.exec(trimmed);
+  const bare = trimmed.match(/^(\d+)([a-z]?)$/iu);
   if (bare) {
     return "镜头-" + padDigits(bare[1]!, 3) + (bare[2] ?? "").toLowerCase();
   }

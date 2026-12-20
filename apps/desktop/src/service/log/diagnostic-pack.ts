@@ -180,7 +180,7 @@ export function formatDiagnosticFileName(date: Date): string {
 }
 
 function sanitizeJsonValue(value: unknown, key = ""): unknown {
-  if (/token|secret|password|api.?key|authorization|credential|cookie/iu.test(key)) {
+  if (/(token|secret|pass(?:word|wd)?|api[-_]?key|access[-_]?key|private[-_]?key|signing[-_]?key|authorization|credential|cookie|useruuid|webid)/iu.test(key)) {
     return "[凭据已隐藏]";
   }
   if (typeof value === "string") {

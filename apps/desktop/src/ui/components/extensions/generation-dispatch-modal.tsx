@@ -253,6 +253,8 @@ export function GenerationDispatchModal({
 
   const [models, setModels] = useState<GenerationExtensionModelItem[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [modelsReloadSeq, setModelsReloadSeq] = useState(0);
   const [modelKey, setModelKey] = useState<string>(request.modelKey?.trim() ?? "");
   const [modeType, setModeType] = useState<string>(() =>
     normalizeInitialMode(request.modality, request.modeType, references.length, status.providerId),
@@ -282,6 +284,8 @@ export function GenerationDispatchModal({
   const externalReturnFocusRef = useRef<HTMLElement | null>(null);
 
   const mountedRef = useRef(true);
+  const referencesCountRef = useRef(references.length);
+  referencesCountRef.current = references.length;
   const quoteSeqRef = useRef(0);
   const authWaitSeqRef = useRef(0);
   const activeDeviceCodeRef = useRef<string | null>(null);
@@ -341,10 +345,11 @@ export function GenerationDispatchModal({
     const initialPlatformMode = normalizeInitialMode(
       request.modality,
       request.modeType,
-      references.length,
+      referencesCountRef.current,
       status.providerId,
     );
     setModels([]);
+    setModelsError(null);
     setModelKey(request.modelKey?.trim() ?? "");
     setModeType(initialPlatformMode);
     setQuote(null);
@@ -358,18 +363,25 @@ export function GenerationDispatchModal({
         if (cancelled || !mountedRef.current) return;
         const items = Array.isArray(res.items) ? res.items : [];
         setModels(items);
+        setModelsError(null);
         if (items.length > 0) {
           const requestedKey = request.modelKey?.trim() ?? "";
           const chosenModel =
             (requestedKey ? items.find((item) => item.key === requestedKey) : undefined) ?? items[0]!;
-          setModelKey(chosenModel.key);
+          setModelKey((prev) => {
+            if (prev && items.some((item) => item.key === prev)) return prev;
+            return chosenModel.key;
+          });
           if (Array.isArray(chosenModel.modes) && chosenModel.modes.length > 0) {
             setModeType((prev) => resolveModeForModel(prev, chosenModel.modes, status.providerId));
           }
         }
       })
-      .catch(() => {
-        if (!cancelled && mountedRef.current) setModels([]);
+      .catch((cause: unknown) => {
+        if (!cancelled && mountedRef.current) {
+          setModels([]);
+          setModelsError(cause instanceof Error ? cause.message : String(cause));
+        }
       })
       .finally(() => {
         if (!cancelled && mountedRef.current) setModelsLoading(false);
@@ -377,7 +389,7 @@ export function GenerationDispatchModal({
     return () => {
       cancelled = true;
     };
-  }, [references.length, request.modality, request.modeType, request.modelKey, status.providerId]);
+  }, [modelsReloadSeq, request.modality, request.modeType, request.modelKey, status.providerId]);
 
   const activeModel = useMemo(
     () => models.find((item) => item.key === modelKey) ?? null,
@@ -948,6 +960,24 @@ export function GenerationDispatchModal({
                   </label>
                 )}
               </div>
+
+              {modelsError !== null && (
+                <div className="gen-ext-auth-banner" role="alert" data-testid="gen-ext-models-error">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-[var(--wb-danger)]">模型列表读取失败：{modelsError}</span>
+                    <button
+                      type="button"
+                      className="gen-ext-btn gen-ext-btn--ghost shrink-0"
+                      data-testid="gen-ext-models-retry"
+                      disabled={modelsLoading || dispatching}
+                      onClick={() => setModelsReloadSeq((n) => n + 1)}
+                    >
+                      <RefreshCw size={12} aria-hidden />
+                      <span>重试</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <label className="gen-ext-field">
                 <span>提示词</span>

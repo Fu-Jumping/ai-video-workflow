@@ -99,6 +99,8 @@ function storyboardContent(prompt: string): string {
 }
 
 async function seedShot(projectRoot: string, shotDir: string, watchOrder: number, prompt: string): Promise<void> {
+  await writeFile(projectRoot, "03_分镜与镜头/场-001/00_场总览.md", "# 场-001 场总览\n");
+  await writeFile(projectRoot, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md", "# 镜头组-001 镜头组总览\n");
   const directory = "03_分镜与镜头/场-001/镜头组-001/" + shotDir;
   await writeFile(projectRoot, directory + "/00_" + shotDir + ".md", shotOverviewContent(shotDir, watchOrder));
   await writeFile(projectRoot, directory + "/分镜-01.md", storyboardContent(prompt));
@@ -157,8 +159,8 @@ async function placeVideo(projectRoot: string, shotId: string, fileName: string,
 async function seedTwoShotProject(): Promise<string> {
   const projectRoot = await createContentProject();
   await seedShot(projectRoot, "镜头-001", 1, "镜头1：开门。");
-  await seedShot(projectRoot, "镜头-002", 2, "镜头2：回望。");
-  await seedShot(projectRoot, "镜头-003", 3, "镜头3：离开（缺素材）。");
+  await seedShot(projectRoot, "镜头-002", 2, "镜头1：回望。");
+  await seedShot(projectRoot, "镜头-003", 3, "镜头1：离开（缺素材）。");
   await seedVideoRecord(projectRoot, "shot-001", "shot-001_v001_c01.mp4");
   await seedVideoRecord(projectRoot, "shot-002", "shot-002_v001_c01.mp4");
   await placeVideo(projectRoot, "shot-001", "shot-001_v001_c01.mp4", 2000);

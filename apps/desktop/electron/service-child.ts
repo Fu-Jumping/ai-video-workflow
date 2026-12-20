@@ -25,6 +25,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
 
 // 动态加载：先改 argv[1]，再加载服务模块。
 const { resolveStartupToken, startDesktopService, TOKEN_ENV_VAR } = await import("../src/service/main.js");
+const { redactSecrets } = await import("../src/service/log/secret-redactor.js");
 const { registerForbiddenLocalPort } = await import("../src/service/settings/provider-fetch.js");
 const { createRemoteSecretCodec } = await import("../src/service/settings/secret-codec.js");
 const { createSettingsRuntime, resolveSettingsDirectory } = await import("../src/service/settings/store.js");
@@ -145,13 +146,13 @@ function createSupervisorTrashItem(
   // 父进程死亡时 IPC 通道关闭：孤儿自清，不留僵尸服务。
   process.on("disconnect", () => shutdown(0));
   process.on("uncaughtException", (error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = redactSecrets(error instanceof Error ? error.message : String(error));
     console.error("[service-child] 未捕获异常", message);
     report({ type: SERVICE_CHILD_ERROR, message });
     shutdown(1);
   });
   process.on("unhandledRejection", (reason: unknown) => {
-    const message = reason instanceof Error ? reason.message : String(reason);
+    const message = redactSecrets(reason instanceof Error ? reason.message : String(reason));
     console.error("[service-child] 未处理的 Promise 拒绝", message);
     report({ type: SERVICE_CHILD_ERROR, message });
   });
@@ -172,10 +173,11 @@ function createSupervisorTrashItem(
 }
 
 main().catch((error: unknown) => {
-  console.error("[service-child] 服务启动失败", error);
+  const message = redactSecrets(error instanceof Error ? error.message : String(error));
+  console.error("[service-child] 服务启动失败", message);
   report({
     type: SERVICE_CHILD_ERROR,
-    message: error instanceof Error ? error.message : String(error),
+    message,
   });
   // 不立即 exit：留出 IPC 消息冲刷时间，无存活句柄时进程自然退出。
   process.exitCode = 1;

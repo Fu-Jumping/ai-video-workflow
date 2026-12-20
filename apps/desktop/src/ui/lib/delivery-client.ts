@@ -149,11 +149,7 @@ export const deliveryClient = {
   },
 
   async listFreeDraftVideos(): Promise<ReferenceViewItem[]> {
-    try {
-      const data = await callDelivery<{ items?: ReferenceViewItem[] }>("GET", "/api/project/references?filter=freeform_gen");
-      return (data.items ?? []).filter((item) => item.mediaKind === "video" && item.relativePath.startsWith("assets/library/drafts/"));
-    } catch {
-      return [];
-    }
+    const data = await callDelivery<{ items?: ReferenceViewItem[] }>("GET", "/api/project/references?filter=freeform_gen");
+    return (data.items ?? []).filter((item) => item.mediaKind === "video" && item.relativePath.startsWith("assets/library/drafts/"));
   },
 };

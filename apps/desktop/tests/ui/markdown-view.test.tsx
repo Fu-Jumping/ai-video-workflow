@@ -280,13 +280,14 @@ describe("MarkdownView · 安全边界", () => {
     expect(backslashHomograph?.punycodeHost).toBe("xn--pple-43d.com");
     expect(backslashHomograph?.isHomographRisk).toBe(true);
 
-    // 非桌面壳环境 window.desktop 为 undefined 时点击继续打开安全收口不抛错
+    // 非桌面壳环境 window.desktop 为 undefined 时点击继续打开安全提示不抛错且不静默关窗
     delete (window as { desktop?: unknown }).desktop;
     render(<MarkdownView content={"[外链页面](https://example.com/safe)"} />);
     fireEvent.click(screen.getByRole("button", { name: "外链页面" }));
     const dialog = screen.getByRole("dialog", { name: "打开外部网页" });
     expect(() => fireEvent.click(within(dialog).getByRole("button", { name: "继续打开" }))).not.toThrow();
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "打开外部网页" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("当前环境不支持直接打开外部网页");
   });
 });
 

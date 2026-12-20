@@ -483,10 +483,13 @@ function normalizeStep2MediaTarget(rawTarget: string, baseDir: string): string |
   ) {
     return null;
   }
-  const joined =
-    baseDir && baseDir !== "." && decoded.startsWith(baseDir + "/")
-      ? decoded
-      : path.posix.join(baseDir, decoded);
+  const basePrefix = baseDir && baseDir !== "." ? `${baseDir}/` : "";
+  const hasBasePrefix =
+    basePrefix.length > 0 &&
+    (process.platform === "win32"
+      ? decoded.toLowerCase().startsWith(basePrefix.toLowerCase())
+      : decoded.startsWith(basePrefix));
+  const joined = hasBasePrefix ? decoded : path.posix.join(baseDir, decoded);
   const normalized = path.posix.normalize(joined);
   if (normalized === ".." || normalized.startsWith("../") || normalized.startsWith("/")) {
     return null;

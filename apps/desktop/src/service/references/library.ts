@@ -17,6 +17,7 @@ import { cacheAttachmentsDirPath, referencesIndexPath } from "../persist/avw-pat
 import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
 import { detectVideoContainer, findSimilarReferences, inspectImageBuffer, type SimilarReferenceHit } from "./dedupe.js";
+import { DEVICE_PATH_PREFIX_PATTERN, isBase64WithinMaxBytes, verifyNoSymlinkInsideRoot } from "./safe-media-ref.js";
 import { moveFileToSafeTrash, type TrashItemFn } from "./trash.js";
 import {
   buildReferenceCreatorView,
@@ -31,6 +32,14 @@ import {
   type ReferenceUsageBinding,
   type ReferenceViewItem,
 } from "./types.js";
+
+const ALLOWED_DATA_URL_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const MAX_REFERENCE_DATA_URL_BYTES = 32 * 1024 * 1024;
+
+function normalizePathKey(relPosix: string): string {
+  const norm = relPosix.replaceAll("\\", "/");
+  return process.platform === "win32" ? norm.toLowerCase() : norm;
+}
 
 const DEFAULT_INDEX = (): ReferencesIndexFile => ({
   version: 1,
@@ -144,21 +153,11 @@ export async function writeReferencesIndexUnsafe(projectRoot: string, index: Ref
 export async function isSafeProjectFilePresent(projectRoot: string, relativePath: string): Promise<{ present: boolean; absolutePath?: string }> {
   const safeAbs = resolveSafeProjectRelativePath(projectRoot, relativePath);
   if (safeAbs === null) return { present: false };
-  try {
-    const realRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
-    const resolvedReal = await realpath(safeAbs);
-    const rel = path.relative(realRoot, resolvedReal);
-    if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
-      return { present: false };
-    }
-    const info = await lstat(resolvedReal);
-    if (!info.isFile()) {
-      return { present: false };
-    }
-    return { present: true, absolutePath: resolvedReal };
-  } catch {
+  const verified = await verifyNoSymlinkInsideRoot(projectRoot, safeAbs, { expect: "file" });
+  if (!verified.ok || verified.realPath === undefined) {
     return { present: false };
   }
+  return { present: true, absolutePath: verified.realPath };
 }
 
 export async function toReferenceViewItem(projectRoot: string, item: ReferenceItemRecord): Promise<ReferenceViewItem> {
@@ -182,7 +181,7 @@ export interface OrphanReferenceFile {
 
 export async function findOrphanReferenceFiles(projectRoot: string, index?: ReferencesIndexFile): Promise<OrphanReferenceFile[]> {
   const currentIndex = index ?? (await readReferencesIndex(projectRoot));
-  const trackedPaths = new Set(currentIndex.items.map((item) => item.relativePath.replaceAll("\\", "/")));
+  const trackedPaths = new Set(currentIndex.items.map((item) => normalizePathKey(item.relativePath)));
   const orphans: OrphanReferenceFile[] = [];
 
   for (const [dirType, relDir] of [
@@ -200,7 +199,7 @@ export async function findOrphanReferenceFiles(projectRoot: string, index?: Refe
       const ext = path.extname(fileName).toLowerCase();
       if (![".png", ".jpg", ".jpeg", ".webp", ".mp4"].includes(ext)) continue;
       const relPosix = `${relDir}/${fileName}`.replaceAll("\\", "/");
-      if (!trackedPaths.has(relPosix)) {
+      if (!trackedPaths.has(normalizePathKey(relPosix))) {
         orphans.push({ relativePath: relPosix, fileName, directory: dirType });
       }
     }
@@ -268,15 +267,61 @@ export async function importReferenceAsset(
   let originalName = input.fileName?.trim() || "reference.png";
 
   if (typeof input.bytesBase64 === "string" && input.bytesBase64.length > 0) {
+    if (!isBase64WithinMaxBytes(input.bytesBase64, MAX_REFERENCE_DATA_URL_BYTES)) {
+      return { ok: false, code: "reference-too-large", message: "待导入的参考文件体积超过 32MB 上限。" };
+    }
     rawBytes = Buffer.from(input.bytesBase64, "base64");
+    if (rawBytes.length > MAX_REFERENCE_DATA_URL_BYTES) {
+      return { ok: false, code: "reference-too-large", message: "待导入的参考文件体积超过 32MB 上限。" };
+    }
   } else if (typeof input.sourceFilePath === "string" && input.sourceFilePath.trim().length > 0) {
-    const resolvedSource = path.resolve(input.sourceFilePath);
+    const trimmedSource = input.sourceFilePath.trim();
+    if (DEVICE_PATH_PREFIX_PATTERN.test(trimmedSource)) {
+      return { ok: false, code: "reference-source-unreadable", message: "不支持从设备路径导入参考文件。" };
+    }
+    const resolvedSource = path.resolve(trimmedSource);
+    if (DEVICE_PATH_PREFIX_PATTERN.test(resolvedSource)) {
+      return { ok: false, code: "reference-source-unreadable", message: "不支持从设备路径导入参考文件。" };
+    }
     try {
+      const relToRoot = path.relative(
+        process.platform === "win32" ? path.resolve(projectRoot).toLowerCase() : path.resolve(projectRoot),
+        process.platform === "win32" ? resolvedSource.toLowerCase() : resolvedSource,
+      );
+      const isLexInside =
+        relToRoot !== "" && relToRoot !== ".." && !relToRoot.startsWith(`..${path.sep}`) && !path.isAbsolute(relToRoot);
+      const realRoot = await realpath(projectRoot).catch(() => null);
+      const realSource = await realpath(resolvedSource).catch(() => null);
+      const relReal =
+        realRoot && realSource
+          ? path.relative(
+              process.platform === "win32" ? realRoot.toLowerCase() : realRoot,
+              process.platform === "win32" ? realSource.toLowerCase() : realSource,
+            )
+          : null;
+      const isRealInside =
+        relReal !== null
+        && relReal !== ""
+        && relReal !== ".."
+        && !relReal.startsWith(`..${path.sep}`)
+        && !path.isAbsolute(relReal);
+      if (!isLexInside && isRealInside) {
+        return { ok: false, code: "reference-source-unreadable", message: "待导入的参考文件经外部符号链接指向项目内部，已拒绝。" };
+      }
+      if (isLexInside) {
+        const verified = await verifyNoSymlinkInsideRoot(projectRoot, resolvedSource, { expect: "file" });
+        if (!verified.ok) {
+          return { ok: false, code: "reference-source-unreadable", message: "待导入的参考文件包含不安全符号链接或已越界。" };
+        }
+      }
       const info = await lstat(resolvedSource);
       if (!info.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size > MAX_REFERENCE_DATA_URL_BYTES) {
         return { ok: false, code: "reference-source-unreadable", message: "待导入的参考文件必须是不超过 32MB 的常规非链接文件。" };
       }
       rawBytes = await readFile(resolvedSource);
+      if (rawBytes.length <= 0 || rawBytes.length > MAX_REFERENCE_DATA_URL_BYTES) {
+        return { ok: false, code: "reference-source-unreadable", message: "待导入的参考文件必须是不超过 32MB 的常规非链接文件。" };
+      }
     } catch {
       return { ok: false, code: "reference-source-unreadable", message: "无法读取待导入的参考文件，请确认文件存在且未损坏。" };
     }
@@ -349,6 +394,10 @@ export async function importReferenceAsset(
     const targetFileName = `${sanitizeFileStem(originalName)}_${sha256.slice(0, 8)}${ext}`;
     const relativePath = `${targetRelDir}/${targetFileName}`.replaceAll("\\", "/");
     const targetAbs = path.join(projectRoot, targetRelDir, targetFileName);
+    const dirCheck = await verifyNoSymlinkInsideRoot(projectRoot, path.dirname(targetAbs), { allowMissing: true, expect: "dir" });
+    if (!dirCheck.ok) {
+      return { ok: false as const, code: "path-unsafe", message: "参考素材目标目录存在符号链接或越界，已拒绝写入。" };
+    }
     await mkdir(path.dirname(targetAbs), { recursive: true });
     await atomicWriteFile(targetAbs, rawBytes, { mediaKind: writeKind, allowedRoot: projectRoot });
 
@@ -405,15 +454,30 @@ export async function promoteAttachmentToLibrary(
   if (safeAbs === null) {
     return { ok: false, code: "path-unsafe", message: "临时附件路径超出项目边界，已拒绝转正。" };
   }
-  const attachmentsRoot = await realpath(cacheAttachmentsDirPath(projectRoot)).catch(() => path.resolve(cacheAttachmentsDirPath(projectRoot)));
-  let resolvedAttachment: string;
-  try {
-    resolvedAttachment = await realpath(safeAbs);
-  } catch {
-    return { ok: false, code: "attachment-missing", message: "找不到指定的聊天临时图，可能已被清理。" };
+  const cacheDir = cacheAttachmentsDirPath(projectRoot);
+  const cacheCheck = await verifyNoSymlinkInsideRoot(projectRoot, cacheDir, { expect: "dir" });
+  if (!cacheCheck.ok || !cacheCheck.realPath) {
+    const isMissing = !cacheCheck.ok && cacheCheck.reason === "missing";
+    return {
+      ok: false,
+      code: isMissing ? "attachment-missing" : "path-unsafe",
+      message: isMissing ? "找不到聊天临时附件目录，可能已被清理。" : "聊天临时附件目录包含符号链接或越界，已拒绝转正。",
+    };
   }
-  const relToCache = path.relative(attachmentsRoot, resolvedAttachment);
-  if (relToCache === ".." || relToCache.startsWith(`..${path.sep}`) || path.isAbsolute(relToCache)) {
+  const fileCheck = await verifyNoSymlinkInsideRoot(projectRoot, safeAbs, { expect: "file" });
+  if (!fileCheck.ok || !fileCheck.realPath) {
+    return {
+      ok: false,
+      code: !fileCheck.ok && fileCheck.reason === "missing" ? "attachment-missing" : "path-unsafe",
+      message: !fileCheck.ok && fileCheck.reason === "missing" ? "找不到指定的聊天临时图，可能已被清理。" : "临时附件路径包含符号链接或越界，已拒绝转正。",
+    };
+  }
+  const attachmentsRoot = cacheCheck.realPath;
+  const resolvedAttachment = fileCheck.realPath;
+  const normRoot = process.platform === "win32" ? attachmentsRoot.toLowerCase() : attachmentsRoot;
+  const normTarget = process.platform === "win32" ? resolvedAttachment.toLowerCase() : resolvedAttachment;
+  const relToCache = path.relative(normRoot, normTarget);
+  if (relToCache === "" || relToCache === ".." || relToCache.startsWith(`..${path.sep}`) || path.isAbsolute(relToCache)) {
     return { ok: false, code: "path-unsafe", message: "只能从聊天临时附件目录收进图库。" };
   }
 
@@ -449,9 +513,13 @@ export async function registerExistingDraftInLibrary(
 
   const ext = path.extname(present.absolutePath).toLowerCase();
   const isVideo = ext === ".mp4";
+  const fileInfo = await lstat(present.absolutePath).catch(() => null);
+  if (!fileInfo || !fileInfo.isFile() || fileInfo.isSymbolicLink() || fileInfo.size <= 0 || fileInfo.size > MAX_REFERENCE_DATA_URL_BYTES) {
+    return { ok: false, code: "reference-too-large", message: "生成的自由草稿文件为空、不是常规文件或超过 32MB 上限。" };
+  }
   const rawBytes = await readFile(present.absolutePath);
-  if (rawBytes.length === 0) {
-    return { ok: false, code: "empty-file", message: "生成的自由草稿文件为空。" };
+  if (rawBytes.length === 0 || rawBytes.length > MAX_REFERENCE_DATA_URL_BYTES) {
+    return { ok: false, code: "empty-file", message: "生成的自由草稿文件为空或超过 32MB 上限。" };
   }
 
   let mediaKind: "image" | "video" = "image";
@@ -641,14 +709,19 @@ export async function cleanOrphanReferences(
       throw error;
     }
     const orphans = await findOrphanReferenceFiles(projectRoot, index);
-    const targets = new Set<string>(orphans.map((o) => o.relativePath));
+    const targetsByKey = new Map<string, string>();
+    for (const o of orphans) {
+      const rel = o.relativePath.replaceAll("\\", "/");
+      targetsByKey.set(normalizePathKey(rel), rel);
+    }
 
     let nextItems = index.items;
     if (options.includeUnreferencedItems) {
       const kept: ReferenceItemRecord[] = [];
       for (const item of index.items) {
         if (item.usages.length === 0) {
-          targets.add(item.relativePath.replaceAll("\\", "/"));
+          const rel = item.relativePath.replaceAll("\\", "/");
+          targetsByKey.set(normalizePathKey(rel), rel);
         } else {
           kept.push(item);
         }
@@ -657,8 +730,10 @@ export async function cleanOrphanReferences(
     }
 
     const selectedTargets = options.relativePaths && options.relativePaths.length > 0
-      ? options.relativePaths.map((p) => p.replaceAll("\\", "/")).filter((p) => targets.has(p))
-      : [...targets];
+      ? options.relativePaths
+          .map((p) => targetsByKey.get(normalizePathKey(p)))
+          .filter((p): p is string => p !== undefined)
+      : [...targetsByKey.values()];
 
     const trashed: Array<{ relativePath: string; method: "os-trash" | "avw-trash"; trashPath?: string }> = [];
     try {
@@ -672,8 +747,8 @@ export async function cleanOrphanReferences(
       }
     } finally {
       if (options.includeUnreferencedItems && trashed.length > 0) {
-        const removedPaths = new Set(trashed.map((t) => t.relativePath));
-        nextItems = index.items.filter((item) => !removedPaths.has(item.relativePath.replaceAll("\\", "/")));
+        const removedKeys = new Set(trashed.map((t) => normalizePathKey(t.relativePath)));
+        nextItems = index.items.filter((item) => !removedKeys.has(normalizePathKey(item.relativePath)));
         await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: new Date().toISOString() });
       }
     }
@@ -681,9 +756,6 @@ export async function cleanOrphanReferences(
     return { ok: true as const, trashed };
   });
 }
-
-const ALLOWED_DATA_URL_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
-const MAX_REFERENCE_DATA_URL_BYTES = 32 * 1024 * 1024;
 
 /** 以与渲染层同源 JSON DataURL 形式受控读取单张参考图片字节，规避 Electron 自定义协议跨域画布污染。 */
 export async function readReferenceImageDataUrl(

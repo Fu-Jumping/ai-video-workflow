@@ -89,7 +89,7 @@ export function redactSecrets(text: string, placeholder = "[凭据已隐藏]"): 
     (_match, prefix: string) => `${prefix}${placeholder}`,
   );
   result = result.replace(
-    /([?&](?:key|api[-_]?key|token|access_token|refresh_token|signature|x-amz-signature|x-amz-security-token|x-oss-signature|x-tos-signature|secret|auth)=)(?!\[(?:凭据已隐藏|REDACTED)\])([^&\s"'<>]+)/giu,
+    /([?&](?:key|api[-_]?key|access[-_]?key|x-access-key|x-secret-key|token|usertoken|access_token|refresh_token|client_secret|password|passwd|sig|signature|x-amz-signature|x-amz-security-token|x-oss-signature|x-tos-signature|secret|auth)=)(?!\[(?:凭据已隐藏|REDACTED)\])([^&\s"'<>]+)/giu,
     (_match, prefix: string) => `${prefix}${placeholder}`,
   );
   result = result.replace(

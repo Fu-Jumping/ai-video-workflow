@@ -520,39 +520,32 @@ export function GenerationPage() {
         },
       );
       try {
-        const propagateNotOpen = <T,>(fallback: T) => (err: unknown): T => {
-          if (err instanceof ApiError && err.code === "not-open") throw err;
-          return fallback;
-        };
-        const [queueRes, tasksRes] = await Promise.all([
-          darkroomClient.getGenerationPickingQueue().catch(propagateNotOpen(null)),
-          referencesClient.listTasks().catch(propagateNotOpen({ tasks: [] as TaskView[] })),
+        const [queueOutcome, tasksOutcome] = await Promise.allSettled([
+          darkroomClient.getGenerationPickingQueue(),
+          referencesClient.listTasks(),
         ]);
 
         if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
-        const queueItems = queueRes?.items ?? [];
-        setPickingItems(queueItems);
-        const genTasks = (Array.isArray(tasksRes) ? tasksRes : (tasksRes.tasks ?? []))
-          .filter((t) => t.type === "generation")
-          .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
-        setTasks(genTasks);
+        const queueRejected = queueOutcome.status === "rejected" ? queueOutcome.reason : null;
+        const tasksRejected = tasksOutcome.status === "rejected" ? tasksOutcome.reason : null;
+        if (
+          (queueRejected instanceof ApiError && queueRejected.code === "not-open")
+          || (tasksRejected instanceof ApiError && tasksRejected.code === "not-open")
+        ) {
+          navigate("open");
+          return;
+        }
 
         const pendingHint = pendingHandoffRef.current;
         const effectiveHandoffTab = pendingHint?.tab ?? leftModeRef.current;
         let handoffPickKey: string | null = null;
         let handoffTaskId: string | null = null;
+        const loadErrors: string[] = [];
 
-        if (pendingHint) {
-          if (effectiveHandoffTab === "tasks") {
-            const hitTask = resolveTaskHandoffMatch(genTasks, pendingHint);
-            if (hitTask !== null) {
-              handoffTaskId = hitTask.id;
-              pendingHint.taskId = undefined;
-              pendingHint.entryKey = undefined;
-              pendingHint.shotId = undefined;
-              pendingHint.settingId = undefined;
-            }
-          } else {
+        if (queueOutcome.status === "fulfilled") {
+          const queueItems = queueOutcome.value?.items ?? [];
+          setPickingItems(queueItems);
+          if (pendingHint && effectiveHandoffTab !== "tasks") {
             const hitEntry = resolvePickHandoffEntry(queueItems, pendingHint);
             if (hitEntry !== null) {
               handoffPickKey = hitEntry.entryKey;
@@ -561,18 +554,43 @@ export function GenerationPage() {
               pendingHint.settingId = undefined;
             }
           }
+          setSelectedEntryKey((prev) => {
+            if (handoffPickKey !== null) return handoffPickKey;
+            if (prev && queueItems.some((item) => item.entryKey === prev)) return prev;
+            return queueItems[0]?.entryKey ?? null;
+          });
+        } else {
+          loadErrors.push(`选片队列读取失败：${queueRejected instanceof Error ? queueRejected.message : String(queueRejected)}`);
         }
 
-        setSelectedEntryKey((prev) => {
-          if (handoffPickKey !== null) return handoffPickKey;
-          if (prev && queueItems.some((item) => item.entryKey === prev)) return prev;
-          return queueItems[0]?.entryKey ?? null;
-        });
-        setSelectedTaskId((prev) => {
-          if (handoffTaskId !== null) return handoffTaskId;
-          if (prev && genTasks.some((t) => t.id === prev)) return prev;
-          return genTasks[0]?.id ?? null;
-        });
+        if (tasksOutcome.status === "fulfilled") {
+          const tasksRes = tasksOutcome.value;
+          const genTasks = (Array.isArray(tasksRes) ? tasksRes : (tasksRes.tasks ?? []))
+            .filter((t) => t.type === "generation")
+            .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+          setTasks(genTasks);
+          if (pendingHint && effectiveHandoffTab === "tasks") {
+            const hitTask = resolveTaskHandoffMatch(genTasks, pendingHint);
+            if (hitTask !== null) {
+              handoffTaskId = hitTask.id;
+              pendingHint.taskId = undefined;
+              pendingHint.entryKey = undefined;
+              pendingHint.shotId = undefined;
+              pendingHint.settingId = undefined;
+            }
+          }
+          setSelectedTaskId((prev) => {
+            if (handoffTaskId !== null) return handoffTaskId;
+            if (prev && genTasks.some((t) => t.id === prev)) return prev;
+            return genTasks[0]?.id ?? null;
+          });
+        } else {
+          loadErrors.push(`任务列表读取失败：${tasksRejected instanceof Error ? tasksRejected.message : String(tasksRejected)}`);
+        }
+
+        if (loadErrors.length > 0) {
+          setBannerError(loadErrors.join("；"));
+        }
       } catch (caught: unknown) {
         if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
         if (caught instanceof ApiError && caught.code === "not-open") {

@@ -154,9 +154,21 @@ export async function assertCanInitializeProject(targetRoot: string, projectName
     return projectRoot;
   }
 
-  const stat = await fs.stat(projectRoot);
+  const stat = await fs.lstat(projectRoot);
+  if (stat.isSymbolicLink()) {
+    throw new CliUserError(`Project target must not be a symbolic link: ${projectRoot}`);
+  }
   if (!stat.isDirectory()) {
     throw new CliUserError(`Project target already exists but is not a directory: ${projectRoot}`);
+  }
+  const realTargetRoot = await fs.realpath(resolvedTargetRoot);
+  const realProjectRoot = await fs.realpath(projectRoot);
+  const rel = path.relative(
+    process.platform === "win32" ? realTargetRoot.toLowerCase() : realTargetRoot,
+    process.platform === "win32" ? realProjectRoot.toLowerCase() : realProjectRoot
+  );
+  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new CliUserError(`Project target resolves outside target root: ${projectRoot}`);
   }
   if (await fs.pathExists(path.join(projectRoot, "project.config.yaml"))) {
     throw new CliUserError(`Project target is already an ai-video-workflow project. Use verify, doctor, or sync instead: ${projectRoot}`);

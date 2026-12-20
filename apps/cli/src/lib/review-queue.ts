@@ -7,6 +7,7 @@ import path from "node:path";
 import { SETTING_CATEGORY_DIR_NAMES, researchStepEnabled } from "./constants.js";
 import { assembleContentTree } from "./content-assemble.js";
 import { checkProjectFreshness } from "./doctor.js";
+import { assertNoSymlinkInsideRoot, compareCodePoints } from "./fs-utils.js";
 import { readProjectConfig } from "./project-config.js";
 import { lintProjectPrompts } from "./prompt-linter.js";
 import type { Ide } from "./types.js";
@@ -158,6 +159,7 @@ export interface RevertReviewFilesInput {
 export interface RevertReviewFilesResult {
   revertedRelPaths: string[];
   reassembled: boolean;
+  reassembleWarning?: string;
   updatedBatchIds: string[];
   resolvedBatchIds: string[];
 }
@@ -798,7 +800,13 @@ async function listRecursiveMarkdown(
   extraExcludedDirsLower?: ReadonlySet<string>
 ): Promise<string[]> {
   const absRoot = path.join(projectRoot, ...rootRel.split("/"));
-  if (!(await fs.pathExists(absRoot))) {
+  try {
+    await assertNoSymlinkInsideRoot(projectRoot, absRoot, "审阅扫描目录");
+  } catch {
+    return [];
+  }
+  const rootStat = await fs.lstat(absRoot).catch(() => null);
+  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
     return [];
   }
   const results: string[] = [];
@@ -807,6 +815,7 @@ async function listRecursiveMarkdown(
     for (const entry of entries) {
       if (isHiddenOrExcludedSegment(entry.name)) continue;
       if (extraExcludedDirsLower?.has(entry.name.toLowerCase())) continue;
+      if (entry.isSymbolicLink()) continue;
       const nextRel = `${currentRel}/${entry.name}`;
       const nextAbs = path.join(currentAbs, entry.name);
       if (entry.isDirectory()) {
@@ -877,12 +886,35 @@ function queueBatchAbsPath(projectRoot: string, batchId: string): string {
 
 async function readManifestIfExists(projectRoot: string): Promise<ReviewBaselineManifest | null> {
   const manifestPath = baselineManifestAbsPath(projectRoot);
-  if (!(await fs.pathExists(manifestPath))) {
+  await assertNoSymlinkInsideRoot(projectRoot, manifestPath, "审核基线 manifest.json");
+  const stat = await fs.lstat(manifestPath).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!stat) {
     return null;
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new Error("审核基线 manifest.json 不是普通非符号链接文件。");
   }
   const raw = await fs.readJson(manifestPath) as ReviewBaselineManifest;
   if (!raw || raw.version !== 1 || typeof raw.files !== "object" || raw.files === null || Array.isArray(raw.files)) {
     throw new Error("审核基线 manifest.json 格式无效。");
+  }
+  for (const [key, entry] of Object.entries(raw.files)) {
+    if (
+      !key ||
+      !entry ||
+      typeof entry !== "object" ||
+      Array.isArray(entry) ||
+      typeof entry.sha256 !== "string" ||
+      typeof entry.bytes !== "number" ||
+      !Number.isSafeInteger(entry.bytes) ||
+      entry.bytes < 0 ||
+      typeof entry.updatedAt !== "string"
+    ) {
+      throw new Error("审核基线 manifest.json 条目格式无效。");
+    }
   }
   return raw;
 }
@@ -912,6 +944,11 @@ async function initOrReadReviewBaselineUnlocked(
   for (const relPath of files) {
     const safe = await safeResolveProjectPath(resolvedRoot, relPath);
     if (!safe.ok) continue;
+    try {
+      await assertNoSymlinkInsideRoot(resolvedRoot, safe.absolutePath, "审核基线源文件");
+    } catch {
+      continue;
+    }
     const stat = await fs.lstat(safe.absolutePath).catch(() => null);
     if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
     const buf = await fs.readFile(safe.absolutePath);
@@ -1472,6 +1509,11 @@ async function diffAgainstReviewBaselineUnlocked(projectRoot: string): Promise<E
     if (existsNow) {
       const safe = await safeResolveProjectPath(projectRoot, diskRelPath);
       if (!safe.ok) continue;
+      try {
+        await assertNoSymlinkInsideRoot(projectRoot, safe.absolutePath, "审核差异源文件");
+      } catch {
+        continue;
+      }
       const stat = await fs.lstat(safe.absolutePath).catch(() => null);
       if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
       const buf = await fs.readFile(safe.absolutePath);
@@ -1667,6 +1709,8 @@ async function listExternalReviewBatchesUnlocked(projectRoot: string): Promise<E
       continue;
     }
     const fileAbs = path.join(dir, entry.name);
+    const stat = await fs.lstat(fileAbs).catch(() => null);
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
     try {
       const parsed = await fs.readJson(fileAbs) as ExternalReviewBatch;
       if (
@@ -1679,12 +1723,16 @@ async function listExternalReviewBatchesUnlocked(projectRoot: string): Promise<E
         Array.isArray(parsed.files)
       ) {
         batches.push(parsed);
+      } else {
+        console.warn(`[review-queue] 跳过格式无效的审核批次文件：${fileAbs}`);
       }
-    } catch {
-      // 跳过损坏的单条队列文件，不阻断整体审核队列
+    } catch (error: unknown) {
+      console.warn(
+        `[review-queue] 跳过损坏的审核批次文件：${fileAbs}（${error instanceof Error ? error.message : String(error)}）`
+      );
     }
   }
-  return batches.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  return batches.sort((left, right) => compareCodePoints(right.createdAt, left.createdAt));
 }
 
 export async function listExternalReviewBatches(projectRoot: string): Promise<ExternalReviewBatch[]> {
@@ -2101,11 +2149,13 @@ async function prepareReviewTargets(
     );
   }
 
-  if (mode === "revert" && !manifest) {
+  if (!manifest && (mode === "revert" || (mode === "keep" && normalizedBatchId !== UNPUSHED_BATCH_ID))) {
     throw new ReviewQueueError(
       "review-baseline-missing",
       409,
-      "尚未建立审核基线（.avw/review-baseline/manifest.json 不存在），无法撤销改动。"
+      mode === "revert"
+        ? "尚未建立审核基线（.avw/review-baseline/manifest.json 不存在），无法撤销改动。"
+        : "尚未建立审核基线（.avw/review-baseline/manifest.json 不存在），无法按指定批次保留改动。"
     );
   }
 
@@ -2500,7 +2550,14 @@ export async function acceptReviewFiles(
       preKeepBaselineByPath.set(target.canonicalRelPath, target.baselineEntry?.sha256 ?? null);
     }
 
-    const manifest = existingManifest ?? (await initOrReadReviewBaselineUnlocked(resolvedRoot)).manifest;
+    if (!existingManifest) {
+      throw new ReviewQueueError(
+        "review-baseline-missing",
+        409,
+        "尚未建立审核基线（.avw/review-baseline/manifest.json 不存在），无法保留改动。"
+      );
+    }
+    const manifest = existingManifest;
     const acceptedRelPaths: string[] = [];
     const now = new Date().toISOString();
     const snapshotRollbacks: Array<{ snapAbs: string; prevBuffer: Buffer | null }> = [];
@@ -2795,17 +2852,20 @@ export async function revertReviewFiles(
     }
 
     let reassembled = false;
+    let reassembleWarning: string | undefined;
     let reassembledChangedPaths: ReadonlySet<string> | undefined;
     let preReassembleShasByPath: Map<string, { sha256: string | null; rawSha256: string | null }> | undefined;
     if (affectedUpstreamContent) {
       // 在重拼改写派生文件前记录各待审未处理文件的当前磁盘哈希，以便重拼后精准刷新仍受影响的共享派生条目
+      const caseInsensitiveOs = process.platform === "win32" || process.platform === "darwin";
+      const pathKey = (rel: string): string => (caseInsensitiveOs ? rel.toLowerCase() : rel);
       const pendingBeforeReassemble = await listExternalReviewBatchesUnlocked(resolvedRoot);
-      const revertedSet = new Set(revertedRelPaths);
+      const revertedSet = new Set(revertedRelPaths.map(pathKey));
       preReassembleShasByPath = new Map();
       for (const pendingBatch of pendingBeforeReassemble) {
         if (pendingBatch.status !== "pending") continue;
         for (const entry of pendingBatch.files) {
-          if (entry.resolution !== undefined || revertedSet.has(entry.relPath)) continue;
+          if (entry.resolution !== undefined || revertedSet.has(pathKey(entry.relPath))) continue;
           if (preReassembleShasByPath.has(entry.relPath)) continue;
           const diskInfo = await readDiskFileForReview(resolvedRoot, entry.relPath);
           preReassembleShasByPath.set(entry.relPath, {
@@ -2815,13 +2875,18 @@ export async function revertReviewFiles(
         }
       }
       // 严格非破坏重拼：不传 force: true、不传 skipBackup: true，确保无关镜头的人工精修 100% 完好保留
-      const assembleRes = await assembleContentTree(resolvedRoot, { force: false });
-      reassembled = true;
-      reassembledChangedPaths = new Set(
-        assembleRes.changes
-          .filter((change) => change.kind !== "unchanged")
-          .map((change) => normalizePosix(change.relPath))
-      );
+      try {
+        const assembleRes = await assembleContentTree(resolvedRoot, { force: false });
+        reassembled = true;
+        reassembledChangedPaths = new Set(
+          assembleRes.changes
+            .filter((change) => change.kind !== "unchanged")
+            .map((change) => normalizePosix(change.relPath))
+        );
+      } catch (error: unknown) {
+        reassembleWarning = error instanceof Error ? error.message : String(error);
+        console.warn(`[review-queue] 撤销后自动重拼内容树失败：${reassembleWarning}`);
+      }
     }
 
     const { updatedBatchIds, resolvedBatchIds } = await resolveQueueEntries(
@@ -2840,6 +2905,7 @@ export async function revertReviewFiles(
     return {
       revertedRelPaths,
       reassembled,
+      ...(reassembleWarning ? { reassembleWarning } : {}),
       updatedBatchIds,
       resolvedBatchIds
     };

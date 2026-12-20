@@ -11,7 +11,7 @@ export interface PublishLeakHit {
 export const INTERNAL_CODE_REGEX = /\b(?:chr|scn|sta|ang|prop|sty|shot|scene|group|seg)-(?:[0-9a-f]{24}|\d+[a-z]?)(?:[-_](?:[0-9a-f]{24}|\d+[a-z]?))*\b/giu;
 const SEARCH_KEYWORD_LABEL_REGEX = /搜索关键词\s*[：:]/gu;
 const LOCAL_PATH_REGEX =
-  /(?:file:\/\/\/[^\s"'<>|]+|(?<![A-Za-z0-9+.-])[A-Za-z]:[\\/][^\s"'<>|]+|\\\\[^\s"'<>|]+|(?<![A-Za-z0-9:/._-])\/(?:Users|home)\/[^\s"'<>|]+)/gu;
+  /(?:file:\/\/\/[^\s"'<>|，。；、！？：（）【】《》]+|(?<![A-Za-z0-9+.-])[A-Za-z]:[\\/][^\s"'<>|，。；、！？：（）【】《》]+|\\\\[^\s"'<>|，。；、！？：（）【】《》]+|(?<![A-Za-z0-9:/._-])\/(?:Users|home|tmp|var|root)\/[^\s"'<>|，。；、！？：（）【】《》]+)/gu;
 
 function scanTextField(
   hits: PublishLeakHit[],

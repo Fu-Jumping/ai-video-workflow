@@ -7,7 +7,7 @@
 // - operation status 轮询完成后经 resource download 下载至安全临时文件读入 Buffer 并清理，交由 TaskManager 原子归档入暗房选片台。
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { lstat, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { acquireTemporaryRedactedSecret, redactSecrets } from "../log/secret-redactor.js";
@@ -1377,36 +1377,81 @@ export function createDreaminaGenerationPlatform(
     return `${canvasId.trim()}:${sha256.trim().toLowerCase()}`;
   }
 
-  async function readStagedUploadsStore(projectRoot: string): Promise<DreaminaStagedUploadsStore> {
-    const filePath = resolveAvwSafePath(path.resolve(projectRoot), DREAMINA_STAGED_UPLOADS_FILE_NAME);
-    try {
-      const raw = await readFile(filePath, "utf8");
-      const parsed = JSON.parse(raw) as unknown;
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        const rec = parsed as Record<string, unknown>;
-        const rawEntries = asRecord(rec.entries);
-        const entries: Record<string, DreaminaStagedUploadEntry> = {};
-        if (rawEntries) {
-          for (const [key, val] of Object.entries(rawEntries)) {
-            const entryRec = asRecord(val);
-            if (!entryRec) continue;
-            const canvasId = pickString(entryRec, ["canvasId"]);
-            const sha256 = pickString(entryRec, ["sha256"]);
-            const resourceId = pickString(entryRec, ["resourceId"]);
-            const mediaType = entryRec.mediaType === "video" ? "video" : "image";
-            const relativePath = pickString(entryRec, ["relativePath"]) ?? "";
-            const uploadedAt = pickString(entryRec, ["uploadedAt"]) ?? "";
-            if (canvasId && sha256 && resourceId) {
-              entries[key] = { canvasId, sha256, resourceId, mediaType, relativePath, uploadedAt };
-            }
-          }
+  async function backupCorruptStagedUploads(projectRoot: string, filePath: string, rawText: string): Promise<string> {
+    const dir = path.dirname(filePath);
+    const baseName = path.basename(filePath);
+    const digest = createHash("sha256").update(rawText, "utf8").digest("hex");
+    const existingEntries = await readdir(dir).catch(() => [] as string[]);
+    const prefix = `${baseName}.corrupt-`;
+    for (const name of existingEntries) {
+      if (!name.startsWith(prefix) || !name.endsWith(".bak")) continue;
+      const candidatePath = path.join(dir, name);
+      try {
+        const existingContent = await readFile(candidatePath, "utf8");
+        if (createHash("sha256").update(existingContent, "utf8").digest("hex") === digest) {
+          return candidatePath;
         }
-        return { schemaVersion: 1, entries };
+      } catch {
+        // Ignore unreadable backup candidate.
       }
-    } catch {
-      // 文件尚未存在或首次创建时按空表处理
     }
-    return { schemaVersion: 1, entries: {} };
+    const backupPath = `${filePath}.corrupt-${Date.now()}.bak`;
+    await atomicWriteFile(backupPath, rawText, {
+      encoding: "utf8",
+      allowedRoot: path.resolve(projectRoot),
+    });
+    return backupPath;
+  }
+
+  async function readStagedUploadsStore(projectRoot: string): Promise<DreaminaStagedUploadsStore> {
+    const resolvedRoot = path.resolve(projectRoot);
+    const filePath = resolveAvwSafePath(resolvedRoot, DREAMINA_STAGED_UPLOADS_FILE_NAME);
+    let raw: string;
+    try {
+      raw = await readFile(filePath, "utf8");
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+        return { schemaVersion: 1, entries: {} };
+      }
+      throw error;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw) as unknown;
+    } catch (error: unknown) {
+      const backupPath = await backupCorruptStagedUploads(resolvedRoot, filePath, raw);
+      throw new Error(`即梦暂存上传索引已损坏，已备份至 ${path.basename(backupPath)}：${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (
+      typeof parsed !== "object"
+      || parsed === null
+      || Array.isArray(parsed)
+      || (parsed as Record<string, unknown>).schemaVersion !== 1
+    ) {
+      const backupPath = await backupCorruptStagedUploads(resolvedRoot, filePath, raw);
+      throw new Error(`即梦暂存上传索引结构不合法，已备份至 ${path.basename(backupPath)}。`);
+    }
+    const rec = parsed as Record<string, unknown>;
+    const rawEntries = asRecord(rec.entries);
+    if (!rawEntries || Array.isArray(rec.entries)) {
+      const backupPath = await backupCorruptStagedUploads(resolvedRoot, filePath, raw);
+      throw new Error(`即梦暂存上传索引缺失 entries 对象，已备份至 ${path.basename(backupPath)}。`);
+    }
+    const entries: Record<string, DreaminaStagedUploadEntry> = {};
+    for (const [key, val] of Object.entries(rawEntries)) {
+      const entryRec = asRecord(val);
+      if (!entryRec) continue;
+      const canvasId = pickString(entryRec, ["canvasId"]);
+      const sha256 = pickString(entryRec, ["sha256"]);
+      const resourceId = pickString(entryRec, ["resourceId"]);
+      const mediaType = entryRec.mediaType === "video" ? "video" : "image";
+      const relativePath = pickString(entryRec, ["relativePath"]) ?? "";
+      const uploadedAt = pickString(entryRec, ["uploadedAt"]) ?? "";
+      if (canvasId && sha256 && resourceId) {
+        entries[key] = { canvasId, sha256, resourceId, mediaType, relativePath, uploadedAt };
+      }
+    }
+    return { schemaVersion: 1, entries };
   }
 
   async function upsertStagedUpload(projectRoot: string, entry: DreaminaStagedUploadEntry): Promise<void> {

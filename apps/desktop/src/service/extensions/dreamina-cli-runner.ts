@@ -364,7 +364,7 @@ export function classifyDreaminaExitCode<T = Record<string, unknown>>(
   if (exitCode === 20) return "incomplete";
   if (exitCode === 2) return "invalid-input";
   if (exitCode === 0) {
-    return envelope?.ok === false ? "error" : "ok";
+    return envelope === null || envelope.ok === false ? "error" : "ok";
   }
   return "error";
 }
@@ -426,9 +426,18 @@ function assertSafePositionalInput(value: string, label: string): string {
   return clean;
 }
 
+function assertSafeFlagValue(value: string, label: string): string {
+  const clean = assertNoControlChars(value, label);
+  if (clean.startsWith("-")) {
+    throw new Error(`${label}不能以 '-' 开头，已拦截非法参数注入`);
+  }
+  return clean;
+}
+
 function extractEnvelopeSecretStrings(envelope: DreaminaCliEnvelope<unknown> | null): string[] {
   if (!envelope) return [];
   const collected: string[] = [];
+  const visited = new WeakSet<object>();
   const secretKeys = [
     "creditToken",
     "confirmationToken",
@@ -438,8 +447,14 @@ function extractEnvelopeSecretStrings(envelope: DreaminaCliEnvelope<unknown> | n
     "deviceCode",
     "device_code",
   ];
-  const inspectObj = (obj: unknown): void => {
-    if (typeof obj !== "object" || obj === null || Array.isArray(obj)) return;
+  const inspectObj = (obj: unknown, depth = 0): void => {
+    if (depth > 4 || typeof obj !== "object" || obj === null) return;
+    if (visited.has(obj)) return;
+    visited.add(obj);
+    if (Array.isArray(obj)) {
+      for (const entry of obj) inspectObj(entry, depth + 1);
+      return;
+    }
     const rec = obj as Record<string, unknown>;
     for (const key of secretKeys) {
       const val = rec[key];
@@ -448,7 +463,13 @@ function extractEnvelopeSecretStrings(envelope: DreaminaCliEnvelope<unknown> | n
       }
     }
     if (typeof rec.challenge === "object" && rec.challenge !== null) {
-      inspectObj(rec.challenge);
+      inspectObj(rec.challenge, depth + 1);
+    }
+    if (typeof rec.submission === "object" && rec.submission !== null) {
+      inspectObj(rec.submission, depth + 1);
+    }
+    if (Array.isArray(rec.items)) {
+      inspectObj(rec.items, depth + 1);
     }
   };
   inspectObj(envelope.data);
@@ -456,11 +477,19 @@ function extractEnvelopeSecretStrings(envelope: DreaminaCliEnvelope<unknown> | n
   return collected;
 }
 
-function normalizeProfileArgs(rawProfile: string | null | undefined): string[] {
+function normalizeProfileArgs(
+  rawProfile: string | null | undefined,
+): { ok: true; args: string[] } | { ok: false; code: string; message: string } {
   const trimmed = typeof rawProfile === "string" ? rawProfile.trim() : "";
-  if (trimmed.length === 0 || trimmed === "default") return [];
-  if (!PROFILE_PATTERN.test(trimmed)) return [];
-  return ["--profile", trimmed];
+  if (trimmed.length === 0 || trimmed === "default") return { ok: true, args: [] };
+  if (!PROFILE_PATTERN.test(trimmed)) {
+    return {
+      ok: false,
+      code: "dreamina-cli-profile-invalid",
+      message: "即梦 CLI profile 名称不合法（仅允许字母、数字、点、下划线和连字符，长度 1-64）。",
+    };
+  }
+  return { ok: true, args: ["--profile", trimmed] };
 }
 
 export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}): DreaminaCliRunner {
@@ -502,13 +531,28 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
       };
     }
 
+    const profileResult =
+      callOptions.includeProfile === false
+        ? { ok: true as const, args: [] as string[] }
+        : normalizeProfileArgs(options.getProfile?.());
+    if (!profileResult.ok) {
+      return {
+        ok: false,
+        exitCode: null,
+        exitKind: "invalid-input",
+        envelope: null,
+        data: null,
+        errorCode: profileResult.code,
+        errorMessage: profileResult.message,
+        diagnostics: [],
+      };
+    }
+
     const leases = (callOptions.redactValues ?? [])
       .filter((value): value is string => typeof value === "string" && value.length > 0)
       .map((value) => acquireTemporaryRedactedSecret(value));
 
-    const profileArgs =
-      callOptions.includeProfile === false ? [] : normalizeProfileArgs(options.getProfile?.());
-    const finalArgs = [...resolved.prefixArgs, ...args, ...profileArgs];
+    const finalArgs = [...resolved.prefixArgs, ...args, ...profileResult.args];
     const timeoutMs = callOptions.timeoutMs ?? defaultTimeoutMs;
 
     try {
@@ -559,6 +603,7 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
         const stderrChunks: Buffer[] = [];
         let stdoutBytes = 0;
         let stderrBytes = 0;
+        let stdoutTruncated = false;
         let settled = false;
         let timedOut = false;
         let aborted = false;
@@ -644,10 +689,15 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
         const killChild = (): void => {
           if (killStarted || settled) return;
           killStarted = true;
-          try {
-            child.kill("SIGTERM");
-          } catch {
-            /* 忽略已退出进程 */
+          if (process.platform === "win32") {
+            // Windows 下先直接结束整棵进程树，避免 SIGTERM 先杀掉父进程导致 taskkill /T 找不到子进程。
+            forceKillProcessTree();
+          } else {
+            try {
+              child.kill("SIGTERM");
+            } catch {
+              /* 忽略已退出进程 */
+            }
           }
           killGraceTimer = setTimeout(() => {
             if (settled) return;
@@ -688,9 +738,17 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
         child.stdout?.on("data", (chunk: Buffer) => {
           if (stdoutBytes < MAX_STDOUT_BYTES) {
             const remaining = MAX_STDOUT_BYTES - stdoutBytes;
-            const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
-            stdoutChunks.push(slice);
-            stdoutBytes += slice.length;
+            if (chunk.length > remaining) {
+              stdoutTruncated = true;
+              const slice = chunk.subarray(0, remaining);
+              stdoutChunks.push(slice);
+              stdoutBytes += slice.length;
+            } else {
+              stdoutChunks.push(chunk);
+              stdoutBytes += chunk.length;
+            }
+          } else if (chunk.length > 0) {
+            stdoutTruncated = true;
           }
         });
 
@@ -748,6 +806,19 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
             return;
           }
 
+          if (stdoutTruncated) {
+            finish({
+              ok: false,
+              exitCode: code,
+              exitKind: "incomplete",
+              envelope: null,
+              data: null,
+              errorCode: "dreamina-stdout-truncated",
+              errorMessage: "即梦 CLI 输出超过体积上限被截断，结果不完整，请先查询原操作状态，切勿盲目重发。",
+              diagnostics: [],
+            });
+            return;
+          }
           const stdoutText = Buffer.concat(stdoutChunks).toString("utf8");
           const envelope = tryParseJsonEnvelope<T>(stdoutText);
           // 解析 envelope 后立刻登记短期凭据脱敏租约（creditToken / deviceCode 等），先于 stderr / diagnostics / errorMessage 脱敏。
@@ -756,7 +827,7 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
           }
           const stderrText = redactSecrets(Buffer.concat(stderrChunks).toString("utf8").trim());
           const exitKind = classifyDreaminaExitCode(code, envelope);
-          const ok = exitKind === "ok" && (envelope === null || envelope.ok !== false);
+          const ok = exitKind === "ok" && envelope !== null && envelope.ok !== false;
           const diagnostics = normalizeDiagnostics(envelope?.diagnostics);
           const requestId = typeof envelope?.meta?.requestId === "string" ? envelope.meta.requestId : undefined;
           const rawErrMsg =
@@ -809,7 +880,7 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
       return runRaw(args, { signal: opts.signal });
     },
     authWait(input) {
-      const deviceCode = assertNoControlChars(input.deviceCode.trim(), "deviceCode");
+      const deviceCode = assertSafeFlagValue(input.deviceCode.trim(), "deviceCode");
       const timeoutSeconds = Math.max(5, Math.min(300, Math.floor(input.timeoutSeconds ?? 60)));
       return runRaw(
         ["auth", "wait", "--device-code", deviceCode, "--timeout", `${timeoutSeconds}s`, "--format", "json"],
@@ -842,8 +913,8 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
       return runRaw(args, { signal: input.signal });
     },
     resourceUpload(input) {
-      const filePath = assertNoControlChars(input.filePath, "上传文件路径");
-      const projectId = assertNoControlChars(input.projectId.trim(), "projectId");
+      const filePath = assertSafeFlagValue(input.filePath, "上传文件路径");
+      const projectId = assertSafeFlagValue(input.projectId.trim(), "projectId");
       const args = [
         "resource",
         "upload",
@@ -852,17 +923,17 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
         "--project-id",
         projectId,
         "--import-kind",
-        input.importKind ?? "local_upload",
+        assertSafeFlagValue(input.importKind ?? "local_upload", "importKind"),
       ];
       if (input.resourceId) {
-        args.push("--resource-id", assertNoControlChars(input.resourceId.trim(), "resourceId"));
+        args.push("--resource-id", assertSafeFlagValue(input.resourceId.trim(), "resourceId"));
       }
       args.push("--non-interactive", "--format", "json");
       return runRaw(args, { timeoutMs: TRANSFER_TIMEOUT_MS, signal: input.signal });
     },
     nodeCreateImport(input) {
-      const projectId = assertNoControlChars(input.projectId.trim(), "projectId");
-      const resourceId = assertNoControlChars(input.resourceId.trim(), "resourceId");
+      const projectId = assertSafeFlagValue(input.projectId.trim(), "projectId");
+      const resourceId = assertSafeFlagValue(input.resourceId.trim(), "resourceId");
       const args = [
         "node",
         "create",
@@ -872,29 +943,29 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
         "--resource-id",
         resourceId,
         "--import-kind",
-        input.importKind ?? "local_upload",
+        assertSafeFlagValue(input.importKind ?? "local_upload", "importKind"),
       ];
       if (input.title && input.title.trim().length > 0) {
         args.push("--title", assertNoControlChars(input.title.trim(), "节点标题"));
       }
       if (input.submitId && input.submitId.trim().length > 0) {
-        args.push("--submit-id", assertNoControlChars(input.submitId.trim(), "submitId"));
+        args.push("--submit-id", assertSafeFlagValue(input.submitId.trim(), "submitId"));
       }
       args.push("--non-interactive", "--format", "json");
       return runRaw(args, { signal: input.signal });
     },
     nodeCreateDraft(input) {
       // 硬红线：草稿纯保存绝不传入 --run，必须先报价并经创作者明确确认后再执行。
-      const projectId = assertNoControlChars(input.projectId.trim(), "projectId");
+      const projectId = assertSafeFlagValue(input.projectId.trim(), "projectId");
       const args = ["node", "create", input.mediaType, "--project-id", projectId, "--mode", input.mode];
       if (input.model && input.model.trim().length > 0) {
-        args.push("--model", assertNoControlChars(input.model.trim(), "model"));
+        args.push("--model", assertSafeFlagValue(input.model.trim(), "model"));
       }
       if (input.ratio && input.ratio.trim().length > 0) {
-        args.push("--ratio", assertNoControlChars(input.ratio.trim(), "ratio"));
+        args.push("--ratio", assertSafeFlagValue(input.ratio.trim(), "ratio"));
       }
       if (input.resolution && input.resolution.trim().length > 0) {
-        args.push("--resolution", assertNoControlChars(input.resolution.trim(), "resolution"));
+        args.push("--resolution", assertSafeFlagValue(input.resolution.trim(), "resolution"));
       }
       if (input.mediaType === "video" && input.duration !== undefined && Number.isFinite(input.duration) && input.duration > 0) {
         args.push("--duration", String(Math.round(input.duration)));
@@ -912,7 +983,7 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
         for (const ref of input.refs) {
           const trimmed = ref.trim();
           if (trimmed.length > 0) {
-            args.push("--ref", assertNoControlChars(trimmed, "ref"));
+            args.push("--ref", assertSafeFlagValue(trimmed, "ref"));
           }
         }
       }
@@ -920,16 +991,16 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
       return runRaw(args, { signal: input.signal });
     },
     nodeQuote(input) {
-      const projectId = assertNoControlChars(input.projectId.trim(), "projectId");
-      const nodeId = assertNoControlChars(input.nodeId.trim(), "nodeId");
+      const projectId = assertSafeFlagValue(input.projectId.trim(), "projectId");
+      const nodeId = assertSafeFlagValue(input.nodeId.trim(), "nodeId");
       return runRaw(
         ["node", "quote", "--project-id", projectId, "--node-id", nodeId, "--format", "json"],
         { signal: input.signal },
       );
     },
     async nodeConfirm(input) {
-      const projectId = assertNoControlChars(input.projectId.trim(), "projectId");
-      const nodeId = assertNoControlChars(input.nodeId.trim(), "nodeId");
+      const projectId = assertSafeFlagValue(input.projectId.trim(), "projectId");
+      const nodeId = assertSafeFlagValue(input.nodeId.trim(), "nodeId");
       const ceiling = Math.max(0, Math.floor(input.creditCeiling));
       const result = await runRaw(
         [
@@ -950,9 +1021,9 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
       return result;
     },
     nodeRun(input) {
-      const projectId = assertNoControlChars(input.projectId.trim(), "projectId");
-      const nodeId = assertNoControlChars(input.nodeId.trim(), "nodeId");
-      const submitId = assertNoControlChars(input.submitId.trim(), "submitId");
+      const projectId = assertSafeFlagValue(input.projectId.trim(), "projectId");
+      const nodeId = assertSafeFlagValue(input.nodeId.trim(), "nodeId");
+      const submitId = assertSafeFlagValue(input.submitId.trim(), "submitId");
       const args = [
         "node",
         "run",

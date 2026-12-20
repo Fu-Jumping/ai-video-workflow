@@ -32,6 +32,7 @@ import {
 } from "../project/setting-media.js";
 import { assignReferenceToTarget } from "../references/assign.js";
 import { cropReferenceImage } from "../references/crop.js";
+import { DEVICE_PATH_PREFIX_PATTERN, verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
 import {
   checkModelSwitchCompatibility,
   previewFreeformOrder,
@@ -520,10 +521,19 @@ async function buildExtensionStatusData(session: RouteContext["session"]) {
   const isDreamina = extStatus.mounted && extStatus.providerId === "dreamina";
   const isLibTv = extStatus.mounted && extStatus.providerId === "libtv";
   // 严格按 providerId 隔离：绝不把即梦画布绑定信息读取或透传给 Disabled / LibTV / Mock 状态
-  const boundCanvas =
-    isDreamina && projectRoot !== null
-      ? await session.generationExtension.getDreaminaPlatform().getProjectCanvas(projectRoot).catch(() => null)
-      : null;
+  let boundCanvas: Awaited<ReturnType<ReturnType<typeof session.generationExtension.getDreaminaPlatform>["getProjectCanvas"]>> = null;
+  let bindingsCorruptMessage: string | null = null;
+  if (isDreamina && projectRoot !== null) {
+    try {
+      boundCanvas = await session.generationExtension.getDreaminaPlatform().getProjectCanvas(projectRoot);
+    } catch (error: unknown) {
+      if (error instanceof CorruptDreaminaBindingsError) {
+        bindingsCorruptMessage = error.message;
+      } else {
+        throw error;
+      }
+    }
+  }
 
   const dreaminaInstalled = isDreamina
     ? Boolean(
@@ -561,7 +571,10 @@ async function buildExtensionStatusData(session: RouteContext["session"]) {
     available: extStatus.available,
     providerId: extStatus.providerId,
     displayName: extStatus.displayName,
-    statusMessage: redactSecrets(extStatus.statusMessage),
+    statusMessage: bindingsCorruptMessage
+      ? `${redactSecrets(extStatus.statusMessage)}（${redactSecrets(bindingsCorruptMessage)}）`
+      : redactSecrets(extStatus.statusMessage),
+    ...(bindingsCorruptMessage ? { bindingsCorrupt: true } : {}),
     authRequired: extStatus.authRequired ?? false,
     accountLabel: extStatus.accountLabel ? redactSecrets(extStatus.accountLabel) : null,
     cliVersion: extStatus.cliVersion ?? null,
@@ -1217,16 +1230,29 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
           .getDreaminaPlatform()
           .peekIssuedQuoteCanvasId?.(data.quoteId!);
         if (quotedCanvasId) {
-          const boundCanvas = await session.generationExtension
-            .getDreaminaPlatform()
-            .getProjectCanvas(source.snapshot.projectRoot)
-            .catch(() => null);
-          if (boundCanvas !== null && boundCanvas.canvasId !== quotedCanvasId) {
+          let boundCanvas: Awaited<ReturnType<ReturnType<typeof session.generationExtension.getDreaminaPlatform>["getProjectCanvas"]>>;
+          try {
+            boundCanvas = await session.generationExtension
+              .getDreaminaPlatform()
+              .getProjectCanvas(source.snapshot.projectRoot);
+          } catch (error: unknown) {
+            if (error instanceof CorruptDreaminaBindingsError) {
+              writeJson(res, 409, {
+                ok: false,
+                error: { code: "dreamina-bindings-corrupt", message: error.message },
+              });
+              return true;
+            }
+            throw error;
+          }
+          if (boundCanvas === null || boundCanvas.canvasId !== quotedCanvasId) {
             writeJson(res, 409, {
               ok: false,
               error: {
                 code: "dreamina-quote-invalid",
-                message: "项目绑定的即梦画布在报价后已切换，原报价单已失效，请重新获取报价。",
+                message: boundCanvas === null
+                  ? "项目当前未绑定即梦画布或绑定已解除，原报价单已失效，请重新绑定并获取报价。"
+                  : "项目绑定的即梦画布在报价后已切换，原报价单已失效，请重新获取报价。",
               },
             });
             return true;
@@ -1267,16 +1293,31 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       }
       consumedRecord = consumed.record;
       if (ext.id === "dreamina" && consumedRecord.canvasId) {
-        const boundCanvas = await session.generationExtension
-          .getDreaminaPlatform()
-          .getProjectCanvas(source.snapshot.projectRoot)
-          .catch(() => null);
-        if (boundCanvas !== null && boundCanvas.canvasId !== consumedRecord.canvasId) {
+        let boundCanvas: Awaited<ReturnType<ReturnType<typeof session.generationExtension.getDreaminaPlatform>["getProjectCanvas"]>>;
+        try {
+          boundCanvas = await session.generationExtension
+            .getDreaminaPlatform()
+            .getProjectCanvas(source.snapshot.projectRoot);
+        } catch (error: unknown) {
+          session.generationExtension.releaseUnqueuedQuote(consumedRecord.quoteId);
+          if (error instanceof CorruptDreaminaBindingsError) {
+            writeJson(res, 409, {
+              ok: false,
+              error: { code: "dreamina-bindings-corrupt", message: error.message },
+            });
+            return true;
+          }
+          throw error;
+        }
+        if (boundCanvas === null || boundCanvas.canvasId !== consumedRecord.canvasId) {
+          session.generationExtension.releaseUnqueuedQuote(consumedRecord.quoteId);
           writeJson(res, 409, {
             ok: false,
             error: {
               code: "dreamina-quote-invalid",
-              message: "项目绑定的即梦画布在报价后已切换，原报价单已失效，请重新获取报价。",
+              message: boundCanvas === null
+                ? "项目当前未绑定即梦画布或绑定已解除，原报价单已失效，请重新绑定并获取报价。"
+                : "项目绑定的即梦画布在报价后已切换，原报价单已失效，请重新获取报价。",
             },
           });
           return true;
@@ -1461,22 +1502,29 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     const projectRoot = source.snapshot.projectRoot;
     const validateExternalSourcePath = async (rawPath: string, expectedKind: "file" | "directory"): Promise<string | null> => {
       const trimmed = rawPath.trim();
-      if (!trimmed || trimmed.includes("\0")) return null;
+      if (!trimmed || CONTROL_CHAR_PATTERN.test(trimmed) || DEVICE_PATH_PREFIX_PATTERN.test(trimmed)) return null;
       const isAbs = path.isAbsolute(trimmed);
       if (!isAbs) {
         const normalizedRel = trimmed.replaceAll("\\", "/");
         if (normalizedRel.split("/").some((seg) => seg === "..")) return null;
       }
       const resolved = isAbs ? path.resolve(trimmed) : path.resolve(projectRoot, trimmed);
+      if (DEVICE_PATH_PREFIX_PATTERN.test(resolved)) return null;
       const lst = await lstat(resolved).catch(() => null);
       if (!lst || lst.isSymbolicLink()) return null;
       const realRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
       const realTarget = await realpath(resolved).catch(() => null);
-      if (!realTarget) return null;
+      if (!realTarget || DEVICE_PATH_PREFIX_PATTERN.test(realTarget)) return null;
 
       const normPath = (p: string): string => (process.platform === "win32" ? p.toLowerCase() : p);
       const normRoot = normPath(realRoot);
       const normTarget = normPath(realTarget);
+      if (normTarget.startsWith(`${normRoot}${path.sep}`)) {
+        const innerCheck = await verifyNoSymlinkInsideRoot(projectRoot, resolved, {
+          expect: expectedKind === "directory" ? "dir" : "file",
+        });
+        if (!innerCheck.ok) return null;
+      }
 
       // 拒绝项目根目录本身（及目录模式下项目根目录的任意祖先目录），防止把受管目录当成外部来源扫描入库
       if (normTarget === normRoot) {
@@ -1684,6 +1732,10 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
   if (pathname === "/api/health-check") {
     if (session.tasks === null) {
       writeJson(res, 200, notOpenError());
+      return true;
+    }
+    if (session.writeMode === "readonly") {
+      writeReadonlyBlocked(res);
       return true;
     }
     if ((await readEmptyJsonObjectBody(req, res, "/api/health-check")) === false) return true;
@@ -1920,10 +1972,10 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     const schema = z
       .object({
         kind: z.enum(SETTING_KINDS),
-        stableId: z.string().min(1),
-        sourceRelativePath: z.string().min(1).optional(),
+        stableId: z.string().min(1).max(160).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "字段包含非法控制字符"),
+        sourceRelativePath: z.string().min(1).max(600).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "路径包含非法控制字符").optional(),
         bytesBase64: z.string().min(1).max(MAX_BASE64_IMAGE_CHARS).optional(),
-        fileName: z.string().min(1).optional(),
+        fileName: z.string().min(1).max(260).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "文件名包含非法控制字符").optional(),
         note: z.string().max(240).optional(),
       })
       .strict();
@@ -1988,9 +2040,9 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     if (!read.ok) return true;
     const schema = z
       .object({
-        sourceFilePath: z.string().min(1).optional(),
+        sourceFilePath: z.string().min(1).max(600).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "路径包含非法控制字符").optional(),
         bytesBase64: z.string().min(1).max(MAX_BASE64_IMAGE_CHARS).optional(),
-        fileName: z.string().min(1).optional(),
+        fileName: z.string().min(1).max(260).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "文件名包含非法控制字符").optional(),
         origin: z.enum(["external", "freeform_gen", "promoted_candidate"]).optional(),
         sourceNote: z.string().max(500).optional(),
         intent: z.enum(INTENT_ENUM).optional(),
@@ -2143,9 +2195,9 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
 
     const parsed = z
       .object({
-        sourceFilePath: z.string().min(1).optional(),
+        sourceFilePath: z.string().min(1).max(600).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "路径包含非法控制字符").optional(),
         bytesBase64: z.string().min(1).max(MAX_BASE64_IMAGE_CHARS).optional(),
-        fileName: z.string().min(1).optional(),
+        fileName: z.string().min(1).max(260).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "文件名包含非法控制字符").optional(),
       })
       .strict()
       .safeParse(read.body);
@@ -2178,7 +2230,12 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     }
     const read = await readParsedJsonBody(req, res);
     if (!read.ok) return true;
-    const parsed = z.object({ folderPath: z.string().min(1) }).strict().safeParse(read.body);
+    const parsed = z
+      .object({
+        folderPath: z.string().min(1).max(600).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "目录路径包含非法控制字符"),
+      })
+      .strict()
+      .safeParse(read.body);
     if (!parsed.success) {
       writeInvalidInput(res, "批量重连必须指定本地目录。");
       return true;
@@ -2321,7 +2378,36 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       writeInvalidInput(res, "参考顺序预检入参不合法。");
       return true;
     }
-    const effectivePlatform = session.tasks?.getPlatformStatus().effectivePlatform ?? "mock";
+    const extStatus = session.tasks?.getExtensionPlatformStatus?.();
+    if (
+      extStatus?.effectivePlatform === "dreamina"
+      || (extStatus?.extensionEnabled === true && extStatus.activePlatform === "dreamina")
+      || parsed.data.platform?.trim().toLowerCase() === "dreamina"
+    ) {
+      writeJson(res, 200, {
+        ok: false,
+        error: {
+          code: "dreamina-batch-not-supported",
+          message: "当前已启用即梦平台；自由创作即梦任务请走即梦报价确认弹窗，禁止静默降级为本地模拟。",
+        },
+      });
+      return true;
+    }
+    if (
+      extStatus?.extensionEnabled === true
+      && extStatus.activePlatform === "libtv"
+      && !extStatus.libtvReady
+    ) {
+      writeJson(res, 200, {
+        ok: false,
+        error: {
+          code: "generation-platform-not-ready",
+          message: "当前已启用 LibTV 生成平台，但尚未就绪（请先完善凭据与接口地址），已阻止静默回退到本地模拟。",
+        },
+      });
+      return true;
+    }
+    const effectivePlatform = extStatus?.effectivePlatform ?? session.tasks?.getPlatformStatus().effectivePlatform ?? "mock";
     const resObj = await previewFreeformOrder(source.snapshot.projectRoot, {
       ...parsed.data,
       activePlatform: effectivePlatform,

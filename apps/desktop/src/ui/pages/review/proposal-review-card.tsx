@@ -139,6 +139,8 @@ export function ProposalReviewCard({
   const opErrorTechnicalRef = useRef<HTMLDetailsElement | null>(null);
   const writeTechnicalRef = useRef<HTMLDetailsElement | null>(null);
   const mountedRef = useRef(true);
+  const proposalIdRef = useRef(proposalId);
+  proposalIdRef.current = proposalId;
   const loadSeqRef = useRef(0);
   const compareSeqRef = useRef(0);
   const opBusyRef = useRef<string | null>(null);
@@ -193,8 +195,11 @@ export function ProposalReviewCard({
 
   useEffect(() => {
     opSeqRef.current += 1;
+    compareSeqRef.current += 1;
     opBusyRef.current = null;
     setOpBusy(null);
+    setCompareBusy(false);
+    setWholeConfirm(null);
     setRebaseOutcome(null);
     setCommentDraft("");
     setCommentTarget(null);
@@ -489,25 +494,32 @@ export function ProposalReviewCard({
 
   const openCompare = async (): Promise<void> => {
     if (detail === null || compareBusy || detail.record.version <= 1) return;
+    const startedRoot = getOpenSummary()?.projectRoot ?? null;
+    const startedProposalId = detail.record.id;
     const seq = ++compareSeqRef.current;
+    const isSameCompareContext = (): boolean =>
+      mountedRef.current
+      && seq === compareSeqRef.current
+      && (getOpenSummary()?.projectRoot ?? null) === startedRoot
+      && proposalIdRef.current === startedProposalId;
     setCompareBusy(true);
     setOpError(null);
     try {
-      const compared = await desktopClient.proposalDetail(detail.record.id, detail.record.version - 1);
-      if (!mountedRef.current || seq !== compareSeqRef.current) return;
+      const compared = await desktopClient.proposalDetail(startedProposalId, detail.record.version - 1);
+      if (!isSameCompareContext()) return;
       setCompare(compared.versionCompare ?? null);
       if (compared.versionCompare === undefined) {
         setOpNotice("无上一版快照");
       }
     } catch (compareErr: unknown) {
-      if (!mountedRef.current || seq !== compareSeqRef.current) return;
+      if (!isSameCompareContext()) return;
       setOpError(
         compareErr instanceof ApiError
           ? toErrorView(compareErr)
           : { code: "unexpected-response", title: "版本对比失败", message: String(compareErr), advice: "请重试。" },
       );
     } finally {
-      if (mountedRef.current && seq === compareSeqRef.current) setCompareBusy(false);
+      if (isSameCompareContext()) setCompareBusy(false);
     }
   };
 

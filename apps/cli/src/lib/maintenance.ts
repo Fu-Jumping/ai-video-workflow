@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
 import { STEP_DIR_BY_NUMBER } from "./constants.js";
+import { assertNoSymlinkInsideRoot, compareCodePoints, isSameOrInsidePath, writeTextAtomic } from "./fs-utils.js";
 import { exportObsidianVault } from "./obsidian/export.js";
 import { projectionManifestPath, readProjectionManifest, renderProjectionManifest } from "./obsidian/manifest.js";
 import { frontmatterValue } from "./obsidian/properties.js";
@@ -110,7 +111,7 @@ function uniqueSorted<T extends string | number>(values: T[] | undefined): T[] |
   if (!values || values.length === 0) {
     return undefined;
   }
-  return [...new Set(values)].sort((left, right) => String(left).localeCompare(String(right))) as T[];
+  return [...new Set(values)].sort((left, right) => compareCodePoints(String(left), String(right))) as T[];
 }
 
 function splitCsv(values: string[] | undefined): string[] {
@@ -282,20 +283,24 @@ async function listFiles(root: string, current = root): Promise<string[]> {
       files.push(path.relative(root, fullPath).replace(/\\/g, "/"));
     }
   }
-  return files.sort((left, right) => left.localeCompare(right));
+  return files.sort(compareCodePoints);
 }
 
 async function containsGitDirectory(root: string): Promise<boolean> {
   if (!(await fs.pathExists(root))) {
     return false;
   }
+  const rootStat = await fs.lstat(root).catch(() => null);
+  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    return false;
+  }
   const entries = await fs.readdir(root, { withFileTypes: true });
   for (const entry of entries) {
-    if (!entry.isDirectory()) {
-      continue;
-    }
-    if (entry.name === ".git") {
+    if (entry.name.toLowerCase() === ".git" && (entry.isDirectory() || entry.isFile())) {
       return true;
+    }
+    if (entry.isSymbolicLink() || !entry.isDirectory()) {
+      continue;
     }
     if (await containsGitDirectory(path.join(root, entry.name))) {
       return true;
@@ -329,7 +334,7 @@ function cleanableManifestEntries(manifest: ObsidianProjectionManifest): Obsidia
       entries.set(entry.vaultPath, entry);
     }
   }
-  return [...entries.values()].sort((left, right) => left.vaultPath.localeCompare(right.vaultPath));
+  return [...entries.values()].sort((left, right) => compareCodePoints(left.vaultPath, right.vaultPath));
 }
 
 function kindForVaultPath(vaultPath: string): CleanViewKind | undefined {
@@ -369,12 +374,14 @@ function pathMatchesShot(value: string | undefined, shotId: string): boolean {
   if (!value) {
     return false;
   }
-  if (value.toLowerCase().includes(shotId.toLowerCase())) {
+  const escapedShotId = shotId.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  if (new RegExp(`(?:^|[^A-Za-z0-9])${escapedShotId}(?:$|[^A-Za-z0-9])`, "i").test(value)) {
     return true;
   }
   const shotNumber = shotId.match(/(\d+)$/)?.[1] ?? "";
+  if (!shotNumber) return false;
   const numeric = String(Number.parseInt(shotNumber, 10));
-  return new RegExp(`(?:shot|镜头)[-_ ]?0*${numeric}(?:\\D|$)`, "i").test(value);
+  return new RegExp(`(?:^|[^A-Za-z0-9])(?:shot|镜头)[-_ ]?0*${numeric}(?:\\D|$)`, "i").test(value);
 }
 
 function entryMatchesStep(entry: ObsidianProjectionManifestEntry, step: number): boolean {
@@ -414,7 +421,12 @@ async function entryFrontmatter(vaultRoot: string, entry: ObsidianProjectionMani
     return null;
   }
   const fullPath = vaultFsPath(vaultRoot, entry.vaultPath);
-  if (!(await fs.pathExists(fullPath))) {
+  await assertNoSymlinkInsideRoot(vaultRoot, fullPath, "Obsidian 投影文件");
+  const stat = await fs.lstat(fullPath).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
     return null;
   }
   return readFrontmatter(await fs.readFile(fullPath, "utf8"));
@@ -468,15 +480,18 @@ async function filterCleanableEntries(
 }
 
 function parentDirsForVaultPaths(vaultRoot: string, vaultPaths: string[]): string[] {
+  const resolvedVaultRoot = path.resolve(vaultRoot);
   const dirs = new Set<string>();
   for (const vaultPath of vaultPaths) {
-    let current = path.dirname(vaultFsPath(vaultRoot, vaultPath));
-    while (current.startsWith(vaultRoot) && current !== path.dirname(vaultRoot)) {
+    let current = path.dirname(vaultFsPath(resolvedVaultRoot, vaultPath));
+    while (isSameOrInsidePath(resolvedVaultRoot, current)) {
       dirs.add(current);
-      if (current === vaultRoot) {
+      if (path.resolve(current) === resolvedVaultRoot) {
         break;
       }
-      current = path.dirname(current);
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      current = parent;
     }
   }
   return [...dirs].sort((left, right) => right.length - left.length);
@@ -485,7 +500,13 @@ function parentDirsForVaultPaths(vaultRoot: string, vaultPaths: string[]): strin
 async function removeEmptyDirs(vaultRoot: string, vaultPaths: string[]): Promise<string[]> {
   const removed: string[] = [];
   for (const dir of parentDirsForVaultPaths(vaultRoot, vaultPaths)) {
-    if (!(await fs.pathExists(dir))) {
+    try {
+      await assertNoSymlinkInsideRoot(vaultRoot, dir, "Obsidian 投影目录");
+    } catch {
+      continue;
+    }
+    const stat = await fs.lstat(dir).catch(() => null);
+    if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) {
       continue;
     }
     try {
@@ -536,9 +557,9 @@ export async function cleanInProjectObsidianView({
       manifestUpdated: false
     };
   }
-  const stat = await fs.stat(vaultRoot);
-  if (!stat.isDirectory()) {
-    throw new CliUserError(`Obsidian view path must be a directory: ${vaultRoot}`);
+  const stat = await fs.lstat(vaultRoot);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new CliUserError(`Obsidian view path must be a non-symlink directory: ${vaultRoot}`);
   }
   if (await containsGitDirectory(vaultRoot)) {
     throw new CliUserError("Refusing to clean an Obsidian view containing .git");
@@ -549,9 +570,12 @@ export async function cleanInProjectObsidianView({
   const allCleanableEntries = cleanableManifestEntries(manifest);
   const matchedEntries = activeFilter ? await filterCleanableEntries(vaultRoot, allCleanableEntries, normalizedFilter) : allCleanableEntries;
   const cleanablePaths = matchedEntries.map((entry) => entry.vaultPath);
-  const allGeneratedPathSet = new Set([...allCleanableEntries.map((entry) => entry.vaultPath), projectionManifestPath]);
+  const normalizeVaultKey = (rel: string): string => (process.platform === "win32" ? rel.toLowerCase() : rel);
+  const allGeneratedPathSet = new Set(
+    [...allCleanableEntries.map((entry) => entry.vaultPath), projectionManifestPath].map(normalizeVaultKey)
+  );
   const existingFiles = await listFiles(vaultRoot);
-  const preservedUntrackedFiles = existingFiles.filter((file) => !allGeneratedPathSet.has(file));
+  const preservedUntrackedFiles = existingFiles.filter((file) => !allGeneratedPathSet.has(normalizeVaultKey(file)));
   const operations: CleanViewOperation[] = [];
 
   if (!activeFilter) {
@@ -574,9 +598,17 @@ export async function cleanInProjectObsidianView({
 
   for (const vaultPath of cleanablePaths) {
     const fullPath = vaultFsPath(vaultRoot, vaultPath);
-    if (!(await fs.pathExists(fullPath))) {
+    await assertNoSymlinkInsideRoot(vaultRoot, fullPath, "Obsidian 投影文件");
+    const entryStat = await fs.lstat(fullPath).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      throw err;
+    });
+    if (!entryStat) {
       operations.push({ status: "missing", vaultPath });
       continue;
+    }
+    if (entryStat.isSymbolicLink()) {
+      throw new CliUserError(`Refusing to remove symlink inside Obsidian view: ${fullPath}`);
     }
     operations.push({ status: dryRun ? "would-remove" : "removed", vaultPath });
     if (!dryRun) {
@@ -592,7 +624,9 @@ export async function cleanInProjectObsidianView({
       ...manifest,
       files: manifest.files.filter((entry) => !removedPathSet.has(entry.vaultPath))
     };
-    await fs.writeFile(vaultFsPath(vaultRoot, projectionManifestPath), renderProjectionManifest(nextManifest), "utf8");
+    const manifestFullPath = vaultFsPath(vaultRoot, projectionManifestPath);
+    await assertNoSymlinkInsideRoot(vaultRoot, manifestFullPath, "Obsidian 投影清单");
+    await writeTextAtomic(manifestFullPath, renderProjectionManifest(nextManifest));
     manifestUpdated = true;
   }
   return {
@@ -618,7 +652,7 @@ function groupedOperationLines(operations: CleanViewOperation[]): string[] {
     groups.set(kind, [...(groups.get(kind) ?? []), operation.vaultPath]);
   }
   const lines = ["- matched generated files by type:"];
-  const sortedGroups = [...groups.entries()].sort((left, right) => cleanViewKindLabels[left[0]].localeCompare(cleanViewKindLabels[right[0]]));
+  const sortedGroups = [...groups.entries()].sort((left, right) => compareCodePoints(cleanViewKindLabels[left[0]], cleanViewKindLabels[right[0]]));
   for (const [kind, paths] of sortedGroups) {
     lines.push(`  - ${cleanViewKindLabels[kind]}: ${paths.length}`);
     for (const vaultPath of paths.slice(0, 5)) {

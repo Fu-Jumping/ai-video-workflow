@@ -9,7 +9,7 @@ import {
   sharedAgentEntryContent,
   sharedAiWorkspaceDocs
 } from "./agent-workspace.js";
-import { copyDirectory, writeFileIfMissing } from "./fs-utils.js";
+import { assertNoSymlinkInsideRoot, copyDirectory, writeFileIfMissing } from "./fs-utils.js";
 import { CliUserError } from "./cli-errors.js";
 import { resolvePackRoot } from "./paths.js";
 import { DEFAULT_PACK } from "./constants.js";
@@ -17,7 +17,7 @@ import { assertCanSyncProject } from "./project-root.js";
 import type { Ide, SyncProjectOptions } from "./types.js";
 
 async function ensureSharedAgentWorkspace(projectRoot: string): Promise<void> {
-  await writeFileIfMissing(path.join(projectRoot, "AGENTS.md"), sharedAgentEntryContent());
+  await writeFileIfMissing(path.join(projectRoot, "AGENTS.md"), sharedAgentEntryContent(), projectRoot);
   const legacyBoundaryPath = path.join(projectRoot, sharedAgentDocsDir, "边界说明.md");
   const newBoundaryPath = path.join(projectRoot, sharedAgentDocsBoundaryPath);
   if ((await fs.pathExists(legacyBoundaryPath)) && !(await fs.pathExists(newBoundaryPath))) {
@@ -25,16 +25,24 @@ async function ensureSharedAgentWorkspace(projectRoot: string): Promise<void> {
     return;
   }
   for (const [fileName, content] of Object.entries(sharedAiWorkspaceDocs)) {
-    await writeFileIfMissing(path.join(projectRoot, sharedAgentDocsDir, fileName), content);
+    await writeFileIfMissing(path.join(projectRoot, sharedAgentDocsDir, fileName), content, projectRoot);
   }
 }
 
 export async function ensureProjectGitignore(projectRoot: string): Promise<void> {
   const gitignorePath = path.join(projectRoot, ".gitignore");
+  await assertNoSymlinkInsideRoot(projectRoot, gitignorePath, ".gitignore");
   const marker = "ai-video-workflow generated and local surfaces";
-  if (!(await fs.pathExists(gitignorePath))) {
+  const gitignoreStat = await fs.lstat(gitignorePath).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!gitignoreStat) {
     await fs.writeFile(gitignorePath, `${generatedLocalSurfaceIgnoreBlock}\n`, "utf8");
     return;
+  }
+  if (gitignoreStat.isSymbolicLink() || !gitignoreStat.isFile()) {
+    throw new CliUserError(`.gitignore must be a regular non-symlink file: ${gitignorePath}`);
   }
 
   const content = await fs.readFile(gitignorePath, "utf8");
@@ -73,39 +81,49 @@ export async function ensureProjectGitignore(projectRoot: string): Promise<void>
   await fs.writeFile(gitignorePath, `${content}${separator}${normalizedBlock}${eol}`, "utf8");
 }
 
-async function writeGeneratedRuntimeFile(filePath: string, content: string): Promise<void> {
+async function writeGeneratedRuntimeFile(projectRoot: string, filePath: string, content: string): Promise<void> {
+  await assertNoSymlinkInsideRoot(projectRoot, filePath);
   await fs.ensureDir(path.dirname(filePath));
+  await assertNoSymlinkInsideRoot(projectRoot, filePath);
   await fs.writeFile(filePath, content, "utf8");
 }
 
-async function copyPackDirectoryIfExists(packRoot: string, relSubpath: string, dest: string): Promise<void> {
+async function copyPackDirectoryIfExists(
+  projectRoot: string,
+  packRoot: string,
+  relSubpath: string,
+  dest: string
+): Promise<void> {
   const source = path.join(packRoot, ...relSubpath.split("/").filter(Boolean));
   if (await fs.pathExists(source)) {
-    await copyDirectory(source, dest);
+    await copyDirectory(source, dest, projectRoot);
     return;
   }
   // A partial custom pack may omit some runtime surfaces; fall back to the official pack so a
   // custom-pack project still gets a complete, verify-passing IDE runtime mirror.
   const officialSource = path.join(packRoot, "..", DEFAULT_PACK, ...relSubpath.split("/").filter(Boolean));
   if (await fs.pathExists(officialSource)) {
-    await copyDirectory(officialSource, dest);
+    await copyDirectory(officialSource, dest, projectRoot);
   }
 }
 
 async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string): Promise<void> {
   const codexRoot = path.join(projectRoot, ".codex");
+  await assertNoSymlinkInsideRoot(projectRoot, codexRoot);
   await fs.ensureDir(codexRoot);
-  await copyPackDirectoryIfExists(packRoot, "skills", path.join(codexRoot, "skills"));
-  await copyPackDirectoryIfExists(packRoot, "workflow", path.join(codexRoot, "ai-video-workflow", "workflow"));
-  await copyPackDirectoryIfExists(packRoot, "skills-longform", path.join(codexRoot, "ai-video-workflow", "skills"));
-  await copyPackDirectoryIfExists(packRoot, "skills", path.join(codexRoot, "ai-video-workflow", "skill-bundles"));
-  await copyPackDirectoryIfExists(packRoot, "templates", path.join(codexRoot, "ai-video-workflow", "templates"));
-  await copyPackDirectoryIfExists(packRoot, "workflow/indexes", path.join(codexRoot, "ai-video-workflow", "indexes"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(codexRoot, "skills"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(codexRoot, "ai-video-workflow", "workflow"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(codexRoot, "ai-video-workflow", "skills"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(codexRoot, "ai-video-workflow", "skill-bundles"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "templates", path.join(codexRoot, "ai-video-workflow", "templates"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow/indexes", path.join(codexRoot, "ai-video-workflow", "indexes"));
   await writeGeneratedRuntimeFile(
+    projectRoot,
     path.join(codexRoot, "ai-video-workflow", "WORKFLOW_OVERVIEW.md"),
     await fs.readFile(path.join(repoRoot, "WORKFLOW_OVERVIEW.md"), "utf8")
   );
   await writeGeneratedRuntimeFile(
+    projectRoot,
     path.join(codexRoot, "README.md"),
     [
       "# Codex 运行入口",
@@ -116,6 +134,7 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
     ].join("\n")
   );
   await writeGeneratedRuntimeFile(
+    projectRoot,
     path.join(codexRoot, "agent-rules.md"),
     [
       "# Codex 智能体规则",
@@ -132,6 +151,7 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
     ].join("\n")
   );
   await writeGeneratedRuntimeFile(
+    projectRoot,
     path.join(codexRoot, "repo-context.md"),
     [
       "# 仓库上下文",
@@ -148,17 +168,19 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
 }
 
 async function syncCursor(repoRoot: string, projectRoot: string, packRoot: string): Promise<void> {
-  await copyPackDirectoryIfExists(packRoot, "skills", path.join(projectRoot, ".cursor", "skills"));
-  await copyPackDirectoryIfExists(packRoot, "workflow", path.join(projectRoot, ".cursor", "ai-video-workflow", "workflow"));
-  await copyPackDirectoryIfExists(packRoot, "skills-longform", path.join(projectRoot, ".cursor", "ai-video-workflow", "skills"));
-  await copyPackDirectoryIfExists(packRoot, "skills", path.join(projectRoot, ".cursor", "ai-video-workflow", "skill-bundles"));
-  await copyPackDirectoryIfExists(packRoot, "templates", path.join(projectRoot, ".cursor", "ai-video-workflow", "templates"));
-  await copyPackDirectoryIfExists(packRoot, "workflow/indexes", path.join(projectRoot, ".cursor", "ai-video-workflow", "indexes"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".cursor", "skills"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(projectRoot, ".cursor", "ai-video-workflow", "workflow"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(projectRoot, ".cursor", "ai-video-workflow", "skills"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".cursor", "ai-video-workflow", "skill-bundles"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "templates", path.join(projectRoot, ".cursor", "ai-video-workflow", "templates"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow/indexes", path.join(projectRoot, ".cursor", "ai-video-workflow", "indexes"));
   await writeGeneratedRuntimeFile(
+    projectRoot,
     path.join(projectRoot, ".cursor", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"),
     await fs.readFile(path.join(repoRoot, "WORKFLOW_OVERVIEW.md"), "utf8")
   );
   await writeGeneratedRuntimeFile(
+    projectRoot,
     path.join(projectRoot, ".cursor", "rules", "ai-video-workflow.mdc"),
     [
       "---",
@@ -183,13 +205,14 @@ async function syncCursor(repoRoot: string, projectRoot: string, packRoot: strin
 }
 
 async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: string): Promise<void> {
-  await copyPackDirectoryIfExists(packRoot, "skills", path.join(projectRoot, ".claude", "skills"));
-  await copyPackDirectoryIfExists(packRoot, "workflow", path.join(projectRoot, ".claude", "ai-video-workflow", "workflow"));
-  await copyPackDirectoryIfExists(packRoot, "skills-longform", path.join(projectRoot, ".claude", "ai-video-workflow", "skills"));
-  await copyPackDirectoryIfExists(packRoot, "skills", path.join(projectRoot, ".claude", "ai-video-workflow", "skill-bundles"));
-  await copyPackDirectoryIfExists(packRoot, "templates", path.join(projectRoot, ".claude", "ai-video-workflow", "templates"));
-  await copyPackDirectoryIfExists(packRoot, "workflow/indexes", path.join(projectRoot, ".claude", "ai-video-workflow", "indexes"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".claude", "skills"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(projectRoot, ".claude", "ai-video-workflow", "workflow"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(projectRoot, ".claude", "ai-video-workflow", "skills"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".claude", "ai-video-workflow", "skill-bundles"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "templates", path.join(projectRoot, ".claude", "ai-video-workflow", "templates"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow/indexes", path.join(projectRoot, ".claude", "ai-video-workflow", "indexes"));
   await writeGeneratedRuntimeFile(
+    projectRoot,
     path.join(projectRoot, ".claude", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"),
     await fs.readFile(path.join(repoRoot, "WORKFLOW_OVERVIEW.md"), "utf8")
   );
@@ -223,9 +246,11 @@ async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: s
       "- 只使用相对链接。",
       "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（或 MCP 工具 `review_push`）推送待审批次；收到返修意见时优先读取 `文档/智能体工作区/待返修批注.md`。",
       "- 平台记忆不是项目事实源。"
-    ].join("\n")
+    ].join("\n"),
+    projectRoot
   );
   await writeGeneratedRuntimeFile(
+    projectRoot,
     path.join(projectRoot, ".claude", "commands", "ai-video-workflow.md"),
     [
       "# AI 视频工作流命令入口",
@@ -247,17 +272,19 @@ async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: s
 }
 
 async function syncTrae(repoRoot: string, projectRoot: string, packRoot: string): Promise<void> {
-  await copyPackDirectoryIfExists(packRoot, "skills", path.join(projectRoot, ".trae", "skills"));
-  await copyPackDirectoryIfExists(packRoot, "workflow", path.join(projectRoot, ".trae", "specs", "ai-video-workflow"));
-  await copyPackDirectoryIfExists(packRoot, "skills-longform", path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "skills"));
-  await copyPackDirectoryIfExists(packRoot, "skills", path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "skill-bundles"));
-  await copyPackDirectoryIfExists(packRoot, "templates", path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "templates"));
-  await copyPackDirectoryIfExists(packRoot, "workflow/indexes", path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "indexes"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".trae", "skills"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(projectRoot, ".trae", "specs", "ai-video-workflow"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "skills"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "skill-bundles"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "templates", path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "templates"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow/indexes", path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "indexes"));
   await writeGeneratedRuntimeFile(
+    projectRoot,
     path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"),
     await fs.readFile(path.join(repoRoot, "WORKFLOW_OVERVIEW.md"), "utf8")
   );
   await writeGeneratedRuntimeFile(
+    projectRoot,
     path.join(projectRoot, ".trae", "rules", "ai-video-workflow.md"),
     [
       "# AI 视频工作流 Trae 运行入口",
@@ -315,6 +342,10 @@ export async function syncProject(options: SyncProjectOptions): Promise<void> {
     );
   }
   await assertCanSyncProject(options.projectRoot, options.repoRoot);
+  const rootStat = await fs.lstat(options.projectRoot);
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    throw new CliUserError(`Project root must be a non-symlink directory: ${options.projectRoot}`);
+  }
   await ensureSharedAgentWorkspace(options.projectRoot);
   await ensureProjectGitignore(options.projectRoot);
   await syncIde(options.repoRoot, options.projectRoot, packRoot, options.ide);

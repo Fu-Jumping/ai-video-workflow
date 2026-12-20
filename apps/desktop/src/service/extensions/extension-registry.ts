@@ -3,7 +3,8 @@
 // - 实时读取 SettingsRuntime.generationExtension()：
 //   * enabled=false：对外一律返回「外部创作模式」（mounted=false），零侵入 V6 核心主干；
 //   * enabled=true：免重启实时切换 provider（dreamina / libtv / mock），同时向 TaskManager 与 GenerationExtensionProvider 提供统一平台句柄。
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_IMAGE_MODEL_KEY,
@@ -24,7 +25,8 @@ import { createLibTvGenerationPlatform } from "../tasks/libtv-platform.js";
 import { createMockGenerationPlatform } from "../tasks/mock-platform.js";
 import type { TaskManager } from "../tasks/manager.js";
 import type { GenerationPlatform } from "../tasks/platform-types.js";
-import { readDreaminaBindings } from "./dreamina-bindings.js";
+import { assertSafeProjectMediaReferenceSync } from "../references/safe-media-ref.js";
+import { CorruptDreaminaBindingsError, readDreaminaBindings } from "./dreamina-bindings.js";
 import type { DreaminaCliRunner } from "./dreamina-cli-runner.js";
 import {
   computeDreaminaQuotePayloadSha256,
@@ -246,6 +248,26 @@ export function createGenerationExtensionRegistry(
 
   const quoteRecords = new Map<string, ExtensionQuoteRecord>();
   const consumedDraftKeys = new Map<string, number>();
+  const enqueuedQuoteIds = new Set<string>();
+
+  function resolveLibTvRefsWithDiskSha256(
+    providerId: string,
+    projectRoot: string,
+    refs: ReadonlyArray<{ path: string; sha256?: string }> | undefined,
+  ): ReadonlyArray<{ path: string; sha256?: string }> | undefined {
+    if (!refs || refs.length === 0) return refs;
+    if (providerId.trim().toLowerCase() !== "libtv") return refs;
+    return refs.map((ref) => {
+      const provided = ref.sha256?.trim().toLowerCase() ?? "";
+      if (provided.length > 0) return { ...ref, sha256: provided };
+      const safe = assertSafeProjectMediaReferenceSync(projectRoot, ref.path, { maxBytes: 32 * 1024 * 1024 });
+      const bytes = readFileSync(safe.absPath);
+      if (bytes.length === 0 || bytes.length > 32 * 1024 * 1024) {
+        throw new Error(`参考文件体积异常，无法计算指纹：${safe.relPath}`);
+      }
+      return { ...ref, sha256: createHash("sha256").update(bytes).digest("hex") };
+    });
+  }
 
   const dreaminaPlatform: DreaminaGenerationPlatform =
     options.dreaminaPlatform
@@ -273,6 +295,7 @@ export function createGenerationExtensionRegistry(
     for (const [id, record] of quoteRecords) {
       if (currentMs > record.expiresAt) {
         quoteRecords.delete(id);
+        enqueuedQuoteIds.delete(id);
       }
     }
     if (quoteRecords.size > MAX_EXTENSION_QUOTES) {
@@ -280,6 +303,7 @@ export function createGenerationExtensionRegistry(
       let removed = 0;
       for (const id of quoteRecords.keys()) {
         quoteRecords.delete(id);
+        enqueuedQuoteIds.delete(id);
         removed += 1;
         if (removed >= overflow) break;
       }
@@ -302,6 +326,7 @@ export function createGenerationExtensionRegistry(
     const effectiveModel = input.modelKey?.trim() || resolvedModel;
     const effectiveMode = input.modeType?.trim() || resolvedMode;
     const durationSeconds = input.modality === "video" ? (parseOptionalSeconds(input.duration) ?? null) : null;
+    const resolvedRefs = resolveLibTvRefsWithDiskSha256(input.providerId, input.projectRoot, input.references);
     const payloadSha256 = computeDreaminaQuotePayloadSha256({
       providerId: input.providerId,
       kind: input.modality,
@@ -315,7 +340,7 @@ export function createGenerationExtensionRegistry(
       resolution: input.resolution,
       durationSeconds,
       count: input.count ?? 1,
-      references: input.references,
+      references: resolvedRefs,
       targetOutputDir: input.targetOutputDir,
       includeReferenceSha256: true,
     });
@@ -454,6 +479,17 @@ export function createGenerationExtensionRegistry(
     const effectiveModel = input.modelKey?.trim() || record.resolvedModel;
     const effectiveMode = input.modeType?.trim() || record.resolvedMode;
     const durationSeconds = input.modality === "video" ? (parseOptionalSeconds(input.duration) ?? null) : null;
+    let resolvedRefs: ReadonlyArray<{ path: string; sha256?: string }> | undefined;
+    try {
+      resolvedRefs = resolveLibTvRefsWithDiskSha256(providerId, input.projectRoot, input.references);
+    } catch (error: unknown) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        code: "dreamina-quote-invalid",
+        message: `无法校验参考图磁盘指纹：${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
     const currentPayloadSha = computeDreaminaQuotePayloadSha256({
       providerId,
       kind: input.modality,
@@ -467,7 +503,7 @@ export function createGenerationExtensionRegistry(
       resolution: input.resolution,
       durationSeconds,
       count: input.count ?? 1,
-      references: input.references,
+      references: resolvedRefs,
       targetOutputDir: input.targetOutputDir,
       includeReferenceSha256: true,
     });
@@ -551,6 +587,7 @@ export function createGenerationExtensionRegistry(
   function releaseUnqueuedQuote(quoteId: string): void {
     const trimmed = quoteId.trim();
     if (!trimmed) return;
+    if (enqueuedQuoteIds.has(trimmed)) return;
     const record = quoteRecords.get(trimmed);
     if (!record || !record.consumed) return;
     record.consumed = false;
@@ -677,6 +714,9 @@ export function createGenerationExtensionRegistry(
         code: dispatched.error.code,
         message: dispatched.error.message,
       };
+    }
+    if (effectiveQuoteId && effectiveQuoteId.length > 0) {
+      enqueuedQuoteIds.add(effectiveQuoteId);
     }
 
     const binding =
@@ -1116,14 +1156,30 @@ export function createGenerationExtensionRegistry(
           };
         }
         if (active === "dreamina" && consumed.record.canvasId) {
-          const bound = await dreaminaPlatform.getProjectCanvas(ctx.projectRoot).catch(() => null);
-          if (bound !== null && bound.canvasId !== consumed.record.canvasId) {
+          let bound: Awaited<ReturnType<typeof dreaminaPlatform.getProjectCanvas>>;
+          try {
+            bound = await dreaminaPlatform.getProjectCanvas(ctx.projectRoot);
+          } catch (error: unknown) {
+            releaseUnqueuedQuote(consumed.record.quoteId);
+            if (error instanceof CorruptDreaminaBindingsError) {
+              return {
+                accepted: false,
+                providerId: active,
+                code: "dreamina-bindings-corrupt",
+                message: error.message,
+              };
+            }
+            throw error;
+          }
+          if (bound === null || bound.canvasId !== consumed.record.canvasId) {
             releaseUnqueuedQuote(consumed.record.quoteId);
             return {
               accepted: false,
               providerId: active,
               code: "dreamina-quote-invalid",
-              message: "项目绑定的即梦画布在报价后已切换，原报价单已失效，请重新获取报价。",
+              message: bound === null
+                ? "项目当前未绑定即梦画布或绑定已解除，原报价单已失效，请重新绑定并获取报价。"
+                : "项目绑定的即梦画布在报价后已切换，原报价单已失效，请重新获取报价。",
             };
           }
         }

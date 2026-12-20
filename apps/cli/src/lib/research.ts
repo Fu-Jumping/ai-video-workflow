@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
 import { STEP0_FILES, researchStepEnabled } from "./constants.js";
+import { assertNoSymlinkInsideRoot, compareCodePoints } from "./fs-utils.js";
 import { readWorkflowProjectConfig } from "./project-root.js";
 import type { ResearchPlatform, ResearchRuntime } from "./types.js";
 
@@ -178,13 +179,19 @@ async function assertResearchProject(projectRoot: string): Promise<void> {
   }
 }
 
+function quoteShellArg(value: string): string {
+  return `'${value.replace(/'/gu, "'\\''")}'`;
+}
+
 function toolboxCommandFor(source: string, platform: ResearchPlatform, withComments: boolean, commentLimit: number): string | undefined {
   if (!isUrl(source)) {
     return undefined;
   }
+  const canonicalUrl = new URL(source).href;
+  const quotedUrl = quoteShellArg(canonicalUrl);
   const mediaCrawlerPlatform = mediaCrawlerPlatformMap[platform];
   if (mediaCrawlerPlatform) {
-    const sourceArg = `--specified_id "${source}" --type detail`;
+    const sourceArg = `--specified_id ${quotedUrl} --type detail`;
     return [
       `cd ${toolboxRootPlaceholder}/vendor/MediaCrawler && .venv/Scripts/python.exe`,
       "main.py",
@@ -198,7 +205,7 @@ function toolboxCommandFor(source: string, platform: ResearchPlatform, withComme
     ].join(" ");
   }
   if (platform === "web" && isUrl(source)) {
-    return `cd ${toolboxRootPlaceholder} && .venv/Scripts/yt-dlp.exe --skip-download --write-info-json --write-subs --sub-langs all "${source}"`;
+    return `cd ${toolboxRootPlaceholder} && .venv/Scripts/yt-dlp.exe --skip-download --write-info-json --write-subs --sub-langs all ${quotedUrl}`;
   }
   return undefined;
 }
@@ -338,8 +345,10 @@ async function archiveSourceInput(projectRoot: string, sourceRoot: string, sourc
   }
   const rawDir = path.join(sourceRoot, "raw");
   const target = path.join(rawDir, path.basename(source));
+  await assertNoSymlinkInsideRoot(projectRoot, target, "研究资料归档路径");
   if (!dryRun) {
     await fs.ensureDir(rawDir);
+    await assertNoSymlinkInsideRoot(projectRoot, target, "研究资料归档路径");
     await fs.copyFile(resolvedSource, target);
   }
   const rawCopyPath = normalizeProjectPath(projectRoot, target);
@@ -387,6 +396,11 @@ async function ingestResearchSourceWithId(options: ResearchIngestOptions, alloca
     createdFiles.push({ path: normalizeProjectPath(projectRoot, commentPath), kind: "comment-sample" });
   }
   if (options.dryRun !== true) {
+    await assertNoSymlinkInsideRoot(projectRoot, metadataPath, "研究资料元数据路径");
+    await assertNoSymlinkInsideRoot(projectRoot, sourceCardPath, "研究来源卡路径");
+    if (options.withComments) {
+      await assertNoSymlinkInsideRoot(projectRoot, commentPath, "研究评论样本路径");
+    }
     await fs.ensureDir(sourceRoot);
     await fs.writeJson(metadataPath, metadata, { spaces: 2 });
     await fs.writeFile(sourceCardPath, renderSourceCard(metadata), "utf8");
@@ -431,7 +445,7 @@ async function listInboxFiles(inboxRoot: string): Promise<string[]> {
   return entries
     .filter((entry) => entry.isFile())
     .map((entry) => path.join(inboxRoot, entry.name))
-    .sort((left, right) => left.localeCompare(right));
+    .sort(compareCodePoints);
 }
 
 export async function ingestResearchInbox(options: ResearchInboxOptions): Promise<ResearchInboxResult> {

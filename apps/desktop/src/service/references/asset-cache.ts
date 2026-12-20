@@ -1,10 +1,52 @@
 // 远端素材复用缓存（.avw/libtv/asset-cache.json）：按 localSha256 + platform 键复用已上传节点，离线准备 0 外呼；
 // 同源提供有序占位符提取（promptPlaceholders）与下单哈希（computeOrderHash），与 CLI libtv/order.ts 合同对齐。
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
 import { libtvAssetCachePath, libtvOrderContractsPath } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
+
+export class CorruptAssetCacheError extends Error {
+  readonly code = "asset-cache-corrupt" as const;
+  readonly filePath: string;
+  readonly backupPath: string;
+
+  constructor(filePath: string, backupPath: string, detail?: string) {
+    super(
+      `远端素材缓存文件已损坏，已备份至 ${path.basename(backupPath)} 并阻断静默覆盖${detail ? `：${detail}` : "。"}`,
+    );
+    this.name = "CorruptAssetCacheError";
+    this.filePath = filePath;
+    this.backupPath = backupPath;
+  }
+}
+
+async function backupCorruptCacheFile(projectRoot: string, filePath: string, rawText: string): Promise<string> {
+  const dir = path.dirname(filePath);
+  const baseName = path.basename(filePath);
+  const digest = createHash("sha256").update(rawText, "utf8").digest("hex");
+  const existingEntries = await readdir(dir).catch(() => [] as string[]);
+  const prefix = `${baseName}.corrupt-`;
+  for (const name of existingEntries) {
+    if (!name.startsWith(prefix) || !name.endsWith(".bak")) continue;
+    const candidatePath = path.join(dir, name);
+    try {
+      const existingContent = await readFile(candidatePath, "utf8");
+      if (createHash("sha256").update(existingContent, "utf8").digest("hex") === digest) {
+        return candidatePath;
+      }
+    } catch {
+      // Ignore unreadable backup candidate.
+    }
+  }
+  const backupPath = `${filePath}.corrupt-${Date.now()}.bak`;
+  await atomicWriteFile(backupPath, rawText, {
+    encoding: "utf8",
+    allowedRoot: path.resolve(projectRoot),
+  });
+  return backupPath;
+}
 
 export function promptPlaceholders(prompt: string): Array<{ kind: string; index: number }> {
   const result: Array<{ kind: string; index: number }> = [];
@@ -49,22 +91,40 @@ export function makeAssetCacheKey(localSha256: string, platform: string): string
 }
 
 async function readAssetCacheUnsafe(projectRoot: string): Promise<AssetCacheFile> {
+  const filePath = libtvAssetCachePath(projectRoot);
+  let raw: string;
   try {
-    const raw = await readFile(libtvAssetCachePath(projectRoot), "utf8");
-    const parsed = JSON.parse(raw) as Partial<AssetCacheFile>;
-    if (typeof parsed?.entries === "object" && parsed.entries !== null) {
-      return {
-        version: 1,
-        entries: parsed.entries as Record<string, LibtvAssetCacheEntry>,
-        updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
-      };
-    }
+    raw = await readFile(filePath, "utf8");
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      console.warn("[asset-cache] 读取异常，已回退为空缓存。", error);
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { version: 1, entries: {}, updatedAt: new Date().toISOString() };
     }
+    throw error;
   }
-  return { version: 1, entries: {}, updatedAt: new Date().toISOString() };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch (error: unknown) {
+    const backupPath = await backupCorruptCacheFile(projectRoot, filePath, raw);
+    throw new CorruptAssetCacheError(filePath, backupPath, error instanceof Error ? error.message : String(error));
+  }
+  if (
+    typeof parsed !== "object"
+    || parsed === null
+    || Array.isArray(parsed)
+    || typeof (parsed as Partial<AssetCacheFile>).entries !== "object"
+    || (parsed as Partial<AssetCacheFile>).entries === null
+    || Array.isArray((parsed as Partial<AssetCacheFile>).entries)
+  ) {
+    const backupPath = await backupCorruptCacheFile(projectRoot, filePath, raw);
+    throw new CorruptAssetCacheError(filePath, backupPath, "顶层结构缺失 entries 对象。");
+  }
+  const typed = parsed as Partial<AssetCacheFile>;
+  return {
+    version: 1,
+    entries: typed.entries as Record<string, LibtvAssetCacheEntry>,
+    updatedAt: typeof typed.updatedAt === "string" ? typed.updatedAt : new Date().toISOString(),
+  };
 }
 
 export async function recordUploadedAssetCache(
@@ -136,21 +196,37 @@ export async function saveOrderContractSnapshot(
   orderHash: string,
   payload: Record<string, unknown>,
 ): Promise<void> {
+  const filePath = libtvOrderContractsPath(projectRoot);
   await withProjectWriteLock(projectRoot, async () => {
     let existing: Record<string, unknown> = {};
+    let raw: string | null = null;
     try {
-      const raw = await readFile(libtvOrderContractsPath(projectRoot), "utf8");
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      if (parsed && typeof parsed === "object") existing = parsed;
-    } catch {
-      existing = {};
+      raw = await readFile(filePath, "utf8");
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw error;
+      }
+    }
+    if (raw !== null) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw) as unknown;
+      } catch (error: unknown) {
+        const backupPath = await backupCorruptCacheFile(projectRoot, filePath, raw);
+        throw new CorruptAssetCacheError(filePath, backupPath, error instanceof Error ? error.message : String(error));
+      }
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        const backupPath = await backupCorruptCacheFile(projectRoot, filePath, raw);
+        throw new CorruptAssetCacheError(filePath, backupPath, "顶层结构不是合法 JSON 对象。");
+      }
+      existing = parsed as Record<string, unknown>;
     }
     existing[contractKey] = {
       orderHash,
       ...payload,
       updatedAt: new Date().toISOString(),
     };
-    await atomicWriteFile(libtvOrderContractsPath(projectRoot), `${JSON.stringify(existing, null, 2)}\n`, {
+    await atomicWriteFile(filePath, `${JSON.stringify(existing, null, 2)}\n`, {
       encoding: "utf8",
       allowedRoot: projectRoot,
     });

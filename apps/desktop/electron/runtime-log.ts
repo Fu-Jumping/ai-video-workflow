@@ -20,7 +20,7 @@ export function createRuntimeLog(directory: string, options: { maxBytes?: number
   let queued = 0;
   function clean(value: unknown, key = "", depth = 0): unknown {
     if (depth > 6) return "[内容已省略]";
-    if (/token|secret|password|api.?key|authorization|credential|cookie/iu.test(key)) return "[凭据已隐藏]";
+    if (/(token|secret|pass(?:word|wd)?|api[-_]?key|access[-_]?key|private[-_]?key|signing[-_]?key|authorization|credential|cookie|useruuid|webid)/iu.test(key)) return "[凭据已隐藏]";
     if (value instanceof Error) return { name: clean(value.name, "", depth + 1), message: clean(value.message, "", depth + 1) };
     if (Array.isArray(value)) return value.slice(0, 50).map((entry) => clean(entry, "", depth + 1));
     if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).slice(0, 50).map(([name, entry]) => [String(clean(name, "", depth + 1)), clean(entry, name, depth + 1)]));

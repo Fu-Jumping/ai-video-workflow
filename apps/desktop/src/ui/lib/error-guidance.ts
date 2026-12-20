@@ -382,7 +382,7 @@ const GUIDANCE_BY_CODE: Record<string, ErrorGuidance> = {
   },
   "cover-crop-invalid-image": {
     title: "无法解码封面图片",
-    advice: "仅支持标准 8 位未损坏的 PNG 图片。",
+    advice: "仅支持未损坏的 PNG / JPEG / WebP 图片（PNG 需为标准 8 位非隔行格式）。",
   },
   "cover-crop-path-escaped": {
     title: "封面路径越出项目目录",

@@ -457,6 +457,32 @@ export interface ExportRunContext {
  * 2. 同卷暂存 <projectRoot>/导出/.tmp-export-<id>/ 写入路线 1/2 文件，逐项核验后原子 rename 为 <projectRoot>/导出/成片交付-<stamp>/；
  * 3. 严格排在原子改名之后按需顺序执行路线 3 剪映草稿（支持仅勾路线 3 时直接读取并 SHA-256 核验项目源）。
  */
+export function validateExportMediaFileName(
+  fileName: string,
+  segmentDir: string,
+  label: string,
+): { ok: true; destPath: string } | { ok: false; message: string } {
+  if (
+    !fileName
+    || path.basename(fileName) !== fileName
+    || fileName.includes("\0")
+    || fileName.includes("/")
+    || fileName.includes("\\")
+    || fileName.includes(":")
+    || /[ .]$/u.test(fileName)
+    || fileName === "."
+    || fileName === ".."
+  ) {
+    return { ok: false, message: `${label}包含非法路径字符：${fileName}` };
+  }
+  const destPath = path.resolve(segmentDir, fileName);
+  const rel = path.relative(path.resolve(segmentDir), destPath);
+  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return { ok: false, message: `${label}目标路径越界：${fileName}` };
+  }
+  return { ok: true, destPath };
+}
+
 export async function runExport(ctx: ExportRunContext): Promise<TaskResult<ExportSummary>> {
   const stages = initialExportStages();
   const { projectRoot, signal, onStageUpdate, draftGenerator } = ctx;
@@ -579,7 +605,15 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
 
       if (view.clipType === "video" && row.skippedReason === undefined && selection.absolutePath !== null) {
         if (wantCrossPlatform || wantMp4) {
-          const copiedPath = path.join(segmentDir, selection.fileName!);
+          const safeFileName = selection.fileName!;
+          const checkedVideo = validateExportMediaFileName(safeFileName, segmentDir, "素材文件名");
+          if (!checkedVideo.ok) {
+            await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+            failStage(stages, 1);
+            await onStageUpdate(stages, checkedVideo.message);
+            return failure("export-invalid-filename", checkedVideo.message);
+          }
+          const copiedPath = checkedVideo.destPath;
           await copyFile(selection.absolutePath, copiedPath);
           const copiedInfo = await describeMediaFile(copiedPath);
           if (selection.currentSha256 === undefined || copiedInfo?.sha256 !== selection.currentSha256) {
@@ -626,12 +660,20 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
         if (selection.status === "unreviewed") unreviewed += 1;
       } else if ((view.clipType === "intentional_still" || view.clipType === "placeholder_still") && view.stillImage.absolutePath !== null && view.stillImage.fileName !== null) {
         if (wantCrossPlatform || wantMp4) {
-          const copiedImg = path.join(segmentDir, view.stillImage.fileName);
+          const safeStillName = view.stillImage.fileName;
+          const checkedStill = validateExportMediaFileName(safeStillName, segmentDir, "静帧文件名");
+          if (!checkedStill.ok) {
+            await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+            failStage(stages, 1);
+            await onStageUpdate(stages, checkedStill.message);
+            return failure("export-invalid-filename", checkedStill.message);
+          }
+          const copiedImg = checkedStill.destPath;
           await copyFile(view.stillImage.absolutePath, copiedImg);
           stagedMediaPaths.set(view.usageId, {
             abs: copiedImg,
-            rel: `./${dirName}/${view.stillImage.fileName}`,
-            fileName: view.stillImage.fileName,
+            rel: `./${dirName}/${safeStillName}`,
+            fileName: safeStillName,
             dur: row.effectiveSeconds,
           });
         }
@@ -642,12 +684,20 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
         if (wantCrossPlatform || wantMp4) {
           await writeFile(path.join(segmentDir, "缺素材说明.md"), renderMissingNote(row), "utf8");
           if (missingStrategy === "still-placeholder" && view.stillImage.absolutePath !== null && view.stillImage.fileName !== null) {
-            const copiedFallback = path.join(segmentDir, view.stillImage.fileName);
+            const safeFallbackName = view.stillImage.fileName;
+            const checkedFallback = validateExportMediaFileName(safeFallbackName, segmentDir, "占位静帧文件名");
+            if (!checkedFallback.ok) {
+              await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+              failStage(stages, 1);
+              await onStageUpdate(stages, checkedFallback.message);
+              return failure("export-invalid-filename", checkedFallback.message);
+            }
+            const copiedFallback = checkedFallback.destPath;
             await copyFile(view.stillImage.absolutePath, copiedFallback);
             stagedMediaPaths.set(view.usageId, {
               abs: copiedFallback,
-              rel: `./${dirName}/${view.stillImage.fileName}`,
-              fileName: view.stillImage.fileName,
+              rel: `./${dirName}/${safeFallbackName}`,
+              fileName: safeFallbackName,
               dur: view.trimEndSeconds !== null ? Math.max(0.2, view.trimEndSeconds - view.trimStartSeconds) : 3,
             });
           }

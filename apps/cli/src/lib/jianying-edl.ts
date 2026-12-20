@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { CONTENT_ROOT_DIRECTORY, STEP6_EDL_FILE, STEP_DIR_BY_NUMBER } from "./constants.js";
 import { shotSortKey, type ContentTree, type ContentTreeShot } from "./content-tree.js";
+import { assertNoSymlinkInsideRoot, compareCodePoints } from "./fs-utils.js";
 import type { EdlEntry } from "./types.js";
 
 /* ------------------------------------------------------------------ *
@@ -340,7 +341,13 @@ export async function extractEdlEntries(projectRoot: string, tree: ContentTree):
 
   for (const target of scanTargets) {
     const absPath = path.join(projectRoot, ...target.relPath.split("/"));
-    if (!(await fs.pathExists(absPath))) continue;
+    try {
+      await assertNoSymlinkInsideRoot(projectRoot, absPath, "EDL 源文件");
+    } catch {
+      continue;
+    }
+    const stat = await fs.lstat(absPath).catch(() => null);
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
     const content = await fs.readFile(absPath, "utf8");
     const lines = stripNonManualBlocks(content);
 
@@ -475,7 +482,7 @@ export async function extractEdlEntries(projectRoot: string, tree: ContentTree):
     (left, right) =>
       left.sortValue - right.sortValue ||
       shotSortKey(left.shotId) - shotSortKey(right.shotId) ||
-      left.sourcePath.localeCompare(right.sourcePath) ||
+      compareCodePoints(left.sourcePath, right.sourcePath) ||
       left.sequenceIndex - right.sequenceIndex
   );
 
@@ -500,7 +507,8 @@ function relativeLinkFromEdl(targetRelPath: string): string {
   const edlRelPath = step6EdlRelPath();
   const relative = path.posix.relative(path.posix.dirname(edlRelPath), targetRelPath);
   const withDot = relative.startsWith(".") ? relative : "./" + relative;
-  return /\s/u.test(withDot) ? `<${withDot}>` : withDot;
+  const encoded = withDot.replace(/</gu, "%3C").replace(/>/gu, "%3E");
+  return /[\s()[\]]/u.test(withDot) || encoded !== withDot ? `<${encoded}>` : encoded;
 }
 
 export function renderJianyingEdlMarkdown(entries: readonly EdlEntry[]): string {

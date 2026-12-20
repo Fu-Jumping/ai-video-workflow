@@ -27,6 +27,7 @@ import {
   buildLibTvRequestHeaders,
   validateLibTvEndpointUrl,
 } from "../settings/libtv-connection.js";
+import type { AssertResolvedHostSafeOptions } from "../settings/provider-address.js";
 import {
   createProviderFetch,
   MAX_PROVIDER_RESPONSE_BYTES,
@@ -69,6 +70,7 @@ export interface LibTvPlatformOptions {
     error: { code: string; message: string } | null;
   };
   fetchImpl?: typeof fetch;
+  lookupImpl?: AssertResolvedHostSafeOptions["lookupImpl"];
   requestTimeoutMs?: number;
   downloadTimeoutMs?: number;
   maxDownloadBytes?: number;
@@ -405,13 +407,27 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
     phase: "submit" | "poll" | "upload",
     signal?: AbortSignal,
   ): Promise<T> {
+    const url = new URL(apiPath, ctx.canvasUrl).toString();
+    if (!options.fetchImpl || options.lookupImpl !== undefined) {
+      const hostCheck = validateLibTvEndpointUrl(ctx.canvasUrl.toString(), {
+        allowInsecureLocalHttp: ctx.config.allowInsecureLocalHttp,
+      });
+      if (!hostCheck.ok) {
+        throw new GenerationPlatformHttpError({
+          code: "generation-platform-config-invalid",
+          message: `LibTV 画布接口地址未通过安全校验：${hostCheck.message}`,
+          httpStatus: 400,
+        });
+      }
+    }
     const providerFetch = createProviderFetch({
       baseUrl: ctx.canvasUrl.origin,
       timeoutMs: requestTimeoutMs,
       fetchImpl: options.fetchImpl,
+      lookupImpl: options.lookupImpl,
+      allowInsecureLocalHttp: ctx.config.allowInsecureLocalHttp,
       maxResponseBytes: MAX_PROVIDER_RESPONSE_BYTES,
     });
-    const url = new URL(apiPath, ctx.canvasUrl).toString();
     let response: Response;
     let rawText: string;
     try {
@@ -728,6 +744,8 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
       timeoutMs: downloadTimeoutMs,
       maxResponseBytes: maxDownloadBytes,
       fetchImpl: options.fetchImpl,
+      lookupImpl: options.lookupImpl,
+      allowInsecureLocalHttp: cfg.allowInsecureLocalHttp,
     });
     let response: Response;
     try {

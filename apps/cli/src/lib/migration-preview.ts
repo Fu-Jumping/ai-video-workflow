@@ -1,6 +1,4 @@
-import { randomUUID } from "node:crypto";
 import fs from "fs-extra";
-import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
@@ -9,6 +7,7 @@ import {
   CONTENT_ROOT_DIRECTORY,
   MIGRATED_SNAPSHOT_DIRECTORY
 } from "./constants.js";
+import { assertNoSymlinkInsideRoot, writeTextAtomic } from "./fs-utils.js";
 import {
   buildContentTree,
   getContentBlockBody,
@@ -99,13 +98,13 @@ export function legacyStoryboardSegments(content: string): Array<{ number: numbe
 
 /** 分镜正文到下一个二级标题为止。 */
 function trimAtSectionEnd(value: string): string {
-  const match = /^##\s+/mu.exec(value);
+  const match = value.match(/^##\s+/mu);
   return match && match.index !== undefined ? stripTrailingNewlines(value.slice(0, match.index)) : value;
 }
 
 /** 从旧 04 文件里取关键帧对应分镜号。 */
 export function legacyKeyframeSegment(content: string): number | null {
-  const match = /对应分镜\s*[：:]\s*(?:分镜\s*)?([0-9]+)/u.exec(content);
+  const match = content.match(/对应分镜\s*[：:]\s*(?:分镜\s*)?([0-9]+)/u);
   return match ? Number.parseInt(match[1] ?? "", 10) : null;
 }
 
@@ -117,21 +116,21 @@ export function legacyKeyframeSegment(content: string): number | null {
  * 04 执行文件路径互相争用（J1）。取不到编号时回退 1。
  */
 export function legacyKeyframeNumber(fileName: string): number {
-  const match = /关键帧[-_ ]?(\d+)/iu.exec(path.basename(fileName));
+  const match = path.basename(fileName).match(/关键帧[-_ ]?(\d+)/iu);
   const number = match ? Number.parseInt(match[1] ?? "", 10) : NaN;
   return Number.isFinite(number) && number > 0 ? number : 1;
 }
 
 /** 从旧 04 文件里取「关键时刻」。 */
 export function legacyKeyframeMoment(content: string): string | null {
-  const match = /关键时刻\s*[：:]\s*(.+)$/mu.exec(content);
+  const match = content.match(/关键时刻\s*[：:]\s*(.+)$/mu);
   return match ? (match[1] ?? "").trim() : null;
 }
 
 /** 取第一个代码块。 */
 export function legacyFencedBlock(content: string): string | null {
   const pattern = new RegExp("\u0060{3,}[^\\n]*\\n([\\s\\S]*?)\u0060{3,}", "u");
-  const match = pattern.exec(content);
+  const match = content.match(pattern);
   return match ? stripTrailingNewlines(match[1] ?? "") : null;
 }
 
@@ -274,6 +273,7 @@ export async function buildMigrationPreview(projectRoot: string): Promise<Migrat
 
     for (const imageFile of shot.imagePrompts) {
       const mapped = legacyKeyframeSegment(imageFile.content);
+      const segmentExists = mapped !== null && shot.storyboardSegments.includes(mapped);
       const target =
         mapped === null
           ? path.posix.join(targetDirectory, "分镜-01.md")
@@ -281,11 +281,13 @@ export async function buildMigrationPreview(projectRoot: string): Promise<Migrat
       entries.push({
         sourceRelPath: normalizeRelPath(imageFile.relPath),
         targetRelPath: target,
-        action: mapped === null ? "conflict" : "merge",
+        action: segmentExists ? "merge" : "conflict",
         reason:
           mapped === null
             ? "旧图片提示词没有写「对应分镜」，无法判断该并入哪一段，需要人工指定"
-            : `并入分镜 ${mapped} 的「关键帧」部分；汇总提示词会刷新到 04_关键帧生成/00_图片发片提示词总单.md，原文完整保留在「已迁移」快照里`,
+            : !segmentExists
+              ? `旧图片提示词声明对应分镜 ${mapped}，但旧镜头正文里不存在该分镜段，需要人工指定`
+              : `并入分镜 ${mapped} 的「关键帧」部分；汇总提示词会刷新到 04_关键帧生成/00_图片发片提示词总单.md，原文完整保留在「已迁移」快照里`,
         snapshotRelPath: snapshotRelPath(normalizeRelPath(imageFile.relPath))
       });
     }
@@ -396,25 +398,43 @@ async function conflictSnapshotRelPath(projectRoot: string, snapshotRelPath: str
   return snapshotRelPath + ".conflict-" + String(Date.now());
 }
 
+async function resolveSafeMigrationPath(projectRoot: string, relPath: string, label: string): Promise<string> {
+  const targetAbs = path.resolve(projectRoot, ...normalizeRelPath(relPath).split("/"));
+  await assertNoSymlinkInsideRoot(projectRoot, targetAbs, label);
+  return targetAbs;
+}
+
 async function writeSnapshot(projectRoot: string, entry: MigrationPreviewEntry): Promise<string | null> {
-  const sourceAbs = path.join(projectRoot, entry.sourceRelPath);
-  if (!(await fs.pathExists(sourceAbs))) return null;
+  const sourceAbs = await resolveSafeMigrationPath(projectRoot, entry.sourceRelPath, "迁移源文件");
+  const sourceStat = await fs.lstat(sourceAbs).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!sourceStat || sourceStat.isSymbolicLink() || !sourceStat.isFile()) return null;
   const original = await fs.readFile(sourceAbs, "utf8");
   const banner = snapshotBanner(entry.sourceRelPath, new Date().toISOString().slice(0, 10));
   const next = banner + original;
 
   let targetRelPath = entry.snapshotRelPath;
-  const existingAbs = path.join(projectRoot, targetRelPath);
-  if (await fs.pathExists(existingAbs)) {
+  const existingAbs = await resolveSafeMigrationPath(projectRoot, targetRelPath, "迁移快照路径");
+  const existingStat = await fs.lstat(existingAbs).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (existingStat) {
+    if (existingStat.isSymbolicLink() || !existingStat.isFile()) {
+      throw new CliUserError(`迁移快照目标不是普通非符号链接文件：${existingAbs}`);
+    }
     const existing = await fs.readFile(existingAbs, "utf8");
     // 已有一模一样的快照就不重复写；内容不同则另存，绝不覆盖已有快照。
     if (existing === next) return null;
     targetRelPath = await conflictSnapshotRelPath(projectRoot, entry.snapshotRelPath);
   }
 
-  const targetAbs = path.join(projectRoot, targetRelPath);
+  const targetAbs = await resolveSafeMigrationPath(projectRoot, targetRelPath, "迁移快照路径");
   await fs.ensureDir(path.dirname(targetAbs));
-  await fs.writeFile(targetAbs, next, "utf8");
+  await assertNoSymlinkInsideRoot(projectRoot, targetAbs, "迁移快照路径");
+  await writeTextAtomic(targetAbs, next);
   return targetRelPath;
 }
 
@@ -434,11 +454,15 @@ async function markKeptLegacyOriginals(projectRoot: string, preview: MigrationPr
     if (seen.has(relPath)) continue;
     seen.add(relPath);
     if (relPath.split("/")[0] !== "03_分镜脚本") continue;
-    const absPath = path.join(projectRoot, relPath);
-    if (!(await fs.pathExists(absPath))) continue;
+    const absPath = await resolveSafeMigrationPath(projectRoot, relPath, "旧正文原件");
+    const stat = await fs.lstat(absPath).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      throw err;
+    });
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
     const original = await fs.readFile(absPath, "utf8");
     if (original.startsWith(KEPT_LEGACY_BANNER_PREFIX)) continue;
-    await fs.writeFile(absPath, keptLegacyBanner(today) + original, "utf8");
+    await writeTextAtomic(absPath, keptLegacyBanner(today) + original);
     marked.push(relPath);
   }
   return marked;
@@ -449,15 +473,15 @@ function legacyShotTitle(content: string): string | null {
   const heading = content.split(/\r?\n/u).find((line) => /^#\s+\S/u.test(line));
   if (!heading) return null;
   const text = heading.replace(/^#\s+/u, "").trim();
-  const matched = /[：:]/u.exec(text);
-  if (!matched) return null;
+  const matched = text.match(/[：:]/u);
+  if (!matched || matched.index === undefined) return null;
   const name = text.slice(matched.index + 1).trim();
   return name.length > 0 ? name : null;
 }
 
 /** 旧镜头文件里写的目标时长，例如「- 目标时长：15 秒」→「15秒」。 */
 function legacyTargetDuration(content: string): string | null {
-  const matched = /(?:目标时长|计划时长)\s*[：:]\s*([0-9]+\s*(?:秒|s))/u.exec(content);
+  const matched = content.match(/(?:目标时长|计划时长)\s*[：:]\s*([0-9]+\s*(?:秒|s))/u);
   return matched ? matched[1].replace(/\s+/gu, "") : null;
 }
 
@@ -485,53 +509,16 @@ function storyboardFileContent(number: number, segmentText: string, keyframeSect
   ].join("\n");
 }
 
-async function writeTextAtomic(targetPath: string, content: string): Promise<void> {
-  const directory = path.dirname(targetPath);
-  await fs.ensureDir(directory);
-  const temp = path.join(
-    directory,
-    `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
-  );
-  const buffer = Buffer.from(content, "utf8");
-  let handle: FileHandle | null = null;
-  try {
-    handle = await open(temp, "wx", 0o666);
-    let offset = 0;
-    while (offset < buffer.length) {
-      const written = await handle.write(buffer, offset, buffer.length - offset);
-      offset += written.bytesWritten;
-    }
-    await handle.sync();
-    await handle.close();
-    handle = null;
-    const retryDelaysMs = [15, 30, 60, 120, 200] as const;
-    let attempt = 0;
-    while (true) {
-      try {
-        await rename(temp, targetPath);
-        break;
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException | undefined)?.code;
-        const isTransient = code === "EPERM" || code === "EBUSY" || code === "EACCES";
-        if (!isTransient || attempt >= retryDelaysMs.length) {
-          throw error;
-        }
-        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]!));
-        attempt += 1;
-      }
-    }
-  } catch (error) {
-    if (handle !== null) {
-      await handle.close().catch(() => undefined);
-    }
-    await rm(temp, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
-
 async function setContentFormatVersion(projectRoot: string): Promise<void> {
-  const configPath = path.join(projectRoot, "project.config.yaml");
-  if (!(await fs.pathExists(configPath))) return;
+  const configPath = await resolveSafeMigrationPath(projectRoot, "project.config.yaml", "项目配置");
+  const configStat = await fs.lstat(configPath).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!configStat) return;
+  if (configStat.isSymbolicLink() || !configStat.isFile()) {
+    throw new CliUserError("project.config.yaml 必须是普通非符号链接文件。");
+  }
   const raw = await fs.readFile(configPath, "utf8");
   const parsed = parseYaml<unknown>(raw);
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -569,7 +556,7 @@ export async function applyMigration(projectRoot: string, preview: MigrationPrev
     const numeric = shotFileNumber(shot.id);
     const shotDirectoryName = `镜头-${numeric}`;
     const targetDirectory = shotDirectoryRelPath(groupDirectoryName, shotDirectoryName);
-    const absDirectory = path.join(projectRoot, targetDirectory);
+    const absDirectory = await resolveSafeMigrationPath(projectRoot, targetDirectory, "迁移镜头目录");
     await fs.ensureDir(absDirectory);
 
     const legacyShotFile = shot.files.find((file) => file.step === 3);
@@ -621,7 +608,8 @@ export async function applyMigration(projectRoot: string, preview: MigrationPrev
         () => "## 三、视频提示词\n\n" + F + "text\n" + segmentPrompt + "\n" + F
       );
       const relPath = path.posix.join(targetDirectory, `分镜-${String(number).padStart(2, "0")}.md`);
-      await fs.writeFile(path.join(projectRoot, relPath), withPrompt, "utf8");
+      const targetStoryboardAbs = await resolveSafeMigrationPath(projectRoot, relPath, "迁移分镜文件");
+      await writeTextAtomic(targetStoryboardAbs, withPrompt);
       written.push(relPath);
     }
 
@@ -660,27 +648,31 @@ export async function applyMigration(projectRoot: string, preview: MigrationPrev
       renderManualBlock("视频提示词后段", manualAfter),
       ""
     ].join("\n");
-    await fs.writeFile(path.join(projectRoot, shotRelPath), shotContent, "utf8");
+    const shotAbsPath = await resolveSafeMigrationPath(projectRoot, shotRelPath, "迁移镜头汇总文件");
+    await writeTextAtomic(shotAbsPath, shotContent);
     written.push(shotRelPath);
 
     const groupOverviewRelPath = path.posix.join(CONTENT_ROOT_DIRECTORY, sceneDirectoryForLegacy(), groupDirectoryName, "00_镜头组总览.md");
-    if (!(await fs.pathExists(path.join(projectRoot, groupOverviewRelPath)))) {
-      await fs.ensureDir(path.dirname(path.join(projectRoot, groupOverviewRelPath)));
-      await fs.writeFile(
-        path.join(projectRoot, groupOverviewRelPath),
-        ["# " + groupDirectoryName + " 镜头组总览", "", "## 这一组讲什么", "", "（写这一组在故事里的位置与作用。）", "", renderAutoBlock("组镜头表", "| 顺序 | 镜头 | 内容 | 分镜数 | 打开 |\n| --- | --- | --- | --- | --- |"), ""].join("\n"),
-        "utf8"
+    const groupOverviewAbsPath = await resolveSafeMigrationPath(projectRoot, groupOverviewRelPath, "迁移镜头组总览");
+    if (!(await fs.pathExists(groupOverviewAbsPath))) {
+      await fs.ensureDir(path.dirname(groupOverviewAbsPath));
+      await assertNoSymlinkInsideRoot(projectRoot, groupOverviewAbsPath, "迁移镜头组总览");
+      await writeTextAtomic(
+        groupOverviewAbsPath,
+        ["# " + groupDirectoryName + " 镜头组总览", "", "## 这一组讲什么", "", "（写这一组在故事里的位置与作用。）", "", renderAutoBlock("组镜头表", "| 顺序 | 镜头 | 内容 | 分镜数 | 打开 |\n| --- | --- | --- | --- | --- |"), ""].join("\n")
       );
       written.push(groupOverviewRelPath);
     }
   }
 
   const sceneOverviewRelPath = path.posix.join(CONTENT_ROOT_DIRECTORY, sceneDirectoryForLegacy(), "00_场总览.md");
-  if (!(await fs.pathExists(path.join(projectRoot, sceneOverviewRelPath)))) {
-    await fs.ensureDir(path.dirname(path.join(projectRoot, sceneOverviewRelPath)));
+  const sceneOverviewAbsPath = await resolveSafeMigrationPath(projectRoot, sceneOverviewRelPath, "迁移场总览");
+  if (!(await fs.pathExists(sceneOverviewAbsPath))) {
+    await fs.ensureDir(path.dirname(sceneOverviewAbsPath));
+    await assertNoSymlinkInsideRoot(projectRoot, sceneOverviewAbsPath, "迁移场总览");
     // 与 content assemble 共用同一份场总览骨架：标题「场-001 场总览」带「对应剧本」小节，
     // 迁移项目与新建项目符合同一份内容树契约。
-    await fs.writeFile(path.join(projectRoot, sceneOverviewRelPath), sceneOverviewSkeleton("scene-001"), "utf8");
+    await writeTextAtomic(sceneOverviewAbsPath, sceneOverviewSkeleton("scene-001"));
     written.push(sceneOverviewRelPath);
   }
 
@@ -735,7 +727,20 @@ export async function applyMigration(projectRoot: string, preview: MigrationPrev
     for (const issue of issues) summaryLines.push("  ! [" + issue.code + "] " + issue.message);
   }
 
-  return { ok: issues.every((issue) => issue.code !== "content-tree-incomplete"), summary: summaryLines.join("\n"), written, issues };
+  const fatalMigrationIssueCodes = new Set([
+    "content-tree-incomplete",
+    "unsupported-content-format",
+    "content-block-marker-invalid",
+    "content-identity-invalid",
+    "content-missing-block",
+    "content-summary-execution-mismatch"
+  ]);
+  return {
+    ok: issues.every((issue) => !fatalMigrationIssueCodes.has(issue.code)),
+    summary: summaryLines.join("\n"),
+    written,
+    issues
+  };
 }
 
 void getContentBlockBody;

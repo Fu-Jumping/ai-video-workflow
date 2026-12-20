@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
-import { dirname, join, sep } from "node:path";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import {
@@ -45,6 +45,7 @@ export interface ServiceChildOptions {
   onExit?: (info: ServiceChildExitInfo) => void;
   autoRestart?: AutoRestartPolicy;
   trashItem?: (absolutePath: string) => Promise<boolean | void>;
+  getAllowedTrashRoot?: () => string | null;
 }
 
 export interface ServiceChildHandle {
@@ -291,7 +292,11 @@ class ManagedServiceChild implements ServiceChildHandle {
       ) {
         const req = message as { id?: unknown; path?: unknown };
         if (typeof req.id === "string" && typeof req.path === "string") {
-          void resolveSupervisorTrashItem(this.options.trashItem, req.path).then((ok) => {
+          void resolveSupervisorTrashItem(
+            this.options.trashItem,
+            req.path,
+            this.options.getAllowedTrashRoot ? this.options.getAllowedTrashRoot() : undefined,
+          ).then((ok) => {
             try {
               if (child.connected) {
                 child.send({ type: "avw-service-trash-response", id: req.id, ok });
@@ -540,8 +545,46 @@ function forceKill(child: ChildProcess): void {
 async function resolveSupervisorTrashItem(
   override: ((absolutePath: string) => Promise<boolean | void>) | undefined,
   absolutePath: string,
+  allowedRoot: string | null | undefined,
 ): Promise<boolean> {
   try {
+    if (allowedRoot === null) {
+      // 配置了项目边界钩子但当前未打开任何项目：严格拒绝回收站请求（fail-closed）。
+      return false;
+    }
+    if (allowedRoot !== undefined) {
+      if (typeof absolutePath !== "string" || !absolutePath.trim() || /[\u0000-\u001f\u007f]/u.test(absolutePath)) {
+        return false;
+      }
+      if (/^[\\/]{2}[?.][\\/]/u.test(absolutePath.trim())) {
+        return false;
+      }
+      const rootResolved = resolve(allowedRoot);
+      const targetResolved = resolve(absolutePath);
+      const rootInfo = lstatSync(rootResolved);
+      if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) return false;
+      const realRoot = realpathSync(rootResolved);
+      const normRoot = process.platform === "win32" ? realRoot.toLowerCase() : realRoot;
+      const normLexTarget = process.platform === "win32" ? targetResolved.toLowerCase() : targetResolved;
+      const relLex = relative(process.platform === "win32" ? rootResolved.toLowerCase() : rootResolved, normLexTarget);
+      if (!relLex || relLex === ".." || relLex.startsWith(`..${sep}`) || isAbsolute(relLex)) {
+        return false;
+      }
+      const segments = relative(rootResolved, targetResolved).split(sep).filter(Boolean);
+      let cursor = rootResolved;
+      for (const seg of segments) {
+        cursor = join(cursor, seg);
+        const st = lstatSync(cursor);
+        if (st.isSymbolicLink()) return false;
+      }
+      const realTarget = realpathSync(cursor);
+      const normRealTarget = process.platform === "win32" ? realTarget.toLowerCase() : realTarget;
+      const relReal = relative(normRoot, normRealTarget);
+      if (!relReal || relReal === ".." || relReal.startsWith(`..${sep}`) || isAbsolute(relReal)) {
+        return false;
+      }
+      absolutePath = realTarget;
+    }
     if (override !== undefined) {
       const outcome = await override(absolutePath);
       return outcome !== false;

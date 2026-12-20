@@ -64,7 +64,7 @@ export function DeliveryExportReceipt({
     try {
       const ok = await getDesktopBridge().revealProject?.();
       if (ok) {
-        setCopyNotice("已打开导出目录");
+        setCopyNotice("已打开项目目录（导出文件见明细路径）");
         return;
       }
     } catch {

@@ -356,15 +356,22 @@ export async function createProject(options: ExtendedCreateProjectOptions): Prom
     }
     await initOrReadReviewBaseline(stagedProjectRoot);
 
-    if (!(await fs.pathExists(projectRoot))) {
+    const existingTargetStat = await fs.lstat(projectRoot).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      throw err;
+    });
+    if (!existingTargetStat) {
       await fs.rename(stagedProjectRoot, projectRoot);
     } else {
+      if (existingTargetStat.isSymbolicLink() || !existingTargetStat.isDirectory()) {
+        throw new CliUserError(`Project target must be a non-symlink directory: ${projectRoot}`);
+      }
       const existingEntries = await fs.readdir(projectRoot);
       if (existingEntries.length === 0) {
         await fs.rmdir(projectRoot);
         await fs.rename(stagedProjectRoot, projectRoot);
       } else {
-        await fs.copy(stagedProjectRoot, projectRoot, { overwrite: true });
+        await copyDirectory(stagedProjectRoot, projectRoot, projectRoot);
       }
     }
     return projectRoot;

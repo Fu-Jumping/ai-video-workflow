@@ -378,6 +378,8 @@ export async function bindDreaminaCanvas(
 export async function unbindDreaminaCanvas(projectRoot: string): Promise<DreaminaProjectBindings> {
   const filePath = dreaminaBindingsPath(projectRoot);
   return withProjectWriteLock(projectRoot, async () => {
+    // 解绑前先读取并校验绑定文件，防止损坏 JSON 被静默覆盖丢失。
+    await readDreaminaBindings(projectRoot);
     const nowIso = new Date().toISOString();
     const next: DreaminaProjectBindings = {
       schemaVersion: DREAMINA_BINDINGS_SCHEMA_VERSION,

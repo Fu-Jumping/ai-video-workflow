@@ -211,28 +211,70 @@ export function createDefaultJycryptoRunner(sourceEnv: NodeJS.ProcessEnv = proce
       };
       child.stdout?.on("data", collect);
       child.stderr?.on("data", collect);
-      const onAbort = (): void => {
-        try {
-          child.kill();
-        } catch {
-          // ignore kill error
+      let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
+      const terminateChildAndFinish = (output: string): void => {
+        if (settled) return;
+        const triggerForceKill = (): void => {
+          if (process.platform === "win32" && child.pid !== undefined) {
+            try {
+              const tk = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+                shell: false,
+                windowsHide: true,
+                stdio: "ignore",
+              });
+              tk.on("error", () => undefined);
+              tk.unref?.();
+            } catch {
+              // ignore kill error
+            }
+          } else {
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              // ignore kill error
+            }
+          }
+        };
+        if (process.platform === "win32") {
+          triggerForceKill();
+        } else {
+          try {
+            child.kill("SIGTERM");
+          } catch {
+            // ignore kill error
+          }
         }
-        finish({ ok: false, output: "操作已取消" });
+        forceKillTimer = setTimeout(() => {
+          if (settled) return;
+          triggerForceKill();
+          try {
+            child.stdout?.destroy();
+          } catch {
+            // ignore
+          }
+          try {
+            child.stderr?.destroy();
+          } catch {
+            // ignore
+          }
+          finish({ ok: false, output });
+        }, 500);
+        forceKillTimer.unref?.();
+      };
+      const onAbort = (): void => {
+        terminateChildAndFinish("操作已取消");
       };
       const timer = setTimeout(() => {
-        try {
-          child.kill();
-        } catch {
-          // ignore kill error
-        }
-        finish({ ok: false, output: "加解密子进程执行超时（60s）" });
+        terminateChildAndFinish("加解密子进程执行超时（60s）");
       }, 60_000);
       timer.unref?.();
       signal?.addEventListener("abort", onAbort, { once: true });
       child.once("error", (error) => {
+        if (forceKillTimer !== null) clearTimeout(forceKillTimer);
         finish({ ok: false, output: String(error) });
       });
       child.once("close", (code) => {
+        if (forceKillTimer !== null) clearTimeout(forceKillTimer);
         const output = Buffer.concat(chunks).toString("utf8").trim();
         finish({ ok: code === 0, output });
       });
@@ -339,6 +381,18 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
         continue;
       }
       const base = item.segment.row.videoFile ?? path.basename(src);
+      if (
+        !base
+        || path.basename(base) !== base
+        || base.includes("\0")
+        || base.includes("/")
+        || base.includes("\\")
+        || /^[a-zA-Z]:/u.test(base)
+        || base === "."
+        || base === ".."
+      ) {
+        return degraded(`视频素材文件名包含非法路径字符：${base}`);
+      }
       let targetName = base;
       if (usedVideoFileNames.has(targetName)) {
         targetName = `${String(idx + 1).padStart(2, "0")}_${base}`;
@@ -495,8 +549,15 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
       await writeFile(path.join(draftDir, "Timelines", "project.json"), JSON.stringify(json.project), "utf8");
       await copyFile(path.join(draftDir, "Timelines", "project.json"), path.join(draftDir, "Timelines", "project.json.bak"));
 
+      const materialsVideoDir = path.resolve(draftDir, "materials", "video");
       for (const task of copyTasks) {
-        await copyFile(task.source, path.join(draftDir, "materials", "video", task.targetName));
+        const dest = path.resolve(materialsVideoDir, task.targetName);
+        const relDest = path.relative(materialsVideoDir, dest);
+        if (!relDest || relDest === ".." || relDest.startsWith(`..${path.sep}`) || path.isAbsolute(relDest)) {
+          await cleanup();
+          return degraded(`素材目标路径越界：${task.targetName}`);
+        }
+        await copyFile(task.source, dest);
       }
 
       const nowSeconds = Math.floor(nowMicros / 1_000_000);

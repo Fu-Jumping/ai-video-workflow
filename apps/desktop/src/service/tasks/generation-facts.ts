@@ -143,6 +143,7 @@ export async function createGenerationFacts(
         || row.taskId.length === 0
         || typeof row.at !== "string"
         || typeof row.estimatedAmount !== "number"
+        || !Number.isFinite(row.estimatedAmount)
       ) {
         return false;
       }

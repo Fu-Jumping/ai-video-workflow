@@ -2,6 +2,7 @@ import type { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC, type ApiRequestResult } from "../electron/ipc-contract.js";
 
@@ -39,6 +40,7 @@ vi.mock("electron", () => {
   class MockBrowserWindow {
     static getAllWindows() { return harness.windows; }
     readonly webContents = {
+      mainFrame: { url: "" },
       setWindowOpenHandler() {},
       on() {},
       send: harness.webContentsSend,
@@ -56,8 +58,8 @@ vi.mock("electron", () => {
     setTitleBarOverlay() {}
     setBackgroundColor() {}
     on() {}
-    async loadFile() {}
-    async loadURL() {}
+    async loadFile(filePath: string) { this.webContents.mainFrame.url = pathToFileURL(filePath).href; }
+    async loadURL(url: string) { this.webContents.mainFrame.url = url; }
   }
   return {
     app: {
@@ -213,6 +215,11 @@ describe("F-P1-25 & F-P1-43 & F-P1-49: Electron app.ts 生命周期与外链安�
     expect(harness.startShellBridgeCalls[0]?.env?.AVW_DESKTOP_TOKEN).toBe("mode-a-secret-token-value");
   });
 
+function trustedEvent(): { sender: unknown; senderFrame: unknown } {
+  const win = harness.windows[0] as { webContents: { mainFrame: unknown } };
+  return { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+}
+
   it("F-P1-43: IPC.openExternalUrl (openExternalSafely) 强制 https: 并拦截 xn-- 仿冒域与空白/控制字符", async () => {
     const { handlers } = await launchAppWithListeners();
     const openExternalHandler = handlers.get(IPC.openExternalUrl) as (_event: unknown, rawUrl: unknown) => Promise<boolean>;
@@ -230,11 +237,11 @@ describe("F-P1-25 & F-P1-43 & F-P1-49: Electron app.ts 生命周期与外链安�
       "https://example.com/\tbad",
       "javascript:alert(1)",
     ]) {
-      await expect(openExternalHandler({}, rejected)).resolves.toBe(false);
+      await expect(openExternalHandler(trustedEvent(), rejected)).resolves.toBe(false);
     }
     expect(harness.openExternal).not.toHaveBeenCalled();
 
-    await expect(openExternalHandler({}, "https://dreamina.capcut.com/ai-tool/home")).resolves.toBe(true);
+    await expect(openExternalHandler(trustedEvent(), "https://dreamina.capcut.com/ai-tool/home")).resolves.toBe(true);
     expect(harness.openExternal).toHaveBeenCalledExactlyOnceWith("https://dreamina.capcut.com/ai-tool/home");
   });
 
@@ -267,23 +274,23 @@ describe("F-P1-25 & F-P1-43 & F-P1-49: Electron app.ts 生命周期与外链安�
 
     const projectRoot = path.join(directory, "demo-project");
     harness.apiRequest.mockResolvedValueOnce({ status: 200, body: { ok: true, data: { projectRoot } } });
-    await apiHandler({}, "POST", "/api/project/open", { path: projectRoot });
-    await expect(revealHandler({})).resolves.toBe(true);
+    await apiHandler(trustedEvent(), "POST", "/api/project/open", { path: projectRoot });
+    await expect(revealHandler(trustedEvent())).resolves.toBe(true);
     expect(harness.openPath).toHaveBeenLastCalledWith(projectRoot);
 
     // 模拟子进程意外退出并自动重启就绪
     const childOpts = harness.startServiceChildCalls[0];
     expect(childOpts).toBeDefined();
     childOpts!.onExit?.({ code: 1, signal: null, restartScheduled: true, uptimeMs: 1200 });
-    await expect(revealHandler({})).resolves.toBe(false);
+    await expect(revealHandler(trustedEvent())).resolves.toBe(false);
 
     // 恢复打开一次再测试重启通知清空 + 通知渲染层
     harness.apiRequest.mockResolvedValueOnce({ status: 200, body: { ok: true, data: { projectRoot } } });
-    await apiHandler({}, "POST", "/api/project/open", { path: projectRoot });
-    await expect(revealHandler({})).resolves.toBe(true);
+    await apiHandler(trustedEvent(), "POST", "/api/project/open", { path: projectRoot });
+    await expect(revealHandler(trustedEvent())).resolves.toBe(true);
 
     childOpts!.onDiagnostic?.("service-ready", { port: 42002 });
-    await expect(revealHandler({})).resolves.toBe(false);
+    await expect(revealHandler(trustedEvent())).resolves.toBe(false);
     expect(harness.webContentsSend).toHaveBeenCalledWith("desktop:service-restarted", { port: 42002 });
     expect(harness.webContentsExecuteJavaScript).toHaveBeenCalled();
     expect(harness.webContentsReload).toHaveBeenCalled();
@@ -301,14 +308,14 @@ describe("F-P1-25 & F-P1-43 & F-P1-49: Electron app.ts 生命周期与外链安�
     const projectA = path.join(directory, "project-a");
     const projectB = path.join(directory, "project-b");
     harness.apiRequest.mockResolvedValueOnce({ status: 200, body: { ok: true, data: { projectRoot: projectA } } });
-    const resA = await apiHandler({}, "POST", "/api/project/open", { path: projectA });
+    const resA = await apiHandler(trustedEvent(), "POST", "/api/project/open", { path: projectA });
     expect(resA.status).toBe(200);
     expect(harness.sessionClearCache).toHaveBeenCalledTimes(1);
 
     // clearCache 异步拒绝时仍正常返回打开结果
     harness.sessionClearCache.mockRejectedValueOnce(new Error("cache-clear-boom"));
     harness.apiRequest.mockResolvedValueOnce({ status: 200, body: { ok: true, data: { projectRoot: projectB } } });
-    const resB = await apiHandler({}, "POST", "/api/project/open", { path: projectB });
+    const resB = await apiHandler(trustedEvent(), "POST", "/api/project/open", { path: projectB });
     expect(resB.status).toBe(200);
     expect(harness.sessionClearCache).toHaveBeenCalledTimes(2);
 
@@ -318,13 +325,13 @@ describe("F-P1-25 & F-P1-43 & F-P1-49: Electron app.ts 生命周期与外链安�
       throw new Error("cache-clear-sync-boom");
     });
     harness.apiRequest.mockResolvedValueOnce({ status: 200, body: { ok: true, data: { projectRoot: projectC } } });
-    const resC = await apiHandler({}, "POST", "/api/project/open", { path: projectC });
+    const resC = await apiHandler(trustedEvent(), "POST", "/api/project/open", { path: projectC });
     expect(resC.status).toBe(200);
     expect(harness.sessionClearCache).toHaveBeenCalledTimes(3);
 
     // 普通只读请求不触发 clearCache
     harness.apiRequest.mockResolvedValueOnce({ status: 200, body: { ok: true, data: {} } });
-    await apiHandler({}, "GET", "/api/project/overview");
+    await apiHandler(trustedEvent(), "GET", "/api/project/overview");
     expect(harness.sessionClearCache).toHaveBeenCalledTimes(3);
     // D1-02: 每次项目切换还经受控单向 IPC 触发预加载层 webFrame.clearCache()
     const clearCacheSends = harness.webContentsSend.mock.calls.filter(([ch]) => ch === IPC.clearRendererCache);
@@ -352,15 +359,15 @@ describe("F-P1-25 & F-P1-43 & F-P1-49: Electron app.ts 生命周期与外链安�
     // 请求 2（POST /api/project/open）先于请求 1 返回成功
     harness.apiRequest.mockResolvedValueOnce({ status: 200, body: { ok: true, data: { projectRoot: projectA } } });
 
-    const inFlightStale = apiHandler({}, "GET", "/api/project/overview");
-    const openRes = await apiHandler({}, "POST", "/api/project/open", { path: projectA });
+    const inFlightStale = apiHandler(trustedEvent(), "GET", "/api/project/overview");
+    const openRes = await apiHandler(trustedEvent(), "POST", "/api/project/open", { path: projectA });
     expect(openRes.status).toBe(200);
-    await expect(revealHandler({})).resolves.toBe(true);
+    await expect(revealHandler(trustedEvent())).resolves.toBe(true);
 
     // 滞后的旧请求此时返回 not-open，不得把已打开的 projectA 抹零
     resolveStaleNotOpen({ status: 200, body: { ok: false, error: { code: "not-open", message: "尚未打开项目" } } });
     await inFlightStale;
-    await expect(revealHandler({})).resolves.toBe(true);
+    await expect(revealHandler(trustedEvent())).resolves.toBe(true);
     expect(harness.openPath).toHaveBeenLastCalledWith(projectA);
 
     // 当后续没有更新的打开事件时，真正的 not-open 仍会清空 openedProjectRoot
@@ -368,8 +375,8 @@ describe("F-P1-25 & F-P1-43 & F-P1-49: Electron app.ts 生命周期与外链安�
       status: 200,
       body: { ok: false, error: { code: "not-open", message: "服务已重置" } },
     });
-    await apiHandler({}, "GET", "/api/project/overview");
-    await expect(revealHandler({})).resolves.toBe(false);
+    await apiHandler(trustedEvent(), "GET", "/api/project/overview");
+    await expect(revealHandler(trustedEvent())).resolves.toBe(false);
   });
 
   it("U1-04: IPC.selectDirectory 读取已保存且存在的 defaultWorkspaceDir 作为 defaultPath，忽略缺失或非目录路径", async () => {
@@ -395,7 +402,7 @@ describe("F-P1-25 & F-P1-43 & F-P1-49: Electron app.ts 生命周期与外链安�
       "utf8",
     );
     harness.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [validWorkspace] });
-    await expect(selectDirHandler({})).resolves.toBe(validWorkspace);
+    await expect(selectDirHandler(trustedEvent())).resolves.toBe(validWorkspace);
     expect(harness.showOpenDialog).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.objectContaining({ defaultPath: path.resolve(validWorkspace) }),
@@ -403,7 +410,7 @@ describe("F-P1-25 & F-P1-43 & F-P1-49: Electron app.ts 生命周期与外链安�
 
     // 2. 调用方显式传入有效 defaultPath 时优先于 defaultWorkspaceDir
     harness.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [explicitWorkspace] });
-    await expect(selectDirHandler({}, { defaultPath: explicitWorkspace })).resolves.toBe(explicitWorkspace);
+    await expect(selectDirHandler(trustedEvent(), { defaultPath: explicitWorkspace })).resolves.toBe(explicitWorkspace);
     expect(harness.showOpenDialog).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.objectContaining({ defaultPath: path.resolve(explicitWorkspace) }),
@@ -416,7 +423,7 @@ describe("F-P1-25 & F-P1-43 & F-P1-49: Electron app.ts 生命周期与外链安�
       "utf8",
     );
     harness.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
-    await expect(selectDirHandler({})).resolves.toBeNull();
+    await expect(selectDirHandler(trustedEvent())).resolves.toBeNull();
     const callWithFile = harness.showOpenDialog.mock.calls.at(-1)?.[1] as { defaultPath?: string };
     expect(callWithFile.defaultPath).toBeUndefined();
 
@@ -426,7 +433,7 @@ describe("F-P1-25 & F-P1-43 & F-P1-49: Electron app.ts 生命周期与外链安�
       "utf8",
     );
     harness.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
-    await expect(selectDirHandler({})).resolves.toBeNull();
+    await expect(selectDirHandler(trustedEvent())).resolves.toBeNull();
     const callWithMissing = harness.showOpenDialog.mock.calls.at(-1)?.[1] as { defaultPath?: string };
     expect(callWithMissing.defaultPath).toBeUndefined();
   });

@@ -10,6 +10,7 @@ import {
 } from "ai-video-workflow/lib/libtv/model-catalog";
 import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "ai-video-workflow/lib/libtv/model-pricing";
 import { canonicalMediaObjectId, type MediaRecord } from "ai-video-workflow/lib/media-records";
+import { primaryMediaCandidate } from "ai-video-workflow/lib/media-human-state";
 import { promptPlaceholders } from "../references/asset-cache.js";
 import type { StructuredToolResult } from "../project/read-types.js";
 
@@ -162,7 +163,7 @@ export async function inspectStep4KeyframeGate(
     }
     totalKeyframeRecordsForTargets += matchingRecords.length;
     for (const record of matchingRecords) {
-      const active = record.candidates.find((c) => c.selected) ?? record.candidates.at(-1);
+      const active = primaryMediaCandidate(record);
       if (active === undefined) {
         unreviewedShots.add(targetShotId);
         continue;
@@ -441,10 +442,25 @@ export async function previewAiGenerationGate(
   return { ok: true, data: preview };
 }
 
+const aiGateQueues = new Map<string, Promise<unknown>>();
+
+function withAiGateLock<T>(projectRoot: string, operation: () => Promise<T>): Promise<T> {
+  const key = process.platform === "win32" ? path.resolve(projectRoot).toLowerCase() : path.resolve(projectRoot);
+  const prev = aiGateQueues.get(key) ?? Promise.resolve();
+  const next = prev.then(operation, operation);
+  const settled = next.catch(() => undefined);
+  aiGateQueues.set(key, settled);
+  void settled.finally(() => {
+    if (aiGateQueues.get(key) === settled) aiGateQueues.delete(key);
+  });
+  return next;
+}
+
 export async function submitAiGenerationGate(
   host: AiGateHost,
   input: AiGenerationSubmitInput,
 ): Promise<StructuredToolResult<AiGenerationSubmitResult>> {
+  return withAiGateLock(host.projectRoot, async () => {
   if (host.readWriteMode() === "readonly") {
     return {
       ok: false,
@@ -580,6 +596,7 @@ export async function submitAiGenerationGate(
       preview: effectivePreview,
     },
   };
+  });
 }
 
 function expandItemsForExecution(items: readonly BatchItem[]): BatchItem[] {

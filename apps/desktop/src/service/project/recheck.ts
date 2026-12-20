@@ -618,12 +618,13 @@ export async function acknowledgeRecheck(
   input: AcknowledgeRecheckInput,
 ): Promise<AcknowledgeRecheckResult> {
   const parsed = acknowledgeRecheckInputSchema.parse(input);
+  const normalizedShotId = canonicalMediaObjectId(parsed.shotId);
   return withProjectWriteLock(projectRoot, async () => {
     const rawMap = await computeRawShotRecheckState(projectRoot, {
-      onlyShotIds: new Set([parsed.shotId]),
+      onlyShotIds: new Set([parsed.shotId, normalizedShotId]),
     });
     const fallbackUpstreamSourceHash = await computeShotUpstreamSourceHash(projectRoot, parsed.shotId);
-    const digest = rawMap.get(parsed.shotId) ?? {
+    const digest = rawMap.get(parsed.shotId) ?? rawMap.get(normalizedShotId) ?? {
       reasons: [],
       mediaFingerprint: computeMediaReasonDigest(sha256Hex("[]"), [], []),
       upstreamSourceHash: fallbackUpstreamSourceHash,
@@ -655,7 +656,8 @@ export async function acknowledgeRecheck(
     }
 
     const store = await readRecheckAcks(projectRoot);
-    const prevShot = store.shots[parsed.shotId] ?? {};
+    // 保留调用方原始 shotId 作为持久化键（兼容已有中文镜头号合同），同时兼容读取 canonical 键。
+    const prevShot = store.shots[parsed.shotId] ?? store.shots[normalizedShotId] ?? {};
     const prevScopeAck = prevShot[parsed.scope];
     const canMergePrev = isAckRecordValid(prevScopeAck, digest);
     const mergedReasonFingerprints = canMergePrev
@@ -723,9 +725,14 @@ export async function buildFilteredRecheckMap(
     readRecheckAcks(projectRoot),
   ]);
 
+  const acksByCanonical = new Map<string, RecheckAcksStore["shots"][string]>();
+  for (const [ackKey, ackValue] of Object.entries(acksStore.shots)) {
+    acksByCanonical.set(canonicalMediaObjectId(ackKey), ackValue);
+  }
   const out = new Map<string, RecheckShotEntry>();
   for (const [shotId, digest] of rawMap) {
-    const filtered = filterShotReasonsByAck(acksStore.shots[shotId], digest, scope);
+    const shotAcks = acksStore.shots[shotId] ?? acksByCanonical.get(canonicalMediaObjectId(shotId));
+    const filtered = filterShotReasonsByAck(shotAcks, digest, scope);
     if (filtered.length === 0) continue;
     out.set(shotId, {
       shotId,

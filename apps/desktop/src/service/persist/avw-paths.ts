@@ -63,6 +63,8 @@ export function assertSafeAvwSegment(segment: string, label = "路径段"): stri
     segment.includes("/") ||
     segment.includes("\\") ||
     segment.includes("\0") ||
+    segment.includes(":") ||
+    /[ .]$/u.test(segment) ||
     /^[a-zA-Z]:/u.test(segment)
   ) {
     throw new Error(`非法的 ${label}：${segment}`);

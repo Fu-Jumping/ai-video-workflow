@@ -359,10 +359,18 @@ export function createTaskScheduler(options: SchedulerOptions = {}): TaskSchedul
       pumpSerial();
     },
     requestCancel(id): CancelOutcome {
+      const invokeDrop = (entry: QueueEntry | undefined): void => {
+        try {
+          entry?.onDrop?.();
+        } catch {
+          // 忽略 onDrop 异常以免阻断取消流程
+        }
+      };
       const serialIdx = serialQueue.findIndex((entry) => entry.id === id);
       if (serialIdx >= 0) {
         const [entry] = serialQueue.splice(serialIdx, 1);
         entry?.controller.abort();
+        invokeDrop(entry);
         notifyIfSettled();
         return "queued";
       }
@@ -370,6 +378,7 @@ export function createTaskScheduler(options: SchedulerOptions = {}): TaskSchedul
       if (netIdx >= 0) {
         const [entry] = networkQueue.splice(netIdx, 1);
         entry?.controller.abort();
+        invokeDrop(entry);
         pumpNetwork();
         notifyIfSettled();
         return "queued";
@@ -378,6 +387,7 @@ export function createTaskScheduler(options: SchedulerOptions = {}): TaskSchedul
       if (lightIdx >= 0) {
         const [entry] = lightweightQueue.splice(lightIdx, 1);
         entry?.controller.abort();
+        invokeDrop(entry);
         notifyIfSettled();
         return "queued";
       }

@@ -44,8 +44,119 @@ export class SafeMediaRefError extends Error {
 }
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
+export const DEVICE_PATH_PREFIX_PATTERN = /^[\\/]{2}[?.][\\/]/u;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MOV_ATOM_TYPES = new Set(["ftyp", "moov", "mdat", "wide", "free", "skip"]);
+
+/** 校验 Base64 字符串按解码体积（含预估及扣除尾部 `=` 填充）不超过指定字节上限。 */
+export function isBase64WithinMaxBytes(rawBase64: string, maxBytes: number): boolean {
+  const compactLen = rawBase64.replace(/\s+/gu, "").length;
+  const trimmedEnd = rawBase64.trimEnd();
+  const padding = trimmedEnd.endsWith("==") ? 2 : trimmedEnd.endsWith("=") ? 1 : 0;
+  return Math.ceil((compactLen * 3) / 4) - padding <= maxBytes;
+}
+
+/**
+ * 校验目标路径位于 projectRoot 内且从 projectRoot 到目标（含已存在中间段）无符号链接 / Junction。
+ * 与 assertSafeProjectMediaReference 不同，本函数允许合法的 `.avw` 等以点开头的受管目录段。
+ */
+export async function verifyNoSymlinkInsideRoot(
+  projectRoot: string,
+  targetPath: string,
+  options: { allowMissing?: boolean; expect?: "file" | "dir" | "any" } = {},
+): Promise<
+  | { ok: true; realRoot: string; realPath?: string; resolvedTarget: string }
+  | { ok: false; reason: "invalid" | "missing" | "symlink" | "escape" | "type-mismatch" }
+> {
+  const allowMissing = options.allowMissing === true;
+  const expect = options.expect ?? "any";
+  if (typeof projectRoot !== "string" || typeof targetPath !== "string" || !projectRoot.trim() || !targetPath.trim()) {
+    return { ok: false, reason: "invalid" };
+  }
+  if (CONTROL_CHAR_PATTERN.test(projectRoot) || CONTROL_CHAR_PATTERN.test(targetPath)) {
+    return { ok: false, reason: "invalid" };
+  }
+  if (DEVICE_PATH_PREFIX_PATTERN.test(projectRoot.trim()) || DEVICE_PATH_PREFIX_PATTERN.test(targetPath.trim())) {
+    return { ok: false, reason: "invalid" };
+  }
+  const resolvedRoot = path.resolve(projectRoot);
+  const resolvedTarget = path.resolve(targetPath);
+  const normRoot = normalizePathCompare(resolvedRoot);
+  const normTarget = normalizePathCompare(resolvedTarget);
+  const relLex = path.relative(normRoot, normTarget);
+  if (relLex === ".." || relLex.startsWith(`..${path.sep}`) || path.isAbsolute(relLex)) {
+    return { ok: false, reason: "escape" };
+  }
+  const rootStat = await lstat(resolvedRoot).catch(() => null);
+  if (!rootStat) {
+    return { ok: false, reason: "missing" };
+  }
+  if (rootStat.isSymbolicLink()) {
+    return { ok: false, reason: "symlink" };
+  }
+  if (!rootStat.isDirectory()) {
+    return { ok: false, reason: "type-mismatch" };
+  }
+  const realRoot = await realpath(resolvedRoot).catch(() => null);
+  if (!realRoot) {
+    return { ok: false, reason: "missing" };
+  }
+  if (relLex === "") {
+    if (expect === "file") {
+      return { ok: false, reason: "type-mismatch" };
+    }
+    return { ok: true, realRoot, realPath: realRoot, resolvedTarget: resolvedRoot };
+  }
+  const segments = path.relative(resolvedRoot, resolvedTarget).split(path.sep).filter(Boolean);
+  let cursor = resolvedRoot;
+  let deepestExisting = resolvedRoot;
+  let targetStat: Awaited<ReturnType<typeof lstat>> | null = null;
+  for (let i = 0; i < segments.length; i += 1) {
+    cursor = path.join(cursor, segments[i]!);
+    const info = await lstat(cursor).catch(() => null);
+    if (!info) {
+      if (!allowMissing) {
+        return { ok: false, reason: "missing" };
+      }
+      break;
+    }
+    if (info.isSymbolicLink()) {
+      return { ok: false, reason: "symlink" };
+    }
+    const isLast = i === segments.length - 1;
+    if (!isLast && !info.isDirectory()) {
+      return { ok: false, reason: "type-mismatch" };
+    }
+    deepestExisting = cursor;
+    if (isLast) {
+      targetStat = info;
+    }
+  }
+  const realDeepest = await realpath(deepestExisting).catch(() => null);
+  if (!realDeepest) {
+    return { ok: false, reason: "missing" };
+  }
+  if (
+    normalizePathCompare(realDeepest) !== normalizePathCompare(realRoot)
+    && !isStrictlyInsideRoot(realRoot, realDeepest)
+  ) {
+    return { ok: false, reason: "escape" };
+  }
+  if (targetStat === null) {
+    return { ok: true, realRoot, resolvedTarget };
+  }
+  if (expect === "file" && !targetStat.isFile()) {
+    return { ok: false, reason: "type-mismatch" };
+  }
+  if (expect === "dir" && !targetStat.isDirectory()) {
+    return { ok: false, reason: "type-mismatch" };
+  }
+  const realTarget = await realpath(cursor).catch(() => null);
+  if (!realTarget || !isStrictlyInsideRoot(realRoot, realTarget)) {
+    return { ok: false, reason: "escape" };
+  }
+  return { ok: true, realRoot, realPath: realTarget, resolvedTarget: cursor };
+}
 
 function normalizePathCompare(target: string): string {
   const resolved = path.resolve(target);

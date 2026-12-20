@@ -2,6 +2,7 @@ import fs from "fs-extra";
 import path from "node:path";
 
 import { STEP_DIR_BY_NUMBER } from "./constants.js";
+import { assertNoSymlinkInsideRoot, compareCodePoints, isStrictlyInsidePath } from "./fs-utils.js";
 import {
   buildContentTree,
   getContentBlockBody,
@@ -180,7 +181,7 @@ function assignCutOrders(rows: RoughCutRow[], ordersByKey: Map<string, number>):
     (left, right) =>
       left.watchOrder - right.watchOrder ||
       shotSortKey(rowShotObjectId(left.shotKey)) - shotSortKey(rowShotObjectId(right.shotKey)) ||
-      left.shotKey.localeCompare(right.shotKey)
+      compareCodePoints(left.shotKey, right.shotKey)
   );
   for (const row of [...withOld, ...withoutOld]) {
     if (ordersByKey.has(row.shotKey)) {
@@ -251,7 +252,7 @@ const MARKDOWN_TABLE_SEPARATOR_RE = /^\|\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|$
 /** 从既有顺序表读「镜头 → 成片顺序」与既有选用文件名（用于校验）。 */
 export async function readRoughCutTableRows(
   projectRoot: string
-): Promise<{ cutOrders: Map<string, number>; files: Map<string, string | null>; raw: string } | null> {
+): Promise<{ cutOrders: Map<string, number>; files: Map<string, string | null>; duplicateShotKeys: string[]; raw: string } | null> {
   const absPath = path.join(projectRoot, ROUGH_CUT_PLAN_FILE);
   if (!(await fs.pathExists(absPath))) return null;
   const raw = await fs.readFile(absPath, "utf8");
@@ -259,18 +260,25 @@ export async function readRoughCutTableRows(
   if (body === null) return null;
   const cutOrders = new Map<string, number>();
   const files = new Map<string, string | null>();
+  const duplicateShotKeys: string[] = [];
   for (const line of body.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("|") || MARKDOWN_TABLE_SEPARATOR_RE.test(trimmed)) continue;
     const cells = trimmed.split("|").slice(1, -1).map((cell) => cell.trim());
     if (cells.length < 8 || cells[2] === "镜头") continue;
-    const cutOrder = Number.parseInt(cells[0] ?? "", 10);
-    if (!Number.isFinite(cutOrder)) continue;
+    const rawOrder = cells[0] ?? "";
+    if (!/^\d+$/u.test(rawOrder)) continue;
+    const cutOrder = Number.parseInt(rawOrder, 10);
+    if (!Number.isSafeInteger(cutOrder) || cutOrder < 1) continue;
     const shotKey = cells[2] ?? "";
+    if (cutOrders.has(shotKey)) {
+      duplicateShotKeys.push(shotKey);
+      continue;
+    }
     cutOrders.set(shotKey, cutOrder);
     files.set(shotKey, cells[4] === "—" ? null : cells[4]);
   }
-  return { cutOrders, files, raw };
+  return { cutOrders, files, duplicateShotKeys, raw };
 }
 
 /**
@@ -321,6 +329,13 @@ export async function checkRoughCutPlan(projectRoot: string): Promise<RoughCutPl
       path: ROUGH_CUT_PLAN_FILE
     });
     return { ok: false, mode: resolution.mode, rows: [], issues };
+  }
+  for (const duplicateShotKey of existing.duplicateShotKeys) {
+    issues.push({
+      code: "roughcut-plan-mismatch",
+      message: "顺序表里存在重复镜头行「" + duplicateShotKey + "」；请修正重复行后再继续。",
+      path: ROUGH_CUT_PLAN_FILE
+    });
   }
   const { rows, issues: rowIssues } = await buildRoughCutRows(projectRoot);
   issues.push(...rowIssues);
@@ -450,7 +465,7 @@ export function mediaPackSegmentDirectoryName(row: RoughCutRow): string {
 export async function exportMediaPack(projectRoot: string, outDir: string): Promise<MediaPackResult> {
   const issues: VerificationIssue[] = [];
   const checked = await checkRoughCutPlan(projectRoot);
-  const blocking = checked.issues.filter((issue) => issue.code === "roughcut-plan-mismatch");
+  const blocking = checked.issues.filter((issue) => issue.code !== "roughcut-missing-material");
   if (blocking.length > 0) {
     return {
       ok: false,
@@ -493,25 +508,59 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
     await fs.ensureDir(segmentDir);
     const copiedFiles: string[] = [];
     if (row.videoFile !== null) {
-      // 与素材记录自检同源：优先用行上携带的记录身份与候选冻结目录取径；缺失时按默认输出目录回退。
-      const fallbackObjectId = row.shotKey.split("/")[2] ?? row.shotKey;
-      const identity =
-        row.videoIdentity ?? { category: "video" as const, objectId: fallbackObjectId, purpose: videoPurpose };
-      const record = records.get(mediaIdentityCanonicalKey(identity));
-      const candidate = record ? primaryMediaCandidate(record) : undefined;
-      const source = candidate
-        ? await resolveMediaFilePath(projectRoot, identity, candidate, record?.candidates ?? [])
-        : path.join(projectRoot, mediaOutputDirectory(identity), row.videoFile);
-      if (source && (await fs.pathExists(source))) {
-        await fs.copy(source, path.join(segmentDir, row.videoFile));
-        copiedFiles.push(row.videoFile);
-      } else {
-        const expectedDir = candidate ? candidateMediaDirectory(identity, candidate) : mediaOutputDirectory(identity);
+      const unsafeFileName =
+        path.basename(row.videoFile) !== row.videoFile ||
+        row.videoFile.includes("/") ||
+        row.videoFile.includes("\\") ||
+        row.videoFile.includes("\0") ||
+        /^[A-Za-z]:/u.test(row.videoFile) ||
+        row.videoFile === "." ||
+        row.videoFile === "..";
+      const destPath = path.resolve(segmentDir, row.videoFile);
+      if (unsafeFileName || !isStrictlyInsidePath(segmentDir, destPath)) {
         issues.push({
           code: "media-pack-conflict",
-          message: "镜头「" + row.shotKey + "」的选用文件「" + row.videoFile + "」在项目里不存在（" + expectedDir + "）；片段目录已建并写入缺文件说明。",
+          message: "镜头「" + row.shotKey + "」的选用文件名「" + row.videoFile + "」不安全，已拒绝复制。",
           path: segment.directoryName
         });
+      } else {
+        // 与素材记录自检同源：优先用行上携带的记录身份与候选冻结目录取径；缺失时按默认输出目录回退。
+        const fallbackObjectId = row.shotKey.split("/")[2] ?? row.shotKey;
+        const identity =
+          row.videoIdentity ?? { category: "video" as const, objectId: fallbackObjectId, purpose: videoPurpose };
+        const record = records.get(mediaIdentityCanonicalKey(identity));
+        const candidate = record ? primaryMediaCandidate(record) : undefined;
+        const source = candidate
+          ? await resolveMediaFilePath(projectRoot, identity, candidate, record?.candidates ?? [])
+          : path.join(projectRoot, mediaOutputDirectory(identity), row.videoFile);
+        if (source && (await fs.pathExists(source))) {
+          const sourceStat = await fs.lstat(source).catch(() => null);
+          let safeSource = Boolean(sourceStat && !sourceStat.isSymbolicLink() && sourceStat.isFile());
+          if (safeSource) {
+            try {
+              await assertNoSymlinkInsideRoot(projectRoot, source, "素材包源文件");
+            } catch {
+              safeSource = false;
+            }
+          }
+          if (!safeSource) {
+            issues.push({
+              code: "media-pack-conflict",
+              message: "镜头「" + row.shotKey + "」的选用文件「" + row.videoFile + "」不是项目内的普通非符号链接文件，已拒绝复制。",
+              path: segment.directoryName
+            });
+          } else {
+            await fs.copyFile(source, destPath);
+            copiedFiles.push(row.videoFile);
+          }
+        } else {
+          const expectedDir = candidate ? candidateMediaDirectory(identity, candidate) : mediaOutputDirectory(identity);
+          issues.push({
+            code: "media-pack-conflict",
+            message: "镜头「" + row.shotKey + "」的选用文件「" + row.videoFile + "」在项目里不存在（" + expectedDir + "）；片段目录已建并写入缺文件说明。",
+            path: segment.directoryName
+          });
+        }
       }
     }
     if (copiedFiles.length === 0) {

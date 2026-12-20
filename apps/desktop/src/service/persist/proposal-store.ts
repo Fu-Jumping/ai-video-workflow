@@ -4,6 +4,7 @@
 // E5 增 applying → pending：写入中途失败如实回退，已写部分保留）。
 // E5 扩展：writeResult 回执合同落位（写入执行器填充）；提案附属目录 <id>/（Q8 备份 + 迭代版本快照）
 // 与提案文件同目录，archived 迁移时随提案一并迁到 handled/<id>/；discussion 条目可挂目标文件。
+import { realpathSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
@@ -18,6 +19,24 @@ import {
 import { renderProposal } from "./proposal-projection.js";
 import { safeProjectPath, writeProjection, type ProjectionReceipt } from "./human-projection.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
+// 同进程、同项目的提案仓独立串行队列（防止多实例并发分配重号 ID，同时不占项目写锁以避免外层持锁时自死锁）。
+const proposalStoreLockTails = new Map<string, Promise<unknown>>();
+function withProposalStoreLock<T>(projectRoot: string, operation: () => Promise<T>): Promise<T> {
+  let canonicalRoot: string;
+  try {
+    canonicalRoot = realpathSync(projectRoot);
+  } catch {
+    canonicalRoot = path.resolve(projectRoot);
+  }
+  const key = process.platform === "win32" ? canonicalRoot.toLowerCase() : canonicalRoot;
+  const next = (proposalStoreLockTails.get(key) ?? Promise.resolve()).then(operation, operation);
+  const settled = next.catch(() => undefined);
+  proposalStoreLockTails.set(key, settled);
+  void settled.finally(() => {
+    if (proposalStoreLockTails.get(key) === settled) proposalStoreLockTails.delete(key);
+  });
+  return next;
+}
 
 /** 提案状态四态：pending -> applying -> archived | pending；pending -> stale（直写/后续修改使旧提案过期）。 */
 export type ProposalStatus = "pending" | "applying" | "archived" | "stale";
@@ -456,16 +475,7 @@ function parseProposalFile(content: string): ProposalRecord | null {
   return result.success ? result.data : null;
 }
 
-/** 串行化写操作（同进程内避免并发分配到同一个 id、或读改写互踩）。 */
-function createWriteQueue(): <T>(operation: () => Promise<T>) => Promise<T> {
-  let tail: Promise<unknown> = Promise.resolve();
-  return <T>(operation: () => Promise<T>): Promise<T> => {
-    const next = tail.then(operation, operation);
-    tail = next.catch(() => undefined);
-    return next;
-  };
-}
-
+/** 兼容保留：使用同进程按项目共享的提案仓串行锁 `withProposalStoreLock`，避免多实例竞态且不与外层项目写锁死锁。 */
 export interface FileProposalStoreOptions {
   /** 时间源（测试注入以固定 id 日期段与时间戳；缺省取系统当前时间）。 */
   now?: () => Date;
@@ -477,7 +487,6 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
   const now = options?.now ?? (() => new Date());
   const pendingDir = pendingProposalsDirPath(projectRoot);
   const handledDir = handledProposalsDirPath(projectRoot);
-  const enqueue = createWriteQueue();
   async function project(record: ProposalRecord): Promise<void> {
     const directory = isHandledStatus(record.status) ? AVW_PROPOSALS_HANDLED_REL_DIR : AVW_PROPOSALS_PENDING_REL_DIR;
     const receipt = await writeProjection(projectRoot, path.join(directory, record.id + ".md"), renderProposal(record));
@@ -530,7 +539,7 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
 
   return {
     async save(input: ProposalDraftInput): Promise<ProposalRecord> {
-      return enqueue(async () => {
+      return withProposalStoreLock(projectRoot, async () => {
         await ensureDirectories();
         const timestamp = now();
         const dateSegment = formatLocalDate(timestamp);
@@ -600,7 +609,7 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
     },
 
     async transition(id: string, to: ProposalStatus): Promise<ProposalRecord> {
-      return enqueue(async () => {
+      return withProposalStoreLock(projectRoot, async () => {
         const record = await findRecord(id);
         if (record === null) {
           throw new ProposalStoreError("not_found", `提案不存在：${id}`);
@@ -616,17 +625,32 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
         const updated: ProposalRecord = { ...record, status: to, flags: nextFlags, updatedAt: timestamp.toISOString() };
         const validated = proposalRecordSchema.parse(updated) as ProposalRecord;
         const targetDirectory = isHandledStatus(to) ? handledDir : pendingDir;
-        await atomicWriteFile(path.join(targetDirectory, proposalFileName(id)), serialize(validated), {
+        const handledProposalFile = path.join(targetDirectory, proposalFileName(id));
+        await atomicWriteFile(handledProposalFile, serialize(validated), {
           allowedRoot: targetDirectory,
         });
         if (isHandledStatus(to)) {
-          await rm(path.join(pendingDir, proposalFileName(id)), { force: true });
-          // E5：附属目录（备份/版本快照）随提案一并迁到 handled/<id>/，相对路径引用保持有效。
+          // E5：先迁移附属目录到 handled/<id>/，再删除 pending/<id>.proposal.json，任一步失败都恢复到单份记录。
           const attachmentSource = path.join(pendingDir, id);
+          const attachmentTarget = path.join(handledDir, id);
+          let movedAttachment = false;
           try {
-            await rename(attachmentSource, path.join(handledDir, id));
+            await rename(attachmentSource, attachmentTarget);
+            movedAttachment = true;
           } catch (error: unknown) {
-            if ((error as { code?: string })?.code !== "ENOENT") throw error;
+            if ((error as { code?: string })?.code !== "ENOENT") {
+              await rm(handledProposalFile, { force: true }).catch(() => undefined);
+              throw error;
+            }
+          }
+          try {
+            await rm(path.join(pendingDir, proposalFileName(id)), { force: true });
+          } catch (error: unknown) {
+            if (movedAttachment) {
+              await rename(attachmentTarget, attachmentSource).catch(() => undefined);
+            }
+            await rm(handledProposalFile, { force: true }).catch(() => undefined);
+            throw error;
           }
           const oldProjection = await safeProjectPath(projectRoot, path.join(AVW_PROPOSALS_PENDING_REL_DIR, id + ".md")).catch(() => null);
           if (oldProjection !== null) await rm(oldProjection, { force: true }).catch(() => undefined);
@@ -637,7 +661,7 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
     },
 
     async update(id: string, updater: (record: ProposalRecord) => ProposalRecord, options?: ProposalUpdateOptions): Promise<ProposalRecord> {
-      return enqueue(async () => {
+      return withProposalStoreLock(projectRoot, async () => {
         const record = await findRecord(id);
         if (record === null) {
           throw new ProposalStoreError("not_found", `提案不存在：${id}`);

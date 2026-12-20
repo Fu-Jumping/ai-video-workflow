@@ -137,8 +137,16 @@ function useThemeToggle(): { effectiveTheme: "dark" | "light"; toggleTheme: () =
     applyDocumentTheme(next);
     setEffectiveTheme(next);
     window.dispatchEvent(new CustomEvent("avw-theme-change", { detail: { themeMode: next } }));
+    window.dispatchEvent(new CustomEvent("avw-theme-save-error", { detail: { message: null } }));
     if (typeof window !== "undefined" && window.desktop !== undefined) {
-      void desktopClient.saveAppSettings({ themeMode: next }).catch(() => undefined);
+      void desktopClient.saveAppSettings({ themeMode: next }).catch((error: unknown) => {
+        const detail = error instanceof Error ? error.message : String(error);
+        window.dispatchEvent(
+          new CustomEvent("avw-theme-save-error", {
+            detail: { message: `主题设置未保存（下次启动可能恢复）：${detail}` },
+          }),
+        );
+      });
     }
   };
 
@@ -334,6 +342,7 @@ function AppTitlebar({
   const [openingPath, setOpeningPath] = useState<string | null>(null);
   const [quickError, setQuickError] = useState<string | null>(null);
   const [revealError, setRevealError] = useState<string | null>(null);
+  const [themeSaveError, setThemeSaveError] = useState<string | null>(null);
   const projectMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const recentMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const mountedRef = useRef(true);
@@ -343,8 +352,14 @@ function AppTitlebar({
 
   useEffect(() => {
     mountedRef.current = true;
+    const onThemeSaveError = (event: Event): void => {
+      const detail = (event as CustomEvent<{ message?: string | null }>).detail;
+      if (mountedRef.current) setThemeSaveError(detail?.message ?? null);
+    };
+    window.addEventListener("avw-theme-save-error", onThemeSaveError);
     return () => {
       mountedRef.current = false;
+      window.removeEventListener("avw-theme-save-error", onThemeSaveError);
     };
   }, []);
 
@@ -745,9 +760,9 @@ function AppTitlebar({
           </>
         )}
 
-        {(revealError !== null || (quickError !== null && !projectMenuOpen && !recentMenuOpen)) && (
+        {(revealError !== null || themeSaveError !== null || (quickError !== null && !projectMenuOpen && !recentMenuOpen)) && (
           <div className="app-titlebar__error" role="alert" data-testid="titlebar-error">
-            <span>{revealError ?? quickError}</span>
+            <span>{revealError ?? themeSaveError ?? quickError}</span>
             <button
               type="button"
               className="app-titlebar__error-close"
@@ -755,6 +770,7 @@ function AppTitlebar({
               data-testid="titlebar-error-close"
               onClick={() => {
                 setRevealError(null);
+                setThemeSaveError(null);
                 setQuickError(null);
               }}
             >

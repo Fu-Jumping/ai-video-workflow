@@ -217,7 +217,14 @@ export async function previewFreeformOrder(
     : typeof soundProp?.default === "number"
       ? 0
       : false;
-  const durationSeconds = input.duration ? Math.ceil(Number.parseFloat(input.duration) || 5) : undefined;
+  let durationSeconds: number | undefined;
+  if (input.duration !== undefined && input.duration.trim().length > 0) {
+    const parsedDuration = Number.parseFloat(input.duration);
+    if (!Number.isFinite(parsedDuration) || parsedDuration <= 0) {
+      return { ok: false, code: "invalid-duration", message: "视频时长必须是大于 0 的有效秒数。" };
+    }
+    durationSeconds = Math.ceil(parsedDuration);
+  }
   const settings: Record<string, unknown> = {
     ...baseSettings,
     ...(input.aspect ? { ratio: input.aspect } : {}),

@@ -324,6 +324,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const [cropBusy, setCropBusy] = useState(false);
   const [isDraggingCrop, setIsDraggingCrop] = useState(false);
   const [coverSources, setCoverSources] = useState<CoverCandidateSourceItem[]>([]);
+  const [coverSourcesError, setCoverSourcesError] = useState<string | null>(null);
   const [selectedSourceRel, setSelectedSourceRel] = useState<string | null>(null);
   const [coverCacheBust, setCoverCacheBust] = useState<number>(0);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
@@ -411,6 +412,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     setCropBusy(false);
     setIsDraggingCrop(false);
     setCoverSources([]);
+    setCoverSourcesError(null);
     setSelectedSourceRel(null);
     setImgNaturalSize({ width: 0, height: 0 });
     setSaveError(null);
@@ -444,19 +446,24 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     if (!cropOpen) return;
     let cancelled = false;
     const activeRoot = rootRef.current;
+    setCoverSourcesError(null);
     void publishClient
       .listCoverSources()
       .then((res) => {
         if (cancelled || rootRef.current !== activeRoot) return;
         const list = Array.isArray(res?.sources) ? res.sources : [];
         setCoverSources(list);
+        setCoverSourcesError(null);
         if (!selectedSourceRef.current && !masterCoverRef.current && list.length > 0) {
           setImgNaturalSize({ width: 0, height: 0 });
           setSelectedSourceRel(list[0]!.relPath);
         }
       })
-      .catch(() => {
-        if (!cancelled && rootRef.current === activeRoot) setCoverSources([]);
+      .catch((error: unknown) => {
+        if (!cancelled && rootRef.current === activeRoot) {
+          setCoverSources([]);
+          setCoverSourcesError(error instanceof Error ? error.message : "读取项目底图失败");
+        }
       });
     return () => {
       cancelled = true;
@@ -830,6 +837,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
         // 平台文案仍有未保存草稿时，仅将本次封面裁切落盘，保留文案脏态与离开提醒。
         const seq = ++saveSeqRef.current;
         coverOnlySaving = true;
+        setSaveStatus("saving");
         const savedCoverOnly = await publishClient.saveWorkspace({ ...parsedSaved, cover: nextCover });
         if (rootRef.current !== activeRoot || seq !== saveSeqRef.current) return;
         const nextSavedStr = JSON.stringify(savedCoverOnly.bundle);
@@ -1672,13 +1680,13 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
         <div
           className="wb-modal-backdrop"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setCropOpen(false);
+            if (!cropBusy && e.target === e.currentTarget) setCropOpen(false);
           }}
         >
           <FocusTrapDialog
             className="wb-dialog pub-crop-modal p-5"
             label="裁切封面"
-            onClose={() => setCropOpen(false)}
+            onClose={() => { if (!cropBusy) setCropOpen(false); }}
             returnFocusRef={cropBtnRef}
             testId="publish-crop-modal"
           >
@@ -1748,7 +1756,12 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                     <span className="text-[11px] truncate">当前封面（{bundle.cover.masterWidth ?? "?"}×{bundle.cover.masterHeight ?? "?"}）</span>
                   </button>
                 )}
-                {visibleCoverSources.length === 0 && !bundle.cover.masterCoverRelPath ? (
+                {coverSourcesError && (
+                  <p className="text-[11px] text-[var(--wb-danger)]" data-testid="crop-sources-error" role="alert">
+                    读取失败：{coverSourcesError}
+                  </p>
+                )}
+                {visibleCoverSources.length === 0 && !bundle.cover.masterCoverRelPath && !coverSourcesError ? (
                   <p className="text-[11px] text-[var(--wb-ink-3)]">暂无项目底图</p>
                 ) : (
                   visibleCoverSources.map((src) => {
@@ -2041,11 +2054,11 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
             )}
 
             <div className="flex justify-end gap-2">
-              <Button onClick={() => setCropOpen(false)} size="sm" variant="outline">
+              <Button disabled={cropBusy} onClick={() => { if (!cropBusy) setCropOpen(false); }} size="sm" variant="outline">
                 <X aria-hidden size={13} />
                 关闭
               </Button>
-              <Button data-testid="crop-export-btn" disabled={isReadOnly || cropBusy} onClick={() => void handleExportCrop()} size="sm" variant="default">
+              <Button data-testid="crop-export-btn" disabled={isReadOnly || cropBusy || !effectiveCropSourceRel} onClick={() => void handleExportCrop()} size="sm" variant="default">
                 {cropBusy ? "导出中…" : "导出"}
               </Button>
             </div>

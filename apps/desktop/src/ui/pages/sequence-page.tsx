@@ -410,6 +410,7 @@ export function SequencePage({
   const allowLeaveRef = useRef(false);
 
   const [freeDraftVideos, setFreeDraftVideos] = useState<ReferenceViewItem[]>([]);
+  const [freeDraftLoadError, setFreeDraftLoadError] = useState<string | null>(null);
   const [playheadSeconds, setPlayheadSeconds] = useState(0);
   const [obsoleteOpen, setObsoleteOpen] = useState(false);
 
@@ -503,15 +504,19 @@ export function SequencePage({
     setStashRestored(false);
     setLoading(true);
     setLoadError(null);
+    setFreeDraftLoadError(null);
     setDraftInvalid(false);
     undoStackRef.current = [];
     redoStackRef.current = [];
     syncHistoryFlags();
 
     void (async () => {
-      const [data, draftItems, configRes, edlOutcome] = await Promise.all([
+      const [data, draftOutcome, configRes, edlOutcome] = await Promise.all([
         deliveryClient.getSequenceV2(),
-        deliveryClient.listFreeDraftVideos(),
+        deliveryClient.listFreeDraftVideos().then(
+          (res) => ({ ok: true as const, data: res }),
+          (err: unknown) => ({ ok: false as const, message: err instanceof Error ? err.message : "读取自由视频失败" }),
+        ),
         initialRoughCutEnabled === undefined ? projectConfigClient.getConfig().catch(() => null) : Promise.resolve(null),
         deliveryClient.getEdlChecklist().then(
           (res) => ({ ok: true as const, data: res }),
@@ -519,6 +524,8 @@ export function SequencePage({
         ),
       ]);
       if (cancelled) return;
+      const draftItems = draftOutcome.ok ? draftOutcome.data : [];
+      setFreeDraftLoadError(draftOutcome.ok ? null : draftOutcome.message);
       const edlRes = edlOutcome.ok ? edlOutcome.data : null;
       if (initialRoughCutEnabled !== undefined) {
         setRoughCutEnabled(initialRoughCutEnabled);
@@ -618,6 +625,7 @@ export function SequencePage({
     setEdlCategoryFilter("all");
     setEdlChecklist(null);
     setEdlLoadError(null);
+    setFreeDraftLoadError(null);
     setObsoleteOpen(false);
     setRoughCutDisableConfirm(false);
     setRoughCutConfigExternallyDisabled(false);
@@ -2157,7 +2165,11 @@ export function SequencePage({
                   <Film size={12} />
                   自由视频
                 </p>
-                {freeDraftVideos.length === 0 ? (
+                {freeDraftLoadError !== null ? (
+                  <p className="text-[11px] text-[var(--wb-danger)]" data-testid="draft-videos-error" role="alert">
+                    读取失败：{freeDraftLoadError}
+                  </p>
+                ) : freeDraftVideos.length === 0 ? (
                   <p className="text-[11px] text-[var(--wb-ink-3)]">暂无自由视频</p>
                 ) : (
                   <ul className="space-y-1">
@@ -2744,6 +2756,11 @@ export function SequencePage({
                   ? "当前片段入出点有误，切换前需先修正或放弃改动"
                   : "切换前是否保存当前顺序？"}
             </p>
+            {saveError !== null && (
+              <p className="text-body-sm text-[var(--wb-danger)]" data-testid="roughcut-disable-save-error" role="alert">
+                {saveError.message ? `${saveError.title}：${saveError.message}` : saveError.title}
+              </p>
+            )}
             <div className="flex flex-wrap justify-end gap-2">
               {!roughCutConfigExternallyDisabled && (
                 <Button data-testid="roughcut-disable-cancel" disabled={saveState === "saving"} onClick={() => setRoughCutDisableConfirm(false)} size="sm" variant="outline">
@@ -2850,6 +2867,11 @@ export function SequencePage({
                 ? "片段入出点有误（时长需 ≥ 0.2 秒），尚未保存"
                 : "离开前是否保存当前改动？"}
             </p>
+            {saveError !== null && (
+              <p className="text-body-sm text-[var(--wb-danger)]" data-testid="sequence-leave-save-error" role="alert">
+                {saveError.message ? `${saveError.title}：${saveError.message}` : saveError.title}
+              </p>
+            )}
             <div className="flex flex-wrap justify-end gap-2">
               <Button data-testid="sequence-leave-stay" disabled={saveState === "saving"} onClick={() => setLeaveConfirm(null)} size="sm" variant="outline">
                 留在此页

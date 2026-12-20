@@ -356,9 +356,18 @@ export function decodeJpegPixels(bytes: Buffer): DecodedRgbaImage {
     } else if (marker === 0xc2) {
       throw new Error("当前离线纯节点解码暂不支持渐进式 JPEG（SOF2），请在界面预览裁切或另存为基线 JPEG/PNG。");
     } else if (marker === 0xdd) {
+      if (len < 4 || segStart + 2 > segEnd) {
+        throw new Error("JPEG DRI 段长度非法。");
+      }
       restartInterval = bytes.readUInt16BE(segStart);
     } else if (marker === 0xda) {
+      if (segStart >= segEnd) {
+        throw new Error("JPEG SOS 段长度非法。");
+      }
       const ns = bytes[segStart]!;
+      if (ns === 0 || segStart + 1 + ns * 2 > segEnd) {
+        throw new Error("JPEG SOS 分量表越界。");
+      }
       for (let i = 0; i < ns; i += 1) {
         const cId = bytes[segStart + 1 + i * 2]!;
         const tbl = bytes[segStart + 2 + i * 2]!;
@@ -825,6 +834,9 @@ function decodeVp8lImageData(reader: Vp8lBitReader, width: number, height: numbe
 
   if (isMain) {
     while (reader.readBits(1) === 1) {
+      if (transforms.length >= 4) {
+        throw new Error("WebP VP8L transform 数量超过规范上限（最多 4 个）。");
+      }
       const type = reader.readBits(2);
       if (type === 0 || type === 1) {
         const bits = reader.readBits(3) + 2;

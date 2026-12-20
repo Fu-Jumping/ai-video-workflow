@@ -128,14 +128,7 @@ export async function getGenerationPickingQueue(): Promise<GenerationPickingQueu
     if (error instanceof ApiError && error.code === "not-open") throw error;
     if (!isMissingEndpointStub(error)) throw error;
   }
-  const queue = await desktopClient.reviewQueue().catch(() => null);
-  if (queue === null) {
-    return {
-      derivedAt: new Date().toISOString(),
-      counts: { total: 0, unpicked: 0, setting: 0, keyframe: 0, video: 0, selected: 0, upstreamChanged: 0 },
-      items: [],
-    };
-  }
+  const queue = await desktopClient.reviewQueue();
   const items: PickingQueueEntry[] = [];
   for (const shot of queue.shots) {
     for (const record of shot.records) {

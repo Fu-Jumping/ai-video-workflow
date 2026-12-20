@@ -312,7 +312,7 @@ function pad(numberText: string, width: number): string {
 }
 
 function padShotToken(token: string): string {
-  const matched = /^(\d+)([a-z]?)$/iu.exec(token.trim());
+  const matched = token.trim().match(/^(\d+)([a-z]?)$/iu);
   if (!matched) return token;
   return pad(matched[1]!, 3) + (matched[2] ?? "").toLowerCase();
 }

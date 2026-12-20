@@ -110,6 +110,7 @@ export async function saveProposalSelection(detail: ProposalDetail): Promise<voi
   try { await operation; } finally { if (saves.get(key) === operation) saves.delete(key); }
 }
 export async function finishSelectionLeave(save: boolean): Promise<void> {
+  const targetLeave = leave;
   if (save) {
     for (const [, state] of dirty()) await saveProposalSelection(state.detail);
   } else {
@@ -117,6 +118,10 @@ export async function finishSelectionLeave(save: boolean): Promise<void> {
     await Promise.allSettled([...saves.values()]);
     for (const [key, state] of dirty()) update(key, { ...state, ids: new Set(state.saved), revision: state.savedRevision, error: null });
   }
-  const proceed = leave; leave = null; emit(); proceed?.();
+  if (targetLeave !== null && leave === targetLeave) {
+    leave = null;
+    emit();
+    targetLeave();
+  }
 }
 export function cancelSelectionLeave(): void { leave = null; emit(); }

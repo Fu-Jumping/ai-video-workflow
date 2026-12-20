@@ -7,6 +7,7 @@ import { STEP_DIR_BY_NUMBER } from "ai-video-workflow/lib/constants";
 
 import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
+import { isBase64WithinMaxBytes, verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
 import { decodeJpegPixels, decodeWebpPixels, parseMultiFormatDimensions } from "./image-codecs.js";
 import { COVER_ASSETS_DIR_NAME, PUBLISH_DIR_NAME } from "./store.js";
 import { getSafeZoneGuides, type CoverRatio, type SafeZoneGuide } from "./types.js";
@@ -429,8 +430,12 @@ export async function exportCroppedCover(params: {
   }
 
   const normalizedRel = sourceRelPath.replace(/\\/gu, "/").trim();
-  if (path.isAbsolute(normalizedRel) || normalizedRel.split("/").some((part) => part === "..")) {
-    throw new CoverCropError("cover-crop-path-escaped", "主封面路径不合法或越出项目目录，已拒绝读取。");
+  if (
+    path.isAbsolute(normalizedRel)
+    || /^[a-zA-Z]:/u.test(normalizedRel)
+    || normalizedRel.split("/").some((part) => part === "" || part === "." || part === ".." || part.startsWith("."))
+  ) {
+    throw new CoverCropError("cover-crop-path-escaped", "主封面路径不合法、包含隐藏段或越出项目目录，已拒绝读取。");
   }
 
   const candidateAbs = path.resolve(projectRoot, normalizedRel);
@@ -438,19 +443,15 @@ export async function exportCroppedCover(params: {
     throw new CoverCropError("cover-crop-path-escaped", "主封面路径越出项目目录，已拒绝读取。");
   }
 
-  const realSource = await insideBaseWithRealpath(projectRoot, candidateAbs);
-  if (realSource === null) {
-    // 区分“文件不存在”与“软链接越出项目根”。
-    let targetExists = false;
-    try {
-      await realpath(candidateAbs);
-      targetExists = true;
-    } catch {
-      targetExists = false;
+  const symlinkCheck = await verifyNoSymlinkInsideRoot(projectRoot, candidateAbs, { expect: "file" });
+  if (!symlinkCheck.ok) {
+    if (symlinkCheck.reason === "missing") {
+      throw new CoverCropError("cover-source-missing", "找不到所选主封面文件，请重新生成或选择主封面。");
     }
-    if (targetExists) {
-      throw new CoverCropError("cover-crop-path-escaped", "主封面通过软链接指向项目目录之外，出于安全限制已拦截。");
-    }
+    throw new CoverCropError("cover-crop-path-escaped", "主封面路径包含软链接或越出项目目录，出于安全限制已拦截。");
+  }
+  const realSource = symlinkCheck.realPath;
+  if (!realSource) {
     throw new CoverCropError("cover-source-missing", "找不到所选主封面文件，请重新生成或选择主封面。");
   }
 
@@ -473,7 +474,13 @@ export async function exportCroppedCover(params: {
   let srcHeight = dims.height;
 
   if (typeof params.croppedPngBase64 === "string" && params.croppedPngBase64.trim().length > 0) {
+    if (!isBase64WithinMaxBytes(params.croppedPngBase64, 32 * 1024 * 1024)) {
+      throw new CoverCropError("cover-crop-invalid-image", "传入的裁切 PNG 数据超过 32MB 大小上限。");
+    }
     const supplied = Buffer.from(params.croppedPngBase64, "base64");
+    if (supplied.length <= 0 || supplied.length > 32 * 1024 * 1024) {
+      throw new CoverCropError("cover-crop-invalid-image", "传入的裁切 PNG 数据为空或超过 32MB 大小上限。");
+    }
     const decodedSupplied = decodePngPixels(supplied);
     targetW = decodedSupplied.width;
     targetH = decodedSupplied.height;
@@ -525,6 +532,10 @@ export async function exportCroppedCover(params: {
 
   const publishDir = path.join(projectRoot, PUBLISH_DIR_NAME);
   const coverRoot = path.join(publishDir, COVER_ASSETS_DIR_NAME);
+  const preCheckCover = await verifyNoSymlinkInsideRoot(projectRoot, coverRoot, { allowMissing: true, expect: "dir" });
+  if (!preCheckCover.ok) {
+    throw new CoverCropError("cover-crop-path-escaped", "封面素材目录包含符号链接或越界，已中止写入。");
+  }
   await mkdir(coverRoot, { recursive: true });
   const realCoverRoot = await insideBaseWithRealpath(projectRoot, coverRoot);
   if (realCoverRoot === null) {
@@ -568,6 +579,10 @@ export async function generateDedicatedMasterCover(params: {
   const fileName = orientation === "16:9" ? "master-16x9.png" : "master-3x4.png";
   const publishDir = path.join(projectRoot, PUBLISH_DIR_NAME);
   const coverRoot = path.join(publishDir, COVER_ASSETS_DIR_NAME);
+  const preCheckCover = await verifyNoSymlinkInsideRoot(projectRoot, coverRoot, { allowMissing: true, expect: "dir" });
+  if (!preCheckCover.ok) {
+    throw new CoverCropError("cover-crop-path-escaped", "封面素材目录包含符号链接或越界，已中止生成。");
+  }
   await mkdir(coverRoot, { recursive: true });
   const realCoverRoot = await insideBaseWithRealpath(projectRoot, coverRoot);
   if (realCoverRoot === null) {

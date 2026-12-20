@@ -1,7 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "fs-extra";
+import { open } from "node:fs/promises";
 import path from "node:path";
+
+import { assertNoSymlinkInsideRoot } from "./fs-utils.js";
 
 import { mp4VideoTrackSize } from "./media-duration.js";
 import { primaryMediaCandidate } from "./media-human-state.js";
@@ -97,7 +100,7 @@ function jianyingInstallRootFromRegistry(): string | null {
       const output = decodeRegistryOutput(rawOutput);
       for (const line of output.split("\n")) {
         // 匹配 DisplayIcon/UninstallString 数据里的 …\JianyingPro\uninst.exe（可能带引号）。
-        const match = /[A-Za-z]:\\[^"\r\n]*?JianyingPro\\uninst\.exe/u.exec(line);
+        const match = line.match(/[A-Za-z]:\\[^"\r\n]*?JianyingPro\\uninst\.exe/u);
         if (match !== null) return path.dirname(match[0]);
       }
     } catch {
@@ -218,12 +221,12 @@ function toPosix(p: string): string {
 export async function buildDraftPlan(projectRoot: string, draftName?: string): Promise<DraftPlan> {
   const issues: VerificationIssue[] = [];
   const checked = await checkRoughCutPlan(projectRoot);
-  const blocking = checked.issues.filter((issue) => issue.code === "roughcut-plan-mismatch");
+  const blocking = checked.issues.filter((issue) => issue.code !== "roughcut-missing-material");
   if (blocking.length > 0) {
     return { draftName: draftName ?? defaultDraftName(), segments: [], skipped: [], totalDurationMicros: 0, issues: [...checked.issues] };
   }
-  // 缺素材提示照常带回（不阻塞），顺序不一致才在上面拦截。
-  issues.push(...checked.issues.filter((issue) => issue.code !== "roughcut-plan-mismatch"));
+  // 缺素材提示照常带回（不阻塞），其他异常都在上面拦截。
+  issues.push(...checked.issues.filter((issue) => issue.code === "roughcut-missing-material"));
 
   const records = new Map<string, MediaRecord>();
   for (const record of await listMediaRecords(projectRoot)) {
@@ -455,7 +458,7 @@ export function buildDraftJson(plan: DraftPlan, ctx: BuildJsonContext): { conten
     draft_need_rename_folder: false,
     draft_new_version: "",
     draft_removable_storage_device: "",
-    draft_root_path: ctx.draftsRoot,
+    draft_root_path: toPosix(ctx.draftsRoot),
     draft_segment_extra_info: [],
     draft_timeline_materials_size_: ctx.materialsSizeBytes,
     draft_type: "",
@@ -543,9 +546,30 @@ async function sleepMs(ms: number): Promise<void> {
 }
 
 export async function atomicWriteFileWithRetry(filePath: string, content: string, tag: string): Promise<void> {
+  const existingStat = await fs.lstat(filePath).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) {
+    throw new Error(`目标文件不是普通非符号链接文件，已拒绝写入：${filePath}`);
+  }
   const dir = path.dirname(filePath);
   const tmpPath = path.join(dir, `.${tag}-${process.pid}-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
-  await fs.writeFile(tmpPath, content, "utf8");
+  const buffer = Buffer.from(content, "utf8");
+  const handle = await open(tmpPath, "wx", 0o666);
+  try {
+    let offset = 0;
+    while (offset < buffer.length) {
+      const written = await handle.write(buffer, offset, buffer.length - offset);
+      offset += written.bytesWritten;
+    }
+    await handle.sync();
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    await fs.unlink(tmpPath).catch(() => undefined);
+    throw error;
+  }
+  await handle.close();
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
@@ -646,7 +670,16 @@ export async function copyDraftVideosDedup(
       suffix += 1;
     }
     usedVideoNames.add(process.platform === "win32" ? targetName.toLowerCase() : targetName);
-    await fs.copy(segment.sourceAbsolutePath, path.join(videoDir, targetName));
+    const sourceStat = await fs.lstat(segment.sourceAbsolutePath);
+    if (sourceStat.isSymbolicLink() || !sourceStat.isFile()) {
+      throw new Error(`草稿视频源文件不是普通非符号链接文件：${segment.sourceAbsolutePath}`);
+    }
+    const destPath = path.resolve(videoDir, targetName);
+    if (!isStrictlyInsideDir(destPath, videoDir)) {
+      throw new Error(`草稿视频目标路径越界：${destPath}`);
+    }
+    await assertNoSymlinkInsideRoot(videoDir, destPath, "草稿视频目标路径");
+    await fs.copyFile(segment.sourceAbsolutePath, destPath);
     copiedFiles.push(targetName);
   }
   return copiedFiles;
@@ -690,7 +723,7 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
   if (profileIssues.length > 0) return fail(null);
 
   const plan = await buildDraftPlan(options.projectRoot, options.draftName);
-  const blocking = plan.issues.filter((issue) => issue.code === "roughcut-plan-mismatch");
+  const blocking = plan.issues.filter((issue) => issue.code !== "roughcut-missing-material" && issue.code !== "jianying-draft-skip");
   if (blocking.length > 0) {
     issues.push(...blocking);
     return fail(plan);
@@ -724,10 +757,37 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     });
     return fail(plan);
   }
-  if (!(await fs.pathExists(options.indexFilePath))) {
+  const indexStat = await fs.lstat(options.indexFilePath).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!indexStat) {
     issues.push({
       code: "jianying-draft-error",
       message: "找不到剪映草稿索引「" + options.indexFilePath + "」；请确认剪映草稿位置（root_meta_info.json）后用 --index-file 指定。",
+      path: options.indexFilePath
+    });
+    return fail(plan);
+  }
+  if (indexStat.isSymbolicLink() || !indexStat.isFile()) {
+    issues.push({
+      code: "jianying-draft-error",
+      message: "剪映草稿索引不是普通非符号链接文件（" + options.indexFilePath + "）；已拒绝读写。",
+      path: options.indexFilePath
+    });
+    return fail(plan);
+  }
+  const indexRaw = await fs.readFile(options.indexFilePath, "utf8");
+  let rootIndex: Record<string, unknown>;
+  try {
+    rootIndex = parseJianyingRootIndex(indexRaw);
+    if (rootIndex.all_draft_store !== undefined && !Array.isArray(rootIndex.all_draft_store)) {
+      throw new Error("all_draft_store must be an array");
+    }
+  } catch {
+    issues.push({
+      code: "jianying-draft-error",
+      message: "剪映草稿索引不是合法 JSON 对象或 all_draft_store 不是数组（" + options.indexFilePath + "）；为不破坏索引，本次未生成草稿。",
       path: options.indexFilePath
     });
     return fail(plan);
@@ -747,7 +807,7 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     canvas: { width: options.canvasWidth ?? 1920, height: options.canvasHeight ?? 1080 },
     profile,
     draftDir,
-    draftsRoot: options.draftsRoot,
+    draftsRoot: resolvedDraftsRoot,
     draftName: plan.draftName,
     totalDurationMicros: plan.totalDurationMicros,
     materialsSizeBytes: await materialsSize
@@ -849,15 +909,7 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
   }
 
   // 索引注册：原索引先备份到草稿目录 .avw/，再原子替换。
-  const indexRaw = await fs.readFile(options.indexFilePath, "utf8");
   await fs.writeFile(path.join(plainDir, "root_meta_info.backup.json"), indexRaw, "utf8");
-  let rootIndex: Record<string, unknown>;
-  try {
-    rootIndex = parseJianyingRootIndex(indexRaw);
-  } catch {
-    issues.push({ code: "jianying-draft-error", message: "剪映草稿索引不是合法 JSON 对象（" + options.indexFilePath + "）；为不破坏索引，本次未注册（草稿目录已生成，可手工登记）。", path: options.indexFilePath });
-    return { ok: false, plan, draftDir, draftId: ctx.ids.draftId, timelineId: ctx.ids.timelineId, issues };
-  }
   const entries = Array.isArray(rootIndex.all_draft_store) ? rootIndex.all_draft_store as Record<string, unknown>[] : [];
   entries.unshift({
     cloud_draft_cover: false,
@@ -879,7 +931,7 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     draft_json_file: toPosix(path.join(draftDir, "draft_content.json")),
     draft_name: plan.draftName,
     draft_new_version: "",
-    draft_root_path: options.draftsRoot,
+    draft_root_path: toPosix(resolvedDraftsRoot),
     draft_timeline_materials_size: ctx.materialsSizeBytes,
     draft_type: "",
     draft_web_article_video_enter_from: "",
@@ -910,8 +962,8 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     return { ok: false, plan, draftDir, draftId: ctx.ids.draftId, timelineId: ctx.ids.timelineId, issues };
   }
 
-  // 缺素材/跳过是信息性提示（交付物里如实标注），不算失败；错误级 issue 才压低 ok。
-  const failed = issues.some((issue) => issue.code === "jianying-draft-error" || issue.code === "roughcut-plan-mismatch");
+  // 缺素材/跳过是信息性提示（交付物里如实标注），不算失败；其余 issue 一律压低 ok。
+  const failed = issues.some((issue) => issue.code !== "roughcut-missing-material" && issue.code !== "jianying-draft-skip");
   return { ok: !failed, plan, draftDir, draftId: ctx.ids.draftId, timelineId: ctx.ids.timelineId, issues };
 }
 

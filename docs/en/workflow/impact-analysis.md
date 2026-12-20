@@ -24,7 +24,7 @@ Step 0 research (SRC source cards) → Step 1 story core → Step 2 character/sc
 1. **Locate the change surface**: `grep -rln "<keyword>" <project>` to find all matching files (e.g. search the person's name + scene name when swapping a character).
 2. **Filter false hits along the chain**: a keyword may hit many unrelated files (e.g. "15 seconds" hits every shot file); filter manually by "which step the file belongs to + whether it is on that shot's inheritance chain".
 3. **Propagate layer by layer**:
-   - Change Step 1 (character/scene/structural anchor) → check the corresponding Step 2 sections, affected Step 3 shots, the Step 4/5 files, and Step 6 execution rows.
+   - Change Step 1 (character/scene/structural anchor) → check the corresponding Step 2 per-entity folders (`02_世界设定/<category>/<name>/00_<name>.md`), affected sources under `03_分镜与镜头/`, the regenerated read-only Step 4/5 dispatch sheets, and Step 6 execution rows.
    - Change Step 2 (character/scene settings) → check Step 3 shot cards and their reference-asset requirements, and the @-references and written facts in Step 4/5.
    - Change Step 3 (storyboard) → check Step 4 key moments/composition and Step 5 segment count and duration split.
    - Change Step 4 (keyframe) → check Step 5 inherited facts and negative constraints.
@@ -41,7 +41,7 @@ Step 0 research (SRC source cards) → Step 1 story core → Step 2 character/sc
 
 | Scenario | Typical impact surface |
 | --- | --- |
-| Swap a selected character | Step 0 source cards (add/archive), Step 1 asset list and candidate pool, Step 2 character/scene settings, Step 3 affected shots and group notes, the Step 4/5 files, both Step 6 execution plans |
+| Swap a selected character | Step 0 source cards (add/archive), Step 1 asset list and candidate pool, Step 2 per-entity folders (`02_世界设定/<category>/<name>/00_<name>.md`), affected sources under `03_分镜与镜头/` and group notes, read-only Step 4/5 dispatch sheets, both Step 6 execution plans |
 | Change a shot's duration | Step 3 shot card, Step 4 key moment, Step 5 metadata and per-segment duration split, Step 6 execution plan |
-| Change color discipline | Step 1 visual engineering baseline, Step 2 scene light/color sections, affected Step 4/5 files |
-| Change a scene setting | Step 2 scene section, Step 3 shots referencing that scene, spatial facts and negative constraints in Step 4/5 |
+| Change color discipline | Step 1 visual engineering baseline, Step 2 per-entity scene folders (light/color details), affected sources under `03_分镜与镜头/`, read-only Step 4/5 dispatch sheets |
+| Change a scene setting | Step 2 per-entity scene folder (`02_世界设定/场景/<scene>/00_<scene>.md`), sources under `03_分镜与镜头/` referencing that scene, spatial facts and negative constraints in read-only Step 4/5 dispatch sheets |
