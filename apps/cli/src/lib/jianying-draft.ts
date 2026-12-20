@@ -214,7 +214,7 @@ function uuidUpper(): string {
 }
 
 function toPosix(p: string): string {
-  return p.split(path.sep).join("/");
+  return p.replaceAll("\\", "/");
 }
 
 /** 计划阶段：从顺序表挑出可生成的段（已审可用/未审试用、文件在、时长可探）。 */
