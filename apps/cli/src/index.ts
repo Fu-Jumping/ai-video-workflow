@@ -90,7 +90,7 @@ import {
 import { pruneMediaFiles, renderMediaPruneSummary } from "./lib/media-prune.js";
 import { assembleContentTree, checkContentConsistency, renderAssembleSummary } from "./lib/content-assemble.js";
 import { withProjectFileLock } from "./lib/project-file-lock.js";
-import { initOrReadReviewBaseline, pushReviewBatch } from "./lib/review-queue.js";
+import { initOrReadReviewBaseline, listReviewAnnotations, pushReviewBatch } from "./lib/review-queue.js";
 import { checkRoughCutPlan, exportMediaPack, refreshRoughCutPlan, renderRoughCutSummary } from "./lib/roughcut.js";
 import {
   defaultJianyingIndexFilePath,
@@ -1425,6 +1425,7 @@ reviewCommand
   .requiredOption("--title <title>", "Short title summarizing this review batch")
   .requiredOption("--summary <summary>", "Intent summary for the director")
   .option("--group-note <note>", "Optional group note for the files in this batch")
+  .option("--resolves <id>", "Mark open revision annotation IDs (e.g. ANN-001) as resolved; repeat or comma-separate values", collectRepeatedOption)
   .option("--json", "Output result as JSON", false)
   .action((options, command) => runCliAction(async () => {
     const jsonMode = isJsonEnabled(command);
@@ -1439,11 +1440,13 @@ reviewCommand
       throw new CliUserError("--summary 不能为空或全空白。", undefined, "review-invalid-argument");
     }
     const { config } = await readProjectConfig(projectRoot);
+    const resolves = Array.isArray(options.resolves) ? (options.resolves as string[]) : undefined;
     const result = await pushReviewBatch({
       projectRoot,
       title,
       summary,
       ...(options.groupNote ? { groupNote: options.groupNote } : {}),
+      ...(resolves && resolves.length > 0 ? { resolves } : {}),
       ...(config?.pack ? { pack: config.pack } : {}),
       ...(config?.ide ? { ide: config.ide } : {})
     });
@@ -1451,7 +1454,7 @@ reviewCommand
       console.log(JSON.stringify(result, null, 2));
       return;
     }
-    const { batch, batchRelPath, warning } = result;
+    const { batch, batchRelPath, warning, resolvedAnnotationIds, annotationWarnings } = result;
     if (warning) {
       console.warn(`⚠️ 警告：${warning}`);
     }
@@ -1460,6 +1463,14 @@ reviewCommand
     console.log(
       `Checks: verifyIssues=${batch.checks.verifyIssueCount}, lintWarnings=${batch.checks.lintWarningCount}, stale=${batch.checks.staleCount}${lockedCount > 0 ? `, lockedConflicts=${lockedCount}` : ""}`
     );
+    if (resolvedAnnotationIds && resolvedAnnotationIds.length > 0) {
+      console.log(`Resolved annotations: ${resolvedAnnotationIds.join(", ")}`);
+    }
+    if (annotationWarnings && annotationWarnings.length > 0) {
+      for (const item of annotationWarnings) {
+        console.warn(`⚠️ 返修工单提醒：${item}`);
+      }
+    }
     if (lockedCount > 0 && batch.checks.lockedOverrideConflicts) {
       console.log(`⚠️ 锁定冲突（${lockedCount} 个镜头已在桌面端手工锁定提示词，上游分镜改动不会自动覆盖锁定文案）：`);
       for (const conflict of batch.checks.lockedOverrideConflicts) {
@@ -1468,6 +1479,62 @@ reviewCommand
         if (conflict.videoPromptLocked) parts.push("视频提示词");
         console.log(`  - ${conflict.shotId}: ${parts.join("；")}（${conflict.relPaths.join(", ")}）`);
       }
+    }
+  }, cliActionOptions(command)));
+
+reviewCommand
+  .command("annotations")
+  .description("List structured director revision annotations from .avw/review-annotations.json")
+  .requiredOption("--project <path>")
+  .option("--all", "Include resolved annotations in addition to open ones", false)
+  .option("--json", "Output result as JSON", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
+    const projectRoot = path.resolve(options.project);
+    await assertExistingDirectory(projectRoot, "Project root");
+    const includeResolved = options.all === true;
+    const result = await listReviewAnnotations(projectRoot, { includeResolved });
+    if (!result.ok) {
+      throw new CliUserError(result.error.message, undefined, result.error.code);
+    }
+    if (jsonMode) {
+      console.log(
+        JSON.stringify(
+          {
+            ok: true,
+            includeResolved,
+            openCount: result.openCount,
+            resolvedCount: result.resolvedCount,
+            totalCount: result.totalCount,
+            hasLegacyNotes: result.hasLegacyNotes,
+            updatedAt: result.updatedAt,
+            annotationsRelPath: result.annotationsRelPath,
+            markdownRelPath: result.markdownRelPath,
+            annotations: result.annotations
+          },
+          null,
+          2
+        )
+      );
+      return;
+    }
+    console.log(
+      `Revision annotations: open=${result.openCount}, resolved=${result.resolvedCount}${result.hasLegacyNotes ? " (has legacy free-form notes in 待返修批注.md)" : ""}`
+    );
+    if (result.annotations.length === 0) {
+      console.log(includeResolved ? "No revision annotations found." : "No open revision annotations.");
+      return;
+    }
+    for (const item of result.annotations) {
+      const targetPart = item.fieldLabel ? `${item.relPath} (${item.fieldLabel})` : item.relPath;
+      const summaryLine = item.instruction.replace(/[\r\n]+/gu, " ").trim();
+      const extra =
+        item.status === "resolved" && item.resolvedByBatchId
+          ? ` [resolved by ${item.resolvedByBatchId}]`
+          : item.reopenCount && item.reopenCount > 0
+            ? ` [reopened x${item.reopenCount}]`
+            : "";
+      console.log(`- [${item.id}] (${item.status}) ${targetPart}: ${summaryLine}${extra}`);
     }
   }, cliActionOptions(command)));
 

@@ -315,3 +315,201 @@
   color: var(--diff-add-ink);
   font-size: 12.5px;
 }
+
+/* 模块 2A：批次头部「本批解决」绿色胶囊 */
+.pg-review .ext-resolved-anns-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 4px;
+}
+
+.pg-review .ext-resolved-ann-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--diff-add-bg);
+  border: 1px solid var(--diff-add-border);
+  color: var(--diff-add-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+/* 模块 2A：顶部工具栏下方紧凑可折叠「待返修工单」区 */
+.pg-review .ann-panel {
+  border-block-end: 1px solid var(--wb-hairline);
+  background: var(--wb-panel);
+  padding: 6px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pg-review .ann-panel-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pg-review .ann-panel-toggle {
+  font-weight: 600;
+}
+
+.pg-review .ann-panel-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pg-review .ann-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 18px;
+  block-size: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--wb-panel-3);
+  color: var(--wb-ink-2);
+}
+
+.pg-review .ann-count-badge--active {
+  background: var(--diff-warn-bg);
+  border: 1px solid var(--diff-warn-border);
+  color: var(--diff-warn-ink);
+}
+
+.pg-review .ann-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-block-size: 200px;
+  overflow-y: auto;
+  padding-block-end: 2px;
+}
+
+.pg-review .ann-notice {
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.pg-review .ann-notice--legacy {
+  background: var(--wb-panel-2);
+  border: 1px solid var(--wb-hairline);
+  color: var(--wb-ink-2);
+}
+
+.pg-review .ann-notice--error {
+  background: var(--diff-del-bg);
+  border: 1px solid var(--diff-del-border);
+  color: var(--diff-del-ink);
+}
+
+.pg-review .ann-empty {
+  font-size: 12px;
+  color: var(--wb-ink-2);
+  padding: 4px 2px;
+}
+
+.pg-review .ann-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pg-review .ann-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--wb-hairline);
+  background: var(--wb-panel-2);
+}
+
+.pg-review .ann-item--resolved {
+  opacity: 0.78;
+}
+
+.pg-review .ann-item-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-inline-size: 0;
+  flex: 1 1 280px;
+}
+
+.pg-review .ann-id-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--wb-accent-wash);
+  color: var(--wb-accent);
+  font-family: var(--wb-mono, ui-monospace, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pg-review .ann-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pg-review .ann-status-pill--open {
+  background: var(--diff-warn-bg);
+  border: 1px solid var(--diff-warn-border);
+  color: var(--diff-warn-ink);
+}
+
+.pg-review .ann-status-pill--resolved {
+  background: var(--diff-add-bg);
+  border: 1px solid var(--diff-add-border);
+  color: var(--diff-add-ink);
+}
+
+.pg-review .ann-target {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wb-ink);
+  white-space: nowrap;
+}
+
+.pg-review .ann-instruction {
+  font-size: 12px;
+  color: var(--wb-ink-2);
+  min-inline-size: 0;
+  word-break: break-word;
+}
+
+.pg-review .ann-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}

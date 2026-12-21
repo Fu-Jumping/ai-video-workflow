@@ -4,12 +4,20 @@ import type { ApiRequestMethod } from "../../../electron/ipc-contract.js";
 import type {
   AcceptReviewFilesResult,
   ExternalReviewBatch,
+  ExternalReviewBatchView,
   ExternalReviewFieldDiff,
   ExternalReviewFileEntry,
   ExternalReviewQueueView,
+  ResolvedAnnotationSummary,
   RevertReviewFilesResult,
+  ReviewAnnotationRecord,
+  ReviewAnnotationStatus,
   RevisionAnnotationInput,
+  RevisionAnnotationItem,
   RevisionAnnotationReceipt,
+  RevisionAnnotationsListView,
+  SetRevisionAnnotationStatusInput,
+  SetRevisionAnnotationStatusReceipt,
 } from "../../service/project/external-review-service.js";
 import type {
   PeekSection,
@@ -27,16 +35,24 @@ export type {
   AcceptReviewFilesResult,
   DismissReviewFilesResult,
   ExternalReviewBatch,
+  ExternalReviewBatchView,
   ExternalReviewFieldDiff,
   ExternalReviewFileEntry,
   ExternalReviewQueueView,
   PeekSection,
   RebaseProposalResult,
   RebaseTargetOutcome,
+  ResolvedAnnotationSummary,
   RevertReviewFilesResult,
+  ReviewAnnotationRecord,
+  ReviewAnnotationStatus,
   ReviewPeekResult,
   RevisionAnnotationInput,
+  RevisionAnnotationItem,
   RevisionAnnotationReceipt,
+  RevisionAnnotationsListView,
+  SetRevisionAnnotationStatusInput,
+  SetRevisionAnnotationStatusReceipt,
   TaskView,
 };
 
@@ -105,9 +121,20 @@ export const reviewPeekClient = {
   dismissExternal: (input: { batchId: string; relPaths?: string[]; reason?: string }): Promise<DismissReviewFilesResult> =>
     callPeekApi("POST", "/api/review/external/dismiss", input),
 
-  /** 落盘导演返修批注到 文档/智能体工作区/待返修批注.md 并生成剪贴板指令：POST /api/review/external/annotate。 */
+  /** 落盘导演返修批注到 .avw/review-annotations.json 与 待返修批注.md 并生成剪贴板指令：POST /api/review/external/annotate。 */
   annotateExternal: (input: RevisionAnnotationInput): Promise<RevisionAnnotationReceipt> =>
     callPeekApi("POST", "/api/review/external/annotate", input),
+
+  /** 只读拉取结构化返修工单列表：GET /api/review/external/annotations。 */
+  listAnnotations: (options: { includeResolved?: boolean } = {}): Promise<RevisionAnnotationsListView> =>
+    callPeekApi(
+      "GET",
+      options.includeResolved ? "/api/review/external/annotations?includeResolved=1" : "/api/review/external/annotations",
+    ),
+
+  /** 更新单条返修工单状态（标为已解决 / 重新打开）：POST /api/review/external/annotations/status。 */
+  setAnnotationStatus: (input: SetRevisionAnnotationStatusInput): Promise<SetRevisionAnnotationStatusReceipt> =>
+    callPeekApi("POST", "/api/review/external/annotations/status", input),
 
   /** 当待审提案因磁盘更新出现基线冲突时，按最新磁盘内容自动重算基线与锚点。 */
   rebaseProposal: (proposalId: string, targetRelPath?: string): Promise<RebaseProposalResult> =>

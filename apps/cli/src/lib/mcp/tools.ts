@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { explainIssue, type ExplainIssueOptions } from "../doctor.js";
 import { readProjectConfig } from "../project-config.js";
-import { pushReviewBatch } from "../review-queue.js";
+import { listReviewAnnotations, pushReviewBatch } from "../review-queue.js";
 import type { Ide, VerificationIssue } from "../types.js";
 import { verifyProject } from "../verify.js";
 import {
@@ -64,10 +64,21 @@ const runProjectVerifyInputSchema = {
   includeAdvice: z.boolean().optional().describe("When true, attach doctor issue group and actionable advice to each issue.")
 };
 
+const listOpenAnnotationsInputSchema = {
+  includeResolved: z
+    .boolean()
+    .optional()
+    .describe("When true, include resolved annotations in addition to open ones (default false).")
+};
+
 const reviewPushInputSchema = {
   title: z.string().trim().min(1, "title must not be blank").describe("Short review batch title summarizing the change."),
   summary: z.string().trim().min(1, "summary must not be blank").describe("Intent summary for the director."),
-  groupNote: z.string().optional().describe("Optional group note for this batch.")
+  groupNote: z.string().optional().describe("Optional group note for this batch."),
+  resolves: z
+    .array(z.string().trim().min(1))
+    .optional()
+    .describe("Optional revision annotation IDs (e.g. ['ANN-001']) resolved by this batch.")
 };
 
 function toShotSummaryItem(shot: McpShotContext): McpShotListSummaryItem {
@@ -219,9 +230,36 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
       }
     },
     {
+      name: "list_open_annotations",
+      description:
+        "Read structured director revision annotations directly from .avw/review-annotations.json without scanning the content tree.",
+      readOnly: true,
+      inputSchema: listOpenAnnotationsInputSchema,
+      handler: async (input) => {
+        const parsed = z.object(listOpenAnnotationsInputSchema).parse(input ?? {});
+        const listed = await listReviewAnnotations(options.projectRoot, {
+          includeResolved: parsed.includeResolved === true
+        });
+        if (!listed.ok) {
+          throw new Error(listed.error.message);
+        }
+        const sanitizer = createMcpPathSanitizer(options.projectRoot);
+        return sanitizer.sanitizeUnknownDeep({
+          openCount: listed.openCount,
+          resolvedCount: listed.resolvedCount,
+          totalCount: listed.totalCount,
+          hasLegacyNotes: listed.hasLegacyNotes,
+          updatedAt: listed.updatedAt,
+          annotationsRelPath: listed.annotationsRelPath,
+          markdownRelPath: listed.markdownRelPath,
+          annotations: listed.annotations
+        });
+      }
+    },
+    {
       name: "review_push",
       description:
-        "Push formal file edits against .avw/review-baseline/ into .avw/review-queue/ with verify, prompt-linter, and freshness checks for Desktop review.",
+        "Push formal file edits against .avw/review-baseline/ into .avw/review-queue/ with verify, prompt-linter, and freshness checks for Desktop review; optionally mark matching open revision annotations resolved via resolves.",
       readOnly: false,
       inputSchema: reviewPushInputSchema,
       handler: async (input) => {
@@ -232,7 +270,8 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
           ide: options.ide,
           title: parsed.title,
           summary: parsed.summary,
-          ...(parsed.groupNote ? { groupNote: parsed.groupNote } : {})
+          ...(parsed.groupNote ? { groupNote: parsed.groupNote } : {}),
+          ...(parsed.resolves && parsed.resolves.length > 0 ? { resolves: parsed.resolves } : {})
         });
         const sanitizer = createMcpPathSanitizer(options.projectRoot);
         return sanitizer.sanitizeUnknownDeep(result);

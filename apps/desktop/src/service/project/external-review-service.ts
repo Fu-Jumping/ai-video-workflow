@@ -1,29 +1,36 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { extractEntityRefs } from "ai-video-workflow/lib/reference-assets";
 import {
   acceptReviewFiles,
+  AVW_REVIEW_ANNOTATIONS_REL_PATH,
+  createReviewAnnotation,
   detectUnpushedChanges,
   dismissReviewFiles,
+  formatAnnotationClipboardText,
+  isReviewAnnotationError,
   isReviewQueueError,
   listExternalReviewBatches,
+  listReviewAnnotations,
+  readReviewAnnotations,
   revertReviewFiles,
   REVISION_ANNOTATION_REL_PATH,
   safeResolveProjectPath,
   UNPUSHED_BATCH_ID,
+  updateReviewAnnotationStatus,
   type AcceptReviewFilesResult,
   type DismissReviewFilesResult,
   type ExternalReviewBatch,
   type ExternalReviewFieldDiff,
   type ExternalReviewFileEntry,
+  type ReviewAnnotationRecord,
+  type ReviewAnnotationStatus,
   type ReviewFileDriftDetail,
   type RevertReviewFilesResult,
 } from "ai-video-workflow/lib/review-queue";
 import { readProjectConfig } from "ai-video-workflow/lib/project-config";
 
-import { atomicWriteFile } from "./atomic-write.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
 import type { ProjectSnapshot } from "./read-model.js";
 import type { StructuredToolResult } from "./read-types.js";
@@ -43,10 +50,12 @@ export type {
   ExternalReviewBatch,
   ExternalReviewFieldDiff,
   ExternalReviewFileEntry,
+  ReviewAnnotationRecord,
+  ReviewAnnotationStatus,
   ReviewFileDriftDetail,
   RevertReviewFilesResult,
 };
-export { REVISION_ANNOTATION_REL_PATH, UNPUSHED_BATCH_ID };
+export { AVW_REVIEW_ANNOTATIONS_REL_PATH, REVISION_ANNOTATION_REL_PATH, UNPUSHED_BATCH_ID };
 
 export interface ExternalReviewActionError {
   code: string;
@@ -77,10 +86,21 @@ export function externalReviewErrorHttpStatus(code: string): number {
   }
 }
 
+export interface ResolvedAnnotationSummary {
+  id: string;
+  relPath: string;
+  fieldLabel?: string;
+  instruction: string;
+}
+
+export type ExternalReviewBatchView = ExternalReviewBatch & {
+  resolvedAnnotations?: ResolvedAnnotationSummary[];
+};
+
 export interface ExternalReviewQueueView {
   derivedAt: string;
-  pendingBatches: ExternalReviewBatch[];
-  resolvedBatches: ExternalReviewBatch[];
+  pendingBatches: ExternalReviewBatchView[];
+  resolvedBatches: ExternalReviewBatchView[];
   pendingCount: number;
 }
 
@@ -88,15 +108,47 @@ export interface RevisionAnnotationInput {
   batchId?: string;
   batchTitle?: string;
   relPath: string;
+  fieldKey?: string;
   fieldLabel?: string;
   originalExcerpt?: string;
   instruction: string;
 }
 
 export interface RevisionAnnotationReceipt {
+  annotationId: string;
+  status: ReviewAnnotationStatus;
+  record: ReviewAnnotationRecord;
   annotationRelPath: string;
   writtenAt: string;
   clipboardText: string;
+}
+
+export interface RevisionAnnotationItem extends ReviewAnnotationRecord {
+  clipboardText: string;
+}
+
+export interface RevisionAnnotationsListView {
+  annotations: RevisionAnnotationItem[];
+  openCount: number;
+  resolvedCount: number;
+  totalCount: number;
+  hasLegacyNotes: boolean;
+  updatedAt: string;
+  annotationsRelPath: string;
+  markdownRelPath: string;
+}
+
+export interface SetRevisionAnnotationStatusInput {
+  annotationId: string;
+  status: ReviewAnnotationStatus;
+  note?: string;
+}
+
+export interface SetRevisionAnnotationStatusReceipt {
+  record: RevisionAnnotationItem;
+  openCount: number;
+  resolvedCount: number;
+  hasLegacyNotes: boolean;
 }
 
 const UNPUSHED_CACHE_TTL_MS = 2000;
@@ -293,8 +345,39 @@ export async function listExternalReviewQueue(
     listExternalReviewBatches(projectRoot),
     detectUnpushedCached(projectRoot, { includeChecks }),
   ]);
-  const pendingPushed = batches.filter((b) => b.status === "pending");
-  const resolvedBatches = batches.filter((b) => b.status === "resolved");
+
+  let annotationsById: Map<string, ReviewAnnotationRecord> | null = null;
+  const hasAnyResolvedAnnotations = batches.some(
+    (batch) => Array.isArray(batch.resolvedAnnotationIds) && batch.resolvedAnnotationIds.length > 0,
+  );
+  if (hasAnyResolvedAnnotations) {
+    const annRead = await readReviewAnnotations(projectRoot).catch(() => null);
+    if (annRead?.ok) {
+      annotationsById = new Map(annRead.data.annotations.map((rec) => [rec.id, rec]));
+    }
+  }
+
+  const enrichBatch = (batch: ExternalReviewBatch): ExternalReviewBatchView => {
+    if (!annotationsById || !batch.resolvedAnnotationIds || batch.resolvedAnnotationIds.length === 0) {
+      return batch;
+    }
+    const summaries: ResolvedAnnotationSummary[] = [];
+    for (const id of batch.resolvedAnnotationIds) {
+      const rec = annotationsById.get(id);
+      if (!rec) continue;
+      summaries.push({
+        id: rec.id,
+        relPath: rec.relPath,
+        ...(rec.fieldLabel ? { fieldLabel: rec.fieldLabel } : {}),
+        instruction: rec.instruction,
+      });
+    }
+    return summaries.length > 0 ? { ...batch, resolvedAnnotations: summaries } : batch;
+  };
+
+  const enrichedBatches = batches.map(enrichBatch);
+  const pendingPushed = enrichedBatches.filter((b) => b.status === "pending");
+  const resolvedBatches = enrichedBatches.filter((b) => b.status === "resolved");
   const pendingBatches = unpushed ? [...pendingPushed, unpushed] : pendingPushed;
   return {
     derivedAt: new Date().toISOString(),
@@ -449,6 +532,93 @@ export async function dismissExternalReviewItems(
   return outcome;
 }
 
+async function resolveProjectIde(projectRoot: string): Promise<string> {
+  const { config } = await readProjectConfig(projectRoot).catch(() => ({ config: null, issues: [] }));
+  const rawIde = config?.ide ?? "codex";
+  return /^[A-Za-z0-9_-]+$/u.test(rawIde) ? rawIde : "codex";
+}
+
+export async function listRevisionAnnotations(
+  projectRoot: string,
+  options: { includeResolved?: boolean } = {},
+): Promise<StructuredToolResult<RevisionAnnotationsListView>> {
+  const listed = await listReviewAnnotations(projectRoot, {
+    includeResolved: options.includeResolved === true,
+  });
+  if (!listed.ok) {
+    return {
+      ok: false,
+      error: {
+        code: listed.error.code,
+        message: listed.error.message,
+      },
+    };
+  }
+  const ide = await resolveProjectIde(projectRoot);
+  return {
+    ok: true,
+    data: {
+      annotations: listed.annotations.map((record) => ({
+        ...record,
+        clipboardText: formatAnnotationClipboardText(record, { ide }),
+      })),
+      openCount: listed.openCount,
+      resolvedCount: listed.resolvedCount,
+      totalCount: listed.totalCount,
+      hasLegacyNotes: listed.hasLegacyNotes,
+      updatedAt: listed.updatedAt,
+      annotationsRelPath: listed.annotationsRelPath,
+      markdownRelPath: listed.markdownRelPath,
+    },
+  };
+}
+
+export async function setRevisionAnnotationStatus(
+  projectRoot: string,
+  input: SetRevisionAnnotationStatusInput,
+): Promise<StructuredToolResult<SetRevisionAnnotationStatusReceipt>> {
+  return withProjectWriteLock(projectRoot, async () => {
+    try {
+      const updated = await updateReviewAnnotationStatus(projectRoot, {
+        annotationId: input.annotationId,
+        status: input.status,
+        resolvedBy: "manual",
+        ...(input.note !== undefined ? { resolutionNote: input.note } : {}),
+      });
+      const ide = await resolveProjectIde(projectRoot);
+      return {
+        ok: true,
+        data: {
+          record: {
+            ...updated.record,
+            clipboardText: formatAnnotationClipboardText(updated.record, { ide }),
+          },
+          openCount: updated.openCount,
+          resolvedCount: updated.resolvedCount,
+          hasLegacyNotes: updated.hasLegacyNotes,
+        },
+      };
+    } catch (error: unknown) {
+      if (isReviewAnnotationError(error)) {
+        return {
+          ok: false,
+          error: {
+            code: error.code,
+            message: error.message,
+          },
+        };
+      }
+      return {
+        ok: false,
+        error: {
+          code: "annotation-status-failed",
+          message: error instanceof Error ? error.message : String(error),
+        },
+      };
+    }
+  });
+}
+
 export async function writeRevisionAnnotation(
   projectRoot: string,
   input: RevisionAnnotationInput,
@@ -463,80 +633,37 @@ export async function writeRevisionAnnotation(
   }
 
   return withProjectWriteLock(projectRoot, async () => {
-    let existing = "";
     try {
-      existing = await readFile(annotationSafe.absolutePath, "utf8");
+      const created = await createReviewAnnotation(projectRoot, {
+        ...(input.batchId !== undefined ? { batchId: input.batchId } : {}),
+        ...(input.batchTitle !== undefined ? { batchTitle: input.batchTitle } : {}),
+        relPath: targetSafe.relPosixPath,
+        ...(input.fieldKey !== undefined ? { fieldKey: input.fieldKey } : {}),
+        ...(input.fieldLabel !== undefined ? { fieldLabel: input.fieldLabel } : {}),
+        ...(input.originalExcerpt !== undefined ? { originalExcerpt: input.originalExcerpt } : {}),
+        instruction: input.instruction,
+      });
+      return {
+        ok: true,
+        data: {
+          annotationId: created.annotationId,
+          status: created.status,
+          record: created.record,
+          annotationRelPath: created.annotationRelPath,
+          writtenAt: created.writtenAt,
+          clipboardText: created.clipboardText,
+        },
+      };
     } catch (error: unknown) {
-      if ((error as { code?: string })?.code !== "ENOENT") {
+      if (isReviewAnnotationError(error)) {
         return {
           ok: false,
           error: {
-            code: "annotation-read-failed",
-            message: error instanceof Error ? error.message : String(error),
+            code: error.code,
+            message: error.message,
           },
         };
       }
-    }
-
-    const eol = existing.includes("\r\n") ? "\r\n" : "\n";
-    const writtenAt = new Date().toISOString();
-    const header = [
-      "# 待返修批注",
-      "",
-      "> 本文件由桌面端集中审核工作台「提修改」自动落盘。外部智能体完成修改并运行 `content assemble` 与 `verify` 后，请执行 `ai-video-workflow review push` 推送新批次。",
-      "",
-    ].join(eol);
-
-    const baseDoc = existing.trim().length > 0 ? existing.replace(/\s+$/u, "") + eol + eol : header;
-    const buildAdaptiveCodeFence = (lines: readonly string[]): string[] => {
-      if (lines.length === 0) return [];
-      const joined = lines.join("\n");
-      let maxTicks = 0;
-      for (const m of joined.matchAll(/`+/gu)) {
-        if (m[0].length > maxTicks) maxTicks = m[0].length;
-      }
-      const fence = "`".repeat(Math.max(3, maxTicks + 1));
-      return [`${fence}text`, ...lines, fence];
-    };
-
-    const excerptLines = input.originalExcerpt && input.originalExcerpt.trim().length > 0
-      ? input.originalExcerpt
-          .replace(/\r\n?/gu, "\n")
-          .split("\n")
-          .slice(0, 6)
-      : [];
-    const excerptBlockLines = buildAdaptiveCodeFence(excerptLines);
-
-    const instructionLines = input.instruction
-      .replace(/\r\n?/gu, "\n")
-      .split("\n")
-      .map((line) => line.trimEnd());
-    const instructionBlockLines = buildAdaptiveCodeFence(
-      instructionLines.some((l) => l.trim().length > 0) ? instructionLines : [input.instruction.trim()],
-    );
-
-    const cleanSingleLine = (text: string): string => text.replace(/[\r\n]+/gu, " ").trim();
-    // A1-10：来源批次与涉及字段用无内嵌反引号的 inline code 隔离，导演修改要求用自适应代码围栏包裹，
-    // 防止导演粘贴本机绝对路径或相对链接后触发 verify 的 absolute-path-link / broken-relative-link。
-    const toSafeInlineCode = (text: string): string => `\`${cleanSingleLine(text).replace(/`/gu, "'")}\``;
-    const entryLines = [
-      `## ${writtenAt} · ${targetSafe.relPosixPath}`,
-      "",
-      `- **来源批次**：${toSafeInlineCode(input.batchTitle?.trim() || input.batchId?.trim() || "外部推送审阅")}`,
-      `- **目标文件**：\`${targetSafe.relPosixPath}\``,
-      ...(input.fieldLabel?.trim() ? [`- **涉及字段**：${toSafeInlineCode(input.fieldLabel)}`] : []),
-      ...(excerptBlockLines.length > 0 ? ["- **原修改片段**：", "", ...excerptBlockLines] : []),
-      "- **导演修改要求**：",
-      "",
-      ...instructionBlockLines,
-      "",
-    ].join(eol);
-
-    try {
-      await atomicWriteFile(annotationSafe.absolutePath, baseDoc + entryLines, {
-        allowedRoot: projectRoot,
-      });
-    } catch (error: unknown) {
       return {
         ok: false,
         error: {
@@ -545,47 +672,6 @@ export async function writeRevisionAnnotation(
         },
       };
     }
-
-    const { config } = await readProjectConfig(projectRoot).catch(() => ({ config: null, issues: [] }));
-    const rawIde = config?.ide ?? "codex";
-    const ide = /^[A-Za-z0-9_-]+$/u.test(rawIde) ? rawIde : "codex";
-    const sanitizeCliDoubleQuoted = (raw: string, maxLen?: number): string => {
-      let cleaned = raw
-        .replace(/[\r\n\t\x00-\x1f\x7f]+/gu, " ")
-        .replace(/["`]/gu, "'")
-        .replace(/\$/gu, "")
-        .replace(/\\/gu, "/")
-        .replace(/\s{2,}/gu, " ")
-        .trim();
-      if (maxLen !== undefined && cleaned.length > maxLen) {
-        cleaned = cleaned.slice(0, maxLen).trim();
-      }
-      return cleaned;
-    };
-    const safeTitleArg = sanitizeCliDoubleQuoted(`返修：${input.fieldLabel?.trim() || targetSafe.relPosixPath}`);
-    const safeSummaryArg = sanitizeCliDoubleQuoted(input.instruction, 80);
-    const clipboardLines = [
-      "请根据以下导演返修意见修改项目正式文稿：",
-      `- 目标文件：${targetSafe.relPosixPath}`,
-      ...(input.fieldLabel?.trim() ? [`- 涉及字段：${cleanSingleLine(input.fieldLabel)}`] : []),
-      ...(input.originalExcerpt?.trim() ? [`- 涉及原内容：${input.originalExcerpt.trim().replace(/\s+/gu, " ").slice(0, 120)}`] : []),
-      `- 修改要求：${cleanSingleLine(input.instruction)}`,
-      `- 批注留痕文件：${REVISION_ANNOTATION_REL_PATH}`,
-      "",
-      "修改完成后请依次执行：",
-      "1. ai-video-workflow content assemble --project .",
-      `2. ai-video-workflow verify --project . --ide ${ide}`,
-      `3. ai-video-workflow review push --project . --title "${safeTitleArg}" --summary "${safeSummaryArg}"`,
-    ];
-
-    return {
-      ok: true,
-      data: {
-        annotationRelPath: REVISION_ANNOTATION_REL_PATH,
-        writtenAt,
-        clipboardText: clipboardLines.join("\n"),
-      },
-    };
   });
 }
 

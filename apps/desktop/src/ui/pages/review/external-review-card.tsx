@@ -9,8 +9,9 @@ import {
   guessPeekTargetFromRelPath,
   reviewPeekClient,
   sanitizeForCreatorView,
-  type ExternalReviewBatch,
+  type ExternalReviewBatchView,
   type ExternalReviewFileEntry,
+  type RevisionAnnotationItem,
 } from "../../lib/review-peek-client.js";
 import { getOpenSummary } from "../../lib/session-store.js";
 import { useWriteMode } from "../../lib/shell-status.js";
@@ -23,7 +24,7 @@ export interface ExternalToolbarState {
 }
 
 export interface ExternalReviewCardProps {
-  batch: ExternalReviewBatch;
+  batch: ExternalReviewBatchView;
   readOnly?: boolean;
   writeModeReadOnly?: boolean;
   adoptSignal?: number;
@@ -31,12 +32,17 @@ export interface ExternalReviewCardProps {
   onPeekTarget?: (targetKey: string, batchId?: string) => void;
   onBatchUpdated?: (
     action: "kept" | "reverted" | "dismissed" | "annotated",
-    info?: { batchId: string; batchResolved: boolean },
+    info?: {
+      batchId: string;
+      batchResolved: boolean;
+      annotation?: RevisionAnnotationItem;
+      reopenedAnnotationIds?: string[];
+    },
   ) => void;
   showTechFingerprint?: boolean;
 }
 
-async function copyTextSafely(text: string): Promise<boolean> {
+export async function copyTextSafely(text: string): Promise<boolean> {
   try {
     if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
       await navigator.clipboard.writeText(text);
@@ -305,14 +311,21 @@ export function ExternalReviewCard({
     try {
       const res = await reviewPeekClient.revertExternal({ batchId: startedBatchId, relPaths });
       if (!isSameContext()) return;
+      const reopenedPart =
+        res.reopenedAnnotationIds && res.reopenedAnnotationIds.length > 0
+          ? `，已自动重开工单 ${res.reopenedAnnotationIds.join("、")}`
+          : "";
       setOpNotice(
         res.reassembled
-          ? `已撤销 ${res.revertedRelPaths.length} 份并已刷新关联`
-          : `已撤销 ${res.revertedRelPaths.length} 份`,
+          ? `已撤销 ${res.revertedRelPaths.length} 份并已刷新关联${reopenedPart}`
+          : `已撤销 ${res.revertedRelPaths.length} 份${reopenedPart}`,
       );
       onBatchUpdated?.("reverted", {
         batchId: startedBatchId,
         batchResolved: res.resolvedBatchIds.includes(startedBatchId),
+        ...(res.reopenedAnnotationIds && res.reopenedAnnotationIds.length > 0
+          ? { reopenedAnnotationIds: res.reopenedAnnotationIds }
+          : {}),
       });
     } catch (err: unknown) {
       if (!isSameContext()) return;
@@ -381,6 +394,7 @@ export function ExternalReviewCard({
     setOpError(null);
     setOpNotice(null);
     try {
+      const selectedFieldKey = selectedAnnotateField?.fieldKey ?? "";
       const selectedLabel = selectedAnnotateField?.fieldLabel ?? "";
       const selectedExcerpt = selectedAnnotateField
         ? selectedAnnotateField.after || selectedAnnotateField.before || ""
@@ -389,6 +403,7 @@ export function ExternalReviewCard({
         batchId: startedBatchId,
         batchTitle: startedBatchTitle,
         relPath: startedRelPath,
+        ...(selectedFieldKey ? { fieldKey: selectedFieldKey } : {}),
         ...(selectedLabel ? { fieldLabel: selectedLabel } : {}),
         ...(selectedExcerpt ? { originalExcerpt: selectedExcerpt } : {}),
         instruction: trimmed,
@@ -399,12 +414,20 @@ export function ExternalReviewCard({
       setLastClipboardText(res.clipboardText);
       setCopySuccess(copied);
       setInstruction("");
+      const idPrefix = res.annotationId ? `已建工单 ${res.annotationId}，` : "";
       setOpNotice(
         copied
-          ? "已写入 待返修批注.md，已复制指令"
-          : "已写入 待返修批注.md，请点击下方复制",
+          ? `${idPrefix}已写入 待返修批注.md，已复制指令`
+          : `${idPrefix}已写入 待返修批注.md，请点击下方复制`,
       );
-      onBatchUpdated?.("annotated", { batchId: startedBatchId, batchResolved: false });
+      const createdAnnotation: RevisionAnnotationItem | undefined = res.record
+        ? { ...res.record, clipboardText: res.clipboardText }
+        : undefined;
+      onBatchUpdated?.("annotated", {
+        batchId: startedBatchId,
+        batchResolved: false,
+        ...(createdAnnotation ? { annotation: createdAnnotation } : {}),
+      });
     } catch (err: unknown) {
       if (!isSameContext()) return;
       setOpError(formatExternalReviewActionError(err));
@@ -444,6 +467,21 @@ export function ExternalReviewCard({
   const primaryPeekTarget = primaryRelPath ? guessPeekTargetFromRelPath(primaryRelPath) : "doc:core";
   const lockedConflictCount = batch.checks.lockedOverrideConflictCount ?? 0;
   const lockedConflicts = batch.checks.lockedOverrideConflicts ?? [];
+  const resolvedAnnotationIds = batch.resolvedAnnotationIds ?? [];
+  const resolvedAnnotations = batch.resolvedAnnotations ?? [];
+  const resolvedAnnotationTooltip = useMemo(() => {
+    if (resolvedAnnotations.length > 0) {
+      return resolvedAnnotations
+        .map((item) => {
+          const loc = item.fieldLabel
+            ? `${friendlyObjectLabelFromRelPath(item.relPath)} · ${sanitizeForCreatorView(item.fieldLabel)}`
+            : friendlyObjectLabelFromRelPath(item.relPath);
+          return `${item.id}（${loc}）：${sanitizeForCreatorView(item.instruction)}`;
+        })
+        .join("\n");
+    }
+    return `本批推审已核销工单：${resolvedAnnotationIds.join("、")}`;
+  }, [resolvedAnnotations, resolvedAnnotationIds]);
 
   return (
     <>
@@ -463,6 +501,18 @@ export function ExternalReviewCard({
               <span className="stage-version">{shortTime(batch.createdAt)}</span>
               {batch.status === "resolved" && <span className="stage-chosen">已处理</span>}
             </div>
+            {resolvedAnnotationIds.length > 0 && (
+              <div className="ext-resolved-anns-row" data-testid="external-resolved-annotations">
+                <span
+                  className="ext-resolved-ann-pill"
+                  title={resolvedAnnotationTooltip}
+                  data-testid="external-resolved-annotations-pill"
+                >
+                  <CheckCircle2 size={12} aria-hidden="true" />
+                  <span>本批解决：{resolvedAnnotationIds.join("、")}</span>
+                </span>
+              </div>
+            )}
           </div>
           <div className="stage-head-right">
             {onPeekTarget && (

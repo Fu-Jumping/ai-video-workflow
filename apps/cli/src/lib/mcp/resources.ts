@@ -78,6 +78,11 @@ export function listStaticMcpResourceDescriptors(pack: string): McpStaticResourc
       mimeType: "application/json"
     },
     {
+      uri: "ai-video-workflow://review/annotations",
+      name: "待返修工单",
+      mimeType: "application/json"
+    },
+    {
       uri: `ai-video-workflow://pack/${pack}/overview`,
       name: "工作流包概览",
       mimeType: "text/markdown"
@@ -215,6 +220,13 @@ export function buildStaticMcpResources(context: McpProjectContext): McpResource
       config: context.config
     }),
     "ai-video-workflow://libtv/status": asJson(context.libtv),
+    "ai-video-workflow://review/annotations": asJson({
+      openCount: 0,
+      resolvedCount: 0,
+      totalCount: 0,
+      hasLegacyNotes: false,
+      annotations: []
+    }),
     [`ai-video-workflow://pack/${context.project.pack}/overview`]: packOverviewMarkdown(context),
     "ai-video-workflow://workflow/steps": asJson(context.steps),
     "ai-video-workflow://shots/index": asJson(

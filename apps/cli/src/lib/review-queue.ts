@@ -15,15 +15,52 @@ import { assertNoSymlinkInsideRoot, compareCodePoints } from "./fs-utils.js";
 import { readProjectConfig } from "./project-config.js";
 import { PROJECT_REVIEW_LOCK_REL_PATH, withProjectFileLock } from "./project-file-lock.js";
 import { lintProjectPrompts } from "./prompt-linter.js";
+import {
+  commitReviewAnnotationsUnlocked,
+  planResolveAnnotationsForPushUnlocked,
+  reopenAnnotationsForRevertedBatch,
+  REVISION_ANNOTATION_REL_PATH
+} from "./review-annotations.js";
 import type { Ide } from "./types.js";
 import { verifyProject } from "./verify.js";
+
+export {
+  ANNOTATIONS_MANAGED_END,
+  ANNOTATIONS_MANAGED_START,
+  AVW_REVIEW_ANNOTATIONS_REL_PATH,
+  buildAdaptiveCodeFence,
+  createReviewAnnotation,
+  formatAnnotationClipboardText,
+  isReviewAnnotationError,
+  LEGACY_NOTES_HEADING,
+  listReviewAnnotations,
+  normalizeAnnotationIds,
+  readReviewAnnotations,
+  reopenAnnotationsForRevertedBatch,
+  resolveAnnotationsForPush,
+  ReviewAnnotationError,
+  REVISION_ANNOTATION_REL_PATH,
+  toSafeInlineCode,
+  updateReviewAnnotationStatus,
+  type CreateReviewAnnotationInput,
+  type CreateReviewAnnotationResult,
+  type ListReviewAnnotationsResult,
+  type ReadReviewAnnotationsResult,
+  type ReopenAnnotationsForRevertedBatchResult,
+  type ResolveAnnotationsForPushResult,
+  type ReviewAnnotationErrorCode,
+  type ReviewAnnotationRecord,
+  type ReviewAnnotationsFile,
+  type ReviewAnnotationStatus,
+  type UpdateReviewAnnotationStatusInput,
+  type UpdateReviewAnnotationStatusResult
+} from "./review-annotations.js";
 
 export const AVW_REVIEW_BASELINE_REL_DIR = ".avw/review-baseline";
 export const AVW_REVIEW_BASELINE_MANIFEST_REL_PATH = ".avw/review-baseline/manifest.json";
 export const AVW_REVIEW_BASELINE_FILES_REL_DIR = ".avw/review-baseline/files";
 export const AVW_REVIEW_QUEUE_REL_DIR = ".avw/review-queue";
 export const AVW_REVIEW_LOCK_REL_PATH = PROJECT_REVIEW_LOCK_REL_PATH;
-export const REVISION_ANNOTATION_REL_PATH = "文档/智能体工作区/待返修批注.md";
 export const UNPUSHED_BATCH_ID = "__unpushed__";
 export const MAX_REVIEW_TEXT_BYTES = 1024 * 1024;
 const LARGE_FILE_PREVIEW_CHARS = 4000;
@@ -123,6 +160,7 @@ export interface ExternalReviewBatch {
   title: string;
   summary: string;
   groupNote?: string;
+  resolvedAnnotationIds?: string[];
   checks: ExternalReviewBatchChecks;
   files: ExternalReviewFileEntry[];
 }
@@ -139,6 +177,7 @@ export interface PushReviewBatchOptions {
   title: string;
   summary: string;
   groupNote?: string;
+  resolves?: string[];
   pack?: string;
   ide?: Ide;
 }
@@ -148,6 +187,8 @@ export interface PushReviewBatchResult {
   batchRelPath: string;
   baselineInitialized: boolean;
   warning?: string;
+  resolvedAnnotationIds?: string[];
+  annotationWarnings?: string[];
 }
 
 export interface AcceptReviewFilesInput {
@@ -172,6 +213,7 @@ export interface RevertReviewFilesResult {
   reassembleWarning?: string;
   updatedBatchIds: string[];
   resolvedBatchIds: string[];
+  reopenedAnnotationIds?: string[];
 }
 
 export interface DismissReviewFilesInput {
@@ -1514,13 +1556,22 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
     ...(options.ide ? { ide: options.ide } : {})
   });
 
-  return withReviewFileLock(projectRoot, { createAvwIfMissing: true }, async () => {
+  const hasResolves =
+    Array.isArray(options.resolves) &&
+    options.resolves.some((item) => typeof item === "string" && item.trim().length > 0);
+
+  const runPushWrite = async (): Promise<PushReviewBatchResult> => {
     const files = await diffAgainstReviewBaselineUnlocked(projectRoot);
     const lockedConflicts = await detectLockedOverrideConflictsForFiles(projectRoot, files);
     const batchChecks = attachLockedOverrideConflicts(checks, lockedConflicts);
     const now = new Date().toISOString();
     const batchId = generateBatchId();
     const explicitGroupNote = options.groupNote?.trim();
+
+    const annotationPlan = hasResolves
+      ? await planResolveAnnotationsForPushUnlocked(projectRoot, batchId, options.resolves!, now)
+      : null;
+
     const batch: ExternalReviewBatch = {
       schemaVersion: 1,
       batchId,
@@ -1531,6 +1582,9 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
       title: normalizedTitle,
       summary: normalizedSummary,
       ...(explicitGroupNote ? { groupNote: explicitGroupNote } : {}),
+      ...(annotationPlan && annotationPlan.resolvedAnnotationIds.length > 0
+        ? { resolvedAnnotationIds: annotationPlan.resolvedAnnotationIds }
+        : {}),
       checks: batchChecks,
       files: files.map((file) => {
         const mergedGroupNote = [explicitGroupNote, file.groupNote?.trim()].filter(Boolean).join("；");
@@ -1544,6 +1598,10 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
     const batchAbs = queueBatchAbsPath(projectRoot, batchId);
     await atomicWriteUtf8(batchAbs, `${JSON.stringify(batch, null, 2)}\n`, projectRoot);
 
+    if (annotationPlan && annotationPlan.nextData !== null) {
+      await commitReviewAnnotationsUnlocked(projectRoot, annotationPlan.nextData);
+    }
+
     const warning = initRes.initialized
       ? "该项目此前尚未建立审阅基线（.avw/review-baseline/），本次 review push 已自动将当前磁盘内容初始化为初始基线，因此本批次未包含此前已改稿的差异；若之前已改过正式文稿，请人工核对后再继续。后续改稿可正常使用 review push。"
       : undefined;
@@ -1552,9 +1610,25 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
       batch,
       batchRelPath: `${AVW_REVIEW_QUEUE_REL_DIR}/${batchId}.json`,
       baselineInitialized: initRes.initialized,
-      ...(warning ? { warning } : {})
+      ...(warning ? { warning } : {}),
+      ...(annotationPlan ? { resolvedAnnotationIds: annotationPlan.resolvedAnnotationIds } : {}),
+      ...(annotationPlan && annotationPlan.warnings.length > 0
+        ? { annotationWarnings: annotationPlan.warnings }
+        : {})
     };
-  });
+  };
+
+  // 当传入 --resolves 时需重投影工作区明面文档 文档/智能体工作区/待返修批注.md，
+  // 必须严格按全序先持 Level 1 (project-write) 再持 Level 2 (review-queue)。
+  if (hasResolves) {
+    return withProjectFileLock(
+      projectRoot,
+      "project-write",
+      () => withReviewFileLock(projectRoot, { createAvwIfMissing: true }, runPushWrite),
+      { createAvwIfMissing: true }
+    );
+  }
+  return withReviewFileLock(projectRoot, { createAvwIfMissing: true }, runPushWrite);
 }
 
 async function listExternalReviewBatchesUnlocked(projectRoot: string): Promise<ExternalReviewBatch[]> {
@@ -2252,11 +2326,12 @@ async function resolveQueueEntries(
   decision: "kept" | "reverted",
   batchId?: string,
   options: ResolveQueueOptions = {}
-): Promise<{ updatedBatchIds: string[]; resolvedBatchIds: string[] }> {
+): Promise<{ updatedBatchIds: string[]; resolvedBatchIds: string[]; fullyRevertedBatchIds: string[] }> {
   const batches = await listExternalReviewBatchesUnlocked(projectRoot);
   const now = new Date().toISOString();
   const updatedBatchIds: string[] = [];
   const resolvedBatchIds: string[] = [];
+  const fullyRevertedBatchIds: string[] = [];
   const caseInsensitiveOs = process.platform === "win32" || process.platform === "darwin";
   const pathKey = (rel: string): string => (caseInsensitiveOs ? rel.toLowerCase() : rel);
   const relPathKeys = new Set([...relPathsSet].map(pathKey));
@@ -2386,6 +2461,13 @@ async function resolveQueueEntries(
       nextBatch.resolvedAt = now;
       changed = true;
       resolvedBatchIds.push(batch.batchId);
+      if (
+        decision === "reverted" &&
+        nextFiles.length > 0 &&
+        nextFiles.every((entry) => entry.resolution === "reverted")
+      ) {
+        fullyRevertedBatchIds.push(batch.batchId);
+      }
     }
 
     if (changed) {
@@ -2398,7 +2480,7 @@ async function resolveQueueEntries(
     }
   }
 
-  return { updatedBatchIds, resolvedBatchIds };
+  return { updatedBatchIds, resolvedBatchIds, fullyRevertedBatchIds };
 }
 
 /**
@@ -2763,7 +2845,7 @@ export async function revertReviewFiles(
       }
     }
 
-    const { updatedBatchIds, resolvedBatchIds } = await resolveQueueEntries(
+    const { updatedBatchIds, resolvedBatchIds, fullyRevertedBatchIds } = await resolveQueueEntries(
       resolvedRoot,
       manifest,
       new Set(revertedRelPaths),
@@ -2776,12 +2858,25 @@ export async function revertReviewFiles(
       }
     );
 
+    const reopenedAnnotationIds: string[] = [];
+    for (const revertedBatchId of fullyRevertedBatchIds) {
+      try {
+        const reopened = await reopenAnnotationsForRevertedBatch(resolvedRoot, revertedBatchId);
+        reopenedAnnotationIds.push(...reopened.reopenedAnnotationIds);
+      } catch (error: unknown) {
+        console.warn(
+          `[review-queue] 撤销批次 ${revertedBatchId} 后自动重开返修工单失败：${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
+
     return {
       revertedRelPaths,
       reassembled,
       ...(reassembleWarning ? { reassembleWarning } : {}),
       updatedBatchIds,
-      resolvedBatchIds
+      resolvedBatchIds,
+      ...(reopenedAnnotationIds.length > 0 ? { reopenedAnnotationIds } : {})
     };
       }),
     { createAvwIfMissing: false }

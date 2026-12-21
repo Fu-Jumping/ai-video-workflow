@@ -6,7 +6,9 @@ import {
   externalReviewErrorHttpStatus,
   keepExternalReviewItems,
   listExternalReviewQueue,
+  listRevisionAnnotations,
   revertExternalReviewItems,
+  setRevisionAnnotationStatus,
   writeRevisionAnnotation,
 } from "../project/external-review-service.js";
 import { peekReviewTarget, rebaseProposal } from "../project/review-peek-rebase.js";
@@ -53,9 +55,18 @@ const externalReviewAnnotateSchema = z
     batchId: z.string().min(1).optional(),
     batchTitle: z.string().optional(),
     relPath: z.string().min(1, "relPath 不能为空"),
+    fieldKey: z.string().optional(),
     fieldLabel: z.string().optional(),
     originalExcerpt: z.string().optional(),
     instruction: z.string().trim().min(1, "instruction 不能为空"),
+  })
+  .strict();
+
+const externalReviewAnnotationStatusSchema = z
+  .object({
+    annotationId: z.string().trim().min(1, "annotationId 不能为空"),
+    status: z.enum(["open", "resolved"]),
+    note: z.string().max(500, "note 不能超过 500 字符").optional(),
   })
   .strict();
 
@@ -76,6 +87,8 @@ export function reviewMethods(pathname: string): readonly string[] | undefined {
   if (pathname === "/api/review/external/revert") return ["POST"];
   if (pathname === "/api/review/external/dismiss") return ["POST"];
   if (pathname === "/api/review/external/annotate") return ["POST"];
+  if (pathname === "/api/review/external/annotations") return ["GET", "HEAD"];
+  if (pathname === "/api/review/external/annotations/status") return ["POST"];
   if (pathname === "/api/proposals") return ["GET", "HEAD"];
   if (PROPOSAL_ITEM_PATTERN.test(pathname)) return ["GET", "HEAD"];
   if (
@@ -247,9 +260,53 @@ export async function handleReviewRoutes(ctx: RouteContext): Promise<boolean> {
         ...(parsed.data.batchId !== undefined ? { batchId: parsed.data.batchId } : {}),
         ...(parsed.data.batchTitle !== undefined ? { batchTitle: parsed.data.batchTitle } : {}),
         relPath: parsed.data.relPath,
+        ...(parsed.data.fieldKey !== undefined ? { fieldKey: parsed.data.fieldKey } : {}),
         ...(parsed.data.fieldLabel !== undefined ? { fieldLabel: parsed.data.fieldLabel } : {}),
         ...(parsed.data.originalExcerpt !== undefined ? { originalExcerpt: parsed.data.originalExcerpt } : {}),
         instruction: parsed.data.instruction,
+      }),
+    );
+    return true;
+  }
+
+  if (pathname === "/api/review/external/annotations") {
+    if (session.dataSource === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    const rawIncludeResolved = url.searchParams.get("includeResolved");
+    const includeResolved = rawIncludeResolved === "1" || rawIncludeResolved === "true";
+    writeJson(
+      res,
+      200,
+      await listRevisionAnnotations(session.dataSource.snapshot.projectRoot, { includeResolved }),
+    );
+    return true;
+  }
+
+  if (pathname === "/api/review/external/annotations/status") {
+    if (session.dataSource === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    if (session.writeMode === "readonly") {
+      writeReadonlyBlocked(res);
+      return true;
+    }
+    const read = await readParsedJsonBody(req, res);
+    if (read.ok === false) return true;
+    const parsed = externalReviewAnnotationStatusSchema.safeParse(read.body);
+    if (!parsed.success) {
+      writeInvalidInput(res, `入参不符合要求：${parsed.error.issues.map((issue) => issue.message).join("；")}`);
+      return true;
+    }
+    writeJson(
+      res,
+      200,
+      await setRevisionAnnotationStatus(session.dataSource.snapshot.projectRoot, {
+        annotationId: parsed.data.annotationId,
+        status: parsed.data.status,
+        ...(parsed.data.note !== undefined ? { note: parsed.data.note } : {}),
       }),
     );
     return true;

@@ -392,4 +392,12 @@ const GUIDANCE_BY_CODE: Record<string, ErrorGuidance> = {
     title: "导出裁切封面失败",
     advice: "请检查目录权限与只读状态后重试。",
   },
+  "review-annotations-corrupt": {
+    title: "返修工单记录文件损坏",
+    advice: "系统已保护原文件未覆盖，请检查或修复 .avw/review-annotations.json 后刷新。",
+  },
+  "review-annotation-not-found": {
+    title: "未找到该返修工单",
+    advice: "请刷新返修工单列表查看最新状态。",
+  },
 };

@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
+import { listReviewAnnotations } from "../review-queue.js";
 import type { Ide } from "../types.js";
 import {
   buildMcpContext,
@@ -174,6 +175,26 @@ function registerDynamicResources(
             return textResourceResult({
               ...resource,
               text: JSON.stringify(libtv, null, 2)
+            });
+          }
+          if (resource.uri === "ai-video-workflow://review/annotations") {
+            const listed = await listReviewAnnotations(options.projectRoot, { includeResolved: true });
+            if (!listed.ok) {
+              throw new Error(listed.error.message);
+            }
+            const sanitized = sanitizer.sanitizeUnknownDeep({
+              openCount: listed.openCount,
+              resolvedCount: listed.resolvedCount,
+              totalCount: listed.totalCount,
+              hasLegacyNotes: listed.hasLegacyNotes,
+              updatedAt: listed.updatedAt,
+              annotationsRelPath: listed.annotationsRelPath,
+              markdownRelPath: listed.markdownRelPath,
+              annotations: listed.annotations
+            });
+            return textResourceResult({
+              ...resource,
+              text: JSON.stringify(sanitized, null, 2)
             });
           }
           const latest = await loadContext();

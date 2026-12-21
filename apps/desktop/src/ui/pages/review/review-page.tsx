@@ -5,7 +5,20 @@
 // 4. 右栏 peek-pane：原内容速览，被本条提案修改的字段用柔和琥珀金框 + 「● 本条拟改」徽章标亮。
 // 业务行为（队列读取、批量写入与拒绝、重算基线、撤回、批注重改、速览跳转与返回栈）全部保持原状。
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Check, ChevronLeft, MoreHorizontal, PanelLeft, PanelRight, RefreshCw, X } from "lucide-react";
+import {
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCopy,
+  MoreHorizontal,
+  PanelLeft,
+  PanelRight,
+  RefreshCw,
+  RotateCcw,
+  X,
+} from "lucide-react";
 
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { IconCast, IconScript, IconSend, IconShotList, IconSparkles } from "../../components/icons.js";
@@ -27,9 +40,10 @@ import {
   guessPeekTargetFromRelPath,
   reviewPeekClient,
   sanitizeForCreatorView,
-  type ExternalReviewBatch,
+  type ExternalReviewBatchView,
   type ReviewCategoryFilter,
   type ReviewPeekResult,
+  type RevisionAnnotationItem,
 } from "../../lib/review-peek-client.js";
 import { navigate, onRouteChange, resolveRoute } from "../../lib/router.js";
 import { getOpenSummary, subscribeOpenSummary } from "../../lib/session-store.js";
@@ -37,7 +51,7 @@ import { refreshShellStatus, useWriteMode } from "../../lib/shell-status.js";
 import { useNarrowViewport } from "../../lib/use-narrow-viewport.js";
 import { cn } from "../../lib/utils.js";
 import type { ProposalDetail, ProposalSummaryItem } from "../../lib/workbench-contracts.js";
-import { ExternalReviewCard, type ExternalToolbarState } from "./external-review-card.js";
+import { copyTextSafely, ExternalReviewCard, type ExternalToolbarState } from "./external-review-card.js";
 import { isTechnicalFingerprintLabel, isTechnicalFingerprintLine } from "./field-diff.js";
 import { ProposalReviewCard, type ProposalHandledInfo, type ProposalToolbarState } from "./proposal-review-card.js";
 import "./review-external.css";
@@ -72,7 +86,7 @@ interface PeekHistoryEntry {
 }
 
 type QueueEntry =
-  | { kind: "external"; key: string; batch: ExternalReviewBatch }
+  | { kind: "external"; key: string; batch: ExternalReviewBatchView }
   | { kind: "proposal"; key: string; item: ProposalSummaryItem };
 
 function proposalKey(id: string): string {
@@ -153,11 +167,27 @@ export function ReviewPage() {
   const isGlobalReadonly = writeMode === "readonly";
   const [pendingProposals, setPendingProposals] = useState<ProposalSummaryItem[]>([]);
   const [handledProposals, setHandledProposals] = useState<ProposalSummaryItem[]>([]);
-  const [externalPendingBatches, setExternalPendingBatches] = useState<ExternalReviewBatch[]>([]);
-  const [externalResolvedBatches, setExternalResolvedBatches] = useState<ExternalReviewBatch[]>([]);
+  const [externalPendingBatches, setExternalPendingBatches] = useState<ExternalReviewBatchView[]>([]);
+  const [externalResolvedBatches, setExternalResolvedBatches] = useState<ExternalReviewBatchView[]>([]);
   const [relPathsByProposal, setRelPathsByProposal] = useState<Record<string, string[]>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ code: string; title: string; message: string; advice: string } | null>(null);
+
+  // 模块 2A：结构化返修工单面板（独立本地状态，更新不重拉 /api/review/external/queue）
+  const [annotationsAvailable, setAnnotationsAvailable] = useState(false);
+  const [annotations, setAnnotations] = useState<RevisionAnnotationItem[]>([]);
+  const [annotationsOpenCount, setAnnotationsOpenCount] = useState(0);
+  const [annotationsResolvedCount, setAnnotationsResolvedCount] = useState(0);
+  const [annotationsHasLegacyNotes, setAnnotationsHasLegacyNotes] = useState(false);
+  const [annotationsError, setAnnotationsError] = useState<string | null>(null);
+  const [showResolvedAnnotations, setShowResolvedAnnotations] = useState(false);
+  const [annotationsExpanded, setAnnotationsExpanded] = useState<boolean | null>(null);
+  const [annotationBusyId, setAnnotationBusyId] = useState<string | null>(null);
+  const [annotationActionError, setAnnotationActionError] = useState<string | null>(null);
+  const [copiedAnnotationId, setCopiedAnnotationId] = useState<string | null>(null);
+  const annotationsSeqRef = useRef(0);
+  const showResolvedAnnotationsRef = useRef(false);
+  showResolvedAnnotationsRef.current = showResolvedAnnotations;
 
   const isQueueDrawerMode = useNarrowViewport(920);
   const isPeekDrawerMode = useNarrowViewport(1120);
@@ -267,6 +297,74 @@ export function ReviewPage() {
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [moreMenuOpen]);
+
+  const loadAnnotations = useCallback(async (includeResolvedOverride?: boolean): Promise<void> => {
+    const seq = ++annotationsSeqRef.current;
+    const startedRoot = getOpenSummary()?.projectRoot;
+    if (!startedRoot) return;
+    const includeResolved = includeResolvedOverride ?? showResolvedAnnotationsRef.current;
+    try {
+      const data = await reviewPeekClient.listAnnotations({ includeResolved });
+      if (!mountedRef.current || seq !== annotationsSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      setAnnotationsAvailable(true);
+      setAnnotations(data.annotations);
+      setAnnotationsOpenCount(data.openCount);
+      setAnnotationsResolvedCount(data.resolvedCount);
+      setAnnotationsHasLegacyNotes(data.hasLegacyNotes);
+      setAnnotationsError(null);
+    } catch (err: unknown) {
+      if (!mountedRef.current || seq !== annotationsSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      if (
+        err instanceof ApiError &&
+        (err.code === "service-unreachable" || err.code === "bridge-unavailable" || err.code === "not-open")
+      ) {
+        setAnnotationsAvailable(false);
+        setAnnotationsError(null);
+        return;
+      }
+      setAnnotationsAvailable(true);
+      setAnnotationsError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const handleToggleAnnotationStatus = useCallback(
+    async (item: RevisionAnnotationItem): Promise<void> => {
+      if (isGlobalReadonly || annotationBusyId !== null) return;
+      const startedRoot = getOpenSummary()?.projectRoot;
+      if (!startedRoot) return;
+      const nextStatus = item.status === "open" ? "resolved" : "open";
+      setAnnotationBusyId(item.id);
+      setAnnotationActionError(null);
+      try {
+        const res = await reviewPeekClient.setAnnotationStatus({
+          annotationId: item.id,
+          status: nextStatus,
+        });
+        if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+        setAnnotationsOpenCount(res.openCount);
+        setAnnotationsResolvedCount(res.resolvedCount);
+        setAnnotationsHasLegacyNotes(res.hasLegacyNotes);
+        setAnnotationsExpanded((prev) => prev ?? true);
+        setAnnotations((prev) => {
+          const updated = prev.some((cur) => cur.id === res.record.id)
+            ? prev.map((cur) => (cur.id === res.record.id ? res.record : cur))
+            : [res.record, ...prev];
+          if (!showResolvedAnnotationsRef.current) {
+            return updated.filter((cur) => cur.status === "open");
+          }
+          return updated;
+        });
+      } catch (err: unknown) {
+        if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+        setAnnotationActionError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (mountedRef.current) {
+          setAnnotationBusyId(null);
+        }
+      }
+    },
+    [isGlobalReadonly, annotationBusyId],
+  );
 
   const loadAll = useCallback(async (preserveSelection = true, silent = false): Promise<void> => {
     const seq = ++loadSeqRef.current;
@@ -409,15 +507,28 @@ export function ReviewPage() {
     setStayOnHandledKey(null);
     setCategoryFilter("all");
     setError(null);
+    annotationsSeqRef.current += 1;
+    setAnnotationsAvailable(false);
+    setAnnotations([]);
+    setAnnotationsOpenCount(0);
+    setAnnotationsResolvedCount(0);
+    setAnnotationsHasLegacyNotes(false);
+    setAnnotationsError(null);
+    setAnnotationActionError(null);
+    setAnnotationBusyId(null);
+    setCopiedAnnotationId(null);
+    setShowResolvedAnnotations(false);
+    setAnnotationsExpanded(null);
     if (projectRoot) {
       loadingRef.current = true;
       setLoading(true);
       void loadAll(false);
+      void loadAnnotations(false);
     } else {
       loadingRef.current = false;
       setLoading(false);
     }
-  }, [projectRoot, loadAll]);
+  }, [projectRoot, loadAll, loadAnnotations]);
 
   useEffect(() => {
     if (getOpenSummary() === null) {
@@ -426,7 +537,8 @@ export function ReviewPage() {
       return;
     }
     void loadAll(false);
-  }, [loadAll]);
+    void loadAnnotations(false);
+  }, [loadAll, loadAnnotations]);
 
   // 窗口切回/重新可见时轻节流静默刷新队列，创作者在外部 AI 推送批次后切回即见最新条目
   useEffect(() => {
@@ -449,30 +561,36 @@ export function ReviewPage() {
     };
   }, [loadAll]);
 
-  // 模块 2D：外部文件变更推送时在非加载/非批处理/非输入批注态静默刷新队列，保留当前选中项。
+  // 模块 2D & 2A：外部文件变更推送时在非加载/非批处理/非输入批注态静默刷新队列与返修工单，保留当前选中项。
   useEffect(() => {
     const onProjectFilesChanged = (rawEvent: Event): void => {
       const detail = (rawEvent as CustomEvent<ProjectFilesChangedEvent | undefined>).detail;
       const openRoot = getOpenSummary()?.projectRoot;
       if (!detail || !openRoot || !detail.projectRoot) return;
       if (normalizeProjectRootForCompare(detail.projectRoot) !== normalizeProjectRootForCompare(openRoot)) return;
-      const relevant = detail.categories.some(
+      const queueRelevant = detail.categories.some(
         (cat) =>
           cat === "review-queue" ||
-          cat === "annotations" ||
           cat === "baseline" ||
           cat === "content" ||
           cat === "config",
       );
-      if (!relevant) return;
+      const annotationsRelevant =
+        detail.categories.includes("annotations") || detail.categories.includes("review-queue");
+      if (!queueRelevant && !annotationsRelevant) return;
       if (loadingRef.current || batchBusyRef.current !== null || isFocusInEditableControl()) return;
-      void loadAll(true, true);
+      if (queueRelevant) {
+        void loadAll(true, true);
+      }
+      if (annotationsRelevant) {
+        void loadAnnotations();
+      }
     };
     window.addEventListener(PROJECT_FILES_CHANGED_EVENT, onProjectFilesChanged);
     return () => {
       window.removeEventListener(PROJECT_FILES_CHANGED_EVENT, onProjectFilesChanged);
     };
-  }, [loadAll]);
+  }, [loadAll, loadAnnotations]);
 
   // 路由深链：?proposal= 或 ?batch= 定位指定条目
   useEffect(() => {
@@ -722,9 +840,25 @@ export function ReviewPage() {
   );
 
   const handleExternalUpdated = useCallback(
-    (action: "kept" | "reverted" | "dismissed" | "annotated", info?: { batchId: string; batchResolved: boolean }) => {
+    (
+      action: "kept" | "reverted" | "dismissed" | "annotated",
+      info?: {
+        batchId: string;
+        batchResolved: boolean;
+        annotation?: RevisionAnnotationItem;
+        reopenedAnnotationIds?: string[];
+      },
+    ) => {
       refreshShellStatus();
       if (action === "annotated") {
+        // 严守回归红线：提交批注只本地增量更新工单列表，绝不额外 refetch /api/review/external/queue
+        if (info?.annotation) {
+          const created = info.annotation;
+          setAnnotationsAvailable(true);
+          setAnnotationsError(null);
+          setAnnotations((prev) => (prev.some((cur) => cur.id === created.id) ? prev : [...prev, created]));
+          setAnnotationsOpenCount((count) => count + 1);
+        }
         return;
       }
       setPeekNonce((n) => n + 1);
@@ -745,8 +879,11 @@ export function ReviewPage() {
         }
       }
       void loadAll(true);
+      if (action === "reverted" && info?.reopenedAnnotationIds && info.reopenedAnnotationIds.length > 0) {
+        void loadAnnotations();
+      }
     },
-    [autoNext, queueTab, filteredList, loadAll],
+    [autoNext, queueTab, filteredList, loadAll, loadAnnotations],
   );
 
   const toggleChecked = useCallback((id: string) => {
@@ -1076,6 +1213,7 @@ export function ReviewPage() {
               setStayOnHandledKey(null);
               if (peekRequest !== null) setPeekNonce((n) => n + 1);
               void loadAll(true);
+              void loadAnnotations();
             }}
             data-testid="review-refresh"
           >
@@ -1166,6 +1304,161 @@ export function ReviewPage() {
           </button>
         </div>
       </div>
+
+      {annotationsAvailable && (
+        <section
+          className="ann-panel"
+          aria-label="待返修工单"
+          data-testid="review-annotations-panel"
+        >
+          {(() => {
+            const isExpanded =
+              annotationsExpanded ?? (annotationsOpenCount > 0 || showResolvedAnnotations || annotationsError !== null);
+            return (
+              <>
+                <div className="ann-panel-bar">
+                  <button
+                    type="button"
+                    className="ext-btn-outlined ann-panel-toggle"
+                    aria-expanded={isExpanded}
+                    onClick={() => setAnnotationsExpanded(!isExpanded)}
+                    data-testid="review-annotations-toggle"
+                  >
+                    {isExpanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+                    <span>待返修工单</span>
+                    <span
+                      className={cn("ann-count-badge", annotationsOpenCount > 0 && "ann-count-badge--active")}
+                      data-testid="review-annotations-open-count"
+                    >
+                      {annotationsOpenCount}
+                    </span>
+                  </button>
+                  <div className="ann-panel-controls">
+                    <button
+                      type="button"
+                      className="ext-btn-outlined"
+                      aria-pressed={showResolvedAnnotations}
+                      onClick={() => {
+                        const next = !showResolvedAnnotations;
+                        setShowResolvedAnnotations(next);
+                        if (next && !isExpanded) setAnnotationsExpanded(true);
+                        void loadAnnotations(next);
+                      }}
+                      data-testid="review-annotations-toggle-resolved"
+                    >
+                      <CheckCircle2 size={12} aria-hidden="true" />
+                      <span>
+                        {showResolvedAnnotations
+                          ? "隐藏已解决"
+                          : annotationsResolvedCount > 0
+                            ? `显示已解决 (${annotationsResolvedCount})`
+                            : "显示已解决"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {isExpanded && (
+                  <div className="ann-panel-body" data-testid="review-annotations-body">
+                    {annotationsError && (
+                      <div className="ann-notice ann-notice--error" data-testid="review-annotations-error" role="alert">
+                        <span>{sanitizeForCreatorView(annotationsError)}</span>
+                      </div>
+                    )}
+                    {annotationActionError && (
+                      <div className="ann-notice ann-notice--error" data-testid="review-annotations-action-error" role="alert">
+                        <span>{sanitizeForCreatorView(annotationActionError)}</span>
+                      </div>
+                    )}
+                    {annotationsHasLegacyNotes && (
+                      <div className="ann-notice ann-notice--legacy" data-testid="review-annotations-legacy-hint">
+                        <span>历史手写批注已保留在「待返修批注.md」文末。</span>
+                      </div>
+                    )}
+                    {annotations.length === 0 ? (
+                      <div className="ann-empty" data-testid="review-annotations-empty">
+                        {showResolvedAnnotations ? "暂无返修工单" : "暂无未解决工单"}
+                      </div>
+                    ) : (
+                      <ul className="ann-list" data-testid="review-annotations-list">
+                        {annotations.map((item) => {
+                          const targetLabel = friendlyObjectLabelFromRelPath(item.relPath);
+                          const fieldLabel = item.fieldLabel ? sanitizeForCreatorView(item.fieldLabel) : "";
+                          const busy = annotationBusyId === item.id;
+                          return (
+                            <li
+                              key={item.id}
+                              className={cn("ann-item", item.status === "resolved" && "ann-item--resolved")}
+                              data-testid={`review-annotation-item-${item.id}`}
+                            >
+                              <div className="ann-item-main">
+                                <span className="ann-id-badge" data-testid={`review-annotation-id-${item.id}`}>
+                                  {item.id}
+                                </span>
+                                <span
+                                  className={cn(
+                                    "ann-status-pill",
+                                    item.status === "open" ? "ann-status-pill--open" : "ann-status-pill--resolved",
+                                  )}
+                                  data-testid={`review-annotation-status-${item.id}`}
+                                >
+                                  {item.status === "open" ? "未解决" : "已解决"}
+                                </span>
+                                <span className="ann-target">
+                                  {fieldLabel ? `${targetLabel} · ${fieldLabel}` : targetLabel}
+                                </span>
+                                <span className="ann-instruction">{sanitizeForCreatorView(item.instruction)}</span>
+                              </div>
+                              <div className="ann-item-actions">
+                                <button
+                                  type="button"
+                                  className="ext-btn-outlined"
+                                  onClick={() => {
+                                    void copyTextSafely(item.clipboardText).then((ok) => {
+                                      if (ok && mountedRef.current) setCopiedAnnotationId(item.id);
+                                    });
+                                  }}
+                                  data-testid={`review-annotation-copy-${item.id}`}
+                                >
+                                  <ClipboardCopy size={12} aria-hidden="true" />
+                                  <span>{copiedAnnotationId === item.id ? "已复制" : "复制返修指令"}</span>
+                                </button>
+                                {item.status === "open" ? (
+                                  <button
+                                    type="button"
+                                    className="ext-btn-outlined ext-btn-outlined--keep"
+                                    disabled={isGlobalReadonly || annotationBusyId !== null}
+                                    onClick={() => void handleToggleAnnotationStatus(item)}
+                                    data-testid={`review-annotation-resolve-${item.id}`}
+                                  >
+                                    <Check size={12} aria-hidden="true" />
+                                    <span>{busy ? "处理中…" : "标为已解决"}</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="ext-btn-outlined"
+                                    disabled={isGlobalReadonly || annotationBusyId !== null}
+                                    onClick={() => void handleToggleAnnotationStatus(item)}
+                                    data-testid={`review-annotation-reopen-${item.id}`}
+                                  >
+                                    <RotateCcw size={12} aria-hidden="true" />
+                                    <span>{busy ? "处理中…" : "重新打开"}</span>
+                                  </button>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </>
+            );
+          })()}
+        </section>
+      )}
 
       <div className="review-shell">
         <div
