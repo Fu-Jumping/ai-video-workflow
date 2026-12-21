@@ -1847,6 +1847,9 @@ export interface Step4KeyframeOverrideForAssemble {
   referenceOrder?: OverrideReferenceSlotForAssemble[];
   syncMode?: string;
   manualPrompt?: string;
+  storedBaseSha256?: string;
+  promptSha256?: string;
+  manualUpdatedAt?: string;
 }
 
 export interface Step5VideoOverrideForAssemble {
@@ -1868,6 +1871,9 @@ export interface Step5VideoOverrideForAssemble {
   referenceOrder?: OverrideReferenceSlotForAssemble[];
   syncMode?: string;
   manualPrompt?: string;
+  storedBaseSha256?: string;
+  promptSha256?: string;
+  manualUpdatedAt?: string;
 }
 
 export function isManualPromptOverrideActive(
@@ -1876,6 +1882,84 @@ export function isManualPromptOverrideActive(
   if (!override || override.manualPrompt === undefined) return false;
   if (override.syncMode === "auto") return false;
   return true;
+}
+
+export interface LockedShotOverrideSummary {
+  shotId: string;
+  lockedKeyframeIds: string[];
+  videoPromptLocked: boolean;
+  skipKeyframes?: boolean;
+  deletedKeyframeIds?: string[];
+}
+
+export interface CollectLockedPromptOverridesOptions {
+  filterShotIds?: ReadonlySet<string>;
+  existingShotIds?: ReadonlySet<string>;
+  includeSkipSummary?: boolean;
+}
+
+/**
+ * 从只读 `.avw/shot-overrides.json` 数据中采集真正处于手工锁定状态的镜头摘要。
+ *
+ * 规则：
+ * - 过滤掉 `skipKeyframes === true` 或位于 `deletedKeyframeIds` 中的已删关键帧；
+ * - 仅把 `isManualPromptOverrideActive(kf)` 为真的帧计入 `lockedKeyframeIds`，
+ *   把 `isManualPromptOverrideActive(entry.video)` 计入 `videoPromptLocked`；
+ * - 默认仅产出存在实际锁定的镜头（`lockedKeyframeIds.length > 0 || videoPromptLocked`），
+ *   仅在显式开启 `includeSkipSummary: true` 时也收录 `skipKeyframes === true` 的镜头；
+ * - 结果按镜头编号稳定排序。
+ */
+export function collectLockedPromptOverrides(
+  overrides: ShotOverridesForAssemble | null | undefined,
+  options?: CollectLockedPromptOverridesOptions
+): LockedShotOverrideSummary[] {
+  if (!overrides || !overrides.shots || typeof overrides.shots !== "object") {
+    return [];
+  }
+  const results: LockedShotOverrideSummary[] = [];
+  for (const [shotId, entry] of Object.entries(overrides.shots)) {
+    if (!shotId || !entry || typeof entry !== "object") continue;
+    if (options?.filterShotIds && !options.filterShotIds.has(shotId)) continue;
+    if (options?.existingShotIds && !options.existingShotIds.has(shotId)) continue;
+
+    const skipKeyframes = entry.skipKeyframes === true;
+    const deletedSet = new Set(
+      (entry.deletedKeyframeIds ?? [])
+        .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+        .map((id) => id.trim())
+    );
+    const lockedKeyframeSet = new Set<string>();
+    if (!skipKeyframes && Array.isArray(entry.keyframes)) {
+      for (const kf of entry.keyframes) {
+        if (!kf || typeof kf !== "object" || typeof kf.id !== "string") continue;
+        const kfId = kf.id.trim();
+        if (!kfId || deletedSet.has(kfId)) continue;
+        if (isManualPromptOverrideActive(kf)) {
+          lockedKeyframeSet.add(kfId);
+        }
+      }
+    }
+    const lockedKeyframeIds = [...lockedKeyframeSet].sort(compareDeterministic);
+    const videoPromptLocked = isManualPromptOverrideActive(entry.video);
+    const includeBySkip = options?.includeSkipSummary === true && skipKeyframes;
+
+    if (lockedKeyframeIds.length === 0 && !videoPromptLocked && !includeBySkip) {
+      continue;
+    }
+
+    const deletedKeyframeIds = [...deletedSet].sort(compareDeterministic);
+    results.push({
+      shotId,
+      lockedKeyframeIds,
+      videoPromptLocked,
+      ...(skipKeyframes ? { skipKeyframes: true } : {}),
+      ...(deletedKeyframeIds.length > 0 ? { deletedKeyframeIds } : {})
+    });
+  }
+
+  return results.sort(
+    (left, right) => shotSortKey(left.shotId) - shotSortKey(right.shotId) || compareDeterministic(left.shotId, right.shotId)
+  );
 }
 
 export interface ShotOverrideEntryForAssemble {
@@ -3417,6 +3501,8 @@ export interface AssembleResult {
   issues: VerificationIssue[];
   /** 写盘失败清单：多文件整理中途失败时逐项报告，失败后可直接重试。dry-run 恒为空。 */
   writeFailures: AssembleWriteFailure[];
+  /** 桌面端 `.avw/shot-overrides.json` 手工锁定提示词镜头摘要（非空时提供，绝不写入 issues）。 */
+  lockedOverrides?: LockedShotOverrideSummary[];
 }
 
 export interface ExecutionPlatformOptions {
@@ -3497,6 +3583,9 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
   const { config } = await readProjectConfig(projectRoot);
   const keyframeMode = effectiveKeyframeMode(config);
   const overrides = await readShotOverridesForAssemble(projectRoot);
+  const lockedOverrides = collectLockedPromptOverrides(overrides, {
+    existingShotIds: new Set(tree.shots.map((shot) => shot.shotId))
+  });
 
   const plans: WritePlan[] = [];
   const blockPlans: Array<{ relPath: string; skeleton: string; specs: BlockSpec[] }> = [];
@@ -3736,7 +3825,8 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
     mode: resolution.mode,
     changes: [...merged.values()].sort((left, right) => compareDeterministic(left.relPath, right.relPath)),
     issues,
-    writeFailures
+    writeFailures,
+    ...(lockedOverrides.length > 0 ? { lockedOverrides } : {})
   };
 }
 
@@ -4043,6 +4133,23 @@ export function renderAssembleSummary(result: AssembleResult): string {
     lines.push("  需要注意 " + String(result.issues.length) + " 条：");
     for (const issue of result.issues) {
       lines.push("  ! [" + issue.code + "] " + issue.message);
+    }
+  }
+  if (result.lockedOverrides && result.lockedOverrides.length > 0) {
+    lines.push(
+      "  提示：以下 " +
+        String(result.lockedOverrides.length) +
+        " 个镜头已在桌面端手工锁定提示词（.avw/shot-overrides.json），上游分镜修改不会自动覆盖锁定文案，如需同步请在桌面端核对合并或解锁："
+    );
+    for (const item of result.lockedOverrides) {
+      const parts: string[] = [];
+      if (item.lockedKeyframeIds.length > 0) {
+        parts.push("关键帧 " + item.lockedKeyframeIds.join("、"));
+      }
+      if (item.videoPromptLocked) {
+        parts.push("视频提示词");
+      }
+      lines.push("  * " + item.shotId + "：" + parts.join("；"));
     }
   }
   return lines.join("\n");

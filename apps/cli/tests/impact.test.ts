@@ -294,4 +294,95 @@ describe("impact analysis", () => {
     expect(rendered).toContain("storyboard-01");
     expect(rendered).not.toContain("undefined");
   });
+
+  test("annotates affected locked desktop overrides in analyzeImpact and analyzeImageNodeImpact without noise", async () => {
+    const projectRoot = await createImpactProject();
+
+    // Without shot-overrides.json, lockedAffectedShots is omitted and output stays unchanged
+    const baseline = await analyzeImpact(projectRoot, "荆轲");
+    expect(baseline.lockedAffectedShots).toBeUndefined();
+    expect(renderImpactResult(baseline)).not.toContain("手工锁定");
+
+    // Lock both shot-001 (affected) and shot-002 (unaffected)
+    await fs.outputFile(
+      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      JSON.stringify(
+        {
+          version: 1,
+          shots: {
+            "shot-001": {
+              keyframes: [{ id: "keyframe-01", syncMode: "manual-locked", manualPrompt: "锁定首帧" }],
+              video: { syncMode: "manual-locked", manualPrompt: "锁定视频" }
+            },
+            "shot-002": {
+              video: { syncMode: "manual-locked", manualPrompt: "未波及镜头" }
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    const impacted = await analyzeImpact(projectRoot, "荆轲");
+    expect(impacted.lockedAffectedShots).toEqual([
+      { shotId: "shot-001", lockedKeyframeIds: ["keyframe-01"], videoPromptLocked: true }
+    ]);
+    const rendered = renderImpactResult(impacted);
+    expect(rendered).toContain("受影响的桌面端手工锁定镜头 (1):");
+    expect(rendered).toContain("shot-001");
+    expect(rendered).toContain("keyframe-01");
+    expect(rendered).toContain("视频提示词");
+    expect(rendered).not.toContain("shot-002");
+    expect(rendered).not.toContain("undefined");
+
+    // Image node impact also reports lockedAffectedShots
+    const state: LibTvState = {
+      version: 1,
+      projectUuid: "mock-project",
+      anchors: [],
+      keyframes: [
+        {
+          groupId: "group-001",
+          shotId: "shot-001",
+          keyframeId: "keyframe-01",
+          sourcePath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
+          prompt: "中文提示词",
+          referenceTokens: [],
+          nodeId: "i-kf-locked",
+          status: "approved"
+        }
+      ],
+      videos: [],
+      updatedAt: new Date().toISOString()
+    };
+    await writeState(projectRoot, state);
+    const imgImpact = await analyzeImageNodeImpact(projectRoot, "i-kf-locked");
+    expect(imgImpact.lockedAffectedShots).toEqual([
+      { shotId: "shot-001", lockedKeyframeIds: ["keyframe-01"], videoPromptLocked: true }
+    ]);
+
+    // skipKeyframes-only and auto-sync overrides do not produce lockedAffectedShots
+    await fs.outputFile(
+      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      JSON.stringify(
+        {
+          version: 1,
+          shots: {
+            "shot-001": {
+              skipKeyframes: true,
+              video: { syncMode: "auto", manualPrompt: "已解锁" }
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    const noLockImpact = await analyzeImpact(projectRoot, "荆轲");
+    expect(noLockImpact.lockedAffectedShots).toBeUndefined();
+    expect(renderImpactResult(noLockImpact)).not.toContain("手工锁定");
+  });
 });

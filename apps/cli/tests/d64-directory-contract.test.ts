@@ -6,7 +6,11 @@ import fs from "fs-extra";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { generatedLocalSurfaceIgnoreBlock } from "../src/lib/agent-workspace.js";
-import { assembleContentTree } from "../src/lib/content-assemble.js";
+import {
+  assembleContentTree,
+  collectLockedPromptOverrides,
+  renderAssembleSummary
+} from "../src/lib/content-assemble.js";
 import { parseStoryboardDocument } from "../src/lib/content-tree.js";
 import { createProject } from "../src/lib/init.js";
 import { buildKeyframeRefs, buildVideoRefs, discoverAnchorAssets } from "../src/lib/libtv/assets.js";
@@ -973,5 +977,129 @@ describe("D64 directory contract", () => {
     expect(kfNode.subpath).toBe("#shot-001-keyframe-01");
     expect(vidNode.file).not.toContain("#");
     expect(vidNode.subpath).toBe("#shot-001");
+  });
+
+  test("collectLockedPromptOverrides & assembleContentTree report locked desktop overrides without polluting issues", async () => {
+    expect(collectLockedPromptOverrides(null)).toEqual([]);
+    expect(
+      collectLockedPromptOverrides({
+        version: 1,
+        shots: {
+          "shot-010": {
+            video: { syncMode: "manual-locked", manualPrompt: "第十镜锁定视频词" }
+          },
+          "shot-002": {
+            skipKeyframes: true,
+            keyframes: [{ id: "keyframe-01", syncMode: "manual-locked", manualPrompt: "被跳过的锁定帧" }]
+          },
+          "shot-007a": {
+            deletedKeyframeIds: ["keyframe-02"],
+            keyframes: [
+              { id: "keyframe-01", syncMode: "auto", manualPrompt: "自动同步不算锁定" },
+              { id: "keyframe-02", syncMode: "manual-locked", manualPrompt: "已删除帧不算锁定" },
+              { id: "keyframe-03", manualPrompt: "省略 syncMode 的兼容锁定" }
+            ]
+          },
+          "shot-001": {
+            keyframes: [{ id: "keyframe-01", syncMode: "manual-locked", manualPrompt: "第一镜锁定关键帧" }],
+            video: { syncMode: "auto", manualPrompt: "视频已解锁" }
+          }
+        }
+      })
+    ).toEqual([
+      { shotId: "shot-001", lockedKeyframeIds: ["keyframe-01"], videoPromptLocked: false },
+      {
+        shotId: "shot-007a",
+        lockedKeyframeIds: ["keyframe-03"],
+        videoPromptLocked: false,
+        deletedKeyframeIds: ["keyframe-02"]
+      },
+      { shotId: "shot-010", lockedKeyframeIds: [], videoPromptLocked: true }
+    ]);
+
+    const withSkip = collectLockedPromptOverrides(
+      { version: 1, shots: { "shot-002": { skipKeyframes: true } } },
+      { includeSkipSummary: true }
+    );
+    expect(withSkip).toEqual([
+      { shotId: "shot-002", lockedKeyframeIds: [], videoPromptLocked: false, skipKeyframes: true }
+    ]);
+
+    const projectRoot = await seedD64Project({ name: "d64-locked-visibility" });
+    const cleanAssemble = await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    expect(cleanAssemble.ok).toBe(true);
+    expect(cleanAssemble.issues).toEqual([]);
+    expect(cleanAssemble.lockedOverrides).toBeUndefined();
+    expect(renderAssembleSummary(cleanAssemble)).not.toContain("手工锁定");
+
+    const overridesPath = path.join(projectRoot, ".avw", "shot-overrides.json");
+    await fs.outputFile(
+      overridesPath,
+      JSON.stringify(
+        {
+          version: 1,
+          updatedAt: "2026-12-21T00:00:00.000Z",
+          shots: {
+            "shot-001": {
+              deletedKeyframeIds: ["keyframe-02"],
+              keyframes: [
+                {
+                  id: "keyframe-01",
+                  syncMode: "manual-locked",
+                  manualPrompt: "手工锁定关键帧提示词",
+                  storedBaseSha256: "a".repeat(64),
+                  promptSha256: "b".repeat(64),
+                  manualUpdatedAt: "2026-12-21T00:00:00.000Z"
+                },
+                {
+                  id: "keyframe-02",
+                  syncMode: "manual-locked",
+                  manualPrompt: "已删除帧"
+                }
+              ],
+              video: {
+                syncMode: "manual-locked",
+                manualPrompt: "手工锁定视频提示词，无配乐、无字幕。"
+              }
+            },
+            "shot-999": {
+              video: { syncMode: "manual-locked", manualPrompt: "不存在的孤儿镜头" }
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    const lockedAssemble = await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    expect(lockedAssemble.ok).toBe(true);
+    expect(lockedAssemble.issues).toEqual([]);
+    expect(lockedAssemble.lockedOverrides).toEqual([
+      {
+        shotId: "shot-001",
+        lockedKeyframeIds: ["keyframe-01"],
+        videoPromptLocked: true,
+        deletedKeyframeIds: ["keyframe-02"]
+      }
+    ]);
+    const summary = renderAssembleSummary(lockedAssemble);
+    expect(summary).toContain("手工锁定");
+    expect(summary).toContain("shot-001");
+    expect(summary).toContain("keyframe-01");
+    expect(summary).toContain("视频提示词");
+    expect(summary).not.toContain("shot-999");
+
+    // Only skipKeyframes: true does not trigger lockedOverrides noise
+    await fs.outputFile(
+      overridesPath,
+      JSON.stringify({ version: 1, shots: { "shot-001": { skipKeyframes: true } } }, null, 2),
+      "utf8"
+    );
+    const skippedAssemble = await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    expect(skippedAssemble.ok).toBe(true);
+    expect(skippedAssemble.lockedOverrides).toBeUndefined();
+    expect(renderAssembleSummary(skippedAssemble)).not.toContain("手工锁定");
   });
 });

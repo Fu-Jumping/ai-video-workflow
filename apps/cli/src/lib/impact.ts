@@ -2,6 +2,11 @@ import fs from "fs-extra";
 import path from "node:path";
 
 import { CONTENT_ROOT_DIRECTORY, WORKFLOW_STEPS } from "./constants.js";
+import {
+  collectLockedPromptOverrides,
+  readShotOverridesForAssemble,
+  type LockedShotOverrideSummary
+} from "./content-assemble.js";
 import { buildContentTree, hasMigrationSnapshot, resolveContentMode } from "./content-tree.js";
 import { extractReferenceAssets } from "./reference-assets.js";
 import { parseSettingDocument } from "./setting-models.js";
@@ -33,6 +38,7 @@ export interface ImpactResult {
   reviewCandidates: ImpactFileHit[];
   affectedShots: string[];
   notes: string[];
+  lockedAffectedShots?: LockedShotOverrideSummary[];
 }
 
 const stepByDirectory = new Map<string, { step: number; label: string }>();
@@ -437,12 +443,22 @@ export async function analyzeImpact(projectRoot: string, keyword: string): Promi
     "这是文本/结构辅助，不等同于完整语义影响分析；仍需按影响面排查手册人工复核色彩、动作、视线、母题等语义影响。"
   ];
 
+  const sortedAffectedShots = [...affectedShots].sort();
+  let lockedAffectedShots: LockedShotOverrideSummary[] = [];
+  if (sortedAffectedShots.length > 0) {
+    const overrides = await readShotOverridesForAssemble(projectRoot);
+    lockedAffectedShots = collectLockedPromptOverrides(overrides, {
+      filterShotIds: affectedShots
+    });
+  }
+
   return {
     keyword: trimmed,
     matches: [...matches.values()].sort((left, right) => left.step - right.step || left.relPath.localeCompare(right.relPath)),
     reviewCandidates: reviewHits,
-    affectedShots: [...affectedShots].sort(),
-    notes
+    affectedShots: sortedAffectedShots,
+    notes,
+    ...(lockedAffectedShots.length > 0 ? { lockedAffectedShots } : {})
   };
 }
 
@@ -508,12 +524,22 @@ export async function analyzeImageNodeImpact(projectRoot: string, imageNode: str
     })
     .sort((left, right) => left.step - right.step || left.relPath.localeCompare(right.relPath));
 
+  const sortedAffectedShots = [...affectedShots].sort();
+  let lockedAffectedShots: LockedShotOverrideSummary[] = [];
+  if (sortedAffectedShots.length > 0) {
+    const overrides = await readShotOverridesForAssemble(projectRoot);
+    lockedAffectedShots = collectLockedPromptOverrides(overrides, {
+      filterShotIds: affectedShots
+    });
+  }
+
   return {
     keyword: `image:${imageNode}`,
     matches: [],
     reviewCandidates: reviewHits,
-    affectedShots: [...affectedShots].sort(),
-    notes
+    affectedShots: sortedAffectedShots,
+    notes,
+    ...(lockedAffectedShots.length > 0 ? { lockedAffectedShots } : {})
   };
 }
 
@@ -549,6 +575,20 @@ export function renderImpactResult(result: ImpactResult): string {
   lines.push("");
   for (const note of result.notes) {
     lines.push(`Note: ${note}`);
+  }
+  if (result.lockedAffectedShots && result.lockedAffectedShots.length > 0) {
+    lines.push("");
+    lines.push(`受影响的桌面端手工锁定镜头 (${result.lockedAffectedShots.length}):`);
+    for (const item of result.lockedAffectedShots) {
+      const parts: string[] = [];
+      if (item.lockedKeyframeIds.length > 0) {
+        parts.push(`关键帧 ${item.lockedKeyframeIds.join("、")}`);
+      }
+      if (item.videoPromptLocked) {
+        parts.push("视频提示词");
+      }
+      lines.push(`- ${item.shotId}: ${parts.join("；")}（桌面端已手工锁定，上游分镜修改不会自动覆盖锁定文案，请在桌面端核对合并或解锁）`);
+    }
   }
   return lines.join("\n");
 }

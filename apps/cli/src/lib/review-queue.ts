@@ -4,8 +4,12 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { SETTING_CATEGORY_DIR_NAMES, researchStepEnabled } from "./constants.js";
-import { assembleContentTree } from "./content-assemble.js";
+import { CONTENT_ROOT_DIRECTORY, SETTING_CATEGORY_DIR_NAMES, researchStepEnabled } from "./constants.js";
+import {
+  assembleContentTree,
+  collectLockedPromptOverrides,
+  readShotOverridesForAssemble
+} from "./content-assemble.js";
 import { checkProjectFreshness } from "./doctor.js";
 import { assertNoSymlinkInsideRoot, compareCodePoints } from "./fs-utils.js";
 import { readProjectConfig } from "./project-config.js";
@@ -94,6 +98,14 @@ export interface ExternalReviewFileEntry {
   resolvedAt?: string;
 }
 
+export interface LockedOverrideConflictItem {
+  shotId: string;
+  relPaths: string[];
+  lockedKeyframeIds: string[];
+  videoPromptLocked: boolean;
+  reason: string;
+}
+
 export interface ExternalReviewBatchChecks {
   verifyIssueCount: number;
   verifyIssues: Array<{ code: string; message: string; path?: string }>;
@@ -101,6 +113,8 @@ export interface ExternalReviewBatchChecks {
   lintWarnings: Array<{ code: string; message: string; path?: string }>;
   staleCount: number;
   staleItems: Array<{ relPath: string; reason: string }>;
+  lockedOverrideConflictCount?: number;
+  lockedOverrideConflicts?: LockedOverrideConflictItem[];
 }
 
 export interface ExternalReviewBatch {
@@ -243,6 +257,105 @@ export function isReviewQueueError(error: unknown): error is ReviewQueueError {
 
 function normalizePosix(value: string): string {
   return value.replace(/\\/gu, "/").replace(/\/+/gu, "/").replace(/^\.\//u, "");
+}
+
+const TRACKED_SHOT_DIR_RE = /^(?:镜头|shot)[-_ ]?(\d{1,4})([a-z])?(?:[_-].*)?$/iu;
+const TRACKED_SHOT_FILE_RE = /^(?:00_)?(?:镜头|shot)[-_ ]?(\d{1,4})([a-z])?(?:[_-].*)?$/iu;
+
+/**
+ * 从受追踪的 `03_分镜与镜头/` 相对路径提取标准镜头编号（如 `shot-001`、`shot-007a`）。
+ *
+ * 同时覆盖：
+ * - 四级内容树目录：`03_分镜与镜头/场-001/镜头组-001/镜头-001_短标题/分镜-01.md`、`00_镜头-001.md`
+ * - 单文件镜头：`03_分镜与镜头/场-001/镜头组-001/镜头-001_短标题.md`、`03_分镜与镜头/镜头组-001/镜头-001.md`
+ * 场总览、镜头组总览、顶层总表及非 `03_分镜与镜头/` 路径一律返回 `undefined`。
+ */
+export function extractShotIdFromTrackedRelPath(relPath: string): string | undefined {
+  const withoutAnchor = relPath.includes("#") ? relPath.slice(0, relPath.indexOf("#")) : relPath;
+  const norm = normalizePosix(withoutAnchor.trim());
+  const segments = norm.split("/").filter((seg) => seg.length > 0);
+  if (segments.length < 2 || segments[0] !== CONTENT_ROOT_DIRECTORY) {
+    return undefined;
+  }
+
+  const leaf = segments[segments.length - 1] ?? "";
+  if (!isMarkdownFileName(leaf)) {
+    return undefined;
+  }
+
+  for (let idx = 1; idx < segments.length - 1; idx += 1) {
+    const matched = segments[idx]!.match(TRACKED_SHOT_DIR_RE);
+    if (matched?.[1]) {
+      const num = String(Number.parseInt(matched[1], 10)).padStart(3, "0");
+      const suffix = (matched[2] ?? "").toLowerCase();
+      return `shot-${num}${suffix}`;
+    }
+  }
+
+  const leafBase = leaf.replace(/\.md$/iu, "");
+  const leafMatched = leafBase.match(TRACKED_SHOT_FILE_RE);
+  if (leafMatched?.[1]) {
+    const num = String(Number.parseInt(leafMatched[1], 10)).padStart(3, "0");
+    const suffix = (leafMatched[2] ?? "").toLowerCase();
+    return `shot-${num}${suffix}`;
+  }
+  return undefined;
+}
+
+async function detectLockedOverrideConflictsForFiles(
+  projectRoot: string,
+  files: readonly ExternalReviewFileEntry[]
+): Promise<LockedOverrideConflictItem[]> {
+  const relPathsByShotId = new Map<string, Set<string>>();
+  for (const file of files) {
+    const shotId = extractShotIdFromTrackedRelPath(file.relPath);
+    if (!shotId) continue;
+    const set = relPathsByShotId.get(shotId) ?? new Set<string>();
+    set.add(file.relPath);
+    relPathsByShotId.set(shotId, set);
+  }
+  if (relPathsByShotId.size === 0) {
+    return [];
+  }
+
+  const overrides = await readShotOverridesForAssemble(projectRoot);
+  const lockedSummaries = collectLockedPromptOverrides(overrides, {
+    filterShotIds: new Set(relPathsByShotId.keys())
+  });
+  if (lockedSummaries.length === 0) {
+    return [];
+  }
+
+  return lockedSummaries.map((item) => {
+    const parts: string[] = [];
+    if (item.lockedKeyframeIds.length > 0) {
+      parts.push(`关键帧（${item.lockedKeyframeIds.join("、")}）`);
+    }
+    if (item.videoPromptLocked) {
+      parts.push("视频提示词");
+    }
+    return {
+      shotId: item.shotId,
+      relPaths: [...(relPathsByShotId.get(item.shotId) ?? [])].sort(),
+      lockedKeyframeIds: item.lockedKeyframeIds,
+      videoPromptLocked: item.videoPromptLocked,
+      reason: `该镜头的${parts.join("和")}已在桌面端手工锁定，本次分镜改动不会自动覆盖锁定文案，请在桌面端核对合并或解锁。`
+    };
+  });
+}
+
+function attachLockedOverrideConflicts(
+  checks: ExternalReviewBatchChecks,
+  conflicts: LockedOverrideConflictItem[]
+): ExternalReviewBatchChecks {
+  if (conflicts.length === 0) {
+    return checks;
+  }
+  return {
+    ...checks,
+    lockedOverrideConflictCount: conflicts.length,
+    lockedOverrideConflicts: conflicts
+  };
 }
 
 function normalizeCompare(target: string): string {
@@ -1656,6 +1769,8 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
 
   return withReviewFileLock(projectRoot, { createAvwIfMissing: true }, async () => {
     const files = await diffAgainstReviewBaselineUnlocked(projectRoot);
+    const lockedConflicts = await detectLockedOverrideConflictsForFiles(projectRoot, files);
+    const batchChecks = attachLockedOverrideConflicts(checks, lockedConflicts);
     const now = new Date().toISOString();
     const batchId = generateBatchId();
     const explicitGroupNote = options.groupNote?.trim();
@@ -1669,7 +1784,7 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
       title: normalizedTitle,
       summary: normalizedSummary,
       ...(explicitGroupNote ? { groupNote: explicitGroupNote } : {}),
-      checks,
+      checks: batchChecks,
       files: files.map((file) => {
         const mergedGroupNote = [explicitGroupNote, file.groupNote?.trim()].filter(Boolean).join("；");
         return {
@@ -1812,7 +1927,13 @@ export async function detectUnpushedChanges(
 
   // 只读慢检查在锁外执行，避免长时间占用跨进程锁
   const includeChecks = options?.includeChecks ?? true;
-  const checks = includeChecks ? await runProjectChecks(resolvedRoot) : EMPTY_BATCH_CHECKS;
+  const baseChecks = includeChecks ? await runProjectChecks(resolvedRoot) : EMPTY_BATCH_CHECKS;
+  const checks = includeChecks
+    ? attachLockedOverrideConflicts(
+        baseChecks,
+        await detectLockedOverrideConflictsForFiles(resolvedRoot, unpushedFiles)
+      )
+    : baseChecks;
   return {
     schemaVersion: 1,
     batchId: UNPUSHED_BATCH_ID,

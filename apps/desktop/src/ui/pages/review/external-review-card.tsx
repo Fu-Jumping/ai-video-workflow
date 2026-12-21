@@ -67,6 +67,29 @@ function changeTypeLabel(changeType: ExternalReviewFileEntry["changeType"]): { t
   return { text: "修订", cls: "op-badge op-badge--reorder" };
 }
 
+function formatLockedShotLabel(shotId: string): string {
+  const matched = shotId.match(/^shot-0*(\d+)([a-z]?)$/iu);
+  if (matched?.[1]) {
+    return `第 ${Number(matched[1])}${(matched[2] ?? "").toLowerCase()} 镜`;
+  }
+  return sanitizeForCreatorView(shotId);
+}
+
+function formatLockedPartsLabel(lockedKeyframeIds: string[], videoPromptLocked: boolean): string {
+  const parts: string[] = [];
+  if (lockedKeyframeIds.length > 0) {
+    const kfNums = lockedKeyframeIds.map((id) => {
+      const matched = id.match(/^keyframe-0*(\d+)([a-z]?)$/iu);
+      return matched?.[1] ? `${Number(matched[1])}${(matched[2] ?? "").toLowerCase()}` : sanitizeForCreatorView(id);
+    });
+    parts.push(`关键帧 ${kfNums.join("、")}`);
+  }
+  if (videoPromptLocked) {
+    parts.push("视频");
+  }
+  return parts.join("、") || "提示词";
+}
+
 function formatExternalReviewActionError(
   err: unknown,
   relPaths?: string[],
@@ -140,7 +163,7 @@ export function ExternalReviewCard({
   const globalWriteMode = useWriteMode();
   const isGlobalReadonly = writeModeReadOnly || globalWriteMode === "readonly";
   const effectiveReadOnly = readOnly || isGlobalReadonly;
-  const [expandedCheck, setExpandedCheck] = useState<"verify" | "lint" | "freshness" | null>(null);
+  const [expandedCheck, setExpandedCheck] = useState<"verify" | "lint" | "freshness" | "locked" | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [opError, setOpError] = useState<{ title: string; message: string; code?: string; relPaths?: string[] } | null>(null);
   const [opNotice, setOpNotice] = useState<string | null>(null);
@@ -419,6 +442,8 @@ export function ExternalReviewCard({
 
   const primaryRelPath = batch.files[0]?.relPath;
   const primaryPeekTarget = primaryRelPath ? guessPeekTargetFromRelPath(primaryRelPath) : "doc:core";
+  const lockedConflictCount = batch.checks.lockedOverrideConflictCount ?? 0;
+  const lockedConflicts = batch.checks.lockedOverrideConflicts ?? [];
 
   return (
     <>
@@ -469,10 +494,15 @@ export function ExternalReviewCard({
               <button
                 type="button"
                 className={`ext-check-pill ${batch.checks.verifyIssueCount === 0 ? "ext-check-pill--ok" : "ext-check-pill--danger"}`}
+                aria-expanded={expandedCheck === "verify"}
                 onClick={() => setExpandedCheck((prev) => (prev === "verify" ? null : "verify"))}
                 data-testid="external-check-verify"
               >
-                {batch.checks.verifyIssueCount === 0 ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+                {batch.checks.verifyIssueCount === 0 ? (
+                  <CheckCircle2 size={13} aria-hidden="true" />
+                ) : (
+                  <AlertTriangle size={13} aria-hidden="true" />
+                )}
                 <span>
                   {batch.checks.verifyIssueCount === 0
                     ? "结构正常"
@@ -482,10 +512,15 @@ export function ExternalReviewCard({
               <button
                 type="button"
                 className={`ext-check-pill ${batch.checks.lintWarningCount === 0 ? "ext-check-pill--ok" : "ext-check-pill--warn"}`}
+                aria-expanded={expandedCheck === "lint"}
                 onClick={() => setExpandedCheck((prev) => (prev === "lint" ? null : "lint"))}
                 data-testid="external-check-lint"
               >
-                {batch.checks.lintWarningCount === 0 ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+                {batch.checks.lintWarningCount === 0 ? (
+                  <CheckCircle2 size={13} aria-hidden="true" />
+                ) : (
+                  <AlertTriangle size={13} aria-hidden="true" />
+                )}
                 <span>
                   {batch.checks.lintWarningCount === 0
                     ? "提示词正常"
@@ -495,16 +530,33 @@ export function ExternalReviewCard({
               <button
                 type="button"
                 className={`ext-check-pill ${batch.checks.staleCount === 0 ? "ext-check-pill--ok" : "ext-check-pill--warn"}`}
+                aria-expanded={expandedCheck === "freshness"}
                 onClick={() => setExpandedCheck((prev) => (prev === "freshness" ? null : "freshness"))}
                 data-testid="external-check-freshness"
               >
-                {batch.checks.staleCount === 0 ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+                {batch.checks.staleCount === 0 ? (
+                  <CheckCircle2 size={13} aria-hidden="true" />
+                ) : (
+                  <AlertTriangle size={13} aria-hidden="true" />
+                )}
                 <span>
                   {batch.checks.staleCount === 0
                     ? "已同步"
                     : `待同步 ${batch.checks.staleCount}`}
                 </span>
               </button>
+              {lockedConflictCount > 0 && (
+                <button
+                  type="button"
+                  className="ext-check-pill ext-check-pill--warn"
+                  aria-expanded={expandedCheck === "locked"}
+                  onClick={() => setExpandedCheck((prev) => (prev === "locked" ? null : "locked"))}
+                  data-testid="external-check-locked"
+                >
+                  <AlertTriangle size={13} aria-hidden="true" />
+                  <span>{`锁定冲突 ${lockedConflictCount}`}</span>
+                </button>
+              )}
             </div>
 
             {expandedCheck === "verify" && (
@@ -543,6 +595,19 @@ export function ExternalReviewCard({
                   batch.checks.staleItems.map((item, idx) => (
                     <span key={`${item.relPath}-${idx}`}>
                       · {friendlyObjectLabelFromRelPath(item.relPath)}：{sanitizeForCreatorView(item.reason)}
+                    </span>
+                  ))
+                )}
+              </div>
+            )}
+            {expandedCheck === "locked" && lockedConflictCount > 0 && (
+              <div className="ext-check-details" data-testid="external-check-details-locked">
+                {lockedConflicts.length === 0 ? (
+                  <span>本批改动涉及已在桌面端手工锁定的镜头提示词，请前往提示词工作台核对合并或解锁。</span>
+                ) : (
+                  lockedConflicts.map((item, idx) => (
+                    <span key={`${item.shotId}-${idx}`}>
+                      · {formatLockedShotLabel(item.shotId)}（{formatLockedPartsLabel(item.lockedKeyframeIds, item.videoPromptLocked)}）已在桌面端手工锁定，本次分镜改动不会自动覆盖发片词，请前往提示词工作台核对合并或解锁
                     </span>
                   ))
                 )}

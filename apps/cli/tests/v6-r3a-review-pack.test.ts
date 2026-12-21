@@ -18,6 +18,8 @@ import {
   detectUnpushedChanges,
   diffAgainstReviewBaseline,
   diffMarkdownFields,
+  extractShotIdFromTrackedRelPath,
+  initOrReadReviewBaseline,
   listExternalReviewBatches,
   listTrackedFormalFiles,
   MAX_REVIEW_TEXT_BYTES,
@@ -143,8 +145,10 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
     const handoffDoc = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"), "utf8");
     expect(agentsMd).toContain("review push");
     expect(agentsMd).toContain("待返修批注.md");
+    expect(agentsMd).toContain(".avw/shot-overrides.json");
     expect(handoffDoc).toContain("review push");
     expect(handoffDoc).toContain("待返修批注.md");
+    expect(handoffDoc).toContain(".avw/shot-overrides.json");
 
     const mcpCtx = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
     const mcpPrompts = buildMcpPrompts();
@@ -360,5 +364,121 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
     const reverted = await revertReviewFiles(projectRoot, { batchId: UNPUSHED_BATCH_ID, relPaths: [coreRel] });
     expect(reverted.revertedRelPaths).toEqual([coreRel]);
     expect(await detectUnpushedChanges(projectRoot, { includeChecks: false })).toBeNull();
+  });
+
+  test("F-P1-03(source): Pack 双层技能、工作区入口与 MCP 契约同步推审与锁定规则（纯源码）", async () => {
+    const projectRoot = await makeProject("fp103-source", "script");
+    const longform = await fs.readFile(path.join(repoRoot, "packs", "official-ai-video", "skills-longform", "film-workflow.md"), "utf8");
+    const skill = await fs.readFile(path.join(repoRoot, "packs", "official-ai-video", "skills", "film-workflow", "SKILL.md"), "utf8");
+    expect(longform).toContain("严禁改稿后再建基线");
+    expect(longform).toContain("待返修批注.md");
+    expect(longform).toContain(".avw/shot-overrides.json");
+    expect(skill).toContain("严禁改稿后才初始化");
+    expect(skill).toContain("review_push");
+    expect(skill).toContain(".avw/shot-overrides.json");
+
+    const agentsMd = await fs.readFile(path.join(projectRoot, "AGENTS.md"), "utf8");
+    const handoffDoc = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"), "utf8");
+    expect(agentsMd).toContain("review push");
+    expect(agentsMd).toContain("待返修批注.md");
+    expect(agentsMd).toContain(".avw/shot-overrides.json");
+    expect(handoffDoc).toContain("review push");
+    expect(handoffDoc).toContain("待返修批注.md");
+    expect(handoffDoc).toContain(".avw/shot-overrides.json");
+
+    const mcpCtx = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
+    const mcpPrompts = buildMcpPrompts();
+    const mcpResources = buildMcpResources(mcpCtx);
+    expect(mcpCtx.editBoundaries.review).toContain("review_push");
+    expect(JSON.stringify(mcpPrompts)).toContain("待返修批注.md");
+    expect(JSON.stringify(mcpResources)).toContain("review_push");
+  });
+
+  test("模块 B：extractShotIdFromTrackedRelPath 与 push/unpushed 精准检出手工锁定冲突", async () => {
+    expect(extractShotIdFromTrackedRelPath("03_分镜与镜头/场-001_晨光早市/镜头组-001_开摊/镜头-001_推门见光/分镜-01.md")).toBe("shot-001");
+    expect(extractShotIdFromTrackedRelPath("03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md")).toBe("shot-001");
+    expect(extractShotIdFromTrackedRelPath("03_分镜与镜头/场-001/镜头组-001/镜头-007a_插入/分镜-02.md")).toBe("shot-007a");
+    expect(extractShotIdFromTrackedRelPath("03_分镜与镜头/场-001/镜头组-001/镜头-002_独白.md")).toBe("shot-002");
+    expect(extractShotIdFromTrackedRelPath("03_分镜与镜头/镜头组-001/镜头-003.md")).toBe("shot-003");
+    expect(extractShotIdFromTrackedRelPath("03_分镜与镜头/00_镜头总表.md")).toBeUndefined();
+    expect(extractShotIdFromTrackedRelPath("03_分镜与镜头/场-001/00_场总览.md")).toBeUndefined();
+    expect(extractShotIdFromTrackedRelPath("03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md")).toBeUndefined();
+    expect(extractShotIdFromTrackedRelPath("01_概念策划/剧本.md")).toBeUndefined();
+    expect(extractShotIdFromTrackedRelPath("02_世界设定/角色/镜头-001/00_镜头-001.md")).toBeUndefined();
+
+    const projectRoot = await makeProject("locked-conflicts", "script");
+    const shot1Dir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001_开场");
+    const shot2Dir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-002_过场");
+    await fs.ensureDir(shot1Dir);
+    await fs.ensureDir(shot2Dir);
+    await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"), "# 场-001\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
+    await fs.writeFile(path.join(shot1Dir, "00_镜头-001.md"), "# 镜头 001\n\n- 观看顺序：1\n- 目标时长：10秒\n", "utf8");
+    await fs.writeFile(path.join(shot1Dir, "分镜-01.md"), "# 分镜-01\n\n初始画面。\n", "utf8");
+    await fs.writeFile(path.join(shot2Dir, "00_镜头-002.md"), "# 镜头 002\n\n- 观看顺序：2\n- 目标时长：10秒\n", "utf8");
+    await fs.writeFile(path.join(shot2Dir, "分镜-01.md"), "# 分镜-01\n\n第二镜初始画面。\n", "utf8");
+
+    await initOrReadReviewBaseline(projectRoot, { force: true });
+
+    await fs.outputFile(
+      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      JSON.stringify(
+        {
+          version: 1,
+          shots: {
+            "shot-001": {
+              keyframes: [{ id: "keyframe-01", syncMode: "manual-locked", manualPrompt: "手工锁定首帧" }],
+              video: { syncMode: "manual-locked", manualPrompt: "手工锁定视频" }
+            },
+            "shot-002": {
+              skipKeyframes: true
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    // 仅改动 skipKeyframes 的镜头不产生锁定冲突
+    await fs.writeFile(path.join(shot2Dir, "分镜-01.md"), "# 分镜-01\n\n第二镜更新画面。\n", "utf8");
+    const unpushedNoConflict = await detectUnpushedChanges(projectRoot, { includeChecks: true });
+    expect(unpushedNoConflict?.checks.lockedOverrideConflictCount).toBeUndefined();
+    expect(unpushedNoConflict?.checks.lockedOverrideConflicts).toBeUndefined();
+
+    // 改动手工锁定的镜头在 detectUnpushedChanges(includeChecks:true) 与 pushReviewBatch 均报出锁定冲突
+    await fs.writeFile(path.join(shot1Dir, "分镜-01.md"), "# 分镜-01\n\n第一镜外部 AI 改稿。\n", "utf8");
+    const unpushedWithConflict = await detectUnpushedChanges(projectRoot, { includeChecks: true });
+    expect(unpushedWithConflict?.checks.lockedOverrideConflictCount).toBe(1);
+    expect(unpushedWithConflict?.checks.lockedOverrideConflicts).toEqual([
+      expect.objectContaining({
+        shotId: "shot-001",
+        relPaths: ["03_分镜与镜头/场-001/镜头组-001/镜头-001_开场/分镜-01.md"],
+        lockedKeyframeIds: ["keyframe-01"],
+        videoPromptLocked: true
+      })
+    ]);
+
+    // includeChecks: false 严格保持 6 键 EMPTY_BATCH_CHECKS
+    const fastUnpushed = await detectUnpushedChanges(projectRoot, { includeChecks: false });
+    expect(fastUnpushed?.checks).toEqual({
+      verifyIssueCount: 0,
+      verifyIssues: [],
+      lintWarningCount: 0,
+      lintWarnings: [],
+      staleCount: 0,
+      staleItems: []
+    });
+
+    const pushed = await pushReviewBatch({
+      projectRoot,
+      title: "更新第一镜与第二镜分镜",
+      summary: "验证锁定冲突只报第一镜"
+    });
+    expect(pushed.batch.checks.lockedOverrideConflictCount).toBe(1);
+    expect(pushed.batch.checks.lockedOverrideConflicts).toHaveLength(1);
+    expect(pushed.batch.checks.lockedOverrideConflicts?.[0]?.shotId).toBe("shot-001");
+    expect(pushed.batch.checks.lockedOverrideConflicts?.[0]?.reason).toContain("手工锁定");
   });
 });

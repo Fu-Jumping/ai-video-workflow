@@ -461,4 +461,62 @@ describe("Batch 3 Line 3B · ReviewPage & ExternalReviewCard 回归", () => {
     });
     await waitFor(() => expect(api.calls("GET", "/api/review/queue")).toBe(2));
   });
+
+  it("模块 B：ExternalReviewCard 在存在锁定冲突时渲染第 4 枚黄色胶囊并可展开大白话明细，无冲突时不显示", async () => {
+    const user = userEvent.setup();
+
+    // 1. 无锁定冲突（老批次字段缺失）保持 3 枚胶囊不变
+    const cleanBatch = makeBatch();
+    const { rerender } = render(<ExternalReviewCard batch={cleanBatch} />);
+    expect(screen.queryByTestId("external-check-locked")).not.toBeInTheDocument();
+    expect(screen.getByTestId("external-checks-bar").querySelectorAll("button")).toHaveLength(3);
+
+    // 2. 存在锁定冲突时渲染第 4 枚黄色胶囊「锁定冲突 2」
+    const conflictBatch = makeBatch({
+      batchId: "batch-locked-001",
+      checks: {
+        verifyIssueCount: 0,
+        verifyIssues: [],
+        lintWarningCount: 0,
+        lintWarnings: [],
+        staleCount: 0,
+        staleItems: [],
+        lockedOverrideConflictCount: 2,
+        lockedOverrideConflicts: [
+          {
+            shotId: "shot-001",
+            relPaths: ["03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"],
+            lockedKeyframeIds: ["keyframe-01", "keyframe-02"],
+            videoPromptLocked: true,
+            reason: "该镜头已在桌面端手工锁定",
+          },
+          {
+            shotId: "shot-003a",
+            relPaths: ["03_分镜与镜头/场-001/镜头组-001/镜头-003a/分镜-01.md"],
+            lockedKeyframeIds: [],
+            videoPromptLocked: true,
+            reason: "该镜头视频提示词已在桌面端手工锁定",
+          },
+        ],
+      },
+    });
+    rerender(<ExternalReviewCard batch={conflictBatch} />);
+    const lockedPill = screen.getByTestId("external-check-locked");
+    expect(lockedPill).toHaveClass("ext-check-pill--warn");
+    expect(lockedPill).toHaveTextContent("锁定冲突 2");
+    expect(screen.getByTestId("external-checks-bar").querySelectorAll("button")).toHaveLength(4);
+
+    // 点击展开大白话明细
+    await user.click(lockedPill);
+    const details = screen.getByTestId("external-check-details-locked");
+    expect(details).toHaveTextContent("第 1 镜（关键帧 1、2、视频）");
+    expect(details).toHaveTextContent("第 3a 镜（视频）");
+    expect(details).toHaveTextContent("提示词工作台");
+    expect(details).not.toHaveTextContent("shot-001");
+    expect(details).not.toHaveTextContent("keyframe-01");
+
+    // 再次点击收起
+    await user.click(lockedPill);
+    expect(screen.queryByTestId("external-check-details-locked")).not.toBeInTheDocument();
+  });
 });
