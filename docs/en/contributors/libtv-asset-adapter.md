@@ -87,7 +87,7 @@ Status: `libtv status` prints each keyframe/anchor with `review` (decision), `fi
 - Upload: uses a locally installed official `libtv` CLI (configurable via `LIBTV_CLI_BINARY`); errors with manual installation guidance when missing and never runs remote auto-install scripts.
 - Phone login: `libtv login phone` supports send-code and code login.
 - Download: direct single-file download; multi-file/watermark options use the official CLI for ZIP and watermark support.
-- Pipe: `libtv node <downstream>` reads NDJSON from stdin and treats entries as left references.
+- Pipe: `libtv node <downstream> --stdin` explicitly reads NDJSON from stdin and treats entries as left references (stdin is not read by default to avoid hanging on open pipes).
 - Order contracts: `libtv verify-order --write-contract` writes a contract; subsequent `verify-order` checks orderHash.
 - Model availability: `apply` validates model existence before running.
 - Review and refine: `libtv review` records direct/refine/regenerate decisions; `libtv refine` creates refine nodes via `lib-image-2` and merges them into the main chain (see "Review and Two-Stage Refine" above).
@@ -98,5 +98,5 @@ Status: `libtv status` prints each keyframe/anchor with `review` (decision), `fi
 
 - Upload currently only invokes a locally installed official `libtv` CLI (pure HTTP direct/presigned upload is not yet implemented).
 - `account info` `user.id` may not exactly match the official CLI.
-- `login web` supports local callback.
+- `login web` supports local callback and `--timeout <seconds>` (default 300s; closes the callback server and exits cleanly on timeout).
 - `--mock` (mock backend) state lives only in the current process memory: the canvas registry is invisible across processes and commands, so a new process reports `Mock project not found`. The mock serves this repository's own tests only and cannot be used for offline pipeline demos; mock state persistence is not implemented.

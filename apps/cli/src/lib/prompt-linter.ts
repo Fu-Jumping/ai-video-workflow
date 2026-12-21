@@ -6,6 +6,7 @@ import {
   SCRIPT_FILE,
   SETTING_OVERVIEW_FILE,
   STEP_DIR_BY_NUMBER,
+  SUPPORTED_PROMPT_LINT_RULES,
   effectiveKeyframeMode
 } from "./constants.js";
 import {
@@ -36,6 +37,30 @@ export interface PromptLintResult {
   issues: VerificationIssue[];
   warnings: VerificationIssue[];
 }
+
+export type PromptLintWarning = VerificationIssue & {
+  code: PromptLintRuleId;
+  suggestion?: string;
+};
+
+export const PROMPT_LINT_RULE_SET: ReadonlySet<string> = new Set<string>(SUPPORTED_PROMPT_LINT_RULES);
+
+export const PROMPT_LINT_SUGGESTIONS: Record<PromptLintRuleId, string> = {
+  "prompt-compass-word":
+    "将提示词正文中的罗盘方位词（如朝东/南窗/北墙）替换为画面内可见参照物（如靠火炕一侧、大窗户方向），或在 `project.config.yaml` 配置 `lint.compass_whitelist`。",
+  "prompt-meta-language":
+    "移除提示词正文中的元语言与内部编号（如“参考图中”“承接014”“关键帧01”“切镜不复制”），改写为零上下文纯视觉动作描述。",
+  "prompt-negative-in-positive":
+    "移除正向提示词中的反向否定句式（如“不再有”“已经没有”“没有任何”），将排除项迁移到 `00_镜头-*.md` 的 `自定义负面约束` 区块与 `## 负面约束`。",
+  "prompt-slot-overload":
+    "精简本镜绑定的 `@` 参考素材与关键帧数量以控制在上传槽位上限内（默认 8 个），或在 `project.config.yaml` 调整 `lint.slot_limit`。",
+  "dialogue-coverage-check":
+    "核对 `01_概念策划/剧本.md` 中遗漏的台词，补入对应分镜的 `视频提示词片段` 后运行 `content assemble`。",
+  "prompt-body-drift":
+    "核对分镜正文 / 快速导读与提示词中的席位、方位和出场主要角色是否一致，修复后重新运行 `content assemble`。",
+  "dialect-reminder-check":
+    "在包含角色台词的提示词中补全 `02_世界设定/角色/<角色名>/00_<角色名>.md` 约定的说话方式/口音提醒词，或在 `lint.dialect_whitelist` 添加豁免项。"
+};
 
 const DEFAULT_COMPASS_WHITELIST = [
   "东北",

@@ -645,4 +645,56 @@ describe("libtv CLI", () => {
     expect(badLimit.stderr).not.toMatch(/^\s+at /m);
   });
 
+  test("libtv login web honors --timeout & --non-interactive, and libtv node only reads stdin with --stdin", { timeout: 30000 }, async () => {
+    const cliRoot = path.resolve(__dirname, "..");
+    const entry = await buildCliToTemp(cliRoot);
+
+    // 1. libtv login web --non-interactive rejects immediately without waiting
+    const niRes = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+      const child = spawn(process.execPath, [entry, "--non-interactive", "libtv", "login", "web", "--timeout", "10"], {
+        stdio: ["pipe", "pipe", "pipe"]
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+      child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+      child.on("close", (code) => resolve({ code: code ?? 0, stdout, stderr }));
+    });
+    expect(niRes.code).not.toBe(0);
+    expect(niRes.stderr).toContain("非交互模式");
+
+    // 2. libtv login web --timeout 1 exits cleanly on timeout
+    const timeoutStart = Date.now();
+    const timeoutRes = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+      const child = spawn(process.execPath, [entry, "libtv", "login", "web", "--timeout", "1"], {
+        stdio: ["pipe", "pipe", "pipe"]
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+      child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+      child.on("close", (code) => resolve({ code: code ?? 0, stdout, stderr }));
+    });
+    expect(timeoutRes.code).not.toBe(0);
+    expect(timeoutRes.stderr).toContain("超时");
+    expect(Date.now() - timeoutStart).toBeLessThan(10_000);
+
+    // 3. libtv node without --stdin does NOT hang even when stdin pipe stays open
+    const openPipeRes = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+      const child = spawn(
+        process.execPath,
+        [entry, "libtv", "--mock", "node", "不存在的节点", "-p", "mock-project"],
+        { stdio: ["pipe", "pipe", "pipe"] }
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+      child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+      // Intentionally do NOT close child.stdin!
+      child.on("close", (code) => resolve({ code: code ?? 0, stdout, stderr }));
+    });
+    expect(openPipeRes.code).not.toBe(0);
+    expect(openPipeRes.stderr).toContain("未找到节点");
+  });
+
 });

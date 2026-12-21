@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "fs-extra";
 import path from "node:path";
 
-import type { IssueCode, VerificationIssue } from "./types.js";
+import type { IssueCode, PromptLintRuleId, VerificationIssue } from "./types.js";
 import { sharedAgentDocsDir, sharedAgentEntryMergeBlock } from "./agent-workspace.js";
 import {
   CONTENT_ROOT_DIRECTORY,
@@ -16,9 +16,10 @@ import {
   STORY_KERNEL_FILE
 } from "./constants.js";
 import { projectionManifestPath } from "./obsidian/manifest.js";
+import { PROMPT_LINT_SUGGESTIONS } from "./prompt-linter.js";
 import { listStep2SettingDocuments } from "./setting-models.js";
 
-const groups: Record<IssueCode, string> = {
+export const ISSUE_GROUPS: Record<IssueCode, string> = {
   "missing-project-root": "Project Root",
   "project-root-not-directory": "Project Root",
   "invalid-sync-target": "Project Root",
@@ -171,6 +172,429 @@ function ideForRuntimeIssue(issue: VerificationIssue): string {
   return "codex";
 }
 
+export interface IssueExplanation {
+  group: string;
+  advice: string[];
+}
+
+export interface ExplainIssueOptions {
+  defaultVideoPlatform?: string;
+  defaultVideoModel?: string;
+}
+
+export interface DoctorReportIssueItem extends VerificationIssue {
+  advice: string[];
+}
+
+export interface DoctorReportGroup {
+  group: string;
+  items: DoctorReportIssueItem[];
+}
+
+export interface DoctorReportSummary {
+  issueCount: number;
+  warningCount: number;
+  acceptedDeviationCount: number;
+  groupCount: number;
+  staleCount?: number;
+}
+
+export interface DoctorReport {
+  ok: boolean;
+  projectRoot?: string;
+  summary: DoctorReportSummary;
+  groups: DoctorReportGroup[];
+  acceptedDeviations?: VerificationIssue[];
+  warnings?: VerificationIssue[];
+  freshness?: FreshnessReport;
+}
+
+export interface BuildDoctorReportInput {
+  issues: VerificationIssue[];
+  warnings?: VerificationIssue[];
+  acceptedDeviations?: VerificationIssue[];
+  projectRoot?: string;
+  defaultVideoPlatform?: string;
+  defaultVideoModel?: string;
+  freshness?: FreshnessReport;
+}
+
+export function explainIssue(
+  issue: VerificationIssue,
+  options?: ExplainIssueOptions
+): IssueExplanation {
+  const defaultVideoPlatform = options?.defaultVideoPlatform ?? "seedance";
+  const defaultVideoModel = options?.defaultVideoModel;
+  const group = ISSUE_GROUPS[issue.code] ?? "Other";
+  const advice: string[] = [];
+
+  if (issue.code === "missing-project-root") {
+    advice.push("Choose an existing creative project directory, or create one first with `ai-video-workflow init` from a clean parent directory.");
+  }
+  if (issue.code === "project-root-not-directory") {
+    advice.push("Pass the project directory path, not a file path.");
+  }
+  if (issue.code === "invalid-sync-target") {
+    advice.push("Run `sync` only on an existing ai-video-workflow creative project, not the tool repository or source tree.");
+  }
+  if (issue.code === "nested-project") {
+    advice.push("Move the nested project out to its own parent directory. Do not keep one ai-video-workflow project inside another.");
+  }
+  if (issue.code === "missing-config") {
+    advice.push("If this is a new project, create it in a clean parent directory with `ai-video-workflow init`. If files already exist here, inspect them before initializing.");
+  }
+  if (issue.code === "invalid-project-config" || issue.code === "invalid-project-config-yaml") {
+    advice.push("Fix `project.config.yaml` so it uses the official pack, a supported IDE, supported default platforms, and `workflow.enhanced_flow.enabled: true` or `false`.");
+  }
+  if (issue.code === "invalid-export-project") {
+    advice.push("Restore the missing project Step directories, then run `verify` before exporting or verifying the Obsidian projection.");
+  }
+  if (issue.code === "missing-image-default-platform") {
+    advice.push("Add `platforms.image.default` to `project.config.yaml`.");
+  }
+  if (issue.code === "missing-video-default-platform") {
+    advice.push("Add `platforms.video.default` to `project.config.yaml`.");
+  }
+  if (issue.code === "absolute-path-link") {
+    advice.push("Replace the link with a relative path.");
+  }
+  if (issue.code === "broken-relative-link") {
+    advice.push("Fix the Markdown link so its target exists relative to the referencing file, or use a backtick path text instead of a Markdown link.");
+  }
+  if (issue.code === "undeclared-reference-asset") {
+    advice.push("Align the Step 3/4/5 reference asset name with the Step 2 declaration (02_世界设定/{角色,场景,道具,风格}/<实体>/00_<实体>.md): rename the @xx三视图/@xx场景图 token or update Step 2 to declare the same name.");
+  }
+  if (issue.code === "missing-step6-file") {
+    advice.push("Restore the missing Step 6 execution plan file.");
+  }
+  if (issue.code === "missing-step7-file") {
+    advice.push("Restore the missing Step 7 publish material file, or remove the 07_发布物料 directory if this project does not do multi-platform publishing.");
+  }
+  if (issue.code === "missing-step7-source-highlights") {
+    advice.push("在 Step 7 物料文件补 `## 来源亮点`，用相对路径引用 Step 1 故事内核与 Step 3 分镜高光。");
+  }
+  if (issue.code === "missing-step7-platform-section") {
+    advice.push("在 Step 7 物料文件补至少一个 `## 平台名` 区块（抖音/快手、B站、小红书、视频号、YouTube）。");
+  }
+  if (issue.code === "missing-step7-avoid-section") {
+    advice.push("在 Step 7 物料文件末尾补 `## 避免:` / `## 避免：`，列出不得出现的内部代号与编造卖点。");
+  }
+  if (issue.code === "invalid-step7-overview") {
+    advice.push("在 `00_发布总表.md` 补齐 `## 一、平台清单与规格` 与 `## 四、发布前核对清单`。");
+  }
+  if (issue.code === "missing-step0-file") {
+    advice.push("Restore the missing Step 0 research template file, or set `workflow.research_step.enabled: false` only if this project starts from a complete script.");
+  }
+  if (issue.code === "invalid-research-source-id") {
+    advice.push("Rename the research source directory to the stable `SRC-0001` format.");
+  }
+  if (issue.code === "research-sensitive-auth-material") {
+    advice.push("Remove cookies, tokens, account data, private messages, or browser login state from project text files. Keep them only in ignored local runtime/profile storage.");
+  }
+  if (issue.code === "missing-step4-section") {
+    advice.push("恢复步骤四必需段落：`快速导读`、`中文完整版本`、`可复制提示词`，并补齐 `避免：`。");
+  }
+  if (issue.code === "step4-forbidden-text") {
+    advice.push("Replace inherited or context-dependent wording with a self-contained visual prompt.");
+  }
+  if (issue.code === "step4-avoid-double-prefix") {
+    advice.push("移除 Step 4 负面约束中重复出现的 `避免：避免：` 前缀，仅保留单次 `避免：`。");
+  }
+  if (issue.code === "step4-quick-guide-meta-language") {
+    advice.push("清理 Step 4 `快速导读` 中的导演元语言（如“导演意图”“本镜目的”），改为画面可见描述。");
+  }
+  if (issue.code === "missing-step4-gpt-image-2-platform-setting") {
+    advice.push("在 Step 4 文件补齐 `## 平台执行参数`，并显式写入 `gpt-image-2`（可执行 `content assemble` 自动生成）。");
+  }
+  if (issue.code === "invalid-step4-gpt-image-2-parameter") {
+    advice.push("从 Step 4 GPT Image 2 可复制提示词和平台执行参数中移除 Midjourney 专属参数（如 `--v 8.2`、`--ar`、`--style raw`、`--stylize`、`--oref` 等）。");
+  }
+  if (issue.code === "invalid-step4-gpt-image-2-copyable-language") {
+    advice.push("将 Step 4 GPT Image 2 `可复制提示词` 改为清晰自然语言描述并保持与 `中文完整版本` 一致。");
+  }
+  if (issue.code === "missing-step4-platform-execution-setting") {
+    advice.push("在 Step 4 文件补齐 `## 平台执行参数`，并显式写入 `midjourney`、`--v 8.2`、`--ar` 及 `--style raw`。");
+  }
+  if (issue.code === "invalid-step4-midjourney-parameter") {
+    advice.push("从 Step 4 可复制提示词和平台执行参数中移除 V8 不支持的参数：`--cref`、`--cw`、`--q`、`::`。");
+  }
+  if (issue.code === "step4-midjourney-prompt-too-long") {
+    advice.push("将 Step 4 可复制提示词正文（去掉 `避免` 段后）压缩到 1024 字符以内。");
+  }
+  if (issue.code === "invalid-step4-midjourney-style-parameter") {
+    advice.push("在 Step 4 `平台执行参数` 的 `风格参数` 使用 `--style raw`（工作区统一写法），不要写 `--style rawx` 等变体。");
+  }
+  if (issue.code === "invalid-step4-midjourney-stylize-range") {
+    advice.push("将 Step 4 `平台执行参数` 的 stylize 数值调整到 0-1000 范围内。");
+  }
+  if (issue.code === "invalid-step4-midjourney-chinese-length") {
+    advice.push("将 Step 4 `中文完整版本` 正文扩充到至少 180 个非空白字符。");
+  }
+  if (issue.code === "invalid-step4-midjourney-copyable-language") {
+    advice.push("将 Step 4 `可复制提示词` 改为英文正文；中文完整版本保留中文，二者语义保持一致。");
+  }
+  if (issue.code === "missing-step4-dreamina-platform-setting") {
+    advice.push("在 Step 4 文件补齐 `## 平台执行参数`，并显式写入 `dreamina`（可执行 `content assemble` 自动生成，公开参数见 `workflow/indexes/platform-dreamina-canvas.md`）。");
+  }
+  if (issue.code === "invalid-step4-dreamina-copyable-language") {
+    advice.push("将 Step 4 `可复制提示词` 改为中文自然语言正文；即梦画布支持中文提示词，无需另写英文。");
+  }
+  if (issue.code === "invalid-step4-dreamina-parameter") {
+    advice.push("从 Step 4 可复制提示词和平台执行参数中移除 Midjourney 参数（如 `--v 8.2`、`--ar`、`--style raw`、`--stylize`、`--oref` 等）。");
+  }
+  if (issue.code === "step5-generic-negative-only") {
+    advice.push("在 Step 5 `## 负面约束` 中补充本镜头专属的画面避雷项，不要只重复模板通用条目。");
+  }
+  if (issue.code === "step5-forbidden-image-platform-parameter") {
+    advice.push("从 Step 5 文件中移除图片平台参数（如 `--v 8.2`、`--ar`、`--style raw`、`--stylize`）；Step 5 只写视频平台执行设置。");
+  }
+  if (issue.code === "missing-step5-platform-execution-setting") {
+    if (defaultVideoPlatform === "seedance") {
+      const seedanceModelLabel = defaultVideoModel?.trim() || "Seedance 2.0";
+      advice.push(`在对应 Step 5 文件的 \`平台执行设置\` 补齐 ${seedanceModelLabel} 全能参考模式、目标时长、画幅、参考素材、素材上传顺序和负面约束，并与 \`project.config.yaml\` 的默认视频平台 \`platforms.video.default\` 保持一致；不要写密钥、账号、绝对路径或平台缓存。`);
+    } else {
+      advice.push(`在对应 Step 5 文件的 \`平台执行设置\` 补齐默认视频平台名（${defaultVideoPlatform}，与 \`project.config.yaml\` 的 \`platforms.video.default\` 一致）、目标时长、画幅、参考素材、素材上传顺序和负面约束；非 seedance 平台不需要写 \`Seedance 2.0\` 或 \`全能参考模式\`。不要写密钥、账号、绝对路径或平台缓存。`);
+    }
+  }
+  if (issue.code === "invalid-step5-contract") {
+    advice.push("按 `元信息 / 平台执行设置 / 参考素材映射 / 可复制提示词 / 负面约束` 重建文件；镜头段从 `镜头1：` 连续编号，并在全局收束中显式写 `无配乐、无字幕`。");
+  }
+  if (issue.code === "missing-shot-group") {
+    advice.push(`把镜头与分镜整理到内容树匹配的 \`${CONTENT_ROOT_DIRECTORY}/场-001/镜头组-001/\` 目录及对应的 \`00_镜头组总览.md\` 下。`);
+  }
+  if (issue.code === "duplicate-shot-id" || issue.code === "shot-group-mismatch") {
+    advice.push("保证镜头编号在项目内全局唯一，并让同一镜头的 Step 3/4/5 文件位于同一个镜头组。");
+  }
+  if (issue.code === "invalid-storyboard-segment-count") {
+    advice.push("在 Step 3 使用 1-6 个从 `分镜 1` 开始连续编号的分镜；默认 1-2 个，复杂内容最多 6 个。");
+  }
+  if (issue.code === "invalid-keyframe-mapping") {
+    advice.push("使用 `镜头-001-关键帧-01.md`，在 Step 4 元信息写清镜头组、镜头编号、对应分镜和关键时刻，并让 Step 3 链接全部已选关键帧。");
+  }
+  if (issue.code === "missing-ide-runtime") {
+    const ide = ideForRuntimeIssue(issue);
+    advice.push(`Run \`ai-video-workflow sync --project <path> --ide ${ide}\` to restore the IDE runtime files.`);
+  }
+  if (issue.code === "missing-shared-agent-entry" || issue.code === "missing-shared-agent-doc") {
+    advice.push("Run `ai-video-workflow sync --project <path> --ide <id>` to create the shared agent workspace files.");
+  }
+  if (issue.code === "invalid-shared-agent-entry" || issue.code === "invalid-shared-agent-doc") {
+    advice.push("Merge the shared ai-video-workflow markers into the existing user-owned file; do not overwrite local instructions blindly.");
+  }
+  if (issue.code === "shared-agent-entry-needs-merge") {
+    advice.push("Keep the existing `AGENTS.md`; merge this ai-video-workflow block into it:");
+    advice.push("");
+    advice.push("```md");
+    for (const line of sharedAgentEntryMergeBlock().split("\n")) {
+      advice.push(line);
+    }
+    advice.push("```");
+    advice.push("Do not copy Cherry Studio private memory, tokens, local paths, or platform caches into project truth.");
+  }
+  if (issue.code === "agent-runtime-conflict") {
+    advice.push(`Regenerate the platform runtime mirror with \`ai-video-workflow sync --project <path> --ide <id>\`, then keep platform-specific rules aligned with \`AGENTS.md\` and \`${sharedAgentDocsDir}/\`.`);
+  }
+  if (issue.code === "missing-step3-step4-link") {
+    advice.push("Add a relative link from the storyboard card to the matching Step 4 image prompt.");
+  }
+  if (issue.code === "broken-step3-step4-link") {
+    advice.push("Fix the Step 4 link target or create the referenced image prompt file.");
+  }
+  if (issue.code === "missing-character-triview") {
+    advice.push("在 `02_世界设定/角色/<角色名>/00_<角色名>.md` 中补齐 `@角色名三视图` 声明。");
+  }
+  if (issue.code === "missing-scene-reference-image") {
+    advice.push("在 `02_世界设定/场景/<场景名>/00_<场景名>.md` 中补齐 `@场景名场景图` 声明。");
+  }
+  if (issue.code === "missing-storyboard-reference-assets") {
+    advice.push("在分镜文件的 `## 参考资产要求` 段落补齐所需 `@角色三视图` / `@场景场景图` 声明。");
+  }
+  if (issue.code === "missing-step4-reference-asset") {
+    advice.push(`在对应的 \`${CONTENT_ROOT_DIRECTORY}/\` 分镜源文件中补齐要求的 \`@\` 参考资产，然后重跑 \`content assemble\` 刷新 \`${STEP4_PROMPT_SHEET_REL_PATH}\`。`);
+  }
+  if (issue.code === "missing-step5-reference-asset") {
+    advice.push(`在对应的 \`${CONTENT_ROOT_DIRECTORY}/\` 镜头与分镜源文件中补齐关键帧与参考资产引用，然后重跑 \`content assemble\` 刷新 \`${STEP5_PROMPT_SHEET_REL_PATH}\`。`);
+  }
+  if (issue.code === "invalid-reference-asset-token") {
+    advice.push("检查 `[@名称](ref:id)` 或 `@资产` 标记，确保引用的实体编号与名称在 `02_世界设定/` 或内容树中已正确声明。");
+  }
+  if (issue.code === "invalid-shot-duration") {
+    advice.push("调整镜头或分镜时长，使其不超过当前生效的单镜时长上限（默认 30 秒创作上限；可在 `project.config.yaml` 的 `platforms.video.max_shot_seconds` 显式配置超过 30 秒、最高 120 秒）。");
+  }
+  if (issue.code === "step1-assumption-markers") {
+    advice.push("逐项确认 `01_概念策划/` 中的 `[assumption]` 待确认判断，并将定稿结论记录到 `01_概念策划/00_决策记录.md`。");
+  }
+  if (issue.code === "step1-decision-log-missing" || issue.code === "step1-decision-log-unconfirmed" || issue.code === "step1-interview-log-empty") {
+    advice.push("先完成 Step 1 决策访谈并补齐 `01_概念策划/00_决策记录.md`（确认全部 P0 决策项）。");
+  }
+  if (issue.code === "broken-obsidian-markdown-link" || issue.code === "broken-obsidian-markdown-anchor") {
+    advice.push("运行 `ai-video-workflow export-obsidian --project <path> --in-project-view --force` 重建 Obsidian 投影并修复内部链接与锚点。");
+  }
+  if (issue.code === "obsidian-vault-not-directory") {
+    advice.push("将 Obsidian 输出路径指向一个目录而非文件，然后重新运行 `export-obsidian`。");
+  }
+  if (issue.code === "invalid-deviations-yaml" || issue.code === "invalid-deviation-entry") {
+    advice.push("检查并修复 `deviations.yaml` 的 YAML 语法与字段格式，或改用 `ai-video-workflow deviation add` 规范登记偏离。");
+  }
+  if (
+    issue.code === "invalid-media-record" ||
+    issue.code === "duplicate-media-record" ||
+    issue.code === "media-record-identity-mismatch" ||
+    issue.code === "duplicate-media-version" ||
+    issue.code === "media-record-missing-file" ||
+    issue.code === "media-record-empty-file" ||
+    issue.code === "media-record-size-mismatch" ||
+    issue.code === "media-record-hash-mismatch" ||
+    issue.code === "media-record-unsafe-path" ||
+    issue.code === "media-record-selection-missing" ||
+    issue.code === "media-identity-conflict" ||
+    issue.code === "media-pack-conflict"
+  ) {
+    advice.push("检查 `素材记录/` 与对应媒体目录（`02_世界设定/<类别>/<实体>/`、`04_关键帧生成/<场>/<组>/<镜>/`、`05_视频生成/<场>/<组>/<镜>/`）的一致性：使用 `ai-video-workflow media ingest` / `media import-batch` 重新规范入库，移除重复或损坏记录后重跑 `verify`。");
+  }
+  if (issue.code === "unsupported-content-format") {
+    advice.push("检查 `project.config.yaml` 的 `formatVersion`、`minAppVersion` 与 `content.format_version`；若为新版项目请先升级工具后再打开。");
+  }
+  if (
+    issue.code === "content-tree-missing" ||
+    issue.code === "content-tree-incomplete" ||
+    issue.code === "content-tree-pending" ||
+    issue.code === "content-identity-invalid" ||
+    issue.code === "content-segment-prefix-mismatch"
+  ) {
+    advice.push(`按内容树结构（\`${CONTENT_ROOT_DIRECTORY}/场-XXX/镜头组-XXX/镜头-NNN/\` 及 \`分镜-NN.md\`、\`镜头N：\` 前缀）补齐或修正命名后，运行 \`ai-video-workflow content assemble --project <path>\`。`);
+  }
+  if (
+    issue.code === "content-index-missing" ||
+    issue.code === "content-index-stale" ||
+    issue.code === "content-summary-stale" ||
+    issue.code === "content-execution-stale" ||
+    issue.code === "content-summary-execution-mismatch"
+  ) {
+    advice.push(`运行 \`ai-video-workflow content assemble --project <path>\` 刷新 \`${SETTING_OVERVIEW_REL_PATH}\`、内容树总表、\`${STEP4_PROMPT_SHEET_REL_PATH}\` 与 \`${STEP5_PROMPT_SHEET_REL_PATH}\`（不要直接手改派生总单文件）。`);
+  }
+  if (issue.code === "content-block-marker-invalid" || issue.code === "content-summary-manual-drift") {
+    advice.push(`自动区块标记损坏或被手改：请将改动写入 \`${CONTENT_ROOT_DIRECTORY}/\` 对应的分镜源文件，再运行 \`ai-video-workflow content assemble --project <path> --force\` 恢复自动区块（覆盖前会备份到 \`.tmp/\`）。`);
+  }
+  if (issue.code === "content-legacy-and-tree-coexist") {
+    advice.push(`内容树模式下请勿保留旧版 \`03_分镜脚本\`/\`04_图片提示词\`/\`05_视频提示词\`/\`内容\` 镜头正文：将其迁入 \`已迁移/\` 只读快照目录并保留 \`${CONTENT_ROOT_DIRECTORY}/\` 为唯一事实源。`);
+  }
+  if (issue.code === "content-write-failed") {
+    advice.push("检查目标文件是否被外部程序占用或权限受限，关闭占用后重试 `ai-video-workflow content assemble --project <path>`。");
+  }
+  if (
+    issue.code === "missing-setting-id" ||
+    issue.code === "invalid-setting-id" ||
+    issue.code === "duplicate-setting-id" ||
+    issue.code === "wrong-setting-id-kind"
+  ) {
+    advice.push("核对 `02_世界设定/{角色,场景,道具,风格}/<实体>/00_<实体>.md` 中各条目的稳定 `- ID：` 字段，确保前缀（`chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-`）正确且全局唯一。");
+  }
+  if (
+    issue.code === "roughcut-plan-mismatch" ||
+    issue.code === "roughcut-missing-material" ||
+    issue.code === "jianying-draft-error" ||
+    issue.code === "jianying-draft-skip"
+  ) {
+    advice.push("检查粗剪计划与已选用视频/音频素材文件是否齐全，确认每个镜头均已收编并通过审核后再重新导出粗剪或剪映草稿。");
+  }
+  if (issue.code === "missing-obsidian-dashboard" || issue.code === "missing-obsidian-base") {
+    advice.push("Rerun `ai-video-workflow export-obsidian --project <path> --in-project-view --force`, or export again to the external vault with `--out <vault>`.");
+  }
+  if (issue.code === "invalid-obsidian-dashboard" || issue.code === "missing-obsidian-base-view") {
+    advice.push("Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` so the review dashboards and Bases views match the current exporter.");
+  }
+  if (issue.code === "invalid-obsidian-canvas-json") {
+    advice.push("Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view`; do not hand-edit generated Canvas JSON.");
+  }
+  if (issue.code === "invalid-obsidian-shot-review") {
+    advice.push("Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` so each `02_按镜头联查/单镜头/` page and `02_按镜头联查/逐镜头审阅画布/` canvas matches the current single-shot review format.");
+  }
+  if (issue.code === "invalid-obsidian-agent-handoff") {
+    advice.push("Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` so `03_审阅工具/01_智能体交接.md` and each `02_按镜头联查/单镜头/` page expose copy-ready agent context. Edit source Step files, not generated projection files.");
+  }
+  if (issue.code === "invalid-obsidian-ui-config") {
+    advice.push("Delete or regenerate `.obsidian/ai-video-workflow-suggested/`; these files are optional UI suggestions, not project truth.");
+  }
+  if (issue.code === "invalid-obsidian-base-yaml") {
+    advice.push("Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view`; do not hand-edit generated `.base` YAML.");
+  }
+  if (issue.code === "missing-obsidian-source-path" || issue.code === "broken-obsidian-source-path") {
+    advice.push("Regenerate the projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` so each generated note records a valid relative `源文件路径`.");
+  }
+  if (issue.code === "obsidian-absolute-link") {
+    advice.push("Replace the Obsidian projection link with a vault-relative path or regenerate the projection with `ai-video-workflow export-obsidian --project <path> --in-project-view`.");
+  }
+  if (issue.code === "missing-obsidian-manifest" || issue.code === "invalid-obsidian-manifest" || issue.code === "missing-obsidian-manifest-file") {
+    advice.push("Rerun `ai-video-workflow export-obsidian --project <path> --in-project-view` to refresh the projection manifest, or use `--out <vault>` for an external vault.");
+  }
+  if (issue.code === "obsidian-manifest-hash-mismatch") {
+    advice.push("Review the modified generated file, move user notes into `04_个人笔记/`, then rerun `ai-video-workflow export-obsidian --project <path> --in-project-view` or use `--force` for a clean rebuild.");
+  }
+  if (issue.code === "obsidian-manifest-source-mismatch") {
+    advice.push("Regenerate the projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` and confirm each manifest `sourcePath` points to a project-relative Step file.");
+  }
+  if (issue.code === "obsidian-view-stale") {
+    advice.push("Rerun `ai-video-workflow export-obsidian --project <path> --in-project-view` or export again to the external vault path.");
+  }
+  if (issue.code === "unsafe-obsidian-force-target") {
+    advice.push("Do not use `--force` on an Obsidian output directory that contains `.git`. Use incremental export, or remove the nested repository manually only if that repository is intentional and backed up.");
+  }
+  if (issue.code === "shot-duration-exceeded") {
+    advice.push("缩减本镜时长或拆分镜头，或在 `project.config.yaml` 的 `platforms.video.max_shot_seconds` 提高单镜时长上限（如 30）。");
+  }
+  if (issue.code in PROMPT_LINT_SUGGESTIONS) {
+    advice.push(PROMPT_LINT_SUGGESTIONS[issue.code as PromptLintRuleId]);
+  }
+  if (issue.code === "stale-downstream-document") {
+    advice.push("上游设定或剧本已更新，请按提示刷新对应下游产物（如运行 `content assemble` 或 `export-obsidian --in-project-view`）。");
+  }
+
+  return { group, advice };
+}
+
+export function buildDoctorReport({
+  issues,
+  warnings,
+  acceptedDeviations,
+  projectRoot,
+  defaultVideoPlatform = "seedance",
+  defaultVideoModel,
+  freshness
+}: BuildDoctorReportInput): DoctorReport {
+  const byGroup = new Map<string, DoctorReportIssueItem[]>();
+  const explainOptions: ExplainIssueOptions = {
+    defaultVideoPlatform,
+    defaultVideoModel
+  };
+  for (const issue of issues) {
+    const explained = explainIssue(issue, explainOptions);
+    const bucket = byGroup.get(explained.group) ?? [];
+    bucket.push({ ...issue, advice: explained.advice });
+    byGroup.set(explained.group, bucket);
+  }
+  const reportGroups: DoctorReportGroup[] = [...byGroup.entries()].map(([group, items]) => ({
+    group,
+    items
+  }));
+  const summary: DoctorReportSummary = {
+    issueCount: issues.length,
+    warningCount: warnings?.length ?? 0,
+    acceptedDeviationCount: acceptedDeviations?.length ?? 0,
+    groupCount: reportGroups.length,
+    ...(freshness ? { staleCount: freshness.staleItems.length } : {})
+  };
+  return {
+    ok: issues.length === 0,
+    ...(projectRoot ? { projectRoot } : {}),
+    summary,
+    groups: reportGroups,
+    ...(acceptedDeviations && acceptedDeviations.length > 0 ? { acceptedDeviations } : {}),
+    ...(warnings && warnings.length > 0 ? { warnings } : {}),
+    ...(freshness ? { freshness } : {})
+  };
+}
+
 export async function diagnoseProject({
   issues,
   warnings,
@@ -182,356 +606,19 @@ export async function diagnoseProject({
   defaultVideoPlatform?: string;
   defaultVideoModel?: string;
 }): Promise<string> {
-  const byGroup = new Map<string, VerificationIssue[]>();
-  for (const issue of issues) {
-    const group = groups[issue.code] ?? "Other";
-    const bucket = byGroup.get(group) ?? [];
-    bucket.push(issue);
-    byGroup.set(group, bucket);
-  }
+  const report = buildDoctorReport({
+    issues,
+    warnings,
+    defaultVideoPlatform,
+    defaultVideoModel
+  });
   const lines: string[] = ["# Doctor Report", ""];
-  for (const [group, bucket] of byGroup.entries()) {
+  for (const { group, items } of report.groups) {
     lines.push(`## ${group}`, "");
-    for (const issue of bucket) {
-      lines.push(`- ${issue.message}${issue.path ? ` (${issue.path})` : ""}`);
-      if (issue.code === "missing-project-root") {
-        lines.push("  Choose an existing creative project directory, or create one first with `ai-video-workflow init` from a clean parent directory.");
-      }
-      if (issue.code === "project-root-not-directory") {
-        lines.push("  Pass the project directory path, not a file path.");
-      }
-      if (issue.code === "invalid-sync-target") {
-        lines.push("  Run `sync` only on an existing ai-video-workflow creative project, not the tool repository or source tree.");
-      }
-      if (issue.code === "nested-project") {
-        lines.push("  Move the nested project out to its own parent directory. Do not keep one ai-video-workflow project inside another.");
-      }
-      if (issue.code === "missing-config") {
-        lines.push("  If this is a new project, create it in a clean parent directory with `ai-video-workflow init`. If files already exist here, inspect them before initializing.");
-      }
-      if (issue.code === "invalid-project-config" || issue.code === "invalid-project-config-yaml") {
-        lines.push("  Fix `project.config.yaml` so it uses the official pack, a supported IDE, supported default platforms, and `workflow.enhanced_flow.enabled: true` or `false`.");
-      }
-      if (issue.code === "invalid-export-project") {
-        lines.push("  Restore the missing project Step directories, then run `verify` before exporting or verifying the Obsidian projection.");
-      }
-      if (issue.code === "missing-image-default-platform") {
-        lines.push("  Add `platforms.image.default` to `project.config.yaml`.");
-      }
-      if (issue.code === "missing-video-default-platform") {
-        lines.push("  Add `platforms.video.default` to `project.config.yaml`.");
-      }
-      if (issue.code === "absolute-path-link") {
-        lines.push("  Replace the link with a relative path.");
-      }
-      if (issue.code === "broken-relative-link") {
-        lines.push("  Fix the Markdown link so its target exists relative to the referencing file, or use a backtick path text instead of a Markdown link.");
-      }
-      if (issue.code === "undeclared-reference-asset") {
-        lines.push("  Align the Step 3/4/5 reference asset name with the Step 2 declaration (02_世界设定/{角色,场景,道具,风格}/<实体>/00_<实体>.md): rename the @xx三视图/@xx场景图 token or update Step 2 to declare the same name.");
-      }
-      if (issue.code === "missing-step6-file") {
-        lines.push("  Restore the missing Step 6 execution plan file.");
-      }
-      if (issue.code === "missing-step7-file") {
-        lines.push("  Restore the missing Step 7 publish material file, or remove the 07_发布物料 directory if this project does not do multi-platform publishing.");
-      }
-      if (issue.code === "missing-step7-source-highlights") {
-        lines.push("  在 Step 7 物料文件补 `## 来源亮点`，用相对路径引用 Step 1 故事内核与 Step 3 分镜高光。");
-      }
-      if (issue.code === "missing-step7-platform-section") {
-        lines.push("  在 Step 7 物料文件补至少一个 `## 平台名` 区块（抖音/快手、B站、小红书、视频号、YouTube）。");
-      }
-      if (issue.code === "missing-step7-avoid-section") {
-        lines.push("  在 Step 7 物料文件末尾补 `## 避免:` / `## 避免：`，列出不得出现的内部代号与编造卖点。");
-      }
-      if (issue.code === "invalid-step7-overview") {
-        lines.push("  在 `00_发布总表.md` 补齐 `## 一、平台清单与规格` 与 `## 四、发布前核对清单`。");
-      }
-      if (issue.code === "missing-step0-file") {
-        lines.push("  Restore the missing Step 0 research template file, or set `workflow.research_step.enabled: false` only if this project starts from a complete script.");
-      }
-      if (issue.code === "invalid-research-source-id") {
-        lines.push("  Rename the research source directory to the stable `SRC-0001` format.");
-      }
-      if (issue.code === "research-sensitive-auth-material") {
-        lines.push("  Remove cookies, tokens, account data, private messages, or browser login state from project text files. Keep them only in ignored local runtime/profile storage.");
-      }
-      if (issue.code === "missing-step4-section") {
-        lines.push("  恢复步骤四必需段落：`快速导读`、`中文完整版本`、`可复制提示词`，并补齐 `避免：`。");
-      }
-      if (issue.code === "step4-forbidden-text") {
-        lines.push("  Replace inherited or context-dependent wording with a self-contained visual prompt.");
-      }
-      if (issue.code === "step4-avoid-double-prefix") {
-        lines.push("  移除 Step 4 负面约束中重复出现的 `避免：避免：` 前缀，仅保留单次 `避免：`。");
-      }
-      if (issue.code === "step4-quick-guide-meta-language") {
-        lines.push("  清理 Step 4 `快速导读` 中的导演元语言（如“导演意图”“本镜目的”），改为画面可见描述。");
-      }
-      if (issue.code === "missing-step4-gpt-image-2-platform-setting") {
-        lines.push("  在 Step 4 文件补齐 `## 平台执行参数`，并显式写入 `gpt-image-2`（可执行 `content assemble` 自动生成）。");
-      }
-      if (issue.code === "invalid-step4-gpt-image-2-parameter") {
-        lines.push("  从 Step 4 GPT Image 2 可复制提示词和平台执行参数中移除 Midjourney 专属参数（如 `--v 8.2`、`--ar`、`--style raw`、`--stylize`、`--oref` 等）。");
-      }
-      if (issue.code === "invalid-step4-gpt-image-2-copyable-language") {
-        lines.push("  将 Step 4 GPT Image 2 `可复制提示词` 改为清晰自然语言描述并保持与 `中文完整版本` 一致。");
-      }
-      if (issue.code === "missing-step4-platform-execution-setting") {
-        lines.push("  在 Step 4 文件补齐 `## 平台执行参数`，并显式写入 `midjourney`、`--v 8.2`、`--ar` 及 `--style raw`。");
-      }
-      if (issue.code === "invalid-step4-midjourney-parameter") {
-        lines.push("  从 Step 4 可复制提示词和平台执行参数中移除 V8 不支持的参数：`--cref`、`--cw`、`--q`、`::`。");
-      }
-      if (issue.code === "step4-midjourney-prompt-too-long") {
-        lines.push("  将 Step 4 可复制提示词正文（去掉 `避免` 段后）压缩到 1024 字符以内。");
-      }
-      if (issue.code === "invalid-step4-midjourney-style-parameter") {
-        lines.push("  在 Step 4 `平台执行参数` 的 `风格参数` 使用 `--style raw`（工作区统一写法），不要写 `--style rawx` 等变体。");
-      }
-      if (issue.code === "invalid-step4-midjourney-stylize-range") {
-        lines.push("  将 Step 4 `平台执行参数` 的 stylize 数值调整到 0-1000 范围内。");
-      }
-      if (issue.code === "invalid-step4-midjourney-chinese-length") {
-        lines.push("  将 Step 4 `中文完整版本` 正文扩充到至少 180 个非空白字符。");
-      }
-      if (issue.code === "invalid-step4-midjourney-copyable-language") {
-        lines.push("  将 Step 4 `可复制提示词` 改为英文正文；中文完整版本保留中文，二者语义保持一致。");
-      }
-      if (issue.code === "missing-step4-dreamina-platform-setting") {
-        lines.push("  在 Step 4 文件补齐 `## 平台执行参数`，并显式写入 `dreamina`（可执行 `content assemble` 自动生成，公开参数见 `workflow/indexes/platform-dreamina-canvas.md`）。");
-      }
-      if (issue.code === "invalid-step4-dreamina-copyable-language") {
-        lines.push("  将 Step 4 `可复制提示词` 改为中文自然语言正文；即梦画布支持中文提示词，无需另写英文。");
-      }
-      if (issue.code === "invalid-step4-dreamina-parameter") {
-        lines.push("  从 Step 4 可复制提示词和平台执行参数中移除 Midjourney 参数（如 `--v 8.2`、`--ar`、`--style raw`、`--stylize`、`--oref` 等）。");
-      }
-      if (issue.code === "step5-generic-negative-only") {
-        lines.push("  在 Step 5 `## 负面约束` 中补充本镜头专属的画面避雷项，不要只重复模板通用条目。");
-      }
-      if (issue.code === "step5-forbidden-image-platform-parameter") {
-        lines.push("  从 Step 5 文件中移除图片平台参数（如 `--v 8.2`、`--ar`、`--style raw`、`--stylize`）；Step 5 只写视频平台执行设置。");
-      }
-      if (issue.code === "missing-step5-platform-execution-setting") {
-        if (defaultVideoPlatform === "seedance") {
-          const seedanceModelLabel = defaultVideoModel?.trim() || "Seedance 2.0";
-          lines.push(`  在对应 Step 5 文件的 \`平台执行设置\` 补齐 ${seedanceModelLabel} 全能参考模式、目标时长、画幅、参考素材、素材上传顺序和负面约束，并与 \`project.config.yaml\` 的默认视频平台 \`platforms.video.default\` 保持一致；不要写密钥、账号、绝对路径或平台缓存。`);
-        } else {
-          lines.push(`  在对应 Step 5 文件的 \`平台执行设置\` 补齐默认视频平台名（${defaultVideoPlatform}，与 \`project.config.yaml\` 的 \`platforms.video.default\` 一致）、目标时长、画幅、参考素材、素材上传顺序和负面约束；非 seedance 平台不需要写 \`Seedance 2.0\` 或 \`全能参考模式\`。不要写密钥、账号、绝对路径或平台缓存。`);
-        }
-      }
-      if (issue.code === "invalid-step5-contract") {
-        lines.push("  按 `元信息 / 平台执行设置 / 参考素材映射 / 可复制提示词 / 负面约束` 重建文件；镜头段从 `镜头1：` 连续编号，并在全局收束中显式写 `无配乐、无字幕`。");
-      }
-      if (issue.code === "missing-shot-group") {
-        lines.push(`  把镜头与分镜整理到内容树匹配的 \`${CONTENT_ROOT_DIRECTORY}/场-001/镜头组-001/\` 目录及对应的 \`00_镜头组总览.md\` 下。`);
-      }
-      if (issue.code === "duplicate-shot-id" || issue.code === "shot-group-mismatch") {
-        lines.push("  保证镜头编号在项目内全局唯一，并让同一镜头的 Step 3/4/5 文件位于同一个镜头组。");
-      }
-      if (issue.code === "invalid-storyboard-segment-count") {
-        lines.push("  在 Step 3 使用 1-6 个从 `分镜 1` 开始连续编号的分镜；默认 1-2 个，复杂内容最多 6 个。");
-      }
-      if (issue.code === "invalid-keyframe-mapping") {
-        lines.push("  使用 `镜头-001-关键帧-01.md`，在 Step 4 元信息写清镜头组、镜头编号、对应分镜和关键时刻，并让 Step 3 链接全部已选关键帧。");
-      }
-      if (issue.code === "missing-ide-runtime") {
-        const ide = ideForRuntimeIssue(issue);
-        lines.push(`  Run \`ai-video-workflow sync --project <path> --ide ${ide}\` to restore the IDE runtime files.`);
-      }
-      if (issue.code === "missing-shared-agent-entry" || issue.code === "missing-shared-agent-doc") {
-        lines.push("  Run `ai-video-workflow sync --project <path> --ide <id>` to create the shared agent workspace files.");
-      }
-      if (issue.code === "invalid-shared-agent-entry" || issue.code === "invalid-shared-agent-doc") {
-        lines.push("  Merge the shared ai-video-workflow markers into the existing user-owned file; do not overwrite local instructions blindly.");
-      }
-      if (issue.code === "shared-agent-entry-needs-merge") {
-        lines.push("  Keep the existing `AGENTS.md`; merge this ai-video-workflow block into it:");
-        lines.push("");
-        lines.push("  ```md");
-        for (const line of sharedAgentEntryMergeBlock().split("\n")) {
-          lines.push(`  ${line}`);
-        }
-        lines.push("  ```");
-        lines.push("  Do not copy Cherry Studio private memory, tokens, local paths, or platform caches into project truth.");
-      }
-      if (issue.code === "agent-runtime-conflict") {
-        lines.push(`  Regenerate the platform runtime mirror with \`ai-video-workflow sync --project <path> --ide <id>\`, then keep platform-specific rules aligned with \`AGENTS.md\` and \`${sharedAgentDocsDir}/\`.`);
-      }
-      if (issue.code === "missing-step3-step4-link") {
-        lines.push("  Add a relative link from the storyboard card to the matching Step 4 image prompt.");
-      }
-      if (issue.code === "broken-step3-step4-link") {
-        lines.push("  Fix the Step 4 link target or create the referenced image prompt file.");
-      }
-      if (issue.code === "missing-character-triview") {
-        lines.push("  在 `02_世界设定/角色/<角色名>/00_<角色名>.md` 中补齐 `@角色名三视图` 声明。");
-      }
-      if (issue.code === "missing-scene-reference-image") {
-        lines.push("  在 `02_世界设定/场景/<场景名>/00_<场景名>.md` 中补齐 `@场景名场景图` 声明。");
-      }
-      if (issue.code === "missing-storyboard-reference-assets") {
-        lines.push("  在分镜文件的 `## 参考资产要求` 段落补齐所需 `@角色三视图` / `@场景场景图` 声明。");
-      }
-      if (issue.code === "missing-step4-reference-asset") {
-        lines.push(`  在对应的 \`${CONTENT_ROOT_DIRECTORY}/\` 分镜源文件中补齐要求的 \`@\` 参考资产，然后重跑 \`content assemble\` 刷新 \`${STEP4_PROMPT_SHEET_REL_PATH}\`。`);
-      }
-      if (issue.code === "missing-step5-reference-asset") {
-        lines.push(`  在对应的 \`${CONTENT_ROOT_DIRECTORY}/\` 镜头与分镜源文件中补齐关键帧与参考资产引用，然后重跑 \`content assemble\` 刷新 \`${STEP5_PROMPT_SHEET_REL_PATH}\`。`);
-      }
-      if (issue.code === "invalid-reference-asset-token") {
-        lines.push("  检查 `[@名称](ref:id)` 或 `@资产` 标记，确保引用的实体编号与名称在 `02_世界设定/` 或内容树中已正确声明。");
-      }
-      if (issue.code === "invalid-shot-duration") {
-        lines.push("  调整镜头或分镜时长，使其不超过当前生效的单镜时长上限（默认 30 秒创作上限；可在 `project.config.yaml` 的 `platforms.video.max_shot_seconds` 显式配置超过 30 秒、最高 120 秒）。");
-      }
-      if (issue.code === "step1-assumption-markers") {
-        lines.push("  逐项确认 `01_概念策划/` 中的 `[assumption]` 待确认判断，并将定稿结论记录到 `01_概念策划/00_决策记录.md`。");
-      }
-      if (issue.code === "step1-decision-log-missing" || issue.code === "step1-decision-log-unconfirmed" || issue.code === "step1-interview-log-empty") {
-        lines.push("  先完成 Step 1 决策访谈并补齐 `01_概念策划/00_决策记录.md`（确认全部 P0 决策项）。");
-      }
-      if (issue.code === "broken-obsidian-markdown-link" || issue.code === "broken-obsidian-markdown-anchor") {
-        lines.push("  运行 `ai-video-workflow export-obsidian --project <path> --in-project-view --force` 重建 Obsidian 投影并修复内部链接与锚点。");
-      }
-      if (issue.code === "obsidian-vault-not-directory") {
-        lines.push("  将 Obsidian 输出路径指向一个目录而非文件，然后重新运行 `export-obsidian`。");
-      }
-      if (issue.code === "invalid-deviations-yaml" || issue.code === "invalid-deviation-entry") {
-        lines.push("  检查并修复 `deviations.yaml` 的 YAML 语法与字段格式，或改用 `ai-video-workflow deviation add` 规范登记偏离。");
-      }
-      if (
-        issue.code === "invalid-media-record" ||
-        issue.code === "duplicate-media-record" ||
-        issue.code === "media-record-identity-mismatch" ||
-        issue.code === "duplicate-media-version" ||
-        issue.code === "media-record-missing-file" ||
-        issue.code === "media-record-empty-file" ||
-        issue.code === "media-record-size-mismatch" ||
-        issue.code === "media-record-hash-mismatch" ||
-        issue.code === "media-record-unsafe-path" ||
-        issue.code === "media-record-selection-missing" ||
-        issue.code === "media-identity-conflict" ||
-        issue.code === "media-pack-conflict"
-      ) {
-        lines.push("  检查 `素材记录/` 与对应媒体目录（`02_世界设定/<类别>/<实体>/`、`04_关键帧生成/<场>/<组>/<镜>/`、`05_视频生成/<场>/<组>/<镜>/`）的一致性：使用 `ai-video-workflow media ingest` / `media import-batch` 重新规范入库，移除重复或损坏记录后重跑 `verify`。");
-      }
-      if (issue.code === "unsupported-content-format") {
-        lines.push("  检查 `project.config.yaml` 的 `formatVersion`、`minAppVersion` 与 `content.format_version`；若为新版项目请先升级工具后再打开。");
-      }
-      if (
-        issue.code === "content-tree-missing" ||
-        issue.code === "content-tree-incomplete" ||
-        issue.code === "content-tree-pending" ||
-        issue.code === "content-identity-invalid" ||
-        issue.code === "content-segment-prefix-mismatch"
-      ) {
-        lines.push(`  按内容树结构（\`${CONTENT_ROOT_DIRECTORY}/场-XXX/镜头组-XXX/镜头-NNN/\` 及 \`分镜-NN.md\`、\`镜头N：\` 前缀）补齐或修正命名后，运行 \`ai-video-workflow content assemble --project <path>\`。`);
-      }
-      if (
-        issue.code === "content-index-missing" ||
-        issue.code === "content-index-stale" ||
-        issue.code === "content-summary-stale" ||
-        issue.code === "content-execution-stale" ||
-        issue.code === "content-summary-execution-mismatch"
-      ) {
-        lines.push(`  运行 \`ai-video-workflow content assemble --project <path>\` 刷新 \`${SETTING_OVERVIEW_REL_PATH}\`、内容树总表、\`${STEP4_PROMPT_SHEET_REL_PATH}\` 与 \`${STEP5_PROMPT_SHEET_REL_PATH}\`（不要直接手改派生总单文件）。`);
-      }
-      if (issue.code === "content-block-marker-invalid" || issue.code === "content-summary-manual-drift") {
-        lines.push(`  自动区块标记损坏或被手改：请将改动写入 \`${CONTENT_ROOT_DIRECTORY}/\` 对应的分镜源文件，再运行 \`ai-video-workflow content assemble --project <path> --force\` 恢复自动区块（覆盖前会备份到 \`.tmp/\`）。`);
-      }
-      if (issue.code === "content-legacy-and-tree-coexist") {
-        lines.push(`  内容树模式下请勿保留旧版 \`03_分镜脚本\`/\`04_图片提示词\`/\`05_视频提示词\`/\`内容\` 镜头正文：将其迁入 \`已迁移/\` 只读快照目录并保留 \`${CONTENT_ROOT_DIRECTORY}/\` 为唯一事实源。`);
-      }
-      if (issue.code === "content-write-failed") {
-        lines.push("  检查目标文件是否被外部程序占用或权限受限，关闭占用后重试 `ai-video-workflow content assemble --project <path>`。");
-      }
-      if (
-        issue.code === "missing-setting-id" ||
-        issue.code === "invalid-setting-id" ||
-        issue.code === "duplicate-setting-id" ||
-        issue.code === "wrong-setting-id-kind"
-      ) {
-        lines.push("  核对 `02_世界设定/{角色,场景,道具,风格}/<实体>/00_<实体>.md` 中各条目的稳定 `- ID：` 字段，确保前缀（`chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-`）正确且全局唯一。");
-      }
-      if (
-        issue.code === "roughcut-plan-mismatch" ||
-        issue.code === "roughcut-missing-material" ||
-        issue.code === "jianying-draft-error" ||
-        issue.code === "jianying-draft-skip"
-      ) {
-        lines.push("  检查粗剪计划与已选用视频/音频素材文件是否齐全，确认每个镜头均已收编并通过审核后再重新导出粗剪或剪映草稿。");
-      }
-      if (issue.code === "missing-obsidian-dashboard" || issue.code === "missing-obsidian-base") {
-        lines.push("  Rerun `ai-video-workflow export-obsidian --project <path> --in-project-view --force`, or export again to the external vault with `--out <vault>`.");
-      }
-      if (issue.code === "invalid-obsidian-dashboard" || issue.code === "missing-obsidian-base-view") {
-        lines.push("  Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` so the review dashboards and Bases views match the current exporter.");
-      }
-      if (issue.code === "invalid-obsidian-canvas-json") {
-        lines.push("  Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view`; do not hand-edit generated Canvas JSON.");
-      }
-      if (issue.code === "invalid-obsidian-shot-review") {
-        lines.push("  Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` so each `02_按镜头联查/单镜头/` page and `02_按镜头联查/逐镜头审阅画布/` canvas matches the current single-shot review format.");
-      }
-      if (issue.code === "invalid-obsidian-agent-handoff") {
-        lines.push("  Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` so `03_审阅工具/01_智能体交接.md` and each `02_按镜头联查/单镜头/` page expose copy-ready agent context. Edit source Step files, not generated projection files.");
-      }
-      if (issue.code === "invalid-obsidian-ui-config") {
-        lines.push("  Delete or regenerate `.obsidian/ai-video-workflow-suggested/`; these files are optional UI suggestions, not project truth.");
-      }
-      if (issue.code === "invalid-obsidian-base-yaml") {
-        lines.push("  Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view`; do not hand-edit generated `.base` YAML.");
-      }
-      if (issue.code === "missing-obsidian-source-path" || issue.code === "broken-obsidian-source-path") {
-        lines.push("  Regenerate the projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` so each generated note records a valid relative `源文件路径`.");
-      }
-      if (issue.code === "obsidian-absolute-link") {
-        lines.push("  Replace the Obsidian projection link with a vault-relative path or regenerate the projection with `ai-video-workflow export-obsidian --project <path> --in-project-view`.");
-      }
-      if (issue.code === "missing-obsidian-manifest" || issue.code === "invalid-obsidian-manifest" || issue.code === "missing-obsidian-manifest-file") {
-        lines.push("  Rerun `ai-video-workflow export-obsidian --project <path> --in-project-view` to refresh the projection manifest, or use `--out <vault>` for an external vault.");
-      }
-      if (issue.code === "obsidian-manifest-hash-mismatch") {
-        lines.push("  Review the modified generated file, move user notes into `04_个人笔记/`, then rerun `ai-video-workflow export-obsidian --project <path> --in-project-view` or use `--force` for a clean rebuild.");
-      }
-      if (issue.code === "obsidian-manifest-source-mismatch") {
-        lines.push("  Regenerate the projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` and confirm each manifest `sourcePath` points to a project-relative Step file.");
-      }
-      if (issue.code === "obsidian-view-stale") {
-        lines.push("  Rerun `ai-video-workflow export-obsidian --project <path> --in-project-view` or export again to the external vault path.");
-      }
-      if (issue.code === "unsafe-obsidian-force-target") {
-        lines.push("  Do not use `--force` on an Obsidian output directory that contains `.git`. Use incremental export, or remove the nested repository manually only if that repository is intentional and backed up.");
-      }
-      if (issue.code === "shot-duration-exceeded") {
-        lines.push("  缩减本镜时长或拆分镜头，或在 `project.config.yaml` 的 `platforms.video.max_shot_seconds` 提高单镜时长上限（如 30）。");
-      }
-      if (issue.code === "prompt-compass-word") {
-        lines.push("  将提示词正文中的罗盘方位词（如朝东/南窗/北墙）替换为画面内可见参照物（如靠火炕一侧、大窗户方向），或在 `project.config.yaml` 配置 `lint.compass_whitelist`。");
-      }
-      if (issue.code === "prompt-meta-language") {
-        lines.push("  移除提示词正文中的元语言与内部编号（如“参考图中”“承接014”“关键帧01”“切镜不复制”），改写为零上下文纯视觉动作描述。");
-      }
-      if (issue.code === "prompt-negative-in-positive") {
-        lines.push("  移除正向提示词中的反向否定句式（如“不再有”“已经没有”“没有任何”），将排除项迁移到 `00_镜头-*.md` 的 `自定义负面约束` 区块与 `## 负面约束`。");
-      }
-      if (issue.code === "prompt-slot-overload") {
-        lines.push("  精简本镜绑定的 `@` 参考素材与关键帧数量以控制在上传槽位上限内（默认 8 个），或在 `project.config.yaml` 调整 `lint.slot_limit`。");
-      }
-      if (issue.code === "dialogue-coverage-check") {
-        lines.push("  核对 `01_概念策划/剧本.md` 中遗漏的台词，补入对应分镜的 `视频提示词片段` 后运行 `content assemble`。");
-      }
-      if (issue.code === "prompt-body-drift") {
-        lines.push("  核对分镜正文 / 快速导读与提示词中的席位、方位和出场主要角色是否一致，修复后重新运行 `content assemble`。");
-      }
-      if (issue.code === "dialect-reminder-check") {
-        lines.push("  在包含角色台词的提示词中补全 `02_世界设定/角色/<角色名>/00_<角色名>.md` 约定的说话方式/口音提醒词，或在 `lint.dialect_whitelist` 添加豁免项。");
-      }
-      if (issue.code === "stale-downstream-document") {
-        lines.push("  上游设定或剧本已更新，请按提示刷新对应下游产物（如运行 `content assemble` 或 `export-obsidian --in-project-view`）。");
+    for (const item of items) {
+      lines.push(`- ${item.message}${item.path ? ` (${item.path})` : ""}`);
+      for (const adviceLine of item.advice) {
+        lines.push(adviceLine.length === 0 ? "" : `  ${adviceLine}`);
       }
     }
     lines.push("");

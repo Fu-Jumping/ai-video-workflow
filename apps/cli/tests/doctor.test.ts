@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
-import { diagnoseProject } from "../src/lib/doctor.js";
+import { buildDoctorReport, diagnoseProject, explainIssue, ISSUE_GROUPS } from "../src/lib/doctor.js";
+import { PROMPT_LINT_SUGGESTIONS } from "../src/lib/prompt-linter.js";
 
 describe("diagnoseProject", () => {
   test("suggests safe next steps for project root and config issues", async () => {
@@ -387,5 +388,49 @@ describe("diagnoseProject", () => {
     expect(output).toContain("默认 30 秒创作上限");
     expect(output).toContain("最高 120 秒");
     expect(output).not.toContain("硬上限 30 秒");
+  });
+
+  test("exports ISSUE_GROUPS, explainIssue and buildDoctorReport with structured advice and prompt-lint single source", () => {
+    expect(ISSUE_GROUPS["prompt-compass-word"]).toBe("Prompt Lint");
+
+    const explainedLint = explainIssue({
+      code: "prompt-compass-word",
+      message: "contains compass word",
+      path: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"
+    });
+    expect(explainedLint.group).toBe("Prompt Lint");
+    expect(explainedLint.advice).toEqual([PROMPT_LINT_SUGGESTIONS["prompt-compass-word"]]);
+
+    const explainedVeo = explainIssue(
+      {
+        code: "missing-step5-platform-execution-setting",
+        message: "missing step5 settings"
+      },
+      { defaultVideoPlatform: "veo" }
+    );
+    expect(explainedVeo.group).toBe("Step 5 Contract");
+    expect(explainedVeo.advice[0]).toContain("veo");
+
+    const report = buildDoctorReport({
+      projectRoot: "/mock/project",
+      issues: [
+        { code: "missing-config", message: "Missing project.config.yaml", path: "project.config.yaml" },
+        { code: "prompt-meta-language", message: "contains meta language", path: "03_分镜与镜头/分镜-01.md" }
+      ],
+      warnings: [{ code: "prompt-compass-word", message: "compass warning" }],
+      acceptedDeviations: [{ code: "missing-character-triview", message: "accepted" }]
+    });
+    expect(report.ok).toBe(false);
+    expect(report.projectRoot).toBe("/mock/project");
+    expect(report.summary).toEqual({
+      issueCount: 2,
+      warningCount: 1,
+      acceptedDeviationCount: 1,
+      groupCount: 2
+    });
+    expect(report.groups.map((g) => g.group)).toEqual(["Structure", "Prompt Lint"]);
+    expect(report.groups[1]?.items[0]?.advice).toEqual([PROMPT_LINT_SUGGESTIONS["prompt-meta-language"]]);
+    expect(report.warnings).toHaveLength(1);
+    expect(report.acceptedDeviations).toHaveLength(1);
   });
 });

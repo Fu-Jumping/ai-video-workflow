@@ -673,7 +673,7 @@ describe("R3 CLI hardening regressions", () => {
       registerLibTvCommands(program5);
       await program5.parseAsync([
         "node", "cli", "libtv", "--mock", "node", "target-node",
-        "-p", "mock-project", "--prompt", "参考 {{Node piped-node-1}}"
+        "-p", "mock-project", "--stdin", "--prompt", "参考 {{Node piped-node-1}}"
       ]);
     } finally {
       Object.defineProperty(process.stdin, "isTTY", { value: origIsTTY, configurable: true });

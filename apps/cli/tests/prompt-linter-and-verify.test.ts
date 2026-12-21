@@ -11,7 +11,13 @@ import {
 import { assembleContentTree } from "../src/lib/content-assemble.js";
 import { checkProjectFreshness, diagnoseProject, renderFreshnessReport } from "../src/lib/doctor.js";
 import { verifyLibtvProject } from "../src/lib/libtv/verify.js";
-import { extractBoundReferenceAssets, lintProjectPrompts } from "../src/lib/prompt-linter.js";
+import { SUPPORTED_PROMPT_LINT_RULES } from "../src/lib/constants.js";
+import {
+  extractBoundReferenceAssets,
+  lintProjectPrompts,
+  PROMPT_LINT_RULE_SET,
+  PROMPT_LINT_SUGGESTIONS
+} from "../src/lib/prompt-linter.js";
 import { verifyProject } from "../src/lib/verify.js";
 
 const tempRoots: string[] = [];
@@ -1052,5 +1058,13 @@ describe("Prompt Linter & Doctor Freshness", () => {
     );
     const contentTreeAllIssues = await verifyLibtvProject(root);
     expect(contentTreeAllIssues.some((i) => i.code === "keyframe-not-approved")).toBe(false);
+  });
+
+  it("exports single-source PROMPT_LINT_SUGGESTIONS and PROMPT_LINT_RULE_SET covering all lint rules", () => {
+    for (const ruleId of SUPPORTED_PROMPT_LINT_RULES) {
+      expect(PROMPT_LINT_RULE_SET.has(ruleId)).toBe(true);
+      expect(typeof PROMPT_LINT_SUGGESTIONS[ruleId]).toBe("string");
+      expect(PROMPT_LINT_SUGGESTIONS[ruleId].trim().length).toBeGreaterThan(10);
+    }
   });
 });

@@ -4,7 +4,7 @@ import http from "node:http";
 import { execFile, type ExecFileOptions } from "node:child_process";
 import fs from "fs-extra";
 import { confirm } from "@inquirer/prompts";
-import { runCliAction, runCliPrompt, CliUserError } from "../cli-errors.js";
+import { runCliAction, runCliPrompt, CliUserError, isNonInteractiveRuntime } from "../cli-errors.js";
 import { sanitizeMediaFileNameBase, saveUrlOutput } from "./download.js";
 import { requireLibTvCredentials, writeLibTvCredentials, libTvCredentialsPath, printLibTvCredentialsSource } from "./credentials.js";
 import { LibTvApiClient } from "./api.js";
@@ -179,14 +179,115 @@ function renderProjectList(projects: Array<{ uuid: string; name: string; id?: nu
 }
 
 
-async function readStdinNodeKeys(): Promise<string[]> {
-  if (process.stdin.isTTY) return [];
-  const chunks: string[] = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(String(chunk));
+const DEFAULT_STDIN_READ_TIMEOUT_MS = 15_000;
+const MAX_LOGIN_WEB_TIMEOUT_SECONDS = 86_400;
+
+function parseStdinTimeoutMs(): number {
+  const raw = process.env.AVW_STDIN_TIMEOUT_MS?.trim();
+  if (raw && /^\d+$/u.test(raw)) {
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isSafeInteger(parsed) && parsed > 0) {
+      return parsed;
+    }
   }
+  return DEFAULT_STDIN_READ_TIMEOUT_MS;
+}
+
+function toUtf8Buffer(chunk: unknown): Buffer {
+  if (Buffer.isBuffer(chunk)) return chunk;
+  if (chunk instanceof Uint8Array) return Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+  return Buffer.from(typeof chunk === "string" ? chunk : String(chunk), "utf8");
+}
+
+async function readStdinNodeKeys(timeoutMs = parseStdinTimeoutMs()): Promise<string[]> {
+  if (process.stdin.isTTY) return [];
+  const raw = await new Promise<string>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const clearTimer = (): void => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+
+    const timeoutError = (): CliUserError =>
+      new CliUserError(
+        `读取 stdin 超时（${Math.ceil(timeoutMs / 1000)} 秒），请确认管道输入已结束（EOF）或移除 --stdin。`,
+        undefined,
+        "stdin-timeout"
+      );
+
+    if (Object.prototype.hasOwnProperty.call(process.stdin, Symbol.asyncIterator)) {
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        clearTimer();
+        reject(timeoutError());
+      }, timeoutMs);
+      void (async () => {
+        try {
+          for await (const chunk of process.stdin) {
+            if (settled) return;
+            chunks.push(toUtf8Buffer(chunk));
+          }
+          if (settled) return;
+          settled = true;
+          clearTimer();
+          resolve(Buffer.concat(chunks).toString("utf8"));
+        } catch (error) {
+          if (settled) return;
+          settled = true;
+          clearTimer();
+          reject(error);
+        }
+      })();
+      return;
+    }
+
+    const cleanup = (): void => {
+      clearTimer();
+      process.stdin.off("data", onData);
+      process.stdin.off("end", onEnd);
+      process.stdin.off("error", onError);
+    };
+
+    const onData = (chunk: Buffer | string): void => {
+      chunks.push(toUtf8Buffer(chunk));
+    };
+
+    const onEnd = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    };
+
+    const onError = (error: unknown): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      process.stdin.pause();
+      reject(timeoutError());
+    }, timeoutMs);
+
+    process.stdin.on("data", onData);
+    process.stdin.on("end", onEnd);
+    process.stdin.on("error", onError);
+    process.stdin.resume();
+  });
+
   const keys: string[] = [];
-  for (const line of chunks.join("").split(/\r?\n/)) {
+  for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
@@ -249,6 +350,21 @@ function getOption(command: Command, key: string): unknown {
   return own;
 }
 
+function libtvActionOptions(command: Command): { debug: () => boolean; json: () => boolean } {
+  return {
+    debug: () => getOption(command, "debug") === true,
+    json: () => getOption(command, "json") === true
+  };
+}
+
+function isExplicitNonInteractive(command: Command): boolean {
+  if (getOption(command, "nonInteractive") === true || getOption(command, "json") === true) {
+    return true;
+  }
+  const envValue = process.env.AVW_NON_INTERACTIVE?.trim().toLowerCase();
+  return envValue === "1" || envValue === "true";
+}
+
 function extractToken(result: unknown): string | undefined {
   if (typeof result !== "object" || result === null) return undefined;
   const record = result as Record<string, unknown>;
@@ -291,23 +407,85 @@ export function registerLibTvCommands(program: Command): void {
     .command("web")
     .description("浏览器登录：启动本机回调服务，打印带 callback_url 的登录链接")
     .option("--open", "尝试用系统默认浏览器打开登录链接", false)
+    .option("--timeout <seconds>", "等待浏览器登录回调的超时秒数（默认 300）", "300")
     .action((options, command) => runCliAction(async () => {
+      if (isExplicitNonInteractive(command)) {
+        throw new CliUserError(
+          "非交互模式下已拒绝启动等待浏览器回调的 `libtv login web`。",
+          "请在交互终端中运行（移除 --non-interactive / --json / AVW_NON_INTERACTIVE），或改用已配置凭据 / `libtv login phone`。",
+          "non-interactive-login-web"
+        );
+      }
+      const timeoutSeconds = parsePositiveIntegerOption(options.timeout, "--timeout");
+      if (timeoutSeconds > MAX_LOGIN_WEB_TIMEOUT_SECONDS) {
+        throw new CliUserError(
+          `无效的 --timeout: ${timeoutSeconds}，不能超过 ${MAX_LOGIN_WEB_TIMEOUT_SECONDS} 秒（24 小时）。`,
+          undefined,
+          "invalid-timeout"
+        );
+      }
+      const timeoutMs = timeoutSeconds * 1000;
       const rawBaseUrl = process.env.LIBTV_LOGIN_WEB_URL ?? `https://www.liblib.tv${process.env.LIBTV_LOGIN_WEB_PATH ?? "/zh"}`;
       validateLibTvLoginWebUrl(rawBaseUrl);
       const server = http.createServer();
       await new Promise<void>((resolve, reject) => {
         let settled = false;
+        let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+
+        const closeServer = (): void => {
+          try {
+            server.close();
+          } catch {
+            // ignore if server is not listening
+          }
+          if (typeof server.closeAllConnections === "function") {
+            server.closeAllConnections();
+          }
+        };
+
+        const cleanup = (): void => {
+          if (timeoutHandle !== undefined) {
+            clearTimeout(timeoutHandle);
+            timeoutHandle = undefined;
+          }
+          process.off("SIGINT", onSigInt);
+          process.off("SIGTERM", onSigTerm);
+        };
+
         const resolveOnce = (): void => {
           if (settled) return;
           settled = true;
+          cleanup();
           resolve();
         };
+
         const rejectOnce = (error: unknown): void => {
           if (settled) return;
           settled = true;
+          cleanup();
           reject(error);
         };
-        server.on("error", rejectOnce);
+
+        const onSignal = (signal: NodeJS.Signals): void => {
+          rejectOnce(
+            new CliUserError(
+              `收到 ${signal} 信号，已停止等待浏览器登录回调。`,
+              undefined,
+              "login-interrupted"
+            )
+          );
+          closeServer();
+        };
+        const onSigInt = (): void => onSignal("SIGINT");
+        const onSigTerm = (): void => onSignal("SIGTERM");
+
+        process.once("SIGINT", onSigInt);
+        process.once("SIGTERM", onSigTerm);
+
+        server.on("error", (error) => {
+          rejectOnce(error);
+          closeServer();
+        });
         server.on("close", resolveOnce);
         server.on("request", (req, res) => {
           let url: URL;
@@ -329,16 +507,18 @@ export function registerLibTvCommands(program: Command): void {
               try {
                 const credsPath = await writeLibTvCredentials(token);
                 res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-                res.end("登录成功，可以关闭此页面。");
                 console.log(credsPath);
-                server.close();
+                res.end("登录成功，可以关闭此页面。", () => {
+                  closeServer();
+                });
               } catch (error) {
+                rejectOnce(error);
                 if (!res.headersSent) {
                   res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
                 }
-                res.end("保存登录凭据失败");
-                server.close();
-                rejectOnce(error);
+                res.end("保存登录凭据失败", () => {
+                  closeServer();
+                });
               }
             })();
             return;
@@ -347,6 +527,16 @@ export function registerLibTvCommands(program: Command): void {
           res.end("Not Found");
         });
         server.listen(0, "127.0.0.1", () => {
+          timeoutHandle = setTimeout(() => {
+            rejectOnce(
+              new CliUserError(
+                `等待浏览器登录回调超时（${timeoutSeconds} 秒），已关闭本机回调服务。`,
+                "如需更长等待时间，可通过 --timeout <秒数> 重试。",
+                "login-timeout"
+              )
+            );
+            closeServer();
+          }, timeoutMs);
           try {
             const address = server.address();
             const port = typeof address === "object" && address !== null ? address.port : 0;
@@ -361,12 +551,12 @@ ${loginUrl}
               openLibTvLoginUrl(loginUrl);
             }
           } catch (error) {
-            server.close();
             rejectOnce(error);
+            closeServer();
           }
         });
       });
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   login
     .command("phone")
@@ -390,7 +580,7 @@ ${loginUrl}
       } else {
         console.log(JSON.stringify(result, null, 2));
       }
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   libtv
     .command("logout")
@@ -400,7 +590,7 @@ ${loginUrl}
       const fs = await import("fs-extra");
       await fs.remove(libTvCredentialsPath());
       console.log("已删除本机 LibTV 凭据文件");
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   const account = libtv.command("account").description("多账户：查看当前账户信息、列出可切换账户、切换生效账户");
   account
@@ -409,7 +599,7 @@ ${loginUrl}
     .action((_options, command) => runCliAction(async () => {
       const backend = await backendWithCredentials(command);
       console.log(JSON.stringify(await backend.getAccountInfo(), null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   account
     .command("list")
@@ -418,7 +608,7 @@ ${loginUrl}
     .action((_options, command) => runCliAction(async () => {
       const backend = await backendWithCredentials(command);
       console.log(JSON.stringify(await backend.listAccounts(), null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   account
     .command("use")
@@ -435,7 +625,7 @@ ${loginUrl}
         parsedNumeric !== undefined && Number.isSafeInteger(parsedNumeric) ? parsedNumeric : trimmed
       );
       console.log(JSON.stringify(result, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   const project = libtv.command("project").description("画布项目：新建、列表、更新、删除、本地绑定(use/unuse)、画布摘要");
   project
@@ -467,7 +657,7 @@ ${loginUrl}
         workspaceId
       });
       console.log(JSON.stringify(meta, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   project
     .command("list")
@@ -496,7 +686,7 @@ ${loginUrl}
         workspaceId
       });
       console.log(renderProjectList(projects));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   project
     .command("update")
@@ -514,7 +704,7 @@ ${loginUrl}
         folderId: options.folderId === undefined ? undefined : parseNonNegativeIntegerOption(options.folderId, "--folder-id")
       });
       console.log(JSON.stringify(meta, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   project
     .command("delete")
@@ -525,13 +715,15 @@ ${loginUrl}
     .action((projectUuid, options, command) => runCliAction(async () => {
       const teamId = options.teamId === undefined ? undefined : parseNonNegativeIntegerOption(options.teamId, "--team-id");
       if (options.yes !== true) {
-        if (process.stdin.isTTY && process.stdout.isTTY) {
+        const nonInteractive = getOption(command, "nonInteractive") === true || getOption(command, "json") === true;
+        if (!isNonInteractiveRuntime(nonInteractive)) {
           const confirmed = await runCliPrompt(
             () => confirm({
               message: `确定要删除画布项目 ${projectUuid} 吗？该操作会删除远端项目及其素材，不可恢复。`,
               default: false
             }),
-            "交互提示已取消，未执行删除。如需跳过确认请显式传入 --yes。"
+            "交互提示已取消，未执行删除。如需跳过确认请显式传入 --yes。",
+            { nonInteractive }
           );
           if (!confirmed) {
             throw new CliUserError(`已取消删除画布项目：${projectUuid}。未做任何修改；如需跳过确认请显式传入 --yes。`);
@@ -545,7 +737,7 @@ ${loginUrl}
       const backend = await backendWithCredentials(command);
       await backend.deleteProject(projectUuid, teamId);
       console.log(`已删除项目 ${projectUuid}`);
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   project
     .command("use")
@@ -567,7 +759,7 @@ ${loginUrl}
       }
       await writeBinding(cwd, { projectUuid, workspaceId, teamId });
       console.log(JSON.stringify({ cwd, projectUuid, workspaceId, teamId }, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   project
     .command("unuse")
@@ -575,7 +767,7 @@ ${loginUrl}
     .action((_options, command) => runCliAction(async () => {
       await clearBinding(process.cwd());
       console.log(JSON.stringify({ unbound: true }));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   project
     .argument("[projectUuid]", "画布项目 UUID")
@@ -588,7 +780,7 @@ ${loginUrl}
       }
       const detail = await backend.getProjectDetail(uuid);
       console.log(JSON.stringify({ projectUuid: detail.projectUuid, nodes: detail.nodes.length, edges: detail.edges.length }, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   const workspace = libtv.command("workspace").description("项目（工作区）：新建、列表、更新、本地绑定(use/unuse)。一个项目下可容纳多张画布");
   workspace
@@ -606,7 +798,7 @@ ${loginUrl}
         teamId: options.teamId === undefined ? undefined : parseNonNegativeIntegerOption(options.teamId, "--team-id")
       });
       console.log(JSON.stringify(workspace, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   workspace
     .command("list")
@@ -627,7 +819,7 @@ ${loginUrl}
         teamId: options.teamId === undefined ? undefined : parseNonNegativeIntegerOption(options.teamId, "--team-id")
       });
       console.log(JSON.stringify(result, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   workspace
     .command("update")
@@ -645,7 +837,7 @@ ${loginUrl}
         teamId: options.teamId === undefined ? undefined : parseNonNegativeIntegerOption(options.teamId, "--team-id")
       });
       console.log(JSON.stringify(workspace, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   workspace
     .command("use")
@@ -658,7 +850,7 @@ ${loginUrl}
       const teamId = options.teamId !== undefined ? parseNonNegativeIntegerOption(options.teamId, "--team-id") : workspace.teamId;
       await writeWorkspaceBinding(process.cwd(), String(workspace.id), teamId);
       console.log(JSON.stringify({ ok: true, cwd: process.cwd(), workspaceId: String(workspace.id), name: workspace.name, teamId }, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   workspace
     .command("unuse")
@@ -666,7 +858,7 @@ ${loginUrl}
     .action((_options, command) => runCliAction(async () => {
       const result = await clearWorkspaceBinding(process.cwd());
       console.log(JSON.stringify({ workspaceUnbound: true, remainingProjectUuid: result?.projectUuid ?? null }, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   const node = libtv.command("node").description("画布节点：list/create/delete；默认用法操作已有节点");
   node
@@ -680,7 +872,7 @@ ${loginUrl}
       if (!projectUuid) throw new Error("缺少项目：请使用 -p/--project 或先 libtv project use");
       const nodes = await backend.listNodes(projectUuid, getOption(command, "group") as string | undefined);
       console.log(JSON.stringify({ projectUuid, count: nodes.length, nodes }, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   node
     .command("create")
@@ -765,7 +957,7 @@ ${loginUrl}
         run: getOption(command, "run") === true
       });
       console.log(JSON.stringify(result, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   node
     .command("delete")
@@ -781,7 +973,7 @@ ${loginUrl}
       if (!nodeDetail) throw new Error(`未找到节点: ${ref}`);
       await backend.deleteNode(projectUuid, nodeDetail.nodeKey);
       console.log(`已删除节点 ${nodeDetail.nodeKey}`);
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   node
     .argument("[node]", "目标节点 ID 或展示名")
@@ -798,6 +990,7 @@ ${loginUrl}
     .option("--right-rm <node>", "出边（移除），可重复", collect, [])
     .option("--x <n>", "画布 X", "0")
     .option("--y <n>", "画布 Y", "0")
+    .option("--stdin", "显式从 stdin 读取 NDJSON 作为左侧引用节点（默认不读取 stdin）", false)
     .option("-r, --run", "主流程成功后触发生成一次", false)
     .option("--allow-generation", "显式允许触发生成（-r/--run 会触发生成）", false)
     .action((ref, options, command) => runCliAction(async () => {
@@ -812,7 +1005,7 @@ ${loginUrl}
         return;
       }
       const hasWrites = options.prompt || options.name || options.run === true || options.set.length || options.update.length || options.leftAdd.length || options.leftRm?.length || options.rightAdd.length || options.rightRm?.length;
-      const stdinKeys = await readStdinNodeKeys();
+      const stdinKeys = options.stdin === true ? await readStdinNodeKeys() : [];
       if (!hasWrites && stdinKeys.length === 0) {
         const detail = await backend.getNode(projectUuid, ref);
         if (!detail) throw new Error(`未找到节点: ${ref}`);
@@ -869,7 +1062,7 @@ ${loginUrl}
         run: options.run === true
       });
       console.log(JSON.stringify(result, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   const group = libtv.command("group").description("普通分组：list/create/use/unuse；默认用法操作已有组");
   group
@@ -883,7 +1076,7 @@ ${loginUrl}
       if (!projectUuid) throw new Error("缺少项目：请使用 -p/--project 或先 libtv project use");
       await writeGroupBinding(process.cwd(), groupRef);
       console.log(`已绑定默认分组 ${groupRef}`);
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   group
     .command("unuse")
@@ -891,7 +1084,7 @@ ${loginUrl}
     .action((_options, command) => runCliAction(async () => {
       await clearGroupBinding(process.cwd());
       console.log("已解除默认分组绑定");
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   group
     .command("list")
@@ -904,7 +1097,7 @@ ${loginUrl}
       if (!projectUuid) throw new Error("缺少项目：请使用 -p/--project 或先 libtv project use");
       const groups = await backend.listGroups(projectUuid, getOption(command, "group") as string | undefined);
       console.log(JSON.stringify({ projectUuid, count: groups.length, groups }, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   group
     .command("create")
@@ -943,7 +1136,7 @@ ${loginUrl}
         run: options.run === true
       });
       console.log(JSON.stringify(created, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   group
     .argument("[group]", "分组节点 ID 或展示名")
@@ -958,7 +1151,7 @@ ${loginUrl}
       const found = ref ? groups.find((group) => group.id === ref || group.name === ref) : groups[0];
       if (!found) throw new Error(`未找到分组: ${ref ?? "(默认)"}`);
       console.log(JSON.stringify(found, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   const model = libtv.command("model").description("模型：search 在 supportModels 中检索；直接传模型 ID/名称拉取 schema");
   model
@@ -974,7 +1167,7 @@ ${loginUrl}
         ? models.filter((model) => model.modelKey.toLowerCase().includes(query) || model.modelName.toLowerCase().includes(query))
         : models;
       console.log(JSON.stringify({ nodeType: options.type, query, matches }, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   model
     .argument("[name...]", "模型 ID 或展示名")
@@ -988,7 +1181,7 @@ ${loginUrl}
       const schema = await backend.getModelSchema(ref);
       if (!schema) throw new Error(`未找到模型: ${ref}`);
       console.log(JSON.stringify(schema, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   libtv
     .command("upload")
@@ -1018,7 +1211,7 @@ ${loginUrl}
         y: parseFiniteNumberOption(options.y, "--y")
       });
       console.log(JSON.stringify(result, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   libtv
     .command("download")
@@ -1070,7 +1263,7 @@ ${loginUrl}
         saved.push(result.path);
       }
       console.log(JSON.stringify({ nodeKey: node.nodeKey, outputDir, saved }, null, 2));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   libtv
     .command("plan")
@@ -1081,7 +1274,7 @@ ${loginUrl}
       const plan = await buildPlan(projectRoot);
       const binding = await readBinding(projectRoot);
       console.log(renderPlan(plan, binding?.projectUuid));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   libtv
     .command("apply")
@@ -1119,12 +1312,12 @@ ${loginUrl}
         pollIntervalMs: parsePositiveIntegerOption(options.pollInterval, "--poll-interval"),
         timeoutMs: parsePositiveIntegerOption(options.timeout, "--timeout")
       });
-      if (options.json === true) {
+      if (getOption(command, "json") === true) {
         console.log(JSON.stringify(result, null, 2));
       } else {
         console.log(renderApplySummary(result));
       }
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   libtv
     .command("redownload")
@@ -1143,7 +1336,7 @@ ${loginUrl}
       });
       console.log(renderRedownloadSummary(result));
       if (result.failed > 0) process.exitCode = 1;
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   libtv
     .command("pull")
@@ -1162,7 +1355,7 @@ ${loginUrl}
       console.log(`拉取范围：${describeLibTvTargets(targets)}`);
       console.log(renderPullSummary(result));
       if (result.failed > 0) process.exitCode = 1;
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   libtv
     .command("status")
@@ -1173,7 +1366,7 @@ ${loginUrl}
       const backend = await backendWithCredentials(command);
       const status = await buildStatus(projectRoot, backend);
       console.log(renderStatus(status));
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   libtv
     .command("verify")
@@ -1186,7 +1379,7 @@ ${loginUrl}
       const issues = await verifyLibtvProject(projectRoot, backend);
       console.log(renderVerifyIssues(issues));
       if (issues.length > 0) process.exitCode = 1;
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   libtv
     .command("verify-order")
@@ -1204,7 +1397,7 @@ ${loginUrl}
       const issues = await verifyLibtvOrder(projectRoot, backend);
       console.log(renderOrderVerifyIssues(issues));
       if (issues.length > 0) process.exitCode = 1;
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   libtv
     .command("approve")
@@ -1238,7 +1431,7 @@ ${loginUrl}
       state.updatedAt = new Date().toISOString();
       await writeState(projectRoot, state);
       console.log(`已通过图片节点 ${id}${lastValidRefine ? `（精修版 ${lastValidRefine.refineNodeId}）` : ""}`);
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   libtv
     .command("review")
@@ -1259,7 +1452,7 @@ ${loginUrl}
       });
       const label = result.target.kind === "keyframe" ? result.target.item.keyframeId : result.target.item.token;
       console.log(`已记录 ${label} 审阅决策: ${decision}${options.feedback ? ` | ${options.feedback}` : ""}`);
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 
   libtv
     .command("refine")
@@ -1295,5 +1488,5 @@ ${loginUrl}
         y: options.y !== undefined ? parseFiniteNumberOption(options.y, "--y") : undefined
       });
       console.log(`已创建精修节点 ${result.refineNodeId} (round ${result.round})`);
-    }, () => getAncestorOption(command, "debug") === true));
+    }, libtvActionOptions(command)));
 }

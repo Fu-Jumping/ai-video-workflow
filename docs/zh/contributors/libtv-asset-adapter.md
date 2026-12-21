@@ -87,7 +87,7 @@ libtv:
 - 上传：优先使用本地已安装的官方 `libtv` CLI（可通过 `LIBTV_CLI_BINARY` 指定）；未安装时报错提示手动安装，不再自动运行远端安装脚本。
 - 手机登录：`libtv login phone` 已实现发送验证码/验证码登录流程。
 - 下载：单文件直接下载；多文件/水印参数走官方 CLI，支持 ZIP 与去水印参数。
-- 管道：`libtv node <下游>` 支持从 stdin 读取 NDJSON 并作为左侧引用。
+- 管道：`libtv node <下游> --stdin` 支持显式从 stdin 读取 NDJSON 并作为左侧引用（默认不读取 stdin，避免非交互管道挂起）。
 - 顺序合同：`libtv verify-order --write-contract` 可生成合同文件，之后 `verify-order` 会校验 orderHash。
 - 模型可用性：`apply` 执行前会校验模型是否存在于当前账号。
 - 审阅与精修：`libtv review` 记录 direct/refine/regenerate 决策；`libtv refine` 经 `lib-image-2` 创建精修节点并并入主链（见上文"审阅与两阶段精修"）。
@@ -98,5 +98,5 @@ libtv:
 
 - 上传目前仅调用本机已安装的官方 `libtv` CLI（纯 HTTP 直传/预签名上传尚未实现）。
 - `account info` 的 `user.id` 与官方 CLI 可能不完全一致。
-- `login web` 已支持本机回调。
+- `login web` 已支持本机回调与 `--timeout <秒>`（默认 300 秒，超时自动关闭回调服务并退出）。
 - `--mock`（mock 后端）状态只存在当前进程内存里：画布注册表等跨进程、跨命令不可见，新开一个进程就会报 `Mock project not found`；mock 只服务仓库自身测试，不能用于离线链路演示，mock 状态持久化尚未实现。

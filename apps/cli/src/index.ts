@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { confirm, input, select } from "@inquirer/prompts";
-import { Command } from "commander";
+import { Command, CommanderError } from "commander";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,6 @@ import {
   SUPPORTED_IDES,
   SUPPORTED_KEYFRAME_MODES,
   SUPPORTED_PLATFORMS,
-  SUPPORTED_PROMPT_LINT_RULES,
   SUPPORTED_WORKFLOW_PROFILES
 } from "./lib/constants.js";
 import {
@@ -25,16 +24,19 @@ import {
   setWorkflowMode,
   WORKFLOW_MODES
 } from "./lib/deviations.js";
-import type { KeyframeMode, VerificationIssue, WorkflowMode, WorkflowProfile } from "./lib/types.js";
+import type { KeyframeMode, PromptLintRuleId, VerificationIssue, WorkflowMode, WorkflowProfile } from "./lib/types.js";
 import {
+  buildDoctorReport,
   checkProjectFreshness,
   DEFAULT_FRESHNESS_THRESHOLD_SECONDS,
   diagnoseProject,
+  explainIssue,
   renderFreshnessReport
 } from "./lib/doctor.js";
 import { analyzeImpact, analyzeImageNodeImpact, renderImpactResult } from "./lib/impact.js";
 import { createProject, renderInitNextSteps } from "./lib/init.js";
-import { CliUserError, runCliAction, runCliPrompt } from "./lib/cli-errors.js";
+import { CliUserError, isNonInteractiveRuntime, runCliAction, runCliPrompt } from "./lib/cli-errors.js";
+import { PROMPT_LINT_RULE_SET, PROMPT_LINT_SUGGESTIONS } from "./lib/prompt-linter.js";
 import { validateSafeDirectoryName } from "./lib/name-validation.js";
 import { parseIde, parsePlatform, parseStartFrom } from "./lib/cli-options.js";
 import {
@@ -108,7 +110,45 @@ const program = new Command();
 program.name("ai-video-workflow").description("AI video workflow CLI");
 program.version("0.1.0", "-V, --version", "显示版本号");
 program.option("--debug", "Print internal stack traces for CLI errors", false);
+program.option("--non-interactive", "Disable interactive prompts for scripted/AI agent runs", false);
+program.option("--json", "Output structured JSON when supported (and structured JSON errors on failure)", false);
 registerLibTvCommands(program);
+
+function readGlobalOption(command: Command | undefined, key: string): unknown {
+  let current: Command | null | undefined = command ?? program;
+  let fallback: unknown = undefined;
+  while (current) {
+    const opts = current.opts() as Record<string, unknown>;
+    const value = opts[key];
+    if (value !== undefined && value !== false && !(Array.isArray(value) && value.length === 0)) {
+      return value;
+    }
+    if (fallback === undefined && value !== undefined) {
+      fallback = value;
+    }
+    current = current.parent;
+  }
+  return fallback;
+}
+
+function isDebugEnabled(command?: Command): boolean {
+  return readGlobalOption(command, "debug") === true;
+}
+
+function isJsonEnabled(command?: Command): boolean {
+  return readGlobalOption(command, "json") === true;
+}
+
+function isNonInteractiveEnabled(command?: Command): boolean {
+  return readGlobalOption(command, "nonInteractive") === true;
+}
+
+function cliActionOptions(command?: Command): { debug: () => boolean; json: () => boolean } {
+  return {
+    debug: () => isDebugEnabled(command),
+    json: () => isJsonEnabled(command)
+  };
+}
 
 const INIT_PROMPT_CANCELLED_MESSAGE =
   "Interactive prompt was cancelled or is unavailable without a TTY. Re-run init with --name, --ide, --image, and --video to skip prompts.";
@@ -189,17 +229,6 @@ const SUPPORTED_BATCH_MEDIA_CATEGORIES: readonly BatchMediaCategoryOption[] = [
 ];
 const SUPPORTED_SHOT_VIDEO_STATUSES: readonly ShotVideoProgressStatus[] = ["passed", "generated", "failed"];
 const ASPECT_RATIO_PATTERN = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/u;
-
-const PROMPT_LINT_RULE_SET = new Set<string>(SUPPORTED_PROMPT_LINT_RULES);
-const PROMPT_LINT_SUGGESTIONS: Record<string, string> = {
-  "prompt-compass-word": "将罗盘方位词替换为画面内可见参照物，或在 project.config.yaml 的 lint.compass_whitelist 添加豁免词。",
-  "prompt-meta-language": "移除元语言与内部编号，改写为零上下文纯视觉描述。",
-  "prompt-negative-in-positive": "将反向否定句式移至 00_镜头-*.md 的自定义负面约束与 ## 负面约束。",
-  "prompt-slot-overload": "精简本镜绑定的 @ 参考素材与关键帧数量，或在 lint.slot_limit 调整上限。",
-  "dialogue-coverage-check": "核对 01_概念策划/剧本.md 遗漏台词并补入分镜视频提示词片段后重跑 content assemble。",
-  "prompt-body-drift": "核对分镜正文/快速导读与提示词中的方位、席位及出场主要角色是否一致。",
-  "dialect-reminder-check": "在含台词的提示词中补全 02_世界设定/角色/<角色名>/00_<角色名>.md 约定的口音提醒词，或在 lint.dialect_whitelist 添加豁免。"
-};
 
 function parseWorkflowProfileOption(value: string | undefined): WorkflowProfile | undefined {
   if (value === undefined) {
@@ -312,7 +341,7 @@ function printVerificationWarnings(warnings: readonly VerificationIssue[]): void
     }
     console.log(`Prompt Linter summary (${promptLintWarnings.length} warnings across ${grouped.size} rules):`);
     for (const [ruleId, items] of grouped.entries()) {
-      const suggestion = PROMPT_LINT_SUGGESTIONS[ruleId];
+      const suggestion = PROMPT_LINT_SUGGESTIONS[ruleId as PromptLintRuleId];
       console.log(`- [${ruleId}] (${items.length})${suggestion ? ` 建议：${suggestion}` : ""}`);
       for (const item of items) {
         console.log(`  - ${item.path ? `${item.path}: ` : ""}${item.message}`);
@@ -334,7 +363,7 @@ program
   .option("--keyframe-mode <mode>", "Keyframe mode: all, on_demand, or skip")
   .option("--aspect-ratio <ratio>", "Default project aspect ratio, e.g. 16:9 or 21:9")
   .option("--force", "Explicitly allow initializing into an existing non-empty or .git directory", false)
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const parsedIde = parseIde(options.ide);
     const parsedImagePlatform = parsePlatform(options.image, "image platform");
     const parsedVideoPlatform = parsePlatform(options.video, "video platform");
@@ -342,12 +371,13 @@ program
     const parsedProfile = parseWorkflowProfileOption(options.profile);
     const parsedKeyframeMode = parseKeyframeModeOption(options.keyframeMode);
     const parsedAspectRatio = parseAspectRatioOption(options.aspectRatio);
+    const nonInteractive = isNonInteractiveEnabled(command) || isJsonEnabled(command);
 
     // Static target checks run before any interactive prompt so scripted runs
     // fail fast with a single readable error instead of entering prompts first.
     const targetRoot = process.cwd();
     const projectName = options.name
-      ?? (await runCliPrompt(() => input({ message: "Project directory name", default: "my-ai-video-project" }), INIT_PROMPT_CANCELLED_MESSAGE));
+      ?? (await runCliPrompt(() => input({ message: "Project directory name", default: "my-ai-video-project" }), INIT_PROMPT_CANCELLED_MESSAGE, { nonInteractive }));
     await assertCanInitializeProject(targetRoot, validateSafeDirectoryName(projectName, "Project name"), options.force === true);
 
     const ide =
@@ -357,7 +387,8 @@ program
           message: "Choose an AI IDE",
           choices: SUPPORTED_IDES.map((value) => ({ name: value, value }))
         }),
-        INIT_PROMPT_CANCELLED_MESSAGE
+        INIT_PROMPT_CANCELLED_MESSAGE,
+        { nonInteractive }
       ));
     const imagePlatform =
       parsedImagePlatform ??
@@ -366,7 +397,8 @@ program
           message: "Choose the default image platform",
           choices: SUPPORTED_PLATFORMS.map((value) => ({ name: PLATFORM_DISPLAY_NAMES[value] ?? value, value }))
         }),
-        INIT_PROMPT_CANCELLED_MESSAGE
+        INIT_PROMPT_CANCELLED_MESSAGE,
+        { nonInteractive }
       ));
     const videoPlatform =
       parsedVideoPlatform ??
@@ -376,7 +408,8 @@ program
           choices: SUPPORTED_PLATFORMS.map((value) => ({ name: PLATFORM_DISPLAY_NAMES[value] ?? value, value })),
           default: DEFAULT_VIDEO_PLATFORM
         }),
-        INIT_PROMPT_CANCELLED_MESSAGE
+        INIT_PROMPT_CANCELLED_MESSAGE,
+        { nonInteractive }
       ));
     const startFrom = parsedStartFrom ?? "research";
     const projectRoot = await createProject({
@@ -393,14 +426,14 @@ program
       force: options.force === true
     });
     console.log(renderInitNextSteps({ projectName, projectRoot, ide, startFrom }));
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("sync")
   .description("Sync pack runtime files into a project")
   .requiredOption("--project <path>")
   .requiredOption("--ide <ide>")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const ide = parseIde(options.ide);
     if (!ide) {
       throw new Error("Missing --ide");
@@ -412,7 +445,7 @@ program
       ide
     });
     console.log("Sync complete");
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("verify")
@@ -421,28 +454,38 @@ program
   .requiredOption("--ide <ide>")
   .option("--step <n>", "Verify only completed steps up to N (0-7); skips checks that require artifacts from later steps")
   .option("--strict", "Ignore registered deviations in deviations.yaml and report all matching issues", false)
-  .action((options) => runCliAction(async () => {
+  .option("--interactive", "Interactively prompt to register each verification failure as an accepted deviation", false)
+  .option("--json", "Output verification result as JSON", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const ide = parseIde(options.ide);
     if (!ide) {
-      throw new Error("Missing --ide");
+      throw new CliUserError("Missing --ide");
     }
     let step: number | undefined;
     if (options.step !== undefined) {
       const parsed = Number.parseInt(options.step, 10);
       if (!/^\d+$/.test(options.step) || parsed < 0 || parsed > 7) {
-        throw new Error(`Invalid --step: ${options.step}. Expected 0-7.`);
+        throw new CliUserError(`Invalid --step: ${options.step}. Expected 0-7.`);
       }
       step = parsed;
     }
     const projectRoot = path.resolve(options.project);
+    const { config } = await readProjectConfig(projectRoot);
+    const pack = config?.pack ?? DEFAULT_PACK;
     let result = await verifyProject({
       projectRoot,
       ide,
-      pack: await readProjectPack(projectRoot),
+      pack,
       step,
       strict: options.strict === true
     });
-    if (!result.ok && !options.strict && process.stdin.isTTY && process.stdout.isTTY) {
+    const allowInteractiveDeviation =
+      options.interactive === true &&
+      options.strict !== true &&
+      !jsonMode &&
+      !isNonInteractiveRuntime(isNonInteractiveEnabled(command));
+    if (!result.ok && allowInteractiveDeviation) {
       const toAdd: Array<{ rule: string; scope?: string }> = [];
       for (const issue of result.issues) {
         const answer = await runCliPrompt(
@@ -472,11 +515,29 @@ program
         result = await verifyProject({
           projectRoot,
           ide,
-          pack: await readProjectPack(projectRoot),
+          pack,
           step,
           strict: false
         });
       }
+    }
+    if (jsonMode) {
+      const explainOptions = {
+        defaultVideoPlatform: config?.platforms.video.default,
+        defaultVideoModel: config?.platforms.video.model
+      };
+      const payload = {
+        ...result,
+        issues: result.issues.map((issue) => ({
+          ...issue,
+          ...explainIssue(issue, explainOptions)
+        }))
+      };
+      console.log(JSON.stringify(payload, null, 2));
+      if (!result.ok) {
+        process.exitCode = 1;
+      }
+      return;
     }
     if (result.acceptedDeviations?.length) {
       console.log(`Accepted deviations (${result.acceptedDeviations.length}):`);
@@ -491,7 +552,7 @@ program
       if (result.warnings?.length) {
         printVerificationWarnings(result.warnings);
       }
-      if (!(process.stdin.isTTY && process.stdout.isTTY)) {
+      if (!allowInteractiveDeviation) {
         console.error(
           `Hint: Run doctor --project ${projectRoot} --ide ${ide} to diagnose these issues, or register an accepted deviation with deviation add --rule <code>.`
         );
@@ -503,7 +564,7 @@ program
       printVerificationWarnings(result.warnings);
     }
     console.log("Verification passed");
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("doctor")
@@ -515,7 +576,9 @@ program
     "--threshold-seconds <n>",
     `Minimum mtime delta in seconds to report a downstream file as stale when using --freshness (default: ${DEFAULT_FRESHNESS_THRESHOLD_SECONDS})`
   )
-  .action((options) => runCliAction(async () => {
+  .option("--json", "Output diagnostic report as JSON", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const thresholdSeconds = parseNonNegativeNumber(options.thresholdSeconds, "threshold-seconds");
     const projectRoot = path.resolve(options.project);
     const { config } = await readProjectConfig(projectRoot);
@@ -523,8 +586,31 @@ program
     const result = await verifyProject({
       projectRoot,
       ide,
-      pack: config?.pack ?? (await readProjectPack(projectRoot))
+      pack: config?.pack ?? DEFAULT_PACK
     });
+    const freshness =
+      options.freshness === true
+        ? await checkProjectFreshness(
+            projectRoot,
+            thresholdSeconds !== undefined ? { thresholdSeconds } : undefined
+          )
+        : undefined;
+    if (jsonMode) {
+      const report = buildDoctorReport({
+        issues: result.issues,
+        warnings: result.warnings,
+        acceptedDeviations: result.acceptedDeviations,
+        projectRoot,
+        defaultVideoPlatform: config?.platforms.video.default,
+        defaultVideoModel: config?.platforms.video.model,
+        ...(freshness ? { freshness } : {})
+      });
+      console.log(JSON.stringify(report, null, 2));
+      if (!result.ok) {
+        process.exitCode = 1;
+      }
+      return;
+    }
     console.log(
       await diagnoseProject({
         issues: result.issues,
@@ -533,39 +619,45 @@ program
         defaultVideoModel: config?.platforms.video.model
       })
     );
-    if (options.freshness === true) {
-      const freshness = await checkProjectFreshness(
-        projectRoot,
-        thresholdSeconds !== undefined ? { thresholdSeconds } : undefined
-      );
+    if (freshness) {
       console.log("");
       console.log(renderFreshnessReport(freshness));
     }
     if (!result.ok) {
       process.exitCode = 1;
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("impact")
   .description("Find files likely affected by a keyword or a LibTV image node")
   .requiredOption("--project <path>")
   .option("--image <node>", "LibTV image node id to trace from .libtv/state.json to downstream Step 4/5 files")
+  .option("--json", "Output impact analysis as JSON", false)
   .argument("[keyword]", "Keyword to search, e.g. a character name, scene, color, or motif")
-  .action((keyword, options) => runCliAction(async () => {
+  .action((keyword, options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
     if (options.image) {
       const result = await analyzeImageNodeImpact(projectRoot, options.image);
+      if (jsonMode) {
+        console.log(JSON.stringify(result, null, 2));
+        return;
+      }
       console.log(renderImpactResult(result));
       return;
     }
     if (!keyword) {
-      throw new Error("Impact requires either a keyword or --image <node>.");
+      throw new CliUserError("Impact requires either a keyword or --image <node>.", undefined, "missing-impact-target");
     }
     const result = await analyzeImpact(projectRoot, keyword);
+    if (jsonMode) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
     console.log(renderImpactResult(result));
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 const deviation = program.command("deviation").description("Manage accepted workflow deviations");
 
@@ -577,7 +669,7 @@ deviation
   .option("--scope <path>", "Project-relative file path, directory prefix, or path#anchor to narrow the deviation")
   .option("--reason <text>", "Why this deviation is accepted")
   .option("--by <text>", "Who confirmed the deviation")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
     const deviations = await addDeviation(projectRoot, {
@@ -588,7 +680,7 @@ deviation
     });
     console.log(`Added deviation: ${options.rule}${options.scope ? ` [${options.scope}]` : ""}`);
     console.log(renderDeviations(deviations));
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 deviation
   .command("remove")
@@ -596,22 +688,32 @@ deviation
   .requiredOption("--project <path>")
   .requiredOption("--rule <code>")
   .option("--scope <path>", "Must match the scope used when adding")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
     const deviations = await removeDeviation(projectRoot, options.rule, options.scope);
     console.log(`Removed deviation: ${options.rule}${options.scope ? ` [${options.scope}]` : ""}`);
     console.log(renderDeviations(deviations));
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 deviation
   .command("list")
   .description("List registered deviations")
   .requiredOption("--project <path>")
-  .action((options) => runCliAction(async () => {
+  .option("--json", "Output registered deviations as JSON", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
     const result = await readDeviations(projectRoot);
+    if (jsonMode) {
+      const ok = result.issues.length === 0;
+      console.log(JSON.stringify({ ok, ...result }, null, 2));
+      if (!ok) {
+        process.exitCode = 1;
+      }
+      return;
+    }
     for (const issue of result.issues) {
       console.error(`- ${issue.code}: ${issue.message}`);
       process.exitCode = 1;
@@ -620,14 +722,14 @@ deviation
       return;
     }
     console.log(renderDeviations(result));
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 deviation
   .command("set-mode")
   .description("Set the project workflow mode: standard, scene-basis, minimal-video, or hybrid")
   .requiredOption("--project <path>")
   .requiredOption("--mode <mode>", "standard, scene-basis, minimal-video, or hybrid")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const mode = parseWorkflowMode(options.mode);
     if (!mode) {
       throw new Error("Missing --mode");
@@ -637,7 +739,7 @@ deviation
     const result = await setWorkflowMode(projectRoot, mode);
     console.log(`Set workflow mode: ${mode}`);
     console.log(renderDeviations(result));
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 deviation
   .command("set-shot-mode")
@@ -646,7 +748,7 @@ deviation
   .requiredOption("--shot <id>", "Shot id such as shot-002")
   .requiredOption("--mode <mode>", "standard, scene-basis, minimal-video, or hybrid")
   .option("--reason <text>", "Why this shot uses a different mode")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const mode = parseWorkflowMode(options.mode);
     if (!mode) {
       throw new Error("Missing --mode");
@@ -656,49 +758,49 @@ deviation
     const result = await setShotMode(projectRoot, options.shot, mode, options.reason);
     console.log(`Set shot mode: ${options.shot} -> ${mode}`);
     console.log(renderDeviations(result));
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 deviation
   .command("remove-shot-mode")
   .description("Remove a per-shot workflow mode")
   .requiredOption("--project <path>")
   .requiredOption("--shot <id>")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
     const result = await removeShotMode(projectRoot, options.shot);
     console.log(`Removed shot mode: ${options.shot}`);
     console.log(renderDeviations(result));
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 
 program
   .command("mcp-context")
   .description("Print read-only MCP project context as JSON")
   .requiredOption("--project <path>")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const context = await buildMcpContext({
       projectRoot: path.resolve(options.project),
       pack: await readProjectPack(path.resolve(options.project))
     });
     console.log(JSON.stringify(context, null, 2));
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("mcp-server")
   .description("Start an MCP stdio server for a project (read-only context tools plus review_push into .avw/review-queue/)")
   .requiredOption("--project <path>")
   .option("--ide <ide>", "AI IDE target (defaults to project.config.yaml)")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
     const { config } = await readProjectConfig(projectRoot);
     const ide = parseIde(options.ide) ?? config?.ide ?? "codex";
     await startMcpServer({
       projectRoot,
-      pack: config?.pack ?? (await readProjectPack(projectRoot)),
+      pack: config?.pack ?? DEFAULT_PACK,
       ide
     });
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 const research = program.command("research").description("Manage Step 0 research sources and local archive cards");
 
@@ -712,7 +814,9 @@ research
   .option("--with-comments", "Create an anonymized comment sample card", false)
   .option("--comment-limit <n>", "Maximum comment sample count", "10")
   .option("--dry-run", "Print planned research archive writes without creating files", false)
-  .action((options) => runCliAction(async () => {
+  .option("--json", "Output research ingest result as JSON", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const platform = parseResearchPlatform(options.platform) ?? "auto";
     const runtime = parseResearchRuntime(options.runtime) ?? "auto";
     const commentLimit = parsePositiveInteger(options.commentLimit, "comment-limit", 10);
@@ -725,21 +829,31 @@ research
       commentLimit,
       dryRun: options.dryRun === true
     });
+    if (jsonMode) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
     console.log(renderResearchIngestSummary(result));
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 research
   .command("inbox")
   .description("Normalize manually collected Step 0 inbox files into source cards")
   .requiredOption("--project <path>")
   .option("--dry-run", "Print planned inbox archive writes without creating files", false)
-  .action((options) => runCliAction(async () => {
+  .option("--json", "Output research inbox result as JSON", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const result = await ingestResearchInbox({
       projectRoot: path.resolve(options.project),
       dryRun: options.dryRun === true
     });
+    if (jsonMode) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
     console.log(renderResearchInboxSummary(result));
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("export-obsidian")
@@ -751,7 +865,7 @@ program
   .option("--dry-run", "Print planned Obsidian export operations without writing files", false)
   .option("--include-obsidian-ui", "Include optional Obsidian UI suggestion files without overwriting existing user config", false)
   .option("--plugin-recipes", "Include optional community plugin recipe notes", false)
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     assertSingleObsidianTarget({
       outRoot: options.out,
       inProjectView: options.inProjectView,
@@ -774,7 +888,7 @@ program
     } else {
       console.log(`Exported Obsidian vault projection to ${result.vaultRoot}`);
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("verify-obsidian")
@@ -782,7 +896,7 @@ program
   .requiredOption("--project <path>")
   .option("--vault <path>")
   .option("--in-project-view", "Use <project>/_views/obsidian as the Obsidian vault projection", false)
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     assertSingleObsidianTarget({
       outRoot: options.vault,
       inProjectView: options.inProjectView,
@@ -802,7 +916,7 @@ program
       return;
     }
     console.log("Obsidian projection verification passed");
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("clean-view")
@@ -814,7 +928,7 @@ program
   .option("--shot <shot>", "Only clean generated files for a shot such as shot-002 or 2; repeat or comma-separate values", collectRepeatedOption)
   .option("--dir <vault-path>", "Only clean generated files under a vault-relative directory; repeat or comma-separate values", collectRepeatedOption)
   .option("--property <field=value>", "Only clean generated Markdown whose frontmatter field equals value; repeat or comma-separate values", collectRepeatedOption)
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const filter = parseCleanViewFilter({
       kinds: options.kind,
       steps: options.step,
@@ -831,7 +945,7 @@ program
     if (options.dryRun) {
       console.log("Dry run complete for in-project Obsidian view cleanup; no files were deleted.");
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("rebuild-view")
@@ -847,7 +961,7 @@ program
   .option("--shot <shot>", "Only rebuild generated files for a shot such as shot-002 or 2; repeat or comma-separate values", collectRepeatedOption)
   .option("--dir <vault-path>", "Only rebuild generated files under a vault-relative directory; repeat or comma-separate values", collectRepeatedOption)
   .option("--property <field=value>", "Only rebuild generated Markdown whose frontmatter field equals value; repeat or comma-separate values", collectRepeatedOption)
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const ide = parseIde(options.ide);
     const filter = parseCleanViewFilter({
       kinds: options.kind,
@@ -870,16 +984,22 @@ program
     if (options.dryRun) {
       console.log("Dry run complete for in-project Obsidian view rebuild; no files were written or deleted.");
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("media-list")
   .description("List media records with platform, download, review and selection states kept separate")
   .requiredOption("--project <path>")
-  .action((options) => runCliAction(async () => {
+  .option("--json", "Output media records as JSON", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const records = await listMediaRecords(path.resolve(options.project));
+    if (jsonMode) {
+      console.log(JSON.stringify({ ok: true, count: records.length, records }, null, 2));
+      return;
+    }
     console.log(renderMediaOverview(records));
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 const mediaCommand = program
   .command("media")
@@ -893,7 +1013,9 @@ mediaCommand
   .requiredOption("--file <path>", "本地源文件，可重复 2~3 个小批量", collectRepeatedOption)
   .option("--note <text>", "写入候选说明的补充文字")
   .option("--dry-run", "只预览归档路径与记录，不复制文件、不写记录", false)
-  .action((options) => runCliAction(async () => {
+  .option("--json", "输出 JSON 结果", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const resolvedFiles = (options.file as string[]).map((filePath) =>
       path.isAbsolute(filePath)
         ? filePath
@@ -908,11 +1030,15 @@ mediaCommand
       dryRun: options.dryRun === true,
       ...(options.note ? { note: options.note } : {})
     });
+    if (jsonMode) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
     console.log(renderMediaIngestSummary(result));
     if (options.dryRun) {
       console.log("Dry run complete; no files were copied or written.");
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 mediaCommand
   .command("import-batch")
@@ -924,7 +1050,9 @@ mediaCommand
   .option("--enable", "将入库候选写入多视角启用清单 active_variants[]（selected: true）", false)
   .option("--dry-run", "只预览归类、归档路径与对账清单，不复制文件、不写记录", false)
   .option("--report <path>", "指定对账清单输出路径")
-  .action((dir, options) => runCliAction(async () => {
+  .option("--json", "输出 JSON 结果", false)
+  .action((dir, options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const category = parseBatchMediaCategory(options.category);
     const resolvedDir = path.isAbsolute(dir)
       ? dir
@@ -940,11 +1068,15 @@ mediaCommand
       dryRun: options.dryRun === true,
       ...(options.report ? { reportPath: options.report } : {})
     });
+    if (jsonMode) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
     console.log(renderBatchImportSummary(result));
     if (options.dryRun) {
       console.log("Dry run complete; no files were copied or written.");
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 mediaCommand
   .command("mark-generated")
@@ -955,7 +1087,7 @@ mediaCommand
   .option("--credits <n>", "本次生成的积分消耗（非负数字）")
   .option("--version <n>", "指定回写的版本号（>= 1 的整数）")
   .option("--note <text>", "写入候选说明的补充文字")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const status = parseShotVideoStatus(options.status);
     const credits = parseNonNegativeNumber(options.credits, "credits");
     const version = parseOptionalPositiveVersion(options.version);
@@ -968,7 +1100,7 @@ mediaCommand
       ...(options.note !== undefined ? { note: options.note } : {})
     });
     console.log(result.summary);
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 mediaCommand
   .command("prune")
@@ -977,12 +1109,16 @@ mediaCommand
   .option("--dry-run", "只预览待清理文件，不删除、不改写记录", false)
   .option("--yes", "确认执行删除；不使用此参数时需要交互式确认", false)
   .option("--keep-recent <n>", "每条记录保留最近 N 轮（默认 0）", "0")
-  .action((options) => runCliAction(async () => {
+  .option("--json", "输出 JSON 结果", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const keepRecentVersions = parseNonNegativeInteger(options.keepRecent, "keep-recent", 0);
+    const nonInteractive = isNonInteractiveEnabled(command) || jsonMode;
     if (options.dryRun !== true && options.yes !== true) {
       const confirmed = await runCliPrompt(
         () => confirm({ message: "确认删除符合条件的本地素材文件？", default: false }),
-        "非交互环境必须显式传 --yes 或 --dry-run。"
+        "非交互环境必须显式传 --yes 或 --dry-run。",
+        { nonInteractive }
       );
       if (!confirmed) {
         console.log("已取消清理。");
@@ -994,18 +1130,22 @@ mediaCommand
       dryRun: options.dryRun === true,
       keepRecentVersions
     });
+    if (jsonMode) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
     console.log(renderMediaPruneSummary(result));
     if (options.dryRun) {
       console.log("Dry run complete; no files were deleted and no records were changed.");
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("backup-media")
   .description("Copy a project's media library, outputs and media records into a backup directory with a per-file hash manifest")
   .requiredOption("--project <path>")
   .requiredOption("--out <path>", "Backup directory; must be outside the project")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const result = await createMediaBackup(path.resolve(options.project), path.resolve(options.out));
     console.log("备份目录：" + result.backupRoot);
     console.log("清单文件：" + result.manifestPath);
@@ -1020,13 +1160,13 @@ program
       console.log("跳过无法读取的条目：" + result.skipped.length + " 项");
       for (const item of result.skipped) console.log("  [跳过] " + item);
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("verify-media-backup")
   .description("Verify a media backup directory against its manifest")
   .requiredOption("--backup <path>")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const report = await verifyBackup(path.resolve(options.backup));
     for (const line of report.lines) console.log(line);
     if (!report.ok) {
@@ -1035,7 +1175,7 @@ program
       }
       process.exitCode = 1;
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("restore-media-backup")
@@ -1044,7 +1184,7 @@ program
   .requiredOption("--to <path>", "Target project directory to restore into")
   .option("--allow-overwrite", "Overwrite files that already exist in the target directory", false)
   .option("--no-rewrite-references", "Do not rewrite absolute paths in media records to the new location")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const report = await restoreMediaBackup(path.resolve(options.backup), path.resolve(options.to), {
       allowOverwrite: options.allowOverwrite === true,
       rewriteReferences: options.rewriteReferences !== false
@@ -1053,19 +1193,19 @@ program
     if (!report.ok) {
       process.exitCode = 1;
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 program
   .command("check-media-references")
   .description("Check whether the file references inside media records still resolve after moving a project")
   .requiredOption("--project <path>")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const inspection = await inspectProjectReferences(path.resolve(options.project));
     for (const line of inspection.lines) console.log(line);
     if (!inspection.valid) {
       process.exitCode = 1;
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 const contentCommand = program
   .command("content")
@@ -1077,23 +1217,39 @@ contentCommand
   .requiredOption("--project <path>")
   .option("--force", "Also overwrite auto blocks that were edited by hand (the old content is backed up first)", false)
   .option("--dry-run", "Only report what would change, do not write anything", false)
-  .action((options) => runCliAction(async () => {
+  .option("--json", "Output assemble result as JSON", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const result = await assembleContentTree(path.resolve(options.project), {
       force: options.force === true,
       dryRun: options.dryRun === true
     });
-    console.log(renderAssembleSummary(result));
+    if (jsonMode) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      console.log(renderAssembleSummary(result));
+    }
     if (!result.ok) {
       process.exitCode = 1;
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 contentCommand
   .command("check")
   .description("Check that 03_分镜与镜头/, the overview tables and the 04/05 prompt dispatch sheets still agree")
   .requiredOption("--project <path>")
-  .action((options) => runCliAction(async () => {
+  .option("--json", "Output consistency check result as JSON", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const result = await checkContentConsistency(path.resolve(options.project));
+    if (jsonMode) {
+      const ok = result.issues.length === 0;
+      console.log(JSON.stringify({ ok, issues: result.issues }, null, 2));
+      if (!ok) {
+        process.exitCode = 1;
+      }
+      return;
+    }
     if (result.issues.length === 0) {
       console.log("内容树、总表与执行文件一致。");
       return;
@@ -1102,7 +1258,7 @@ contentCommand
       console.log(`[${issue.code}] ${issue.message}`);
     }
     process.exitCode = 1;
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 const roughcutCommand = program
   .command("roughcut")
@@ -1113,21 +1269,21 @@ roughcutCommand
   .description("Create or refresh 06_执行计划/00_粗剪顺序表.md from the content tree and media records; the cut-order column may be edited by hand")
   .requiredOption("--project <path>")
   .option("--check", "Only validate the existing plan against the content tree and media records, do not write", false)
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
     const result = options.check === true ? await checkRoughCutPlan(projectRoot) : await refreshRoughCutPlan(projectRoot);
     console.log(renderRoughCutSummary(result));
     if (!result.ok) {
       process.exitCode = 1;
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 roughcutCommand
   .command("pack")
   .description("Export the media pack (D2): per-cut-order segment folders plus a top-level manifest; read-only snapshot, never overwrites")
   .requiredOption("--project <path>")
   .requiredOption("--out <path>")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const result = await exportMediaPack(path.resolve(options.project), path.resolve(options.out));
     for (const segment of result.segments) {
       console.log("  " + segment.directoryName + "/  " + (segment.copiedFiles.join("、") || "（缺素材，已写说明）"));
@@ -1143,7 +1299,7 @@ roughcutCommand
     if (!result.ok) {
       process.exitCode = 1;
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 roughcutCommand
   .command("draft")
@@ -1154,7 +1310,7 @@ roughcutCommand
   .option("--drafts-root <path>", "JianYing drafts root directory (default: derived from the draft index)")
   .option("--index-file <path>", "Path of root_meta_info.json (default: %LOCALAPPDATA%\\JianyingPro\\...\\root_meta_info.json)")
   .option("--jycrypto <path>", "Path of the bundled jycrypto.exe (default: vendor/win-x64 next to the CLI)")
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     const jianyingDir = options.jianyingDir !== undefined ? path.resolve(options.jianyingDir) : discoverJianyingDir();
     if (jianyingDir === null) {
       console.error("! [jianying-draft-error] 没能自动找到剪映安装目录；请用 --jianying-dir 指定剪映版本目录（形如 …\\JianyingPro\\11.6.0.14552），或设置环境变量 AVW_JIANYING_DIR。");
@@ -1191,7 +1347,7 @@ roughcutCommand
     if (!result.ok) {
       process.exitCode = 1;
     }
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 const reviewCommand = program
   .command("review")
@@ -1203,11 +1359,12 @@ reviewCommand
   .requiredOption("--project <path>")
   .option("--force", "Re-snapshot current formal files as the new baseline", false)
   .option("--json", "Output result as JSON", false)
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
     const result = await initOrReadReviewBaseline(projectRoot, { force: options.force === true });
-    if (options.json === true) {
+    if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
       return;
     }
@@ -1216,7 +1373,7 @@ reviewCommand
         ? `Initialized review baseline (${result.fileCount} files): ${result.manifestRelPath}`
         : `Review baseline already exists (${result.fileCount} files): ${result.manifestRelPath}`
     );
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
 reviewCommand
   .command("push")
@@ -1226,16 +1383,17 @@ reviewCommand
   .requiredOption("--summary <summary>", "Intent summary for the director")
   .option("--group-note <note>", "Optional group note for the files in this batch")
   .option("--json", "Output result as JSON", false)
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
     const title = String(options.title ?? "").trim();
     const summary = String(options.summary ?? "").trim();
     if (!title) {
-      throw new CliUserError("--title 不能为空或全空白。");
+      throw new CliUserError("--title 不能为空或全空白。", undefined, "review-invalid-argument");
     }
     if (!summary) {
-      throw new CliUserError("--summary 不能为空或全空白。");
+      throw new CliUserError("--summary 不能为空或全空白。", undefined, "review-invalid-argument");
     }
     const { config } = await readProjectConfig(projectRoot);
     const result = await pushReviewBatch({
@@ -1246,7 +1404,7 @@ reviewCommand
       ...(config?.pack ? { pack: config.pack } : {}),
       ...(config?.ide ? { ide: config.ide } : {})
     });
-    if (options.json === true) {
+    if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
       return;
     }
@@ -1254,18 +1412,28 @@ reviewCommand
     if (warning) {
       console.warn(`⚠️ 警告：${warning}`);
     }
+    const lockedCount = batch.checks.lockedOverrideConflictCount ?? 0;
     console.log(`Pushed review batch ${batch.batchId} (${batch.files.length} changed files) -> ${batchRelPath}`);
     console.log(
-      `Checks: verifyIssues=${batch.checks.verifyIssueCount}, lintWarnings=${batch.checks.lintWarningCount}, stale=${batch.checks.staleCount}`
+      `Checks: verifyIssues=${batch.checks.verifyIssueCount}, lintWarnings=${batch.checks.lintWarningCount}, stale=${batch.checks.staleCount}${lockedCount > 0 ? `, lockedConflicts=${lockedCount}` : ""}`
     );
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+    if (lockedCount > 0 && batch.checks.lockedOverrideConflicts) {
+      console.log(`⚠️ 锁定冲突（${lockedCount} 个镜头已在桌面端手工锁定提示词，上游分镜改动不会自动覆盖锁定文案）：`);
+      for (const conflict of batch.checks.lockedOverrideConflicts) {
+        const parts: string[] = [];
+        if (conflict.lockedKeyframeIds.length > 0) parts.push(`关键帧 ${conflict.lockedKeyframeIds.join("、")}`);
+        if (conflict.videoPromptLocked) parts.push("视频提示词");
+        console.log(`  - ${conflict.shotId}: ${parts.join("；")}（${conflict.relPaths.join(", ")}）`);
+      }
+    }
+  }, cliActionOptions(command)));
 
 program
   .command("new-pack")
   .description("Create a workflow pack scaffold")
   .requiredOption("--name <name>")
   .option("--allow-in-tool-repo", "Explicitly allow creating the scaffold inside the ai-video-workflow source tree (for official pack development)", false)
-  .action((options) => runCliAction(async () => {
+  .action((options, command) => runCliAction(async () => {
     await assertCanCreatePackScaffold(process.cwd(), resolveRepoRoot(moduleDir), {
       allowInToolRepo: options.allowInToolRepo === true
     });
@@ -1274,6 +1442,96 @@ program
       packName: options.name
     });
     console.log(`Created pack scaffold ${options.name}`);
-  }, () => program.opts<{ debug?: boolean }>().debug === true));
+  }, cliActionOptions(command)));
 
-await program.parseAsync(process.argv);
+function argvHasJsonFlag(argv: readonly string[]): boolean {
+  let hasJson = false;
+  for (const token of argv) {
+    if (token === "--") {
+      break;
+    }
+    if (token === "-h" || token === "--help" || token === "-V" || token === "--version") {
+      return false;
+    }
+    if (token === "--json") {
+      hasJson = true;
+    }
+  }
+  return hasJson;
+}
+
+function configureCommandTreeForCli(root: Command, suppressStderr: boolean): void {
+  const visit = (cmd: Command): void => {
+    cmd.exitOverride();
+    cmd.configureOutput({
+      writeErr: (str) => {
+        if (!suppressStderr) {
+          process.stderr.write(str);
+        }
+      }
+    });
+    for (const sub of cmd.commands) {
+      visit(sub);
+    }
+  };
+  visit(root);
+}
+
+const jsonFromArgv = argvHasJsonFlag(process.argv.slice(2));
+configureCommandTreeForCli(program, jsonFromArgv);
+
+try {
+  await program.parseAsync(process.argv);
+} catch (error) {
+  if (error instanceof CommanderError) {
+    if (
+      error.code === "commander.helpDisplayed" ||
+      error.code === "commander.version" ||
+      (error.code === "commander.help" && error.exitCode === 0)
+    ) {
+      process.exitCode = 0;
+    } else {
+      if (jsonFromArgv) {
+        const message = error.message.replace(/^error:\s*/iu, "").trim() || error.message;
+        console.log(
+          JSON.stringify(
+            {
+              ok: false,
+              error: {
+                code: error.code || "cli-parse-error",
+                message
+              }
+            },
+            null,
+            2
+          )
+        );
+      }
+      process.exitCode = error.exitCode || 1;
+    }
+  } else {
+    const message = error instanceof Error ? error.message : String(error);
+    if (jsonFromArgv) {
+      const code =
+        error && typeof error === "object" && "code" in error && typeof (error as { code?: unknown }).code === "string"
+          ? ((error as { code: string }).code.trim() || "cli-error")
+          : "cli-error";
+      console.log(
+        JSON.stringify(
+          {
+            ok: false,
+            error: {
+              code,
+              message
+            }
+          },
+          null,
+          2
+        )
+      );
+    } else {
+      console.error(`Error: ${message}`);
+    }
+    process.exitCode = 1;
+  }
+}
