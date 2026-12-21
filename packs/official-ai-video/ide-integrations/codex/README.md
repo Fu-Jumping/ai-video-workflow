@@ -68,6 +68,7 @@
 - 事实源：`project-step-files`，而不是 `.codex/` 运行镜像。
 - 不能写入：源 Step 文件、生成的 Obsidian 投影文件、用户 `.obsidian/` 配置或绝对路径链接。
 - 集中推审与返修：外部改稿完成后先跑 `content assemble` 与 `verify`，再运行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送到桌面端集中审核；若导演发起「提修改」，先读 `文档/智能体工作区/待返修批注.md` 修订后重推。
+- 手工锁定保护：桌面端手工锁定的镜头与关键帧发片提示词保存在 `.avw/shot-overrides.json`，外部智能体严禁篡改该文件；修改 `03_分镜与镜头/` 后须留意 CLI/MCP 锁定冲突提示，严禁手改 3 份自动只读总单。
 - 验证：`ai-video-workflow verify --project <path> --ide codex`。
 
 ## 5.1 职责分配

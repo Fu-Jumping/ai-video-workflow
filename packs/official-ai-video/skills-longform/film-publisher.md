@@ -80,6 +80,11 @@ Step 7 技能。负责把成片发布所需的文字物料按平台生产出来�
 - 对外物料不使用项目内部代号，不记录平台密钥、账号、绝对路径或供应商私有缓存
 - 为平台生成视频、图片或音频本体
 
+### 收尾交付与集中推审
+
+- 正式发布物料修改完成后，按需运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
+- 若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重新校验与推送。
+
 ## 与总规范的关系 / 规则来源
 
 - 本文件是 `film-publisher` 的长文规则源。

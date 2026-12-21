@@ -36,12 +36,13 @@ description: 用于真实题材、现实原型、新闻采访、历史资料、�
 
 ## 核心规则
 
-- 关键现实事实必须标 `SRC-xxxx` 来源 ID。
+- 关键现实事实必须标 `SRC-xxxx` 来源 ID（当项目配置 `workflow.profile: agile` 时，Step 0 下游步骤放宽 `SRC-xxxx` 强制溯源，但 Step 0 研究资料库仍需记录来源并区分事实与改编）。
 - 必须区分已验证事实、合理推断和创作改编。
 - 评论样本默认匿名化，不保存真实用户 ID。
 - 不写入 cookie、token、账号、手机号、私信、平台缓存或浏览器登录态。
 - 不绕过验证码、登录限制、付费墙、隐私权限或平台访问控制。
 - 不越级写故事内核、角色母本、分镜、prompt 或生产清单。
+- 收尾交付：正式文稿修改完成后按需运行 `content assemble` 与 `verify`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
 
 ## 与总规范的关系 / 规则来源
 

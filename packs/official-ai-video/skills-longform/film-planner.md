@@ -70,7 +70,7 @@ Step 1 技能。负责把用户提供的故事想法、脚本或需求整理为�
 - 节奏与结构锚点
 - 不可违反的质量底线
 - Step 3 的一镜一卡原则
-- Step 4 的一关键帧一文件原则
+- Step 4 的一关键帧一独立发片区块原则（汇总于只读总单 `04_关键帧生成/00_图片发片提示词总单.md`，无逐镜 `.md` 文件）
 - Step 5 的一镜一动作链原则
 
 ### 必须前置锁定的高风险判断（P0 决策）
@@ -104,6 +104,11 @@ Step 1 技能。负责把用户提供的故事想法、脚本或需求整理为�
 - 镜头级分镜
 - 图片或视频提示词
 - 生产清单
+
+### 收尾交付与集中推审
+
+- 正式策划文稿修改完成后，按需运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
+- 若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重新校验与推送。
 
 ## 与总规范的关系 / 规则来源
 

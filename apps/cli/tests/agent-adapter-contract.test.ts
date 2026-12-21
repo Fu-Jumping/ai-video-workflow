@@ -153,7 +153,8 @@ describe("agent adapter contract", () => {
     expect(contract.outputs).toEqual(expect.arrayContaining([".trae/rules/", ".trae/specs/ai-video-workflow/", ".trae/documents/ai-video-workflow/", ".trae/skills/"]));
     expect(contract.outputs).not.toContain("AGENTS.md");
     expectStringArray(contract.sharedEntryPoints);
-    expect(contract.sharedEntryPoints).toEqual(expect.arrayContaining(["AGENTS.md", "文档/智能体工作区/入口说明.md"]));
+    expect(contract.sharedEntryPoints).toEqual(expect.arrayContaining(["AGENTS.md", "文档/智能体工作区/入口说明.md", "文档/智能体工作区/边界与交接.md"]));
+    expect(contract.sharedEntryPoints).not.toContain("文档/智能体工作区/边界说明.md");
     expect(contract.handoffSurfaces).toEqual(expect.arrayContaining(["AGENTS.md", ".trae/rules/ai-video-workflow.md"]));
     expect(contract.verificationCommands).toEqual(expect.arrayContaining(["ai-video-workflow verify --project <path> --ide trae"]));
     expect(contract.forbiddenWrites).toEqual(expect.arrayContaining([".obsidian/", "CLAUDE.md", "absolute links"]));
@@ -203,6 +204,9 @@ describe("agent adapter contract", () => {
     expect(contract.syncDirection).toBe("one-way-project-to-adapter");
     expect(contract.sourceOfTruth).toBe("project-step-files");
     expect(contract.outputs).toEqual(expect.arrayContaining(["_views/obsidian/01_阶段审核/", "_views/obsidian/投影清单.json"]));
+    expectStringArray(contract.sharedEntryPoints);
+    expect(contract.sharedEntryPoints).toEqual(expect.arrayContaining(["AGENTS.md", "文档/智能体工作区/入口说明.md", "文档/智能体工作区/边界与交接.md"]));
+    expect(contract.sharedEntryPoints).not.toContain("文档/智能体工作区/边界说明.md");
     expect(contract.userOwnedSurfaces).toEqual(expect.arrayContaining(["_views/obsidian/04_个人笔记/"]));
     expect(contract.privateRuntimeSurfaces).toEqual(expect.arrayContaining(["_views/obsidian/.obsidian/", ".obsidian/"]));
     expect(contract.verificationCommands).toEqual(
@@ -223,7 +227,10 @@ describe("agent adapter contract", () => {
     expectStringArray(contract.sharedEntryPoints);
     expectStringArray(contract.userOwnedSurfaces);
     expectStringArray(contract.privateRuntimeSurfaces);
-    expect(contract.sharedEntryPoints).toEqual(expect.arrayContaining(["AGENTS.md", "文档/智能体工作区/入口说明.md"]));
+    expect(contract.sharedEntryPoints).toEqual(expect.arrayContaining(["AGENTS.md", "文档/智能体工作区/入口说明.md", "文档/智能体工作区/边界与交接.md"]));
+    expect(contract.sharedEntryPoints).not.toContain("文档/智能体工作区/边界说明.md");
+    expect(contract.sharedEntryPoints).not.toContain("文档/智能体工作区/智能体交接.md");
+    expect(contract.handoffSurfaces).toEqual(expect.arrayContaining(["AGENTS.md", "文档/智能体工作区/边界与交接.md"]));
     expect(contract.userOwnedSurfaces).toEqual(expect.arrayContaining(["soul.md", "USER.md", "memory/", "MEMORY_FILE_PATH"]));
     expect(contract.forbiddenWrites).toEqual(
       expect.arrayContaining(["soul.md", "USER.md", "SOUL.md", "memory/", "MEMORY_FILE_PATH", "Cherry Studio global memory", "@cherry/memory", "absolute links"])

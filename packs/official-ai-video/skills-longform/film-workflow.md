@@ -70,12 +70,13 @@
 - Step 4 服务给模型看，默认平台为 项目默认图片平台，默认模型为 项目默认模型配置；关键帧策略由 `workflow.keyframe_mode`（`all` / `on_demand` / `skip`）控制。
 - Step 4 正式区块固定包含 `快速导读`、`中文完整版本`、`可复制提示词`（汇总于只读总单 `04_关键帧生成/00_图片发片提示词总单.md`，无逐镜 `.md` 文件）。
 - Step 5 默认消费 Step 4 的 `可复制提示词`（或按 `on_demand` / `skip` 走多图参考直驱），必要时回读 `中文完整版本`（汇总于只读总单 `05_视频生成/00_视频发片提示词总单.md`，无逐镜 `.md` 文件）。
-- 项目正文格式先判一次：`project.config.yaml` 有 `content.format_version: 1` 时按 D64 契约读取 `02_世界设定/`（自动总表 `00_设定总表.md` + 一实体一目录）、`03_分镜与镜头/`、`04_关键帧生成/`、`05_视频生成/`；两种新旧格式不混读，也不自动改写项目；同时读取 `workflow.profile`（`standard` / `agile`）、`workflow.keyframe_mode`（`all` / `on_demand` / `skip`）、`aspect_ratio` 与 `platforms.video.{model,max_shot_seconds}`（平台软上限，受 30 秒整镜创作硬上限约束）。
+- 项目正文格式先判一次：`project.config.yaml` 有 `content.format_version: 1` 时按 D64 契约读取 `02_世界设定/`（自动总表 `00_设定总表.md` + 一实体一目录）、`03_分镜与镜头/`、`04_关键帧生成/`、`05_视频生成/`；两种新旧格式不混读，也不自动改写项目；同时读取 `workflow.profile`（`standard` / `agile`）、`workflow.keyframe_mode`（`all` / `on_demand` / `skip`）、`aspect_ratio` 与 `platforms.video.{model,max_shot_seconds}`（默认软上限 15 秒、常规创作上限 30 秒，显式配置 `platforms.video.max_shot_seconds` 最高允许 120 秒）。
 - **V6 双向实体引用保护（`[@显示名](ref:实体编号)`）**：外部 AI 修改正式步骤文件（Step 1–5）时，遇到 `[@显示名](ref:实体编号)`（6 类设定前缀 `chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-` 及 3 类结构前缀 `shot-`/`scene-`/`group-`），**绝不可剥离 `(ref:...)` 稳定编号**，也不得凭空编造未声明编号。
 - 敏捷模式（`workflow.profile: agile`）：允许 Step 1 使用 `01_概念策划/01_自由抽卡沙盒.md` 并列对比草稿，放宽 Step 0 下游 `SRC-xxxx` 强制溯源，并按需启用 `工作记录/修改提案/`（不阻断轻量直写）。
 - 目录边界：Step 2 参考图（含子状态/子角度图）直接存放在 `02_世界设定/<类别>/<主对象名>/`（无 `_媒体/`）；Step 4 图片与 Step 5 视频直接存放在对称三级目录 `04_关键帧生成/<场>/<组>/<镜>/`、`05_视频生成/<场>/<组>/<镜>/`（无 `_媒体/`）；`05_视频生成/_衔接帧/` 专放 Step 5 视频尾帧衔接帧（`@名称衔接帧`），不混入 `02_世界设定/`；`06_执行计划/包装物料/` 专放片名标题、贴图、花字等后期物料；`06_执行计划/03_剪映后期剪辑清单.md` 由 `content assemble` 自动生成维护。
-- D64 模式下：正文唯一事实源是 `03_分镜与镜头/`（不再另建空索引目录），Step 4／Step 5 各自顶层只保留只读发片提示词总单，桌面端临时覆盖与锁定写入 `.avw/shot-overrides.json` 并在重拼后反映到总单（支持 `workflow.single_file_shot: true` 可选单镜单文件模式）。
-- Step 3、Step 4、Step 5 默认分别按一镜头汇总（含分镜）、一关键帧文件、一动作链文件组织。
+- D64 模式下：正文唯一事实源是 `03_分镜与镜头/`（不再另建空索引目录），Step 4／Step 5 各自顶层只保留只读发片提示词总单（严禁手改 3 份自动只读总单，支持 `workflow.single_file_shot: true` 可选单镜单文件模式）。
+- **桌面端手工锁定边界（`.avw/shot-overrides.json`）**：桌面端手工锁定的镜头/关键帧发片提示词保存在 `.avw/shot-overrides.json`，外部 AI 严禁篡改或删除该文件；修改 `03_分镜与镜头/` 后 `content assemble` 仍会保留锁定稿，不会覆盖导演手工锁定文案，外部 AI 须留意 CLI/MCP 锁定提示并由导演在桌面端核对合并或解锁。
+- D64 模式下，Step 3 默认按一镜头汇总（含 1–6 个分镜，或可选单镜一体化文件）组织在 `03_分镜与镜头/`；Step 4 与 Step 5 不再生成逐镜 `.md` 文件，分别按一关键帧发片区块、一镜头动作链发片区块汇总在顶层只读总单中。
 - 若维护的是官方 pack，修改 `packs/official-ai-video/` 后必须确保双层 skill（`skills-longform/` 与 `skills/`）一致，并按需对目标创作项目运行 `ai-video-workflow sync` 同步 IDE 运行镜像（如 `.codex/ai-video-workflow/`、`.codex/skills/` 等）。
 
 ### 路由映射
@@ -97,7 +98,7 @@
 - 上游事实互相冲突
 - 当前问题本质上是上游修订，而不是下游生成
 - 当前产物同时混入多个稳定状态
-- 当前请求把多镜或多关键帧强行合并成一个文件
+- 当前请求把多镜或多关键帧强行混写进同一个分镜或关键帧发片区块（不拆分稳定状态）
 
 ### 日常制作回路
 

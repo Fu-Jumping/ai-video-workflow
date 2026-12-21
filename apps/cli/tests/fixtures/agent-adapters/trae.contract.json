@@ -30,7 +30,7 @@
   "sharedEntryPoints": [
     "AGENTS.md",
     "文档/智能体工作区/入口说明.md",
-    "文档/智能体工作区/边界说明.md"
+    "文档/智能体工作区/边界与交接.md"
   ],
   "generatedSurfaces": [
     ".trae/skills/",

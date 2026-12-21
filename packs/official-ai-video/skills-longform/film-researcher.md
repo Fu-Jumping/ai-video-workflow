@@ -51,7 +51,7 @@ Step 0 技能。负责把真实世界资料整理为可追溯的创作依据和 
 
 ### 来源与隐私边界
 
-- 关键现实事实必须标 `SRC-xxxx` 来源 ID。
+- 关键现实事实必须标 `SRC-xxxx` 来源 ID（当项目配置 `workflow.profile: agile` 敏捷模式时，Step 0 下游步骤放宽 `SRC-xxxx` 强制溯源校验，但 Step 0 资料库本身仍须登记来源并区分支撑事实、合理推断与创作改编）。
 - 评论样本默认匿名化，不保存真实用户 ID。
 - 不写入 cookie、token、账号、手机号、私信、平台缓存或浏览器登录态。
 - 不绕过验证码、登录限制、付费墙、隐私权限或平台访问控制。
@@ -64,6 +64,11 @@ Step 0 技能。负责把真实世界资料整理为可追溯的创作依据和 
 - 镜头级分镜
 - 图片或视频提示词
 - 生产清单
+
+### 收尾交付与集中推审
+
+- 正式研究文稿修改完成后，按需运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
+- 若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重新校验与推送。
 
 ## 与总规范的关系 / 规则来源
 

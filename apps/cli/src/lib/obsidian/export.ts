@@ -829,7 +829,8 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
         mediaReviewFiles.length > 0,
         mediaDisplay,
         keyframeMode,
-        isContentTreeMode
+        isContentTreeMode,
+        projectConfig?.ide ?? "codex"
       ),
       ...mediaReviewFiles,
       ...renderBaseFiles(),

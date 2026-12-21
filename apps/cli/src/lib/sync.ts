@@ -21,7 +21,7 @@ async function ensureSharedAgentWorkspace(projectRoot: string): Promise<void> {
   const legacyBoundaryPath = path.join(projectRoot, sharedAgentDocsDir, "边界说明.md");
   const newBoundaryPath = path.join(projectRoot, sharedAgentDocsBoundaryPath);
   if ((await fs.pathExists(legacyBoundaryPath)) && !(await fs.pathExists(newBoundaryPath))) {
-    // 兼容既有 6 文件布局（如 examples/官方示例-云上早市）：保留原 6 文件结构，不注入半迁移的 边界与交接.md。
+    // 兼容既有 6 文件布局的旧项目：保留原 6 文件结构，不注入半迁移的 边界与交接.md。
     return;
   }
   for (const [fileName, content] of Object.entries(sharedAiWorkspaceDocs)) {
@@ -144,6 +144,7 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
       "- 将 `project-step-files` 作为事实源。",
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四固定文件合同。",
+      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.avw/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
       "- 只使用相对路径。",
       "- 保持 `.codex/ai-video-workflow/` 作为完整运行镜像，`.codex/skills/` 作为运行技能入口。",
       "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（或 MCP `review_push`）推送待审批次；收到返修意见时优先读取 `文档/智能体工作区/待返修批注.md`。",
@@ -197,6 +198,7 @@ async function syncCursor(repoRoot: string, projectRoot: string, packRoot: strin
       "- `.cursor/skills/` 是适配器可用的技能包。",
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四文件合同完整。",
+      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.avw/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
       "- 只使用相对链接。",
       "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（或 MCP `review_push`）推送待审批次；收到返修意见时优先读取 `文档/智能体工作区/待返修批注.md`。",
       "- 平台记忆不是项目事实源。"
@@ -243,6 +245,7 @@ async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: s
       "- 不要把生成的 Obsidian 投影文件当作工作流源文件来编辑。",
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四文件合同完整。",
+      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.avw/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
       "- 只使用相对链接。",
       "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（或 MCP 工具 `review_push`）推送待审批次；收到返修意见时优先读取 `文档/智能体工作区/待返修批注.md`。",
       "- 平台记忆不是项目事实源。"
@@ -262,7 +265,7 @@ async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: s
       `3. 读取 \`${sharedAgentDocsReadmePath}\` 和 \`${sharedAgentDocsBoundaryPath}\`。`,
       "4. 读取 `.claude/ai-video-workflow/WORKFLOW_OVERVIEW.md`。",
       "5. 使用 `.claude/skills/film-workflow/SKILL.md` 执行工作流。",
-      "6. 只有在改变项目事实时才编辑步骤源文件。",
+      "6. 只有在改变项目事实时才编辑步骤源文件；严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.avw/shot-overrides.json`，修改 `03_分镜与镜头/` 后须留意锁定冲突提示并保留 `[@显示名](ref:实体编号)` 引用标签。",
       "7. 修改后运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide claude-code`。",
       "8. 校验通过后执行 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（或 MCP 工具 `review_push`）推送至桌面端集中审核；若导演提出返修意见，优先读取 `文档/智能体工作区/待返修批注.md` 修订后重推。",
       "",
@@ -310,6 +313,7 @@ async function syncTrae(repoRoot: string, projectRoot: string, packRoot: string)
       "- 不要把生成的 Obsidian 投影文件当作工作流源文件来编辑。",
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四文件合同完整。",
+      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.avw/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
       "- 只使用相对链接。",
       "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（或 MCP `review_push`）推送待审批次；收到返修意见时优先读取 `文档/智能体工作区/待返修批注.md`。",
       "- 平台记忆不是项目事实源。"

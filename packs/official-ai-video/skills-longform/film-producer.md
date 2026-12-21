@@ -69,7 +69,7 @@ Step 6 技能。负责把前五步产物整理成生产清单和交付清单。
 - Step 3 的分镜与关键帧需求是否存在
 - Step 4 的图片提示词是否存在（当 `workflow.keyframe_mode` 为 `on_demand` / `skip` 时，按按需/直驱策略核对，不因画布自生帧阻断）
 - Step 5 的视频提示词是否存在
-- Step 5 的平台执行设置是否存在，且是否写清默认视频平台/模型（如 `seedance` / `dreamina`、`Seedance 2.0` / `Seedance 2.5`）、输入方式、时长上限（`platforms.video.max_shot_seconds`）、画幅（`aspect_ratio`）和负面约束
+- Step 5 的平台执行设置是否存在，且是否写清默认视频平台/模型（如 `seedance` / `dreamina`、`Seedance 2.0` / `Seedance 2.5`）、输入方式、时长上限（默认软上限 15 秒、常规创作上限 30 秒，显式配置 `platforms.video.max_shot_seconds` 最高允许 120 秒）、画幅（`aspect_ratio`）和负面约束
 - `06_执行计划/03_剪映后期剪辑清单.md` 是否已由 `content assemble` 同步更新，所需片名/花字/贴图等后期包装物料是否已归入 `06_执行计划/包装物料/`
 - Step 3 镜头汇总、Step 4 关键帧、Step 5 视频段之间是否存在一对一或明确例外的映射关系
 - D64 模式下：Step 4／Step 5 顶层发片总单（`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`）是否能追溯到 `03_分镜与镜头/` 中唯一的来源文件，且过程媒体直接落在对称三级目录下（无 `_媒体/`）
@@ -107,6 +107,11 @@ Step 6 引用项目的 `素材记录/` 表达执行状态，不另造一套平�
 - 用 Step 6 偷偷修上游设定
 - 在 Step 6 里补造或改写视频平台参数
 - 在执行计划里记录平台密钥、账号、绝对路径或供应商私有缓存
+
+### 锁定边界与收尾交付
+
+- 桌面端手工锁定的镜头与关键帧发片提示词保存在 `.avw/shot-overrides.json`，外部智能体严禁篡改该文件；核对发片总单与执行计划时若出现锁定提示，由导演在桌面端确认锁定稿与上游分镜的一致性。
+- 正式执行清单修改完成后，按需运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重推。
 
 ## 与总规范的关系 / 规则来源
 

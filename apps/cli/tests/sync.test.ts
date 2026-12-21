@@ -81,6 +81,10 @@ async function expectSharedAgentWorkspace(projectRoot: string): Promise<void> {
   expect(agents).toContain("00_决策记录.md");
   expect(agents).toContain("第一个实质性回复必须是访谈问题");
   expect(agents).toContain("AskUserQuestion");
+  expect(agents).toContain(".avw/shot-overrides.json");
+  expect(agents).toContain("media ingest");
+  expect(agents).toContain("[@显示名](ref:实体编号)");
+  expect(agents).toContain("02_世界设定/00_设定总表.md");
 
   const sharedReadme = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "入口说明.md"), "utf8");
   expect(sharedReadme).toContain("ai-video-workflow 共享智能体工作区");
@@ -91,11 +95,17 @@ async function expectSharedAgentWorkspace(projectRoot: string): Promise<void> {
   expect(sharedReadme).toContain("00_前期研究");
   expect(sharedReadme).toContain("01_概念策划");
   expect(sharedReadme).toContain("07_发布物料");
+  expect(sharedReadme).toContain(".avw/shot-overrides.json");
+  expect(sharedReadme).toContain("review push");
+  expect(sharedReadme).toContain("待返修批注.md");
 
   const boundaryDoc = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"), "utf8");
   expect(boundaryDoc).toContain("ai-video-workflow 共享智能体工作区");
   expect(boundaryDoc).toContain("平台记忆不是项目事实源");
   expect(boundaryDoc).toContain("project-step-files");
+  expect(boundaryDoc).toContain(".avw/shot-overrides.json");
+  expect(boundaryDoc).toContain("media ingest");
+  expect(boundaryDoc).toContain("[@显示名](ref:实体编号)");
 }
 
 function countOccurrences(content: string, value: string): number {
@@ -187,6 +197,14 @@ describe("syncProject", () => {
     expect(overview).toContain("`packs/official-ai-video/` 是母版源");
     expect(overview).toContain("`.codex/ai-video-workflow/` 是 Codex 运行镜像");
     expect(overview).toContain("`.codex/skills/<skill>/SKILL.md` 是 Codex 的运行时技能入口层");
+    expect(overview).toContain("`workflow` → `workflow/`");
+    expect(overview).toContain("02_世界设定/<类别>/<对象名>/00_<对象名>.md");
+    expect(overview).toContain("03_分镜与镜头/");
+    expect(overview).toContain("04_关键帧生成/00_图片发片提示词总单.md");
+    expect(overview).toContain("05_视频生成/00_视频发片提示词总单.md");
+    expect(overview).toContain(".avw/shot-overrides.json");
+    expect(overview).toContain("待返修批注.md");
+    expect(overview).not.toContain("03_分镜脚本");
 
     const agentRules = await fs.readFile(path.join(projectRoot, ".codex", "agent-rules.md"), "utf8");
     expect(agentRules).toContain("AGENTS.md");
@@ -194,6 +212,8 @@ describe("syncProject", () => {
     expect(agentRules).toContain("project-step-files");
     expect(agentRules).toContain("保持步骤三和步骤四逐镜头对齐");
     expect(agentRules).toContain("保持 `.codex/ai-video-workflow/` 作为完整运行镜像");
+    expect(agentRules).toContain(".avw/shot-overrides.json");
+    expect(agentRules).toContain("04_关键帧生成/00_图片发片提示词总单.md");
 
     const runtimeFiles = await listTextRuntimeFiles(path.join(projectRoot, ".codex"));
     for (const file of runtimeFiles) {
@@ -239,6 +259,8 @@ describe("syncProject", () => {
     expect(rules).toContain("AGENTS.md");
     expect(rules).toContain("文档/智能体工作区");
     expect(rules).toContain("project-step-files");
+    expect(rules).toContain(".avw/shot-overrides.json");
+    expect(rules).toContain("04_关键帧生成/00_图片发片提示词总单.md");
 
     const runtimeFiles = await listTextRuntimeFiles(path.join(projectRoot, ".cursor"));
     for (const file of runtimeFiles) {
@@ -289,6 +311,11 @@ describe("syncProject", () => {
     expect(claudeEntry).toContain("project-step-files");
     expect(claudeEntry).toContain("已启用步骤文件");
     expect(claudeEntry).toContain(".claude/ai-video-workflow/");
+    expect(claudeEntry).toContain(".avw/shot-overrides.json");
+
+    const claudeCommand = await fs.readFile(path.join(projectRoot, ".claude", "commands", "ai-video-workflow.md"), "utf8");
+    expect(claudeCommand).toContain(".avw/shot-overrides.json");
+    expect(claudeCommand).toContain("04_关键帧生成/00_图片发片提示词总单.md");
 
     const claudeRuntimeRoot = path.join(projectRoot, ".claude");
     const runtimeFiles = await listTextRuntimeFiles(claudeRuntimeRoot);
@@ -345,6 +372,7 @@ describe("syncProject", () => {
     expect(rules).toContain("project-step-files");
     expect(rules).toContain("已启用步骤文件");
     expect(rules).toContain(".trae/documents/ai-video-workflow/");
+    expect(rules).toContain(".avw/shot-overrides.json");
 
     const traeRuntimeRoot = path.join(projectRoot, ".trae");
     const runtimeFiles = await listTextRuntimeFiles(traeRuntimeRoot);

@@ -48,7 +48,7 @@ import { obsidianProperties, obsidianPropertyValues } from "./properties.js";
 import { deviationScopeMatches, type DeviationsReadResult } from "../deviations.js";
 import { formatReferenceAssets } from "../reference-assets.js";
 import type { ReferenceAssetToken } from "../reference-assets.js";
-import type { KeyframeMode, WorkflowDeviation, WorkflowShotMode } from "../types.js";
+import type { Ide, KeyframeMode, WorkflowDeviation, WorkflowShotMode } from "../types.js";
 import type { LibTvState } from "../libtv/types.js";
 import {
   candidateMediaDirectory,
@@ -755,7 +755,8 @@ ${renderShotEditEntry()}
 function renderAgentHandoffPage(
   shotIds: string[],
   sourceFiles: ObsidianSourceFile[],
-  isContentTreeMode = true
+  isContentTreeMode = true,
+  ide: Ide = "codex"
 ): ObsidianGeneratedFile {
   const shotHandoffEntries = shotIds.length > 0
     ? shotIds
@@ -798,6 +799,8 @@ ${isContentTreeMode
 - 不要手改只读自动生成的 \`${STEP4_PROMPT_SHEET_REL_PATH}\` 与 \`${STEP5_PROMPT_SHEET_REL_PATH}\`；修改源文件后运行 \`content assemble\` 刷新汇总表与只读总单。`
   : `- 角色、场景与道具设定修改写入步骤二设定源文件。
 - 故事意图、分镜、图片提示词与视频提示词修改写入对应步骤源文件。`}
+- \`.avw/shot-overrides.json\` 保存桌面端手工锁定的镜头与关键帧提示词，外部智能体不得篡改；修改分镜源文件后重跑 \`content assemble\` 仍会保留锁定稿，须留意 CLI/MCP 锁定提示并由导演在桌面端核对合并或解锁。
+- 完成正式步骤文件修改并跑通 \`content assemble\` 与 \`verify\` 后，运行 \`ai-video-workflow review push --project <project-path> --title "<标题>" --summary "<摘要>"\`（或 MCP \`review_push\`）推送到桌面端集中审核；收到返修意见时优先读取 \`文档/智能体工作区/待返修批注.md\` 修订后重推。
 - 不要把生成的 Obsidian 观看层文件当作工作流源文件编辑。
 
 ## 4. 可复制提示词
@@ -844,18 +847,19 @@ ${isContentTreeMode
 
 \`\`\`text
 请在步骤源文件修改后运行 content assemble 并验证项目。
-运行项目校验，必要时刷新 Obsidian 观看层，然后运行 verify-obsidian。
-用精确源路径报告仍存在的对齐问题或投影问题。
+运行项目校验，通过后调用 review push（或 MCP review_push）推送到桌面端集中审核；若存在 文档/智能体工作区/待返修批注.md 请优先核对修订。
+必要时刷新 Obsidian 观看层，然后运行 verify-obsidian。
+用精确源路径报告仍存在的对齐问题、锁定冲突或投影问题。
 \`\`\`
 
 ## 5. 验证命令
 
 \`\`\`powershell
-pnpm build
-node apps/cli/dist/index.js content assemble --project <project-path>
-node apps/cli/dist/index.js verify --project <project-path> --ide codex
-node apps/cli/dist/index.js export-obsidian --project <project-path> --in-project-view
-node apps/cli/dist/index.js verify-obsidian --project <project-path> --in-project-view
+ai-video-workflow content assemble --project <project-path>
+ai-video-workflow verify --project <project-path> --ide ${ide}
+ai-video-workflow review push --project <project-path> --title "<标题>" --summary "<摘要>"
+ai-video-workflow export-obsidian --project <project-path> --in-project-view
+ai-video-workflow verify-obsidian --project <project-path> --in-project-view
 \`\`\`
 `
   };
@@ -1199,7 +1203,8 @@ export function renderDashboardFiles(
   hasMediaReviewIndex = false,
   mediaDisplay?: MediaReviewDisplay,
   keyframeMode: KeyframeMode = "all",
-  isContentTreeMode = true
+  isContentTreeMode = true,
+  ide: Ide = "codex"
 ): ObsidianGeneratedFile[] {
   const shotIds = uniqueShotIds(sourceFiles);
   const shotGroupIds = uniqueShotGroupIds(sourceFiles);
@@ -1396,7 +1401,7 @@ tags:
     },
     stageReviewOverview,
     ...stageReviewHubs,
-    renderAgentHandoffPage(shotIds, sourceFiles, isContentTreeMode),
+    renderAgentHandoffPage(shotIds, sourceFiles, isContentTreeMode, ide),
     ...shotGroupIds.map((groupId) => renderShotGroupHub(groupId, sourceFiles)),
     ...shotIds.map((shotId) =>
       renderShotHub(

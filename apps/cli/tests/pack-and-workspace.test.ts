@@ -291,6 +291,68 @@ describe("official-ai-video pack purification and 4-way consistency", () => {
       expect(actualLines.has(entry), `examples/官方示例-云上早市/.gitignore missing rule: ${entry}`).toBe(true);
     }
   });
+
+  it("syncs review push, shot-overrides lock boundaries, and IDE READMEs across all 8 step skills and official example", async () => {
+    const stepSkills = [
+      "film-researcher",
+      "film-planner",
+      "film-setter",
+      "film-storyboarder",
+      "film-image-prompter",
+      "film-video-prompter",
+      "film-producer",
+      "film-publisher"
+    ];
+
+    for (const skillName of stepSkills) {
+      for (const relPath of [
+        path.join("skills", skillName, "SKILL.md"),
+        path.join("skills-longform", `${skillName}.md`)
+      ]) {
+        const content = await fs.readFile(path.join(packRoot, relPath), "utf8");
+        expect(content, `${relPath} should mention review push`).toContain("review push");
+        expect(content, `${relPath} should mention review_push`).toContain("review_push");
+        expect(content, `${relPath} should mention 待返修批注.md`).toContain("待返修批注.md");
+      }
+    }
+
+    const imageSkill = await fs.readFile(path.join(packRoot, "skills", "film-image-prompter", "SKILL.md"), "utf8");
+    expect(imageSkill).toContain("packs/official-ai-video/skills-longform/film-image-prompter.md");
+
+    for (const skillName of ["film-workflow", "film-storyboarder", "film-image-prompter", "film-video-prompter", "film-setter", "film-producer"]) {
+      for (const relPath of [
+        path.join("skills", skillName, "SKILL.md"),
+        path.join("skills-longform", `${skillName}.md`)
+      ]) {
+        const content = await fs.readFile(path.join(packRoot, relPath), "utf8");
+        expect(content, `${relPath} should explain .avw/shot-overrides.json`).toContain(".avw/shot-overrides.json");
+      }
+    }
+
+    for (const ideDir of ["codex", "cursor", "claude-code", "trae"]) {
+      const readme = await fs.readFile(path.join(packRoot, "ide-integrations", ideDir, "README.md"), "utf8");
+      expect(readme, `${ideDir}/README.md should include review push`).toContain("review push");
+      expect(readme, `${ideDir}/README.md should include 待返修批注.md`).toContain("待返修批注.md");
+      expect(readme, `${ideDir}/README.md should include .avw/shot-overrides.json`).toContain(".avw/shot-overrides.json");
+    }
+
+    const claudeReadme = await fs.readFile(path.join(packRoot, "ide-integrations", "claude-code", "README.md"), "utf8");
+    expect(claudeReadme).not.toContain("or project-level config");
+    const traeReadme = await fs.readFile(path.join(packRoot, "ide-integrations", "trae", "README.md"), "utf8");
+    expect(traeReadme).toContain("- `.trae/rules/ai-video-workflow.md` <-");
+
+    const exampleWorkspaceDir = path.join(repoRoot, "examples", "官方示例-云上早市", "文档", "智能体工作区");
+    const exampleWorkspaceFiles = (await fs.readdir(exampleWorkspaceDir)).sort();
+    expect(exampleWorkspaceFiles).toEqual(["入口说明.md", "边界与交接.md"].sort());
+    const exampleAgents = await fs.readFile(path.join(repoRoot, "examples", "官方示例-云上早市", "AGENTS.md"), "utf8");
+    expect(exampleAgents).toContain(".avw/shot-overrides.json");
+    expect(exampleAgents).toContain("media ingest");
+    expect(exampleAgents).toContain("文档/智能体工作区/边界与交接.md");
+    const exampleReadme = await fs.readFile(path.join(repoRoot, "examples", "官方示例-云上早市", "README.md"), "utf8");
+    expect(exampleReadme).toContain("ai-video-workflow content assemble --project .");
+    expect(exampleReadme).toContain("ai-video-workflow review push --project .");
+    expect(exampleReadme).toContain("ai-video-workflow media ingest --project .");
+  });
 });
 
 describe("agent-workspace slimming and sync backward compatibility", () => {

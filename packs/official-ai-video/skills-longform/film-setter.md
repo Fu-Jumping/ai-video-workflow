@@ -95,6 +95,11 @@ Step 2 技能。负责把策划基线展开成可复用的角色母本、场景�
 - 最终图片提示词
 - 最终视频提示词
 
+### 锁定边界与收尾交付
+
+- 严禁手改自动生成的只读总表 `02_世界设定/00_设定总表.md`（修改单实体 `00_<对象名>.md` 后通过 `content assemble` 自动刷新）；若设定调整波及下游分镜与发片提示词，严禁篡改桌面端手工锁定记录 `.avw/shot-overrides.json`，应留意锁定提示并交导演在桌面端核对。
+- 正式设定文稿修改完成后，按需运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重推。
+
 ## 与总规范的关系 / 规则来源
 
 - 本文件是 `film-setter` 的长文规则源。

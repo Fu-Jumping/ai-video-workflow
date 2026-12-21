@@ -834,7 +834,13 @@ describe("exportObsidianVault", () => {
     expect(handoff).toContain("### 4.1 单镜头检查");
     expect(handoff).toContain("只编辑步骤源文件，不要编辑生成的 Obsidian 观看层文件");
     expect(handoff).not.toContain("02_世界设定/<类别>/<对象名>/");
-    expect(handoff).toContain("node apps/cli/dist/index.js verify --project <project-path> --ide codex");
+    expect(handoff).toContain("ai-video-workflow content assemble --project <project-path>");
+    expect(handoff).toContain("ai-video-workflow verify --project <project-path> --ide codex");
+    expect(handoff).toContain("ai-video-workflow review push --project <project-path>");
+    expect(handoff).toContain(".avw/shot-overrides.json");
+    expect(handoff).toContain("文档/智能体工作区/待返修批注.md");
+    expect(handoff).not.toContain("pnpm build");
+    expect(handoff).not.toContain("node apps/cli/dist/index.js");
     expect(handoff).toContain("[[02_按镜头联查/单镜头/shot-001.md|镜头 001：清晨前的邀请]]");
     expect(handoff).toContain("分镜脚本源文件：`03_分镜与镜头/镜头组-001/镜头-001.md`");
     expect(handoff).toContain("步骤四图片提示词总单：`04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md`");
@@ -843,6 +849,26 @@ describe("exportObsidianVault", () => {
     expect(handoff).toContain("检查是否携带单镜头交接中的全部 `@xx三视图` / `@xx场景图`。");
     expect(handoff).toContain("检查是否延续单镜头交接中的全部 `@xx三视图` / `@xx场景图`，并写清默认视频平台、输入方式、开场参考、时长上限、画幅和负面约束。");
     expect(handoff).not.toContain("[[02_按镜头联查/单镜头/shot-001.md|shot-001]]");
+  });
+
+  test("renders verify command using project config ide in agent handoff page", async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-ide-handoff-"));
+    tempRoots.push(tempRoot);
+    const projectRoot = path.join(tempRoot, "cursor-example");
+    const outRoot = path.join(tempRoot, "cursor-vault");
+    await fs.copy(await legacyExampleRoot(), projectRoot);
+    const configPath = path.join(projectRoot, "project.config.yaml");
+    const configRaw = await fs.readFile(configPath, "utf8");
+    await fs.writeFile(configPath, configRaw.replace(/^ide:\s*codex$/mu, "ide: cursor"), "utf8");
+    const repoRoot = path.resolve(__dirname, "..", "..", "..");
+    const { syncProject } = await import("../src/lib/sync.js");
+    await syncProject({ repoRoot, projectRoot, pack: "official-ai-video", ide: "cursor" });
+
+    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+
+    const handoff = await fs.readFile(path.join(outRoot, "03_审阅工具", "01_智能体交接.md"), "utf8");
+    expect(handoff).toContain("ai-video-workflow verify --project <project-path> --ide cursor");
+    expect(handoff).not.toContain("--ide codex");
   });
 
   test("exports immersive single-shot review pages", async () => {
