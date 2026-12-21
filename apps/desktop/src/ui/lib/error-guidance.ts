@@ -198,6 +198,22 @@ const GUIDANCE_BY_CODE: Record<string, ErrorGuidance> = {
     title: "文件内容已变化",
     advice: "磁盘内容与提案不一致，请核对后重新生成或修改。",
   },
+  "review-file-drifted": {
+    title: "文稿已变动，存在冲突",
+    advice: "本地文稿自本批次推送后已有新变化，请刷新队列核对，或对自动汇总总单执行一键重新拼装。",
+  },
+  "content-summary-manual-drift": {
+    title: "自动总单含人工修改，已拒绝覆盖",
+    advice: "检测到总单手写区或自动区已被手工改动，为防误覆盖已停止自动重拼，请人工核对后再处理。",
+  },
+  "review-auto-summary-unsupported": {
+    title: "不支持自动重拼该文稿",
+    advice: "仅自动汇总总单支持一键重拼，主分镜与人工正文请人工核对处理。",
+  },
+  "review-baseline-missing": {
+    title: "尚未建立对照原稿",
+    advice: "请先建立对照原稿基线后再继续审核外部改动。",
+  },
   "write-failed": {
     title: "保存未成功",
     advice: "查看失败原因后重试或拒绝。",

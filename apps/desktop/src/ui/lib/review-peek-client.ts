@@ -5,6 +5,10 @@ import type {
   AcceptReviewFilesResult,
   ApplyPartialReviewFileInput,
   ApplyPartialReviewFileResult,
+  ArchiveResolvedReviewBatchesOptions,
+  ArchiveResolvedReviewBatchesResult,
+  AutoSummaryFileClassification,
+  AutoSummaryTier,
   ExternalReviewBatch,
   ExternalReviewBatchView,
   ExternalReviewFieldDiff,
@@ -12,10 +16,15 @@ import type {
   ExternalReviewFileView,
   ExternalReviewPartialDetail,
   ExternalReviewQueueView,
+  InitExternalReviewBaselineReceipt,
+  RealignAutoSummaryFileOutcome,
+  RealignAutoSummaryReviewFilesInput,
+  RealignAutoSummaryReviewFilesResult,
   ResolvedAnnotationSummary,
   RevertReviewFilesResult,
   ReviewAnnotationRecord,
   ReviewAnnotationStatus,
+  ReviewFileDriftDetail,
   RevisionAnnotationInput,
   RevisionAnnotationItem,
   RevisionAnnotationReceipt,
@@ -28,8 +37,9 @@ import type {
   RebaseProposalResult,
   RebaseTargetOutcome,
   ReviewPeekResult,
+  ReviewPeekViewMode,
 } from "../../service/project/review-peek-rebase.js";
-import { ApiError } from "./api-client.js";
+import { ApiError, extractApiErrorDetails } from "./api-client.js";
 import { navigate } from "./router.js";
 import { getDesktopBridge } from "./desktop.js";
 import type { EndpointBody, TaskView } from "./types.js";
@@ -39,6 +49,10 @@ export type {
   AcceptReviewFilesResult,
   ApplyPartialReviewFileInput,
   ApplyPartialReviewFileResult,
+  ArchiveResolvedReviewBatchesOptions,
+  ArchiveResolvedReviewBatchesResult,
+  AutoSummaryFileClassification,
+  AutoSummaryTier,
   DismissReviewFilesResult,
   ExternalReviewBatch,
   ExternalReviewBatchView,
@@ -47,14 +61,20 @@ export type {
   ExternalReviewFileView,
   ExternalReviewPartialDetail,
   ExternalReviewQueueView,
+  InitExternalReviewBaselineReceipt,
   PeekSection,
+  RealignAutoSummaryFileOutcome,
+  RealignAutoSummaryReviewFilesInput,
+  RealignAutoSummaryReviewFilesResult,
   RebaseProposalResult,
   RebaseTargetOutcome,
   ResolvedAnnotationSummary,
   RevertReviewFilesResult,
   ReviewAnnotationRecord,
   ReviewAnnotationStatus,
+  ReviewFileDriftDetail,
   ReviewPeekResult,
+  ReviewPeekViewMode,
   RevisionAnnotationInput,
   RevisionAnnotationItem,
   RevisionAnnotationReceipt,
@@ -74,7 +94,9 @@ export const GEN_TASK_FIVE_STAGES = [
   "回存项目",
 ] as const;
 
-function isStructuredError(body: unknown): body is { ok: false; error: { code: string; message: string } } {
+function isStructuredError(
+  body: unknown,
+): body is { ok: false; error: { code: string; message: string } & Record<string, unknown> } {
   return (
     typeof body === "object" &&
     body !== null &&
@@ -93,7 +115,8 @@ async function callPeekApi<T>(method: ApiRequestMethod, reqPath: string, body?: 
     throw new ApiError("bridge-unavailable", message, 0);
   }
   if (isStructuredError(result.body)) {
-    throw new ApiError(result.body.error.code, result.body.error.message, result.status);
+    const details = extractApiErrorDetails(result.body.error);
+    throw new ApiError(result.body.error.code, result.body.error.message, result.status, details);
   }
   const payload = result.body as EndpointBody<T> | null;
   if (payload !== null && typeof payload === "object" && payload.ok === true) {
@@ -103,19 +126,32 @@ async function callPeekApi<T>(method: ApiRequestMethod, reqPath: string, body?: 
 }
 
 export const reviewPeekClient = {
-  /** 只读拉取磁盘原内容与结构化上下文（「原内容速览」右栏使用）。 */
-  peek: (params: { target?: string; proposalId?: string; batchId?: string }): Promise<ReviewPeekResult> => {
+  /** 只读拉取磁盘或改前基线原内容与结构化上下文（右栏速览使用）。 */
+  peek: (params: {
+    target?: string;
+    path?: string;
+    proposalId?: string;
+    batchId?: string;
+    view?: ReviewPeekViewMode;
+  }): Promise<ReviewPeekResult> => {
     const query = new URLSearchParams();
     if (params.target) query.set("target", params.target);
+    if (params.path) query.set("path", params.path);
     if (params.proposalId) query.set("proposalId", params.proposalId);
     if (params.batchId) query.set("batchId", params.batchId);
+    if (params.view) query.set("view", params.view);
     const q = query.toString();
     return callPeekApi("GET", q ? `/api/review/peek?${q}` : "/api/review/peek");
   },
 
-  /** 拉取外部 AI 推送审阅批次与未推送兜底改动：GET /api/review/external/queue。 */
-  getExternalQueue: (): Promise<ExternalReviewQueueView> =>
-    callPeekApi("GET", "/api/review/external/queue"),
+  /** 拉取外部 AI 推送审阅批次与未推送兜底改动：GET /api/review/external/queue（默认不带查询串以保持向后兼容）。 */
+  getExternalQueue: (params?: { resolvedLimit?: number; resolvedOffset?: number }): Promise<ExternalReviewQueueView> => {
+    const query = new URLSearchParams();
+    if (params?.resolvedLimit !== undefined) query.set("resolvedLimit", String(params.resolvedLimit));
+    if (params?.resolvedOffset !== undefined) query.set("resolvedOffset", String(params.resolvedOffset));
+    const q = query.toString();
+    return callPeekApi("GET", q ? `/api/review/external/queue?${q}` : "/api/review/external/queue");
+  },
 
   /** 保留外部推送改动（更新 .avw/review-baseline/）：POST /api/review/external/keep。 */
   keepExternal: (input: { batchId?: string; relPaths: string[] }): Promise<AcceptReviewFilesResult> =>
@@ -128,6 +164,18 @@ export const reviewPeekClient = {
   /** 对外部审核单文件按勾选字段局部保留/撤回：POST /api/review/external/partial。 */
   applyPartialExternal: (input: ApplyPartialReviewFileInput): Promise<ApplyPartialReviewFileResult> =>
     callPeekApi("POST", "/api/review/external/partial", input),
+
+  /** 安全重拼自动汇总总单（Tier 1 / Tier 2）并刷新批次对比视图（不提前推进基线）：POST /api/review/external/realign-auto。 */
+  realignAutoExternal: (input: RealignAutoSummaryReviewFilesInput): Promise<RealignAutoSummaryReviewFilesResult> =>
+    callPeekApi("POST", "/api/review/external/realign-auto", input),
+
+  /** 为尚无基线的老项目显式建立对照基线：POST /api/review/external/baseline-init。 */
+  initBaselineExternal: (): Promise<InitExternalReviewBaselineReceipt> =>
+    callPeekApi("POST", "/api/review/external/baseline-init", {}),
+
+  /** 手动归档超出保留条数的旧终态批次至 archive/<YYYY-MM>/：POST /api/review/external/archive。 */
+  archiveExternal: (input: ArchiveResolvedReviewBatchesOptions = {}): Promise<ArchiveResolvedReviewBatchesResult> =>
+    callPeekApi("POST", "/api/review/external/archive", input),
 
   /** 忽略/归档已过时或漂移的外部推送审阅条目：POST /api/review/external/dismiss。 */
   dismissExternal: (input: { batchId: string; relPaths?: string[]; reason?: string }): Promise<DismissReviewFilesResult> =>

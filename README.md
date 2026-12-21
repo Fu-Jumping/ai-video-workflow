@@ -41,8 +41,8 @@ Future Obsidian, LibTV, MCP, and agent-platform work should attach as adapters, 
 ## Desktop Workbench & External AI Review Loop
 
 - `apps/desktop` provides a local visual workbench for Steps 1–7, media review, rough-cut sequencing, delivery, and centralized external-AI review (`#/review`).
-- After editing formal Step files (including `02_世界设定/` entity docs and `03_分镜与镜头/`), external AI agents run `content assemble` + `verify` and submit a review batch with `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"` (or the MCP `review_push` tool) into `.avw/review-queue/`.
-- Directors inspect field-level diffs in Desktop `#/review` and either keep (advancing `.avw/review-baseline/`), revert, or request revisions (written to `文档/智能体工作区/待返修批注.md` for the agent to address and re-push).
+- After editing formal Step files (including `02_世界设定/` entity docs and `03_分镜与镜头/`), external AI agents run `content assemble` + `verify` and submit a review batch with `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"` (optionally with `--resolves <ANN-xxx>`, or via the MCP `review_push` tool) into `.avw/review-queue/`.
+- Directors inspect field-level diffs and the dual-view right pane (current disk draft / pre-change baseline) in Desktop `#/review` and either keep (whole-file or field-level partial keep advancing `.avw/review-baseline/`), revert, or request revisions (stored as structured annotations in `.avw/review-annotations.json` with a managed projection at `文档/智能体工作区/待返修批注.md`, readable via `review annotations` or MCP `list_open_annotations` / `ai-video-workflow://review/annotations` and resolved via `--resolves`).
 
 ### Windows Desktop Download & Quick Start (v0.1.0)
 
@@ -110,7 +110,7 @@ pnpm example:mcp-context
 
 `mcp-context` prints deterministic JSON for the official example: workflow steps, shot source paths, edit boundaries, and verification commands. It is read-only and does not write project files.
 
-For a local MCP client, use the CLI command `ai-video-workflow mcp-server --project <project-path>` after building the CLI. The server is scoped to one project, runs over stdio, exposes read-only resources, prompts, and diagnostics tools, and provides the controlled `review_push` tool (`readOnly: false`, writing only to `.avw/review-queue/` without modifying Step source files). Do not use `mcp-server` in scripts that must exit; use `mcp-context` for smoke tests.
+For a local MCP client, use the CLI command `ai-video-workflow mcp-server --project <project-path>` after building the CLI. The server is scoped to one project, runs over stdio, exposes read-only resources (including `ai-video-workflow://review/annotations`), prompts, and diagnostics tools (including `list_open_annotations`), and provides the controlled `review_push` tool (`readOnly: false`, with optional `resolves` to close addressed annotations without modifying Step source files). Do not use `mcp-server` in scripts that must exit; use `mcp-context` for smoke tests.
 
 See [MCP Adapter](docs/en/contributors/mcp-adapter.md) for the MCP adapter boundary.
 

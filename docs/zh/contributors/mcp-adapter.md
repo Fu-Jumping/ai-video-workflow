@@ -39,6 +39,7 @@ Resources 应该暴露稳定的、项目相对的上下文。建议资源包括�
 - `ai-video-workflow://project/summary`
 - `ai-video-workflow://project/config`
 - `ai-video-workflow://libtv/status`
+- `ai-video-workflow://review/annotations`（直读 `.avw/review-annotations.json` 返回结构化待返修工单，零全量扫盘）
 - `ai-video-workflow://pack/official-ai-video/overview`
 - `ai-video-workflow://workflow/step/0`
 - `ai-video-workflow://workflow/step/1`
@@ -93,13 +94,14 @@ Prompt 文案必须告诉智能体：
 - `get_libtv_status`：直接读取 `.libtv/state.json` 并执行路径脱敏，不触发全盘分镜扫描。
 - `list_shots`：返回统一分页信封 `{ total, offset, limit, hasMore, items }`，支持可选参数 `sceneId`、`groupId`、`query`、`hasOverrides`、`offset`（默认 `0`）、`limit`（默认 `50`，上限 `200`）与 `detail`（`"summary"` 默认精简视图或 `"full"` 完整视图）。
 - `get_shot_context`：按 `shotId` 返回单镜完整只读上下文（含 `sceneId`、`storyboards`、`effectiveKeyframeSkipped` 与 `.avw/shot-overrides.json` 轻量锁定摘要，不含大段 `manualPrompt` 正文）。
+- `list_open_annotations`：直读 `.avw/review-annotations.json` 返回结构化返修工单（支持可选 `includeResolved?: boolean`，默认仅列 `open` 未解决工单），不触发全盘分镜扫描并对输出执行路径脱敏。
 - `run_project_verify`：调用现有 verifier 并返回经路径脱敏的校验结果；支持可选参数 `step`（`0..7`）、`strict` 与 `includeAdvice`（开启后附带 `doctor` 分组与修复建议）。它不能修复文件、同步 runtime mirror、导出 Obsidian vault，也不能触发生成平台。
 
 集中审核推送 tool（`readOnly: false`）：
 
-- `review_push`：在外部智能体通过普通 workspace 工具完成正式步骤文件改稿，并运行 `content assemble` 与 `verify` 之后，将相对 `.avw/review-baseline/` 的变更摘要与校验结果写入 `.avw/review-queue/<batch-id>.json`（等价于 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`）。
+- `review_push`：在外部智能体通过普通 workspace 工具完成正式步骤文件改稿，并运行 `content assemble` 与 `verify` 之后，将相对 `.avw/review-baseline/` 的变更摘要与校验结果写入 `.avw/review-queue/<batch-id>.json`（等价于 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`）；支持可选参数 `resolves?: string[]`（等价于 `--resolves <ANN-xxx>`），在推审时自动将对应待返修工单核销为 `resolved` 并重投影 `文档/智能体工作区/待返修批注.md`。
   - 新建项目已自动初始化 `.avw/review-baseline/`；若接手尚无基线的老项目，须在**改稿前**先确认或初始化基线（`review baseline-init`），严禁改稿后再建基线。若无基线时直接调用 `review_push`，工具会自动建立初始基线并返回明确告警，提示本次未包含前置改稿差异。
-  - 若导演在桌面端发起「提修改」，外部智能体应优先读取 `文档/智能体工作区/待返修批注.md` 完成返修后重推。
+  - 若导演在桌面端发起「提修改」，外部智能体应优先通过 `list_open_annotations`、`ai-video-workflow://review/annotations`、`ai-video-workflow review annotations --project <path>` 或 `文档/智能体工作区/待返修批注.md` 读取待办工单，完成返修后在 `review_push({ resolves: ["ANN-001"] })` 中一并核销。
 
 ## 禁止写入
 
@@ -173,7 +175,7 @@ server 只绑定一个项目路径。每个项目单独启动一个 server。
 
 ## 排障
 
-`mcp-server` 支持启动容错：即使 `project.config.yaml` 受损或部分步骤目录缺失，服务仍会完成 MCP 握手并暴露 8 个静态资源描述、6 个 Prompt 与 6 个 Tool（动态资源模板在配置修复前安全返回空列表），方便智能体直接调用 `run_project_verify`（可开启 `includeAdvice: true`）拿到精确原因并协助修复。
+`mcp-server` 支持启动容错：即使 `project.config.yaml` 受损或部分步骤目录缺失，服务仍会完成 MCP 握手并暴露 9 个静态资源描述、6 个 Prompt 与 7 个 Tool（动态资源模板在配置修复前安全返回空列表），方便智能体直接调用 `run_project_verify`（可开启 `includeAdvice: true`）拿到精确原因并协助修复。
 
 如果客户端没有显示 resources、prompts 或 tools：
 

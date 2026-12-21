@@ -94,21 +94,80 @@ export interface SettingGenerationStubView {
   candidates: Array<{ version: number; candidate: number; fileName: string; selected: boolean }>;
 }
 
+/** 409 review-file-drifted 冲突文件明细（与服务端 ReviewFileDriftDetail 同形）。 */
+export interface ApiErrorDriftedFile {
+  relPath: string;
+  expectedSha256: string | null;
+  actualSha256: string | null;
+  expectedBaselineSha256?: string | null;
+  actualBaselineSha256?: string | null;
+  expectedChangeType?: "added" | "modified" | "deleted";
+  autoSummaryTier?: 1 | 2;
+  autoSummaryLabel?: string;
+}
+
+/** 服务端结构化错误附带的扩展字段（如 409 冲突文件列表、自动总单可重拼标记等）。 */
+export interface ApiErrorDetails {
+  driftedFiles?: ApiErrorDriftedFile[];
+  autoSummaryRealignable?: boolean;
+  driftedAutoSummaryPaths?: string[];
+  manualDriftRelPaths?: string[];
+  [key: string]: unknown;
+}
+
+/** 从结构化错误体提取除 code/message 外的扩展详情（供 ApiError 与 review-peek-client 共用）。 */
+export function extractApiErrorDetails(errorObj: Record<string, unknown>): ApiErrorDetails | undefined {
+  const details: ApiErrorDetails = {};
+  let hasAny = false;
+  for (const [key, value] of Object.entries(errorObj)) {
+    if (key === "code" || key === "message" || value === undefined) continue;
+    details[key] = value;
+    hasAny = true;
+  }
+  return hasAny ? details : undefined;
+}
+
 /** 界面侧的统一调用失败：code 为端点错误码（或 service-unreachable / unexpected-response）。 */
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
+  readonly details?: ApiErrorDetails;
+  readonly driftedFiles?: ApiErrorDriftedFile[];
+  readonly autoSummaryRealignable?: boolean;
+  readonly driftedAutoSummaryPaths?: string[];
+  readonly manualDriftRelPaths?: string[];
 
-  constructor(code: string, message: string, status: number) {
+  constructor(code: string, message: string, status: number, details?: ApiErrorDetails) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
+    if (details !== undefined) {
+      this.details = details;
+      if (Array.isArray(details.driftedFiles)) {
+        this.driftedFiles = details.driftedFiles;
+      }
+      if (typeof details.autoSummaryRealignable === "boolean") {
+        this.autoSummaryRealignable = details.autoSummaryRealignable;
+      }
+      if (Array.isArray(details.driftedAutoSummaryPaths)) {
+        this.driftedAutoSummaryPaths = details.driftedAutoSummaryPaths.filter(
+          (item): item is string => typeof item === "string",
+        );
+      }
+      if (Array.isArray(details.manualDriftRelPaths)) {
+        this.manualDriftRelPaths = details.manualDriftRelPaths.filter(
+          (item): item is string => typeof item === "string",
+        );
+      }
+    }
   }
 }
 
-/** 判断响应体是否为端点结构化失败（{ok:false,error:{code,message}}）。 */
-function isStructuredError(body: unknown): body is { ok: false; error: { code: string; message: string } } {
+/** 判断响应体是否为端点结构化失败（{ok:false,error:{code,message,...}}）。 */
+function isStructuredError(
+  body: unknown,
+): body is { ok: false; error: { code: string; message: string } & Record<string, unknown> } {
   return (
     typeof body === "object" &&
     body !== null &&
@@ -129,7 +188,8 @@ async function call<T>(method: "GET" | "HEAD" | "POST" | "PUT", path: string, bo
     throw new ApiError("bridge-unavailable", message, 0);
   }
   if (isStructuredError(result.body)) {
-    throw new ApiError(result.body.error.code, result.body.error.message, result.status);
+    const details = extractApiErrorDetails(result.body.error);
+    throw new ApiError(result.body.error.code, result.body.error.message, result.status, details);
   }
   const payload = result.body as EndpointBody<T> | null;
   if (payload !== null && typeof payload === "object" && payload.ok === true) {

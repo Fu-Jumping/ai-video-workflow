@@ -5,17 +5,25 @@ import { extractEntityRefs } from "ai-video-workflow/lib/reference-assets";
 import {
   acceptReviewFiles,
   applyPartialReviewFile,
+  archiveResolvedReviewBatches,
   assessExternalReviewFilePartialCapability,
   AVW_REVIEW_ANNOTATIONS_REL_PATH,
+  classifyAutoSummaryFile,
+  countArchivedReviewBatches,
   createReviewAnnotation,
+  DEFAULT_RESOLVED_PAGE_LIMIT,
   detectUnpushedChanges,
   dismissReviewFiles,
   formatAnnotationClipboardText,
+  initReviewBaseline,
   isReviewAnnotationError,
   isReviewQueueError,
   listExternalReviewBatches,
   listReviewAnnotations,
+  MAX_RESOLVED_PAGE_LIMIT,
   readReviewAnnotations,
+  readReviewBaselineStatus,
+  realignAutoSummaryReviewFiles,
   revertReviewFiles,
   REVISION_ANNOTATION_REL_PATH,
   safeResolveProjectPath,
@@ -24,15 +32,23 @@ import {
   type AcceptReviewFilesResult,
   type ApplyPartialReviewFileInput,
   type ApplyPartialReviewFileResult,
+  type ArchiveResolvedReviewBatchesOptions,
+  type ArchiveResolvedReviewBatchesResult,
+  type AutoSummaryFileClassification,
+  type AutoSummaryTier,
   type DismissReviewFilesResult,
   type ExternalReviewBatch,
   type ExternalReviewFieldDiff,
   type ExternalReviewFileEntry,
   type ExternalReviewPartialDetail,
   type FilePartialCapability,
+  type RealignAutoSummaryFileOutcome,
+  type RealignAutoSummaryReviewFilesInput,
+  type RealignAutoSummaryReviewFilesResult,
   type ReviewAnnotationRecord,
   type ReviewAnnotationStatus,
   type ReviewFileDriftDetail,
+  type ReviewQueueError,
   type RevertReviewFilesResult,
 } from "ai-video-workflow/lib/review-queue";
 import { readProjectConfig } from "ai-video-workflow/lib/project-config";
@@ -47,6 +63,7 @@ import {
   sanitizeCreatorText,
   type PeekSection,
   type ReviewPeekResult,
+  type ReviewPeekViewMode,
 } from "./review-peek-rebase.js";
 import { notOpenError, type ProjectSession } from "./session.js";
 
@@ -54,23 +71,58 @@ export type {
   AcceptReviewFilesResult,
   ApplyPartialReviewFileInput,
   ApplyPartialReviewFileResult,
+  ArchiveResolvedReviewBatchesOptions,
+  ArchiveResolvedReviewBatchesResult,
+  AutoSummaryFileClassification,
+  AutoSummaryTier,
   DismissReviewFilesResult,
   ExternalReviewBatch,
   ExternalReviewFieldDiff,
   ExternalReviewFileEntry,
   ExternalReviewPartialDetail,
   FilePartialCapability,
+  RealignAutoSummaryFileOutcome,
+  RealignAutoSummaryReviewFilesInput,
+  RealignAutoSummaryReviewFilesResult,
   ReviewAnnotationRecord,
   ReviewAnnotationStatus,
   ReviewFileDriftDetail,
   RevertReviewFilesResult,
 };
-export { AVW_REVIEW_ANNOTATIONS_REL_PATH, REVISION_ANNOTATION_REL_PATH, UNPUSHED_BATCH_ID };
+export { AVW_REVIEW_ANNOTATIONS_REL_PATH, classifyAutoSummaryFile, REVISION_ANNOTATION_REL_PATH, UNPUSHED_BATCH_ID };
 
 export interface ExternalReviewActionError {
   code: string;
   message: string;
   driftedFiles?: ReviewFileDriftDetail[];
+  autoSummaryRealignable?: boolean;
+  driftedAutoSummaryPaths?: string[];
+  manualDriftRelPaths?: string[];
+}
+
+function buildReviewQueueActionError(error: ReviewQueueError): ExternalReviewActionError {
+  const details = error.details;
+  const driftedFiles = details?.driftedFiles;
+  const driftedAutoSummaryPaths =
+    details?.driftedAutoSummaryPaths ??
+    (driftedFiles
+      ? driftedFiles.filter((d) => d.autoSummaryTier !== undefined).map((d) => d.relPath)
+      : undefined);
+  const autoSummaryRealignable =
+    details?.autoSummaryRealignable ??
+    (driftedFiles && driftedFiles.length > 0 && driftedAutoSummaryPaths !== undefined
+      ? driftedAutoSummaryPaths.length === driftedFiles.length
+      : undefined);
+  return {
+    code: error.code,
+    message: error.message,
+    ...(driftedFiles ? { driftedFiles } : {}),
+    ...(autoSummaryRealignable !== undefined ? { autoSummaryRealignable } : {}),
+    ...(driftedAutoSummaryPaths && driftedAutoSummaryPaths.length > 0 ? { driftedAutoSummaryPaths } : {}),
+    ...(details?.manualDriftRelPaths && details.manualDriftRelPaths.length > 0
+      ? { manualDriftRelPaths: details.manualDriftRelPaths }
+      : {}),
+  };
 }
 
 export type ExternalReviewActionResult<T> =
@@ -86,6 +138,8 @@ export function externalReviewErrorHttpStatus(code: string): number {
     case "review-batch-not-found":
     case "review-file-not-in-batch":
     case "review-partial-invalid-selection":
+    case "review-auto-summary-unsupported":
+    case "review-invalid-argument":
       return 400;
     case "review-file-drifted":
     case "review-file-already-resolved":
@@ -93,6 +147,7 @@ export function externalReviewErrorHttpStatus(code: string): number {
     case "review-snapshot-missing":
     case "review-partial-merge-conflict":
     case "review-partial-not-capable":
+    case "content-summary-manual-drift":
       return 409;
     default:
       return 200;
@@ -123,6 +178,20 @@ export interface ExternalReviewQueueView {
   pendingBatches: ExternalReviewBatchView[];
   resolvedBatches: ExternalReviewBatchView[];
   pendingCount: number;
+  baselineStatus?: "ready" | "missing";
+  baselineFileCount?: number;
+  baselineInitializedAt?: string;
+  resolvedTotalCount?: number;
+  resolvedHasMore?: boolean;
+  archivedCount?: number;
+}
+
+export interface InitExternalReviewBaselineReceipt {
+  initialized: boolean;
+  alreadyInitialized: boolean;
+  fileCount: number;
+  initializedAt: string;
+  manifestRelPath: string;
 }
 
 export interface RevisionAnnotationInput {
@@ -359,12 +428,23 @@ async function detectUnpushedCached(
 
 export async function listExternalReviewQueue(
   projectRoot: string,
-  options: { includeChecks?: boolean } = {},
+  options: { includeChecks?: boolean; resolvedLimit?: number; resolvedOffset?: number } = {},
 ): Promise<ExternalReviewQueueView> {
   const includeChecks = options.includeChecks !== false;
-  const [batches, unpushed] = await Promise.all([
+  const resolvedLimit =
+    options.resolvedLimit !== undefined && Number.isFinite(options.resolvedLimit)
+      ? Math.min(MAX_RESOLVED_PAGE_LIMIT, Math.max(1, Math.trunc(options.resolvedLimit)))
+      : DEFAULT_RESOLVED_PAGE_LIMIT;
+  const resolvedOffset =
+    options.resolvedOffset !== undefined && Number.isFinite(options.resolvedOffset)
+      ? Math.max(0, Math.trunc(options.resolvedOffset))
+      : 0;
+
+  const [batches, unpushed, archivedCount, baselineInfo] = await Promise.all([
     listExternalReviewBatches(projectRoot),
     detectUnpushedCached(projectRoot, { includeChecks }),
+    countArchivedReviewBatches(projectRoot),
+    readReviewBaselineStatus(projectRoot),
   ]);
 
   let annotationsById: Map<string, ReviewAnnotationRecord> | null = null;
@@ -428,7 +508,10 @@ export async function listExternalReviewQueue(
 
   const enrichedBatches = batches.map(enrichBatchMeta);
   const pendingPushedRaw = enrichedBatches.filter((b) => b.status === "pending");
-  const resolvedBatches = enrichedBatches.filter((b) => b.status === "resolved");
+  const allResolvedBatches = enrichedBatches.filter((b) => b.status === "resolved");
+  const resolvedBatches = allResolvedBatches.slice(resolvedOffset, resolvedOffset + resolvedLimit);
+  const resolvedTotalCount = allResolvedBatches.length;
+  const resolvedHasMore = resolvedOffset + resolvedBatches.length < resolvedTotalCount;
   const pendingRaw = unpushed ? [...pendingPushedRaw, unpushed] : pendingPushedRaw;
   const pendingBatches = await Promise.all(pendingRaw.map(enrichPendingBatch));
   return {
@@ -436,6 +519,14 @@ export async function listExternalReviewQueue(
     pendingBatches,
     resolvedBatches,
     pendingCount: pendingBatches.length,
+    baselineStatus: baselineInfo.baselineStatus,
+    ...(baselineInfo.baselineFileCount !== undefined ? { baselineFileCount: baselineInfo.baselineFileCount } : {}),
+    ...(baselineInfo.baselineInitializedAt !== undefined
+      ? { baselineInitializedAt: baselineInfo.baselineInitializedAt }
+      : {}),
+    resolvedTotalCount,
+    resolvedHasMore,
+    archivedCount,
   };
 }
 
@@ -463,11 +554,7 @@ export async function keepExternalReviewItems(
       if (isReviewQueueError(error)) {
         return {
           ok: false,
-          error: {
-            code: error.code,
-            message: error.message,
-            ...(error.details?.driftedFiles ? { driftedFiles: error.details.driftedFiles } : {}),
-          },
+          error: buildReviewQueueActionError(error),
         };
       }
       return {
@@ -505,11 +592,7 @@ export async function revertExternalReviewItems(
       if (isReviewQueueError(error)) {
         return {
           ok: false,
-          error: {
-            code: error.code,
-            message: error.message,
-            ...(error.details?.driftedFiles ? { driftedFiles: error.details.driftedFiles } : {}),
-          },
+          error: buildReviewQueueActionError(error),
         };
       }
       return {
@@ -552,11 +635,7 @@ export async function applyPartialExternalReview(
         if (isReviewQueueError(error)) {
           return {
             ok: false,
-            error: {
-              code: error.code,
-              message: error.message,
-              ...(error.details?.driftedFiles ? { driftedFiles: error.details.driftedFiles } : {}),
-            },
+            error: buildReviewQueueActionError(error),
           };
         }
         return {
@@ -608,11 +687,7 @@ export async function dismissExternalReviewItems(
         if (isReviewQueueError(error)) {
           return {
             ok: false,
-            error: {
-              code: error.code,
-              message: error.message,
-              ...(error.details?.driftedFiles ? { driftedFiles: error.details.driftedFiles } : {}),
-            },
+            error: buildReviewQueueActionError(error),
           };
         }
         return {
@@ -630,6 +705,142 @@ export async function dismissExternalReviewItems(
     await session.refreshProject().catch(() => undefined);
   }
   return outcome;
+}
+
+export async function realignAutoSummaryExternalReview(
+  session: ProjectSession,
+  input: RealignAutoSummaryReviewFilesInput,
+): Promise<ExternalReviewActionResult<RealignAutoSummaryReviewFilesResult>> {
+  const source = session.dataSource;
+  if (source === null) {
+    return notOpenError();
+  }
+  const projectRoot = source.snapshot.projectRoot;
+  const outcome = await withProjectWriteLock(
+    projectRoot,
+    async (): Promise<ExternalReviewActionResult<RealignAutoSummaryReviewFilesResult>> => {
+      if (input.relPaths !== undefined) {
+        for (const relPath of input.relPaths) {
+          const checked = await safeResolveProjectPath(projectRoot, relPath);
+          if (!checked.ok) {
+            return { ok: false, error: { code: "path-refused", message: checked.reason } };
+          }
+        }
+      }
+      try {
+        const data = await realignAutoSummaryReviewFiles(projectRoot, {
+          batchId: input.batchId,
+          ...(input.relPaths !== undefined ? { relPaths: input.relPaths } : {}),
+        });
+        invalidateExternalReviewCache(projectRoot);
+        return { ok: true, data };
+      } catch (error: unknown) {
+        if (isReviewQueueError(error)) {
+          return {
+            ok: false,
+            error: buildReviewQueueActionError(error),
+          };
+        }
+        return {
+          ok: false,
+          error: {
+            code: "external-review-realign-failed",
+            message: error instanceof Error ? error.message : String(error),
+          },
+        };
+      }
+    },
+  );
+
+  if (outcome.ok) {
+    await session.refreshProject().catch(() => undefined);
+  }
+  return outcome;
+}
+
+export async function initExternalReviewBaseline(
+  session: ProjectSession,
+): Promise<ExternalReviewActionResult<InitExternalReviewBaselineReceipt>> {
+  const source = session.dataSource;
+  if (source === null) {
+    return notOpenError();
+  }
+  const projectRoot = source.snapshot.projectRoot;
+  const outcome = await withProjectWriteLock(
+    projectRoot,
+    async (): Promise<ExternalReviewActionResult<InitExternalReviewBaselineReceipt>> => {
+      try {
+        const res = await initReviewBaseline(projectRoot, { force: false });
+        invalidateExternalReviewCache(projectRoot);
+        return {
+          ok: true,
+          data: {
+            initialized: res.initialized,
+            alreadyInitialized: res.alreadyInitialized,
+            fileCount: res.fileCount,
+            initializedAt: res.manifest.initializedAt,
+            manifestRelPath: res.manifestRelPath,
+          },
+        };
+      } catch (error: unknown) {
+        if (isReviewQueueError(error)) {
+          return {
+            ok: false,
+            error: buildReviewQueueActionError(error),
+          };
+        }
+        return {
+          ok: false,
+          error: {
+            code: "external-review-baseline-init-failed",
+            message: error instanceof Error ? error.message : String(error),
+          },
+        };
+      }
+    },
+  );
+
+  if (outcome.ok && outcome.data.initialized) {
+    await session.refreshProject().catch(() => undefined);
+  }
+  return outcome;
+}
+
+export async function archiveExternalReviewBatches(
+  session: ProjectSession,
+  input: ArchiveResolvedReviewBatchesOptions = {},
+): Promise<ExternalReviewActionResult<ArchiveResolvedReviewBatchesResult>> {
+  const source = session.dataSource;
+  if (source === null) {
+    return notOpenError();
+  }
+  const projectRoot = source.snapshot.projectRoot;
+  return withProjectWriteLock(
+    projectRoot,
+    async (): Promise<ExternalReviewActionResult<ArchiveResolvedReviewBatchesResult>> => {
+      try {
+        const data = await archiveResolvedReviewBatches(projectRoot, {
+          ...(input.keepRecent !== undefined ? { keepRecent: input.keepRecent } : {}),
+        });
+        invalidateExternalReviewCache(projectRoot);
+        return { ok: true, data };
+      } catch (error: unknown) {
+        if (isReviewQueueError(error)) {
+          return {
+            ok: false,
+            error: buildReviewQueueActionError(error),
+          };
+        }
+        return {
+          ok: false,
+          error: {
+            code: "external-review-archive-failed",
+            message: error instanceof Error ? error.message : String(error),
+          },
+        };
+      }
+    },
+  );
 }
 
 async function resolveProjectIde(projectRoot: string): Promise<string> {
@@ -866,12 +1077,26 @@ function collectBatchTouchedHints(
   batch: ExternalReviewBatch,
   session: ProjectSession,
   targetKey?: string,
+  view: ReviewPeekViewMode = "disk",
+  explicitRelPath?: string,
 ): string[] {
   const snapshot = session.dataSource?.snapshot;
   const rawHints = new Set<string>();
-  const targetFiles = targetKey
-    ? batch.files.filter((file) => resolveBatchFileTargetKeys(file.relPath, snapshot).has(targetKey))
-    : batch.files;
+  const normalizedExplicit = explicitRelPath ? normalizeCompareRelPath(explicitRelPath) : null;
+  let targetFiles: ExternalReviewFileEntry[];
+  if (normalizedExplicit) {
+    const exactFiles = batch.files.filter((file) => normalizeCompareRelPath(file.relPath) === normalizedExplicit);
+    targetFiles =
+      exactFiles.length > 0
+        ? exactFiles
+        : targetKey
+          ? batch.files.filter((file) => resolveBatchFileTargetKeys(file.relPath, snapshot).has(targetKey))
+          : batch.files;
+  } else {
+    targetFiles = targetKey
+      ? batch.files.filter((file) => resolveBatchFileTargetKeys(file.relPath, snapshot).has(targetKey))
+      : batch.files;
+  }
 
   for (const file of targetFiles) {
     for (const fd of file.fieldDiffs) {
@@ -884,7 +1109,11 @@ function collectBatchTouchedHints(
           rawHints.add("引用参考");
         }
       }
-      for (const chunk of [fd.before, fd.after]) {
+      // 双视角定向高亮：disk 视角优先按改后文本（after）定位，baseline 视角优先按改前文本（before）定位
+      const primaryChunk = view === "baseline" ? fd.before : fd.after;
+      const fallbackChunk = view === "baseline" ? fd.after : fd.before;
+      const chunks = primaryChunk.trim().length > 0 ? [primaryChunk] : fallbackChunk.trim().length > 0 ? [fallbackChunk] : [];
+      for (const chunk of chunks) {
         addRefAssetDisplayHints(chunk, rawHints);
         for (const rawLine of chunk.split(/\r?\n/u)) {
           const clean = rawLine.replace(/^[\s#>*`-]+/u, "").trim();
@@ -936,14 +1165,43 @@ function isAllowedDraftPeekRelPath(rawRelPath: string): boolean {
   return ALLOWED_DRAFT_PEEK_TEXT_EXTENSIONS.has(ext);
 }
 
+export async function resolveExternalBatchFilePathsForPeek(
+  session: ProjectSession,
+  batchId: string,
+  targetKey?: string,
+): Promise<string[]> {
+  const snapshot = session.dataSource?.snapshot;
+  const projectRoot = snapshot?.projectRoot;
+  if (!projectRoot) return [];
+
+  let batch: ExternalReviewBatch | null = null;
+  if (batchId === UNPUSHED_BATCH_ID) {
+    batch = await detectUnpushedCached(projectRoot, { includeChecks: false }).catch(() => null);
+  } else {
+    const batches = await listExternalReviewBatches(projectRoot).catch(() => []);
+    batch = batches.find((b) => b.batchId === batchId) ?? null;
+  }
+  if (!batch) return [];
+
+  if (!targetKey) {
+    return batch.files.map((f) => f.relPath);
+  }
+  return batch.files
+    .filter((file) => resolveBatchFileTargetKeys(file.relPath, snapshot).has(targetKey))
+    .map((f) => f.relPath);
+}
+
 export async function applyExternalBatchPeekHighlights(
   session: ProjectSession,
   batchId: string,
   basePeek: ReviewPeekResult,
+  options: { view?: ReviewPeekViewMode; relPath?: string } = {},
 ): Promise<ReviewPeekResult> {
   const snapshot = session.dataSource?.snapshot;
   const projectRoot = snapshot?.projectRoot;
   if (!projectRoot) return basePeek;
+
+  const view: ReviewPeekViewMode = options.view ?? basePeek.view ?? "disk";
 
   let batch: ExternalReviewBatch | null = null;
   if (batchId === UNPUSHED_BATCH_ID) {
@@ -954,7 +1212,7 @@ export async function applyExternalBatchPeekHighlights(
   }
   if (!batch) return basePeek;
 
-  const hints = collectBatchTouchedHints(batch, session, basePeek.targetKey);
+  const hints = collectBatchTouchedHints(batch, session, basePeek.targetKey, view, options.relPath);
   const touchedFileKeys = new Set<string>();
   const matchingBatchFiles: ExternalReviewFileEntry[] = [];
   for (const file of batch.files) {
@@ -967,10 +1225,9 @@ export async function applyExternalBatchPeekHighlights(
     }
   }
 
-  // A1-11：若 shot:/scene:/group: 尚未整理入 snapshot（例如新建分镜未跑 content assemble），
-  // 但批次里对应文件确实存在于磁盘，则直接安全读取其正文生成速览并高亮。
+  // A1-11：仅在 disk 视角且尚未整理入 snapshot 时，直接安全读取磁盘草稿生成速览并高亮。
   let workingPeek = basePeek;
-  if (!basePeek.exists && snapshot && matchingBatchFiles.length > 0) {
+  if (view === "disk" && !basePeek.exists && snapshot && matchingBatchFiles.length > 0) {
     const fallbackSections: PeekSection[] = [];
     for (const file of matchingBatchFiles) {
       if (file.changeType === "deleted") continue;
@@ -1037,6 +1294,7 @@ export async function applyExternalBatchPeekHighlights(
 
   return {
     ...workingPeek,
+    view,
     touchedHints: [...new Set([...workingPeek.touchedHints, ...hints])],
     sections,
   };

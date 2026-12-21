@@ -22,8 +22,8 @@ ai-video-workflow verify --project <project-path> --ide <ide> --step 3
 **`verify` 通过 ≠ 内容达标**。心理词、导演解释、上下文依赖、偷继承、可复制版缩水等质量门槛（见 `packs/official-ai-video/workflow/quality-gates.md` §4.5 等）目前由人工/智能体审核把关。建议的迭代节奏：
 
 1. 完成一步 → 运行 `content assemble`（涉及内容树时）与对应 `--step` 校验；
-2. 外部智能体完成正式文稿修改后，运行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送待审批次到桌面端工作台 `#/review` 集中审核；
-3. 若导演在桌面端发起「提修改」，读取 `文档/智能体工作区/待返修批注.md` 修订 → 再校验 → 重推通过后再进入下一步。
+2. 外部智能体完成正式文稿修改后，运行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（若同时处理了返修工单可加 `--resolves <ANN-xxx>`；或调用 MCP `review_push`）推送待审批次到桌面端工作台 `#/review` 集中审核；
+3. 若导演在桌面端发起「提修改」，通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations` / `ai-video-workflow://review/annotations` 或 `文档/智能体工作区/待返修批注.md` 读取工单并修订 → 再校验 → 携带 `--resolves <ANN-xxx>` 重推通过后再进入下一步。
 
 ## init 播种范围
 

@@ -13,6 +13,7 @@ import {
 } from "ai-video-workflow/lib/constants";
 import { canonicalMediaObjectId } from "ai-video-workflow/lib/media-records";
 import { stripEntityRefSyntax } from "ai-video-workflow/lib/reference-assets";
+import { readBaselineSnapshotText } from "ai-video-workflow/lib/review-queue";
 import {
   listStep2SettingDocuments,
   parseSettingDocument,
@@ -83,6 +84,8 @@ export type PeekSection =
       items: Array<{ label: string; targetKey: string; category?: string }>;
     };
 
+export type ReviewPeekViewMode = "disk" | "baseline";
+
 export interface ReviewPeekResult {
   targetKey: string;
   typeLabel: string;
@@ -94,6 +97,9 @@ export interface ReviewPeekResult {
   sections: PeekSection[];
   relatedTargets: Array<{ targetKey: string; label: string; kindLabel?: string }>;
   exists: boolean;
+  view?: ReviewPeekViewMode;
+  baselineMissing?: boolean;
+  content?: string;
 }
 
 export interface RebaseTargetOutcome {
@@ -852,11 +858,135 @@ function buildShotRelatedLinks(shot: ShotMaterial, snapshot: ProjectSnapshot): A
   return links;
 }
 
+async function resolveBaselineCandidateRelPaths(
+  projectRoot: string,
+  snapshot: ProjectSnapshot,
+  target: string,
+  explicitPath?: string,
+  batchRelPaths?: readonly string[],
+): Promise<{ ok: true; relPaths: string[]; primaryRelPath?: string } | { ok: false; message: string }> {
+  const checkRel = (raw: string): { ok: true; norm: string } | { ok: false; message: string } => {
+    const stripped = stripHashAnchor(raw);
+    if (!stripped || /^[A-Za-z]:[\\/]/u.test(stripped) || stripped.startsWith("/") || hasParentTraversalSegment(stripped) || isBlockedSensitivePath(stripped)) {
+      return { ok: false, message: "禁止查看隐藏目录、配置密钥或项目目录外的文件。" };
+    }
+    const safe = safeResolveProjectPath(projectRoot, stripped);
+    if (!safe.ok) {
+      return { ok: false, message: "不支持访问项目目录以外的路径。" };
+    }
+    return { ok: true, norm: stripped };
+  };
+
+  if (explicitPath !== undefined && explicitPath.trim().length > 0) {
+    const checked = checkRel(explicitPath.trim());
+    if (!checked.ok) return checked;
+    return { ok: true, relPaths: [checked.norm], primaryRelPath: checked.norm };
+  }
+
+  if (target.startsWith("rel:")) {
+    const rawRel = target.slice("rel:".length).trim();
+    const checked = checkRel(rawRel);
+    if (!checked.ok) return checked;
+    return { ok: true, relPaths: [checked.norm], primaryRelPath: checked.norm };
+  }
+
+  if (batchRelPaths && batchRelPaths.length > 0) {
+    const safeList: string[] = [];
+    for (const rel of batchRelPaths) {
+      const checked = checkRel(rel);
+      if (checked.ok && !safeList.includes(checked.norm)) {
+        safeList.push(checked.norm);
+      }
+    }
+    if (safeList.length > 0) {
+      return { ok: true, relPaths: safeList, primaryRelPath: safeList[0] };
+    }
+  }
+
+  if (target === "doc:core") {
+    const rel = normalizeSlashes(snapshot.concept.kernel.relPath || path.posix.join(STEP_DIR_BY_NUMBER[1], STORY_KERNEL_FILE));
+    return { ok: true, relPaths: [rel], primaryRelPath: rel };
+  }
+  if (target === "doc:script") {
+    const rel = normalizeSlashes(snapshot.concept.script.relPath || path.posix.join(STEP_DIR_BY_NUMBER[1], SCRIPT_FILE));
+    return { ok: true, relPaths: [rel], primaryRelPath: rel };
+  }
+  if (target === "doc:characters" || target === "doc:scenes") {
+    const category: TopLevelSettingKind = target === "doc:characters" ? "character" : "scene";
+    const allDocs = await listStep2SettingDocuments(projectRoot).catch((): Step2SettingDocument[] => []);
+    const rels = allDocs.filter((d) => d.category === category).map((d) => normalizeSlashes(d.relPath));
+    return { ok: true, relPaths: rels, ...(rels[0] ? { primaryRelPath: rels[0] } : {}) };
+  }
+  if (target === "doc:publish") {
+    const publishDir = STEP_DIR_BY_NUMBER[7];
+    const rels = (STEP7_FILES as readonly string[]).map((name) => path.posix.join(publishDir, name));
+    return { ok: true, relPaths: rels, ...(rels[0] ? { primaryRelPath: rels[0] } : {}) };
+  }
+  if (target.startsWith("entity:")) {
+    const queryLower = target.slice("entity:".length).trim().toLowerCase();
+    const allDocs = await listStep2SettingDocuments(projectRoot).catch((): Step2SettingDocument[] => []);
+    const matched = allDocs.find((d) => d.entityDir.toLowerCase() === queryLower || d.entityDir.toLowerCase().includes(queryLower));
+    if (matched) {
+      const rel = normalizeSlashes(matched.relPath);
+      return { ok: true, relPaths: [rel], primaryRelPath: rel };
+    }
+    return { ok: true, relPaths: [] };
+  }
+  if (target.startsWith("scene:")) {
+    const rawId = target.slice("scene:".length).trim();
+    const scene =
+      snapshot.scenes.find((s) => s.sceneId.toLowerCase() === rawId.toLowerCase()) ??
+      snapshot.scenes.find((s) => {
+        const m = rawId.match(/(\d+)$/u);
+        const sm = s.sceneId.match(/(\d+)$/u);
+        return Boolean(m && sm && Number(m[1]) === Number(sm[1]));
+      });
+    if (scene) {
+      const rel = normalizeSlashes(scene.overviewRelPath);
+      return { ok: true, relPaths: [rel], primaryRelPath: rel };
+    }
+    return { ok: true, relPaths: [] };
+  }
+  if (target.startsWith("group:")) {
+    const rawId = target.slice("group:".length).trim();
+    for (const scene of snapshot.scenes) {
+      const grp = scene.groups.find((g) => g.groupId.toLowerCase() === rawId.toLowerCase());
+      if (grp) {
+        const rel = normalizeSlashes(grp.overviewRelPath);
+        return { ok: true, relPaths: [rel], primaryRelPath: rel };
+      }
+    }
+    return { ok: true, relPaths: [] };
+  }
+  if (target.startsWith("shot:")) {
+    const rawId = target.slice("shot:".length).trim();
+    const shot = findMatchingShot(snapshot, rawId);
+    if (shot) {
+      const rels = [
+        normalizeSlashes(shot.summaryRelPath),
+        ...shot.storyboards.map((sb) => normalizeSlashes(sb.relPath)),
+      ];
+      return { ok: true, relPaths: [...new Set(rels)], primaryRelPath: rels[0] };
+    }
+    return { ok: true, relPaths: [] };
+  }
+
+  const checked = checkRel(target);
+  if (!checked.ok) return checked;
+  return { ok: true, relPaths: [checked.norm], primaryRelPath: checked.norm };
+}
+
 /* ------------------------------ 公开接口 1：原内容速览 ------------------------------ */
 
 export async function peekReviewTarget(
   session: ProjectSession,
-  query: { target?: string; proposalId?: string },
+  query: {
+    target?: string;
+    proposalId?: string;
+    path?: string;
+    view?: ReviewPeekViewMode;
+    batchRelPaths?: readonly string[];
+  },
 ): Promise<ReviewResult<ReviewPeekResult>> {
   const source = session.dataSource;
   if (source === null) {
@@ -864,6 +994,98 @@ export async function peekReviewTarget(
   }
   const snapshot = source.snapshot;
   const projectRoot = snapshot.projectRoot;
+
+  if (query.view === "baseline") {
+    const explicitPath = query.path?.trim();
+    const rawTarget = query.target?.trim() || (explicitPath ? `rel:${explicitPath}` : "doc:core");
+    if (/^[A-Za-z]:[\\/]/u.test(rawTarget) || rawTarget.startsWith("/") || hasParentTraversalSegment(rawTarget)) {
+      return { ok: false, error: { code: "invalid-target", message: "不支持访问项目目录以外的路径。" } };
+    }
+    const candidates = await resolveBaselineCandidateRelPaths(
+      projectRoot,
+      snapshot,
+      rawTarget,
+      explicitPath,
+      query.batchRelPaths,
+    );
+    if (!candidates.ok) {
+      return { ok: false, error: { code: "invalid-target", message: candidates.message } };
+    }
+
+    const primaryRef = candidates.primaryRelPath ?? (rawTarget.startsWith("rel:") ? rawTarget.slice(4).trim() : rawTarget);
+    const descriptor = friendlyTargetDescriptor(primaryRef, snapshot);
+    const effectiveTargetKey = query.target?.trim() || descriptor.targetKey;
+    const snapshots: Array<{ relPath: string; text: string }> = [];
+
+    for (const rel of candidates.relPaths) {
+      const snapText = await readBaselineSnapshotText(projectRoot, rel);
+      if (snapText !== null) {
+        snapshots.push({ relPath: rel, text: snapText });
+      }
+    }
+
+    if (snapshots.length === 0) {
+      return {
+        ok: true,
+        data: {
+          targetKey: effectiveTargetKey,
+          typeLabel: descriptor.typeLabel,
+          title: descriptor.objectLabel,
+          subtitle: descriptor.stepLabel,
+          summary: "本文件为本次新建，改前无原稿。",
+          stepLabel: descriptor.stepLabel,
+          touchedHints: [],
+          exists: false,
+          view: "baseline",
+          baselineMissing: true,
+          content: "",
+          relatedTargets: [],
+          sections: [],
+        },
+      };
+    }
+
+    const sections: PeekSection[] = [];
+    const contentChunks: string[] = [];
+    const multiFile = snapshots.length > 1;
+    for (const snap of snapshots) {
+      const parsed = parseMarkdownSections(snap.text, [], snapshot);
+      const fileLabel = sanitizeCreatorText(path.posix.basename(snap.relPath, ".md").replace(/^\d+_/u, ""), snapshot) || "改前原稿";
+      if (parsed.kvRows.length > 0) {
+        sections.push({
+          kind: "kv",
+          title: multiFile ? `${fileLabel} · 结构要点` : "结构化要点",
+          rows: parsed.kvRows,
+        });
+      }
+      sections.push({
+        kind: "prose",
+        title: multiFile ? `${fileLabel} · 改前原文` : "改前原稿",
+        text: parsed.proseLines.map((l) => l.text).join("\n"),
+        lines: parsed.proseLines,
+      });
+      contentChunks.push(sanitizeCreatorLines(snap.text, snapshot));
+    }
+
+    return {
+      ok: true,
+      data: {
+        targetKey: effectiveTargetKey,
+        typeLabel: descriptor.typeLabel,
+        title: descriptor.objectLabel,
+        subtitle: descriptor.stepLabel,
+        summary: "改动前的对照原稿快照。",
+        stepLabel: descriptor.stepLabel,
+        touchedHints: [],
+        exists: true,
+        view: "baseline",
+        baselineMissing: false,
+        content: contentChunks.join("\n\n---\n\n"),
+        relatedTargets: [],
+        sections,
+      },
+    };
+  }
 
   let proposal: ProposalRecord | null = null;
   const requestedProposalId = query.proposalId?.trim();
@@ -877,6 +1099,9 @@ export async function peekReviewTarget(
   const touchedRelPaths = new Set((proposal?.targets ?? []).map((t) => normalizeSlashes(t.relPath)));
 
   let target = query.target?.trim() ?? "";
+  if (!target && query.path?.trim()) {
+    target = `rel:${query.path.trim()}`;
+  }
   if (!target) {
     if (proposal && proposal.targets.length > 0) {
       target = friendlyTargetDescriptor(proposal.targets[0]!.relPath, snapshot).targetKey;

@@ -41,8 +41,8 @@
 ## 桌面端工作台与外部智能体推审闭环
 
 - `apps/desktop` 提供面向导演的本地可视化工作台，覆盖 Step 1–7 编辑、素材选片、粗剪排镜、成片交付与集中审核（`#/review`）。
-- 外部 AI 智能体修改正式步骤文件（含 `02_世界设定/` 单实体目录与 `03_分镜与镜头/`）后，先运行 `content assemble` 与 `verify`，再执行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或调用 MCP 工具 `review_push`）将变更差异与体检结果写入 `.avw/review-queue/`。
-- 导演在桌面端 `#/review` 查看字段级红绿差异后可「保留」（推进 `.avw/review-baseline/`）、「撤销」或「提修改」（写入 `文档/智能体工作区/待返修批注.md`，外部智能体读取返修后重推）。
+- 外部 AI 智能体修改正式步骤文件（含 `02_世界设定/` 单实体目录与 `03_分镜与镜头/`）后，先运行 `content assemble` 与 `verify`，再执行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（如解决了返修工单可附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push`）将变更差异与体检结果写入 `.avw/review-queue/`。
+- 导演在桌面端 `#/review` 查看字段级红绿差异与右栏双视角（改后现稿 / 改前原稿）后，可整份或按字段局部「保留」（推进 `.avw/review-baseline/`）、「撤销」或「提修改」（落盘结构化工单 `.avw/review-annotations.json` 并受管投影到 `文档/智能体工作区/待返修批注.md`，外部智能体可通过 `review annotations` 或 MCP `list_open_annotations` / `ai-video-workflow://review/annotations` 读取并携带 `--resolves` 返修核销）。
 
 ### Windows 桌面版下载与安装（v0.1.0）
 
@@ -110,7 +110,7 @@ pnpm example:mcp-context
 
 `mcp-context` 会为官方示例打印确定性的 JSON，包含 workflow steps、镜头源文件路径、修改边界和验证命令。它是只读命令，不会写项目文件。
 
-本地 MCP 客户端可以在构建 CLI 后使用 `ai-video-workflow mcp-server --project <project-path>`。该 server 只绑定一个项目，通过 stdio 运行，暴露只读 resources、prompts 和诊断 tools，并提供受控的集中审核推送工具 `review_push`（`readOnly: false`，仅写 `.avw/review-queue/`，不编辑步骤源文件）。不要把 `mcp-server` 放进必须退出的验证脚本；烟测使用 `mcp-context`。
+本地 MCP 客户端可以在构建 CLI 后使用 `ai-video-workflow mcp-server --project <project-path>`。该 server 只绑定一个项目，通过 stdio 运行，暴露只读 resources（含 `ai-video-workflow://review/annotations`）、prompts 和诊断 tools（含 `list_open_annotations`），并提供受控的集中审核推送工具 `review_push`（`readOnly: false`，支持 `resolves` 自动核销工单，不编辑步骤源文件）。不要把 `mcp-server` 放进必须退出的验证脚本；烟测使用 `mcp-context`。
 
 MCP adapter 边界见 [MCP Adapter](docs/zh/contributors/mcp-adapter.md)。
 

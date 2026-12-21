@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Archive, Check, CheckCircle2, CheckSquare, ClipboardCopy, Eye, MessageSquarePlus, RotateCcw } from "lucide-react";
+import { AlertTriangle, Archive, Check, CheckCircle2, CheckSquare, ClipboardCopy, Eye, MessageSquarePlus, RefreshCw, RotateCcw } from "lucide-react";
 
-import { ApiError } from "../../lib/api-client.js";
+import { ApiError, type ApiErrorDriftedFile } from "../../lib/api-client.js";
 import { isImeComposing } from "../../lib/keyboard-guards.js";
 import {
   friendlyObjectLabelFromRelPath,
@@ -31,9 +31,9 @@ export interface ExternalReviewCardProps {
   writeModeReadOnly?: boolean;
   adoptSignal?: number;
   onToolbarState?: (state: ExternalToolbarState) => void;
-  onPeekTarget?: (targetKey: string, batchId?: string) => void;
+  onPeekTarget?: (targetKey: string, batchId?: string, relPath?: string) => void;
   onBatchUpdated?: (
-    action: "kept" | "reverted" | "dismissed" | "annotated" | "partially-kept",
+    action: "kept" | "reverted" | "dismissed" | "annotated" | "partially-kept" | "realigned",
     info?: {
       batchId: string;
       batchResolved: boolean;
@@ -98,10 +98,21 @@ function formatLockedPartsLabel(lockedKeyframeIds: string[], videoPromptLocked: 
   return parts.join("、") || "提示词";
 }
 
+interface ExternalOpErrorState {
+  title: string;
+  message: string;
+  code?: string;
+  relPaths?: string[];
+  driftedFiles?: ApiErrorDriftedFile[];
+  autoSummaryRealignable?: boolean;
+  driftedAutoSummaryPaths?: string[];
+  manualDriftRelPaths?: string[];
+}
+
 function formatExternalReviewActionError(
   err: unknown,
   relPaths?: string[],
-): { title: string; message: string; code?: string; relPaths?: string[] } {
+): ExternalOpErrorState {
   if (err instanceof ApiError) {
     if (err.code === "write-mode-readonly") {
       return {
@@ -125,11 +136,52 @@ function formatExternalReviewActionError(
       };
     }
     if (err.code === "review-file-drifted") {
+      const driftedFiles = err.driftedFiles;
+      const driftedPaths =
+        driftedFiles && driftedFiles.length > 0
+          ? driftedFiles.map((item) => item.relPath)
+          : relPaths;
+      const driftedAutoSummaryPaths =
+        err.driftedAutoSummaryPaths && err.driftedAutoSummaryPaths.length > 0
+          ? err.driftedAutoSummaryPaths
+          : driftedFiles
+            ? driftedFiles
+                .filter((item) => item.autoSummaryTier === 1 || item.autoSummaryTier === 2)
+                .map((item) => item.relPath)
+            : [];
+      const autoSummaryRealignable =
+        err.autoSummaryRealignable === true ||
+        (driftedFiles !== undefined &&
+          driftedFiles.length > 0 &&
+          driftedAutoSummaryPaths.length === driftedFiles.length);
       return {
         code: err.code,
-        ...(relPaths && relPaths.length > 0 ? { relPaths } : {}),
-        title: "文稿已变动，存在冲突",
-        message: err.message || "本地文件已被再次修改，请刷新队列核对或归档过期项",
+        ...(driftedPaths && driftedPaths.length > 0 ? { relPaths: driftedPaths } : {}),
+        ...(driftedFiles && driftedFiles.length > 0 ? { driftedFiles } : {}),
+        ...(autoSummaryRealignable ? { autoSummaryRealignable: true } : {}),
+        ...(driftedAutoSummaryPaths.length > 0 ? { driftedAutoSummaryPaths } : {}),
+        title: autoSummaryRealignable ? "自动汇总总单存在更新冲突" : "文稿已变动，存在冲突",
+        message:
+          err.message ||
+          (autoSummaryRealignable
+            ? "冲突文稿均为自动汇总总单，可一键按最新源文件重新拼装并刷新对比。"
+            : "本地文件已被再次修改，请刷新队列核对或归档过期项"),
+      };
+    }
+    if (err.code === "content-summary-manual-drift") {
+      const manualPaths = err.manualDriftRelPaths;
+      return {
+        code: err.code,
+        ...(manualPaths && manualPaths.length > 0 ? { manualDriftRelPaths: manualPaths, relPaths: manualPaths } : {}),
+        title: "自动总单含人工修改，已拒绝覆盖",
+        message: err.message || "检测到总单人工手写区或自动区已被手工改动，为防误覆盖已中止重拼。",
+      };
+    }
+    if (err.code === "review-auto-summary-unsupported") {
+      return {
+        code: err.code,
+        title: "不支持自动重拼该文稿",
+        message: err.message || "仅自动汇总总单支持一键重拼，主分镜镜头与人工正文禁止自动覆盖。",
       };
     }
     if (err.code === "review-file-already-resolved") {
@@ -230,7 +282,7 @@ export function ExternalReviewCard({
   const effectiveReadOnly = readOnly || isGlobalReadonly;
   const [expandedCheck, setExpandedCheck] = useState<"verify" | "lint" | "freshness" | "locked" | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [opError, setOpError] = useState<{ title: string; message: string; code?: string; relPaths?: string[] } | null>(null);
+  const [opError, setOpError] = useState<ExternalOpErrorState | null>(null);
   const [opNotice, setOpNotice] = useState<string | null>(null);
   const isCatchall = batch.source === "unpushed-catchall" || batch.batchId === "__unpushed__";
 
@@ -514,6 +566,46 @@ export function ExternalReviewCard({
     inputRef.current?.focus();
   };
 
+  const handleRealignAutoSummary = async (relPaths?: string[]): Promise<void> => {
+    if (effectiveReadOnly || busyRef.current !== null) return;
+    const startedRoot = getOpenSummary()?.projectRoot ?? null;
+    const startedBatchId = batch.batchId;
+    const seq = ++opSeqRef.current;
+    const isSameContext = () =>
+      mountedRef.current
+      && seq === opSeqRef.current
+      && batchIdRef.current === startedBatchId
+      && (getOpenSummary()?.projectRoot ?? null) === startedRoot;
+    busyRef.current = "realign";
+    setBusyAction("realign");
+    setOpError(null);
+    setOpNotice(null);
+    try {
+      const res = await reviewPeekClient.realignAutoExternal({
+        batchId: startedBatchId,
+        ...(relPaths && relPaths.length > 0 ? { relPaths } : {}),
+      });
+      if (!isSameContext()) return;
+      const samePart =
+        res.matchesBaselineRelPaths.length > 0
+          ? `（其中 ${res.matchesBaselineRelPaths.length} 份与当前基准完全一致）`
+          : "";
+      setOpNotice(`已重拼 ${res.realignedRelPaths.length} 份总单并刷新对比${samePart}，核对后请点击「保留」确认`);
+      onBatchUpdated?.("realigned", {
+        batchId: startedBatchId,
+        batchResolved: false,
+      });
+    } catch (err: unknown) {
+      if (!isSameContext()) return;
+      setOpError(formatExternalReviewActionError(err, relPaths));
+    } finally {
+      if (seq === opSeqRef.current) {
+        busyRef.current = null;
+        if (mountedRef.current) setBusyAction(null);
+      }
+    }
+  };
+
   const handleDismissFiles = async (relPaths?: string[], reason?: string): Promise<void> => {
     if (effectiveReadOnly || isCatchall || busyRef.current !== null) return;
     if (relPaths !== undefined && relPaths.length === 0) return;
@@ -698,7 +790,7 @@ export function ExternalReviewCard({
                 title="在右栏查看当前原文"
                 aria-label="原内容速览"
                 data-testid="external-peek-open-primary"
-                onClick={() => onPeekTarget(primaryPeekTarget, batch.batchId)}
+                onClick={() => onPeekTarget(primaryPeekTarget, batch.batchId, primaryRelPath)}
               >
                 <Eye size={13} />
                 <span>原稿</span>
@@ -845,23 +937,40 @@ export function ExternalReviewCard({
             <div className="diff-card" data-testid="external-review-op-error">
               <div className="diff-card-bar">
                 <strong>{opError.title}</strong>
-                {opError.code === "review-file-drifted" && !effectiveReadOnly && !isCatchall && (
-                  <button
-                    type="button"
-                    className="ext-btn-outlined"
-                    disabled={busyAction !== null}
-                    onClick={() =>
-                      void handleDismissFiles(
-                        opError.relPaths && opError.relPaths.length > 0 ? opError.relPaths : undefined,
-                        "文稿已发生后续变动，归档过期条目",
-                      )
-                    }
-                    title="不改动当前本地文稿，将漂移过期条目归档为已忽略"
-                    data-testid="external-drift-dismiss-btn"
-                  >
-                    <Archive size={12} />
-                    <span>{busyAction === "dismiss" ? "归档中…" : "归档过期项"}</span>
-                  </button>
+                {opError.code === "review-file-drifted" && !effectiveReadOnly && (
+                  <div className="ext-file-actions">
+                    {opError.autoSummaryRealignable && (
+                      <button
+                        type="button"
+                        className="ext-btn-outlined ext-btn-outlined--annotate"
+                        disabled={busyAction !== null}
+                        onClick={() => void handleRealignAutoSummary(opError.driftedAutoSummaryPaths)}
+                        title="按当前最新源文件安全重拼自动汇总总单并刷新对比（不提前推进基准）"
+                        data-testid="external-drift-realign-btn"
+                      >
+                        <RefreshCw size={12} />
+                        <span>{busyAction === "realign" ? "重拼中…" : "一键重新拼装总单并刷新对比"}</span>
+                      </button>
+                    )}
+                    {!isCatchall && (
+                      <button
+                        type="button"
+                        className="ext-btn-outlined"
+                        disabled={busyAction !== null}
+                        onClick={() =>
+                          void handleDismissFiles(
+                            opError.relPaths && opError.relPaths.length > 0 ? opError.relPaths : undefined,
+                            "文稿已发生后续变动，归档过期条目",
+                          )
+                        }
+                        title="不改动当前本地文稿，将漂移过期条目归档为已忽略"
+                        data-testid="external-drift-dismiss-btn"
+                      >
+                        <Archive size={12} />
+                        <span>{busyAction === "dismiss" ? "归档中…" : "归档过期项"}</span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
               <div className="stage-fields">
@@ -953,7 +1062,7 @@ export function ExternalReviewCard({
                       <button
                         type="button"
                         className="ext-btn-outlined"
-                        onClick={() => onPeekTarget(guessPeekTargetFromRelPath(file.relPath), batch.batchId)}
+                        onClick={() => onPeekTarget(guessPeekTargetFromRelPath(file.relPath), batch.batchId, file.relPath)}
                         data-testid={`external-file-peek-${file.relPath}`}
                       >
                         <Eye size={12} />

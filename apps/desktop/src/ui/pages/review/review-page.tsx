@@ -6,6 +6,7 @@
 // 业务行为（队列读取、批量写入与拒绝、重算基线、撤回、批注重改、速览跳转与返回栈）全部保持原状。
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
+  Archive,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -43,6 +44,7 @@ import {
   type ExternalReviewBatchView,
   type ReviewCategoryFilter,
   type ReviewPeekResult,
+  type ReviewPeekViewMode,
   type RevisionAnnotationItem,
 } from "../../lib/review-peek-client.js";
 import { navigate, onRouteChange, resolveRoute } from "../../lib/router.js";
@@ -80,6 +82,7 @@ type BatchPlanItem = { id: string; detail?: ProposalDetail; ids: string[]; files
 
 interface PeekHistoryEntry {
   target: string;
+  relPath?: string;
   proposalId?: string;
   batchId?: string;
   label: string;
@@ -169,6 +172,16 @@ export function ReviewPage() {
   const [handledProposals, setHandledProposals] = useState<ProposalSummaryItem[]>([]);
   const [externalPendingBatches, setExternalPendingBatches] = useState<ExternalReviewBatchView[]>([]);
   const [externalResolvedBatches, setExternalResolvedBatches] = useState<ExternalReviewBatchView[]>([]);
+  const [externalBaselineStatus, setExternalBaselineStatus] = useState<"ready" | "missing" | null>(null);
+  const [baselineInitBusy, setBaselineInitBusy] = useState(false);
+  const [baselineInitError, setBaselineInitError] = useState<string | null>(null);
+  const [externalResolvedTotalCount, setExternalResolvedTotalCount] = useState<number | null>(null);
+  const [externalResolvedHasMore, setExternalResolvedHasMore] = useState(false);
+  const [externalArchivedCount, setExternalArchivedCount] = useState(0);
+  const [loadingMoreResolved, setLoadingMoreResolved] = useState(false);
+  const [archivingResolved, setArchivingResolved] = useState(false);
+  const [handledActionNotice, setHandledActionNotice] = useState<string | null>(null);
+  const [handledActionError, setHandledActionError] = useState<string | null>(null);
   const [relPathsByProposal, setRelPathsByProposal] = useState<Record<string, string[]>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ code: string; title: string; message: string; advice: string } | null>(null);
@@ -230,8 +243,14 @@ export function ReviewPage() {
   const [batchResults, setBatchResults] = useState<Array<{ id: string; label: string; ok: boolean; text: string }> | null>(null);
   const [batchConfirm, setBatchConfirm] = useState<{ overlapFiles: string[]; plan: BatchPlanItem[] } | null>(null);
 
-  // 右栏「原内容速览」状态与历史返回栈
-  const [peekRequest, setPeekRequest] = useState<{ target: string; proposalId?: string; batchId?: string } | null>(null);
+  // 右栏「原内容速览」状态与历史返回栈（外部批次支持改后现稿 / 改前原稿双视角，默认 disk）
+  const [peekRequest, setPeekRequest] = useState<{
+    target: string;
+    relPath?: string;
+    proposalId?: string;
+    batchId?: string;
+  } | null>(null);
+  const [externalPeekView, setExternalPeekView] = useState<ReviewPeekViewMode>("disk");
   const [peekNonce, setPeekNonce] = useState(0);
   const [peekHistory, setPeekHistory] = useState<PeekHistoryEntry[]>([]);
   const [peekData, setPeekData] = useState<ReviewPeekResult | null>(null);
@@ -389,14 +408,21 @@ export function ReviewPage() {
       const handled = handledSettled.status === "fulfilled" ? (handledSettled.value?.proposals ?? []) : [];
       if (handledSettled.status === "rejected") firstError ??= handledSettled.reason;
 
-      const extPending = externalSettled.status === "fulfilled" ? (externalSettled.value?.pendingBatches ?? []) : [];
-      const extResolved = externalSettled.status === "fulfilled" ? (externalSettled.value?.resolvedBatches ?? []) : [];
+      const extValue = externalSettled.status === "fulfilled" ? externalSettled.value : null;
+      const extPending = extValue?.pendingBatches ?? [];
+      const extResolved = extValue?.resolvedBatches ?? [];
       if (externalSettled.status === "rejected") firstError ??= externalSettled.reason;
 
       setPendingProposals(pending);
       setHandledProposals(handled);
       setExternalPendingBatches(extPending);
       setExternalResolvedBatches(extResolved);
+      setExternalBaselineStatus(extValue?.baselineStatus ?? null);
+      setExternalResolvedTotalCount(
+        typeof extValue?.resolvedTotalCount === "number" ? extValue.resolvedTotalCount : null,
+      );
+      setExternalResolvedHasMore(Boolean(extValue?.resolvedHasMore));
+      setExternalArchivedCount(typeof extValue?.archivedCount === "number" ? extValue.archivedCount : 0);
 
       if (firstError === null) {
         setError(null);
@@ -495,8 +521,19 @@ export function ReviewPage() {
     setHandledProposals([]);
     setExternalPendingBatches([]);
     setExternalResolvedBatches([]);
+    setExternalBaselineStatus(null);
+    setBaselineInitBusy(false);
+    setBaselineInitError(null);
+    setExternalResolvedTotalCount(null);
+    setExternalResolvedHasMore(false);
+    setExternalArchivedCount(0);
+    setLoadingMoreResolved(false);
+    setArchivingResolved(false);
+    setHandledActionNotice(null);
+    setHandledActionError(null);
     setRelPathsByProposal({});
     setPeekRequest(null);
+    setExternalPeekView("disk");
     setPeekData(null);
     setPeekHistory([]);
     setPeekError(null);
@@ -631,7 +668,90 @@ export function ReviewPage() {
     }
   }, [loading, route.params.proposal, route.params.batch, pendingProposals, handledProposals, externalPendingBatches, externalResolvedBatches]);
 
+  const handleInitBaseline = useCallback(async (): Promise<void> => {
+    if (isGlobalReadonly || baselineInitBusy) return;
+    const startedRoot = getOpenSummary()?.projectRoot;
+    if (!startedRoot) return;
+    setBaselineInitBusy(true);
+    setBaselineInitError(null);
+    try {
+      await reviewPeekClient.initBaselineExternal();
+      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      refreshShellStatus();
+      await loadAll(true);
+    } catch (err: unknown) {
+      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      setBaselineInitError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (mountedRef.current) {
+        setBaselineInitBusy(false);
+      }
+    }
+  }, [isGlobalReadonly, baselineInitBusy, loadAll]);
+
+  const handleLoadMoreResolved = useCallback(async (): Promise<void> => {
+    if (loadingMoreResolved || !externalResolvedHasMore) return;
+    const startedRoot = getOpenSummary()?.projectRoot;
+    if (!startedRoot) return;
+    const offset = externalResolvedBatches.length;
+    setLoadingMoreResolved(true);
+    setHandledActionError(null);
+    try {
+      const page = await reviewPeekClient.getExternalQueue({
+        resolvedLimit: 20,
+        resolvedOffset: offset,
+      });
+      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      setExternalResolvedBatches((prev) => {
+        const seen = new Set(prev.map((b) => b.batchId));
+        const extra = (page.resolvedBatches ?? []).filter((b) => !seen.has(b.batchId));
+        return [...prev, ...extra];
+      });
+      if (typeof page.resolvedTotalCount === "number") {
+        setExternalResolvedTotalCount(page.resolvedTotalCount);
+      }
+      setExternalResolvedHasMore(Boolean(page.resolvedHasMore));
+      if (typeof page.archivedCount === "number") {
+        setExternalArchivedCount(page.archivedCount);
+      }
+    } catch (err: unknown) {
+      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      setHandledActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (mountedRef.current) {
+        setLoadingMoreResolved(false);
+      }
+    }
+  }, [loadingMoreResolved, externalResolvedHasMore, externalResolvedBatches.length]);
+
+  const handleArchiveOldResolved = useCallback(async (): Promise<void> => {
+    if (isGlobalReadonly || archivingResolved) return;
+    const startedRoot = getOpenSummary()?.projectRoot;
+    if (!startedRoot) return;
+    setArchivingResolved(true);
+    setHandledActionNotice(null);
+    setHandledActionError(null);
+    try {
+      const res = await reviewPeekClient.archiveExternal({ keepRecent: 20 });
+      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      setHandledActionNotice(
+        res.archivedCount > 0
+          ? `已归档 ${res.archivedCount} 条历史记录`
+          : "当前暂无可归档的旧记录",
+      );
+      await loadAll(true);
+    } catch (err: unknown) {
+      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      setHandledActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (mountedRef.current) {
+        setArchivingResolved(false);
+      }
+    }
+  }, [isGlobalReadonly, archivingResolved, loadAll]);
+
   // 拉取右栏「原内容速览」
+  const effectivePeekView: ReviewPeekViewMode | undefined = peekRequest?.batchId ? externalPeekView : undefined;
   useEffect(() => {
     if (peekRequest === null || summary === null) {
       setPeekData(null);
@@ -643,8 +763,10 @@ export function ReviewPage() {
     void reviewPeekClient
       .peek({
         target: peekRequest.target,
+        ...(peekRequest.batchId && peekRequest.relPath ? { path: peekRequest.relPath } : {}),
         ...(peekRequest.proposalId ? { proposalId: peekRequest.proposalId } : {}),
         ...(peekRequest.batchId ? { batchId: peekRequest.batchId } : {}),
+        ...(effectivePeekView ? { view: effectivePeekView } : {}),
       })
       .then((res) => {
         if (!cancelled) setPeekData(res);
@@ -661,21 +783,22 @@ export function ReviewPage() {
     return () => {
       cancelled = true;
     };
-  }, [peekRequest, peekNonce, summary]);
+  }, [peekRequest, effectivePeekView, peekNonce, summary]);
 
   const openPeekTarget = useCallback(
-    (targetKey: string, proposalId?: string, pushHistory = true, batchId?: string) => {
+    (targetKey: string, proposalId?: string, pushHistory = true, batchId?: string, relPath?: string) => {
       if (isPeekDrawerMode) {
         setQueueDrawerOpen(false);
         setPeekDrawerOpen(true);
       } else {
         setPeekCollapsed(false);
       }
-      if (pushHistory && peekRequest !== null && peekRequest.target !== targetKey) {
+      if (pushHistory && peekRequest !== null && (peekRequest.target !== targetKey || peekRequest.relPath !== relPath)) {
         setPeekHistory((prev) => [
           ...prev.slice(-14),
           {
             target: peekRequest.target,
+            ...(peekRequest.relPath ? { relPath: peekRequest.relPath } : {}),
             ...(peekRequest.proposalId ? { proposalId: peekRequest.proposalId } : {}),
             ...(peekRequest.batchId ? { batchId: peekRequest.batchId } : {}),
             label: peekData?.title || "上一条内容",
@@ -684,6 +807,7 @@ export function ReviewPage() {
       }
       setPeekRequest({
         target: targetKey,
+        ...(relPath ? { relPath } : {}),
         ...(proposalId ? { proposalId } : {}),
         ...(batchId ? { batchId } : {}),
       });
@@ -697,6 +821,7 @@ export function ReviewPage() {
       const last = prev[prev.length - 1]!;
       setPeekRequest({
         target: last.target,
+        ...(last.relPath ? { relPath: last.relPath } : {}),
         ...(last.proposalId ? { proposalId: last.proposalId } : {}),
         ...(last.batchId ? { batchId: last.batchId } : {}),
       });
@@ -797,7 +922,7 @@ export function ReviewPage() {
     }
   }, [loading, selectedEntry]);
 
-  // 选中外部推送批次时，自动同步右侧原文速览并高亮被改字段
+  // 选中外部推送批次时，自动同步右侧双视角速览（默认改后现稿 disk）并高亮被改字段
   useEffect(() => {
     if (selectedEntry?.kind !== "external") return;
     const batch = selectedEntry.batch;
@@ -806,8 +931,13 @@ export function ReviewPage() {
       lastAutoPeekKey.current = autoKey;
       const firstRel = batch.files[0]?.relPath;
       const nextTarget = firstRel ? guessPeekTargetFromRelPath(firstRel) : "doc:core";
+      setExternalPeekView("disk");
       setPeekHistory([]);
-      setPeekRequest({ target: nextTarget, batchId: batch.batchId });
+      setPeekRequest({
+        target: nextTarget,
+        ...(firstRel ? { relPath: firstRel } : {}),
+        batchId: batch.batchId,
+      });
     }
   }, [selectedEntry]);
 
@@ -841,7 +971,7 @@ export function ReviewPage() {
 
   const handleExternalUpdated = useCallback(
     (
-      action: "kept" | "reverted" | "dismissed" | "annotated" | "partially-kept",
+      action: "kept" | "reverted" | "dismissed" | "annotated" | "partially-kept" | "realigned",
       info?: {
         batchId: string;
         batchResolved: boolean;
@@ -1040,7 +1170,14 @@ export function ReviewPage() {
 
   const shotParam = route.params.shot;
   const totalPendingCount = pendingProposals.length + externalPendingBatches.length;
-  const totalHandledCount = handledProposals.length + externalResolvedBatches.length;
+  const externalResolvedCountDisplay = externalResolvedTotalCount ?? externalResolvedBatches.length;
+  const totalHandledCount = handledProposals.length + externalResolvedCountDisplay;
+  const remainingResolvedCount = Math.max(0, externalResolvedCountDisplay - externalResolvedBatches.length);
+  const showBaselineMissingGuide =
+    externalBaselineStatus === "missing" &&
+    externalPendingBatches.length === 0 &&
+    !loading &&
+    error === null;
   const isShotRedirectEmpty = Boolean(shotParam) && !loading && error === null && totalPendingCount === 0;
 
   const categoryOf = (entry: QueueEntry): ReviewCategoryFilter => {
@@ -1108,7 +1245,13 @@ export function ReviewPage() {
     );
   })();
 
-  const touchedTag = <span className="peek-touched-tag">本条拟改</span>;
+  const touchedTag = isExternalSelected ? (
+    <span className="peek-touched-tag" data-testid="review-peek-touched-tag">
+      {externalPeekView === "baseline" ? "改前原句" : "当前改动"}
+    </span>
+  ) : (
+    <span className="peek-touched-tag">本条拟改</span>
+  );
 
   const queueVisible = isQueueDrawerMode ? queueDrawerOpen : !queueCollapsed;
   const peekVisible = isPeekDrawerMode ? peekDrawerOpen : !peekCollapsed;
@@ -1558,6 +1701,39 @@ export function ReviewPage() {
           </div>
 
           <div className="queue-list" data-testid="review-queue-list">
+            {queueTab === "handled" && (externalResolvedCountDisplay > 0 || externalArchivedCount > 0) && (
+              <div className="handled-meta-bar" data-testid="review-handled-meta">
+                <div className="handled-meta-row">
+                  <span className="handled-meta-text" data-testid="review-handled-summary">
+                    已处理 {externalResolvedCountDisplay} 条
+                    {externalArchivedCount > 0 ? ` · 已归档 ${externalArchivedCount} 条` : ""}
+                  </span>
+                  {externalResolvedCountDisplay > 20 && !isGlobalReadonly && (
+                    <button
+                      type="button"
+                      className="ext-btn-outlined"
+                      disabled={archivingResolved}
+                      onClick={() => void handleArchiveOldResolved()}
+                      title="保留最新 20 条，将其余旧记录移入按月归档目录"
+                      data-testid="review-archive-old-btn"
+                    >
+                      <Archive size={12} aria-hidden="true" />
+                      <span>{archivingResolved ? "归档中…" : "归档旧记录"}</span>
+                    </button>
+                  )}
+                </div>
+                {handledActionNotice && (
+                  <div className="handled-meta-notice" data-testid="review-handled-notice" role="status">
+                    {handledActionNotice}
+                  </div>
+                )}
+                {handledActionError && (
+                  <div className="handled-meta-error" data-testid="review-handled-error" role="alert">
+                    {sanitizeForCreatorView(handledActionError)}
+                  </div>
+                )}
+              </div>
+            )}
             {filteredList.length === 0 ? (
               <div className="queue-empty" data-testid="review-queue-empty">
                 {loading
@@ -1695,6 +1871,24 @@ export function ReviewPage() {
                 );
               })
             )}
+            {queueTab === "handled" && externalResolvedHasMore && (
+              <div className="handled-load-more-wrap">
+                <button
+                  type="button"
+                  className="ext-btn-outlined handled-load-more-btn"
+                  disabled={loadingMoreResolved}
+                  onClick={() => void handleLoadMoreResolved()}
+                  data-testid="review-load-more-resolved"
+                >
+                  <ChevronDown size={13} aria-hidden="true" />
+                  <span>
+                    {loadingMoreResolved
+                      ? "加载中…"
+                      : `加载更多历史记录（剩余 ${remainingResolvedCount} 条）`}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
               </>
             );
@@ -1762,6 +1956,37 @@ export function ReviewPage() {
             </div>
           )}
 
+          {showBaselineMissingGuide && (
+            <div className="diff-card stage-banner baseline-guide-card" data-testid="review-baseline-missing-banner" role="status">
+              <div className="diff-card-bar">
+                <div className="baseline-guide-copy">
+                  <strong>尚未建立对照原稿</strong>
+                  <span className="ws-muted">
+                    建立对照原稿后，外部 AI 的每次改稿都会自动生成差异对比并支持一键撤销。
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={isGlobalReadonly || baselineInitBusy}
+                  title={isGlobalReadonly ? "只读模式不可建立对照原稿" : "以当前磁盘正式文稿建立审阅对照原稿"}
+                  onClick={() => void handleInitBaseline()}
+                  data-testid="review-baseline-init-btn"
+                >
+                  <CheckCircle2 size={13} aria-hidden="true" />
+                  <span>{baselineInitBusy ? "建立中…" : "立即建立对照原稿"}</span>
+                </button>
+              </div>
+              {baselineInitError && (
+                <div className="stage-fields">
+                  <p className="ws-muted" data-testid="review-baseline-init-error" role="alert">
+                    {sanitizeForCreatorView(baselineInitError)}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
           {shotParam && totalPendingCount > 0 && (
             <div className="diff-card" data-testid="review-shot-notice">
               <div className="diff-card-bar">
@@ -1819,7 +2044,7 @@ export function ReviewPage() {
               adoptSignal={adoptExternalSignal}
               showTechFingerprint={showTechFingerprint}
               onToolbarState={setExternalToolbarState}
-              onPeekTarget={(target, bId) => openPeekTarget(target, undefined, true, bId)}
+              onPeekTarget={(target, bId, relPath) => openPeekTarget(target, undefined, true, bId, relPath)}
               onBatchUpdated={handleExternalUpdated}
             />
           ) : selectedEntry?.kind === "proposal" ? (
@@ -1915,6 +2140,28 @@ export function ReviewPage() {
                 </span>
               </div>
             </div>
+            {isExternalSelected && (
+              <div className="peek-view-toggle" role="group" aria-label="速览视角切换" data-testid="review-peek-view-toggle">
+                <button
+                  type="button"
+                  className={cn("peek-view-btn", externalPeekView === "disk" && "is-active")}
+                  aria-pressed={externalPeekView === "disk"}
+                  onClick={() => setExternalPeekView("disk")}
+                  data-testid="review-peek-view-disk"
+                >
+                  改后现稿
+                </button>
+                <button
+                  type="button"
+                  className={cn("peek-view-btn", externalPeekView === "baseline" && "is-active")}
+                  aria-pressed={externalPeekView === "baseline"}
+                  onClick={() => setExternalPeekView("baseline")}
+                  data-testid="review-peek-view-baseline"
+                >
+                  改前原稿
+                </button>
+              </div>
+            )}
             {isPeekDrawerMode && (
               <button
                 ref={peekCloseBtnRef}
@@ -1943,9 +2190,27 @@ export function ReviewPage() {
               <div className="peek-prose-block" data-testid="review-peek-empty">
                 选择条目后对照原文
               </div>
+            ) : isExternalSelected && externalPeekView === "baseline" && peekData.baselineMissing ? (
+              <div className="peek-prose-block peek-baseline-empty" data-testid="review-peek-baseline-missing">
+                本文件为本次新建，改前无原稿
+              </div>
             ) : (
               <>
                 {peekData.summary && <div className="peek-prose-block">{peekData.summary}</div>}
+                {isExternalSelected && externalPeekView === "disk" && !peekData.exists && (
+                  <div className="peek-deleted-guide" data-testid="review-peek-deleted-guide">
+                    <span>该文稿当前已从磁盘移除，可切换查看改前对照原稿。</span>
+                    <button
+                      type="button"
+                      className="ext-btn-outlined"
+                      onClick={() => setExternalPeekView("baseline")}
+                      data-testid="review-peek-switch-baseline-btn"
+                    >
+                      <RotateCcw size={12} aria-hidden="true" />
+                      <span>查看改前原稿</span>
+                    </button>
+                  </div>
+                )}
 
                 {(peekData.sections ?? []).map((section, secIdx) => {
                   if (section.kind === "kv") {

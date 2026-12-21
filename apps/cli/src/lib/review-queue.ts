@@ -22,6 +22,15 @@ import {
   REVISION_ANNOTATION_REL_PATH
 } from "./review-annotations.js";
 import {
+  classifyAutoSummaryFile,
+  extractManualTextOutsideAutoBlocks,
+  verifyAutoSummaryFileSafety,
+  type AutoSummaryFileClassification,
+  type AutoSummarySafetyCheckResult,
+  type AutoSummaryTier,
+  type ExtractManualTextResult
+} from "./review-auto-summary.js";
+import {
   assessFilePartialCapability,
   computeFileFieldDiffs,
   computePartialFieldMerge,
@@ -103,13 +112,27 @@ export {
   type UpdateReviewAnnotationStatusResult
 } from "./review-annotations.js";
 
+export {
+  classifyAutoSummaryFile,
+  extractManualTextOutsideAutoBlocks,
+  verifyAutoSummaryFileSafety,
+  type AutoSummaryFileClassification,
+  type AutoSummarySafetyCheckResult,
+  type AutoSummaryTier,
+  type ExtractManualTextResult
+};
+
 export const AVW_REVIEW_BASELINE_REL_DIR = ".avw/review-baseline";
 export const AVW_REVIEW_BASELINE_MANIFEST_REL_PATH = ".avw/review-baseline/manifest.json";
 export const AVW_REVIEW_BASELINE_FILES_REL_DIR = ".avw/review-baseline/files";
 export const AVW_REVIEW_QUEUE_REL_DIR = ".avw/review-queue";
+export const AVW_REVIEW_ARCHIVE_REL_DIR = ".avw/review-queue/archive";
 export const AVW_REVIEW_LOCK_REL_PATH = PROJECT_REVIEW_LOCK_REL_PATH;
 export const UNPUSHED_BATCH_ID = "__unpushed__";
 export const MAX_REVIEW_TEXT_BYTES = 1024 * 1024;
+export const DEFAULT_RESOLVED_BATCH_KEEP_RECENT = 50;
+export const DEFAULT_RESOLVED_PAGE_LIMIT = 20;
+export const MAX_RESOLVED_PAGE_LIMIT = 200;
 const LARGE_FILE_PREVIEW_CHARS = 4000;
 
 const EXCLUDED_DIR_NAMES = new Set([
@@ -213,6 +236,65 @@ export interface ReviewBaselineInitResult {
   manifestRelPath: string;
 }
 
+export interface ReviewBaselineStatusSummary {
+  baselineStatus: "ready" | "missing";
+  baselineFileCount?: number;
+  baselineInitializedAt?: string;
+}
+
+export interface InitReviewBaselineResult extends ReviewBaselineInitResult {
+  alreadyInitialized: boolean;
+}
+
+export interface RealignAutoSummaryReviewFilesInput {
+  batchId: string;
+  relPaths?: string[];
+}
+
+export interface RealignAutoSummaryFileOutcome {
+  relPath: string;
+  tier: AutoSummaryTier;
+  label: string;
+  status: "updated" | "unchanged" | "matches-baseline";
+  previousSha256: string | null;
+  currentSha256: string | null;
+}
+
+export interface RealignAutoSummaryReviewFilesResult {
+  batchId: string;
+  realignedRelPaths: string[];
+  matchesBaselineRelPaths: string[];
+  files: RealignAutoSummaryFileOutcome[];
+  batchUpdated: boolean;
+}
+
+export interface ArchiveResolvedReviewBatchesOptions {
+  keepRecent?: number;
+}
+
+export interface ArchiveResolvedReviewBatchesResult {
+  archivedCount: number;
+  archivedBatchIds: string[];
+  remainingResolvedCount: number;
+  archivePaths: string[];
+}
+
+export interface ListReviewQueueOptions {
+  resolvedLimit?: number;
+  resolvedOffset?: number;
+}
+
+export interface ReviewQueuePageResult {
+  pendingBatches: ExternalReviewBatch[];
+  resolvedBatches: ExternalReviewBatch[];
+  resolvedTotalCount: number;
+  resolvedHasMore: boolean;
+  archivedCount: number;
+  baselineStatus: "ready" | "missing";
+  baselineFileCount?: number;
+  baselineInitializedAt?: string;
+}
+
 export interface PushReviewBatchOptions {
   projectRoot: string;
   title: string;
@@ -310,7 +392,9 @@ export type ReviewQueueErrorCode =
   | "review-invalid-argument"
   | "review-partial-merge-conflict"
   | "review-partial-not-capable"
-  | "review-partial-invalid-selection";
+  | "review-partial-invalid-selection"
+  | "review-auto-summary-unsupported"
+  | "content-summary-manual-drift";
 
 export interface ReviewFileDriftDetail {
   relPath: string;
@@ -319,12 +403,17 @@ export interface ReviewFileDriftDetail {
   expectedBaselineSha256?: string | null;
   actualBaselineSha256?: string | null;
   expectedChangeType?: "added" | "modified" | "deleted";
+  autoSummaryTier?: AutoSummaryTier;
+  autoSummaryLabel?: string;
 }
 
 export interface ReviewQueueErrorDetails {
   batchId?: string;
   relPaths?: string[];
   driftedFiles?: ReviewFileDriftDetail[];
+  autoSummaryRealignable?: boolean;
+  driftedAutoSummaryPaths?: string[];
+  manualDriftRelPaths?: string[];
 }
 
 export class ReviewQueueError extends Error {
@@ -957,6 +1046,46 @@ export async function initOrReadReviewBaseline(
   );
 }
 
+/**
+ * 纯只读探测 `.avw/review-baseline/manifest.json` 状态（绝不写盘、不建锁文件）。
+ * 若 `manifest.json` 损坏则显式抛错，绝不静默覆盖或吞错。
+ */
+export async function readReviewBaselineStatus(projectRoot: string): Promise<ReviewBaselineStatusSummary> {
+  const manifest = await readManifestIfExists(path.resolve(projectRoot));
+  if (!manifest) {
+    return { baselineStatus: "missing" };
+  }
+  return {
+    baselineStatus: "ready",
+    baselineFileCount: Object.keys(manifest.files).length,
+    baselineInitializedAt: manifest.initializedAt
+  };
+}
+
+/**
+ * 显式初始化审阅基线（遵循 Level 1 `project-write` -> Level 2 `review-queue` 全序锁）。
+ * 默认 `force: false` 幂等：若基线已存在则不覆盖并返回 `alreadyInitialized: true`。
+ */
+export async function initReviewBaseline(
+  projectRoot: string,
+  options: { force?: boolean } = {}
+): Promise<InitReviewBaselineResult> {
+  const resolvedRoot = path.resolve(projectRoot);
+  return withProjectFileLock(
+    resolvedRoot,
+    "project-write",
+    () =>
+      withReviewFileLock(resolvedRoot, { createAvwIfMissing: true }, async () => {
+        const res = await initOrReadReviewBaselineUnlocked(resolvedRoot, options);
+        return {
+          ...res,
+          alreadyInitialized: !res.initialized
+        };
+      }),
+    { createAvwIfMissing: true }
+  );
+}
+
 async function resolveSafeBaselineSnapshotPath(
   projectRoot: string,
   relPosixPath: string
@@ -1435,6 +1564,8 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
       await commitReviewAnnotationsUnlocked(projectRoot, annotationPlan.nextData);
     }
 
+    await maybeAutoArchiveResolvedBatchesUnlocked(projectRoot);
+
     const warning = initRes.initialized
       ? "该项目此前尚未建立审阅基线（.avw/review-baseline/），本次 review push 已自动将当前磁盘内容初始化为初始基线，因此本批次未包含此前已改稿的差异；若之前已改过正式文稿，请人工核对后再继续。后续改稿可正常使用 review push。"
       : undefined;
@@ -1508,6 +1639,205 @@ export async function listExternalReviewBatches(projectRoot: string): Promise<Ex
   return withReviewFileLock(projectRoot, { createAvwIfMissing: false }, () =>
     listExternalReviewBatchesUnlocked(path.resolve(projectRoot))
   );
+}
+
+function clampResolvedLimit(limit?: number): number {
+  if (limit === undefined || !Number.isFinite(limit)) {
+    return DEFAULT_RESOLVED_PAGE_LIMIT;
+  }
+  const intVal = Math.trunc(limit);
+  return Math.min(MAX_RESOLVED_PAGE_LIMIT, Math.max(1, intVal));
+}
+
+function clampResolvedOffset(offset?: number): number {
+  if (offset === undefined || !Number.isFinite(offset)) {
+    return 0;
+  }
+  return Math.max(0, Math.trunc(offset));
+}
+
+function queueArchiveDirAbsPath(projectRoot: string): string {
+  return path.join(queueDirAbsPath(projectRoot), "archive");
+}
+
+function archiveMonthForBatch(batch: ExternalReviewBatch): string {
+  const source = typeof batch.resolvedAt === "string" && batch.resolvedAt.trim().length > 0
+    ? batch.resolvedAt.trim()
+    : typeof batch.createdAt === "string"
+      ? batch.createdAt.trim()
+      : "";
+  const matched = source.match(/^(\d{4})-(\d{2})/u);
+  if (matched?.[1] && matched[2]) {
+    return `${matched[1]}-${matched[2]}`;
+  }
+  const now = new Date();
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+/**
+ * 纯只读统计 `.avw/review-queue/archive/` 下已归档的批次 `.json` 文件数量（缺目录返回 0，绝不写盘）。
+ */
+export async function countArchivedReviewBatches(projectRoot: string): Promise<number> {
+  const resolvedRoot = path.resolve(projectRoot);
+  const archiveDir = queueArchiveDirAbsPath(resolvedRoot);
+  const rootStat = await fs.lstat(archiveDir).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    return 0;
+  }
+
+  let count = 0;
+  async function walkArchive(currentDir: string, depth: number): Promise<void> {
+    if (depth > 2) return;
+    const entries = await fs.readdir(currentDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
+      const abs = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        await walkArchive(abs, depth + 1);
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".json")) {
+        count += 1;
+      }
+    }
+  }
+
+  await walkArchive(archiveDir, 0);
+  return count;
+}
+
+async function archiveResolvedReviewBatchesUnlocked(
+  resolvedRoot: string,
+  options: ArchiveResolvedReviewBatchesOptions = {}
+): Promise<ArchiveResolvedReviewBatchesResult> {
+  const keepRecent = options.keepRecent ?? DEFAULT_RESOLVED_BATCH_KEEP_RECENT;
+  if (!Number.isInteger(keepRecent) || keepRecent < 0 || keepRecent > 10_000) {
+    throw new ReviewQueueError(
+      "review-invalid-argument",
+      400,
+      `keepRecent 必须是 0 到 10000 之间的整数（收到：${String(options.keepRecent)}）。`
+    );
+  }
+
+  const allBatches = await listExternalReviewBatchesUnlocked(resolvedRoot);
+  const resolvedBatches = allBatches.filter((batch) => batch.status === "resolved");
+  if (resolvedBatches.length <= keepRecent) {
+    return {
+      archivedCount: 0,
+      archivedBatchIds: [],
+      remainingResolvedCount: resolvedBatches.length,
+      archivePaths: []
+    };
+  }
+
+  const toArchive = resolvedBatches.slice(keepRecent);
+  const archivedBatchIds: string[] = [];
+  const archivePaths: string[] = [];
+
+  for (const batch of toArchive) {
+    const sourceAbs = queueBatchAbsPath(resolvedRoot, batch.batchId);
+    const sourceStat = await fsp.lstat(sourceAbs).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      throw err;
+    });
+    if (!sourceStat || sourceStat.isSymbolicLink() || !sourceStat.isFile()) {
+      continue;
+    }
+    const month = archiveMonthForBatch(batch);
+    const targetDirAbs = path.join(queueArchiveDirAbsPath(resolvedRoot), month);
+    const targetAbs = path.join(targetDirAbs, `${batch.batchId}.json`);
+    await assertSafeWriteTarget(targetAbs, resolvedRoot);
+    await fsp.mkdir(targetDirAbs, { recursive: true });
+    await renameWithWindowsRetry(sourceAbs, targetAbs);
+    archivedBatchIds.push(batch.batchId);
+    archivePaths.push(`${AVW_REVIEW_ARCHIVE_REL_DIR}/${month}/${batch.batchId}.json`);
+  }
+
+  return {
+    archivedCount: archivedBatchIds.length,
+    archivedBatchIds,
+    remainingResolvedCount: Math.max(0, resolvedBatches.length - archivedBatchIds.length),
+    archivePaths
+  };
+}
+
+/**
+ * 将 `.avw/review-queue/*.json` 中超出 `keepRecent`（默认 50）条的旧终态批次原子移动至
+ * `.avw/review-queue/archive/<YYYY-MM>/<batchId>.json`；绝不删除记录，绝不触碰 `pending` 批次。
+ */
+export async function archiveResolvedReviewBatches(
+  projectRoot: string,
+  options: ArchiveResolvedReviewBatchesOptions = {}
+): Promise<ArchiveResolvedReviewBatchesResult> {
+  const keepRecent = options.keepRecent ?? DEFAULT_RESOLVED_BATCH_KEEP_RECENT;
+  if (!Number.isInteger(keepRecent) || keepRecent < 0 || keepRecent > 10_000) {
+    throw new ReviewQueueError(
+      "review-invalid-argument",
+      400,
+      `keepRecent 必须是 0 到 10000 之间的整数（收到：${String(options.keepRecent)}）。`
+    );
+  }
+  const resolvedRoot = path.resolve(projectRoot);
+  return withReviewFileLock(resolvedRoot, { createAvwIfMissing: false }, () =>
+    archiveResolvedReviewBatchesUnlocked(resolvedRoot, { keepRecent })
+  );
+}
+
+async function maybeAutoArchiveResolvedBatchesUnlocked(resolvedRoot: string): Promise<void> {
+  try {
+    const batches = await listExternalReviewBatchesUnlocked(resolvedRoot);
+    let resolvedCount = 0;
+    for (const batch of batches) {
+      if (batch.status === "resolved") {
+        resolvedCount += 1;
+      }
+    }
+    if (resolvedCount > DEFAULT_RESOLVED_BATCH_KEEP_RECENT) {
+      await archiveResolvedReviewBatchesUnlocked(resolvedRoot, {
+        keepRecent: DEFAULT_RESOLVED_BATCH_KEEP_RECENT
+      });
+    }
+  } catch (error: unknown) {
+    console.warn(
+      `[review-queue] 写操作收尾自动归档旧批次失败（已忽略，不影响主操作）：${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
+/**
+ * 纯只读分页读取审核队列（支持 `resolvedLimit` 夹紧 1..200 默认 20、`resolvedOffset` >= 0 默认 0），
+ * 跳过 `archive/` 子目录热路径，并附加 `resolvedTotalCount`、`resolvedHasMore`、`archivedCount` 与 `baselineStatus`；
+ * 绝不触发任何归档或基线写盘。
+ */
+export async function listReviewQueue(
+  projectRoot: string,
+  options: ListReviewQueueOptions = {}
+): Promise<ReviewQueuePageResult> {
+  const resolvedRoot = path.resolve(projectRoot);
+  const limit = clampResolvedLimit(options.resolvedLimit);
+  const offset = clampResolvedOffset(options.resolvedOffset);
+
+  const [allBatches, archivedCount, baselineInfo] = await Promise.all([
+    listExternalReviewBatches(resolvedRoot),
+    countArchivedReviewBatches(resolvedRoot),
+    readReviewBaselineStatus(resolvedRoot)
+  ]);
+
+  const pendingBatches = allBatches.filter((batch) => batch.status === "pending");
+  const allResolved = allBatches.filter((batch) => batch.status === "resolved");
+  const resolvedBatches = allResolved.slice(offset, offset + limit);
+  const resolvedTotalCount = allResolved.length;
+  const resolvedHasMore = offset + resolvedBatches.length < resolvedTotalCount;
+
+  return {
+    pendingBatches,
+    resolvedBatches,
+    resolvedTotalCount,
+    resolvedHasMore,
+    archivedCount,
+    ...baselineInfo
+  };
 }
 
 async function computeUnpushedDiffEntriesUnlocked(projectRoot: string): Promise<ExternalReviewFileEntry[]> {
@@ -2012,6 +2342,7 @@ async function prepareReviewTargets(
     const diskDrifted = !diskMatchesExpected;
     const baselineDrifted = targetBatch !== null && actualBaselineSha !== entry.baselineSha256;
     if (diskDrifted || baselineDrifted) {
+      const autoSummary = classifyAutoSummaryFile(target.canonicalRelPath);
       driftedFiles.push({
         relPath: target.canonicalRelPath,
         expectedSha256: expectedSha,
@@ -2022,13 +2353,23 @@ async function prepareReviewTargets(
               actualBaselineSha256: actualBaselineSha
             }
           : {}),
-        expectedChangeType: entry.changeType
+        expectedChangeType: entry.changeType,
+        ...(autoSummary
+          ? {
+              autoSummaryTier: autoSummary.tier,
+              autoSummaryLabel: autoSummary.label
+            }
+          : {})
       });
     }
   }
   if (driftedFiles.length > 0) {
     const actionLabel = mode === "keep" ? "保留" : "撤销";
     const fileList = driftedFiles.map((item) => item.relPath).join("、");
+    const driftedAutoSummaryPaths = driftedFiles
+      .filter((item) => item.autoSummaryTier !== undefined)
+      .map((item) => item.relPath);
+    const autoSummaryRealignable = driftedAutoSummaryPaths.length === driftedFiles.length;
     throw new ReviewQueueError(
       "review-file-drifted",
       409,
@@ -2036,7 +2377,9 @@ async function prepareReviewTargets(
       {
         batchId: normalizedBatchId,
         relPaths: driftedFiles.map((item) => item.relPath),
-        driftedFiles
+        driftedFiles,
+        autoSummaryRealignable,
+        driftedAutoSummaryPaths
       }
     );
   }
@@ -2483,6 +2826,8 @@ export async function acceptReviewFiles(
       }
     );
 
+    await maybeAutoArchiveResolvedBatchesUnlocked(resolvedRoot);
+
     return { acceptedRelPaths, updatedBatchIds, resolvedBatchIds };
   });
 }
@@ -2593,6 +2938,8 @@ export async function dismissReviewFiles(
       `${JSON.stringify(nextBatch, null, 2)}\n`,
       resolvedRoot
     );
+
+    await maybeAutoArchiveResolvedBatchesUnlocked(resolvedRoot);
 
     return {
       batchId: batch.batchId,
@@ -2768,6 +3115,8 @@ export async function revertReviewFiles(
       }
     }
 
+    await maybeAutoArchiveResolvedBatchesUnlocked(resolvedRoot);
+
     return {
       revertedRelPaths,
       reassembled,
@@ -2928,6 +3277,8 @@ export async function applyPartialReviewFile(
           actualDiskSha !== input.expectedDiskSha256 &&
           !(input.expectedDiskSha256 !== null && actualDiskRawSha === input.expectedDiskSha256);
         if (callerBaselineDrifted || callerDiskDrifted) {
+          const autoSummary = classifyAutoSummaryFile(target.canonicalRelPath);
+          const driftedAutoSummaryPaths = autoSummary ? [target.canonicalRelPath] : [];
           throw new ReviewQueueError(
             "review-file-drifted",
             409,
@@ -2942,9 +3293,17 @@ export async function applyPartialReviewFile(
                   actualSha256: actualDiskSha,
                   expectedBaselineSha256: input.expectedBaselineSha256 ?? batchEntry?.baselineSha256 ?? null,
                   actualBaselineSha256: actualBaselineSha,
-                  ...(batchEntry?.changeType ? { expectedChangeType: batchEntry.changeType } : {})
+                  ...(batchEntry?.changeType ? { expectedChangeType: batchEntry.changeType } : {}),
+                  ...(autoSummary
+                    ? {
+                        autoSummaryTier: autoSummary.tier,
+                        autoSummaryLabel: autoSummary.label
+                      }
+                    : {})
                 }
-              ]
+              ],
+              autoSummaryRealignable: autoSummary !== null,
+              driftedAutoSummaryPaths
             }
           );
         }
@@ -3219,6 +3578,8 @@ export async function applyPartialReviewFile(
           }
         );
 
+        await maybeAutoArchiveResolvedBatchesUnlocked(resolvedRoot);
+
         return {
           batchId: normalizedBatchId,
           relPath: target.canonicalRelPath,
@@ -3230,6 +3591,347 @@ export async function applyPartialReviewFile(
           ...(syncedAutoPreviewRelPaths.length > 0 ? { syncedAutoPreviewRelPaths } : {}),
           updatedBatchIds,
           resolvedBatchIds
+        };
+      }),
+    { createAvwIfMissing: false }
+  );
+}
+
+/**
+ * 自动汇总总单安全重拼对齐（遵循第 4 题 = 1 拍板）：
+ * - 严格遵守 Level 1 (`project-write`) -> Level 2 (`review-queue`) 全序锁；
+ * - 仅接受 Tier 1（4 份整文件总单）与 Tier 2（4 类目录级混合总表）；`00_镜头-*.md` 等主文稿一律拒绝
+ *   并返回 `review-auto-summary-unsupported`；
+ * - 执行 fail-closed 逐文件安全校验（Tier 1 哈希完整；Tier 2 区块无损坏、自动区无漂移且自动区外手写正文与基线逐字节一致）；
+ *   任一文件检出人工改动即在写盘前拒绝并返回 `content-summary-manual-drift`，绝不覆盖手写内容；
+ * - 全部校验通过后运行 `assembleContentTree({ force: false })`，仅刷新目标批次 JSON 中对应文件的当前哈希、
+ *   变更摘要与字段 diff，**绝不提前推进 `.avw/review-baseline/` 基线**，最终确认权留给导演。
+ */
+export async function realignAutoSummaryReviewFiles(
+  projectRoot: string,
+  input: RealignAutoSummaryReviewFilesInput
+): Promise<RealignAutoSummaryReviewFilesResult> {
+  const normalizedBatchId = typeof input.batchId === "string" ? input.batchId.trim() : "";
+  if (normalizedBatchId.length === 0) {
+    throw new ReviewQueueError("review-batch-required", 400, "必须提供有效的审核批次编号（batchId）。");
+  }
+  if (input.relPaths !== undefined && (!Array.isArray(input.relPaths) || input.relPaths.length === 0)) {
+    throw new ReviewQueueError("review-invalid-argument", 400, "relPaths 如提供则必须是非空数组。");
+  }
+
+  const resolvedRoot = path.resolve(projectRoot);
+  return withProjectFileLock(
+    resolvedRoot,
+    "project-write",
+    () =>
+      withReviewFileLock(resolvedRoot, { createAvwIfMissing: false }, async () => {
+        const manifest = await readManifestIfExists(resolvedRoot);
+        const manifestIndex = manifest
+          ? buildCaseInsensitiveIndex(Object.entries(manifest.files))
+          : null;
+        const caseInsensitiveOs = process.platform === "win32" || process.platform === "darwin";
+        const pathKey = (rel: string): string => (caseInsensitiveOs ? rel.toLowerCase() : rel);
+
+        let targetBatch: ExternalReviewBatch | null = null;
+        let batchFileIndex: CaseInsensitiveIndex<ExternalReviewFileEntry> | null = null;
+        let sourceEntries: ExternalReviewFileEntry[];
+
+        if (normalizedBatchId === UNPUSHED_BATCH_ID) {
+          sourceEntries = await computeUnpushedDiffEntriesUnlocked(resolvedRoot);
+          batchFileIndex = buildCaseInsensitiveIndex(sourceEntries.map((entry) => [entry.relPath, entry] as const));
+        } else {
+          targetBatch = await readPendingBatchOrThrow(resolvedRoot, normalizedBatchId);
+          sourceEntries = targetBatch.files;
+          batchFileIndex = buildCaseInsensitiveIndex(targetBatch.files.map((entry) => [entry.relPath, entry] as const));
+        }
+
+        interface RealignTarget {
+          canonicalRelPath: string;
+          classification: AutoSummaryFileClassification;
+          previousSha256: string | null;
+        }
+
+        const targets: RealignTarget[] = [];
+        const seenKeys = new Set<string>();
+
+        if (input.relPaths !== undefined) {
+          for (const rawRelPath of input.relPaths) {
+            const safe = await safeResolveProjectPath(resolvedRoot, rawRelPath);
+            if (!safe.ok) {
+              throw new ReviewQueueError("path-refused", 400, safe.reason, {
+                batchId: normalizedBatchId,
+                relPaths: [rawRelPath]
+              });
+            }
+            const classification = classifyAutoSummaryFile(safe.relPosixPath);
+            if (!classification) {
+              throw new ReviewQueueError(
+                "review-auto-summary-unsupported",
+                400,
+                `文稿「${safe.relPosixPath}」不是自动汇总总单（主分镜镜头与人工正文禁止自动重拼），已拒绝操作。`,
+                { batchId: normalizedBatchId, relPaths: [safe.relPosixPath] }
+              );
+            }
+            const matched = lookupCaseInsensitive(batchFileIndex, safe.relPosixPath);
+            if (!matched) {
+              throw new ReviewQueueError(
+                "review-file-not-in-batch",
+                400,
+                `文稿「${safe.relPosixPath}」不属于审核批次「${targetBatch?.title || normalizedBatchId}」。`,
+                { batchId: normalizedBatchId, relPaths: [safe.relPosixPath] }
+              );
+            }
+            if (matched.value.resolution !== undefined) {
+              throw new ReviewQueueError(
+                "review-file-already-resolved",
+                409,
+                `文稿「${matched.key}」在当前批次中已被处理，无需重新拼装。`,
+                { batchId: normalizedBatchId, relPaths: [matched.key] }
+              );
+            }
+            const pk = pathKey(matched.key);
+            if (seenKeys.has(pk)) continue;
+            seenKeys.add(pk);
+            targets.push({
+              canonicalRelPath: matched.key,
+              classification,
+              previousSha256: matched.value.currentSha256
+            });
+          }
+        } else {
+          for (const entry of sourceEntries) {
+            if (entry.resolution !== undefined) continue;
+            const classification = classifyAutoSummaryFile(entry.relPath);
+            if (!classification) continue;
+            const pk = pathKey(entry.relPath);
+            if (seenKeys.has(pk)) continue;
+            seenKeys.add(pk);
+            targets.push({
+              canonicalRelPath: entry.relPath,
+              classification,
+              previousSha256: entry.currentSha256
+            });
+          }
+          if (targets.length === 0) {
+            throw new ReviewQueueError(
+              "review-auto-summary-unsupported",
+              400,
+              "当前批次的待处理项中不包含可安全重拼的自动汇总总单。",
+              { batchId: normalizedBatchId }
+            );
+          }
+        }
+
+        // 第一阶段：逐文件 fail-closed 安全核验（有任何人工手写改动或标记受损即刻拒绝，绝不覆盖）
+        const manualDriftRelPaths: string[] = [];
+        const manualDriftReasons: string[] = [];
+
+        for (const target of targets) {
+          const diskResolved = await resolveDiskCanonicalPath(resolvedRoot, target.canonicalRelPath);
+          if (diskResolved.symlinkDetected) {
+            throw new ReviewQueueError(
+              "non-file-target",
+              400,
+              `目标路径包含符号链接或目录联接点，已拒绝操作：${target.canonicalRelPath}`,
+              { batchId: normalizedBatchId, relPaths: [target.canonicalRelPath] }
+            );
+          }
+          if (diskResolved.leafStat !== null && !diskResolved.leafStat.isFile()) {
+            throw new ReviewQueueError(
+              "non-file-target",
+              400,
+              `目标「${target.canonicalRelPath}」不是普通文件，已拒绝操作。`,
+              { batchId: normalizedBatchId, relPaths: [target.canonicalRelPath] }
+            );
+          }
+
+          let diskText: string | null = null;
+          if (diskResolved.leafStat !== null) {
+            const diskBuf = await fs.readFile(diskResolved.absolutePath);
+            if (isBinaryBuffer(diskBuf) || diskBuf.byteLength > MAX_REVIEW_TEXT_BYTES) {
+              manualDriftRelPaths.push(target.canonicalRelPath);
+              manualDriftReasons.push(`「${target.canonicalRelPath}」体积过大或包含二进制内容，已拒绝自动重拼。`);
+              continue;
+            }
+            diskText = diskBuf.toString("utf8");
+          }
+
+          const baselineMatch = manifestIndex
+            ? lookupCaseInsensitive(manifestIndex, target.canonicalRelPath)
+            : undefined;
+          const baselineKey = baselineMatch?.key ?? target.canonicalRelPath;
+          const baselineBuf = baselineMatch
+            ? await readSafeBaselineSnapshotBuffer(resolvedRoot, baselineKey)
+            : null;
+          const baselineText =
+            baselineBuf !== null && !isBinaryBuffer(baselineBuf) && baselineBuf.byteLength <= MAX_REVIEW_TEXT_BYTES
+              ? baselineBuf.toString("utf8")
+              : null;
+
+          const safety = verifyAutoSummaryFileSafety({
+            relPath: target.canonicalRelPath,
+            tier: target.classification.tier,
+            diskText,
+            baselineText,
+            hasBaselineEntry: baselineMatch !== undefined
+          });
+          if (!safety.ok) {
+            manualDriftRelPaths.push(target.canonicalRelPath);
+            manualDriftReasons.push(safety.reason);
+          }
+        }
+
+        if (manualDriftRelPaths.length > 0) {
+          throw new ReviewQueueError(
+            "content-summary-manual-drift",
+            409,
+            manualDriftReasons.join("；"),
+            {
+              batchId: normalizedBatchId,
+              relPaths: manualDriftRelPaths,
+              manualDriftRelPaths
+            }
+          );
+        }
+
+        // 第二阶段：安全非破坏重拼内容树（force: false）
+        const assembleRes = await assembleContentTree(resolvedRoot, { force: false });
+        const targetKeySet = new Set(targets.map((t) => pathKey(t.canonicalRelPath)));
+        const blockingIssues = assembleRes.issues.filter((issue) => {
+          if (
+            issue.code !== "content-summary-manual-drift" &&
+            issue.code !== "content-block-marker-invalid"
+          ) {
+            return false;
+          }
+          return Boolean(issue.path && targetKeySet.has(pathKey(normalizePosix(issue.path))));
+        });
+        if (blockingIssues.length > 0) {
+          const blockedPaths = blockingIssues
+            .map((issue) => (issue.path ? normalizePosix(issue.path) : ""))
+            .filter((p) => p.length > 0);
+          throw new ReviewQueueError(
+            "content-summary-manual-drift",
+            409,
+            blockingIssues.map((issue) => issue.message).join("；"),
+            {
+              batchId: normalizedBatchId,
+              relPaths: blockedPaths.length > 0 ? blockedPaths : targets.map((t) => t.canonicalRelPath),
+              manualDriftRelPaths: blockedPaths.length > 0 ? blockedPaths : targets.map((t) => t.canonicalRelPath)
+            }
+          );
+        }
+
+        // 第三阶段：按最新磁盘结果刷新目标批次对比视图（绝不推进 .avw/review-baseline/ 基线）
+        const outcomes: RealignAutoSummaryFileOutcome[] = [];
+        const realignedRelPaths: string[] = [];
+        const matchesBaselineRelPaths: string[] = [];
+        const refreshedEntriesByKey = new Map<
+          string,
+          {
+            changeType: ExternalReviewChangeType;
+            baselineSha256: string | null;
+            currentSha256: string | null;
+            fieldDiffs: ExternalReviewFieldDiff[];
+            lineDiffSummary: { added: number; removed: number };
+            matchesBaseline: boolean;
+          }
+        >();
+
+        for (const target of targets) {
+          const diskFile = await readDiskFileForReview(resolvedRoot, target.canonicalRelPath);
+          const baselineMatch = manifestIndex
+            ? lookupCaseInsensitive(manifestIndex, target.canonicalRelPath)
+            : undefined;
+          const baselineSha = baselineMatch?.value.sha256 ?? null;
+          const beforeBuf =
+            baselineMatch !== undefined
+              ? await readSafeBaselineSnapshotBuffer(resolvedRoot, baselineMatch.key)
+              : null;
+          const diff = buildGuardedFileDiff(beforeBuf, diskFile?.buffer ?? null);
+          const matchesBaseline =
+            diff.skip ||
+            (baselineSha === null && diskFile === null) ||
+            (baselineSha !== null && diskFile !== null && diskFile.sha256 === baselineSha);
+          const currentSha = diskFile?.sha256 ?? null;
+          const nextChangeType: ExternalReviewChangeType =
+            baselineMatch === undefined ? "added" : diskFile === null ? "deleted" : "modified";
+
+          const status: RealignAutoSummaryFileOutcome["status"] = matchesBaseline
+            ? "matches-baseline"
+            : currentSha !== target.previousSha256
+              ? "updated"
+              : "unchanged";
+
+          outcomes.push({
+            relPath: target.canonicalRelPath,
+            tier: target.classification.tier,
+            label: target.classification.label,
+            status,
+            previousSha256: target.previousSha256,
+            currentSha256: currentSha
+          });
+          realignedRelPaths.push(target.canonicalRelPath);
+          if (matchesBaseline) {
+            matchesBaselineRelPaths.push(target.canonicalRelPath);
+          }
+          refreshedEntriesByKey.set(pathKey(target.canonicalRelPath), {
+            changeType: nextChangeType,
+            baselineSha256: baselineSha,
+            currentSha256: currentSha,
+            fieldDiffs: matchesBaseline ? [] : diff.fieldDiffs,
+            lineDiffSummary: matchesBaseline ? { added: 0, removed: 0 } : diff.lineDiffSummary,
+            matchesBaseline
+          });
+        }
+
+        let batchUpdated = false;
+        if (targetBatch !== null) {
+          const nextFiles = targetBatch.files.map((entry) => {
+            if (entry.resolution !== undefined) return entry;
+            const refreshed = refreshedEntriesByKey.get(pathKey(entry.relPath));
+            if (!refreshed) return entry;
+            batchUpdated = true;
+            const noDiffNote = "重拼后与当前基准一致（无差异），确认后点击保留即可完成";
+            const baseNote = entry.groupNote
+              ? entry.groupNote.replace(/；?重拼后与当前基准一致（无差异），确认后点击保留即可完成/gu, "").trim()
+              : "";
+            const nextGroupNote = refreshed.matchesBaseline
+              ? baseNote
+                ? `${baseNote}；${noDiffNote}`
+                : noDiffNote
+              : baseNote || undefined;
+            const { groupNote: _prevNote, ...rest } = entry;
+            return {
+              ...rest,
+              changeType: refreshed.changeType,
+              baselineSha256: refreshed.baselineSha256,
+              currentSha256: refreshed.currentSha256,
+              fieldDiffs: refreshed.fieldDiffs,
+              lineDiffSummary: refreshed.lineDiffSummary,
+              ...(nextGroupNote ? { groupNote: nextGroupNote } : {})
+            };
+          });
+
+          if (batchUpdated) {
+            const nextBatch: ExternalReviewBatch = {
+              ...targetBatch,
+              files: nextFiles
+            };
+            await atomicWriteUtf8(
+              queueBatchAbsPath(resolvedRoot, targetBatch.batchId),
+              `${JSON.stringify(nextBatch, null, 2)}\n`,
+              resolvedRoot
+            );
+          }
+        }
+
+        return {
+          batchId: normalizedBatchId,
+          realignedRelPaths,
+          matchesBaselineRelPaths,
+          files: outcomes,
+          batchUpdated
         };
       }),
     { createAvwIfMissing: false }

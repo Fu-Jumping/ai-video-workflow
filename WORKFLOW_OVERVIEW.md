@@ -181,7 +181,7 @@ Step 5 继续默认消费 Step 4 的 `可复制提示词`（`on_demand` / `skip`
 
 ## 8. 桌面端协作、集中推审与手工锁定边界
 
-- **集中推审与返修回路（D60）**：新建项目已自动建立 `.avw/review-baseline/`；若接手尚无基线的老项目，须在改稿**之前**先执行 `ai-video-workflow review baseline-init --project <path>`（严禁改稿后再建基线导致首轮漏审）。外部智能体修改正式步骤源文件后，依次执行 `ai-video-workflow content assemble --project <path>` → `ai-video-workflow verify --project <path> --ide <id>` → `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或调用 MCP 工具 `review_push`）将待审批次推送至 `.avw/review-queue/`；若导演在桌面端发起「提修改」，外部智能体须优先读取 `文档/智能体工作区/待返修批注.md` 按批注修订后重跑上述流程。
+- **集中推审与结构化返修回路（D60 / D65）**：新建项目已自动建立 `.avw/review-baseline/`；若接手尚无基线的老项目，须在改稿**之前**先执行 `ai-video-workflow review baseline-init --project <path>`（严禁改稿后再建基线导致首轮漏审）。外部智能体修改正式步骤源文件后，依次执行 `ai-video-workflow content assemble --project <path>` → `ai-video-workflow verify --project <path> --ide <id>` → `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（若同时处理了返修工单，可附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push`）将待审批次推送至 `.avw/review-queue/`；若导演在桌面端发起「提修改」，外部智能体应通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations` / `ai-video-workflow://review/annotations` 或受管投影 `文档/智能体工作区/待返修批注.md` 读取工单，按批注修订后携带 `--resolves` 重推核销。
 - **桌面端手工锁定边界（`.avw/shot-overrides.json`）**：导演在桌面端提示词工作台手工修改并锁定的关键帧/视频发片提示词（以及跳过关键帧、参考顺序等工作台覆写）保存在 `.avw/shot-overrides.json`。该文件属桌面端状态文件，外部智能体**严禁直接修改、覆写或删除**。当外部智能体修改 `03_分镜与镜头/` 后，重跑 `content assemble` 仍会保留桌面端已锁定的发片提示词（不会静默覆盖导演锁定稿），外部智能体须留意 CLI 与 MCP 返回的锁定提示，并在推审摘要中如实说明，由导演在桌面端核对合并或解锁。
 - **素材收编入库**：外部生成或手动下载的图片、视频素材统一通过 `ai-video-workflow media ingest` 或 `ai-video-workflow media import-batch` 收编进对应对象目录或对称三级镜头目录（无 `_媒体/`）与 `素材记录/`，不要直接堆放在 `outputs/`。
 

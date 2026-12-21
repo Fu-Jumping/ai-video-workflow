@@ -946,6 +946,22 @@
   - `content assemble` 刷新总表与发片总单时绝不删除或覆盖任何图片与视频文件；项目 `.gitignore` 对 `02_世界设定/`、`04_关键帧生成/`、`05_视频生成/` 下的图片/视频后缀直接忽略（保留 `**/_媒体/` 规则仅作旧数据保护）。
   - `examples/官方示例-云上早市` 直接按 D64 结构收尾（旧目录原件继续保留在只读快照 `已迁移/` 内，不参与当前校验）。
 
+### D65 方向 2 外部审核与返修升级（结构化批注、局部保留、总单重拼与双屏全序锁） `[用户已确认]` 2026-12-21
+
+- **授权依据**：用户于 2026-12-21 完成方向 2 全部 6 项业务口径拍板（决策序列 **`111112`**），签核 4 项新增与修订本地文件/通道约定并授权在独立工作树分切片落地，同步登记至 [03-step-contracts.md](./03-step-contracts.md) §7。
+- **一、6 项已拍板业务口径（`111112`）**：
+  1. **第 1 题 = 1（签核 4 项新本地约定并登记 `D65`）**：正式登记 `.avw/review-annotations.json`、受管投影 `文档/智能体工作区/待返修批注.md`、`.avw/review-queue/<batch-id>.json` 可选字段与 `archive/<YYYY-MM>/` 归档路径、以及跨进程两级全序锁 `.avw/.write.lock` → `.avw/.review.lock` 与桌面只读通道 `onProjectFilesChanged`。
+  2. **第 2 题 = 1（模块 2A 简洁两态工单）**：返修工单采用 `open` / `resolved` 两态；外部 AI 执行 `review push --resolves ANN-xxx`（或 MCP `review_push({ resolves })`）即自动将匹配工单核销为 `resolved`（错传或旧编号仅输出告警不阻断推审）；若导演在桌面端对关联批次执行整批撤销，对应工单自动重开为 `open`。
+  3. **第 3 题 = 1（模块 2B 单文件字段级一次勾选定案）**：外部审核单文件勾选保留部分字段并应用后，直接经 4 道安全护栏（分区完整、行段不重叠、保 BOM/EOL 逆序替换、落盘前内存往返自证）生成混合稿、同步推进该文件基线并标记 `resolution: "partially-kept"`；涉及 `03_分镜与镜头/` 或 `02_世界设定/` 时自动非破坏重拼并同步干净的 `00_镜头-*.md` 自动预览块回基线，避免产生 `__unpushed__` 幽灵改动；不可安全拆分的 7 类文件透明降级为整文件审核。
+  4. **第 4 题 = 1（模块 2C Tier 1 + Tier 2 自动总单安全重拼，不提前推进基线）**：自动汇总总单防撞车覆盖 Tier 1（4 份整文件总单：`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`、`06_执行计划/03_剪映后期剪辑清单.md`）与 Tier 2（4 类目录级混合总表：`03_分镜与镜头/00_镜头总表.md`、`03_分镜与镜头/01_分镜总表.md`、`03_分镜与镜头/场-*/00_场总览.md`、`03_分镜与镜头/场-*/镜头组-*/00_镜头组总览.md`；严禁纳入 `00_镜头-*.md` 主分镜文件）。重拼前 fail-closed 校验自动哈希与 Tier 2 人工手写区逐字节未改（遇人工修改立即报 `content-summary-manual-drift` 零覆盖）；「一键重新拼装总单并刷新对比」仅重拼并刷新批次对比视图，**绝不提前推进基线**，最终确认权留给导演。
+  5. **第 5 题 = 1（模块 2C 右栏默认「改后现稿」可切「改前原稿」+ 超 50 条写收尾自动归档）**：外部审核右栏默认展示「改后现稿」（`view = "disk"`，按 `after` 定位高亮标「当前改动」），一键可切「改前原稿」（`view = "baseline"`，直读基线快照按 `before` 定位高亮标「改前原句」，支持 `deleted` 预览删前原稿与 `added` 温和空态；提案模式 100% 保持「原内容速览」与「本条拟改」不动）。已处理终态批次超过 50 条时，在队列写操作收尾顺带原子归档旧记录至 `.avw/review-queue/archive/<YYYY-MM>/<batchId>.json`；所有 `GET` 读取接口严格零写入，并提供手动归档与 `resolvedLimit` / `resolvedOffset` 分页。
+  6. **第 6 题 = 2（模块 2D 双屏编辑页智能静默刷新与未保存绝对保护）**：基于 Node 原生 `fs.watch` 监听项目变更并经 `onProjectFilesChanged` 只读推送前端；编辑页无未保存修改且焦点不在输入框/可编辑控件时静默自动刷新，焦点在可编辑控件内时弹出柔和提示横幅，存在未保存修改时绝对禁止覆盖、仅弹出保护横幅。
+- **二、4 项本地文件与通道约定及执行边界**：
+  1. **`.avw/review-annotations.json` 与 `文档/智能体工作区/待返修批注.md`**：结构化事实源 + 受管投影，升级前历史自由格式批注无损保留于文末，同步开放 CLI `review annotations` / `review push --resolves` 与 MCP 只读工具 `list_open_annotations`、静态资源 `ai-video-workflow://review/annotations` 与 `review_push({ resolves })`（保持 MCP Prompt 数量为 6 且零全量扫盘）。
+  2. **`.avw/review-queue/<batch-id>.json` 与 `archive/<YYYY-MM>/`**：向后兼容 `schemaVersion: 1`，新增可选 `resolvedAnnotationIds`、`partially-kept`、`partialDetail`；归档采用同盘原子移动，不删除任何历史记录，不触碰 `pending` 批次，热路径扫描天然跳过 `archive/`；无基线老项目保持打开与 `GET` 零写入，仅由显式 `POST /api/review/external/baseline-init` 幂等建基线。
+  3. **`.avw/.write.lock`（Level 1）→ `.avw/.review.lock`（Level 2）**：CLI 写命令与桌面写锁统一接入跨进程两级全序锁，反序请求即抛 `LockOrderViolationError`，释放时 `unlink` 且不残留空 `.avw/`，不阻塞任何只读接口。
+  4. **`onProjectFilesChanged`（IPC `desktop:project-files-changed`）**：桌面 Preload 白名单仅增 1 项只读订阅回调（8 → 9 键），仅下发脱敏相对路径与变更类别，不新增任何渲染层网络通道（保持零第三方依赖与零外呼边界）。
+
 ## 3. 缺口登记规则 `[通用规则]`
 
 发现"规则与实际代码/文档不一致"时：在本文件追加 Q 编号条目（现象 + 证据路径 + 影响），并在对话中报告；**不擅自修改业务行为**；修复需用户确认后按 [05-task-routing.md](./05-task-routing.md) 对应路由执行。

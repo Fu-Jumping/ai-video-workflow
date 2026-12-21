@@ -3,16 +3,20 @@ import { z } from "zod";
 import {
   applyExternalBatchPeekHighlights,
   applyPartialExternalReview,
+  archiveExternalReviewBatches,
   dismissExternalReviewItems,
   externalReviewErrorHttpStatus,
+  initExternalReviewBaseline,
   keepExternalReviewItems,
   listExternalReviewQueue,
   listRevisionAnnotations,
+  realignAutoSummaryExternalReview,
+  resolveExternalBatchFilePathsForPeek,
   revertExternalReviewItems,
   setRevisionAnnotationStatus,
   writeRevisionAnnotation,
 } from "../project/external-review-service.js";
-import { peekReviewTarget, rebaseProposal } from "../project/review-peek-rebase.js";
+import { peekReviewTarget, rebaseProposal, type ReviewPeekViewMode } from "../project/review-peek-rebase.js";
 import {
   notOpenError,
   proposalApplyInputSchema,
@@ -82,6 +86,21 @@ const externalReviewAnnotationStatusSchema = z
   })
   .strict();
 
+const externalReviewRealignAutoSchema = z
+  .object({
+    batchId: z.string().min(1, "batchId 不能为空"),
+    relPaths: z.array(z.string().min(1)).min(1, "relPaths 至少包含一项").optional(),
+  })
+  .strict();
+
+const externalReviewArchiveSchema = z
+  .object({
+    keepRecent: z.number().int("keepRecent 必须为整数").min(0, "keepRecent 不能小于 0").max(10_000, "keepRecent 不能超过 10000").optional(),
+  })
+  .strict();
+
+const externalReviewEmptyObjectSchema = z.object({}).strict();
+
 function decodeSafePathParam(res: ServerResponse, matched: string | undefined, label = "提案 id"): string | null {
   try {
     return decodeURIComponent(matched ?? "");
@@ -98,6 +117,9 @@ export function reviewMethods(pathname: string): readonly string[] | undefined {
   if (pathname === "/api/review/external/keep") return ["POST"];
   if (pathname === "/api/review/external/revert") return ["POST"];
   if (pathname === "/api/review/external/partial") return ["POST"];
+  if (pathname === "/api/review/external/realign-auto") return ["POST"];
+  if (pathname === "/api/review/external/baseline-init") return ["POST"];
+  if (pathname === "/api/review/external/archive") return ["POST"];
   if (pathname === "/api/review/external/dismiss") return ["POST"];
   if (pathname === "/api/review/external/annotate") return ["POST"];
   if (pathname === "/api/review/external/annotations") return ["GET", "HEAD"];
@@ -128,23 +150,60 @@ export async function handleReviewRoutes(ctx: RouteContext): Promise<boolean> {
 
   if (pathname === "/api/review/peek") {
     const target = url.searchParams.get("target") ?? undefined;
+    const explicitPath = url.searchParams.get("path") ?? undefined;
     const proposalId = url.searchParams.get("proposalId") ?? undefined;
     const batchId = url.searchParams.get("batchId") ?? undefined;
+    const rawView = url.searchParams.get("view");
+    let view: ReviewPeekViewMode | undefined;
+    if (rawView !== null) {
+      if (rawView !== "disk" && rawView !== "baseline") {
+        writeInvalidInput(res, "view 查询参数只支持 disk 或 baseline。");
+        return true;
+      }
+      view = rawView;
+    }
+
     const source = session.dataSource;
     if (
       source !== null &&
+      view !== "baseline" &&
       (Boolean(batchId) ||
         (target !== undefined &&
           (target.startsWith("shot:") || target.startsWith("scene:") || target.startsWith("group:"))))
     ) {
       await source.rebuild().catch(() => undefined);
     }
+
+    let batchRelPaths: string[] | undefined;
+    if (view === "baseline" && batchId && !explicitPath) {
+      batchRelPaths = await resolveExternalBatchFilePathsForPeek(session, batchId, target);
+    }
+
     const peekRes = await peekReviewTarget(session, {
       ...(target !== undefined ? { target } : {}),
+      ...(explicitPath !== undefined ? { path: explicitPath } : {}),
       ...(proposalId !== undefined ? { proposalId } : {}),
+      ...(view !== undefined ? { view } : {}),
+      ...(batchRelPaths !== undefined ? { batchRelPaths } : {}),
     });
     if (peekRes.ok && batchId) {
-      writeJson(res, 200, { ok: true, data: await applyExternalBatchPeekHighlights(session, batchId, peekRes.data) });
+      writeJson(res, 200, {
+        ok: true,
+        data: await applyExternalBatchPeekHighlights(session, batchId, peekRes.data, {
+          view: view ?? "disk",
+          ...(explicitPath !== undefined ? { relPath: explicitPath } : {}),
+        }),
+      });
+      return true;
+    }
+    if (peekRes.ok && view === "disk") {
+      writeJson(res, 200, {
+        ok: true,
+        data: {
+          ...peekRes.data,
+          view: "disk",
+        },
+      });
       return true;
     }
     writeJson(res, 200, peekRes);
@@ -157,8 +216,32 @@ export async function handleReviewRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 200, notOpenError());
       return true;
     }
+    const rawLimit = url.searchParams.get("resolvedLimit");
+    const rawOffset = url.searchParams.get("resolvedOffset");
+    let resolvedLimit: number | undefined;
+    let resolvedOffset: number | undefined;
+    if (rawLimit !== null) {
+      if (!/^\d+$/u.test(rawLimit)) {
+        writeInvalidInput(res, "resolvedLimit 查询参数必须是非负整数。");
+        return true;
+      }
+      resolvedLimit = Number(rawLimit);
+    }
+    if (rawOffset !== null) {
+      if (!/^\d+$/u.test(rawOffset)) {
+        writeInvalidInput(res, "resolvedOffset 查询参数必须是非负整数。");
+        return true;
+      }
+      resolvedOffset = Number(rawOffset);
+    }
     await source.rebuild().catch(() => undefined);
-    writeJson(res, 200, { ok: true, data: await listExternalReviewQueue(source.snapshot.projectRoot) });
+    writeJson(res, 200, {
+      ok: true,
+      data: await listExternalReviewQueue(source.snapshot.projectRoot, {
+        ...(resolvedLimit !== undefined ? { resolvedLimit } : {}),
+        ...(resolvedOffset !== undefined ? { resolvedOffset } : {}),
+      }),
+    });
     return true;
   }
 
@@ -253,6 +336,86 @@ export async function handleReviewRoutes(ctx: RouteContext): Promise<boolean> {
       res,
       partialResult.ok ? 200 : externalReviewErrorHttpStatus(partialResult.error.code),
       partialResult,
+    );
+    return true;
+  }
+
+  if (pathname === "/api/review/external/realign-auto") {
+    if (session.dataSource === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    if (session.writeMode === "readonly") {
+      writeReadonlyBlocked(res);
+      return true;
+    }
+    const read = await readParsedJsonBody(req, res);
+    if (read.ok === false) return true;
+    const parsed = externalReviewRealignAutoSchema.safeParse(read.body);
+    if (!parsed.success) {
+      writeInvalidInput(res, `入参不符合要求：${parsed.error.issues.map((issue) => issue.message).join("；")}`);
+      return true;
+    }
+    const realignResult = await realignAutoSummaryExternalReview(session, {
+      batchId: parsed.data.batchId,
+      ...(parsed.data.relPaths !== undefined ? { relPaths: parsed.data.relPaths } : {}),
+    });
+    writeJson(
+      res,
+      realignResult.ok ? 200 : externalReviewErrorHttpStatus(realignResult.error.code),
+      realignResult,
+    );
+    return true;
+  }
+
+  if (pathname === "/api/review/external/baseline-init") {
+    if (session.dataSource === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    if (session.writeMode === "readonly") {
+      writeReadonlyBlocked(res);
+      return true;
+    }
+    const read = await readParsedJsonBody(req, res, true);
+    if (read.ok === false) return true;
+    const parsed = externalReviewEmptyObjectSchema.safeParse(read.body);
+    if (!parsed.success) {
+      writeInvalidInput(res, `入参不符合要求：${parsed.error.issues.map((issue) => issue.message).join("；")}`);
+      return true;
+    }
+    const initResult = await initExternalReviewBaseline(session);
+    writeJson(
+      res,
+      initResult.ok ? 200 : externalReviewErrorHttpStatus(initResult.error.code),
+      initResult,
+    );
+    return true;
+  }
+
+  if (pathname === "/api/review/external/archive") {
+    if (session.dataSource === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    if (session.writeMode === "readonly") {
+      writeReadonlyBlocked(res);
+      return true;
+    }
+    const read = await readParsedJsonBody(req, res, true);
+    if (read.ok === false) return true;
+    const parsed = externalReviewArchiveSchema.safeParse(read.body);
+    if (!parsed.success) {
+      writeInvalidInput(res, `入参不符合要求：${parsed.error.issues.map((issue) => issue.message).join("；")}`);
+      return true;
+    }
+    const archiveResult = await archiveExternalReviewBatches(session, {
+      ...(parsed.data.keepRecent !== undefined ? { keepRecent: parsed.data.keepRecent } : {}),
+    });
+    writeJson(
+      res,
+      archiveResult.ok ? 200 : externalReviewErrorHttpStatus(archiveResult.error.code),
+      archiveResult,
     );
     return true;
   }

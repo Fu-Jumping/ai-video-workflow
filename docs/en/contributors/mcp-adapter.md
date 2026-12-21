@@ -38,6 +38,7 @@ Resources should expose stable, project-relative context. Suggested resources in
 - `ai-video-workflow://project/summary`
 - `ai-video-workflow://project/config`
 - `ai-video-workflow://libtv/status`
+- `ai-video-workflow://review/annotations` (reads `.avw/review-annotations.json` directly without scanning the storyboard tree)
 - `ai-video-workflow://pack/official-ai-video/overview`
 - `ai-video-workflow://workflow/step/0`
 - `ai-video-workflow://workflow/step/1`
@@ -92,13 +93,14 @@ Read-only query and diagnostics tools:
 - `get_libtv_status`: reads `.libtv/state.json` directly with path sanitization and without scanning the storyboard content tree.
 - `list_shots`: returns the paginated envelope `{ total, offset, limit, hasMore, items }` with optional filters (`sceneId`, `groupId`, `query`, `hasOverrides`), pagination (`offset` default `0`, `limit` default `50`, max `200`), and `detail` (`"summary"` default or `"full"`).
 - `get_shot_context`: returns full read-only context for a single `shotId` (including `sceneId`, `storyboards`, `effectiveKeyframeSkipped`, and a lightweight `.avw/shot-overrides.json` lock summary without raw `manualPrompt` bodies).
+- `list_open_annotations`: reads `.avw/review-annotations.json` directly with path sanitization and without scanning the storyboard content tree (supports optional `includeResolved?: boolean`, defaulting to open annotations only).
 - `run_project_verify`: calls the existing verifier and returns path-sanitized issues; supports optional `step` (`0..7`), `strict`, and `includeAdvice` (attaches `doctor` issue group and actionable advice). It must not repair files, sync runtime mirrors, export Obsidian vaults, or trigger generation platforms.
 
 Centralized review push tool (`readOnly: false`):
 
-- `review_push`: After editing formal Step files via normal workspace tools and running `content assemble` + `verify`, pushes the diff summary against `.avw/review-baseline/` and check results into `.avw/review-queue/<batch-id>.json` (equivalent to `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"`).
+- `review_push`: After editing formal Step files via normal workspace tools and running `content assemble` + `verify`, pushes the diff summary against `.avw/review-baseline/` and check results into `.avw/review-queue/<batch-id>.json` (equivalent to `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"`). Supports optional `resolves?: string[]` (equivalent to `--resolves <ANN-xxx>`) to resolve matching revision annotations and refresh the managed `文档/智能体工作区/待返修批注.md` projection.
   - Newly initialized projects already create `.avw/review-baseline/`; for legacy projects without a baseline, run `review baseline-init` **before** editing (never after editing). If `review_push` runs without a baseline, it auto-initializes the baseline and emits a prominent warning rather than silently hiding prior edits.
-  - When the director requests revisions in Desktop, read `文档/智能体工作区/待返修批注.md`, apply the revisions, re-run `content assemble` + `verify`, and push a new batch.
+  - When the director requests revisions in Desktop, read open annotations via `list_open_annotations`, `ai-video-workflow://review/annotations`, `ai-video-workflow review annotations --project <path>`, or `文档/智能体工作区/待返修批注.md`, apply the revisions, re-run `content assemble` + `verify`, and push a new batch with `resolves: ["ANN-001"]`.
 
 ## Forbidden Writes
 
@@ -172,7 +174,7 @@ The server is project-scoped. Start one server per project path.
 
 ## Troubleshooting
 
-`mcp-server` supports fault-tolerant startup: even when `project.config.yaml` is damaged or a Step directory is missing, the server still completes MCP handshake and exposes its 8 static resource descriptors, 6 prompts, and 6 tools (dynamic resource templates safely return an empty list until the config is repaired), allowing agents to call `run_project_verify` (optionally with `includeAdvice: true`) to diagnose and help fix the project.
+`mcp-server` supports fault-tolerant startup: even when `project.config.yaml` is damaged or a Step directory is missing, the server still completes MCP handshake and exposes its 9 static resource descriptors, 6 prompts, and 7 tools (dynamic resource templates safely return an empty list until the config is repaired), allowing agents to call `run_project_verify` (optionally with `includeAdvice: true`) to diagnose and help fix the project.
 
 If the client does not show resources, prompts, or tools:
 

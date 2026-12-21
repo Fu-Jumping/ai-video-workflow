@@ -448,9 +448,9 @@ Step 2 采用一实体一目录与顶层自动只读总表；Step 3 合入 `03_�
 
 1. **确认基线（改稿前）**：新建项目在初始化时已自动建立 `.avw/review-baseline/`；若接手尚无审核基线的历史老项目，必须在**改稿之前**先执行 `ai-video-workflow review baseline-init --project <path>`（严禁在改稿完成后再初始化基线，否则首轮改动将被视为原稿而漏审）。
 2. **重拼与校验**：完成正式文件修改后，先运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`。
-3. **推送审阅批次**：运行 `ai-video-workflow review push --project <path> --title "<简短标题>" --summary "<改动意图摘要>"`（或通过 MCP 调用 `review_push` 工具），自动附带 `verify`、`prompt-linter` 与 `doctor --freshness` 结果写入 `.avw/review-queue/`。
-4. **导演审阅与返修**：导演在桌面端 `#/review` 中查看字段级红绿差异与原文黄框对照，并选择「保留」（推进 `.avw/review-baseline/`）、「撤销」（回退至基线并在涉及内容树或 04/05 时自动重拼），或「提修改」（写入 `文档/智能体工作区/待返修批注.md` 并生成返修指令）。
-5. **返修回推**：外部智能体读取 `文档/智能体工作区/待返修批注.md` 完成修订后，重新运行 `content assemble` + `verify` 并再次执行 `review push` / `review_push`。
+3. **推送审阅批次**：运行 `ai-video-workflow review push --project <path> --title "<简短标题>" --summary "<改动意图摘要>"`（如本次同时解决了返修工单，附带 `--resolves ANN-001`；或通过 MCP 调用 `review_push` 工具并传入可选 `resolves`），自动附带 `verify`、`prompt-linter` 与 `doctor --freshness` 结果写入 `.avw/review-queue/` 并自动核销对应工单。
+4. **导演审阅与返修**：导演在桌面端 `#/review` 中查看字段级红绿差异与右栏双视角（改后现稿 / 改前原稿）对照，并选择「保留」（整份或按字段局部保留并推进 `.avw/review-baseline/`）、「撤销」（回退至基线并在涉及内容树或 04/05 时自动重拼；整批撤销会自动重开关联工单），或「提修改」（写入结构化工单 `.avw/review-annotations.json` 并受管投影至 `文档/智能体工作区/待返修批注.md`，同步生成返修指令）。
+5. **返修回推**：外部智能体通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations` / 资源 `ai-video-workflow://review/annotations` 或 `文档/智能体工作区/待返修批注.md` 读取待办返修工单；完成修订后重新运行 `content assemble` + `verify`，并在再次执行 `review push --resolves <ANN-xxx>` / MCP `review_push({ resolves })` 时声明已解决的工单号。
 
 ## 10. 维护规则
 

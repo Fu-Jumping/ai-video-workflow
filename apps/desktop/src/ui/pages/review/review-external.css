@@ -604,3 +604,122 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+/* 模块 2C：右栏双视角切换、无基线引导与已处理历史分页归档 */
+.pg-review .peek-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--wb-hairline-strong);
+  background: var(--wb-panel-2);
+  flex-shrink: 0;
+}
+
+.pg-review .peek-view-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  block-size: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--wb-ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.pg-review .peek-view-btn:hover:not(.is-active) {
+  background: var(--wb-panel-3);
+  color: var(--wb-ink);
+}
+
+.pg-review .peek-view-btn.is-active {
+  background: var(--wb-accent-wash);
+  border-color: color-mix(in oklab, var(--wb-accent) 42%, transparent);
+  color: var(--wb-accent);
+  font-weight: 600;
+}
+
+.pg-review .peek-baseline-empty {
+  color: var(--wb-ink-2);
+  text-align: center;
+  padding: 18px 12px;
+}
+
+.pg-review .peek-deleted-guide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--diff-warn-border);
+  background: var(--diff-warn-bg);
+  color: var(--diff-warn-ink);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.pg-review .baseline-guide-card .diff-card-bar {
+  gap: 12px;
+  align-items: center;
+}
+
+.pg-review .baseline-guide-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-inline-size: 0;
+}
+
+.pg-review .handled-meta-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  margin-block-end: 6px;
+  border-block-end: 1px solid var(--wb-hairline);
+}
+
+.pg-review .handled-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pg-review .handled-meta-text {
+  font-size: 12px;
+  color: var(--wb-ink-2);
+  font-weight: 500;
+}
+
+.pg-review .handled-meta-notice {
+  font-size: 11.5px;
+  color: var(--diff-add-ink);
+}
+
+.pg-review .handled-meta-error {
+  font-size: 11.5px;
+  color: var(--diff-del-ink);
+}
+
+.pg-review .handled-load-more-wrap {
+  padding: 8px 4px 12px;
+  display: flex;
+  justify-content: center;
+}
+
+.pg-review .handled-load-more-btn {
+  inline-size: 100%;
+  justify-content: center;
+  block-size: 30px;
+}
