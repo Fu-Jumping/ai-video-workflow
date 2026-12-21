@@ -15,7 +15,7 @@ const boundaryText = [
   "先读取步骤源文件（分镜与提示词正文唯一事实源在 03_分镜与镜头/，实体设定在 02_世界设定/<类别>/<对象名>/）。",
   "需要修改时只编辑步骤源文件，不要直接手改只读自动生成的 02_世界设定/00_设定总表.md、04_关键帧生成/00_图片发片提示词总单.md 或 05_视频生成/00_视频发片提示词总单.md。",
   "将 _views/obsidian 视为生成的观看层。",
-  "04_个人笔记/ 可以包含用户观察，但不能替代步骤文件。",
+  "_views/obsidian/04_个人笔记/ 可以包含用户观察，但不能替代步骤文件。",
   "不要把 _views/obsidian 下的 Obsidian 投影、IDE 运行镜像或 MCP 资源当作源文件编辑。",
   "若项目存在 .avw/shot-overrides.json（桌面端覆写），其 skipKeyframes、deletedKeyframeIds、手工锁定提示词（syncMode 非 auto）及参考序会在 content assemble 时优先反映到 Step 4/5 只读总单，排查差异时需一并核对。",
   "修改后依次运行内容拼装与验证（content assemble + verify），通过后调用 review_push（或 CLI review push）推送待审批次；收到导演返修要求时优先读取 文档/智能体工作区/待返修批注.md。"

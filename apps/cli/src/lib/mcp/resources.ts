@@ -1,14 +1,150 @@
+import {
+  effectiveKeyframeMode,
+  effectiveSingleFileShot,
+  effectiveWorkflowProfile,
+  researchStepEnabled
+} from "../constants.js";
+import type { KeyframeMode, WorkflowProfile } from "../types.js";
 import type { McpProjectContext } from "./context.js";
 
-export interface McpResourceDefinition {
+export interface McpStaticResourceDescriptor {
   uri: string;
   name: string;
   mimeType: "application/json" | "text/markdown";
+}
+
+export interface McpResourceDefinition extends McpStaticResourceDescriptor {
   text: string;
+}
+
+export interface McpLibtvSummary {
+  available: boolean;
+  projectUuid?: string;
+  anchorCount: number;
+  keyframes: {
+    total: number;
+    approved: number;
+    pending: number;
+    failed: number;
+    generating: number;
+  };
+  videos: {
+    total: number;
+    generated: number;
+    failed: number;
+    generating: number;
+  };
+}
+
+export interface McpProjectSummary {
+  project: McpProjectContext["project"];
+  contentMode: McpProjectContext["contentMode"];
+  contentRoot: McpProjectContext["contentRoot"];
+  workflow: {
+    profile: WorkflowProfile;
+    keyframeMode: KeyframeMode;
+    researchStepEnabled: boolean;
+    singleFileShot: boolean;
+    roughCutEnabled: boolean;
+  };
+  shotCount: number;
+  lockedShotCount: number;
+  steps: McpProjectContext["steps"];
+  libtvSummary: McpLibtvSummary;
+  verificationCommands: McpProjectContext["verificationCommands"];
+  editBoundaries: McpProjectContext["editBoundaries"];
+  viewLayers: McpProjectContext["viewLayers"];
 }
 
 function asJson(value: unknown): string {
   return JSON.stringify(value, null, 2);
+}
+
+export function listStaticMcpResourceDescriptors(pack: string): McpStaticResourceDescriptor[] {
+  return [
+    {
+      uri: "ai-video-workflow://project/summary",
+      name: "项目摘要",
+      mimeType: "application/json"
+    },
+    {
+      uri: "ai-video-workflow://project/config",
+      name: "项目配置",
+      mimeType: "application/json"
+    },
+    {
+      uri: "ai-video-workflow://libtv/status",
+      name: "LibTV 执行状态",
+      mimeType: "application/json"
+    },
+    {
+      uri: `ai-video-workflow://pack/${pack}/overview`,
+      name: "工作流包概览",
+      mimeType: "text/markdown"
+    },
+    {
+      uri: "ai-video-workflow://workflow/steps",
+      name: "工作流步骤",
+      mimeType: "application/json"
+    },
+    {
+      uri: "ai-video-workflow://shots/index",
+      name: "镜头索引",
+      mimeType: "application/json"
+    },
+    {
+      uri: "ai-video-workflow://handoff/project",
+      name: "项目智能体交接",
+      mimeType: "text/markdown"
+    },
+    {
+      uri: "ai-video-workflow://verification/commands",
+      name: "验证命令",
+      mimeType: "text/markdown"
+    }
+  ];
+}
+
+export function buildMcpProjectSummary(context: McpProjectContext): McpProjectSummary {
+  const lockedShotCount = context.shots.filter(
+    (shot) => (shot.overrides?.lockedKeyframeIds?.length ?? 0) > 0 || shot.overrides?.videoPromptLocked === true
+  ).length;
+  return {
+    project: context.project,
+    contentMode: context.contentMode,
+    contentRoot: context.contentRoot,
+    workflow: {
+      profile: effectiveWorkflowProfile(context.config),
+      keyframeMode: effectiveKeyframeMode(context.config),
+      researchStepEnabled: researchStepEnabled(context.config),
+      singleFileShot: effectiveSingleFileShot(context.config),
+      roughCutEnabled: context.config.workflow?.rough_cut?.enabled === true
+    },
+    shotCount: context.shots.length,
+    lockedShotCount,
+    steps: context.steps,
+    libtvSummary: {
+      available: context.libtv.available,
+      ...(context.libtv.projectUuid ? { projectUuid: context.libtv.projectUuid } : {}),
+      anchorCount: context.libtv.anchors.length,
+      keyframes: context.libtv.summary?.keyframes ?? {
+        total: context.libtv.keyframes.length,
+        approved: 0,
+        pending: 0,
+        failed: 0,
+        generating: 0
+      },
+      videos: context.libtv.summary?.videos ?? {
+        total: context.libtv.videos.length,
+        generated: 0,
+        failed: 0,
+        generating: 0
+      }
+    },
+    verificationCommands: context.verificationCommands,
+    editBoundaries: context.editBoundaries,
+    viewLayers: context.viewLayers
+  };
 }
 
 function projectHandoffMarkdown(context: McpProjectContext): string {
@@ -71,64 +207,34 @@ function packOverviewMarkdown(context: McpProjectContext): string {
 }
 
 export function buildStaticMcpResources(context: McpProjectContext): McpResourceDefinition[] {
-  return [
-    {
-      uri: "ai-video-workflow://project/summary",
-      name: "项目摘要",
-      mimeType: "application/json",
-      text: asJson({
-        project: context.project,
-        shotCount: context.shots.length,
-        steps: context.steps,
-        viewLayers: context.viewLayers
-      })
-    },
-    {
-      uri: "ai-video-workflow://project/config",
-      name: "项目配置",
-      mimeType: "application/json",
-      text: asJson({
-        ...context.project,
-        config: context.config
-      })
-    },
-    {
-      uri: "ai-video-workflow://libtv/status",
-      name: "LibTV 执行状态",
-      mimeType: "application/json",
-      text: asJson(context.libtv)
-    },
-    {
-      uri: `ai-video-workflow://pack/${context.project.pack}/overview`,
-      name: "工作流包概览",
-      mimeType: "text/markdown",
-      text: packOverviewMarkdown(context)
-    },
-    {
-      uri: "ai-video-workflow://workflow/steps",
-      name: "工作流步骤",
-      mimeType: "application/json",
-      text: asJson(context.steps)
-    },
-    {
-      uri: "ai-video-workflow://shots/index",
-      name: "镜头索引",
-      mimeType: "application/json",
-      text: asJson(context.shots.map((shot) => ({ id: shot.id, title: shot.title, sourcePaths: shot.sourcePaths })))
-    },
-    {
-      uri: "ai-video-workflow://handoff/project",
-      name: "项目智能体交接",
-      mimeType: "text/markdown",
-      text: projectHandoffMarkdown(context)
-    },
-    {
-      uri: "ai-video-workflow://verification/commands",
-      name: "验证命令",
-      mimeType: "text/markdown",
-      text: verificationMarkdown(context)
-    }
-  ];
+  const descriptors = listStaticMcpResourceDescriptors(context.project.pack);
+  const textByUri: Record<string, string> = {
+    "ai-video-workflow://project/summary": asJson(buildMcpProjectSummary(context)),
+    "ai-video-workflow://project/config": asJson({
+      ...context.project,
+      config: context.config
+    }),
+    "ai-video-workflow://libtv/status": asJson(context.libtv),
+    [`ai-video-workflow://pack/${context.project.pack}/overview`]: packOverviewMarkdown(context),
+    "ai-video-workflow://workflow/steps": asJson(context.steps),
+    "ai-video-workflow://shots/index": asJson(
+      context.shots.map((shot) => ({
+        id: shot.id,
+        ...(shot.sceneId ? { sceneId: shot.sceneId } : {}),
+        groupId: shot.groupId,
+        title: shot.title,
+        sourcePaths: shot.sourcePaths,
+        ...(shot.effectiveKeyframeSkipped ? { effectiveKeyframeSkipped: shot.effectiveKeyframeSkipped } : {}),
+        ...(shot.overrides ? { overrides: shot.overrides } : {})
+      }))
+    ),
+    "ai-video-workflow://handoff/project": projectHandoffMarkdown(context),
+    "ai-video-workflow://verification/commands": verificationMarkdown(context)
+  };
+  return descriptors.map((descriptor) => ({
+    ...descriptor,
+    text: textByUri[descriptor.uri] ?? ""
+  }));
 }
 
 export function buildWorkflowStepMcpResources(context: McpProjectContext): McpResourceDefinition[] {

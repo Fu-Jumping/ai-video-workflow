@@ -17,7 +17,7 @@ import {
 import { checkProjectFreshness } from "../src/lib/doctor.js";
 import { createProject } from "../src/lib/init.js";
 import { writeState } from "../src/lib/libtv/project-binding.js";
-import { buildMcpContext, redactLocalPathsForMcp } from "../src/lib/mcp/context.js";
+import { buildMcpContext, createMcpPathSanitizer, redactLocalPathsForMcp } from "../src/lib/mcp/context.js";
 import { buildMcpTools } from "../src/lib/mcp/tools.js";
 import { mediaOutputDirectory, mediaRecordPath, renderMediaRecord, type MediaRecord } from "../src/lib/media-records.js";
 import { exportObsidianVault } from "../src/lib/obsidian/export.js";
@@ -31,6 +31,7 @@ import { lintProjectPrompts } from "../src/lib/prompt-linter.js";
 import { readProjectConfig } from "../src/lib/project-config.js";
 import {
   acceptReviewFiles,
+  extractShotIdFromTrackedRelPath,
   initOrReadReviewBaseline,
   pushReviewBatch,
   readBaselineSnapshotText,
@@ -643,6 +644,64 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
       }
       expect(issue.message).not.toContain(badRoot);
     }
+
+    // D5: createMcpPathSanitizer preserves Chinese relative paths, prevents brother-prefix leak, and clones cleanly
+    const sanitizer = createMcpPathSanitizer(badRoot);
+    const cnRelPath = "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md";
+    expect(redactLocalPathsForMcp(cnRelPath)).toBe(cnRelPath);
+    expect(sanitizer.sanitizeText(cnRelPath)).toBe(cnRelPath);
+    expect(sanitizer.sanitizePath(path.join(badRoot, ...cnRelPath.split("/")))).toBe(cnRelPath);
+    expect(sanitizer.sanitizePath(badRoot)).toBe(".");
+    const brotherPath = `${badRoot}-other${path.sep}secret.md`;
+    const sanitizedBrother = sanitizer.sanitizeText(`Failed to read ${brotherPath}`);
+    expect(sanitizedBrother).not.toContain(badParent);
+    expect(sanitizedBrother).not.toContain(".-other");
+    expect(sanitizedBrother).toContain("<redacted-local-path>");
+
+    const originalPayload = {
+      relPath: cnRelPath,
+      nested: {
+        inProj: path.join(badRoot, "project.config.yaml"),
+        external: `ref ${winSamplePath} and ${posixSamplePath}`
+      }
+    };
+    const sanitizedPayload = sanitizer.sanitizeUnknownDeep(originalPayload);
+    expect(sanitizedPayload.relPath).toBe(cnRelPath);
+    expect(sanitizedPayload.nested.inProj).toBe("project.config.yaml");
+    expect(sanitizedPayload.nested.external).toBe("ref <redacted-local-path> and <redacted-local-path>");
+    // Original object is never mutated
+    expect(originalPayload.nested.inProj).toBe(path.join(badRoot, "project.config.yaml"));
+
+    // P1-1: spaced projectRoot wrapped in backticks, Chinese quotes, fullwidth colon/comma leaves zero leaked fragments
+    const backtickSanitized = sanitizer.sanitizeText(`请检查 \`${badRoot}\` 目录`);
+    expect(backtickSanitized).toBe("请检查 `.` 目录");
+    expect(backtickSanitized).not.toContain("Project");
+
+    const cnCornerSanitized = sanitizer.sanitizeText(`项目路径「${badRoot}」与『${badRoot}』和《${badRoot}》`);
+    expect(cnCornerSanitized).toBe("项目路径「.」与『.』和《.》");
+    expect(cnCornerSanitized).not.toContain("Project");
+
+    const cnQuoteColonSanitized = sanitizer.sanitizeText(`${badRoot}：无效，以及“${badRoot}”、‘${badRoot}’`);
+    expect(cnQuoteColonSanitized).toBe(".：无效，以及“.”、‘.’");
+    expect(cnQuoteColonSanitized).not.toContain("Project");
+
+    // P1-1: Markdown closing paren/bracket preserved outside <redacted-local-path>, paired parens inside path redacted intact
+    const secretWinPath = ["C:", "Users", "secret", "ref.png"].join("\\");
+    const progFilesWinPath = ["C:", "Program Files (x86)", "Tool", "app.exe"].join("\\");
+    expect(redactLocalPathsForMcp(`[图](${secretWinPath})`)).toBe("[图](<redacted-local-path>)");
+    expect(redactLocalPathsForMcp(`\`${secretWinPath}\` 与 「${secretWinPath}」 和 ${secretWinPath}：无效`)).toBe(
+      "`<redacted-local-path>` 与 「<redacted-local-path>」 和 <redacted-local-path>：无效"
+    );
+    expect(redactLocalPathsForMcp(`可执行文件 ${progFilesWinPath} 不可访问`)).toBe(
+      "可执行文件 <redacted-local-path> 不可访问"
+    );
+    expect(redactLocalPathsForMcp(`[工具](${progFilesWinPath})`)).toBe("[工具](<redacted-local-path>)");
+    expect(redactLocalPathsForMcp(`「${cnRelPath}」`)).toBe(`「${cnRelPath}」`);
+    expect(sanitizer.sanitizeText(`\`${cnRelPath}\``)).toBe(`\`${cnRelPath}\``);
+
+    // P2-2: non-Markdown files inside shot directories do not trigger shotId extraction
+    expect(extractShotIdFromTrackedRelPath("03_分镜与镜头/场-001/镜头组-001/镜头-001/preview.png")).toBeUndefined();
+    expect(extractShotIdFromTrackedRelPath("03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md")).toBe("shot-001");
   });
 
   test("P1-10: buildContentTree 与 renderSceneGroupTable 对混合目录/平铺镜头按 shotSortKey 排序", async () => {

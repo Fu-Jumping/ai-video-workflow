@@ -1,10 +1,18 @@
-import path from "node:path";
 import { z } from "zod";
 
+import { explainIssue, type ExplainIssueOptions } from "../doctor.js";
+import { readProjectConfig } from "../project-config.js";
 import { pushReviewBatch } from "../review-queue.js";
 import type { Ide, VerificationIssue } from "../types.js";
 import { verifyProject } from "../verify.js";
-import { buildMcpContext, redactLocalPathsForMcp } from "./context.js";
+import {
+  buildMcpContext,
+  buildMcpLibtvContext,
+  createMcpPathSanitizer,
+  type McpShotContext,
+  type McpShotOverridesSummary
+} from "./context.js";
+import { buildMcpProjectSummary } from "./resources.js";
 
 export interface BuildMcpToolsOptions {
   projectRoot: string;
@@ -20,36 +28,125 @@ export interface McpToolDefinition {
   handler: (input?: Record<string, unknown>) => Promise<unknown>;
 }
 
+export interface McpShotListSummaryItem {
+  id: string;
+  sceneId?: string;
+  groupId: string;
+  title: string;
+  storyboardCount: number;
+  keyframeCount: number;
+  storyboardPath: string;
+  effectiveKeyframeSkipped?: boolean;
+  overrides?: McpShotOverridesSummary;
+}
+
+export interface McpListShotsResult {
+  total: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+  items: Array<McpShotListSummaryItem | McpShotContext>;
+}
+
+const listShotsInputSchema = {
+  sceneId: z.string().trim().optional().describe("Optional scene id filter such as scene-001."),
+  groupId: z.string().trim().optional().describe("Optional shot group id filter such as group-001."),
+  query: z.string().trim().optional().describe("Optional case-insensitive substring match against shot id or title."),
+  hasOverrides: z.boolean().optional().describe("Optional filter for shots with Desktop overrides or manual prompt locks."),
+  offset: z.number().int().min(0).optional().describe("Pagination offset (default 0)."),
+  limit: z.number().int().min(1).max(200).optional().describe("Page size (default 50, max 200)."),
+  detail: z.enum(["summary", "full"]).optional().describe("Item detail mode: 'summary' (default) or 'full'.")
+};
+
+const runProjectVerifyInputSchema = {
+  step: z.number().int().min(0).max(7).optional().describe("Optional step filter 0-7 to verify up to that step."),
+  strict: z.boolean().optional().describe("When true, ignore accepted deviations in deviations.yaml."),
+  includeAdvice: z.boolean().optional().describe("When true, attach doctor issue group and actionable advice to each issue.")
+};
+
 const reviewPushInputSchema = {
   title: z.string().trim().min(1, "title must not be blank").describe("Short review batch title summarizing the change."),
   summary: z.string().trim().min(1, "summary must not be blank").describe("Intent summary for the director."),
   groupNote: z.string().optional().describe("Optional group note for this batch.")
 };
 
+function toShotSummaryItem(shot: McpShotContext): McpShotListSummaryItem {
+  const storyboardCount = shot.storyboards ? shot.storyboards.length : 0;
+  const keyframeCount = shot.storyboards
+    ? shot.storyboards.reduce((sum, sb) => sum + sb.keyframes.length, 0)
+    : shot.sourcePaths.imagePrompts.length;
+  return {
+    id: shot.id,
+    ...(shot.sceneId ? { sceneId: shot.sceneId } : {}),
+    groupId: shot.groupId,
+    title: shot.title,
+    storyboardCount,
+    keyframeCount,
+    storyboardPath: shot.sourcePaths.storyboard,
+    ...(shot.effectiveKeyframeSkipped ? { effectiveKeyframeSkipped: shot.effectiveKeyframeSkipped } : {}),
+    ...(shot.overrides ? { overrides: shot.overrides } : {})
+  };
+}
+
 export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[] {
   const tools: McpToolDefinition[] = [
     {
       name: "get_project_summary",
-      description: "Return the read-only MCP project summary.",
+      description: "Return the lightweight read-only MCP project summary matching ai-video-workflow://project/summary.",
       readOnly: true,
-      handler: async () => buildMcpContext({ projectRoot: options.projectRoot, pack: options.pack })
+      handler: async () => {
+        const context = await buildMcpContext({ projectRoot: options.projectRoot, pack: options.pack });
+        return buildMcpProjectSummary(context);
+      }
     },
     {
       name: "get_libtv_status",
       description: "Return read-only LibTV execution status from .libtv/state.json.",
       readOnly: true,
-      handler: async () => {
-        const context = await buildMcpContext({ projectRoot: options.projectRoot, pack: options.pack });
-        return context.libtv;
-      }
+      handler: async () => buildMcpLibtvContext(options.projectRoot)
     },
     {
       name: "list_shots",
-      description: "Return shot ids, titles, and source path references.",
+      description: "List project shots with optional filtering, pagination, and summary/full detail views.",
       readOnly: true,
-      handler: async () => {
+      inputSchema: listShotsInputSchema,
+      handler: async (input): Promise<McpListShotsResult> => {
+        const parsed = z.object(listShotsInputSchema).parse(input ?? {});
         const context = await buildMcpContext({ projectRoot: options.projectRoot, pack: options.pack });
-        return context.shots;
+
+        const sceneFilter = parsed.sceneId?.toLowerCase();
+        const groupFilter = parsed.groupId?.toLowerCase();
+        const queryFilter = parsed.query?.toLowerCase();
+
+        const filtered = context.shots.filter((shot) => {
+          if (sceneFilter && shot.sceneId?.toLowerCase() !== sceneFilter) {
+            return false;
+          }
+          if (groupFilter && shot.groupId.toLowerCase() !== groupFilter) {
+            return false;
+          }
+          if (
+            queryFilter &&
+            !shot.id.toLowerCase().includes(queryFilter) &&
+            !shot.title.toLowerCase().includes(queryFilter)
+          ) {
+            return false;
+          }
+          if (parsed.hasOverrides !== undefined && Boolean(shot.overrides) !== parsed.hasOverrides) {
+            return false;
+          }
+          return true;
+        });
+
+        const total = filtered.length;
+        const offset = parsed.offset ?? 0;
+        const limit = parsed.limit ?? 50;
+        const detail = parsed.detail ?? "summary";
+        const page = filtered.slice(offset, offset + limit);
+        const hasMore = offset + page.length < total;
+        const items = detail === "full" ? page : page.map(toShotSummaryItem);
+
+        return { total, offset, limit, hasMore, items };
       }
     },
     {
@@ -73,43 +170,46 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
       name: "run_project_verify",
       description: "Run project verification and return issues without repairing files.",
       readOnly: true,
-      handler: async () => {
-        const result = await verifyProject({ projectRoot: options.projectRoot, ide: options.ide, pack: options.pack });
-        const resolvedRoot = path.resolve(options.projectRoot);
-        const normalizeCompare = (target: string): string =>
-          process.platform === "win32" ? target.toLowerCase() : target;
-        const rootVariants = [...new Set([resolvedRoot, resolvedRoot.replace(/\\/gu, "/")])].sort(
-          (left, right) => right.length - left.length
-        );
-        const replaceProjectRoot = (text: string): string => {
-          let next = text;
-          const flags = process.platform === "win32" ? "giu" : "gu";
-          for (const variant of rootVariants) {
-            const escaped = variant.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-            next = next.replace(new RegExp(escaped, flags), ".");
-          }
-          return next;
-        };
-        const sanitizeIssuePath = (issuePath: string | undefined): string | undefined => {
-          if (issuePath === undefined) return undefined;
-          if (path.isAbsolute(issuePath)) {
-            const resolvedIssuePath = path.resolve(issuePath);
-            const cmpRoot = normalizeCompare(resolvedRoot);
-            const cmpIssue = normalizeCompare(resolvedIssuePath);
-            if (cmpIssue === cmpRoot) return ".";
-            const cmpRel = path.relative(cmpRoot, cmpIssue);
-            if (cmpRel.length > 0 && cmpRel !== ".." && !cmpRel.startsWith(`..${path.sep}`) && !path.isAbsolute(cmpRel)) {
-              return path.relative(resolvedRoot, resolvedIssuePath).replace(/\\/gu, "/");
-            }
-            return redactLocalPathsForMcp(replaceProjectRoot(issuePath));
-          }
-          return redactLocalPathsForMcp(replaceProjectRoot(issuePath));
-        };
-        const sanitizeIssue = (issue: VerificationIssue): VerificationIssue => ({
-          ...issue,
-          ...(issue.path !== undefined ? { path: sanitizeIssuePath(issue.path) } : {}),
-          message: redactLocalPathsForMcp(replaceProjectRoot(issue.message))
+      inputSchema: runProjectVerifyInputSchema,
+      handler: async (input) => {
+        const parsed = z.object(runProjectVerifyInputSchema).parse(input ?? {});
+        const result = await verifyProject({
+          projectRoot: options.projectRoot,
+          ide: options.ide,
+          pack: options.pack,
+          ...(parsed.step !== undefined ? { step: parsed.step } : {}),
+          ...(parsed.strict !== undefined ? { strict: parsed.strict } : {})
         });
+        const sanitizer = createMcpPathSanitizer(options.projectRoot);
+        const includeAdvice = parsed.includeAdvice === true;
+        let explainOptions: ExplainIssueOptions | undefined;
+        if (includeAdvice) {
+          const { config } = await readProjectConfig(options.projectRoot);
+          if (config?.platforms?.video) {
+            explainOptions = {
+              defaultVideoPlatform: config.platforms.video.default,
+              ...(config.platforms.video.model ? { defaultVideoModel: config.platforms.video.model } : {})
+            };
+          }
+        }
+        const sanitizeIssue = (
+          issue: VerificationIssue
+        ): VerificationIssue & { group?: string; advice?: string[] } => {
+          const base: VerificationIssue = {
+            ...issue,
+            ...(issue.path !== undefined ? { path: sanitizer.sanitizePath(issue.path) } : {}),
+            message: sanitizer.sanitizeText(issue.message)
+          };
+          if (!includeAdvice) {
+            return base;
+          }
+          const explanation = explainIssue(base, explainOptions);
+          return {
+            ...base,
+            group: sanitizer.sanitizeText(explanation.group),
+            advice: explanation.advice.map((line) => sanitizer.sanitizeText(line))
+          };
+        };
         return {
           ...result,
           issues: result.issues.map(sanitizeIssue),
@@ -126,7 +226,7 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
       inputSchema: reviewPushInputSchema,
       handler: async (input) => {
         const parsed = z.object(reviewPushInputSchema).parse(input ?? {});
-        return pushReviewBatch({
+        const result = await pushReviewBatch({
           projectRoot: options.projectRoot,
           pack: options.pack,
           ide: options.ide,
@@ -134,6 +234,8 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
           summary: parsed.summary,
           ...(parsed.groupNote ? { groupNote: parsed.groupNote } : {})
         });
+        const sanitizer = createMcpPathSanitizer(options.projectRoot);
+        return sanitizer.sanitizeUnknownDeep(result);
       }
     }
   ];

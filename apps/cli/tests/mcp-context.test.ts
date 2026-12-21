@@ -1,10 +1,12 @@
 import fs from "fs-extra";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { assembleContentTree } from "../src/lib/content-assemble.js";
+import * as contentTreeModule from "../src/lib/content-tree.js";
 import { createProject } from "../src/lib/init.js";
-import { buildMcpContext } from "../src/lib/mcp/context.js";
+import { buildMcpContext, buildMcpLibtvContext } from "../src/lib/mcp/context.js";
 import { writeState } from "../src/lib/libtv/project-binding.js";
 import { syncProject } from "../src/lib/sync.js";
 
@@ -12,6 +14,7 @@ const tempRoots: string[] = [];
 const repoRoot = path.resolve(__dirname, "..", "..", "..");
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(tempRoots.splice(0).map((dir) => fs.remove(dir)));
 });
 
@@ -424,5 +427,267 @@ describe("MCP read-only context", () => {
     expect(context.libtv.summary?.videos.generated).toBe(1);
   });
 
+  test("D1: buildMcpContext scans content tree only once and buildMcpLibtvContext performs zero tree scans", async () => {
+    const projectRoot = await createChineseMcpProject();
+    const treeSpy = vi.spyOn(contentTreeModule, "buildContentTree");
+    const modeSpy = vi.spyOn(contentTreeModule, "resolveContentMode");
+
+    const context = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
+    expect(context.shots).toHaveLength(3);
+    expect(context.shots[0]?.sceneId).toBe("scene-001");
+    expect(treeSpy).toHaveBeenCalledTimes(1);
+    expect(modeSpy).toHaveBeenCalledTimes(1);
+
+    treeSpy.mockClear();
+    modeSpy.mockClear();
+    const libtv = await buildMcpLibtvContext(projectRoot);
+    expect(libtv.available).toBe(false);
+    expect(treeSpy).toHaveBeenCalledTimes(0);
+    expect(modeSpy).toHaveBeenCalledTimes(0);
+  });
+
+  test("D2: respects workflow.keyframe_mode skip (hybrid explicit keyframes preserved) and exposes lightweight shot-overrides summary without manualPrompt", async () => {
+    const projectRoot = await createChineseMcpProject();
+    const configPath = path.join(projectRoot, "project.config.yaml");
+    const existingCfg = await fs.readFile(configPath, "utf8");
+    await fs.writeFile(
+      configPath,
+      existingCfg.replace("  enhanced_flow:\n    enabled: true", "  enhanced_flow:\n    enabled: true\n  keyframe_mode: skip"),
+      "utf8"
+    );
+
+    // shot-001: placeholder keyframe without prompt -> filtered out under keyframe_mode: skip
+    // shot-002: explicit keyframe prompt -> kept even under keyframe_mode: skip (hybrid補帧)
+    const shot002SbPath = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-002", "分镜-01.md");
+    await fs.writeFile(
+      shot002SbPath,
+      [
+        "# 分镜-01：显式补帧",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **景别与视角**：特写。",
+        "",
+        "## 二、本段关键帧",
+        "",
+        "#### 关键帧 01",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：落笔",
+        "",
+        "```text",
+        "特写镜头，毛笔落在宣纸上。",
+        "```",
+        "",
+        "#### 关键帧 02",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：待删帧",
+        "",
+        "```text",
+        "待删关键帧提示词。",
+        "```"
+      ].join("\n"),
+      "utf8"
+    );
+
+    // Write desktop overrides with locked prompts, deleted keyframe, custom ref order, reset-to-auto, and skipKeyframes
+    const fakeSecretRef = ["C:", "Users", "secret", "ref.png"].join("\\");
+    await fs.outputFile(
+      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      JSON.stringify(
+        {
+          version: 1,
+          shots: {
+            "shot-001": {
+              video: {
+                syncMode: "auto",
+                manualPrompt: "STALE_AUTO_PROMPT_MUST_NOT_LEAK"
+              }
+            },
+            "shot-002": {
+              deletedKeyframeIds: ["keyframe-02"],
+              keyframes: [
+                {
+                  id: "keyframe-01",
+                  syncMode: "manual-locked",
+                  manualPrompt: "SECRET_LONG_KF_PROMPT_MUST_NOT_APPEAR"
+                },
+                {
+                  id: "keyframe-02",
+                  syncMode: "manual-locked",
+                  manualPrompt: "DELETED_KF_PROMPT"
+                }
+              ],
+              video: {
+                syncMode: "manual-locked",
+                manualPrompt: "SECRET_LONG_VIDEO_PROMPT_MUST_NOT_APPEAR",
+                referenceOrder: [{ id: "ref-1", path: fakeSecretRef }]
+              }
+            },
+            "shot-003": {
+              skipKeyframes: true
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    const context = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
+    const serialized = JSON.stringify(context);
+    expect(serialized).not.toContain("SECRET_LONG_KF_PROMPT_MUST_NOT_APPEAR");
+    expect(serialized).not.toContain("SECRET_LONG_VIDEO_PROMPT_MUST_NOT_APPEAR");
+    expect(serialized).not.toContain("STALE_AUTO_PROMPT_MUST_NOT_LEAK");
+    expect(serialized).not.toContain(fakeSecretRef);
+
+    const shot1 = context.shots.find((s) => s.id === "shot-001")!;
+    expect(shot1.sceneId).toBe("scene-001");
+    expect(shot1.storyboards?.[0]?.keyframes).toEqual([]);
+    expect(shot1.effectiveKeyframeSkipped).toBe(true);
+    expect(shot1.sourcePaths.imagePrompts).toEqual([]);
+    expect(shot1.sourcePaths.imagePrompt).toBe("");
+    expect(shot1.overrides).toBeUndefined();
+
+    const shot2 = context.shots.find((s) => s.id === "shot-002")!;
+    expect(shot2.storyboards?.[0]?.keyframes).toEqual(["keyframe-01"]);
+    expect(shot2.effectiveKeyframeSkipped).toBeUndefined();
+    expect(shot2.sourcePaths.imagePrompts).toEqual(["04_关键帧生成/00_图片发片提示词总单.md"]);
+    expect(shot2.overrides).toEqual({
+      deletedKeyframeIds: ["keyframe-02"],
+      lockedKeyframeIds: ["keyframe-01"],
+      videoPromptLocked: true,
+      videoSyncMode: "manual-locked",
+      hasCustomReferenceOrder: true
+    });
+
+    const shot3 = context.shots.find((s) => s.id === "shot-003")!;
+    expect(shot3.effectiveKeyframeSkipped).toBe(true);
+    expect(shot3.overrides).toEqual({ skipKeyframes: true });
+  });
+
+  test("P1-2: after assembleContentTree, enabling skipKeyframes / keyframe_mode skip / deletedKeyframeIds without re-assembling keeps imagePrompts consistent", async () => {
+    const projectRoot = await createChineseMcpProject();
+    // Write explicit prompts on shot-001 (1 kf) and shot-002 (2 kfs); leave shot-003 with placeholder keyframe (no prompt)
+    const shot001Sb = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
+    await fs.writeFile(
+      shot001Sb,
+      [
+        "# 分镜-01：镜头 001 第 1 段",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **景别与视角**：中景。",
+        "",
+        "## 二、关键帧",
+        "",
+        "#### 关键帧 01",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：起势",
+        "",
+        "```text",
+        "镜头 001 关键帧 01 提示词。",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    const shot002Sb = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-002", "分镜-01.md");
+    await fs.writeFile(
+      shot002Sb,
+      [
+        "# 分镜-01：镜头 002 第 1 段",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **景别与视角**：特写。",
+        "",
+        "## 二、关键帧",
+        "",
+        "#### 关键帧 01",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：落笔",
+        "",
+        "```text",
+        "镜头 002 关键帧 01 提示词。",
+        "```",
+        "",
+        "#### 关键帧 02",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：抬笔",
+        "",
+        "```text",
+        "镜头 002 关键帧 02 提示词。",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    // First assemble so 04_关键帧生成/00_图片发片提示词总单.md contains dispatch4 sections for all 3 shots
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    const beforeContext = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
+    expect(beforeContext.shots.find((s) => s.id === "shot-001")?.sourcePaths.imagePrompts).toEqual([
+      "04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01"
+    ]);
+    expect(beforeContext.shots.find((s) => s.id === "shot-002")?.sourcePaths.imagePrompts).toEqual([
+      "04_关键帧生成/00_图片发片提示词总单.md#shot-002-keyframe-01",
+      "04_关键帧生成/00_图片发片提示词总单.md#shot-002-keyframe-02"
+    ]);
+    expect(beforeContext.shots.find((s) => s.id === "shot-003")?.sourcePaths.imagePrompts).toEqual([
+      "04_关键帧生成/00_图片发片提示词总单.md#shot-003-keyframe-01"
+    ]);
+
+    // Now enable skipKeyframes on shot-001, delete keyframe-02 on shot-002, and set keyframe_mode: skip WITHOUT re-assembling
+    const configPath = path.join(projectRoot, "project.config.yaml");
+    const existingCfg = await fs.readFile(configPath, "utf8");
+    await fs.writeFile(
+      configPath,
+      existingCfg.replace("  enhanced_flow:\n    enabled: true", "  enhanced_flow:\n    enabled: true\n  keyframe_mode: skip"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      JSON.stringify(
+        {
+          version: 1,
+          shots: {
+            "shot-001": { skipKeyframes: true },
+            "shot-002": { deletedKeyframeIds: ["keyframe-02"] }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    const afterContext = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
+
+    const shot1 = afterContext.shots.find((s) => s.id === "shot-001")!;
+    expect(shot1.effectiveKeyframeSkipped).toBe(true);
+    expect(shot1.storyboards?.[0]?.keyframes).toEqual([]);
+    expect(shot1.sourcePaths.imagePrompts).toEqual([]);
+    expect(shot1.sourcePaths.imagePrompt).toBe("");
+
+    const shot3 = afterContext.shots.find((s) => s.id === "shot-003")!;
+    expect(shot3.effectiveKeyframeSkipped).toBe(true);
+    expect(shot3.storyboards?.[0]?.keyframes).toEqual([]);
+    expect(shot3.sourcePaths.imagePrompts).toEqual([]);
+    expect(shot3.sourcePaths.imagePrompt).toBe("");
+
+    const shot2 = afterContext.shots.find((s) => s.id === "shot-002")!;
+    expect(shot2.effectiveKeyframeSkipped).toBeUndefined();
+    expect(shot2.storyboards?.[0]?.keyframes).toEqual(["keyframe-01"]);
+    expect(shot2.sourcePaths.imagePrompts).toEqual([
+      "04_关键帧生成/00_图片发片提示词总单.md#shot-002-keyframe-01"
+    ]);
+    expect(shot2.sourcePaths.imagePrompt).toBe("04_关键帧生成/00_图片发片提示词总单.md#shot-002-keyframe-01");
+  });
 
 });

@@ -38,6 +38,7 @@ Resources 应该暴露稳定的、项目相对的上下文。建议资源包括�
 
 - `ai-video-workflow://project/summary`
 - `ai-video-workflow://project/config`
+- `ai-video-workflow://libtv/status`
 - `ai-video-workflow://pack/official-ai-video/overview`
 - `ai-video-workflow://workflow/step/0`
 - `ai-video-workflow://workflow/step/1`
@@ -75,25 +76,24 @@ Prompt 文案必须告诉智能体：
 - 把 `_views/obsidian/04_个人笔记/` 视为用户观察记录；它不能替代 Step 文件
 - 修改后运行验证
 
-内容修改边界：
+内容修改边界（D64 现行结构，`content.format_version: 1`）：
 
-- 故事和叙事帧修改回到 Step 3
-- 视觉提示词和一致性修改回到 Step 4
-- 运动和镜头行为修改回到 Step 5
-- 执行组织和落地信息回到 Step 6
-- 发布物料文案修改回到 Step 7
+- 角色、场景、道具与风格设定修改写入 `02_世界设定/<类别>/<对象名>/` 源文件，不要手改只读自动生成的 `02_世界设定/00_设定总表.md`
+- 故事、分镜、关键帧图片提示词与视频提示词正文均唯一写入 `03_分镜与镜头/` 镜头与分镜源文件，修改后运行 `ai-video-workflow content assemble --project <path>` 自动刷新 `02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md`
+- 严禁手改 3 份自动只读总单；严禁篡改 `.avw/shot-overrides.json`（桌面端手工锁定记录），修改 `03_分镜与镜头/` 后须留意 CLI/MCP 的锁定提示
+- 执行组织和落地信息回到 `06_执行计划/`（Step 6，`03_剪映后期剪辑清单.md` 由 `content assemble` 自动生成）
+- 发布物料文案修改回到 `07_发布物料/`（Step 7）
+- 仅历史旧格式项目（未声明 `content.format_version`）才分别编辑旧 Step 3 / Step 4 / Step 5 单文件
 
 ## Tools
 
 只读查询与诊断 tools：
 
-- `get_project_summary`
-- `get_libtv_status`
-- `list_shots`
-- `get_shot_context`
-- `run_project_verify`
-
-`run_project_verify` 可以调用现有 verifier 并返回 issues。它不能修复文件、同步 runtime mirror、导出 Obsidian vault，也不能触发生成平台。
+- `get_project_summary`：返回与 `ai-video-workflow://project/summary` 同构的轻量项目摘要（含 `workflow`、`shotCount`、`lockedShotCount`、`libtvSummary`、`steps`、`verificationCommands`、`editBoundaries`、`viewLayers`，不再倾倒全量 `shots[]` 与 `libtv` 明细数组）。
+- `get_libtv_status`：直接读取 `.libtv/state.json` 并执行路径脱敏，不触发全盘分镜扫描。
+- `list_shots`：返回统一分页信封 `{ total, offset, limit, hasMore, items }`，支持可选参数 `sceneId`、`groupId`、`query`、`hasOverrides`、`offset`（默认 `0`）、`limit`（默认 `50`，上限 `200`）与 `detail`（`"summary"` 默认精简视图或 `"full"` 完整视图）。
+- `get_shot_context`：按 `shotId` 返回单镜完整只读上下文（含 `sceneId`、`storyboards`、`effectiveKeyframeSkipped` 与 `.avw/shot-overrides.json` 轻量锁定摘要，不含大段 `manualPrompt` 正文）。
+- `run_project_verify`：调用现有 verifier 并返回经路径脱敏的校验结果；支持可选参数 `step`（`0..7`）、`strict` 与 `includeAdvice`（开启后附带 `doctor` 分组与修复建议）。它不能修复文件、同步 runtime mirror、导出 Obsidian vault，也不能触发生成平台。
 
 集中审核推送 tool（`readOnly: false`）：
 
@@ -172,6 +172,8 @@ mcp-server --project <project-path>
 server 只绑定一个项目路径。每个项目单独启动一个 server。
 
 ## 排障
+
+`mcp-server` 支持启动容错：即使 `project.config.yaml` 受损或部分步骤目录缺失，服务仍会完成 MCP 握手并暴露 8 个静态资源描述、6 个 Prompt 与 6 个 Tool（动态资源模板在配置修复前安全返回空列表），方便智能体直接调用 `run_project_verify`（可开启 `includeAdvice: true`）拿到精确原因并协助修复。
 
 如果客户端没有显示 resources、prompts 或 tools：
 

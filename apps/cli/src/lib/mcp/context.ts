@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import {
   CONTENT_ROOT_DIRECTORY,
   SETTING_OVERVIEW_REL_PATH,
@@ -5,14 +7,27 @@ import {
   STEP5_PROMPT_SHEET_REL_PATH,
   STEP6_FILES,
   STEP_DIR_BY_NUMBER,
-  activeWorkflowSteps
+  activeWorkflowSteps,
+  effectiveKeyframeMode
 } from "../constants.js";
-import { readShotOverridesForAssemble, type ShotOverridesForAssemble } from "../content-assemble.js";
-import { buildContentTree, resolveContentMode } from "../content-tree.js";
+import {
+  collectLockedPromptOverrides,
+  readShotOverridesForAssemble,
+  type LockedShotOverrideSummary,
+  type ShotOverridesForAssemble
+} from "../content-assemble.js";
+import { buildContentTree, resolveContentMode, type ContentTree } from "../content-tree.js";
 import { readState } from "../libtv/project-binding.js";
-import { readWorkflowProjectConfig } from "../project-root.js";
-import { buildShotGraph } from "../shot-graph.js";
-import type { ContentMode, ProjectConfig } from "../types.js";
+import type { LibTvState } from "../libtv/types.js";
+import { assertExistingDirectory, readWorkflowProjectConfig } from "../project-root.js";
+import {
+  assembleShotGraph,
+  buildContentTreeShotGraph,
+  listStepMarkdownFiles,
+  parseDispatchSheetSections,
+  type ShotGraph
+} from "../shot-graph.js";
+import type { ContentMode, KeyframeMode, ProjectConfig } from "../types.js";
 
 export interface BuildMcpContextOptions {
   projectRoot: string;
@@ -32,8 +47,19 @@ export interface McpStoryboardContext {
   keyframes: string[];
 }
 
+export interface McpShotOverridesSummary {
+  skipKeyframes?: boolean;
+  deletedKeyframeIds?: string[];
+  lockedKeyframeIds?: string[];
+  videoPromptLocked?: boolean;
+  videoSyncMode?: string;
+  hasCustomReferenceOrder?: boolean;
+}
+
 export interface McpShotContext {
   id: string;
+  /** 内容树模式下所属场身份（如 scene-001）；旧格式项目不出现。 */
+  sceneId?: string;
   groupId: string;
   title: string;
   sourcePaths: {
@@ -45,6 +71,16 @@ export interface McpShotContext {
   };
   /** 内容树模式下才有的分镜身份；旧格式项目不出现这个字段。 */
   storyboards?: McpStoryboardContext[];
+  /** 当项目 keyframe_mode=skip 且无有效关键帧，或桌面端 skipKeyframes=true 时为 true。 */
+  effectiveKeyframeSkipped?: boolean;
+  /** 仅当该镜头存在桌面端覆写或手工锁定时输出的轻量状态摘要（不含 manualPrompt 正文）。 */
+  overrides?: McpShotOverridesSummary;
+}
+
+export interface McpPathSanitizer {
+  sanitizeText: (value: string) => string;
+  sanitizePath: (value: string) => string;
+  sanitizeUnknownDeep: <T>(value: T) => T;
 }
 
 export interface McpWorkflowStepContext {
@@ -123,13 +159,124 @@ function titleFromMarkdown(content: string, fallback: string): string {
 }
 
 const MCP_LOCAL_PATH_PATTERN =
-  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|(?<![A-Za-z0-9_./-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/[^\s]+|(?<![A-Za-z0-9_./-])\/(?:[^/\s]+\/){2,}|(?:^|\s)\\\\)/iu;
+  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|(?<![A-Za-z0-9_./-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/[^\s]+|(?<![\p{L}\p{N}_./-])\/(?:[^/\s]+\/){2,}|(?:^|\s)\\\\)/iu;
 
 const MCP_LOCAL_PATH_SPAN_PATTERN =
-  /(?:(?<=["'])(?:[A-Za-z]:[\\/]|\\\\|file:\/\/|vscode:\/\/|\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/|\/(?:[^/\r\n"'<>|]+\/){2,})[^"'\r\n<>|]+|(?<![A-Za-z])[A-Za-z]:\\(?:[^\\/\s"'<>|:,;，。；]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'<>|:,;，。；]+){0,3}\\)*[^\s\\/"'<>|:,;，。；]+|(?<![A-Za-z])[A-Za-z]:\/(?:[^\\/\s"'<>|:,;，。；]+\/)*[^\s\\/"'<>|:,;，。；]+|(?:file|vscode):\/\/[^\s"'<>|]+|\\\\(?:[^\\/\s"'<>|:,;，。；]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'<>|:,;，。；]+){0,3}\\)+[^\s\\/"'<>|:,;，。；]+|(?<![A-Za-z0-9_./\]-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/(?:[^\\/\s"'<>|:,;，。；]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'<>|:,;，。；]+){0,3}\/)*[^\s\\/"'<>|:,;，。；]+|(?<![A-Za-z0-9_./\]-])\/(?:[^\\/\s"'<>|:,;，。；]+\/){2,}[^\s\\/"'<>|:,;，。；]*)/giu;
+  /(?:(?<=["'])(?:[A-Za-z]:[\\/]|\\\\|file:\/\/|vscode:\/\/|\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/|\/(?:[^/\r\n"'<>|]+\/){2,})[^"'\r\n<>|]+|(?<![A-Za-z])[A-Za-z]:\\(?:[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+){0,3}\\)*[^\s\\/"'`<>|:,;，。；：、）】」』》”’]+|(?<![A-Za-z])[A-Za-z]:\/(?:[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+){0,3}\/)*[^\s\\/"'`<>|:,;，。；：、）】」』》”’]+|(?:file|vscode):\/\/[^\s"'`<>|：、）】」』》”’]+|\\\\(?:[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+){0,3}\\)+[^\s\\/"'`<>|:,;，。；：、）】」』》”’]+|(?<![A-Za-z0-9_./\]-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/(?:[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+){0,3}\/)*[^\s\\/"'`<>|:,;，。；：、）】」』》”’]+|(?<![\p{L}\p{N}_./\]-])\/(?:[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+\/){2,}[^\s\\/"'`<>|:,;，。；：、）】」』》”’]*)/giu;
+
+function splitTrailingUnbalancedClosers(matched: string): { core: string; trailing: string } {
+  let end = matched.length;
+  while (end > 0) {
+    const ch = matched[end - 1];
+    if (ch !== ")" && ch !== "]") {
+      break;
+    }
+    const open = ch === ")" ? "(" : "[";
+    let balance = 0;
+    for (let i = 0; i < end; i += 1) {
+      if (matched[i] === open) balance += 1;
+      else if (matched[i] === ch) balance -= 1;
+    }
+    if (balance >= 0) {
+      break;
+    }
+    end -= 1;
+  }
+  return {
+    core: matched.slice(0, end),
+    trailing: matched.slice(end)
+  };
+}
 
 export function redactLocalPathsForMcp(value: string): string {
-  return value.replace(MCP_LOCAL_PATH_SPAN_PATTERN, "<redacted-local-path>");
+  return value.replace(MCP_LOCAL_PATH_SPAN_PATTERN, (matched) => {
+    const { trailing } = splitTrailingUnbalancedClosers(matched);
+    return `<redacted-local-path>${trailing}`;
+  });
+}
+
+export function createMcpPathSanitizer(projectRoot: string): McpPathSanitizer {
+  const resolvedRoot = path.resolve(projectRoot);
+  const normalizeCompare = (target: string): string =>
+    process.platform === "win32" ? target.toLowerCase() : target;
+  const trimmedRoot = resolvedRoot.replace(/[\\/]+$/u, "");
+  const isBareFsRoot = trimmedRoot.length === 0 || /^[A-Za-z]:$/u.test(trimmedRoot);
+  const rootVariants = isBareFsRoot
+    ? []
+    : [...new Set([trimmedRoot, trimmedRoot.replace(/\\/gu, "/")])].sort(
+        (left, right) => right.length - left.length
+      );
+  const rootPatterns = rootVariants.map((variant) => {
+    const escaped = variant.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    const flags = process.platform === "win32" ? "giu" : "gu";
+    return new RegExp(`${escaped}(?=$|[\\\\/\\s"'\`<>|:,;，。；：、)）\\]】」』》”’])`, flags);
+  });
+
+  const replaceProjectRoot = (text: string): string => {
+    let next = text;
+    for (const pattern of rootPatterns) {
+      next = next.replace(pattern, ".");
+    }
+    return next;
+  };
+
+  const sanitizeText = (value: string): string => redactLocalPathsForMcp(replaceProjectRoot(value));
+
+  const sanitizePath = (value: string): string => {
+    if (path.isAbsolute(value) && !value.includes("\n") && !value.includes("\r")) {
+      const resolvedValue = path.resolve(value);
+      const cmpRoot = normalizeCompare(resolvedRoot);
+      const cmpValue = normalizeCompare(resolvedValue);
+      if (cmpValue === cmpRoot) {
+        return ".";
+      }
+      const cmpRel = path.relative(cmpRoot, cmpValue);
+      if (cmpRel.length > 0 && cmpRel !== ".." && !cmpRel.startsWith(`..${path.sep}`) && !path.isAbsolute(cmpRel)) {
+        return sanitizeText(path.relative(resolvedRoot, resolvedValue).replace(/\\/gu, "/"));
+      }
+    }
+    return sanitizeText(value);
+  };
+
+  const sanitizeDeep = (value: unknown, ancestors: WeakSet<object>): unknown => {
+    if (typeof value === "string") {
+      if (path.isAbsolute(value) && !value.includes("\n") && !value.includes("\r")) {
+        return sanitizePath(value);
+      }
+      return sanitizeText(value);
+    }
+    if (Array.isArray(value)) {
+      if (ancestors.has(value)) return [];
+      ancestors.add(value);
+      try {
+        return value.map((item) => sanitizeDeep(item, ancestors));
+      } finally {
+        ancestors.delete(value);
+      }
+    }
+    if (value !== null && typeof value === "object") {
+      if (ancestors.has(value)) return {};
+      ancestors.add(value);
+      try {
+        const out: Record<string, unknown> = {};
+        for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+          if (entry !== undefined) {
+            out[key] = sanitizeDeep(entry, ancestors);
+          }
+        }
+        return out;
+      } finally {
+        ancestors.delete(value);
+      }
+    }
+    return value;
+  };
+
+  return {
+    sanitizeText,
+    sanitizePath,
+    sanitizeUnknownDeep: <T>(value: T): T => sanitizeDeep(value, new WeakSet<object>()) as T
+  };
 }
 
 function sanitizeConfigValueForMcp(value: unknown): unknown {
@@ -155,91 +302,118 @@ async function assertValidProjectShape(projectRoot: string): Promise<ProjectConf
   return readWorkflowProjectConfig(projectRoot);
 }
 
+interface ContentTreeShotMeta {
+  sceneId: string;
+  storyboards?: McpStoryboardContext[];
+  skipKeyframes: boolean;
+  deletedKeyframeIds: ReadonlySet<string>;
+  overrides?: McpShotOverridesSummary;
+}
+
 /**
- * 内容树模式下的分镜身份：一个镜头下可能有 1—6 个分镜。
+ * 从已构建的 ContentTree 一次性提取每个镜头的场编号、分镜身份、关键帧过滤结果与轻量覆写摘要。
  */
-async function readStoryboardsByShot(
-  projectRoot: string,
-  overrides: ShotOverridesForAssemble | null
-): Promise<Map<string, McpStoryboardContext[]>> {
-  const resolution = await resolveContentMode(projectRoot);
-  if (!resolution.supported || resolution.mode !== "content-tree" || !resolution.contentRootExists) {
-    return new Map();
-  }
-  const tree = await buildContentTree(projectRoot);
-  const byShot = new Map<string, McpStoryboardContext[]>();
+function buildStoryboardsByShotFromTree(
+  tree: ContentTree,
+  overrides: ShotOverridesForAssemble | null,
+  keyframeMode: KeyframeMode,
+  sanitizer: McpPathSanitizer
+): Map<string, ContentTreeShotMeta> {
+  const lockedSummaryByShot = new Map<string, LockedShotOverrideSummary>(
+    collectLockedPromptOverrides(overrides, {
+      existingShotIds: new Set(tree.shots.map((shot) => shot.shotId)),
+      includeSkipSummary: true
+    }).map((entry) => [entry.shotId, entry])
+  );
+
+  const byShot = new Map<string, ContentTreeShotMeta>();
   for (const shot of tree.shots) {
-    if (shot.storyboards.length === 0) {
-      continue;
-    }
     const shotOverride = overrides?.shots?.[shot.shotId];
+    const lockedSummary = lockedSummaryByShot.get(shot.shotId);
     const skipKeyframes = shotOverride?.skipKeyframes === true;
-    const deletedIds = new Set(shotOverride?.deletedKeyframeIds ?? []);
-    byShot.set(
-      shot.shotId,
-      shot.storyboards.map((storyboard) => ({
-        id: storyboard.document.storyboardId,
-        title: storyboard.document.displayName?.trim() || storyboard.document.storyboardId,
-        sourcePath: storyboard.relPath,
-        number: storyboard.document.storyboardNumber,
-        keyframes: skipKeyframes
-          ? []
-          : storyboard.document.keyframes
-              .filter((keyframe) => !deletedIds.has(keyframe.id))
-              .map((keyframe) => keyframe.id)
-      }))
+    const deletedIds = new Set(
+      (shotOverride?.deletedKeyframeIds ?? [])
+        .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+        .map((id) => id.trim())
     );
+
+    const storyboards: McpStoryboardContext[] | undefined =
+      shot.storyboards.length === 0
+        ? undefined
+        : shot.storyboards.map((storyboard) => ({
+            id: storyboard.document.storyboardId,
+            title: sanitizer.sanitizeText(storyboard.document.displayName?.trim() || storyboard.document.storyboardId),
+            sourcePath: storyboard.relPath,
+            number: storyboard.document.storyboardNumber,
+            keyframes: skipKeyframes
+              ? []
+              : storyboard.document.keyframes
+                  .filter((keyframe) => {
+                    if (deletedIds.has(keyframe.id)) return false;
+                    if (keyframeMode === "skip") {
+                      const hasPrompt = Boolean(keyframe.prompt?.trim()) || Boolean(keyframe.copyablePrompt?.trim());
+                      if (!hasPrompt) return false;
+                    }
+                    return true;
+                  })
+                  .map((keyframe) => keyframe.id)
+          }));
+
+    const deletedKeyframeIds = [...deletedIds].sort().map((id) => sanitizer.sanitizeText(id));
+    const lockedKeyframeIds = (lockedSummary?.lockedKeyframeIds ?? []).map((id) => sanitizer.sanitizeText(id));
+    const videoPromptLocked = lockedSummary?.videoPromptLocked === true;
+    const rawVideoSyncMode =
+      typeof shotOverride?.video?.syncMode === "string" ? shotOverride.video.syncMode.trim() : "";
+    const videoSyncMode = rawVideoSyncMode.length > 0 ? sanitizer.sanitizeText(rawVideoSyncMode) : undefined;
+    const hasCustomVideoRefOrder =
+      Array.isArray(shotOverride?.video?.referenceOrder) && shotOverride.video.referenceOrder.length > 0;
+    const hasCustomKeyframeRefOrder =
+      !skipKeyframes &&
+      Array.isArray(shotOverride?.keyframes) &&
+      shotOverride.keyframes.some(
+        (kf) =>
+          kf &&
+          typeof kf === "object" &&
+          typeof kf.id === "string" &&
+          !deletedIds.has(kf.id.trim()) &&
+          Array.isArray(kf.referenceOrder) &&
+          kf.referenceOrder.length > 0
+      );
+    const hasCustomReferenceOrder = hasCustomVideoRefOrder || hasCustomKeyframeRefOrder;
+    const hasNonAutoVideoSyncMode = Boolean(videoSyncMode && videoSyncMode !== "auto");
+
+    const hasAnyOverride =
+      skipKeyframes ||
+      deletedKeyframeIds.length > 0 ||
+      lockedKeyframeIds.length > 0 ||
+      videoPromptLocked ||
+      hasNonAutoVideoSyncMode ||
+      hasCustomReferenceOrder;
+
+    let overridesSummary: McpShotOverridesSummary | undefined;
+    if (hasAnyOverride) {
+      overridesSummary = {};
+      if (skipKeyframes) overridesSummary.skipKeyframes = true;
+      if (deletedKeyframeIds.length > 0) overridesSummary.deletedKeyframeIds = deletedKeyframeIds;
+      if (lockedKeyframeIds.length > 0) overridesSummary.lockedKeyframeIds = lockedKeyframeIds;
+      if (videoPromptLocked) overridesSummary.videoPromptLocked = true;
+      if (videoSyncMode) overridesSummary.videoSyncMode = videoSyncMode;
+      if (hasCustomReferenceOrder) overridesSummary.hasCustomReferenceOrder = true;
+    }
+
+    byShot.set(shot.shotId, {
+      sceneId: shot.sceneId,
+      ...(storyboards ? { storyboards } : {}),
+      skipKeyframes,
+      deletedKeyframeIds: deletedIds,
+      ...(overridesSummary ? { overrides: overridesSummary } : {})
+    });
   }
   return byShot;
 }
 
-export async function buildMcpContext(options: BuildMcpContextOptions): Promise<McpProjectContext> {
-  const config = await assertValidProjectShape(options.projectRoot);
-  const workflowSteps: McpWorkflowStepContext[] = activeWorkflowSteps(config).map((step) => ({
-    step: step.step,
-    label: step.label,
-    directory: step.directory
-  }));
-
-  const contentResolution = await resolveContentMode(options.projectRoot);
-  const isContentTree = contentResolution.supported && contentResolution.mode === "content-tree";
-  const graph = await buildShotGraph(options.projectRoot);
-  const overrides = isContentTree ? await readShotOverridesForAssemble(options.projectRoot) : null;
-  const storyboardsByShot = await readStoryboardsByShot(options.projectRoot, overrides);
-  const shots: McpShotContext[] = graph.shots
-    .filter((shot) => shot.storyboard)
-    .map((shot) => {
-      const storyboards = storyboardsByShot.get(shot.id);
-      const hasActiveKeyframes = storyboards
-        ? storyboards.some((sb) => sb.keyframes.length > 0)
-        : false;
-      const legacyImagePrompts = shot.imagePrompts.map((file) => file.relPath);
-      const imagePrompts = legacyImagePrompts.length > 0
-        ? legacyImagePrompts
-        : isContentTree && hasActiveKeyframes
-          ? [STEP4_PROMPT_SHEET_REL_PATH]
-          : [];
-      const videoPrompt = shot.videoPrompt?.relPath ?? (isContentTree ? STEP5_PROMPT_SHEET_REL_PATH : "");
-      const context: McpShotContext = {
-        id: shot.id,
-        groupId: shot.groupId ?? "ungrouped",
-        title: titleFromMarkdown(shot.storyboard?.content ?? "", shot.id),
-        sourcePaths: {
-          storyboard: shot.storyboard?.relPath ?? "",
-          imagePrompt: imagePrompts[0] ?? "",
-          imagePrompts,
-          videoPrompt,
-          executionPlan: STEP6_FILES.map((file) => `${step6Dir}/${file}`)
-        }
-      };
-      if (storyboards) {
-        context.storyboards = storyboards;
-      }
-      return context;
-    });
-
-  const libtvState = await readState(options.projectRoot);
-  const libtv: McpLibtvContext = {
+function mapLibtvStateForMcp(libtvState: LibTvState | null, sanitizer: McpPathSanitizer): McpLibtvContext {
+  return {
     available: Boolean(libtvState),
     projectUuid: libtvState?.projectUuid,
     anchors: (libtvState?.anchors ?? []).map((anchor) => ({
@@ -258,7 +432,7 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
       refineRounds: item.refineRounds?.length ?? 0,
       taskId: item.taskId,
       progressPercent: item.progressPercent,
-      generationError: item.generationError === undefined ? undefined : redactLocalPathsForMcp(item.generationError),
+      generationError: item.generationError === undefined ? undefined : sanitizer.sanitizeText(item.generationError),
       attempts: item.attempts
     })),
     videos: (libtvState?.videos ?? []).map((item) => ({
@@ -267,25 +441,157 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
       nodeId: item.nodeId,
       taskId: item.taskId,
       progressPercent: item.progressPercent,
-      generationError: item.generationError === undefined ? undefined : redactLocalPathsForMcp(item.generationError),
+      generationError: item.generationError === undefined ? undefined : sanitizer.sanitizeText(item.generationError),
       attempts: item.attempts
     })),
-    summary: libtvState ? {
-      keyframes: {
-        total: libtvState.keyframes.length,
-        approved: libtvState.keyframes.filter((item) => item.status === "approved" || item.status === "final_approved").length,
-        pending: libtvState.keyframes.filter((item) => item.status === "pending-approval" || item.status === "queued").length,
-        failed: libtvState.keyframes.filter((item) => item.status === "failed").length,
-        generating: libtvState.keyframes.filter((item) => item.status === "generating").length
-      },
-      videos: {
-        total: libtvState.videos.length,
-        generated: libtvState.videos.filter((item) => item.status === "generated").length,
-        failed: libtvState.videos.filter((item) => item.status === "failed").length,
-        generating: libtvState.videos.filter((item) => item.status === "generating").length
-      }
-    } : undefined
+    summary: libtvState
+      ? {
+          keyframes: {
+            total: libtvState.keyframes.length,
+            approved: libtvState.keyframes.filter((item) => item.status === "approved" || item.status === "final_approved").length,
+            pending: libtvState.keyframes.filter((item) => item.status === "pending-approval" || item.status === "queued").length,
+            failed: libtvState.keyframes.filter((item) => item.status === "failed").length,
+            generating: libtvState.keyframes.filter((item) => item.status === "generating").length
+          },
+          videos: {
+            total: libtvState.videos.length,
+            generated: libtvState.videos.filter((item) => item.status === "generated").length,
+            failed: libtvState.videos.filter((item) => item.status === "failed").length,
+            generating: libtvState.videos.filter((item) => item.status === "generating").length
+          }
+        }
+      : undefined
   };
+}
+
+/**
+ * 轻量读取 LibTV 执行状态（只校验项目目录并读 `.libtv/state.json` + 脱敏，不扫描分镜内容树）。
+ */
+export async function buildMcpLibtvContext(projectRoot: string): Promise<McpLibtvContext> {
+  await assertExistingDirectory(projectRoot, "Project root");
+  const sanitizer = createMcpPathSanitizer(projectRoot);
+  const libtvState = await readState(projectRoot);
+  return mapLibtvStateForMcp(libtvState, sanitizer);
+}
+
+export async function buildMcpContext(options: BuildMcpContextOptions): Promise<McpProjectContext> {
+  const config = await assertValidProjectShape(options.projectRoot);
+  const sanitizer = createMcpPathSanitizer(options.projectRoot);
+  const keyframeMode = effectiveKeyframeMode(config);
+  const workflowSteps: McpWorkflowStepContext[] = activeWorkflowSteps(config).map((step) => ({
+    step: step.step,
+    label: step.label,
+    directory: step.directory
+  }));
+
+  const contentResolution = await resolveContentMode(options.projectRoot);
+  const isContentTree = contentResolution.supported && contentResolution.mode === "content-tree";
+
+  let graph: ShotGraph;
+  let tree: ContentTree | null = null;
+  let overrides: ShotOverridesForAssemble | null = null;
+
+  if (!contentResolution.supported) {
+    graph = buildContentTreeShotGraph(options.projectRoot, { shots: [], groups: [] }, []);
+  } else if (contentResolution.mode === "content-tree") {
+    if (!contentResolution.contentRootExists) {
+      graph = buildContentTreeShotGraph(options.projectRoot, { shots: [], groups: [] }, []);
+    } else {
+      const [builtTree, dispatch4, dispatch5, loadedOverrides] = await Promise.all([
+        buildContentTree(options.projectRoot),
+        parseDispatchSheetSections(options.projectRoot, 4),
+        parseDispatchSheetSections(options.projectRoot, 5),
+        readShotOverridesForAssemble(options.projectRoot)
+      ]);
+      tree = builtTree;
+      overrides = loadedOverrides;
+      graph = buildContentTreeShotGraph(options.projectRoot, tree, [...dispatch4, ...dispatch5]);
+    }
+  } else {
+    const stepFiles = await Promise.all(
+      ([3, 4, 5] as const).map((step) => listStepMarkdownFiles(options.projectRoot, step))
+    );
+    graph = assembleShotGraph(stepFiles.flat());
+  }
+
+  const shotMetaByShot = tree
+    ? buildStoryboardsByShotFromTree(tree, overrides, keyframeMode, sanitizer)
+    : new Map<string, ContentTreeShotMeta>();
+
+  const shots: McpShotContext[] = graph.shots
+    .filter((shot) => shot.storyboard)
+    .map((shot) => {
+      const meta = shotMetaByShot.get(shot.id);
+      const storyboards = meta?.storyboards;
+      const hasActiveKeyframes = storyboards
+        ? storyboards.some((sb) => sb.keyframes.length > 0)
+        : false;
+      const activeKeyframeIds = storyboards
+        ? new Set(storyboards.flatMap((sb) => sb.keyframes))
+        : undefined;
+      const deletedKeyframeIds = meta?.deletedKeyframeIds;
+      const filteredShotImagePrompts = isContentTree
+        ? shot.imagePrompts.filter((file) => {
+            if (deletedKeyframeIds && deletedKeyframeIds.size > 0) {
+              if (file.keyframeId && deletedKeyframeIds.has(file.keyframeId)) {
+                return false;
+              }
+              const hashIndex = file.relPath.indexOf("#");
+              if (hashIndex !== -1) {
+                const anchor = file.relPath.slice(hashIndex + 1);
+                for (const deletedId of deletedKeyframeIds) {
+                  if (anchor === `${shot.id}-${deletedId}` || anchor === deletedId) {
+                    return false;
+                  }
+                }
+              }
+            }
+            if (keyframeMode === "skip" && activeKeyframeIds && file.keyframeId && !activeKeyframeIds.has(file.keyframeId)) {
+              return false;
+            }
+            return true;
+          })
+        : shot.imagePrompts;
+      const legacyImagePrompts = filteredShotImagePrompts.map((file) => file.relPath);
+      const effectiveKeyframeSkipped = isContentTree
+        ? meta?.skipKeyframes === true || (keyframeMode === "skip" && !hasActiveKeyframes)
+        : keyframeMode === "skip" && legacyImagePrompts.length === 0;
+      const imagePrompts =
+        isContentTree && effectiveKeyframeSkipped
+          ? []
+          : legacyImagePrompts.length > 0
+            ? legacyImagePrompts
+            : isContentTree && hasActiveKeyframes
+              ? [STEP4_PROMPT_SHEET_REL_PATH]
+              : [];
+      const videoPrompt = shot.videoPrompt?.relPath ?? (isContentTree ? STEP5_PROMPT_SHEET_REL_PATH : "");
+      const context: McpShotContext = {
+        id: shot.id,
+        ...(meta?.sceneId ? { sceneId: meta.sceneId } : {}),
+        groupId: shot.groupId ?? "ungrouped",
+        title: sanitizer.sanitizeText(titleFromMarkdown(shot.storyboard?.content ?? "", shot.id)),
+        sourcePaths: {
+          storyboard: shot.storyboard?.relPath ?? "",
+          imagePrompt: imagePrompts[0] ?? "",
+          imagePrompts,
+          videoPrompt,
+          executionPlan: STEP6_FILES.map((file) => `${step6Dir}/${file}`)
+        }
+      };
+      if (storyboards) {
+        context.storyboards = storyboards;
+      }
+      if (effectiveKeyframeSkipped) {
+        context.effectiveKeyframeSkipped = true;
+      }
+      if (meta?.overrides) {
+        context.overrides = meta.overrides;
+      }
+      return context;
+    });
+
+  const libtvState = await readState(options.projectRoot);
+  const libtv = mapLibtvStateForMcp(libtvState, sanitizer);
 
   const sanitizedConfig = sanitizeConfigValueForMcp(config) as ProjectConfig;
 
