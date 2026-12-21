@@ -4,6 +4,8 @@ import path from "node:path";
 import { extractEntityRefs } from "ai-video-workflow/lib/reference-assets";
 import {
   acceptReviewFiles,
+  applyPartialReviewFile,
+  assessExternalReviewFilePartialCapability,
   AVW_REVIEW_ANNOTATIONS_REL_PATH,
   createReviewAnnotation,
   detectUnpushedChanges,
@@ -20,10 +22,14 @@ import {
   UNPUSHED_BATCH_ID,
   updateReviewAnnotationStatus,
   type AcceptReviewFilesResult,
+  type ApplyPartialReviewFileInput,
+  type ApplyPartialReviewFileResult,
   type DismissReviewFilesResult,
   type ExternalReviewBatch,
   type ExternalReviewFieldDiff,
   type ExternalReviewFileEntry,
+  type ExternalReviewPartialDetail,
+  type FilePartialCapability,
   type ReviewAnnotationRecord,
   type ReviewAnnotationStatus,
   type ReviewFileDriftDetail,
@@ -46,10 +52,14 @@ import { notOpenError, type ProjectSession } from "./session.js";
 
 export type {
   AcceptReviewFilesResult,
+  ApplyPartialReviewFileInput,
+  ApplyPartialReviewFileResult,
   DismissReviewFilesResult,
   ExternalReviewBatch,
   ExternalReviewFieldDiff,
   ExternalReviewFileEntry,
+  ExternalReviewPartialDetail,
+  FilePartialCapability,
   ReviewAnnotationRecord,
   ReviewAnnotationStatus,
   ReviewFileDriftDetail,
@@ -75,11 +85,14 @@ export function externalReviewErrorHttpStatus(code: string): number {
     case "review-batch-required":
     case "review-batch-not-found":
     case "review-file-not-in-batch":
+    case "review-partial-invalid-selection":
       return 400;
     case "review-file-drifted":
     case "review-file-already-resolved":
     case "review-baseline-missing":
     case "review-snapshot-missing":
+    case "review-partial-merge-conflict":
+    case "review-partial-not-capable":
       return 409;
     default:
       return 200;
@@ -93,7 +106,15 @@ export interface ResolvedAnnotationSummary {
   instruction: string;
 }
 
-export type ExternalReviewBatchView = ExternalReviewBatch & {
+export type ExternalReviewFileView = ExternalReviewFileEntry & {
+  partialCapable?: boolean;
+  partialBlockedReason?: string;
+  editableFieldKeys?: string[];
+  autoBlockFieldKeys?: string[];
+};
+
+export type ExternalReviewBatchView = Omit<ExternalReviewBatch, "files"> & {
+  files: ExternalReviewFileView[];
   resolvedAnnotations?: ResolvedAnnotationSummary[];
 };
 
@@ -357,7 +378,7 @@ export async function listExternalReviewQueue(
     }
   }
 
-  const enrichBatch = (batch: ExternalReviewBatch): ExternalReviewBatchView => {
+  const enrichBatchMeta = (batch: ExternalReviewBatch): ExternalReviewBatchView => {
     if (!annotationsById || !batch.resolvedAnnotationIds || batch.resolvedAnnotationIds.length === 0) {
       return batch;
     }
@@ -375,10 +396,41 @@ export async function listExternalReviewQueue(
     return summaries.length > 0 ? { ...batch, resolvedAnnotations: summaries } : batch;
   };
 
-  const enrichedBatches = batches.map(enrichBatch);
-  const pendingPushed = enrichedBatches.filter((b) => b.status === "pending");
+  // 为所有待审文件只读附加字段级局部保留能力（零写盘、零加锁）
+  const enrichPendingBatch = async (batch: ExternalReviewBatchView): Promise<ExternalReviewBatchView> => {
+    const enrichedFiles: ExternalReviewFileView[] = await Promise.all(
+      batch.files.map(async (file): Promise<ExternalReviewFileView> => {
+        if (file.resolution !== undefined) {
+          return file;
+        }
+        try {
+          const cap = await assessExternalReviewFilePartialCapability(projectRoot, file);
+          return {
+            ...file,
+            partialCapable: cap.partialCapable,
+            ...(cap.partialBlockedReason ? { partialBlockedReason: cap.partialBlockedReason } : {}),
+            editableFieldKeys: cap.editableFieldKeys,
+            autoBlockFieldKeys: cap.autoBlockFieldKeys,
+          };
+        } catch {
+          return {
+            ...file,
+            partialCapable: false,
+            partialBlockedReason: "暂无法解析该文稿字段结构，请直接整份保留或撤销。",
+            editableFieldKeys: [],
+            autoBlockFieldKeys: [],
+          };
+        }
+      }),
+    );
+    return { ...batch, files: enrichedFiles };
+  };
+
+  const enrichedBatches = batches.map(enrichBatchMeta);
+  const pendingPushedRaw = enrichedBatches.filter((b) => b.status === "pending");
   const resolvedBatches = enrichedBatches.filter((b) => b.status === "resolved");
-  const pendingBatches = unpushed ? [...pendingPushed, unpushed] : pendingPushed;
+  const pendingRaw = unpushed ? [...pendingPushedRaw, unpushed] : pendingPushedRaw;
+  const pendingBatches = await Promise.all(pendingRaw.map(enrichPendingBatch));
   return {
     derivedAt: new Date().toISOString(),
     pendingBatches,
@@ -469,6 +521,54 @@ export async function revertExternalReviewItems(
       };
     }
   });
+
+  if (outcome.ok) {
+    await session.refreshProject().catch(() => undefined);
+  }
+  return outcome;
+}
+
+export async function applyPartialExternalReview(
+  session: ProjectSession,
+  input: ApplyPartialReviewFileInput,
+): Promise<ExternalReviewActionResult<ApplyPartialReviewFileResult>> {
+  const source = session.dataSource;
+  if (source === null) {
+    return notOpenError();
+  }
+  const projectRoot = source.snapshot.projectRoot;
+  const outcome = await withProjectWriteLock(
+    projectRoot,
+    async (): Promise<ExternalReviewActionResult<ApplyPartialReviewFileResult>> => {
+      const checked = await safeResolveProjectPath(projectRoot, input.relPath);
+      if (!checked.ok) {
+        return { ok: false, error: { code: "path-refused", message: checked.reason } };
+      }
+      try {
+        const data = await applyPartialReviewFile(projectRoot, input);
+        invalidateExternalReviewCache(projectRoot);
+        return { ok: true, data };
+      } catch (error: unknown) {
+        if (isReviewQueueError(error)) {
+          return {
+            ok: false,
+            error: {
+              code: error.code,
+              message: error.message,
+              ...(error.details?.driftedFiles ? { driftedFiles: error.details.driftedFiles } : {}),
+            },
+          };
+        }
+        return {
+          ok: false,
+          error: {
+            code: "external-review-partial-failed",
+            message: error instanceof Error ? error.message : String(error),
+          },
+        };
+      }
+    },
+  );
 
   if (outcome.ok) {
     await session.refreshProject().catch(() => undefined);

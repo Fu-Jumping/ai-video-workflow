@@ -841,7 +841,7 @@ export function ReviewPage() {
 
   const handleExternalUpdated = useCallback(
     (
-      action: "kept" | "reverted" | "dismissed" | "annotated",
+      action: "kept" | "reverted" | "dismissed" | "annotated" | "partially-kept",
       info?: {
         batchId: string;
         batchResolved: boolean;

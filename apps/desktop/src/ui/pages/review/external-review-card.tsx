@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Archive, Check, CheckCircle2, ClipboardCopy, Eye, MessageSquarePlus, RotateCcw } from "lucide-react";
+import { AlertTriangle, Archive, Check, CheckCircle2, CheckSquare, ClipboardCopy, Eye, MessageSquarePlus, RotateCcw } from "lucide-react";
 
 import { ApiError } from "../../lib/api-client.js";
 import { isImeComposing } from "../../lib/keyboard-guards.js";
@@ -10,13 +10,15 @@ import {
   reviewPeekClient,
   sanitizeForCreatorView,
   type ExternalReviewBatchView,
+  type ExternalReviewFieldDiff,
   type ExternalReviewFileEntry,
+  type ExternalReviewFileView,
   type RevisionAnnotationItem,
 } from "../../lib/review-peek-client.js";
 import { getOpenSummary } from "../../lib/session-store.js";
 import { useWriteMode } from "../../lib/shell-status.js";
 import { shortTime } from "../../lib/task-format.js";
-import { FieldDiffView, isTechnicalFingerprintLabel } from "./field-diff.js";
+import { FieldDiffView, isTechnicalFingerprintLabel, type FieldDiffItemMeta } from "./field-diff.js";
 
 export interface ExternalToolbarState {
   busy: boolean;
@@ -31,7 +33,7 @@ export interface ExternalReviewCardProps {
   onToolbarState?: (state: ExternalToolbarState) => void;
   onPeekTarget?: (targetKey: string, batchId?: string) => void;
   onBatchUpdated?: (
-    action: "kept" | "reverted" | "dismissed" | "annotated",
+    action: "kept" | "reverted" | "dismissed" | "annotated" | "partially-kept",
     info?: {
       batchId: string;
       batchResolved: boolean;
@@ -137,6 +139,28 @@ function formatExternalReviewActionError(
         message: err.message || "请刷新队列查看最新状态",
       };
     }
+    if (err.code === "review-partial-merge-conflict") {
+      return {
+        code: err.code,
+        ...(relPaths && relPaths.length > 0 ? { relPaths } : {}),
+        title: "字段局部合并存在冲突",
+        message: err.message || "本次勾选未通过安全一致性校验，已中止写盘且未改动原文件，请改用整份保留或撤销",
+      };
+    }
+    if (err.code === "review-partial-not-capable") {
+      return {
+        code: err.code,
+        title: "当前文稿不支持按字段局部保留",
+        message: err.message || "请直接对该文稿执行整份保留或撤销",
+      };
+    }
+    if (err.code === "review-partial-invalid-selection") {
+      return {
+        code: err.code,
+        title: "勾选范围无效",
+        message: err.message || "请刷新队列后重新选择可编辑字段",
+      };
+    }
     if (
       err.code === "non-formal-path" ||
       err.code === "non-file-target" ||
@@ -154,6 +178,41 @@ function formatExternalReviewActionError(
     return { code: err.code, title: "操作未完成", message: err.message };
   }
   return { title: "操作未完成", message: String(err) };
+}
+
+function resolveEditableFieldKeys(file: ExternalReviewFileView): string[] {
+  if (file.partialCapable !== true) return [];
+  if (Array.isArray(file.editableFieldKeys) && file.editableFieldKeys.length > 0) {
+    return file.editableFieldKeys;
+  }
+  const autoSet = new Set(file.autoBlockFieldKeys ?? []);
+  return file.fieldDiffs
+    .filter((fd) => !autoSet.has(fd.fieldKey) && !isTechnicalFingerprintLabel(fd.fieldLabel))
+    .map((fd) => fd.fieldKey);
+}
+
+function buildDefaultSelectionByFile(files: readonly ExternalReviewFileView[]): Record<string, Set<string>> {
+  const next: Record<string, Set<string>> = {};
+  for (const file of files) {
+    if (file.resolution !== undefined || file.partialCapable !== true) continue;
+    const keys = resolveEditableFieldKeys(file);
+    if (keys.length > 1) {
+      next[file.relPath] = new Set(keys);
+    }
+  }
+  return next;
+}
+
+function buildEditableSigByFile(files: readonly ExternalReviewFileView[]): Record<string, string> {
+  const sigs: Record<string, string> = {};
+  for (const file of files) {
+    if (file.resolution !== undefined || file.partialCapable !== true) continue;
+    const keys = resolveEditableFieldKeys(file);
+    if (keys.length > 1) {
+      sigs[file.relPath] = `${file.currentSha256 ?? ""}::${keys.join("|")}`;
+    }
+  }
+  return sigs;
 }
 
 export function ExternalReviewCard({
@@ -188,6 +247,11 @@ export function ExternalReviewCard({
   const [instruction, setInstruction] = useState<string>("");
   const [lastClipboardText, setLastClipboardText] = useState<string | null>(null);
   const [copySuccess, setCopySuccess] = useState<boolean>(false);
+  // 按文件独立维护局部勾选态（以 relPath 为键，绝不跨文件共用扁平 fieldKey）
+  const [selectedFieldsByFile, setSelectedFieldsByFile] = useState<Record<string, Set<string>>>(() =>
+    buildDefaultSelectionByFile(batch.files),
+  );
+  const fileEditableSigRef = useRef<Record<string, string>>(buildEditableSigByFile(batch.files));
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
@@ -216,9 +280,38 @@ export function ExternalReviewCard({
     const firstPath = batch.files.find((f) => f.resolution === undefined)?.relPath ?? batch.files[0]?.relPath ?? "";
     setAnnotateRelPath(firstPath);
     setAnnotateFieldOptionKey("");
+    setSelectedFieldsByFile(buildDefaultSelectionByFile(batch.files));
+    fileEditableSigRef.current = buildEditableSigByFile(batch.files);
     // 仅在切换批次时重置卡片内提示与兜底复制状态，避免刷新列表后闪灭反馈
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [batch.batchId]);
+
+  useEffect(() => {
+    const nextSigs = buildEditableSigByFile(batch.files);
+    const prevSigs = fileEditableSigRef.current;
+    fileEditableSigRef.current = nextSigs;
+    setSelectedFieldsByFile((prev) => {
+      let mutated = false;
+      const next: Record<string, Set<string>> = {};
+      for (const file of batch.files) {
+        if (file.resolution !== undefined || file.partialCapable !== true) continue;
+        const keys = resolveEditableFieldKeys(file);
+        if (keys.length <= 1) continue;
+        const sig = nextSigs[file.relPath];
+        const prevSelected = prev[file.relPath];
+        if (prevSelected && prevSigs[file.relPath] === sig) {
+          next[file.relPath] = prevSelected;
+        } else {
+          next[file.relPath] = new Set(keys);
+          mutated = true;
+        }
+      }
+      if (!mutated && Object.keys(prev).length === Object.keys(next).length) {
+        return prev;
+      }
+      return next;
+    });
+  }, [batch.files]);
 
   useEffect(() => {
     const stillUnresolved = batch.files.some(
@@ -336,6 +429,89 @@ export function ExternalReviewCard({
         if (mountedRef.current) setBusyAction(null);
       }
     }
+  };
+
+  const handlePartialApplyFile = async (
+    file: ExternalReviewFileView,
+    keepFieldKeys: string[],
+    revertFieldKeys: string[],
+  ): Promise<void> => {
+    if (effectiveReadOnly || keepFieldKeys.length === 0 || revertFieldKeys.length === 0 || busyRef.current !== null) {
+      return;
+    }
+    const startedRoot = getOpenSummary()?.projectRoot ?? null;
+    const startedBatchId = batch.batchId;
+    const seq = ++opSeqRef.current;
+    const isSameContext = () =>
+      mountedRef.current
+      && seq === opSeqRef.current
+      && batchIdRef.current === startedBatchId
+      && (getOpenSummary()?.projectRoot ?? null) === startedRoot;
+    busyRef.current = "partial";
+    setBusyAction("partial");
+    setOpError(null);
+    setOpNotice(null);
+    try {
+      const res = await reviewPeekClient.applyPartialExternal({
+        batchId: startedBatchId,
+        relPath: file.relPath,
+        keepFieldKeys,
+        revertFieldKeys,
+        expectedBaselineSha256: file.baselineSha256,
+        expectedDiskSha256: file.currentSha256,
+      });
+      if (!isSameContext()) return;
+      setSelectedFieldsByFile((prev) => {
+        if (!(file.relPath in prev)) return prev;
+        const next = { ...prev };
+        delete next[file.relPath];
+        return next;
+      });
+      setOpNotice(
+        res.reassembled
+          ? `已局部保留（留 ${res.keptFieldKeys.length} / 撤 ${res.revertedFieldKeys.length}）并已刷新关联`
+          : `已局部保留（留 ${res.keptFieldKeys.length} / 撤 ${res.revertedFieldKeys.length}）`,
+      );
+      onBatchUpdated?.("partially-kept", {
+        batchId: startedBatchId,
+        batchResolved: res.resolvedBatchIds.includes(startedBatchId),
+      });
+    } catch (err: unknown) {
+      if (!isSameContext()) return;
+      setOpError(formatExternalReviewActionError(err, [file.relPath]));
+    } finally {
+      if (seq === opSeqRef.current) {
+        busyRef.current = null;
+        if (mountedRef.current) setBusyAction(null);
+      }
+    }
+  };
+
+  const toggleFileFieldSelection = (
+    relPath: string,
+    fieldKey: string,
+    editableKeys: readonly string[],
+  ): void => {
+    setSelectedFieldsByFile((prev) => {
+      const current = prev[relPath] ? new Set(prev[relPath]) : new Set(editableKeys);
+      if (current.has(fieldKey)) current.delete(fieldKey);
+      else current.add(fieldKey);
+      return { ...prev, [relPath]: current };
+    });
+  };
+
+  const selectAllFileFields = (relPath: string, editableKeys: readonly string[]): void => {
+    setSelectedFieldsByFile((prev) => ({
+      ...prev,
+      [relPath]: new Set(editableKeys),
+    }));
+  };
+
+  const focusAnnotateForField = (file: ExternalReviewFileView, fd: ExternalReviewFieldDiff): void => {
+    setAnnotateRelPath(file.relPath);
+    const origIdx = file.fieldDiffs.findIndex((item) => item.fieldKey === fd.fieldKey);
+    setAnnotateFieldOptionKey(origIdx >= 0 ? `${origIdx}:${fd.fieldKey}` : "");
+    inputRef.current?.focus();
   };
 
   const handleDismissFiles = async (relPaths?: string[], reason?: string): Promise<void> => {
@@ -719,8 +895,27 @@ export function ExternalReviewCard({
             const stepLabel = friendlyStepNameFromRelPath(file.relPath);
             const typeBadge = changeTypeLabel(file.changeType);
             const fileResolved = file.resolution !== undefined || batch.status === "resolved";
+            const editableKeys = resolveEditableFieldKeys(file);
+            const autoBlockKeys = file.autoBlockFieldKeys ?? [];
+            const autoBlockSet = new Set(autoBlockKeys);
+            const canPartialEdit = !effectiveReadOnly && !fileResolved && file.partialCapable === true && editableKeys.length > 1;
+            const selectedSet = canPartialEdit ? (selectedFieldsByFile[file.relPath] ?? new Set(editableKeys)) : undefined;
+            const keepKeys = canPartialEdit && selectedSet ? editableKeys.filter((k) => selectedSet.has(k)) : [];
+            const revertKeys = canPartialEdit && selectedSet ? editableKeys.filter((k) => !selectedSet.has(k)) : [];
+            const isMixedSelection = canPartialEdit && keepKeys.length > 0 && revertKeys.length > 0;
+            const isAllUnchecked = canPartialEdit && keepKeys.length === 0 && revertKeys.length > 0;
+            const fieldMetaByKey: Record<string, FieldDiffItemMeta> | undefined =
+              autoBlockKeys.length > 0
+                ? Object.fromEntries(autoBlockKeys.map((key) => [key, { inAutoBlock: true }]))
+                : undefined;
+
             return (
-              <section key={file.relPath} className="ext-file-card" data-testid="external-review-file">
+              <section
+                key={file.relPath}
+                className="ext-file-card"
+                data-testid="external-review-file"
+                data-rel-path={file.relPath}
+              >
                 <div className="ext-file-bar">
                   <div className="ext-file-meta">
                     <span className="obj-main-title">{objLabel}</span>
@@ -732,6 +927,16 @@ export function ExternalReviewCard({
                     </span>
                     {file.resolution === "kept" && (
                       <span className="ext-resolved-pill ext-resolved-pill--kept">已保留</span>
+                    )}
+                    {file.resolution === "partially-kept" && (
+                      <span
+                        className="ext-resolved-pill ext-resolved-pill--partial"
+                        data-testid={`external-file-partial-badge-${file.relPath}`}
+                      >
+                        {file.partialDetail
+                          ? `已局部保留（留 ${file.partialDetail.keptFieldKeys.length} / 撤 ${file.partialDetail.revertedFieldKeys.length}）`
+                          : "已局部保留"}
+                      </span>
                     )}
                     {file.resolution === "reverted" && (
                       <span className="ext-resolved-pill ext-resolved-pill--reverted">已撤销</span>
@@ -789,6 +994,19 @@ export function ExternalReviewCard({
                             <span>忽略</span>
                           </button>
                         )}
+                        {(isMixedSelection || isAllUnchecked) && (
+                          <button
+                            type="button"
+                            className="ext-btn-outlined"
+                            disabled={busyAction !== null}
+                            onClick={() => selectAllFileFields(file.relPath, editableKeys)}
+                            title="恢复勾选本文件全部可编辑改动"
+                            data-testid={`external-file-select-all-${file.relPath}`}
+                          >
+                            <CheckSquare size={12} />
+                            <span>全选</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="ext-btn-outlined ext-btn-outlined--revert"
@@ -799,24 +1017,68 @@ export function ExternalReviewCard({
                           <RotateCcw size={12} />
                           <span>撤销</span>
                         </button>
-                        <button
-                          type="button"
-                          className="ext-btn-outlined ext-btn-outlined--keep"
-                          disabled={busyAction !== null}
-                          onClick={() => void handleKeepFiles([file.relPath])}
-                          data-testid={`external-file-keep-${file.relPath}`}
-                        >
-                          <Check size={12} />
-                          <span>保留</span>
-                        </button>
+                        {isMixedSelection ? (
+                          <button
+                            type="button"
+                            className="ext-btn-outlined ext-btn-outlined--partial-apply"
+                            disabled={busyAction !== null}
+                            onClick={() => void handlePartialApplyFile(file, keepKeys, revertKeys)}
+                            data-testid={`external-file-partial-apply-${file.relPath}`}
+                          >
+                            <Check size={12} />
+                            <span>
+                              {busyAction === "partial"
+                                ? "应用中…"
+                                : `应用勾选（保留 ${keepKeys.length} 处 / 撤回 ${revertKeys.length} 处）`}
+                            </span>
+                          </button>
+                        ) : !isAllUnchecked ? (
+                          <button
+                            type="button"
+                            className="ext-btn-outlined ext-btn-outlined--keep"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleKeepFiles([file.relPath])}
+                            data-testid={`external-file-keep-${file.relPath}`}
+                          >
+                            <Check size={12} />
+                            <span>保留</span>
+                          </button>
+                        ) : null}
                       </>
                     )}
                   </div>
                 </div>
                 <div className="ext-file-body">
+                  {!fileResolved && file.partialCapable === false && file.partialBlockedReason && (
+                    <div
+                      className="ext-partial-blocked-hint"
+                      data-testid={`external-file-partial-blocked-${file.relPath}`}
+                    >
+                      {file.partialBlockedReason}
+                    </div>
+                  )}
+                  {!fileResolved && isAllUnchecked && (
+                    <div
+                      className="ext-partial-unchecked-hint"
+                      data-testid={`external-file-all-unchecked-hint-${file.relPath}`}
+                    >
+                      已取消全部勾选，可直接点击「撤销」恢复原稿，或点击「全选」重新勾选。
+                    </div>
+                  )}
                   <FieldDiffView
                     fieldDiffs={file.fieldDiffs}
-                    readOnly={true}
+                    readOnly={effectiveReadOnly || fileResolved}
+                    {...(canPartialEdit && selectedSet
+                      ? {
+                          checked: selectedSet,
+                          onToggle: (fieldKey: string) => toggleFileFieldSelection(file.relPath, fieldKey, editableKeys),
+                          ...(autoBlockSet.size > 0 ? { disabledKeys: autoBlockSet } : {}),
+                        }
+                      : {})}
+                    {...(fieldMetaByKey ? { fieldMetaByKey } : {})}
+                    {...(!effectiveReadOnly && !fileResolved
+                      ? { onAnnotateField: (fd: ExternalReviewFieldDiff) => focusAnnotateForField(file, fd) }
+                      : {})}
                     showTechFingerprint={showTechFingerprint}
                   />
                 </div>

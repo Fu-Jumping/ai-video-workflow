@@ -2,6 +2,7 @@ import type { ServerResponse } from "node:http";
 import { z } from "zod";
 import {
   applyExternalBatchPeekHighlights,
+  applyPartialExternalReview,
   dismissExternalReviewItems,
   externalReviewErrorHttpStatus,
   keepExternalReviewItems,
@@ -39,6 +40,17 @@ const externalReviewSelectionSchema = z
   .object({
     batchId: z.string().optional(),
     relPaths: z.array(z.string().min(1)).min(1, "relPaths 至少包含一项"),
+  })
+  .strict();
+
+const externalReviewPartialSchema = z
+  .object({
+    batchId: z.string().min(1, "batchId 不能为空"),
+    relPath: z.string().min(1, "relPath 不能为空"),
+    keepFieldKeys: z.array(z.string().min(1)),
+    revertFieldKeys: z.array(z.string().min(1)),
+    expectedBaselineSha256: z.string().nullable().optional(),
+    expectedDiskSha256: z.string().nullable().optional(),
   })
   .strict();
 
@@ -85,6 +97,7 @@ export function reviewMethods(pathname: string): readonly string[] | undefined {
   if (pathname === "/api/review/external/queue") return ["GET", "HEAD"];
   if (pathname === "/api/review/external/keep") return ["POST"];
   if (pathname === "/api/review/external/revert") return ["POST"];
+  if (pathname === "/api/review/external/partial") return ["POST"];
   if (pathname === "/api/review/external/dismiss") return ["POST"];
   if (pathname === "/api/review/external/annotate") return ["POST"];
   if (pathname === "/api/review/external/annotations") return ["GET", "HEAD"];
@@ -204,6 +217,42 @@ export async function handleReviewRoutes(ctx: RouteContext): Promise<boolean> {
       res,
       revertResult.ok ? 200 : externalReviewErrorHttpStatus(revertResult.error.code),
       revertResult,
+    );
+    return true;
+  }
+
+  if (pathname === "/api/review/external/partial") {
+    if (session.dataSource === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    if (session.writeMode === "readonly") {
+      writeReadonlyBlocked(res);
+      return true;
+    }
+    const read = await readParsedJsonBody(req, res);
+    if (read.ok === false) return true;
+    const parsed = externalReviewPartialSchema.safeParse(read.body);
+    if (!parsed.success) {
+      writeInvalidInput(res, `入参不符合要求：${parsed.error.issues.map((issue) => issue.message).join("；")}`);
+      return true;
+    }
+    const partialResult = await applyPartialExternalReview(session, {
+      batchId: parsed.data.batchId,
+      relPath: parsed.data.relPath,
+      keepFieldKeys: parsed.data.keepFieldKeys,
+      revertFieldKeys: parsed.data.revertFieldKeys,
+      ...(parsed.data.expectedBaselineSha256 !== undefined
+        ? { expectedBaselineSha256: parsed.data.expectedBaselineSha256 }
+        : {}),
+      ...(parsed.data.expectedDiskSha256 !== undefined
+        ? { expectedDiskSha256: parsed.data.expectedDiskSha256 }
+        : {}),
+    });
+    writeJson(
+      res,
+      partialResult.ok ? 200 : externalReviewErrorHttpStatus(partialResult.error.code),
+      partialResult,
     );
     return true;
   }

@@ -5,6 +5,7 @@
 //    短字段走原型 kv-pair（旧值红底删除线 → 箭头 → 新值绿底），长句走句内红底删词 / 绿底增词；
 // 3. 每条改动是一行 sub-row + sub-check 勾选框，与原型「逐项勾选」结构一致，选择状态仍由调用方按 changeId 维护。
 import { useMemo } from "react";
+import { MessageSquarePlus } from "lucide-react";
 
 import { flattenDiffEntries } from "../../lib/diff-hunks.js";
 import {
@@ -456,6 +457,11 @@ function FieldValue({ change }: { change: FieldChange }) {
   );
 }
 
+export interface FieldDiffItemMeta {
+  inAutoBlock?: boolean;
+  locked?: boolean;
+}
+
 export interface FieldDiffViewProps {
   /** 首选数据源：服务端逐项改动（自带 oldText / newText，可直接抽出业务字段名）。 */
   changes?: readonly ProposalChange[];
@@ -467,6 +473,9 @@ export interface FieldDiffViewProps {
   anchors?: readonly FieldAnchor[];
   checked?: ReadonlySet<string>;
   onToggle?: (changeId: string) => void;
+  disabledKeys?: ReadonlySet<string>;
+  fieldMetaByKey?: Record<string, FieldDiffItemMeta>;
+  onAnnotateField?: (fieldDiff: ExternalReviewFieldDiff) => void;
   readOnly?: boolean;
   fullMode?: boolean;
   showTechFingerprint?: boolean;
@@ -479,10 +488,22 @@ export function FieldDiffView({
   anchors,
   checked,
   onToggle,
+  disabledKeys,
+  fieldMetaByKey,
+  onAnnotateField,
   readOnly = false,
   fullMode = false,
   showTechFingerprint = false,
 }: FieldDiffViewProps) {
+  const fieldDiffByKey = useMemo(() => {
+    const map = new Map<string, ExternalReviewFieldDiff>();
+    if (fieldDiffs) {
+      for (const fd of fieldDiffs) {
+        if (!map.has(fd.fieldKey)) map.set(fd.fieldKey, fd);
+      }
+    }
+    return map;
+  }, [fieldDiffs]);
   const { fields, hadZeroDiffOnly } = useMemo(() => {
     const raw =
       fieldDiffs !== undefined && fieldDiffs.length > 0
@@ -556,25 +577,65 @@ export function FieldDiffView({
 
   return (
     <div className="sub-list" data-testid="field-diff-view">
-      {fields.map((field, index) => (
-        <div
-          className="sub-row"
-          key={field.changeId}
-          data-testid={`review-change-${field.changeId}`}
-          data-field={field.label}
-        >
-          {!readOnly && onToggle && (
-            <input
-              type="checkbox"
-              className="sub-check"
-              checked={checked?.has(field.changeId) ?? false}
-              onChange={() => onToggle(field.changeId)}
-              aria-label={`第${index + 1}处改动：${field.label}`}
-            />
-          )}
-          <FieldValue change={field} />
-        </div>
-      ))}
+      {fields.map((field, index) => {
+        const meta = fieldMetaByKey?.[field.changeId];
+        const isAutoBlock = Boolean(meta?.inAutoBlock);
+        const isLocked = Boolean(meta?.locked);
+        const isDisabled = Boolean(disabledKeys?.has(field.changeId) || isAutoBlock || isLocked);
+        const rawFieldDiff = fieldDiffByKey.get(field.changeId);
+        return (
+          <div
+            className={`sub-row${isAutoBlock ? " sub-row--autoblock" : ""}`}
+            key={field.changeId}
+            data-testid={`review-change-${field.changeId}`}
+            data-field={field.label}
+          >
+            {!readOnly && onToggle && (
+              <input
+                type="checkbox"
+                className="sub-check"
+                checked={isDisabled ? true : (checked?.has(field.changeId) ?? false)}
+                disabled={isDisabled}
+                onChange={() => {
+                  if (!isDisabled) onToggle(field.changeId);
+                }}
+                aria-label={
+                  isAutoBlock
+                    ? `第${index + 1}处改动：${field.label}（自动区只读）`
+                    : `第${index + 1}处改动：${field.label}`
+                }
+                title={isAutoBlock ? "自动生成区块由系统自动刷新，不支持单独撤回" : undefined}
+              />
+            )}
+            <FieldValue change={field} />
+            {(isAutoBlock || (!readOnly && onAnnotateField && rawFieldDiff)) && (
+              <div className="ext-field-row-tools">
+                {isAutoBlock && (
+                  <span
+                    className="ext-field-readonly-tag"
+                    title="自动生成区块由系统自动刷新，不支持单独撤回"
+                    data-testid={`field-autoblock-tag-${field.changeId}`}
+                  >
+                    自动区只读
+                  </span>
+                )}
+                {!readOnly && onAnnotateField && rawFieldDiff && (
+                  <button
+                    type="button"
+                    className="ext-field-annotate-btn"
+                    onClick={() => onAnnotateField(rawFieldDiff)}
+                    aria-label={`对「${field.label}」提修改`}
+                    title={`对「${field.label}」提修改`}
+                    data-testid={`review-field-annotate-${field.changeId}`}
+                  >
+                    <MessageSquarePlus size={12} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
       {fullMode && contextLines.length > 0 && (
         <div className="diff-context" data-testid="field-diff-context">
           <span className="ctx-tag">上下文</span>

@@ -513,3 +513,94 @@
   gap: 6px;
   flex-shrink: 0;
 }
+
+/* 模块 2B：外部审核单文件字段级局部保留 / 撤回 */
+.pg-review .ext-btn-outlined--partial-apply {
+  background: var(--wb-accent);
+  border-color: var(--wb-accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.pg-review .ext-btn-outlined--partial-apply:hover:not(:disabled) {
+  filter: brightness(1.06);
+  border-color: var(--wb-accent);
+  background: var(--wb-accent);
+  color: #ffffff;
+}
+
+.pg-review .ext-resolved-pill--partial {
+  background: var(--wb-accent-wash);
+  border-color: color-mix(in oklab, var(--wb-accent) 42%, transparent);
+  color: var(--wb-accent);
+}
+
+.pg-review .ext-partial-blocked-hint {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--wb-panel-2);
+  border: 1px solid var(--wb-hairline);
+  color: var(--wb-ink-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.pg-review .ext-partial-unchecked-hint {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--diff-warn-bg);
+  border: 1px solid var(--diff-warn-border);
+  color: var(--diff-warn-ink);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.pg-review .ext-field-row-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  align-self: flex-start;
+}
+
+.pg-review .ext-field-readonly-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--wb-panel-2);
+  border: 1px solid var(--wb-hairline-strong);
+  color: var(--wb-ink-2);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.pg-review .ext-field-annotate-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid var(--wb-hairline-strong);
+  background: var(--wb-panel-2);
+  color: var(--wb-ink-2);
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.pg-review .ext-field-annotate-btn:hover {
+  background: var(--wb-accent-wash);
+  border-color: color-mix(in oklab, var(--wb-accent) 42%, transparent);
+  color: var(--wb-accent);
+}
+
+.pg-review .sub-row--autoblock .sub-check:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

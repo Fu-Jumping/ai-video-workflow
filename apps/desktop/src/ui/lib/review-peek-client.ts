@@ -3,10 +3,14 @@ import type { DismissReviewFilesResult } from "ai-video-workflow/lib/review-queu
 import type { ApiRequestMethod } from "../../../electron/ipc-contract.js";
 import type {
   AcceptReviewFilesResult,
+  ApplyPartialReviewFileInput,
+  ApplyPartialReviewFileResult,
   ExternalReviewBatch,
   ExternalReviewBatchView,
   ExternalReviewFieldDiff,
   ExternalReviewFileEntry,
+  ExternalReviewFileView,
+  ExternalReviewPartialDetail,
   ExternalReviewQueueView,
   ResolvedAnnotationSummary,
   RevertReviewFilesResult,
@@ -33,11 +37,15 @@ import type { ProposalDetail } from "./workbench-contracts.js";
 
 export type {
   AcceptReviewFilesResult,
+  ApplyPartialReviewFileInput,
+  ApplyPartialReviewFileResult,
   DismissReviewFilesResult,
   ExternalReviewBatch,
   ExternalReviewBatchView,
   ExternalReviewFieldDiff,
   ExternalReviewFileEntry,
+  ExternalReviewFileView,
+  ExternalReviewPartialDetail,
   ExternalReviewQueueView,
   PeekSection,
   RebaseProposalResult,
@@ -117,6 +125,10 @@ export const reviewPeekClient = {
   revertExternal: (input: { batchId?: string; relPaths: string[] }): Promise<RevertReviewFilesResult> =>
     callPeekApi("POST", "/api/review/external/revert", input),
 
+  /** 对外部审核单文件按勾选字段局部保留/撤回：POST /api/review/external/partial。 */
+  applyPartialExternal: (input: ApplyPartialReviewFileInput): Promise<ApplyPartialReviewFileResult> =>
+    callPeekApi("POST", "/api/review/external/partial", input),
+
   /** 忽略/归档已过时或漂移的外部推送审阅条目：POST /api/review/external/dismiss。 */
   dismissExternal: (input: { batchId: string; relPaths?: string[]; reason?: string }): Promise<DismissReviewFilesResult> =>
     callPeekApi("POST", "/api/review/external/dismiss", input),
@@ -152,6 +164,13 @@ export const reviewPeekClient = {
   cancelTask: (taskId: string): Promise<TaskView> =>
     callPeekApi("POST", `/api/tasks/${encodeURIComponent(taskId)}/cancel`, {}),
 };
+
+/** 前端便捷入口：对外部审核单文件执行字段级局部保留/撤回。 */
+export function applyPartialExternalReview(
+  input: ApplyPartialReviewFileInput,
+): Promise<ApplyPartialReviewFileResult> {
+  return reviewPeekClient.applyPartialExternal(input);
+}
 
 /* ------------------------------ 面向创作者友好映射（隐藏内部编号与路径） ------------------------------ */
 

@@ -400,4 +400,16 @@ const GUIDANCE_BY_CODE: Record<string, ErrorGuidance> = {
     title: "未找到该返修工单",
     advice: "请刷新返修工单列表查看最新状态。",
   },
+  "review-partial-merge-conflict": {
+    title: "字段局部合并存在冲突",
+    advice: "本次勾选未通过安全一致性校验，系统已中止写盘且未改动原文件。请改用整份「保留」或「撤销」。",
+  },
+  "review-partial-not-capable": {
+    title: "当前文稿不支持按字段局部保留",
+    advice: "请直接对该文稿执行整份「保留」或「撤销」。",
+  },
+  "review-partial-invalid-selection": {
+    title: "勾选范围无效",
+    advice: "请刷新队列核对可编辑字段后重试。",
+  },
 };
