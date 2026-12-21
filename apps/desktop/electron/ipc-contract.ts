@@ -1,5 +1,11 @@
 // E0 壳 —— IPC 契约：通道名常量与载荷类型（纯类型 + 常量，无运行时依赖）。
 // 主进程、预加载与测试三方共用；渲染层只经此契约访问主进程，启动令牌不在契约内（不进渲染层）。
+import type {
+  ProjectFilesChangedCategory,
+  ProjectFilesChangedEvent,
+} from "../src/service/project/project-watcher.js";
+
+export type { ProjectFilesChangedCategory, ProjectFilesChangedEvent };
 
 /** IPC 通道名。 */
 export type RevealProjectTarget = { target: "project" | "diagnostics"; projectKey?: string };
@@ -37,6 +43,8 @@ export const IPC = {
   setWindowTheme: "desktop:set-window-theme",
   /** 主进程→预加载单向内部事件：项目切换时通知渲染进程调用 webFrame.clearCache() 清空 Blink MemoryCache（不暴露给页面 window.desktop）。 */
   clearRendererCache: "desktop:clear-renderer-cache",
+  /** 主进程→渲染层单向只读事件：外部修改项目文件后通知界面按需刷新（仅含类别与脱敏相对路径）。 */
+  projectFilesChanged: "desktop:project-files-changed",
 } as const;
 
 /** 桥接层代理 API 请求允许的 HTTP 方法（渲染层可控面收敛到服务既有端点所需的四个；PUT 为 E8 顺序表整表写）。 */

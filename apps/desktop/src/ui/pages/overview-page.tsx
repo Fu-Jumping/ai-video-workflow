@@ -24,6 +24,11 @@ import {
 
 import { ApiError, desktopClient } from "../lib/api-client.js";
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
+import {
+  normalizeProjectRootForCompare,
+  PROJECT_FILES_CHANGED_EVENT,
+} from "../components/workspace/external-files-changed-banner.js";
+import type { ProjectFilesChangedEvent } from "../lib/desktop.js";
 import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
 import {
   overviewGenerationClient,
@@ -277,11 +282,13 @@ export function OverviewPage() {
     setExpandedScenes(new Set());
   }, [projectRoot]);
 
-  const loadAll = useCallback(async (withProjectRefresh = false) => {
+  const loadAll = useCallback(async (withProjectRefresh = false, silent = false) => {
     const activeRoot = rootRef.current;
     const seq = ++loadSeqRef.current;
-    setError(null);
-    setLoading(true);
+    if (!silent) {
+      setError(null);
+      setLoading(true);
+    }
     if (withProjectRefresh) setRefreshing(true);
     try {
       if (withProjectRefresh) {
@@ -294,26 +301,28 @@ export function OverviewPage() {
         }
         if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
       }
-      setHealthChecking(true);
-      void overviewGenerationClient
-        .runAutoHealthCheck()
-        .then((healthData) => {
-          if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
-          if (healthData !== null) {
-            setHealth(healthData);
-          }
-        })
-        .catch((healthError: unknown) => {
-          if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
-          if (healthError instanceof ApiError && healthError.code === "not-open") {
-            navigate("open");
-          }
-        })
-        .finally(() => {
-          if (mountedRef.current && seq === loadSeqRef.current && rootRef.current === activeRoot) {
-            setHealthChecking(false);
-          }
-        });
+      if (!silent) {
+        setHealthChecking(true);
+        void overviewGenerationClient
+          .runAutoHealthCheck()
+          .then((healthData) => {
+            if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+            if (healthData !== null) {
+              setHealth(healthData);
+            }
+          })
+          .catch((healthError: unknown) => {
+            if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+            if (healthError instanceof ApiError && healthError.code === "not-open") {
+              navigate("open");
+            }
+          })
+          .finally(() => {
+            if (mountedRef.current && seq === loadSeqRef.current && rootRef.current === activeRoot) {
+              setHealthChecking(false);
+            }
+          });
+      }
       const dashboardData = await overviewGenerationClient.getOverviewDashboard();
       if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
       setDashboard(dashboardData);
@@ -323,20 +332,24 @@ export function OverviewPage() {
         // 对齐原型：默认只展开前两场，其余收起。
         setExpandedScenes(new Set(dashboardData.scenes.slice(0, 2).map((scene) => scene.sceneId)));
       }
-      void refreshShellStatus();
+      if (!silent) {
+        void refreshShellStatus();
+      }
     } catch (caught: unknown) {
       if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
       if (caught instanceof ApiError && caught.code === "not-open") {
         navigate("open");
         return;
       }
-      setError({
-        code: caught instanceof ApiError ? caught.code : "overview-failed",
-        message: caught instanceof Error ? caught.message : String(caught),
-      });
+      if (!silent) {
+        setError({
+          code: caught instanceof ApiError ? caught.code : "overview-failed",
+          message: caught instanceof Error ? caught.message : String(caught),
+        });
+      }
     } finally {
       if (mountedRef.current && seq === loadSeqRef.current && rootRef.current === activeRoot) {
-        setLoading(false);
+        if (!silent) setLoading(false);
         setRefreshing(false);
       }
     }
@@ -348,9 +361,18 @@ export function OverviewPage() {
     const onConfigUpdated = () => {
       void loadAll(false);
     };
+    const onProjectFilesChanged = (rawEvent: Event) => {
+      const detail = (rawEvent as CustomEvent<ProjectFilesChangedEvent | undefined>).detail;
+      const activeRoot = rootRef.current;
+      if (!detail || !activeRoot || !detail.projectRoot) return;
+      if (normalizeProjectRootForCompare(detail.projectRoot) !== normalizeProjectRootForCompare(activeRoot)) return;
+      void loadAll(false, true);
+    };
     window.addEventListener("avw:project-config-updated", onConfigUpdated);
+    window.addEventListener(PROJECT_FILES_CHANGED_EVENT, onProjectFilesChanged);
     return () => {
       window.removeEventListener("avw:project-config-updated", onConfigUpdated);
+      window.removeEventListener(PROJECT_FILES_CHANGED_EVENT, onProjectFilesChanged);
       if (highlightTimerRef.current !== null) clearTimeout(highlightTimerRef.current);
     };
   }, [loadAll, projectRoot]);

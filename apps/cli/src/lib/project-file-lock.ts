@@ -1,0 +1,512 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+export type ProjectFileLockKind = "project-write" | "review-queue";
+export type ProjectFileLockLevel = 1 | 2;
+
+export const PROJECT_WRITE_LOCK_REL_PATH = ".avw/.write.lock";
+export const PROJECT_REVIEW_LOCK_REL_PATH = ".avw/.review.lock";
+
+export const PROJECT_FILE_LOCK_LEVEL: Readonly<Record<ProjectFileLockKind, ProjectFileLockLevel>> = {
+  "project-write": 1,
+  "review-queue": 2
+};
+
+const LOCK_FILE_NAME_BY_KIND: Readonly<Record<ProjectFileLockKind, string>> = {
+  "project-write": ".write.lock",
+  "review-queue": ".review.lock"
+};
+
+const LOCK_REL_PATH_BY_KIND: Readonly<Record<ProjectFileLockKind, string>> = {
+  "project-write": PROJECT_WRITE_LOCK_REL_PATH,
+  "review-queue": PROJECT_REVIEW_LOCK_REL_PATH
+};
+
+export const DEFAULT_PROJECT_LOCK_TIMEOUT_MS = 10_000;
+export const DEFAULT_PROJECT_LOCK_STALE_MS = 30_000;
+export const DEFAULT_PROJECT_LOCK_HEARTBEAT_MS = 5_000;
+export const DEFAULT_PROJECT_LOCK_RECOVER_STALE_MS = 5_000;
+export const DEFAULT_PROJECT_LOCK_POLL_MS = 25;
+
+export interface ProjectFileLockOptions {
+  /** 若 `.avw/` 尚不存在，是否临时创建并在释放后为空时清理（默认 true；纯只读/零写入场景可传 false）。 */
+  createAvwIfMissing?: boolean;
+  /** 获取锁最长等待时间（毫秒，默认 10_000）。 */
+  timeoutMs?: number;
+  /** 陈旧锁过期阈值（毫秒，默认 30_000）。 */
+  staleMs?: number;
+  /** 锁持有期间心跳刷新 mtime 周期（毫秒，默认 5_000；<= 0 时关闭）。 */
+  heartbeatMs?: number;
+  /** 争锁轮询间隔（毫秒，默认 25）。 */
+  pollMs?: number;
+  /** 测试注入用进程存活探测函数。 */
+  isPidAlive?: (pid: number) => boolean;
+}
+
+export class LockOrderViolationError extends Error {
+  readonly code = "lock-order-violation";
+  readonly projectRoot: string;
+  readonly heldLevels: readonly ProjectFileLockLevel[];
+  readonly requestedKind: ProjectFileLockKind;
+  readonly requestedLevel: ProjectFileLockLevel;
+
+  constructor(
+    projectRoot: string,
+    heldLevels: readonly ProjectFileLockLevel[],
+    requestedKind: ProjectFileLockKind,
+    requestedLevel: ProjectFileLockLevel
+  ) {
+    super(
+      `锁顺序违例：已在项目「${projectRoot}」持有锁级 [${heldLevels.join(", ")}]，禁止反向请求更低层级锁 ${requestedKind}（Level ${requestedLevel}）。请先获取 Level 1 (project-write) 再获取 Level 2 (review-queue)。`
+    );
+    this.name = "LockOrderViolationError";
+    this.projectRoot = projectRoot;
+    this.heldLevels = [...heldLevels];
+    this.requestedKind = requestedKind;
+    this.requestedLevel = requestedLevel;
+  }
+}
+
+const heldLocksStorage = new AsyncLocalStorage<Map<string, Set<ProjectFileLockLevel>>>();
+const inProcessQueues = new Map<string, Promise<void>>();
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function canonicalizeProjectRoot(projectRoot: string): { resolvedRoot: string; key: string } {
+  const resolved = path.resolve(projectRoot);
+  let canonical = resolved;
+  try {
+    canonical = realpathSync(resolved);
+  } catch {
+    canonical = resolved;
+  }
+  const key = process.platform === "win32" ? canonical.toLowerCase() : canonical;
+  return { resolvedRoot: canonical, key };
+}
+
+function defaultIsPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    return code === "EPERM";
+  }
+}
+
+/** 供诊断与测试查询当前异步调用链在指定项目上已持有的锁级列表。 */
+export function getHeldProjectFileLockLevels(projectRoot: string): ProjectFileLockLevel[] {
+  const { key } = canonicalizeProjectRoot(projectRoot);
+  const held = heldLocksStorage.getStore()?.get(key);
+  if (!held || held.size === 0) return [];
+  return [...held].sort((a, b) => a - b);
+}
+
+async function withInProcessLevelQueue<T>(
+  queueKey: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  const prev = inProcessQueues.get(queueKey) ?? Promise.resolve();
+  let releaseCurrent!: () => void;
+  const current = new Promise<void>((resolve) => {
+    releaseCurrent = resolve;
+  });
+  const chained = prev.then(
+    () => current,
+    () => current
+  );
+  inProcessQueues.set(queueKey, chained);
+  await prev.catch(() => undefined);
+  try {
+    return await fn();
+  } finally {
+    releaseCurrent();
+    if (inProcessQueues.get(queueKey) === chained) {
+      inProcessQueues.delete(queueKey);
+    }
+  }
+}
+
+async function ensureSafeAvwDir(
+  resolvedRoot: string,
+  createIfMissing: boolean
+): Promise<{ exists: boolean; created: boolean; avwDir: string }> {
+  const avwDir = path.join(resolvedRoot, ".avw");
+  try {
+    const stat = await fsp.lstat(avwDir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error(`.avw 必须是普通目录（发现符号链接或非目录：${avwDir}）。`);
+    }
+    return { exists: true, created: false, avwDir };
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+      throw error;
+    }
+    if (!createIfMissing) {
+      return { exists: false, created: false, avwDir };
+    }
+    try {
+      await fsp.mkdir(avwDir);
+      return { exists: true, created: true, avwDir };
+    } catch (mkdirError: unknown) {
+      const code = (mkdirError as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "EEXIST") {
+        const stat = await fsp.lstat(avwDir);
+        if (stat.isSymbolicLink() || !stat.isDirectory()) {
+          throw new Error(`.avw 必须是普通目录（发现符号链接或非目录：${avwDir}）。`);
+        }
+        return { exists: true, created: false, avwDir };
+      }
+      if (code === "ENOENT") {
+        // 项目根目录本身尚不存在，不代为创建项目根目录
+        return { exists: false, created: false, avwDir };
+      }
+      throw mkdirError;
+    }
+  }
+}
+
+async function inspectLockStale(
+  lockPath: string,
+  staleMs: number,
+  heartbeatMs: number,
+  isPidAlive: (pid: number) => boolean
+): Promise<"missing" | "alive" | "stale"> {
+  let stat;
+  try {
+    stat = await fsp.lstat(lockPath);
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return "missing";
+    }
+    return "alive";
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new Error(`项目文件锁路径异常（符号链接或非文件）：${lockPath}`);
+  }
+  let raw: string;
+  try {
+    raw = await fsp.readFile(lockPath, "utf8");
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return "missing";
+    }
+    return "alive";
+  }
+  const ageMs = Date.now() - stat.mtimeMs;
+  try {
+    const parsed = JSON.parse(raw) as {
+      pid?: unknown;
+      host?: unknown;
+      hostname?: unknown;
+      createdAt?: unknown;
+    };
+    const holderHost =
+      typeof parsed.host === "string"
+        ? parsed.host
+        : typeof parsed.hostname === "string"
+          ? parsed.hostname
+          : undefined;
+    const sameHost = holderHost === undefined || holderHost === os.hostname();
+    if (typeof parsed.pid === "number" && sameHost) {
+      if (!isPidAlive(parsed.pid)) {
+        return "stale";
+      }
+      // 同一宿主机上锁持有进程仍然存活：绝不因运行时间超过 30 秒而误抢活锁（守护 A1-07）
+      return "alive";
+    }
+    if (ageMs > staleMs) {
+      return "stale";
+    }
+    if (typeof parsed.createdAt === "string") {
+      const createdMs = Date.parse(parsed.createdAt);
+      const heartbeatGrace = heartbeatMs > 0 ? heartbeatMs * 2 : staleMs;
+      if (Number.isFinite(createdMs) && Date.now() - createdMs > staleMs && ageMs > heartbeatGrace) {
+        return "stale";
+      }
+    }
+    return "alive";
+  } catch {
+    return ageMs > 1_000 ? "stale" : "alive";
+  }
+}
+
+async function tryRecoverStaleLock(
+  lockPath: string,
+  staleMs: number,
+  heartbeatMs: number,
+  isPidAlive: (pid: number) => boolean
+): Promise<boolean> {
+  const initialState = await inspectLockStale(lockPath, staleMs, heartbeatMs, isPidAlive);
+  if (initialState === "missing") {
+    return true;
+  }
+  if (initialState !== "stale") {
+    return false;
+  }
+
+  // 通过独立恢复子锁串行化陈旧锁回收，并在持子锁后二次核验，杜绝 TOCTOU 误删新活锁
+  const recoverLockPath = `${lockPath}.recover`;
+  const recoverToken = randomUUID();
+  let recoverHandle: fsp.FileHandle | null = null;
+  let recoverOpened = false;
+  try {
+    recoverHandle = await fsp.open(recoverLockPath, "wx", 0o666);
+    recoverOpened = true;
+    await recoverHandle.writeFile(
+      JSON.stringify({ pid: process.pid, host: os.hostname(), token: recoverToken, createdAt: new Date().toISOString() }),
+      "utf8"
+    );
+    await recoverHandle.close();
+    recoverHandle = null;
+  } catch (error: unknown) {
+    if (recoverHandle !== null) {
+      await recoverHandle.close().catch(() => undefined);
+      recoverHandle = null;
+    }
+    if (recoverOpened) {
+      await fsp.unlink(recoverLockPath).catch(() => undefined);
+    }
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    const isWinTransient =
+      process.platform === "win32" && (code === "EPERM" || code === "EBUSY" || code === "EACCES");
+    if (code === "EEXIST" || isWinTransient) {
+      const recStat = await fsp.lstat(recoverLockPath).catch(() => null);
+      if (
+        recStat &&
+        recStat.isFile() &&
+        !recStat.isSymbolicLink() &&
+        Date.now() - recStat.mtimeMs > DEFAULT_PROJECT_LOCK_RECOVER_STALE_MS
+      ) {
+        await fsp.unlink(recoverLockPath).catch(() => undefined);
+      }
+      return false;
+    }
+    throw error;
+  }
+
+  try {
+    const confirmedState = await inspectLockStale(lockPath, staleMs, heartbeatMs, isPidAlive);
+    if (confirmedState === "missing") {
+      return true;
+    }
+    if (confirmedState !== "stale") {
+      return false;
+    }
+    const tombstone = `${lockPath}.stale.${process.pid}.${randomUUID()}`;
+    try {
+      await fsp.rename(lockPath, tombstone);
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT") {
+        return true;
+      }
+      if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
+        return false;
+      }
+      throw error;
+    }
+    await fsp.unlink(tombstone).catch(() => undefined);
+    return true;
+  } finally {
+    try {
+      const raw = await fsp.readFile(recoverLockPath, "utf8");
+      const parsed = JSON.parse(raw) as { token?: unknown };
+      if (parsed.token === recoverToken) {
+        await fsp.unlink(recoverLockPath).catch(() => undefined);
+      }
+    } catch {
+      // 子锁已清理或不可读
+    }
+  }
+}
+
+function buildNextHeldMap(
+  currentMap: Map<string, Set<ProjectFileLockLevel>> | undefined,
+  key: string,
+  level: ProjectFileLockLevel
+): Map<string, Set<ProjectFileLockLevel>> {
+  const nextMap = new Map<string, Set<ProjectFileLockLevel>>();
+  if (currentMap) {
+    for (const [entryKey, levels] of currentMap.entries()) {
+      nextMap.set(entryKey, new Set(levels));
+    }
+  }
+  const existingSet = nextMap.get(key) ?? new Set<ProjectFileLockLevel>();
+  existingSet.add(level);
+  nextMap.set(key, existingSet);
+  return nextMap;
+}
+
+/**
+ * 跨进程两级全序项目文件锁：
+ * - Level 1 (`"project-write"`): `<projectRoot>/.avw/.write.lock`
+ * - Level 2 (`"review-queue"`):  `<projectRoot>/.avw/.review.lock`
+ *
+ * 规则：
+ * 1. 同一异步调用链在同项目已持有同级锁 → 直接重入；
+ * 2. 已持有 Level 2（且未持有 Level 1）却请求 Level 1 → 立即抛出 `LockOrderViolationError`；
+ * 3. 允许 Level 1 → Level 2 嵌套获取，彻底根治 CLI 与桌面端的 AB-BA 死锁；
+ * 4. 不对锁文件附加多余 `fsync`，支持 Windows `EPERM`/`EEXIST` 短退避与 30 秒陈旧锁回收；
+ * 5. `finally` 必关闭句柄并 `unlink` 锁文件；若 `.avw/` 由本次临时创建且释放后为空则清理空目录。
+ */
+export async function withProjectFileLock<T>(
+  projectRoot: string,
+  kind: ProjectFileLockKind,
+  fn: () => Promise<T>,
+  options: ProjectFileLockOptions = {}
+): Promise<T> {
+  const level = PROJECT_FILE_LOCK_LEVEL[kind];
+  const { resolvedRoot, key } = canonicalizeProjectRoot(projectRoot);
+  const currentMap = heldLocksStorage.getStore();
+  const heldOnProject = currentMap?.get(key);
+
+  if (heldOnProject?.has(level)) {
+    return fn();
+  }
+  if (level === 1 && heldOnProject?.has(2)) {
+    throw new LockOrderViolationError(resolvedRoot, [...heldOnProject].sort((a, b) => a - b), kind, level);
+  }
+
+  const createAvwIfMissing = options.createAvwIfMissing ?? true;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_PROJECT_LOCK_TIMEOUT_MS;
+  const staleMs = options.staleMs ?? DEFAULT_PROJECT_LOCK_STALE_MS;
+  const heartbeatMs = options.heartbeatMs ?? DEFAULT_PROJECT_LOCK_HEARTBEAT_MS;
+  const pollMs = options.pollMs ?? DEFAULT_PROJECT_LOCK_POLL_MS;
+  const isPidAlive = options.isPidAlive ?? defaultIsPidAlive;
+  const queueKey = `${key}#L${level}`;
+
+  return withInProcessLevelQueue(queueKey, async () => {
+    const nextMap = buildNextHeldMap(currentMap, key, level);
+    const avwState = await ensureSafeAvwDir(resolvedRoot, createAvwIfMissing);
+    if (!avwState.exists) {
+      return heldLocksStorage.run(nextMap, fn);
+    }
+
+    const lockPath = path.join(avwState.avwDir, LOCK_FILE_NAME_BY_KIND[kind]);
+    const lockRelPath = LOCK_REL_PATH_BY_KIND[kind];
+    const token = randomUUID();
+    const deadline = Date.now() + timeoutMs;
+    let createdAvwDir = avwState.created;
+    let acquired = false;
+
+    const cleanupEmptyAvwIfCreated = async (): Promise<void> => {
+      if (!createdAvwDir) return;
+      try {
+        const remaining = await fsp.readdir(avwState.avwDir);
+        if (remaining.length === 0) {
+          await fsp.rmdir(avwState.avwDir).catch(() => undefined);
+        }
+      } catch {
+        // 忽略目录已被清理或非空情况
+      }
+    };
+
+    try {
+      while (!acquired) {
+        let handle: fsp.FileHandle | null = null;
+        let opened = false;
+        try {
+          handle = await fsp.open(lockPath, "wx", 0o666);
+          opened = true;
+          const host = os.hostname();
+          const payload = JSON.stringify({
+            pid: process.pid,
+            host,
+            hostname: host,
+            token,
+            level,
+            kind,
+            createdAt: new Date().toISOString()
+          });
+          await handle.writeFile(payload, "utf8");
+          await handle.close();
+          handle = null;
+          acquired = true;
+        } catch (error: unknown) {
+          if (handle !== null) {
+            await handle.close().catch(() => undefined);
+            handle = null;
+          }
+          if (opened) {
+            await fsp.unlink(lockPath).catch(() => undefined);
+          }
+          const code = (error as NodeJS.ErrnoException | undefined)?.code;
+          if (code === "ENOENT" && createAvwIfMissing) {
+            const retried = await ensureSafeAvwDir(resolvedRoot, true);
+            if (retried.exists) {
+              createdAvwDir = createdAvwDir || retried.created;
+              continue;
+            }
+            return heldLocksStorage.run(nextMap, fn);
+          }
+          const isWinTransient =
+            process.platform === "win32" && (code === "EPERM" || code === "EBUSY" || code === "EACCES");
+          if (code !== "EEXIST" && !isWinTransient) {
+            throw error;
+          }
+          if (code === "EEXIST") {
+            const recovered = await tryRecoverStaleLock(lockPath, staleMs, heartbeatMs, isPidAlive);
+            if (recovered) {
+              continue;
+            }
+          }
+          if (Date.now() >= deadline) {
+            throw new Error(`等待跨进程项目文件锁超时（${lockRelPath}），请确认没有其他进程占用后重试。`);
+          }
+          await delayMs(pollMs);
+        }
+      }
+
+      let released = false;
+      const heartbeatTimer =
+        heartbeatMs > 0
+          ? setInterval(() => {
+              if (released) return;
+              void (async () => {
+                try {
+                  const raw = await fsp.readFile(lockPath, "utf8");
+                  const parsed = JSON.parse(raw) as { token?: unknown };
+                  if (parsed.token === token && !released) {
+                    const now = new Date();
+                    await fsp.utimes(lockPath, now, now);
+                  }
+                } catch {
+                  // 心跳刷新失败不影响主流程
+                }
+              })();
+            }, heartbeatMs)
+          : null;
+      heartbeatTimer?.unref?.();
+
+      try {
+        return await heldLocksStorage.run(nextMap, fn);
+      } finally {
+        released = true;
+        if (heartbeatTimer !== null) {
+          clearInterval(heartbeatTimer);
+        }
+        try {
+          const raw = await fsp.readFile(lockPath, "utf8");
+          const parsed = JSON.parse(raw) as { token?: unknown };
+          if (parsed.token === token) {
+            await fsp.unlink(lockPath).catch(() => undefined);
+          }
+        } catch {
+          // 若锁文件已被外部清理或不可读，不二次覆盖
+        }
+      }
+    } finally {
+      await cleanupEmptyAvwIfCreated();
+    }
+  });
+}

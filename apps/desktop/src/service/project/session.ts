@@ -24,6 +24,11 @@ import { atomicWriteFile } from "./atomic-write.js";
 import { clearOnceExternalRefs } from "./external-refs.js";
 import { acquireProjectLock, type ProjectLockHandle } from "./project-lock.js";
 import {
+  createProjectWatcher,
+  type ProjectFilesChangedEvent,
+  type ProjectWatcherHandle,
+} from "./project-watcher.js";
+import {
   applyMediaReview,
   type MediaReviewInput,
   type MediaReviewSummary,
@@ -268,6 +273,10 @@ export interface ProjectSessionDeps {
    * 磁盘运行时由服务启动方经 StartOptions.settings 注入）。
    */
   settings?: SettingsRuntime;
+  /** 项目文件外部变更回调（模块 2D：供桌面主进程或子进程转发至渲染层）。 */
+  onProjectEvent?: (event: ProjectFilesChangedEvent) => void;
+  /** 显式控制是否启用原生 fs.watch 文件监听（默认在提供 onProjectEvent 时自动启用）。 */
+  enableWatcher?: boolean;
 }
 
 /** open 成功后返回给前端的项目摘要：格式、内容树导航与两张总表入口。 */
@@ -470,7 +479,42 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
   // E6：会话日志发射器（打开项目时创建；首事件才落文件）。
   let sessionLog: SessionLog | null = null;
   let projectLock: ProjectLockHandle | null = null;
+  let projectWatcher: ProjectWatcherHandle | null = null;
   let sessionClosed = false;
+  const shouldWatchProject = deps.enableWatcher ?? deps.onProjectEvent !== undefined;
+
+  const stopProjectWatcher = (): void => {
+    if (projectWatcher !== null) {
+      const active = projectWatcher;
+      projectWatcher = null;
+      active.close();
+    }
+  };
+
+  const startProjectWatcher = (projectRoot: string): void => {
+    stopProjectWatcher();
+    if (!shouldWatchProject) return;
+    projectWatcher = createProjectWatcher({
+      projectRoot,
+      onChange: (event) => {
+        if (sessionClosed || dataSource?.snapshot.projectRoot !== projectRoot) return;
+        if (
+          event.categories.includes("review-queue") ||
+          event.categories.includes("annotations") ||
+          event.categories.includes("baseline") ||
+          event.categories.includes("content") ||
+          event.categories.includes("config")
+        ) {
+          invalidateExternalReviewCache(projectRoot);
+        }
+        try {
+          deps.onProjectEvent?.(event);
+        } catch {
+          // 上游事件转发失败绝不影响项目会话
+        }
+      },
+    });
+  };
   let lifecycleQueue: Promise<unknown> = Promise.resolve();
   const runLifecycle = <T>(operation: () => Promise<T>): Promise<T> => {
     const next = lifecycleQueue.then(operation, operation);
@@ -744,6 +788,7 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
       }
 
       if (!sameLockedProject) {
+        stopProjectWatcher();
         if (previousRoot !== null) {
           clearOnceExternalRefs(previousRoot);
         }
@@ -813,6 +858,7 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
           tasks = null;
         }
       } catch (error: unknown) {
+        stopProjectWatcher();
         dataSource = null;
         structureEditor = null;
         proposalStore = null;
@@ -827,12 +873,16 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
           error: { code: "open-failed", message: `打开项目初始化失败：${errorToMessage(error)}` },
         };
       }
+      if (!sameLockedProject || projectWatcher === null) {
+        startProjectWatcher(opened.snapshot.projectRoot);
+      }
       return { ok: true, data: summaryOf(opened) };
       });
     },
     async close(): Promise<void> {
       return runLifecycle(async () => {
         sessionClosed = true;
+        stopProjectWatcher();
         const previousRoot = dataSource?.snapshot.projectRoot ?? null;
         if (previousRoot !== null) {
           clearOnceExternalRefs(previousRoot);

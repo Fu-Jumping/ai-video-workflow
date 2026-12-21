@@ -89,6 +89,7 @@ import {
 } from "./lib/media-ingest.js";
 import { pruneMediaFiles, renderMediaPruneSummary } from "./lib/media-prune.js";
 import { assembleContentTree, checkContentConsistency, renderAssembleSummary } from "./lib/content-assemble.js";
+import { withProjectFileLock } from "./lib/project-file-lock.js";
 import { initOrReadReviewBaseline, pushReviewBatch } from "./lib/review-queue.js";
 import { checkRoughCutPlan, exportMediaPack, refreshRoughCutPlan, renderRoughCutSummary } from "./lib/roughcut.js";
 import {
@@ -500,18 +501,20 @@ program
         }
       }
       if (toAdd.length > 0) {
-        for (const entry of toAdd) {
-          try {
-            await addDeviation(projectRoot, {
-              rule: entry.rule,
-              scope: entry.scope,
-              reason: "interactively accepted",
-              confirmed_by: "user"
-            });
-          } catch {
-            // Ignore duplicates or race conditions; re-verify below will reflect the final state.
+        await withProjectFileLock(projectRoot, "project-write", async () => {
+          for (const entry of toAdd) {
+            try {
+              await addDeviation(projectRoot, {
+                rule: entry.rule,
+                scope: entry.scope,
+                reason: "interactively accepted",
+                confirmed_by: "user"
+              });
+            } catch {
+              // Ignore duplicates or race conditions; re-verify below will reflect the final state.
+            }
           }
-        }
+        });
         result = await verifyProject({
           projectRoot,
           ide,
@@ -672,12 +675,14 @@ deviation
   .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
-    const deviations = await addDeviation(projectRoot, {
-      rule: options.rule,
-      scope: options.scope,
-      reason: options.reason,
-      confirmed_by: options.by
-    });
+    const deviations = await withProjectFileLock(projectRoot, "project-write", () =>
+      addDeviation(projectRoot, {
+        rule: options.rule,
+        scope: options.scope,
+        reason: options.reason,
+        confirmed_by: options.by
+      })
+    );
     console.log(`Added deviation: ${options.rule}${options.scope ? ` [${options.scope}]` : ""}`);
     console.log(renderDeviations(deviations));
   }, cliActionOptions(command)));
@@ -691,7 +696,9 @@ deviation
   .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
-    const deviations = await removeDeviation(projectRoot, options.rule, options.scope);
+    const deviations = await withProjectFileLock(projectRoot, "project-write", () =>
+      removeDeviation(projectRoot, options.rule, options.scope)
+    );
     console.log(`Removed deviation: ${options.rule}${options.scope ? ` [${options.scope}]` : ""}`);
     console.log(renderDeviations(deviations));
   }, cliActionOptions(command)));
@@ -736,7 +743,9 @@ deviation
     }
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
-    const result = await setWorkflowMode(projectRoot, mode);
+    const result = await withProjectFileLock(projectRoot, "project-write", () =>
+      setWorkflowMode(projectRoot, mode)
+    );
     console.log(`Set workflow mode: ${mode}`);
     console.log(renderDeviations(result));
   }, cliActionOptions(command)));
@@ -755,7 +764,9 @@ deviation
     }
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
-    const result = await setShotMode(projectRoot, options.shot, mode, options.reason);
+    const result = await withProjectFileLock(projectRoot, "project-write", () =>
+      setShotMode(projectRoot, options.shot, mode, options.reason)
+    );
     console.log(`Set shot mode: ${options.shot} -> ${mode}`);
     console.log(renderDeviations(result));
   }, cliActionOptions(command)));
@@ -768,7 +779,9 @@ deviation
   .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
-    const result = await removeShotMode(projectRoot, options.shot);
+    const result = await withProjectFileLock(projectRoot, "project-write", () =>
+      removeShotMode(projectRoot, options.shot)
+    );
     console.log(`Removed shot mode: ${options.shot}`);
     console.log(renderDeviations(result));
   }, cliActionOptions(command)));
@@ -1023,13 +1036,19 @@ mediaCommand
           ? path.resolve(filePath)
           : filePath
     );
-    const result = await ingestMediaFiles({
-      projectRoot: path.resolve(options.project),
-      targets: options.target,
-      files: resolvedFiles,
-      dryRun: options.dryRun === true,
-      ...(options.note ? { note: options.note } : {})
-    });
+    const projectRoot = path.resolve(options.project);
+    const runIngest = () =>
+      ingestMediaFiles({
+        projectRoot,
+        targets: options.target,
+        files: resolvedFiles,
+        dryRun: options.dryRun === true,
+        ...(options.note ? { note: options.note } : {})
+      });
+    const result =
+      options.dryRun === true
+        ? await runIngest()
+        : await withProjectFileLock(projectRoot, "project-write", runIngest);
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
       return;
@@ -1059,15 +1078,21 @@ mediaCommand
       : fs.existsSync(path.resolve(dir))
         ? path.resolve(dir)
         : dir;
-    const result = await importBatchMediaFiles({
-      projectRoot: path.resolve(options.project),
-      sourceDir: resolvedDir,
-      category,
-      approve: options.approve === true,
-      enable: options.enable === true,
-      dryRun: options.dryRun === true,
-      ...(options.report ? { reportPath: options.report } : {})
-    });
+    const projectRoot = path.resolve(options.project);
+    const runImportBatch = () =>
+      importBatchMediaFiles({
+        projectRoot,
+        sourceDir: resolvedDir,
+        category,
+        approve: options.approve === true,
+        enable: options.enable === true,
+        dryRun: options.dryRun === true,
+        ...(options.report ? { reportPath: options.report } : {})
+      });
+    const result =
+      options.dryRun === true
+        ? await runImportBatch()
+        : await withProjectFileLock(projectRoot, "project-write", runImportBatch);
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
       return;
@@ -1091,14 +1116,17 @@ mediaCommand
     const status = parseShotVideoStatus(options.status);
     const credits = parseNonNegativeNumber(options.credits, "credits");
     const version = parseOptionalPositiveVersion(options.version);
-    const result = await markShotVideoProgress({
-      projectRoot: path.resolve(options.project),
-      shot: options.shot,
-      status,
-      ...(credits !== undefined ? { credits } : {}),
-      ...(version !== undefined ? { version } : {}),
-      ...(options.note !== undefined ? { note: options.note } : {})
-    });
+    const projectRoot = path.resolve(options.project);
+    const result = await withProjectFileLock(projectRoot, "project-write", () =>
+      markShotVideoProgress({
+        projectRoot,
+        shot: options.shot,
+        status,
+        ...(credits !== undefined ? { credits } : {}),
+        ...(version !== undefined ? { version } : {}),
+        ...(options.note !== undefined ? { note: options.note } : {})
+      })
+    );
     console.log(result.summary);
   }, cliActionOptions(command)));
 
@@ -1125,11 +1153,17 @@ mediaCommand
         return;
       }
     }
-    const result = await pruneMediaFiles({
-      projectRoot: path.resolve(options.project),
-      dryRun: options.dryRun === true,
-      keepRecentVersions
-    });
+    const projectRoot = path.resolve(options.project);
+    const runPrune = () =>
+      pruneMediaFiles({
+        projectRoot,
+        dryRun: options.dryRun === true,
+        keepRecentVersions
+      });
+    const result =
+      options.dryRun === true
+        ? await runPrune()
+        : await withProjectFileLock(projectRoot, "project-write", runPrune);
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
       return;
@@ -1220,10 +1254,16 @@ contentCommand
   .option("--json", "Output assemble result as JSON", false)
   .action((options, command) => runCliAction(async () => {
     const jsonMode = isJsonEnabled(command);
-    const result = await assembleContentTree(path.resolve(options.project), {
-      force: options.force === true,
-      dryRun: options.dryRun === true
-    });
+    const projectRoot = path.resolve(options.project);
+    const runAssemble = () =>
+      assembleContentTree(projectRoot, {
+        force: options.force === true,
+        dryRun: options.dryRun === true
+      });
+    const result =
+      options.dryRun === true
+        ? await runAssemble()
+        : await withProjectFileLock(projectRoot, "project-write", runAssemble);
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
     } else {
@@ -1271,7 +1311,10 @@ roughcutCommand
   .option("--check", "Only validate the existing plan against the content tree and media records, do not write", false)
   .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
-    const result = options.check === true ? await checkRoughCutPlan(projectRoot) : await refreshRoughCutPlan(projectRoot);
+    const result =
+      options.check === true
+        ? await checkRoughCutPlan(projectRoot)
+        : await withProjectFileLock(projectRoot, "project-write", () => refreshRoughCutPlan(projectRoot));
     console.log(renderRoughCutSummary(result));
     if (!result.ok) {
       process.exitCode = 1;

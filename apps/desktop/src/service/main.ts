@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { pathToFileURL } from "node:url";
 
 import { createProjectSession, type ProjectSession } from "./project/session.js";
+import type { ProjectFilesChangedEvent } from "./project/project-watcher.js";
 import { deliveryMethods, handleDeliveryRoutes } from "./routes/delivery-routes.js";
 import { generationMethods, handleGenerationRoutes } from "./routes/generation-routes.js";
 import { handleProjectRoutes, PROJECT_SWITCH_ORDER_HEADER, projectSwitchEndpoint } from "./routes/project-routes.js";
@@ -370,6 +371,8 @@ export interface StartOptions {
   logsDirectory?: string | null;
   trashItem?: TrashItemFn;
   generationPollIntervalMs?: number;
+  /** 项目文件外部变更回调（模块 2D：供主进程桥接或方式乙子进程转发给渲染层）。 */
+  onProjectEvent?: (event: ProjectFilesChangedEvent) => void;
 }
 
 export async function startDesktopService(options: StartOptions = {}): Promise<RunningService> {
@@ -424,6 +427,7 @@ export async function startDesktopService(options: StartOptions = {}): Promise<R
       ...(options.env === undefined ? {} : { env: options.env }),
       settings,
       generationPollIntervalMs: options.generationPollIntervalMs ?? 2_000,
+      ...(options.onProjectEvent === undefined ? {} : { onProjectEvent: options.onProjectEvent }),
     });
   } catch (error: unknown) {
     releaseTokenLease();

@@ -27,6 +27,11 @@ import { Button } from "../../components/ui/button.js";
 import { MarkdownView } from "../../components/ui/markdown-view.js";
 import { useMarkdownRefPulse } from "../../components/ui/ref-pulse.js";
 import type { DocumentLoader, WorkspaceDocument } from "../../components/workspace/document-source.js";
+import {
+  eventMatchesWorkspacePaths,
+  ExternalFilesChangedBanner,
+  useExternalWorkspaceSync,
+} from "../../components/workspace/external-files-changed-banner.js";
 import { ApiError, desktopClient } from "../../lib/api-client.js";
 import { getDesktopBridge } from "../../lib/desktop.js";
 import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExitStash } from "../../lib/hot-exit-stash.js";
@@ -850,6 +855,29 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     if (stashKey !== null) clearHotExitStash(stashKey);
   }, [stashKey]);
 
+  const externalSync = useExternalWorkspaceSync({
+    projectRoot,
+    isDirty: () => dirty,
+    isBusy: () => savingDraft || loading,
+    matchesEvent: (event) =>
+      eventMatchesWorkspacePaths(event, {
+        categories: ["config"],
+        relPathPrefixes: ["00_前期研究/", "01_概念策划/"],
+      }),
+    onSilentRefresh: () => {
+      if (injected === undefined) {
+        void reloadPlanningDocuments(false);
+      }
+    },
+    onDiscardAndReload: () => {
+      clearEditingState();
+      setStoryCoreDraft(null);
+      if (injected === undefined) {
+        void reloadPlanningDocuments(false);
+      }
+    },
+  });
+
   const exitDraft = (): void => {
     clearEditingState();
     setMode("review");
@@ -1231,6 +1259,12 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
           只读模式：仅可查看，不可修改
         </p>
       )}
+      <ExternalFilesChangedBanner
+        notice={externalSync.notice}
+        onKeepLocal={externalSync.dismissNotice}
+        onRefresh={externalSync.applyRefresh}
+        onDiscardAndReload={externalSync.discardAndReload}
+      />
       {importNotice !== null && <p className="script-banner" data-testid="script-import-notice">{importNotice}</p>}
       {saveNotice !== null && <p className="script-banner" role="status" data-testid="planning-save-notice">{saveNotice}</p>}
       {saveError !== null && <p className="script-banner script-banner--error" role="alert" data-testid="script-save-error">{saveError}</p>}

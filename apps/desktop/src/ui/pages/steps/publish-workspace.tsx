@@ -37,6 +37,11 @@ import { getDesktopBridge } from "../../lib/desktop.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { registerNavigationGuard } from "../../lib/router.js";
 import { registerUnsavedSource } from "../../lib/hot-exit-stash.js";
+import {
+  eventMatchesWorkspacePaths,
+  ExternalFilesChangedBanner,
+  useExternalWorkspaceSync,
+} from "../../components/workspace/external-files-changed-banner.js";
 import { useWriteMode } from "../../lib/shell-status.js";
 import { useNarrowViewport } from "../../lib/use-narrow-viewport.js";
 import { cn } from "../../lib/utils.js";
@@ -493,6 +498,36 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
       unregisterGuard();
     };
   }, [isDirty, saveStatus, projectRoot]);
+
+  const reloadPublishSilently = useCallback(async (): Promise<void> => {
+    const activeRoot = rootRef.current;
+    saveSeqRef.current += 1;
+    failedSerializedRef.current = null;
+    try {
+      const res = await publishClient.getWorkspace();
+      if (rootRef.current !== activeRoot) return;
+      dispatchHistory({ type: "reset", bundle: res.bundle });
+      setSavedSnapshot(JSON.stringify(res.bundle));
+      setSelectedSourceRel(res.bundle.cover.masterCoverRelPath);
+      setSaveError(null);
+      setSaveStatus("saved");
+    } catch {
+      // 静默刷新失败保留当前展示
+    }
+  }, []);
+
+  const externalSync = useExternalWorkspaceSync({
+    projectRoot,
+    isDirty: () => isDirty || saveStatus === "dirty",
+    isBusy: () => loading || saveStatus === "saving" || cropBusy,
+    matchesEvent: (event) =>
+      eventMatchesWorkspacePaths(event, {
+        categories: ["config", "media"],
+        relPathPrefixes: ["07_发布物料/", "06_执行计划/", "01_概念策划/"],
+      }),
+    onSilentRefresh: reloadPublishSilently,
+    onDiscardAndReload: reloadPublishSilently,
+  });
 
   const persistBundle = useCallback(async (target: PublishBundle): Promise<boolean> => {
     if (isReadOnly) return false;
@@ -1150,6 +1185,13 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
           </button>
         </div>
       </header>
+
+      <ExternalFilesChangedBanner
+        notice={externalSync.notice}
+        onKeepLocal={externalSync.dismissNotice}
+        onRefresh={externalSync.applyRefresh}
+        onDiscardAndReload={externalSync.discardAndReload}
+      />
 
       <div className="pub-body">
         {narrow && (railDrawerOpen || previewDrawerOpen) && (

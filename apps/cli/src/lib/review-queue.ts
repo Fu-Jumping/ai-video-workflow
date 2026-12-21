@@ -13,6 +13,7 @@ import {
 import { checkProjectFreshness } from "./doctor.js";
 import { assertNoSymlinkInsideRoot, compareCodePoints } from "./fs-utils.js";
 import { readProjectConfig } from "./project-config.js";
+import { PROJECT_REVIEW_LOCK_REL_PATH, withProjectFileLock } from "./project-file-lock.js";
 import { lintProjectPrompts } from "./prompt-linter.js";
 import type { Ide } from "./types.js";
 import { verifyProject } from "./verify.js";
@@ -21,16 +22,11 @@ export const AVW_REVIEW_BASELINE_REL_DIR = ".avw/review-baseline";
 export const AVW_REVIEW_BASELINE_MANIFEST_REL_PATH = ".avw/review-baseline/manifest.json";
 export const AVW_REVIEW_BASELINE_FILES_REL_DIR = ".avw/review-baseline/files";
 export const AVW_REVIEW_QUEUE_REL_DIR = ".avw/review-queue";
-export const AVW_REVIEW_LOCK_REL_PATH = ".avw/.review.lock";
+export const AVW_REVIEW_LOCK_REL_PATH = PROJECT_REVIEW_LOCK_REL_PATH;
 export const REVISION_ANNOTATION_REL_PATH = "文档/智能体工作区/待返修批注.md";
 export const UNPUSHED_BATCH_ID = "__unpushed__";
 export const MAX_REVIEW_TEXT_BYTES = 1024 * 1024;
 const LARGE_FILE_PREVIEW_CHARS = 4000;
-const REVIEW_LOCK_TIMEOUT_MS = 10_000;
-const REVIEW_LOCK_STALE_MS = 30_000;
-const REVIEW_LOCK_HEARTBEAT_MS = 5_000;
-const REVIEW_LOCK_RECOVER_STALE_MS = 5_000;
-const REVIEW_LOCK_POLL_MS = 25;
 
 const EXCLUDED_DIR_NAMES = new Set([
   "_媒体",
@@ -457,262 +453,13 @@ function delayMs(ms: number): Promise<void> {
   });
 }
 
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    return code === "EPERM";
-  }
-}
-
-const inProcessReviewLocks = new Map<string, Promise<void>>();
-
-async function withInProcessReviewLock<T>(resolvedRoot: string, fn: () => Promise<T>): Promise<T> {
-  const lockKey = normalizeCompare(resolvedRoot);
-  const prev = inProcessReviewLocks.get(lockKey) ?? Promise.resolve();
-  let releaseCurrent!: () => void;
-  const current = new Promise<void>((resolve) => {
-    releaseCurrent = resolve;
-  });
-  const chained = prev.then(() => current, () => current);
-  inProcessReviewLocks.set(lockKey, chained);
-  await prev.catch(() => undefined);
-  try {
-    return await fn();
-  } finally {
-    releaseCurrent();
-    if (inProcessReviewLocks.get(lockKey) === chained) {
-      inProcessReviewLocks.delete(lockKey);
-    }
-  }
-}
-
-async function assertSafeAvwDirectory(resolvedRoot: string, createIfMissing: boolean): Promise<boolean> {
-  const avwDir = path.join(resolvedRoot, ".avw");
-  try {
-    const stat = await fsp.lstat(avwDir);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) {
-      throw new Error(`.avw 必须是普通目录（发现符号链接或非目录：${avwDir}）。`);
-    }
-    return true;
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
-      throw error;
-    }
-    if (!createIfMissing) {
-      return false;
-    }
-    await fsp.mkdir(avwDir, { recursive: true });
-    return true;
-  }
-}
-
-async function inspectReviewLockStale(lockPath: string): Promise<"missing" | "alive" | "stale"> {
-  let stat: fs.Stats;
-  try {
-    stat = await fsp.lstat(lockPath);
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-      return "missing";
-    }
-    return "alive";
-  }
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    throw new Error(`审核锁路径异常（符号链接或非文件）：${lockPath}`);
-  }
-  let raw: string;
-  try {
-    raw = await fsp.readFile(lockPath, "utf8");
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-      return "missing";
-    }
-    return "alive";
-  }
-  const ageMs = Date.now() - stat.mtimeMs;
-  try {
-    const parsed = JSON.parse(raw) as { pid?: unknown; hostname?: unknown; createdAt?: unknown };
-    const sameHost = typeof parsed.hostname !== "string" || parsed.hostname === os.hostname();
-    if (typeof parsed.pid === "number" && sameHost) {
-      if (!isProcessAlive(parsed.pid)) {
-        return "stale";
-      }
-      // 同一宿主机上锁持有进程仍然存活：绝不因运行时间超过 30 秒而误抢活锁
-      return "alive";
-    }
-    if (ageMs > REVIEW_LOCK_STALE_MS) {
-      return "stale";
-    }
-    if (typeof parsed.createdAt === "string") {
-      const createdMs = Date.parse(parsed.createdAt);
-      if (Number.isFinite(createdMs) && Date.now() - createdMs > REVIEW_LOCK_STALE_MS && ageMs > REVIEW_LOCK_HEARTBEAT_MS * 2) {
-        return "stale";
-      }
-    }
-    return "alive";
-  } catch {
-    return ageMs > 1_000 ? "stale" : "alive";
-  }
-}
-
-async function tryRecoverStaleReviewLock(lockPath: string): Promise<boolean> {
-  const initialState = await inspectReviewLockStale(lockPath);
-  if (initialState === "missing") {
-    return true;
-  }
-  if (initialState !== "stale") {
-    return false;
-  }
-
-  // 通过独立恢复子锁串行化过期锁回收，并在持子锁后二次核验，彻底杜绝并发 unlink/rename 误删新活锁（TOCTOU）
-  const recoverLockPath = `${lockPath}.recover`;
-  const recoverToken = randomUUID();
-  let recoverHandle: fsp.FileHandle | null = null;
-  try {
-    recoverHandle = await fsp.open(recoverLockPath, "wx", 0o666);
-    await recoverHandle.writeFile(JSON.stringify({ pid: process.pid, token: recoverToken, createdAt: new Date().toISOString() }), "utf8");
-    await recoverHandle.close();
-    recoverHandle = null;
-  } catch (error: unknown) {
-    if (recoverHandle !== null) {
-      await recoverHandle.close().catch(() => undefined);
-    }
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    if (code === "EEXIST") {
-      const recStat = await fsp.lstat(recoverLockPath).catch(() => null);
-      if (recStat && recStat.isFile() && !recStat.isSymbolicLink() && Date.now() - recStat.mtimeMs > REVIEW_LOCK_RECOVER_STALE_MS) {
-        await fsp.unlink(recoverLockPath).catch(() => undefined);
-      }
-      return false;
-    }
-    throw error;
-  }
-
-  try {
-    const confirmedState = await inspectReviewLockStale(lockPath);
-    if (confirmedState === "missing") {
-      return true;
-    }
-    if (confirmedState !== "stale") {
-      return false;
-    }
-    const tombstone = `${lockPath}.stale.${process.pid}.${randomUUID()}`;
-    try {
-      await fsp.rename(lockPath, tombstone);
-    } catch (error: unknown) {
-      const code = (error as NodeJS.ErrnoException | undefined)?.code;
-      if (code === "ENOENT") {
-        return true;
-      }
-      if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
-        return false;
-      }
-      throw error;
-    }
-    await fsp.unlink(tombstone).catch(() => undefined);
-    return true;
-  } finally {
-    try {
-      const raw = await fsp.readFile(recoverLockPath, "utf8");
-      const parsed = JSON.parse(raw) as { token?: unknown };
-      if (parsed.token === recoverToken) {
-        await fsp.unlink(recoverLockPath).catch(() => undefined);
-      }
-    } catch {
-      // 子锁已清理或不可读
-    }
-  }
-}
-
-async function withReviewFileLock<T>(
+export async function withReviewFileLock<T>(
   projectRoot: string,
   options: { createAvwIfMissing?: boolean },
   fn: () => Promise<T>
 ): Promise<T> {
-  const resolvedRoot = path.resolve(projectRoot);
-  return withInProcessReviewLock(resolvedRoot, async () => {
-    const hasAvw = await assertSafeAvwDirectory(resolvedRoot, options.createAvwIfMissing === true);
-    if (!hasAvw) {
-      return fn();
-    }
-
-    const lockPath = path.join(resolvedRoot, ".avw", ".review.lock");
-    const token = randomUUID();
-    const deadline = Date.now() + REVIEW_LOCK_TIMEOUT_MS;
-    let acquired = false;
-
-    while (!acquired) {
-      try {
-        const handle = await fsp.open(lockPath, "wx", 0o666);
-        try {
-          const payload = JSON.stringify({
-            pid: process.pid,
-            hostname: os.hostname(),
-            token,
-            createdAt: new Date().toISOString()
-          });
-          await handle.writeFile(payload, "utf8");
-          await handle.sync();
-        } finally {
-          await handle.close();
-        }
-        acquired = true;
-      } catch (error: unknown) {
-        const code = (error as NodeJS.ErrnoException | undefined)?.code;
-        const isWinTransient =
-          process.platform === "win32" && (code === "EPERM" || code === "EBUSY" || code === "EACCES");
-        if (code !== "EEXIST" && !isWinTransient) {
-          throw error;
-        }
-        if (code === "EEXIST") {
-          const recovered = await tryRecoverStaleReviewLock(lockPath);
-          if (recovered) {
-            continue;
-          }
-        }
-        if (Date.now() >= deadline) {
-          throw new Error(`等待审核队列跨进程文件锁超时（${AVW_REVIEW_LOCK_REL_PATH}），请确认没有其他进程占用后重试。`);
-        }
-        await delayMs(REVIEW_LOCK_POLL_MS);
-      }
-    }
-
-    let released = false;
-    const heartbeatTimer = setInterval(() => {
-      if (released) return;
-      void (async () => {
-        try {
-          const raw = await fsp.readFile(lockPath, "utf8");
-          const parsed = JSON.parse(raw) as { token?: unknown };
-          if (parsed.token === token && !released) {
-            const now = new Date();
-            await fsp.utimes(lockPath, now, now);
-          }
-        } catch {
-          // 心跳刷新失败不影响主流程
-        }
-      })();
-    }, REVIEW_LOCK_HEARTBEAT_MS);
-    heartbeatTimer.unref?.();
-
-    try {
-      return await fn();
-    } finally {
-      released = true;
-      clearInterval(heartbeatTimer);
-      try {
-        const raw = await fsp.readFile(lockPath, "utf8");
-        const parsed = JSON.parse(raw) as { token?: unknown };
-        if (parsed.token === token) {
-          await fsp.unlink(lockPath).catch(() => undefined);
-        }
-      } catch {
-        // 若锁文件已被外部清理或不可读，不二次覆盖
-      }
-    }
+  return withProjectFileLock(projectRoot, "review-queue", fn, {
+    createAvwIfMissing: options.createAvwIfMissing === true
   });
 }
 
@@ -2885,8 +2632,14 @@ export async function revertReviewFiles(
   input: RevertReviewFilesInput
 ): Promise<RevertReviewFilesResult> {
   const resolvedRoot = path.resolve(projectRoot);
-  return withReviewFileLock(resolvedRoot, { createAvwIfMissing: false }, async () => {
-    const manifest = await readManifestIfExists(resolvedRoot);
+  // 严格两级全序：先持 Level 1 (project-write) 再进 Level 2 (review-queue)，
+  // 因为内部会改写正式文稿并重跑 assembleContentTree，消除与桌面端的 AB-BA 死锁。
+  return withProjectFileLock(
+    resolvedRoot,
+    "project-write",
+    () =>
+      withReviewFileLock(resolvedRoot, { createAvwIfMissing: false }, async () => {
+        const manifest = await readManifestIfExists(resolvedRoot);
     const { targets, normalizedBatchId } = await prepareReviewTargets(resolvedRoot, manifest, input, "revert");
     if (!manifest) {
       throw new ReviewQueueError(
@@ -3030,5 +2783,7 @@ export async function revertReviewFiles(
       updatedBatchIds,
       resolvedBatchIds
     };
-  });
+      }),
+    { createAvwIfMissing: false }
+  );
 }

@@ -5,10 +5,14 @@
 import type {
   ApiRequestMethod,
   ApiRequestResult,
+  ProjectFilesChangedCategory,
+  ProjectFilesChangedEvent,
   RevealProjectTarget,
   SelectFilesOptions,
   WindowTheme,
 } from "../../../electron/ipc-contract.js";
+
+export type { ProjectFilesChangedCategory, ProjectFilesChangedEvent };
 
 export interface DesktopBridge {
   getStatus(): Promise<unknown>;
@@ -24,6 +28,8 @@ export interface DesktopBridge {
   openExternalUrl(url: string): Promise<boolean>;
   /** 同步窗口标题栏覆盖色与背景底色（"dark" | "light"）。 */
   setWindowTheme?(theme: WindowTheme): Promise<void>;
+  /** 订阅项目文件外部变更只读事件（可选，兼容既有 UI 测试桩）。 */
+  onProjectFilesChanged?(listener: (event: ProjectFilesChangedEvent) => void): () => void;
 }
 
 declare global {

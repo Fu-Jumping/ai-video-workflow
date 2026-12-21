@@ -9,9 +9,15 @@ import { Check, ChevronLeft, MoreHorizontal, PanelLeft, PanelRight, RefreshCw, X
 
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { IconCast, IconScript, IconSend, IconShotList, IconSparkles } from "../../components/icons.js";
+import {
+  isFocusInEditableControl,
+  normalizeProjectRootForCompare,
+  PROJECT_FILES_CHANGED_EVENT,
+} from "../../components/workspace/external-files-changed-banner.js";
 import { applySelectedProposal, currentProposalSelection } from "../../components/workspace/proposal-confirmation.js";
 import { ApiError, desktopClient } from "../../lib/api-client.js";
 import { recordCompletion } from "../../lib/completion-store.js";
+import type { ProjectFilesChangedEvent } from "../../lib/desktop.js";
 import { errorGuidance } from "../../lib/error-guidance.js";
 import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import {
@@ -440,6 +446,31 @@ export function ReviewPage() {
     return () => {
       window.removeEventListener("focus", triggerFocusRefresh);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [loadAll]);
+
+  // 模块 2D：外部文件变更推送时在非加载/非批处理/非输入批注态静默刷新队列，保留当前选中项。
+  useEffect(() => {
+    const onProjectFilesChanged = (rawEvent: Event): void => {
+      const detail = (rawEvent as CustomEvent<ProjectFilesChangedEvent | undefined>).detail;
+      const openRoot = getOpenSummary()?.projectRoot;
+      if (!detail || !openRoot || !detail.projectRoot) return;
+      if (normalizeProjectRootForCompare(detail.projectRoot) !== normalizeProjectRootForCompare(openRoot)) return;
+      const relevant = detail.categories.some(
+        (cat) =>
+          cat === "review-queue" ||
+          cat === "annotations" ||
+          cat === "baseline" ||
+          cat === "content" ||
+          cat === "config",
+      );
+      if (!relevant) return;
+      if (loadingRef.current || batchBusyRef.current !== null || isFocusInEditableControl()) return;
+      void loadAll(true, true);
+    };
+    window.addEventListener(PROJECT_FILES_CHANGED_EVENT, onProjectFilesChanged);
+    return () => {
+      window.removeEventListener(PROJECT_FILES_CHANGED_EVENT, onProjectFilesChanged);
     };
   }, [loadAll]);
 

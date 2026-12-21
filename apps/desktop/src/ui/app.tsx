@@ -14,11 +14,12 @@ import { resetProposalSelections } from "./components/workspace/proposal-selecti
 import { rememberWorkspaceShot, resetWorkspaceSelections } from "./components/workspace/workspace-selection.js";
 import { ApiError, desktopClient } from "./lib/api-client.js";
 import { clearGenerationHandoff } from "./lib/darkroom-client.js";
+import type { ProjectFilesChangedEvent } from "./lib/desktop.js";
 import { isImeComposing } from "./lib/keyboard-guards.js";
 import { clearSettingEntityHandoff } from "./lib/overview-generation-client.js";
 import { canonicalRoute, isStepRoute, navigate, onRouteChange, resolveRoute } from "./lib/router.js";
 import { getOpenSummary, setOpenSummary, subscribeOpenSummary } from "./lib/session-store.js";
-import { invalidateReviewBadgeCache } from "./lib/shell-status.js";
+import { invalidateReviewBadgeCache, refreshShellStatus } from "./lib/shell-status.js";
 import { bindThemeListener, type ThemeMode } from "./lib/theme.js";
 import { GenerationPage } from "./pages/generation-page.js";
 import { LibraryPage } from "./pages/library/library-page.js";
@@ -179,6 +180,25 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
       cancelled = true;
       window.removeEventListener("avw:project-config-updated", onProjectConfigUpdated);
     };
+  }, []);
+
+  // 模块 2D：顶层唯一一次订阅项目文件外部变更事件（校验当前打开项目 → 刷新壳层角标 → 主世界广播给各活跃页）。
+  useEffect(() => {
+    const bridge = typeof window !== "undefined" ? window.desktop : undefined;
+    if (!bridge?.onProjectFilesChanged) return;
+    const normalizeRoot = (value: string): string => {
+      const trimmed = value.replace(/[\\/]+$/u, "");
+      return trimmed.includes("\\") || /^[A-Za-z]:/u.test(trimmed)
+        ? trimmed.replace(/\\/gu, "/").toLowerCase()
+        : trimmed;
+    };
+    return bridge.onProjectFilesChanged((event) => {
+      const currentRoot = getOpenSummary()?.projectRoot;
+      if (!currentRoot || !event?.projectRoot) return;
+      if (normalizeRoot(currentRoot) !== normalizeRoot(event.projectRoot)) return;
+      refreshShellStatus();
+      window.dispatchEvent(new CustomEvent<ProjectFilesChangedEvent>("avw:project-files-changed", { detail: event }));
+    });
   }, []);
 
   useEffect(() => {

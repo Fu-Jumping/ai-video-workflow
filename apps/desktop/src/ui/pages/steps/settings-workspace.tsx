@@ -31,6 +31,11 @@ import {
 import { desktopClient, type SettingMediaChainView } from "../../lib/api-client.js";
 import { getDesktopBridge } from "../../lib/desktop.js";
 import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExitStash } from "../../lib/hot-exit-stash.js";
+import {
+  eventMatchesWorkspacePaths,
+  ExternalFilesChangedBanner,
+  useExternalWorkspaceSync,
+} from "../../components/workspace/external-files-changed-banner.js";
 import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { consumeSettingEntityHandoff } from "../../lib/overview-generation-client.js";
@@ -1180,6 +1185,26 @@ export function SettingsWorkspace({
     () => entries.find((entry) => entry.id === currentId) ?? visible[0] ?? entries[0] ?? null,
     [entries, visible, currentId],
   );
+  const externalSync = useExternalWorkspaceSync({
+    projectRoot,
+    isDirty: () => dirty,
+    isBusy: () => saving || loading,
+    matchesEvent: (event) =>
+      eventMatchesWorkspacePaths(event, {
+        categories: ["config", "media"],
+        relPathPrefixes: ["02_世界设定/"],
+      }),
+    onSilentRefresh: () => {
+      void load(current?.id ?? null);
+      setMediaReloadNonce((n) => n + 1);
+    },
+    onDiscardAndReload: () => {
+      clearHotExitStash(stashKey);
+      setDraft(clone(baseline));
+      void load(current?.id ?? null);
+      setMediaReloadNonce((n) => n + 1);
+    },
+  });
   const currentBaseline = useMemo(
     () => (current === null || view === null ? null : view.entries.find((entry) => entry.id === current.id) ?? null),
     [current, view],
@@ -2474,6 +2499,12 @@ export function SettingsWorkspace({
             </div>
 
             {/* ===== 通知带：横幅 / 解析提醒 / 写回回执 / 并排对照 ===== */}
+            <ExternalFilesChangedBanner
+              notice={externalSync.notice}
+              onKeepLocal={externalSync.dismissNotice}
+              onRefresh={externalSync.applyRefresh}
+              onDiscardAndReload={externalSync.discardAndReload}
+            />
             {(isReadOnly || banner !== null || writeStatus !== null || compare.length >= 2 || (view.warnings && view.warnings.length > 0)) && (
               <div className="set-notice-strip">
                 {isReadOnly && (

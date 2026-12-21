@@ -44,6 +44,11 @@ import { Button } from "../../components/ui/button.js";
 import { ApiError } from "../../lib/api-client.js";
 import { consumePendingRefJump, isShotRefId, triggerRefPulseById } from "../../components/ui/ref-pulse.js";
 import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExitStash } from "../../lib/hot-exit-stash.js";
+import {
+  eventMatchesWorkspacePaths,
+  ExternalFilesChangedBanner,
+  useExternalWorkspaceSync,
+} from "../../components/workspace/external-files-changed-banner.js";
 import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import {
@@ -715,6 +720,26 @@ export function VideosWorkspace({
     window.addEventListener("avw:project-config-updated", onConfigUpdated);
     return () => window.removeEventListener("avw:project-config-updated", onConfigUpdated);
   }, [loadWorkspace]);
+
+  const externalSync = useExternalWorkspaceSync({
+    projectRoot,
+    isDirty: () => dirtyRef.current,
+    isBusy: () => saving || loading,
+    matchesEvent: (event) =>
+      eventMatchesWorkspacePaths(event, {
+        categories: ["config", "media"],
+        relPathPrefixes: ["05_视频生成/", "04_关键帧生成/", "03_分镜与镜头/", "02_世界设定/"],
+        exactRelPaths: [".avw/shot-overrides.json"],
+      }),
+    onSilentRefresh: () => {
+      void loadWorkspace(activeShotIdRef.current || initialShotRef.current);
+    },
+    onDiscardAndReload: () => {
+      clearHotExitStash(stashKey);
+      markDirty(false);
+      void loadWorkspace(activeShotIdRef.current || initialShotRef.current);
+    },
+  });
 
   const requestDiscardOrRun = useCallback((action: () => void) => {
     if (!dirtyRef.current) {
@@ -1744,6 +1769,13 @@ export function VideosWorkspace({
           </Button>
         </div>
       </header>
+
+      <ExternalFilesChangedBanner
+        notice={externalSync.notice}
+        onKeepLocal={externalSync.dismissNotice}
+        onRefresh={externalSync.applyRefresh}
+        onDiscardAndReload={externalSync.discardAndReload}
+      />
 
       {isReadOnly ? (
         <div className="m4-notice-bar m4-notice-bar--warn" data-testid="step5-readonly-banner">

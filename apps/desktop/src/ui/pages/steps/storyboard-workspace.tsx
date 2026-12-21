@@ -12,6 +12,11 @@ import { Button } from "../../components/ui/button.js";
 import { isSettingRefId, isShotRefId, useMarkdownRefPulse } from "../../components/ui/ref-pulse.js";
 import { getDesktopBridge } from "../../lib/desktop.js";
 import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExitStash } from "../../lib/hot-exit-stash.js";
+import {
+  eventMatchesWorkspacePaths,
+  ExternalFilesChangedBanner,
+  useExternalWorkspaceSync,
+} from "../../components/workspace/external-files-changed-banner.js";
 import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { setSettingEntityHandoff } from "../../lib/overview-generation-client.js";
@@ -655,6 +660,29 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     window.addEventListener("avw:project-config-updated", onConfigUpdated);
     return () => window.removeEventListener("avw:project-config-updated", onConfigUpdated);
   }, [load, shotId]);
+
+  const externalSync = useExternalWorkspaceSync({
+    projectRoot,
+    isDirty: () => dirtyRef.current,
+    isBusy: () => saving || loading,
+    matchesEvent: (event) =>
+      eventMatchesWorkspacePaths(event, {
+        categories: ["config"],
+        relPathPrefixes: ["03_分镜与镜头/", "02_世界设定/"],
+        exactRelPaths: [".avw/shot-overrides.json"],
+      }),
+    onSilentRefresh: () => {
+      void load(shotId, false);
+    },
+    onDiscardAndReload: () => {
+      if (selectedShot !== null) {
+        clearHotExitStash(`storyboard:${projectRoot}:${selectedShot.shotId}`);
+      }
+      setDocDraft(null);
+      dirtyRef.current = false;
+      void load(shotId, true);
+    },
+  });
   useEffect(() => {
     if (selectedShot === null) return;
     if (dirtyRef.current) return;
@@ -1485,6 +1513,12 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           </Button>
         </div>
       </div>
+      <ExternalFilesChangedBanner
+        notice={externalSync.notice}
+        onKeepLocal={externalSync.dismissNotice}
+        onRefresh={externalSync.applyRefresh}
+        onDiscardAndReload={externalSync.discardAndReload}
+      />
       {hasDurationBlock && (
         <p role="alert" className="sb-error-banner border-destructive/40 bg-destructive/10 text-destructive border-b px-3 py-1.5 text-body-sm" data-testid="storyboard-duration-error">
           {invalidDuration && !effectiveOver

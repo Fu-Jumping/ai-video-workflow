@@ -1,13 +1,15 @@
 // E0 壳 —— 预加载：contextBridge 最小暴露（CommonJS 打包，运行于 sandbox: true 渲染进程）。
-// 八个受控能力：查状态、经主进程代理调服务 API（令牌由主进程附加）、
+// 九个受控能力：查状态、经主进程代理调服务 API（令牌由主进程附加）、
 // 原生文件夹选择对话框、原生文件/图片选择对话框、读取拖拽文件受保护路径、
-// 在资源管理器里打开项目文件夹、打开经确认的外部网页、同步窗口标题栏主题色；
+// 在资源管理器里打开项目文件夹、打开经确认的外部网页、同步窗口标题栏主题色、
+// 订阅项目文件外部变更只读回调；
 // 启动令牌不在暴露面内（令牌只留在主进程内存，渲染层经代理请求间接使用）。
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import {
   IPC,
   type ApiRequestMethod,
   type ApiRequestResult,
+  type ProjectFilesChangedEvent,
   type RevealProjectTarget,
   type SelectFilesOptions,
   type WindowTheme,
@@ -44,6 +46,30 @@ const desktopApi = {
       return Promise.reject(new Error(`Invalid window theme: ${String(theme)}`));
     }
     return ipcRenderer.invoke(IPC.setWindowTheme, theme);
+  },
+  /** 订阅项目文件外部变更只读事件（返回取消订阅函数；遵循 contextIsolation 边界，不派发跨世界 CustomEvent）。 */
+  onProjectFilesChanged: (listener: (event: ProjectFilesChangedEvent) => void): (() => void) => {
+    if (typeof listener !== "function" || typeof ipcRenderer?.on !== "function") {
+      return () => undefined;
+    }
+    const wrapped = (_ipcEvent: unknown, payload: unknown): void => {
+      if (
+        payload !== null &&
+        typeof payload === "object" &&
+        typeof (payload as { projectRoot?: unknown }).projectRoot === "string" &&
+        Array.isArray((payload as { categories?: unknown }).categories) &&
+        Array.isArray((payload as { relPaths?: unknown }).relPaths) &&
+        typeof (payload as { at?: unknown }).at === "string"
+      ) {
+        listener(payload as ProjectFilesChangedEvent);
+      }
+    };
+    ipcRenderer.on(IPC.projectFilesChanged, wrapped);
+    return () => {
+      if (typeof ipcRenderer?.removeListener === "function") {
+        ipcRenderer.removeListener(IPC.projectFilesChanged, wrapped);
+      }
+    };
   },
 };
 

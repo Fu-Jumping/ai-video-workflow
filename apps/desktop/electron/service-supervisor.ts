@@ -5,13 +5,14 @@ import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import {
   SERVICE_CHILD_ERROR,
+  SERVICE_CHILD_PROJECT_EVENT,
   SERVICE_CHILD_READY,
   SERVICE_CHILD_SHUTDOWN,
   SERVICE_PORT_ENV_VAR,
   type ServiceChildReadyMessage,
   type ServiceParentShutdownMessage,
 } from "./service-child-protocol.js";
-import type { ServiceMode } from "./ipc-contract.js";
+import type { ProjectFilesChangedEvent, ServiceMode } from "./ipc-contract.js";
 
 export const SERVICE_MODE_ENV_VAR = "AVW_SERVICE_MODE";
 export const SERVICE_MODE_VALUE_CHILD = "child";
@@ -46,6 +47,8 @@ export interface ServiceChildOptions {
   autoRestart?: AutoRestartPolicy;
   trashItem?: (absolutePath: string) => Promise<boolean | void>;
   getAllowedTrashRoot?: () => string | null;
+  /** 子进程转发的项目文件外部变更事件回调（方式乙）。 */
+  onProjectEvent?: (event: ProjectFilesChangedEvent) => void;
 }
 
 export interface ServiceChildHandle {
@@ -285,6 +288,28 @@ class ManagedServiceChild implements ServiceChildHandle {
       flushStderrDecoder();
     });
     child.on("message", (message: unknown) => {
+      if (
+        message &&
+        typeof message === "object" &&
+        (message as { type?: unknown }).type === SERVICE_CHILD_PROJECT_EVENT
+      ) {
+        const rawEvent = (message as { event?: unknown }).event;
+        if (
+          rawEvent !== null &&
+          typeof rawEvent === "object" &&
+          typeof (rawEvent as { projectRoot?: unknown }).projectRoot === "string" &&
+          Array.isArray((rawEvent as { categories?: unknown }).categories) &&
+          Array.isArray((rawEvent as { relPaths?: unknown }).relPaths) &&
+          typeof (rawEvent as { at?: unknown }).at === "string"
+        ) {
+          try {
+            this.options.onProjectEvent?.(rawEvent as ProjectFilesChangedEvent);
+          } catch {
+            /* 转发失败不影响子进程监督器 */
+          }
+        }
+        return;
+      }
       if (
         message &&
         typeof message === "object" &&

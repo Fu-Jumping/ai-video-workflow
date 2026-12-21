@@ -1,6 +1,6 @@
-// E1 / V6-M1 界面测试 —— 预加载暴露面（渲染层能力面的静态闸）：
-// 1. 暴露面恰为八个能力（移除对话/mock-loop 通道，新增 setWindowTheme），且没有任何读取令牌的能力（令牌只留主进程）；
-// 2. apiRequest / selectDirectory / selectFiles / openExternalUrl / revealProject / setWindowTheme 通道名与参数透传正确。
+// E1 / V6-M1 / 2D 界面测试 —— 预加载暴露面（渲染层能力面的静态闸）：
+// 1. 暴露面恰为九个能力（新增只读 onProjectFilesChanged 订阅），且没有任何读取令牌的能力（令牌只留主进程）；
+// 2. apiRequest / selectDirectory / selectFiles / openExternalUrl / revealProject / setWindowTheme / onProjectFilesChanged 通道名与参数透传正确。
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const harness = vi.hoisted(() => ({
@@ -48,12 +48,13 @@ describe("预加载暴露面", () => {
     harness.clearCache.mockClear();
   });
 
-  it("暴露面恰为八个能力，且没有任何读取令牌或旧对话的能力", async () => {
+  it("暴露面恰为九个能力，且没有任何读取令牌或旧对话的能力", async () => {
     const api = await loadExposedApi();
     expect(Object.keys(api).sort()).toEqual([
       "apiRequest",
       "getPathForFile",
       "getStatus",
+      "onProjectFilesChanged",
       "openExternalUrl",
       "revealProject",
       "selectDirectory",
@@ -142,10 +143,39 @@ describe("预加载暴露面", () => {
 
   it("D1-02: 收到主进程单向 desktop:clear-renderer-cache 事件时调用 webFrame.clearCache()，不新增公开 API", async () => {
     const api = await loadExposedApi();
-    expect(Object.keys(api)).toHaveLength(8);
+    expect(Object.keys(api)).toHaveLength(9);
     const listener = harness.listeners.get("desktop:clear-renderer-cache");
     expect(typeof listener).toBe("function");
     listener!({});
     expect(harness.clearCache).toHaveBeenCalledTimes(1);
+  });
+
+  it("2D: onProjectFilesChanged 仅透传合法变更事件并支持取消订阅清理 ipcRenderer 监听", async () => {
+    const api = await loadExposedApi();
+    const onProjectFilesChanged = api.onProjectFilesChanged as (
+      listener: (event: unknown) => void,
+    ) => () => void;
+    const received: unknown[] = [];
+    const unsubscribe = onProjectFilesChanged((event) => {
+      received.push(event);
+    });
+
+    expect(harness.on).toHaveBeenCalledWith("desktop:project-files-changed", expect.any(Function));
+    const wrapped = harness.listeners.get("desktop:project-files-changed");
+    expect(typeof wrapped).toBe("function");
+
+    const sampleEvent = {
+      projectRoot: "E:/proj",
+      categories: ["review-queue"],
+      relPaths: [".avw/review-queue/batch-1.json"],
+      at: "2026-12-21T09:00:00.000Z",
+    };
+    wrapped!({}, sampleEvent);
+    wrapped!({}, null);
+    wrapped!({}, { projectRoot: 123 });
+    expect(received).toEqual([sampleEvent]);
+
+    unsubscribe();
+    expect(harness.removeListener).toHaveBeenCalledWith("desktop:project-files-changed", wrapped);
   });
 });

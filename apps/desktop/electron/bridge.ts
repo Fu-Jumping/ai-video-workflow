@@ -13,7 +13,13 @@ import {
 import { createSettingsRuntime } from "../src/service/settings/store.js";
 import type { TrashItemFn } from "../src/service/references/trash.js";
 import type { SecretCodec } from "../src/service/settings/secret-codec.js";
-import type { ApiRequestMethod, ApiRequestResult, DesktopStatus, ServiceMode } from "./ipc-contract.js";
+import type {
+  ApiRequestMethod,
+  ApiRequestResult,
+  DesktopStatus,
+  ProjectFilesChangedEvent,
+  ServiceMode,
+} from "./ipc-contract.js";
 
 /**
  * 外部服务句柄（方式乙）：形状与 RunningService 的使用面一致，port 用 getter 即可
@@ -51,6 +57,8 @@ export interface ShellBridgeOptions {
   logsDirectory?: string | null;
   /** 可选操作系统回收站注入（方式甲传入 shell.trashItem）。 */
   trashItem?: TrashItemFn;
+  /** 项目文件外部变更回调（方式甲透传至 startDesktopService，转发给窗口渲染层）。 */
+  onProjectEvent?: (event: ProjectFilesChangedEvent) => void;
   /** 桥接层内部诊断日志回调。 */
   onDiagnostic?: (event: string, details?: unknown) => void;
 }
@@ -139,6 +147,7 @@ export async function startShellBridge(options: ShellBridgeOptions = {}): Promis
       env,
       ...(options.logsDirectory === undefined ? {} : { logsDirectory: options.logsDirectory }),
       ...(options.trashItem === undefined ? {} : { trashItem: options.trashItem }),
+      ...(options.onProjectEvent === undefined ? {} : { onProjectEvent: options.onProjectEvent }),
       ...(settingsRuntime === undefined ? {} : { settings: settingsRuntime }),
       ...(injectedToken ? { token: injectedToken, tokenSource: "env" as const } : {}),
     });

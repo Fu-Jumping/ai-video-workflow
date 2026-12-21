@@ -60,6 +60,11 @@ import { getOpenSummary, subscribeOpenSummary } from "../lib/session-store.js";
 import { formatTimestamp, readExportSummary } from "../lib/task-format.js";
 import { useTrackedTask } from "../lib/use-tracked-task.js";
 import { type DocumentLoader } from "../components/workspace/document-source.js";
+import {
+  eventMatchesWorkspacePaths,
+  ExternalFilesChangedBanner,
+  useExternalWorkspaceSync,
+} from "../components/workspace/external-files-changed-banner.js";
 import { AbVideoPlayer, buildTimelineWindows, formatTimecode } from "./delivery/ab-video-player.js";
 import { DeliveryExportReceipt, type ExportSummaryWithV2 } from "./delivery/delivery-export-receipt.js";
 import { DeliveryNextSteps } from "./delivery/delivery-next-steps.js";
@@ -941,6 +946,29 @@ export function SequencePage({
     window.addEventListener("avw:project-config-updated", onConfigUpdated);
     return () => window.removeEventListener("avw:project-config-updated", onConfigUpdated);
   }, [initialRoughCutEnabled, reloadEdlChecklist]);
+
+  const externalSync = useExternalWorkspaceSync({
+    projectRoot: summary?.projectRoot ?? "",
+    isDirty: () => dirtyRef.current || draftInvalidRef.current,
+    isBusy: () => loading || saveState !== "idle",
+    matchesEvent: (event) =>
+      eventMatchesWorkspacePaths(event, {
+        categories: ["config", "media"],
+        relPathPrefixes: ["06_执行计划/", "05_视频生成/", "03_分镜与镜头/"],
+      }),
+    onSilentRefresh: () => {
+      setReloadNonce((v) => v + 1);
+    },
+    onDiscardAndReload: () => {
+      clearHotExitStash(`sequence:${projectRootRef.current || "__none__"}`);
+      setStashRestored(false);
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      syncHistoryFlags();
+      setReloadConfirm(false);
+      setReloadNonce((v) => v + 1);
+    },
+  });
 
   const availableShots = useMemo(() => {
     void summaryRefreshTick;
@@ -1948,6 +1976,13 @@ export function SequencePage({
           )}
         </div>
       </header>
+
+      <ExternalFilesChangedBanner
+        notice={externalSync.notice}
+        onKeepLocal={externalSync.dismissNotice}
+        onRefresh={externalSync.applyRefresh}
+        onDiscardAndReload={externalSync.discardAndReload}
+      />
 
       {isReadOnly && (
         <div

@@ -21,7 +21,13 @@ import { probeAndRecoverAfterResume } from "./resume-recovery.js";
 import { createRuntimeLog, clearRuntimeIncident, readRuntimeIncident, recordRuntimeIncident, type IncidentKind } from "./runtime-log.js";
 import { startSafeStorageProxy, type SafeStorageProxyHandle } from "./safe-storage-proxy.js";
 import { isAllowedAppNavigation, sanitizeSelectFilesOptions, sanitizeUrlForLog, validateExternalUrl } from "./security.js";
-import { IPC, type ApiRequestResult, type ResolvedWindowTheme, type WindowTheme } from "./ipc-contract.js";
+import {
+  IPC,
+  type ApiRequestResult,
+  type ProjectFilesChangedEvent,
+  type ResolvedWindowTheme,
+  type WindowTheme,
+} from "./ipc-contract.js";
 import { registerRedactedSecret } from "../src/service/log/secret-redactor.js";
 import { resolveDiagnosticsDirectory } from "../src/service/log/diagnostic-pack.js";
 import { projectSwitchEndpoint, resolveStartupToken, TOKEN_ENV_VAR } from "../src/service/main.js";
@@ -492,6 +498,20 @@ function sameProject(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+function forwardProjectFilesChanged(event: ProjectFilesChangedEvent): void {
+  const allWindows = typeof BrowserWindow.getAllWindows === "function" ? BrowserWindow.getAllWindows() : [];
+  const targets = mainWindow && !allWindows.includes(mainWindow) ? [...allWindows, mainWindow] : allWindows;
+  for (const win of targets) {
+    if (!win || win.isDestroyed?.()) continue;
+    const contents = win.webContents as { send?: (channel: string, ...args: unknown[]) => void } | undefined;
+    try {
+      contents?.send?.(IPC.projectFilesChanged, event);
+    } catch (error: unknown) {
+      runtimeLog.write("warn", "project-files-changed-ipc-failed", error);
+    }
+  }
+}
+
 function notifyRendererServiceRestarted(port?: number): void {
   openedProjectRoot = null;
   const allWindows = typeof BrowserWindow.getAllWindows === "function" ? BrowserWindow.getAllWindows() : [];
@@ -764,6 +784,7 @@ app.whenReady().then(async () => {
       let serviceChildStartedOnce = false;
       serviceChild = await startServiceChild({
         getAllowedTrashRoot: () => openedProjectRoot,
+        onProjectEvent: forwardProjectFilesChanged,
         onDiagnostic: (event, details) => {
           runtimeLog.write("info", event, details);
           if (event === "service-ready") {
@@ -838,6 +859,7 @@ app.whenReady().then(async () => {
           settings: { directory: settingsDirectory, secretCodec: settingsSecretCodec },
           logsDirectory: runtimeLog.directory,
           trashItem: (absPath) => shell.trashItem(absPath),
+          onProjectEvent: forwardProjectFilesChanged,
           onDiagnostic: (event, details) => runtimeLog.write("warn", event, details),
         });
       } finally {

@@ -10,6 +10,7 @@ import {
   SAFE_STORAGE_TOKEN_ENV_VAR,
   SAFE_STORAGE_URL_ENV_VAR,
   SERVICE_CHILD_ERROR,
+  SERVICE_CHILD_PROJECT_EVENT,
   SERVICE_CHILD_READY,
   SERVICE_CHILD_SHUTDOWN,
   SERVICE_PORT_ENV_VAR,
@@ -117,6 +118,7 @@ function createSupervisorTrashItem(
     ...(fixedPort === undefined ? {} : { port: fixedPort }),
     ...(settings === undefined ? {} : { settings }),
     ...(trashItem === undefined ? {} : { trashItem }),
+    onProjectEvent: (event) => report({ type: SERVICE_CHILD_PROJECT_EVENT, event }),
     token: startup.token,
     tokenSource: startup.source,
   });
