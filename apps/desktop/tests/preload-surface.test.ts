@@ -173,7 +173,34 @@ describe("预加载暴露面", () => {
     wrapped!({}, sampleEvent);
     wrapped!({}, null);
     wrapped!({}, { projectRoot: 123 });
-    expect(received).toEqual([sampleEvent]);
+    // P2-3：剔除多余未知字段、非法类别、绝对/穿越路径并限制 relPaths 上限 30
+    wrapped!({}, {
+      projectRoot: "E:/proj",
+      categories: ["content", "bogus", "content"],
+      relPaths: [
+        "C:\\windows\\secret.txt",
+        "/etc/passwd",
+        "../outside.md",
+        ...Array.from({ length: 35 }, (_, idx) => `01_概念策划\\f-${idx + 1}.md`),
+      ],
+      at: "2026-12-21T09:05:00.000Z",
+      leakedToken: "should-not-pass",
+    });
+    // 无合法类别时整条丢弃
+    wrapped!({}, {
+      projectRoot: "E:/proj",
+      categories: ["unknown-only"],
+      relPaths: ["01_概念策划/剧本.md"],
+      at: "2026-12-21T09:06:00.000Z",
+    });
+    expect(received).toHaveLength(2);
+    expect(received[0]).toEqual(sampleEvent);
+    expect(received[0]).not.toBe(sampleEvent);
+    const second = received[1] as Record<string, unknown>;
+    expect(Object.keys(second).sort()).toEqual(["at", "categories", "projectRoot", "relPaths"]);
+    expect(second.categories).toEqual(["content"]);
+    expect((second.relPaths as string[])).toHaveLength(30);
+    expect((second.relPaths as string[])[0]).toBe("01_概念策划/f-1.md");
 
     unsubscribe();
     expect(harness.removeListener).toHaveBeenCalledWith("desktop:project-files-changed", wrapped);

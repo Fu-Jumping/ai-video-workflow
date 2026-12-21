@@ -15,6 +15,8 @@ import {
   inspectAutoBlockDrift,
   readGeneratedFileHash,
   sceneOverviewSkeleton,
+  shotOverviewSkeleton,
+  storyboardOverviewSkeleton,
   stripGeneratedFileHash
 } from "./content-assemble.js";
 import {
@@ -169,8 +171,18 @@ export function extractManualTextOutsideAutoBlocks(
   return { ok: true, manualText: pieces.join("") };
 }
 
+const SHOT_OVERVIEW_REL_LOWER = `${CONTENT_ROOT_DIRECTORY}/${CONTENT_SHOT_OVERVIEW_FILE}`.toLowerCase();
+const STORYBOARD_OVERVIEW_REL_LOWER = `${CONTENT_ROOT_DIRECTORY}/${CONTENT_STORYBOARD_OVERVIEW_FILE}`.toLowerCase();
+
 function defaultTier2SkeletonForRelPath(relPath: string): string | null {
   const norm = normalizeAutoSummaryRelPath(relPath);
+  const lower = norm.toLowerCase();
+  if (lower === SHOT_OVERVIEW_REL_LOWER) {
+    return shotOverviewSkeleton();
+  }
+  if (lower === STORYBOARD_OVERVIEW_REL_LOWER) {
+    return storyboardOverviewSkeleton();
+  }
   const segments = norm.split("/").filter((seg) => seg.length > 0);
   if (segments.length === 3 && segments[2]!.toLowerCase() === SCENE_OVERVIEW_LOWER) {
     const sceneId = sceneIdFromDirectory(segments[1]!);
@@ -225,7 +237,31 @@ export function verifyAutoSummaryFileSafety(input: {
 
   // Tier 2 混合总表
   if (diskText === null) {
-    return { ok: true };
+    if (!hasBaselineEntry) {
+      return { ok: true };
+    }
+    if (baselineText === null) {
+      return {
+        ok: false,
+        reason: `「${relPath}」文件已缺失且改前基线快照缺失，无法确认是否包含人工手写内容，请使用撤销恢复原稿而非自动重拼。`
+      };
+    }
+    const baselineManual = extractManualTextOutsideAutoBlocks(baselineText, relPath, {
+      requireCleanAutoHash: false
+    });
+    const skeleton = defaultTier2SkeletonForRelPath(relPath);
+    if (baselineManual.ok && skeleton !== null) {
+      const skeletonManual = extractManualTextOutsideAutoBlocks(skeleton, relPath, {
+        requireCleanAutoHash: false
+      });
+      if (skeletonManual.ok && baselineManual.manualText === skeletonManual.manualText) {
+        return { ok: true };
+      }
+    }
+    return {
+      ok: false,
+      reason: `「${relPath}」文件已缺失且基线包含人工手写内容，请使用撤销恢复原稿而非自动重拼。`
+    };
   }
 
   const diskManual = extractManualTextOutsideAutoBlocks(diskText, relPath, {

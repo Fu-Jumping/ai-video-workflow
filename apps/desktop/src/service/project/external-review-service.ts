@@ -1199,9 +1199,8 @@ export async function applyExternalBatchPeekHighlights(
 ): Promise<ReviewPeekResult> {
   const snapshot = session.dataSource?.snapshot;
   const projectRoot = snapshot?.projectRoot;
-  if (!projectRoot) return basePeek;
-
   const view: ReviewPeekViewMode = options.view ?? basePeek.view ?? "disk";
+  if (!projectRoot) return { ...basePeek, view };
 
   let batch: ExternalReviewBatch | null = null;
   if (batchId === UNPUSHED_BATCH_ID) {
@@ -1210,7 +1209,7 @@ export async function applyExternalBatchPeekHighlights(
     const batches = await listExternalReviewBatches(projectRoot).catch(() => []);
     batch = batches.find((b) => b.batchId === batchId) ?? null;
   }
-  if (!batch) return basePeek;
+  if (!batch) return { ...basePeek, view };
 
   const hints = collectBatchTouchedHints(batch, session, basePeek.targetKey, view, options.relPath);
   const touchedFileKeys = new Set<string>();
@@ -1259,7 +1258,7 @@ export async function applyExternalBatchPeekHighlights(
   }
 
   if (hints.length === 0 && !workingPeek.sections.some((s) => s.kind === "shots")) {
-    return workingPeek;
+    return { ...workingPeek, view };
   }
 
   const sections: PeekSection[] = workingPeek.sections.map((section) => {

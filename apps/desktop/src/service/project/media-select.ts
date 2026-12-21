@@ -65,7 +65,8 @@ export async function applyMediaSelection(
     };
   }
   const canonicalKey = mediaIdentityCanonicalKey(parsedIdentity);
-  return withProjectWriteLock(projectRoot, () => withReviewLock(`${path.resolve(projectRoot).toLowerCase()}#${canonicalKey}`, async () => {
+  try {
+    return await withProjectWriteLock(projectRoot, () => withReviewLock(`${path.resolve(projectRoot).toLowerCase()}#${canonicalKey}`, async () => {
     const index = await loadMaterialIndex(projectRoot);
     const record = index.canonicalRecords.get(canonicalKey);
     if (record === undefined) {
@@ -176,5 +177,14 @@ export async function applyMediaSelection(
     await syncBaselineAfterDesktopWrite(projectRoot, [mediaRecordPath(updatedRecord.identity), ...changedRelPaths]);
     const updated = candidates[indexInRecord] as MediaCandidateRecord;
     return { ok: true as const, data: mediaAssetViewOf(updatedRecord, updated, (await candidateFileInfo(projectRoot, updatedRecord, updated)).sha256, await readMediaReviewStore(projectRoot)) };
-  }));
+    }));
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    const isAvwInvalid = error instanceof MediaReviewStoreError || message.includes(".avw");
+    return {
+      ok: false,
+      code: isAvwInvalid ? "media-review-file-invalid" : "media-select-failed",
+      message: `素材记录写回失败：${message}`,
+    };
+  }
 }

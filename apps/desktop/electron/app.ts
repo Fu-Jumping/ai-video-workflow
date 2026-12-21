@@ -503,9 +503,15 @@ function forwardProjectFilesChanged(event: ProjectFilesChangedEvent): void {
   const targets = mainWindow && !allWindows.includes(mainWindow) ? [...allWindows, mainWindow] : allWindows;
   for (const win of targets) {
     if (!win || win.isDestroyed?.()) continue;
-    const contents = win.webContents as { send?: (channel: string, ...args: unknown[]) => void } | undefined;
+    const contents = win.webContents as
+      | {
+          isDestroyed?: () => boolean;
+          send?: (channel: string, ...args: unknown[]) => void;
+        }
+      | undefined;
+    if (!contents || contents.isDestroyed?.()) continue;
     try {
-      contents?.send?.(IPC.projectFilesChanged, event);
+      contents.send?.(IPC.projectFilesChanged, event);
     } catch (error: unknown) {
       runtimeLog.write("warn", "project-files-changed-ipc-failed", error);
     }

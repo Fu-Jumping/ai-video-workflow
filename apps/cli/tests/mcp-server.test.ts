@@ -7,7 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import * as contentTreeModule from "../src/lib/content-tree.js";
-import { buildMcpContext } from "../src/lib/mcp/context.js";
+import { buildMcpContext, createMcpPathSanitizer, redactLocalPathsForMcp } from "../src/lib/mcp/context.js";
 import { buildMcpPrompts } from "../src/lib/mcp/prompts.js";
 import { buildMcpProjectSummary, buildMcpResources, listStaticMcpResourceDescriptors } from "../src/lib/mcp/resources.js";
 import { createAiVideoMcpServer } from "../src/lib/mcp/server.js";
@@ -628,4 +628,22 @@ describe("MCP server", () => {
       await client.close();
     }
   }, 20000);
+
+  test("P2-6: 路径脱敏保留中文感叹号/问号/省略号（！？…）并脱敏紧邻中文的 Unix 绝对路径，同时保护中文相对路径", () => {
+    const fakeRoot = path.join(os.tmpdir(), "avw-p2-6-proj");
+    const sanitizer = createMcpPathSanitizer(fakeRoot);
+    const winSecret = ["C:", "Users", "director", "ref.png"].join("\\");
+    const posixSecret = ["", "Users", "director", "ref.png"].join("/");
+    const mntSecret = "/mnt/data/secret/shot.png";
+    const cnRelPath = "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md";
+
+    expect(redactLocalPathsForMcp(`请看 ${winSecret}！`)).toBe("请看 <redacted-local-path>！");
+    expect(redactLocalPathsForMcp(`路径是 ${posixSecret}？`)).toBe("路径是 <redacted-local-path>？");
+    expect(redactLocalPathsForMcp(`详见 ${posixSecret}…`)).toBe("详见 <redacted-local-path>…");
+    expect(redactLocalPathsForMcp(`紧邻中文${mntSecret}！`)).toBe("紧邻中文<redacted-local-path>！");
+    expect(sanitizer.sanitizeText(`项目根${fakeRoot}！问题${fakeRoot}？省略${fakeRoot}…`)).toBe("项目根.！问题.？省略.…");
+    // 中文相对项目路径必须 100% 保持原样不被误伤
+    expect(redactLocalPathsForMcp(cnRelPath)).toBe(cnRelPath);
+    expect(sanitizer.sanitizeText(`参考 ${cnRelPath}！`)).toBe(`参考 ${cnRelPath}！`);
+  });
 });

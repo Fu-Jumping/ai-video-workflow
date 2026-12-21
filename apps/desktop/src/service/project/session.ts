@@ -483,7 +483,41 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
   let sessionClosed = false;
   const shouldWatchProject = deps.enableWatcher ?? deps.onProjectEvent !== undefined;
 
+  let watcherRebuildPromise: Promise<void> | null = null;
+  let watcherRebuildDirty = false;
+
+  const ensureWatcherSnapshotFresh = async (source: CliProjectDataSource, expectedRoot: string): Promise<void> => {
+    if (watcherRebuildPromise !== null) {
+      watcherRebuildDirty = true;
+      await watcherRebuildPromise;
+      if (!watcherRebuildDirty) return;
+    }
+    const runLoop = (async () => {
+      do {
+        watcherRebuildDirty = false;
+        if (sessionClosed || dataSource !== source || dataSource.snapshot.projectRoot !== expectedRoot) {
+          return;
+        }
+        await rebuildFreshAfterWrite(source).catch(() => undefined);
+      } while (
+        watcherRebuildDirty
+        && !sessionClosed
+        && dataSource === source
+        && dataSource.snapshot.projectRoot === expectedRoot
+      );
+    })();
+    watcherRebuildPromise = runLoop;
+    try {
+      await runLoop;
+    } finally {
+      if (watcherRebuildPromise === runLoop) {
+        watcherRebuildPromise = null;
+      }
+    }
+  };
+
   const stopProjectWatcher = (): void => {
+    watcherRebuildDirty = false;
     if (projectWatcher !== null) {
       const active = projectWatcher;
       projectWatcher = null;
@@ -507,11 +541,26 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
         ) {
           invalidateExternalReviewCache(projectRoot);
         }
-        try {
-          deps.onProjectEvent?.(event);
-        } catch {
-          // 上游事件转发失败绝不影响项目会话
+        const emitEvent = (): void => {
+          if (sessionClosed || dataSource?.snapshot.projectRoot !== projectRoot) return;
+          try {
+            deps.onProjectEvent?.(event);
+          } catch {
+            // 上游事件转发失败绝不影响项目会话
+          }
+        };
+        const needsSnapshotRebuild =
+          event.categories.includes("content") ||
+          event.categories.includes("config") ||
+          event.categories.includes("media");
+        const activeSource = dataSource;
+        if (needsSnapshotRebuild && activeSource !== null) {
+          void ensureWatcherSnapshotFresh(activeSource, projectRoot).then(() => {
+            emitEvent();
+          });
+          return;
         }
+        emitEvent();
       },
     });
   };
@@ -873,7 +922,7 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
           error: { code: "open-failed", message: `打开项目初始化失败：${errorToMessage(error)}` },
         };
       }
-      if (!sameLockedProject || projectWatcher === null) {
+      if (!sameLockedProject || projectWatcher === null || !projectWatcher.active) {
         startProjectWatcher(opened.snapshot.projectRoot);
       }
       return { ok: true, data: summaryOf(opened) };

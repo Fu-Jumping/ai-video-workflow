@@ -760,7 +760,10 @@ export function ImagesWorkspace({
         exactRelPaths: [".avw/shot-overrides.json"],
       }),
     onSilentRefresh: () => {
-      void loadWorkspace(activeShotIdRef.current || initialShotRef.current, activeKeyframeIdRef.current);
+      void loadWorkspace(activeShotIdRef.current || initialShotRef.current, activeKeyframeIdRef.current, {
+        preserveDirtyDraft: true,
+        suppressDirtyConfigBanner: true,
+      });
     },
     onDiscardAndReload: () => {
       clearHotExitStash(stashKey);

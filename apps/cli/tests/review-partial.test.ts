@@ -633,4 +633,242 @@ describe("模块 2B：单文件字段级局部保留 / 撤回与 4 道护栏合�
     expect(await fs.readFile(kernelAbs, "utf8")).toBe(v1);
     expect(diffMarkdownFields(v1, await fs.readFile(kernelAbs, "utf8"))).toEqual([]);
   });
+
+  test("P0-1: 存在其他脏上游（镜头-002/分镜-01.md 或同镜脏分镜）时，局部保留绝不把脏上游派生文件污染进基线", async () => {
+    const projectRoot = await seedShotProject();
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
+    const shot1Rel = "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md";
+    const shot1SbRel = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md";
+    const shot2Dir = path.join(groupDir, "镜头-002");
+    const shot2Rel = "03_分镜与镜头/场-001/镜头组-001/镜头-002/00_镜头-002.md";
+    const shot2SbRel = "03_分镜与镜头/场-001/镜头组-001/镜头-002/分镜-01.md";
+    const videoPromptRel = "05_视频生成/00_视频发片提示词总单.md";
+
+    await fs.ensureDir(shot2Dir);
+    await fs.outputFile(
+      path.join(shot2Dir, "00_镜头-002.md"),
+      [
+        "# 镜头 002：街口灯光",
+        "",
+        "- 观看顺序：2",
+        "- 目标时长：6 秒",
+        "",
+        "## 一、分镜速览",
+        "",
+        "<!-- avw:auto:start name=分镜速览 -->",
+        "（待刷新）",
+        "<!-- avw:auto:end name=分镜速览 -->",
+        "",
+        "## 二、图片提示词",
+        "",
+        "<!-- avw:auto:start name=图片提示词 -->",
+        "（待刷新）",
+        "<!-- avw:auto:end name=图片提示词 -->",
+        "",
+        "## 三、完整视频提示词",
+        "",
+        "<!-- avw:manual:start name=视频提示词前段 -->",
+        "街口路灯在水洼中倒映。",
+        "<!-- avw:manual:end name=视频提示词前段 -->",
+        "",
+        "<!-- avw:auto:start name=镜头段拼装 -->",
+        "（待拼装）",
+        "<!-- avw:auto:end name=镜头段拼装 -->",
+        "",
+        "<!-- avw:manual:start name=视频提示词后段 -->",
+        "胶片质感，无字幕。",
+        "<!-- avw:manual:end name=视频提示词后段 -->",
+        "",
+        "### 完整视频提示词预览（自动生成）",
+        "",
+        "<!-- avw:auto:start name=完整视频提示词预览 -->",
+        "（待拼装）",
+        "<!-- avw:auto:end name=完整视频提示词预览 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(shot2Dir, "分镜-01.md"),
+      [
+        "# 分镜-01：街口水洼",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **景别与视角**：特写俯拍",
+        "- **画面与动作**：雨滴打碎路灯倒影。",
+        "- **分镜时长**：6 秒",
+        "",
+        "## 二、关键帧",
+        "",
+        "无。",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：特写，雨滴打碎路灯倒影。",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    await assembleContentTree(projectRoot, { force: true });
+    await fs.remove(path.join(projectRoot, ".avw", "review-baseline"));
+    await initOrReadReviewBaseline(projectRoot);
+
+    const videoBaselineBefore = (await readBaselineSnapshotText(projectRoot, videoPromptRel))!;
+    const shot2BaselineBefore = (await readBaselineSnapshotText(projectRoot, shot2Rel))!;
+
+    // 场景 A：制造 镜头-002/分镜-01.md 未推改动（未重拼，因此视频总单与 00_镜头-002.md 相对基线均仍干净）
+    const shot2SbAbs = path.join(projectRoot, ...shot2SbRel.split("/"));
+    const shot2SbOrig = await fs.readFile(shot2SbAbs, "utf8");
+    await fs.writeFile(
+      shot2SbAbs,
+      shot2SbOrig.replace("雨滴打碎路灯倒影。", "未审新动作：电车划过积水溅起水花。"),
+      "utf8"
+    );
+
+    // 修改 镜头-001 的两个字段（未重拼）并在 __unpushed__ 执行局部保留
+    const shot1Abs = path.join(projectRoot, ...shot1Rel.split("/"));
+    const shot1Orig = await fs.readFile(shot1Abs, "utf8");
+    await fs.writeFile(
+      shot1Abs,
+      shot1Orig
+        .replace("- 观看顺序：1", "- 观看顺序：9")
+        .replace("- 目标时长：10 秒", "- 目标时长：7 秒"),
+      "utf8"
+    );
+
+    const partialRes = await applyPartialReviewFile(projectRoot, {
+      batchId: UNPUSHED_BATCH_ID,
+      relPath: shot1Rel,
+      keepFieldKeys: ["kv:观看顺序"],
+      revertFieldKeys: ["kv:目标时长"]
+    });
+    expect(partialRes.mode).toBe("partially-kept");
+    expect(partialRes.reassembled).toBe(true);
+
+    // 严禁把 05_视频生成/00_视频发片提示词总单.md 与 00_镜头-002.md 同步进基线！
+    expect(partialRes.syncedAutoPreviewRelPaths ?? []).not.toContain(videoPromptRel);
+    expect(partialRes.syncedAutoPreviewRelPaths ?? []).not.toContain(shot2Rel);
+    expect(await readBaselineSnapshotText(projectRoot, videoPromptRel)).toBe(videoBaselineBefore);
+    expect(await readBaselineSnapshotText(projectRoot, shot2Rel)).toBe(shot2BaselineBefore);
+
+    // 仍能完整检出 镜头-002/分镜-01.md、00_镜头-002.md 与 05_视频生成/00_视频发片提示词总单.md 的未审差异
+    const unpushedA = await detectUnpushedChanges(projectRoot, { includeChecks: false });
+    const unpushedPathsA = unpushedA?.files.map((f) => f.relPath) ?? [];
+    expect(unpushedPathsA).toContain(shot2SbRel);
+    expect(unpushedPathsA).toContain(shot2Rel);
+    expect(unpushedPathsA).toContain(videoPromptRel);
+
+    // 场景 B：同镜头 镜头-001/分镜-01.md 也有未审改动时，连 00_镜头-001.md 自身的自动预览块也不得同步回基线
+    const shot1SbAbs = path.join(projectRoot, ...shot1SbRel.split("/"));
+    const shot1SbOrig = await fs.readFile(shot1SbAbs, "utf8");
+    await fs.writeFile(
+      shot1SbAbs,
+      shot1SbOrig.replace("林青推开木门望向街口。", "同镜未审新动作：林青撑伞步入雨巷。"),
+      "utf8"
+    );
+    const shot1Curr = await fs.readFile(shot1Abs, "utf8");
+    await fs.writeFile(
+      shot1Abs,
+      shot1Curr
+        .replace("- 观看顺序：9", "- 观看顺序：3")
+        .replace("- 目标时长：10 秒", "- 目标时长：12 秒"),
+      "utf8"
+    );
+
+    const partialSameShotDirty = await applyPartialReviewFile(projectRoot, {
+      batchId: UNPUSHED_BATCH_ID,
+      relPath: shot1Rel,
+      keepFieldKeys: ["kv:观看顺序"],
+      revertFieldKeys: ["kv:目标时长"]
+    });
+    expect(partialSameShotDirty.syncedAutoPreviewRelPaths ?? []).not.toContain(shot1Rel);
+    const shot1BaselineAfterB = (await readBaselineSnapshotText(projectRoot, shot1Rel))!;
+    expect(shot1BaselineAfterB).not.toContain("同镜未审新动作");
+    const unpushedB = await detectUnpushedChanges(projectRoot, { includeChecks: false });
+    expect(unpushedB?.files.some((f) => f.relPath === shot1Rel)).toBe(true);
+    expect(unpushedB?.files.some((f) => f.relPath === shot1SbRel)).toBe(true);
+  });
+
+  test("P2-1 & P2-2: structuralHeadings 跳过自动区内部标题保证 headingOrdinal 一致；~~~ 与 4+ 反引号围栏透明降级", () => {
+    // P2-1: 自动区块内部标题数量变化（新增 ### 关键帧 02），不得影响后续人工小节的 headingOrdinal 与删字段精确恢复
+    const beforeWithAutoHeadings = [
+      "# 镜头 001：雨夜",
+      "",
+      "## 二、图片提示词",
+      "",
+      "<!-- avw:auto:start name=图片提示词 -->",
+      "<!-- avw:auto:hash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->",
+      "### 关键帧 01",
+      "- 提示词：旧帧一",
+      "<!-- avw:auto:end name=图片提示词 -->",
+      "",
+      "## 五、对应剧本与设定",
+      "",
+      "- 人物设定：林青",
+      "- 场景设定：青石巷",
+      "- 道具设定：油纸伞",
+      ""
+    ].join("\n");
+
+    const afterWithAutoHeadings = [
+      "# 镜头 001：雨夜",
+      "",
+      "## 二、图片提示词",
+      "",
+      "<!-- avw:auto:start name=图片提示词 -->",
+      "<!-- avw:auto:hash=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -->",
+      "### 关键帧 01",
+      "- 提示词：新帧一",
+      "### 关键帧 02",
+      "- 提示词：新帧二",
+      "<!-- avw:auto:end name=图片提示词 -->",
+      "",
+      "## 五、对应剧本与设定",
+      "",
+      "- 人物设定：林青（改后）",
+      "- 道具设定：油纸伞（改后）",
+      ""
+    ].join("\n");
+
+    const docBefore = extractMarkdownFieldSpans(beforeWithAutoHeadings, "03_分镜与镜头/00_镜头-001.md");
+    const docAfter = extractMarkdownFieldSpans(afterWithAutoHeadings, "03_分镜与镜头/00_镜头-001.md");
+    expect(docBefore.structuralHeadings.map((h) => h.text)).toEqual(["## 二、图片提示词", "## 五、对应剧本与设定"]);
+    expect(docAfter.structuralHeadings.map((h) => h.text)).toEqual(["## 二、图片提示词", "## 五、对应剧本与设定"]);
+    expect(docBefore.spanByKey.get("kv:五、对应剧本与设定::人物设定")?.headingOrdinal).toBe(1);
+    expect(docAfter.spanByKey.get("kv:五、对应剧本与设定::人物设定")?.headingOrdinal).toBe(1);
+
+    // 保留人物设定改动，撤回被删的场景设定与道具设定改动 -> 精准在 ## 五、对应剧本与设定 中恢复场景设定
+    const mergedAutoHeadings = computePartialFieldMerge(
+      beforeWithAutoHeadings,
+      afterWithAutoHeadings,
+      "03_分镜与镜头/00_镜头-001.md",
+      {
+        keepFieldKeys: ["kv:五、对应剧本与设定::人物设定"],
+        revertFieldKeys: ["kv:五、对应剧本与设定::场景设定", "kv:五、对应剧本与设定::道具设定"]
+      }
+    );
+    expect(mergedAutoHeadings.ok).toBe(true);
+    if (mergedAutoHeadings.ok) {
+      expect(mergedAutoHeadings.mergedText).toContain("- 人物设定：林青（改后）");
+      expect(mergedAutoHeadings.mergedText).toContain("- 场景设定：青石巷");
+      expect(mergedAutoHeadings.mergedText).toContain("- 道具设定：油纸伞");
+    }
+
+    // P2-2: 含 ~~~ 围栏或 >= 4 反引号围栏的文档必须透明降级为整文件审核
+    const tildeBefore = "# 剧本\n\n- 字段A：旧A\n- 字段B：旧B\n\n~~~text\n片段\n~~~\n";
+    const tildeAfter = "# 剧本\n\n- 字段A：新A\n- 字段B：新B\n\n~~~text\n片段\n~~~\n";
+    const tildeCap = assessFilePartialCapability(tildeBefore, tildeAfter, "01_概念策划/剧本.md", "modified");
+    expect(tildeCap.partialCapable).toBe(false);
+    expect(tildeCap.partialBlockedReason).toContain("围栏");
+
+    const quadTickBefore = "# 剧本\n\n- 字段A：旧A\n- 字段B：旧B\n\n````text\n```nested```\n````\n";
+    const quadTickAfter = "# 剧本\n\n- 字段A：新A\n- 字段B：新B\n\n````text\n```nested```\n````\n";
+    const quadCap = assessFilePartialCapability(quadTickBefore, quadTickAfter, "01_概念策划/剧本.md", "modified");
+    expect(quadCap.partialCapable).toBe(false);
+    expect(quadCap.partialBlockedReason).toContain("围栏");
+  });
 });

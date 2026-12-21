@@ -9,10 +9,11 @@
 // 5. 已处理列表展示统计、归档按钮与底部「加载更多历史记录（剩余 X 条）」分页追加。
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { PROJECT_FILES_CHANGED_EVENT } from "../../src/ui/components/workspace/external-files-changed-banner.js";
 import type { ExternalReviewBatchView } from "../../src/ui/lib/review-peek-client.js";
 import { setOpenSummary } from "../../src/ui/lib/session-store.js";
 import { ReviewPage } from "../../src/ui/pages/review/review-page.js";
@@ -653,5 +654,131 @@ describe("模块 2C：右栏双视角、总单冲突一键重拼、无基线引�
     // 点击「归档旧记录」调用 POST /api/review/external/archive
     await user.click(screen.getByTestId("review-archive-old-btn"));
     await waitFor(() => expect(archiveCalls).toBe(1));
+  });
+
+  it("P1-5 & P2-4：加载超过 20 条已处理记录后静默刷新保留条数与选中项；baselineMissing 优先展示服务端精确说明", async () => {
+    const user = userEvent.setup();
+    const queueUrls: string[] = [];
+
+    const allResolved: ExternalReviewBatchView[] = Array.from({ length: 25 }, (_, idx) =>
+      makeExternalBatch({
+        batchId: `batch-p15-${String(idx + 1).padStart(2, "0")}`,
+        status: "resolved",
+        title: `已处理批次 ${idx + 1}`,
+        files: [
+          {
+            relPath: "01_概念策划/故事内核.md",
+            changeType: "modified",
+            baselineSha256: "a".repeat(64),
+            currentSha256: "b".repeat(64),
+            resolution: "kept",
+            fieldDiffs: [{ fieldKey: "kv:主题", fieldLabel: "主题", before: "旧", after: "新" }],
+            lineDiffSummary: { added: 1, removed: 1 },
+          },
+        ],
+      }),
+    );
+
+    installDesktopStub({
+      apiRequest: routingApiRequest([
+        { method: "GET", path: "/api/review/queue", respond: () => okBody({ derivedAt: "now", proposals: [], shots: [] }) },
+        { method: "GET", path: "/api/proposals?status=handled", respond: () => okBody({ proposals: [] }) },
+        { method: "GET", path: "/api/review/external/annotations", respond: () => okBody({ annotations: [], openCount: 0, resolvedCount: 0 }) },
+        {
+          method: "GET",
+          path: /^\/api\/review\/external\/queue/u,
+          respond: (_m, urlPath) => {
+            queueUrls.push(urlPath);
+            const parsed = new URL(urlPath, "http://127.0.0.1");
+            const limit = Number(parsed.searchParams.get("resolvedLimit") ?? "20");
+            const offset = Number(parsed.searchParams.get("resolvedOffset") ?? "0");
+            const page = allResolved.slice(offset, offset + limit);
+            return okBody({
+              derivedAt: "now",
+              baselineStatus: "ready",
+              pendingBatches: [],
+              resolvedBatches: page,
+              resolvedTotalCount: allResolved.length,
+              resolvedHasMore: offset + page.length < allResolved.length,
+              archivedCount: 0,
+              pendingCount: 0,
+            });
+          },
+        },
+        {
+          method: "GET",
+          path: /^\/api\/review\/peek/u,
+          respond: (_m, urlPath) => {
+            const parsed = new URL(urlPath, "http://127.0.0.1");
+            const view = parsed.searchParams.get("view") ?? "disk";
+            if (view === "baseline") {
+              return okBody({
+                targetKey: "doc:core",
+                typeLabel: "文稿",
+                title: "故事内核",
+                stepLabel: "概念策划",
+                summary: "项目尚未建立对照原稿，无法查看改前原稿。",
+                touchedHints: [],
+                exists: false,
+                view: "baseline",
+                baselineMissing: true,
+                content: "",
+                relatedTargets: [],
+                sections: [],
+              });
+            }
+            return okBody({
+              targetKey: "doc:core",
+              typeLabel: "文稿",
+              title: "故事内核",
+              stepLabel: "概念策划",
+              touchedHints: [],
+              exists: true,
+              view: "disk",
+              relatedTargets: [],
+              sections: [],
+            });
+          },
+        },
+      ]),
+    });
+
+    render(<ReviewPage />);
+    await user.click(await screen.findByTestId("review-queue-tab-handled"));
+    expect(screen.getAllByTestId("review-external-item")).toHaveLength(20);
+    // 初始加载未超 20 条，请求 URL 不带多余 resolvedLimit 参数
+    expect(queueUrls[0]).toBe("/api/review/external/queue");
+
+    // 点击「加载更多」加载到 25 条，并选中第 25 条
+    await user.click(screen.getByTestId("review-load-more-resolved"));
+    await waitFor(() => expect(screen.getAllByTestId("review-external-item")).toHaveLength(25));
+    const items = screen.getAllByTestId("review-external-item");
+    await user.click(within(items[24]!).getByRole("button"));
+    expect(items[24]!).toHaveAttribute("data-active", "true");
+
+    // 切到改前原稿，验证 P2-4 优先显示服务端精确说明
+    await user.click(await screen.findByTestId("review-peek-view-baseline"));
+    expect(await screen.findByTestId("review-peek-baseline-missing")).toHaveTextContent(
+      "项目尚未建立对照原稿，无法查看改前原稿。",
+    );
+
+    // 外部文件变更触发静默刷新：必须以 resolvedLimit=25 拉取，保留 25 条与第 25 条选中态
+    const callsBefore = queueUrls.length;
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(PROJECT_FILES_CHANGED_EVENT, {
+          detail: {
+            projectRoot: SUMMARY_FIXTURE.projectRoot,
+            categories: ["review-queue"],
+            relPaths: [".avw/review-queue/batch-ext.json"],
+            at: "2026-12-21T10:55:00.000Z",
+          },
+        }),
+      );
+    });
+    await waitFor(() => expect(queueUrls.length).toBeGreaterThan(callsBefore));
+    expect(queueUrls[queueUrls.length - 1]).toContain("resolvedLimit=25");
+    expect(screen.getAllByTestId("review-external-item")).toHaveLength(25);
+    expect(screen.getAllByTestId("review-external-item")[24]!).toHaveAttribute("data-active", "true");
   });
 });

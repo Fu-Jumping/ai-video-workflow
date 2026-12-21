@@ -98,6 +98,8 @@ export function useExternalWorkspaceSync(options: UseExternalWorkspaceSyncOption
   dismissNotice: () => void;
   applyRefresh: () => void;
   discardAndReload: () => void;
+  markUnsavedConflict: (event?: ProjectFilesChangedEvent) => void;
+  markFocusedUpdate: (event?: ProjectFilesChangedEvent) => void;
 } {
   const [notice, setNotice] = useState<ExternalFilesNoticeState | null>(null);
   const projectRootRef = useRef(options.projectRoot);
@@ -106,6 +108,7 @@ export function useExternalWorkspaceSync(options: UseExternalWorkspaceSyncOption
   const matchesEventRef = useRef(options.matchesEvent);
   const onSilentRefreshRef = useRef(options.onSilentRefresh);
   const onDiscardAndReloadRef = useRef(options.onDiscardAndReload);
+  const lastEventRef = useRef<ProjectFilesChangedEvent | null>(null);
 
   projectRootRef.current = options.projectRoot;
   isDirtyRef.current = options.isDirty;
@@ -115,6 +118,7 @@ export function useExternalWorkspaceSync(options: UseExternalWorkspaceSyncOption
   onDiscardAndReloadRef.current = options.onDiscardAndReload;
 
   useEffect(() => {
+    lastEventRef.current = null;
     setNotice(null);
   }, [options.projectRoot]);
 
@@ -128,6 +132,7 @@ export function useExternalWorkspaceSync(options: UseExternalWorkspaceSyncOption
         return;
       }
       if (!matchesEventRef.current(detail)) return;
+      lastEventRef.current = detail;
 
       // 核心红线：存在未保存编辑时绝对禁止自动覆盖，仅弹出保护横幅
       if (isDirtyRef.current() || hasUnsavedChanges()) {
@@ -151,6 +156,17 @@ export function useExternalWorkspaceSync(options: UseExternalWorkspaceSyncOption
     };
   }, []);
 
+  const buildFallbackEvent = useCallback(
+    (): ProjectFilesChangedEvent =>
+      lastEventRef.current ?? {
+        projectRoot: projectRootRef.current,
+        categories: ["content"],
+        relPaths: [],
+        at: new Date().toISOString(),
+      },
+    [],
+  );
+
   const dismissNotice = useCallback(() => {
     setNotice(null);
   }, []);
@@ -165,7 +181,25 @@ export function useExternalWorkspaceSync(options: UseExternalWorkspaceSyncOption
     void Promise.resolve(onDiscardAndReloadRef.current()).catch(() => undefined);
   }, []);
 
-  return { notice, dismissNotice, applyRefresh, discardAndReload };
+  const markUnsavedConflict = useCallback(
+    (event?: ProjectFilesChangedEvent) => {
+      setNotice({ mode: "unsaved-conflict", event: event ?? buildFallbackEvent() });
+    },
+    [buildFallbackEvent],
+  );
+
+  const markFocusedUpdate = useCallback(
+    (event?: ProjectFilesChangedEvent) => {
+      setNotice((prev) =>
+        prev?.mode === "unsaved-conflict"
+          ? prev
+          : { mode: "focused-update", event: event ?? buildFallbackEvent() },
+      );
+    },
+    [buildFallbackEvent],
+  );
+
+  return { notice, dismissNotice, applyRefresh, discardAndReload, markUnsavedConflict, markFocusedUpdate };
 }
 
 export function ExternalFilesChangedBanner({

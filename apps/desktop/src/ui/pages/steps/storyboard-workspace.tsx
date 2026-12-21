@@ -667,7 +667,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     isBusy: () => saving || loading,
     matchesEvent: (event) =>
       eventMatchesWorkspacePaths(event, {
-        categories: ["config"],
+        categories: ["config", "media"],
         relPathPrefixes: ["03_分镜与镜头/", "02_世界设定/"],
         exactRelPaths: [".avw/shot-overrides.json"],
       }),

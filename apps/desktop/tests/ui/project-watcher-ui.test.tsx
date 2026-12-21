@@ -15,16 +15,23 @@ import {
   PROJECT_FILES_CHANGED_EVENT,
   useExternalWorkspaceSync,
 } from "../../src/ui/components/workspace/external-files-changed-banner.js";
+import type { ApiRequestMethod, ApiRequestResult } from "../../electron/ipc-contract.js";
 import type { ProjectFilesChangedEvent } from "../../src/ui/lib/desktop.js";
 import {
+  hasUnsavedChanges,
+  readHotExitStash,
   registerUnsavedSource,
   resetHotExitForTests,
 } from "../../src/ui/lib/hot-exit-stash.js";
-import { resetOpenSummary, setOpenSummary } from "../../src/ui/lib/session-store.js";
+import { getOpenSummary, resetOpenSummary, setOpenSummary } from "../../src/ui/lib/session-store.js";
 import { SHELL_STATUS_REFRESH_EVENT } from "../../src/ui/lib/shell-status.js";
+import { createEmptyPublishBundle } from "../../src/service/publish/types.js";
 import { App } from "../../src/ui/app.js";
 import { OverviewPage } from "../../src/ui/pages/overview-page.js";
 import { ReviewPage } from "../../src/ui/pages/review/review-page.js";
+import { resetScriptMemories } from "../../src/ui/pages/steps/script-memory.js";
+import { PublishWorkspace } from "../../src/ui/pages/steps/publish-workspace.js";
+import { ScriptWorkspace } from "../../src/ui/pages/steps/script-workspace.js";
 import {
   expectNoExternalCalls,
   installZeroExternalProbe,
@@ -249,6 +256,24 @@ describe("模块 2D：双屏实时文件监听前端消费与未保存编辑保�
         if (method === "POST" && reqPath === "/api/health-check") {
           return { status: 200, body: { ok: true, data: null } };
         }
+        if (method === "POST" && reqPath === "/api/project/refresh") {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              data: {
+                projectName: "示例项目（已同步）",
+                projectRoot: PROJECT_ROOT,
+                mode: "content-tree",
+                formatVersion: 2,
+                contentRootExists: true,
+                overviewTables: {},
+                scenes: [],
+                shotCount: 3,
+              },
+            },
+          };
+        }
         return { status: 200, body: { ok: true, data: {} } };
       }),
       selectDirectory: vi.fn(async () => null),
@@ -307,6 +332,18 @@ describe("模块 2D：双屏实时文件监听前端消费与未保存编辑保�
       });
       expect(receivedEvents).toEqual([matchingEvent]);
       expect(shellRefreshes.length).toBeGreaterThan(refreshesBefore);
+
+      // P1-1：content 变更应触发 /api/project/refresh 同步更新 openSummary
+      const contentEvent = makeChangeEvent({
+        projectRoot: "e:\\projects\\demofilm\\",
+        categories: ["content"],
+        relPaths: ["03_分镜与镜头/场-001/镜头组-001/镜头-003/00_镜头-003.md"],
+      });
+      act(() => {
+        pushedListener!(contentEvent);
+      });
+      await waitFor(() => expect(getOpenSummary()?.shotCount).toBe(3));
+      expect(getOpenSummary()?.projectName).toBe("示例项目（已同步）");
 
       unmount();
       expect(unsubscribe).toHaveBeenCalledTimes(1);
@@ -445,5 +482,360 @@ describe("模块 2D：双屏实时文件监听前端消费与未保存编辑保�
     });
     await waitFor(() => expect(overviewDashboardFetches).toBe(2));
     overviewRender.unmount();
+  });
+
+  it("P0-1：ScriptWorkspace 查看故事内核时静默刷新同步更新草稿不脏不写 stash；放弃手改重载后结构化表单不消失", async () => {
+    resetScriptMemories();
+    let kernelContent = "# 故事内核\n\n- 项目名称：初版名称\n- 一句话梗概：初版梗概\n";
+    let docsRequests = 0;
+
+    window.desktop = {
+      getStatus: vi.fn(async () => ({ ok: true })),
+      apiRequest: vi.fn(async (_method: string, reqPath: string) => {
+        if (reqPath === "/api/settings/write-mode") {
+          return { status: 200, body: { ok: true, data: { mode: "approval", source: "default", envVar: "AVW_DESKTOP_WRITE_MODE" } } };
+        }
+        if (reqPath.startsWith("/api/project/references")) {
+          return { status: 200, body: { ok: true, data: { items: [], counts: {}, orphans: [] } } };
+        }
+        if (reqPath === "/api/project/storyboard") {
+          return { status: 200, body: { ok: true, data: { scenes: [] } } };
+        }
+        if (reqPath.startsWith("/api/project/documents")) {
+          docsRequests += 1;
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              data: {
+                step: "planning",
+                documents: [
+                  {
+                    id: "doc-kernel",
+                    title: "故事内核",
+                    relPath: "01_概念策划/故事内核.md",
+                    content: kernelContent,
+                  },
+                ],
+                warnings: [],
+                researchEnabled: false,
+              },
+            },
+          };
+        }
+        return { status: 200, body: { ok: true, data: {} } };
+      }),
+      selectDirectory: vi.fn(async () => null),
+      revealProject: vi.fn(async () => false),
+      selectFiles: vi.fn(async () => []),
+      openExternalUrl: vi.fn(async () => false),
+    };
+
+    const stashKey = `planning:${PROJECT_ROOT}:01_概念策划/故事内核.md`;
+    render(<ScriptWorkspace projectRoot={PROJECT_ROOT} initialDocumentId="doc-kernel" />);
+
+    const loglineInput = (await screen.findByTestId("story-core-logline")) as HTMLTextAreaElement;
+    expect(loglineInput.value).toBe("初版梗概");
+    expect(screen.queryByTestId("script-dirty-dot")).not.toBeInTheDocument();
+
+    // 路径 1：外部更新故事内核 + 干净失焦触发静默刷新 → 同步更新表单，绝不瞬间变脏或写 stash
+    kernelContent = "# 故事内核\n\n- 项目名称：外部新版名称\n- 一句话梗概：外部AI更新后的梗概\n";
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(PROJECT_FILES_CHANGED_EVENT, {
+          detail: makeChangeEvent({
+            categories: ["content"],
+            relPaths: ["01_概念策划/故事内核.md"],
+          }),
+        }),
+      );
+    });
+
+    await waitFor(() => expect(docsRequests).toBe(2));
+    await waitFor(() => expect((screen.getByTestId("story-core-logline") as HTMLTextAreaElement).value).toBe("外部AI更新后的梗概"));
+    expect(screen.queryByTestId("script-dirty-dot")).not.toBeInTheDocument();
+    expect(readHotExitStash(stashKey)).toBeNull();
+    expect(hasUnsavedChanges()).toBe(false);
+
+    // 路径 2：用户手改故事内核变脏后收到外部变更 → 弹冲突横幅 → 点「放弃手改并加载新版」后表单保留且加载新版
+    fireEvent.change(screen.getByTestId("story-core-logline"), { target: { value: "用户本地手改草稿" } });
+    expect(await screen.findByTestId("script-dirty-dot")).toBeInTheDocument();
+
+    kernelContent = "# 故事内核\n\n- 项目名称：磁盘最终名称\n- 一句话梗概：磁盘最终新版梗概\n";
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(PROJECT_FILES_CHANGED_EVENT, {
+          detail: makeChangeEvent({
+            categories: ["content"],
+            relPaths: ["01_概念策划/故事内核.md"],
+          }),
+        }),
+      );
+    });
+    const banner = await screen.findByTestId("external-files-changed-banner");
+    expect(banner).toHaveAttribute("data-banner-mode", "unsaved-conflict");
+
+    fireEvent.click(screen.getByTestId("external-change-discard-reload"));
+    await waitFor(() => expect(docsRequests).toBe(3));
+    // 结构化表单必须持续存在且展示最新磁盘内容
+    expect(await screen.findByTestId("story-core-cards")).toBeInTheDocument();
+    await waitFor(() => expect((screen.getByTestId("story-core-logline") as HTMLTextAreaElement).value).toBe("磁盘最终新版梗概"));
+    expect(screen.queryByTestId("script-dirty-dot")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("external-files-changed-banner")).not.toBeInTheDocument();
+    expect(readHotExitStash(stashKey)).toBeNull();
+
+    // 路径 3：干净态触发静默刷新，在途期间用户修改故事内核 → 响应返回后绝不覆盖草稿并转弹冲突横幅
+    let resolveDeferredDocs: ((content: string) => void) | null = null;
+    const origApiRequest = window.desktop!.apiRequest;
+    window.desktop!.apiRequest = vi.fn(async (method: ApiRequestMethod, reqPath: string, body?: unknown): Promise<ApiRequestResult> => {
+      if (reqPath.startsWith("/api/project/documents")) {
+        docsRequests += 1;
+        return await new Promise<ApiRequestResult>((resolve) => {
+          resolveDeferredDocs = (nextContent: string) => {
+            resolve({
+              status: 200,
+              body: {
+                ok: true,
+                data: {
+                  step: "planning",
+                  documents: [
+                    {
+                      id: "doc-kernel",
+                      title: "故事内核",
+                      relPath: "01_概念策划/故事内核.md",
+                      content: nextContent,
+                    },
+                  ],
+                  warnings: [],
+                  researchEnabled: false,
+                },
+              },
+            });
+          };
+        });
+      }
+      return origApiRequest(method, reqPath, body);
+    });
+
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(PROJECT_FILES_CHANGED_EVENT, {
+          detail: makeChangeEvent({
+            categories: ["content"],
+            relPaths: ["01_概念策划/故事内核.md"],
+          }),
+        }),
+      );
+    });
+    await waitFor(() => expect(resolveDeferredDocs).not.toBeNull());
+    fireEvent.change(screen.getByTestId("story-core-logline"), { target: { value: "在途期间用户手改梗概" } });
+    act(() => {
+      resolveDeferredDocs!("# 故事内核\n\n- 项目名称：外部竞态新版\n- 一句话梗概：外部竞态新版梗概\n");
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("external-files-changed-banner")).toHaveAttribute("data-banner-mode", "unsaved-conflict"),
+    );
+    expect((screen.getByTestId("story-core-logline") as HTMLTextAreaElement).value).toBe("在途期间用户手改梗概");
+  });
+
+  it("P0-2：PublishWorkspace 弹出 unsaved-conflict 冲突横幅期间等待 >700ms 绝不触发自动保存覆盖，且在途刷新不抹掉编辑", async () => {
+    let serverTitle = "初始发布标题";
+    let saveCalls = 0;
+    let resolveDeferredGet: ((bundleTitle: string) => void) | null = null;
+    let deferNextGet = false;
+
+    const makeBundle = (title: string) => {
+      const b = createEmptyPublishBundle();
+      b.platforms.douyin.title = title;
+      return b;
+    };
+
+    window.desktop = {
+      getStatus: vi.fn(async () => ({ ok: true })),
+      apiRequest: vi.fn(async (method: ApiRequestMethod, reqPath: string, body?: unknown): Promise<ApiRequestResult> => {
+        if (reqPath === "/api/settings/write-mode") {
+          return { status: 200, body: { ok: true, data: { mode: "approval", source: "default", envVar: "AVW_DESKTOP_WRITE_MODE" } } };
+        }
+        if (method === "GET" && reqPath === "/api/publish") {
+          if (deferNextGet) {
+            deferNextGet = false;
+            return await new Promise<ApiRequestResult>((resolve) => {
+              resolveDeferredGet = (nextTitle: string) => {
+                resolve({ status: 200, body: { ok: true, data: { bundle: makeBundle(nextTitle), leaks: [], metrics: {} } } });
+              };
+            });
+          }
+          return { status: 200, body: { ok: true, data: { bundle: makeBundle(serverTitle), leaks: [], metrics: {} } } };
+        }
+        if (method === "PUT" && reqPath === "/api/publish") {
+          saveCalls += 1;
+          return { status: 200, body: { ok: true, data: { bundle: body, leaks: [], metrics: {} } } };
+        }
+        return { status: 200, body: { ok: true, data: {} } };
+      }),
+      selectDirectory: vi.fn(async () => null),
+      revealProject: vi.fn(async () => false),
+      selectFiles: vi.fn(async () => []),
+      openExternalUrl: vi.fn(async () => false),
+    };
+
+    render(<PublishWorkspace projectRoot={PROJECT_ROOT} />);
+    const titleInput = (await screen.findByTestId("publish-title-input")) as HTMLInputElement;
+    expect(titleInput.value).toBe("初始发布标题");
+
+    // 1. 用户改字变脏后立刻触发外部文件变更弹出 unsaved-conflict 横幅
+    fireEvent.change(titleInput, { target: { value: "我的本地草稿标题" } });
+    serverTitle = "外部AI刚写好的新标题";
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(PROJECT_FILES_CHANGED_EVENT, {
+          detail: makeChangeEvent({
+            categories: ["content"],
+            relPaths: ["07_发布物料/发布文案.json"],
+          }),
+        }),
+      );
+    });
+    const banner = await screen.findByTestId("external-files-changed-banner");
+    expect(banner).toHaveAttribute("data-banner-mode", "unsaved-conflict");
+
+    // 等待超过 650ms 防抖窗口（850ms），绝不允许触发 PUT /api/publish 覆盖外部新版
+    await new Promise((resolve) => setTimeout(resolve, 850));
+    expect(saveCalls).toBe(0);
+    expect((screen.getByTestId("publish-title-input") as HTMLInputElement).value).toBe("我的本地草稿标题");
+
+    // 2. 点「放弃手改并加载新版」加载外部新版，恢复干净态
+    fireEvent.click(screen.getByTestId("external-change-discard-reload"));
+    await waitFor(() => expect((screen.getByTestId("publish-title-input") as HTMLInputElement).value).toBe("外部AI刚写好的新标题"));
+
+    // 3. 干净态触发静默刷新但响应延迟在途：在途期间用户开始输入 → 响应回来绝不抹掉用户输入且转弹冲突横幅
+    deferNextGet = true;
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(PROJECT_FILES_CHANGED_EVENT, {
+          detail: makeChangeEvent({
+            categories: ["content"],
+            relPaths: ["07_发布物料/发布文案.json"],
+          }),
+        }),
+      );
+    });
+    await waitFor(() => expect(resolveDeferredGet).not.toBeNull());
+    fireEvent.change(screen.getByTestId("publish-title-input"), { target: { value: "在途期间用户新写标题" } });
+    act(() => {
+      resolveDeferredGet!("更晚到达的外部旧响应");
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("external-files-changed-banner")).toHaveAttribute("data-banner-mode", "unsaved-conflict"),
+    );
+    expect((screen.getByTestId("publish-title-input") as HTMLInputElement).value).toBe("在途期间用户新写标题");
+  });
+
+  it("P1-3：OverviewPage 初始加载与健康检查在途时收到外部变更不卡死 loading/healthChecking，并在完成后补刷最新总览", async () => {
+    let dashboardCalls = 0;
+    let resolveFirstDashboard: (() => void) | null = null;
+    let resolveHealthCheck: (() => void) | null = null;
+
+    const makeDashboard = (name: string) => ({
+      projectName: name,
+      logline: "梗概",
+      sceneCount: 1,
+      totalDurationSec: 12,
+      shotCount: 2,
+      keyframes: { ready: 1, total: 2 },
+      videos: { ready: 0, total: 2 },
+      nextAction: { route: "review", label: "去审核" },
+      steps: [],
+      scenes: [],
+      todos: [],
+    });
+
+    window.desktop = {
+      getStatus: vi.fn(async () => ({ ok: true })),
+      apiRequest: vi.fn(async (method: ApiRequestMethod, reqPath: string): Promise<ApiRequestResult> => {
+        if (reqPath === "/api/settings/write-mode") {
+          return { status: 200, body: { ok: true, data: { mode: "approval", source: "default", envVar: "AVW_DESKTOP_WRITE_MODE" } } };
+        }
+        if (reqPath === "/api/project/overview-dashboard") {
+          dashboardCalls += 1;
+          if (dashboardCalls === 1) {
+            return await new Promise<ApiRequestResult>((resolve) => {
+              resolveFirstDashboard = () => {
+                resolve({ status: 200, body: { ok: true, data: makeDashboard("初版总览") } });
+              };
+            });
+          }
+          return { status: 200, body: { ok: true, data: makeDashboard("补刷后新版总览") } };
+        }
+        if (method === "POST" && reqPath === "/api/project/auto-health-check") {
+          return await new Promise<ApiRequestResult>((resolve) => {
+            resolveHealthCheck = () => {
+              resolve({
+                status: 200,
+                body: {
+                  ok: true,
+                  data: {
+                    checkedAt: "2026-12-21T10:55:00.000Z",
+                    writeMode: "approval",
+                    autoFixedCount: 0,
+                    remainingIssueCount: 0,
+                    status: "ok",
+                    summaryText: "项目结构正常",
+                    details: { issues: [], autoFixedItems: [], warnings: [] },
+                  },
+                },
+              });
+            };
+          });
+        }
+        return { status: 200, body: { ok: true, data: {} } };
+      }),
+      selectDirectory: vi.fn(async () => null),
+      revealProject: vi.fn(async () => false),
+      selectFiles: vi.fn(async () => []),
+      openExternalUrl: vi.fn(async () => false),
+    };
+
+    setOpenSummary({
+      projectName: "示例项目",
+      projectRoot: PROJECT_ROOT,
+      mode: "content-tree",
+      formatVersion: 2,
+      contentRootExists: true,
+      overviewTables: {},
+      scenes: [],
+      shotCount: 0,
+    });
+
+    render(<OverviewPage />);
+    await waitFor(() => expect(resolveFirstDashboard).not.toBeNull());
+    await waitFor(() => expect(resolveHealthCheck).not.toBeNull());
+
+    // 初始加载与体检都在途期间，派发外部文件变更事件（过去会递增 loadSeqRef 导致 loading & healthChecking 永久卡死）
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(PROJECT_FILES_CHANGED_EVENT, {
+          detail: makeChangeEvent({
+            categories: ["content"],
+            relPaths: ["01_概念策划/剧本.md"],
+          }),
+        }),
+      );
+    });
+
+    // 完成初始加载与体检
+    act(() => {
+      resolveFirstDashboard!();
+      resolveHealthCheck!();
+    });
+
+    // loading 与 healthChecking 均正常结束，且自动补刷后渲染最新总览名
+    await waitFor(() => expect(dashboardCalls).toBe(2));
+    await waitFor(() => expect(screen.getByText("补刷后新版总览")).toBeInTheDocument());
+    expect(screen.queryByText(/正在加载项目总览/u)).not.toBeInTheDocument();
+    expect(screen.queryByText(/正在体检/u)).not.toBeInTheDocument();
   });
 });

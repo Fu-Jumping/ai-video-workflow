@@ -216,7 +216,7 @@
   - 新增 `.avw/shot-overrides.json`：保存桌面端单镜/单帧临时改写、参考序调整与手工锁定状态（`skipKeyframes`、`deletedKeyframeIds`、`keyframes[]`、`video`、`syncMode` / `manualPrompt`），由 `content assemble` 只读消费并反映至 Step 4 / Step 5 发片总单。
 
 - **D65 方向 2 外部审核与并发协定（已签核 `D65`，2026-12-21）**：
-  - **新增 `.avw/review-annotations.json`**：结构化返修工单单一事实源（`schemaVersion: 1`，`ANN-001` 单调递增永不复用，两态 `open | resolved`）；经 `Level 2` 锁 + 原子写落盘，读取严格零写入，缺失视为空清单，JSON 损坏显式报 `review-annotations-corrupt` 绝不静默覆盖。
+  - **新增 `.avw/review-annotations.json`**：结构化返修工单单一事实源（`schemaVersion: 1`，`ANN-001` 单调递增永不复用，两态 `open | resolved`）；经 `Level 1 → Level 2` 全序锁 + 原子写落盘，读取严格零写入，缺失视为空清单，JSON 损坏显式报 `review-annotations-corrupt` 绝不静默覆盖。
   - **修订 `文档/智能体工作区/待返修批注.md`**：由自由追加升级为受管投影（`<!-- avw:annotations:start -->` ~ `<!-- avw:annotations:end -->`），无损保留升级前历史自由手写内容于文末 `## 历史自由格式批注（升级前留痕）` 区块，延续 A1-10 防 `verify` 误报护栏。
   - **扩展 `.avw/review-queue/<batch-id>.json` 与按月归档目录**：保持 `schemaVersion: 1`，追加可选 `resolvedAnnotationIds`、`resolution: "partially-kept"` 与 `partialDetail`（`keptFieldKeys` / `revertedFieldKeys`）；历史终态批次超出 50 条时在写操作收尾顺带原子归档至 `.avw/review-queue/archive/<YYYY-MM>/<batch-id>.json`（`GET` 查询绝不写盘，同时提供手动归档与分页查询）。
   - **跨进程两级全序锁 `.avw/.write.lock` → `.avw/.review.lock`**：统一由 `apps/cli/src/lib/project-file-lock.ts` 提供 `Level 1 ("project-write")` → `Level 2 ("review-queue")` 严格全序锁（含 `AsyncLocalStorage` 重入与反序断言 `LockOrderViolationError`），消除 CLI 与桌面端 AB-BA 死锁；释放必 `unlink` 且清理自建空 `.avw/`，不阻塞任何只读路径。

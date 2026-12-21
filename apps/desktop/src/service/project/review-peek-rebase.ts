@@ -13,7 +13,11 @@ import {
 } from "ai-video-workflow/lib/constants";
 import { canonicalMediaObjectId } from "ai-video-workflow/lib/media-records";
 import { stripEntityRefSyntax } from "ai-video-workflow/lib/reference-assets";
-import { readBaselineSnapshotText } from "ai-video-workflow/lib/review-queue";
+import {
+  AVW_REVIEW_BASELINE_MANIFEST_REL_PATH,
+  readBaselineSnapshotText,
+  readReviewBaselineStatus,
+} from "ai-video-workflow/lib/review-queue";
 import {
   listStep2SettingDocuments,
   parseSettingDocument,
@@ -1025,6 +1029,29 @@ export async function peekReviewTarget(
     }
 
     if (snapshots.length === 0) {
+      let missingSummary = "本文件为本次新建，改前无原稿。";
+      const baselineStatus = await readReviewBaselineStatus(projectRoot).catch(() => ({
+        baselineStatus: "missing" as const,
+      }));
+      if (baselineStatus.baselineStatus === "missing") {
+        missingSummary = "项目尚未建立对照原稿，无法查看改前原稿。";
+      } else if (candidates.relPaths.length > 0) {
+        try {
+          const manifestPath = path.join(projectRoot, ...AVW_REVIEW_BASELINE_MANIFEST_REL_PATH.split("/"));
+          const rawManifest = await readFile(manifestPath, "utf8");
+          const parsedManifest = JSON.parse(rawManifest) as { files?: Record<string, unknown> };
+          const filesMap =
+            parsedManifest && typeof parsedManifest.files === "object" && parsedManifest.files !== null
+              ? parsedManifest.files
+              : {};
+          const knownLower = new Set(Object.keys(filesMap).map((key) => normalizeSlashes(key).toLowerCase()));
+          if (candidates.relPaths.some((rel) => knownLower.has(normalizeSlashes(rel).toLowerCase()))) {
+            missingSummary = "该文稿的改前对照原稿基线快照缺失，无法展示改前原文。";
+          }
+        } catch {
+          // 清单读取异常时保守回退
+        }
+      }
       return {
         ok: true,
         data: {
@@ -1032,7 +1059,7 @@ export async function peekReviewTarget(
           typeLabel: descriptor.typeLabel,
           title: descriptor.objectLabel,
           subtitle: descriptor.stepLabel,
-          summary: "本文件为本次新建，改前无原稿。",
+          summary: missingSummary,
           stepLabel: descriptor.stepLabel,
           touchedHints: [],
           exists: false,

@@ -68,6 +68,7 @@ export interface ParsedMarkdownDocument {
   autoBlockRanges: readonly AutoBlockLineRange[];
   blockIssues: VerificationIssue[];
   hasUnclosedFence: boolean;
+  hasExtendedFence: boolean;
   structuralHeadings: readonly StructuralHeadingLine[];
   structuralSignature: string[];
 }
@@ -196,6 +197,35 @@ function detectUnclosedCommonMarkFence(lines: readonly string[]): boolean {
     }
   }
   return state !== null;
+}
+
+function detectExtendedCommonMarkFence(lines: readonly string[]): boolean {
+  let state: CommonMarkFenceState | null = null;
+  for (const line of lines) {
+    const matched = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+    if (!matched) continue;
+    const marker = matched[1]!;
+    const char = marker[0] as "`" | "~";
+    const len = marker.length;
+    const rest = matched[2] ?? "";
+    if (!state) {
+      if (char === "`" && rest.includes("`")) {
+        continue;
+      }
+      if (char === "~" || len >= 4) {
+        return true;
+      }
+      state = { char, len };
+    } else {
+      if (char === "`" && len >= 4) {
+        return true;
+      }
+      if (char === state.char && len >= state.len && rest.trim().length === 0) {
+        state = null;
+      }
+    }
+  }
+  return false;
 }
 
 function mapCharOffsetToLine(lineStarts: readonly number[], offset: number): number {
@@ -429,9 +459,11 @@ export function extractMarkdownFieldSpans(rawText: string, relPath = ""): Parsed
         h2 = h2Match[1]!.trim();
         h3 = "";
         h4 = "";
-        currentHeadingLineIdx = i;
-        currentHeadingOrdinal = structuralHeadings.length;
-        structuralHeadings.push({ lineIdx: i, level: 2, text: trimmed, ordinal: currentHeadingOrdinal });
+        if (!autoInteriorLineSet.has(i)) {
+          currentHeadingLineIdx = i;
+          currentHeadingOrdinal = structuralHeadings.length;
+          structuralHeadings.push({ lineIdx: i, level: 2, text: trimmed, ordinal: currentHeadingOrdinal });
+        }
         continue;
       }
       const h3Match = trimmed.match(/^###\s+(.+)$/u);
@@ -439,18 +471,22 @@ export function extractMarkdownFieldSpans(rawText: string, relPath = ""): Parsed
         flushProse();
         h3 = h3Match[1]!.trim();
         h4 = "";
-        currentHeadingLineIdx = i;
-        currentHeadingOrdinal = structuralHeadings.length;
-        structuralHeadings.push({ lineIdx: i, level: 3, text: trimmed, ordinal: currentHeadingOrdinal });
+        if (!autoInteriorLineSet.has(i)) {
+          currentHeadingLineIdx = i;
+          currentHeadingOrdinal = structuralHeadings.length;
+          structuralHeadings.push({ lineIdx: i, level: 3, text: trimmed, ordinal: currentHeadingOrdinal });
+        }
         continue;
       }
       const h4Match = trimmed.match(/^####\s+(.+)$/u);
       if (h4Match) {
         flushProse();
         h4 = h4Match[1]!.trim();
-        currentHeadingLineIdx = i;
-        currentHeadingOrdinal = structuralHeadings.length;
-        structuralHeadings.push({ lineIdx: i, level: 4, text: trimmed, ordinal: currentHeadingOrdinal });
+        if (!autoInteriorLineSet.has(i)) {
+          currentHeadingLineIdx = i;
+          currentHeadingOrdinal = structuralHeadings.length;
+          structuralHeadings.push({ lineIdx: i, level: 4, text: trimmed, ordinal: currentHeadingOrdinal });
+        }
         continue;
       }
 
@@ -568,6 +604,7 @@ export function extractMarkdownFieldSpans(rawText: string, relPath = ""): Parsed
   }
 
   const hasUnclosedFence = inFence || detectUnclosedCommonMarkFence(lines);
+  const hasExtendedFence = detectExtendedCommonMarkFence(lines);
 
   return {
     relPath,
@@ -581,6 +618,7 @@ export function extractMarkdownFieldSpans(rawText: string, relPath = ""): Parsed
     autoBlockRanges,
     blockIssues: parsedBlocks.issues,
     hasUnclosedFence,
+    hasExtendedFence,
     structuralHeadings,
     structuralSignature
   };
@@ -874,6 +912,15 @@ export function assessFilePartialCapability(
     return {
       partialCapable: false,
       partialBlockedReason: "文稿存在未闭合的代码块围栏，已降级为整份审核以防误切正文。",
+      editableFieldKeys: [],
+      nonEditableFieldKeys: [],
+      autoBlockFieldKeys: []
+    };
+  }
+  if (beforeDoc.hasExtendedFence || afterDoc.hasExtendedFence) {
+    return {
+      partialCapable: false,
+      partialBlockedReason: "文稿包含波浪号（~~~）或四反引号及以上扩展代码块围栏，已降级为整份审核以防误切正文。",
       editableFieldKeys: [],
       nonEditableFieldKeys: [],
       autoBlockFieldKeys: []
@@ -1299,7 +1346,7 @@ export function computePartialFieldMerge(
 
   // 护栏 4：落盘前内存往返自证（Round-Trip Verification）
   const mergedDoc = extractMarkdownFieldSpans(mergedText, relPath);
-  if (mergedDoc.blockIssues.length > 0 || mergedDoc.hasUnclosedFence) {
+  if (mergedDoc.blockIssues.length > 0 || mergedDoc.hasUnclosedFence || mergedDoc.hasExtendedFence) {
     return {
       ok: false,
       code: "review-partial-merge-conflict",

@@ -425,7 +425,104 @@ function parseAnnotationsFileStrict(rawText: string): ReviewAnnotationsFile | { 
   };
 }
 
-function inspectMarkdownLegacyState(rawMarkdown: string | null): {
+const DEFAULT_MANAGED_HEADER_LINES: readonly string[] = [
+  "# 待返修批注",
+  "",
+  "> 本文件由系统根据 `.avw/review-annotations.json` 自动投影生成。请勿手工修改受管区域内的结构化工单；受管区末尾之后的历史或补充手写内容会被无损保留。",
+  "> 外部智能体完成修改并运行 `content assemble` 与 `verify` 后，请执行 `ai-video-workflow review push --resolves <工单号>`（或 MCP `review_push` 传入 `resolves`）自动核销对应返修工单。"
+];
+
+const DEFAULT_MANAGED_HEADER_TEXT = DEFAULT_MANAGED_HEADER_LINES.join("\n").trim();
+
+interface MarkdownFenceState {
+  char: "`" | "~";
+  len: number;
+}
+
+function findTopLevelManagedBoundaryLines(lines: readonly string[]): {
+  startLineIdx: number;
+  endLineIdx: number;
+} {
+  let fence: MarkdownFenceState | null = null;
+  let startLineIdx = -1;
+  let endLineIdx = -1;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    const fenceMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      const char = marker[0] as "`" | "~";
+      const len = marker.length;
+      const rest = fenceMatch[2] ?? "";
+      if (fence === null) {
+        if (!(char === "`" && rest.includes("`"))) {
+          fence = { char, len };
+        }
+      } else if (char === fence.char && len >= fence.len && rest.trim().length === 0) {
+        fence = null;
+      }
+      continue;
+    }
+
+    if (fence !== null) {
+      continue;
+    }
+
+    const trimmed = line.trim();
+    if (startLineIdx < 0) {
+      if (trimmed === ANNOTATIONS_MANAGED_START) {
+        startLineIdx = i;
+      }
+    } else if (trimmed === ANNOTATIONS_MANAGED_END) {
+      endLineIdx = i;
+      break;
+    }
+  }
+
+  return { startLineIdx, endLineIdx };
+}
+
+function wrapAsLegacyNotes(rawNormalizedText: string): string {
+  const trimmed = rawNormalizedText.trim();
+  if (trimmed.length === 0) return "";
+  return trimmed.startsWith(LEGACY_NOTES_HEADING) ? trimmed : `${LEGACY_NOTES_HEADING}\n\n${trimmed}`;
+}
+
+function extractCustomPrefixNotes(prefixRaw: string): string {
+  const trimmed = prefixRaw.trim();
+  if (trimmed.length === 0 || trimmed === DEFAULT_MANAGED_HEADER_TEXT) {
+    return "";
+  }
+  if (trimmed.startsWith(DEFAULT_MANAGED_HEADER_TEXT)) {
+    return trimmed.slice(DEFAULT_MANAGED_HEADER_TEXT.length).trim();
+  }
+  return trimmed;
+}
+
+function combinePreservedPrefixAndTail(customPrefix: string, tail: string): string {
+  if (customPrefix.length === 0) {
+    return tail;
+  }
+  if (tail.length === 0) {
+    return wrapAsLegacyNotes(customPrefix);
+  }
+  if (tail.startsWith(LEGACY_NOTES_HEADING)) {
+    const tailBody = tail.slice(LEGACY_NOTES_HEADING.length).trim();
+    return tailBody.length > 0
+      ? `${LEGACY_NOTES_HEADING}\n\n${customPrefix}\n\n${tailBody}`
+      : `${LEGACY_NOTES_HEADING}\n\n${customPrefix}`;
+  }
+  if (customPrefix.startsWith(LEGACY_NOTES_HEADING)) {
+    return `${customPrefix}\n\n${tail}`;
+  }
+  return `${LEGACY_NOTES_HEADING}\n\n${customPrefix}\n\n${tail}`;
+}
+
+function inspectMarkdownLegacyState(
+  rawMarkdown: string | null,
+  options: { hasAnnotationsJson?: boolean } = {}
+): {
   hasLegacyNotes: boolean;
   preservedTail: string;
   eol: "\r\n" | "\n";
@@ -437,22 +534,28 @@ function inspectMarkdownLegacyState(rawMarkdown: string | null): {
   if (rawMarkdown.trim().length === 0) {
     return { hasLegacyNotes: false, preservedTail: "", eol };
   }
-  const startIdx = rawMarkdown.indexOf(ANNOTATIONS_MANAGED_START);
-  if (startIdx < 0) {
-    const normalizedLegacy = rawMarkdown.replace(/\r\n?/gu, "\n").trim();
-    const wrapped = `${LEGACY_NOTES_HEADING}\n\n${normalizedLegacy}`;
+
+  const normalized = rawMarkdown.replace(/\r\n?/gu, "\n");
+  // 若 .avw/review-annotations.json 尚不存在（首次升级迁移），无论原 待返修批注.md 写了什么都整篇无损保入 preservedTail
+  if (options.hasAnnotationsJson === false) {
+    const wrapped = wrapAsLegacyNotes(normalized);
     return { hasLegacyNotes: true, preservedTail: wrapped, eol };
   }
-  const endIdx = rawMarkdown.indexOf(ANNOTATIONS_MANAGED_END, startIdx + ANNOTATIONS_MANAGED_START.length);
-  if (endIdx < 0) {
-    const normalizedLegacy = rawMarkdown.replace(/\r\n?/gu, "\n").trim();
-    const wrapped = `${LEGACY_NOTES_HEADING}\n\n${normalizedLegacy}`;
+
+  const lines = normalized.split("\n");
+  const { startLineIdx, endLineIdx } = findTopLevelManagedBoundaryLines(lines);
+  if (startLineIdx < 0 || endLineIdx < 0) {
+    const wrapped = wrapAsLegacyNotes(normalized);
     return { hasLegacyNotes: true, preservedTail: wrapped, eol };
   }
-  const tail = rawMarkdown.slice(endIdx + ANNOTATIONS_MANAGED_END.length).replace(/\r\n?/gu, "\n").trim();
+
+  const prefixText = lines.slice(0, startLineIdx).join("\n");
+  const customPrefix = extractCustomPrefixNotes(prefixText);
+  const tail = lines.slice(endLineIdx + 1).join("\n").trim();
+  const preservedTail = combinePreservedPrefixAndTail(customPrefix, tail);
   return {
-    hasLegacyNotes: tail.length > 0,
-    preservedTail: tail,
+    hasLegacyNotes: preservedTail.length > 0,
+    preservedTail,
     eol
   };
 }
@@ -481,12 +584,12 @@ async function readExistingMarkdownSafely(resolvedRoot: string): Promise<string 
 export async function readReviewAnnotations(projectRoot: string): Promise<ReadReviewAnnotationsResult> {
   const resolvedRoot = path.resolve(projectRoot);
   const existingMd = await readExistingMarkdownSafely(resolvedRoot);
-  const { hasLegacyNotes } = inspectMarkdownLegacyState(existingMd);
   const jsonAbs = annotationsJsonAbsPath(resolvedRoot);
 
   try {
     await assertNoSymlinkInsideRoot(resolvedRoot, jsonAbs, "返修工单事实源");
   } catch (error: unknown) {
+    const { hasLegacyNotes } = inspectMarkdownLegacyState(existingMd, { hasAnnotationsJson: false });
     return {
       ok: false,
       error: {
@@ -503,6 +606,9 @@ export async function readReviewAnnotations(projectRoot: string): Promise<ReadRe
     if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
     throw error;
   });
+  const hasAnnotationsJson = stat !== null && !stat.isSymbolicLink() && stat.isFile();
+  const { hasLegacyNotes } = inspectMarkdownLegacyState(existingMd, { hasAnnotationsJson });
+
   if (stat === null) {
     return {
       ok: true,
@@ -661,9 +767,10 @@ function renderAnnotationEntryLines(record: ReviewAnnotationRecord): string[] {
 
 function buildProjectedAnnotationsMarkdown(
   data: ReviewAnnotationsFile,
-  existingRawMarkdown: string | null
+  existingRawMarkdown: string | null,
+  options: { hasAnnotationsJson?: boolean } = {}
 ): { markdown: string; hasLegacyNotes: boolean } {
-  const { hasLegacyNotes, preservedTail, eol } = inspectMarkdownLegacyState(existingRawMarkdown);
+  const { hasLegacyNotes, preservedTail, eol } = inspectMarkdownLegacyState(existingRawMarkdown, options);
   const openItems = sortOpenAnnotations(data.annotations.filter((item) => item.status === "open"));
   const resolvedItems = sortResolvedAnnotationsNewestFirst(
     data.annotations.filter((item) => item.status === "resolved")
@@ -671,10 +778,7 @@ function buildProjectedAnnotationsMarkdown(
   const recentResolved = resolvedItems.slice(0, MAX_RECENT_RESOLVED_IN_PROJECTION);
 
   const lines: string[] = [
-    "# 待返修批注",
-    "",
-    "> 本文件由系统根据 `.avw/review-annotations.json` 自动投影生成。请勿手工修改受管区域内的结构化工单；受管区末尾之后的历史或补充手写内容会被无损保留。",
-    "> 外部智能体完成修改并运行 `content assemble` 与 `verify` 后，请执行 `ai-video-workflow review push --resolves <工单号>`（或 MCP `review_push` 传入 `resolves`）自动核销对应返修工单。",
+    ...DEFAULT_MANAGED_HEADER_LINES,
     "",
     ANNOTATIONS_MANAGED_START,
     `> 未解决：${openItems.length} 条 ｜ 已解决：${resolvedItems.length} 条`,
@@ -732,8 +836,13 @@ export async function commitReviewAnnotationsUnlocked(
   await assertSafeAnnotationWriteTarget(resolvedRoot, jsonAbs, "返修工单事实源");
   await assertSafeAnnotationWriteTarget(resolvedRoot, mdAbs, "待返修批注文档");
 
+  const existingJsonStat = await fsp.lstat(jsonAbs).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw error;
+  });
+  const hasAnnotationsJson = existingJsonStat !== null && !existingJsonStat.isSymbolicLink() && existingJsonStat.isFile();
   const existingMd = await readExistingMarkdownSafely(resolvedRoot);
-  const { markdown, hasLegacyNotes } = buildProjectedAnnotationsMarkdown(data, existingMd);
+  const { markdown, hasLegacyNotes } = buildProjectedAnnotationsMarkdown(data, existingMd, { hasAnnotationsJson });
 
   await writeTextAtomic(jsonAbs, `${JSON.stringify(data, null, 2)}\n`);
   await writeTextAtomic(mdAbs, markdown);

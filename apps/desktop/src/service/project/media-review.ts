@@ -101,7 +101,8 @@ export async function applyMediaReview(
   }
   // 身份键统一规范化后再查索引：人读编号（镜头-001）与内部编号（shot-001）落到同一条记录。
   const canonicalKey = mediaIdentityCanonicalKey(parsedIdentity);
-  return withProjectWriteLock(projectRoot, () => withReviewLock(`${path.resolve(projectRoot).toLowerCase()}#${canonicalKey}`, async () => {
+  try {
+    return await withProjectWriteLock(projectRoot, () => withReviewLock(`${path.resolve(projectRoot).toLowerCase()}#${canonicalKey}`, async () => {
     const index = await loadMaterialIndex(projectRoot);
     const record = index.canonicalRecords.get(canonicalKey);
     if (record === undefined) {
@@ -210,7 +211,16 @@ export async function applyMediaReview(
       };
     }
     return { ok: true as const, data: mediaAssetViewOf(updatedRecord, updated, await candidateSha256(projectRoot, updatedRecord, updated), await readMediaReviewStore(projectRoot)) };
-  }));
+    }));
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    const isAvwInvalid = error instanceof MediaReviewStoreError || message.includes(".avw");
+    return {
+      ok: false,
+      code: isAvwInvalid ? "media-review-file-invalid" : "media-review-failed",
+      message: `审核写入失败：${message}`,
+    };
+  }
 }
 
 export const mediaVariantToggleSchema = z

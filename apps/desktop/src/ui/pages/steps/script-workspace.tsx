@@ -30,6 +30,7 @@ import type { DocumentLoader, WorkspaceDocument } from "../../components/workspa
 import {
   eventMatchesWorkspacePaths,
   ExternalFilesChangedBanner,
+  isFocusInEditableControl,
   useExternalWorkspaceSync,
 } from "../../components/workspace/external-files-changed-banner.js";
 import { ApiError, desktopClient } from "../../lib/api-client.js";
@@ -189,6 +190,22 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
   } | null>(null);
   const allowLeaveRef = useRef(false);
   const recoveringStashKeyRef = useRef<string | null>(null);
+  const activeEditingSeqRef = useRef(0);
+  const dirtyRef = useRef(false);
+  const fileIdRef = useRef<string | null>(fileId);
+  fileIdRef.current = fileId;
+  const modeRef = useRef<ScriptViewMode>(mode);
+  modeRef.current = mode;
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const headerEditingRef = useRef(headerEditing);
+  headerEditingRef.current = headerEditing;
+  const inlineSceneRef = useRef<InlineSceneDraft | null>(inlineScene);
+  inlineSceneRef.current = inlineScene;
+  const externalSyncControlRef = useRef<{
+    markUnsavedConflict: () => void;
+    markFocusedUpdate: () => void;
+  } | null>(null);
 
   const [conflictDialog, setConflictDialog] = useState<(PlanningSaveConflictResult & { mergedText: string }) | null>(null);
   const [resolvingConflict, setResolvingConflict] = useState(false);
@@ -272,6 +289,8 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     setExpanded(new Set());
     allowLeaveRef.current = false;
     recoveringStashKeyRef.current = null;
+    activeEditingSeqRef.current += 1;
+    dirtyRef.current = false;
   }, [projectRoot]);
 
   useEffect(() => {
@@ -281,12 +300,22 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     }
   }, [narrow]);
 
-  const reloadPlanningDocuments = useCallback(async (showSpinner: boolean): Promise<readonly WorkspaceDocument[] | null> => {
+  const reloadPlanningDocuments = useCallback(async (
+    showSpinner: boolean,
+    options?: {
+      shouldCommit?: (docs: readonly WorkspaceDocument[]) => boolean;
+      onCommitted?: (docs: readonly WorkspaceDocument[]) => void;
+    },
+  ): Promise<readonly WorkspaceDocument[] | null> => {
     if (injected !== undefined) {
+      if (options?.shouldCommit && !options.shouldCommit(injected)) {
+        return null;
+      }
       setDocuments(injected);
       setWarnings(injectedWarnings ?? []);
       setLoadedResearchEnabled(researchEnabled);
       setLoading(false);
+      options?.onCommitted?.(injected);
       return injected;
     }
     const seq = ++loadSeqRef.current;
@@ -297,11 +326,16 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
       const result = await loader("planning");
       if (seq !== loadSeqRef.current || currentRootRef.current !== reqRoot) return null;
       const docs = result.documents ?? [];
+      if (options?.shouldCommit && !options.shouldCommit(docs)) {
+        setLoading(false);
+        return null;
+      }
       setDocuments(docs);
       setWarnings(result.warnings ?? []);
       setLoadedResearchEnabled(result.researchEnabled);
       setLoadError(null);
       setLoading(false);
+      options?.onCommitted?.(docs);
       return docs;
     } catch (reason: unknown) {
       if (seq !== loadSeqRef.current || currentRootRef.current !== reqRoot) return null;
@@ -393,6 +427,11 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
 
   const fullDocDirty = editing && selected !== null && draftContent !== null && draftContent !== selected.content;
   const dirty = fullDocDirty || storyCoreDirty || headerDirty || inlineSceneDirty;
+  dirtyRef.current = dirty;
+  const selectedRef = useRef<WorkspaceDocument | null>(selected);
+  selectedRef.current = selected;
+  const kernelBaselineRef = useRef<StoryCoreFormState | null>(kernelBaseline);
+  kernelBaselineRef.current = kernelBaseline;
   const stashKey = selected === null ? null : `planning:${projectRoot}:${selected.relPath}`;
 
   const availableSrcIds = useMemo(() => {
@@ -855,28 +894,128 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     if (stashKey !== null) clearHotExitStash(stashKey);
   }, [stashKey]);
 
+  const resolveSelectedDocFromList = useCallback(
+    (docs: readonly WorkspaceDocument[]): WorkspaceDocument | null => {
+      const nextScriptDoc =
+        docs.find((document) => SCRIPT_PATH.test(document.relPath))
+        ?? docs.find((document) => document.title === "剧本")
+        ?? null;
+      return (
+        docs.find((document) => document.id === fileIdRef.current)
+        ?? (initialDocumentId === undefined ? nextScriptDoc ?? docs[0] ?? null : null)
+      );
+    },
+    [initialDocumentId],
+  );
+
+  const syncCleanEditorsWithDocument = useCallback((nextSelected: WorkspaceDocument | null): void => {
+    if (nextSelected === null) {
+      setStoryCoreDraft(null);
+      setEditing(false);
+      setDraftContent(null);
+      setHeaderEditing(false);
+      setHeaderDraft(null);
+      setInlineScene(null);
+      return;
+    }
+    setStoryCoreDraft(KERNEL_PATH.test(nextSelected.relPath) ? parseStoryCoreFields(nextSelected.content) : null);
+    if (editingRef.current) {
+      setDraftContent(nextSelected.content);
+    }
+    if (headerEditingRef.current) {
+      const freshParsed = parseScriptDocument(nextSelected.content);
+      setHeaderDraft(parseScriptHeaderFields(nextSelected.content, freshParsed.title || nextSelected.title));
+    }
+    const curInline = inlineSceneRef.current;
+    if (curInline !== null) {
+      const freshParsed = parseScriptDocument(nextSelected.content);
+      const freshScene = freshParsed.scenes.find((s) => s.anchor === curInline.anchor) ?? null;
+      if (freshScene === null) {
+        setInlineScene(null);
+      } else {
+        const parts = splitSceneHeadingPrefix(sceneHeadingLabel(nextSelected.content, freshScene));
+        setInlineScene({
+          anchor: freshScene.anchor,
+          headingLine: freshScene.line,
+          baseContent: nextSelected.content,
+          prefix: parts.prefix,
+          titlePart: parts.title,
+          body: extractSceneMarkdownBody(nextSelected.content, freshScene),
+        });
+      }
+    }
+  }, []);
+
   const externalSync = useExternalWorkspaceSync({
     projectRoot,
-    isDirty: () => dirty,
+    isDirty: () => dirtyRef.current,
     isBusy: () => savingDraft || loading,
     matchesEvent: (event) =>
       eventMatchesWorkspacePaths(event, {
         categories: ["config"],
         relPathPrefixes: ["00_前期研究/", "01_概念策划/"],
       }),
-    onSilentRefresh: () => {
-      if (injected === undefined) {
-        void reloadPlanningDocuments(false);
-      }
+    onSilentRefresh: async () => {
+      if (injected !== undefined) return;
+      const editSeqAtStart = activeEditingSeqRef.current;
+      await reloadPlanningDocuments(false, {
+        shouldCommit: () => {
+          if (dirtyRef.current || activeEditingSeqRef.current !== editSeqAtStart) {
+            externalSyncControlRef.current?.markUnsavedConflict();
+            return false;
+          }
+          if (isFocusInEditableControl()) {
+            externalSyncControlRef.current?.markFocusedUpdate();
+            return false;
+          }
+          return true;
+        },
+        onCommitted: (docs) => {
+          const nextSelected = resolveSelectedDocFromList(docs);
+          syncCleanEditorsWithDocument(nextSelected);
+        },
+      });
     },
-    onDiscardAndReload: () => {
+    onDiscardAndReload: async () => {
       clearEditingState();
-      setStoryCoreDraft(null);
+      if (modeRef.current === "draft") {
+        setMode("review");
+        rememberScriptView(projectRoot, "review");
+      }
+      dirtyRef.current = false;
+      activeEditingSeqRef.current += 1;
+      const currentSelected = selectedRef.current;
+      if (currentSelected !== null && KERNEL_PATH.test(currentSelected.relPath)) {
+        setStoryCoreDraft(kernelBaselineRef.current ?? parseStoryCoreFields(currentSelected.content));
+      } else {
+        setStoryCoreDraft(null);
+      }
       if (injected === undefined) {
-        void reloadPlanningDocuments(false);
+        await reloadPlanningDocuments(false, {
+          onCommitted: (docs) => {
+            const nextSelected = resolveSelectedDocFromList(docs);
+            if (nextSelected !== null) {
+              clearHotExitStash(`planning:${projectRoot}:${nextSelected.relPath}`);
+            }
+            setEditing(false);
+            setDraftContent(null);
+            setHeaderEditing(false);
+            setHeaderDraft(null);
+            setInlineScene(null);
+            setStoryCoreDraft(
+              nextSelected !== null && KERNEL_PATH.test(nextSelected.relPath)
+                ? parseStoryCoreFields(nextSelected.content)
+                : null,
+            );
+          },
+        });
       }
     },
   });
+  externalSyncControlRef.current = {
+    markUnsavedConflict: externalSync.markUnsavedConflict,
+    markFocusedUpdate: externalSync.markFocusedUpdate,
+  };
 
   const exitDraft = (): void => {
     clearEditingState();
@@ -1457,7 +1596,10 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
                   <textarea
                     value={draftContent ?? selected.content}
                     readOnly={isReadOnly}
-                    onChange={(event) => setDraftContent(event.target.value)}
+                    onChange={(event) => {
+                      activeEditingSeqRef.current += 1;
+                      setDraftContent(event.target.value);
+                    }}
                     aria-label={`编辑 ${selected.title}`}
                     data-testid="script-editor-input"
                     className="field-textarea planning-draft__area font-mono"
@@ -1469,7 +1611,10 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
                   dirty={storyCoreDirty}
                   saving={savingDraft}
                   readOnly={isReadOnly}
-                  onChange={setStoryCoreDraft}
+                  onChange={(next) => {
+                    activeEditingSeqRef.current += 1;
+                    setStoryCoreDraft(next);
+                  }}
                   onSave={() => void saveCurrentDraft()}
                   onReset={() => kernelBaseline !== null && setStoryCoreDraft(kernelBaseline)}
                 />
@@ -1498,7 +1643,10 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
                     });
                   }}
                   onCancelHeaderEdit={() => { setHeaderEditing(false); setHeaderDraft(null); }}
-                  onChangeHeader={setHeaderDraft}
+                  onChangeHeader={(next) => {
+                    activeEditingSeqRef.current += 1;
+                    setHeaderDraft(next);
+                  }}
                   onSaveHeader={() => {
                     if (!headerDirty) {
                       setHeaderEditing(false);
@@ -1543,7 +1691,10 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
                       enter(selected);
                     }
                   }}
-                  onChangeInlineScene={setInlineScene}
+                  onChangeInlineScene={(next) => {
+                    activeEditingSeqRef.current += 1;
+                    setInlineScene(next);
+                  }}
                   onCancelInlineScene={() => setInlineScene(null)}
                   onSaveInlineScene={() => {
                     if (!inlineSceneDirty) {

@@ -3304,7 +3304,7 @@ async function backupFile(projectRoot: string, relPath: string, backupRoot: stri
 
 /* ------------------------------ 骨架（仅在文件不存在时使用） ------------------------------ */
 
-function shotOverviewSkeleton(): string {
+export function shotOverviewSkeleton(): string {
   return [
     "# 镜头总表",
     "",
@@ -3317,7 +3317,7 @@ function shotOverviewSkeleton(): string {
   ].join("\n");
 }
 
-function storyboardOverviewSkeleton(): string {
+export function storyboardOverviewSkeleton(): string {
   return [
     "# 分镜总表",
     "",
@@ -3480,6 +3480,8 @@ export interface AssembleOptions {
   backupDir?: string;
   /** 不写备份（新建项目首次整理时没有旧内容可备份）。 */
   skipBackup?: boolean;
+  /** 可选目标白名单：提供时仅允许落盘集合内命中的相对路径（不传时 100% 保持原全量行为）。 */
+  onlyRelPaths?: ReadonlySet<string>;
 }
 
 export interface AssembleChange {
@@ -3550,6 +3552,17 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
   const backupDir = options.backupDir ?? path.join(".tmp", "content-backup");
   const force = options.force === true;
   const dryRun = options.dryRun === true;
+  const caseInsensitiveOs = process.platform === "win32" || process.platform === "darwin";
+  const normalizeRelKey = (rel: string): string => {
+    const norm = rel.trim().replace(/\\/gu, "/").replace(/\/+/gu, "/").replace(/^\.\//u, "");
+    return caseInsensitiveOs ? norm.toLowerCase() : norm;
+  };
+  const allowedWriteKeys =
+    options.onlyRelPaths !== undefined
+      ? new Set([...options.onlyRelPaths].map((rel) => normalizeRelKey(rel)))
+      : null;
+  const isAllowedRelPath = (relPath: string): boolean =>
+    allowedWriteKeys === null || allowedWriteKeys.has(normalizeRelKey(relPath));
 
   const resolution = await resolveContentMode(projectRoot);
   if (!resolution.supported || resolution.mode !== "content-tree") {
@@ -3640,6 +3653,9 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
   }
 
   for (const plan of blockPlans) {
+    if (!isAllowedRelPath(plan.relPath)) {
+      continue;
+    }
     const absPath = path.join(projectRoot, plan.relPath);
     const existing = await readIfExists(absPath);
     if (existing === null) {
@@ -3686,27 +3702,39 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
     });
   }
 
-  plans.push({
-    relPath: settingOverviewRelPath(),
-    content: stampGeneratedFile(await renderSettingOverview(projectRoot)),
-    generated: true
-  });
-  plans.push({
-    relPath: step4PromptSheetRelPath(),
-    content: stampGeneratedFile(renderStep4PromptSheet(tree, config, index, overrides)),
-    generated: true
-  });
-  plans.push({
-    relPath: step5PromptSheetRelPath(),
-    content: stampGeneratedFile(renderStep5PromptSheet(tree, config, index, overrides)),
-    generated: true
-  });
-  const edlEntries = await extractEdlEntries(projectRoot, tree);
-  plans.push({
-    relPath: step6EdlRelPath(),
-    content: stampGeneratedFile(renderJianyingEdlMarkdown(edlEntries)),
-    generated: true
-  });
+  const settingRelPath = settingOverviewRelPath();
+  if (isAllowedRelPath(settingRelPath)) {
+    plans.push({
+      relPath: settingRelPath,
+      content: stampGeneratedFile(await renderSettingOverview(projectRoot)),
+      generated: true
+    });
+  }
+  const step4RelPath = step4PromptSheetRelPath();
+  if (isAllowedRelPath(step4RelPath)) {
+    plans.push({
+      relPath: step4RelPath,
+      content: stampGeneratedFile(renderStep4PromptSheet(tree, config, index, overrides)),
+      generated: true
+    });
+  }
+  const step5RelPath = step5PromptSheetRelPath();
+  if (isAllowedRelPath(step5RelPath)) {
+    plans.push({
+      relPath: step5RelPath,
+      content: stampGeneratedFile(renderStep5PromptSheet(tree, config, index, overrides)),
+      generated: true
+    });
+  }
+  const step6RelPath = step6EdlRelPath();
+  if (isAllowedRelPath(step6RelPath)) {
+    const edlEntries = await extractEdlEntries(projectRoot, tree);
+    plans.push({
+      relPath: step6RelPath,
+      content: stampGeneratedFile(renderJianyingEdlMarkdown(edlEntries)),
+      generated: true
+    });
+  }
 
   // 硬护栏：整理只允许写 Markdown 文件，拒绝 _媒体/，且拒绝在 04_关键帧生成/ 或 05_视频生成/ 任意子目录内写入。
   for (const plan of plans) {
@@ -3785,6 +3813,9 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
   const writeFailures: AssembleWriteFailure[] = [];
   if (!dryRun) {
     const changedPlans = plans.filter((plan) => {
+      if (!isAllowedRelPath(plan.relPath)) {
+        return false;
+      }
       const change = changes.find((entry) => entry.relPath === plan.relPath);
       return change !== undefined && change.kind !== "unchanged";
     });

@@ -825,15 +825,45 @@ export function SequencePage({
     [audioExtension, buildPayload, isReadOnly, saveState, view],
   );
 
-  // 防抖自动保存（合法草稿改完 550ms 自动落盘；保存失败后暂停自动重试，待用户再改或手动重试再触发）
+  const externalSync = useExternalWorkspaceSync({
+    projectRoot: summary?.projectRoot ?? "",
+    isDirty: () => dirtyRef.current || draftInvalidRef.current,
+    isBusy: () => loading || saveState !== "idle",
+    matchesEvent: (event) =>
+      eventMatchesWorkspacePaths(event, {
+        categories: ["config", "media"],
+        relPathPrefixes: ["06_执行计划/", "05_视频生成/", "03_分镜与镜头/"],
+        exactRelPaths: [".avw/sequence.json"],
+      }),
+    onSilentRefresh: () => {
+      setReloadNonce((v) => v + 1);
+    },
+    onDiscardAndReload: () => {
+      clearHotExitStash(`sequence:${projectRootRef.current || "__none__"}`);
+      failedSnapshotJsonRef.current = null;
+      setSaveError(null);
+      setStashRestored(false);
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      syncHistoryFlags();
+      setReloadConfirm(false);
+      setReloadNonce((v) => v + 1);
+    },
+  });
+  const externalConflictActiveRef = useRef(false);
+  externalConflictActiveRef.current = externalSync.notice?.mode === "unsaved-conflict";
+
+  // 防抖自动保存（存在未解决的外部冲突横幅或保存失败后暂停自动重试；合法草稿改完 550ms 自动落盘）
   useEffect(() => {
+    if (externalSync.notice?.mode === "unsaved-conflict") return;
     if (!dirty || draftInvalid || saveState !== "idle" || saveError !== null || view === null) return;
     if (failedSnapshotJsonRef.current !== null && failedSnapshotJsonRef.current === currentSnapshotJson) return;
     const timer = window.setTimeout(() => {
+      if (externalConflictActiveRef.current) return;
       void commitSave(snapshot);
     }, 550);
     return () => window.clearTimeout(timer);
-  }, [dirty, draftInvalid, saveState, saveError, view, snapshot, currentSnapshotJson, commitSave]);
+  }, [dirty, draftInvalid, externalSync.notice?.mode, saveState, saveError, view, snapshot, currentSnapshotJson, commitSave]);
 
   const applyEdit = useCallback(
     (updater: (prev: EditorSnapshot) => EditorSnapshot) => {
@@ -946,29 +976,6 @@ export function SequencePage({
     window.addEventListener("avw:project-config-updated", onConfigUpdated);
     return () => window.removeEventListener("avw:project-config-updated", onConfigUpdated);
   }, [initialRoughCutEnabled, reloadEdlChecklist]);
-
-  const externalSync = useExternalWorkspaceSync({
-    projectRoot: summary?.projectRoot ?? "",
-    isDirty: () => dirtyRef.current || draftInvalidRef.current,
-    isBusy: () => loading || saveState !== "idle",
-    matchesEvent: (event) =>
-      eventMatchesWorkspacePaths(event, {
-        categories: ["config", "media"],
-        relPathPrefixes: ["06_执行计划/", "05_视频生成/", "03_分镜与镜头/"],
-      }),
-    onSilentRefresh: () => {
-      setReloadNonce((v) => v + 1);
-    },
-    onDiscardAndReload: () => {
-      clearHotExitStash(`sequence:${projectRootRef.current || "__none__"}`);
-      setStashRestored(false);
-      undoStackRef.current = [];
-      redoStackRef.current = [];
-      syncHistoryFlags();
-      setReloadConfirm(false);
-      setReloadNonce((v) => v + 1);
-    },
-  });
 
   const availableShots = useMemo(() => {
     void summaryRefreshTick;

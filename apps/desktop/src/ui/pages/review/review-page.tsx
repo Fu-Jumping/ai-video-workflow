@@ -260,6 +260,7 @@ export function ReviewPage() {
 
   const routeFocusApplied = useRef<string>("");
   const lastAutoPeekKey = useRef<string>("");
+  const loadedResolvedCountRef = useRef(20);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -394,10 +395,13 @@ export function ReviewPage() {
       setError(null);
     }
     try {
+      const requestedResolvedLimit = loadedResolvedCountRef.current;
       const [queueSettled, handledSettled, externalSettled] = await Promise.allSettled([
         desktopClient.reviewQueue(),
         desktopClient.listProposals("handled"),
-        reviewPeekClient.getExternalQueue(),
+        requestedResolvedLimit > 20
+          ? reviewPeekClient.getExternalQueue({ resolvedLimit: Math.min(200, requestedResolvedLimit) })
+          : reviewPeekClient.getExternalQueue(),
       ]);
       if (!mountedRef.current || seq !== loadSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
 
@@ -417,6 +421,9 @@ export function ReviewPage() {
       setHandledProposals(handled);
       setExternalPendingBatches(extPending);
       setExternalResolvedBatches(extResolved);
+      if (requestedResolvedLimit > 20) {
+        loadedResolvedCountRef.current = Math.max(20, Math.min(200, extResolved.length));
+      }
       setExternalBaselineStatus(extValue?.baselineStatus ?? null);
       setExternalResolvedTotalCount(
         typeof extValue?.resolvedTotalCount === "number" ? extValue.resolvedTotalCount : null,
@@ -527,6 +534,7 @@ export function ReviewPage() {
     setExternalResolvedTotalCount(null);
     setExternalResolvedHasMore(false);
     setExternalArchivedCount(0);
+    loadedResolvedCountRef.current = 20;
     setLoadingMoreResolved(false);
     setArchivingResolved(false);
     setHandledActionNotice(null);
@@ -702,10 +710,18 @@ export function ReviewPage() {
         resolvedOffset: offset,
       });
       if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      const pageItems = page.resolvedBatches ?? [];
+      loadedResolvedCountRef.current = Math.max(
+        loadedResolvedCountRef.current,
+        20,
+        Math.min(200, offset + pageItems.length),
+      );
       setExternalResolvedBatches((prev) => {
         const seen = new Set(prev.map((b) => b.batchId));
-        const extra = (page.resolvedBatches ?? []).filter((b) => !seen.has(b.batchId));
-        return [...prev, ...extra];
+        const extra = pageItems.filter((b) => !seen.has(b.batchId));
+        const merged = [...prev, ...extra];
+        loadedResolvedCountRef.current = Math.max(20, Math.min(200, merged.length));
+        return merged;
       });
       if (typeof page.resolvedTotalCount === "number") {
         setExternalResolvedTotalCount(page.resolvedTotalCount);
@@ -739,6 +755,7 @@ export function ReviewPage() {
           ? `已归档 ${res.archivedCount} 条历史记录`
           : "当前暂无可归档的旧记录",
       );
+      loadedResolvedCountRef.current = 20;
       await loadAll(true);
     } catch (err: unknown) {
       if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
@@ -2192,7 +2209,7 @@ export function ReviewPage() {
               </div>
             ) : isExternalSelected && externalPeekView === "baseline" && peekData.baselineMissing ? (
               <div className="peek-prose-block peek-baseline-empty" data-testid="review-peek-baseline-missing">
-                本文件为本次新建，改前无原稿
+                {peekData.summary?.trim() || "本文件为本次新建，改前无原稿"}
               </div>
             ) : (
               <>

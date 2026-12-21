@@ -20,6 +20,7 @@ import {
 } from "ai-video-workflow/lib/review-queue";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
+import { applyExternalBatchPeekHighlights } from "../src/service/project/external-review-service.js";
 import { createProjectSession, type ProjectSession } from "../src/service/project/session.js";
 import { ApiError, extractApiErrorDetails } from "../src/ui/lib/api-client.js";
 
@@ -539,6 +540,36 @@ describe("模块 2C：桌面服务端 auto-realign / peek 双视角 / 无基线�
     expect((queueBefore.body.data as { baselineStatus: string }).baselineStatus).toBe("missing");
     expect(existsSync(path.join(h.projectRoot, ".avw", "review-baseline"))).toBe(false);
 
+    // P2-4：无基线老项目切 view=baseline 返回精确原因（区分「尚未建立对照原稿」与「本文件为本次新建」）
+    const peekMissingBaseline = await getJson(
+      h,
+      `/api/review/peek?target=doc:core&path=${encodeURIComponent("01_概念策划/故事内核.md")}&view=baseline`,
+    );
+    expect(peekMissingBaseline.status).toBe(200);
+    expect(peekMissingBaseline.body.data).toMatchObject({
+      view: "baseline",
+      baselineMissing: true,
+    });
+    expect((peekMissingBaseline.body.data as { summary?: string }).summary).toContain("尚未建立对照原稿");
+
+    // P2-4：applyExternalBatchPeekHighlights 早退分支（未知 batchId）也必须保留 view 字段
+    const earlyHighlighted = await applyExternalBatchPeekHighlights(
+      h.session,
+      "batch-nonexistent",
+      {
+        targetKey: "doc:core",
+        typeLabel: "文稿",
+        title: "故事内核",
+        stepLabel: "概念策划",
+        touchedHints: [],
+        sections: [],
+        relatedTargets: [],
+        exists: true,
+      },
+      { view: "baseline" },
+    );
+    expect(earlyHighlighted.view).toBe("baseline");
+
     // 2. readonly 拦截 baseline-init
     const prevMode = process.env.AVW_DESKTOP_WRITE_MODE;
     process.env.AVW_DESKTOP_WRITE_MODE = "readonly";
@@ -573,6 +604,24 @@ describe("模块 2C：桌面服务端 auto-realign / peek 双视角 / 无基线�
     // 4. 队列状态更新为 ready
     const queueAfter = await getJson(h, "/api/review/external/queue");
     expect((queueAfter.body.data as { baselineStatus: string }).baselineStatus).toBe("ready");
+
+    // 5. P2-4：已有基线且文件登记在 manifest 中但快照文件丢失 → 精准返回「基线快照缺失」而非「本次新建」
+    const parsedManifest = JSON.parse(manifestSnap) as { files: Record<string, unknown> };
+    const recordedRel = Object.keys(parsedManifest.files).find((k) => k.endsWith(".md"));
+    expect(recordedRel).toBeDefined();
+    const recordedSnapAbs = path.join(h.projectRoot, ".avw", "review-baseline", "files", ...recordedRel!.split("/"));
+    expect(existsSync(recordedSnapAbs)).toBe(true);
+    unlinkSync(recordedSnapAbs);
+    const peekMissingSnap = await getJson(
+      h,
+      `/api/review/peek?path=${encodeURIComponent(recordedRel!)}&view=baseline`,
+    );
+    expect(peekMissingSnap.status).toBe(200);
+    expect(peekMissingSnap.body.data).toMatchObject({
+      view: "baseline",
+      baselineMissing: true,
+    });
+    expect((peekMissingSnap.body.data as { summary?: string }).summary).toContain("基线快照缺失");
   });
 
   it("GET /api/review/external/queue 分页参数校验与零写盘 + POST /api/review/external/archive 归档与拦截", async () => {

@@ -817,6 +817,7 @@ export function SettingsWorkspace({
   const renamePreviewSeqRef = useRef(0);
   const adoptBusyRef = useRef(false);
   const rootRef = useRef(projectRoot);
+  const dirtyRef = useRef(false);
   const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stashKey = useMemo(() => `settings:${projectRoot}`, [projectRoot]);
@@ -841,7 +842,10 @@ export function SettingsWorkspace({
     window.requestAnimationFrame(applyPulse);
   }, []);
 
-  const load = useCallback(async (preferredEntityId?: string | null): Promise<boolean> => {
+  const load = useCallback(async (
+    preferredEntityId?: string | null,
+    options?: { preserveDirtyDraft?: boolean },
+  ): Promise<boolean> => {
     const seq = loadSeqRef.current + 1;
     loadSeqRef.current = seq;
     const requestedRoot = projectRoot;
@@ -936,27 +940,30 @@ export function SettingsWorkspace({
       const categoryRank = (cat: Category): number => CATEGORY_ORDER.indexOf(cat);
       nextEntries.sort((a, b) => categoryRank(a.category) - categoryRank(b.category));
       const base = draftFrom(nextEntries);
-      const stashed = readHotExitStash<{ draft: SettingsDraft }>(stashKey);
+      const preserveDirty = Boolean(options?.preserveDirtyDraft && dirtyRef.current);
       setView({ documents: nextDocuments, entries: nextEntries, warnings: [...new Set(nextWarnings)] });
       setBaseline(base);
-      if (stashed !== null) {
-        const merged: SettingsDraft = clone(base);
-        for (const [entityId, stashedEntry] of Object.entries(stashed.draft)) {
-          if (merged[entityId] === undefined) continue;
-          const mergedStates = { ...(merged[entityId]!.states ?? {}) };
-          if (stashedEntry.states) {
-            for (const [stId, stPatch] of Object.entries(stashedEntry.states)) {
-              if (mergedStates[stId] !== undefined) {
-                mergedStates[stId] = { ...mergedStates[stId], ...stPatch };
+      if (!preserveDirty) {
+        const stashed = readHotExitStash<{ draft: SettingsDraft }>(stashKey);
+        if (stashed !== null) {
+          const merged: SettingsDraft = clone(base);
+          for (const [entityId, stashedEntry] of Object.entries(stashed.draft)) {
+            if (merged[entityId] === undefined) continue;
+            const mergedStates = { ...(merged[entityId]!.states ?? {}) };
+            if (stashedEntry.states) {
+              for (const [stId, stPatch] of Object.entries(stashedEntry.states)) {
+                if (mergedStates[stId] !== undefined) {
+                  mergedStates[stId] = { ...mergedStates[stId], ...stPatch };
+                }
               }
             }
+            merged[entityId] = { ...merged[entityId], ...stashedEntry, states: mergedStates };
           }
-          merged[entityId] = { ...merged[entityId], ...stashedEntry, states: mergedStates };
+          setDraft(merged);
+          setBanner("已恢复未保存草稿");
+        } else {
+          setDraft(clone(base));
         }
-        setDraft(merged);
-        setBanner("已恢复未保存草稿");
-      } else {
-        setDraft(clone(base));
       }
       setHydratedStashKey(stashKey);
 
@@ -1010,6 +1017,7 @@ export function SettingsWorkspace({
   // 项目切换竞态清理：保持 loading=true 并立即丢弃旧项目界面状态，避免闪烁旧内容或空白假象
   useEffect(() => {
     rootRef.current = projectRoot;
+    dirtyRef.current = false;
     loadSeqRef.current += 1;
     renamePreviewSeqRef.current += 1;
     adoptBusyRef.current = false;
@@ -1133,6 +1141,7 @@ export function SettingsWorkspace({
     () => draft !== null && baseline !== null && JSON.stringify(draft) !== JSON.stringify(baseline),
     [draft, baseline],
   );
+  dirtyRef.current = dirty;
 
   useEffect(() => {
     if (draft === null || baseline === null || hydratedStashKey !== stashKey) return;
@@ -1187,7 +1196,7 @@ export function SettingsWorkspace({
   );
   const externalSync = useExternalWorkspaceSync({
     projectRoot,
-    isDirty: () => dirty,
+    isDirty: () => dirtyRef.current,
     isBusy: () => saving || loading,
     matchesEvent: (event) =>
       eventMatchesWorkspacePaths(event, {
@@ -1195,11 +1204,12 @@ export function SettingsWorkspace({
         relPathPrefixes: ["02_世界设定/"],
       }),
     onSilentRefresh: () => {
-      void load(current?.id ?? null);
+      void load(current?.id ?? null, { preserveDirtyDraft: true });
       setMediaReloadNonce((n) => n + 1);
     },
     onDiscardAndReload: () => {
       clearHotExitStash(stashKey);
+      dirtyRef.current = false;
       setDraft(clone(baseline));
       void load(current?.id ?? null);
       setMediaReloadNonce((n) => n + 1);

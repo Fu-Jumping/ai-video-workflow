@@ -54,6 +54,12 @@ const IGNORED_TOP_LEVEL_DIRS_LOWER: ReadonlySet<string> = new Set([
   "node_modules",
 ]);
 
+const IGNORED_ANY_SEGMENT_DIRS_LOWER: ReadonlySet<string> = new Set([
+  ".tmp",
+  ".git",
+  "node_modules",
+]);
+
 const WATCHED_STEP_DIRS: ReadonlySet<string> = new Set([
   "00_前期研究",
   "01_概念策划",
@@ -111,6 +117,7 @@ export function classifyProjectWatchedRelPath(
     lowerFileName.endsWith(".tmp") ||
     lowerFileName.includes(".tmp.") ||
     IGNORED_TOP_LEVEL_DIRS_LOWER.has(lowerTop) ||
+    lowerSegments.some((seg) => IGNORED_ANY_SEGMENT_DIRS_LOWER.has(seg)) ||
     top === "导出"
   ) {
     return null;
@@ -150,7 +157,7 @@ export function classifyProjectWatchedRelPath(
     if (second === "proposals" && lowerSegments.length >= 3) {
       return { relPath: normalized, category: "review-queue" };
     }
-    if (lower === ".avw/shot-overrides.json") {
+    if (lower === ".avw/shot-overrides.json" || lower === ".avw/sequence.json") {
       return { relPath: normalized, category: "content" };
     }
     return null;

@@ -8,9 +8,11 @@
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { FSWatcher, WatchListener } from "node:fs";
+import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { withProjectFileLock } from "ai-video-workflow/lib/project-file-lock";
 
 import {
   SERVICE_CHILD_PROJECT_EVENT,
@@ -18,6 +20,7 @@ import {
   SERVICE_CHILD_SHUTDOWN,
 } from "../electron/service-child-protocol.js";
 import { startServiceChild, type ServiceChildHandle } from "../electron/service-supervisor.js";
+import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import {
   classifyProjectWatchedRelPath,
   createProjectWatcher,
@@ -36,6 +39,7 @@ const tempDirs: string[] = [];
 const sessions: ProjectSession[] = [];
 const childHandles: ServiceChildHandle[] = [];
 const fixtures: HealthCheckFixture[] = [];
+const servers: Array<{ server: Server; close(): Promise<void> }> = [];
 
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
@@ -61,6 +65,9 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 4_000, stepMs = 3
 }
 
 afterEach(async () => {
+  for (const item of servers.splice(0)) {
+    await item.close().catch(() => undefined);
+  }
   for (const session of sessions.splice(0)) {
     await session.close().catch(() => undefined);
   }
@@ -102,6 +109,10 @@ describe("模块 2D：零依赖双屏实时文件监听（project-watcher）", (
       relPath: ".avw/shot-overrides.json",
       category: "content",
     });
+    expect(classifyProjectWatchedRelPath(".avw/sequence.json")).toEqual({
+      relPath: ".avw/sequence.json",
+      category: "content",
+    });
     expect(classifyProjectWatchedRelPath("01_概念策划\\剧本.md")).toEqual({
       relPath: "01_概念策划/剧本.md",
       category: "content",
@@ -140,12 +151,15 @@ describe("模块 2D：零依赖双屏实时文件监听（project-watcher）", (
       ".avw/review-queue/archive/2026-12/batch-old.json",
       ".avw/review-queue/.batch-1.json.123.tmp",
       ".tmp/scratch.md",
+      "01_概念策划/.tmp/scratch.md",
       "01_概念策划/.剧本.md.123.tmp",
       ".git/HEAD",
+      "03_分镜与镜头/.git/index",
       "_views/obsidian/dashboard.md",
       ".obsidian/workspace.json",
       "导出/cut.mp4",
       "node_modules/pkg/index.js",
+      "04_关键帧生成/node_modules/pkg/index.js",
       "E:\\abs\\path\\01_概念策划\\剧本.md",
       "/etc/passwd",
       "../escape/01_概念策划/剧本.md",
@@ -347,5 +361,164 @@ process.on("disconnect", () => process.exit(0));
 
     await waitUntil(() => forwarded.length === 1, 5_000);
     expect(forwarded[0]).toEqual(sampleEvent);
+  });
+
+  it("P1-4：等待外部跨进程写锁期间不激活桌面自写抑制，避免吞掉外部 CLI/MCP 文件事件", async () => {
+    const root = makeTempDir("avw-watcher-waitlock-");
+    clearInternalWriteSuppressionGrace(root);
+
+    let releaseExternal!: () => void;
+    const externalHeld = new Promise<void>((resolve) => {
+      releaseExternal = resolve;
+    });
+    let externalAcquired!: () => void;
+    const externalReady = new Promise<void>((resolve) => {
+      externalAcquired = resolve;
+    });
+
+    const externalPromise = withProjectFileLock(root, "project-write", async () => {
+      externalAcquired();
+      await externalHeld;
+    });
+    await externalReady;
+
+    let desktopEntered = false;
+    const desktopPromise = withProjectWriteLock(root, async () => {
+      desktopEntered = true;
+      expect(getActiveInternalWriteCount(root)).toBe(1);
+      expect(isInternalProjectWriteActive(root)).toBe(true);
+    });
+
+    // 等锁期间桌面尚未持锁，自写抑制计数必须为 0 且不激活
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(desktopEntered).toBe(false);
+    expect(getActiveInternalWriteCount(root)).toBe(0);
+    expect(isInternalProjectWriteActive(root)).toBe(false);
+
+    // 外部释放锁后，桌面正常拿锁执行并释放
+    releaseExternal();
+    await Promise.all([externalPromise, desktopPromise]);
+    expect(desktopEntered).toBe(true);
+    expect(getActiveInternalWriteCount(root)).toBe(0);
+    expect(isInternalProjectWriteActive(root)).toBe(true);
+    clearInternalWriteSuppressionGrace(root);
+  });
+
+  it("P1-1：外部新增镜头文件触发 watcher 后，立刻读 GET /api/project/documents?step=storyboard 可见新镜头", async () => {
+    const fixture = await createHealthCheckFixture("avw-watcher-snapshot");
+    fixtures.push(fixture);
+    const events: ProjectFilesChangedEvent[] = [];
+
+    const session = createProjectSession({
+      onProjectEvent: (event) => {
+        events.push(event);
+      },
+    });
+    sessions.push(session);
+
+    const config: AccessConfig = { token: "token-watcher-p1-1", allowedOrigins: [] };
+    const server = createServer(((req: unknown, res: unknown) =>
+      createRequestHandler(config, session)(req as never, res as never)) as never);
+    const port = await new Promise<number>((resolve) => {
+      server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port));
+    });
+    servers.push({
+      server,
+      close: () =>
+        new Promise<void>((resolve) => {
+          if (!server.listening) return resolve();
+          server.closeAllConnections();
+          server.close(() => resolve());
+        }),
+    });
+    const base = `http://127.0.0.1:${port}`;
+    const headers = { authorization: `Bearer ${config.token}`, "content-type": "application/json" };
+
+    const openRes = await fetch(`${base}/api/project/open`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ path: fixture.projectRoot }),
+    });
+    expect(openRes.status).toBe(200);
+
+    // 外部直接新增镜头-099（不经桌面 API）
+    const newShotDir = path.join(fixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-099");
+    mkdirSync(newShotDir, { recursive: true });
+    writeFileSync(
+      path.join(newShotDir, "00_镜头-099.md"),
+      "# 镜头 099：外部新增远景\n\n- 观看顺序：99\n- 目标时长：5 秒\n",
+      "utf8",
+    );
+    writeFileSync(
+      path.join(newShotDir, "分镜-01.md"),
+      "# 分镜-01\n\n## 一、本段正文（画面与动作）\n\n- **景别与视角**：远景\n- **分镜时长**：5 秒\n",
+      "utf8",
+    );
+
+    await waitUntil(
+      () => events.some((ev) => ev.categories.includes("content") && ev.relPaths.some((p) => p.includes("镜头-099"))),
+      5_000,
+    );
+
+    // 事件送达时 dataSource.snapshot 必须已完成重建，立刻读 storyboard 文档即可见到新镜头
+    const docsRes = await fetch(`${base}/api/project/documents?step=storyboard`, { headers });
+    expect(docsRes.status).toBe(200);
+    const docsBody = (await docsRes.json()) as { ok: boolean; data: { documents: Array<{ relPath: string }> } };
+    expect(docsBody.ok).toBe(true);
+    expect(docsBody.data.documents.some((doc) => doc.relPath.includes("镜头-099"))).toBe(true);
+  });
+
+  it("P2-3：supervisor 转发事件清洗多余字段、非法类别与绝对路径并截断 relPaths 至 30 条", async () => {
+    const workDir = makeTempDir("avw-watcher-child-sanitize-");
+    const dirtyEvent = {
+      projectRoot: path.resolve(workDir, "sample-proj"),
+      categories: ["content", "invalid-cat", "content", "config"],
+      relPaths: [
+        "/abs/escape.md",
+        "E:\\secret\\file.md",
+        "../traverse.md",
+        ...Array.from({ length: 35 }, (_, idx) => `01_概念策划\\doc-${idx + 1}.md`),
+      ],
+      at: "2026-12-21T09:16:00.000Z",
+      extraSecret: "must-strip",
+    };
+
+    const childScript = path.join(workDir, "fake-dirty-event-child.mjs");
+    writeFileSync(
+      childScript,
+      `
+import { createServer } from "node:http";
+const send = (msg) => { try { process.send && process.send(msg); } catch {} };
+const server = createServer((_req, res) => {
+  res.setHeader("content-type", "application/json; charset=utf-8");
+  res.end(JSON.stringify({ ok: true, service: "avw-desktop" }));
+});
+server.listen(0, "127.0.0.1", () => {
+  const port = server.address().port;
+  send({ type: ${JSON.stringify(SERVICE_CHILD_READY)}, port, tokenSource: "internal" });
+  setTimeout(() => {
+    send({ type: ${JSON.stringify(SERVICE_CHILD_PROJECT_EVENT)}, event: ${JSON.stringify(dirtyEvent)} });
+  }, 60);
+});
+process.on("message", (msg) => {
+  if (msg && msg.type === ${JSON.stringify(SERVICE_CHILD_SHUTDOWN)}) process.exit(0);
+});
+process.on("disconnect", () => process.exit(0));
+`,
+      "utf8",
+    );
+
+    const forwarded: ProjectFilesChangedEvent[] = [];
+    const handle = await startServiceChild({
+      childScript,
+      onProjectEvent: (event) => forwarded.push(event),
+    });
+    childHandles.push(handle);
+
+    await waitUntil(() => forwarded.length === 1, 5_000);
+    expect(Object.keys(forwarded[0]!).sort()).toEqual(["at", "categories", "projectRoot", "relPaths"]);
+    expect(forwarded[0]!.categories).toEqual(["content", "config"]);
+    expect(forwarded[0]!.relPaths).toHaveLength(30);
+    expect(forwarded[0]!.relPaths[0]).toBe("01_概念策划/doc-1.md");
   });
 });

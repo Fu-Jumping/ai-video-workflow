@@ -74,10 +74,48 @@ export class LockOrderViolationError extends Error {
 const heldLocksStorage = new AsyncLocalStorage<Map<string, Set<ProjectFileLockLevel>>>();
 const inProcessQueues = new Map<string, Promise<void>>();
 
+const LOCK_CLEANUP_RETRY_DELAYS_MS = [15, 30, 60, 120, 250] as const;
+
 function delayMs(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+function isTransientFsError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EPERM" || code === "EBUSY" || code === "EACCES";
+}
+
+async function readFileUtf8WithTransientRetry(filePath: string): Promise<string> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fsp.readFile(filePath, "utf8");
+    } catch (error: unknown) {
+      if (!isTransientFsError(error) || attempt >= LOCK_CLEANUP_RETRY_DELAYS_MS.length) {
+        throw error;
+      }
+      await delayMs(LOCK_CLEANUP_RETRY_DELAYS_MS[attempt]!);
+    }
+  }
+}
+
+async function unlinkWithTransientRetry(filePath: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fsp.unlink(filePath);
+      return;
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT") {
+        return;
+      }
+      if (!isTransientFsError(error) || attempt >= LOCK_CLEANUP_RETRY_DELAYS_MS.length) {
+        throw error;
+      }
+      await delayMs(LOCK_CLEANUP_RETRY_DELAYS_MS[attempt]!);
+    }
+  }
 }
 
 function canonicalizeProjectRoot(projectRoot: string): { resolvedRoot: string; key: string } {
@@ -274,7 +312,7 @@ async function tryRecoverStaleLock(
       recoverHandle = null;
     }
     if (recoverOpened) {
-      await fsp.unlink(recoverLockPath).catch(() => undefined);
+      await unlinkWithTransientRetry(recoverLockPath).catch(() => undefined);
     }
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
     const isWinTransient =
@@ -287,7 +325,7 @@ async function tryRecoverStaleLock(
         !recStat.isSymbolicLink() &&
         Date.now() - recStat.mtimeMs > DEFAULT_PROJECT_LOCK_RECOVER_STALE_MS
       ) {
-        await fsp.unlink(recoverLockPath).catch(() => undefined);
+        await unlinkWithTransientRetry(recoverLockPath).catch(() => undefined);
       }
       return false;
     }
@@ -315,14 +353,14 @@ async function tryRecoverStaleLock(
       }
       throw error;
     }
-    await fsp.unlink(tombstone).catch(() => undefined);
+    await unlinkWithTransientRetry(tombstone).catch(() => undefined);
     return true;
   } finally {
     try {
-      const raw = await fsp.readFile(recoverLockPath, "utf8");
+      const raw = await readFileUtf8WithTransientRetry(recoverLockPath);
       const parsed = JSON.parse(raw) as { token?: unknown };
       if (parsed.token === recoverToken) {
-        await fsp.unlink(recoverLockPath).catch(() => undefined);
+        await unlinkWithTransientRetry(recoverLockPath).catch(() => undefined);
       }
     } catch {
       // 子锁已清理或不可读
@@ -438,7 +476,7 @@ export async function withProjectFileLock<T>(
             handle = null;
           }
           if (opened) {
-            await fsp.unlink(lockPath).catch(() => undefined);
+            await unlinkWithTransientRetry(lockPath).catch(() => undefined);
           }
           const code = (error as NodeJS.ErrnoException | undefined)?.code;
           if (code === "ENOENT" && createAvwIfMissing) {
@@ -448,6 +486,16 @@ export async function withProjectFileLock<T>(
               continue;
             }
             return heldLocksStorage.run(nextMap, fn);
+          } else if (code === "ENOENT" && !createAvwIfMissing) {
+            const rechecked = await ensureSafeAvwDir(resolvedRoot, false);
+            if (!rechecked.exists) {
+              return heldLocksStorage.run(nextMap, fn);
+            }
+            if (Date.now() >= deadline) {
+              throw error;
+            }
+            await delayMs(pollMs);
+            continue;
           }
           const isWinTransient =
             process.platform === "win32" && (code === "EPERM" || code === "EBUSY" || code === "EACCES");
@@ -468,22 +516,29 @@ export async function withProjectFileLock<T>(
       }
 
       let released = false;
+      let heartbeatPromise: Promise<void> | null = null;
+      const runHeartbeatTick = async (): Promise<void> => {
+        try {
+          const raw = await fsp.readFile(lockPath, "utf8");
+          const parsed = JSON.parse(raw) as { token?: unknown };
+          if (parsed.token === token && !released) {
+            const now = new Date();
+            await fsp.utimes(lockPath, now, now);
+          }
+        } catch {
+          // 心跳刷新失败不影响主流程
+        }
+      };
       const heartbeatTimer =
         heartbeatMs > 0
           ? setInterval(() => {
-              if (released) return;
-              void (async () => {
-                try {
-                  const raw = await fsp.readFile(lockPath, "utf8");
-                  const parsed = JSON.parse(raw) as { token?: unknown };
-                  if (parsed.token === token && !released) {
-                    const now = new Date();
-                    await fsp.utimes(lockPath, now, now);
-                  }
-                } catch {
-                  // 心跳刷新失败不影响主流程
+              if (released || heartbeatPromise !== null) return;
+              const currentTick = runHeartbeatTick().finally(() => {
+                if (heartbeatPromise === currentTick) {
+                  heartbeatPromise = null;
                 }
-              })();
+              });
+              heartbeatPromise = currentTick;
             }, heartbeatMs)
           : null;
       heartbeatTimer?.unref?.();
@@ -495,11 +550,15 @@ export async function withProjectFileLock<T>(
         if (heartbeatTimer !== null) {
           clearInterval(heartbeatTimer);
         }
+        const pendingHeartbeat = heartbeatPromise as Promise<void> | null;
+        if (pendingHeartbeat !== null) {
+          await pendingHeartbeat.catch(() => undefined);
+        }
         try {
-          const raw = await fsp.readFile(lockPath, "utf8");
+          const raw = await readFileUtf8WithTransientRetry(lockPath);
           const parsed = JSON.parse(raw) as { token?: unknown };
           if (parsed.token === token) {
-            await fsp.unlink(lockPath).catch(() => undefined);
+            await unlinkWithTransientRetry(lockPath).catch(() => undefined);
           }
         } catch {
           // 若锁文件已被外部清理或不可读，不二次覆盖

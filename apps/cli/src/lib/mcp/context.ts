@@ -159,10 +159,10 @@ function titleFromMarkdown(content: string, fallback: string): string {
 }
 
 const MCP_LOCAL_PATH_PATTERN =
-  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|(?<![A-Za-z0-9_./-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/[^\s]+|(?<![\p{L}\p{N}_./-])\/(?:[^/\s]+\/){2,}|(?:^|\s)\\\\)/iu;
+  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|(?<![A-Za-z0-9_./-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private|mnt|srv|usr|root|Applications|Library|System)\/[^\s]+|(?<![\p{L}\p{N}_./-])\/(?:[^/\s]+\/){2,}|(?:^|\s)\\\\)/iu;
 
 const MCP_LOCAL_PATH_SPAN_PATTERN =
-  /(?:(?<=["'])(?:[A-Za-z]:[\\/]|\\\\|file:\/\/|vscode:\/\/|\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/|\/(?:[^/\r\n"'<>|]+\/){2,})[^"'\r\n<>|]+|(?<![A-Za-z])[A-Za-z]:\\(?:[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+){0,3}\\)*[^\s\\/"'`<>|:,;，。；：、）】」』》”’]+|(?<![A-Za-z])[A-Za-z]:\/(?:[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+){0,3}\/)*[^\s\\/"'`<>|:,;，。；：、）】」』》”’]+|(?:file|vscode):\/\/[^\s"'`<>|：、）】」』》”’]+|\\\\(?:[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+){0,3}\\)+[^\s\\/"'`<>|:,;，。；：、）】」』》”’]+|(?<![A-Za-z0-9_./\]-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private)\/(?:[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+){0,3}\/)*[^\s\\/"'`<>|:,;，。；：、）】」』》”’]+|(?<![\p{L}\p{N}_./\]-])\/(?:[^\\/\s"'`<>|:,;，。；：、）】」』》”’]+\/){2,}[^\s\\/"'`<>|:,;，。；：、）】」』》”’]*)/giu;
+  /(?:(?<=["'])(?:[A-Za-z]:[\\/]|\\\\|file:\/\/|vscode:\/\/|\/(?:Users|home|tmp|var|Volumes|opt|etc|private|mnt|srv|usr|root|Applications|Library|System)\/|\/(?:[^/\r\n"'<>|]+\/){2,})[^"'\r\n<>|]+|(?<![A-Za-z])[A-Za-z]:\\(?:[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+){0,3}\\)*[^\s\\/"'`<>|:,;，。；：、！？…）】」』》”’]+|(?<![A-Za-z])[A-Za-z]:\/(?:[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+){0,3}\/)*[^\s\\/"'`<>|:,;，。；：、！？…）】」』》”’]+|(?:file|vscode):\/\/[^\s"'`<>|：、！？…）】」』》”’]+|\\\\(?:[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+){0,3}\\)+[^\s\\/"'`<>|:,;，。；：、！？…）】」』》”’]+|(?<![A-Za-z0-9_./\]-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private|mnt|srv|usr|root|Applications|Library|System)\/(?:[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+){0,3}\/)*[^\s\\/"'`<>|:,;，。；：、！？…）】」』》”’]+|(?<![\p{L}\p{N}_./\]-])\/(?:[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+\/){2,}[^\s\\/"'`<>|:,;，。；：、！？…）】」』》”’]*)/giu;
 
 function splitTrailingUnbalancedClosers(matched: string): { core: string; trailing: string } {
   let end = matched.length;
@@ -209,7 +209,7 @@ export function createMcpPathSanitizer(projectRoot: string): McpPathSanitizer {
   const rootPatterns = rootVariants.map((variant) => {
     const escaped = variant.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     const flags = process.platform === "win32" ? "giu" : "gu";
-    return new RegExp(`${escaped}(?=$|[\\\\/\\s"'\`<>|:,;，。；：、)）\\]】」』》”’])`, flags);
+    return new RegExp(`${escaped}(?=$|[\\\\/\\s"'\`<>|:,;，。；：、！？…)）\\]】」』》”’])`, flags);
   });
 
   const replaceProjectRoot = (text: string): string => {

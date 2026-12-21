@@ -732,7 +732,10 @@ export function VideosWorkspace({
         exactRelPaths: [".avw/shot-overrides.json"],
       }),
     onSilentRefresh: () => {
-      void loadWorkspace(activeShotIdRef.current || initialShotRef.current);
+      void loadWorkspace(activeShotIdRef.current || initialShotRef.current, {
+        preserveDirtyDraft: true,
+        suppressDirtyConfigBanner: true,
+      });
     },
     onDiscardAndReload: () => {
       clearHotExitStash(stashKey);

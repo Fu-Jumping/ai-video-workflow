@@ -3,7 +3,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import fs from "fs-extra";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   getHeldProjectFileLockLevels,
@@ -28,6 +28,7 @@ async function makeTempDir(prefix: string): Promise<string> {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     await fs.remove(dir).catch(() => undefined);
@@ -287,5 +288,110 @@ describe("跨进程两级全序项目写锁（project-file-lock）", () => {
     expect(await fsp.readFile(scriptPath, "utf8")).toBe("# 剧本\n\n原始正文。\n");
     expect(await fs.pathExists(path.join(root, PROJECT_WRITE_LOCK_REL_PATH))).toBe(false);
     expect(await fs.pathExists(path.join(root, PROJECT_REVIEW_LOCK_REL_PATH))).toBe(false);
+  });
+
+  it("P1-1: 锁释放等待在飞心跳收尾，并对验权 readFile 与 unlink 的瞬态 EPERM/EBUSY 自动退避重试", async () => {
+    const root = await makeTempDir("avw-lock-p1-1-");
+    const avwDir = path.join(root, ".avw");
+    await fs.ensureDir(avwDir);
+    const lockPath = path.join(avwDir, ".write.lock");
+
+    // 1) 在飞心跳收尾等待：utimes 被挂起时，finally 必须等待心跳完成后再 unlink
+    const realUtimes = fsp.utimes.bind(fsp);
+    let utimesStarted!: () => void;
+    const utimesStartedPromise = new Promise<void>((resolve) => {
+      utimesStarted = resolve;
+    });
+    let releaseUtimes!: () => void;
+    const utimesGate = new Promise<void>((resolve) => {
+      releaseUtimes = resolve;
+    });
+    const events: string[] = [];
+
+    const utimesSpy = vi.spyOn(fsp, "utimes").mockImplementation(async (targetPath, atime, mtime) => {
+      if (String(targetPath) === lockPath) {
+        events.push("heartbeat:utimes-start");
+        utimesStarted();
+        await utimesGate;
+        events.push("heartbeat:utimes-end");
+      }
+      return realUtimes(targetPath, atime, mtime);
+    });
+
+    // 2) finally 验权 readFile 与 unlink 各注入一次瞬态 EPERM / EBUSY，验证重试成功并彻底清锁
+    const realReadFile = fsp.readFile.bind(fsp);
+    const realUnlink = fsp.unlink.bind(fsp);
+    let readInjected = false;
+    let unlinkInjected = false;
+    let inReleasePhase = false;
+
+    vi.spyOn(fsp, "readFile").mockImplementation((async (filePath: Parameters<typeof fsp.readFile>[0], options?: Parameters<typeof fsp.readFile>[1]) => {
+      if (inReleasePhase && !readInjected && String(filePath) === lockPath) {
+        readInjected = true;
+        throw Object.assign(new Error("transient EPERM on lock readFile"), { code: "EPERM" });
+      }
+      return realReadFile(filePath, options as never);
+    }) as typeof fsp.readFile);
+
+    vi.spyOn(fsp, "unlink").mockImplementation(async (filePath) => {
+      if (String(filePath) === lockPath) {
+        events.push("release:unlink-attempt");
+        if (!unlinkInjected) {
+          unlinkInjected = true;
+          throw Object.assign(new Error("transient EBUSY on lock unlink"), { code: "EBUSY" });
+        }
+      }
+      return realUnlink(filePath);
+    });
+
+    const lockPromise = withProjectFileLock(
+      root,
+      "project-write",
+      async () => {
+        await utimesStartedPromise;
+        inReleasePhase = true;
+        // 延迟 40ms 才放行心跳 utimes，若 finally 未等待 heartbeatPromise 就会抢跑在 utimes-end 之前 unlink
+        setTimeout(() => releaseUtimes(), 40);
+        return "done";
+      },
+      { heartbeatMs: 15 }
+    );
+
+    expect(await lockPromise).toBe("done");
+    expect(utimesSpy).toHaveBeenCalled();
+    expect(readInjected).toBe(true);
+    expect(unlinkInjected).toBe(true);
+    expect(events.indexOf("heartbeat:utimes-end")).toBeGreaterThan(-1);
+    expect(events.indexOf("release:unlink-attempt")).toBeGreaterThan(events.indexOf("heartbeat:utimes-end"));
+    expect(await fs.pathExists(lockPath)).toBe(false);
+  });
+
+  it("P1-2: createAvwIfMissing: false 在并发删空 .avw/ 导致 open 抛 ENOENT 时安全降级执行而非报错", async () => {
+    const root = await makeTempDir("avw-lock-p1-2-");
+    const avwDir = path.join(root, ".avw");
+    await fs.ensureDir(avwDir);
+    const lockPath = path.join(avwDir, ".review.lock");
+
+    const realOpen = fsp.open.bind(fsp);
+    let simulatedConcurrentRemove = false;
+    vi.spyOn(fsp, "open").mockImplementation(async (filePath, flags, mode) => {
+      if (!simulatedConcurrentRemove && String(filePath) === lockPath && flags === "wx") {
+        simulatedConcurrentRemove = true;
+        // 模拟另一进程刚刚把空 .avw/ 目录删掉，导致本次 open 报 ENOENT
+        await fsp.rmdir(avwDir);
+        throw Object.assign(new Error("ENOENT: .avw removed concurrently"), { code: "ENOENT" });
+      }
+      return realOpen(filePath, flags, mode);
+    });
+
+    const result = await withProjectFileLock(
+      root,
+      "review-queue",
+      async () => "graceful-fallback",
+      { createAvwIfMissing: false }
+    );
+    expect(simulatedConcurrentRemove).toBe(true);
+    expect(result).toBe("graceful-fallback");
+    expect(await fs.pathExists(avwDir)).toBe(false);
   });
 });

@@ -10,6 +10,7 @@ import {
   collectLockedPromptOverrides,
   readShotOverridesForAssemble
 } from "./content-assemble.js";
+import { storyboardIdFromFileName } from "./content-tree.js";
 import { checkProjectFreshness } from "./doctor.js";
 import { assertNoSymlinkInsideRoot, compareCodePoints } from "./fs-utils.js";
 import { readProjectConfig } from "./project-config.js";
@@ -1380,7 +1381,13 @@ async function diffAgainstReviewBaselineUnlocked(projectRoot: string): Promise<E
       }
       const stat = await fs.lstat(safe.absolutePath).catch(() => null);
       if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
-      const buf = await fs.readFile(safe.absolutePath);
+      let buf: Buffer;
+      try {
+        buf = await fs.readFile(safe.absolutePath);
+      } catch (err: unknown) {
+        if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue;
+        throw err;
+      }
       const currentSha = sha256ReviewContent(buf);
 
       if (!baselineEntry) {
@@ -1416,13 +1423,11 @@ async function diffAgainstReviewBaselineUnlocked(projectRoot: string): Promise<E
 }
 
 /**
- * 纯只读扫描当前正式文件与 `.avw/review-baseline/` 的差异。
+ * 纯只读扫描当前正式文件与 `.avw/review-baseline/` 的差异（严格零磁盘写入、不创建 `.review.lock`）。
  * 若基线尚未建立，返回空数组（与刚初始化基线的结果一致）。
  */
 export async function diffAgainstReviewBaseline(projectRoot: string): Promise<ExternalReviewFileEntry[]> {
-  return withReviewFileLock(projectRoot, { createAvwIfMissing: false }, () =>
-    diffAgainstReviewBaselineUnlocked(path.resolve(projectRoot))
-  );
+  return diffAgainstReviewBaselineUnlocked(path.resolve(projectRoot));
 }
 
 async function runProjectChecks(
@@ -1597,10 +1602,15 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
 
 async function listExternalReviewBatchesUnlocked(projectRoot: string): Promise<ExternalReviewBatch[]> {
   const dir = queueDirAbsPath(projectRoot);
-  if (!(await fs.pathExists(dir))) {
-    return [];
+  let entries: fs.Dirent[];
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return [];
+    }
+    throw error;
   }
-  const entries = await fs.readdir(dir, { withFileTypes: true });
   const batches: ExternalReviewBatch[] = [];
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".json")) continue;
@@ -1619,6 +1629,7 @@ async function listExternalReviewBatchesUnlocked(projectRoot: string): Promise<E
         typeof parsed.batchId === "string" &&
         parsed.batchId === filenameBase &&
         parsed.batchId !== UNPUSHED_BATCH_ID &&
+        typeof parsed.createdAt === "string" &&
         (parsed.status === "pending" || parsed.status === "resolved") &&
         Array.isArray(parsed.files)
       ) {
@@ -1627,6 +1638,9 @@ async function listExternalReviewBatchesUnlocked(projectRoot: string): Promise<E
         console.warn(`[review-queue] 跳过格式无效的审核批次文件：${fileAbs}`);
       }
     } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+        continue;
+      }
       console.warn(
         `[review-queue] 跳过损坏的审核批次文件：${fileAbs}（${error instanceof Error ? error.message : String(error)}）`
       );
@@ -1636,9 +1650,7 @@ async function listExternalReviewBatchesUnlocked(projectRoot: string): Promise<E
 }
 
 export async function listExternalReviewBatches(projectRoot: string): Promise<ExternalReviewBatch[]> {
-  return withReviewFileLock(projectRoot, { createAvwIfMissing: false }, () =>
-    listExternalReviewBatchesUnlocked(path.resolve(projectRoot))
-  );
+  return listExternalReviewBatchesUnlocked(path.resolve(projectRoot));
 }
 
 function clampResolvedLimit(limit?: number): number {
@@ -1660,16 +1672,24 @@ function queueArchiveDirAbsPath(projectRoot: string): string {
   return path.join(queueDirAbsPath(projectRoot), "archive");
 }
 
+function extractValidArchiveMonth(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const candidate = raw.trim();
+  if (candidate.length === 0) return null;
+  const matched = candidate.match(/^(\d{4})-(\d{2})/u);
+  if (!matched?.[1] || !matched[2]) return null;
+  const year = Number.parseInt(matched[1], 10);
+  const month = Number.parseInt(matched[2], 10);
+  if (year < 1970 || year > 9999 || month < 1 || month > 12) return null;
+  if (!Number.isFinite(Date.parse(candidate))) return null;
+  return `${matched[1]}-${matched[2]}`;
+}
+
 function archiveMonthForBatch(batch: ExternalReviewBatch): string {
-  const source = typeof batch.resolvedAt === "string" && batch.resolvedAt.trim().length > 0
-    ? batch.resolvedAt.trim()
-    : typeof batch.createdAt === "string"
-      ? batch.createdAt.trim()
-      : "";
-  const matched = source.match(/^(\d{4})-(\d{2})/u);
-  if (matched?.[1] && matched[2]) {
-    return `${matched[1]}-${matched[2]}`;
-  }
+  const fromResolved = extractValidArchiveMonth(batch.resolvedAt);
+  if (fromResolved !== null) return fromResolved;
+  const fromCreated = extractValidArchiveMonth(batch.createdAt);
+  if (fromCreated !== null) return fromCreated;
   const now = new Date();
   return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
 }
@@ -1746,12 +1766,39 @@ async function archiveResolvedReviewBatchesUnlocked(
     }
     const month = archiveMonthForBatch(batch);
     const targetDirAbs = path.join(queueArchiveDirAbsPath(resolvedRoot), month);
-    const targetAbs = path.join(targetDirAbs, `${batch.batchId}.json`);
+    let archiveFileName = `${batch.batchId}.json`;
+    let targetAbs = path.join(targetDirAbs, archiveFileName);
     await assertSafeWriteTarget(targetAbs, resolvedRoot);
     await fsp.mkdir(targetDirAbs, { recursive: true });
+    const existingTargetStat = await fsp.lstat(targetAbs).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      throw err;
+    });
+    if (existingTargetStat !== null) {
+      let chosen = false;
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const candidateName = `${batch.batchId}-${randomUUID().slice(0, 8)}.json`;
+        const candidateAbs = path.join(targetDirAbs, candidateName);
+        const candidateStat = await fsp.lstat(candidateAbs).catch((err: unknown) => {
+          if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+          throw err;
+        });
+        if (candidateStat === null) {
+          archiveFileName = candidateName;
+          targetAbs = candidateAbs;
+          chosen = true;
+          break;
+        }
+      }
+      if (!chosen) {
+        archiveFileName = `${batch.batchId}-${Date.now()}-${randomUUID().slice(0, 8)}.json`;
+        targetAbs = path.join(targetDirAbs, archiveFileName);
+      }
+      await assertSafeWriteTarget(targetAbs, resolvedRoot);
+    }
     await renameWithWindowsRetry(sourceAbs, targetAbs);
     archivedBatchIds.push(batch.batchId);
-    archivePaths.push(`${AVW_REVIEW_ARCHIVE_REL_DIR}/${month}/${batch.batchId}.json`);
+    archivePaths.push(`${AVW_REVIEW_ARCHIVE_REL_DIR}/${month}/${archiveFileName}`);
   }
 
   return {
@@ -1819,7 +1866,7 @@ export async function listReviewQueue(
   const offset = clampResolvedOffset(options.resolvedOffset);
 
   const [allBatches, archivedCount, baselineInfo] = await Promise.all([
-    listExternalReviewBatches(resolvedRoot),
+    listExternalReviewBatchesUnlocked(resolvedRoot),
     countArchivedReviewBatches(resolvedRoot),
     readReviewBaselineStatus(resolvedRoot)
   ]);
@@ -1894,7 +1941,7 @@ const EMPTY_BATCH_CHECKS: ExternalReviewBatchChecks = {
 };
 
 /**
- * 漏推兜底检测（纯只读）：找出相对 `.avw/review-baseline/` 有改动、但当前 sha256
+ * 漏推兜底检测（纯只读、严格零磁盘写入、不创建 `.review.lock`）：找出相对 `.avw/review-baseline/` 有改动、但当前 sha256
  * 未被任何待审队列批次覆盖的文件，组装为虚拟批次 `__unpushed__`。
  */
 export async function detectUnpushedChanges(
@@ -1902,9 +1949,7 @@ export async function detectUnpushedChanges(
   options?: { includeChecks?: boolean }
 ): Promise<ExternalReviewBatch | null> {
   const resolvedRoot = path.resolve(projectRoot);
-  const unpushedFiles = await withReviewFileLock(resolvedRoot, { createAvwIfMissing: false }, () =>
-    computeUnpushedDiffEntriesUnlocked(resolvedRoot)
-  );
+  const unpushedFiles = await computeUnpushedDiffEntriesUnlocked(resolvedRoot);
   if (unpushedFiles.length === 0) {
     return null;
   }
@@ -3487,20 +3532,107 @@ export async function applyPartialReviewFile(
             }
           }
 
-          // 找出重拼前磁盘与基线严格一致、且不属于任何其他未审待审批次的文件（含目标文件本身）
-          const cleanBaselineKeysBeforeReassemble = new Set<string>([targetPk]);
-          for (const [mRel, mEntry] of Object.entries(manifest.files)) {
-            const pk = pathKey(mRel);
-            if (pk === targetPk || unresolvedPendingKeys.has(pk)) continue;
-            const diskInfo = await readDiskFileForReview(resolvedRoot, mRel);
-            if (!diskInfo) continue;
-            if (diskInfo.sha256 === mEntry.sha256) {
-              cleanBaselineKeysBeforeReassemble.add(pk);
+          // 重拼前检查项目内所有其他受追踪上游源文件（02_世界设定/** 与 03_分镜与镜头/** 中排除 target 与全部自动汇总文件）
+          // 相对基线是否全部干净（含变更、新增与删除），防止把其他脏上游驱动的内容误同步进基线吞掉真实未审改动。
+          const isUpstreamSourceRelPath = (rel: string): boolean => {
+            const norm = normalizePosix(rel);
+            const lower = norm.toLowerCase();
+            if (!lower.startsWith("02_世界设定/") && !lower.startsWith("03_分镜与镜头/")) {
+              return false;
+            }
+            return classifyAutoSummaryFile(norm) === null;
+          };
+          const isShotSummaryTargetRelPath = (rel: string): boolean => {
+            const norm = normalizePosix(rel);
+            if (!norm.toLowerCase().startsWith("03_分镜与镜头/")) return false;
+            const base = path.posix.basename(norm);
+            return /^00_(?:镜头|shot)[-_ ]?\d{1,4}[a-z]?(?:[_-].*)?\.md$/iu.test(base);
+          };
+
+          const manifestIndexBefore = buildCaseInsensitiveIndex(Object.entries(manifest.files));
+          const currentUpstreamDiskFiles = [
+            ...(await listRecursiveMarkdown(resolvedRoot, "02_世界设定")),
+            ...(await listRecursiveMarkdown(resolvedRoot, "03_分镜与镜头"))
+          ].filter((rel) => isUpstreamSourceRelPath(rel));
+
+          const currentUpstreamByCanonical = new Map<string, string>();
+          for (const diskRel of currentUpstreamDiskFiles) {
+            if (caseInsensitiveOs) {
+              const matched = lookupCaseInsensitive(manifestIndexBefore, diskRel);
+              const canonicalKey = matched ? matched.key : diskRel;
+              if (!currentUpstreamByCanonical.has(canonicalKey) || diskRel === canonicalKey) {
+                currentUpstreamByCanonical.set(canonicalKey, diskRel);
+              }
+            } else {
+              currentUpstreamByCanonical.set(diskRel, diskRel);
+            }
+          }
+
+          const allUpstreamKeys = new Set<string>(currentUpstreamByCanonical.keys());
+          for (const mRel of Object.keys(manifest.files)) {
+            if (isUpstreamSourceRelPath(mRel)) {
+              allUpstreamKeys.add(mRel);
+            }
+          }
+
+          const dirtyOtherUpstreamRelPaths: string[] = [];
+          for (const rel of allUpstreamKeys) {
+            if (pathKey(rel) === targetPk) continue;
+            const mEntry = manifest.files[rel];
+            const diskRel = currentUpstreamByCanonical.get(rel);
+            if (!mEntry) {
+              dirtyOtherUpstreamRelPaths.push(diskRel ?? rel);
               continue;
             }
-            const snapBuf = await readSafeBaselineSnapshotBuffer(resolvedRoot, mRel);
+            if (diskRel === undefined) {
+              dirtyOtherUpstreamRelPaths.push(rel);
+              continue;
+            }
+            const diskInfo = await readDiskFileForReview(resolvedRoot, diskRel);
+            if (!diskInfo) {
+              dirtyOtherUpstreamRelPaths.push(rel);
+              continue;
+            }
+            if (diskInfo.sha256 === mEntry.sha256) {
+              continue;
+            }
+            const snapBuf = await readSafeBaselineSnapshotBuffer(resolvedRoot, rel);
             if (snapBuf !== null && isNormalizedTextEqual(diskInfo.buffer, snapBuf)) {
-              cleanBaselineKeysBeforeReassemble.add(pk);
+              continue;
+            }
+            dirtyOtherUpstreamRelPaths.push(rel);
+          }
+
+          const hasDirtyOtherUpstream = dirtyOtherUpstreamRelPaths.length > 0;
+          const cleanBaselineKeysBeforeReassemble = new Set<string>();
+          if (!hasDirtyOtherUpstream) {
+            // 所有其他上游源文件均干净：允许同步由本次 target 变更唯一驱动的自动预览与原本干净的非待审派生汇总回基线
+            cleanBaselineKeysBeforeReassemble.add(targetPk);
+            for (const [mRel, mEntry] of Object.entries(manifest.files)) {
+              const pk = pathKey(mRel);
+              if (pk === targetPk || unresolvedPendingKeys.has(pk)) continue;
+              const diskInfo = await readDiskFileForReview(resolvedRoot, mRel);
+              if (!diskInfo) continue;
+              if (diskInfo.sha256 === mEntry.sha256) {
+                cleanBaselineKeysBeforeReassemble.add(pk);
+                continue;
+              }
+              const snapBuf = await readSafeBaselineSnapshotBuffer(resolvedRoot, mRel);
+              if (snapBuf !== null && isNormalizedTextEqual(diskInfo.buffer, snapBuf)) {
+                cleanBaselineKeysBeforeReassemble.add(pk);
+              }
+            }
+          } else if (isShotSummaryTargetRelPath(target.canonicalRelPath)) {
+            // 存在其他脏上游源文件：禁止同步其他派生汇总文件回基线；
+            // 对 target（00_镜头-*.md）本身，仅当同镜头目录下所有 分镜-*.md 相对基线均干净（含无新增/删除分镜）时才允许同步刷新后的 target 回基线。
+            const targetDirKey = pathKey(path.posix.dirname(target.canonicalRelPath));
+            const hasDirtySameShotStoryboard = dirtyOtherUpstreamRelPaths.some((dirtyRel) => {
+              const normDirty = normalizePosix(dirtyRel);
+              if (pathKey(path.posix.dirname(normDirty)) !== targetDirKey) return false;
+              return storyboardIdFromFileName(path.posix.basename(normDirty)) !== null;
+            });
+            if (!hasDirtySameShotStoryboard) {
+              cleanBaselineKeysBeforeReassemble.add(targetPk);
             }
           }
 
@@ -3794,8 +3926,12 @@ export async function realignAutoSummaryReviewFiles(
           );
         }
 
-        // 第二阶段：安全非破坏重拼内容树（force: false）
-        const assembleRes = await assembleContentTree(resolvedRoot, { force: false });
+        // 第二阶段：安全非破坏重拼内容树（force: false，且仅允许落盘本次通过安全核验的 targets 集合，防止波及其他文件）
+        const allowedRealignRelPaths = new Set(targets.map((t) => t.canonicalRelPath));
+        const assembleRes = await assembleContentTree(resolvedRoot, {
+          force: false,
+          onlyRelPaths: allowedRealignRelPaths
+        });
         const targetKeySet = new Set(targets.map((t) => pathKey(t.canonicalRelPath)));
         const blockingIssues = assembleRes.issues.filter((issue) => {
           if (

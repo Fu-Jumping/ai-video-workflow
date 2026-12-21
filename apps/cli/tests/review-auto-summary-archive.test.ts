@@ -1,15 +1,18 @@
 import fs from "fs-extra";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { assembleContentTree } from "../src/lib/content-assemble.js";
+import { assembleContentTree, shotOverviewSkeleton, storyboardOverviewSkeleton } from "../src/lib/content-assemble.js";
 import { createProject } from "../src/lib/init.js";
 import {
   acceptReviewFiles,
   archiveResolvedReviewBatches,
   classifyAutoSummaryFile,
   countArchivedReviewBatches,
+  detectUnpushedChanges,
+  diffAgainstReviewBaseline,
   initOrReadReviewBaseline,
   initReviewBaseline,
   isReviewQueueError,
@@ -19,6 +22,7 @@ import {
   readBaselineSnapshotText,
   readReviewBaselineStatus,
   realignAutoSummaryReviewFiles,
+  verifyAutoSummaryFileSafety,
   type ExternalReviewBatch
 } from "../src/lib/review-queue.js";
 import { syncProject } from "../src/lib/sync.js";
@@ -27,6 +31,7 @@ const tempRoots: string[] = [];
 const repoRoot = path.resolve(__dirname, "..", "..", "..");
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(tempRoots.splice(0).map((dir) => fs.remove(dir)));
 });
 
@@ -602,5 +607,242 @@ describe("模块 2C：自动汇总总单分级、防撞车安全重拼、基线�
     expect(afterManual.resolvedHasMore).toBe(false);
     expect(afterManual.archivedCount).toBe(35);
     expect(afterManual.pendingBatches).toHaveLength(2);
+  });
+
+  test("P1-3: .avw/ 已存在时，listReviewQueue / listExternalReviewBatches / detectUnpushedChanges / diffAgainstReviewBaseline 100% 零写盘且绝不创建 .review.lock", async () => {
+    const { projectRoot } = await seedSummaryProject();
+    expect(await fs.pathExists(path.join(projectRoot, ".avw"))).toBe(true);
+
+    const openSpy = vi.spyOn(fsp, "open");
+    const writeSpy = vi.spyOn(fsp, "writeFile");
+    const unlinkSpy = vi.spyOn(fsp, "unlink");
+
+    const page = await listReviewQueue(projectRoot, { resolvedLimit: 20, resolvedOffset: 0 });
+    expect(page.baselineStatus).toBe("ready");
+    const batches = await listExternalReviewBatches(projectRoot);
+    expect(Array.isArray(batches)).toBe(true);
+    const diffs = await diffAgainstReviewBaseline(projectRoot);
+    expect(diffs).toEqual([]);
+    const unpushed = await detectUnpushedChanges(projectRoot, { includeChecks: false });
+    expect(unpushed).toBeNull();
+
+    expect(openSpy).not.toHaveBeenCalled();
+    expect(writeSpy).not.toHaveBeenCalled();
+    expect(unlinkSpy).not.toHaveBeenCalled();
+    expect(await fs.pathExists(path.join(projectRoot, ".avw", ".review.lock"))).toBe(false);
+  });
+
+  test("P1-4 & P2-3: Tier 2 文件被删且基线含人工手写内容（或基线快照缺失）fail-closed 拒绝覆写；默认骨架（含镜头总表/分镜总表）允许重建", async () => {
+    const { projectRoot, shotOverviewRel, sceneOverviewRel } = await seedSummaryProject();
+    const storyboardOverviewRel = "03_分镜与镜头/01_分镜总表.md";
+
+    // P2-3: 新增无基线的 00_镜头总表.md / 01_分镜总表.md 在与官方骨架一致时放行
+    expect(
+      verifyAutoSummaryFileSafety({
+        relPath: shotOverviewRel,
+        tier: 2,
+        diskText: shotOverviewSkeleton(),
+        baselineText: null,
+        hasBaselineEntry: false
+      })
+    ).toEqual({ ok: true });
+    expect(
+      verifyAutoSummaryFileSafety({
+        relPath: storyboardOverviewRel,
+        tier: 2,
+        diskText: storyboardOverviewSkeleton(),
+        baselineText: null,
+        hasBaselineEntry: false
+      })
+    ).toEqual({ ok: true });
+
+    // P1-4: 00_镜头总表.md 被删但基线未改手写区（与默认骨架一致）允许重拼
+    expect(
+      verifyAutoSummaryFileSafety({
+        relPath: shotOverviewRel,
+        tier: 2,
+        diskText: null,
+        baselineText: shotOverviewSkeleton(),
+        hasBaselineEntry: true
+      })
+    ).toEqual({ ok: true });
+
+    // P1-4: 00_镜头总表.md 被删但基线快照缺失 -> fail-closed 拒绝
+    const missingSnap = verifyAutoSummaryFileSafety({
+      relPath: shotOverviewRel,
+      tier: 2,
+      diskText: null,
+      baselineText: null,
+      hasBaselineEntry: true
+    });
+    expect(missingSnap.ok).toBe(false);
+    if (!missingSnap.ok) {
+      expect(missingSnap.reason).toContain("请使用撤销恢复原稿而非自动重拼");
+    }
+
+    // P1-4 端到端：在基线里写入含导演手写备注的 00_场总览.md，随后删除磁盘文件并推送批次，调用 realignAutoSummaryReviewFiles 必须 409 拒绝且不重建空骨架
+    const sceneOverviewAbs = path.join(projectRoot, ...sceneOverviewRel.split("/"));
+    const withManualInBaseline = `${await fs.readFile(sceneOverviewAbs, "utf8")}\n## 导演手写备注\n\n务必保留雨声节奏。\n`;
+    await fs.writeFile(sceneOverviewAbs, withManualInBaseline, "utf8");
+    await initOrReadReviewBaseline(projectRoot, { force: true });
+
+    await fs.remove(sceneOverviewAbs);
+    const pushedDeleted = await pushReviewBatch({
+      projectRoot,
+      title: "误删含手写备注的场次总览",
+      summary: "验证 Tier 2 被删且基线含手写区时 fail-closed"
+    });
+
+    let caught: unknown;
+    try {
+      await realignAutoSummaryReviewFiles(projectRoot, {
+        batchId: pushedDeleted.batch.batchId,
+        relPaths: [sceneOverviewRel]
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(isReviewQueueError(caught)).toBe(true);
+    if (isReviewQueueError(caught)) {
+      expect(caught.code).toBe("content-summary-manual-drift");
+      expect(caught.httpStatus).toBe(409);
+      expect(caught.message).toContain("请使用撤销恢复原稿而非自动重拼");
+    }
+    // 绝不放行用空骨架重建覆盖
+    expect(await fs.pathExists(sceneOverviewAbs)).toBe(false);
+  });
+
+  test("P1-5: 指定子集 relPaths 重拼时仅落盘集合内目标文件，绝不顺手改写其他文件导致连环漂移", async () => {
+    const { projectRoot, shot1Rel, shot2Rel, shotOverviewRel, videoPromptRel } = await seedSummaryProject();
+    const shot1Abs = path.join(projectRoot, ...shot1Rel.split("/"));
+    const shot2Abs = path.join(projectRoot, ...shot2Rel.split("/"));
+    const shotOverviewAbs = path.join(projectRoot, ...shotOverviewRel.split("/"));
+    const videoPromptAbs = path.join(projectRoot, ...videoPromptRel.split("/"));
+
+    // 先修改镜头 1 并重拼推审（批次里同时包含 videoPromptRel 与 shotOverviewRel）
+    await fs.writeFile(
+      shot1Abs,
+      (await fs.readFile(shot1Abs, "utf8"))
+        .replace("# 镜头 001：雨夜开场", "# 镜头 001：大雨开场")
+        .replace("雨夜青石巷，镜头缓慢推近。", "大雨青石巷，缓慢推近。"),
+      "utf8"
+    );
+    await assembleContentTree(projectRoot, { force: false });
+    const pushed = await pushReviewBatch({
+      projectRoot,
+      title: "修改镜头 1 并刷新总单",
+      summary: "批次含视频提示词总单与镜头总表"
+    });
+    expect(pushed.batch.files.some((f) => f.relPath === videoPromptRel)).toBe(true);
+    expect(pushed.batch.files.some((f) => f.relPath === shotOverviewRel)).toBe(true);
+
+    // 再直接改镜头 2 的标题与前段提示词，但暂不重拼（此时全量 assemble 会同时改写 shotOverviewRel、videoPromptRel 与 00_镜头-002.md）
+    await fs.writeFile(
+      shot2Abs,
+      (await fs.readFile(shot2Abs, "utf8"))
+        .replace("# 镜头 002：街口灯光", "# 镜头 002：深夜街灯")
+        .replace("街口暖黄路灯在水洼里倒映。", "深夜孤灯在水洼里微微晃动。"),
+      "utf8"
+    );
+    const shotOverviewBefore = await fs.readFile(shotOverviewAbs, "utf8");
+    const shot2Before = await fs.readFile(shot2Abs, "utf8");
+
+    // 仅对子集 [videoPromptRel] 执行重拼
+    const realignSub = await realignAutoSummaryReviewFiles(projectRoot, {
+      batchId: pushed.batch.batchId,
+      relPaths: [videoPromptRel]
+    });
+    expect(realignSub.realignedRelPaths).toEqual([videoPromptRel]);
+    expect(await fs.readFile(videoPromptAbs, "utf8")).toContain("深夜孤灯在水洼里微微晃动");
+
+    // 其他文件（00_镜头总表.md、00_镜头-002.md）在磁盘上必须逐字节原封不动！
+    expect(await fs.readFile(shotOverviewAbs, "utf8")).toBe(shotOverviewBefore);
+    expect(await fs.readFile(shot2Abs, "utf8")).toBe(shot2Before);
+  });
+
+  test("P1-6 & P2-4: archiveMonthForBatch 严格校验合法年月范围并逐级回退；非法 createdAt 安全跳过；归档重名加短后缀防覆盖", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "avw-p1-6-archive-"));
+    tempRoots.push(root);
+    const projectRoot = await createProject({
+      targetRoot: root,
+      projectName: "archive-month-safety",
+      pack: "official-ai-video",
+      ide: "codex",
+      imagePlatform: "openai",
+      videoPlatform: "seedance",
+      startFrom: "script"
+    });
+    await initOrReadReviewBaseline(projectRoot, { force: true });
+
+    const queueDir = path.join(projectRoot, ".avw", "review-queue");
+    await fs.ensureDir(queueDir);
+
+    // 1) 非法 resolvedAt（月份 99）但合法 createdAt（2026-08）-> 应回退到 2026-08
+    const bFallbackCreated = makeFakeBatch(
+      "batch-invalid-resolved-month",
+      "resolved",
+      "2026-08-15T10:00:00.000Z",
+      "2026-99-01T00:00:00.000Z"
+    );
+    await fs.writeJson(path.join(queueDir, `${bFallbackCreated.batchId}.json`), bFallbackCreated, { spaces: 2 });
+
+    // 2) resolvedAt 与 createdAt 均非法 -> 应回退到当前 UTC YYYY-MM
+    const bFallbackNow = makeFakeBatch(
+      "batch-both-invalid-month",
+      "resolved",
+      "1969-13-40T00:00:00.000Z",
+      "2026-00-01T00:00:00.000Z"
+    );
+    await fs.writeJson(path.join(queueDir, `${bFallbackNow.batchId}.json`), bFallbackNow, { spaces: 2 });
+
+    // 3) 归档目标文件已存在 -> 必须附加短后缀，绝不静默覆盖已有归档文件
+    const bCollision = makeFakeBatch(
+      "batch-dup-name",
+      "resolved",
+      "2026-07-10T10:00:00.000Z",
+      "2026-07-10T12:00:00.000Z"
+    );
+    await fs.writeJson(path.join(queueDir, `${bCollision.batchId}.json`), bCollision, { spaces: 2 });
+    const existingArchiveAbs = path.join(queueDir, "archive", "2026-07", `${bCollision.batchId}.json`);
+    await fs.outputJson(existingArchiveAbs, { ...bCollision, title: "早先已归档原件（绝不能被覆盖）" }, { spaces: 2 });
+
+    // 4) 缺少字符串 createdAt 的损坏批次 JSON -> listExternalReviewBatches 安全跳过不崩溃
+    await fs.writeJson(
+      path.join(queueDir, "batch-missing-createdat.json"),
+      {
+        schemaVersion: 1,
+        batchId: "batch-missing-createdat",
+        source: "external-push",
+        status: "resolved",
+        createdAt: 123456,
+        title: "无合法时间",
+        summary: "测试",
+        checks: bFallbackCreated.checks,
+        files: []
+      },
+      { spaces: 2 }
+    );
+
+    const listed = await listExternalReviewBatches(projectRoot);
+    expect(listed.some((b) => b.batchId === "batch-missing-createdat")).toBe(false);
+
+    const archived = await archiveResolvedReviewBatches(projectRoot, { keepRecent: 0 });
+    expect(archived.archivedCount).toBe(3);
+
+    const now = new Date();
+    const expectedUtcMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+
+    expect(archived.archivePaths).toContain(".avw/review-queue/archive/2026-08/batch-invalid-resolved-month.json");
+    expect(archived.archivePaths).toContain(`.avw/review-queue/archive/${expectedUtcMonth}/batch-both-invalid-month.json`);
+    expect(await fs.pathExists(path.join(queueDir, "archive", "2026-99"))).toBe(false);
+    expect(await fs.pathExists(path.join(queueDir, "archive", "2026-00"))).toBe(false);
+
+    // 验证重名归档保留了早先原件且新归档使用了安全短后缀
+    const existingAfter = (await fs.readJson(existingArchiveAbs)) as { title: string };
+    expect(existingAfter.title).toBe("早先已归档原件（绝不能被覆盖）");
+    const suffixedPath = archived.archivePaths.find((p) => p.startsWith(".avw/review-queue/archive/2026-07/batch-dup-name-"));
+    expect(suffixedPath).toBeDefined();
+    expect(await fs.pathExists(path.join(projectRoot, ...suffixedPath!.split("/")))).toBe(true);
+    expect(await countArchivedReviewBatches(projectRoot)).toBe(4);
   });
 });

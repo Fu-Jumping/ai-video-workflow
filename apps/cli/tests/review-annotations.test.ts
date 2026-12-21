@@ -543,4 +543,125 @@ describe("模块 2A：结构化返修工单、受管批注投影与 CLI / MCP �
       await client.close();
     }
   }, 20000);
+
+  test("P0-2: 工单 instruction 含字面 <!-- avw:annotations:end --> 不截断不滚雪球；首次升级与非标准头部前缀 100% 无损保留", async () => {
+    // 1) 工单正文包含字面 <!-- avw:annotations:end -->（及 start/反引号/波浪号），连续创建 3 条并切换状态
+    const projectRoot = await makeProject("p0-2-literal-marker");
+    const mdAbs = path.join(projectRoot, REVISION_ANNOTATION_REL_PATH);
+
+    for (let i = 1; i <= 3; i += 1) {
+      const created = await createReviewAnnotation(projectRoot, {
+        relPath: "01_概念策划/故事内核.md",
+        instruction: [
+          `第 ${i} 条工单：请检查下面这段注释，不要误触受管边界：`,
+          ANNOTATIONS_MANAGED_START,
+          ANNOTATIONS_MANAGED_END,
+          "~~~",
+          "```text",
+          `示例 ${i}`
+        ].join("\n")
+      });
+      expect(created.hasLegacyNotes).toBe(false);
+    }
+
+    const resToggle1 = await updateReviewAnnotationStatus(projectRoot, {
+      annotationId: "ANN-002",
+      status: "resolved",
+      resolutionNote: `核销备注里也包含\n${ANNOTATIONS_MANAGED_END}\n结束`
+    });
+    expect(resToggle1.hasLegacyNotes).toBe(false);
+
+    const resToggle2 = await updateReviewAnnotationStatus(projectRoot, {
+      annotationId: "ANN-002",
+      status: "open"
+    });
+    expect(resToggle2.hasLegacyNotes).toBe(false);
+
+    const finalMd = await fs.readFile(mdAbs, "utf8");
+    const readCheck = await readReviewAnnotations(projectRoot);
+    expect(readCheck.ok).toBe(true);
+    expect(readCheck.hasLegacyNotes).toBe(false);
+
+    // 校验所有代码块围栏严格成对闭合，且顶层非围栏起止边界各恰好出现 1 次
+    const lines = finalMd.replace(/\r\n?/gu, "\n").split("\n");
+    let fence: { char: "`" | "~"; len: number } | null = null;
+    let topStartCount = 0;
+    let topEndCount = 0;
+    let topEndLine = -1;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      const fm = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+      if (fm) {
+        const marker = fm[1]!;
+        const char = marker[0] as "`" | "~";
+        const len = marker.length;
+        const rest = fm[2] ?? "";
+        if (!fence) {
+          if (!(char === "`" && rest.includes("`"))) fence = { char, len };
+        } else if (char === fence.char && len >= fence.len && rest.trim().length === 0) {
+          fence = null;
+        }
+        continue;
+      }
+      if (fence === null) {
+        if (line.trim() === ANNOTATIONS_MANAGED_START) topStartCount += 1;
+        if (line.trim() === ANNOTATIONS_MANAGED_END) {
+          topEndCount += 1;
+          topEndLine = i;
+        }
+      }
+    }
+    expect(fence).toBeNull();
+    expect(topStartCount).toBe(1);
+    expect(topEndCount).toBe(1);
+    // 顶层结束边界之后无任何泄露内容，且每条工单标题只出现 1 次（无滚雪球重复）
+    expect(lines.slice(topEndLine + 1).join("\n").trim()).toBe("");
+    expect(finalMd.split("### ANN-001").length - 1).toBe(1);
+    expect(finalMd.split("### ANN-002").length - 1).toBe(1);
+    expect(finalMd.split("### ANN-003").length - 1).toBe(1);
+
+    // 2) 首次升级迁移：尚无 .avw/review-annotations.json 时，含非标准头部与字面边界标记的旧 待返修批注.md 100% 无损保留
+    const legacyRoot = await makeProject("p0-2-legacy-prefix");
+    const legacyMdAbs = path.join(legacyRoot, REVISION_ANNOTATION_REL_PATH);
+    const weirdLegacyMd = [
+      "# 导演自定义批注本（旧版非标准标题）",
+      "",
+      "前面手写的总纲说明，绝不能丢失。",
+      "",
+      ANNOTATIONS_MANAGED_START,
+      "旧文档里自己写过的起止注释示例",
+      ANNOTATIONS_MANAGED_END,
+      "",
+      "旧文档末尾的补充灵感记录。"
+    ].join("\n");
+    await fs.outputFile(legacyMdAbs, weirdLegacyMd, "utf8");
+
+    const preRead = await readReviewAnnotations(legacyRoot);
+    expect(preRead.ok).toBe(true);
+    expect(preRead.hasLegacyNotes).toBe(true);
+
+    await createReviewAnnotation(legacyRoot, {
+      relPath: "01_概念策划/剧本.md",
+      instruction: "第一条结构化工单"
+    });
+    const afterFirstMigrate = await fs.readFile(legacyMdAbs, "utf8");
+    expect(afterFirstMigrate).toContain(LEGACY_NOTES_HEADING);
+    expect(afterFirstMigrate).toContain("# 导演自定义批注本（旧版非标准标题）");
+    expect(afterFirstMigrate).toContain("前面手写的总纲说明，绝不能丢失。");
+    expect(afterFirstMigrate).toContain("旧文档里自己写过的起止注释示例");
+    expect(afterFirstMigrate).toContain("旧文档末尾的补充灵感记录。");
+
+    // 3) 已有 JSON 和受管块时，用户在 startIdx 之前手写额外正文，再次写入时无损并入 preservedTail 绝不丢弃
+    const withHandwrittenPrefix = afterFirstMigrate.replace(
+      ANNOTATIONS_MANAGED_START,
+      `导演后来在受管块上方手写的临时提醒。\n\n${ANNOTATIONS_MANAGED_START}`
+    );
+    await fs.writeFile(legacyMdAbs, withHandwrittenPrefix, "utf8");
+    await updateReviewAnnotationStatus(legacyRoot, { annotationId: "ANN-001", status: "resolved" });
+    const afterPrefixSave = await fs.readFile(legacyMdAbs, "utf8");
+    expect(afterPrefixSave).toContain("导演后来在受管块上方手写的临时提醒。");
+    expect(afterPrefixSave).toContain("前面手写的总纲说明，绝不能丢失。");
+    expect(afterPrefixSave).toContain("旧文档末尾的补充灵感记录。");
+    expect(afterPrefixSave.split(LEGACY_NOTES_HEADING).length - 1).toBe(1);
+  });
 });

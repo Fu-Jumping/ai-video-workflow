@@ -40,6 +40,7 @@ import { registerUnsavedSource } from "../../lib/hot-exit-stash.js";
 import {
   eventMatchesWorkspacePaths,
   ExternalFilesChangedBanner,
+  isFocusInEditableControl,
   useExternalWorkspaceSync,
 } from "../../components/workspace/external-files-changed-banner.js";
 import { useWriteMode } from "../../lib/shell-status.js";
@@ -357,12 +358,22 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const [leaveConfirm, setLeaveConfirm] = useState<{ proceed: () => void } | null>(null);
   const allowLeaveRef = useRef(false);
   const saveSeqRef = useRef(0);
+  const editSeqRef = useRef(0);
   const failedSerializedRef = useRef<string | null>(null);
   const cropBusyRef = useRef(false);
   const cleanBusyRef = useRef(false);
   const cropBtnRef = useRef<HTMLButtonElement | null>(null);
   const rootRef = useRef(projectRoot);
   rootRef.current = projectRoot;
+  const saveStatusRef = useRef(saveStatus);
+  saveStatusRef.current = saveStatus;
+  const isDraggingCropRef = useRef(isDraggingCrop);
+  isDraggingCropRef.current = isDraggingCrop;
+  const externalSyncControlRef = useRef<{
+    markUnsavedConflict: () => void;
+    markFocusedUpdate: () => void;
+  } | null>(null);
+  const conflictNoticeActiveRef = useRef(false);
 
   useEffect(() => {
     setRailDrawerOpen(false);
@@ -386,6 +397,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const updateBundleWithHistory = useCallback(
     (updater: (prev: PublishBundle) => PublishBundle) => {
       if (isReadOnly) return;
+      editSeqRef.current += 1;
       dispatchHistory({ type: "commit", updater });
     },
     [isReadOnly],
@@ -393,11 +405,13 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
 
   const handleUndo = useCallback(() => {
     if (isReadOnly) return;
+    editSeqRef.current += 1;
     dispatchHistory({ type: "undo" });
   }, [isReadOnly]);
 
   const handleRedo = useCallback(() => {
     if (isReadOnly) return;
+    editSeqRef.current += 1;
     dispatchHistory({ type: "redo" });
   }, [isReadOnly]);
 
@@ -479,6 +493,8 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const latestSerializedRef = useRef(currentSerialized);
   latestSerializedRef.current = currentSerialized;
   const isDirty = !isReadOnly && !loading && savedSnapshot !== "" && currentSerialized !== savedSnapshot;
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
 
   useEffect(() => {
     if (!isDirty && saveStatus !== "saving") {
@@ -499,13 +515,26 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     };
   }, [isDirty, saveStatus, projectRoot]);
 
-  const reloadPublishSilently = useCallback(async (): Promise<void> => {
+  const refreshPublishSilently = useCallback(async (): Promise<void> => {
     const activeRoot = rootRef.current;
-    saveSeqRef.current += 1;
-    failedSerializedRef.current = null;
+    const editSeqAtStart = editSeqRef.current;
     try {
       const res = await publishClient.getWorkspace();
       if (rootRef.current !== activeRoot) return;
+      if (
+        isDirtyRef.current
+        || saveStatusRef.current === "dirty"
+        || saveStatusRef.current === "saving"
+        || editSeqRef.current !== editSeqAtStart
+      ) {
+        externalSyncControlRef.current?.markUnsavedConflict();
+        return;
+      }
+      if (isFocusInEditableControl() || isDraggingCropRef.current || cropBusyRef.current) {
+        externalSyncControlRef.current?.markFocusedUpdate();
+        return;
+      }
+      failedSerializedRef.current = null;
       dispatchHistory({ type: "reset", bundle: res.bundle });
       setSavedSnapshot(JSON.stringify(res.bundle));
       setSelectedSourceRel(res.bundle.cover.masterCoverRelPath);
@@ -516,18 +545,41 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     }
   }, []);
 
+  const discardAndReloadPublish = useCallback(async (): Promise<void> => {
+    const activeRoot = rootRef.current;
+    saveSeqRef.current += 1;
+    editSeqRef.current += 1;
+    failedSerializedRef.current = null;
+    try {
+      const res = await publishClient.getWorkspace();
+      if (rootRef.current !== activeRoot) return;
+      dispatchHistory({ type: "reset", bundle: res.bundle });
+      setSavedSnapshot(JSON.stringify(res.bundle));
+      setSelectedSourceRel(res.bundle.cover.masterCoverRelPath);
+      setSaveError(null);
+      setSaveStatus("saved");
+    } catch {
+      // 重载失败保留当前展示
+    }
+  }, []);
+
   const externalSync = useExternalWorkspaceSync({
     projectRoot,
-    isDirty: () => isDirty || saveStatus === "dirty",
-    isBusy: () => loading || saveStatus === "saving" || cropBusy,
+    isDirty: () => isDirtyRef.current || saveStatusRef.current === "dirty",
+    isBusy: () => loading || saveStatusRef.current === "saving" || cropBusy || isDraggingCropRef.current,
     matchesEvent: (event) =>
       eventMatchesWorkspacePaths(event, {
         categories: ["config", "media"],
         relPathPrefixes: ["07_发布物料/", "06_执行计划/", "01_概念策划/"],
       }),
-    onSilentRefresh: reloadPublishSilently,
-    onDiscardAndReload: reloadPublishSilently,
+    onSilentRefresh: refreshPublishSilently,
+    onDiscardAndReload: discardAndReloadPublish,
   });
+  externalSyncControlRef.current = {
+    markUnsavedConflict: externalSync.markUnsavedConflict,
+    markFocusedUpdate: externalSync.markFocusedUpdate,
+  };
+  conflictNoticeActiveRef.current = externalSync.notice?.mode === "unsaved-conflict";
 
   const persistBundle = useCallback(async (target: PublishBundle): Promise<boolean> => {
     if (isReadOnly) return false;
@@ -558,18 +610,20 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     }
   }, [isReadOnly]);
 
-  // 防抖自动保存（拖拽裁切框、裁切导出或正在保存时暂停自动落盘；
+  // 防抖自动保存（存在未解决的外部冲突横幅、拖拽裁切框、裁切导出或正在保存时暂停自动落盘；
   // 同一份快照保存失败后保持 error 状态，直到内容再次变动或用户手动保存重试）
   useEffect(() => {
+    if (externalSync.notice?.mode === "unsaved-conflict") return;
     if (!isDirty || isReadOnly || isDraggingCrop || cropBusy || saveStatus === "saving") return;
     if (saveStatus === "error" && failedSerializedRef.current === currentSerialized) return;
     failedSerializedRef.current = null;
     setSaveStatus("dirty");
     const timer = window.setTimeout(() => {
+      if (conflictNoticeActiveRef.current) return;
       void persistBundle(bundleRef.current);
     }, 650);
     return () => window.clearTimeout(timer);
-  }, [bundle, cropBusy, currentSerialized, isDirty, isDraggingCrop, isReadOnly, persistBundle, saveStatus]);
+  }, [bundle, cropBusy, currentSerialized, externalSync.notice?.mode, isDirty, isDraggingCrop, isReadOnly, persistBundle, saveStatus]);
 
   const visibleCoverSources = useMemo(() => {
     const masterNorm = normalizeRelPathForCompare(bundle.cover.masterCoverRelPath);

@@ -118,7 +118,7 @@
 
 - 小改可以在对话里直接确认；长篇或多文件修改先写 `工作记录/修改提案/待确认/` 草稿，确认后才写正式文件。写入前重读原文并比对基线哈希；部分同意只写获准部分，其余留在待确认；多文件写入中途失败时逐项报告已写与未写。
 - 外部智能体直接修改正式步骤文件后：新建项目已自动建立 `.avw/review-baseline/`；若接手无基线的老项目，须在改稿**之前**先确认或初始化基线（`ai-video-workflow review baseline-init --project <path>`，严禁改稿后再建基线导致首轮漏审）。完成改稿后依次执行 `ai-video-workflow content assemble --project <path>`、`ai-video-workflow verify --project <path> --ide <id>`，最后调用 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（若同时处理了返修工单，可附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push`）推送审核批次到 `.avw/review-queue/`。
-- 若导演在桌面端 `#/review` 发起「提修改」，外部智能体应优先通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations` / `ai-video-workflow://review/annotations` 或 `文档/智能体工作区/待返修批注.md` 读取待办返修工单，修订后重新执行 `content assemble` + `verify` 并携带 `--resolves <ANN-xxx>` 再次推送审核批次。
+- 若导演在桌面端 `#/review` 发起「提修改」，外部智能体应优先通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations`（或返修工单资源 `review/annotations`）或 `文档/智能体工作区/待返修批注.md` 读取待办返修工单，修订后重新执行 `content assemble` + `verify` 并携带 `--resolves <ANN-xxx>` 再次推送审核批次。
 - 换对话交接写 `工作记录/交接/`，只留五段：本次目标、已确认结论、提案位置、实际改动、下一动作。探索想法写 `工作记录/探索/`，不直接进正式剧情，采纳走修改提案。
 
 ### 局部修订时的最小动作

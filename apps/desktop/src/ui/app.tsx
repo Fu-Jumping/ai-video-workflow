@@ -182,23 +182,67 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
     };
   }, []);
 
-  // 模块 2D：顶层唯一一次订阅项目文件外部变更事件（校验当前打开项目 → 刷新壳层角标 → 主世界广播给各活跃页）。
+  // 模块 2D：顶层唯一一次订阅项目文件外部变更事件（校验当前打开项目 → 刷新壳层角标与项目摘要 → 主世界广播给各活跃页）。
   useEffect(() => {
     const bridge = typeof window !== "undefined" ? window.desktop : undefined;
     if (!bridge?.onProjectFilesChanged) return;
+    let cancelled = false;
+    let refreshInFlight = false;
+    let refreshQueued = false;
     const normalizeRoot = (value: string): string => {
       const trimmed = value.replace(/[\\/]+$/u, "");
       return trimmed.includes("\\") || /^[A-Za-z]:/u.test(trimmed)
         ? trimmed.replace(/\\/gu, "/").toLowerCase()
         : trimmed;
     };
-    return bridge.onProjectFilesChanged((event) => {
+    const triggerSummaryRefresh = (): void => {
+      if (typeof desktopClient.refreshProject !== "function") return;
+      if (refreshInFlight) {
+        refreshQueued = true;
+        return;
+      }
+      const expectedRoot = getOpenSummary()?.projectRoot;
+      if (!expectedRoot) return;
+      refreshInFlight = true;
+      refreshQueued = false;
+      Promise.resolve(desktopClient.refreshProject())
+        .then((data) => {
+          if (cancelled || !data || typeof data.projectRoot !== "string") return;
+          const latestRoot = getOpenSummary()?.projectRoot;
+          if (
+            latestRoot &&
+            normalizeRoot(latestRoot) === normalizeRoot(expectedRoot) &&
+            normalizeRoot(data.projectRoot) === normalizeRoot(expectedRoot)
+          ) {
+            setOpenSummary(data);
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          refreshInFlight = false;
+          if (!cancelled && refreshQueued) {
+            refreshQueued = false;
+            triggerSummaryRefresh();
+          }
+        });
+    };
+    const unsubscribe = bridge.onProjectFilesChanged((event) => {
       const currentRoot = getOpenSummary()?.projectRoot;
       if (!currentRoot || !event?.projectRoot) return;
       if (normalizeRoot(currentRoot) !== normalizeRoot(event.projectRoot)) return;
       refreshShellStatus();
+      if (
+        Array.isArray(event.categories) &&
+        (event.categories.includes("content") || event.categories.includes("config"))
+      ) {
+        triggerSummaryRefresh();
+      }
       window.dispatchEvent(new CustomEvent<ProjectFilesChangedEvent>("avw:project-files-changed", { detail: event }));
     });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {

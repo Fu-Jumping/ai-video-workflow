@@ -251,6 +251,9 @@ export function OverviewPage() {
   const autoExpandedRef = useRef<string | null>(null);
   const prevRootRef = useRef(projectRoot);
   const loadSeqRef = useRef(0);
+  const healthSeqRef = useRef(0);
+  const nonSilentInFlightRef = useRef(false);
+  const pendingSilentRefreshRef = useRef(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -264,6 +267,9 @@ export function OverviewPage() {
     if (prevRootRef.current === projectRoot) return;
     prevRootRef.current = projectRoot;
     loadSeqRef.current += 1;
+    healthSeqRef.current += 1;
+    nonSilentInFlightRef.current = false;
+    pendingSilentRefreshRef.current = false;
     if (highlightTimerRef.current !== null) {
       clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = null;
@@ -284,8 +290,13 @@ export function OverviewPage() {
 
   const loadAll = useCallback(async (withProjectRefresh = false, silent = false) => {
     const activeRoot = rootRef.current;
+    if (silent && nonSilentInFlightRef.current) {
+      pendingSilentRefreshRef.current = true;
+      return;
+    }
     const seq = ++loadSeqRef.current;
     if (!silent) {
+      nonSilentInFlightRef.current = true;
       setError(null);
       setLoading(true);
     }
@@ -302,23 +313,24 @@ export function OverviewPage() {
         if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
       }
       if (!silent) {
+        const healthSeq = ++healthSeqRef.current;
         setHealthChecking(true);
         void overviewGenerationClient
           .runAutoHealthCheck()
           .then((healthData) => {
-            if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+            if (!mountedRef.current || healthSeq !== healthSeqRef.current || rootRef.current !== activeRoot) return;
             if (healthData !== null) {
               setHealth(healthData);
             }
           })
           .catch((healthError: unknown) => {
-            if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
+            if (!mountedRef.current || healthSeq !== healthSeqRef.current || rootRef.current !== activeRoot) return;
             if (healthError instanceof ApiError && healthError.code === "not-open") {
               navigate("open");
             }
           })
           .finally(() => {
-            if (mountedRef.current && seq === loadSeqRef.current && rootRef.current === activeRoot) {
+            if (mountedRef.current && healthSeq === healthSeqRef.current && rootRef.current === activeRoot) {
               setHealthChecking(false);
             }
           });
@@ -348,9 +360,16 @@ export function OverviewPage() {
         });
       }
     } finally {
+      if (!silent && seq === loadSeqRef.current && rootRef.current === activeRoot) {
+        nonSilentInFlightRef.current = false;
+      }
       if (mountedRef.current && seq === loadSeqRef.current && rootRef.current === activeRoot) {
-        if (!silent) setLoading(false);
+        setLoading(false);
         setRefreshing(false);
+        if (!silent && pendingSilentRefreshRef.current) {
+          pendingSilentRefreshRef.current = false;
+          void loadAll(false, true);
+        }
       }
     }
   }, []);

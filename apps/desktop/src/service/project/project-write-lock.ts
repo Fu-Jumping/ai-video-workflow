@@ -75,12 +75,14 @@ export function withProjectWriteLock<T>(projectRoot: string, operation: () => Pr
   const runWithKey = (): Promise<T> => {
     const nextHeld = new Set(held ?? []);
     nextHeld.add(key);
-    beginInternalWrite(key);
-    return withProjectFileLock(canonicalRoot, "project-write", () => activeLocks.run(nextHeld, operation)).finally(
-      () => {
+    return withProjectFileLock(canonicalRoot, "project-write", async () => {
+      beginInternalWrite(key);
+      try {
+        return await activeLocks.run(nextHeld, operation);
+      } finally {
         endInternalWrite(key);
-      },
-    );
+      }
+    });
   };
   const next = (tails.get(key) ?? Promise.resolve()).then(runWithKey, runWithKey);
   const settled = next.catch(() => undefined);

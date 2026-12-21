@@ -12,7 +12,79 @@ import {
   type ServiceChildReadyMessage,
   type ServiceParentShutdownMessage,
 } from "./service-child-protocol.js";
-import type { ProjectFilesChangedEvent, ServiceMode } from "./ipc-contract.js";
+import type { ProjectFilesChangedCategory, ProjectFilesChangedEvent, ServiceMode } from "./ipc-contract.js";
+
+const VALID_PROJECT_EVENT_CATEGORIES: ReadonlySet<string> = new Set<ProjectFilesChangedCategory>([
+  "review-queue",
+  "annotations",
+  "baseline",
+  "content",
+  "config",
+  "media",
+]);
+const MAX_FORWARDED_REL_PATHS = 30;
+
+function sanitizeForwardedProjectEvent(raw: unknown): ProjectFilesChangedEvent | null {
+  if (raw === null || typeof raw !== "object") return null;
+  const candidate = raw as {
+    projectRoot?: unknown;
+    categories?: unknown;
+    relPaths?: unknown;
+    at?: unknown;
+  };
+  if (
+    typeof candidate.projectRoot !== "string" ||
+    candidate.projectRoot.trim().length === 0 ||
+    typeof candidate.at !== "string" ||
+    candidate.at.trim().length === 0 ||
+    !Array.isArray(candidate.categories) ||
+    !Array.isArray(candidate.relPaths)
+  ) {
+    return null;
+  }
+  const categories: ProjectFilesChangedCategory[] = [];
+  const seenCat = new Set<string>();
+  for (const item of candidate.categories) {
+    if (typeof item === "string" && VALID_PROJECT_EVENT_CATEGORIES.has(item) && !seenCat.has(item)) {
+      seenCat.add(item);
+      categories.push(item as ProjectFilesChangedCategory);
+    }
+  }
+  if (categories.length === 0) return null;
+
+  const relPaths: string[] = [];
+  const seenRel = new Set<string>();
+  for (const item of candidate.relPaths) {
+    if (relPaths.length >= MAX_FORWARDED_REL_PATHS) break;
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (
+      trimmed.length === 0 ||
+      trimmed.includes("\0") ||
+      trimmed.startsWith("/") ||
+      trimmed.startsWith("\\") ||
+      /^[A-Za-z]:/u.test(trimmed)
+    ) {
+      continue;
+    }
+    const normalized = trimmed.replace(/\\/gu, "/").replace(/^\.\/+/u, "").replace(/\/+$/u, "");
+    if (normalized.length === 0) continue;
+    const segments = normalized.split("/");
+    if (segments.some((seg) => seg.length === 0 || seg === "." || seg === "..")) continue;
+    if (!seenRel.has(normalized)) {
+      seenRel.add(normalized);
+      relPaths.push(normalized);
+    }
+  }
+  if (candidate.relPaths.length > 0 && relPaths.length === 0) return null;
+
+  return {
+    projectRoot: candidate.projectRoot,
+    categories,
+    relPaths,
+    at: candidate.at,
+  };
+}
 
 export const SERVICE_MODE_ENV_VAR = "AVW_SERVICE_MODE";
 export const SERVICE_MODE_VALUE_CHILD = "child";
@@ -293,17 +365,10 @@ class ManagedServiceChild implements ServiceChildHandle {
         typeof message === "object" &&
         (message as { type?: unknown }).type === SERVICE_CHILD_PROJECT_EVENT
       ) {
-        const rawEvent = (message as { event?: unknown }).event;
-        if (
-          rawEvent !== null &&
-          typeof rawEvent === "object" &&
-          typeof (rawEvent as { projectRoot?: unknown }).projectRoot === "string" &&
-          Array.isArray((rawEvent as { categories?: unknown }).categories) &&
-          Array.isArray((rawEvent as { relPaths?: unknown }).relPaths) &&
-          typeof (rawEvent as { at?: unknown }).at === "string"
-        ) {
+        const sanitized = sanitizeForwardedProjectEvent((message as { event?: unknown }).event);
+        if (sanitized !== null) {
           try {
-            this.options.onProjectEvent?.(rawEvent as ProjectFilesChangedEvent);
+            this.options.onProjectEvent?.(sanitized);
           } catch {
             /* 转发失败不影响子进程监督器 */
           }

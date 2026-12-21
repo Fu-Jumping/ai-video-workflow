@@ -90,7 +90,7 @@ import {
 import { pruneMediaFiles, renderMediaPruneSummary } from "./lib/media-prune.js";
 import { assembleContentTree, checkContentConsistency, renderAssembleSummary } from "./lib/content-assemble.js";
 import { withProjectFileLock } from "./lib/project-file-lock.js";
-import { initOrReadReviewBaseline, listReviewAnnotations, pushReviewBatch } from "./lib/review-queue.js";
+import { initReviewBaseline, listReviewAnnotations, pushReviewBatch } from "./lib/review-queue.js";
 import { checkRoughCutPlan, exportMediaPack, refreshRoughCutPlan, renderRoughCutSummary } from "./lib/roughcut.js";
 import {
   defaultJianyingIndexFilePath,
@@ -439,11 +439,14 @@ program
     if (!ide) {
       throw new Error("Missing --ide");
     }
-    await syncProject({
-      repoRoot: resolveRepoRoot(moduleDir),
-      projectRoot: path.resolve(options.project),
-      pack: await readProjectPack(path.resolve(options.project)),
-      ide
+    const projectRoot = path.resolve(options.project);
+    await withProjectFileLock(projectRoot, "project-write", async () => {
+      await syncProject({
+        repoRoot: resolveRepoRoot(moduleDir),
+        projectRoot,
+        pack: await readProjectPack(projectRoot),
+        ide
+      });
     });
     console.log("Sync complete");
   }, cliActionOptions(command)));
@@ -833,15 +836,21 @@ research
     const platform = parseResearchPlatform(options.platform) ?? "auto";
     const runtime = parseResearchRuntime(options.runtime) ?? "auto";
     const commentLimit = parsePositiveInteger(options.commentLimit, "comment-limit", 10);
-    const result = await ingestResearchSource({
-      projectRoot: path.resolve(options.project),
-      source: options.source,
-      platform,
-      runtime,
-      withComments: options.withComments === true,
-      commentLimit,
-      dryRun: options.dryRun === true
-    });
+    const projectRoot = path.resolve(options.project);
+    const dryRun = options.dryRun === true;
+    const runIngest = () =>
+      ingestResearchSource({
+        projectRoot,
+        source: options.source,
+        platform,
+        runtime,
+        withComments: options.withComments === true,
+        commentLimit,
+        dryRun
+      });
+    const result = dryRun
+      ? await runIngest()
+      : await withProjectFileLock(projectRoot, "project-write", runIngest);
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
       return;
@@ -857,10 +866,16 @@ research
   .option("--json", "Output research inbox result as JSON", false)
   .action((options, command) => runCliAction(async () => {
     const jsonMode = isJsonEnabled(command);
-    const result = await ingestResearchInbox({
-      projectRoot: path.resolve(options.project),
-      dryRun: options.dryRun === true
-    });
+    const projectRoot = path.resolve(options.project);
+    const dryRun = options.dryRun === true;
+    const runInbox = () =>
+      ingestResearchInbox({
+        projectRoot,
+        dryRun
+      });
+    const result = dryRun
+      ? await runInbox()
+      : await withProjectFileLock(projectRoot, "project-write", runInbox);
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
       return;
@@ -983,16 +998,22 @@ program
       dirs: options.dir,
       properties: options.property
     });
-    const result = await rebuildInProjectObsidianView({
-      repoRoot: resolveRepoRoot(moduleDir),
-      projectRoot: path.resolve(options.project),
-      ide,
-      dryRun: options.dryRun,
-      includeObsidianUi: options.includeObsidianUi,
-      includePluginRecipes: options.pluginRecipes === true,
-      skipSync: options.skipSync,
-      filter
-    });
+    const projectRoot = path.resolve(options.project);
+    const dryRun = options.dryRun === true;
+    const runRebuild = () =>
+      rebuildInProjectObsidianView({
+        repoRoot: resolveRepoRoot(moduleDir),
+        projectRoot,
+        ide,
+        dryRun: options.dryRun,
+        includeObsidianUi: options.includeObsidianUi,
+        includePluginRecipes: options.pluginRecipes === true,
+        skipSync: options.skipSync,
+        filter
+      });
+    const result = dryRun
+      ? await runRebuild()
+      : await withProjectFileLock(projectRoot, "project-write", runRebuild);
     console.log(renderRebuildViewSummary(result));
     if (options.dryRun) {
       console.log("Dry run complete for in-project Obsidian view rebuild; no files were written or deleted.");
@@ -1219,10 +1240,14 @@ program
   .option("--allow-overwrite", "Overwrite files that already exist in the target directory", false)
   .option("--no-rewrite-references", "Do not rewrite absolute paths in media records to the new location")
   .action((options, command) => runCliAction(async () => {
-    const report = await restoreMediaBackup(path.resolve(options.backup), path.resolve(options.to), {
-      allowOverwrite: options.allowOverwrite === true,
-      rewriteReferences: options.rewriteReferences !== false
-    });
+    const backupRoot = path.resolve(options.backup);
+    const targetRoot = path.resolve(options.to);
+    const report = await withProjectFileLock(targetRoot, "project-write", () =>
+      restoreMediaBackup(backupRoot, targetRoot, {
+        allowOverwrite: options.allowOverwrite === true,
+        rewriteReferences: options.rewriteReferences !== false
+      })
+    );
     for (const line of report.lines) console.log(line);
     if (!report.ok) {
       process.exitCode = 1;
@@ -1406,7 +1431,7 @@ reviewCommand
     const jsonMode = isJsonEnabled(command);
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
-    const result = await initOrReadReviewBaseline(projectRoot, { force: options.force === true });
+    const result = await initReviewBaseline(projectRoot, { force: options.force === true });
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
       return;

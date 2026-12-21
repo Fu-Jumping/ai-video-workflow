@@ -9,11 +9,84 @@ import {
   IPC,
   type ApiRequestMethod,
   type ApiRequestResult,
+  type ProjectFilesChangedCategory,
   type ProjectFilesChangedEvent,
   type RevealProjectTarget,
   type SelectFilesOptions,
   type WindowTheme,
 } from "./ipc-contract.js";
+
+const VALID_PROJECT_EVENT_CATEGORIES: ReadonlySet<string> = new Set<ProjectFilesChangedCategory>([
+  "review-queue",
+  "annotations",
+  "baseline",
+  "content",
+  "config",
+  "media",
+]);
+const MAX_FORWARDED_REL_PATHS = 30;
+
+function sanitizeProjectFilesChangedPayload(payload: unknown): ProjectFilesChangedEvent | null {
+  if (payload === null || typeof payload !== "object") return null;
+  const candidate = payload as {
+    projectRoot?: unknown;
+    categories?: unknown;
+    relPaths?: unknown;
+    at?: unknown;
+  };
+  if (
+    typeof candidate.projectRoot !== "string" ||
+    candidate.projectRoot.trim().length === 0 ||
+    typeof candidate.at !== "string" ||
+    candidate.at.trim().length === 0 ||
+    !Array.isArray(candidate.categories) ||
+    !Array.isArray(candidate.relPaths)
+  ) {
+    return null;
+  }
+  const categories: ProjectFilesChangedCategory[] = [];
+  const seenCat = new Set<string>();
+  for (const item of candidate.categories) {
+    if (typeof item === "string" && VALID_PROJECT_EVENT_CATEGORIES.has(item) && !seenCat.has(item)) {
+      seenCat.add(item);
+      categories.push(item as ProjectFilesChangedCategory);
+    }
+  }
+  if (categories.length === 0) return null;
+
+  const relPaths: string[] = [];
+  const seenRel = new Set<string>();
+  for (const item of candidate.relPaths) {
+    if (relPaths.length >= MAX_FORWARDED_REL_PATHS) break;
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (
+      trimmed.length === 0 ||
+      trimmed.includes("\0") ||
+      trimmed.startsWith("/") ||
+      trimmed.startsWith("\\") ||
+      /^[A-Za-z]:/u.test(trimmed)
+    ) {
+      continue;
+    }
+    const normalized = trimmed.replace(/\\/gu, "/").replace(/^\.\/+/u, "").replace(/\/+$/u, "");
+    if (normalized.length === 0) continue;
+    const segments = normalized.split("/");
+    if (segments.some((seg) => seg.length === 0 || seg === "." || seg === "..")) continue;
+    if (!seenRel.has(normalized)) {
+      seenRel.add(normalized);
+      relPaths.push(normalized);
+    }
+  }
+  if (candidate.relPaths.length > 0 && relPaths.length === 0) return null;
+
+  return {
+    projectRoot: candidate.projectRoot,
+    categories,
+    relPaths,
+    at: candidate.at,
+  };
+}
 
 const desktopApi = {
   /** 查询服务状态快照（端口、健康、令牌来源、模式概况；不含令牌值）。 */
@@ -53,15 +126,9 @@ const desktopApi = {
       return () => undefined;
     }
     const wrapped = (_ipcEvent: unknown, payload: unknown): void => {
-      if (
-        payload !== null &&
-        typeof payload === "object" &&
-        typeof (payload as { projectRoot?: unknown }).projectRoot === "string" &&
-        Array.isArray((payload as { categories?: unknown }).categories) &&
-        Array.isArray((payload as { relPaths?: unknown }).relPaths) &&
-        typeof (payload as { at?: unknown }).at === "string"
-      ) {
-        listener(payload as ProjectFilesChangedEvent);
+      const sanitized = sanitizeProjectFilesChangedPayload(payload);
+      if (sanitized !== null) {
+        listener(sanitized);
       }
     };
     ipcRenderer.on(IPC.projectFilesChanged, wrapped);
