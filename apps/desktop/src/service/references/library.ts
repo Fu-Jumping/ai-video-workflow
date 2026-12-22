@@ -12,6 +12,7 @@ import {
   assetLibraryReferencesDirectory,
   resolveSafeProjectRelativePath,
 } from "ai-video-workflow/lib/media-records";
+import { importProjectReference, type SharedReferenceRecord } from "ai-video-workflow/lib/references-library";
 
 import { cacheAttachmentsDirPath, referencesIndexPath } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
@@ -22,12 +23,16 @@ import { moveFileToSafeTrash, type TrashItemFn } from "./trash.js";
 import {
   buildReferenceCreatorView,
   buildReferenceModelView,
+  isDocumentReferenceRecord,
   type CharacterReferenceSubtype,
   type ReferenceAdherenceStrength,
+  type ReferenceDocumentViewItem,
   type ReferenceFilterTab,
   type ReferenceIntentTag,
   type ReferenceItemRecord,
+  type ReferenceKind,
   type ReferenceOrigin,
+  type ReferenceSourceMetadataPatch,
   type ReferencesIndexFile,
   type ReferenceUsageBinding,
   type ReferenceViewItem,
@@ -43,9 +48,83 @@ function normalizePathKey(relPosix: string): string {
 
 const DEFAULT_INDEX = (): ReferencesIndexFile => ({
   version: 1,
+  schemaVersion: 1,
   items: [],
   updatedAt: new Date().toISOString(),
 });
+
+function validateOptionalSourceUrl(
+  raw: string | undefined,
+): { ok: true; value: string | undefined } | { ok: false; code: string; message: string } {
+  if (raw === undefined) return { ok: true, value: undefined };
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return { ok: true, value: "" };
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { ok: false, code: "invalid-source-url", message: "来源网址仅支持 http:// 或 https:// 链接。" };
+    }
+    return { ok: true, value: trimmed };
+  } catch {
+    return { ok: false, code: "invalid-source-url", message: "来源网址格式不合法，请输入有效的 http:// 或 https:// 网址。" };
+  }
+}
+
+function sanitizeTagsArray(tags: readonly string[] | undefined): string[] | undefined {
+  if (tags === undefined) return undefined;
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const tag of tags) {
+    const trimmed = tag.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    clean.push(trimmed.slice(0, 60));
+    if (clean.length >= 30) break;
+  }
+  return clean;
+}
+
+function normalizeLoadedReferenceItem(raw: Partial<ReferenceItemRecord>): ReferenceItemRecord | null {
+  if (typeof raw?.id !== "string" || typeof raw.relativePath !== "string") return null;
+  const rawKind = raw.kind ?? raw.mediaKind;
+  const resolvedKind: ReferenceKind =
+    rawKind === "image" || rawKind === "video" || rawKind === "document"
+      ? rawKind
+      : (raw.mimeType ?? raw.mime ?? "").startsWith("video/")
+        ? "video"
+        : (raw.mimeType ?? raw.mime ?? "").startsWith("image/")
+          ? "image"
+          : "image";
+  const mime = raw.mime ?? raw.mimeType ?? "application/octet-stream";
+  const bytes = typeof raw.bytes === "number" ? raw.bytes : typeof raw.sizeBytes === "number" ? raw.sizeBytes : 0;
+  const now = new Date(0).toISOString();
+  const createdAt = typeof raw.createdAt === "string" ? raw.createdAt : now;
+  const updatedAt = typeof raw.updatedAt === "string" ? raw.updatedAt : createdAt;
+  const origin: ReferenceOrigin =
+    raw.origin === "freeform_gen" || raw.origin === "promoted_candidate" ? raw.origin : "external";
+  return {
+    ...raw,
+    id: raw.id,
+    fileName: typeof raw.fileName === "string" && raw.fileName.length > 0 ? raw.fileName : path.posix.basename(raw.relativePath.replaceAll("\\", "/")),
+    relativePath: raw.relativePath.replaceAll("\\", "/"),
+    kind: resolvedKind,
+    mediaKind: resolvedKind,
+    mime,
+    mimeType: mime,
+    sha256: typeof raw.sha256 === "string" ? raw.sha256 : "",
+    dHash: typeof raw.dHash === "string" && raw.dHash.length > 0 ? raw.dHash : "0000000000000000",
+    width: typeof raw.width === "number" ? raw.width : 0,
+    height: typeof raw.height === "number" ? raw.height : 0,
+    bytes,
+    sizeBytes: bytes,
+    origin,
+    sourceNote: typeof raw.sourceNote === "string" ? raw.sourceNote : "",
+    crops: Array.isArray(raw.crops) ? raw.crops : [],
+    usages: Array.isArray(raw.usages) ? raw.usages : [],
+    createdAt,
+    updatedAt,
+  };
+}
 
 function sanitizeFileStem(raw: string): string {
   const base = path.basename(raw, path.extname(raw));
@@ -133,7 +212,10 @@ export async function readReferencesIndex(projectRoot: string): Promise<Referenc
   const typed = parsed as Partial<ReferencesIndexFile>;
   return {
     version: 1,
-    items: typed.items!.filter((item): item is ReferenceItemRecord => typeof item?.id === "string"),
+    schemaVersion: 1,
+    items: typed.items!
+      .map((item) => normalizeLoadedReferenceItem(item))
+      .filter((item): item is ReferenceItemRecord => item !== null),
     updatedAt: typeof typed.updatedAt === "string" ? typed.updatedAt : new Date().toISOString(),
   };
 }
@@ -141,6 +223,7 @@ export async function readReferencesIndex(projectRoot: string): Promise<Referenc
 export async function writeReferencesIndexUnsafe(projectRoot: string, index: ReferencesIndexFile): Promise<void> {
   const next: ReferencesIndexFile = {
     version: 1,
+    schemaVersion: 1,
     items: index.items,
     updatedAt: new Date().toISOString(),
   };
@@ -207,16 +290,52 @@ export async function findOrphanReferenceFiles(projectRoot: string, index?: Refe
   return orphans;
 }
 
+export async function toReferenceDocumentViewItem(
+  projectRoot: string,
+  item: ReferenceItemRecord | SharedReferenceRecord,
+): Promise<ReferenceDocumentViewItem> {
+  const relPosix = item.relativePath.replaceAll("\\", "/");
+  const fileCheck = await isSafeProjectFilePresent(projectRoot, relPosix);
+  const storageBucket: "research" | "docs" = relPosix.startsWith("00_前期研究/") ? "research" : "docs";
+  return {
+    id: item.id,
+    fileName: item.fileName,
+    title: item.title?.trim() || item.fileName,
+    relativePath: relPosix,
+    ...(item.sourceId ? { sourceId: item.sourceId } : {}),
+    mimeType: item.mimeType ?? item.mime ?? "application/octet-stream",
+    sizeBytes: item.sizeBytes ?? item.bytes ?? 0,
+    sha256: item.sha256,
+    sourceNote: item.sourceNote ?? "",
+    ...(item.sourcePlatform ? { sourcePlatform: item.sourcePlatform } : {}),
+    ...(item.sourceModel ? { sourceModel: item.sourceModel } : {}),
+    ...(item.sourcePrompt ? { sourcePrompt: item.sourcePrompt } : {}),
+    ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
+    ...(item.tags && item.tags.length > 0 ? { tags: item.tags } : {}),
+    ...(item.batchNote ? { batchNote: item.batchNote } : {}),
+    storageBucket,
+    missingOnDisk: !fileCheck.present,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  };
+}
+
 export async function listReferences(
   projectRoot: string,
   options: { filter?: ReferenceFilterTab } = {},
 ): Promise<{
   items: ReferenceViewItem[];
+  documents: ReferenceDocumentViewItem[];
   counts: Record<ReferenceFilterTab, number>;
   orphans: OrphanReferenceFile[];
 }> {
   const index = await readReferencesIndex(projectRoot);
-  const allViews = await Promise.all(index.items.map((item) => toReferenceViewItem(projectRoot, item)));
+  const visualRecords = index.items.filter((item) => !isDocumentReferenceRecord(item));
+  const documentRecords = index.items.filter((item) => isDocumentReferenceRecord(item));
+  const [allViews, documents] = await Promise.all([
+    Promise.all(visualRecords.map((item) => toReferenceViewItem(projectRoot, item))),
+    Promise.all(documentRecords.map((item) => toReferenceDocumentViewItem(projectRoot, item))),
+  ]);
   const counts: Record<ReferenceFilterTab, number> = {
     all: allViews.length,
     external: allViews.filter((item) => item.origin === "external").length,
@@ -233,10 +352,10 @@ export async function listReferences(
     return true;
   });
   const orphans = await findOrphanReferenceFiles(projectRoot, index);
-  return { items: filtered, counts, orphans };
+  return { items: filtered, documents, counts, orphans };
 }
 
-export interface ImportReferenceInput {
+export interface ImportReferenceInput extends ReferenceSourceMetadataPatch {
   sourceFilePath?: string;
   bytesBase64?: string;
   fileName?: string;
@@ -263,6 +382,16 @@ export async function importReferenceAsset(
   projectRoot: string,
   input: ImportReferenceInput,
 ): Promise<ImportReferenceResult> {
+  const validatedUrl = validateOptionalSourceUrl(input.sourceUrl);
+  if (!validatedUrl.ok) return validatedUrl;
+  const cleanTags = sanitizeTagsArray(input.tags);
+  const cleanTitle = input.title?.trim() || undefined;
+  const cleanPlatform = input.sourcePlatform?.trim() || undefined;
+  const cleanModel = input.sourceModel?.trim() || undefined;
+  const cleanPrompt = input.sourcePrompt?.trim() || undefined;
+  const cleanBatchNote = input.batchNote?.trim() || undefined;
+  const cleanUrl = validatedUrl.value && validatedUrl.value.length > 0 ? validatedUrl.value : undefined;
+
   let rawBytes: Buffer;
   let originalName = input.fileName?.trim() || "reference.png";
 
@@ -375,7 +504,7 @@ export async function importReferenceAsset(
       }
       throw error;
     }
-    const exactMatch = index.items.find((entry) => entry.sha256 === sha256);
+    const exactMatch = index.items.find((entry) => !isDocumentReferenceRecord(entry) && entry.sha256 === sha256);
     if (exactMatch !== undefined) {
       const check = await isSafeProjectFilePresent(projectRoot, exactMatch.relativePath);
       if (check.present) {
@@ -406,15 +535,25 @@ export async function importReferenceAsset(
       id: `ref_${randomUUID().slice(0, 12)}`,
       fileName: path.basename(originalName),
       relativePath,
+      kind: mediaKind,
       mediaKind,
       mime,
+      mimeType: mime,
       sha256,
       dHash,
       width,
       height,
       bytes: rawBytes.length,
+      sizeBytes: rawBytes.length,
       origin,
       sourceNote: input.sourceNote?.trim() ?? "",
+      ...(cleanTitle ? { title: cleanTitle } : {}),
+      ...(cleanPlatform ? { sourcePlatform: cleanPlatform } : {}),
+      ...(cleanModel ? { sourceModel: cleanModel } : {}),
+      ...(cleanPrompt ? { sourcePrompt: cleanPrompt } : {}),
+      ...(cleanUrl ? { sourceUrl: cleanUrl } : {}),
+      ...(cleanTags && cleanTags.length > 0 ? { tags: cleanTags } : {}),
+      ...(cleanBatchNote ? { batchNote: cleanBatchNote } : {}),
       ...(input.intent === undefined ? {} : { intent: input.intent }),
       ...(input.intent === "character" && input.characterSubtype !== undefined ? { characterSubtype: input.characterSubtype } : {}),
       ...(input.strength === undefined ? {} : { strength: input.strength }),
@@ -612,6 +751,76 @@ export async function registerExistingDraftInLibrary(
   });
 }
 
+export interface ImportReferenceDocumentsInput extends ReferenceSourceMetadataPatch {
+  filePaths: string[];
+}
+
+export type ImportReferenceDocumentsResult =
+  | {
+      ok: true;
+      imported: number;
+      deduplicated: number;
+      items: ReferenceDocumentViewItem[];
+      warnings: string[];
+    }
+  | { ok: false; code: string; message: string };
+
+/** 委托 CLI 共享模块收编外部参考文档（按 Step 0 开关分流至 00_前期研究/_资料库 或 assets/library/docs）。 */
+export async function importReferenceDocuments(
+  projectRoot: string,
+  input: ImportReferenceDocumentsInput,
+): Promise<ImportReferenceDocumentsResult> {
+  if (!Array.isArray(input.filePaths) || input.filePaths.length === 0) {
+    return { ok: false, code: "invalid-input", message: "请至少选择一个待导入的参考文档文件。" };
+  }
+  const validatedUrl = validateOptionalSourceUrl(input.sourceUrl);
+  if (!validatedUrl.ok) return validatedUrl;
+  const cleanTags = sanitizeTagsArray(input.tags);
+
+  return withProjectWriteLock(projectRoot, async () => {
+    // 沿用桌面端损坏索引守卫：损坏时备份并阻断写入，返回 409。
+    try {
+      await readReferencesIndex(projectRoot);
+    } catch (error: unknown) {
+      if (error instanceof CorruptReferencesIndexError) {
+        return { ok: false as const, code: error.code, message: error.message };
+      }
+      throw error;
+    }
+
+    try {
+      const res = await importProjectReference(projectRoot, {
+        sources: input.filePaths,
+        allowedKinds: ["document"],
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.sourceNote !== undefined ? { sourceNote: input.sourceNote } : {}),
+        ...(input.sourcePlatform !== undefined ? { sourcePlatform: input.sourcePlatform } : {}),
+        ...(input.sourceModel !== undefined ? { sourceModel: input.sourceModel } : {}),
+        ...(input.sourcePrompt !== undefined ? { sourcePrompt: input.sourcePrompt } : {}),
+        ...(validatedUrl.value ? { sourceUrl: validatedUrl.value } : {}),
+        ...(cleanTags && cleanTags.length > 0 ? { tags: cleanTags } : {}),
+        ...(input.batchNote !== undefined ? { batchNote: input.batchNote } : {}),
+      });
+      const items = await Promise.all(res.items.map((entry) => toReferenceDocumentViewItem(projectRoot, entry.record)));
+      return {
+        ok: true as const,
+        imported: res.importedCount,
+        deduplicated: res.deduplicatedCount,
+        items,
+        warnings: res.warnings,
+      };
+    } catch (error: unknown) {
+      const errCode = (error as { code?: unknown })?.code;
+      const code = typeof errCode === "string" && errCode.length > 0 ? errCode : "reference-doc-import-failed";
+      return {
+        ok: false as const,
+        code,
+        message: error instanceof Error ? error.message : "导入参考文档失败。",
+      };
+    }
+  });
+}
+
 export async function updateReferenceMetadata(
   projectRoot: string,
   referenceId: string,
@@ -621,8 +830,19 @@ export async function updateReferenceMetadata(
     strength?: ReferenceAdherenceStrength;
     sourceNote?: string;
     realisticFaceNotice?: boolean;
+    title?: string;
+    sourcePlatform?: string;
+    sourceModel?: string;
+    sourcePrompt?: string;
+    sourceUrl?: string;
+    tags?: string[];
+    batchNote?: string;
   },
 ): Promise<{ ok: true; item: ReferenceViewItem } | { ok: false; code: string; message: string }> {
+  const validatedUrl = validateOptionalSourceUrl(patch.sourceUrl);
+  if (!validatedUrl.ok) return validatedUrl;
+  const cleanTags = sanitizeTagsArray(patch.tags);
+
   return withProjectWriteLock(projectRoot, async () => {
     let index: ReferencesIndexFile;
     try {
@@ -635,7 +855,7 @@ export async function updateReferenceMetadata(
     }
     const targetIdx = index.items.findIndex((item) => item.id === referenceId);
     if (targetIdx < 0) {
-      return { ok: false as const, code: "reference-not-found", message: `未找到参考图记录：${referenceId}` };
+      return { ok: false as const, code: "reference-not-found", message: `未找到参考素材记录：${referenceId}` };
     }
     const curr = index.items[targetIdx]!;
     const updated: ReferenceItemRecord = {
@@ -643,16 +863,51 @@ export async function updateReferenceMetadata(
       ...(patch.intent !== undefined ? { intent: patch.intent } : {}),
       ...(patch.characterSubtype !== undefined ? { characterSubtype: patch.characterSubtype } : {}),
       ...(patch.strength !== undefined ? { strength: patch.strength } : {}),
-      ...(patch.sourceNote !== undefined ? { sourceNote: patch.sourceNote } : {}),
+      ...(patch.sourceNote !== undefined ? { sourceNote: patch.sourceNote.trim() } : {}),
       ...(patch.realisticFaceNotice !== undefined ? { realisticFaceNotice: patch.realisticFaceNotice } : {}),
       updatedAt: new Date().toISOString(),
     };
+
+    const setOrClearOptionalString = (
+      key: "title" | "sourcePlatform" | "sourceModel" | "sourcePrompt" | "batchNote",
+      raw: string | undefined,
+    ) => {
+      if (raw === undefined) return;
+      const trimmed = raw.trim();
+      if (trimmed.length === 0) {
+        delete updated[key];
+      } else {
+        updated[key] = trimmed;
+      }
+    };
+
+    setOrClearOptionalString("title", patch.title);
+    setOrClearOptionalString("sourcePlatform", patch.sourcePlatform);
+    setOrClearOptionalString("sourceModel", patch.sourceModel);
+    setOrClearOptionalString("sourcePrompt", patch.sourcePrompt);
+    setOrClearOptionalString("batchNote", patch.batchNote);
+
+    if (validatedUrl.value !== undefined) {
+      if (validatedUrl.value.length === 0) {
+        delete updated.sourceUrl;
+      } else {
+        updated.sourceUrl = validatedUrl.value;
+      }
+    }
+    if (cleanTags !== undefined) {
+      if (cleanTags.length === 0) {
+        delete updated.tags;
+      } else {
+        updated.tags = cleanTags;
+      }
+    }
+
     if (updated.intent !== "character") {
       delete updated.characterSubtype;
     }
     const nextItems = index.items.slice();
     nextItems[targetIdx] = updated;
-    await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: updated.updatedAt });
+    await writeReferencesIndexUnsafe(projectRoot, { version: 1, schemaVersion: 1, items: nextItems, updatedAt: updated.updatedAt });
     return { ok: true as const, item: await toReferenceViewItem(projectRoot, updated) };
   });
 }
@@ -719,7 +974,7 @@ export async function cleanOrphanReferences(
     if (options.includeUnreferencedItems) {
       const kept: ReferenceItemRecord[] = [];
       for (const item of index.items) {
-        if (item.usages.length === 0) {
+        if (!isDocumentReferenceRecord(item) && item.usages.length === 0) {
           const rel = item.relativePath.replaceAll("\\", "/");
           targetsByKey.set(normalizePathKey(rel), rel);
         } else {

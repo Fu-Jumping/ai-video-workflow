@@ -41,6 +41,7 @@ import {
   CorruptReferencesIndexError,
   cleanOrphanReferences,
   importReferenceAsset,
+  importReferenceDocuments,
   listReferences,
   promoteAttachmentToLibrary,
   readReferenceImageDataUrl,
@@ -364,6 +365,7 @@ const EXACT_GENERATION_METHODS: Readonly<Record<string, readonly string[]>> = {
   "/api/project/setting-media/adopt": ["POST"],
   "/api/project/references": ["GET", "HEAD"],
   "/api/project/references/import": ["POST"],
+  "/api/project/references/import-doc": ["POST"],
   "/api/project/references/promote": ["POST"],
   "/api/project/references/relink-batch": ["POST"],
   "/api/project/references/clean-orphans": ["POST"],
@@ -2044,7 +2046,15 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
         bytesBase64: z.string().min(1).max(MAX_BASE64_IMAGE_CHARS).optional(),
         fileName: z.string().min(1).max(260).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "文件名包含非法控制字符").optional(),
         origin: z.enum(["external", "freeform_gen", "promoted_candidate"]).optional(),
-        sourceNote: z.string().max(500).optional(),
+        allowVideo: z.boolean().optional(),
+        title: z.string().max(200).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "标题包含非法控制字符").optional(),
+        sourceNote: z.string().max(2000).refine((v) => !v.includes("\0"), "来源说明包含非法字符").optional(),
+        sourcePlatform: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源平台包含非法控制字符").optional(),
+        sourceModel: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源模型包含非法控制字符").optional(),
+        sourcePrompt: z.string().max(4000).refine((v) => !v.includes("\0"), "来源提示词包含非法字符").optional(),
+        sourceUrl: z.string().max(1000).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源网址包含非法控制字符").optional(),
+        tags: z.array(z.string().max(60).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "标签包含非法控制字符")).max(30).optional(),
+        batchNote: z.string().max(500).refine((v) => !v.includes("\0"), "批次备注包含非法字符").optional(),
         intent: z.enum(INTENT_ENUM).optional(),
         characterSubtype: z.enum(SUBTYPE_ENUM).optional(),
         strength: z.enum(STRENGTH_ENUM).optional(),
@@ -2058,6 +2068,55 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     }
     const resObj = await importReferenceAsset(source.snapshot.projectRoot, parsed.data);
     writeReferenceOutcome(res, resObj);
+    return true;
+  }
+
+  if (pathname === "/api/project/references/import-doc") {
+    const source = session.dataSource;
+    if (source === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    if (session.writeMode === "readonly") {
+      writeReadonlyBlocked(res);
+      return true;
+    }
+    const read = await readParsedJsonBody(req, res);
+    if (!read.ok) return true;
+    const schema = z
+      .object({
+        filePaths: z
+          .array(z.string().min(1).max(600).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "文件路径包含非法控制字符"))
+          .min(1)
+          .max(100),
+        title: z.string().max(200).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "标题包含非法控制字符").optional(),
+        sourceNote: z.string().max(2000).refine((v) => !v.includes("\0"), "来源说明包含非法字符").optional(),
+        sourcePlatform: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源平台包含非法控制字符").optional(),
+        sourceModel: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源模型包含非法控制字符").optional(),
+        sourcePrompt: z.string().max(4000).refine((v) => !v.includes("\0"), "来源提示词包含非法字符").optional(),
+        sourceUrl: z.string().max(1000).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源网址包含非法控制字符").optional(),
+        tags: z.array(z.string().max(60).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "标签包含非法控制字符")).max(30).optional(),
+        batchNote: z.string().max(500).refine((v) => !v.includes("\0"), "批次备注包含非法字符").optional(),
+      })
+      .strict();
+    const parsed = schema.safeParse(read.body);
+    if (!parsed.success) {
+      writeInvalidInput(res, "导入参考文档入参不合法。");
+      return true;
+    }
+    const resObj = await importReferenceDocuments(source.snapshot.projectRoot, parsed.data);
+    writeReferenceOutcome(
+      res,
+      resObj,
+      resObj.ok
+        ? {
+            imported: resObj.imported,
+            deduplicated: resObj.deduplicated,
+            items: resObj.items,
+            warnings: resObj.warnings,
+          }
+        : undefined,
+    );
     return true;
   }
 
@@ -2179,7 +2238,14 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
           intent: z.enum(INTENT_ENUM).optional(),
           characterSubtype: z.enum(SUBTYPE_ENUM).optional(),
           strength: z.enum(STRENGTH_ENUM).optional(),
-          sourceNote: z.string().max(500).optional(),
+          title: z.string().max(200).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "标题包含非法控制字符").optional(),
+          sourceNote: z.string().max(2000).refine((v) => !v.includes("\0"), "来源说明包含非法字符").optional(),
+          sourcePlatform: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源平台包含非法控制字符").optional(),
+          sourceModel: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源模型包含非法控制字符").optional(),
+          sourcePrompt: z.string().max(4000).refine((v) => !v.includes("\0"), "来源提示词包含非法字符").optional(),
+          sourceUrl: z.string().max(1000).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源网址包含非法控制字符").optional(),
+          tags: z.array(z.string().max(60).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "标签包含非法控制字符")).max(30).optional(),
+          batchNote: z.string().max(500).refine((v) => !v.includes("\0"), "批次备注包含非法字符").optional(),
           realisticFaceNotice: z.boolean().optional(),
         })
         .strict()

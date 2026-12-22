@@ -62,6 +62,14 @@ import {
   renderResearchInboxSummary,
   renderResearchIngestSummary
 } from "./lib/research.js";
+import {
+  importProjectReference,
+  listProjectReferences,
+  normalizeReferenceTags,
+  renderRefIngestSummary,
+  renderRefListSummary,
+  type SharedReferenceKind
+} from "./lib/references-library.js";
 import { syncProject } from "./lib/sync.js";
 import { verifyProject } from "./lib/verify.js";
 import { assertCanInitializeProject, assertExistingDirectory } from "./lib/project-root.js";
@@ -829,6 +837,10 @@ research
   .option("--runtime <runtime>", "auto, toolbox, or ide-inbox", "auto")
   .option("--with-comments", "Create an anonymized comment sample card", false)
   .option("--comment-limit <n>", "Maximum comment sample count", "10")
+  .option("--title <text>", "Optional display title for the source card and index")
+  .option("--note <text>", "Optional source note or creative usage note")
+  .option("--url <url>", "Optional http/https reference URL associated with this source")
+  .option("--tags <a,b>", "Optional comma-separated tags")
   .option("--dry-run", "Print planned research archive writes without creating files", false)
   .option("--json", "Output research ingest result as JSON", false)
   .action((options, command) => runCliAction(async () => {
@@ -838,6 +850,7 @@ research
     const commentLimit = parsePositiveInteger(options.commentLimit, "comment-limit", 10);
     const projectRoot = path.resolve(options.project);
     const dryRun = options.dryRun === true;
+    const tags = normalizeReferenceTags(options.tags);
     const runIngest = () =>
       ingestResearchSource({
         projectRoot,
@@ -846,7 +859,11 @@ research
         runtime,
         withComments: options.withComments === true,
         commentLimit,
-        dryRun
+        dryRun,
+        ...(options.title ? { title: options.title } : {}),
+        ...(options.note ? { note: options.note } : {}),
+        ...(options.url ? { url: options.url } : {}),
+        ...(tags ? { tags } : {})
       });
     const result = dryRun
       ? await runIngest()
@@ -881,6 +898,71 @@ research
       return;
     }
     console.log(renderResearchInboxSummary(result));
+  }, cliActionOptions(command)));
+
+const SUPPORTED_REF_LIST_KINDS: readonly ("all" | SharedReferenceKind)[] = ["all", "image", "video", "document"];
+
+const refCommand = program
+  .command("ref")
+  .description("收编外部参考图片、视频与文档并跨端同步至 .avw/references.json");
+
+refCommand
+  .command("ingest")
+  .description("将外部参考图片、视频或文档一键复制收编进项目并登记至 .avw/references.json")
+  .argument("<source>", "待收编的本地文件或单层目录路径")
+  .option("--project <dir>", "项目根目录（默认当前工作目录）", ".")
+  .option("--title <text>", "参考素材或文档标题")
+  .option("--note <text>", "来源说明或使用备注")
+  .option("--platform <text>", "来源平台（如 Midjourney / 即梦 / 网页等）")
+  .option("--model <text>", "来源模型名称")
+  .option("--prompt <text>", "生成该参考素材时使用的提示词")
+  .option("--url <url>", "来源网址（仅允许 http/https）")
+  .option("--tags <a,b>", "逗号分隔标签")
+  .option("--batch-note <text>", "批次备注")
+  .option("--json", "以 JSON 格式输出结果", false)
+  .action((source, options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
+    const projectRoot = path.resolve(options.project ?? ".");
+    const tags = normalizeReferenceTags(options.tags);
+    const result = await importProjectReference(projectRoot, {
+      source,
+      ...(options.title ? { title: options.title } : {}),
+      ...(options.note ? { sourceNote: options.note } : {}),
+      ...(options.platform ? { sourcePlatform: options.platform } : {}),
+      ...(options.model ? { sourceModel: options.model } : {}),
+      ...(options.prompt ? { sourcePrompt: options.prompt } : {}),
+      ...(options.url ? { sourceUrl: options.url } : {}),
+      ...(tags ? { tags } : {}),
+      ...(options.batchNote ? { batchNote: options.batchNote } : {})
+    });
+    if (jsonMode) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    console.log(renderRefIngestSummary(result));
+  }, cliActionOptions(command)));
+
+refCommand
+  .command("list")
+  .description("只读列出项目 .avw/references.json 中已收编的参考素材与参考文档")
+  .option("--project <dir>", "项目根目录（默认当前工作目录）", ".")
+  .option("--kind <kind>", "筛选类型：all | image | video | document", "all")
+  .option("--json", "以 JSON 格式输出结果", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
+    const rawKind = String(options.kind ?? "all").trim();
+    if (!(SUPPORTED_REF_LIST_KINDS as readonly string[]).includes(rawKind)) {
+      throw new CliUserError(`Invalid kind: ${rawKind}. Expected one of: ${SUPPORTED_REF_LIST_KINDS.join(", ")}.`);
+    }
+    const projectRoot = path.resolve(options.project ?? ".");
+    const result = await listProjectReferences(projectRoot, {
+      kind: rawKind as "all" | SharedReferenceKind
+    });
+    if (jsonMode) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    console.log(renderRefListSummary(result));
   }, cliActionOptions(command)));
 
 program

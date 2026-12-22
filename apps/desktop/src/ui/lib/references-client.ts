@@ -14,6 +14,7 @@ import type { TaskView } from "../../service/tasks/types.js";
 import type {
   CharacterReferenceSubtype,
   ReferenceAdherenceStrength,
+  ReferenceDocumentViewItem,
   ReferenceFilterTab,
   ReferenceIntentTag,
   ReferenceViewItem,
@@ -39,6 +40,7 @@ export type {
   CharacterReferenceSubtype,
   OrphanReferenceFile,
   ReferenceAdherenceStrength,
+  ReferenceDocumentViewItem,
   ReferenceFilterTab,
   ReferenceIntentTag,
   ReferenceViewItem,
@@ -95,6 +97,7 @@ async function callApi<T>(method: "GET" | "POST" | "PUT", path: string, body?: u
 export const referencesClient = {
   list(filter: ReferenceFilterTab = "all"): Promise<{
     items: ReferenceViewItem[];
+    documents?: ReferenceDocumentViewItem[];
     counts: Record<ReferenceFilterTab, number>;
     orphans: OrphanReferenceFile[];
   }> {
@@ -106,13 +109,40 @@ export const referencesClient = {
     bytesBase64?: string;
     fileName?: string;
     origin?: "external" | "freeform_gen" | "promoted_candidate";
+    allowVideo?: boolean;
+    title?: string;
     sourceNote?: string;
+    sourcePlatform?: string;
+    sourceModel?: string;
+    sourcePrompt?: string;
+    sourceUrl?: string;
+    tags?: string[];
+    batchNote?: string;
     intent?: ReferenceIntentTag;
     characterSubtype?: CharacterReferenceSubtype;
     strength?: ReferenceAdherenceStrength;
     realisticFaceNotice?: boolean;
   }): Promise<{ deduplicated: boolean; item: ReferenceViewItem; similarHits: Array<{ id: string; fileName: string; distance: number }> }> {
     return callApi("POST", "/api/project/references/import", input);
+  },
+
+  importDoc(input: {
+    filePaths: string[];
+    title?: string;
+    sourceNote?: string;
+    sourcePlatform?: string;
+    sourceModel?: string;
+    sourcePrompt?: string;
+    sourceUrl?: string;
+    tags?: string[];
+    batchNote?: string;
+  }): Promise<{
+    imported: number;
+    deduplicated: number;
+    items: ReferenceDocumentViewItem[];
+    warnings: string[];
+  }> {
+    return callApi("POST", "/api/project/references/import-doc", input);
   },
 
   promoteAttachment(input: {
@@ -147,7 +177,14 @@ export const referencesClient = {
       intent?: ReferenceIntentTag;
       characterSubtype?: CharacterReferenceSubtype;
       strength?: ReferenceAdherenceStrength;
+      title?: string;
       sourceNote?: string;
+      sourcePlatform?: string;
+      sourceModel?: string;
+      sourcePrompt?: string;
+      sourceUrl?: string;
+      tags?: string[];
+      batchNote?: string;
       realisticFaceNotice?: boolean;
     },
   ): Promise<ReferenceViewItem> {

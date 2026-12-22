@@ -1,7 +1,9 @@
 // 项目内参考素材库、意图标签、版本快照锁与双视角投影类型（modelView vs creatorView）。
 export type ReferenceOrigin = "external" | "freeform_gen" | "promoted_candidate";
 
-export type ReferenceMediaKind = "image" | "video";
+export type ReferenceKind = "image" | "video" | "document";
+
+export type ReferenceMediaKind = ReferenceKind;
 
 export type ReferenceIntentTag =
   | "character"
@@ -43,20 +45,37 @@ export interface ReferenceUsageBinding {
   boundAt: string;
 }
 
-export interface ReferenceItemRecord {
+export interface ReferenceSourceMetadataPatch {
+  title?: string;
+  sourceNote?: string;
+  sourcePlatform?: string;
+  sourceModel?: string;
+  sourcePrompt?: string;
+  sourceUrl?: string;
+  tags?: string[];
+  batchNote?: string;
+}
+
+export interface ReferenceItemRecord extends ReferenceSourceMetadataPatch {
   id: string;
   fileName: string;
-  /** 相对于项目根的 POSIX 路径（如 assets/library/references/... 或 assets/library/drafts/...）。 */
+  /** 相对于项目根的 POSIX 路径（如 assets/library/references/... 或 assets/library/docs/...）。 */
   relativePath: string;
+  /** 跨端统一分类字段；老条目缺失时按 mediaKind / mime 推导。 */
+  kind?: ReferenceKind;
   mediaKind: ReferenceMediaKind;
   mime: string;
+  mimeType?: string;
   sha256: string;
   dHash: string;
   width: number;
   height: number;
   bytes: number;
+  sizeBytes?: number;
   origin: ReferenceOrigin;
   sourceNote: string;
+  /** 收编文档/研究资料编号（如 SRC-0001 / DOC-0001）。 */
+  sourceId?: string;
   intent?: ReferenceIntentTag;
   characterSubtype?: CharacterReferenceSubtype;
   strength?: ReferenceAdherenceStrength;
@@ -69,6 +88,7 @@ export interface ReferenceItemRecord {
 
 export interface ReferencesIndexFile {
   version: 1;
+  schemaVersion?: 1;
   items: ReferenceItemRecord[];
   updatedAt: string;
 }
@@ -85,6 +105,32 @@ export interface ReferenceViewItem extends ReferenceItemRecord {
     noticeText?: string;
   };
   modelView: string;
+}
+
+export interface ReferenceDocumentViewItem {
+  id: string;
+  fileName: string;
+  title: string;
+  relativePath: string;
+  sourceId?: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  sourceNote: string;
+  sourcePlatform?: string;
+  sourceModel?: string;
+  sourcePrompt?: string;
+  sourceUrl?: string;
+  tags?: string[];
+  batchNote?: string;
+  storageBucket: "research" | "docs";
+  missingOnDisk: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function isDocumentReferenceRecord(item: Partial<ReferenceItemRecord>): boolean {
+  return item.kind === "document" || item.mediaKind === "document";
 }
 
 const ORIGIN_LABELS: Record<ReferenceOrigin, string> = {
@@ -132,8 +178,9 @@ export function buildReferenceCreatorView(item: ReferenceItemRecord, missingOnDi
   const noticeParts: string[] = [];
   if (missingOnDisk) noticeParts.push("原图在磁盘缺失，请使用重连原图恢复");
   if (item.realisticFaceNotice) noticeParts.push("提示：包含写实人脸特征，部分模型生成可能触发平台实人审核提醒");
+  const displayTitle = item.title?.trim() || item.fileName;
   return {
-    title: item.fileName,
+    title: displayTitle,
     originLabel: ORIGIN_LABELS[item.origin],
     intentLabel,
     strengthLabel,
@@ -145,13 +192,16 @@ export function buildReferenceCreatorView(item: ReferenceItemRecord, missingOnDi
 export function buildReferenceModelView(item: ReferenceItemRecord): string {
   const metaSummary = [
     `id=${item.id}`,
-    `kind=${item.mediaKind}`,
+    `kind=${item.kind ?? item.mediaKind}`,
     `size=${item.width}x${item.height}`,
     `intent=${item.intent ?? "unspecified"}`,
     ...(item.characterSubtype ? [`subtype=${item.characterSubtype}`] : []),
     `strength=${item.strength ?? "balanced"}`,
     `sha256=${item.sha256.slice(0, 12)}`,
     `name=${item.fileName}`,
+    ...(item.title ? [`title=${item.title}`] : []),
+    ...(item.sourcePlatform ? [`platform=${item.sourcePlatform}`] : []),
+    ...(item.sourceModel ? [`model=${item.sourceModel}`] : []),
     ...(item.sourceNote ? [`note=${item.sourceNote}`] : []),
   ].join("; ");
   return formatUntrustedModelContent(metaSummary);

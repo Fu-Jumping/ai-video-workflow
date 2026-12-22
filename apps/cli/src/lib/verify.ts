@@ -284,12 +284,23 @@ function stripFencedCodeBlocks(content: string): string {
   return kept.join("\n");
 }
 
+function isIngestedReferenceRawPath(relPath: string): boolean {
+  const normalized = normalizeProjectRelPath(relPath);
+  return (
+    /^assets\/library\/docs\/[^/]+\/raw\//iu.test(normalized)
+    || /^00_前期研究\/_资料库\/[^/]+\/raw\//u.test(normalized)
+  );
+}
+
 async function verifyRelativeMarkdownLinks(projectRoot: string, issues: VerificationIssue[]): Promise<void> {
   if (!(await fs.pathExists(projectRoot))) {
     return;
   }
   const files = await listMarkdownFiles(projectRoot);
   for (const relPath of files) {
+    if (isIngestedReferenceRawPath(relPath)) {
+      continue;
+    }
     const content = await fs.readFile(path.join(projectRoot, relPath), "utf8");
     const withoutFences =
       normalizeProjectRelPath(relPath) === REVISION_ANNOTATION_REL_PATH
@@ -335,6 +346,9 @@ async function verifyRelativeMarkdownLinkTargets(projectRoot: string, issues: Ve
   const stepByDir = stepDirNamesByNumber();
   const files = await listMarkdownFiles(projectRoot);
   for (const relPath of files) {
+    if (isIngestedReferenceRawPath(relPath)) {
+      continue;
+    }
     const fullPath = path.join(projectRoot, relPath);
     const content = await fs.readFile(fullPath, "utf8");
     const searchableContent = stripFencedCodeBlocks(content).replace(inlineCodePattern, "");
@@ -502,7 +516,7 @@ async function verifyResearchSensitiveAuthMaterial(projectRoot: string, issues: 
   const jsonFiles = await listProjectTextFiles(projectRoot, [".json"]);
   for (const relPath of [...files, ...jsonFiles]) {
     const normalized = relPath.replace(/\\/g, "/");
-    if (ignoredResearchArchiveDirs.some((dir) => normalized.includes(dir))) {
+    if (isIngestedReferenceRawPath(normalized) || ignoredResearchArchiveDirs.some((dir) => normalized.includes(dir))) {
       continue;
     }
     const content = await fs.readFile(path.join(projectRoot, relPath), "utf8");

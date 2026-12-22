@@ -95,6 +95,9 @@ export async function relinkSingleReference(
     const idx = index.items.findIndex((it) => it.id === input.referenceId);
     if (idx < 0) return { ok: false as const, code: "reference-not-found", message: `未找到参考图记录：${input.referenceId}` };
     const curr = index.items[idx]!;
+    if (curr.kind === "document" || curr.mediaKind === "document") {
+      return { ok: false as const, code: "relink-unsupported-media", message: "参考文档请使用导入参考文档重新收编，不支持图片重连。" };
+    }
 
     let mediaKind: "png" | "jpeg" | "webp" | "mp4";
     let sha256: string;
@@ -266,6 +269,7 @@ export async function relinkMissingReferencesFromFolder(
 
     for (let i = 0; i < nextItems.length; i += 1) {
       const item = nextItems[i]!;
+      if (item.kind === "document" || item.mediaKind === "document") continue;
       const present = await isSafeProjectFilePresent(projectRoot, item.relativePath);
       if (present.present) continue;
 

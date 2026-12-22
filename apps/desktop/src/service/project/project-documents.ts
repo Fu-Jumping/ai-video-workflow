@@ -93,7 +93,7 @@ export function documentCandidates(snapshot: ProjectSnapshot, step: ProjectStepI
  * 「其他材料」的受控发现：只扫描项目内普通目录的 Markdown，沿用正式文档的全部读取门禁。
  * 过程目录、隐藏目录、正式步骤目录、内容树与软链都不进入；深度与数量设上限，避免大项目无界遍历。
  */
-const MATERIAL_SKIP = /^(?:\.|\.avw$|00_|01_|02_|03_|04_|05_|06_|07_|内容|已迁移|备份|backups?|logs?|versions?|工作记录|素材记录|outputs?|node_modules|_views|\.git$|dist$|tmp$|temp$)/iu;
+const MATERIAL_SKIP = /^(?:\.|\.avw$|00_|01_|02_|03_|04_|05_|06_|07_|内容|已迁移|备份|backups?|logs?|versions?|工作记录|素材记录|outputs?|assets$|node_modules|_views|\.git$|dist$|tmp$|temp$)/iu;
 
 /** 智能体协作镜像与入口说明不是创作材料，不进入「其他材料」候选。 */
 function isAgentWorkspaceEntry(name: string, isDirectory: boolean): boolean {

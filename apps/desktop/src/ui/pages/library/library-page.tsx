@@ -5,7 +5,7 @@
 // - 局部裁切、设为定妆（0 额度）、指派关键帧/镜头；
 // - 项目内自由创作台（生图 + 无声生视频，65 模型目录 + 切换降级拦截 + 有序槽位重排联动占位符）。
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowRight, FolderInput, FolderOpen, FolderSearch, Images, Trash2, Upload } from "lucide-react";
+import { ArrowRight, Copy, FileText, FolderInput, FolderOpen, FolderSearch, Images, Pencil, Trash2, Upload } from "lucide-react";
 import { GenerationExtensionSlot } from "../../components/extensions/generation-extension-slot.js";
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { SurfaceHeader, Zone } from "../../components/surface.js";
@@ -20,6 +20,7 @@ import { step2SettingsClient } from "../../lib/step2-settings-client.js";
 import {
   referencesClient,
   type OrphanReferenceFile,
+  type ReferenceDocumentViewItem,
   type ReferenceFilterTab,
   type ReferenceViewItem,
 } from "../../lib/references-client.js";
@@ -57,6 +58,36 @@ interface ShotSelectOption {
   shotId: string;
   label: string;
 }
+
+interface MetaEditTarget {
+  id: string;
+  displayName: string;
+  title: string;
+  sourceNote: string;
+  sourcePlatform: string;
+  sourceModel: string;
+  sourcePrompt: string;
+  sourceUrl: string;
+  tagsText: string;
+}
+
+const REFERENCE_DOC_EXTENSIONS = [
+  "md",
+  "txt",
+  "pdf",
+  "docx",
+  "doc",
+  "xlsx",
+  "xls",
+  "pptx",
+  "ppt",
+  "csv",
+  "json",
+  "rtf",
+  "html",
+  "htm",
+  "epub",
+];
 
 function mapCategoryToSettingKind(category: string): SettingKind {
   if (category === "scene") return "scene-foundation";
@@ -106,6 +137,7 @@ export function LibraryPage() {
   filterRef.current = filter;
   const pendingFilterResetRef = useRef(false);
   const [items, setItems] = useState<ReferenceViewItem[]>([]);
+  const [documents, setDocuments] = useState<ReferenceDocumentViewItem[]>([]);
   const [counts, setCounts] = useState<Record<ReferenceFilterTab, number>>(EMPTY_COUNTS);
   const [orphans, setOrphans] = useState<OrphanReferenceFile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -116,6 +148,7 @@ export function LibraryPage() {
   // 弹窗/抽屉子态
   const [cropTarget, setCropTarget] = useState<ReferenceViewItem | null>(null);
   const [lightbox, setLightbox] = useState<{ title: string; items: LightboxImageItem[] } | null>(null);
+  const [metaEditTarget, setMetaEditTarget] = useState<MetaEditTarget | null>(null);
   const [cleanDialogOpen, setCleanDialogOpen] = useState(false);
   const [relinkFolderOpen, setRelinkFolderOpen] = useState(false);
   const [relinkFolderPath, setRelinkFolderPath] = useState("");
@@ -156,6 +189,7 @@ export function LibraryPage() {
       const res = await referencesClient.list(tab);
       if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
       setItems(res.items);
+      setDocuments(Array.isArray(res.documents) ? res.documents : []);
       setCounts(res.counts);
       setOrphans(res.orphans);
     } catch (err: unknown) {
@@ -175,6 +209,7 @@ export function LibraryPage() {
     actionLockRef.current = false;
     missingPollCountsRef.current.clear();
     setItems([]);
+    setDocuments([]);
     setCounts(EMPTY_COUNTS);
     setOrphans([]);
     setRelinkFolderPath("");
@@ -191,6 +226,7 @@ export function LibraryPage() {
     setAssignTarget(null);
     setCropTarget(null);
     setLightbox(null);
+    setMetaEditTarget(null);
     setRelinkFolderOpen(false);
     setIngestBarOpen(false);
     setBusyAction(false);
@@ -211,6 +247,7 @@ export function LibraryPage() {
     if (projectRoot === null) {
       loadSeqRef.current += 1;
       setItems([]);
+      setDocuments([]);
       setCounts(EMPTY_COUNTS);
       setOrphans([]);
       setLoading(false);
@@ -662,7 +699,112 @@ export function LibraryPage() {
     }
   };
 
-  const hasPrimaryOverride = cleanDialogOpen || assignTarget !== null || cropTarget !== null || lightbox !== null;
+  const openMetaEditor = (
+    target: Pick<
+      ReferenceViewItem | ReferenceDocumentViewItem,
+      "id" | "fileName" | "title" | "sourceNote" | "sourcePlatform" | "sourceModel" | "sourcePrompt" | "sourceUrl" | "tags"
+    >,
+  ): void => {
+    setDialogError(null);
+    setMetaEditTarget({
+      id: target.id,
+      displayName: target.title?.trim() || target.fileName,
+      title: target.title ?? "",
+      sourceNote: target.sourceNote ?? "",
+      sourcePlatform: target.sourcePlatform ?? "",
+      sourceModel: target.sourceModel ?? "",
+      sourcePrompt: target.sourcePrompt ?? "",
+      sourceUrl: target.sourceUrl ?? "",
+      tagsText: Array.isArray(target.tags) ? target.tags.join(", ") : "",
+    });
+  };
+
+  const handleSaveMeta = async (): Promise<void> => {
+    if (isReadOnly || !metaEditTarget || actionLockRef.current) return;
+    const startedRoot = rootRef.current;
+    actionLockRef.current = true;
+    setBusyAction(true);
+    setDialogError(null);
+    try {
+      const tags = metaEditTarget.tagsText
+        .split(/[,，]/u)
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0);
+      await referencesClient.updateMeta(metaEditTarget.id, {
+        title: metaEditTarget.title.trim(),
+        sourceNote: metaEditTarget.sourceNote.trim(),
+        sourcePlatform: metaEditTarget.sourcePlatform.trim(),
+        sourceModel: metaEditTarget.sourceModel.trim(),
+        sourcePrompt: metaEditTarget.sourcePrompt.trim(),
+        sourceUrl: metaEditTarget.sourceUrl.trim(),
+        tags,
+      });
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setMetaEditTarget(null);
+      setDialogError(null);
+      setNotice("已保存来源信息");
+      await loadLibrary(filterRef.current);
+    } catch (err: unknown) {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setDialogError(err instanceof Error ? err.message : "保存来源信息失败。");
+    } finally {
+      if (mountedRef.current && rootRef.current === startedRoot) {
+        actionLockRef.current = false;
+        setBusyAction(false);
+      }
+    }
+  };
+
+  const handleImportDocuments = async (): Promise<void> => {
+    if (isReadOnly || actionLockRef.current) return;
+    const bridge = getDesktopBridge();
+    if (typeof bridge.selectFiles !== "function") {
+      setError("当前窗口不支持本地文件选择");
+      return;
+    }
+    const startedRoot = rootRef.current;
+    actionLockRef.current = true;
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const picked = await bridge.selectFiles({
+        filters: [{ name: "参考文档", extensions: REFERENCE_DOC_EXTENSIONS }],
+      });
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      if (!picked || picked.length === 0) return;
+      const res = await referencesClient.importDoc({ filePaths: picked });
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      await loadLibrary(filterRef.current);
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      const warnSuffix = res.warnings.length > 0 ? `（${res.warnings[0]}）` : "";
+      setNotice(
+        `已收编 ${res.imported} 份文档${res.deduplicated > 0 ? `，重复复用 ${res.deduplicated} 份` : ""}${warnSuffix}`,
+      );
+    } catch (err: unknown) {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setError(err instanceof Error ? err.message : "导入参考文档失败");
+    } finally {
+      if (mountedRef.current && rootRef.current === startedRoot) {
+        actionLockRef.current = false;
+        setBusyAction(false);
+      }
+    }
+  };
+
+  const handleCopyRelativePath = async (relativePath: string): Promise<void> => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(relativePath);
+      }
+      setNotice("已复制相对路径");
+    } catch {
+      setError("复制相对路径失败");
+    }
+  };
+
+  const hasPrimaryOverride =
+    cleanDialogOpen || assignTarget !== null || cropTarget !== null || lightbox !== null || metaEditTarget !== null;
 
   return (
     <div
@@ -1016,12 +1158,32 @@ export function LibraryPage() {
                               .filter(Boolean)
                               .join(" · ")}
                           </p>
+                          {item.sourcePlatform || item.sourceModel || item.sourceNote ? (
+                            <p
+                              data-testid={`reference-source-meta-${item.id}`}
+                              className="truncate text-[11px] text-[var(--wb-ink-2)]"
+                            >
+                              {[item.sourcePlatform, item.sourceModel, item.sourceNote].filter(Boolean).join(" · ")}
+                            </p>
+                          ) : null}
                           {item.creatorView.noticeText ? (
                             <p className="text-[11px] text-[var(--wb-warn)]">{item.creatorView.noticeText}</p>
                           ) : null}
                         </div>
 
                         <div className="flex flex-wrap justify-end gap-1">
+                          <button
+                            type="button"
+                            data-testid={`reference-meta-btn-${item.id}`}
+                            disabled={busyAction}
+                            title="来源信息"
+                            aria-label={`编辑来源 ${item.fileName}`}
+                            onClick={() => openMetaEditor(item)}
+                            className="wb-btn-chip"
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden />
+                            <span>来源</span>
+                          </button>
                           {item.mediaKind === "image" && !item.missingOnDisk ? (
                             <>
                               <button
@@ -1055,9 +1217,227 @@ export function LibraryPage() {
                 </div>
               )}
             </Zone>
+
+            <div data-testid="library-docs-zone">
+              <Zone
+                title="参考文档"
+                aside={
+                  <button
+                    type="button"
+                    data-testid="library-import-doc"
+                    disabled={isReadOnly || busyAction}
+                    title="导入参考文档"
+                    aria-label="导入参考文档"
+                    onClick={() => void handleImportDocuments()}
+                    className="wb-btn-chip"
+                  >
+                    <FileText className="h-3.5 w-3.5" aria-hidden />
+                    <span>导入参考文档</span>
+                  </button>
+                }
+              >
+                {documents.length === 0 ? (
+                  <div className="rounded-[var(--radius-control)] border border-dashed border-[var(--wb-hairline-strong)] bg-[var(--wb-panel-2)] p-4 text-center text-[12px] text-[var(--wb-ink-2)]">
+                    暂无参考文档
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2" data-testid="reference-docs-list">
+                    {documents.map((doc) => (
+                      <article
+                        key={doc.id}
+                        data-testid={`reference-doc-${doc.id}`}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--wb-hairline)] bg-[var(--wb-panel-2)] px-3 py-2 text-[12px]"
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            {doc.sourceId ? (
+                              <span className="rounded border border-[var(--wb-hairline-strong)] bg-[var(--wb-panel)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--wb-ink-2)]">
+                                {doc.sourceId}
+                              </span>
+                            ) : null}
+                            <span className="truncate font-medium text-[var(--wb-ink)]">{doc.title || doc.fileName}</span>
+                            {doc.missingOnDisk ? (
+                              <span className="text-[11px] text-[var(--wb-warn)]">原件缺失</span>
+                            ) : null}
+                          </div>
+                          <p className="truncate font-mono text-[11px] text-[var(--wb-ink-3)]">{doc.relativePath}</p>
+                          {doc.sourceNote || doc.sourcePlatform ? (
+                            <p className="truncate text-[11px] text-[var(--wb-ink-2)]">
+                              {[doc.sourcePlatform, doc.sourceNote].filter(Boolean).join(" · ")}
+                            </p>
+                          ) : null}
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid={`reference-doc-copy-${doc.id}`}
+                            aria-label={`复制路径 ${doc.title || doc.fileName}`}
+                            title="复制相对路径"
+                            onClick={() => void handleCopyRelativePath(doc.relativePath)}
+                            className="wb-btn-chip"
+                          >
+                            <Copy className="h-3 w-3" aria-hidden />
+                            <span>复制路径</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`reference-doc-meta-${doc.id}`}
+                            disabled={busyAction}
+                            aria-label={`编辑文档来源 ${doc.title || doc.fileName}`}
+                            title="来源信息"
+                            onClick={() => openMetaEditor(doc)}
+                            className="wb-btn-chip"
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden />
+                            <span>来源</span>
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </Zone>
+            </div>
           </div>
         </div>
       </div>
+
+      {metaEditTarget ? (
+        <FocusTrapDialog
+          label="来源信息"
+          className="wb-modal-backdrop"
+          onClose={() => {
+            if (!busyAction) {
+              setDialogError(null);
+              setMetaEditTarget(null);
+            }
+          }}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !busyAction) {
+              setDialogError(null);
+              setMetaEditTarget(null);
+            }
+          }}
+        >
+          <div data-testid="ref-meta-dialog" className="wb-dialog w-full max-w-md p-4 text-[12px] text-[var(--wb-ink)]">
+            <h2 className="mb-3 text-[14px] font-semibold">{metaEditTarget.displayName}</h2>
+            <div className="mb-3 flex flex-col gap-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-[var(--wb-ink-2)]">标题</span>
+                <input
+                  type="text"
+                  data-testid="ref-meta-title"
+                  disabled={isReadOnly || busyAction}
+                  value={metaEditTarget.title}
+                  onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, title: e.target.value } : cur))}
+                  className="wb-input"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-[var(--wb-ink-2)]">来源平台</span>
+                  <input
+                    type="text"
+                    data-testid="ref-meta-platform"
+                    disabled={isReadOnly || busyAction}
+                    value={metaEditTarget.sourcePlatform}
+                    onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourcePlatform: e.target.value } : cur))}
+                    placeholder="如 Midjourney / 即梦"
+                    className="wb-input"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-[var(--wb-ink-2)]">来源模型</span>
+                  <input
+                    type="text"
+                    data-testid="ref-meta-model"
+                    disabled={isReadOnly || busyAction}
+                    value={metaEditTarget.sourceModel}
+                    onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourceModel: e.target.value } : cur))}
+                    placeholder="如 MJ v8.2"
+                    className="wb-input"
+                  />
+                </label>
+              </div>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-[var(--wb-ink-2)]">来源说明</span>
+                <input
+                  type="text"
+                  data-testid="ref-meta-note"
+                  disabled={isReadOnly || busyAction}
+                  value={metaEditTarget.sourceNote}
+                  onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourceNote: e.target.value } : cur))}
+                  className="wb-input"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-[var(--wb-ink-2)]">来源提示词</span>
+                <textarea
+                  rows={3}
+                  data-testid="ref-meta-prompt"
+                  disabled={isReadOnly || busyAction}
+                  value={metaEditTarget.sourcePrompt}
+                  onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourcePrompt: e.target.value } : cur))}
+                  className="wb-textarea"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-[var(--wb-ink-2)]">来源网址</span>
+                <input
+                  type="url"
+                  data-testid="ref-meta-url"
+                  disabled={isReadOnly || busyAction}
+                  value={metaEditTarget.sourceUrl}
+                  onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourceUrl: e.target.value } : cur))}
+                  placeholder="https://..."
+                  className="wb-input"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-[var(--wb-ink-2)]">标签（逗号分隔）</span>
+                <input
+                  type="text"
+                  data-testid="ref-meta-tags"
+                  disabled={isReadOnly || busyAction}
+                  value={metaEditTarget.tagsText}
+                  onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, tagsText: e.target.value } : cur))}
+                  className="wb-input"
+                />
+              </label>
+            </div>
+            {dialogError ? (
+              <p
+                role="alert"
+                className="mb-3 rounded-[var(--radius-control)] border border-[var(--wb-danger)] bg-[var(--wb-danger-wash)] px-2.5 py-1.5 text-[12px] text-[var(--wb-danger)]"
+              >
+                {dialogError}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => {
+                  setDialogError(null);
+                  setMetaEditTarget(null);
+                }}
+                className="wb-btn-chip"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                data-testid="ref-meta-save"
+                disabled={isReadOnly || busyAction}
+                onClick={() => void handleSaveMeta()}
+                className="wb-btn-chip is-primary"
+              >
+                保存
+              </button>
+            </div>
+          </div>
+        </FocusTrapDialog>
+      ) : null}
 
       {cropTarget ? (
         <CropDialog

@@ -104,6 +104,8 @@ describe("策划页其他材料发现", () => {
     await writeFile(path.join(fixture.projectRoot, ".agents/skills/film-workflow/SKILL.md"), "# Skill\n");
     await mkdir(path.join(fixture.projectRoot, "文档/智能体工作区"), { recursive: true });
     await writeFile(path.join(fixture.projectRoot, "文档/智能体工作区/入口说明.md"), "# 入口说明\n协作镜像\n");
+    await mkdir(path.join(fixture.projectRoot, "assets/library/docs/DOC-0001/raw"), { recursive: true });
+    await writeFile(path.join(fixture.projectRoot, "assets/library/docs/DOC-0001/raw/外部参考.md"), "# 外部参考\n不应混入 Step 1 其他材料\n");
     const outside = path.join(fixture.tempRoot, "outside-notes");
     await mkdir(outside);
     await writeFile(path.join(outside, "外部.md"), "不允许返回");
@@ -130,6 +132,7 @@ describe("策划页其他材料发现", () => {
     expect(ids).not.toContain("SOUL.md");
     expect(ids).not.toContain("USER.md");
     expect(ids.some((id) => id.startsWith("文档/智能体工作区/"))).toBe(false);
+    expect(ids.some((id) => id.startsWith("assets/"))).toBe(false);
     expect((body.data.warnings ?? []).join(" ")).toMatch(/工作记录/u);
   });
 

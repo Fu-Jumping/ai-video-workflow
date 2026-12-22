@@ -47,7 +47,7 @@ export async function cropReferenceImage(
       return { ok: false as const, code: "reference-not-found", message: `未找到参考图记录：${input.referenceId}` };
     }
     const item = index.items[idx]!;
-    if (item.mediaKind !== "image") {
+    if (item.kind === "document" || item.mediaKind !== "image") {
       return { ok: false as const, code: "crop-unsupported-media", message: "只有参考图片支持局部裁切。" };
     }
 
