@@ -160,6 +160,12 @@ export function classifyProjectWatchedRelPath(
     if (lower === ".avw/shot-overrides.json" || lower === ".avw/sequence.json") {
       return { relPath: normalized, category: "content" };
     }
+    if (lower === ".avw/references.json") {
+      return { relPath: normalized, category: "media" };
+    }
+    if (lower === ".avw/dreamina-bindings.json") {
+      return { relPath: normalized, category: "config" };
+    }
     return null;
   }
 
@@ -171,6 +177,14 @@ export function classifyProjectWatchedRelPath(
     return { relPath: normalized, category: "annotations" };
   }
   if (top === "素材记录" && segments.length >= 2) {
+    return { relPath: normalized, category: "media" };
+  }
+  if (
+    lowerTop === "assets" &&
+    lowerSegments[1] === "library" &&
+    segments.length >= 3 &&
+    !lowerSegments.slice(2).some((seg) => seg.startsWith("."))
+  ) {
     return { relPath: normalized, category: "media" };
   }
   if (WATCHED_STEP_DIRS.has(top) && segments.length >= 2) {

@@ -218,6 +218,7 @@ export interface MediaIngestResponse {
   importedCount: number;
   skippedCount: number;
   duplicateCount: number;
+  skippedDuplicateCount?: number;
   reportPath: string | null;
   items: Array<{
     target: string;
@@ -262,17 +263,27 @@ export function ingestMedia(
     | {
         mode?: "batch";
         sourceDir: string;
-        category?: "auto" | "character" | "scene" | "prop" | "transition";
+        category?: "auto" | "character" | "scene" | "prop" | "style" | "transition";
         approve?: boolean;
         enable?: boolean;
         dryRun?: boolean;
+        platform?: string;
+        model?: string;
+        prompt?: string;
+        note?: string;
+        sourceUrl?: string;
+        skipDuplicates?: boolean;
       }
     | {
         mode?: "files";
         targets: string[];
         files: string[];
         dryRun?: boolean;
+        platform?: string;
+        model?: string;
+        prompt?: string;
         note?: string;
+        sourceUrl?: string;
       },
 ): Promise<MediaIngestResponse> {
   return call<MediaIngestResponse>("POST", "/api/media/ingest", input);

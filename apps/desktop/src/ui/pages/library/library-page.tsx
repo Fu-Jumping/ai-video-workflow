@@ -9,7 +9,13 @@ import { ArrowRight, Copy, FileText, FolderInput, FolderOpen, FolderSearch, Imag
 import { GenerationExtensionSlot } from "../../components/extensions/generation-extension-slot.js";
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { SurfaceHeader, Zone } from "../../components/surface.js";
-import { getDesktopBridge } from "../../lib/desktop.js";
+import {
+  eventMatchesWorkspacePaths,
+  isFocusInEditableControl,
+  normalizeProjectRootForCompare,
+  PROJECT_FILES_CHANGED_EVENT,
+} from "../../components/workspace/external-files-changed-banner.js";
+import { getDesktopBridge, type ProjectFilesChangedEvent } from "../../lib/desktop.js";
 import { hasOpenModalDialog } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { promptClient } from "../../lib/prompt-client.js";
@@ -154,7 +160,12 @@ export function LibraryPage() {
   const [relinkFolderPath, setRelinkFolderPath] = useState("");
   const [ingestBarOpen, setIngestBarOpen] = useState(false);
   const [ingestDirPath, setIngestDirPath] = useState("");
-  const [ingestCategory, setIngestCategory] = useState<"auto" | "character" | "scene" | "prop" | "transition">("auto");
+  const [ingestCategory, setIngestCategory] = useState<"auto" | "character" | "scene" | "prop" | "style" | "transition">("auto");
+  const [ingestPlatform, setIngestPlatform] = useState("");
+  const [ingestModel, setIngestModel] = useState("");
+  const [ingestPrompt, setIngestPrompt] = useState("");
+  const [ingestNote, setIngestNote] = useState("");
+  const [ingestSkipDuplicates, setIngestSkipDuplicates] = useState(false);
   const [recentBatchIngest, setRecentBatchIngest] = useState<{
     importedCount: number;
     items: Array<{ target: string; category: string; subtag?: string; relativePath: string }>;
@@ -180,10 +191,12 @@ export function LibraryPage() {
     };
   }, []);
 
-  const loadLibrary = useCallback(async (tab: ReferenceFilterTab) => {
+  const loadLibrary = useCallback(async (tab: ReferenceFilterTab, options?: { silent?: boolean }) => {
     const seq = ++loadSeqRef.current;
     const startedRoot = rootRef.current;
-    setLoading(true);
+    if (!options?.silent) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const res = await referencesClient.list(tab);
@@ -194,7 +207,9 @@ export function LibraryPage() {
       setOrphans(res.orphans);
     } catch (err: unknown) {
       if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
-      setError(err instanceof Error ? err.message : "参考库加载失败。");
+      if (!options?.silent) {
+        setError(err instanceof Error ? err.message : "参考库加载失败。");
+      }
     } finally {
       if (mountedRef.current && seq === loadSeqRef.current && rootRef.current === startedRoot) {
         setLoading(false);
@@ -215,6 +230,11 @@ export function LibraryPage() {
     setRelinkFolderPath("");
     setIngestDirPath("");
     setIngestCategory("auto");
+    setIngestPlatform("");
+    setIngestModel("");
+    setIngestPrompt("");
+    setIngestNote("");
+    setIngestSkipDuplicates(false);
     setSettingOptions([]);
     setShotOptions([]);
     setAssignStableId("");
@@ -586,11 +606,20 @@ export function LibraryPage() {
     setError(null);
     setNotice(null);
     try {
+      const trimmedPlatform = ingestPlatform.trim();
+      const trimmedModel = ingestModel.trim();
+      const trimmedPrompt = ingestPrompt.trim();
+      const trimmedNote = ingestNote.trim();
       const res = await referencesClient.ingestMedia({
         mode: "batch",
         sourceDir: ingestDirPath.trim(),
         category: ingestCategory,
         enable: true,
+        ...(ingestSkipDuplicates ? { skipDuplicates: true } : {}),
+        ...(trimmedPlatform ? { platform: trimmedPlatform } : {}),
+        ...(trimmedModel ? { model: trimmedModel } : {}),
+        ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
+        ...(trimmedNote ? { note: trimmedNote } : {}),
       });
       if (!mountedRef.current || rootRef.current !== startedRoot) return;
       const rawWithItems = res as unknown as {
@@ -598,13 +627,18 @@ export function LibraryPage() {
       };
       const ingestedItems = Array.isArray(rawWithItems.items) ? rawWithItems.items : [];
       setIngestBarOpen(false);
+      setIngestPlatform("");
+      setIngestModel("");
+      setIngestPrompt("");
+      setIngestNote("");
+      setIngestSkipDuplicates(false);
       setRecentBatchIngest(
         res.importedCount > 0 || ingestedItems.length > 0
           ? { importedCount: res.importedCount, items: ingestedItems }
           : null,
       );
       setNotice(
-        `已导入 ${res.importedCount} 个素材至暗房${res.duplicateCount > 0 ? `，重复 ${res.duplicateCount} 个` : ""}`,
+        `已导入 ${res.importedCount} 个素材至暗房${res.duplicateCount > 0 ? `，重复 ${res.duplicateCount} 个` : ""}${res.skippedDuplicateCount && res.skippedDuplicateCount > 0 ? `，去重跳过 ${res.skippedDuplicateCount} 个` : ""}`,
       );
       await loadLibrary(filterRef.current);
       if (!mountedRef.current || rootRef.current !== startedRoot) return;
@@ -806,6 +840,42 @@ export function LibraryPage() {
   const hasPrimaryOverride =
     cleanDialogOpen || assignTarget !== null || cropTarget !== null || lightbox !== null || metaEditTarget !== null;
 
+  const hasOpenOverlayRef = useRef(false);
+  hasOpenOverlayRef.current = hasPrimaryOverride || relinkFolderOpen || ingestBarOpen;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onProjectFilesChanged = (rawEvent: Event): void => {
+      const detail = (rawEvent as CustomEvent<ProjectFilesChangedEvent | undefined>).detail;
+      const currentRoot = rootRef.current;
+      if (!detail || !currentRoot || !detail.projectRoot) return;
+      if (normalizeProjectRootForCompare(detail.projectRoot) !== normalizeProjectRootForCompare(currentRoot)) {
+        return;
+      }
+      if (
+        !eventMatchesWorkspacePaths(detail, {
+          exactRelPaths: [".avw/references.json"],
+          relPathPrefixes: ["assets/library/", "00_前期研究/_资料库/"],
+        })
+      ) {
+        return;
+      }
+      if (
+        hasOpenOverlayRef.current ||
+        actionLockRef.current ||
+        hasOpenModalDialog() ||
+        isFocusInEditableControl()
+      ) {
+        return;
+      }
+      void loadLibrary(filterRef.current, { silent: true });
+    };
+    window.addEventListener(PROJECT_FILES_CHANGED_EVENT, onProjectFilesChanged);
+    return () => {
+      window.removeEventListener(PROJECT_FILES_CHANGED_EVENT, onProjectFilesChanged);
+    };
+  }, [loadLibrary]);
+
   return (
     <div
       data-testid="library-page"
@@ -955,69 +1025,118 @@ export function LibraryPage() {
       ) : null}
 
       {ingestBarOpen ? (
-        <div className="library-relink-bar text-[12px]" data-testid="library-ingest-bar">
-          <button
-            type="button"
-            data-testid="library-ingest-select-dir"
-            disabled={isReadOnly || busyAction}
-            title="选择本地目录"
-            onClick={() => {
-              const startedRoot = rootRef.current;
-              void (async () => {
-                try {
-                  const picked = await getDesktopBridge().selectDirectory?.();
-                  if (!mountedRef.current || rootRef.current !== startedRoot) return;
-                  if (picked && picked.trim().length > 0) setIngestDirPath(picked.trim());
-                } catch {
-                  if (!mountedRef.current || rootRef.current !== startedRoot) return;
-                  setError("无法打开选择器，请手动输入路径");
-                }
-              })();
-            }}
-            className="wb-btn-chip"
-          >
-            <FolderOpen className="h-3.5 w-3.5" aria-hidden />
-            <span>选目录</span>
-          </button>
-          <input
-            type="text"
-            data-testid="library-ingest-dir-input"
-            value={ingestDirPath}
-            onChange={(e) => setIngestDirPath(e.target.value)}
-            placeholder="选择目录路径"
-            className="wb-input min-w-0 flex-1"
-          />
-          <select
-            aria-label="批量导入分类"
-            className="wb-select h-7 text-[11.5px]"
-            data-testid="library-ingest-category"
-            value={ingestCategory}
-            onChange={(e) => setIngestCategory(e.target.value as typeof ingestCategory)}
-          >
-            <option value="auto">自动识别</option>
-            <option value="character">角色三视图</option>
-            <option value="scene">场景参考图</option>
-            <option value="prop">道具图</option>
-            <option value="transition">衔接帧</option>
-          </select>
-          <div className="flex justify-end gap-2">
+        <div className="library-relink-bar flex-col items-stretch gap-2 text-[12px]" data-testid="library-ingest-bar">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setIngestBarOpen(false)}
+              data-testid="library-ingest-select-dir"
+              disabled={isReadOnly || busyAction}
+              title="选择本地目录"
+              onClick={() => {
+                const startedRoot = rootRef.current;
+                void (async () => {
+                  try {
+                    const picked = await getDesktopBridge().selectDirectory?.();
+                    if (!mountedRef.current || rootRef.current !== startedRoot) return;
+                    if (picked && picked.trim().length > 0) setIngestDirPath(picked.trim());
+                  } catch {
+                    if (!mountedRef.current || rootRef.current !== startedRoot) return;
+                    setError("无法打开选择器，请手动输入路径");
+                  }
+                })();
+              }}
               className="wb-btn-chip"
             >
-              取消
+              <FolderOpen className="h-3.5 w-3.5" aria-hidden />
+              <span>选目录</span>
             </button>
-            <button
-              type="button"
-              data-testid="library-ingest-submit"
-              disabled={isReadOnly || busyAction || !ingestDirPath.trim()}
-              onClick={() => void handleBatchIngest()}
-              className="wb-btn-chip is-primary"
+            <input
+              type="text"
+              data-testid="library-ingest-dir-input"
+              value={ingestDirPath}
+              onChange={(e) => setIngestDirPath(e.target.value)}
+              placeholder="选择目录路径"
+              className="wb-input min-w-0 flex-1"
+            />
+            <select
+              aria-label="批量导入分类"
+              className="wb-select h-7 text-[11.5px]"
+              data-testid="library-ingest-category"
+              value={ingestCategory}
+              onChange={(e) => setIngestCategory(e.target.value as typeof ingestCategory)}
             >
-              导入
-            </button>
+              <option value="auto">自动识别</option>
+              <option value="character">角色三视图</option>
+              <option value="scene">场景参考图</option>
+              <option value="prop">道具图</option>
+              <option value="style">风格</option>
+              <option value="transition">衔接帧</option>
+            </select>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIngestBarOpen(false)}
+                className="wb-btn-chip"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                data-testid="library-ingest-submit"
+                disabled={isReadOnly || busyAction || !ingestDirPath.trim()}
+                onClick={() => void handleBatchIngest()}
+                className="wb-btn-chip is-primary"
+              >
+                导入
+              </button>
+            </div>
           </div>
+          <details className="w-full text-[11.5px]" data-testid="library-ingest-provenance-details">
+            <summary className="cursor-pointer select-none text-[var(--wb-ink-2)]">记录来源信息（可选）</summary>
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="text"
+                data-testid="library-ingest-platform-input"
+                value={ingestPlatform}
+                onChange={(e) => setIngestPlatform(e.target.value)}
+                placeholder="平台（如 即梦 / Midjourney）"
+                className="wb-input"
+              />
+              <input
+                type="text"
+                data-testid="library-ingest-model-input"
+                value={ingestModel}
+                onChange={(e) => setIngestModel(e.target.value)}
+                placeholder="模型（如 Seedream / v6.1）"
+                className="wb-input"
+              />
+              <textarea
+                rows={2}
+                data-testid="library-ingest-prompt-input"
+                value={ingestPrompt}
+                onChange={(e) => setIngestPrompt(e.target.value)}
+                placeholder="提示词"
+                className="wb-input sm:col-span-2"
+              />
+              <input
+                type="text"
+                data-testid="library-ingest-note-input"
+                value={ingestNote}
+                onChange={(e) => setIngestNote(e.target.value)}
+                placeholder="备注"
+                className="wb-input"
+              />
+              <label className="flex items-center gap-2 text-[var(--wb-ink-2)]">
+                <input
+                  type="checkbox"
+                  checked={ingestSkipDuplicates}
+                  data-testid="library-ingest-skip-duplicates"
+                  onChange={(e) => setIngestSkipDuplicates(e.target.checked)}
+                />
+                <span>跳过重复素材</span>
+              </label>
+            </div>
+          </details>
         </div>
       ) : null}
 

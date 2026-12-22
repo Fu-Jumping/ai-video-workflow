@@ -1,23 +1,31 @@
+import { execFile } from "node:child_process";
 import fs from "fs-extra";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { createProject } from "../src/lib/init.js";
 import {
   importBatchMediaFiles,
   ingestMediaFiles,
+  normalizeSafeIngestSourceUrl,
   renderMediaIngestSummary,
   validateExternalSourcePath
 } from "../src/lib/media-ingest.js";
 import {
   mediaFileSha256,
+  parseMediaBatchRecord,
   readMediaRecord,
   verifyMediaRecords,
   writeMediaRecord,
   type MediaIdentity
 } from "../src/lib/media-records.js";
+import { readReferencesIndexReadOnly } from "../src/lib/references-library.js";
 import type { VerificationIssue } from "../src/lib/types.js";
+
+const execFileAsync = promisify(execFile);
+const CLI_DIST = path.resolve(import.meta.dirname, "..", "dist", "index.js");
 
 const tempRoots: string[] = [];
 
@@ -61,6 +69,9 @@ function mediaBuffer(name: string, content: string): Buffer {
   }
   if (ext === ".mp4") {
     return Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]), body]);
+  }
+  if (ext === ".webm" || ext === ".mkv") {
+    return Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81]), body]);
   }
   return body;
 }
@@ -312,5 +323,219 @@ describe("阶段二：media ingest 外部素材收编", () => {
     expect(chenRec?.candidates[0]?.selected).toBe(false);
     expect(chenRec?.active_variants?.[0]?.enabled).toBe(true);
     expect(chenRec?.active_variants?.[0]?.status).toBe("unreviewed");
+  });
+
+  test("模块 4D：media ingest 支持来源留痕字段（platform/model/prompt/note/sourceUrl），零盘符泄露并拦截非法/签名链接", async () => {
+    const { projectRoot, tempRoot } = await makeProject();
+    const source = await externalFile(tempRoot, "mj-frame.png", "mj-image-bytes");
+
+    expect(() => normalizeSafeIngestSourceUrl("javascript:alert(1)")).toThrow(/仅支持 http:\/\/ 或 https:\/\//u);
+    expect(() => normalizeSafeIngestSourceUrl("file:///tmp/secret.png")).toThrow(/仅支持 http:\/\/ 或 https:\/\//u);
+    expect(() => normalizeSafeIngestSourceUrl("https://cdn.example.com/a.png?token=secret123")).toThrow(/敏感签名或令牌/u);
+    expect(() => normalizeSafeIngestSourceUrl("https://cdn.example.com/a.png?X-Amz-Signature=deadbeef")).toThrow(
+      /敏感签名或令牌/u
+    );
+
+    const result = await ingestMediaFiles({
+      projectRoot,
+      targets: ["镜头-001/关键帧-01"],
+      files: [source],
+      platform: "Midjourney",
+      model: "v6.1",
+      prompt: "cinematic foggy lighthouse at dusk, volumetric rim light",
+      note: "外部二次精修版",
+      sourceUrl: "https://example.com/gallery/lighthouse-01"
+    });
+
+    expect(result.items).toHaveLength(1);
+    const record = await readMediaRecord(projectRoot, keyframeIdentity);
+    expect(record?.candidates[0]).toMatchObject({
+      platform: "Midjourney",
+      model: "v6.1",
+      sourceUrl: "https://example.com/gallery/lighthouse-01"
+    });
+    expect(record?.candidates[0]?.note).toContain("外部二次精修版");
+
+    const batchFile = path.join(projectRoot, "素材记录/生成批次/镜头-001_关键帧-01_v001.md");
+    const batchRaw = await fs.readFile(batchFile, "utf8");
+    const parsedBatch = parseMediaBatchRecord(batchRaw);
+    expect(parsedBatch).toMatchObject({
+      mode: "import",
+      platform: "Midjourney",
+      model: "v6.1",
+      prompt: "cinematic foggy lighthouse at dusk, volumetric rim light",
+      note: "外部二次精修版",
+      sourceUrl: "https://example.com/gallery/lighthouse-01"
+    });
+    expect(parsedBatch?.sources).toEqual([{ kind: "本地导入文件", path: "mj-frame.png" }]);
+    // 严禁泄露本机绝对盘符路径
+    expect(batchRaw).not.toMatch(/[A-Za-z]:\\/u);
+    expect(batchRaw).not.toContain(tempRoot);
+
+    const issues: VerificationIssue[] = [];
+    await verifyMediaRecords(projectRoot, issues);
+    expect(issues).toEqual([]);
+  });
+
+  test("模块 4D：media ingest --target reference 直接收编至参考库（支持 dry-run 与来源留痕）", async () => {
+    const { projectRoot, tempRoot } = await makeProject();
+    const refImg = await externalFile(tempRoot, "moodboard-rain.png", "moodboard-rain-bytes");
+
+    const dryRes = await ingestMediaFiles({
+      projectRoot,
+      targets: ["reference"],
+      files: [refImg],
+      platform: "即梦",
+      model: "Seedream-3.0",
+      prompt: "雨夜霓虹情绪板",
+      note: "美术参考",
+      sourceUrl: "https://jimeng.jianying.com/ai-tool/home",
+      dryRun: true
+    });
+    expect(dryRes.dryRun).toBe(true);
+    expect(dryRes.references).toHaveLength(1);
+    expect(await fs.pathExists(path.join(projectRoot, ".avw", "references.json"))).toBe(false);
+
+    const realRes = await ingestMediaFiles({
+      projectRoot,
+      targets: ["reference"],
+      files: [refImg],
+      platform: "即梦",
+      model: "Seedream-3.0",
+      prompt: "雨夜霓虹情绪板",
+      note: "美术参考",
+      sourceUrl: "https://jimeng.jianying.com/ai-tool/home"
+    });
+    expect(realRes.items).toHaveLength(0);
+    expect(realRes.references).toHaveLength(1);
+    const refItem = realRes.references![0]!;
+    expect(refItem.record.relativePath).toMatch(/^assets\/library\/references\/.+\.png$/u);
+    expect(await fs.pathExists(path.join(projectRoot, refItem.record.relativePath))).toBe(true);
+
+    const idx = await readReferencesIndexReadOnly(projectRoot);
+    expect(idx.ok).toBe(true);
+    expect(idx.items).toHaveLength(1);
+    expect(idx.items[0]).toMatchObject({
+      sourcePlatform: "即梦",
+      sourceModel: "Seedream-3.0",
+      sourcePrompt: "雨夜霓虹情绪板",
+      sourceNote: "美术参考",
+      sourceUrl: "https://jimeng.jianying.com/ai-tool/home"
+    });
+    expect(renderMediaIngestSummary(realRes)).toContain("已登记至 .avw/references.json");
+  });
+
+  test("模块 4D：media import-batch 支持来源留痕、--skip-duplicates 对账跳过与显式镜头视频识别", async () => {
+    const { projectRoot, tempRoot } = await makeProject();
+    const inbox = path.join(tempRoot, "batch-4d");
+    await fs.ensureDir(inbox);
+    await externalFile(inbox, "角色_阿岚_三视图.png", "alan-triview-bytes");
+    await externalFile(inbox, "镜头-001_草稿.mp4", "shot-001-mp4-bytes");
+    await externalFile(inbox, "shot-002_rough.mkv", "shot-002-mkv-bytes");
+    await externalFile(inbox, "clip_001.mp4", "generic-unmatched-video");
+
+    const first = await importBatchMediaFiles({
+      projectRoot,
+      sourceDir: inbox,
+      platform: "即梦",
+      model: "Seedance-2.0",
+      note: "外部批量出图"
+    });
+    expect(first.items.map((item) => item.category).sort()).toEqual(["character", "video", "video"]);
+    expect(first.skipped).toContain("clip_001.mp4");
+    expect(first.skippedDuplicates).toEqual([]);
+
+    const charRec = await readMediaRecord(projectRoot, {
+      category: "character",
+      objectId: "阿岚",
+      purpose: "三视图"
+    });
+    expect(charRec?.candidates).toHaveLength(1);
+    expect(charRec?.candidates[0]).toMatchObject({
+      platform: "即梦",
+      model: "Seedance-2.0"
+    });
+    const charBatchRaw = await fs.readFile(path.join(projectRoot, "素材记录/生成批次/阿岚_三视图_v001.md"), "utf8");
+    const parsedCharBatch = parseMediaBatchRecord(charBatchRaw);
+    expect(parsedCharBatch).toMatchObject({
+      platform: "即梦",
+      model: "Seedance-2.0",
+      note: "外部批量出图"
+    });
+    expect(charBatchRaw).not.toMatch(/[A-Za-z]:\\/u);
+
+    const shot1Rec = await readMediaRecord(projectRoot, {
+      category: "video",
+      objectId: "镜头-001",
+      purpose: "视频"
+    });
+    expect(shot1Rec?.candidates).toHaveLength(1);
+    expect(shot1Rec?.candidates[0]?.relativePath).toContain("05_视频生成/场-001/镜头组-001/镜头-001/");
+
+    // 第二次开启 skipDuplicates=true：同目标相同 sha256 全部跳过且对账清单标明「已去重跳过」
+    const second = await importBatchMediaFiles({
+      projectRoot,
+      sourceDir: inbox,
+      platform: "即梦",
+      model: "Seedance-2.0",
+      note: "重复批导",
+      skipDuplicates: true
+    });
+    expect(second.items).toHaveLength(0);
+    expect(second.skippedDuplicates).toHaveLength(3);
+    expect(second.skippedDuplicates.every((entry) => entry.reason === "已去重跳过")).toBe(true);
+    expect(second.reportPath).toBe("工作记录/批量入库对账清单.md");
+    const reportText = await fs.readFile(path.join(projectRoot, "工作记录/批量入库对账清单.md"), "utf8");
+    expect(reportText).toContain("已去重跳过");
+    expect(reportText).toContain("## 已去重跳过");
+
+    // 确认没有新增重复候选文件
+    const charRecAfter = await readMediaRecord(projectRoot, {
+      category: "character",
+      objectId: "阿岚",
+      purpose: "三视图"
+    });
+    expect(charRecAfter?.candidates).toHaveLength(1);
+
+    // 通过 CLI 命令行验证 --platform / --model / --prompt / --source-url 与 --skip-duplicates
+    const cliImg = await externalFile(tempRoot, "cli-shot.png", "cli-shot-bytes");
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [
+        CLI_DIST,
+        "media",
+        "ingest",
+        "--project",
+        projectRoot,
+        "--target",
+        "镜头-001/关键帧-01",
+        "--file",
+        cliImg,
+        "--platform",
+        "Kling",
+        "--model",
+        "kling-2.1",
+        "--prompt",
+        "stormy pier wide shot",
+        "--note",
+        "CLI导入验证",
+        "--source-url",
+        "https://example.com/kling/shot-1",
+        "--json"
+      ],
+      { cwd: projectRoot, env: { ...process.env, AVW_NON_INTERACTIVE: "1" }, windowsHide: true }
+    );
+    const cliJson = JSON.parse(stdout) as { items: Array<{ relativePath: string }> };
+    expect(cliJson.items).toHaveLength(1);
+    const cliBatch = parseMediaBatchRecord(
+      await fs.readFile(path.join(projectRoot, "素材记录/生成批次/镜头-001_关键帧-01_v001.md"), "utf8")
+    );
+    expect(cliBatch).toMatchObject({
+      platform: "Kling",
+      model: "kling-2.1",
+      prompt: "stormy pier wide shot",
+      note: "CLI导入验证",
+      sourceUrl: "https://example.com/kling/shot-1"
+    });
   });
 });

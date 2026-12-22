@@ -89,6 +89,15 @@ import {
   type ShotVideoProgressStatus
 } from "./lib/media-records.js";
 import {
+  bindDreaminaCanvas,
+  computeSafeLocalFileSha256,
+  DREAMINA_BINDINGS_REL_PATH,
+  normalizeDreaminaSha256,
+  readDreaminaBindingsReadOnly,
+  unbindDreaminaCanvas,
+  upsertDreaminaReference
+} from "./lib/dreamina-bindings.js";
+import {
   importBatchMediaFiles,
   ingestMediaFiles,
   renderBatchImportSummary,
@@ -1123,11 +1132,15 @@ const mediaCommand = program
 
 mediaCommand
   .command("ingest")
-  .description("把手动下载的本地图片或视频按稳定编号收编进项目的对应实体目录或镜头目录（02_世界设定/、04_关键帧生成/、05_视频生成/）并写素材记录")
+  .description("把手动下载的本地图片或视频按稳定编号收编进项目的对应实体目录或镜头目录（02_世界设定/、04_关键帧生成/、05_视频生成/）并写素材记录；--target reference 可直接收编至参考库")
   .requiredOption("--project <path>")
-  .requiredOption("--target <target>", "目标对象，如 镜头-001/关键帧-01、镜头-001、@阿岚三视图；可重复", collectRepeatedOption)
+  .requiredOption("--target <target>", "目标对象，如 镜头-001/关键帧-01、镜头-001、@阿岚三视图、reference；可重复", collectRepeatedOption)
   .requiredOption("--file <path>", "本地源文件，可重复 2~3 个小批量", collectRepeatedOption)
+  .option("--platform <text>", "外部生成平台（如 Midjourney / 即梦 / 可灵等）")
+  .option("--model <text>", "外部生成模型名称")
+  .option("--prompt <text>", "外部生成使用的提示词")
   .option("--note <text>", "写入候选说明的补充文字")
+  .option("--source-url <url>", "外部来源链接（仅允许 http/https，禁止敏感签名或令牌参数）")
   .option("--dry-run", "只预览归档路径与记录，不复制文件、不写记录", false)
   .option("--json", "输出 JSON 结果", false)
   .action((options, command) => runCliAction(async () => {
@@ -1146,7 +1159,11 @@ mediaCommand
         targets: options.target,
         files: resolvedFiles,
         dryRun: options.dryRun === true,
-        ...(options.note ? { note: options.note } : {})
+        ...(options.platform ? { platform: options.platform } : {}),
+        ...(options.model ? { model: options.model } : {}),
+        ...(options.prompt ? { prompt: options.prompt } : {}),
+        ...(options.note ? { note: options.note } : {}),
+        ...(options.sourceUrl ? { sourceUrl: options.sourceUrl } : {})
       });
     const result =
       options.dryRun === true
@@ -1164,12 +1181,16 @@ mediaCommand
 
 mediaCommand
   .command("import-batch")
-  .description("批量扫描本地图片目录，自动归类并按单资产独立版本入库到对应实体目录或衔接帧目录，生成图文冲突对账清单")
-  .argument("<dir>", "待批量导入的本地图片目录")
+  .description("批量扫描本地图片目录（auto 模式同时识别显式镜头视频），自动归类并按单资产独立版本入库到对应实体目录、衔接帧目录或镜头目录，生成图文冲突对账清单")
+  .argument("<dir>", "待批量导入的本地素材目录")
   .requiredOption("--project <path>")
   .option("--category <category>", "auto, character, scene, prop, style, or transition", "auto")
   .option("--approve", "将入库候选标为已审可用（accepted）", false)
   .option("--enable", "将入库候选写入多视角启用清单 active_variants[]（selected: true）", false)
+  .option("--platform <text>", "外部生成平台（如 Midjourney / 即梦 / 可灵等）")
+  .option("--model <text>", "外部生成模型名称")
+  .option("--note <text>", "写入候选与批次记录的来源备注")
+  .option("--skip-duplicates", "同目标已存在相同 SHA-256 候选时跳过重复复制与记录", false)
   .option("--dry-run", "只预览归类、归档路径与对账清单，不复制文件、不写记录", false)
   .option("--report <path>", "指定对账清单输出路径")
   .option("--json", "输出 JSON 结果", false)
@@ -1189,6 +1210,10 @@ mediaCommand
         category,
         approve: options.approve === true,
         enable: options.enable === true,
+        ...(options.platform ? { platform: options.platform } : {}),
+        ...(options.model ? { model: options.model } : {}),
+        ...(options.note ? { note: options.note } : {}),
+        skipDuplicates: options.skipDuplicates === true,
         dryRun: options.dryRun === true,
         ...(options.report ? { reportPath: options.report } : {})
       });
@@ -1275,6 +1300,253 @@ mediaCommand
     if (options.dryRun) {
       console.log("Dry run complete; no files were deleted and no records were changed.");
     }
+  }, cliActionOptions(command)));
+
+function resolveDreaminaInputFile(projectRoot: string, rawFile: string): string {
+  if (path.isAbsolute(rawFile)) {
+    return path.resolve(rawFile);
+  }
+  const fromCwd = path.resolve(rawFile);
+  if (fs.existsSync(fromCwd)) {
+    return fromCwd;
+  }
+  return path.resolve(projectRoot, rawFile);
+}
+
+function validateExplicitRelativePath(raw: string): string {
+  const normalized = raw.trim().replaceAll("\\", "/");
+  if (
+    normalized.length === 0 ||
+    normalized.length > 500 ||
+    /[\u0000-\u001f\u007f]/u.test(normalized) ||
+    normalized.startsWith("/") ||
+    /^[a-zA-Z]:/u.test(normalized) ||
+    normalized.split("/").some((segment) => segment === ".." || segment === ".")
+  ) {
+    throw new CliUserError(`相对路径不合法（禁止绝对路径、盘符或 .. 穿越）：${raw}`, undefined, "invalid-relative-path");
+  }
+  return normalized;
+}
+
+const dreaminaCommand = program
+  .command("dreamina")
+  .description("纯本地读写项目级即梦画布绑定与参考图指纹映射（.avw/dreamina-bindings.json，零联网、零额度消耗）");
+
+dreaminaCommand
+  .command("status")
+  .description("只读查看项目 .avw/dreamina-bindings.json 的绑定状态与参考图映射数量（零写盘）")
+  .option("--project <dir>", "项目根目录（默认当前工作目录）", ".")
+  .option("--json", "以 JSON 格式输出结果", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
+    const projectRoot = path.resolve(options.project ?? ".");
+    await assertExistingDirectory(projectRoot, "项目目录");
+    const readRes = await readDreaminaBindingsReadOnly(projectRoot);
+    if (!readRes.ok) {
+      throw new CliUserError(readRes.error, undefined, "dreamina-bindings-corrupt");
+    }
+    const bindings = readRes.bindings;
+    const referenceCount = bindings ? Object.keys(bindings.references).length : 0;
+    const payload = {
+      ok: true as const,
+      projectRoot,
+      bindingsPath: DREAMINA_BINDINGS_REL_PATH,
+      exists: readRes.exists,
+      bound: Boolean(bindings?.canvas),
+      canvas: bindings?.canvas ?? null,
+      referenceCount,
+      updatedAt: bindings?.updatedAt ?? null
+    };
+    if (jsonMode) {
+      console.log(JSON.stringify(payload, null, 2));
+      return;
+    }
+    if (!payload.bound || !payload.canvas) {
+      console.log(`即梦画布状态：尚未绑定（${DREAMINA_BINDINGS_REL_PATH}）`);
+    } else {
+      console.log(`即梦画布已绑定：${payload.canvas.title}（canvasId: ${payload.canvas.canvasId}）`);
+      if (payload.canvas.webUrl) {
+        console.log(`画布链接：${payload.canvas.webUrl}`);
+      }
+    }
+    console.log(`已记录参考图上传指纹：${referenceCount} 条`);
+  }, cliActionOptions(command)));
+
+dreaminaCommand
+  .command("bind")
+  .description("在本地 .avw/dreamina-bindings.json 中绑定项目即梦画布（纯本地写入，不联网）")
+  .requiredOption("--canvas-id <id>", "即梦画布 ID")
+  .option("--title <text>", "画布标题")
+  .option("--web-url <url>", "即梦官方画布 https 公开链接（禁止签名/令牌参数）")
+  .option("--project <dir>", "项目根目录（默认当前工作目录）", ".")
+  .option("--json", "以 JSON 格式输出结果", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
+    const projectRoot = path.resolve(options.project ?? ".");
+    await assertExistingDirectory(projectRoot, "项目目录");
+    const saved = await bindDreaminaCanvas(projectRoot, {
+      canvasId: options.canvasId,
+      ...(options.title !== undefined ? { title: options.title } : {}),
+      ...(options.webUrl !== undefined ? { webUrl: options.webUrl } : {})
+    });
+    const payload = {
+      ok: true as const,
+      projectRoot,
+      bindingsPath: DREAMINA_BINDINGS_REL_PATH,
+      canvas: saved.canvas,
+      referenceCount: Object.keys(saved.references).length,
+      updatedAt: saved.updatedAt
+    };
+    if (jsonMode) {
+      console.log(JSON.stringify(payload, null, 2));
+      return;
+    }
+    console.log(`已绑定即梦画布：${saved.canvas?.title ?? ""}（${saved.canvas?.canvasId ?? ""}）`);
+    if (saved.canvas?.webUrl) {
+      console.log(`画布链接：${saved.canvas.webUrl}`);
+    }
+  }, cliActionOptions(command)));
+
+dreaminaCommand
+  .command("unbind")
+  .description("解除项目 .avw/dreamina-bindings.json 的画布绑定并清空参考图映射（纯本地写入，损坏文件阻断覆盖）")
+  .option("--project <dir>", "项目根目录（默认当前工作目录）", ".")
+  .option("--json", "以 JSON 格式输出结果", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
+    const projectRoot = path.resolve(options.project ?? ".");
+    await assertExistingDirectory(projectRoot, "项目目录");
+    const saved = await unbindDreaminaCanvas(projectRoot);
+    const payload = {
+      ok: true as const,
+      projectRoot,
+      bindingsPath: DREAMINA_BINDINGS_REL_PATH,
+      canvas: saved.canvas,
+      referenceCount: Object.keys(saved.references).length,
+      updatedAt: saved.updatedAt
+    };
+    if (jsonMode) {
+      console.log(JSON.stringify(payload, null, 2));
+      return;
+    }
+    console.log(`已解除项目即梦画布绑定（${DREAMINA_BINDINGS_REL_PATH}）。`);
+  }, cliActionOptions(command)));
+
+dreaminaCommand
+  .command("lookup-upload")
+  .description("按 sha256 或本地文件指纹只读查询已上传参考图映射（零写盘、不联网）")
+  .option("--sha256 <hash>", "64 位小写十六进制 SHA-256 指纹（与 --file 二选一）")
+  .option("--file <path>", "本地参考文件路径（与 --sha256 二选一）")
+  .option("--project <dir>", "项目根目录（默认当前工作目录）", ".")
+  .option("--json", "以 JSON 格式输出结果", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
+    const projectRoot = path.resolve(options.project ?? ".");
+    await assertExistingDirectory(projectRoot, "项目目录");
+    const hasSha = typeof options.sha256 === "string" && options.sha256.trim().length > 0;
+    const hasFile = typeof options.file === "string" && options.file.trim().length > 0;
+    if (hasSha === hasFile) {
+      throw new CliUserError("请通过 --sha256 或 --file 二选一指定待查询素材。", undefined, "dreamina-lookup-args");
+    }
+    const sha256 = hasSha
+      ? normalizeDreaminaSha256(options.sha256)
+      : (await computeSafeLocalFileSha256(resolveDreaminaInputFile(projectRoot, options.file))).sha256;
+    const readRes = await readDreaminaBindingsReadOnly(projectRoot);
+    if (!readRes.ok) {
+      throw new CliUserError(readRes.error, undefined, "dreamina-bindings-corrupt");
+    }
+    const reference = readRes.bindings?.references[sha256] ?? null;
+    const payload = {
+      ok: true as const,
+      projectRoot,
+      bindingsPath: DREAMINA_BINDINGS_REL_PATH,
+      sha256,
+      found: reference !== null,
+      reference,
+      canvas: readRes.bindings?.canvas ?? null
+    };
+    if (jsonMode) {
+      console.log(JSON.stringify(payload, null, 2));
+      return;
+    }
+    if (!reference) {
+      console.log(`未命中上传记录：${sha256}`);
+      return;
+    }
+    console.log(
+      `命中上传记录：sha256=${reference.sha256} canvasId=${reference.canvasId} resourceId=${reference.resourceId}${reference.nodeId ? ` nodeId=${reference.nodeId}` : ""}`
+    );
+  }, cliActionOptions(command)));
+
+dreaminaCommand
+  .command("record-upload")
+  .description("在本地 .avw/dreamina-bindings.json 中登记参考图上传指纹与远端 ID 映射（纯本地写入，遵循 D61 安全守卫）")
+  .option("--sha256 <hash>", "64 位小写十六进制 SHA-256 指纹（与 --file 二选一）")
+  .option("--file <path>", "本地参考文件路径（与 --sha256 二选一）")
+  .requiredOption("--resource-id <id>", "即梦远端素材 resourceId")
+  .requiredOption("--canvas-id <id>", "即梦画布 ID")
+  .option("--node-id <id>", "即梦画布节点 nodeId（可选）")
+  .option("--media-type <type>", "媒体类型：image 或 video", "image")
+  .option("--relative-path <rel>", "项目内相对路径（可选，禁止绝对路径或穿越）")
+  .option("--project <dir>", "项目根目录（默认当前工作目录）", ".")
+  .option("--json", "以 JSON 格式输出结果", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
+    const projectRoot = path.resolve(options.project ?? ".");
+    await assertExistingDirectory(projectRoot, "项目目录");
+    const hasSha = typeof options.sha256 === "string" && options.sha256.trim().length > 0;
+    const hasFile = typeof options.file === "string" && options.file.trim().length > 0;
+    if (hasSha === hasFile) {
+      throw new CliUserError("请通过 --sha256 或 --file 二选一指定素材指纹或文件。", undefined, "dreamina-record-args");
+    }
+    const rawMediaType = String(options.mediaType ?? "image").trim().toLowerCase();
+    if (rawMediaType !== "image" && rawMediaType !== "video") {
+      throw new CliUserError(`不支持的媒体类型「${rawMediaType}」，仅允许 image 或 video。`, undefined, "invalid-media-type");
+    }
+    const mediaType: "image" | "video" = rawMediaType;
+
+    let sha256: string;
+    let derivedRelativePath: string | undefined;
+    if (hasSha) {
+      sha256 = normalizeDreaminaSha256(options.sha256);
+    } else {
+      const fp = await computeSafeLocalFileSha256(resolveDreaminaInputFile(projectRoot, options.file));
+      sha256 = fp.sha256;
+      const rel = path.relative(projectRoot, fp.resolvedPath);
+      if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+        derivedRelativePath = rel.split(path.sep).join("/");
+      }
+    }
+
+    const relativePath =
+      typeof options.relativePath === "string" && options.relativePath.trim().length > 0
+        ? validateExplicitRelativePath(options.relativePath)
+        : derivedRelativePath;
+
+    const saved = await upsertDreaminaReference(projectRoot, {
+      sha256,
+      canvasId: options.canvasId,
+      resourceId: options.resourceId,
+      ...(options.nodeId !== undefined ? { nodeId: options.nodeId } : {}),
+      mediaType,
+      ...(relativePath !== undefined ? { relativePath } : {})
+    });
+    const reference = saved.references[sha256]!;
+    const payload = {
+      ok: true as const,
+      projectRoot,
+      bindingsPath: DREAMINA_BINDINGS_REL_PATH,
+      reference,
+      referenceCount: Object.keys(saved.references).length,
+      updatedAt: saved.updatedAt
+    };
+    if (jsonMode) {
+      console.log(JSON.stringify(payload, null, 2));
+      return;
+    }
+    console.log(
+      `已登记参考图上传记录：sha256=${reference.sha256} canvasId=${reference.canvasId} resourceId=${reference.resourceId}${reference.nodeId ? ` nodeId=${reference.nodeId}` : ""}`
+    );
   }, cliActionOptions(command)));
 
 program

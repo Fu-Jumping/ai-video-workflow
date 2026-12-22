@@ -9,6 +9,13 @@ import {
   getGenerationExtensionStatus,
   type GenerationExtensionStatusView,
 } from "../../lib/generation-extension-client.js";
+import type { ProjectFilesChangedEvent } from "../../lib/desktop.js";
+import { hasOpenModalDialog } from "../../lib/keyboard-guards.js";
+import {
+  eventMatchesWorkspacePaths,
+  normalizeProjectRootForCompare,
+  PROJECT_FILES_CHANGED_EVENT,
+} from "../workspace/external-files-changed-banner.js";
 import { GenerationDispatchModal } from "./generation-dispatch-modal.js";
 import {
   registerUiGenerationExtension,
@@ -42,6 +49,10 @@ export function GenerationExtensionHost({ projectRoot }: { projectRoot?: string 
   const [activeRequest, setActiveRequest] = useState<GenerationSlotActionProps | null>(null);
   const mountedRef = useRef(true);
   const fetchSeqRef = useRef(0);
+  const activeRequestRef = useRef<GenerationSlotActionProps | null>(null);
+  activeRequestRef.current = activeRequest;
+  const projectRootRef = useRef(projectRoot ?? null);
+  projectRootRef.current = projectRoot ?? null;
 
   const refreshStatus = useCallback(async (): Promise<void> => {
     const seq = ++fetchSeqRef.current;
@@ -79,11 +90,30 @@ export function GenerationExtensionHost({ projectRoot }: { projectRoot?: string 
     const onChanged = (): void => {
       void refreshStatus();
     };
+    const onProjectFilesChanged = (rawEvent: Event): void => {
+      const detail = (rawEvent as CustomEvent<ProjectFilesChangedEvent | undefined>).detail;
+      const currentRoot = projectRootRef.current;
+      if (!detail || !currentRoot || !detail.projectRoot) return;
+      if (normalizeProjectRootForCompare(detail.projectRoot) !== normalizeProjectRootForCompare(currentRoot)) {
+        return;
+      }
+      if (
+        !eventMatchesWorkspacePaths(detail, {
+          exactRelPaths: [".avw/dreamina-bindings.json"],
+        })
+      ) {
+        return;
+      }
+      if (activeRequestRef.current !== null || hasOpenModalDialog()) return;
+      void refreshStatus();
+    };
     window.addEventListener(GENERATION_EXTENSION_CHANGED_EVENT, onChanged);
     window.addEventListener("avw-settings-updated", onChanged);
+    window.addEventListener(PROJECT_FILES_CHANGED_EVENT, onProjectFilesChanged);
     return () => {
       window.removeEventListener(GENERATION_EXTENSION_CHANGED_EVENT, onChanged);
       window.removeEventListener("avw-settings-updated", onChanged);
+      window.removeEventListener(PROJECT_FILES_CHANGED_EVENT, onProjectFilesChanged);
     };
   }, [refreshStatus]);
 

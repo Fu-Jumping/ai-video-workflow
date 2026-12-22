@@ -777,6 +777,9 @@ export interface MediaCandidateRecord {
   bytes?: number;
   sha256?: string;
   failureClass?: MediaFailureClass;
+  platform?: string;
+  model?: string;
+  sourceUrl?: string;
   note?: string;
   /** 视频在成片里的时间位置（MM:SS 或 HH:MM:SS）；关键帧等图片候选不写。 */
   timecode?: string;
@@ -1019,6 +1022,9 @@ export function renderMediaRecord(record: MediaRecord): string {
       ...(candidate.sha256 ? { 哈希: candidate.sha256 } : {}),
       ...(candidate.timecode ? { 时间位置: candidate.timecode } : {}),
       ...(candidate.mediaDir ? { 目录: candidate.mediaDir } : {}),
+      ...(candidate.platform ? { 来源平台: candidate.platform } : {}),
+      ...(candidate.model ? { 来源模型: candidate.model } : {}),
+      ...(candidate.sourceUrl ? { 来源链接: candidate.sourceUrl } : {}),
       ...(candidate.note ? { 说明: candidate.note } : {})
     }))
   };
@@ -1118,6 +1124,9 @@ export function parseMediaRecord(content: string): MediaRecord | undefined {
     const sha256 = asText(item["哈希"]);
     const timecode = asText(item["时间位置"]);
     const mediaDir = asText(item["目录"]);
+    const platform = asText(item["来源平台"]);
+    const model = asText(item["来源模型"]);
+    const sourceUrl = asText(item["来源链接"]);
     const note = asText(item["说明"]);
     const taskId = asText(item["任务编号"]);
     const rawRelativePath = asText(item["相对路径"]);
@@ -1143,6 +1152,9 @@ export function parseMediaRecord(content: string): MediaRecord | undefined {
       ...(failureClass ? { failureClass: failureClass as MediaFailureClass } : {}),
       ...(timecode ? { timecode } : {}),
       ...(mediaDir ? { mediaDir } : {}),
+      ...(platform ? { platform } : {}),
+      ...(model ? { model } : {}),
+      ...(sourceUrl ? { sourceUrl } : {}),
       ...(note ? { note } : {})
     });
   }
@@ -1282,6 +1294,8 @@ export interface MediaBatchRecord {
   references: Array<{ order: number; fileName: string; purpose?: string }>;
   platform?: string;
   model?: string;
+  sourceUrl?: string;
+  note?: string;
   aspect?: string;
   duration?: string;
   submittedAt?: string;
@@ -1304,6 +1318,8 @@ export function renderMediaBatchRecord(record: MediaBatchRecord): string {
     ...(record.editSource ? { 改图来源: record.editSource } : {}),
     平台: record.platform ?? "未知",
     模型: record.model ?? "未知",
+    ...(record.sourceUrl ? { 来源链接: record.sourceUrl } : {}),
+    ...(record.note ? { 备注: record.note } : {}),
     画幅: record.aspect ?? "未知",
     时长: record.duration ?? "未知",
     提交时间: record.submittedAt ?? "未知",
@@ -1382,6 +1398,8 @@ export function renderMediaBatchRecord(record: MediaBatchRecord): string {
     "- 模型：" + (record.model ?? "未知"),
     "- 画幅：" + (record.aspect ?? "未知"),
     "- 时长：" + (record.duration ?? "未知"),
+    ...(record.sourceUrl ? ["- 来源链接：" + record.sourceUrl] : []),
+    ...(record.note ? ["- 备注：" + record.note] : []),
     "",
     "## 结果",
     "",
@@ -1448,6 +1466,8 @@ export function parseMediaBatchRecord(content: string): MediaBatchRecord | undef
 
   const platform = asText(data["平台"]);
   const model = asText(data["模型"]);
+  const sourceUrl = asText(data["来源链接"]);
+  const note = asText(data["备注"]);
   const aspect = asText(data["画幅"]);
   const duration = asText(data["时长"]);
   const submittedAt = asText(data["提交时间"]);
@@ -1455,16 +1475,22 @@ export function parseMediaBatchRecord(content: string): MediaBatchRecord | undef
   const expectedCount = asNumber(data["期望数量"]);
   const actualCount = asNumber(data["实际数量"]);
   const editSource = asText(data["改图来源"]);
+  const normalizedBody = block.body.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+  const promptMatch = normalizedBody.match(/###\s+实际提交的提示词\s*\n+```text\n([\s\S]*?)\n```/u);
+  const rawPrompt = promptMatch?.[1]?.trim();
+  const parsedPrompt = rawPrompt && rawPrompt !== "（未记录）" ? rawPrompt : "";
 
   return {
     identity,
     version,
     mode: batchModeByLabel.get(asText(data["方式"]) ?? "") ?? "generate",
     ...(editSource ? { editSource } : {}),
-    prompt: "",
+    prompt: parsedPrompt,
     references,
     ...(platform && platform !== "未知" ? { platform } : {}),
     ...(model && model !== "未知" ? { model } : {}),
+    ...(sourceUrl ? { sourceUrl } : {}),
+    ...(note ? { note } : {}),
     ...(aspect && aspect !== "未知" ? { aspect } : {}),
     ...(duration && duration !== "未知" ? { duration } : {}),
     ...(submittedAt && submittedAt !== "未知" ? { submittedAt } : {}),

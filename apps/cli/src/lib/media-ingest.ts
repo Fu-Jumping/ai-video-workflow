@@ -14,6 +14,11 @@ import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
 import {
+  classifyReferenceExtension,
+  importProjectReference,
+  type ImportedProjectReferenceItem
+} from "./references-library.js";
+import {
   buildLibTvMediaLocations,
   keyframeMediaIdentity,
   referenceMediaIdentity,
@@ -60,13 +65,18 @@ import {
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
 const BATCH_IMAGE_EXTENSIONS = IMAGE_EXTENSIONS;
-const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm"]);
+const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".mkv"]);
 const ALL_EXTENSIONS = new Set([...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS]);
 
 export const MAX_INGEST_IMAGE_BYTES = 50 * 1024 * 1024;
 export const MAX_INGEST_VIDEO_BYTES = 500 * 1024 * 1024;
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
+const PROMPT_FORBIDDEN_CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
+const FORBIDDEN_SOURCE_URL_PARAM_PATTERN =
+  /(?:^|[?&])(?:token|access_token|refresh_token|signature|x-amz-signature|x-amz-security-token|x-oss-signature|x-tos-signature|auth|api_key|key|secret|sig|expires|policy|credential)=/iu;
+const REFERENCE_TARGET_PATTERN = /^(?:reference|references|ref|参考|参考库|参考素材)$/iu;
+const EXPLICIT_BATCH_SHOT_VIDEO_PATTERN = /(?:^|[\\/_\s-])(?:镜头|shot)[-_ ]?(\d+[a-z]?)(?=$|[^0-9a-z])/iu;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MOV_ATOM_TYPES = new Set(["ftyp", "moov", "mdat", "wide", "free", "skip"]);
 
@@ -129,6 +139,7 @@ export function hasValidMediaMagicForExtension(headerBytes: Buffer, extWithDot: 
     case ".mov":
       return headerBytes.length >= 12 && MOV_ATOM_TYPES.has(headerBytes.subarray(4, 8).toString("ascii"));
     case ".webm":
+    case ".mkv":
       return (
         headerBytes.length >= 4 &&
         headerBytes[0] === 0x1a &&
@@ -274,6 +285,80 @@ async function atomicWriteUtf8File(targetPath: string, content: string): Promise
   }
 }
 
+export function isReferenceLibraryTarget(target: string): boolean {
+  return REFERENCE_TARGET_PATTERN.test(target.trim());
+}
+
+/** 校验外部来源链接：仅允许 http/https，禁止内嵌凭据、控制字符及敏感签名/令牌查询参数。 */
+export function normalizeSafeIngestSourceUrl(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return undefined;
+  if (trimmed.length > 2000 || CONTROL_CHAR_PATTERN.test(trimmed)) {
+    throw new CliUserError("来源链接包含非法控制字符或超出长度上限。", undefined, "invalid-source-url");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new CliUserError("来源链接格式无效，仅允许 http:// 或 https:// 链接。", undefined, "invalid-source-url");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new CliUserError("来源链接仅支持 http:// 或 https:// 协议。", undefined, "invalid-source-url");
+  }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    throw new CliUserError("来源链接禁止包含内嵌账号或密码。", undefined, "invalid-source-url");
+  }
+  if (
+    FORBIDDEN_SOURCE_URL_PARAM_PATTERN.test(parsed.search) ||
+    FORBIDDEN_SOURCE_URL_PARAM_PATTERN.test(parsed.hash.replace(/^#/u, "?"))
+  ) {
+    throw new CliUserError("来源链接包含敏感签名或令牌参数，已拒绝记录。", undefined, "invalid-source-url");
+  }
+  return parsed.toString();
+}
+
+interface MediaIngestProvenance {
+  platform?: string;
+  model?: string;
+  prompt?: string;
+  note?: string;
+  sourceUrl?: string;
+}
+
+function sanitizeOptionalSingleLineText(raw: string | undefined, maxLen: number): string | undefined {
+  if (raw === undefined) return undefined;
+  const collapsed = raw.replace(/\r\n|\r|\n/gu, " ").replace(CONTROL_CHAR_PATTERN, "").trim();
+  if (collapsed.length === 0) return undefined;
+  return collapsed.slice(0, maxLen);
+}
+
+function sanitizeOptionalPromptText(raw: string | undefined, maxLen = 16000): string | undefined {
+  if (raw === undefined) return undefined;
+  const normalized = raw.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+  if (PROMPT_FORBIDDEN_CONTROL_PATTERN.test(normalized)) {
+    throw new CliUserError("提示词包含非法控制字符。", undefined, "invalid-provenance");
+  }
+  const trimmed = normalized.trim();
+  if (trimmed.length === 0) return undefined;
+  return trimmed.slice(0, maxLen);
+}
+
+function normalizeIngestProvenance(input: MediaIngestProvenance): MediaIngestProvenance {
+  const platform = sanitizeOptionalSingleLineText(input.platform, 120);
+  const model = sanitizeOptionalSingleLineText(input.model, 120);
+  const prompt = sanitizeOptionalPromptText(input.prompt, 16000);
+  const note = sanitizeOptionalSingleLineText(input.note, 2000);
+  const sourceUrl = normalizeSafeIngestSourceUrl(input.sourceUrl);
+  return {
+    ...(platform ? { platform } : {}),
+    ...(model ? { model } : {}),
+    ...(prompt ? { prompt } : {}),
+    ...(note ? { note } : {}),
+    ...(sourceUrl ? { sourceUrl } : {})
+  };
+}
+
 export interface MediaIngestItem {
   target: string;
   identity: MediaIdentity;
@@ -295,16 +380,21 @@ export interface MediaIngestResult {
   dryRun: boolean;
   items: MediaIngestItem[];
   skipped: string[];
+  references?: ImportedProjectReferenceItem[];
 }
 
 export interface IngestMediaFilesArgs {
   projectRoot: string;
-  /** 人读或稳定编号目标，如 镜头-001/关键帧-01、镜头-001、@阿岚三视图、keyframe:镜头-001/关键帧-01。 */
+  /** 人读或稳定编号目标，如 镜头-001/关键帧-01、镜头-001、@阿岚三视图、keyframe:镜头-001/关键帧-01、reference。 */
   targets: string[];
   /** 本地源文件；单目标时可以有 2~3 个小批量。 */
   files: string[];
   dryRun?: boolean;
+  platform?: string;
+  model?: string;
+  prompt?: string;
   note?: string;
+  sourceUrl?: string;
 }
 
 function pad(numberText: string, width: number): string {
@@ -586,12 +676,22 @@ function migrateExistingCandidates(existing: MediaRecord | undefined): MediaCand
   }));
 }
 
+const PLACEHOLDER_INGEST_PROMPTS = new Set([
+  "",
+  "（未记录）",
+  "（本地文件导入，没有提示词提交）",
+  "（批量本地文件导入，没有提示词提交）"
+]);
+
+const PLACEHOLDER_INGEST_PLATFORMS = new Set(["", "未知", "本地导入", "批量本地导入"]);
+const PLACEHOLDER_INGEST_MODELS = new Set(["", "未知", "本地文件"]);
+
 async function writeImportedRecord(
   projectRoot: string,
   identity: MediaIdentity,
   existing: MediaRecord | undefined,
   items: MediaIngestItem[],
-  note: string | undefined
+  provenance: MediaIngestProvenance
 ): Promise<void> {
   const now = new Date().toISOString();
   const candidates: MediaCandidateRecord[] = [
@@ -609,8 +709,11 @@ async function writeImportedRecord(
       ...(item.bytes !== undefined ? { bytes: item.bytes } : {}),
       ...(item.sha256 ? { sha256: item.sha256 } : {}),
       mediaDir: path.posix.dirname(item.relativePath),
-      note: note
-        ? "本地导入：" + sourceLabel(projectRoot, item.sourcePath) + "；" + note
+      ...(provenance.platform ? { platform: provenance.platform } : {}),
+      ...(provenance.model ? { model: provenance.model } : {}),
+      ...(provenance.sourceUrl ? { sourceUrl: provenance.sourceUrl } : {}),
+      note: provenance.note
+        ? "本地导入：" + sourceLabel(projectRoot, item.sourcePath) + "；" + provenance.note
         : "本地导入：" + sourceLabel(projectRoot, item.sourcePath)
     }))
   ];
@@ -644,17 +747,19 @@ async function writeImportedRecord(
     candidate: item.candidate,
     fileName: item.fileName,
     complete: true,
-    note: "手动下载的本地素材"
+    note: provenance.note ? "手动下载的本地素材；" + provenance.note : "手动下载的本地素材"
   }));
 
   let batch: MediaBatchRecord = {
     identity: record.identity,
     version,
     mode: "import",
-    prompt: "（本地文件导入，没有提示词提交）",
+    prompt: provenance.prompt ?? "（本地文件导入，没有提示词提交）",
     references: [],
-    platform: "本地导入",
-    model: "本地文件",
+    platform: provenance.platform ?? "本地导入",
+    model: provenance.model ?? "本地文件",
+    ...(provenance.sourceUrl ? { sourceUrl: provenance.sourceUrl } : {}),
+    ...(provenance.note ? { note: provenance.note } : {}),
     aspect: "未知",
     duration: "未知",
     submittedAt: now,
@@ -668,12 +773,31 @@ async function writeImportedRecord(
   if (await fs.pathExists(batchPath)) {
     const raw = await fs.readFile(batchPath, "utf8");
     const previous = parseMediaBatchRecord(raw);
-    const normalizedRaw = raw.replace(/^\uFEFF/u, "").replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
-    const promptMatch = normalizedRaw.match(/```text\n([\s\S]*?)\n```/u);
     if (previous) {
+      const resolvedPrompt =
+        provenance.prompt ??
+        (!PLACEHOLDER_INGEST_PROMPTS.has(previous.prompt.trim())
+          ? previous.prompt
+          : "（本地文件导入，没有提示词提交）");
+      const resolvedPlatform =
+        provenance.platform ??
+        (previous.platform && !PLACEHOLDER_INGEST_PLATFORMS.has(previous.platform)
+          ? previous.platform
+          : previous.platform ?? "本地导入");
+      const resolvedModel =
+        provenance.model ??
+        (previous.model && !PLACEHOLDER_INGEST_MODELS.has(previous.model)
+          ? previous.model
+          : previous.model ?? "本地文件");
+      const resolvedSourceUrl = provenance.sourceUrl ?? previous.sourceUrl;
+      const resolvedNote = provenance.note ?? previous.note;
       batch = {
         ...previous,
-        prompt: promptMatch?.[1] ?? "（本地文件导入，没有提示词提交）",
+        prompt: resolvedPrompt,
+        platform: resolvedPlatform,
+        model: resolvedModel,
+        ...(resolvedSourceUrl ? { sourceUrl: resolvedSourceUrl } : {}),
+        ...(resolvedNote ? { note: resolvedNote } : {}),
         candidates: [...previous.candidates, ...newCandidates],
         sources: [...previous.sources, ...sources],
         actualCount: (previous.actualCount ?? 0) + items.length,
@@ -687,12 +811,114 @@ async function writeImportedRecord(
 /** 把本地文件收编进项目；dry-run 时不创建目录、不复制文件、不写记录。 */
 export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<MediaIngestResult> {
   const projectRoot = path.resolve(args.projectRoot);
+  const provenance = normalizeIngestProvenance({
+    platform: args.platform,
+    model: args.model,
+    prompt: args.prompt,
+    note: args.note,
+    sourceUrl: args.sourceUrl
+  });
   const groups = groupedTargets(args.targets, args.files);
   const dryRun = args.dryRun === true;
   const items: MediaIngestItem[] = [];
   const skipped: string[] = [];
+  const references: ImportedProjectReferenceItem[] = [];
 
   for (const group of groups) {
+    if (isReferenceLibraryTarget(group.target)) {
+      const validatedFiles: Array<{ sourcePath: string; kind: "image" | "video" | "document"; size: number }> = [];
+      for (const file of group.files) {
+        const resolvedInput = path.isAbsolute(file)
+          ? path.resolve(file)
+          : (await fs.pathExists(path.resolve(file)))
+            ? path.resolve(file)
+            : file;
+        const checkPath = path.isAbsolute(resolvedInput)
+          ? resolvedInput
+          : path.resolve(projectRoot, resolvedInput);
+        if (!(await fs.pathExists(checkPath))) {
+          throw new CliUserError("源文件不存在：" + file);
+        }
+        const validatedSource = await validateExternalSourcePath(projectRoot, resolvedInput, "file");
+        if (validatedSource === null) {
+          throw new CliUserError("源文件不是普通文件、为符号链接，或位于项目受保护/托管目录内：" + file);
+        }
+        const ext = path.extname(validatedSource).toLowerCase();
+        const kind = classifyReferenceExtension(validatedSource);
+        if (kind === null) {
+          throw new CliUserError("不支持的参考素材扩展名「" + (ext || "无扩展名") + "」：" + file);
+        }
+        let size = 0;
+        if (ALL_EXTENSIONS.has(ext)) {
+          const mediaCheck = await validateMediaPayload(validatedSource, ext);
+          if (!mediaCheck.ok) {
+            throw new CliUserError(`源文件校验失败（${mediaCheck.reason}）：${file}`);
+          }
+          size = mediaCheck.size;
+        } else {
+          const st = await fsp.lstat(validatedSource).catch(() => null);
+          if (!st || st.isSymbolicLink() || !st.isFile() || st.size <= 0) {
+            throw new CliUserError("源文件不是有效普通文件或为空文件：" + file);
+          }
+          size = st.size;
+        }
+        validatedFiles.push({ sourcePath: validatedSource, kind, size });
+      }
+
+      if (dryRun) {
+        const now = new Date().toISOString();
+        for (const entry of validatedFiles) {
+          const fileName = path.basename(entry.sourcePath);
+          const storageBucket = entry.kind === "document" ? "docs" : "references";
+          const relativePath =
+            entry.kind === "document"
+              ? `assets/library/docs/DOC-0001/raw/${fileName}`
+              : `assets/library/references/${fileName}`;
+          references.push({
+            deduplicated: false,
+            kind: entry.kind,
+            storageBucket,
+            record: {
+              id: "dry-run-preview",
+              fileName,
+              relativePath,
+              kind: entry.kind,
+              mediaKind: entry.kind,
+              mime: "application/octet-stream",
+              mimeType: "application/octet-stream",
+              sha256: "",
+              dHash: "0000000000000000",
+              width: 0,
+              height: 0,
+              bytes: entry.size,
+              sizeBytes: entry.size,
+              origin: "external",
+              sourceNote: provenance.note ?? "",
+              ...(provenance.platform ? { sourcePlatform: provenance.platform } : {}),
+              ...(provenance.model ? { sourceModel: provenance.model } : {}),
+              ...(provenance.prompt ? { sourcePrompt: provenance.prompt } : {}),
+              ...(provenance.sourceUrl ? { sourceUrl: provenance.sourceUrl } : {}),
+              crops: [],
+              usages: [],
+              createdAt: now,
+              updatedAt: now
+            }
+          });
+        }
+      } else {
+        const imported = await importProjectReference(projectRoot, {
+          sources: validatedFiles.map((entry) => entry.sourcePath),
+          ...(provenance.platform ? { sourcePlatform: provenance.platform } : {}),
+          ...(provenance.model ? { sourceModel: provenance.model } : {}),
+          ...(provenance.prompt ? { sourcePrompt: provenance.prompt } : {}),
+          ...(provenance.note ? { sourceNote: provenance.note } : {}),
+          ...(provenance.sourceUrl ? { sourceUrl: provenance.sourceUrl } : {})
+        });
+        references.push(...imported.items);
+      }
+      continue;
+    }
+
     const identity = await resolveMediaIngestTarget(projectRoot, group.target);
     const existing = await readMediaRecord(projectRoot, identity);
     const version = nextMediaVersion(await existingMediaVersions(projectRoot, identity));
@@ -764,18 +990,24 @@ export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<Medi
     }
 
     if (!dryRun) {
-      await writeImportedRecord(projectRoot, identity, existing, groupItems, args.note);
+      await writeImportedRecord(projectRoot, identity, existing, groupItems, provenance);
     }
   }
 
-  return { dryRun, items, skipped };
+  return {
+    dryRun,
+    items,
+    skipped,
+    ...(references.length > 0 ? { references } : {})
+  };
 }
 
 export function renderMediaIngestSummary(result: MediaIngestResult): string {
   const lines = [
     result.dryRun ? "媒体收编预览（未写入任何文件）：" : "媒体收编完成："
   ];
-  if (result.items.length === 0) {
+  const refItems = result.references ?? [];
+  if (result.items.length === 0 && refItems.length === 0) {
     lines.push("- 没有可收编的文件。");
     return lines.join("\n");
   }
@@ -793,12 +1025,23 @@ export function renderMediaIngestSummary(result: MediaIngestResult): string {
         "）"
     );
   }
-  const recordPaths = [...new Set(result.items.map((item) => item.recordPath.split(/[\\/]/u).pop() ?? item.recordPath))];
-  const batchPaths = [...new Set(result.items.map((item) => item.batchPath.split(/[\\/]/u).pop() ?? item.batchPath))];
-  lines.push("- 素材记录：" + recordPaths.join("、"));
-  lines.push("- 生成批次：" + batchPaths.join("、"));
-  lines.push("- 来源记为「导入」，平台状态「平台已完成」、下载状态「已下载」；审核仍为「未审」、选用仍为「否」。");
-  lines.push("- 下一步：到 05_素材审阅 看新候选，人工确认审核与选用后再重新整理内容树。");
+  for (const ref of refItems) {
+    lines.push(
+      "- 参考库 → " +
+        ref.record.relativePath +
+        "（" +
+        (ref.deduplicated ? "已去重复用" : "新增入库") +
+        "，已登记至 .avw/references.json）"
+    );
+  }
+  if (result.items.length > 0) {
+    const recordPaths = [...new Set(result.items.map((item) => item.recordPath.split(/[\\/]/u).pop() ?? item.recordPath))];
+    const batchPaths = [...new Set(result.items.map((item) => item.batchPath.split(/[\\/]/u).pop() ?? item.batchPath))];
+    lines.push("- 素材记录：" + recordPaths.join("、"));
+    lines.push("- 生成批次：" + batchPaths.join("、"));
+    lines.push("- 来源记为「导入」，平台状态「平台已完成」、下载状态「已下载」；审核仍为「未审」、选用仍为「否」。");
+    lines.push("- 下一步：到 05_素材审阅 看新候选，人工确认审核与选用后再重新整理内容树。");
+  }
   if (result.dryRun) {
     lines.push("- 这是预览：没有复制文件，也没有写素材记录。");
   }
@@ -821,10 +1064,16 @@ export interface ImportBatchMediaArgs {
   enable?: boolean;
   dryRun?: boolean;
   reportPath?: string;
+  platform?: string;
+  model?: string;
+  prompt?: string;
+  note?: string;
+  sourceUrl?: string;
+  skipDuplicates?: boolean;
 }
 
 export interface ImportBatchItem extends MediaIngestItem {
-  category: BatchMediaResolvedCategory;
+  category: BatchMediaResolvedCategory | "video";
   subtag: string;
   classificationSource: "explicit" | "keyword" | "fallback";
   needsReview: boolean;
@@ -837,12 +1086,21 @@ export interface ImportBatchDuplicateHit {
   sha256: string;
 }
 
+export interface ImportBatchSkippedDuplicate {
+  file: string;
+  targetIdentity: string;
+  duplicateOf: string;
+  sha256: string;
+  reason: "已去重跳过";
+}
+
 export interface ImportBatchResult {
   dryRun: boolean;
   sourceDir: string;
   items: ImportBatchItem[];
   skipped: string[];
   duplicates: ImportBatchDuplicateHit[];
+  skippedDuplicates: ImportBatchSkippedDuplicate[];
   reportPath?: string;
   reportMarkdown: string;
 }
@@ -1004,6 +1262,7 @@ function renderBatchReconciliationReport(input: {
   items: readonly ImportBatchItem[];
   skipped: readonly string[];
   duplicates: readonly ImportBatchDuplicateHit[];
+  skippedDuplicates: readonly ImportBatchSkippedDuplicate[];
 }): string {
   const needsReviewCount = input.items.filter((item) => item.needsReview).length;
   const lines = [
@@ -1013,6 +1272,7 @@ function renderBatchReconciliationReport(input: {
     `- 来源目录：${input.sourceDirLabel}`,
     `- 入库图片数：${input.items.length}`,
     `- SHA-256 重复命中：${input.duplicates.length}`,
+    ...(input.skippedDuplicates.length > 0 ? [`- 已去重跳过：${input.skippedDuplicates.length}`] : []),
     `- 待人工确认类别：${needsReviewCount}`,
     `- 跳过非图片文件：${input.skipped.length}`,
     "",
@@ -1039,10 +1299,33 @@ function renderBatchReconciliationReport(input: {
             escapeBatchMarkdownCell(item.target),
             escapeBatchMarkdownCell(categoryLabel),
             escapeBatchMarkdownCell(mediaIdentityKey(item.identity)),
-            escapeBatchMarkdownCell(item.subtag),
+            escapeBatchMarkdownCell(item.subtag || "-"),
             escapeBatchMarkdownCell(item.relativePath),
             escapeBatchMarkdownCell(shaHint),
             "待人工核对：主视觉一致 / 需补已知瑕疵"
+          ].join(" | ") +
+          " |"
+      );
+    }
+  }
+
+  if (input.skippedDuplicates.length > 0) {
+    lines.push(
+      "",
+      "## 已去重跳过",
+      "",
+      "| 源文件 | 目标身份键 | 已有重复候选 | SHA-256 | 状态 |",
+      "| --- | --- | --- | --- | --- |"
+    );
+    for (const skippedItem of input.skippedDuplicates) {
+      lines.push(
+        "| " +
+          [
+            escapeBatchMarkdownCell(skippedItem.file),
+            escapeBatchMarkdownCell(skippedItem.targetIdentity),
+            escapeBatchMarkdownCell(skippedItem.duplicateOf),
+            escapeBatchMarkdownCell(skippedItem.sha256.slice(0, 12)),
+            skippedItem.reason
           ].join(" | ") +
           " |"
       );
@@ -1061,12 +1344,19 @@ function renderBatchReconciliationReport(input: {
 }
 
 /**
- * 批量逆向入库外部图片目录（`media import-batch <dir>`）：
- * 递归扫描图片、按关键词自动归类（角色/场景/道具/衔接帧）、按单资产独立 `vNNN` 递增落盘、
- * 可选 `--approve` / `--enable` 写入 `active_variants[]`，并生成 Markdown 图文冲突对账清单。
+ * 批量逆向入库外部图片/显式镜头视频目录（`media import-batch <dir>`）：
+ * 递归扫描图片（及 auto 模式下显式匹配镜头编号的视频文件）、按关键词自动归类（角色/场景/道具/风格/衔接帧/镜头视频）、
+ * 按单资产独立 `vNNN` 递增落盘、可选 `--approve` / `--enable` / `--skip-duplicates`，并生成 Markdown 图文冲突对账清单。
  */
 export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise<ImportBatchResult> {
   const projectRoot = path.resolve(args.projectRoot);
+  const provenance = normalizeIngestProvenance({
+    platform: args.platform,
+    model: args.model,
+    prompt: args.prompt,
+    note: args.note,
+    sourceUrl: args.sourceUrl
+  });
   const sourceDir = await validateExternalSourcePath(projectRoot, args.sourceDir, "directory");
   if (sourceDir === null) {
     const rawSourceDir = path.isAbsolute(args.sourceDir)
@@ -1081,14 +1371,28 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
   const dryRun = args.dryRun === true;
   const approve = args.approve === true;
   const enable = args.enable === true;
+  const skipDuplicates = args.skipDuplicates === true;
   const allFiles = await collectFilesRecursively(sourceDir);
 
   const knownSha256 = new Map<string, string>();
+  const sha256ByTargetKey = new Map<string, Map<string, string>>();
   for (const record of await listMediaRecords(projectRoot)) {
     const key = mediaIdentityKey(record.identity);
+    const canonicalKey = mediaIdentityCanonicalKey(record.identity);
+    let targetMap = sha256ByTargetKey.get(canonicalKey);
+    if (!targetMap) {
+      targetMap = new Map<string, string>();
+      sha256ByTargetKey.set(canonicalKey, targetMap);
+    }
     for (const candidate of record.candidates) {
-      if (candidate.sha256 && !knownSha256.has(candidate.sha256)) {
-        knownSha256.set(candidate.sha256, `${key}/${candidate.fileName}`);
+      if (candidate.sha256) {
+        const refLabel = `${key}/${candidate.fileName}`;
+        if (!knownSha256.has(candidate.sha256)) {
+          knownSha256.set(candidate.sha256, refLabel);
+        }
+        if (!targetMap.has(candidate.sha256)) {
+          targetMap.set(candidate.sha256, refLabel);
+        }
       }
     }
   }
@@ -1096,6 +1400,7 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
   const items: ImportBatchItem[] = [];
   const skipped: string[] = [];
   const duplicates: ImportBatchDuplicateHit[] = [];
+  const skippedDuplicates: ImportBatchSkippedDuplicate[] = [];
 
   const versionByIdentityKey = new Map<string, number>();
   const usedStemsByDir = new Map<string, Set<string>>();
@@ -1114,15 +1419,51 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     needsReview: boolean;
     parsed: ParsedBatchImageName;
   }> = [];
+  const candidateVideos: Array<{
+    filePath: string;
+    relFromSource: string;
+    ext: string;
+    shotId: string;
+  }> = [];
   const subjectCounts = new Map<string, number>();
 
   for (const filePath of allFiles) {
     const relFromSource = path.relative(sourceDir, filePath).split(path.sep).join("/");
     const ext = path.extname(filePath).toLowerCase();
-    if (!BATCH_IMAGE_EXTENSIONS.has(ext)) {
+    const isImage = BATCH_IMAGE_EXTENSIONS.has(ext);
+    const isVideo = VIDEO_EXTENSIONS.has(ext);
+    if (!isImage && !isVideo) {
       skipped.push(relFromSource);
       continue;
     }
+    if (isVideo) {
+      // 仅在自动分类模式且文件名显式包含镜头编号（镜头-001 / shot-001）时才识别为镜头视频，不破坏普通视频跳过行为。
+      const stem = path.basename(filePath, ext);
+      const shotMatch =
+        !args.category || args.category === "auto" ? stem.match(EXPLICIT_BATCH_SHOT_VIDEO_PATTERN) : null;
+      if (!shotMatch) {
+        skipped.push(relFromSource);
+        continue;
+      }
+      const safeFile = await validateExternalSourcePath(projectRoot, filePath, "file");
+      if (safeFile === null) {
+        skipped.push(`${relFromSource}（位于受保护目录或符号链接，已跳过）`);
+        continue;
+      }
+      const payloadCheck = await validateMediaPayload(safeFile, ext);
+      if (!payloadCheck.ok) {
+        skipped.push(`${relFromSource}（${payloadCheck.reason}）`);
+        continue;
+      }
+      candidateVideos.push({
+        filePath: safeFile,
+        relFromSource,
+        ext,
+        shotId: "shot-" + padShotToken(shotMatch[1]!)
+      });
+      continue;
+    }
+
     const safeFile = await validateExternalSourcePath(projectRoot, filePath, "file");
     if (safeFile === null) {
       skipped.push(`${relFromSource}（位于受保护目录或符号链接，已跳过）`);
@@ -1142,21 +1483,35 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     }
   }
 
-  const settingDocs = await listStep2SettingDocuments(projectRoot);
-  for (const entry of candidateImages) {
-    const { filePath, relFromSource, ext, category, classificationSource, needsReview, parsed } = entry;
-    const subjectKey = `${category}::${parsed.subjectPrefix}`;
-    const subjectIdentity = await buildBatchMediaIdentity(projectRoot, parsed.subjectPrefix, category, settingDocs);
-    const hasExistingSubjectRecord =
-      category !== "transition" &&
-      parsed.subjectPrefix !== parsed.fullObjectId &&
-      (await fs.pathExists(path.join(projectRoot, mediaRecordPath(subjectIdentity))));
-    const shouldGroupBySubject =
-      category !== "transition" && ((subjectCounts.get(subjectKey) ?? 0) >= 2 || hasExistingSubjectRecord);
-    const objectId = shouldGroupBySubject ? parsed.subjectPrefix : parsed.fullObjectId;
-    const identity = await buildBatchMediaIdentity(projectRoot, objectId, category, settingDocs);
+  const processBatchCandidate = async (params: {
+    filePath: string;
+    relFromSource: string;
+    ext: string;
+    identity: MediaIdentity;
+    category: BatchMediaResolvedCategory | "video";
+    subtag: string;
+    classificationSource: "explicit" | "keyword" | "fallback";
+    needsReview: boolean;
+  }): Promise<void> => {
+    const { filePath, relFromSource, ext, identity, category, subtag, classificationSource, needsReview } = params;
     const idKey = mediaIdentityKey(identity);
-    const subtag = parsed.subtag;
+    const canonicalKey = mediaIdentityCanonicalKey(identity);
+
+    const described = await describeMediaFile(filePath);
+    const sha256 = described?.sha256;
+    const bytes = described?.bytes;
+    const sameTargetDuplicateOf = sha256 ? sha256ByTargetKey.get(canonicalKey)?.get(sha256) : undefined;
+    if (skipDuplicates && sha256 && sameTargetDuplicateOf) {
+      duplicates.push({ file: relFromSource, duplicateOf: sameTargetDuplicateOf, sha256 });
+      skippedDuplicates.push({
+        file: relFromSource,
+        targetIdentity: idKey,
+        duplicateOf: sameTargetDuplicateOf,
+        sha256,
+        reason: "已去重跳过"
+      });
+      return;
+    }
 
     let group = groupedByIdentity.get(idKey);
     if (!group) {
@@ -1195,15 +1550,21 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     const relativePath = targetDir + "/" + fileName;
     const archivePath = safeArchivePath(projectRoot, relativePath);
 
-    const described = await describeMediaFile(filePath);
-    const sha256 = described?.sha256;
-    const bytes = described?.bytes;
     const duplicateOf = sha256 ? knownSha256.get(sha256) : undefined;
     if (sha256) {
+      const refLabel = `${idKey}/${fileName}`;
       if (duplicateOf) {
         duplicates.push({ file: relFromSource, duplicateOf, sha256 });
       } else {
-        knownSha256.set(sha256, `${idKey}/${fileName}`);
+        knownSha256.set(sha256, refLabel);
+      }
+      let targetMap = sha256ByTargetKey.get(canonicalKey);
+      if (!targetMap) {
+        targetMap = new Map<string, string>();
+        sha256ByTargetKey.set(canonicalKey, targetMap);
+      }
+      if (!targetMap.has(sha256)) {
+        targetMap.set(sha256, refLabel);
       }
     }
 
@@ -1233,6 +1594,48 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     };
     items.push(item);
     group.items.push(item);
+  };
+
+  const settingDocs = await listStep2SettingDocuments(projectRoot);
+  for (const entry of candidateImages) {
+    const { filePath, relFromSource, ext, category, classificationSource, needsReview, parsed } = entry;
+    const subjectKey = `${category}::${parsed.subjectPrefix}`;
+    const subjectIdentity = await buildBatchMediaIdentity(projectRoot, parsed.subjectPrefix, category, settingDocs);
+    const hasExistingSubjectRecord =
+      category !== "transition" &&
+      parsed.subjectPrefix !== parsed.fullObjectId &&
+      (await fs.pathExists(path.join(projectRoot, mediaRecordPath(subjectIdentity))));
+    const shouldGroupBySubject =
+      category !== "transition" && ((subjectCounts.get(subjectKey) ?? 0) >= 2 || hasExistingSubjectRecord);
+    const objectId = shouldGroupBySubject ? parsed.subjectPrefix : parsed.fullObjectId;
+    const identity = await buildBatchMediaIdentity(projectRoot, objectId, category, settingDocs);
+    await processBatchCandidate({
+      filePath,
+      relFromSource,
+      ext,
+      identity,
+      category,
+      subtag: parsed.subtag,
+      classificationSource,
+      needsReview
+    });
+  }
+
+  if (candidateVideos.length > 0) {
+    const locations = await buildLibTvMediaLocations(projectRoot);
+    for (const entry of candidateVideos) {
+      const identity = videoMediaIdentity(entry.shotId, locations);
+      await processBatchCandidate({
+        filePath: entry.filePath,
+        relFromSource: entry.relFromSource,
+        ext: entry.ext,
+        identity,
+        category: "video",
+        subtag: "",
+        classificationSource: "keyword",
+        needsReview: false
+      });
+    }
   }
 
   if (!dryRun) {
@@ -1255,21 +1658,28 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
           downloadStatus: "downloaded" as const,
           reviewStatus,
           selected,
-          subtag: item.subtag,
+          ...(item.subtag ? { subtag: item.subtag } : {}),
           ...(item.bytes !== undefined ? { bytes: item.bytes } : {}),
           ...(item.sha256 ? { sha256: item.sha256 } : {}),
           mediaDir: path.posix.dirname(item.relativePath),
-          note: "批量导入：" + item.target + (item.duplicateOf ? `（SHA-256 重复：${item.duplicateOf}）` : "")
+          ...(provenance.platform ? { platform: provenance.platform } : {}),
+          ...(provenance.model ? { model: provenance.model } : {}),
+          ...(provenance.sourceUrl ? { sourceUrl: provenance.sourceUrl } : {}),
+          note:
+            "批量导入：" +
+            item.target +
+            (item.duplicateOf ? `（SHA-256 重复：${item.duplicateOf}）` : "") +
+            (provenance.note ? `；${provenance.note}` : "")
         }))
       ];
 
       let activeVariants = existing?.active_variants ? [...existing.active_variants] : undefined;
-      if (enable) {
+      if (enable && identity.category !== "video") {
         activeVariants = activeVariants ?? [];
         for (const item of group.items) {
           const entry: MediaVariantEntry = {
             fileName: item.fileName,
-            subtag: item.subtag,
+            ...(item.subtag ? { subtag: item.subtag } : {}),
             enabled: true,
             status: reviewStatus
           };
@@ -1288,7 +1698,9 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
           mediaDir: identity.mediaDir ?? existing?.identity.mediaDir,
           shortTitle: identity.shortTitle ?? existing?.identity.shortTitle
         },
-        displayName: existing?.displayName ?? identity.objectId + "_" + identity.purpose,
+        displayName:
+          existing?.displayName ??
+          (identity.purpose === "视频" ? identity.objectId : identity.objectId + "_" + identity.purpose),
         source: "imported",
         ...(existing?.currentSelection ? { currentSelection: existing.currentSelection } : {}),
         ...(activeVariants && activeVariants.length > 0 ? { active_variants: activeVariants } : {}),
@@ -1306,10 +1718,12 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
         identity: record.identity,
         version,
         mode: "import",
-        prompt: "（批量本地文件导入，没有提示词提交）",
+        prompt: provenance.prompt ?? "（批量本地文件导入，没有提示词提交）",
         references: [],
-        platform: "批量本地导入",
-        model: "本地文件",
+        platform: provenance.platform ?? "批量本地导入",
+        model: provenance.model ?? "本地文件",
+        ...(provenance.sourceUrl ? { sourceUrl: provenance.sourceUrl } : {}),
+        ...(provenance.note ? { note: provenance.note } : {}),
         aspect: "未知",
         duration: "未知",
         submittedAt: now,
@@ -1320,7 +1734,9 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
           candidate: item.candidate,
           fileName: item.fileName,
           complete: true,
-          note: `批量导入（${item.subtag}）`
+          note:
+            (item.subtag ? `批量导入（${item.subtag}）` : "批量导入（镜头视频）") +
+            (provenance.note ? `；${provenance.note}` : "")
         })),
         sources: group.items.map((item) => ({
           kind: "批量导入文件",
@@ -1338,11 +1754,12 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     dryRun,
     items,
     skipped,
-    duplicates
+    duplicates,
+    skippedDuplicates
   });
 
   let reportRelPath: string | undefined;
-  if (!dryRun && (args.reportPath || items.length > 0)) {
+  if (!dryRun && (args.reportPath || items.length > 0 || skippedDuplicates.length > 0)) {
     const resolvedReportAbs = args.reportPath
       ? path.isAbsolute(args.reportPath)
         ? path.resolve(args.reportPath)
@@ -1361,6 +1778,7 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     items,
     skipped,
     duplicates,
+    skippedDuplicates,
     ...(reportRelPath ? { reportPath: reportRelPath } : {}),
     reportMarkdown
   };
@@ -1368,14 +1786,17 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
 
 export function renderBatchImportSummary(result: ImportBatchResult): string {
   const lines = [result.dryRun ? "批量媒体入库预览（未写入任何文件）：" : "批量媒体入库完成："];
-  if (result.items.length === 0) {
+  if (result.items.length === 0 && result.skippedDuplicates.length === 0) {
     lines.push("- 未扫描到可入库的图片文件。");
   } else {
     for (const item of result.items) {
       lines.push(
-        `- ${item.target} → ${item.relativePath}（${item.subtag}，${formatMediaVersion(item.version)}${formatMediaCandidate(item.candidate)}${item.duplicateOf ? `，重复提示：${item.duplicateOf}` : ""}）`
+        `- ${item.target} → ${item.relativePath}（${item.subtag ? `${item.subtag}，` : ""}${formatMediaVersion(item.version)}${formatMediaCandidate(item.candidate)}${item.duplicateOf ? `，重复提示：${item.duplicateOf}` : ""}）`
       );
     }
+  }
+  if (result.skippedDuplicates.length > 0) {
+    lines.push(`- 已去重跳过：${result.skippedDuplicates.length} 个`);
   }
   if (result.reportPath) {
     lines.push(`- 对账清单：${result.reportPath}`);

@@ -3,7 +3,7 @@ import { lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { importBatchMediaFiles, ingestMediaFiles } from "ai-video-workflow/lib/media-ingest";
+import { importBatchMediaFiles, ingestMediaFiles, normalizeSafeIngestSourceUrl } from "ai-video-workflow/lib/media-ingest";
 import {
   resolveGenerationExtension,
   type GenerationExtensionContext,
@@ -1480,10 +1480,16 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
         .object({
           mode: z.literal("batch").optional(),
           sourceDir: z.string().min(1, "sourceDir 不能为空").max(600),
-          category: z.enum(["auto", "character", "scene", "prop", "transition"]).optional(),
+          category: z.enum(["auto", "character", "scene", "prop", "style", "transition"]).optional(),
           approve: z.boolean().optional(),
           enable: z.boolean().optional(),
           dryRun: z.boolean().optional(),
+          platform: z.string().max(120).optional(),
+          model: z.string().max(120).optional(),
+          prompt: z.string().max(16000).optional(),
+          note: z.string().max(2000).optional(),
+          sourceUrl: z.string().max(2000).optional(),
+          skipDuplicates: z.boolean().optional(),
         })
         .strict(),
       z
@@ -1492,7 +1498,12 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
           targets: z.array(z.string().min(1).max(200)).min(1).max(50),
           files: z.array(z.string().min(1).max(600)).min(1).max(50),
           dryRun: z.boolean().optional(),
-          note: z.string().max(500).optional(),
+          platform: z.string().max(120).optional(),
+          model: z.string().max(120).optional(),
+          prompt: z.string().max(16000).optional(),
+          note: z.string().max(2000).optional(),
+          sourceUrl: z.string().max(2000).optional(),
+          skipDuplicates: z.boolean().optional(),
         })
         .strict(),
     ]);
@@ -1500,6 +1511,14 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     if (!parsed.success) {
       writeInvalidInput(res, `外部素材入库参数不合法：${parsed.error.issues.map((i) => i.message).join("；")}`);
       return true;
+    }
+    if (parsed.data.sourceUrl !== undefined) {
+      try {
+        normalizeSafeIngestSourceUrl(parsed.data.sourceUrl);
+      } catch (urlError: unknown) {
+        writeInvalidInput(res, urlError instanceof Error ? urlError.message : "来源链接不合法");
+        return true;
+      }
     }
     const projectRoot = source.snapshot.projectRoot;
     const validateExternalSourcePath = async (rawPath: string, expectedKind: "file" | "directory"): Promise<string | null> => {
@@ -1596,6 +1615,12 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
             approve: batchInput.approve === true,
             enable: batchInput.enable === true,
             dryRun: batchInput.dryRun === true,
+            ...(batchInput.platform !== undefined ? { platform: batchInput.platform } : {}),
+            ...(batchInput.model !== undefined ? { model: batchInput.model } : {}),
+            ...(batchInput.prompt !== undefined ? { prompt: batchInput.prompt } : {}),
+            ...(batchInput.note !== undefined ? { note: batchInput.note } : {}),
+            ...(batchInput.sourceUrl !== undefined ? { sourceUrl: batchInput.sourceUrl } : {}),
+            ...(batchInput.skipDuplicates === true ? { skipDuplicates: true } : {}),
           });
           if (!imported.dryRun) {
             try {
@@ -1630,6 +1655,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
             importedCount: batchResult.items.length,
             skippedCount: batchResult.skipped.length,
             duplicateCount: batchResult.duplicates.length,
+            skippedDuplicateCount: batchResult.skippedDuplicates.length,
             reportPath: batchResult.reportPath ?? null,
             items: batchResult.items.map((item) => ({
               target: item.target,
@@ -1675,7 +1701,11 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
           targets: fileInput.targets,
           files: safeFiles,
           dryRun: fileInput.dryRun === true,
+          ...(fileInput.platform !== undefined ? { platform: fileInput.platform } : {}),
+          ...(fileInput.model !== undefined ? { model: fileInput.model } : {}),
+          ...(fileInput.prompt !== undefined ? { prompt: fileInput.prompt } : {}),
           ...(fileInput.note !== undefined ? { note: fileInput.note } : {}),
+          ...(fileInput.sourceUrl !== undefined ? { sourceUrl: fileInput.sourceUrl } : {}),
         });
         if (!ingested.dryRun) {
           try {
@@ -1702,20 +1732,28 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       if (!fileResult.dryRun) {
         await session.refreshProject().catch(() => undefined);
       }
+      const refItems = fileResult.references ?? [];
       writeJson(res, 200, {
         ok: true,
         data: {
           mode: "files",
           dryRun: fileResult.dryRun,
-          importedCount: fileResult.items.length,
+          importedCount: fileResult.items.length + refItems.length,
           skippedCount: fileResult.skipped.length,
-          duplicateCount: 0,
+          duplicateCount: refItems.filter((r) => r.deduplicated).length,
           reportPath: null,
-          items: fileResult.items.map((item) => ({
-            target: item.target,
-            category: item.identity.category,
-            relativePath: item.relativePath,
-          })),
+          items: [
+            ...fileResult.items.map((item) => ({
+              target: item.target,
+              category: item.identity.category,
+              relativePath: item.relativePath,
+            })),
+            ...refItems.map((ref) => ({
+              target: "reference",
+              category: "reference",
+              relativePath: ref.record.relativePath,
+            })),
+          ],
         },
       });
       return true;

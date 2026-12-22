@@ -133,8 +133,24 @@ describe("模块 2D：零依赖双屏实时文件监听（project-watcher）", (
       relPath: "素材记录/shot-001.yaml",
       category: "media",
     });
+    expect(classifyProjectWatchedRelPath(".avw\\references.json")).toEqual({
+      relPath: ".avw/references.json",
+      category: "media",
+    });
+    expect(classifyProjectWatchedRelPath("assets\\library\\references\\ref_001.png")).toEqual({
+      relPath: "assets/library/references/ref_001.png",
+      category: "media",
+    });
+    expect(classifyProjectWatchedRelPath("assets/library/docs/DOC-0001/metadata.json")).toEqual({
+      relPath: "assets/library/docs/DOC-0001/metadata.json",
+      category: "media",
+    });
+    expect(classifyProjectWatchedRelPath(".avw/dreamina-bindings.json")).toEqual({
+      relPath: ".avw/dreamina-bindings.json",
+      category: "config",
+    });
 
-    // 严格黑名单（每 10 秒心跳、写锁、审阅锁、任务、日志、缓存、归档、临时文件、视图与外部目录）
+    // 严格黑名单（每 10 秒心跳、写锁、审阅锁、任务、日志、缓存、归档、临时文件、损坏备份、视图与外部目录）
     const ignoredCases = [
       ".avw",
       ".avw/project.lock",
@@ -148,6 +164,12 @@ describe("模块 2D：零依赖双屏实时文件监听（project-watcher）", (
       ".avw/tasks.md",
       ".avw/snapshots/s1.json",
       ".avw/cache/index.json",
+      ".avw/references.json.corrupt-1700000.bak",
+      ".avw/dreamina-bindings.json.corrupt-1700000.bak",
+      ".avw/.dreamina-bindings.json.123.tmp",
+      "assets/library",
+      "assets/library/.hidden.tmp",
+      "assets/library/references/.copy.tmp",
       ".avw/review-queue/archive/2026-12/batch-old.json",
       ".avw/review-queue/.batch-1.json.123.tmp",
       ".tmp/scratch.md",

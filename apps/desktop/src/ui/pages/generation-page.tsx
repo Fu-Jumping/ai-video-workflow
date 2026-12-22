@@ -35,6 +35,12 @@ import {
 
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
 import { GenerationExtensionSlot } from "../components/extensions/generation-extension-slot.js";
+import {
+  eventMatchesWorkspacePaths,
+  isFocusInEditableControl,
+  normalizeProjectRootForCompare,
+  PROJECT_FILES_CHANGED_EVENT,
+} from "../components/workspace/external-files-changed-banner.js";
 import { ExternalHandoffButton } from "../components/workspace/external-handoff-button.js";
 import { ApiError, desktopClient } from "../lib/api-client.js";
 import {
@@ -58,7 +64,7 @@ import {
   resolveLedgerRowEstimated,
   resolveLedgerSummaryEstimated,
 } from "../lib/generation-display.js";
-import { getDesktopBridge } from "../lib/desktop.js";
+import { getDesktopBridge, type ProjectFilesChangedEvent } from "../lib/desktop.js";
 import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../lib/media-files.js";
 import { setSettingEntityHandoff } from "../lib/overview-generation-client.js";
@@ -429,11 +435,16 @@ export function GenerationPage() {
   const [ingestOpen, setIngestOpen] = useState(false);
   const [ingestMode, setIngestMode] = useState<"batch" | "files">("batch");
   const [ingestDirPath, setIngestDirPath] = useState("");
-  const [ingestCategory, setIngestCategory] = useState<"auto" | "character" | "scene" | "prop" | "transition">("auto");
+  const [ingestCategory, setIngestCategory] = useState<"auto" | "character" | "scene" | "prop" | "style" | "transition">("auto");
   const [ingestEnableVariants, setIngestEnableVariants] = useState(true);
   const [ingestTarget, setIngestTarget] = useState("");
   const [ingestFilesList, setIngestFilesList] = useState<string[]>([]);
   const [ingestManualPathInput, setIngestManualPathInput] = useState("");
+  const [ingestPlatform, setIngestPlatform] = useState("");
+  const [ingestModel, setIngestModel] = useState("");
+  const [ingestPrompt, setIngestPrompt] = useState("");
+  const [ingestNote, setIngestNote] = useState("");
+  const [ingestSkipDuplicates, setIngestSkipDuplicates] = useState(false);
   const [ingestError, setIngestError] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -442,6 +453,10 @@ export function GenerationPage() {
   const prevRootRef = useRef(projectRoot);
   const leftModeRef = useRef<LeftMode>(leftMode);
   leftModeRef.current = leftMode;
+  const ingestOpenRef = useRef(ingestOpen);
+  ingestOpenRef.current = ingestOpen;
+  const lightboxOpenRef = useRef(lightboxOpen);
+  lightboxOpenRef.current = lightboxOpen;
   const loadSeqRef = useRef(0);
   const actionBusyRef = useRef(false);
   const silentRefreshInFlightRef = useRef<Promise<void> | null>(null);
@@ -479,8 +494,14 @@ export function GenerationPage() {
     setIngestOpen(false);
     setIngestFilesList([]);
     setIngestDirPath("");
+    setIngestCategory("auto");
     setIngestTarget("");
     setIngestManualPathInput("");
+    setIngestPlatform("");
+    setIngestModel("");
+    setIngestPrompt("");
+    setIngestNote("");
+    setIngestSkipDuplicates(false);
     setIngestError(null);
     setDefectDraftInput("");
     setRailDrawerOpen(false);
@@ -741,6 +762,40 @@ export function GenerationPage() {
       if (timerId !== null) clearTimeout(timerId);
     };
   }, [hasRunningTasks, loadWorkspaceData]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onProjectFilesChanged = (rawEvent: Event): void => {
+      const detail = (rawEvent as CustomEvent<ProjectFilesChangedEvent | undefined>).detail;
+      const currentRoot = rootRef.current;
+      if (!detail || !currentRoot || !detail.projectRoot) return;
+      if (normalizeProjectRootForCompare(detail.projectRoot) !== normalizeProjectRootForCompare(currentRoot)) {
+        return;
+      }
+      if (
+        !eventMatchesWorkspacePaths(detail, {
+          categories: ["media"],
+          exactRelPaths: [".avw/dreamina-bindings.json"],
+        })
+      ) {
+        return;
+      }
+      if (
+        ingestOpenRef.current ||
+        lightboxOpenRef.current ||
+        actionBusyRef.current ||
+        hasOpenModalDialog() ||
+        isFocusInEditableControl()
+      ) {
+        return;
+      }
+      void loadWorkspaceData(true, { coalesce: true });
+    };
+    window.addEventListener(PROJECT_FILES_CHANGED_EVENT, onProjectFilesChanged);
+    return () => {
+      window.removeEventListener(PROJECT_FILES_CHANGED_EVENT, onProjectFilesChanged);
+    };
+  }, [loadWorkspaceData]);
 
   const objectLabelLookup = useMemo(() => {
     const map = new Map<string, string>();
@@ -1064,6 +1119,11 @@ export function GenerationPage() {
     setIngestTarget(selectedEntry ? selectedEntry.identityKey : "");
     setIngestFilesList([]);
     setIngestManualPathInput("");
+    setIngestPlatform("");
+    setIngestModel("");
+    setIngestPrompt("");
+    setIngestNote("");
+    setIngestSkipDuplicates(false);
     setIngestError(null);
     setIngestOpen(true);
   };
@@ -1120,28 +1180,50 @@ export function GenerationPage() {
     setBannerError(null);
     setBannerNotice(null);
     try {
+      const trimmedPlatform = ingestPlatform.trim();
+      const trimmedModel = ingestModel.trim();
+      const trimmedPrompt = ingestPrompt.trim();
+      const trimmedNote = ingestNote.trim();
+      const optionalProvenance = {
+        ...(trimmedPlatform ? { platform: trimmedPlatform } : {}),
+        ...(trimmedModel ? { model: trimmedModel } : {}),
+        ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+      };
       if (ingestMode === "batch") {
         const res = await darkroomClient.ingestMedia({
           mode: "batch",
           sourceDir: ingestDirPath.trim(),
           category: ingestCategory,
           enable: ingestEnableVariants,
+          ...(ingestSkipDuplicates ? { skipDuplicates: true } : {}),
+          ...optionalProvenance,
         });
         if (!mountedRef.current || rootRef.current !== startedRoot) return;
         setIngestOpen(false);
+        setIngestPlatform("");
+        setIngestModel("");
+        setIngestPrompt("");
+        setIngestNote("");
+        setIngestSkipDuplicates(false);
         setBannerNotice(
-          `已导入 ${res.importedCount} 个素材${res.duplicateCount > 0 ? `，重复 ${res.duplicateCount} 个` : ""}`,
+          `已导入 ${res.importedCount} 个素材${res.duplicateCount > 0 ? `，重复 ${res.duplicateCount} 个` : ""}${res.skippedDuplicateCount && res.skippedDuplicateCount > 0 ? `，去重跳过 ${res.skippedDuplicateCount} 个` : ""}`,
         );
       } else {
         const res = await darkroomClient.ingestMedia({
           mode: "files",
           targets: [ingestTarget.trim()],
           files: effectiveIngestFiles,
+          ...optionalProvenance,
         });
         if (!mountedRef.current || rootRef.current !== startedRoot) return;
         setIngestOpen(false);
         setIngestFilesList([]);
         setIngestManualPathInput("");
+        setIngestPlatform("");
+        setIngestModel("");
+        setIngestPrompt("");
+        setIngestNote("");
         setBannerNotice(`已导入 ${res.importedCount} 个素材至「${ingestTarget.trim()}」`);
       }
       await loadWorkspaceData(true);
@@ -1903,6 +1985,21 @@ export function GenerationPage() {
                             v{activeCandidate.version} · 候选 {activeCandidate.candidate} · {activeCandidate.reviewStatusLabel}
                           </span>
                         )}
+                        {activeCandidate?.source && (
+                          <span className="rail-badge" data-testid="gen-stage-source-badge">
+                            {activeCandidate.source === "imported" ? "外部导入" : "项目生成"}
+                          </span>
+                        )}
+                        {(activeCandidate?.platform || activeCandidate?.model) && (
+                          <span className="stage-sub-item" data-testid="gen-stage-tool">
+                            {[activeCandidate.platform, activeCandidate.model].filter(Boolean).join(" · ")}
+                          </span>
+                        )}
+                        {activeCandidate?.note && (
+                          <span className="stage-sub-item" data-testid="gen-stage-note" title={activeCandidate.note}>
+                            {activeCandidate.note}
+                          </span>
+                        )}
                         <span className="stage-sub-item">{visibleCandidates.length} 版可选</span>
                       </div>
                     </div>
@@ -2035,6 +2132,21 @@ export function GenerationPage() {
                             <div className="filmstrip-caption">
                               <strong>v{cand.version}·c{cand.candidate}</strong>
                               <span>{cand.reviewStatusLabel}</span>
+                              {cand.source && (
+                                <span className="rail-badge" data-testid={`gen-compare-source-${cand.version}-${cand.candidate}`}>
+                                  {cand.source === "imported" ? "外部导入" : "项目生成"}
+                                </span>
+                              )}
+                              {(cand.platform || cand.model) && (
+                                <span className="rail-item-sub">
+                                  {[cand.platform, cand.model].filter(Boolean).join(" · ")}
+                                </span>
+                              )}
+                              {cand.note && (
+                                <span className="rail-item-sub" title={cand.note}>
+                                  {cand.note}
+                                </span>
+                              )}
                               {cand.knownDefects && cand.knownDefects.length > 0 && (
                                 <span className="rail-badge is-warn">瑕疵 {cand.knownDefects.length}</span>
                               )}
@@ -2322,6 +2434,11 @@ export function GenerationPage() {
                               {cand.selected ? "已选用" : cand.reviewStatusLabel}
                               {cand.knownDefects && cand.knownDefects.length > 0 ? ` · 瑕疵${cand.knownDefects.length}` : ""}
                             </span>
+                            {cand.source && (
+                              <span className="rail-badge" data-testid={`gen-filmstrip-source-${cand.version}-${cand.candidate}`}>
+                                {cand.source === "imported" ? "外部导入" : "项目生成"}
+                              </span>
+                            )}
                             <button
                               type="button"
                               className="btn btn-sm btn-soft"
@@ -2330,6 +2447,15 @@ export function GenerationPage() {
                               {isActive ? "当前" : "预览"}
                             </button>
                           </div>
+                          {(cand.platform || cand.model || cand.note) && (
+                            <div
+                              className="rail-item-sub"
+                              style={{ padding: "0 8px 6px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+                              title={[cand.platform, cand.model, cand.note].filter(Boolean).join(" · ")}
+                            >
+                              {[cand.platform, cand.model, cand.note].filter(Boolean).join(" · ")}
+                            </div>
+                          )}
                         </article>
                       );
                     })}
@@ -2563,10 +2689,34 @@ export function GenerationPage() {
                         <span className="insp-v">{selectedEntry.objectLabel}</span>
                         <span className="insp-k">类型</span>
                         <span className="insp-v">{selectedEntry.categoryLabel}</span>
+                        {activeCandidate?.source && (
+                          <>
+                            <span className="insp-k">来源</span>
+                            <span className="insp-v" data-testid="gen-detail-source">
+                              {activeCandidate.source === "imported" ? "外部导入" : "项目生成"}
+                            </span>
+                          </>
+                        )}
+                        {activeCandidate?.platform && (
+                          <>
+                            <span className="insp-k">平台</span>
+                            <span className="insp-v" data-testid="gen-detail-platform">
+                              {activeCandidate.platform}
+                            </span>
+                          </>
+                        )}
                         <span className="insp-k">模型</span>
                         <span className="insp-v" data-testid="gen-detail-model">
                           {activeCandidate?.model || selectedEntry.model || "默认模型"}
                         </span>
+                        {activeCandidate?.note && (
+                          <>
+                            <span className="insp-k">备注</span>
+                            <span className="insp-v" data-testid="gen-detail-note">
+                              {activeCandidate.note}
+                            </span>
+                          </>
+                        )}
                         <span className="insp-k">规格</span>
                         <span className="insp-v">
                           {selectedEntry.aspect ?? "16:9"}
@@ -2596,7 +2746,7 @@ export function GenerationPage() {
                     <div className="insp-sec">
                       <div className="insp-sec-title">提示词</div>
                       <div className="insp-prompt-box">
-                        {selectedEntry.prompt || "无"}
+                        {activeCandidate?.prompt || selectedEntry.prompt || "无"}
                       </div>
                     </div>
 
@@ -3098,6 +3248,7 @@ export function GenerationPage() {
                     <option value="character">角色三视图</option>
                     <option value="scene">场景参考图</option>
                     <option value="prop">道具图</option>
+                    <option value="style">风格</option>
                     <option value="transition">衔接帧</option>
                   </select>
                 </div>
@@ -3167,6 +3318,57 @@ export function GenerationPage() {
                 </div>
               </div>
             )}
+
+              <details className="v3-tech-details text-xs" data-testid="gen-ingest-provenance-details">
+                <summary>记录来源信息（可选）</summary>
+                <div className="space-y-2 pt-2">
+                  <div className="darkroom-ingest-row">
+                    <input
+                      type="text"
+                      className="field-input"
+                      data-testid="gen-ingest-platform-input"
+                      placeholder="平台（如 即梦 / Midjourney）"
+                      value={ingestPlatform}
+                      onChange={(e) => setIngestPlatform(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      className="field-input"
+                      data-testid="gen-ingest-model-input"
+                      placeholder="模型（如 Seedream / v6.1）"
+                      value={ingestModel}
+                      onChange={(e) => setIngestModel(e.target.value)}
+                    />
+                  </div>
+                  <textarea
+                    className="field-input"
+                    rows={2}
+                    data-testid="gen-ingest-prompt-input"
+                    placeholder="提示词"
+                    value={ingestPrompt}
+                    onChange={(e) => setIngestPrompt(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    className="field-input"
+                    data-testid="gen-ingest-note-input"
+                    placeholder="备注"
+                    value={ingestNote}
+                    onChange={(e) => setIngestNote(e.target.value)}
+                  />
+                  {ingestMode === "batch" && (
+                    <label className="flex items-center gap-2 text-[var(--wb-ink-2)]">
+                      <input
+                        type="checkbox"
+                        checked={ingestSkipDuplicates}
+                        data-testid="gen-ingest-skip-duplicates"
+                        onChange={(e) => setIngestSkipDuplicates(e.target.checked)}
+                      />
+                      <span>跳过重复素材</span>
+                    </label>
+                  )}
+                </div>
+              </details>
             </div>
 
             <div className="wb-dialog-foot">
@@ -3231,7 +3433,7 @@ export function GenerationPage() {
               )}
             </div>
             <div className="lightbox-prompt" data-testid="gen-lightbox-prompt">
-              {selectedEntry.prompt || "无提示词"}
+              {activeCandidate.prompt || selectedEntry.prompt || "无提示词"}
             </div>
             <div className="wb-dialog-foot">
               <button

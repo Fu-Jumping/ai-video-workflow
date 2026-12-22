@@ -17,6 +17,7 @@ import {
 import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "ai-video-workflow/lib/libtv/model-pricing";
 import {
   canonicalMediaObjectId,
+  canonicalMediaPurpose,
   generationBatchesDirectory,
   mediaCategoryLabels,
   mediaIdentityCanonicalKey,
@@ -136,7 +137,12 @@ export interface PickingCandidateItem {
   downloadStatus: string;
   subtag?: string;
   knownDefects?: string[];
+  source?: "imported" | "generated";
+  platform?: string;
   model?: string;
+  prompt?: string;
+  note?: string;
+  sourceUrl?: string;
   taskId?: string;
   createdAt?: string;
 }
@@ -1040,8 +1046,36 @@ export async function buildGenerationCatalog(session: ProjectSession): Promise<S
   };
 }
 
-async function readBatchHistoryMeta(projectRoot: string): Promise<Map<string, { model?: string; references: Array<{ label: string; version?: string }> }>> {
-  const result = new Map<string, { model?: string; references: Array<{ label: string; version?: string }> }>();
+interface BatchHistoryMetaEntry {
+  mode?: "generate" | "edit" | "import";
+  platform?: string;
+  model?: string;
+  prompt?: string;
+  note?: string;
+  sourceUrl?: string;
+  references: Array<{ label: string; version?: string }>;
+}
+
+const PLACEHOLDER_BATCH_PLATFORMS = new Set(["", "未知", "本地导入", "批量本地导入"]);
+const PLACEHOLDER_BATCH_MODELS = new Set(["", "未知", "本地文件"]);
+const PLACEHOLDER_BATCH_PROMPTS = new Set([
+  "",
+  "（未记录）",
+  "（本地文件导入，没有提示词提交）",
+  "（批量本地文件导入，没有提示词提交）",
+]);
+
+function batchHistoryLookupKey(
+  category: MediaRecord["identity"]["category"],
+  objectId: string,
+  purpose: string,
+  version: number,
+): string {
+  return `${category}:${canonicalMediaObjectId(objectId)}:${canonicalMediaPurpose(category, purpose)}:v${version}`;
+}
+
+async function readBatchHistoryMeta(projectRoot: string): Promise<Map<string, BatchHistoryMetaEntry>> {
+  const result = new Map<string, BatchHistoryMetaEntry>();
   const dir = path.join(projectRoot, generationBatchesDirectory);
   try {
     const files = await readdir(dir);
@@ -1049,9 +1083,30 @@ async function readBatchHistoryMeta(projectRoot: string): Promise<Map<string, { 
       if (!file.endsWith(".md")) continue;
       const parsed = parseMediaBatchRecord(await readFile(path.join(dir, file), "utf8"));
       if (parsed === undefined) continue;
-      const key = `${canonicalMediaObjectId(parsed.identity.objectId)}:${parsed.identity.purpose}:v${parsed.version}`;
+      const key = batchHistoryLookupKey(
+        parsed.identity.category,
+        parsed.identity.objectId,
+        parsed.identity.purpose,
+        parsed.version,
+      );
+      const platform = parsed.platform && !PLACEHOLDER_BATCH_PLATFORMS.has(parsed.platform.trim())
+        ? parsed.platform.trim()
+        : undefined;
+      const model = parsed.model && !PLACEHOLDER_BATCH_MODELS.has(parsed.model.trim())
+        ? parsed.model.trim()
+        : undefined;
+      const prompt = parsed.prompt && !PLACEHOLDER_BATCH_PROMPTS.has(parsed.prompt.trim())
+        ? parsed.prompt.trim()
+        : undefined;
+      const note = parsed.note?.trim() || undefined;
+      const sourceUrl = parsed.sourceUrl?.trim() || undefined;
       result.set(key, {
-        ...(parsed.model ? { model: parsed.model } : {}),
+        mode: parsed.mode,
+        ...(platform ? { platform } : {}),
+        ...(model ? { model } : {}),
+        ...(prompt ? { prompt } : {}),
+        ...(note ? { note } : {}),
+        ...(sourceUrl ? { sourceUrl } : {}),
         references: parsed.references
           .slice()
           .sort((a, b) => a.order - b.order)
@@ -1177,7 +1232,7 @@ export async function buildGenerationPickingQueue(session: ProjectSession): Prom
         mediaReview,
         candidateNeedsStructureRecheck(structurePending, record, cand),
       );
-      const historyKey = `${cid}:${purpose}:v${cand.version}`;
+      const historyKey = batchHistoryLookupKey(category, cid, purpose, cand.version);
       const history = batchMeta.get(historyKey);
       const matchedVariant = variantByFile.get(cand.fileName);
       const subtag = cand.subtag ?? matchedVariant?.subtag;
@@ -1187,6 +1242,19 @@ export async function buildGenerationPickingQueue(session: ProjectSession): Prom
           : matchedVariant?.known_defects && matchedVariant.known_defects.length > 0
             ? [...matchedVariant.known_defects]
             : undefined;
+      const candidateSource: "imported" | "generated" =
+        history?.mode === "import"
+          ? "imported"
+          : history?.mode === "generate" || history?.mode === "edit"
+            ? "generated"
+            : record.source === "imported" || record.source === "external"
+              ? "imported"
+              : "generated";
+      const candidatePlatform = cand.platform?.trim() || history?.platform;
+      const candidateModel = cand.model?.trim() || history?.model;
+      const candidatePrompt = history?.prompt;
+      const candidateNote = history?.note || cand.note?.trim() || undefined;
+      const candidateSourceUrl = cand.sourceUrl?.trim() || history?.sourceUrl;
       candidates.push({
         version: cand.version,
         candidate: cand.candidate,
@@ -1204,7 +1272,12 @@ export async function buildGenerationPickingQueue(session: ProjectSession): Prom
         downloadStatus: cand.downloadStatus,
         ...(subtag ? { subtag } : {}),
         ...(knownDefects ? { knownDefects } : {}),
-        ...(history?.model ? { model: history.model } : {}),
+        source: candidateSource,
+        ...(candidatePlatform ? { platform: candidatePlatform } : {}),
+        ...(candidateModel ? { model: candidateModel } : {}),
+        ...(candidatePrompt ? { prompt: candidatePrompt } : {}),
+        ...(candidateNote ? { note: candidateNote } : {}),
+        ...(candidateSourceUrl ? { sourceUrl: candidateSourceUrl } : {}),
       });
     }
 
@@ -1310,7 +1383,7 @@ export async function buildGenerationPickingQueue(session: ProjectSession): Prom
         objectLabel = cleanOrphanDisplayName(record.displayName, orphanSettingFallbackLabel(category, purpose));
       }
       const latestVersion = candidates[candidates.length - 1]?.version ?? 1;
-      const history = batchMeta.get(`${cid}:${purpose}:v${latestVersion}`);
+      const history = batchMeta.get(batchHistoryLookupKey(category, cid, purpose, latestVersion));
       const chain = history === undefined && settingKind
         ? await readSettingMediaChain(projectRoot, {
           kind: settingKind,
@@ -1360,6 +1433,10 @@ export async function buildGenerationPickingQueue(session: ProjectSession): Prom
       if (upstreamChanged) upstreamReason = "设定内容变动或标记需重看";
       jumpRoute = "settings";
       jumpParams = { view: cid };
+    }
+
+    if (!prompt) {
+      prompt = selectedCand?.prompt || candidates[candidates.length - 1]?.prompt || candidates[0]?.prompt;
     }
 
     const needsPick = !allReady || upstreamChanged || candidates.some((c) => c.fileFound && (c.humanState === "waiting" || (c.humanState === "not-ready" && c.reviewStatusLabel === "未审")));
