@@ -14,6 +14,7 @@ import {
   readDreaminaBindingsReadOnly as cliReadDreaminaBindingsReadOnly,
   upsertDreaminaReference as cliUpsertDreaminaReference,
 } from "ai-video-workflow/lib/dreamina-bindings";
+import { listMediaRecords, writeMediaRecord } from "ai-video-workflow/lib/media-records";
 import {
   bindDreaminaCanvas as desktopBindDreaminaCanvas,
   dreaminaBindingsPath,
@@ -182,9 +183,9 @@ describe("模块 4D 桌面后端：来源留痕入库、暗房候选透出、即
       platform: "Midjourney",
       model: "v6.1",
       prompt: "neon cyber rain palette",
-      note: "美术定调图",
       sourceUrl: "https://example.com/mj/cyber-rain",
     });
+    expect(styleEntry?.candidates[0]?.note).toContain("美术定调图");
 
     const kfEntry = items.find((entry) => entry.category === "keyframe" && entry.shotId === "shot-001");
     expect(kfEntry).toBeDefined();
@@ -194,9 +195,42 @@ describe("模块 4D 桌面后端：来源留痕入库、暗房候选透出、即
       platform: "即梦",
       model: "Seedream-3.0",
       prompt: "rainy alley close-up lighting",
-      note: "手动外生精修",
     });
+    expect(importedKf?.note).toContain("手动外生精修");
     expect(existsSync(path.join(fixture.projectRoot, "工作记录", "批量入库对账清单.md"))).toBe(true);
+
+    // P2-5：单候选 cand.note 优先于批次 history.note，单候选无 note 时才回退批次 history.note
+    const allRecords = await listMediaRecords(fixture.projectRoot);
+    const kfRecord = allRecords.find(
+      (rec) => rec.identity.category === "keyframe" && rec.candidates.some((c) => c.platform === "即梦"),
+    );
+    expect(kfRecord).toBeDefined();
+    if (kfRecord) {
+      const targetCand = kfRecord.candidates.find((c) => c.platform === "即梦") ?? kfRecord.candidates[0]!;
+      targetCand.note = "单候选专属备注优先";
+      await writeMediaRecord(fixture.projectRoot, kfRecord);
+    }
+    const queueResAfterNote = await api<GenerationPickingQueueData>("GET", "/api/generation/picking-queue");
+    expect(queueResAfterNote.status).toBe(200);
+    const kfEntryAfter = (queueResAfterNote.json.data?.items ?? []).find(
+      (entry) => entry.category === "keyframe" && entry.shotId === "shot-001",
+    );
+    const importedKfAfter = kfEntryAfter?.candidates.find((c) => c.platform === "即梦");
+    expect(importedKfAfter?.note).toBe("单候选专属备注优先");
+
+    // 清空单候选 note -> 回退至批次历史 history.note
+    if (kfRecord) {
+      const targetCand = kfRecord.candidates.find((c) => c.platform === "即梦") ?? kfRecord.candidates[0]!;
+      delete targetCand.note;
+      await writeMediaRecord(fixture.projectRoot, kfRecord);
+    }
+    const queueResFallbackNote = await api<GenerationPickingQueueData>("GET", "/api/generation/picking-queue");
+    expect(queueResFallbackNote.status).toBe(200);
+    const kfEntryFallback = (queueResFallbackNote.json.data?.items ?? []).find(
+      (entry) => entry.category === "keyframe" && entry.shotId === "shot-001",
+    );
+    const importedKfFallback = kfEntryFallback?.candidates.find((c) => c.platform === "即梦");
+    expect(importedKfFallback?.note).toBe("手动外生精修");
   });
 
   it("即梦 .avw/dreamina-bindings.json 跨端共享：CLI 与 Desktop 双向互通且只读坏文件零写盘", async () => {

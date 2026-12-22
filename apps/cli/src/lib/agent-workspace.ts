@@ -251,7 +251,7 @@ export const sharedAiWorkspaceDocs: Record<string, string> = {
     "| 通用开放标准宿主（Antigravity / Windsurf / Cline / Gemini CLI / VS Code Copilot / OpenCode 等） | `AGENTS.md`（及轻量指针 `GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`） | `.agents/skills/` | 开放标准技能包与轻量引导指针，不替代 `AGENTS.md`，不作为项目事实源 |",
     "| Cherry Studio | `AGENTS.md` | 根目录 `SOUL.md`、`USER.md`、`memory/` | 宿主或用户记忆与人设表面；sync 不生成也不覆盖它们 |",
     "| Obsidian | 生成的 vault 页面 | `_views/obsidian/` | 只作为投影观看层（含手写 `04_个人笔记/`） |",
-    "| MCP | 资源、提示词与受控工具 | MCP server context | 只读上下文（含 `list_open_annotations` 与 `review/annotations` 资源）+ 受控 `review_push` 推审工具（写入 `.avw/review-queue/`） |",
+    "| MCP | 资源、提示词与受控工具 | MCP server context | 只读上下文（含只读工具 `list_open_annotations`、`analyze_impact`、`check_project_freshness`、`lint_project_prompts`、`get_review_queue_status`、`list_media_status`、`get_dreamina_status` 与静态资源 `review/annotations`、`review/queue`、`media/status`、`dreamina/status`）+ 受控 `review_push` 推审工具（写入 `.avw/review-queue/`） |",
     "",
     "## 安全边界",
     "",

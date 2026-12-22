@@ -12,10 +12,16 @@ import {
   assetLibraryReferencesDirectory,
   resolveSafeProjectRelativePath,
 } from "ai-video-workflow/lib/media-records";
-import { importProjectReference, type SharedReferenceRecord } from "ai-video-workflow/lib/references-library";
+import {
+  classifyReferenceExtension,
+  importProjectReference,
+  normalizeSafeReferenceUrl,
+  type SharedReferenceRecord,
+} from "ai-video-workflow/lib/references-library";
 
 import { cacheAttachmentsDirPath, referencesIndexPath } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
+import { syncBaselineAfterDesktopWrite } from "../project/external-review-service.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
 import { detectVideoContainer, findSimilarReferences, inspectImageBuffer, type SimilarReferenceHit } from "./dedupe.js";
 import { DEVICE_PATH_PREFIX_PATTERN, isBase64WithinMaxBytes, verifyNoSymlinkInsideRoot } from "./safe-media-ref.js";
@@ -60,13 +66,14 @@ function validateOptionalSourceUrl(
   const trimmed = raw.trim();
   if (trimmed.length === 0) return { ok: true, value: "" };
   try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return { ok: false, code: "invalid-source-url", message: "来源网址仅支持 http:// 或 https:// 链接。" };
-    }
-    return { ok: true, value: trimmed };
-  } catch {
-    return { ok: false, code: "invalid-source-url", message: "来源网址格式不合法，请输入有效的 http:// 或 https:// 网址。" };
+    const normalized = normalizeSafeReferenceUrl(trimmed);
+    return { ok: true, value: normalized };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      code: "invalid-source-url",
+      message: error instanceof Error ? error.message : "来源网址格式不合法，请输入有效的 http:// 或 https:// 网址。",
+    };
   }
 }
 
@@ -87,14 +94,20 @@ function sanitizeTagsArray(tags: readonly string[] | undefined): string[] | unde
 function normalizeLoadedReferenceItem(raw: Partial<ReferenceItemRecord>): ReferenceItemRecord | null {
   if (typeof raw?.id !== "string" || typeof raw.relativePath !== "string") return null;
   const rawKind = raw.kind ?? raw.mediaKind;
+  const rawMime = (raw.mimeType ?? raw.mime ?? "").toLowerCase();
+  const extKind = classifyReferenceExtension(raw.relativePath);
   const resolvedKind: ReferenceKind =
     rawKind === "image" || rawKind === "video" || rawKind === "document"
       ? rawKind
-      : (raw.mimeType ?? raw.mime ?? "").startsWith("video/")
+      : rawMime.startsWith("video/")
         ? "video"
-        : (raw.mimeType ?? raw.mime ?? "").startsWith("image/")
+        : rawMime.startsWith("image/")
           ? "image"
-          : "image";
+          : extKind !== null
+            ? extKind
+            : rawMime.length > 0
+              ? "document"
+              : "image";
   const mime = raw.mime ?? raw.mimeType ?? "application/octet-stream";
   const bytes = typeof raw.bytes === "number" ? raw.bytes : typeof raw.sizeBytes === "number" ? raw.sizeBytes : 0;
   const now = new Date(0).toISOString();
@@ -564,9 +577,12 @@ export async function importReferenceAsset(
       updatedAt: now,
     };
 
-    const nextItems = exactMatch === undefined ? [...index.items, record] : index.items.map((it) => (it.id === exactMatch.id ? { ...record, id: exactMatch.id, usages: exactMatch.usages, crops: exactMatch.crops } : it));
+    const targetId = exactMatch?.id ?? record.id;
+    const nextItems = exactMatch === undefined
+      ? [...index.items, record]
+      : index.items.map((it) => (it.id === exactMatch.id ? { ...record, id: exactMatch.id, usages: exactMatch.usages, crops: exactMatch.crops } : it));
     await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: now });
-    const saved = nextItems.find((it) => it.sha256 === sha256)!;
+    const saved = nextItems.find((it) => it.id === targetId)!;
     return {
       ok: true as const,
       deduplicated: false,
@@ -801,6 +817,18 @@ export async function importReferenceDocuments(
         ...(cleanTags && cleanTags.length > 0 ? { tags: cleanTags } : {}),
         ...(input.batchNote !== undefined ? { batchNote: input.batchNote } : {}),
       });
+      const writtenResearchItems = res.items.filter(
+        (entry) => entry.storageBucket === "research" && !entry.deduplicated,
+      );
+      if (writtenResearchItems.length > 0) {
+        const touchedRelPaths: string[] = ["00_前期研究/01_资料索引.md"];
+        for (const entry of writtenResearchItems) {
+          if (entry.record.sourceId) {
+            touchedRelPaths.push(`00_前期研究/_资料库/${entry.record.sourceId}/source-card.md`);
+          }
+        }
+        await syncBaselineAfterDesktopWrite(projectRoot, touchedRelPaths);
+      }
       const items = await Promise.all(res.items.map((entry) => toReferenceDocumentViewItem(projectRoot, entry.record)));
       return {
         ok: true as const,
@@ -858,13 +886,14 @@ export async function updateReferenceMetadata(
       return { ok: false as const, code: "reference-not-found", message: `未找到参考素材记录：${referenceId}` };
     }
     const curr = index.items[targetIdx]!;
+    const isDocument = isDocumentReferenceRecord(curr);
     const updated: ReferenceItemRecord = {
       ...curr,
-      ...(patch.intent !== undefined ? { intent: patch.intent } : {}),
-      ...(patch.characterSubtype !== undefined ? { characterSubtype: patch.characterSubtype } : {}),
-      ...(patch.strength !== undefined ? { strength: patch.strength } : {}),
+      ...(!isDocument && patch.intent !== undefined ? { intent: patch.intent } : {}),
+      ...(!isDocument && patch.characterSubtype !== undefined ? { characterSubtype: patch.characterSubtype } : {}),
+      ...(!isDocument && patch.strength !== undefined ? { strength: patch.strength } : {}),
       ...(patch.sourceNote !== undefined ? { sourceNote: patch.sourceNote.trim() } : {}),
-      ...(patch.realisticFaceNotice !== undefined ? { realisticFaceNotice: patch.realisticFaceNotice } : {}),
+      ...(!isDocument && patch.realisticFaceNotice !== undefined ? { realisticFaceNotice: patch.realisticFaceNotice } : {}),
       updatedAt: new Date().toISOString(),
     };
 
@@ -902,7 +931,12 @@ export async function updateReferenceMetadata(
       }
     }
 
-    if (updated.intent !== "character") {
+    if (isDocument) {
+      delete updated.intent;
+      delete updated.characterSubtype;
+      delete updated.strength;
+      delete updated.realisticFaceNotice;
+    } else if (updated.intent !== "character") {
       delete updated.characterSubtype;
     }
     const nextItems = index.items.slice();
@@ -1029,6 +1063,9 @@ export async function readReferenceImageDataUrl(
   const item = index.items.find((entry) => entry.id === referenceId);
   if (!item) {
     return { ok: false, code: "reference-not-found", message: `未找到参考素材：${referenceId}` };
+  }
+  if (isDocumentReferenceRecord(item)) {
+    return { ok: false, code: "invalid-media-format", message: "参考文档不支持作为图片数据读取。" };
   }
   const safeAbs = resolveSafeProjectRelativePath(projectRoot, item.relativePath);
   if (safeAbs === null) {

@@ -13,11 +13,15 @@ import fs from "fs-extra";
 import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
+import { researchStepEnabled } from "./constants.js";
+import { assertNoSymlinkInsideRoot, copyFileAtomic } from "./fs-utils.js";
+import { readProjectConfig } from "./project-config.js";
 import {
   classifyReferenceExtension,
   importProjectReference,
   type ImportedProjectReferenceItem
 } from "./references-library.js";
+import { normalizeSafeExternalHttpUrl } from "./url-safety.js";
 import {
   buildLibTvMediaLocations,
   keyframeMediaIdentity,
@@ -72,9 +76,9 @@ export const MAX_INGEST_IMAGE_BYTES = 50 * 1024 * 1024;
 export const MAX_INGEST_VIDEO_BYTES = 500 * 1024 * 1024;
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
+const CONTROL_CHAR_GLOBAL_PATTERN = /[\u0000-\u001f\u007f]/gu;
 const PROMPT_FORBIDDEN_CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
-const FORBIDDEN_SOURCE_URL_PARAM_PATTERN =
-  /(?:^|[?&])(?:token|access_token|refresh_token|signature|x-amz-signature|x-amz-security-token|x-oss-signature|x-tos-signature|auth|api_key|key|secret|sig|expires|policy|credential)=/iu;
+const OS_ROOT_SYMLINK_ALLOWLIST = new Set(["/tmp", "/var", "/etc"]);
 const REFERENCE_TARGET_PATTERN = /^(?:reference|references|ref|参考|参考库|参考素材)$/iu;
 const EXPLICIT_BATCH_SHOT_VIDEO_PATTERN = /(?:^|[\\/_\s-])(?:镜头|shot)[-_ ]?(\d+[a-z]?)(?=$|[^0-9a-z])/iu;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -211,6 +215,23 @@ export async function validateExternalSourcePath(
   const directStat = await fsp.lstat(resolved).catch(() => null);
   if (!directStat || directStat.isSymbolicLink()) return null;
 
+  // 逐段 lstat 检查祖先目录链，阻断中间目录符号链接（兼容 OS 根级 /tmp /var /etc）。
+  const parsedPath = path.parse(resolved);
+  const ancestorSegments = resolved.slice(parsedPath.root.length).split(path.sep).filter(Boolean);
+  let cursor = parsedPath.root;
+  for (const segment of ancestorSegments) {
+    cursor = path.join(cursor, segment);
+    const segStat = await fsp.lstat(cursor).catch(() => null);
+    if (!segStat) return null;
+    if (segStat.isSymbolicLink()) {
+      const posixCursor = cursor.replace(/\\/gu, "/");
+      if (OS_ROOT_SYMLINK_ALLOWLIST.has(posixCursor)) {
+        continue;
+      }
+      return null;
+    }
+  }
+
   const realRoot = await fsp.realpath(path.resolve(projectRoot)).catch(() => path.resolve(projectRoot));
   const realTarget = await fsp.realpath(resolved).catch(() => null);
   if (!realTarget) return null;
@@ -291,31 +312,7 @@ export function isReferenceLibraryTarget(target: string): boolean {
 
 /** 校验外部来源链接：仅允许 http/https，禁止内嵌凭据、控制字符及敏感签名/令牌查询参数。 */
 export function normalizeSafeIngestSourceUrl(raw: string | undefined): string | undefined {
-  if (raw === undefined) return undefined;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return undefined;
-  if (trimmed.length > 2000 || CONTROL_CHAR_PATTERN.test(trimmed)) {
-    throw new CliUserError("来源链接包含非法控制字符或超出长度上限。", undefined, "invalid-source-url");
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new CliUserError("来源链接格式无效，仅允许 http:// 或 https:// 链接。", undefined, "invalid-source-url");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new CliUserError("来源链接仅支持 http:// 或 https:// 协议。", undefined, "invalid-source-url");
-  }
-  if (parsed.username.length > 0 || parsed.password.length > 0) {
-    throw new CliUserError("来源链接禁止包含内嵌账号或密码。", undefined, "invalid-source-url");
-  }
-  if (
-    FORBIDDEN_SOURCE_URL_PARAM_PATTERN.test(parsed.search) ||
-    FORBIDDEN_SOURCE_URL_PARAM_PATTERN.test(parsed.hash.replace(/^#/u, "?"))
-  ) {
-    throw new CliUserError("来源链接包含敏感签名或令牌参数，已拒绝记录。", undefined, "invalid-source-url");
-  }
-  return parsed.toString();
+  return normalizeSafeExternalHttpUrl(raw);
 }
 
 interface MediaIngestProvenance {
@@ -328,7 +325,7 @@ interface MediaIngestProvenance {
 
 function sanitizeOptionalSingleLineText(raw: string | undefined, maxLen: number): string | undefined {
   if (raw === undefined) return undefined;
-  const collapsed = raw.replace(/\r\n|\r|\n/gu, " ").replace(CONTROL_CHAR_PATTERN, "").trim();
+  const collapsed = raw.replace(/\r\n|\r|\n/gu, " ").replace(CONTROL_CHAR_GLOBAL_PATTERN, "").trim();
   if (collapsed.length === 0) return undefined;
   return collapsed.slice(0, maxLen);
 }
@@ -826,7 +823,12 @@ export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<Medi
 
   for (const group of groups) {
     if (isReferenceLibraryTarget(group.target)) {
-      const validatedFiles: Array<{ sourcePath: string; kind: "image" | "video" | "document"; size: number }> = [];
+      const validatedFiles: Array<{
+        rawSourcePath: string;
+        sourcePath: string;
+        kind: "image" | "video" | "document";
+        size: number;
+      }> = [];
       for (const file of group.files) {
         const resolvedInput = path.isAbsolute(file)
           ? path.resolve(file)
@@ -862,17 +864,22 @@ export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<Medi
           }
           size = st.size;
         }
-        validatedFiles.push({ sourcePath: validatedSource, kind, size });
+        validatedFiles.push({ rawSourcePath: checkPath, sourcePath: validatedSource, kind, size });
       }
 
       if (dryRun) {
+        const { config } = await readProjectConfig(projectRoot);
+        const useResearchStep = config !== null && researchStepEnabled(config);
         const now = new Date().toISOString();
         for (const entry of validatedFiles) {
           const fileName = path.basename(entry.sourcePath);
-          const storageBucket = entry.kind === "document" ? "docs" : "references";
+          const storageBucket =
+            entry.kind === "document" ? (useResearchStep ? "research" : "docs") : "references";
           const relativePath =
             entry.kind === "document"
-              ? `assets/library/docs/DOC-0001/raw/${fileName}`
+              ? useResearchStep
+                ? `00_前期研究/_资料库/SRC-0001/raw/${fileName}`
+                : `assets/library/docs/DOC-0001/raw/${fileName}`
               : `assets/library/references/${fileName}`;
           references.push({
             deduplicated: false,
@@ -907,7 +914,7 @@ export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<Medi
         }
       } else {
         const imported = await importProjectReference(projectRoot, {
-          sources: validatedFiles.map((entry) => entry.sourcePath),
+          sources: validatedFiles.map((entry) => entry.rawSourcePath),
           ...(provenance.platform ? { sourcePlatform: provenance.platform } : {}),
           ...(provenance.model ? { sourceModel: provenance.model } : {}),
           ...(provenance.prompt ? { sourcePrompt: provenance.prompt } : {}),
@@ -968,8 +975,10 @@ export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<Medi
       const relativePath = targetDir + "/" + fileName;
       const archivePath = safeArchivePath(projectRoot, relativePath, targetDir);
       if (!dryRun) {
+        await assertNoSymlinkInsideRoot(projectRoot, archivePath, "媒体归档目标路径");
         await fs.ensureDir(targetDirAbs);
-        await fs.copyFile(sourcePath, archivePath);
+        await assertNoSymlinkInsideRoot(projectRoot, archivePath, "媒体归档目标路径");
+        await copyFileAtomic(sourcePath, archivePath);
       }
       const described = dryRun ? undefined : await describeMediaFile(archivePath);
       const item: MediaIngestItem = {
@@ -1270,11 +1279,11 @@ function renderBatchReconciliationReport(input: {
     "",
     `- 模式：${input.dryRun ? "预览（dry-run，未写入媒体文件与记录）" : "已执行入库"}`,
     `- 来源目录：${input.sourceDirLabel}`,
-    `- 入库图片数：${input.items.length}`,
+    `- 入库文件数：${input.items.length}`,
     `- SHA-256 重复命中：${input.duplicates.length}`,
     ...(input.skippedDuplicates.length > 0 ? [`- 已去重跳过：${input.skippedDuplicates.length}`] : []),
     `- 待人工确认类别：${needsReviewCount}`,
-    `- 跳过非图片文件：${input.skipped.length}`,
+    `- 跳过不支持文件：${input.skipped.length}`,
     "",
     "## 入库明细与视觉核对清单",
     "",
@@ -1283,7 +1292,7 @@ function renderBatchReconciliationReport(input: {
   ];
 
   if (input.items.length === 0) {
-    lines.push("| （无图片） | - | - | - | - | - | - |");
+    lines.push("| （无可入库文件） | - | - | - | - | - | - |");
   } else {
     for (const item of input.items) {
       const categoryLabel =
@@ -1333,7 +1342,7 @@ function renderBatchReconciliationReport(input: {
   }
 
   if (input.skipped.length > 0) {
-    lines.push("", "## 跳过的非图片文件", "");
+    lines.push("", "## 跳过的不支持文件", "");
     for (const file of input.skipped) {
       lines.push(`- ${file}`);
     }
@@ -1569,8 +1578,10 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     }
 
     if (!dryRun) {
+      await assertNoSymlinkInsideRoot(projectRoot, archivePath, "媒体归档目标路径");
       await fs.ensureDir(targetDirAbs);
-      await fs.copyFile(filePath, archivePath);
+      await assertNoSymlinkInsideRoot(projectRoot, archivePath, "媒体归档目标路径");
+      await copyFileAtomic(filePath, archivePath);
     }
 
     const item: ImportBatchItem = {
@@ -1644,8 +1655,9 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
       if (group.items.length === 0) continue;
       const { identity, existing } = group;
       const reviewStatus = approve ? ("accepted" as const) : ("unreviewed" as const);
-      // enable: true 仅将候选登记进 active_variants[]；绝不能对未审候选越权标 selected: true。
-      const selected = approve && enable;
+      // enable: true 仅将图片候选登记进 active_variants[]；镜头视频沿用单选 currentSelection，
+      // 绝不对未审候选或视频越权标 selected: true。
+      const selected = approve && enable && identity.category !== "video";
 
       const candidates: MediaCandidateRecord[] = [
         ...migrateExistingCandidates(existing),
@@ -1787,7 +1799,7 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
 export function renderBatchImportSummary(result: ImportBatchResult): string {
   const lines = [result.dryRun ? "批量媒体入库预览（未写入任何文件）：" : "批量媒体入库完成："];
   if (result.items.length === 0 && result.skippedDuplicates.length === 0) {
-    lines.push("- 未扫描到可入库的图片文件。");
+    lines.push("- 未扫描到可入库的媒体文件。");
   } else {
     for (const item of result.items) {
       lines.push(
@@ -1802,7 +1814,7 @@ export function renderBatchImportSummary(result: ImportBatchResult): string {
     lines.push(`- 对账清单：${result.reportPath}`);
   }
   if (result.skipped.length > 0) {
-    lines.push(`- 已跳过非图片文件：${result.skipped.length} 个`);
+    lines.push(`- 已跳过不支持文件：${result.skipped.length} 个`);
   }
   return lines.join("\n");
 }

@@ -93,19 +93,18 @@ export function documentCandidates(snapshot: ProjectSnapshot, step: ProjectStepI
  * 「其他材料」的受控发现：只扫描项目内普通目录的 Markdown，沿用正式文档的全部读取门禁。
  * 过程目录、隐藏目录、正式步骤目录、内容树与软链都不进入；深度与数量设上限，避免大项目无界遍历。
  */
-const MATERIAL_SKIP = /^(?:\.|\.avw$|00_|01_|02_|03_|04_|05_|06_|07_|内容|已迁移|备份|backups?|logs?|versions?|工作记录|素材记录|outputs?|assets$|node_modules|_views|\.git$|dist$|tmp$|temp$)/iu;
+const MATERIAL_SKIP = /^(?:\.|\.avw$|00_|01_|02_|03_|04_|05_|06_|07_|内容|已迁移|备份|backups?|logs?|versions?|工作记录|素材记录|outputs?|node_modules|_views|\.git$|dist$|tmp$|temp$)/iu;
+
+const ROOT_ONLY_AGENT_FILES = new Set(["gemini.md", "soul.md", "user.md"]);
 
 /** 智能体协作镜像与入口说明不是创作材料，不进入「其他材料」候选。 */
-function isAgentWorkspaceEntry(name: string, isDirectory: boolean): boolean {
-  if (isDirectory) return name === "智能体工作区";
+function isAgentWorkspaceEntry(name: string, isDirectory: boolean, depth: number): boolean {
   const lower = name.toLowerCase();
-  return (
-    lower === "agents.md"
-    || lower === "claude.md"
-    || lower === "gemini.md"
-    || lower === "soul.md"
-    || lower === "user.md"
-  );
+  if (isDirectory) {
+    return name === "智能体工作区" || (depth === 0 && lower === "assets");
+  }
+  if (lower === "agents.md" || lower === "claude.md") return true;
+  return depth === 0 && ROOT_ONLY_AGENT_FILES.has(lower);
 }
 
 export async function discoverPlanningMaterials(projectRoot: string): Promise<{ relPaths: string[]; warnings: string[] }> {
@@ -123,7 +122,7 @@ export async function discoverPlanningMaterials(projectRoot: string): Promise<{ 
     for (const entry of entries) {
       const name = entry.name;
       if (name.startsWith(".") || MATERIAL_SKIP.test(name)) continue;
-      if (isAgentWorkspaceEntry(name, entry.isDirectory())) continue;
+      if (isAgentWorkspaceEntry(name, entry.isDirectory(), depth)) continue;
       const relPath = relativeDir.length === 0 ? name : `${relativeDir}/${name}`;
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) { await check(relPath, depth + 1); continue; }

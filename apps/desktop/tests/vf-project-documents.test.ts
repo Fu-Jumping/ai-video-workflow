@@ -85,6 +85,12 @@ describe("策划页其他材料发现", () => {
     await writeFile(path.join(fixture.projectRoot, "01_概念策划/剧本.md"), "# 云上早市\n\n## 第 1 场 修伞铺\n");
     await mkdir(path.join(fixture.projectRoot, "创作轮次"), { recursive: true });
     await writeFile(path.join(fixture.projectRoot, "创作轮次/第 3 轮.md"), "# 第 3 轮\n");
+    // P2-3：根级排除 soul.md / user.md / gemini.md / assets/，但子目录下创作者同名正文不得误伤
+    await writeFile(path.join(fixture.projectRoot, "创作轮次/SOUL.md"), "# 角色灵魂笔记\n");
+    await writeFile(path.join(fixture.projectRoot, "创作轮次/USER.md"), "# 观众画像\n");
+    await writeFile(path.join(fixture.projectRoot, "创作轮次/GEMINI.md"), "# 双子角色设定\n");
+    await mkdir(path.join(fixture.projectRoot, "创作轮次/assets"), { recursive: true });
+    await writeFile(path.join(fixture.projectRoot, "创作轮次/assets/视觉清单.md"), "# 视觉清单\n");
     await mkdir(path.join(fixture.projectRoot, "决策记录"), { recursive: true });
     await writeFile(path.join(fixture.projectRoot, "决策记录/叙事取舍.md"), "# 叙事取舍\n");
     await mkdir(path.join(fixture.projectRoot, "工作记录/探索"), { recursive: true });
@@ -122,6 +128,10 @@ describe("策划页其他材料发现", () => {
     const body = await response.json() as any;
     const ids: string[] = body.data.documents.map((entry: any) => entry.id);
     expect(ids).toContain("创作轮次/第 3 轮.md");
+    expect(ids).toContain("创作轮次/SOUL.md");
+    expect(ids).toContain("创作轮次/USER.md");
+    expect(ids).toContain("创作轮次/GEMINI.md");
+    expect(ids).toContain("创作轮次/assets/视觉清单.md");
     expect(ids).toContain("决策记录/叙事取舍.md");
     expect(ids.some((id) => id.startsWith("工作记录/"))).toBe(false);
     expect(ids.some((id) => id.startsWith("06_"))).toBe(false);

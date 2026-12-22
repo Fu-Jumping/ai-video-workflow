@@ -413,6 +413,13 @@ function normalizeFailureEnvelope(resObj: {
   };
 }
 
+const BAD_REQUEST_REFERENCE_ERROR_CODES = new Set([
+  "assign-unsupported-media",
+  "crop-unsupported-media",
+  "relink-unsupported-media",
+  "invalid-source-url",
+]);
+
 function writeReferenceOutcome(
   res: RouteContext["res"],
   resObj: { ok: true; [key: string]: unknown } | { ok: false; code?: string; message?: string; error?: { code: string; message: string } },
@@ -423,7 +430,12 @@ function writeReferenceOutcome(
     return;
   }
   const envelope = normalizeFailureEnvelope(resObj);
-  const status = envelope.error.code === "references-index-corrupt" ? 409 : 200;
+  const status =
+    envelope.error.code === "references-index-corrupt"
+      ? 409
+      : BAD_REQUEST_REFERENCE_ERROR_CODES.has(envelope.error.code)
+        ? 400
+        : 200;
   writeJson(res, status, envelope);
 }
 
@@ -2090,7 +2102,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
         sourcePlatform: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源平台包含非法控制字符").optional(),
         sourceModel: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源模型包含非法控制字符").optional(),
         sourcePrompt: z.string().max(4000).refine((v) => !v.includes("\0"), "来源提示词包含非法字符").optional(),
-        sourceUrl: z.string().max(1000).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源网址包含非法控制字符").optional(),
+        sourceUrl: z.string().max(2000).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源网址包含非法控制字符").optional(),
         tags: z.array(z.string().max(60).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "标签包含非法控制字符")).max(30).optional(),
         batchNote: z.string().max(500).refine((v) => !v.includes("\0"), "批次备注包含非法字符").optional(),
         intent: z.enum(INTENT_ENUM).optional(),
@@ -2132,7 +2144,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
         sourcePlatform: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源平台包含非法控制字符").optional(),
         sourceModel: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源模型包含非法控制字符").optional(),
         sourcePrompt: z.string().max(4000).refine((v) => !v.includes("\0"), "来源提示词包含非法字符").optional(),
-        sourceUrl: z.string().max(1000).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源网址包含非法控制字符").optional(),
+        sourceUrl: z.string().max(2000).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源网址包含非法控制字符").optional(),
         tags: z.array(z.string().max(60).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "标签包含非法控制字符")).max(30).optional(),
         batchNote: z.string().max(500).refine((v) => !v.includes("\0"), "批次备注包含非法字符").optional(),
       })
@@ -2143,6 +2155,9 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
     const resObj = await importReferenceDocuments(source.snapshot.projectRoot, parsed.data);
+    if (resObj.ok) {
+      await session.refreshProject().catch(() => undefined);
+    }
     writeReferenceOutcome(
       res,
       resObj,
@@ -2281,7 +2296,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
           sourcePlatform: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源平台包含非法控制字符").optional(),
           sourceModel: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源模型包含非法控制字符").optional(),
           sourcePrompt: z.string().max(4000).refine((v) => !v.includes("\0"), "来源提示词包含非法字符").optional(),
-          sourceUrl: z.string().max(1000).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源网址包含非法控制字符").optional(),
+          sourceUrl: z.string().max(2000).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源网址包含非法控制字符").optional(),
           tags: z.array(z.string().max(60).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "标签包含非法控制字符")).max(30).optional(),
           batchNote: z.string().max(500).refine((v) => !v.includes("\0"), "批次备注包含非法字符").optional(),
           realisticFaceNotice: z.boolean().optional(),

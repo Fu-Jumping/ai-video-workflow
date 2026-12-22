@@ -299,6 +299,11 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingCha
       if (ok) {
         flashCopied(key);
       } else {
+        if (copyTimerRef.current !== null) {
+          clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = null;
+        }
+        setCopiedKey(null);
         setCopyError({ scope, message: "无法写入剪贴板，请手动选中复制" });
       }
     },

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import fs from "fs-extra";
-import { open, rename, rm, type FileHandle } from "node:fs/promises";
+import { copyFile, open, rename, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
@@ -23,6 +23,22 @@ export function isSameOrInsidePath(rootDir: string, candidatePath: string): bool
 export function isStrictlyInsidePath(rootDir: string, candidatePath: string): boolean {
   const relative = path.relative(normalizeForPathCompare(rootDir), normalizeForPathCompare(candidatePath));
   return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+/**
+ * 校验目标根目录已存在、为普通目录且不是符号链接（用于进入 withProjectFileLock 之前，防止借软链在外部目录创建 .avw/ 锁）。
+ */
+export async function assertExistingNonSymlinkDirectory(targetPath: string, label = "Project root"): Promise<void> {
+  const stat = await fs.lstat(targetPath).catch((error: unknown) => {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      throw new CliUserError(`${label} does not exist: ${targetPath}`);
+    }
+    throw error;
+  });
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new CliUserError(`${label} must be a non-symlink directory: ${targetPath}`);
+  }
 }
 
 /**
@@ -115,6 +131,38 @@ export async function writeTextAtomic(targetPath: string, content: string): Prom
     if (handle !== null) {
       await handle.close().catch(() => undefined);
     }
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * 同目录临时文件 + rename 原子复制（含 Windows 短暂占用重试与失败清理）。
+ */
+export async function copyFileAtomic(sourceAbs: string, targetAbs: string): Promise<void> {
+  const directory = path.dirname(targetAbs);
+  await fs.ensureDir(directory);
+  const temp = path.join(
+    directory,
+    `.${path.basename(targetAbs)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
+  );
+  try {
+    await copyFile(sourceAbs, temp);
+    const retryDelaysMs = [15, 30, 60, 120, 200] as const;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await rename(temp, targetAbs);
+        break;
+      } catch (error: unknown) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        const isTransient = code === "EPERM" || code === "EBUSY" || code === "EACCES";
+        if (!isTransient || attempt >= retryDelaysMs.length) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]!));
+      }
+    }
+  } catch (error) {
     await rm(temp, { force: true }).catch(() => undefined);
     throw error;
   }

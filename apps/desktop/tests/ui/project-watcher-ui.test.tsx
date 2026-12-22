@@ -838,4 +838,30 @@ describe("模块 2D：双屏实时文件监听前端消费与未保存编辑保�
     expect(screen.queryByText(/正在加载项目总览/u)).not.toBeInTheDocument();
     expect(screen.queryByText(/正在体检/u)).not.toBeInTheDocument();
   });
+
+  it("P2-1：eventMatchesWorkspacePaths 对 relPathPrefixes 进行大小写不敏感匹配", () => {
+    const winCaseEvent = makeChangeEvent({
+      categories: ["media"],
+      relPaths: ["Assets/Library/References/Hero.png"],
+    });
+    expect(
+      eventMatchesWorkspacePaths(winCaseEvent, {
+        relPathPrefixes: ["assets/library/"],
+      }),
+    ).toBe(true);
+    expect(
+      eventMatchesWorkspacePaths(
+        makeChangeEvent({
+          categories: ["content"],
+          relPaths: ["assets/library/docs/DOC-0001/raw/note.md"],
+        }),
+        { relPathPrefixes: ["ASSETS/LIBRARY/DOCS/"] },
+      ),
+    ).toBe(true);
+    expect(
+      eventMatchesWorkspacePaths(winCaseEvent, {
+        relPathPrefixes: ["01_概念策划/"],
+      }),
+    ).toBe(false);
+  });
 });

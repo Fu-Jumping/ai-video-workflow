@@ -548,6 +548,14 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
     expect(claudeCfg.bundled.cliCommand).toContain("director''s cut");
     expect(claudeCfg.bundled.cliCommand).toContain("'C:\\Program Files\\AVW Desktop\\AVW Desktop.exe'");
 
+    // Windows 平台对含终端命令的客户端标注 PowerShell 提示，POSIX 平台不附带该提示
+    expect(claudeCfg.bundled.configPathHint).toContain("在 PowerShell 中执行");
+    expect(configs.find((c) => c.client === "codex")!.bundled.configPathHint).toContain("在 PowerShell 中执行");
+    expect(geminiCfg.bundled.configPathHint).toContain("在 PowerShell 中执行");
+    expect(configs.find((c) => c.client === "opencode")!.globalCli.configPathHint).toContain("在 PowerShell 中执行");
+    expect(configs.find((c) => c.client === "opencode")!.bundled.configPathHint).not.toContain("PowerShell");
+    expect(configs.find((c) => c.client === "cursor")!.bundled.configPathHint).not.toContain("PowerShell");
+
     // P0-1 + P1-2 + P2-3: 含特殊字符环境变量安全引用、POSIX 单引号转义与 TOML 0x7F 转义
     const customLauncher = {
       ...launcher,
@@ -559,6 +567,8 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
     const posixConfigs = buildClientMcpConfigs(windowsProject, "cursor", customLauncher, { platform: "linux" });
     const posixClaude = posixConfigs.find((c) => c.client === "claude-code")!;
     const posixCodex = posixConfigs.find((c) => c.client === "codex")!;
+    expect(posixClaude.bundled.configPathHint).not.toContain("PowerShell");
+    expect(posixCodex.bundled.configPathHint).not.toContain("PowerShell");
     expect(posixClaude.bundled.cliCommand).toContain("claude mcp add ai-video-workflow -e ELECTRON_RUN_AS_NODE=1 -e 'CUSTOM_TOKEN=val $x '\\''q'\\''\u007f' -- ");
     expect(posixCodex.bundled.cliCommand).toContain("codex mcp add ai-video-workflow --env ELECTRON_RUN_AS_NODE=1 --env 'CUSTOM_TOKEN=val $x '\\''q'\\''\u007f' -- ");
     expect(posixCodex.bundled.snippet).toContain("\\u007F");
@@ -834,6 +844,12 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
       ".github/copilot-instructions.md",
       "GEMINI.md",
       "gemini.md",
+      "GEMINI.md.",
+      "SOUL.md",
+      "soul.md..",
+      "USER.md",
+      "user.md.",
+      ".avw./shot-overrides.json",
       ".windsurfrules",
       ".clinerules",
       ".codex/agent-rules.md",

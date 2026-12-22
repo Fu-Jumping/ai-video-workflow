@@ -22,10 +22,18 @@ export * from "./setting-models-core.js";
 export async function listStep2SettingDocuments(projectRoot: string): Promise<Step2SettingDocument[]> {
   const docs: Step2SettingDocument[] = [];
   const step2Root = path.join(projectRoot, "02_世界设定");
+  const step2Stat = await fsp.lstat(step2Root).catch(() => null);
+  if (!step2Stat || step2Stat.isSymbolicLink() || !step2Stat.isDirectory()) {
+    return docs;
+  }
 
   for (const categoryDir of SETTING_CATEGORY_DIR_NAMES) {
     const category = CATEGORY_DIR_TO_KIND[categoryDir]!;
     const categoryAbs = path.join(step2Root, categoryDir);
+    const categoryStat = await fsp.lstat(categoryAbs).catch(() => null);
+    if (!categoryStat || categoryStat.isSymbolicLink() || !categoryStat.isDirectory()) {
+      continue;
+    }
     let entityEntries;
     try {
       entityEntries = await fsp.readdir(categoryAbs, { withFileTypes: true });
@@ -35,6 +43,7 @@ export async function listStep2SettingDocuments(projectRoot: string): Promise<St
     const entityDirs = entityEntries
       .filter(
         (entry) =>
+          !entry.isSymbolicLink() &&
           entry.isDirectory() &&
           !entry.name.startsWith(".") &&
           entry.name !== "_媒体" &&
@@ -45,6 +54,10 @@ export async function listStep2SettingDocuments(projectRoot: string): Promise<St
 
     for (const entityDir of entityDirs) {
       const entityAbs = path.join(categoryAbs, entityDir);
+      const entityStat = await fsp.lstat(entityAbs).catch(() => null);
+      if (!entityStat || entityStat.isSymbolicLink() || !entityStat.isDirectory()) {
+        continue;
+      }
       let fileEntries;
       try {
         fileEntries = await fsp.readdir(entityAbs, { withFileTypes: true });
@@ -54,6 +67,7 @@ export async function listStep2SettingDocuments(projectRoot: string): Promise<St
       const fileNames = fileEntries
         .filter(
           (entry) =>
+            !entry.isSymbolicLink() &&
             entry.isFile() &&
             !entry.name.startsWith(".") &&
             entry.name.toLowerCase().endsWith(".md") &&
@@ -68,7 +82,12 @@ export async function listStep2SettingDocuments(projectRoot: string): Promise<St
         });
 
       for (const fileName of fileNames) {
-        const content = await fsp.readFile(path.join(entityAbs, fileName), "utf8");
+        const fileAbs = path.join(entityAbs, fileName);
+        const fileStat = await fsp.lstat(fileAbs).catch(() => null);
+        if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) {
+          continue;
+        }
+        const content = await fsp.readFile(fileAbs, "utf8");
         docs.push({
           relPath: `02_世界设定/${categoryDir}/${entityDir}/${fileName}`,
           category,

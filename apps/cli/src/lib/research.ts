@@ -5,8 +5,17 @@ import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
 import { STEP0_FILES, researchStepEnabled } from "./constants.js";
-import { assertNoSymlinkInsideRoot, compareCodePoints, isSameOrInsidePath, writeTextAtomic } from "./fs-utils.js";
+import {
+  assertExistingNonSymlinkDirectory,
+  assertNoSymlinkInsideRoot,
+  compareCodePoints,
+  copyFileAtomic,
+  isSameOrInsidePath,
+  writeTextAtomic
+} from "./fs-utils.js";
+import { withProjectFileLock } from "./project-file-lock.js";
 import { readWorkflowProjectConfig } from "./project-root.js";
+import { normalizeSafeExternalHttpUrl } from "./url-safety.js";
 import type { ResearchPlatform, ResearchRuntime } from "./types.js";
 
 const researchDir = "00_前期研究";
@@ -264,13 +273,8 @@ function normalizeOptionalTags(tags: readonly string[] | undefined): string[] | 
   return clean.length > 0 ? clean : undefined;
 }
 
-function normalizeSafeHttpUrl(raw: string | undefined): string | undefined {
-  const trimmed = normalizeOptionalString(raw);
-  if (trimmed === undefined) return undefined;
-  if (!isUrl(trimmed)) {
-    throw new CliUserError("来源网址仅支持 http:// 或 https:// 协议。");
-  }
-  return trimmed;
+export function normalizeSafeHttpUrl(raw: string | undefined): string | undefined {
+  return normalizeSafeExternalHttpUrl(raw);
 }
 
 function sanitizeArchiveFileName(rawName: string): string {
@@ -450,10 +454,35 @@ async function appendToResearchIndexIfMissing(
     return false;
   }
   const raw = await fs.readFile(indexPath, "utf8");
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const lines = raw.split(/\r?\n/u);
+  const sectionIdx = lines.findIndex((line) => /^##\s+资料索引\s*$/u.test(line.trim()));
+
   const escapedId = entry.sourceId.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  const existingPattern = new RegExp(`(?:^|\\|\\s*)${escapedId}(?:\\s*\\||\\b)`, "mu");
-  if (existingPattern.test(raw)) {
-    return false;
+  const existingPattern = new RegExp(`(?:^|\\|\\s*)${escapedId}(?:\\s*\\||\\b)`, "u");
+
+  let insertAt = -1;
+  if (sectionIdx >= 0) {
+    let seenTable = false;
+    let tableEnded = false;
+    for (let i = sectionIdx + 1; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      const trimmed = line.trim();
+      if (/^##\s+/u.test(trimmed)) {
+        break;
+      }
+      if (existingPattern.test(line)) {
+        return false;
+      }
+      if (!tableEnded) {
+        if (trimmed.startsWith("|")) {
+          seenTable = true;
+          insertAt = i + 1;
+        } else if (seenTable) {
+          tableEnded = true;
+        }
+      }
+    }
   }
 
   const sourceTypeLabel = entry.sourceKind === "local-file" ? "本地文件" : "网页";
@@ -464,32 +493,22 @@ async function appendToResearchIndexIfMissing(
   const purposeCell = purposeParts.length > 0 ? escapeMarkdownTableCell(purposeParts.join("；")) : "外部参考资料";
   const row = `| ${entry.sourceId} | ${sourceTypeLabel} | ${escapeMarkdownTableCell(entry.title)} | 待补充 | ${escapeMarkdownTableCell(entry.platform)} | 待补充 | ${collectedDate} | ${escapeMarkdownTableCell(entry.location)} | 待核验 | ${purposeCell} |`;
 
-  const lines = raw.split(/\r?\n/u);
-  const sectionIdx = lines.findIndex((line) => /^##\s+资料索引\s*$/u.test(line.trim()));
-  let insertAt = -1;
-  if (sectionIdx >= 0) {
-    let seenTable = false;
-    for (let i = sectionIdx + 1; i < lines.length; i += 1) {
-      const trimmed = lines[i]!.trim();
-      if (/^##\s+/u.test(trimmed)) {
-        break;
-      }
-      if (trimmed.startsWith("|")) {
-        seenTable = true;
-        insertAt = i + 1;
-      } else if (seenTable) {
-        break;
-      }
-    }
-  }
-
   let nextContent: string;
   if (insertAt >= 0) {
     lines.splice(insertAt, 0, row);
-    nextContent = lines.join("\n");
+    nextContent = lines.join(eol);
   } else {
-    const suffix = raw.endsWith("\n") ? "" : "\n";
-    nextContent = `${raw}${suffix}\n## 资料索引\n\n| 来源 ID | 来源类型 | 标题 | 作者/机构 | 平台 | 发布日期 | 采集日期 | 链接或相对路径 | 可信度 | 创作用途 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n${row}\n`;
+    const suffix = raw.endsWith("\n") ? "" : eol;
+    const appendedSection = [
+      "",
+      "## 资料索引",
+      "",
+      "| 来源 ID | 来源类型 | 标题 | 作者/机构 | 平台 | 发布日期 | 采集日期 | 链接或相对路径 | 可信度 | 创作用途 |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+      row,
+      ""
+    ].join(eol);
+    nextContent = `${raw}${suffix}${appendedSection}`;
   }
   await writeTextAtomic(indexPath, nextContent);
   return true;
@@ -679,7 +698,7 @@ async function archiveSourceInput(
   if (!dryRun) {
     await fs.ensureDir(rawDir);
     await assertNoSymlinkInsideRoot(projectRoot, target, "研究资料归档路径");
-    await fs.copyFile(resolved.resolvedSource, target);
+    await copyFileAtomic(resolved.resolvedSource, target);
   }
   const rawCopyPath = normalizeProjectPath(projectRoot, target);
   return {
@@ -693,20 +712,25 @@ async function archiveSourceInput(
   };
 }
 
-async function ingestResearchSourceWithId(options: ResearchIngestOptions, allocatedSourceId?: string): Promise<ResearchIngestResult> {
+async function ingestResearchSourceWithId(
+  options: ResearchIngestOptions,
+  allocatedSourceId?: string,
+  dryRunSeenBySha256?: Map<string, ResearchIngestResult>
+): Promise<ResearchIngestResult> {
   const projectRoot = path.resolve(options.projectRoot);
   await assertResearchProject(projectRoot);
   const title = normalizeOptionalString(options.title);
   const note = normalizeOptionalString(options.note);
   const sourceUrl = normalizeSafeHttpUrl(options.url);
   const tags = normalizeOptionalTags(options.tags);
-  const platform = inferPlatform(options.source, options.platform);
+  const normalizedSource = isUrl(options.source) ? normalizeSafeHttpUrl(options.source)! : options.source;
+  const platform = inferPlatform(normalizedSource, options.platform);
   const runtime = options.runtime === "auto" ? "toolbox" : options.runtime;
   const dryRun = options.dryRun === true;
 
   let precheckedLocal: { resolvedSource: string; size: number; sha256: string } | undefined;
-  if (!isUrl(options.source)) {
-    const safe = await assertLocalResearchSourceSafe(projectRoot, options.source);
+  if (!isUrl(normalizedSource)) {
+    const safe = await assertLocalResearchSourceSafe(projectRoot, normalizedSource);
     const sha256 = await computeFileSha256(safe.resolvedSource);
     precheckedLocal = { ...safe, sha256 };
     const existing = await findExistingResearchSourceBySha256(projectRoot, sha256);
@@ -743,15 +767,36 @@ async function ingestResearchSourceWithId(options: ResearchIngestOptions, alloca
         ]
       };
     }
+    if (dryRun && dryRunSeenBySha256?.has(sha256)) {
+      const plannedExisting = dryRunSeenBySha256.get(sha256)!;
+      return {
+        projectRoot,
+        dryRun: true,
+        deduplicated: true,
+        sourceId: plannedExisting.sourceId,
+        sourceRoot: plannedExisting.sourceRoot,
+        source: plannedExisting.source,
+        ...(plannedExisting.rawRelativePath ? { rawRelativePath: plannedExisting.rawRelativePath } : {}),
+        sha256,
+        bytes: plannedExisting.bytes ?? safe.size,
+        indexUpdated: false,
+        platform: plannedExisting.platform,
+        runtime: plannedExisting.runtime,
+        createdFiles: plannedExisting.createdFiles,
+        notes: [
+          `Deduplicated by SHA-256 (dry-run preview): would reuse planned ${plannedExisting.sourceId} archive without duplicating files.`
+        ]
+      };
+    }
   }
 
   const sourceId = allocatedSourceId ?? (await allocateSourceId(projectRoot));
   const sourceRoot = path.join(projectRoot, researchDir, researchLibraryDir, sourceId);
   const toolboxCommand =
-    runtime === "toolbox" && isUrl(options.source)
-      ? toolboxCommandFor(options.source, platform, options.withComments, options.commentLimit)
+    runtime === "toolbox" && isUrl(normalizedSource)
+      ? toolboxCommandFor(normalizedSource, platform, options.withComments, options.commentLimit)
       : undefined;
-  const archivedSource = await archiveSourceInput(projectRoot, sourceRoot, options.source, dryRun, precheckedLocal);
+  const archivedSource = await archiveSourceInput(projectRoot, sourceRoot, normalizedSource, dryRun, precheckedLocal);
   const metadata = metadataFor({
     sourceId,
     source: archivedSource.metadataSource,
@@ -835,7 +880,12 @@ async function ingestResearchSourceWithId(options: ResearchIngestOptions, alloca
 }
 
 export async function ingestResearchSource(options: ResearchIngestOptions): Promise<ResearchIngestResult> {
-  return ingestResearchSourceWithId(options);
+  const projectRoot = path.resolve(options.projectRoot);
+  await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+  if (options.dryRun === true) {
+    return ingestResearchSourceWithId(options);
+  }
+  return withProjectFileLock(projectRoot, "project-write", () => ingestResearchSourceWithId(options));
 }
 
 async function listInboxFiles(inboxRoot: string): Promise<string[]> {
@@ -849,22 +899,23 @@ async function listInboxFiles(inboxRoot: string): Promise<string[]> {
     .sort(compareCodePoints);
 }
 
-export async function ingestResearchInbox(options: ResearchInboxOptions): Promise<ResearchInboxResult> {
-  const projectRoot = path.resolve(options.projectRoot);
+async function ingestResearchInboxUnlocked(projectRoot: string, dryRun: boolean): Promise<ResearchInboxResult> {
   await assertResearchProject(projectRoot);
   const inboxRoot = path.join(projectRoot, researchDir, researchInboxDir);
+  await assertNoSymlinkInsideRoot(projectRoot, inboxRoot, "研究收件箱目录");
   const files = await listInboxFiles(inboxRoot);
   const ingested: ResearchIngestResult[] = [];
   const skipped: string[] = [];
   // 预演分配的起点同样要含索引占号：否则 dry-run 报的号会与真实分配口径不一致（K3）。
   const simulatedNames = [...(await existingLibrarySourceIds(projectRoot)), ...(await indexReservedSourceIds(projectRoot))];
+  const seenSha256 = new Map<string, ResearchIngestResult>();
   for (const file of files) {
     const ext = path.extname(file).toLowerCase();
     if (!RESEARCH_INBOX_SUPPORTED_EXTENSIONS.has(ext)) {
       skipped.push(normalizeProjectPath(projectRoot, file));
       continue;
     }
-    const plannedSourceId = options.dryRun ? nextSourceId(simulatedNames) : undefined;
+    const plannedSourceId = dryRun ? nextSourceId(simulatedNames) : undefined;
     const item = await ingestResearchSourceWithId(
       {
         projectRoot,
@@ -874,22 +925,38 @@ export async function ingestResearchInbox(options: ResearchInboxOptions): Promis
         runtime: "ide-inbox",
         withComments: false,
         commentLimit: 0,
-        dryRun: options.dryRun
+        dryRun
       },
-      plannedSourceId
+      plannedSourceId,
+      dryRun ? seenSha256 : undefined
     );
-    if (plannedSourceId && !item.deduplicated) {
-      simulatedNames.push(plannedSourceId);
+    if (!item.deduplicated) {
+      if (plannedSourceId) {
+        simulatedNames.push(plannedSourceId);
+      }
+      if (dryRun && item.sha256 && !seenSha256.has(item.sha256)) {
+        seenSha256.set(item.sha256, item);
+      }
     }
     ingested.push(item);
   }
   return {
     projectRoot,
-    dryRun: options.dryRun === true,
+    dryRun,
     inboxRoot: normalizeProjectPath(projectRoot, inboxRoot),
     ingested,
     skipped
   };
+}
+
+export async function ingestResearchInbox(options: ResearchInboxOptions): Promise<ResearchInboxResult> {
+  const projectRoot = path.resolve(options.projectRoot);
+  await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+  const dryRun = options.dryRun === true;
+  if (dryRun) {
+    return ingestResearchInboxUnlocked(projectRoot, true);
+  }
+  return withProjectFileLock(projectRoot, "project-write", () => ingestResearchInboxUnlocked(projectRoot, false));
 }
 
 export function renderResearchIngestSummary(result: ResearchIngestResult): string {

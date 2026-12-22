@@ -376,4 +376,78 @@ describe("multi-host IDE sync inspection and batch sync", () => {
     expect(verification.issues).toEqual([]);
     expect(verification.ok).toBe(true);
   });
+
+  test("P1-1 & P2-5 回归：verify 跳过 .agents/skills/custom；BOM 托管标记/正文提及不误覆、pack 技能清理陈旧文件不碰自定义技能、syncProjectIdes 缺技能或指针时触发修复", async () => {
+    const cleanParent = await fs.mkdtemp(path.join(os.tmpdir(), "avw-p1p2-sync-verify-"));
+    tempRoots.push(cleanParent);
+    const projectRoot = await createProject({
+      targetRoot: cleanParent,
+      projectName: "sync-verify-hardening",
+      pack: "official-ai-video",
+      ide: "codex",
+      imagePlatform: "openai",
+      videoPlatform: "seedance",
+      startFrom: "script"
+    });
+
+    await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
+
+    // P1-1: 用户在 .agents/skills/custom/SKILL.md 中写入坏相对链接、示例盘符路径与敏感词样本文本，verify 不误拦
+    const customSkillMd = path.join(projectRoot, ".agents", "skills", "custom", "SKILL.md");
+    const sampleAbsPath = ["C:", "Users", "example", "notes.md"].join("\\");
+    await fs.ensureDir(path.dirname(customSkillMd));
+    await fs.writeFile(
+      customSkillMd,
+      [
+        "# Custom Third-Party Skill",
+        "",
+        `参考示例：[缺失文件](./does-not-exist.md) 与路径 ${sampleAbsPath}。`,
+        "示例字段：token: demo_placeholder_only",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    const verifyRes = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(verifyRes.issues).toEqual([]);
+    expect(verifyRes.ok).toBe(true);
+
+    // P2-5 (a): 仅在正文提及 MANAGED_HOST_POINTER_MARKER（非文件首部）的用户自定义文件不得被覆盖
+    const customGemini = path.join(projectRoot, "GEMINI.md");
+    const userGeminiBody = `# My Custom Gemini Guide\n\n说明：受管文件会带 ${MANAGED_HOST_POINTER_MARKER} 标记。\n`;
+    await fs.writeFile(customGemini, userGeminiBody, "utf8");
+
+    // P2-5 (b): 带 UTF-8 BOM 的受管 .clinerules 仍被识别并原子更新
+    const managedCline = path.join(projectRoot, ".clinerules");
+    await fs.writeFile(managedCline, `\uFEFF  ${MANAGED_HOST_POINTER_MARKER}\n# Old BOM Pointer\n`, "utf8");
+
+    // P2-5 (c): pack 技能目录内残留陈旧文件应被清理，但用户自建 .agents/skills/custom 保持原样不动
+    const stalePackFile = path.join(projectRoot, ".agents", "skills", "film-workflow", "obsolete-stale.md");
+    await fs.writeFile(stalePackFile, "# Stale File\n", "utf8");
+
+    await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
+
+    expect(await fs.readFile(customGemini, "utf8")).toBe(userGeminiBody);
+    expect(await fs.readFile(managedCline, "utf8")).toContain("[AGENTS.md](AGENTS.md)");
+    expect(await fs.pathExists(stalePackFile)).toBe(false);
+    expect(await fs.pathExists(customSkillMd)).toBe(true);
+
+    // P2-5 (d): 当 .agents/skills/ 或轻量引导指针缺失时，即使主 IDE 已同步且 ides=[]，syncProjectIdes 仍触发同步修复
+    await fs.remove(path.join(projectRoot, ".agents", "skills", "film-workflow"));
+    await fs.remove(path.join(projectRoot, ".windsurfrules"));
+    const beforeRepair = await inspectProjectIdeSyncStatus(projectRoot, "codex");
+    expect(beforeRepair.agentSkillsReady).toBe(false);
+    expect(beforeRepair.extraHostPointersReady).toBe(false);
+
+    const repaired = await syncProjectIdes({
+      repoRoot,
+      projectRoot,
+      ides: [],
+      primaryIde: "codex"
+    });
+    expect(repaired.syncedIdes).toEqual(["codex"]);
+    expect(repaired.status.agentSkillsReady).toBe(true);
+    expect(repaired.status.extraHostPointersReady).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, ".agents", "skills", "film-workflow", "SKILL.md"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, ".windsurfrules"))).toBe(true);
+  });
 });

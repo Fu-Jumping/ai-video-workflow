@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
+import { sharedAiWorkspaceDocs } from "../src/lib/agent-workspace.js";
 import { assembleContentTree } from "../src/lib/content-assemble.js";
 import * as contentTreeModule from "../src/lib/content-tree.js";
 import { bindDreaminaCanvas, upsertDreaminaReference } from "../src/lib/dreamina-bindings.js";
@@ -978,4 +979,98 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
     expect(sanitizeExternalUrlForMcp("not a url")).toEqual({ redacted: true });
     expect(sanitizeExternalUrlForMcp(undefined)).toEqual({ redacted: false });
   });
+
+  test("P0-1 & P2-2 & P2-6 回归：get_dreamina_status 纵深脱敏 webUrl、未下载设定候选不误判 hasSettingImage、跳过软链设定目录、协作矩阵口径齐全", async () => {
+    const projectRoot = await createPhase4FixtureProject("Phase4 Hardening");
+    const nowIso = new Date().toISOString();
+
+    // 1. P0-1: 即梦画布 webUrl 携带非禁用查询参数与片段时，MCP 输出仍经 sanitizeExternalUrlForMcp 纵深剥离
+    await bindDreaminaCanvas(projectRoot, {
+      canvasId: "canvas-defense-01",
+      title: "纵深脱敏画布",
+      webUrl: "https://jimeng.jianying.com/ai-tool/canvas/canvas-defense-01?tab=main&view=grid#panel-2"
+    });
+
+    // 2. P2-2: 雨夜茶馆仅有失败/未下载候选且无本地图片时，downloadedCount=0 且 hasSettingImage=false
+    await writeMediaRecord(projectRoot, {
+      identity: {
+        category: "scene",
+        objectId: "scn-000000000000000000000001",
+        purpose: "场景图",
+        mediaDir: "02_世界设定/场景/雨夜茶馆"
+      },
+      displayName: "雨夜茶馆",
+      source: "generated",
+      candidates: [
+        {
+          version: 1,
+          candidate: 1,
+          fileName: "雨夜茶馆_场景图_v001_c01.png",
+          platformStatus: "failed",
+          downloadStatus: "not-downloaded",
+          reviewStatus: "unreviewed",
+          selected: false
+        }
+      ],
+      createdAt: nowIso,
+      updatedAt: nowIso
+    });
+
+    // 3. P2-2: 符号链接的 02_世界设定/道具 类别目录必须被 lstat 跳过，绝不泄露外部目录内容
+    const outsidePropDir = await makeTempDir("avw-outside-prop-");
+    await fs.ensureDir(path.join(outsidePropDir, "外泄道具"));
+    await fs.writeFile(
+      path.join(outsidePropDir, "外泄道具", "00_外泄道具.md"),
+      "# 外泄道具\n- ID：prp-000000000000000000000099\n",
+      "utf8"
+    );
+    await fs.writeFile(path.join(outsidePropDir, "外泄道具", "leak.png"), Buffer.from("fake-png"));
+    const propLinkDir = path.join(projectRoot, "02_世界设定", "道具");
+    await fs.symlink(outsidePropDir, propLinkDir, process.platform === "win32" ? "junction" : "dir");
+
+    const { client, close } = await connectTestMcpClient(projectRoot);
+    try {
+      const dreaminaRes = await client.callTool({ name: "get_dreamina_status", arguments: {} });
+      expect(dreaminaRes.isError).not.toBe(true);
+      const { raw: dreaminaRaw, data: dreaminaData } = parseToolJson<McpDreaminaStatusResult>(dreaminaRes);
+      expect(dreaminaData.canvas?.webUrl).toBe("https://jimeng.jianying.com/ai-tool/canvas/canvas-defense-01");
+      expect(dreaminaRaw).not.toContain("tab=main");
+      expect(dreaminaRaw).not.toContain("panel-2");
+
+      const mediaRes = await client.callTool({ name: "list_media_status", arguments: {} });
+      expect(mediaRes.isError).not.toBe(true);
+      const { data: mediaData } = parseToolJson<McpMediaStatusResult>(mediaRes);
+      const teaHouse = mediaData.settings?.entities.find((e) => e.name === "雨夜茶馆")!;
+      expect(teaHouse.candidateCount).toBe(1);
+      expect(teaHouse.downloadedCount).toBe(0);
+      expect(teaHouse.selectedCount).toBe(0);
+      expect(teaHouse.hasSettingImage).toBe(false);
+      // 软链道具目录被跳过，不包含外泄道具
+      expect(mediaData.settings?.entities.some((e) => e.name === "外泄道具")).toBe(false);
+    } finally {
+      await close();
+    }
+
+    // 4. P2-6: 共享工作区与官方示例的 边界与交接.md 均完整包含新增 6 项只读工具与 3 项静态资源口径
+    const repoRoot = path.resolve(import.meta.dirname, "..", "..", "..");
+    const exampleBoundary = await fs.readFile(
+      path.join(repoRoot, "examples", "官方示例-云上早市", "文档", "智能体工作区", "边界与交接.md"),
+      "utf8"
+    );
+    const expectedTokens = [
+      "analyze_impact",
+      "check_project_freshness",
+      "lint_project_prompts",
+      "get_review_queue_status",
+      "list_media_status",
+      "get_dreamina_status",
+      "review/queue",
+      "media/status",
+      "dreamina/status"
+    ];
+    for (const token of expectedTokens) {
+      expect(sharedAiWorkspaceDocs["边界与交接.md"]).toContain(token);
+      expect(exampleBoundary).toContain(token);
+    }
+  }, 20000);
 });

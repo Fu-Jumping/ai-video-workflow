@@ -171,8 +171,8 @@ function normalizeLineEndings(text: string): string {
 // _媒体/ 存的是图片/视频等过程产物，不参与正文链接检查；其余目录照旧。
 const ignoredMarkdownDirs = new Set(["node_modules", ".git", ".tmp", "_媒体"]);
 // 迁移快照目录：迁移后的旧文件在这里保留为只读快照，不参与当前内容的链接检查与投影；
-// .avw 为工具运行时与审阅基线/队列状态区，不参与正文链接与敏感词扫描。
-const ignoredGeneratedViewRootDirs = ["_views", ".obsidian", ".avw", MIGRATED_SNAPSHOT_DIRECTORY] as const;
+// .avw 为工具运行时与审阅基线/队列状态区，.agents 为开放标准技能镜像目录，均不参与正文链接与敏感词扫描。
+const ignoredGeneratedViewRootDirs = ["_views", ".obsidian", ".avw", ".agents", MIGRATED_SNAPSHOT_DIRECTORY] as const;
 // 显式注为 Set<string>：字面量元组展开会让 Set 推断成字面量联合，has(任意文件名) 过不了类型检查。
 const ignoredRootMarkdownDirs: Set<string> = new Set([...cherryHostSurfaceDirs, ...ignoredGeneratedViewRootDirs]);
 const ignoredRootMarkdownFiles: Set<string> = new Set(cherryHostSurfaceFiles);

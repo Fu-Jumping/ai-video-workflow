@@ -23,10 +23,12 @@ import {
   mediaRecordPath,
   mediaTimecodeSeconds,
   nextMediaVersion,
+  parseMediaBatchRecord,
   parseMediaFileName,
   parseMediaIdentityKey,
   parseMediaRecord,
   readMediaRecord,
+  renderMediaBatchRecord,
   renderMediaRecord,
   reserveMediaBatch,
   verifyMediaRecords,
@@ -631,5 +633,56 @@ describe("素材记录：身份键报错与说明（K4）", () => {
     const parsed = await readMediaRecord(projectRoot, identity);
     expect(parsed?.candidates).toHaveLength(1);
     expect(parsed?.candidates[0]?.fileName).toBe("角色-001_造型-01_v001_c01.png");
+  });
+
+  test("P2-1：批次提示词含反引号代码块时动态扩展围栏长度并无损回读；候选说明含竖线时安全转义不破坏表格", () => {
+    const promptWithCodeFences = [
+      "请严格按下面 JSON 输出风格参数：",
+      "```json",
+      '{"lighting": "chiaroscuro", "lens": "50mm"}',
+      "```",
+      "以及四反引号示例：",
+      "````text",
+      "nested fence",
+      "````"
+    ].join("\n");
+
+    const renderedBatch = renderMediaBatchRecord({
+      identity: shotIdentity,
+      version: 1,
+      mode: "import",
+      prompt: promptWithCodeFences,
+      references: [],
+      platform: "Midjourney",
+      model: "v8.2",
+      candidates: [{ candidate: 1, fileName: "镜头-015_关键帧-01_v001_c01.png", complete: true }],
+      sources: [{ kind: "本地导入文件", path: "frame.png" }],
+      createdAt: "2026-12-22T00:00:00.000Z"
+    });
+
+    // 正文含 4 连续反引号 -> 外层围栏应升级为 5 反引号
+    expect(renderedBatch).toContain("`````text\n");
+    expect(renderedBatch).toContain("\n`````\n");
+
+    const parsedBatch = parseMediaBatchRecord(renderedBatch);
+    expect(parsedBatch?.prompt).toBe(promptWithCodeFences);
+
+    // 表格说明中含 `|` 必须转义为 `\|`，避免破坏 Markdown 表格列数
+    const recordWithPipe: MediaRecord = {
+      identity: characterIdentity,
+      displayName: "女主",
+      source: "imported",
+      candidates: [
+        candidate({
+          note: "正面 | 侧面 | 背面 备注"
+        })
+      ],
+      createdAt: "2026-12-22T00:00:00.000Z",
+      updatedAt: "2026-12-22T00:00:00.000Z"
+    };
+    const renderedRecord = renderMediaRecord(recordWithPipe);
+    expect(renderedRecord).toContain("正面 \\| 侧面 \\| 背面 备注");
+    const parsedRecord = parseMediaRecord(renderedRecord);
+    expect(parsedRecord?.candidates[0]?.note).toBe("正面 | 侧面 | 背面 备注");
   });
 });

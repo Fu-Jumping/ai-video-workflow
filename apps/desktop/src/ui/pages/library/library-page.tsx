@@ -18,7 +18,7 @@ import {
 import { getDesktopBridge, type ProjectFilesChangedEvent } from "../../lib/desktop.js";
 import { hasOpenModalDialog } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
-import { promptClient } from "../../lib/prompt-client.js";
+import { copyTextToClipboard, promptClient } from "../../lib/prompt-client.js";
 import { navigate } from "../../lib/router.js";
 import { getOpenSummary, subscribeOpenSummary } from "../../lib/session-store.js";
 import { refreshShellStatus, useWriteMode } from "../../lib/shell-status.js";
@@ -184,6 +184,21 @@ export function LibraryPage() {
   const actionLockRef = useRef(false);
   const importFilesRef = useRef<(files: FileList | File[]) => Promise<void>>(async () => undefined);
 
+  const resetIngestBarForm = useCallback((): void => {
+    setIngestDirPath("");
+    setIngestCategory("auto");
+    setIngestPlatform("");
+    setIngestModel("");
+    setIngestPrompt("");
+    setIngestNote("");
+    setIngestSkipDuplicates(false);
+  }, []);
+
+  const closeIngestBar = useCallback((): void => {
+    setIngestBarOpen(false);
+    resetIngestBarForm();
+  }, [resetIngestBarForm]);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -228,13 +243,7 @@ export function LibraryPage() {
     setCounts(EMPTY_COUNTS);
     setOrphans([]);
     setRelinkFolderPath("");
-    setIngestDirPath("");
-    setIngestCategory("auto");
-    setIngestPlatform("");
-    setIngestModel("");
-    setIngestPrompt("");
-    setIngestNote("");
-    setIngestSkipDuplicates(false);
+    resetIngestBarForm();
     setSettingOptions([]);
     setShotOptions([]);
     setAssignStableId("");
@@ -257,7 +266,7 @@ export function LibraryPage() {
       pendingFilterResetRef.current = true;
       setFilter("all");
     }
-  }, [projectRoot]);
+  }, [projectRoot, resetIngestBarForm]);
 
   useEffect(() => {
     if (pendingFilterResetRef.current) {
@@ -626,12 +635,7 @@ export function LibraryPage() {
         items?: Array<{ target: string; category: string; subtag?: string; relativePath: string }>;
       };
       const ingestedItems = Array.isArray(rawWithItems.items) ? rawWithItems.items : [];
-      setIngestBarOpen(false);
-      setIngestPlatform("");
-      setIngestModel("");
-      setIngestPrompt("");
-      setIngestNote("");
-      setIngestSkipDuplicates(false);
+      closeIngestBar();
       setRecentBatchIngest(
         res.importedCount > 0 || ingestedItems.length > 0
           ? { importedCount: res.importedCount, items: ingestedItems }
@@ -827,13 +831,14 @@ export function LibraryPage() {
   };
 
   const handleCopyRelativePath = async (relativePath: string): Promise<void> => {
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-        await navigator.clipboard.writeText(relativePath);
-      }
+    const ok = await copyTextToClipboard(relativePath);
+    if (!mountedRef.current) return;
+    if (ok) {
+      setError(null);
       setNotice("已复制相对路径");
-    } catch {
-      setError("复制相对路径失败");
+    } else {
+      setNotice(null);
+      setError("复制相对路径失败，请手动复制。");
     }
   };
 
@@ -911,7 +916,13 @@ export function LibraryPage() {
               disabled={isReadOnly}
               title="批量导入目录"
               aria-label="批量导入"
-              onClick={() => setIngestBarOpen((v) => !v)}
+              onClick={() => {
+                if (ingestBarOpen) {
+                  closeIngestBar();
+                } else {
+                  setIngestBarOpen(true);
+                }
+              }}
               className="wb-btn-chip"
             >
               <FolderInput className="h-3.5 w-3.5" aria-hidden />
@@ -1075,7 +1086,8 @@ export function LibraryPage() {
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setIngestBarOpen(false)}
+                data-testid="library-ingest-cancel"
+                onClick={closeIngestBar}
                 className="wb-btn-chip"
               >
                 取消

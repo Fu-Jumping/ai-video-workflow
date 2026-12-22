@@ -269,6 +269,7 @@ export interface McpSettingEntityMediaSummary {
   variantCount: number;
   mediaRecordCount: number;
   candidateCount: number;
+  downloadedCount: number;
   selectedCount: number;
   localImageCount: number;
   localImages: string[];
@@ -714,8 +715,16 @@ function summarizeMediaRecordForMcp(record: MediaRecord): McpMediaRecordSummary 
 }
 
 async function listEntityLocalImagesReadOnly(projectRoot: string, entityRelDir: string): Promise<string[]> {
-  const absDir = path.join(projectRoot, ...entityRelDir.split("/"));
-  const entries = await fsp.readdir(absDir, { withFileTypes: true }).catch(() => []);
+  const segments = entityRelDir.split("/").filter(Boolean);
+  let cursor = path.resolve(projectRoot);
+  for (const segment of segments) {
+    cursor = path.join(cursor, segment);
+    const segStat = await fsp.lstat(cursor).catch(() => null);
+    if (!segStat || segStat.isSymbolicLink() || !segStat.isDirectory()) {
+      return [];
+    }
+  }
+  const entries = await fsp.readdir(cursor, { withFileTypes: true }).catch(() => []);
   const images: string[] = [];
   for (const entry of entries) {
     if (entry.name.startsWith(".") || entry.isSymbolicLink() || !entry.isFile()) {
@@ -876,8 +885,9 @@ export async function buildMcpMediaStatus(
         });
 
         const candidateCount = matchedSummaries.reduce((sum, rec) => sum + rec.candidateCount, 0);
+        const downloadedCount = matchedSummaries.reduce((sum, rec) => sum + rec.downloadedCount, 0);
         const selectedCount = matchedSummaries.reduce((sum, rec) => sum + rec.selectedCount, 0);
-        const hasSettingImage = selectedCount > 0 || candidateCount > 0 || localImages.length > 0;
+        const hasSettingImage = selectedCount > 0 || downloadedCount > 0 || localImages.length > 0;
         bySettingCategory[item.kind] += 1;
 
         entities.push({
@@ -889,6 +899,7 @@ export async function buildMcpMediaStatus(
           variantCount: item.children.length,
           mediaRecordCount: matchedSummaries.length,
           candidateCount,
+          downloadedCount,
           selectedCount,
           localImageCount: localImages.length,
           localImages,
@@ -961,13 +972,23 @@ export async function buildMcpDreaminaStatus(projectRoot: string): Promise<McpDr
         .sort((left, right) => compareDeterministic(left.sha256, right.sha256))
     : [];
 
+  const sanitizedCanvas: DreaminaCanvasBinding | null = bindings?.canvas
+    ? {
+        ...bindings.canvas,
+        webUrl:
+          bindings.canvas.webUrl !== null
+            ? (sanitizeExternalUrlForMcp(bindings.canvas.webUrl).url ?? null)
+            : null
+      }
+    : null;
+
   return sanitizer.sanitizeUnknownDeep({
     ok: true,
     exists: readRes.exists,
     corrupt: false,
     bindingsPath: DREAMINA_BINDINGS_REL_PATH,
-    bound: Boolean(bindings?.canvas),
-    canvas: bindings?.canvas ?? null,
+    bound: Boolean(sanitizedCanvas),
+    canvas: sanitizedCanvas,
     referenceCount: references.length,
     references,
     updatedAt: bindings?.updatedAt ?? null

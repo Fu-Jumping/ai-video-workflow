@@ -9,8 +9,18 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
-import { assertNoSymlinkInsideRoot, isSameOrInsidePath, writeTextAtomic } from "./fs-utils.js";
+import {
+  assertExistingNonSymlinkDirectory,
+  assertNoSymlinkInsideRoot,
+  isSameOrInsidePath,
+  writeTextAtomic
+} from "./fs-utils.js";
 import { withProjectFileLock } from "./project-file-lock.js";
+import {
+  FORBIDDEN_URL_PARAM_PATTERN,
+  hasForbiddenUrlParamText,
+  MAX_SAFE_EXTERNAL_URL_LENGTH
+} from "./url-safety.js";
 
 export const DREAMINA_BINDINGS_FILE_NAME = "dreamina-bindings.json";
 export const DREAMINA_BINDINGS_REL_PATH = `.avw/${DREAMINA_BINDINGS_FILE_NAME}`;
@@ -41,9 +51,69 @@ const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 const DEVICE_PATH_PREFIX_PATTERN = /^[\\/]{2}[?.][\\/]/u;
 const OS_ROOT_SYMLINK_ALLOWLIST = new Set(["/tmp", "/var", "/etc"]);
 const FORBIDDEN_KEY_PATTERN =
-  /(?:^|[_-])(?:token|secret|password|cookie|oauth|credential|credentials|signed[-_]?url|access[-_]?token|access[-_]?key|secret[-_]?key|authorization|bearer|credit[-_]?token|refresh[-_]?token|session[-_]?id)/iu;
-const FORBIDDEN_URL_PARAM_PATTERN =
-  /(?:^|[?&])(?:token|access_token|refresh_token|signature|x-amz-signature|x-amz-security-token|x-oss-signature|x-tos-signature|auth|api_key|key|secret)=/iu;
+  /(?:^|[_-])(?:token|secret|secrets|password|passwd|cookie|cookies|oauth|credential|credentials|signed[-_]?url|presigned[-_]?url|access[-_]?token|access[-_]?key|api[-_]?key|private[-_]?key|secret[-_]?key|authorization|bearer|credit[-_]?token|refresh[-_]?token|id[-_]?token|auth[-_]?token|csrf[-_]?token|session[-_]?id|jwt)/iu;
+const FORBIDDEN_KEY_SUFFIX_PATTERN =
+  /(?:token|secret|secrets|password|passwd|cookie|cookies|oauth|credential|credentials|authorization|bearer|jwt|signed[-_]?url|presigned[-_]?url|api[-_]?key|private[-_]?key|access[-_]?key|secret[-_]?key|session[-_]?id)$/iu;
+const FORBIDDEN_SINGLE_KEY_TOKENS = new Set([
+  "token",
+  "secret",
+  "secrets",
+  "password",
+  "passwd",
+  "cookie",
+  "cookies",
+  "oauth",
+  "credential",
+  "credentials",
+  "authorization",
+  "bearer",
+  "jwt"
+]);
+const FORBIDDEN_TOKEN_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["api", "key"],
+  ["private", "key"],
+  ["access", "key"],
+  ["secret", "key"],
+  ["signed", "url"],
+  ["presigned", "url"],
+  ["session", "id"],
+  ["auth", "key"],
+  ["auth", "header"]
+];
+const FORBIDDEN_HASH_CREDENTIAL_PATTERN =
+  /(?:^|[?&#/])(?:bearer|oauth|cookie|cookies|password|passwd|jwt|authorization|session[-_]?id|session|secret|token|credential|credentials|signature|sig|policy|expires|api[-_]?key|private[-_]?key)\b|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b|\bsk-[A-Za-z0-9_-]{16,}/iu;
+
+function splitBindingKeyTokens(key: string): string[] {
+  const spaced = key
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .replace(/[^A-Za-z0-9]+/gu, " ")
+    .trim()
+    .toLowerCase();
+  return spaced.length > 0 ? spaced.split(/\s+/u) : [];
+}
+
+/** 识别任何蛇形/中划线/驼峰/帕斯卡命名的敏感凭据或令牌字段键名（不误伤 canvasId/resourceId/nodeId 等公开标识）。 */
+export function hasForbiddenBindingKey(key: string): boolean {
+  if (SHA256_PATTERN.test(key)) return false;
+  if (FORBIDDEN_KEY_PATTERN.test(key) || FORBIDDEN_KEY_SUFFIX_PATTERN.test(key)) {
+    return true;
+  }
+  const tokens = splitBindingKeyTokens(key);
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (FORBIDDEN_SINGLE_KEY_TOKENS.has(tokens[i]!)) {
+      return true;
+    }
+    if (i + 1 < tokens.length) {
+      const first = tokens[i]!;
+      const second = tokens[i + 1]!;
+      if (FORBIDDEN_TOKEN_PAIRS.some(([left, right]) => left === first && right === second)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 export type DreaminaBindingsLockRunner = <T>(projectRoot: string, fn: () => Promise<T>) => Promise<T>;
 
@@ -139,8 +209,8 @@ function assertCleanPublicUrl(rawUrl: string | null | undefined): string | null 
   if (rawUrl === undefined || rawUrl === null) return null;
   const trimmed = rawUrl.trim();
   if (trimmed.length === 0) return null;
-  if (CONTROL_CHAR_PATTERN.test(trimmed)) {
-    throw new Error("画布链接包含非法控制字符。");
+  if (trimmed.length > MAX_SAFE_EXTERNAL_URL_LENGTH || CONTROL_CHAR_PATTERN.test(trimmed)) {
+    throw new Error("画布链接包含非法控制字符或超出长度上限。");
   }
   let parsed: URL;
   try {
@@ -164,8 +234,27 @@ function assertCleanPublicUrl(rawUrl: string | null | undefined): string | null 
   if (!ALLOWED_DREAMINA_WEB_HOSTS.has(host)) {
     throw new Error(`画布链接域名未在官方即梦白名单内：${host}`);
   }
-  if (FORBIDDEN_URL_PARAM_PATTERN.test(parsed.search)) {
+  if (hasForbiddenUrlParamText(parsed.search)) {
     throw new Error("画布链接包含签名或令牌查询参数，严禁持久化到 .avw/dreamina-bindings.json。");
+  }
+  if (parsed.hash.length === 0 || parsed.hash === "#") {
+    // 清理无害空 `#` 尾缀，避免冗余空片段落盘。
+    parsed.hash = "";
+  } else {
+    const hashBody = parsed.hash.slice(1);
+    let decodedHashBody = hashBody;
+    try {
+      decodedHashBody = decodeURIComponent(hashBody);
+    } catch {
+      decodedHashBody = hashBody;
+    }
+    if (
+      hasForbiddenUrlParamText(parsed.hash) ||
+      FORBIDDEN_HASH_CREDENTIAL_PATTERN.test(hashBody) ||
+      FORBIDDEN_HASH_CREDENTIAL_PATTERN.test(decodedHashBody)
+    ) {
+      throw new Error("画布链接片段（hash）包含敏感签名、令牌或凭据信息，严禁持久化到 .avw/dreamina-bindings.json。");
+    }
   }
   return parsed.toString();
 }
@@ -222,10 +311,10 @@ export function assertNoForbiddenBindingFields(value: unknown, trail = "root"): 
     return;
   }
   for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-    if (FORBIDDEN_KEY_PATTERN.test(key)) {
+    if (hasForbiddenBindingKey(key)) {
       throw new Error(`安全拦截：.avw/dreamina-bindings.json 严禁写入敏感字段「${trail}.${key}」。`);
     }
-    if (typeof nested === "string" && FORBIDDEN_URL_PARAM_PATTERN.test(nested)) {
+    if (typeof nested === "string" && (FORBIDDEN_URL_PARAM_PATTERN.test(nested) || hasForbiddenUrlParamText(nested))) {
       throw new Error(`安全拦截：.avw/dreamina-bindings.json 严禁写入含临时签名或令牌的链接（${trail}.${key}）。`);
     }
     assertNoForbiddenBindingFields(nested, `${trail}.${key}`);
@@ -538,6 +627,7 @@ export async function writeDreaminaBindings(
   const resolvedRoot = path.resolve(projectRoot.trim());
   const sanitized = sanitizeDreaminaBindingsForPersistence(bindings, { rejectForbidden: true });
   sanitized.updatedAt = new Date().toISOString();
+  await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
   const runWithLock = options.withLock ?? defaultWithLock;
   await runWithLock(resolvedRoot, async () => {
     await assertNoSymlinkInsideRoot(resolvedRoot, filePath, "即梦绑定文件路径");
@@ -561,6 +651,7 @@ export async function bindDreaminaCanvas(
       ? rawTitle.trim().slice(0, 200)
       : "未命名画布";
   const cleanWebUrl = assertCleanPublicUrl(canvas.webUrl ?? null);
+  await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
   const runWithLock = options.withLock ?? defaultWithLock;
 
   return runWithLock(resolvedRoot, async () => {
@@ -592,6 +683,7 @@ export async function unbindDreaminaCanvas(
 ): Promise<DreaminaProjectBindings> {
   const filePath = dreaminaBindingsPath(projectRoot);
   const resolvedRoot = path.resolve(projectRoot.trim());
+  await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
   const runWithLock = options.withLock ?? defaultWithLock;
   return runWithLock(resolvedRoot, async () => {
     await assertNoSymlinkInsideRoot(resolvedRoot, filePath, "即梦绑定文件路径");
@@ -638,6 +730,7 @@ export async function upsertDreaminaReference(
   const cleanResourceId = sanitizeSafeId(entry.resourceId, "resourceId");
   const cleanNodeId = sanitizeOptionalNodeId(entry.nodeId, "nodeId");
   const cleanRel = sanitizeOptionalRelativePath(entry.relativePath);
+  await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
   const runWithLock = options.withLock ?? defaultWithLock;
   return runWithLock(resolvedRoot, async () => {
     await assertNoSymlinkInsideRoot(resolvedRoot, filePath, "即梦绑定文件路径");

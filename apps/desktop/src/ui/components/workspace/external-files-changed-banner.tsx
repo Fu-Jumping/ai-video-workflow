@@ -86,7 +86,11 @@ export function eventMatchesWorkspacePaths(
     }
   }
   if (matcher.relPathPrefixes && matcher.relPathPrefixes.length > 0) {
-    if (relPaths.some((rel) => matcher.relPathPrefixes!.some((prefix) => rel.startsWith(prefix)))) {
+    const lowerPrefixes = matcher.relPathPrefixes.map((prefix) => prefix.toLowerCase());
+    if (relPaths.some((rel) => {
+      const lowerRel = rel.toLowerCase();
+      return lowerPrefixes.some((prefix) => lowerRel.startsWith(prefix));
+    })) {
       return true;
     }
   }

@@ -357,6 +357,52 @@ describe("模块 4D 桌面前端：暗房来源展示与折叠表单、素材库
     });
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(listCalls).toBe(callsWhileEditing);
+
+    // 4. P1-4 回归：取消批量导入条（及顶栏切换关闭）统一清空残余来源字段与去重开关，避免再打开呈折叠态却静默夹带上次来源
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(screen.queryByTestId("ref-meta-dialog")).not.toBeInTheDocument();
+
+    // (a) 通过条内「取消」按钮关闭
+    fireEvent.click(screen.getByTestId("library-media-ingest"));
+    expect(await screen.findByTestId("library-ingest-bar")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("library-ingest-dir-input"), { target: { value: "C:/external/stale-dir" } });
+    fireEvent.change(screen.getByTestId("library-ingest-category"), { target: { value: "style" } });
+    fireEvent.change(screen.getByTestId("library-ingest-platform-input"), { target: { value: "Midjourney" } });
+    fireEvent.change(screen.getByTestId("library-ingest-model-input"), { target: { value: "v6.1" } });
+    fireEvent.change(screen.getByTestId("library-ingest-prompt-input"), { target: { value: "stale prompt" } });
+    fireEvent.change(screen.getByTestId("library-ingest-note-input"), { target: { value: "stale note" } });
+    fireEvent.click(screen.getByTestId("library-ingest-skip-duplicates"));
+    fireEvent.click(screen.getByTestId("library-ingest-cancel"));
+    expect(screen.queryByTestId("library-ingest-bar")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("library-media-ingest"));
+    expect(await screen.findByTestId("library-ingest-bar")).toBeInTheDocument();
+    expect((screen.getByTestId("library-ingest-dir-input") as HTMLInputElement).value).toBe("");
+    expect((screen.getByTestId("library-ingest-category") as HTMLSelectElement).value).toBe("auto");
+    expect((screen.getByTestId("library-ingest-platform-input") as HTMLInputElement).value).toBe("");
+    expect((screen.getByTestId("library-ingest-model-input") as HTMLInputElement).value).toBe("");
+    expect((screen.getByTestId("library-ingest-prompt-input") as HTMLTextAreaElement).value).toBe("");
+    expect((screen.getByTestId("library-ingest-note-input") as HTMLInputElement).value).toBe("");
+    expect((screen.getByTestId("library-ingest-skip-duplicates") as HTMLInputElement).checked).toBe(false);
+
+    // (b) 再次填写并通过顶栏切换按钮置回关闭，再重开并直接提交 -> 请求体不含残余来源
+    fireEvent.change(screen.getByTestId("library-ingest-platform-input"), { target: { value: "即梦" } });
+    fireEvent.change(screen.getByTestId("library-ingest-note-input"), { target: { value: "残余备注" } });
+    fireEvent.click(screen.getByTestId("library-ingest-skip-duplicates"));
+    fireEvent.click(screen.getByTestId("library-media-ingest"));
+    expect(screen.queryByTestId("library-ingest-bar")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("library-media-ingest"));
+    expect(await screen.findByTestId("library-ingest-bar")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("library-ingest-dir-input"), { target: { value: "C:/external/fresh-dir" } });
+    fireEvent.click(screen.getByTestId("library-ingest-submit"));
+    await waitFor(() => expect(ingestBodies).toHaveLength(2));
+    expect(ingestBodies[1]).toEqual({
+      mode: "batch",
+      sourceDir: "C:/external/fresh-dir",
+      category: "auto",
+      enable: true,
+    });
   });
 
   it("GenerationExtensionHost 收到 .avw/dreamina-bindings.json 变更时自动刷新扩展状态", async () => {

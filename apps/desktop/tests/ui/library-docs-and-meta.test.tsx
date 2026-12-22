@@ -219,4 +219,65 @@ describe("方向 4 切片 2（模块 4C）UI：参考文档区段与来源元数
     expect(within(dialog).getByTestId("ref-meta-save")).toBeDisabled();
     expect(within(dialog).getByTestId("ref-meta-title")).toBeDisabled();
   });
+
+  it("P2-2：剪贴板不可用时复制相对路径报明确失败提示而非假成功", async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: vi.fn(async () => {
+          throw new Error("clipboard denied");
+        }),
+      },
+      configurable: true,
+    });
+    const origExecCommand = document.execCommand;
+    Object.defineProperty(document, "execCommand", {
+      value: vi.fn(() => false),
+      configurable: true,
+    });
+
+    try {
+      window.desktop = {
+        apiRequest: async (method: string, reqPath: string) => {
+          if (method === "GET" && reqPath.startsWith("/api/project/references")) {
+            return okResponse({
+              items: [],
+              documents: [
+                {
+                  id: "ref_doc_copy_fail",
+                  fileName: "fail.md",
+                  title: "复制失败验证文档",
+                  relativePath: "assets/library/docs/DOC-0001/raw/fail.md",
+                  sourceId: "DOC-0001",
+                  mimeType: "text/markdown",
+                  sizeBytes: 64,
+                  sha256: "d".repeat(64),
+                  sourceNote: "",
+                  storageBucket: "docs",
+                  missingOnDisk: false,
+                  createdAt: "2026-12-22T00:00:00Z",
+                  updatedAt: "2026-12-22T00:00:00Z",
+                },
+              ],
+              counts: { all: 0, external: 0, freeform_gen: 0, unreferenced: 0, missing: 0 },
+              orphans: [],
+            });
+          }
+          return okResponse({});
+        },
+      } as unknown as DesktopBridge;
+
+      render(<LibraryPage />);
+      const copyBtn = await screen.findByTestId("reference-doc-copy-ref_doc_copy_fail");
+      await user.click(copyBtn);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("复制相对路径失败，请手动复制。");
+      expect(screen.queryByText("已复制相对路径")).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(document, "execCommand", {
+        value: origExecCommand,
+        configurable: true,
+      });
+    }
+  });
 });

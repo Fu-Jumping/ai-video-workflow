@@ -18,7 +18,52 @@ export type { MediaVariantEntry } from "./types.js";
  * 稳定身份＝类别＋对象编号＋用途，展示名可改而身份键不变。
  */
 
-const fence = String.fromCharCode(96).repeat(3);
+/** 根据正文最长连续反引号数计算安全代码围栏（至少 3 个反引号，禁止使用 .exec）。 */
+function chooseBacktickFence(text: string): string {
+  const runs = text.match(/`+/gu) ?? [];
+  let maxRun = 0;
+  for (const run of runs) {
+    if (run.length > maxRun) {
+      maxRun = run.length;
+    }
+  }
+  return "`".repeat(Math.max(3, maxRun + 1));
+}
+
+function escapeMediaTableCell(value: string): string {
+  return value.replace(/\r?\n/gu, " ").replace(/\|/gu, "\\|");
+}
+
+function extractSubmittedPromptFromBatchBody(body: string): string {
+  const normalizedBody = body.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+  const lines = normalizedBody.split("\n");
+  const headingIdx = lines.findIndex((line) => /^###\s+实际提交的提示词\s*$/u.test(line.trim()));
+  if (headingIdx < 0) return "";
+
+  let cursor = headingIdx + 1;
+  while (cursor < lines.length && lines[cursor]!.trim().length === 0) {
+    cursor += 1;
+  }
+  if (cursor >= lines.length) return "";
+
+  const openMatch = lines[cursor]!.match(/^(`{3,})[A-Za-z0-9_-]*[ \t]*$/u);
+  if (!openMatch) return "";
+  const fenceLen = openMatch[1]!.length;
+
+  const contentLines: string[] = [];
+  let closed = false;
+  for (let i = cursor + 1; i < lines.length; i += 1) {
+    const closeMatch = lines[i]!.match(/^(`{3,})[ \t]*$/u);
+    if (closeMatch && closeMatch[1]!.length === fenceLen) {
+      closed = true;
+      break;
+    }
+    contentLines.push(lines[i]!);
+  }
+  if (!closed) return "";
+  const rawPrompt = contentLines.join("\n").trim();
+  return rawPrompt && rawPrompt !== "（未记录）" ? rawPrompt : "";
+}
 
 export const mediaRecordSchemaVersion = 1;
 
@@ -1040,7 +1085,7 @@ export function renderMediaRecord(record: MediaRecord): string {
       mediaReviewStatusLabels[candidate.reviewStatus],
       candidate.selected ? mediaSelectionLabels.yes : mediaSelectionLabels.no,
       describeMediaCandidateState(candidate),
-      candidate.note ?? ""
+      escapeMediaTableCell(candidate.note ?? "")
     ];
     return "| " + cells.join(" | ") + " |";
   });
@@ -1070,7 +1115,9 @@ export function renderMediaRecord(record: MediaRecord): string {
                 variant.subtag ?? "-",
                 variant.enabled ? mediaSelectionLabels.yes : mediaSelectionLabels.no,
                 mediaReviewStatusLabels[variant.status],
-                variant.known_defects && variant.known_defects.length > 0 ? variant.known_defects.join("；") : "-"
+                variant.known_defects && variant.known_defects.length > 0
+                  ? escapeMediaTableCell(variant.known_defects.join("；"))
+                  : "-"
               ].join(" | ") +
               " |"
           )
@@ -1373,6 +1420,9 @@ export function renderMediaBatchRecord(record: MediaBatchRecord): string {
       ? record.sources.map((source) => "- " + source.kind + "：" + source.path).join("\n")
       : "> 未知。";
 
+  const submittedPromptText = record.prompt.trim() || "（未记录）";
+  const submittedPromptFence = chooseBacktickFence(submittedPromptText);
+
   return [
     "---",
     stringifyYaml(frontmatter).trimEnd(),
@@ -1384,9 +1434,9 @@ export function renderMediaBatchRecord(record: MediaBatchRecord): string {
     "",
     "### 实际提交的提示词",
     "",
-    fence + "text",
-    record.prompt.trim() || "（未记录）",
-    fence,
+    submittedPromptFence + "text",
+    submittedPromptText,
+    submittedPromptFence,
     "",
     "### 参考图与顺序",
     "",
@@ -1475,10 +1525,7 @@ export function parseMediaBatchRecord(content: string): MediaBatchRecord | undef
   const expectedCount = asNumber(data["期望数量"]);
   const actualCount = asNumber(data["实际数量"]);
   const editSource = asText(data["改图来源"]);
-  const normalizedBody = block.body.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
-  const promptMatch = normalizedBody.match(/###\s+实际提交的提示词\s*\n+```text\n([\s\S]*?)\n```/u);
-  const rawPrompt = promptMatch?.[1]?.trim();
-  const parsedPrompt = rawPrompt && rawPrompt !== "（未记录）" ? rawPrompt : "";
+  const parsedPrompt = extractSubmittedPromptFromBatchBody(block.body);
 
   return {
     identity,

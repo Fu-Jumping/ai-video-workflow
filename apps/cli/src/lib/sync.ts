@@ -15,7 +15,7 @@ import {
   sharedAgentEntryPath,
   sharedAiWorkspaceDocs
 } from "./agent-workspace.js";
-import { assertNoSymlinkInsideRoot, copyDirectory, writeFileIfMissing } from "./fs-utils.js";
+import { assertNoSymlinkInsideRoot, copyDirectory, writeFileIfMissing, writeTextAtomic } from "./fs-utils.js";
 import { CliUserError } from "./cli-errors.js";
 import { resolvePackRoot } from "./paths.js";
 import { DEFAULT_PACK, SUPPORTED_IDES } from "./constants.js";
@@ -156,6 +156,17 @@ async function syncOpenStandardSkills(projectRoot: string, packRoot: string): Pr
     }
     const destSkillPath = path.join(targetSkillsRoot, entry.name);
     await assertNoSymlinkInsideRoot(projectRoot, destSkillPath, `${OPEN_STANDARD_SKILLS_DIR}/${entry.name}`);
+    const existingDestStat = await fs.lstat(destSkillPath).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      throw err;
+    });
+    if (existingDestStat) {
+      if (existingDestStat.isSymbolicLink()) {
+        throw new CliUserError(`目标技能目录是符号链接，已拒绝清理：${destSkillPath}`);
+      }
+      // 仅清理 pack 名单内技能子目录的旧文件，保持用户自建非 pack 技能目录绝对不动。
+      await fs.rm(destSkillPath, { recursive: true, force: true });
+    }
     await copyDirectory(srcSkillPath, destSkillPath, projectRoot);
   }
 }
@@ -185,19 +196,20 @@ async function syncExtraHostPointers(projectRoot: string): Promise<void> {
         throw new CliUserError(`目标引导文件必须是普通非软链文件：${targetPath}`);
       }
       const existingContent = await fs.readFile(targetPath, "utf8");
-      if (!existingContent.includes(MANAGED_HOST_POINTER_MARKER)) {
-        // 用户自定义文件（不含托管标记）：绝不覆盖。
+      const normalizedExisting = existingContent.replace(/^\uFEFF/u, "").trimStart();
+      if (!normalizedExisting.startsWith(MANAGED_HOST_POINTER_MARKER)) {
+        // 用户自定义文件（首部不含托管标记）：绝不覆盖。
         continue;
       }
       if (existingContent !== content) {
-        await fs.writeFile(targetPath, content, "utf8");
+        await writeTextAtomic(targetPath, content);
       }
       continue;
     }
 
     await fs.ensureDir(path.dirname(targetPath));
     await assertNoSymlinkInsideRoot(projectRoot, targetPath, spec.relPath);
-    await fs.writeFile(targetPath, content, "utf8");
+    await writeTextAtomic(targetPath, content);
   }
 }
 
@@ -649,7 +661,12 @@ export async function syncProjectIdes(options: SyncProjectIdesOptions): Promise<
     if (options.primaryIde !== undefined && !targetsToSync.includes(options.primaryIde)) {
       const beforeStatus = await inspectProjectIdeSyncStatus(options.projectRoot, effectivePrimaryIde);
       const primaryItem = beforeStatus.ides.find((item) => item.ide === options.primaryIde);
-      if (!primaryItem?.synced || !beforeStatus.sharedWorkspaceReady) {
+      if (
+        !primaryItem?.synced ||
+        !beforeStatus.sharedWorkspaceReady ||
+        !beforeStatus.agentSkillsReady ||
+        !beforeStatus.extraHostPointersReady
+      ) {
         targetsToSync.push(options.primaryIde);
       }
     }

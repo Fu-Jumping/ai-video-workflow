@@ -1253,7 +1253,7 @@ export async function buildGenerationPickingQueue(session: ProjectSession): Prom
       const candidatePlatform = cand.platform?.trim() || history?.platform;
       const candidateModel = cand.model?.trim() || history?.model;
       const candidatePrompt = history?.prompt;
-      const candidateNote = history?.note || cand.note?.trim() || undefined;
+      const candidateNote = cand.note?.trim() || history?.note || undefined;
       const candidateSourceUrl = cand.sourceUrl?.trim() || history?.sourceUrl;
       candidates.push({
         version: cand.version,

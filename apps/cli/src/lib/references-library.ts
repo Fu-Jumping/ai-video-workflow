@@ -11,12 +11,20 @@ import fs from "fs-extra";
 
 import { CliUserError } from "./cli-errors.js";
 import { researchStepEnabled } from "./constants.js";
-import { assertNoSymlinkInsideRoot, compareCodePoints, isSameOrInsidePath, writeTextAtomic } from "./fs-utils.js";
+import {
+  assertExistingNonSymlinkDirectory,
+  assertNoSymlinkInsideRoot,
+  compareCodePoints,
+  copyFileAtomic,
+  isSameOrInsidePath,
+  writeTextAtomic
+} from "./fs-utils.js";
 import { assetLibraryReferencesDirectory, resolveSafeProjectRelativePath } from "./media-records.js";
 import { readProjectConfig } from "./project-config.js";
 import { withProjectFileLock } from "./project-file-lock.js";
 import { assertExistingDirectory } from "./project-root.js";
 import { ingestResearchSource } from "./research.js";
+import { normalizeSafeExternalHttpUrl } from "./url-safety.js";
 
 export const REFERENCES_INDEX_REL_PATH = ".avw/references.json";
 export const ASSET_LIBRARY_DOCS_DIRECTORY = "assets/library/docs";
@@ -231,19 +239,7 @@ export function resolveReferenceKind(record: Partial<SharedReferenceRecord>): Sh
 }
 
 export function normalizeSafeReferenceUrl(raw: string | undefined): string | undefined {
-  if (raw === undefined) return undefined;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return undefined;
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new CliUserError("来源网址格式不合法，仅允许 http:// 或 https:// 链接。", undefined, "invalid-source-url");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new CliUserError("来源网址仅支持 http:// 或 https:// 协议。", undefined, "invalid-source-url");
-  }
-  return trimmed;
+  return normalizeSafeExternalHttpUrl(raw);
 }
 
 export function normalizeReferenceTags(raw: string[] | string | undefined): string[] | undefined {
@@ -516,32 +512,6 @@ async function readImageDimensionsBestEffort(filePath: string, ext: string): Pro
   return { width: 0, height: 0 };
 }
 
-async function copyFileAtomic(sourceAbs: string, targetAbs: string): Promise<void> {
-  const dir = path.dirname(targetAbs);
-  await fs.ensureDir(dir);
-  const tmpPath = path.join(dir, `.${path.basename(targetAbs)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
-  try {
-    await fsp.copyFile(sourceAbs, tmpPath);
-    const retryDelays = [15, 30, 60, 120, 200] as const;
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        await fsp.rename(tmpPath, targetAbs);
-        break;
-      } catch (error: unknown) {
-        const code = (error as NodeJS.ErrnoException | undefined)?.code;
-        const transient = code === "EPERM" || code === "EBUSY" || code === "EACCES";
-        if (!transient || attempt >= retryDelays.length) {
-          throw error;
-        }
-        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]!));
-      }
-    }
-  } catch (error) {
-    await fsp.rm(tmpPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
-
 async function isManagedArchivePath(projectRoot: string, realCandidate: string): Promise<boolean> {
   const realRoot = await fsp.realpath(projectRoot).catch(() => path.resolve(projectRoot));
   const assetLibRoot = path.join(realRoot, "assets", "library");
@@ -759,7 +729,8 @@ export async function importProjectReference(
   options: ImportProjectReferenceOptions
 ): Promise<ImportProjectReferenceResult> {
   const resolvedProjectRoot = path.resolve(projectRoot);
-  await assertExistingDirectory(resolvedProjectRoot, "Project root");
+  // 进入 withProjectFileLock 之前先做非软链普通目录校验，防止借符号链接在外部目录提前建 .avw/ 锁。
+  await assertExistingNonSymlinkDirectory(resolvedProjectRoot, "Project root");
 
   const allowedKinds = new Set<SharedReferenceKind>(
     options.allowedKinds && options.allowedKinds.length > 0 ? options.allowedKinds : ["image", "video", "document"]
@@ -950,34 +921,56 @@ export async function importProjectReference(
             ? await readImageDimensionsBestEffort(targetAbs, candidate.ext)
             : { width: 0, height: 0 };
 
-        const record: SharedReferenceRecord = {
-          id: existingIdx >= 0 ? items[existingIdx]!.id : `ref_${randomUUID().slice(0, 12)}`,
-          fileName: sanitizeDocumentFileName(candidate.fileName),
-          relativePath,
-          kind: candidate.kind,
-          mediaKind: candidate.kind,
-          mime: mimeType,
-          mimeType,
-          sha256,
-          dHash: sha256.slice(0, 16),
-          width: dims.width,
-          height: dims.height,
-          bytes: candidate.sizeBytes,
-          sizeBytes: candidate.sizeBytes,
-          origin: "external",
-          sourceNote: meta.sourceNote ?? "",
-          ...(meta.title ? { title: meta.title } : {}),
-          ...(meta.sourcePlatform ? { sourcePlatform: meta.sourcePlatform } : {}),
-          ...(meta.sourceModel ? { sourceModel: meta.sourceModel } : {}),
-          ...(meta.sourcePrompt ? { sourcePrompt: meta.sourcePrompt } : {}),
-          ...(meta.sourceUrl ? { sourceUrl: meta.sourceUrl } : {}),
-          ...(meta.tags ? { tags: meta.tags } : {}),
-          ...(meta.batchNote ? { batchNote: meta.batchNote } : {}),
-          crops: existingIdx >= 0 ? items[existingIdx]!.crops : [],
-          usages: existingIdx >= 0 ? items[existingIdx]!.usages : [],
-          createdAt: existingIdx >= 0 ? items[existingIdx]!.createdAt : now,
-          updatedAt: now
-        };
+        const existing = existingIdx >= 0 ? items[existingIdx]! : undefined;
+        const baseRecord: SharedReferenceRecord = existing
+          ? {
+              ...existing,
+              fileName: sanitizeDocumentFileName(candidate.fileName),
+              relativePath,
+              kind: candidate.kind,
+              mediaKind: candidate.kind,
+              mime: mimeType,
+              mimeType,
+              sha256,
+              dHash: existing.dHash && existing.dHash !== "0000000000000000" ? existing.dHash : sha256.slice(0, 16),
+              width: dims.width,
+              height: dims.height,
+              bytes: candidate.sizeBytes,
+              sizeBytes: candidate.sizeBytes,
+              crops: existing.crops ?? [],
+              usages: existing.usages ?? [],
+              createdAt: existing.createdAt || now,
+              updatedAt: now
+            }
+          : {
+              id: `ref_${randomUUID().slice(0, 12)}`,
+              fileName: sanitizeDocumentFileName(candidate.fileName),
+              relativePath,
+              kind: candidate.kind,
+              mediaKind: candidate.kind,
+              mime: mimeType,
+              mimeType,
+              sha256,
+              dHash: sha256.slice(0, 16),
+              width: dims.width,
+              height: dims.height,
+              bytes: candidate.sizeBytes,
+              sizeBytes: candidate.sizeBytes,
+              origin: "external",
+              sourceNote: meta.sourceNote ?? "",
+              ...(meta.title ? { title: meta.title } : {}),
+              ...(meta.sourcePlatform ? { sourcePlatform: meta.sourcePlatform } : {}),
+              ...(meta.sourceModel ? { sourceModel: meta.sourceModel } : {}),
+              ...(meta.sourcePrompt ? { sourcePrompt: meta.sourcePrompt } : {}),
+              ...(meta.sourceUrl ? { sourceUrl: meta.sourceUrl } : {}),
+              ...(meta.tags ? { tags: meta.tags } : {}),
+              ...(meta.batchNote ? { batchNote: meta.batchNote } : {}),
+              crops: [],
+              usages: [],
+              createdAt: now,
+              updatedAt: now
+            };
+        const record = existing ? mergeMetadataIntoRecord(baseRecord, meta, now) : baseRecord;
         if (existingIdx >= 0) {
           items[existingIdx] = record;
         } else {
@@ -1017,12 +1010,14 @@ export async function importProjectReference(
             resolveReferenceKind(entry) === "document"
             && (entry.sha256 === sha256 || entry.sourceId === researchRes.sourceId)
         );
-        const deduplicated = researchRes.deduplicated === true || (existingIdx >= 0 && (await isTrackedFilePresentReadOnly(resolvedProjectRoot, items[existingIdx]!.relativePath)));
+        const isDedup = researchRes.deduplicated === true;
 
         let finalRecord: SharedReferenceRecord;
         if (existingIdx >= 0) {
+          const prev = items[existingIdx]!;
+          const movedBucketOrPath = prev.relativePath !== rawRel || prev.sourceId !== researchRes.sourceId;
           const baseRecord: SharedReferenceRecord = {
-            ...items[existingIdx]!,
+            ...prev,
             relativePath: rawRel,
             sourceId: researchRes.sourceId,
             sha256,
@@ -1031,7 +1026,8 @@ export async function importProjectReference(
             mime: mimeType,
             mimeType,
             kind: "document",
-            mediaKind: "document"
+            mediaKind: "document",
+            ...(movedBucketOrPath ? { updatedAt: now } : {})
           };
           finalRecord = mergeMetadataIntoRecord(baseRecord, meta, now);
           items[existingIdx] = finalRecord;
@@ -1069,10 +1065,10 @@ export async function importProjectReference(
           items.push(finalRecord);
           indexDirty = true;
         }
-        if (deduplicated) deduplicatedCount += 1;
+        if (isDedup) deduplicatedCount += 1;
         else importedCount += 1;
         results.push({
-          deduplicated,
+          deduplicated: isDedup,
           kind: "document",
           storageBucket: "research",
           record: finalRecord
@@ -1103,35 +1099,55 @@ export async function importProjectReference(
 
       const existingDiskDoc = await findExistingDocArchiveBySha256(resolvedProjectRoot, sha256);
       if (existingDiskDoc !== null) {
-        const record: SharedReferenceRecord = {
-          id: existingIdx >= 0 ? items[existingIdx]!.id : `ref_${randomUUID().slice(0, 12)}`,
-          fileName: existingDiskDoc.fileName,
-          relativePath: existingDiskDoc.relativePath,
-          kind: "document",
-          mediaKind: "document",
-          mime: existingDiskDoc.mimeType,
-          mimeType: existingDiskDoc.mimeType,
-          sha256,
-          dHash: "0000000000000000",
-          width: 0,
-          height: 0,
-          bytes: existingDiskDoc.sizeBytes || candidate.sizeBytes,
-          sizeBytes: existingDiskDoc.sizeBytes || candidate.sizeBytes,
-          origin: "external",
-          sourceId: existingDiskDoc.docId,
-          sourceNote: meta.sourceNote ?? "",
-          ...(meta.title ? { title: meta.title } : {}),
-          ...(meta.sourcePlatform ? { sourcePlatform: meta.sourcePlatform } : {}),
-          ...(meta.sourceModel ? { sourceModel: meta.sourceModel } : {}),
-          ...(meta.sourcePrompt ? { sourcePrompt: meta.sourcePrompt } : {}),
-          ...(meta.sourceUrl ? { sourceUrl: meta.sourceUrl } : {}),
-          ...(meta.tags ? { tags: meta.tags } : {}),
-          ...(meta.batchNote ? { batchNote: meta.batchNote } : {}),
-          crops: [],
-          usages: [],
-          createdAt: now,
-          updatedAt: now
-        };
+        const prev = existingIdx >= 0 ? items[existingIdx]! : undefined;
+        const baseRecord: SharedReferenceRecord = prev
+          ? {
+              ...prev,
+              fileName: existingDiskDoc.fileName,
+              relativePath: existingDiskDoc.relativePath,
+              kind: "document",
+              mediaKind: "document",
+              mime: existingDiskDoc.mimeType,
+              mimeType: existingDiskDoc.mimeType,
+              sha256,
+              bytes: existingDiskDoc.sizeBytes || candidate.sizeBytes,
+              sizeBytes: existingDiskDoc.sizeBytes || candidate.sizeBytes,
+              sourceId: existingDiskDoc.docId,
+              crops: prev.crops ?? [],
+              usages: prev.usages ?? [],
+              createdAt: prev.createdAt || now,
+              updatedAt: now
+            }
+          : {
+              id: `ref_${randomUUID().slice(0, 12)}`,
+              fileName: existingDiskDoc.fileName,
+              relativePath: existingDiskDoc.relativePath,
+              kind: "document",
+              mediaKind: "document",
+              mime: existingDiskDoc.mimeType,
+              mimeType: existingDiskDoc.mimeType,
+              sha256,
+              dHash: "0000000000000000",
+              width: 0,
+              height: 0,
+              bytes: existingDiskDoc.sizeBytes || candidate.sizeBytes,
+              sizeBytes: existingDiskDoc.sizeBytes || candidate.sizeBytes,
+              origin: "external",
+              sourceId: existingDiskDoc.docId,
+              sourceNote: meta.sourceNote ?? "",
+              ...(meta.title ? { title: meta.title } : {}),
+              ...(meta.sourcePlatform ? { sourcePlatform: meta.sourcePlatform } : {}),
+              ...(meta.sourceModel ? { sourceModel: meta.sourceModel } : {}),
+              ...(meta.sourcePrompt ? { sourcePrompt: meta.sourcePrompt } : {}),
+              ...(meta.sourceUrl ? { sourceUrl: meta.sourceUrl } : {}),
+              ...(meta.tags ? { tags: meta.tags } : {}),
+              ...(meta.batchNote ? { batchNote: meta.batchNote } : {}),
+              crops: [],
+              usages: [],
+              createdAt: now,
+              updatedAt: now
+            };
+        const record = prev ? mergeMetadataIntoRecord(baseRecord, meta, now) : baseRecord;
         if (existingIdx >= 0) items[existingIdx] = record;
         else items.push(record);
         indexDirty = true;
@@ -1176,35 +1192,55 @@ export async function importProjectReference(
       };
       await writeTextAtomic(metaAbs, `${JSON.stringify(docMetadata, null, 2)}\n`);
 
-      const record: SharedReferenceRecord = {
-        id: existingIdx >= 0 ? items[existingIdx]!.id : `ref_${randomUUID().slice(0, 12)}`,
-        fileName: safeFileName,
-        relativePath: rawRel,
-        kind: "document",
-        mediaKind: "document",
-        mime: mimeType,
-        mimeType,
-        sha256,
-        dHash: "0000000000000000",
-        width: 0,
-        height: 0,
-        bytes: candidate.sizeBytes,
-        sizeBytes: candidate.sizeBytes,
-        origin: "external",
-        sourceId: docId,
-        sourceNote: meta.sourceNote ?? "",
-        ...(meta.title ? { title: meta.title } : {}),
-        ...(meta.sourcePlatform ? { sourcePlatform: meta.sourcePlatform } : {}),
-        ...(meta.sourceModel ? { sourceModel: meta.sourceModel } : {}),
-        ...(meta.sourcePrompt ? { sourcePrompt: meta.sourcePrompt } : {}),
-        ...(meta.sourceUrl ? { sourceUrl: meta.sourceUrl } : {}),
-        ...(meta.tags ? { tags: meta.tags } : {}),
-        ...(meta.batchNote ? { batchNote: meta.batchNote } : {}),
-        crops: [],
-        usages: [],
-        createdAt: now,
-        updatedAt: now
-      };
+      const prevDoc = existingIdx >= 0 ? items[existingIdx]! : undefined;
+      const baseDocRecord: SharedReferenceRecord = prevDoc
+        ? {
+            ...prevDoc,
+            fileName: safeFileName,
+            relativePath: rawRel,
+            kind: "document",
+            mediaKind: "document",
+            mime: mimeType,
+            mimeType,
+            sha256,
+            bytes: candidate.sizeBytes,
+            sizeBytes: candidate.sizeBytes,
+            sourceId: docId,
+            crops: prevDoc.crops ?? [],
+            usages: prevDoc.usages ?? [],
+            createdAt: prevDoc.createdAt || now,
+            updatedAt: now
+          }
+        : {
+            id: `ref_${randomUUID().slice(0, 12)}`,
+            fileName: safeFileName,
+            relativePath: rawRel,
+            kind: "document",
+            mediaKind: "document",
+            mime: mimeType,
+            mimeType,
+            sha256,
+            dHash: "0000000000000000",
+            width: 0,
+            height: 0,
+            bytes: candidate.sizeBytes,
+            sizeBytes: candidate.sizeBytes,
+            origin: "external",
+            sourceId: docId,
+            sourceNote: meta.sourceNote ?? "",
+            ...(meta.title ? { title: meta.title } : {}),
+            ...(meta.sourcePlatform ? { sourcePlatform: meta.sourcePlatform } : {}),
+            ...(meta.sourceModel ? { sourceModel: meta.sourceModel } : {}),
+            ...(meta.sourcePrompt ? { sourcePrompt: meta.sourcePrompt } : {}),
+            ...(meta.sourceUrl ? { sourceUrl: meta.sourceUrl } : {}),
+            ...(meta.tags ? { tags: meta.tags } : {}),
+            ...(meta.batchNote ? { batchNote: meta.batchNote } : {}),
+            crops: [],
+            usages: [],
+            createdAt: now,
+            updatedAt: now
+          };
+      const record = prevDoc ? mergeMetadataIntoRecord(baseDocRecord, meta, now) : baseDocRecord;
       if (existingIdx >= 0) items[existingIdx] = record;
       else items.push(record);
       indexDirty = true;

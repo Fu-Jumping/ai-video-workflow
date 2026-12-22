@@ -13,6 +13,7 @@ import {
   DREAMINA_BINDINGS_REL_PATH,
   dreaminaBindingsPath,
   getCachedDreaminaReference,
+  hasForbiddenBindingKey,
   readDreaminaBindings,
   readDreaminaBindingsReadOnly,
   sanitizeDreaminaBindingsForPersistence,
@@ -426,5 +427,130 @@ describe("模块 4D：即梦 .avw/dreamina-bindings.json 跨端共享核心与 D
     });
     const avwEntries = await fs.readdir(path.join(projectRoot, ".avw"));
     expect(avwEntries.some((name) => name.includes(".corrupt-"))).toBe(false);
+  });
+
+  test("P0-1 & P1-6 回归：拦截 hash/扩展签名参数与驼峰敏感键名，且写锁前阻断软链/缺失 projectRoot 不建 .avw/", async () => {
+    const sandbox = await makeTempProject("avw-dreamina-p0p1-");
+    const realProject = path.join(sandbox, "real-project");
+    await fs.ensureDir(realProject);
+
+    // 1. 扩展 URL 查询参数与 hash 凭据片段全部拒绝
+    const forbiddenUrls = [
+      "https://jimeng.jianying.com/ai-tool/canvas/1?sig=abc",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?expires=1899999999",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?policy=base64policy",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?credential=cred123",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?credit_token=ct1",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?credit-token=ct2",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?session_id=sid1",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?x-amz-credential=ak",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?x-oss-access-key-id=ossak",
+      "https://jimeng.jianying.com/ai-tool/canvas/1#access_token=hashTok",
+      "https://jimeng.jianying.com/ai-tool/canvas/1#foo=1&sig=hashSig",
+      "https://jimeng.jianying.com/ai-tool/canvas/1#credit_token=hashCredit",
+      "https://jimeng.jianying.com/ai-tool/canvas/1#Bearer%20secretValue",
+      "https://jimeng.jianying.com/ai-tool/canvas/1#eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.sigValue1234"
+    ];
+    for (const url of forbiddenUrls) {
+      await expect(
+        bindDreaminaCanvas(realProject, { canvasId: "canvas-bad", title: "测试", webUrl: url })
+      ).rejects.toThrow(/严禁持久化|安全拦截/u);
+    }
+
+    // 无害空 `#` 自动剥离规范化
+    const cleanBound = await bindDreaminaCanvas(realProject, {
+      canvasId: "canvas-clean",
+      title: "清理空锚点",
+      webUrl: "https://jimeng.jianying.com/ai-tool/canvas/c1#"
+    });
+    expect(cleanBound.canvas?.webUrl).toBe("https://jimeng.jianying.com/ai-tool/canvas/c1");
+
+    // 2. 驼峰/蛇形/中划线敏感键名全覆盖拦截，同时不误伤合法字段
+    const forbiddenKeys = [
+      "api_key",
+      "apiKey",
+      "api-key",
+      "private_key",
+      "privateKey",
+      "authToken",
+      "idToken",
+      "clientSecret",
+      "csrfToken",
+      "userPassword",
+      "sessionCookie",
+      "awsCredential"
+    ];
+    for (const badKey of forbiddenKeys) {
+      expect(hasForbiddenBindingKey(badKey), `should reject ${badKey}`).toBe(true);
+      expect(() =>
+        sanitizeDreaminaBindingsForPersistence(
+          { schemaVersion: 1, canvas: null, references: {}, [badKey]: "leaked" },
+          { rejectForbidden: true }
+        )
+      ).toThrow(/敏感字段/u);
+    }
+
+    const allowedKeys = [
+      "canvasId",
+      "resourceId",
+      "nodeId",
+      "mediaType",
+      "relativePath",
+      "uploadedAt",
+      "schemaVersion",
+      "updatedAt",
+      "boundAt",
+      "title",
+      "webUrl",
+      "sha256",
+      "uploads",
+      "canvas",
+      "references"
+    ];
+    for (const safeKey of allowedKeys) {
+      expect(hasForbiddenBindingKey(safeKey), `should allow ${safeKey}`).toBe(false);
+    }
+
+    // 3. CLI dreamina bind 拒绝 #access_token= / ?sig= / ?credit_token=
+    for (const badUrl of [
+      "https://jimeng.jianying.com/ai-tool/canvas/1#access_token=abc",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?sig=abc",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?credit_token=abc"
+    ]) {
+      const cliRes = await runCli(
+        ["dreamina", "bind", "--canvas-id", "c-bad", "--web-url", badUrl, "--project", realProject, "--json"],
+        realProject
+      );
+      expect(cliRes.code).toBe(1);
+    }
+
+    // 4. P1-6: 写锁前拦截符号链接/缺失 projectRoot，绝不向目标创建 .avw/
+    const freshTarget = path.join(sandbox, "fresh-target");
+    await fs.ensureDir(freshTarget);
+    const symlinkProject = path.join(sandbox, "symlink-project");
+    await fs.symlink(freshTarget, symlinkProject, process.platform === "win32" ? "junction" : "dir");
+    const missingProject = path.join(sandbox, "missing-project");
+
+    await expect(
+      bindDreaminaCanvas(symlinkProject, { canvasId: "c1", title: "软链拦截" })
+    ).rejects.toThrow(/non-symlink directory/iu);
+    await expect(unbindDreaminaCanvas(symlinkProject)).rejects.toThrow(/non-symlink directory/iu);
+    await expect(
+      upsertDreaminaReference(symlinkProject, {
+        sha256: "d".repeat(64),
+        canvasId: "c1",
+        resourceId: "res-1",
+        mediaType: "image"
+      })
+    ).rejects.toThrow(/non-symlink directory/iu);
+    await expect(
+      writeDreaminaBindings(symlinkProject, { schemaVersion: 1, canvas: null, references: {}, updatedAt: null })
+    ).rejects.toThrow(/non-symlink directory/iu);
+    expect(await fs.pathExists(path.join(freshTarget, ".avw"))).toBe(false);
+
+    await expect(
+      bindDreaminaCanvas(missingProject, { canvasId: "c1", title: "缺失目录" })
+    ).rejects.toThrow(/does not exist/iu);
+    expect(await fs.pathExists(missingProject)).toBe(false);
   });
 });

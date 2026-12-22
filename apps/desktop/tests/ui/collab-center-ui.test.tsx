@@ -1231,6 +1231,16 @@ describe("方向 3 切片 3 · 冷审返修回归（P1/P2 全项）", () => {
 
     fireEvent.click(screen.getByTestId("collab-mcp-client-trae"));
     expect(screen.queryByTestId("collab-copy-error")).toBeNull();
+
+    // P2-7：先成功复制进入「已复制配置」态，随后再点复制失败时必须清理旧「已复制配置」状态与定时器
+    clipboardWriteSpy.mockResolvedValueOnce(undefined);
+    fireEvent.click(screen.getByTestId("collab-mcp-copy-snippet"));
+    await waitFor(() => expect(screen.getByTestId("collab-mcp-copy-snippet")).toHaveTextContent("已复制配置"));
+
+    clipboardWriteSpy.mockRejectedValueOnce(new Error("clipboard denied again"));
+    fireEvent.click(screen.getByTestId("collab-mcp-copy-snippet"));
+    await waitFor(() => expect(screen.getByTestId("collab-copy-error")).toHaveTextContent("无法写入剪贴板"));
+    expect(screen.getByTestId("collab-mcp-copy-snippet")).toHaveTextContent("一键复制配置");
   });
 
   it("回归④：ExternalHandoffButton 切换 shotId/relPath 取消旧请求并复位复制态，以及历史 URL #/app-settings?tab=extrefs 平滑回落 general 页签", async () => {

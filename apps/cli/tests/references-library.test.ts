@@ -5,10 +5,12 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, test } from "vitest";
 
+import { STEP0_FILES } from "../src/lib/constants.js";
 import { createProject } from "../src/lib/init.js";
 import {
   importProjectReference,
   listProjectReferences,
+  normalizeSafeReferenceUrl,
   readReferencesIndexReadOnly
 } from "../src/lib/references-library.js";
 import { ingestResearchInbox, ingestResearchSource } from "../src/lib/research.js";
@@ -457,5 +459,152 @@ describe("references-library 统一收编、只读零写盘与 verify 豁免", (
     const listedDocs = await listProjectReferences(projectRoot, { kind: "document" });
     expect(listedDocs.totalCount).toBe(1);
     expect(listedDocs.items[0]?.sourceId).toBe("DOC-0001");
+  });
+
+  test("P1-5 & P1-6 & P2-3 回归：严格 URL 校验、写锁前阻断软链/缺失 projectRoot、失联重建保留元数据与跨桶去重计数准确", async () => {
+    const { root, projectRoot } = await seedProject("script");
+
+    // 1. P1-5: normalizeSafeReferenceUrl 拦截内嵌凭据、控制字符、超长与签名/令牌参数（含 search 与 hash），并返回规范化 URL
+    const credUrl = ["https://", "alice", ":", "secret", "@example.com/ref.png"].join("");
+    expect(() => normalizeSafeReferenceUrl(credUrl)).toThrow(/内嵌账号或密码/u);
+    expect(() => normalizeSafeReferenceUrl("https://example.com/a\u0007b")).toThrow(/控制字符/u);
+    expect(() => normalizeSafeReferenceUrl(`https://example.com/${"a".repeat(2005)}`)).toThrow(/长度上限/u);
+    for (const badUrl of [
+      "https://example.com/ref?sig=abc",
+      "https://example.com/ref?expires=1899999999",
+      "https://example.com/ref?policy=pol",
+      "https://example.com/ref?credential=cred",
+      "https://example.com/ref?credit_token=ct",
+      "https://example.com/ref?session_id=sid",
+      "https://example.com/ref?x-amz-credential=ak",
+      "https://example.com/ref?x-oss-access-key-id=oss",
+      "https://example.com/ref#access_token=ht"
+    ]) {
+      expect(() => normalizeSafeReferenceUrl(badUrl), `should reject ${badUrl}`).toThrow(/敏感签名或令牌/u);
+    }
+    expect(normalizeSafeReferenceUrl("https://example.com")).toBe("https://example.com/");
+
+    // 2. P1-6: 写锁前拦截符号链接/缺失 projectRoot，绝不向目标创建 .avw/
+    const freshTarget = path.join(root, "fresh-non-avw-target");
+    await fs.ensureDir(freshTarget);
+    const linkProject = path.join(root, "link-project-root");
+    await fs.symlink(freshTarget, linkProject, process.platform === "win32" ? "junction" : "dir");
+    const samplePng = path.join(root, "p16-sample.png");
+    await fs.writeFile(samplePng, buildMinimalPng(24, 24));
+
+    await expect(importProjectReference(linkProject, { source: samplePng })).rejects.toThrow(/non-symlink directory/iu);
+    expect(await fs.pathExists(path.join(freshTarget, ".avw"))).toBe(false);
+
+    const missingProject = path.join(root, "nonexistent-project");
+    await expect(importProjectReference(missingProject, { source: samplePng })).rejects.toThrow(/does not exist/iu);
+    expect(await fs.pathExists(missingProject)).toBe(false);
+
+    // 3. P2-3 (a): 磁盘文件失联后重建，保留旧记录 createdAt/title/sourcePlatform/tags/usages/crops 并合并新元数据
+    const firstImg = await importProjectReference(projectRoot, {
+      source: samplePng,
+      title: "初版概念图",
+      sourcePlatform: "Midjourney",
+      tags: ["雨夜", "初版"]
+    });
+    const imgId = firstImg.items[0]!.record.id;
+    const origCreatedAt = firstImg.items[0]!.record.createdAt;
+    const archivedImgAbs = path.join(projectRoot, firstImg.items[0]!.record.relativePath);
+    // 模拟桌面端已写入 usages/crops
+    const indexPath = path.join(projectRoot, ".avw", "references.json");
+    const idxData = (await fs.readJson(indexPath)) as { items: Array<Record<string, unknown>> };
+    idxData.items[0]!.usages = [{ target: "shot-001" }];
+    idxData.items[0]!.crops = [{ x: 0, y: 0, w: 10, h: 10 }];
+    await fs.writeJson(indexPath, idxData, { spaces: 2 });
+    // 删除磁盘文件制造失联
+    await fs.remove(archivedImgAbs);
+
+    const rebuiltImg = await importProjectReference(projectRoot, {
+      source: samplePng,
+      sourceNote: "失联后补传"
+    });
+    expect(rebuiltImg.importedCount).toBe(1);
+    expect(rebuiltImg.items[0]?.record.id).toBe(imgId);
+    expect(rebuiltImg.items[0]?.record.createdAt).toBe(origCreatedAt);
+    expect(rebuiltImg.items[0]?.record.title).toBe("初版概念图");
+    expect(rebuiltImg.items[0]?.record.sourcePlatform).toBe("Midjourney");
+    expect(rebuiltImg.items[0]?.record.tags).toEqual(["雨夜", "初版"]);
+    expect(rebuiltImg.items[0]?.record.usages).toEqual([{ target: "shot-001" }]);
+    expect(rebuiltImg.items[0]?.record.crops).toEqual([{ x: 0, y: 0, w: 10, h: 10 }]);
+    expect(rebuiltImg.items[0]?.record.sourceNote).toBe("失联后补传");
+    expect(await fs.pathExists(archivedImgAbs)).toBe(true);
+
+    // 4. P2-3 (b): 跨桶切换（Step 0 关 -> DOC-0001 -> 开启 Step 0 再导入同文档 -> 新建 SRC-0001）应准确计为新增而非去重
+    const switchDoc = path.join(root, "cross-bucket.md");
+    await fs.writeFile(switchDoc, "# 跨桶切换测试文档\n", "utf8");
+    const inDocsBucket = await importProjectReference(projectRoot, {
+      source: switchDoc,
+      title: "跨桶考据"
+    });
+    expect(inDocsBucket.importedCount).toBe(1);
+    expect(inDocsBucket.items[0]?.storageBucket).toBe("docs");
+    expect(inDocsBucket.items[0]?.record.sourceId).toBe("DOC-0001");
+
+    // 启用 Step 0 并补齐 Step 0 必需目录/文件
+    const configPath = path.join(projectRoot, "project.config.yaml");
+    const cfgRaw = await fs.readFile(configPath, "utf8");
+    await fs.writeFile(
+      configPath,
+      cfgRaw.replace(/research_step:\s*\n\s*enabled:\s*false/u, "research_step:\n    enabled: true"),
+      "utf8"
+    );
+    const step0Dir = path.join(projectRoot, "00_前期研究");
+    await fs.ensureDir(step0Dir);
+    for (const fileName of STEP0_FILES) {
+      const target = path.join(step0Dir, fileName);
+      if (!(await fs.pathExists(target))) {
+        await fs.writeFile(
+          target,
+          fileName === "01_资料索引.md"
+            ? "# 资料索引\n\n## 资料索引\n\n| 来源 ID | 来源类型 | 标题 | 作者/机构 | 平台 | 发布日期 | 采集日期 | 链接或相对路径 | 可信度 | 创作用途 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+            : `# ${fileName}\n`,
+          "utf8"
+        );
+      }
+    }
+
+    const inResearchBucket = await importProjectReference(projectRoot, { source: switchDoc });
+    expect(inResearchBucket.importedCount).toBe(1);
+    expect(inResearchBucket.deduplicatedCount).toBe(0);
+    expect(inResearchBucket.items[0]?.deduplicated).toBe(false);
+    expect(inResearchBucket.items[0]?.storageBucket).toBe("research");
+    expect(inResearchBucket.items[0]?.record.sourceId).toBe("SRC-0001");
+    expect(inResearchBucket.items[0]?.record.title).toBe("跨桶考据");
+
+    // 5. P2-3 (c): Step 0 关闭分支下文档磁盘文件失联后重建，同样保留旧记录 createdAt/title/sourcePlatform/tags/usages/crops
+    const docRebuildProj = await seedProject("script");
+    const lostDoc = path.join(docRebuildProj.root, "lost-doc.md");
+    await fs.writeFile(lostDoc, "# 待重建参考文档\n", "utf8");
+    const docFirst = await importProjectReference(docRebuildProj.projectRoot, {
+      source: lostDoc,
+      title: "原文档标题",
+      sourcePlatform: "Wiki",
+      tags: ["历史", "考据"]
+    });
+    const docOrigCreated = docFirst.items[0]!.record.createdAt;
+    const docIdxPath = path.join(docRebuildProj.projectRoot, ".avw", "references.json");
+    const docIdx = (await fs.readJson(docIdxPath)) as { items: Array<Record<string, unknown>> };
+    docIdx.items[0]!.usages = [{ target: "scene-001" }];
+    docIdx.items[0]!.crops = [{ x: 1, y: 2, w: 3, h: 4 }];
+    await fs.writeJson(docIdxPath, docIdx, { spaces: 2 });
+    await fs.remove(path.join(docRebuildProj.projectRoot, docFirst.items[0]!.record.relativePath));
+
+    const docRebuilt = await importProjectReference(docRebuildProj.projectRoot, {
+      source: lostDoc,
+      sourceNote: "文档补传"
+    });
+    expect(docRebuilt.importedCount).toBe(1);
+    expect(docRebuilt.items[0]?.record.id).toBe(docFirst.items[0]!.record.id);
+    expect(docRebuilt.items[0]?.record.createdAt).toBe(docOrigCreated);
+    expect(docRebuilt.items[0]?.record.title).toBe("原文档标题");
+    expect(docRebuilt.items[0]?.record.sourcePlatform).toBe("Wiki");
+    expect(docRebuilt.items[0]?.record.tags).toEqual(["历史", "考据"]);
+    expect(docRebuilt.items[0]?.record.usages).toEqual([{ target: "scene-001" }]);
+    expect(docRebuilt.items[0]?.record.crops).toEqual([{ x: 1, y: 2, w: 3, h: 4 }]);
+    expect(docRebuilt.items[0]?.record.sourceNote).toBe("文档补传");
   });
 });

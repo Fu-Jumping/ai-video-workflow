@@ -10,6 +10,7 @@ import {
   importBatchMediaFiles,
   ingestMediaFiles,
   normalizeSafeIngestSourceUrl,
+  renderBatchImportSummary,
   renderMediaIngestSummary,
   validateExternalSourcePath
 } from "../src/lib/media-ingest.js";
@@ -537,5 +538,135 @@ describe("阶段二：media ingest 外部素材收编", () => {
       note: "CLI导入验证",
       sourceUrl: "https://example.com/kling/shot-1"
     });
+  });
+
+  test("P1-2 & P1-3 & P1-4 & P1-5 & P2-6 回归：软链祖先与目标阻断、多控制字符彻底清洗、视频 --approve --enable 不置 selected、Step 0 文档 dry-run 预览与视频汇总文案", async () => {
+    const { projectRoot, tempRoot } = await makeProject();
+
+    // 1. P1-2: 源路径祖先目录为符号链接/junction 时被拦截（包含普通目标与 --target reference）
+    const realSrcDir = path.join(tempRoot, "real-src-dir");
+    await fs.ensureDir(realSrcDir);
+    const realImg = await externalFile(realSrcDir, "ancestor-test.png", "ancestor-bytes");
+    const linkSrcDir = path.join(tempRoot, "link-src-dir");
+    await fs.symlink(realSrcDir, linkSrcDir, process.platform === "win32" ? "junction" : "dir");
+    const viaLinkImg = path.join(linkSrcDir, "ancestor-test.png");
+
+    await expect(validateExternalSourcePath(projectRoot, viaLinkImg, "file")).resolves.toBeNull();
+    await expect(
+      ingestMediaFiles({ projectRoot, targets: ["镜头-001/关键帧-01"], files: [viaLinkImg] })
+    ).rejects.toThrow(/符号链接/u);
+    await expect(
+      ingestMediaFiles({ projectRoot, targets: ["reference"], files: [viaLinkImg] })
+    ).rejects.toThrow(/符号链接/u);
+
+    // 2. P1-2: 目标归档路径为符号链接/junction 时在复制前拦截，且不向外部目标落盘
+    const outsideTrap = path.join(tempRoot, "outside-archive-trap");
+    await fs.ensureDir(outsideTrap);
+    const shotKeyframeDir = path.join(projectRoot, "04_关键帧生成", "场-001", "镜头组-001");
+    await fs.ensureDir(shotKeyframeDir);
+    await fs.symlink(outsideTrap, path.join(shotKeyframeDir, "镜头-001"), process.platform === "win32" ? "junction" : "dir");
+    await expect(
+      ingestMediaFiles({ projectRoot, targets: ["镜头-001/关键帧-01"], files: [realImg] })
+    ).rejects.toThrow(/符号链接/u);
+    expect(await fs.readdir(outsideTrap)).toEqual([]);
+    // 移除陷阱软链，恢复正常目录以便后续校验
+    await fs.remove(path.join(shotKeyframeDir, "镜头-001"));
+
+    // 3. P1-3: 多控制字符在 platform / model / note 中被全部清除（无残留）
+    const cleanImg = await externalFile(tempRoot, "ctrl-clean.png", "ctrl-clean-bytes");
+    await ingestMediaFiles({
+      projectRoot,
+      targets: ["镜头-001/关键帧-01"],
+      files: [cleanImg],
+      platform: "Mid\u0000jour\u0007ney\u001b\u007f",
+      model: "v\u00018.\u00022\u007f",
+      note: "第\u0000一\u0007轮\u001b备注\u007f"
+    });
+    const recCtrl = await readMediaRecord(projectRoot, keyframeIdentity);
+    expect(recCtrl?.candidates[0]?.platform).toBe("Midjourney");
+    expect(recCtrl?.candidates[0]?.model).toBe("v8.2");
+    expect(recCtrl?.candidates[0]?.note).toContain("第一轮备注");
+    expect(/[\u0000-\u001f\u007f]/u.test(recCtrl?.candidates[0]?.platform ?? "")).toBe(false);
+    expect(/[\u0000-\u001f\u007f]/u.test(recCtrl?.candidates[0]?.model ?? "")).toBe(false);
+    expect(/[\u0000-\u001f\u007f]/u.test(recCtrl?.candidates[0]?.note ?? "")).toBe(false);
+
+    // 4. P1-5: 扩展 URL 拦截（内嵌凭据、credit_token、session_id、x-amz-credential、hash token）
+    const credUrl = ["https://", "user", ":", "pass", "@example.com/a.png"].join("");
+    expect(() => normalizeSafeIngestSourceUrl(credUrl)).toThrow(/内嵌账号或密码/u);
+    expect(() => normalizeSafeIngestSourceUrl("https://cdn.example.com/a.png?credit_token=ct1")).toThrow(/敏感签名或令牌/u);
+    expect(() => normalizeSafeIngestSourceUrl("https://cdn.example.com/a.png?session_id=sid1")).toThrow(/敏感签名或令牌/u);
+    expect(() => normalizeSafeIngestSourceUrl("https://cdn.example.com/a.png?x-amz-credential=ak")).toThrow(/敏感签名或令牌/u);
+    expect(() => normalizeSafeIngestSourceUrl("https://cdn.example.com/a.png#access_token=ht")).toThrow(/敏感签名或令牌/u);
+
+    // 5. P1-4 & P2-6: import-batch --approve --enable 命中视频时不出现 selected:true 而 currentSelection 为空的矛盾，且汇总文案兼容视频
+    const batchDir = path.join(tempRoot, "batch-video-enable");
+    await fs.ensureDir(batchDir);
+    await externalFile(batchDir, "角色_小川_三视图.png", "xiaochuan-img");
+    await externalFile(batchDir, "镜头-001_实拍.mp4", "shot-001-vid-bytes");
+    await fs.writeFile(path.join(batchDir, "readme.txt"), "skip me\n", "utf8");
+
+    const batchRes = await importBatchMediaFiles({
+      projectRoot,
+      sourceDir: batchDir,
+      approve: true,
+      enable: true
+    });
+    const charRec = await readMediaRecord(projectRoot, {
+      category: "character",
+      objectId: "小川",
+      purpose: "三视图"
+    });
+    expect(charRec?.candidates[0]?.reviewStatus).toBe("accepted");
+    expect(charRec?.candidates[0]?.selected).toBe(true);
+    expect(charRec?.active_variants?.[0]?.enabled).toBe(true);
+
+    const vidRec = await readMediaRecord(projectRoot, {
+      category: "video",
+      objectId: "镜头-001",
+      purpose: "视频"
+    });
+    expect(vidRec?.candidates[0]?.reviewStatus).toBe("accepted");
+    expect(vidRec?.candidates[0]?.selected).toBe(false);
+    expect(vidRec?.currentSelection).toBeUndefined();
+    expect(vidRec?.active_variants).toBeUndefined();
+
+    expect(batchRes.reportMarkdown).toContain("- 入库文件数：2");
+    expect(batchRes.reportMarkdown).toContain("- 跳过不支持文件：1");
+    expect(renderBatchImportSummary(batchRes)).toContain("已跳过不支持文件：1 个");
+
+    // 6. P2-6: --target reference --dry-run 按项目 Step 0 配置准确预览文档归档桶
+    const sampleDoc = path.join(tempRoot, "brief-preview.md");
+    await fs.writeFile(sampleDoc, "# 调研文档预览\n", "utf8");
+
+    // makeProject() 默认开启 Step 0（research_step.enabled: true）
+    const dryResearch = await ingestMediaFiles({
+      projectRoot,
+      targets: ["reference"],
+      files: [sampleDoc],
+      dryRun: true
+    });
+    expect(dryResearch.references?.[0]?.storageBucket).toBe("research");
+    expect(dryResearch.references?.[0]?.record.relativePath).toBe("00_前期研究/_资料库/SRC-0001/raw/brief-preview.md");
+
+    // Step 0 关闭项目则预览 docs 桶
+    const scriptParent = await fs.mkdtemp(path.join(os.tmpdir(), "avw-media-script-dry-"));
+    tempRoots.push(scriptParent);
+    const scriptProj = await createProject({
+      targetRoot: scriptParent,
+      projectName: "script-only",
+      pack: "official-ai-video",
+      ide: "codex",
+      imagePlatform: "openai",
+      videoPlatform: "seedance",
+      startFrom: "script"
+    });
+    const dryDocs = await ingestMediaFiles({
+      projectRoot: scriptProj,
+      targets: ["reference"],
+      files: [sampleDoc],
+      dryRun: true
+    });
+    expect(dryDocs.references?.[0]?.storageBucket).toBe("docs");
+    expect(dryDocs.references?.[0]?.record.relativePath).toBe("assets/library/docs/DOC-0001/raw/brief-preview.md");
   });
 });

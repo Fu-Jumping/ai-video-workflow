@@ -24,7 +24,7 @@ import { withProjectWriteLock } from "../project/project-write-lock.js";
 import { adoptReferenceAsSetting, type SettingMediaKind } from "../project/setting-media.js";
 import { detectImageContainer } from "./dedupe.js";
 import { bindReferenceUsage, isSafeProjectFilePresent, readReferencesIndex, toReferenceViewItem } from "./library.js";
-import type { ReferenceViewItem } from "./types.js";
+import { isDocumentReferenceRecord, type ReferenceViewItem } from "./types.js";
 
 export type AssignReferenceInput =
   | {
@@ -78,6 +78,13 @@ export async function assignReferenceToTarget(
   const refItem = index.items.find((entry) => entry.id === input.referenceId);
   if (refItem === undefined) {
     return { ok: false, code: "reference-not-found", message: `未找到参考图：${input.referenceId}` };
+  }
+  if (isDocumentReferenceRecord(refItem)) {
+    return {
+      ok: false,
+      code: "assign-unsupported-media",
+      message: "参考文档不支持直接指派为定妆、关键帧或镜头视觉参考。",
+    };
   }
 
   let sourceRelPath = refItem.relativePath;

@@ -220,17 +220,21 @@ const FORBIDDEN_HANDOFF_DIR_PREFIXES = [
 
 const FORBIDDEN_HANDOFF_ROOT_FILES = [
   "gemini.md",
+  "soul.md",
+  "user.md",
   ".windsurfrules",
   ".clinerules",
 ] as const;
 
 function isForbiddenHandoffRelPath(relPosix: string): boolean {
-  const lower = relPosix.replace(/\\/gu, "/").toLowerCase();
-  if ((FORBIDDEN_HANDOFF_ROOT_FILES as readonly string[]).includes(lower)) {
+  const normalized = relPosix.replace(/\\/gu, "/").toLowerCase();
+  const strippedRoot = normalized.replace(/\.+$/u, "");
+  if ((FORBIDDEN_HANDOFF_ROOT_FILES as readonly string[]).includes(strippedRoot)) {
     return true;
   }
+  const firstSegment = (normalized.split("/")[0] ?? "").replace(/\.+$/u, "");
   return FORBIDDEN_HANDOFF_DIR_PREFIXES.some(
-    (prefix) => lower === prefix || lower.startsWith(`${prefix}/`),
+    (prefix) => firstSegment === prefix,
   );
 }
 
@@ -642,6 +646,13 @@ function renderOpenCodeCliCommand(
   return tokens.join(" ");
 }
 
+function withWindowsPowerShellHint(baseHint: string, platform: NodeJS.Platform, hasCliCommand: boolean): string {
+  if (platform === "win32" && hasCliCommand) {
+    return `${baseHint}；终端命令请在 PowerShell 中执行`;
+  }
+  return baseHint;
+}
+
 function buildVariantForClient(
   client: CollabClientId,
   mode: CollabMcpMode,
@@ -666,7 +677,7 @@ function buildVariantForClient(
         available,
         format: "json",
         label: modeLabel,
-        configPathHint: ".mcp.json（项目根目录）",
+        configPathHint: withWindowsPowerShellHint(".mcp.json（项目根目录）", platform, true),
         snippet: renderMcpJsonSnippet({ ...spec, includeType: true }),
         cliCommand: renderClaudeCliCommand(spec, platform),
       };
@@ -676,7 +687,7 @@ function buildVariantForClient(
         available,
         format: "toml",
         label: modeLabel,
-        configPathHint: "~/.codex/config.toml",
+        configPathHint: withWindowsPowerShellHint("~/.codex/config.toml", platform, true),
         snippet: renderCodexTomlSnippet(spec),
         cliCommand: renderCodexCliCommand(spec, platform),
       };
@@ -722,7 +733,7 @@ function buildVariantForClient(
         available,
         format: "json",
         label: modeLabel,
-        configPathHint: ".gemini/settings.json（项目内）或 ~/.gemini/settings.json（全局）",
+        configPathHint: withWindowsPowerShellHint(".gemini/settings.json（项目内）或 ~/.gemini/settings.json（全局）", platform, true),
         snippet: renderMcpJsonSnippet(spec),
         cliCommand: renderGeminiCliCommand(spec, platform),
       };
@@ -737,14 +748,19 @@ function buildVariantForClient(
       };
     case "opencode": {
       const hasEnv = Boolean(spec.env && Object.keys(spec.env).length > 0);
+      const hasCli = mode === "global-cli" && !hasEnv;
       return {
         mode,
         available,
         format: "json",
         label: modeLabel,
-        configPathHint: "opencode.json（项目根目录）或 ~/.config/opencode/opencode.json（全局）",
+        configPathHint: withWindowsPowerShellHint(
+          "opencode.json（项目根目录）或 ~/.config/opencode/opencode.json（全局）",
+          platform,
+          hasCli,
+        ),
         snippet: renderOpenCodeMcpJsonSnippet(spec),
-        ...(mode === "global-cli" && !hasEnv ? { cliCommand: renderOpenCodeCliCommand(spec, platform) } : {}),
+        ...(hasCli ? { cliCommand: renderOpenCodeCliCommand(spec, platform) } : {}),
       };
     }
     case "cherry-studio":

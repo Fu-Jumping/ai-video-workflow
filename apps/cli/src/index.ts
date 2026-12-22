@@ -860,23 +860,19 @@ research
     const projectRoot = path.resolve(options.project);
     const dryRun = options.dryRun === true;
     const tags = normalizeReferenceTags(options.tags);
-    const runIngest = () =>
-      ingestResearchSource({
-        projectRoot,
-        source: options.source,
-        platform,
-        runtime,
-        withComments: options.withComments === true,
-        commentLimit,
-        dryRun,
-        ...(options.title ? { title: options.title } : {}),
-        ...(options.note ? { note: options.note } : {}),
-        ...(options.url ? { url: options.url } : {}),
-        ...(tags ? { tags } : {})
-      });
-    const result = dryRun
-      ? await runIngest()
-      : await withProjectFileLock(projectRoot, "project-write", runIngest);
+    const result = await ingestResearchSource({
+      projectRoot,
+      source: options.source,
+      platform,
+      runtime,
+      withComments: options.withComments === true,
+      commentLimit,
+      dryRun,
+      ...(options.title ? { title: options.title } : {}),
+      ...(options.note ? { note: options.note } : {}),
+      ...(options.url ? { url: options.url } : {}),
+      ...(tags ? { tags } : {})
+    });
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
       return;
@@ -894,14 +890,10 @@ research
     const jsonMode = isJsonEnabled(command);
     const projectRoot = path.resolve(options.project);
     const dryRun = options.dryRun === true;
-    const runInbox = () =>
-      ingestResearchInbox({
-        projectRoot,
-        dryRun
-      });
-    const result = dryRun
-      ? await runInbox()
-      : await withProjectFileLock(projectRoot, "project-write", runInbox);
+    const result = await ingestResearchInbox({
+      projectRoot,
+      dryRun
+    });
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
       return;
@@ -1186,7 +1178,7 @@ mediaCommand
   .requiredOption("--project <path>")
   .option("--category <category>", "auto, character, scene, prop, style, or transition", "auto")
   .option("--approve", "将入库候选标为已审可用（accepted）", false)
-  .option("--enable", "将入库候选写入多视角启用清单 active_variants[]（selected: true）", false)
+  .option("--enable", "将图片入库候选写入多视角启用清单 active_variants[]（搭配 --approve 时标记 selected: true；镜头视频沿用单选，不经此开关自动选用）", false)
   .option("--platform <text>", "外部生成平台（如 Midjourney / 即梦 / 可灵等）")
   .option("--model <text>", "外部生成模型名称")
   .option("--note <text>", "写入候选与批次记录的来源备注")

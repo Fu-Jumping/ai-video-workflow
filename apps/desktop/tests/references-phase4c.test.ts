@@ -2,11 +2,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { importProjectReference, readReferencesIndexReadOnly } from "ai-video-workflow/lib/references-library";
+import { detectUnpushedChanges, initReviewBaseline } from "ai-video-workflow/lib/review-queue";
 
 import { createRequestHandler } from "../src/service/main.js";
 import { createProjectSession } from "../src/service/project/session.js";
+import { importReferenceAsset, readReferenceImageDataUrl } from "../src/service/references/library.js";
 import { buildValidMockPngBuffer } from "../src/service/tasks/mock-platform.js";
 import { createHealthCheckFixture, type HealthCheckFixture } from "./helpers/project-fixture.js";
 
@@ -209,5 +211,216 @@ describe("方向 4 切片 2（模块 4C）：桌面参考库端点扩展与跨�
     const res = await roSrv.request("POST", "/api/project/references/import-doc", { filePaths: [docPath] });
     expect(res.body.ok).toBe(false);
     expect(res.body.error.code).toBe("write-mode-readonly");
+  });
+
+  it("P1-1：参考库 3 接口统一拦截带签名/令牌/凭据的 sourceUrl，并输出规范化 URL 与支持空串清零", async () => {
+    const extRoot = await mkdtemp(path.join(tmpdir(), "avw-p4c-url-"));
+    tempDirs.push(extRoot);
+    const docPath = path.join(extRoot, "url-doc.md");
+    await writeFile(docPath, "# 参考文档\n\n正文。\n", "utf8");
+
+    const h = await startFixtureServer({ disableResearch: true });
+    const pngBase64 = buildValidMockPngBuffer(10, 10, [30, 90, 180, 255]).toString("base64");
+
+    const forbiddenUrls = [
+      "https://example.invalid/pic.png?token=secret123",
+      "https://example.invalid/pic.png?X-Amz-Signature=deadbeef",
+      "https://example.invalid/pic.png#access_token=topsecret",
+      "https://user:pass@example.invalid/pic.png",
+      "javascript:alert(1)",
+    ];
+
+    // 先导入一张合法图片用于测试 :id/meta
+    const baseImg = await h.request("POST", "/api/project/references/import", {
+      bytesBase64: pngBase64,
+      fileName: "safe.png",
+      sourceUrl: "https://example.invalid",
+    });
+    expect(baseImg.status).toBe(200);
+    expect(baseImg.body.ok).toBe(true);
+    // 规范化 parsed.toString() 输出末尾斜杠
+    expect(baseImg.body.data.item.sourceUrl).toBe("https://example.invalid/");
+    const refId = baseImg.body.data.item.id as string;
+
+    for (const badUrl of forbiddenUrls) {
+      const rImport = await h.request("POST", "/api/project/references/import", {
+        bytesBase64: buildValidMockPngBuffer(10, 10, [35, 90, 180, 255]).toString("base64"),
+        fileName: "bad.png",
+        sourceUrl: badUrl,
+      });
+      expect(rImport.status, `import should return 400 for ${badUrl}`).toBe(400);
+      expect(rImport.body.ok).toBe(false);
+      expect(rImport.body.error.code).toBe("invalid-source-url");
+
+      const rImportDoc = await h.request("POST", "/api/project/references/import-doc", {
+        filePaths: [docPath],
+        sourceUrl: badUrl,
+      });
+      expect(rImportDoc.status, `import-doc should return 400 for ${badUrl}`).toBe(400);
+      expect(rImportDoc.body.ok).toBe(false);
+      expect(rImportDoc.body.error.code).toBe("invalid-source-url");
+
+      const rMeta = await h.request("POST", `/api/project/references/${encodeURIComponent(refId)}/meta`, {
+        sourceUrl: badUrl,
+      });
+      expect(rMeta.status, `meta should return 400 for ${badUrl}`).toBe(400);
+      expect(rMeta.body.ok).toBe(false);
+      expect(rMeta.body.error.code).toBe("invalid-source-url");
+    }
+
+    // 空串可清零已有 sourceUrl
+    const cleared = await h.request("POST", `/api/project/references/${encodeURIComponent(refId)}/meta`, {
+      sourceUrl: "   ",
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.ok).toBe(true);
+    expect(cleared.body.data.sourceUrl).toBeUndefined();
+  });
+
+  it("P1-2：Step 0 开启项目执行 import-doc 后同步推进审阅基线并刷新项目快照，不产生未推送外部改动", async () => {
+    const extRoot = await mkdtemp(path.join(tmpdir(), "avw-p4c-baseline-"));
+    tempDirs.push(extRoot);
+    const docPath = path.join(extRoot, "history-note.md");
+    await writeFile(docPath, "# 历史考据\n\n建筑瓦片细节。\n", "utf8");
+
+    const h = await startFixtureServer({ disableResearch: false });
+    await initReviewBaseline(h.fixture.projectRoot, { force: true });
+    const beforeUnpushed = await detectUnpushedChanges(h.fixture.projectRoot, { includeChecks: false });
+    expect(beforeUnpushed?.files ?? []).toEqual([]);
+
+    const refreshSpy = vi.spyOn(h.session, "refreshProject");
+    const imported = await h.request("POST", "/api/project/references/import-doc", {
+      filePaths: [docPath],
+      title: "瓦片考据",
+    });
+    expect(imported.status).toBe(200);
+    expect(imported.body.ok).toBe(true);
+    expect(imported.body.data.imported).toBe(1);
+    expect(imported.body.data.items[0]?.storageBucket).toBe("research");
+    expect(imported.body.data.items[0]?.sourceId).toBe("SRC-0001");
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+
+    // 审阅基线已同步推进：00_前期研究/01_资料索引.md 与 source-card.md 不得被误报为未推送外部改动
+    const afterUnpushed = await detectUnpushedChanges(h.fixture.projectRoot, { includeChecks: false });
+    expect(afterUnpushed?.files ?? []).toEqual([]);
+  });
+
+  it("P1-3 + P2-6：document 禁止 assign 与 data-url 读盘；meta 忽略视觉专属字段；缺 kind/mediaKind 识别文档；import 按 id 回查", async () => {
+    const extRoot = await mkdtemp(path.join(tmpdir(), "avw-p4c-doc-guard-"));
+    tempDirs.push(extRoot);
+    const docPath = path.join(extRoot, "script-ref.md");
+    await writeFile(docPath, "# 参考脚本\n\n分场大纲。\n", "utf8");
+
+    const h = await startFixtureServer({ disableResearch: true });
+    const importedDoc = await h.request("POST", "/api/project/references/import-doc", {
+      filePaths: [docPath],
+      title: "参考脚本",
+    });
+    expect(importedDoc.status).toBe(200);
+    expect(importedDoc.body.ok).toBe(true);
+    const docId = importedDoc.body.data.items[0]?.id as string;
+    expect(docId).toBeTruthy();
+
+    // P1-3: assign 拒绝 document 条目（setting / keyframe / shot 均返回 400 + assign-unsupported-media）
+    for (const payload of [
+      { referenceId: docId, targetType: "setting", kind: "foundation", stableId: "chr-001" },
+      { referenceId: docId, targetType: "keyframe", shotId: "shot-001" },
+      { referenceId: docId, targetType: "shot", targetId: "shot-001" },
+    ]) {
+      const assignRes = await h.request("POST", "/api/project/references/assign", payload);
+      expect(assignRes.status).toBe(400);
+      expect(assignRes.body.ok).toBe(false);
+      expect(assignRes.body.error.code).toBe("assign-unsupported-media");
+    }
+
+    // P1-3: readReferenceImageDataUrl 对 document 提前拒绝（不读盘）
+    const dataUrlHttp = await h.request("GET", `/api/project/references/${encodeURIComponent(docId)}/data-url`);
+    expect(dataUrlHttp.body.ok).toBe(false);
+    expect(dataUrlHttp.body.error.code).toBe("invalid-media-format");
+    const dataUrlDirect = await readReferenceImageDataUrl(h.fixture.projectRoot, docId);
+    expect(dataUrlDirect.ok).toBe(false);
+    if (!dataUrlDirect.ok) {
+      expect(dataUrlDirect.code).toBe("invalid-media-format");
+    }
+
+    // P2-6a: updateReferenceMetadata 对 document 忽略视觉专属字段，仅保存通用来源字段
+    const metaDoc = await h.request("POST", `/api/project/references/${encodeURIComponent(docId)}/meta`, {
+      title: "更新后的参考脚本",
+      sourceNote: "场次结构参考",
+      intent: "character",
+      characterSubtype: "face_only",
+      strength: "strict",
+      realisticFaceNotice: true,
+    });
+    expect(metaDoc.status).toBe(200);
+    expect(metaDoc.body.ok).toBe(true);
+    expect(metaDoc.body.data.title).toBe("更新后的参考脚本");
+    expect(metaDoc.body.data.intent).toBeUndefined();
+    expect(metaDoc.body.data.characterSubtype).toBeUndefined();
+    expect(metaDoc.body.data.strength).toBeUndefined();
+    expect(metaDoc.body.data.realisticFaceNotice).toBeUndefined();
+
+    // P2-6b + P2-6c: 构造缺 kind/mediaKind 的老文档记录 + 同 sha256 排在前面的文档占位记录
+    const pngBuf = buildValidMockPngBuffer(8, 8, [90, 140, 210, 255]);
+    const { createHash } = await import("node:crypto");
+    const pngSha = createHash("sha256").update(pngBuf).digest("hex");
+    const indexPath = path.join(h.fixture.projectRoot, ".avw", "references.json");
+    const rawIndex = JSON.parse(await readFile(indexPath, "utf8")) as {
+      version: number;
+      schemaVersion?: number;
+      items: Array<Record<string, unknown>>;
+      updatedAt: string;
+    };
+    rawIndex.items.unshift(
+      {
+        id: "ref_legacy_doc_ext",
+        fileName: "legacy-notes.md",
+        relativePath: "assets/library/docs/DOC-0099/raw/legacy-notes.md",
+        sha256: "1".repeat(64),
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      },
+      {
+        id: "ref_legacy_doc_mime",
+        fileName: "legacy-blob",
+        relativePath: "assets/library/docs/DOC-0098/raw/legacy-blob",
+        mimeType: "application/pdf",
+        sha256: "2".repeat(64),
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      },
+      {
+        id: "ref_doc_same_sha",
+        fileName: "same-sha.pdf",
+        relativePath: "assets/library/docs/DOC-0097/raw/same-sha.pdf",
+        kind: "document",
+        mediaKind: "document",
+        mime: "application/pdf",
+        sha256: pngSha,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      },
+    );
+    await writeFile(indexPath, JSON.stringify(rawIndex, null, 2), "utf8");
+
+    // 缺失 kind/mediaKind 的老记录按扩展名或非图非视频 MIME 识别归入 documents，不混入 visual items
+    const listed = await h.request("GET", "/api/project/references?filter=all");
+    expect(listed.body.ok).toBe(true);
+    const docIds = (listed.body.data.documents as Array<{ id: string }>).map((d) => d.id);
+    expect(docIds).toContain("ref_legacy_doc_ext");
+    expect(docIds).toContain("ref_legacy_doc_mime");
+    expect((listed.body.data.items as Array<{ id: string }>).some((it) => it.id.startsWith("ref_legacy_doc_"))).toBe(false);
+
+    // importReferenceAsset 写入与文档条目同 sha256 的 PNG 时，按 id 回查必须返回新 image 记录而非排在前面的文档条目
+    const importedImg = await importReferenceAsset(h.fixture.projectRoot, {
+      bytesBase64: pngBuf.toString("base64"),
+      fileName: "distinct-image.png",
+    });
+    expect(importedImg.ok).toBe(true);
+    if (importedImg.ok) {
+      expect(importedImg.item.id).not.toBe("ref_doc_same_sha");
+      expect(importedImg.item.mediaKind).toBe("image");
+      expect(importedImg.item.kind).toBe("image");
+    }
   });
 });

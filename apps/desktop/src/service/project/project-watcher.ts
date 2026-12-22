@@ -116,6 +116,7 @@ export function classifyProjectWatchedRelPath(
   if (
     lowerFileName.endsWith(".tmp") ||
     lowerFileName.includes(".tmp.") ||
+    lowerFileName.endsWith(".bak") ||
     IGNORED_TOP_LEVEL_DIRS_LOWER.has(lowerTop) ||
     lowerSegments.some((seg) => IGNORED_ANY_SEGMENT_DIRS_LOWER.has(seg)) ||
     top === "导出"
