@@ -21,7 +21,6 @@ import {
 } from "../persist/proposal-store.js";
 import { canonicalMediaObjectId } from "ai-video-workflow/lib/media-records";
 import { atomicWriteFile } from "./atomic-write.js";
-import { clearOnceExternalRefs } from "./external-refs.js";
 import { acquireProjectLock, type ProjectLockHandle } from "./project-lock.js";
 import {
   createProjectWatcher,
@@ -810,7 +809,6 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
 
       const nextRoot = opened.snapshot.projectRoot;
       const normalize = (value: string) => (process.platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value));
-      const previousRoot = dataSource?.snapshot.projectRoot ?? null;
       const sameLockedProject =
         projectLock !== null &&
         dataSource !== null &&
@@ -838,9 +836,6 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
 
       if (!sameLockedProject) {
         stopProjectWatcher();
-        if (previousRoot !== null) {
-          clearOnceExternalRefs(previousRoot);
-        }
         const oldTasks = tasks;
         tasks = null;
         await oldTasks?.close().catch(() => undefined);
@@ -932,10 +927,6 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
       return runLifecycle(async () => {
         sessionClosed = true;
         stopProjectWatcher();
-        const previousRoot = dataSource?.snapshot.projectRoot ?? null;
-        if (previousRoot !== null) {
-          clearOnceExternalRefs(previousRoot);
-        }
         const activeTasks = tasks;
         tasks = null;
         await activeTasks?.close().catch(() => undefined);

@@ -2,14 +2,13 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createProject } from "ai-video-workflow/lib/init";
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { redactSecrets } from "../src/service/log/secret-redactor.js";
-import { authorizeExternalRef, listExternalRefs } from "../src/service/project/external-refs.js";
 import { openProject, ProjectOpenError } from "../src/service/project/open-project.js";
 import {
   buildSequenceTableView,
@@ -38,12 +37,6 @@ afterEach(async () => {
 
 async function makeTempDir(prefix: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
-}
-
-async function makeNonSystemExternalDir(prefix: string): Promise<string> {
-  const dir = await mkdtemp(path.join(homedir(), prefix));
   tempDirs.push(dir);
   return dir;
 }
@@ -176,38 +169,27 @@ describe("F-P1-42 · document-content 与 settings/propose 符号链接任意文
   });
 });
 
-describe("F-P1-46 · readonly 保护模式拦截 external-refs 写端点", () => {
-  it("readonly 下 POST external-refs / relink / remove 返回 write-mode-readonly 且不落盘", async () => {
+describe("F-P1-46 · 已退役 external-refs 端点不再暴露且不落盘", () => {
+  it("GET/POST external-refs / relink / remove 均返回 404/405 且不创建 external-refs.json", async () => {
     const fx = await createHealthCheckFixture("v6-r2a-readonly");
     fixtures.push(fx);
-    const extDir = await makeNonSystemExternalDir(".avw-r2a-ext-");
-    const extFile = path.join(extDir, "note.md");
-    await writeFile(extFile, "# 外部参考\n", "utf8");
 
     const { api } = await startServer({ writeMode: "readonly" });
     expect((await api("POST", "/api/project/open", { path: fx.projectRoot })).json.ok).toBe(true);
 
-    const addRes = await api("POST", "/api/project/external-refs", { path: extFile, grant: "persistent", source: "settings" });
-    expect(addRes.json.ok).toBe(false);
-    expect(addRes.json.error?.code).toBe("write-mode-readonly");
+    const addRes = await api("POST", "/api/project/external-refs", { path: "note.md", grant: "persistent", source: "settings" });
+    expect([404, 405]).toContain(addRes.status);
 
-    const onceRes = await api("POST", "/api/project/external-refs", { path: extFile, grant: "once", source: "chat-confirm" });
-    expect(onceRes.json.ok).toBe(false);
-    expect(onceRes.json.error?.code).toBe("write-mode-readonly");
-
-    const relinkRes = await api("POST", "/api/project/external-refs/relink", { id: "ext-1", newPath: extFile });
-    expect(relinkRes.json.ok).toBe(false);
-    expect(relinkRes.json.error?.code).toBe("write-mode-readonly");
+    const relinkRes = await api("POST", "/api/project/external-refs/relink", { id: "ext-1", newPath: "note.md" });
+    expect([404, 405]).toContain(relinkRes.status);
 
     const removeRes = await api("POST", "/api/project/external-refs/remove", { id: "ext-1" });
-    expect(removeRes.json.ok).toBe(false);
-    expect(removeRes.json.error?.code).toBe("write-mode-readonly");
-
-    expect(existsSync(path.join(fx.projectRoot, ".avw", "external-refs.json"))).toBe(false);
+    expect([404, 405]).toContain(removeRes.status);
 
     const listRes = await api("GET", "/api/project/external-refs");
-    expect(listRes.status).toBe(200);
-    expect(listRes.json.ok).toBe(true);
+    expect([404, 405]).toContain(listRes.status);
+
+    expect(existsSync(path.join(fx.projectRoot, ".avw", "external-refs.json"))).toBe(false);
   });
 });
 
@@ -314,34 +296,13 @@ describe("F-P1-51 · 持久化损坏备份（.corrupt-*.bak）与防静默覆盖
     expect(await readFile(path.join(fx.projectRoot, ".avw", bak!), "utf8")).toBe("{ broken-sequence-json");
   });
 
-  it("external-refs.json 与 edl-checklist.json 损坏时读不写盘，首次写入前原子备份", async () => {
+  it("edl-checklist.json 损坏时读不写盘，首次写入前原子备份", async () => {
     const fx = await createHealthCheckFixture("v6-r2a-corrupt-bak");
     fixtures.push(fx);
     const avwDir = path.join(fx.projectRoot, ".avw");
     await mkdir(avwDir, { recursive: true });
-    const extRefsPath = path.join(avwDir, "external-refs.json");
     const edlPath = path.join(avwDir, "edl-checklist.json");
-    await writeFile(extRefsPath, "{ broken-ext-refs", "utf8");
     await writeFile(edlPath, "{ broken-edl", "utf8");
-
-    // 读操作不得创建备份或写盘
-    expect(await listExternalRefs(fx.projectRoot)).toEqual([]);
-    expect((await readdir(avwDir)).some((n) => n.includes(".corrupt-"))).toBe(false);
-
-    const extTargetDir = await makeNonSystemExternalDir(".avw-r2a-ext-target-");
-    const extFile = path.join(extTargetDir, "ref.md");
-    await writeFile(extFile, "# ref\n", "utf8");
-
-    await authorizeExternalRef({
-      projectRoot: fx.projectRoot,
-      targetPath: extFile,
-      grant: "persistent",
-      source: "settings",
-    });
-    const afterExt = await readdir(avwDir);
-    const extBak = afterExt.find((n) => n.startsWith("external-refs.json.corrupt-") && n.endsWith(".bak"));
-    expect(extBak).toBeDefined();
-    expect(await readFile(path.join(avwDir, extBak!), "utf8")).toBe("{ broken-ext-refs");
 
     const { api } = await startServer({ writeMode: "direct" });
     expect((await api("POST", "/api/project/open", { path: fx.projectRoot })).json.ok).toBe(true);
@@ -385,7 +346,7 @@ describe("F-P1-52 · 并发写锁与设置读写竞态保护", () => {
     expect(redactSecrets(`leak ${newToken}`)).not.toContain(newToken);
   });
 
-  it("authorizeExternalRef 与 PUT /api/project/generation-config 并发不丢更新", async () => {
+  it("PUT /api/project/generation-config 与 PUT /api/project/config 并发不丢更新", async () => {
     const fx = await createHealthCheckFixture("v6-r2a-lock");
     fixtures.push(fx);
     const charADir = path.join(fx.projectRoot, "02_世界设定", "角色", "甲");
@@ -414,25 +375,6 @@ describe("F-P1-52 · 并发写锁与设置读写竞态保护", () => {
       ].join("\n"),
       "utf8",
     );
-
-    const extDir = await makeNonSystemExternalDir(".avw-r2a-concurrent-refs-");
-    const extFiles = ["a.md", "b.md", "c.md"].map((name) => path.join(extDir, name));
-    for (const file of extFiles) {
-      await writeFile(file, `# ${path.basename(file)}\n`, "utf8");
-    }
-
-    await Promise.all(
-      extFiles.map((file) =>
-        authorizeExternalRef({
-          projectRoot: fx.projectRoot,
-          targetPath: file,
-          grant: "persistent",
-          source: "settings",
-        }),
-      ),
-    );
-    const refs = await listExternalRefs(fx.projectRoot);
-    expect(refs).toHaveLength(3);
 
     const { api } = await startServer({ writeMode: "direct" });
     expect((await api("POST", "/api/project/open", { path: fx.projectRoot })).json.ok).toBe(true);

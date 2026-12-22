@@ -1,4 +1,4 @@
-// V6 应用设置弹窗：「模式与外观」「外部参考」「生成扩展」「关于与诊断」四项，不依赖打开项目即可读写本机偏好。
+// V6 应用设置弹窗：「通用」「生成扩展」「关于与诊断」三项，不依赖打开项目即可读写本机偏好。
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   CheckCircle2,
@@ -29,7 +29,6 @@ import { ExternalLinkConfirmDialog } from "../components/ui/external-link-confir
 import { ApiError, desktopClient } from "../lib/api-client.js";
 import { getDesktopBridge } from "../lib/desktop.js";
 import { errorGuidance } from "../lib/error-guidance.js";
-import { externalRefsClient, type ExternalRefView } from "../lib/external-refs-client.js";
 import {
   bindDreaminaCanvas,
   cancelDreaminaAuth,
@@ -64,10 +63,9 @@ import type {
 } from "../lib/types.js";
 
 /** 主侧栏分类：每一项对应右侧的一块内容，并各配一枚图标。 */
-type TabId = "general" | "extrefs" | "generation" | "diagnostics";
+type TabId = "general" | "generation" | "diagnostics";
 const TABS: ReadonlyArray<{ id: TabId; label: string; icon: LucideIcon }> = [
   { id: "general", label: "通用", icon: PenLine },
-  { id: "extrefs", label: "外部参考", icon: FolderOpen },
   { id: "generation", label: "生成扩展", icon: Sparkles },
   { id: "diagnostics", label: "关于与诊断", icon: ShieldAlert },
 ];
@@ -1118,247 +1116,6 @@ function GenerationExtensionSettingsPane({
   );
 }
 
-/** 设置页「外部只读参考清单」管理区（查看/添加/缺失重连/移除，只读绝不写回原盘）。 */
-export function ExternalRefsSettingsPane({ projectKey }: { projectKey: string | null }) {
-  const [refs, setRefs] = useState<ExternalRefView[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [addBusy, setAddBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const mountedRef = useRef(true);
-  const projectKeyRef = useRef(projectKey);
-  projectKeyRef.current = projectKey;
-  const prevProjectKeyRef = useRef(projectKey);
-  const addBusyRef = useRef(false);
-  const refActionBusyRef = useRef<string | null>(null);
-  const loadSeqRef = useRef(0);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (prevProjectKeyRef.current === projectKey) return;
-    prevProjectKeyRef.current = projectKey;
-    loadSeqRef.current += 1;
-    addBusyRef.current = false;
-    refActionBusyRef.current = null;
-    setAddBusy(false);
-    setBusyId(null);
-    setRefs([]);
-    setError(null);
-    setLoading(Boolean(projectKey));
-  }, [projectKey]);
-
-  const loadRefs = useCallback(async (options?: { preserveError?: boolean }) => {
-    const seq = ++loadSeqRef.current;
-    const startedKey = projectKeyRef.current;
-    if (!startedKey) {
-      if (mountedRef.current) {
-        setRefs([]);
-        setLoading(false);
-      }
-      return;
-    }
-    setLoading(true);
-    if (!options?.preserveError) setError(null);
-    try {
-      const res = await externalRefsClient.listExternalRefs();
-      if (!mountedRef.current || seq !== loadSeqRef.current || projectKeyRef.current !== startedKey) return;
-      setRefs(res.refs);
-    } catch (err) {
-      if (!mountedRef.current || seq !== loadSeqRef.current || projectKeyRef.current !== startedKey) return;
-      if (!options?.preserveError) {
-        setError(err instanceof Error ? err.message : "外部参考清单读取失败");
-      }
-    } finally {
-      if (mountedRef.current && seq === loadSeqRef.current && projectKeyRef.current === startedKey) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadRefs();
-  }, [projectKey, loadRefs]);
-
-  const handleAddRefs = useCallback(async () => {
-    if (!projectKeyRef.current || addBusyRef.current) return;
-    const startedKey = projectKeyRef.current;
-    addBusyRef.current = true;
-    setAddBusy(true);
-    setError(null);
-    let addedAny = false;
-    let failed = false;
-    try {
-      const paths = await getDesktopBridge().selectFiles({ multiple: true });
-      if (!mountedRef.current || projectKeyRef.current !== startedKey || !Array.isArray(paths) || paths.length === 0) return;
-      for (const p of paths) {
-        if (!mountedRef.current || projectKeyRef.current !== startedKey) return;
-        await externalRefsClient.addExternalRef({ path: p, grant: "persistent", source: "settings" });
-        addedAny = true;
-      }
-    } catch (err: unknown) {
-      failed = true;
-      if (mountedRef.current && projectKeyRef.current === startedKey) {
-        setError(err instanceof Error ? err.message : "添加外部参考失败");
-      }
-    } finally {
-      if (addedAny && mountedRef.current && projectKeyRef.current === startedKey) {
-        await loadRefs({ preserveError: failed });
-      }
-      if (projectKeyRef.current === startedKey) {
-        addBusyRef.current = false;
-        if (mountedRef.current) setAddBusy(false);
-      }
-    }
-  }, [loadRefs]);
-
-  if (!projectKey) {
-    return (
-      <section className="settings-pane" data-testid="settings-external-refs">
-        <p className="text-ink-muted">打开项目后可用</p>
-      </section>
-    );
-  }
-
-  return (
-    <section className="settings-pane space-y-3" aria-label="外部参考" data-testid="settings-external-refs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="settings-pane__title">外部参考</h2>
-          <p className="text-body-sm text-[var(--wb-ink-secondary)]">
-            只读查看，不改动原文件
-          </p>
-        </div>
-        <div className="flex gap-1.5">
-          <button
-            type="button"
-            className="settings-btn"
-            disabled={addBusy || loading}
-            onClick={() => void handleAddRefs()}
-            data-testid="external-refs-add"
-          >
-            {addBusy ? "添加中…" : "添加"}
-          </button>
-          <button
-            type="button"
-            className="settings-btn settings-btn--ghost"
-            disabled={loading || addBusy}
-            onClick={() => void loadRefs()}
-            data-testid="external-refs-refresh"
-          >
-            刷新
-          </button>
-        </div>
-      </div>
-      {error && <p className="settings-error" role="alert">{error}</p>}
-      {loading && <p className="text-body-sm text-[var(--wb-ink-secondary)]">加载中…</p>}
-      {!loading && refs.length === 0 && (
-        <p className="text-body-sm text-[var(--wb-ink-secondary)]" data-testid="external-refs-empty">
-          暂无外部参考
-        </p>
-      )}
-      {refs.length > 0 && (
-        <ul className="space-y-2" data-testid="external-refs-list">
-          {refs.map((item) => (
-            <li
-              key={item.id}
-              className="flex flex-wrap items-center justify-between gap-2 py-2 border-t border-[var(--wb-hairline)]"
-              data-testid="external-ref-row"
-              data-status={item.exists ? "ok" : "missing"}
-            >
-              <div className="min-w-0 flex-1">
-                <p className="text-body-sm font-medium truncate">
-                  {item.label}
-                  <span className="ml-2 text-[11px] text-[var(--wb-ink-3)]">
-                    {item.grant === "persistent" ? "长期只读" : "本次有效"}
-                  </span>
-                  {!item.exists && (
-                    <span className="ml-1.5 rounded bg-[var(--wb-warn-wash)] px-1.5 py-0.5 text-[11px] text-[var(--wb-warn)]">
-                      文件缺失
-                    </span>
-                  )}
-                </p>
-                <p className="text-label-xs text-[var(--wb-ink-secondary)] truncate">{item.path}</p>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {!item.exists && (
-                  <button
-                    type="button"
-                    className="settings-btn"
-                    disabled={busyId !== null}
-                    onClick={() => {
-                      if (!projectKeyRef.current || refActionBusyRef.current !== null) return;
-                      const startedKey = projectKeyRef.current;
-                      refActionBusyRef.current = item.id;
-                      setBusyId(item.id);
-                      void getDesktopBridge()
-                        .selectFiles({ multiple: false })
-                        .then(async (pickedPaths) => {
-                          const picked = Array.isArray(pickedPaths) ? pickedPaths[0] : undefined;
-                          if (!picked || !mountedRef.current || projectKeyRef.current !== startedKey) return;
-                          await externalRefsClient.relinkExternalRef(item.id, picked);
-                          if (mountedRef.current && projectKeyRef.current === startedKey) await loadRefs();
-                        })
-                        .catch((err: unknown) => {
-                          if (mountedRef.current && projectKeyRef.current === startedKey) {
-                            setError(err instanceof Error ? err.message : "重新关联失败");
-                          }
-                        })
-                        .finally(() => {
-                          if (projectKeyRef.current === startedKey) {
-                            refActionBusyRef.current = null;
-                            if (mountedRef.current) setBusyId(null);
-                          }
-                        });
-                    }}
-                    data-testid="external-ref-relink"
-                  >
-                    重选
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="settings-btn settings-btn--ghost"
-                  disabled={busyId !== null}
-                  onClick={() => {
-                    if (!projectKeyRef.current || refActionBusyRef.current !== null) return;
-                    const startedKey = projectKeyRef.current;
-                    refActionBusyRef.current = item.id;
-                    setBusyId(item.id);
-                    void externalRefsClient
-                      .removeExternalRef(item.id)
-                      .then(() => {
-                        if (mountedRef.current && projectKeyRef.current === startedKey) return loadRefs();
-                        return undefined;
-                      })
-                      .catch((err: unknown) => {
-                        if (mountedRef.current && projectKeyRef.current === startedKey) {
-                          setError(err instanceof Error ? err.message : "移除失败");
-                        }
-                      })
-                      .finally(() => {
-                        if (projectKeyRef.current === startedKey) {
-                          refActionBusyRef.current = null;
-                          if (mountedRef.current) setBusyId(null);
-                        }
-                      });
-                  }}
-                  data-testid="external-ref-remove"
-                >
-                  移除
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
 const WRITE_MODES: ReadonlyArray<{ value: WriteMode; title: string; detail: string }> = [
   { value: "readonly", title: "只读档", detail: "仅查看，不修改文件" },
   { value: "approval", title: "审批档", detail: "确认后写入" },
@@ -2369,7 +2126,6 @@ export function SettingsPage({
           )}
         </nav>
         <div className="settings-main">
-          {tab === "extrefs" && <ExternalRefsSettingsPane projectKey={project?.projectRoot ?? null} />}
           {(generationPaneMounted || tab === "generation") && (
             <div hidden={tab !== "generation"}>
               <GenerationExtensionSettingsPane

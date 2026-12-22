@@ -2,7 +2,7 @@
 // V6-M1 应用设置弹窗契约（桥桩 + 零外呼探针）：
 // 1. 弹窗浮在应用之上：底层页面、标题栏、侧栏都不改动，也不重新挂载；
 // 2. 宽高固定且不随 tab 切换改变（CSS 静态断言）+ 选中态只用配色、输入框聚焦无蓝框；
-// 3. 主侧栏四项（「模式与外观」「外部参考」「生成扩展」「关于与诊断」）各配图标；
+// 3. 主侧栏三项（「通用」「生成扩展」「关于与诊断」）各配图标，且不再渲染已退役的外部参考页签；
 // 4. 写入档位 / 界面主题 / 默认创作目录均即改即存，失败如实展示；
 // 5. 加载失败、关闭按钮 / Esc、无项目与已打开项目浮层行为保持完整。
 import "@testing-library/jest-dom/vitest";
@@ -112,7 +112,6 @@ function baseRoutes(initial: AppSettingsView): Route[] {
         return okBody(current);
       },
     },
-    { method: "GET", path: "/api/project/external-refs", respond: () => okBody({ refs: [] }) },
     {
       method: "GET",
       path: "/api/diagnostics/preview",
@@ -135,7 +134,7 @@ function mountDialog(
 }
 
 describe("应用设置弹窗 · 信息架构与浮层样式", () => {
-  it("弹窗 + 主侧栏四项（各配图标）+ 不泄露内部存储路径哨兵", async () => {
+  it("弹窗 + 主侧栏三项（各配图标，不含已退役的外部参考页签）+ 不泄露内部存储路径哨兵", async () => {
     mountDialog(baseRoutes(makeView()));
 
     expect(await screen.findByTestId("settings-page")).toBeInTheDocument();
@@ -144,10 +143,20 @@ describe("应用设置弹窗 · 信息架构与浮层样式", () => {
     expect(screen.getByRole("heading", { level: 1, name: "应用设置" })).toBeInTheDocument();
     await screen.findByTestId("settings-write-mode");
 
-    for (const tab of ["general", "extrefs", "generation", "diagnostics"]) {
+    const expectedTabs = ["general", "generation", "diagnostics"];
+    for (const tab of expectedTabs) {
       expect(screen.getByTestId(`settings-tab-${tab}`)).toBeInTheDocument();
       expect(screen.getByTestId(`settings-tab-icon-${tab}`)).toBeInTheDocument();
     }
+    const renderedNavTabs = Array.from(
+      screen.getByTestId("settings-nav").querySelectorAll<HTMLButtonElement>(".settings-nav__item"),
+    ).map((el) => el.dataset.testid);
+    expect(renderedNavTabs).toEqual([
+      "settings-tab-general",
+      "settings-tab-generation",
+      "settings-tab-diagnostics",
+    ]);
+    expect(screen.queryByTestId("settings-tab-extrefs")).toBeNull();
     expect(screen.getByTestId("settings-tab-generation")).toHaveTextContent("生成扩展");
     expect(screen.getByTestId("settings-tab-general")).toHaveAttribute("data-active", "true");
     expect(document.body.textContent ?? "").not.toContain(STORAGE_SENTINEL);
@@ -173,13 +182,13 @@ describe("应用设置弹窗 · 信息架构与浮层样式", () => {
     expect(settingsBlock).not.toContain(".settings-backdrop");
   });
 
-  it("切换四个 tab 时弹窗节点与内联样式都不变（尺寸由 CSS 固定）", async () => {
+  it("切换三个 tab 时弹窗节点与内联样式都不变（尺寸由 CSS 固定）", async () => {
     mountDialog(baseRoutes(makeView()));
     await screen.findByTestId("settings-write-mode");
     const dialog = screen.getByTestId("settings-page");
     expect(dialog).toHaveClass("settings-dialog");
 
-    for (const tab of ["extrefs", "generation", "diagnostics", "general"]) {
+    for (const tab of ["generation", "diagnostics", "general"]) {
       fireEvent.click(screen.getByTestId(`settings-tab-${tab}`));
       expect(screen.getByTestId("settings-page")).toBe(dialog);
       expect(dialog.getAttribute("style")).toBeNull();

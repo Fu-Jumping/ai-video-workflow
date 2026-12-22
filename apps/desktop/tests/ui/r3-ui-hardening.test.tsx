@@ -25,7 +25,6 @@ import { ExternalReviewCard } from "../../src/ui/pages/review/external-review-ca
 import { ProposalReviewCard } from "../../src/ui/pages/review/proposal-review-card.js";
 import { ReviewPage } from "../../src/ui/pages/review/review-page.js";
 import { SequencePage } from "../../src/ui/pages/sequence-page.js";
-import { ExternalRefsSettingsPane } from "../../src/ui/pages/settings-page.js";
 import { StoryboardWorkspace } from "../../src/ui/pages/steps/storyboard-workspace.js";
 import { StructureEditSection } from "../../src/ui/pages/steps/structure-edit-section.js";
 import { useStructureEditor } from "../../src/ui/pages/workbench/structure-edit/use-structure-editor.js";
@@ -720,45 +719,6 @@ describe("Round 3 桌面 UI 加固回归", () => {
       await Promise.resolve();
     });
     expect(getOpenSummary()?.projectRoot).toBe(PROJECT_B.projectRoot);
-  });
-
-  it("P1-7: ExternalRefsSettingsPane 关闭项目解除加载中，重选连点只开一次文件框，切项目取消重关联", async () => {
-    const listDeferred = createDeferred<ReturnType<typeof okBody>>();
-    const pickDeferred = createDeferred<string[]>();
-    const relink = vi.fn(async () => okBody({ ok: true }));
-    const selectFiles = vi.fn(() => pickDeferred.promise);
-    const api = routingApiRequest([
-      { method: "GET", path: "/api/project/external-refs", respond: () => listDeferred.promise },
-      { method: "POST", path: "/api/project/external-refs/relink", respond: relink },
-    ]);
-    installDesktopStub({ apiRequest: api, selectFiles });
-
-    const { rerender } = render(<ExternalRefsSettingsPane projectKey={PROJECT_A.projectRoot} />);
-    expect(screen.getByText("加载中…")).toBeInTheDocument();
-
-    // 先返回一条缺失项
-    await act(async () => {
-      listDeferred.resolve(okBody({
-        refs: [{ id: "ref-1", label: "参考图", path: "X:/missing.png", grant: "persistent", source: "settings", exists: false }],
-      }));
-      await Promise.resolve();
-    });
-    const relinkBtn = await screen.findByTestId("external-ref-relink");
-    fireEvent.click(relinkBtn);
-    fireEvent.click(relinkBtn);
-    expect(selectFiles).toHaveBeenCalledTimes(1);
-
-    // 打开文件框期间切换项目，文件框返回后不得调用 relink
-    rerender(<ExternalRefsSettingsPane projectKey={PROJECT_B.projectRoot} />);
-    await act(async () => {
-      pickDeferred.resolve(["X:/new.png"]);
-      await Promise.resolve();
-    });
-    expect(relink).not.toHaveBeenCalled();
-
-    // 切到 null 后不应卡死在加载中
-    rerender(<ExternalRefsSettingsPane projectKey={null} />);
-    expect(screen.getByText("打开项目后可用")).toBeInTheDocument();
   });
 
   it("P2-2: useTrackedTask 到达终态或初始终态后不再响应 visibilitychange 轮询", async () => {

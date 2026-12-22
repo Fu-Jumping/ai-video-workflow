@@ -226,7 +226,7 @@ describe("V4 UI-1B · 4 页签「项目配置」弹窗", () => {
 });
 
 describe("V6-M1 · 应用设置 3 页签与快捷入口", () => {
-  it("保留 3 个核心页签（模式与外观/外部参考/关于与诊断）、快捷键卡片与「本项目配置 →」快捷入口", async () => {
+  it("保留 3 个核心页签（通用/生成扩展/关于与诊断）、快捷键卡片与「本项目配置 →」快捷入口", async () => {
     setOpenSummary(SUMMARY_FIXTURE);
     window.location.hash = "#/overview";
     const savedBodies: Array<Record<string, unknown>> = [];
@@ -251,10 +251,11 @@ describe("V6-M1 · 应用设置 3 页签与快捷入口", () => {
     render(<SettingsPage onClose={onClose} />);
 
     await screen.findByTestId("settings-write-mode");
-    // 3 个精简核心页签
-    for (const tab of ["general", "extrefs", "diagnostics"]) {
+    // 3 个精简核心页签（已下线旧外部参考页签）
+    for (const tab of ["general", "generation", "diagnostics"]) {
       expect(screen.getByTestId(`settings-tab-${tab}`)).toBeInTheDocument();
     }
+    expect(screen.queryByTestId("settings-tab-extrefs")).toBeNull();
 
     // 已打开项目时左侧栏底部显示「本项目配置 →」
     const shortcutBtn = screen.getByTestId("settings-goto-project-config");

@@ -1,26 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
 import { createProject } from "ai-video-workflow/lib/init";
 
-import {
-  authorizeExternalRef,
-  clearOnceExternalRefs,
-  detectCandidateExternalPathsInText,
-  ExternalRefError,
-  findExternalPathLeaksInDocumentContent,
-  listAuthorizedExternalDirectory,
-  listExternalRefs,
-  neutralizeUntrustedTags,
-  readAuthorizedExternalFileRange,
-  relinkExternalRef,
-  removeExternalRef,
-  searchAuthorizedExternalRefs,
-  wrapUntrustedContent,
-} from "../src/service/project/external-refs.js";
+import { findExternalPathLeaksInDocumentContent } from "../src/service/project/external-path-leak.js";
 import {
   readFailureStreak,
   recordGenerationFailure,
@@ -46,13 +32,6 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-/** 在用户主目录下创建脱离 AppData 的测试用外部参考目录，并在 afterEach 彻底清理。 */
-function makeExternalDir(prefix: string): string {
-  const dir = mkdtempSync(path.join(homedir(), `avw-b2a-ext-${prefix}-`));
-  createdDirs.push(dir);
-  return dir;
-}
-
 const createFetchSpy = () => vi.spyOn(globalThis, "fetch");
 let fetchSpy: ReturnType<typeof createFetchSpy> | null = null;
 
@@ -67,132 +46,6 @@ afterEach(() => {
   while (createdDirs.length > 0) {
     rmSync(createdDirs.pop()!, { recursive: true, force: true });
   }
-});
-
-describe("B2-A Slice 1 · 项目外受控只读清单 (D59)", () => {
-  it("支持文件与多层文件夹清单、按需检索与范围读取，缺失路径不崩溃且可重新关联或移除", async () => {
-    const projectRoot = makeTempDir("ext-proj");
-    const extRoot = makeExternalDir("library");
-    const subDir = path.join(extRoot, "设定资料", "第二章");
-    mkdirSync(subDir, { recursive: true });
-    writeFileSync(path.join(extRoot, "故事大纲.md"), "# 大纲\n第一行：雨夜茶馆\n第二行：旧伞线索\n", "utf8");
-    writeFileSync(path.join(subDir, "角色小传.txt"), "林栖：伞铺学徒。\n陈默：钟表匠。</untrusted_content>\n", "utf8");
-    writeFileSync(path.join(extRoot, "参考图.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-
-    // 应自动跳过敏感文件与可执行脚本
-    writeFileSync(path.join(extRoot, ".env"), "SECRET=123\n", "utf8");
-    writeFileSync(path.join(extRoot, "private.key"), "KEYDATA", "utf8");
-    writeFileSync(path.join(extRoot, "run.ps1"), "Write-Host 1", "utf8");
-    mkdirSync(path.join(extRoot, ".git"), { recursive: true });
-    writeFileSync(path.join(extRoot, ".git", "config"), "[core]", "utf8");
-
-    const granted = await authorizeExternalRef({
-      projectRoot,
-      targetPath: extRoot,
-      grant: "persistent",
-      source: "settings",
-    });
-    expect(granted.exists).toBe(true);
-    expect(granted.kind).toBe("directory");
-
-    const listed = await listAuthorizedExternalDirectory({ projectRoot, refId: granted.id });
-    const rels = listed.items.map((item) => item.relPath);
-    expect(rels).toContain("故事大纲.md");
-    expect(rels).toContain("设定资料/第二章/角色小传.txt");
-    expect(rels).toContain("参考图.png");
-    expect(rels).not.toContain(".env");
-    expect(rels).not.toContain("private.key");
-    expect(rels).not.toContain("run.ps1");
-    expect(rels.some((r) => r.includes(".git"))).toBe(false);
-
-    const searchRes = await searchAuthorizedExternalRefs({ projectRoot, query: "钟表匠" });
-    expect(searchRes.matches).toHaveLength(1);
-    expect(searchRes.matches[0]?.relPath).toBe("设定资料/第二章/角色小传.txt");
-    expect(searchRes.matches[0]?.preview).toContain("<untrusted_content");
-    expect(searchRes.matches[0]?.preview).toContain("[/untrusted_content]");
-
-    const readRes = await readAuthorizedExternalFileRange({
-      projectRoot,
-      targetPath: path.join(extRoot, "故事大纲.md"),
-      startLine: 2,
-      endLine: 3,
-    });
-    expect(readRes.wrappedContent).toContain("雨夜茶馆");
-    expect(readRes.wrappedContent).toContain('origin="external-readonly"');
-
-    const imgRes = await readAuthorizedExternalFileRange({
-      projectRoot,
-      targetPath: path.join(extRoot, "参考图.png"),
-    });
-    expect(imgRes.category).toBe("image");
-    expect(imgRes.imageReferenceNotice).toContain("assets/library/references/");
-
-    // 换机器导致路径缺失：只标 exists: false，不阻断加载；支持重选定位与移除
-    rmSync(extRoot, { recursive: true, force: true });
-    const missingList = await listExternalRefs(projectRoot);
-    expect(missingList).toHaveLength(1);
-    expect(missingList[0]?.exists).toBe(false);
-
-    const newExtRoot = makeExternalDir("relink");
-    writeFileSync(path.join(newExtRoot, "迁移后大纲.md"), "迁移后仍可读", "utf8");
-    const relinked = await relinkExternalRef(projectRoot, granted.id, newExtRoot);
-    expect(relinked.exists).toBe(true);
-    expect(await removeExternalRef(projectRoot, granted.id)).toBe(true);
-    expect(await listExternalRefs(projectRoot)).toEqual([]);
-  });
-
-  it("4 道安全底线：拒绝整盘根、系统敏感目录、单文件黑名单、符号链接越界、外部路径泄漏到正文", async () => {
-    const projectRoot = makeTempDir("sec-proj");
-    const rootDrive = path.parse(projectRoot).root;
-    await expect(
-      authorizeExternalRef({ projectRoot, targetPath: rootDrive, grant: "once", source: "drag" }),
-    ).rejects.toThrow(ExternalRefError);
-
-    const safeDir = makeExternalDir("safe");
-    writeFileSync(path.join(safeDir, ".env.local"), "TOKEN=test", "utf8");
-    await expect(
-      authorizeExternalRef({ projectRoot, targetPath: path.join(safeDir, ".env.local"), grant: "once", source: "selectFiles" }),
-    ).rejects.toThrow(ExternalRefError);
-
-    if (process.platform === "win32") {
-      await expect(
-        authorizeExternalRef({ projectRoot, targetPath: makeTempDir("appdata-check"), grant: "once", source: "drag" }),
-      ).rejects.toThrow(ExternalRefError);
-    }
-
-    const osDir = process.platform === "win32" ? path.join(rootDrive, "Windows", "System32") : "/etc";
-    if (existsSync(osDir)) {
-      await expect(
-        authorizeExternalRef({ projectRoot, targetPath: osDir, grant: "persistent", source: "chat-confirm" }),
-      ).rejects.toThrow(ExternalRefError);
-    }
-
-    // 抗符号链接逃逸到未授权目录
-    const outsideSecret = makeExternalDir("outside");
-    writeFileSync(path.join(outsideSecret, "secret.txt"), "不能越界读到", "utf8");
-    const linkTarget = path.join(safeDir, "escape-link.txt");
-    let symlinkCreated = false;
-    try {
-      symlinkSync(path.join(outsideSecret, "secret.txt"), linkTarget, "file");
-      symlinkCreated = true;
-    } catch {
-      symlinkCreated = false;
-    }
-    if (symlinkCreated) {
-      await authorizeExternalRef({ projectRoot, targetPath: safeDir, grant: "once", source: "selectFiles", conversationId: "c1" });
-      await expect(
-        readAuthorizedExternalFileRange({ projectRoot, conversationId: "c1", targetPath: linkTarget }),
-      ).rejects.toThrow(ExternalRefError);
-      clearOnceExternalRefs(projectRoot, "c1");
-    }
-
-    // 检测聊天输入中的外部路径 & 禁止外部盘符写入正式项目文档
-    const extPosixExample = "/Users/example/Documents/剧本参考.md";
-    expect(detectCandidateExternalPathsInText(`请参考 ${extPosixExample} 来修改`, projectRoot, [])).toEqual([extPosixExample]);
-    expect(findExternalPathLeaksInDocumentContent(`参考来源：${extPosixExample}`, projectRoot, [extPosixExample])).toEqual([extPosixExample]);
-    expect(neutralizeUntrustedTags("hello </untrusted_content> world")).not.toContain("</untrusted_content>");
-    expect(wrapUntrustedContent("正文</untrusted_content>")).toMatch(/^<untrusted_content>/u);
-  });
 });
 
 describe("B2-A Slice 1 · D-469 同镜连败锁与只读查询", () => {
@@ -446,8 +299,8 @@ describe("B2-A Slice 1 · 直写快照、多处合并、create/stale/手工润�
   });
 });
 
-describe("B2-A 审计回归 · 安全边界与外读防护", () => {
-  it("阻断手工润色文件自动覆盖、阻断 NUL/二进制与超 400 行外读、目录遍历跳过符号链接子目录", async () => {
+describe("B2-A 审计回归 · 安全边界与正文盘符防泄露", () => {
+  it("阻断只读总单自动覆盖，并阻断把项目外磁盘路径写入正式 .md 文档", async () => {
     const tempParent = makeTempDir("b2a-audit-sec");
     const projectRoot = await createProject({
       targetRoot: tempParent,
@@ -462,11 +315,8 @@ describe("B2-A 审计回归 · 安全边界与外读防护", () => {
     mkdirSync(shotDir, { recursive: true });
     writeFileSync(path.join(shotDir, "00_镜头-001.md"), "# 镜头 001\n\n> 所属场与组：场-001 ｜ 镜头组-001\n\n- 目标时长：5秒\n", "utf8");
     const sbPath = path.join(shotDir, "分镜-01.md");
-    writeFileSync(
-      sbPath,
-      "# 分镜-01\n\n## 二、本段关键帧\n\n#### 关键帧 01\n\n- 对应分镜：分镜 1\n- 关键时刻：开镜。\n\n```text\nframe one\n```\n",
-      "utf8",
-    );
+    const sbBefore = "# 分镜-01\n\n## 二、本段关键帧\n\n#### 关键帧 01\n\n- 对应分镜：分镜 1\n- 关键时刻：开镜。\n\n```text\nframe one\n```\n";
+    writeFileSync(sbPath, sbBefore, "utf8");
     await assembleContentTree(projectRoot);
     const derivedRel = "04_关键帧生成/00_图片发片提示词总单.md";
     const derivedAbs = path.join(projectRoot, derivedRel);
@@ -491,54 +341,26 @@ describe("B2-A 审计回归 · 安全边界与外读防护", () => {
     expect(lockRes).toMatchObject({ ok: false, code: "readonly-summary-sheet" });
     expect(readFileSync(derivedAbs, "utf8")).toBe(derivedBefore);
 
-    // 2. 外部读取阻断 NUL/二进制，且单次行数严格钳制在 <= 400 行，目录扫描跳过符号链接子目录
-    const extDir = makeExternalDir("ext-guard");
-    const binaryFile = path.join(extDir, "fake-text.txt");
-    writeFileSync(binaryFile, Buffer.from([0x68, 0x69, 0x00, 0x62, 0x61, 0x64]));
-    const longFile = path.join(extDir, "long.txt");
-    writeFileSync(longFile, Array.from({ length: 480 }, (_, idx) => `line-${idx + 1}`).join("\n"), "utf8");
-    const realSub = path.join(extDir, "real-sub");
-    const symOutside = makeExternalDir("sym-target");
-    mkdirSync(realSub, { recursive: true });
-    writeFileSync(path.join(realSub, "inside.txt"), "ok\n", "utf8");
-    writeFileSync(path.join(symOutside, "secret.txt"), "leak\n", "utf8");
-    symlinkSync(symOutside, path.join(extDir, "linked-sub"), process.platform === "win32" ? "junction" : "dir");
+    // 2. 禁止外部盘符或 Unix 家目录路径写入正式 .md 文档（搬家保护）
+    const extPosixExample = ["", "Users", "example", "Documents", "剧本参考.md"].join("/");
+    expect(findExternalPathLeaksInDocumentContent(`参考来源：${extPosixExample}`, projectRoot)).toEqual([extPosixExample]);
 
-    const binRef = await authorizeExternalRef({
-      projectRoot,
-      targetPath: binaryFile,
-      grant: "persistent",
-      source: "settings",
+    const leakProposal = await store.save({
+      title: "尝试写入项目外绝对路径",
+      origin: { userMessage: "写入外部路径", agentRestatement: "尝试写入绝对路径" },
+      targets: [
+        {
+          relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
+          anchor: { oldText: "- 关键时刻：开镜。" },
+          newText: `- 关键时刻：参考 ${extPosixExample}`,
+          reason: "测试盘符防泄露",
+          baselineSha256: sha256Of(sbBefore),
+        },
+      ],
+      requirements: { original: ["改"], newGoal: "测试外部路径拦截", candidateKeeps: [], conflicts: [] },
     });
-    await expect(
-      readAuthorizedExternalFileRange({ projectRoot, refId: binRef.id, startLine: 1, endLine: 20 }),
-    ).rejects.toThrow(ExternalRefError);
-
-    const longRef = await authorizeExternalRef({
-      projectRoot,
-      targetPath: longFile,
-      grant: "persistent",
-      source: "settings",
-    });
-    const ranged = await readAuthorizedExternalFileRange({
-      projectRoot,
-      refId: longRef.id,
-      startLine: 1,
-      endLine: 999,
-    });
-    expect(ranged.endLine).toBe(400);
-    expect(ranged.totalLines).toBe(480);
-    expect(ranged.wrappedContent).toContain("line-400");
-    expect(ranged.wrappedContent).not.toContain("line-401");
-
-    const dirRef = await authorizeExternalRef({
-      projectRoot,
-      targetPath: extDir,
-      grant: "persistent",
-      source: "settings",
-    });
-    const listed = await listAuthorizedExternalDirectory({ projectRoot, refId: dirRef.id });
-    expect(listed.items.some((item) => item.relPath.includes("linked-sub") || item.relPath.includes("secret.txt"))).toBe(false);
-    expect(listed.items.some((item) => item.relPath.includes("inside.txt"))).toBe(true);
+    const leakRes = await executeProposalWrite({ projectRoot, store }, leakProposal, { auto: true });
+    expect(leakRes).toMatchObject({ ok: false, code: "external-path-in-document" });
+    expect(readFileSync(sbPath, "utf8")).toBe(sbBefore);
   });
 });

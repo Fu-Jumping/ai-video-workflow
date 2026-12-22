@@ -24,7 +24,7 @@ import { useWriteMode } from "../../src/ui/lib/shell-status.js";
 import type { AppSettingsView, OpenProjectSummary, WriteMode } from "../../src/ui/lib/types.js";
 import { OpenProjectPage } from "../../src/ui/pages/open-project-page.js";
 import { ProjectConfigModal } from "../../src/ui/pages/project-config-modal.js";
-import { ExternalRefsSettingsPane, SettingsPage } from "../../src/ui/pages/settings-page.js";
+import { SettingsPage } from "../../src/ui/pages/settings-page.js";
 import {
   SUMMARY_FIXTURE,
   errorBody,
@@ -355,7 +355,7 @@ describe("SW-P1-04 · App 恢复项目失败时保留壳层并提供重试/回�
   });
 });
 
-describe("SW-P1-05 · handleSaveExternalFfmpeg 走 persistPatch 闭环与外部参考刷新守卫", () => {
+describe("SW-P1-05 · handleSaveExternalFfmpeg 走 persistPatch 闭环", () => {
   it("保存外部 FFmpeg 路径期间点击完成会等待落盘完成，并广播 avw-settings-updated", async () => {
     let resolveSave!: (res: ReturnType<typeof okBody>) => void;
     const savePromise = new Promise<ReturnType<typeof okBody>>((resolve) => {
@@ -392,41 +392,6 @@ describe("SW-P1-05 · handleSaveExternalFfmpeg 走 persistPatch 闭环与外部�
     } finally {
       window.removeEventListener("avw-settings-updated", updatedListener);
     }
-  });
-
-  it("ExternalRefsSettingsPane 多选添加部分失败时仍刷新列表并保留错误提示", async () => {
-    let addCalls = 0;
-    const refsAfter: Array<{ id: string; label: string; path: string; kind: "file"; grant: "persistent"; exists: boolean }> = [];
-    const api = routingApiRequest([
-      { method: "GET", path: "/api/project/external-refs", respond: () => okBody({ refs: refsAfter }) },
-      {
-        method: "POST",
-        path: "/api/project/external-refs",
-        respond: () => {
-          addCalls += 1;
-          if (addCalls === 1) {
-            refsAfter.push({ id: "ref-1", label: "ref-1.png", path: "E:/refs/1.png", kind: "file", grant: "persistent", exists: false });
-            return okBody({ ref: refsAfter[0] });
-          }
-          return errorBody("invalid-input", "第二个文件不可读取");
-        },
-      },
-    ]);
-    installDesktopStub({
-      apiRequest: api,
-      selectFiles: vi.fn(async () => ["E:/refs/1.png", "E:/refs/2.png"]),
-    });
-
-    render(<ExternalRefsSettingsPane projectKey="E:/夹具/项目A" />);
-    await screen.findByTestId("external-refs-empty");
-    fireEvent.click(screen.getByTestId("external-refs-add"));
-
-    await waitFor(() => expect(screen.getAllByTestId("external-ref-row")).toHaveLength(1));
-    const alertEl = screen.getByRole("alert");
-    expect(alertEl).toHaveTextContent("第二个文件不可读取");
-    const missingBadge = screen.getByText("文件缺失");
-    expect(missingBadge.className).toContain("bg-[var(--wb-warn-wash)]");
-    expect(missingBadge.className).not.toContain("bg-amber-500/15");
   });
 });
 

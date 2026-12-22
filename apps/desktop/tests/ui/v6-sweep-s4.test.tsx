@@ -7,7 +7,7 @@
 // - SW-P1-19：step5-reassemble-preview 测试锚点；
 // - SW-P1-21：候选晋升同步更新 libraryItems 供即时裁剪，以及「从库添加」全量过滤列表；
 // - SW-P1-22：防双击锁、热刷新保脏草稿、补帧放弃清暂存、删槽标点清理与 CropDialog NaN/卸载竞态；
-// - SW-P2-05：externalRefsClient 契约、LightboxCompare initialIndex、衔接帧空路径保护、声音冲突与无障碍属性。
+// - SW-P2-05：LightboxCompare initialIndex、衔接帧空路径保护、声音冲突与无障碍属性。
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,7 +20,6 @@ import {
   reindexPromptAfterRemoval,
   type AttachedReferenceSlot,
 } from "../../src/ui/components/references/index.js";
-import { externalRefsClient } from "../../src/ui/lib/external-refs-client.js";
 import { clearHotExitStash, readHotExitStash } from "../../src/ui/lib/hot-exit-stash.js";
 import type { Step4WorkspaceView, Step5WorkspaceView } from "../../src/ui/lib/prompt-client.js";
 import { setOpenSummary } from "../../src/ui/lib/session-store.js";
@@ -699,8 +698,7 @@ describe("V6 Full UI Sweep S4 (Step 4-5 & Reference Components)", () => {
     await waitFor(() => expect(readHotExitStash(stashKey)).toBeNull());
   });
 
-  it("SW-P2-05：externalRefsClient 契约、LightboxCompare initialIndex、Step 5 衔接帧空路径防护与无配乐冲突检测", async () => {
-    const extPayloads: unknown[] = [];
+  it("SW-P2-05：LightboxCompare initialIndex、Step 5 衔接帧空路径防护与无配乐冲突检测", async () => {
     const view5 = makeStep5View({
       shots: [
         {
@@ -719,27 +717,8 @@ describe("V6 Full UI Sweep S4 (Step 4-5 & Reference Components)", () => {
 
     installDesktopStub({
       apiRequest: routingApiRequest([
-        {
-          method: "POST",
-          path: "/api/project/external-refs",
-          respond: (_m, _p, body) => {
-            extPayloads.push(body);
-            return okBody({ ref: { id: "ext-1" } });
-          },
-        },
         { method: "GET", path: "/api/project/prompts/step5", respond: () => okBody(view5) },
       ]),
-    });
-
-    await externalRefsClient.addExternalRef({
-      path: "sample/ref.png",
-      grant: "persistent",
-      source: "selectFiles",
-    });
-    expect(extPayloads[0]).toEqual({
-      path: "sample/ref.png",
-      grant: "persistent",
-      source: "selectFiles",
     });
 
     // LightboxCompare initialIndex 高亮第 2 项

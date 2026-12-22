@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -15,12 +15,7 @@ import { createDreaminaGenerationPlatform } from "../src/service/extensions/drea
 import { createGenerationExtensionRegistry } from "../src/service/extensions/extension-registry.js";
 import { previewDiagnosticPack } from "../src/service/log/diagnostic-pack.js";
 import { createFileProposalStore } from "../src/service/persist/proposal-store.js";
-import {
-  assertSafeExternalLocation,
-  authorizeExternalRef,
-  clearOnceExternalRefs,
-  listExternalRefs,
-} from "../src/service/project/external-refs.js";
+import { findExternalPathLeaksInDocumentContent } from "../src/service/project/external-path-leak.js";
 import { recordGenerationFailure, readFailureStreak } from "../src/service/project/failure-streak.js";
 import { savePlanningDocument } from "../src/service/project/planning-service.js";
 import { acquireProjectLock } from "../src/service/project/project-lock.js";
@@ -149,29 +144,17 @@ function buildCraftedPng(width: number, height: number, rawIdatPayload: Buffer):
 }
 
 describe("Round 2 backend hardening (P0)", () => {
-  it("P0-1: rejects Windows extended-length/device prefixes in external-refs and cover upload route", async () => {
+  it("P0-1: rejects Windows extended-length/device prefixes in document path leak check and cover upload route", async () => {
     const projectRoot = await makeProject("r2-p0-1-proj-");
 
-    expect(() => assertSafeExternalLocation("\\\\?\\C:\\Windows\\win.ini")).toThrow();
-    expect(() => assertSafeExternalLocation("\\\\.\\C:\\Windows\\win.ini")).toThrow();
-    expect(() => assertSafeExternalLocation("//?/C:/Windows/win.ini")).toThrow();
-    expect(() => assertSafeExternalLocation("//./C:/Windows/win.ini")).toThrow();
-    await expect(
-      authorizeExternalRef({
-        projectRoot,
-        targetPath: "\\\\?\\C:\\Windows\\win.ini",
-        grant: "once",
-        source: "selectFiles",
-      }),
-    ).rejects.toThrow();
-    await expect(
-      authorizeExternalRef({
-        projectRoot,
-        targetPath: "//?/C:/Windows/win.ini",
-        grant: "once",
-        source: "selectFiles",
-      }),
-    ).rejects.toThrow();
+    const winDevBack = ["\\\\?", "C:", "Windows", "win.ini"].join("\\");
+    const winDotBack = ["\\\\.", "C:", "Windows", "win.ini"].join("\\");
+    const winDevFwd = ["//?", "C:", "Windows", "win.ini"].join("/");
+    const winDotFwd = ["//.", "C:", "Windows", "win.ini"].join("/");
+    expect(findExternalPathLeaksInDocumentContent(`来源：${winDevBack}`, projectRoot)).toEqual([["C:", "Windows", "win.ini"].join("\\")]);
+    expect(findExternalPathLeaksInDocumentContent(`来源：${winDotBack}`, projectRoot)).toEqual([["C:", "Windows", "win.ini"].join("\\")]);
+    expect(findExternalPathLeaksInDocumentContent(`来源：${winDevFwd}`, projectRoot)).toEqual([["C:", "Windows", "win.ini"].join("/")]);
+    expect(findExternalPathLeaksInDocumentContent(`来源：${winDotFwd}`, projectRoot)).toEqual([["C:", "Windows", "win.ini"].join("/")]);
 
     const session = createProjectSession({ env: { AVW_DESKTOP_WRITE_MODE: "approval" } });
     await session.openProject(projectRoot);
@@ -679,29 +662,16 @@ describe("Round 2 backend hardening (P1)", () => {
     expect(decision.limit).toBe(4);
   });
 
-  it("P1-8 & P2-6: session serializes open/close, rejects open after close, and clears once external refs", async () => {
+  it("P1-8 & P2-6: session serializes open/close and rejects open after close", async () => {
     const projectRoot = await makeProject("r2-p1-8-proj-");
-    const extDir = await mkdtemp(path.join(homedir(), "r2-p1-8-ext-"));
-    tempDirs.push(extDir);
-    const extFile = path.join(extDir, "note.md");
-    await writeFile(extFile, "# note", "utf8");
-    await authorizeExternalRef({
-      projectRoot,
-      targetPath: extFile,
-      grant: "once",
-      source: "selectFiles",
-    });
-    expect((await listExternalRefs(projectRoot)).length).toBeGreaterThan(0);
 
     const session = createProjectSession({ env: { AVW_DESKTOP_WRITE_MODE: "approval" } });
     const opened = await session.openProject(projectRoot);
     expect(opened.ok).toBe(true);
     await session.close();
-    expect((await listExternalRefs(projectRoot)).length).toBe(0);
     const reopened = await session.openProject(projectRoot);
     expect(reopened.ok).toBe(false);
     if (!reopened.ok) expect(reopened.error.code).toBe("session-closed");
-    clearOnceExternalRefs(projectRoot);
   });
 
   it("P1-9 & P2-5: dreamina-platform handles pre-abort cleanly and rejects oversized download via stat before read", async () => {

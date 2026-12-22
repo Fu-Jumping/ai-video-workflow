@@ -14,7 +14,6 @@ import { parseSettingDocument } from "ai-video-workflow/lib/setting-models";
 import { createFileProposalStore } from "../persist/proposal-store.js";
 import { createProjectAt, createProjectInputSchema, foldCreateError } from "../project/create-project.js";
 import { safeResolveProjectPath } from "../project/diff-engine.js";
-import { authorizeExternalRef, listExternalRefs, relinkExternalRef, removeExternalRef, ExternalRefError } from "../project/external-refs.js";
 import { syncBaselineAfterDesktopWrite } from "../project/external-review-service.js";
 import { openProject, ProjectOpenError } from "../project/open-project.js";
 import { buildOverviewDashboard, runAutoHealthCheck } from "../project/overview-aggregator.js";
@@ -1221,112 +1220,6 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
         });
       }
     }
-    return true;
-  }
-
-  if (pathname === "/api/project/external-refs") {
-    const source = session.dataSource;
-    if (source === null) {
-      writeJson(res, 200, notOpenError());
-      return true;
-    }
-    if (req.method === "GET" || req.method === "HEAD") {
-      const convId = url.searchParams.get("conversationId") ?? undefined;
-      const refs = await listExternalRefs(source.snapshot.projectRoot, convId);
-      writeJson(res, 200, { ok: true, data: { refs } });
-      return true;
-    }
-    if (session.writeMode === "readonly") {
-      writeReadonlyBlocked(res);
-      return true;
-    }
-    const read = await readParsedJsonBody(req, res);
-    if (read.ok === false) return true;
-    const schema = z
-      .object({
-        path: z.string().min(1),
-        grant: z.enum(["once", "persistent"]).optional(),
-        source: z.enum(["settings", "drag", "selectFiles", "chat-confirm"]).optional(),
-        conversationId: z.string().min(1).optional(),
-      })
-      .strict();
-    const parsed = schema.safeParse(read.body);
-    if (!parsed.success) {
-      writeInvalidInput(res, "外部参考入参不合法。");
-      return true;
-    }
-    try {
-      const ref = await authorizeExternalRef({
-        projectRoot: source.snapshot.projectRoot,
-        targetPath: parsed.data.path,
-        grant: parsed.data.grant ?? "persistent",
-        source: parsed.data.source ?? "settings",
-        ...(parsed.data.conversationId ? { conversationId: parsed.data.conversationId } : {}),
-      });
-      writeJson(res, 200, { ok: true, data: { ref } });
-    } catch (err) {
-      writeJson(res, 200, {
-        ok: false,
-        error: {
-          code: err instanceof ExternalRefError ? err.code : "external-ref-failed",
-          message: err instanceof Error ? err.message : String(err),
-        },
-      });
-    }
-    return true;
-  }
-
-  if (pathname === "/api/project/external-refs/relink") {
-    const source = session.dataSource;
-    if (source === null) {
-      writeJson(res, 200, notOpenError());
-      return true;
-    }
-    if (session.writeMode === "readonly") {
-      writeReadonlyBlocked(res);
-      return true;
-    }
-    const read = await readParsedJsonBody(req, res);
-    if (read.ok === false) return true;
-    const parsed = z.object({ id: z.string().min(1), newPath: z.string().min(1) }).strict().safeParse(read.body);
-    if (!parsed.success) {
-      writeInvalidInput(res, "重连外部路径需要 id 与 newPath。");
-      return true;
-    }
-    try {
-      const ref = await relinkExternalRef(source.snapshot.projectRoot, parsed.data.id, parsed.data.newPath);
-      writeJson(res, 200, { ok: true, data: { ref } });
-    } catch (err) {
-      writeJson(res, 200, {
-        ok: false,
-        error: {
-          code: err instanceof ExternalRefError ? err.code : "external-ref-failed",
-          message: err instanceof Error ? err.message : String(err),
-        },
-      });
-    }
-    return true;
-  }
-
-  if (pathname === "/api/project/external-refs/remove") {
-    const source = session.dataSource;
-    if (source === null) {
-      writeJson(res, 200, notOpenError());
-      return true;
-    }
-    if (session.writeMode === "readonly") {
-      writeReadonlyBlocked(res);
-      return true;
-    }
-    const read = await readParsedJsonBody(req, res);
-    if (read.ok === false) return true;
-    const parsed = z.object({ id: z.string().min(1), conversationId: z.string().min(1).optional() }).strict().safeParse(read.body);
-    if (!parsed.success) {
-      writeInvalidInput(res, "移除外部参考需要有效的 id。");
-      return true;
-    }
-    const removed = await removeExternalRef(source.snapshot.projectRoot, parsed.data.id, parsed.data.conversationId);
-    writeJson(res, 200, { ok: true, data: { id: parsed.data.id, removed } });
     return true;
   }
 

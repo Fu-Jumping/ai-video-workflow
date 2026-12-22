@@ -891,7 +891,6 @@ describe("V6 Goal Audit Round 2 R2-C 专项回归", () => {
     installDesktopStub({
       apiRequest: routingApiRequest([
         { method: "GET", path: "/api/settings", respond: () => okBody(makeSettingsView("readonly", { enabled: true, provider: "dreamina" })) },
-        { method: "GET", path: "/api/project/external-refs", respond: () => okBody({ refs: [] }) },
         { method: "GET", path: "/api/diagnostics/preview", respond: () => okBody({ ok: true, fileName: "d.zip", generatedAt: "", entries: [], checks: [] }) },
         { method: "GET", path: "/api/app/updates/status", respond: () => okBody({ currentVersion: "0.1.0", feedConfigured: false, state: "idle", message: "" }) },
         {

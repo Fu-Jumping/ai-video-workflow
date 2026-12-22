@@ -36,7 +36,7 @@ import {
   type ProposalWriteImpact,
   type ProposalWriteResult,
 } from "../persist/proposal-store.js";
-import { findExternalPathLeaksInDocumentContent, listExternalRefs } from "./external-refs.js";
+import { findExternalPathLeaksInDocumentContent } from "./external-path-leak.js";
 import { atomicWriteFile } from "./atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
 import type { SessionLogEvent } from "../log/session-log.js";
@@ -333,11 +333,9 @@ async function executeProposalWriteLocked(
       };
     }
   }
-  const extRefs = await listExternalRefs(projectRoot).catch(() => []);
-  const extPaths = extRefs.map((e) => e.path);
   for (const target of selected.targets) {
     if (toPosix(target.relPath).toLowerCase().endsWith(".md")) {
-      const leaks = findExternalPathLeaksInDocumentContent(target.newText, projectRoot, extPaths);
+      const leaks = findExternalPathLeaksInDocumentContent(target.newText, projectRoot);
       if (leaks.length > 0) {
         return {
           ok: false,

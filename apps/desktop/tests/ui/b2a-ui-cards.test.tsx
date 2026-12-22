@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-// B2-A UI 验收：外部只读设置管理、提案折叠与三路冲突展示、样式与源码红线。
+// B2-A UI 验收：设置页瘦身（不再展示旧外部参考页签）、提案折叠与三路冲突展示、样式与源码红线。
 import "@testing-library/jest-dom/vitest";
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ProposalConfirmation } from "../../src/ui/components/workspace/proposal-confirmation.js";
@@ -78,13 +77,11 @@ function makeProposalDetail(fileCount: number, stale = false): ProposalDetail {
   };
 }
 
-describe("B2-A UI · 外部参考设置 / 提案折叠同步 / 源码红线", () => {
-  it("SettingsPage 外部只读参考清单页签支持缺失展示、重连与移除", async () => {
+describe("B2-A UI · 设置页瘦身 / 提案折叠同步 / 源码红线", () => {
+  it("SettingsPage 仅保留 3 个核心页签，不再渲染已退役的外部参考页签", async () => {
     setOpenSummary(SUMMARY_FIXTURE);
-    const removedIds: string[] = [];
-    let relinked = false;
     installDesktopStub({
-      apiRequest: vi.fn(async (method: string, endpoint: string, body?: unknown) => {
+      apiRequest: vi.fn(async (_method: string, endpoint: string) => {
         if (endpoint === "/api/settings") {
           return okBody({
             writeMode: { value: "approval", source: "default", envVar: "AVW_DESKTOP_WRITE_MODE", envValue: null, note: "审批档" },
@@ -97,45 +94,15 @@ describe("B2-A UI · 外部参考设置 / 提案折叠同步 / 源码红线", ()
             notes: [],
           });
         }
-        if (endpoint === "/api/project/external-refs" && method === "GET") {
-          return okBody({
-            refs: [{
-              id: "ext-1",
-              path: relinked ? "/Users/example/relinked.md" : "/Users/example/missing-ref.md",
-              kind: "file",
-              label: relinked ? "relinked.md" : "missing-ref.md",
-              addedAt: "2026-12-08T10:00:00.000Z",
-              source: "settings",
-              grant: "persistent",
-              exists: relinked,
-            }],
-          });
-        }
-        if (endpoint === "/api/project/external-refs/relink" && method === "POST") {
-          relinked = true;
-          return okBody({ ok: true });
-        }
-        if (endpoint === "/api/project/external-refs/remove" && method === "POST") {
-          removedIds.push(String((body as { id: string }).id));
-          return okBody({ removed: true });
-        }
         return okBody({});
       }),
-      selectFiles: vi.fn(async () => ["/Users/example/relinked.md"]),
     });
 
-    const user = userEvent.setup();
     render(<SettingsPage onClose={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("settings-tab-extrefs")).toBeInTheDocument());
-    await user.click(screen.getByTestId("settings-tab-extrefs"));
-    expect(screen.getByTestId("settings-external-refs")).toBeInTheDocument();
-    await screen.findByTestId("external-ref-row");
-
-    await user.click(screen.getByTestId("external-ref-relink"));
-    await waitFor(() => expect(screen.getByTestId("external-ref-row")).toHaveTextContent("relinked.md"));
-
-    await user.click(screen.getByTestId("external-ref-remove"));
-    await waitFor(() => expect(removedIds).toEqual(["ext-1"]));
+    await waitFor(() => expect(screen.getByTestId("settings-tab-general")).toBeInTheDocument());
+    expect(screen.getByTestId("settings-tab-generation")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-tab-diagnostics")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-tab-extrefs")).toBeNull();
   });
 
   it("ProposalConfirmation 1–2 文件默认全展开，3+ 文件仅展开首卡并同步折叠切换；支持 stale 与三路冲突展示", async () => {
@@ -156,10 +123,12 @@ describe("B2-A UI · 外部参考设置 / 提案折叠同步 / 源码红线", ()
     expect(threeCards[2]!.getAttribute("data-expanded")).toBe("false");
   });
 
-  it("源码红线：保留核心客户端零 >=2px 左竖条与零 .exec(", () => {
+  it("源码红线：保留核心设置页与盘符防泄露模块零 >=2px 左竖条与零 .exec(", () => {
     const root = path.resolve(__dirname, "../..");
-    const clientCode = readFileSync(path.join(root, "src/ui/lib/external-refs-client.ts"), "utf8");
-    expect(clientCode).not.toMatch(/border-l-[24]/u);
-    expect(clientCode).not.toContain(".exec(");
+    const leakCode = readFileSync(path.join(root, "src/service/project/external-path-leak.ts"), "utf8");
+    const settingsCode = readFileSync(path.join(root, "src/ui/pages/settings-page.tsx"), "utf8");
+    expect(leakCode).not.toContain(".exec(");
+    expect(settingsCode).not.toMatch(/border-l-[24]/u);
+    expect(settingsCode).not.toContain(".exec(");
   });
 });

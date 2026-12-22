@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Track C UI 回归测试：覆盖 P1/P2 修复项（Dreamina 取消重试、LibTV 测连竞态、外部参考全局禁用、
+// Track C UI 回归测试：覆盖 P1/P2 修复项（Dreamina 取消重试、LibTV 测连竞态、
 // GenerationPage 错误冒泡与静默保旧、SequencePage 弹窗保存错误与自由视频错误、SelectionProtection
 // 禁用与陈旧离开守卫、PublishWorkspace 裁切弹窗保护与底图报错、DeliveryExportReceipt 文案、
 // LibraryPage 只读/忙碌禁用、ProposalReviewCard 切换清理、GenerationDispatchModal 模型重试、
@@ -311,13 +311,11 @@ describe("Track C 回归测试", () => {
     expect(await screen.findByTestId("settings-dreamina-message")).toHaveTextContent("已授权（新账号）");
   });
 
-  it("C2.2 & C2.3: LibTV 陈旧测连结果被丢弃，外部参考操作中全部行按钮统一禁用", async () => {
+  it("C2.2: LibTV 陈旧测连结果被丢弃", async () => {
     const testDeferred = deferred<{ status: number; body: unknown }>();
-    const selectFilesDeferred = deferred<string[]>();
     let view = makeAppSettingsView({ enabled: true, provider: "libtv", libtvCredentialsConfigured: true });
 
     installDesktopStub({
-      selectFiles: vi.fn(() => selectFilesDeferred.promise),
       apiRequest: routingApiRequest([
         { method: "GET", path: "/api/settings", respond: () => okBody(view) },
         { method: "GET", path: "/api/settings/write-mode", respond: () => okBody({ mode: "approval", source: "settings", envVar: "AVW_DESKTOP_WRITE_MODE" }) },
@@ -329,17 +327,6 @@ describe("Track C 回归测试", () => {
             view = makeAppSettingsView({ enabled: true, provider: "libtv", libtvCredentialsConfigured: true });
             return okBody({ configured: true, view });
           },
-        },
-        {
-          method: "GET",
-          path: "/api/project/external-refs",
-          respond: () =>
-            okBody({
-              refs: [
-                { id: "r1", path: "E:/a.md", kind: "file", label: "a.md", addedAt: "2026-12-10T00:00:00.000Z", source: "settings", grant: "persistent", exists: false },
-                { id: "r2", path: "E:/b.md", kind: "file", label: "b.md", addedAt: "2026-12-10T00:00:00.000Z", source: "settings", grant: "persistent", exists: true },
-              ],
-            }),
         },
       ]),
     });
@@ -361,18 +348,6 @@ describe("Track C 回归测试", () => {
       await Promise.resolve();
     });
     expect(screen.queryByTestId("settings-libtv-test-result")).toBeNull();
-
-    fireEvent.click(screen.getByTestId("settings-tab-extrefs"));
-    const rows = await screen.findAllByTestId("external-ref-row");
-    fireEvent.click(within(rows[0]!).getByTestId("external-ref-relink"));
-    expect(within(rows[0]!).getByTestId("external-ref-relink")).toBeDisabled();
-    expect(within(rows[0]!).getByTestId("external-ref-remove")).toBeDisabled();
-    expect(within(rows[1]!).getByTestId("external-ref-remove")).toBeDisabled();
-
-    await act(async () => {
-      selectFilesDeferred.resolve([]);
-      await Promise.resolve();
-    });
   });
 
   it("C1.2: darkroomClient 不再吞掉 reviewQueue 错误，GenerationPage 展示非 not-open 错误且静默刷新保留旧数据", async () => {
