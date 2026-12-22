@@ -81,6 +81,8 @@ function makeCollabStatus(overrides: {
   unpushedFileCount?: number;
   lockedShotCount?: number;
   sharedWorkspaceReady?: boolean;
+  agentSkillsReady?: boolean;
+  extraHostPointersReady?: boolean;
 } = {}): CollabStatusView {
   const primaryIde = overrides.primaryIde ?? "codex";
   const syncedSet = new Set<Ide>(overrides.syncedIdes ?? ["codex"]);
@@ -107,6 +109,8 @@ function makeCollabStatus(overrides: {
       primaryIde,
       sharedWorkspaceReady: overrides.sharedWorkspaceReady ?? true,
       agentsMdExists: true,
+      agentSkillsReady: overrides.agentSkillsReady ?? (overrides.sharedWorkspaceReady ?? true),
+      extraHostPointersReady: overrides.extraHostPointersReady ?? (overrides.sharedWorkspaceReady ?? true),
       ides: [
         {
           ide: "codex",
@@ -166,6 +170,7 @@ function makeCollabStatus(overrides: {
         {
           client: "cursor",
           label: "Cursor",
+          tier: "primary",
           ideSyncId: "cursor",
           bundled: {
             mode: "bundled",
@@ -187,6 +192,7 @@ function makeCollabStatus(overrides: {
         {
           client: "claude-code",
           label: "Claude Code",
+          tier: "primary",
           ideSyncId: "claude-code",
           bundled: {
             mode: "bundled",
@@ -195,7 +201,7 @@ function makeCollabStatus(overrides: {
             label: "桌面端随包免安装（推荐）",
             configPathHint: ".mcp.json（项目根目录）",
             snippet: '{"mcpServers":{"ai-video-workflow":{"type":"stdio","command":"AVW.exe"}}}',
-            cliCommand: "claude mcp add -e ELECTRON_RUN_AS_NODE=1 ai-video-workflow -- AVW.exe mcp-entry.mjs",
+            cliCommand: "claude mcp add ai-video-workflow -e ELECTRON_RUN_AS_NODE=1 -- AVW.exe mcp-entry.mjs",
           },
           globalCli: {
             mode: "global-cli",
@@ -210,6 +216,7 @@ function makeCollabStatus(overrides: {
         {
           client: "codex",
           label: "Codex",
+          tier: "primary",
           ideSyncId: "codex",
           bundled: {
             mode: "bundled",
@@ -233,6 +240,7 @@ function makeCollabStatus(overrides: {
         {
           client: "trae",
           label: "Trae",
+          tier: "primary",
           ideSyncId: "trae",
           bundled: {
             mode: "bundled",
@@ -252,8 +260,144 @@ function makeCollabStatus(overrides: {
           },
         },
         {
+          client: "antigravity",
+          label: "Antigravity",
+          tier: "primary",
+          ideSyncId: null,
+          bundled: {
+            mode: "bundled",
+            available: bundledAvailable,
+            format: "json",
+            label: "桌面端随包免安装（推荐）",
+            configPathHint: "~/.gemini/antigravity/mcp_config.json（或 Agent 面板右上角菜单 → Manage MCP Servers → View raw config）",
+            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","codex"]}}}',
+          },
+          globalCli: {
+            mode: "global-cli",
+            available: globalCliAvailable,
+            format: "json",
+            label: "全局 CLI 命令",
+            configPathHint: "~/.gemini/antigravity/mcp_config.json（或 Agent 面板右上角菜单 → Manage MCP Servers → View raw config）",
+            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"ai-video-workflow","args":["mcp-server","--ide","codex"]}}}',
+          },
+        },
+        {
+          client: "windsurf",
+          label: "Windsurf",
+          tier: "more",
+          ideSyncId: null,
+          bundled: {
+            mode: "bundled",
+            available: bundledAvailable,
+            format: "json",
+            label: "桌面端随包免安装（推荐）",
+            configPathHint: "~/.codeium/windsurf/mcp_config.json（或 Cascade 面板 → 外部工具图标 → Configure）",
+            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","codex"]}}}',
+          },
+          globalCli: {
+            mode: "global-cli",
+            available: globalCliAvailable,
+            format: "json",
+            label: "全局 CLI 命令",
+            configPathHint: "~/.codeium/windsurf/mcp_config.json（或 Cascade 面板 → 外部工具图标 → Configure）",
+            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"ai-video-workflow","args":["mcp-server","--ide","codex"]}}}',
+          },
+        },
+        {
+          client: "cline",
+          label: "Cline",
+          tier: "more",
+          ideSyncId: null,
+          bundled: {
+            mode: "bundled",
+            available: bundledAvailable,
+            format: "json",
+            label: "桌面端随包免安装（推荐）",
+            configPathHint: "Cline 面板 → MCP Servers → Configure MCP Servers（cline_mcp_settings.json）",
+            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","codex"]}}}',
+          },
+          globalCli: {
+            mode: "global-cli",
+            available: globalCliAvailable,
+            format: "json",
+            label: "全局 CLI 命令",
+            configPathHint: "Cline 面板 → MCP Servers → Configure MCP Servers（cline_mcp_settings.json）",
+            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"ai-video-workflow","args":["mcp-server","--ide","codex"]}}}',
+          },
+        },
+        {
+          client: "gemini-cli",
+          label: "Gemini CLI",
+          tier: "more",
+          ideSyncId: null,
+          bundled: {
+            mode: "bundled",
+            available: bundledAvailable,
+            format: "json",
+            label: "桌面端随包免安装（推荐）",
+            configPathHint: ".gemini/settings.json（项目内）或 ~/.gemini/settings.json（全局）",
+            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","codex"]}}}',
+            cliCommand: "gemini mcp add -e ELECTRON_RUN_AS_NODE=1 ai-video-workflow AVW.exe -- mcp-entry.mjs",
+          },
+          globalCli: {
+            mode: "global-cli",
+            available: globalCliAvailable,
+            format: "json",
+            label: "全局 CLI 命令",
+            configPathHint: ".gemini/settings.json（项目内）或 ~/.gemini/settings.json（全局）",
+            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"ai-video-workflow","args":["mcp-server","--ide","codex"]}}}',
+            cliCommand: "gemini mcp add ai-video-workflow ai-video-workflow -- mcp-server",
+          },
+        },
+        {
+          client: "vscode-copilot",
+          label: "VS Code (Copilot)",
+          tier: "more",
+          ideSyncId: null,
+          bundled: {
+            mode: "bundled",
+            available: bundledAvailable,
+            format: "json",
+            label: "桌面端随包免安装（推荐）",
+            configPathHint: ".vscode/mcp.json（工作区）或 VS Code 用户配置 mcp.json",
+            snippet: '{"servers":{"ai-video-workflow":{"type":"stdio","command":"AVW.exe","args":["mcp-entry.mjs"]}}}',
+          },
+          globalCli: {
+            mode: "global-cli",
+            available: globalCliAvailable,
+            format: "json",
+            label: "全局 CLI 命令",
+            configPathHint: ".vscode/mcp.json（工作区）或 VS Code 用户配置 mcp.json",
+            snippet: '{"servers":{"ai-video-workflow":{"type":"stdio","command":"ai-video-workflow","args":["mcp-server"]}}}',
+          },
+        },
+        {
+          client: "opencode",
+          label: "OpenCode",
+          tier: "more",
+          ideSyncId: null,
+          bundled: {
+            mode: "bundled",
+            available: bundledAvailable,
+            format: "json",
+            label: "桌面端随包免安装（推荐）",
+            configPathHint: "opencode.json（项目根目录）或 ~/.config/opencode/opencode.json（全局）",
+            snippet: '{"$schema":"https://opencode.ai/config.json","mcp":{"servers":{"ai-video-workflow":{"type":"local","command":["AVW.exe","mcp-entry.mjs"],"environment":{"ELECTRON_RUN_AS_NODE":"1"},"disabled":false}}}}',
+          },
+          globalCli: {
+            mode: "global-cli",
+            available: globalCliAvailable,
+            format: "json",
+            label: "全局 CLI 命令",
+            configPathHint: "opencode.json（项目根目录）或 ~/.config/opencode/opencode.json（全局）",
+            snippet: '{"$schema":"https://opencode.ai/config.json","mcp":{"servers":{"ai-video-workflow":{"type":"local","command":["ai-video-workflow","mcp-server"],"disabled":false}}}}',
+            cliCommand: "opencode mcp add ai-video-workflow -- ai-video-workflow mcp-server",
+          },
+        },
+        {
           client: "cherry-studio",
           label: "Cherry Studio",
+          tier: "more",
           ideSyncId: null,
           bundled: {
             mode: "bundled",
@@ -371,11 +515,13 @@ describe("方向 3 切片 3 · 项目配置第 5 页签「外部 AI 协作」", 
     expect(screen.getByTestId("project-config-collab-close")).toBeInTheDocument();
     expect(api.calls("GET", "/api/project/collab/status")).toBe(1);
 
-    // 校验 4 家编辑器状态、缺文件数与 Cherry Studio 共享入口状态
+    // 校验 4 家编辑器状态、缺文件数与通用开放标准入口状态
     expect(screen.getByTestId("collab-ide-status-codex")).toHaveTextContent("已同步");
     expect(screen.getByTestId("collab-ide-status-cursor")).toHaveTextContent("未同步");
     expect(screen.getByTestId("collab-ide-missing-cursor")).toHaveTextContent("缺 2 项文件");
-    expect(screen.getByTestId("collab-shared-entry-status")).toHaveTextContent("已就绪");
+    expect(screen.getByTestId("collab-shared-entry-status")).toHaveTextContent(
+      "通用开放标准入口（AGENTS.md、.agents/skills/ 与轻量宿主引导）：已就绪",
+    );
 
     // 勾选 Cursor 并将其设为主用，再点击同步所选编辑器
     fireEvent.click(screen.getByTestId("collab-ide-primary-cursor"));
@@ -426,7 +572,16 @@ describe("方向 3 切片 3 · 项目配置第 5 页签「外部 AI 协作」", 
     expect(screen.getByTestId("collab-readonly-sync-hint")).toHaveTextContent("只读模式已禁写");
     expect(api.calls("POST", "/api/project/collab/sync-ides")).toBe(0);
 
-    // MCP 5 客户端与随包/全局模式切换 + 复制
+    // MCP 5 枚常用客户端快捷按钮 + 更多客户端下拉框（6 家）与随包/全局模式切换 + 复制
+    const clientBar = screen.getByTestId("collab-mcp-clients");
+    expect(within(clientBar).getAllByRole("button")).toHaveLength(5);
+    const moreSelect = screen.getByTestId("collab-more-clients") as HTMLSelectElement;
+    expect(moreSelect).toHaveAttribute("aria-label", "更多客户端");
+    expect(moreSelect.options).toHaveLength(7);
+    expect(moreSelect.options[0]?.text).toBe("更多客户端 (6)");
+    expect(moreSelect.value).toBe("");
+    expect(moreSelect).not.toHaveClass("is-active");
+
     fireEvent.click(screen.getByTestId("collab-mcp-client-cursor"));
     expect(screen.getByTestId("collab-mcp-path-hint")).toHaveTextContent(".cursor/mcp.json");
 
@@ -436,6 +591,9 @@ describe("方向 3 切片 3 · 项目配置第 5 页签「外部 AI 协作」", 
 
     fireEvent.click(screen.getByTestId("collab-mcp-client-trae"));
     expect(screen.getByTestId("collab-mcp-path-hint")).toHaveTextContent("Trae");
+
+    fireEvent.click(screen.getByTestId("collab-mcp-client-antigravity"));
+    expect(screen.getByTestId("collab-mcp-path-hint")).toHaveTextContent("antigravity/mcp_config.json");
 
     fireEvent.click(screen.getByTestId("collab-mcp-client-codex"));
     expect(screen.getByTestId("collab-mcp-path-hint")).toHaveTextContent("~/.codex/config.toml");
@@ -447,17 +605,41 @@ describe("方向 3 切片 3 · 项目配置第 5 页签「外部 AI 协作」", 
       expect(clipboardWriteSpy).toHaveBeenCalledWith("codex mcp add ai-video-workflow --env ELECTRON_RUN_AS_NODE=1 -- AVW.exe mcp-entry.mjs"),
     );
 
-    // 切到全局命令行（不可用态）展示温和提示
+    // 通过「更多客户端」下拉切到 Windsurf / VS Code (Copilot) / OpenCode / Cherry Studio
+    fireEvent.change(moreSelect, { target: { value: "windsurf" } });
+    expect(moreSelect.value).toBe("windsurf");
+    expect(moreSelect).toHaveClass("is-active");
+    expect(screen.getByTestId("collab-mcp-client-codex")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("collab-mcp-path-hint")).toHaveTextContent("windsurf/mcp_config.json");
+
+    fireEvent.change(moreSelect, { target: { value: "vscode-copilot" } });
+    expect(screen.getByTestId("collab-mcp-path-hint")).toHaveTextContent(".vscode/mcp.json");
+    expect(screen.getByTestId("collab-mcp-snippet")).toHaveTextContent('"servers"');
+
+    fireEvent.change(moreSelect, { target: { value: "opencode" } });
+    expect(screen.getByTestId("collab-mcp-path-hint")).toHaveTextContent("opencode.json");
+    expect(screen.getByTestId("collab-mcp-snippet")).toHaveTextContent('"type":"local"');
+    expect(screen.queryByTestId("collab-mcp-copy-cli")).toBeNull();
+
+    // 切到全局命令行（不可用态）展示温和提示，且 OpenCode global 模式展示复制终端命令按钮
     fireEvent.click(screen.getByTestId("collab-mcp-mode-global-cli"));
     expect(screen.getByTestId("collab-mcp-unavailable-hint")).toHaveTextContent("未检测到全局命令行");
+    expect(screen.getByTestId("collab-mcp-copy-cli")).toBeInTheDocument();
 
-    // 切到 Cherry Studio 展示独立字段并支持一键复制逐项字段
-    fireEvent.click(screen.getByTestId("collab-mcp-client-cherry-studio"));
+    // 下拉切到 Cherry Studio 展示独立字段并支持一键复制逐项字段
+    fireEvent.change(moreSelect, { target: { value: "cherry-studio" } });
+    expect(moreSelect).toHaveClass("is-active");
     expect(screen.getByTestId("collab-mcp-cherry-fields")).toHaveTextContent("ai-video-workflow");
     fireEvent.click(screen.getByTestId("collab-mcp-copy-fields"));
     await waitFor(() =>
       expect(clipboardWriteSpy).toHaveBeenCalledWith(expect.stringContaining("命令：ai-video-workflow")),
     );
+
+    // 点击快捷按钮时下拉值恢复空占位并取消激活高亮
+    fireEvent.click(screen.getByTestId("collab-mcp-client-cursor"));
+    expect(moreSelect.value).toBe("");
+    expect(moreSelect).not.toHaveClass("is-active");
+    expect(screen.getByTestId("collab-mcp-client-cursor")).toHaveAttribute("aria-pressed", "true");
 
     // 全步骤交接指令：校验 3 项只读计数微徽标、基线提醒、12 项下拉切换与复制
     expect(screen.getByTestId("collab-badge-annotations")).toHaveTextContent("未解决返修 2");
@@ -983,7 +1165,9 @@ describe("方向 3 切片 3 · 冷审返修回归（P1/P2 全项）", () => {
 
     // P2-3：共享入口未就绪时展示 AlertTriangle 警告图标与警告样式
     const sharedNote = screen.getByTestId("collab-shared-entry-status");
-    expect(sharedNote).toHaveTextContent("待同步");
+    expect(sharedNote).toHaveTextContent(
+      "通用开放标准入口（AGENTS.md、.agents/skills/ 与轻量宿主引导）：待同步",
+    );
     expect(sharedNote).toHaveClass("collab-shared-note--warn");
     expect(screen.getByTestId("collab-shared-entry-icon-warn")).toBeInTheDocument();
 

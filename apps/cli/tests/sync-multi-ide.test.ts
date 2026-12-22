@@ -4,7 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 
+import {
+  CORE_AGENT_SKILL_NAMES,
+  EXTRA_HOST_POINTER_SPECS,
+  MANAGED_HOST_POINTER_MARKER
+} from "../src/lib/agent-workspace.js";
 import { STEP_DIRS, SUPPORTED_IDES } from "../src/lib/constants.js";
+import { createProject } from "../src/lib/init.js";
 import { readProjectConfig } from "../src/lib/project-config.js";
 import {
   IDE_RUNTIME_REQUIREMENTS,
@@ -102,6 +108,8 @@ describe("multi-host IDE sync inspection and batch sync", () => {
     expect(initialStatus.primaryIde).toBe("codex");
     expect(initialStatus.agentsMdExists).toBe(false);
     expect(initialStatus.sharedWorkspaceReady).toBe(false);
+    expect(initialStatus.agentSkillsReady).toBe(false);
+    expect(initialStatus.extraHostPointersReady).toBe(false);
     expect(initialStatus.ides).toHaveLength(SUPPORTED_IDES.length);
     for (const item of initialStatus.ides) {
       expect(item.synced).toBe(false);
@@ -118,6 +126,8 @@ describe("multi-host IDE sync inspection and batch sync", () => {
 
     expect(partialStatus.agentsMdExists).toBe(true);
     expect(partialStatus.sharedWorkspaceReady).toBe(true);
+    expect(partialStatus.agentSkillsReady).toBe(true);
+    expect(partialStatus.extraHostPointersReady).toBe(true);
     const byIde = new Map(partialStatus.ides.map((item) => [item.ide, item]));
     expect(byIde.get("codex")).toMatchObject({
       synced: true,
@@ -151,6 +161,8 @@ describe("multi-host IDE sync inspection and batch sync", () => {
     expect(result.status.primaryIde).toBe("claude-code");
     expect(result.status.sharedWorkspaceReady).toBe(true);
     expect(result.status.agentsMdExists).toBe(true);
+    expect(result.status.agentSkillsReady).toBe(true);
+    expect(result.status.extraHostPointersReady).toBe(true);
     expect(result.status.ides.every((item) => item.synced)).toBe(true);
     expect(result.status.ides.find((item) => item.ide === "claude-code")?.isPrimary).toBe(true);
 
@@ -271,5 +283,97 @@ describe("multi-host IDE sync inspection and batch sync", () => {
         ides: ["cursor"]
       })
     ).rejects.toThrow(/does not exist/iu);
+  });
+
+  test("Phase 4A: syncProject generates .agents/skills (all 9 pack skills) + 4 host pointers, preserves custom files/skills, updates .gitignore, and passes full verifyProject", async () => {
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "avw-phase4a-open-std-"));
+    tempRoots.push(projectRoot);
+    await seedWorkflowProject(projectRoot, "codex");
+
+    // 预置用户自定义的 .agents/skills 自定义技能、以及无托管标记的 GEMINI.md / .windsurfrules
+    const customSkillFile = path.join(projectRoot, ".agents", "skills", "my-custom-skill", "SKILL.md");
+    await fs.ensureDir(path.dirname(customSkillFile));
+    await fs.writeFile(customSkillFile, "# My Custom Skill\n\nKeep me intact.\n", "utf8");
+
+    const customGeminiPath = path.join(projectRoot, "GEMINI.md");
+    const customWindsurfPath = path.join(projectRoot, ".windsurfrules");
+    await fs.writeFile(customGeminiPath, "# User Custom Gemini Rules\n\nDo not overwrite me.\n", "utf8");
+    await fs.writeFile(customWindsurfPath, "# User Custom Windsurf Rules\n\nKeep custom rules.\n", "utf8");
+
+    // 预置旧版含托管标记的 .clinerules，验证托管文件会被自动更新
+    const managedClinePath = path.join(projectRoot, ".clinerules");
+    await fs.writeFile(managedClinePath, `${MANAGED_HOST_POINTER_MARKER}\n# Outdated Cline Pointer\n`, "utf8");
+
+    await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
+
+    // 1. 全部 9 份 pack 技能同步至 .agents/skills/，同时保留用户自建技能
+    expect(CORE_AGENT_SKILL_NAMES).toHaveLength(9);
+    for (const skillName of CORE_AGENT_SKILL_NAMES) {
+      const skillPath = path.join(projectRoot, ".agents", "skills", skillName, "SKILL.md");
+      expect(await fs.pathExists(skillPath), `missing .agents/skills/${skillName}/SKILL.md`).toBe(true);
+    }
+    expect(await fs.readFile(customSkillFile, "utf8")).toBe("# My Custom Skill\n\nKeep me intact.\n");
+
+    // 2. 4 份轻量宿主引导指针均存在；无托管标记的用户文件未被覆盖；有托管标记与新建文件均写入最新指针内容
+    expect(EXTRA_HOST_POINTER_SPECS).toHaveLength(4);
+    expect(await fs.readFile(customGeminiPath, "utf8")).toBe("# User Custom Gemini Rules\n\nDo not overwrite me.\n");
+    expect(await fs.readFile(customWindsurfPath, "utf8")).toBe("# User Custom Windsurf Rules\n\nKeep custom rules.\n");
+
+    const updatedCline = await fs.readFile(managedClinePath, "utf8");
+    expect(updatedCline).toContain(MANAGED_HOST_POINTER_MARKER);
+    expect(updatedCline).toContain("[AGENTS.md](AGENTS.md)");
+    expect(updatedCline).toContain("[.agents/skills/](.agents/skills/)");
+    expect(updatedCline).toContain("[文档/智能体工作区/入口说明.md](文档/智能体工作区/入口说明.md)");
+    expect(updatedCline).toContain("[文档/智能体工作区/边界与交接.md](文档/智能体工作区/边界与交接.md)");
+
+    const copilotPath = path.join(projectRoot, ".github", "copilot-instructions.md");
+    expect(await fs.pathExists(copilotPath)).toBe(true);
+    const copilotContent = await fs.readFile(copilotPath, "utf8");
+    expect(copilotContent).toContain(MANAGED_HOST_POINTER_MARKER);
+    expect(copilotContent).toContain("[AGENTS.md](../AGENTS.md)");
+    expect(copilotContent).toContain("[.agents/skills/](../.agents/skills/)");
+    expect(copilotContent).toContain("[文档/智能体工作区/入口说明.md](../文档/智能体工作区/入口说明.md)");
+    expect(copilotContent).toContain("[文档/智能体工作区/边界与交接.md](../文档/智能体工作区/边界与交接.md)");
+
+    // 3. .gitignore 包含 .agents/ 与 4 份轻量入口路径，但不宽泛忽略整个 .github/
+    const gitignore = await fs.readFile(path.join(projectRoot, ".gitignore"), "utf8");
+    const gitignoreLines = new Set(gitignore.split(/\r?\n/u).map((line) => line.trim()));
+    expect(gitignoreLines.has(".agents/")).toBe(true);
+    expect(gitignoreLines.has("GEMINI.md")).toBe(true);
+    expect(gitignoreLines.has(".windsurfrules")).toBe(true);
+    expect(gitignoreLines.has(".clinerules")).toBe(true);
+    expect(gitignoreLines.has(".github/copilot-instructions.md")).toBe(true);
+    expect(gitignoreLines.has(".github/")).toBe(false);
+
+    // 4. 在一个真实 createProject 初始化的纯净项目中运行 syncProject + verifyProject（含 .github/copilot-instructions.md 与 .agents/），零死链、零冲突、零嵌套误报
+    const cleanParent = await fs.mkdtemp(path.join(os.tmpdir(), "avw-phase4a-verify-"));
+    tempRoots.push(cleanParent);
+    const cleanRoot = await createProject({
+      targetRoot: cleanParent,
+      projectName: "phase4a-verify-project",
+      pack: "official-ai-video",
+      ide: "codex",
+      imagePlatform: "midjourney",
+      videoPlatform: "seedance",
+      startFrom: "script"
+    });
+
+    await syncProject({ repoRoot, projectRoot: cleanRoot, ide: "codex", pack: "official-ai-video" });
+    // 在 .agents/ 内放一份假 project.config.yaml，验证 verifyNestedProjects 显式跳过 .agents
+    const nestedFixture = path.join(cleanRoot, ".agents", "sandbox-nested", "project.config.yaml");
+    await fs.ensureDir(path.dirname(nestedFixture));
+    await fs.writeFile(nestedFixture, "pack: official-ai-video\n", "utf8");
+
+    const geminiContent = await fs.readFile(path.join(cleanRoot, "GEMINI.md"), "utf8");
+    expect(geminiContent).toContain(MANAGED_HOST_POINTER_MARKER);
+    expect(geminiContent).toContain("[AGENTS.md](AGENTS.md)");
+
+    const verification = await verifyProject({
+      projectRoot: cleanRoot,
+      ide: "codex",
+      pack: "official-ai-video"
+    });
+    expect(verification.issues).toEqual([]);
+    expect(verification.ok).toBe(true);
   });
 });

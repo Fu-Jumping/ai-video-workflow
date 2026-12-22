@@ -93,6 +93,15 @@ describe("策划页其他材料发现", () => {
     await writeFile(path.join(fixture.projectRoot, "06_执行计划/任意笔记.md"), "# 不属于其他材料\n");
     await writeFile(path.join(fixture.projectRoot, ".private.md"), "# 隐藏\n");
     await writeFile(path.join(fixture.projectRoot, "AGENTS.md"), "# AGENTS\n智能体入口说明\n");
+    await writeFile(path.join(fixture.projectRoot, "GEMINI.md"), "# Gemini\n轻量引导指针\n");
+    await writeFile(path.join(fixture.projectRoot, "SOUL.md"), "# Soul\n宿主记忆\n");
+    await writeFile(path.join(fixture.projectRoot, "USER.md"), "# User\n用户偏好\n");
+    await writeFile(path.join(fixture.projectRoot, ".windsurfrules"), "# Windsurf\n");
+    await writeFile(path.join(fixture.projectRoot, ".clinerules"), "# Cline\n");
+    await mkdir(path.join(fixture.projectRoot, ".github"), { recursive: true });
+    await writeFile(path.join(fixture.projectRoot, ".github/copilot-instructions.md"), "# Copilot\n");
+    await mkdir(path.join(fixture.projectRoot, ".agents/skills/film-workflow"), { recursive: true });
+    await writeFile(path.join(fixture.projectRoot, ".agents/skills/film-workflow/SKILL.md"), "# Skill\n");
     await mkdir(path.join(fixture.projectRoot, "文档/智能体工作区"), { recursive: true });
     await writeFile(path.join(fixture.projectRoot, "文档/智能体工作区/入口说明.md"), "# 入口说明\n协作镜像\n");
     const outside = path.join(fixture.tempRoot, "outside-notes");
@@ -117,6 +126,9 @@ describe("策划页其他材料发现", () => {
     expect(ids.some((id) => id.includes("外部.md"))).toBe(false);
     expect(ids.some((id) => id.startsWith("."))).toBe(false);
     expect(ids).not.toContain("AGENTS.md");
+    expect(ids).not.toContain("GEMINI.md");
+    expect(ids).not.toContain("SOUL.md");
+    expect(ids).not.toContain("USER.md");
     expect(ids.some((id) => id.startsWith("文档/智能体工作区/"))).toBe(false);
     expect((body.data.warnings ?? []).join(" ")).toMatch(/工作记录/u);
   });

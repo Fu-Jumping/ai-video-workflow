@@ -405,11 +405,39 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
       "claude-code",
       "codex",
       "trae",
+      "antigravity",
+      "windsurf",
+      "cline",
+      "gemini-cli",
+      "vscode-copilot",
+      "opencode",
+      "cherry-studio",
+    ]);
+    expect(configs.filter((item) => item.tier === "primary").map((item) => item.client)).toEqual([
+      "cursor",
+      "claude-code",
+      "codex",
+      "trae",
+      "antigravity",
+    ]);
+    expect(configs.filter((item) => item.tier === "more").map((item) => item.client)).toEqual([
+      "windsurf",
+      "cline",
+      "gemini-cli",
+      "vscode-copilot",
+      "opencode",
       "cherry-studio",
     ]);
 
+    const forbiddenHintTokens = ["App" + "Data", "C:\\" + "Users", "/" + "Users/"];
     for (const item of configs) {
       for (const variant of [item.bundled, item.globalCli]) {
+        // PUB-01：全部 11 家 configPathHint 零本机用户路径与盘符泄露
+        for (const forbidden of forbiddenHintTokens) {
+          expect(variant.configPathHint.toLowerCase()).not.toContain(forbidden.toLowerCase());
+        }
+        expect(variant.configPathHint).not.toMatch(/[A-Za-z]:\\/u);
+
         if (variant.format === "toml") {
           const parsedToml = parseSimpleToml(variant.snippet);
           const serverTable = parsedToml["mcp_servers.ai-video-workflow"];
@@ -422,6 +450,56 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
             });
           }
           expect(variant.cliCommand).toContain("codex mcp add ai-video-workflow ");
+        } else if (item.client === "vscode-copilot") {
+          const parsedJson = JSON.parse(variant.snippet) as {
+            servers: {
+              "ai-video-workflow": {
+                type: string;
+                command: string;
+                args: string[];
+                env?: Record<string, string>;
+              };
+            };
+          };
+          const server = parsedJson.servers["ai-video-workflow"];
+          expect(server.type).toBe("stdio");
+          expect(server.args).toContain(path.resolve(windowsProject));
+          if (variant.mode === "bundled") {
+            expect(server.command).toBe("C:\\Program Files\\AVW Desktop\\AVW Desktop.exe");
+            expect(server.env).toEqual({ ELECTRON_RUN_AS_NODE: "1" });
+          } else {
+            expect(server.command).toBe("ai-video-workflow");
+            expect(server.env).toBeUndefined();
+          }
+        } else if (item.client === "opencode") {
+          const parsedJson = JSON.parse(variant.snippet) as {
+            $schema: string;
+            mcp: {
+              servers: {
+                "ai-video-workflow": {
+                  type: string;
+                  command: string[];
+                  environment?: Record<string, string>;
+                  disabled: boolean;
+                };
+              };
+            };
+          };
+          expect(parsedJson.$schema).toBe("https://opencode.ai/config.json");
+          const server = parsedJson.mcp.servers["ai-video-workflow"];
+          expect(server.type).toBe("local");
+          expect(Array.isArray(server.command)).toBe(true);
+          expect(server.command).toContain(path.resolve(windowsProject));
+          expect(server.disabled).toBe(false);
+          if (variant.mode === "bundled") {
+            expect(server.command[0]).toBe("C:\\Program Files\\AVW Desktop\\AVW Desktop.exe");
+            expect(server.environment).toEqual({ ELECTRON_RUN_AS_NODE: "1" });
+            expect(variant.cliCommand).toBeUndefined();
+          } else {
+            expect(server.command[0]).toBe("ai-video-workflow");
+            expect(server.environment).toBeUndefined();
+            expect(variant.cliCommand).toContain("opencode mcp add ai-video-workflow -- ai-video-workflow mcp-server");
+          }
         } else {
           const parsedJson = JSON.parse(variant.snippet) as {
             mcpServers: {
@@ -443,6 +521,23 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
         }
       }
     }
+
+    // Gemini CLI 专用命令行参数顺序与跨平台安全引号校验
+    const geminiCfg = configs.find((c) => c.client === "gemini-cli")!;
+    expect(geminiCfg.bundled.cliCommand).toContain(
+      "gemini mcp add -e ELECTRON_RUN_AS_NODE=1 ai-video-workflow 'C:\\Program Files\\AVW Desktop\\AVW Desktop.exe' -- ",
+    );
+    expect(geminiCfg.globalCli.cliCommand).toContain(
+      "gemini mcp add ai-video-workflow ai-video-workflow -- mcp-server --project ",
+    );
+    expect(geminiCfg.bundled.cliCommand).toContain("director''s cut");
+
+    // Antigravity / Windsurf / Cline / VS Code / OpenCode 提示路径关键语义
+    expect(configs.find((c) => c.client === "antigravity")!.bundled.configPathHint).toContain("mcp_config.json");
+    expect(configs.find((c) => c.client === "windsurf")!.bundled.configPathHint).toContain("windsurf/mcp_config.json");
+    expect(configs.find((c) => c.client === "cline")!.bundled.configPathHint).toContain("cline_mcp_settings.json");
+    expect(configs.find((c) => c.client === "vscode-copilot")!.label).toBe("VS Code (Copilot)");
+    expect(configs.find((c) => c.client === "opencode")!.label).toBe("OpenCode");
 
     // P0-1: claude mcp add 必须将 <name> 置于 -e 之前，避免 -e 可变长参数吞并 server 名
     const claudeCfg = configs.find((c) => c.client === "claude-code")!;
@@ -501,7 +596,9 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
     expect(data.project.projectName).toBe("协作后端测试片");
     expect(data.ideSync.ides).toHaveLength(4);
     expect(data.ideSync.ides.every((item) => !item.synced)).toBe(true);
-    expect(data.mcp.clients).toHaveLength(5);
+    expect(data.ideSync.agentSkillsReady).toBe(false);
+    expect(data.ideSync.extraHostPointersReady).toBe(false);
+    expect(data.mcp.clients).toHaveLength(11);
     expect(data.overview.baselineStatus).toBe("missing");
     expect(data.overview.openAnnotationCount).toBe(0);
     expect(data.overview.lockedShotCount).toBe(0);
@@ -544,10 +641,18 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
     const view = synced.json.data!;
     expect(view.project.primaryIde).toBe("claude-code");
     expect(view.ideSync.sharedWorkspaceReady).toBe(true);
+    expect(view.ideSync.agentSkillsReady).toBe(true);
+    expect(view.ideSync.extraHostPointersReady).toBe(true);
     expect(view.ideSync.ides.find((i) => i.ide === "cursor")?.synced).toBe(true);
     expect(view.ideSync.ides.find((i) => i.ide === "claude-code")?.synced).toBe(true);
     expect(view.ideSync.ides.find((i) => i.ide === "claude-code")?.isPrimary).toBe(true);
     expect(existsSync(path.join(projectRoot, "CLAUDE.md"))).toBe(true);
+    expect(existsSync(path.join(projectRoot, "GEMINI.md"))).toBe(true);
+    expect(existsSync(path.join(projectRoot, ".agents", "skills", "film-workflow", "SKILL.md"))).toBe(true);
+
+    // 额外放置 SOUL.md / USER.md，验证与 GEMINI.md / CLAUDE.md / AGENTS.md 一并排除在 Step 1 其他材料外
+    writeFileSync(path.join(projectRoot, "SOUL.md"), "# Soul\n", "utf8");
+    writeFileSync(path.join(projectRoot, "USER.md"), "# User\n", "utf8");
 
     // project.config.yaml 已写入 claude-code 且基线已同步，不会误报外部未推送改动
     expect((await readProjectConfig(projectRoot)).config?.ide).toBe("claude-code");
@@ -555,13 +660,19 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
     const configUnpushed = unpushed?.files.some((f) => f.relPath === "project.config.yaml") ?? false;
     expect(configUnpushed).toBe(false);
 
-    // 校验 project-documents.ts 过滤根目录 CLAUDE.md（同时仍发现正常自定义材料）
+    // 校验 project-documents.ts 过滤根目录 CLAUDE.md / AGENTS.md / GEMINI.md / SOUL.md / USER.md（同时仍发现正常自定义材料）
     const discovered = await discoverPlanningMaterials(projectRoot);
     expect(discovered.relPaths).not.toContain("CLAUDE.md");
     expect(discovered.relPaths).not.toContain("AGENTS.md");
+    expect(discovered.relPaths).not.toContain("GEMINI.md");
+    expect(discovered.relPaths).not.toContain("SOUL.md");
+    expect(discovered.relPaths).not.toContain("USER.md");
     expect(discovered.relPaths).toContain("导演随笔.md");
     const planningDocs = await readPlanningWorkspaceDocuments(api.session.dataSource!.snapshot);
     expect(planningDocs.documents.some((doc) => doc.relPath === "CLAUDE.md")).toBe(false);
+    expect(planningDocs.documents.some((doc) => doc.relPath === "GEMINI.md")).toBe(false);
+    expect(planningDocs.documents.some((doc) => doc.relPath === "SOUL.md")).toBe(false);
+    expect(planningDocs.documents.some((doc) => doc.relPath === "USER.md")).toBe(false);
     expect(planningDocs.documents.some((doc) => doc.relPath === "导演随笔.md")).toBe(true);
 
     await api.session.close();
@@ -719,6 +830,12 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
       ".avw/shot-overrides.json",
       ".git/HEAD",
       ".libtv/session.json",
+      ".agents/skills/film-workflow/SKILL.md",
+      ".github/copilot-instructions.md",
+      "GEMINI.md",
+      "gemini.md",
+      ".windsurfrules",
+      ".clinerules",
       ".codex/agent-rules.md",
       ".cursor/rules/ai-video-workflow.mdc",
       ".claude/settings.json",

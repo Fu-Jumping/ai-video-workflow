@@ -99,7 +99,13 @@ const MATERIAL_SKIP = /^(?:\.|\.avw$|00_|01_|02_|03_|04_|05_|06_|07_|内容|已�
 function isAgentWorkspaceEntry(name: string, isDirectory: boolean): boolean {
   if (isDirectory) return name === "智能体工作区";
   const lower = name.toLowerCase();
-  return lower === "agents.md" || lower === "claude.md";
+  return (
+    lower === "agents.md"
+    || lower === "claude.md"
+    || lower === "gemini.md"
+    || lower === "soul.md"
+    || lower === "user.md"
+  );
 }
 
 export async function discoverPlanningMaterials(projectRoot: string): Promise<{ relPaths: string[]; warnings: string[] }> {

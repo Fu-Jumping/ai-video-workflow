@@ -2,6 +2,11 @@ import fs from "fs-extra";
 import path from "node:path";
 
 import {
+  CORE_AGENT_SKILL_NAMES,
+  EXTRA_HOST_POINTER_SPECS,
+  MANAGED_HOST_POINTER_MARKER,
+  OPEN_STANDARD_SKILLS_DIR,
+  buildExtraHostPointerContent,
   generatedLocalSurfaceIgnoreBlock,
   sharedAgentDocsBoundaryPath,
   sharedAgentDocsDir,
@@ -72,6 +77,8 @@ export interface ProjectIdeSyncSummary {
   primaryIde: Ide;
   sharedWorkspaceReady: boolean;
   agentsMdExists: boolean;
+  agentSkillsReady: boolean;
+  extraHostPointersReady: boolean;
   ides: ProjectIdeSyncItem[];
 }
 
@@ -118,6 +125,79 @@ async function ensureSharedAgentWorkspace(projectRoot: string): Promise<void> {
   }
   for (const [fileName, content] of Object.entries(sharedAiWorkspaceDocs)) {
     await writeFileIfMissing(path.join(projectRoot, sharedAgentDocsDir, fileName), content, projectRoot);
+  }
+}
+
+async function syncOpenStandardSkills(projectRoot: string, packRoot: string): Promise<void> {
+  let sourceSkillsRoot = path.join(packRoot, "skills");
+  if (!(await fs.pathExists(sourceSkillsRoot))) {
+    const officialSkillsRoot = path.join(packRoot, "..", DEFAULT_PACK, "skills");
+    if (!(await fs.pathExists(officialSkillsRoot))) {
+      return;
+    }
+    sourceSkillsRoot = officialSkillsRoot;
+  }
+
+  const agentsRoot = path.join(projectRoot, ".agents");
+  const targetSkillsRoot = path.join(agentsRoot, "skills");
+  await assertNoSymlinkInsideRoot(projectRoot, agentsRoot, ".agents");
+  await assertNoSymlinkInsideRoot(projectRoot, targetSkillsRoot, OPEN_STANDARD_SKILLS_DIR);
+  await fs.ensureDir(targetSkillsRoot);
+  await assertNoSymlinkInsideRoot(projectRoot, targetSkillsRoot, OPEN_STANDARD_SKILLS_DIR);
+
+  const entries = await fs.readdir(sourceSkillsRoot, { withFileTypes: true });
+  for (const entry of entries) {
+    const srcSkillPath = path.join(sourceSkillsRoot, entry.name);
+    if (entry.isSymbolicLink()) {
+      throw new CliUserError(`拒绝复制符号链接技能源：${srcSkillPath}`);
+    }
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const destSkillPath = path.join(targetSkillsRoot, entry.name);
+    await assertNoSymlinkInsideRoot(projectRoot, destSkillPath, `${OPEN_STANDARD_SKILLS_DIR}/${entry.name}`);
+    await copyDirectory(srcSkillPath, destSkillPath, projectRoot);
+  }
+}
+
+async function syncExtraHostPointers(projectRoot: string): Promise<void> {
+  const legacyBoundaryPath = path.join(projectRoot, sharedAgentDocsDir, "边界说明.md");
+  const newBoundaryPath = path.join(projectRoot, sharedAgentDocsBoundaryPath);
+  const useLegacyBoundary = (await fs.pathExists(legacyBoundaryPath)) && !(await fs.pathExists(newBoundaryPath));
+
+  for (const spec of EXTRA_HOST_POINTER_SPECS) {
+    const targetPath = path.join(projectRoot, ...spec.relPath.split("/"));
+    await assertNoSymlinkInsideRoot(projectRoot, targetPath, spec.relPath);
+    const existingStat = await fs.lstat(targetPath).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      throw err;
+    });
+    const content = useLegacyBoundary
+      ? buildExtraHostPointerContent({
+          hostLabel: spec.hostLabel,
+          linkPrefix: spec.linkPrefix,
+          boundaryRelPath: `${sharedAgentDocsDir}/边界说明.md`
+        })
+      : spec.content;
+
+    if (existingStat) {
+      if (existingStat.isSymbolicLink() || !existingStat.isFile()) {
+        throw new CliUserError(`目标引导文件必须是普通非软链文件：${targetPath}`);
+      }
+      const existingContent = await fs.readFile(targetPath, "utf8");
+      if (!existingContent.includes(MANAGED_HOST_POINTER_MARKER)) {
+        // 用户自定义文件（不含托管标记）：绝不覆盖。
+        continue;
+      }
+      if (existingContent !== content) {
+        await fs.writeFile(targetPath, content, "utf8");
+      }
+      continue;
+    }
+
+    await fs.ensureDir(path.dirname(targetPath));
+    await assertNoSymlinkInsideRoot(projectRoot, targetPath, spec.relPath);
+    await fs.writeFile(targetPath, content, "utf8");
   }
 }
 
@@ -447,6 +527,8 @@ export async function syncProject(options: SyncProjectOptions): Promise<void> {
     throw new CliUserError(`Project root must be a non-symlink directory: ${options.projectRoot}`);
   }
   await ensureSharedAgentWorkspace(options.projectRoot);
+  await syncOpenStandardSkills(options.projectRoot, packRoot);
+  await syncExtraHostPointers(options.projectRoot);
   await ensureProjectGitignore(options.projectRoot);
   await syncIde(options.repoRoot, options.projectRoot, packRoot, options.ide);
 }
@@ -458,11 +540,21 @@ export async function inspectProjectIdeSyncStatus(
   projectRoot: string,
   primaryIde: Ide
 ): Promise<ProjectIdeSyncSummary> {
-  const [agentsMdExists, readmeExists, boundaryExists, legacyBoundaryExists] = await Promise.all([
+  const [agentsMdExists, readmeExists, boundaryExists, legacyBoundaryExists, skillChecks, pointerChecks] = await Promise.all([
     regularFileExists(path.join(projectRoot, sharedAgentEntryPath)),
     regularFileExists(path.join(projectRoot, sharedAgentDocsReadmePath)),
     regularFileExists(path.join(projectRoot, sharedAgentDocsBoundaryPath)),
-    regularFileExists(path.join(projectRoot, sharedAgentDocsDir, "边界说明.md"))
+    regularFileExists(path.join(projectRoot, sharedAgentDocsDir, "边界说明.md")),
+    Promise.all(
+      CORE_AGENT_SKILL_NAMES.map((skillName) =>
+        regularFileExists(path.join(projectRoot, ".agents", "skills", skillName, "SKILL.md"))
+      )
+    ),
+    Promise.all(
+      EXTRA_HOST_POINTER_SPECS.map((spec) =>
+        regularFileExists(path.join(projectRoot, ...spec.relPath.split("/")))
+      )
+    )
   ]);
 
   let sharedDocsReady = readmeExists && boundaryExists;
@@ -473,6 +565,8 @@ export async function inspectProjectIdeSyncStatus(
     sharedDocsReady = legacyChecks.every(Boolean);
   }
   const sharedWorkspaceReady = agentsMdExists && sharedDocsReady;
+  const agentSkillsReady = skillChecks.every(Boolean);
+  const extraHostPointersReady = pointerChecks.every(Boolean);
 
   const ides: ProjectIdeSyncItem[] = await Promise.all(
     SUPPORTED_IDES.map(async (ide): Promise<ProjectIdeSyncItem> => {
@@ -502,6 +596,8 @@ export async function inspectProjectIdeSyncStatus(
     primaryIde,
     sharedWorkspaceReady,
     agentsMdExists,
+    agentSkillsReady,
+    extraHostPointersReady,
     ides
   };
 }

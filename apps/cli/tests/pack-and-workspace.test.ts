@@ -283,9 +283,18 @@ describe("official-ai-video pack purification and 4-way consistency", () => {
       .map((line) => line.trim())
       .filter((line) => line.length > 0 && !line.startsWith("#"));
 
-    expect(expectedEntries.length).toBe(51);
+    expect(expectedEntries.length).toBe(56);
     expect(expectedEntries).toEqual(
-      expect.arrayContaining(["02_世界设定/**/*.png", "04_关键帧生成/**/*.png", "05_视频生成/**/*.mp4"])
+      expect.arrayContaining([
+        "02_世界设定/**/*.png",
+        "04_关键帧生成/**/*.png",
+        "05_视频生成/**/*.mp4",
+        ".agents/",
+        "GEMINI.md",
+        ".windsurfrules",
+        ".clinerules",
+        ".github/copilot-instructions.md"
+      ])
     );
     for (const entry of expectedEntries) {
       expect(actualLines.has(entry), `examples/官方示例-云上早市/.gitignore missing rule: ${entry}`).toBe(true);

@@ -36,6 +36,11 @@ outputs/
 .cursor/
 .claude/
 .trae/
+.agents/
+GEMINI.md
+.windsurfrules
+.clinerules
+.github/copilot-instructions.md
 00_前期研究/_资料库/*/raw/
 00_前期研究/_资料库/*/media/
 00_前期研究/_资料库/*/full-comments/

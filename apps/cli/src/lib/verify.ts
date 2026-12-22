@@ -1435,7 +1435,7 @@ async function verifyNestedProjects(projectRoot: string, issues: VerificationIss
     if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "_views" || entry.name === ".obsidian" || entry.name.toLowerCase() === ".avw") {
       continue;
     }
-    if (current === projectRoot && [".codex", ".cursor", ".claude", ".trae"].includes(entry.name)) {
+    if (current === projectRoot && [".agents", ".codex", ".cursor", ".claude", ".trae"].includes(entry.name)) {
       continue;
     }
     const fullPath = path.join(current, entry.name);

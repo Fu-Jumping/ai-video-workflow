@@ -1,26 +1,32 @@
 // 项目配置第 5 页签「外部 AI 协作」：
-// 1. 4 家宿主编辑器规则同步与主用切换 + Cherry Studio 共享入口状态；
-// 2. 5 大外部 AI 客户端 MCP 一键复制配置（随包免安装 / 全局命令行）；
+// 1. 4 家宿主编辑器规则同步与主用切换 + 通用开放标准入口状态；
+// 2. 11 家外部 AI 客户端 MCP 一键复制配置（5 枚常用快捷切换 + 更多下拉，随包免安装 / 全局命令行）；
 // 3. 12 场景全步骤交接指令实时预览与一键复制。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bot,
+  Braces,
   Check,
   CheckCircle2,
   ClipboardCopy,
   Code2,
+  Command,
   Cpu,
+  FileCode2,
   FolderSync,
+  Gem,
   ListChecks,
   Loader2,
   Lock,
+  Orbit,
   Plug,
   RefreshCw,
   Send,
   Sparkles,
   Star,
   Terminal,
+  Wind,
   type LucideIcon,
 } from "lucide-react";
 
@@ -53,6 +59,12 @@ const CLIENT_ICONS: Record<CollabMcpClientId, LucideIcon> = {
   "claude-code": Bot,
   codex: Terminal,
   trae: Cpu,
+  antigravity: Orbit,
+  windsurf: Wind,
+  cline: Command,
+  "gemini-cli": Gem,
+  "vscode-copilot": FileCode2,
+  opencode: Braces,
   "cherry-studio": Sparkles,
 };
 
@@ -293,6 +305,18 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingCha
     [flashCopied],
   );
 
+  const { primaryClients, moreClients } = useMemo(() => {
+    if (!status) return { primaryClients: [], moreClients: [] };
+    const hasTier = status.mcp.clients.some((item) => item.tier !== undefined);
+    if (!hasTier) {
+      return { primaryClients: status.mcp.clients, moreClients: [] };
+    }
+    return {
+      primaryClients: status.mcp.clients.filter((item) => item.tier !== "more"),
+      moreClients: status.mcp.clients.filter((item) => item.tier === "more"),
+    };
+  }, [status]);
+
   const activeClientConfig = useMemo(() => {
     if (!status) return null;
     return status.mcp.clients.find((item) => item.client === activeClient) ?? status.mcp.clients[0] ?? null;
@@ -302,6 +326,11 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingCha
     if (!activeClientConfig) return null;
     return activeMode === "bundled" ? activeClientConfig.bundled : activeClientConfig.globalCli;
   }, [activeClientConfig, activeMode]);
+
+  const activeMoreClientId = useMemo<CollabMcpClientId | "">(() => {
+    if (!activeClientConfig) return "";
+    return moreClients.some((item) => item.client === activeClientConfig.client) ? activeClientConfig.client : "";
+  }, [activeClientConfig, moreClients]);
 
   if (loading && status === null) {
     return (
@@ -331,6 +360,10 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingCha
   if (status === null) return null;
 
   const { ideSync, mcp, overview } = status;
+  const openStandardReady =
+    ideSync.sharedWorkspaceReady
+    && ideSync.agentSkillsReady !== false
+    && ideSync.extraHostPointersReady !== false;
   const pendingChangesCount = overview.pendingBatchCount + overview.unpushedFileCount;
 
   return (
@@ -445,18 +478,18 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingCha
         </div>
 
         <p
-          className={`collab-shared-note${ideSync.sharedWorkspaceReady ? "" : " collab-shared-note--warn"}`}
-          data-ready={ideSync.sharedWorkspaceReady ? "true" : "false"}
+          className={`collab-shared-note${openStandardReady ? "" : " collab-shared-note--warn"}`}
+          data-ready={openStandardReady ? "true" : "false"}
           data-testid="collab-shared-entry-status"
         >
-          {ideSync.sharedWorkspaceReady ? (
+          {openStandardReady ? (
             <CheckCircle2 aria-hidden size={13} data-testid="collab-shared-entry-icon-ok" />
           ) : (
             <AlertTriangle aria-hidden size={13} data-testid="collab-shared-entry-icon-warn" />
           )}
           <span>
-            Cherry Studio 共享入口（AGENTS.md 与工作区说明）：
-            {ideSync.sharedWorkspaceReady ? "已就绪" : "待同步"}
+            通用开放标准入口（AGENTS.md、.agents/skills/ 与轻量宿主引导）：
+            {openStandardReady ? "已就绪" : "待同步"}
           </span>
         </p>
       </section>
@@ -502,8 +535,8 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingCha
           </div>
         </div>
 
-        <div className="collab-btn-group" role="group" aria-label="选择客户端" data-testid="collab-mcp-clients">
-          {mcp.clients.map((item) => {
+        <div className="collab-client-bar" role="group" aria-label="选择客户端" data-testid="collab-mcp-clients">
+          {primaryClients.map((item) => {
             const Icon = CLIENT_ICONS[item.client] ?? Plug;
             return (
               <button
@@ -522,6 +555,27 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingCha
               </button>
             );
           })}
+          {moreClients.length > 0 && (
+            <select
+              className={`collab-more-select${activeMoreClientId !== "" ? " is-active" : ""}`}
+              aria-label="更多客户端"
+              data-testid="collab-more-clients"
+              value={activeMoreClientId}
+              onChange={(event) => {
+                const next = event.target.value as CollabMcpClientId | "";
+                if (!next) return;
+                setActiveClient(next);
+                resetCopyFeedback("mcp");
+              }}
+            >
+              <option value="">更多客户端 ({moreClients.length})</option>
+              {moreClients.map((item) => (
+                <option key={item.client} value={item.client}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         {activeVariant !== null && (

@@ -217,6 +217,13 @@
   gap: 6px;
 }
 
+.collab-client-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .collab-chip-btn {
   display: inline-flex;
   align-items: center;
@@ -249,6 +256,44 @@
 .collab-chip-btn:focus-visible {
   outline: 2px solid var(--wb-accent);
   outline-offset: 1px;
+}
+
+.collab-more-select {
+  height: 28px;
+  min-width: 128px;
+  max-width: 100%;
+  padding: 0 10px;
+  border: 1px solid var(--wb-hairline-strong);
+  border-radius: 6px;
+  background: var(--wb-panel);
+  color: var(--wb-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.collab-more-select:hover:not(:disabled) {
+  background: var(--wb-panel-3);
+  border-color: var(--wb-control-border);
+  color: var(--wb-ink);
+}
+
+.collab-more-select.is-active {
+  border-color: color-mix(in oklab, var(--wb-accent) 56%, transparent);
+  background: var(--wb-accent-wash);
+  color: var(--wb-accent);
+  font-weight: 600;
+}
+
+.collab-more-select:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 1px;
+}
+
+.collab-more-select option {
+  background: var(--wb-panel);
+  color: var(--wb-ink);
 }
 
 .collab-hint-bar {

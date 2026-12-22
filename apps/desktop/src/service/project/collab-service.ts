@@ -1,6 +1,6 @@
-// 桌面端「外部 AI 协作」后端服务（方向 3 切片 1）：
-// - getCollabStatus：严格只读零写入，聚合项目规格、4 宿主 IDE 同步状态、随包/全局 MCP 启动器探测、
-//   5 大客户端可直接复制的 MCP 配置片段（Cursor / Claude Code / Codex / Trae / Cherry Studio）与协作只读计数；
+// 桌面端「外部 AI 协作」后端服务（方向 3 切片 1 + 方向 4 切片 1）：
+// - getCollabStatus：严格只读零写入，聚合项目规格、4 宿主 IDE 同步状态、开放标准入口状态、随包/全局 MCP 启动器探测、
+//   11 家客户端可直接复制的 MCP 配置片段（5 常用 + 6 更多）与协作只读计数；
 // - syncCollabIdes：受 withProjectWriteLock 跨进程写锁保护，按勾选批量同步多宿主 IDE 运行镜像、按需切换主 IDE，
 //   同步刷新审阅基线与会话快照；
 // - buildStepHandoffPrompt：严格只读零写入，按 12 个工作场景与可选 shotId/relPath 生成精准交接提示词，
@@ -57,7 +57,19 @@ import type { ShotMaterial } from "./read-model.js";
 import type { StructuredToolResult } from "./read-types.js";
 import { notOpenError, type ProjectSession } from "./session.js";
 
-export type CollabClientId = "cursor" | "claude-code" | "codex" | "trae" | "cherry-studio";
+export type CollabClientTier = "primary" | "more";
+export type CollabClientId =
+  | "cursor"
+  | "claude-code"
+  | "codex"
+  | "trae"
+  | "antigravity"
+  | "windsurf"
+  | "cline"
+  | "gemini-cli"
+  | "vscode-copilot"
+  | "opencode"
+  | "cherry-studio";
 export type CollabMcpMode = "bundled" | "global-cli";
 
 export const COLLAB_HANDOFF_TARGETS = [
@@ -115,6 +127,7 @@ export interface CollabMcpSnippetVariant {
 export interface CollabClientMcpConfig {
   client: CollabClientId;
   label: string;
+  tier: CollabClientTier;
   ideSyncId: Ide | null;
   bundled: CollabMcpSnippetVariant;
   globalCli: CollabMcpSnippetVariant;
@@ -195,6 +208,8 @@ const FORBIDDEN_HANDOFF_DIR_PREFIXES = [
   ".avw",
   ".git",
   ".libtv",
+  ".agents",
+  ".github",
   ".codex",
   ".cursor",
   ".claude",
@@ -203,8 +218,17 @@ const FORBIDDEN_HANDOFF_DIR_PREFIXES = [
   ".obsidian",
 ] as const;
 
+const FORBIDDEN_HANDOFF_ROOT_FILES = [
+  "gemini.md",
+  ".windsurfrules",
+  ".clinerules",
+] as const;
+
 function isForbiddenHandoffRelPath(relPosix: string): boolean {
   const lower = relPosix.replace(/\\/gu, "/").toLowerCase();
+  if ((FORBIDDEN_HANDOFF_ROOT_FILES as readonly string[]).includes(lower)) {
+    return true;
+  }
   return FORBIDDEN_HANDOFF_DIR_PREFIXES.some(
     (prefix) => lower === prefix || lower.startsWith(`${prefix}/`),
   );
@@ -213,13 +237,20 @@ function isForbiddenHandoffRelPath(relPosix: string): boolean {
 const CLIENT_DESCRIPTORS: ReadonlyArray<{
   client: CollabClientId;
   label: string;
+  tier: CollabClientTier;
   ideSyncId: Ide | null;
 }> = [
-  { client: "cursor", label: "Cursor", ideSyncId: "cursor" },
-  { client: "claude-code", label: "Claude Code", ideSyncId: "claude-code" },
-  { client: "codex", label: "Codex", ideSyncId: "codex" },
-  { client: "trae", label: "Trae", ideSyncId: "trae" },
-  { client: "cherry-studio", label: "Cherry Studio", ideSyncId: null },
+  { client: "cursor", label: "Cursor", tier: "primary", ideSyncId: "cursor" },
+  { client: "claude-code", label: "Claude Code", tier: "primary", ideSyncId: "claude-code" },
+  { client: "codex", label: "Codex", tier: "primary", ideSyncId: "codex" },
+  { client: "trae", label: "Trae", tier: "primary", ideSyncId: "trae" },
+  { client: "antigravity", label: "Antigravity", tier: "primary", ideSyncId: null },
+  { client: "windsurf", label: "Windsurf", tier: "more", ideSyncId: null },
+  { client: "cline", label: "Cline", tier: "more", ideSyncId: null },
+  { client: "gemini-cli", label: "Gemini CLI", tier: "more", ideSyncId: null },
+  { client: "vscode-copilot", label: "VS Code (Copilot)", tier: "more", ideSyncId: null },
+  { client: "opencode", label: "OpenCode", tier: "more", ideSyncId: null },
+  { client: "cherry-studio", label: "Cherry Studio", tier: "more", ideSyncId: null },
 ];
 
 /** 将包含独立 app.asar 路径段的虚拟归档路径规范转换为真实解包路径 app.asar.unpacked（跳过 app.asar.unpacked 与非独立段）。 */
@@ -521,6 +552,96 @@ function renderCodexCliCommand(
   return tokens.join(" ");
 }
 
+function renderVsCodeMcpJsonSnippet(spec: {
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+}): string {
+  const serverEntry: Record<string, unknown> = {
+    type: "stdio",
+    command: spec.command,
+    args: spec.args,
+    ...(spec.env && Object.keys(spec.env).length > 0 ? { env: spec.env } : {}),
+  };
+  return JSON.stringify(
+    {
+      servers: {
+        [MCP_SERVER_NAME]: serverEntry,
+      },
+    },
+    null,
+    2,
+  );
+}
+
+function renderOpenCodeMcpJsonSnippet(spec: {
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+}): string {
+  const serverEntry: Record<string, unknown> = {
+    type: "local",
+    command: [spec.command, ...spec.args],
+    ...(spec.env && Object.keys(spec.env).length > 0 ? { environment: spec.env } : {}),
+    disabled: false,
+  };
+  return JSON.stringify(
+    {
+      $schema: "https://opencode.ai/config.json",
+      mcp: {
+        servers: {
+          [MCP_SERVER_NAME]: serverEntry,
+        },
+      },
+    },
+    null,
+    2,
+  );
+}
+
+function renderGeminiCliCommand(
+  spec: {
+    command: string;
+    args: string[];
+    env?: Record<string, string>;
+  },
+  platform: NodeJS.Platform,
+): string {
+  const envFlags = spec.env
+    ? Object.entries(spec.env).flatMap(([key, val]) => ["-e", quoteShellToken(`${key}=${val}`, { platform })])
+    : [];
+  const tokens = [
+    "gemini",
+    "mcp",
+    "add",
+    ...envFlags,
+    MCP_SERVER_NAME,
+    quoteShellToken(spec.command, { platform }),
+    "--",
+    ...spec.args.map((arg) => quoteShellToken(arg, { platform })),
+  ];
+  return tokens.join(" ");
+}
+
+function renderOpenCodeCliCommand(
+  spec: {
+    command: string;
+    args: string[];
+  },
+  platform: NodeJS.Platform,
+): string {
+  const tokens = [
+    "opencode",
+    "mcp",
+    "add",
+    MCP_SERVER_NAME,
+    "--",
+    quoteShellToken(spec.command, { platform }),
+    ...spec.args.map((arg) => quoteShellToken(arg, { platform })),
+  ];
+  return tokens.join(" ");
+}
+
 function buildVariantForClient(
   client: CollabClientId,
   mode: CollabMcpMode,
@@ -568,6 +689,64 @@ function buildVariantForClient(
         configPathHint: "Trae 设置 → MCP → 手动添加（mcp.json）",
         snippet: renderMcpJsonSnippet(spec),
       };
+    case "antigravity":
+      return {
+        mode,
+        available,
+        format: "json",
+        label: modeLabel,
+        configPathHint: "~/.gemini/antigravity/mcp_config.json（或 Agent 面板右上角菜单 → Manage MCP Servers → View raw config）",
+        snippet: renderMcpJsonSnippet(spec),
+      };
+    case "windsurf":
+      return {
+        mode,
+        available,
+        format: "json",
+        label: modeLabel,
+        configPathHint: "~/.codeium/windsurf/mcp_config.json（或 Cascade 面板 → 外部工具图标 → Configure）",
+        snippet: renderMcpJsonSnippet(spec),
+      };
+    case "cline":
+      return {
+        mode,
+        available,
+        format: "json",
+        label: modeLabel,
+        configPathHint: "Cline 面板 → MCP Servers → Configure MCP Servers（cline_mcp_settings.json）",
+        snippet: renderMcpJsonSnippet(spec),
+      };
+    case "gemini-cli":
+      return {
+        mode,
+        available,
+        format: "json",
+        label: modeLabel,
+        configPathHint: ".gemini/settings.json（项目内）或 ~/.gemini/settings.json（全局）",
+        snippet: renderMcpJsonSnippet(spec),
+        cliCommand: renderGeminiCliCommand(spec, platform),
+      };
+    case "vscode-copilot":
+      return {
+        mode,
+        available,
+        format: "json",
+        label: modeLabel,
+        configPathHint: ".vscode/mcp.json（工作区）或 VS Code 用户配置 mcp.json",
+        snippet: renderVsCodeMcpJsonSnippet(spec),
+      };
+    case "opencode": {
+      const hasEnv = Boolean(spec.env && Object.keys(spec.env).length > 0);
+      return {
+        mode,
+        available,
+        format: "json",
+        label: modeLabel,
+        configPathHint: "opencode.json（项目根目录）或 ~/.config/opencode/opencode.json（全局）",
+        snippet: renderOpenCodeMcpJsonSnippet(spec),
+        ...(mode === "global-cli" && !hasEnv ? { cliCommand: renderOpenCodeCliCommand(spec, platform) } : {}),
+      };
+    }
     case "cherry-studio":
       return {
         mode,
@@ -587,7 +766,7 @@ function buildVariantForClient(
   }
 }
 
-/** 为 5 大外部 AI 客户端生成随包免安装与全局 CLI 两套可直接复制的 MCP 配置片段。 */
+/** 为 11 家外部 AI 客户端生成随包免安装与全局 CLI 两套可直接复制的 MCP 配置片段。 */
 export function buildClientMcpConfigs(
   projectRoot: string,
   primaryIde: Ide,
@@ -598,7 +777,7 @@ export function buildClientMcpConfigs(
   const canonicalProjectRoot = path.resolve(projectRoot);
   const bundledEntry = launcher.bundled.entryPath ?? BUNDLED_PLACEHOLDER_ENTRY;
 
-  return CLIENT_DESCRIPTORS.map(({ client, label, ideSyncId }) => {
+  return CLIENT_DESCRIPTORS.map(({ client, label, tier, ideSyncId }) => {
     const ideArg: Ide = ideSyncId ?? primaryIde;
     const bundledSpec = {
       command: launcher.bundled.execPath,
@@ -620,6 +799,7 @@ export function buildClientMcpConfigs(
     return {
       client,
       label,
+      tier,
       ideSyncId,
       bundled: buildVariantForClient(client, "bundled", launcher.bundled.available, bundledSpec, platform),
       globalCli: buildVariantForClient(client, "global-cli", launcher.globalCli.available, globalSpec, platform),

@@ -10,8 +10,20 @@ import type { EndpointBody, Ide, KeyframeMode, WorkflowProfile } from "./types.j
 export type { Ide };
 export { copyTextToClipboard };
 
-export type CollabMcpClientId = "cursor" | "claude-code" | "codex" | "trae" | "cherry-studio";
+export type CollabMcpClientId =
+  | "cursor"
+  | "claude-code"
+  | "codex"
+  | "trae"
+  | "antigravity"
+  | "windsurf"
+  | "cline"
+  | "gemini-cli"
+  | "vscode-copilot"
+  | "opencode"
+  | "cherry-studio";
 export type CollabClientId = CollabMcpClientId;
+export type CollabClientTier = "primary" | "more";
 export type CollabMcpMode = "bundled" | "global-cli";
 
 export const COLLAB_HANDOFF_TARGETS = [
@@ -65,8 +77,11 @@ export interface ProjectIdeSyncSummary {
   primaryIde: Ide;
   sharedWorkspaceReady: boolean;
   agentsMdExists: boolean;
+  agentSkillsReady?: boolean;
+  extraHostPointersReady?: boolean;
   ides: ProjectIdeSyncItem[];
 }
+export type CollabIdeSyncStatus = ProjectIdeSyncSummary;
 
 export interface CollabMcpLauncherInfo {
   bundled: {
@@ -106,10 +121,12 @@ export interface CollabMcpSnippetVariant {
 export interface CollabClientMcpConfig {
   client: CollabMcpClientId;
   label: string;
+  tier?: CollabClientTier;
   ideSyncId: Ide | null;
   bundled: CollabMcpSnippetVariant;
   globalCli: CollabMcpSnippetVariant;
 }
+export type CollabMcpClientConfig = CollabClientMcpConfig;
 
 export interface CollabOverviewCounts {
   openAnnotationCount: number;

@@ -21,6 +21,87 @@ export const sharedAgentDocPaths = [
   sharedAgentDocsBoundaryPath
 ] as const;
 
+export const OPEN_STANDARD_SKILLS_DIR = ".agents/skills";
+export const MANAGED_HOST_POINTER_MARKER = "<!-- ai-video-workflow:managed-host-pointer -->";
+
+export const CORE_AGENT_SKILL_NAMES = [
+  "film-workflow",
+  "film-researcher",
+  "film-planner",
+  "film-setter",
+  "film-storyboarder",
+  "film-image-prompter",
+  "film-video-prompter",
+  "film-producer",
+  "film-publisher"
+] as const;
+
+export interface ExtraHostPointerSpec {
+  relPath: string;
+  hostLabel: string;
+  linkPrefix: "" | "../";
+  content: string;
+}
+
+export function buildExtraHostPointerContent(options: {
+  hostLabel: string;
+  linkPrefix: "" | "../";
+  boundaryRelPath?: string;
+}): string {
+  const { hostLabel, linkPrefix } = options;
+  const boundaryRel = options.boundaryRelPath ?? sharedAgentDocsBoundaryPath;
+  const agentsLink = `${linkPrefix}${sharedAgentEntryPath}`;
+  const skillsLink = `${linkPrefix}${OPEN_STANDARD_SKILLS_DIR}/`;
+  const readmeLink = `${linkPrefix}${sharedAgentDocsReadmePath}`;
+  const boundaryLink = `${linkPrefix}${boundaryRel}`;
+  return [
+    MANAGED_HOST_POINTER_MARKER,
+    `# ${hostLabel} 轻量工作流引导`,
+    "",
+    `本文件是 ${hostLabel} 的轻量引导指针，不替代 [AGENTS.md](${agentsLink})。`,
+    "",
+    "## 必读入口",
+    "",
+    `1. 共享规则入口：[AGENTS.md](${agentsLink})`,
+    `2. 开放标准技能目录：[.agents/skills/](${skillsLink})`,
+    `3. 智能体工作区说明：[${sharedAgentDocsReadmePath}](${readmeLink})`,
+    `4. 边界与交接约定：[${boundaryRel}](${boundaryLink})`,
+    "",
+    "## 事实源与红线",
+    "",
+    "- 仅已启用步骤的 Markdown 文件（`project-step-files`）是唯一创作事实源；本引导文件、`.agents/skills/`、各编辑器运行镜像、`_views/obsidian/`、MCP 资源和平台记忆均不是项目事实源。",
+    "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`）与 `.avw/shot-overrides.json`。",
+    "- 正文只使用项目内相对链接；改完正式文稿后依次运行 `content assemble` + `verify` + `review push`（或 MCP `review_push`）推送审核。"
+  ].join("\n");
+}
+
+export const EXTRA_HOST_POINTER_SPECS: readonly ExtraHostPointerSpec[] = [
+  {
+    relPath: "GEMINI.md",
+    hostLabel: "Gemini CLI",
+    linkPrefix: "",
+    content: buildExtraHostPointerContent({ hostLabel: "Gemini CLI", linkPrefix: "" })
+  },
+  {
+    relPath: ".windsurfrules",
+    hostLabel: "Windsurf",
+    linkPrefix: "",
+    content: buildExtraHostPointerContent({ hostLabel: "Windsurf", linkPrefix: "" })
+  },
+  {
+    relPath: ".clinerules",
+    hostLabel: "Cline",
+    linkPrefix: "",
+    content: buildExtraHostPointerContent({ hostLabel: "Cline", linkPrefix: "" })
+  },
+  {
+    relPath: ".github/copilot-instructions.md",
+    hostLabel: "GitHub Copilot",
+    linkPrefix: "../",
+    content: buildExtraHostPointerContent({ hostLabel: "GitHub Copilot", linkPrefix: "../" })
+  }
+];
+
 export const cherryHostSurfaceFiles = ["SOUL.md", "USER.md", "soul.md", "user.md"] as const;
 export const cherryHostSurfaceDirs = ["memory"] as const;
 
@@ -63,6 +144,11 @@ export const generatedLocalSurfaceIgnoreBlock = [
   ".cursor/",
   ".claude/",
   ".trae/",
+  ".agents/",
+  "GEMINI.md",
+  ".windsurfrules",
+  ".clinerules",
+  ".github/copilot-instructions.md",
   "00_前期研究/_资料库/*/raw/",
   "00_前期研究/_资料库/*/media/",
   "00_前期研究/_资料库/*/full-comments/",
@@ -92,7 +178,7 @@ export function sharedAgentEntryMergeBlock(): string {
     "",
     `- 修改工作流文件前，先读取 \`${sharedAgentDocsReadmePath}\` 和 \`${sharedAgentDocsBoundaryPath}\`。`,
     "- 将 `project-step-files` 理解为已启用步骤的创作事实源；研究模式包含 `00_前期研究/` 到 `07_发布物料/`，剧本模式包含 `01_概念策划/` 到 `07_发布物料/`。",
-    "- `.codex/`、`.cursor/`、`.claude/`、`.trae/`、`_views/obsidian/`、MCP 资源和平台记忆都不是项目事实源。",
+    "- `.agents/skills/`、`.codex/`、`.cursor/`、`.claude/`、`.trae/`、`_views/obsidian/`、MCP 资源和平台记忆都不是项目事实源。",
     "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`）；修改正式正文时保留 `[@显示名](ref:实体编号)` 双向实体引用；外部素材通过 `ai-video-workflow media ingest` / `media import-batch` 收编入库。",
     "- `.avw/shot-overrides.json` 为桌面端手工锁定记录，外部智能体不得篡改；修改 `03_分镜与镜头/` 后须留意 CLI/MCP 的锁定提示。",
     "- 完成正式步骤文件修改后，依次执行 `content assemble` + `verify` + `review push`（已解决返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP `review_push({ resolves })`）推送集中审核；收到导演返修意见时优先通过 `review annotations`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 及 `文档/智能体工作区/待返修批注.md` 核对修订。",
@@ -121,7 +207,7 @@ export const sharedAiWorkspaceDocs: Record<string, string> = {
     "## 事实源与模式约定",
     "",
     "- `project-step-files` 表示当前项目已启用步骤的 Markdown 文件（及 `03_分镜与镜头/` 内容树）是创作事实源。",
-    "- IDE 运行镜像文件、`_views/obsidian/`、MCP 资源和平台记忆都不是项目事实源。",
+    "- `.agents/skills/`（通用开放标准技能包）、IDE 运行镜像文件、`_views/obsidian/`、MCP 资源和平台记忆都不是项目事实源。",
     "- 平台记忆不是项目事实源。",
     "- 敏捷模式（`workflow.profile: agile`）：允许 Step 1 使用自由抽卡沙盒（`01_概念策划/01_自由抽卡沙盒.md`）快速对比试写，放宽 Step 0 下游 `SRC-xxxx` 强制溯源，并按需启用 `工作记录/修改提案/`。",
     "- 关键帧模式（`workflow.keyframe_mode`）：`all`（逐镜出图） / `on_demand`（画布对话直生或按需补关键帧） / `skip`（跳过独立关键帧）。",
@@ -162,6 +248,7 @@ export const sharedAiWorkspaceDocs: Record<string, string> = {
     "| Cursor | `AGENTS.md` | `.cursor/` | 只作为运行镜像 |",
     "| Claude Code | `AGENTS.md`、`CLAUDE.md` | `.claude/` | `CLAUDE.md` 是 Claude 专属入口，不替代 `AGENTS.md` |",
     "| Trae | `AGENTS.md` | `.trae/` | Trae 规则位于 `.trae/rules/` |",
+    "| 通用开放标准宿主（Antigravity / Windsurf / Cline / Gemini CLI / VS Code Copilot / OpenCode 等） | `AGENTS.md`（及轻量指针 `GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`） | `.agents/skills/` | 开放标准技能包与轻量引导指针，不替代 `AGENTS.md`，不作为项目事实源 |",
     "| Cherry Studio | `AGENTS.md` | 根目录 `SOUL.md`、`USER.md`、`memory/` | 宿主或用户记忆与人设表面；sync 不生成也不覆盖它们 |",
     "| Obsidian | 生成的 vault 页面 | `_views/obsidian/` | 只作为投影观看层（含手写 `04_个人笔记/`） |",
     "| MCP | 资源、提示词与受控工具 | MCP server context | 只读上下文（含 `list_open_annotations` 与 `review/annotations` 资源）+ 受控 `review_push` 推审工具（写入 `.avw/review-queue/`） |",
@@ -222,7 +309,7 @@ export function sharedAgentEntryContent(): string {
     "## 事实源与模式",
     "",
     "- `project-step-files` 表示当前项目已启用步骤的 Markdown 文件是创作事实源。",
-    "- `.codex/`、`.cursor/`、`.claude/` 和 `.trae/` 是运行镜像表面。",
+    "- `.agents/skills/` 是通用开放标准技能目录，`.codex/`、`.cursor/`、`.claude/` 和 `.trae/` 是运行镜像表面，均不作为项目事实源。",
     "- `_views/obsidian/` 是生成的 Obsidian vault 观看层；Obsidian vault 文件、MCP 资源、平台缓存和平台记忆都不是项目事实源。",
     "- Cherry Studio 可能创建 `SOUL.md`、`USER.md` 和 `memory/`；保持兼容，但默认不要把它们当作项目事实源。",
     "- 若 `project.config.yaml` 设置 `workflow.profile: agile`（敏捷模式），可使用 `01_概念策划/01_自由抽卡沙盒.md` 并列对比草稿，放宽 Step 0 下游 `SRC-xxxx` 强制溯源，并按需启用修改提案。",
