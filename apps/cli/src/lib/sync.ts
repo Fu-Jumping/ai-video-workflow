@@ -7,14 +7,106 @@ import {
   sharedAgentDocsDir,
   sharedAgentDocsReadmePath,
   sharedAgentEntryContent,
+  sharedAgentEntryPath,
   sharedAiWorkspaceDocs
 } from "./agent-workspace.js";
 import { assertNoSymlinkInsideRoot, copyDirectory, writeFileIfMissing } from "./fs-utils.js";
 import { CliUserError } from "./cli-errors.js";
 import { resolvePackRoot } from "./paths.js";
-import { DEFAULT_PACK } from "./constants.js";
+import { DEFAULT_PACK, SUPPORTED_IDES } from "./constants.js";
+import { readProjectConfig, setProjectPrimaryIde } from "./project-config.js";
+import { withProjectFileLock } from "./project-file-lock.js";
 import { assertCanSyncProject } from "./project-root.js";
 import type { Ide, SyncProjectOptions } from "./types.js";
+
+export interface IdeRuntimeRequirement {
+  path: string;
+  label: string;
+}
+
+export const IDE_DISPLAY_LABELS: Record<Ide, string> = {
+  codex: "Codex",
+  cursor: "Cursor",
+  "claude-code": "Claude Code",
+  trae: "Trae"
+};
+
+export const IDE_RUNTIME_REQUIREMENTS: Record<Ide, readonly IdeRuntimeRequirement[]> = {
+  codex: [
+    { path: ".codex/ai-video-workflow/WORKFLOW_OVERVIEW.md", label: "Codex runtime overview" },
+    { path: ".codex/skills/film-workflow/SKILL.md", label: "Codex runtime skill bundle" },
+    { path: ".codex/agent-rules.md", label: "Codex agent rules" },
+    { path: ".codex/repo-context.md", label: "Codex repo context" }
+  ],
+  cursor: [
+    { path: ".cursor/rules/ai-video-workflow.mdc", label: "Cursor rule entry" },
+    { path: ".cursor/skills/film-workflow/SKILL.md", label: "Cursor runtime skill bundle" },
+    { path: ".cursor/ai-video-workflow/WORKFLOW_OVERVIEW.md", label: "Cursor runtime overview" }
+  ],
+  "claude-code": [
+    { path: "CLAUDE.md", label: "Claude Code root entry" },
+    { path: ".claude/commands/ai-video-workflow.md", label: "Claude Code command entry" },
+    { path: ".claude/skills/film-workflow/SKILL.md", label: "Claude Code runtime skill bundle" },
+    { path: ".claude/ai-video-workflow/WORKFLOW_OVERVIEW.md", label: "Claude Code runtime overview" }
+  ],
+  trae: [
+    { path: "AGENTS.md", label: "Trae compatibility entry" },
+    { path: ".trae/rules/ai-video-workflow.md", label: "Trae rule entry" },
+    { path: ".trae/skills/film-workflow/SKILL.md", label: "Trae runtime skill bundle" },
+    { path: ".trae/specs/ai-video-workflow/indexes/capability-index.md", label: "Trae workflow specs" },
+    { path: ".trae/documents/ai-video-workflow/WORKFLOW_OVERVIEW.md", label: "Trae runtime overview" }
+  ]
+};
+
+export interface ProjectIdeSyncItem {
+  ide: Ide;
+  label: string;
+  isPrimary: boolean;
+  synced: boolean;
+  missingRelPaths: string[];
+  presentCount: number;
+  requiredCount: number;
+}
+
+export interface ProjectIdeSyncSummary {
+  primaryIde: Ide;
+  sharedWorkspaceReady: boolean;
+  agentsMdExists: boolean;
+  ides: ProjectIdeSyncItem[];
+}
+
+export interface SyncProjectIdesOptions {
+  repoRoot: string;
+  projectRoot: string;
+  ides: readonly Ide[];
+  pack?: string;
+  primaryIde?: Ide;
+}
+
+export interface SyncProjectIdesResult {
+  syncedIdes: Ide[];
+  primaryIde: Ide;
+  configUpdated: boolean;
+  status: ProjectIdeSyncSummary;
+}
+
+const LEGACY_SHARED_AGENT_DOC_PATHS: readonly string[] = [
+  `${sharedAgentDocsDir}/入口说明.md`,
+  `${sharedAgentDocsDir}/边界说明.md`,
+  `${sharedAgentDocsDir}/智能体交接.md`,
+  `${sharedAgentDocsDir}/安全边界.md`,
+  `${sharedAgentDocsDir}/平台矩阵.md`,
+  `${sharedAgentDocsDir}/入口协调.md`
+];
+
+async function regularFileExists(filePath: string): Promise<boolean> {
+  try {
+    const stat = await fs.stat(filePath);
+    return stat.isFile();
+  } catch {
+    return false;
+  }
+}
 
 async function ensureSharedAgentWorkspace(projectRoot: string): Promise<void> {
   await writeFileIfMissing(path.join(projectRoot, "AGENTS.md"), sharedAgentEntryContent(), projectRoot);
@@ -353,4 +445,136 @@ export async function syncProject(options: SyncProjectOptions): Promise<void> {
   await ensureSharedAgentWorkspace(options.projectRoot);
   await ensureProjectGitignore(options.projectRoot);
   await syncIde(options.repoRoot, options.projectRoot, packRoot, options.ide);
+}
+
+/**
+ * 严格只读零写入：探测项目内各受支持宿主 IDE 运行镜像与共享智能体工作区文件是否齐全。
+ */
+export async function inspectProjectIdeSyncStatus(
+  projectRoot: string,
+  primaryIde: Ide
+): Promise<ProjectIdeSyncSummary> {
+  const [agentsMdExists, readmeExists, boundaryExists, legacyBoundaryExists] = await Promise.all([
+    regularFileExists(path.join(projectRoot, sharedAgentEntryPath)),
+    regularFileExists(path.join(projectRoot, sharedAgentDocsReadmePath)),
+    regularFileExists(path.join(projectRoot, sharedAgentDocsBoundaryPath)),
+    regularFileExists(path.join(projectRoot, sharedAgentDocsDir, "边界说明.md"))
+  ]);
+
+  let sharedDocsReady = readmeExists && boundaryExists;
+  if (!sharedDocsReady && legacyBoundaryExists) {
+    const legacyChecks = await Promise.all(
+      LEGACY_SHARED_AGENT_DOC_PATHS.map((relPath) => regularFileExists(path.join(projectRoot, relPath)))
+    );
+    sharedDocsReady = legacyChecks.every(Boolean);
+  }
+  const sharedWorkspaceReady = agentsMdExists && sharedDocsReady;
+
+  const ides: ProjectIdeSyncItem[] = await Promise.all(
+    SUPPORTED_IDES.map(async (ide): Promise<ProjectIdeSyncItem> => {
+      const requirements = IDE_RUNTIME_REQUIREMENTS[ide];
+      const checks = await Promise.all(
+        requirements.map(async (requirement) => ({
+          path: requirement.path,
+          exists: await regularFileExists(path.join(projectRoot, requirement.path))
+        }))
+      );
+      const missingRelPaths = checks.filter((item) => !item.exists).map((item) => item.path);
+      const requiredCount = requirements.length;
+      const presentCount = requiredCount - missingRelPaths.length;
+      return {
+        ide,
+        label: IDE_DISPLAY_LABELS[ide],
+        isPrimary: ide === primaryIde,
+        synced: missingRelPaths.length === 0,
+        missingRelPaths,
+        presentCount,
+        requiredCount
+      };
+    })
+  );
+
+  return {
+    primaryIde,
+    sharedWorkspaceReady,
+    agentsMdExists,
+    ides
+  };
+}
+
+/**
+ * 批量同步多个宿主 IDE 的运行镜像（全过程受 Level 1 跨进程写锁保护），并按需原子切换 project.config.yaml 主 IDE。
+ */
+export async function syncProjectIdes(options: SyncProjectIdesOptions): Promise<SyncProjectIdesResult> {
+  const dedupedIdes: Ide[] = [];
+  for (const rawIde of options.ides) {
+    if (!SUPPORTED_IDES.includes(rawIde)) {
+      throw new CliUserError(`Unsupported IDE: ${String(rawIde)}. Supported values: ${SUPPORTED_IDES.join(", ")}`);
+    }
+    if (!dedupedIdes.includes(rawIde)) {
+      dedupedIdes.push(rawIde);
+    }
+  }
+  if (options.primaryIde !== undefined && !SUPPORTED_IDES.includes(options.primaryIde)) {
+    throw new CliUserError(
+      `Unsupported primary IDE: ${String(options.primaryIde)}. Supported values: ${SUPPORTED_IDES.join(", ")}`
+    );
+  }
+  if (dedupedIdes.length === 0 && options.primaryIde === undefined) {
+    throw new CliUserError("syncProjectIdes requires at least one target IDE or a primaryIde.");
+  }
+
+  return withProjectFileLock(options.projectRoot, "project-write", async () => {
+    const configResult = await readProjectConfig(options.projectRoot);
+    if (!configResult.config || configResult.issues.length > 0) {
+      throw new CliUserError(configResult.issues[0]?.message ?? "Invalid or missing project.config.yaml.");
+    }
+    const currentConfig = configResult.config;
+    const effectivePack = options.pack ?? currentConfig.pack ?? DEFAULT_PACK;
+    const effectivePrimaryIde: Ide = options.primaryIde ?? currentConfig.ide;
+
+    const targetsToSync: Ide[] = [...dedupedIdes];
+    if (options.primaryIde !== undefined && !targetsToSync.includes(options.primaryIde)) {
+      const beforeStatus = await inspectProjectIdeSyncStatus(options.projectRoot, effectivePrimaryIde);
+      const primaryItem = beforeStatus.ides.find((item) => item.ide === options.primaryIde);
+      if (!primaryItem?.synced || !beforeStatus.sharedWorkspaceReady) {
+        targetsToSync.push(options.primaryIde);
+      }
+    }
+
+    if (targetsToSync.length === 0) {
+      // 仅切换已同步主 IDE 时仍执行项目根与软链安全守卫。
+      await assertCanSyncProject(options.projectRoot, options.repoRoot);
+      const rootStat = await fs.lstat(options.projectRoot);
+      if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+        throw new CliUserError(`Project root must be a non-symlink directory: ${options.projectRoot}`);
+      }
+    } else {
+      for (const ide of targetsToSync) {
+        await syncProject({
+          repoRoot: options.repoRoot,
+          projectRoot: options.projectRoot,
+          pack: effectivePack,
+          ide
+        });
+      }
+    }
+
+    let configUpdated = false;
+    if (options.primaryIde !== undefined && options.primaryIde !== currentConfig.ide) {
+      const updated = await setProjectPrimaryIde(options.projectRoot, options.primaryIde);
+      if (!updated.config || updated.issues.length > 0) {
+        throw new CliUserError(updated.issues[0]?.message ?? "Failed to update primary IDE in project.config.yaml.");
+      }
+      configUpdated = updated.updated;
+    }
+
+    const status = await inspectProjectIdeSyncStatus(options.projectRoot, effectivePrimaryIde);
+    return {
+      syncedIdes: targetsToSync,
+      primaryIde: effectivePrimaryIde,
+      configUpdated,
+      status
+    };
+  });
 }

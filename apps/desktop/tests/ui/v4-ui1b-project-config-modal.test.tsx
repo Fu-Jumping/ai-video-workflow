@@ -21,6 +21,7 @@ import { expectNoExternalCalls, installZeroExternalProbe, restoreZeroExternalPro
 
 function makeProjectConfig(overrides: Partial<ProjectConfigView> = {}): ProjectConfigView {
   return {
+    ide: "codex",
     aspectRatio: "16:9",
     fps: 24,
     researchStepEnabled: false,

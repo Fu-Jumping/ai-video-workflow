@@ -97,7 +97,9 @@ const MATERIAL_SKIP = /^(?:\.|\.avw$|00_|01_|02_|03_|04_|05_|06_|07_|内容|已�
 
 /** 智能体协作镜像与入口说明不是创作材料，不进入「其他材料」候选。 */
 function isAgentWorkspaceEntry(name: string, isDirectory: boolean): boolean {
-  return isDirectory ? name === "智能体工作区" : name.toLowerCase() === "agents.md";
+  if (isDirectory) return name === "智能体工作区";
+  const lower = name.toLowerCase();
+  return lower === "agents.md" || lower === "claude.md";
 }
 
 export async function discoverPlanningMaterials(projectRoot: string): Promise<{ relPaths: string[]; warnings: string[] }> {

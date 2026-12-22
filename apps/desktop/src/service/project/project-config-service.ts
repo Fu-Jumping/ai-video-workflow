@@ -17,11 +17,12 @@ import {
 import { MODEL_PRICING_UPDATED_AT } from "ai-video-workflow/lib/libtv/model-pricing";
 import {
   DEFAULT_MAX_SHOT_SECONDS,
+  SUPPORTED_IDES,
   effectiveKeyframeMode,
   effectiveMaxShotSeconds,
   effectiveWorkflowProfile,
 } from "ai-video-workflow/lib/constants";
-import type { KeyframeMode, WorkflowProfile } from "ai-video-workflow/lib/types";
+import type { Ide, KeyframeMode, WorkflowProfile } from "ai-video-workflow/lib/types";
 import {
   PROJECT_CONFIG_DEFAULTS,
   effectiveRoughCutEnabled,
@@ -54,6 +55,7 @@ export interface ProjectConfigOverridesSummary {
 }
 
 export interface ProjectConfigView {
+  ide: Ide;
   aspectRatio: string;
   fps: number;
   researchStepEnabled: boolean;
@@ -80,6 +82,7 @@ export interface ProjectConfigView {
 
 export const projectConfigUpdateSchema = z
   .object({
+    ide: z.enum(SUPPORTED_IDES as [Ide, ...Ide[]]).optional(),
     aspectRatio: z.string().trim().regex(/^[1-9]\d*:[1-9]\d*$/u, "画幅比例格式需为 宽:高（例如 16:9）").optional(),
     fps: z.number().finite().positive("帧率必须大于 0").max(240, "帧率不能超过 240").optional(),
     researchStepEnabled: z.boolean().optional(),
@@ -350,6 +353,7 @@ function buildConfigView(config: ExtendedProjectConfig, overrides: ProjectConfig
     ? Math.max(1, capMax !== null ? Math.min(capMax, explicitMax) : explicitMax)
     : (capMax ?? effectiveMaxShotSeconds(config));
   return {
+    ide: config.ide,
     aspectRatio: config.aspect_ratio?.trim() || PROJECT_CONFIG_DEFAULTS.aspect_ratio,
     fps: typeof config.fps === "number" && Number.isFinite(config.fps) && config.fps > 0
       ? config.fps
@@ -477,6 +481,7 @@ export async function updateProjectConfig(
       }
     }
 
+    if (input.ide !== undefined) raw.ide = input.ide;
     if (input.aspectRatio !== undefined) raw.aspect_ratio = input.aspectRatio;
     if (input.fps !== undefined) raw.fps = input.fps;
     if (input.styleMode !== undefined) raw.style_mode = input.styleMode;

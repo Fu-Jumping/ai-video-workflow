@@ -10,12 +10,12 @@ import path from "node:path";
 
 import { z } from "zod";
 
-import { DEFAULT_PACK, DEFAULT_VIDEO_PLATFORM, SCRIPT_FILE, STEP_DIR_BY_NUMBER } from "ai-video-workflow/lib/constants";
+import { DEFAULT_PACK, DEFAULT_VIDEO_PLATFORM, SCRIPT_FILE, STEP_DIR_BY_NUMBER, SUPPORTED_IDES } from "ai-video-workflow/lib/constants";
 import { createProject, type ExtendedCreateProjectOptions } from "ai-video-workflow/lib/init";
 import { validateSafeDirectoryName } from "ai-video-workflow/lib/name-validation";
 import { findContainingProjectRoot, isToolRepositoryRoot } from "ai-video-workflow/lib/project-root";
 import { initOrReadReviewBaseline } from "ai-video-workflow/lib/review-queue";
-import type { KeyframeMode, WorkflowProfile } from "ai-video-workflow/lib/types";
+import type { Ide, KeyframeMode, WorkflowProfile } from "ai-video-workflow/lib/types";
 
 import { atomicWriteFile } from "./atomic-write.js";
 import { openProject } from "./open-project.js";
@@ -29,6 +29,7 @@ export interface CreateProjectRequest {
   initialScript?: string;
   workflowProfile?: WorkflowProfile;
   keyframeMode?: KeyframeMode;
+  ide?: Ide;
 }
 
 /** 新建失败的错误码（与 error-guidance.ts 的界面做法一一对应）。 */
@@ -500,7 +501,7 @@ export async function createProjectAt(input: string | CreateProjectRequest): Pro
     targetRoot: plan.targetRoot,
     projectName,
     pack: DEFAULT_PACK,
-    ide: "codex",
+    ide: normalized.ide ?? "codex",
     imagePlatform: "openai",
     videoPlatform: DEFAULT_VIDEO_PLATFORM,
     startFrom: starterMode === "script" ? "script" : "research",
@@ -549,4 +550,5 @@ export const createProjectInputSchema = z.object({
   initialScript: z.string().max(500_000).optional(),
   workflowProfile: z.enum(["standard", "agile"]).optional(),
   keyframeMode: z.enum(["all", "on_demand", "skip"]).optional(),
+  ide: z.enum(SUPPORTED_IDES as [Ide, ...Ide[]]).optional(),
 }).strict();

@@ -84,7 +84,10 @@ import {
 } from "./reference-assets.js";
 import { REVISION_ANNOTATION_REL_PATH } from "./review-queue.js";
 import { buildShotGraph, keyframeMappedSegment, linkedStepFiles, type ShotGraph } from "./shot-graph.js";
+import { IDE_RUNTIME_REQUIREMENTS, type IdeRuntimeRequirement } from "./sync.js";
 import type { Ide, KeyframeMode, Platform, VerificationIssue, VerificationResult } from "./types.js";
+
+export { IDE_RUNTIME_REQUIREMENTS, type IdeRuntimeRequirement };
 
 const step6Dir = STEP_DIR_BY_NUMBER[6];
 const step4RequiredSections = ["快速导读", "中文完整版本", "可复制提示词"];
@@ -182,38 +185,6 @@ const runtimeTruthNegationPattern = /(not|不是|并非|only|只).{0,80}(source 
 const researchSourceIdPattern = /^SRC-\d{4}$/;
 const sensitiveAuthPattern = /(cookie|cookies|token|access[_-]?token|refresh[_-]?token|authorization|bearer|sessionid|手机号|私信)\s*[:=]/i;
 const ignoredResearchArchiveDirs = ["/raw/", "/media/", "/full-comments/", "/browser-profile/", "/cookies/", "/_inbox/"];
-
-interface IdeRuntimeRequirement {
-  path: string;
-  label: string;
-}
-
-const ideRuntimeRequirements: Record<Ide, IdeRuntimeRequirement[]> = {
-  codex: [
-    { path: ".codex/ai-video-workflow/WORKFLOW_OVERVIEW.md", label: "Codex runtime overview" },
-    { path: ".codex/skills/film-workflow/SKILL.md", label: "Codex runtime skill bundle" },
-    { path: ".codex/agent-rules.md", label: "Codex agent rules" },
-    { path: ".codex/repo-context.md", label: "Codex repo context" }
-  ],
-  cursor: [
-    { path: ".cursor/rules/ai-video-workflow.mdc", label: "Cursor rule entry" },
-    { path: ".cursor/skills/film-workflow/SKILL.md", label: "Cursor runtime skill bundle" },
-    { path: ".cursor/ai-video-workflow/WORKFLOW_OVERVIEW.md", label: "Cursor runtime overview" }
-  ],
-  "claude-code": [
-    { path: "CLAUDE.md", label: "Claude Code root entry" },
-    { path: ".claude/commands/ai-video-workflow.md", label: "Claude Code command entry" },
-    { path: ".claude/skills/film-workflow/SKILL.md", label: "Claude Code runtime skill bundle" },
-    { path: ".claude/ai-video-workflow/WORKFLOW_OVERVIEW.md", label: "Claude Code runtime overview" }
-  ],
-  trae: [
-    { path: "AGENTS.md", label: "Trae compatibility entry" },
-    { path: ".trae/rules/ai-video-workflow.md", label: "Trae rule entry" },
-    { path: ".trae/skills/film-workflow/SKILL.md", label: "Trae runtime skill bundle" },
-    { path: ".trae/specs/ai-video-workflow/indexes/capability-index.md", label: "Trae workflow specs" },
-    { path: ".trae/documents/ai-video-workflow/WORKFLOW_OVERVIEW.md", label: "Trae runtime overview" }
-  ]
-};
 
 const ideSharedRuntimeEntryPaths: Record<Ide, string[]> = {
   codex: [".codex/agent-rules.md", ".codex/repo-context.md"],
@@ -1348,7 +1319,7 @@ async function verifyStep5PlatformExecutionSettings(
 }
 
 async function verifyIdeRuntime(projectRoot: string, ide: Ide, issues: VerificationIssue[]): Promise<void> {
-  for (const requirement of ideRuntimeRequirements[ide]) {
+  for (const requirement of IDE_RUNTIME_REQUIREMENTS[ide]) {
     if (!(await fs.pathExists(path.join(projectRoot, requirement.path)))) {
       pushIssue(issues, {
         code: "missing-ide-runtime",

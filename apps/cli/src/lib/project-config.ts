@@ -20,7 +20,8 @@ import {
   SUPPORTED_PROMPT_LINT_RULES,
   SUPPORTED_WORKFLOW_PROFILES
 } from "./constants.js";
-import type { ProjectConfig, VerificationIssue } from "./types.js";
+import { assertNoSymlinkInsideRoot } from "./fs-utils.js";
+import type { Ide, ProjectConfig, VerificationIssue } from "./types.js";
 import { parseYaml, stringifyYaml } from "./yaml.js";
 
 const SEMVER_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u;
@@ -499,5 +500,93 @@ export async function setLibtvTargetOverride(
     }
     await writeConfigFileAtomic(configPath, stringifyYaml(validated.data));
     return { config: validated.data, issues: [] };
+  });
+}
+
+export interface ProjectPrimaryIdeUpdateResult extends ProjectConfigReadResult {
+  updated: boolean;
+}
+
+/**
+ * 原子更新 project.config.yaml 中的主 IDE（ide 字段），保留其余配置不丢失；
+ * 若磁盘配置已是目标 IDE，则不重写文件并返回 updated: false。
+ */
+export async function setProjectPrimaryIde(
+  projectRoot: string,
+  ide: Ide,
+  currentAppVersion?: string
+): Promise<ProjectPrimaryIdeUpdateResult> {
+  if (!SUPPORTED_IDES.includes(ide)) {
+    return {
+      config: null,
+      issues: [{ code: "invalid-project-config", message: `Unsupported IDE: ${String(ide)}`, path: "project.config.yaml" }],
+      updated: false
+    };
+  }
+  const configPath = path.join(projectRoot, "project.config.yaml");
+  return enqueueConfigWrite(configPath, async () => {
+    await assertNoSymlinkInsideRoot(projectRoot, configPath, "project.config.yaml");
+    if (!(await fs.pathExists(configPath))) {
+      return {
+        config: null,
+        issues: [{ code: "missing-config", message: "Missing project.config.yaml", path: "project.config.yaml" }],
+        updated: false
+      };
+    }
+    let raw: Record<string, unknown>;
+    try {
+      const parsed = parseYaml<unknown>(await retryTransientFsError(() => fs.readFile(configPath, "utf8")));
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("配置根节点必须是对象");
+      }
+      raw = parsed as Record<string, unknown>;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        config: null,
+        issues: [{ code: "invalid-project-config-yaml", message, path: "project.config.yaml" }],
+        updated: false
+      };
+    }
+
+    const currentValidated = projectConfigSchema.safeParse(raw);
+    if (!currentValidated.success) {
+      return {
+        config: null,
+        issues: currentValidated.error.issues.map((issue) => ({
+          code: "invalid-project-config",
+          message: `Invalid project.config.yaml: ${formatZodIssue(issue)}`,
+          path: "project.config.yaml"
+        })),
+        updated: false
+      };
+    }
+    const unsupportedCurrent = detectUnsupportedProjectFormat(currentValidated.data, currentAppVersion);
+    if (unsupportedCurrent) {
+      return { config: null, issues: [unsupportedCurrent], updated: false };
+    }
+    if (currentValidated.data.ide === ide) {
+      return { config: currentValidated.data, issues: [], updated: false };
+    }
+
+    raw.ide = ide;
+    const validated = projectConfigSchema.safeParse(raw);
+    if (!validated.success) {
+      return {
+        config: null,
+        issues: validated.error.issues.map((issue) => ({
+          code: "invalid-project-config",
+          message: `Invalid project.config.yaml: ${formatZodIssue(issue)}`,
+          path: "project.config.yaml"
+        })),
+        updated: false
+      };
+    }
+    const unsupportedNext = detectUnsupportedProjectFormat(validated.data, currentAppVersion);
+    if (unsupportedNext) {
+      return { config: null, issues: [unsupportedNext], updated: false };
+    }
+    await writeConfigFileAtomic(configPath, stringifyYaml(validated.data));
+    return { config: validated.data, issues: [], updated: true };
   });
 }

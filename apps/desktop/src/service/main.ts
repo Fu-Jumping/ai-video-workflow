@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 
 import { createProjectSession, type ProjectSession } from "./project/session.js";
 import type { ProjectFilesChangedEvent } from "./project/project-watcher.js";
+import { collabMethods, handleCollabRoutes } from "./routes/collab-routes.js";
 import { deliveryMethods, handleDeliveryRoutes } from "./routes/delivery-routes.js";
 import { generationMethods, handleGenerationRoutes } from "./routes/generation-routes.js";
 import { handleProjectRoutes, PROJECT_SWITCH_ORDER_HEADER, projectSwitchEndpoint } from "./routes/project-routes.js";
@@ -151,6 +152,7 @@ const API_METHOD_WHITELIST: ReadonlyMap<string, readonly string[]> = new Map([
 
 function allowedMethodsForPath(requestPath: string): readonly string[] {
   const exact =
+    collabMethods(requestPath) ??
     reviewMethods(requestPath) ??
     generationMethods(requestPath) ??
     promptMethods(requestPath) ??
@@ -334,6 +336,7 @@ async function handleRequest(
     };
 
     if (await handleProjectRoutes(ctx)) return;
+    if (await handleCollabRoutes(ctx)) return;
     if (await handleSettingsRoutes(ctx)) return;
     if (await handleReviewRoutes(ctx)) return;
     if (await handleGenerationRoutes(ctx)) return;

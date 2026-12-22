@@ -71,16 +71,18 @@ export default defineConfig({
       __AVW_DESKTOP_VERSION__: JSON.stringify(DESKTOP_VERSION),
     },
     build: {
-      // 双入口：main=壳主进程；service-child=方式乙独立服务子进程（纯 Node，无 electron 依赖）。
+      // 三入口：main=壳主进程；service-child=方式乙独立服务子进程；mcp-entry=随包免安装 MCP stdio 入口（纯 Node，无 electron 依赖）。
       rollupOptions: {
         input: {
           main: resolve("electron/main.ts"),
           "service-child": resolve("electron/service-child.ts"),
+          "mcp-entry": resolve("electron/mcp-entry.ts"),
         },
         output: {
-          // 子进程入口固定 .mjs：打包后从 app.asar.unpacked 以真实文件运行，
+          // 子进程与 MCP 入口固定 .mjs：打包后从 app.asar.unpacked 以真实文件运行，
           // 附近没有 type:module 的 package.json，靠扩展名保证按 ESM 加载。
-          entryFileNames: (chunk) => (chunk.name === "service-child" ? "service-child.mjs" : "[name].js"),
+          entryFileNames: (chunk) =>
+            chunk.name === "service-child" || chunk.name === "mcp-entry" ? `${chunk.name}.mjs` : "[name].js",
         },
       },
       // 依赖全部捆绑（electron 与 node 内置仍外置）：
