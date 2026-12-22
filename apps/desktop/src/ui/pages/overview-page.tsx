@@ -24,6 +24,7 @@ import {
 
 import { ApiError, desktopClient } from "../lib/api-client.js";
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
+import { ExternalHandoffButton } from "../components/workspace/external-handoff-button.js";
 import {
   normalizeProjectRootForCompare,
   PROJECT_FILES_CHANGED_EVENT,
@@ -642,9 +643,22 @@ export function OverviewPage() {
                 >
                   <span>项目配置</span>
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="overview-more-collab"
+                  className="menu-item"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    navigate("project-config", { tab: "collab" });
+                  }}
+                >
+                  <span>外部 AI 协作</span>
+                </button>
               </div>
             )}
           </div>
+          <ExternalHandoffButton target="overview" testId="overview-handoff-btn" />
           <button
             type="button"
             className="btn btn-primary"

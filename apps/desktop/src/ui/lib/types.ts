@@ -551,6 +551,9 @@ export interface RecentProjectCheckItem {
 
 export type StarterMode = "idea" | "outline" | "script";
 
+/** 支持的外部协作 IDE 标识（与 CLI SUPPORTED_IDES 对齐）。 */
+export type Ide = "codex" | "cursor" | "claude-code" | "trae";
+
 export interface CreateProjectInput {
   path: string;
   projectName?: string;
@@ -558,4 +561,5 @@ export interface CreateProjectInput {
   initialScript?: string;
   workflowProfile?: WorkflowProfile;
   keyframeMode?: KeyframeMode;
+  ide?: Ide;
 }

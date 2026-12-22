@@ -18,6 +18,7 @@ export type {
   ProjectConfigUpdateInput,
   ProjectConfigView,
 };
+export type ProjectConfigUpdate = ProjectConfigUpdateInput;
 
 export interface GenerationPlatformStatusView {
   activePlatform: "mock" | "libtv" | "dreamina";

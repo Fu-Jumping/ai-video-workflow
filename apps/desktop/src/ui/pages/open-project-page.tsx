@@ -2,10 +2,13 @@
 // 失败一律用大白话展示（默认隐藏技术详情），保留看门狗与最近作品重定位能力。
 import {
   AlertTriangle,
+  Bot,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   Clapperboard,
+  Code2,
+  Cpu,
   FastForward,
   FileText,
   FolderOpen,
@@ -20,6 +23,7 @@ import {
   RefreshCw,
   Settings,
   Sparkles,
+  Terminal,
   Upload,
   X,
   Zap,
@@ -34,7 +38,7 @@ import { isImeComposing } from "../lib/keyboard-guards.js";
 import { navigate } from "../lib/router.js";
 import { forgetRecentProject, formatOpenedAt, getRecentProjects, relinkRecentProject, subscribeRecentProjects } from "../lib/recent-projects.js";
 import { setOpenSummary } from "../lib/session-store.js";
-import type { CreateProjectInput, KeyframeMode, RecentProjectCheckItem, StarterMode, WorkflowProfile } from "../lib/types.js";
+import type { CreateProjectInput, Ide, KeyframeMode, RecentProjectCheckItem, StarterMode, WorkflowProfile } from "../lib/types.js";
 
 /** 壳侧状态快照里界面关心的最小切片（完整形状留在壳侧，这里只读健康位）。 */
 interface StatusSlice {
@@ -128,6 +132,13 @@ const WORKFLOW_PROFILE_OPTIONS: ReadonlyArray<{ value: WorkflowProfile; label: s
   { value: "agile", label: "敏捷", icon: Zap },
 ];
 
+const PRIMARY_IDE_OPTIONS: ReadonlyArray<{ value: Ide; label: string; icon: LucideIcon }> = [
+  { value: "codex", label: "Codex", icon: Terminal },
+  { value: "cursor", label: "Cursor", icon: Code2 },
+  { value: "claude-code", label: "Claude Code", icon: Bot },
+  { value: "trae", label: "Trae", icon: Cpu },
+];
+
 export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {}) {
   const [projectPath, setProjectPath] = useState("");
   const [manualPathOpen, setManualPathOpen] = useState(false);
@@ -156,6 +167,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
   const [starterMode, setStarterMode] = useState<StarterMode>("idea");
   const [workflowProfile, setWorkflowProfile] = useState<WorkflowProfile>("standard");
   const [keyframeMode, setKeyframeMode] = useState<KeyframeMode>("on_demand");
+  const [primaryIde, setPrimaryIde] = useState<Ide>("codex");
   const [projectName, setProjectName] = useState("");
   const [defaultWorkspaceDir, setDefaultWorkspaceDir] = useState<string | null>(null);
   const defaultWorkspaceDirRef = useRef<string | null>(defaultWorkspaceDir);
@@ -265,6 +277,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
       starterMode,
       workflowProfile,
       keyframeMode,
+      ...(primaryIde !== "codex" ? { ide: primaryIde } : {}),
       ...(starterMode === "script" && trimmedScript.length > 0 ? { initialScript } : {}),
     };
   };
@@ -431,6 +444,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
     setStarterMode("idea");
     setWorkflowProfile("standard");
     setKeyframeMode("on_demand");
+    setPrimaryIde("codex");
     setInitialScript("");
     setScriptImportError(null);
     setCreateNotice(null);
@@ -887,6 +901,30 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                         data-checked={checked ? "true" : "false"}
                         className="start-mode-option"
                         onClick={() => setWorkflowProfile(option.value)}
+                      >
+                        <Icon aria-hidden size={14} strokeWidth={1.8} />
+                        <span>{option.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="start-field">
+                <span className="start-field__label">默认外部编辑器</span>
+                <div className="start-mode-grid start-mode-grid--two start-mode-grid--compact" role="radiogroup" aria-label="默认外部编辑器" data-testid="create-primary-ide">
+                  {PRIMARY_IDE_OPTIONS.map((option) => {
+                    const Icon = option.icon;
+                    const checked = primaryIde === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={checked}
+                        data-checked={checked ? "true" : "false"}
+                        className="start-mode-option"
+                        onClick={() => setPrimaryIde(option.value)}
                       >
                         <Icon aria-hidden size={14} strokeWidth={1.8} />
                         <span>{option.label}</span>

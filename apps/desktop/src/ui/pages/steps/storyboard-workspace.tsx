@@ -17,6 +17,7 @@ import {
   ExternalFilesChangedBanner,
   useExternalWorkspaceSync,
 } from "../../components/workspace/external-files-changed-banner.js";
+import { ExternalHandoffButton } from "../../components/workspace/external-handoff-button.js";
 import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { setSettingEntityHandoff } from "../../lib/overview-generation-client.js";
@@ -1499,6 +1500,11 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
               )}
             </div>
           </div>
+          <ExternalHandoffButton
+            target="step3"
+            {...(selectedShot?.shotId ? { shotId: selectedShot.shotId } : {})}
+            testId="storyboard-handoff-btn"
+          />
           <Button
             type="button"
             size="sm"

@@ -35,6 +35,7 @@ import {
 
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
 import { GenerationExtensionSlot } from "../components/extensions/generation-extension-slot.js";
+import { ExternalHandoffButton } from "../components/workspace/external-handoff-button.js";
 import { ApiError, desktopClient } from "../lib/api-client.js";
 import {
   consumeGenerationHandoff,
@@ -1503,6 +1504,7 @@ export function GenerationPage() {
             </div>
           )}
 
+          <ExternalHandoffButton target="darkroom" testId="darkroom-handoff-btn" />
           <button
             type="button"
             className="btn btn-sm btn-soft"

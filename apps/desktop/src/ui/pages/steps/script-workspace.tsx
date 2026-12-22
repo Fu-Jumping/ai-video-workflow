@@ -33,6 +33,7 @@ import {
   isFocusInEditableControl,
   useExternalWorkspaceSync,
 } from "../../components/workspace/external-files-changed-banner.js";
+import { ExternalHandoffButton } from "../../components/workspace/external-handoff-button.js";
 import { ApiError, desktopClient } from "../../lib/api-client.js";
 import { getDesktopBridge } from "../../lib/desktop.js";
 import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExitStash } from "../../lib/hot-exit-stash.js";
@@ -1321,6 +1322,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
   };
 
   const rootSwitching = loadedRoot !== projectRoot;
+  const isResearchDoc = selected?.relPath.startsWith(RESEARCH_PREFIX) ?? false;
 
   return (
     <div ref={rootRef} className="pg-planning script-workspace" data-testid="script-workspace" data-narrow={narrow}>
@@ -1387,6 +1389,11 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
               )}
             </div>
           </div>
+          <ExternalHandoffButton
+            target={isResearchDoc ? "step0" : "step1"}
+            {...(selected?.relPath ? { relPath: selected.relPath } : {})}
+            testId="script-handoff-btn"
+          />
           <Button size="sm" className="btn-primary" data-testid="script-next-step" onClick={() => { navigate("settings"); }}>
             下一步<ArrowRight aria-hidden size={14} />
           </Button>

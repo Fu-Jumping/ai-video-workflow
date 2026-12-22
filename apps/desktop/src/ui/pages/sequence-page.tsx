@@ -29,6 +29,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { IconArrowDown, IconArrowUp, IconBranch, IconExport, IconSequence } from "../components/icons.js";
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
+import { ExternalHandoffButton } from "../components/workspace/external-handoff-button.js";
 import { StagePips } from "../components/stage-pips.js";
 import { Badge } from "../components/ui/badge.js";
 import { Button } from "../components/ui/button.js";
@@ -1923,6 +1924,7 @@ export function SequencePage({
               </Button>
             </>
           )}
+          <ExternalHandoffButton target="step6" testId="sequence-handoff-btn" />
           <Button
             onClick={() => {
               if (narrow) {

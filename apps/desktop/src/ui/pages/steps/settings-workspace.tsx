@@ -36,6 +36,7 @@ import {
   ExternalFilesChangedBanner,
   useExternalWorkspaceSync,
 } from "../../components/workspace/external-files-changed-banner.js";
+import { ExternalHandoffButton } from "../../components/workspace/external-handoff-button.js";
 import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { consumeSettingEntityHandoff } from "../../lib/overview-generation-client.js";
@@ -2165,6 +2166,7 @@ export function SettingsWorkspace({
               <h1 className="toolbar-section-title">第 2 步 设定</h1>
             </div>
             <div className="ws-toolbar-right">
+              <ExternalHandoffButton target="step2" testId="settings-handoff-btn" />
               <button
                 type="button"
                 className="icon-btn icon-btn--sm"
@@ -2362,6 +2364,7 @@ export function SettingsWorkspace({
                 </div>
               </div>
               <div className="ws-toolbar-right">
+                <ExternalHandoffButton target="step2" testId="settings-handoff-btn" />
                 <button
                   type="button"
                   className="icon-btn icon-btn--sm"

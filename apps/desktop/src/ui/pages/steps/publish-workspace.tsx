@@ -43,6 +43,7 @@ import {
   isFocusInEditableControl,
   useExternalWorkspaceSync,
 } from "../../components/workspace/external-files-changed-banner.js";
+import { ExternalHandoffButton } from "../../components/workspace/external-handoff-button.js";
 import { useWriteMode } from "../../lib/shell-status.js";
 import { useNarrowViewport } from "../../lib/use-narrow-viewport.js";
 import { cn } from "../../lib/utils.js";
@@ -1208,6 +1209,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
             <Redo2 size={13} />
             重做
           </Button>
+          <ExternalHandoffButton target="step7" testId="publish-handoff-btn" />
           <Button data-testid="publish-copy-bundle" onClick={() => void handleCopyText(formatPlatformCopyBundle(effectiveCopy), `${activeMeta.label}全部文案`)} size="sm" variant="outline">
             <Copy aria-hidden size={13} />
             复制全部

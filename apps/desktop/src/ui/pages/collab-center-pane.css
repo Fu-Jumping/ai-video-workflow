@@ -1,0 +1,380 @@
+/* 项目配置第 5 页签「外部 AI 协作」与全步骤交接按钮样式：
+   - 全部基于 --wb-* 语义令牌，无缝融入深/浅双主题；
+   - 严格零 >=2px 左侧彩条、零毛玻璃遮罩、零纯文字无轮廓按钮。 */
+
+.collab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.collab-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--wb-hairline-strong);
+  border-radius: var(--radius-panel, 8px);
+  background: var(--wb-panel-2);
+  min-width: 0;
+}
+
+.collab-section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.collab-section__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--wb-ink);
+}
+
+.collab-ide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.collab-ide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--wb-hairline-strong);
+  border-radius: 7px;
+  background: var(--wb-panel);
+  min-width: 0;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.collab-ide-card[data-selected="true"] {
+  border-color: color-mix(in oklab, var(--wb-accent) 48%, var(--wb-hairline-strong));
+}
+
+.collab-ide-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.collab-ide-card__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--wb-ink);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.collab-ide-card__check input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--wb-accent);
+  cursor: pointer;
+}
+
+.collab-ide-card__check input:disabled {
+  cursor: not-allowed;
+}
+
+.collab-ide-card__bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.collab-ide-card__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--wb-ink-2);
+}
+
+.collab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--wb-hairline-strong);
+  background: var(--wb-panel-2);
+  color: var(--wb-ink-2);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.collab-pill--ok {
+  border-color: color-mix(in oklab, var(--wb-ok) 42%, transparent);
+  background: var(--wb-ok-wash);
+  color: var(--wb-ok);
+}
+
+.collab-pill--warn {
+  border-color: color-mix(in oklab, var(--wb-warn) 44%, transparent);
+  background: var(--wb-warn-wash);
+  color: var(--wb-warn);
+}
+
+.collab-pill--accent {
+  border-color: color-mix(in oklab, var(--wb-accent) 46%, transparent);
+  background: var(--wb-accent-wash);
+  color: var(--wb-accent);
+}
+
+.collab-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--wb-hairline-strong);
+  border-radius: 6px;
+  background: var(--wb-panel-2);
+  color: var(--wb-ink-2);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.collab-primary-btn:hover:not(:disabled) {
+  background: var(--wb-panel-3);
+  border-color: var(--wb-control-border);
+  color: var(--wb-ink);
+}
+
+.collab-primary-btn[aria-pressed="true"] {
+  border-color: color-mix(in oklab, var(--wb-accent) 52%, transparent);
+  background: var(--wb-accent-wash);
+  color: var(--wb-accent);
+  font-weight: 600;
+}
+
+.collab-primary-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.collab-primary-btn:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 1px;
+}
+
+.collab-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.collab-action-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.collab-shared-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--wb-ink-2);
+}
+
+.collab-btn-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.collab-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--wb-hairline-strong);
+  border-radius: 6px;
+  background: var(--wb-panel);
+  color: var(--wb-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.collab-chip-btn:hover:not(:disabled) {
+  background: var(--wb-panel-3);
+  border-color: var(--wb-control-border);
+  color: var(--wb-ink);
+}
+
+.collab-chip-btn[aria-pressed="true"] {
+  border-color: color-mix(in oklab, var(--wb-accent) 56%, transparent);
+  background: var(--wb-accent-wash);
+  color: var(--wb-accent);
+  font-weight: 600;
+}
+
+.collab-chip-btn:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 1px;
+}
+
+.collab-hint-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--wb-hairline-strong);
+  background: var(--wb-panel);
+  font-size: 11.5px;
+  color: var(--wb-ink-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.collab-hint-bar--warn {
+  border-color: color-mix(in oklab, var(--wb-warn) 44%, transparent);
+  background: var(--wb-warn-wash);
+  color: var(--wb-warn);
+}
+
+.collab-code-box {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 170px;
+  overflow: auto;
+  border-radius: 6px;
+  border: 1px solid var(--wb-hairline-strong);
+  background: var(--wb-canvas);
+  color: var(--wb-ink);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.collab-code-box--prompt {
+  max-height: 200px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.collab-fields-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--wb-hairline-strong);
+  background: var(--wb-panel);
+  font-size: 11.5px;
+}
+
+.collab-fields-grid dt {
+  color: var(--wb-ink-3);
+  font-weight: 500;
+}
+
+.collab-fields-grid dd {
+  margin: 0;
+  color: var(--wb-ink);
+  font-family: var(--font-mono);
+  word-break: break-all;
+}
+
+.collab-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.collab-handoff-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.collab-handoff-select {
+  flex: 1 1 200px;
+  height: 32px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--wb-hairline-strong);
+  border-radius: 6px;
+  background: var(--wb-input-bg);
+  color: var(--wb-ink);
+  font-size: 12.5px;
+}
+
+.collab-handoff-select:hover:not(:disabled) {
+  background: var(--wb-input-hover);
+}
+
+.collab-handoff-select:focus-visible {
+  outline: none;
+  background: var(--wb-input-focus);
+  box-shadow: 0 0 0 1.5px var(--wb-accent);
+}
+
+.collab-inline-status {
+  font-size: 11.5px;
+  color: var(--wb-ok);
+}
+
+.collab-inline-error {
+  font-size: 11.5px;
+  color: var(--wb-danger);
+}
+
+.external-handoff-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.external-handoff-btn[data-copied="true"] {
+  border-color: color-mix(in oklab, var(--wb-ok) 48%, transparent);
+  background: var(--wb-ok-wash);
+  color: var(--wb-ok);
+}
+
+.external-handoff-error {
+  font-size: 11px;
+  color: var(--wb-danger);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .collab-ide-grid {
+    grid-template-columns: 1fr;
+  }
+}

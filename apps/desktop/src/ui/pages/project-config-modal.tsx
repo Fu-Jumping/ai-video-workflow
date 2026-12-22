@@ -1,5 +1,6 @@
-// 全局「项目配置」4 页签居中模态弹窗（模型与规格 / 风格策略 / 图片规则 / 视频规则）：
+// 全局「项目配置」5 页签居中模态弹窗（模型与规格 / 风格策略 / 图片规则 / 视频规则 / 外部 AI 协作）：
 // - 接入真实 26 图 + 39 视 65 模型目录，读写 project.config.yaml 与 .avw/shot-overrides.json；
+// - 第 5 页签按需懒加载外部 AI 协作中心，打开其他页签时不额外发起协作状态请求；
 // - 样式全部基于语义化 CSS 变量，自然融入暗房青蓝设计令牌，不依赖修改 app.css。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -8,6 +9,7 @@ import {
   Image as ImageIcon,
   Lock,
   Palette,
+  Plug,
   RefreshCw,
   RotateCcw,
   Save,
@@ -29,9 +31,10 @@ import {
   type ProjectConfigView,
 } from "../lib/project-config-client.js";
 import { refreshShellStatus, useWriteMode } from "../lib/shell-status.js";
+import { CollabCenterPane } from "./collab-center-pane.js";
 import "./project-config-roughcut.css";
 
-export type ProjectConfigTabId = "specs" | "style" | "image" | "video";
+export type ProjectConfigTabId = "specs" | "style" | "image" | "video" | "collab";
 
 export interface ProjectConfigModalProps {
   onClose: () => void;
@@ -43,6 +46,7 @@ const TABS: ReadonlyArray<{ id: ProjectConfigTabId; label: string; icon: LucideI
   { id: "style", label: "风格策略", icon: Palette },
   { id: "image", label: "图片规则", icon: ImageIcon },
   { id: "video", label: "视频规则", icon: Film },
+  { id: "collab", label: "外部 AI 协作", icon: Plug },
 ];
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "21:9", "1:1", "4:3", "3:4"] as const;
@@ -731,10 +735,18 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                     </div>
                   </fieldset>
                 )}
+                {tab === "collab" && (
+                  <CollabCenterPane
+                    isReadOnly={isReadOnly}
+                    onPrimaryIdeUpdated={(nextIde) => {
+                      setConfig((prev) => (prev ? { ...prev, ide: nextIde } : prev));
+                    }}
+                  />
+                )}
               </div>
             </div>
 
-            {error !== null && (
+            {error !== null && tab !== "collab" && (
               <p className="settings-error" role="alert" data-testid="project-config-error">
                 {error}
               </p>
@@ -742,33 +754,47 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
 
             <footer className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--wb-hairline)] px-4 py-3">
               <div className="min-h-[1.25rem] text-xs">
-                {error === null && notice !== null && (
+                {tab !== "collab" && error === null && notice !== null && (
                   <span className="text-[var(--wb-diff-added)]" role="status" data-testid="project-config-notice">
                     {notice}
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
-                  disabled={mutating}
-                  onClick={handleRequestClose}
-                  data-testid="project-config-cancel"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  className="settings-btn settings-btn--primary inline-flex items-center gap-1.5"
-                  disabled={isReadOnly || mutating}
-                  onClick={() => void handleSave()}
-                  data-testid="project-config-save"
-                >
-                  <Save aria-hidden size={14} />
-                  <span>{saving ? "保存中…" : "保存"}</span>
-                </button>
-              </div>
+              {tab === "collab" ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="settings-btn inline-flex items-center gap-1.5"
+                    onClick={handleRequestClose}
+                    data-testid="project-config-collab-close"
+                  >
+                    <X aria-hidden size={14} />
+                    <span>关闭</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
+                    disabled={mutating}
+                    onClick={handleRequestClose}
+                    data-testid="project-config-cancel"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="settings-btn settings-btn--primary inline-flex items-center gap-1.5"
+                    disabled={isReadOnly || mutating}
+                    onClick={() => void handleSave()}
+                    data-testid="project-config-save"
+                  >
+                    <Save aria-hidden size={14} />
+                    <span>{saving ? "保存中…" : "保存"}</span>
+                  </button>
+                </div>
+              )}
             </footer>
           </>
         )}

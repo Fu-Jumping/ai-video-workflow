@@ -5,8 +5,8 @@
 /** 严格 7 步工作流路由（策划与剧本 → 世界设定 → 分镜脚本 → 图片提示词 → 视频提示词 → 成片制作与导出 → 发布物料）。 */
 export type StepRoute = "planning" | "settings" | "storyboard" | "images" | "videos" | "production" | "publish";
 
-/** 项目配置弹窗支持的 4 个页签（与 UI-1B 正式 ProjectConfigModal 对齐）。 */
-export type ProjectConfigTab = "specs" | "style" | "image" | "video";
+/** 项目配置弹窗支持的 5 个页签（specs / style / image / video / collab）。 */
+export type ProjectConfigTab = "specs" | "style" | "image" | "video" | "collab";
 
 export type ProjectRoute =
   | StepRoute
@@ -29,7 +29,7 @@ export type OverviewFocus = "tasks";
  * - production / delivery / sequence 消费 view（preview | delivery）；
  * - overview 消费 focus；
  * - review 消费 proposal、shot、batch；
- * - project-config 消费 tab（specs | style | image | video）。 */
+ * - project-config 消费 tab（specs | style | image | video | collab）。 */
 export interface RouteParams {
   action?: "new";
   shot?: string;
@@ -49,7 +49,7 @@ export interface ResolvedRoute {
   params: RouteParams;
 }
 
-const PROJECT_CONFIG_TABS: ReadonlySet<string> = new Set<ProjectConfigTab>(["specs", "style", "image", "video"]);
+const PROJECT_CONFIG_TABS: ReadonlySet<string> = new Set<ProjectConfigTab>(["specs", "style", "image", "video", "collab"]);
 
 /** 页名 ↔ 哈希路径段（不含查询参数）。 */
 const HASH_BY_ROUTE: Record<RouteName, string> = {
