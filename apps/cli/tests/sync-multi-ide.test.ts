@@ -231,4 +231,45 @@ describe("multi-host IDE sync inspection and batch sync", () => {
       syncProjectIdes({ repoRoot, projectRoot, ides: ["unknown-ide" as Ide] })
     ).rejects.toThrow(/Unsupported IDE/iu);
   });
+
+  test("P2-6: syncProjectIdes rejects symlink, file, or missing projectRoot before acquiring write lock", async () => {
+    const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "avw-multi-ide-symlink-"));
+    tempRoots.push(sandbox);
+
+    const realTarget = path.join(sandbox, "real-project");
+    await seedWorkflowProject(realTarget, "codex");
+    expect(await fs.pathExists(path.join(realTarget, ".avw"))).toBe(false);
+
+    // 符号链接（Windows 用 junction 无需管理员权限，POSIX 用 dir symlink）必须在加写锁前被拒且目标目录零写入
+    const linkPath = path.join(sandbox, "symlink-project");
+    await fs.symlink(realTarget, linkPath, process.platform === "win32" ? "junction" : "dir");
+    await expect(
+      syncProjectIdes({
+        repoRoot,
+        projectRoot: linkPath,
+        ides: ["cursor"]
+      })
+    ).rejects.toThrow(/non-symlink directory/iu);
+    expect(await fs.pathExists(path.join(realTarget, ".avw"))).toBe(false);
+
+    // 普通文件与不存在路径也在加写锁前被拒
+    const filePath = path.join(sandbox, "not-a-dir.txt");
+    await fs.writeFile(filePath, "hello\n", "utf8");
+    await expect(
+      syncProjectIdes({
+        repoRoot,
+        projectRoot: filePath,
+        ides: ["cursor"]
+      })
+    ).rejects.toThrow(/non-symlink directory/iu);
+
+    const missingPath = path.join(sandbox, "does-not-exist");
+    await expect(
+      syncProjectIdes({
+        repoRoot,
+        projectRoot: missingPath,
+        ides: ["cursor"]
+      })
+    ).rejects.toThrow(/does not exist/iu);
+  });
 });

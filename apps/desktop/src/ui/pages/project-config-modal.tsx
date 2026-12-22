@@ -94,6 +94,30 @@ function draftFromConfig(view: ProjectConfigView): ConfigDraft {
   };
 }
 
+function isConfigDraftDirty(config: ProjectConfigView | null, draft: ConfigDraft | null): boolean {
+  if (!config || !draft) return false;
+  const baseline = draftFromConfig(config);
+  return (
+    draft.aspectRatio !== baseline.aspectRatio
+    || draft.fps !== baseline.fps
+    || draft.workflowProfile !== baseline.workflowProfile
+    || draft.keyframeMode !== baseline.keyframeMode
+    || draft.researchStepEnabled !== baseline.researchStepEnabled
+    || draft.roughCutEnabled !== baseline.roughCutEnabled
+    || draft.imageModel !== baseline.imageModel
+    || draft.videoModel !== baseline.videoModel
+    || draft.styleMode !== baseline.styleMode
+    || draft.turnaroundKeepWhiteBg !== baseline.turnaroundKeepWhiteBg
+    || draft.imageAvoidWords !== baseline.imageAvoidWords
+    || draft.videoStyleLimit !== baseline.videoStyleLimit
+    || draft.videoNoMusic !== baseline.videoNoMusic
+    || draft.videoNoSubtitle !== baseline.videoNoSubtitle
+    || draft.videoKeepAmbient !== baseline.videoKeepAmbient
+    || draft.videoIncludeSegDuration !== baseline.videoIncludeSegDuration
+    || draft.overwriteCustomizedShots !== baseline.overwriteCustomizedShots
+  );
+}
+
 export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectConfigModalProps) {
   const writeMode = useWriteMode();
   const isReadOnly = writeMode === "readonly";
@@ -108,6 +132,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
+  const [collabSyncing, setCollabSyncing] = useState(false);
   const [pendingResetScope, setPendingResetScope] = useState<ProjectConfigResetScope | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -116,7 +141,8 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
   const loadSeqRef = useRef(0);
   const mutationSeqRef = useRef(0);
   const mutatingRef = useRef(false);
-  const mutating = saving || resetBusy;
+  const collabSyncingRef = useRef(false);
+  const mutating = saving || resetBusy || collabSyncing;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -163,8 +189,13 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
     setError(null);
   }, [isReadOnly]);
 
+  const handleCollabSyncingChange = useCallback((nextSyncing: boolean) => {
+    collabSyncingRef.current = nextSyncing;
+    if (mountedRef.current) setCollabSyncing(nextSyncing);
+  }, []);
+
   const handleRequestClose = useCallback(() => {
-    if (mutatingRef.current || mutating) return;
+    if (mutatingRef.current || collabSyncingRef.current || mutating) return;
     onClose();
   }, [mutating, onClose]);
 
@@ -250,6 +281,8 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
   const imageAvoidOverrides = config?.overrides.imageAvoidOverrides ?? 0;
   const videoStyleOverrides = config?.overrides.videoStyleOverrides ?? 0;
   const modelOverrideTotal = imageModelOverrides + videoModelOverrides;
+
+  const hasUnsavedDraft = useMemo(() => isConfigDraftDirty(config, draft), [config, draft]);
 
   const aspectOptions = useMemo(() => {
     if (!draft) return [...ASPECT_RATIO_OPTIONS];
@@ -339,10 +372,12 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                       key={item.id}
                       type="button"
                       className="settings-nav__item"
+                      disabled={mutating}
                       data-testid={`project-config-tab-${item.id}`}
                       data-active={tab === item.id ? "true" : "false"}
                       aria-current={tab === item.id ? "true" : undefined}
                       onClick={() => {
+                        if (mutatingRef.current || collabSyncingRef.current || mutating) return;
                         setTab(item.id);
                         setPendingResetScope(null);
                       }}
@@ -738,8 +773,11 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                 {tab === "collab" && (
                   <CollabCenterPane
                     isReadOnly={isReadOnly}
+                    onSyncingChange={handleCollabSyncingChange}
                     onPrimaryIdeUpdated={(nextIde) => {
-                      setConfig((prev) => (prev ? { ...prev, ide: nextIde } : prev));
+                      if (mountedRef.current) {
+                        setConfig((prev) => (prev ? { ...prev, ide: nextIde } : prev));
+                      }
                     }}
                   />
                 )}
@@ -759,12 +797,18 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                     {notice}
                   </span>
                 )}
+                {tab === "collab" && hasUnsavedDraft && (
+                  <span className="text-[var(--wb-warn)]" role="status" data-testid="project-config-collab-unsaved-hint">
+                    其他页签有未保存修改，关闭弹窗将会丢弃
+                  </span>
+                )}
               </div>
               {tab === "collab" ? (
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     className="settings-btn inline-flex items-center gap-1.5"
+                    disabled={mutating}
                     onClick={handleRequestClose}
                     data-testid="project-config-collab-close"
                   >

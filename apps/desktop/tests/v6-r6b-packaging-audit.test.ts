@@ -60,6 +60,7 @@ async function seedTempRelease(
 ): Promise<void> {
   await mkdir(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main"), { recursive: true });
   await writeFile(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main", "service-child.mjs"), "export {};\n", "utf8");
+  await writeFile(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main", "mcp-entry.mjs"), "export {};\n", "utf8");
   await mkdir(path.join(rootDir, "resources", "packs", "official-ai-video"), { recursive: true });
   await writeFile(path.join(rootDir, "resources", "packs", "official-ai-video", "pack.yaml"), "id: official-ai-video\n", "utf8");
   await writeFile(path.join(rootDir, "resources", "WORKFLOW_OVERVIEW.md"), "# Workflow\n", "utf8");
@@ -129,6 +130,11 @@ describe("F-P1-48: app.asar 内容扫描与 --require-ffmpeg-binaries 13 项强�
     expect(() =>
       execFileSync(process.execPath, [scriptPath, "--dir", completeDir, "--require-ffmpeg-binaries"], { stdio: "pipe" }),
     ).not.toThrow();
+
+    // P1-1: 缺失解包后的 out/main/mcp-entry.mjs 时发布审计必须阻断
+    await rm(path.join(completeDir, "resources", "app.asar.unpacked", "out", "main", "mcp-entry.mjs"));
+    const missingMcpAudit = await auditReleaseDirectory(completeDir, { requireFfmpegBinaries: true });
+    expect(missingMcpAudit.problems.join("\n")).toContain("resources/app.asar.unpacked/out/main/mcp-entry.mjs");
   });
 
   it("拦截 app.asar 内部的个人用户路径泄漏、禁用目录/文件与调试页", async () => {

@@ -79,10 +79,11 @@ export default defineConfig({
           "mcp-entry": resolve("electron/mcp-entry.ts"),
         },
         output: {
-          // 子进程与 MCP 入口固定 .mjs：打包后从 app.asar.unpacked 以真实文件运行，
-          // 附近没有 type:module 的 package.json，靠扩展名保证按 ESM 加载。
+          // 子进程、MCP 入口及共享 chunk 统一固定 .mjs：打包后从 app.asar.unpacked 以真实文件运行，
+          // 附近没有 type:module 的 package.json，靠扩展名保证按 ESM 加载且零 [MODULE_TYPELESS_PACKAGE_JSON] 告警。
           entryFileNames: (chunk) =>
             chunk.name === "service-child" || chunk.name === "mcp-entry" ? `${chunk.name}.mjs` : "[name].js",
+          chunkFileNames: "chunks/[name]-[hash].mjs",
         },
       },
       // 依赖全部捆绑（electron 与 node 内置仍外置）：

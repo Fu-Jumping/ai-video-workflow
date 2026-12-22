@@ -4,11 +4,9 @@
 // 约定：stdout 仅承载 MCP JSON-RPC stdio 协议流量，任何提示或错误一律写往 stderr。
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { DEFAULT_PACK, SUPPORTED_IDES } from "ai-video-workflow/lib/constants";
 import { startMcpServer } from "ai-video-workflow/lib/mcp/server";
-import { resolveRepoRoot } from "ai-video-workflow/lib/paths";
 import { readProjectConfig } from "ai-video-workflow/lib/project-config";
 import type { Ide } from "ai-video-workflow/lib/types";
 
@@ -69,28 +67,12 @@ function parseArgs(argv: readonly string[]): ParsedMcpArgs {
       continue;
     }
     if (token === "--help" || token === "-h") {
-      fail(`Usage: mcp-entry.mjs --project <path> [--ide <${SUPPORTED_IDES.join("|")}>]`);
+      process.stderr.write(`[avw-mcp-entry] Usage: mcp-entry.mjs --project <path> [--ide <${SUPPORTED_IDES.join("|")}>]\n`);
+      process.exit(0);
     }
     fail(`Unknown argument: ${token}. Expected --project <path> [--ide <${SUPPORTED_IDES.join("|")}>].`);
   }
   return parsed;
-}
-
-function probePackagedResourcesRoot(): string | null {
-  const entryDir = path.dirname(fileURLToPath(import.meta.url));
-  try {
-    return resolveRepoRoot(entryDir);
-  } catch {
-    const resourcesPath = (process as { resourcesPath?: unknown }).resourcesPath;
-    if (typeof resourcesPath === "string" && resourcesPath.trim().length > 0) {
-      try {
-        return resolveRepoRoot(resourcesPath);
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
 }
 
 async function main(): Promise<void> {
@@ -109,11 +91,6 @@ async function main(): Promise<void> {
     }
   } catch (error: unknown) {
     fail(`Unable to inspect project directory: ${error instanceof Error ? error.message : String(error)}`);
-  }
-
-  const repoRoot = probePackagedResourcesRoot();
-  if (repoRoot && !process.env.AVW_REPO_ROOT) {
-    process.env.AVW_REPO_ROOT = repoRoot;
   }
 
   const { config } = await readProjectConfig(projectRoot);

@@ -107,7 +107,7 @@ describe("安装版新建项目：随包资源合同与布局", () => {
 });
 
 const packagedChunkFile = existsSync(packagedChunks)
-  ? readdirSync(packagedChunks).find((file) => /^main-.*\.js$/u.test(file))
+  ? readdirSync(packagedChunks).find((file) => /^main-.*\.m?js$/u.test(file))
   : undefined;
 const packagedReady = packagedResources !== "" && packagedChunkFile !== undefined;
 

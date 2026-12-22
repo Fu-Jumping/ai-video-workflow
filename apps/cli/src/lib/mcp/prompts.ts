@@ -17,6 +17,7 @@ const boundaryText = [
   "将 _views/obsidian 视为生成的观看层。",
   "_views/obsidian/04_个人笔记/ 可以包含用户观察，但不能替代步骤文件。",
   "不要把 _views/obsidian 下的 Obsidian 投影、IDE 运行镜像或 MCP 资源当作源文件编辑。",
+  "凡正式采纳的外部资料须复制进项目对应目录，严禁在正式 `.md` 中写本机绝对路径。",
   "若项目存在 .avw/shot-overrides.json（桌面端覆写），其 skipKeyframes、deletedKeyframeIds、手工锁定提示词（syncMode 非 auto）及参考序会在 content assemble 时优先反映到 Step 4/5 只读总单，排查差异时需一并核对。",
   "修改后依次运行内容拼装与验证（content assemble + verify），通过后调用 review_push（或 CLI review push）推送待审批次；收到导演返修要求时优先调用 list_open_annotations（或读取 文档/智能体工作区/待返修批注.md）查看未解决工单，返修完毕推审时通过 review_push({ resolves: [\"ANN-xxx\"] })（或 CLI review push --resolves ANN-xxx）自动核销。"
 ].join(" ");

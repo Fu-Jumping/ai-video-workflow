@@ -107,7 +107,7 @@ export async function handleCollabRoutes(ctx: RouteContext): Promise<boolean> {
     const result = await buildStepHandoffPrompt(session, {
       target: parsedTarget.data as CollabHandoffTarget,
       ...(rawShotId !== null ? { shotId: rawShotId.trim() } : {}),
-      ...(rawRelPath !== null ? { relPath: rawRelPath.trim() } : {}),
+      ...(rawRelPath !== null ? { relPath: rawRelPath } : {}),
     });
     const status = !result.ok && result.error.code === "invalid-input" ? 400 : 200;
     writeJson(res, status, result);

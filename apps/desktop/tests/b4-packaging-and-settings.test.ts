@@ -106,6 +106,7 @@ async function writeTestAsar(asarPath: string, entries: Record<string, string>):
 async function seedValidUnpackedBundle(rootDir: string, options: { withBinaries?: boolean } = {}): Promise<void> {
   await mkdir(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main"), { recursive: true });
   await writeFile(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main", "service-child.mjs"), "export {};\n", "utf8");
+  await writeFile(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main", "mcp-entry.mjs"), "export {};\n", "utf8");
   await writeTestAsar(path.join(rootDir, "resources", "app.asar"), {
     "package.json": JSON.stringify({ name: "avw-desktop", version: "0.1.0" }),
     "out/renderer/ui/index.html": "<!doctype html><html><body>AVW</body></html>\n",
@@ -251,6 +252,12 @@ describe("B4 · C-28 auditReleaseDirectory 强门禁与 CLI 审计脚本", () =>
     // CLI runner exits 0
     const scriptPath = path.join(desktopRoot, "scripts", "run-packaging-audit.mjs");
     expect(() => execFileSync(process.execPath, [scriptPath, "--dir", cleanDir, "--require-ffmpeg-binaries"], { stdio: "pipe" })).not.toThrow();
+
+    // Missing unpacked mcp-entry.mjs
+    const missingMcpDir = await makeTempDir("avw-b4-audit-nomcp-");
+    await seedValidUnpackedBundle(missingMcpDir);
+    await rm(path.join(missingMcpDir, "resources", "app.asar.unpacked", "out", "main", "mcp-entry.mjs"));
+    expect((await auditReleaseDirectory(missingMcpDir)).problems.join("\n")).toContain("out/main/mcp-entry.mjs");
 
     // Missing license
     const missingLicDir = await makeTempDir("avw-b4-audit-lic-");

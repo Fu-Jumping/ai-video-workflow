@@ -528,6 +528,18 @@ export async function syncProjectIdes(options: SyncProjectIdesOptions): Promise<
     throw new CliUserError("syncProjectIdes requires at least one target IDE or a primaryIde.");
   }
 
+  // 加跨进程写锁前先做 projectRoot 非软链目录校验，防止经由符号链接在外部目录创建 .avw/ 锁文件。
+  const preLockRootStat = await fs.lstat(options.projectRoot).catch((error: unknown) => {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      throw new CliUserError(`Project root does not exist: ${options.projectRoot}`);
+    }
+    throw error;
+  });
+  if (preLockRootStat.isSymbolicLink() || !preLockRootStat.isDirectory()) {
+    throw new CliUserError(`Project root must be a non-symlink directory: ${options.projectRoot}`);
+  }
+
   return withProjectFileLock(options.projectRoot, "project-write", async () => {
     const configResult = await readProjectConfig(options.projectRoot);
     if (!configResult.config || configResult.issues.length > 0) {

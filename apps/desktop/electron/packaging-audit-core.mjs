@@ -369,6 +369,7 @@ export async function auditUnpackedRuntime(directory, options = {}) {
     for (const requiredFile of [
       "resources/app.asar",
       "resources/app.asar.unpacked/out/main/service-child.mjs",
+      "resources/app.asar.unpacked/out/main/mcp-entry.mjs",
       "resources/packs/official-ai-video/pack.yaml",
       "resources/WORKFLOW_OVERVIEW.md",
     ]) {
@@ -376,8 +377,13 @@ export async function auditUnpackedRuntime(directory, options = {}) {
         problems.push(`缺少发布必需资源：${requiredFile}`);
       }
     }
-  } else if (!files.some((file) => file.endsWith("out/main/service-child.mjs"))) {
-    problems.push("缺少服务子进程入口");
+  } else {
+    if (!files.some((file) => file.endsWith("out/main/service-child.mjs"))) {
+      problems.push("缺少服务子进程入口");
+    }
+    if (!files.some((file) => file.endsWith("out/main/mcp-entry.mjs"))) {
+      problems.push("缺少随包 MCP 入口");
+    }
   }
 
   let asarFiles = [];

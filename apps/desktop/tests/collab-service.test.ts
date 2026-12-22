@@ -9,17 +9,19 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmdirSync,
+  rmSync,
   statSync,
-  unlinkSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +36,7 @@ import {
   buildClientMcpConfigs,
   normalizeUnpackedAsarPath,
   probeMcpLaunchers,
+  quoteShellToken,
   type CollabHandoffPromptView,
   type CollabStatusView,
 } from "../src/service/project/collab-service.js";
@@ -42,7 +45,19 @@ import { createProjectSession } from "../src/service/project/session.js";
 import { createSettingsRuntime } from "../src/service/settings/store.js";
 
 const desktopRoot = fileURLToPath(new URL("../", import.meta.url));
-const builtMcpEntryPath = path.join(desktopRoot, "out", "main", "mcp-entry.mjs");
+const builtMainOutDir = path.join(desktopRoot, "out", "main");
+const builtMcpEntryPath = path.join(builtMainOutDir, "mcp-entry.mjs");
+
+const require = createRequire(import.meta.url);
+let electronBinaryPath: string | null = null;
+try {
+  const resolved: unknown = require("electron");
+  if (typeof resolved === "string" && existsSync(resolved)) {
+    electronBinaryPath = resolved;
+  }
+} catch {
+  electronBinaryPath = null;
+}
 
 const servers: Server[] = [];
 const tempDirs: string[] = [];
@@ -55,12 +70,7 @@ function makeTempDir(prefix: string): string {
 
 function rmTreeSync(target: string): void {
   if (!existsSync(target)) return;
-  for (const entry of readdirSync(target, { withFileTypes: true })) {
-    const full = path.join(target, entry.name);
-    if (entry.isDirectory()) rmTreeSync(full);
-    else unlinkSync(full);
-  }
-  rmdirSync(target);
+  rmSync(target, { recursive: true, force: true });
 }
 
 function fingerprintTree(root: string): Map<string, string> {
@@ -69,6 +79,10 @@ function fingerprintTree(root: string): Map<string, string> {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       const rel = path.relative(root, full).split(path.sep).join("/");
+      if (entry.isSymbolicLink()) {
+        out.set(rel, "symlink");
+        continue;
+      }
       if (entry.isDirectory()) {
         out.set(`${rel}/`, "dir");
         walk(full);
@@ -285,8 +299,11 @@ describe("方向 3 切片 1：协作端点方法白名单", () => {
 });
 
 describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合法性", () => {
-  it("normalizeUnpackedAsarPath 正确规范化 app.asar 路径，且不重复替换已解包路径", () => {
+  it("normalizeUnpackedAsarPath 仅按独立段边界规范化 app.asar（忽略大小写），跳过 app.asar.unpacked 与非独立段", () => {
     expect(normalizeUnpackedAsarPath("D:\\App\\resources\\app.asar\\out\\main\\mcp-entry.mjs")).toBe(
+      "D:\\App\\resources\\app.asar.unpacked\\out\\main\\mcp-entry.mjs",
+    );
+    expect(normalizeUnpackedAsarPath("D:\\App\\resources\\APP.ASAR\\out\\main\\mcp-entry.mjs")).toBe(
       "D:\\App\\resources\\app.asar.unpacked\\out\\main\\mcp-entry.mjs",
     );
     expect(normalizeUnpackedAsarPath("/opt/app/resources/app.asar/out/main/mcp-entry.mjs")).toBe(
@@ -295,9 +312,65 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
     expect(normalizeUnpackedAsarPath("D:\\App\\resources\\app.asar.unpacked\\out\\main\\mcp-entry.mjs")).toBe(
       "D:\\App\\resources\\app.asar.unpacked\\out\\main\\mcp-entry.mjs",
     );
+    expect(normalizeUnpackedAsarPath("D:\\App\\my-app.asar\\out\\main\\mcp-entry.mjs")).toBe(
+      "D:\\App\\my-app.asar\\out\\main\\mcp-entry.mjs",
+    );
+    expect(normalizeUnpackedAsarPath("app.asar/out/main/mcp-entry.mjs")).toBe(
+      "app.asar.unpacked/out/main/mcp-entry.mjs",
+    );
   });
 
-  it("probeMcpLaunchers 纯只读探测 PATH 与随包入口，且 5 客户端 JSON/TOML 正确转义 Windows 反斜杠与引号", () => {
+  it("P1-2: quoteShellToken 按平台安全引用（防 $work/反引号/$(...)/单双引号/反斜杠/控制换行与空字节）", () => {
+    const trickyWinDir = 'D:\\$work\\film "alpha"\\director\'s `cut` $(whoami)\\';
+    const quotedWin = quoteShellToken(trickyWinDir, { platform: "win32" });
+    expect(quotedWin).toBe("'D:\\$work\\film \"alpha\"\\director''s `cut` $(whoami)\\'");
+    expect(quotedWin).not.toMatch(/[\r\n\0]/u);
+
+    const trickyPosixDir = "/tmp/$work/film \"alpha\"/director's `cut` $(whoami)/a\\b";
+    const quotedPosix = quoteShellToken(trickyPosixDir, { platform: "linux" });
+    expect(quotedPosix).toBe("'/tmp/$work/film \"alpha\"/director'\\''s `cut` $(whoami)/a\\b'");
+
+    // POSIX 下即使仅含反斜杠也必须单引号包裹，防止反斜杠被转义吃掉
+    expect(quoteShellToken("foo\\bar", { platform: "darwin" })).toBe("'foo\\bar'");
+    // Windows 下纯安全盘符路径免多余引号，但尾部反斜杠必须单引号包裹
+    expect(quoteShellToken("D:\\demo\\proj", { platform: "win32" })).toBe("D:\\demo\\proj");
+    expect(quoteShellToken("D:\\demo\\proj\\", { platform: "win32" })).toBe("'D:\\demo\\proj\\'");
+
+    // 清理 \r/\n/\0 且空串返回 ''
+    expect(quoteShellToken("a\rb\nc\0d", { platform: "win32" })).toBe("abcd");
+    expect(quoteShellToken("foo\nrm -rf /", { platform: "linux" })).toBe("'foorm -rf /'");
+    expect(quoteShellToken("", { platform: "win32" })).toBe("''");
+    expect(quoteShellToken("", { platform: "linux" })).toBe("''");
+  });
+
+  it("P2-4: Windows PATH 探测跳过无扩展名文件，仅命中可执行扩展名", () => {
+    const fakeBin = makeTempDir("avw-probe-win-noext-");
+    writeFileSync(path.join(fakeBin, "ai-video-workflow"), "#!/bin/sh\n", "utf8");
+
+    const withoutExt = probeMcpLaunchers({
+      platform: "win32",
+      resourcesPath: null,
+      searchBaseDir: fakeBin,
+      repoRoot: null,
+      env: { PATH: fakeBin, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+    });
+    expect(withoutExt.globalCli.available).toBe(false);
+    expect(withoutExt.globalCli.source).toBe("unavailable");
+
+    const cmdFile = path.join(fakeBin, "ai-video-workflow.cmd");
+    writeFileSync(cmdFile, "@echo off\n", "utf8");
+    const withCmd = probeMcpLaunchers({
+      platform: "win32",
+      resourcesPath: null,
+      searchBaseDir: fakeBin,
+      repoRoot: null,
+      env: { PATH: fakeBin, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+    });
+    expect(withCmd.globalCli.available).toBe(true);
+    expect(withCmd.globalCli.resolvedPath).toBe(cmdFile);
+  });
+
+  it("probeMcpLaunchers 纯只读探测 PATH 与随包入口，且 5 客户端 JSON/TOML（含 0x7F 转义）与 Claude/Codex 命令参数顺序安全合法", () => {
     const fakeEnvRoot = makeTempDir("avw-probe-launcher-");
     const fakeBin = path.join(fakeEnvRoot, "bin");
     const fakeResources = path.join(fakeEnvRoot, "resources");
@@ -325,8 +398,8 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
     expect(launcher.globalCli.source).toBe("path");
     expect(launcher.recommendedMode).toBe("bundled");
 
-    const windowsProject = 'D:\\demo-works\\film "alpha"\\镜头项目';
-    const configs = buildClientMcpConfigs(windowsProject, "cursor", launcher);
+    const windowsProject = 'D:\\$work\\film "alpha"\\director\'s cut\\镜头项目';
+    const configs = buildClientMcpConfigs(windowsProject, "cursor", launcher, { platform: "win32" });
     expect(configs.map((item) => item.client)).toEqual([
       "cursor",
       "claude-code",
@@ -348,7 +421,7 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
               ELECTRON_RUN_AS_NODE: "1",
             });
           }
-          expect(variant.cliCommand).toContain("codex mcp add");
+          expect(variant.cliCommand).toContain("codex mcp add ai-video-workflow ");
         } else {
           const parsedJson = JSON.parse(variant.snippet) as {
             mcpServers: {
@@ -371,8 +444,34 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
       }
     }
 
+    // P0-1: claude mcp add 必须将 <name> 置于 -e 之前，避免 -e 可变长参数吞并 server 名
     const claudeCfg = configs.find((c) => c.client === "claude-code")!;
-    expect(claudeCfg.bundled.cliCommand).toContain("claude mcp add -e ELECTRON_RUN_AS_NODE=1");
+    expect(claudeCfg.bundled.cliCommand).toContain("claude mcp add ai-video-workflow -e ELECTRON_RUN_AS_NODE=1 -- ");
+    expect(claudeCfg.bundled.cliCommand).not.toContain("claude mcp add -e ");
+    expect(claudeCfg.globalCli.cliCommand).toContain("claude mcp add ai-video-workflow -- ");
+    // Windows PowerShell 单引号安全包裹带 $work 与单双引号的项目目录
+    expect(claudeCfg.bundled.cliCommand).toContain("director''s cut");
+    expect(claudeCfg.bundled.cliCommand).toContain("'C:\\Program Files\\AVW Desktop\\AVW Desktop.exe'");
+
+    // P0-1 + P1-2 + P2-3: 含特殊字符环境变量安全引用、POSIX 单引号转义与 TOML 0x7F 转义
+    const customLauncher = {
+      ...launcher,
+      bundled: {
+        ...launcher.bundled,
+        env: { ELECTRON_RUN_AS_NODE: "1", CUSTOM_TOKEN: "val $x 'q'\u007f" },
+      },
+    };
+    const posixConfigs = buildClientMcpConfigs(windowsProject, "cursor", customLauncher, { platform: "linux" });
+    const posixClaude = posixConfigs.find((c) => c.client === "claude-code")!;
+    const posixCodex = posixConfigs.find((c) => c.client === "codex")!;
+    expect(posixClaude.bundled.cliCommand).toContain("claude mcp add ai-video-workflow -e ELECTRON_RUN_AS_NODE=1 -e 'CUSTOM_TOKEN=val $x '\\''q'\\''\u007f' -- ");
+    expect(posixCodex.bundled.cliCommand).toContain("codex mcp add ai-video-workflow --env ELECTRON_RUN_AS_NODE=1 --env 'CUSTOM_TOKEN=val $x '\\''q'\\''\u007f' -- ");
+    expect(posixCodex.bundled.snippet).toContain("\\u007F");
+    expect(posixCodex.bundled.snippet).not.toContain("\u007f");
+    expect(parseSimpleToml(posixCodex.bundled.snippet)["mcp_servers.ai-video-workflow.env"]?.CUSTOM_TOKEN).toBe(
+      "val $x 'q'\u007f",
+    );
+
     const cherryCfg = configs.find((c) => c.client === "cherry-studio")!;
     expect(cherryCfg.bundled.fields?.type).toBe("stdio");
     expect(cherryCfg.bundled.fields?.args).toContain("--ide");
@@ -468,11 +567,25 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
     await api.session.close();
   });
 
-  it("GET /api/project/collab/handoff 覆盖全部 12 target、附带工单/锁定镜头/基线提醒并拦截非法参数 400", async () => {
+  it("GET /api/project/collab/handoff 覆盖全部 12 target、区分命中/兜底工单、step6 只读约束、7a 镜头号、安全 relPath 隔离与损坏基线告警", async () => {
     const projectRoot = makeTempDir("avw-collab-handoff-");
     seedCollabFixtureProject(projectRoot, "cursor");
 
-    // 注入 1 条开放返修工单与 1 个手工锁定镜头（故意不建基线以测试 baselineMissing 提醒）
+    // 补建 shot-007a 验证 P2-2（7a -> shot-007a，不再误补零成 shot-07a）
+    const shot7aDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-007a");
+    mkdirSync(shot7aDir, { recursive: true });
+    writeFileSync(
+      path.join(shot7aDir, "00_镜头-007a.md"),
+      ["# 镜头 007a：插入特写", "", "> 所属场与组：场-001 ｜ 镜头组-001", "", "- 目标时长：5秒", ""].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      path.join(shot7aDir, "分镜-01.md"),
+      ["# 分镜-01", "", "## 一、本段画面与动作", "", "- 景别与视角：特写。", ""].join("\n"),
+      "utf8",
+    );
+
+    // 注入 1 条位于 03_分镜与镜头/ 的开放返修工单与 1 个手工锁定镜头（故意不建基线以测试 baselineMissing 提醒）
     await createReviewAnnotation(projectRoot, {
       relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
       fieldLabel: "关键帧 01",
@@ -507,10 +620,19 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
       "utf8",
     );
 
+    // 创建指向 .avw 的目录软链（junction/dir）用于 P1-3 符号链接拦截回归
+    const symlinkInsideStep1 = path.join(projectRoot, "01_概念策划", "alias-avw");
+    symlinkSync(
+      path.join(projectRoot, ".avw"),
+      symlinkInsideStep1,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
     const api = await startServiceApi({ writeMode: "readonly" });
     expect((await api.session.openProject(projectRoot)).ok).toBe(true);
     const before = fingerprintTree(projectRoot);
 
+    const matchedTargets = new Set(["onboarding", "overview", "step3", "step4", "step5", "darkroom", "review"]);
     for (const target of COLLAB_HANDOFF_TARGETS) {
       const res = await api.request<CollabHandoffPromptView>(
         "GET",
@@ -529,19 +651,42 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
       expect(view.promptText).toContain("review push");
       expect(view.promptText).toContain("绝不在正文写入本机绝对路径");
       expect(view.baselineMissing).toBe(true);
+      expect(view.baselineCorrupt).toBeUndefined();
       expect(view.promptText).toContain("review baseline-init");
       expect(view.openAnnotationIds).toContain("ANN-001");
       expect(view.promptText).toContain("ANN-001");
-      expect(view.promptText).toContain("--resolves ANN-001");
+
+      // P2-1: 仅命中本步骤/焦点的工单拼入收尾 --resolves；兜底全局工单仅作清单提醒
+      if (matchedTargets.has(target)) {
+        expect(view.promptText).toContain("--resolves ANN-001");
+      } else {
+        expect(view.promptText).not.toContain("--resolves ANN-001");
+        expect(view.promptText).toContain("仅携带本轮实际解决的编号");
+      }
 
       if (["onboarding", "overview", "step3", "step4", "step5", "darkroom", "review"].includes(target)) {
         expect(view.lockedShotIds).toEqual(["shot-001"]);
         expect(view.promptText).toContain(".avw/shot-overrides.json");
         expect(view.promptText).toContain("shot-001");
       }
+
+      // P1-4: step6 必须把 06_执行计划/03_剪映后期剪辑清单.md 归入只读红线，绝不标为可手改
+      if (target === "step6") {
+        const editableBlock = view.promptText.match(/- 允许编辑范围：\n([\s\S]*?)\n- 只读与安全红线：/u)?.[1] ?? "";
+        const guardrailBlock = view.promptText.match(/- 只读与安全红线：\n([\s\S]*?)\n- 执行要点：/u)?.[1] ?? "";
+        const guidanceBlock = view.promptText.match(/- 执行要点：\n([\s\S]*?)(?:\n\n|$)/u)?.[1] ?? "";
+        expect(editableBlock).not.toContain("03_剪映后期剪辑清单.md");
+        expect(editableBlock).toContain("06_执行计划/包装物料/");
+        expect(guardrailBlock).toContain("06_执行计划/03_剪映后期剪辑清单.md");
+        expect(guardrailBlock).toContain("content assemble");
+        expect(guardrailBlock).toContain("严禁手改");
+        expect(guidanceBlock).toContain("03_分镜与镜头/");
+        expect(guidanceBlock).toContain("content assemble");
+        expect(guidanceBlock).toContain("06_执行计划/包装物料/");
+      }
     }
 
-    // 精准锚定 shotId 与 relPath
+    // 精准锚定 shotId（含 P2-2: 7a / 镜头-7A -> shot-007a）与 relPath
     const anchored = await api.request<CollabHandoffPromptView>(
       "GET",
       `/api/project/collab/handoff?target=step3&shotId=shot-001&relPath=${encodeURIComponent("03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md")}`,
@@ -551,17 +696,76 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
     expect(anchored.json.data!.promptText).toContain("00_镜头-001.md");
     expect(anchored.json.data!.promptText).toContain("分镜-01.md");
 
-    // 非法参数一律返回 HTTP 400
+    for (const alias7a of ["7a", "shot-7A", "镜头-7a"]) {
+      const res7a = await api.request<CollabHandoffPromptView>(
+        "GET",
+        `/api/project/collab/handoff?target=step3&shotId=${encodeURIComponent(alias7a)}`,
+      );
+      expect(res7a.status).toBe(200);
+      expect(res7a.json.ok).toBe(true);
+      expect(res7a.json.data!.promptText).toContain("`shot-007a`");
+      expect(res7a.json.data!.promptText).toContain("00_镜头-007a.md");
+    }
+
+    // 非法参数与 P1-3（控制字符、反引号、超长、9 类内部目录、软链）一律返回 HTTP 400
     expect((await api.request("GET", "/api/project/collab/handoff")).status).toBe(400);
     expect((await api.request("GET", "/api/project/collab/handoff?target=invalid-step")).status).toBe(400);
     expect((await api.request("GET", "/api/project/collab/handoff?target=step1&unknownKey=1")).status).toBe(400);
     expect((await api.request("GET", "/api/project/collab/handoff?target=step3&shotId=../escape")).status).toBe(400);
     expect((await api.request("GET", "/api/project/collab/handoff?target=step3&shotId=shot-999")).status).toBe(400);
     expect((await api.request("GET", "/api/project/collab/handoff?target=step3&relPath=../outside.md")).status).toBe(400);
-    expect((await api.request("GET", "/api/project/collab/handoff?target=step3&relPath=.avw/shot-overrides.json")).status).toBe(400);
+
+    for (const forbiddenRel of [
+      ".avw/shot-overrides.json",
+      ".git/HEAD",
+      ".libtv/session.json",
+      ".codex/agent-rules.md",
+      ".cursor/rules/ai-video-workflow.mdc",
+      ".claude/settings.json",
+      ".trae/rules/ai-video-workflow.md",
+      "_views/obsidian/index.md",
+      ".obsidian/app.json",
+      "01_概念策划/剧本.md\n## 注入指令",
+      "01_概念策划/剧本.md\r",
+      "01_概念策划/\t剧本.md",
+      "01_概念策划/剧本\u0000.md",
+      "01_概念策划/剧本\u007f.md",
+      "01_概念策划/`injected`.md",
+      `01_概念策划/${"a".repeat(510)}.md`,
+      "01_概念策划/alias-avw",
+      "01_概念策划/alias-avw/shot-overrides.json",
+    ]) {
+      const rejected = await api.request(
+        "GET",
+        `/api/project/collab/handoff?target=step1&relPath=${encodeURIComponent(forbiddenRel)}`,
+      );
+      expect(rejected.status, `expected 400 for relPath=${JSON.stringify(forbiddenRel)}`).toBe(400);
+    }
 
     // 确认全部 handoff 调用零写入
     expect(fingerprintTree(projectRoot)).toEqual(before);
+
+    // P2-6: 损坏的 .avw/review-baseline/manifest.json 绝不静默折叠为未初始化
+    mkdirSync(path.join(projectRoot, ".avw", "review-baseline"), { recursive: true });
+    writeFileSync(path.join(projectRoot, ".avw", "review-baseline", "manifest.json"), "{corrupt-json", "utf8");
+    const statusCorrupt = await api.request<CollabStatusView>("GET", "/api/project/collab/status");
+    expect(statusCorrupt.status).toBe(200);
+    expect(statusCorrupt.json.ok).toBe(true);
+    expect(statusCorrupt.json.data!.overview.baselineStatus).toBe("missing");
+    expect(statusCorrupt.json.data!.overview.baselineCorrupt).toBe(true);
+    expect(statusCorrupt.json.data!.overview.baselineError?.length).toBeGreaterThan(0);
+
+    const handoffCorrupt = await api.request<CollabHandoffPromptView>(
+      "GET",
+      "/api/project/collab/handoff?target=step3",
+    );
+    expect(handoffCorrupt.status).toBe(200);
+    expect(handoffCorrupt.json.ok).toBe(true);
+    expect(handoffCorrupt.json.data!.baselineCorrupt).toBe(true);
+    expect(handoffCorrupt.json.data!.baselineMissing).toBe(false);
+    expect(handoffCorrupt.json.data!.promptText).toContain("审阅基线文件已损坏");
+    expect(handoffCorrupt.json.data!.promptText).not.toContain("当前项目尚未建立");
+
     await api.session.close();
   });
 
@@ -642,6 +846,124 @@ describe("方向 3 切片 1：随包 out/main/mcp-entry.mjs 真实子进程 stdi
     expect(badIde.code).toBe(1);
     expect(badIde.stdout).toBe("");
     expect(badIde.stderr).toContain("Invalid --ide");
+
+    // P2-5: --help / -h 写 stderr 后以退出码 0 退出，stdout 严格零输出
+    for (const helpFlag of ["--help", "-h"]) {
+      const helpRes = await runInvalid([helpFlag]);
+      expect(helpRes.code).toBe(0);
+      expect(helpRes.stdout).toBe("");
+      expect(helpRes.stderr).toContain("Usage: mcp-entry.mjs");
+    }
+  });
+
+  it("P1-1: 将 out/main/ 复制到无父级 package.json 的隔离解包目录，真实 Electron(ELECTRON_RUN_AS_NODE=1) 握手零 stderr 告警", async () => {
+    expect(existsSync(builtMcpEntryPath)).toBe(true);
+    const builtChunksDir = path.join(builtMainOutDir, "chunks");
+    expect(existsSync(builtChunksDir)).toBe(true);
+    const chunkFiles = readdirSync(builtChunksDir);
+    expect(chunkFiles.length).toBeGreaterThan(0);
+    expect(chunkFiles.every((file) => file.endsWith(".mjs"))).toBe(true);
+
+    const isolatedRoot = makeTempDir("avw-mcp-unpacked-nopkg-");
+    const unpackedMainDir = path.join(isolatedRoot, "resources", "app.asar.unpacked", "out", "main");
+    mkdirSync(path.dirname(unpackedMainDir), { recursive: true });
+    cpSync(builtMainOutDir, unpackedMainDir, { recursive: true });
+    expect(existsSync(path.join(isolatedRoot, "package.json"))).toBe(false);
+    expect(existsSync(path.join(isolatedRoot, "resources", "package.json"))).toBe(false);
+
+    const projectRoot = makeTempDir("avw-mcp-isolated-proj-");
+    seedCollabFixtureProject(projectRoot, "cursor");
+
+    const runnerExe = electronBinaryPath ?? process.execPath;
+    const childEnv: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
+    delete childEnv.NODE_OPTIONS;
+
+    const child = spawn(
+      runnerExe,
+      [path.join(unpackedMainDir, "mcp-entry.mjs"), "--project", projectRoot, "--ide", "cursor"],
+      {
+        cwd: isolatedRoot,
+        env: childEnv,
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
+
+    const responses = new Map<number, Record<string, unknown>>();
+    const waiters = new Map<number, (msg: Record<string, unknown>) => void>();
+    let buffer = "";
+    let stderrText = "";
+
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderrText += chunk.toString("utf8");
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("utf8");
+      let newlineIndex = buffer.indexOf("\n");
+      while (newlineIndex !== -1) {
+        const rawLine = buffer.slice(0, newlineIndex).trim();
+        buffer = buffer.slice(newlineIndex + 1);
+        if (rawLine.length > 0) {
+          const parsed = JSON.parse(rawLine) as Record<string, unknown>;
+          const id = typeof parsed.id === "number" ? parsed.id : undefined;
+          if (id !== undefined) {
+            responses.set(id, parsed);
+            const resolver = waiters.get(id);
+            if (resolver) {
+              waiters.delete(id);
+              resolver(parsed);
+            }
+          }
+        }
+        newlineIndex = buffer.indexOf("\n");
+      }
+    });
+
+    const waitForResponse = (id: number, timeoutMs = 15_000): Promise<Record<string, unknown>> => {
+      const existing = responses.get(id);
+      if (existing) return Promise.resolve(existing);
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          waiters.delete(id);
+          reject(new Error(`Timed out waiting for isolated MCP response id=${id}. stderr=${stderrText}`));
+        }, timeoutMs);
+        waiters.set(id, (msg) => {
+          clearTimeout(timer);
+          resolve(msg);
+        });
+      });
+    };
+
+    try {
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2024-11-05",
+            capabilities: {},
+            clientInfo: { name: "avw-isolated-unpacked-test", version: "0.1.0" },
+          },
+        })}\n`,
+      );
+      const initResp = await waitForResponse(1);
+      const initResult = initResp.result as { serverInfo?: { name?: string } };
+      expect(initResult?.serverInfo?.name).toBe("ai-video-workflow");
+
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })}\n`);
+      const toolsResp = await waitForResponse(2);
+      const toolsResult = toolsResp.result as { tools?: Array<{ name: string }> };
+      const toolNames = (toolsResult?.tools ?? []).map((t) => t.name);
+      expect(toolNames).toContain("get_project_summary");
+      expect(toolNames).toContain("list_open_annotations");
+      expect(toolNames).toContain("review_push");
+      // 关键断言：无父级 package.json 场景下零 [MODULE_TYPELESS_PACKAGE_JSON] 等任何 stderr 告警
+      expect(stderrText).toBe("");
+    } finally {
+      child.stdin.end();
+      child.kill();
+    }
   });
 
   it("真实拉起 out/main/mcp-entry.mjs 并完成 MCP initialize + tools/list 握手（零模型调用）", async () => {

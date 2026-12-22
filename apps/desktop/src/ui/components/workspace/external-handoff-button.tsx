@@ -30,24 +30,39 @@ export function ExternalHandoffButton({
   const [error, setError] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
+  const busyRef = useRef(false);
   const reqSeqRef = useRef(0);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+    if (errorTimerRef.current !== null) {
+      clearTimeout(errorTimerRef.current);
+      errorTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (copiedTimerRef.current !== null) {
-        clearTimeout(copiedTimerRef.current);
-        copiedTimerRef.current = null;
-      }
-      if (errorTimerRef.current !== null) {
-        clearTimeout(errorTimerRef.current);
-        errorTimerRef.current = null;
-      }
+      busyRef.current = false;
+      clearTimers();
     };
-  }, []);
+  }, [clearTimers]);
+
+  useEffect(() => {
+    reqSeqRef.current += 1;
+    busyRef.current = false;
+    clearTimers();
+    setBusy(false);
+    setCopied(false);
+    setError(null);
+  }, [target, shotId, relPath, clearTimers]);
 
   const showError = useCallback((message: string) => {
     if (errorTimerRef.current !== null) clearTimeout(errorTimerRef.current);
@@ -59,7 +74,8 @@ export function ExternalHandoffButton({
   }, []);
 
   const handleClick = useCallback(async () => {
-    if (busy) return;
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
     const seq = ++reqSeqRef.current;
     setBusy(true);
     setError(null);
@@ -86,8 +102,11 @@ export function ExternalHandoffButton({
       if (!mountedRef.current || seq !== reqSeqRef.current) return;
       showError(cause instanceof Error && cause.message.trim().length > 0 ? cause.message : "生成指令失败");
     } finally {
-      if (mountedRef.current && seq === reqSeqRef.current) {
-        setBusy(false);
+      if (seq === reqSeqRef.current) {
+        busyRef.current = false;
+        if (mountedRef.current) {
+          setBusy(false);
+        }
       }
     }
   }, [busy, relPath, shotId, showError, target]);
@@ -115,7 +134,12 @@ export function ExternalHandoffButton({
         <span>{busy ? "生成中…" : copied ? "已复制" : label}</span>
       </button>
       {error !== null && (
-        <span className="external-handoff-error" role="alert" data-testid={`${resolvedTestId}-error`}>
+        <span
+          className="external-handoff-error"
+          role="alert"
+          title={error}
+          data-testid={`${resolvedTestId}-error`}
+        >
           {error}
         </span>
       )}

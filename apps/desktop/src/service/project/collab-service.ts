@@ -6,6 +6,7 @@
 // - buildStepHandoffPrompt：严格只读零写入，按 12 个工作场景与可选 shotId/relPath 生成精准交接提示词，
 //   自动附带项目规格、开放返修工单（ANN-xxx）、.avw/shot-overrides.json 手工锁定镜头提醒与收尾命令。
 import { existsSync, statSync } from "node:fs";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,6 +39,7 @@ import {
   listReviewAnnotations,
   readReviewBaselineStatus,
   safeResolveProjectPath,
+  toSafeInlineCode,
   UNPUSHED_BATCH_ID,
   type ReviewAnnotationRecord,
 } from "ai-video-workflow/lib/review-queue";
@@ -124,6 +126,8 @@ export interface CollabOverviewCounts {
   unpushedFileCount: number;
   lockedShotCount: number;
   baselineStatus: "ready" | "missing";
+  baselineCorrupt?: boolean;
+  baselineError?: string;
 }
 
 export interface CollabProjectSpecSummary {
@@ -170,6 +174,7 @@ export interface CollabHandoffPromptView {
   openAnnotationIds: string[];
   lockedShotIds: string[];
   baselineMissing: boolean;
+  baselineCorrupt?: boolean;
 }
 
 export interface ProbeMcpLaunchersOptions {
@@ -184,6 +189,26 @@ export interface ProbeMcpLaunchersOptions {
 const MCP_SERVER_NAME = "ai-video-workflow";
 const BUNDLED_PLACEHOLDER_ENTRY = "<desktop-app>/resources/app.asar.unpacked/out/main/mcp-entry.mjs";
 const SAFE_SHOT_ID_PATTERN = /^[A-Za-z0-9\u4e00-\u9fff_-]{1,64}$/u;
+const MAX_HANDOFF_REL_PATH_LENGTH = 512;
+const FORBIDDEN_REL_PATH_CONTROL_RE = /[\r\n\t\x00-\x1f\x7f]/u;
+const FORBIDDEN_HANDOFF_DIR_PREFIXES = [
+  ".avw",
+  ".git",
+  ".libtv",
+  ".codex",
+  ".cursor",
+  ".claude",
+  ".trae",
+  "_views",
+  ".obsidian",
+] as const;
+
+function isForbiddenHandoffRelPath(relPosix: string): boolean {
+  const lower = relPosix.replace(/\\/gu, "/").toLowerCase();
+  return FORBIDDEN_HANDOFF_DIR_PREFIXES.some(
+    (prefix) => lower === prefix || lower.startsWith(`${prefix}/`),
+  );
+}
 
 const CLIENT_DESCRIPTORS: ReadonlyArray<{
   client: CollabClientId;
@@ -197,14 +222,9 @@ const CLIENT_DESCRIPTORS: ReadonlyArray<{
   { client: "cherry-studio", label: "Cherry Studio", ideSyncId: null },
 ];
 
-/** 将包含 app.asar 的虚拟归档路径规范转换为真实解包路径 app.asar.unpacked。 */
+/** 将包含独立 app.asar 路径段的虚拟归档路径规范转换为真实解包路径 app.asar.unpacked（跳过 app.asar.unpacked 与非独立段）。 */
 export function normalizeUnpackedAsarPath(candidate: string): string {
-  if (candidate.includes("app.asar.unpacked")) {
-    return candidate;
-  }
-  return candidate
-    .replace(/app\.asar\//gu, "app.asar.unpacked/")
-    .replace(/app\.asar\\/gu, "app.asar.unpacked\\");
+  return candidate.replace(/(^|[\\/])app\.asar(?=[\\/])/giu, "$1app.asar.unpacked");
 }
 
 function isExistingRegularFile(filePath: string): boolean {
@@ -274,10 +294,11 @@ function resolveBundledMcpEntryPath(options?: ProbeMcpLaunchersOptions): string 
     dir = parent;
   }
 
+  const platform = options?.platform ?? process.platform;
   const seen = new Set<string>();
   for (const rawCandidate of candidates) {
     const normalized = normalizeUnpackedAsarPath(rawCandidate);
-    const dedupeKey = process.platform === "win32" ? normalized.toLowerCase() : normalized;
+    const dedupeKey = platform === "win32" ? normalized.toLowerCase() : normalized;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
     if (isExistingRegularFile(normalized)) {
@@ -307,7 +328,7 @@ function probeGlobalCliOnPath(
       .map((ext) => ext.trim().toLowerCase())
       .filter((ext) => ext.length > 0)
       .map((ext) => (ext.startsWith(".") ? ext : `.${ext}`));
-    for (const preferred of [".cmd", ".exe", ".bat", ...parsed, ""]) {
+    for (const preferred of [".cmd", ".exe", ".bat", ...parsed]) {
       if (!extensions.includes(preferred)) {
         extensions.push(preferred);
       }
@@ -383,18 +404,30 @@ export function probeMcpLaunchers(options: ProbeMcpLaunchersOptions = {}): Colla
   };
 }
 
-/** 转为合法 TOML v1.0 基础字符串字面量（安全转义反斜杠、双引号与控制字符）。 */
+/** 转为合法 TOML v1.0 基础字符串字面量（安全转义反斜杠、双引号与 0x00-0x1F/0x7F 控制字符）。 */
 function toTomlBasicString(value: string): string {
-  return JSON.stringify(value);
+  return JSON.stringify(value).replace(/\u007f/gu, "\\u007F");
 }
 
-/** 将命令行参数安全包裹为可粘贴的跨终端参数串。 */
-function quoteShellToken(value: string): string {
-  if (/^[A-Za-z0-9._:/\\-]+$/u.test(value) && !value.endsWith("\\")) {
-    return value;
+/**
+ * 将命令行参数安全包裹为可粘贴的目标平台参数串：
+ * - 清理 \r/\n/\0 防止换行与空字节注入；
+ * - POSIX 下使用单引号（内部 ' 转为 '\''），Windows（PowerShell）优先使用单引号（内部 ' 转为 ''），
+ *   彻底免疫 $var、反引号、$(...) 展开与内部引号/尾部反斜杠断裂。
+ */
+export function quoteShellToken(value: string, options: { platform?: NodeJS.Platform } = {}): string {
+  const cleaned = value.replace(/[\r\n\0]+/gu, "");
+  const platform = options.platform ?? process.platform;
+  if (platform === "win32") {
+    if (cleaned.length > 0 && /^[A-Za-z0-9._:/\\=-]+$/u.test(cleaned) && !cleaned.endsWith("\\")) {
+      return cleaned;
+    }
+    return `'${cleaned.replace(/'/gu, "''")}'`;
   }
-  const escaped = value.replace(/\\+$/u, (match) => `${match}${match}`).replace(/"/gu, '\\"');
-  return `"${escaped}"`;
+  if (cleaned.length > 0 && /^[A-Za-z0-9._:/=-]+$/u.test(cleaned)) {
+    return cleaned;
+  }
+  return `'${cleaned.replace(/'/gu, "'\\''")}'`;
 }
 
 function renderMcpJsonSnippet(spec: {
@@ -440,34 +473,40 @@ function renderCodexTomlSnippet(spec: {
   return lines.join("\n");
 }
 
-function renderClaudeCliCommand(spec: {
-  command: string;
-  args: string[];
-  env?: Record<string, string>;
-}): string {
+function renderClaudeCliCommand(
+  spec: {
+    command: string;
+    args: string[];
+    env?: Record<string, string>;
+  },
+  platform: NodeJS.Platform,
+): string {
   const envFlags = spec.env
-    ? Object.entries(spec.env).flatMap(([key, val]) => ["-e", `${key}=${val}`])
+    ? Object.entries(spec.env).flatMap(([key, val]) => ["-e", quoteShellToken(`${key}=${val}`, { platform })])
     : [];
   const tokens = [
     "claude",
     "mcp",
     "add",
-    ...envFlags,
     MCP_SERVER_NAME,
+    ...envFlags,
     "--",
-    quoteShellToken(spec.command),
-    ...spec.args.map(quoteShellToken),
+    quoteShellToken(spec.command, { platform }),
+    ...spec.args.map((arg) => quoteShellToken(arg, { platform })),
   ];
   return tokens.join(" ");
 }
 
-function renderCodexCliCommand(spec: {
-  command: string;
-  args: string[];
-  env?: Record<string, string>;
-}): string {
+function renderCodexCliCommand(
+  spec: {
+    command: string;
+    args: string[];
+    env?: Record<string, string>;
+  },
+  platform: NodeJS.Platform,
+): string {
   const envFlags = spec.env
-    ? Object.entries(spec.env).flatMap(([key, val]) => ["--env", `${key}=${val}`])
+    ? Object.entries(spec.env).flatMap(([key, val]) => ["--env", quoteShellToken(`${key}=${val}`, { platform })])
     : [];
   const tokens = [
     "codex",
@@ -476,8 +515,8 @@ function renderCodexCliCommand(spec: {
     MCP_SERVER_NAME,
     ...envFlags,
     "--",
-    quoteShellToken(spec.command),
-    ...spec.args.map(quoteShellToken),
+    quoteShellToken(spec.command, { platform }),
+    ...spec.args.map((arg) => quoteShellToken(arg, { platform })),
   ];
   return tokens.join(" ");
 }
@@ -487,6 +526,7 @@ function buildVariantForClient(
   mode: CollabMcpMode,
   available: boolean,
   spec: { command: string; args: string[]; env?: Record<string, string> },
+  platform: NodeJS.Platform,
 ): CollabMcpSnippetVariant {
   const modeLabel = mode === "bundled" ? "桌面端随包免安装（推荐）" : "全局 CLI 命令";
   switch (client) {
@@ -507,7 +547,7 @@ function buildVariantForClient(
         label: modeLabel,
         configPathHint: ".mcp.json（项目根目录）",
         snippet: renderMcpJsonSnippet({ ...spec, includeType: true }),
-        cliCommand: renderClaudeCliCommand(spec),
+        cliCommand: renderClaudeCliCommand(spec, platform),
       };
     case "codex":
       return {
@@ -517,7 +557,7 @@ function buildVariantForClient(
         label: modeLabel,
         configPathHint: "~/.codex/config.toml",
         snippet: renderCodexTomlSnippet(spec),
-        cliCommand: renderCodexCliCommand(spec),
+        cliCommand: renderCodexCliCommand(spec, platform),
       };
     case "trae":
       return {
@@ -552,7 +592,9 @@ export function buildClientMcpConfigs(
   projectRoot: string,
   primaryIde: Ide,
   launcher: CollabMcpLauncherInfo,
+  options: { platform?: NodeJS.Platform } = {},
 ): CollabClientMcpConfig[] {
+  const platform = options.platform ?? process.platform;
   const canonicalProjectRoot = path.resolve(projectRoot);
   const bundledEntry = launcher.bundled.entryPath ?? BUNDLED_PLACEHOLDER_ENTRY;
 
@@ -579,8 +621,8 @@ export function buildClientMcpConfigs(
       client,
       label,
       ideSyncId,
-      bundled: buildVariantForClient(client, "bundled", launcher.bundled.available, bundledSpec),
-      globalCli: buildVariantForClient(client, "global-cli", launcher.globalCli.available, globalSpec),
+      bundled: buildVariantForClient(client, "bundled", launcher.bundled.available, bundledSpec, platform),
+      globalCli: buildVariantForClient(client, "global-cli", launcher.globalCli.available, globalSpec, platform),
     };
   });
 }
@@ -625,6 +667,25 @@ function buildProjectSpecSummary(
   };
 }
 
+interface BaselineProbeState {
+  baselineStatus: "ready" | "missing";
+  baselineCorrupt: boolean;
+  baselineError?: string;
+}
+
+async function probeBaselineState(projectRoot: string): Promise<BaselineProbeState> {
+  try {
+    const info = await readReviewBaselineStatus(projectRoot);
+    return { baselineStatus: info.baselineStatus, baselineCorrupt: false };
+  } catch (error: unknown) {
+    return {
+      baselineStatus: "missing",
+      baselineCorrupt: true,
+      baselineError: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 /**
  * 读取当前已打开项目的外部 AI 协作状态（严格只读、零写盘、零子进程）。
  */
@@ -639,19 +700,21 @@ export async function getCollabStatus(
   const projectRoot = source.snapshot.projectRoot;
 
   try {
-    const [configResult, annotationsResult, batches, unpushed, baselineInfo, overrides] = await Promise.all([
+    const [configResult, annotationsResult, batches, unpushed, baselineState, overrides] = await Promise.all([
       readProjectConfig(projectRoot),
       listReviewAnnotations(projectRoot, { includeResolved: false }),
       listExternalReviewBatches(projectRoot).catch(() => []),
       detectUnpushedChanges(projectRoot, { includeChecks: false }).catch(() => null),
-      readReviewBaselineStatus(projectRoot).catch(() => ({ baselineStatus: "missing" as const })),
+      probeBaselineState(projectRoot),
       readShotOverridesForAssemble(projectRoot).catch(() => null),
     ]);
 
     const projectSpec = buildProjectSpecSummary(projectRoot, source.snapshot.projectName, configResult.config);
     const ideSync = await inspectProjectIdeSyncStatus(projectRoot, projectSpec.primaryIde);
     const launcher = probeMcpLaunchers(probeOptions);
-    const clients = buildClientMcpConfigs(projectRoot, projectSpec.primaryIde, launcher);
+    const clients = buildClientMcpConfigs(projectRoot, projectSpec.primaryIde, launcher, {
+      platform: probeOptions?.platform,
+    });
 
     const openAnnotationCount = annotationsResult.ok ? annotationsResult.openCount : 0;
     const pendingBatchCount = batches.filter(
@@ -674,7 +737,13 @@ export async function getCollabStatus(
           pendingBatchCount,
           unpushedFileCount,
           lockedShotCount,
-          baselineStatus: baselineInfo.baselineStatus,
+          baselineStatus: baselineState.baselineStatus,
+          ...(baselineState.baselineCorrupt
+            ? {
+                baselineCorrupt: true,
+                ...(baselineState.baselineError ? { baselineError: baselineState.baselineError } : {}),
+              }
+            : {}),
         },
       },
     };
@@ -900,17 +969,19 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
   },
   step6: {
     title: "第 6 步 · 执行计划与后期交付",
-    summary: "在 06_执行计划/ 中维护图片/视频执行计划、剪映后期剪辑清单与包装物料说明。",
+    summary: "在 06_执行计划/ 中维护图片/视频执行计划与后期包装物料，并核对自动生成的剪映后期剪辑清单。",
     editableScope: [
-      "06_执行计划/00_执行计划.md、01_图片执行计划.md、02_视频执行计划.md、03_剪映后期剪辑清单.md 及 06_执行计划/包装物料/",
+      "06_执行计划/00_执行计划.md、01_图片执行计划.md、02_视频执行计划.md 及 06_执行计划/包装物料/",
     ],
     readonlyGuardrails: [
+      "严禁手改自动生成汇总单 06_执行计划/03_剪映后期剪辑清单.md（该文件由 `content assemble` 自动生成，请勿直接手改）",
       "不得伪造未实际生成的媒体状态或篡改 素材记录/ 里的哈希与选用标记",
       "如涉及剪辑顺序表 00_粗剪顺序表.md，仅调整人工剪辑顺序列，结构同步交由 `roughcut plan` 刷新",
     ],
     taskGuidance: [
       "核对图片与视频执行计划的批次、优先级、依赖素材和转场衔接帧需求。",
-      "在 03_剪映后期剪辑清单.md 写清画面观看顺序、转场/黑场、字幕片名与后期包装核对项。",
+      "如需调整剪映后期剪辑清单中的画面观看顺序、转场/黑场或镜头说明，请回到 03_分镜与镜头/ 修改对应镜头源文件后运行 `content assemble` 自动刷新 06_执行计划/03_剪映后期剪辑清单.md。",
+      "字幕片名、花字、封面底图与片尾说明等后期包装物料统一归入 06_执行计划/包装物料/ 目录维护。",
     ],
     annotationPathPrefixes: ["06_执行计划/"],
     showLockedShotReminder: false,
@@ -976,8 +1047,10 @@ function shotDirectoryNameOf(shot: ShotMaterial): string {
 function findShotInSnapshot(shots: readonly ShotMaterial[], rawShotId: string): ShotMaterial | null {
   const trimmed = rawShotId.trim();
   const lower = trimmed.toLowerCase();
-  const numericMatch = trimmed.match(/^(?:shot-|镜头-)?(\d+[a-z]?)$/iu);
-  const canonicalFromNum = numericMatch ? `shot-${numericMatch[1]!.padStart(3, "0").toLowerCase()}` : null;
+  const numericMatch = trimmed.match(/^(?:shot-|镜头-)?(\d+)([a-z])?$/iu);
+  const canonicalFromNum = numericMatch
+    ? `shot-${numericMatch[1]!.padStart(3, "0")}${(numericMatch[2] ?? "").toLowerCase()}`
+    : null;
 
   for (const shot of shots) {
     const dirName = shotDirectoryNameOf(shot);
@@ -992,16 +1065,22 @@ function findShotInSnapshot(shots: readonly ShotMaterial[], rawShotId: string): 
   return null;
 }
 
+interface SelectedAnnotationsResult {
+  matched: ReviewAnnotationRecord[];
+  fallback: ReviewAnnotationRecord[];
+}
+
 function selectRelevantAnnotations(
   annotations: readonly ReviewAnnotationRecord[],
   target: CollabHandoffTarget,
   descriptor: HandoffTargetDescriptor,
   anchorRelPath: string | null,
   anchorShot: ShotMaterial | null,
-): ReviewAnnotationRecord[] {
-  if (annotations.length === 0) return [];
-  if (target === "onboarding" || target === "overview" || target === "review") {
-    return [...annotations];
+): SelectedAnnotationsResult {
+  if (annotations.length === 0) return { matched: [], fallback: [] };
+  const isGlobalTarget = target === "onboarding" || target === "overview" || target === "review";
+  if (isGlobalTarget && anchorRelPath === null && anchorShot === null) {
+    return { matched: [...annotations], fallback: [] };
   }
   const matched = annotations.filter((item) => {
     const norm = item.relPath.replace(/\\/gu, "/");
@@ -1018,13 +1097,16 @@ function selectRelevantAnnotations(
         return true;
       }
     }
-    if (descriptor.annotationPathPrefixes.some((prefix) => norm.startsWith(prefix))) {
+    if (!isGlobalTarget && descriptor.annotationPathPrefixes.some((prefix) => norm.startsWith(prefix))) {
       return true;
     }
     return false;
   });
-  // 若目标步骤暂无命中工单但项目全局仍有开放工单，仍列出全局开放工单以免遗漏返修意见。
-  return matched.length > 0 ? matched : [...annotations];
+  if (matched.length > 0) {
+    return { matched, fallback: [] };
+  }
+  // 目标步骤/焦点暂无直接命中工单时，仅作全局兜底提醒，绝不自动拼入收尾 --resolves。
+  return { matched: [], fallback: [...annotations] };
 }
 
 function formatLockedShotLine(item: LockedShotOverrideSummary): string {
@@ -1087,6 +1169,24 @@ export async function buildStepHandoffPrompt(
 
   let anchorRelPath: string | null = null;
   if (input.relPath !== undefined) {
+    if (input.relPath.length > MAX_HANDOFF_REL_PATH_LENGTH) {
+      return {
+        ok: false,
+        error: {
+          code: "invalid-input",
+          message: `relPath 长度超出上限（最多 ${MAX_HANDOFF_REL_PATH_LENGTH} 个字符）。`,
+        },
+      };
+    }
+    if (FORBIDDEN_REL_PATH_CONTROL_RE.test(input.relPath) || input.relPath.includes("`")) {
+      return {
+        ok: false,
+        error: {
+          code: "invalid-input",
+          message: "relPath 包含非法控制字符或反引号。",
+        },
+      };
+    }
     const safePath = await safeResolveProjectPath(projectRoot, input.relPath);
     if (!safePath.ok) {
       return {
@@ -1097,38 +1197,86 @@ export async function buildStepHandoffPrompt(
         },
       };
     }
-    const lowerRel = safePath.relPosixPath.toLowerCase();
-    if (lowerRel === ".avw" || lowerRel.startsWith(".avw/") || lowerRel === ".git" || lowerRel.startsWith(".git/")) {
+    if (isForbiddenHandoffRelPath(safePath.relPosixPath)) {
       return {
         ok: false,
         error: {
           code: "invalid-input",
-          message: `禁止将工具内部状态路径作为交接目标：${safePath.relPosixPath}`,
+          message: `禁止将工具内部状态或运行镜像路径作为交接目标：${safePath.relPosixPath}`,
         },
       };
     }
+
+    const relSegments = safePath.relPosixPath.split("/").filter(Boolean);
+    let cursor = path.resolve(projectRoot);
+    let deepestExisting = cursor;
+    for (const segment of relSegments) {
+      cursor = path.join(cursor, segment);
+      const segStat = await lstat(cursor).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+          return null;
+        }
+        throw error;
+      });
+      if (segStat === null) {
+        break;
+      }
+      if (segStat.isSymbolicLink()) {
+        return {
+          ok: false,
+          error: {
+            code: "invalid-input",
+            message: `禁止将符号链接路径作为交接目标：${safePath.relPosixPath}`,
+          },
+        };
+      }
+      deepestExisting = cursor;
+    }
+
+    if (existsSync(projectRoot)) {
+      const realRoot = await realpath(projectRoot);
+      const realDeepest = await realpath(deepestExisting);
+      const realRel = path.relative(realRoot, realDeepest).split(path.sep).join("/");
+      if (
+        realRel === ".."
+        || realRel.startsWith("../")
+        || path.isAbsolute(realRel)
+        || (realRel.length > 0 && isForbiddenHandoffRelPath(realRel))
+      ) {
+        return {
+          ok: false,
+          error: {
+            code: "invalid-input",
+            message: `禁止将工具内部或越界路径作为交接目标：${safePath.relPosixPath}`,
+          },
+        };
+      }
+    }
+
     anchorRelPath = safePath.relPosixPath;
   }
 
   try {
-    const [configResult, annotationsResult, baselineInfo, overrides] = await Promise.all([
+    const [configResult, annotationsResult, baselineState, overrides] = await Promise.all([
       readProjectConfig(projectRoot),
       listReviewAnnotations(projectRoot, { includeResolved: false }),
-      readReviewBaselineStatus(projectRoot).catch(() => ({ baselineStatus: "missing" as const })),
+      probeBaselineState(projectRoot),
       readShotOverridesForAssemble(projectRoot).catch(() => null),
     ]);
 
     const spec = buildProjectSpecSummary(projectRoot, source.snapshot.projectName, configResult.config);
     const descriptor = HANDOFF_TARGET_DESCRIPTORS[input.target];
     const openAnnotations = annotationsResult.ok ? annotationsResult.annotations : [];
-    const selectedAnnotations = selectRelevantAnnotations(
+    const { matched: matchedAnnotations, fallback: fallbackAnnotations } = selectRelevantAnnotations(
       openAnnotations,
       input.target,
       descriptor,
       anchorRelPath,
       anchorShot,
     );
-    const openAnnotationIds = [...new Set(selectedAnnotations.map((item) => item.id))];
+    const matchedAnnotationIds = [...new Set(matchedAnnotations.map((item) => item.id))];
+    const fallbackAnnotationIds = [...new Set(fallbackAnnotations.map((item) => item.id))];
+    const openAnnotationIds = [...new Set([...matchedAnnotationIds, ...fallbackAnnotationIds])];
 
     const allLocked = collectLockedPromptOverrides(overrides);
     const relevantLocked = anchorShot
@@ -1136,7 +1284,8 @@ export async function buildStepHandoffPrompt(
       : allLocked;
     const lockedToReport = descriptor.showLockedShotReminder ? relevantLocked : [];
     const lockedShotIds = lockedToReport.map((item) => item.shotId);
-    const baselineMissing = baselineInfo.baselineStatus === "missing";
+    const baselineCorrupt = baselineState.baselineCorrupt;
+    const baselineMissing = !baselineCorrupt && baselineState.baselineStatus === "missing";
 
     const workflowProfileLabel = spec.workflowProfile === "agile" ? "敏捷模式（agile）" : "标准模式（standard）";
     const keyframeModeLabel =
@@ -1147,14 +1296,20 @@ export async function buildStepHandoffPrompt(
           : "全量关键帧（all）";
     const quotedRoot = quoteShellToken(spec.projectRoot);
     const resolvesFlag =
-      openAnnotationIds.length > 0 ? ` --resolves ${openAnnotationIds.join(",")}` : "";
+      matchedAnnotationIds.length > 0 ? ` --resolves ${matchedAnnotationIds.join(",")}` : "";
+    const mcpResolvesNote =
+      matchedAnnotationIds.length > 0
+        ? ` 并传入 \`resolves: ${JSON.stringify(matchedAnnotationIds)}\``
+        : fallbackAnnotationIds.length > 0
+          ? "；若顺带解决了上方全局提醒工单，再按需补充 `--resolves <ANN-xxx>`（仅携带本轮实际解决的编号）"
+          : "";
 
     const lines: string[] = [
       `# 外部 AI 协作交接指令｜${descriptor.title}`,
       "",
       "## 一、当前项目信息与规格",
       `- 项目名称：${spec.projectName}`,
-      `- 项目根目录：\`${spec.projectRoot}\``,
+      `- 项目根目录：${toSafeInlineCode(spec.projectRoot)}`,
       `- 主协作 IDE：\`${spec.primaryIde}\``,
       `- 流程模式：${workflowProfileLabel}｜前期研究：${spec.researchStepEnabled ? "已开启（Step 0–7）" : "关闭（Step 1–7）"}`,
       `- 关键帧模式：${keyframeModeLabel}`,
@@ -1167,15 +1322,17 @@ export async function buildStepHandoffPrompt(
 
     if (anchorShot) {
       const shotTitle = anchorShot.displayName?.trim() || anchorShot.shotId;
-      lines.push(`- 指定焦点镜头：\`${anchorShot.shotId}\`（${shotTitle}，汇总文件：\`${anchorShot.summaryRelPath}\`）`);
+      lines.push(
+        `- 指定焦点镜头：${toSafeInlineCode(anchorShot.shotId)}（${shotTitle}，汇总文件：${toSafeInlineCode(anchorShot.summaryRelPath)}）`,
+      );
       if (anchorShot.storyboards.length > 0) {
         lines.push(
-          `- 该镜头分镜源文件：${anchorShot.storyboards.map((sb) => `\`${sb.relPath}\``).join("、")}`,
+          `- 该镜头分镜源文件：${anchorShot.storyboards.map((sb) => toSafeInlineCode(sb.relPath)).join("、")}`,
         );
       }
     }
     if (anchorRelPath) {
-      lines.push(`- 指定焦点文件：\`${anchorRelPath}\``);
+      lines.push(`- 指定焦点文件：${toSafeInlineCode(anchorRelPath)}`);
     }
 
     lines.push("- 允许编辑范围：");
@@ -1191,14 +1348,27 @@ export async function buildStepHandoffPrompt(
       lines.push(`  - ${item}`);
     }
 
-    if (selectedAnnotations.length > 0) {
+    if (matchedAnnotations.length > 0) {
       lines.push("");
-      lines.push(`## 三、待返修工单提醒（共 ${selectedAnnotations.length} 条开放工单）`);
-      lines.push("以下为导演登记的未解决返修意见（同步位于 `文档/智能体工作区/待返修批注.md`），修改完成后请在推送时通过 `--resolves` 消项：");
-      for (const ann of selectedAnnotations) {
+      lines.push(`## 三、待返修工单提醒（本步骤/焦点命中 ${matchedAnnotations.length} 条开放工单）`);
+      lines.push(
+        "以下为命中当前步骤/焦点范围的未解决返修意见（同步位于 `文档/智能体工作区/待返修批注.md`），修改完成后请在推送时通过 `--resolves` 消项（仅携带本轮实际解决的编号）：",
+      );
+      for (const ann of matchedAnnotations) {
         const targetText = ann.fieldLabel ? `${ann.relPath}（${ann.fieldLabel}）` : ann.relPath;
         const summaryText = ann.instruction.replace(/[\r\n]+/gu, " ").trim();
-        lines.push(`- [${ann.id}] \`${targetText}\`：${summaryText}`);
+        lines.push(`- [${ann.id}] ${toSafeInlineCode(targetText)}：${summaryText}`);
+      }
+    } else if (fallbackAnnotations.length > 0) {
+      lines.push("");
+      lines.push(`## 三、项目其余待返修工单提醒（全局兜底共 ${fallbackAnnotations.length} 条开放工单）`);
+      lines.push(
+        "当前步骤/焦点暂无直接命中的返修工单；以下为项目其他步骤尚待处理的全局开放工单（同步位于 `文档/智能体工作区/待返修批注.md`），仅供知悉与联动核对——默认不自动拼入收尾 `--resolves`，如本轮顺带修订请**仅携带本轮实际解决的编号**：",
+      );
+      for (const ann of fallbackAnnotations) {
+        const targetText = ann.fieldLabel ? `${ann.relPath}（${ann.fieldLabel}）` : ann.relPath;
+        const summaryText = ann.instruction.replace(/[\r\n]+/gu, " ").trim();
+        lines.push(`- [${ann.id}] ${toSafeInlineCode(targetText)}：${summaryText}`);
       }
     }
 
@@ -1213,7 +1383,13 @@ export async function buildStepHandoffPrompt(
       }
     }
 
-    if (baselineMissing) {
+    if (baselineCorrupt) {
+      lines.push("");
+      lines.push("## 重要告警：审阅基线文件已损坏");
+      lines.push(
+        `检测到 \`.avw/review-baseline/manifest.json\` 读取或校验失败（已损坏，并非未初始化${baselineState.baselineError ? `：${baselineState.baselineError}` : ""}）。**动手改稿前**请勿静默覆盖，先与导演确认并备份现有 \`.avw/review-baseline/\`，核对无待审改动后再执行 \`ai-video-workflow review baseline-init --project ${quotedRoot} --force\` 重建审阅基线。`,
+      );
+    } else if (baselineMissing) {
       lines.push("");
       lines.push("## 重要前提：先初始化审阅基线");
       lines.push(
@@ -1230,7 +1406,7 @@ export async function buildStepHandoffPrompt(
     lines.push(`  1. 刷新自动总表与发片总单：\`ai-video-workflow content assemble --project ${quotedRoot}\``);
     lines.push(`  2. 校验结构与规则合同：\`ai-video-workflow verify --project ${quotedRoot} --ide ${spec.primaryIde}\``);
     lines.push(
-      `  3. 推送集中审核批次：\`ai-video-workflow review push --project ${quotedRoot} --title "<简短标题>" --summary "<改稿摘要>"${resolvesFlag}\`（如已接入 MCP，可直接调用工具 \`review_push\`${openAnnotationIds.length > 0 ? ` 并传入 \`resolves: ${JSON.stringify(openAnnotationIds)}\`` : ""}）`,
+      `  3. 推送集中审核批次：\`ai-video-workflow review push --project ${quotedRoot} --title "<简短标题>" --summary "<改稿摘要>"${resolvesFlag}\`（如已接入 MCP，可直接调用工具 \`review_push\`${mcpResolvesNote}）`,
     );
 
     return {
@@ -1243,6 +1419,7 @@ export async function buildStepHandoffPrompt(
         openAnnotationIds,
         lockedShotIds,
         baselineMissing,
+        ...(baselineCorrupt ? { baselineCorrupt: true } : {}),
       },
     };
   } catch (error: unknown) {

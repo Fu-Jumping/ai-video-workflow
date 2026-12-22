@@ -104,7 +104,7 @@ const GENERATION_PROVIDERS: ReadonlyArray<{
   },
 ];
 
-/** 设置页第 4 页签「生成扩展」：总开关、3 选 1 平台切换、即梦授权/画布绑定与 LibTV 加密凭据。 */
+/** 设置页第 2 页签「生成扩展」：总开关、3 选 1 平台切换、即梦授权/画布绑定与 LibTV 加密凭据。 */
 function GenerationExtensionSettingsPane({
   view,
   isReadOnly,

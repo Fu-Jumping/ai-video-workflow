@@ -42,10 +42,14 @@ describe("external-path-leak · 正式 .md 文稿盘符与本机路径防泄露�
     const winDevLeak = ["\\\\?", "D:", "secret", "outline.md"].join("\\");
     const winDotLeak = ["//.", "D:", "secret", "shot.md"].join("/");
     const winUncDevLeak = ["\\\\?", "UNC", "fileserver", "share", "ref.md"].join("\\");
+    const winPlainUncLeak = ["\\\\nas01", "assets", "moodboard.png"].join("\\");
+    const winPlainUncEqLeak = ["\\\\nas02", "studio", "shot.mp4"].join("\\");
     const unixUsersLeak = ["", "Users", "example", "Documents", "剧本.md"].join("/");
     const unixHomeLeak = ["", "home", "example", "clips", "ref.png"].join("/");
     const unixMntLeak = ["", "mnt", "drive", "audio.wav"].join("/");
     const unixVolumesLeak = ["", "Volumes", "SSD", "board.md"].join("/");
+    const unixAdjacentCnLeak = ["", "Users", "example", "tight", "scene.md"].join("/");
+    const unixEqLeak = ["", "home", "example", "eq", "prop.png"].join("/");
     const tildeLeak = ["~", "Documents", "draft.md"].join("/");
 
     const content = [
@@ -54,10 +58,14 @@ describe("external-path-leak · 正式 .md 文稿盘符与本机路径防泄露�
       `设备路径：${winDevLeak}）`,
       `点设备路径：${winDotLeak}`,
       `UNC 路径：${winUncDevLeak}`,
+      `普通内网共享${winPlainUncLeak}，请核对`,
+      `share=${winPlainUncEqLeak};`,
       `Mac 路径：${unixUsersLeak}；`,
       `Linux 路径：${unixHomeLeak}`,
       `挂载路径：${unixMntLeak}`,
       `外接盘：${unixVolumesLeak}`,
+      `紧邻汉字${unixAdjacentCnLeak}”`,
+      `path=${unixEqLeak},`,
       `家目录缩写：${tildeLeak}）`,
     ].join("\n");
 
@@ -67,39 +75,57 @@ describe("external-path-leak · 正式 .md 文稿盘符与本机路径防泄露�
     expect(leaks).toContain(["D:", "secret", "outline.md"].join("\\"));
     expect(leaks).toContain(["D:", "secret", "shot.md"].join("/"));
     expect(leaks).toContain(["\\\\fileserver", "share", "ref.md"].join("\\"));
+    expect(leaks).toContain(winPlainUncLeak);
+    expect(leaks).toContain(winPlainUncEqLeak);
     expect(leaks).toContain(unixUsersLeak);
     expect(leaks).toContain(unixHomeLeak);
     expect(leaks).toContain(unixMntLeak);
     expect(leaks).toContain(unixVolumesLeak);
+    expect(leaks).toContain(unixAdjacentCnLeak);
+    expect(leaks).toContain(unixEqLeak);
     expect(leaks).toContain(tildeLeak);
   });
 
-  it("放行合法相对路径、网页 URL、时间写法与指向 projectRoot 内部的子路径，不误放行同前缀兄弟目录", () => {
+  it("放行合法相对路径、网页 URL、时间写法与指向 projectRoot 内部的子路径（含中文引号/书名号与尾部标点），不误放行同前缀兄弟目录", () => {
     const winProjectRoot = ["E:", "studio", "my-film"].join("\\");
     const insideBack = ["E:", "studio", "my-film", "01_概念策划", "剧本.md"].join("\\");
     const insideFwd = ["E:", "studio", "my-film", "assets", "library", "references", "ref-01.png"].join("/");
     const insideDevice = ["\\\\?", "E:", "studio", "my-film", "02_世界设定", "角色.md"].join("\\");
     const siblingLeak = ["E:", "studio", "my-film-copy", "01_概念策划", "剧本.md"].join("\\");
+    const unixLeakAfterUrl = ["", "Users", "example", "after-url", "leak.md"].join("/");
 
     const cleanContent = [
       "# 场景说明",
       "- 相对链接：[林栖](../02_世界设定/角色/林栖/00_林栖.md)",
       "- 素材库引用：assets/library/references/ref-01.png",
-      "- 网页参考：https://example.com/Users/example/page 与 http://example.org/home/demo",
+      "- 网页参考：https://example.com/Users/example/page 与 http://example.org/home/demo 与 [外链](https://cdn.example.net/mnt/preview/01.jpg)",
+      "- 含中文符号的网页参考：https://example.com/Users/example/guide。",
       "- 时间戳：12:30/14:00",
       `- 项目内绝对路径：${insideBack}`,
-      `- 项目内正斜杠路径：${insideFwd}`,
+      `- 引号与书名号包裹项目内路径：“${insideBack}”、「${insideFwd}」、『${insideBack}』、《${insideFwd}》、‘${insideBack}’`,
+      `- 英文标点结尾项目内路径：${insideBack}, ${insideFwd}; ${insideBack}.`,
       `- 项目内设备前缀路径：${insideDevice}`,
     ].join("\n");
 
     expect(findExternalPathLeaksInDocumentContent(cleanContent, winProjectRoot)).toEqual([]);
     expect(findExternalPathLeaksInDocumentContent(`兄弟目录：${siblingLeak}`, winProjectRoot)).toEqual([siblingLeak]);
 
-    // POSIX 项目根内子路径同样放行，外部路径照常拦截
+    // 网页 URL 屏蔽不吞掉其后紧跟中文标点的真实本地路径
+    const mixedUrlAndLocal = `参考网页https://example.com/Users/example/doc，本地草稿${unixLeakAfterUrl}。`;
+    expect(findExternalPathLeaksInDocumentContent(mixedUrlAndLocal, winProjectRoot)).toEqual([unixLeakAfterUrl]);
+
+    // 普通 UNC 路径：projectRoot 为 UNC 时内部放行、外部拦截
+    const uncRoot = ["\\\\fileserver", "studio", "my-film"].join("\\");
+    const uncInside = ["\\\\fileserver", "studio", "my-film", "01_概念策划", "剧本.md"].join("\\");
+    const uncOutside = ["\\\\fileserver", "studio", "other-film", "剧本.md"].join("\\");
+    expect(findExternalPathLeaksInDocumentContent(`内部：“${uncInside}”。`, uncRoot)).toEqual([]);
+    expect(findExternalPathLeaksInDocumentContent(`外部：${uncOutside}`, uncRoot)).toEqual([uncOutside]);
+
+    // POSIX 项目根内子路径同样放行（含引号与尾部标点），外部路径照常拦截
     const posixRoot = ["", "Users", "example", "films", "rain"].join("/");
     const posixInside = ["", "Users", "example", "films", "rain", "01_概念策划", "剧本.md"].join("/");
     const posixOutside = ["", "Users", "example", "films", "other", "剧本.md"].join("/");
-    expect(findExternalPathLeaksInDocumentContent(`内部：${posixInside}`, posixRoot)).toEqual([]);
+    expect(findExternalPathLeaksInDocumentContent(`内部：“${posixInside}”, 「${posixInside}」; ${posixInside}.`, posixRoot)).toEqual([]);
     expect(findExternalPathLeaksInDocumentContent(`外部：${posixOutside}`, posixRoot)).toEqual([posixOutside]);
 
     // ~/ 若展开后落在当前 projectRoot 内则放行

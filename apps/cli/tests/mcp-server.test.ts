@@ -165,11 +165,15 @@ describe("MCP prompts", () => {
         "verify_project"
       ])
     );
+    expect(prompts).toHaveLength(6);
     expect(JSON.stringify(prompts)).toContain("不要把 _views/obsidian 下的 Obsidian 投影");
     expect(JSON.stringify(prompts)).toContain("_views/obsidian/04_个人笔记/");
     expect(JSON.stringify(prompts)).toContain("_views/obsidian");
     expect(JSON.stringify(prompts)).toContain("不能替代步骤文件");
     expect(JSON.stringify(prompts)).toContain("步骤四");
+    for (const prompt of prompts) {
+      expect(prompt.template).toContain("凡正式采纳的外部资料须复制进项目对应目录，严禁在正式 `.md` 中写本机绝对路径");
+    }
   });
 });
 

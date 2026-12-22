@@ -42,7 +42,11 @@ import "./collab-center-pane.css";
 export interface CollabCenterPaneProps {
   isReadOnly: boolean;
   onPrimaryIdeUpdated?: (nextIde: Ide) => void;
+  onSyncingChange?: (syncing: boolean) => void;
 }
+
+type CopyKey = "snippet" | "cli" | "fields" | "handoff";
+type CopyScope = "mcp" | "handoff";
 
 const CLIENT_ICONS: Record<CollabMcpClientId, LucideIcon> = {
   cursor: Code2,
@@ -78,7 +82,7 @@ function defaultClientForPrimaryIde(status: CollabStatusView): CollabMcpClientId
   return matched?.client ?? status.mcp.clients[0]?.client ?? "cursor";
 }
 
-export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCenterPaneProps) {
+export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingChange }: CollabCenterPaneProps) {
   const [status, setStatus] = useState<CollabStatusView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -91,8 +95,8 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
 
   const [activeClient, setActiveClient] = useState<CollabMcpClientId>("cursor");
   const [activeMode, setActiveMode] = useState<CollabMcpMode>("bundled");
-  const [copiedKey, setCopiedKey] = useState<"snippet" | "cli" | "fields" | "handoff" | null>(null);
-  const [copyError, setCopyError] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<CopyKey | null>(null);
+  const [copyError, setCopyError] = useState<{ scope: CopyScope; message: string } | null>(null);
 
   const [handoffTarget, setHandoffTarget] = useState<CollabHandoffTarget>("onboarding");
   const [handoff, setHandoff] = useState<CollabHandoffView | null>(null);
@@ -100,10 +104,17 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
   const [handoffError, setHandoffError] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
+  const syncingRef = useRef(false);
   const statusSeqRef = useRef(0);
   const handoffSeqRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initializedRef = useRef(false);
+  const selectedIdesRef = useRef<Ide[]>(selectedIdes);
+  selectedIdesRef.current = selectedIdes;
+  const primaryIdeDraftRef = useRef<Ide>(primaryIdeDraft);
+  primaryIdeDraftRef.current = primaryIdeDraft;
+  const onSyncingChangeRef = useRef(onSyncingChange);
+  onSyncingChangeRef.current = onSyncingChange;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -113,12 +124,25 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
         clearTimeout(copyTimerRef.current);
         copyTimerRef.current = null;
       }
+      if (syncingRef.current) {
+        onSyncingChangeRef.current?.(false);
+      }
     };
   }, []);
 
-  const flashCopied = useCallback((key: "snippet" | "cli" | "fields" | "handoff") => {
+  const resetCopyFeedback = useCallback((scope: CopyScope) => {
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopiedKey(null);
+    setCopyError((prev) => (prev && prev.scope === scope ? null : prev));
+  }, []);
+
+  const flashCopied = useCallback((key: CopyKey) => {
     if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-    setCopyError(null);
+    const scope: CopyScope = key === "handoff" ? "handoff" : "mcp";
+    setCopyError((prev) => (prev && prev.scope === scope ? null : prev));
     setCopiedKey(key);
     copyTimerRef.current = setTimeout(() => {
       if (mountedRef.current) setCopiedKey(null);
@@ -152,8 +176,11 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
     try {
       const next = await collabClient.getStatus();
       if (!mountedRef.current || seq !== statusSeqRef.current) return;
+      const nextChecked = defaultCheckedIdes(next);
+      selectedIdesRef.current = nextChecked;
+      primaryIdeDraftRef.current = next.ideSync.primaryIde;
       setStatus(next);
-      setSelectedIdes(defaultCheckedIdes(next));
+      setSelectedIdes(nextChecked);
       setPrimaryIdeDraft(next.ideSync.primaryIde);
       if (!preserveSelection || !initializedRef.current) {
         setActiveClient(defaultClientForPrimaryIde(next));
@@ -179,27 +206,48 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
     void loadHandoff(handoffTarget);
   }, [status, handoffTarget, loadHandoff]);
 
-  const toggleIdeChecked = useCallback((ide: Ide, checked: boolean) => {
-    setSyncNotice(null);
-    setSyncError(null);
-    setSelectedIdes((prev) => {
-      if (checked) {
-        return prev.includes(ide) ? prev : [...prev, ide];
+  const toggleIdeChecked = useCallback(
+    (ide: Ide, checked: boolean) => {
+      setSyncNotice(null);
+      setSyncError(null);
+      const currentSelected = selectedIdesRef.current;
+      const nextSelected = checked
+        ? currentSelected.includes(ide)
+          ? currentSelected
+          : [...currentSelected, ide]
+        : currentSelected.filter((item) => item !== ide);
+      selectedIdesRef.current = nextSelected;
+      setSelectedIdes(nextSelected);
+      if (!checked && ide === primaryIdeDraftRef.current) {
+        const serverPrimary = status?.ideSync.primaryIde ?? primaryIdeDraftRef.current;
+        const fallbackPrimary = nextSelected.includes(serverPrimary)
+          ? serverPrimary
+          : (nextSelected[0] ?? serverPrimary);
+        primaryIdeDraftRef.current = fallbackPrimary;
+        setPrimaryIdeDraft(fallbackPrimary);
       }
-      return prev.filter((item) => item !== ide);
-    });
-  }, []);
+    },
+    [status],
+  );
 
   const handleSelectPrimaryIde = useCallback((ide: Ide) => {
     setSyncNotice(null);
     setSyncError(null);
+    primaryIdeDraftRef.current = ide;
     setPrimaryIdeDraft(ide);
-    setSelectedIdes((prev) => (prev.includes(ide) ? prev : [...prev, ide]));
+    const currentSelected = selectedIdesRef.current;
+    const nextSelected = currentSelected.includes(ide) ? currentSelected : [...currentSelected, ide];
+    selectedIdesRef.current = nextSelected;
+    setSelectedIdes(nextSelected);
   }, []);
 
   const handleSyncIdes = useCallback(async () => {
-    if (isReadOnly || syncing || selectedIdes.length === 0 || status === null) return;
+    if (isReadOnly || loading || syncingRef.current || syncing || selectedIdes.length === 0 || status === null) return;
+    syncingRef.current = true;
+    statusSeqRef.current += 1;
+    setLoading(false);
     setSyncing(true);
+    onSyncingChangeRef.current?.(true);
     setSyncNotice(null);
     setSyncError(null);
     try {
@@ -207,31 +255,39 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
         ides: selectedIdes,
         ...(primaryIdeDraft !== status.ideSync.primaryIde ? { primaryIde: primaryIdeDraft } : {}),
       });
-      if (!mountedRef.current) return;
-      setStatus(next);
-      setSelectedIdes(defaultCheckedIdes(next));
-      setPrimaryIdeDraft(next.ideSync.primaryIde);
-      setSyncNotice("已同步所选编辑器规则");
+      statusSeqRef.current += 1;
       onPrimaryIdeUpdated?.(next.ideSync.primaryIde);
       window.dispatchEvent(new CustomEvent("avw:project-config-updated", { detail: { ide: next.ideSync.primaryIde } }));
       refreshShellStatus();
+      if (!mountedRef.current) return;
+      const nextChecked = defaultCheckedIdes(next);
+      selectedIdesRef.current = nextChecked;
+      primaryIdeDraftRef.current = next.ideSync.primaryIde;
+      setStatus(next);
+      setLoadError(null);
+      setSelectedIdes(nextChecked);
+      setPrimaryIdeDraft(next.ideSync.primaryIde);
+      setSyncNotice("已同步所选编辑器规则");
     } catch (cause: unknown) {
       if (!mountedRef.current) return;
       setSyncError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      syncingRef.current = false;
+      onSyncingChangeRef.current?.(false);
       if (mountedRef.current) setSyncing(false);
     }
-  }, [isReadOnly, onPrimaryIdeUpdated, primaryIdeDraft, selectedIdes, status, syncing]);
+  }, [isReadOnly, loading, onPrimaryIdeUpdated, primaryIdeDraft, selectedIdes, status, syncing]);
 
   const handleCopy = useCallback(
-    async (text: string, key: "snippet" | "cli" | "fields" | "handoff") => {
+    async (text: string, key: CopyKey) => {
       if (!text.trim()) return;
+      const scope: CopyScope = key === "handoff" ? "handoff" : "mcp";
       const ok = await copyTextToClipboard(text);
       if (!mountedRef.current) return;
       if (ok) {
         flashCopied(key);
       } else {
-        setCopyError("无法写入剪贴板，请手动选中复制");
+        setCopyError({ scope, message: "无法写入剪贴板，请手动选中复制" });
       }
     },
     [flashCopied],
@@ -298,6 +354,12 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
           </button>
         </div>
 
+        {loadError !== null && (
+          <p className="collab-inline-error m-0" role="alert" data-testid="collab-refresh-error">
+            刷新失败：{loadError}
+          </p>
+        )}
+
         <div className="collab-ide-grid" data-testid="collab-ide-grid">
           {ideSync.ides.map((item) => {
             const checked = selectedIdes.includes(item.ide);
@@ -314,7 +376,7 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
                     <input
                       type="checkbox"
                       checked={checked}
-                      disabled={isReadOnly || syncing}
+                      disabled={isReadOnly || loading || syncing}
                       data-testid={`collab-ide-check-${item.ide}`}
                       onChange={(event) => toggleIdeChecked(item.ide, event.target.checked)}
                     />
@@ -324,7 +386,7 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
                     type="button"
                     className="collab-primary-btn"
                     aria-pressed={isPrimaryDraft}
-                    disabled={isReadOnly || syncing}
+                    disabled={isReadOnly || loading || syncing}
                     data-testid={`collab-ide-primary-${item.ide}`}
                     onClick={() => handleSelectPrimaryIde(item.ide)}
                   >
@@ -356,7 +418,7 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
             <button
               type="button"
               className="settings-btn settings-btn--primary inline-flex items-center gap-1.5"
-              disabled={isReadOnly || syncing || selectedIdes.length === 0}
+              disabled={isReadOnly || loading || syncing || selectedIdes.length === 0}
               data-testid="collab-sync-submit"
               onClick={() => void handleSyncIdes()}
             >
@@ -382,8 +444,16 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
           </div>
         </div>
 
-        <p className="collab-shared-note" data-testid="collab-shared-entry-status">
-          <CheckCircle2 aria-hidden size={13} />
+        <p
+          className={`collab-shared-note${ideSync.sharedWorkspaceReady ? "" : " collab-shared-note--warn"}`}
+          data-ready={ideSync.sharedWorkspaceReady ? "true" : "false"}
+          data-testid="collab-shared-entry-status"
+        >
+          {ideSync.sharedWorkspaceReady ? (
+            <CheckCircle2 aria-hidden size={13} data-testid="collab-shared-entry-icon-ok" />
+          ) : (
+            <AlertTriangle aria-hidden size={13} data-testid="collab-shared-entry-icon-warn" />
+          )}
           <span>
             Cherry Studio 共享入口（AGENTS.md 与工作区说明）：
             {ideSync.sharedWorkspaceReady ? "已就绪" : "待同步"}
@@ -404,7 +474,10 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
               className="collab-chip-btn"
               aria-pressed={activeMode === "bundled"}
               data-testid="collab-mcp-mode-bundled"
-              onClick={() => setActiveMode("bundled")}
+              onClick={() => {
+                setActiveMode("bundled");
+                resetCopyFeedback("mcp");
+              }}
             >
               <span>随包免安装</span>
               <span className={`collab-pill ${mcp.launcher.bundled.available ? "collab-pill--ok" : "collab-pill--warn"}`}>
@@ -416,7 +489,10 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
               className="collab-chip-btn"
               aria-pressed={activeMode === "global-cli"}
               data-testid="collab-mcp-mode-global-cli"
-              onClick={() => setActiveMode("global-cli")}
+              onClick={() => {
+                setActiveMode("global-cli");
+                resetCopyFeedback("mcp");
+              }}
             >
               <span>全局命令行</span>
               <span className={`collab-pill ${mcp.launcher.globalCli.available ? "collab-pill--ok" : "collab-pill--warn"}`}>
@@ -436,7 +512,10 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
                 className="collab-chip-btn"
                 aria-pressed={activeClientConfig?.client === item.client}
                 data-testid={`collab-mcp-client-${item.client}`}
-                onClick={() => setActiveClient(item.client)}
+                onClick={() => {
+                  setActiveClient(item.client);
+                  resetCopyFeedback("mcp");
+                }}
               >
                 <Icon aria-hidden size={13} />
                 <span>{item.label}</span>
@@ -523,9 +602,9 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
                   </button>
                 )}
               </div>
-              {copyError !== null && (
+              {copyError !== null && copyError.scope === "mcp" && (
                 <span className="collab-inline-error" role="alert" data-testid="collab-copy-error">
-                  {copyError}
+                  {copyError.message}
                 </span>
               )}
             </div>
@@ -576,7 +655,10 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
             aria-label="选择交接场景"
             value={handoffTarget}
             data-testid="collab-handoff-select"
-            onChange={(event) => setHandoffTarget(event.target.value as CollabHandoffTarget)}
+            onChange={(event) => {
+              setHandoffTarget(event.target.value as CollabHandoffTarget);
+              resetCopyFeedback("handoff");
+            }}
           >
             {COLLAB_HANDOFF_OPTIONS.map((option) => (
               <option key={option.target} value={option.target}>
@@ -596,6 +678,11 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated }: CollabCent
             {copiedKey === "handoff" ? <Check aria-hidden size={14} /> : <ClipboardCopy aria-hidden size={14} />}
             <span>{copiedKey === "handoff" ? "已复制指令" : "复制交接指令"}</span>
           </button>
+          {copyError !== null && copyError.scope === "handoff" && (
+            <span className="collab-inline-error" role="alert" data-testid="collab-handoff-copy-error">
+              {copyError.message}
+            </span>
+          )}
         </div>
 
         {handoffLoading && (
