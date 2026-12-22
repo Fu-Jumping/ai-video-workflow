@@ -962,6 +962,24 @@
   3. **`.avw/.write.lock`（Level 1）→ `.avw/.review.lock`（Level 2）**：CLI 写命令与桌面写锁统一接入跨进程两级全序锁，反序请求即抛 `LockOrderViolationError`，释放时 `unlink` 且不残留空 `.avw/`，不阻塞任何只读接口。
   4. **`onProjectFilesChanged`（IPC `desktop:project-files-changed`）**：桌面 Preload 白名单仅增 1 项只读订阅回调（8 → 9 键），仅下发脱敏相对路径与变更类别，不新增任何渲染层网络通道（保持零第三方依赖与零外呼边界）。
 
+### D66 方向 3 桌面端外部 AI 协作页签、随包免安装 MCP、全步骤交接与旧外部参考退役 `[用户已确认]` 2026-12-22
+
+- **授权依据**：用户于 2026-12-22 完成方向 3 两轮方案拍板（第一轮确定外部 AI 协作中心落位、随包免安装 MCP 启动策略、全步骤交接覆盖与旧 V5 外部参考瘦身方向；第二轮确认「项目配置」第 5 页签承载、多宿主 IDE 共存与 5 客户端双模式配置明细、以及暂不做跨会话快照命令与自动状态文档的范围边界），签核随包构建产物与退役约定并同步登记至 [03-step-contracts.md](./03-step-contracts.md) §4 与 §7。
+- **一、4 项核心定案边界**：
+  1. **随包免安装 stdio MCP 启动入口（`out/main/mcp-entry.mjs`）**：桌面端新增 `apps/desktop/electron/mcp-entry.ts` 构建为 `out/main/mcp-entry.mjs` 并通过 `asarUnpack: ["out/main/**"]` 解包；外部 AI 客户端通过复用桌面端 `process.execPath` 配合 `ELECTRON_RUN_AS_NODE=1` 直接以 stdio 方式拉起项目级 MCP 服务，用户无需另行全局安装 `ai-video-workflow` CLI（同时保留全局命令行模式切换）；Electron Preload 暴露面严守 9 键零新增。
+  2. **「项目配置」第 5 页签 `collab`、多宿主 IDE 共存同步与全步骤交接入口**：
+     - 全局「项目配置」弹窗新增第 5 页签 `collab`（`#/project-config?tab=collab`，按需懒加载，不向左侧导航图标栏新增图标），配套后端接口 `GET /api/project/collab/status`、`POST /api/project/collab/sync-ides`（受跨进程 Level 1 写锁保护）与 `GET /api/project/collab/handoff`。
+     - 统一提取 `IDE_RUNTIME_REQUIREMENTS` 单一事实源并支持 Codex / Cursor / Claude Code / Trae 4 家宿主规则共存多选同步与主 IDE 切换；建项接口与项目配置同步支持可选 `ide`，桌面文档列表 `apps/desktop/src/service/project/project-documents.ts` 过滤根目录 `CLAUDE.md` 避免误入正文列表。
+     - 为 Cursor、Claude Code、Codex、Trae、Cherry Studio 5 大客户端提供随包免安装 / 全局命令行双模式一键复制 MCP 配置；提供全部 12 个工作场景（`onboarding`、`overview`、`step0`–`step7`、`darkroom`、`review`）的交接指令实时预览与一键复制，自动携带项目规格、待办返修工单（`ANN-xxx`）与 `.avw/shot-overrides.json` 手工锁定提醒。
+     - 在总览、策划剧本、世界设定、分镜、成片导出、发布物料与暗房选片 7 页顶栏补齐克制的「交接 AI」快捷按钮，并在建项页补充默认外部编辑器选择。
+  3. **旧 V5 外部参考外链体系退役与盘符防泄露独立保留**：
+     - 全面转向外置 AI 协作后，瘦身移除不再消费的 V5 `.avw/external-refs.json` 外链白名单存储、`external-refs.ts`、`external-refs-client.ts`、3 条 `/api/project/external-refs*` 路由以及应用设置中的 `extrefs` 页签（应用设置收拢为「通用 / 生成扩展 / 关于与诊断」3 页签；绝不触碰项目内参考素材库 `assets/library/references/`）。
+     - 独立抽离 `apps/desktop/src/service/project/external-path-leak.ts`，继续与 `write-executor.ts` 及 CLI `apps/cli/src/lib/verify.ts` 协同拦截正式 `.md` 文稿中的本机盘符与项目外绝对路径；同步在工作区入口、4 IDE 镜像规则、MCP 上下文与官方工作流包中明确「被正式采纳的外部资料须复制到项目对应目录（图片进参考素材库 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符」。
+  4. **范围取舍与零扩展红线**：
+     - 明确暂不做跨会话交接快照命令与自动状态文档，避免引入第二份需同步维护的影子状态层。
+     - MCP 服务严格保持现有 9 项静态资源、6 条 Prompt 与 7 件工具零新增。
+     - 面向创作者的「外部资料一键复制入库」桌面交互留待后续方向 4 统一设计落地。
+
 ## 3. 缺口登记规则 `[通用规则]`
 
 发现"规则与实际代码/文档不一致"时：在本文件追加 Q 编号条目（现象 + 证据路径 + 影响），并在对话中报告；**不擅自修改业务行为**；修复需用户确认后按 [05-task-routing.md](./05-task-routing.md) 对应路由执行。

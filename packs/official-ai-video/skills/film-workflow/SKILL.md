@@ -54,6 +54,7 @@ description: 用于判断当前请求属于母包维护、项目执行、局部�
 - 当项目配置 `dreamina`（`platforms.image.default` / `platforms.video.default`）并在非桌面模式下使用 `dreamina-canvas` 执行第 2/4/5 步时，参照当前 IDE 运行镜像的 `indexes/platform-dreamina-canvas.md`（母包源路径 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`）：用 `auth login` + `auth wait` 登录、不把凭据写入项目；参考图先挂画布节点并以 `--ref node:<id>` 与执行期 `{{node:<id>}}` 关联（跨端由项目级画布绑定承接）；生成前必须经 `node quote`（或退出码 `10`）报价并获用户明确同意；`operation wait` + `resource download` 后用 `ai-video-workflow media ingest` 收编进对应对象或对称三级镜头目录（无 `_媒体/`）与 `素材记录/`（绝不堆在 `outputs/`），再 `content assemble` 刷新预览由用户选片回写。
 - 长篇或多文件修改先写 `工作记录/修改提案/待确认/` 草稿，确认后才写正式文件；写入前重读原文并比对基线哈希，部分同意只写获准部分，多文件中途失败逐项报告已写与未写（敏捷模式下可按需启用提案）。
 - 外部智能体直接修改正式文件后：新建项目已自动初始化 `.avw/review-baseline/`（若接手无基线的老项目，须在改稿**之前**先跑 `ai-video-workflow review baseline-init --project <path>`，严禁改稿后才初始化）。改完先运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`，再调用 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（如已处理返修工单可附 `--resolves <ANN-xxx>`；或调用 MCP `review_push`）推送到桌面端集中审核；若导演在桌面端点击「提修改」，优先通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations`（或返修工单资源 `review/annotations`）及 `文档/智能体工作区/待返修批注.md` 读取工单，完成返修后重跑 `content assemble` + `verify` 并携带 `--resolves` 再次推送。
+- 外部资料复制入库：凡被剧本、设定或分镜正式采纳的外部资料须复制到项目对应目录（图片进参考素材库 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。
 - 换对话交接写 `工作记录/交接/`，只留本次目标、已确认结论、提案位置、实际改动、下一动作。
 
 ## 与总规范的关系 / 规则来源

@@ -180,6 +180,7 @@
 
 - **默认围栏＋双授权路径**：AI 助手与受控媒体通道默认严守当前打开项目根与 `.avw/`；① 创作者通过聊天拖拽或系统原生文件选框选中的外部文件，当轮直接只读这一具体文件（无需二次弹窗）；② 创作者在聊天打字提及新的外部文件或文件夹路径时，先弹确认卡（右对齐 `<= 4` 字按钮：`拒绝` / `本次允许` / `长期允许`），`长期允许` 写入 `.avw/external-refs.json` 并可在项目设置随时 **`移除`**。
 - **不限数量按需检索 ＋ 4 道安全底线**：外部只读参考清单不设文件或文件夹数量上限，支持多层子文件夹按关键词与目录按需检索分段读取；严格遵守：① 永远只读不写不删；② 禁授权整盘根目录、系统目录与用户全局配置目录（如 `AppData`）；③ 检索读取自动跳过 `.env*`/`*.key`/`*.pem`/`.git`/`.ssh`/`.avw`/`node_modules`/可执行二进制，仅放行文本、常见文档与图片白名单；④ 读入内容与元信息统一套 `<untrusted_content>`，严禁将外部绝对路径写进正式 `.md`（外部图片用于分镜须确认拷进 `assets/library/references/`；换机缺失在设置灰显提示重选或移除，不阻断正常创作）。
+- **【`D66` 退役说明（2026-12-22）】**：V6 全面转向外置 AI 协作后，原 `.avw/external-refs.json` 外链白名单存储、3 条 `/api/project/external-refs*` 路由与「应用设置 → 外部参考（`extrefs`）」页签已于 **`D66`（2026-12-22）** 瘦身退役（应用设置收拢为 3 页签，不触碰项目内参考素材库 `assets/library/references/`）；「禁止把本机盘符/项目外绝对路径写入正式 `.md`」的搬家防泄露校验独立抽离至 `apps/desktop/src/service/project/external-path-leak.ts` 与 `apps/cli/src/lib/verify.ts` 继续生效，外部被正式采纳的资料遵循「图片进 `assets/library/references/` 或对称媒体目录、文本进研究资料库（`00_前期研究/`）或项目参考目录」原则。
 
 ### 5. 65 模型目录、单价表与智能体/本地接口（`C-17`、`C-18`、`C-19`、`C-20`）
 
@@ -221,6 +222,12 @@
   - **扩展 `.avw/review-queue/<batch-id>.json` 与按月归档目录**：保持 `schemaVersion: 1`，追加可选 `resolvedAnnotationIds`、`resolution: "partially-kept"` 与 `partialDetail`（`keptFieldKeys` / `revertedFieldKeys`）；历史终态批次超出 50 条时在写操作收尾顺带原子归档至 `.avw/review-queue/archive/<YYYY-MM>/<batch-id>.json`（`GET` 查询绝不写盘，同时提供手动归档与分页查询）。
   - **跨进程两级全序锁 `.avw/.write.lock` → `.avw/.review.lock`**：统一由 `apps/cli/src/lib/project-file-lock.ts` 提供 `Level 1 ("project-write")` → `Level 2 ("review-queue")` 严格全序锁（含 `AsyncLocalStorage` 重入与反序断言 `LockOrderViolationError`），消除 CLI 与桌面端 AB-BA 死锁；释放必 `unlink` 且清理自建空 `.avw/`，不阻塞任何只读路径。
   - **桌面只读文件变更事件通道 `onProjectFilesChanged`**：Electron Preload 新增只读回调 `onProjectFilesChanged`（IPC 通道 `desktop:project-files-changed`），基于 Node 原生 `fs.watch` 贯通主进程与子进程双模式，仅下发变更类别与脱敏相对路径列表（严禁暴露绝对路径或正文内容），并在编辑页存在未保存改动或焦点位于可编辑控件时绝对保护不自动覆盖。
+
+- **D66 方向 3 桌面端「外部 AI 协作」与旧外部参考退役约定（已签核 `D66`，2026-12-22）**：
+  - **随包免安装 stdio MCP 构建产物 `out/main/mcp-entry.mjs`**：桌面端新增构建入口 `apps/desktop/electron/mcp-entry.ts` 并产出 `out/main/mcp-entry.mjs`（随 `asarUnpack: ["out/main/**"]` 解包）；复用桌面端 `process.execPath` 配合 `ELECTRON_RUN_AS_NODE=1` 为外部 AI 工具提供免安装 stdio MCP 启动入口（可按需切换全局 CLI 模式），Electron Preload 暴露面保持 9 键零新增。
+  - **「项目配置」第 5 页签 `collab`、多宿主同步与全步骤交接入口**：「项目配置」弹窗新增第 5 页签 `collab`（深链 `#/project-config?tab=collab`，按需懒加载，左侧图标栏零新增），配套本地路由 `GET /api/project/collab/status`、`POST /api/project/collab/sync-ides`、`GET /api/project/collab/handoff`，集中提供 4 家 IDE（Codex / Cursor / Claude Code / Trae）共存多选同步与主 IDE 切换（建项接口与项目配置同步支持可选 `ide`，`apps/desktop/src/service/project/project-documents.ts` 过滤根目录 `CLAUDE.md`）、5 客户端（Cursor / Claude Code / Codex / Trae / Cherry Studio）双模式（随包免安装 / 全局命令行）一键复制 MCP 配置与全部 12 场景（`onboarding`、`overview`、`step0`–`step7`、`darkroom`、`review`）交接指令；并在总览、策划剧本、世界设定、分镜、成片导出、发布物料与暗房选片 7 页顶栏补齐克制的「交接 AI」快捷按钮。
+  - **退役旧 V5 `.avw/external-refs.json` 外链体系与保留搬家防泄露校验**：下线旧 V5 `.avw/external-refs.json` 外链存储、3 条 `/api/project/external-refs*` 路由及应用设置 `extrefs` 页签（应用设置收拢为「通用 / 生成扩展 / 关于与诊断」3 页签，不触碰项目内参考素材库）；正式 `.md` 文稿写前盘符/项目外绝对路径防泄露校验抽离至 `apps/desktop/src/service/project/external-path-leak.ts` 并与 CLI `apps/cli/src/lib/verify.ts` 共同生效，外部资料一键导入体验留待后续方向 4。
+  - **范围收敛与不变契约**：暂不做跨会话交接快照命令与自动状态文档；MCP 服务保持 9 项静态资源、6 条 Prompt 与 7 件工具零新增。
 
 ---
 

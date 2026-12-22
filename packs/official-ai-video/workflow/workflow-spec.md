@@ -450,7 +450,8 @@ Step 2 采用一实体一目录与顶层自动只读总表；Step 3 合入 `03_�
 2. **重拼与校验**：完成正式文件修改后，先运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`。
 3. **推送审阅批次**：运行 `ai-video-workflow review push --project <path> --title "<简短标题>" --summary "<改动意图摘要>"`（如本次同时解决了返修工单，附带 `--resolves ANN-001`；或通过 MCP 调用 `review_push` 工具并传入可选 `resolves`），自动附带 `verify`、`prompt-linter` 与 `doctor --freshness` 结果写入 `.avw/review-queue/` 并自动核销对应工单。
 4. **导演审阅与返修**：导演在桌面端 `#/review` 中查看字段级红绿差异与右栏双视角（改后现稿 / 改前原稿）对照，并选择「保留」（整份或按字段局部保留并推进 `.avw/review-baseline/`）、「撤销」（回退至基线并在涉及内容树或 04/05 时自动重拼；整批撤销会自动重开关联工单），或「提修改」（写入结构化工单 `.avw/review-annotations.json` 并受管投影至 `文档/智能体工作区/待返修批注.md`，同步生成返修指令）。
-5. **返修回推**：外部智能体通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations` / 资源 `ai-video-workflow://review/annotations` 或 `文档/智能体工作区/待返修批注.md` 读取待办返修工单；完成修订后重新运行 `content assemble` + `verify`，并在再次执行 `review push --resolves <ANN-xxx>` / MCP `review_push({ resolves })` 时声明已解决的工单号。
+5. **返修回推**：外部智能体通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 或 `文档/智能体工作区/待返修批注.md` 读取待办返修工单；完成修订后重新运行 `content assemble` + `verify`，并在再次执行 `review push --resolves <ANN-xxx>` / MCP `review_push({ resolves })` 时声明已解决的工单号。
+6. **外部资料复制入库（搬家防泄露）**：凡被剧本、设定或分镜正式采纳的外部资料须复制到项目对应目录（图片进参考素材库 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。
 
 ## 10. 维护规则
 

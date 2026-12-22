@@ -147,6 +147,15 @@ ai-video-workflow mcp-server --project <path>
 
 ## 本地设置
 
+### 桌面端一键复制配置（推荐）
+
+在桌面端打开创作项目后，进入「项目配置 → 外部 AI 协作」页签（`#/project-config?tab=collab`），可为 **Cursor、Claude Code、Codex、Trae、Cherry Studio** 5 类客户端直接一键复制 MCP 配置，并支持两种启动模式切换：
+
+- **随包免安装模式**：复用桌面端内置运行环境与随包解包的 `out/main/mcp-entry.mjs`（通过 `ELECTRON_RUN_AS_NODE=1` 拉起 stdio MCP），无需额外全局安装 `ai-video-workflow` CLI；
+- **全局命令行模式**：指向已安装的 `ai-video-workflow mcp-server --project <project-path>`。
+
+### 手动通过 CLI 配置
+
 先构建 CLI：
 
 ```bash

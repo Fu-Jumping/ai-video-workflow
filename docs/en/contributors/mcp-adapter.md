@@ -146,6 +146,15 @@ ai-video-workflow mcp-server --project <path>
 
 ## Local Setup
 
+### One-Click Setup from Desktop (Recommended)
+
+After opening a project in the Desktop app, open **Project Config → External AI Collaboration** (`#/project-config?tab=collab`) to copy ready-to-paste MCP client configurations for **Cursor, Claude Code, Codex, Trae, and Cherry Studio**, with two launch modes:
+
+- **Bundled Zero-Install mode**: reuses the Desktop runtime with the unpacked `out/main/mcp-entry.mjs` entry (via `ELECTRON_RUN_AS_NODE=1` over stdio), requiring no separate global `ai-video-workflow` CLI installation;
+- **Global CLI mode**: points directly to an installed `ai-video-workflow mcp-server --project <project-path>`.
+
+### Manual CLI Setup
+
 Build the CLI first:
 
 ```bash
