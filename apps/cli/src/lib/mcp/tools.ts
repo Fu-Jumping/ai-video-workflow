@@ -1,9 +1,58 @@
+import fsp from "node:fs/promises";
+import path from "node:path";
 import { z } from "zod";
 
-import { explainIssue, type ExplainIssueOptions } from "../doctor.js";
+import { SETTING_CATEGORY_DIRS } from "../constants.js";
+import { checkProjectFreshness, explainIssue, type ExplainIssueOptions } from "../doctor.js";
+import {
+  DREAMINA_BINDINGS_REL_PATH,
+  readDreaminaBindingsReadOnly,
+  type DreaminaCanvasBinding
+} from "../dreamina-bindings.js";
+import { analyzeImageNodeImpact, analyzeImpact } from "../impact.js";
+import {
+  canonicalMediaObjectId,
+  listMediaRecords,
+  mediaIdentityKey,
+  type MediaCandidateRecord,
+  type MediaCategory,
+  type MediaRecord
+} from "../media-records.js";
 import { readProjectConfig } from "../project-config.js";
-import { listReviewAnnotations, pushReviewBatch } from "../review-queue.js";
-import type { Ide, VerificationIssue } from "../types.js";
+import { assertExistingDirectory } from "../project-root.js";
+import { lintProjectPrompts, PROMPT_LINT_SUGGESTIONS } from "../prompt-linter.js";
+import {
+  readReferencesIndexReadOnly,
+  resolveReferenceKind,
+  SUPPORTED_IMAGE_EXTENSIONS,
+  type SharedReferenceKind,
+  type SharedReferenceOrigin,
+  type SharedReferenceRecord
+} from "../references-library.js";
+import {
+  countArchivedReviewBatches,
+  DEFAULT_RESOLVED_PAGE_LIMIT,
+  detectUnpushedChanges,
+  listExternalReviewBatches,
+  listReviewAnnotations,
+  listReviewQueue,
+  MAX_RESOLVED_PAGE_LIMIT,
+  pushReviewBatch,
+  type ExternalReviewBatch,
+  type ExternalReviewBatchChecks,
+  type ExternalReviewChangeType,
+  type ExternalReviewFieldDiff,
+  type ExternalReviewFileEntry,
+  type ExternalReviewFileResolution,
+  type ExternalReviewPartialDetail
+} from "../review-queue.js";
+import {
+  compareDeterministic,
+  listStep2SettingDocuments,
+  parseSettingDocument,
+  type TopLevelSettingKind
+} from "../setting-models.js";
+import type { Ide, ProjectConfig, PromptLintRuleId, VerificationIssue } from "../types.js";
 import { verifyProject } from "../verify.js";
 import {
   buildMcpContext,
@@ -48,6 +97,238 @@ export interface McpListShotsResult {
   items: Array<McpShotListSummaryItem | McpShotContext>;
 }
 
+export interface McpPromptLintFinding {
+  code: VerificationIssue["code"];
+  severity: "error" | "warning";
+  message: string;
+  path?: string;
+  suggestion?: string;
+}
+
+export interface McpLintProjectPromptsResult {
+  ok: boolean;
+  step?: 3 | 4 | 5;
+  lintEnabled: boolean;
+  configValid: boolean;
+  issueCount: number;
+  warningCount: number;
+  totalCount: number;
+  byRule: Record<string, number>;
+  issues: McpPromptLintFinding[];
+  warnings: McpPromptLintFinding[];
+}
+
+export type McpReviewFieldDiffKind = "added" | "removed" | "modified";
+
+export interface McpReviewFieldDiffSummary {
+  fieldKey: string;
+  label: string;
+  kind: McpReviewFieldDiffKind;
+}
+
+export interface McpReviewFieldDiffDetail extends McpReviewFieldDiffSummary {
+  fieldLabel: string;
+  before: string;
+  after: string;
+}
+
+export interface McpReviewFileEntry {
+  relPath: string;
+  changeType: ExternalReviewChangeType;
+  baselineSha256: string | null;
+  currentSha256: string | null;
+  groupNote?: string;
+  renamedFrom?: string;
+  renamedTo?: string;
+  fieldDiffCount: number;
+  fieldDiffs: Array<McpReviewFieldDiffSummary | McpReviewFieldDiffDetail>;
+  lineDiffSummary: { added: number; removed: number };
+  resolution?: ExternalReviewFileResolution;
+  resolutionReason?: string;
+  resolvedAt?: string;
+  partialDetail?: ExternalReviewPartialDetail;
+}
+
+export interface McpReviewBatchView {
+  schemaVersion: 1;
+  batchId: string;
+  source: "external-push" | "unpushed-catchall";
+  status: "pending" | "resolved";
+  createdAt: string;
+  resolvedAt?: string;
+  title: string;
+  summary: string;
+  groupNote?: string;
+  resolvedAnnotationIds?: string[];
+  checks: ExternalReviewBatchChecks;
+  fileCount: number;
+  files: McpReviewFileEntry[];
+}
+
+export interface McpReviewQueueStatusResult {
+  ok: boolean;
+  baselineStatus: "ready" | "missing";
+  baselineCorrupt?: boolean;
+  baselineError?: string;
+  baselineFileCount?: number;
+  baselineInitializedAt?: string;
+  pendingCount: number;
+  resolvedTotalCount: number;
+  resolvedHasMore: boolean;
+  archivedCount: number;
+  unpushedFileCount: number;
+  hasUnpushedChanges: boolean;
+  includeChecks: boolean;
+  includeDiffs: boolean;
+  pendingBatches: McpReviewBatchView[];
+  resolvedBatches: McpReviewBatchView[];
+  unpushedBatch: McpReviewBatchView | null;
+}
+
+export interface McpMediaCategoryStats {
+  records: number;
+  candidates: number;
+  selectedRecords: number;
+  enabledCount: number;
+}
+
+export interface McpMediaLatestCandidateSummary {
+  version: number;
+  candidate: number;
+  fileName: string;
+  relativePath?: string;
+  platformStatus: MediaCandidateRecord["platformStatus"];
+  downloadStatus: MediaCandidateRecord["downloadStatus"];
+  reviewStatus: MediaCandidateRecord["reviewStatus"];
+  selected: boolean;
+  platform?: string;
+  model?: string;
+  sourceUrl?: string;
+  sourceUrlRedacted?: boolean;
+}
+
+export interface McpMediaRecordSummary {
+  identityKey: string;
+  category: MediaCategory;
+  objectId: string;
+  canonicalObjectId: string;
+  purpose: string;
+  displayName: string;
+  source: MediaRecord["source"];
+  candidateCount: number;
+  downloadedCount: number;
+  acceptedCount: number;
+  selectedCount: number;
+  enabledVariantCount: number;
+  hasSelection: boolean;
+  currentSelection: string | null;
+  totalCredits?: number;
+  latestCandidate: McpMediaLatestCandidateSummary | null;
+  updatedAt: string;
+}
+
+export interface McpReferenceItemSummary {
+  id: string;
+  fileName: string;
+  relativePath: string;
+  kind: SharedReferenceKind;
+  mimeType: string;
+  sizeBytes: number;
+  origin: SharedReferenceOrigin;
+  title?: string;
+  sourceId?: string;
+  sourcePlatform?: string;
+  sourceModel?: string;
+  sourceUrl?: string;
+  sourceUrlRedacted?: boolean;
+  tags?: string[];
+  updatedAt: string;
+}
+
+export interface McpMediaReferencesStatus {
+  ok: boolean;
+  exists: boolean;
+  corrupt: boolean;
+  error?: string;
+  updatedAt: string | null;
+  totalCount: number;
+  counts: {
+    image: number;
+    video: number;
+    document: number;
+  };
+  items: McpReferenceItemSummary[];
+}
+
+export interface McpSettingEntityMediaSummary {
+  id: string | null;
+  category: TopLevelSettingKind;
+  name: string;
+  entityDir: string;
+  relPath: string;
+  variantCount: number;
+  mediaRecordCount: number;
+  candidateCount: number;
+  selectedCount: number;
+  localImageCount: number;
+  localImages: string[];
+  hasSettingImage: boolean;
+}
+
+export interface McpMediaSettingsStatus {
+  totalEntities: number;
+  withSettingImageCount: number;
+  missingSettingImageCount: number;
+  byCategory: Record<TopLevelSettingKind, number>;
+  entities: McpSettingEntityMediaSummary[];
+}
+
+export interface McpMediaStatusResult {
+  ok: boolean;
+  records: {
+    totalRecords: number;
+    totalCandidates: number;
+    selectedRecords: number;
+    enabledCount: number;
+    byCategory: {
+      keyframe: McpMediaCategoryStats;
+      video: McpMediaCategoryStats;
+      transition: McpMediaCategoryStats;
+      setting: McpMediaCategoryStats;
+      character: McpMediaCategoryStats;
+      scene: McpMediaCategoryStats;
+      prop: McpMediaCategoryStats;
+      style: McpMediaCategoryStats;
+    };
+    items: McpMediaRecordSummary[];
+  };
+  references?: McpMediaReferencesStatus;
+  settings?: McpMediaSettingsStatus;
+}
+
+export interface McpDreaminaReferenceSummary {
+  sha256: string;
+  canvasId: string;
+  resourceId: string;
+  nodeId: string;
+  mediaType: "image" | "video";
+  relativePath?: string;
+  uploadedAt: string;
+}
+
+export interface McpDreaminaStatusResult {
+  ok: boolean;
+  exists: boolean;
+  corrupt: boolean;
+  error?: string;
+  bindingsPath: string;
+  bound: boolean;
+  canvas: DreaminaCanvasBinding | null;
+  referenceCount: number;
+  references: McpDreaminaReferenceSummary[];
+  updatedAt: string | null;
+}
+
 const listShotsInputSchema = {
   sceneId: z.string().trim().optional().describe("Optional scene id filter such as scene-001."),
   groupId: z.string().trim().optional().describe("Optional shot group id filter such as group-001."),
@@ -81,6 +362,106 @@ const reviewPushInputSchema = {
     .describe("Optional revision annotation IDs (e.g. ['ANN-001']) resolved by this batch.")
 };
 
+const analyzeImpactInputSchema = {
+  keyword: z
+    .string()
+    .trim()
+    .min(1, "keyword must not be empty")
+    .optional()
+    .describe("Keyword to trace across project workflow files (e.g. character name, scene, prop, motif)."),
+  imageNode: z
+    .string()
+    .trim()
+    .min(1, "imageNode must not be empty")
+    .optional()
+    .describe("LibTV image node id to trace from .libtv/state.json to downstream Step 4/5 files.")
+};
+
+const checkProjectFreshnessInputSchema = {
+  thresholdSeconds: z
+    .number()
+    .finite("thresholdSeconds must be a finite number")
+    .min(0, "thresholdSeconds must be >= 0")
+    .optional()
+    .describe("Minimum upstream-downstream timestamp skew in seconds (default 2).")
+};
+
+const lintProjectPromptsInputSchema = {
+  step: z
+    .union([z.literal(3), z.literal(4), z.literal(5)])
+    .optional()
+    .describe("Optional step filter: 3, 4, or 5.")
+};
+
+const getReviewQueueStatusInputSchema = {
+  includeChecks: z
+    .boolean()
+    .optional()
+    .describe("When true, run verify/lint/freshness checks for unpushed changes (default false)."),
+  includeDiffs: z
+    .boolean()
+    .optional()
+    .describe("When true, include sanitized before/after field diff text; default false returns compact field summaries."),
+  resolvedLimit: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_RESOLVED_PAGE_LIMIT)
+    .optional()
+    .describe("Page size for resolved batches (1-200, default 20)."),
+  resolvedOffset: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe("Pagination offset for resolved batches (default 0).")
+};
+
+const listMediaStatusInputSchema = {
+  includeReferences: z
+    .boolean()
+    .optional()
+    .describe("When true (default), include read-only .avw/references.json summary (zero disk writes)."),
+  includeSettings: z
+    .boolean()
+    .optional()
+    .describe("When true (default), include Step 2 entity setting image summary.")
+};
+
+/**
+ * 严格脱敏外部媒体/参考来源链接：
+ * - 仅允许 http/https 协议；
+ * - 剥离内嵌账号密码、查询参数（含各类对象存储签名/令牌参数）与片段，仅保留 `protocol//host/pathname`；
+ * - 非法 URL 或非 http(s) 协议直接置空并标记 `redacted: true`。
+ */
+export function sanitizeExternalUrlForMcp(raw: string | undefined): { url?: string; redacted: boolean } {
+  if (typeof raw !== "string") {
+    return { redacted: false };
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { redacted: false };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { redacted: true };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { redacted: true };
+  }
+  const hadSensitiveParts =
+    parsed.username.length > 0 ||
+    parsed.password.length > 0 ||
+    parsed.search.length > 0 ||
+    parsed.hash.length > 0;
+  return {
+    url: `${parsed.protocol}//${parsed.host}${parsed.pathname}`,
+    redacted: hadSensitiveParts
+  };
+}
+
 function toShotSummaryItem(shot: McpShotContext): McpShotListSummaryItem {
   const storyboardCount = shot.storyboards ? shot.storyboards.length : 0;
   const keyframeCount = shot.storyboards
@@ -97,6 +478,500 @@ function toShotSummaryItem(shot: McpShotContext): McpShotListSummaryItem {
     ...(shot.effectiveKeyframeSkipped ? { effectiveKeyframeSkipped: shot.effectiveKeyframeSkipped } : {}),
     ...(shot.overrides ? { overrides: shot.overrides } : {})
   };
+}
+
+function classifyFieldDiffKind(diff: ExternalReviewFieldDiff): McpReviewFieldDiffKind {
+  if (diff.before.length === 0 && diff.after.length > 0) return "added";
+  if (diff.before.length > 0 && diff.after.length === 0) return "removed";
+  return "modified";
+}
+
+function mapReviewFileEntryForMcp(file: ExternalReviewFileEntry, includeDiffs: boolean): McpReviewFileEntry {
+  const mappedDiffs: Array<McpReviewFieldDiffSummary | McpReviewFieldDiffDetail> = file.fieldDiffs.map((diff) => {
+    const kind = classifyFieldDiffKind(diff);
+    if (!includeDiffs) {
+      return {
+        fieldKey: diff.fieldKey,
+        label: diff.fieldLabel,
+        kind
+      };
+    }
+    return {
+      fieldKey: diff.fieldKey,
+      fieldLabel: diff.fieldLabel,
+      label: diff.fieldLabel,
+      kind,
+      before: diff.before,
+      after: diff.after
+    };
+  });
+
+  return {
+    relPath: file.relPath,
+    changeType: file.changeType,
+    baselineSha256: file.baselineSha256,
+    currentSha256: file.currentSha256,
+    ...(file.groupNote !== undefined ? { groupNote: file.groupNote } : {}),
+    ...(file.renamedFrom !== undefined ? { renamedFrom: file.renamedFrom } : {}),
+    ...(file.renamedTo !== undefined ? { renamedTo: file.renamedTo } : {}),
+    fieldDiffCount: file.fieldDiffs.length,
+    fieldDiffs: mappedDiffs,
+    lineDiffSummary: file.lineDiffSummary,
+    ...(file.resolution !== undefined ? { resolution: file.resolution } : {}),
+    ...(file.resolutionReason !== undefined ? { resolutionReason: file.resolutionReason } : {}),
+    ...(file.resolvedAt !== undefined ? { resolvedAt: file.resolvedAt } : {}),
+    ...(file.partialDetail !== undefined ? { partialDetail: file.partialDetail } : {})
+  };
+}
+
+function mapReviewBatchForMcp(batch: ExternalReviewBatch, includeDiffs: boolean): McpReviewBatchView {
+  return {
+    schemaVersion: batch.schemaVersion,
+    batchId: batch.batchId,
+    source: batch.source,
+    status: batch.status,
+    createdAt: batch.createdAt,
+    ...(batch.resolvedAt !== undefined ? { resolvedAt: batch.resolvedAt } : {}),
+    title: batch.title,
+    summary: batch.summary,
+    ...(batch.groupNote !== undefined ? { groupNote: batch.groupNote } : {}),
+    ...(batch.resolvedAnnotationIds !== undefined ? { resolvedAnnotationIds: batch.resolvedAnnotationIds } : {}),
+    checks: batch.checks,
+    fileCount: batch.files.length,
+    files: batch.files.map((file) => mapReviewFileEntryForMcp(file, includeDiffs))
+  };
+}
+
+/**
+ * 严格零写盘读取审阅队列与未推送改动摘要（供 MCP 工具 `get_review_queue_status` 与静态资源 `review/queue` 共享）。
+ */
+export async function buildMcpReviewQueueStatus(
+  projectRoot: string,
+  options: {
+    includeChecks?: boolean;
+    includeDiffs?: boolean;
+    resolvedLimit?: number;
+    resolvedOffset?: number;
+  } = {}
+): Promise<McpReviewQueueStatusResult> {
+  const resolvedRoot = path.resolve(projectRoot);
+  await assertExistingDirectory(resolvedRoot, "Project root");
+  const sanitizer = createMcpPathSanitizer(resolvedRoot);
+  const includeChecks = options.includeChecks === true;
+  const includeDiffs = options.includeDiffs === true;
+  const resolvedLimit = options.resolvedLimit ?? DEFAULT_RESOLVED_PAGE_LIMIT;
+  const resolvedOffset = options.resolvedOffset ?? 0;
+
+  try {
+    const [queuePage, unpushed] = await Promise.all([
+      listReviewQueue(resolvedRoot, { resolvedLimit, resolvedOffset }),
+      detectUnpushedChanges(resolvedRoot, { includeChecks })
+    ]);
+    const pendingBatches = queuePage.pendingBatches.map((batch) => mapReviewBatchForMcp(batch, includeDiffs));
+    const resolvedBatches = queuePage.resolvedBatches.map((batch) => mapReviewBatchForMcp(batch, includeDiffs));
+    const unpushedBatch = unpushed ? mapReviewBatchForMcp(unpushed, includeDiffs) : null;
+    const unpushedFileCount = unpushedBatch ? unpushedBatch.fileCount : 0;
+
+    return sanitizer.sanitizeUnknownDeep({
+      ok: true,
+      baselineStatus: queuePage.baselineStatus,
+      ...(queuePage.baselineFileCount !== undefined ? { baselineFileCount: queuePage.baselineFileCount } : {}),
+      ...(queuePage.baselineInitializedAt !== undefined
+        ? { baselineInitializedAt: queuePage.baselineInitializedAt }
+        : {}),
+      pendingCount: pendingBatches.length,
+      resolvedTotalCount: queuePage.resolvedTotalCount,
+      resolvedHasMore: queuePage.resolvedHasMore,
+      archivedCount: queuePage.archivedCount,
+      unpushedFileCount,
+      hasUnpushedChanges: unpushedFileCount > 0,
+      includeChecks,
+      includeDiffs,
+      pendingBatches,
+      resolvedBatches,
+      unpushedBatch
+    });
+  } catch (error: unknown) {
+    // 若基线 manifest.json 损坏，只读回退返回已有审阅队列批次并显式报告 baselineCorrupt，绝不写盘。
+    const [allBatches, archivedCount] = await Promise.all([
+      listExternalReviewBatches(resolvedRoot).catch(() => [] as ExternalReviewBatch[]),
+      countArchivedReviewBatches(resolvedRoot).catch(() => 0)
+    ]);
+    const pendingBatches = allBatches
+      .filter((batch) => batch.status === "pending")
+      .map((batch) => mapReviewBatchForMcp(batch, includeDiffs));
+    const allResolved = allBatches.filter((batch) => batch.status === "resolved");
+    const resolvedBatches = allResolved
+      .slice(resolvedOffset, resolvedOffset + resolvedLimit)
+      .map((batch) => mapReviewBatchForMcp(batch, includeDiffs));
+    const resolvedTotalCount = allResolved.length;
+    const resolvedHasMore = resolvedOffset + resolvedBatches.length < resolvedTotalCount;
+
+    return sanitizer.sanitizeUnknownDeep({
+      ok: false,
+      baselineStatus: "missing",
+      baselineCorrupt: true,
+      baselineError: error instanceof Error ? error.message : String(error),
+      pendingCount: pendingBatches.length,
+      resolvedTotalCount,
+      resolvedHasMore,
+      archivedCount,
+      unpushedFileCount: 0,
+      hasUnpushedChanges: false,
+      includeChecks,
+      includeDiffs,
+      pendingBatches,
+      resolvedBatches,
+      unpushedBatch: null
+    });
+  }
+}
+
+function emptyCategoryStats(): McpMediaCategoryStats {
+  return { records: 0, candidates: 0, selectedRecords: 0, enabledCount: 0 };
+}
+
+function pickLatestCandidate(candidates: readonly MediaCandidateRecord[]): MediaCandidateRecord | null {
+  if (candidates.length === 0) return null;
+  let latest = candidates[0]!;
+  for (let i = 1; i < candidates.length; i += 1) {
+    const candidate = candidates[i]!;
+    if (
+      candidate.version > latest.version ||
+      (candidate.version === latest.version && candidate.candidate > latest.candidate)
+    ) {
+      latest = candidate;
+    }
+  }
+  return latest;
+}
+
+function extractRawExternalUrl(entry: object): string | undefined {
+  const record = entry as { sourceUrl?: unknown; remoteUrl?: unknown };
+  if (typeof record.sourceUrl === "string" && record.sourceUrl.trim().length > 0) {
+    return record.sourceUrl;
+  }
+  if (typeof record.remoteUrl === "string" && record.remoteUrl.trim().length > 0) {
+    return record.remoteUrl;
+  }
+  return undefined;
+}
+
+function summarizeMediaRecordForMcp(record: MediaRecord): McpMediaRecordSummary {
+  const enabledVariantCount = (record.active_variants ?? []).filter((variant) => variant.enabled).length;
+  const selectedCandidatesCount = record.candidates.filter((candidate) => candidate.selected).length;
+  const selectedCount =
+    enabledVariantCount > 0
+      ? enabledVariantCount
+      : selectedCandidatesCount > 0
+        ? selectedCandidatesCount
+        : record.currentSelection
+          ? 1
+          : 0;
+  const hasSelection = selectedCount > 0;
+  const downloadedCount = record.candidates.filter((candidate) => candidate.downloadStatus === "downloaded").length;
+  const acceptedCount = record.candidates.filter((candidate) => candidate.reviewStatus === "accepted").length;
+  const latest = pickLatestCandidate(record.candidates);
+
+  let latestCandidate: McpMediaLatestCandidateSummary | null = null;
+  if (latest) {
+    const urlCheck = sanitizeExternalUrlForMcp(extractRawExternalUrl(latest));
+    latestCandidate = {
+      version: latest.version,
+      candidate: latest.candidate,
+      fileName: latest.fileName,
+      ...(latest.relativePath ? { relativePath: latest.relativePath } : {}),
+      platformStatus: latest.platformStatus,
+      downloadStatus: latest.downloadStatus,
+      reviewStatus: latest.reviewStatus,
+      selected: latest.selected,
+      ...(latest.platform ? { platform: latest.platform } : {}),
+      ...(latest.model ? { model: latest.model } : {}),
+      ...(urlCheck.url ? { sourceUrl: urlCheck.url } : {}),
+      ...(urlCheck.redacted ? { sourceUrlRedacted: true } : {})
+    };
+  }
+
+  return {
+    identityKey: mediaIdentityKey(record.identity),
+    category: record.identity.category,
+    objectId: record.identity.objectId,
+    canonicalObjectId: canonicalMediaObjectId(record.identity.objectId),
+    purpose: record.identity.purpose,
+    displayName: record.displayName,
+    source: record.source,
+    candidateCount: record.candidates.length,
+    downloadedCount,
+    acceptedCount,
+    selectedCount,
+    enabledVariantCount,
+    hasSelection,
+    currentSelection: record.currentSelection ?? null,
+    ...(record.totalCredits !== undefined ? { totalCredits: record.totalCredits } : {}),
+    latestCandidate,
+    updatedAt: record.updatedAt
+  };
+}
+
+async function listEntityLocalImagesReadOnly(projectRoot: string, entityRelDir: string): Promise<string[]> {
+  const absDir = path.join(projectRoot, ...entityRelDir.split("/"));
+  const entries = await fsp.readdir(absDir, { withFileTypes: true }).catch(() => []);
+  const images: string[] = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") || entry.isSymbolicLink() || !entry.isFile()) {
+      continue;
+    }
+    const ext = path.extname(entry.name).toLowerCase();
+    if (!SUPPORTED_IMAGE_EXTENSIONS.has(ext)) {
+      continue;
+    }
+    images.push(`${entityRelDir}/${entry.name}`);
+  }
+  return images.sort(compareDeterministic);
+}
+
+function summarizeReferenceItemForMcp(item: SharedReferenceRecord): McpReferenceItemSummary {
+  const kind = resolveReferenceKind(item);
+  const urlCheck = sanitizeExternalUrlForMcp(extractRawExternalUrl(item));
+  return {
+    id: item.id,
+    fileName: item.fileName,
+    relativePath: item.relativePath,
+    kind,
+    mimeType: item.mimeType ?? item.mime,
+    sizeBytes: item.sizeBytes ?? item.bytes,
+    origin: item.origin,
+    ...(item.title ? { title: item.title } : {}),
+    ...(item.sourceId ? { sourceId: item.sourceId } : {}),
+    ...(item.sourcePlatform ? { sourcePlatform: item.sourcePlatform } : {}),
+    ...(item.sourceModel ? { sourceModel: item.sourceModel } : {}),
+    ...(urlCheck.url ? { sourceUrl: urlCheck.url } : {}),
+    ...(urlCheck.redacted ? { sourceUrlRedacted: true } : {}),
+    ...(item.tags && item.tags.length > 0 ? { tags: item.tags } : {}),
+    updatedAt: item.updatedAt
+  };
+}
+
+/**
+ * 严格零写盘汇总项目媒体记录、跨端参考素材库（`.avw/references.json`）与 Step 2 实体设定图状态
+ * （供 MCP 工具 `list_media_status` 与静态资源 `media/status` 共享）。
+ */
+export async function buildMcpMediaStatus(
+  projectRoot: string,
+  options: { includeReferences?: boolean; includeSettings?: boolean } = {}
+): Promise<McpMediaStatusResult> {
+  const resolvedRoot = path.resolve(projectRoot);
+  await assertExistingDirectory(resolvedRoot, "Project root");
+  const sanitizer = createMcpPathSanitizer(resolvedRoot);
+  const includeReferences = options.includeReferences !== false;
+  const includeSettings = options.includeSettings !== false;
+
+  const [mediaRecords, refReadResult, settingDocs] = await Promise.all([
+    listMediaRecords(resolvedRoot),
+    includeReferences ? readReferencesIndexReadOnly(resolvedRoot) : Promise.resolve(null),
+    includeSettings ? listStep2SettingDocuments(resolvedRoot) : Promise.resolve(null)
+  ]);
+
+  const byCategory: McpMediaStatusResult["records"]["byCategory"] = {
+    keyframe: emptyCategoryStats(),
+    video: emptyCategoryStats(),
+    transition: emptyCategoryStats(),
+    setting: emptyCategoryStats(),
+    character: emptyCategoryStats(),
+    scene: emptyCategoryStats(),
+    prop: emptyCategoryStats(),
+    style: emptyCategoryStats()
+  };
+
+  let totalCandidates = 0;
+  let selectedRecords = 0;
+  let enabledCount = 0;
+  const recordSummaries: McpMediaRecordSummary[] = [];
+
+  for (const record of mediaRecords) {
+    const summary = summarizeMediaRecordForMcp(record);
+    recordSummaries.push(summary);
+    totalCandidates += summary.candidateCount;
+    if (summary.hasSelection) {
+      selectedRecords += 1;
+    }
+    enabledCount += summary.selectedCount;
+
+    const bucket = byCategory[summary.category];
+    bucket.records += 1;
+    bucket.candidates += summary.candidateCount;
+    if (summary.hasSelection) bucket.selectedRecords += 1;
+    bucket.enabledCount += summary.selectedCount;
+
+    if (
+      summary.category === "character" ||
+      summary.category === "scene" ||
+      summary.category === "prop" ||
+      summary.category === "style"
+    ) {
+      byCategory.setting.records += 1;
+      byCategory.setting.candidates += summary.candidateCount;
+      if (summary.hasSelection) byCategory.setting.selectedRecords += 1;
+      byCategory.setting.enabledCount += summary.selectedCount;
+    }
+  }
+
+  let referencesStatus: McpMediaReferencesStatus | undefined;
+  if (includeReferences && refReadResult !== null) {
+    const refItems = refReadResult.items.map(summarizeReferenceItemForMcp);
+    const counts = { image: 0, video: 0, document: 0 };
+    for (const item of refItems) {
+      counts[item.kind] += 1;
+    }
+    referencesStatus = {
+      ok: refReadResult.ok,
+      exists: refReadResult.exists,
+      corrupt: refReadResult.corrupt,
+      ...(!refReadResult.ok ? { error: refReadResult.error } : {}),
+      updatedAt: refReadResult.ok ? refReadResult.updatedAt : null,
+      totalCount: refItems.length,
+      counts,
+      items: refItems
+    };
+  }
+
+  let settingsStatus: McpMediaSettingsStatus | undefined;
+  if (includeSettings && settingDocs !== null) {
+    const primaryDocsByFolder = new Map<string, (typeof settingDocs)[number]>();
+    for (const doc of settingDocs) {
+      const folderKey = `${doc.category}:${doc.entityDir}`;
+      const existing = primaryDocsByFolder.get(folderKey);
+      if (!existing || (doc.fileName.startsWith("00_") && !existing.fileName.startsWith("00_"))) {
+        primaryDocsByFolder.set(folderKey, doc);
+      }
+    }
+
+    const entities: McpSettingEntityMediaSummary[] = [];
+    const bySettingCategory: Record<TopLevelSettingKind, number> = {
+      character: 0,
+      scene: 0,
+      prop: 0,
+      style: 0
+    };
+
+    const primaryDocs = [...primaryDocsByFolder.values()].sort((left, right) =>
+      compareDeterministic(left.relPath, right.relPath)
+    );
+    for (const doc of primaryDocs) {
+      const parsed = parseSettingDocument(doc.content, doc.relPath);
+      const categoryDir = SETTING_CATEGORY_DIRS[doc.category];
+      const entityRelDir = `02_世界设定/${categoryDir}/${doc.entityDir}`;
+      const localImages = await listEntityLocalImagesReadOnly(resolvedRoot, entityRelDir);
+
+      for (const item of parsed.items) {
+        const matchedSummaries = recordSummaries.filter((rec, idx) => {
+          if (rec.category !== item.kind) return false;
+          const rawRecord = mediaRecords[idx]!;
+          const rawDir = rawRecord.identity.mediaDir?.replace(/\\/gu, "/").replace(/\/+$/u, "");
+          if (rawDir && rawDir === entityRelDir) return true;
+          if (item.id && rec.objectId === item.id) return true;
+          if (rec.objectId === item.name || rec.objectId === doc.entityDir) return true;
+          if (rec.displayName === item.name || rec.displayName === doc.entityDir) return true;
+          return false;
+        });
+
+        const candidateCount = matchedSummaries.reduce((sum, rec) => sum + rec.candidateCount, 0);
+        const selectedCount = matchedSummaries.reduce((sum, rec) => sum + rec.selectedCount, 0);
+        const hasSettingImage = selectedCount > 0 || candidateCount > 0 || localImages.length > 0;
+        bySettingCategory[item.kind] += 1;
+
+        entities.push({
+          id: item.id || null,
+          category: item.kind,
+          name: item.name,
+          entityDir: doc.entityDir,
+          relPath: doc.relPath,
+          variantCount: item.children.length,
+          mediaRecordCount: matchedSummaries.length,
+          candidateCount,
+          selectedCount,
+          localImageCount: localImages.length,
+          localImages,
+          hasSettingImage
+        });
+      }
+    }
+
+    const withSettingImageCount = entities.filter((entity) => entity.hasSettingImage).length;
+    settingsStatus = {
+      totalEntities: entities.length,
+      withSettingImageCount,
+      missingSettingImageCount: entities.length - withSettingImageCount,
+      byCategory: bySettingCategory,
+      entities
+    };
+  }
+
+  return sanitizer.sanitizeUnknownDeep({
+    ok: referencesStatus ? referencesStatus.ok : true,
+    records: {
+      totalRecords: recordSummaries.length,
+      totalCandidates,
+      selectedRecords,
+      enabledCount,
+      byCategory,
+      items: recordSummaries
+    },
+    ...(referencesStatus !== undefined ? { references: referencesStatus } : {}),
+    ...(settingsStatus !== undefined ? { settings: settingsStatus } : {})
+  });
+}
+
+/**
+ * 严格零写盘只读获取即梦画布绑定与参考图去重状态（供 MCP 工具 `get_dreamina_status` 与静态资源 `dreamina/status` 共享）。
+ */
+export async function buildMcpDreaminaStatus(projectRoot: string): Promise<McpDreaminaStatusResult> {
+  const resolvedRoot = path.resolve(projectRoot);
+  await assertExistingDirectory(resolvedRoot, "Project root");
+  const sanitizer = createMcpPathSanitizer(resolvedRoot);
+  const readRes = await readDreaminaBindingsReadOnly(resolvedRoot);
+
+  if (!readRes.ok) {
+    return sanitizer.sanitizeUnknownDeep({
+      ok: false,
+      exists: true,
+      corrupt: true,
+      error: readRes.error,
+      bindingsPath: DREAMINA_BINDINGS_REL_PATH,
+      bound: false,
+      canvas: null,
+      referenceCount: 0,
+      references: [],
+      updatedAt: null
+    });
+  }
+
+  const bindings = readRes.bindings;
+  const references: McpDreaminaReferenceSummary[] = bindings
+    ? Object.values(bindings.references)
+        .map((entry) => ({
+          sha256: entry.sha256,
+          canvasId: entry.canvasId,
+          resourceId: entry.resourceId,
+          nodeId: entry.nodeId,
+          mediaType: entry.mediaType,
+          ...(entry.relativePath !== undefined ? { relativePath: entry.relativePath } : {}),
+          uploadedAt: entry.uploadedAt
+        }))
+        .sort((left, right) => compareDeterministic(left.sha256, right.sha256))
+    : [];
+
+  return sanitizer.sanitizeUnknownDeep({
+    ok: true,
+    exists: readRes.exists,
+    corrupt: false,
+    bindingsPath: DREAMINA_BINDINGS_REL_PATH,
+    bound: Boolean(bindings?.canvas),
+    canvas: bindings?.canvas ?? null,
+    referenceCount: references.length,
+    references,
+    updatedAt: bindings?.updatedAt ?? null
+  });
 }
 
 export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[] {
@@ -255,6 +1130,147 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
           annotations: listed.annotations
         });
       }
+    },
+    {
+      name: "analyze_impact",
+      description:
+        "Trace downstream affected files and shots for a keyword or a LibTV image node id (read-only, zero disk writes).",
+      readOnly: true,
+      inputSchema: analyzeImpactInputSchema,
+      handler: async (input) => {
+        const parsed = z.object(analyzeImpactInputSchema).parse(input ?? {});
+        if (!parsed.keyword && !parsed.imageNode) {
+          throw new Error("请至少提供 keyword 或 imageNode 之一。");
+        }
+        if (parsed.keyword && parsed.imageNode) {
+          throw new Error("keyword 与 imageNode 不能同时传入，请二选一。");
+        }
+        const resolvedRoot = path.resolve(options.projectRoot);
+        await assertExistingDirectory(resolvedRoot, "Project root");
+        const sanitizer = createMcpPathSanitizer(resolvedRoot);
+        const result = parsed.imageNode
+          ? await analyzeImageNodeImpact(resolvedRoot, parsed.imageNode)
+          : await analyzeImpact(resolvedRoot, parsed.keyword!);
+        return sanitizer.sanitizeUnknownDeep(result);
+      }
+    },
+    {
+      name: "check_project_freshness",
+      description:
+        "Check upstream-to-downstream document freshness across Step 1/2/3 and Obsidian projection without reading project.config.yaml or scanning the content tree (read-only).",
+      readOnly: true,
+      inputSchema: checkProjectFreshnessInputSchema,
+      handler: async (input) => {
+        const parsed = z.object(checkProjectFreshnessInputSchema).parse(input ?? {});
+        const resolvedRoot = path.resolve(options.projectRoot);
+        await assertExistingDirectory(resolvedRoot, "Project root");
+        const sanitizer = createMcpPathSanitizer(resolvedRoot);
+        const report = await checkProjectFreshness(
+          resolvedRoot,
+          parsed.thresholdSeconds !== undefined ? { thresholdSeconds: parsed.thresholdSeconds } : undefined
+        );
+        return sanitizer.sanitizeUnknownDeep(report);
+      }
+    },
+    {
+      name: "lint_project_prompts",
+      description:
+        "Run read-only prompt linter checks across Step 3/4/5 with rule suggestions; falls back safely when project.config.yaml is damaged.",
+      readOnly: true,
+      inputSchema: lintProjectPromptsInputSchema,
+      handler: async (input): Promise<McpLintProjectPromptsResult> => {
+        const parsed = z.object(lintProjectPromptsInputSchema).parse(input ?? {});
+        const resolvedRoot = path.resolve(options.projectRoot);
+        await assertExistingDirectory(resolvedRoot, "Project root");
+        const sanitizer = createMcpPathSanitizer(resolvedRoot);
+
+        let config: ProjectConfig | null = null;
+        let configValid = false;
+        try {
+          const readCfg = await readProjectConfig(resolvedRoot);
+          config = readCfg.config;
+          configValid = readCfg.config !== null && readCfg.issues.length === 0;
+        } catch {
+          config = null;
+          configValid = false;
+        }
+
+        const lintEnabled = config?.lint?.enabled !== false;
+        const lintRes = await lintProjectPrompts({
+          projectRoot: resolvedRoot,
+          config,
+          ...(parsed.step !== undefined ? { step: parsed.step } : {})
+        });
+
+        const byRule: Record<string, number> = {};
+        const mapFinding = (finding: VerificationIssue, severity: "error" | "warning"): McpPromptLintFinding => {
+          byRule[finding.code] = (byRule[finding.code] ?? 0) + 1;
+          const suggestion =
+            finding.code in PROMPT_LINT_SUGGESTIONS
+              ? PROMPT_LINT_SUGGESTIONS[finding.code as PromptLintRuleId]
+              : undefined;
+          return {
+            code: finding.code,
+            severity,
+            message: finding.message,
+            ...(finding.path !== undefined ? { path: finding.path } : {}),
+            ...(suggestion !== undefined ? { suggestion } : {})
+          };
+        };
+
+        const issues = lintRes.issues.map((item) => mapFinding(item, "error"));
+        const warnings = lintRes.warnings.map((item) => mapFinding(item, "warning"));
+
+        return sanitizer.sanitizeUnknownDeep({
+          ok: issues.length === 0,
+          ...(parsed.step !== undefined ? { step: parsed.step } : {}),
+          lintEnabled,
+          configValid,
+          issueCount: issues.length,
+          warningCount: warnings.length,
+          totalCount: issues.length + warnings.length,
+          byRule,
+          issues,
+          warnings
+        });
+      }
+    },
+    {
+      name: "get_review_queue_status",
+      description:
+        "Read external review queue batches and unpushed formal file changes with optional checks and diff detail (strictly zero disk writes).",
+      readOnly: true,
+      inputSchema: getReviewQueueStatusInputSchema,
+      handler: async (input) => {
+        const parsed = z.object(getReviewQueueStatusInputSchema).parse(input ?? {});
+        return buildMcpReviewQueueStatus(options.projectRoot, {
+          includeChecks: parsed.includeChecks === true,
+          includeDiffs: parsed.includeDiffs === true,
+          ...(parsed.resolvedLimit !== undefined ? { resolvedLimit: parsed.resolvedLimit } : {}),
+          ...(parsed.resolvedOffset !== undefined ? { resolvedOffset: parsed.resolvedOffset } : {})
+        });
+      }
+    },
+    {
+      name: "list_media_status",
+      description:
+        "Summarize shot keyframes, shot videos, setting images, transition frames, shared reference library (.avw/references.json), and Step 2 entity setting image status (strictly zero disk writes, URL-sanitized).",
+      readOnly: true,
+      inputSchema: listMediaStatusInputSchema,
+      handler: async (input) => {
+        const parsed = z.object(listMediaStatusInputSchema).parse(input ?? {});
+        return buildMcpMediaStatus(options.projectRoot, {
+          includeReferences: parsed.includeReferences !== false,
+          includeSettings: parsed.includeSettings !== false
+        });
+      }
+    },
+    {
+      name: "get_dreamina_status",
+      description:
+        "Read project-level Dreamina canvas binding and uploaded reference fingerprint registry from .avw/dreamina-bindings.json (strictly zero disk writes, offline, no secrets).",
+      readOnly: true,
+      handler: async () => buildMcpDreaminaStatus(options.projectRoot)
     },
     {
       name: "review_push",

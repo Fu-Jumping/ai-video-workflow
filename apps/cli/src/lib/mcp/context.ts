@@ -126,6 +126,12 @@ export interface McpLibtvContext {
   };
 }
 
+export interface McpCapabilitiesSummary {
+  readOnlyTools: string[];
+  writeTools: string[];
+  staticResources: string[];
+}
+
 export interface McpProjectContext {
   project: {
     pack: string;
@@ -145,11 +151,30 @@ export interface McpProjectContext {
     };
   };
   libtv: McpLibtvContext;
+  /** 开局可发现的 MCP 工具与静态只读资源清单（不含写盘副作用）。 */
+  mcpCapabilities: McpCapabilitiesSummary;
   /** 正文读取模式（content-tree 或 legacy）。 */
   contentMode: ContentMode;
   /** 内容树相对路径（03_分镜与镜头）。 */
   contentRoot: string;
 }
+
+export const MCP_READONLY_TOOL_NAMES = [
+  "analyze_impact",
+  "check_project_freshness",
+  "get_dreamina_status",
+  "get_libtv_status",
+  "get_project_summary",
+  "get_review_queue_status",
+  "get_shot_context",
+  "lint_project_prompts",
+  "list_media_status",
+  "list_open_annotations",
+  "list_shots",
+  "run_project_verify"
+] as const;
+
+export const MCP_WRITE_TOOL_NAMES = ["review_push"] as const;
 
 const step6Dir = STEP_DIR_BY_NUMBER[6];
 
@@ -617,7 +642,7 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
       image: `视觉一致性、关键帧和图片提示词修改写入 ${CONTENT_ROOT_DIRECTORY}/ 下的对应分镜源文件（必要时核对 02_世界设定/<类别>/<对象名>/ 设定与参考图，不要手改只读自动生成的 ${SETTING_OVERVIEW_REL_PATH}），再运行 content assemble 刷新只读总单 ${STEP4_PROMPT_SHEET_REL_PATH}。`,
       motion: `运动、镜头行为和视频提示词修改写入 ${CONTENT_ROOT_DIRECTORY}/ 下的镜头与分镜源文件，再运行 content assemble 刷新只读总单 ${STEP5_PROMPT_SHEET_REL_PATH}。`,
       execution: "执行组织和生产排期修改写入步骤六执行计划文件。",
-      review: "完成正式步骤文件修改并跑通 content assemble 与 verify 后，调用 MCP review_push（或 CLI review push，已解决返修工单时附 resolves / --resolves <ANN-xxx>）推送待审批次；收到返修批注时优先调用 MCP list_open_annotations（或读取返修工单资源 review/annotations、CLI review annotations 与 文档/智能体工作区/待返修批注.md）；凡被正式采纳的外部资料须复制到项目对应目录（图片进 assets/library/references/ 或对称媒体目录，文本/研究资料进 00_前期研究/ 或项目参考目录），严禁在正式 .md 正文中写入本机绝对路径或盘符。",
+      review: "完成正式步骤文件修改并跑通 content assemble 与 verify 后，调用 MCP review_push（或 CLI review push，已解决返修工单时附 resolves / --resolves <ANN-xxx>）推送待审批次；收到返修批注时优先调用 MCP list_open_annotations（或读取返修工单资源 review/annotations、CLI review annotations 与 文档/智能体工作区/待返修批注.md）；改稿与推审前后可按需调用只读自查工具 analyze_impact、check_project_freshness、lint_project_prompts、get_review_queue_status、list_media_status、get_dreamina_status 或读取静态只读资源 review/queue、media/status、dreamina/status；凡被正式采纳的外部资料须复制到项目对应目录（图片进 assets/library/references/ 或对称媒体目录，文本/研究资料进 00_前期研究/ 或项目参考目录），严禁在正式 .md 正文中写入本机绝对路径或盘符。",
       generated: `不要把只读自动生成的 ${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}、_views/obsidian 下的 Obsidian 投影、IDE 运行镜像、Cherry Studio 的 SOUL/USER/memory 宿主表面或 MCP 资源当作源文件编辑。若存在 .avw/shot-overrides.json（桌面端覆写），其 skipKeyframes、deletedKeyframeIds、手工锁定提示词（syncMode 非 auto）及参考序会在 content assemble 时优先反映至 Step 4/5 只读总单。`
     },
     viewLayers: {
@@ -628,6 +653,24 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
       }
     },
     libtv,
+    mcpCapabilities: {
+      readOnlyTools: [...MCP_READONLY_TOOL_NAMES],
+      writeTools: [...MCP_WRITE_TOOL_NAMES],
+      staticResources: [
+        "ai-video-workflow://project/summary",
+        "ai-video-workflow://project/config",
+        "ai-video-workflow://libtv/status",
+        "ai-video-workflow://review/annotations",
+        "ai-video-workflow://review/queue",
+        "ai-video-workflow://media/status",
+        "ai-video-workflow://dreamina/status",
+        `ai-video-workflow://pack/${options.pack}/overview`,
+        "ai-video-workflow://workflow/steps",
+        "ai-video-workflow://shots/index",
+        "ai-video-workflow://handoff/project",
+        "ai-video-workflow://verification/commands"
+      ]
+    },
     contentMode: isContentTree ? "content-tree" : "legacy",
     contentRoot: CONTENT_ROOT_DIRECTORY
   };

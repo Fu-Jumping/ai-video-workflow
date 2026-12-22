@@ -22,7 +22,13 @@ import {
   listStaticMcpResourceDescriptors,
   type McpResourceDefinition
 } from "./resources.js";
-import { buildMcpTools, type McpToolDefinition } from "./tools.js";
+import {
+  buildMcpDreaminaStatus,
+  buildMcpMediaStatus,
+  buildMcpReviewQueueStatus,
+  buildMcpTools,
+  type McpToolDefinition
+} from "./tools.js";
 
 export interface CreateAiVideoMcpServerOptions {
   projectRoot: string;
@@ -195,6 +201,33 @@ function registerDynamicResources(
             return textResourceResult({
               ...resource,
               text: JSON.stringify(sanitized, null, 2)
+            });
+          }
+          if (resource.uri === "ai-video-workflow://review/queue") {
+            const queueStatus = await buildMcpReviewQueueStatus(options.projectRoot, {
+              includeChecks: false,
+              includeDiffs: false
+            });
+            return textResourceResult({
+              ...resource,
+              text: JSON.stringify(queueStatus, null, 2)
+            });
+          }
+          if (resource.uri === "ai-video-workflow://media/status") {
+            const mediaStatus = await buildMcpMediaStatus(options.projectRoot, {
+              includeReferences: true,
+              includeSettings: true
+            });
+            return textResourceResult({
+              ...resource,
+              text: JSON.stringify(mediaStatus, null, 2)
+            });
+          }
+          if (resource.uri === "ai-video-workflow://dreamina/status") {
+            const dreaminaStatus = await buildMcpDreaminaStatus(options.projectRoot);
+            return textResourceResult({
+              ...resource,
+              text: JSON.stringify(dreaminaStatus, null, 2)
             });
           }
           const latest = await loadContext();
@@ -382,7 +415,10 @@ function registerTools(server: McpServer, tools: McpToolDefinition[], sanitizer:
         description: tool.description,
         inputSchema: tool.inputSchema,
         annotations: {
-          readOnlyHint: tool.readOnly
+          readOnlyHint: tool.readOnly,
+          destructiveHint: false,
+          idempotentHint: tool.readOnly,
+          openWorldHint: false
         }
       },
       async (input) => {

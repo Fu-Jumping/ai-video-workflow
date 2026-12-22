@@ -1176,13 +1176,115 @@ describe("方向 3 切片 1：随包 out/main/mcp-entry.mjs 真实子进程 stdi
       );
 
       const toolsResp = await waitForResponse(2);
-      const toolsResult = toolsResp.result as { tools?: Array<{ name: string }> };
-      const toolNames = (toolsResult?.tools ?? []).map((t) => t.name);
-      expect(toolNames).toContain("get_project_summary");
-      expect(toolNames).toContain("list_shots");
-      expect(toolNames).toContain("list_open_annotations");
-      expect(toolNames).toContain("run_project_verify");
-      expect(toolNames).toContain("review_push");
+      const toolsResult = toolsResp.result as {
+        tools?: Array<{ name: string; annotations?: { readOnlyHint?: boolean } }>;
+      };
+      const tools = toolsResult?.tools ?? [];
+      const toolNames = tools.map((t) => t.name);
+      expect(tools).toHaveLength(13);
+      for (const expectedName of [
+        "analyze_impact",
+        "check_project_freshness",
+        "get_dreamina_status",
+        "get_libtv_status",
+        "get_project_summary",
+        "get_review_queue_status",
+        "get_shot_context",
+        "lint_project_prompts",
+        "list_media_status",
+        "list_open_annotations",
+        "list_shots",
+        "review_push",
+        "run_project_verify",
+      ]) {
+        expect(toolNames).toContain(expectedName);
+      }
+      for (const tool of tools) {
+        expect(tool.annotations?.readOnlyHint).toBe(tool.name !== "review_push");
+      }
+
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "resources/list",
+          params: {},
+        })}\n`,
+      );
+      const resourcesResp = await waitForResponse(3);
+      const resourceUris = (
+        (resourcesResp.result as { resources?: Array<{ uri: string }> })?.resources ?? []
+      ).map((r) => r.uri);
+      for (const staticUri of [
+        "ai-video-workflow://project/summary",
+        "ai-video-workflow://project/config",
+        "ai-video-workflow://libtv/status",
+        "ai-video-workflow://review/annotations",
+        "ai-video-workflow://review/queue",
+        "ai-video-workflow://media/status",
+        "ai-video-workflow://dreamina/status",
+        "ai-video-workflow://pack/official-ai-video/overview",
+        "ai-video-workflow://workflow/steps",
+        "ai-video-workflow://shots/index",
+        "ai-video-workflow://handoff/project",
+        "ai-video-workflow://verification/commands",
+      ]) {
+        expect(resourceUris).toContain(staticUri);
+      }
+
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 4,
+          method: "prompts/list",
+          params: {},
+        })}\n`,
+      );
+      const promptsResp = await waitForResponse(4);
+      const promptsList = (promptsResp.result as { prompts?: Array<{ name: string }> })?.prompts ?? [];
+      expect(promptsList).toHaveLength(6);
+
+      // 真实 stdio 调用新增只读工具并验证脱敏与零写盘
+      const beforeCalls = fingerprintTree(projectRoot);
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 5,
+          method: "tools/call",
+          params: { name: "check_project_freshness", arguments: {} },
+        })}\n`,
+      );
+      const freshnessResp = await waitForResponse(5);
+      const freshnessContent = (
+        freshnessResp.result as { isError?: boolean; content?: Array<{ text: string }> }
+      );
+      expect(freshnessContent.isError).not.toBe(true);
+      expect(freshnessContent.content?.[0]?.text).not.toContain(projectRoot);
+
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 6,
+          method: "tools/call",
+          params: { name: "get_dreamina_status", arguments: {} },
+        })}\n`,
+      );
+      const dreaminaResp = await waitForResponse(6);
+      const dreaminaText = (dreaminaResp.result as { content?: Array<{ text: string }> })?.content?.[0]?.text ?? "";
+      expect(JSON.parse(dreaminaText)).toMatchObject({ ok: true, exists: false, bound: false });
+
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 7,
+          method: "resources/read",
+          params: { uri: "ai-video-workflow://media/status" },
+        })}\n`,
+      );
+      const mediaResResp = await waitForResponse(7);
+      const mediaText = (mediaResResp.result as { contents?: Array<{ text: string }> })?.contents?.[0]?.text ?? "";
+      expect(JSON.parse(mediaText)).toMatchObject({ ok: true });
+      expect(fingerprintTree(projectRoot)).toEqual(beforeCalls);
       expect(stderrText).toBe("");
     } finally {
       child.stdin.end();

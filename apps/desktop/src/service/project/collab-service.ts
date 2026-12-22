@@ -1018,7 +1018,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     ],
     taskGuidance: [
       "先阅读 project.config.yaml、AGENTS.md、文档/智能体工作区/入口说明.md 与 文档/智能体工作区/边界与交接.md。",
-      "若已接入本项目 MCP 服务，可直接调用 get_project_summary、list_shots、list_open_annotations 与 run_project_verify 获取实时上下文。",
+      "若已接入本项目 MCP 服务，可直接调用 get_project_summary、list_shots、list_open_annotations、get_review_queue_status、list_media_status、get_dreamina_status、analyze_impact、lint_project_prompts、check_project_freshness 与 run_project_verify 获取实时只读上下文。",
       "完成与用户的确认后再落盘修改正式步骤文件，并在正文保留 [@显示名](ref:实体编号) 双向引用标签。",
     ],
     annotationPathPrefixes: [],
@@ -1107,6 +1107,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     taskGuidance: [
       "保留所有 [@显示名](ref:实体编号) 双向实体引用标签，遵守当前项目单镜头时长上限与分镜段数上限（1–6 段）。",
       "改完后必须运行 `content assemble` 同步刷新总表与 04/05 发片提示词总单，并留意终端返回的锁定冲突提示。",
+      "若已接入 MCP，改稿前可用 `analyze_impact` 追踪关键词影响面，改完后可用 `lint_project_prompts` 与 `check_project_freshness` 做只读自查。",
     ],
     annotationPathPrefixes: ["03_分镜与镜头/"],
     showLockedShotReminder: true,
@@ -1125,6 +1126,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     taskGuidance: [
       "关键帧提示词保持纯视觉可拍事实，写清主体、构图、景别、光线与材质，避免导演解释性元语言。",
       "遵循当前项目关键帧模式（keyframe_mode）与默认生图模型参数要求，收编外部生图产物一律走 `media ingest`。",
+      "若已接入 MCP，可调用 `lint_project_prompts({ step: 4 })`、`list_media_status` 与 `get_dreamina_status` 只读核查提示词规范、候选状态与即梦画布绑定。",
     ],
     annotationPathPrefixes: ["04_关键帧生成/", "03_分镜与镜头/"],
     showLockedShotReminder: true,
@@ -1143,6 +1145,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     taskGuidance: [
       "确保视频提示词包含具体镜头动作、运镜节奏、环境声与单镜专属负面约束，严格遵守单镜头时长上限。",
       "外部下载的成片视频候选请通过 `media ingest` 或 `media mark-generated` 回写，不直接破坏素材记录结构。",
+      "若已接入 MCP，可调用 `lint_project_prompts({ step: 5 })`、`list_media_status` 与 `get_dreamina_status` 只读核查槽位/方言提醒、视频候选与即梦画布绑定。",
     ],
     annotationPathPrefixes: ["05_视频生成/", "03_分镜与镜头/"],
     showLockedShotReminder: true,
@@ -1195,6 +1198,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     taskGuidance: [
       "先查看当前镜头的关键帧/视频提示词与选片缺陷，精准定位需要微调的视觉事实或负面约束。",
       "若在外部工具新出了候选图或视频，使用 `ai-video-workflow media ingest` 收编入库后再由导演在暗房审核选用。",
+      "若已接入 MCP，可先调用 `list_media_status`、`get_dreamina_status` 与 `analyze_impact` 只读核对候选启用状态与改词影响面。",
     ],
     annotationPathPrefixes: ["03_分镜与镜头/", "04_关键帧生成/", "05_视频生成/"],
     showLockedShotReminder: true,
@@ -1213,6 +1217,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     taskGuidance: [
       "逐条对照每条未解决工单的修改指令，确认修改完整且未引入回归问题。",
       "推送审核批次时务必通过 `--resolves ANN-xxx`（或 MCP `review_push` 的 `resolves` 数组）声明本次已解决的工单编号。",
+      "若已接入 MCP，可调用 `get_review_queue_status`、`check_project_freshness` 与 `lint_project_prompts` 只读核对队列与未推送改动摘要。",
     ],
     annotationPathPrefixes: [],
     showLockedShotReminder: true,
