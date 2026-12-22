@@ -39,19 +39,18 @@ Resources should expose stable, project-relative context. Suggested resources in
 - `ai-video-workflow://project/config`
 - `ai-video-workflow://libtv/status`
 - `ai-video-workflow://review/annotations` (reads `.avw/review-annotations.json` directly without scanning the storyboard tree)
+- `ai-video-workflow://review/queue` (strictly zero-write summary of pending batches, paginated resolved batches, archive count, and unpushed formal changes)
+- `ai-video-workflow://media/status` (strictly zero-write summary of shot keyframes/videos/transitions, cross-client `.avw/references.json` library, and Step 2 setting image readiness, with URL query parameters stripped)
+- `ai-video-workflow://dreamina/status` (strictly zero-write offline view of `.avw/dreamina-bindings.json` canvas binding and reference upload SHA-256 registry, zero credentials)
 - `ai-video-workflow://pack/official-ai-video/overview`
-- `ai-video-workflow://workflow/step/0`
-- `ai-video-workflow://workflow/step/1`
-- `ai-video-workflow://workflow/step/2`
-- `ai-video-workflow://workflow/step/3`
-- `ai-video-workflow://workflow/step/4`
-- `ai-video-workflow://workflow/step/5`
-- `ai-video-workflow://workflow/step/6`
-- `ai-video-workflow://workflow/step/7`
+- `ai-video-workflow://workflow/steps`
+- `ai-video-workflow://workflow/step/{step}` (dynamic resource template covering `0`–`7`)
 - `ai-video-workflow://shots/index`
-- `ai-video-workflow://shots/{shotId}`
+- `ai-video-workflow://shots/{shotId}` (dynamic resource template)
 - `ai-video-workflow://handoff/project`
 - `ai-video-workflow://verification/commands`
+
+> In total, the server exposes **12 static read-only resources** and 3 dynamic resource templates (`workflow/step/{step}`, `workflow/step/{step}/{directory}`, `shots/{shotId}`).
 
 Resource bodies should use project-relative paths. Do not expose drive-letter paths, `file://` links, IDE URIs, or machine-local absolute paths.
 
@@ -87,16 +86,22 @@ For content changes (D64 current layout, `content.format_version: 1`):
 
 ## Tools
 
-Read-only query and diagnostics tools:
+Read-only query and diagnostics tools (12 tools, all `readOnly: true`, strictly zero disk writes, full path sanitization and external URL query stripping):
 
-- `get_project_summary`: returns the lightweight project summary isomorphic to `ai-video-workflow://project/summary` (`workflow`, `shotCount`, `lockedShotCount`, `libtvSummary`, `steps`, `verificationCommands`, `editBoundaries`, `viewLayers`), without dumping full `shots[]` or full `libtv` detail arrays.
+- `get_project_summary`: returns the lightweight project summary isomorphic to `ai-video-workflow://project/summary` (`workflow`, `shotCount`, `lockedShotCount`, `libtvSummary`, `steps`, `verificationCommands`, `editBoundaries`, `viewLayers`, `mcpCapabilities`), without dumping full `shots[]` or full `libtv` detail arrays.
 - `get_libtv_status`: reads `.libtv/state.json` directly with path sanitization and without scanning the storyboard content tree.
 - `list_shots`: returns the paginated envelope `{ total, offset, limit, hasMore, items }` with optional filters (`sceneId`, `groupId`, `query`, `hasOverrides`), pagination (`offset` default `0`, `limit` default `50`, max `200`), and `detail` (`"summary"` default or `"full"`).
 - `get_shot_context`: returns full read-only context for a single `shotId` (including `sceneId`, `storyboards`, `effectiveKeyframeSkipped`, and a lightweight `.avw/shot-overrides.json` lock summary without raw `manualPrompt` bodies).
 - `list_open_annotations`: reads `.avw/review-annotations.json` directly with path sanitization and without scanning the storyboard content tree (supports optional `includeResolved?: boolean`, defaulting to open annotations only).
 - `run_project_verify`: calls the existing verifier and returns path-sanitized issues; supports optional `step` (`0..7`), `strict`, and `includeAdvice` (attaches `doctor` issue group and actionable advice). It must not repair files, sync runtime mirrors, export Obsidian vaults, or trigger generation platforms.
+- `analyze_impact`: traces downstream affected files and shots for either a `keyword` or a LibTV `imageNode` id (mutually exclusive, strictly zero disk writes).
+- `check_project_freshness`: checks upstream-to-downstream document freshness across Step 1/2/3 and Obsidian projection (optional `thresholdSeconds`, default `2`) without requiring `project.config.yaml` or scanning the full content tree.
+- `lint_project_prompts`: runs read-only prompt linter checks across Step 3/4/5 (optional `step: 3 | 4 | 5`) with rule counts and actionable suggestions; falls back safely when `project.config.yaml` is damaged.
+- `get_review_queue_status`: reads review baseline status, pending batches, paginated resolved batches (`resolvedLimit` 1–200 default 20, `resolvedOffset` default 0), archive count, and unpushed formal file changes; supports optional `includeChecks` (default `false`) and `includeDiffs` (default `false`) while staying strictly zero-write even if the baseline is corrupt.
+- `list_media_status`: summarizes shot keyframes, shot videos, setting images, transition frames, shared `.avw/references.json` library (optional `includeReferences`, default `true`), and Step 2 entity setting-image coverage (optional `includeSettings`, default `true`); reports corrupt `.avw/references.json` without creating `.bak` files and strips sensitive URL query params.
+- `get_dreamina_status`: offline, zero-write read of `.avw/dreamina-bindings.json` canvas binding and uploaded reference SHA-256 fingerprint registry (never creates `.avw/` or `.bak`, zero credentials).
 
-Centralized review push tool (`readOnly: false`):
+Centralized review push tool (1 tool, `readOnly: false`; **13 tools total**):
 
 - `review_push`: After editing formal Step files via normal workspace tools and running `content assemble` + `verify`, pushes the diff summary against `.avw/review-baseline/` and check results into `.avw/review-queue/<batch-id>.json` (equivalent to `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"`). Supports optional `resolves?: string[]` (equivalent to `--resolves <ANN-xxx>`) to resolve matching revision annotations and refresh the managed `文档/智能体工作区/待返修批注.md` projection.
   - Newly initialized projects already create `.avw/review-baseline/`; for legacy projects without a baseline, run `review baseline-init` **before** editing (never after editing). If `review_push` runs without a baseline, it auto-initializes the baseline and emits a prominent warning rather than silently hiding prior edits.
@@ -120,7 +125,8 @@ The MCP adapter must not write:
 - `.cursor/`
 - `.claude/`
 - `.trae/`
-- LibTV execution state
+- `.agents/` and the 4 lightweight host pointers (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`)
+- LibTV execution state, `.avw/references.json`, and `.avw/dreamina-bindings.json` (read-only tools remain strictly zero-write and never create `.bak` backups on corrupt files)
 - local absolute links
 
 Any future write tool needs a separate implementation plan, explicit opt-in behavior, source-file boundaries, conflict handling, and tests.
@@ -148,7 +154,7 @@ ai-video-workflow mcp-server --project <path>
 
 ### One-Click Setup from Desktop (Recommended)
 
-After opening a project in the Desktop app, open **Project Config → External AI Collaboration** (`#/project-config?tab=collab`) to copy ready-to-paste MCP client configurations for **Cursor, Claude Code, Codex, Trae, and Cherry Studio**, with two launch modes:
+After opening a project in the Desktop app, open **Project Config → External AI Collaboration** (`#/project-config?tab=collab`) to copy ready-to-paste official MCP client configurations for **11 clients** in a clean single-row layout (5 primary quick chips: **Cursor, Claude Code, Codex, Trae, Antigravity** + 6 clients in the inline **More clients** dropdown: **Windsurf, Cline, Gemini CLI, VS Code (Copilot), OpenCode, Cherry Studio**), with two launch modes:
 
 - **Bundled Zero-Install mode**: reuses the Desktop runtime with the unpacked `out/main/mcp-entry.mjs` entry (via `ELECTRON_RUN_AS_NODE=1` over stdio), requiring no separate global `ai-video-workflow` CLI installation;
 - **Global CLI mode**: points directly to an installed `ai-video-workflow mcp-server --project <project-path>`.
@@ -183,7 +189,7 @@ The server is project-scoped. Start one server per project path.
 
 ## Troubleshooting
 
-`mcp-server` supports fault-tolerant startup: even when `project.config.yaml` is damaged or a Step directory is missing, the server still completes MCP handshake and exposes its 9 static resource descriptors, 6 prompts, and 7 tools (dynamic resource templates safely return an empty list until the config is repaired), allowing agents to call `run_project_verify` (optionally with `includeAdvice: true`) to diagnose and help fix the project.
+`mcp-server` supports zero-scan startup and fault-tolerant diagnostics: even when `project.config.yaml` is damaged or a Step directory is missing, the server still completes MCP handshake and exposes its **12 static resource descriptors, 6 prompts, and 13 tools** (dynamic resource templates safely return an empty list until the config is repaired), allowing agents to call `run_project_verify` (optionally with `includeAdvice: true`), `lint_project_prompts`, `check_project_freshness`, and other read-only tools to diagnose and help fix the project. When `.avw/references.json`, `.avw/dreamina-bindings.json`, or the review baseline is corrupt, all read-only tools report structured diagnostics with strictly zero disk writes (never creating `.avw/` or `.bak` backups).
 
 If the client does not show resources, prompts, or tools:
 

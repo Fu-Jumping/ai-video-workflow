@@ -13,6 +13,7 @@ pnpm audit:public-release:strict
 ```
 
 - Agile direct-to-video and per-shot keyframe flexibility (D63): Desktop "New Project" defaults to `workflowProfile: "standard"` and `keyframeMode: "on_demand"`; CLI supports `--profile agile --keyframe-mode on_demand|skip`. Switching modes later only changes rules and display and never deletes existing prompts or media.
+- External AI collaboration & shared reference library (D67): Desktop **Project Config → External AI Collaboration** (`#/project-config?tab=collab`) provides one-click MCP setup for **11 external AI clients** (5 quick chips + 6 in the inline "More clients" dropdown, Bundled Zero-Install or Global CLI mode, exposing 12 static read-only resources, 6 prompts, and 13 tools), alongside cross-client reference document ingestion, darkroom/library `"style"` category & source provenance badges, and shared `.avw/dreamina-bindings.json` bindings.
 
 Manual setup remains available for advanced and scripted use:
 
@@ -44,14 +45,17 @@ The default pack is `official-ai-video`. New projects enable Step 0 research and
 node apps/cli/dist/index.js init --name my-script-project --ide codex --image openai --video runway --start-from script
 ```
 
-Step 0 source archiving:
+Step 0 source archiving & cross-client reference ingestion:
 
 ```powershell
 ai-video-workflow research ingest --project <project-path> --source <url-or-file> --platform auto --with-comments --comment-limit 10
 ai-video-workflow research inbox --project <project-path>
+ai-video-workflow ref ingest <local-file-or-dir> --project <project-path> --platform <name> --note "<note>"
+ai-video-workflow ref list --project <project-path>
+ai-video-workflow dreamina status --project <project-path>
 ```
 
-`research ingest` creates traceable `SRC-xxxx` source cards. The CLI does not store cookies, tokens, browser profiles, or complete raw comment packages in project truth; local raw material is gitignored by default.
+`research ingest` creates traceable `SRC-xxxx` source cards; `ref ingest` / `ref list` unify cross-client archiving of images/videos (`assets/library/references/`) and reference documents (`00_前期研究/_资料库/SRC-xxxx/` when Step 0 is enabled, or `assets/library/docs/DOC-xxxx/` when disabled) synced via `.avw/references.json`; `dreamina status|bind|unbind|lookup-upload|record-upload` read/write `.avw/dreamina-bindings.json` offline with zero credits and zero credentials. The CLI does not store cookies, tokens, browser profiles, or complete raw comment packages in project truth; local raw material is gitignored by default.
 
 ## Export an Obsidian Vault Projection
 

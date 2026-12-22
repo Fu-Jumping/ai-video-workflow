@@ -23,11 +23,11 @@ Adapter 只负责把同一套工作流落到某个平台能读取或执行的位
 
 例如：
 
-- Codex、Cursor、Claude Code、Trae：把规则和 skills 放到各自原生运行目录。
+- Codex、Cursor、Claude Code、Trae：把规则和 skills 放到各自原生运行目录；`sync` 同时自动维护通用开放标准 `.agents/skills/` 技能镜像与 4 份轻量宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`），供 Antigravity、Windsurf、Cline、Gemini CLI、VS Code (Copilot)、OpenCode 等客户端使用。
 - Cherry Studio：通过项目工作目录和共享文档作为上下文，v0.6 不生成宿主记忆或 persona 文件。
 - Obsidian：把项目文件组织成适合浏览、创作和审阅的 vault 视图。
 - LibTV：把 Step 4、Step 5、Step 6 的执行信息投影到画布、节点、分组或批量执行流程。
-- MCP：把项目暴露成 resources、prompts 和 tools，供智能体读取和调用（只读上下文 + 受控 `review_push` 集中推审入口）；边界见 [MCP adapter](./mcp-adapter.md)。
+- MCP：把项目暴露成 12 项静态只读 resources、6 条 prompts 和 13 件 tools（12 只读诊断/查询 + 1 受控 `review_push` 集中推审入口）；桌面端支持 11 家客户端一键复制配置；边界见 [MCP adapter](./mcp-adapter.md)。
 
 ## Adapter 不能做什么
 

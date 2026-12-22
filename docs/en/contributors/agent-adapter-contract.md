@@ -125,6 +125,13 @@ Adapters must not:
 - Direction: `runtime-mirror`.
 - Verify: adapter-specific sync plus project verification.
 
+### Open-Standard Skills & Lightweight Host Pointers (Antigravity / Windsurf / Cline / Gemini CLI / VS Code Copilot / OpenCode)
+
+- Reads: `AGENTS.md`, `文档/智能体工作区/`, and enabled project Step files.
+- Writes: `sync` automatically maintains `.agents/skills/` and 4 managed lightweight host pointers (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`) alongside the 4 native mirrors without overwriting user-authored files that lack the managed marker and without expanding `SUPPORTED_IDES`.
+- Direction: `runtime-mirror` (shared guidance and open-standard skill entrypoints only, never project truth).
+- Verify: `ai-video-workflow verify --project <path> --ide <id>`, plus Desktop **Project Config → External AI Collaboration** for one-click MCP setup across 11 clients.
+
 ### Cherry Studio
 
 - Reads: shared project entrypoints and Step files through the configured working directory.
@@ -142,8 +149,8 @@ Adapters must not:
 
 ### MCP
 
-- Reads: project Step files and pack metadata.
-- Writes: never edits Step source files; exposes read-only resources/prompts/tools plus the explicit `review_push` tool (writing only `.avw/review-queue/`).
+- Reads: project Step files, pack metadata, review queue/annotations, media/references library, and offline Dreamina bindings (all read-only paths strictly zero-write).
+- Writes: never edits Step source files; exposes 12 static read-only resources, 6 prompts, 12 read-only tools, and the sole controlled `review_push` tool (writing only `.avw/review-queue/`).
 - Direction: `read-only-context` for Step source files (external edits are submitted via `review_push`).
 - Verify: server contract tests and project verification.
 

@@ -8,7 +8,7 @@
 - TypeScript CLI（`apps/cli`）
 - Electron + React 桌面端导演工作台（`apps/desktop`）
 - 双语 VitePress 文档站（`docs`）
-- IDE 集成层（`codex`、`cursor`、`claude-code`、`trae`，及 Cherry Studio 工作目录适配）
+- IDE 集成层（`codex`、`cursor`、`claude-code`、`trae` 原生运行镜像、自动同步的开放标准 `.agents/skills/` 与 4 份轻量宿主引导指针 `GEMINI.md`/`.windsurfrules`/`.clinerules`/`.github/copilot-instructions.md`、Cherry Studio 工作目录适配，以及桌面端 11 家一键 MCP 配置）
 - checks 与校验规则
 
 ## 当前状态
@@ -40,8 +40,8 @@
 
 ## 桌面端工作台与外部智能体推审闭环
 
-- `apps/desktop` 提供面向导演的本地可视化工作台，覆盖 Step 1–7 编辑、素材选片、粗剪排镜、成片交付与集中审核（`#/review`）。
-- 外部 AI 智能体修改正式步骤文件（含 `02_世界设定/` 单实体目录与 `03_分镜与镜头/`）后，先运行 `content assemble` 与 `verify`，再执行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（如解决了返修工单可附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push`）将变更差异与体检结果写入 `.avw/review-queue/`。
+- `apps/desktop` 提供面向导演的本地可视化工作台，覆盖 Step 1–7 编辑、素材选片（含暗房与素材库 `style` 分类、来源元数据留痕徽章与跨端参考文档导入）、粗剪排镜、成片交付、集中审核（`#/review`），以及「项目配置 → 外部 AI 协作」（`#/project-config?tab=collab`）11 家外部 AI 客户端一键 MCP 配置（5 枚高频快捷芯片 + 同行 6 家「更多客户端」下拉）。
+- 外部 AI 智能体修改正式步骤文件（含 `02_世界设定/` 单实体目录与 `03_分镜与镜头/`）后，先运行 `content assemble` 与 `verify`（改稿前后可调用只读 MCP 工具 `analyze_impact`、`check_project_freshness`、`lint_project_prompts`、`get_review_queue_status`、`list_media_status`、`get_dreamina_status` 自查），再执行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（如解决了返修工单可附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push`）将变更差异与体检结果写入 `.avw/review-queue/`。
 - 导演在桌面端 `#/review` 查看字段级红绿差异与右栏双视角（改后现稿 / 改前原稿）后，可整份或按字段局部「保留」（推进 `.avw/review-baseline/`）、「撤销」或「提修改」（落盘结构化工单 `.avw/review-annotations.json` 并受管投影到 `文档/智能体工作区/待返修批注.md`，外部智能体可通过 `review annotations` 或 MCP `list_open_annotations` / `ai-video-workflow://review/annotations` 读取并携带 `--resolves` 返修核销）。
 
 ### Windows 桌面版下载与安装（v0.1.0）
@@ -58,6 +58,7 @@
 
 - `AGENTS.md` 是跨智能体根入口。
 - `文档/智能体工作区/` 默认包含 2 份核心共享文档（`入口说明.md` 与 `边界与交接.md`，导演发起返修时另生成 `待返修批注.md`；既有 6 文件旧布局继续兼容）。
+- `sync` 会同时自动同步通用开放标准技能目录 `.agents/skills/` 与 4 份轻量专属宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`，尊重无托管标记的用户自定义文件绝不覆盖），它们均不作为项目事实源。
 - 平台 runtime mirror 仍然只是 adapter 表面，不是项目事实源。
 - Cherry Studio 作为工作目录型 adapter 进入文档，不生成记忆或 persona 文件。
 - 如果项目已有自定义 `AGENTS.md`，`sync` 不会覆盖它；按 `文档/智能体工作区/边界与交接.md` 或 `doctor` 输出合并 ai-video-workflow block。
@@ -110,7 +111,7 @@ pnpm example:mcp-context
 
 `mcp-context` 会为官方示例打印确定性的 JSON，包含 workflow steps、镜头源文件路径、修改边界和验证命令。它是只读命令，不会写项目文件。
 
-本地 MCP 客户端可以在构建 CLI 后使用 `ai-video-workflow mcp-server --project <project-path>`。该 server 只绑定一个项目，通过 stdio 运行，暴露只读 resources（含 `ai-video-workflow://review/annotations`）、prompts 和诊断 tools（含 `list_open_annotations`），并提供受控的集中审核推送工具 `review_push`（`readOnly: false`，支持 `resolves` 自动核销工单，不编辑步骤源文件）。不要把 `mcp-server` 放进必须退出的验证脚本；烟测使用 `mcp-context`。
+本地 MCP 客户端可在桌面端「项目配置 → 外部 AI 协作」（`#/project-config?tab=collab`，支持 11 家客户端的随包免安装 / 全局命令行双模式）一键复制配置，或在构建 CLI 后使用 `ai-video-workflow mcp-server --project <project-path>`。该 server 只绑定一个项目，通过 stdio 运行，暴露 12 项静态只读 resources（含 `ai-video-workflow://review/annotations`、`ai-video-workflow://review/queue`、`ai-video-workflow://media/status`、`ai-video-workflow://dreamina/status`）、6 条 prompts 和 13 件 tools——12 件只读查询与诊断工具（`get_project_summary`、`get_libtv_status`、`list_shots`、`get_shot_context`、`list_open_annotations`、`run_project_verify`、`analyze_impact`、`check_project_freshness`、`lint_project_prompts`、`get_review_queue_status`、`list_media_status`、`get_dreamina_status`）外加唯一受控写工具 `review_push`（`readOnly: false`，支持 `resolves` 自动核销工单，不编辑步骤源文件）。不要把 `mcp-server` 放进必须退出的验证脚本；烟测使用 `mcp-context`。
 
 MCP adapter 边界见 [MCP Adapter](docs/zh/contributors/mcp-adapter.md)。
 
@@ -134,12 +135,16 @@ LibTV 素材执行适配层只负责素材上传、引用、生成与回传，�
 ## 素材收编与废片清理
 
 ```powershell
-node apps/cli/dist/index.js media ingest --project <项目路径> --target "镜头-001/关键帧-01" --file <下载的文件.png> --dry-run
+node apps/cli/dist/index.js ref ingest <外部文件或目录> --project <项目路径> --platform <来源平台> --note "<备注>"
+node apps/cli/dist/index.js ref list --project <项目路径>
+node apps/cli/dist/index.js media ingest --project <项目路径> --target "镜头-001/关键帧-01" --file <下载的文件.png> --platform <平台> --model <模型> --dry-run
+node apps/cli/dist/index.js media import-batch <目录> --project <项目路径> --category auto --skip-duplicates --dry-run
+node apps/cli/dist/index.js dreamina status --project <项目路径>
 node apps/cli/dist/index.js media prune --project <项目路径> --dry-run
 node apps/cli/dist/index.js media prune --project <项目路径> --yes
 ```
 
-`media ingest` 把手动下载的文件按当前短标题与递增轮次直接归档到对应对象或对称三级镜头目录（`02_世界设定/<类别>/<主对象名>/`、`04_关键帧生成/<场>/<镜头组>/<镜头>/` 或 `05_视频生成/<场>/<镜头组>/<镜头>/`，不再包裹 `_媒体/`），写素材记录与生成批次；来源记为「导入」，审核仍「未审」、选用仍「否」。`media prune` 先看预览、再显式确认，只删「已审不可用」且未选用的本地文件，删后写「已清理（未本地保留）」而保留元数据。生成的 04/05 发片总单各区块末尾带只读媒体预览，Obsidian 素材总览页顶部有「待我审阅 / 新落盘未审」与「改过了需要重看」快捷队列。
+`ref ingest` / `ref list` 通过跨端共享的 `.avw/references.json` 与 SHA-256 去重统一收编外部参考素材与参考文档：图片与视频归入 `assets/library/references/`，参考文档在开启 Step 0 时自动归入 `00_前期研究/_资料库/SRC-xxxx/`（并同步资料索引），未开启 Step 0 时归入 `assets/library/docs/DOC-xxxx/`。`media ingest` 把手动下载的文件按当前短标题与递增轮次直接归档到对应对象或对称三级镜头目录（`02_世界设定/<类别>/<主对象名>/`、`04_关键帧生成/<场>/<镜头组>/<镜头>/` 或 `05_视频生成/<场>/<镜头组>/<镜头>/`，不再包裹 `_媒体/`；`--target reference` 可直收参考库），支持 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 来源留痕参数，写素材记录与生成批次（来源记为「导入」，审核仍「未审」、选用仍「否」）；`media import-batch` 同步支持 `--category style`、来源参数与 `--skip-duplicates`。即梦跨端绑定与参考图上传指纹映射可通过纯本地离线零额度命令 `dreamina status|bind|unbind|lookup-upload|record-upload` 读写 `.avw/dreamina-bindings.json`（严格零凭据禁存）。`media prune` 先看预览、再显式确认，只删「已审不可用」且未选用的本地文件，删后写「已清理（未本地保留）」而保留元数据。生成的 04/05 发片总单各区块末尾带只读媒体预览，Obsidian 素材总览页顶部有「待我审阅 / 新落盘未审」与「改过了需要重看」快捷队列。
 
 ## 粗剪交付（Rough-Cut Delivery）
 
@@ -198,7 +203,7 @@ ai-video-workflow research inbox --project <path>
 
 ## 仓库结构
 
-- `apps/cli`：CLI 实现（`init` / `sync` / `verify` / `doctor` / `impact` / `deviation` / `research` / `content` / `media` / `review` / `roughcut` / `obsidian` / `mcp` / `libtv`）
+- `apps/cli`：CLI 实现（`init` / `sync` / `verify` / `doctor` / `impact` / `deviation` / `research` / `ref` / `content` / `media` / `dreamina` / `review` / `roughcut` / `obsidian` / `mcp` / `libtv`）
 - `apps/desktop`：Electron + React 桌面端导演工作台
 - `packs/official-ai-video`：官方 workflow pack
 - `docs`：双语 VitePress 文档站

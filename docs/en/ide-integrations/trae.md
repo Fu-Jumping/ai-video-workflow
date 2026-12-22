@@ -1,6 +1,6 @@
 # Trae
 
-Trae uses `.trae/skills/` as native skill bundles, `.trae/rules/` as runtime rule entries, `.trae/specs/ai-video-workflow/` as generated workflow specs, and `.trae/documents/ai-video-workflow/` as the readable runtime mirror. It does not default to `.agents/skills`.
+Trae natively uses `.trae/skills/` as skill bundles, `.trae/rules/` as runtime rule entries, `.trae/specs/ai-video-workflow/` as generated workflow specs, and `.trae/documents/ai-video-workflow/` as the readable runtime mirror (Trae itself does not rely on `.agents/skills/`; `sync` also automatically maintains the open-standard `.agents/skills/` mirror and 4 lightweight host pointers for other compatible clients).
 
 `AGENTS.md` is the shared cross-agent entry. Trae-specific guidance belongs in `.trae/rules/`.
 

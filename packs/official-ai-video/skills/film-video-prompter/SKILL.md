@@ -43,7 +43,7 @@ description: 用于把 Step 3 分镜与 Step 4 关键帧/参考素材转成 Seed
 - 单分镜文件只维护属于本段的那一段视频提示词；整镜完整文本由镜头汇总按固定顺序拼装：`视频提示词前段` → `整镜介绍` → `镜头段拼装`（各分镜片段按序）→ `视频提示词后段`，只读结果渲染在 `完整视频提示词预览` 自动区块。
 - 默认平台为 `seedance` 或 `dreamina`，执行模型默认为 `Seedance 2.0`（或 `project.config.yaml` 中 `platforms.video.model` 配置的 `Seedance 2.5`），参考模式为 `全能参考模式`（`dreamina` 支持全能参考 `m2v` 与首尾帧 `first_last_frame`，具体模型与时长以 `dreamina-canvas model ls --type video` 实时结果为准），画幅默认 `16:9`（可由 `aspect_ratio` 配置如 `21:9`）。
 - 语义引用 `@角色三视图`、`@场景图`、`@道具图`、`@风格图`、`@衔接帧` 和关键帧相对路径是事实源；在 `03_分镜与镜头/` 源文件中遇到 V6 双向实体引用 `[@显示名](ref:实体编号)` 时**严禁剥离 `(ref:...)` 稳定编号**（`content assemble` 会在生成 Step 5 总单可复制提示词时自动剥离 `(ref:...)` 包装，输出干净的 `@显示名`）；素材上传顺序由执行设置与画布执行卡记录，固定 `{{Mixed n}}` 与即梦画布占位 `{{node:<id>}}` / `{{res:<id>}}` 不写回事实源（`可复制提示词` 内禁止残留未映射占位）。
-- 非桌面通过 `dreamina-canvas` 执行生视频时（公开参数见当前 IDE 运行镜像的 `indexes/platform-dreamina-canvas.md`，母包源路径 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`）：按 `画布执行卡` 上传顺序将已选参考图与关键帧挂为画布节点后，以 `--ref node:<id>` 与执行期 `{{node:<id>}}` 关联（保留上游连线，跨端由项目级画布绑定承接）；必须先经只读报价（`node quote` 或 `--run` 退出码 `10`）获用户明确同意后再运行；终态下载后经 `ai-video-workflow media ingest --project <项目路径> --target 镜头-NNN --file <文件>` 收编进对称三级目录 `05_视频生成/<场目录>/<镜头组目录>/<镜头目录>/`（无 `_媒体/`）与 `素材记录/`（绝不堆在 `outputs/`；轻量登记进度可用 `media mark-generated`），再刷新总单「媒体预览」并交用户选片回写。
+- 非桌面通过 `dreamina-canvas` 执行生视频时（公开参数见当前 IDE 运行镜像的 `indexes/platform-dreamina-canvas.md`，母包源路径 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`）：先用纯本地零额度命令 `ai-video-workflow dreamina status|lookup-upload`（或只读 MCP `get_dreamina_status`）查共享 `.avw/dreamina-bindings.json`，按 `画布执行卡` 上传顺序将已选参考图与关键帧挂为画布节点（新上传后用 `dreamina record-upload` 登记）后，以 `--ref node:<id>` 与执行期 `{{node:<id>}}` 关联（保留上游连线）；必须先经只读报价（`node quote` 或 `--run` 退出码 `10`）获用户明确同意后再运行；终态下载后经 `ai-video-workflow media ingest --project <项目路径> --target 镜头-NNN --file <文件>`（可附 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 来源留痕；批量导入用 `media import-batch --skip-duplicates`）收编进对称三级目录 `05_视频生成/<场目录>/<镜头组目录>/<镜头目录>/`（无 `_媒体/`）与 `素材记录/`（绝不堆在 `outputs/`；轻量登记进度可用 `media mark-generated`），再刷新总单「媒体预览」并交用户选片回写。
 - 可复制提示词按四段组织：素材与主体绑定、总体生成任务、1-6 个编号镜头段、全局视听风格收束。
 - 每个镜头段按“景别与视角、运镜、主体动作与可见情绪、环境变化、同步声音或台词”编排。
 - 必须继承同镜头全部已选 Step 4 关键帧和有效绑定的语义参考资产（当 `workflow.keyframe_mode` 为 `on_demand` / `skip` 且无独立关键帧时，输入方式写 `多图参考直驱 + 文字提示词（无独立关键帧）`）。
@@ -58,7 +58,7 @@ description: 用于把 Step 3 分镜与 Step 4 关键帧/参考素材转成 Seed
   5. **角色固定口音与同音字映射**：含台词引号 `“...”` 的段必须显式附带角色固定口音提醒词，并使用 Step 2 同音字替换。
   6. **敏感题材安全取景与已知瑕疵透传**：敏感画面采用背打/远景/前景遮挡虚化；素材 `known_defects`（已知瑕疵）与 `自定义负面约束` 自动合并进 `## 负面约束` 与 `## 画布执行卡`。
   7. **尾帧衔接帧专用槽**：同机位叠化衔接帧使用 `05_视频生成/_衔接帧/` 与 `@名称衔接帧`。
-- 收尾交付：正式视频提示词修改完成后运行 `content assemble` 与 `verify`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
+- 收尾交付：正式视频提示词修改完成后运行 `content assemble` 与 `verify`（推审前可调用只读 MCP `lint_project_prompts` / `list_media_status` / `get_dreamina_status` 自查），外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
 
 ## 与总规范的关系 / 规则来源
 

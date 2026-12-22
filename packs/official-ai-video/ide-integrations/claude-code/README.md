@@ -100,11 +100,12 @@ Claude Code 推荐优先转化到项目根下的 `.claude/`。如果团队不使
 ## 8. Adapter Contract
 
 - 读取：`packs/official-ai-video/`、`project.config.yaml` 和项目已启用步骤文件；研究模式包含 Step 0 到 Step 7，剧本模式包含 Step 1 到 Step 7。
-- 写入：`CLAUDE.md` 根入口、`.claude/skills/` 技能入口、`.claude/commands/ai-video-workflow.md` 命令入口和 `.claude/ai-video-workflow/` 完整运行镜像。
+- 写入：`CLAUDE.md` 根入口、`.claude/skills/` 技能入口、`.claude/commands/ai-video-workflow.md` 命令入口和 `.claude/ai-video-workflow/` 完整运行镜像；`sync` 同时自动同步通用开放标准技能层 `.agents/skills/` 与 4 份轻量专属宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`，尊重无托管标记的自定义文件）。
 - 运行镜像包括：`WORKFLOW_OVERVIEW.md`、`workflow/`、`skills/`、`skill-bundles/`、`templates/` 和 `indexes/`。
 - 同步方向：`runtime-mirror`。
-- 事实源：`project-step-files`，而不是 `CLAUDE.md` 或 `.claude/`。
+- 事实源：`project-step-files`，而不是 `CLAUDE.md`、`.claude/`、`.agents/skills/` 或轻量宿主引导指针。
 - 不能写入：源 Step 文件、生成的 Obsidian 投影文件、用户 `.obsidian/` 配置、平台缓存目录或绝对路径链接。
-- 集中推审与返修：外部改稿完成后先跑 `content assemble` 与 `verify`，再运行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送到桌面端集中审核；若导演发起「提修改」，先读 `文档/智能体工作区/待返修批注.md` 修订后重推。
+- 集中推审与返修：外部改稿前后可按需使用只读 MCP 工具（`analyze_impact`、`check_project_freshness`、`lint_project_prompts`、`get_review_queue_status`、`list_media_status`、`get_dreamina_status`、`list_open_annotations`）自查；完成后先跑 `content assemble` 与 `verify`，再运行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（已处理返修工单可附 `--resolves <ANN-xxx>`；或 MCP `review_push`）推送到桌面端集中审核；若导演发起「提修改」，先读 `文档/智能体工作区/待返修批注.md` 修订后重推。
+- 参考收编、素材留痕与即梦共享：外部参考资料用 `ai-video-workflow ref ingest` / `ref list` 收编入库；外部生成图/视频用 `media ingest`（支持来源参数与 `--target reference`）或 `media import-batch --skip-duplicates` 收编；项目级即梦画布绑定与上传指纹映射通过纯本地零额度 `dreamina status|bind|unbind|lookup-upload|record-upload` 跨端共享。
 - 手工锁定保护：桌面端手工锁定的镜头与关键帧发片提示词保存在 `.avw/shot-overrides.json`，外部智能体严禁篡改该文件；修改 `03_分镜与镜头/` 后须留意 CLI/MCP 锁定冲突提示，严禁手改 3 份自动只读总单。
 - 验证：`ai-video-workflow verify --project <path> --ide claude-code`。

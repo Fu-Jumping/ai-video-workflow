@@ -65,9 +65,14 @@ Step 0 技能。负责把真实世界资料整理为可追溯的创作依据和 
 - 图片或视频提示词
 - 生产清单
 
+### 外部参考资料统一收编
+
+- 接收用户提供的外部参考文档、图片或视频时，优先通过 `ai-video-workflow ref ingest <本地文件或目录> --project <path>`（支持 `--title`/`--platform`/`--model`/`--prompt`/`--note`/`--url`/`--tags`；只读查询用 `ai-video-workflow ref list --project <path>`）按 SHA-256 去重复制收编，并与桌面端参考素材库共用 `.avw/references.json`。
+- 启用 Step 0 的项目，外部参考文档自动归入 `00_前期研究/_资料库/SRC-xxxx/` 并同步更新 `00_前期研究/01_资料索引.md`；未启用 Step 0 时归入 `assets/library/docs/DOC-xxxx/`；图片与视频归入 `assets/library/references/`。严禁在正式 `.md` 正文中写入本机绝对路径或盘符。
+
 ### 收尾交付与集中推审
 
-- 正式研究文稿修改完成后，按需运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
+- 正式研究文稿修改完成后，按需运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`（可按需调用只读 MCP 工具 `check_project_freshness`、`get_review_queue_status` 辅助自查），外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
 - 若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重新校验与推送。
 
 ## 与总规范的关系 / 规则来源

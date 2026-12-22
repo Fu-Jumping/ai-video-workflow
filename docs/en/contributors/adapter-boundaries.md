@@ -23,11 +23,11 @@ An adapter maps the same workflow into a platform-specific readable or executabl
 
 Examples:
 
-- Codex, Cursor, Claude Code, and Trae place rules and skills into native runtime locations.
+- Codex, Cursor, Claude Code, and Trae place rules and skills into native runtime locations; `sync` also automatically maintains the open-standard `.agents/skills/` mirror and 4 lightweight host pointers (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`) for Antigravity, Windsurf, Cline, Gemini CLI, VS Code (Copilot), OpenCode, and similar clients.
 - Cherry Studio uses the project working directory and shared docs as context without generating host memory or persona files in v0.6.
 - Obsidian projects the files into a vault view for creation, review, and navigation.
 - LibTV projects Step 4, Step 5, and Step 6 execution information into canvases, nodes, groups, or batch execution flows.
-- MCP exposes the project as resources, prompts, and tools for agents (read-only context plus explicit `review_push` for centralized Desktop review); see [MCP adapter](./mcp-adapter.md) for boundaries.
+- MCP exposes the project as 12 static read-only resources, 6 prompts, and 13 tools (12 read-only query/diagnostics tools plus the sole controlled `review_push` tool for centralized Desktop review), with one-click setup for 11 clients in Desktop; see [MCP adapter](./mcp-adapter.md) for boundaries.
 
 ## What an Adapter Must Not Do
 

@@ -24,6 +24,7 @@ Runtime mirrors are adapter surfaces only:
 - `.cursor/`
 - `.claude/`
 - `.trae/`
+- `.agents/skills/` (open-standard skills mirror) and 4 lightweight managed host pointers (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`; user-authored files without the managed marker are never overwritten)
 - `_views/obsidian/` generated Obsidian view layer
 - `_views/obsidian/04_个人笔记/` user-authored Obsidian notes, preserved by incremental export but not project truth
 - MCP resources and prompts
@@ -52,11 +53,11 @@ Some projects may intentionally version `SOUL.md`, `USER.md`, and `memory/` as a
 
 ## Platform Boundaries
 
-Codex, Cursor, Claude Code, and Trae can receive generated runtime mirrors. Cherry Studio is documented as a working-directory adapter in v0.6 and is not a `sync --ide` target.
+Codex, Cursor, Claude Code, and Trae remain the 4 `SUPPORTED_IDES` targets receiving native runtime mirrors; every `sync` also automatically maintains the open-standard `.agents/skills/` mirror and 4 lightweight host pointers (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`), while Desktop **Project Config → External AI Collaboration** provides one-click MCP setup for 11 external AI clients. Cherry Studio remains documented as a working-directory adapter in v0.6 and is not a `sync --ide` target.
 
-Cherry Studio persona files, global memory, `@cherry/memory`, and `MEMORY_FILE_PATH` are user-owned or host-owned surfaces. The root `.obsidian/` folder is also local UI/config state if a user accidentally opens the project root as a vault. `ai-video-workflow` does not generate or overwrite those host surfaces by default. Project verification skips root `_views/`, root `.obsidian/`, root `SOUL.md`, `USER.md`, case variants, and `memory/` so local host memory and generated view files do not pollute project-level checks.
+Cherry Studio persona files, global memory, `@cherry/memory`, and `MEMORY_FILE_PATH` are user-owned or host-owned surfaces. The root `.obsidian/` folder is also local UI/config state if a user accidentally opens the project root as a vault. `ai-video-workflow` does not generate or overwrite those host surfaces by default. Project verification skips root `_views/`, root `.obsidian/`, root `.agents/`, root `SOUL.md`, `USER.md`, case variants, and `memory/` so local host memory, open-standard skill mirrors, and generated view files do not pollute project-level checks.
 
-`sync` writes a project `.gitignore` block for generated and local surfaces: `_views/`, `.avw/`, `**/_媒体/` (legacy protection), image/video extensions under `02_世界设定/`, `04_关键帧生成/`, and `05_视频生成/`, `.obsidian/`, `.codex/`, `.cursor/`, `.claude/`, `.trae/`, `00_前期研究/_资料库/*/raw/`, `00_前期研究/_inbox/cookies/`, `SOUL.md`, `USER.md`, case variants, and `memory/`. Codex, Cursor, Claude Code, Trae, Cherry Studio, MCP, and Obsidian should all read `AGENTS.md` and `文档/智能体工作区/`, but only Step files (including `03_分镜与镜头/`) are project truth.
+`sync` writes a project `.gitignore` block for generated and local surfaces: `_views/`, `.avw/`, `**/_媒体/` (legacy protection), image/video extensions under `02_世界设定/`, `04_关键帧生成/`, and `05_视频生成/`, `.obsidian/`, `.codex/`, `.cursor/`, `.claude/`, `.trae/`, `.agents/`, `GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, `00_前期研究/_资料库/*/raw/`, `00_前期研究/_inbox/cookies/`, `SOUL.md`, `USER.md`, case variants, and `memory/`. All external AI clients (the 4 native IDEs plus Antigravity, Windsurf, Cline, Gemini CLI, VS Code Copilot, OpenCode, and Cherry Studio), MCP, and Obsidian should read `AGENTS.md` and `文档/智能体工作区/`, but only Step files (including `03_分镜与镜头/`) are project truth.
 
 ## Verification
 

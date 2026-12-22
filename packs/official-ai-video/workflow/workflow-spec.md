@@ -20,7 +20,7 @@
 - 母版源：`packs/official-ai-video/`
 - 运行镜像：目标 AI IDE 的原生目录或原生入口文件
 
-对于各受支持 IDE（Codex / Cursor / Claude Code / Trae），目标创作项目内的原生运行目录（如项目内 `.codex/ai-video-workflow/`、`.codex/skills/` 等）是按固定映射由 `ai-video-workflow sync` 同步的运行镜像（映射关系见仓库 `WORKFLOW_OVERVIEW.md` §2.4；工具仓库根目录本身不存放运行镜像）。
+对于各受支持 IDE（Codex / Cursor / Claude Code / Trae），目标创作项目内的原生运行目录（如项目内 `.codex/ai-video-workflow/`、`.codex/skills/` 等）是按固定映射由 `ai-video-workflow sync` 同步的运行镜像（映射关系见仓库 `WORKFLOW_OVERVIEW.md` §2.4；工具仓库根目录本身不存放运行镜像）。此外，`sync` 还会自动同步通用开放标准技能目录 `.agents/skills/` 以及 4 份轻量专属宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`，带托管标记且绝不覆盖用户无标记自定义文件），以便 Antigravity、Windsurf、Cline、Gemini CLI、VS Code (Copilot)、OpenCode 等客户端共用同一套规则；这些镜像与引导指针均不作为项目事实源。
 修改母包后，相关创作项目应通过 `sync` 保持运行镜像同步，避免长期漂移。
 
 ## 2.1 Skill 的双层来源
@@ -296,7 +296,7 @@ Step 6 可选模板默认包括：
 - 稳定身份由类别、对象编号和用途组成；展示名可以改，改展示名不得改变身份或丢失历史。
 - Step 6 引用素材记录表达执行状态，不得在 Step 6 里另造一套平台状态字段。
 - 不得把平台完成写成"用户已接受"，也不得把自动化通过写成"内容已验收"。
-- 用户在其他平台手动下载的文件，以及经 `dreamina-canvas resource download` 下载的即梦画布生成产物，统一用 `ai-video-workflow media ingest` 收编：按当前短标题与递增轮次／候选号写进对应对象或对称三级镜头目录（不再包裹 `_媒体/`，绝不直接堆在 `outputs/`），来源记为「导入」，平台状态「平台已完成」、下载状态「已下载」，审核仍「未审」、选用仍「否」；已有候选的人工结论一律不改写。使用 `dreamina-canvas` 执行任何生图或生视频前，必须先经过只读报价（`node quote` 或 `--run` 退出码 `10` 拦截）向用户展示预计积分与上限并获明确同意，禁止绕过确认。
+- 用户在其他平台手动下载的文件，以及经 `dreamina-canvas resource download` 下载的即梦画布生成产物，统一用 `ai-video-workflow media ingest`（支持 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 来源留痕参数与 `--target reference` 直收参考库）或 `ai-video-workflow media import-batch`（支持 `--category auto|character|scene|prop|style|transition`、来源参数与 `--skip-duplicates` 按 SHA-256 跳过重复）收编：按当前短标题与递增轮次／候选号写进对应对象或对称三级镜头目录（不再包裹 `_媒体/`，绝不直接堆在 `outputs/`），来源记为「导入」，平台状态「平台已完成」、下载状态「已下载」，审核仍「未审」、选用仍「否」；已有候选的人工结论一律不改写。使用 `dreamina-canvas` 执行任何生图或生视频前，必须先经过只读报价（`node quote` 或 `--run` 退出码 `10` 拦截）向用户展示预计积分与上限并获明确同意，禁止绕过确认；跨端复用项目级即梦画布绑定与参考图上传指纹映射时，统一通过纯本地零额度命令 `ai-video-workflow dreamina status|bind|unbind|lookup-upload|record-upload` 或只读 MCP `get_dreamina_status` 读写 `.avw/dreamina-bindings.json`（严格遵守零凭据禁存红线）。
 - 废弃大文件用 `media prune` 清理：只删除「已审不可用」且未选用、也不是当前选用的本地文件；必须先出 `--dry-run` 预览，真实删除还需确认。删除后候选元数据、提示词记录、远端地址与哈希全部保留，下载状态改写为「已清理（未本地保留）」，不能报成缺文件，也不能丢失历史。
 - 镜头组或短标题改名后，已落盘文件原地不动：候选目录随候选一起冻结，定位时先看冻结目录，再按组编号前缀回退到旧目录；新文件写入当前推导目录，轮次继续递增而不重排。
 - Obsidian `05_素材审阅/` 总览页的「待我审阅 / 新落盘未审」与「改过了需要重看」只是素材记录的只读快捷入口，不改四态定义，也不新增第五种状态。
@@ -447,16 +447,16 @@ Step 2 采用一实体一目录与顶层自动只读总表；Step 3 合入 `03_�
 当外部 AI 智能体直接修改正式步骤文件（`00_前期研究/`、`01_概念策划/`、`02_世界设定/`、`03_分镜与镜头/`、`04_关键帧生成/`、`05_视频生成/`、`06_执行计划/`、`07_发布物料/`）时，按以下固定闭环与桌面端集中审核（`#/review`）配合：
 
 1. **确认基线（改稿前）**：新建项目在初始化时已自动建立 `.avw/review-baseline/`；若接手尚无审核基线的历史老项目，必须在**改稿之前**先执行 `ai-video-workflow review baseline-init --project <path>`（严禁在改稿完成后再初始化基线，否则首轮改动将被视为原稿而漏审）。
-2. **重拼与校验**：完成正式文件修改后，先运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`。
+2. **重拼、只读自查与校验**：完成正式文件修改后，先运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`；在改稿前、改稿后与推审前，推荐按需调用 MCP 只读工具做精准自查——`analyze_impact`（改上游前查波及面）、`check_project_freshness`（查上下游文档是否过期）、`lint_project_prompts`（查 Step 3/4/5 提示词质量红线）、`get_review_queue_status`（查待审批次与未推送改动，对应静态资源 `review/queue`）、`list_media_status`（查镜头素材、参考库与 Step 2 设定图齐备度，对应静态资源 `media/status`）与 `get_dreamina_status`（只读查看即梦画布绑定与参考图指纹映射，对应静态资源 `dreamina/status`）。
 3. **推送审阅批次**：运行 `ai-video-workflow review push --project <path> --title "<简短标题>" --summary "<改动意图摘要>"`（如本次同时解决了返修工单，附带 `--resolves ANN-001`；或通过 MCP 调用 `review_push` 工具并传入可选 `resolves`），自动附带 `verify`、`prompt-linter` 与 `doctor --freshness` 结果写入 `.avw/review-queue/` 并自动核销对应工单。
 4. **导演审阅与返修**：导演在桌面端 `#/review` 中查看字段级红绿差异与右栏双视角（改后现稿 / 改前原稿）对照，并选择「保留」（整份或按字段局部保留并推进 `.avw/review-baseline/`）、「撤销」（回退至基线并在涉及内容树或 04/05 时自动重拼；整批撤销会自动重开关联工单），或「提修改」（写入结构化工单 `.avw/review-annotations.json` 并受管投影至 `文档/智能体工作区/待返修批注.md`，同步生成返修指令）。
 5. **返修回推**：外部智能体通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 或 `文档/智能体工作区/待返修批注.md` 读取待办返修工单；完成修订后重新运行 `content assemble` + `verify`，并在再次执行 `review push --resolves <ANN-xxx>` / MCP `review_push({ resolves })` 时声明已解决的工单号。
-6. **外部资料复制入库（搬家防泄露）**：凡被剧本、设定或分镜正式采纳的外部资料须复制到项目对应目录（图片进参考素材库 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。
+6. **外部资料统一收编入库（搬家防泄露）**：凡被剧本、设定或分镜正式采纳的外部参考图片、视频或文档，统一通过 `ai-video-workflow ref ingest <本地文件或目录> --project <path>`（或 `media ingest --target reference`、桌面参考素材库导入）按 SHA-256 去重复制进项目并登记至跨端共享的 `.avw/references.json`（只读查询可用 `ai-video-workflow ref list --project <path>`）：图片与视频归入 `assets/library/references/`（正式步骤产物仍用 `media ingest` 入对称媒体目录），参考文档在开启 Step 0 时自动归入 `00_前期研究/_资料库/SRC-xxxx/` 并刷新资料索引，未开启 Step 0 时归入 `assets/library/docs/DOC-xxxx/`；严禁在正式 `.md` 正文中写入本机绝对路径或盘符。
 
 ## 10. 维护规则
 
 - `packs/official-ai-video/` 是当前官方 pack 源
-- 创作项目中的 IDE 运行目录（如 `.codex/ai-video-workflow/`、`.codex/skills/`，以及 `.cursor/`、`.claude/`、`.trae/` 对应目录）是通过 `ai-video-workflow sync --project <path> --ide <id>` 从母包同步生成的运行镜像（工具仓库根目录不额外维护运行镜像）
+- 创作项目中的 IDE 运行目录（如 `.codex/ai-video-workflow/`、`.codex/skills/`，以及 `.cursor/`、`.claude/`、`.trae/` 对应目录）、开放标准技能目录 `.agents/skills/` 与 4 份轻量宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`）均通过 `ai-video-workflow sync --project <path> --ide <id>` 从母包同步生成（工具仓库根目录不额外维护运行镜像；轻量引导遇到无托管标记的用户自定义文件绝不覆盖）
 - 任一规则、模板、索引、生成模型口径、skill 打包接口或质量门槛改动后，相关项目应运行 `sync` 同步镜像
 - 母包中不得写死项目专属编号、场景名或阶段性统计数字
 - 文档之间的跳转、链接和相互引用必须使用相对路径

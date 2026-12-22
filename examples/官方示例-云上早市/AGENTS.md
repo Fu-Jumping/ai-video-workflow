@@ -14,7 +14,7 @@
 ## 事实源与模式
 
 - `project-step-files` 表示当前项目已启用步骤的 Markdown 文件是创作事实源。
-- `.codex/`、`.cursor/`、`.claude/` 和 `.trae/` 是运行镜像表面。
+- `.agents/skills/` 是通用开放标准技能目录，`.codex/`、`.cursor/`、`.claude/` 和 `.trae/` 是运行镜像表面，均不作为项目事实源。
 - `_views/obsidian/` 是生成的 Obsidian vault 观看层；Obsidian vault 文件、MCP 资源、平台缓存和平台记忆都不是项目事实源。
 - Cherry Studio 可能创建 `SOUL.md`、`USER.md` 和 `memory/`；保持兼容，但默认不要把它们当作项目事实源。
 - 若 `project.config.yaml` 设置 `workflow.profile: agile`（敏捷模式），可使用 `01_概念策划/01_自由抽卡沙盒.md` 并列对比草稿，放宽 Step 0 下游 `SRC-xxxx` 强制溯源，并按需启用修改提案。

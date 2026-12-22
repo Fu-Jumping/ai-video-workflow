@@ -980,6 +980,31 @@
      - MCP 服务严格保持现有 9 项静态资源、6 条 Prompt 与 7 件工具零新增。
      - 面向创作者的「外部资料一键复制入库」桌面交互留待后续方向 4 统一设计落地。
 
+### D67 方向 4 多宿主开放标准生态、只读 MCP 扩展、外部资料收编入库与即梦跨端共享 `[用户已确认]` 2026-12-22
+
+- **授权依据**：用户于 2026-12-22 完成方向 4 全部 5 项决策拍板（决策序列 **`12111`**），批准方向 4 全量四块在独立工作树分切片落地，正式解封 `D66` 中“只读 MCP 工具与静态资源零新增”及“外部资料一键复制入库留待方向 4”的过渡限制，并同步登记至 [03-step-contracts.md](./03-step-contracts.md) §7。
+- **一、5 项已拍板业务口径（`12111`）**：
+  1. **第 1 题 = 1（批准方向 4 全量四块并登记 `D67`，解封 `D66` 只读 MCP 零新增限制）**：
+     - 允许只读 MCP 服务按需扩展 6 项只读诊断/查询工具与 3 项静态只读资源：工具总数由 7 件扩至 **13 件**（12 只读 + 1 受控写工具 `review_push`），静态资源由 9 项扩至 **12 项**，Prompt 严格维持 **6 条**不变。
+     - 新增 6 项只读工具（`readOnly: true`）：`analyze_impact`、`check_project_freshness`、`lint_project_prompts`、`get_review_queue_status`、`list_media_status`、`get_dreamina_status`；新增 3 项静态只读资源：`ai-video-workflow://review/queue`、`ai-video-workflow://media/status`、`ai-video-workflow://dreamina/status`。
+  2. **第 2 题 = 2（保持 `SUPPORTED_IDES` 4 项不变 + 开放标准技能镜像 + 4 份轻量宿主指针 + 桌面端 11 家 MCP 配置）**：
+     - `SUPPORTED_IDES` 枚举保持 `codex` / `cursor` / `claude-code` / `trae` 4 项不变，不破坏既有 IDE 契约与测试。
+     - `ai-video-workflow sync`（及桌面多宿主同步）在同步原生运行镜像的同时，自动同步开放标准技能目录 **`.agents/skills/`**（完整镜像官方 9 套技能包）与 4 份轻量专属宿主引导指针：**`GEMINI.md`**、**`.windsurfrules`**、**`.clinerules`**、**`.github/copilot-instructions.md`**（带托管标记 `<!-- ai-video-workflow:managed-host-pointer -->`，若用户已有不含托管标记的自定义文件绝不覆盖），并在项目 `.gitignore` 保护块与桌面文档列表过滤中同步纳入；全部同步表面均不作为项目事实源。
+     - 桌面端「外部 AI 协作」一键 MCP 配置由 5 家扩展至 **11 家客户端**（Cursor、Claude Code、Codex、Trae、Antigravity、Windsurf、Cline、Gemini CLI、VS Code (Copilot)、OpenCode、Cherry Studio），均按各客户端官方格式输出随包免安装 / 全局命令行双模式配置。
+  3. **第 3 题 = 1（桌面端 11 家客户端单行清爽布局）**：
+     - 桌面端「项目配置 → 外部 AI 协作」采用「**5 枚高频快捷芯片（Cursor / Claude Code / Codex / Trae / Antigravity）+ 同行 6 家『更多客户端』下拉（Windsurf / Cline / Gemini CLI / VS Code (Copilot) / OpenCode / Cherry Studio）**」的单行清爽布局，不堆砌双排大卡片或破坏现有页签信息密度。
+  4. **第 4 题 = 1（统一跨端参考库收编与双分流归档）**：
+     - 新增共享模块 `apps/cli/src/lib/references-library.ts` 与 CLI 命令 `ai-video-workflow ref ingest <source>` / `ref list`，并与桌面端参考素材库（开放 `allowVideo`、新增参考文档导入区与结构化来源元数据编辑弹窗，保持原 5 页签与 3 按钮布局红线）共享同一份 **`.avw/references.json`**（向后兼容桌面 `version: 1` / `schemaVersion: 1`）。
+     - 自动按类型与项目配置分流收编（均执行 SHA-256 内容去重与软链越界守卫）：图片与视频复制入 `assets/library/references/`；参考文档在**开启 Step 0** 时归入 `00_前期研究/_资料库/SRC-xxxx/`（并同步更新 `00_前期研究/01_资料索引.md`），**未开启 Step 0** 时归入 `assets/library/docs/DOC-xxxx/`；两者同步登记入 `.avw/references.json`；`verify.ts` 豁免收编原件目录，桌面 `project-documents.ts` 跳过 `assets/` 防正文列表污染。
+  5. **第 5 题 = 1（外部素材来源留痕、即梦跨端绑定共享与实时监听补盲）**：
+     - CLI `media ingest` 扩展来源留痕参数（`--platform`、`--model`、`--prompt`、`--note`、`--source-url`）与 `--target reference`（直收参考库），`media import-batch` 扩展 `--platform`、`--model`、`--note`、`--skip-duplicates` 与 `--category style`；桌面端暗房选片与素材库补齐 `"style"` 分类、折叠来源输入及候选来源徽章展示（零额外热路径磁盘读，1000 候选性能零回归）。
+     - 下沉共享 `apps/cli/src/lib/dreamina-bindings.ts`（桌面端复用同一 schema、D61 安全守卫与跨进程 Level 1 写锁），新增 5 项纯本地零额度 CLI 命令：`dreamina status`、`dreamina bind`、`dreamina unbind`、`dreamina lookup-upload`、`dreamina record-upload`；配合 MCP 只读工具 `get_dreamina_status` 与静态资源 `ai-video-workflow://dreamina/status`，实现桌面端与外部 AI 共用同一份项目级 `.avw/dreamina-bindings.json` 画布绑定与参考图去重映射。
+     - `apps/desktop/src/service/project/project-watcher.ts` 补齐对 `.avw/references.json`、`assets/library/` 与 `.avw/dreamina-bindings.json` 的只读监听并安全静默刷新前端视图。
+- **二、不可逾越的既有红线**：
+  - **Electron Preload 9 键零新增**：维持 `D65` 既有 9 键暴露面，不新增任何 IPC 通道或渲染层外呼能力。
+  - **MCP 边界与安全铁律**：Prompt 严格保持 6 条不变；除 `review_push` 外全部 12 项工具均为 `readOnly: true` 且严格零写盘（含读取损坏的 `.avw/references.json`、`.avw/dreamina-bindings.json` 或审阅基线时绝不生成 `.bak` 备份、绝不新建 `.avw/`）；启动零扫盘（D1）、坏配置容错（D4）、全量输出执行路径脱敏与外链敏感查询参数剥离（D5）。
+  - **即梦零凭据禁存与零额度红线（延续 D61）**：`.avw/dreamina-bindings.json` 与全部 CLI/MCP 接口严禁保存或透传 OAuth 凭据、token、cookie、signed URL 或 `creditToken`；`dreamina` 本地命令与 MCP 查询严格纯本地离线零联网、零生成额度消耗。
+
 ## 3. 缺口登记规则 `[通用规则]`
 
 发现"规则与实际代码/文档不一致"时：在本文件追加 Q 编号条目（现象 + 证据路径 + 影响），并在对话中报告；**不擅自修改业务行为**；修复需用户确认后按 [05-task-routing.md](./05-task-routing.md) 对应路由执行。

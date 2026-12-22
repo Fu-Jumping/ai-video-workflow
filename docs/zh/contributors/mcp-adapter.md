@@ -40,19 +40,18 @@ Resources 应该暴露稳定的、项目相对的上下文。建议资源包括�
 - `ai-video-workflow://project/config`
 - `ai-video-workflow://libtv/status`
 - `ai-video-workflow://review/annotations`（直读 `.avw/review-annotations.json` 返回结构化待返修工单，零全量扫盘）
+- `ai-video-workflow://review/queue`（严格零写盘返回待审批次、已审分页摘要、归档数与未推送改动摘要）
+- `ai-video-workflow://media/status`（严格零写盘汇总镜头关键帧/视频/衔接帧、跨端 `.avw/references.json` 参考库与 Step 2 实体设定图齐备度，外链查询参数已剥离）
+- `ai-video-workflow://dreamina/status`（严格零写盘离线读取 `.avw/dreamina-bindings.json` 画布绑定与参考图上传指纹映射，零凭据）
 - `ai-video-workflow://pack/official-ai-video/overview`
-- `ai-video-workflow://workflow/step/0`
-- `ai-video-workflow://workflow/step/1`
-- `ai-video-workflow://workflow/step/2`
-- `ai-video-workflow://workflow/step/3`
-- `ai-video-workflow://workflow/step/4`
-- `ai-video-workflow://workflow/step/5`
-- `ai-video-workflow://workflow/step/6`
-- `ai-video-workflow://workflow/step/7`
+- `ai-video-workflow://workflow/steps`
+- `ai-video-workflow://workflow/step/{step}`（动态资源模板，覆盖 `0`–`7`）
 - `ai-video-workflow://shots/index`
-- `ai-video-workflow://shots/{shotId}`
+- `ai-video-workflow://shots/{shotId}`（动态资源模板）
 - `ai-video-workflow://handoff/project`
 - `ai-video-workflow://verification/commands`
+
+> 当前共暴露 **12 项静态只读资源** 与 3 套动态资源模板（`workflow/step/{step}`、`workflow/step/{step}/{directory}`、`shots/{shotId}`）。
 
 Resource 正文应使用项目相对路径。不要暴露盘符路径、`file://` 链接、IDE URI 或机器本地绝对路径。
 
@@ -88,16 +87,22 @@ Prompt 文案必须告诉智能体：
 
 ## Tools
 
-只读查询与诊断 tools：
+只读查询与诊断 tools（共 12 件，全部 `readOnly: true`、严格零写盘、输出全量路径脱敏与外链敏感参数剥离）：
 
-- `get_project_summary`：返回与 `ai-video-workflow://project/summary` 同构的轻量项目摘要（含 `workflow`、`shotCount`、`lockedShotCount`、`libtvSummary`、`steps`、`verificationCommands`、`editBoundaries`、`viewLayers`，不再倾倒全量 `shots[]` 与 `libtv` 明细数组）。
+- `get_project_summary`：返回与 `ai-video-workflow://project/summary` 同构的轻量项目摘要（含 `workflow`、`shotCount`、`lockedShotCount`、`libtvSummary`、`steps`、`verificationCommands`、`editBoundaries`、`viewLayers`、`mcpCapabilities`，不再倾倒全量 `shots[]` 与 `libtv` 明细数组）。
 - `get_libtv_status`：直接读取 `.libtv/state.json` 并执行路径脱敏，不触发全盘分镜扫描。
 - `list_shots`：返回统一分页信封 `{ total, offset, limit, hasMore, items }`，支持可选参数 `sceneId`、`groupId`、`query`、`hasOverrides`、`offset`（默认 `0`）、`limit`（默认 `50`，上限 `200`）与 `detail`（`"summary"` 默认精简视图或 `"full"` 完整视图）。
 - `get_shot_context`：按 `shotId` 返回单镜完整只读上下文（含 `sceneId`、`storyboards`、`effectiveKeyframeSkipped` 与 `.avw/shot-overrides.json` 轻量锁定摘要，不含大段 `manualPrompt` 正文）。
 - `list_open_annotations`：直读 `.avw/review-annotations.json` 返回结构化返修工单（支持可选 `includeResolved?: boolean`，默认仅列 `open` 未解决工单），不触发全盘分镜扫描并对输出执行路径脱敏。
 - `run_project_verify`：调用现有 verifier 并返回经路径脱敏的校验结果；支持可选参数 `step`（`0..7`）、`strict` 与 `includeAdvice`（开启后附带 `doctor` 分组与修复建议）。它不能修复文件、同步 runtime mirror、导出 Obsidian vault，也不能触发生成平台。
+- `analyze_impact`：按 `keyword`（关键词，如角色/场景/道具/意象）或 `imageNode`（LibTV 图片节点 ID，二选一）只读追踪下游受影响文件与镜头，零写盘。
+- `check_project_freshness`：检查 Step 1/2/3 与 Obsidian 视图之间的上下游文档时效（可选 `thresholdSeconds`，默认 `2`），无需读取 `project.config.yaml` 或扫描整棵内容树。
+- `lint_project_prompts`：对 Step 3/4/5 执行只读提示词质量红线检查（可选 `step: 3 | 4 | 5`），附带按规则聚合计数与修改建议；`project.config.yaml` 损坏时仍可安全回退诊断。
+- `get_review_queue_status`：只读查询审阅基线状态、待审批次、已审分页（`resolvedLimit` 1–200 默认 20、`resolvedOffset` 默认 0）、归档计数与未推送正式文件改动；可选 `includeChecks`（默认 `false`）与 `includeDiffs`（默认 `false`，开启返回脱敏前后差异），损坏基线时显式报告且严格零写盘。
+- `list_media_status`：汇总镜头关键帧、镜头视频、设定图与衔接帧记录、跨端参考库 `.avw/references.json`（可选 `includeReferences`，默认 `true`）及 Step 2 实体设定图齐备度（可选 `includeSettings`，默认 `true`）；损坏 `.avw/references.json` 显式诊断且不写 `.bak`，外链敏感查询参数自动剥离。
+- `get_dreamina_status`：纯本地离线只读查询 `.avw/dreamina-bindings.json` 中的即梦画布绑定与参考图 SHA-256 上传指纹映射，零写盘、不建 `.avw/`、不写 `.bak`、零凭据。
 
-集中审核推送 tool（`readOnly: false`）：
+集中审核推送 tool（共 1 件，`readOnly: false`；总计 **13 件工具**）：
 
 - `review_push`：在外部智能体通过普通 workspace 工具完成正式步骤文件改稿，并运行 `content assemble` 与 `verify` 之后，将相对 `.avw/review-baseline/` 的变更摘要与校验结果写入 `.avw/review-queue/<batch-id>.json`（等价于 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`）；支持可选参数 `resolves?: string[]`（等价于 `--resolves <ANN-xxx>`），在推审时自动将对应待返修工单核销为 `resolved` 并重投影 `文档/智能体工作区/待返修批注.md`。
   - 新建项目已自动初始化 `.avw/review-baseline/`；若接手尚无基线的老项目，须在**改稿前**先确认或初始化基线（`review baseline-init`），严禁改稿后再建基线。若无基线时直接调用 `review_push`，工具会自动建立初始基线并返回明确告警，提示本次未包含前置改稿差异。
@@ -121,7 +126,8 @@ MCP adapter 不能写入：
 - `.cursor/`
 - `.claude/`
 - `.trae/`
-- LibTV 执行状态
+- `.agents/` 与 4 份轻量宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`）
+- LibTV 执行状态、`.avw/references.json`、`.avw/dreamina-bindings.json`（只读工具严格零写盘，损坏文件绝不自动写 `.bak`）
 - 本地绝对链接
 
 任何未来写入工具都需要单独实施计划、显式 opt-in、源文件边界、冲突处理和测试。
@@ -149,7 +155,7 @@ ai-video-workflow mcp-server --project <path>
 
 ### 桌面端一键复制配置（推荐）
 
-在桌面端打开创作项目后，进入「项目配置 → 外部 AI 协作」页签（`#/project-config?tab=collab`），可为 **Cursor、Claude Code、Codex、Trae、Cherry Studio** 5 类客户端直接一键复制 MCP 配置，并支持两种启动模式切换：
+在桌面端打开创作项目后，进入「项目配置 → 外部 AI 协作」页签（`#/project-config?tab=collab`），可为 **11 家客户端**（单行清爽布局：5 枚高频快捷芯片 **Cursor、Claude Code、Codex、Trae、Antigravity** + 同行 6 家「更多客户端」下拉 **Windsurf、Cline、Gemini CLI、VS Code (Copilot)、OpenCode、Cherry Studio**）按各客户端官方格式一键复制 MCP 配置，并支持两种启动模式切换：
 
 - **随包免安装模式**：复用桌面端内置运行环境与随包解包的 `out/main/mcp-entry.mjs`（通过 `ELECTRON_RUN_AS_NODE=1` 拉起 stdio MCP），无需额外全局安装 `ai-video-workflow` CLI；
 - **全局命令行模式**：指向已安装的 `ai-video-workflow mcp-server --project <project-path>`。
@@ -184,7 +190,7 @@ server 只绑定一个项目路径。每个项目单独启动一个 server。
 
 ## 排障
 
-`mcp-server` 支持启动容错：即使 `project.config.yaml` 受损或部分步骤目录缺失，服务仍会完成 MCP 握手并暴露 9 个静态资源描述、6 个 Prompt 与 7 个 Tool（动态资源模板在配置修复前安全返回空列表），方便智能体直接调用 `run_project_verify`（可开启 `includeAdvice: true`）拿到精确原因并协助修复。
+`mcp-server` 支持启动零扫盘与坏配置容错：即使 `project.config.yaml` 受损或部分步骤目录缺失，服务仍会完成 MCP 握手并暴露 **12 个静态资源描述、6 个 Prompt 与 13 个 Tool**（动态资源模板在配置修复前安全返回空列表），方便智能体直接调用 `run_project_verify`（可开启 `includeAdvice: true`）、`lint_project_prompts`、`check_project_freshness` 等只读工具拿到精确原因并协助修复；遇到损坏的 `.avw/references.json`、`.avw/dreamina-bindings.json` 或审阅基线时，所有只读工具均如实返回结构化错误并严格保持零写盘（不建 `.avw/`、不生成 `.bak`）。
 
 如果客户端没有显示 resources、prompts 或 tools：
 

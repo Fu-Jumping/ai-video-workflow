@@ -13,6 +13,7 @@ pnpm audit:public-release:strict
 ```
 
 - 敏捷直出视频与关键帧灵活性（D63）：桌面「新建作品」默认预选 `workflowProfile: "standard"` 与 `keyframeMode: "on_demand"`；CLI 可通过 `--profile agile --keyframe-mode on_demand|skip` 初始化。中途切换模式只调整校验与展示，不删除已有提示词或媒体。
+- 外部 AI 协作与跨端参考库（D67）：桌面「项目配置 → 外部 AI 协作」（`#/project-config?tab=collab`）支持 **11 家外部 AI 客户端**（5 枚高频快捷芯片 + 同行 6 家「更多客户端」下拉）一键复制 MCP 配置（随包免安装 / 全局命令行双模式，提供 12 项静态只读资源、6 条 Prompt 与 13 件工具），并与 CLI 共享参考文档导入、暗房/素材库 `style` 分类与来源留痕、以及 `.avw/dreamina-bindings.json` 即梦绑定。
 
 手动流程仍保留给熟练用户和脚本化场景：
 
@@ -44,14 +45,17 @@ node apps/cli/dist/index.js init --name my-ai-video-project --ide codex --image 
 node apps/cli/dist/index.js init --name my-script-project --ide codex --image openai --video runway --start-from script
 ```
 
-Step 0 资料归档命令：
+Step 0 资料归档与跨端参考素材收编命令：
 
 ```powershell
 ai-video-workflow research ingest --project <project-path> --source <url-or-file> --platform auto --with-comments --comment-limit 10
 ai-video-workflow research inbox --project <project-path>
+ai-video-workflow ref ingest <local-file-or-dir> --project <project-path> --platform <name> --note "<note>"
+ai-video-workflow ref list --project <project-path>
+ai-video-workflow dreamina status --project <project-path>
 ```
 
-`research ingest` 生成可追溯的 `SRC-xxxx` 来源卡。CLI 不保存 cookie、token、浏览器 profile 或完整评论原始包；这些本地原始材料默认被 `.gitignore` 排除。
+`research ingest` 生成可追溯的 `SRC-xxxx` 来源卡；`ref ingest` / `ref list` 统一跨端收编图片/视频（归入 `assets/library/references/`）与参考文档（开启 Step 0 归入 `00_前期研究/_资料库/SRC-xxxx/`，未开启归入 `assets/library/docs/DOC-xxxx/`）并同步登记至 `.avw/references.json`；`dreamina status|bind|unbind|lookup-upload|record-upload` 纯本地离线读写 `.avw/dreamina-bindings.json`（零额度、零凭据）。CLI 不保存 cookie、token、浏览器 profile 或完整评论原始包；这些本地原始材料默认被 `.gitignore` 排除。
 
 ## 导出 Obsidian vault 投影
 

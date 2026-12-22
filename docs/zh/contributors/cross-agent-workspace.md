@@ -24,6 +24,7 @@
 - `.cursor/`
 - `.claude/`
 - `.trae/`
+- `.agents/skills/`（通用开放标准技能镜像）与 4 份轻量专属宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`；带托管标记，尊重用户无标记自定义文件绝不覆盖）
 - `_views/obsidian/` 生成 Obsidian 观看层
 - `_views/obsidian/04_个人笔记/` 用户手写 Obsidian 笔记，增量导出会保留，但不是项目事实源
 - MCP resources 和 prompts
@@ -52,11 +53,11 @@
 
 ## 平台边界
 
-Codex、Cursor、Claude Code 和 Trae 可以接收生成的 runtime mirror。Cherry Studio 在 v0.6 中只作为工作目录型 adapter 写入文档与 contract，不作为 `sync --ide` 目标。
+Codex、Cursor、Claude Code 和 Trae 作为 4 项 `SUPPORTED_IDES` 接收原生 runtime mirror；同时每次 `sync` 还会自动同步通用开放标准技能目录 `.agents/skills/` 与 4 份轻量引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`），并在桌面端「项目配置 → 外部 AI 协作」提供 11 家外部 AI 客户端一键 MCP 配置。Cherry Studio 在 v0.6 中继续作为工作目录型 adapter 写入文档与 contract，不作为 `sync --ide` 目标。
 
-Cherry Studio persona 文件、全局记忆、`@cherry/memory` 和 `MEMORY_FILE_PATH` 都属于用户或宿主平台表面。如果用户误把项目根目录作为 Obsidian vault 打开，根 `.obsidian/` 也属于本地 UI/config 状态。`ai-video-workflow` 默认不生成也不覆盖这些宿主表面。项目校验会跳过根 `_views/`、根 `.obsidian/`、根 `SOUL.md`、`USER.md`、大小写变体和 `memory/`，避免平台记忆和生成观看层污染项目级校验。
+Cherry Studio persona 文件、全局记忆、`@cherry/memory` 和 `MEMORY_FILE_PATH` 都属于用户或宿主平台表面。如果用户误把项目根目录作为 Obsidian vault 打开，根 `.obsidian/` 也属于本地 UI/config 状态。`ai-video-workflow` 默认不生成也不覆盖这些宿主表面。项目校验会跳过根 `_views/`、根 `.obsidian/`、根 `.agents/`、根 `SOUL.md`、`USER.md`、大小写变体和 `memory/`，避免平台记忆、开放技能镜像和生成观看层污染项目级校验。
 
-`sync` 会写入项目 `.gitignore` 保护块，覆盖 `_views/`、`.avw/`、`**/_媒体/`（旧数据保护）、`02_世界设定/` 与 `04_关键帧生成/` 与 `05_视频生成/` 下的图片/视频后缀、`.obsidian/`、`.codex/`、`.cursor/`、`.claude/`、`.trae/`、`00_前期研究/_资料库/*/raw/`、`00_前期研究/_inbox/cookies/`、`SOUL.md`、`USER.md`、大小写变体和 `memory/`。Codex、Cursor、Claude Code、Trae、Cherry Studio、MCP 和 Obsidian 都应读取 `AGENTS.md` 与 `文档/智能体工作区/`，但只有 Step 文件（含 `03_分镜与镜头/`）是项目事实源。
+`sync` 会写入项目 `.gitignore` 保护块，覆盖 `_views/`、`.avw/`、`**/_媒体/`（旧数据保护）、`02_世界设定/` 与 `04_关键帧生成/` 与 `05_视频生成/` 下的图片/视频后缀、`.obsidian/`、`.codex/`、`.cursor/`、`.claude/`、`.trae/`、`.agents/`、`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`、`00_前期研究/_资料库/*/raw/`、`00_前期研究/_inbox/cookies/`、`SOUL.md`、`USER.md`、大小写变体和 `memory/`。所有外部 AI 客户端（含 4 家原生 IDE、Antigravity / Windsurf / Cline / Gemini CLI / VS Code Copilot / OpenCode / Cherry Studio）、MCP 和 Obsidian 都应读取 `AGENTS.md` 与 `文档/智能体工作区/`，但只有 Step 文件（含 `03_分镜与镜头/`）是项目事实源。
 
 ## 验证
 

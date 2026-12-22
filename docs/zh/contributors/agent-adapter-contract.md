@@ -125,6 +125,13 @@ adapter 不能：
 - 方向：`runtime-mirror`。
 - 验证：adapter 专属同步加项目验证。
 
+### 开放标准技能与轻量宿主引导（Antigravity / Windsurf / Cline / Gemini CLI / VS Code Copilot / OpenCode）
+
+- 读取：`AGENTS.md`、`文档/智能体工作区/` 与项目 Step 文件。
+- 写入：`sync` 随 4 家原生镜像一并自动同步 `.agents/skills/` 与 4 份带托管标记的轻量引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`），不覆盖用户无托管标记的自定义文件，且不扩展 `SUPPORTED_IDES`。
+- 方向：`runtime-mirror`（仅作为共享引导与开放技能入口，不是项目事实源）。
+- 验证：通过现有 IDE 目标运行 `ai-video-workflow verify --project <path> --ide <id>`，并在桌面端「项目配置 → 外部 AI 协作」获取 11 家客户端一键 MCP 配置。
+
 ### Cherry Studio
 
 - 读取：通过配置的工作目录读取共享项目入口和 Step 文件。
@@ -142,8 +149,8 @@ adapter 不能：
 
 ### MCP
 
-- 读取：项目 Step 文件和 pack metadata。
-- 写入：不编辑步骤源文件；暴露只读 resources / prompts / tools 与受控 `review_push` 工具（仅写入 `.avw/review-queue/`）。
+- 读取：项目 Step 文件、pack metadata、审阅队列/批注、素材/参考库与即梦本地绑定（只读查询严格零写盘）。
+- 写入：不编辑步骤源文件；暴露 12 项静态只读 resources、6 条 prompts、12 件只读 tools 与唯一受控 `review_push` 工具（仅写入 `.avw/review-queue/`）。
 - 方向：步骤源文件保持 `read-only-context`（外部改稿经 `review_push` 推审）。
 - 验证：server contract 测试和项目验证。
 

@@ -1,6 +1,6 @@
 # Trae
 
-Trae 使用 `.trae/skills/` 作为原生技能包，使用 `.trae/rules/` 作为运行规则入口，使用 `.trae/specs/ai-video-workflow/` 作为生成的工作流规范，使用 `.trae/documents/ai-video-workflow/` 作为可读运行镜像。默认不使用 `.agents/skills`。
+Trae 原生使用 `.trae/skills/` 作为技能包，使用 `.trae/rules/` 作为运行规则入口，使用 `.trae/specs/ai-video-workflow/` 作为生成的工作流规范，使用 `.trae/documents/ai-video-workflow/` 作为可读运行镜像（Trae 自身不依赖 `.agents/skills/`；`sync` 同时会为项目自动同步开放标准 `.agents/skills/` 与 4 份轻量宿主引导供其他客户端使用）。
 
 `AGENTS.md` 是跨智能体共享入口。Trae 专属说明应放在 `.trae/rules/`。
 

@@ -75,10 +75,10 @@
 
 当 `platforms.video.default: dreamina` 且在非桌面模式下配合 `dreamina-canvas` 执行 Step 5 时（公开参数见 `workflow/indexes/platform-dreamina-canvas.md`）：
 
-1. 按 `画布执行卡` / `素材上传顺序` 核对已选 Step 2 参考图、Step 4 关键帧与 `05_视频生成/_衔接帧/` 文件，经 `resource upload` + 挂为画布图片节点（已绑定节点按项目级画布绑定复用）。
+1. 先通过纯本地零额度命令 `ai-video-workflow dreamina status|lookup-upload`（或只读 MCP `get_dreamina_status`）查共享 `.avw/dreamina-bindings.json`，再按 `画布执行卡` / `素材上传顺序` 核对已选 Step 2 参考图、Step 4 关键帧与 `05_视频生成/_衔接帧/` 文件，经 `resource upload` + 挂为画布图片节点（命中指纹映射直接复用，新上传后用 `dreamina record-upload` 登记）。
 2. 调用 `node create video`：全能参考传 `--mode m2v`，首尾帧衔接传 `--mode first_last_frame`（按序传首帧、尾帧 1-2 个 `--ref`）；按上传顺序重复传 `--ref node:<id>`，在执行期 `--prompt` 中把 `@...` 替换为 `{{node:<id>}}`（优先用节点 ID 保留上游连线，不写回 Step 5 总单），画幅/时长/分辨率通过 `--ratio` / `--duration` / `--resolution` 传递。
 3. 提交前必须经过只读报价（`node quote` 或 `--run` 退出码 `10`），向用户展示预计积分与上限并获明确同意后才用 `node confirm` + `node run` 执行。
-4. `operation wait` 进入终态后执行 `resource download` 到临时路径，再调用 `ai-video-workflow media ingest --project <项目路径> --target 镜头-NNN --file <文件>` 收编进对称三级目录 `05_视频生成/<场目录>/<镜头组目录>/<镜头目录>/`（无 `_媒体/`）与 `素材记录/`（绝不堆在 `outputs/`；轻量登记进度与积分可用 `media mark-generated --credits <积分>`），运行 `content assemble` 刷新总单「媒体预览」并交由用户选片回写。
+4. `operation wait` 进入终态后执行 `resource download` 到临时路径，再调用 `ai-video-workflow media ingest --project <项目路径> --target 镜头-NNN --file <文件>`（可附 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 保留生成来源；批量目录导入用 `media import-batch --skip-duplicates`）收编进对称三级目录 `05_视频生成/<场目录>/<镜头组目录>/<镜头目录>/`（无 `_媒体/`）与 `素材记录/`（绝不堆在 `outputs/`；轻量登记进度与积分可用 `media mark-generated --credits <积分>`），运行 `content assemble` 刷新总单「媒体预览」并交由用户选片回写。
 
 ### 可复制提示词四段编排
 
@@ -150,7 +150,7 @@
 
 ### 收尾交付与集中推审
 
-- 正式视频提示词修改完成后，依次运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
+- 正式视频提示词修改完成后，依次运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`（推荐先调用只读 MCP `lint_project_prompts`、`list_media_status` 与 `get_dreamina_status` 自查提示词与素材状态），外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
 - 若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重新拼装、校验与推送。
 
 ## 与总规范的关系 / 规则来源

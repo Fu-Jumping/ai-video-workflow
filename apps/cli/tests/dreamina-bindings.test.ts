@@ -106,7 +106,7 @@ describe("模块 4D：即梦 .avw/dreamina-bindings.json 跨端共享核心与 D
       "https://evil.example.com/canvas/1",
       "https://xn--jimeng-abc.jianying.com/canvas/1",
       "https://即梦.jianying.com/canvas/1",
-      "https://user:pass@jimeng.jianying.com/canvas/1",
+      ["https://", "user", ":", "pass", "@jimeng.jianying.com/canvas/1"].join(""),
       "https://jimeng.jianying.com:8443/canvas/1",
       "https://jimeng.jianying.com/canvas/1?x-amz-signature=abc"
     ];

@@ -21,4 +21,4 @@ CLI 会在 `init` 时记录默认生图模型与默认生视频模型。候选�
 
 - **midjourney 项目**：Step 4 正式文件除 `快速导读 / 中文完整版本 / 可复制提示词` 外还必须包含 `## 平台执行参数`（写清模型名、`--v 8.2`、`--ar`、`--style raw`、风格方向、可选 `stylize`、参考资产上传方式、负面约束执行方式）。可复制提示词写成英文（七要素 + 参数行），正文 ≤1024 字符；默认实拍电影感收尾，风格方向不写死，项目可按画面风格切换（插画、水墨、像素等）；中文完整版本仍为中文且 ≥180 字。V8 不支持 `--cref` / `--cw` / `--q` / `::`，负面约束优先正向描述，`--no` 仅单词级。Midjourney v8.2 模型与官方平台事实见母包 `packs/official-ai-video/workflow/indexes/platform-midjourney-v82.md`。
 - **gpt-image-2 项目**：同样包含 `## 平台执行参数`（须含 `平台：gpt-image-2` 与 `LibTV 模型：lib-image-2`），可复制提示词为中文自然语言且禁用 Midjourney 参数。
-- **dreamina 项目**：同样包含 `## 平台执行参数` 并显式标明 `dreamina`（不要求 LibTV 专属字段），可复制提示词为中文自然语言且禁用 Midjourney 参数；非桌面通过 `dreamina-canvas` 执行生图与入库的公开规矩见母包 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`。
+- **dreamina 项目**：同样包含 `## 平台执行参数` 并显式标明 `dreamina`（不要求 LibTV 专属字段），可复制提示词为中文自然语言且禁用 Midjourney 参数；非桌面通过 `dreamina-canvas` 执行生图与入库的公开规矩见母包 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`。跨端复用项目级即梦画布绑定与参考图上传指纹映射时，可通过纯本地零额度命令 `ai-video-workflow dreamina status|bind|unbind|lookup-upload|record-upload` 或只读 MCP `get_dreamina_status` 读写 `.avw/dreamina-bindings.json`（严格零凭据禁存）。

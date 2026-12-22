@@ -66,9 +66,9 @@ Step 4 技能。负责生成面向项目默认图片平台的中文图片提示�
 - 事实源边界：Step 4 与 `03_分镜与镜头/` 关键帧正文继续使用 `@角色名三视图` / `@场景名场景图` / `@道具名道具图` 语义引用，不把画布节点 ID（`{{node:<id>}}` / `{{res:<id>}}`）写回事实源。
 - 非桌面执行闭环（完整公开命令见 `workflow/indexes/platform-dreamina-canvas.md`）：
   1. 用 `dreamina-canvas auth status` 与 `model ls --type image` 核对登录态与模型规格（支持 `t2i` / `i2i` 及如 Seedream 5.5 / Seedream 5.0 Lite 等 2K 多比例能力）；
-  2. 将已选 Step 2 参考图经 `resource upload` + 挂为画布节点（已绑定节点按项目级画布绑定复用），用 `node create image --mode i2i`（无参考用 `t2i`）按序传 `--ref node:<id>`，并在执行期 `--prompt` 中把 `@...` 替换为 `{{node:<id>}}`；
+  2. 先用纯本地零额度命令 `ai-video-workflow dreamina status|lookup-upload`（或只读 MCP `get_dreamina_status`）查共享 `.avw/dreamina-bindings.json`，将已选 Step 2 参考图经 `resource upload` + 挂为画布节点（命中指纹映射直接复用，新上传后调用 `dreamina record-upload` 登记），用 `node create image --mode i2i`（无参考用 `t2i`）按序传 `--ref node:<id>`，并在执行期 `--prompt` 中把 `@...` 替换为 `{{node:<id>}}`；
   3. 提交前必须经过只读报价（`node quote` 或 `--run` 返回退出码 `10`），向用户展示预计积分与上限并获明确同意后才用 `node confirm` + `node run` 执行；
-  4. `operation wait` 到终态后执行 `resource download` 到临时路径，再用 `ai-video-workflow media ingest --project <项目路径> --target 镜头-NNN/关键帧-NN --file <文件>` 收编进对称三级目录 `04_关键帧生成/<场目录>/<镜头组目录>/<镜头目录>/`（无 `_媒体/`）与 `素材记录/`（绝不堆在 `outputs/`），随后运行 `content assemble` 刷新发片总单中的「媒体预览」并交由用户选片回写。
+  4. `operation wait` 到终态后执行 `resource download` 到临时路径，再用 `ai-video-workflow media ingest --project <项目路径> --target 镜头-NNN/关键帧-NN --file <文件>`（可附 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 保留外部生成来源；批量目录导入用 `media import-batch --skip-duplicates`）收编进对称三级目录 `04_关键帧生成/<场目录>/<镜头组目录>/<镜头目录>/`（无 `_媒体/`）与 `素材记录/`（绝不堆在 `outputs/`），随后运行 `content assemble` 刷新发片总单中的「媒体预览」并交由用户选片回写。
 
 ### 与 `03_分镜与镜头/` 的关系
 
@@ -168,7 +168,7 @@ Step 4 技能。负责生成面向项目默认图片平台的中文图片提示�
 
 ### 收尾交付与集中推审
 
-- 正式关键帧提示词修改完成后，依次运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
+- 正式关键帧提示词修改完成后，依次运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`（推荐先调用只读 MCP `lint_project_prompts`、`list_media_status` 与 `get_dreamina_status` 自查提示词与素材状态），外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
 - 若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重新拼装、校验与推送。
 
 ## 与总规范的关系 / 规则来源

@@ -21,7 +21,7 @@ The machine checks in `verify` cover **structural contracts** (section existence
 
 **`verify` passing ≠ content meeting the bar.** Quality gates such as psychological wording, director explanations, context dependence, lazy inheritance, or a shrunken copyable prompt (see `packs/official-ai-video/workflow/quality-gates.md` §4.5) are currently reviewed by humans/agents. Recommended rhythm:
 
-1. Finish a step → run `content assemble` (when editing the content tree) and the matching `--step` check;
+1. Finish a step → run `content assemble` (when editing the content tree) and the matching `--step` check; before and after edits, agents can also run read-only MCP diagnostics (`analyze_impact`, `check_project_freshness`, `lint_project_prompts`, `get_review_queue_status`, `list_media_status`, `get_dreamina_status`) with zero disk writes;
 2. After external-agent edits to formal files, run `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"` (add `--resolves <ANN-xxx>` when addressing revision annotations, or use MCP `review_push`) to submit a batch to Desktop `#/review` for centralized review;
 3. If the director requests revisions in Desktop, inspect open annotations via `ai-video-workflow review annotations --project <path>`, MCP `list_open_annotations` / `ai-video-workflow://review/annotations`, or `文档/智能体工作区/待返修批注.md`, apply fixes → re-verify → push again with `--resolves <ANN-xxx>` before moving on.
 

@@ -22,7 +22,9 @@
 ai-video-workflow content assemble --project .
 ai-video-workflow verify --project . --ide codex
 ai-video-workflow review push --project . --title "<标题>" --summary "<摘要>"
+ai-video-workflow ref ingest <外部参考文件或目录> --project .
 ai-video-workflow media ingest --project . --target <对象或镜头> --file <文件路径>
+ai-video-workflow dreamina status --project .
 ai-video-workflow export-obsidian --project . --in-project-view
 ai-video-workflow verify-obsidian --project . --in-project-view
 ```

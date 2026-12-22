@@ -10,7 +10,7 @@ It combines:
 - a TypeScript CLI (`apps/cli`)
 - an Electron + React desktop director workbench (`apps/desktop`)
 - a bilingual VitePress documentation site (`docs`)
-- IDE integrations (`codex`, `cursor`, `claude-code`, `trae`, plus working-directory support for Cherry Studio)
+- IDE integrations (`codex`, `cursor`, `claude-code`, `trae` native mirrors, automatic open-standard `.agents/skills/` + 4 lightweight host pointers `GEMINI.md` / `.windsurfrules` / `.clinerules` / `.github/copilot-instructions.md`, working-directory support for Cherry Studio, and 11-client one-click MCP setup in Desktop)
 - checks and validation rules
 
 ## Current Status
@@ -40,8 +40,8 @@ Future Obsidian, LibTV, MCP, and agent-platform work should attach as adapters, 
 
 ## Desktop Workbench & External AI Review Loop
 
-- `apps/desktop` provides a local visual workbench for Steps 1–7, media review, rough-cut sequencing, delivery, and centralized external-AI review (`#/review`).
-- After editing formal Step files (including `02_世界设定/` entity docs and `03_分镜与镜头/`), external AI agents run `content assemble` + `verify` and submit a review batch with `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"` (optionally with `--resolves <ANN-xxx>`, or via the MCP `review_push` tool) into `.avw/review-queue/`.
+- `apps/desktop` provides a local visual workbench for Steps 1–7, media review, rough-cut sequencing, delivery, centralized external-AI review (`#/review`), unified cross-client reference & document ingestion (`assets/library/references/`, `assets/library/docs/DOC-xxxx/`, or `00_前期研究/_资料库/SRC-xxxx/` synced via `.avw/references.json`), darkroom/library `"style"` category & source provenance badges, and one-click MCP setup for 11 external AI clients (5 quick chips + 6 in the "More clients" selector under `#/project-config?tab=collab`).
+- After editing formal Step files (including `02_世界设定/` entity docs and `03_分镜与镜头/`), external AI agents run `content assemble` + `verify` (and may run read-only MCP self-checks such as `analyze_impact`, `check_project_freshness`, `lint_project_prompts`, `get_review_queue_status`, `list_media_status`, and `get_dreamina_status`) and submit a review batch with `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"` (optionally with `--resolves <ANN-xxx>`, or via the MCP `review_push` tool) into `.avw/review-queue/`.
 - Directors inspect field-level diffs and the dual-view right pane (current disk draft / pre-change baseline) in Desktop `#/review` and either keep (whole-file or field-level partial keep advancing `.avw/review-baseline/`), revert, or request revisions (stored as structured annotations in `.avw/review-annotations.json` with a managed projection at `文档/智能体工作区/待返修批注.md`, readable via `review annotations` or MCP `list_open_annotations` / `ai-video-workflow://review/annotations` and resolved via `--resolves`).
 
 ### Windows Desktop Download & Quick Start (v0.1.0)
@@ -58,6 +58,7 @@ Future Obsidian, LibTV, MCP, and agent-platform work should attach as adapters, 
 
 - `AGENTS.md` is the cross-agent root entry.
 - `文档/智能体工作区/` holds the canonical 2-file shared docs (`入口说明.md` and `边界与交接.md`, plus `待返修批注.md` when Desktop requests revisions; legacy 6-file projects remain supported).
+- Open-standard skills mirror `.agents/skills/` and 4 lightweight managed host pointers (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`) are automatically synced alongside native mirrors (user-customized files without the managed marker are never overwritten); none of them replace project truth.
 - Platform runtime mirrors remain adapter surfaces, not project truth.
 - Cherry Studio is documented as a working-directory adapter; it does not receive generated memory or persona files.
 - If a project already has a custom `AGENTS.md`, `sync` preserves it; merge the ai-video-workflow block from `文档/智能体工作区/边界与交接.md` or `doctor` output.
@@ -110,7 +111,7 @@ pnpm example:mcp-context
 
 `mcp-context` prints deterministic JSON for the official example: workflow steps, shot source paths, edit boundaries, and verification commands. It is read-only and does not write project files.
 
-For a local MCP client, use the CLI command `ai-video-workflow mcp-server --project <project-path>` after building the CLI. The server is scoped to one project, runs over stdio, exposes read-only resources (including `ai-video-workflow://review/annotations`), prompts, and diagnostics tools (including `list_open_annotations`), and provides the controlled `review_push` tool (`readOnly: false`, with optional `resolves` to close addressed annotations without modifying Step source files). Do not use `mcp-server` in scripts that must exit; use `mcp-context` for smoke tests.
+For a local MCP client, use Desktop **Project Config → External AI Collaboration** (`#/project-config?tab=collab`, supporting 11 clients in Bundled Zero-Install or Global CLI mode) or run `ai-video-workflow mcp-server --project <project-path>` after building the CLI. The server is scoped to one project, runs over stdio, exposes 12 read-only static resources (including `ai-video-workflow://review/annotations`, `ai-video-workflow://review/queue`, `ai-video-workflow://media/status`, and `ai-video-workflow://dreamina/status`), 6 prompts, and 13 tools — 12 read-only query/diagnostics tools (`get_project_summary`, `get_libtv_status`, `list_shots`, `get_shot_context`, `list_open_annotations`, `run_project_verify`, `analyze_impact`, `check_project_freshness`, `lint_project_prompts`, `get_review_queue_status`, `list_media_status`, `get_dreamina_status`) plus the sole controlled write tool `review_push` (`readOnly: false`, with optional `resolves` to close addressed annotations without modifying Step source files). Do not use `mcp-server` in scripts that must exit; use `mcp-context` for smoke tests.
 
 See [MCP Adapter](docs/en/contributors/mcp-adapter.md) for the MCP adapter boundary.
 
@@ -134,12 +135,16 @@ See [LibTV Asset Adapter](docs/en/contributors/libtv-asset-adapter.md) for the f
 ## Media Ingest and Prune
 
 ```text
-node apps/cli/dist/index.js media ingest --project <project-path> --target "镜头-001/关键帧-01" --file <downloaded.png> --dry-run
+node apps/cli/dist/index.js ref ingest <file-or-dir> --project <project-path> --platform <name> --note "<note>"
+node apps/cli/dist/index.js ref list --project <project-path>
+node apps/cli/dist/index.js media ingest --project <project-path> --target "镜头-001/关键帧-01" --file <downloaded.png> --platform <name> --model <model> --dry-run
+node apps/cli/dist/index.js media import-batch <dir> --project <project-path> --category auto --skip-duplicates --dry-run
+node apps/cli/dist/index.js dreamina status --project <project-path>
 node apps/cli/dist/index.js media prune --project <project-path> --dry-run
 node apps/cli/dist/index.js media prune --project <project-path> --yes
 ```
 
-`media ingest` archives manually downloaded files directly into the matching entity or 3-level shot directory (`02_世界设定/<类别>/<主对象名>/`, `04_关键帧生成/<场>/<镜头组>/<镜头>/`, or `05_视频生成/<场>/<镜头组>/<镜头>/`, no `_媒体/` wrapper) using the current short title and the next round/candidate number, then writes the media record and batch record. The source is "imported", review stays unreviewed, and selection stays false. `media prune` only deletes rejected, unselected local files after a dry-run preview and explicit confirmation; the download status becomes "pruned (no local copy)" while metadata and remote addresses remain. Generated Step 4/5 dispatch sheets show read-only media previews, and the Obsidian media overview has priority sections for newly landed unreviewed candidates and files changed since review.
+`ref ingest` / `ref list` unify external reference archiving across CLI and Desktop via `.avw/references.json` with SHA-256 deduplication: images/videos go into `assets/library/references/`, while reference documents automatically route to `00_前期研究/_资料库/SRC-xxxx/` when Step 0 is enabled or `assets/library/docs/DOC-xxxx/` when Step 0 is disabled. `media ingest` archives manually downloaded files directly into the matching entity or 3-level shot directory (`02_世界设定/<类别>/<主对象名>/`, `04_关键帧生成/<场>/<镜头组>/<镜头>/`, or `05_视频生成/<场>/<镜头组>/<镜头>/`, no `_媒体/` wrapper; or into the shared reference library with `--target reference`), supports source provenance flags (`--platform`, `--model`, `--prompt`, `--note`, `--source-url`), and writes the media record and batch record with source "imported", review unreviewed, and selection false. `media import-batch` also supports `--category style`, provenance flags, and `--skip-duplicates`. For Dreamina cross-client sharing, `dreamina status|bind|unbind|lookup-upload|record-upload` read/write `.avw/dreamina-bindings.json` strictly offline with zero credit consumption and zero credential storage. `media prune` only deletes rejected, unselected local files after a dry-run preview and explicit confirmation; the download status becomes "pruned (no local copy)" while metadata and remote addresses remain. Generated Step 4/5 dispatch sheets show read-only media previews, and the Obsidian media overview has priority sections for newly landed unreviewed candidates and files changed since review.
 
 ## Rough-Cut Delivery
 
@@ -196,7 +201,7 @@ The project tracks `metadata.json`, `source-card.md`, and anonymized `comment-sa
 
 ## Product Shape
 
-- `apps/cli` contains the CLI implementation (`init`, `sync`, `verify`, `doctor`, `impact`, `deviation`, `research`, `content`, `media`, `review`, `roughcut`, `obsidian`, `mcp`, `libtv`).
+- `apps/cli` contains the CLI implementation (`init`, `sync`, `verify`, `doctor`, `impact`, `deviation`, `research`, `ref`, `content`, `media`, `dreamina`, `review`, `roughcut`, `obsidian`, `mcp`, `libtv`).
 - `apps/desktop` contains the Electron + React desktop director workbench.
 - `packs/official-ai-video` contains the flagship workflow pack.
 - `docs` contains the bilingual VitePress docs site.

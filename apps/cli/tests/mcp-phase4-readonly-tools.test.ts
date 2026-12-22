@@ -673,7 +673,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
           downloadStatus: "downloaded",
           reviewStatus: "accepted",
           selected: true,
-          sourceUrl: "file:///C:/Users/secret/linqing.png"
+          sourceUrl: "file:///C:/Users/example/linqing.png"
         }
       ],
       createdAt: nowIso,
@@ -974,7 +974,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
       url: "https://cdn.example.com/a/b.png",
       redacted: true
     });
-    expect(sanitizeExternalUrlForMcp("file:///C:/Users/secret/a.png")).toEqual({ redacted: true });
+    expect(sanitizeExternalUrlForMcp("file:///C:/Users/example/a.png")).toEqual({ redacted: true });
     expect(sanitizeExternalUrlForMcp("not a url")).toEqual({ redacted: true });
     expect(sanitizeExternalUrlForMcp(undefined)).toEqual({ redacted: false });
   });
