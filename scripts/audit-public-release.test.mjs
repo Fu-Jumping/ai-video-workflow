@@ -319,4 +319,139 @@ describe("audit-public-release (PUB-01 ~ PUB-07)", () => {
       );
     }
   });
+
+  test("PUB-06 blocks root-relative parent traversals and internal docs/context-engineering or docs/plans targets", () => {
+    const dir = createTempRepo({
+      "README.md": "# Root\n",
+      "docs/context-engineering/00-project-context.md": "# Internal Context\n",
+      "docs/plans/secret-plan.md": "# Internal Plan\n",
+      "docs/en/index.md": [
+        "# English Docs",
+        "",
+        "[escape-ctx](/../context-engineering/00-project-context.md)",
+        "[escape-readme](/../README.md)",
+        "[direct-ctx](/context-engineering/00-project-context.md)",
+        "[rel-ctx](../context-engineering/00-project-context.md)",
+        "[rel-plan](../plans/secret-plan.md)",
+      ].join("\n"),
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const pub06 = res.blocking.filter((f) => f.rule === "PUB-06");
+    assert.equal(pub06.length, 5);
+    assert.equal(pub06.some((f) => f.message.includes("/../context-engineering/00-project-context.md")), true);
+    assert.equal(pub06.some((f) => f.message.includes("/../README.md")), true);
+    assert.equal(pub06.some((f) => f.message.includes("/context-engineering/00-project-context.md")), true);
+    assert.equal(pub06.some((f) => f.message.includes("../context-engineering/00-project-context.md")), true);
+    assert.equal(pub06.some((f) => f.message.includes("../plans/secret-plan.md")), true);
+  });
+
+  test("PUB-06 blocks VitePress root-relative links like /logo.svg or /en/desktop/ in root README.md", () => {
+    const dir = createTempRepo({
+      "docs/public/logo.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>\n",
+      "docs/en/desktop/index.md": "# Desktop\n",
+      "README.md": [
+        "# Root README",
+        "",
+        "![Bad Logo](/logo.svg)",
+        "[Bad Desktop](/en/desktop/)",
+        "![Good Logo](docs/public/logo.svg)",
+      ].join("\n"),
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const pub06 = res.blocking.filter((f) => f.rule === "PUB-06");
+    assert.equal(pub06.length, 2);
+    assert.equal(pub06.every((f) => f.file === "README.md"), true);
+    assert.equal(pub06.some((f) => f.message.includes("/logo.svg")), true);
+    assert.equal(pub06.some((f) => f.message.includes("/en/desktop/")), true);
+  });
+
+  test("PUB-06 rejects links pointing to in-repo or out-of-repo symlink targets", () => {
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "avw-pub-sym-outside-"));
+    tempDirs.push(outsideDir);
+    const outsideFile = path.join(outsideDir, "outside.md");
+    fs.writeFileSync(outsideFile, "# Outside\n");
+
+    const dir = createTempRepo({
+      "docs/zh/real.md": "# Real\n",
+      "docs/zh/index.md": [
+        "# Docs",
+        "",
+        "[in-repo-symlink](./sym-in.md)",
+        "[out-of-repo-symlink](./sym-out.md)",
+      ].join("\n"),
+    });
+
+    const inLink = path.join(dir, "docs", "zh", "sym-in.md");
+    const outLink = path.join(dir, "docs", "zh", "sym-out.md");
+    let createdFileSymlinks = false;
+    try {
+      fs.symlinkSync(path.join(dir, "docs", "zh", "real.md"), inLink, "file");
+      fs.symlinkSync(outsideFile, outLink, "file");
+      createdFileSymlinks = true;
+    } catch {
+      // Unprivileged Windows without Developer Mode: fall back to directory junction test below.
+    }
+
+    if (createdFileSymlinks) {
+      const res = auditPublicRelease({
+        rootDir: dir,
+        trackedFiles: ["docs/zh/real.md", "docs/zh/index.md"],
+      });
+      assert.equal(res.ok, false);
+      const pub06 = res.blocking.filter((f) => f.rule === "PUB-06");
+      assert.equal(pub06.length, 2);
+      assert.equal(pub06.some((f) => f.message.includes("./sym-in.md")), true);
+      assert.equal(pub06.some((f) => f.message.includes("./sym-out.md")), true);
+      return;
+    }
+
+    const dirLink = path.join(dir, "docs", "zh", "symdir");
+    fs.symlinkSync(outsideDir, dirLink, "junction");
+    fs.writeFileSync(path.join(dir, "docs", "zh", "index.md"), "# Docs\n\n[dir-sym](./symdir/outside.md)\n");
+    const res = auditPublicRelease({
+      rootDir: dir,
+      trackedFiles: ["docs/zh/real.md", "docs/zh/index.md"],
+    });
+    assert.equal(res.ok, false);
+    const pub06 = res.blocking.filter((f) => f.rule === "PUB-06");
+    assert.equal(pub06.length, 1);
+    assert.equal(pub06[0].message.includes("./symdir/outside.md"), true);
+  });
+
+  test("PUB-06 covers public governance docs and .github/skills/**/*.md while excluding .vitepress artifacts", () => {
+    const dir = createTempRepo({
+      "CONTRIBUTING.md": "# Contributing\n\n[Dead](./missing-contributing-target.md)\n",
+      "CONTRIBUTING.zh-CN.md": "# 贡献指南\n\n[死链](./missing-zh.md)\n",
+      "CODE_OF_CONDUCT.md": "# CoC\n\n[Dead](./missing-coc.md)\n",
+      "SECURITY.md": "# Security\n\n[Dead](./missing-sec.md)\n",
+      "THIRD-PARTY-NOTICES.md": "# Notices\n\n[Dir](licenses/)\n[Dead](./missing-notice.md)\n",
+      "licenses/MIT.txt": "MIT\n",
+      "CHANGELOG.md": "# Changelog\n\n[Dead](./missing-changelog.md)\n",
+      "docs/index.md": "---\nlayout: home\n---\n\n[Dead](./missing-home.md)\n",
+      ".github/skills/x/SKILL.md": "---\nname: x\ndescription: demo\n---\n\n[Dead](./missing-skill.md)\n",
+      "docs/.vitepress/dist/ignored.md": "[Ignored](./does-not-exist.md)\n",
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const pub06 = res.blocking.filter((f) => f.rule === "PUB-06");
+    assert.deepEqual(
+      new Set(pub06.map((f) => f.file)),
+      new Set([
+        "CONTRIBUTING.md",
+        "CONTRIBUTING.zh-CN.md",
+        "CODE_OF_CONDUCT.md",
+        "SECURITY.md",
+        "THIRD-PARTY-NOTICES.md",
+        "CHANGELOG.md",
+        "docs/index.md",
+        ".github/skills/x/SKILL.md",
+      ])
+    );
+    assert.equal(pub06.some((f) => f.message.includes("licenses/")), false);
+  });
 });

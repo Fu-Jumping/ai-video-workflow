@@ -42,7 +42,7 @@ pnpm docs:build
 ### 3. Verify Coding Safety & Zero Credit Spend
 
 - Confirm no newly added JS/TS/MJS file introduces `RegExp.prototype.exec` calls.
-- Confirm `apps/cli/src/lib/libtv/register.ts` contains zero subprocess execution calls.
+- Confirm `apps/cli/src/lib/libtv/register.ts` contains zero shell-invoking subprocess wrappers (no `exec(`, `execSync(`, or `shell: true`; only allowlisted arguments with `execFile` and `shell: false` are permitted).
 - Confirm no test, script, or workflow invokes real AI model, image, video, LibTV, or Dreamina paid generation endpoints.
 
 ### 4. Verify Desktop LGPL & Packaging Compliance Contracts

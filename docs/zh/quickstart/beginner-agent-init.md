@@ -31,22 +31,22 @@
 
 ## 手动 CLI 参考
 
-手动 CLI 仍保留给熟练用户和脚本化场景：
+手动 CLI 仍保留给熟练用户和脚本化场景。执行前先用 `cd` 切到你想存放创作项目的父目录（位于工具仓库之外，例如 `mkdir -p ../my-film-projects && cd ../my-film-projects`），再通过 `<repo-path>`（同级目录时 `<repo-path>` 即为 `../ai-video-workflow`）调用 CLI：
 
 ```powershell
-node apps/cli/dist/index.js init --name my-ai-video-project --ide codex --image openai --video runway
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init --name my-ai-video-project --ide codex --image openai --video runway
 ```
 
-> `init` 会在**当前工作目录**下新建项目子目录。执行前先用 `cd` 切到你想放项目的父目录，否则项目会建在工具仓库根或其他当前所在位置。
+> `init` 会在**当前工作目录**下新建项目子目录。执行前务必先用 `cd` 切到你想放项目的父目录，避免把作品嵌套建在工具仓库里面。
 
 已有完整剧本时：
 
 ```powershell
-node apps/cli/dist/index.js init --name my-script-project --ide codex --image openai --video runway --start-from script
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init --name my-script-project --ide codex --image openai --video runway --start-from script
 ```
 
-创建后运行校验：
+创建后运行校验（可使用全局安装的 `ai-video-workflow` 或通过 `<repo-path>` 调用）：
 
 ```powershell
-ai-video-workflow verify --project <project-path> --ide <ide>
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs verify --project <project-path> --ide <ide>
 ```

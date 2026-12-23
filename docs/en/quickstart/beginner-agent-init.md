@@ -31,22 +31,22 @@ For Obsidian review, open only `<project-path>/_views/obsidian/` as the vault â€
 
 ## Manual CLI Reference
 
-Manual CLI remains available for advanced or scripted use:
+Manual CLI remains available for advanced or scripted use. First `cd` into the parent folder where you want your creative project stored (outside the tool repository, e.g. `mkdir -p ../my-film-projects && cd ../my-film-projects`), then invoke the CLI via `<repo-path>` (for a sibling folder, `<repo-path>` is `../ai-video-workflow`):
 
 ```powershell
-node apps/cli/dist/index.js init --name my-ai-video-project --ide codex --image openai --video runway
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init --name my-ai-video-project --ide codex --image openai --video runway
 ```
 
-> `init` creates the project as a subdirectory of your **current working directory**. `cd` into the parent folder where you want your creative project first, otherwise it will be created inside the tool repository or whichever directory your terminal is currently in.
+> `init` creates the project as a subdirectory of your **current working directory**. Always `cd` into your chosen parent folder first so the project is never nested inside the tool repository.
 
 For a project that already has a complete script:
 
 ```powershell
-node apps/cli/dist/index.js init --name my-script-project --ide codex --image openai --video runway --start-from script
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init --name my-script-project --ide codex --image openai --video runway --start-from script
 ```
 
-Then verify:
+Then verify (either with the global `ai-video-workflow` binary or via `<repo-path>`):
 
 ```powershell
-ai-video-workflow verify --project <project-path> --ide <ide>
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs verify --project <project-path> --ide <ide>
 ```

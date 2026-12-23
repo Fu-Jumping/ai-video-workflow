@@ -30,7 +30,7 @@
 AI Video Workflow 用 **文件优先（File-First）** 的架构把这三件事一次理顺：
 
 - **本地作品文件夹就是唯一事实源**：剧本、世界设定（单实体一目录 + 稳定编号）、分镜镜头树与发片总单全部保存为清晰可读的 Markdown 与 YAML 文件，换电脑、做备份、交接给任何工具都不受平台绑定。
-- **开箱对接 11 家外部 AI 工具，安全协作不越界**：通过开放标准 `.agents/skills/` 与桌面端随包内置的免安装 MCP 服务（12 项只读自查工具 + 1 项受控推审工具），外部 AI 改稿前就能查影响面、查新鲜度、做提示词体检，严防本机路径泄露，绝不未经确认消耗生成额度。
+- **开箱对接 11 家外部 AI 工具，安全协作不越界**：通过开放标准 `.agents/skills/` 与桌面端随包内置的免安装 MCP 服务（13 项工具：12 项只读自查 + 1 项受控推审 `review_push`，12 项静态资源 + 3 套动态模板，6 条协作提示模板），外部 AI 改稿前就能查影响面、查新鲜度、做提示词体检，严防本机路径泄露，绝不未经确认消耗生成额度。
 - **像导演一样集中审片，绝不覆盖手工锁定稿**：外部 AI 改完后推送至桌面「集中审核」页，支持字段级红绿对照、单文件局部保留或撤销、签发结构化返修单（`ANN-xxx`），以及 `.avw/shot-overrides.json` 手工锁定提示词保护。
 - **一站式收编素材、粗剪排镜与本地交付**：支持把外部参考图、视频和文档一键复制收编进项目并按 SHA-256 自动去重、留存来源平台/模型/提示词元数据；在桌面端完成时间线粗剪并本地直出带中文字幕的 MP4（内置纯 LGPL FFmpeg），或导出剪映原生草稿、OTIO / FCP7XML。
 
@@ -52,7 +52,7 @@ AI Video Workflow 用 **文件优先（File-First）** 的架构把这三件事�
 | --- | --- | --- |
 | **导演伴侣桌面工作台** | 暗房青蓝双主题 Electron 桌面端，提供剧本、世界设定、分镜、暗房选片、参考素材库、集中审核与粗剪时间线全套可视化界面。 | [桌面工作台指南](docs/zh/desktop/index.md) |
 | **0–7 步结构化制片流程** | 可选前期研究（第 0 步）→ 概念策划与剧本（第 1 步）→ 世界设定（第 2 步）→ 分镜与镜头树（第 3 步）→ 自动生成图片/视频发片总单（第 4–5 步）→ 执行计划与粗剪（第 6 步）→ 多平台发布物料（第 7 步）。 | [工作流总览](docs/zh/workflow/overview.md) |
-| **11 家外部 AI 与只读自查** | 自动同步 `.agents/skills/`（9 套技能）+ 4 份轻量宿主引导，桌面端一键复制 11 家客户端 MCP 配置（免安装 / 全局命令行双模式），内置 12 项只读自查工具、12 项静态只读资源与 6 条协作指令模板。 | [外部 AI 协作指南](docs/zh/ide-integrations/external-ai-collaboration.md) |
+| **11 家外部 AI 与 MCP 协作** | 自动同步 `.agents/skills/`（9 套技能）+ 4 份轻量宿主引导，桌面端一键复制 11 家客户端 MCP 配置（免安装 / 全局命令行双模式），内置 13 项工具（12 项只读自查 + 1 项受控推审 `review_push`）、12 项静态资源 + 3 套动态模板与 6 条协作指令模板。 | [外部 AI 协作指南](docs/zh/ide-integrations/external-ai-collaboration.md) |
 | **集中审核与手工锁定保护** | 字段级红绿差异、现稿/原稿双视角、逐处局部保留、结构化 `ANN-xxx` 返修核销、跨进程两级写锁、双屏实时文件监听，以及 `.avw/shot-overrides.json` 锁定保护。 | [校验与迭代闭环](docs/zh/quickstart/verify-and-iterate.md) |
 | **素材收编与本地成片交付** | `ref ingest` / `media ingest` 自动去重收编与来源留痕、即梦画布与参考图指纹跨端本地共享、只读 Obsidian 审阅视图、内置 LGPL FFmpeg 直出 MP4 与剪映原生草稿导出。 | [执行计划与交付](docs/zh/workflow/step-06-execution-plan.md) |
 
@@ -102,19 +102,19 @@ cd ai-video-workflow
 pnpm install
 pnpm --filter ./apps/cli build
 
-# 在工具仓库之外初始化你的创作项目
-node apps/cli/bin/ai-video-workflow.mjs init \
+# 切换到工具仓库之外的目录并初始化你的创作项目
+mkdir -p ../my-film-projects && cd ../my-film-projects
+node ../ai-video-workflow/apps/cli/bin/ai-video-workflow.mjs init \
   --name "雨夜旧书摊" \
-  --target "../my-film-projects" \
   --ide codex \
   --image gpt-image-2 \
   --video seedance \
   --start-from script
 
 # 自动拼装发片总单、运行结构校验并推送至桌面端审阅队列
-node apps/cli/bin/ai-video-workflow.mjs content assemble --project "../my-film-projects/雨夜旧书摊"
-node apps/cli/bin/ai-video-workflow.mjs verify --project "../my-film-projects/雨夜旧书摊" --ide codex
-node apps/cli/bin/ai-video-workflow.mjs review push --project "../my-film-projects/雨夜旧书摊" \
+node ../ai-video-workflow/apps/cli/bin/ai-video-workflow.mjs content assemble --project "./雨夜旧书摊"
+node ../ai-video-workflow/apps/cli/bin/ai-video-workflow.mjs verify --project "./雨夜旧书摊" --ide codex
+node ../ai-video-workflow/apps/cli/bin/ai-video-workflow.mjs review push --project "./雨夜旧书摊" \
   --title "完成初稿分镜与发片总单" \
   --summary "已完成第 1 至第 5 步正文并验证逐镜对齐"
 ```

@@ -71,7 +71,7 @@ pnpm --filter ./apps/cli build
 
 ### 工程与安全红线
 
-1. **新代码禁用 `RegExp.prototype.exec`**：正则提取请统一使用 `String.prototype.match` 或 `String.prototype.matchAll`；同时禁止在 `apps/cli/src/lib/libtv/register.ts` 中引入任何子进程执行调用。
+1. **新代码禁用 `RegExp.prototype.exec`**：正则提取请统一使用 `String.prototype.match` 或 `String.prototype.matchAll`；同时禁止在 `apps/cli/src/lib/libtv/register.ts` 中引入调用系统 shell 的子进程包装（如 `exec(`、`execSync(` 或 `shell: true`），仅允许白名单参数且 `shell: false` 的 `execFile`。
 2. **严禁创建符号链接（Zero Symlinks）**：仓库内（含 `docs/`、`.github/`、`packs/`、`apps/`）不得提交任何符号链接，确保 Windows 用户克隆与打包不踩坑。
 3. **严禁未经确认消耗生成额度**：测试、脚本与 CI 中绝不触发任何真实的生图、生视频、LibTV 或即梦远端扣费调用，一律使用 Mock 或本地测试夹具。
 4. **严禁本机绝对路径与凭据泄露**：文档、模板与测试中统一使用 `<project-path>`、`~` 或 `%APPDATA%` 占位符，禁止写入本机盘符、个人用户名目录、API Key、Cookie 或私钥。

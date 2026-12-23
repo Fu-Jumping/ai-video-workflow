@@ -39,8 +39,8 @@
   <text x="1026" y="228" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• Cursor、Claude Code、Codex、Trae、Antigravity</text>
   <text x="1026" y="250" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• Windsurf、Cline、Gemini CLI、VS Code、OpenCode、Cherry</text>
   <text x="1026" y="272" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• .agents/skills/（9 套开放技能）+ 4 份轻量引导</text>
-  <text x="1026" y="294" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• MCP：12 项只读自查工具 + 1 项受控推审工具</text>
-  <text x="1026" y="316" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 12 项静态只读资源 + 6 条内置协作指令模板</text>
+  <text x="1026" y="294" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• MCP：13 工具（12 只读 + 推审）</text>
+  <text x="1026" y="316" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 12 静态资源 + 3 动态模板 + 6 提示模板</text>
   <text x="1026" y="346" fill="#34d399" font-family="JetBrains Mono, Microsoft YaHei UI, monospace" font-size="12">启动零扫盘 · 本机路径脱敏 · 严格零消耗额度</text>
 
   <!-- Center Hub: Review Queue & Collaboration Bridge -->

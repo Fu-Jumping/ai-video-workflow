@@ -26,25 +26,26 @@
 
 环境要求：**Node.js 24+**、**pnpm 10+**。
 
-1. 运行 `pnpm install`。
-2. 运行 `pnpm build`。
-3. 先用 `cd` 切到你想存放创作项目的父目录（位于 `ai-video-workflow` 工具仓库之外）。
-4. 运行交互式或脚本化初始化。
-5. 运行 `node apps/cli/dist/index.js verify --project <project-path> --ide <ide>` 校验结构。
-6. 如果校验失败，运行 `node apps/cli/dist/index.js doctor --project <project-path> --ide <ide>` 获取修复建议。
-7. 如果缺少 IDE 运行镜像或 `.agents/skills/`，运行 `node apps/cli/dist/index.js sync --project <project-path> --ide <ide>`。
+1. 在 `ai-video-workflow` 工具仓库内运行 `pnpm install`。
+2. 运行 `pnpm build`（或 `pnpm --filter ./apps/cli build`）。
+3. 先用 `cd` 切到你想存放创作项目的父目录（位于 `ai-video-workflow` 工具仓库之外，例如 `mkdir -p ../my-film-projects && cd ../my-film-projects`）。
+4. 通过 `node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init ...` 运行交互式或脚本化初始化（若位于同级目录如 `../my-film-projects`，`<repo-path>` 即为 `../ai-video-workflow`）。
+5. 运行 `node <repo-path>/apps/cli/bin/ai-video-workflow.mjs verify --project <project-path> --ide <ide>` 校验结构。
+6. 如果校验失败，运行 `node <repo-path>/apps/cli/bin/ai-video-workflow.mjs doctor --project <project-path> --ide <ide>` 获取修复建议。
+7. 如果缺少 IDE 运行镜像或 `.agents/skills/`，运行 `node <repo-path>/apps/cli/bin/ai-video-workflow.mjs sync --project <project-path> --ide <ide>`。
 8. 默认从 `00_前期研究/00_研究总览.md` 起步；如果已有完整剧本，加 `--start-from script` 并从 `01_概念策划/00_决策记录.md` → `故事内核.md` / `剧本.md` 开始。
 
-交互式初始化：
+交互式初始化（在工具仓库之外的目标父目录运行）：
 
 ```powershell
-node apps/cli/dist/index.js init
+# 将 <repo-path> 替换为你的本地工具仓库路径（例如 ../ai-video-workflow）
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init
 ```
 
 脚本化初始化：
 
 ```powershell
-node apps/cli/dist/index.js init --name my-ai-video-project --ide codex --image openai --video runway
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init --name my-ai-video-project --ide codex --image openai --video runway
 ```
 
 > `init` 会在**当前工作目录**下新建项目子目录（如 `./my-ai-video-project/`）。执行前务必先 `cd` 切到创作项目父目录，避免把作品嵌套建在工具仓库里面。
@@ -53,10 +54,10 @@ node apps/cli/dist/index.js init --name my-ai-video-project --ide codex --image 
 
 ```powershell
 # 已有完整剧本（跳过 Step 0）
-node apps/cli/dist/index.js init --name my-script-project --ide codex --image openai --video runway --start-from script
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init --name my-script-project --ide codex --image openai --video runway --start-from script
 
 # 敏捷直出视频模式 + 按需/跳过关键帧（D63）
-node apps/cli/dist/index.js init --name my-agile-short --ide cursor --image gpt-image-2 --video seedance --start-from script --profile agile --keyframe-mode on_demand
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init --name my-agile-short --ide cursor --image gpt-image-2 --video seedance --start-from script --profile agile --keyframe-mode on_demand
 ```
 
 后续随时可调整 `workflow.profile`（`standard | agile`）或 `workflow.keyframe_mode`（`all | on_demand | skip`），切换只改校验与展示，绝不删除已有提示词或媒体。
@@ -99,18 +100,18 @@ pnpm example:obsidian:in-project
 实际项目中，AI 智能体工作目录保持在项目根目录，Obsidian 只打开 `<project-path>/_views/obsidian/` 作为 vault（不要把项目根目录本身作为 vault）：
 
 ```powershell
-node apps/cli/dist/index.js export-obsidian --project <project-path> --in-project-view
-node apps/cli/dist/index.js verify-obsidian --project <project-path> --in-project-view
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs export-obsidian --project <project-path> --in-project-view
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs verify-obsidian --project <project-path> --in-project-view
 ```
 
 外部 vault 模式仍可通过 `--out <path>` / `--vault <path>` 使用。默认导出为安全增量模式：读取 `投影清单.json`，仅更新未被用户改动的生成文件，完整保留 `04_个人笔记/` 手写笔记。
 
-常用选项：
+常用选项（在工具仓库根目录运行）：
 
 ```powershell
-node apps/cli/dist/index.js export-obsidian --project examples/官方示例-云上早市 --in-project-view --dry-run
-node apps/cli/dist/index.js export-obsidian --project examples/官方示例-云上早市 --in-project-view --force
-node apps/cli/dist/index.js export-obsidian --project examples/官方示例-云上早市 --in-project-view --include-obsidian-ui
+node apps/cli/bin/ai-video-workflow.mjs export-obsidian --project examples/官方示例-云上早市 --in-project-view --dry-run
+node apps/cli/bin/ai-video-workflow.mjs export-obsidian --project examples/官方示例-云上早市 --in-project-view --force
+node apps/cli/bin/ai-video-workflow.mjs export-obsidian --project examples/官方示例-云上早市 --in-project-view --include-obsidian-ui
 ```
 
 `--dry-run` 只预览不写盘；`--force` 重建输出 vault 且拒绝删除含 `.git` 的目录；`--include-obsidian-ui` 附加可选书签与工作区建议，不覆盖已有用户配置。详见 [Obsidian Vault 投影](../contributors/obsidian-vault-projection.md)。
@@ -120,19 +121,19 @@ node apps/cli/dist/index.js export-obsidian --project examples/官方示例-云�
 如果 `_views/obsidian/` 残留旧投影文件，优先使用受清单保护的维护命令：
 
 ```powershell
-node apps/cli/dist/index.js clean-view --project <project-path> --dry-run
-node apps/cli/dist/index.js clean-view --project <project-path>
-node apps/cli/dist/index.js rebuild-view --project <project-path>
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs clean-view --project <project-path> --dry-run
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs clean-view --project <project-path>
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs rebuild-view --project <project-path>
 ```
 
 支持按范围局部清理或重建（`--kind workflow-notes|shot-pages|canvas|base|dashboard|obsidian-ui`、`--step 0..7`、`--shot shot-002`、`--dir <vault-relative-path>`、`--property 字段=值` 与 `--skip-sync`）：
 
 ```powershell
-node apps/cli/dist/index.js clean-view --project <project-path> --step 4 --dry-run
-node apps/cli/dist/index.js rebuild-view --project <project-path> --shot shot-002
-node apps/cli/dist/index.js clean-view --project <project-path> --kind canvas --dry-run
-node apps/cli/dist/index.js clean-view --project <project-path> --dir "01_阶段审核/04_关键帧生成" --dry-run
-node apps/cli/dist/index.js rebuild-view --project <project-path> --property 源文件类型=图片提示词
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs clean-view --project <project-path> --step 4 --dry-run
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs rebuild-view --project <project-path> --shot shot-002
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs clean-view --project <project-path> --kind canvas --dry-run
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs clean-view --project <project-path> --dir "01_阶段审核/04_关键帧生成" --dry-run
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs rebuild-view --project <project-path> --property 源文件类型=图片提示词
 ```
 
 日常维护优先运行带筛选条件的 `rebuild-view`，保证观看层始终完整可校验。

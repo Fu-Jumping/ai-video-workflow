@@ -454,11 +454,28 @@ function checkPub05(findings, relPath, lines, strict) {
   }
 }
 
+const PUBLIC_ROOT_DOCS = new Set([
+  "README.md",
+  "README.zh-CN.md",
+  "CONTRIBUTING.md",
+  "CONTRIBUTING.zh-CN.md",
+  "CODE_OF_CONDUCT.md",
+  "SECURITY.md",
+  "THIRD-PARTY-NOTICES.md",
+  "CHANGELOG.md",
+  "docs/index.md",
+]);
+
 function isPublicDoc(relPath) {
+  if (relPath.startsWith("docs/.vitepress/") || relPath.includes("/.vitepress/")) {
+    return false;
+  }
+  if (PUBLIC_ROOT_DOCS.has(relPath)) return true;
+  if (!relPath.endsWith(".md")) return false;
   return (
-    relPath === "README.md" ||
-    relPath === "README.zh-CN.md" ||
-    ((relPath.startsWith("docs/zh/") || relPath.startsWith("docs/en/")) && relPath.endsWith(".md"))
+    relPath.startsWith("docs/zh/") ||
+    relPath.startsWith("docs/en/") ||
+    relPath.startsWith(".github/skills/")
   );
 }
 
@@ -512,6 +529,56 @@ function extractDocLinks(content) {
   return links;
 }
 
+function isOutsideDir(anchorDir, targetPath) {
+  const relFromAnchor = path.relative(anchorDir, targetPath);
+  return (
+    relFromAnchor === ".." ||
+    relFromAnchor.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relFromAnchor)
+  );
+}
+
+function isForbiddenDocTarget(relToRoot) {
+  const lowerRel = relToRoot.toLowerCase();
+  return (
+    lowerRel === "docs/local-only" ||
+    lowerRel.startsWith("docs/local-only/") ||
+    lowerRel === "docs/context-engineering" ||
+    lowerRel.startsWith("docs/context-engineering/") ||
+    lowerRel === "docs/plans" ||
+    lowerRel.startsWith("docs/plans/") ||
+    lowerRel === "apps/desktop/docs" ||
+    lowerRel.startsWith("apps/desktop/docs/") ||
+    lowerRel === "fix_plan.md" ||
+    lowerRel === ".avw" ||
+    lowerRel.startsWith(".avw/") ||
+    lowerRel === ".libtv" ||
+    lowerRel.startsWith(".libtv/")
+  );
+}
+
+function hasSymlinkComponent(baseDir, targetPath) {
+  const rel = path.relative(baseDir, targetPath);
+  if (!rel || rel === "." || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return false;
+  }
+  const parts = rel.split(path.sep);
+  let current = baseDir;
+  for (const part of parts) {
+    current = path.join(current, part);
+    let stat;
+    try {
+      stat = fs.lstatSync(current);
+    } catch {
+      return false;
+    }
+    if (stat.isSymbolicLink()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function resolveDocTarget(rootDir, docRelPath, rawTarget) {
   let decoded = rawTarget;
   try {
@@ -524,30 +591,45 @@ function resolveDocTarget(rootDir, docRelPath, rawTarget) {
     return { escapesRoot: true, exists: false, resolvedRelPath: decoded };
   }
 
-  const baseCandidates = [];
+  const isVitePressDoc = docRelPath.startsWith("docs/");
+  const docsDir = path.resolve(rootDir, "docs");
+  const docsPublicDir = path.resolve(rootDir, "docs", "public");
+
+  const anchorEntries = [];
   if (decoded.startsWith("/")) {
     const sub = decoded.replace(/^\/+/, "");
-    baseCandidates.push(path.resolve(rootDir, "docs", sub));
-    baseCandidates.push(path.resolve(rootDir, "docs", "public", sub));
-    baseCandidates.push(path.resolve(rootDir, sub));
+    if (isVitePressDoc) {
+      anchorEntries.push({ anchorDir: docsDir, baseCandidate: path.resolve(docsDir, sub) });
+      anchorEntries.push({ anchorDir: docsPublicDir, baseCandidate: path.resolve(docsPublicDir, sub) });
+    } else {
+      anchorEntries.push({ anchorDir: rootDir, baseCandidate: path.resolve(rootDir, sub) });
+    }
   } else {
-    baseCandidates.push(path.resolve(rootDir, path.dirname(docRelPath), decoded));
+    anchorEntries.push({
+      anchorDir: rootDir,
+      baseCandidate: path.resolve(rootDir, path.dirname(docRelPath), decoded),
+    });
   }
 
-  for (const baseCandidate of baseCandidates) {
-    const relToRoot = toPosix(path.relative(rootDir, baseCandidate));
-    if (path.isAbsolute(relToRoot) || relToRoot.startsWith("../") || relToRoot === "..") {
-      return { escapesRoot: true, exists: false, resolvedRelPath: relToRoot };
+  let sawEscape = false;
+  let escapedRelPath = "";
+  let sawForbidden = false;
+  let forbiddenRelPath = "";
+  let sawSymlink = false;
+  let symlinkRelPath = "";
+
+  for (const { anchorDir, baseCandidate } of anchorEntries) {
+    if (isOutsideDir(anchorDir, baseCandidate) || isOutsideDir(rootDir, baseCandidate)) {
+      sawEscape = true;
+      escapedRelPath = toPosix(path.relative(anchorDir, baseCandidate));
+      continue;
     }
-    const lowerRel = relToRoot.toLowerCase();
-    if (
-      lowerRel === "docs/local-only" ||
-      lowerRel.startsWith("docs/local-only/") ||
-      lowerRel === "apps/desktop/docs" ||
-      lowerRel.startsWith("apps/desktop/docs/") ||
-      lowerRel === "fix_plan.md"
-    ) {
-      return { forbiddenTarget: true, exists: false, resolvedRelPath: relToRoot };
+
+    const relToRoot = toPosix(path.relative(rootDir, baseCandidate));
+    if (isForbiddenDocTarget(relToRoot)) {
+      sawForbidden = true;
+      forbiddenRelPath = relToRoot;
+      continue;
     }
 
     const candidates = [
@@ -556,19 +638,65 @@ function resolveDocTarget(rootDir, docRelPath, rawTarget) {
       path.join(baseCandidate, "index.md"),
     ];
     for (const candidate of candidates) {
-      if (fs.existsSync(candidate)) {
-        const stat = fs.statSync(candidate);
-        if (stat.isFile()) {
-          return {
-            exists: true,
-            resolvedRelPath: toPosix(path.relative(rootDir, candidate)),
-          };
-        }
+      if (isOutsideDir(anchorDir, candidate) || isOutsideDir(rootDir, candidate)) {
+        continue;
+      }
+      const candidateRelToRoot = toPosix(path.relative(rootDir, candidate));
+      if (isForbiddenDocTarget(candidateRelToRoot)) {
+        sawForbidden = true;
+        forbiddenRelPath = candidateRelToRoot;
+        continue;
+      }
+      if (hasSymlinkComponent(rootDir, candidate)) {
+        sawSymlink = true;
+        symlinkRelPath = candidateRelToRoot;
+        continue;
+      }
+      let stat;
+      try {
+        stat = fs.lstatSync(candidate);
+      } catch {
+        continue;
+      }
+      if (stat.isSymbolicLink()) {
+        sawSymlink = true;
+        symlinkRelPath = candidateRelToRoot;
+        continue;
+      }
+      if (stat.isFile()) {
+        return {
+          exists: true,
+          resolvedRelPath: candidateRelToRoot,
+        };
+      }
+      if (
+        candidate === baseCandidate &&
+        !isVitePressDoc &&
+        decoded.endsWith("/") &&
+        stat.isDirectory()
+      ) {
+        return {
+          exists: true,
+          resolvedRelPath: candidateRelToRoot,
+        };
       }
     }
   }
 
-  return { exists: false, resolvedRelPath: toPosix(path.relative(rootDir, baseCandidates[0])) };
+  if (sawSymlink) {
+    return { symlinkTarget: true, exists: false, resolvedRelPath: symlinkRelPath };
+  }
+  if (sawForbidden) {
+    return { forbiddenTarget: true, exists: false, resolvedRelPath: forbiddenRelPath };
+  }
+  if (sawEscape) {
+    return { escapesRoot: true, exists: false, resolvedRelPath: escapedRelPath };
+  }
+
+  return {
+    exists: false,
+    resolvedRelPath: toPosix(path.relative(rootDir, anchorEntries[0].baseCandidate)),
+  };
 }
 
 function checkPub06(findings, rootDir, relPath, content, strict) {
@@ -664,6 +792,19 @@ function checkPub06(findings, rootDir, relPath, content, strict) {
           file: relPath,
           line,
           message: `对外文档链接指向内部/已移出文档 (${target} -> ${resolved.resolvedRelPath})`,
+        },
+        strict
+      );
+      continue;
+    }
+    if (resolved.symlinkTarget) {
+      addFinding(
+        findings,
+        {
+          rule: "PUB-06",
+          file: relPath,
+          line,
+          message: `对外文档禁止链接指向符号链接目标 (${target} -> ${resolved.resolvedRelPath})`,
         },
         strict
       );

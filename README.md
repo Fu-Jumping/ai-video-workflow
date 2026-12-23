@@ -30,7 +30,7 @@ Making a multi-shot AI short film usually breaks down in three predictable ways:
 AI Video Workflow solves all three with a **file-first architecture**:
 
 - **Your local film folder is the Single Source of Truth.** Scripts, world settings (1 entity per folder with stable IDs), storyboard trees, and prompt sheets live as clean Markdown and YAML files you own forever.
-- **Work with your favorite external AI — safely.** Connect **11 external AI clients** through the open `.agents/skills/` standard and a built-in zero-install MCP server (12 read-only inspection tools + 1 controlled review-push tool, strict zero secret/path leakage, zero unapproved credit spend).
+- **Work with your favorite external AI — safely.** Connect **11 external AI clients** through the open `.agents/skills/` standard and a built-in zero-install MCP server (13 tools: 12 read-only + 1 controlled `review_push`, 12 static resources + 3 dynamic templates, 6 prompts — strict zero secret/path leakage and zero unapproved credit spend).
 - **Review like a director, never overwrite locked work.** External AI edits go through a centralized Desktop Review workbench with field-level diffs, one-click partial keep/revert, structured revision tickets (`ANN-xxx`), and manual prompt lock protection (`.avw/shot-overrides.json`).
 - **Ingest, rough-cut, and deliver locally.** Copy external documents, images, and clips into your project with SHA-256 deduplication and provenance metadata, assemble a rough cut on the built-in timeline, and export MP4 with CJK subtitles (bundled LGPL FFmpeg), Jianying native drafts, or OTIO / FCP7XML.
 
@@ -52,7 +52,7 @@ AI Video Workflow solves all three with a **file-first architecture**:
 | --- | --- | --- |
 | **Director Desktop Workbench** | Darkroom-styled Electron app with visual Script, World Settings, Storyboard, Darkroom Media Picking, Reference Library, Centralized Review, and Rough-Cut Timeline. | [Desktop Guide](docs/en/desktop/index.md) |
 | **Steps 0–7 Structured Pipeline** | Optional Research (`Step 0`) through Concept & Script (`Step 1`), World Settings (`Step 2`), Storyboard Tree (`Step 3`), Auto-Assembled Image/Video Prompt Sheets (`Steps 4–5`), Execution & Rough Cut (`Step 6`), and Multi-Platform Publish Kit (`Step 7`). | [Workflow Overview](docs/en/workflow/overview.md) |
-| **11 External AI Clients & MCP** | Automatic `.agents/skills/` (9 skills) + 4 lightweight host pointers + 1-click bundled/global MCP configs inside Desktop Project Settings. 12 read-only diagnostic tools (`analyze_impact`, `check_project_freshness`, `lint_project_prompts`, `get_review_queue_status`, `list_media_status`, `get_dreamina_status`, etc.) + 12 static resources + 6 prompts. | [External AI Collaboration](docs/en/ide-integrations/external-ai-collaboration.md) |
+| **11 External AI Clients & MCP** | Automatic `.agents/skills/` (9 skills) + 4 lightweight host pointers + 1-click bundled/global MCP configs inside Desktop Project Settings. 13 tools (12 read-only + 1 controlled `review_push`, including `analyze_impact`, `check_project_freshness`, `lint_project_prompts`, `get_review_queue_status`, `list_media_status`, `get_dreamina_status`) + 12 static resources + 3 dynamic templates + 6 prompts. | [External AI Collaboration](docs/en/ide-integrations/external-ai-collaboration.md) |
 | **Centralized Review & Lock Guard** | Field-level red/green diff, dual disk/baseline preview, per-field partial keep/revert, structured `ANN-xxx` revision tickets, cross-process write locking, live dual-screen watcher, and `.avw/shot-overrides.json` manual lock visibility. | [Verify & Iterate](docs/en/quickstart/verify-and-iterate.md) |
 | **Asset Ingest & Local Delivery** | `ref ingest` & `media ingest` with SHA-256 dedupe and provenance metadata (platform, model, prompt, note), offline Dreamina canvas binding sharing, read-only Obsidian vault projection, local LGPL FFmpeg MP4 export, and Jianying draft export. | [Execution & Delivery](docs/en/workflow/step-06-execution-plan.md) |
 
@@ -102,19 +102,19 @@ cd ai-video-workflow
 pnpm install
 pnpm --filter ./apps/cli build
 
-# Initialize a new film project outside the tool repository
-node apps/cli/bin/ai-video-workflow.mjs init \
+# Move outside the tool repository and initialize a new film project
+mkdir -p ../my-film-projects && cd ../my-film-projects
+node ../ai-video-workflow/apps/cli/bin/ai-video-workflow.mjs init \
   --name "Rainy Alley Bookstall" \
-  --target "../my-film-projects" \
   --ide codex \
   --image gpt-image-2 \
   --video seedance \
   --start-from script
 
 # Assemble read-only prompt sheets, run verification, and push for review
-node apps/cli/bin/ai-video-workflow.mjs content assemble --project "../my-film-projects/Rainy Alley Bookstall"
-node apps/cli/bin/ai-video-workflow.mjs verify --project "../my-film-projects/Rainy Alley Bookstall" --ide codex
-node apps/cli/bin/ai-video-workflow.mjs review push --project "../my-film-projects/Rainy Alley Bookstall" \
+node ../ai-video-workflow/apps/cli/bin/ai-video-workflow.mjs content assemble --project "./Rainy Alley Bookstall"
+node ../ai-video-workflow/apps/cli/bin/ai-video-workflow.mjs verify --project "./Rainy Alley Bookstall" --ide codex
+node ../ai-video-workflow/apps/cli/bin/ai-video-workflow.mjs review push --project "./Rainy Alley Bookstall" \
   --title "Initial storyboard draft" \
   --summary "Completed Steps 1-5 and verified frame alignment"
 ```

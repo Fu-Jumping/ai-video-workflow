@@ -3,7 +3,7 @@ name: Deploy Docs to GitHub Pages
 on:
   workflow_dispatch:
   push:
-    branches: [master]
+    branches: [master, main]
     paths:
       - "docs/**"
       - "package.json"
@@ -39,6 +39,8 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Build VitePress documentation site
+        env:
+          VITEPRESS_BASE: /ai-video-workflow/
         run: pnpm docs:build
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

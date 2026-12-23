@@ -9,7 +9,7 @@
 | 你的角色 | 推荐第一站 | 你将获得 |
 | --- | --- | --- |
 | **短片创作者 / 导演** | [AVW Desktop 桌面端指南](./desktop/index.md) | 暗房青蓝可视化工作台：剧本、世界设定、分镜、暗房选片、参考素材库、集中审核，以及本地 MP4 / 剪映粗剪交付。 |
-| **外部 AI 协作用户（Cursor / Claude / Codex 等）** | [外部 AI 协作全景（11 家客户端）](./ide-integrations/external-ai-collaboration.md) | 桌面端一键复制随包免安装或全局 CLI MCP 配置、`.agents/skills/`（9 套技能）、12 项只读自查工具与 `#/review` 集中审核交接。 |
+| **外部 AI 协作用户（Cursor / Claude / Codex 等）** | [外部 AI 协作全景（11 家客户端）](./ide-integrations/external-ai-collaboration.md) | 桌面端一键复制随包免安装或全局 CLI MCP 配置、`.agents/skills/`（9 套技能）、13 项工具（12 项只读自查 + 1 项受控推审 `review_push`）、12 项静态资源 + 3 套动态模板、6 条提示模板与 `#/review` 集中审核交接。 |
 | **零代码新手** | [新手：让智能体代跑 CLI](./quickstart/beginner-agent-init.md) | 复制一段引导词，让 AI 助手代你检查工具仓库、运行 `init` 建项，并先完成 Step 1 决策访谈。 |
 | **命令行与脚本化用户** | [快速开始](./quickstart/index.md) | 完整 CLI 命令速查：`init`、`sync`、`content assemble`、`verify`、`review push`、`ref ingest`、`media ingest`、`roughcut` 与 Obsidian 审阅视图。 |
 

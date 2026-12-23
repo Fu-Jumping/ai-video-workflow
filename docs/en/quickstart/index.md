@@ -26,25 +26,26 @@ Best for creators who live inside Cursor, Claude Code, Codex, Trae, Antigravity,
 
 Requires **Node.js 24+** and **pnpm 10+**:
 
-1. Run `pnpm install`.
-2. Run `pnpm build`.
-3. `cd` into the parent directory where you want your creative project stored (outside the `ai-video-workflow` tool repository).
-4. Initialize interactively or via scripted flags.
-5. Verify with `node apps/cli/dist/index.js verify --project <project-path> --ide <ide>`.
-6. If verification fails, diagnose with `node apps/cli/dist/index.js doctor --project <project-path> --ide <ide>`.
-7. If IDE runtime files or `.agents/skills/` are missing, run `node apps/cli/dist/index.js sync --project <project-path> --ide <ide>`.
+1. Inside the `ai-video-workflow` tool repository, run `pnpm install`.
+2. Run `pnpm build` (or `pnpm --filter ./apps/cli build`).
+3. `cd` into the parent directory where you want your creative project stored (outside the `ai-video-workflow` tool repository, e.g. `mkdir -p ../my-film-projects && cd ../my-film-projects`).
+4. Initialize interactively or via scripted flags using `node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init ...` (when working in a sibling folder such as `../my-film-projects`, `<repo-path>` is `../ai-video-workflow`).
+5. Verify with `node <repo-path>/apps/cli/bin/ai-video-workflow.mjs verify --project <project-path> --ide <ide>`.
+6. If verification fails, diagnose with `node <repo-path>/apps/cli/bin/ai-video-workflow.mjs doctor --project <project-path> --ide <ide>`.
+7. If IDE runtime files or `.agents/skills/` are missing, run `node <repo-path>/apps/cli/bin/ai-video-workflow.mjs sync --project <project-path> --ide <ide>`.
 8. By default, start from `00_前期研究/00_研究总览.md`. If you already have a complete script, initialize with `--start-from script` and begin from `01_概念策划/00_决策记录.md` → `故事内核.md` / `剧本.md`.
 
-Interactive initialization:
+Interactive initialization (run from your chosen parent directory outside the tool repository):
 
 ```powershell
-node apps/cli/dist/index.js init
+# Replace <repo-path> with your local tool repo path (e.g. ../ai-video-workflow)
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init
 ```
 
 Scripted initialization:
 
 ```powershell
-node apps/cli/dist/index.js init --name my-ai-video-project --ide codex --image openai --video runway
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init --name my-ai-video-project --ide codex --image openai --video runway
 ```
 
 > `init` creates the project as a subdirectory of your **current working directory** (e.g. `./my-ai-video-project/`). Always `cd` into your chosen parent directory first so the project is never nested inside the tool repository.
@@ -53,10 +54,10 @@ Complete-script & agile direct-to-video initialization examples:
 
 ```powershell
 # Start from an existing script (skips Step 0)
-node apps/cli/dist/index.js init --name my-script-project --ide codex --image openai --video runway --start-from script
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init --name my-script-project --ide codex --image openai --video runway --start-from script
 
 # Agile direct-to-video profile with on-demand or skipped keyframes (D63)
-node apps/cli/dist/index.js init --name my-agile-short --ide cursor --image gpt-image-2 --video seedance --start-from script --profile agile --keyframe-mode on_demand
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs init --name my-agile-short --ide cursor --image gpt-image-2 --video seedance --start-from script --profile agile --keyframe-mode on_demand
 ```
 
 Switching `workflow.profile` (`standard | agile`) or `workflow.keyframe_mode` (`all | on_demand | skip`) later only updates rules and UI display and never deletes existing prompts or media.
@@ -99,18 +100,18 @@ pnpm example:obsidian:in-project
 Keep your AI agent's working directory at the project root and open only `<project-path>/_views/obsidian/` as the Obsidian vault (never open `<project-path>/` itself as the vault):
 
 ```powershell
-node apps/cli/dist/index.js export-obsidian --project <project-path> --in-project-view
-node apps/cli/dist/index.js verify-obsidian --project <project-path> --in-project-view
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs export-obsidian --project <project-path> --in-project-view
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs verify-obsidian --project <project-path> --in-project-view
 ```
 
 External vault mode remains available via `--out <path>` / `--vault <path>`. Default export is safe and incremental: it reads `投影清单.json`, updates only unchanged generated files, and preserves hand-written notes under `04_个人笔记/`.
 
-Common options:
+Common options (run from inside the tool repository root):
 
 ```powershell
-node apps/cli/dist/index.js export-obsidian --project examples/官方示例-云上早市 --in-project-view --dry-run
-node apps/cli/dist/index.js export-obsidian --project examples/官方示例-云上早市 --in-project-view --force
-node apps/cli/dist/index.js export-obsidian --project examples/官方示例-云上早市 --in-project-view --include-obsidian-ui
+node apps/cli/bin/ai-video-workflow.mjs export-obsidian --project examples/官方示例-云上早市 --in-project-view --dry-run
+node apps/cli/bin/ai-video-workflow.mjs export-obsidian --project examples/官方示例-云上早市 --in-project-view --force
+node apps/cli/bin/ai-video-workflow.mjs export-obsidian --project examples/官方示例-云上早市 --in-project-view --include-obsidian-ui
 ```
 
 `--dry-run` previews without writing. `--force` rebuilds the output vault and refuses to delete any vault containing `.git`. `--include-obsidian-ui` adds optional suggested Bookmarks and Workspace without overwriting existing user config. See [Obsidian Vault Projection](../contributors/obsidian-vault-projection.md) for full boundaries.
@@ -120,19 +121,19 @@ node apps/cli/dist/index.js export-obsidian --project examples/官方示例-云�
 If `_views/obsidian/` contains stale projection files, use the manifest-safe maintenance commands:
 
 ```powershell
-node apps/cli/dist/index.js clean-view --project <project-path> --dry-run
-node apps/cli/dist/index.js clean-view --project <project-path>
-node apps/cli/dist/index.js rebuild-view --project <project-path>
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs clean-view --project <project-path> --dry-run
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs clean-view --project <project-path>
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs rebuild-view --project <project-path>
 ```
 
 Filtered maintenance is also supported (`--kind workflow-notes|shot-pages|canvas|base|dashboard|obsidian-ui`, `--step 0..7`, `--shot shot-002`, `--dir <vault-relative-path>`, `--property field=value`, and `--skip-sync`):
 
 ```powershell
-node apps/cli/dist/index.js clean-view --project <project-path> --step 4 --dry-run
-node apps/cli/dist/index.js rebuild-view --project <project-path> --shot shot-002
-node apps/cli/dist/index.js clean-view --project <project-path> --kind canvas --dry-run
-node apps/cli/dist/index.js clean-view --project <project-path> --dir "01_阶段审核/04_关键帧生成" --dry-run
-node apps/cli/dist/index.js rebuild-view --project <project-path> --property 源文件类型=图片提示词
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs clean-view --project <project-path> --step 4 --dry-run
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs rebuild-view --project <project-path> --shot shot-002
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs clean-view --project <project-path> --kind canvas --dry-run
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs clean-view --project <project-path> --dir "01_阶段审核/04_关键帧生成" --dry-run
+node <repo-path>/apps/cli/bin/ai-video-workflow.mjs rebuild-view --project <project-path> --property 源文件类型=图片提示词
 ```
 
 Prefer filtered `rebuild-view` for routine maintenance so the viewing layer stays complete and verifiable.

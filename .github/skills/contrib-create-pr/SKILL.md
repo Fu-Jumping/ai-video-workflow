@@ -13,7 +13,7 @@ Prepare a clean, review-ready Pull Request for the **`ai-video-workflow`** tool 
 2. **Never spend live AI/generation credits**: Never invoke real image, video, LibTV, or Dreamina generation APIs while preparing or testing a PR.
 3. **Coding & security rules**:
    - Do not use `RegExp.prototype.exec` in new JS/TS/MJS code; use `String.prototype.match` or `String.prototype.matchAll`.
-   - Never add subprocess execution calls to `apps/cli/src/lib/libtv/register.ts`.
+   - Never introduce shell-invoking subprocess wrappers (such as `exec(`, `execSync(`, or `shell: true`) into `apps/cli/src/lib/libtv/register.ts`; only allowlisted arguments with `execFile` and `shell: false` are permitted.
    - Never commit symbolic links anywhere in the repository.
    - Never introduce machine-local paths (`<project-path>`, `~`, `%APPDATA%` only), private gitignored local workspace references, secrets, or remote shell pipe install snippets.
 4. **Preserve CI & packaging contracts**: Never remove required checks in `.github/workflows/ci.yml` or alter `.github/workflows/build-ffmpeg-lgpl.yml` / `apps/desktop/resources/LICENSES/` without passing `apps/desktop/tests/b4-packaging-and-settings.test.ts`.

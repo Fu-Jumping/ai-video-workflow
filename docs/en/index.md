@@ -9,7 +9,7 @@
 | Who You Are | Best First Step | What You Get |
 | --- | --- | --- |
 | **Film Creator / Director** | [AVW Desktop Guide](./desktop/index.md) | Visual darkroom workbench for Script, World Settings, Storyboard, Media Picking, Reference Library, Centralized Review, and Local MP4 / Jianying Delivery. |
-| **External AI User (Cursor / Claude / Codex / etc.)** | [External AI Collaboration (11 Clients)](./ide-integrations/external-ai-collaboration.md) | One-click Bundled or Global MCP setup, `.agents/skills/` (9 skills), 12 read-only diagnostic tools, and `#/review` centralized diff handoff. |
+| **External AI User (Cursor / Claude / Codex / etc.)** | [External AI Collaboration (11 Clients)](./ide-integrations/external-ai-collaboration.md) | One-click Bundled or Global MCP setup, `.agents/skills/` (9 skills), 13 tools (12 read-only + 1 controlled `review_push`), 12 static resources + 3 dynamic templates, 6 prompts, and `#/review` centralized diff handoff. |
 | **First-Time CLI / Non-Technical User** | [Beginner Agent Start](./quickstart/beginner-agent-init.md) | Copy-ready prompt so your AI assistant sets up the tool repo, runs `init`, and walks you through the Step 1 decision interview. |
 | **Scripted / Power User** | [Quickstart](./quickstart/index.md) | Full CLI commands for `init`, `sync`, `content assemble`, `verify`, `review push`, `ref ingest`, `media ingest`, `roughcut`, and Obsidian vault projection. |
 

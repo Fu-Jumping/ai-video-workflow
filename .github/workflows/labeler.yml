@@ -1,0 +1,20 @@
+name: PR Labeler
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  label:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Apply PR labels from .github/labeler.yml
+        uses: actions/labeler@v5
+        continue-on-error: true
+        with:
+          configuration-path: .github/labeler.yml

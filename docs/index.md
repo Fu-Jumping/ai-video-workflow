@@ -25,7 +25,7 @@ features:
     link: /en/desktop/
     linkText: Explore AVW Desktop
   - title: 11 External AI Clients & Zero-Install MCP
-    details: One-click MCP setup for Cursor, Claude Code, Codex, Trae, Antigravity, Windsurf, Cline, Gemini CLI, VS Code Copilot, OpenCode, and Cherry Studio — with 12 read-only diagnostics tools and 9 open-standard skills.
+    details: One-click MCP setup for Cursor, Claude Code, Codex, Trae, Antigravity, Windsurf, Cline, Gemini CLI, VS Code Copilot, OpenCode, and Cherry Studio — with 13 tools (12 read-only + 1 controlled review_push), 12 static resources + 3 dynamic templates, 6 prompts, and 9 open-standard skills.
     link: /en/ide-integrations/external-ai-collaboration
     linkText: External AI Collaboration
   - title: Structured Steps 0–7 Pipeline

@@ -1,0 +1,29 @@
+name: PR Title
+
+on:
+  pull_request:
+    branches: [master, main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - name: PR title Conventional Commit / Revert check
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          node -e '
+            const title = (process.env.PR_TITLE || "").trim();
+            const conventional = /^(feat|fix|docs|refactor|test|chore|ci|build|perf|style|revert)(\([A-Za-z0-9._/-]+(?:,\s*[A-Za-z0-9._/-]+)*\))?!?:\s+\S/;
+            const githubRevert = /^Revert ".+"$/;
+            if (!conventional.test(title) && !githubRevert.test(title)) {
+              console.error("Invalid PR title:", title);
+              console.error("Expected Conventional Commits prefix (e.g. feat(cli): 新增xxx or chore(deps): ...) or GitHub Revert (Revert \"...\").");
+              process.exit(1);
+            }
+            console.log("PR title check passed:", title);
+          '

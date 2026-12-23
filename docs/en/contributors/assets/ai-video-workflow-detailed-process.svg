@@ -43,8 +43,8 @@
   <text x="1026" y="228" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Cursor, Claude Code, Codex, Trae, Antigravity</text>
   <text x="1026" y="250" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Windsurf, Cline, Gemini CLI, VS Code, OpenCode, Cherry</text>
   <text x="1026" y="272" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• .agents/skills/ (9 skills) + 4 host entry pointers</text>
-  <text x="1026" y="294" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• MCP: 12 Read-Only Tools + 1 Review Push Tool</text>
-  <text x="1026" y="316" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• 12 Static Resources + 6 Workflow Prompts</text>
+  <text x="1026" y="294" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• MCP: 13 Tools (12 RO + push)</text>
+  <text x="1026" y="316" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• 12 Resources + 3 Templates + 6 Prompts</text>
   <text x="1026" y="346" fill="#34d399" font-family="JetBrains Mono, Consolas, monospace" font-size="12">Zero startup scan · Path redaction · Zero credits</text>
 
   <!-- Center Hub: Review Queue & Collaboration Bridge -->

@@ -28,7 +28,8 @@ mcp:
       - any-glob-to-any-file:
           - "apps/cli/src/lib/mcp/**"
           - "apps/cli/tests/mcp-*.test.ts"
-          - "apps/desktop/src/main/mcp-*.ts"
+          - "apps/desktop/electron/mcp-*.ts"
+          - "apps/desktop/src/service/project/collab-service.ts"
 
 ci:
   - changed-files:
