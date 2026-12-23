@@ -1,0 +1,56 @@
+name: "Pack or Adapter Proposal / 工作流包或平台适配提案"
+description: "Propose a new workflow pack, image/video generation model adapter, export target, or external AI client integration. / 提议新的工作流包、生图生视频平台或外部 AI 客户端适配。"
+title: "[Proposal]: "
+labels: ["proposal", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提议新的工作流包、生成模型适配或外部 AI 客户端接入！
+        提交前可查阅 `docs/en/creators/create-a-pack.md` / `docs/zh/creators/create-a-pack.md` 与 `docs/en/contributors/adapter-boundaries.md` / `docs/zh/contributors/adapter-boundaries.md`。
+
+  - type: dropdown
+    id: proposal_type
+    attributes:
+      label: "Proposal Category / 提案类型"
+      options:
+        - "New Workflow Pack / 新工作流包"
+        - "New Image or Video Model / Platform Adapter / 新生图或生视频平台适配"
+        - "New External AI Client Integration / 新外部 AI 客户端接入"
+        - "New Export or Review View Adapter / 新导出或审阅视图适配"
+    validations:
+      required: true
+
+  - type: input
+    id: target_name
+    attributes:
+      label: "Target Pack, Model, Platform, or Client Name / 目标名称"
+      placeholder: "e.g. Documentary Pack / Runway Gen-4 / Kiro IDE"
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: "Target Workflow & Scope / 目标场景与边界"
+      description: "Who needs this integration, what steps (Steps 0–7) does it cover, and how does it fit the file-first architecture? / 面向哪些创作者、覆盖哪些步骤、如何与文件优先架构衔接？"
+    validations:
+      required: true
+
+  - type: textarea
+    id: contract_and_safety
+    attributes:
+      label: "Contract, Credentials & Credit-Safety Design / 契约与额度安全设计"
+      description: "Explain file contracts, how credentials stay out of tracked project files, how dry-run/mock testing works, and how zero unapproved credit spend is enforced. / 说明文件契约、零凭据落盘方案、Mock 测试方案，以及如何保证绝不未经确认消耗额度。"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribution_readiness
+    attributes:
+      label: "Contribution Plan / 贡献意向"
+      options:
+        - label: "I am willing to submit a PR with automated tests and bilingual docs after design alignment. / 设计对齐后，我愿意提交包含自动化测试与双语文档的 PR。"
+          required: false
+        - label: "I searched existing Issues to avoid duplicate proposals. / 我已检索已有 Issues，确认非重复提案。"
+          required: true

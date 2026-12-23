@@ -20,6 +20,23 @@ jobs:
         run: pnpm audit:public-release:strict
       - name: Public release audit self-test
         run: node --test scripts/audit-public-release.test.mjs
+      - name: Bilingual documentation parity & skill hygiene check
+        run: pnpm docs:check-bilingual
+      - name: PR title Conventional Commit prefix check
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          node -e '
+            const title = (process.env.PR_TITLE || "").trim();
+            const ok = Boolean(title.match(/^(feat|fix|docs|refactor|test|chore|ci|build|perf|style|revert)(\([^)]+\))?!?:\s+.+/));
+            if (!ok) {
+              console.error("Invalid PR title:", title);
+              console.error("Expected Conventional Commits prefix, e.g. feat(cli): 新增xxx");
+              process.exit(1);
+            }
+            console.log("PR title check passed:", title);
+          '
       - name: CLI TypeScript check
         run: pnpm --filter ai-video-workflow exec tsc --noEmit
       - name: CLI build, docs build, CLI Vitest & example verify

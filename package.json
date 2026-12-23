@@ -8,6 +8,7 @@
     "build": "pnpm --filter ./apps/cli build && pnpm docs:build",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
+    "docs:check-bilingual": "node scripts/check-bilingual-docs.mjs",
     "example:obsidian": "node apps/cli/dist/index.js export-obsidian --project examples/官方示例-云上早市 --out .tmp/官方示例-云上早市-obsidian --force && node apps/cli/dist/index.js verify-obsidian --project examples/官方示例-云上早市 --vault .tmp/官方示例-云上早市-obsidian",
     "example:obsidian:ui": "node apps/cli/dist/index.js export-obsidian --project examples/官方示例-云上早市 --out .tmp/官方示例-云上早市-obsidian-ui --force --include-obsidian-ui && node apps/cli/dist/index.js verify-obsidian --project examples/官方示例-云上早市 --vault .tmp/官方示例-云上早市-obsidian-ui",
     "example:obsidian:in-project": "node apps/cli/dist/index.js export-obsidian --project examples/官方示例-云上早市 --in-project-view --force && node apps/cli/dist/index.js verify-obsidian --project examples/官方示例-云上早市 --in-project-view",

@@ -1,0 +1,49 @@
+name: "Docs Feedback / 文档反馈"
+description: "Report missing documentation, factual errors, broken links, or EN/ZH translation drift. / 反馈文档缺失、事实错误、断链或中英翻译不一致。"
+title: "[Docs]: "
+labels: ["documentation", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢帮助改进中英双语文档！所有公开文档由 `pnpm docs:check-bilingual` 与 `pnpm docs:build` 保障 1:1 对等与零死链。
+
+  - type: dropdown
+    id: feedback_type
+    attributes:
+      label: "Issue Type / 问题类型"
+      options:
+        - "Missing Documentation / 文档缺失"
+        - "Factual or Command Error / 事实或命令错误"
+        - "EN/ZH Translation Mismatch / 中英双语内容不一致"
+        - "Broken Link or Navigation / 链接失效或导航问题"
+        - "Clarity or Onboarding Improvement / 表达不清或新手引导建议"
+    validations:
+      required: true
+
+  - type: input
+    id: doc_location
+    attributes:
+      label: "Document Path or URL / 文档路径或页面链接"
+      description: "Use a repository path in backticks (e.g. `docs/zh/desktop/index.md`) or full URL. / 填写仓库内路径或完整网址。"
+      placeholder: "e.g. `docs/en/ide-integrations/external-ai-collaboration.md` or `README.zh-CN.md`"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: "What Needs Fixing & Suggested Improvement / 具体问题与修改建议"
+      description: "Quote the confusing or inaccurate section and describe what it should say instead. / 引用有误或不清晰的段落，并说明你建议的改法。"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "Checklist / 确认项"
+      options:
+        - label: "I searched existing Issues to avoid duplicates. / 我已检索已有 Issues，确认非重复反馈。"
+          required: true
+        - label: "I would like to open a PR to fix this (keeping both EN and ZH in sync). / 我愿意提交 PR 修复并同步更新中英双语。"
+          required: false

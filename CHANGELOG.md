@@ -1,44 +1,77 @@
 # Changelog
 
-## Unreleased
+All notable changes to **AI Video Workflow** are documented in this file.
 
-### Desktop v0.1.0 (First Public Windows x64 Release)
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-- Shipped the AVW Desktop V6 director workbench covering Steps 1–7, media review, rough-cut sequencing, delivery export, and centralized external-AI review (`#/review`).
-- Added agile direct-to-video & keyframe flexibility: skip reference keyframes project-wide or toggle per shot between direct-to-video and keyframe-assisted generation while keeping canonical storyboard sync intact.
-- Completed pure-LGPL FFmpeg 7.1.1 shared library Windows CI build pipeline with standalone MP4 + Chinese ASS subtitle smoke testing, strict packaging compliance audit (`--require-ffmpeg-binaries`), NSIS per-user installer packaging, `SHA256SUMS.txt`, matching `ffmpeg-7.1.1.tar.xz` source tarball archival, and draft-only GitHub Release staging.
-- Fixed the desktop in-app update feed URL (`DEFAULT_UPDATE_FEED_URL`) to point to `Fu-Jumping/ai-video-workflow/releases/latest` instead of the legacy placeholder repo.
-- Upgraded GitHub Actions workflows (`ci.yml` and `build-ffmpeg-lgpl.yml`) to Node 24-native major versions (`actions/checkout@v7`, `actions/setup-node@v7`, `pnpm/action-setup@v6`, `actions/upload-artifact@v7`) and removed the duplicate `pnpm` version specifier that conflicted with `packageManager`.
-- Added Desktop `v0.1.0` Windows x64 download and installation sections to `README.zh-CN.md` and `README.md`.
+> **Versioning Note:** Historical CLI & workflow-pack milestones (`0.1.0` → `0.3.0`) were tracked before the Desktop workbench joined the monorepo. The Desktop application ships its first public Windows x64 release as **Desktop `v0.1.0`** under the current `Unreleased` consolidation line.
 
-### Earlier Unreleased Changes
+---
 
-- Added a confirmation gate for `libtv project delete`: non-interactive runs require an explicit `--yes`, TTY runs get a confirm prompt (default false).
-- Added a stderr credential-source notice (environment variable or credentials file path with a masked account identity) before any real LibTV backend call; `--mock` stays silent.
-- Added a `--allow-generation` hard gate to `libtv node create --run`, the default `libtv node [node] --run` usage, and `libtv group create --run`, matching the refine gate.
-- Added a tool-repository guard to `new-pack` with an explicit `--allow-in-tool-repo` escape hatch for official pack development.
-- Moved init static target checks (name safety, nested project, existing target, `.git`, non-empty) before any interactive prompt; closed or non-TTY prompts now exit with a single readable error instead of leaking internal warnings.
-- Added the resolved absolute target directory to init success output and a doctor/deviation-add hint to non-interactive verify failures.
-- Made `libtv project list` fail loudly with a readable error when the API response lacks the expected `projectMetaList` field (e.g. an empty 200 body for invalid credentials), instead of reporting a silent empty success.
-- Extended the Step 5 forbidden image-platform-parameter scan to all Step 5 files, including shot-group template files without a shot id; the issue code and message are unchanged.
-- Added `media ingest` to import manually downloaded local images/videos into the matching `_媒体/` with stable numbering, media records, and batch records; review and selection stay human-only.
-- Added `media prune` with mandatory `--dry-run` support and explicit confirmation: only rejected, unselected local files are deleted, and their download status becomes "pruned (no local copy)" while metadata stays traceable.
-- Added a read-only `## 媒体预览` section maintained by content assemble at the end of generated Step 4/5 execution files, with a text-only placeholder when no media is downloaded; it is not part of the required block contracts.
-- Added priority sections to the Obsidian media overview for newly landed unreviewed candidates and candidates changed since review, as read-only shortcuts into media records.
-- Hardened cross-shot-group rename traceability: candidate directories are frozen with each candidate, and lookup falls back by group-number prefix instead of losing old files.
+## [Unreleased]
 
-## 0.3.0
+### Added
 
-- Added Obsidian vault projection for the official AI video workflow.
+#### Open-Source Governance, Bilingual Docs & Contributor Skills
+- Completed root open-source governance suite: full copyright notice in `LICENSE`, bilingual `CONTRIBUTING.md` & `CONTRIBUTING.zh-CN.md`, bilingual `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), four-surface `SECURITY.md`, comprehensive `THIRD-PARTY-NOTICES.md`, and structured `CHANGELOG.md`.
+- Added GitHub community automation & templates under `.github/`: 4 bilingual Issue Forms (`0_bug_report.yml`, `1_feature_request.yml`, `2_pack_or_adapter_proposal.yml`, `3_docs_feedback.yml`) + `config.yml`, 6-section `PULL_REQUEST_TEMPLATE.md`, `CODEOWNERS`, `labeler.yml`, `dependabot.yml`, and `workflows/docs-pages.yml` for VitePress GitHub Pages deployment.
+- Added repository-internal open-source contributor skills under `.github/skills/` (`README.md`, `contrib-create-pr`, `contrib-create-issue`, `contrib-docs-sync`, `contrib-public-release-audit`, `contrib-author-pack`), physically isolated from user film-production skills in `packs/official-ai-video/skills/`.
+- Added `scripts/check-bilingual-docs.mjs` (`pnpm docs:check-bilingual`) enforcing 1:1 EN/ZH parity across `README`, `CONTRIBUTING`, and `docs/en/**` ↔ `docs/zh/**`, zero symlinks, and valid `.github/skills/*/SKILL.md` YAML frontmatter; wired into `.github/workflows/ci.yml`.
+- Upgraded `scripts/audit-public-release.mjs` to register all new public visual assets (`REGISTERED_ASSETS`) and resolve VitePress `docs/public/` root-relative paths cleanly under `PUB-06`.
+
+#### External AI Collaboration Ecosystem (11 Clients, Zero-Install MCP & Centralized Review)
+- Introduced universal open-standard `.agents/skills/` (9 workflow skills) plus 4 lightweight host pointers (`.windsurfrules`, `.clinerules`, `GEMINI.md`, `.github/copilot-instructions.md`) and 1-click MCP configuration inside Desktop **Project Settings → External AI Collaboration** covering **11 external AI clients** (Cursor, Claude Code, Codex, Trae, Antigravity, Windsurf, Cline, Gemini CLI, VS Code Copilot, OpenCode, Cherry Studio).
+- Shipped bundled zero-install MCP STDIO entry (`mcp-entry.mjs`) alongside global CLI MCP mode, expanding MCP capabilities to **13 tools** (12 read-only inspection tools including `analyze_impact`, `check_project_freshness`, `lint_project_prompts`, `get_review_queue_status`, `list_media_status`, `get_dreamina_status`, plus 1 controlled `review_push` tool), **12 static read-only resources**, and **6 workflow prompts** with path sanitization and bad-config fault tolerance.
+- Built centralized external-AI review (`#/review`) with field-level red/green diffs, dual disk/baseline preview, per-file field-level partial keep/revert, structured revision tickets (`ANN-xxx`) with CLI/MCP/Desktop resolution sync, automatic review batch summarization and paged history archival (D65), cross-process two-level ordered project file locking, live dual-screen file watching, and bidirectional visibility for manually locked prompts in `.avw/shot-overrides.json`.
+- Added `--json` structured output across 12 core CLI commands and eliminated interactive hang risks in non-TTY environments.
+
+#### Asset Ingestion, Provenance Tracking & Dreamina Cross-Client Sharing
+- Added `ref ingest` for one-click ingestion of external documents, images, and clips into `assets/library/` with SHA-256 deduplication, cross-client reference index, and editable provenance metadata.
+- Added `media ingest` and `media prune` (`--dry-run` + explicit confirmation) with full provenance tracking (source platform, model, prompt, note) while keeping review selection strictly human-only.
+- Added local cross-client Dreamina canvas & reference-image fingerprint sharing via strict-whitelist `.avw/dreamina-bindings.json` (zero credentials persisted) with real-time file watching.
+
+#### Director Desktop Workbench V6 & Local LGPL FFmpeg Delivery (`Desktop v0.1.0`)
+- Shipped the **AVW Desktop V6** Electron director workbench covering Steps 1–7, visual world settings, storyboard tree, darkroom media picking, rough-cut timeline sequencing, centralized external-AI review (`#/review`), and delivery export (local MP4 with CJK subtitles, Jianying native drafts, OTIO / FCP7XML).
+- Added agile direct-to-video & keyframe flexibility (`workflow.profile: agile`, `keyframe_mode: on_demand` / per-shot toggles) while preserving canonical storyboard alignment.
+- Completed pure-LGPL **FFmpeg 7.1.1** shared-library Windows x64 CI build pipeline (`.github/workflows/build-ffmpeg-lgpl.yml`) with Cisco OpenH264 `2.6.0`, Noto Sans CJK SC (`SIL OFL-1.1`), standalone MP4 + Chinese ASS subtitle smoke testing, strict packaging compliance audit (`--require-ffmpeg-binaries`), zero-elevation NSIS per-user installer packaging, `SHA256SUMS.txt`, matching `ffmpeg-7.1.1.tar.xz` source tarball archival, and draft-only GitHub Release staging.
+
+#### D64 Unified Directory Contract & Safety Gates
+- Adopted the **D64** unified directory contract: per-entity folders under `02_世界设定/` with auto-generated `00_设定总表.md`, unified `03_分镜与镜头/` scene/group/shot/storyboard tree, and read-only auto-assembled top-level prompt sheets (`04_关键帧生成/00_图片发片提示词总单.md` and `05_视频生成/00_视频发片提示词总单.md`).
+- Hardened LibTV safety gates: `--allow-generation` required before real runs (`node create --run`, `node --run`, `group create --run`, `refine`), explicit `--yes` / TTY confirmation for `libtv project delete`, masked credential-source stderr notices before live API calls, and loud failure when `libtv project list` receives malformed responses.
+- Added a tool-repository guard to `new-pack` (`--allow-in-tool-repo` escape hatch) and moved `init` static target validation ahead of interactive prompts.
+
+### Changed
+
+- Fixed Desktop in-app update feed URL (`DEFAULT_UPDATE_FEED_URL`) to point to `Fu-Jumping/ai-video-workflow/releases/latest` with HTTPS-only and redirect-rejection hardening.
+- Upgraded GitHub Actions workflows (`ci.yml` and `build-ffmpeg-lgpl.yml`) to Node 24-native major versions (`actions/checkout@v7`, `actions/setup-node@v7`, `pnpm/action-setup@v6`, `actions/upload-artifact@v7`).
+- Slimmed newly generated shared agent workspace docs to two focused files (`入口说明.md` and `边界与交接.md`) while retaining compatibility for legacy 6-file projects.
+- Added a read-only `## 媒体预览` section in generated Step 4/5 execution sheets, priority unreviewed-candidate sections in Obsidian media overview, and frozen candidate directory tracking across shot-group renames.
+
+### Fixed
+
+- Resolved all 10 issues discovered in isolated end-to-end testing (`I-01` through `I-10`) plus multi-round independent cold-review P0/P1/P2 findings across CLI, Desktop, Obsidian projection, and MCP.
+- Unified CommonMark multi-backtick inline-code stripping in both `verify` and `verify-obsidian` to eliminate false-positive link and placeholder warnings.
+- Normalized cross-platform backslash handling in Jianying draft path generation.
+- Extended Step 5 forbidden image-platform-parameter scanning to cover all Step 5 files, including shot-group templates without an explicit shot ID.
+
+---
+
+## [0.3.0]
+
+### Added
+
+- Added read-only **Obsidian vault projection** for the official AI video workflow (`export-obsidian`, `verify-obsidian`).
 - Added safe incremental export with `Projection Manifest.json` and generated-file hash protection.
-- Added Graph-friendly internal links, Obsidian Bases, and JSON Canvas navigation.
-- Added immersive single-shot review pages and per-shot review canvases.
+- Added Graph-friendly internal links, Obsidian Bases, JSON Canvas navigation, immersive single-shot review pages, and per-shot review canvases.
 - Added project-level and shot-level Agent Handoff pages for copy-ready source editing context.
 - Added optional `--include-obsidian-ui` Bookmarks and Workspace suggestions without overwriting user `.obsidian` files.
-- Added `verify-obsidian` checks for dashboards, Bases, Canvas, manifest consistency, source paths, and optional UI suggestions.
 - Added `pnpm example:obsidian:ui` for real-vault QA of the optional opening experience.
 
-## 0.1.0
+---
 
-- First-stage refactor from the internal mother package to `ai-video-workflow`
-- Added official pack, CLI scaffold, docs site scaffold, and validation rules
+## [0.1.0]
+
+### Added
+
+- First-stage refactor from the internal prototype into the `ai-video-workflow` open repository.
+- Added the `official-ai-video` workflow pack, CLI scaffold, VitePress documentation site scaffold, and initial verification rules.

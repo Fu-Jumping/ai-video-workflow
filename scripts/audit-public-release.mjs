@@ -9,6 +9,21 @@ const __dirname = path.dirname(__filename);
 const DEFAULT_ROOT_DIR = path.resolve(__dirname, "..");
 
 export const REGISTERED_ASSETS = {
+  ".github/assets/banner.png": {
+    attribution: "project-authored",
+    license: "Repository license",
+    purpose: "English repository README hero banner",
+  },
+  ".github/assets/banner-zh.png": {
+    attribution: "project-authored",
+    license: "Repository license",
+    purpose: "Simplified Chinese repository README hero banner",
+  },
+  ".github/assets/logo.png": {
+    attribution: "project-authored",
+    license: "Repository license",
+    purpose: "Repository emblem and social preview logo",
+  },
   "apps/desktop/src/ui/assets/all-references-fan.png": {
     attribution: "project-authored",
     license: "Repository license",
@@ -18,6 +33,16 @@ export const REGISTERED_ASSETS = {
     attribution: "project-authored",
     license: "Repository license",
     purpose: "Desktop workbench empty reference frame illustration",
+  },
+  "docs/public/logo.svg": {
+    attribution: "project-authored",
+    license: "Repository license",
+    purpose: "VitePress documentation site vector logo",
+  },
+  "docs/en/contributors/assets/ai-video-workflow-detailed-process.svg": {
+    attribution: "project-authored",
+    license: "Repository license",
+    purpose: "Public English contributor documentation workflow diagram",
   },
   "docs/zh/contributors/assets/ai-video-workflow-detailed-process.svg": {
     attribution: "project-authored",
@@ -503,6 +528,7 @@ function resolveDocTarget(rootDir, docRelPath, rawTarget) {
   if (decoded.startsWith("/")) {
     const sub = decoded.replace(/^\/+/, "");
     baseCandidates.push(path.resolve(rootDir, "docs", sub));
+    baseCandidates.push(path.resolve(rootDir, "docs", "public", sub));
     baseCandidates.push(path.resolve(rootDir, sub));
   } else {
     baseCandidates.push(path.resolve(rootDir, path.dirname(docRelPath), decoded));

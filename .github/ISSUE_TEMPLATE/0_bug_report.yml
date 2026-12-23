@@ -1,0 +1,84 @@
+name: "Bug Report / 缺陷反馈"
+description: "Report a reproducible bug in Desktop App, CLI, MCP Server, External AI Integration, Workflow Pack, or Docs. / 提交可复现的问题反馈。"
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢提交缺陷反馈！提交前请先阅读 `CONTRIBUTING.zh-CN.md`（或 `CONTRIBUTING.md`），并确保你已在 [Issues](https://github.com/Fu-Jumping/ai-video-workflow/issues) 中搜索过同类问题。
+
+        **隐私与安全提醒 / Privacy & Secret Sanitization Reminder:**
+        - 请务必移除日志中的 API Key、Token、Cookie、邮箱以及个人本机绝对路径（统一替换为 `<project-path>`、`~` 或 `%APPDATA%`）。
+        - 如涉及安全漏洞，请勿提交公开 Issue，请改用 [GitHub Security Advisories](https://github.com/Fu-Jumping/ai-video-workflow/security/advisories/new)。
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Affected Component / 涉及组件"
+      description: "Select the primary component where the bug occurs. / 选择最主要受影响的组件。"
+      options:
+        - "Desktop App (AVW Desktop)"
+        - "CLI (ai-video-workflow)"
+        - "MCP Server (STDIO / Bundled MCP)"
+        - "External AI Integration (11 Clients / Skills / Review Loop)"
+        - "Official Workflow Pack (packs/official-ai-video)"
+        - "Docs (VitePress / README)"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: "OS, Runtime & Version / 系统与版本环境"
+      description: "Include OS, Node.js, pnpm, Desktop version or commit hash, and external AI client (if applicable). / 填写操作系统、Node/pnpm 版本、桌面端版本号或提交哈希。"
+      placeholder: "e.g. Windows 11 x64, Node 24.x, pnpm 10.19.0, Desktop v0.1.0, Cursor"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to Reproduce / 复现步骤"
+      description: "Provide minimal, ordered steps so maintainers can reproduce the issue reliably. / 请按步骤写出最小可复现流程。"
+      placeholder: |
+        1. Run `...` or open `<screen>` in Desktop
+        2. Edit `<file>` / click `<action>`
+        3. Observe the error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: "Expected vs. Actual Behavior / 预期结果与实际结果"
+      description: "Clearly contrast what you expected to happen and what actually happened. / 简明对比你期望的行为和实际发生的现象。"
+      placeholder: |
+        **Expected / 预期：**
+        ...
+
+        **Actual / 实际：**
+        ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Sanitized Logs or CLI Output / 脱敏后的日志或命令行输出"
+      description: "Paste sanitized terminal logs, JSON output, or error stacks (no secrets or personal paths). / 粘贴脱敏后的报错输出或日志。"
+      render: shell
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "Pre-Submission Checklist / 提交前确认"
+      options:
+        - label: "I searched existing Open and Closed Issues to avoid duplicates. / 我已检索已有 Open/Closed Issues，确认非重复提交。"
+          required: true
+        - label: "I removed all API keys, tokens, cookies, and personal local paths from this report. / 我已清除日志与描述中的全部密钥、Token、Cookie 和个人本机路径。"
+          required: true
+        - label: "This is not a security vulnerability (security issues belong in GitHub Security Advisories). / 这不是安全漏洞（安全漏洞将通过私密安全公告渠道上报）。"
+          required: true

@@ -1,0 +1,59 @@
+name: "Feature Request / 功能建议"
+description: "Propose a new capability or UX improvement for Desktop, CLI, MCP, or Workflow. / 提出新功能构想或体验优化建议。"
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出功能建议！请重点描述你在真实短片制作或外部 AI 协作中遇到的痛点场景，而不是只给实现细节。
+        如果提案涉及**新工作流包、新生成模型或外部 AI 客户端适配**，请改用 `Pack / Adapter Proposal` 表单。
+
+  - type: checkboxes
+    id: surfaces
+    attributes:
+      label: "Target Runtime Surface(s) / 涉及运行端"
+      description: "Check all surfaces affected by this feature request. / 勾选此需求涉及的运行端。"
+      options:
+        - label: "Desktop App (AVW Desktop)"
+        - label: "CLI (ai-video-workflow)"
+        - label: "MCP Server"
+        - label: "External AI Integration / Review Loop"
+        - label: "Official Workflow Pack (Steps 0–7)"
+        - label: "Obsidian Vault Projection / Export"
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Problem & Filmmaking Scenario / 痛点与使用场景"
+      description: "What friction or gap do you encounter today? / 你在当前流程中遇到了什么卡点或不便？"
+      placeholder: "Describe the real workflow pain point and why existing commands or views cannot solve it cleanly."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: "Proposed Experience or Solution / 期望的交互或解决方案"
+      description: "How should this work from a creator's or collaborator's perspective? / 从创作者或外部 AI 协作者视角，你希望它怎么工作？"
+      placeholder: "Describe the expected UX, CLI flags, file contract impact, or MCP behavior."
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternatives & Safety Considerations / 替代方案与安全边界补充"
+      description: "Any workarounds tried? Does this touch credit spending, Step 3/4 frame alignment, or locked prompt overrides? / 你尝试过哪些替代办法？是否影响额度确认、帧对齐或手工锁定提示词？"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "Pre-Submission Checklist / 提交前确认"
+      options:
+        - label: "I searched existing Issues and Discussions to avoid duplicate proposals. / 我已检索已有 Issues 与 Discussions，确认非重复提案。"
+          required: true
+        - label: "I am open to discussing scope and trade-offs with maintainers. / 我愿意与维护者一起讨论范围与取舍。"
+          required: false

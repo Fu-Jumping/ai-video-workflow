@@ -287,4 +287,36 @@ describe("audit-public-release (PUB-01 ~ PUB-07)", () => {
     assert.equal(res.ok, true);
     assert.equal(res.blocking.length, 0);
   });
+
+  test("PUB-06 resolves VitePress docs/public/ root-relative assets while still blocking missing root assets", () => {
+    const dir = createTempRepo({
+      "docs/public/logo.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"></svg>\n",
+      "docs/en/index.md": "# Docs\n\n![Logo](/logo.svg)\n",
+      "docs/zh/index.md": "# 文档\n\n![Logo](/logo.svg)\n\n![Broken](/missing.png)\n",
+    });
+
+    const res = auditPublicRelease({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const pub06 = res.blocking.filter((f) => f.rule === "PUB-06");
+    assert.equal(pub06.length, 1);
+    assert.equal(pub06[0].file, "docs/zh/index.md");
+    assert.equal(pub06[0].message.includes("/missing.png"), true);
+    assert.equal(res.blocking.some((f) => f.rule === "PUB-07"), false);
+  });
+
+  test("REGISTERED_ASSETS includes all newly added public visual assets", () => {
+    for (const assetPath of [
+      ".github/assets/banner.png",
+      ".github/assets/banner-zh.png",
+      ".github/assets/logo.png",
+      "docs/public/logo.svg",
+      "docs/en/contributors/assets/ai-video-workflow-detailed-process.svg",
+    ]) {
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(REGISTERED_ASSETS, assetPath),
+        true,
+        `Missing asset registration: ${assetPath}`
+      );
+    }
+  });
 });
