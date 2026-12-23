@@ -1,212 +1,195 @@
-# ai-video-workflow
+<p align="center">
+  <a href="README.md">English</a> | <strong>简体中文</strong>
+</p>
 
-`ai-video-workflow` 是一个面向 AI 视频创作工作流的开源产品仓库。
+<p align="center">
+  <img src=".github/assets/banner-zh.png" alt="AI Video Workflow — 文件优先的 AI 短片制片系统与外部 AI 导演协作工作台" width="100%" />
+</p>
 
-它同时包含：
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0e7490?style=flat-square" alt="License: MIT" /></a>
+  <a href="https://github.com/Fu-Jumping/ai-video-workflow/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Fu-Jumping/ai-video-workflow/ci.yml?branch=master&style=flat-square&label=CI" alt="CI Status" /></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/Node-24%2B%20%7C%20pnpm%2010%2B-10b981?style=flat-square" alt="Node 24+ and pnpm 10+" /></a>
+  <a href="docs/zh/desktop/index.md"><img src="https://img.shields.io/badge/Desktop-Electron%20%E5%AF%BC%E6%BC%94%E5%B7%A5%E4%BD%9C%E5%8F%B0-00a8b5?style=flat-square" alt="Electron 导演工作台" /></a>
+  <a href="docs/zh/workflow/overview.md"><img src="https://img.shields.io/badge/%E5%88%B6%E7%89%87%E6%B5%81%E7%A8%8B-0%E2%80%937%20%E6%AD%A5-3b82f6?style=flat-square" alt="0-7 步制片流程" /></a>
+  <a href="docs/zh/index.md"><img src="https://img.shields.io/badge/%E6%96%87%E6%A1%A3-EN%20%7C%20%E4%B8%AD%E6%96%87-475569?style=flat-square" alt="中英双语文档" /></a>
+</p>
 
-- 官方 workflow pack（`packs/official-ai-video`）
-- TypeScript CLI（`apps/cli`）
-- Electron + React 桌面端导演工作台（`apps/desktop`）
-- 双语 VitePress 文档站（`docs`）
-- IDE 集成层（`codex`、`cursor`、`claude-code`、`trae` 原生运行镜像、自动同步的开放标准 `.agents/skills/` 与 4 份轻量宿主引导指针 `GEMINI.md`/`.windsurfrules`/`.clinerules`/`.github/copilot-instructions.md`、Cherry Studio 工作目录适配，以及桌面端 11 家一键 MCP 配置）
-- checks 与校验规则
+**AI Video Workflow（AI 影视工作流）** 把零散聊天里的提示词整理成一套可版本化管理的本地制片工程 —— 将 **人类导演桌面工作台**、**CLI 与随包免安装 MCP 服务**、以及 **11 家主流外部 AI 工具** 贯通起来，陪你从灵感构想一路走到粗剪与成片交付。
 
-## 当前状态
+---
 
-这个仓库是从旧的内部母包重构出来的第一阶段产品仓库，当前默认官方 pack 是 `official-ai-video`。
+## 为什么做 AI Video Workflow？
 
-版本口径说明：`package.json` 中的包版本（当前 0.1.0）与文档里的 v0.2~v0.7 是两套编号——后者是内部功能批次/计划文档编号，不是对外发布版本，请勿混读。
+用 AI 做多镜头短片时，创作者几乎都会撞上三个痛点：
 
-## 新手启动
+1. **长对话里设定越写越飘**：聊过十几轮之后，角色服装、机位、道具细节和单镜时长经常前后打架，翻记录找回原设定极其费神。
+2. **外部 AI 改稿与导演精修互相覆盖**：让 AI 助手帮改剧本或提示词，一不小心就把自己辛苦调好的镜头覆写掉；改动分散在几十个文件里也难以集中验收。
+3. **参考资料与成图素材散落各处**：灵感笔记、参考图、关键帧和视频片段堆在不同文件夹，回头复盘时完全记不得哪张图是用哪个模型、什么提示词生成的。
 
-如果你只是想开始一个 AI 视频创作项目，不要直接在这个工具仓库里写剧本。推荐做法是：先下载或克隆本仓库，再让智能体代跑 CLI 创建一个单独的创作项目目录。
+AI Video Workflow 用 **文件优先（File-First）** 的架构把这三件事一次理顺：
 
-先把工作位置模型说清楚：本仓库是"车间"，装的是工作流规则、CLI 和文档，只有维护这个工具本身时才在这里干活；你想做的每个视频是一道"菜"——由 CLI `init` 在仓库之外生成一个独立的创作项目目录，初始化之后 Step 0 到 Step 7 的全部创作对话和文件都发生在那个目录里。初始化完成后，把智能体的会话切到创作项目目录重新开始（规则由项目内的 `AGENTS.md` 和运行镜像接管）；`verify`、`sync` 等 CLI 命令通过全局安装的 `ai-video-workflow`（构建后执行 `npm install -g apps/cli`）以 `--project` 指向项目运行。
+- **本地作品文件夹就是唯一事实源**：剧本、世界设定（单实体一目录 + 稳定编号）、分镜镜头树与发片总单全部保存为清晰可读的 Markdown 与 YAML 文件，换电脑、做备份、交接给任何工具都不受平台绑定。
+- **开箱对接 11 家外部 AI 工具，安全协作不越界**：通过开放标准 `.agents/skills/` 与桌面端随包内置的免安装 MCP 服务（12 项只读自查工具 + 1 项受控推审工具），外部 AI 改稿前就能查影响面、查新鲜度、做提示词体检，严防本机路径泄露，绝不未经确认消耗生成额度。
+- **像导演一样集中审片，绝不覆盖手工锁定稿**：外部 AI 改完后推送至桌面「集中审核」页，支持字段级红绿对照、单文件局部保留或撤销、签发结构化返修单（`ANN-xxx`），以及 `.avw/shot-overrides.json` 手工锁定提示词保护。
+- **一站式收编素材、粗剪排镜与本地交付**：支持把外部参考图、视频和文档一键复制收编进项目并按 SHA-256 自动去重、留存来源平台/模型/提示词元数据；在桌面端完成时间线粗剪并本地直出带中文字幕的 MP4（内置纯 LGPL FFmpeg），或导出剪映原生草稿、OTIO / FCP7XML。
 
-正式入口见 [新手：让智能体代跑 CLI](docs/zh/quickstart/beginner-agent-init.md)。关于“工具仓库和创作项目的区别”“目标目录已有文件时会发生什么”“重复初始化和 `sync` 的区别”的审计背景，见 [新手启动与初始化体验记录](docs/zh/contributors/onboarding-initialization-notes.md)。
+---
 
-## v0.2 主线
+## 系统架构全景图
 
-当前建议优先关注主干可演示闭环：非交互初始化、官方示例项目、校验诊断、adapter 边界和快速开始文档。
+<p align="center">
+  <img src="docs/zh/contributors/assets/ai-video-workflow-detailed-process.svg" alt="AI Video Workflow 系统架构全景图" width="100%" />
+</p>
 
-后续 Obsidian、LibTV、MCP 和更多智能体平台都应作为 adapter 接入，不作为第二套工作流来源。
+> **工作位置边界**：本仓库是工具仓库，负责维护命令行工具、桌面工作台与官方工作流包。你的真实短片创作项目均由工具独立生成在本仓库之外的目录中，彼此干净隔离。
 
-## Seedance 视频提示词合同
+---
 
-- 新项目默认生视频模型为 Seedance，使用 Seedance 2.0 全能参考模式（可通过 `platforms.video.model` 配置为 `Seedance 2.5`，或将平台配置为 `dreamina` 经 `dreamina-canvas` 对接 Seedance 2.5 全能参考 `m2v` 与首尾帧 `first_last_frame`）。
-- D64 统一目录契约（`content.format_version: 1`）：Step 2 采用 `02_世界设定/<角色|场景|道具|风格>/<对象名>/00_<对象名>.md` 单实体一目录（加顶层自动只读 `00_设定总表.md`）；Step 3 以 `03_分镜与镜头/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/` 作为唯一正文事实源（自动维护 `完整视频提示词预览`）；Step 4/5 仅在顶层自动生成只读发片总单 `04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md`（无逐镜 `.md`），参考图、关键帧与视频直接放主对象或对称三级镜头目录（不再包裹 `_媒体/`）。一个镜头对应一次默认 15 秒的视频生成任务（由 `platforms.video.max_shot_seconds` 控制平台软上限，受整镜 30 秒创作硬上限约束），内部最多 6 个连续编号的分镜。
-- Step 4 关键帧不绑定首尾，文件名使用 `镜头-001-关键帧-01.md`（在单分镜文件中使用四级标题 `#### 关键帧 NN` 且整镜连续编号）。
-- Step 5 固定按 `元信息` → `可复制提示词` → `负面约束` → `平台执行设置` → `参考素材映射` 五区块顺序排版（外加自动维护的 `画布执行卡` / `媒体预览`）与四段编排，所有正式提示词明确“无配乐、无字幕”。
+## 核心能力一览
 
-## 桌面端工作台与外部智能体推审闭环
+| 模块 | 核心体验 | 详细说明 |
+| --- | --- | --- |
+| **导演伴侣桌面工作台** | 暗房青蓝双主题 Electron 桌面端，提供剧本、世界设定、分镜、暗房选片、参考素材库、集中审核与粗剪时间线全套可视化界面。 | [桌面工作台指南](docs/zh/desktop/index.md) |
+| **0–7 步结构化制片流程** | 可选前期研究（第 0 步）→ 概念策划与剧本（第 1 步）→ 世界设定（第 2 步）→ 分镜与镜头树（第 3 步）→ 自动生成图片/视频发片总单（第 4–5 步）→ 执行计划与粗剪（第 6 步）→ 多平台发布物料（第 7 步）。 | [工作流总览](docs/zh/workflow/overview.md) |
+| **11 家外部 AI 与只读自查** | 自动同步 `.agents/skills/`（9 套技能）+ 4 份轻量宿主引导，桌面端一键复制 11 家客户端 MCP 配置（免安装 / 全局命令行双模式），内置 12 项只读自查工具、12 项静态只读资源与 6 条协作指令模板。 | [外部 AI 协作指南](docs/zh/ide-integrations/external-ai-collaboration.md) |
+| **集中审核与手工锁定保护** | 字段级红绿差异、现稿/原稿双视角、逐处局部保留、结构化 `ANN-xxx` 返修核销、跨进程两级写锁、双屏实时文件监听，以及 `.avw/shot-overrides.json` 锁定保护。 | [校验与迭代闭环](docs/zh/quickstart/verify-and-iterate.md) |
+| **素材收编与本地成片交付** | `ref ingest` / `media ingest` 自动去重收编与来源留痕、即梦画布与参考图指纹跨端本地共享、只读 Obsidian 审阅视图、内置 LGPL FFmpeg 直出 MP4 与剪映原生草稿导出。 | [执行计划与交付](docs/zh/workflow/step-06-execution-plan.md) |
 
-- `apps/desktop` 提供面向导演的本地可视化工作台，覆盖 Step 1–7 编辑、素材选片（含暗房与素材库 `style` 分类、来源元数据留痕徽章与跨端参考文档导入）、粗剪排镜、成片交付、集中审核（`#/review`），以及「项目配置 → 外部 AI 协作」（`#/project-config?tab=collab`）11 家外部 AI 客户端一键 MCP 配置（5 枚高频快捷芯片 + 同行 6 家「更多客户端」下拉）。
-- 外部 AI 智能体修改正式步骤文件（含 `02_世界设定/` 单实体目录与 `03_分镜与镜头/`）后，先运行 `content assemble` 与 `verify`（改稿前后可调用只读 MCP 工具 `analyze_impact`、`check_project_freshness`、`lint_project_prompts`、`get_review_queue_status`、`list_media_status`、`get_dreamina_status` 自查），再执行 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（如解决了返修工单可附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push`）将变更差异与体检结果写入 `.avw/review-queue/`。
-- 导演在桌面端 `#/review` 查看字段级红绿差异与右栏双视角（改后现稿 / 改前原稿）后，可整份或按字段局部「保留」（推进 `.avw/review-baseline/`）、「撤销」或「提修改」（落盘结构化工单 `.avw/review-annotations.json` 并受管投影到 `文档/智能体工作区/待返修批注.md`，外部智能体可通过 `review annotations` 或 MCP `list_open_annotations` / `ai-video-workflow://review/annotations` 读取并携带 `--resolves` 返修核销）。
+---
 
-### Windows 桌面版下载与安装（v0.1.0）
+## 支持的 11 家外部 AI 客户端
 
-- 下载入口：[GitHub Releases](https://github.com/Fu-Jumping/ai-video-workflow/releases)（下载 `AVW-Desktop-0.1.0-x64-Setup.exe` 与校验文件 `SHA256SUMS.txt`；随发布同步附带匹配源码包 `ffmpeg-7.1.1.tar.xz` 与许可证说明）。
-- 免管理员安装：仅安装到当前用户目录，卸载或升级均不会修改个人配置、本地加密密钥与创作者项目目录（三层目录隔离）。
-- 开箱本地导出：内置精简纯 LGPL FFmpeg 7.1.1 与中文字幕字体 `NotoSansCJKsc-Regular.otf`，无需额外安装即可在粗剪交付页直出带中文字幕的 MP4 成片。
-- 敏捷直出视频：支持新建或进行中项目按需跳过画面参考图直接进入视频生成，也可逐镜自由切换是否先画参考图。
-- 首次启动提示：当前版本暂未配置代码签名证书，如 Windows SmartScreen 弹出提示，核对下载来源与 `SHA256SUMS.txt` 校验值无误后点击「更多信息 → 仍要运行」。
+在桌面端 **「项目配置 → 外部 AI 协作」** 页签即可一键切换并复制全部 11 家客户端的官方格式配置（支持 **随包免安装 MCP** 与 **全局命令行 MCP** 双模式）：
 
-## 跨智能体工作目录
+| 客户端 | 规则与技能接入方式 | 一键复制 MCP 配置格式 |
+| --- | --- | --- |
+| **Cursor** | 原生 `.cursor/` + `AGENTS.md` + `.agents/skills/` | 标准 `mcpServers` JSON |
+| **Claude Code** | 原生 `CLAUDE.md` / `.claude/` + `AGENTS.md` + `.agents/skills/` | `.mcp.json` + `claude mcp add` 命令 |
+| **Codex** | 原生 `.codex/` + `AGENTS.md` + `.agents/skills/` | `config.toml` + `codex mcp add` 命令 |
+| **Trae** | 原生 `.trae/` + `AGENTS.md` + `.agents/skills/` | 标准 `mcpServers` JSON |
+| **Antigravity** | 开放标准 `AGENTS.md` + `.agents/skills/` | 标准 `mcpServers` JSON |
+| **Windsurf** | `.windsurfrules` 轻量引导 + `AGENTS.md` + `.agents/skills/` | 标准 `mcpServers` JSON |
+| **Cline** | `.clinerules` 轻量引导 + `AGENTS.md` + `.agents/skills/` | 标准 `mcpServers` JSON |
+| **Gemini CLI** | `GEMINI.md` 轻量引导 + `AGENTS.md` + `.agents/skills/` | `.gemini/settings.json` + `gemini mcp add` |
+| **VS Code (Copilot)** | `.github/copilot-instructions.md` + `AGENTS.md` + `.agents/skills/` | `.vscode/mcp.json`（`servers` + `stdio`） |
+| **OpenCode** | 开放标准 `AGENTS.md` + `.agents/skills/` | `opencode.json`（`mcp.servers` + `local`） |
+| **Cherry Studio** | 共享 `AGENTS.md` + `.agents/skills/`（保留 `SOUL.md`/`USER.md`/`memory/`） | 逐项一键复制 STDIO 表单字段 |
 
-`sync --ide codex|cursor|claude-code|trae` 会为每个项目初始化共享智能体工作目录：
+---
 
-- `AGENTS.md` 是跨智能体根入口。
-- `文档/智能体工作区/` 默认包含 2 份核心共享文档（`入口说明.md` 与 `边界与交接.md`，导演发起返修时另生成 `待返修批注.md`；既有 6 文件旧布局继续兼容）。
-- `sync` 会同时自动同步通用开放标准技能目录 `.agents/skills/` 与 4 份轻量专属宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`，尊重无托管标记的用户自定义文件绝不覆盖），它们均不作为项目事实源。
-- 平台 runtime mirror 仍然只是 adapter 表面，不是项目事实源。
-- Cherry Studio 作为工作目录型 adapter 进入文档，不生成记忆或 persona 文件。
-- 如果项目已有自定义 `AGENTS.md`，`sync` 不会覆盖它；按 `文档/智能体工作区/边界与交接.md` 或 `doctor` 输出合并 ai-video-workflow block。
+## 三种快速上手方式
 
-说明见 [跨智能体工作目录](docs/zh/contributors/cross-agent-workspace.md) 和 [Cherry Studio](docs/zh/ide-integrations/cherry-studio.md)。
+### 1. 面向创作者 —— 直接用桌面工作台
 
-## v0.2 验证
+前往 GitHub Releases 下载 Windows x64 安装包（`AVW-Desktop-0.1.0-x64-Setup.exe`，普通用户免管理员安装，内置纯 LGPL FFmpeg 7.1.1 与中文字体），或从源码本地启动：
 
-```powershell
-pnpm verify:v0.2
+```bash
+pnpm install
+pnpm --filter ./apps/cli build
+pnpm desktop:dev
 ```
 
-该命令会构建 CLI 与文档站、运行测试（测试会自动为官方示例同步 IDE runtime 镜像，clean clone 直接可跑），并验证官方示例项目。
+打开软件后点击 **「新建项目」**，选好画幅、默认生成模型和主用外部编辑器，再打开 **「项目配置 → 外部 AI 协作」** 一键复制免安装 MCP 配置，即可让外部 AI 协作写稿、你在桌面端集中审片和导出成片。
 
-支持的图片/视频生成模型与渠道（`SUPPORTED_PLATFORMS`，沿用历史命名）：`openai`、`gpt-image-2`、`dreamina`、`veo`、`runway`、`luma`、`minimax`、`seedance`、`midjourney`、`libtv`、`nanobanana`、`gpt-image`、`none`。口径以生成模型为第一选择对象，执行渠道（如 LibTV、即梦 `dreamina-canvas`）只负责连接；`gpt-image-2` 通过 LibTV `lib-image-2` 执行，`dreamina` 通过 `dreamina-canvas` 对接（须先走只读报价确认并经 `media ingest` 入库），`midjourney` 仅作配置登记（出图仍在 Midjourney 官方平台执行）。
+### 2. 面向外部 AI 与命令行用户 —— 60 秒新建一部作品
 
-## Obsidian vault 投影
+环境要求：**Node.js 24+**、**pnpm 10+**。
 
-```powershell
-pnpm build
-pnpm example:obsidian:in-project
+```bash
+git clone https://github.com/Fu-Jumping/ai-video-workflow.git
+cd ai-video-workflow
+pnpm install
+pnpm --filter ./apps/cli build
+
+# 在工具仓库之外初始化你的创作项目
+node apps/cli/bin/ai-video-workflow.mjs init \
+  --name "雨夜旧书摊" \
+  --target "../my-film-projects" \
+  --ide codex \
+  --image gpt-image-2 \
+  --video seedance \
+  --start-from script
+
+# 自动拼装发片总单、运行结构校验并推送至桌面端审阅队列
+node apps/cli/bin/ai-video-workflow.mjs content assemble --project "../my-film-projects/雨夜旧书摊"
+node apps/cli/bin/ai-video-workflow.mjs verify --project "../my-film-projects/雨夜旧书摊" --ide codex
+node apps/cli/bin/ai-video-workflow.mjs review push --project "../my-film-projects/雨夜旧书摊" \
+  --title "完成初稿分镜与发片总单" \
+  --summary "已完成第 1 至第 5 步正文并验证逐镜对齐"
 ```
 
-推荐的生产布局是：AI 智能体仍以项目根目录为工作目录，Obsidian 只打开生成的观看层：
+> 想先看一部完整作品长什么样？可以直接浏览仓库内置的官方示例 [`examples/官方示例-云上早市/`](examples/官方示例-云上早市/README.md)，或运行 `pnpm run example:verify`。
+
+### 3. 面向开源贡献者 —— 本地完整验证命令
+
+```bash
+pnpm audit:public-release:strict   # 零豁免公开安全、隐私路径、死链与资产登记严查
+pnpm docs:check-bilingual          # 中英文档 1:1 对等与零符号链接检查
+pnpm verify:v0.2                   # CLI 构建 + 文档站构建 + CLI 全量测试 + 官方示例校验
+pnpm desktop:build                 # 构建桌面端主进程、预加载、随包 MCP 与界面
+pnpm desktop:test                  # 桌面端全量自动化测试
+```
+
+---
+
+## 生成的作品目录结构
 
 ```text
-project/_views/obsidian/
+<你的作品目录>/
+├── project.config.yaml                  # 作品规格、默认模型与工作流模式配置
+├── AGENTS.md                            # 面向全部外部 AI 工具的共享入场说明
+├── .agents/skills/                      # 9 套开放标准影视工作流技能（自动同步）
+├── 00_前期研究/                          # 第 0 步（可选）：外部考据资料库（SRC-xxxx）与简报
+├── 01_概念策划/                          # 第 1 步：决策记录、故事内核与按场完整剧本
+├── 02_世界设定/                          # 第 2 步：单实体一目录 + 自动生成 00_设定总表.md
+├── 03_分镜与镜头/                        # 第 3 步：场 / 镜头组 / 镜头 / 分镜四层源稿树
+├── 04_关键帧生成/                        # 第 4 步：自动只读图片发片总单 + 关键帧图片
+├── 05_视频生成/                          # 第 5 步：自动只读视频发片总单 + 视频片段
+├── 06_执行计划/                          # 第 6 步：执行计划、粗剪顺序表与剪映剪辑清单
+├── 07_发布物料/                          # 第 7 步：多平台标题、简介、话题标签与封面文案
+├── assets/library/                      # 一键复制收编的参考图片、视频与参考文档
+├── 素材记录/ & 工作记录/                 # 素材来源台账、生成批次记录与交接记录
+└── _views/obsidian/                     # 可选只读 Obsidian 双向链接审阅视图
 ```
 
-不要把项目根目录本身作为 Obsidian vault 打开。`project/_views/obsidian/` 内的 `00_开始审阅/`、`01_阶段审核/`、`02_按镜头联查/`、`03_审阅工具/`、`05_素材审阅/` 和 `投影清单.json` 都是生成观看表面。`04_个人笔记/` 是用户手写笔记区，增量导出会保留它，但它不是 Step 事实源。研究模式下 `00_前期研究/` 到 `07_发布物料/`（其中 `03_分镜与镜头/` 是 Step 3–5 唯一正文事实源）是创作事实源；已有完整剧本的 script 模式下从 `01_概念策划/` 到 `07_发布物料/` 开始。
+---
 
-该命令会把官方示例导出到项目内 Obsidian 观看层，并校验中文首页、数据表、画布、投影清单 hash 和来源路径。外部 vault 旧模式仍可用：`export-obsidian --project <path> --out <vault-path>` 与 `verify-obsidian --project <path> --vault <vault-path>`。
+## 文档导航
 
-`export-obsidian` 默认使用安全增量导出：再次导出到同一个 vault 时，只更新投影层生成文件，保留用户在 Obsidian 中新增的笔记。`--force` 会在重建前删除输出 vault；如果该 vault 包含 `.git`，命令会拒绝删除。`--dry-run` 会只打印将创建、更新、跳过或保留的文件，不写入磁盘。
+| 主题 | 简体中文 | English |
+| --- | --- | --- |
+| 文档首页与快速开始 | [快速开始](docs/zh/quickstart/index.md) · [新手智能体建项](docs/zh/quickstart/beginner-agent-init.md) | [Quickstart](docs/en/quickstart/index.md) · [Beginner Init](docs/en/quickstart/beginner-agent-init.md) |
+| 导演伴侣桌面端 | [桌面工作台指南](docs/zh/desktop/index.md) | [AVW Desktop Guide](docs/en/desktop/index.md) |
+| 外部 AI 协作与 MCP | [11 家客户端与审核闭环](docs/zh/ide-integrations/external-ai-collaboration.md) · [MCP 适配说明](docs/zh/contributors/mcp-adapter.md) | [11 Clients & Review Loop](docs/en/ide-integrations/external-ai-collaboration.md) · [MCP Adapter](docs/en/contributors/mcp-adapter.md) |
+| 0–7 步工作流手册 | [工作流总览](docs/zh/workflow/overview.md) · [改前影响分析](docs/zh/workflow/impact-analysis.md) | [Workflow Overview](docs/en/workflow/overview.md) · [Impact Analysis](docs/en/workflow/impact-analysis.md) |
+| 生成模型与渠道选型 | [按任务选择生成模型](docs/zh/generation-platforms/by-task.md) | [By-Task Model Guide](docs/en/generation-platforms/by-task.md) |
+| 自定义工作流包 | [创建工作流包](docs/zh/creators/create-a-pack.md) | [Create a Pack](docs/en/creators/create-a-pack.md) |
+| 仓库架构与参与贡献 | [系统全景图](docs/zh/contributors/workflow-system-map.md) · [参与贡献方式](docs/zh/contributors/ways-to-contribute.md) | [System Map](docs/en/contributors/workflow-system-map.md) · [Ways to Contribute](docs/en/contributors/ways-to-contribute.md) |
 
-使用 `03_审阅工具/01_智能体交接.md` 和每个镜头页（`02_按镜头联查/单镜头/<shotId>.md`）里的智能体交接区块，可以把源文件上下文复制到智能体对话中。智能体应修改源 Step 文件（含 `02_世界设定/` 单实体目录与 `03_分镜与镜头/`），而不是修改生成的 Obsidian 投影文件。
+---
 
-默认导出不会写入 `.obsidian/`。只有显式使用 `--include-obsidian-ui` 时，才会生成可选的书签和工作区建议，用于预置 `00_开始审阅/00_项目首页.md`、`01_阶段审核/00_阶段总览.md`、`02_按镜头联查/`、`03_审阅工具/01_智能体交接.md` 及 `03_审阅工具/全局画布/` 打开路径。已有用户 `.obsidian` 文件不会被覆盖；建议副本会写入 `.obsidian/ai-video-workflow-suggested/`。
+## 开源社区、协作规则与安全声明
 
-如果要对可选打开体验做发版 QA，可以在 `pnpm build` 后运行 `pnpm example:obsidian:ui`。它会用 `--include-obsidian-ui` 导出官方示例并验证生成的 vault，但不会自动启动 Obsidian。
+欢迎提交缺陷反馈、功能建议、自定义工作流包、生成模型适配、双语文档改进与代码 Pull Request：
 
-说明见 [Obsidian Vault 投影](docs/zh/contributors/obsidian-vault-projection.md) 与 [v0.3 Obsidian 发布说明](docs/zh/contributors/release-notes-v0.3.md)。
+- **贡献指南**：[CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md) | [CONTRIBUTING.md](CONTRIBUTING.md)
+- **项目内开源协作 Skill（供在本仓库协作的 AI 编程工具直接调用）**：[`.github/skills/README.md`](.github/skills/README.md)
+- **社区行为准则**：[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **安全与隐私边界**：[SECURITY.md](SECURITY.md)
+- **第三方开源组件与 FFmpeg LGPL 声明**：[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+- **更新日志**：[CHANGELOG.md](CHANGELOG.md)
 
-## MCP 上下文与受控推审
+## Star History
 
-```powershell
-pnpm build
-pnpm example:mcp-context
-```
+<a href="https://www.star-history.com/#Fu-Jumping/ai-video-workflow&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Fu-Jumping/ai-video-workflow&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Fu-Jumping/ai-video-workflow&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Fu-Jumping/ai-video-workflow&type=Date" width="100%" />
+ </picture>
+</a>
 
-`mcp-context` 会为官方示例打印确定性的 JSON，包含 workflow steps、镜头源文件路径、修改边界和验证命令。它是只读命令，不会写项目文件。
+## 开源协议
 
-本地 MCP 客户端可在桌面端「项目配置 → 外部 AI 协作」（`#/project-config?tab=collab`，支持 11 家客户端的随包免安装 / 全局命令行双模式）一键复制配置，或在构建 CLI 后使用 `ai-video-workflow mcp-server --project <project-path>`。该 server 只绑定一个项目，通过 stdio 运行，暴露 12 项静态只读 resources（含 `ai-video-workflow://review/annotations`、`ai-video-workflow://review/queue`、`ai-video-workflow://media/status`、`ai-video-workflow://dreamina/status`）、6 条 prompts 和 13 件 tools——12 件只读查询与诊断工具（`get_project_summary`、`get_libtv_status`、`list_shots`、`get_shot_context`、`list_open_annotations`、`run_project_verify`、`analyze_impact`、`check_project_freshness`、`lint_project_prompts`、`get_review_queue_status`、`list_media_status`、`get_dreamina_status`）外加唯一受控写工具 `review_push`（`readOnly: false`，支持 `resolves` 自动核销工单，不编辑步骤源文件）。不要把 `mcp-server` 放进必须退出的验证脚本；烟测使用 `mcp-context`。
-
-MCP adapter 边界见 [MCP Adapter](docs/zh/contributors/mcp-adapter.md)。
-
-## LibTV 素材执行
-
-```powershell
-pnpm build
-node apps/cli/dist/index.js libtv plan --project <project-path>
-node apps/cli/dist/index.js libtv apply --project <project-path> --only anchors --dry-run
-node apps/cli/dist/index.js libtv verify-order --project <project-path>
-node apps/cli/dist/index.js libtv review group-001/shot-001/keyframe-01 --decision refine --feedback "问题点" --project <project-path>
-node apps/cli/dist/index.js libtv refine group-001/shot-001/keyframe-01 --instruction "修改指令" --allow-generation --project <project-path>
-```
-
-LibTV 素材执行适配层只负责素材上传、引用、生成与回传，不承担剧情/分镜设计，也不实现 `script storyboard`。它会将 Step 2 锚点、Step 4 关键帧和 Step 5 视频映射到 LibTV 画布节点与引用顺序，并支持 `verify-order` 校验 Step 5 上传顺序合同。素材上传当前回退到本地官方 `libtv` CLI，未改用纯 HTTP 上传。
-
-图片执行支持审阅与两阶段精修：`libtv review` 记录 direct/refine/regenerate 审阅决策，`libtv refine` 基于 GPT Image 2（`lib-image-2`）创建精修节点（触发真实生成，必须显式 `--allow-generation`），`libtv approve` 通过后精修版经 `finalNodeId` 并入主链。
-
-详细边界见 [LibTV 素材 Adapter](docs/zh/contributors/libtv-asset-adapter.md)。
-
-## 素材收编与废片清理
-
-```powershell
-node apps/cli/dist/index.js ref ingest <外部文件或目录> --project <项目路径> --platform <来源平台> --note "<备注>"
-node apps/cli/dist/index.js ref list --project <项目路径>
-node apps/cli/dist/index.js media ingest --project <项目路径> --target "镜头-001/关键帧-01" --file <下载的文件.png> --platform <平台> --model <模型> --dry-run
-node apps/cli/dist/index.js media import-batch <目录> --project <项目路径> --category auto --skip-duplicates --dry-run
-node apps/cli/dist/index.js dreamina status --project <项目路径>
-node apps/cli/dist/index.js media prune --project <项目路径> --dry-run
-node apps/cli/dist/index.js media prune --project <项目路径> --yes
-```
-
-`ref ingest` / `ref list` 通过跨端共享的 `.avw/references.json` 与 SHA-256 去重统一收编外部参考素材与参考文档：图片与视频归入 `assets/library/references/`，参考文档在开启 Step 0 时自动归入 `00_前期研究/_资料库/SRC-xxxx/`（并同步资料索引），未开启 Step 0 时归入 `assets/library/docs/DOC-xxxx/`。`media ingest` 把手动下载的文件按当前短标题与递增轮次直接归档到对应对象或对称三级镜头目录（`02_世界设定/<类别>/<主对象名>/`、`04_关键帧生成/<场>/<镜头组>/<镜头>/` 或 `05_视频生成/<场>/<镜头组>/<镜头>/`，不再包裹 `_媒体/`；`--target reference` 可直收参考库），支持 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 来源留痕参数，写素材记录与生成批次（来源记为「导入」，审核仍「未审」、选用仍「否」）；`media import-batch` 同步支持 `--category style`、来源参数与 `--skip-duplicates`。即梦跨端绑定与参考图上传指纹映射可通过纯本地离线零额度命令 `dreamina status|bind|unbind|lookup-upload|record-upload` 读写 `.avw/dreamina-bindings.json`（严格零凭据禁存）。`media prune` 先看预览、再显式确认，只删「已审不可用」且未选用的本地文件，删后写「已清理（未本地保留）」而保留元数据。生成的 04/05 发片总单各区块末尾带只读媒体预览，Obsidian 素材总览页顶部有「待我审阅 / 新落盘未审」与「改过了需要重看」快捷队列。
-
-## 粗剪交付（Rough-Cut Delivery）
-
-```powershell
-node apps/cli/dist/index.js roughcut plan --project <project-path>
-node apps/cli/dist/index.js roughcut pack --project <project-path> --out <pack-directory>
-node apps/cli/dist/index.js roughcut draft --project <project-path> --name <draft-name>
-```
-
-`roughcut` 在不改写上游创作正文的前提下，把已选用素材转为可剪辑的粗剪交付物：
-
-- `roughcut plan`：根据内容树与素材记录生成或刷新 `06_执行计划/00_粗剪顺序表.md`，支持手工调整成片顺序列，`--check` 只做校验。
-- `roughcut pack`：导出只读粗剪素材包（按成片顺序分片段目录 + 顶层清单，记录来源镜头/分镜、文件版本、台词/字幕标记与缺项状态），只复制原件，不覆盖或移动项目文件。
-- `roughcut draft`：离线生成原生剪映草稿（经内置 `jycrypto` 调用剪映本机 `videoeditor.dll` 加密，要求剪映未运行、校验 DLL 指纹、不覆盖已有草稿目录并在注册前备份草稿索引，生成后需在剪映内人工复核）。
-
-粗剪产出属于剪辑交付层，发布步骤（Step 7）既不读取也不依赖粗剪时间线顺序。
-
-## 影响面排查
-
-```powershell
-node apps/cli/dist/index.js impact "荆轲" --project <project-path>
-node apps/cli/dist/index.js impact "雨中告别" --project <project-path>
-```
-
-`impact` 会在 Step 0-7 的 Markdown 文件中搜索关键词，列出直接命中的文件，并标出同镜头下游链中需要复核的 Step 4/5 文件。它是文本/结构辅助，不等同于完整语义影响分析；语义判据仍需按[影响面排查手册](docs/zh/workflow/impact-analysis.md)人工复核。
-
-
-## Step 0 前期研究
-
-从零开始的真实题材或现实原型项目默认启用 `00_前期研究/`。它用于整理新闻报道、采访、历史资料、其他视频观察、评论样本和视觉细节依据，并通过 `SRC-xxxx` 来源 ID 交接给 Step 1。
-
-如果已经有完整剧本，可以初始化时使用：
-
-```powershell
-ai-video-workflow init --name <project-name> --start-from script
-```
-
-> `init` 会在**当前工作目录**下新建项目子目录。执行前先用 `cd` 切到你想放项目的父目录，否则项目会建在仓库根或其他当前所在的位置。
-
-Step 0 采集归档命令：
-
-```powershell
-ai-video-workflow research ingest --project <path> --source <url-or-file> --platform auto --with-comments
-ai-video-workflow research inbox --project <path>
-```
-
-资料库默认只把 `metadata.json`、`source-card.md` 和匿名化 `comment-sample.md` 纳入项目；`raw/`、`media/`、`full-comments/`、`browser-profile/` 和 `cookies/` 会被 `.gitignore` 保护。
-
-## 快速开始
-
-1. 新手优先看 [新手：让智能体代跑 CLI](docs/zh/quickstart/beginner-agent-init.md)。
-2. 手动使用时，运行 `pnpm install` 安装依赖。
-3. 运行 `pnpm build` 构建 CLI 与文档站。
-4. 使用 `node apps/cli/dist/index.js init` 或 [快速开始](docs/zh/quickstart/index.md) 中的脚本化命令生成项目。
-5. 想让文档与 `init` 输出中的 `ai-video-workflow` 命令形式全局可用时，构建后执行 `npm install -g apps/cli`；此后可直接运行 `ai-video-workflow <command>`，与 `node apps/cli/dist/index.js <command>` 等价。
-
-## 仓库结构
-
-- `apps/cli`：CLI 实现（`init` / `sync` / `verify` / `doctor` / `impact` / `deviation` / `research` / `ref` / `content` / `media` / `dreamina` / `review` / `roughcut` / `obsidian` / `mcp` / `libtv`）
-- `apps/desktop`：Electron + React 桌面端导演工作台
-- `packs/official-ai-video`：官方 workflow pack
-- `docs`：双语 VitePress 文档站
-- `scaffolds`：workflow pack 脚手架
-- `schemas`：配置与契约 schema
-- `examples`：可公开的最小示例
+本项目基于 [MIT License](LICENSE) 开源发布。随桌面包分发的第三方组件（如 LGPL FFmpeg、OpenH264 等）遵循各自原有开源许可，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
