@@ -1751,4 +1751,25 @@ describe("Obsidian 带标题路径、插镜排序、单文件关键帧与 D63 �
     expect(rendered).not.toContain("alias-views/00_开始审阅/00_项目首页.md`");
     expect(rendered).not.toContain("alias-obsidian/internal.md`");
   });
+
+  test("verify-obsidian ignores links inside double-backtick inline code spans", async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-double-backtick-verify-"));
+    tempRoots.push(tempRoot);
+    const projectRoot = path.join(tempRoot, "demo-project");
+    await fs.copy(await legacyExampleRoot(), projectRoot);
+
+    const kernelPath = path.join(projectRoot, "01_概念策划", "故事内核.md");
+    const orig = await fs.readFile(kernelPath, "utf8");
+    await fs.writeFile(
+      kernelPath,
+      `${orig}\n- 双反引号行内代码保留示例：\`\`[说明](../AGENTS.md)\`\` 与 \`\`[外链](../not-exist.md)\`\`\n`,
+      "utf8"
+    );
+
+    const outRoot = path.join(projectRoot, "_views", "obsidian");
+    await exportObsidianVault({ projectRoot, outRoot, inProjectView: true, force: true, includePluginRecipes: true });
+    const verification = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
+    expect(verification.ok).toBe(true);
+    expect(verification.issues).toEqual([]);
+  });
 });

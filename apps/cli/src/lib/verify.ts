@@ -60,6 +60,7 @@ import {
 } from "./content-tree.js";
 import { applyAcceptedDeviations, readDeviations } from "./deviations.js";
 import { listMediaRecords, verifyMediaRecords } from "./media-records.js";
+import { stripInlineCodeSpans } from "./obsidian/markdown.js";
 import {
   isSupplementalEntityDocumentPath,
   listStep2SettingDocuments,
@@ -178,7 +179,6 @@ const ignoredRootMarkdownDirs: Set<string> = new Set([...cherryHostSurfaceDirs, 
 const ignoredRootMarkdownFiles: Set<string> = new Set(cherryHostSurfaceFiles);
 // 盘符分支带负向后行：https:// 里的 s:/ 不再误判为绝对路径（K1）；markdown 根链接分支不受断言影响。
 const absoluteLinkPattern = /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|\]\(\/(?!\/))/;
-const inlineCodePattern = /`[^`\r\n]*`/g;
 const runtimeTruthConflictPattern =
   /(runtime mirror|运行镜像).{0,40}(source of truth|事实源|project truth)|(source of truth|事实源|project truth).{0,40}(runtime mirror|运行镜像)/i;
 const runtimeTruthNegationPattern = /(not|不是|并非|only|只).{0,80}(source of truth|事实源|project truth)/i;
@@ -313,8 +313,7 @@ async function verifyRelativeMarkdownLinks(projectRoot: string, issues: Verifica
       normalizeProjectRelPath(relPath) === REVISION_ANNOTATION_REL_PATH
         ? stripFencedCodeBlocks(content)
         : content;
-    const searchableContent = withoutFences
-      .replace(inlineCodePattern, "")
+    const searchableContent = stripInlineCodeSpans(withoutFences)
       .replace(/https?:\/\/[^\s)\]>]+/giu, "")
       .replace(/mailto:[^\s)\]>]+/giu, "");
     if (absoluteLinkPattern.test(searchableContent)) {
@@ -358,7 +357,7 @@ async function verifyRelativeMarkdownLinkTargets(projectRoot: string, issues: Ve
     }
     const fullPath = path.join(projectRoot, relPath);
     const content = await fs.readFile(fullPath, "utf8");
-    const searchableContent = stripFencedCodeBlocks(content).replace(inlineCodePattern, "");
+    const searchableContent = stripInlineCodeSpans(stripFencedCodeBlocks(content));
     for (const match of searchableContent.matchAll(relativeMarkdownLinkPattern)) {
       const rawInner = match[1]?.trim() ?? "";
       const target = parseMarkdownLinkDestination(rawInner);

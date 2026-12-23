@@ -298,6 +298,63 @@ function mapOutsideInlineCode(line: string, transform: (segment: string) => stri
   return result;
 }
 
+/**
+ * 按 CommonMark 规则剥离文本中任意反引号长度（1 个、2 个、3 个…）的行内代码片段，
+ * 供 Obsidian 投影校验器避免将双反引号代码内的示例路径或链接误判为正文链接。
+ */
+export function stripInlineCodeSpans(text: string): string {
+  return text
+    .split(/\r?\n/u)
+    .map((line) => {
+      let result = "";
+      let segStart = 0;
+      let i = 0;
+      while (i < line.length) {
+        if (line[i] === "\\" && i + 1 < line.length && (line[i + 1] === "\\" || line[i + 1] === "`")) {
+          i += 2;
+          continue;
+        }
+        if (line[i] !== "`") {
+          i += 1;
+          continue;
+        }
+        const openStart = i;
+        while (i < line.length && line[i] === "`") {
+          i += 1;
+        }
+        const runLen = i - openStart;
+        let search = i;
+        let closeEnd = -1;
+        while (search < line.length) {
+          if (line[search] !== "`") {
+            search += 1;
+            continue;
+          }
+          const closeStart = search;
+          while (search < line.length && line[search] === "`") {
+            search += 1;
+          }
+          if (search - closeStart === runLen) {
+            closeEnd = search;
+            break;
+          }
+        }
+        if (closeEnd !== -1) {
+          if (openStart > segStart) {
+            result += line.slice(segStart, openStart);
+          }
+          i = closeEnd;
+          segStart = closeEnd;
+        }
+      }
+      if (segStart < line.length) {
+        result += line.slice(segStart);
+      }
+      return result;
+    })
+    .join("\n");
+}
+
 function findStrictMarkdownLinkCloseParen(segment: string, openParenIndex: number): number {
   let i = openParenIndex + 1;
   const len = segment.length;
