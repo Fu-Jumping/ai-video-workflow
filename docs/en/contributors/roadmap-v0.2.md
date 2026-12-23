@@ -1,95 +1,32 @@
-# v0.2 Roadmap: Mainline Demo Loop
+# Historical Milestones Archive (v0.2 → Current)
 
-> Detailed execution plans are local working materials and are not included in public-candidate docs; this page describes the public roadmap goals.
+> **Archive Notice:** This page preserves the public milestone evolution from the initial v0.2 mainline demo loop through the current Desktop + 11-Client External AI Workbench architecture. **Every early milestone previously marked as future work (Obsidian projection, IDE adapters, MCP server, cross-agent workspace, LibTV asset adapter, and AVW Desktop) has now landed.** For the current architecture, see [Workflow System Map](./workflow-system-map.md) and [AVW Desktop Guide](../desktop/index.md).
 
-## Goal
+## Milestone Status Overview
 
-v0.2 should let a new user clone the repo, initialize a project, inspect the official example, run verification, and understand where future platform adapters fit.
+| Milestone | Scope | Current Status |
+| --- | --- | --- |
+| **v0.2 — Mainline Demo Loop** | Non-interactive `init`, official example project, `verify`, `doctor`, adapter boundaries, bilingual quickstart | **Landed** |
+| **v0.3 — Obsidian Vault Projection** | One-way incremental export, dashboards, Bases & Canvas maps, single-shot review pages, agent handoff notes, `--in-project-view`, `clean-view` / `rebuild-view` | **Landed** ([v0.3 Release Notes](./release-notes-v0.3.md)) |
+| **v0.4 — Agent Adapter Contract & IDE Hardening** | Platform-neutral adapter contract plus runtime mirror sync & verification for Codex, Cursor, Claude Code, and Trae | **Landed** ([Agent Adapter Contract](./agent-adapter-contract.md)) |
+| **v0.5 — MCP Server & Read-Only Diagnostics** | Project-scoped stdio MCP server: 12 static read-only resources (+ 3 dynamic templates), 6 prompts, 12 read-only diagnostic/query tools (`analyze_impact`, `check_project_freshness`, `lint_project_prompts`, `get_review_queue_status`, `list_media_status`, `get_dreamina_status`, etc.) + 1 controlled `review_push` tool, zero-scan fault-tolerant startup | **Landed** ([MCP Adapter](./mcp-adapter.md)) |
+| **v0.6 — Cross-Agent Workspace & 11-Client Ecosystem** | Shared `AGENTS.md` + `文档/智能体工作区/`, open-standard `.agents/skills/` (9 skills), 4 managed-marker lightweight host pointers (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`), Cherry Studio host-surface preservation, and 11-client one-click MCP setup in Desktop | **Landed** ([External AI Collaboration](../ide-integrations/external-ai-collaboration.md)) |
+| **LibTV & Dreamina Bridges** | One-way `ai-video-workflow libtv ...` execution adapter with explicit `--allow-generation` gate, `libtv verify-order`, two-stage refine, `media ingest` / `import-batch` / `prune`, plus offline `.avw/dreamina-bindings.json` sharing | **Landed** ([LibTV Asset Adapter](./libtv-asset-adapter.md)) |
+| **Steps 0–7, D63 Agile Direct-to-Video & D64 Directory Contract** | Optional Step 0 Research (`SRC-xxxx`), Step 2 single-entity folders with 6 stable IDs, Step 3 `03_分镜与镜头/` single source of truth, auto-assembled Step 4/5 dispatch sheets, Step 7 Publish Kit, `workflow.profile: standard \| agile`, and `workflow.keyframe_mode: all \| on_demand \| skip` | **Landed** ([Workflow Overview](../workflow/overview.md)) |
+| **AVW Desktop (`v0.1.0`) & Centralized Review** | Electron + React darkroom director workbench, Windows x64 zero-elevation NSIS installer with pure LGPL FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK, `#/review` field-level partial keep/revert & `ANN-xxx` tickets, `.avw/shot-overrides.json` manual lock guard, Reference Library (`#/library`), Darkroom Picking (`#/generation`), and offline MP4 / Jianying / OTIO / FCP7XML delivery | **Landed** ([AVW Desktop Guide](../desktop/index.md)) |
 
-## Required
+## Historical v0.2 Baseline Record
 
-- `init` supports non-interactive options.
-- The official example demonstrates the smallest Step 1 to Step 6 loop.
-- `verify` checks key file contracts and link risks.
-- `doctor` gives actionable remediation.
-- Docs explain adapter boundaries.
-- Quickstart covers build, init, verify, doctor, and sync.
+When v0.2 kicked off the repository, the initial goal was focused strictly on proving the file-first core before adding visual or external integrations:
 
-## Not Included
+- `init` with deterministic non-interactive options
+- Official sample film demonstrating the smallest reproducible production loop
+- `verify` enforcing structural file contracts and link safety
+- `doctor` turning failures into actionable next steps
+- Explicit adapter boundaries so future surfaces would never create a second source of truth
 
-- No Obsidian plugin.
-- No LibTV canvas automation.
-- No MCP server.
-- No direct image or video platform calls.
-- No workflow marketplace.
+Keeping that original discipline intact is what allowed Obsidian projection, 11 external AI clients, MCP diagnostics, LibTV/Dreamina asset bridges, and AVW Desktop to compose cleanly on top of the exact same local Markdown project folder.
 
-## Completed Since v0.2
+## Looking Ahead
 
-v0.3 delivered the Obsidian vault projection as a one-way adapter:
-
-- safe incremental export
-- generated dashboards, Bases, and Canvas maps
-- single-shot immersive review pages
-- Agent handoff pages for source-file editing context
-- optional UI suggestions
-- real-vault QA through `pnpm example:obsidian:ui`
-
-See [Obsidian vault projection](./obsidian-vault-projection.md) for the adapter boundary.
-
-## Next Direction
-
-After v0.3, the next priority is not more Obsidian surface area. The next priority is a platform-neutral agent adapter contract.
-
-Suggested order:
-
-1. v0.3 release consolidation and release notes.
-2. v0.4 agent adapter contract for Codex, Cursor, Claude Code, Trae, MCP, and future adapters.
-3. v0.4.1 to v0.4.5 Codex, Cursor, Claude Code, and Trae adapter hardening with runtime verification.
-4. v0.5: MCP read-only context adapter. Start with resources, prompts, and read-only diagnostics. Write tools and LibTV execution remain postponed.
-5. v0.6: cross-agent workspace consistency. Use `AGENTS.md` and `文档/智能体工作区/` as shared project entrypoints across Codex, Cursor, Claude Code, Trae, Cherry Studio, Obsidian, and MCP surfaces.
-5. ~~LibTV execution projection after the platform and CLI are stable enough to validate against real state.~~ (Completed on 2026-08-22; see the LibTV completion section below.)
-
-## Completed Since v0.4
-
-v0.4 defined the platform-neutral adapter contract and added concrete runtime mirror checks for the first IDE adapters:
-
-- Codex runtime mirror contract and verification.
-- Cursor runtime mirror contract and verification.
-- Claude Code runtime mirror contract and verification.
-- Trae runtime mirror contract and verification.
-- `doctor` remediation that points missing runtime files to the matching `sync --ide <id>` command.
-
-## v0.5 Direction
-
-v0.5 should introduce MCP as a read-only context adapter:
-
-- expose project and shot context through MCP resources
-- provide agent handoff prompts for project review and shot revision
-- add only read-only tools such as project summary, shot lookup, and verification diagnostics
-- keep Step files as the source of truth
-- avoid write tools, Obsidian mutation, IDE runtime sync, generation-platform calls, and LibTV execution
-
-## v0.6 Cross-Agent Workspace
-
-v0.6 should make repeated cross-platform access safer:
-
-- create `AGENTS.md` and `文档/智能体工作区/` during IDE sync
-- keep platform runtime mirrors aligned with the shared entry
-- document Cherry Studio as a working-directory adapter without writing host memory or persona files
-- verify missing shared docs and runtime entries that redefine project truth
-
-## LibTV Asset Execution Adapter Completed
-
-The LibTV asset execution adapter is now integrated as a one-way adapter: it handles anchor upload, node/reference edges, image/video generation and result download. It does not design story or shots and does not implement `script storyboard`.
-
-- `ai-video-workflow libtv ...` command group: plan / project / apply / status / verify / node / group / model / upload / download, etc.
-- The adapter reads and writes canvas nodes, edges and ordering through the official LibTV HTTP API; asset upload falls back to the locally installed official `libtv` CLI.
-- Step 5 `素材上传顺序` is now validated by `libtv verify-order`.
-- See [LibTV Asset Adapter](./libtv-asset-adapter.md) for boundaries and commands.
-
-Specialized tests cover anchor parsing, node/edge/placeholder order mapping, verify-order contracts, `apply --only anchors` idempotence, and `node delete` connection cleanup.
-
-## AVW Desktop `v0.1.0` and D63 Progress
-
-- AVW Desktop `v0.1.0` (`apps/desktop/`): Windows installer and LGPL FFmpeg runtime draft releases are built by `.github/workflows/build-ffmpeg-lgpl.yml`; verification entries are `pnpm desktop:test` and `pnpm audit:public-release:strict`.
-- D63 agile direct-to-video and flexible keyframes: supports `workflow.profile` (`standard | agile`) and `workflow.keyframe_mode` (`all | on_demand | skip`), per-shot keyframe opt-in under `skip` and opt-out under `all`, aligned across CLI verification, LibTV approval checks, and Obsidian views.
+Interested in shaping what comes next (additional workflow packs, new model specs, macOS/Linux Desktop builds, or community example films)? See [Ways to Contribute](./ways-to-contribute.md).

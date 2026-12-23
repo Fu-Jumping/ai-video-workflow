@@ -1,95 +1,32 @@
-# v0.2 路线图：主干可演示闭环
+# 历史里程碑归档（v0.2 → 现行架构）
 
-> 详细执行计划属于本地工作资料，不随公开候选文档发布；本页说明公开路线图目标。
+> **归档说明**：本页归档项目从早期 v0.2 主干演示闭环演进至当前 **桌面工作台 + 11 家外部 AI 协作生态** 的全部公开里程碑。**早期列为「暂不完成 / 后续方向 / v0.5 / v0.6」的能力（Obsidian 投影、IDE 适配、MCP 服务、跨智能体工作区、LibTV 素材适配与 AVW Desktop 桌面端）现已全部落地。** 查看当前系统全貌请读 [工作流系统全景图](./workflow-system-map.md) 与 [AVW Desktop 桌面端指南](../desktop/index.md)。
 
-## 目标
+## 里程碑落地总览
 
-v0.2 的目标是让新人能拉下仓库、初始化项目、查看官方示例、运行校验，并理解后续平台适配的位置。
+| 阶段里程碑 | 核心范围 | 当前状态 |
+| --- | --- | --- |
+| **v0.2 —— 主干可演示闭环** | 非交互 `init`、官方示例项目、`verify`、`doctor`、Adapter 边界与双语快速开始 | **已落地** |
+| **v0.3 —— Obsidian Vault 投影** | 安全增量单向导出、Dashboard / Bases / Canvas、单镜沉浸审阅页、智能体交接页、`--in-project-view`、`clean-view` / `rebuild-view` | **已落地**（见 [v0.3 发布说明](./release-notes-v0.3.md)） |
+| **v0.4 —— 智能体 Adapter 契约与 IDE 加固** | 平台无关 Adapter Contract，以及 Codex、Cursor、Claude Code、Trae 运行镜像同步与校验 | **已落地**（见 [智能体 Adapter Contract](./agent-adapter-contract.md)） |
+| **v0.5 —— MCP 服务与只读诊断体系** | 项目级 stdio MCP 服务：12 项静态只读资源（+ 3 动态模板）、6 条 Prompt、12 件只读自查工具（`analyze_impact`、`check_project_freshness`、`lint_project_prompts`、`get_review_queue_status`、`list_media_status`、`get_dreamina_status` 等）+ 唯一受控 `review_push` 推审工具，支持启动零扫盘坏配置容错 | **已落地**（见 [MCP Adapter](./mcp-adapter.md)） |
+| **v0.6 —— 跨智能体工作区与 11 家客户端生态** | 共享 `AGENTS.md` + `文档/智能体工作区/`、开放标准 `.agents/skills/`（9 套技能）、4 份托管轻量宿主引导（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`）、Cherry Studio 宿主文件保护，以及桌面端 11 家客户端一键 MCP 配置 | **已落地**（见 [外部 AI 协作全景](../ide-integrations/external-ai-collaboration.md)） |
+| **LibTV 与即梦（Dreamina）素材桥接** | 单向 `ai-video-workflow libtv ...` 执行适配层（强制 `--allow-generation` 门禁、`libtv verify-order`、两阶段精修）、`media ingest` / `import-batch` / `prune`，以及纯本地离线 `.avw/dreamina-bindings.json` 共享 | **已落地**（见 [LibTV 素材 Adapter](./libtv-asset-adapter.md)） |
+| **0–7 步全流程、D63 敏捷直出与 D64 目录契约** | 可选 Step 0 前期研究（`SRC-xxxx`）、Step 2 单实体一目录与 6 类稳定 ID、Step 3 `03_分镜与镜头/` 唯一正文源、自动汇总 Step 4/5 只读发片总单、Step 7 发布物料、`workflow.profile: standard \| agile` 与 `workflow.keyframe_mode: all \| on_demand \| skip` | **已落地**（见 [工作流总览](../workflow/overview.md)） |
+| **AVW Desktop（`v0.1.0`）与集中审核闭环** | Electron + React 暗房导演工作台、Windows x64 免提权 NSIS 安装包（内置纯 LGPL FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK）、`#/review` 字段级局部保留与 `ANN-xxx` 返修单、`.avw/shot-overrides.json` 手工锁定保护、参考素材库（`#/library`）、暗房选片台（`#/generation`）与离线 MP4 / 剪映 / OTIO / FCP7XML 交付 | **已落地**（见 [AVW Desktop 桌面端指南](../desktop/index.md)） |
 
-## 必须完成
+## 早期 v0.2 起步基线记录
 
-- `init` 支持非交互参数。
-- 官方示例项目能展示 Step 1 到 Step 6 的最小闭环。
-- `verify` 能检查关键文件合同和链接风险。
-- `doctor` 能给出可执行的修复建议。
-- 文档说明 adapter 边界。
-- 快速开始覆盖构建、初始化、校验、诊断和同步。
+项目在 v0.2 起步阶段刻意先克制外围功能，只集中验证「文件优先」的核心地基：
 
-## 暂不完成
+- 确定性的非交互 `init` 项目生成能力
+- 可运行的官方短片示例，验证最小端到端结构闭环
+- `verify` 自动检查文件合同与链接安全
+- `doctor` 把报错翻译为可执行的下一步修复动作
+- 清晰的 Adapter 边界，避免任何后续工具制造第二套事实源
 
-- 不开发 Obsidian 插件。
-- 不执行 LibTV 画布自动化。
-- 不实现 MCP server。
-- 不直接调用生图或生视频平台。
-- 不做工作流市场。
+正是因为守住了这条早期边界，Obsidian 投影、11 家外部 AI 客户端、MCP 只读自查、LibTV/即梦桥接与 AVW Desktop 桌面工作台才得以干净地叠加在同一套本地 Markdown 作品目录之上。
 
-## v0.2 之后已完成
+## 下一步参与方向
 
-v0.3 已经完成 Obsidian vault 投影这个单向 adapter：
-
-- 安全增量导出
-- 生成 dashboard、Bases 和 Canvas map
-- 单镜头沉浸式审阅页
-- 用于源文件修改上下文的智能体交接页面
-- 可选 UI 建议
-- 通过 `pnpm example:obsidian:ui` 进行真实 vault QA
-
-Obsidian 投影的边界见 [Obsidian Vault 投影](./obsidian-vault-projection.md)。
-
-## 下一阶段方向
-
-v0.3 之后，优先级不是继续增加 Obsidian 表层功能，而是定义平台无关的智能体 adapter contract。
-
-建议顺序：
-
-1. v0.3 发布整理和 release notes。
-2. v0.4 智能体 adapter contract，覆盖 Codex、Cursor、Claude Code、Trae、MCP 和未来 adapter。
-3. v0.4.1 到 v0.4.5 完成 Codex、Cursor、Claude Code 和 Trae adapter 加固，并加入 runtime 验证。
-4. v0.5：MCP 只读上下文 adapter。先提供 resources、prompts 和只读诊断；写入工具和 LibTV 执行继续暂缓。
-5. v0.6：跨智能体工作目录一致性。使用 `AGENTS.md` 和 `文档/智能体工作区/` 作为 Codex、Cursor、Claude Code、Trae、Cherry Studio、Obsidian 和 MCP 表面的共享项目入口。
-5. ~~等 LibTV 平台和 CLI 足够稳定后，再回到 LibTV 执行投影~~（已于 2026-08-22 完成，见下方 LibTV 完成记录）。
-
-## v0.4 之后已完成
-
-v0.4 定义了平台无关的 adapter contract，并给第一批 IDE adapter 加入具体 runtime mirror 检查：
-
-- Codex runtime mirror contract 和验证。
-- Cursor runtime mirror contract 和验证。
-- Claude Code runtime mirror contract 和验证。
-- Trae runtime mirror contract 和验证。
-- `doctor` 能根据缺失 runtime 文件提示对应的 `sync --ide <id>` 命令。
-
-## v0.5 方向
-
-v0.5 应把 MCP 作为只读上下文 adapter 引入：
-
-- 通过 MCP resources 暴露项目和镜头上下文
-- 提供项目审阅和镜头修改的智能体交接 prompts
-- 只加入项目摘要、镜头查询和验证诊断等只读 tools
-- 保持 Step 文件作为事实源
-- 避免写入工具、Obsidian 修改、IDE runtime sync、生成平台调用和 LibTV 执行
-
-## v0.6 跨智能体工作目录
-
-v0.6 应让多平台反复访问同一工作目录更安全：
-
-- IDE sync 创建 `AGENTS.md` 和 `文档/智能体工作区/`
-- 平台 runtime mirror 回指共享入口
-- 把 Cherry Studio 记录为工作目录型 adapter，不写宿主记忆或 persona 文件
-- 校验共享文档缺失和 runtime 入口重定义事实源的问题
-
-## LibTV 素材执行 Adapter 已完成
-
-LibTV 素材执行适配层已作为单向 adapter 接入：只负责锚点上传、节点/边引用、图片/视频生成与回传，不承担剧情/分镜设计，也不实现 `script storyboard`。
-
-- `ai-video-workflow libtv ...` 命令组：plan / project / apply / status / verify / node / group / model / upload / download 等。
-- 通过官方 LibTV HTTP API 读取画布并写入节点/边/顺序；素材上传回退到本地官方 `libtv` CLI。
-- Step 5 `素材上传顺序` 已进入 `libtv verify-order` 校验。
-- 边界与命令见 [LibTV 素材 Adapter](./libtv-asset-adapter.md)。
-
-已完成的专项测试覆盖：锚点解析、节点/边/占位符顺序映射、verify-order 合同、apply --only anchors 幂等、node delete 连接清理。
-
-## AVW Desktop `v0.1.0` 与 D63 进展
-
-- 桌面端工作台 `v0.1.0`（`apps/desktop/`）：安装包与 LGPL FFmpeg 运行时构建由 `.github/workflows/build-ffmpeg-lgpl.yml` 生成草稿发行物；验证入口为 `pnpm desktop:test` 与 `pnpm audit:public-release:strict`。
-- D63 敏捷直出视频与关键帧灵活性：支持 `workflow.profile`（`standard | agile`）与 `workflow.keyframe_mode`（`all | on_demand | skip`），允许 `skip` 下单镜补帧与 `all` 下单镜跳过/移除，CLI 校验、LibTV 审核放行与 Obsidian 视图已同步对齐。
+想参与更多自定义工作流包、新生成模型适配、macOS/Linux 桌面端构建或社区公开示例短片？欢迎阅读 [多元参与贡献指南](./ways-to-contribute.md)。

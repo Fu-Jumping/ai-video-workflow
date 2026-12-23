@@ -1,28 +1,69 @@
-# Step 6: Execution Plan
+# Step 6: Execution Plan & Rough-Cut Delivery
 
-Step 6 uses:
+Step 6 coordinates image/video generation batches, tracks four-state asset records, ingests external media with full provenance, and handles offline rough-cut sequencing and delivery.
 
-- `00_执行计划.md`
-- `01_图片执行计划.md`
-- `02_视频执行计划.md`
+## Core Files (`06_执行计划/`)
 
-## Referencing files from other steps
+- `06_执行计划/00_执行计划.md` — master production tracker (Steps 0–7 delivery status, blockers, gaps, packaging assets, and release gates)
+- `06_执行计划/01_图片执行计划.md` — dispatchable, multi-person keyframe execution sheet
+- `06_执行计划/02_视频执行计划.md` — dispatchable video generation sheet (inheriting `aspect_ratio`, `platforms.video.model`, `max_shot_seconds`, and the 30-second hard ceiling)
+- `06_执行计划/03_剪映后期剪辑清单.md` — **auto-assembled** by `content assemble` from `03_分镜与镜头/` for post-production editing and packaging nodes (companion titles, overlays, and packaging assets live in `06_执行计划/包装物料/`)
+- `06_执行计划/00_粗剪顺序表.md` — generated/refreshed by `roughcut plan` for CLI-driven rough-cut ordering
 
-- Prefer backtick relative path text, e.g. `` `../04_关键帧生成/00_图片发片提示词总单.md` ``, which stays outside Markdown link resolution.
-- If you use Markdown links, the target must resolve relative to the **referencing file's own directory** (e.g. `06_执行计划/00_执行计划.md` referencing Step 4 must use `../04_关键帧生成/00_图片发片提示词总单.md`); `verify` checks whether relative link targets exist (`broken-relative-link`). Note the Obsidian view layer re-resolves links using vault paths, so a link valid in the source layer can still break in the projection; prefer backtick paths for cross-step references.
-- Execution status references `素材记录/`: platform status, download status, review status and selection stay separate; LibTV auto-writes `素材记录/` and `素材记录/生成批次/` for saved, no-URL, and local-save-failed outcomes, while review and selection remain human-only. Process media goes directly into the matching entity or 3-level shot directory (no `_媒体/` wrapper); `outputs/` holds the final export and roughcut material package only. Download status can also be "pruned (no local copy)": a large local file was slimmed down, but the candidate metadata, hash, and remote address remain traceable.
+## Referencing Other Step Files
 
-## Media Ingest and Prune (media)
+- Prefer inline-code relative paths such as `` `../04_关键帧生成/00_图片发片提示词总单.md` `` so links stay clean and independent of view-layer path rewriting.
+- If you use clickable Markdown links, resolve them relative to the **referencing file's own directory** (`verify` flags missing targets as `broken-relative-link`).
+- Track generation outcomes in `素材记录/`, keeping **platform status**, **download status**, **review status**, and **selection** strictly separated. Review and selection remain human-only decisions; pruned local files show download status "pruned (no local copy)" while keeping their metadata, hash, and remote reference intact.
 
-- `media ingest --project <project-path> --target <target> --file <source> [--dry-run]`: archives manually downloaded images/videos directly into the matching entity or 3-level shot directory (no `_媒体/` wrapper) under the current short title with the next round/candidate number, and writes the main record plus batch record. Targets accept `镜头-001/关键帧-01`, `镜头-001`, `@角色名三视图`, and similar forms; one target can take 2-3 files as candidates of the same round. The source becomes "imported", review stays unreviewed, and selection stays false.
-- `media prune --project <project-path> --dry-run [--keep-recent N]`: previews disposable files first; run `media prune --project <project-path> --yes` to actually delete. Only rejected, unselected local files that are not the current selection are removed, and their status becomes "pruned (no local copy)". Accepted, unreviewed, and selected files are never deleted.
+## Media Ingest, Batch Import, Progress Marking & Prune (`media`)
 
-## Rough-Cut Delivery (roughcut)
+All external renders and downloads should be archived cleanly into the project instead of dumped in `outputs/`:
 
-Rough-cut delivery is handled by the `roughcut` CLI command family. It hands the selected media to JianYing in order for further editing and never rewrites creation content:
+### 1. Single / Small-Batch Ingest with Provenance (`media ingest`)
 
-- `roughcut plan --project <project-path>`: creates or refreshes `00_粗剪顺序表.md` in this directory from the content tree and media records; the cut-order column may be edited by hand and `--check` validates only. Confirming order and selection in the plan counts as completing the rough-cut confirmation.
-- `roughcut pack --project <project-path> --out <directory>`: exports a read-only media pack — per-cut-order segment folders plus a top-level manifest (source shot/storyboard, file version, dialogue/subtitle flags, missing items, check status per item); it copies originals and never overwrites or moves project files.
-- `roughcut draft --project <project-path> [--name <draft-name>]`: generates a native JianYing 11.6 draft directly (fresh ids, offline encryption, draft index backed up before registration). Safety rails: refuses to write while JianYing is running (tray process included), verifies the `videoeditor.dll` fingerprint and errors out on version mismatch, and refuses to overwrite an existing draft directory. Always open JianYing and check the generated draft manually.
+```powershell
+ai-video-workflow media ingest --project <project-path> `
+  --target "镜头-001/关键帧-01" --file "<local-image>" `
+  --platform "Midjourney" --model "v8.2" --prompt "<prompt>" `
+  --note "candidate note" --source-url "https://example.com/asset" [--dry-run]
+```
 
-Constraints: the CLI `00_粗剪顺序表.md` plan table is maintained separately from the desktop workbench (`apps/desktop/`) timeline state (`.avw/sequence.json`); the media pack is a standalone snapshot of the moment the order was confirmed and is not rewritten when selections change later; rough-cut outputs are treated as undecided material — Step 7 (publishing) neither reads nor checks them. When JianYing upgrades and the fingerprint no longer matches, re-adapt per `apps/cli/vendor/README.md`.
+- Archives local images or videos directly into the matching entity directory (`02_世界设定/<category>/<entity>/`), symmetric 3-level shot directory (`04_关键帧生成/...` or `05_视频生成/...`, no `_媒体/` wrapper), or shared reference library (`--target reference`), incrementing version/candidate numbers and writing both main and batch records in `素材记录/`.
+- Accepts `--target` forms such as `镜头-001/关键帧-01`, `镜头-001`, `@角色名三视图`, or `reference`; provenance flags `--platform`, `--model`, `--prompt`, `--note`, and `--source-url` (`http(s)` only, rejecting signed/token URLs) are persisted for Darkroom badges and MCP `list_media_status`.
+- Source is marked imported, review stays unreviewed, and selection stays `false`.
+
+### 2. Directory Batch Import (`media import-batch`)
+
+```powershell
+ai-video-workflow media import-batch "<local-folder>" --project <project-path> `
+  --category auto --skip-duplicates --platform "Dreamina" --model "Seedream" [--approve] [--enable] [--dry-run]
+```
+
+- `--category` supports `auto`, `character`, `scene`, `prop`, **`style`**, and `transition`.
+- In `auto` mode, the scanner automatically classifies setting entities (including `style` assets), transition frames, **explicit shot keyframe images**, and **explicit shot videos**, filing each into its canonical folder with independent versioning and writing a text/image conflict reconciliation checklist (customizable via `--report <path>`).
+- `--skip-duplicates` skips re-copying and duplicate records whenever an identical SHA-256 candidate already exists for the target.
+- `--approve` marks imported candidates `accepted`; `--enable` adds imported images to multi-variant `active_variants[]` (shot videos remain single-select and are never auto-selected by `--enable`).
+
+### 3. Lightweight Video Progress & Safe Pruning
+
+- `media mark-generated --project <project-path> --shot <id> --status passed|generated|failed [--credits <n>] [--version <n>] [--note "<text>"]`: records video generation progress and credit cost without copying large MP4 files first.
+- `media prune --project <project-path> --dry-run [--keep-recent N]`: previews disposable local files; pass `--yes` to remove only **rejected, unselected** local files (never touching accepted, unreviewed, or currently selected files).
+
+## Desktop Rough-Cut Timeline & Local Delivery (`#/production`)
+
+For interactive editing and one-click local delivery, open **Production & Delivery (`#/production`)** in [AVW Desktop](../desktop/index.md):
+
+- **Visual timeline & A/B preview**: arrange shot videos and still placeholders in `.avw/sequence.json` with trim handles, audio volume toggles, subtitle cues, 60-step undo/redo, and dual-`<video>` A/B frame-accurate playback.
+- **Bundled pure LGPL FFmpeg MP4 export**: render a complete review MP4 with CJK subtitles directly on your machine using the bundled pure LGPL **FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK** runtime (100% offline, zero cloud cost; missing shots can render as still placeholders or be skipped without blocking export).
+- **NLE handoff**: export **native Jianying drafts** or cross-platform **OpenTimelineIO (`.otio`) / FCP7XML (`.xml`)** delivery packages with ordered media folders.
+
+## CLI Rough-Cut Delivery (`roughcut`)
+
+For scripted or CLI-only workflows, the `roughcut` command family hands selected media to external editors without touching creative Markdown prose:
+
+- `roughcut plan --project <project-path> [--check]`: creates or refreshes `06_执行计划/00_粗剪顺序表.md` from the content tree and media records (cut-order column is hand-editable).
+- `roughcut pack --project <project-path> --out <directory>`: exports a read-only media snapshot with numbered per-cut segment folders and a top-level manifest (never moves or overwrites project originals).
+- `roughcut draft --project <project-path> [--name <draft-name>]`: generates a native Jianying 11.6 draft with fresh IDs, offline encryption, and strict safety rails (refuses to write while Jianying or its tray process is running, verifies the `videoeditor.dll` fingerprint, backs up `root_meta_info.json`, and refuses to overwrite an existing draft directory).
+
+> Note: CLI `00_粗剪顺序表.md` and Desktop `.avw/sequence.json` are maintained independently. Rough-cut outputs are treated as pre-final assembly artifacts — Step 7 (publish materials) does not depend on them. When Jianying updates its binary fingerprint, see `apps/cli/vendor/README.md`.

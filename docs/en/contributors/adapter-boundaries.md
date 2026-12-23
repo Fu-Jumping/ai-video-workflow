@@ -1,6 +1,6 @@
 # Adapter Boundaries
 
-`ai-video-workflow` is not centered on one platform. It is centered on a verifiable AI video creation workflow.
+`ai-video-workflow` is not centered on one platform or vendor. It is centered on a verifiable, file-first AI video creation workflow.
 
 ## Mother Source
 
@@ -8,78 +8,64 @@ The default mother source is `packs/official-ai-video/`.
 
 It defines:
 
-- the enabled Step workflow; research mode includes Step 0 through Step 7, while script mode includes Step 1 through Step 7
+- the enabled Step workflow (research mode: Steps 0–7; script mode: Steps 1–7)
 - templates
-- skills
+- dual-layer skills (`skills-longform/` and `skills/<skill>/SKILL.md`)
 - quality gates
-- the default enhanced flow
+- the default enhanced flow and agile profile rules
 - file contracts
 
-Platform adapters must not redefine these rules.
+Platform adapters must never redefine these rules.
 
 ## What an Adapter Does
 
-An adapter maps the same workflow into a platform-specific readable or executable location.
+An adapter maps the same workflow into a platform-specific readable, reviewable, or executable location:
 
-Examples:
-
-- Codex, Cursor, Claude Code, and Trae place rules and skills into native runtime locations; `sync` also automatically maintains the open-standard `.agents/skills/` mirror and 4 lightweight host pointers (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`) for Antigravity, Windsurf, Cline, Gemini CLI, VS Code (Copilot), OpenCode, and similar clients.
-- Cherry Studio uses the project working directory and shared docs as context without generating host memory or persona files in v0.6.
-- Obsidian projects the files into a vault view for creation, review, and navigation.
-- LibTV projects Step 4, Step 5, and Step 6 execution information into canvases, nodes, groups, or batch execution flows.
-- MCP exposes the project as 12 static read-only resources, 6 prompts, and 13 tools (12 read-only query/diagnostics tools plus the sole controlled `review_push` tool for centralized Desktop review), with one-click setup for 11 clients in Desktop; see [MCP adapter](./mcp-adapter.md) for boundaries.
+- **Native IDE mirrors & open-standard skills**: Codex, Cursor, Claude Code, and Trae place rules and skills into native runtime locations; `sync` also maintains the open-standard `.agents/skills/` mirror (9 skills) and 4 managed-marker lightweight host pointers (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`) for Antigravity, Windsurf, Cline, Gemini CLI, VS Code (Copilot), OpenCode, and similar clients.
+- **Cherry Studio**: uses the project working directory, `AGENTS.md`, and `.agents/skills/` without generating or overwriting host memory/persona files (`SOUL.md`, `USER.md`, `memory/`).
+- **Obsidian**: projects Step files into a one-way, read-only vault view (`_views/obsidian/`) for browsing, cross-shot inspection, and personal notes (`04_个人笔记/`).
+- **MCP**: exposes the project as **12 static read-only resources** (+ 3 dynamic templates), **6 prompts**, and **13 tools** (12 read-only diagnostics/query tools plus the sole controlled `review_push` tool writing to `.avw/review-queue/`), with one-click setup for **11 clients** inside AVW Desktop (see [MCP Adapter](./mcp-adapter.md) and [External AI Collaboration](../ide-integrations/external-ai-collaboration.md)).
+- **LibTV & Dreamina**: LibTV projects Step 2/4/5/6 assets into canvases with explicit credit-spend confirmation; Dreamina shares local canvas bindings and SHA-256 reference fingerprints via `.avw/dreamina-bindings.json` offline with zero secrets.
 
 ## What an Adapter Must Not Do
 
-- Create a second Step workflow.
+- Create a second Step workflow or competing creative database.
 - Promote platform-specific fields into universal pack rules.
-- Bypass Step 3 and Step 4 frame alignment.
-- Weaken the fixed Step 4 file contract.
-- Use absolute paths, drive-letter paths, `file://`, or IDE-specific URI links for documentation.
-- Treat execution state as upstream creative truth.
+- Bypass Step 3 and Step 4 frame alignment or weaken the fixed Step 4/5 prompt contracts.
+- Hand-edit the three read-only auto-generated dispatch sheets (`02_世界设定/00_设定总表.md`, `04_关键帧生成/00_图片发片提示词总单.md`, `05_视频生成/00_视频发片提示词总单.md`) or tamper with `.avw/shot-overrides.json`.
+- Use absolute paths, drive-letter paths, `file://`, or IDE-specific URI links in project documentation.
+- Treat execution state (`.libtv/`, `.avw/`) as upstream creative truth.
 - Copy host-level memory, persona files, platform caches, or credentials into shared project truth.
 
-## Suggested Integration Order
+## Landed Adapter Stack & New-Adapter Onboarding Checklist
 
-v0.2 should first complete the mainline demo loop.
+All core adapters planned in the early roadmap — **Obsidian vault projection**, **native IDE runtime mirrors + open-standard `.agents/skills/`**, **MCP server (13 tools / 12 static resources / 6 prompts)**, **cross-agent workspace consistency**, **11-client Desktop collaboration**, **offline Dreamina binding sync**, and **LibTV asset execution** — are implemented and verified in the mainline.
 
-Suggested later order:
+Before introducing **any new adapter** or expanding an existing one, it must explicitly specify:
 
-1. Obsidian vault projection.
-2. LibTV execution projection.
-3. MCP server.
-4. Cross-agent workspace consistency.
-5. More AI IDE and agent platform adapters.
-
-Before an adapter enters the mainline, it must define inputs, outputs, sync direction, rollback behavior, and verification commands.
-
-Use the [Agent adapter contract](./agent-adapter-contract.md) as the required checklist before adding or expanding platform-specific integrations.
+1. Inputs and outputs (strictly project-relative paths).
+2. `syncDirection` (`runtime-mirror`, `one-way-view`, `read-only-context`, or `asset-execution`).
+3. Failure and rollback behavior (zero silent overwrites of user files).
+4. Automated verification commands and zero-credit tests.
+5. Full compliance with the [Agent Adapter Contract](./agent-adapter-contract.md).
 
 ## LibTV Asset Adapter
 
-`ai-video-workflow libtv ...` is the LibTV asset execution adapter.
+`ai-video-workflow libtv ...` is the optional LibTV asset execution adapter.
 
-Scope:
+### Scope
 
 - Upload Step 2 anchor images (character tri-views and scene images) to LibTV as image nodes.
 - Create Step 4 keyframe image nodes with reference edges to anchor assets.
 - Create Step 5 video nodes with reference edges to keyframes and anchor assets.
-- Run image/video generation through LibTV HTTP API and record results in `.libtv/state.json`.
-- Download generated assets directly into the matching entity or 3-level shot directory (no `_媒体/` wrapper): Step 2 reference images to `02_世界设定/<角色|场景|道具|风格>/<主对象名>/`, Step 4 keyframes to `04_关键帧生成/<场>/<镜头组>/<镜头>/`, and Step 5 videos to `05_视频生成/<场>/<镜头组>/<镜头>/` (transition frames to `05_视频生成/_衔接帧/`).
-- Auto-write `素材记录/` and `素材记录/生成批次/` for every download outcome (saved, no URL, local save failed); never write review status or selection on behalf of a human.
-- Support image review and two-stage refine: `libtv review` (direct/refine/regenerate) → `libtv refine` (GPT Image 2 / `lib-image-2` refine nodes) → `libtv approve` (the refined image joins the main chain via `finalNodeId`, status `final_approved`).
-- Manually downloaded files are imported into the same entity/3-level shot directories and media records with `media ingest`; disposable large files are cleaned by `media prune` after preview and confirmation, with download status "pruned (no local copy)", while review and selection stay human-only. Shot-group renames never move landed files: candidates keep a frozen directory and lookup falls back by group-number prefix.
+- Run image/video generation through the LibTV HTTP API (with explicit generation confirmation) and record execution state in `.libtv/state.json`.
+- Download generated assets directly into the matching entity or symmetric 3-level shot directory (no `_媒体/` wrapper): Step 2 reference images to `02_世界设定/<角色|场景|道具|风格>/<主对象名>/`, Step 4 keyframes to `04_关键帧生成/<场>/<镜头组>/<镜头>/`, and Step 5 videos to `05_视频生成/<场>/<镜头组>/<镜头>/` (transition frames to `05_视频生成/_衔接帧/`).
+- Auto-write `素材记录/` and `素材记录/生成批次/` for every download outcome (saved, no URL, local save failed); never write human review status or selection automatically.
+- Support two-stage image review and refine: `libtv review` (`direct` / `refine` / `regenerate`) → `libtv refine` (requires explicit `--allow-generation`) → `libtv approve` (`finalNodeId`, status `final_approved`).
+- Manually downloaded files enter the same directories and media records via `media ingest` / `media import-batch`; rejected, unselected local files are pruned via `media prune`.
 
-Out of scope:
+### Out of Scope & Boundary Rules
 
-- Story/plot/shooting design.
-- `script storyboard` or any canvas-side script/storyboard logic.
-- Editing Step source files from canvas state.
-
-Boundary rules:
-
-- Step files remain the only creative source of truth.
-- `.libtv/` is a gitignored local execution surface; image/video files under `02_世界设定/`, `04_关键帧生成/`, and `05_视频生成/` are ignored by the `.gitignore` template (`**/_媒体/` is kept only for legacy protection) and are never deleted or overwritten by `content assemble`; `outputs/` holds only the Step 6 final export and roughcut material package.
-- Keyframes must be manually approved (`libtv approve`) before video generation is allowed; when refine rounds exist, the main chain uses the latest refined image.
-- `libtv refine` triggers real generation; the CLI requires an explicit `--allow-generation` flag and refuses to run without it.
-- Edge order is written to `imageListOrder` / `mixedListOrder` in `--left` order, and `libtv verify-order` checks the Step 5 upload-order contract; `&#123;&#123;Node "name"&#125;&#125;` placeholders are rewritten to `&#123;&#123;Image n&#125;&#125;` / `&#123;&#123;Mixed n&#125;&#125;` by reference order (see the [LibTV asset adapter](./libtv-asset-adapter.md)).
+- Out of scope: story/plot/shot design, `script storyboard`, or rewriting Step source files from canvas state.
+- Step files remain the sole creative source of truth; `.libtv/` is a gitignored local execution surface; `outputs/` holds only Step 6 final exports and rough-cut material packages.
+- Keyframes must be manually approved (`libtv approve`) before video generation is allowed; edge order writes to `imageListOrder` / `mixedListOrder` and is verified by `libtv verify-order` (see [LibTV Asset Adapter](./libtv-asset-adapter.md)).

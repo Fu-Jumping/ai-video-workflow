@@ -1,14 +1,39 @@
 ---
 layout: home
+
 hero:
-  name: ai-video-workflow
-  text: AI video workflow as a product
-  tagline: Official pack, CLI, docs, IDE integrations, and checks
+  name: AI Video Workflow
+  text: File-First AI Film Production Studio
+  tagline: Unite the Director Desktop Workbench, CLI, zero-install MCP server, and 11 external AI clients around one portable local project folder.
+  image:
+    src: /logo.svg
+    alt: AI Video Workflow
   actions:
     - theme: brand
-      text: English Docs
+      text: Get Started (English)
       link: /en/
     - theme: alt
       text: 中文文档
       link: /zh/
+    - theme: alt
+      text: Desktop Guide
+      link: /en/desktop/
+
+features:
+  - title: Director Companion Desktop
+    details: Darkroom-styled Electron workbench with visual Script, World Settings, Storyboard, Darkroom Media Picking, Reference Library, Centralized Review, and Rough-Cut Timeline.
+    link: /en/desktop/
+    linkText: Explore AVW Desktop
+  - title: 11 External AI Clients & Zero-Install MCP
+    details: One-click MCP setup for Cursor, Claude Code, Codex, Trae, Antigravity, Windsurf, Cline, Gemini CLI, VS Code Copilot, OpenCode, and Cherry Studio — with 12 read-only diagnostics tools and 9 open-standard skills.
+    link: /en/ide-integrations/external-ai-collaboration
+    linkText: External AI Collaboration
+  - title: Structured Steps 0–7 Pipeline
+    details: Single Source of Truth in local Markdown & YAML — from optional Research and Script through per-entity World Settings, Storyboard Tree, auto-assembled Prompt Sheets, Execution, and Publish Kit.
+    link: /en/workflow/overview
+    linkText: Read the Workflow
+  - title: Centralized Review & Local Delivery
+    details: Field-level diffs, partial keep/revert, ANN-xxx revision tickets, manual prompt lock protection, SHA-256 asset ingest, bundled LGPL FFmpeg MP4 export, and Jianying / OTIO / FCP7XML delivery.
+    link: /en/quickstart/verify-and-iterate
+    linkText: Review & Delivery Loop
 ---
