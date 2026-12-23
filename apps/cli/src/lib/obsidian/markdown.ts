@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 
 import { CONTENT_ROOT_DIRECTORY, STEP_DIR_BY_NUMBER } from "../constants.js";
@@ -160,23 +161,150 @@ function normalizeSourcePath(value: string): string {
   return path.posix.normalize(value.replace(/\\/g, "/")).replace(/^\.\//, "");
 }
 
-function splitLinkTarget(target: string): { pathPart: string; anchor: string } {
-  const hashIndex = target.indexOf("#");
-  if (hashIndex === -1) {
-    return { pathPart: target, anchor: "" };
+function splitMarkdownLinkDestinationAndAnchor(rawTarget: string): { pathPart: string; anchor: string } {
+  const trimmed = rawTarget.trim();
+  let dest = trimmed;
+  if (dest.startsWith("<")) {
+    const closeIndex = dest.indexOf(">");
+    dest = closeIndex > 1 ? dest.slice(1, closeIndex).trim() : dest.slice(1).trim();
+  } else {
+    dest = dest
+      .replace(/\s+(?:"(?:\\.|[^"\r\n])*"|'(?:\\.|[^'\r\n])*'|\([^)\r\n]*\))\s*$/u, "")
+      .trim();
   }
-  return { pathPart: target.slice(0, hashIndex), anchor: target.slice(hashIndex) };
+  const hashIndex = dest.indexOf("#");
+  const beforeHash = hashIndex === -1 ? dest : dest.slice(0, hashIndex);
+  const anchor = hashIndex === -1 ? "" : dest.slice(hashIndex);
+  const pathPart = beforeHash.split("?", 1)[0]?.trim() ?? "";
+  return { pathPart, anchor };
 }
 
-function isRewritableSourceMarkdownTarget(target: string): boolean {
+function isRelativeProjectTargetPath(target: string): boolean {
   return (
     target.length > 0 &&
-    target.endsWith(".md") &&
     !target.startsWith("#") &&
     !target.startsWith("/") &&
     !target.includes("\\") &&
     !/^[a-z][a-z0-9+.-]*:/i.test(target)
   );
+}
+
+function isRewritableSourceMarkdownTarget(target: string): boolean {
+  return isRelativeProjectTargetPath(target) && target.endsWith(".md");
+}
+
+function isVaultCheckedRelativeTarget(target: string): boolean {
+  if (!isRelativeProjectTargetPath(target)) {
+    return false;
+  }
+  const ext = path.posix.extname(target).toLowerCase();
+  return ext === ".md" || ext === ".canvas" || ext === ".base";
+}
+
+function formatSafeInlineCode(value: string): string {
+  if (!value.includes("`")) {
+    return `\`${value}\``;
+  }
+  const padded = value.startsWith("`") || value.endsWith("`") ? ` ${value} ` : value;
+  return `\`\`${padded}\`\``;
+}
+
+function updateCodeFenceState(
+  line: string,
+  current: { char: "`" | "~"; len: number } | null
+): { next: { char: "`" | "~"; len: number } | null; isFenceLine: boolean } {
+  const matched = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+  if (!matched) {
+    return { next: current, isFenceLine: false };
+  }
+  const marker = matched[1]!;
+  const char = marker[0] as "`" | "~";
+  const len = marker.length;
+  const rest = matched[2] ?? "";
+  if (!current) {
+    if (char === "`" && rest.includes("`")) {
+      return { next: null, isFenceLine: false };
+    }
+    return { next: { char, len }, isFenceLine: true };
+  }
+  if (char === current.char && len >= current.len && rest.trim().length === 0) {
+    return { next: null, isFenceLine: true };
+  }
+  return { next: current, isFenceLine: false };
+}
+
+function mapOutsideInlineCode(line: string, transform: (segment: string) => string): string {
+  const inlineCodePattern = /`[^`\r\n]*`/gu;
+  let result = "";
+  let lastIndex = 0;
+  for (const match of line.matchAll(inlineCodePattern)) {
+    const start = match.index ?? 0;
+    if (start > lastIndex) {
+      result += transform(line.slice(lastIndex, start));
+    }
+    result += match[0];
+    lastIndex = start + match[0].length;
+  }
+  if (lastIndex < line.length) {
+    result += transform(line.slice(lastIndex));
+  }
+  return result;
+}
+
+function createProjectFileExistsChecker(projectRoot?: string): ((relPosixPath: string) => boolean) | undefined {
+  if (!projectRoot) {
+    return undefined;
+  }
+  const resolvedRoot = path.resolve(projectRoot);
+  let realRoot = resolvedRoot;
+  try {
+    realRoot = fs.realpathSync(resolvedRoot);
+  } catch {
+    realRoot = resolvedRoot;
+  }
+  const normRoot = process.platform === "win32" ? realRoot.toLowerCase() : realRoot;
+  const cache = new Map<string, boolean>();
+  return (relPosixPath: string): boolean => {
+    const cached = cache.get(relPosixPath);
+    if (cached !== undefined) {
+      return cached;
+    }
+    if (
+      !relPosixPath ||
+      relPosixPath === "." ||
+      relPosixPath === ".." ||
+      relPosixPath.startsWith("../") ||
+      relPosixPath.startsWith("/") ||
+      relPosixPath.includes("\\") ||
+      relPosixPath.includes("\0") ||
+      /^[A-Za-z]:/u.test(relPosixPath)
+    ) {
+      cache.set(relPosixPath, false);
+      return false;
+    }
+    const firstSegment = relPosixPath.split("/")[0]?.toLowerCase() ?? "";
+    if (firstSegment === "_views" || firstSegment === ".obsidian") {
+      cache.set(relPosixPath, false);
+      return false;
+    }
+    const absPath = path.resolve(resolvedRoot, ...relPosixPath.split("/"));
+    try {
+      const stat = fs.lstatSync(absPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        cache.set(relPosixPath, false);
+        return false;
+      }
+      const realAbs = fs.realpathSync(absPath);
+      const normAbs = process.platform === "win32" ? realAbs.toLowerCase() : realAbs;
+      const rel = path.relative(normRoot, normAbs);
+      const inside = Boolean(rel && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+      cache.set(relPosixPath, inside);
+      return inside;
+    } catch {
+      cache.set(relPosixPath, false);
+      return false;
+    }
+  };
 }
 
 function rewriteEntityReferenceLinks(
@@ -196,50 +324,97 @@ function rewriteSourceMarkdownLinks(
   content: string,
   sourceFile: ObsidianSourceFile,
   sourceFiles: ObsidianSourceFile[],
-  entityTargets?: ReadonlyMap<string, string>
+  entityTargets?: ReadonlyMap<string, string>,
+  projectRoot?: string
 ): string {
   const sourcePathToVaultPath = new Map(sourceFiles.map((file) => [normalizeSourcePath(file.sourcePath), workflowVaultPath(file)]));
   const sourceDir = path.posix.dirname(normalizeSourcePath(sourceFile.sourcePath));
+  const projectFileExists = createProjectFileExistsChecker(projectRoot);
   const markdownLinkPattern = /(!?)\[([^\]\r\n]+)\]\(([^)\r\n]+)\)/g;
   const wikiLinkPattern = /(!?)\[\[([^\]\r\n]+)\]\]/g;
 
-  const rewriteTarget = (target: string): string | undefined => {
-    const trimmed = target.trim();
-    const unwrapped =
-      trimmed.startsWith("<") && trimmed.endsWith(">") && trimmed.length > 2
-        ? trimmed.slice(1, -1).trim()
-        : trimmed;
-    const { pathPart, anchor } = splitLinkTarget(unwrapped);
+  const rewriteProjectedTarget = (target: string): string | undefined => {
+    const { pathPart, anchor } = splitMarkdownLinkDestinationAndAnchor(target);
     const decodedPathPart = safeDecodeUriPath(pathPart);
     if (!isRewritableSourceMarkdownTarget(decodedPathPart)) {
       return undefined;
     }
     const resolvedSourcePath = normalizeSourcePath(path.posix.join(sourceDir, decodedPathPart));
-    if (resolvedSourcePath.startsWith("../")) {
+    if (resolvedSourcePath === ".." || resolvedSourcePath.startsWith("../")) {
       return undefined;
     }
     const vaultPath = sourcePathToVaultPath.get(resolvedSourcePath);
     return vaultPath ? `${wikiLinkTargetForVaultPath(vaultPath)}${anchor}` : undefined;
   };
 
+  const resolveExistingUnprojectedProjectTarget = (target: string): string | undefined => {
+    if (!projectFileExists) {
+      return undefined;
+    }
+    const { pathPart, anchor } = splitMarkdownLinkDestinationAndAnchor(target);
+    const decodedPathPart = safeDecodeUriPath(pathPart);
+    if (!isVaultCheckedRelativeTarget(decodedPathPart) && !isVaultCheckedRelativeTarget(pathPart)) {
+      return undefined;
+    }
+    const candidates: string[] = [];
+    if (isVaultCheckedRelativeTarget(decodedPathPart)) {
+      candidates.push(normalizeSourcePath(path.posix.join(sourceDir, decodedPathPart)));
+    }
+    if (pathPart !== decodedPathPart && isVaultCheckedRelativeTarget(pathPart)) {
+      candidates.push(normalizeSourcePath(path.posix.join(sourceDir, pathPart)));
+    }
+    for (const candidate of candidates) {
+      if (candidate === ".." || candidate.startsWith("../") || sourcePathToVaultPath.has(candidate)) {
+        continue;
+      }
+      if (projectFileExists(candidate)) {
+        return `${candidate}${anchor}`;
+      }
+    }
+    return undefined;
+  };
+
   const contentWithEntityLinks = rewriteEntityReferenceLinks(content, entityTargets);
 
-  const contentWithMarkdownLinks = contentWithEntityLinks.replace(markdownLinkPattern, (match, imagePrefix: string, label: string, rawTarget: string) => {
-    if (imagePrefix) {
+  const transformSegment = (segment: string): string => {
+    const withMarkdownLinks = segment.replace(markdownLinkPattern, (match, imagePrefix: string, label: string, rawTarget: string) => {
+      if (imagePrefix) {
+        return match;
+      }
+      const rewrittenTarget = rewriteProjectedTarget(rawTarget);
+      if (rewrittenTarget) {
+        return `[[${rewrittenTarget}|${label}]]`;
+      }
+      const existingUnprojected = resolveExistingUnprojectedProjectTarget(rawTarget);
+      if (existingUnprojected) {
+        return `${label}（项目内文件：${formatSafeInlineCode(existingUnprojected)}）`;
+      }
       return match;
-    }
-    const rewrittenTarget = rewriteTarget(rawTarget.trim());
-    return rewrittenTarget ? `[[${rewrittenTarget}|${label}]]` : match;
-  });
+    });
 
-  return contentWithMarkdownLinks.replace(wikiLinkPattern, (match, embedPrefix: string, rawTarget: string) => {
-    const [target, alias] = rawTarget.split("|", 2);
-    const rewrittenTarget = rewriteTarget(target?.trim() ?? "");
-    if (!rewrittenTarget) {
-      return match;
-    }
-    return `${embedPrefix}[[${rewrittenTarget}${alias ? `|${alias}` : ""}]]`;
-  });
+    return withMarkdownLinks.replace(wikiLinkPattern, (match, embedPrefix: string, rawTarget: string) => {
+      const [target, alias] = rawTarget.split("|", 2);
+      const rewrittenTarget = rewriteProjectedTarget(target?.trim() ?? "");
+      if (!rewrittenTarget) {
+        return match;
+      }
+      return `${embedPrefix}[[${rewrittenTarget}${alias ? `|${alias}` : ""}]]`;
+    });
+  };
+
+  let fence: { char: "`" | "~"; len: number } | null = null;
+  return contentWithEntityLinks
+    .split("\n")
+    .map((line) => {
+      const updated = updateCodeFenceState(line, fence);
+      const wasInFence = fence !== null;
+      fence = updated.next;
+      if (updated.isFenceLine || wasInFence) {
+        return line;
+      }
+      return mapOutsideInlineCode(line, transformSegment);
+    })
+    .join("\n");
 }
 
 function renderTags(sourceFile: ObsidianSourceFile): string[] {
@@ -300,12 +475,19 @@ export function renderGeneratedWorkflowNote(
   originalContent: string,
   projectName: string,
   sourceFiles: ObsidianSourceFile[] = [sourceFile],
-  entityTargets?: ReadonlyMap<string, string>
+  entityTargets?: ReadonlyMap<string, string>,
+  projectRoot?: string
 ): string {
   const navigation = [
     `> 源文件：\`${sourceFile.sourcePath}\``
   ];
-  const body = rewriteSourceMarkdownLinks(stripFrontmatter(originalContent).trim(), sourceFile, sourceFiles, entityTargets);
+  const body = rewriteSourceMarkdownLinks(
+    stripFrontmatter(originalContent).trim(),
+    sourceFile,
+    sourceFiles,
+    entityTargets,
+    projectRoot
+  );
 
   return [renderFrontmatter(sourceFile, projectName, sourceFiles), "", ...navigation, "", body, ""].join("\n");
 }

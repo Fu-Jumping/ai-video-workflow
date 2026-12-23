@@ -6,8 +6,14 @@
     ".": "./dist/index.js",
     "./lib/*": "./src/lib/*.ts"
   },
+  "files": [
+    "bin",
+    "dist",
+    "src",
+    "vendor"
+  ],
   "bin": {
-    "ai-video-workflow": "dist/index.js"
+    "ai-video-workflow": "./bin/ai-video-workflow.mjs"
   },
   "scripts": {
     "build": "tsup src/index.ts --format esm --dts --tsconfig tsconfig.build.json && node -e \"require('node:fs').cpSync('vendor', 'dist/vendor', {recursive: true})\"",

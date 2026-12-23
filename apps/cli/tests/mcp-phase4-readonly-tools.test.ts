@@ -1073,4 +1073,134 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
       expect(exampleBoundary).toContain(token);
     }
   }, 20000);
+
+  test("I-03 回归：4 镜多文件 2 批次默认 includeDiffs:false 时 get_review_queue_status 与 review/queue 响应体积紧凑（< 20 KB），includeDiffs:true 仍返回完整明细", async () => {
+    const projectRoot = await createPhase4FixtureProject("Phase4 Compact Queue");
+
+    // 补齐 4 镜多文件结构（镜头 001..004 + Step 6 + Step 7）并先建初始空基线，模拟真实全量首推 + 二次改稿 2 批次
+    await initReviewBaseline(projectRoot);
+
+    for (const shotNum of ["002", "003", "004"]) {
+      const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", `镜头-${shotNum}`);
+      await fs.ensureDir(shotDir);
+      await fs.writeFile(
+        path.join(shotDir, `00_镜头-${shotNum}.md`),
+        [
+          `# 镜头 ${shotNum}：雨夜茶馆推进`,
+          "",
+          `- 观看顺序：${Number(shotNum)}`,
+          "- 目标时长：12 秒",
+          "- 参考来源：00_林青.md",
+          ""
+        ].join("\n"),
+        "utf8"
+      );
+      await fs.writeFile(
+        path.join(shotDir, "分镜-01.md"),
+        [
+          `# 分镜-01：镜头 ${shotNum} 动作段`,
+          "",
+          "## 一、本段正文（画面与动作）",
+          "",
+          "- **景别与视角**：中景，[@林青](ref:chr-000000000000000000000001) 站在雨夜木窗旁。",
+          "- **人物与位置**：[@林青](ref:chr-000000000000000000000001) 端起青瓷茶盏。",
+          "",
+          "## 二、本段关键帧",
+          "",
+          "#### 关键帧 01",
+          "",
+          "- 对应分镜：分镜 1",
+          `- 关键时刻：镜头 ${shotNum} 抬手瞬间`,
+          "",
+          "```text",
+          `[@林青](ref:chr-000000000000000000000001) 在雨夜茶馆木窗旁抬手端茶，光影克制，细节完整。`,
+          "```",
+          "",
+          "## 三、视频提示词片段",
+          "",
+          "```text",
+          `镜头1：中景，[@林青](ref:chr-000000000000000000000001) 端起青瓷茶盏，无配乐、无字幕。`,
+          "```",
+          ""
+        ].join("\n"),
+        "utf8"
+      );
+    }
+    for (const fileName of ["00_执行计划.md", "01_图片执行计划.md", "02_视频执行计划.md"]) {
+      await fs.writeFile(path.join(projectRoot, "06_执行计划", fileName), `# ${fileName}\n\n- 目标：4 镜联排执行。\n`, "utf8");
+    }
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+
+    // 第 1 批次：4 镜全量多文件推送（含自动总单与全部新镜头文件）
+    const batch1 = await pushReviewBatch({
+      projectRoot,
+      title: "首轮 4 镜全量初稿",
+      summary: "补齐镜头 002-004 与执行计划并完成组装",
+      pack: "official-ai-video",
+      ide: "codex"
+    });
+    expect(batch1.batch.files.length).toBeGreaterThanOrEqual(8);
+
+    // 第 2 批次：修改 2 个镜头与故事内核后再次组装并推审
+    await fs.writeFile(
+      path.join(projectRoot, "01_概念策划", "故事内核.md"),
+      "# 故事内核\n\n- 一句话梗概：林青雨夜赴茶馆送信，暗藏密信反转。\n",
+      "utf8"
+    );
+    await fs.appendFile(
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-002", "分镜-01.md"),
+      "\n- **补充节奏**：停顿半拍后落杯。\n",
+      "utf8"
+    );
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    await pushReviewBatch({
+      projectRoot,
+      title: "二轮节奏精修",
+      summary: "细化故事梗概与镜头 002 停顿节奏",
+      pack: "official-ai-video",
+      ide: "codex"
+    });
+
+    const { client, close } = await connectTestMcpClient(projectRoot);
+    try {
+      const compactRes = await client.callTool({ name: "get_review_queue_status", arguments: {} });
+      expect(compactRes.isError).not.toBe(true);
+      const { raw: compactRaw, data: compactData } = parseToolJson<McpReviewQueueStatusResult>(compactRes);
+      const compactBytes = Buffer.byteLength(compactRaw, "utf8");
+      expect(compactBytes).toBeLessThan(20_000);
+      expect(compactData.pendingCount).toBe(2);
+      expect(compactData.includeDiffs).toBe(false);
+      expect(compactData.includeChecks).toBe(false);
+      for (const batch of compactData.pendingBatches) {
+        expect(batch.checks).toHaveProperty("detailsIncluded", false);
+        for (const file of batch.files) {
+          expect(file.baselineSha256).toBeUndefined();
+          expect(file.currentSha256).toBeUndefined();
+          expect(Object.keys(file.lineDiffSummary).sort()).toEqual(["added", "removed"]);
+          if (file.fieldDiffCount > file.fieldDiffs.length) {
+            expect(file.truncatedFieldDiffCount).toBe(file.fieldDiffCount - file.fieldDiffs.length);
+          }
+        }
+      }
+
+      const resRead = await client.readResource({ uri: "ai-video-workflow://review/queue" });
+      const resText = (resRead.contents[0] as { text: string }).text;
+      expect(Buffer.byteLength(resText, "utf8")).toBeLessThan(20_000);
+
+      // includeDiffs: true 与 includeChecks: true 仍按需返回完整明细
+      const fullRes = await client.callTool({
+        name: "get_review_queue_status",
+        arguments: { includeDiffs: true, includeChecks: true }
+      });
+      expect(fullRes.isError).not.toBe(true);
+      const { raw: fullRaw, data: fullData } = parseToolJson<McpReviewQueueStatusResult>(fullRes);
+      expect(Buffer.byteLength(fullRaw, "utf8")).toBeGreaterThan(compactBytes);
+      expect(fullData.pendingBatches[0]!.checks).toHaveProperty("verifyIssues");
+      const firstModified = fullData.pendingBatches[0]!.files.find((f) => f.fieldDiffCount > 0)!;
+      expect(firstModified.fieldDiffs.length).toBe(firstModified.fieldDiffCount);
+      expect(firstModified.fieldDiffs[0]).toHaveProperty("after");
+    } finally {
+      await close();
+    }
+  }, 30000);
 });

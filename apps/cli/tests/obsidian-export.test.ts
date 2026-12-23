@@ -16,11 +16,13 @@ import {
 } from "../src/lib/media-records.js";
 import { exportObsidianVault } from "../src/lib/obsidian/export.js";
 import { hashContent, projectionManifestPath, readProjectionManifest, renderProjectionManifest } from "../src/lib/obsidian/manifest.js";
+import { renderGeneratedWorkflowNote } from "../src/lib/obsidian/markdown.js";
 import { toVaultPath } from "../src/lib/obsidian/paths.js";
 import { scanProjectForObsidian } from "../src/lib/obsidian/scan.js";
 import type { ObsidianProjectionManifest } from "../src/lib/obsidian/types.js";
 import { verifyObsidianVault } from "../src/lib/obsidian/verify.js";
 import { syncProject } from "../src/lib/sync.js";
+import { verifyProject } from "../src/lib/verify.js";
 
 import { disposeLegacyExampleRoots, legacyExampleRoot, officialExampleRoot } from "./legacy-example.js";
 
@@ -1499,5 +1501,151 @@ describe("Obsidian 带标题路径、插镜排序、单文件关键帧与 D63 �
     const canvas7 = canvases.find((file) => file.vaultPath.endsWith("shot-007.canvas"))?.content ?? "";
     expect(canvas7).toContain("已跳过图片提示词");
     expect(canvas7).not.toContain("缺少图片提示词");
+  });
+
+  test("I-01 回归：Step 正文引用非 Step 投影区的合法项目相对 .md 链接在 export-obsidian 与 verify-obsidian 均全绿，真断链仍被拦截", async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "avw-obsidian-unprojected-md-"));
+    tempRoots.push(tempRoot);
+    const projectRoot = await createProject({
+      targetRoot: tempRoot,
+      projectName: "unprojected-md-links",
+      pack: "official-ai-video",
+      ide: "codex",
+      imagePlatform: "openai",
+      videoPlatform: "seedance",
+      startFrom: "script"
+    });
+
+    // 在项目非 Step 目录下准备真实文件（assets/library/docs 与 素材记录）
+    const docAbs = path.join(projectRoot, "assets", "library", "docs", "DOC-0001", "raw", "氛围参考笔记.md");
+    await fs.outputFile(docAbs, "# 氛围参考笔记\n\n冷暖光影对比。\n", "utf8");
+    const mediaGuideAbs = path.join(projectRoot, "素材记录", "00_素材记录说明.md");
+    await fs.outputFile(mediaGuideAbs, "# 素材记录说明\n\n四态契约说明。\n", "utf8");
+    const refImgAbs = path.join(projectRoot, "assets", "library", "references", "mood.png");
+    await fs.outputFile(refImgAbs, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+    // Step 1 正文包含：合法非 Step .md 链接、合法 Step 间链接、代码块内原样链接、图片嵌入
+    const storyKernelAbs = path.join(projectRoot, "01_概念策划", "故事内核.md");
+    const storyKernelOrig = await fs.readFile(storyKernelAbs, "utf8");
+    await fs.writeFile(
+      storyKernelAbs,
+      [
+        storyKernelOrig.trimEnd(),
+        "",
+        "- 参考笔记：[笔记](../assets/library/docs/DOC-0001/raw/氛围参考笔记.md)",
+        "- 素材规范：[素材说明](../素材记录/00_素材记录说明.md)",
+        "- 剧本跳转：[剧本](./剧本.md)",
+        "- 行内代码保留：`[行内示例](../assets/library/docs/DOC-0001/raw/氛围参考笔记.md)`",
+        "- 图片嵌入保留：![氛围图](../assets/library/references/mood.png)",
+        "",
+        "```markdown",
+        "[代码块保留](../assets/library/docs/DOC-0001/raw/氛围参考笔记.md)",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    // Step 2 与 Step 6 正文也引用真实非 Step .md 文件
+    const roleAbs = path.join(projectRoot, "02_世界设定", "角色", "林青", "00_林青.md");
+    await fs.outputFile(
+      roleAbs,
+      [
+        "# 林青",
+        "- ID：chr-000000000000000000000001",
+        "- 主角色：是",
+        "- 三视图引用：@林青三视图",
+        "- 氛围说明：[笔记](../../../assets/library/docs/DOC-0001/raw/氛围参考笔记.md)",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    const execPlanAbs = path.join(projectRoot, "06_执行计划", "00_执行计划.md");
+    const execPlanOrig = await fs.readFile(execPlanAbs, "utf8");
+    await fs.writeFile(
+      execPlanAbs,
+      `${execPlanOrig.trimEnd()}\n\n- 入库说明：[素材说明](../素材记录/00_素材记录说明.md)\n`,
+      "utf8"
+    );
+
+    await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+
+    // 1. verify 全绿
+    const verifyRes = await verifyProject({
+      projectRoot,
+      ide: "codex",
+      pack: "official-ai-video"
+    });
+    expect(verifyRes.issues).toEqual([]);
+    expect(verifyRes.ok).toBe(true);
+
+    // 2. export-obsidian --in-project-view 与 verify-obsidian --in-project-view 全绿
+    const vaultRoot = path.join(projectRoot, "_views", "obsidian");
+    await exportObsidianVault({
+      projectRoot,
+      outRoot: vaultRoot,
+      inProjectView: true,
+      force: true,
+      includePluginRecipes: false
+    });
+    const obsidianVerify = await verifyObsidianVault({ projectRoot, vaultRoot });
+    expect(obsidianVerify.issues).toEqual([]);
+    expect(obsidianVerify.ok).toBe(true);
+
+    // 3. 核对改写产物：合法非 Step 链接安全改写、Step 间仍转 wikilink、代码块与图片嵌入原样保留
+    const projectedStep1 = await fs.readFile(
+      path.join(vaultRoot, "01_阶段审核", "01_概念策划", "故事内核.md"),
+      "utf8"
+    );
+    expect(projectedStep1).toContain("笔记（项目内文件：`assets/library/docs/DOC-0001/raw/氛围参考笔记.md`）");
+    expect(projectedStep1).toContain("素材说明（项目内文件：`素材记录/00_素材记录说明.md`）");
+    expect(projectedStep1).toContain("[[01_阶段审核/01_概念策划/剧本|剧本]]");
+    expect(projectedStep1).toContain("`[行内示例](../assets/library/docs/DOC-0001/raw/氛围参考笔记.md)`");
+    expect(projectedStep1).toContain("![氛围图](../assets/library/references/mood.png)");
+    expect(projectedStep1).toContain("```markdown\n[代码块保留](../assets/library/docs/DOC-0001/raw/氛围参考笔记.md)\n```");
+
+    const projectedStep2 = await fs.readFile(
+      path.join(vaultRoot, "01_阶段审核", "02_世界设定", "角色", "林青", "00_林青.md"),
+      "utf8"
+    );
+    expect(projectedStep2).toContain("笔记（项目内文件：`assets/library/docs/DOC-0001/raw/氛围参考笔记.md`）");
+
+    const projectedStep6 = await fs.readFile(
+      path.join(vaultRoot, "01_阶段审核", "06_执行计划", "00 执行计划.md"),
+      "utf8"
+    );
+    expect(projectedStep6).toContain("素材说明（项目内文件：`素材记录/00_素材记录说明.md`）");
+
+    // 4. 指向不存在文件的断链绝不被静默改写，verify 与 verify-obsidian 均继续拦截
+    const renderedBroken = renderGeneratedWorkflowNote(
+      {
+        sourcePath: "01_概念策划/故事内核.md",
+        sourceKind: "concept",
+        step: 1,
+        title: "故事内核"
+      },
+      "断链测试：[假链接](../assets/library/docs/not-exist.md)\n",
+      "unprojected-md-links",
+      undefined,
+      undefined,
+      projectRoot
+    );
+    expect(renderedBroken).toContain("[假链接](../assets/library/docs/not-exist.md)");
+    expect(renderedBroken).not.toContain("项目内文件");
+
+    await fs.appendFile(storyKernelAbs, "\n- 假断链：[假链接](../assets/library/docs/not-exist.md)\n", "utf8");
+    const brokenVerify = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(brokenVerify.ok).toBe(false);
+    expect(brokenVerify.issues.some((issue) => issue.code === "broken-relative-link")).toBe(true);
+
+    // 若 vault 中出现指向不存在文件的相对 .md 链接，verify-obsidian 同样精准拦截
+    await fs.appendFile(
+      path.join(vaultRoot, "01_阶段审核", "01_概念策划", "故事内核.md"),
+      "\n- 假断链：[假链接](../assets/library/docs/not-exist.md)\n",
+      "utf8"
+    );
+    const brokenObsidian = await verifyObsidianVault({ projectRoot, vaultRoot });
+    expect(brokenObsidian.ok).toBe(false);
+    expect(brokenObsidian.issues.some((issue) => issue.code === "broken-obsidian-markdown-link")).toBe(true);
   });
 });

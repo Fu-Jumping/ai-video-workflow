@@ -80,6 +80,8 @@ const CONTROL_CHAR_GLOBAL_PATTERN = /[\u0000-\u001f\u007f]/gu;
 const PROMPT_FORBIDDEN_CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
 const OS_ROOT_SYMLINK_ALLOWLIST = new Set(["/tmp", "/var", "/etc"]);
 const REFERENCE_TARGET_PATTERN = /^(?:reference|references|ref|参考|参考库|参考素材)$/iu;
+const EXPLICIT_BATCH_SHOT_KEYFRAME_PATTERN =
+  /(?:^|[\\/_\s-])(?:镜头|shot)[-_ ]?(\d+[a-z]?)[-_ ]*(?:关键帧|keyframe|kf)[-_ ]?(\d+)(?=$|[^0-9a-z])/iu;
 const EXPLICIT_BATCH_SHOT_VIDEO_PATTERN = /(?:^|[\\/_\s-])(?:镜头|shot)[-_ ]?(\d+[a-z]?)(?=$|[^0-9a-z])/iu;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MOV_ATOM_TYPES = new Set(["ftyp", "moov", "mdat", "wide", "free", "skip"]);
@@ -1082,7 +1084,7 @@ export interface ImportBatchMediaArgs {
 }
 
 export interface ImportBatchItem extends MediaIngestItem {
-  category: BatchMediaResolvedCategory | "video";
+  category: BatchMediaResolvedCategory | "keyframe" | "video";
   subtag: string;
   classificationSource: "explicit" | "keyword" | "fallback";
   needsReview: boolean;
@@ -1428,6 +1430,13 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     needsReview: boolean;
     parsed: ParsedBatchImageName;
   }> = [];
+  const candidateKeyframes: Array<{
+    filePath: string;
+    relFromSource: string;
+    ext: string;
+    shotId: string;
+    keyframeId: string;
+  }> = [];
   const candidateVideos: Array<{
     filePath: string;
     relFromSource: string;
@@ -1483,6 +1492,20 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
       skipped.push(`${relFromSource}（${payloadCheck.reason}）`);
       continue;
     }
+    if (!args.category || args.category === "auto") {
+      const stem = path.basename(safeFile, ext);
+      const keyframeMatch = stem.match(EXPLICIT_BATCH_SHOT_KEYFRAME_PATTERN);
+      if (keyframeMatch) {
+        candidateKeyframes.push({
+          filePath: safeFile,
+          relFromSource,
+          ext,
+          shotId: "shot-" + padShotToken(keyframeMatch[1]!),
+          keyframeId: "keyframe-" + pad(keyframeMatch[2]!, 2)
+        });
+        continue;
+      }
+    }
     const { category, classificationSource, needsReview } = classifyBatchImage(relFromSource, args.category);
     const parsed = parseBatchImageName(path.basename(safeFile), category);
     candidateImages.push({ filePath: safeFile, relFromSource, ext, category, classificationSource, needsReview, parsed });
@@ -1497,7 +1520,7 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     relFromSource: string;
     ext: string;
     identity: MediaIdentity;
-    category: BatchMediaResolvedCategory | "video";
+    category: BatchMediaResolvedCategory | "keyframe" | "video";
     subtag: string;
     classificationSource: "explicit" | "keyword" | "fallback";
     needsReview: boolean;
@@ -1632,8 +1655,21 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     });
   }
 
-  if (candidateVideos.length > 0) {
+  if (candidateKeyframes.length > 0 || candidateVideos.length > 0) {
     const locations = await buildLibTvMediaLocations(projectRoot);
+    for (const entry of candidateKeyframes) {
+      const identity = keyframeMediaIdentity(entry.shotId, entry.keyframeId, locations);
+      await processBatchCandidate({
+        filePath: entry.filePath,
+        relFromSource: entry.relFromSource,
+        ext: entry.ext,
+        identity,
+        category: "keyframe",
+        subtag: "",
+        classificationSource: "explicit",
+        needsReview: false
+      });
+    }
     for (const entry of candidateVideos) {
       const identity = videoMediaIdentity(entry.shotId, locations);
       await processBatchCandidate({
@@ -1655,9 +1691,10 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
       if (group.items.length === 0) continue;
       const { identity, existing } = group;
       const reviewStatus = approve ? ("accepted" as const) : ("unreviewed" as const);
-      // enable: true 仅将图片候选登记进 active_variants[]；镜头视频沿用单选 currentSelection，
-      // 绝不对未审候选或视频越权标 selected: true。
-      const selected = approve && enable && identity.category !== "video";
+      // enable: true 仅将设定/衔接帧多视角参考图登记进 active_variants[]；
+      // 镜头关键帧与镜头视频沿用单选 currentSelection，绝不对未审候选或镜头产物越权标 selected: true。
+      const isSingleSelectionShotMedia = identity.category === "video" || identity.category === "keyframe";
+      const selected = approve && enable && !isSingleSelectionShotMedia;
 
       const candidates: MediaCandidateRecord[] = [
         ...migrateExistingCandidates(existing),
@@ -1686,7 +1723,7 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
       ];
 
       let activeVariants = existing?.active_variants ? [...existing.active_variants] : undefined;
-      if (enable && identity.category !== "video") {
+      if (enable && !isSingleSelectionShotMedia) {
         activeVariants = activeVariants ?? [];
         for (const item of group.items) {
           const entry: MediaVariantEntry = {
@@ -1747,7 +1784,11 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
           fileName: item.fileName,
           complete: true,
           note:
-            (item.subtag ? `批量导入（${item.subtag}）` : "批量导入（镜头视频）") +
+            (item.subtag
+              ? `批量导入（${item.subtag}）`
+              : item.category === "keyframe"
+                ? "批量导入（镜头关键帧）"
+                : "批量导入（镜头视频）") +
             (provenance.note ? `；${provenance.note}` : "")
         })),
         sources: group.items.map((item) => ({

@@ -90,11 +90,16 @@ export interface SyncProjectIdesOptions {
   primaryIde?: Ide;
 }
 
+export interface SyncProjectResult {
+  skippedCustomHostPointers: string[];
+}
+
 export interface SyncProjectIdesResult {
   syncedIdes: Ide[];
   primaryIde: Ide;
   configUpdated: boolean;
   status: ProjectIdeSyncSummary;
+  skippedCustomHostPointers: string[];
 }
 
 const LEGACY_SHARED_AGENT_DOC_PATHS: readonly string[] = [
@@ -171,10 +176,11 @@ async function syncOpenStandardSkills(projectRoot: string, packRoot: string): Pr
   }
 }
 
-async function syncExtraHostPointers(projectRoot: string): Promise<void> {
+async function syncExtraHostPointers(projectRoot: string): Promise<string[]> {
   const legacyBoundaryPath = path.join(projectRoot, sharedAgentDocsDir, "边界说明.md");
   const newBoundaryPath = path.join(projectRoot, sharedAgentDocsBoundaryPath);
   const useLegacyBoundary = (await fs.pathExists(legacyBoundaryPath)) && !(await fs.pathExists(newBoundaryPath));
+  const skippedCustomHostPointers: string[] = [];
 
   for (const spec of EXTRA_HOST_POINTER_SPECS) {
     const targetPath = path.join(projectRoot, ...spec.relPath.split("/"));
@@ -198,7 +204,8 @@ async function syncExtraHostPointers(projectRoot: string): Promise<void> {
       const existingContent = await fs.readFile(targetPath, "utf8");
       const normalizedExisting = existingContent.replace(/^\uFEFF/u, "").trimStart();
       if (!normalizedExisting.startsWith(MANAGED_HOST_POINTER_MARKER)) {
-        // 用户自定义文件（首部不含托管标记）：绝不覆盖。
+        // 用户自定义文件（首部不含托管标记）：绝不覆盖，记录并回显。
+        skippedCustomHostPointers.push(spec.relPath);
         continue;
       }
       if (existingContent !== content) {
@@ -211,6 +218,7 @@ async function syncExtraHostPointers(projectRoot: string): Promise<void> {
     await assertNoSymlinkInsideRoot(projectRoot, targetPath, spec.relPath);
     await writeTextAtomic(targetPath, content);
   }
+  return skippedCustomHostPointers;
 }
 
 export async function ensureProjectGitignore(projectRoot: string): Promise<void> {
@@ -526,7 +534,7 @@ async function syncIde(repoRoot: string, projectRoot: string, packRoot: string, 
   }
 }
 
-export async function syncProject(options: SyncProjectOptions): Promise<void> {
+export async function syncProject(options: SyncProjectOptions): Promise<SyncProjectResult> {
   const packRoot = resolvePackRoot(options.repoRoot, options.pack);
   if (!(await fs.pathExists(path.join(packRoot, "pack.yaml")))) {
     throw new CliUserError(
@@ -540,9 +548,10 @@ export async function syncProject(options: SyncProjectOptions): Promise<void> {
   }
   await ensureSharedAgentWorkspace(options.projectRoot);
   await syncOpenStandardSkills(options.projectRoot, packRoot);
-  await syncExtraHostPointers(options.projectRoot);
+  const skippedCustomHostPointers = await syncExtraHostPointers(options.projectRoot);
   await ensureProjectGitignore(options.projectRoot);
   await syncIde(options.repoRoot, options.projectRoot, packRoot, options.ide);
+  return { skippedCustomHostPointers };
 }
 
 /**
@@ -671,6 +680,7 @@ export async function syncProjectIdes(options: SyncProjectIdesOptions): Promise<
       }
     }
 
+    const skippedCustomHostPointerSet = new Set<string>();
     if (targetsToSync.length === 0) {
       // 仅切换已同步主 IDE 时仍执行项目根与软链安全守卫。
       await assertCanSyncProject(options.projectRoot, options.repoRoot);
@@ -680,12 +690,15 @@ export async function syncProjectIdes(options: SyncProjectIdesOptions): Promise<
       }
     } else {
       for (const ide of targetsToSync) {
-        await syncProject({
+        const res = await syncProject({
           repoRoot: options.repoRoot,
           projectRoot: options.projectRoot,
           pack: effectivePack,
           ide
         });
+        for (const relPath of res.skippedCustomHostPointers) {
+          skippedCustomHostPointerSet.add(relPath);
+        }
       }
     }
 
@@ -703,7 +716,8 @@ export async function syncProjectIdes(options: SyncProjectIdesOptions): Promise<
       syncedIdes: targetsToSync,
       primaryIde: effectivePrimaryIde,
       configUpdated,
-      status
+      status,
+      skippedCustomHostPointers: [...skippedCustomHostPointerSet]
     };
   });
 }

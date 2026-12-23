@@ -457,14 +457,17 @@ program
       throw new Error("Missing --ide");
     }
     const projectRoot = path.resolve(options.project);
-    await withProjectFileLock(projectRoot, "project-write", async () => {
-      await syncProject({
+    const syncResult = await withProjectFileLock(projectRoot, "project-write", async () =>
+      syncProject({
         repoRoot: resolveRepoRoot(moduleDir),
         projectRoot,
         pack: await readProjectPack(projectRoot),
         ide
-      });
-    });
+      })
+    );
+    if (syncResult.skippedCustomHostPointers.length > 0) {
+      console.log(`已保留用户自定义宿主文件（未覆盖）：${syncResult.skippedCustomHostPointers.join("、")}`);
+    }
     console.log("Sync complete");
   }, cliActionOptions(command)));
 
@@ -1173,7 +1176,7 @@ mediaCommand
 
 mediaCommand
   .command("import-batch")
-  .description("批量扫描本地图片目录（auto 模式同时识别显式镜头视频），自动归类并按单资产独立版本入库到对应实体目录、衔接帧目录或镜头目录，生成图文冲突对账清单")
+  .description("批量扫描本地图片目录（auto 模式同时识别显式镜头关键帧图片与显式镜头视频），自动归类并按单资产独立版本入库到对应实体目录、衔接帧目录或镜头目录，生成图文冲突对账清单")
   .argument("<dir>", "待批量导入的本地素材目录")
   .requiredOption("--project <path>")
   .option("--category <category>", "auto, character, scene, prop, style, or transition", "auto")

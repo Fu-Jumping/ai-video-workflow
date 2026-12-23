@@ -424,7 +424,8 @@ describe("multi-host IDE sync inspection and batch sync", () => {
     const stalePackFile = path.join(projectRoot, ".agents", "skills", "film-workflow", "obsolete-stale.md");
     await fs.writeFile(stalePackFile, "# Stale File\n", "utf8");
 
-    await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
+    const syncWithCustom = await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(syncWithCustom.skippedCustomHostPointers).toContain("GEMINI.md");
 
     expect(await fs.readFile(customGemini, "utf8")).toBe(userGeminiBody);
     expect(await fs.readFile(managedCline, "utf8")).toContain("[AGENTS.md](AGENTS.md)");
@@ -445,6 +446,7 @@ describe("multi-host IDE sync inspection and batch sync", () => {
       primaryIde: "codex"
     });
     expect(repaired.syncedIdes).toEqual(["codex"]);
+    expect(repaired.skippedCustomHostPointers).toContain("GEMINI.md");
     expect(repaired.status.agentSkillsReady).toBe(true);
     expect(repaired.status.extraHostPointersReady).toBe(true);
     expect(await fs.pathExists(path.join(projectRoot, ".agents", "skills", "film-workflow", "SKILL.md"))).toBe(true);

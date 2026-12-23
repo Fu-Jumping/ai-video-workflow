@@ -607,4 +607,54 @@ describe("references-library 统一收编、只读零写盘与 verify 豁免", (
     expect(docRebuilt.items[0]?.record.crops).toEqual([{ x: 1, y: 2, w: 3, h: 4 }]);
     expect(docRebuilt.items[0]?.record.sourceNote).toBe("文档补传");
   });
+
+  test("I-07 回归：DOC-xxxx 文档去重更新元数据时同步刷新 metadata.json 且零绝对路径", async () => {
+    const { root, projectRoot } = await seedProject("script");
+    const extDoc = path.join(root, "atmosphere-note.md");
+    await fs.writeFile(extDoc, "# 氛围参考笔记\n\n冷雨青瓦色调。\n", "utf8");
+
+    const first = await importProjectReference(projectRoot, {
+      source: extDoc,
+      title: "初版氛围笔记",
+      sourceNote: "初版备注",
+      tags: ["初版"]
+    });
+    expect(first.importedCount).toBe(1);
+    expect(first.items[0]?.record.sourceId).toBe("DOC-0001");
+
+    const second = await importProjectReference(projectRoot, {
+      source: extDoc,
+      title: "定稿氛围笔记",
+      sourceNote: "补充了雨夜光比说明",
+      sourcePlatform: "导演手记",
+      sourceModel: "人工整理",
+      sourcePrompt: "雨夜青瓦低饱和电影光",
+      sourceUrl: "https://example.invalid/notes/final",
+      tags: ["雨夜", "光影"],
+      batchNote: "二轮校准"
+    });
+    expect(second.importedCount).toBe(0);
+    expect(second.deduplicatedCount).toBe(1);
+    expect(second.items[0]?.record.sourceId).toBe("DOC-0001");
+
+    const metaAbs = path.join(projectRoot, "assets", "library", "docs", "DOC-0001", "metadata.json");
+    const metaRaw = await fs.readFile(metaAbs, "utf8");
+    expect(metaRaw).not.toContain(root);
+    expect(metaRaw).not.toContain(extDoc);
+
+    const parsedMeta = JSON.parse(metaRaw) as Record<string, unknown>;
+    expect(parsedMeta).toMatchObject({
+      docId: "DOC-0001",
+      title: "定稿氛围笔记",
+      sourceNote: "补充了雨夜光比说明",
+      sourcePlatform: "导演手记",
+      sourceModel: "人工整理",
+      sourcePrompt: "雨夜青瓦低饱和电影光",
+      sourceUrl: "https://example.invalid/notes/final",
+      tags: ["雨夜", "光影"],
+      batchNote: "二轮校准",
+      relativePath: "assets/library/docs/DOC-0001/raw/atmosphere-note.md"
+    });
+    expect(typeof parsedMeta.updatedAt).toBe("string");
+  });
 });

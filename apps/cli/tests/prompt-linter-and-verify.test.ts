@@ -1067,4 +1067,40 @@ describe("Prompt Linter & Doctor Freshness", () => {
       expect(PROMPT_LINT_SUGGESTIONS[ruleId].trim().length).toBeGreaterThan(10);
     }
   });
+
+  it("I-04 回归：精准拦截「东南方向 / 西北角 / 西南侧 / 朝东南」等组合方位词，且不误报地域文化复合白名单词", async () => {
+    const root = await makeTempProject("avw-compass-compound-");
+    await writeMinimalProjectScaffold(root, {
+      imagePlatform: "none",
+      keyframeMode: "skip",
+      agentLayout: "new2"
+    });
+    await fs.ensureDir(path.join(root, "05_视频生成/镜头组-001"));
+
+    // 1. 组合方位词必须全部触发 prompt-compass-word
+    for (const samplePhrase of ["老街东南方向", "西北角", "西南侧", "朝东南"]) {
+      await fs.writeFile(
+        path.join(root, "05_视频生成/镜头组-001/镜头-001.md"),
+        validStep5FileContent({
+          copyPrompt: `镜头1：人物顺着${samplePhrase}快步穿行，镜头平稳跟拍；无配乐、无字幕。`
+        }),
+        "utf8"
+      );
+      const res = await lintProjectPrompts({ projectRoot: root, config: null, step: 5 });
+      const compassWarnings = res.warnings.filter((w) => w.code === "prompt-compass-word");
+      expect(compassWarnings.length, `expected compass warning for "${samplePhrase}"`).toBeGreaterThan(0);
+    }
+
+    // 2. 地域/文化复合白名单词不得误报
+    await fs.writeFile(
+      path.join(root, "05_视频生成/镜头组-001/镜头-001.md"),
+      validStep5FileContent({
+        copyPrompt:
+          "镜头1：北方冬日的东北大炕上摆着东北菜，窗外刮着西北风，老陈带着东北口音讲起东南亚与南方小镇的东方美学故事；无配乐、无字幕。"
+      }),
+      "utf8"
+    );
+    const cleanRes = await lintProjectPrompts({ projectRoot: root, config: null, step: 5 });
+    expect(cleanRes.warnings.filter((w) => w.code === "prompt-compass-word")).toEqual([]);
+  });
 });

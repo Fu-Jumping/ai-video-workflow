@@ -612,6 +612,28 @@ async function writeReferencesIndexAtomic(projectRoot: string, items: SharedRefe
   await writeTextAtomic(indexPath, `${JSON.stringify(payload, null, 2)}\n`);
 }
 
+function tagsEqual(left: readonly string[] | undefined, right: readonly string[] | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
+function hasAnyMetadataField(meta: SharedReferenceMetadataFields): boolean {
+  return (
+    meta.title !== undefined ||
+    meta.sourceNote !== undefined ||
+    meta.sourcePlatform !== undefined ||
+    meta.sourceModel !== undefined ||
+    meta.sourcePrompt !== undefined ||
+    meta.sourceUrl !== undefined ||
+    meta.tags !== undefined ||
+    meta.batchNote !== undefined
+  );
+}
+
 function mergeMetadataIntoRecord(
   existing: SharedReferenceRecord,
   meta: SharedReferenceMetadataFields,
@@ -644,7 +666,7 @@ function mergeMetadataIntoRecord(
     next.sourceUrl = meta.sourceUrl;
     changed = true;
   }
-  if (meta.tags !== undefined) {
+  if (meta.tags !== undefined && !tagsEqual(meta.tags, existing.tags)) {
     next.tags = meta.tags;
     changed = true;
   }
@@ -652,10 +674,104 @@ function mergeMetadataIntoRecord(
     next.batchNote = meta.batchNote;
     changed = true;
   }
-  if (changed) {
-    next.updatedAt = now;
+  if (!changed) {
+    return existing;
   }
+  next.updatedAt = now;
   return next;
+}
+
+function extractDocsBucketId(record: SharedReferenceRecord): string | null {
+  const normalizedRel = record.relativePath.replaceAll("\\", "/");
+  const relMatch = normalizedRel.match(/^assets\/library\/docs\/(DOC-\d{4})\//u);
+  if (relMatch) {
+    return relMatch[1]!;
+  }
+  if (typeof record.sourceId === "string" && DOC_ID_PATTERN.test(record.sourceId)) {
+    const expectedPrefix = `${ASSET_LIBRARY_DOCS_DIRECTORY}/${record.sourceId}/`;
+    if (normalizedRel.startsWith(expectedPrefix)) {
+      return record.sourceId;
+    }
+  }
+  return null;
+}
+
+async function syncDocMetadataJsonIfPresent(
+  projectRoot: string,
+  record: SharedReferenceRecord,
+  now: string
+): Promise<void> {
+  const docId = extractDocsBucketId(record);
+  if (docId === null) {
+    return;
+  }
+  const metaAbs = path.join(projectRoot, ASSET_LIBRARY_DOCS_DIRECTORY, docId, "metadata.json");
+  await assertNoSymlinkInsideRoot(projectRoot, metaAbs, "参考文档元数据路径");
+
+  let existingMeta: Record<string, unknown> = {};
+  const metaStat = await fsp.lstat(metaAbs).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw error;
+  });
+  if (metaStat !== null) {
+    if (metaStat.isSymbolicLink() || !metaStat.isFile()) {
+      return;
+    }
+    try {
+      const parsed = JSON.parse(await fsp.readFile(metaAbs, "utf8")) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        existingMeta = parsed as Record<string, unknown>;
+      }
+    } catch {
+      existingMeta = {};
+    }
+  }
+
+  const normalizedRel = record.relativePath.replaceAll("\\", "/");
+  const nextMeta: Record<string, unknown> = {
+    ...existingMeta,
+    schemaVersion: 1,
+    docId,
+    title: record.title ?? (typeof existingMeta.title === "string" ? existingMeta.title : record.fileName),
+    originalFileName:
+      typeof existingMeta.originalFileName === "string" && existingMeta.originalFileName.length > 0
+        ? existingMeta.originalFileName
+        : record.fileName,
+    relativePath: normalizedRel,
+    mimeType: record.mimeType ?? record.mime,
+    sizeBytes: record.sizeBytes ?? record.bytes,
+    sha256: record.sha256,
+    createdAt:
+      typeof existingMeta.createdAt === "string" && existingMeta.createdAt.length > 0
+        ? existingMeta.createdAt
+        : record.createdAt || now,
+    updatedAt: record.updatedAt || now,
+    sourcePathPolicy: "local absolute input path excluded; relativePath points to project-relative raw archive path"
+  };
+
+  if (record.sourceNote && record.sourceNote.length > 0) {
+    nextMeta.sourceNote = record.sourceNote;
+  }
+  if (record.sourcePlatform) {
+    nextMeta.sourcePlatform = record.sourcePlatform;
+  }
+  if (record.sourceModel) {
+    nextMeta.sourceModel = record.sourceModel;
+  }
+  if (record.sourcePrompt) {
+    nextMeta.sourcePrompt = record.sourcePrompt;
+  }
+  if (record.sourceUrl) {
+    nextMeta.sourceUrl = record.sourceUrl;
+  }
+  if (record.tags && record.tags.length > 0) {
+    nextMeta.tags = record.tags;
+  }
+  if (record.batchNote) {
+    nextMeta.batchNote = record.batchNote;
+  }
+
+  await writeTextAtomic(metaAbs, `${JSON.stringify(nextMeta, null, 2)}\n`);
 }
 
 async function allocateNextDocId(projectRoot: string, indexItems: readonly SharedReferenceRecord[]): Promise<string> {
@@ -1086,6 +1202,7 @@ export async function importProjectReference(
         if (merged !== items[existingIdx]) {
           items[existingIdx] = merged;
           indexDirty = true;
+          await syncDocMetadataJsonIfPresent(resolvedProjectRoot, merged, now);
         }
         deduplicatedCount += 1;
         results.push({
@@ -1151,6 +1268,9 @@ export async function importProjectReference(
         if (existingIdx >= 0) items[existingIdx] = record;
         else items.push(record);
         indexDirty = true;
+        if (hasAnyMetadataField(meta)) {
+          await syncDocMetadataJsonIfPresent(resolvedProjectRoot, record, now);
+        }
         deduplicatedCount += 1;
         results.push({
           deduplicated: true,

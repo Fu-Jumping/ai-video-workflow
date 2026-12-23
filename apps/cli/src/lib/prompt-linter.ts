@@ -63,27 +63,44 @@ export const PROMPT_LINT_SUGGESTIONS: Record<PromptLintRuleId, string> = {
 };
 
 const DEFAULT_COMPASS_WHITELIST = [
-  "东北",
-  "东南",
-  "西北",
-  "西南",
-  "南方",
-  "北方",
-  "东方",
-  "西方",
-  "东西",
-  "南北",
+  "东北话",
+  "东北腔",
+  "东北风",
+  "东北菜",
+  "东北大炕",
+  "东北虎",
+  "东北口音",
+  "东北普通话",
+  "东北方言",
+  "西北风",
+  "西北面",
+  "西北口音",
+  "西北方言",
+  "东南亚",
+  "东南沿海",
+  "东北亚",
+  "西南边陲",
+  "西南口音",
+  "西南方言",
   "华南",
   "华北",
   "江南",
   "塞北",
   "岭南",
+  "东西",
+  "南北",
+  "南方",
+  "北方",
+  "东方",
+  "西方",
   "东边儿",
   "老东家"
 ];
 
+const GUARDED_CARDINAL_DIRECTION_WHITELIST = new Set(["南方", "北方", "东方", "西方"]);
+
 const COMPASS_WORD_PATTERN =
-  /朝[东南西北]|向[东南西北]|偏[东南西北]|[东南西北](?:侧|方|部|墙|面|端|角|头|门|窗|路|岸|边|屋|炕|院)/gu;
+  /(?:朝|向|偏)(?:东南|西南|东北|西北)(?:侧|方向|方|部|墙|面|端|角|头|门|窗|路|岸|边|屋|炕|院)?|(?:东南|西南|东北|西北)(?:侧|方向|方|部|墙|面|端|角|头|门|窗|路|岸|边|屋|炕|院)|(?:朝|向|偏)[东南西北](?:侧|方向|方|部|墙|面|端|角|头|门|窗|路|岸|边|屋|炕|院)?|[东南西北](?:侧|方向|方|部|墙|面|端|角|头|门|窗|路|岸|边|屋|炕|院)/gu;
 
 const META_LANGUAGE_PATTERN =
   /参考图中|承接\s*\d+|关键帧\s*\d+|切镜不复制|不在本提示词中|前文所述|分镜\s*\d+/gu;
@@ -251,14 +268,22 @@ function emitRuleFinding(
 
 function stripCompassWhitelistAndTokens(text: string, customWhitelist: string[]): string {
   const withoutAt = text.replace(AT_TOKEN_STRIP_PATTERN, " ");
-  const whitelist = [...DEFAULT_COMPASS_WHITELIST, ...customWhitelist]
-    .map((item) => item.trim())
+  const customSet = new Set(customWhitelist.map((item) => item.trim()).filter((item) => item.length > 0));
+  const whitelist = [...new Set([...DEFAULT_COMPASS_WHITELIST, ...customSet])]
     .filter((item) => item.length > 0)
     .sort((left, right) => right.length - left.length);
   if (whitelist.length === 0) {
     return withoutAt;
   }
-  const whitelistPattern = new RegExp(whitelist.map(escapeRegExp).join("|"), "gu");
+  const branches = whitelist.map((item) => {
+    const escaped = escapeRegExp(item);
+    // Built-in regional terms like 南方/北方/东方/西方 must not swallow compound compass phrases such as 东南方向/西北方/朝东方.
+    if (!customSet.has(item) && GUARDED_CARDINAL_DIRECTION_WHITELIST.has(item)) {
+      return `(?<![东西朝向偏])${escaped}`;
+    }
+    return escaped;
+  });
+  const whitelistPattern = new RegExp(branches.join("|"), "gu");
   return withoutAt.replace(whitelistPattern, " ");
 }
 

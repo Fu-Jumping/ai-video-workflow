@@ -981,4 +981,23 @@ describe("built CLI", () => {
     expect(stdout).toContain("rebuild-view");
     expect(stdout).toContain("impact");
   });
+
+  test("I-08 回归：sync 跳过用户自定义宿主文件时输出清晰保留提示", async () => {
+    const cliRoot = path.resolve(__dirname, "..");
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-sync-custom-host-"));
+    tempRoots.push(projectRoot);
+    await seedWorkflowProject(projectRoot, "codex");
+    await fs.writeFile(path.join(projectRoot, "GEMINI.md"), "# 我的自定义 Gemini 规则\n", "utf8");
+
+    await buildCli(cliRoot);
+    const { stdout } = await run(
+      process.execPath,
+      [path.join(cliRoot, "dist-cli-test", "index.js"), "sync", "--project", projectRoot, "--ide", "codex"],
+      cliRoot
+    );
+
+    expect(stdout).toContain("已保留用户自定义宿主文件（未覆盖）：GEMINI.md");
+    expect(stdout).toContain("Sync complete");
+    await expect(fs.readFile(path.join(projectRoot, "GEMINI.md"), "utf8")).resolves.toBe("# 我的自定义 Gemini 规则\n");
+  }, CLI_TEST_TIMEOUT_MS);
 });

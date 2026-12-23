@@ -135,18 +135,27 @@ export interface McpReviewFieldDiffDetail extends McpReviewFieldDiffSummary {
 export interface McpReviewFileEntry {
   relPath: string;
   changeType: ExternalReviewChangeType;
-  baselineSha256: string | null;
-  currentSha256: string | null;
+  baselineSha256?: string | null;
+  currentSha256?: string | null;
   groupNote?: string;
   renamedFrom?: string;
   renamedTo?: string;
   fieldDiffCount: number;
   fieldDiffs: Array<McpReviewFieldDiffSummary | McpReviewFieldDiffDetail>;
+  truncatedFieldDiffCount?: number;
   lineDiffSummary: { added: number; removed: number };
   resolution?: ExternalReviewFileResolution;
   resolutionReason?: string;
   resolvedAt?: string;
   partialDetail?: ExternalReviewPartialDetail;
+}
+
+export interface McpReviewBatchChecksSummary {
+  verifyIssueCount: number;
+  lintWarningCount: number;
+  staleCount: number;
+  lockedOverrideConflictCount?: number;
+  detailsIncluded: false;
 }
 
 export interface McpReviewBatchView {
@@ -160,7 +169,7 @@ export interface McpReviewBatchView {
   summary: string;
   groupNote?: string;
   resolvedAnnotationIds?: string[];
-  checks: ExternalReviewBatchChecks;
+  checks: ExternalReviewBatchChecks | McpReviewBatchChecksSummary;
   fileCount: number;
   files: McpReviewFileEntry[];
 }
@@ -487,8 +496,42 @@ function classifyFieldDiffKind(diff: ExternalReviewFieldDiff): McpReviewFieldDif
   return "modified";
 }
 
-function mapReviewFileEntryForMcp(file: ExternalReviewFileEntry, includeDiffs: boolean): McpReviewFileEntry {
-  const mappedDiffs: Array<McpReviewFieldDiffSummary | McpReviewFieldDiffDetail> = file.fieldDiffs.map((diff) => {
+function resolveCompactFieldDiffLimit(batch: ExternalReviewBatch): number {
+  if (batch.status === "resolved") {
+    return 0;
+  }
+  const fileCount = batch.files.length;
+  if (fileCount <= 5) return 5;
+  if (fileCount <= 15) return 2;
+  if (fileCount <= 20) return 1;
+  return 0;
+}
+
+function mapReviewBatchChecksForMcp(
+  checks: ExternalReviewBatchChecks,
+  includeChecks: boolean
+): ExternalReviewBatchChecks | McpReviewBatchChecksSummary {
+  if (includeChecks) {
+    return checks;
+  }
+  return {
+    verifyIssueCount: checks.verifyIssueCount,
+    lintWarningCount: checks.lintWarningCount,
+    staleCount: checks.staleCount,
+    ...(checks.lockedOverrideConflictCount !== undefined
+      ? { lockedOverrideConflictCount: checks.lockedOverrideConflictCount }
+      : {}),
+    detailsIncluded: false
+  };
+}
+
+function mapReviewFileEntryForMcp(
+  file: ExternalReviewFileEntry,
+  includeDiffs: boolean,
+  maxCompactFieldDiffs: number
+): McpReviewFileEntry {
+  const sourceDiffs = includeDiffs ? file.fieldDiffs : file.fieldDiffs.slice(0, maxCompactFieldDiffs);
+  const mappedDiffs: Array<McpReviewFieldDiffSummary | McpReviewFieldDiffDetail> = sourceDiffs.map((diff) => {
     const kind = classifyFieldDiffKind(diff);
     if (!includeDiffs) {
       return {
@@ -506,18 +549,27 @@ function mapReviewFileEntryForMcp(file: ExternalReviewFileEntry, includeDiffs: b
       after: diff.after
     };
   });
+  const truncatedFieldDiffCount = file.fieldDiffs.length - mappedDiffs.length;
 
   return {
     relPath: file.relPath,
     changeType: file.changeType,
-    baselineSha256: file.baselineSha256,
-    currentSha256: file.currentSha256,
+    ...(includeDiffs
+      ? {
+          baselineSha256: file.baselineSha256,
+          currentSha256: file.currentSha256
+        }
+      : {}),
     ...(file.groupNote !== undefined ? { groupNote: file.groupNote } : {}),
     ...(file.renamedFrom !== undefined ? { renamedFrom: file.renamedFrom } : {}),
     ...(file.renamedTo !== undefined ? { renamedTo: file.renamedTo } : {}),
     fieldDiffCount: file.fieldDiffs.length,
     fieldDiffs: mappedDiffs,
-    lineDiffSummary: file.lineDiffSummary,
+    ...(truncatedFieldDiffCount > 0 ? { truncatedFieldDiffCount } : {}),
+    lineDiffSummary: {
+      added: file.lineDiffSummary.added,
+      removed: file.lineDiffSummary.removed
+    },
     ...(file.resolution !== undefined ? { resolution: file.resolution } : {}),
     ...(file.resolutionReason !== undefined ? { resolutionReason: file.resolutionReason } : {}),
     ...(file.resolvedAt !== undefined ? { resolvedAt: file.resolvedAt } : {}),
@@ -525,7 +577,12 @@ function mapReviewFileEntryForMcp(file: ExternalReviewFileEntry, includeDiffs: b
   };
 }
 
-function mapReviewBatchForMcp(batch: ExternalReviewBatch, includeDiffs: boolean): McpReviewBatchView {
+function mapReviewBatchForMcp(
+  batch: ExternalReviewBatch,
+  includeDiffs: boolean,
+  includeChecks: boolean
+): McpReviewBatchView {
+  const maxCompactFieldDiffs = includeDiffs ? Number.MAX_SAFE_INTEGER : resolveCompactFieldDiffLimit(batch);
   return {
     schemaVersion: batch.schemaVersion,
     batchId: batch.batchId,
@@ -537,9 +594,9 @@ function mapReviewBatchForMcp(batch: ExternalReviewBatch, includeDiffs: boolean)
     summary: batch.summary,
     ...(batch.groupNote !== undefined ? { groupNote: batch.groupNote } : {}),
     ...(batch.resolvedAnnotationIds !== undefined ? { resolvedAnnotationIds: batch.resolvedAnnotationIds } : {}),
-    checks: batch.checks,
+    checks: mapReviewBatchChecksForMcp(batch.checks, includeChecks),
     fileCount: batch.files.length,
-    files: batch.files.map((file) => mapReviewFileEntryForMcp(file, includeDiffs))
+    files: batch.files.map((file) => mapReviewFileEntryForMcp(file, includeDiffs, maxCompactFieldDiffs))
   };
 }
 
@@ -568,9 +625,13 @@ export async function buildMcpReviewQueueStatus(
       listReviewQueue(resolvedRoot, { resolvedLimit, resolvedOffset }),
       detectUnpushedChanges(resolvedRoot, { includeChecks })
     ]);
-    const pendingBatches = queuePage.pendingBatches.map((batch) => mapReviewBatchForMcp(batch, includeDiffs));
-    const resolvedBatches = queuePage.resolvedBatches.map((batch) => mapReviewBatchForMcp(batch, includeDiffs));
-    const unpushedBatch = unpushed ? mapReviewBatchForMcp(unpushed, includeDiffs) : null;
+    const pendingBatches = queuePage.pendingBatches.map((batch) =>
+      mapReviewBatchForMcp(batch, includeDiffs, includeChecks)
+    );
+    const resolvedBatches = queuePage.resolvedBatches.map((batch) =>
+      mapReviewBatchForMcp(batch, includeDiffs, includeChecks)
+    );
+    const unpushedBatch = unpushed ? mapReviewBatchForMcp(unpushed, includeDiffs, includeChecks) : null;
     const unpushedFileCount = unpushedBatch ? unpushedBatch.fileCount : 0;
 
     return sanitizer.sanitizeUnknownDeep({
@@ -600,11 +661,11 @@ export async function buildMcpReviewQueueStatus(
     ]);
     const pendingBatches = allBatches
       .filter((batch) => batch.status === "pending")
-      .map((batch) => mapReviewBatchForMcp(batch, includeDiffs));
+      .map((batch) => mapReviewBatchForMcp(batch, includeDiffs, includeChecks));
     const allResolved = allBatches.filter((batch) => batch.status === "resolved");
     const resolvedBatches = allResolved
       .slice(resolvedOffset, resolvedOffset + resolvedLimit)
-      .map((batch) => mapReviewBatchForMcp(batch, includeDiffs));
+      .map((batch) => mapReviewBatchForMcp(batch, includeDiffs, includeChecks));
     const resolvedTotalCount = allResolved.length;
     const resolvedHasMore = resolvedOffset + resolvedBatches.length < resolvedTotalCount;
 

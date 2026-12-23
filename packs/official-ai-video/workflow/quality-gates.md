@@ -194,7 +194,7 @@ midjourney 项目（均机器 ✅，另见下方通用人工项）：
 
 gpt-image-2 项目（均机器 ✅，另见下方通用人工项）：
 
-- 平台执行参数须显式出现 `平台：gpt-image-2` 与 `LibTV 模型：lib-image-2`（两行是同一生成模型的历史命名标注与执行渠道侧模型别名，经执行渠道 LibTV 连接执行；错误码 `missing-step4-gpt-image-2-platform-setting`）。
+- 平台执行参数须显式出现 `平台：gpt-image-2` 与 `LibTV 模型：lib-image-2`（两行是同一生成模型的历史命名标注与执行渠道侧模型别名，经执行渠道 LibTV 连接执行；错误码 `missing-step4-gpt-image-2-platform-setting`）。注：`project.config.yaml` 默认的 `libtv.image_model` 为最新推荐值 `lib-image-2.6-s`（可在配置中按需指定其他目录模型），而 Step 4 平台执行参数中的 `LibTV 模型：lib-image-2` 为 `gpt-image-2` 的历史兼容标识，两者并不冲突。
 - 可复制提示词必须为中文自然语言（错误码 `invalid-step4-gpt-image-2-copyable-language`）。
 - 平台执行参数与可复制提示词中不得使用 Midjourney 参数（错误码 `invalid-step4-gpt-image-2-parameter`）。
 - 出图质量（low / medium / high，默认 medium）与清晰度（1K / 2K / 4K，默认 2K）按项目配置记录；风格模板默认不做；比例继承项目目标画幅。

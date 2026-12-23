@@ -522,7 +522,7 @@ describe("verifyProject", () => {
       expect.arrayContaining([
         expect.objectContaining({
           code: "nested-project",
-          path: path.join("01_概念策划", "child", "project.config.yaml")
+          path: "01_概念策划/child/project.config.yaml"
         })
       ])
     );
@@ -586,7 +586,7 @@ describe("verifyProject", () => {
       expect.arrayContaining([
         expect.objectContaining({
           code: "missing-step0-file",
-          path: path.join("00_前期研究", "04_创作简报.md")
+          path: "00_前期研究/04_创作简报.md"
         })
       ])
     );
@@ -609,7 +609,7 @@ describe("verifyProject", () => {
       expect.arrayContaining([
         expect.objectContaining({
           code: "invalid-research-source-id",
-          path: path.join("00_前期研究", "_资料库", "source-one")
+          path: "00_前期研究/_资料库/source-one"
         })
       ])
     );
@@ -634,7 +634,7 @@ describe("verifyProject", () => {
       expect.arrayContaining([
         expect.objectContaining({
           code: "research-sensitive-auth-material",
-          path: path.join("00_前期研究", "_资料库", "SRC-0001", "source-card.md")
+          path: "00_前期研究/_资料库/SRC-0001/source-card.md"
         })
       ])
     );
@@ -1349,7 +1349,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
       expect.arrayContaining([
         expect.objectContaining({
           code: "absolute-path-link",
-          path: path.join("01_概念策划", "story.md")
+          path: "01_概念策划/story.md"
         })
       ])
     );
@@ -1868,6 +1868,46 @@ test("accepts a custom pack name in project.config.yaml", async () => {
           code: "broken-relative-link",
           path: REVISION_ANNOTATION_REL_PATH
         })
+      ])
+    );
+  });
+
+  test("I-10 回归：verify 返回的 issues[].path 与 warnings[].path 统一使用 POSIX 正斜杠分隔符", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-posix-paths-"));
+    tempRoots.push(root);
+    const projectRoot = await createSyncedProject(root, "codex");
+
+    // 制造多个深层路径 issue（missing-step0-file / invalid-research-source-id / missing-step7-file / absolute-path-link）以及 warning（step1-assumption-markers）
+    await fs.remove(path.join(projectRoot, "00_前期研究", "04_创作简报.md"));
+    await fs.ensureDir(path.join(projectRoot, "00_前期研究", "_资料库", "bad-dir"));
+    await fs.remove(path.join(projectRoot, "07_发布物料", "01_标题.md"));
+    await fs.writeFile(
+      path.join(projectRoot, "01_概念策划", "故事内核.md"),
+      "# 故事内核\n\n- 梗概：待确认 [assumption]\n- 非法链接：[x](file:///C:/Users/example/a.md)\n",
+      "utf8"
+    );
+
+    const result = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(result.ok).toBe(false);
+    expect(result.issues.length).toBeGreaterThanOrEqual(4);
+    expect((result.warnings ?? []).length).toBeGreaterThanOrEqual(1);
+
+    for (const issue of result.issues) {
+      if (issue.path !== undefined) {
+        expect(issue.path, `issue ${issue.code} path should use POSIX /`).not.toContain("\\");
+      }
+    }
+    for (const warning of result.warnings ?? []) {
+      if (warning.path !== undefined) {
+        expect(warning.path, `warning ${warning.code} path should use POSIX /`).not.toContain("\\");
+      }
+    }
+    expect(result.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "missing-step0-file", path: "00_前期研究/04_创作简报.md" }),
+        expect.objectContaining({ code: "invalid-research-source-id", path: "00_前期研究/_资料库/bad-dir" }),
+        expect.objectContaining({ code: "missing-step7-file", path: "07_发布物料/01_标题.md" }),
+        expect.objectContaining({ code: "absolute-path-link", path: "01_概念策划/故事内核.md" })
       ])
     );
   });

@@ -800,7 +800,14 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
       const vaultPath = workflowVaultPath(sourceFile);
       workflowFiles.push({
         vaultPath,
-        content: renderGeneratedWorkflowNote(sourceFile, originalContent, projectName, sourceFiles, entityTargets),
+        content: renderGeneratedWorkflowNote(
+          sourceFile,
+          originalContent,
+          projectName,
+          sourceFiles,
+          entityTargets,
+          projectRoot
+        ),
         sourcePath: sourceFile.sourcePath,
         sourceContent: originalContent
       });

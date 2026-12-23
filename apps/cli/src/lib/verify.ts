@@ -193,8 +193,14 @@ const ideSharedRuntimeEntryPaths: Record<Ide, string[]> = {
   trae: [".trae/rules/ai-video-workflow.md"]
 };
 
+function normalizeIssuePath(issue: VerificationIssue): VerificationIssue {
+  return issue.path !== undefined
+    ? { ...issue, path: normalizeProjectRelPath(issue.path) }
+    : issue;
+}
+
 function pushIssue(issues: VerificationIssue[], issue: VerificationIssue): void {
-  issues.push(issue);
+  issues.push(normalizeIssuePath(issue));
 }
 
 function stripTrailingNewlines(value: string): string {
@@ -2046,10 +2052,11 @@ export async function verifyProject({
     shots,
     shotByPath
   );
+  const normalizedWarnings = warnings.map(normalizeIssuePath);
   return {
     ok: finalIssues.length === 0,
     issues: finalIssues,
-    ...(warnings.length > 0 ? { warnings } : {}),
+    ...(normalizedWarnings.length > 0 ? { warnings: normalizedWarnings } : {}),
     ...(acceptedDeviations.length > 0 ? { acceptedDeviations } : {})
   };
 }

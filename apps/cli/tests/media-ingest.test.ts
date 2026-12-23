@@ -669,4 +669,70 @@ describe("阶段二：media ingest 外部素材收编", () => {
     expect(dryDocs.references?.[0]?.storageBucket).toBe("docs");
     expect(dryDocs.references?.[0]?.record.relativePath).toBe("assets/library/docs/DOC-0001/raw/brief-preview.md");
   });
+
+  test("I-02 回归：import-batch --category auto 识别显式关键帧图片、命中 --skip-duplicates 精准跳过且不在 02_世界设定/道具/ 生成垃圾目录", async () => {
+    const { projectRoot } = await makeProject();
+    const extDir = await fs.mkdtemp(path.join(os.tmpdir(), "avw-batch-kf-src-"));
+    tempRoots.push(extDir);
+
+    // 先通过 media ingest --target "镜头-001/关键帧-01" 入库首张关键帧
+    const kf1Src = await externalFile(extDir, "镜头-001_关键帧-01.png", "kf-001-01-identical-bytes");
+    const singleIngest = await ingestMediaFiles({
+      projectRoot,
+      targets: ["镜头-001/关键帧-01"],
+      files: [kf1Src]
+    });
+    expect(singleIngest.items).toHaveLength(1);
+    expect(singleIngest.items[0]!.relativePath).toContain("04_关键帧生成/");
+
+    // 再在同一外部目录放一张新的显式关键帧（英文命名）与旧关键帧一起跑 import-batch --category auto --skip-duplicates
+    await externalFile(extDir, "shot-001-kf-02.png", "kf-001-02-brand-new-bytes");
+
+    const batchRes = await importBatchMediaFiles({
+      projectRoot,
+      sourceDir: extDir,
+      category: "auto",
+      skipDuplicates: true
+    });
+
+    // 1. 镜头-001_关键帧-01.png 精准匹配已入库的同 SHA-256 关键帧并跳过
+    expect(batchRes.skippedDuplicates).toHaveLength(1);
+    expect(batchRes.skippedDuplicates[0]).toMatchObject({
+      file: "镜头-001_关键帧-01.png",
+      reason: "已去重跳过"
+    });
+    expect(batchRes.skippedDuplicates[0]!.targetIdentity).toContain("镜头-001");
+    expect(batchRes.skippedDuplicates[0]!.targetIdentity).toContain("关键帧-01");
+
+    // 2. 新关键帧 shot-001-kf-02.png 精准归类为 keyframe 并落盘至 04_关键帧生成/ 与 素材记录/镜头-001_关键帧-02.md
+    expect(batchRes.items).toHaveLength(1);
+    const kf2Item = batchRes.items[0]!;
+    expect(kf2Item.category).toBe("keyframe");
+    expect(kf2Item.classificationSource).toBe("explicit");
+    expect(kf2Item.needsReview).toBe(false);
+    expect(kf2Item.relativePath).toMatch(/^04_关键帧生成\//u);
+    expect(kf2Item.recordPath).toContain("镜头-001_关键帧-02.md");
+    await expect(fs.pathExists(kf2Item.archivePath)).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, kf2Item.recordPath))).resolves.toBe(true);
+
+    // 3. 严禁在 02_世界设定/道具/ 下生成任何误归类的垃圾目录或文件
+    const propEntriesAfterFirst = (await fs.pathExists(path.join(projectRoot, "02_世界设定", "道具")))
+      ? await fs.readdir(path.join(projectRoot, "02_世界设定", "道具"))
+      : [];
+    expect(propEntriesAfterFirst).toEqual([]);
+
+    // 4. 重复再次运行 import-batch --category auto --skip-duplicates：两张关键帧全部跳过
+    const secondRun = await importBatchMediaFiles({
+      projectRoot,
+      sourceDir: extDir,
+      category: "auto",
+      skipDuplicates: true
+    });
+    expect(secondRun.items).toHaveLength(0);
+    expect(secondRun.skippedDuplicates).toHaveLength(2);
+    const propEntriesAfterSecond = (await fs.pathExists(path.join(projectRoot, "02_世界设定", "道具")))
+      ? await fs.readdir(path.join(projectRoot, "02_世界设定", "道具"))
+      : [];
+    expect(propEntriesAfterSecond).toEqual([]);
+  });
 });

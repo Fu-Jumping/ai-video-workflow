@@ -1102,4 +1102,67 @@ describe("D64 directory contract", () => {
     expect(skippedAssemble.lockedOverrides).toBeUndefined();
     expect(renderAssembleSummary(skippedAssemble)).not.toContain("手工锁定");
   });
+
+  test("I-09 回归：04_关键帧生成总单快速导读剥离 (ref:...) 且 02_世界设定总表参考标记不跨实体串标", async () => {
+    const projectRoot = await seedD64Project();
+
+    // ① 在角色 00_林青.md 正文的「关键道具」段引用另一实体 @青瓷茶壶道具图 与场景 @早市场景图
+    const rolePath = path.join(projectRoot, "02_世界设定", "角色", "林青", "00_林青.md");
+    const roleOrig = await fs.readFile(rolePath, "utf8");
+    await fs.writeFile(
+      rolePath,
+      [
+        roleOrig.trimEnd(),
+        "",
+        "## 关键道具",
+        "- 常随身携带 @青瓷茶壶道具图，并常出入 @早市场景图。",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    // ② 在分镜正文 人物与位置 / 景别与视角 中包含 [@显示名](ref:实体编号)
+    const segPath = path.join(
+      projectRoot,
+      "03_分镜与镜头",
+      "场-001_晨光早市",
+      "镜头组-001_开摊",
+      "镜头-001_推门见光",
+      "分镜-01.md"
+    );
+    const segOrig = await fs.readFile(segPath, "utf8");
+    const segUpdated = segOrig
+      .replace(
+        "- **景别与视角**：中景，平视。",
+        "- **景别与视角**：中景，[@早市](ref:scn-000000000000000000000002) 入口固定机位。"
+      )
+      .replace(
+        "- **画面与动作**：林青在早市摊前推开木门。",
+        "- **人物与位置**：[@林青](ref:chr-000000000000000000000001) 站在木门前，手持 [@青瓷茶壶](ref:prop-000000000000000000000003)。"
+      );
+    await fs.writeFile(segPath, segUpdated, "utf8");
+
+    const assembled = await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    expect(assembled.ok).toBe(true);
+
+    // 验证 02_世界设定/00_设定总表.md：林青行只显示 @林青三视图，不串入 @青瓷茶壶道具图 / @早市场景图
+    const settingOverview = await fs.readFile(path.join(projectRoot, "02_世界设定", "00_设定总表.md"), "utf8");
+    const linQingRow = settingOverview.split(/\r?\n/u).find((line) => line.startsWith("| 林青 |")) ?? "";
+    expect(linQingRow).toContain("@林青三视图");
+    expect(linQingRow).not.toContain("@青瓷茶壶道具图");
+    expect(linQingRow).not.toContain("@早市场景图");
+
+    // 青瓷茶壶在道具分组仍正常保留自身的 @青瓷茶壶道具图
+    const propRow = settingOverview.split(/\r?\n/u).find((line) => line.startsWith("| 青瓷茶壶 |")) ?? "";
+    expect(propRow).toContain("@青瓷茶壶道具图");
+
+    // 验证 04_关键帧生成/00_图片发片提示词总单.md：快速导读的主体状态与机位关系均不含 (ref:...)
+    const step4Sheet = await fs.readFile(
+      path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"),
+      "utf8"
+    );
+    expect(step4Sheet).not.toContain("(ref:");
+    expect(step4Sheet).toContain("- **机位关系**：中景，@早市 入口固定机位。");
+    expect(step4Sheet).toContain("- **主体状态**：@林青 站在木门前，手持 @青瓷茶壶。");
+  });
 });

@@ -2007,6 +2007,96 @@ export async function readShotOverridesForAssemble(
 
 /* ------------------------------ 02 设定总表 ------------------------------ */
 
+const SETTING_CATEGORY_TOKEN_KIND: Record<TopLevelSettingKind, ReferenceAssetToken["kind"]> = {
+  character: "character-triview",
+  scene: "scene-image",
+  prop: "prop-image",
+  style: "style-image"
+};
+
+function isCompatibleSettingTokenKind(category: TopLevelSettingKind, kind: ReferenceAssetToken["kind"]): boolean {
+  return kind === SETTING_CATEGORY_TOKEN_KIND[category] || kind === "reference-image";
+}
+
+function collectOwnSettingOverviewTokens(
+  content: string,
+  relPath: string,
+  categoryKind: TopLevelSettingKind,
+  entityName: string,
+  entityDir: string,
+  variantNames: readonly string[]
+): string[] {
+  const ownPrefixes = new Set<string>();
+  const addPrefix = (raw: string): void => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    ownPrefixes.add(trimmed);
+    const stem = trimmed.replace(/[（(][^（）()]*[）)]/gu, "").trim();
+    if (stem) ownPrefixes.add(stem);
+  };
+  addPrefix(entityName);
+  addPrefix(entityDir);
+  for (const variantName of variantNames) {
+    addPrefix(variantName);
+  }
+
+  const matchesOwnName = (tokenName: string): boolean => {
+    for (const prefix of ownPrefixes) {
+      if (
+        tokenName === prefix ||
+        tokenName.startsWith(`${prefix}_`) ||
+        tokenName.startsWith(`${prefix}-`) ||
+        tokenName.startsWith(`${prefix}·`)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const declaredAll = declaredReferenceAssetTokens(content, { relPath });
+  const declaredTokenSet = new Set(declaredAll.map((item) => item.token));
+  const ownTokens: string[] = [];
+  const seen = new Set<string>();
+  const pushToken = (token: string): void => {
+    if (!seen.has(token)) {
+      seen.add(token);
+      ownTokens.push(token);
+    }
+  };
+
+  let inRefDeclSection = false;
+  for (const rawLine of content.split(/\r?\n/u)) {
+    const headingMatch = rawLine.match(/^(#{2,4})\s+(.+?)\s*#*\s*$/u);
+    if (headingMatch) {
+      const headingText = (headingMatch[2] ?? "").trim();
+      inRefDeclSection = /^(?:参考资产(?:声明|清单)?|参考图(?:版式与用途|声明|清单)?)$/u.test(headingText);
+      continue;
+    }
+    const unwrapped = unwrapInlineCodeAtTokens(rawLine);
+    const isExplicitDeclLine =
+      /^\s*[-*]?\s*\*{0,2}(?:三视图引用|场景图引用|道具图引用|风格图引用|参考图引用|引用标记|参考标记)\*{0,2}\s*[：:]/u.test(
+        unwrapped
+      );
+    if (!isExplicitDeclLine && !inRefDeclSection) {
+      continue;
+    }
+    for (const token of extractReferenceAssets(unwrapped)) {
+      if (isCompatibleSettingTokenKind(categoryKind, token.kind) && declaredTokenSet.has(token.token)) {
+        pushToken(token.token);
+      }
+    }
+  }
+
+  for (const token of declaredAll) {
+    if (isCompatibleSettingTokenKind(categoryKind, token.kind) && matchesOwnName(token.name)) {
+      pushToken(token.token);
+    }
+  }
+
+  return ownTokens;
+}
+
 /** 渲染只读总览 `02_世界设定/00_设定总表.md`（确定性排序，无时间戳）。 */
 export async function renderSettingOverview(projectRoot: string): Promise<string> {
   const settingDocs = (await listStep2SettingDocuments(projectRoot)).filter(
@@ -2068,7 +2158,16 @@ export async function renderSettingOverview(projectRoot: string): Promise<string
         item && item.children.length > 0
           ? item.children.map((child) => `${child.kind === "angle" ? "角度" : "状态"}：${child.name}`).join("、")
           : "—";
-      const tokens = declaredReferenceAssetTokens(doc.content, { relPath }).map((token) => token.token);
+      const tokens = categoryKind
+        ? collectOwnSettingOverviewTokens(
+            doc.content,
+            relPath,
+            categoryKind,
+            name,
+            doc.entityDir,
+            (item?.children ?? []).map((child) => child.name)
+          )
+        : declaredReferenceAssetTokens(doc.content, { relPath }).map((token) => token.token);
       const tokenText = tokens.length > 0 ? tokens.join("、") : "—";
 
       const entityRelDir = path.posix.dirname(relPath);
@@ -2357,6 +2456,9 @@ export function renderStep4Section(
   const baseCopyable = stripEntityRefSyntax(stripTrailingNewlines(keyframe.copyablePrompt ?? keyframe.prompt ?? ""));
   const copyable = useManualOverride ? stripTrailingNewlines(override!.manualPrompt!) : baseCopyable;
   const momentText = keyframe.moment ? stripEntityRefSyntax(keyframe.moment) : null;
+  const shotSizeText = storyboard.document.shotSize ? stripEntityRefSyntax(storyboard.document.shotSize) : null;
+  const rawSubjectState = labeledLine(storyboard.document.bodySection, ["人物与位置", "主体状态", "画面与动作"]);
+  const subjectStateText = rawSubjectState ? stripEntityRefSyntax(rawSubjectState) : null;
   const isCanvasSelfGen = isCanvasSelfGenKeyframe(shot, storyboard, keyframe);
   const placeholderText = isCanvasSelfGen
     ? "（画布对话直接生成：请结合「快速导读」「参考资产」与「关键时刻」在画布内直接生成本帧）"
@@ -2421,9 +2523,9 @@ export function renderStep4Section(
     "#### 快速导读",
     "",
     "- **画面内容**：" + (momentText ?? "见中文完整版本。"),
-    "- **机位关系**：" + (storyboard.document.shotSize ?? "见本段分镜。"),
+    "- **机位关系**：" + (shotSizeText ?? "见本段分镜。"),
     "- **主体状态**：" +
-      (labeledLine(storyboard.document.bodySection, ["人物与位置", "主体状态", "画面与动作"]) ??
+      (subjectStateText ??
         (singleLine(shot.document.displayName) || shotLabel(shot)) + " 的当前状态以本段分镜为准。"),
     ...(isCanvasSelfGen ? ["- **生成方式**：交由画布上传对话在执行时按需直接生成。"] : []),
     "",
@@ -2505,6 +2607,9 @@ export function renderStep4File(
   const chinese = stripEntityRefSyntax(stripTrailingNewlines(keyframe.prompt ?? ""));
   const copyable = stripEntityRefSyntax(stripTrailingNewlines(keyframe.copyablePrompt ?? keyframe.prompt ?? ""));
   const momentText = keyframe.moment ? stripEntityRefSyntax(keyframe.moment) : null;
+  const shotSizeText = storyboard.document.shotSize ? stripEntityRefSyntax(storyboard.document.shotSize) : null;
+  const rawSubjectState = labeledLine(storyboard.document.bodySection, ["人物与位置", "主体状态", "画面与动作"]);
+  const subjectStateText = rawSubjectState ? stripEntityRefSyntax(rawSubjectState) : null;
   const isCanvasSelfGen = isCanvasSelfGenKeyframe(shot, storyboard, keyframe);
   const placeholderText = isCanvasSelfGen
     ? "（画布对话直接生成：请结合「快速导读」「参考资产」与「关键时刻」在画布内直接生成本帧）"
@@ -2519,9 +2624,9 @@ export function renderStep4File(
     "## 快速导读",
     "",
     "- **画面内容**：" + (momentText ?? "见中文完整版本。"),
-    "- **机位关系**：" + (storyboard.document.shotSize ?? "见本段分镜。"),
+    "- **机位关系**：" + (shotSizeText ?? "见本段分镜。"),
     "- **主体状态**：" +
-      (labeledLine(storyboard.document.bodySection, ["人物与位置", "主体状态", "画面与动作"]) ??
+      (subjectStateText ??
         (singleLine(shot.document.displayName) || shotLabel(shot)) + " 的当前状态以本段分镜为准。"),
     ...(isCanvasSelfGen ? ["- **生成方式**：交由画布上传对话在执行时按需直接生成。"] : []),
     "",
