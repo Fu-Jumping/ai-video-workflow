@@ -1348,8 +1348,8 @@ export function renderStoryboardOverviewBody(tree: ContentTree, index: MaterialI
             String(order),
             storyboardLabel(document.storyboardId),
             shotLabel(shot),
-            tableCell(document.shotSize ?? "—"),
-            tableCell(storyboardSummary(document)),
+            tableCell(document.shotSize ? stripEntityRefSyntax(document.shotSize) : "—"),
+            tableCell(stripEntityRefSyntax(storyboardSummary(document))),
             tableCell(keyframeText),
             document.videoPromptSegment ? "已写" : "未写",
             "[打开](" + relativeLink(tree.storyboardOverviewRelPath, storyboard.relPath) + ")"
@@ -1441,10 +1441,10 @@ export function renderShotImagePrompts(shot: ContentTreeShot): string {
   for (const storyboard of shot.storyboards) {
     for (const keyframe of storyboard.document.keyframes) {
       parts.push("### " + keyframe.id + "（对应分镜 " + String(keyframe.mappedSegment ?? "?") + "）");
-      if (keyframe.moment) parts.push("> 关键时刻：" + keyframe.moment);
+      if (keyframe.moment) parts.push("> 关键时刻：" + stripEntityRefSyntax(keyframe.moment));
       parts.push("");
       parts.push(FENCE + "text");
-      parts.push(stripTrailingNewlines(keyframe.prompt ?? "（本段关键帧提示词尚未写）"));
+      parts.push(stripEntityRefSyntax(stripTrailingNewlines(keyframe.prompt ?? "（本段关键帧提示词尚未写）")));
       parts.push(FENCE);
       parts.push("");
     }
@@ -2065,20 +2065,68 @@ function collectOwnSettingOverviewTokens(
     }
   };
 
+  const leadingIndent = (line: string): number => {
+    let cols = 0;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i]!;
+      if (ch === " ") {
+        cols += 1;
+      } else if (ch === "\t") {
+        cols += 2;
+      } else {
+        break;
+      }
+    }
+    return cols;
+  };
+
   let inRefDeclSection = false;
+  let inVariantSection = false;
+  let mappingListBaseIndent: number | null = null;
   for (const rawLine of content.split(/\r?\n/u)) {
-    const headingMatch = rawLine.match(/^(#{2,4})\s+(.+?)\s*#*\s*$/u);
+    const headingMatch = rawLine.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/u);
     if (headingMatch) {
+      const level = headingMatch[1]!.length;
       const headingText = (headingMatch[2] ?? "").trim();
-      inRefDeclSection = /^(?:参考资产(?:声明|清单)?|参考图(?:版式与用途|声明|清单)?)$/u.test(headingText);
+      mappingListBaseIndent = null;
+      if (level >= 2 && level <= 4) {
+        inRefDeclSection = /^(?:参考资产(?:声明|清单)?|参考图(?:版式与用途|声明|清单)?)$/u.test(headingText);
+        inVariantSection = /^(?:状态|角度)\s*[：:]/u.test(headingText);
+      } else if (level === 1) {
+        inRefDeclSection = false;
+        inVariantSection = false;
+      }
       continue;
     }
+    if (rawLine.trim().length === 0) {
+      continue;
+    }
+    const indent = leadingIndent(rawLine);
+    if (mappingListBaseIndent !== null && indent <= mappingListBaseIndent) {
+      mappingListBaseIndent = null;
+    }
     const unwrapped = unwrapInlineCodeAtTokens(rawLine);
-    const isExplicitDeclLine =
-      /^\s*[-*]?\s*\*{0,2}(?:三视图引用|场景图引用|道具图引用|风格图引用|参考图引用|引用标记|参考标记)\*{0,2}\s*[：:]/u.test(
+    const isMappingHeader =
+      /^\s*[-*]?\s*\*{0,2}(?:多装束参考映射|多态参考映射|参考图映射|(?:多机位|多状态|多角度)(?:\s*[\/／]\s*(?:多机位|多状态|多角度))*参考映射)\*{0,2}(?:\s*[（(][^）)\r\n]*[）)])?\*{0,2}\s*[：:]/u.test(
         unwrapped
       );
-    if (!isExplicitDeclLine && !inRefDeclSection) {
+    const isIndentedMappingSubItem =
+      mappingListBaseIndent !== null &&
+      indent > mappingListBaseIndent &&
+      /^\s*(?:[-*+]|\d+\.)\s+/u.test(rawLine);
+    if (isMappingHeader) {
+      mappingListBaseIndent = indent;
+    }
+    const isExplicitDeclLine =
+      /^\s*[-*]?\s*\*{0,2}(?:三视图引用|场景图引用|道具图引用|风格图引用|参考图引用|引用标记|参考标记|状态参考图|角度参考图)\*{0,2}(?:\s*[（(][^）)\r\n]*[）)])?\*{0,2}\s*[：:]/u.test(
+        unwrapped
+      );
+    const isVariantRefDeclLine =
+      inVariantSection &&
+      /^\s*[-*]?\s*\*{0,2}(?:(?:状态|角度|变体|主)?(?:参考图|三视图|场景图|道具图|风格图)|状态图|角度图)(?:引用)?\*{0,2}(?:\s*[（(][^）)\r\n]*[）)])?\*{0,2}\s*[：:]/u.test(
+        unwrapped
+      );
+    if (!isExplicitDeclLine && !isVariantRefDeclLine && !isMappingHeader && !isIndentedMappingSubItem && !inRefDeclSection) {
       continue;
     }
     for (const token of extractReferenceAssets(unwrapped)) {

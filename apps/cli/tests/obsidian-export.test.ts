@@ -1648,4 +1648,107 @@ describe("Obsidian 带标题路径、插镜排序、单文件关键帧与 D63 �
     expect(brokenObsidian.ok).toBe(false);
     expect(brokenObsidian.issues.some((issue) => issue.code === "broken-obsidian-markdown-link")).toBe(true);
   });
+
+  test("P1-1/P1-2/P2-1/P2-2 回归：CommonMark 多反引号/转义反引号/代码块内实体引用保护、目录软链指向 _views 拦截、含括号与 title 链接及相对 wikilink 安全转写", async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "avw-obsidian-p1-markdown-"));
+    tempRoots.push(tempRoot);
+    const projectRoot = await createProject({
+      targetRoot: tempRoot,
+      projectName: "obsidian-markdown-hardening",
+      pack: "official-ai-video",
+      ide: "codex",
+      imagePlatform: "openai",
+      videoPlatform: "seedance",
+      startFrom: "script"
+    });
+
+    // 准备真实项目内文件：带括号文件名、带反引号文件名、以及 _views / .obsidian 内部文件
+    const parenDocAbs = path.join(projectRoot, "assets", "doc(1).md");
+    await fs.outputFile(parenDocAbs, "# 带括号文档\n", "utf8");
+    const backtickDocAbs = path.join(projectRoot, "assets", "note``v2.md");
+    await fs.outputFile(backtickDocAbs, "# 含双反引号文件名\n", "utf8");
+    const leadingTickDocAbs = path.join(projectRoot, "`lead.md");
+    await fs.outputFile(leadingTickDocAbs, "# 首字符反引号文件名\n", "utf8");
+    const viewsSecretAbs = path.join(projectRoot, "_views", "obsidian", "00_开始审阅", "00_项目首页.md");
+    await fs.outputFile(viewsSecretAbs, "# 视图首页\n", "utf8");
+    const dotObsidianAbs = path.join(projectRoot, ".obsidian", "internal.md");
+    await fs.outputFile(dotObsidianAbs, "# Obsidian 内部笔记\n", "utf8");
+
+    // 创建指向 _views/obsidian 与 .obsidian 的目录软链（Windows 下 junction 无需管理员权限）
+    const symlinkType: "junction" | "dir" = process.platform === "win32" ? "junction" : "dir";
+    const viewsAliasDir = path.join(projectRoot, "alias-views");
+    const obsidianAliasDir = path.join(projectRoot, "alias-obsidian");
+    await fs.symlink(path.join(projectRoot, "_views", "obsidian"), viewsAliasDir, symlinkType);
+    await fs.symlink(path.join(projectRoot, ".obsidian"), obsidianAliasDir, symlinkType);
+
+    const sourceFile = {
+      sourcePath: "01_概念策划/故事内核.md",
+      sourceKind: "concept" as const,
+      step: 1,
+      title: "故事内核"
+    };
+    const entityTargets = new Map<string, string>([
+      ["chr-000000000000000000000001", "01_阶段审核/02_世界设定/角色/林青/00_林青"]
+    ]);
+
+    const rawBody = [
+      "- 双反引号行内代码保留：``[说明](../AGENTS.md)`` 与 `` `[保留](../AGENTS.md)` ``",
+      "- 孤立转义反引号不吞正文链接：\\` [规范](../AGENTS.md) 以及转义反斜杠后的真行内代码 \\\\`[保留](../AGENTS.md)`",
+      "- 正文实体引用改写：[@林青](ref:chr-000000000000000000000001)",
+      "- 行内代码实体引用原样保留：`[@林青](ref:chr-000000000000000000000001)` 与 ``[@林青](ref:chr-000000000000000000000001)``",
+      "- 平衡圆括号路径：[括号文档](../assets/doc(1).md)",
+      "- 双引号含括号 title：[引号标题](../AGENTS.md \"项目说明(v1)\")",
+      "- 圆括号 title：[括号标题](../AGENTS.md (项目入口))",
+      "- 含双反引号文件名安全包裹：[双反引号文件](../assets/note``v2.md)",
+      "- 首字符反引号文件名补空格包裹：[首反引号文件](../`lead.md)",
+      "- 相对 wikilink 合法转写：[[../AGENTS.md]] 与 [[../AGENTS.md|项目规范]]",
+      "- 相对 wikilink 真断链保留拦截：[[../not-exist.md]]",
+      "- 目录软链指向 _views 拦截：[视图绕过](../alias-views/00_开始审阅/00_项目首页.md)",
+      "- 目录软链指向 .obsidian 拦截：[内部绕过](../alias-obsidian/internal.md)",
+      "",
+      "```markdown",
+      "[@林青](ref:chr-000000000000000000000001)",
+      "[围栏内保留](../AGENTS.md)",
+      "[[../AGENTS.md]]",
+      "```"
+    ].join("\n");
+
+    const rendered = renderGeneratedWorkflowNote(
+      sourceFile,
+      rawBody,
+      "obsidian-markdown-hardening",
+      [sourceFile],
+      entityTargets,
+      projectRoot
+    );
+
+    // 1. P1-1: CommonMark 双反引号/转义反引号与代码内实体引用保护
+    expect(rendered).toContain("``[说明](../AGENTS.md)``");
+    expect(rendered).toContain("`` `[保留](../AGENTS.md)` ``");
+    expect(rendered).toContain("\\` 规范（项目内文件：`AGENTS.md`）");
+    expect(rendered).toContain("\\\\`[保留](../AGENTS.md)`");
+    expect(rendered).toContain("正文实体引用改写：[[01_阶段审核/02_世界设定/角色/林青/00_林青|@林青]]");
+    expect(rendered).toContain("`[@林青](ref:chr-000000000000000000000001)`");
+    expect(rendered).toContain("``[@林青](ref:chr-000000000000000000000001)``");
+    expect(rendered).toContain("```markdown\n[@林青](ref:chr-000000000000000000000001)\n[围栏内保留](../AGENTS.md)\n[[../AGENTS.md]]\n```");
+
+    // 2. P1-1 formatSafeInlineCode: 最长反引号长度 + 1 与首尾空格填充
+    expect(rendered).toContain("双反引号文件（项目内文件：```assets/note``v2.md```）");
+    expect(rendered).toContain("首反引号文件（项目内文件：`` `lead.md ``）");
+
+    // 3. P2-1: 平衡圆括号路径与引号/括号 title
+    expect(rendered).toContain("括号文档（项目内文件：`assets/doc(1).md`）");
+    expect(rendered).toContain("引号标题（项目内文件：`AGENTS.md`）");
+    expect(rendered).toContain("括号标题（项目内文件：`AGENTS.md`）");
+
+    // 4. P2-2: 相对 wikilink 合法转写 & 真断链保留
+    expect(rendered).toContain("项目内文件：`AGENTS.md` 与 项目规范（项目内文件：`AGENTS.md`）");
+    expect(rendered).toContain("[[../not-exist.md]]");
+
+    // 5. P1-2: 指向 _views / .obsidian 的目录软链一律拒认，不静默转写
+    expect(rendered).toContain("[视图绕过](../alias-views/00_开始审阅/00_项目首页.md)");
+    expect(rendered).toContain("[内部绕过](../alias-obsidian/internal.md)");
+    expect(rendered).not.toContain("alias-views/00_开始审阅/00_项目首页.md`");
+    expect(rendered).not.toContain("alias-obsidian/internal.md`");
+  });
 });

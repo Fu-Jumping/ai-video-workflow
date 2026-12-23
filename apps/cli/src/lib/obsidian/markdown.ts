@@ -169,7 +169,7 @@ function splitMarkdownLinkDestinationAndAnchor(rawTarget: string): { pathPart: s
     dest = closeIndex > 1 ? dest.slice(1, closeIndex).trim() : dest.slice(1).trim();
   } else {
     dest = dest
-      .replace(/\s+(?:"(?:\\.|[^"\r\n])*"|'(?:\\.|[^'\r\n])*'|\([^)\r\n]*\))\s*$/u, "")
+      .replace(/\s+(?:"(?:\\.|[^"\r\n])*"|'(?:\\.|[^'\r\n])*'|\((?:\\.|[^()\r\n])*\))\s*$/u, "")
       .trim();
   }
   const hashIndex = dest.indexOf("#");
@@ -202,11 +202,25 @@ function isVaultCheckedRelativeTarget(target: string): boolean {
 }
 
 function formatSafeInlineCode(value: string): string {
-  if (!value.includes("`")) {
-    return `\`${value}\``;
+  let maxRun = 0;
+  let currentRun = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    if (value[i] === "`") {
+      currentRun += 1;
+      if (currentRun > maxRun) {
+        maxRun = currentRun;
+      }
+    } else {
+      currentRun = 0;
+    }
   }
-  const padded = value.startsWith("`") || value.endsWith("`") ? ` ${value} ` : value;
-  return `\`\`${padded}\`\``;
+  const delimiter = "`".repeat(maxRun + 1);
+  const needsPadding =
+    value.startsWith("`") ||
+    value.endsWith("`") ||
+    (value.trim().length > 0 && (value.startsWith(" ") || value.endsWith(" ")));
+  const content = needsPadding ? ` ${value} ` : value;
+  return `${delimiter}${content}${delimiter}`;
 }
 
 function updateCodeFenceState(
@@ -234,19 +248,256 @@ function updateCodeFenceState(
 }
 
 function mapOutsideInlineCode(line: string, transform: (segment: string) => string): string {
-  const inlineCodePattern = /`[^`\r\n]*`/gu;
   let result = "";
-  let lastIndex = 0;
-  for (const match of line.matchAll(inlineCodePattern)) {
-    const start = match.index ?? 0;
-    if (start > lastIndex) {
-      result += transform(line.slice(lastIndex, start));
+  let segStart = 0;
+  let i = 0;
+  while (i < line.length) {
+    // CommonMark §6.1: outside code spans, backslash escapes backticks and backslashes.
+    if (line[i] === "\\" && i + 1 < line.length && (line[i + 1] === "\\" || line[i + 1] === "`")) {
+      i += 2;
+      continue;
     }
-    result += match[0];
-    lastIndex = start + match[0].length;
+    if (line[i] !== "`") {
+      i += 1;
+      continue;
+    }
+    const openStart = i;
+    while (i < line.length && line[i] === "`") {
+      i += 1;
+    }
+    const runLen = i - openStart;
+    // Inside code spans backslashes are literal; find an exact run of `runLen` backticks.
+    let search = i;
+    let closeEnd = -1;
+    while (search < line.length) {
+      if (line[search] !== "`") {
+        search += 1;
+        continue;
+      }
+      const closeStart = search;
+      while (search < line.length && line[search] === "`") {
+        search += 1;
+      }
+      if (search - closeStart === runLen) {
+        closeEnd = search;
+        break;
+      }
+    }
+    if (closeEnd !== -1) {
+      if (openStart > segStart) {
+        result += transform(line.slice(segStart, openStart));
+      }
+      result += line.slice(openStart, closeEnd);
+      i = closeEnd;
+      segStart = closeEnd;
+    }
   }
-  if (lastIndex < line.length) {
-    result += transform(line.slice(lastIndex));
+  if (segStart < line.length) {
+    result += transform(line.slice(segStart));
+  }
+  return result;
+}
+
+function findStrictMarkdownLinkCloseParen(segment: string, openParenIndex: number): number {
+  let i = openParenIndex + 1;
+  const len = segment.length;
+  while (i < len && (segment[i] === " " || segment[i] === "\t")) {
+    i += 1;
+  }
+  if (i >= len || segment[i] === "\r" || segment[i] === "\n") {
+    return -1;
+  }
+
+  let hasDestination = false;
+  if (segment[i] === "<") {
+    i += 1;
+    const destStart = i;
+    while (i < len) {
+      const ch = segment[i]!;
+      if (ch === "\r" || ch === "\n" || ch === "<") {
+        return -1;
+      }
+      if (ch === "\\" && i + 1 < len) {
+        i += 2;
+        continue;
+      }
+      if (ch === ">") {
+        hasDestination = i > destStart;
+        i += 1;
+        break;
+      }
+      i += 1;
+    }
+    if (!hasDestination) {
+      return -1;
+    }
+  } else {
+    let parenDepth = 0;
+    const destStart = i;
+    while (i < len) {
+      const ch = segment[i]!;
+      if (ch === "\r" || ch === "\n") {
+        return -1;
+      }
+      if (ch === "\\" && i + 1 < len) {
+        i += 2;
+        continue;
+      }
+      if (ch === "(") {
+        parenDepth += 1;
+        i += 1;
+        continue;
+      }
+      if (ch === ")") {
+        if (parenDepth === 0) {
+          hasDestination = i > destStart;
+          return hasDestination ? i : -1;
+        }
+        parenDepth -= 1;
+        i += 1;
+        continue;
+      }
+      if ((ch === " " || ch === "\t") && parenDepth === 0) {
+        hasDestination = i > destStart;
+        break;
+      }
+      i += 1;
+    }
+    if (!hasDestination || parenDepth !== 0) {
+      return -1;
+    }
+  }
+
+  const wsStart = i;
+  while (i < len && (segment[i] === " " || segment[i] === "\t")) {
+    i += 1;
+  }
+  if (i < len && segment[i] === ")") {
+    return i;
+  }
+  if (i === wsStart || i >= len) {
+    return -1;
+  }
+
+  const openQuote = segment[i]!;
+  const closeQuote = openQuote === '"' ? '"' : openQuote === "'" ? "'" : openQuote === "(" ? ")" : null;
+  if (!closeQuote) {
+    return -1;
+  }
+  i += 1;
+  let closedTitle = false;
+  while (i < len) {
+    const ch = segment[i]!;
+    if (ch === "\r" || ch === "\n") {
+      return -1;
+    }
+    if (ch === "\\" && i + 1 < len) {
+      i += 2;
+      continue;
+    }
+    if (openQuote === "(" && ch === "(") {
+      return -1;
+    }
+    if (ch === closeQuote) {
+      closedTitle = true;
+      i += 1;
+      break;
+    }
+    i += 1;
+  }
+  if (!closedTitle) {
+    return -1;
+  }
+  while (i < len && (segment[i] === " " || segment[i] === "\t")) {
+    i += 1;
+  }
+  return i < len && segment[i] === ")" ? i : -1;
+}
+
+function findBalancedLinkCloseParen(segment: string, openParenIndex: number): number {
+  const strictClose = findStrictMarkdownLinkCloseParen(segment, openParenIndex);
+  if (strictClose !== -1) {
+    return strictClose;
+  }
+  // Fallback for unescaped spaces in bare destinations (while keeping balanced parentheses on the same line).
+  let parenDepth = 0;
+  for (let i = openParenIndex + 1; i < segment.length; i += 1) {
+    const ch = segment[i]!;
+    if (ch === "\r" || ch === "\n") {
+      return -1;
+    }
+    if (ch === "\\" && i + 1 < segment.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth += 1;
+      continue;
+    }
+    if (ch === ")") {
+      if (parenDepth === 0) {
+        return i > openParenIndex + 1 ? i : -1;
+      }
+      parenDepth -= 1;
+    }
+  }
+  return -1;
+}
+
+function rewriteMarkdownLinksInSegment(
+  segment: string,
+  replacer: (fullMatch: string, isImage: boolean, label: string, rawTarget: string) => string
+): string {
+  let result = "";
+  let i = 0;
+  const len = segment.length;
+  while (i < len) {
+    const ch = segment[i]!;
+    if (ch === "\\" && i + 1 < len) {
+      result += segment.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    const isImage = ch === "!" && i + 1 < len && segment[i + 1] === "[";
+    if (ch !== "[" && !isImage) {
+      result += ch;
+      i += 1;
+      continue;
+    }
+    const bracketStart = isImage ? i + 1 : i;
+    if (bracketStart + 1 < len && segment[bracketStart + 1] === "[") {
+      result += segment.slice(i, bracketStart + 2);
+      i = bracketStart + 2;
+      continue;
+    }
+    let labelEnd = -1;
+    for (let j = bracketStart + 1; j < len; j += 1) {
+      const c = segment[j]!;
+      if (c === "\r" || c === "\n" || c === "[") {
+        break;
+      }
+      if (c === "\\" && j + 1 < len) {
+        j += 1;
+        continue;
+      }
+      if (c === "]") {
+        labelEnd = j;
+        break;
+      }
+    }
+    if (labelEnd > bracketStart + 1 && labelEnd + 1 < len && segment[labelEnd + 1] === "(") {
+      const closeParen = findBalancedLinkCloseParen(segment, labelEnd + 1);
+      if (closeParen !== -1) {
+        const fullMatch = segment.slice(i, closeParen + 1);
+        const label = segment.slice(bracketStart + 1, labelEnd);
+        const rawTarget = segment.slice(labelEnd + 2, closeParen);
+        result += replacer(fullMatch, isImage, label, rawTarget);
+        i = closeParen + 1;
+        continue;
+      }
+    }
+    result += ch;
+    i += 1;
   }
   return result;
 }
@@ -282,24 +533,48 @@ function createProjectFileExistsChecker(projectRoot?: string): ((relPosixPath: s
       cache.set(relPosixPath, false);
       return false;
     }
-    const firstSegment = relPosixPath.split("/")[0]?.toLowerCase() ?? "";
+    const segments = relPosixPath.split("/");
+    if (segments.some((segment) => !segment || segment === "." || segment === "..")) {
+      cache.set(relPosixPath, false);
+      return false;
+    }
+    const firstSegment = segments[0]?.toLowerCase() ?? "";
     if (firstSegment === "_views" || firstSegment === ".obsidian") {
       cache.set(relPosixPath, false);
       return false;
     }
-    const absPath = path.resolve(resolvedRoot, ...relPosixPath.split("/"));
     try {
-      const stat = fs.lstatSync(absPath);
-      if (stat.isSymbolicLink() || !stat.isFile()) {
+      // Walk every intermediate segment and final file with lstatSync to block directory/file symlinks.
+      let cursor = resolvedRoot;
+      let finalStat: fs.Stats | null = null;
+      for (const segment of segments) {
+        cursor = path.join(cursor, segment);
+        const segStat = fs.lstatSync(cursor);
+        if (segStat.isSymbolicLink()) {
+          cache.set(relPosixPath, false);
+          return false;
+        }
+        finalStat = segStat;
+      }
+      if (!finalStat || !finalStat.isFile()) {
         cache.set(relPosixPath, false);
         return false;
       }
-      const realAbs = fs.realpathSync(absPath);
+      const realAbs = fs.realpathSync(cursor);
       const normAbs = process.platform === "win32" ? realAbs.toLowerCase() : realAbs;
       const rel = path.relative(normRoot, normAbs);
       const inside = Boolean(rel && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
-      cache.set(relPosixPath, inside);
-      return inside;
+      if (!inside) {
+        cache.set(relPosixPath, false);
+        return false;
+      }
+      const realFirstSegment = rel.split(path.sep)[0]?.toLowerCase() ?? "";
+      if (realFirstSegment === "_views" || realFirstSegment === ".obsidian") {
+        cache.set(relPosixPath, false);
+        return false;
+      }
+      cache.set(relPosixPath, true);
+      return true;
     } catch {
       cache.set(relPosixPath, false);
       return false;
@@ -330,7 +605,6 @@ function rewriteSourceMarkdownLinks(
   const sourcePathToVaultPath = new Map(sourceFiles.map((file) => [normalizeSourcePath(file.sourcePath), workflowVaultPath(file)]));
   const sourceDir = path.posix.dirname(normalizeSourcePath(sourceFile.sourcePath));
   const projectFileExists = createProjectFileExistsChecker(projectRoot);
-  const markdownLinkPattern = /(!?)\[([^\]\r\n]+)\]\(([^)\r\n]+)\)/g;
   const wikiLinkPattern = /(!?)\[\[([^\]\r\n]+)\]\]/g;
 
   const rewriteProjectedTarget = (target: string): string | undefined => {
@@ -374,36 +648,48 @@ function rewriteSourceMarkdownLinks(
     return undefined;
   };
 
-  const contentWithEntityLinks = rewriteEntityReferenceLinks(content, entityTargets);
-
   const transformSegment = (segment: string): string => {
-    const withMarkdownLinks = segment.replace(markdownLinkPattern, (match, imagePrefix: string, label: string, rawTarget: string) => {
-      if (imagePrefix) {
-        return match;
-      }
-      const rewrittenTarget = rewriteProjectedTarget(rawTarget);
+    const withWikiLinks = segment.replace(wikiLinkPattern, (match, embedPrefix: string, rawTarget: string) => {
+      const pipeIndex = rawTarget.indexOf("|");
+      const target = (pipeIndex === -1 ? rawTarget : rawTarget.slice(0, pipeIndex)).trim();
+      const alias = pipeIndex === -1 ? undefined : rawTarget.slice(pipeIndex + 1);
+      const rewrittenTarget = rewriteProjectedTarget(target);
       if (rewrittenTarget) {
-        return `[[${rewrittenTarget}|${label}]]`;
+        return `${embedPrefix}[[${rewrittenTarget}${alias ? `|${alias}` : ""}]]`;
       }
-      const existingUnprojected = resolveExistingUnprojectedProjectTarget(rawTarget);
+      const existingUnprojected = resolveExistingUnprojectedProjectTarget(target);
       if (existingUnprojected) {
-        return `${label}（项目内文件：${formatSafeInlineCode(existingUnprojected)}）`;
+        const cleanLabel = alias?.trim();
+        return cleanLabel
+          ? `${cleanLabel}（项目内文件：${formatSafeInlineCode(existingUnprojected)}）`
+          : `项目内文件：${formatSafeInlineCode(existingUnprojected)}`;
       }
       return match;
     });
 
-    return withMarkdownLinks.replace(wikiLinkPattern, (match, embedPrefix: string, rawTarget: string) => {
-      const [target, alias] = rawTarget.split("|", 2);
-      const rewrittenTarget = rewriteProjectedTarget(target?.trim() ?? "");
-      if (!rewrittenTarget) {
+    const withMarkdownLinks = rewriteMarkdownLinksInSegment(
+      withWikiLinks,
+      (match, isImage, label, rawTarget) => {
+        if (isImage) {
+          return match;
+        }
+        const rewrittenTarget = rewriteProjectedTarget(rawTarget);
+        if (rewrittenTarget) {
+          return `[[${rewrittenTarget}|${label}]]`;
+        }
+        const existingUnprojected = resolveExistingUnprojectedProjectTarget(rawTarget);
+        if (existingUnprojected) {
+          return `${label}（项目内文件：${formatSafeInlineCode(existingUnprojected)}）`;
+        }
         return match;
       }
-      return `${embedPrefix}[[${rewrittenTarget}${alias ? `|${alias}` : ""}]]`;
-    });
+    );
+
+    return rewriteEntityReferenceLinks(withMarkdownLinks, entityTargets);
   };
 
   let fence: { char: "`" | "~"; len: number } | null = null;
-  return contentWithEntityLinks
+  return content
     .split("\n")
     .map((line) => {
       const updated = updateCodeFenceState(line, fence);

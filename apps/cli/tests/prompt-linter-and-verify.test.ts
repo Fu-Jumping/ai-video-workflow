@@ -1103,4 +1103,52 @@ describe("Prompt Linter & Doctor Freshness", () => {
     const cleanRes = await lintProjectPrompts({ projectRoot: root, config: null, step: 5 });
     expect(cleanRes.warnings.filter((w) => w.code === "prompt-compass-word")).toEqual([]);
   });
+
+  it("P1-3/P1-4/P2-5 回归：精准拦截「院子西北面 / 朝西北面 / 街口南方向 / 往东方向走 / 从西方向走来 / 建筑北方向 / 东西方向延伸」，且饮食词与惯用语零误报", async () => {
+    const root = await makeTempProject("avw-compass-p1-p2-");
+    await writeMinimalProjectScaffold(root, {
+      imagePlatform: "none",
+      keyframeMode: "skip",
+      agentLayout: "new2"
+    });
+    await fs.ensureDir(path.join(root, "05_视频生成/镜头组-001"));
+
+    // 1. 必须 100% 检出的罗盘方位表达
+    const mustDetect = [
+      "院子西北面有窗",
+      "朝西北面走去",
+      "街口南方向",
+      "往东方向走",
+      "从西方向走来",
+      "建筑北方向",
+      "街道呈东西方向延伸",
+      "院墙沿南北方向排布",
+      "东西侧立面",
+      "南北墙面"
+    ];
+    for (const phrase of mustDetect) {
+      await fs.writeFile(
+        path.join(root, "05_视频生成/镜头组-001/镜头-001.md"),
+        validStep5FileContent({
+          copyPrompt: `镜头1：人物经过画面，${phrase}，镜头平稳跟拍；无配乐、无字幕。`
+        }),
+        "utf8"
+      );
+      const res = await lintProjectPrompts({ projectRoot: root, config: null, step: 5 });
+      const compassWarnings = res.warnings.filter((w) => w.code === "prompt-compass-word");
+      expect(compassWarnings.length, `expected compass warning for "${phrase}"`).toBeGreaterThan(0);
+    }
+
+    // 2. 必须零误报的饮食词、地域文化词与日常惯用语
+    await fs.writeFile(
+      path.join(root, "05_视频生成/镜头组-001/镜头-001.md"),
+      validStep5FileContent({
+        copyPrompt:
+          "镜头1：西北面馆里端上热气腾腾的西北面食，南方小镇与北方冬日的街道融合东方美学与西方古典木雕，店员伸手拿东西，老屋南北通透；无配乐、无字幕。"
+      }),
+      "utf8"
+    );
+    const cleanRes = await lintProjectPrompts({ projectRoot: root, config: null, step: 5 });
+    expect(cleanRes.warnings.filter((w) => w.code === "prompt-compass-word")).toEqual([]);
+  });
 });

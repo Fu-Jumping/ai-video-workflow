@@ -735,4 +735,48 @@ describe("阶段二：media ingest 外部素材收编", () => {
       : [];
     expect(propEntriesAfterSecond).toEqual([]);
   });
+
+  test("P2-3 回归：candidateVideos 分类来源统一为 explicit，--approve --enable 关键帧不越权标 selected:true/active_variants，且 镜头组-001 不误匹配镜头", async () => {
+    const { projectRoot } = await makeProject();
+    const extDir = await fs.mkdtemp(path.join(os.tmpdir(), "avw-batch-p2-3-"));
+    tempRoots.push(extDir);
+
+    await externalFile(extDir, "镜头-001_关键帧-01.png", "kf-001-approve-enable");
+    await externalFile(extDir, "镜头-001_实拍.mp4", "vid-001-explicit-source");
+    await externalFile(extDir, "镜头组-001_关键帧-01.png", "group-001-not-shot-kf");
+    await externalFile(extDir, "镜头组-001.mp4", "group-001-not-shot-vid");
+
+    const batchRes = await importBatchMediaFiles({
+      projectRoot,
+      sourceDir: extDir,
+      category: "auto",
+      approve: true,
+      enable: true
+    });
+
+    // 1. candidateVideos 与 candidateKeyframes 的 classificationSource 均统一为 "explicit"
+    const videoItem = batchRes.items.find((item) => item.category === "video");
+    const keyframeItem = batchRes.items.find((item) => item.category === "keyframe");
+    expect(videoItem?.classificationSource).toBe("explicit");
+    expect(keyframeItem?.classificationSource).toBe("explicit");
+
+    // 2. --approve --enable 命中关键帧时：reviewStatus 为 accepted，但绝不越权标 selected:true 或写 active_variants[]
+    const kfRec = await readMediaRecord(projectRoot, {
+      category: "keyframe",
+      objectId: "镜头-001",
+      purpose: "关键帧-01"
+    });
+    expect(kfRec?.candidates[0]?.reviewStatus).toBe("accepted");
+    expect(kfRec?.candidates[0]?.selected).toBe(false);
+    expect(kfRec?.currentSelection).toBeUndefined();
+    expect(kfRec?.active_variants).toBeUndefined();
+
+    // 3. 镜头组-001 防误匹配：镜头组-001.mp4 被跳过，镜头组-001_关键帧-01.png 不归类为 keyframe/shot-001
+    expect(batchRes.skipped).toContain("镜头组-001.mp4");
+    const groupImgItem = batchRes.items.find((item) => item.target === "镜头组-001_关键帧-01.png");
+    expect(groupImgItem).toBeDefined();
+    expect(groupImgItem?.category).not.toBe("keyframe");
+    expect(groupImgItem?.identity.objectId).not.toBe("镜头-001");
+    expect(groupImgItem?.identity.objectId).not.toBe("shot-001");
+  });
 });

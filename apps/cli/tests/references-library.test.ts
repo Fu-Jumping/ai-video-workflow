@@ -656,5 +656,27 @@ describe("references-library 统一收编、只读零写盘与 verify 豁免", (
       relativePath: "assets/library/docs/DOC-0001/raw/atmosphere-note.md"
     });
     expect(typeof parsedMeta.updatedAt).toBe("string");
+
+    // 仅更新标题且未传入 tags 时保留已有 tags
+    const titleOnly = await importProjectReference(projectRoot, {
+      source: extDoc,
+      title: "终稿氛围笔记"
+    });
+    expect(titleOnly.items[0]?.record.tags).toEqual(["雨夜", "光影"]);
+    const metaAfterTitleOnly = (await fs.readJson(metaAbs)) as Record<string, unknown>;
+    expect(metaAfterTitleOnly.title).toBe("终稿氛围笔记");
+    expect(metaAfterTitleOnly.tags).toEqual(["雨夜", "光影"]);
+
+    // P2-7 回归：显式传 tags: [] 清空标签时，同步删除 metadata.json 中残留的旧 tags 键（不留幽灵标签）
+    const cleared = await importProjectReference(projectRoot, {
+      source: extDoc,
+      tags: []
+    });
+    expect(cleared.deduplicatedCount).toBe(1);
+    expect(cleared.items[0]?.record.tags).toBeUndefined();
+    const metaAfterClear = (await fs.readJson(metaAbs)) as Record<string, unknown>;
+    expect("tags" in metaAfterClear).toBe(false);
+    expect(metaAfterClear.tags).toBeUndefined();
+    expect(metaAfterClear.title).toBe("终稿氛围笔记");
   });
 });

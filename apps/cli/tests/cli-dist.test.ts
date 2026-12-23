@@ -1000,4 +1000,66 @@ describe("built CLI", () => {
     expect(stdout).toContain("Sync complete");
     await expect(fs.readFile(path.join(projectRoot, "GEMINI.md"), "utf8")).resolves.toBe("# 我的自定义 Gemini 规则\n");
   }, CLI_TEST_TIMEOUT_MS);
+
+  test("P2-6 回归：bin/ai-video-workflow.mjs --help 正常退出 0（兼容 --preserve-symlinks-main），缺失 dist 时退出码为 1", async () => {
+    const cliRoot = path.resolve(__dirname, "..");
+    const realBinPath = path.join(cliRoot, "bin", "ai-video-workflow.mjs");
+    const distEntryPath = path.join(cliRoot, "dist", "index.js");
+
+    // 1. 缺失 dist/index.js 时必须以退出码 1 报错退出
+    const missingDistRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-bin-missing-dist-"));
+    tempRoots.push(missingDistRoot);
+    const isolatedBin = path.join(missingDistRoot, "bin", "ai-video-workflow.mjs");
+    await fs.ensureDir(path.dirname(isolatedBin));
+    await fs.copyFile(realBinPath, isolatedBin);
+
+    let missingExitCode: number | null | undefined;
+    let missingStderr = "";
+    try {
+      await run(process.execPath, [isolatedBin, "--help"], missingDistRoot);
+      throw new Error("Expected bin script to exit 1 when dist/index.js is missing");
+    } catch (error) {
+      const failed = error as { code?: number | null; stderr?: string };
+      missingExitCode = failed.code;
+      missingStderr = failed.stderr ?? "";
+    }
+    expect(missingExitCode).toBe(1);
+    expect(missingStderr).toContain("missing apps/cli/dist/index.js");
+
+    // 2. dist/index.js 存在时，bin/ai-video-workflow.mjs --help 正常退出 0
+    let targetBinToTest = realBinPath;
+    if (!(await fs.pathExists(distEntryPath))) {
+      await buildCli(cliRoot);
+      const smokePkgRoot = path.join(cliRoot, ".tmp-bin-smoke");
+      tempRoots.push(smokePkgRoot);
+      await fs.ensureDir(path.join(smokePkgRoot, "bin"));
+      await fs.ensureDir(path.join(smokePkgRoot, "dist"));
+      await fs.copyFile(realBinPath, path.join(smokePkgRoot, "bin", "ai-video-workflow.mjs"));
+      await fs.copy(path.join(cliRoot, "dist-cli-test"), path.join(smokePkgRoot, "dist"));
+      targetBinToTest = path.join(smokePkgRoot, "bin", "ai-video-workflow.mjs");
+    }
+
+    const helpRes = await run(process.execPath, [targetBinToTest, "--help"], cliRoot);
+    expect(helpRes.stdout).toContain("ai-video-workflow");
+    expect(helpRes.stdout).toContain("verify");
+
+    // 3. 当环境支持文件软链时，额外验证 --preserve-symlinks-main 经 realpathSync 正常解析
+    const symlinkDir = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-bin-symlink-"));
+    tempRoots.push(symlinkDir);
+    const symlinkBin = path.join(symlinkDir, "ai-video-workflow-link.mjs");
+    let symlinkCreated = false;
+    try {
+      await fs.symlink(targetBinToTest, symlinkBin, "file");
+      symlinkCreated = true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== "EPERM" && code !== "EACCES") {
+        throw error;
+      }
+    }
+    if (symlinkCreated) {
+      const symlinkHelp = await run(process.execPath, ["--preserve-symlinks-main", symlinkBin, "--help"], symlinkDir);
+      expect(symlinkHelp.stdout).toContain("ai-video-workflow");
+    }
+  }, CLI_TEST_TIMEOUT_MS);
 });

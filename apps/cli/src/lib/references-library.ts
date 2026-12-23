@@ -666,9 +666,17 @@ function mergeMetadataIntoRecord(
     next.sourceUrl = meta.sourceUrl;
     changed = true;
   }
-  if (meta.tags !== undefined && !tagsEqual(meta.tags, existing.tags)) {
-    next.tags = meta.tags;
-    changed = true;
+  if (meta.tags !== undefined) {
+    const normalizedNext = meta.tags.length > 0 ? meta.tags : undefined;
+    const normalizedExisting = existing.tags && existing.tags.length > 0 ? existing.tags : undefined;
+    if (!tagsEqual(normalizedNext, normalizedExisting)) {
+      if (normalizedNext) {
+        next.tags = normalizedNext;
+      } else {
+        delete next.tags;
+      }
+      changed = true;
+    }
   }
   if (meta.batchNote !== undefined && meta.batchNote !== existing.batchNote) {
     next.batchNote = meta.batchNote;
@@ -766,6 +774,8 @@ async function syncDocMetadataJsonIfPresent(
   }
   if (record.tags && record.tags.length > 0) {
     nextMeta.tags = record.tags;
+  } else {
+    delete nextMeta.tags;
   }
   if (record.batchNote) {
     nextMeta.batchNote = record.batchNote;
@@ -851,6 +861,7 @@ export async function importProjectReference(
   const allowedKinds = new Set<SharedReferenceKind>(
     options.allowedKinds && options.allowedKinds.length > 0 ? options.allowedKinds : ["image", "video", "document"]
   );
+  const normalizedTags = normalizeReferenceTags(options.tags);
   const meta: SharedReferenceMetadataFields = {
     title: normalizeOptionalText(options.title, 200),
     sourceNote: normalizeOptionalText(options.sourceNote, 2000),
@@ -858,7 +869,7 @@ export async function importProjectReference(
     sourceModel: normalizeOptionalText(options.sourceModel, 120),
     sourcePrompt: normalizeOptionalText(options.sourcePrompt, 4000),
     sourceUrl: normalizeSafeReferenceUrl(options.sourceUrl),
-    tags: normalizeReferenceTags(options.tags),
+    tags: options.tags !== undefined ? (normalizedTags ?? []) : undefined,
     batchNote: normalizeOptionalText(options.batchNote, 500)
   };
 
@@ -1079,7 +1090,7 @@ export async function importProjectReference(
               ...(meta.sourceModel ? { sourceModel: meta.sourceModel } : {}),
               ...(meta.sourcePrompt ? { sourcePrompt: meta.sourcePrompt } : {}),
               ...(meta.sourceUrl ? { sourceUrl: meta.sourceUrl } : {}),
-              ...(meta.tags ? { tags: meta.tags } : {}),
+              ...(meta.tags && meta.tags.length > 0 ? { tags: meta.tags } : {}),
               ...(meta.batchNote ? { batchNote: meta.batchNote } : {}),
               crops: [],
               usages: [],
@@ -1116,7 +1127,7 @@ export async function importProjectReference(
           ...(meta.title ? { title: meta.title } : {}),
           ...(meta.sourceNote ? { note: meta.sourceNote } : {}),
           ...(meta.sourceUrl ? { url: meta.sourceUrl } : {}),
-          ...(meta.tags ? { tags: meta.tags } : {})
+          ...(meta.tags && meta.tags.length > 0 ? { tags: meta.tags } : {})
         });
         const sha256 = researchRes.sha256 ?? (await computeFileSha256(candidate.resolvedPath));
         const rawRel = (researchRes.rawRelativePath ?? researchRes.source).replaceAll("\\", "/");
@@ -1171,7 +1182,7 @@ export async function importProjectReference(
             ...(meta.sourceModel ? { sourceModel: meta.sourceModel } : {}),
             ...(meta.sourcePrompt ? { sourcePrompt: meta.sourcePrompt } : {}),
             ...(meta.sourceUrl ? { sourceUrl: meta.sourceUrl } : {}),
-            ...(meta.tags ? { tags: meta.tags } : {}),
+            ...(meta.tags && meta.tags.length > 0 ? { tags: meta.tags } : {}),
             ...(meta.batchNote ? { batchNote: meta.batchNote } : {}),
             crops: [],
             usages: [],
@@ -1257,7 +1268,7 @@ export async function importProjectReference(
               ...(meta.sourceModel ? { sourceModel: meta.sourceModel } : {}),
               ...(meta.sourcePrompt ? { sourcePrompt: meta.sourcePrompt } : {}),
               ...(meta.sourceUrl ? { sourceUrl: meta.sourceUrl } : {}),
-              ...(meta.tags ? { tags: meta.tags } : {}),
+              ...(meta.tags && meta.tags.length > 0 ? { tags: meta.tags } : {}),
               ...(meta.batchNote ? { batchNote: meta.batchNote } : {}),
               crops: [],
               usages: [],
@@ -1305,7 +1316,7 @@ export async function importProjectReference(
         ...(meta.sourceModel ? { sourceModel: meta.sourceModel } : {}),
         ...(meta.sourcePrompt ? { sourcePrompt: meta.sourcePrompt } : {}),
         ...(meta.sourceUrl ? { sourceUrl: meta.sourceUrl } : {}),
-        ...(meta.tags ? { tags: meta.tags } : {}),
+        ...(meta.tags && meta.tags.length > 0 ? { tags: meta.tags } : {}),
         ...(meta.batchNote ? { batchNote: meta.batchNote } : {}),
         createdAt: now,
         sourcePathPolicy: "local absolute input path excluded; relativePath points to project-relative raw archive path"
@@ -1353,7 +1364,7 @@ export async function importProjectReference(
             ...(meta.sourceModel ? { sourceModel: meta.sourceModel } : {}),
             ...(meta.sourcePrompt ? { sourcePrompt: meta.sourcePrompt } : {}),
             ...(meta.sourceUrl ? { sourceUrl: meta.sourceUrl } : {}),
-            ...(meta.tags ? { tags: meta.tags } : {}),
+            ...(meta.tags && meta.tags.length > 0 ? { tags: meta.tags } : {}),
             ...(meta.batchNote ? { batchNote: meta.batchNote } : {}),
             crops: [],
             usages: [],

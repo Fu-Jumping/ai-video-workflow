@@ -194,9 +194,10 @@ const ideSharedRuntimeEntryPaths: Record<Ide, string[]> = {
 };
 
 function normalizeIssuePath(issue: VerificationIssue): VerificationIssue {
-  return issue.path !== undefined
-    ? { ...issue, path: normalizeProjectRelPath(issue.path) }
-    : issue;
+  if (issue.path === undefined || path.isAbsolute(issue.path)) {
+    return issue;
+  }
+  return { ...issue, path: normalizeProjectRelPath(issue.path) };
 }
 
 function pushIssue(issues: VerificationIssue[], issue: VerificationIssue): void {

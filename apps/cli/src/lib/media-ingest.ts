@@ -1679,7 +1679,7 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
         identity,
         category: "video",
         subtag: "",
-        classificationSource: "keyword",
+        classificationSource: "explicit",
         needsReview: false
       });
     }

@@ -1138,7 +1138,10 @@ describe("D64 directory contract", () => {
       )
       .replace(
         "- **画面与动作**：林青在早市摊前推开木门。",
-        "- **人物与位置**：[@林青](ref:chr-000000000000000000000001) 站在木门前，手持 [@青瓷茶壶](ref:prop-000000000000000000000003)。"
+        [
+          "- **人物与位置**：[@林青](ref:chr-000000000000000000000001) 站在木门前，手持 [@青瓷茶壶](ref:prop-000000000000000000000003)。",
+          "- **画面与动作**：[@林青](ref:chr-000000000000000000000001) 在 [@早市](ref:scn-000000000000000000000002) 摊前推开木门。"
+        ].join("\n")
       );
     await fs.writeFile(segPath, segUpdated, "utf8");
 
@@ -1164,5 +1167,133 @@ describe("D64 directory contract", () => {
     expect(step4Sheet).not.toContain("(ref:");
     expect(step4Sheet).toContain("- **机位关系**：中景，@早市 入口固定机位。");
     expect(step4Sheet).toContain("- **主体状态**：@林青 站在木门前，手持 @青瓷茶壶。");
+
+    // P2-8 回归：Step 3 01_分镜总表.md 的景别与拍法、本段摘要同样剥离 (ref:...)
+    const storyboardOverview = await fs.readFile(
+      path.join(projectRoot, "03_分镜与镜头", "01_分镜总表.md"),
+      "utf8"
+    );
+    expect(storyboardOverview).not.toContain("(ref:");
+    expect(storyboardOverview).toContain("中景，@早市 入口固定机位。");
+    expect(storyboardOverview).toContain("@林青 在 @早市 摊前推开木门。");
+  });
+
+  test("P1-6 回归：02_世界设定总表保留状态/角度参考图与多态参考映射子项（含无分隔符别名），同时继续拦截跨实体串标", async () => {
+    const projectRoot = await seedD64Project({ name: "p1-6-setting-overview-variants" });
+
+    // 1. 角色 00_林青.md：多装束参考映射子项 + ## 状态：雨夜（含括号说明的 状态参考图 与跨实体 关键道具）
+    const rolePath = path.join(projectRoot, "02_世界设定", "角色", "林青", "00_林青.md");
+    await fs.writeFile(
+      rolePath,
+      [
+        "# 林青",
+        "",
+        "- ID：chr-000000000000000000000001",
+        "- 主角色：是",
+        "- 三视图引用：@林青三视图",
+        "- 多装束参考映射（一图一标记，图片直接放在本对象目录内，不建 `_媒体/`）：",
+        "  - `` `@林青三视图` `` → 林青_三视图_v001_c01.png",
+        "  - `` `@林青雨夜三视图` `` → 预留槽位：待出图",
+        "- 关键道具：携带 @青瓷茶壶道具图，常在 @早市场景图 出现。",
+        "",
+        "## 状态：雨夜披衣",
+        "",
+        "- ID：sta-000000000000000000000011",
+        "- 关键道具：@青瓷茶壶道具图",
+        "- 状态参考图（直接存放在主角色目录内）：`` `@老陈_雨衣三视图` `` → 预留槽位：待出图",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    // 2. 场景 00_早市.md：多机位 / 多状态参考映射子项 + ## 角度：二楼俯拍（含括号说明的 角度参考图）
+    const scenePath = path.join(projectRoot, "02_世界设定", "场景", "早市", "00_早市.md");
+    await fs.writeFile(
+      scenePath,
+      [
+        "# 早市",
+        "",
+        "- ID：scn-000000000000000000000002",
+        "- 需要场景图：是",
+        "- 场景图引用：@早市场景图",
+        "- 多机位 / 多状态参考映射（一图一标记，图片直接放在本对象目录内，不建 `_媒体/`）：",
+        "  - `` `@早市场景图` `` → 早市_场景图_v001_c01.png",
+        "  - `` `@早市雨夜场景图` `` → 预留槽位：待出图",
+        "- 关联角色：常驻 @林青三视图 与 @青瓷茶壶道具图。",
+        "",
+        "## 角度：二楼俯拍",
+        "",
+        "- ID：ang-000000000000000000000012",
+        "- 角度参考图（直接存放在主场景目录内）：`` `@二楼俯拍场景图` `` → 预留槽位：待出图",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    // 3. 道具 00_青瓷茶壶.md：多态参考映射子项 + ## 状态：裂纹态
+    const propPath = path.join(projectRoot, "02_世界设定", "道具", "青瓷茶壶", "00_青瓷茶壶.md");
+    await fs.writeFile(
+      propPath,
+      [
+        "# 青瓷茶壶",
+        "",
+        "- ID：prop-000000000000000000000003",
+        "- 需要道具图：是",
+        "- 道具图引用：@青瓷茶壶道具图",
+        "- 多态参考映射（一图一标记，图片直接放在本对象目录内，不建 `_媒体/`）：",
+        "  - `` `@青瓷茶壶道具图` `` → 青瓷茶壶_道具图_v001_c01.png",
+        "  - `` `@裂纹青瓷壶道具图` `` → 预留槽位：待出图",
+        "- 所属角色：@林青三视图",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    // 4. 风格 00_胶片冷调.md：参考图映射子项
+    const stylePath = path.join(projectRoot, "02_世界设定", "风格", "胶片冷调", "00_胶片冷调.md");
+    await fs.outputFile(
+      stylePath,
+      [
+        "# 胶片冷调",
+        "",
+        "- ID：sty-000000000000000000000004",
+        "- 风格图引用：@胶片冷调风格图",
+        "- 参考图映射（按需填写，图片直接放在本对象目录内，不建 `_媒体/`）：",
+        "  - `` `@胶片冷调风格图` `` → 预留槽位：待出图",
+        "  - `` `@雨夜青瓦风格图` `` → 预留槽位：待出图",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    const assembled = await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    expect(assembled.ok).toBe(true);
+
+    const overview = await fs.readFile(path.join(projectRoot, "02_世界设定", "00_设定总表.md"), "utf8");
+    const lines = overview.split(/\r?\n/u);
+    const linQingRow = lines.find((line) => line.startsWith("| 林青 |")) ?? "";
+    const sceneRow = lines.find((line) => line.startsWith("| 早市 |")) ?? "";
+    const propRow = lines.find((line) => line.startsWith("| 青瓷茶壶 |")) ?? "";
+    const styleRow = lines.find((line) => line.startsWith("| 胶片冷调 |")) ?? "";
+
+    // 合法别名/无分隔符 sta-/ang- 标记完整保留，跨实体串标继续拦截
+    expect(linQingRow).toContain("@林青三视图");
+    expect(linQingRow).toContain("@林青雨夜三视图");
+    expect(linQingRow).toContain("@老陈_雨衣三视图");
+    expect(linQingRow).not.toContain("@青瓷茶壶道具图");
+    expect(linQingRow).not.toContain("@早市场景图");
+
+    expect(sceneRow).toContain("@早市场景图");
+    expect(sceneRow).toContain("@早市雨夜场景图");
+    expect(sceneRow).toContain("@二楼俯拍场景图");
+    expect(sceneRow).not.toContain("@林青三视图");
+    expect(sceneRow).not.toContain("@青瓷茶壶道具图");
+
+    expect(propRow).toContain("@青瓷茶壶道具图");
+    expect(propRow).toContain("@裂纹青瓷壶道具图");
+    expect(propRow).not.toContain("@林青三视图");
+
+    expect(styleRow).toContain("@胶片冷调风格图");
+    expect(styleRow).toContain("@雨夜青瓦风格图");
   });
 });

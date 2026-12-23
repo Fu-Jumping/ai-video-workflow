@@ -73,7 +73,8 @@ const DEFAULT_COMPASS_WHITELIST = [
   "东北普通话",
   "东北方言",
   "西北风",
-  "西北面",
+  "西北面食",
+  "西北面馆",
   "西北口音",
   "西北方言",
   "东南亚",
@@ -98,6 +99,7 @@ const DEFAULT_COMPASS_WHITELIST = [
 ];
 
 const GUARDED_CARDINAL_DIRECTION_WHITELIST = new Set(["南方", "北方", "东方", "西方"]);
+const GUARDED_AXIS_PAIR_WHITELIST = new Set(["东西", "南北"]);
 
 const COMPASS_WORD_PATTERN =
   /(?:朝|向|偏)(?:东南|西南|东北|西北)(?:侧|方向|方|部|墙|面|端|角|头|门|窗|路|岸|边|屋|炕|院)?|(?:东南|西南|东北|西北)(?:侧|方向|方|部|墙|面|端|角|头|门|窗|路|岸|边|屋|炕|院)|(?:朝|向|偏)[东南西北](?:侧|方向|方|部|墙|面|端|角|头|门|窗|路|岸|边|屋|炕|院)?|[东南西北](?:侧|方向|方|部|墙|面|端|角|头|门|窗|路|岸|边|屋|炕|院)/gu;
@@ -277,9 +279,13 @@ function stripCompassWhitelistAndTokens(text: string, customWhitelist: string[])
   }
   const branches = whitelist.map((item) => {
     const escaped = escapeRegExp(item);
-    // Built-in regional terms like 南方/北方/东方/西方 must not swallow compound compass phrases such as 东南方向/西北方/朝东方.
+    // Built-in regional terms like 南方/北方/东方/西方 must not swallow compound compass phrases such as 东南方向/西北方/朝东方/南方向.
     if (!customSet.has(item) && GUARDED_CARDINAL_DIRECTION_WHITELIST.has(item)) {
-      return `(?<![东西朝向偏])${escaped}`;
+      return `(?<![东西朝向偏])${escaped}(?!向)`;
+    }
+    // Built-in idioms like 东西/南北 must not swallow explicit orientation phrases such as 东西方向/东西侧/南北墙.
+    if (!customSet.has(item) && GUARDED_AXIS_PAIR_WHITELIST.has(item)) {
+      return `${escaped}(?!方向|向|侧|墙)`;
     }
     return escaped;
   });

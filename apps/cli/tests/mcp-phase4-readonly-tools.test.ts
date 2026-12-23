@@ -1199,6 +1199,13 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
       const firstModified = fullData.pendingBatches[0]!.files.find((f) => f.fieldDiffCount > 0)!;
       expect(firstModified.fieldDiffs.length).toBe(firstModified.fieldDiffCount);
       expect(firstModified.fieldDiffs[0]).toHaveProperty("after");
+
+      // P2-4 回归：Zod Schema 描述如实写明默认 false 的 checks 精简与 fieldDiffs 截断行为
+      const listed = await client.listTools();
+      const reviewTool = listed.tools.find((t) => t.name === "get_review_queue_status");
+      const props = (reviewTool?.inputSchema as { properties?: Record<string, { description?: string }> } | undefined)?.properties;
+      expect(props?.includeChecks?.description).toContain("detailsIncluded: false");
+      expect(props?.includeDiffs?.description).toContain("truncatedFieldDiffCount");
     } finally {
       await close();
     }

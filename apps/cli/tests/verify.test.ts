@@ -1910,5 +1910,18 @@ test("accepts a custom pack name in project.config.yaml", async () => {
         expect.objectContaining({ code: "absolute-path-link", path: "01_概念策划/故事内核.md" })
       ])
     );
+
+    // P2-9 回归：传入不存在的绝对路径 projectRoot 时，绝对路径 issue.path 保持原样不被错误改写
+    const missingAbsRoot = path.join(root, "does-not-exist-project");
+    const missingRes = await verifyProject({ projectRoot: missingAbsRoot, ide: "codex", pack: "official-ai-video" });
+    expect(missingRes.ok).toBe(false);
+    expect(missingRes.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "missing-project-root",
+          path: missingAbsRoot
+        })
+      ])
+    );
   });
 });

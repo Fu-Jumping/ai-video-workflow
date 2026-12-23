@@ -407,11 +407,15 @@ const getReviewQueueStatusInputSchema = {
   includeChecks: z
     .boolean()
     .optional()
-    .describe("When true, run verify/lint/freshness checks for unpushed changes (default false)."),
+    .describe(
+      "Default false: skips live verify/lint/freshness checks for unpushed changes and compacts batch checks to count summaries only (detailsIncluded: false). Set true to run live checks on unpushed changes and return full check detail arrays on all batches."
+    ),
   includeDiffs: z
     .boolean()
     .optional()
-    .describe("When true, include sanitized before/after field diff text; default false returns compact field summaries."),
+    .describe(
+      "Default false: omits baselineSha256/currentSha256 and before/after text, returning compact field diff summaries truncated by batch status and file count (pending/unpushed keep up to 5/2/1/0 entries per file for <=5/<=15/<=20/>20 files; resolved keep 0) with truncatedFieldDiffCount. Set true to include hashes and full sanitized before/after field diffs without truncation."
+    ),
   resolvedLimit: z
     .number()
     .int()
