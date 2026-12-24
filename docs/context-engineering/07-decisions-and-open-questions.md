@@ -46,7 +46,9 @@
 
 建立"新手保障与对话引导"板块（完整设计见 [09-conversation-guidance.md](./09-conversation-guidance.md)），用户确认四项决策：**(1) 口径尽量统一**——话术规范唯一权威在 09 文档，两侧载体（根 AGENTS.md/CLAUDE.md、CLI 生成的创作项目 AGENTS.md）只摘录执行，`> **【当前】** …` / `> **【下一步】** …` 块引用两行格式逐字一致并由 `sync.test.ts` 断言钉住；**(2) 分层载体**——根 AGENTS.md 遵循 D4 只放几行行为指令，完整设计下沉 09 文档；**(3) 先写规则后补测**——行为层 E2E 验证后置，登记为 Q16；**(4) 每轮引导**——不止首触，每个实质性回复末尾附状态脚注，格式与停用条件见 09 §2。同日两次增补：脚注由单行改为**块引用两行**（用户可读性反馈：长句挤一行不便观看，每行只说一件事）；新增**偏离与非标准路线**对话口径（校验失败分类处置、偏离状态入脚注、A10 路由），详见 09 §5。
 
-### D11 提交信息语言回归简体中文 `[通用规则]` 2026-09-03
+### D11 提交信息语言回归简体中文 `[历史规则；已于 2026-12-24 被 D68 替代]` 2026-09-03
+
+> **已替代**：自 2026-12-24 起本决策被 [D68](#d68-提交信息全面改为全英文-通用规则-2026-12-24) 替代，新提交与 PR 标题一律使用全英文 Conventional Commits；2026-12-24 之前的历史提交不追溯改写。
 
 用户裁定：git 提交信息的标题与正文一律使用**简体中文**，不再沿用 2026-08-19 后形成的英文惯例；历史提交不追溯改写。执行口径：保留 conventional 类型前缀（`feat:` / `fix:` / `docs:` / `chore:` 等，可带 scope）、代码标识符、文件路径与追踪编号（Q/H/D/F）原样，如 `fix(libtv): 为项目删除增加二次确认 (Q10)`。载体：`CONTRIBUTING.md` Rules 节与根 `AGENTS.md` 全局规则各一行；本决策登记后生效，此后新提交按此执行。
 
@@ -1004,6 +1006,10 @@
   - **Electron Preload 9 键零新增**：维持 `D65` 既有 9 键暴露面，不新增任何 IPC 通道或渲染层外呼能力。
   - **MCP 边界与安全铁律**：Prompt 严格保持 6 条不变；除 `review_push` 外全部 12 项工具均为 `readOnly: true` 且严格零写盘（含读取损坏的 `.avw/references.json`、`.avw/dreamina-bindings.json` 或审阅基线时绝不生成 `.bak` 备份、绝不新建 `.avw/`）；启动零扫盘（D1）、坏配置容错（D4）、全量输出执行路径脱敏与外链敏感查询参数剥离（D5）。
   - **即梦零凭据禁存与零额度红线（延续 D61）**：`.avw/dreamina-bindings.json` 与全部 CLI/MCP 接口严禁保存或透传 OAuth 凭据、token、cookie、signed URL 或 `creditToken`；`dreamina` 本地命令与 MCP 查询严格纯本地离线零联网、零生成额度消耗。
+
+### D68 提交信息全面改为全英文 `[通用规则]` 2026-12-24
+
+用户裁定：面向全球开源协作，自 2026-12-24 起，本仓库所有新的 Git 提交信息（标题与正文）以及 Pull Request 标题一律使用**全英文** Conventional Commits（禁止出现中文或其他非英文 CJK 字符），保留代码标识符、文件路径与追踪编号（`Q/H/D/F`），如 `fix(cli): handle empty duration fields in storyboard parser`；2026-12-24 之前的历史提交不追溯改写。载体：根 `AGENTS.md`、`CONTRIBUTING.md`、`CONTRIBUTING.zh-CN.md`、`.github/PULL_REQUEST_TEMPLATE.md`、`.github/skills/contrib-create-pr/SKILL.md`，并由 `.github/workflows/pr-title.yml` 在 PR 阶段自动强制校验 PR 标题与 PR 内全部提交信息。
 
 ## 3. 缺口登记规则 `[通用规则]`
 

@@ -40,5 +40,5 @@ Paste concise verification output here (no secrets or local personal paths).
 - [ ] **Workflow & frame contracts**: Step 3 and Step 4 remain frame-aligned, Step 4/5 file contracts stay intact, and official pack edits keep dual-layer skills and `packs/official-ai-video/workflow/indexes/template-index.md` synchronized.
 - [ ] **Zero unapproved credit spend**: No tests, scripts, or CI steps invoke live AI model, image, video, LibTV, or Dreamina generation endpoints.
 - [ ] **Visual asset registration**: Any newly tracked image/SVG/font asset is registered in `REGISTERED_ASSETS` inside `scripts/audit-public-release.mjs` (and noted in `THIRD-PARTY-NOTICES.md` if third-party).
-- [ ] **Coding guardrails**: No `RegExp.prototype.exec` calls added in new JS/TS/MJS code; commit messages follow Simplified Chinese Conventional Commits (see `CONTRIBUTING.zh-CN.md` / `CONTRIBUTING.md`).
+- [ ] **Coding guardrails**: No `RegExp.prototype.exec` calls added in new JS/TS/MJS code; PR title and all commit messages (subject & body) are English-only Conventional Commits (see `CONTRIBUTING.md` / `CONTRIBUTING.zh-CN.md`).
 - [ ] **Packaging & CI contracts preserved**: Existing checks in `.github/workflows/ci.yml` and license files under `apps/desktop/resources/LICENSES/` remain intact and passing `apps/desktop/tests/b4-packaging-and-settings.test.ts`.

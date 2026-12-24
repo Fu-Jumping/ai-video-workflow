@@ -64,10 +64,11 @@ Run the commands matching your change scope before opening a pull request. Comma
 
 ## 4. Coding, Documentation & Governance Standards
 
-### Commit Messages (Simplified Chinese Conventional Commits)
+### Commit Messages (English-Only Conventional Commits)
 
-- Write commit subjects and bodies in **Simplified Chinese**, keeping English Conventional Commit prefixes (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, `ci:`), code identifiers, file paths, and tracking codes (`Q/H/D/F`) intact.
-- Example: `fix(cli): 修复分镜时长汇总时的空字段边界判断`
+- Starting **2026-12-24**, **all new commit messages (both subject and body) and Pull Request titles MUST be written in English only** (no CJK characters), using Conventional Commit prefixes (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, `ci:`, `build:`, `perf:`, `style:`, `revert:`). Historical commits prior to 2026-12-24 are not rewritten.
+- Example: `fix(cli): handle empty duration fields when summarizing storyboards`
+- This policy is automatically enforced on Pull Requests by `.github/workflows/pr-title.yml`.
 
 ### Engineering & Safety Guardrails
 

@@ -7,23 +7,91 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   pr-title:
     runs-on: ubuntu-latest
     steps:
-      - name: PR title Conventional Commit / Revert check
+      - name: Enforce English-only Conventional Commits (PR title & PR commits)
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           node -e '
-            const title = (process.env.PR_TITLE || "").trim();
             const conventional = /^(feat|fix|docs|refactor|test|chore|ci|build|perf|style|revert)(\([A-Za-z0-9._/-]+(?:,\s*[A-Za-z0-9._/-]+)*\))?!?:\s+\S/;
             const githubRevert = /^Revert ".+"$/;
+            const mergeCommit = /^Merge (branch|pull request|remote-tracking branch) /;
+            const cjkPattern = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+
+            const errors = [];
+
+            const title = (process.env.PR_TITLE || "").trim();
             if (!conventional.test(title) && !githubRevert.test(title)) {
-              console.error("Invalid PR title:", title);
-              console.error("Expected Conventional Commits prefix (e.g. feat(cli): 新增xxx or chore(deps): ...) or GitHub Revert (Revert \"...\").");
-              process.exit(1);
+              errors.push(`PR title must follow Conventional Commits (e.g. "feat(cli): add ...") or GitHub Revert ("Revert \\"...\\""): ${title}`);
             }
-            console.log("PR title check passed:", title);
+            if (!githubRevert.test(title) && cjkPattern.test(title)) {
+              errors.push(`PR title must be written in English only (no CJK characters): ${title}`);
+            }
+
+            async function verifyPrCommits() {
+              const repo = process.env.REPOSITORY;
+              const prNumber = process.env.PR_NUMBER;
+              const token = process.env.GITHUB_TOKEN;
+              if (!repo || !prNumber || !token) return;
+
+              let page = 1;
+              let checked = 0;
+              while (true) {
+                const url = `https://api.github.com/repos/${repo}/pulls/${prNumber}/commits?per_page=100&page=${page}`;
+                const res = await fetch(url, {
+                  headers: {
+                    Accept: "application/vnd.github+json",
+                    Authorization: `Bearer ${token}`,
+                    "User-Agent": "ai-video-workflow-pr-title-check",
+                  },
+                });
+                if (!res.ok) {
+                  throw new Error(`Failed to fetch PR commits (HTTP ${res.status})`);
+                }
+                const commits = await res.json();
+                if (!Array.isArray(commits) || commits.length === 0) break;
+
+                for (const item of commits) {
+                  checked += 1;
+                  const sha = String(item.sha || "").slice(0, 7);
+                  const fullMessage = String(item.commit?.message || "").trim();
+                  const subject = (fullMessage.split(/\r?\n/)[0] || "").trim();
+
+                  if (mergeCommit.test(subject) || githubRevert.test(subject)) {
+                    continue;
+                  }
+                  if (!conventional.test(subject)) {
+                    errors.push(`Commit ${sha} subject must follow Conventional Commits: ${subject}`);
+                  }
+                  if (cjkPattern.test(fullMessage)) {
+                    errors.push(`Commit ${sha} message (subject and body) must be written in English only: ${subject}`);
+                  }
+                }
+
+                if (commits.length < 100) break;
+                page += 1;
+              }
+              console.log(`Checked PR title and ${checked} PR commit(s).`);
+            }
+
+            verifyPrCommits()
+              .then(() => {
+                if (errors.length > 0) {
+                  for (const err of errors) console.error("ERROR:", err);
+                  process.exit(1);
+                }
+                console.log("PR title and commit language check passed:", title);
+              })
+              .catch((err) => {
+                console.error("ERROR:", err instanceof Error ? err.message : String(err));
+                process.exit(1);
+              });
           '

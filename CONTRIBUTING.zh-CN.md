@@ -64,10 +64,11 @@ pnpm --filter ./apps/cli build
 
 ## 4. 代码、文档与合规规范
 
-### 提交信息规范（简体中文 Conventional Commits）
+### 提交信息规范（全英文 Conventional Commits）
 
-- 提交标题与正文统一使用**简体中文**，保留英文 Conventional Commits 类型前缀（`feat:`、`fix:`、`docs:`、`refactor:`、`test:`、`chore:`、`ci:`）、代码标识符、文件路径以及 `Q/H/D/F` 编号。
-- 示例：`fix(cli): 修复分镜时长汇总时的空字段边界判断`
+- 自 **2026-12-24** 起，本仓库**所有新的 Git 提交信息（标题与正文）以及 Pull Request 标题必须全部使用英文书写**（不得包含中文或其他 CJK 字符），统一遵循 Conventional Commits 前缀规范（`feat:`、`fix:`、`docs:`、`refactor:`、`test:`、`chore:`、`ci:`、`build:`、`perf:`、`style:`、`revert:`）；2026-12-24 之前的历史提交不追溯改写。
+- 示例：`fix(cli): handle empty duration fields when summarizing storyboards`
+- Pull Request 阶段会由 `.github/workflows/pr-title.yml` 自动检查 PR 标题与 PR 内全部提交信息。
 
 ### 工程与安全红线
 

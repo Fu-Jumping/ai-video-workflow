@@ -21,7 +21,7 @@ This directory provides reusable **Agent Skills** for external AI coding assista
 
 | Skill | Path | When to Use / 适用场景 |
 | --- | --- | --- |
-| **`contrib-create-pr`** | `.github/skills/contrib-create-pr/SKILL.md` | Preparing a Pull Request: branch hygiene, Simplified Chinese Conventional Commits, local gates, and filling `.github/PULL_REQUEST_TEMPLATE.md` (never auto-commits/pushes). |
+| **`contrib-create-pr`** | `.github/skills/contrib-create-pr/SKILL.md` | Preparing a Pull Request: branch hygiene, English-only Conventional Commits, local gates, and filling `.github/PULL_REQUEST_TEMPLATE.md` (never auto-commits/pushes). |
 | **`contrib-create-issue`** | `.github/skills/contrib-create-issue/SKILL.md` | Drafting a bug report, feature request, proposal, or docs feedback: duplicate search, matching `.github/ISSUE_TEMPLATE/*.yml`, and automatic secret/path sanitization. |
 | **`contrib-docs-sync`** | `.github/skills/contrib-docs-sync/SKILL.md` | Synchronizing EN/ZH public documentation (`README*`, `CONTRIBUTING*`, `docs/en/**` ↔ `docs/zh/**`) and passing `pnpm docs:check-bilingual`, `pnpm docs:build`, and `pnpm audit:public-release:strict`. |
 | **`contrib-public-release-audit`** | `.github/skills/contrib-public-release-audit/SKILL.md` | Running pre-PR and pre-release public compliance audits (`PUB-01`–`PUB-07`), `REGISTERED_ASSETS` checks, LGPL packaging verification, and zero-credit-spend verification. |

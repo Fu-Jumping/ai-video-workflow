@@ -1,6 +1,6 @@
 ---
 name: contrib-create-pr
-description: Guide external AI coding assistants to prepare high-quality, policy-compliant Pull Requests for ai-video-workflow with local verification gates, Simplified Chinese Conventional Commits, and strict human confirmation before any commit or push.
+description: Guide external AI coding assistants to prepare high-quality, policy-compliant Pull Requests for ai-video-workflow with local verification gates, English-only Conventional Commits, and strict human confirmation before any commit or push.
 ---
 
 # contrib-create-pr
@@ -58,21 +58,21 @@ pnpm desktop:test
 
 Confirm `git status --short` has no newly introduced dirty files after `pnpm example:verify`.
 
-### 3. Draft Commit Message (Simplified Chinese Conventional Commits)
+### 3. Draft Commit Message (English-Only Conventional Commits)
 
-Follow repository rule (see `CONTRIBUTING.zh-CN.md` / `CONTRIBUTING.md`):
-- Subject & body in **Simplified Chinese**.
-- Preserve English Conventional Commits type prefix (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`), optional scope, code identifiers, file paths, and tracking IDs (`Q/H/D/F`).
-- Body lists concise bullet points for: **改动** (changes), **验证** (commands & real outcomes), and **风险** (risks / limitations).
+Follow repository rule (see `CONTRIBUTING.md` / `CONTRIBUTING.zh-CN.md`, enforced by `.github/workflows/pr-title.yml`):
+- **Both commit subject and body (as well as the PR title) MUST be written in English only** (no CJK characters).
+- Use Conventional Commits type prefixes (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `build`, `perf`, `style`, `revert`), optional scope, code identifiers, file paths, and tracking IDs (`Q/H/D/F`).
+- Body lists concise bullet points for: **Changes**, **Verification** (commands & real outcomes), and **Risks** (risks / limitations).
 
 Example:
 
 ```text
-fix(cli): 修复分镜时长统计对空值段落的边界处理
+fix(cli): handle empty duration fields in storyboard summary
 
-- 改动：修正分镜解析器对未填写时长字段的默认值计算并补充边界单测
-- 验证：pnpm audit:public-release:strict、pnpm docs:check-bilingual、pnpm verify:v0.2 全绿
-- 风险：无文件契约变更，不影响已有项目目录结构
+- Changes: fix default duration handling in storyboard parser and add boundary unit tests
+- Verification: pnpm audit:public-release:strict, pnpm docs:check-bilingual, and pnpm verify:v0.2 all passed
+- Risks: no file contract changes; existing project directories are unaffected
 ```
 
 ### 4. Draft PR Body Using `.github/PULL_REQUEST_TEMPLATE.md`
