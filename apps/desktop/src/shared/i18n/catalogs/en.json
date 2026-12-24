@@ -3259,5 +3259,10 @@
   "画面适配：铺满（点击切换留边）": "Frame fit: Fill (click to letterbox)",
   "读取音频素材": "Load Audio Assets",
   "删除字幕": "Delete Subtitle",
-  "返回视频片段属性": "Back to Video Clip Properties"
+  "返回视频片段属性": "Back to Video Clip Properties",
+  "字幕属性": "Subtitle Properties",
+  "主字幕": "Primary Subtitle",
+  "说话人": "Speaker",
+  "片段内起点(s)": "Clip Start (s)",
+  "片段内终点(s)": "Clip End (s)"
 }

@@ -524,11 +524,12 @@ describe("R2-D · D1-07 & D1-10 Step 6 时间线布局防压扁与入点 0 显�
 
     expect(css).toMatch(/\.prod-tl-lane\s*\{[^}]*flex-shrink:\s*0/u);
     expect(css).toMatch(/\.prod-tl-lane--video[\s\S]*?min-block-size:\s*56px/u);
+    expect(css).toMatch(/\.prod-tl-lane--subtitle[\s\S]*?min-block-size:\s*38px/u);
     expect(css).toMatch(/@media\s*\(max-height:\s*740px\),\s*\(max-width:\s*920px\)\s*\{[\s\S]*?\.pg-prod\s+\.prod-player-canvas\s*\{[^}]*max-block-size:\s*210px[\s\S]*?\.pg-prod\s+\.prod-timeline-dock\s*\{[^}]*min-block-size:\s*224px/u);
-    expect(css).toMatch(/\.prod-tl-sub-pill\s+input\[type="number"\][\s\S]*?min-inline-size:\s*4\.5rem/u);
+    expect(css).toMatch(/\.prod-subtitle-inspector\s+input\[type="number"\][\s\S]*?min-inline-size:\s*4\.5rem/u);
   });
 
-  it("D1-07 & D1-10: SequencePage 视频轨挂 prod-tl-lane--video、字幕小数输入框加宽且 trimStartSeconds=0 显示 \"0\" 与 placeholder=\"0\"", async () => {
+  it("D1-07 & D1-10: SequencePage 视频轨与字幕轨为 NLE 时间块、右侧字幕检查器数字框不截断且 trimStartSeconds=0 显示 \"0\" 与 placeholder=\"0\"", async () => {
     installDesktopStub({
       apiRequest: routingApiRequest([
         {
@@ -570,10 +571,16 @@ describe("R2-D · D1-07 & D1-10 Step 6 时间线布局防压扁与入点 0 显�
     expect(inspectorStartInput.value).toBe("0");
     expect(inspectorStartInput).toHaveAttribute("placeholder", "0");
 
-    const subEndInput = screen.getByTestId("subtitle-end-input") as HTMLInputElement;
+    const subLane = screen.getByTestId("subtitle-editor");
+    expect(subLane.className).toContain("prod-tl-lane--subtitle");
+    expect(subLane.querySelectorAll("input, select, button")).toHaveLength(0);
+
+    fireEvent.click(screen.getByTestId("subtitle-row-sub-1"));
+    const subInspector = screen.getByTestId("subtitle-inspector");
+    const subEndInput = within(subInspector).getByTestId("subtitle-end-input") as HTMLInputElement;
     expect(subEndInput.value).toBe("5.5");
-    expect(subEndInput.className).toContain("w-[4.5rem]");
-    expect(subEndInput.className).toContain("px-1.5");
+    expect(subEndInput.className).toContain("tabular-nums");
+    expect(subEndInput.className).toContain("px-2");
   });
 });
 

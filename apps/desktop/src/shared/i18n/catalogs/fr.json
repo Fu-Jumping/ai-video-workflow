@@ -3259,5 +3259,10 @@
   "画面适配：铺满（点击切换留边）": "Ajustement : Remplir (cliquer pour bandes noires)",
   "读取音频素材": "Charger les ressources audio",
   "删除字幕": "Supprimer le sous-titre",
-  "返回视频片段属性": "Retour aux propriétés du clip vidéo"
+  "返回视频片段属性": "Retour aux propriétés du clip vidéo",
+  "字幕属性": "Propriétés du sous-titre",
+  "主字幕": "Sous-titre principal",
+  "说话人": "Locuteur",
+  "片段内起点(s)": "Début du clip (s)",
+  "片段内终点(s)": "Fin du clip (s)"
 }

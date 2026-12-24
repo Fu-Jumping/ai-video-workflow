@@ -235,7 +235,8 @@ describe("F-P1-10 / F-P1-18 / F-P1-19：Step 6 UI 修复", () => {
     render(<SequencePage />);
     await waitFor(() => expect(screen.getByTestId("step6-rough-cut-timeline")).toBeInTheDocument());
 
-    // 字幕编辑中途暂时将起点改到 3（> 终点 2），绝不被踢入「失效字幕」抽屉
+    // 点选字幕块打开右侧字幕检查器：编辑中途暂时将起点改到 3（> 终点 2），绝不被踢入「失效字幕」抽屉
+    fireEvent.click(screen.getByTestId("subtitle-row-sub-1"));
     const startInput = screen.getByTestId("subtitle-start-input") as HTMLInputElement;
     const endInput = screen.getByTestId("subtitle-end-input") as HTMLInputElement;
     fireEvent.focus(startInput);

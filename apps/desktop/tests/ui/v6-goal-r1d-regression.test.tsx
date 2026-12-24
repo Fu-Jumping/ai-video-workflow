@@ -1252,9 +1252,10 @@ describe("R1-D Section D · 第 6 步粗剪台与 A/B 播放器回归", () => {
     fireEvent.click(screen.getByTestId("add-subtitle-btn"));
     nowSpy.mockRestore();
 
-    // 左侧 usage-001 被拆两半后实时时长为 2s（旧 viewByUsageId 仍是 8s），校验字幕出点输入 5 后按实时 2s 钳制而非旧 8s
+    // 左侧 usage-001 被拆两半后实时时长为 2s（旧 viewByUsageId 仍是 8s），点击首条字幕块并在右侧检查器校验出点输入 5 后按实时 2s 钳制而非旧 8s
     const subRows = screen.getByTestId("active-subtitles-list").querySelectorAll("li");
-    const firstSubEndInput = subRows[0]!.querySelectorAll('input[type="number"]')[1] as HTMLInputElement;
+    fireEvent.click(subRows[0]!);
+    const firstSubEndInput = screen.getByTestId("subtitle-end-input") as HTMLInputElement;
     fireEvent.focus(firstSubEndInput);
     fireEvent.change(firstSubEndInput, { target: { value: "5" } });
     fireEvent.blur(firstSubEndInput);

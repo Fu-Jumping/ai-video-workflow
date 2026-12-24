@@ -333,7 +333,10 @@ describe("SW-P0-12 / SW-P0-13 / SW-P1-08 / SW-P1-27 / SW-P1-29 · Step 6 EDL 报
     expect(screen.getByTestId("step6-rough-cut-toggle")).toBeDisabled();
     expect(screen.getByTestId("export-trigger")).toBeDisabled();
     expect(screen.getByTestId("segment-trim-start")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("subtitle-row-s1"));
+    expect(screen.getByTestId("subtitle-inspector")).toBeInTheDocument();
     expect(screen.getByTestId("subtitle-primary-input")).toBeDisabled();
+    expect(screen.getByTestId("subtitle-inspector-delete")).toBeDisabled();
     expect(screen.getByTestId("player-play-toggle")).toBeEnabled();
     expect(screen.getByTestId("export-preflight-btn")).toBeEnabled();
   });
@@ -369,14 +372,16 @@ describe("SW-P0-12 / SW-P0-13 / SW-P1-08 / SW-P1-27 / SW-P1-29 · Step 6 EDL 报
     render(<SequencePage />);
     await waitFor(() => expect(screen.getByTestId("step6-rough-cut-timeline")).toBeInTheDocument());
 
-    // 1. SubtitleRowEditor：输入超上限 9 并失焦，draft 回显立即同步回 2（即使 prop 未变）
+    // 1. SubtitleClipInspector：点击字幕块进入右侧检查器，输入超上限 9 并失焦，draft 回显立即同步回 2（即使 prop 未变）
+    fireEvent.click(screen.getByTestId("subtitle-row-sub-a"));
     const endInput = screen.getByTestId("subtitle-end-input") as HTMLInputElement;
     fireEvent.focus(endInput);
     fireEvent.change(endInput, { target: { value: "9" } });
     fireEvent.blur(endInput);
     expect(Number(endInput.value)).toBeLessThanOrEqual(2);
 
-    // 2. 拆分片段：左段 [0.9, 1.0] 仅 0.1s (< 0.2s) 转入待处置抽屉（split-orphaned），点击「待处置(1)」可收起/再展开
+    // 2. 切回视频检查器并拆分片段：左段 [0.9, 1.0] 仅 0.1s (< 0.2s) 转入待处置抽屉（split-orphaned），点击「待处置(1)」可收起/再展开
+    fireEvent.click(screen.getByTestId("subtitle-inspector-back-video"));
     fireEvent.click(screen.getByTestId("segment-split"));
     expect(screen.getByTestId("obsolete-subtitles-drawer")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("toggle-obsolete-subtitles"));

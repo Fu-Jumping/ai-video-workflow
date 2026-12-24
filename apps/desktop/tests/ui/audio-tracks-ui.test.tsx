@@ -76,6 +76,19 @@ const SAMPLE_AUDIO_ASSETS: ProjectAudioAssetItem[] = [
 
 function makeSequenceView(options: {
   tracks?: AudioTrackExtensionItemStored[];
+  subtitles?: Array<{
+    id: string;
+    primaryText: string;
+    secondaryText: string;
+    speaker: string;
+    anchorUsageId: string | null;
+    offsetStart: number;
+    offsetEnd: number;
+    absStart?: number | null;
+    absEnd?: number | null;
+    resolvedAbsStart: number | null;
+    resolvedAbsEnd: number | null;
+  }>;
   missingTrackId?: string;
   fingerprint?: string;
 } = {}) {
@@ -175,7 +188,7 @@ function makeSequenceView(options: {
     updatedAt: "2026-12-24T08:05:00.000Z",
     segments: usages,
     usages,
-    subtitles: [],
+    subtitles: options.subtitles ?? [],
     obsoleteSubtitles: [],
     audioTracksExtension: { tracks },
     audioTracks: tracks.map((tr) => {
@@ -614,6 +627,167 @@ describe("Step 6 多轨音频 UI（三轨时间线 · 检查器 · 导入 · 撤
 
     // 再次确认视频主轨依然零表单控件
     expect(videoLane.querySelectorAll("input, select, button")).toHaveLength(0);
+  });
+
+  it("NLE 双语字幕轨回归守卫：.prod-tl-lane--subtitle 严格零 <input>/<select>/<button>，字幕块与标尺/游标对齐，点击进入右侧 subtitle-inspector 并支持三方互斥切换", async () => {
+    const apiSpy = routingApiRequest([
+      { method: "GET", path: "/api/project/config", respond: () => okBody({ roughCutEnabled: true }) },
+      { method: "GET", path: "/api/delivery/edl-checklist", respond: () => okBody({ roughCutEnabled: true, edlRelPath: "", edlFileExists: false, updatedAt: null, totalCount: 0, checkedCount: 0, items: [] }) },
+      {
+        method: "GET",
+        path: "/api/sequence",
+        respond: () =>
+          okBody(
+            makeSequenceView({
+              subtitles: [
+                {
+                  id: "sub-1",
+                  primaryText: "第一句对白",
+                  secondaryText: "First line",
+                  speaker: "主角",
+                  anchorUsageId: "usage-001",
+                  offsetStart: 0.5,
+                  offsetEnd: 3.0,
+                  absStart: null,
+                  absEnd: null,
+                  resolvedAbsStart: 0.5,
+                  resolvedAbsEnd: 3.0,
+                },
+                {
+                  id: "sub-2",
+                  primaryText: "第二句对白",
+                  secondaryText: "Second line",
+                  speaker: "配角",
+                  anchorUsageId: "usage-001",
+                  offsetStart: 4.0,
+                  offsetEnd: 6.0,
+                  absStart: null,
+                  absEnd: null,
+                  resolvedAbsStart: 4.0,
+                  resolvedAbsEnd: 6.0,
+                },
+              ],
+            }),
+          ),
+      },
+      { method: "GET", path: "/api/sequence/audio/assets", respond: () => okBody({ assets: SAMPLE_AUDIO_ASSETS }) },
+      { method: "GET", path: "/api/project/recheck", respond: () => okBody({ derivedAt: "2026-12-24T08:05:00.000Z", shots: [] }) },
+      { method: "GET", path: /^\/api\/project\/references/, respond: () => okBody({ items: [] }) },
+      { method: "POST", path: "/api/export/preflight", respond: () => okBody({ canProceed: true, sequenceFingerprint: "f".repeat(64), totalUsages: 1, missingCount: 0, unreviewedCount: 0, needsRecheckCount: 0, placeholderStillCount: 0, intentionalStillCount: 0, needsMissingStrategyChoice: false, blockers: [], warnings: [], summary: { readyVideoCount: 1, stillCount: 0, totalDurationSeconds: 8, aspectRatio: "16:9", fps: 24 } }) },
+    ]);
+    installDesktopStub({ apiRequest: apiSpy });
+
+    render(<SequencePage initialRoughCutEnabled />);
+    await waitFor(() => expect(screen.getByTestId("active-subtitles-list")).toBeInTheDocument());
+
+    // 1. 强防回退断言：双语字幕轨严格 0 个 <input>、0 个 <select>、0 个 <button>
+    const subLane = screen.getByTestId("subtitle-editor");
+    expect(subLane).toHaveClass("prod-tl-lane--subtitle");
+    expect(subLane.querySelectorAll("input")).toHaveLength(0);
+    expect(subLane.querySelectorAll("select")).toHaveLength(0);
+    expect(subLane.querySelectorAll("button")).toHaveLength(0);
+
+    // 2. 字幕轨与标尺、视频 V1、三轨音频共享同一宽度与游标偏移，且字幕块按 44px/s 精确定位
+    const subCanvas = screen.getByTestId("subtitle-lane-canvas");
+    const videoCanvas = screen.getByTestId("video-lane-canvas");
+    const dubCanvas = screen.getByTestId("audio-lane-canvas-dubbing");
+    expect(subCanvas.style.inlineSize).toBe(videoCanvas.style.inlineSize);
+    expect(subCanvas.style.inlineSize).toBe(dubCanvas.style.inlineSize);
+    expect(screen.getByTestId("subtitle-playhead").style.insetInlineStart).toBe(
+      screen.getByTestId("video-playhead").style.insetInlineStart,
+    );
+    expect(screen.getByTestId("subtitle-playhead").style.insetInlineStart).toBe(
+      screen.getByTestId("ruler-playhead").style.insetInlineStart,
+    );
+    expect(screen.getByTestId("subtitle-playhead").style.insetInlineStart).toBe(
+      screen.getByTestId("audio-playhead-dubbing").style.insetInlineStart,
+    );
+
+    const subBlock1 = screen.getByTestId("subtitle-row-sub-1");
+    const subBlock2 = screen.getByTestId("subtitle-row-sub-2");
+    expect(subBlock1.style.insetInlineStart).toBe("22px");
+    expect(subBlock1.style.inlineSize).toBe("110px");
+    expect(subBlock2.style.insetInlineStart).toBe("176px");
+    expect(subBlock2.style.inlineSize).toBe("88px");
+
+    // 3. 初始默认展示视频检查器；点击字幕块切到右侧字幕检查器、同步游标与选中高亮
+    expect(screen.getByTestId("clip-inspector")).toBeInTheDocument();
+    expect(screen.queryByTestId("subtitle-inspector")).not.toBeInTheDocument();
+
+    fireEvent.click(subBlock1);
+    const subInspector = screen.getByTestId("subtitle-inspector");
+    expect(subInspector).toBeInTheDocument();
+    expect(screen.queryByTestId("clip-inspector")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("audio-clip-inspector")).not.toBeInTheDocument();
+    expect(subBlock1).toHaveClass("is-selected");
+    expect(screen.getAllByTestId("sequence-row")[0]).not.toHaveClass("is-selected");
+    expect(screen.getByTestId("subtitle-inspector-anchor")).toHaveTextContent("#1");
+    expect(subInspector.querySelectorAll(".prod-audio-timing-field")).toHaveLength(2);
+    expect(screen.getByTestId("subtitle-playhead").style.insetInlineStart).toBe("22px");
+    expect(screen.getByTestId("video-playhead").style.insetInlineStart).toBe("22px");
+
+    // 4. 在字幕检查器编辑主/副字幕、说话人与起止时间，实时反映到时间线块；切换第二条字幕时草稿重置
+    fireEvent.change(screen.getByTestId("subtitle-primary-input"), { target: { value: "改后主字幕" } });
+    fireEvent.change(screen.getByTestId("subtitle-secondary-input"), { target: { value: "Edited EN" } });
+    fireEvent.change(screen.getByTestId("subtitle-speaker-input"), { target: { value: "旁白" } });
+    expect(subBlock1).toHaveTextContent("改后主字幕");
+    expect(subBlock1).toHaveTextContent("Edited EN");
+
+    const endInput = screen.getByTestId("subtitle-end-input") as HTMLInputElement;
+    fireEvent.focus(endInput);
+    fireEvent.change(endInput, { target: { value: "3.5" } });
+    fireEvent.blur(endInput);
+    expect(endInput.value).toBe("3.5");
+    expect(screen.getByTestId("subtitle-row-sub-1").style.inlineSize).toBe("132px");
+
+    // 切到 sub-2 验证 startDraft / endDraft 随 sub.id 切换完整重置
+    fireEvent.click(subBlock2);
+    expect((screen.getByTestId("subtitle-primary-input") as HTMLInputElement).value).toBe("第二句对白");
+    expect((screen.getByTestId("subtitle-start-input") as HTMLInputElement).value).toBe("4");
+    expect((screen.getByTestId("subtitle-end-input") as HTMLInputElement).value).toBe("6");
+
+    // 5. 三方互斥切换：字幕 -> 音频 -> 字幕 -> 返回视频
+    fireEvent.click(screen.getByTestId("audio-clip-audio_bgm_1"));
+    expect(screen.getByTestId("audio-clip-inspector")).toBeInTheDocument();
+    expect(screen.queryByTestId("subtitle-inspector")).not.toBeInTheDocument();
+    expect(screen.getByTestId("subtitle-row-sub-2")).not.toHaveClass("is-selected");
+
+    fireEvent.click(screen.getByTestId("subtitle-row-sub-1"));
+    expect(screen.getByTestId("subtitle-inspector")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("subtitle-inspector-back-video"));
+    expect(screen.getByTestId("clip-inspector")).toBeInTheDocument();
+    expect(screen.queryByTestId("subtitle-inspector")).not.toBeInTheDocument();
+
+    // 6. 点击「加字幕」自动选中新字幕并打开右侧字幕检查器；删除后自动退回视频检查器
+    fireEvent.click(screen.getByTestId("add-subtitle-btn"));
+    expect(screen.getByTestId("subtitle-inspector")).toBeInTheDocument();
+    expect((screen.getByTestId("subtitle-primary-input") as HTMLInputElement).value).toBe("新对白字幕");
+
+    for (const btn of Array.from(screen.getByTestId("subtitle-inspector").querySelectorAll("button"))) {
+      const han = (btn.textContent ?? "").match(/[\u4e00-\u9fff]/gu) ?? [];
+      expect(han.length, `字幕检查器按钮「${btn.textContent}」汉字不得超过 4 个`).toBeLessThanOrEqual(4);
+    }
+
+    fireEvent.click(screen.getByTestId("subtitle-inspector-delete"));
+    expect(screen.queryByTestId("subtitle-inspector")).not.toBeInTheDocument();
+    expect(screen.getByTestId("clip-inspector")).toBeInTheDocument();
+
+    // 再次确认字幕轨依然零表单控件
+    expect(subLane.querySelectorAll("input, select, button")).toHaveLength(0);
+
+    // 7. 轨道头长文案省略与防遮挡守卫（保留 --prod-tl-head-w: 136px 对齐宽度与完整标题提示）
+    const subHeaderLabel = document.querySelector(".prod-sub-lane-title > span") as HTMLElement | null;
+    const videoHeaderLabel = document.querySelector(".prod-video-lane-title > span") as HTMLElement | null;
+    expect(subHeaderLabel).toHaveAttribute("title", "双语字幕");
+    expect(videoHeaderLabel).toHaveAttribute("title", "视频主轨");
+
+    const css = readFileSync(path.resolve(import.meta.dirname, "..", "..", "src/ui/design/v5/views-delivery.css"), "utf8");
+    expect(css).toContain("--prod-tl-head-w: 136px;");
+    expect(css).toMatch(/\.prod-sub-lane-title\s*\{[^}]*flex:\s*1 1 auto;[^}]*overflow:\s*hidden;/s);
+    expect(css).toMatch(/\.prod-video-lane-title\s*\{[^}]*flex:\s*1 1 auto;[^}]*overflow:\s*hidden;/s);
+    expect(css).toMatch(/\.prod-sub-lane-title\s*>\s*span\s*\{[^}]*min-inline-size:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s);
+    expect(css).toMatch(/\.prod-video-lane-title\s*>\s*span\s*\{[^}]*min-inline-size:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s);
+    expect(css).toMatch(/\.prod-sub-lane-tag,\s*\.prod-video-lane-tag\s*\{[^}]*flex-shrink:\s*0;/s);
   });
 
   it("静态纪律：全部新增与改动 UI 文件零 border-l-、零 .exec(、零 shell: true，且检查器按钮汉字 <= 4", async () => {

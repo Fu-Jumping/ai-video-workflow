@@ -324,28 +324,37 @@ function SequenceUnavailable() {
   );
 }
 
-function SubtitleRowEditor({
+function SubtitleClipInspector({
   sub,
   fps,
   maxClipSeconds,
+  anchorBadgeText,
   disabled = false,
-  onSelect,
   onPatch,
   onRemove,
+  onCloseSelection,
 }: {
   sub: SequenceTableView["subtitles"][number];
   fps: number;
   maxClipSeconds: number;
+  anchorBadgeText: string | null;
   disabled?: boolean;
-  onSelect: () => void;
   onPatch: (patch: Partial<SequenceSubtitlePutPayload>) => void;
   onRemove: () => void;
+  onCloseSelection: () => void;
 }) {
   const { t } = useT();
   const [startDraft, setStartDraft] = useState(() => String(sub.offsetStart));
   const [endDraft, setEndDraft] = useState(() => String(sub.offsetEnd));
   const editingStartRef = useRef(false);
   const editingEndRef = useRef(false);
+
+  useEffect(() => {
+    editingStartRef.current = false;
+    editingEndRef.current = false;
+    setStartDraft(String(sub.offsetStart));
+    setEndDraft(String(sub.offsetEnd));
+  }, [sub.id]);
 
   useEffect(() => {
     if (!editingStartRef.current) setStartDraft(String(sub.offsetStart));
@@ -395,96 +404,171 @@ function SubtitleRowEditor({
   };
 
   return (
-    <li
-      className="prod-tl-sub-pill"
-      data-testid={`subtitle-row-${sub.id}`}
-      onClick={onSelect}
-    >
-      <Input
-        aria-label="主字幕文本"
-        className="h-6 w-28 text-[11px]"
-        data-testid="subtitle-primary-input"
-        disabled={disabled}
-        onChange={(e) => onPatch({ primaryText: e.target.value })}
-        value={sub.primaryText}
-      />
-      <Input
-        aria-label="副语言字幕"
-        className="h-6 w-24 text-[11px]"
-        disabled={disabled}
-        onChange={(e) => onPatch({ secondaryText: e.target.value })}
-        placeholder="副译文"
-        value={sub.secondaryText}
-      />
-      <Input
-        aria-label="片段内起点秒数"
-        className="h-6 w-[4.5rem] px-1.5 text-[11px] tabular-nums"
-        data-testid="subtitle-start-input"
-        disabled={disabled}
-        min={0}
-        onBlur={(e) => {
-          editingStartRef.current = false;
-          commitStart(e.target.value, true);
-        }}
-        onChange={(e) => {
-          editingStartRef.current = true;
-          setStartDraft(e.target.value);
-          commitStart(e.target.value, false);
-        }}
-        onFocus={() => {
-          editingStartRef.current = true;
-        }}
-        onKeyDown={(e) => {
-          if (isImeComposing(e)) return;
-          if (e.key === "Enter") {
-            editingStartRef.current = false;
-            commitStart(startDraft, true);
-          }
-        }}
-        step={0.1}
-        type="number"
-        value={startDraft}
-      />
-      <Input
-        aria-label="片段内终点秒数"
-        className="h-6 w-[4.5rem] px-1.5 text-[11px] tabular-nums"
-        data-testid="subtitle-end-input"
-        disabled={disabled}
-        min={0.2}
-        onBlur={(e) => {
-          editingEndRef.current = false;
-          commitEnd(e.target.value, true);
-        }}
-        onChange={(e) => {
-          editingEndRef.current = true;
-          setEndDraft(e.target.value);
-          commitEnd(e.target.value, false);
-        }}
-        onFocus={() => {
-          editingEndRef.current = true;
-        }}
-        onKeyDown={(e) => {
-          if (isImeComposing(e)) return;
-          if (e.key === "Enter") {
-            editingEndRef.current = false;
-            commitEnd(endDraft, true);
-          }
-        }}
-        step={0.1}
-        type="number"
-        value={endDraft}
-      />
-      <button
-        aria-label={t("删除字幕")}
-        className="prod-icon-btn prod-icon-btn--sm is-danger"
-        disabled={disabled}
-        onClick={onRemove}
-        title={t("删除字幕")}
-        type="button"
-      >
-        <Trash2 aria-hidden size={12} />
-      </button>
-    </li>
+    <div className="prod-field-group prod-subtitle-inspector" data-testid="subtitle-inspector">
+      <div className="prod-shot-card-top">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span aria-hidden className="prod-sub-dot" />
+          <span className="text-[12px] font-semibold truncate">{t("字幕属性")}</span>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {anchorBadgeText && (
+            <Badge className="max-w-32 truncate" data-testid="subtitle-inspector-anchor" title={anchorBadgeText} variant="secondary">
+              {anchorBadgeText}
+            </Badge>
+          )}
+          <button
+            aria-label={t("返回视频片段属性")}
+            className="prod-icon-btn prod-icon-btn--sm"
+            data-testid="subtitle-inspector-back-video"
+            onClick={onCloseSelection}
+            title={t("返回视频片段属性")}
+            type="button"
+          >
+            <Film aria-hidden size={14} />
+          </button>
+        </div>
+      </div>
+
+      {/* 主字幕 */}
+      <label className="flex flex-col gap-1 text-[11px]">
+        <span className="text-[var(--wb-ink-2)]">{t("主字幕")}</span>
+        <Input
+          aria-label={t("主字幕文本")}
+          className="wb-input h-7 px-2 text-[12px]"
+          data-testid="subtitle-primary-input"
+          disabled={disabled}
+          onChange={(e) => onPatch({ primaryText: e.target.value })}
+          value={sub.primaryText}
+        />
+      </label>
+
+      {/* 副语言字幕 */}
+      <label className="flex flex-col gap-1 text-[11px]">
+        <span className="text-[var(--wb-ink-2)]">{t("副语言字幕")}</span>
+        <Input
+          aria-label={t("副语言字幕")}
+          className="wb-input h-7 px-2 text-[12px]"
+          data-testid="subtitle-secondary-input"
+          disabled={disabled}
+          onChange={(e) => onPatch({ secondaryText: e.target.value })}
+          placeholder={t("副译文")}
+          value={sub.secondaryText}
+        />
+      </label>
+
+      {/* 说话人 */}
+      <label className="flex flex-col gap-1 text-[11px]">
+        <span className="text-[var(--wb-ink-2)]">{t("说话人")}</span>
+        <Input
+          aria-label={t("说话人")}
+          className="wb-input h-7 px-2 text-[12px]"
+          data-testid="subtitle-speaker-input"
+          disabled={disabled}
+          onChange={(e) => onPatch({ speaker: e.target.value })}
+          placeholder={t("说话人")}
+          value={sub.speaker}
+        />
+      </label>
+
+      {/* 片段内起止时间（双列对齐基线 + 等宽时间码） */}
+      <div className="prod-video-timing-grid text-[11px]">
+        <div className="prod-audio-timing-field">
+          <div className="prod-audio-timing-head">
+            <label className="prod-audio-timing-label" htmlFor="subtitle-inspector-start">
+              {t("片段内起点(s)")}
+            </label>
+            <code className="prod-audio-timing-tc" data-testid="subtitle-inspector-start-tc">
+              {formatTimecode(sub.resolvedAbsStart ?? sub.offsetStart, fps)}
+            </code>
+          </div>
+          <Input
+            aria-label={t("片段内起点秒数")}
+            className="wb-input h-7 px-2 text-[12px] tabular-nums"
+            data-testid="subtitle-start-input"
+            disabled={disabled}
+            id="subtitle-inspector-start"
+            min={0}
+            onBlur={(e) => {
+              editingStartRef.current = false;
+              commitStart(e.target.value, true);
+            }}
+            onChange={(e) => {
+              editingStartRef.current = true;
+              setStartDraft(e.target.value);
+              commitStart(e.target.value, false);
+            }}
+            onFocus={() => {
+              editingStartRef.current = true;
+            }}
+            onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
+              if (e.key === "Enter") {
+                editingStartRef.current = false;
+                commitStart(startDraft, true);
+              }
+            }}
+            step={0.1}
+            type="number"
+            value={startDraft}
+          />
+        </div>
+        <div className="prod-audio-timing-field">
+          <div className="prod-audio-timing-head">
+            <label className="prod-audio-timing-label" htmlFor="subtitle-inspector-end">
+              {t("片段内终点(s)")}
+            </label>
+            <code className="prod-audio-timing-tc" data-testid="subtitle-inspector-end-tc">
+              {formatTimecode(sub.resolvedAbsEnd ?? sub.offsetEnd, fps)}
+            </code>
+          </div>
+          <Input
+            aria-label={t("片段内终点秒数")}
+            className="wb-input h-7 px-2 text-[12px] tabular-nums"
+            data-testid="subtitle-end-input"
+            disabled={disabled}
+            id="subtitle-inspector-end"
+            min={0.2}
+            onBlur={(e) => {
+              editingEndRef.current = false;
+              commitEnd(e.target.value, true);
+            }}
+            onChange={(e) => {
+              editingEndRef.current = true;
+              setEndDraft(e.target.value);
+              commitEnd(e.target.value, false);
+            }}
+            onFocus={() => {
+              editingEndRef.current = true;
+            }}
+            onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
+              if (e.key === "Enter") {
+                editingEndRef.current = false;
+                commitEnd(endDraft, true);
+              }
+            }}
+            step={0.1}
+            type="number"
+            value={endDraft}
+          />
+        </div>
+      </div>
+
+      {/* 字幕动作区（无框图标条） */}
+      <div className="prod-inspector-actions justify-end">
+        <button
+          aria-label={t("删除字幕")}
+          className="prod-icon-btn prod-icon-btn--md is-danger"
+          data-testid="subtitle-inspector-delete"
+          disabled={disabled}
+          onClick={onRemove}
+          title={t("删除字幕")}
+          type="button"
+        >
+          <Trash2 aria-hidden size={15} />
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -513,6 +597,7 @@ export function SequencePage({
   const [audioAssets, setAudioAssets] = useState<ProjectAudioAssetItem[]>([]);
   const [audioAssetsLoaded, setAudioAssetsLoaded] = useState(false);
   const [selectedAudioId, setSelectedAudioId] = useState<string | null>(null);
+  const [selectedSubtitleId, setSelectedSubtitleId] = useState<string | null>(null);
   const [audioLaneState, setAudioLaneState] = useState<AudioLaneControlState>(() => createDefaultAudioLaneState());
   const [audioImportBusy, setAudioImportBusy] = useState(false);
   const [audioImportError, setAudioImportError] = useState<string | null>(null);
@@ -769,6 +854,7 @@ export function SequencePage({
     setConfirmedJson("");
     setSelectedUsageId(null);
     setSelectedAudioId(null);
+    setSelectedSubtitleId(null);
     setAudioAssets([]);
     setAudioAssetsLoaded(false);
     setAudioLaneState(createDefaultAudioLaneState());
@@ -1273,6 +1359,12 @@ export function SequencePage({
     prevObsoleteCountRef.current = count;
   }, [liveResolvedSubtitles.obsolete.length]);
 
+  useEffect(() => {
+    if (selectedSubtitleId !== null && !liveResolvedSubtitles.active.some((sub) => sub.id === selectedSubtitleId)) {
+      setSelectedSubtitleId(null);
+    }
+  }, [liveResolvedSubtitles.active, selectedSubtitleId]);
+
   const runPreflightNow = useCallback(async () => {
     const root = projectRootRef.current;
     const seq = ++preflightSeqRef.current;
@@ -1394,11 +1486,18 @@ export function SequencePage({
     if (movingId) {
       setSelectedUsageId(movingId);
       setSelectedAudioId(null);
+      setSelectedSubtitleId(null);
     }
   };
 
   /** 删段同时将绑定该片段的字幕安全转入待处置抽屉（彻底杜绝 0 秒飘字）。 */
   const removeUsage = (usageId: string): void => {
+    if (
+      selectedSubtitleId !== null &&
+      snapshot.subtitles.some((sub) => sub.id === selectedSubtitleId && sub.anchorUsageId === usageId)
+    ) {
+      setSelectedSubtitleId(null);
+    }
     applyEdit((prev) => ({
       ...prev,
       usages: prev.usages.filter((u) => u.usageId !== usageId),
@@ -1521,17 +1620,21 @@ export function SequencePage({
   };
 
   const addSubtitle = (): void => {
+    if (!canEdit) return;
     const anchorUsage = liveSegmentsForPlayer.find((s) => s.usageId === selectedUsageId) ?? liveSegmentsForPlayer[0];
     if (!anchorUsage) return;
     const maxDur = anchorUsage.selection.effectiveSeconds ?? 2;
+    const usedCurrentIds = new Set(snapshot.subtitles.map((s) => s.id));
+    const newSubId = uniqueSubtitleId(`sub-${Date.now().toString(36)}`, usedCurrentIds);
     applyEdit((prev) => {
       const usedSubIds = new Set(prev.subtitles.map((s) => s.id));
+      const resolvedId = usedSubIds.has(newSubId) ? uniqueSubtitleId(newSubId, usedSubIds) : newSubId;
       return {
         ...prev,
         subtitles: [
           ...prev.subtitles,
           {
-            id: uniqueSubtitleId(`sub-${Date.now().toString(36)}`, usedSubIds),
+            id: resolvedId,
             primaryText: "新对白字幕",
             secondaryText: "",
             speaker: "",
@@ -1544,6 +1647,8 @@ export function SequencePage({
         ],
       };
     });
+    setSelectedSubtitleId(newSubId);
+    setSelectedAudioId(null);
   };
 
   const patchSubtitle = (id: string, patch: Partial<SequenceSubtitlePutPayload>): void => {
@@ -1558,6 +1663,9 @@ export function SequencePage({
       ...prev,
       subtitles: prev.subtitles.filter((sub) => sub.id !== id),
     }));
+    if (selectedSubtitleId === id) {
+      setSelectedSubtitleId(null);
+    }
   };
 
   const exportTask = exportTrackedTask;
@@ -1637,6 +1745,7 @@ export function SequencePage({
     };
     setSnapshot(reset);
     setSelectedAudioId(null);
+    setSelectedSubtitleId(null);
     setDraftInvalid(false);
     setSavedNotice(null);
   };
@@ -1776,6 +1885,26 @@ export function SequencePage({
   const selectedAudioItem = selectedAudioId !== null
     ? (liveAudioTracks.find((item) => item.track.id === selectedAudioId) ?? null)
     : null;
+  const selectedSubtitleItem = selectedSubtitleId !== null
+    ? (liveResolvedSubtitles.active.find((item) => item.id === selectedSubtitleId) ?? null)
+    : null;
+  const selectedSubtitleHostIndex = selectedSubtitleItem?.anchorUsageId
+    ? liveSegmentsForPlayer.findIndex((s) => s.usageId === selectedSubtitleItem.anchorUsageId)
+    : -1;
+  const selectedSubtitleHostSeg =
+    selectedSubtitleHostIndex >= 0
+      ? liveSegmentsForPlayer[selectedSubtitleHostIndex]
+      : selectedSubtitleItem?.anchorUsageId
+        ? viewByUsageId.get(selectedSubtitleItem.anchorUsageId)
+        : undefined;
+  const selectedSubtitleMaxClipSeconds = Math.max(
+    MIN_CLIP_SECONDS,
+    selectedSubtitleHostSeg?.selection.effectiveSeconds ?? 30,
+  );
+  const selectedSubtitleAnchorBadge =
+    selectedSubtitleHostSeg !== undefined
+      ? `${selectedSubtitleHostIndex >= 0 ? `#${selectedSubtitleHostIndex + 1} ` : ""}${displayNameOf(selectedSubtitleHostSeg.shotId, selectedSubtitleHostSeg.draftRelativePath)}`
+      : null;
   const selectedUsage = snapshot.usages.find((u) => u.usageId === selectedUsageId) ?? snapshot.usages[0] ?? null;
   const selectedUsageIndex = selectedUsage
     ? snapshot.usages.findIndex((u) => u.usageId === selectedUsage.usageId)
@@ -1862,6 +1991,7 @@ export function SequencePage({
         }),
       }));
       setSelectedAudioId(replaceTrackId);
+      setSelectedSubtitleId(null);
       return;
     }
 
@@ -1894,6 +2024,7 @@ export function SequencePage({
       audioTracks: [...prev.audioTracks, newTrack],
     }));
     setSelectedAudioId(newId);
+    setSelectedSubtitleId(null);
   };
 
   const handleImportAudio = async (target: { kind: AudioTrackKind; replaceTrackId?: string }): Promise<void> => {
@@ -1999,6 +2130,7 @@ export function SequencePage({
       audioTracks: [...prev.audioTracks, copy],
     }));
     setSelectedAudioId(newId);
+    setSelectedSubtitleId(null);
   };
 
   const alignAudioTrackToPlayhead = (trackId: string): void => {
@@ -2058,6 +2190,7 @@ export function SequencePage({
     if (movingId) {
       setSelectedUsageId(movingId);
       setSelectedAudioId(null);
+      setSelectedSubtitleId(null);
     }
   };
 
@@ -2975,7 +3108,7 @@ export function SequencePage({
               </div>
             </div>
             <div className="prod-pane-body">
-              {/* 选中音频片段检查器 或 选中视频片段属性面板 */}
+              {/* 选中音频 / 字幕 / 视频片段属性面板（三选一互斥切换） */}
               {selectedAudioItem !== null ? (
                 <AudioClipInspector
                   audioAssets={audioAssets}
@@ -2984,7 +3117,10 @@ export function SequencePage({
                   importBusy={audioImportBusy}
                   item={selectedAudioItem}
                   onAlignToPlayhead={() => alignAudioTrackToPlayhead(selectedAudioItem.track.id)}
-                  onCloseSelection={() => setSelectedAudioId(null)}
+                  onCloseSelection={() => {
+                    setSelectedAudioId(null);
+                    setSelectedSubtitleId(null);
+                  }}
                   onDelete={() => removeAudioTrack(selectedAudioItem.track.id)}
                   onDuplicate={() => duplicateAudioTrack(selectedAudioItem.track.id)}
                   onFitToTimeline={() => fitAudioTrackToTimeline(selectedAudioItem.track.id)}
@@ -2998,6 +3134,18 @@ export function SequencePage({
                   onReplaceWithAsset={(asset) => addAudioFromAsset(asset, selectedAudioItem.track.kind, selectedAudioItem.track.id)}
                   playheadSeconds={playheadSeconds}
                   totalDurationSeconds={totalDurationSeconds}
+                />
+              ) : selectedSubtitleItem !== null ? (
+                <SubtitleClipInspector
+                  anchorBadgeText={selectedSubtitleAnchorBadge}
+                  disabled={!canEdit}
+                  fps={fps}
+                  key={selectedSubtitleItem.id}
+                  maxClipSeconds={selectedSubtitleMaxClipSeconds}
+                  onCloseSelection={() => setSelectedSubtitleId(null)}
+                  onPatch={(patch) => patchSubtitle(selectedSubtitleItem.id, patch)}
+                  onRemove={() => removeSubtitle(selectedSubtitleItem.id)}
+                  sub={selectedSubtitleItem}
                 />
               ) : selectedUsage && selectedLive ? (
                 <div className="prod-field-group prod-video-inspector" data-testid="clip-inspector">
@@ -3440,36 +3588,109 @@ export function SequencePage({
             </div>
           </div>
 
-          {/* 双语字幕轨 */}
-          <div className="prod-tl-lane" data-testid="subtitle-editor">
-            <span className="prod-tl-lane-label">双语字幕</span>
-            <div className="prod-tl-track-items">
-              {liveResolvedSubtitles.active.length === 0 ? (
-                <span className="text-[11px] text-[var(--wb-ink-3)] self-center">暂无字幕</span>
-              ) : (
-                <ul className="flex items-center gap-1.5" data-testid="active-subtitles-list">
-                  {liveResolvedSubtitles.active.map((sub) => {
-                    const hostSeg = sub.anchorUsageId
-                      ? liveSegmentsForPlayer.find((s) => s.usageId === sub.anchorUsageId) ?? viewByUsageId.get(sub.anchorUsageId)
-                      : undefined;
-                    const maxClipSeconds = Math.max(MIN_CLIP_SECONDS, hostSeg?.selection.effectiveSeconds ?? 30);
-                    return (
-                      <SubtitleRowEditor
-                        disabled={!canEdit}
-                        fps={fps}
-                        key={sub.id}
-                        maxClipSeconds={maxClipSeconds}
-                        onPatch={(patch) => patchSubtitle(sub.id, patch)}
-                        onRemove={() => removeSubtitle(sub.id)}
-                        onSelect={() => {
-                          if (sub.resolvedAbsStart !== null) setPlayheadSeconds(sub.resolvedAbsStart);
-                        }}
-                        sub={sub}
-                      />
-                    );
-                  })}
-                </ul>
-              )}
+          {/* 双语字幕轨（NLE 紧凑时间块：对齐标尺、视频主轨与三轨音频，零行内表单控件） */}
+          <div className="prod-tl-lane prod-tl-lane--subtitle" data-testid="subtitle-editor">
+            <div className="prod-sub-lane-head">
+              <span className="prod-sub-lane-title">
+                <Subtitles aria-hidden size={13} />
+                <span title={t("双语字幕")}>{t("双语字幕")}</span>
+              </span>
+              <span className="prod-video-lane-tag font-mono">T1</span>
+            </div>
+            <div
+              className="prod-sub-lane-track-wrap"
+              onScroll={(e) => {
+                if (rulerWrapRef.current) {
+                  rulerWrapRef.current.scrollLeft = e.currentTarget.scrollLeft;
+                }
+              }}
+            >
+              <div
+                className="prod-tl-sub-canvas"
+                data-testid="subtitle-lane-canvas"
+                onClick={(e) => {
+                  const isCanvasBg =
+                    e.target === e.currentTarget ||
+                    (e.target instanceof HTMLElement && e.target.classList.contains("prod-tl-sub-list"));
+                  if (!isCanvasBg || totalDurationSeconds <= 0) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const offsetX = Math.max(0, e.clientX - rect.left);
+                  const nextSec = Math.max(0, Math.min(totalDurationSeconds, offsetX / safeTimelinePps));
+                  setPlayheadSeconds(Number(nextSec.toFixed(3)));
+                }}
+                style={{ inlineSize: `${timelineTrackWidthPx}px` }}
+              >
+                <div
+                  aria-hidden
+                  className="prod-sub-playhead"
+                  data-testid="subtitle-playhead"
+                  style={{ insetInlineStart: `${timelinePlayheadLeftPx}px` }}
+                />
+                {liveResolvedSubtitles.active.length === 0 ? (
+                  <span className="prod-sub-lane-empty" data-testid="subtitle-lane-empty">
+                    {t("暂无字幕")}
+                  </span>
+                ) : (
+                  <ul className="prod-tl-sub-list" data-testid="active-subtitles-list">
+                    {liveResolvedSubtitles.active.map((sub) => {
+                      const absStart = sub.resolvedAbsStart ?? 0;
+                      const absEnd = sub.resolvedAbsEnd ?? absStart + MIN_CLIP_SECONDS;
+                      const leftPx = Math.round(absStart * safeTimelinePps);
+                      const widthPx = Math.max(
+                        52,
+                        Math.round(Math.max(MIN_CLIP_SECONDS, absEnd - absStart) * safeTimelinePps),
+                      );
+                      const isSelected = selectedAudioItem === null && selectedSubtitleId === sub.id;
+                      const primaryLabel = sub.primaryText.trim() || t("（空字幕）");
+                      const secondaryLabel = sub.secondaryText.trim();
+
+                      return (
+                        <li
+                          className={cn("prod-tl-sub-clip", isSelected && "is-selected")}
+                          data-clip-end={absEnd.toFixed(3)}
+                          data-clip-start={absStart.toFixed(3)}
+                          data-subtitle-id={sub.id}
+                          data-testid={`subtitle-row-${sub.id}`}
+                          key={sub.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedSubtitleId(sub.id);
+                            setSelectedAudioId(null);
+                            setPlayheadSeconds(absStart);
+                          }}
+                          onKeyDown={(e) => {
+                            if (isImeComposing(e)) return;
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setSelectedSubtitleId(sub.id);
+                              setSelectedAudioId(null);
+                              setPlayheadSeconds(absStart);
+                            } else if ((e.key === "Delete" || e.key === "Backspace") && canEdit) {
+                              e.preventDefault();
+                              removeSubtitle(sub.id);
+                            }
+                          }}
+                          style={{
+                            insetInlineStart: `${leftPx}px`,
+                            inlineSize: `${widthPx}px`,
+                          }}
+                          tabIndex={0}
+                          title={
+                            secondaryLabel
+                              ? `${primaryLabel} / ${secondaryLabel} · ${absStart.toFixed(1)}s–${absEnd.toFixed(1)}s`
+                              : `${primaryLabel} · ${absStart.toFixed(1)}s–${absEnd.toFixed(1)}s`
+                          }
+                        >
+                          <span className="prod-tl-sub-clip-primary">{primaryLabel}</span>
+                          {secondaryLabel && (
+                            <span className="prod-tl-sub-clip-secondary">{secondaryLabel}</span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
             </div>
           </div>
 
@@ -3533,7 +3754,7 @@ export function SequencePage({
             <div className="prod-video-lane-head">
               <span className="prod-video-lane-title">
                 <Film aria-hidden size={12} />
-                <span>{t("视频主轨")}</span>
+                <span title={t("视频主轨")}>{t("视频主轨")}</span>
               </span>
               <span className="prod-video-lane-tag font-mono">V1</span>
             </div>
@@ -3572,7 +3793,7 @@ export function SequencePage({
                     {snapshot.usages.map((usage, index) => {
                       const live = liveSegmentsForPlayer[index]!;
                       const win = timelineWindows[index];
-                      const isSelected = selectedAudioItem === null && selectedUsage?.usageId === usage.usageId;
+                      const isSelected = selectedAudioItem === null && selectedSubtitleItem === null && selectedUsage?.usageId === usage.usageId;
                       const isMissingClip = live.selection.status === "missing" && usage.clipType === "video";
                       const rawClipPx = Math.round((win?.durationSeconds ?? 2) * safeTimelinePps);
                       const clipWidthPx = rawClipPx > 76 ? rawClipPx - 1 : Math.max(76, rawClipPx);
@@ -3605,6 +3826,7 @@ export function SequencePage({
                             e.stopPropagation();
                             setSelectedUsageId(usage.usageId);
                             setSelectedAudioId(null);
+                            setSelectedSubtitleId(null);
                             if (win) setPlayheadSeconds(win.startSeconds);
                           }}
                           onDragEnd={() => setDragUsageIdx(null)}
@@ -3626,6 +3848,7 @@ export function SequencePage({
                               e.preventDefault();
                               setSelectedUsageId(usage.usageId);
                               setSelectedAudioId(null);
+                              setSelectedSubtitleId(null);
                               if (win) setPlayheadSeconds(win.startSeconds);
                             }
                           }}
@@ -3708,7 +3931,10 @@ export function SequencePage({
             onCommitTrackTiming={(trackId, patch) => patchAudioTrack(trackId, patch)}
             onDeleteTrack={removeAudioTrack}
             onSeek={setPlayheadSeconds}
-            onSelectTrack={(trackId) => setSelectedAudioId(trackId)}
+            onSelectTrack={(trackId) => {
+              setSelectedAudioId(trackId);
+              setSelectedSubtitleId(null);
+            }}
             onToggleLaneMute={handleToggleAudioLaneMute}
             onToggleLaneSolo={handleToggleAudioLaneSolo}
             pixelsPerSecond={timelinePixelsPerSecond}

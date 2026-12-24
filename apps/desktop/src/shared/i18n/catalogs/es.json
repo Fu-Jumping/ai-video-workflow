@@ -3259,5 +3259,10 @@
   "画面适配：铺满（点击切换留边）": "Ajuste: Rellenar (clic para bordes)",
   "读取音频素材": "Cargar recursos de audio",
   "删除字幕": "Eliminar subtítulo",
-  "返回视频片段属性": "Volver a las propiedades del clip de video"
+  "返回视频片段属性": "Volver a las propiedades del clip de video",
+  "字幕属性": "Propiedades del subtítulo",
+  "主字幕": "Subtítulo principal",
+  "说话人": "Hablante",
+  "片段内起点(s)": "Inicio del clip (s)",
+  "片段内终点(s)": "Fin del clip (s)"
 }
