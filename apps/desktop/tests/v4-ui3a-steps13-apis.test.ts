@@ -616,4 +616,101 @@ describe("UI-3A Step 1 & Step 3 服务端与 HTTP 接口", () => {
     const planningSnapFiles = await readdir(path.join(projectRoot, ".cranefilm/snapshots/planning")).catch(() => []);
     expect(planningSnapFiles).toHaveLength(0);
   });
+
+  it("CR2 #5：写入后刷新期间切换项目，不得暂停新项目 B 的批量任务（project/prompt/generation 路由）", async () => {
+    const projectRoot = await seedPlanningAndStoryboardProject("avw-cr2-route-race-");
+    const session = createProjectSession();
+    cleanups.push(async () => {
+      await session.close();
+    });
+    const access: AccessConfig = {
+      token: "cr2-race-token",
+      allowedOrigins: [],
+    };
+    const handler = createRequestHandler(access, session);
+    const server: Server = createServer(((req: unknown, res: unknown) => handler(req as never, res as never)) as never);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    cleanups.push(() => new Promise<void>((resolve) => {
+      if (!server.listening) { resolve(); return; }
+      server.closeAllConnections();
+      server.close(() => resolve());
+    }));
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("server address unavailable");
+    const base = `http://127.0.0.1:${addr.port}`;
+    const headers = {
+      "content-type": "application/json",
+      authorization: `Bearer ${access.token}`,
+    };
+
+    expect((await fetch(`${base}/api/project/open`, { method: "POST", headers, body: JSON.stringify({ path: projectRoot }) })).status).toBe(200);
+    const projectASource = session.dataSource;
+    const pauseA = vi.fn(async () => 1);
+    const pauseB = vi.fn(async () => 1);
+    const origRefresh = session.refreshProject.bind(session);
+    const fakeTasksA = { pauseStaleBatchTasks: pauseA };
+    const fakeTasksB = { pauseStaleBatchTasks: pauseB };
+    const fakeSourceB = { snapshot: projectASource!.snapshot };
+
+    let nextSwap = false;
+    vi.spyOn(session, "refreshProject").mockImplementation(async () => {
+      const res = await origRefresh();
+      if (nextSwap) {
+        nextSwap = false;
+        Object.defineProperty(session, "dataSource", { configurable: true, get: () => fakeSourceB });
+        Object.defineProperty(session, "tasks", { configurable: true, get: () => fakeTasksB });
+      }
+      return res;
+    });
+
+    const resetToA = () => {
+      Object.defineProperty(session, "dataSource", { configurable: true, get: () => projectASource });
+      Object.defineProperty(session, "tasks", { configurable: true, get: () => fakeTasksA });
+      nextSwap = true;
+    };
+
+    // 1. project-routes.ts (/api/project/storyboard/setting-ref)
+    resetToA();
+    const projRes = await fetch(`${base}/api/project/storyboard/setting-ref`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ shotId: "shot-001", action: "bind", entityId: SCN_ID }),
+    });
+    expect(((await projRes.json()) as { ok: boolean }).ok).toBe(true);
+    expect(pauseA).not.toHaveBeenCalled();
+    expect(pauseB).not.toHaveBeenCalled();
+
+    // 2. prompt-routes.ts (/api/project/prompts/step4/save)
+    resetToA();
+    const promptRes = await fetch(`${base}/api/project/prompts/step4/save`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        shotId: "shot-001",
+        keyframeId: "keyframe-01",
+        assembledPrompt: "晨光微亮，铜灯映照木桌。",
+        manualEdit: true,
+      }),
+    });
+    expect(((await promptRes.json()) as { ok: boolean }).ok).toBe(true);
+    expect(pauseA).not.toHaveBeenCalled();
+    expect(pauseB).not.toHaveBeenCalled();
+
+    // 3. generation-routes.ts (/api/project/setting-media/adopt)
+    resetToA();
+    const png1x1Base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const genRes = await fetch(`${base}/api/project/setting-media/adopt`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        kind: "foundation",
+        stableId: CHR_ID,
+        bytesBase64: png1x1Base64,
+        fileName: "cr2-race.png",
+      }),
+    });
+    expect(((await genRes.json()) as { ok: boolean }).ok).toBe(true);
+    expect(pauseA).not.toHaveBeenCalled();
+    expect(pauseB).not.toHaveBeenCalled();
+  });
 });

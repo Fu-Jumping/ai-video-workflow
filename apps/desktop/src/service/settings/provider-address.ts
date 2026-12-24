@@ -153,6 +153,10 @@ function classifyIpv6(inner: string): ProviderHostCategory {
 
   // 链路本地 fe80::/10
   if ((groups[0]! & 0xffc0) === 0xfe80) return "forbidden";
+  // 弃用的站点本地地址 fec0::/10
+  if ((groups[0]! & 0xffc0) === 0xfec0) return "forbidden";
+  // Teredo 隧道地址 2001:0000::/32（内嵌经混淆的 IPv4 目标）
+  if (groups[0] === 0x2001 && groups[1] === 0x0000) return "forbidden";
   // 组播 ff00::/8
   if ((groups[0]! & 0xff00) === 0xff00) return "forbidden";
   // AWS EC2 IPv6 元数据 fd00:ec2::254
@@ -268,12 +272,14 @@ export interface AssertResolvedHostSafeOptions {
 }
 
 /**
- * 校验域名经 DNS 解析后的实际 IP 是否落在受保护/内网地址段（防 DNS 重绑定 SSRF）。
+ * 解析并校验域名经 DNS 解析后的实际 IP 是否落在受保护/内网地址段（防 DNS 重绑定 SSRF），
+ * 返回已校验的地址记录供后续出站连接固定 IP（消除 TOCTOU 窗口）。
+ * 对 localhost（且 allowLoopback=true）返回空数组，调用方如需建立连接应自行解析并固定回环记录。
  */
-export async function assertResolvedHostSafe(
+export async function resolveSafeHostRecords(
   rawUrlOrHostname: string,
   options: AssertResolvedHostSafeOptions = {},
-): Promise<void> {
+): Promise<Array<{ address: string; family: number }>> {
   let hostname = rawUrlOrHostname.trim();
   if (hostname.includes("://")) {
     hostname = new URL(hostname).hostname;
@@ -286,7 +292,7 @@ export async function assertResolvedHostSafe(
     if (options.allowLoopback !== true) {
       throw new Error("目标地址属于本机回环地址，已拒绝访问。");
     }
-    return;
+    return [];
   }
 
   const directFamily = isIP(cleanHost);
@@ -313,4 +319,15 @@ export async function assertResolvedHostSafe(
       throw new Error("目标域名解析到了私有局域网地址（疑似 DNS 重绑定），已拒绝访问。");
     }
   }
+  return records.map((record) => ({ address: record.address, family: record.family }));
+}
+
+/**
+ * 校验域名经 DNS 解析后的实际 IP 是否落在受保护/内网地址段（防 DNS 重绑定 SSRF）。
+ */
+export async function assertResolvedHostSafe(
+  rawUrlOrHostname: string,
+  options: AssertResolvedHostSafeOptions = {},
+): Promise<void> {
+  await resolveSafeHostRecords(rawUrlOrHostname, options);
 }

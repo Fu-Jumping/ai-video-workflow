@@ -13,6 +13,7 @@ import {
 import { assembleContentTree, loadMaterialIndex } from "cranefilm/lib/content-assemble";
 
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
+import { filterAssembledTouchedPaths } from "./keyframe-source-sync.js";
 import { withReviewLock } from "./media-review.js";
 import { candidateFileInfo, mediaAssetViewOf, type MediaAssetView } from "./read-model.js";
 import { assertMediaReviewWritable, clearMediaNeedsRecheck, readMediaReviewStore, MediaReviewStoreError } from "../persist/media-review-store.js";
@@ -171,10 +172,17 @@ export async function applyMediaSelection(
       };
     }
     const assembled = await assembleContentTree(projectRoot, { skipBackup: true }).catch(() => null);
-    const changedRelPaths = assembled
-      ? assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath)
-      : [];
-    await syncBaselineAfterDesktopWrite(projectRoot, [mediaRecordPath(updatedRecord.identity), ...changedRelPaths]);
+    const filtered = assembled
+      ? filterAssembledTouchedPaths({
+          modifiedSourceRelPaths: [],
+          deletedDerivedRelPaths: [],
+          assembleResult: assembled,
+        })
+      : null;
+    await syncBaselineAfterDesktopWrite(projectRoot, [
+      mediaRecordPath(updatedRecord.identity),
+      ...(filtered?.touchedRelPaths ?? []),
+    ]);
     const updated = candidates[indexInRecord] as MediaCandidateRecord;
     return { ok: true as const, data: mediaAssetViewOf(updatedRecord, updated, (await candidateFileInfo(projectRoot, updatedRecord, updated)).sha256, await readMediaReviewStore(projectRoot)) };
     }));

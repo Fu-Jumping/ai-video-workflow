@@ -622,6 +622,7 @@ async function collectCandidateImagesInDir(
   entries.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
   for (const entry of entries) {
     if (out.length >= limit) return;
+    if (entry.name.startsWith(".") || entry.name === "backups" || entry.name === "已迁移") continue;
     const full = path.join(dirAbs, entry.name);
     if (entry.isDirectory()) {
       await collectCandidateImagesInDir(projectRoot, full, group, seen, out, limit);

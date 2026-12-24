@@ -284,7 +284,7 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
       try {
         await readStructureSnapshot(root);
         const assembly = await assembleContentTree(root, { dryRun: true });
-        if (!assembly.ok || assembly.issues.length > 0 || assembly.changes.some((change) => change.kind !== "unchanged")) {
+        if (!assembly.ok || assembly.issues.some((issue) => issue.code !== "content-tree-pending") || assembly.changes.some((change) => change.kind !== "unchanged")) {
           throw new Error("恢复后的内容树或生成投影不一致。 ");
         }
         receipt.status = "rolled-back";

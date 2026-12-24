@@ -34,8 +34,11 @@ import {
 } from "../tasks/platform-types.js";
 import {
   bindDreaminaCanvas,
+  CorruptDreaminaBindingsError,
+  dreaminaBindingsPath,
   getCachedDreaminaReference,
   readDreaminaBindings,
+  readDreaminaBindingsReadOnly,
   upsertDreaminaReference,
   type DreaminaCanvasBinding,
 } from "./dreamina-bindings.js";
@@ -752,6 +755,62 @@ export interface QuotePayloadSha256Input {
   references?: ReadonlyArray<{ path: string; sha256?: string }>;
   targetOutputDir?: string;
   includeReferenceSha256?: boolean;
+  extraParams?: Record<string, unknown>;
+}
+
+const QUOTE_HASH_EXCLUDED_EXTRA_KEYS = new Set([
+  "quoteId",
+  "draftNodeId",
+  "canvasId",
+  "canvasWebUrl",
+  "approvedCreditCeiling",
+  "creditAuthorized",
+  "requiresConfirmation",
+  "targetOutputDir",
+  "estimatedCredits",
+  "submitId",
+  "idempotencyKey",
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+function canonicalizeQuoteExtraValue(value: unknown, depth = 0): unknown {
+  if (depth > 6 || value === undefined) return undefined;
+  if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      const normalized = canonicalizeQuoteExtraValue(item, depth + 1);
+      return normalized === undefined ? null : normalized;
+    });
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    const keys = Object.keys(value as Record<string, unknown>).sort();
+    for (const key of keys) {
+      if (key.startsWith("__") || key === "constructor" || key === "prototype") continue;
+      const normalized = canonicalizeQuoteExtraValue((value as Record<string, unknown>)[key], depth + 1);
+      if (normalized !== undefined) out[key] = normalized;
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function canonicalizeQuoteExtraParams(
+  params: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!params || typeof params !== "object" || Array.isArray(params)) return undefined;
+  const out: Record<string, unknown> = {};
+  const keys = Object.keys(params).sort();
+  for (const key of keys) {
+    if (key.startsWith("__") || QUOTE_HASH_EXCLUDED_EXTRA_KEYS.has(key)) continue;
+    const normalized = canonicalizeQuoteExtraValue(params[key], 0);
+    if (normalized !== undefined) out[key] = normalized;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** 规范化并计算报价单与派发请求的一致性载荷摘要（覆盖全部核心计费与目标参数）。 */
@@ -774,6 +833,7 @@ export function computeDreaminaQuotePayloadSha256(input: QuotePayloadSha256Input
     }
     return { path: normalizedPath };
   });
+  const normalizedExtra = canonicalizeQuoteExtraParams(input.extraParams);
   const canonical = {
     providerId: input.providerId.trim().toLowerCase(),
     kind: input.kind,
@@ -789,6 +849,7 @@ export function computeDreaminaQuotePayloadSha256(input: QuotePayloadSha256Input
     count: normalizedCount,
     references: normalizedRefs,
     targetOutputDir: input.targetOutputDir?.trim().replaceAll("\\", "/").replace(/\/+$/u, "") ?? "",
+    ...(normalizedExtra !== undefined ? { extraParams: normalizedExtra } : {}),
   };
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
@@ -829,6 +890,14 @@ export function createDreaminaGenerationPlatform(
     string,
     {
       promise: Promise<{ resourceId: string; nodeId: string }>;
+      activeWaiters: number;
+      controller: AbortController;
+    }
+  >();
+  const inFlightSubmits = new Map<
+    string,
+    {
+      promise: Promise<GenerationJobSnapshot>;
       activeWaiters: number;
       controller: AbortController;
     }
@@ -1336,18 +1405,33 @@ export function createDreaminaGenerationPlatform(
     projectRoot: string,
     opts: { preferredCanvasId?: string; preferredTitle?: string; signal?: AbortSignal } = {},
   ): Promise<DreaminaCanvasBinding> {
-    const existing = await readDreaminaBindings(projectRoot);
+    const bindingsResult = await readDreaminaBindingsReadOnly(projectRoot);
+    if (!bindingsResult.ok && bindingsResult.corrupt) {
+      const err = new CorruptDreaminaBindingsError(dreaminaBindingsPath(projectRoot), "", bindingsResult.error);
+      err.message = `即梦绑定文件已损坏（只读检查未自动写入备份）：${bindingsResult.error}`;
+      throw err;
+    }
+    const existing = bindingsResult.bindings ?? { schemaVersion: 1 as const, canvas: null, references: {} };
     if (opts.preferredCanvasId && opts.preferredCanvasId.trim().length > 0) {
       const targetId = opts.preferredCanvasId.trim();
       if (existing.canvas && existing.canvas.canvasId === targetId) {
         return existing.canvas;
       }
-      const updated = await bindDreaminaCanvas(projectRoot, {
+      if (existing.canvas && existing.canvas.canvasId !== targetId) {
+        throw new GenerationPlatformHttpError({
+          code: "dreamina-canvas-mismatch",
+          message: "请求的画布与当前项目已绑定的即梦画布不一致，报价阶段禁止自动切换绑定并清空参考图缓存；请先显式绑定目标画布。",
+          httpStatus: 409,
+        });
+      }
+      const ts = new Date(now()).toISOString();
+      return {
         canvasId: targetId,
         title: opts.preferredTitle?.trim() || path.basename(projectRoot) || "AVW 项目画布",
         webUrl: null,
-      });
-      return updated.canvas!;
+        boundAt: ts,
+        updatedAt: ts,
+      };
     }
     if (existing.canvas?.canvasId) {
       return existing.canvas;
@@ -1501,6 +1585,10 @@ export function createDreaminaGenerationPlatform(
 
     const flightKey = `${normalizeProjectRootForQuote(projectRoot)}::${canvasId}::${safeFile.sha256}`;
     let flight = inFlightRefUploads.get(flightKey);
+    if (flight?.controller.signal.aborted) {
+      inFlightRefUploads.delete(flightKey);
+      flight = undefined;
+    }
     const joinedExisting = flight !== undefined;
 
     if (!flight) {
@@ -1596,6 +1684,9 @@ export function createDreaminaGenerationPlatform(
       decremented = true;
       flight!.activeWaiters = Math.max(0, flight!.activeWaiters - 1);
       if (aborted && flight!.activeWaiters === 0) {
+        if (inFlightRefUploads.get(flightKey) === flight) {
+          inFlightRefUploads.delete(flightKey);
+        }
         flight!.controller.abort();
       }
     };
@@ -1688,7 +1779,9 @@ export function createDreaminaGenerationPlatform(
       const resolvedTempDir = await realpath(tempDir);
       const data = asRecord(res.data);
       const reportedPath = pickString(data, ["outputPath", "path"]);
-      const candidatePath = reportedPath ?? tempFile;
+      const candidatePath = reportedPath
+        ? (path.isAbsolute(reportedPath) ? reportedPath : path.resolve(tempDir, reportedPath))
+        : tempFile;
       const candidateLstat = await lstat(candidatePath);
       if (candidateLstat.isSymbolicLink() || !candidateLstat.isFile()) {
         throw new Error("即梦下载的产物路径不是安全的普通文件（拒绝符号链接或非常规文件）。");
@@ -1906,7 +1999,7 @@ export function createDreaminaGenerationPlatform(
         quoteExpiresAt: new Date(expiresAt).toISOString(),
       };
     } catch (error: unknown) {
-      if (error instanceof TaskCancelledError) throw error;
+      if (error instanceof TaskCancelledError || error instanceof CorruptDreaminaBindingsError) throw error;
       const err = error instanceof GenerationPlatformHttpError ? error : null;
       return {
         ok: false,
@@ -2080,8 +2173,13 @@ export function createDreaminaGenerationPlatform(
     },
 
     async getProjectCanvas(projectRoot) {
-      const bindings = await readDreaminaBindings(projectRoot);
-      return bindings.canvas;
+      const result = await readDreaminaBindingsReadOnly(projectRoot);
+      if (!result.ok && result.corrupt) {
+        const err = new CorruptDreaminaBindingsError(dreaminaBindingsPath(projectRoot), "", result.error);
+        err.message = `即梦绑定文件已损坏（只读检查未自动写入备份）：${result.error}`;
+        throw err;
+      }
+      return result.bindings?.canvas ?? null;
     },
 
     async listCanvases(signal) {
@@ -2215,14 +2313,15 @@ export function createDreaminaGenerationPlatform(
     },
 
     async submit(input, signal) {
-      submitCalls += 1;
       if (signal?.aborted) throw new TaskCancelledError();
 
       if (input.idempotencyKey && byIdempotencyKey.has(input.idempotencyKey)) {
+        submitCalls += 1;
         duplicateIdempotencyCount += 1;
         return { ...byIdempotencyKey.get(input.idempotencyKey)!.snapshot };
       }
 
+      const executeSubmit = async (submitSignal?: AbortSignal): Promise<GenerationJobSnapshot> => {
       const extra = input.extraParams ?? {};
       const rawCeiling = extra.approvedCreditCeiling;
       const approvedCreditCeiling =
@@ -2310,7 +2409,7 @@ export function createDreaminaGenerationPlatform(
             httpStatus: 400,
           });
         }
-        const quote = await quoteGeneration(input, signal);
+        const quote = await quoteGeneration(input, submitSignal);
         if (!quote.ok) {
           throw new GenerationPlatformHttpError({
             code: quote.code ?? "dreamina-quote-failed",
@@ -2350,7 +2449,7 @@ export function createDreaminaGenerationPlatform(
             projectId: canvasId,
             nodeId: draftNodeId,
             creditCeiling: approvedCreditCeiling,
-            signal,
+            signal: submitSignal,
           });
           if (!confirmRes.ok) {
             throw mapCliFailureToHttpError(confirmRes, "确认积分上限");
@@ -2372,7 +2471,7 @@ export function createDreaminaGenerationPlatform(
             const quoteRes = await runner.nodeQuote({
               projectId: canvasId,
               nodeId: draftNodeId,
-              signal,
+              signal: submitSignal,
             });
             if (!quoteRes.ok) {
               throw mapCliFailureToHttpError(quoteRes, "核验零积分报价");
@@ -2410,7 +2509,7 @@ export function createDreaminaGenerationPlatform(
           nodeId: draftNodeId,
           submitId,
           ...(creditToken ? { creditToken } : {}),
-          signal,
+          signal: submitSignal,
         });
         if (!runRes.ok) {
           throw mapCliFailureToHttpError(runRes, "提交节点运行", { treatIncompleteAsUncertain: true });
@@ -2454,6 +2553,78 @@ export function createDreaminaGenerationPlatform(
       } finally {
         creditToken = undefined;
         releaseTokenLease?.();
+      }
+      };
+
+      const idemKey = input.idempotencyKey;
+      if (!idemKey) {
+        submitCalls += 1;
+        return await executeSubmit(signal);
+      }
+
+      let flight = inFlightSubmits.get(idemKey);
+      if (flight?.controller.signal.aborted) {
+        inFlightSubmits.delete(idemKey);
+        flight = undefined;
+      }
+      submitCalls += 1;
+      if (flight) {
+        duplicateIdempotencyCount += 1;
+      } else {
+        const controller = new AbortController();
+        const promise = executeSubmit(controller.signal).finally(() => {
+          if (inFlightSubmits.get(idemKey) === flight) {
+            inFlightSubmits.delete(idemKey);
+          }
+        });
+        promise.catch(() => undefined);
+        flight = { promise, activeWaiters: 0, controller };
+        inFlightSubmits.set(idemKey, flight);
+      }
+
+      flight.activeWaiters += 1;
+      let decremented = false;
+      const releaseWaiter = (aborted: boolean) => {
+        if (decremented) return;
+        decremented = true;
+        flight!.activeWaiters = Math.max(0, flight!.activeWaiters - 1);
+        if (aborted && flight!.activeWaiters === 0) {
+          if (inFlightSubmits.get(idemKey) === flight) {
+            inFlightSubmits.delete(idemKey);
+          }
+          flight!.controller.abort();
+        }
+      };
+
+      try {
+        if (!signal) {
+          const snapshot = await flight.promise;
+          return { ...snapshot };
+        }
+        if (signal.aborted) {
+          releaseWaiter(true);
+          throw new TaskCancelledError();
+        }
+        const snapshot = await new Promise<GenerationJobSnapshot>((resolve, reject) => {
+          const onAbort = () => {
+            releaseWaiter(true);
+            reject(new TaskCancelledError());
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+          flight!.promise.then(
+            (value) => {
+              signal.removeEventListener("abort", onAbort);
+              resolve(value);
+            },
+            (err) => {
+              signal.removeEventListener("abort", onAbort);
+              reject(err);
+            },
+          );
+        });
+        return { ...snapshot };
+      } finally {
+        releaseWaiter(false);
       }
     },
 
@@ -2586,8 +2757,8 @@ export function createDreaminaGenerationPlatform(
         || parsedFromTaskId?.canvasId
         || "";
       if (!canvasId && typeof context?.projectRoot === "string" && context.projectRoot.trim().length > 0) {
-        const bindings = await readDreaminaBindings(context.projectRoot.trim()).catch(() => null);
-        canvasId = bindings?.canvas?.canvasId ?? "";
+        const bindings = await readDreaminaBindingsReadOnly(context.projectRoot.trim()).catch(() => null);
+        canvasId = bindings?.bindings?.canvas?.canvasId ?? "";
       }
       if (!canvasId) {
         throw new GenerationPlatformHttpError({

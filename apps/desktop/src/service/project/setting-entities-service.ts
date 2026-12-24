@@ -1110,42 +1110,64 @@ function applyStructuredFieldUpdates(
   }
 
   if (!span.isChild && span.category === "character") {
+    const existingMain = span.fields.find((item) => item.label === "主角色")?.value.trim() !== "否";
     const effectiveMain =
       updates.isMain !== undefined
         ? updates.isMain
         : (nextValueByLabel.get("主角色") ?? span.fields.find((item) => item.label === "主角色")?.value.trim()) !== "否";
+    const isMainChanged =
+      (updates.isMain !== undefined && updates.isMain !== existingMain)
+      || (explicitFieldLabels.has("主角色") && effectiveMain !== existingMain);
+    const hasExistingRef = span.fields.some((item) => item.label === "三视图引用" && item.value.trim().length > 0);
+    const hasExplicitRef = explicitFieldLabels.has("三视图引用");
     if (updates.isMain !== undefined) {
       setUpdate("主角色", effectiveMain ? "是" : "否");
     }
-    if (effectiveMain) {
-      setUpdate("三视图引用", `@${effectiveName}三视图`);
-    } else if (updates.isMain === false) {
-      setUpdate("三视图引用", "无（配角不声明三视图）");
-    } else if (
-      updates.name !== undefined
-      && span.fields.some((item) => item.label === "三视图引用" && item.value.trim().startsWith("@"))
-    ) {
-      setUpdate("三视图引用", `@${effectiveName}三视图`);
+    if (!hasExplicitRef) {
+      if (effectiveMain) {
+        if (isMainChanged || !hasExistingRef) {
+          setUpdate("三视图引用", `@${effectiveName}三视图`);
+        } else if (
+          updates.name !== undefined
+          && effectiveName !== span.name
+          && span.fields.some((item) => item.label === "三视图引用" && item.value.trim().startsWith("@"))
+        ) {
+          setUpdate("三视图引用", `@${effectiveName}三视图`);
+        }
+      } else if (isMainChanged) {
+        setUpdate("三视图引用", "无（配角不声明三视图）");
+      }
     }
   }
 
   if (!span.isChild && span.category === "scene") {
+    const existingNeeds = span.fields.find((item) => item.label === "需要场景图")?.value.trim() !== "否";
     const effectiveNeeds =
       updates.needsImage !== undefined
         ? updates.needsImage
         : (nextValueByLabel.get("需要场景图") ?? span.fields.find((item) => item.label === "需要场景图")?.value.trim()) !== "否";
+    const isNeedsChanged =
+      (updates.needsImage !== undefined && updates.needsImage !== existingNeeds)
+      || (explicitFieldLabels.has("需要场景图") && effectiveNeeds !== existingNeeds);
+    const hasExistingRef = span.fields.some((item) => item.label === "场景图引用" && item.value.trim().length > 0);
+    const hasExplicitRef = explicitFieldLabels.has("场景图引用");
     if (updates.needsImage !== undefined) {
       setUpdate("需要场景图", effectiveNeeds ? "是" : "否");
     }
-    if (effectiveNeeds) {
-      setUpdate("场景图引用", `@${effectiveName}场景图`);
-    } else if (updates.needsImage === false) {
-      setUpdate("场景图引用", "无（通用空间无需独立场景图）");
-    } else if (
-      updates.name !== undefined
-      && span.fields.some((item) => item.label === "场景图引用" && item.value.trim().startsWith("@"))
-    ) {
-      setUpdate("场景图引用", `@${effectiveName}场景图`);
+    if (!hasExplicitRef) {
+      if (effectiveNeeds) {
+        if (isNeedsChanged || !hasExistingRef) {
+          setUpdate("场景图引用", `@${effectiveName}场景图`);
+        } else if (
+          updates.name !== undefined
+          && effectiveName !== span.name
+          && span.fields.some((item) => item.label === "场景图引用" && item.value.trim().startsWith("@"))
+        ) {
+          setUpdate("场景图引用", `@${effectiveName}场景图`);
+        }
+      } else if (isNeedsChanged) {
+        setUpdate("场景图引用", "无（通用空间无需独立场景图）");
+      }
     }
   }
 
@@ -1348,7 +1370,7 @@ export async function addStep2SettingVariant(
 
     const docSpans = findEntitySpansInDocument(parentSpan.relPath, parentSpan.absPath, parentSpan.fileContent);
     const duplicate = docSpans.find(
-      (item) => item.isChild && item.parentId === parentSpan.entityId && item.name === validName,
+      (item) => item.isChild && item.parentId === parentSpan.entityId && item.name.toLowerCase() === validName.toLowerCase(),
     );
     if (duplicate) {
       throw new SettingEntityError("invalid-input", `「${parentSpan.name}」下已存在同名子项「${validName}」。`, 400);

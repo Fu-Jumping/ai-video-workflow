@@ -297,6 +297,50 @@ describe("electron/media-protocol 四重校验（C-22）", () => {
     expect(abortedRange.headers.get("Cache-Control")).toBe("no-store");
     expect((await abortedRange.arrayBuffer()).byteLength).toBe(0);
 
+    // D05a-01: 仅对 Origin: null（file://）与白名单 allowedOrigins 回传精准 CORS 头，绝不回传 * 或信任外部站点
+    const corsHandler = createAvwMediaHandler({
+      getProjectRoot: () => activeRoot,
+      allowedOrigins: ["http://127.0.0.1:5173"],
+    });
+    const nullOriginRes = await corsHandler(
+      new Request("avw-media://project/outputs/clip.mp4", { headers: { Origin: "null" } }),
+    );
+    expect(nullOriginRes.headers.get("Access-Control-Allow-Origin")).toBe("null");
+    expect(nullOriginRes.headers.get("Vary")).toBe("Origin");
+
+    for (const allowedDest of ["image", "audio", "video", "track"]) {
+      const res = await corsHandler(
+        new Request("avw-media://project/outputs/clip.mp4", {
+          headers: { Origin: "null", "Sec-Fetch-Dest": allowedDest },
+        }),
+      );
+      expect(res.headers.get("Access-Control-Allow-Origin"), allowedDest).toBe("null");
+      expect(res.headers.get("Vary"), allowedDest).toBe("Origin");
+    }
+
+    for (const deniedDest of ["empty", "document", "iframe", "script"]) {
+      const res = await corsHandler(
+        new Request("avw-media://project/outputs/clip.mp4", {
+          headers: { Origin: "null", "Sec-Fetch-Dest": deniedDest },
+        }),
+      );
+      expect(res.headers.get("Access-Control-Allow-Origin"), deniedDest).toBeNull();
+    }
+
+    const devOriginRes = await corsHandler(
+      new Request("avw-media://project/outputs/clip.mp4", { headers: { Origin: "http://127.0.0.1:5173" } }),
+    );
+    expect(devOriginRes.headers.get("Access-Control-Allow-Origin")).toBe("http://127.0.0.1:5173");
+    expect(devOriginRes.headers.get("Vary")).toBe("Origin");
+
+    const evilOriginRes = await corsHandler(
+      new Request("avw-media://project/outputs/clip.mp4", { headers: { Origin: "https://evil.example" } }),
+    );
+    expect(evilOriginRes.headers.get("Access-Control-Allow-Origin")).toBeNull();
+
+    const noOriginRes = await corsHandler(new Request("avw-media://project/outputs/clip.mp4"));
+    expect(noOriginRes.headers.get("Access-Control-Allow-Origin")).toBeNull();
+
     // 常规图片（无 ?v= 且非封面目录）同样无条件返回 Cache-Control: no-store 与正确 MIME
     const pngRes = await handler(new Request("avw-media://project/outputs/shot%201.png"));
     expect(pngRes.status).toBe(200);

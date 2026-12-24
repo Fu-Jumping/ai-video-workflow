@@ -45,6 +45,10 @@ export function parseMultiFormatDimensions(bytes: Buffer): ParsedImageDimensions
         offset += 1;
         continue;
       }
+      while (offset + 1 < bytes.length && bytes[offset + 1] === 0xff) {
+        offset += 1;
+      }
+      if (offset + 1 >= bytes.length) break;
       const marker = bytes[offset + 1]!;
       if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
         offset += 2;
@@ -266,6 +270,7 @@ export function decodeJpegPixels(bytes: Buffer): DecodedRgbaImage {
   const components: Array<{ id: number; h: number; v: number; qId: number; blocks?: Uint8Array }> = [];
   let offset = 2;
   let sosOffset = -1;
+  let sofSeen = false;
   const scanComps: Array<{ compIdx: number; dcId: number; acId: number }> = [];
 
   while (offset + 2 <= bytes.length) {
@@ -273,6 +278,10 @@ export function decodeJpegPixels(bytes: Buffer): DecodedRgbaImage {
       offset += 1;
       continue;
     }
+    while (offset + 1 < bytes.length && bytes[offset + 1] === 0xff) {
+      offset += 1;
+    }
+    if (offset + 1 >= bytes.length) break;
     const marker = bytes[offset + 1]!;
     if (marker === 0xd9) break;
     if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0xd8) {
@@ -331,6 +340,10 @@ export function decodeJpegPixels(bytes: Buffer): DecodedRgbaImage {
         else acTables[th] = table;
       }
     } else if (marker === 0xc0 || marker === 0xc1) {
+      if (sofSeen) {
+        throw new Error("JPEG 包含重复的 SOF 帧头，已拒绝解码。");
+      }
+      sofSeen = true;
       if (len < 8) {
         throw new Error("JPEG SOF 分段长度不足。");
       }
@@ -394,6 +407,10 @@ export function decodeJpegPixels(bytes: Buffer): DecodedRgbaImage {
   ) {
     throw new Error("JPEG 图像缺少有效基线帧头、尺寸超限或色彩分量不受支持。");
   }
+  const seenScanComps = new Set(scanComps.map((sc) => sc.compIdx));
+  if (scanComps.length !== components.length || seenScanComps.size !== components.length) {
+    throw new Error("当前离线纯节点解码暂不支持非交错或多扫描基线 JPEG（SOS 分量不完整），请转换为交错基线 JPEG 或 PNG。");
+  }
 
   let maxH = 1;
   let maxV = 1;
@@ -434,6 +451,9 @@ export function decodeJpegPixels(bytes: Buffer): DecodedRgbaImage {
           for (let bh = 0; bh < comp.h; bh += 1) {
             coeffs.fill(0);
             const dcLen = reader.decodeHuffman(dcTable);
+            if (dcLen > 11) {
+              throw new Error(`JPEG DC 霍夫曼码长非法（${dcLen} > 11）。`);
+            }
             const dcDiff = reader.receiveExtend(dcLen);
             prevDc[sc.compIdx] = prevDc[sc.compIdx]! + dcDiff;
             coeffs[0] = prevDc[sc.compIdx]! * qTable[0]!;
@@ -450,6 +470,9 @@ export function decodeJpegPixels(bytes: Buffer): DecodedRgbaImage {
                   continue;
                 }
                 break;
+              }
+              if (size > 10) {
+                throw new Error(`JPEG AC 霍夫曼码长非法（${size} > 10）。`);
               }
               k += run;
               if (k >= 64) break;
@@ -619,10 +642,16 @@ function readVp8lHuffmanCode(reader: Vp8lBitReader, alphabetSize: number): Vp8lH
     const numSymbols = reader.readBits(1) + 1;
     const isFirst8Bits = reader.readBits(1);
     const sym0 = reader.readBits(isFirst8Bits ? 8 : 1);
+    if (sym0 >= alphabetSize) {
+      throw new Error(`VP8L 简单霍夫曼符号越界（${sym0} >= ${alphabetSize}）。`);
+    }
     if (numSymbols === 1) {
       return { singleSymbol: sym0, codes: new Map(), maxLen: 0, byLen: [] };
     }
     const sym1 = reader.readBits(8);
+    if (sym1 >= alphabetSize) {
+      throw new Error(`VP8L 简单霍夫曼符号越界（${sym1} >= ${alphabetSize}）。`);
+    }
     // RFC 9649 §3.5.2.1: 2-symbol simple Huffman code always assigns bit 0 -> sym0, bit 1 -> sym1.
     return {
       codes: new Map(),
@@ -643,6 +672,9 @@ function readVp8lHuffmanCode(reader: Vp8lBitReader, alphabetSize: number): Vp8lH
   if (useMaxSymbol === 1) {
     const lengthNbits = 2 + 2 * reader.readBits(3);
     maxSymbol = 2 + reader.readBits(lengthNbits);
+    if (maxSymbol > alphabetSize) {
+      throw new Error(`VP8L 霍夫曼 maxSymbol 越界（${maxSymbol} > ${alphabetSize}）。`);
+    }
   }
 
   const codeLengths = new Int32Array(alphabetSize);
@@ -692,7 +724,10 @@ const VP8L_DIST_MAP: Array<[number, number]> = [
   [8, 3], [-8, 3], [4, 8], [-4, 8], [8, 4], [-8, 4], [5, 7], [-5, 7],
 ];
 
-function decodeVp8lLzPrefix(reader: Vp8lBitReader, prefixCode: number): number {
+function decodeVp8lLzPrefix(reader: Vp8lBitReader, prefixCode: number, maxPrefixCode: number): number {
+  if (prefixCode < 0 || prefixCode >= maxPrefixCode) {
+    throw new Error(`VP8L LZ 前缀符号越界（${prefixCode}，上限 ${maxPrefixCode}）。`);
+  }
   if (prefixCode < 4) return prefixCode + 1;
   const extraBits = (prefixCode - 2) >> 1;
   const offset = (2 + (prefixCode & 1)) << extraBits;
@@ -833,11 +868,16 @@ function decodeVp8lImageData(reader: Vp8lBitReader, width: number, height: numbe
   let effectiveW = width;
 
   if (isMain) {
+    const seenTransformTypes = new Set<number>();
     while (reader.readBits(1) === 1) {
       if (transforms.length >= 4) {
         throw new Error("WebP VP8L transform 数量超过规范上限（最多 4 个）。");
       }
       const type = reader.readBits(2);
+      if (seenTransformTypes.has(type)) {
+        throw new Error(`WebP VP8L 包含重复的 transform 类型（${type}）。`);
+      }
+      seenTransformTypes.add(type);
       if (type === 0 || type === 1) {
         const bits = reader.readBits(3) + 2;
         const blockW = Math.ceil(effectiveW / (1 << bits));
@@ -867,6 +907,9 @@ function decodeVp8lImageData(reader: Vp8lBitReader, width: number, height: numbe
 
   const useColorCache = reader.readBits(1);
   const colorCacheBits = useColorCache === 1 ? reader.readBits(4) : 0;
+  if (useColorCache === 1 && (colorCacheBits < 1 || colorCacheBits > 11)) {
+    throw new Error(`WebP VP8L colorCacheBits 超出规范范围（${colorCacheBits}，合法范围 1..11）。`);
+  }
   const colorCacheSize = colorCacheBits > 0 ? 1 << colorCacheBits : 0;
   const colorCache = colorCacheSize > 0 ? new Uint32Array(colorCacheSize) : null;
 
@@ -918,9 +961,12 @@ function decodeVp8lImageData(reader: Vp8lBitReader, width: number, height: numbe
         colorCache[hash] = px;
       }
     } else if (sym < 256 + 24) {
-      const length = decodeVp8lLzPrefix(reader, sym - 256);
+      const length = decodeVp8lLzPrefix(reader, sym - 256, 24);
       const distCode = readVp8lSymbol(reader, tDist);
-      const distPrefix = decodeVp8lLzPrefix(reader, distCode);
+      const distPrefix = decodeVp8lLzPrefix(reader, distCode, 40);
+      if (distPrefix < 1) {
+        throw new Error(`VP8L 距离前缀非法（${distPrefix}）。`);
+      }
       let distance = 1;
       if (distPrefix <= 120) {
         const [dx, dy] = VP8L_DIST_MAP[distPrefix - 1]!;
@@ -937,7 +983,10 @@ function decodeVp8lImageData(reader: Vp8lBitReader, width: number, height: numbe
         }
       }
     } else {
-      const px = colorCache ? colorCache[sym - (256 + 24)]! : 0;
+      if (sym >= 256 + 24 + colorCacheSize || !colorCache) {
+        throw new Error(`VP8L 颜色缓存符号越界（${sym}）。`);
+      }
+      const px = colorCache[sym - (256 + 24)]!;
       argb[idx++] = px;
     }
   }
@@ -2265,22 +2314,28 @@ function decodeVp8LossyPayload(payload: Buffer): DecodedRgbaImage {
   return { width, height, channels: 3, pixels };
 }
 
-function decodeWebpAlphaPlane(alphChunk: Buffer, width: number, height: number): Uint8Array | null {
-  if (alphChunk.length < 1) return null;
+function decodeWebpAlphaPlane(alphChunk: Buffer, width: number, height: number): Uint8Array {
+  if (alphChunk.length < 1) {
+    throw new Error("WebP ALPH 透明通道块为空或已截断。");
+  }
   const flags = alphChunk[0]!;
   const compression = flags & 0x03;
   const filtering = (flags >> 2) & 0x03;
   const raw = alphChunk.subarray(1);
-  let out: Uint8Array | null = null;
-  if (compression === 0 && raw.length >= width * height) {
+  let out: Uint8Array;
+  if (compression === 0) {
+    if (raw.length < width * height) {
+      throw new Error("WebP 未压缩 ALPH 透明通道数据长度不足，图片可能已截断。");
+    }
     out = new Uint8Array(raw.subarray(0, width * height));
   } else if (compression === 1) {
     const reader = new Vp8lBitReader(raw);
     const argb = decodeVp8lImageData(reader, width, height, true);
     out = new Uint8Array(width * height);
     for (let i = 0; i < out.length; i += 1) out[i] = (argb[i]! >>> 8) & 0xff;
+  } else {
+    throw new Error(`不支持的 WebP ALPH 压缩方式（${compression}）。`);
   }
-  if (out === null) return null;
   // RFC 9649 §2.7.2: reverse alpha filtering in-place (1=Horizontal, 2=Vertical, 3=Gradient).
   if (filtering === 1) {
     for (let y = 0; y < height; y += 1) {
@@ -2343,16 +2398,14 @@ export function decodeWebpPixels(bytes: Buffer): DecodedRgbaImage {
       const rgb = decodeVp8LossyPayload(payload);
       if (alphData !== null) {
         const alphaPlane = decodeWebpAlphaPlane(alphData, rgb.width, rgb.height);
-        if (alphaPlane !== null) {
-          const rgba = Buffer.alloc(rgb.width * rgb.height * 4);
-          for (let i = 0; i < rgb.width * rgb.height; i += 1) {
-            rgba[i * 4] = rgb.pixels[i * 3]!;
-            rgba[i * 4 + 1] = rgb.pixels[i * 3 + 1]!;
-            rgba[i * 4 + 2] = rgb.pixels[i * 3 + 2]!;
-            rgba[i * 4 + 3] = alphaPlane[i]!;
-          }
-          return { width: rgb.width, height: rgb.height, channels: 4, pixels: rgba };
+        const rgba = Buffer.alloc(rgb.width * rgb.height * 4);
+        for (let i = 0; i < rgb.width * rgb.height; i += 1) {
+          rgba[i * 4] = rgb.pixels[i * 3]!;
+          rgba[i * 4 + 1] = rgb.pixels[i * 3 + 1]!;
+          rgba[i * 4 + 2] = rgb.pixels[i * 3 + 2]!;
+          rgba[i * 4 + 3] = alphaPlane[i]!;
         }
+        return { width: rgb.width, height: rgb.height, channels: 4, pixels: rgba };
       }
       return rgb;
     }

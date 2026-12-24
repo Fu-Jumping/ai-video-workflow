@@ -12,7 +12,7 @@ export const DREAMINA_CLI_PATH_ENV_VAR = "AVW_DREAMINA_CLI_PATH";
 export const DREAMINA_CLI_DEFAULT_COMMAND = "dreamina-canvas";
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
-const PROFILE_PATTERN = /^[A-Za-z0-9._-]{1,64}$/u;
+const PROFILE_PATTERN = /^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$/u;
 const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 const MAX_STDERR_BYTES = 2 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -946,7 +946,12 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
         assertSafeFlagValue(input.importKind ?? "local_upload", "importKind"),
       ];
       if (input.title && input.title.trim().length > 0) {
-        args.push("--title", assertNoControlChars(input.title.trim(), "节点标题"));
+        const cleanTitle = assertNoControlChars(input.title.trim(), "节点标题");
+        if (cleanTitle.startsWith("-")) {
+          args.push(`--title=${cleanTitle}`);
+        } else {
+          args.push("--title", cleanTitle);
+        }
       }
       if (input.submitId && input.submitId.trim().length > 0) {
         args.push("--submit-id", assertSafeFlagValue(input.submitId.trim(), "submitId"));
@@ -975,9 +980,18 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
       if (input.prompt.includes("\0")) {
         throw new Error("prompt 包含非法空字符");
       }
-      args.push("--prompt", input.prompt);
+      if (input.prompt.startsWith("-")) {
+        args.push(`--prompt=${input.prompt}`);
+      } else {
+        args.push("--prompt", input.prompt);
+      }
       if (input.title && input.title.trim().length > 0) {
-        args.push("--title", assertNoControlChars(input.title.trim(), "title"));
+        const cleanTitle = assertNoControlChars(input.title.trim(), "title");
+        if (cleanTitle.startsWith("-")) {
+          args.push(`--title=${cleanTitle}`);
+        } else {
+          args.push("--title", cleanTitle);
+        }
       }
       if (input.mode !== "t2v" && Array.isArray(input.refs)) {
         for (const ref of input.refs) {
@@ -1001,7 +1015,10 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
     async nodeConfirm(input) {
       const projectId = assertSafeFlagValue(input.projectId.trim(), "projectId");
       const nodeId = assertSafeFlagValue(input.nodeId.trim(), "nodeId");
-      const ceiling = Math.max(0, Math.floor(input.creditCeiling));
+      if (!Number.isFinite(input.creditCeiling) || input.creditCeiling < 0) {
+        throw new Error("creditCeiling 必须为非负有限数字");
+      }
+      const ceiling = Math.floor(input.creditCeiling);
       const result = await runRaw(
         [
           "node",
@@ -1035,7 +1052,12 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
         submitId,
       ];
       if (input.creditToken && input.creditToken.trim().length > 0) {
-        args.push("--credit-token", assertNoControlChars(input.creditToken.trim(), "creditToken"));
+        const cleanToken = assertNoControlChars(input.creditToken.trim(), "creditToken");
+        if (cleanToken.startsWith("-")) {
+          args.push(`--credit-token=${cleanToken}`);
+        } else {
+          args.push("--credit-token", cleanToken);
+        }
       } else if (input.creditCeiling !== undefined && Number.isFinite(input.creditCeiling) && input.creditCeiling >= 0) {
         args.push("--credit-ceiling", String(Math.floor(input.creditCeiling)));
       }
@@ -1047,7 +1069,7 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
     },
     operationStatus(input) {
       const submitId = assertSafePositionalInput(input.submitId.trim(), "submitId");
-      const projectId = assertNoControlChars(input.projectId.trim(), "projectId");
+      const projectId = assertSafeFlagValue(input.projectId.trim(), "projectId");
       return runRaw(
         ["operation", "status", submitId, "--project-id", projectId, "--format", "json"],
         { signal: input.signal },
@@ -1055,8 +1077,8 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
     },
     resourceDownload(input) {
       const resourceId = assertSafePositionalInput(input.resourceId.trim(), "resourceId");
-      const projectId = assertNoControlChars(input.projectId.trim(), "projectId");
-      const outputPath = assertNoControlChars(input.outputPath, "outputPath");
+      const projectId = assertSafeFlagValue(input.projectId.trim(), "projectId");
+      const outputPath = assertSafeFlagValue(input.outputPath, "outputPath");
       return runRaw(
         ["resource", "download", resourceId, "--project-id", projectId, "--output", outputPath, "--format", "json"],
         { timeoutMs: TRANSFER_TIMEOUT_MS, signal: input.signal },

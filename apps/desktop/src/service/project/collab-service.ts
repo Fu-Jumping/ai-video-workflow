@@ -31,6 +31,7 @@ import {
   DEFAULT_VIDEO_MODEL_KEY,
   resolveLegacyVideoModelKey,
 } from "cranefilm/lib/libtv/model-catalog";
+import { step6EdlRelPath } from "cranefilm/lib/jianying-edl";
 import { resolveRepoRoot } from "cranefilm/lib/paths";
 import { PROJECT_CONFIG_DEFAULTS, readProjectConfig, type ExtendedProjectConfig } from "cranefilm/lib/project-config";
 import {
@@ -226,13 +227,15 @@ const FORBIDDEN_HANDOFF_ROOT_FILES = [
   ".clinerules",
 ] as const;
 
+const STEP6_EDL_REL_PATH = step6EdlRelPath();
+
 function isForbiddenHandoffRelPath(relPosix: string): boolean {
   const normalized = relPosix.replace(/\\/gu, "/").toLowerCase();
-  const strippedRoot = normalized.replace(/\.+$/u, "");
+  const strippedRoot = normalized.replace(/[. ]+$/u, "");
   if ((FORBIDDEN_HANDOFF_ROOT_FILES as readonly string[]).includes(strippedRoot)) {
     return true;
   }
-  const firstSegment = (normalized.split("/")[0] ?? "").replace(/\.+$/u, "");
+  const firstSegment = (normalized.split("/")[0] ?? "").replace(/[. ]+$/u, "");
   return FORBIDDEN_HANDOFF_DIR_PREFIXES.some(
     (prefix) => firstSegment === prefix,
   );
@@ -457,7 +460,7 @@ export function quoteShellToken(value: string, options: { platform?: NodeJS.Plat
     if (cleaned.length > 0 && /^[A-Za-z0-9._:/\\=-]+$/u.test(cleaned) && !cleaned.endsWith("\\")) {
       return cleaned;
     }
-    return `'${cleaned.replace(/'/gu, "''")}'`;
+    return `'${cleaned.replace(/['\u2018\u2019\u201a\u201b]/gu, (ch) => ch + ch)}'`;
   }
   if (cleaned.length > 0 && /^[A-Za-z0-9._:/=-]+$/u.test(cleaned)) {
     return cleaned;
@@ -1028,7 +1031,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
       "按需编辑已启用步骤的正式 Markdown 源文件（00_前期研究/ ~ 07_发布物料/，其中分镜与提示词正文唯一事实源在 03_分镜与镜头/）",
     ],
     readonlyGuardrails: [
-      `严禁手改 3 份自动生成只读总单：${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}`,
+      `严禁手改 4 份自动生成只读总单：${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}、${STEP6_EDL_REL_PATH}`,
       "严禁篡改 .cranefilm/shot-overrides.json、.cranefilm/review-baseline/、.cranefilm/review-queue/ 与 IDE 运行镜像目录（.codex/、.cursor/、.claude/、.trae/）",
       "不要把 _views/obsidian/ 观看层或平台记忆当作上游创作事实源",
     ],
@@ -1047,7 +1050,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
       "依据当前阻塞环节，仅编辑对应步骤的正式事实源文稿（00_前期研究/ ~ 07_发布物料/）",
     ],
     readonlyGuardrails: [
-      `严禁手改 3 份自动只读总单（${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}）`,
+      `严禁手改 4 份自动只读总单（${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}、${STEP6_EDL_REL_PATH}）`,
       "严禁篡改 .cranefilm/shot-overrides.json 及运行态内部记录",
     ],
     taskGuidance: [
@@ -1208,7 +1211,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
       "根据选片问题回到对应事实源修订：设定偏差改 02_世界设定/<类别>/<对象名>/00_<对象名>.md；画面与动态偏差改 03_分镜与镜头/ 对应镜头与分镜",
     ],
     readonlyGuardrails: [
-      `严禁手改 3 份自动只读总单（${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}）`,
+      `严禁手改 4 份自动只读总单（${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}、${STEP6_EDL_REL_PATH}）`,
       "严禁直接修改 .cranefilm/shot-overrides.json 或手动篡改 素材记录/ 审核四态",
     ],
     taskGuidance: [
@@ -1228,7 +1231,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     readonlyGuardrails: [
       "优先读取 文档/智能体工作区/待返修批注.md 或调用 MCP `list_open_annotations` 核对完整工单原文",
       "严禁直接手改 .cranefilm/review-annotations.json 或 .cranefilm/review-queue/；工单消项必须通过 `review push --resolves <ANN-xxx>`（或 MCP `review_push`）完成",
-      `严禁手改 3 份自动只读总单（${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}）`,
+      `严禁手改 4 份自动只读总单（${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}、${STEP6_EDL_REL_PATH}）`,
     ],
     taskGuidance: [
       "逐条对照每条未解决工单的修改指令，确认修改完整且未引入回归问题。",

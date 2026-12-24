@@ -61,7 +61,7 @@ export { probeAndRecoverAfterResume };
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "avw-media",
-    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
   },
 ]);
 
@@ -426,6 +426,7 @@ function createWindow(initialTheme: ResolvedWindowTheme = currentWindowTheme): B
       const projectRoot = openedProjectRoot;
       void prepareHumanMaterial(projectRoot, kind).then(async ({ target, receipts }) => {
         if (openedProjectRoot !== projectRoot) return;
+        if (win.isDestroyed()) return;
         if (!target) {
           runtimeLog.write("warn", "material-projection-unavailable", { kind, receipts });
           const s = getMainStrings();
@@ -838,10 +839,20 @@ app.whenReady().then(async () => {
     runtimeLog.write("warn", "crash-reporter-start-failed", error);
   }
   runtimeLog.write("info", "app-start", { version: app.getVersion(), packaged: app.isPackaged });
+  const devRendererOrigin = (() => {
+    const raw = process.env.ELECTRON_RENDERER_URL;
+    if (!raw) return null;
+    try {
+      return new URL(raw).origin;
+    } catch {
+      return null;
+    }
+  })();
   protocol.handle(
     "avw-media",
     createAvwMediaHandler({
       getProjectRoot: () => openedProjectRoot,
+      allowedOrigins: devRendererOrigin ? [devRendererOrigin] : [],
       onBlocked: (reason, details) => runtimeLog.write("warn", "media-protocol-blocked", { reason, details }),
     }),
   );

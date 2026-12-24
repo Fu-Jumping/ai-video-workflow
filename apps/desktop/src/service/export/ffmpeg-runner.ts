@@ -785,30 +785,50 @@ export interface StagedAudioMixInput {
   clip: ExportPlanAudioClip;
 }
 
+const MIN_AUDIO_FILTER_DURATION_SECONDS = 1e-6;
+const MAX_AUDIO_FILTER_SECONDS = 1e9;
+
 function formatFilterNumber(value: number): string {
-  if (!Number.isFinite(value)) return "0";
+  if (!Number.isFinite(value) || Math.abs(value) >= MAX_AUDIO_FILTER_SECONDS) return "0";
   const fixed = value.toFixed(6).replace(/\.?0+$/u, "");
   return fixed === "-0" || fixed === "" ? "0" : fixed;
 }
 
 function resolveActiveAudioClipDuration(clip: ExportPlanAudioClip): number {
+  let duration = 0;
   if (typeof clip.effectiveSeconds === "number" && Number.isFinite(clip.effectiveSeconds) && clip.effectiveSeconds > 0) {
-    return clip.effectiveSeconds;
-  }
-  if (
+    duration = clip.effectiveSeconds;
+  } else if (
     typeof clip.startSeconds === "number"
     && typeof clip.endSeconds === "number"
     && Number.isFinite(clip.startSeconds)
     && Number.isFinite(clip.endSeconds)
     && clip.endSeconds > clip.startSeconds
   ) {
-    return clip.endSeconds - clip.startSeconds;
+    duration = clip.endSeconds - clip.startSeconds;
   }
-  return 0;
+  if (duration <= 0) return 0;
+  if (
+    !clip.loop
+    && typeof clip.sourceDurationSeconds === "number"
+    && Number.isFinite(clip.sourceDurationSeconds)
+    && clip.sourceDurationSeconds > 0
+  ) {
+    const trimStart = Number.isFinite(clip.trimStartSeconds) && clip.trimStartSeconds >= 0 ? clip.trimStartSeconds : 0;
+    const playable = Math.max(0, clip.sourceDurationSeconds - trimStart);
+    duration = Math.min(duration, playable);
+  }
+  return Number.isFinite(duration) && duration > 0 ? duration : 0;
 }
 
 function isActiveAudioMixClip(clip: ExportPlanAudioClip): boolean {
-  return !clip.muted && resolveActiveAudioClipDuration(clip) > 0;
+  return (
+    !clip.muted
+    && Number.isFinite(clip.startSeconds)
+    && clip.startSeconds >= 0
+    && clip.startSeconds <= MAX_AUDIO_FILTER_SECONDS
+    && resolveActiveAudioClipDuration(clip) >= MIN_AUDIO_FILTER_DURATION_SECONDS
+  );
 }
 
 /**

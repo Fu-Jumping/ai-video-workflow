@@ -147,6 +147,7 @@ export function externalReviewErrorHttpStatus(code: string): number {
     case "review-snapshot-missing":
     case "review-partial-merge-conflict":
     case "review-partial-not-capable":
+    case "review-auto-summary-assemble-failed":
     case "content-summary-manual-drift":
       return 409;
     default:

@@ -53,6 +53,10 @@ function parseJpegDimensions(bytes: Buffer): { width: number; height: number } {
       continue;
     }
     const marker = bytes[offset + 1]!;
+    if (marker === 0xff) {
+      offset += 1;
+      continue;
+    }
     if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
       offset += 2;
       continue;

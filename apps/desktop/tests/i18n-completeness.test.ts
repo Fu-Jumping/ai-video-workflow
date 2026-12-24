@@ -29,7 +29,7 @@ import { SHARED_PATTERN_RULES } from "../src/shared/i18n/patterns.js";
 
 const CJK_RE = /[\u4e00-\u9fff]/u;
 const ALLOWED_CJK_LITERALS =
-  /简体中文|繁體中文|日本語|0[0-7]_[概念策划世界设定分镜与镜头关键帧生成视频生成成片制作导出发布物料前期研究]+|文档\/|导出\/|待返修批注\.md/gu;
+  /简体中文|繁體中文|日本語|00_研究总览\.md|01_资料索引\.md|02_摘录卡片\.md|03_主题归纳\.md|04_创作简报\.md|0[0-7]_[概念策划世界设定分镜与镜头关键帧生成视频生成成片制作导出发布物料前期研究]+|文档\/|导出\/|待返修批注\.md/gu;
 const SIMP_ONLY_RE = /[这为请们将仅无错录镜图频览审设帧导发档备检败删选换载构调齐码标签]/u;
 const NON_IDIOMATIC_TW_TERMS = [
   "視頻",
@@ -296,6 +296,7 @@ describe("Shared i18n architecture completeness (6 languages incl. zh-TW)", () =
     const leaks: string[] = [];
     for (const text of staticStrings) {
       if (text === "简体中文" || text === "繁體中文" || text === "日本語") continue;
+      if (/^0[0-4]_(?:研究总览|资料索引|摘录卡片|主题归纳|创作简报)\.md$/u.test(text)) continue;
       for (const loc of TARGET_LOCALES) {
         const out = translateUiText(text, loc);
         const stripped = out.replace(ALLOWED_CJK_LITERALS, "");

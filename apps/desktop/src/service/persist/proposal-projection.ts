@@ -4,8 +4,8 @@ import { humanText, projectionNotice } from "./human-projection.js";
 export function renderProposal(record: ProposalRecord): string {
   const result = record.writeResult;
   const written = result?.files.filter((file) => file.status === "written").length ?? 0;
-  const state = result?.rolledBack ? "已恢复（撤回写入）" : written > 0 && result?.status !== "written" ? "部分完成" : result?.status === "conflict" ? "存在冲突" : result?.status === "failed" ? "写入失败" : result?.status === "written" ? "已应用" : record.status === "archived" ? "已拒绝或归档（未应用）" : record.status === "applying" ? "正在写入" : "待确认";
-  const lines = ["# 修改提案", "", projectionNotice, "状态：" + state, "版本：" + record.version, "创建：" + record.createdAt, "更新：" + record.updatedAt, "", "## 创作诉求", "", record.origin.userMessage, "", record.origin.agentRestatement, "", "目标：" + record.requirements.newGoal];
+  const state = result?.rolledBack ? "已恢复（撤回写入）" : written > 0 && result?.status !== "written" ? "部分完成" : result?.status === "conflict" ? "存在冲突" : result?.status === "failed" ? "写入失败" : result?.status === "written" ? "已应用" : record.status === "archived" ? "已拒绝或归档（未应用）" : record.status === "applying" ? "正在写入" : record.status === "stale" ? "已过期" : "待确认";
+  const lines = ["# 修改提案", "", projectionNotice, "状态：" + state, ...(record.staleReason ? ["过期原因：" + record.staleReason] : []), "版本：" + record.version, "创建：" + record.createdAt, "更新：" + record.updatedAt, "", "## 创作诉求", "", record.origin.userMessage, "", record.origin.agentRestatement, "", "目标：" + record.requirements.newGoal];
   for (const conflict of record.requirements.conflicts) lines.push("", "冲突：" + conflict.description + (conflict.needsDecision ? "（待确认）" : ""));
   lines.push("", "## 逐项确认与回执", "");
   const status = { written: "已写入", conflict: "存在冲突", failed: "失败", skipped: "未写入" };

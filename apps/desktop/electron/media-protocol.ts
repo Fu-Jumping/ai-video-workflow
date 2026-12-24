@@ -43,8 +43,33 @@ const FORWARDED_MEDIA_HEADERS = [
 
 export interface MediaProtocolDeps {
   getProjectRoot: () => string | null;
+  allowedOrigins?: readonly string[];
   fetchFile?: (fileUrl: string, init: { method: string; headers: Headers }) => Promise<Response>;
   onBlocked?: (reason: string, details?: unknown) => void;
+}
+
+const ALLOWED_OPAQUE_ORIGIN_FETCH_DESTS = new Set(["image", "audio", "video", "track"]);
+
+function buildCorsHeaders(request: Request, allowedOrigins?: readonly string[]): Record<string, string> {
+  const origin = request.headers.get("origin");
+  if (!origin) return {};
+  if (origin === "null") {
+    const fetchDest = request.headers.get("sec-fetch-dest");
+    if (fetchDest === null || ALLOWED_OPAQUE_ORIGIN_FETCH_DESTS.has(fetchDest.trim().toLowerCase())) {
+      return {
+        "Access-Control-Allow-Origin": "null",
+        Vary: "Origin",
+      };
+    }
+    return {};
+  }
+  if (allowedOrigins?.includes(origin) ?? false) {
+    return {
+      "Access-Control-Allow-Origin": origin,
+      Vary: "Origin",
+    };
+  }
+  return {};
 }
 
 function plainResponse(status: number, body: string, extraHeaders?: Record<string, string>): Response {
@@ -339,6 +364,9 @@ export function createAvwMediaHandler(deps: MediaProtocolDeps): (request: Reques
         const responseHeaders = new Headers(upstream.headers);
         responseHeaders.set("X-Content-Type-Options", "nosniff");
         responseHeaders.set("Cache-Control", "no-store");
+        for (const [k, v] of Object.entries(buildCorsHeaders(request, deps.allowedOrigins))) {
+          responseHeaders.set(k, v);
+        }
         if (path.extname(realTarget).toLowerCase() === ".bmp") {
           const existingMime = responseHeaders.get("content-type")?.toLowerCase() ?? "";
           if (!existingMime || existingMime === "application/octet-stream") {
@@ -374,6 +402,7 @@ export function createAvwMediaHandler(deps: MediaProtocolDeps): (request: Reques
       }
       const contentType = resolveMediaMimeType(realTarget);
       const parsedRange = parseSingleByteRange(request.headers.get("range"), fileSize);
+      const corsHeaders = buildCorsHeaders(request, deps.allowedOrigins);
 
       if (parsedRange.kind === "unsatisfiable") {
         return new Response(null, {
@@ -385,6 +414,7 @@ export function createAvwMediaHandler(deps: MediaProtocolDeps): (request: Reques
             "Content-Length": "0",
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
+            ...corsHeaders,
           },
         });
       }
@@ -399,6 +429,7 @@ export function createAvwMediaHandler(deps: MediaProtocolDeps): (request: Reques
           "Accept-Ranges": "bytes",
           "Cache-Control": "no-store",
           "X-Content-Type-Options": "nosniff",
+          ...corsHeaders,
         });
         const body = method === "HEAD" ? null : createWebStreamForFile(realTarget, { start, end }, request.signal);
         return new Response(body, {
@@ -414,6 +445,7 @@ export function createAvwMediaHandler(deps: MediaProtocolDeps): (request: Reques
         "Accept-Ranges": "bytes",
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
+        ...corsHeaders,
       });
       const body = method === "HEAD" || fileSize === 0 ? null : createWebStreamForFile(realTarget, null, request.signal);
       return new Response(body, {

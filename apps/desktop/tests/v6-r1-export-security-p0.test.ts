@@ -453,7 +453,7 @@ describe("F-P0-08 · 2. FFmpeg 分段纯序号命名、concat.txt 防注入与 W
 describe("F-P0-08 · 3. ASS 发言人防逗号/换行错列与随包开源字体对齐", () => {
   it("renderAss 传入含逗号与换行的 speaker 时，Dialogue 精确维持 9 个前导逗号、正文零截断", () => {
     expect(sanitizeAssSpeaker("角色A,角色B\n第二行")).toBe("角色A，角色B 第二行");
-    expect(sanitizeAssSpeaker("甲,乙\r\n丙\0丁{style}\\x\\N\\n\\h")).toBe("甲，乙 丙丁\\{style\\}\\x\\\u2060N\\\u2060n\\\u2060h");
+    expect(sanitizeAssSpeaker("甲,乙\r\n丙\0丁{style}\\x\\N\\n\\h")).toBe("甲，乙 丙丁\uFF5Bstyle\uFF5D\\x\\\u2060N\\\u2060n\\\u2060h");
 
     const ass = renderAss(
       [

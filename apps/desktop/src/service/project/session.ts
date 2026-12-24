@@ -1,5 +1,5 @@
 // E1 会话级项目状态：打开项目、只读数据快照、文件提案仓、结构编辑、任务层与导出/顺序表。
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { createStructureEditor, type StructureEditor } from "./structure-editor.js";
 
@@ -621,6 +621,7 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
     const blocked = readonlyWriteGuard();
     if (blocked !== null) return blocked;
     const source = dataSource;
+    const activeTasks = tasks;
     if (source === null) return notOpenError();
     const outcome = await applyMediaSelection(source.snapshot.projectRoot, input);
     if (outcome.ok === false) {
@@ -633,7 +634,9 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
     } catch {
       /* 选定已落盘，重建失败不吞掉事实：回执仍带更新后的候选视图。 */
     }
-    await tasks?.pauseStaleBatchTasks?.("镜头候选定版已变更，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+    if (activeTasks !== null && activeTasks === tasks && !sessionClosed) {
+      await activeTasks.pauseStaleBatchTasks?.("镜头候选定版已变更，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+    }
     return { ok: true, data: { candidate: outcome.data } };
   }
 
@@ -692,6 +695,8 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
     if (blocked !== null) return blocked;
     const store = proposalStore;
     const source = dataSource;
+    const activeSessionLog = sessionLog;
+    const activeTasks = tasks;
     if (store === null || source === null) return notOpenError();
     const auto = options?.auto === true;
     const read = await readProposal(id, store);
@@ -734,19 +739,31 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
       };
     }
     const outcome = await executeProposalWrite(
-      { projectRoot: source.snapshot.projectRoot, store, onEvent: (event) => sessionLog?.emit(event) },
+      {
+        projectRoot: source.snapshot.projectRoot,
+        store,
+        onEvent: (event) => {
+          if (activeSessionLog !== null && activeSessionLog === sessionLog && !sessionClosed) {
+            activeSessionLog.emit(event);
+          }
+        },
+      },
       read.record,
       { ...options, auto },
     );
     // E6 会话日志：应用动作的生命周期事实（write.* 物理事实已由执行器经 onEvent 落日志）。
-    sessionLog?.emit({
-      type: "proposal.applied",
-      proposalId: id,
-      status: outcome.ok === true ? "written" : ((outcome.record.writeResult?.status ?? "failed") as "failed" | "conflict"),
-      ...(auto ? { autoApplied: true } : {}),
-    });
+    if (activeSessionLog !== null && activeSessionLog === sessionLog && !sessionClosed) {
+      activeSessionLog.emit({
+        type: "proposal.applied",
+        proposalId: id,
+        status: outcome.ok === true ? "written" : ((outcome.record.writeResult?.status ?? "failed") as "failed" | "conflict"),
+        ...(auto ? { autoApplied: true } : {}),
+      });
+    }
     if (outcome.ok === true) {
-      await tasks?.pauseStaleBatchTasks?.("上游提案已应用，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+      if (activeTasks !== null && activeTasks === tasks && !sessionClosed) {
+        await activeTasks.pauseStaleBatchTasks?.("上游提案已应用，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+      }
       return {
         ok: true,
         data: { id: outcome.record.id, status: outcome.record.status, writeResult: outcome.record.writeResult, unappliedChangeIds: selectedProposalTargets(outcome.record, auto).unappliedChangeIds },
@@ -908,9 +925,10 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
         proposalStore = null;
         sessionLog = null;
         tasks = null;
-        if (acquiredNewLock !== null) {
-          if (projectLock === acquiredNewLock) projectLock = null;
-          await acquiredNewLock.release().catch(() => undefined);
+        if (projectLock !== null) {
+          const lockToRelease = projectLock;
+          projectLock = null;
+          await lockToRelease.release().catch(() => undefined);
         }
         return {
           ok: false,
@@ -1035,6 +1053,7 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
       const blocked = readonlyWriteGuard();
       if (blocked !== null) return blocked;
       const store = proposalStore;
+      const activeSessionLog = sessionLog;
       if (store === null || dataSource === null) return notOpenError();
       const projectRoot = dataSource.snapshot.projectRoot;
       const transitioned = await withProjectWriteLock(projectRoot, async (): Promise<
@@ -1072,7 +1091,9 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
         }
       });
       if (!transitioned.ok) return transitioned;
-      sessionLog?.emit({ type: "proposal.rejected", proposalId: id });
+      if (activeSessionLog !== null && activeSessionLog === sessionLog && !sessionClosed) {
+        activeSessionLog.emit({ type: "proposal.rejected", proposalId: id });
+      }
       return {
         ok: true,
         data: {
@@ -1162,6 +1183,7 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
       if (blocked !== null) return blocked;
       const store = proposalStore;
       const source = dataSource;
+      const activeSessionLog = sessionLog;
       if (store === null || source === null) return notOpenError();
       return withProjectWriteLock(source.snapshot.projectRoot, async () => {
         const read = await readProposal(id, store);
@@ -1210,7 +1232,9 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
           ),
         }));
         const confirmedRelPaths = updated.targets.filter((target) => target.confirmation.confirmed).map((target) => target.relPath).sort();
-        sessionLog?.emit({ type: "proposal.confirmed", proposalId: id, confirmedRelPaths });
+        if (activeSessionLog !== null && activeSessionLog === sessionLog && !sessionClosed) {
+          activeSessionLog.emit({ type: "proposal.confirmed", proposalId: id, confirmedRelPaths });
+        }
         return {
           ok: true,
           data: {
@@ -1311,8 +1335,9 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
       if (blocked !== null) return blocked;
       const store = proposalStore;
       const source = dataSource;
+      const activeSessionLog = sessionLog;
       if (store === null || source === null) return notOpenError();
-      return withProjectWriteLock(dataSource!.snapshot.projectRoot, async () => {
+      return withProjectWriteLock(source.snapshot.projectRoot, async () => {
         const read = await readProposal(id, store);
         if (read.ok === false) return { ok: false, error: { code: read.code, message: read.message } };
         const record = read.record;
@@ -1334,20 +1359,16 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
             error: { code: "no-new-comments", message: `提案 ${id} 没有新评论，无可迭代内容。` },
           };
         }
-        // 版本快照：迭代前的完整记录存入附属目录 versions/（详情 ?from=vN 的对比基准；讨论史随档保留）。
-        const projectRoot = source.snapshot.projectRoot;
-        const snapshotPath = path.join(
-          proposalAttachmentRoot(projectRoot, record.id, record.status),
-          proposalVersionsSubdirectory,
-          `v${record.version}.proposal.json`,
-        );
-        await atomicWriteFile(snapshotPath, `${JSON.stringify(record, null, 2)}\n`, {
-          allowedRoot: projectRoot,
-        });
+        if (signal?.aborted) {
+          return { ok: false, error: { code: "chat-cancelled", message: "本轮已停止。" } };
+        }
         let revisions: IterateRevision[];
         try {
           revisions = await (strategy ?? iterateStrategy)({ record, comments: record.discussion });
         } catch (error: unknown) {
+          if ((error as { code?: string } | undefined)?.code === "chat-cancelled" || signal?.aborted) {
+            return { ok: false, error: { code: "chat-cancelled", message: "本轮已停止。" } };
+          }
           return {
             ok: false,
             error: {
@@ -1355,6 +1376,9 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
               message: strategy ? "迭代策略执行失败。" : `迭代策略执行失败：${error instanceof Error ? error.message : String(error)}`,
             },
           };
+        }
+        if (signal?.aborted) {
+          return { ok: false, error: { code: "chat-cancelled", message: "本轮已停止。" } };
         }
         // 同 relPath 多条重算取最后一条；被评论条目重算并重置确认态，未评论条目保留正文；新版本所有确认均要求复核。
         const revisionByRelPath = new Map(revisions.map((revision) => [revision.relPath, revision]));
@@ -1369,28 +1393,60 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
           error.code = "chat-cancelled";
           throw error;
         };
-        ensureActive();
-        const updated = await store.update(id, (rec) => {
+        // 版本快照：仅在策略成功且未中止后落盘，避免失败/取消残留孤儿快照。
+        const projectRoot = source.snapshot.projectRoot;
+        const snapshotPath = path.join(
+          proposalAttachmentRoot(projectRoot, record.id, record.status),
+          proposalVersionsSubdirectory,
+          `v${record.version}.proposal.json`,
+        );
+        let snapshotWritten = false;
+        let updated: ProposalRecord;
+        try {
           ensureActive();
-          return ({
-          ...rec,
-          version: rec.version + 1,
-          selection: undefined,
-          targets: rec.targets.map((target) => {
-            const revision = revisionByRelPath.get(target.relPath);
-            if (revision === undefined) return { ...target, confirmation: { confirmed: false, at: null } };
-            return {
-              ...target,
-              newText: revision.newText,
-              reason: revision.reason,
-              confirmation: { confirmed: false, at: null },
-            };
-          }),
-          discussion: [],
-          flags: [...rec.flags, ...(rec.flags.includes("iterated") ? [] : ["iterated"])],
+          await atomicWriteFile(snapshotPath, `${JSON.stringify(record, null, 2)}\n`, {
+            allowedRoot: projectRoot,
+            ...(signal === undefined ? {} : { signal }),
           });
-        }, { beforeRename: ensureActive, ...(signal === undefined ? {} : { signal }) });
-        sessionLog?.emit({ type: "proposal.iterated", proposalId: id, version: updated.version });
+          snapshotWritten = true;
+          updated = await store.update(id, (rec) => {
+            ensureActive();
+            return {
+              ...rec,
+              version: rec.version + 1,
+              selection: undefined,
+              targets: rec.targets.map((target) => {
+                const revision = revisionByRelPath.get(target.relPath);
+                if (revision === undefined) return { ...target, confirmation: { confirmed: false, at: null } };
+                return {
+                  ...target,
+                  newText: revision.newText,
+                  reason: revision.reason,
+                  confirmation: { confirmed: false, at: null },
+                };
+              }),
+              discussion: [],
+              flags: [...rec.flags, ...(rec.flags.includes("iterated") ? [] : ["iterated"])],
+            };
+          }, { beforeRename: ensureActive, ...(signal === undefined ? {} : { signal }) });
+        } catch (error: unknown) {
+          if (snapshotWritten) {
+            await rm(snapshotPath, { force: true }).catch(() => undefined);
+          }
+          if ((error as { code?: string } | undefined)?.code === "chat-cancelled" || signal?.aborted) {
+            return { ok: false, error: { code: "chat-cancelled", message: "本轮已停止。" } };
+          }
+          return {
+            ok: false,
+            error: {
+              code: "iterate-failed",
+              message: `迭代落盘失败：${error instanceof Error ? error.message : String(error)}`,
+            },
+          };
+        }
+        if (activeSessionLog !== null && activeSessionLog === sessionLog && !sessionClosed) {
+          activeSessionLog.emit({ type: "proposal.iterated", proposalId: id, version: updated.version });
+        }
         return {
           ok: true,
           data: {

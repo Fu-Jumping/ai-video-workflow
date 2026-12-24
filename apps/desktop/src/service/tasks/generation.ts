@@ -437,6 +437,40 @@ function detectWrittenMediaKind(extension: string, category: MediaCategory): Ato
   return "png";
 }
 
+/** 校验生成输出相对目录：禁止绝对路径、盘符、空段/`.`/`..`、以 `.` 开头的隐藏/系统目录（如 `.cranefilm`/`.git`）、冒号及尾部点/空格。 */
+export function isSafeTargetOutputDir(rawPath: string): boolean {
+  if (typeof rawPath !== "string") return false;
+  if (rawPath !== rawPath.trim()) return false;
+  const trimmed = rawPath.trim();
+  if (
+    trimmed.length === 0
+    || trimmed.length > 400
+    || /[\u0000-\u001f\u007f]/u.test(trimmed)
+    || path.isAbsolute(rawPath)
+    || trimmed.startsWith("/")
+    || trimmed.startsWith("\\")
+    || /^[a-zA-Z]:/u.test(trimmed)
+  ) {
+    return false;
+  }
+  const relPosix = trimmed.replaceAll("\\", "/").replace(/\/+$/u, "");
+  if (relPosix.length === 0) return false;
+  const segments = relPosix.split("/");
+  for (const segment of segments) {
+    if (
+      segment.length === 0
+      || segment === "."
+      || segment === ".."
+      || segment.startsWith(".")
+      || segment.includes(":")
+      || /[ .]$/u.test(segment)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isFreeformDraftRequest(request: GenerationRequest): boolean {
   if (typeof request.targetOutputDir !== "string" || request.targetOutputDir.trim().length === 0) {
     return false;
@@ -569,6 +603,9 @@ async function saveAndArchiveArtifacts(input: {
     let targetCandidate: number;
 
     if (typeof request.targetOutputDir === "string" && request.targetOutputDir.trim().length > 0) {
+      if (!isSafeTargetOutputDir(request.targetOutputDir)) {
+        throw new Error(`输出目录不合法：${request.targetOutputDir}`);
+      }
       const safeDir = resolveSafeProjectRelativePath(projectRoot, request.targetOutputDir);
       if (safeDir === null) {
         throw new Error(`输出目录不合法：${request.targetOutputDir}`);

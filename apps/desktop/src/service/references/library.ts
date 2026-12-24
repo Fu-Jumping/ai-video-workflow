@@ -16,6 +16,7 @@ import {
   classifyReferenceExtension,
   importProjectReference,
   normalizeSafeReferenceUrl,
+  readReferencesIndexReadOnly,
   type SharedReferenceRecord,
 } from "cranefilm/lib/references-library";
 
@@ -152,7 +153,9 @@ export class CorruptReferencesIndexError extends Error {
 
   constructor(filePath: string, backupPath: string, detail?: string) {
     super(
-      `参考素材索引文件已损坏，已备份至 ${path.basename(backupPath)} 并阻断静默覆盖${detail ? `：${detail}` : "。"}`,
+      backupPath
+        ? `参考素材索引文件已损坏，已备份至 ${path.basename(backupPath)} 并阻断静默覆盖${detail ? `：${detail}` : "。"}`
+        : `参考素材索引文件已损坏（只读检查未自动写入备份）${detail ? `：${detail}` : "。"}`,
     );
     this.name = "CorruptReferencesIndexError";
     this.filePath = filePath;
@@ -189,6 +192,21 @@ async function backupCorruptReferencesFile(
     allowedRoot: path.resolve(projectRoot),
   });
   return backupPath;
+}
+
+export async function readReferencesIndexZeroWrite(projectRoot: string): Promise<ReferencesIndexFile> {
+  const result = await readReferencesIndexReadOnly(projectRoot);
+  if (!result.ok && result.corrupt) {
+    throw new CorruptReferencesIndexError(referencesIndexPath(projectRoot), "", result.error);
+  }
+  return {
+    version: 1,
+    schemaVersion: 1,
+    items: result.items
+      .map((item) => normalizeLoadedReferenceItem(item as Partial<ReferenceItemRecord>))
+      .filter((item): item is ReferenceItemRecord => item !== null),
+    updatedAt: result.updatedAt ?? new Date().toISOString(),
+  };
 }
 
 export async function readReferencesIndex(projectRoot: string): Promise<ReferencesIndexFile> {
@@ -276,7 +294,7 @@ export interface OrphanReferenceFile {
 }
 
 export async function findOrphanReferenceFiles(projectRoot: string, index?: ReferencesIndexFile): Promise<OrphanReferenceFile[]> {
-  const currentIndex = index ?? (await readReferencesIndex(projectRoot));
+  const currentIndex = index ?? (await readReferencesIndexZeroWrite(projectRoot));
   const trackedPaths = new Set(currentIndex.items.map((item) => normalizePathKey(item.relativePath)));
   const orphans: OrphanReferenceFile[] = [];
 
@@ -342,7 +360,7 @@ export async function listReferences(
   counts: Record<ReferenceFilterTab, number>;
   orphans: OrphanReferenceFile[];
 }> {
-  const index = await readReferencesIndex(projectRoot);
+  const index = await readReferencesIndexZeroWrite(projectRoot);
   const visualRecords = index.items.filter((item) => !isDocumentReferenceRecord(item));
   const documentRecords = index.items.filter((item) => isDocumentReferenceRecord(item));
   const [allViews, documents] = await Promise.all([
@@ -715,7 +733,7 @@ export async function registerExistingDraftInLibrary(
       }
       throw error;
     }
-    const existingByPath = index.items.find((entry) => entry.relativePath.replaceAll("\\", "/") === normRel);
+    const existingByPath = index.items.find((entry) => normalizePathKey(entry.relativePath) === normalizePathKey(normRel));
     const now = new Date().toISOString();
     if (existingByPath !== undefined) {
       const updatedRecord: ReferenceItemRecord = {
@@ -1004,18 +1022,28 @@ export async function cleanOrphanReferences(
       targetsByKey.set(normalizePathKey(rel), rel);
     }
 
-    let nextItems = index.items;
+    const protectedPathKeys = new Set<string>();
+    const eligibleItemsByKey = new Map<string, string[]>();
     if (options.includeUnreferencedItems) {
-      const kept: ReferenceItemRecord[] = [];
+      for (const item of index.items) {
+        const key = normalizePathKey(item.relativePath);
+        if (isDocumentReferenceRecord(item) || item.usages.length > 0) {
+          protectedPathKeys.add(key);
+        } else {
+          const list = eligibleItemsByKey.get(key) ?? [];
+          list.push(item.id);
+          eligibleItemsByKey.set(key, list);
+        }
+      }
       for (const item of index.items) {
         if (!isDocumentReferenceRecord(item) && item.usages.length === 0) {
           const rel = item.relativePath.replaceAll("\\", "/");
-          targetsByKey.set(normalizePathKey(rel), rel);
-        } else {
-          kept.push(item);
+          const key = normalizePathKey(rel);
+          if (!protectedPathKeys.has(key)) {
+            targetsByKey.set(key, rel);
+          }
         }
       }
-      nextItems = kept;
     }
 
     const selectedTargets = options.relativePaths && options.relativePaths.length > 0
@@ -1027,6 +1055,7 @@ export async function cleanOrphanReferences(
     const trashed: Array<{ relativePath: string; method: "os-trash" | "avw-trash"; trashPath?: string }> = [];
     try {
       for (const rel of selectedTargets) {
+        if (protectedPathKeys.has(normalizePathKey(rel))) continue;
         const safeAbs = resolveSafeProjectRelativePath(projectRoot, rel);
         if (safeAbs === null) continue;
         const check = await isSafeProjectFilePresent(projectRoot, rel);
@@ -1036,9 +1065,23 @@ export async function cleanOrphanReferences(
       }
     } finally {
       if (options.includeUnreferencedItems && trashed.length > 0) {
-        const removedKeys = new Set(trashed.map((t) => normalizePathKey(t.relativePath)));
-        nextItems = index.items.filter((item) => !removedKeys.has(normalizePathKey(item.relativePath)));
-        await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: new Date().toISOString() });
+        const removedIds = new Set<string>();
+        for (const t of trashed) {
+          const key = normalizePathKey(t.relativePath);
+          if (protectedPathKeys.has(key)) continue;
+          for (const id of eligibleItemsByKey.get(key) ?? []) {
+            removedIds.add(id);
+          }
+        }
+        if (removedIds.size > 0) {
+          const nextItems = index.items.filter((item) => !removedIds.has(item.id));
+          await writeReferencesIndexUnsafe(projectRoot, {
+            version: 1,
+            schemaVersion: 1,
+            items: nextItems,
+            updatedAt: new Date().toISOString(),
+          });
+        }
       }
     }
 
@@ -1053,7 +1096,7 @@ export async function readReferenceImageDataUrl(
 ): Promise<{ ok: true; dataUrl: string; mime: string } | { ok: false; code: string; message: string }> {
   let index: ReferencesIndexFile;
   try {
-    index = await readReferencesIndex(projectRoot);
+    index = await readReferencesIndexZeroWrite(projectRoot);
   } catch (error: unknown) {
     if (error instanceof CorruptReferencesIndexError) {
       return { ok: false, code: error.code, message: error.message };

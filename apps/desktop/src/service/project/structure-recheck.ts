@@ -2,7 +2,6 @@ import { loadMaterialIndex, type MaterialIndex } from "cranefilm/lib/content-ass
 import { primaryMediaCandidate } from "cranefilm/lib/media-human-state";
 import { canonicalMediaObjectId, mediaIdentityCanonicalKey, type MediaCandidateRecord, type MediaRecord } from "cranefilm/lib/media-records";
 import { listStructureReceipts, saveStructureReceipt, type StructureReceipt } from "../persist/structure-edit-store.js";
-import { readMediaReviewStore } from "../persist/media-review-store.js";
 
 export type StructurePendingMap = Map<string, StructureReceipt[]>;
 
@@ -24,12 +23,7 @@ function selectedKeys(index: MaterialIndex, shotId: string): string[] {
 /** 结构回执是机器记录；只有变更后的显式人工审核才能解除对应候选的待重看。 */
 export async function pendingStructureRechecks(projectRoot: string, index: MaterialIndex): Promise<Map<string, StructureReceipt[]>> {
   const pending = new Map<string, StructureReceipt[]>();
-  let receipts: StructureReceipt[];
-  try { receipts = await listStructureReceipts(projectRoot); }
-  catch (error) {
-    if ((await readMediaReviewStore(projectRoot)).status === "invalid") return pending;
-    throw error;
-  }
+  const receipts = await listStructureReceipts(projectRoot);
   for (const receipt of receipts) {
     if (!(["success", "partial", "self-check-failed"] as string[]).includes(receipt.status)) continue;
     if (!receipt.files.some((file) => file.status === "written")) continue;

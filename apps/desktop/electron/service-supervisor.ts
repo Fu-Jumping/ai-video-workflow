@@ -662,11 +662,14 @@ async function resolveSupervisorTrashItem(
       }
       const segments = relative(rootResolved, targetResolved).split(sep).filter(Boolean);
       let cursor = rootResolved;
+      let finalStat: ReturnType<typeof lstatSync> | null = null;
       for (const seg of segments) {
         cursor = join(cursor, seg);
         const st = lstatSync(cursor);
         if (st.isSymbolicLink()) return false;
+        finalStat = st;
       }
+      if (finalStat === null || !finalStat.isFile()) return false;
       const realTarget = realpathSync(cursor);
       const normRealTarget = process.platform === "win32" ? realTarget.toLowerCase() : realTarget;
       const relReal = relative(normRoot, normRealTarget);

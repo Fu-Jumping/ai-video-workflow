@@ -6,6 +6,7 @@ import { loadMaterialIndex } from "cranefilm/lib/content-assemble";
 import {
   DEFAULT_IMAGE_MODEL_KEY,
   DEFAULT_VIDEO_MODEL_KEY,
+  findModelByKey,
   validateModelSettings,
 } from "cranefilm/lib/libtv/model-catalog";
 import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "cranefilm/lib/libtv/model-pricing";
@@ -23,6 +24,7 @@ import {
   buildModelSettingsInput,
   normalizeModeType,
   resolveCatalogModelKey,
+  snapshotFingerprint,
   type BatchItem,
   type BatchReference,
   type BatchSnapshot,
@@ -43,6 +45,7 @@ export interface AiGateHost {
   cancelTask(id: string): Promise<StructuredToolResult<TaskView>>;
   prepareGenerationBatch(input: unknown): Promise<StructuredToolResult<BatchSnapshot>>;
   prepareAiPreviewSnapshot?(input: unknown): Promise<StructuredToolResult<BatchSnapshot>>;
+  validateBatchSnapshot?(snapshot: BatchSnapshot): StructuredToolResult<BatchSnapshot>;
   authorizeGenerationBatch(input: {
     authorized: boolean;
     authorizedBy: string;
@@ -197,6 +200,16 @@ export async function inspectStep4KeyframeGate(
   };
 }
 
+function canonicalizeForHash(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(canonicalizeForHash);
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+    out[key] = canonicalizeForHash((value as Record<string, unknown>)[key]);
+  }
+  return out;
+}
+
 export function dedupeSignatureOf(item: {
   objectId: string;
   category: string;
@@ -206,8 +219,12 @@ export function dedupeSignatureOf(item: {
   duration?: string;
   aspect?: string;
   resolution?: string;
+  quality?: string;
+  count?: number;
   modeType?: string;
-  references?: ReadonlyArray<{ path: string; sha256: string }>;
+  extraParams?: Record<string, unknown>;
+  targetOutputDir?: string;
+  references?: ReadonlyArray<{ path: string; sha256: string; cropId?: string }>;
 }): string {
   let modelKey: string;
   try {
@@ -226,8 +243,16 @@ export function dedupeSignatureOf(item: {
         duration: item.duration ?? null,
         aspect: item.aspect ?? null,
         resolution: item.resolution ?? null,
+        quality: item.quality ?? null,
+        count: item.count ?? 1,
         modeType: normalizeModeType(item.modeType) ?? null,
-        references: (item.references ?? []).map((ref) => `${ref.path}:${ref.sha256}`),
+        extraParams: canonicalizeForHash(item.extraParams ?? null),
+        targetOutputDir: item.targetOutputDir ?? null,
+        references: (item.references ?? []).map((ref) => ({
+          path: ref.path,
+          sha256: ref.sha256,
+          cropId: ref.cropId ?? null,
+        })),
       }),
     )
     .digest("hex");
@@ -354,9 +379,11 @@ export async function previewAiGenerationGate(
     if (!modelCheck.valid) {
       errors.push(`第 ${idx + 1} 项参数不匹配模型 ${modelKey}：${modelCheck.reason ?? "参数不合法"}`);
     }
+    const catalogModel = findModelByKey(modelKey);
+    const effectiveUnitCount = catalogModel?.fixedCount ? (catalogModel.counts[0] ?? 1) : 1;
     const est = estimateGenerationCredits({
       modelKey,
-      count: 1,
+      count: effectiveUnitCount,
       ...(durationNum !== undefined && Number.isFinite(durationNum) && durationNum > 0 ? { durationSeconds: Math.ceil(durationNum) } : {}),
       settings,
     });
@@ -469,12 +496,67 @@ export async function submitAiGenerationGate(
   }
   if (input.retryOfTaskId !== undefined) {
     const src = host.getTask(input.retryOfTaskId);
-    if (src?.retriedByTaskId !== undefined) {
+    if (src === null) {
+      return {
+        ok: false,
+        error: { code: "task-not-found", message: `待重跑的原任务不存在：${input.retryOfTaskId}` },
+      };
+    }
+    if (src.lifecycleState === "submission-uncertain" || src.failureClass === "remote-unknown") {
+      return {
+        ok: false,
+        error: {
+          code: "recheck-required-before-retry",
+          message: "发单状态尚未核清前严禁重下新单，请先使用「重查远端」按原幂等键确认结果。",
+        },
+      };
+    }
+    if (src.failureClass === "local-save-failed") {
+      return {
+        ok: false,
+        error: {
+          code: "redownload-unavailable",
+          message: "该任务处于本地保存失败，严禁重下新单扣费；请先核查远端直链后执行补下载。",
+        },
+      };
+    }
+    if (src.state !== "finished" || src.lifecycleState !== "failed") {
+      return {
+        ok: false,
+        error: {
+          code: "retry-not-allowed",
+          message: "只有已终结且确认失败的生成任务才允许重跑；排队中、运行中、已暂停或已成功的任务严禁重复下单。",
+        },
+      };
+    }
+    const retryErrCode = src.result?.ok === false ? src.result.error.code : undefined;
+    const isConfirmedTerminalFailure =
+      retryErrCode === "generation-payment-failed" || retryErrCode === "generation-remote-failed";
+    if (src.platformReceipt !== undefined && (src.failureClass !== "remote-failed" || !isConfirmedTerminalFailure)) {
+      return {
+        ok: false,
+        error: {
+          code: "recheck-required-before-retry",
+          message: "该任务已受理但失败原因未确认为远端失败，请先核查远端结果，严禁直接重下新单。",
+        },
+      };
+    }
+    if (src.retriedByTaskId !== undefined) {
       return {
         ok: false,
         error: {
           code: "retry-already-submitted",
           message: `该失败任务已重跑过（新任务 ${src.retriedByTaskId}），禁止对同一失败记录重复下单扣费。`,
+        },
+      };
+    }
+    const originalPlatform = src.platformReceipt?.platform ?? src.targetPlatform ?? src.generation?.item.platform;
+    if (originalPlatform === "dreamina") {
+      return {
+        ok: false,
+        error: {
+          code: "dreamina-retry-requires-requote",
+          message: "即梦生成任务必须先重新核对实时报价并确认积分上限，不可直接静默重试。",
         },
       };
     }
@@ -514,6 +596,7 @@ export async function submitAiGenerationGate(
     existingSignatures.set(dedupeSignatureOf(task.generation!.item), task.id);
   }
   const duplicateIds: string[] = [];
+  const seenBatchSignatures = new Set<string>();
   const freshItems: AiGenerationSubmitInput["items"] = [];
   for (const raw of input.items) {
     const obj = (raw ?? {}) as Parameters<typeof dedupeSignatureOf>[0];
@@ -521,7 +604,10 @@ export async function submitAiGenerationGate(
     const hitId = existingSignatures.get(sig);
     if (hitId !== undefined) {
       duplicateIds.push(hitId);
+    } else if (seenBatchSignatures.has(sig)) {
+      duplicateIds.push("intra-batch-duplicate");
     } else {
+      seenBatchSignatures.add(sig);
       freshItems.push(raw);
     }
   }
@@ -651,53 +737,95 @@ export async function executeContinuationPathGate(
   }
 
   // 走法 2：先做前 2 条，剩余全部落盘至 .cranefilm/batch-continuations.json。
-  const firstTwo = expanded.slice(0, 2);
-  const remaining = expanded.slice(2);
-  const subPrepared = await host.prepareGenerationBatch({
-    items: firstTwo.map((item) => stripPreparedItem(item)),
-    concurrencyLimit: input.snapshot.concurrencyLimit,
-    batchLimit: 50,
-    ...(input.snapshot.skipKeyframeGate === undefined ? {} : { skipKeyframeGate: input.snapshot.skipKeyframeGate }),
-  });
-  if (!subPrepared.ok) return subPrepared;
+  const guardKey = continuationGuardKey(host.projectRoot, input.snapshot.id);
+  if (continuingBatchIds.has(guardKey)) {
+    return {
+      ok: false,
+      error: { code: "generation-authorization-stale", message: "该授权快照正在提交中，请勿重复点击。" },
+    };
+  }
+  continuingBatchIds.add(guardKey);
+  try {
+    if (host.validateBatchSnapshot) {
+      const checked = host.validateBatchSnapshot(input.snapshot);
+      if (!checked.ok) return checked;
+    } else if (snapshotFingerprint(input.snapshot) !== input.snapshot.fingerprint) {
+      return {
+        ok: false,
+        error: { code: "generation-authorization-stale", message: "授权快照指纹校验失败，请重新预览并授权。" },
+      };
+    }
+    const existingContinuation = await getContinuationBatch(host.projectRoot, input.snapshot.id);
+    if (existingContinuation !== null) {
+      return {
+        ok: false,
+        error: { code: "generation-authorization-stale", message: "该授权快照已创建续做批次，禁止重复使用。" },
+      };
+    }
 
-  const continuationBatchId = input.snapshot.id;
-  const authorized = await host.authorizeGenerationBatch({
-    authorized: true,
-    authorizedBy: input.authorizedBy,
-    snapshot: subPrepared.data,
-    initiator: input.initiator ?? "creator",
-    ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
-    continuationBatchId,
-  });
-  if (!authorized.ok) return authorized;
+    const firstTwo = expanded.slice(0, 2);
+    const remaining = expanded.slice(2);
+    const subPrepared = await host.prepareGenerationBatch({
+      items: firstTwo.map((item) => stripPreparedItem(item)),
+      concurrencyLimit: input.snapshot.concurrencyLimit,
+      batchLimit: 50,
+      ...(input.snapshot.skipKeyframeGate === undefined ? {} : { skipKeyframeGate: input.snapshot.skipKeyframeGate }),
+      ...(input.snapshot.skipKeyframeGateReason === undefined ? {} : { skipKeyframeGateReason: input.snapshot.skipKeyframeGateReason }),
+    });
+    if (!subPrepared.ok) return subPrepared;
 
-  const now = new Date().toISOString();
-  const continuationRecord: ContinuationBatchRecord = {
-    batchId: continuationBatchId,
-    mode: "first-two",
-    status: remaining.length === 0 ? "completed" : "active",
-    authorizedBy: input.authorizedBy.trim(),
-    initiator: input.initiator ?? "creator",
-    ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
-    totalCount: expanded.length,
-    enqueuedTaskIds: authorized.data.tasks.map((t: TaskView) => t.id),
-    remainingItems: remaining,
-    concurrencyLimit: input.snapshot.concurrencyLimit,
-    pricingUpdatedAt: input.snapshot.pricingUpdatedAt,
-    createdAt: now,
-    updatedAt: now,
-  };
-  await upsertContinuationBatch(host.projectRoot, continuationRecord);
-  return {
-    ok: true,
-    data: {
-      mode: "first-two",
+    const continuationBatchId = input.snapshot.id;
+    const authorized = await host.authorizeGenerationBatch({
+      authorized: true,
+      authorizedBy: input.authorizedBy,
+      snapshot: subPrepared.data,
+      initiator: input.initiator ?? "creator",
+      ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
+      continuationBatchId,
+    });
+    if (!authorized.ok) return authorized;
+
+    const now = new Date().toISOString();
+    const continuationRecord: ContinuationBatchRecord = {
       batchId: continuationBatchId,
-      tasks: authorized.data.tasks,
-      continuation: continuationRecord,
-    },
-  };
+      mode: "first-two",
+      status: remaining.length === 0 ? "completed" : "active",
+      authorizedBy: input.authorizedBy.trim(),
+      initiator: input.initiator ?? "creator",
+      ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
+      totalCount: expanded.length,
+      enqueuedTaskIds: authorized.data.tasks.map((t: TaskView) => t.id),
+      remainingItems: remaining,
+      concurrencyLimit: input.snapshot.concurrencyLimit,
+      pricingUpdatedAt: input.snapshot.pricingUpdatedAt,
+      ...(input.snapshot.skipKeyframeGate === undefined ? {} : { skipKeyframeGate: input.snapshot.skipKeyframeGate }),
+      ...(input.snapshot.skipKeyframeGateReason === undefined ? {} : { skipKeyframeGateReason: input.snapshot.skipKeyframeGateReason }),
+      createdAt: now,
+      updatedAt: now,
+    };
+    try {
+      await upsertContinuationBatch(host.projectRoot, continuationRecord, { createOnly: true });
+    } catch (error: unknown) {
+      return {
+        ok: false,
+        error: {
+          code: "generation-authorization-stale",
+          message: error instanceof Error ? error.message : String(error),
+        },
+      };
+    }
+    return {
+      ok: true,
+      data: {
+        mode: "first-two",
+        batchId: continuationBatchId,
+        tasks: authorized.data.tasks,
+        continuation: continuationRecord,
+      },
+    };
+  } finally {
+    continuingBatchIds.delete(guardKey);
+  }
 }
 
 function stripPreparedItem(item: BatchItem): Record<string, unknown> {
@@ -764,7 +892,16 @@ export async function continueContinuationBatchGate(
   }
 
   if (input.action === "refresh-prompts") {
-    const updatedMap = new Map((input.updatedPrompts ?? []).map((u) => [u.index, u.prompt]));
+    if (existing.status === "cancelled") {
+      return { ok: false, error: { code: "continuation-cancelled", message: "该续做批次已取消，禁止刷新提示词或恢复执行。" } };
+    }
+    const promptUpdates = input.updatedPrompts ?? [];
+    for (const u of promptUpdates) {
+      if (typeof u.prompt !== "string" || u.prompt.trim().length === 0) {
+        return { ok: false, error: { code: "invalid-input", message: `第 ${u.index + 1} 项提示词不能为空。` } };
+      }
+    }
+    const updatedMap = new Map(promptUpdates.map((u) => [u.index, u.prompt.trim()]));
     const refreshed = (await mutateContinuationBatch(host.projectRoot, input.batchId, (curr) => ({
       ...curr,
       status: curr.remainingItems.length === 0 ? "completed" : "active",
@@ -787,8 +924,15 @@ export async function continueContinuationBatchGate(
     predecessorIssues.push(reviewStore.warning);
   }
   for (const tid of existing.enqueuedTaskIds) {
-    const t = host.getTask(tid);
+    let t = host.getTask(tid);
     if (t === null) continue;
+    const visited = new Set<string>([tid]);
+    while (t.retriedByTaskId !== undefined && !visited.has(t.retriedByTaskId)) {
+      visited.add(t.retriedByTaskId);
+      const replacement = host.getTask(t.retriedByTaskId);
+      if (replacement === null) break;
+      t = replacement;
+    }
     if (
       t.lifecycleState === "paused-for-auth"
       || t.lifecycleState === "paused-stale"
@@ -831,6 +975,8 @@ export async function continueContinuationBatchGate(
     items: nextSlice.map((item) => stripPreparedItem(item)),
     concurrencyLimit: existing.concurrencyLimit,
     batchLimit: 50,
+    ...(existing.skipKeyframeGate === undefined ? {} : { skipKeyframeGate: existing.skipKeyframeGate }),
+    ...(existing.skipKeyframeGateReason === undefined ? {} : { skipKeyframeGateReason: existing.skipKeyframeGateReason }),
   });
   if (!subPrepared.ok) return subPrepared;
 

@@ -287,6 +287,18 @@ export function buildEnclosingSpanFromEdits(
     .sort((a, b) => a.occ.start - b.occ.start);
   const minStart = resolved[0]!.occ.start;
   const maxEnd = resolved[resolved.length - 1]!.occ.end;
+  const hitZone = autoZoneRanges(content, relPath).find((zone) => rangesIntersect(minStart, maxEnd, zone));
+  if (hitZone !== undefined) {
+    return {
+      ok: false,
+      issue: {
+        code: "anchor_in_auto_block",
+        message: `合并后的连续锚点跨入自动区块「${hitZone.blockName}」（该区块由内容树整理自动生成）；请拆开单独定位或避开自动区块。`,
+        occurrences: [],
+        blockName: hitZone.blockName,
+      },
+    };
+  }
   const anchorOldText = content.slice(minStart, maxEnd);
   let rebuiltSpan = "";
   let cursor = minStart;
@@ -295,6 +307,16 @@ export function buildEnclosingSpanFromEdits(
     cursor = item.occ.end;
   }
   rebuiltSpan += content.slice(cursor, maxEnd);
+  if (AVW_MARKER_PATTERN.test(rebuiltSpan)) {
+    return {
+      ok: false,
+      issue: {
+        code: "new_text_in_auto_block",
+        message: "合并后的连续新文包含自动区块标记样式（avw:auto/manual 的 start/end/hash 注释）；自动内容只能由整理流程生成，请拆开单独定位。",
+        occurrences: [],
+      },
+    };
+  }
   const updatedContent = content.slice(0, minStart) + rebuiltSpan + content.slice(maxEnd);
   return { ok: true, anchorOldText, newText: rebuiltSpan, updatedContent };
 }

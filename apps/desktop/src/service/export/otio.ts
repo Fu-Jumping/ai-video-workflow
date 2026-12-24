@@ -137,7 +137,16 @@ export function renderOtioTimeline(params: {
           source_range: timeRangeFrames(0, gapFrames, fps),
         });
       }
-      const trimStart = safeNonNegativeSeconds(clip.trimStartSeconds, 0);
+      let trimStart = safeNonNegativeSeconds(clip.trimStartSeconds, 0);
+      if (
+        clip.loop
+        && typeof clip.sourceDurationSeconds === "number"
+        && Number.isFinite(clip.sourceDurationSeconds)
+        && clip.sourceDurationSeconds > 0
+        && trimStart >= clip.sourceDurationSeconds
+      ) {
+        trimStart = trimStart % clip.sourceDurationSeconds;
+      }
       const effSec = safeNonNegativeSeconds(clip.effectiveSeconds, 0);
       const inFrame = Math.round(trimStart * fps);
       const sourceTotal =

@@ -126,7 +126,7 @@ function formatAssTimestamp(seconds: number): string {
 export const BUNDLED_SUBTITLE_FONT_FAMILY = "Noto Sans CJK SC";
 
 function escapeAssText(text: string): string {
-  return text.replace(/\\(?=[Nnh])/gu, "\\\u2060").replace(/\{/gu, "\\{").replace(/\}/gu, "\\}");
+  return text.replace(/\\(?=[Nnh])/gu, "\\\u2060").replace(/\{/gu, "\uFF5B").replace(/\}/gu, "\uFF5D");
 }
 
 /**

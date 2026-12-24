@@ -1,9 +1,16 @@
 // B0-B —— 供应商请求统一安全门禁（SSRF 防护 / 协议策略 / 手动重定向拦截 / 2MB 响应体上限 / 错误脱敏）。
 // test-connection 与 chat-model-resolver 共用同一套 fetch 包装与端口登记表。
 
+import type { LookupAddress, LookupOptions } from "node:dns";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { request as httpRequest, type IncomingMessage, type RequestOptions } from "node:http";
+import { request as httpsRequest, type RequestOptions as HttpsRequestOptions } from "node:https";
+import { isIP } from "node:net";
+
 import {
   assertResolvedHostSafe,
   classifyProviderHost,
+  resolveSafeHostRecords,
   validateProviderAddress,
   type AssertResolvedHostSafeOptions,
   type ProviderAddressRejectionCode,
@@ -205,10 +212,316 @@ export interface ProviderFetchOptions {
   fetchImpl?: typeof fetch;
 }
 
+type NodeLookupCallback = (
+  err: NodeJS.ErrnoException | null,
+  address: string | LookupAddress[],
+  family?: number,
+) => void;
+
+function createPinnedLookup(pinnedRecords: ReadonlyArray<{ address: string; family: number }>) {
+  return (_hostname: string, lookupOpts: LookupOptions, callback: NodeLookupCallback): void => {
+    const requestedFamily =
+      lookupOpts.family === 4 || lookupOpts.family === "IPv4"
+        ? 4
+        : lookupOpts.family === 6 || lookupOpts.family === "IPv6"
+          ? 6
+          : 0;
+    const chosen =
+      requestedFamily === 0
+        ? pinnedRecords
+        : pinnedRecords.filter((record) => record.family === requestedFamily);
+    if (chosen.length === 0) {
+      const error = new Error("目标域名未解析出匹配协议族的安全 IP 地址") as NodeJS.ErrnoException;
+      error.code = "ENOTFOUND";
+      callback(error, "");
+      return;
+    }
+    if (lookupOpts.all === true) {
+      callback(
+        null,
+        chosen.map((record) => ({ address: record.address, family: record.family })),
+      );
+      return;
+    }
+    callback(null, chosen[0]!.address, chosen[0]!.family);
+  };
+}
+
+async function resolvePinnedRecordsForRequest(
+  target: URL,
+  options: Pick<ProviderFetchOptions, "allowInsecureLan" | "allowInsecureLocalHttp" | "lookupImpl">,
+): Promise<Array<{ address: string; family: number }>> {
+  const category = classifyProviderHost(target.hostname);
+  const allowLan = category === "lan" && (options.allowInsecureLan === true || target.protocol === "https:");
+  const allowLoopback = category === "loopback" && options.allowInsecureLocalHttp !== false;
+  const records = await resolveSafeHostRecords(target.hostname, {
+    allowLan,
+    allowLoopback,
+    ...(options.lookupImpl ? { lookupImpl: options.lookupImpl } : {}),
+  });
+  if (records.length > 0) return records;
+
+  const cleanHost = target.hostname.replace(/^\[|\]$/gu, "").replace(/\.$/u, "").toLowerCase();
+  const localRecords = await (options.lookupImpl
+    ? options.lookupImpl(cleanHost)
+    : dnsLookup(cleanHost, { all: true, verbatim: true }));
+  if (localRecords.length === 0) {
+    throw new Error("目标域名未解析出任何 IP 地址，已拒绝访问。");
+  }
+  for (const record of localRecords) {
+    const formatted = record.address.includes(":") ? `[${record.address}]` : record.address;
+    const resolvedCategory = classifyProviderHost(formatted);
+    if (resolvedCategory !== "loopback") {
+      throw new Error("本机地址解析到了非回环地址（疑似 DNS 重绑定），已拒绝访问。");
+    }
+  }
+  return localRecords.map((record) => ({ address: record.address, family: record.family }));
+}
+
+function incomingMessageToBoundedResponse(
+  res: IncomingMessage,
+  method: string,
+  maxBytes: number,
+  signal: AbortSignal | undefined,
+): Response {
+  const responseHeaders = new Headers();
+  for (const [key, value] of Object.entries(res.headers)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) responseHeaders.append(key, item);
+    } else {
+      responseHeaders.append(key, value);
+    }
+  }
+
+  const status = res.statusCode ?? 0;
+  if (status >= 300 && status < 400) {
+    res.destroy();
+    throw new ProviderFetchError(
+      "redirect-refused",
+      `连接未完成，目标返回了 HTTP ${status} 重定向，已拒绝自动跳转以防凭据泄露。`,
+      status,
+    );
+  }
+  if (status < 200 || status > 599) {
+    res.destroy();
+    throw new ProviderFetchError(
+      "provider-request-refused",
+      `目标服务返回了不支持的 HTTP 状态码（${status}），已拒绝处理。`,
+      status,
+    );
+  }
+
+  const rawLength = responseHeaders.get("content-length");
+  if (rawLength !== null) {
+    const trimmed = rawLength.trim();
+    if (/^\d+$/u.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed) && parsed > maxBytes) {
+        res.destroy();
+        throw new ProviderFetchError(
+          "response-too-large",
+          `供应商返回内容超过 ${formatByteLimitLabel(maxBytes)} 上限，已中止读取。`,
+        );
+      }
+    }
+  }
+
+  const statusText = res.statusMessage ?? "";
+  if (status === 204 || status === 205 || status === 304 || method === "HEAD") {
+    res.resume();
+    return new Response(null, { status, statusText, headers: responseHeaders });
+  }
+
+  let total = 0;
+  let settled = false;
+  let removeAbortListener: (() => void) | null = null;
+  const bodyStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const cleanup = (): void => {
+        removeAbortListener?.();
+        removeAbortListener = null;
+      };
+      const finishClose = (): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          controller.close();
+        } catch {
+          /* 流已关闭或取消 */
+        }
+      };
+      const finishError = (err: unknown): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          controller.error(err);
+        } catch {
+          /* 流已关闭或报错 */
+        }
+      };
+      if (signal !== undefined) {
+        const onAbort = (): void => {
+          res.destroy();
+          finishError(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        removeAbortListener = () => {
+          signal.removeEventListener("abort", onAbort);
+        };
+      }
+      res.on("data", (chunk: Buffer) => {
+        if (settled) return;
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+          res.destroy();
+          finishError(
+            new ProviderFetchError(
+              "response-too-large",
+              `供应商返回内容超过 ${formatByteLimitLabel(maxBytes)} 上限，已中止读取。`,
+            ),
+          );
+          return;
+        }
+        try {
+          controller.enqueue(new Uint8Array(chunk));
+          if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+            res.pause();
+          }
+        } catch {
+          settled = true;
+          cleanup();
+          res.destroy();
+        }
+      });
+      res.once("end", finishClose);
+      res.once("error", finishError);
+      res.once("close", () => {
+        if (!res.readableEnded) {
+          finishError(new Error("与服务商的连接被意外断开。"));
+        } else {
+          finishClose();
+        }
+      });
+      if (signal?.aborted) {
+        res.destroy();
+        finishError(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+        return;
+      }
+      res.resume();
+    },
+    pull() {
+      if (!settled && !res.destroyed) {
+        res.resume();
+      }
+    },
+    cancel() {
+      settled = true;
+      removeAbortListener?.();
+      removeAbortListener = null;
+      res.destroy();
+    },
+  });
+
+  return new Response(bodyStream, { status, statusText, headers: responseHeaders });
+}
+
+async function performPinnedHttpRequest(
+  target: URL,
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  pinnedRecords: ReadonlyArray<{ address: string; family: number }>,
+  maxBytes: number,
+  signal: AbortSignal | undefined,
+): Promise<Response> {
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+  }
+  const req =
+    input instanceof Request
+      ? init !== undefined
+        ? new Request(input, init)
+        : input
+      : new Request(target.href, init);
+  const method = req.method.toUpperCase();
+  const bodyBuffer =
+    method === "GET" || method === "HEAD" || req.body === null
+      ? null
+      : Buffer.from(await req.arrayBuffer());
+
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+  }
+
+  const outgoingHeaders: Record<string, string> = {};
+  req.headers.forEach((value, key) => {
+    outgoingHeaders[key] = value;
+  });
+  outgoingHeaders.host = target.host;
+  if (outgoingHeaders["accept-encoding"] === undefined) {
+    outgoingHeaders["accept-encoding"] = "identity";
+  }
+  if (bodyBuffer !== null && outgoingHeaders["content-length"] === undefined) {
+    outgoingHeaders["content-length"] = String(bodyBuffer.byteLength);
+  }
+
+  const isHttps = target.protocol === "https:";
+  const cleanHost = target.hostname.replace(/^\[|\]$/gu, "").replace(/\.$/u, "");
+  const port = target.port !== "" ? Number(target.port) : isHttps ? 443 : 80;
+  const requestPath = `${target.pathname}${target.search}`;
+  const pinnedLookup = createPinnedLookup(pinnedRecords);
+
+  const requestOptions: RequestOptions & HttpsRequestOptions = {
+    hostname: cleanHost,
+    port,
+    path: requestPath,
+    method,
+    headers: outgoingHeaders,
+    agent: false,
+    lookup: pinnedLookup,
+    ...(signal !== undefined ? { signal } : {}),
+    ...(isHttps && isIP(cleanHost) === 0 ? { servername: cleanHost } : {}),
+  };
+
+  return await new Promise<Response>((resolve, reject) => {
+    let settled = false;
+    const resolveOnce = (response: Response): void => {
+      if (settled) return;
+      settled = true;
+      resolve(response);
+    };
+    const rejectOnce = (error: unknown): void => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+
+    const onResponse = (res: IncomingMessage): void => {
+      try {
+        resolveOnce(incomingMessageToBoundedResponse(res, method, maxBytes, signal));
+      } catch (error: unknown) {
+        rejectOnce(error);
+      }
+    };
+    const clientReq = isHttps
+      ? httpsRequest(requestOptions, onResponse)
+      : httpRequest(requestOptions, onResponse);
+    clientReq.once("error", rejectOnce);
+    if (bodyBuffer !== null) {
+      clientReq.end(bodyBuffer);
+    } else {
+      clientReq.end();
+    }
+  });
+}
+
 /**
  * 创建受安全策略约束的 fetch 函数：
  * - 出站前校验协议（公网强制 https、局域网明文需确认、回环允许 http）与禁止主机/本地端口；
  * - 若绑定 baseUrl，则拒绝跨 origin 请求与内嵌凭据；
+ * - 真实出站请求只做一次 DNS 解析并固定校验后的 IP（消除 DNS 重绑定 TOCTOU 窗口），保留 Host 与 TLS SNI；
  * - 统一 redirect: "manual"，遇 3xx 或 opaqueredirect 立即取消响应体并拒绝；
  * - 强制响应体体积上限（Content-Length + 流式字节计数）。
  */
@@ -222,7 +535,7 @@ export function createProviderFetch(options: ProviderFetchOptions = {}): typeof 
   }
   const timeoutMs = options.timeoutMs;
   const maxBytes = options.maxResponseBytes ?? MAX_PROVIDER_RESPONSE_BYTES;
-  const underlyingFetch = options.fetchImpl ?? fetch;
+  const underlyingFetch = options.fetchImpl;
 
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const rawTarget = input instanceof Request ? input.url : input.toString();
@@ -233,14 +546,32 @@ export function createProviderFetch(options: ProviderFetchOptions = {}): typeof 
     if (boundBase !== null && target.origin !== boundBase.origin) {
       throw new ProviderFetchError("provider-request-refused", "请求地址超出已配置的服务商来源。");
     }
-    if (!options.fetchImpl || options.lookupImpl !== undefined) {
+
+    const timeout = timeoutMs !== undefined ? AbortSignal.timeout(timeoutMs) : undefined;
+    const upstream = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    const signal = upstream && timeout ? AbortSignal.any([upstream, timeout]) : (upstream ?? timeout);
+
+    if (underlyingFetch === undefined) {
+      let pinnedRecords: Array<{ address: string; family: number }>;
+      try {
+        pinnedRecords = await resolvePinnedRecordsForRequest(target, options);
+      } catch (dnsError: unknown) {
+        throw new ProviderFetchError(
+          "forbidden-host",
+          dnsError instanceof Error ? dnsError.message : "目标域名解析校验未通过，已拒绝访问。",
+        );
+      }
+      return performPinnedHttpRequest(target, input, init, pinnedRecords, maxBytes, signal);
+    }
+
+    if (options.lookupImpl !== undefined) {
       const category = classifyProviderHost(target.hostname);
       try {
         await assertResolvedHostSafe(target.hostname, {
           allowLan:
             category === "lan" && (options.allowInsecureLan === true || target.protocol === "https:"),
           allowLoopback: category === "loopback" && options.allowInsecureLocalHttp !== false,
-          ...(options.lookupImpl ? { lookupImpl: options.lookupImpl } : {}),
+          lookupImpl: options.lookupImpl,
         });
       } catch (dnsError: unknown) {
         throw new ProviderFetchError(
@@ -249,10 +580,6 @@ export function createProviderFetch(options: ProviderFetchOptions = {}): typeof 
         );
       }
     }
-
-    const timeout = timeoutMs !== undefined ? AbortSignal.timeout(timeoutMs) : undefined;
-    const upstream = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    const signal = upstream && timeout ? AbortSignal.any([upstream, timeout]) : (upstream ?? timeout);
 
     const response = await underlyingFetch(input, {
       ...init,

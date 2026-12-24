@@ -92,10 +92,11 @@ function defaultSingleFileSegmentBody(number: number, name: string): string[] {
   ];
 }
 
-function applySingleFileShotStoryboards(
-  baseText: string,
-  items: Array<{ node: StructureNode; original?: StructureNode; raw?: string; renamed: boolean }>,
-): string {
+function parseSingleFileShotSections(baseText: string): {
+  beforeLines: string[];
+  afterLines: string[];
+  sectionsByPosition: Map<number, { level: number; rawHeading: string; bodyLines: string[] }>;
+} {
   const lines = baseText.split(/\r?\n/u);
   const beforeLines: string[] = [];
   const afterLines: string[] = [];
@@ -164,6 +165,15 @@ function applySingleFileShotStoryboards(
     else afterLines.push(line);
   }
   if (current) sectionsByPosition.set(current.number, { level: current.level, rawHeading: current.rawHeading, bodyLines: current.bodyLines });
+  return { beforeLines, afterLines, sectionsByPosition };
+}
+
+function applySingleFileShotStoryboards(
+  shotRelPath: string,
+  baseText: string,
+  items: Array<{ node: StructureNode; original?: StructureNode; raw?: string; renamed: boolean }>,
+): string {
+  const { beforeLines, afterLines, sectionsByPosition } = parseSingleFileShotSections(baseText);
 
   const sorted = [...items].sort((left, right) => left.node.position - right.node.position);
   if (sorted.some((item) => item.node.position < 1 || item.node.position > 6)) {
@@ -173,7 +183,9 @@ function applySingleFileShotStoryboards(
   for (const item of sorted) {
     if (/[\r\n]|<!--|-->/u.test(item.node.name)) throw new Error("分镜名称只允许单行普通文本。");
     const pad = String(item.node.position).padStart(2, "0");
-    const existing = item.original !== undefined ? sectionsByPosition.get(item.original.position) : undefined;
+    const existing = item.original !== undefined && item.original.relPath === shotRelPath
+      ? sectionsByPosition.get(item.original.position)
+      : undefined;
     const hashes = "#".repeat(existing?.level ?? 3);
     const keepExistingHeading = existing !== undefined && !item.renamed && item.original?.position === item.node.position;
     const heading = keepExistingHeading
@@ -195,6 +207,13 @@ function applySingleFileShotStoryboards(
       }
     } else if (item.raw !== undefined) {
       bodyLines = formatSingleFileStoryboardBody(item.raw);
+      if (item.original !== undefined && item.original.position !== item.node.position) {
+        bodyLines = bodyLines.map((bodyLine) =>
+          bodyLine
+            .replace(/^(\s*[-*]\s*对应分镜\s*[：:]\s*分镜\s*)\d+/u, (_, prefix: string) => `${prefix}${item.node.position}`)
+            .replace(/^(\s*镜头)\d+(\s*[：:])/u, (_, prefix: string, suffix: string) => `${prefix}${item.node.position}${suffix}`),
+        );
+      }
     } else {
       bodyLines = defaultSingleFileSegmentBody(item.node.position, item.node.name);
     }
@@ -284,11 +303,31 @@ export async function buildStructureFilePlan(root: string, preview: StructurePre
     if (isParentSingleFile) {
       node.relPath = parent.relPath;
       singleFileShotParentPaths.add(parent.relPath);
+      let raw: string | undefined;
+      if (original === undefined) {
+        raw = added.get(node.id);
+      } else if (original.relPath !== parent.relPath) {
+        const sourceText = originalTexts.get(original.relPath);
+        if (sourceText === undefined) {
+          throw new Error(`找不到源分镜文件：${original.relPath}`);
+        }
+        const sourceIsSingleFile = isSingleFileShotPath(original.relPath)
+          || preview.oldSnapshot.nodes.some((candidate) => candidate.kind === "shot" && candidate.relPath === original.relPath);
+        if (sourceIsSingleFile) {
+          const sourceSection = parseSingleFileShotSections(sourceText).sectionsByPosition.get(original.position);
+          if (sourceSection === undefined) {
+            throw new Error(`找不到源分镜段落：${original.relPath}#${original.position}`);
+          }
+          raw = sourceSection.bodyLines.join("\n");
+        } else {
+          raw = sourceText;
+        }
+      }
       const list = singleFileShotGroups.get(parent.relPath) ?? [];
       list.push({
         node,
         original,
-        raw: original === undefined ? added.get(node.id) : undefined,
+        raw,
         renamed: renamed.has(node.id) || original === undefined,
       });
       singleFileShotGroups.set(parent.relPath, list);
@@ -323,12 +362,12 @@ export async function buildStructureFilePlan(root: string, preview: StructurePre
       const hadOldStoryboards = preview.oldSnapshot.nodes.some((old) => old.kind === "storyboard" && old.relPath === shotRelPath);
       if (hadOldStoryboards) {
         const baseText = next.get(shotRelPath) ?? originalTexts.get(shotRelPath) ?? "";
-        next.set(shotRelPath, applySingleFileShotStoryboards(baseText, []));
+        next.set(shotRelPath, applySingleFileShotStoryboards(shotRelPath, baseText, []));
       }
       continue;
     }
     const baseText = next.get(shotRelPath) ?? originalTexts.get(shotRelPath) ?? "";
-    next.set(shotRelPath, applySingleFileShotStoryboards(baseText, items));
+    next.set(shotRelPath, applySingleFileShotStoryboards(shotRelPath, baseText, items));
   }
 
   for (const old of preview.oldSnapshot.nodes) {

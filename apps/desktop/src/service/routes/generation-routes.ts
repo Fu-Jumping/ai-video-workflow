@@ -32,7 +32,7 @@ import {
 } from "../project/setting-media.js";
 import { assignReferenceToTarget } from "../references/assign.js";
 import { cropReferenceImage } from "../references/crop.js";
-import { DEVICE_PATH_PREFIX_PATTERN, verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
+import { DEVICE_PATH_PREFIX_PATTERN, SafeMediaRefError, verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
 import {
   checkModelSwitchCompatibility,
   previewFreeformOrder,
@@ -530,14 +530,36 @@ function normalizeDurationParam(raw: string | number | undefined): string | unde
 
 async function buildExtensionStatusData(session: RouteContext["session"]) {
   const ext = resolveGenerationExtension(session.generationExtension.provider);
-  const extStatus = await ext.getPlatformStatus();
   const projectRoot = session.dataSource?.snapshot.projectRoot ?? null;
+  let bindingsCorruptMessage: string | null = null;
+  let extStatus: Awaited<ReturnType<typeof ext.getPlatformStatus>>;
+  try {
+    extStatus = await ext.getPlatformStatus();
+  } catch (error: unknown) {
+    if (error instanceof CorruptDreaminaBindingsError) {
+      bindingsCorruptMessage = error.message;
+      const activeId = session.generationExtension.getActiveProviderId() ?? "dreamina";
+      extStatus = {
+        mounted: true,
+        available: false,
+        providerId: activeId,
+        displayName: activeId === "dreamina" ? "即梦（Dreamina）" : activeId,
+        statusMessage: error.message,
+        authRequired: false,
+        accountLabel: null,
+        cliVersion: null,
+        canvasId: null,
+        canvasWebUrl: null,
+      };
+    } else {
+      throw error;
+    }
+  }
   const isDreamina = extStatus.mounted && extStatus.providerId === "dreamina";
   const isLibTv = extStatus.mounted && extStatus.providerId === "libtv";
   // 严格按 providerId 隔离：绝不把即梦画布绑定信息读取或透传给 Disabled / LibTV / Mock 状态
   let boundCanvas: Awaited<ReturnType<ReturnType<typeof session.generationExtension.getDreaminaPlatform>["getProjectCanvas"]>> = null;
-  let bindingsCorruptMessage: string | null = null;
-  if (isDreamina && projectRoot !== null) {
+  if (isDreamina && projectRoot !== null && bindingsCorruptMessage === null) {
     try {
       boundCanvas = await session.generationExtension.getDreaminaPlatform().getProjectCanvas(projectRoot);
     } catch (error: unknown) {
@@ -617,12 +639,11 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     const isLibTv = status.mounted && status.providerId === "libtv";
     const isDreamina = status.mounted && status.providerId === "dreamina";
     const activePlatform = isDreamina ? "dreamina" : isLibTv ? "libtv" : "mock";
-    const effectivePlatform =
-      isDreamina && status.available
-        ? "dreamina"
-        : isLibTv && status.available
-          ? "libtv"
-          : "mock";
+    const effectivePlatform = isDreamina
+      ? "dreamina"
+      : isLibTv && status.available
+        ? "libtv"
+        : "mock";
     writeJson(res, 200, {
       ok: true,
       data: {
@@ -1103,6 +1124,27 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
   }
 
   if (pathname === "/api/extensions/generation/quote") {
+    const ext = resolveGenerationExtension(session.generationExtension.provider);
+    if (!session.generationExtension.isEnabled() && ext === session.generationExtension.provider) {
+      writeJson(res, 200, {
+        ok: true,
+        data: {
+          mounted: false,
+          supported: false,
+          estimatedCredits: 0,
+          minimumCreditCeiling: 0,
+          creditUnit: "积分",
+          requiresConfirmation: false,
+          warnings: [],
+        },
+      });
+      return true;
+    }
+    const source = session.dataSource;
+    if (source === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
     if (session.writeMode === "readonly") {
       writeReadonlyBlocked(res);
       return true;
@@ -1116,9 +1158,8 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     }
     const data = parsed.data;
     const duration = normalizeDurationParam(data.duration);
-    const ext = resolveGenerationExtension(session.generationExtension.provider);
     const quoteCtx: GenerationExtensionContext = {
-      projectRoot: session.dataSource?.snapshot.projectRoot ?? "",
+      projectRoot: source.snapshot.projectRoot,
       modality: data.modality,
       category: data.category,
       targetId: data.objectId,
@@ -1135,37 +1176,71 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       ...(data.references === undefined ? {} : { references: data.references }),
       ...(data.targetOutputDir === undefined ? {} : { params: { targetOutputDir: data.targetOutputDir } }),
     };
-    const estimate = await ext.estimateBeforeAuthorize(quoteCtx);
-    let quoteId = (estimate as { quoteId?: string }).quoteId;
-    let quoteExpiresAt = (estimate as { quoteExpiresAt?: string }).quoteExpiresAt;
-    if (estimate.mounted && estimate.supported && !quoteId) {
-      const registered = session.generationExtension.registerQuote({
-        providerId: ext.id,
-        projectRoot: quoteCtx.projectRoot,
-        modality: data.modality,
-        category: data.category,
-        targetId: data.objectId,
-        purpose: data.purpose,
-        prompt: data.prompt,
-        modelKey: data.modelKey,
-        modeType: data.modeType,
-        resolvedModel: estimate.model,
-        resolvedMode: estimate.mode,
-        aspect: data.aspect,
-        resolution: data.resolution,
-        duration,
-        count: data.count,
-        references: data.references,
-        ...(data.targetOutputDir === undefined ? {} : { targetOutputDir: data.targetOutputDir }),
-        canvasId: estimate.canvasId ?? data.canvasId,
-        canvasWebUrl: estimate.canvasWebUrl,
-        draftNodeId: estimate.draftNodeId,
-        estimatedCredits: estimate.estimatedCredits,
-        minimumCreditCeiling: estimate.minimumCreditCeiling ?? estimate.estimatedCredits,
-        requiresConfirmation: estimate.requiresConfirmation ?? true,
+    let estimate: Awaited<ReturnType<typeof ext.estimateBeforeAuthorize>>;
+    let quoteId: string | undefined;
+    let quoteExpiresAt: string | undefined;
+    try {
+      estimate = await ext.estimateBeforeAuthorize(quoteCtx);
+      quoteId = (estimate as { quoteId?: string }).quoteId;
+      quoteExpiresAt = (estimate as { quoteExpiresAt?: string }).quoteExpiresAt;
+      if (estimate.mounted && estimate.supported && !quoteId) {
+        const registered = session.generationExtension.registerQuote({
+          providerId: ext.id,
+          projectRoot: quoteCtx.projectRoot,
+          modality: data.modality,
+          category: data.category,
+          targetId: data.objectId,
+          purpose: data.purpose,
+          prompt: data.prompt,
+          modelKey: data.modelKey,
+          modeType: data.modeType,
+          resolvedModel: estimate.model,
+          resolvedMode: estimate.mode,
+          aspect: data.aspect,
+          resolution: data.resolution,
+          duration,
+          count: data.count,
+          references: data.references,
+          ...(data.targetOutputDir === undefined ? {} : { targetOutputDir: data.targetOutputDir }),
+          canvasId: estimate.canvasId ?? data.canvasId,
+          canvasWebUrl: estimate.canvasWebUrl,
+          draftNodeId: estimate.draftNodeId,
+          estimatedCredits: estimate.estimatedCredits,
+          minimumCreditCeiling: estimate.minimumCreditCeiling ?? estimate.estimatedCredits,
+          requiresConfirmation: estimate.requiresConfirmation ?? true,
+        });
+        quoteId = registered.quoteId;
+        quoteExpiresAt = new Date(registered.expiresAt).toISOString();
+      }
+    } catch (error: unknown) {
+      if (error instanceof CorruptDreaminaBindingsError) {
+        writeJson(res, 409, {
+          ok: false,
+          error: {
+            code: error.code,
+            message: redactSecrets(error.message),
+          },
+        });
+        return true;
+      }
+      if (error instanceof SafeMediaRefError) {
+        writeJson(res, error.httpStatus, {
+          ok: false,
+          error: {
+            code: error.code,
+            message: redactSecrets(error.message),
+          },
+        });
+        return true;
+      }
+      writeJson(res, 400, {
+        ok: false,
+        error: {
+          code: "quote-failed",
+          message: redactSecrets(error instanceof Error ? error.message : String(error)),
+        },
       });
-      quoteId = registered.quoteId;
-      quoteExpiresAt = new Date(registered.expiresAt).toISOString();
+      return true;
     }
     writeJson(res, 200, {
       ok: true,
@@ -1416,12 +1491,28 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
   }
 
   if (pathname === "/api/generation/catalog") {
-    writeJson(res, 200, await buildGenerationCatalog(session));
+    try {
+      writeJson(res, 200, await buildGenerationCatalog(session));
+    } catch (error: unknown) {
+      if (error instanceof CorruptReferencesIndexError) {
+        writeJson(res, 409, { ok: false, error: { code: error.code, message: redactSecrets(error.message) } });
+        return true;
+      }
+      throw error;
+    }
     return true;
   }
 
   if (pathname === "/api/generation/picking-queue") {
-    writeJson(res, 200, await buildGenerationPickingQueue(session));
+    try {
+      writeJson(res, 200, await buildGenerationPickingQueue(session));
+    } catch (error: unknown) {
+      if (error instanceof CorruptReferencesIndexError) {
+        writeJson(res, 409, { ok: false, error: { code: error.code, message: redactSecrets(error.message) } });
+        return true;
+      }
+      throw error;
+    }
     return true;
   }
 
@@ -2015,6 +2106,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       writeJson(res, 200, notOpenError());
       return true;
     }
+    const activeTasks = session.tasks;
     if (session.writeMode === "readonly") {
       writeReadonlyBlocked(res);
       return true;
@@ -2037,9 +2129,11 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
     const result = await adoptReferenceAsSetting(source.snapshot.projectRoot, parsed.data);
-    if (result.ok) {
+    if (result.ok && session.dataSource === source && session.tasks === activeTasks) {
       await session.refreshProject().catch(() => undefined);
-      await session.tasks?.pauseStaleBatchTasks("设定参考图已更新为自带定妆，待发单任务已自动暂停，请复核后再继续。").catch(() => undefined);
+      if (session.dataSource === source && session.tasks === activeTasks) {
+        await activeTasks?.pauseStaleBatchTasks("设定参考图已更新为自带定妆，待发单任务已自动暂停，请复核后再继续。").catch(() => undefined);
+      }
     }
     writeJson(
       res,
@@ -2226,12 +2320,20 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       writeInvalidInput(res, "参考图 id 不合法。");
       return true;
     }
-    const resObj = await readReferenceImageDataUrl(source.snapshot.projectRoot, referenceId);
-    writeReferenceOutcome(
-      res,
-      resObj,
-      resObj.ok ? { dataUrl: resObj.dataUrl, mime: resObj.mime } : undefined,
-    );
+    try {
+      const resObj = await readReferenceImageDataUrl(source.snapshot.projectRoot, referenceId);
+      writeReferenceOutcome(
+        res,
+        resObj,
+        resObj.ok ? { dataUrl: resObj.dataUrl, mime: resObj.mime } : undefined,
+      );
+    } catch (error: unknown) {
+      if (error instanceof CorruptReferencesIndexError) {
+        writeJson(res, 409, { ok: false, error: { code: error.code, message: redactSecrets(error.message) } });
+        return true;
+      }
+      throw error;
+    }
     return true;
   }
 
@@ -2410,6 +2512,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       writeJson(res, 200, notOpenError());
       return true;
     }
+    const activeTasks = session.tasks;
     if (session.writeMode === "readonly") {
       writeReadonlyBlocked(res);
       return true;
@@ -2448,8 +2551,8 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     }
     try {
       const resObj = await assignReferenceToTarget(source.snapshot.projectRoot, parsed.data);
-      if (resObj.ok && parsed.data.targetType !== "freeform") {
-        await session.tasks?.pauseStaleBatchTasks?.("上游参考/定妆/关键帧素材已变更，已暂停未发单排队任务等待重新确认。").catch(() => 0);
+      if (resObj.ok && parsed.data.targetType !== "freeform" && session.dataSource === source && session.tasks === activeTasks) {
+        await activeTasks?.pauseStaleBatchTasks?.("上游参考/定妆/关键帧素材已变更，已暂停未发单排队任务等待重新确认。").catch(() => 0);
       }
       writeReferenceOutcome(res, resObj);
     } catch (error: unknown) {

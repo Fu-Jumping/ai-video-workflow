@@ -218,6 +218,9 @@ export async function assignReferenceToTarget(
         source: previous?.source ?? "imported",
         currentSelection: fileName,
         candidates,
+        ...(previous?.active_variants !== undefined ? { active_variants: previous.active_variants } : {}),
+        ...(previous?.totalCredits !== undefined ? { totalCredits: previous.totalCredits } : {}),
+        ...(previous?.notes !== undefined ? { notes: previous.notes } : {}),
         createdAt: previous?.createdAt ?? now,
         updatedAt: now,
       };

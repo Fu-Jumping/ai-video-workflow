@@ -608,8 +608,15 @@ export async function computeShotUpstreamSourceHash(projectRoot: string, shotId:
     const tree = await buildContentTree(projectRoot);
     const shot = tree.shots.find((item) => item.shotId === shotId);
     if (shot) {
+      const shotDirPosix = shot.directoryRelPath.replace(/\\/gu, "/");
+      const shotRelPosix = shot.relPath.replace(/\\/gu, "/");
+      const isFlatSingleFile = shot.document.isSingleFile === true && path.posix.dirname(shotRelPosix) === shotDirPosix;
       const shotFiles: string[] = [];
-      await collectMarkdownRelPathsRecursive(projectRoot, shot.directoryRelPath, shotFiles);
+      if (isFlatSingleFile) {
+        shotFiles.push(shotRelPosix);
+      } else {
+        await collectMarkdownRelPathsRecursive(projectRoot, shot.directoryRelPath, shotFiles);
+      }
       for (const relFile of shotFiles.sort(compareCodePoint)) {
         const absFile = resolveSafeProjectRelativePath(projectRoot, relFile);
         if (absFile === null) continue;
@@ -862,7 +869,7 @@ export interface SyncReferenceOrderResult {
   sourceStep: "step4" | "step5";
   keyframeId: string;
   referenceOrder: PromptReferenceSlot[];
-  syncedSteps: ["step4", "step5"];
+  syncedSteps: Array<"step4" | "step5">;
   equalVisualReferenceOrder: boolean;
   preservedManualLocks: { step4: boolean; step5: boolean };
   summaryWarnings?: string[];
@@ -948,7 +955,7 @@ export async function syncShotReferenceOrder(
     }
 
     const isFrames2Video = existingShot.video?.modeType === "frames2video";
-    const skipStep4KfWrite = existingShot.skipKeyframes === true && keyframeId === undefined;
+    const skipStep4KfWrite = (existingShot.skipKeyframes === true && keyframeId === undefined) || (sourceStep === "step5" && isFrames2Video);
     const skipStep5VideoWrite = sourceStep === "step4" && isFrames2Video;
 
     const existingKfList = existingShot.keyframes ?? [];
@@ -1018,13 +1025,17 @@ export async function syncShotReferenceOrder(
       console.warn(`[cascade-engine] syncShotReferenceOrder assembleContentTree failed for ${projectRoot}: ${msg}`);
     }
 
+    const syncedSteps: Array<"step4" | "step5"> = [
+      ...(skipStep4KfWrite ? [] : (["step4"] as const)),
+      ...(skipStep5VideoWrite ? [] : (["step5"] as const)),
+    ];
     const equalVisualReferenceOrder = !isFrames2Video && !skipStep4KfWrite && !skipStep5VideoWrite;
     return {
       shotId,
       sourceStep,
       keyframeId: targetKeyframeId,
       referenceOrder: normalizedSlots,
-      syncedSteps: ["step4", "step5"],
+      syncedSteps,
       equalVisualReferenceOrder,
       preservedManualLocks: {
         step4: step4ManualLocked,

@@ -14,7 +14,9 @@ export class CorruptAssetCacheError extends Error {
 
   constructor(filePath: string, backupPath: string, detail?: string) {
     super(
-      `远端素材缓存文件已损坏，已备份至 ${path.basename(backupPath)} 并阻断静默覆盖${detail ? `：${detail}` : "。"}`,
+      backupPath
+        ? `远端素材缓存文件已损坏，已备份至 ${path.basename(backupPath)} 并阻断静默覆盖${detail ? `：${detail}` : "。"}`
+        : `远端素材缓存文件已损坏（只读检查未自动写入备份）${detail ? `：${detail}` : "。"}`,
     );
     this.name = "CorruptAssetCacheError";
     this.filePath = filePath;
@@ -90,6 +92,41 @@ export function makeAssetCacheKey(localSha256: string, platform: string): string
   return `${localSha256.toLowerCase()}:${platform.trim().toLowerCase()}`;
 }
 
+async function readAssetCacheReadOnly(projectRoot: string): Promise<AssetCacheFile> {
+  const filePath = libtvAssetCachePath(projectRoot);
+  let raw: string;
+  try {
+    raw = await readFile(filePath, "utf8");
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { version: 1, entries: {}, updatedAt: new Date().toISOString() };
+    }
+    throw error;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch (error: unknown) {
+    throw new CorruptAssetCacheError(filePath, "", error instanceof Error ? error.message : String(error));
+  }
+  if (
+    typeof parsed !== "object"
+    || parsed === null
+    || Array.isArray(parsed)
+    || typeof (parsed as Partial<AssetCacheFile>).entries !== "object"
+    || (parsed as Partial<AssetCacheFile>).entries === null
+    || Array.isArray((parsed as Partial<AssetCacheFile>).entries)
+  ) {
+    throw new CorruptAssetCacheError(filePath, "", "顶层结构缺失 entries 对象。");
+  }
+  const typed = parsed as Partial<AssetCacheFile>;
+  return {
+    version: 1,
+    entries: typed.entries as Record<string, LibtvAssetCacheEntry>,
+    updatedAt: typeof typed.updatedAt === "string" ? typed.updatedAt : new Date().toISOString(),
+  };
+}
+
 async function readAssetCacheUnsafe(projectRoot: string): Promise<AssetCacheFile> {
   const filePath = libtvAssetCachePath(projectRoot);
   let raw: string;
@@ -156,7 +193,7 @@ export async function lookupAssetCacheEntry(
   localSha256: string,
   platform: string,
 ): Promise<LibtvAssetCacheEntry | null> {
-  const store = await readAssetCacheUnsafe(projectRoot);
+  const store = await readAssetCacheReadOnly(projectRoot);
   return store.entries[makeAssetCacheKey(localSha256, platform)] ?? null;
 }
 
@@ -171,7 +208,7 @@ export async function checkOfflineAssetCacheHits(
   missingCount: number;
   hits: Array<{ path: string; sha256: string; cached: boolean; remoteAssetId?: string }>;
 }> {
-  const store = await readAssetCacheUnsafe(projectRoot);
+  const store = await readAssetCacheReadOnly(projectRoot);
   const hits = references.map((ref) => {
     const hit = store.entries[makeAssetCacheKey(ref.sha256, platform)];
     return {

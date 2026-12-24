@@ -1,3 +1,4 @@
+import path from "node:path";
 import { diffChars } from "diff";
 import type { ProposalRecord, ProposalTarget } from "../persist/proposal-store.js";
 import { sha256Of } from "./diff-engine.js";
@@ -150,8 +151,13 @@ export function selectedProposalTargets(record: ProposalRecord, auto = false): {
   return { targets, unappliedChangeIds: changes.filter((change) => !chosen.has(change.changeId)).map((change) => change.changeId) };
 }
 
+function normalizeRelPathKey(relPath: string): string {
+  const normalized = path.posix.normalize(relPath.replace(/\\/gu, "/").trim()).replace(/^\.\/+/u, "");
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
 export function validateProposalApply(record: ProposalRecord, input: ProposalApplyInput): { code: string; message: string } | null {
-  if (new Set(record.targets.map((target) => target.relPath)).size !== record.targets.length) return { code: "duplicate-target", message: "一个文件只能有一个提案目标，请重新生成提案。" };
+  if (new Set(record.targets.map((target) => normalizeRelPathKey(target.relPath))).size !== record.targets.length) return { code: "duplicate-target", message: "一个文件只能有一个提案目标，请重新生成提案。" };
   if (input.version !== undefined && input.version !== record.version) return { code: "proposal-version-stale", message: "提案版本已变化，请重新查看并确认。" };
   if (input.auto === true && (record.selection !== undefined || record.targets.some((target) => target.confirmation.confirmed) || record.requirements.conflicts.some((conflict) => conflict.needsDecision))) {
     return { code: "auto-apply-protected", message: "已有人工选择或待拍板项，不能自动扩大写入范围。" };

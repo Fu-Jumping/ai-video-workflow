@@ -8,10 +8,10 @@ export interface PublishLeakHit {
   message: string;
 }
 
-export const INTERNAL_CODE_REGEX = /\b(?:chr|scn|sta|ang|prop|sty|shot|scene|group|seg)-(?:[0-9a-f]{24}|\d+[a-z]?)(?:[-_](?:[0-9a-f]{24}|\d+[a-z]?))*\b/giu;
-const SEARCH_KEYWORD_LABEL_REGEX = /搜索关键词\s*[：:]/gu;
-const LOCAL_PATH_REGEX =
-  /(?:file:\/\/\/[^\s"'<>|，。；、！？：（）【】《》]+|(?<![A-Za-z0-9+.-])[A-Za-z]:[\\/][^\s"'<>|，。；、！？：（）【】《》]+|\\\\[^\s"'<>|，。；、！？：（）【】《》]+|(?<![A-Za-z0-9:/._-])\/(?:Users|home|tmp|var|root)\/[^\s"'<>|，。；、！？：（）【】《》]+)/gu;
+export const INTERNAL_CODE_REGEX = /\b(?:chr|scn|sta|ang|prop|sty|style|shot|scene|group|grp|seg)-(?:[0-9a-f]{24}|\d+[a-z]?)(?:[-_](?:[0-9a-f]{24}|\d+[a-z]?))*\b/giu;
+export const SEARCH_KEYWORD_LABEL_REGEX = /搜索关键词\s*[：:]/gu;
+export const LOCAL_PATH_REGEX =
+  /(?:file:\/\/[^\s"'<>|，。；、！？：（）【】《》]+|[\\/]{2}[?.][\\/](?:UNC[\\/])?[^\s"'<>|，。；、！？：（）【】《》]+|(?<![A-Za-z0-9+.-])[A-Za-z]:[\\/][^\s"'<>|，。；、！？：（）【】《》]+|\\\\[^\s"'<>|，。；、！？：（）【】《》]+|(?<![A-Za-z0-9:/._-])(?:\/(?:private\/(?:var|tmp)|Users|home|tmp|var|root|Volumes|mnt)|~)\/[^\s"'<>|，。；、！？：（）【】《》]+)/gu;
 
 function scanTextField(
   hits: PublishLeakHit[],

@@ -87,9 +87,10 @@ export function createConcurrencyPolicy(options: ConcurrencyPolicyOptions = {}):
       const limit = settingsLimit === undefined
         ? Math.min(platformLimit, machineLimit, userLimit)
         : Math.min(platformLimit, machineLimit, userLimit, settingsLimit);
+      const mockSuffix = platformId === "mock" ? "（仅本地模拟能力）" : "";
       const reason = settingsLimit === undefined
-        ? `平台 ${platformLimit} / 本机 ${machineLimit} / 用户 ${userLimit}，实际 ${limit}（仅本地模拟能力）`
-        : `平台 ${platformLimit} / 本机 ${machineLimit} / 用户 ${userLimit} / 设置上限 ${settingsLimit}，实际 ${limit}（仅本地模拟能力）`;
+        ? `平台 ${platformLimit} / 本机 ${machineLimit} / 用户 ${userLimit}，实际 ${limit}${mockSuffix}`
+        : `平台 ${platformLimit} / 本机 ${machineLimit} / 用户 ${userLimit} / 设置上限 ${settingsLimit}，实际 ${limit}${mockSuffix}`;
       return { limit, platformLimit, machineLimit, userLimit, reason };
     },
   };

@@ -31,14 +31,39 @@ export interface DirectEditSnapshotRecord {
   targets: DirectEditTargetSnapshot[];
 }
 
-const targetSchema = z.object({
-  relPath: z.string().min(1),
-  existedBefore: z.boolean(),
-  sha256Before: z.string().nullable(),
-  contentBefore: z.string().nullable(),
-  sha256After: z.string().min(1),
-  contentAfter: z.string(),
-});
+const targetSchema = z
+  .object({
+    relPath: z.string().min(1),
+    existedBefore: z.boolean(),
+    sha256Before: z.string().nullable(),
+    contentBefore: z.string().nullable(),
+    sha256After: z.string().min(1),
+    contentAfter: z.string(),
+  })
+  .superRefine((target, ctx) => {
+    if (target.existedBefore) {
+      if (target.contentBefore === null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["contentBefore"],
+          message: "existedBefore 为 true 时 contentBefore 不能为 null。",
+        });
+      }
+      if (target.sha256Before === null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["sha256Before"],
+          message: "existedBefore 为 true 时 sha256Before 不能为 null。",
+        });
+      }
+    } else if (target.contentBefore !== null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["contentBefore"],
+        message: "existedBefore 为 false 时 contentBefore 必须为 null。",
+      });
+    }
+  });
 
 const snapshotSchema = z.object({
   schemaVersion: z.literal(1),
@@ -270,7 +295,13 @@ export async function rollbackDirectEditSnapshotUnlocked(input: {
       restoredFiles.push({ relPath: target.relPath, action: "removed" });
       continue;
     }
-    await atomicWriteFile(absTarget, target.contentBefore ?? "", { allowedRoot: input.projectRoot });
+    if (target.contentBefore === null) {
+      throw new DirectEditSnapshotError(
+        "direct-edit-conflict",
+        `快照「${input.directEditId}」中文件「${target.relPath}」缺少修改前原文，已拒绝用空内容覆盖。`,
+      );
+    }
+    await atomicWriteFile(absTarget, target.contentBefore, { allowedRoot: input.projectRoot });
     restoredFiles.push({ relPath: target.relPath, action: "restored" });
   }
 

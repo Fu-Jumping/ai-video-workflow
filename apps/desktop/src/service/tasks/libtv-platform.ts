@@ -675,8 +675,11 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
       message = reason;
     } else if (progress.status === 0 || (progress.status === 1 && (progress.progressPercent ?? 0) === 0)) {
       status = "queued";
-    } else {
+    } else if (progress.status === 1) {
       status = "generating";
+    } else {
+      status = "unknown";
+      message = `平台返回未知任务状态码（${String(progress.status)}），请稍后「重查远端」确认。`;
     }
 
     const snapshot: GenerationJobSnapshot = {
@@ -981,7 +984,11 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
             "poll",
             signal,
           );
-          const progress = data?.progresses?.find((item) => item.taskId === platformTaskId) ?? data?.progresses?.[0];
+          const exactProgress = data?.progresses?.find((item) => item.taskId === platformTaskId);
+          const firstProgress = data?.progresses?.[0];
+          const progress =
+            exactProgress
+            ?? (firstProgress && (!firstProgress.taskId || firstProgress.taskId === platformTaskId) ? firstProgress : undefined);
           return translateProgressSnapshot(progress, platformTaskId);
         } catch (error: unknown) {
           lastError = error;

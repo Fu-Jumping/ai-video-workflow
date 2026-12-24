@@ -523,7 +523,6 @@ function isRecordAcceptedAndHealthy(
     return { ready: false, hasNeedsRecheck: false, unpickedCount: 0, status: "missing" };
   }
   const primary = primaryMediaCandidate(record);
-  let hasNeedsRecheck = false;
   let unpickedCount = 0;
 
   for (const cand of record.candidates) {
@@ -537,12 +536,12 @@ function isRecordAcceptedAndHealthy(
       review,
       candidateNeedsStructureRecheck(structurePending as never, record, cand),
     );
-    if (view.humanState === "needs-recheck" || view.markedNeedsRecheck) hasNeedsRecheck = true;
     if (fileFound && (view.humanState === "waiting" || (cand.reviewStatus === "unreviewed" && view.humanState !== "accepted"))) {
       unpickedCount += 1;
     }
   }
 
+  let hasNeedsRecheck = false;
   if (primary !== undefined && primary !== null) {
     const primaryKey = `${mediaIdentityCanonicalKey(record.identity)}#${primary.version}#${primary.candidate}`;
     const primaryState = candidatePaths.get(primaryKey);
@@ -554,10 +553,11 @@ function isRecordAcceptedAndHealthy(
       review,
       candidateNeedsStructureRecheck(structurePending as never, record, primary),
     );
+    hasNeedsRecheck = primaryView.humanState === "needs-recheck" || primaryView.markedNeedsRecheck === true;
     if (primaryFileFound && primaryView.humanState === "accepted" && !hasNeedsRecheck) {
       return { ready: true, hasNeedsRecheck: false, unpickedCount, status: "unreviewed" };
     }
-    if (primaryView.humanState === "needs-recheck" || primaryView.markedNeedsRecheck) {
+    if (hasNeedsRecheck) {
       return { ready: false, hasNeedsRecheck: true, unpickedCount, status: "needs-recheck" };
     }
   }
@@ -694,9 +694,20 @@ function buildSettingReferenceList(
   if (parentSelectedRef !== null) {
     refs.push(parentSelectedRef);
   }
+  const { kind: entityKind } = settingKindAndCategory(entity);
   for (const item of libraryItems) {
     if (item.missingOnDisk || !/^[a-f0-9]{64}$/u.test(item.sha256)) continue;
-    const bound = item.usages.some((usage) => usage.targetType === "setting" && usage.targetId === entity.entityId);
+    const bound = item.usages.some((usage) => {
+      if (usage.targetType !== "setting") return false;
+      if (usage.targetId === entity.entityId) return true;
+      const colonIdx = usage.targetId.indexOf(":");
+      if (colonIdx <= 0) return false;
+      const targetKind = usage.targetId.slice(0, colonIdx);
+      const targetStableId = usage.targetId.slice(colonIdx + 1);
+      if (targetStableId !== entity.entityId) return false;
+      if (usage.kind !== undefined) return usage.kind === entityKind;
+      return targetKind === entityKind;
+    });
     if (!bound) continue;
     refs.push({
       path: item.relativePath,
@@ -1208,7 +1219,7 @@ export async function buildGenerationPickingQueue(session: ProjectSession): Prom
 
   const items: PickingQueueEntry[] = [];
 
-  for (const record of materialIndex.records.values()) {
+  for (const record of materialIndex.canonicalRecords.values()) {
     if (record.candidates.length === 0) continue;
     const category = record.identity.category;
     const kindGroup: GenerationKindGroup = category === "keyframe"
@@ -1311,11 +1322,13 @@ export async function buildGenerationPickingQueue(session: ProjectSession): Prom
               }))
           : undefined;
 
-    const selectedCand = candidates.find((c) => c.primary || c.selected) ?? null;
+    const selectedCand = candidates.find((c) => c.primary) ?? candidates.find((c) => c.selected) ?? null;
     const hasSelection = selectedCand !== null && selectedCand.fileFound;
     const allReady = selectedCand !== null && selectedCand.fileFound && selectedCand.humanState === "accepted";
 
-    let upstreamChanged = candidates.some((c) => c.humanState === "needs-recheck" || c.markedNeedsRecheck === true);
+    let upstreamChanged = selectedCand !== null
+      ? (selectedCand.humanState === "needs-recheck" || selectedCand.markedNeedsRecheck === true)
+      : candidates.some((c) => c.humanState === "needs-recheck" || c.markedNeedsRecheck === true);
     let upstreamReason: string | undefined;
 
     let objectLabel = kindGroup === "setting"
@@ -1439,7 +1452,13 @@ export async function buildGenerationPickingQueue(session: ProjectSession): Prom
       prompt = selectedCand?.prompt || candidates[candidates.length - 1]?.prompt || candidates[0]?.prompt;
     }
 
-    const needsPick = !allReady || upstreamChanged || candidates.some((c) => c.fileFound && (c.humanState === "waiting" || (c.humanState === "not-ready" && c.reviewStatusLabel === "未审")));
+    const hasNewerUnreviewed = selectedCand !== null && candidates.some(
+      (c) =>
+        c.fileFound
+        && c.version > selectedCand.version
+        && (c.humanState === "waiting" || (c.humanState === "not-ready" && c.reviewStatusLabel === "未审")),
+    );
+    const needsPick = !allReady || upstreamChanged || hasNewerUnreviewed;
 
     items.push({
       entryKey: identityKey,

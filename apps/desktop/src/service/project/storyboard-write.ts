@@ -9,6 +9,7 @@ import {
   getContentBlockBody,
   parseContentBlocks,
   parseShotDocument,
+  parseSingleFileShot,
   parseStoryboardDocument,
   renderManualBlock,
   replaceContentBlockBody,
@@ -47,6 +48,8 @@ export const storyboardSaveInputSchema = z.object({
   }).strict().default({}),
   segments: z.array(z.object({
     relPath: z.string().min(1),
+    storyboardId: z.string().min(1).optional(),
+    storyboardNumber: z.number().int().positive().optional(),
     fields: z.object({
       shotSize: singleLine.optional(),
       camera: singleLine.optional(),
@@ -294,10 +297,341 @@ function headingIdentity(title: string | null): string {
   return (colon < 0 ? plain : plain.slice(0, colon)).trim();
 }
 
-const AUTO_BLOCK_NAMES = ["分镜速览", "图片提示词", "镜头段拼装"] as const;
+function patchSingleFileSegmentText(
+  raw: string,
+  relPath: string,
+  shotId: string,
+  segmentNumber: number,
+  fields: Record<string, string | number | null | undefined>,
+  notes: string[],
+  durationLimit = STORYBOARD_DURATION_LIMIT,
+): string {
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const lines = raw.replace(/\r\n?/gu, "\n").split("\n");
+  const targetSegRe = new RegExp(`^(#{2,3})\\s+分镜[-_\\s]*0*${segmentNumber}(?:[：:_\\s-].*)?$`, "u");
+  const keyframeHeadingRe = /^(#{2,6})\s+.*关键帧/u;
+  const videoLeadRe = /^(?:[-*>]|\*\*)?\s*(?:本段)?视频提示词/u;
+  const avwBlockStartRe = /^\s*<!--\s*avw:(?:auto|manual):start\b/u;
+  const fenceStartRe = /^\s*(`{3,}|~{3,})/u;
+
+  let outerInFence = false;
+  let outerFenceChar = "";
+  let outerFenceLen = 0;
+  let segStart = -1;
+  let segLevel = 0;
+  let segEnd = lines.length;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const fenceMatch = line.match(fenceStartRe);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      if (!outerInFence) {
+        outerInFence = true;
+        outerFenceChar = marker[0]!;
+        outerFenceLen = marker.length;
+      } else if (marker[0] === outerFenceChar && marker.length >= outerFenceLen && line.slice(fenceMatch[0].length).trim() === "") {
+        outerInFence = false;
+      }
+      continue;
+    }
+    if (outerInFence) continue;
+    if (segStart < 0) {
+      const segMatch = line.match(targetSegRe);
+      if (segMatch) {
+        segStart = i;
+        segLevel = segMatch[1]!.length;
+      }
+      continue;
+    }
+    if (avwBlockStartRe.test(line)) {
+      segEnd = i;
+      break;
+    }
+    const anyHeading = line.match(/^(#{1,6})\s+/u);
+    if (anyHeading && anyHeading[1]!.length <= segLevel && !keyframeHeadingRe.test(line)) {
+      segEnd = i;
+      break;
+    }
+  }
+  if (segStart < 0) {
+    throw new StoryboardEditError("storyboard-format", `${relPath} 找不到「分镜 ${segmentNumber}」段落，未写入。`);
+  }
+
+  const parsedBefore = parseSingleFileShot(relPath, raw, shotId);
+  const segDocBefore = parsedBefore.storyboards.find((sb) => sb.document.storyboardNumber === segmentNumber)?.document;
+  if (segDocBefore === undefined) {
+    throw new StoryboardEditError("storyboard-format", `${relPath} 解析不到「分镜 ${segmentNumber}」，未写入。`);
+  }
+
+  const segLines = lines.slice(segStart + 1, segEnd);
+  const proseLineIndices: number[] = [];
+  let inKeyframe = false;
+  let keyframeLevel = 0;
+  let keyframeFenceCount = 0;
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+  let videoFenceOpenIdx = -1;
+  let videoFenceCloseIdx = -1;
+  let firstKeyframeIdx = -1;
+  let bodyHeadingIdx = -1;
+
+  for (let i = 0; i < segLines.length; i += 1) {
+    const line = segLines[i]!;
+    const fenceMatch = line.match(fenceStartRe);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      if (!inFence) {
+        if (inKeyframe && keyframeFenceCount >= 1) {
+          let peekIdx = i + 1;
+          while (peekIdx < segLines.length && segLines[peekIdx]!.trim().length === 0) peekIdx += 1;
+          if (peekIdx < segLines.length && /^镜头\s*\d+\s*[：:]/u.test(segLines[peekIdx]!.trim())) {
+            inKeyframe = false;
+          }
+        }
+        inFence = true;
+        fenceChar = marker[0]!;
+        fenceLen = marker.length;
+        if (!inKeyframe && videoFenceOpenIdx < 0) videoFenceOpenIdx = i;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && line.slice(fenceMatch[0].length).trim() === "") {
+        inFence = false;
+        if (inKeyframe) keyframeFenceCount += 1;
+        else if (videoFenceOpenIdx >= 0 && videoFenceCloseIdx < 0) videoFenceCloseIdx = i;
+      }
+      continue;
+    }
+    if (inFence) continue;
+    const kfMatch = line.match(keyframeHeadingRe);
+    if (kfMatch) {
+      if (firstKeyframeIdx < 0) firstKeyframeIdx = i;
+      inKeyframe = true;
+      keyframeLevel = kfMatch[1]!.length;
+      keyframeFenceCount = 0;
+      continue;
+    }
+    if (inKeyframe) {
+      const anyHeading = line.match(/^(#{1,6})\s+/u);
+      if ((anyHeading && anyHeading[1]!.length <= keyframeLevel) || videoLeadRe.test(line) || avwBlockStartRe.test(line)) {
+        inKeyframe = false;
+      }
+    }
+    if (!inKeyframe) {
+      proseLineIndices.push(i);
+      if (bodyHeadingIdx < 0 && /^#{3,6}\s+.*本段.*(?:正文|画面)/u.test(line)) {
+        bodyHeadingIdx = i;
+      }
+    }
+  }
+
+  const escapeLabel = (label: string): string => label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const findFieldSpan = (labels: readonly string[]): { start: number; end: number; label: string } | { ambiguous: string } | null => {
+    for (const label of labels) {
+      const re = new RegExp(`^\\s*[-*]\\s*${escapeLabel(label)}\\s*[：:]`, "u");
+      const hits = proseLineIndices.filter((idx) => re.test(segLines[idx]!));
+      if (hits.length > 1) return { ambiguous: label };
+      if (hits.length === 1) {
+        const start = hits[0]!;
+        let end = start + 1;
+        while (end < segLines.length && proseLineIndices.includes(end)) {
+          const nextLine = segLines[end]!;
+          if (nextLine.trim().length === 0) break;
+          if (/^\s*[-*]\s+/u.test(nextLine) && !/^\s{2,}/u.test(nextLine)) break;
+          if (/^\s*#{1,6}\s+/u.test(nextLine)) break;
+          if (/^\s+[^-\s]/u.test(nextLine) || /^\s{2,}[-*]\s+/u.test(nextLine)) {
+            end += 1;
+            continue;
+          }
+          break;
+        }
+        return { start, end, label };
+      }
+    }
+    return null;
+  };
+
+  const replacements = new Map<number, string[]>();
+  const skipIndices = new Set<number>();
+  const appends: string[] = [];
+  let lastFieldEndIdx = -1;
+
+  for (const definition of FIELD_DEFS) {
+    const value = fields[definition.key];
+    if (value === undefined) continue;
+    const text = plainText(String(value), definition.label);
+    const found = findFieldSpan(definition.labels);
+    if (found !== null && "ambiguous" in found) {
+      throw new StoryboardEditError("storyboard-ambiguous", `${relPath} 分镜 ${segmentNumber} 的「${found.ambiguous}」出现多次，无法确定要改哪一项；请先合并重复项。`);
+    }
+    if (found === null) {
+      appends.push(renderItem(definition.label, text));
+      notes.push(`${relPath} 分镜 ${segmentNumber} 新增「${definition.label}」命名项。`);
+    } else {
+      replacements.set(found.start, renderItem(definition.label, text).split("\n"));
+      for (let idx = found.start + 1; idx < found.end; idx += 1) skipIndices.add(idx);
+      lastFieldEndIdx = Math.max(lastFieldEndIdx, found.end - 1);
+      if (found.label !== definition.label) {
+        notes.push(`${relPath} 分镜 ${segmentNumber} 的「${found.label}」已按规范名「${definition.label}」维护。`);
+      }
+    }
+  }
+
+  const duration = fields.durationSeconds;
+  if (duration !== undefined && duration !== null) {
+    const seconds = Number(duration);
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > durationLimit) {
+      throw new StoryboardEditError("storyboard-duration", `分镜时长必须是 1—${durationLimit} 的整数秒。`);
+    }
+    const found = findFieldSpan(["分镜时长", "本段时长", "时长"]);
+    if (found !== null && "ambiguous" in found) {
+      throw new StoryboardEditError("storyboard-ambiguous", `${relPath} 分镜 ${segmentNumber} 的「${found.ambiguous}」出现多次，无法确定分镜时长。`);
+    }
+    const rendered = renderItem("分镜时长", `${seconds} 秒`);
+    if (found === null) appends.push(rendered);
+    else {
+      replacements.set(found.start, rendered.split("\n"));
+      for (let idx = found.start + 1; idx < found.end; idx += 1) skipIndices.add(idx);
+      lastFieldEndIdx = Math.max(lastFieldEndIdx, found.end - 1);
+    }
+  }
+
+  const appendLines = appends.flatMap((entry) => entry.split("\n"));
+  let insertAfterIdx = lastFieldEndIdx;
+  let insertBeforeIdx = -1;
+  if (insertAfterIdx < 0 && appendLines.length > 0) {
+    if (bodyHeadingIdx >= 0) {
+      insertAfterIdx = bodyHeadingIdx;
+    } else {
+      const candidates = [firstKeyframeIdx, videoFenceOpenIdx].filter((idx) => idx >= 0);
+      insertBeforeIdx = candidates.length > 0 ? Math.min(...candidates) : segLines.length;
+    }
+  }
+
+  const nextSegLines: string[] = [];
+  for (let i = 0; i < segLines.length; i += 1) {
+    if (i === insertBeforeIdx && appendLines.length > 0) {
+      nextSegLines.push(...appendLines);
+    }
+    if (skipIndices.has(i)) continue;
+    const replaced = replacements.get(i);
+    if (replaced !== undefined) {
+      nextSegLines.push(...replaced);
+    } else {
+      nextSegLines.push(segLines[i]!);
+    }
+    if (i === insertAfterIdx && appendLines.length > 0) {
+      nextSegLines.push(...appendLines);
+    }
+  }
+  if (insertBeforeIdx === segLines.length && appendLines.length > 0) {
+    nextSegLines.push(...appendLines);
+  }
+
+  if (fields.movement !== undefined) {
+    const oldMovement = segDocBefore.segmentFields.movement;
+    const newMovement = plainText(String(fields.movement), "运镜描述");
+    if (oldMovement !== null && oldMovement.length > 0 && oldMovement !== newMovement) {
+      // 在更新后的段内重新定位非关键帧视频提示词代码块，避免前面插入字段导致行号偏移。
+      let vfOpen = -1;
+      let vfClose = -1;
+      let scanKf = false;
+      let scanKfLevel = 0;
+      let scanKfFences = 0;
+      let scanInFence = false;
+      let scanFenceChar = "";
+      let scanFenceLen = 0;
+      for (let i = 0; i < nextSegLines.length; i += 1) {
+        const line = nextSegLines[i]!;
+        const fm = line.match(fenceStartRe);
+        if (fm) {
+          const marker = fm[1]!;
+          if (!scanInFence) {
+            if (scanKf && scanKfFences >= 1) {
+              let peek = i + 1;
+              while (peek < nextSegLines.length && nextSegLines[peek]!.trim().length === 0) peek += 1;
+              if (peek < nextSegLines.length && /^镜头\s*\d+\s*[：:]/u.test(nextSegLines[peek]!.trim())) scanKf = false;
+            }
+            scanInFence = true;
+            scanFenceChar = marker[0]!;
+            scanFenceLen = marker.length;
+            if (!scanKf && vfOpen < 0) vfOpen = i;
+          } else if (marker[0] === scanFenceChar && marker.length >= scanFenceLen && line.slice(fm[0].length).trim() === "") {
+            scanInFence = false;
+            if (scanKf) scanKfFences += 1;
+            else if (vfOpen >= 0 && vfClose < 0) { vfClose = i; break; }
+          }
+          continue;
+        }
+        if (scanInFence) continue;
+        const km = line.match(keyframeHeadingRe);
+        if (km) { scanKf = true; scanKfLevel = km[1]!.length; scanKfFences = 0; continue; }
+        if (scanKf) {
+          const hm = line.match(/^(#{1,6})\s+/u);
+          if ((hm && hm[1]!.length <= scanKfLevel) || videoLeadRe.test(line) || avwBlockStartRe.test(line)) scanKf = false;
+        }
+      }
+      if (vfOpen >= 0 && vfClose > vfOpen) {
+        const body = nextSegLines.slice(vfOpen + 1, vfClose).join("\n");
+        const occurrences = body.split(oldMovement).length - 1;
+        if (occurrences === 1) {
+          const replacedBody = body.replace(oldMovement, () => newMovement).split("\n");
+          nextSegLines.splice(vfOpen + 1, vfClose - vfOpen - 1, ...replacedBody);
+          notes.push(`${relPath} 分镜 ${segmentNumber} 的运镜描述已同步到本段视频提示词片段。`);
+        } else {
+          notes.push(occurrences === 0
+            ? `${relPath} 分镜 ${segmentNumber} 的视频提示词里找不到旧运镜描述「${oldMovement}」；已保留原片段，请核对后手动更新。`
+            : `${relPath} 分镜 ${segmentNumber} 的视频提示词里旧运镜描述「${oldMovement}」出现 ${occurrences} 次，无法唯一定位；已保留原片段。`);
+        }
+      } else {
+        notes.push(`${relPath} 分镜 ${segmentNumber} 找不到视频提示词代码块；运镜描述只写入字段，原片段未改。`);
+      }
+    } else if ((oldMovement === null || oldMovement.length === 0) && newMovement.length > 0) {
+      notes.push(`${relPath} 分镜 ${segmentNumber} 的旧视频提示词没有可唯一定位的运镜描述；已保留原片段，请核对后手动更新。`);
+    }
+  }
+
+  const nextRaw = [...lines.slice(0, segStart + 1), ...nextSegLines, ...lines.slice(segEnd)].join(eol);
+  const parsedAfter = parseSingleFileShot(relPath, nextRaw, shotId);
+  const segDocAfter = parsedAfter.storyboards.find((sb) => sb.document.storyboardNumber === segmentNumber)?.document;
+  if (segDocAfter === undefined || segDocAfter.issues.length > 0) {
+    throw new StoryboardEditError(
+      "storyboard-format",
+      `写回后的单文件分镜不合法：${segDocAfter?.issues.map((issue) => issue.message).join("；") ?? "找不到对应分镜段落"}`,
+    );
+  }
+  return nextRaw;
+}
+
+const AUTO_BLOCK_NAMES = ["分镜速览", "图片提示词", "镜头段拼装", "完整视频提示词预览"] as const;
+
+function validateAutoBlockIntegrity(relPath: string, before: string, after: string, label: string): void {
+  const beforeHash = readGeneratedFileHash(before);
+  const afterHash = readGeneratedFileHash(after);
+  if (beforeHash !== afterHash) {
+    throw new StoryboardEditError("storyboard-protected", "文件级哈希标记由整理流程维护，不能在文档视图直接改动。");
+  }
+  const beforeAutoBlocks = parseContentBlocks(before, relPath).blocks.filter((block) => block.kind === "auto");
+  const afterAutoBlocks = parseContentBlocks(after, relPath).blocks.filter((block) => block.kind === "auto");
+  if (
+    beforeAutoBlocks.length !== afterAutoBlocks.length
+    || beforeAutoBlocks.some((block, index) => afterAutoBlocks[index]?.name !== block.name)
+  ) {
+    throw new StoryboardEditError("storyboard-protected", `${label}自动区块标记数量或名称不能增删或改动；只改人工内容区。`);
+  }
+  for (const block of beforeAutoBlocks) {
+    if (getContentBlockBody(before, block.name) !== getContentBlockBody(after, block.name)) {
+      throw new StoryboardEditError("storyboard-protected", `自动区块「${block.name}」由工具维护，不能在文档视图直接改；请只改人工正文。`);
+    }
+  }
+  const markerCount = (text: string): number => [...text.matchAll(/<!--\s*avw:(?:auto|manual):(?:start|end|hash)\b/gu)].length;
+  if (markerCount(before) !== markerCount(after)) {
+    throw new StoryboardEditError("storyboard-protected", "文档编辑不能增删或伪造 avw 区块标记。");
+  }
+}
 
 /** 文档视图改镜头汇总：只允许改 H1 展示名与人工区块；自动区块、编号和映射保持原样。 */
 function validateSummaryDocumentEdit(relPath: string, before: string, after: string): void {
+  validateAutoBlockIntegrity(relPath, before, after, "镜头汇总");
   const beforeDoc = parseShotDocument(relPath, before);
   const afterDoc = parseShotDocument(relPath, after);
   if (afterDoc.issues.length > 0) throw new StoryboardEditError("storyboard-format", `写回后的镜头汇总不合法：${afterDoc.issues.map((issue) => issue.message).join("；")}`);
@@ -313,25 +647,7 @@ function validateSummaryDocumentEdit(relPath: string, before: string, after: str
 
 /** 文档视图改分镜：三段结构、分镜编号、关键帧映射、自动区块与稳定身份受保护。 */
 function validateSegmentDocumentEdit(relPath: string, before: string, after: string): void {
-  const beforeHash = readGeneratedFileHash(before);
-  const afterHash = readGeneratedFileHash(after);
-  if (beforeHash !== afterHash) {
-    throw new StoryboardEditError("storyboard-protected", "文件级哈希标记由整理流程维护，不能在文档视图直接改动。");
-  }
-  const beforeAutoBlocks = parseContentBlocks(before, relPath).blocks.filter((block) => block.kind === "auto");
-  const afterAutoBlocks = parseContentBlocks(after, relPath).blocks.filter((block) => block.kind === "auto");
-  if (beforeAutoBlocks.length !== afterAutoBlocks.length) {
-    throw new StoryboardEditError("storyboard-protected", "分镜自动区块标记数量不能增删或改动；只改人工内容区。");
-  }
-  for (const block of beforeAutoBlocks) {
-    if (getContentBlockBody(before, block.name) !== getContentBlockBody(after, block.name)) {
-      throw new StoryboardEditError("storyboard-protected", `自动区块「${block.name}」由工具维护，不能在文档视图直接改；请只改人工正文。`);
-    }
-  }
-  const markerCount = (text: string): number => [...text.matchAll(/<!--\s*avw:(?:auto|manual):(?:start|end|hash)\b/gu)].length;
-  if (markerCount(before) !== markerCount(after)) {
-    throw new StoryboardEditError("storyboard-protected", "文档编辑不能增删或伪造 avw 区块标记。");
-  }
+  validateAutoBlockIntegrity(relPath, before, after, "分镜");
 
   const beforeDoc = parseStoryboardDocument(relPath, before);
   const afterDoc = parseStoryboardDocument(relPath, after);
@@ -388,6 +704,7 @@ export async function planStoryboardSave(root: string, input: StoryboardSaveRequ
   }
   const notes: string[] = [];
   const changes: StoryboardFileChange[] = [];
+  const isSingleFile = shot.document.isSingleFile === true;
   const baselineByPath = new Map(parsed.baseline.segments.map((entry) => [entry.relPath, entry.sha256]));
   const durationLimit = await readCreativeDurationLimit(root);
 
@@ -416,21 +733,30 @@ export async function planStoryboardSave(root: string, input: StoryboardSaveRequ
     else if (isGroupOverview) validateOverviewDocumentEdit(edit.relPath, before, edit.content, "组镜头表");
     else validateSegmentDocumentEdit(edit.relPath, before, edit.content);
     if (edit.content !== before) changes.push({ relPath: edit.relPath, before, after: edit.content, kind: isSummary || isSceneOverview || isGroupOverview ? "shot" : "segment" });
-    const durations = shot.storyboards.map((entry) => entry.relPath === edit.relPath
-      ? parseStoryboardDocument(entry.relPath, edit.content).segmentFields.durationSeconds
-      : entry.document.segmentFields.durationSeconds);
+    const durations = isSingleFile && isSummary
+      ? parseSingleFileShot(edit.relPath, edit.content, shot.shotId).storyboards.map((entry) => entry.document.segmentFields.durationSeconds)
+      : shot.storyboards.map((entry) => entry.relPath === edit.relPath
+          ? parseStoryboardDocument(entry.relPath, edit.content).segmentFields.durationSeconds
+          : entry.document.segmentFields.durationSeconds);
     const durationSeconds = assertDurationLimit(durations, durationLimit);
     if (changes.length === 0) notes.push("没有检测到需要写入的变化。");
     return { changes, summary: shot, notes, durationSeconds };
   }
 
   const known = new Set(shot.storyboards.map((entry) => entry.relPath));
-  if (baselineByPath.size !== shot.storyboards.length) throw new StoryboardEditError("storyboard-stale", "分镜清单已变化（数量不一致），请重新读取后再保存。");
+  if (baselineByPath.size !== known.size || (!isSingleFile && parsed.baseline.segments.length !== shot.storyboards.length)) {
+    throw new StoryboardEditError("storyboard-stale", "分镜清单已变化（数量不一致），请重新读取后再保存。");
+  }
+  for (const entry of parsed.baseline.segments) {
+    if (baselineByPath.get(entry.relPath) !== entry.sha256) {
+      throw new StoryboardEditError("storyboard-stale", `分镜基线存在冲突：${entry.relPath}。`);
+    }
+  }
   for (const relPath of baselineByPath.keys()) if (!known.has(relPath)) throw new StoryboardEditError("storyboard-stale", `分镜清单已变化：${relPath} 不在当前镜头里。`);
-  for (const storyboard of shot.storyboards) {
-    const current = await readOptional(root, storyboard.relPath);
-    if (current === null || structureHash(current) !== baselineByPath.get(storyboard.relPath)) {
-      throw new StoryboardEditError("storyboard-stale", `${storyboard.relPath} 已被外部修改，请重新读取后再保存；当前草稿未写入。`);
+  for (const relPath of known) {
+    const current = await readOptional(root, relPath);
+    if (current === null || structureHash(current) !== baselineByPath.get(relPath)) {
+      throw new StoryboardEditError("storyboard-stale", `${relPath} 已被外部修改，请重新读取后再保存；当前草稿未写入。`);
     }
   }
 
@@ -442,22 +768,100 @@ export async function planStoryboardSave(root: string, input: StoryboardSaveRequ
     summaryAfter = replaceShotName(summaryAfter, name);
   }
   if (parsed.shot.introduction !== undefined) summaryAfter = patchIntroduction(summaryAfter, parsed.shot.introduction, notes);
-  if (summaryAfter !== summaryText) changes.push({ relPath: shot.relPath, before: summaryText, after: summaryAfter, kind: "shot" });
+  const shotMetaChanged = summaryAfter !== summaryText;
 
   const durationInput = new Map<string, number | null>();
-  for (const segment of parsed.segments) {
-    const storyboard = shot.storyboards.find((entry) => entry.relPath === segment.relPath);
-    if (storyboard === undefined) throw new StoryboardEditError("storyboard-stale", `分镜清单已变化：${segment.relPath}。`);
-    const before = await readOptional(root, segment.relPath);
-    if (before === null) throw new StoryboardEditError("storyboard-stale", `${segment.relPath} 当前读不到，未写入。`);
-    if (structureHash(before) !== baselineByPath.get(segment.relPath)) throw new StoryboardEditError("storyboard-stale", `${segment.relPath} 已被外部修改，请重新读取后再保存；当前草稿未写入。`);
-    const document = parseStoryboardDocument(segment.relPath, before);
-    if (segment.fields.durationSeconds !== undefined) durationInput.set(segment.relPath, segment.fields.durationSeconds);
-    const after = patchStoryboardText(before, document, segment.fields, notes, durationLimit);
-    if (after !== before) changes.push({ relPath: segment.relPath, before, after, kind: "segment" });
+  if (isSingleFile) {
+    let workingText = summaryAfter;
+    let singleFileCursor = 0;
+    let sawExplicitId = false;
+    let sawPositional = false;
+    const matchedIds = new Set<string>();
+    for (const segment of parsed.segments) {
+      if (segment.relPath !== shot.relPath) {
+        throw new StoryboardEditError("storyboard-stale", `分镜清单已变化：${segment.relPath}。`);
+      }
+      const hasExplicitId = segment.storyboardId !== undefined || segment.storyboardNumber !== undefined;
+      let storyboard: ContentTreeShot["storyboards"][number] | undefined;
+      if (hasExplicitId) {
+        if (sawPositional) {
+          throw new StoryboardEditError("storyboard-invalid", "单文件镜头保存请求不能混用显式分镜标识与按顺序匹配，已拒绝写入。");
+        }
+        sawExplicitId = true;
+        const byId = segment.storyboardId !== undefined
+          ? shot.storyboards.find((entry) => entry.document.storyboardId === segment.storyboardId)
+          : undefined;
+        const byNumber = segment.storyboardNumber !== undefined
+          ? shot.storyboards.find((entry) => entry.document.storyboardNumber === segment.storyboardNumber)
+          : undefined;
+        if (
+          segment.storyboardId !== undefined
+          && segment.storyboardNumber !== undefined
+          && (byId === undefined || byNumber === undefined || byId.document.storyboardId !== byNumber.document.storyboardId)
+        ) {
+          throw new StoryboardEditError("storyboard-invalid", "单文件镜头保存请求中的分镜标识与分镜编号不一致，已拒绝写入。");
+        }
+        storyboard = byId ?? byNumber;
+        if (storyboard === undefined) {
+          throw new StoryboardEditError("storyboard-stale", `分镜清单已变化：${segment.relPath} 中找不到对应的分镜。`);
+        }
+      } else {
+        if (sawExplicitId || parsed.segments.length !== shot.storyboards.length) {
+          throw new StoryboardEditError("storyboard-invalid", "单文件镜头部分保存时缺少分镜标识，无法确定目标分镜，已拒绝写入。");
+        }
+        sawPositional = true;
+        storyboard = shot.storyboards[singleFileCursor];
+        singleFileCursor += 1;
+        if (storyboard === undefined) {
+          throw new StoryboardEditError("storyboard-stale", `分镜清单已变化：${segment.relPath} 数量超出当前镜头。`);
+        }
+      }
+      if (matchedIds.has(storyboard.document.storyboardId)) {
+        throw new StoryboardEditError("storyboard-invalid", "单文件镜头保存请求包含重复的目标分镜，已拒绝写入。");
+      }
+      matchedIds.add(storyboard.document.storyboardId);
+      if (segment.fields.durationSeconds !== undefined) {
+        durationInput.set(storyboard.document.storyboardId, segment.fields.durationSeconds);
+      }
+      workingText = patchSingleFileSegmentText(
+        workingText,
+        shot.relPath,
+        shot.shotId,
+        storyboard.document.storyboardNumber,
+        segment.fields,
+        notes,
+        durationLimit,
+      );
+    }
+    if (workingText !== summaryText) {
+      changes.push({ relPath: shot.relPath, before: summaryText, after: workingText, kind: shotMetaChanged ? "shot" : "segment" });
+    }
+  } else {
+    if (shotMetaChanged) changes.push({ relPath: shot.relPath, before: summaryText, after: summaryAfter, kind: "shot" });
+    for (const segment of parsed.segments) {
+      const storyboard = shot.storyboards.find((entry) => entry.relPath === segment.relPath);
+      if (storyboard === undefined) throw new StoryboardEditError("storyboard-stale", `分镜清单已变化：${segment.relPath}。`);
+      if (
+        (segment.storyboardId !== undefined && storyboard.document.storyboardId !== segment.storyboardId)
+        || (segment.storyboardNumber !== undefined && storyboard.document.storyboardNumber !== segment.storyboardNumber)
+      ) {
+        throw new StoryboardEditError("storyboard-invalid", `分镜清单已变化：${segment.relPath} 的分镜标识与当前文件不一致。`);
+      }
+      const before = await readOptional(root, segment.relPath);
+      if (before === null) throw new StoryboardEditError("storyboard-stale", `${segment.relPath} 当前读不到，未写入。`);
+      if (structureHash(before) !== baselineByPath.get(segment.relPath)) throw new StoryboardEditError("storyboard-stale", `${segment.relPath} 已被外部修改，请重新读取后再保存；当前草稿未写入。`);
+      const document = parseStoryboardDocument(segment.relPath, before);
+      if (segment.fields.durationSeconds !== undefined) durationInput.set(storyboard.document.storyboardId, segment.fields.durationSeconds);
+      const after = patchStoryboardText(before, document, segment.fields, notes, durationLimit);
+      if (after !== before) changes.push({ relPath: segment.relPath, before, after, kind: "segment" });
+    }
   }
 
-  const durations = shot.storyboards.map((storyboard) => durationInput.get(storyboard.relPath) ?? storyboard.document.segmentFields.durationSeconds);
+  const durations = shot.storyboards.map((storyboard) =>
+    durationInput.has(storyboard.document.storyboardId)
+      ? durationInput.get(storyboard.document.storyboardId)!
+      : storyboard.document.segmentFields.durationSeconds,
+  );
   const durationSeconds = assertDurationLimit(durations, durationLimit);
   if (changes.length === 0) notes.push("没有检测到需要写入的变化。");
   return { changes, summary: shot, notes, durationSeconds };
@@ -540,6 +944,19 @@ export async function saveStoryboard(projectRoot: string, snapshot: ProjectSnaps
         await save();
         throw new StoryboardEditError("storyboard-backup-failed", receipt.error);
       }
+      const hasShotMetaChange = normalized.shot.name !== undefined || normalized.shot.introduction !== undefined || normalized.documentEdit !== undefined;
+      const hasNonDurationSegChange = normalized.segments.some((seg) =>
+        Object.entries(seg.fields ?? {}).some(([k, v]) => k !== "durationSeconds" && v !== undefined),
+      );
+      const onlyDurationChanged = !hasShotMetaChange && !hasNonDurationSegChange && normalized.segments.some((seg) => seg.fields?.durationSeconds !== undefined);
+      const recordWrittenCascade = async (reasonPrefix: string): Promise<void> => {
+        await applyCascadeImpactUnlocked(root, {
+          changeKind: onlyDurationChanged ? "shot-duration" : "shot-detail",
+          targetShotIds: [normalized.shotId],
+          scope: onlyDurationChanged ? "step5" : "all",
+          reason: onlyDurationChanged ? `${reasonPrefix}分镜时长已修改` : `${reasonPrefix}分镜画面或动作内容已修改`,
+        });
+      };
       for (const [index, change] of plan.changes.entries()) {
         const file = receipt.files[index]!;
         try {
@@ -561,6 +978,11 @@ export async function saveStoryboard(projectRoot: string, snapshot: ProjectSnaps
           receipt.status = receipt.files.some((entry) => entry.status === "written") ? "partial" : "write-failed";
           receipt.error = file.reason;
           await save();
+          const partialWritten = receipt.files.filter((entry) => entry.status === "written").map((entry) => entry.relPath);
+          if (partialWritten.length > 0) {
+            await syncBaselineAfterDesktopWrite(root, partialWritten);
+            await recordWrittenCascade("第 3 步（部分写入）");
+          }
           const { shot: freshShot } = await findShot(root, normalized.shotId).catch(() => ({ shot: plan.summary }));
           const view = await readStoryboardReview(root, snapshot).catch(() => null);
           return {
@@ -574,6 +996,11 @@ export async function saveStoryboard(projectRoot: string, snapshot: ProjectSnaps
     } else {
       await save();
     }
+    const hasShotMetaChange = normalized.shot.name !== undefined || normalized.shot.introduction !== undefined || normalized.documentEdit !== undefined;
+    const hasNonDurationSegChange = normalized.segments.some((seg) =>
+      Object.entries(seg.fields ?? {}).some(([k, v]) => k !== "durationSeconds" && v !== undefined),
+    );
+    const onlyDurationChanged = !hasShotMetaChange && !hasNonDurationSegChange && normalized.segments.some((seg) => seg.fields?.durationSeconds !== undefined);
     try {
       const assembled = await assembleContentTree(root);
       if (!assembled.ok || assembled.writeFailures.length > 0 || assembled.issues.some((issue) => issue.code !== "content-tree-pending")) {
@@ -590,11 +1017,6 @@ export async function saveStoryboard(projectRoot: string, snapshot: ProjectSnaps
         .map((change) => change.relPath);
       await syncBaselineAfterDesktopWrite(root, [...writtenRelPaths, ...assembledRelPaths]);
       if (writtenRelPaths.length > 0) {
-        const hasShotMetaChange = normalized.shot.name !== undefined || normalized.shot.introduction !== undefined || normalized.documentEdit !== undefined;
-        const hasNonDurationSegChange = normalized.segments.some((seg) =>
-          Object.entries(seg.fields ?? {}).some(([k, v]) => k !== "durationSeconds" && v !== undefined),
-        );
-        const onlyDurationChanged = !hasShotMetaChange && !hasNonDurationSegChange && normalized.segments.some((seg) => seg.fields?.durationSeconds !== undefined);
         await applyCascadeImpactUnlocked(root, {
           changeKind: onlyDurationChanged ? "shot-duration" : "shot-detail",
           targetShotIds: [normalized.shotId],
@@ -610,6 +1032,12 @@ export async function saveStoryboard(projectRoot: string, snapshot: ProjectSnaps
       const writtenRelPaths = receipt.files.filter((file) => file.status === "written").map((file) => file.relPath);
       if (writtenRelPaths.length > 0) {
         await syncBaselineAfterDesktopWrite(root, writtenRelPaths);
+        await applyCascadeImpactUnlocked(root, {
+          changeKind: onlyDurationChanged ? "shot-duration" : "shot-detail",
+          targetShotIds: [normalized.shotId],
+          scope: onlyDurationChanged ? "step5" : "all",
+          reason: onlyDurationChanged ? "第 3 步分镜时长已修改（自动整理待补）" : "第 3 步分镜画面或动作内容已修改（自动整理待补）",
+        });
       }
     }
     const { shot: freshShot } = await findShot(root, normalized.shotId).catch(() => ({ shot: plan.summary }));
@@ -760,6 +1188,18 @@ export async function resolveDanglingSettingRef(
     let resolvedEntityId: string | null = null;
     let resolvedName = stripLegacyOrDisplayName(input.danglingRef, input.displayName);
 
+    const fallbackLegacyNames: string[] = [];
+    if (input.displayName?.trim()) fallbackLegacyNames.push(input.displayName.trim());
+    const catalogMatchForDangling = catalogBefore.byId.get(input.danglingRef);
+    if (catalogMatchForDangling?.name) fallbackLegacyNames.push(catalogMatchForDangling.name);
+
+    const fileRelPaths = [...new Set([shot.relPath, ...shot.storyboards.map((entry) => entry.relPath)])];
+    const fileTexts: Array<{ relPath: string; before: string }> = [];
+    for (const relPath of fileRelPaths) {
+      const before = await readOptional(root, relPath);
+      if (before !== null) fileTexts.push({ relPath, before });
+    }
+
     if (input.action === "rebind") {
       if (!input.targetEntityId) {
         throw new StoryboardEditError("storyboard-format", "改绑已有设定必须指定目标设定编号。");
@@ -771,6 +1211,23 @@ export async function resolveDanglingSettingRef(
       resolvedEntityId = target.entityId;
       resolvedName = target.name;
     } else if (input.action === "create-setting") {
+      let matchedCount = 0;
+      for (const { relPath, before } of fileTexts) {
+        const probe = patchDanglingOccurrencesOutsideAuto(
+          before,
+          relPath,
+          input.danglingRef,
+          (matchedDisplayName) => matchedDisplayName || resolvedName,
+          { fallbackLegacyNames },
+        );
+        matchedCount += probe.count;
+      }
+      if (matchedCount === 0) {
+        throw new StoryboardEditError(
+          "storyboard-dangling-missing",
+          `镜头 ${input.shotId} 的人工正文中未找到悬空引用「${input.danglingRef}」，未新建第 2 步设定。`,
+        );
+      }
       const category = input.createCategory ?? inferTopLevelCategoryFromDangling(input.danglingRef);
       const createName = input.createName?.trim() || resolvedName;
       const created = await createStep2SettingEntryUnlocked(root, { category, name: createName });
@@ -778,17 +1235,9 @@ export async function resolveDanglingSettingRef(
       resolvedName = created.entity.name;
     }
 
-    const fallbackLegacyNames: string[] = [];
-    if (input.displayName?.trim()) fallbackLegacyNames.push(input.displayName.trim());
-    const catalogMatchForDangling = catalogBefore.byId.get(input.danglingRef);
-    if (catalogMatchForDangling?.name) fallbackLegacyNames.push(catalogMatchForDangling.name);
-
-    const fileRelPaths = [shot.relPath, ...shot.storyboards.map((entry) => entry.relPath)];
     const pendingWrites: Array<{ relPath: string; before: string; after: string; replacementCount: number }> = [];
 
-    for (const relPath of fileRelPaths) {
-      const before = await readOptional(root, relPath);
-      if (before === null) continue;
+    for (const { relPath, before } of fileTexts) {
       const patched = patchDanglingOccurrencesOutsideAuto(
         before,
         relPath,
@@ -1016,7 +1465,7 @@ export async function updateShotSettingRef(
     if (input.action === "bind") {
       const entityName = entity!.name;
       const refToken = `[@${entityName}](ref:${input.entityId})`;
-      const fileRelPaths = [shot.relPath, ...shot.storyboards.map((entry) => entry.relPath)];
+      const fileRelPaths = [...new Set([shot.relPath, ...shot.storyboards.map((entry) => entry.relPath)])];
       let alreadyBound = false;
       for (const relPath of fileRelPaths) {
         const text = await readOptional(root, relPath);
@@ -1058,7 +1507,7 @@ export async function updateShotSettingRef(
         }
       }
     } else {
-      const fileRelPaths = [shot.relPath, ...shot.storyboards.map((entry) => entry.relPath)];
+      const fileRelPaths = [...new Set([shot.relPath, ...shot.storyboards.map((entry) => entry.relPath)])];
       const entityName = entity?.name ?? null;
       for (const relPath of fileRelPaths) {
         const before = await readOptional(root, relPath);

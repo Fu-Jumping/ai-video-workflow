@@ -394,36 +394,31 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
     };
 
     // 先分配去重后的草稿内部素材复制目标名（支持同文件闪回复用去重复制）。
+    const normKey = (value: string): string => (process.platform === "win32" ? value.toLowerCase() : value);
     const copiedBySource = new Map<string, string>();
     const usedVideoFileNames = new Set<string>();
     const copiedTargetNames: string[] = [];
     const copyTasks: Array<{ source: string; targetName: string }> = [];
     for (const [idx, item] of request.segments.entries()) {
       const src = item.segment.sourceAbsolutePath;
-      const existingName = copiedBySource.get(src);
+      const srcKey = normKey(src);
+      const existingName = copiedBySource.get(srcKey);
       if (existingName !== undefined) {
         copiedTargetNames.push(existingName);
         continue;
       }
       const base = item.segment.row.videoFile ?? path.basename(src);
-      if (
-        !base
-        || path.basename(base) !== base
-        || base.includes("\0")
-        || base.includes("/")
-        || base.includes("\\")
-        || /^[a-zA-Z]:/u.test(base)
-        || base === "."
-        || base === ".."
-      ) {
+      if (!isSafeDraftMaterialFileName(base)) {
         return degraded(`视频素材文件名包含非法路径字符：${base}`);
       }
       let targetName = base;
-      if (usedVideoFileNames.has(targetName)) {
-        targetName = `${String(idx + 1).padStart(2, "0")}_${base}`;
+      let prefixIdx = idx + 1;
+      while (usedVideoFileNames.has(normKey(targetName))) {
+        targetName = `${String(prefixIdx).padStart(2, "0")}_${base}`;
+        prefixIdx += 1;
       }
-      usedVideoFileNames.add(targetName);
-      copiedBySource.set(src, targetName);
+      usedVideoFileNames.add(normKey(targetName));
+      copiedBySource.set(srcKey, targetName);
       copiedTargetNames.push(targetName);
       copyTasks.push({ source: src, targetName });
     }
@@ -894,9 +889,9 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
       const backupPath = path.join(plainDir, "root_meta_info.backup.json");
       await writeFile(backupPath, indexRaw, "utf8");
 
-      let rootIndex: { all_draft_store?: unknown[]; draft_ids?: number };
+      let parsedIndex: unknown;
       try {
-        rootIndex = JSON.parse(indexRaw) as { all_draft_store?: unknown[]; draft_ids?: number };
+        parsedIndex = JSON.parse(indexRaw);
       } catch {
         warnings.push("剪映草稿索引不是合法 JSON（" + indexFilePath + "）；草稿目录已生成，需在剪映里手工导入登记。");
         return {
@@ -908,6 +903,18 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
           ...(warnings.length > 0 ? { warnings } : {}),
         };
       }
+      if (parsedIndex === null || typeof parsedIndex !== "object" || Array.isArray(parsedIndex)) {
+        warnings.push("剪映草稿索引顶层不是对象（" + indexFilePath + "）；已保留原索引未覆盖，草稿目录已生成，需在剪映里手工导入登记。");
+        return {
+          generated: true,
+          draftDir,
+          draftName: request.draftName,
+          draftId: ctx.ids.draftId,
+          timelineId: ctx.ids.timelineId,
+          ...(warnings.length > 0 ? { warnings } : {}),
+        };
+      }
+      const rootIndex = parsedIndex as { all_draft_store?: unknown[]; draft_ids?: number };
       const entries = Array.isArray(rootIndex.all_draft_store) ? (rootIndex.all_draft_store as Record<string, unknown>[]) : [];
       entries.unshift({
         cloud_draft_cover: false,
@@ -929,7 +936,7 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
         draft_json_file: toPosix(draftDir) + "/draft_content.json",
         draft_name: request.draftName,
         draft_new_version: "",
-        draft_root_path: draftsRoot,
+        draft_root_path: toPosix(draftsRoot),
         draft_timeline_materials_size: 0,
         draft_type: "",
         draft_web_article_video_enter_from: "",

@@ -5,7 +5,7 @@
 // E5 扩展：writeResult 回执合同落位（写入执行器填充）；提案附属目录 <id>/（Q8 备份 + 迭代版本快照）
 // 与提案文件同目录，archived 迁移时随提案一并迁到 handled/<id>/；discussion 条目可挂目标文件。
 import { realpathSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { z } from "zod";
@@ -500,37 +500,73 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
     await mkdir(handledDir, { recursive: true });
   }
 
-  async function readDirectoryRecords(directory: string): Promise<ProposalRecord[]> {
+  async function readDirectoryRecords(directory: string, relDir: string): Promise<ProposalRecord[]> {
+    const safeDir = await safeProjectPath(projectRoot, relDir).catch(() => null);
+    if (safeDir === null) return [];
+    const dirStat = await lstat(safeDir).catch(() => null);
+    if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return [];
     let names: string[];
     try {
-      names = await readdir(directory);
+      names = await readdir(safeDir);
     } catch {
       return [];
     }
+    const expectHandled = directory === handledDir;
     const records: ProposalRecord[] = [];
     for (const name of names) {
       if (PROPOSAL_FILE_PATTERN.test(name) === false) continue;
-      const content = await readFile(path.join(directory, name), "utf8").catch(() => null);
+      const safeFile = await safeProjectPath(projectRoot, path.posix.join(relDir, name)).catch(() => null);
+      if (safeFile === null) continue;
+      const fileStat = await lstat(safeFile).catch(() => null);
+      if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) continue;
+      const content = await readFile(safeFile, "utf8").catch(() => null);
       if (content === null) continue;
       const record = parseProposalFile(content);
-      if (record !== null) records.push(record);
+      if (record !== null && proposalFileName(record.id) === name && isHandledStatus(record.status) === expectHandled) {
+        records.push(record);
+      }
     }
     return records.sort((left, right) => left.id.localeCompare(right.id));
   }
 
   async function findRecord(id: string): Promise<ProposalRecord | null> {
     if (!PROPOSAL_ID_PATTERN.test(id)) return null;
-    for (const directory of [pendingDir, handledDir]) {
-      const content = await readFile(path.join(directory, proposalFileName(id)), "utf8").catch(
-        (error: unknown) => {
-          if ((error as { code?: string })?.code === "ENOENT") return null;
-          throw error;
-        },
-      );
+    const fileName = proposalFileName(id);
+    // 先查 handledDir 再查 pendingDir，防止落盘 handled 后、删除 pending 前崩溃导致旧副本“复活”。
+    const locations = [
+      { relDir: AVW_PROPOSALS_HANDLED_REL_DIR, expectHandled: true },
+      { relDir: AVW_PROPOSALS_PENDING_REL_DIR, expectHandled: false },
+    ];
+    for (const location of locations) {
+      let safeFile: string;
+      try {
+        safeFile = await safeProjectPath(projectRoot, path.posix.join(location.relDir, fileName));
+      } catch (error: unknown) {
+        if ((error as { code?: string })?.code === "ENOENT") return null;
+        if ((error as Error)?.message === "path-unsafe") {
+          throw new ProposalStoreError("invalid_record", `提案文件路径不安全：${fileName}`);
+        }
+        throw error;
+      }
+      const fileStat = await lstat(safeFile).catch((error: unknown) => {
+        if ((error as { code?: string })?.code === "ENOENT") return null;
+        throw error;
+      });
+      if (fileStat === null) continue;
+      if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+        throw new ProposalStoreError("invalid_record", `提案文件不是合法普通文件：${fileName}`);
+      }
+      const content = await readFile(safeFile, "utf8").catch((error: unknown) => {
+        if ((error as { code?: string })?.code === "ENOENT") return null;
+        throw error;
+      });
       if (content === null) continue;
       const record = parseProposalFile(content);
       if (record === null) {
-        throw new ProposalStoreError("invalid_record", `提案文件存在但内容不合法：${proposalFileName(id)}`);
+        throw new ProposalStoreError("invalid_record", `提案文件存在但内容不合法：${fileName}`);
+      }
+      if (record.id !== id || isHandledStatus(record.status) !== location.expectHandled) {
+        throw new ProposalStoreError("invalid_record", `提案文件编号或状态与所在目录不一致：${fileName}`);
       }
       return record;
     }
@@ -601,11 +637,11 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
     },
 
     async listPending(): Promise<ProposalRecord[]> {
-      return readDirectoryRecords(pendingDir);
+      return readDirectoryRecords(pendingDir, AVW_PROPOSALS_PENDING_REL_DIR);
     },
 
     async listHandled(): Promise<ProposalRecord[]> {
-      return readDirectoryRecords(handledDir);
+      return readDirectoryRecords(handledDir, AVW_PROPOSALS_HANDLED_REL_DIR);
     },
 
     async transition(id: string, to: ProposalStatus): Promise<ProposalRecord> {
@@ -826,6 +862,11 @@ export function proposalRejectionFeedback(proposalId?: string): {
   return { proposalId: proposalId ?? null, notice: PROPOSAL_REJECTED_NOTICE };
 }
 
+function normalizeRelPathForCompare(relPath: string): string {
+  const normalized = path.posix.normalize(relPath.replace(/\\/gu, "/").trim()).replace(/^\.\/+/u, "");
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
 /** 直写生效或新提案应用后，将同文件的旧待确认提案自动标记为 stale（已过期）。 */
 export async function markPendingProposalsStaleForFiles(
   store: ProposalStore,
@@ -834,16 +875,27 @@ export async function markPendingProposalsStaleForFiles(
   excludeProposalId?: string,
 ): Promise<string[]> {
   if (touchedRelPaths.length === 0) return [];
-  const touched = new Set(touchedRelPaths.map((p) => p.replace(/\\/gu, "/")));
+  const touched = new Set(touchedRelPaths.map((p) => normalizeRelPathForCompare(p)));
   const pending = await store.listPending();
   const marked: string[] = [];
   for (const record of pending) {
     if (record.id === excludeProposalId) continue;
-    const overlaps = record.targets.some((t) => touched.has(t.relPath.replace(/\\/gu, "/")));
+    if (record.status !== "pending") continue;
+    const overlaps = record.targets.some((t) => touched.has(normalizeRelPathForCompare(t.relPath)));
     if (!overlaps) continue;
-    await store.update(record.id, (rec) => ({ ...rec, staleReason: reason }));
-    await store.transition(record.id, "stale");
-    marked.push(record.id);
+    try {
+      await store.update(record.id, (rec) => {
+        if (rec.status !== "pending") {
+          throw new ProposalStoreError("invalid_transition", `提案 ${rec.id} 当前状态为 ${rec.status}，跳过过期标记。`);
+        }
+        return { ...rec, staleReason: reason };
+      });
+      await store.transition(record.id, "stale");
+      marked.push(record.id);
+    } catch {
+      // 单条提案状态并发变更或记录异常不得中断其余重叠提案的过期标记。
+      continue;
+    }
   }
   return marked;
 }

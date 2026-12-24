@@ -137,6 +137,11 @@ function normalizeSlashes(input: string): string {
   return input.replace(/\\/gu, "/").trim();
 }
 
+function normalizeRelPathKey(input: string): string {
+  const normalized = path.posix.normalize(normalizeSlashes(input)).replace(/^\.\/+/u, "");
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
 function buildIdDisplayMap(snapshot: ProjectSnapshot): Map<string, string> {
   const map = new Map<string, string>();
   for (const scene of snapshot.scenes) {
@@ -928,8 +933,36 @@ async function resolveBaselineCandidateRelPaths(
   }
   if (target.startsWith("entity:")) {
     const queryLower = target.slice("entity:".length).trim().toLowerCase();
+    if (queryLower.length === 0) {
+      return { ok: true, relPaths: [] };
+    }
     const allDocs = await listStep2SettingDocuments(projectRoot).catch((): Step2SettingDocument[] => []);
-    const matched = allDocs.find((d) => d.entityDir.toLowerCase() === queryLower || d.entityDir.toLowerCase().includes(queryLower));
+    const preferPrimary = (docs: Step2SettingDocument[]): Step2SettingDocument | undefined =>
+      docs.find((d) => d.fileName.startsWith("00_")) ?? docs[0];
+    // 1) 精确实体或状态/角度变体 ID 匹配
+    let matched: Step2SettingDocument | undefined;
+    for (const doc of allDocs) {
+      const safeContent = await readSafeProjectText(projectRoot, doc.relPath);
+      if (safeContent === null) continue;
+      const parsed = parseSettingDocument(safeContent, doc.relPath);
+      const idHit = parsed.items.some(
+        (item) =>
+          Boolean(item.id && item.id.toLowerCase() === queryLower) ||
+          item.children.some((child) => Boolean(child.id && child.id.toLowerCase() === queryLower)),
+      );
+      if (idHit) {
+        matched = doc;
+        break;
+      }
+    }
+    // 2) 精确实体目录名匹配
+    if (!matched) {
+      matched = preferPrimary(allDocs.filter((d) => d.entityDir.toLowerCase() === queryLower));
+    }
+    // 3) 子串回退匹配
+    if (!matched) {
+      matched = preferPrimary(allDocs.filter((d) => d.entityDir.toLowerCase().includes(queryLower)));
+    }
     if (matched) {
       const rel = normalizeSlashes(matched.relPath);
       return { ok: true, relPaths: [rel], primaryRelPath: rel };
@@ -953,11 +986,25 @@ async function resolveBaselineCandidateRelPaths(
   }
   if (target.startsWith("group:")) {
     const rawId = target.slice("group:".length).trim();
+    const rawLower = rawId.toLowerCase();
     for (const scene of snapshot.scenes) {
-      const grp = scene.groups.find((g) => g.groupId.toLowerCase() === rawId.toLowerCase());
+      const grp = scene.groups.find((g) => g.groupId.toLowerCase() === rawLower);
       if (grp) {
         const rel = normalizeSlashes(grp.overviewRelPath);
         return { ok: true, relPaths: [rel], primaryRelPath: rel };
+      }
+    }
+    const rawNumMatch = rawId.match(/(\d+)$/u);
+    if (rawNumMatch) {
+      for (const scene of snapshot.scenes) {
+        const grp = scene.groups.find((g) => {
+          const gm = g.groupId.match(/(\d+)$/u);
+          return Boolean(gm && Number(gm[1]) === Number(rawNumMatch[1]));
+        });
+        if (grp) {
+          const rel = normalizeSlashes(grp.overviewRelPath);
+          return { ok: true, relPaths: [rel], primaryRelPath: rel };
+        }
       }
     }
     return { ok: true, relPaths: [] };
@@ -2077,23 +2124,11 @@ function tryDeterministicReanchor(
 } | null {
   const diskEol: "\r\n" | "\n" = diskContent.includes("\r\n") ? "\r\n" : "\n";
 
-  // 1) 若建议改后的正文已完整存在于磁盘，直接同步为无需重复替换的安全锚点
-  for (const candNew of [target.newText, normalizeToEol(target.newText, diskEol)]) {
-    const alreadyNew = locateAnchor(diskContent, candNew, candNew, target.relPath, "edit");
-    if (alreadyNew.ok) {
-      return {
-        status: "already-applied",
-        anchorOldText: candNew,
-        newText: candNew,
-        edits: refreshTargetEdits(target.edits, candNew, candNew, diskEol, true),
-      };
-    }
-  }
-
-  // 2) 若整段 oldText 仍唯一命中磁盘（文件只是其他无关处改动或换行符变化），同步原换行符并直接继承
+  // 1) 若整段 oldText 仍唯一命中磁盘（文件只是其他无关处改动或换行符变化），同步原换行符并直接继承
+  const oldNormalized = normalizeToEol(target.anchor.oldText, diskEol);
   const candPairs: Array<{ oldText: string; newText: string }> = [
     { oldText: target.anchor.oldText, newText: target.newText },
-    { oldText: normalizeToEol(target.anchor.oldText, diskEol), newText: normalizeToEol(target.newText, diskEol) },
+    { oldText: oldNormalized, newText: normalizeToEol(target.newText, diskEol) },
   ];
   for (const pair of candPairs) {
     const exactOld = locateAnchor(diskContent, pair.oldText, pair.newText, target.relPath, "edit");
@@ -2107,6 +2142,25 @@ function tryDeterministicReanchor(
     }
   }
 
+  // 2) 仅当 oldText（原形与磁盘换行形）均不在磁盘中、且建议改后的正文唯一命中磁盘时，才同步为已应用
+  const oldAbsentFromDisk =
+    target.anchor.oldText.length > 0 &&
+    !diskContent.includes(target.anchor.oldText) &&
+    !diskContent.includes(oldNormalized);
+  if (oldAbsentFromDisk) {
+    for (const candNew of [target.newText, normalizeToEol(target.newText, diskEol)]) {
+      const alreadyNew = locateAnchor(diskContent, candNew, candNew, target.relPath, "edit");
+      if (alreadyNew.ok) {
+        return {
+          status: "already-applied",
+          anchorOldText: candNew,
+          newText: candNew,
+          edits: refreshTargetEdits(target.edits, candNew, candNew, diskEol, true),
+        };
+      }
+    }
+  }
+
   // 3) 若带精细 edits，使用原文件实际换行符调用差异引擎重构最小连续锚点区块
   if (target.edits && target.edits.length > 0) {
     const eolEdits = target.edits.map((e) => ({
@@ -2115,7 +2169,7 @@ function tryDeterministicReanchor(
       newText: normalizeToEol(e.newText, diskEol),
     }));
     const enclosing = buildEnclosingSpanFromEdits(diskContent, eolEdits, target.relPath);
-    if (enclosing.ok) {
+    if (enclosing.ok && locateAnchor(diskContent, enclosing.anchorOldText, enclosing.newText, target.relPath, "edit").ok) {
       return {
         status: "reanchored",
         anchorOldText: enclosing.anchorOldText,
@@ -2191,19 +2245,37 @@ export async function rebaseProposal(
       };
     }
 
-    const filterRelPath = options?.targetRelPath ? normalizeSlashes(options.targetRelPath) : null;
+    const filterRelPath = options?.targetRelPath?.trim() ? normalizeRelPathKey(options.targetRelPath) : null;
     const outcomes: RebaseTargetOutcome[] = [];
     const nextTargets: ProposalTarget[] = [];
     let resolvedCount = 0;
     let conflictCount = 0;
     let mutatedAny = false;
+    let matchedAnyTarget = false;
+    let skippedHasUnresolvedIssue = false;
 
     for (const target of record.targets) {
       const desc = friendlyTargetDescriptor(target.relPath, snapshot);
-      if (filterRelPath !== null && normalizeSlashes(target.relPath) !== filterRelPath) {
+      const targetKey = normalizeRelPathKey(target.relPath);
+      if (filterRelPath !== null && targetKey !== filterRelPath) {
+        const receiptFailed =
+          record.writeResult?.files.some(
+            (file) =>
+              normalizeRelPathKey(file.relPath) === targetKey &&
+              (file.status === "conflict" || file.status === "failed"),
+          ) ?? false;
+        const skippedDisk = await readSafeProjectText(projectRoot, target.relPath);
+        const skippedDrifted =
+          target.mode === "create"
+            ? skippedDisk !== null
+            : skippedDisk === null || sha256Of(skippedDisk) !== target.baselineSha256;
+        if (receiptFailed || skippedDrifted) {
+          skippedHasUnresolvedIssue = true;
+        }
         nextTargets.push(target);
         continue;
       }
+      matchedAnyTarget = true;
 
       if (target.mode === "create") {
         const disk = await readSafeProjectText(projectRoot, target.relPath);
@@ -2226,14 +2298,25 @@ export async function rebaseProposal(
             status: "already-applied",
             reason: "最新磁盘已包含该新建文稿内容，已对齐基线。",
           });
-          nextTargets.push({
-            ...target,
-            mode: "edit",
-            newText: disk,
-            anchor: { oldText: disk },
-            baselineSha256: sha256Of(disk),
-            confirmation: { confirmed: false, at: null },
-          });
+          nextTargets.push(
+            disk.length === 0
+              ? {
+                  ...target,
+                  mode: "create",
+                  newText: "",
+                  anchor: { oldText: "" },
+                  baselineSha256: sha256Of(disk),
+                  confirmation: { confirmed: false, at: null },
+                }
+              : {
+                  ...target,
+                  mode: "edit",
+                  newText: disk,
+                  anchor: { oldText: disk },
+                  baselineSha256: sha256Of(disk),
+                  confirmation: { confirmed: false, at: null },
+                },
+          );
           continue;
         }
         conflictCount += 1;
@@ -2333,7 +2416,13 @@ export async function rebaseProposal(
       }
     }
 
-    if (mutatedAny || (record.writeResult?.status === "conflict" && conflictCount === 0)) {
+    const hasProposalConflict = conflictCount > 0 || skippedHasUnresolvedIssue;
+    const canClearConflictOnly =
+      record.writeResult?.status === "conflict" &&
+      !hasProposalConflict &&
+      (filterRelPath === null || matchedAnyTarget);
+
+    if (mutatedAny || canClearConflictOnly) {
       const snapshotPath = path.join(
         proposalAttachmentRoot(projectRoot, record.id, record.status),
         proposalVersionsSubdirectory,
@@ -2348,16 +2437,20 @@ export async function rebaseProposal(
         version: rec.version + 1,
         selection: undefined,
         targets: nextTargets,
-        writeResult: conflictCount === 0 ? null : rec.writeResult,
+        writeResult: !hasProposalConflict ? null : rec.writeResult,
         flags: rec.flags.includes("rebased") ? rec.flags : [...rec.flags, "rebased"],
       }));
 
-      const rebasedStatus: RebaseProposalResult["rebasedStatus"] =
-        conflictCount === 0 ? "clean" : resolvedCount > 0 ? "partial-conflict" : "manual-review-required";
-      const summary =
-        conflictCount === 0
-          ? `已按最新文稿完成基线重算（共对齐 ${resolvedCount} 处），冲突已消除，可复核后采纳。`
-          : `已重算对齐 ${resolvedCount} 处，仍有 ${conflictCount} 处同一段冲突需要人工复核。`;
+      const rebasedStatus: RebaseProposalResult["rebasedStatus"] = !hasProposalConflict
+        ? "clean"
+        : resolvedCount > 0
+          ? "partial-conflict"
+          : "manual-review-required";
+      const summary = !hasProposalConflict
+        ? `已按最新文稿完成基线重算（共对齐 ${resolvedCount} 处），冲突已消除，可复核后采纳。`
+        : conflictCount > 0
+          ? `已重算对齐 ${resolvedCount} 处，仍有 ${conflictCount} 处同一段冲突需要人工复核。`
+          : `已重算对齐 ${resolvedCount} 处，其余未本次重算的目标文稿仍存在漂移或冲突，已保留原有冲突状态。`;
       return {
         ok: true,
         data: {
@@ -2372,8 +2465,9 @@ export async function rebaseProposal(
       };
     }
 
-    const rebasedStatus: RebaseProposalResult["rebasedStatus"] =
-      conflictCount > 0 ? "manual-review-required" : "already-up-to-date";
+    const rebasedStatus: RebaseProposalResult["rebasedStatus"] = hasProposalConflict
+      ? "manual-review-required"
+      : "already-up-to-date";
     return {
       ok: true,
       data: {
@@ -2383,7 +2477,9 @@ export async function rebaseProposal(
         summary:
           conflictCount > 0
             ? `有 ${conflictCount} 处内容与磁盘最新修改重叠同一段落，无法自动合入，请核对后补充意见重改或手动调整。`
-            : "提案基线与当前最新文稿一致，无需重算。",
+            : skippedHasUnresolvedIssue
+              ? "其余未本次重算的目标文稿仍存在漂移或冲突，已保留原有冲突状态，请完整重算或人工核对。"
+              : "提案基线与当前最新文稿一致，无需重算。",
         resolvedCount: 0,
         conflictCount,
         targets: outcomes,

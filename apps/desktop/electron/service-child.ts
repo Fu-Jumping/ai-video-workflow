@@ -26,7 +26,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
 
 // 动态加载：先改 argv[1]，再加载服务模块。
 const { resolveStartupToken, startDesktopService, TOKEN_ENV_VAR } = await import("../src/service/main.js");
-const { redactSecrets } = await import("../src/service/log/secret-redactor.js");
+const { redactSecrets, registerRedactedSecret } = await import("../src/service/log/secret-redactor.js");
 const { registerForbiddenLocalPort } = await import("../src/service/settings/provider-fetch.js");
 const { createRemoteSecretCodec } = await import("../src/service/settings/secret-codec.js");
 const { createSettingsRuntime, resolveSettingsDirectory } = await import("../src/service/settings/store.js");
@@ -62,6 +62,8 @@ async function main(): Promise<void> {
   const startup = resolveStartupToken(process.env);
   delete process.env[SAFE_STORAGE_TOKEN_ENV_VAR];
   delete process.env[TOKEN_ENV_VAR];
+  if (safeStorageToken) registerRedactedSecret(safeStorageToken);
+  if (startup.token) registerRedactedSecret(startup.token);
 
   let settings: ReturnType<typeof createSettingsRuntime> | undefined;
   if (safeStorageUrl && safeStorageToken) {
@@ -137,7 +139,10 @@ function createSupervisorTrashItem(
     forceExitTimer.unref?.();
     void service
       .close()
-      .catch((error: unknown) => console.error("[service-child] 服务关闭失败", error))
+      .catch((error: unknown) => {
+        const message = redactSecrets(error instanceof Error ? error.message : String(error));
+        console.error("[service-child] 服务关闭失败", message);
+      })
       .finally(() => {
         clearTimeout(forceExitTimer);
         process.exit(exitCode);

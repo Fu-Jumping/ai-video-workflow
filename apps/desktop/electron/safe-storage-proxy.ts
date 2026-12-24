@@ -7,8 +7,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import type { SecretCodec } from "../src/service/settings/secret-codec.js";
 
-const DEFAULT_MAX_BODY_BYTES = 64 * 1024;
-const MAX_PLAIN_SECRET_LENGTH = 8192;
+const DEFAULT_MAX_BODY_BYTES = 128 * 1024;
+export const MAX_PLAIN_SECRET_LENGTH = 32 * 1024;
 
 export interface SafeStorageProxyOptions {
   codec: SecretCodec;

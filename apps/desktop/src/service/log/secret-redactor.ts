@@ -64,12 +64,14 @@ export function listRedactedSecrets(): string[] {
   return [...merged].sort((left, right) => right.length - left.length);
 }
 
+export const PRIVATE_KEY_HEADER_PATTERN = /-----BEGIN (?:RSA |DSA |EC |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY-----/u;
+
 const FIXED_SECRET_PATTERNS: readonly RegExp[] = [
   /\bsk-[A-Za-z0-9_-]{8,}/giu,
   /\bAIza[A-Za-z0-9_-]{10,}/gu,
   /\bgh[pous]_[A-Za-z0-9]{10,}/gu,
-  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/gu,
-  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/gu,
+  /-----BEGIN (?:RSA |DSA |EC |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |DSA |EC |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY-----/gu,
+  /-----BEGIN (?:RSA |DSA |EC |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY-----/gu,
 ];
 
 /** 对字符串执行值级黑名单精确替换与固定特征凭据正则脱敏。 */

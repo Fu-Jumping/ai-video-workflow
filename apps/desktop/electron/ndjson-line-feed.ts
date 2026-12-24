@@ -19,31 +19,49 @@ export function createNdjsonLineFeed(options: NdjsonLineFeedOptions = {}): Ndjso
       ? Math.floor(options.maxBufferChars)
       : DEFAULT_MAX_NDJSON_BUFFER_CHARS;
   let buffer = "";
-  const takeLines = (includeTail: boolean): string[] => {
-    const lines: string[] = [];
-    for (;;) {
-      const newlineIndex = buffer.indexOf("\n");
-      if (newlineIndex === -1) break;
-      const line = buffer.slice(0, newlineIndex).trim();
-      buffer = buffer.slice(newlineIndex + 1);
-      if (line.length > 0) lines.push(line);
-    }
-    if (includeTail) {
-      const tail = buffer.trim();
-      buffer = "";
-      if (tail.length > 0) lines.push(tail);
-    }
-    return lines;
-  };
+  const overflowError = (): Error =>
+    new Error(`NDJSON 行缓冲区超过上限（${maxBufferChars} 字符），已中止缓冲以防止内存溢出。`);
   return {
     push: (chunk: string) => {
-      if (buffer.length + chunk.length > maxBufferChars) {
-        buffer = "";
-        throw new Error(`NDJSON 行缓冲区超过上限（${maxBufferChars} 字符），已中止缓冲以防止内存溢出。`);
+      const lines: string[] = [];
+      const segments = chunk.split("\n");
+      if (segments.length === 1) {
+        if (buffer.length + chunk.length > maxBufferChars) {
+          buffer = "";
+          throw overflowError();
+        }
+        buffer += chunk;
+        return lines;
       }
-      buffer += chunk;
-      return takeLines(false);
+      const firstRaw = buffer + segments[0]!;
+      if (firstRaw.length > maxBufferChars) {
+        buffer = "";
+        throw overflowError();
+      }
+      buffer = "";
+      const firstLine = firstRaw.trim();
+      if (firstLine.length > 0) lines.push(firstLine);
+      for (let index = 1; index < segments.length - 1; index += 1) {
+        const segment = segments[index]!;
+        if (segment.length > maxBufferChars) {
+          buffer = "";
+          throw overflowError();
+        }
+        const trimmed = segment.trim();
+        if (trimmed.length > 0) lines.push(trimmed);
+      }
+      const tail = segments[segments.length - 1]!;
+      if (tail.length > maxBufferChars) {
+        buffer = "";
+        throw overflowError();
+      }
+      buffer = tail;
+      return lines;
     },
-    flush: () => takeLines(true),
+    flush: () => {
+      const tail = buffer.trim();
+      buffer = "";
+      return tail.length > 0 ? [tail] : [];
+    },
   };
 }

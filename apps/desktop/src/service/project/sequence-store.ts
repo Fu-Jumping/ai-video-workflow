@@ -51,6 +51,7 @@ export const DEFAULT_SEQUENCE_FPS = 24;
 export const DEFAULT_ASPECT_RATIO = "16:9";
 export const MIN_CLIP_DURATION_SECONDS = 0.2;
 export const DEFAULT_STILL_DURATION_SECONDS = 3;
+export const MAX_AUDIO_SECONDS = 86_400;
 
 /** 顺序表文件在创作项目内的绝对路径。 */
 export function sequenceFilePath(projectRoot: string): string {
@@ -345,10 +346,10 @@ export const audioTrackExtensionItemSchema = z
       .max(400)
       .refine(isSafeAudioRelativePath, "音频相对路径不合法，禁止路径穿越、绝对路径或非受支持音频格式")
       .optional(),
-    startSeconds: z.number().finite().min(0, "startSeconds 不能为负"),
-    endSeconds: z.number().finite().min(0, "endSeconds 不能为负").optional(),
-    trimStartSeconds: z.number().finite().min(0, "trimStartSeconds 不能为负").optional(),
-    sourceDurationSeconds: z.number().finite().positive("sourceDurationSeconds 必须大于 0").optional(),
+    startSeconds: z.number().finite().min(0, "startSeconds 不能为负").max(MAX_AUDIO_SECONDS, `startSeconds 不能超过 ${MAX_AUDIO_SECONDS} 秒`),
+    endSeconds: z.number().finite().min(0, "endSeconds 不能为负").max(MAX_AUDIO_SECONDS, `endSeconds 不能超过 ${MAX_AUDIO_SECONDS} 秒`).optional(),
+    trimStartSeconds: z.number().finite().min(0, "trimStartSeconds 不能为负").max(MAX_AUDIO_SECONDS, `trimStartSeconds 不能超过 ${MAX_AUDIO_SECONDS} 秒`).optional(),
+    sourceDurationSeconds: z.number().finite().positive("sourceDurationSeconds 必须大于 0").max(MAX_AUDIO_SECONDS, `sourceDurationSeconds 不能超过 ${MAX_AUDIO_SECONDS} 秒`).optional(),
     volume: z.number().finite().min(0).max(2).optional(),
     muted: z.boolean().optional(),
     fadeInSeconds: z.number().finite().min(0).max(30).optional(),
@@ -1146,8 +1147,16 @@ async function resolveAudioTrackView(
     sourceDurationSeconds: number | null,
   ): { endSeconds: number | null; effectiveDurationSeconds: number | null } => {
     if (track.endSeconds !== undefined) {
-      const effective = Math.max(0, Number((track.endSeconds - track.startSeconds).toFixed(6)));
-      return { endSeconds: track.endSeconds, effectiveDurationSeconds: effective };
+      let effective = Math.max(0, track.endSeconds - track.startSeconds);
+      if (!loop && sourceDurationSeconds !== null && sourceDurationSeconds > 0) {
+        const playable = Math.max(0, sourceDurationSeconds - trimStartSeconds);
+        effective = Math.min(effective, playable);
+      }
+      effective = Number(effective.toFixed(6));
+      const endSeconds = !loop && sourceDurationSeconds !== null && sourceDurationSeconds > 0
+        ? Number((track.startSeconds + effective).toFixed(6))
+        : track.endSeconds;
+      return { endSeconds, effectiveDurationSeconds: effective };
     }
     if (sourceDurationSeconds !== null && sourceDurationSeconds > 0) {
       const remaining = Math.max(0, Number((sourceDurationSeconds - trimStartSeconds).toFixed(6)));
@@ -1509,28 +1518,28 @@ export async function validateAgainstTree(
         },
       };
     }
-    if (!Number.isFinite(track.startSeconds) || track.startSeconds < 0) {
+    if (!Number.isFinite(track.startSeconds) || track.startSeconds < 0 || track.startSeconds > MAX_AUDIO_SECONDS) {
       return {
         ok: false,
-        error: { code: "sequence-invalid-audio-range", message: `${at}的开始时间必须为非负数值。` },
+        error: { code: "sequence-invalid-audio-range", message: `${at}的开始时间必须为 0 至 ${MAX_AUDIO_SECONDS} 秒之间的数值。` },
       };
     }
-    if (track.endSeconds !== undefined && (!Number.isFinite(track.endSeconds) || track.endSeconds < track.startSeconds)) {
+    if (track.endSeconds !== undefined && (!Number.isFinite(track.endSeconds) || track.endSeconds < track.startSeconds || track.endSeconds > MAX_AUDIO_SECONDS)) {
       return {
         ok: false,
-        error: { code: "sequence-invalid-audio-range", message: `${at}的结束时间不能早于开始时间。` },
+        error: { code: "sequence-invalid-audio-range", message: `${at}的结束时间不能早于开始时间且不能超过 ${MAX_AUDIO_SECONDS} 秒。` },
       };
     }
-    if (track.trimStartSeconds !== undefined && (!Number.isFinite(track.trimStartSeconds) || track.trimStartSeconds < 0)) {
+    if (track.trimStartSeconds !== undefined && (!Number.isFinite(track.trimStartSeconds) || track.trimStartSeconds < 0 || track.trimStartSeconds > MAX_AUDIO_SECONDS)) {
       return {
         ok: false,
-        error: { code: "sequence-invalid-audio-range", message: `${at}的音频入点（trimStartSeconds）不能为负。` },
+        error: { code: "sequence-invalid-audio-range", message: `${at}的音频入点（trimStartSeconds）必须为 0 至 ${MAX_AUDIO_SECONDS} 秒之间。` },
       };
     }
-    if (track.sourceDurationSeconds !== undefined && (!Number.isFinite(track.sourceDurationSeconds) || track.sourceDurationSeconds <= 0)) {
+    if (track.sourceDurationSeconds !== undefined && (!Number.isFinite(track.sourceDurationSeconds) || track.sourceDurationSeconds <= 0 || track.sourceDurationSeconds > MAX_AUDIO_SECONDS)) {
       return {
         ok: false,
-        error: { code: "sequence-invalid-audio-range", message: `${at}的源时长快照必须大于 0。` },
+        error: { code: "sequence-invalid-audio-range", message: `${at}的源时长快照必须大于 0 且不超过 ${MAX_AUDIO_SECONDS} 秒。` },
       };
     }
     if (track.volume !== undefined && (!Number.isFinite(track.volume) || track.volume < 0 || track.volume > 2)) {
@@ -1688,10 +1697,13 @@ export async function writeSequenceTable(
       };
     });
 
+    const priorAudioTracks = new Map<string, AudioTrackExtensionItemStored>(
+      (current.status === "ok" && current.table !== null ? current.table.audioTracksExtension.tracks : []).map((t) => [t.id, t]),
+    );
     const storedAudioTracks: AudioTrackExtensionItemStored[] = [];
     for (const track of normalized.audioTracksExtension.tracks) {
-      let sourceDurationSeconds = track.sourceDurationSeconds;
-      if (sourceDurationSeconds === undefined && track.relativePath !== undefined && isSafeAudioRelativePath(track.relativePath)) {
+      let sourceDurationSeconds: number | undefined;
+      if (track.relativePath !== undefined && isSafeAudioRelativePath(track.relativePath)) {
         const candidateAbs = path.resolve(projectRoot, track.relativePath);
         const check = await verifyNoSymlinkInsideRoot(projectRoot, candidateAbs, { expect: "file" });
         if (check.ok && check.realPath !== undefined) {
@@ -1700,6 +1712,14 @@ export async function writeSequenceTable(
             sourceDurationSeconds = probed.durationSeconds;
           }
         }
+        if (sourceDurationSeconds === undefined) {
+          const prior = priorAudioTracks.get(track.id);
+          if (prior?.relativePath === track.relativePath && prior.sourceDurationSeconds !== undefined) {
+            sourceDurationSeconds = prior.sourceDurationSeconds;
+          }
+        }
+      } else {
+        sourceDurationSeconds = track.sourceDurationSeconds;
       }
       storedAudioTracks.push({
         id: track.id,

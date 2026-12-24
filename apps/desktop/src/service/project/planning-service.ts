@@ -354,15 +354,26 @@ async function writePlanningSnapshot(
   return snapshotRelPath;
 }
 
+const WINDOWS_RESERVED_DOC_NAMES = new Set([
+  "CON", "PRN", "AUX", "NUL",
+  "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+  "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+]);
+
 function sanitizeDocStem(title: string): string {
   const stem = title
     .trim()
     .replace(/[\\/:*?"<>|]/gu, "-")
     .replace(/\s+/gu, " ")
     .replace(/\.md$/iu, "")
+    .replace(/[. ]+$/u, "")
     .trim();
   if (stem.length === 0 || stem === "." || stem === "..") {
     throw new PlanningServiceError("planning-invalid-name", "请填写有效的新建材料名称。");
+  }
+  const baseName = stem.split(".")[0]!.trimEnd().toUpperCase();
+  if (WINDOWS_RESERVED_DOC_NAMES.has(baseName)) {
+    throw new PlanningServiceError("planning-invalid-name", `材料名称不能使用系统保留名称：${baseName}。`);
   }
   return stem;
 }
@@ -637,7 +648,8 @@ export async function savePlanningDocument(
 
     const nextContent = buildNextPlanningContent(input, diskRaw);
     const nextSha256 = sha256Of(nextContent);
-    const snapshotRelPath = await writePlanningSnapshot(root, {
+    const rootReal = await realpath(root);
+    const snapshotRelPath = await writePlanningSnapshot(rootReal, {
       action: "save",
       relPath: normalizedRel,
       beforeSha256: diskSha256,
@@ -645,7 +657,7 @@ export async function savePlanningDocument(
       contentBefore: diskRaw,
     });
     await mkdir(path.dirname(absPath), { recursive: true });
-    await atomicWriteFile(absPath, nextContent, { allowedRoot: root });
+    await atomicWriteFile(absPath, nextContent, { allowedRoot: rootReal });
     await syncBaselineAfterDesktopWrite(root, [normalizedRel]);
     if (normalizedRel.startsWith(`${STEP_DIR_BY_NUMBER[1]}/`)) {
       const tree = await buildContentTree(root).catch(() => null);
@@ -708,14 +720,15 @@ export async function resolvePlanningConflict(
 
     const nextContent = input.content!;
     const nextSha256 = sha256Of(nextContent);
-    const snapshotRelPath = await writePlanningSnapshot(root, {
+    const rootReal = await realpath(root);
+    const snapshotRelPath = await writePlanningSnapshot(rootReal, {
       action: `conflict-${input.strategy}`,
       relPath: normalizedRel,
       beforeSha256: diskSha256,
       afterSha256: nextSha256,
       contentBefore: diskRaw,
     });
-    await atomicWriteFile(absPath, nextContent, { allowedRoot: root });
+    await atomicWriteFile(absPath, nextContent, { allowedRoot: rootReal });
     await syncBaselineAfterDesktopWrite(root, [normalizedRel]);
     if (normalizedRel.startsWith(`${STEP_DIR_BY_NUMBER[1]}/`)) {
       const tree = await buildContentTree(root).catch(() => null);
@@ -787,8 +800,9 @@ export async function createPlanningItem(
       const normalizedBase = baseText.replace(/\r\n/gu, "\n").replace(/\n+$/u, "");
       const nextContent = `${normalizedBase}\n\n${bodyParts.join("\n")}`.replace(/\n+$/u, "") + "\n";
 
+      const rootReal = await realpath(root);
       const snapshotRelPath = existing !== null
-        ? await writePlanningSnapshot(root, {
+        ? await writePlanningSnapshot(rootReal, {
             action: "create-scene",
             relPath: scriptRel,
             beforeSha256: sha256Of(existing),
@@ -797,7 +811,7 @@ export async function createPlanningItem(
           })
         : null;
       await mkdir(path.dirname(absPath), { recursive: true });
-      await atomicWriteFile(absPath, nextContent, { allowedRoot: root });
+      await atomicWriteFile(absPath, nextContent, { allowedRoot: rootReal });
       await syncBaselineAfterDesktopWrite(root, [scriptRel]);
       const tree = await buildContentTree(root).catch(() => null);
       const allShotIds = tree?.shots.map((s) => s.shotId) ?? [];
@@ -873,8 +887,9 @@ export async function createPlanningItem(
       content = `# ${input.title.trim()}\n\n${input.summary?.trim() || "记录补充参考与创作备注。"}\n`;
     }
 
+    const rootReal = await realpath(root);
     await mkdir(path.dirname(absPath), { recursive: true });
-    await atomicWriteFile(absPath, content, { allowedRoot: root });
+    await atomicWriteFile(absPath, content, { allowedRoot: rootReal });
     await syncBaselineAfterDesktopWrite(root, [targetRel]);
     if (targetRel.startsWith(`${STEP_DIR_BY_NUMBER[1]}/`)) {
       const tree = await buildContentTree(root).catch(() => null);
@@ -964,7 +979,7 @@ export async function analyzePlanningImpact(
 
   let analysisScopeText = docContent;
   if (input.sceneEdit !== undefined) {
-    analysisScopeText = `${input.sceneEdit.nextHeading}\n${input.sceneEdit.nextBody}`;
+    analysisScopeText = `${input.sceneEdit.nextHeading ?? ""}\n${input.sceneEdit.nextBody}`;
   } else if (input.scriptHeader !== undefined) {
     analysisScopeText = [
       input.scriptHeader.title ?? "",

@@ -6,18 +6,13 @@
 // 刷新对齐：content-tree 模式调 CLI assembleContentTree 全量整理 + verifyProject 后按体检缩范围口径
 // 过滤（受影响镜头 ∪ 汇总层族）。
 // 撤回（rollback）：按备份回写 + 哈希重验；撤回前先验当前文件仍等于写后哈希，有漂移整体拒绝（不覆盖）。
-import { readFile, readdir, rm } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { assembleContentTree } from "cranefilm/lib/content-assemble";
-import {
-  DEFAULT_PACK,
-  SETTING_OVERVIEW_REL_PATH,
-  STEP4_PROMPT_SHEET_REL_PATH,
-  STEP5_PROMPT_SHEET_REL_PATH,
-  STEP_DIR_BY_NUMBER,
-} from "cranefilm/lib/constants";
+import { DEFAULT_PACK, STEP_DIR_BY_NUMBER } from "cranefilm/lib/constants";
 import { shotIdFromDirectory, resolveContentMode } from "cranefilm/lib/content-tree";
+import { classifyAutoSummaryFile } from "cranefilm/lib/review-auto-summary";
 import { buildShotGraph, shotIdFromFileName, type ShotGraph } from "cranefilm/lib/shot-graph";
 import { readProjectConfig } from "cranefilm/lib/project-config";
 import { verifyProject } from "cranefilm/lib/verify";
@@ -85,19 +80,87 @@ interface BackupManifestEntry {
   created?: boolean;
 }
 
-const READ_ONLY_SUMMARY_SHEETS = new Set(
-  [SETTING_OVERVIEW_REL_PATH, STEP4_PROMPT_SHEET_REL_PATH, STEP5_PROMPT_SHEET_REL_PATH].map((p) =>
-    p.toLowerCase(),
-  ),
-);
+class UnsafePathError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsafePathError";
+  }
+}
+
+function isInsideOrSamePath(parentResolved: string, childResolved: string): boolean {
+  const cmpParent = process.platform === "win32" ? parentResolved.toLowerCase() : parentResolved;
+  const cmpChild = process.platform === "win32" ? childResolved.toLowerCase() : childResolved;
+  if (cmpParent === cmpChild) return true;
+  const prefix = cmpParent.endsWith(path.sep) ? cmpParent : `${cmpParent}${path.sep}`;
+  return cmpChild.startsWith(prefix);
+}
+
+/**
+ * 逐段 lstat 校验项目内路径不包含符号链接且目标为普通文件，并验证解析后的父链不越出 projectRoot。
+ */
+async function assertSafeProjectPathNoSymlink(
+  projectRoot: string,
+  absTarget: string,
+  relPath: string,
+): Promise<{ exists: boolean }> {
+  const resolvedRoot = path.resolve(projectRoot);
+  const resolvedTarget = path.resolve(absTarget);
+  const rel = path.relative(resolvedRoot, resolvedTarget);
+  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new UnsafePathError(`路径越出项目根目录：${relPath}`);
+  }
+  const rootStat = await lstat(resolvedRoot);
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    throw new UnsafePathError(`项目根目录为符号链接或非目录，已拒绝访问：${relPath}`);
+  }
+  const realRoot = await realpath(resolvedRoot);
+  const segments = rel.split(path.sep).filter((part) => part.length > 0);
+  let cursor = resolvedRoot;
+  let deepestExisting = resolvedRoot;
+  let targetExists = true;
+  for (let index = 0; index < segments.length; index += 1) {
+    cursor = path.join(cursor, segments[index]!);
+    const isLast = index === segments.length - 1;
+    let stat: Awaited<ReturnType<typeof lstat>>;
+    try {
+      stat = await lstat(cursor);
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+        targetExists = false;
+        break;
+      }
+      throw error;
+    }
+    if (stat.isSymbolicLink()) {
+      throw new UnsafePathError(`拒绝访问符号链接${isLast ? "文件" : "目录"}：${relPath}`);
+    }
+    if (isLast && !stat.isFile()) {
+      throw new UnsafePathError(`目标不是普通文件，已拒绝访问：${relPath}`);
+    }
+    if (!isLast && !stat.isDirectory()) {
+      throw new UnsafePathError(`父路径不是目录，已拒绝访问：${relPath}`);
+    }
+    deepestExisting = cursor;
+  }
+  const realDeepest = await realpath(deepestExisting);
+  if (!isInsideOrSamePath(realRoot, realDeepest)) {
+    throw new UnsafePathError(`目标路径解析后越出项目根目录：${relPath}`);
+  }
+  if (targetExists) {
+    const realParent = await realpath(path.dirname(resolvedTarget));
+    if (!isInsideOrSamePath(realRoot, realParent)) {
+      throw new UnsafePathError(`目标父目录解析后越出项目根目录：${relPath}`);
+    }
+  }
+  return { exists: targetExists };
+}
 
 export function isReadOnlySummarySheet(relPath: string): boolean {
   const normalized = path.posix
     .normalize(toPosix(relPath).trim())
     .replace(/^\.\/+/u, "")
-    .replace(/\/+$/u, "")
-    .toLowerCase();
-  return READ_ONLY_SUMMARY_SHEETS.has(normalized);
+    .replace(/\/+$/u, "");
+  return classifyAutoSummaryFile(normalized)?.tier === 1;
 }
 
 /** Windows 反斜杠路径转 posix（回执与备份相对路径统一 posix 风格）。 */
@@ -171,7 +234,9 @@ export async function resolveAffectedShots(
       if (fromFile !== undefined) targetIds.add(fromFile);
     }
     if (targetIds.size === 0 && [0, 1, 2].some((step) => normalized.startsWith(`${STEP_DIR_BY_NUMBER[step]}/`))) {
-      for (const id of record.shotIds ?? graph.shots.map((shot) => shot.id)) targetIds.add(id);
+      for (const id of (record.shotIds && record.shotIds.length > 0 ? record.shotIds : graph.shots.map((shot) => shot.id))) {
+        targetIds.add(id);
+      }
     }
     for (const id of targetIds) ids.add(id);
   }
@@ -361,8 +426,17 @@ async function executeProposalWriteLocked(
       preConflicts.push({ relPath: target.relPath, status: "skipped", reason: "等待处理。" });
       continue;
     }
+    let pathCheck: { exists: boolean };
+    try {
+      pathCheck = await assertSafeProjectPathNoSymlink(projectRoot, resolved.absolutePath, target.relPath);
+    } catch (error: unknown) {
+      if (error instanceof UnsafePathError) {
+        return { ok: false, code: "symlink-unsafe", message: error.message, record };
+      }
+      throw error;
+    }
     if (target.mode === "create") {
-      const existing = await readFile(resolved.absolutePath, "utf8").catch(() => null);
+      const existing = pathCheck.exists ? await readFile(resolved.absolutePath, "utf8").catch(() => null) : null;
       if (existing !== null && sha256Of(existing) !== target.baselineSha256) {
         hasPreConflict = true;
         preConflicts.push({
@@ -382,6 +456,7 @@ async function executeProposalWriteLocked(
       }
       continue;
     }
+    if (!pathCheck.exists) continue;
     const diskContent = await readFile(resolved.absolutePath, "utf8").catch(() => null);
     if (diskContent === null) continue;
     const diskSha = sha256Of(diskContent);
@@ -456,11 +531,9 @@ async function executeProposalWriteLocked(
     }
     try {
       const isCreate = target.mode === "create";
-      const content = isCreate
-        ? await readFile(resolved.absolutePath, "utf8").catch((err: unknown) => {
-            if ((err as { code?: string }).code === "ENOENT") return "";
-            throw err;
-          })
+      const pathCheck = await assertSafeProjectPathNoSymlink(projectRoot, resolved.absolutePath, target.relPath);
+      const content = isCreate && !pathCheck.exists
+        ? ""
         : await readFile(resolved.absolutePath, "utf8");
       const preSha256 = sha256Of(content);
       if (preSha256 !== target.baselineSha256) {
@@ -495,10 +568,8 @@ async function executeProposalWriteLocked(
       const backupRelPath = `${proposalBackupSubdirectory}/${toPosix(target.relPath)}`;
       const backupPath = path.join(backupDirectory, target.relPath);
       if (!isCreate) {
-        const existingBackup = await readFile(backupPath, "utf8").catch((error: unknown) => {
-          if ((error as { code?: string }).code === "ENOENT") return null;
-          throw error;
-        });
+        const backupCheck = await assertSafeProjectPathNoSymlink(projectRoot, backupPath, backupRelPath);
+        const existingBackup = backupCheck.exists ? await readFile(backupPath, "utf8") : null;
         if (existingBackup !== null && sha256Of(existingBackup) !== preSha256) throw new Error("已有备份与原文不同，拒绝覆盖旧备份。");
         if (existingBackup === null) await atomicWriteFile(backupPath, content, { allowedRoot: projectRoot });
       }
@@ -514,6 +585,7 @@ async function executeProposalWriteLocked(
         allowedRoot: projectRoot,
       });
       await atomicWriteFile(resolved.absolutePath, proposed, { allowedRoot: projectRoot });
+      await assertSafeProjectPathNoSymlink(projectRoot, resolved.absolutePath, target.relPath);
       const afterWrite = await readFile(resolved.absolutePath, "utf8");
       const postSha256 = sha256Of(afterWrite);
       if (postSha256 !== sha256Of(proposed)) {
@@ -654,30 +726,27 @@ export async function applyUpstreamCascadeForPathsUnlocked(
     reason: string;
   },
 ): Promise<void> {
-  const upstreamTouched = input.relPaths.some((rel) => {
-    const posix = toPosix(rel);
-    return (
+  const posixPaths = input.relPaths.map((rel) => toPosix(rel));
+  const upstreamTouched = posixPaths.some(
+    (posix) =>
       !isReadOnlySummarySheet(posix)
       && !posix.startsWith(`${STEP_DIR_BY_NUMBER[4]}/`)
-      && !posix.startsWith(`${STEP_DIR_BY_NUMBER[5]}/`)
-    );
-  });
+      && !posix.startsWith(`${STEP_DIR_BY_NUMBER[5]}/`),
+  );
   if (!upstreamTouched) return;
   const graph = input.graph ?? (await buildShotGraph(projectRoot));
   const affectedShots = await resolveAffectedShots(
     projectRoot,
     {
-      targets: input.relPaths.map((relPath) => ({ relPath })),
+      targets: posixPaths.map((relPath) => ({ relPath })),
       ...(input.shotIds ? { shotIds: input.shotIds } : {}),
     },
     graph,
   );
-  const hasPlanningOrSetting = input.relPaths.some(
-    (rel) => rel.startsWith(`${STEP_DIR_BY_NUMBER[1]}/`) || rel.startsWith(`${STEP_DIR_BY_NUMBER[2]}/`),
-  );
+  const hasPlanningWrite = posixPaths.some((rel) => rel.startsWith(`${STEP_DIR_BY_NUMBER[1]}/`));
+  const hasSettingWrite = posixPaths.some((rel) => rel.startsWith(`${STEP_DIR_BY_NUMBER[2]}/`));
+  const hasPlanningOrSetting = hasPlanningWrite || hasSettingWrite;
   if (affectedShots.length === 0 && !hasPlanningOrSetting) return;
-  const hasPlanningWrite = input.relPaths.some((rel) => rel.startsWith(`${STEP_DIR_BY_NUMBER[1]}/`));
-  const hasSettingWrite = input.relPaths.some((rel) => rel.startsWith(`${STEP_DIR_BY_NUMBER[2]}/`));
   const changeKind = hasPlanningWrite ? "global-script-rebuild" : hasSettingWrite ? "setting-entity" : "shot-detail";
   await applyCascadeImpactUnlocked(projectRoot, {
     changeKind,
@@ -750,9 +819,22 @@ async function rollbackProposalWriteLocked(options: WriteExecutorOptions, record
       continue;
     }
     try {
+      const pathCheck = await assertSafeProjectPathNoSymlink(projectRoot, resolved.absolutePath, file.relPath);
+      if (!pathCheck.exists) {
+        drifted.push(file.relPath);
+        continue;
+      }
       const current = await readFile(resolved.absolutePath, "utf8");
       if (sha256Of(current) !== file.postSha256) drifted.push(file.relPath);
-    } catch {
+    } catch (error: unknown) {
+      if (error instanceof UnsafePathError) {
+        return {
+          ok: false,
+          code: "rollback-failed",
+          message: `路径不安全，撤回已拒绝：${file.relPath}（${error.message}）。`,
+          record,
+        };
+      }
       drifted.push(file.relPath);
     }
   }
@@ -780,7 +862,19 @@ async function rollbackProposalWriteLocked(options: WriteExecutorOptions, record
           record,
         };
       }
-      await rm(resolved.absolutePath, { force: true });
+      try {
+        const pathCheck = await assertSafeProjectPathNoSymlink(projectRoot, resolved.absolutePath, file.relPath);
+        if (pathCheck.exists) {
+          await rm(resolved.absolutePath, { force: true });
+        }
+      } catch (error: unknown) {
+        return {
+          ok: false,
+          code: "rollback-failed",
+          message: `路径不安全，拒绝删除：${file.relPath}（${errorToMessage(error)}；已恢复 ${restored.length} 个文件）。`,
+          record,
+        };
+      }
       restored.push(file.relPath);
       continue;
     }
@@ -798,6 +892,7 @@ async function rollbackProposalWriteLocked(options: WriteExecutorOptions, record
     }
     let backupContent: string;
     try {
+      await assertSafeProjectPathNoSymlink(projectRoot, backupPath, file.backupRelPath ?? file.relPath);
       backupContent = await readFile(backupPath, "utf8");
     } catch (error: unknown) {
       return {
@@ -808,6 +903,7 @@ async function rollbackProposalWriteLocked(options: WriteExecutorOptions, record
       };
     }
     await atomicWriteFile(resolved.absolutePath, backupContent, { allowedRoot: projectRoot });
+    await assertSafeProjectPathNoSymlink(projectRoot, resolved.absolutePath, file.relPath);
     const after = await readFile(resolved.absolutePath, "utf8");
     if (sha256Of(after) !== file.preSha256) {
       return {

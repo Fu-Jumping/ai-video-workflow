@@ -48,6 +48,7 @@ export const SETTINGS_FILE_NAME = "settings.json";
 export const SECRETS_DIR_NAME = "secrets";
 
 const LIBTV_SECRET_FILE_NAME = "generation-platform-libtv.bin";
+const MAX_LIBTV_CREDENTIALS_PAYLOAD_LENGTH = 32 * 1024;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 const DREAMINA_PROFILE_PATTERN = /^[A-Za-z0-9._-]{1,64}$/u;
 
@@ -412,6 +413,8 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
   function tryDecryptLibTvSyncOnBoot(): void {
     if (!hasLibTvSecretFile()) return;
     if (!secretCodec.isAvailable()) return;
+    // 远程代管 codec（service-child，带 probeAvailability）仅支持异步加解密，等待 load() 异步预热。
+    if (typeof secretCodec.probeAvailability === "function") return;
     try {
       const blob = readFileSync(libtvSecretFilePath());
       const plain = secretCodec.decrypt(blob);
@@ -424,8 +427,14 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
       } else {
         updateLibTvSecretCache(plain, parsed, null);
       }
-    } catch {
-      // 远程代管 codec（service-child）仅支持异步加解密，此处静默等待 load() 异步预热。
+    } catch (error: unknown) {
+      if (error instanceof Error && error.message.includes("仅支持异步加解密")) {
+        return;
+      }
+      updateLibTvSecretCache(null, null, {
+        code: "secret-decrypt-failed",
+        message: "已保存的 LibTV 凭据无法解密（可能是系统密钥环变更或密文损坏），请重新保存。",
+      });
     }
   }
 
@@ -833,6 +842,13 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
           };
         }
         const payload = JSON.stringify(normalized);
+        if (payload.length > MAX_LIBTV_CREDENTIALS_PAYLOAD_LENGTH) {
+          return {
+            ok: false,
+            code: "libtv-credentials-invalid",
+            message: `LibTV 凭据总长度超出上限（最多 ${MAX_LIBTV_CREDENTIALS_PAYLOAD_LENGTH} 个字符），请精简后重试。`,
+          };
+        }
         try {
           const encrypted = secretCodec.encryptAsync
             ? await secretCodec.encryptAsync(payload)

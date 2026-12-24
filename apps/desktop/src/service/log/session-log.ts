@@ -35,22 +35,39 @@ const SENSITIVE_KEY_PATTERN = /(token|secret|pass(?:word|wd)?|api[-_]?key|access
 /** 脱敏占位符（只说明「此处有值且被隐去」，不保留任何原值信息）。 */
 export const REDACTED_PLACEHOLDER = "[REDACTED]";
 
-/** 递归脱敏：数组/对象深拷贝，疑似密钥键替换为占位符；字符串再做值级与路径/凭据脱敏。 */
-export function redactValue(value: unknown): unknown {
+const MAX_REDACT_DEPTH = 16;
+const OMITTED_PLACEHOLDER = "[内容已省略]";
+
+function redactValueInternal(value: unknown, depth: number, seen: WeakSet<object>): unknown {
   if (typeof value === "string") {
     return humanText(redactSecrets(value, REDACTED_PLACEHOLDER));
   }
-  if (Array.isArray(value)) {
-    return value.map((item) => redactValue(item));
+  if (value === null || typeof value !== "object") {
+    return value;
   }
-  if (value !== null && typeof value === "object") {
+  if (depth >= MAX_REDACT_DEPTH || seen.has(value)) {
+    return OMITTED_PLACEHOLDER;
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => redactValueInternal(item, depth + 1, seen));
+    }
     const redacted: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      redacted[key] = SENSITIVE_KEY_PATTERN.test(key) ? REDACTED_PLACEHOLDER : redactValue(item);
+      redacted[key] = SENSITIVE_KEY_PATTERN.test(key)
+        ? REDACTED_PLACEHOLDER
+        : redactValueInternal(item, depth + 1, seen);
     }
     return redacted;
+  } finally {
+    seen.delete(value);
   }
-  return value;
+}
+
+/** 递归脱敏：数组/对象深拷贝（带深度上限与循环引用保护），疑似密钥键替换为占位符；字符串再做值级与路径/凭据脱敏。 */
+export function redactValue(value: unknown): unknown {
+  return redactValueInternal(value, 0, new WeakSet<object>());
 }
 
 /**
@@ -114,11 +131,17 @@ export function createSessionLog(projectRoot: string, options: SessionLogOptions
     filePath,
     flush: () => queue,
     emit(event: SessionLogEvent): void {
-      const line = {
-        at: new Date().toISOString(),
-        ...(redactValue(event) as Record<string, unknown>),
-      } as SessionLogLine;
-      const entry = `${JSON.stringify(line)}\n`;
+      let entry: string;
+      try {
+        const line = {
+          at: new Date().toISOString(),
+          ...(redactValue(event) as Record<string, unknown>),
+        } as SessionLogLine;
+        entry = `${JSON.stringify(line)}\n`;
+      } catch {
+        /* 脱敏或序列化失败静默：日志绝不阻断业务。 */
+        return;
+      }
       queue = queue
         .then(async () => {
           await mkdir(path.dirname(filePath), { recursive: true });

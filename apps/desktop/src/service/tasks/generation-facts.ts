@@ -232,8 +232,8 @@ export function taskLedgerRow(task: TaskView, binding: BatchTaskBinding): Ledger
   const notCharged =
     status === "payment-failed"
     || status === "cancelled"
-    || status === "paused-for-auth"
-    || status === "paused-stale"
+    || (status === "paused-for-auth" && task.platformReceipt === undefined)
+    || (status === "paused-stale" && task.platformReceipt === undefined)
     || (task.platformReceipt === undefined && status !== "submission-uncertain");
   const rawActualCredits = task.actualCredits ?? task.platformReceipt?.actualCredits ?? task.generation?.actualCredits;
   const isRemoteKnownSuccess = status === "succeeded" || task.failureClass === "local-save-failed";

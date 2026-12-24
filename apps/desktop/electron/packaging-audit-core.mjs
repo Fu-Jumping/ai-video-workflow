@@ -14,7 +14,7 @@ export const REQUIRED_LICENSE_FILES = [
 ];
 
 const FORBIDDEN_UNPACKED_PATH_RE =
-  /(?:^|\/)(?:tests?|fixtures?|node_modules|src|\.tmp)(?:\/|$)|\.map$|\.tsx?$|\.tmp$|renderer\/renderer\/index\.html$/iu;
+  /(?:^|\/)(?:tests?|__tests__|fixtures?|node_modules|src|\.tmp)(?:\/|$)|\.map$|\.tsx?$|\.tmp$|renderer\/renderer\/index\.html$/iu;
 const FORBIDDEN_EXECUTABLE_RE = /(?:^|\/)jycrypto\.exe$/iu;
 
 const FORBIDDEN_CODEC_BINARY_RE = /(?:lib)?x264|(?:lib)?x265|libfdk[-_]?aac|fdk-aac|libvidstab/iu;
@@ -180,6 +180,7 @@ function collectAsarEntries(node, prefix, out) {
         unpacked: entry.unpacked === true,
         size: typeof entry.size === "number" ? entry.size : Number(entry.size),
         offset: entry.offset !== undefined ? Number(entry.offset) : 0,
+        link: typeof entry.link === "string" ? entry.link : undefined,
       });
     }
   }
@@ -249,6 +250,10 @@ async function scanAsarArchive(asarPath, problems) {
       }
       if (FORBIDDEN_CODEC_BINARY_RE.test(path.posix.basename(entry.relPath))) {
         problems.push(`禁止随包包含非 LGPL 编解码器文件：${displayRel}`);
+      }
+      if (entry.link !== undefined) {
+        problems.push(`禁止随包包含符号链接或损坏链接：${displayRel}`);
+        continue;
       }
 
       if (entry.unpacked) continue;

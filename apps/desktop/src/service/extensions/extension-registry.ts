@@ -26,7 +26,7 @@ import { createMockGenerationPlatform } from "../tasks/mock-platform.js";
 import type { TaskManager } from "../tasks/manager.js";
 import type { GenerationPlatform } from "../tasks/platform-types.js";
 import { assertSafeProjectMediaReferenceSync } from "../references/safe-media-ref.js";
-import { CorruptDreaminaBindingsError, readDreaminaBindings } from "./dreamina-bindings.js";
+import { CorruptDreaminaBindingsError, readDreaminaBindingsReadOnly } from "./dreamina-bindings.js";
 import type { DreaminaCliRunner } from "./dreamina-cli-runner.js";
 import {
   computeDreaminaQuotePayloadSha256,
@@ -61,6 +61,8 @@ export const RELEASABLE_PRE_ENQUEUE_ERROR_CODES: ReadonlySet<string> = new Set([
   "generation-platform-not-ready",
   "invalid-input",
   "generate-unauthorized",
+  "generation-extension-unmounted",
+  "generation-provider-changed",
 ]);
 
 export interface ExtensionQuoteRecord {
@@ -105,6 +107,7 @@ export interface ExtensionQuoteRegisterInput {
   estimatedCredits: number;
   minimumCreditCeiling: number;
   requiresConfirmation: boolean;
+  extraParams?: Record<string, unknown>;
 }
 
 export interface ExtensionQuoteConsumeInput {
@@ -343,6 +346,9 @@ export function createGenerationExtensionRegistry(
       references: resolvedRefs,
       targetOutputDir: input.targetOutputDir,
       includeReferenceSha256: true,
+      ...(input.providerId.trim().toLowerCase() === "libtv" && input.extraParams !== undefined
+        ? { extraParams: input.extraParams }
+        : {}),
     });
     const record: ExtensionQuoteRecord = {
       quoteId,
@@ -506,6 +512,9 @@ export function createGenerationExtensionRegistry(
       references: resolvedRefs,
       targetOutputDir: input.targetOutputDir,
       includeReferenceSha256: true,
+      ...(providerId === "libtv" && input.extraParams !== undefined
+        ? { extraParams: input.extraParams }
+        : {}),
     });
     if (currentPayloadSha !== record.payloadSha256) {
       return {
@@ -603,9 +612,21 @@ export function createGenerationExtensionRegistry(
     ctx: GenerationExtensionContext & { authorized: boolean; authorizedBy: string },
     dispatchOptions?: { quoteId?: string; consumedRecord?: ExtensionQuoteRecord },
   ): Promise<GenerationDispatchReceipt> {
+    const consumedRecord = dispatchOptions?.consumedRecord;
     const active = getActiveProviderId();
     if (active === null) {
       return UNMOUNTED_GENERATION_EXTENSION.dispatchGeneration(ctx);
+    }
+    if (consumedRecord !== undefined) {
+      const targetProvider = consumedRecord.providerId.trim().toLowerCase();
+      if (active !== targetProvider) {
+        return {
+          accepted: false,
+          providerId: targetProvider,
+          code: "generation-provider-changed",
+          message: "当前生成平台已切换，原报价凭证已失效，请重新获取报价后再派发。",
+        };
+      }
     }
     if (settings.writeMode() === "readonly") {
       return {
@@ -638,7 +659,6 @@ export function createGenerationExtensionRegistry(
     const category = defaultCategoryFor(ctx);
     const purpose = defaultPurposeFor(ctx, category);
     const targetOutputDir = resolveTargetOutputDir(ctx);
-    const consumedRecord = dispatchOptions?.consumedRecord;
     const effectiveCanvasId = consumedRecord?.canvasId || ctx.canvasId;
     const effectiveDraftNodeId = consumedRecord?.draftNodeId || ctx.draftNodeId;
     const effectiveQuoteId =
@@ -721,7 +741,7 @@ export function createGenerationExtensionRegistry(
 
     const binding =
       active === "dreamina" && projectCtx?.projectRoot
-        ? (await readDreaminaBindings(projectCtx.projectRoot).catch(() => null))?.canvas ?? null
+        ? (await readDreaminaBindingsReadOnly(projectCtx.projectRoot).catch(() => null))?.bindings?.canvas ?? null
         : null;
 
     return {
@@ -807,7 +827,10 @@ export function createGenerationExtensionRegistry(
 
       if (active === "dreamina") {
         const auth = await dreaminaPlatform.getAuthStatus();
-        const binding = projectRoot ? (await readDreaminaBindings(projectRoot).catch(() => null))?.canvas ?? null : null;
+        const bindingResult = projectRoot
+          ? await readDreaminaBindingsReadOnly(projectRoot).catch(() => null)
+          : null;
+        const binding = bindingResult?.ok ? bindingResult.bindings?.canvas ?? null : null;
         return {
           mounted: true,
           available: auth.cliAvailable && auth.authenticated,
@@ -1024,6 +1047,7 @@ export function createGenerationExtensionRegistry(
           estimatedCredits: estimate.credits,
           minimumCreditCeiling: estimate.credits,
           requiresConfirmation: true,
+          ...(ctx.params !== undefined ? { extraParams: ctx.params } : {}),
         });
         const estimateWithQuote: GenerationCostEstimate & { quoteId: string; quoteExpiresAt: string } = {
           mounted: true,

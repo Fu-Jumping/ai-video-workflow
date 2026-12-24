@@ -1,7 +1,7 @@
 // LibTV 画面生成平台端点安全校验与只读连通性检测（0 生成额度消耗，绝不落盘草稿凭据）。
 import type { LibTvAccount, LibTvAccountListResult, LibTvProjectListResult } from "cranefilm/lib/libtv/types";
 import { acquireTemporaryRedactedSecret, redactSecrets } from "../log/secret-redactor.js";
-import { assertResolvedHostSafe, validateProviderAddress, type ProviderAddressValidation } from "./provider-address.js";
+import { validateProviderAddress, type ProviderAddressValidation } from "./provider-address.js";
 import {
   createProviderFetch,
   getForbiddenLocalPorts,
@@ -282,39 +282,23 @@ export async function testLibTvConnection(
 
   const timeoutMs = options.timeoutMs ?? 8000;
   try {
-    if (!options.fetchImpl || options.lookupImpl !== undefined) {
-      for (const validation of [accountValidation, canvasValidation]) {
-        if (validation.category === "public") {
-          try {
-            await assertResolvedHostSafe(validation.url.hostname, {
-              allowLan: false,
-              allowLoopback: false,
-              ...(options.lookupImpl ? { lookupImpl: options.lookupImpl } : {}),
-            });
-          } catch (dnsError: unknown) {
-            throw new ProviderFetchError(
-              "forbidden-host",
-              dnsError instanceof Error ? dnsError.message : "目标域名解析校验未通过，已拒绝访问。",
-            );
-          }
-        }
-      }
-    }
     const accountFetch = createProviderFetch({
       baseUrl: accountValidation.url.origin,
       timeoutMs,
       fetchImpl: options.fetchImpl,
+      ...(options.lookupImpl ? { lookupImpl: options.lookupImpl } : {}),
       maxResponseBytes: MAX_PROVIDER_RESPONSE_BYTES,
     });
     const canvasFetch = createProviderFetch({
       baseUrl: canvasValidation.url.origin,
       timeoutMs,
       fetchImpl: options.fetchImpl,
+      ...(options.lookupImpl ? { lookupImpl: options.lookupImpl } : {}),
       maxResponseBytes: MAX_PROVIDER_RESPONSE_BYTES,
     });
 
     const headers = buildLibTvRequestHeaders(effectiveCreds);
-    const accountTarget = new URL(LIBTV_READONLY_ACCOUNT_LIST_PATH, accountValidation.url).toString();
+    const accountTarget = `${accountValidation.normalized}${LIBTV_READONLY_ACCOUNT_LIST_PATH}`;
     const accountResp = await accountFetch(accountTarget, { method: "GET", headers });
     const accountRaw = await readResponseTextBounded(accountResp, MAX_PROVIDER_RESPONSE_BYTES);
     const accountJson = tryParseJson(accountRaw) as { code?: number; msg?: unknown; data?: LibTvAccountListResult } | null;
@@ -348,7 +332,7 @@ export async function testLibTvConnection(
     const accounts = Array.isArray(accountJson.data?.accounts) ? accountJson.data.accounts : [];
     const activeAccount = accounts.find((item) => item.isActive) ?? accounts[0];
 
-    const projectTarget = new URL(LIBTV_READONLY_PROJECT_LIST_PATH, canvasValidation.url).toString();
+    const projectTarget = `${canvasValidation.normalized}${LIBTV_READONLY_PROJECT_LIST_PATH}`;
     const projectResp = await canvasFetch(projectTarget, {
       method: "POST",
       headers,

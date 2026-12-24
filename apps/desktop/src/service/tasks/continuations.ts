@@ -25,6 +25,8 @@ export interface ContinuationBatchRecord {
   concurrencyLimit: number;
   pricingUpdatedAt?: string;
   sourceFingerprint?: string;
+  skipKeyframeGate?: boolean;
+  skipKeyframeGateReason?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -79,13 +81,18 @@ async function readStoreUnsafe(projectRoot: string): Promise<ReadStoreResult> {
         && Array.isArray(item.remainingItems)
         && validStatuses.has(item.status),
     );
+    const hadInvalidEntries = validBatches.length !== parsed.batches.length;
+    if (hadInvalidEntries) {
+      console.warn(`[batch-continuations] 检测到 ${parsed.batches.length - validBatches.length} 条非法记录，将在下次写入前备份原文件。`);
+    }
     return {
       store: {
         version: 1,
         batches: validBatches,
         updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
       },
-      corrupt: false,
+      corrupt: hadInvalidEntries,
+      ...(hadInvalidEntries ? { rawBytes } : {}),
     };
   } catch (error: unknown) {
     console.warn("[batch-continuations] 解析失败，已回退为空列表。", error);
@@ -120,11 +127,18 @@ export async function getContinuationBatch(projectRoot: string, batchId: string)
   return found === undefined ? null : structuredClone(found);
 }
 
-export async function upsertContinuationBatch(projectRoot: string, record: ContinuationBatchRecord): Promise<ContinuationBatchRecord> {
+export async function upsertContinuationBatch(
+  projectRoot: string,
+  record: ContinuationBatchRecord,
+  options?: { createOnly?: boolean },
+): Promise<ContinuationBatchRecord> {
   return withProjectWriteLock(projectRoot, async () => {
     const { store, corrupt, rawBytes, readError } = await readStoreUnsafe(projectRoot);
     if (readError !== undefined) {
       throw readError;
+    }
+    if (options?.createOnly === true && store.batches.some((entry) => entry.batchId === record.batchId)) {
+      throw new Error(`续做批次记录已存在（${record.batchId}），禁止覆盖。`);
     }
     if (corrupt && rawBytes !== undefined) {
       const filePath = batchContinuationsPath(projectRoot);

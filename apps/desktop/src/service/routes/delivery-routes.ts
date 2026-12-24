@@ -497,9 +497,11 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
       writeJson(res, 200, notOpenError());
       return true;
     }
-    const listed = await listProjectAudioAssets(source.snapshot.projectRoot, {
-      ffmpegPath: session.settings.externalFfmpegPath(),
-    });
+    const configuredFfmpeg = session.settings.externalFfmpegPath();
+    const listed = await listProjectAudioAssets(
+      source.snapshot.projectRoot,
+      configuredFfmpeg === null ? {} : { ffmpegPath: configuredFfmpeg },
+    );
     if (!listed.ok) {
       writeJson(res, audioLibraryHttpStatus(listed.error.code), listed);
       return true;
@@ -509,6 +511,17 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
   }
 
   if (pathname === "/api/sequence/audio/import" && req.method === "POST") {
+    const source = session.dataSource;
+    if (source === null) {
+      req.resume();
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    if (session.writeMode === "readonly") {
+      req.resume();
+      writeReadonlyBlocked(res);
+      return true;
+    }
     const read = await readParsedJsonBody(req, res, false, AUDIO_IMPORT_MAX_BODY_BYTES);
     if (!read.ok) return true;
     const parsed = audioImportRequestSchema.safeParse(read.body);
@@ -516,22 +529,14 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
       writeInvalidInput(res, `导入音频入参不合规：${parsed.error.issues.map((i) => i.message).join("；")}`);
       return true;
     }
-    const source = session.dataSource;
-    if (source === null) {
-      writeJson(res, 200, notOpenError());
-      return true;
-    }
-    if (session.writeMode === "readonly") {
-      writeReadonlyBlocked(res);
-      return true;
-    }
+    const configuredFfmpeg = session.settings.externalFfmpegPath();
     const imported = await importProjectAudioAsset(
       source.snapshot.projectRoot,
       {
         ...(parsed.data.sourcePath === undefined ? {} : { sourcePath: parsed.data.sourcePath }),
         ...(parsed.data.fileName === undefined ? {} : { fileName: parsed.data.fileName }),
         ...(parsed.data.contentBase64 === undefined ? {} : { contentBase64: parsed.data.contentBase64 }),
-        ffmpegPath: session.settings.externalFfmpegPath(),
+        ...(configuredFfmpeg === null ? {} : { ffmpegPath: configuredFfmpeg }),
       },
       { writeMode: session.writeMode },
     );

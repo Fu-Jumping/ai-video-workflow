@@ -255,7 +255,7 @@ function hasValidIsoBmffFtyp(buf: Buffer): boolean {
 }
 
 /** 纯 Node 魔数签名校验：核验文件头是否与声明音频扩展名匹配。 */
-export function hasValidAudioMagic(buffer: Buffer, extWithDot: string): boolean {
+export function hasValidAudioMagic(buffer: Buffer, extWithDot: string, totalByteSize = buffer.length): boolean {
   if (!Buffer.isBuffer(buffer) || buffer.length < 4) return false;
   const ext = normalizeAudioExtension(extWithDot);
   switch (ext) {
@@ -275,7 +275,7 @@ export function hasValidAudioMagic(buffer: Buffer, extWithDot: string): boolean 
     case ".mp3": {
       const id3Len = parseId3v2Length(buffer);
       if (id3Len !== null) {
-        if (buffer.length <= id3Len) return true;
+        if (buffer.length <= id3Len) return totalByteSize > buffer.length;
         const scanEnd = Math.min(buffer.length, id3Len + 16_384);
         for (let i = id3Len; i + 4 <= scanEnd; i += 1) {
           if (parseMpegFrameHeader(buffer, i) !== null) return true;
@@ -325,7 +325,7 @@ function probeWavBuffer(buf: Buffer, totalByteSize = buf.length): AudioProbeResu
     const chunkSize = buf.readUInt32LE(offset + 4);
     const bodyStart = offset + 8;
 
-    if (chunkId === "fmt " && bodyStart + 16 <= buf.length) {
+    if (chunkId === "fmt " && chunkSize >= 16 && bodyStart + 16 <= buf.length) {
       const parsedChannels = buf.readUInt16LE(bodyStart + 2);
       const parsedRate = buf.readUInt32LE(bodyStart + 4);
       const parsedByteRate = buf.readUInt32LE(bodyStart + 8);
@@ -533,11 +533,14 @@ function parseMvhdDuration(body: Buffer): number | null {
   if (version === 1) {
     if (body.length < 32) return null;
     const timescale = body.readUInt32BE(20);
-    const duration = Number(body.readBigUInt64BE(24));
+    const rawDuration = body.readBigUInt64BE(24);
+    if (rawDuration === 0xffffffffffffffffn) return null;
+    const duration = Number(rawDuration);
     return timescale > 0 && Number.isFinite(duration) && duration > 0 ? roundSeconds(duration / timescale) : null;
   }
   const timescale = body.readUInt32BE(12);
   const duration = body.readUInt32BE(16);
+  if (duration === 0xffffffff) return null;
   return timescale > 0 && duration > 0 ? roundSeconds(duration / timescale) : null;
 }
 
@@ -610,7 +613,7 @@ function probeM4aBuffer(buf: Buffer): AudioProbeResult {
 }
 
 function probeMp3Buffer(buf: Buffer, totalByteSize = buf.length): AudioProbeResult {
-  if (!hasValidAudioMagic(buf, ".mp3")) return emptyInvalidResult();
+  if (!hasValidAudioMagic(buf, ".mp3", totalByteSize)) return emptyInvalidResult();
 
   const id3Len = parseId3v2Length(buf);
   const audioStart = id3Len !== null ? id3Len : 0;
@@ -708,7 +711,8 @@ function probeMp3Buffer(buf: Buffer, totalByteSize = buf.length): AudioProbeResu
       frameCount += 1;
       cursor += frame.frameLength;
     }
-    if (frameCount >= 1 && (cursor >= audioEnd - firstFrame.frameLength || frameCount >= 2)) {
+    const hitMaxFrames = frameCount === maxFrames && cursor < audioEnd;
+    if (!hitMaxFrames && frameCount >= 1 && (cursor >= audioEnd - firstFrame.frameLength || frameCount >= 2)) {
       return {
         valid: true,
         format: "mp3",
@@ -741,7 +745,7 @@ function probeMp3Buffer(buf: Buffer, totalByteSize = buf.length): AudioProbeResu
 }
 
 function probeAacBuffer(buf: Buffer, totalByteSize = buf.length): AudioProbeResult {
-  if (!hasValidAudioMagic(buf, ".aac")) return emptyInvalidResult();
+  if (!hasValidAudioMagic(buf, ".aac", totalByteSize)) return emptyInvalidResult();
 
   const id3Len = parseId3v2Length(buf);
   const startOffset = id3Len !== null ? id3Len : 0;
@@ -775,11 +779,12 @@ function probeAacBuffer(buf: Buffer, totalByteSize = buf.length): AudioProbeResu
     cursor += frame.frameLength;
   }
 
+  const hitMaxFrames = frameCount === maxFrames && cursor < buf.length;
   let durationSeconds: number | null = null;
   let bitrateKbps: number | null = null;
   if (totalSamples > 0 && firstFrame.sampleRate > 0) {
     const sampledDuration = totalSamples / firstFrame.sampleRate;
-    if (totalByteSize === buf.length) {
+    if (totalByteSize === buf.length && !hitMaxFrames) {
       durationSeconds = roundSeconds(sampledDuration);
     } else if (totalFrameBytes > 0) {
       const remainingTotalBytes = Math.max(totalFrameBytes, totalByteSize - startOffset);
@@ -842,7 +847,7 @@ function probeM4aLargeFileFd(fd: number, fileSize: number): AudioProbeResult {
     if (totalSize === 1) {
       if (read < 16) break;
       const size64 = headerBuf.readBigUInt64BE(8);
-      if (size64 > BigInt(fileSize - offset)) break;
+      if (size64 < 16n || size64 > BigInt(fileSize - offset) || size64 > BigInt(Number.MAX_SAFE_INTEGER)) break;
       totalSize = Number(size64);
       bodyStart = offset + 16;
     } else if (totalSize === 0) {
@@ -851,6 +856,7 @@ function probeM4aLargeFileFd(fd: number, fileSize: number): AudioProbeResult {
       break;
     }
     const bodySize = offset + totalSize - bodyStart;
+    if (bodySize < 0) break;
     if (type === "moov" && bodySize > 0 && bodySize <= 8 * 1024 * 1024) {
       const moovBody = Buffer.alloc(bodySize);
       const got = readSync(fd, moovBody, 0, bodySize, bodyStart);

@@ -151,7 +151,9 @@ export async function buildStaticPreview(projectRoot: string, source: StaticPrev
         ? "自由素材视频未绑定分镜关键帧。"
         : (shot === undefined ? "镜头已不在当前内容树中。" : "关联关键帧没有当前选用的静态图。未自动选择其他候选。"),
     );
-    const keyframes = [...new Set(storyboards.flatMap((item) => item.document.keyframes.map((keyframe) => keyframe.id)))];
+    const rawKeyframes = [...new Set(storyboards.flatMap((item) => item.document.keyframes.map((keyframe) => keyframe.id)))];
+    const keyframes = rawKeyframes.length > 0 ? rawKeyframes : (segment.draftRelativePath === null ? ["keyframe-01"] : []);
+    let fallbackImage: StaticPreviewImage | null = null;
     for (const keyframe of keyframes) {
       const identityKey = mediaIdentityCanonicalKey({ category: "keyframe", objectId: segment.shotId, purpose: keyframe.replace("keyframe-", "关键帧-") });
       const record = records.get(identityKey);
@@ -167,7 +169,7 @@ export async function buildStaticPreview(projectRoot: string, source: StaticPrev
         structurePending: candidateNeedsStructureRecheck(pending, record, candidate),
       });
       const available = actual !== null && /\.(?:png|jpe?g|webp|gif|avif)$/iu.test(candidate.fileName) && candidate.reviewStatus !== "rejected";
-      image = {
+      const candidateImage: StaticPreviewImage = {
         status: available ? "available" : "missing",
         fileName: candidate.fileName,
         absolutePath: available ? actual : null,
@@ -184,7 +186,16 @@ export async function buildStaticPreview(projectRoot: string, source: StaticPrev
               ? "当前选用静态图文件缺失或不在项目内。"
               : "当前选用文件不是支持的静态图。",
       };
-      break;
+      if (available) {
+        image = candidateImage;
+        break;
+      }
+      if (fallbackImage === null) {
+        fallbackImage = candidateImage;
+      }
+    }
+    if (image.status !== "available" && fallbackImage !== null) {
+      image = fallbackImage;
     }
 
     const dialogue: string[] = [];

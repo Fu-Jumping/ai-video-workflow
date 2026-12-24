@@ -14,6 +14,7 @@ import {
 import { assembleContentTree, loadMaterialIndex } from "cranefilm/lib/content-assemble";
 
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
+import { filterAssembledTouchedPaths } from "./keyframe-source-sync.js";
 import { candidateSha256, mediaAssetViewOf, type MediaAssetView, type MediaStatusSummary } from "./read-model.js";
 import {
   assertMediaReviewWritable, clearMediaNeedsRecheck, markMediaNeedsRecheck, readMediaReviewStore, MediaReviewStoreError,
@@ -191,11 +192,15 @@ export async function applyMediaReview(
       }
       if (nextActiveVariants !== undefined) {
         const assembled = await assembleContentTree(projectRoot, { skipBackup: true }).catch(() => null);
-        const changedRelPaths = assembled
-          ? assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath)
-          : [];
-        if (changedRelPaths.length > 0) {
-          await syncBaselineAfterDesktopWrite(projectRoot, changedRelPaths);
+        const filtered = assembled
+          ? filterAssembledTouchedPaths({
+              modifiedSourceRelPaths: [],
+              deletedDerivedRelPaths: [],
+              assembleResult: assembled,
+            })
+          : null;
+        if (filtered && filtered.touchedRelPaths.length > 0) {
+          await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
         }
       }
     } catch (error: unknown) {
@@ -328,11 +333,15 @@ export async function toggleMediaVariant(
       };
       await writeMediaRecord(projectRoot, updatedRecord);
       const assembled = await assembleContentTree(projectRoot, { skipBackup: true }).catch(() => null);
-      const changedRelPaths = assembled
-        ? assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath)
-        : [];
-      if (changedRelPaths.length > 0) {
-        await syncBaselineAfterDesktopWrite(projectRoot, changedRelPaths);
+      const filtered = assembled
+        ? filterAssembledTouchedPaths({
+            modifiedSourceRelPaths: [],
+            deletedDerivedRelPaths: [],
+            assembleResult: assembled,
+          })
+        : null;
+      if (filtered && filtered.touchedRelPaths.length > 0) {
+        await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
       }
       return {
         ok: true as const,
@@ -420,11 +429,15 @@ export async function updateCandidateDefects(
       };
       await writeMediaRecord(projectRoot, updatedRecord);
       const assembled = await assembleContentTree(projectRoot, { skipBackup: true }).catch(() => null);
-      const changedRelPaths = assembled
-        ? assembled.changes.filter((change) => change.kind !== "unchanged").map((change) => change.relPath)
-        : [];
-      if (changedRelPaths.length > 0) {
-        await syncBaselineAfterDesktopWrite(projectRoot, changedRelPaths);
+      const filtered = assembled
+        ? filterAssembledTouchedPaths({
+            modifiedSourceRelPaths: [],
+            deletedDerivedRelPaths: [],
+            assembleResult: assembled,
+          })
+        : null;
+      if (filtered && filtered.touchedRelPaths.length > 0) {
+        await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
       }
       return {
         ok: true as const,

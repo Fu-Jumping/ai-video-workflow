@@ -25,6 +25,7 @@ import {
   type MediaCategory,
   type MediaRecord,
 } from "cranefilm/lib/media-records";
+import { primaryMediaCandidate } from "cranefilm/lib/media-human-state";
 import type { SettingKind } from "cranefilm/lib/setting-models";
 import type { ProjectSnapshot } from "./read-model.js";
 import { candidateFileInfo, mediaAssetViewOf, type MediaAssetView } from "./read-model.js";
@@ -455,7 +456,7 @@ async function resolveEntityMediaStatus(
   }
   const selected = chain.own?.selected ?? null;
   if (selected !== null && selected.readable) {
-    const candidate = chain.own?.candidates.find((entry) => entry.selected);
+    const candidate = chain.own?.candidates.find((entry) => entry.version === selected.version && entry.candidate === selected.candidate);
     const reviewLabel = candidate?.reviewStatus === "accepted"
       ? "已定妆"
       : candidate?.reviewStatus === "rejected"
@@ -568,7 +569,7 @@ async function referenceCategories(
     const items: StoryboardReferenceItem[] = [];
     for (const record of index.canonicalRecords.values()) {
       if (CATEGORY_MAP[record.identity.category] !== category) continue;
-      const candidate = record.candidates.find((entry) => entry.selected) ?? record.candidates[0];
+      const candidate = primaryMediaCandidate(record) ?? record.candidates[0];
       if (candidate === undefined) continue;
       const info = await candidateFileInfo(projectRoot, record, candidate);
       const view = mediaAssetViewOf(record, candidate, info.sha256, review);
@@ -660,10 +661,14 @@ async function referenceCategories(
 
     resolvedEntityKeys.add(`${refCategory}:${normalizeReferenceName(catalogEntity.name)}`);
     const media = entityMediaMap.get(catalogEntity.entityId);
-    const indexItem = entries.find((entry) =>
-      canonicalMediaObjectId(entry.item.objectId) === catalogEntity.entityId ||
-      (entry.item.category === refCategory && normalizeReferenceName(entry.item.displayName) === normalizeReferenceName(catalogEntity.name)),
-    )?.item;
+    const stableSettingIdPattern = /^(?:chr|scn|sta|ang|prop|sty)-[0-9a-f]{24}$/u;
+    const indexItem = entries.find((entry) => {
+      const canonicalId = canonicalMediaObjectId(entry.item.objectId);
+      if (canonicalId === catalogEntity.entityId) return true;
+      if (stableSettingIdPattern.test(canonicalId)) return false;
+      return entry.item.category === refCategory
+        && normalizeReferenceName(entry.item.displayName) === normalizeReferenceName(catalogEntity.name);
+    })?.item;
     const readable = media?.readable === true || (indexItem !== undefined && indexItem.fileFound && indexItem.absolutePath !== undefined);
     const absolutePath = media?.readable ? media.absolutePath : indexItem?.absolutePath;
 
@@ -806,13 +811,18 @@ async function shotVideoStatus(
   const videoKey = mediaIdentityCanonicalKey({ category: "video", objectId: shot.shotId, purpose: videoPurpose });
   const record = index.canonicalRecords.get(videoKey);
   if (record && record.candidates.length > 0) {
+    const primary = primaryMediaCandidate(record);
     const views: MediaAssetView[] = [];
+    let selected: MediaAssetView | undefined;
     for (const candidate of record.candidates) {
       const info = await candidateFileInfo(projectRoot, record, candidate);
-      views.push(mediaAssetViewOf(record, candidate, info.sha256, review));
+      const view = mediaAssetViewOf(record, candidate, info.sha256, review);
+      views.push(view);
+      if (primary !== undefined && candidate.version === primary.version && candidate.candidate === primary.candidate) {
+        selected = view;
+      }
     }
-    const selected = views.find((view) => view.selected);
-    if (selected?.humanState === "needs-recheck" || views.some((view) => view.humanState === "needs-recheck")) {
+    if (selected?.humanState === "needs-recheck") {
       return { label: "待重看", tone: "warn" };
     }
     if (selected?.humanState === "accepted") {

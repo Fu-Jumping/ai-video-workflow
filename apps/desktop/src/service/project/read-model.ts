@@ -492,12 +492,30 @@ export async function buildProjectSnapshot(open: OpenProjectResult): Promise<Pro
   }
 
   // ---- 单镜头材料聚合（先于导航树：组内镜头行要带展示名与待处理数） ----
+  const workflowProfile = effectiveWorkflowProfile(open.config);
+  const keyframeMode = effectiveKeyframeMode(open.config);
+  const shotOverrides = await readShotOverrides(projectRoot);
+  const isShotKfExplicitlyCleared = (shotId: string): boolean => {
+    const entry = shotOverrides.shots[shotId] ?? shotOverrides.shots[canonicalMediaObjectId(shotId)];
+    return entry?.skipKeyframes === true
+      || (Array.isArray(entry?.keyframes) && entry.keyframes.length === 0);
+  };
   const graphShotById = new Map<string, ShotGraphShot>(graph.shots.map((shot) => [shot.id, shot]));
   const shotMaterials: ShotMaterial[] = [];
   if (tree !== null) {
     for (const shot of tree.shots) {
+      const skipKeyframes = keyframeMode !== "all" || isShotKfExplicitlyCleared(shot.shotId);
       shotMaterials.push(
-        buildTreeShotMaterial(shot, graphShotById.get(shot.shotId), materialIndex, byShot.get(shot.shotId), scriptEntry, charactersEntry, scenesEntry),
+        buildTreeShotMaterial(
+          shot,
+          graphShotById.get(shot.shotId),
+          materialIndex,
+          byShot.get(shot.shotId),
+          scriptEntry,
+          charactersEntry,
+          scenesEntry,
+          skipKeyframes,
+        ),
       );
     }
   }
@@ -553,20 +571,15 @@ export async function buildProjectSnapshot(open: OpenProjectResult): Promise<Pro
       }
     : { available: false };
 
-  const workflowProfile = effectiveWorkflowProfile(open.config);
-  const keyframeMode = effectiveKeyframeMode(open.config);
   const totalPlannedKeyframes = shotMaterials.reduce(
     (sum, shot) => sum + shot.storyboards.reduce((s, sb) => s + sb.keyframeIds.length, 0),
     0,
   );
-  let allShotsExplicitlySkipped = false;
-  if (shotMaterials.length > 0 && totalPlannedKeyframes === 0 && keyframeMode === "all") {
-    const shotOverrides = await readShotOverrides(projectRoot);
-    allShotsExplicitlySkipped = shotMaterials.every((shot) => {
-      const entry = shotOverrides.shots[shot.shotId] ?? shotOverrides.shots[canonicalMediaObjectId(shot.shotId)];
-      return entry?.skipKeyframes === true;
-    });
-  }
+  const allShotsExplicitlySkipped =
+    shotMaterials.length > 0
+    && totalPlannedKeyframes === 0
+    && keyframeMode === "all"
+    && shotMaterials.every((shot) => isShotKfExplicitlyCleared(shot.shotId));
   const step4Skipped =
     shotMaterials.length > 0
     && totalPlannedKeyframes === 0
@@ -655,6 +668,7 @@ function buildTreeShotMaterial(
   scriptEntry: MaterialFileEntry,
   charactersEntry: MaterialFileEntry,
   scenesEntry: MaterialFileEntry,
+  skipKeyframes = false,
 ): ShotMaterial {
   const keyframeIds = shot.storyboards.flatMap((storyboard) => storyboard.document.keyframes.map((keyframe) => keyframe.id));
 
@@ -664,7 +678,7 @@ function buildTreeShotMaterial(
   if (shot.storyboards.length === 0) pending.push("还没有分镜");
   if (shot.assembly.text === null || shot.assembly.text.length === 0) pending.push("整镜正文未拼装");
   if (keyframeIds.length === 0) {
-    pending.push("没有关键帧");
+    if (!skipKeyframes) pending.push("没有关键帧");
   } else if (keyframeIds.some((id) => primaryStateText(materialIndex, "keyframe", shot.shotId, id) !== SELECTED_LABEL)) {
     pending.push("关键帧待选定");
   }

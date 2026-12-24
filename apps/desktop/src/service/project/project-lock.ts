@@ -78,19 +78,37 @@ export function defaultIsPidAlive(pid: number): boolean {
   }
 }
 
+const TRANSIENT_LOCK_RETRY_DELAYS_MS = [15, 30, 60, 120, 250] as const;
+
+function isTransientFsError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EPERM" || code === "EBUSY" || code === "EACCES";
+}
+
+async function readFileWithTransientRetry(lockFilePath: string): Promise<string | null> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await readFile(lockFilePath, "utf8");
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+        return null;
+      }
+      if (!isTransientFsError(error) || attempt >= TRANSIENT_LOCK_RETRY_DELAYS_MS.length) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, TRANSIENT_LOCK_RETRY_DELAYS_MS[attempt]!));
+    }
+  }
+}
+
 async function readExistingLock(lockFilePath: string): Promise<{
   exists: boolean;
   record: ProjectLockRecord | null;
 }> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    let raw: string;
-    try {
-      raw = await readFile(lockFilePath, "utf8");
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-        return { exists: false, record: null };
-      }
-      throw error;
+    const raw = await readFileWithTransientRetry(lockFilePath);
+    if (raw === null) {
+      return { exists: false, record: null };
     }
     if (raw.trim().length > 0) {
       try {
@@ -270,7 +288,10 @@ export async function acquireProjectLock(
             return { ok: false, status: "active-lock", holder: winner.record };
           }
         } finally {
-          const claimNow = await readExistingLock(takeoverClaimPath);
+          const claimNow = await readExistingLock(takeoverClaimPath).catch(() => ({
+            exists: false,
+            record: null,
+          }));
           if (claimNow.exists && claimNow.record?.instanceId === claimRecord.instanceId) {
             await rm(takeoverClaimPath, { force: true }).catch(() => undefined);
           }
@@ -303,10 +324,14 @@ export async function acquireProjectLock(
           ...currentRecord,
           heartbeatAt: new Date(now()).toISOString(),
         };
-        currentRecord = refreshed;
-        await atomicWriteFile(lockFilePath, `${JSON.stringify(refreshed, null, 2)}\n`, {
-          allowedRoot: avwDir,
-        }).catch(() => undefined);
+        try {
+          await atomicWriteFile(lockFilePath, `${JSON.stringify(refreshed, null, 2)}\n`, {
+            allowedRoot: avwDir,
+          });
+          currentRecord = refreshed;
+        } catch {
+          // 续写失败时保留上次已落盘的心跳时间戳，避免内存与磁盘不一致。
+        }
       })();
       renewing = task.finally(() => {
         if (renewing === task) renewing = null;

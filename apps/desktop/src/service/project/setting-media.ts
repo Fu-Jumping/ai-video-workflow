@@ -489,14 +489,21 @@ export async function commitSettingGenerationStub(
       note: "替身返回，未下载真实文件"
     }));
     const record: MediaRecord = {
-      identity,
+      identity: {
+        ...identity,
+        ...(previous?.identity.mediaDir !== undefined ? { mediaDir: previous.identity.mediaDir } : {}),
+        ...(previous?.identity.shortTitle !== undefined ? { shortTitle: previous.identity.shortTitle } : {}),
+      },
       displayName: previous?.displayName ?? identity.objectId,
-      source: "generated",
+      source: previous?.source ?? "generated",
       candidates: [...(previous?.candidates ?? []), ...added],
       createdAt: previous?.createdAt ?? now,
       updatedAt: now
     };
     if (previous?.currentSelection !== undefined) record.currentSelection = previous.currentSelection;
+    if (previous?.active_variants !== undefined) record.active_variants = previous.active_variants;
+    if (previous?.totalCredits !== undefined) record.totalCredits = previous.totalCredits;
+    if (previous?.notes !== undefined) record.notes = previous.notes;
     await writeMediaRecord(projectRoot, record);
     return {
       identityKey: mediaIdentityKey(identity),

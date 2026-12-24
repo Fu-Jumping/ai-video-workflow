@@ -443,10 +443,17 @@ function validateVideoItemAgainstShot(
   }
 
   // 允许 Step 3 创意时长与 Step 5 模型适配生成时长一致或合法适配（等比分配至模型支持档位）
-  const check = checkVideoDuration(item.model, requested);
-  if (!check.supported) return check.message;
-  if (spec !== null && spec.kind === "discrete" && spec.allowed.length > 0 && !spec.allowed.includes(requested)) {
-    return `当前模型「${item.model}」（${effectiveMode}）仅支持 ${spec.allowed.join(" / ")} 秒，不支持 ${requested} 秒。`;
+  if (spec !== null && spec.kind === "range" && typeof spec.min === "number" && typeof spec.max === "number") {
+    if (requested < spec.min || requested > spec.max) {
+      return `当前模型「${item.model}」（${effectiveMode}）仅支持 ${spec.min}—${spec.max} 秒，不支持 ${requested} 秒。`;
+    }
+  } else if (spec !== null && spec.kind === "discrete" && spec.allowed.length > 0) {
+    if (!spec.allowed.includes(requested)) {
+      return `当前模型「${item.model}」（${effectiveMode}）仅支持 ${spec.allowed.join(" / ")} 秒，不支持 ${requested} 秒。`;
+    }
+  } else {
+    const check = checkVideoDuration(item.model, requested);
+    if (!check.supported) return check.message;
   }
   if (
     spec !== null
@@ -885,6 +892,10 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     }
   }
 
+  const suppressDropIds = new Set<string>();
+  const pauseIntents = new Map<string, { lifecycleState: TaskLifecycleState; pauseReason: TaskPauseReason; hint: string }>();
+  const pendingDropPromises = new Set<Promise<void>>();
+
   async function appendLine(id: string, patch: Partial<TaskRecordLine>): Promise<void> {
     const write = (writes.get(id) ?? Promise.resolve()).then(() => writeLine(id, patch));
     writes.set(id, write.catch(() => undefined));
@@ -899,6 +910,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     if (entry === undefined) return;
     const last = entry.last;
     if (patch.cancelRequested === true && last.state === "finished") return;
+    if (patch.state === "queued" && last.state === "finished") return;
     const mergedFlags = mergeFlags(last.flags, patch.flags);
     const resolvedFlags =
       patch.lifecycleState === "succeeded"
@@ -971,14 +983,40 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     });
   }
 
+  function handleSchedulerDrop(id: string): void {
+    if (closed || readWriteMode() === "readonly") return;
+    if (suppressDropIds.has(id) || pauseIntents.has(id)) return;
+    const entry = index.get(id);
+    if (entry === undefined || entry.last.state === "finished") return;
+    if (entry.last.lifecycleState === "paused-for-auth" || entry.last.lifecycleState === "paused-stale") return;
+    const dropPromise = finalizeCancelled(id, true)
+      .catch(() => undefined)
+      .finally(() => {
+        pendingDropPromises.delete(dropPromise);
+      });
+    pendingDropPromises.add(dropPromise);
+  }
+
   async function pauseSiblingQueuedTasks(batchId: string, excludingTaskId: string, lifecycleState: TaskLifecycleState, pauseReason: TaskPauseReason, hint: string): Promise<void> {
     for (const entry of index.values()) {
       if (entry.last.id === excludingTaskId) continue;
       if (entry.last.generation?.batchId !== batchId) continue;
       if (entry.last.state !== "queued" || entry.last.platformReceipt !== undefined) continue;
       if (entry.last.lifecycleState === "paused-for-auth" || entry.last.lifecycleState === "paused-stale") continue;
-      scheduler.requestCancel(entry.last.id);
-      await appendLine(entry.last.id, {
+      const tid = entry.last.id;
+      suppressDropIds.add(tid);
+      let outcome: ReturnType<typeof scheduler.requestCancel>;
+      try {
+        outcome = scheduler.requestCancel(tid);
+      } finally {
+        suppressDropIds.delete(tid);
+      }
+      if (outcome === "running") {
+        pauseIntents.set(tid, { lifecycleState, pauseReason, hint });
+        continue;
+      }
+      if (index.get(tid)?.last.state === "finished") continue;
+      await appendLine(tid, {
         state: "queued",
         lifecycleState,
         pauseReason,
@@ -1063,6 +1101,18 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
         const current = index.get(id);
         if (current === undefined || current.last.state === "finished" || current.last.cancelRequested) return;
         if (current.last.lifecycleState === "paused-for-auth" || current.last.lifecycleState === "paused-stale") return;
+        const initialPauseIntent = pauseIntents.get(id);
+        if (initialPauseIntent !== undefined && current.last.platformReceipt === undefined) {
+          pauseIntents.delete(id);
+          await appendLine(id, {
+            state: "queued",
+            lifecycleState: initialPauseIntent.lifecycleState,
+            pauseReason: initialPauseIntent.pauseReason,
+            recovery: "reauthorization-required",
+            progressHint: initialPauseIntent.hint,
+          });
+          return;
+        }
         const targetPlatformHint =
           current.last.platformReceipt?.platform ?? current.last.targetPlatform ?? taskTargetPlatforms.get(id) ?? binding.item.platform;
         const activeTaskPlatform = resolvePlatformForReceipt(targetPlatformHint);
@@ -1259,7 +1309,18 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
                   : `平台触发限流（${error.platformCode ?? error.httpStatus}），冷却退避 ${backoffMs}ms 后按原幂等键重试…`,
               });
               const latestAfterWait = index.get(id)?.last;
-              if (signal.aborted || latestAfterWait?.cancelRequested) {
+              const retryPauseIntent = pauseIntents.get(id);
+              if (retryPauseIntent !== undefined && !hasReceipt) {
+                pauseIntents.delete(id);
+                await appendLine(id, {
+                  state: "queued",
+                  lifecycleState: retryPauseIntent.lifecycleState,
+                  pauseReason: retryPauseIntent.pauseReason,
+                  recovery: "reauthorization-required",
+                  progressHint: retryPauseIntent.hint,
+                });
+                settledNormally = true;
+              } else if (signal.aborted || latestAfterWait?.cancelRequested) {
                 if (hasReceipt) {
                   await finalizeAbandoned(id, latestAfterWait?.platformReceipt?.platformTaskId ?? latestBeforeRetry?.platformReceipt?.platformTaskId ?? id);
                 } else {
@@ -1318,7 +1379,19 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
             await finalizeAbandoned(id, current.last.platformReceipt.platformTaskId);
             settledNormally = true;
           } else if (error instanceof TaskCancelledError || signal.aborted) {
-            await finalizeCancelled(id, false);
+            const pauseIntent = pauseIntents.get(id);
+            if (pauseIntent !== undefined && index.get(id)?.last.platformReceipt === undefined) {
+              pauseIntents.delete(id);
+              await appendLine(id, {
+                state: "queued",
+                lifecycleState: pauseIntent.lifecycleState,
+                pauseReason: pauseIntent.pauseReason,
+                recovery: "reauthorization-required",
+                progressHint: pauseIntent.hint,
+              });
+            } else {
+              await finalizeCancelled(id, false);
+            }
             settledNormally = true;
           } else {
             const message = error instanceof Error ? error.message : String(error);
@@ -1332,6 +1405,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
             settledNormally = true;
           }
         } finally {
+          pauseIntents.delete(id);
           // 无论何种意外路径退出，绝不留下既不在排队也不在收尾状态的僵尸 running 记录。
           const latest = index.get(id)?.last;
           if (!settledNormally && latest !== undefined && latest.state === "running") {
@@ -1345,7 +1419,12 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
           }
         }
       },
-      { platformId: prePlatformKey, userLimit: binding.concurrencyLimit, batchId: binding.batchId },
+      {
+        platformId: prePlatformKey,
+        userLimit: binding.concurrencyLimit,
+        batchId: binding.batchId,
+        onDrop: () => handleSchedulerDrop(id),
+      },
     );
   }
 
@@ -1356,6 +1435,8 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
 
   const authorizing = new Set<string>();
   const retryingTaskIds = new Set<string>();
+  const redownloadingTaskIds = new Set<string>();
+  const recheckingTaskIds = new Set<string>();
 
   async function prepareGenerationBatch(input: unknown): Promise<StructuredToolResult<BatchSnapshot>> {
     return prepareBatchInternal(input, false);
@@ -1589,6 +1670,18 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
         taskIds.push(...bindings.map(() => randomUUID()));
         const authorization = { authorizedBy: input.authorizedBy.trim(), authorizedAt: new Date().toISOString(), taskIds };
         await facts.append({ kind: "batch", record: { ...record, authorization } });
+        if (input.continuationBatchId !== undefined && input.continuationBatchId !== supplied.id) {
+          const parentRecord = facts.batches.get(input.continuationBatchId);
+          if (parentRecord !== undefined && parentRecord.authorization === undefined) {
+            await facts.append({
+              kind: "batch",
+              record: {
+                ...parentRecord,
+                authorization: { authorizedBy: authorization.authorizedBy, authorizedAt: authorization.authorizedAt, taskIds },
+              },
+            });
+          }
+        }
         for (const [position, binding] of bindings.entries()) {
           created.push(
             await enqueueGeneration(binding, authorization.authorizedBy, taskIds[position]!, {
@@ -1641,8 +1734,11 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     if (last.type !== "generation" || last.generation === undefined) {
       return { ok: false, error: { code: "redownload-not-supported", message: "仅支持对生成任务执行补下载。" } };
     }
-    if (last.state === "running") {
-      return { ok: false, error: { code: "invalid-task-state", message: "任务仍在运行中，请等待结束后再补下载。" } };
+    if (last.state === "running" || (last.state === "queued" && last.lifecycleState === "queued")) {
+      return { ok: false, error: { code: "invalid-task-state", message: "任务仍在排队或运行中，请等待结束后再补下载。" } };
+    }
+    if (redownloadingTaskIds.has(taskId)) {
+      return { ok: false, error: { code: "redownload-in-flight", message: "该任务正在补下载中，请勿重复操作。" } };
     }
     const cdnUrl = last.cdnUrl ?? last.platformReceipt?.cdnUrl;
     const receipt = last.platformReceipt;
@@ -1664,11 +1760,13 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
         },
       };
     }
+    redownloadingTaskIds.add(taskId);
     return new Promise<StructuredToolResult<TaskView>>((resolve) => {
       let settled = false;
       const finish = (outcome: StructuredToolResult<TaskView>): void => {
         if (settled) return;
         settled = true;
+        redownloadingTaskIds.delete(taskId);
         resolve(outcome);
       };
       scheduler.submit(
@@ -1774,7 +1872,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     if (last.type !== "generation" || last.generation === undefined) {
       return { ok: false, error: { code: "recheck-not-supported", message: "仅支持对生成任务核查远端状态。" } };
     }
-    if (last.state === "running" || last.lifecycleState === "succeeded") {
+    if (last.state === "running" || (last.state === "queued" && last.lifecycleState === "queued") || last.lifecycleState === "succeeded") {
       return {
         ok: false,
         error: {
@@ -1782,9 +1880,12 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
           message:
             last.lifecycleState === "succeeded"
               ? "任务已成功归档，禁止重查远端覆盖已完成记录。"
-              : "任务仍在运行中，请等待结束后再核查远端状态。",
+              : "任务仍在排队或运行中，请等待结束后再核查远端状态。",
         },
       };
+    }
+    if (recheckingTaskIds.has(taskId)) {
+      return { ok: false, error: { code: "recheck-in-flight", message: "该任务正在核查远端状态中，请勿重复操作。" } };
     }
     const idempotencyKey = last.idempotencyKey ?? last.generation.idempotencyKey;
     const persistedPlatform =
@@ -1804,11 +1905,13 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     }
     const lookupContext = resolveTaskLookupContext(last);
 
+    recheckingTaskIds.add(taskId);
     return new Promise<StructuredToolResult<TaskView>>((resolve) => {
       let settled = false;
       const finish = (outcome: StructuredToolResult<TaskView>): void => {
         if (settled) return;
         settled = true;
+        recheckingTaskIds.delete(taskId);
         resolve(outcome);
       };
       scheduler.submit(
@@ -1892,6 +1995,21 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
                 } else {
                   await noteStreakFailure(last.generation!.item, "local-save-failed", dlResult.error.message, taskId);
                 }
+              } else {
+                await appendLine(taskId, {
+                  state: "finished",
+                  lifecycleState: "failed",
+                  failureClass: "remote-unknown",
+                  progressHint: "平台返回任务已完成，但缺少可下载直链，请稍后再次重查或联系平台确认。",
+                  result: {
+                    ok: false,
+                    error: {
+                      code: "remote-missing-url",
+                      message: "平台返回任务已完成，但缺少可下载直链。",
+                      failureClass: "remote-unknown",
+                    },
+                  },
+                });
               }
               finish({ ok: true, data: viewOf(index.get(taskId)!) });
               return;
@@ -2093,8 +2211,25 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
       if (entry.last.type !== "generation") continue;
       if (entry.last.state !== "queued" || entry.last.platformReceipt !== undefined) continue;
       if (entry.last.lifecycleState === "paused-stale") continue;
-      scheduler.requestCancel(entry.last.id);
-      await appendLine(entry.last.id, {
+      const tid = entry.last.id;
+      suppressDropIds.add(tid);
+      let outcome: ReturnType<typeof scheduler.requestCancel>;
+      try {
+        outcome = scheduler.requestCancel(tid);
+      } finally {
+        suppressDropIds.delete(tid);
+      }
+      if (outcome === "running") {
+        pauseIntents.set(tid, {
+          lifecycleState: "paused-stale",
+          pauseReason: "upstream-changed",
+          hint: reason,
+        });
+        pausedCount += 1;
+        continue;
+      }
+      if (index.get(tid)?.last.state === "finished") continue;
+      await appendLine(tid, {
         state: "queued",
         lifecycleState: "paused-stale",
         pauseReason: "upstream-changed",
@@ -2511,6 +2646,21 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     cancelTask: async (id) => manager.cancelTask(id),
     prepareGenerationBatch,
     prepareAiPreviewSnapshot,
+    validateBatchSnapshot(snapshot) {
+      const supplied = structuredClone(snapshot);
+      const record = facts.batches.get(supplied?.id);
+      if (
+        record === undefined
+        || record.authorization !== undefined
+        || authorizing.has(supplied.id)
+        || snapshotFingerprint(supplied) !== supplied.fingerprint
+        || record.snapshot.fingerprint !== supplied.fingerprint
+        || JSON.stringify(record.snapshot) !== JSON.stringify(supplied)
+      ) {
+        return { ok: false, error: { code: "generation-authorization-stale", message: "授权清单已变化、未准备或已使用，必须重新预览并授权。" } };
+      }
+      return { ok: true, data: record.snapshot };
+    },
     authorizeGenerationBatch,
     redownloadTask,
     recheckRemoteTask,
@@ -2557,31 +2707,36 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
       const entry: IndexEntry = { firstAt: now, last: line };
       index.set(id, entry);
 
-      scheduler.submit(id, "serial-local", async (signal) => {
-        const current = index.get(id);
-        if (current === undefined || current.last.state === "finished") return;
-        try {
-          if (signal.aborted) throw new TaskCancelledError();
-          await appendLine(id, { state: "running", progressHint: "开始执行。" });
-          const result = await runHealthCheckImpl({
-            projectRoot,
-            signal,
-            onStageUpdate: (stages: TaskStage[], progressHint: string) =>
-              appendLine(id, { state: "running", stages: stages.map((stage) => ({ ...stage })), progressHint }),
-          });
-          await appendLine(id, { state: "finished", result });
-        } catch (error: unknown) {
-          if (error instanceof TaskCancelledError || signal.aborted) {
-            await finalizeCancelled(id, false);
-          } else {
-            const message = error instanceof Error ? error.message : String(error);
-            await appendLine(id, {
-              state: "finished",
-              result: { ok: false, error: { code: "health-check-failed", message: `体检执行失败：${message}` } },
+      scheduler.submit(
+        id,
+        "serial-local",
+        async (signal) => {
+          const current = index.get(id);
+          if (current === undefined || current.last.state === "finished") return;
+          try {
+            if (signal.aborted) throw new TaskCancelledError();
+            await appendLine(id, { state: "running", progressHint: "开始执行。" });
+            const result = await runHealthCheckImpl({
+              projectRoot,
+              signal,
+              onStageUpdate: (stages: TaskStage[], progressHint: string) =>
+                appendLine(id, { state: "running", stages: stages.map((stage) => ({ ...stage })), progressHint }),
             });
+            await appendLine(id, { state: "finished", result });
+          } catch (error: unknown) {
+            if (error instanceof TaskCancelledError || signal.aborted) {
+              await finalizeCancelled(id, false);
+            } else {
+              const message = error instanceof Error ? error.message : String(error);
+              await appendLine(id, {
+                state: "finished",
+                result: { ok: false, error: { code: "health-check-failed", message: `体检执行失败：${message}` } },
+              });
+            }
           }
-        }
-      });
+        },
+        { onDrop: () => handleSchedulerDrop(id) },
+      );
 
       return { ok: true, data: viewOf(entry) };
     },
@@ -2678,33 +2833,38 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
       const entry: IndexEntry = { firstAt: now, last: line };
       index.set(id, entry);
 
-      scheduler.submit(id, "serial-local", async (signal) => {
-        const current = index.get(id);
-        if (current === undefined || current.last.state === "finished") return;
-        try {
-          if (signal.aborted) throw new TaskCancelledError();
-          await appendLine(id, { state: "running", progressHint: "开始执行。" });
-          const result = await runExport({
-            projectRoot,
-            input: request,
-            signal,
-            draftGenerator: exportDraftGenerator,
-            onStageUpdate: (stages: TaskStage[], progressHint: string) =>
-              appendLine(id, { state: "running", stages: stages.map((stage) => ({ ...stage })), progressHint }),
-          });
-          await appendLine(id, { state: "finished", result });
-        } catch (error: unknown) {
-          if (error instanceof TaskCancelledError || signal.aborted) {
-            await finalizeCancelled(id, false);
-          } else {
-            const message = error instanceof Error ? error.message : String(error);
-            await appendLine(id, {
-              state: "finished",
-              result: { ok: false, error: { code: "export-failed", message: `导出执行失败：${message}` } },
+      scheduler.submit(
+        id,
+        "serial-local",
+        async (signal) => {
+          const current = index.get(id);
+          if (current === undefined || current.last.state === "finished") return;
+          try {
+            if (signal.aborted) throw new TaskCancelledError();
+            await appendLine(id, { state: "running", progressHint: "开始执行。" });
+            const result = await runExport({
+              projectRoot,
+              input: request,
+              signal,
+              draftGenerator: exportDraftGenerator,
+              onStageUpdate: (stages: TaskStage[], progressHint: string) =>
+                appendLine(id, { state: "running", stages: stages.map((stage) => ({ ...stage })), progressHint }),
             });
+            await appendLine(id, { state: "finished", result });
+          } catch (error: unknown) {
+            if (error instanceof TaskCancelledError || signal.aborted) {
+              await finalizeCancelled(id, false);
+            } else {
+              const message = error instanceof Error ? error.message : String(error);
+              await appendLine(id, {
+                state: "finished",
+                result: { ok: false, error: { code: "export-failed", message: `导出执行失败：${message}` } },
+              });
+            }
           }
-        }
-      });
+        },
+        { onDrop: () => handleSchedulerDrop(id) },
+      );
 
       return { ok: true, data: viewOf(entry) };
     },
@@ -2795,7 +2955,13 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
       if (index.get(id)?.last.state === "finished") {
         return { ok: false, error: { code: "not-cancellable", message: "任务已完结，无法取消。" } };
       }
-      const outcome = scheduler.requestCancel(id);
+      suppressDropIds.add(id);
+      let outcome: ReturnType<typeof scheduler.requestCancel>;
+      try {
+        outcome = scheduler.requestCancel(id);
+      } finally {
+        suppressDropIds.delete(id);
+      }
       if (outcome === "queued") {
         await finalizeCancelled(id, true);
         return { ok: true, data: viewOf(entry) };
@@ -2826,8 +2992,11 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
       }
     },
 
-    whenSettled(): Promise<void> {
-      return scheduler.whenSettled();
+    async whenSettled(): Promise<void> {
+      await scheduler.whenSettled();
+      while (pendingDropPromises.size > 0) {
+        await Promise.allSettled([...pendingDropPromises]);
+      }
     },
 
     getPlatformStatus,

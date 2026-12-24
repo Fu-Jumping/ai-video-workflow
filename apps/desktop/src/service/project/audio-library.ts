@@ -177,7 +177,7 @@ async function buildAudioAssetItem(
     options.probe ??
     (await probeAudioFile(fileAbsPath, {
       ffmpegPath: options.ffmpegPath,
-      allowFfmpegFallback: options.ffmpegPath !== undefined && options.ffmpegPath !== null,
+      allowFfmpegFallback: options.ffmpegPath !== null,
     }));
   if (!probe.valid || probe.format === null) return null;
 
@@ -198,13 +198,31 @@ async function buildAudioAssetItem(
   };
 }
 
+async function resolveCanonicalProjectRoot(projectRoot: string): Promise<string | null> {
+  const trimmed = projectRoot.trim();
+  if (!trimmed || CONTROL_CHAR_PATTERN.test(trimmed) || DEVICE_PATH_PREFIX_PATTERN.test(trimmed)) {
+    return null;
+  }
+  try {
+    const resolved = await realpath(path.resolve(trimmed));
+    const info = await stat(resolved);
+    return info.isDirectory() ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 只读列举项目内 assets/library/audio/ 中的全部合法音频素材（零写盘纪律）。 */
 export async function listProjectAudioAssets(
   projectRoot: string,
   options: { ffmpegPath?: string | null } = {},
 ): Promise<AudioLibraryResult<{ assets: ProjectAudioAssetItem[] }>> {
-  const audioAbsDir = path.join(projectRoot, ASSET_LIBRARY_AUDIO_DIR);
-  const dirCheck = await verifyNoSymlinkInsideRoot(projectRoot, audioAbsDir, { allowMissing: true, expect: "dir" });
+  const canonicalRoot = await resolveCanonicalProjectRoot(projectRoot);
+  if (canonicalRoot === null) {
+    return fail("audio-path-unsafe", "项目根目录无效或不可访问，已拒绝读取音频素材。");
+  }
+  const audioAbsDir = path.join(canonicalRoot, ASSET_LIBRARY_AUDIO_DIR);
+  const dirCheck = await verifyNoSymlinkInsideRoot(canonicalRoot, audioAbsDir, { allowMissing: true, expect: "dir" });
   if (!dirCheck.ok) {
     return fail("audio-path-unsafe", "项目音频素材目录（assets/library/audio）包含符号链接或已越界，已拒绝读取。");
   }
@@ -224,8 +242,8 @@ export async function listProjectAudioAssets(
     if (entry.startsWith(".")) continue;
     const relPath = `${ASSET_LIBRARY_AUDIO_DIR}/${entry}`;
     if (!isSafeAudioLibraryRelativePath(relPath)) continue;
-    const fileAbs = path.join(dirCheck.realPath, entry);
-    const fileCheck = await verifyNoSymlinkInsideRoot(projectRoot, fileAbs, { expect: "file" });
+    const fileAbs = path.join(audioAbsDir, entry);
+    const fileCheck = await verifyNoSymlinkInsideRoot(canonicalRoot, fileAbs, { expect: "file" });
     if (!fileCheck.ok || fileCheck.realPath === undefined) continue;
     const item = await buildAudioAssetItem(fileCheck.realPath, entry, { ffmpegPath: options.ffmpegPath });
     if (item !== null) assets.push(item);
@@ -245,6 +263,10 @@ export async function importProjectAudioAsset(
       "write-mode-readonly",
       "当前处于只读保护模式，已禁止导入音频素材；请切换写入模式后再试。",
     );
+  }
+  const canonicalRoot = await resolveCanonicalProjectRoot(projectRoot);
+  if (canonicalRoot === null) {
+    return fail("audio-path-unsafe", "项目根目录无效或不可访问，已拒绝导入音频素材。");
   }
 
   let rawBytes: Buffer;
@@ -310,15 +332,19 @@ export async function importProjectAudioAsset(
     }
 
     try {
-      const isLexInside = isStrictlyInsideDir(projectRoot, resolvedSource);
-      const realRoot = await realpath(projectRoot).catch(() => null);
+      const resolvedLexRoot = path.resolve(projectRoot);
+      const isLexInside = isStrictlyInsideDir(resolvedLexRoot, resolvedSource);
+      const isCanonicalInside = isStrictlyInsideDir(canonicalRoot, resolvedSource);
       const realSource = await realpath(resolvedSource).catch(() => null);
-      const isRealInside = realRoot !== null && realSource !== null && isStrictlyInsideDir(realRoot, realSource);
-      if (!isLexInside && isRealInside) {
+      const isRealInside = realSource !== null && isStrictlyInsideDir(canonicalRoot, realSource);
+      if (!isLexInside && !isCanonicalInside && isRealInside) {
         return fail("audio-source-unreadable", "待导入音频经外部符号链接指向项目内部，已拒绝。");
       }
-      if (isLexInside) {
-        const verified = await verifyNoSymlinkInsideRoot(projectRoot, resolvedSource, { expect: "file" });
+      if (isLexInside || isCanonicalInside) {
+        const mappedSource = isCanonicalInside
+          ? resolvedSource
+          : path.join(canonicalRoot, path.relative(resolvedLexRoot, resolvedSource));
+        const verified = await verifyNoSymlinkInsideRoot(canonicalRoot, mappedSource, { expect: "file" });
         if (!verified.ok) {
           return fail("audio-source-unreadable", "待导入音频路径包含不安全符号链接或已越界。");
         }
@@ -360,9 +386,9 @@ export async function importProjectAudioAsset(
 
   const sha256 = createHash("sha256").update(rawBytes).digest("hex");
 
-  return withProjectWriteLock(projectRoot, async () => {
-    const audioAbsDir = path.join(projectRoot, ASSET_LIBRARY_AUDIO_DIR);
-    const dirCheck = await verifyNoSymlinkInsideRoot(projectRoot, audioAbsDir, { allowMissing: true, expect: "dir" });
+  return withProjectWriteLock(canonicalRoot, async () => {
+    const audioAbsDir = path.join(canonicalRoot, ASSET_LIBRARY_AUDIO_DIR);
+    const dirCheck = await verifyNoSymlinkInsideRoot(canonicalRoot, audioAbsDir, { allowMissing: true, expect: "dir" });
     if (!dirCheck.ok) {
       return fail("audio-path-unsafe", "音频素材目录（assets/library/audio）包含符号链接或越界，已拒绝写入。");
     }
@@ -374,8 +400,8 @@ export async function importProjectAudioAsset(
         if (existingName.startsWith(".")) continue;
         const candidateRel = `${ASSET_LIBRARY_AUDIO_DIR}/${existingName}`;
         if (!isSafeAudioLibraryRelativePath(candidateRel)) continue;
-        const candidateAbs = path.join(dirCheck.realPath, existingName);
-        const fileCheck = await verifyNoSymlinkInsideRoot(projectRoot, candidateAbs, { expect: "file" });
+        const candidateAbs = path.join(audioAbsDir, existingName);
+        const fileCheck = await verifyNoSymlinkInsideRoot(canonicalRoot, candidateAbs, { expect: "file" });
         if (!fileCheck.ok || fileCheck.realPath === undefined) continue;
         const existingStat = await stat(fileCheck.realPath).catch(() => null);
         if (!existingStat || existingStat.size !== rawBytes.length) continue;
@@ -402,7 +428,7 @@ export async function importProjectAudioAsset(
     }
 
     await mkdir(audioAbsDir, { recursive: true });
-    const postDirCheck = await verifyNoSymlinkInsideRoot(projectRoot, audioAbsDir, { expect: "dir" });
+    const postDirCheck = await verifyNoSymlinkInsideRoot(canonicalRoot, audioAbsDir, { expect: "dir" });
     if (!postDirCheck.ok || postDirCheck.realPath === undefined) {
       return fail("audio-path-unsafe", "音频素材目录校验失败，已拒绝写入。");
     }
@@ -412,7 +438,7 @@ export async function importProjectAudioAsset(
     let targetFileName = `${stem}_${shortHash}${ext}`;
     let collisionSuffix = 2;
     while (true) {
-      const candidatePath = path.join(postDirCheck.realPath, targetFileName);
+      const candidatePath = path.join(audioAbsDir, targetFileName);
       const existsInfo = await lstat(candidatePath).catch(() => null);
       if (existsInfo === null) break;
       targetFileName = `${stem}_${shortHash}_${collisionSuffix}${ext}`;
@@ -424,13 +450,13 @@ export async function importProjectAudioAsset(
       return fail("audio-path-unsafe", "生成的目标音频路径不符合安全规范，已拒绝写入。");
     }
 
-    const targetAbs = path.join(postDirCheck.realPath, targetFileName);
-    const targetCheck = await verifyNoSymlinkInsideRoot(projectRoot, targetAbs, { allowMissing: true, expect: "file" });
+    const targetAbs = path.join(audioAbsDir, targetFileName);
+    const targetCheck = await verifyNoSymlinkInsideRoot(canonicalRoot, targetAbs, { allowMissing: true, expect: "file" });
     if (!targetCheck.ok) {
       return fail("audio-path-unsafe", "目标音频路径存在符号链接或越界，已拒绝写入。");
     }
 
-    await atomicWriteFile(targetAbs, rawBytes, { allowedRoot: projectRoot });
+    await atomicWriteFile(targetAbs, rawBytes, { allowedRoot: canonicalRoot });
 
     const finalProbe =
       bufferProbe.durationSeconds !== null
@@ -484,9 +510,14 @@ export async function deleteProjectAudioAssetToTrash(
     );
   }
 
-  return withProjectWriteLock(projectRoot, async () => {
-    const audioAbsDir = path.join(projectRoot, ASSET_LIBRARY_AUDIO_DIR);
-    const dirCheck = await verifyNoSymlinkInsideRoot(projectRoot, audioAbsDir, { expect: "dir" });
+  const canonicalRoot = await resolveCanonicalProjectRoot(projectRoot);
+  if (canonicalRoot === null) {
+    return fail("audio-path-unsafe", "项目根目录无效或不可访问，已拒绝删除音频素材。");
+  }
+
+  return withProjectWriteLock(canonicalRoot, async () => {
+    const audioAbsDir = path.join(canonicalRoot, ASSET_LIBRARY_AUDIO_DIR);
+    const dirCheck = await verifyNoSymlinkInsideRoot(canonicalRoot, audioAbsDir, { expect: "dir" });
     if (!dirCheck.ok || dirCheck.realPath === undefined) {
       if (!dirCheck.ok && dirCheck.reason === "missing") {
         return fail("audio-not-found", `找不到指定的音频素材：${relativePath}`);
@@ -494,10 +525,10 @@ export async function deleteProjectAudioAssetToTrash(
       return fail("audio-path-unsafe", "音频素材目录包含符号链接或越界，已拒绝删除。");
     }
 
-    const candidateAbs = path.resolve(projectRoot, relativePath);
-    const fileCheck = await verifyNoSymlinkInsideRoot(projectRoot, candidateAbs, { expect: "file" });
+    const candidateAbs = path.resolve(canonicalRoot, relativePath);
+    const fileCheck = await verifyNoSymlinkInsideRoot(canonicalRoot, candidateAbs, { expect: "file" });
     if (!fileCheck.ok || fileCheck.realPath === undefined) {
-      if (!fileCheck.ok && fileCheck.reason === "missing") {
+      if (!fileCheck.ok && dirCheck.realPath !== undefined && fileCheck.reason === "missing") {
         return fail("audio-not-found", `找不到指定的音频素材：${relativePath}`);
       }
       return fail("audio-path-unsafe", "待删除音频文件包含符号链接或越界，已拒绝删除。");
@@ -508,7 +539,7 @@ export async function deleteProjectAudioAssetToTrash(
     }
 
     try {
-      const trashed = await moveFileToSafeTrash(projectRoot, fileCheck.realPath, options.trashItem);
+      const trashed = await moveFileToSafeTrash(canonicalRoot, fileCheck.realPath, options.trashItem);
       return {
         ok: true,
         data: {

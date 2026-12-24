@@ -73,11 +73,13 @@ import {
   describeMediaFile,
   mediaIdentityCanonicalKey,
   mediaOutputDirectory,
+  parseMediaIdentityKey,
   resolveSafeProjectRelativePath,
   videoPurpose,
   type MediaCandidateRecord,
   type MediaRecord,
 } from "cranefilm/lib/media-records";
+import { primaryMediaCandidate } from "cranefilm/lib/media-human-state";
 import type { KeyframeMode, ProjectConfig, WorkflowProfile } from "cranefilm/lib/types";
 
 import { resolveAvwSafePath, SNAPSHOTS_DIR_NAME } from "../persist/avw-paths.js";
@@ -109,6 +111,11 @@ import {
 import { DEFAULT_VIDEO_MODEL, videoDurationCapability } from "./model-duration.js";
 import { buildFilteredRecheckMap, type RecheckReason } from "./recheck.js";
 import { candidateFileInfo, mediaAssetViewOf, type MediaAssetView } from "./read-model.js";
+import {
+  candidateNeedsStructureRecheck,
+  pendingStructureRechecks,
+  type StructurePendingMap,
+} from "./structure-recheck.js";
 export type {
   MediaAssetView,
   PromptOverrideMode,
@@ -969,6 +976,23 @@ function collectSeedReferencesAndUnlinked(
   return { slots, unlinkedRefs };
 }
 
+function sameReferenceOrder(
+  a: readonly PromptReferenceSlot[],
+  b: readonly PromptReferenceSlot[],
+): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((slot, idx) => {
+    const other = b[idx]!;
+    return (
+      slot.path === other.path
+      && slot.sha256 === other.sha256
+      && slot.intent === other.intent
+      && slot.strength === other.strength
+      && slot.characterSubtype === other.characterSubtype
+    );
+  });
+}
+
 function filterVerifiedSlotsSync(
   slots: readonly PromptReferenceSlot[] | undefined,
   verifiedFileHashes: ReadonlyMap<string, string>,
@@ -1376,6 +1400,7 @@ function collectCandidateViews(
   review: MediaReviewRead,
   record: MediaRecord | undefined,
   verifiedCandidates?: VerifiedCandidateDiskMap,
+  structurePending?: StructurePendingMap,
 ): PromptCandidateAssetView[] {
   if (record === undefined) return [];
   const dir = toPosix(mediaOutputDirectory(record.identity));
@@ -1385,7 +1410,10 @@ function collectCandidateViews(
     .map((candidate) => {
       const diskState = verifiedCandidates?.get(candidate);
       const currentSha256 = diskState?.currentSha256;
-      const view = mediaAssetViewOf(record, candidate, currentSha256, review, false);
+      const needsStructure = structurePending
+        ? candidateNeedsStructureRecheck(structurePending, record, candidate)
+        : false;
+      const view = mediaAssetViewOf(record, candidate, currentSha256, review, needsStructure);
       const relativePath =
         diskState?.relativePath ??
         (candidate.relativePath?.trim() ? toPosix(candidate.relativePath.trim()) : `${dir}/${candidate.fileName}`);
@@ -1868,6 +1896,7 @@ async function loadWorkspaceContext(
   libraryItems: ReferenceViewItem[];
   verifiedFileHashes: Map<string, string>;
   verifiedCandidates: VerifiedCandidateDiskMap;
+  structurePending: StructurePendingMap;
   recheckByShot: Map<string, RecheckReason[]>;
 }> {
   const [tree, cfgRes, index, review, overrides, libraryMod, filteredRecheck] = await Promise.all([
@@ -1879,6 +1908,7 @@ async function loadWorkspaceContext(
     listReferences(projectRoot),
     buildFilteredRecheckMap(projectRoot, { scope: recheckScope }),
   ]);
+  const structurePending = await pendingStructureRechecks(projectRoot, index).catch((): StructurePendingMap => new Map());
 
   const candidatePaths = new Set<string>();
   for (const item of libraryMod.items) {
@@ -1946,6 +1976,7 @@ async function loadWorkspaceContext(
     libraryItems: libraryMod.items,
     verifiedFileHashes,
     verifiedCandidates,
+    structurePending,
     recheckByShot,
   };
 }
@@ -1994,6 +2025,7 @@ function buildStep4KeyframeViewSync(input: {
   libraryItems: readonly ReferenceViewItem[];
   verifiedFileHashes: ReadonlyMap<string, string>;
   verifiedCandidates?: VerifiedCandidateDiskMap;
+  structurePending?: StructurePendingMap;
   recheckReasons?: RecheckReason[];
   overrideDraft?: z.infer<typeof step4PreviewInputSchema>;
 }): Step4KeyframeView {
@@ -2141,7 +2173,14 @@ function buildStep4KeyframeViewSync(input: {
     warnings.push(modelValidation.reason);
   }
   const recordKey = mediaIdentityCanonicalKey({ category: "keyframe", objectId: input.shot.shotId, purpose: input.kfSeed.id });
-  const candidates = collectCandidateViews(input.projectRoot, input.index, input.review, input.index.canonicalRecords.get(recordKey), input.verifiedCandidates);
+  const candidates = collectCandidateViews(
+    input.projectRoot,
+    input.index,
+    input.review,
+    input.index.canonicalRecords.get(recordKey),
+    input.verifiedCandidates,
+    input.structurePending,
+  );
   const segDoc = input.shot.storyboards.find((s) => s.document.storyboardNumber === input.kfSeed.segmentNumber)?.document
     ?? input.shot.storyboards[0]?.document;
   const shotSize = segDoc?.segmentFields.shotSize?.trim() || undefined;
@@ -2208,7 +2247,7 @@ function buildStep4KeyframeViewSync(input: {
 }
 
 export async function readStep4Workspace(projectRoot: string): Promise<Step4WorkspaceView> {
-  const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+  const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, structurePending, recheckByShot } = await loadWorkspaceContext(
     projectRoot,
     [],
     "step4",
@@ -2244,6 +2283,7 @@ export async function readStep4Workspace(projectRoot: string): Promise<Step4Work
           libraryItems,
           verifiedFileHashes,
           verifiedCandidates,
+          structurePending,
           recheckReasons: shotRechecks,
         }),
       );
@@ -2294,7 +2334,7 @@ export async function previewStep4Prompt(
   projectRoot: string,
   input: z.infer<typeof step4PreviewInputSchema>,
 ): Promise<Step4KeyframeView> {
-  const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+  const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, structurePending, recheckByShot } = await loadWorkspaceContext(
     projectRoot,
     input.referenceOrder,
     "step4",
@@ -2324,6 +2364,7 @@ export async function previewStep4Prompt(
     libraryItems,
     verifiedFileHashes,
     verifiedCandidates,
+    structurePending,
     recheckReasons: recheckByShot.get(shot.shotId) ?? [],
     overrideDraft: input,
   });
@@ -2334,7 +2375,7 @@ export async function saveStep4Prompt(
   input: z.infer<typeof step4SaveInputSchema>,
 ): Promise<{ keyframe: Step4KeyframeView; snapshotRelPath: string; summaryWarnings?: string[] }> {
   return withProjectWriteLock(projectRoot, async () => {
-    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, structurePending, recheckByShot } = await loadWorkspaceContext(
       projectRoot,
       input.referenceOrder,
       "step4",
@@ -2367,16 +2408,35 @@ export async function saveStep4Prompt(
       libraryItems,
       verifiedFileHashes,
       verifiedCandidates,
+      structurePending,
       recheckReasons: recheckByShot.get(shot.shotId) ?? [],
       overrideDraft: input,
     });
+
+    const step4Cfg = readExtendedConfigDefaults(config);
+    const step4RatioStr =
+      typeof previewed.params.ratio === "string" && previewed.params.ratio !== "auto"
+        ? previewed.params.ratio
+        : typeof previewed.params.ratio_auto === "string" && previewed.params.ratio_auto !== "auto"
+          ? previewed.params.ratio_auto
+          : step4Cfg.aspectRatio;
+    const step4StylizeNum = typeof previewed.params.stylize === "number" ? previewed.params.stylize : 200;
+    const structuredAutoStep4 = assembleStep4PromptParts({
+      platform: previewed.platform,
+      slots: previewed.referenceOrder,
+      visualBody: seed.copyablePrompt || seed.prompt,
+      avoidTerms: previewed.avoidTerms,
+      avoidTermsEn: previewed.avoidTermsEn,
+      aspectRatio: step4RatioStr,
+      stylize: step4StylizeNum,
+    }).assembledPrompt;
 
     const finalCopyable = (input.assembledPrompt ?? previewed.assembledPrompt).trim();
     const isManual =
       input.manualEdit === true ||
       previewed.syncState === "manual-locked" ||
       previewed.syncState === "manual-upstream-changed" ||
-      normalizePromptText(finalCopyable) !== normalizePromptText(previewed.upstreamText);
+      normalizePromptText(finalCopyable) !== normalizePromptText(structuredAutoStep4);
 
     // 处于冲突态或既定锁定态的普通保存绝不悄悄刷新 storedBaseSha256；auto 态基于最新上游首次手改时记录最新 upstreamBaseSha256
     const alreadyManual =
@@ -2409,6 +2469,11 @@ export async function saveStep4Prompt(
       isManual && candidateVisualBody !== undefined && candidateVisualBody !== defaultVisualBody
         ? candidateVisualBody
         : undefined;
+    const seededStep4 = collectSeedReferencesAndUnlinked(shot, libraryItems, verifiedFileHashes, step4Cfg.styleMode);
+    const persistedStep4RefOrder =
+      input.referenceOrder !== undefined
+        ? (sameReferenceOrder(previewed.referenceOrder, seededStep4.slots) ? undefined : previewed.referenceOrder)
+        : kfOverride?.referenceOrder;
     const nowIso = new Date().toISOString();
     const existingList = (shotOverride.keyframes ?? []).filter((item) => item.id !== seed.id);
     const nextKfOverride: Step4KeyframeOverride = {
@@ -2429,7 +2494,7 @@ export async function saveStep4Prompt(
         : {}),
       ...(persistedLeadText !== undefined ? { leadText: persistedLeadText } : {}),
       ...(persistedVisualBody !== undefined ? { visualBody: persistedVisualBody } : {}),
-      referenceOrder: previewed.referenceOrder,
+      ...(persistedStep4RefOrder !== undefined ? { referenceOrder: persistedStep4RefOrder } : {}),
       syncMode: isManual ? "manual-locked" : "auto",
       storedBaseSha256: preservedBaseSha,
       ...(isManual
@@ -2468,6 +2533,7 @@ export async function saveStep4Prompt(
       libraryItems,
       verifiedFileHashes,
       verifiedCandidates,
+      structurePending,
       recheckReasons: recheckByShot.get(shot.shotId) ?? [],
     });
     return {
@@ -2748,6 +2814,7 @@ function computeStep4KeyframeGateForShot(
   index: MaterialIndex,
   review: MediaReviewRead,
   verifiedCandidates?: VerifiedCandidateDiskMap,
+  structurePending?: StructurePendingMap,
 ): Step5KeyframeGateSummary {
   const ids = keyframesCountIds !== undefined ? keyframesCountIds : shotKeyframeIds(shot);
   if (ids.length === 0) {
@@ -2757,13 +2824,16 @@ function computeStep4KeyframeGateForShot(
   for (const id of ids) {
     const key = mediaIdentityCanonicalKey({ category: "keyframe", objectId: shot.shotId, purpose: id });
     const record = index.canonicalRecords.get(key);
-    const selected = record?.candidates.find((c) => c.selected) ?? record?.candidates[0];
+    const selected = record ? primaryMediaCandidate(record) : undefined;
     if (!record || !selected) {
       unreviewed.push(id);
       continue;
     }
     const diskSha256 = verifiedCandidates?.get(selected)?.currentSha256;
-    const view = mediaAssetViewOf(record, selected, diskSha256, review, false);
+    const needsStructure = structurePending
+      ? candidateNeedsStructureRecheck(structurePending, record, selected)
+      : false;
+    const view = mediaAssetViewOf(record, selected, diskSha256, review, needsStructure);
     if (view.humanState !== "accepted") {
       unreviewed.push(id);
     }
@@ -2792,6 +2862,7 @@ function buildStep5ShotViewSync(input: {
   libraryItems: readonly ReferenceViewItem[];
   verifiedFileHashes: ReadonlyMap<string, string>;
   verifiedCandidates?: VerifiedCandidateDiskMap;
+  structurePending?: StructurePendingMap;
   recheckReasons?: RecheckReason[];
   overrideDraft?: z.infer<typeof step5PreviewInputSchema>;
 }): Step5ShotWorkspaceView {
@@ -3056,10 +3127,18 @@ function buildStep5ShotViewSync(input: {
     input.index,
     input.review,
     input.verifiedCandidates,
+    input.structurePending,
   );
 
   const videoKey = mediaIdentityCanonicalKey({ category: "video", objectId: input.shot.shotId, purpose: videoPurpose });
-  const candidates = collectCandidateViews(input.projectRoot, input.index, input.review, input.index.canonicalRecords.get(videoKey), input.verifiedCandidates);
+  const candidates = collectCandidateViews(
+    input.projectRoot,
+    input.index,
+    input.review,
+    input.index.canonicalRecords.get(videoKey),
+    input.verifiedCandidates,
+    input.structurePending,
+  );
   const modelDisplay = formatVideoModelPlatformDisplay(input.config, videoModel?.name ?? modelKey);
   const step5CardAndNeg = buildStep5CardAndNegatives({
     shot: input.shot,
@@ -3130,7 +3209,7 @@ function buildStep5ShotViewSync(input: {
 }
 
 export async function readStep5Workspace(projectRoot: string): Promise<Step5WorkspaceView> {
-  const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+  const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, structurePending, recheckByShot } = await loadWorkspaceContext(
     projectRoot,
     [],
     "step5",
@@ -3161,6 +3240,7 @@ export async function readStep5Workspace(projectRoot: string): Promise<Step5Work
       libraryItems,
       verifiedFileHashes,
       verifiedCandidates,
+      structurePending,
       recheckReasons: recheckByShot.get(shot.shotId) ?? [],
     });
     const sceneName = sceneNames.get(shot.sceneId);
@@ -3206,7 +3286,7 @@ export async function previewStep5Prompt(
   projectRoot: string,
   input: z.infer<typeof step5PreviewInputSchema>,
 ): Promise<Step5ShotWorkspaceView> {
-  const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+  const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, structurePending, recheckByShot } = await loadWorkspaceContext(
     projectRoot,
     input.referenceOrder,
     "step5",
@@ -3227,6 +3307,7 @@ export async function previewStep5Prompt(
     libraryItems,
     verifiedFileHashes,
     verifiedCandidates,
+    structurePending,
     recheckReasons: recheckByShot.get(shot.shotId) ?? [],
     overrideDraft: input,
   });
@@ -3237,7 +3318,7 @@ export async function saveStep5Prompt(
   input: z.infer<typeof step5SaveInputSchema>,
 ): Promise<{ shot: Step5ShotWorkspaceView; snapshotRelPath: string; summaryWarnings?: string[] }> {
   return withProjectWriteLock(projectRoot, async () => {
-    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, structurePending, recheckByShot } = await loadWorkspaceContext(
       projectRoot,
       input.referenceOrder,
       "step5",
@@ -3261,16 +3342,42 @@ export async function saveStep5Prompt(
       libraryItems,
       verifiedFileHashes,
       verifiedCandidates,
+      structurePending,
       recheckReasons: recheckByShot.get(shot.shotId) ?? [],
       overrideDraft: input,
     });
+
+    const orderedStoryboardsForAuto = [...shot.storyboards].sort(
+      (a, b) => a.document.storyboardNumber - b.document.storyboardNumber,
+    );
+    const structuredAutoStep5 = assembleStep5PromptParts({
+      modeType: previewed.modeType,
+      refs: previewed.referenceOrder,
+      upstreamBefore: stripEntityRefSyntax(shot.document.promptBefore ?? ""),
+      overviewTask: stripEntityRefSyntax(shot.document.introduction ?? ""),
+      segmentLines: shot.assembly.segments.map((seg) => {
+        const sb = orderedStoryboardsForAuto.find((s) => s.document.storyboardId === seg.storyboardId);
+        return {
+          storyboardId: seg.storyboardId,
+          number: seg.number,
+          durationSeconds: sb?.document.segmentFields.durationSeconds ?? null,
+          rawText: seg.text,
+        };
+      }),
+      ...(previewed.proportionalDurations.length === shot.assembly.segments.length
+        ? { allocatedDurations: previewed.proportionalDurations }
+        : {}),
+      includeSegmentDuration: previewed.includeSegmentDuration,
+      styleLimit: previewed.styleLimit,
+      soundConstraints: previewed.soundConstraints,
+    }).assembledPrompt;
 
     const finalCopyable = stripAccidentalImageFlags(input.assembledPrompt ?? previewed.assembledPrompt).cleaned;
     const isManual =
       input.manualEdit === true ||
       previewed.syncState === "manual-locked" ||
       previewed.syncState === "manual-upstream-changed" ||
-      normalizePromptText(finalCopyable) !== normalizePromptText(previewed.upstreamText);
+      normalizePromptText(finalCopyable) !== normalizePromptText(structuredAutoStep5);
 
     // 处于冲突态或既定锁定态的普通保存绝不悄悄刷新 storedBaseSha256；auto 态基于最新上游首次手改时记录最新 upstreamBaseSha256
     const alreadyManual =
@@ -3339,6 +3446,13 @@ export async function saveStep5Prompt(
         ? candidateTailStyle
         : undefined;
 
+    const step5Cfg = readExtendedConfigDefaults(config);
+    const seededStep5 = collectSeedReferencesAndUnlinked(shot, libraryItems, verifiedFileHashes, step5Cfg.styleMode);
+    const persistedStep5RefOrder =
+      input.referenceOrder !== undefined
+        ? (sameReferenceOrder(previewed.referenceOrder, seededStep5.slots) ? undefined : previewed.referenceOrder)
+        : shotOverride.video?.referenceOrder;
+
     const nowIso = new Date().toISOString();
     const nextVideoOverride: Step5VideoOverride = {
       ...(previewed.isOverridden
@@ -3356,7 +3470,7 @@ export async function saveStep5Prompt(
       ...(persistedOverviewTask !== undefined ? { overviewTask: persistedOverviewTask } : {}),
       ...(persistedSegmentLines !== undefined ? { segmentLines: persistedSegmentLines } : {}),
       ...(persistedTailStyle !== undefined ? { tailStyle: persistedTailStyle } : {}),
-      referenceOrder: previewed.referenceOrder,
+      ...(persistedStep5RefOrder !== undefined ? { referenceOrder: persistedStep5RefOrder } : {}),
       syncMode: isManual ? "manual-locked" : "auto",
       storedBaseSha256: preservedBaseSha,
       ...(isManual
@@ -3392,6 +3506,7 @@ export async function saveStep5Prompt(
       libraryItems,
       verifiedFileHashes,
       verifiedCandidates,
+      structurePending,
       recheckReasons: recheckByShot.get(shot.shotId) ?? [],
     });
     return {
@@ -3407,7 +3522,7 @@ export async function resolveStep4Conflict(
   input: z.infer<typeof promptConflictResolveInputSchema>,
 ): Promise<{ keyframe: Step4KeyframeView; snapshotRelPath: string; summaryWarnings?: string[] }> {
   return withProjectWriteLock(projectRoot, async () => {
-    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, structurePending, recheckByShot } = await loadWorkspaceContext(
       projectRoot,
       [],
       "step4",
@@ -3436,6 +3551,7 @@ export async function resolveStep4Conflict(
       libraryItems,
       verifiedFileHashes,
       verifiedCandidates,
+      structurePending,
     });
 
     if (input.action === "merge") {
@@ -3527,6 +3643,7 @@ export async function resolveStep4Conflict(
       libraryItems,
       verifiedFileHashes,
       verifiedCandidates,
+      structurePending,
       recheckReasons: recheckByShot.get(shot.shotId) ?? [],
     });
     return {
@@ -3542,7 +3659,7 @@ export async function resolveStep5Conflict(
   input: z.infer<typeof promptConflictResolveInputSchema>,
 ): Promise<{ shot: Step5ShotWorkspaceView; snapshotRelPath: string; summaryWarnings?: string[] }> {
   return withProjectWriteLock(projectRoot, async () => {
-    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, recheckByShot } = await loadWorkspaceContext(
+    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, structurePending, recheckByShot } = await loadWorkspaceContext(
       projectRoot,
       [],
       "step5",
@@ -3564,6 +3681,7 @@ export async function resolveStep5Conflict(
       libraryItems,
       verifiedFileHashes,
       verifiedCandidates,
+      structurePending,
     });
 
     if (input.action === "merge") {
@@ -3641,6 +3759,7 @@ export async function resolveStep5Conflict(
       libraryItems,
       verifiedFileHashes,
       verifiedCandidates,
+      structurePending,
       recheckReasons: recheckByShot.get(shot.shotId) ?? [],
     });
     return {
@@ -3657,7 +3776,7 @@ export async function syncAutoPromptFiles(
   shotId?: string,
 ): Promise<{ updatedRelPaths: string[]; summaryWarnings?: string[] }> {
   return withProjectWriteLock(projectRoot, async () => {
-    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates } = await loadWorkspaceContext(
+    const { tree, config, index, review, overrides, libraryItems, verifiedFileHashes, verifiedCandidates, structurePending } = await loadWorkspaceContext(
       projectRoot,
       [],
       step,
@@ -3693,6 +3812,7 @@ export async function syncAutoPromptFiles(
             libraryItems,
             verifiedFileHashes,
             verifiedCandidates,
+            structurePending,
           });
           if (view.syncState !== "auto") continue;
           const needsBaseUpdate = kfOverride?.storedBaseSha256 !== view.upstreamBaseSha256 || kfOverride?.syncMode !== "auto";
@@ -3761,6 +3881,7 @@ export async function syncAutoPromptFiles(
         libraryItems,
         verifiedFileHashes,
         verifiedCandidates,
+        structurePending,
       });
       if (view.syncState !== "auto") continue;
       const vid = currentEntry?.video;
@@ -3816,8 +3937,13 @@ export async function promoteCandidateAsset(
   projectRoot: string,
   input: z.infer<typeof promptPromoteCandidateInputSchema>,
 ): Promise<{ deduplicated: boolean; item: ReferenceViewItem; slot: PromptReferenceSlot }> {
+  const parsedIdentity = parseMediaIdentityKey(input.identityKey);
+  if (parsedIdentity === undefined) {
+    throw new PromptWorkspaceError("invalid-identity", `identityKey 无法解析：${input.identityKey}`, 400);
+  }
+  const canonicalKey = mediaIdentityCanonicalKey(parsedIdentity);
   const index = await loadMaterialIndex(projectRoot);
-  const record = index.canonicalRecords.get(input.identityKey);
+  const record = index.canonicalRecords.get(canonicalKey);
   if (!record) {
     throw new PromptWorkspaceError("record-not-found", `素材记录不存在：${input.identityKey}`);
   }
@@ -4032,7 +4158,6 @@ export async function resetShotPromptOverride(
               segmentNumber: kf.segmentNumber,
               moment: kf.moment,
               syncMode: "auto",
-              ...(kf.referenceOrder !== undefined ? { referenceOrder: kf.referenceOrder } : {}),
             };
             cleanedKfs.push(preserved);
           }
@@ -4041,15 +4166,7 @@ export async function resetShotPromptOverride(
       }
       if (parsed.step === "step5" || parsed.step === "all") {
         if (nextEntry.video !== undefined) {
-          const v = nextEntry.video;
-          if (v.referenceOrder !== undefined) {
-            nextEntry.video = {
-              referenceOrder: v.referenceOrder,
-              syncMode: "auto",
-            };
-          } else {
-            delete nextEntry.video;
-          }
+          delete nextEntry.video;
         }
       }
 

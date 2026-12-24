@@ -385,6 +385,7 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
   ) {
     const source = session.dataSource;
     const editor = session.structureEditor;
+    const activeTasks = session.tasks;
     if (source === null || editor === null) {
       writeJson(res, 200, notOpenError());
       return true;
@@ -435,8 +436,12 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
           }
           const receipt = await editor.apply({ previewId: preview.id, ...parsed.data });
           if (receipt.files.some((file) => file.status === "written")) {
-            await session.refreshProject();
-            await session.tasks?.pauseStaleBatchTasks?.("项目结构已应用变更，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+            if (session.dataSource === source && session.tasks === activeTasks) {
+              await session.refreshProject();
+              if (session.dataSource === source && session.tasks === activeTasks) {
+                await activeTasks?.pauseStaleBatchTasks?.("项目结构已应用变更，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+              }
+            }
           }
           writeJson(res, 200, { ok: true, data: receipt });
           return true;
@@ -466,8 +471,12 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
           }
           const receipt = await editor.restore({ receiptId: receiptMatch[1]!, ...parsed.data });
           if (receipt.restore?.files.some((file) => file.status === "restored")) {
-            await session.refreshProject();
-            await session.tasks?.pauseStaleBatchTasks?.("项目结构已恢复，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+            if (session.dataSource === source && session.tasks === activeTasks) {
+              await session.refreshProject();
+              if (session.dataSource === source && session.tasks === activeTasks) {
+                await activeTasks?.pauseStaleBatchTasks?.("项目结构已恢复，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+              }
+            }
           }
           writeJson(res, 200, { ok: true, data: receipt });
           return true;
@@ -641,6 +650,7 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 200, notOpenError());
       return true;
     }
+    const activeTasks = session.tasks;
     const root = source.snapshot.projectRoot;
     if (req.method === "GET" || req.method === "HEAD") {
       try {
@@ -676,8 +686,12 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     }
     try {
       const updated = await updateProjectConfig(root, parsed.data);
-      await withProjectWriteLock(root, () => session.refreshProject());
-      await session.tasks?.pauseStaleBatchTasks?.("全片项目配置已更新，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+      if (session.dataSource === source && session.tasks === activeTasks) {
+        await withProjectWriteLock(root, () => session.refreshProject());
+        if (session.dataSource === source && session.tasks === activeTasks) {
+          await activeTasks?.pauseStaleBatchTasks?.("全片项目配置已更新，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+        }
+      }
       writeJson(res, 200, { ok: true, data: updated });
     } catch (error: unknown) {
       writeJson(res, 200, {
@@ -697,6 +711,7 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 200, notOpenError());
       return true;
     }
+    const activeTasks = session.tasks;
     if (session.writeMode === "readonly") {
       writeReadonlyBlocked(res);
       return true;
@@ -710,8 +725,12 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     }
     try {
       const updated = await resetProjectConfigOverrides(source.snapshot.projectRoot, parsed.data.scope);
-      await withProjectWriteLock(source.snapshot.projectRoot, () => session.refreshProject());
-      await session.tasks?.pauseStaleBatchTasks?.("已重置单镜局部覆盖并恢复全片默认，待发单任务已暂停等待重新确认")?.catch(() => 0);
+      if (session.dataSource === source && session.tasks === activeTasks) {
+        await withProjectWriteLock(source.snapshot.projectRoot, () => session.refreshProject());
+        if (session.dataSource === source && session.tasks === activeTasks) {
+          await activeTasks?.pauseStaleBatchTasks?.("已重置单镜局部覆盖并恢复全片默认，待发单任务已暂停等待重新确认")?.catch(() => 0);
+        }
+      }
       writeJson(res, 200, { ok: true, data: updated });
     } catch (error: unknown) {
       writeJson(res, 200, {
@@ -861,6 +880,7 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 200, notOpenError());
       return true;
     }
+    const activeTasks = session.tasks;
     if (session.writeMode === "readonly") {
       writeReadonlyBlocked(res);
       return true;
@@ -875,8 +895,12 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     try {
       const result = await saveStoryboard(source.snapshot.projectRoot, source.snapshot, parsed.data);
       if (result.receipt.files.some((file) => file.status === "written")) {
-        await session.refreshProject();
-        await session.tasks?.pauseStaleBatchTasks?.("分镜表已保存变更，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+        if (session.dataSource === source && session.tasks === activeTasks) {
+          await session.refreshProject();
+          if (session.dataSource === source && session.tasks === activeTasks) {
+            await activeTasks?.pauseStaleBatchTasks?.("分镜表已保存变更，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+          }
+        }
       }
       writeJson(res, 200, { ok: true, data: result });
     } catch (error: unknown) {
@@ -920,6 +944,7 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 200, notOpenError());
       return true;
     }
+    const activeTasks = session.tasks;
     if (session.writeMode === "readonly") {
       writeReadonlyBlocked(res);
       return true;
@@ -929,8 +954,12 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     try {
       const receipt = await applySettingRename(source.snapshot.projectRoot, read.body);
       if (receipt.updatedFiles.length > 0) {
-        await session.refreshProject();
-        await session.tasks?.pauseStaleBatchTasks?.("设定名称已全项目更新，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+        if (session.dataSource === source && session.tasks === activeTasks) {
+          await session.refreshProject();
+          if (session.dataSource === source && session.tasks === activeTasks) {
+            await activeTasks?.pauseStaleBatchTasks?.("设定名称已全项目更新，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+          }
+        }
       }
       writeJson(res, 200, { ok: true, data: receipt });
     } catch (error: unknown) {
@@ -951,6 +980,7 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 200, notOpenError());
       return true;
     }
+    const activeTasks = session.tasks;
     if (session.writeMode === "readonly") {
       writeReadonlyBlocked(res);
       return true;
@@ -959,8 +989,12 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     if (!read.ok) return true;
     try {
       const result = await resolveDanglingSettingRef(source.snapshot.projectRoot, source.snapshot, read.body);
-      await session.refreshProject();
-      await session.tasks?.pauseStaleBatchTasks?.("分镜悬空引用已修复，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+      if (session.dataSource === source && session.tasks === activeTasks) {
+        await session.refreshProject();
+        if (session.dataSource === source && session.tasks === activeTasks) {
+          await activeTasks?.pauseStaleBatchTasks?.("分镜悬空引用已修复，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+        }
+      }
       writeJson(res, 200, { ok: true, data: result });
     } catch (error: unknown) {
       writeJson(res, 200, {
@@ -985,6 +1019,7 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 200, notOpenError());
       return true;
     }
+    const activeTasks = session.tasks;
     if (session.writeMode === "readonly") {
       writeReadonlyBlocked(res);
       return true;
@@ -999,8 +1034,12 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     try {
       const result = await updateShotSettingRef(source.snapshot.projectRoot, source.snapshot, parsed.data);
       if (result.updatedFiles.length > 0) {
-        await session.refreshProject();
-        await session.tasks?.pauseStaleBatchTasks?.("分镜世界设定引用已调整，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+        if (session.dataSource === source && session.tasks === activeTasks) {
+          await session.refreshProject();
+          if (session.dataSource === source && session.tasks === activeTasks) {
+            await activeTasks?.pauseStaleBatchTasks?.("分镜世界设定引用已调整，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+          }
+        }
       }
       writeJson(res, 200, { ok: true, data: result });
     } catch (error: unknown) {
@@ -1026,6 +1065,7 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 200, notOpenError());
       return true;
     }
+    const activeTasks = session.tasks;
     if (session.writeMode === "readonly") {
       writeReadonlyBlocked(res);
       return true;
@@ -1040,8 +1080,12 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     try {
       const result = await savePlanningDocument(source.snapshot.projectRoot, parsed.data);
       if (result.status === "saved") {
-        await session.refreshProject();
-        await session.tasks?.pauseStaleBatchTasks?.("策划文档已更新，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+        if (session.dataSource === source && session.tasks === activeTasks) {
+          await session.refreshProject();
+          if (session.dataSource === source && session.tasks === activeTasks) {
+            await activeTasks?.pauseStaleBatchTasks?.("策划文档已更新，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+          }
+        }
       }
       writeJson(res, 200, { ok: true, data: result });
     } catch (error: unknown) {
@@ -1071,6 +1115,7 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 200, notOpenError());
       return true;
     }
+    const activeTasks = session.tasks;
     if (session.writeMode === "readonly") {
       writeReadonlyBlocked(res);
       return true;
@@ -1085,8 +1130,12 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     try {
       const result = await resolvePlanningConflict(source.snapshot.projectRoot, parsed.data);
       if (result.strategy !== "keep-disk") {
-        await session.refreshProject();
-        await session.tasks?.pauseStaleBatchTasks?.("策划文档冲突已合并保存，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+        if (session.dataSource === source && session.tasks === activeTasks) {
+          await session.refreshProject();
+          if (session.dataSource === source && session.tasks === activeTasks) {
+            await activeTasks?.pauseStaleBatchTasks?.("策划文档冲突已合并保存，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+          }
+        }
       }
       writeJson(res, 200, { ok: true, data: result });
     } catch (error: unknown) {
@@ -1116,6 +1165,7 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 200, notOpenError());
       return true;
     }
+    const activeTasks = session.tasks;
     if (session.writeMode === "readonly") {
       writeReadonlyBlocked(res);
       return true;
@@ -1129,8 +1179,12 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     }
     try {
       const result = await createPlanningItem(source.snapshot.projectRoot, parsed.data);
-      await session.refreshProject();
-      await session.tasks?.pauseStaleBatchTasks?.("策划材料已新建落盘，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+      if (session.dataSource === source && session.tasks === activeTasks) {
+        await session.refreshProject();
+        if (session.dataSource === source && session.tasks === activeTasks) {
+          await activeTasks?.pauseStaleBatchTasks?.("策划材料已新建落盘，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+        }
+      }
       writeJson(res, 200, { ok: true, data: result });
     } catch (error: unknown) {
       if (error instanceof PlanningServiceError && error.code === "planning-invalid-input") {

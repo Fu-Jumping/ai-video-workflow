@@ -91,7 +91,11 @@ export async function readStructureReceipt(root: string, id: string): Promise<St
 export async function listStructureReceipts(root: string): Promise<StructureReceipt[]> {
   let names: string[];
   try { names = await readdir(await structureStorePath(root, receiptDirectory)); }
-  catch (error) { if ((error as { code?: string }).code === "ENOENT") return []; throw error; }
+  catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return [];
+    if (error instanceof Error && error.message.includes("符号链接")) return [];
+    throw error;
+  }
   const results: StructureReceipt[] = [];
   for (const name of names.filter((item) => /^[0-9a-f-]{36}\.json$/u.test(item))) results.push(await readStructureReceipt(root, name.slice(0, -5)));
   return results;

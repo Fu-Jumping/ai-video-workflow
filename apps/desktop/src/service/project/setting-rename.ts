@@ -258,6 +258,7 @@ const settingRenameSnapshotSchema = z.object({
     sha256Before: z.string().regex(/^[a-f0-9]{64}$/u),
     sha256After: z.string().regex(/^[a-f0-9]{64}$/u),
     contentBefore: z.string(),
+    existedAfter: z.boolean().optional(),
   }).strict()),
 }).strict();
 
@@ -936,7 +937,7 @@ function rewriteOverrideText(
     if (entity.name !== newName) {
       const assetSuffixPattern = "(?:三视图|场景图|道具图|参考图|风格图)";
       const tokenRegex = new RegExp(
-        `(?<!\\[)@${escapeRegExp(entity.name)}((?:_[^@\\s，。、；;：:（）()【】\\[\\]<>《》"'\`]+)?)(${assetSuffixPattern})(?=$|[\\s，。、；;：:)）】\\]'"\`<>])`,
+        `(?<!\\[)@${escapeRegExp(entity.name)}((?:_[^@\\s，。、；;：:（）()【】\\[\\]<>《》"'\`]+)?)(${assetSuffixPattern})(?=$|[\\s，。、；;：:（）()【】\\[\\]<>《》"'\`.,!?！？/·])`,
         "gu",
       );
       working = working.replace(tokenRegex, (_match, variantSuffix: string, suffix: string) => {
@@ -1271,7 +1272,7 @@ function replaceInFile(
       if (entity.name !== newName) {
         // 同步匹配基础标记 `@老陈三视图` 与官方模板细分装束/机位子标记 `@老陈_雨夜三视图`，完整保留 `_子后缀` 与资产后缀
         const tokenRegex = new RegExp(
-          `(?<!\\[)@${escapeRegExp(entity.name)}((?:_[^@\\s，。、；;：:（）()【】\\[\\]<>《》"'\`]+)?)${assetSuffix}(?=$|[\\s，。、；;：:)）】\\]'"\`<>])`,
+          `(?<!\\[)@${escapeRegExp(entity.name)}((?:_[^@\\s，。、；;：:（）()【】\\[\\]<>《》"'\`]+)?)${assetSuffix}(?=$|[\\s，。、；;：:（）()【】\\[\\]<>《》"'\`.,!?！？/·])`,
           "gu",
         );
         let inChildSection = false;
@@ -1710,6 +1711,7 @@ export async function applySettingRename(
         sha256Before: change.beforeSha256,
         sha256After: change.afterSha256,
         contentBefore: change.before,
+        existedAfter: true,
       })),
     };
     await atomicWriteFile(snapshotAbs, `${JSON.stringify(snapshotRecord, null, 2)}\n`, { allowedRoot: root });
@@ -2063,7 +2065,10 @@ export async function restoreSettingRenameSnapshot(
     }> = [];
     for (const entry of validatedEntries) {
       const currentBeforeRestore = entry.targetExists ? await readFile(entry.checkAbsPath, "utf8") : null;
-      if (currentBeforeRestore !== null && sha256Of(currentBeforeRestore) !== entry.file.sha256After) {
+      if (
+        (currentBeforeRestore === null && entry.file.existedAfter !== false)
+        || (currentBeforeRestore !== null && sha256Of(currentBeforeRestore) !== entry.file.sha256After)
+      ) {
         throw new SettingRenameError(
           "rename-conflict",
           `${entry.checkRelPath} 在改名后已被外部修改或删除，已拒绝整批恢复以免覆盖最新内容。`,

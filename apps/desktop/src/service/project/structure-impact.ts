@@ -5,9 +5,10 @@ import {
   SCENE_OVERVIEW_FILE,
   SHOT_GROUP_OVERVIEW_FILE,
 } from "cranefilm/lib/constants";
-import { sceneDirectoryName, shotDirectoryName, shotGroupDirectoryName, parseStoryboardDocument } from "cranefilm/lib/content-tree";
+import { buildContentTree, sceneDirectoryName, shotDirectoryName, shotGroupDirectoryName, parseStoryboardDocument } from "cranefilm/lib/content-tree";
 import { AVW_DIR_NAME, MEDIA_REVIEW_FILE_NAME } from "../persist/avw-paths.js";
-import { readStructureFile, readStructureSnapshot, structureHash, type StructureNode, type StructureSnapshot } from "./structure-model.js";
+import { readStructureSnapshot, structureHash, type StructureNode, type StructureSnapshot } from "./structure-model.js";
+import { readCreativeDurationLimit } from "./storyboard-review.js";
 
 const identifier = z.string().min(1).max(500);
 export const structureOperationSchema = z.discriminatedUnion("type", [
@@ -149,6 +150,30 @@ export async function previewStructureEdit(projectRoot: string, requested: Struc
   const changes: StructureChange[] = [];
   const removed: StructureNode[] = [];
   const conflicts: string[] = [];
+  let cachedStoryboardDurations: Map<string, number | null> | null = null;
+  let cachedDurationLimit: number | null = null;
+  const oldNodeIds = new Set(oldSnapshot.nodes.map((item) => item.id));
+  const loadOldStoryboardDurations = async (): Promise<Map<string, number | null>> => {
+    if (cachedStoryboardDurations !== null) return cachedStoryboardDurations;
+    const map = new Map<string, number | null>();
+    try {
+      const tree = await buildContentTree(oldSnapshot.projectRoot);
+      for (const shot of tree.shots) {
+        for (const storyboard of shot.storyboards) {
+          const duration = storyboard.document.segmentFields.durationSeconds;
+          if (shot.document.isSingleFile === true) {
+            map.set(`storyboard-file:${storyboard.relPath}#${storyboard.document.storyboardId}`, duration);
+          } else {
+            map.set(storyboard.relPath, duration);
+          }
+        }
+      }
+    } catch {
+      // 无法构建内容树时按时长未知处理，避免阻断其余合法结构操作
+    }
+    cachedStoryboardDurations = map;
+    return map;
+  };
   for (const operation of operations) {
     if (operation.type === "add") {
       if ((operation.kind === "scene" || operation.kind === "group") && Array.from(operation.name.trim()).length > 12) {
@@ -163,28 +188,59 @@ export async function previewStructureEdit(projectRoot: string, requested: Struc
         if (operation.kind === "storyboard") {
           const siblings = nodes.filter((item) => item.parentId === parent!.id && item.kind === "storyboard");
           if (siblings.length >= 6) throw new Error("每镜最多 6 个分镜；请先调整结构再新增。");
+          const oldDurations = await loadOldStoryboardDurations();
           let total = 0;
           let complete = siblings.length > 0;
           for (const sibling of siblings) {
             try {
-              const parsed = parseStoryboardDocument(sibling.relPath, await readStructureFile(oldSnapshot.projectRoot, sibling.relPath));
-              if (parsed.segmentFields.durationSeconds === null) { complete = false; continue; }
-              total += parsed.segmentFields.durationSeconds;
+              if (!oldNodeIds.has(sibling.id)) {
+                const addedOp = operations.find(
+                  (op) => op.type === "add" && `${op.kind}:${op.id}` === sibling.id,
+                );
+                if (addedOp?.type === "add" && addedOp.content !== undefined) {
+                  const parsed = parseStoryboardDocument(sibling.relPath || `分镜-${String(sibling.position).padStart(2, "0")}.md`, addedOp.content);
+                  if (parsed.segmentFields.durationSeconds === null) { complete = false; continue; }
+                  total += parsed.segmentFields.durationSeconds;
+                } else {
+                  complete = false;
+                }
+                continue;
+              }
+              const duration = oldDurations.has(sibling.id)
+                ? oldDurations.get(sibling.id)!
+                : oldDurations.has(sibling.relPath)
+                  ? oldDurations.get(sibling.relPath)!
+                  : undefined;
+              if (duration === undefined || duration === null) { complete = false; continue; }
+              total += duration;
             } catch {
               complete = false;
             }
           }
-          if (complete && total >= 30) throw new Error(`整镜分镜时长合计已是 ${total} 秒；请先调低已有分镜时长并保存，再新增分镜。`);
+          if (cachedDurationLimit === null) {
+            cachedDurationLimit = await readCreativeDurationLimit(oldSnapshot.projectRoot);
+          }
+          if (complete && total >= cachedDurationLimit) {
+            throw new Error(`整镜分镜时长合计已是 ${total} 秒（上限 ${cachedDurationLimit} 秒）；请先调低已有分镜时长并保存，再新增分镜。`);
+          }
         }
       }
       const id = `${operation.kind}:${operation.id}`;
       if (nodes.some((node) => node.id === id)) throw new Error("新增结构身份已被使用。");
-      const siblings = nodes.filter((item) => item.parentId === parent?.id && item.kind === operation.kind);
-      const position = operation.position ?? (parent === null ? nodes.filter((item) => item.kind === "scene").length + 1 : siblings.length + 1);
+      const siblings = nodes
+        .filter((item) => item.parentId === (parent?.id ?? null) && item.kind === operation.kind)
+        .sort((a, b) => a.position - b.position);
+      const position = operation.position === undefined
+        ? (parent === null ? nodes.filter((item) => item.kind === "scene").length + 1 : siblings.length + 1)
+        : Math.max(1, Math.min(operation.position, siblings.length + 1));
       const node: StructureNode = {
         id, kind: operation.kind, parentId: parent?.id ?? null, ownerId: parent?.id ?? null,
         position, name: operation.name, relPath: "", settingRefs: [], inheritedSettings: [...(parent?.inheritedSettings ?? [])], context: null,
       };
+      if (operation.position !== undefined && (operation.kind === "storyboard" || operation.kind === "shot")) {
+        siblings.splice(position - 1, 0, node);
+        siblings.forEach((item, index) => { item.position = index + 1; });
+      }
       node.relPath = allocateRelPath(node, nodes, parent);
       nodes.push(node);
       changes.push({ type: "add", nodeId: id, after: { ...node } });
@@ -246,10 +302,15 @@ export async function previewStructureEdit(projectRoot: string, requested: Struc
   }
   for (const shot of nodes.filter((node) => node.kind === "shot")) {
     const count = nodes.filter((node) => node.kind === "storyboard" && node.parentId === shot.id).length;
-    // 空镜头是合法未完成结构；但把已有镜头的最后一段删掉仍按破坏性操作拒绝。
+    // 空镜头是合法未完成结构；但把已有镜头的最后一段删掉或移走仍按破坏性操作拒绝。
     const existingBefore = oldSnapshot.nodes.some((node) => node.id === shot.id);
-    const deletedSegment = changes.some((change) => change.type === "delete" && oldSnapshot.nodes.some((node) => node.id === change.nodeId && node.kind === "storyboard" && node.parentId === shot.id));
-    if (count === 0 && existingBefore && deletedSegment) throw new Error(`镜头 ${shot.id} 须保留 1—6 个分镜；请先调整结构再确认删除或移动。`);
+    const removedSegment = oldSnapshot.nodes.some(
+      (oldNode) =>
+        oldNode.kind === "storyboard"
+        && oldNode.parentId === shot.id
+        && !nodes.some((currentNode) => currentNode.id === oldNode.id && currentNode.parentId === shot.id),
+    );
+    if (count === 0 && existingBefore && removedSegment) throw new Error(`镜头 ${shot.id} 须保留 1—6 个分镜；请先调整结构再确认删除或移动。`);
     if (count > 6) throw new Error(`镜头 ${shot.id} 已有 ${count} 个分镜；每镜最多 6 段，请先调整结构。`);
   }
   const directIds = new Set(changes.map((change) => change.nodeId));

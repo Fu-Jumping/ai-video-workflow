@@ -51,6 +51,7 @@ import {
   settingVariantDeleteInputSchema,
 } from "../project/setting-entities-service.js";
 import { SettingRenameError } from "../project/setting-rename.js";
+import { CorruptReferencesIndexError } from "../references/library.js";
 import {
   readParsedJsonBody,
   writeInvalidInput,
@@ -119,6 +120,13 @@ function handlePromptError(ctx: RouteContext, error: unknown): void {
     });
     return;
   }
+  if (error instanceof CorruptReferencesIndexError) {
+    writeJson(ctx.res, 409, {
+      ok: false,
+      error: { code: error.code, message: error.message },
+    });
+    return;
+  }
   if (error instanceof SettingRenameError) {
     writeJson(ctx.res, 400, {
       ok: false,
@@ -135,9 +143,16 @@ function handlePromptError(ctx: RouteContext, error: unknown): void {
   });
 }
 
-async function notifyStaleTasksAndRefresh(ctx: RouteContext, reason: string): Promise<void> {
+async function notifyStaleTasksAndRefresh(
+  ctx: RouteContext,
+  reason: string,
+  activeSource: NonNullable<RouteContext["session"]["dataSource"]>,
+  activeTasks: RouteContext["session"]["tasks"],
+): Promise<void> {
+  if (ctx.session.dataSource !== activeSource || ctx.session.tasks !== activeTasks) return;
   await ctx.session.refreshProject();
-  await ctx.session.tasks?.pauseStaleBatchTasks?.(reason)?.catch(() => 0);
+  if (ctx.session.dataSource !== activeSource || ctx.session.tasks !== activeTasks) return;
+  await activeTasks?.pauseStaleBatchTasks?.(reason)?.catch(() => 0);
 }
 
 export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
@@ -163,6 +178,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
     writeJson(res, 200, notOpenError());
     return true;
   }
+  const activeTasks = session.tasks;
   const projectRoot = source.snapshot.projectRoot;
 
   try {
@@ -225,7 +241,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await saveStep4Prompt(projectRoot, parsed.data);
-      await notifyStaleTasksAndRefresh(ctx, "第 4 步关键帧提示词已更新，待发单任务已暂停等待重新确认");
+      await notifyStaleTasksAndRefresh(ctx, "第 4 步关键帧提示词已更新，待发单任务已暂停等待重新确认", source, activeTasks);
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -239,7 +255,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await saveStep5Prompt(projectRoot, parsed.data);
-      await notifyStaleTasksAndRefresh(ctx, "第 5 步视频提示词已更新，待发单任务已暂停等待重新确认");
+      await notifyStaleTasksAndRefresh(ctx, "第 5 步视频提示词已更新，待发单任务已暂停等待重新确认", source, activeTasks);
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -255,7 +271,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
       const step = pathname.endsWith("step4/sync-auto") ? "step4" : "step5";
       const data = await syncAutoPromptFiles(projectRoot, step, parsed.data.shotId);
       if (data.updatedRelPaths.length > 0) {
-        await notifyStaleTasksAndRefresh(ctx, "提示词自动同步已完成，待发单任务已暂停等待重新确认");
+        await notifyStaleTasksAndRefresh(ctx, "提示词自动同步已完成，待发单任务已暂停等待重新确认", source, activeTasks);
       }
       writeJson(res, 200, { ok: true, data });
       return true;
@@ -270,7 +286,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await addStep4Keyframe(projectRoot, parsed.data);
-      await notifyStaleTasksAndRefresh(ctx, "单镜关键帧已新增并同步分镜底稿，待发单任务已暂停等待重新确认");
+      await notifyStaleTasksAndRefresh(ctx, "单镜关键帧已新增并同步分镜底稿，待发单任务已暂停等待重新确认", source, activeTasks);
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -284,7 +300,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await deleteStep4Keyframe(projectRoot, parsed.data);
-      await notifyStaleTasksAndRefresh(ctx, "单镜关键帧已删除并同步分镜底稿，待发单任务已暂停等待重新确认");
+      await notifyStaleTasksAndRefresh(ctx, "单镜关键帧已删除并同步分镜底稿，待发单任务已暂停等待重新确认", source, activeTasks);
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -303,6 +319,8 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         parsed.data.action === "skip"
           ? "已跳过本镜关键帧并同步分镜底稿，待发单任务已暂停等待重新确认"
           : "已启用本镜关键帧并同步分镜底稿，待发单任务已暂停等待重新确认",
+        source,
+        activeTasks,
       );
       writeJson(res, 200, { ok: true, data });
       return true;
@@ -317,7 +335,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await resolveStep4Conflict(projectRoot, parsed.data);
-      await notifyStaleTasksAndRefresh(ctx, "第 4 步关键帧冲突已解决并落盘，待发单任务已暂停等待重新确认");
+      await notifyStaleTasksAndRefresh(ctx, "第 4 步关键帧冲突已解决并落盘，待发单任务已暂停等待重新确认", source, activeTasks);
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -331,7 +349,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await resolveStep5Conflict(projectRoot, parsed.data);
-      await notifyStaleTasksAndRefresh(ctx, "第 5 步视频提示词冲突已解决并落盘，待发单任务已暂停等待重新确认");
+      await notifyStaleTasksAndRefresh(ctx, "第 5 步视频提示词冲突已解决并落盘，待发单任务已暂停等待重新确认", source, activeTasks);
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -359,7 +377,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await acknowledgeRecheck(projectRoot, parsed.data);
-      await notifyStaleTasksAndRefresh(ctx, `镜头 ${parsed.data.shotId} 已确认仍用现有结果`);
+      await session.refreshProject();
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -379,7 +397,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         parsed.data.referenceOrder,
         parsed.data.keyframeId,
       );
-      await notifyStaleTasksAndRefresh(ctx, `镜头 ${parsed.data.shotId} 参考图顺序已跨步同步，待发单任务已暂停等待重新确认`);
+      await notifyStaleTasksAndRefresh(ctx, `镜头 ${parsed.data.shotId} 参考图顺序已跨步同步，待发单任务已暂停等待重新确认`, source, activeTasks);
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -393,7 +411,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await resetShotPromptOverride(projectRoot, parsed.data);
-      await notifyStaleTasksAndRefresh(ctx, `镜头 ${parsed.data.shotId} 已恢复全片默认配置，待发单任务已暂停等待重新确认`);
+      await notifyStaleTasksAndRefresh(ctx, `镜头 ${parsed.data.shotId} 已恢复全片默认配置，待发单任务已暂停等待重新确认`, source, activeTasks);
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -407,7 +425,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await createStep2SettingEntity(projectRoot, parsed.data);
-      await notifyStaleTasksAndRefresh(ctx, "第 2 步新增设定实体已落盘，待发单任务已暂停等待重新确认");
+      await notifyStaleTasksAndRefresh(ctx, "第 2 步新增设定实体已落盘，待发单任务已暂停等待重新确认", source, activeTasks);
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -421,7 +439,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await saveStep2SettingEntity(projectRoot, parsed.data);
-      await notifyStaleTasksAndRefresh(ctx, "第 2 步设定字段已更新，待发单任务已暂停等待重新确认");
+      await notifyStaleTasksAndRefresh(ctx, "第 2 步设定字段已更新，待发单任务已暂停等待重新确认", source, activeTasks);
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -435,7 +453,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await addStep2SettingVariant(projectRoot, parsed.data);
-      await notifyStaleTasksAndRefresh(ctx, "第 2 步状态或角度子项已新增，待发单任务已暂停等待重新确认");
+      await notifyStaleTasksAndRefresh(ctx, "第 2 步状态或角度子项已新增，待发单任务已暂停等待重新确认", source, activeTasks);
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -449,7 +467,7 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await deleteStep2SettingVariant(projectRoot, parsed.data);
-      await notifyStaleTasksAndRefresh(ctx, "第 2 步状态或角度子项已删除，待发单任务已暂停等待重新确认");
+      await notifyStaleTasksAndRefresh(ctx, "第 2 步状态或角度子项已删除，待发单任务已暂停等待重新确认", source, activeTasks);
       writeJson(res, 200, { ok: true, data });
       return true;
     }

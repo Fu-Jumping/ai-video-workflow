@@ -472,7 +472,7 @@ function renderInstructions(
   lines.push("3. 按下表「裁切」列的入出点修剪各段（「不裁切」表示用原片全长）。");
   lines.push("4. 「❌ 缺素材」的片段可在对应位置放置黑色场或颜色卡占位，并保留「缺素材说明.md」。");
   lines.push("5. 可导入随包双语字幕 `双语字幕.srt` 或 `双语字幕.ass`。");
-  if (extraInfo.audioClips && extraInfo.audioClips.length > 0) {
+  if (Boolean(extraInfo.audioStagedDirRelPath)) {
     lines.push("6. 如需手工摆放音轨，可从 `音频素材/` 目录按下方「多轨音频清单」对齐配音、配乐与音效。");
   }
   lines.push("");
@@ -969,7 +969,13 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
       let endSeconds = track.endSeconds;
       let effectiveSeconds = track.effectiveDurationSeconds;
       if (track.hasExplicitEnd && endSeconds !== null) {
-        effectiveSeconds = Number(Math.max(0, endSeconds - track.startSeconds).toFixed(6));
+        effectiveSeconds = Math.max(0, endSeconds - track.startSeconds);
+        if (!track.loop && sourceDur !== null && sourceDur > 0) {
+          const playable = Math.max(0, sourceDur - track.trimStartSeconds);
+          effectiveSeconds = Math.min(effectiveSeconds, playable);
+          endSeconds = Number((track.startSeconds + effectiveSeconds).toFixed(6));
+        }
+        effectiveSeconds = Number(effectiveSeconds.toFixed(6));
       } else if (sourceDur !== null && sourceDur > 0) {
         effectiveSeconds = Number(Math.max(0, sourceDur - track.trimStartSeconds).toFixed(6));
         endSeconds = Number((track.startSeconds + effectiveSeconds).toFixed(6));

@@ -8,6 +8,7 @@ import {
   DEFAULT_VIDEO_MODEL_KEY,
   MODE_TYPE_LABELS,
   findModelByKey,
+  getVideoDurationSpec,
   resolveLegacyVideoModelKey,
   validateModelSettings,
 } from "cranefilm/lib/libtv/model-catalog";
@@ -15,7 +16,7 @@ import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "cranefilm/l
 import { computeOrderHash, promptPlaceholders } from "../references/asset-cache.js";
 import { assertSafeProjectMediaReference } from "../references/safe-media-ref.js";
 import { checkVideoDuration } from "../project/model-duration.js";
-import { normalizeCatalogModelSettings, parseGenerationInput, type GenerationRequest } from "./generation.js";
+import { isSafeTargetOutputDir, normalizeCatalogModelSettings, parseGenerationInput, type GenerationRequest } from "./generation.js";
 import { sanitizeExtraParams } from "./platform-types.js";
 import { DEFAULT_GENERATION_CONCURRENCY } from "./concurrency-policy.js";
 
@@ -67,7 +68,11 @@ const itemSchema = z
     extraParams: z.record(z.string(), z.unknown()).optional(),
     sourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     skipKeyframeGate: z.boolean().optional(),
-    targetOutputDir: z.string().min(1).optional(),
+    targetOutputDir: z
+      .string()
+      .min(1)
+      .refine(isSafeTargetOutputDir, "输出目录不合法：禁止隐藏/系统目录（如 .cranefilm、.git）、绝对路径、路径穿越或非法字符")
+      .optional(),
     estimatedCredits: z.number().finite().optional(),
     pricingUpdatedAt: z.string().optional(),
     orderHash: z.string().optional(),
@@ -221,9 +226,11 @@ export function simulatedUnitCost(item: Pick<BatchItem, "category" | "duration" 
     references: item.references ?? [],
     extraParams: item.extraParams,
   });
+  const catalogModel = findModelByKey(modelKey);
+  const effectiveUnitCount = catalogModel?.fixedCount ? (catalogModel.counts[0] ?? 1) : 1;
   const estimate = estimateGenerationCredits({
     modelKey,
-    count: 1,
+    count: effectiveUnitCount,
     ...(durationSeconds === undefined ? {} : { durationSeconds }),
     settings,
   });
@@ -348,11 +355,23 @@ export function prepareSnapshot(
       ...(item.quality === undefined ? {} : { quality: item.quality }),
     });
     if (!checked.ok) throw new Error(checked.message);
-    if (
-      item.duration !== undefined
-      && (!/^\d+(?:\.\d+)?(?:秒|s)?$/u.test(item.duration.trim()) || Number.parseFloat(item.duration) <= 0)
-    ) {
-      throw new Error("时长必须为正数秒。");
+    // 65 模型参数终验。
+    const { modeType, settings, durationSeconds } = buildModelSettingsInput(item);
+    const catalogModel = findModelByKey(resolvedModel);
+    const videoDurationSpec =
+      item.category === "video" && catalogModel?.modality === "video"
+        ? getVideoDurationSpec(catalogModel, modeType, settings)
+        : null;
+    if (item.duration !== undefined) {
+      const durTrimmed = item.duration.trim().toLowerCase();
+      const isAutoDur = durTrimmed === "auto" || durTrimmed === "0" || durTrimmed === "0s";
+      if (isAutoDur) {
+        if (!(videoDurationSpec !== null && (videoDurationSpec.kind === "auto" || videoDurationSpec.kind === "none"))) {
+          throw new Error("时长必须为正数秒。");
+        }
+      } else if (!/^\d+(?:\.\d+)?(?:秒|s)?$/u.test(durTrimmed) || Number.parseFloat(durTrimmed) <= 0) {
+        throw new Error("时长必须为正数秒。");
+      }
     }
 
     // 占位符序检查：提示词中出现的 {{Image N}} / {{Mixed N}} 不能超出已挂载参考槽位数。
@@ -364,12 +383,24 @@ export function prepareSnapshot(
       );
     }
 
-    // 65 模型参数终验。
-    const { modeType, settings, durationSeconds } = buildModelSettingsInput(item);
     if (item.category === "video" && durationSeconds !== undefined) {
-      const durationCheck = checkVideoDuration(resolvedModel, durationSeconds);
-      if (!durationCheck.supported) {
-        throw new Error(durationCheck.message);
+      if (videoDurationSpec !== null && videoDurationSpec.kind === "range" && typeof videoDurationSpec.min === "number" && typeof videoDurationSpec.max === "number") {
+        if (durationSeconds < videoDurationSpec.min || durationSeconds > videoDurationSpec.max) {
+          throw new Error(
+            `所选模型「${resolvedModel}」（${MODE_TYPE_LABELS[modeType] ?? modeType}）不支持 ${durationSeconds} 秒（可用：${videoDurationSpec.min}—${videoDurationSpec.max} 秒）。`,
+          );
+        }
+      } else if (videoDurationSpec !== null && videoDurationSpec.kind === "discrete" && videoDurationSpec.allowed.length > 0) {
+        if (!videoDurationSpec.allowed.includes(durationSeconds)) {
+          throw new Error(
+            `所选模型「${resolvedModel}」（${MODE_TYPE_LABELS[modeType] ?? modeType}）不支持 ${durationSeconds} 秒（可用：${videoDurationSpec.allowed.join(" / ")} 秒）。`,
+          );
+        }
+      } else if (videoDurationSpec === null || (videoDurationSpec.kind !== "auto" && videoDurationSpec.kind !== "none")) {
+        const durationCheck = checkVideoDuration(resolvedModel, durationSeconds);
+        if (!durationCheck.supported) {
+          throw new Error(durationCheck.message);
+        }
       }
     }
     const modelCheck = validateModelSettings(resolvedModel, modeType, settings, {
@@ -381,9 +412,10 @@ export function prepareSnapshot(
       throw new Error(modelCheck.reason ?? `模型参数不满足 ${resolvedModel}（${MODE_TYPE_LABELS[modeType] ?? modeType}）要求。`);
     }
 
+    const effectiveUnitCount = catalogModel?.fixedCount ? (catalogModel.counts[0] ?? 1) : 1;
     const estimate = estimateGenerationCredits({
       modelKey: resolvedModel,
-      count: 1,
+      count: effectiveUnitCount,
       ...(durationSeconds === undefined ? {} : { durationSeconds }),
       settings,
     });
@@ -412,9 +444,18 @@ export function prepareSnapshot(
   }
   const hasRealPlatform = normalizedItems.some((item) => item.platform === "libtv" || item.platform === "dreamina");
   const costKind: BatchSnapshot["costKind"] = hasRealPlatform ? "estimated" : "simulated";
+  const fixedCountNotes = [...new Set(
+    normalizedItems
+      .map((item) => {
+        const cm = findModelByKey(item.model);
+        return cm?.fixedCount ? `${cm.key} 每项出 ${cm.counts[0] ?? 1} 张` : null;
+      })
+      .filter((entry): entry is string => entry !== null),
+  )];
+  const fixedCountSuffix = fixedCountNotes.length > 0 ? `；含固定出图模型（${fixedCountNotes.join("、")}）` : "";
   const costDescription = hasRealPlatform
-    ? `真实平台（LibTV）按价目表估算点数（更新日期：${MODEL_PRICING_UPDATED_AT}），实际以平台扣费为准。`
-    : `本地模拟平台，不产生真实扣费（按 65 模型价目表估算，更新日期：${MODEL_PRICING_UPDATED_AT}）。`;
+    ? `真实平台（LibTV）按价目表估算点数（更新日期：${MODEL_PRICING_UPDATED_AT}${fixedCountSuffix}），实际以平台扣费为准。`
+    : `本地模拟平台，不产生真实扣费（按 65 模型价目表估算，更新日期：${MODEL_PRICING_UPDATED_AT}${fixedCountSuffix}）。`;
   const base: Omit<BatchSnapshot, "fingerprint"> = {
     id: randomUUID(),
     createdAt: new Date().toISOString(),

@@ -321,6 +321,30 @@ export async function readRecheckAcks(projectRoot: string): Promise<RecheckAcksS
   return { version: 1, updatedAt: new Date(0).toISOString(), shots: {} };
 }
 
+async function readRecheckAcksStrict(projectRoot: string): Promise<RecheckAcksStore> {
+  const target = resolveAvwSafePath(projectRoot, RECHECK_ACKS_FILE_NAME);
+  let raw: string;
+  try {
+    raw = await readFile(target, "utf8");
+  } catch (error: unknown) {
+    if ((error as { code?: string }).code === "ENOENT") {
+      return { version: 1, updatedAt: new Date(0).toISOString(), shots: {} };
+    }
+    throw error;
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch (error: unknown) {
+    throw new Error(`待重看确认记录文件已损坏，已拒绝覆盖：${error instanceof Error ? error.message : String(error)}`);
+  }
+  const parsed = recheckAcksFileSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new Error("待重看确认记录文件结构不合法，已拒绝覆盖。");
+  }
+  return parsed.data;
+}
+
 function sha256Hex(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
@@ -655,9 +679,12 @@ export async function acknowledgeRecheck(
       if (fp) ackedReasonFingerprints[key] = fp;
     }
 
-    const store = await readRecheckAcks(projectRoot);
-    // 保留调用方原始 shotId 作为持久化键（兼容已有中文镜头号合同），同时兼容读取 canonical 键。
-    const prevShot = store.shots[parsed.shotId] ?? store.shots[normalizedShotId] ?? {};
+    const store = await readRecheckAcksStrict(projectRoot);
+    // 保留调用方原始 shotId 作为持久化键（兼容已有中文镜头号合同），同时读取并清理同镜旧别名键以免读路径被陈旧记录遮蔽。
+    const prevAliasKey = store.shots[parsed.shotId] !== undefined
+      ? parsed.shotId
+      : Object.keys(store.shots).find((key) => canonicalMediaObjectId(key) === normalizedShotId);
+    const prevShot = prevAliasKey !== undefined ? store.shots[prevAliasKey]! : {};
     const prevScopeAck = prevShot[parsed.scope];
     const canMergePrev = isAckRecordValid(prevScopeAck, digest);
     const mergedReasonFingerprints = canMergePrev
@@ -684,13 +711,16 @@ export async function acknowledgeRecheck(
       ...prevShot,
       [parsed.scope]: record,
     };
+    const nextShots: RecheckAcksStore["shots"] = {};
+    for (const [key, value] of Object.entries(store.shots)) {
+      if (key !== parsed.shotId && canonicalMediaObjectId(key) === normalizedShotId) continue;
+      nextShots[key] = value;
+    }
+    nextShots[parsed.shotId] = nextShot;
     const nextStore: RecheckAcksStore = {
       version: 1,
       updatedAt: now,
-      shots: {
-        ...store.shots,
-        [parsed.shotId]: nextShot,
-      },
+      shots: nextShots,
     };
     const target = resolveAvwSafePath(projectRoot, RECHECK_ACKS_FILE_NAME);
     await atomicWriteFile(target, `${JSON.stringify(nextStore, null, 2)}\n`, { allowedRoot: projectRoot });

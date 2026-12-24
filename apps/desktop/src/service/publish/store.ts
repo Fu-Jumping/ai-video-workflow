@@ -8,7 +8,8 @@ import { atomicWriteFile } from "../project/atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "../project/external-review-service.js";
 import { pathExists } from "../project/open-project.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
-import { INTERNAL_CODE_REGEX } from "./leak-scan.js";
+import { verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
+import { INTERNAL_CODE_REGEX, LOCAL_PATH_REGEX, SEARCH_KEYWORD_LABEL_REGEX } from "./leak-scan.js";
 import {
   createDefaultCoverState,
   createEmptyPublishBundle,
@@ -182,17 +183,66 @@ function renderSummaryMarkdown(bundle: PublishBundle, existingSummaryMarkdown: s
   ].join("\n");
 }
 
+function sanitizeSingleLine(value: string): string {
+  return value.replace(/\r\n|\r|\n/gu, " ").trim();
+}
+
+function shouldEscapeBodyLine(unprefixed: string): boolean {
+  const h2 = unprefixed.match(/^##\s+(.+)$/u);
+  if (h2 && KNOWN_TOP_HEADINGS.test(h2[1]!.trim())) return true;
+  const h3 = unprefixed.match(/^###\s+(.+)$/u);
+  if (h3 && (h3[1]!.trim() === "抖音" || h3[1]!.trim() === "快手")) return true;
+  if (/^-\s*(?:正文|简介|描述)(?:[（(][^）)\r\n]{1,32}[）)])?[：:]/u.test(unprefixed)) return true;
+  return false;
+}
+
+function escapeBodyForMarkdown(body: string): string {
+  return body
+    .split(/\r?\n/u)
+    .map((line) => {
+      const m = line.match(/^(\\*)([\s\S]*)$/u);
+      const slashes = m?.[1] ?? "";
+      const rest = m?.[2] ?? line;
+      return shouldEscapeBodyLine(rest) ? `\\${slashes}${rest}` : line;
+    })
+    .join("\n");
+}
+
+function unescapeBodyLine(line: string): string {
+  const m = line.match(/^(\\+)([\s\S]*)$/u);
+  if (!m) return line;
+  const slashes = m[1]!;
+  const rest = m[2]!;
+  return shouldEscapeBodyLine(rest) ? `${slashes.slice(1)}${rest}` : line;
+}
+
+function sliceCodePoints(text: string, maxLen: number): string {
+  return Array.from(text).slice(0, maxLen).join("");
+}
+
+function stripExcerptLeaks(text: string): string {
+  return text
+    .replace(INTERNAL_CODE_REGEX, "")
+    .replace(SEARCH_KEYWORD_LABEL_REGEX, "")
+    .replace(LOCAL_PATH_REGEX, "")
+    .replace(/[ \t]{2,}/gu, " ")
+    .trim();
+}
+
 function renderTitleBlock(copy: PublishBundle["platforms"][PublishPlatformId]): string[] {
+  const safeTitle = sanitizeSingleLine(copy.title);
   const lines = [
-    `- 主推标题：${copy.title || "（未填写）"}`,
+    `- 主推标题：${safeTitle || "（未填写）"}`,
     "- 备选标题：",
   ];
   if (copy.titleCandidates.length === 0) {
     lines.push("  - （暂无）");
   } else {
     for (const c of copy.titleCandidates) {
-      lines.push(`  - ${c}`);
+      const safeCand = sanitizeSingleLine(c);
+      if (safeCand) lines.push(`  - ${safeCand}`);
     }
+    if (lines.length === 2) lines.push("  - （暂无）");
   }
   return lines;
 }
@@ -241,37 +291,39 @@ function renderBodiesMarkdown(bundle: PublishBundle): string {
     "## 抖音/快手",
     "",
     "### 抖音",
-    p.douyin.body || "（未填写）",
+    p.douyin.body ? escapeBodyForMarkdown(p.douyin.body) : "（未填写）",
     "",
     "### 快手",
-    p.kuaishou.body || "（未填写）",
+    p.kuaishou.body ? escapeBodyForMarkdown(p.kuaishou.body) : "（未填写）",
     "",
     "## B站",
     "",
-    p.bilibili.body || "（未填写）",
+    p.bilibili.body ? escapeBodyForMarkdown(p.bilibili.body) : "（未填写）",
     "",
     "## 小红书",
     "",
-    p.xiaohongshu.body || "（未填写）",
+    p.xiaohongshu.body ? escapeBodyForMarkdown(p.xiaohongshu.body) : "（未填写）",
     "",
     "## 视频号",
     "",
-    p.channels.body || "（未填写）",
+    p.channels.body ? escapeBodyForMarkdown(p.channels.body) : "（未填写）",
     "",
     "## YouTube",
     "",
-    p.youtube.body || "（未填写）",
+    p.youtube.body ? escapeBodyForMarkdown(p.youtube.body) : "（未填写）",
     "",
     ...avoidSectionBlock(),
   ].join("\n");
 }
 
 function formatTagLine(tags: string[]): string {
-  return tags.length > 0 ? tags.map((t) => `#${t.replace(/^#+/u, "")}`).join(", ") : "（暂无）";
+  const cleaned = tags.map((t) => sanitizeSingleLine(t).replace(/^#+/u, "")).filter((t) => t.length > 0);
+  return cleaned.length > 0 ? cleaned.map((t) => `#${t}`).join(", ") : "（暂无）";
 }
 
 function renderTagsMarkdown(bundle: PublishBundle): string {
   const p = bundle.platforms;
+  const safeMainTopic = sanitizeSingleLine(p.bilibili.mainTopic);
   return [
     "# 话题标签",
     "",
@@ -286,7 +338,7 @@ function renderTagsMarkdown(bundle: PublishBundle): string {
     "",
     "## B站",
     "",
-    `- 主话题（限 1 个）：${p.bilibili.mainTopic || "（未填写）"}`,
+    `- 主话题（限 1 个）：${safeMainTopic || "（未填写）"}`,
     `- 普通标签（最多 10 个）：${formatTagLine(p.bilibili.tags)}`,
     "",
     "## 小红书",
@@ -307,19 +359,21 @@ function renderTagsMarkdown(bundle: PublishBundle): string {
 
 export function renderCoverCopyMarkdown(bundle: PublishBundle): string {
   const cover = bundle.cover;
+  const safeMain = sanitizeSingleLine(cover.coverTitles.main);
+  const safeSub = sanitizeSingleLine(cover.coverTitles.sub);
   const lines = [
     "# 封面文案与裁切清单",
     "",
     ...sourceHighlightsBlock(),
     "## 封面大字",
     "",
-    `- 主标：${cover.coverTitles.main || "（未填写）"}`,
-    `- 副标：${cover.coverTitles.sub || "（未填写）"}`,
+    `- 主标：${safeMain || "（未填写）"}`,
+    `- 副标：${safeSub || "（未填写）"}`,
     "",
     "## 抖音/快手",
     "",
-    `- 封面大字标题：${cover.coverTitles.main || "（未填写）"}`,
-    `- 副标题：${cover.coverTitles.sub || "（未填写）"}`,
+    `- 封面大字标题：${safeMain || "（未填写）"}`,
+    `- 副标题：${safeSub || "（未填写）"}`,
     "",
     "## 主封面来源",
     "",
@@ -340,10 +394,20 @@ export function renderCoverCopyMarkdown(bundle: PublishBundle): string {
   return lines.join("\n");
 }
 
-async function readIfExists(filePath: string): Promise<string | null> {
-  if (!(await pathExists(filePath))) return null;
+async function readIfExists(
+  projectRoot: string,
+  filePath: string,
+  options?: { throwOnUnsafe?: boolean },
+): Promise<string | null> {
+  const check = await verifyNoSymlinkInsideRoot(projectRoot, filePath, { expect: "file" });
+  if (!check.ok || !check.realPath) {
+    if (options?.throwOnUnsafe && !check.ok && check.reason !== "missing") {
+      throw new Error(`发布物料路径不安全（${check.reason}），已拒绝读取。`);
+    }
+    return null;
+  }
   try {
-    return await readFile(filePath, "utf8");
+    return await readFile(check.realPath, "utf8");
   } catch {
     return null;
   }
@@ -435,19 +499,27 @@ function parseTagsLine(block: string, labelPattern: RegExp): string[] {
 
 const GENERIC_TAG_LINE_RE = /^- (?:话题标签|普通标签|关键词|描述内关键词|标签)(?:[（(][^）)\r\n]{1,36}[）)])?[：:]\s*(.*)$/gmu;
 
+const LEGACY_BODY_LABEL_RE = /^-\s*(?:正文|简介|描述)(?:[（(][^）)\r\n]{1,32}[）)])?[：:]\s*(.*)$/u;
+
 function cleanPublishBodyBlock(raw: string): string {
   const lines = raw.split(/\r?\n/u);
+  const nonEmptyLines = lines.filter((line) => line.trim().length > 0);
+  const allUnescapedTemplateLabels =
+    nonEmptyLines.length > 0
+    && nonEmptyLines.every((line) => LEGACY_BODY_LABEL_RE.test(line));
   const cleanedLines: string[] = [];
   for (const line of lines) {
-    const labeled = line.match(/^-\s*(?:正文|简介|描述)(?:[（(][^）)\r\n]{1,32}[）)])?[：:]\s*(.*)$/u);
-    if (labeled) {
-      const value = labeled[1]!.trim();
-      if (!isPublishPlaceholder(value)) {
-        cleanedLines.push(value);
+    if (allUnescapedTemplateLabels) {
+      const labeled = line.match(LEGACY_BODY_LABEL_RE);
+      if (labeled) {
+        const value = labeled[1]!.trim();
+        if (!isPublishPlaceholder(value)) {
+          cleanedLines.push(value);
+        }
+        continue;
       }
-      continue;
     }
-    cleanedLines.push(line);
+    cleanedLines.push(unescapeBodyLine(line));
   }
   const joined = cleanedLines.join("\n").trim();
   return isPublishPlaceholder(joined) ? "" : joined;
@@ -458,10 +530,11 @@ export async function readPublishWorkspace(projectRoot: string): Promise<Publish
   const publishDir = path.join(projectRoot, PUBLISH_DIR_NAME);
   const bundle = createEmptyPublishBundle();
 
-  const summaryRaw = await readIfExists(path.join(publishDir, PUBLISH_MARKDOWN_FILES.summary));
+  const summaryRaw = await readIfExists(projectRoot, path.join(publishDir, PUBLISH_MARKDOWN_FILES.summary));
   if (summaryRaw) {
     const updatedMatch = summaryRaw.match(/^>\s*最近保存[：:]\s*(.+)$/mu);
-    if (updatedMatch && updatedMatch[1] !== "未保存") bundle.updatedAt = updatedMatch[1]!.trim();
+    const updatedVal = updatedMatch ? updatedMatch[1]!.trim() : "";
+    if (updatedVal && updatedVal !== "未保存") bundle.updatedAt = updatedVal;
     const tableByName: Array<[string, PublishPlatformId]> = [
       ["抖音", "douyin"],
       ["快手", "kuaishou"],
@@ -491,7 +564,7 @@ export async function readPublishWorkspace(projectRoot: string): Promise<Publish
     }
   }
 
-  const titlesRaw = await readIfExists(path.join(publishDir, PUBLISH_MARKDOWN_FILES.titles));
+  const titlesRaw = await readIfExists(projectRoot, path.join(publishDir, PUBLISH_MARKDOWN_FILES.titles));
   if (titlesRaw) {
     const sec = splitSectionsByKnownHeadings(titlesRaw);
     const dyKs = sec.get("抖音/快手");
@@ -532,7 +605,7 @@ export async function readPublishWorkspace(projectRoot: string): Promise<Publish
     }
   }
 
-  const bodiesRaw = await readIfExists(path.join(publishDir, PUBLISH_MARKDOWN_FILES.bodies));
+  const bodiesRaw = await readIfExists(projectRoot, path.join(publishDir, PUBLISH_MARKDOWN_FILES.bodies));
   if (bodiesRaw) {
     const sec = splitSectionsByKnownHeadings(bodiesRaw);
     const dyKs = sec.get("抖音/快手");
@@ -552,7 +625,7 @@ export async function readPublishWorkspace(projectRoot: string): Promise<Publish
     if (sec.has("YouTube")) bundle.platforms.youtube.body = cleanPublishBodyBlock(sec.get("YouTube")!);
   }
 
-  const tagsRaw = await readIfExists(path.join(publishDir, PUBLISH_MARKDOWN_FILES.tags));
+  const tagsRaw = await readIfExists(projectRoot, path.join(publishDir, PUBLISH_MARKDOWN_FILES.tags));
   if (tagsRaw) {
     const sec = splitSectionsByKnownHeadings(tagsRaw);
     const dyKs = sec.get("抖音/快手");
@@ -582,7 +655,7 @@ export async function readPublishWorkspace(projectRoot: string): Promise<Publish
     if (sec.has("YouTube")) bundle.platforms.youtube.tags = parseTagsLine(sec.get("YouTube")!, GENERIC_TAG_LINE_RE);
   }
 
-  const coverRaw = await readIfExists(path.join(publishDir, PUBLISH_MARKDOWN_FILES.coverCopy));
+  const coverRaw = await readIfExists(projectRoot, path.join(publishDir, PUBLISH_MARKDOWN_FILES.coverCopy));
   if (coverRaw) {
     const cover = createDefaultCoverState();
     const mainMatch = coverRaw.match(/^- 主标[：:]\s*(.+)$/mu);
@@ -610,11 +683,14 @@ export async function readPublishWorkspace(projectRoot: string): Promise<Publish
       }
     }
     const masterMatch = coverRaw.match(/^- 主图路径[：:]\s*(.+)$/mu);
-    if (masterMatch && masterMatch[1] !== "（未选定）") cover.masterCoverRelPath = masterMatch[1]!.trim();
+    const masterVal = masterMatch ? masterMatch[1]!.trim() : "";
+    if (masterVal && masterVal !== "（未选定）") cover.masterCoverRelPath = masterVal;
     const dimsMatch = coverRaw.match(/^- 主图尺寸[：:]\s*(\d+)\s*[xX×]\s*(\d+)$/mu);
     if (dimsMatch) {
-      cover.masterWidth = Number(dimsMatch[1]);
-      cover.masterHeight = Number(dimsMatch[2]);
+      const mw = Number(dimsMatch[1]);
+      const mh = Number(dimsMatch[2]);
+      cover.masterWidth = mw > 0 && mh > 0 ? mw : null;
+      cover.masterHeight = mw > 0 && mh > 0 ? mh : null;
     }
     const ratioMatch = coverRaw.match(/^- 当前裁切比例[：:]\s*(16:9|3:4|4:3|6:7)$/mu);
     if (ratioMatch) cover.activeRatio = ratioMatch[1] as CoverRatio;
@@ -628,12 +704,17 @@ export async function readPublishWorkspace(projectRoot: string): Promise<Publish
           const n = Number(rawNum);
           return Number.isFinite(n) ? Math.max(minVal, Math.min(maxVal, n)) : minVal;
         };
+        const exportedVal = lineMatch[1]!.trim();
+        const x = parseCoord(lineMatch[2]!, 0, 1);
+        const y = parseCoord(lineMatch[3]!, 0, 1);
+        const width = x >= 1 ? 0 : parseCoord(lineMatch[4]!, Math.min(0.0001, 1 - x), 1 - x);
+        const height = y >= 1 ? 0 : parseCoord(lineMatch[5]!, Math.min(0.0001, 1 - y), 1 - y);
         cover.crops[ratio] = {
-          exportedRelPath: lineMatch[1] === "（未导出）" ? null : lineMatch[1]!.trim(),
-          x: parseCoord(lineMatch[2]!, 0, 1),
-          y: parseCoord(lineMatch[3]!, 0, 1),
-          width: parseCoord(lineMatch[4]!, 0.0001, 1),
-          height: parseCoord(lineMatch[5]!, 0.0001, 1),
+          exportedRelPath: exportedVal === "（未导出）" ? null : exportedVal,
+          x,
+          y,
+          width,
+          height,
           exportedWidth: Number(lineMatch[6]) || undefined,
           exportedHeight: Number(lineMatch[7]) || undefined,
           updatedAt: bundle.updatedAt,
@@ -666,7 +747,11 @@ export async function writePublishWorkspace(projectRoot: string, input: PublishB
   }
 
   await withProjectWriteLock(projectRoot, async () => {
-    const existingSummary = await readIfExists(path.join(publishDir, PUBLISH_MARKDOWN_FILES.summary));
+    const existingSummary = await readIfExists(
+      projectRoot,
+      path.join(publishDir, PUBLISH_MARKDOWN_FILES.summary),
+      { throwOnUnsafe: true },
+    );
     const files: Array<{ name: string; content: string }> = [
       { name: PUBLISH_MARKDOWN_FILES.summary, content: renderSummaryMarkdown(next, existingSummary) },
       { name: PUBLISH_MARKDOWN_FILES.titles, content: renderTitlesMarkdown(next) },
@@ -740,7 +825,8 @@ function cleanExcerptFromMarkdown(rawDocs: string[]): { headline: string; loglin
       const line = rawLine.trim();
       if (!line || line.startsWith("<!--")) continue;
       if (!headline && /^#\s+(.+)$/u.test(line)) {
-        const title = line.replace(/^#\s+/u, "").replace(/^(?:剧本|大纲|策划|概念|设定)[:：]\s*/u, "").trim();
+        const rawTitle = line.replace(/^#\s+/u, "").replace(/^(?:剧本|大纲|策划|概念|设定)[:：]\s*/u, "").trim();
+        const title = stripExcerptLeaks(rawTitle);
         if (title) {
           if (PLACEHOLDER_HEADLINE_RE.test(title)) {
             if (!fallbackHeadline) fallbackHeadline = title;
@@ -753,16 +839,13 @@ function cleanExcerptFromMarkdown(rawDocs: string[]): { headline: string; loglin
       if (/^(?:主题|风格|卖点|标签|类型)[:：]/u.test(line)) {
         const val = line.replace(/^[^:：]+[:：]/u, "").trim();
         for (const piece of val.split(/[,，、/\s]+/u)) {
-          const clean = piece.replace(INTERNAL_CODE_REGEX, "").trim();
+          const clean = stripExcerptLeaks(piece);
           if (clean.length >= 2 && clean.length <= 12) themeCandidates.push(clean);
         }
         continue;
       }
       if (!line.startsWith("#") && !line.startsWith("|") && !line.startsWith("```") && bodyLines.length < 4) {
-        const cleaned = line
-          .replace(/^[-*]\s+/u, "")
-          .replace(INTERNAL_CODE_REGEX, "")
-          .trim();
+        const cleaned = stripExcerptLeaks(line.replace(/^[-*]\s+/u, ""));
         if (cleaned.length >= 8) bodyLines.push(cleaned);
       }
     }
@@ -770,7 +853,7 @@ function cleanExcerptFromMarkdown(rawDocs: string[]): { headline: string; loglin
 
   return {
     headline: headline || fallbackHeadline || "新故事成片发布",
-    logline: bodyLines.join(" ").slice(0, 160) || "围绕角色抉择与关键冲突展开的影视短片。",
+    logline: sliceCodePoints(bodyLines.join(" "), 160) || "围绕角色抉择与关键冲突展开的影视短片。",
     themes: [...new Set(themeCandidates)].slice(0, 6),
   };
 }
@@ -792,11 +875,13 @@ export async function collectStep1To3SummaryContext(projectRoot: string): Promis
   const step3Texts = await collectMarkdownTextFromDir(path.join(projectRoot, STEP_DIR_BY_NUMBER[3]));
   const allDocs = [...step1Texts, ...step2Texts, ...step3Texts];
   const { headline, logline, themes } = cleanExcerptFromMarkdown(allDocs);
-  const excerptText = allDocs
-    .map((doc) => doc.replace(INTERNAL_CODE_REGEX, "").trim())
-    .filter((doc) => doc.length > 0)
-    .join("\n\n---\n\n")
-    .slice(0, 6000);
+  const excerptText = sliceCodePoints(
+    allDocs
+      .map((doc) => stripExcerptLeaks(doc))
+      .filter((doc) => doc.length > 0)
+      .join("\n\n---\n\n"),
+    6000,
+  );
   return { headline, logline, themes, excerptText };
 }
 
@@ -828,15 +913,15 @@ export async function draftPublishBundleFromStep1To3(projectRoot: string): Promi
     cover: {
       ...current.cover,
       coverTitles: {
-        main: current.cover.coverTitles.main || headline.slice(0, 14),
-        sub: current.cover.coverTitles.sub || logline.slice(0, 20),
+        main: current.cover.coverTitles.main || sliceCodePoints(headline, 14),
+        sub: current.cover.coverTitles.sub || sliceCodePoints(logline, 20),
       },
     },
     platforms: {
       douyin: {
         enabled: current.platforms.douyin.enabled,
-        title: `${headline}｜关键反转一镜到底`.slice(0, 30),
-        titleCandidates: [`为什么这一刻改变一切｜${headline}`.slice(0, 30), `${headline} 完整高能片段`.slice(0, 30)],
+        title: sliceCodePoints(`${headline}｜关键反转一镜到底`, 30),
+        titleCandidates: [sliceCodePoints(`为什么这一刻改变一切｜${headline}`, 30), sliceCodePoints(`${headline} 完整高能片段`, 30)],
         body: `${logline} 看完结尾你想到了谁？`,
         mainTopic: "",
         tags: tags.slice(0, 5),
@@ -844,40 +929,40 @@ export async function draftPublishBundleFromStep1To3(projectRoot: string): Promi
       kuaishou: {
         enabled: current.platforms.kuaishou.enabled,
         sameAsDouyin: current.platforms.kuaishou.sameAsDouyin ?? false,
-        title: `${headline}｜紧凑爽点一口气看完`.slice(0, 30),
-        titleCandidates: [`${headline} 全程高燃`.slice(0, 30)],
+        title: sliceCodePoints(`${headline}｜紧凑爽点一口气看完`, 30),
+        titleCandidates: [sliceCodePoints(`${headline} 全程高燃`, 30)],
         body: `${logline} 欢迎在评论区聊聊你的看法。`,
         mainTopic: "",
         tags: tags.slice(0, 5),
       },
       channels: {
         enabled: current.platforms.channels.enabled,
-        title: headline.slice(0, 20),
-        titleCandidates: [`${headline}｜故事看点`.slice(0, 24)],
+        title: sliceCodePoints(headline, 20),
+        titleCandidates: [sliceCodePoints(`${headline}｜故事看点`, 24)],
         body: `${logline}\n\n适合夜深时静静看完的一段故事。`,
         mainTopic: "",
         tags: tags.slice(0, 6),
       },
       xiaohongshu: {
         enabled: current.platforms.xiaohongshu.enabled,
-        title: `${headline}｜氛围感绝了`.slice(0, 20),
-        titleCandidates: [`熬夜剪完这版｜${headline}`.slice(0, 20)],
+        title: sliceCodePoints(`${headline}｜氛围感绝了`, 20),
+        titleCandidates: [sliceCodePoints(`熬夜剪完这版｜${headline}`, 20)],
         body: `${logline}\n\n你最喜欢哪一幕的光影细节？欢迎留言讨论。`,
         mainTopic: "",
         tags: tags.slice(0, 8),
       },
       bilibili: {
         enabled: current.platforms.bilibili.enabled,
-        title: `【故事短片】${headline}：细节拉满与情绪铺垫`.slice(0, 80),
-        titleCandidates: [`[${tags[0] ?? "原创短片"}] ${headline}`.slice(0, 80)],
+        title: sliceCodePoints(`【故事短片】${headline}：细节拉满与情绪铺垫`, 80),
+        titleCandidates: [sliceCodePoints(`[${tags[0] ?? "原创短片"}] ${headline}`, 80)],
         body: `简介：${logline}\n欢迎三连支持继续打磨下一章！`,
         mainTopic: tags[0] ?? "原创短片",
         tags: tags.slice(0, 10),
       },
       youtube: {
         enabled: current.platforms.youtube.enabled,
-        title: `${headline} | Original Short Film`.slice(0, 100),
-        titleCandidates: [`${headline} - Director's Cut`.slice(0, 100)],
+        title: sliceCodePoints(`${headline} | Original Short Film`, 100),
+        titleCandidates: [sliceCodePoints(`${headline} - Director's Cut`, 100)],
         body: `${logline}\n\nChapters & Story Notes included.`,
         mainTopic: "",
         tags: tags.slice(0, 8),
