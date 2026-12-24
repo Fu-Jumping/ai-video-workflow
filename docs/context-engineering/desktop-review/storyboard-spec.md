@@ -1,5 +1,7 @@
 # 第 3 步分镜工作区产品规格
 
+> **Archival Note**: Historical Chinese Step 3 storyboard workspace specification preserved for reference.
+
 范围为场、组、镜头和分镜的定位、阅读、编辑、新增及同屏关联素材。剧本、设定和图片提示词在此提供引用或查阅入口。手动修改分镜顺序保留为后续功能。独立集中审核、其他步骤和最新版桌面首版整体验收保留单独范围。
 
 本文记录本阶段已确认的产品要求。「样板」指独立 HTML 的演示。本阶段按已确认合同同步工作流规范，保留适用的确认门禁。

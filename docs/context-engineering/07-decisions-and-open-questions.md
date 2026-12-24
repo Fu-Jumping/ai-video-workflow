@@ -1,4 +1,6 @@
-# 07 决策记录与待确认事项
+# 07 Decisions & Open Questions (Historical Archive)
+
+> **Language Note (2026-12-24)**: Historical decisions `D1`–`D68` and earlier `Q` entries are preserved verbatim in Simplified Chinese as the original engineering audit trail. New entries starting with `D69` are recorded in English.
 
 本文件登记上下文工程层的**工程决策**与勘察发现的**上下文缺口**。业务规则变更不在此登记（那属于 pack 规范）；规划与过程资料的跟踪边界见 D16。标注含义见 [08-portability-guide.md](./08-portability-guide.md)。
 
@@ -1010,6 +1012,20 @@
 ### D68 提交信息全面改为全英文 `[通用规则]` 2026-12-24
 
 用户裁定：面向全球开源协作，自 2026-12-24 起，本仓库所有新的 Git 提交信息（标题与正文）以及 Pull Request 标题一律使用**全英文** Conventional Commits（禁止出现中文或其他非英文 CJK 字符），保留代码标识符、文件路径与追踪编号（`Q/H/D/F`），如 `fix(cli): handle empty duration fields in storyboard parser`；2026-12-24 之前的历史提交不追溯改写。载体：根 `AGENTS.md`、`CONTRIBUTING.md`、`CONTRIBUTING.zh-CN.md`、`.github/PULL_REQUEST_TEMPLATE.md`、`.github/skills/contrib-create-pr/SKILL.md`，并由 `.github/workflows/pr-title.yml` 在 PR 阶段自动强制校验 PR 标题与 PR 内全部提交信息。
+
+### D69 CraneFilm Full Rebrand, English Developer Docs & Desktop EN/ZH Bilingual UI `[CraneFilm-Specific]` 2026-12-24
+
+- **Authorization**: User approved on 2026-12-24 (selection `12`: full clean rebrand + continuous 3-stage execution in an isolated worktree before commit/merge/push/remote rename).
+- **Stage 1 (Full Brand & Identifier Rebrand to `CraneFilm`)**:
+  - Product name & brand mark: **`CraneFilm`** (`CraneFilm — AI Film Production Workflow` / `CraneFilm — AI 电影制片工作流`) paired with the finalized 6-polygon vector **Origami Wing** mark (`docs/public/logo.svg`, `.github/assets/{banner,banner-zh,logo}.png`, `apps/desktop/build/icon.{ico,png}`, `apps/desktop/src/ui/assets/logo.svg`, and `BrowserWindow({ icon })`).
+  - Clean identifiers: root `cranefilm-root`, CLI `cranefilm` (`apps/cli/bin/cranefilm.mjs`), Desktop `cranefilm-desktop` (`appId: dev.cranefilm.desktop`, `productName: CraneFilm`), project hidden runtime directory `.avw/` -> `.cranefilm/` (defense-in-depth guards retain `.avw/` exclusion alongside `.cranefilm/`), MCP URI prefix `ai-video-workflow://` -> `cranefilm://` (server name `"cranefilm"`), GitHub URLs `Fu-Jumping/cranefilm`, VitePress base `/cranefilm/`. Canonical pack ID stays `official-ai-video`.
+- **Stage 2 (English Developer-Entry Docs)**:
+  - Converted `AGENTS.md`, `CLAUDE.md`, `WORKFLOW_OVERVIEW.md`, and core `docs/context-engineering/` maps (`README.md`, `00`–`06`, `08`–`10`) to English while preserving literal Chinese project directory names in backticks.
+  - Added English archival context notes to `07-decisions-and-open-questions.md`, `desktop-review/*.md`, and `templates/*.md`.
+- **Stage 3 (Desktop EN/ZH Bilingual UI Switching)**:
+  - Added `localeMode: "system" | "zh-CN" | "en"` (default `"system"`) to local Desktop `settings.json` (`apps/desktop/src/service/settings/{types,store}.ts`, `apps/desktop/src/ui/lib/types.ts`, diagnostic summary; strictly zero project writes and zero new Electron preload keys).
+  - Auto-follows OS language (`navigator.language` starting with `zh` -> `zh-CN`, otherwise `en`), with instant live switching via Settings -> General (`settings-locale-mode`) and compact quick toggles on Start titlebar (`titlebar-locale-toggle`) and Sidebar footer (`sidebar-locale-toggle`).
+  - Two-tier localization (`useT()`/`t()` in core shell/settings/start + `<LocaleBridge>` with curated `i18n-catalog-en.ts`) strictly skipping `<textarea>` text, `<code>`, `<pre>`, `.markdown-view`, and `[contenteditable="true"]` so user scripts and project data remain untouched.
 
 ## 3. 缺口登记规则 `[通用规则]`
 

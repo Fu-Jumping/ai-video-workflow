@@ -10,7 +10,7 @@ import { syncProject } from "../src/lib/sync.js";
 const tempRoots: string[] = [];
 const absoluteLinkPattern = /([A-Za-z]:\\|[A-Za-z]:\/|file:\/\/|vscode:\/\/|\]\(\/(?!\/))/;
 const inlineCodePattern = /`[^`\r\n]*`/g;
-const gitignoreBlockMarker = "ai-video-workflow generated and local surfaces";
+const gitignoreBlockMarker = "cranefilm generated and local surfaces";
 
 afterEach(async () => {
   await Promise.all(tempRoots.splice(0).map((dir) => fs.remove(dir)));
@@ -65,7 +65,7 @@ async function expectSharedAgentWorkspace(projectRoot: string): Promise<void> {
   await expect(fs.pathExists(path.join(projectRoot, "文档", "智能体工作区", "入口协调.md"))).resolves.toBe(false);
 
   const agents = await fs.readFile(path.join(projectRoot, "AGENTS.md"), "utf8");
-  expect(agents).toContain("ai-video-workflow 共享智能体入口");
+  expect(agents).toContain("cranefilm 共享智能体入口");
   expect(agents).toContain("文档/智能体工作区");
   expect(agents).toContain("project-step-files");
   expect(agents).toContain("00_前期研究");
@@ -81,13 +81,13 @@ async function expectSharedAgentWorkspace(projectRoot: string): Promise<void> {
   expect(agents).toContain("00_决策记录.md");
   expect(agents).toContain("第一个实质性回复必须是访谈问题");
   expect(agents).toContain("AskUserQuestion");
-  expect(agents).toContain(".avw/shot-overrides.json");
+  expect(agents).toContain(".cranefilm/shot-overrides.json");
   expect(agents).toContain("media ingest");
   expect(agents).toContain("[@显示名](ref:实体编号)");
   expect(agents).toContain("02_世界设定/00_设定总表.md");
 
   const sharedReadme = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "入口说明.md"), "utf8");
-  expect(sharedReadme).toContain("ai-video-workflow 共享智能体工作区");
+  expect(sharedReadme).toContain("cranefilm 共享智能体工作区");
   expect(sharedReadme).toContain("平台记忆不是项目事实源");
   expect(sharedReadme).toContain("_views/obsidian");
   expect(sharedReadme).toContain("project-step-files");
@@ -95,15 +95,15 @@ async function expectSharedAgentWorkspace(projectRoot: string): Promise<void> {
   expect(sharedReadme).toContain("00_前期研究");
   expect(sharedReadme).toContain("01_概念策划");
   expect(sharedReadme).toContain("07_发布物料");
-  expect(sharedReadme).toContain(".avw/shot-overrides.json");
+  expect(sharedReadme).toContain(".cranefilm/shot-overrides.json");
   expect(sharedReadme).toContain("review push");
   expect(sharedReadme).toContain("待返修批注.md");
 
   const boundaryDoc = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"), "utf8");
-  expect(boundaryDoc).toContain("ai-video-workflow 共享智能体工作区");
+  expect(boundaryDoc).toContain("cranefilm 共享智能体工作区");
   expect(boundaryDoc).toContain("平台记忆不是项目事实源");
   expect(boundaryDoc).toContain("project-step-files");
-  expect(boundaryDoc).toContain(".avw/shot-overrides.json");
+  expect(boundaryDoc).toContain(".cranefilm/shot-overrides.json");
   expect(boundaryDoc).toContain("media ingest");
   expect(boundaryDoc).toContain("[@显示名](ref:实体编号)");
 }
@@ -114,7 +114,7 @@ function countOccurrences(content: string, value: string): number {
 
 describe("syncProject", () => {
   test("creates a project gitignore with generated and local surface protections", async () => {
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-sync-gitignore-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-sync-gitignore-"));
     tempRoots.push(projectRoot);
     await seedWorkflowProject(projectRoot);
 
@@ -137,7 +137,7 @@ describe("syncProject", () => {
   });
 
   test("preserves existing project gitignore content and appends the generated surface block once", async () => {
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-sync-existing-gitignore-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-sync-existing-gitignore-"));
     tempRoots.push(projectRoot);
     await seedWorkflowProject(projectRoot);
     await fs.writeFile(path.join(projectRoot, ".gitignore"), "custom-build/\n", "utf8");
@@ -150,7 +150,7 @@ describe("syncProject", () => {
     });
 
     const gitignore = await fs.readFile(path.join(projectRoot, ".gitignore"), "utf8");
-    expect(gitignore).toMatch(/^custom-build\/\n\n# ai-video-workflow generated and local surfaces/m);
+    expect(gitignore).toMatch(/^custom-build\/\n\n# cranefilm generated and local surfaces/m);
     expect(countOccurrences(gitignore, gitignoreBlockMarker)).toBe(1);
 
     await syncProject({
@@ -166,7 +166,7 @@ describe("syncProject", () => {
   });
 
   test("writes Codex summary files and runtime skills from the official pack", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-sync-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-sync-"));
     tempRoots.push(root);
 
     await createProject({
@@ -193,16 +193,16 @@ describe("syncProject", () => {
     await expect(fs.pathExists(path.join(projectRoot, ".codex", "repo-context.md"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(projectRoot, ".codex", "skills", "film-producer", "SKILL.md"))).resolves.toBe(true);
 
-    const overview = await fs.readFile(path.join(projectRoot, ".codex", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"), "utf8");
-    expect(overview).toContain("`packs/official-ai-video/` 是母版源");
-    expect(overview).toContain("`.codex/ai-video-workflow/` 是 Codex 运行镜像");
-    expect(overview).toContain("`.codex/skills/<skill>/SKILL.md` 是 Codex 的运行时技能入口层");
+    const overview = await fs.readFile(path.join(projectRoot, ".codex", "cranefilm", "WORKFLOW_OVERVIEW.md"), "utf8");
+    expect(overview).toContain("`packs/official-ai-video/` is the canonical source pack.");
+    expect(overview).toContain("`.codex/cranefilm/` is the Codex runtime mirror");
+    expect(overview).toContain("`.codex/skills/<skill>/SKILL.md` is the Codex runtime skills layer.");
     expect(overview).toContain("`workflow` → `workflow/`");
     expect(overview).toContain("02_世界设定/<类别>/<对象名>/00_<对象名>.md");
     expect(overview).toContain("03_分镜与镜头/");
     expect(overview).toContain("04_关键帧生成/00_图片发片提示词总单.md");
     expect(overview).toContain("05_视频生成/00_视频发片提示词总单.md");
-    expect(overview).toContain(".avw/shot-overrides.json");
+    expect(overview).toContain(".cranefilm/shot-overrides.json");
     expect(overview).toContain("待返修批注.md");
     expect(overview).not.toContain("03_分镜脚本");
 
@@ -211,8 +211,8 @@ describe("syncProject", () => {
     expect(agentRules).toContain("文档/智能体工作区");
     expect(agentRules).toContain("project-step-files");
     expect(agentRules).toContain("保持步骤三和步骤四逐镜头对齐");
-    expect(agentRules).toContain("保持 `.codex/ai-video-workflow/` 作为完整运行镜像");
-    expect(agentRules).toContain(".avw/shot-overrides.json");
+    expect(agentRules).toContain("保持 `.codex/cranefilm/` 作为完整运行镜像");
+    expect(agentRules).toContain(".cranefilm/shot-overrides.json");
     expect(agentRules).toContain("04_关键帧生成/00_图片发片提示词总单.md");
 
     const runtimeFiles = await listTextRuntimeFiles(path.join(projectRoot, ".codex"));
@@ -224,7 +224,7 @@ describe("syncProject", () => {
   });
 
   test("writes Cursor rules, skills, and runtime mirror from the official pack", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cursor-sync-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cursor-sync-"));
     tempRoots.push(root);
 
     await createProject({
@@ -248,18 +248,18 @@ describe("syncProject", () => {
 
     await expectSharedAgentWorkspace(projectRoot);
     await expect(fs.pathExists(path.join(projectRoot, ".cursor", "skills", "film-workflow", "SKILL.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "rules", "ai-video-workflow.mdc"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "ai-video-workflow", "skills", "film-workflow.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "ai-video-workflow", "skill-bundles", "film-workflow", "SKILL.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "ai-video-workflow", "templates"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "ai-video-workflow", "indexes"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "rules", "cranefilm.mdc"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "cranefilm", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "cranefilm", "skills", "film-workflow.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "cranefilm", "skill-bundles", "film-workflow", "SKILL.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "cranefilm", "templates"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "cranefilm", "indexes"))).resolves.toBe(true);
 
-    const rules = await fs.readFile(path.join(projectRoot, ".cursor", "rules", "ai-video-workflow.mdc"), "utf8");
+    const rules = await fs.readFile(path.join(projectRoot, ".cursor", "rules", "cranefilm.mdc"), "utf8");
     expect(rules).toContain("AGENTS.md");
     expect(rules).toContain("文档/智能体工作区");
     expect(rules).toContain("project-step-files");
-    expect(rules).toContain(".avw/shot-overrides.json");
+    expect(rules).toContain(".cranefilm/shot-overrides.json");
     expect(rules).toContain("04_关键帧生成/00_图片发片提示词总单.md");
 
     const runtimeFiles = await listTextRuntimeFiles(path.join(projectRoot, ".cursor"));
@@ -271,7 +271,7 @@ describe("syncProject", () => {
   });
 
   test("writes Claude Code skills, command entry, and runtime mirror from the official pack", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-claude-sync-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-claude-sync-"));
     tempRoots.push(root);
 
     await createProject({
@@ -297,24 +297,24 @@ describe("syncProject", () => {
     await expectSharedAgentWorkspace(projectRoot);
     await expect(fs.pathExists(path.join(projectRoot, "CLAUDE.md"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(projectRoot, ".claude", "skills", "film-workflow", "SKILL.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".claude", "commands", "ai-video-workflow.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".claude", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".claude", "ai-video-workflow", "workflow"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".claude", "ai-video-workflow", "skills", "film-workflow.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".claude", "ai-video-workflow", "skill-bundles", "film-workflow", "SKILL.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".claude", "ai-video-workflow", "templates"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".claude", "ai-video-workflow", "indexes"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".claude", "commands", "cranefilm.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".claude", "cranefilm", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".claude", "cranefilm", "workflow"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".claude", "cranefilm", "skills", "film-workflow.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".claude", "cranefilm", "skill-bundles", "film-workflow", "SKILL.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".claude", "cranefilm", "templates"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".claude", "cranefilm", "indexes"))).resolves.toBe(true);
 
     const claudeEntry = await fs.readFile(path.join(projectRoot, "CLAUDE.md"), "utf8");
     expect(claudeEntry).toContain("AGENTS.md");
     expect(claudeEntry).toContain("文档/智能体工作区");
     expect(claudeEntry).toContain("project-step-files");
     expect(claudeEntry).toContain("已启用步骤文件");
-    expect(claudeEntry).toContain(".claude/ai-video-workflow/");
-    expect(claudeEntry).toContain(".avw/shot-overrides.json");
+    expect(claudeEntry).toContain(".claude/cranefilm/");
+    expect(claudeEntry).toContain(".cranefilm/shot-overrides.json");
 
-    const claudeCommand = await fs.readFile(path.join(projectRoot, ".claude", "commands", "ai-video-workflow.md"), "utf8");
-    expect(claudeCommand).toContain(".avw/shot-overrides.json");
+    const claudeCommand = await fs.readFile(path.join(projectRoot, ".claude", "commands", "cranefilm.md"), "utf8");
+    expect(claudeCommand).toContain(".cranefilm/shot-overrides.json");
     expect(claudeCommand).toContain("04_关键帧生成/00_图片发片提示词总单.md");
 
     const claudeRuntimeRoot = path.join(projectRoot, ".claude");
@@ -330,7 +330,7 @@ describe("syncProject", () => {
   });
 
   test("writes Trae skills, rules, specs, and documents from the official pack", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-trae-sync-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-trae-sync-"));
     tempRoots.push(root);
 
     await createProject({
@@ -358,21 +358,21 @@ describe("syncProject", () => {
     await expect(fs.pathExists(path.join(projectRoot, "AGENTS.md"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(projectRoot, "CLAUDE.md"))).resolves.toBe(false);
     await expect(fs.pathExists(path.join(projectRoot, ".trae", "skills", "film-workflow", "SKILL.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".trae", "rules", "ai-video-workflow.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".trae", "specs", "ai-video-workflow", "indexes", "capability-index.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "skills", "film-workflow.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "skill-bundles", "film-workflow", "SKILL.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "templates"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "indexes"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".trae", "rules", "cranefilm.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".trae", "specs", "cranefilm", "indexes", "capability-index.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".trae", "documents", "cranefilm", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".trae", "documents", "cranefilm", "skills", "film-workflow.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".trae", "documents", "cranefilm", "skill-bundles", "film-workflow", "SKILL.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".trae", "documents", "cranefilm", "templates"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".trae", "documents", "cranefilm", "indexes"))).resolves.toBe(true);
 
-    const rules = await fs.readFile(path.join(projectRoot, ".trae", "rules", "ai-video-workflow.md"), "utf8");
+    const rules = await fs.readFile(path.join(projectRoot, ".trae", "rules", "cranefilm.md"), "utf8");
     expect(rules).toContain("AGENTS.md");
     expect(rules).toContain("文档/智能体工作区");
     expect(rules).toContain("project-step-files");
     expect(rules).toContain("已启用步骤文件");
-    expect(rules).toContain(".trae/documents/ai-video-workflow/");
-    expect(rules).toContain(".avw/shot-overrides.json");
+    expect(rules).toContain(".trae/documents/cranefilm/");
+    expect(rules).toContain(".cranefilm/shot-overrides.json");
 
     const traeRuntimeRoot = path.join(projectRoot, ".trae");
     const runtimeFiles = await listTextRuntimeFiles(traeRuntimeRoot);
@@ -388,7 +388,7 @@ describe("syncProject", () => {
   });
 
   test("does not overwrite existing shared agent workspace files or Claude entry", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-shared-preserve-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-shared-preserve-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "preserve-project");
     await seedWorkflowProject(projectRoot, "claude-code");
@@ -401,7 +401,7 @@ describe("syncProject", () => {
     await fs.writeFile(path.join(projectRoot, "USER.md"), "# Custom User\n", "utf8");
     await fs.ensureDir(path.join(projectRoot, "memory"));
     await fs.writeFile(path.join(projectRoot, "memory", "README.md"), "# Custom Memory\n", "utf8");
-    await fs.writeFile(path.join(projectRoot, ".claude", "commands", "ai-video-workflow.md"), "# Old Generated Command\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, ".claude", "commands", "cranefilm.md"), "# Old Generated Command\n", "utf8");
 
     await syncProject({
       repoRoot: path.resolve(__dirname, "../../.."),
@@ -418,7 +418,7 @@ describe("syncProject", () => {
     await expect(fs.readFile(path.join(projectRoot, "memory", "README.md"), "utf8")).resolves.toBe("# Custom Memory\n");
     await expect(fs.pathExists(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"))).resolves.toBe(true);
 
-    const generatedCommand = await fs.readFile(path.join(projectRoot, ".claude", "commands", "ai-video-workflow.md"), "utf8");
+    const generatedCommand = await fs.readFile(path.join(projectRoot, ".claude", "commands", "cranefilm.md"), "utf8");
     expect(generatedCommand).toContain("AGENTS.md");
     expect(generatedCommand).toContain("文档/智能体工作区");
     expect(generatedCommand).toContain("project-step-files");
@@ -426,7 +426,7 @@ describe("syncProject", () => {
   });
 
   test("preserves custom AGENTS while writing entrypoint reconciliation guidance", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-custom-agents-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-custom-agents-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "custom-agents-project");
     await seedWorkflowProject(projectRoot);
@@ -444,15 +444,15 @@ describe("syncProject", () => {
 
     await expect(fs.readFile(path.join(projectRoot, "AGENTS.md"), "utf8")).resolves.toBe("# Custom Agents\n\nRead SOUL.md first.\n");
     const reconciliation = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"), "utf8");
-    expect(reconciliation).toContain("标记：ai-video-workflow 共享智能体工作区。");
-    expect(reconciliation).toContain("## ai-video-workflow");
+    expect(reconciliation).toContain("标记：cranefilm 共享智能体工作区。");
+    expect(reconciliation).toContain("## cranefilm");
     expect(reconciliation).toContain("SOUL.md");
     expect(reconciliation).toContain("USER.md");
     expect(reconciliation).toContain("memory/");
   });
 
   test("preserves existing legacy 6-file shared workspace without injecting 边界与交接.md", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-legacy-workspace-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-legacy-workspace-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "legacy-workspace-project");
     await seedWorkflowProject(projectRoot);
@@ -483,7 +483,7 @@ describe("syncProject", () => {
   });
 
   test("refuses to sync a missing project root", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-sync-missing-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-sync-missing-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "missing-project");
 
@@ -500,7 +500,7 @@ describe("syncProject", () => {
   });
 
   test("refuses to sync a file path", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-sync-file-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-sync-file-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "not-a-directory.md");
     await fs.writeFile(projectRoot, "# Not a project\n", "utf8");
@@ -538,7 +538,7 @@ describe("syncProject", () => {
   });
 
   test("keeps shared workspace stable when syncing all IDE runtimes into one project", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-multi-sync-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-multi-sync-"));
     tempRoots.push(root);
 
     await createProject({
@@ -562,8 +562,8 @@ describe("syncProject", () => {
 
     await expectSharedAgentWorkspace(projectRoot);
     await expect(fs.pathExists(path.join(projectRoot, ".codex", "agent-rules.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "rules", "ai-video-workflow.mdc"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".claude", "commands", "ai-video-workflow.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".trae", "rules", "ai-video-workflow.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "rules", "cranefilm.mdc"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".claude", "commands", "cranefilm.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".trae", "rules", "cranefilm.md"))).resolves.toBe(true);
   });
 });

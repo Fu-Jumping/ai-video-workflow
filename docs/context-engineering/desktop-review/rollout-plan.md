@@ -1,5 +1,7 @@
 # 桌面审阅设计的推广计划
 
+> **Archival Note**: Historical Chinese desktop review rollout plan preserved for context.
+
 2026-11-26。分镜实现已合入桌面集成分支。各页面可以并行设计。每个界面在独立的执行工作树实现自己的内容和交互，已经稳定的跨页面合同由主对话统一协调。等不同类型的页面完成后，再集中提炼共用组件。
 
 ## 第一波设计

@@ -1,5 +1,7 @@
 # 桌面信息与交互设计指南
 
+> **Archival Note**: Historical Chinese desktop UI design & interaction guide preserved for design rationale reference.
+
 ## 从审阅任务选择布局
 
 先读实际路由、页面、源文件与读取接口。为当前页面列出用户要做的事、审阅对象、事实来源、可验证关联和接下来能做的决定。把已核实行为、设计建议与待确认合同分别标明。跨步骤的数据关系沿官方工作流核对，同一对象在总览、步骤页、集中审核、任务和交付等入口可能承担不同任务。

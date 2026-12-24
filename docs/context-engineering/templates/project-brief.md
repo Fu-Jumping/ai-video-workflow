@@ -1,5 +1,7 @@
 # 任务简报模板（project brief）
 
+> **Template Note (Chinese)**: Copyable tool-repository work-package brief template.
+
 > 用途：在工具仓库启动一项工作包（功能、修复、文档批次、调研）前，先把范围与验收写清。复制本文件到任务目录或对话中填写。这不是 pack 创作模板；创作项目模板在 `packs/official-ai-video/templates/`。
 
 ## 基本信息

@@ -1,5 +1,7 @@
 # 变更请求模板（change request）
 
+> **Template Note (Chinese)**: Copyable change-request & impact-analysis template for creative project reviews. See docs/context-engineering/05-task-routing.md for English routing.
+
 > 用途：修改**已完成**步骤内容或既有规范前的申请与影响分析记录。规则：先影响分析并回报对话，确认后再动（`packs/official-ai-video/workflow/quality-gates.md` §1）；语义层排查依据 `docs/zh/workflow/impact-analysis.md`。
 
 ## 变更基本信息

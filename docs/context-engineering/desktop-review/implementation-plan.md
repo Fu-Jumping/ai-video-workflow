@@ -1,5 +1,7 @@
 # 分镜审阅实施计划
 
+> **Archival Note**: Historical Chinese Step 3 storyboard implementation plan (already merged; preserved as archival record).
+
 本页保留分镜实施前的计划与开工基线。实现已本地合入，当前规则以[分镜产品规格](./storyboard-spec.md)和[决策 Q55](../07-decisions-and-open-questions.md)为准。下一波界面按[推广计划](./rollout-plan.md)开展设计。
 
 2026-11-25 已确认交付方式。第 3 步分镜界面与本批功能由同一棵工作树、同一个执行对话完成。以下 A–D 是树内提交和验证切片，按依赖推进，最终交一份候选和一份报告。手动改分镜顺序移入后续，保留既有的顺序读取与结构编辑能力。集中审核独立设计，其他步骤界面和最新版桌面首版整体验收继续另行处理。为完成分镜必需的 Step 4 对齐、Step 5 拼装和执行校验按获批范围同步。

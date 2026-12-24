@@ -8,56 +8,57 @@ Use the `official-ai-video` pack as the default workflow pack.
 - Use relative links only.
 - Commit messages (both subject and body) MUST be written in **English only**, following Conventional Commits (e.g. `feat(cli): ...`, `fix(desktop): ...`), preserving code identifiers, paths, and `Q/H/D/F` IDs (D68, effective 2026-12-24; historical commits are not rewritten).
 
-## 项目上下文工程（Context Engineering）
+## Context Engineering
 
-所有 Agent 的项目地图、任务路由与验证门禁位于 `docs/context-engineering/`。首次进入本仓库先读其 README（3 分钟上手路径）：
+Project maps, task routing, and verification gates for all agents live in `docs/context-engineering/`. Read its README first (3-minute onboarding path):
 
-1. `docs/context-engineering/00-project-context.md` —— 仓库身份、修改边界、必须确认的操作。
-2. `docs/context-engineering/05-task-routing.md` —— 任务类型 → 应读文档 → 可改文件 → 必须验证。
-3. `docs/context-engineering/06-verification-gates.md` —— 改完之后如何验证。
+1. `docs/context-engineering/00-project-context.md` — Repository identity, modification boundaries, and mandatory confirmation points.
+2. `docs/context-engineering/05-task-routing.md` — Task type -> required reading -> editable files -> required verification.
+3. `docs/context-engineering/06-verification-gates.md` — Verification commands and release gates after edits.
 
-规则冲突时以 `packs/official-ai-video/workflow/workflow-spec.md` 为最高解释顺序；上下文工程文档只是地图，不是第二份规范。
+When rules conflict, `packs/official-ai-video/workflow/workflow-spec.md` is the highest authority; context-engineering documents are maps, not a second specification.
 
-## 必须停止并请求用户确认的场景
+## Mandatory Stop-and-Confirm Scenarios
 
-- 任何消耗生成额度的操作（图片/视频生成、LibTV 真实执行）。
-- 破坏性操作（`--force` 删除、重置、覆盖用户文件）。
-- 修改已完成的步骤内容（先做影响分析并回报）。
-- Step 1 创作决策未确认：进入 Step 1 先完成决策访谈（`01_概念策划/00_决策记录.md`），P0 决策未确认或未获用户委托前不写故事内核与剧本正文。
-- 登记偏离（deviations.yaml）或放宽默认契约。
-- commit / push。
-- 发现规则与实际代码或文档不一致：登记到 `docs/context-engineering/07-decisions-and-open-questions.md` 并报告，不擅自修改业务行为。
+Stop and request explicit user confirmation before any of the following:
 
-## 对话引导（新手保障）
+- Any action that consumes generation credits (image/video generation, real LibTV or Dreamina execution).
+- Destructive actions (`--force` deletion, reset, or overwriting user files).
+- Modifying completed workflow steps (run impact analysis first and report the impact before editing).
+- Unconfirmed Step 1 creative decisions: complete the decision interview (`01_概念策划/00_决策记录.md`) before drafting the story kernel or script; do not write Step 1 prose before P0 decisions are confirmed or explicitly delegated.
+- Registering workflow deviations (`deviations.yaml`) or relaxing default contracts.
+- `git commit` or `git push`.
+- Discrepancies between rules and actual code/docs: log an open question in `docs/context-engineering/07-decisions-and-open-questions.md` and report it instead of silently altering behavior.
 
-- 用户首次接触或咨询型输入时：先用两三句介绍工作位置模型（本仓库是工具仓库，只用于维护工作流产品本身；创作项目由 CLI 在别处生成，创作工作全部在项目目录内进行），再给出下一步选项。
-- 每个实质性回复末尾以块引用附两行状态脚注：`> **【当前】** <位置与状态>` 与 `> **【下一步】** <具体动作>`，每行只说一件事。
-- 引导只指向真实存在的命令、文件与门禁，不复述门禁正文；完整口径见 `docs/context-engineering/09-conversation-guidance.md`。
+## Conversation Guidance (Beginner Safeguards)
 
-### 决策请求表达要求
+- When a user is new to this repo or asks exploratory questions, open with 2–3 sentences explaining the working-location model (this repository is the tool repository for maintaining the workflow product itself; creation projects are generated elsewhere by the CLI, and all creative work happens inside the project directory), then offer clear next-step options.
+- End every substantive reply with a two-line blockquote status footer: `> **【当前】** <位置与状态>` and `> **【下一步】** <具体动作>` (or localized equivalent matching the user's language), keeping one concise point per line.
+- Point only to real commands, files, and gates without restating full gate text. Full canon: `docs/context-engineering/09-conversation-guidance.md`.
 
-- 需要用户拍板时，只用简体中文直白说明：需要决定什么、可选方案、每个方案的直接影响和推荐选项。
-- 一次只提出一个核心决策；不得先倾倒实现细节、内部术语、代码编号或文件路径。
-- 用户不需要拍板时直接执行；只有确实会改变产品规则、数据安全边界或工作范围时才请求决策。
+### Decision Request Formatting
 
-## 阶段工作树规则（多阶段并行开发）
+- When asking the user to decide, explain plainly: what needs to be decided, the available options, the direct impact of each option, and the recommended choice.
+- Ask one core decision at a time; do not dump implementation details, internal jargon, code IDs, or file paths beforehand.
+- Execute directly when no decision is needed; only ask for confirmation when a choice changes product rules, data-safety boundaries, or scope.
 
-- **先建工作树，再写提示词**：任何交给阶段执行对话的任务书，必须在对应工作树已创建、且起点提交已现场核验之后才允许交付；不得先交付提示词、再让执行方自行建树。
-- 建树前先只读核对四项：`git worktree list --porcelain`、`git for-each-ref refs/heads`、目标路径是否已存在、目标分支是否已存在。任一冲突即停下报告，不复用、不覆盖、不改名绕过。
-- 建树后立刻记录并写入任务书：工作树绝对路径、阶段分支名、base HEAD（必须等于主分支现场 HEAD）。
-- 一阶段一工作树；主工作区只作集成目标，不在主工作区直接实现阶段任务。
-- 桌面阶段在分层测试全绿、领地无越界、既有零外呼断言保持通过后，由执行主对话自动合并回指定目标分支并按下条清理；仅异常上报，不再逐批等待用户审核合并。不推送远端；新文件合同及合同修订仍须逐条取得用户同意后登记。
-- 阶段合并完成后删除该阶段工作树与阶段分支（`git worktree remove` + `git branch -d`），保持目录清爽；删除前确认工作区已干净、结果已合入目标分支。
+## Multi-Stage Worktree Rules
 
-### 桌面线补充：工作树与提示词流程（2026-10-26 规定）
+- **Create the worktree before writing prompts**: Any task brief handed to a stage execution session may only be delivered after the corresponding worktree has been created and its base commit verified on disk. Never hand off a prompt asking the worker to create its own worktree.
+- Before creating a worktree, run four read-only checks: `git worktree list --porcelain`, `git for-each-ref refs/heads`, whether the target directory exists, and whether the target branch exists. Stop and report on any conflict — never reuse, overwrite, or rename around a conflict.
+- Record and embed in the task brief immediately after creation: worktree absolute path, stage branch name, and base HEAD (must match live main-branch HEAD).
+- One stage per worktree; the primary working tree serves only as the integration target and is not used for direct stage implementation.
+- For desktop stages, once layered tests are green, scope boundaries are clean, and zero-external-call assertions hold, the orchestrating session merges into the designated integration branch and removes the stage worktree and branch (`git worktree remove` + `git branch -d`). Only anomalies escalate; never push to remote without confirmation, and new or modified file contracts still require explicit user approval before registration.
 
-- 桌面线（桌面智能体路线）全部构建工作树统一建于仓库外同级独立工作树根目录（按本机环境配置，`<worktree-root>`）；一阶段（或一轮构建）一棵树，阶段合并后按上节规则删树删分支。
-- 在「先建工作树，再写提示词」之上再加一道闸：**本轮内容的所有待拍板项在主对话拍完（无任何待拍板项），才允许写提示词**。
-- 提示词必须写明三条红线：**不得擅自合并进主分支**（仅执行主对话在分层测试全绿、领地无越界、零外呼断言保持后按本轮任务书自动合并）；不推送远端；不消耗生成额度（真实模型调用需用户单独授权）。
-- 工作树对话工作结束且确认无任何待拍板项后，回复「发回主对话的报告」，固定回答五件事：做了什么 / 改了哪些文件 / 跑了哪些检查及结果 / 已知问题与限制 / 下一步建议。主对话审核；仍有要改的再生成新一轮提示词，循环直到该阶段验收通过。
-- 可并行的内容同时创建多棵工作树并行做，各树各分支；合并顺序由主对话排，先到先审不抢道。
-- 桌面线的阶段任务与验收口径见本地忽略目录中的桌面执行计划（`desktop-execution-plan-v1.md`，git 忽略区，不随库传播）。
-- **子代理执行模式（2026-10-28 拍板；2026-10-29 自动合并政策修订）**：主对话可直接派子代理进入工作树绝对路径执行任务书，**workflow 编排的子代理与普通子代理同一套规则、不做区分**。要点：任务书必含三条红线；子代理只在所属阶段分支提交，不合并、不推送；执行主对话独立检查并满足自动合并门禁后统一合并，异常上报；需要独立复核时由主对话另派**不带执行上下文**的独立子代理；用户搬运提示词的模式保留为可选。
+### Desktop Track Addendum (Effective 2026-10-26)
+
+- All desktop build worktrees live under an external sibling worktree root (`<worktree-root>`, machine-local) outside this repository; one worktree per stage/wave, cleaned up after merge.
+- **No pending decisions gate**: All open decisions for the current wave must be resolved in the main conversation before writing execution prompts.
+- Every task brief must state three hard red lines: **do not merge into the main branch unilaterally** (only the orchestrator merges after passing gates); **do not push to remote**; **do not spend generation credits** (real model calls require separate user authorization).
+- When a worktree session finishes with zero open decisions, it returns a concise report covering five items: what was done / files modified / checks run and results / known issues and limits / next steps.
+- Parallelizable waves may run in separate worktrees on separate branches; the orchestrator sequences merges cleanly.
+- Desktop stage plans live in the gitignored local planning directory (`desktop-execution-plan-v1.md`, never tracked in git).
+- **Subagent execution mode (approved 2026-10-28; auto-merge policy revised 2026-10-29)**: The orchestrator may dispatch subagents (including workflow-orchestrated subagents under identical rules) directly into a worktree path. Subagents commit only on their stage branch, never merge or push; the orchestrator independently verifies gates before merging, and spawns a fresh context-isolated subagent whenever independent review is needed.
 
 ## Testing
 
@@ -65,7 +66,7 @@ Use the `official-ai-video` pack as the default workflow pack.
 
 When the user says they want to test, retest, or run end-to-end verification, follow the machine-global skill `avw-isolated-e2e-testing`. Do not improvise a separate test method.
 
-### Required process
+### Required Process
 
 1. Load and read `avw-isolated-e2e-testing`.
 2. Act as the main/orchestrator conversation.
@@ -89,7 +90,7 @@ When the user says they want to test, retest, or run end-to-end verification, fo
 7. After the subagent returns, the main conversation performs comparison, review, issue classification, and final report.
 8. Do not generate or consume credits unless the user explicitly allows it.
 
-### Prompt formatting rules
+### Prompt Formatting Rules
 
 - A main-conversation test prompt should be delivered as **one single text code block**.
 - Do not nest triple backticks inside that block.

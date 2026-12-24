@@ -1,5 +1,7 @@
 # 桌面端结构化审阅设计
 
+> **Archival Note**: Historical Chinese desktop structured-review design index (archived 2026-11-25). Current active maps live in [../README.md](../README.md) and [../03-step-contracts.md](../03-step-contracts.md).
+
 2026-11-25 归档。样板覆盖官方工作流第 3 步分镜。手动排序留作后续设计，样板保留对应演示。集中审核、其他工作区的模式覆盖和最新版桌面首版整体验收仍待处理。
 
 | 场景 | 阅读入口 |

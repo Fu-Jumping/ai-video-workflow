@@ -1,5 +1,7 @@
 # 研究来源卡模板（research source card）
 
+> **Template Note (Chinese)**: Copyable tool-repo research source card template aligned with SRC-xxxx traceability.
+
 > 用途：为影响工具仓库决策的研究材料（测试结论、用户反馈、平台行为、外部文档）建立可追溯来源。对齐 Step 0 的 `SRC-xxxx` 口径：关键事实必须能回到来源，区分事实与推断。创作项目内的来源卡由 CLI 生成管理，不用本模板。
 
 ## 来源标识

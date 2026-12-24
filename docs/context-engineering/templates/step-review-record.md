@@ -1,5 +1,7 @@
 # 步骤审核记录模板（step review record）
 
+> **Template Note (Chinese)**: Copyable per-step review feedback record template.
+
 > 用途：创作项目每步交付后的审核闭环记录。字段对齐隔离测试 R2 轮"反馈→修改→再校验→通过"的记录口径（意见原文 / 处理 / 理由 / 修改文件）。一行一意见；复核通过后再进入下一步。
 
 ## 审核基本信息

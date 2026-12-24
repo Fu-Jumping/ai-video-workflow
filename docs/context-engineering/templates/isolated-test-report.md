@@ -1,5 +1,7 @@
 # 隔离测试报告模板（isolated test report）
 
+> **Template Note (Chinese)**: Copyable isolated E2E test report skeleton aligned with vw-isolated-e2e-testing. See docs/context-engineering/06-verification-gates.md.
+
 > 用途：隔离端到端测试 / 复测的报告骨架。结构对齐机器全局 skill `avw-isolated-e2e-testing` 的 REPORT.md 模板；红线与编排流程见 `docs/context-engineering/06-verification-gates.md` §4。测试目录：`<local-test-root>\avw-<轮次目录>\`（机器映射见 `docs/context-engineering/07-decisions-and-open-questions.md` D12）。
 
 # <项目名> 测试报告（第 N 轮）
