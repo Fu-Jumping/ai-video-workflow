@@ -4,30 +4,36 @@
 // - 默认导出跨平台交付包 + 直出成片 MP4（剪映草稿可选），缺视频绝不阻断导出；
 // - 统一 60 步撤销重做（Ctrl+Z / Ctrl+Y）、防抖自动保存 + 状态圆点 + 导航防丢守卫。
 import {
-  Check,
+  ArrowLeft,
+  ArrowRight,
   Clapperboard,
   ClipboardCheck,
+  Eraser,
   ExternalLink,
   Film,
   LayoutGrid,
   Lock,
+  Music,
   PanelLeft,
   PanelRight,
   Plus,
   Redo2,
   RotateCcw,
+  Save,
   Scissors,
   Send,
   Subtitles,
   Trash2,
   Undo2,
+  Volume2,
+  VolumeX,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import { IconArrowDown, IconArrowUp, IconBranch, IconExport, IconSequence } from "../components/icons.js";
+import { IconBranch, IconExport, IconSequence } from "../components/icons.js";
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
 import { ExternalHandoffButton } from "../components/workspace/external-handoff-button.js";
 import { StagePips } from "../components/stage-pips.js";
@@ -37,10 +43,15 @@ import { Input } from "../components/ui/input.js";
 import { ApiError, desktopClient, type RecheckView } from "../lib/api-client.js";
 import {
   deliveryClient,
+  type AudioTrackExtensionItemStored,
+  type AudioTrackKind,
   type AudioTracksExtensionStored,
   type EdlChecklistItem,
   type EdlChecklistView,
   type ExportPreflightReport,
+  type ProjectAudioAssetItem,
+  type SequenceAudioTrackAvailability,
+  type SequenceAudioTrackView,
   type SequenceClipType,
   type SequenceFitMode,
   type SequenceSegmentView,
@@ -51,7 +62,7 @@ import {
 import { projectConfigClient } from "../lib/project-config-client.js";
 import "./project-config-roughcut.css";
 import { errorGuidance } from "../lib/error-guidance.js";
-import { useLocale } from "../lib/i18n.js";
+import { useLocale, useT } from "../lib/i18n.js";
 import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExitStash } from "../lib/hot-exit-stash.js";
 import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
 import { navigate, registerNavigationGuard, type RouteParams } from "../lib/router.js";
@@ -68,6 +79,14 @@ import {
   useExternalWorkspaceSync,
 } from "../components/workspace/external-files-changed-banner.js";
 import { AbVideoPlayer, buildTimelineWindows, formatTimecode } from "./delivery/ab-video-player.js";
+import { AudioClipInspector } from "./delivery/audio-clip-inspector.js";
+import {
+  createDefaultAudioLaneState,
+  resolveAudioTrackWindow,
+  type AudioLaneControlState,
+  type AudioMixerTrackInput,
+} from "./delivery/audio-mixer.js";
+import { AudioTracksPanel, type LiveAudioTrackItem } from "./delivery/audio-tracks-panel.js";
 import { DeliveryExportReceipt, type ExportSummaryWithV2 } from "./delivery/delivery-export-receipt.js";
 import { DeliveryNextSteps } from "./delivery/delivery-next-steps.js";
 import { ExportPreflightPanel, type ExportRouteSelection } from "./delivery/export-preflight-panel.js";
@@ -120,6 +139,87 @@ interface DraftUsage {
 interface EditorSnapshot {
   usages: DraftUsage[];
   subtitles: SequenceSubtitlePutPayload[];
+  audioTracks: AudioTrackExtensionItemStored[];
+}
+
+function normalizeAudioTrackItem(track: AudioTrackExtensionItemStored): AudioTrackExtensionItemStored {
+  return {
+    id: track.id,
+    kind: track.kind,
+    ...(track.relativePath !== undefined ? { relativePath: track.relativePath } : {}),
+    startSeconds: track.startSeconds,
+    ...(track.endSeconds !== undefined ? { endSeconds: track.endSeconds } : {}),
+    ...(track.trimStartSeconds !== undefined ? { trimStartSeconds: track.trimStartSeconds } : {}),
+    ...(track.sourceDurationSeconds !== undefined ? { sourceDurationSeconds: track.sourceDurationSeconds } : {}),
+    ...(track.volume !== undefined ? { volume: track.volume } : {}),
+    ...(track.muted !== undefined ? { muted: track.muted } : {}),
+    ...(track.fadeInSeconds !== undefined ? { fadeInSeconds: track.fadeInSeconds } : {}),
+    ...(track.fadeOutSeconds !== undefined ? { fadeOutSeconds: track.fadeOutSeconds } : {}),
+    ...(track.loop !== undefined ? { loop: track.loop } : {}),
+    ...(track.label !== undefined ? { label: track.label } : {}),
+  };
+}
+
+function isAudioTrackValid(track: AudioTrackExtensionItemStored): boolean {
+  if (!track.id || !/^[a-zA-Z0-9_-]{1,120}$/u.test(track.id)) return false;
+  if (!Number.isFinite(track.startSeconds) || track.startSeconds < 0) return false;
+  if (track.endSeconds !== undefined && (!Number.isFinite(track.endSeconds) || track.endSeconds < track.startSeconds)) {
+    return false;
+  }
+  if (track.trimStartSeconds !== undefined && (!Number.isFinite(track.trimStartSeconds) || track.trimStartSeconds < 0)) {
+    return false;
+  }
+  if (track.volume !== undefined && (!Number.isFinite(track.volume) || track.volume < 0 || track.volume > 2)) {
+    return false;
+  }
+  if (
+    track.fadeInSeconds !== undefined &&
+    (!Number.isFinite(track.fadeInSeconds) || track.fadeInSeconds < 0 || track.fadeInSeconds > 30)
+  ) {
+    return false;
+  }
+  if (
+    track.fadeOutSeconds !== undefined &&
+    (!Number.isFinite(track.fadeOutSeconds) || track.fadeOutSeconds < 0 || track.fadeOutSeconds > 30)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isSnapshotInvalid(snap: EditorSnapshot, fps: number): boolean {
+  return snap.usages.some((u) => toPutUsage(u, fps) === null) || snap.audioTracks.some((a) => !isAudioTrackValid(a));
+}
+
+async function readFileAsBase64(file: File): Promise<string> {
+  if (typeof file.arrayBuffer === "function") {
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+      binary += String.fromCharCode(...slice);
+    }
+    return btoa(binary);
+  }
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = text.indexOf(",");
+      resolve(commaIdx >= 0 ? text.slice(commaIdx + 1) : text);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("file-read-failed"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function inferAudioLaneFromFileName(fileName: string): AudioTrackKind {
+  const lower = fileName.toLowerCase();
+  if (lower.includes("bgm") || lower.includes("music") || lower.includes("配乐")) return "bgm";
+  if (lower.includes("sfx") || lower.includes("fx") || lower.includes("音效")) return "sfx";
+  return "dubbing";
 }
 
 function quantizeFrame(seconds: number, fps: number): number {
@@ -241,6 +341,7 @@ function SubtitleRowEditor({
   onPatch: (patch: Partial<SequenceSubtitlePutPayload>) => void;
   onRemove: () => void;
 }) {
+  const { t } = useT();
   const [startDraft, setStartDraft] = useState(() => String(sub.offsetStart));
   const [endDraft, setEndDraft] = useState(() => String(sub.offsetEnd));
   const editingStartRef = useRef(false);
@@ -373,10 +474,16 @@ function SubtitleRowEditor({
         type="number"
         value={endDraft}
       />
-      <Button disabled={disabled} onClick={onRemove} size="sm" variant="outline">
-        <Trash2 size={11} />
-        删除
-      </Button>
+      <button
+        aria-label={t("删除字幕")}
+        className="prod-icon-btn prod-icon-btn--sm is-danger"
+        disabled={disabled}
+        onClick={onRemove}
+        title={t("删除字幕")}
+        type="button"
+      >
+        <Trash2 aria-hidden size={12} />
+      </button>
     </li>
   );
 }
@@ -392,6 +499,7 @@ export function SequencePage({
 } = {}) {
   const summary = useSyncExternalStore(subscribeOpenSummary, getOpenSummary);
   const effectiveLocale = useLocale();
+  const { t } = useT();
   const writeMode = useWriteMode();
   const isReadOnly = writeMode === "readonly";
   const [summaryRefreshTick, setSummaryRefreshTick] = useState(0);
@@ -399,10 +507,18 @@ export function SequencePage({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<ErrorView | null>(null);
 
-  const [snapshot, setSnapshot] = useState<EditorSnapshot>({ usages: [], subtitles: [] });
+  const [snapshot, setSnapshot] = useState<EditorSnapshot>({ usages: [], subtitles: [], audioTracks: [] });
   const [confirmedJson, setConfirmedJson] = useState<string>("");
   const [hydratedRoot, setHydratedRoot] = useState<string | null>(null);
-  const [audioExtension, setAudioExtension] = useState<AudioTracksExtensionStored>({ tracks: [] });
+  const [audioAssets, setAudioAssets] = useState<ProjectAudioAssetItem[]>([]);
+  const [audioAssetsLoaded, setAudioAssetsLoaded] = useState(false);
+  const [selectedAudioId, setSelectedAudioId] = useState<string | null>(null);
+  const [audioLaneState, setAudioLaneState] = useState<AudioLaneControlState>(() => createDefaultAudioLaneState());
+  const [audioImportBusy, setAudioImportBusy] = useState(false);
+  const [audioImportError, setAudioImportError] = useState<string | null>(null);
+  const audioImportBusyRef = useRef(false);
+  const audioFileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingAudioImportRef = useRef<{ kind: AudioTrackKind; replaceTrackId?: string } | null>(null);
 
   const undoStackRef = useRef<EditorSnapshot[]>([]);
   const redoStackRef = useRef<EditorSnapshot[]>([]);
@@ -481,6 +597,7 @@ export function SequencePage({
   const pageRef = useRef<HTMLDivElement | null>(null);
   const treeRef = useRef<HTMLElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
+  const rulerWrapRef = useRef<HTMLDivElement | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
   const exportSectionRef = useRef<HTMLDivElement | null>(null);
   const [narrowShot, setNarrowShot] = useState("");
@@ -532,6 +649,14 @@ export function SequencePage({
         ),
       ]);
       if (cancelled) return;
+      const hasAudioTracks = (data.audioTracksExtension?.tracks?.length ?? 0) > 0;
+      const audioAssetItems = hasAudioTracks
+        ? await deliveryClient.listAudioAssets().then(
+            (res) => res,
+            () => [] as ProjectAudioAssetItem[],
+          )
+        : [];
+      if (cancelled) return;
       const draftItems = draftOutcome.ok ? draftOutcome.data : [];
       setFreeDraftLoadError(draftOutcome.ok ? null : draftOutcome.message);
       const edlRes = edlOutcome.ok ? edlOutcome.data : null;
@@ -544,7 +669,12 @@ export function SequencePage({
       setEdlLoadError(edlOutcome.ok ? null : edlOutcome.message);
       const sourceUsages = (data.usages ?? data.segments).map(draftUsageOf);
       const sourceSubs = [...(data.subtitles ?? []), ...(data.obsoleteSubtitles ?? [])].map(subtitlePutOf);
-      const confirmed: EditorSnapshot = { usages: sourceUsages, subtitles: sourceSubs };
+      const sourceAudioTracks = (data.audioTracksExtension?.tracks ?? []).map(normalizeAudioTrackItem);
+      const confirmed: EditorSnapshot = {
+        usages: sourceUsages,
+        subtitles: sourceSubs,
+        audioTracks: sourceAudioTracks,
+      };
       const confirmedStr = JSON.stringify(confirmed);
 
       const stashKey = `sequence:${summary?.projectRoot ?? "__none__"}`;
@@ -569,14 +699,23 @@ export function SequencePage({
               note: "",
             })),
             subtitles: confirmed.subtitles,
+            audioTracks: confirmed.audioTracks,
           };
         } else if ("usages" in stashedRaw && Array.isArray((stashedRaw as EditorSnapshot).usages)) {
-          initial = stashedRaw as EditorSnapshot;
+          const parsedStash = stashedRaw as Partial<EditorSnapshot>;
+          initial = {
+            usages: parsedStash.usages ?? confirmed.usages,
+            subtitles: Array.isArray(parsedStash.subtitles) ? parsedStash.subtitles : confirmed.subtitles,
+            audioTracks: Array.isArray(parsedStash.audioTracks)
+              ? parsedStash.audioTracks.map(normalizeAudioTrackItem)
+              : confirmed.audioTracks,
+          };
         }
       }
 
       setView(data);
-      setAudioExtension(data.audioTracksExtension ?? { tracks: [] });
+      setAudioAssets(audioAssetItems);
+      setAudioAssetsLoaded(hasAudioTracks);
       setConfirmedJson(confirmedStr);
       setSnapshot(initial);
       setHydratedRoot(summary?.projectRoot ?? null);
@@ -626,9 +765,17 @@ export function SequencePage({
     setCancelExportError(null);
     setQuickExportBusy(false);
     setView(null);
-    setSnapshot({ usages: [], subtitles: [] });
+    setSnapshot({ usages: [], subtitles: [], audioTracks: [] });
     setConfirmedJson("");
     setSelectedUsageId(null);
+    setSelectedAudioId(null);
+    setAudioAssets([]);
+    setAudioAssetsLoaded(false);
+    setAudioLaneState(createDefaultAudioLaneState());
+    audioImportBusyRef.current = false;
+    pendingAudioImportRef.current = null;
+    setAudioImportBusy(false);
+    setAudioImportError(null);
     setPlayheadSeconds(0);
     setEdlCategoryFilter("all");
     setEdlChecklist(null);
@@ -757,14 +904,27 @@ export function SequencePage({
   }, [dirty, snapshot, stashKey, summary?.projectRoot, hydratedRoot, loading, confirmedJson, saveState]);
 
   const buildPayload = useCallback(
-    (target: EditorSnapshot): { usages: SequenceUsagePutPayload[]; subtitles: SequenceSubtitlePutPayload[] } | null => {
+    (
+      target: EditorSnapshot,
+    ): {
+      usages: SequenceUsagePutPayload[];
+      subtitles: SequenceSubtitlePutPayload[];
+      audioTracksExtension: AudioTracksExtensionStored;
+    } | null => {
       const usages: SequenceUsagePutPayload[] = [];
       for (const item of target.usages) {
         const parsed = toPutUsage(item, fps);
         if (parsed === null) return null;
         usages.push(parsed);
       }
-      return { usages, subtitles: target.subtitles };
+      for (const track of target.audioTracks) {
+        if (!isAudioTrackValid(track)) return null;
+      }
+      return {
+        usages,
+        subtitles: target.subtitles,
+        audioTracksExtension: { tracks: target.audioTracks.map(normalizeAudioTrackItem) },
+      };
     },
     [fps],
   );
@@ -787,7 +947,7 @@ export function SequencePage({
         const data = await deliveryClient.putSequenceV2({
           usages: payload.usages,
           subtitles: payload.subtitles,
-          audioTracksExtension: audioExtension,
+          audioTracksExtension: payload.audioTracksExtension,
           expectedSequenceFingerprint: view.sequenceFingerprint ?? null,
         });
         if (!mountedRef.current || root !== projectRootRef.current) return false;
@@ -797,9 +957,9 @@ export function SequencePage({
         const savedSnap: EditorSnapshot = {
           usages: (data.usages ?? data.segments).map(draftUsageOf),
           subtitles: [...(data.subtitles ?? []), ...(data.obsoleteSubtitles ?? [])].map(subtitlePutOf),
+          audioTracks: (data.audioTracksExtension?.tracks ?? []).map(normalizeAudioTrackItem),
         };
         setView(data);
-        setAudioExtension(data.audioTracksExtension ?? { tracks: [] });
         setConfirmedJson(JSON.stringify(savedSnap));
         setSnapshot(savedSnap);
         setSavedNotice(`已保存 · ${savedSnap.usages.length} 段 · ${formatTimestamp(data.updatedAt ?? new Date().toISOString())}`);
@@ -825,7 +985,7 @@ export function SequencePage({
         }
       }
     },
-    [audioExtension, buildPayload, isReadOnly, saveState, view],
+    [buildPayload, isReadOnly, saveState, view],
   );
 
   const externalSync = useExternalWorkspaceSync({
@@ -835,7 +995,7 @@ export function SequencePage({
     matchesEvent: (event) =>
       eventMatchesWorkspacePaths(event, {
         categories: ["config", "media"],
-        relPathPrefixes: ["06_执行计划/", "05_视频生成/", "03_分镜与镜头/"],
+        relPathPrefixes: ["06_执行计划/", "05_视频生成/", "03_分镜与镜头/", "assets/library/audio/"],
         exactRelPaths: [".cranefilm/sequence.json"],
       }),
     onSilentRefresh: () => {
@@ -878,7 +1038,7 @@ export function SequencePage({
         undoStackRef.current = [...undoStackRef.current.slice(-(MAX_UNDO_HISTORY - 1)), prev];
         redoStackRef.current = [];
         syncHistoryFlags();
-        setDraftInvalid(next.usages.some((u) => toPutUsage(u, fps) === null));
+        setDraftInvalid(isSnapshotInvalid(next, fps));
         setSavedNotice(null);
         return next;
       });
@@ -895,7 +1055,7 @@ export function SequencePage({
     setSnapshot((curr) => {
       redoStackRef.current = [...redoStackRef.current.slice(-(MAX_UNDO_HISTORY - 1)), curr];
       syncHistoryFlags();
-      setDraftInvalid(previous.usages.some((u) => toPutUsage(u, fps) === null));
+      setDraftInvalid(isSnapshotInvalid(previous, fps));
       return previous;
     });
   }, [canEdit, fps, syncHistoryFlags]);
@@ -909,7 +1069,7 @@ export function SequencePage({
     setSnapshot((curr) => {
       undoStackRef.current = [...undoStackRef.current.slice(-(MAX_UNDO_HISTORY - 1)), curr];
       syncHistoryFlags();
-      setDraftInvalid(next.usages.some((u) => toPutUsage(u, fps) === null));
+      setDraftInvalid(isSnapshotInvalid(next, fps));
       return next;
     });
   }, [canEdit, fps, syncHistoryFlags]);
@@ -1150,6 +1310,26 @@ export function SequencePage({
     return () => window.clearTimeout(timer);
   }, [loading, view, dirty, runPreflightNow]);
 
+  useEffect(() => {
+    if (selectedAudioId === null || audioAssetsLoaded || loading || view === null) return;
+    const root = projectRootRef.current;
+    let cancelled = false;
+    void deliveryClient
+      .listAudioAssets()
+      .then((items) => {
+        if (cancelled || root !== projectRootRef.current) return;
+        setAudioAssets(items);
+        setAudioAssetsLoaded(true);
+      })
+      .catch(() => {
+        if (cancelled || root !== projectRootRef.current) return;
+        setAudioAssetsLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [audioAssetsLoaded, loading, selectedAudioId, view]);
+
   if (summary === null) return <SequenceUnavailable />;
 
   const nextUsageId = (prefix = "usage") => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1204,17 +1384,23 @@ export function SequencePage({
   const moveUsage = (index: number, delta: -1 | 1): void => {
     const target = index + delta;
     if (target < 0 || target >= snapshot.usages.length) return;
+    const movingId = snapshot.usages[index]?.usageId ?? null;
     applyEdit((prev) => {
       const next = [...prev.usages];
       const [row] = next.splice(index, 1);
       next.splice(target, 0, row!);
       return { ...prev, usages: next };
     });
+    if (movingId) {
+      setSelectedUsageId(movingId);
+      setSelectedAudioId(null);
+    }
   };
 
   /** 删段同时将绑定该片段的字幕安全转入待处置抽屉（彻底杜绝 0 秒飘字）。 */
   const removeUsage = (usageId: string): void => {
     applyEdit((prev) => ({
+      ...prev,
       usages: prev.usages.filter((u) => u.usageId !== usageId),
       subtitles: prev.subtitles.map((sub) =>
         sub.anchorUsageId === usageId
@@ -1222,6 +1408,9 @@ export function SequencePage({
           : sub,
       ),
     }));
+    if (selectedUsageId === usageId) {
+      setSelectedUsageId(null);
+    }
   };
 
   /** 中点拆分片段并同步重算锚定字幕，绝不产生 < 0.2s 碎片或留空出点白增静图时长。 */
@@ -1320,7 +1509,7 @@ export function SequencePage({
           }
         }
       }
-      return { usages: nextUsages, subtitles: nextSubs };
+      return { ...prev, usages: nextUsages, subtitles: nextSubs };
     });
   };
 
@@ -1444,8 +1633,10 @@ export function SequencePage({
     const reset: EditorSnapshot = {
       usages: (view.usages ?? view.segments).map(draftUsageOf),
       subtitles: [...(view.subtitles ?? []), ...(view.obsoleteSubtitles ?? [])].map(subtitlePutOf),
+      audioTracks: (view.audioTracksExtension?.tracks ?? []).map(normalizeAudioTrackItem),
     };
     setSnapshot(reset);
+    setSelectedAudioId(null);
     setDraftInvalid(false);
     setSavedNotice(null);
   };
@@ -1510,19 +1701,364 @@ export function SequencePage({
   }));
   const readyCount = liveSegmentsForPlayer.filter((s) => s.selection.status === "accepted" || s.selection.status === "unreviewed").length;
   const { windows: timelineWindows, totalDurationSeconds } = buildTimelineWindows(liveSegmentsForPlayer);
+  const timelinePixelsPerSecond = Math.round(44 * timelineZoom);
+
+  const viewAudioById = new Map<string, SequenceAudioTrackView>();
+  const viewAudioByRelPath = new Map<string, SequenceAudioTrackView>();
+  for (const audioView of view?.audioTracks ?? []) {
+    viewAudioById.set(audioView.id, audioView);
+    if (audioView.relativePath !== null && !viewAudioByRelPath.has(audioView.relativePath)) {
+      viewAudioByRelPath.set(audioView.relativePath, audioView);
+    }
+  }
+  const audioAssetByRelPath = new Map<string, ProjectAudioAssetItem>();
+  for (const asset of audioAssets) {
+    audioAssetByRelPath.set(asset.relativePath, asset);
+  }
+
+  const liveAudioTracks: LiveAudioTrackItem[] = snapshot.audioTracks.map((track) => {
+    const baseView = viewAudioById.get(track.id);
+    const sameRel = baseView !== undefined && baseView.relativePath === (track.relativePath ?? null);
+    const matchedRelView = !sameRel && track.relativePath ? viewAudioByRelPath.get(track.relativePath) : undefined;
+    const effectiveView = sameRel ? baseView : matchedRelView;
+    const libAsset = track.relativePath ? audioAssetByRelPath.get(track.relativePath) : undefined;
+    const sourceDurationSeconds =
+      track.sourceDurationSeconds ??
+      libAsset?.durationSeconds ??
+      effectiveView?.sourceDurationSeconds ??
+      null;
+    const availability: SequenceAudioTrackAvailability = !track.relativePath
+      ? "unbound"
+      : effectiveView !== undefined
+        ? effectiveView.availability
+        : "ready";
+    const resolvedWin = resolveAudioTrackWindow(
+      {
+        startSeconds: track.startSeconds,
+        endSeconds: track.endSeconds ?? (sameRel ? baseView.endSeconds : null),
+        trimStartSeconds: track.trimStartSeconds ?? 0,
+        sourceDurationSeconds,
+      },
+      totalDurationSeconds,
+    );
+    const fallbackLabel =
+      track.label?.trim() ||
+      (sameRel && baseView.label ? baseView.label : "") ||
+      (track.relativePath ? (track.relativePath.split("/").pop()?.replace(/\.[^.]+$/u, "") ?? track.id) : track.id);
+    return {
+      track,
+      label: fallbackLabel,
+      availability,
+      sourceDurationSeconds,
+      resolvedStartSeconds: resolvedWin.startSeconds,
+      resolvedEndSeconds: Math.max(resolvedWin.startSeconds + MIN_CLIP_SECONDS, resolvedWin.endSeconds),
+      effectiveDurationSeconds: Math.max(MIN_CLIP_SECONDS, resolvedWin.durationSeconds),
+      issueMessage: effectiveView?.issueMessage ?? (availability === "unbound" ? t("尚未绑定音频文件") : null),
+    };
+  });
+
+  const mixerAudioTracks: AudioMixerTrackInput[] = liveAudioTracks.map((item) => ({
+    id: item.track.id,
+    kind: item.track.kind,
+    sourcePath: item.track.relativePath ?? null,
+    startSeconds: item.resolvedStartSeconds,
+    endSeconds: item.resolvedEndSeconds,
+    trimStartSeconds: item.track.trimStartSeconds ?? 0,
+    sourceDurationSeconds: item.sourceDurationSeconds,
+    volume: item.track.volume ?? 1,
+    muted: item.track.muted === true,
+    fadeInSeconds: item.track.fadeInSeconds ?? 0,
+    fadeOutSeconds: item.track.fadeOutSeconds ?? 0,
+    loop: item.track.loop === true,
+    available: item.availability === "ready",
+  }));
+
+  const selectedAudioItem = selectedAudioId !== null
+    ? (liveAudioTracks.find((item) => item.track.id === selectedAudioId) ?? null)
+    : null;
   const selectedUsage = snapshot.usages.find((u) => u.usageId === selectedUsageId) ?? snapshot.usages[0] ?? null;
-  const selectedLive = selectedUsage ? (liveSegmentsForPlayer.find((s) => s.usageId === selectedUsage.usageId) ?? null) : null;
+  const selectedUsageIndex = selectedUsage
+    ? snapshot.usages.findIndex((u) => u.usageId === selectedUsage.usageId)
+    : -1;
+  const selectedLive = selectedUsageIndex >= 0 ? (liveSegmentsForPlayer[selectedUsageIndex] ?? null) : null;
+
+  const safeTimelinePps = Math.max(16, timelinePixelsPerSecond);
+  const timelineScaleDurationSeconds = (() => {
+    let maxEnd = Math.max(1, Number.isFinite(totalDurationSeconds) ? totalDurationSeconds : 0);
+    for (const item of liveAudioTracks) {
+      if (item.resolvedEndSeconds > maxEnd) maxEnd = item.resolvedEndSeconds;
+    }
+    return maxEnd;
+  })();
+  const videoTrackContentWidthPx = timelineWindows.reduce(
+    (sum, w) => sum + Math.max(76, Math.round(w.durationSeconds * safeTimelinePps)),
+    0,
+  );
+  const timelineTrackWidthPx = Math.max(
+    480,
+    Math.round(timelineScaleDurationSeconds * safeTimelinePps),
+    videoTrackContentWidthPx,
+  );
+  const timelinePlayheadLeftPx = Math.max(
+    0,
+    Math.min(timelineTrackWidthPx, Math.round(playheadSeconds * safeTimelinePps)),
+  );
+  const rulerMajorStep = safeTimelinePps >= 56 ? 1 : safeTimelinePps >= 30 ? 2 : 5;
+  const rulerMinorStep = timelineScaleDurationSeconds > 240 ? rulerMajorStep : Math.max(1, Math.floor(rulerMajorStep / 2));
+  const rulerTicks: Array<{ sec: number; major: boolean }> = [];
+  const rulerMaxSec = Math.ceil(timelineScaleDurationSeconds);
+  for (let s = 0; s <= rulerMaxSec; s += rulerMinorStep) {
+    rulerTicks.push({ sec: s, major: s % rulerMajorStep === 0 });
+  }
+
+  const selectedTrimStartNum = selectedUsage && selectedUsage.trimStart.trim() !== "" ? Number(selectedUsage.trimStart) : 0;
+  const selectedTrimStartSafe = Number.isFinite(selectedTrimStartNum) && selectedTrimStartNum >= 0 ? selectedTrimStartNum : 0;
+  const selectedTrimEndParsed = selectedUsage && selectedUsage.trimEnd.trim() !== "" ? Number(selectedUsage.trimEnd) : null;
+  const selectedTrimEndSafe =
+    selectedTrimEndParsed !== null && Number.isFinite(selectedTrimEndParsed) && selectedTrimEndParsed >= 0
+      ? selectedTrimEndParsed
+      : selectedLive !== null && (selectedLive.selection.effectiveSeconds !== null || selectedLive.selection.durationSeconds !== null)
+        ? selectedTrimStartSafe + (selectedLive.selection.effectiveSeconds ?? selectedLive.selection.durationSeconds ?? 0)
+        : null;
+
+  const nextAudioTrackId = (kind: AudioTrackKind) =>
+    `audio_${kind}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+  const upsertAudioAssetState = (asset: ProjectAudioAssetItem): void => {
+    setAudioAssets((prev) => {
+      const filtered = prev.filter((item) => item.relativePath !== asset.relativePath);
+      return [asset, ...filtered];
+    });
+  };
+
+  const addAudioFromAsset = (
+    asset: ProjectAudioAssetItem,
+    kind: AudioTrackKind,
+    replaceTrackId?: string,
+  ): void => {
+    upsertAudioAssetState(asset);
+    if (replaceTrackId !== undefined) {
+      applyEdit((prev) => ({
+        ...prev,
+        audioTracks: prev.audioTracks.map((item) => {
+          if (item.id !== replaceTrackId) return item;
+          const baseStart = item.startSeconds;
+          const nextDur = asset.durationSeconds !== null && asset.durationSeconds > 0
+            ? asset.durationSeconds
+            : Math.max(MIN_CLIP_SECONDS, (item.endSeconds ?? baseStart + 3) - baseStart);
+          const nextEnd = item.loop
+            ? (item.endSeconds ?? quantizeFrame(baseStart + nextDur, fps))
+            : quantizeFrame(baseStart + nextDur, fps);
+          return {
+            ...item,
+            relativePath: asset.relativePath,
+            ...(asset.durationSeconds !== null && asset.durationSeconds > 0
+              ? { sourceDurationSeconds: asset.durationSeconds }
+              : {}),
+            endSeconds: Math.max(quantizeFrame(baseStart + MIN_CLIP_SECONDS, fps), nextEnd),
+            trimStartSeconds: 0,
+            label: item.label?.trim() ? item.label : asset.fileName.replace(/\.[^.]+$/u, ""),
+          };
+        }),
+      }));
+      setSelectedAudioId(replaceTrackId);
+      return;
+    }
+
+    const newId = nextAudioTrackId(kind);
+    const startSeconds = kind === "bgm" ? 0 : quantizeFrame(Math.max(0, playheadSeconds), fps);
+    const sourceDur = asset.durationSeconds !== null && asset.durationSeconds > 0 ? asset.durationSeconds : null;
+    const defaultDuration =
+      kind === "bgm" && totalDurationSeconds > 0
+        ? Math.max(MIN_CLIP_SECONDS, totalDurationSeconds)
+        : Math.max(MIN_CLIP_SECONDS, sourceDur ?? 3);
+    const endSeconds = quantizeFrame(startSeconds + defaultDuration, fps);
+    const shouldLoop = kind === "bgm" && sourceDur !== null && sourceDur + 0.05 < defaultDuration;
+    const newTrack: AudioTrackExtensionItemStored = {
+      id: newId,
+      kind,
+      relativePath: asset.relativePath,
+      startSeconds,
+      endSeconds,
+      trimStartSeconds: 0,
+      ...(sourceDur !== null ? { sourceDurationSeconds: sourceDur } : {}),
+      volume: kind === "bgm" ? 0.35 : 1,
+      muted: false,
+      fadeInSeconds: kind === "bgm" ? 0.5 : 0,
+      fadeOutSeconds: kind === "bgm" ? 0.8 : 0,
+      loop: shouldLoop,
+      label: asset.fileName.replace(/\.[^.]+$/u, ""),
+    };
+    applyEdit((prev) => ({
+      ...prev,
+      audioTracks: [...prev.audioTracks, newTrack],
+    }));
+    setSelectedAudioId(newId);
+  };
+
+  const handleImportAudio = async (target: { kind: AudioTrackKind; replaceTrackId?: string }): Promise<void> => {
+    if (!canEdit || audioImportBusyRef.current) return;
+    setAudioImportError(null);
+    const desktopBridge = typeof window !== "undefined" ? window.desktop : undefined;
+    if (desktopBridge !== undefined && typeof desktopBridge.selectFiles === "function") {
+      const root = projectRootRef.current;
+      audioImportBusyRef.current = true;
+      setAudioImportBusy(true);
+      try {
+        const picked = await desktopBridge.selectFiles({
+          title: t("选择音频文件"),
+          multiple: false,
+          filters: [{ name: t("音频文件"), extensions: ["mp3", "wav", "m4a", "aac", "ogg", "flac"] }],
+        });
+        if (!mountedRef.current || root !== projectRootRef.current) return;
+        if (!Array.isArray(picked) || picked.length === 0 || !picked[0]) return;
+        const imported = await deliveryClient.importAudioAsset({ sourcePath: picked[0] });
+        if (!mountedRef.current || root !== projectRootRef.current) return;
+        addAudioFromAsset(imported.asset, target.kind, target.replaceTrackId);
+      } catch (error: unknown) {
+        if (!mountedRef.current || root !== projectRootRef.current) return;
+        setAudioImportError(error instanceof Error ? error.message : t("导入音频失败"));
+      } finally {
+        if (root === projectRootRef.current) {
+          audioImportBusyRef.current = false;
+          if (mountedRef.current) setAudioImportBusy(false);
+        }
+      }
+      return;
+    }
+
+    // 浏览器 / 演示模式回退：使用原生 <input type="file"> 读取 base64 并调用 importAudioAsset
+    pendingAudioImportRef.current = target;
+    if (audioFileInputRef.current) {
+      audioFileInputRef.current.value = "";
+      audioFileInputRef.current.click();
+    }
+  };
+
+  const handleFallbackAudioFileChange = async (event: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    const target = pendingAudioImportRef.current ?? { kind: "dubbing" as AudioTrackKind };
+    pendingAudioImportRef.current = null;
+    if (!file || !canEdit || audioImportBusyRef.current) return;
+    const root = projectRootRef.current;
+    audioImportBusyRef.current = true;
+    setAudioImportBusy(true);
+    setAudioImportError(null);
+    try {
+      const contentBase64 = await readFileAsBase64(file);
+      if (!mountedRef.current || root !== projectRootRef.current) return;
+      const imported = await deliveryClient.importAudioAsset({
+        fileName: file.name,
+        contentBase64,
+      });
+      if (!mountedRef.current || root !== projectRootRef.current) return;
+      addAudioFromAsset(imported.asset, target.kind, target.replaceTrackId);
+    } catch (error: unknown) {
+      if (!mountedRef.current || root !== projectRootRef.current) return;
+      setAudioImportError(error instanceof Error ? error.message : t("导入音频失败"));
+    } finally {
+      if (root === projectRootRef.current) {
+        audioImportBusyRef.current = false;
+        if (mountedRef.current) setAudioImportBusy(false);
+      }
+    }
+  };
+
+  const patchAudioTrack = (trackId: string, patch: Partial<AudioTrackExtensionItemStored>): void => {
+    applyEdit((prev) => ({
+      ...prev,
+      audioTracks: prev.audioTracks.map((item) => (item.id === trackId ? { ...item, ...patch } : item)),
+    }));
+  };
+
+  const removeAudioTrack = (trackId: string): void => {
+    applyEdit((prev) => ({
+      ...prev,
+      audioTracks: prev.audioTracks.filter((item) => item.id !== trackId),
+    }));
+    if (selectedAudioId === trackId) {
+      setSelectedAudioId(null);
+    }
+  };
+
+  const duplicateAudioTrack = (trackId: string): void => {
+    const source = liveAudioTracks.find((item) => item.track.id === trackId);
+    if (!source) return;
+    const newId = nextAudioTrackId(source.track.kind);
+    const dur = Math.max(MIN_CLIP_SECONDS, source.resolvedEndSeconds - source.resolvedStartSeconds);
+    const nextStart = quantizeFrame(source.resolvedEndSeconds, fps);
+    const copy: AudioTrackExtensionItemStored = {
+      ...normalizeAudioTrackItem(source.track),
+      id: newId,
+      startSeconds: nextStart,
+      endSeconds: quantizeFrame(nextStart + dur, fps),
+    };
+    applyEdit((prev) => ({
+      ...prev,
+      audioTracks: [...prev.audioTracks, copy],
+    }));
+    setSelectedAudioId(newId);
+  };
+
+  const alignAudioTrackToPlayhead = (trackId: string): void => {
+    const source = liveAudioTracks.find((item) => item.track.id === trackId);
+    if (!source) return;
+    const dur = Math.max(MIN_CLIP_SECONDS, source.resolvedEndSeconds - source.resolvedStartSeconds);
+    const nextStart = quantizeFrame(Math.max(0, playheadSeconds), fps);
+    patchAudioTrack(trackId, {
+      startSeconds: nextStart,
+      endSeconds: quantizeFrame(nextStart + dur, fps),
+    });
+  };
+
+  const fitAudioTrackToTimeline = (trackId: string): void => {
+    const source = liveAudioTracks.find((item) => item.track.id === trackId);
+    if (!source || totalDurationSeconds <= 0) return;
+    const targetEnd = quantizeFrame(Math.max(MIN_CLIP_SECONDS, totalDurationSeconds), fps);
+    const shouldEnableLoop =
+      source.track.kind === "bgm" &&
+      source.sourceDurationSeconds !== null &&
+      source.sourceDurationSeconds + 0.05 < targetEnd;
+    patchAudioTrack(trackId, {
+      startSeconds: 0,
+      endSeconds: targetEnd,
+      ...(shouldEnableLoop ? { loop: true } : {}),
+    });
+  };
+
+  const handleToggleAudioLaneMute = (kind: AudioTrackKind): void => {
+    setAudioLaneState((prev) => ({
+      ...prev,
+      muted: { ...prev.muted, [kind]: !prev.muted[kind] },
+    }));
+  };
+
+  const handleToggleAudioLaneSolo = (kind: AudioTrackKind): void => {
+    setAudioLaneState((prev) => {
+      const nextSolo = !prev.solo[kind];
+      return {
+        muted: nextSolo ? { ...prev.muted, [kind]: false } : prev.muted,
+        solo: { ...prev.solo, [kind]: nextSolo },
+      };
+    });
+  };
 
   const reorderUsage = (fromIndex: number, toIndex: number): void => {
     if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= snapshot.usages.length || toIndex >= snapshot.usages.length) {
       return;
     }
+    const movingId = snapshot.usages[fromIndex]?.usageId ?? null;
     applyEdit((prev) => {
       const next = [...prev.usages];
       const [moved] = next.splice(fromIndex, 1);
       next.splice(toIndex, 0, moved!);
       return { ...prev, usages: next };
     });
+    if (movingId) {
+      setSelectedUsageId(movingId);
+      setSelectedAudioId(null);
+    }
   };
 
   const cleanZeroDurationSubtitles = (): void => {
@@ -1558,7 +2094,7 @@ export function SequencePage({
         savedView = await deliveryClient.putSequenceV2({
           usages,
           subtitles: snapshot.subtitles,
-          audioTracksExtension: audioExtension,
+          audioTracksExtension: { tracks: snapshot.audioTracks.map(normalizeAudioTrackItem) },
           expectedSequenceFingerprint: view?.sequenceFingerprint ?? null,
         });
       } catch (error: unknown) {
@@ -1571,9 +2107,9 @@ export function SequencePage({
       const savedSnap: EditorSnapshot = {
         usages: (savedView.usages ?? savedView.segments).map(draftUsageOf),
         subtitles: [...(savedView.subtitles ?? []), ...(savedView.obsoleteSubtitles ?? [])].map(subtitlePutOf),
+        audioTracks: (savedView.audioTracksExtension?.tracks ?? []).map(normalizeAudioTrackItem),
       };
       setView(savedView);
-      setAudioExtension(savedView.audioTracksExtension ?? { tracks: [] });
       setConfirmedJson(JSON.stringify(savedSnap));
       setSnapshot(savedSnap);
       if (!savedView.sequenceFingerprint) {
@@ -1777,15 +2313,16 @@ export function SequencePage({
         <div className="space-y-1.5 rounded border border-dashed border-[var(--wb-hairline-strong)] p-2" data-testid="export-progress">
           <StagePips stages={exportTask.stages} />
           {exportTask.progressHint !== undefined && <p className="text-[11px] text-[var(--wb-ink-2)]" data-testid="export-progress-hint">{exportTask.progressHint}</p>}
-          <Button
-            variant="outline"
-            size="sm"
+          <button
+            className="prod-ghost-btn prod-ghost-btn--sm is-danger"
             disabled={cancellingExport}
             onClick={() => void handleCancelExport(exportTask.id)}
             data-testid="export-cancel"
+            type="button"
           >
-            {cancellingExport ? "取消中…" : "取消导出"}
-          </Button>
+            <X aria-hidden size={12} />
+            <span>{cancellingExport ? "取消中…" : "取消导出"}</span>
+          </button>
           {cancelExportError !== null && (
             <p className="text-[11.5px] text-[var(--wb-danger)]" role="alert" data-testid="export-cancel-error">
               {cancelExportError}
@@ -1836,7 +2373,7 @@ export function SequencePage({
             <button
               aria-label="收起或展开分场素材栏"
               aria-pressed={narrow ? binDrawerOpen : !binCollapsed}
-              className="icon-btn icon-btn--sm"
+              className="prod-icon-btn"
               data-testid="seq-bin-toggle"
               onClick={() => {
                 if (narrow) {
@@ -1852,7 +2389,7 @@ export function SequencePage({
               title="收起/展开素材栏"
               type="button"
             >
-              <PanelLeft size={15} />
+              <PanelLeft aria-hidden size={15} />
             </button>
           )}
           <span className="toolbar-section-title">成片</span>
@@ -1912,22 +2449,46 @@ export function SequencePage({
           </label>
           {roughCutEnabled && (
             <>
-              <Button data-testid="sequence-undo" disabled={!canEdit || !historyMeta.canUndo} onClick={undo} size="sm" title="撤销 (Ctrl+Z)" variant="outline">
-                <Undo2 size={13} />
-                撤销
-              </Button>
-              <Button data-testid="sequence-redo" disabled={!canEdit || !historyMeta.canRedo} onClick={redo} size="sm" title="重做 (Ctrl+Y)" variant="outline">
-                <Redo2 size={13} />
-                重做
-              </Button>
-              <Button data-testid="sequence-save" disabled={!dirty || !canEdit || draftInvalid} onClick={() => void commitSave(snapshot)} size="sm" variant="outline">
-                <Check size={13} />
-                保存
-              </Button>
+              <span aria-hidden className="prod-toolbar-sep" />
+              <button
+                aria-label={t("撤销")}
+                className="prod-icon-btn"
+                data-testid="sequence-undo"
+                disabled={!canEdit || !historyMeta.canUndo}
+                onClick={undo}
+                title={t("撤销 (Ctrl+Z)")}
+                type="button"
+              >
+                <Undo2 aria-hidden size={15} />
+              </button>
+              <button
+                aria-label={t("重做")}
+                className="prod-icon-btn"
+                data-testid="sequence-redo"
+                disabled={!canEdit || !historyMeta.canRedo}
+                onClick={redo}
+                title={t("重做 (Ctrl+Y)")}
+                type="button"
+              >
+                <Redo2 aria-hidden size={15} />
+              </button>
+              <button
+                aria-label={t("保存")}
+                className={cn("prod-icon-btn", dirty && canEdit && !draftInvalid && "is-dirty")}
+                data-testid="sequence-save"
+                disabled={!dirty || !canEdit || draftInvalid}
+                onClick={() => void commitSave(snapshot)}
+                title={t("保存")}
+                type="button"
+              >
+                <Save aria-hidden size={15} />
+              </button>
+              <span aria-hidden className="prod-toolbar-sep" />
             </>
           )}
           <ExternalHandoffButton target="step6" testId="sequence-handoff-btn" />
-          <Button
+          <button
+            className="prod-ghost-btn"
             onClick={() => {
               if (narrow) {
                 setBinDrawerOpen(false);
@@ -1944,29 +2505,47 @@ export function SequencePage({
                 });
               }
             }}
-            size="sm"
-            variant="outline"
+            title={t("导出")}
+            type="button"
           >
-            <IconExport size={13} />
-            导出
-          </Button>
-          <Button data-testid="sequence-goto-publish" onClick={() => navigate("publish")} size="sm" title="发布物料" variant="default">
-            <Send size={13} />
-            发布
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => navigate("storyboard")} data-testid="sequence-back-workbench" title="查看分镜">
-            <Clapperboard size={13} />
-            分镜
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => navigate("overview")} data-testid="sequence-back-overview" title="返回总览">
-            <LayoutGrid size={13} />
-            总览
-          </Button>
+            <IconExport size={14} />
+            <span>{t("导出")}</span>
+          </button>
+          <button
+            aria-label={t("分镜")}
+            className="prod-icon-btn"
+            data-testid="sequence-back-workbench"
+            onClick={() => navigate("storyboard")}
+            title={t("分镜")}
+            type="button"
+          >
+            <Clapperboard aria-hidden size={15} />
+          </button>
+          <button
+            aria-label={t("总览")}
+            className="prod-icon-btn"
+            data-testid="sequence-back-overview"
+            onClick={() => navigate("overview")}
+            title={t("总览")}
+            type="button"
+          >
+            <LayoutGrid aria-hidden size={15} />
+          </button>
+          <button
+            className="prod-cta-primary"
+            data-testid="sequence-goto-publish"
+            onClick={() => navigate("publish")}
+            title={t("发布物料")}
+            type="button"
+          >
+            <Send aria-hidden size={13} />
+            <span>{t("发布")}</span>
+          </button>
           {roughCutEnabled && (
             <button
               aria-label="收起或展开右侧属性导出栏"
               aria-pressed={narrow ? inspectorDrawerOpen : !inspectorCollapsed}
-              className="icon-btn icon-btn--sm"
+              className="prod-icon-btn"
               data-testid="seq-inspector-toggle"
               onClick={() => {
                 if (narrow) {
@@ -1982,7 +2561,7 @@ export function SequencePage({
               title="收起/展开属性栏"
               type="button"
             >
-              <PanelRight size={15} />
+              <PanelRight aria-hidden size={15} />
             </button>
           )}
         </div>
@@ -2050,10 +2629,10 @@ export function SequencePage({
                     role="alert"
                   >
                     <p className="font-medium">清单读取失败：{edlLoadError}</p>
-                    <Button data-testid="step6-edl-retry" onClick={() => void reloadEdlChecklist()} size="sm" variant="outline">
-                      <RotateCcw size={12} />
-                      重试
-                    </Button>
+                    <button className="prod-ghost-btn prod-ghost-btn--sm" data-testid="step6-edl-retry" onClick={() => void reloadEdlChecklist()} type="button">
+                      <RotateCcw aria-hidden size={12} />
+                      <span>重试</span>
+                    </button>
                   </div>
                 ) : filteredEdlItems.length === 0 ? (
                   <div className="p-6 text-center text-[12px] text-[var(--wb-ink-2)]" data-testid="step6-edl-empty">
@@ -2109,9 +2688,10 @@ export function SequencePage({
                         {`${recheckShots.length} 镜待重看 · ${recheckFirstLabel}`}
                       </span>
                       {recheckFirst !== null && (
-                        <Button size="sm" variant="outline" onClick={() => navigate("review", { shot: recheckFirst.shotId })} data-testid="delivery-recheck-locate">
-                          去重看
-                        </Button>
+                        <button className="prod-ghost-btn prod-ghost-btn--sm" onClick={() => navigate("review", { shot: recheckFirst.shotId })} data-testid="delivery-recheck-locate" type="button">
+                          <ExternalLink aria-hidden size={11} />
+                          <span>去重看</span>
+                        </button>
                       )}
                     </div>
                   </div>
@@ -2119,7 +2699,10 @@ export function SequencePage({
                 {recheckState === "error" && (
                   <div className="prod-field-group" role="status" data-testid="delivery-recheck-error">
                     <p className="text-[11.5px]">重看清单读取失败（不影响导出）</p>
-                    <Button size="sm" variant="outline" onClick={readRecheck} data-testid="delivery-recheck-retry">重试</Button>
+                    <button className="prod-ghost-btn prod-ghost-btn--sm self-start" onClick={readRecheck} data-testid="delivery-recheck-retry" type="button">
+                      <RotateCcw aria-hidden size={11} />
+                      <span>重试</span>
+                    </button>
                   </div>
                 )}
                 {renderExportSectionCard()}
@@ -2150,8 +2733,8 @@ export function SequencePage({
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] text-[var(--wb-ink-2)]">{availableShots.length} 镜</span>
                 {narrow && (
-                  <button type="button" className="btn btn-icon-sm" aria-label="收起分场素材栏" onClick={() => setBinDrawerOpen(false)}>
-                    <X size={13} />
+                  <button type="button" className="prod-icon-btn prod-icon-btn--sm" aria-label="收起分场素材栏" onClick={() => setBinDrawerOpen(false)}>
+                    <X aria-hidden size={13} />
                   </button>
                 )}
               </div>
@@ -2243,9 +2826,93 @@ export function SequencePage({
                   </ul>
                 )}
               </div>
+              {/* 项目音频素材库（assets/library/audio/） */}
+              <div className="mt-2 border-t border-[var(--wb-hairline)] pt-2" data-testid="audio-library-sidebar">
+                <div className="flex items-center justify-between gap-1 pb-1.5">
+                  <p className="text-[11px] font-medium text-[var(--wb-ink-2)] flex items-center gap-1">
+                    <Music size={12} />
+                    {t("音频素材")}
+                  </p>
+                  <div className="flex items-center gap-0.5">
+                    {!audioAssetsLoaded && (
+                      <button
+                        aria-label={t("读取音频素材")}
+                        className="prod-icon-btn prod-icon-btn--sm"
+                        data-testid="audio-library-load-btn"
+                        disabled={loading}
+                        onClick={() => {
+                          const root = projectRootRef.current;
+                          void deliveryClient
+                            .listAudioAssets()
+                            .then((items) => {
+                              if (root !== projectRootRef.current) return;
+                              setAudioAssets(items);
+                              setAudioAssetsLoaded(true);
+                            })
+                            .catch(() => {
+                              if (root === projectRootRef.current) setAudioAssetsLoaded(true);
+                            });
+                        }}
+                        title={t("读取音频素材")}
+                        type="button"
+                      >
+                        <RotateCcw aria-hidden size={13} />
+                      </button>
+                    )}
+                    <button
+                      aria-label={t("导入音频")}
+                      className="prod-icon-btn prod-icon-btn--sm"
+                      data-testid="audio-library-import-btn"
+                      disabled={!canEdit || audioImportBusy}
+                      onClick={() => void handleImportAudio({ kind: "bgm" })}
+                      title={t("导入音频")}
+                      type="button"
+                    >
+                      <Plus aria-hidden size={14} />
+                    </button>
+                  </div>
+                </div>
+                {audioAssets.length === 0 ? (
+                  <p className="text-[11px] text-[var(--wb-ink-3)]">{t("暂无音频素材")}</p>
+                ) : (
+                  <ul className="space-y-1">
+                    {audioAssets.map((asset, idx) => (
+                      <li key={asset.relativePath}>
+                        <button
+                          className="prod-shot-card w-full text-left"
+                          data-testid={`audio-library-add-${idx}`}
+                          disabled={!canEdit}
+                          onClick={() => addAudioFromAsset(asset, inferAudioLaneFromFileName(asset.fileName))}
+                          title={asset.relativePath}
+                          type="button"
+                        >
+                          <div className="prod-shot-card-top">
+                            <span className="prod-shot-title flex items-center gap-1">
+                              <Plus size={11} className="shrink-0" />
+                              {asset.fileName}
+                            </span>
+                            <span className="wb-status-pill tabular-nums">
+                              {asset.durationSeconds !== null ? `${asset.durationSeconds.toFixed(1)}s` : asset.format}
+                            </span>
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
           </aside>
         )}
+
+        <input
+          accept=".mp3,.wav,.m4a,.aac,.ogg,.flac"
+          className="hidden"
+          data-testid="audio-file-input-fallback"
+          onChange={(e) => void handleFallbackAudioFileChange(e)}
+          ref={audioFileInputRef}
+          type="file"
+        />
 
         {/* 中央暗房实时播放器舞台 */}
         <section
@@ -2267,6 +2934,8 @@ export function SequencePage({
             <>
               <AbVideoPlayer
                 aspectRatio={aspectRatio}
+                audioLaneState={audioLaneState}
+                audioTracks={mixerAudioTracks}
                 fps={fps}
                 {...(canEdit
                   ? {
@@ -2299,26 +2968,89 @@ export function SequencePage({
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] font-mono text-[var(--wb-ink-2)]">{formatTimecode(totalDurationSeconds, fps)}</span>
                 {narrow && (
-                  <button type="button" className="btn btn-icon-sm" aria-label="收起右侧属性导出栏" onClick={() => setInspectorDrawerOpen(false)}>
-                    <X size={13} />
+                  <button type="button" className="prod-icon-btn prod-icon-btn--sm" aria-label="收起右侧属性导出栏" onClick={() => setInspectorDrawerOpen(false)}>
+                    <X aria-hidden size={13} />
                   </button>
                 )}
               </div>
             </div>
             <div className="prod-pane-body">
-              {/* 选中片段属性快速面板 */}
-              {selectedUsage && selectedLive ? (
-                <div className="prod-field-group" data-testid="clip-inspector">
+              {/* 选中音频片段检查器 或 选中视频片段属性面板 */}
+              {selectedAudioItem !== null ? (
+                <AudioClipInspector
+                  audioAssets={audioAssets}
+                  disabled={!canEdit}
+                  fps={fps}
+                  importBusy={audioImportBusy}
+                  item={selectedAudioItem}
+                  onAlignToPlayhead={() => alignAudioTrackToPlayhead(selectedAudioItem.track.id)}
+                  onCloseSelection={() => setSelectedAudioId(null)}
+                  onDelete={() => removeAudioTrack(selectedAudioItem.track.id)}
+                  onDuplicate={() => duplicateAudioTrack(selectedAudioItem.track.id)}
+                  onFitToTimeline={() => fitAudioTrackToTimeline(selectedAudioItem.track.id)}
+                  onImportReplace={() =>
+                    void handleImportAudio({
+                      kind: selectedAudioItem.track.kind,
+                      replaceTrackId: selectedAudioItem.track.id,
+                    })
+                  }
+                  onPatch={(patch) => patchAudioTrack(selectedAudioItem.track.id, patch)}
+                  onReplaceWithAsset={(asset) => addAudioFromAsset(asset, selectedAudioItem.track.kind, selectedAudioItem.track.id)}
+                  playheadSeconds={playheadSeconds}
+                  totalDurationSeconds={totalDurationSeconds}
+                />
+              ) : selectedUsage && selectedLive ? (
+                <div className="prod-field-group prod-video-inspector" data-testid="clip-inspector">
                   <div className="prod-shot-card-top">
-                    <span className="text-[12px] font-semibold truncate">{displayNameOf(selectedUsage.shotId, selectedUsage.draftRelativePath)}</span>
-                    <SelectionBadge clipType={selectedUsage.clipType} status={selectedLive.selection.status} />
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="prod-video-index font-mono tabular-nums">#{selectedUsageIndex + 1}</span>
+                      <span className="text-[12px] font-semibold truncate">
+                        {displayNameOf(selectedUsage.shotId, selectedUsage.draftRelativePath)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <SelectionBadge clipType={selectedUsage.clipType} status={selectedLive.selection.status} />
+                      {(selectedLive.selection.status === "missing" || selectedLive.selection.status === "unreviewed") &&
+                        selectedUsage.clipType === "video" &&
+                        !selectedUsage.draftRelativePath && (
+                          <button
+                            className="prod-ghost-btn prod-ghost-btn--sm"
+                            data-testid="segment-review"
+                            onClick={() => navigate("review", { shot: selectedUsage.shotId })}
+                            type="button"
+                          >
+                            <ExternalLink aria-hidden size={11} />
+                            <span>{selectedLive.selection.status === "missing" ? t("去选材") : t("去审核")}</span>
+                          </button>
+                        )}
+                    </div>
                   </div>
-                  <div className="prod-field-grid text-[11px]">
-                    <label className="flex flex-col gap-1">
-                      <span className="text-[var(--wb-ink-2)]">入点(s)</span>
-                      <input
-                        className="wb-input"
+
+                  {selectedLive.recalculation !== null && (
+                    <p
+                      className="text-[11px] text-[var(--wb-warn)] rounded border border-[var(--diff-warn-border)] bg-[var(--diff-warn-bg)] px-2 py-1"
+                      data-testid="inspector-recalc-alert"
+                    >
+                      {selectedLive.recalculation.message}
+                    </p>
+                  )}
+
+                  {/* 入点 / 出点（双列对齐基线 + 等宽时间码） */}
+                  <div className="prod-video-timing-grid text-[11px]">
+                    <div className="prod-audio-timing-field">
+                      <div className="prod-audio-timing-head">
+                        <label className="prod-audio-timing-label" htmlFor="video-inspector-trim-start">
+                          {t("入点(s)")}
+                        </label>
+                        <code className="prod-audio-timing-tc" data-testid="video-inspector-trim-start-tc">
+                          {formatTimecode(selectedTrimStartSafe, fps)}
+                        </code>
+                      </div>
+                      <Input
+                        className="wb-input h-7 px-2 text-[12px] tabular-nums"
+                        data-testid="segment-trim-start"
                         disabled={!canEdit}
+                        id="video-inspector-trim-start"
                         min={0}
                         onChange={(e) => patchUsage(selectedUsage.usageId, { trimStart: e.target.value })}
                         placeholder="0"
@@ -2326,27 +3058,150 @@ export function SequencePage({
                         type="number"
                         value={selectedUsage.trimStart}
                       />
-                    </label>
-                    <label className="flex flex-col gap-1">
-                      <span className="text-[var(--wb-ink-2)]">出点(s)</span>
-                      <input
-                        className="wb-input"
+                    </div>
+                    <div className="prod-audio-timing-field">
+                      <div className="prod-audio-timing-head">
+                        <label className="prod-audio-timing-label" htmlFor="video-inspector-trim-end">
+                          {t("出点(s)")}
+                        </label>
+                        <code className="prod-audio-timing-tc" data-testid="video-inspector-trim-end-tc">
+                          {selectedTrimEndSafe !== null ? formatTimecode(selectedTrimEndSafe, fps) : "--:--:--"}
+                        </code>
+                      </div>
+                      <Input
+                        className="wb-input h-7 px-2 text-[12px] tabular-nums"
+                        data-testid="segment-trim-end"
                         disabled={!canEdit}
+                        id="video-inspector-trim-end"
                         min={0}
                         onChange={(e) => patchUsage(selectedUsage.usageId, { trimEnd: e.target.value })}
                         step={0.1}
                         type="number"
                         value={selectedUsage.trimEnd}
                       />
+                    </div>
+                  </div>
+
+                  {/* 片段类型 / 画幅适配 */}
+                  <div className="prod-field-grid text-[11px]">
+                    <label className="flex flex-col gap-1 min-w-0">
+                      <span className="text-[var(--wb-ink-2)]">{t("片段类型")}</span>
+                      <select
+                        aria-label={t("片段类型")}
+                        className="wb-select"
+                        data-testid="segment-clip-type"
+                        disabled={!canEdit}
+                        onChange={(e) => patchUsage(selectedUsage.usageId, { clipType: e.target.value as SequenceClipType })}
+                        value={selectedUsage.clipType}
+                      >
+                        <option value="video">{t("视频")}</option>
+                        <option value="placeholder_still">{t("暂代静图")}</option>
+                        <option value="intentional_still">{t("刻意静图")}</option>
+                        <option value="missing_placeholder">{t("缺位占位")}</option>
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-1 min-w-0">
+                      <span className="text-[var(--wb-ink-2)]">{t("画幅适配")}</span>
+                      <select
+                        aria-label={t("画幅适配")}
+                        className="wb-select"
+                        data-testid="segment-fit-mode"
+                        disabled={!canEdit}
+                        onChange={(e) =>
+                          patchUsage(selectedUsage.usageId, {
+                            fitModeOverride: (e.target.value || null) as SequenceFitMode | null,
+                          })
+                        }
+                        value={selectedUsage.fitModeOverride ?? ""}
+                      >
+                        <option value="">{t("全局")}</option>
+                        <option value="contain">{t("留边")}</option>
+                        <option value="cover">{t("铺满")}</option>
+                      </select>
                     </label>
                   </div>
+
+                  {/* 视频原声开关 */}
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-[var(--wb-ink-2)]">{t("视频原声")}</span>
+                    <label
+                      className={cn(
+                        "prod-video-audio-pill",
+                        selectedUsage.audioEnabled ? "is-active" : "is-muted",
+                        !canEdit && "is-disabled",
+                      )}
+                    >
+                      <input
+                        aria-label={t("视频原声")}
+                        checked={selectedUsage.audioEnabled}
+                        className="sr-only"
+                        data-testid="segment-audio-enabled"
+                        disabled={!canEdit}
+                        onChange={(e) => patchUsage(selectedUsage.usageId, { audioEnabled: e.target.checked })}
+                        type="checkbox"
+                      />
+                      {selectedUsage.audioEnabled ? <Volume2 aria-hidden size={12} /> : <VolumeX aria-hidden size={12} />}
+                      <span>{selectedUsage.audioEnabled ? t("有声") : t("静音")}</span>
+                    </label>
+                  </div>
+
+                  {/* 片段动作区（单行 4 图标无框工具条） */}
+                  <div className="prod-inspector-actions">
+                    <button
+                      aria-label={t("前移")}
+                      className="prod-icon-btn prod-icon-btn--md"
+                      data-testid="segment-up"
+                      disabled={!canEdit || selectedUsageIndex <= 0}
+                      onClick={() => moveUsage(selectedUsageIndex, -1)}
+                      title={t("前移")}
+                      type="button"
+                    >
+                      <ArrowLeft aria-hidden size={15} />
+                    </button>
+                    <button
+                      aria-label={t("后移")}
+                      className="prod-icon-btn prod-icon-btn--md"
+                      data-testid="segment-down"
+                      disabled={!canEdit || selectedUsageIndex < 0 || selectedUsageIndex >= snapshot.usages.length - 1}
+                      onClick={() => moveUsage(selectedUsageIndex, 1)}
+                      title={t("后移")}
+                      type="button"
+                    >
+                      <ArrowRight aria-hidden size={15} />
+                    </button>
+                    <button
+                      aria-label={t("拆分")}
+                      className="prod-icon-btn prod-icon-btn--md"
+                      data-testid="segment-split"
+                      disabled={!canEdit}
+                      onClick={() => splitUsage(selectedUsage.usageId)}
+                      title={t("拆分")}
+                      type="button"
+                    >
+                      <Scissors aria-hidden size={15} />
+                    </button>
+                    <button
+                      aria-label={t("删除")}
+                      className="prod-icon-btn prod-icon-btn--md is-danger"
+                      data-testid="segment-remove"
+                      disabled={!canEdit}
+                      onClick={() => removeUsage(selectedUsage.usageId)}
+                      title={t("删除")}
+                      type="button"
+                    >
+                      <Trash2 aria-hidden size={15} />
+                    </button>
+                  </div>
+
+                  {/* 备注 */}
                   <label className="flex flex-col gap-1 text-[11px]">
-                    <span className="text-[var(--wb-ink-2)]">备注</span>
+                    <span className="text-[var(--wb-ink-2)]">{t("备注")}</span>
                     <input
                       className="wb-input"
+                      data-testid="segment-note"
                       disabled={!canEdit}
                       onChange={(e) => patchUsage(selectedUsage.usageId, { note: e.target.value })}
-                      placeholder="备注…"
+                      placeholder={t("备注…")}
                       value={selectedUsage.note}
                     />
                   </label>
@@ -2363,9 +3218,10 @@ export function SequencePage({
                       {`${recheckShots.length} 镜待重看 · ${recheckFirstLabel}`}
                     </span>
                     {recheckFirst !== null && (
-                      <Button size="sm" variant="outline" onClick={() => navigate("review", { shot: recheckFirst.shotId })} data-testid="delivery-recheck-locate">
-                        去重看
-                      </Button>
+                      <button className="prod-ghost-btn prod-ghost-btn--sm" onClick={() => navigate("review", { shot: recheckFirst.shotId })} data-testid="delivery-recheck-locate" type="button">
+                        <ExternalLink aria-hidden size={11} />
+                        <span>去重看</span>
+                      </button>
                     )}
                   </div>
                 </div>
@@ -2373,7 +3229,10 @@ export function SequencePage({
               {recheckState === "error" && (
                 <div className="prod-field-group" role="status" data-testid="delivery-recheck-error">
                   <p className="text-[11.5px]">重看清单读取失败（不影响导出）</p>
-                  <Button size="sm" variant="outline" onClick={readRecheck} data-testid="delivery-recheck-retry">重试</Button>
+                  <button className="prod-ghost-btn prod-ghost-btn--sm self-start" onClick={readRecheck} data-testid="delivery-recheck-retry" type="button">
+                    <RotateCcw aria-hidden size={11} />
+                    <span>重试</span>
+                  </button>
                 </div>
               )}
 
@@ -2423,110 +3282,162 @@ export function SequencePage({
               >
                 {availableShots.length === 0 ? <option value="">无</option> : availableShots.map((s) => <option key={s.shotId} value={s.shotId}>{s.displayName ?? s.shotId}</option>)}
               </select>
-              <Button
+              <button
+                className="prod-ghost-btn prod-ghost-btn--sm"
                 data-testid="sequence-add-narrow-button"
                 disabled={!canEdit || availableShots.length === 0}
                 onClick={() => {
                   const target = narrowShot || availableShots[0]?.shotId;
                   if (target) addShot(target);
                 }}
-                size="sm"
-                variant="outline"
+                type="button"
               >
-                加入
-              </Button>
+                <Plus aria-hidden size={12} />
+                <span>加入</span>
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-0.5 flex-wrap">
             {dirty && (
-              <Button size="sm" variant="outline" disabled={isReadOnly || saveState !== "idle"} onClick={discardChanges} data-testid="sequence-discard">
-                还原
-              </Button>
-            )}
-            <Button variant="outline" size="sm" disabled={saveState !== "idle"} onClick={handleReloadSequence} data-testid="sequence-reload" title="从磁盘刷新顺序表">
-              <RotateCcw size={12} />
-              刷新
-            </Button>
-            <Button data-testid="add-subtitle-btn" disabled={!canEdit || liveSegmentsForPlayer.length === 0} onClick={addSubtitle} size="sm" variant="outline">
-              <Subtitles size={12} />
-              加字幕
-            </Button>
-            {liveResolvedSubtitles.obsolete.length > 0 && (
-              <Button data-testid="toggle-obsolete-subtitles" onClick={() => setObsoleteOpen((v) => !v)} size="sm" variant="outline">
-                待处理({liveResolvedSubtitles.obsolete.length})
-              </Button>
+              <button
+                className="prod-ghost-btn prod-ghost-btn--sm"
+                data-testid="sequence-discard"
+                disabled={isReadOnly || saveState !== "idle"}
+                onClick={discardChanges}
+                title={t("还原")}
+                type="button"
+              >
+                <Undo2 aria-hidden size={12} />
+                <span>{t("还原")}</span>
+              </button>
             )}
             <button
-              className="wb-btn-chip"
+              className="prod-ghost-btn prod-ghost-btn--sm"
+              data-testid="add-subtitle-btn"
+              disabled={!canEdit || liveSegmentsForPlayer.length === 0}
+              onClick={addSubtitle}
+              type="button"
+            >
+              <Subtitles aria-hidden size={13} />
+              <span>{t("加字幕")}</span>
+            </button>
+            {liveResolvedSubtitles.obsolete.length > 0 && (
+              <button
+                className="prod-ghost-btn prod-ghost-btn--sm is-warn"
+                data-testid="toggle-obsolete-subtitles"
+                onClick={() => setObsoleteOpen((v) => !v)}
+                type="button"
+              >
+                <Subtitles aria-hidden size={12} />
+                <span>待处理({liveResolvedSubtitles.obsolete.length})</span>
+              </button>
+            )}
+            <span aria-hidden className="prod-toolbar-sep" />
+            <button
+              aria-label={t("清理低于 0.2 秒的碎字幕")}
+              className="prod-icon-btn"
               disabled={!canEdit}
               onClick={cleanZeroDurationSubtitles}
-              title="清理低于 0.2 秒的碎字幕"
+              title={t("清理低于 0.2 秒的碎字幕")}
               type="button"
             >
-              清短字幕
+              <Eraser aria-hidden size={14} />
             </button>
             <button
-              aria-label="缩小时间线"
-              className="btn btn-icon-sm"
+              aria-label={t("从磁盘刷新顺序表")}
+              className="prod-icon-btn"
+              data-testid="sequence-reload"
+              disabled={saveState !== "idle"}
+              onClick={handleReloadSequence}
+              title={t("从磁盘刷新顺序表")}
+              type="button"
+            >
+              <RotateCcw aria-hidden size={14} />
+            </button>
+            <span aria-hidden className="prod-toolbar-sep" />
+            <button
+              aria-label={t("缩小时间线")}
+              className="prod-icon-btn"
               onClick={() => setTimelineZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
+              title={t("缩小时间线")}
               type="button"
             >
-              <ZoomOut size={12} />
+              <ZoomOut aria-hidden size={14} />
             </button>
             <button
-              aria-label="放大时间线"
-              className="btn btn-icon-sm"
+              aria-label={t("放大时间线")}
+              className="prod-icon-btn"
               onClick={() => setTimelineZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
+              title={t("放大时间线")}
               type="button"
             >
-              <ZoomIn size={12} />
+              <ZoomIn aria-hidden size={14} />
             </button>
           </div>
         </div>
 
         <div className="prod-tl-scroll">
-          {/* 可点击时间标尺 */}
-          <div
-            className="prod-tl-ruler"
-            onClick={(e) => {
-              if (totalDurationSeconds <= 0) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-              setPlayheadSeconds(Number((ratio * totalDurationSeconds).toFixed(3)));
-            }}
-            onKeyDown={(e) => {
-              if (isImeComposing(e) || totalDurationSeconds <= 0) return;
-              const step = e.shiftKey ? 5 : 1;
-              if (e.key === "ArrowLeft") {
-                e.preventDefault();
-                setPlayheadSeconds(Math.max(0, Number((playheadSeconds - step).toFixed(3))));
-              } else if (e.key === "ArrowRight") {
-                e.preventDefault();
-                setPlayheadSeconds(Math.min(totalDurationSeconds, Number((playheadSeconds + step).toFixed(3))));
-              } else if (e.key === "Home") {
-                e.preventDefault();
-                setPlayheadSeconds(0);
-              } else if (e.key === "End") {
-                e.preventDefault();
-                setPlayheadSeconds(Number(totalDurationSeconds.toFixed(3)));
-              }
-            }}
-            role="slider"
-            aria-label="时间标尺定位"
-            aria-valuemax={Math.round(totalDurationSeconds)}
-            aria-valuemin={0}
-            aria-valuenow={Math.round(playheadSeconds)}
-            tabIndex={0}
-          >
-            {timelineWindows.length === 0 ? (
-              <span>00:00:00</span>
-            ) : (
-              timelineWindows.map((w) => (
-                <span key={w.segment.usageId}>{formatTimecode(w.startSeconds, fps)}</span>
-              ))
-            )}
-            <span className="ml-auto text-[var(--wb-accent)]">当前 {formatTimecode(playheadSeconds, fps)}</span>
+          {/* 可点击时间标尺（按 timelinePixelsPerSecond 与视频轨及三轨音频严格对齐） */}
+          <div className="prod-tl-lane prod-tl-ruler-lane items-center">
+            <span className="prod-tl-lane-label font-mono tabular-nums text-[var(--wb-accent)]">
+              {formatTimecode(playheadSeconds, fps)}
+            </span>
+            <div className="prod-tl-ruler-wrap" ref={rulerWrapRef}>
+              <div
+                aria-label={t("时间标尺定位")}
+                aria-valuemax={Math.round(totalDurationSeconds)}
+                aria-valuemin={0}
+                aria-valuenow={Math.round(playheadSeconds)}
+                className="prod-tl-ruler"
+                data-testid="timeline-ruler"
+                onClick={(e) => {
+                  if (totalDurationSeconds <= 0) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const offsetX = Math.max(0, e.clientX - rect.left);
+                  const nextSec = Math.max(0, Math.min(totalDurationSeconds, offsetX / safeTimelinePps));
+                  setPlayheadSeconds(Number(nextSec.toFixed(3)));
+                }}
+                onKeyDown={(e) => {
+                  if (isImeComposing(e) || totalDurationSeconds <= 0) return;
+                  const step = e.shiftKey ? 5 : 1;
+                  if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    setPlayheadSeconds(Math.max(0, Number((playheadSeconds - step).toFixed(3))));
+                  } else if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    setPlayheadSeconds(Math.min(totalDurationSeconds, Number((playheadSeconds + step).toFixed(3))));
+                  } else if (e.key === "Home") {
+                    e.preventDefault();
+                    setPlayheadSeconds(0);
+                  } else if (e.key === "End") {
+                    e.preventDefault();
+                    setPlayheadSeconds(Number(totalDurationSeconds.toFixed(3)));
+                  }
+                }}
+                role="slider"
+                style={{ inlineSize: `${timelineTrackWidthPx}px` }}
+                tabIndex={0}
+              >
+                {rulerTicks.map((tick) => (
+                  <span
+                    className={cn("prod-tl-ruler-tick", tick.major && "is-major")}
+                    key={tick.sec}
+                    style={{ insetInlineStart: `${Math.round(tick.sec * safeTimelinePps)}px` }}
+                  >
+                    {tick.major && (
+                      <span className="prod-tl-ruler-label">{formatTimecode(tick.sec, fps)}</span>
+                    )}
+                  </span>
+                ))}
+                <span
+                  aria-hidden
+                  className="prod-tl-ruler-playhead"
+                  data-testid="ruler-playhead"
+                  style={{ insetInlineStart: `${timelinePlayheadLeftPx}px` }}
+                />
+              </div>
+            </div>
           </div>
 
           {/* 双语字幕轨 */}
@@ -2570,7 +3481,8 @@ export function SequencePage({
                   <span className="truncate">{sub.primaryText || "（空字幕）"}</span>
                   <div className="ml-auto flex gap-1">
                     {liveSegmentsForPlayer[0] && (
-                      <Button
+                      <button
+                        className="prod-ghost-btn prod-ghost-btn--sm"
                         data-testid={`reanchor-sub-${sub.id}`}
                         disabled={!canEdit}
                         onClick={() =>
@@ -2581,23 +3493,28 @@ export function SequencePage({
                             offsetEnd: Math.max(MIN_CLIP_SECONDS, Math.min(2, liveSegmentsForPlayer[0]!.selection.effectiveSeconds ?? 2)),
                           })
                         }
-                        size="sm"
-                        variant="outline"
+                        type="button"
                       >
-                        挂回首段
-                      </Button>
+                        <RotateCcw aria-hidden size={11} />
+                        <span>挂回首段</span>
+                      </button>
                     )}
-                    <Button disabled={!canEdit} onClick={() => removeSubtitle(sub.id)} size="sm" variant="outline">
-                      <Trash2 size={11} />
-                      清理
-                    </Button>
+                    <button
+                      className="prod-ghost-btn prod-ghost-btn--sm is-danger"
+                      disabled={!canEdit}
+                      onClick={() => removeSubtitle(sub.id)}
+                      type="button"
+                    >
+                      <Trash2 aria-hidden size={11} />
+                      <span>清理</span>
+                    </button>
                   </div>
                 </div>
               ))}
             </div>
           )}
 
-          {/* 成片视频轨（横向拖拽排序 + 裁切/拆分） */}
+          {/* 成片视频主轨（NLE 紧凑时间块：对齐三轨音频标尺与游标，零行内表单控件，支持点击选中与拖拽排序） */}
           <div
             className="prod-tl-lane prod-tl-lane--video"
             data-testid="sequence-dropzone"
@@ -2613,163 +3530,193 @@ export function SequencePage({
               }
             }}
           >
-            <span className="prod-tl-lane-label">视频主轨</span>
-            <div className="prod-tl-track-items">
-              {snapshot.usages.length === 0 ? (
-                <p className="text-[11.5px] text-[var(--wb-ink-3)] self-center px-2" data-testid="sequence-empty">
-                  暂无片段
-                </p>
-              ) : (
-                <ul className="flex items-stretch gap-1.5" data-testid="sequence-rows">
-                  {snapshot.usages.map((usage, index) => {
-                    const live = liveSegmentsForPlayer[index]!;
-                    const win = timelineWindows[index];
-                    const isSelected = selectedUsage?.usageId === usage.usageId;
-                    const isMissingClip = live.selection.status === "missing" && usage.clipType === "video";
-                    const cardMinWidth = Math.round(Math.max(158, Math.min(340, (win?.durationSeconds ?? 2) * 44 * timelineZoom)));
-                    return (
-                      <li
-                        className={`prod-tl-clip ${isSelected ? "is-selected" : ""} ${isMissingClip ? "is-missing" : ""} ${live.recalculationBlocked ? "is-blocked" : ""}`}
-                        data-missing={isMissingClip ? "true" : undefined}
-                        data-shot-id={usage.shotId}
-                        data-testid="sequence-row"
-                        data-usage-id={usage.usageId}
-                        draggable={canEdit}
-                        key={usage.usageId}
-                        onClick={() => {
-                          setSelectedUsageId(usage.usageId);
-                          if (win) setPlayheadSeconds(win.startSeconds);
-                        }}
-                        onDragEnd={() => setDragUsageIdx(null)}
-                        onDragOver={(e) => {
-                          if (dragUsageIdx !== null) e.preventDefault();
-                        }}
-                        onDragStart={() => setDragUsageIdx(index)}
-                        onDrop={() => {
-                          if (dragUsageIdx !== null) {
-                            reorderUsage(dragUsageIdx, index);
-                            setDragUsageIdx(null);
-                          }
-                        }}
-                        style={{ minInlineSize: `${cardMinWidth}px` }}
-                        tabIndex={-1}
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-[11px] font-mono text-[var(--wb-ink-3)]">{index + 1}.</span>
-                          <span className="text-[12px] font-medium truncate">{displayNameOf(usage.shotId, usage.draftRelativePath)}</span>
-                          <SelectionBadge clipType={usage.clipType} status={live.selection.status} />
-                          {viewByUsageId.get(usage.usageId) === undefined && viewByShotId.get(usage.shotId) === undefined && (
-                            <Badge variant="outline" data-testid="segment-new">新增</Badge>
+            <div className="prod-video-lane-head">
+              <span className="prod-video-lane-title">
+                <Film aria-hidden size={12} />
+                <span>{t("视频主轨")}</span>
+              </span>
+              <span className="prod-video-lane-tag font-mono">V1</span>
+            </div>
+            <div
+              className="prod-video-lane-track-wrap"
+              onScroll={(e) => {
+                if (rulerWrapRef.current) {
+                  rulerWrapRef.current.scrollLeft = e.currentTarget.scrollLeft;
+                }
+              }}
+            >
+              <div
+                className="prod-video-lane-canvas"
+                data-testid="video-lane-canvas"
+                onClick={(e) => {
+                  if (e.target !== e.currentTarget || totalDurationSeconds <= 0) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const offsetX = Math.max(0, e.clientX - rect.left);
+                  const nextSec = Math.max(0, Math.min(totalDurationSeconds, offsetX / safeTimelinePps));
+                  setPlayheadSeconds(Number(nextSec.toFixed(3)));
+                }}
+                style={{ inlineSize: `${timelineTrackWidthPx}px` }}
+              >
+                <div
+                  aria-hidden
+                  className="prod-video-playhead"
+                  data-testid="video-playhead"
+                  style={{ insetInlineStart: `${timelinePlayheadLeftPx}px` }}
+                />
+                {snapshot.usages.length === 0 ? (
+                  <p className="prod-video-lane-empty" data-testid="sequence-empty">
+                    暂无片段
+                  </p>
+                ) : (
+                  <ul className="prod-video-clips-list" data-testid="sequence-rows">
+                    {snapshot.usages.map((usage, index) => {
+                      const live = liveSegmentsForPlayer[index]!;
+                      const win = timelineWindows[index];
+                      const isSelected = selectedAudioItem === null && selectedUsage?.usageId === usage.usageId;
+                      const isMissingClip = live.selection.status === "missing" && usage.clipType === "video";
+                      const rawClipPx = Math.round((win?.durationSeconds ?? 2) * safeTimelinePps);
+                      const clipWidthPx = rawClipPx > 76 ? rawClipPx - 1 : Math.max(76, rawClipPx);
+                      const isNewClip =
+                        viewByUsageId.get(usage.usageId) === undefined &&
+                        viewByShotId.get(usage.shotId) === undefined;
+                      const clipMetaText = usage.draftRelativePath
+                        ? `${usage.draftRelativePath} · ${live.selection.effectiveSeconds?.toFixed(1) ?? "?"}s`
+                        : isMissingClip
+                          ? t("缺素材")
+                          : `${live.selection.fileName ?? live.stillImage.fileName ?? "—"} · ${live.selection.effectiveSeconds?.toFixed(1) ?? "?"}s`;
+
+                      return (
+                        <li
+                          className={cn(
+                            "prod-tl-clip",
+                            isSelected && "is-selected",
+                            isMissingClip && "is-missing",
+                            live.recalculationBlocked && "is-blocked",
                           )}
-                          {live.recalculationBlocked && <Badge variant="destructive" data-testid="segment-recalc-blocked">长度阻断</Badge>}
-                        </div>
+                          data-clip-end={win?.endSeconds.toFixed(3)}
+                          data-clip-start={win?.startSeconds.toFixed(3)}
+                          data-missing={isMissingClip ? "true" : undefined}
+                          data-shot-id={usage.shotId}
+                          data-testid="sequence-row"
+                          data-usage-id={usage.usageId}
+                          draggable={canEdit}
+                          key={usage.usageId}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedUsageId(usage.usageId);
+                            setSelectedAudioId(null);
+                            if (win) setPlayheadSeconds(win.startSeconds);
+                          }}
+                          onDragEnd={() => setDragUsageIdx(null)}
+                          onDragOver={(e) => {
+                            if (dragUsageIdx !== null) e.preventDefault();
+                          }}
+                          onDragStart={() => setDragUsageIdx(index)}
+                          onDrop={(e) => {
+                            if (dragUsageIdx !== null) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              reorderUsage(dragUsageIdx, index);
+                              setDragUsageIdx(null);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (isImeComposing(e)) return;
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              setSelectedUsageId(usage.usageId);
+                              setSelectedAudioId(null);
+                              if (win) setPlayheadSeconds(win.startSeconds);
+                            }
+                          }}
+                          style={{ inlineSize: `${clipWidthPx}px` }}
+                          tabIndex={0}
+                          title={`${index + 1}. ${displayNameOf(usage.shotId, usage.draftRelativePath)} · ${clipMetaText}`}
+                        >
+                          <div className="prod-tl-clip-head">
+                            <span className="prod-tl-clip-idx font-mono tabular-nums">{index + 1}.</span>
+                            <span className="prod-tl-clip-title">
+                              {displayNameOf(usage.shotId, usage.draftRelativePath)}
+                            </span>
+                            <SelectionBadge clipType={usage.clipType} status={live.selection.status} />
+                            {isNewClip && (
+                              <Badge className="prod-tl-clip-pill" data-testid="segment-new" variant="outline">
+                                {t("新增")}
+                              </Badge>
+                            )}
+                            {live.recalculationBlocked && (
+                              <Badge className="prod-tl-clip-pill" data-testid="segment-recalc-blocked" variant="destructive">
+                                {t("长度阻断")}
+                              </Badge>
+                            )}
+                          </div>
 
-                        {live.recalculation !== null && (
-                          <p className="text-[11px] text-[var(--wb-warn)] truncate" data-testid="segment-recalc-alert">
-                            {live.recalculation.message}
-                          </p>
-                        )}
-
-                        <p className="text-[11px] text-[var(--wb-ink-2)] truncate" data-testid="segment-selection-info">
-                          {usage.draftRelativePath
-                            ? `${usage.draftRelativePath} · ${live.selection.effectiveSeconds?.toFixed(1) ?? "?"}s`
-                            : isMissingClip
-                              ? "缺素材"
-                              : `${live.selection.fileName ?? live.stillImage.fileName ?? "—"} · ${live.selection.effectiveSeconds?.toFixed(1) ?? "?"}s`}
-                        </p>
-
-                        <div className="flex flex-wrap items-center gap-1 text-[11px]" onClick={(e) => e.stopPropagation()}>
-                          <label className="flex items-center gap-0.5">
-                            <span>入</span>
-                            <Input
-                              aria-label="入点秒数"
-                              className="h-6 w-[4.5rem] px-1.5 text-[11px] tabular-nums"
-                              data-testid="segment-trim-start"
-                              disabled={!canEdit}
-                              min={0}
-                              onChange={(e) => patchUsage(usage.usageId, { trimStart: e.target.value })}
-                              placeholder="0"
-                              step={0.1}
-                              type="number"
-                              value={usage.trimStart}
-                            />
-                          </label>
-                          <label className="flex items-center gap-0.5">
-                            <span>出</span>
-                            <Input
-                              aria-label="出点秒数"
-                              className="h-6 w-[4.5rem] px-1.5 text-[11px] tabular-nums"
-                              data-testid="segment-trim-end"
-                              disabled={!canEdit}
-                              min={0}
-                              onChange={(e) => patchUsage(usage.usageId, { trimEnd: e.target.value })}
-                              step={0.1}
-                              type="number"
-                              value={usage.trimEnd}
-                            />
-                          </label>
-                          <select
-                            aria-label="片段类型"
-                            className="wb-select h-6 w-20 text-[11px]"
-                            data-testid="segment-clip-type"
-                            disabled={!canEdit}
-                            onChange={(e) => patchUsage(usage.usageId, { clipType: e.target.value as SequenceClipType })}
-                            value={usage.clipType}
-                          >
-                            <option value="video">视频</option>
-                            <option value="placeholder_still">暂代静图</option>
-                            <option value="intentional_still">刻意静图</option>
-                            <option value="missing_placeholder">缺位占位</option>
-                          </select>
-                          <label className="flex items-center gap-0.5">
-                            <input
-                              checked={usage.audioEnabled}
-                              data-testid="segment-audio-enabled"
-                              disabled={!canEdit}
-                              onChange={(e) => patchUsage(usage.usageId, { audioEnabled: e.target.checked })}
-                              type="checkbox"
-                            />
-                            <span>音</span>
-                          </label>
-                          <select
-                            aria-label="画幅适配"
-                            className="wb-select h-6 w-16 text-[11px]"
-                            disabled={!canEdit}
-                            onChange={(e) => patchUsage(usage.usageId, { fitModeOverride: (e.target.value || null) as SequenceFitMode | null })}
-                            value={usage.fitModeOverride ?? ""}
-                          >
-                            <option value="">全局</option>
-                            <option value="contain">留边</option>
-                            <option value="cover">铺满</option>
-                          </select>
-                          {(live.selection.status === "missing" || live.selection.status === "unreviewed") && usage.clipType === "video" && !usage.draftRelativePath && (
-                            <Button data-testid="segment-review" onClick={() => navigate("review", { shot: usage.shotId })} size="sm" variant="outline">
-                              <ExternalLink aria-hidden size={11} />
-                              {live.selection.status === "missing" ? "去选材" : "去审核"}
-                            </Button>
-                          )}
-                          <Button aria-label="上移" data-testid="segment-up" disabled={!canEdit || index === 0} onClick={() => moveUsage(index, -1)} size="icon" variant="ghost">
-                            <IconArrowUp size={11} />
-                          </Button>
-                          <Button aria-label="下移" data-testid="segment-down" disabled={!canEdit || index === snapshot.usages.length - 1} onClick={() => moveUsage(index, 1)} size="icon" variant="ghost">
-                            <IconArrowDown size={11} />
-                          </Button>
-                          <Button data-testid="segment-split" disabled={!canEdit} onClick={() => splitUsage(usage.usageId)} size="sm" variant="outline">
-                            <Scissors size={11} />
-                            拆分
-                          </Button>
-                          <Button data-testid="segment-remove" disabled={!canEdit} onClick={() => removeUsage(usage.usageId)} size="sm" variant="ghost">
-                            <Trash2 size={11} />
-                            删除
-                          </Button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
+                          <div className="prod-tl-clip-meta" data-testid="segment-selection-info">
+                            <span className="prod-tl-clip-file">{clipMetaText}</span>
+                            <span className="prod-tl-clip-indicators">
+                              {!usage.audioEnabled && (
+                                <span
+                                  className="prod-tl-clip-tag"
+                                  data-testid="segment-muted-indicator"
+                                  title={t("片段静音")}
+                                >
+                                  <VolumeX aria-hidden size={10} />
+                                </span>
+                              )}
+                              {usage.fitModeOverride !== null && (
+                                <span className="prod-tl-clip-tag is-meta">
+                                  {usage.fitModeOverride === "contain" ? t("留边") : t("铺满")}
+                                </span>
+                              )}
+                              {live.recalculation !== null && (
+                                <span
+                                  className="prod-tl-clip-tag is-warn"
+                                  data-testid="segment-recalc-alert"
+                                  title={live.recalculation.message}
+                                >
+                                  {live.recalculation.message}
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
             </div>
           </div>
+
+          {audioImportError !== null && (
+            <p
+              className="text-[11px] text-[var(--wb-danger)] px-1"
+              data-testid="audio-import-error"
+              role="alert"
+            >
+              {audioImportError}
+            </p>
+          )}
+
+          {/* 三轨音频时间线（配音 / 配乐 / 音效） */}
+          <AudioTracksPanel
+            disabled={!canEdit}
+            fps={fps}
+            importBusy={audioImportBusy}
+            laneState={audioLaneState}
+            onAddAudioToLane={(kind) => void handleImportAudio({ kind })}
+            onCommitTrackTiming={(trackId, patch) => patchAudioTrack(trackId, patch)}
+            onDeleteTrack={removeAudioTrack}
+            onSeek={setPlayheadSeconds}
+            onSelectTrack={(trackId) => setSelectedAudioId(trackId)}
+            onToggleLaneMute={handleToggleAudioLaneMute}
+            onToggleLaneSolo={handleToggleAudioLaneSolo}
+            pixelsPerSecond={timelinePixelsPerSecond}
+            playheadSeconds={playheadSeconds}
+            selectedTrackId={selectedAudioId}
+            totalDurationSeconds={totalDurationSeconds}
+            tracks={liveAudioTracks}
+          />
         </div>
       </section>
       )}

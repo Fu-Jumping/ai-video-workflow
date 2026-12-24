@@ -5,22 +5,23 @@
 import { useState } from "react";
 
 import { Badge } from "../../components/ui/badge.js";
-import type { ExportRouteId } from "../../lib/delivery-client.js";
+import type { ExportRouteId, ExportSummaryAudioExtension } from "../../lib/delivery-client.js";
 import { getDesktopBridge } from "../../lib/desktop.js";
-import { useLocale } from "../../lib/i18n.js";
+import { useLocale, useT } from "../../lib/i18n.js";
 import { formatTimestamp } from "../../lib/task-format.js";
 import type { ExportSummary } from "../../lib/types.js";
 import { DeliveryNextSteps, type NextStepAction } from "./delivery-next-steps.js";
 
-export type ExportSummaryWithV2 = ExportSummary & {
-  routes?: ExportRouteId[];
-  otioPath?: string;
-  fcp7XmlPath?: string;
-  srtPath?: string;
-  assPath?: string;
-  mp4Path?: string;
-  missingReportPath?: string;
-};
+export type ExportSummaryWithV2 = ExportSummary &
+  ExportSummaryAudioExtension & {
+    routes?: ExportRouteId[];
+    otioPath?: string;
+    fcp7XmlPath?: string;
+    srtPath?: string;
+    assPath?: string;
+    mp4Path?: string;
+    missingReportPath?: string;
+  };
 
 export interface DeliveryExportReceiptProps {
   receipt: ExportSummaryWithV2;
@@ -60,6 +61,7 @@ export function DeliveryExportReceipt({
   onViewMaterials,
 }: DeliveryExportReceiptProps) {
   const effectiveLocale = useLocale();
+  const { t } = useT();
   const [copyNotice, setCopyNotice] = useState<string | null>(null);
 
   const openExportFolder = async (): Promise<void> => {
@@ -116,7 +118,50 @@ export function DeliveryExportReceipt({
           <dt className="text-ink-secondary w-20 shrink-0">合计时长</dt>
           <dd>{receipt.totalDurationSeconds.toFixed(1)} 秒</dd>
         </div>
+        {receipt.audioTracks !== undefined && receipt.audioTracks.total > 0 && (
+          <div className="flex gap-2" data-testid="export-receipt-audio-summary">
+            <dt className="text-ink-secondary w-20 shrink-0">{t("多轨音频")}</dt>
+            <dd className="flex flex-wrap items-center gap-1.5">
+              <span>
+                {t("有效 {active}/{total} 条", {
+                  active: receipt.audioTracks.active,
+                  total: receipt.audioTracks.total,
+                })}
+              </span>
+              <span className="text-ink-secondary">
+                {t("配音 {dubbing} · 配乐 {bgm} · 音效 {sfx}", {
+                  dubbing: receipt.audioTracks.byKind.dubbing,
+                  bgm: receipt.audioTracks.byKind.bgm,
+                  sfx: receipt.audioTracks.byKind.sfx,
+                })}
+              </span>
+              {receipt.audioTracks.muted > 0 && (
+                <span className="text-ink-secondary">{t("静音 {count}", { count: receipt.audioTracks.muted })}</span>
+              )}
+              {receipt.audioTracks.skipped > 0 && (
+                <span className="text-[var(--wb-warn)]">{t("跳过 {count}", { count: receipt.audioTracks.skipped })}</span>
+              )}
+              {receipt.audioTracks.mixedIntoMp4 === true && (
+                <Badge data-testid="export-receipt-audio-mixed" variant="secondary">
+                  {t("已混入 MP4")}
+                </Badge>
+              )}
+            </dd>
+          </div>
+        )}
       </dl>
+      {receipt.audioTracks?.warnings !== undefined && receipt.audioTracks.warnings.length > 0 && (
+        <div className="mt-2 space-y-1 border-t border-[var(--wb-hairline)] pt-2 text-[11.5px]" data-testid="export-receipt-audio-warnings">
+          <p className="font-medium text-[var(--wb-warn)]">{t("音轨提示")}</p>
+          <ul className="space-y-0.5 text-[var(--wb-ink-2)]">
+            {receipt.audioTracks.warnings.map((w) => (
+              <li key={w.trackId}>
+                {w.label}：{w.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {(missingShots.length > 0 || recheckShots.length > 0) && (
         <div className="mt-2 space-y-1.5 border-t border-[var(--wb-hairline)] pt-2 text-[11.5px]" data-testid="export-receipt-gap-list">
           {missingShots.length > 0 && (
@@ -184,6 +229,14 @@ export function DeliveryExportReceipt({
             <div className="flex gap-2">
               <dt className="text-ink-secondary w-20 shrink-0">缺口清单</dt>
               <dd className="break-all font-mono">{receipt.missingReportPath}</dd>
+            </div>
+          )}
+          {receipt.audioTracks?.stagedDirRelPath != null && (
+            <div className="flex gap-2">
+              <dt className="text-ink-secondary w-20 shrink-0">{t("音频目录")}</dt>
+              <dd className="break-all font-mono" data-testid="export-receipt-audio-dir">
+                {receipt.audioTracks.stagedDirRelPath}
+              </dd>
             </div>
           )}
         </dl>

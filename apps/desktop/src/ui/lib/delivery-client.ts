@@ -2,7 +2,11 @@
 import { ApiError } from "./api-client.js";
 import { getDesktopBridge } from "./desktop.js";
 import type {
+  AudioTrackExtensionItemStored,
+  AudioTrackKind,
   AudioTracksExtensionStored,
+  SequenceAudioTrackAvailability,
+  SequenceAudioTrackView,
   SequenceClipType,
   SequenceFitMode,
   SequenceRecalculationAlert,
@@ -11,15 +15,47 @@ import type {
   SequenceTableView,
   SubtitleObsoleteReason,
 } from "../../service/project/sequence-store.js";
-import type { ExportPreflightReport, ExportRouteId, MissingClipStrategy } from "../../service/export/types.js";
+import type {
+  DeleteProjectAudioData,
+  ImportProjectAudioData,
+  ImportProjectAudioInput,
+  ProjectAudioAssetItem,
+} from "../../service/project/audio-library.js";
+import type {
+  ExportAudioTracksSummary,
+  ExportAudioTrackWarning,
+  ExportPlanAudioClip,
+  ExportPreflight,
+  ExportPreflightAudioSummary,
+  ExportPreflightIssue,
+  ExportPreflightReport,
+  ExportRouteId,
+  ExportSummaryAudioExtension,
+  MissingClipStrategy,
+} from "../../service/export/types.js";
 import type { ReferenceViewItem } from "../../service/references/types.js";
 import type { TaskView } from "../../service/tasks/types.js";
 
 export type {
+  AudioTrackExtensionItemStored,
+  AudioTrackKind,
   AudioTracksExtensionStored,
+  DeleteProjectAudioData,
+  ExportAudioTracksSummary,
+  ExportAudioTrackWarning,
+  ExportPlanAudioClip,
+  ExportPreflight,
+  ExportPreflightAudioSummary,
+  ExportPreflightIssue,
   ExportPreflightReport,
   ExportRouteId,
+  ExportSummaryAudioExtension,
+  ImportProjectAudioData,
+  ImportProjectAudioInput,
   MissingClipStrategy,
+  ProjectAudioAssetItem,
+  SequenceAudioTrackAvailability,
+  SequenceAudioTrackView,
   SequenceClipType,
   SequenceFitMode,
   SequenceRecalculationAlert,
@@ -151,5 +187,22 @@ export const deliveryClient = {
   async listFreeDraftVideos(): Promise<ReferenceViewItem[]> {
     const data = await callDelivery<{ items?: ReferenceViewItem[] }>("GET", "/api/project/references?filter=freeform_gen");
     return (data.items ?? []).filter((item) => item.mediaKind === "video" && item.relativePath.startsWith("assets/library/drafts/"));
+  },
+
+  async listAudioAssets(): Promise<ProjectAudioAssetItem[]> {
+    const data = await callDelivery<{ assets?: ProjectAudioAssetItem[] }>("GET", "/api/sequence/audio/assets");
+    return data.assets ?? [];
+  },
+
+  importAudioAsset(input: {
+    sourcePath?: string;
+    fileName?: string;
+    contentBase64?: string;
+  }): Promise<ImportProjectAudioData> {
+    return callDelivery("POST", "/api/sequence/audio/import", input);
+  },
+
+  deleteAudioAsset(relativePath: string): Promise<DeleteProjectAudioData> {
+    return callDelivery("POST", "/api/sequence/audio/assets/delete", { relativePath });
   },
 };

@@ -152,7 +152,8 @@ describe("Round 4 UI hardening", () => {
       const videoA = screen.getByTestId("ab-video-a") as HTMLVideoElement;
       const playButton = screen.getByTestId("player-play-toggle");
       fireEvent.click(playButton);
-      expect(playButton).toHaveTextContent("暂停");
+      expect(playButton).toHaveAttribute("aria-pressed", "true");
+      expect(playButton).toHaveAttribute("aria-label", "暂停");
 
       const firstEntry = rvfcQueue.get(videoA)?.shift();
       expect(firstEntry).toBeDefined();
@@ -169,7 +170,8 @@ describe("Round 4 UI hardening", () => {
       });
       expect(cancelSpy).toHaveBeenCalledWith(pendingBeforeEnd!.id);
       expect(pauseSpy.mock.calls.length).toBeGreaterThan(pausesBeforeEnd);
-      expect(playButton).toHaveTextContent("播放");
+      expect(playButton).toHaveAttribute("aria-pressed", "false");
+      expect(playButton).toHaveAttribute("aria-label", "播放");
       expect(screen.getByTestId("player-timecode")).toHaveTextContent("00:05:00 / 00:05:00");
 
       // (b) 开启循环后，ended 必须回到 0、调用 play() 并重新注册 rVFC

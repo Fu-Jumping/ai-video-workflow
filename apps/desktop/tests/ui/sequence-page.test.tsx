@@ -290,17 +290,20 @@ describe("顺序表页 · 编辑与整表保存", () => {
     expect(rows.map((row) => row.getAttribute("data-shot-id"))).toEqual(["shot-002", "shot-001"]);
     expect(within(rows[0]).getByTestId("segment-new")).toBeInTheDocument();
 
-    // 排序：把第二段（shot-001）上移到第一位。
-    await user.click(within(rows[1]).getByTestId("segment-up"));
+    // 排序：点选第二段（shot-001）后在右侧检查器前移到第一位。
+    await user.click(rows[1]!);
+    await user.click(within(screen.getByTestId("clip-inspector")).getByTestId("segment-up"));
     await flush();
     rows = screen.getAllByTestId("sequence-row");
     expect(rows.map((row) => row.getAttribute("data-shot-id"))).toEqual(["shot-001", "shot-002"]);
 
-    // 裁切：shot-001 入 0.5 / 出 2。
-    await user.clear(within(rows[0]).getByTestId("segment-trim-start"));
-    await user.type(within(rows[0]).getByTestId("segment-trim-start"), "0.5");
-    await user.clear(within(rows[0]).getByTestId("segment-trim-end"));
-    await user.type(within(rows[0]).getByTestId("segment-trim-end"), "2");
+    // 裁切：在右侧检查器设置 shot-001 入 0.5 / 出 2。
+    await user.click(rows[0]!);
+    const inspector = screen.getByTestId("clip-inspector");
+    await user.clear(within(inspector).getByTestId("segment-trim-start"));
+    await user.type(within(inspector).getByTestId("segment-trim-start"), "0.5");
+    await user.clear(within(inspector).getByTestId("segment-trim-end"));
+    await user.type(within(inspector).getByTestId("segment-trim-end"), "2");
 
     // 直接整表保存（v2 usages 结构，已取消双层差异弹窗）。
     await user.click(screen.getByTestId("sequence-save"));
@@ -355,10 +358,12 @@ describe("顺序表页 · 编辑与整表保存", () => {
     await flush();
 
     const row = screen.getAllByTestId("sequence-row")[0]!;
-    await user.clear(within(row).getByTestId("segment-trim-start"));
-    await user.type(within(row).getByTestId("segment-trim-start"), "3");
-    await user.clear(within(row).getByTestId("segment-trim-end"));
-    await user.type(within(row).getByTestId("segment-trim-end"), "1");
+    await user.click(row);
+    const inspector = screen.getByTestId("clip-inspector");
+    await user.clear(within(inspector).getByTestId("segment-trim-start"));
+    await user.type(within(inspector).getByTestId("segment-trim-start"), "3");
+    await user.clear(within(inspector).getByTestId("segment-trim-end"));
+    await user.type(within(inspector).getByTestId("segment-trim-end"), "1");
 
     expect(screen.getByTestId("sequence-save")).toBeDisabled();
     expect(screen.getByTestId("sequence-invalid-trim")).toHaveTextContent("入出点无效");
@@ -727,8 +732,8 @@ describe("交付页 · 入口与项目身份", () => {
   it("顶栏返回入口：查看分镜回工作台、返回总览回总览", async () => {
     renderSequencePage(deliveryApi());
     await flush();
-    expect(screen.getByTestId("sequence-back-workbench")).toHaveTextContent("分镜");
-    expect(screen.getByTestId("sequence-back-overview")).toHaveTextContent("总览");
+    expect(screen.getByTestId("sequence-back-workbench")).toHaveAttribute("aria-label", "分镜");
+    expect(screen.getByTestId("sequence-back-overview")).toHaveAttribute("aria-label", "总览");
     fireEvent.click(screen.getByTestId("sequence-back-workbench"));
     expect(window.location.hash).toBe("#/storyboard");
     fireEvent.click(screen.getByTestId("sequence-back-overview"));
@@ -749,9 +754,11 @@ describe("交付页 · 独立 Step 7 直达与暗房播放器控制", () => {
     expect(screen.getByTestId("player-lightbox-toggle")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("player-mute-toggle"));
-    expect(screen.getByTestId("player-mute-toggle")).toHaveTextContent("静音");
+    expect(screen.getByTestId("player-mute-toggle")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("player-mute-toggle")).toHaveAttribute("aria-label", "静音");
     fireEvent.click(screen.getByTestId("player-loop-toggle"));
-    expect(screen.getByTestId("player-loop-toggle")).toHaveTextContent("循环");
+    expect(screen.getByTestId("player-loop-toggle")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("player-loop-toggle")).toHaveAttribute("aria-label", "循环");
     fireEvent.click(screen.getByTestId("player-lightbox-toggle"));
     expect(screen.getByTestId("ab-video-player")).toHaveAttribute("data-lightbox", "open");
     fireEvent.click(screen.getByTestId("player-lightbox-toggle"));
@@ -951,12 +958,14 @@ describe("交付页 · 行内审核入口", () => {
     expect(within(rows[0]!).getByTestId("segment-status")).toHaveAttribute("data-status", "unreviewed");
     expect(within(rows[1]!).getByTestId("segment-status")).toHaveAttribute("data-status", "missing");
 
-    const unreviewedEntry = within(rows[0]!).getByTestId("segment-review");
+    fireEvent.click(rows[0]!);
+    const unreviewedEntry = within(screen.getByTestId("clip-inspector")).getByTestId("segment-review");
     expect(unreviewedEntry).toHaveTextContent("去审核");
     fireEvent.click(unreviewedEntry);
     expect(window.location.hash).toBe("#/review?shot=shot-001");
 
-    const missingEntry = within(rows[1]!).getByTestId("segment-review");
+    fireEvent.click(rows[1]!);
+    const missingEntry = within(screen.getByTestId("clip-inspector")).getByTestId("segment-review");
     expect(missingEntry).toHaveTextContent("去选材");
     fireEvent.click(missingEntry);
     expect(window.location.hash).toBe("#/review?shot=shot-002");

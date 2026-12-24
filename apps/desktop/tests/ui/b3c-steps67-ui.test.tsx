@@ -245,8 +245,7 @@ describe("B3-C UI：Step 6 成片时间线（A/B 双视频 · 闪回 · 自由�
         ...Array.from(screen.getByTestId("export-preflight-panel").querySelectorAll("button")),
         screen.getByTestId("sequence-reload"),
         screen.getByTestId("add-subtitle-btn"),
-        screen.getByTestId("segment-split"),
-        screen.getByTestId("segment-remove"),
+        ...Array.from(screen.getByTestId("clip-inspector").querySelectorAll("button")),
       ];
       for (const btn of seqButtons) {
         const han = (btn.textContent ?? "").match(/[\u4e00-\u9fff]/gu) ?? [];
@@ -258,22 +257,25 @@ describe("B3-C UI：Step 6 成片时间线（A/B 双视频 · 闪回 · 自由�
       fireEvent.click(screen.getByTestId("tree-add-shot-001"));
       expect(screen.getAllByTestId("sequence-row")).toHaveLength(2);
 
-      // I-5：将第二段改为 placeholder_still（出点留空 = 3s），拆分后总时长严格保持 3+3=6s（右段明确 trimEnd=3，不白多 3s）
+      // I-5：点选第二段后在右侧检查器改为 placeholder_still（出点留空 = 3s），拆分后总时长严格保持 3+3=6s（右段明确 trimEnd=3，不白多 3s）
       const rowsBeforeSplit = screen.getAllByTestId("sequence-row");
-      fireEvent.change(rowsBeforeSplit[1]!.querySelector('[data-testid="segment-clip-type"]')!, { target: { value: "placeholder_still" } });
+      fireEvent.click(rowsBeforeSplit[1]!);
+      fireEvent.change(screen.getByTestId("clip-inspector").querySelector('[data-testid="segment-clip-type"]')!, { target: { value: "placeholder_still" } });
       expect(screen.getByTestId("player-timecode")).toHaveTextContent("/ 00:06:00");
-      fireEvent.click(rowsBeforeSplit[1]!.querySelector('[data-testid="segment-split"]')!);
+      fireEvent.click(screen.getByTestId("clip-inspector").querySelector('[data-testid="segment-split"]')!);
       const rowsAfterSplit = screen.getAllByTestId("sequence-row");
       expect(rowsAfterSplit).toHaveLength(3);
-      expect((rowsAfterSplit[2]!.querySelector('[data-testid="segment-trim-end"]') as HTMLInputElement).value).toBe("3");
+      fireEvent.click(rowsAfterSplit[2]!);
+      expect((screen.getByTestId("clip-inspector").querySelector('[data-testid="segment-trim-end"]') as HTMLInputElement).value).toBe("3");
       expect(screen.getByTestId("player-timecode")).toHaveTextContent("/ 00:06:00");
 
       fireEvent.click(screen.getByTestId("tree-add-draft-0"));
       expect(screen.getAllByTestId("sequence-row")).toHaveLength(4);
       expect(screen.getAllByTestId("sequence-row")[3]).toHaveTextContent("assets/library/drafts/broll-city.mp4");
 
-      // 删除首段（绑有 sub-001）→ 字幕安全落入待处置字幕抽屉（无 0 秒飘字）
-      fireEvent.click(screen.getAllByTestId("sequence-row")[0]!.querySelector('[data-testid="segment-remove"]')!);
+      // 点选首段（绑有 sub-001）并在右侧检查器删除 → 字幕安全落入待处置字幕抽屉（无 0 秒飘字）
+      fireEvent.click(screen.getAllByTestId("sequence-row")[0]!);
+      fireEvent.click(screen.getByTestId("clip-inspector").querySelector('[data-testid="segment-remove"]')!);
       expect(screen.getByTestId("obsolete-subtitles-drawer")).toBeInTheDocument();
       expect(screen.getByTestId("obsolete-subtitles-drawer")).toHaveTextContent("开场白");
 

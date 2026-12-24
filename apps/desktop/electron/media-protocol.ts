@@ -27,6 +27,9 @@ export const ALLOWED_MEDIA_MIME_TYPES: Readonly<Record<string, string>> = {
   ".wav": "audio/wav",
   ".mp3": "audio/mpeg",
   ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
 };
 
 export const ALLOWED_MEDIA_EXTENSIONS: ReadonlySet<string> = new Set(Object.keys(ALLOWED_MEDIA_MIME_TYPES));

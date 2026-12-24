@@ -76,12 +76,16 @@ Verification commands use `cranefilm <cmd> --project <path>` (equivalent to `nod
 
 ## Step 6: Execution Plan & Sequence Export (Skill: `film-producer`)
 
-- **Goal**: CLI human execution control plane (`06_执行计划/00_执行计划.md`, `01_图片执行计划.md`, `02_视频执行计划.md`, auto-generated `03_剪映后期剪辑清单.md`) + Desktop sequence rough-cut & export workbench (zero video transitions, 24fps default, aligned with `project.config.yaml`).
-- **Desktop rough-cut toggle (D60)**: `workflow.rough_cut.enabled` (default `false`) toggles the built-in dual-track sequence timeline & A/B player per project; sequence data persists in `.cranefilm/sequence.json` (v2, `usageId` multi-use clips, bilingual subtitles, 60-step combined undo).
+- **Goal**: CLI human execution control plane (`06_执行计划/00_执行计划.md`, `01_图片执行计划.md`, `02_视频执行计划.md`, auto-generated `03_剪映后期剪辑清单.md`) + Desktop sequence rough-cut, multi-track audio mixing, & export workbench (zero video transitions, 24fps default, aligned with `project.config.yaml`).
+- **Desktop rough-cut toggle (D60)**: `workflow.rough_cut.enabled` (default `false`) toggles the built-in rough-cut sequence timeline & A/B player per project; sequence data persists in `.cranefilm/sequence.json` (`schemaVersion: 2`, `usageId` multi-use video clips, bilingual subtitles, backward-compatible `audioTracksExtension`, 60-step unified undo/redo).
+- **Multi-track audio (`dubbing` / `bgm` / `sfx`)**:
+  - **Portable project-local audio library**: imported audio files (`.mp3`, `.wav`, `.m4a`, `.aac`, `.ogg`, `.flac`) are magic-byte validated, size-capped at 100 MB, SHA-256 deduplicated, atomically stored under `assets/library/audio/` (referenced strictly via POSIX relative paths; zero absolute host paths persisted), and deleted only via safe trash.
+  - **Schema & real-time preview**: backward-compatible `schemaVersion: 2` `audioTracksExtension` stores optional per-clip fields (`kind`, `relativePath`, `startSeconds`, `endSeconds`, `trimStartSeconds`, `sourceDurationSeconds`, `volume` 0..2, `muted`, `fadeInSeconds`/`fadeOutSeconds` 0..30, `loop`, `label`). Desktop provides a 3-lane horizontal audio timeline (`dubbing` / `bgm` / `sfx`) with lane Mute/Solo, pointer drag/trim, inspector, and real-time multi-track Web Audio (`AudioContext` + `GainNode` with `HTMLAudioElement` fallback) playback synced with the A/B video player.
+  - **Non-blocking audio preflight**: missing, unreadable, unbound, or zero-duration audio clips surface non-blocking warnings and are skipped cleanly during export without blocking video delivery.
 - **Three zero-transition export routes (to `<project>/导出/` snapshots)**:
-  1. Cross-platform edit pack (`.otio` + FCP 7 XML + bilingual `.srt`/`.ass` + numbered media).
-  2. Direct MP4 via bundled pure-LGPL shared FFmpeg (`h264_mf` hardware accel / `libopenh264` fallback + bundled open-source CJK fonts; optional external FFmpeg path in Settings).
-  3. Optional Windows Jianying/CapCut draft export.
+  1. Cross-platform edit pack (`.otio` with Audio `Track.1` lanes + FCP 7 XML `<audio>` tracks + `音频素材/` staged audio media + bilingual `.srt`/`.ass` + numbered video media + manifest/instructions).
+  2. Direct MP4 via bundled pure-LGPL shared FFmpeg (`h264_mf` hardware accel / `libopenh264` fallback + bundled open-source CJK fonts; multi-track `filter_complex` audio mixing with `atrim`/`afade`/`volume`/`adelay`/`amix`/`alimiter` over ASCII-staged audio inputs; optional external FFmpeg path in Settings).
+  3. Optional Windows Jianying/CapCut draft export (including `materials.audios`, `materials.audio_fades`, deduplicated `materials/audio/` copies, and `type: "audio"` tracks with bounded loop tiling and overlap sub-tracks).
 - **Verification**: Full `verify`; `deviation list`.
 - **Forbidden**: Rewriting upstream creative prose or silently altering Step 5 model specs.
 
@@ -99,7 +103,7 @@ Verification commands use `cranefilm <cmd> --project <path>` (equivalent to `nod
 All ratified contracts are tracked in [07-decisions-and-open-questions.md](./07-decisions-and-open-questions.md):
 
 1. **Project Config & Clean Format (`C-01`–`C-05`, `D62`, `D63`)**: `project.config.yaml` uses `formatVersion: 1`, `minAppVersion: "0.1.0"`, optional `workflow.profile` (`standard` | `agile`), `workflow.keyframe_mode` (`all` | `on_demand` | `skip`), `workflow.rough_cut.enabled`, and `ide`. All pre-public versions stay at `0.1.0`.
-2. **Visible Library & Freestyle Sandbox (`C-06`–`C-09`, `D59`, `D67`)**: `assets/library/references/` (images/videos, SHA-256 deduplicated), `assets/library/docs/DOC-xxxx/` (reference docs when Step 0 is off), and `assets/library/drafts/` (freestyle generations). Strict relative POSIX paths only; atomic file writes (`tmp` -> verify -> `fsync` -> `rename`).
+2. **Visible Library & Freestyle Sandbox (`C-06`–`C-09`, `D59`, `D67`)**: `assets/library/references/` (images/videos, SHA-256 deduplicated), `assets/library/audio/` (project-local audio assets `.mp3`/`.wav`/`.m4a`/`.aac`/`.ogg`/`.flac`, magic-byte validated, SHA-256 deduplicated), `assets/library/docs/DOC-xxxx/` (reference docs when Step 0 is off), and `assets/library/drafts/` (freestyle generations). Strict relative POSIX paths only; atomic file writes (`tmp` -> verify -> `fsync` -> `rename`).
 3. **Single Hidden State Directory `.cranefilm/` (`C-10`–`C-16`, `D60`, `D61`, `D64`, `D65`, `D66`, `D67`, `D69`)**:
    - `.cranefilm/project.lock` — single-instance heartbeat lock.
    - `.cranefilm/.write.lock` (Level 1) -> `.cranefilm/.review.lock` (Level 2) — cross-process strict ordered locking (`apps/cli/src/lib/project-file-lock.ts`).

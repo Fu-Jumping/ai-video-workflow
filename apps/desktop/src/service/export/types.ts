@@ -1,4 +1,4 @@
-import type { SequenceClipType, SequenceFitMode } from "../project/sequence-store.js";
+import type { AudioTrackKind, SequenceClipType, SequenceFitMode } from "../project/sequence-store.js";
 
 export type ExportRouteId = "cross-platform" | "ffmpeg-mp4" | "jianying-draft";
 export type MissingClipStrategy = "still-placeholder" | "skip-missing";
@@ -10,7 +10,22 @@ export interface ExportPreflightIssue {
   message: string;
   usageId?: string;
   shotId?: string;
+  audioTrackId?: string;
+  audioKind?: AudioTrackKind;
   actionHint?: string;
+}
+
+export interface ExportPreflightAudioSummary {
+  total: number;
+  active: number;
+  muted: number;
+  missing: number;
+  unreadable: number;
+  byKind: {
+    dubbing: number;
+    bgm: number;
+    sfx: number;
+  };
 }
 
 export interface ExportPreflightReport {
@@ -26,13 +41,89 @@ export interface ExportPreflightReport {
   needsMissingStrategyChoice: boolean;
   blockers: ExportPreflightIssue[];
   warnings: ExportPreflightIssue[];
+  /** 可选非阻断音频预检警告（缺音频、不可读、0 时长等），供预检面板独立分栏或汇总展示。 */
+  audioWarnings?: ExportPreflightIssue[];
+  /** 缺失或不可读音轨的 ID 清单。 */
+  missingAudioTrackIds?: string[];
+  /** 可选音轨预检数量汇总。 */
+  audioSummary?: ExportPreflightAudioSummary;
   summary: {
     readyVideoCount: number;
     stillCount: number;
     totalDurationSeconds: number | null;
     aspectRatio: string;
     fps: number;
+    activeAudioClipCount?: number;
   };
+}
+
+export type ExportPreflight = ExportPreflightReport;
+
+/** 供 FFmpeg filter_complex、OTIO、FCP7 XML 与剪映草稿统一消费的导出音轨片段计划项。 */
+export interface ExportPlanAudioClip {
+  id: string;
+  kind: AudioTrackKind;
+  label: string;
+  /** 项目内 POSIX 相对路径（如 assets/library/audio/bgm_a1b2c3d4.mp3）。 */
+  relativePath: string;
+  /** 经符号链接 containment 校验后的物理绝对路径。 */
+  absolutePath: string;
+  /** 小写含点扩展名（如 .mp3 / .wav）。 */
+  extension: string;
+  /** 展示与清单用基础文件名。 */
+  fileName: string;
+  /** 在成片时间线上的起点（秒，>= 0）。 */
+  startSeconds: number;
+  /** 在成片时间线上的终点（秒，>= startSeconds）。 */
+  endSeconds: number;
+  /** 在成片时间线上的有效播放时长（秒，endSeconds - startSeconds）。 */
+  effectiveSeconds: number;
+  /** 音频源内裁切入点（秒，>= 0）。 */
+  trimStartSeconds: number;
+  /** 源音频物理总时长（秒）；无法探测时为 null。 */
+  sourceDurationSeconds: number | null;
+  /** 线性音量倍率（0..2，1 为原音量）。 */
+  volume: number;
+  /** 是否静音。 */
+  muted: boolean;
+  /** 淡入时长（秒，0..30）。 */
+  fadeInSeconds: number;
+  /** 淡出时长（秒，0..30）。 */
+  fadeOutSeconds: number;
+  /** 是否在区间内循环铺满（主要用于背景音乐 BGM）。 */
+  loop: boolean;
+  /** 路线 1 暂存复制到 `<staging>/音频素材/...` 后的绝对路径（未暂存时可省略或为 null）。 */
+  stagedMediaAbsolutePath?: string | null;
+  /** 相对于交付包根目录的 POSIX 路径（如 `./音频素材/bgm_a1b2c3d4.mp3`）。 */
+  packageMediaRelativePath?: string | null;
+}
+
+export interface ExportAudioTrackWarning {
+  trackId: string;
+  kind: AudioTrackKind;
+  label: string;
+  relativePath?: string | null;
+  reason: string;
+}
+
+/** 导出回执中多轨音频混音/交付统计（由 export.ts 填充，delivery-export-receipt.tsx 展示）。 */
+export interface ExportAudioTracksSummary {
+  total: number;
+  active: number;
+  muted: number;
+  skipped: number;
+  byKind: {
+    dubbing: number;
+    bgm: number;
+    sfx: number;
+  };
+  mixedIntoMp4?: boolean;
+  stagedDirRelPath?: string | null;
+  warnings?: ExportAudioTrackWarning[];
+}
+
+export interface ExportSummaryAudioExtension {
+  audioTracks?: ExportAudioTracksSummary;
 }
 
 export interface ExportPlanClip {

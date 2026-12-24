@@ -244,8 +244,8 @@ describe("Batch 6 Line 6A：窄屏抽屉、视觉收口与系统主题透传", (
     fireEvent.click(screen.getByTestId("sequence-backdrop"));
     expect(seqTree).not.toHaveClass("is-drawer-open");
 
-    expect(screen.getByLabelText("缩小时间线")).toHaveClass("btn-icon-sm");
-    expect(screen.getByLabelText("放大时间线")).toHaveClass("btn-icon-sm");
+    expect(screen.getByLabelText("缩小时间线")).toHaveClass("prod-icon-btn");
+    expect(screen.getByLabelText("放大时间线")).toHaveClass("prod-icon-btn");
 
     cleanup();
 

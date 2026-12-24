@@ -9,6 +9,7 @@ import { Badge } from "../../components/ui/badge.js";
 import { Button } from "../../components/ui/button.js";
 import { Input } from "../../components/ui/input.js";
 import type { ExportPreflightReport, ExportRouteId, MissingClipStrategy } from "../../lib/delivery-client.js";
+import { useT } from "../../lib/i18n.js";
 
 export interface ExportRouteSelection {
   routes: ExportRouteId[];
@@ -38,6 +39,7 @@ export function ExportPreflightPanel({
   exportDisabled: boolean;
   triggerTitle?: string;
 }) {
+  const { t } = useT();
   const toggleRoute = (route: ExportRouteId) => {
     const exists = selection.routes.includes(route);
     const nextRoutes = exists ? selection.routes.filter((r) => r !== route) : [...selection.routes, route];
@@ -46,6 +48,11 @@ export function ExportPreflightPanel({
   };
 
   const blockedByPreflight = preflight !== null && !preflight.canProceed;
+  const audioWarnings = preflight?.audioWarnings ?? [];
+  const audioWarningIds = new Set(audioWarnings.map((w) => w.id));
+  const generalWarnings = (preflight?.warnings ?? []).filter((w) => !audioWarningIds.has(w.id));
+  const audioSummary = preflight?.audioSummary;
+  const audioIssueCount = (audioSummary?.missing ?? 0) + (audioSummary?.unreadable ?? 0);
 
   return (
     <div className="space-y-3" data-testid="export-preflight-panel">
@@ -142,6 +149,23 @@ export function ExportPreflightPanel({
             </span>
           </div>
 
+          {audioSummary !== undefined && audioSummary.total > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-label-xs text-ink-secondary" data-testid="preflight-audio-summary">
+              <span>{t("音轨 {active}/{total}", { active: audioSummary.active, total: audioSummary.total })}</span>
+              <span>
+                {t("配音 {dubbing} · 配乐 {bgm} · 音效 {sfx}", {
+                  dubbing: audioSummary.byKind.dubbing,
+                  bgm: audioSummary.byKind.bgm,
+                  sfx: audioSummary.byKind.sfx,
+                })}
+              </span>
+              {audioSummary.muted > 0 && <span>{t("静音 {count}", { count: audioSummary.muted })}</span>}
+              {audioIssueCount > 0 && (
+                <span className="text-[var(--wb-warn)]">{t("异常 {count}", { count: audioIssueCount })}</span>
+              )}
+            </div>
+          )}
+
           {preflight.blockers.length > 0 && (
             <ul className="space-y-1" data-testid="preflight-blockers">
               {preflight.blockers.map((b) => (
@@ -153,15 +177,29 @@ export function ExportPreflightPanel({
             </ul>
           )}
 
-          {preflight.warnings.length > 0 && (
+          {generalWarnings.length > 0 && (
             <ul className="space-y-1" data-testid="preflight-warnings">
-              {preflight.warnings.map((w) => (
+              {generalWarnings.map((w) => (
                 <li className="flex items-start gap-1.5 text-[var(--wb-warn)] text-body-sm" key={w.id}>
                   <AlertTriangle className="mt-0.5 shrink-0" size={14} />
                   <span>{w.message}</span>
                 </li>
               ))}
             </ul>
+          )}
+
+          {audioWarnings.length > 0 && (
+            <div className="space-y-1 border-t border-[var(--wb-hairline)] pt-1.5" data-testid="preflight-audio-warnings">
+              <p className="text-label-xs font-medium text-[var(--wb-warn)]">{t("音轨提醒")}</p>
+              <ul className="space-y-1">
+                {audioWarnings.map((w) => (
+                  <li className="flex items-start gap-1.5 text-[var(--wb-warn)] text-body-sm" key={w.id}>
+                    <AlertTriangle className="mt-0.5 shrink-0" size={14} />
+                    <span>{w.message}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
 
           {/* 严格门槛：只有确实存在缺视频时才展示缺片处理选择；无缺片仅未审/待重看不冗余展示 */}

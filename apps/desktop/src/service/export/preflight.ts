@@ -1,6 +1,17 @@
-import { buildSequenceTableView, MIN_CLIP_DURATION_SECONDS } from "../project/sequence-store.js";
+import {
+  buildSequenceTableView,
+  MIN_CLIP_DURATION_SECONDS,
+  type AudioTrackKind,
+  type SequenceAudioTrackView,
+} from "../project/sequence-store.js";
+import { probeAudioFile } from "./audio-probe.js";
 import { resolveFfmpegExecutable } from "./ffmpeg-runner.js";
-import type { ExportPreflightIssue, ExportPreflightReport, ExportRouteId } from "./types.js";
+import type {
+  ExportPreflightAudioSummary,
+  ExportPreflightIssue,
+  ExportPreflightReport,
+  ExportRouteId,
+} from "./types.js";
 
 export interface ExportPreflightOptions {
   routes?: ExportRouteId[];
@@ -8,10 +19,28 @@ export interface ExportPreflightOptions {
   skipFfmpegBinaryCheck?: boolean;
 }
 
+const AUDIO_KIND_LABELS: Readonly<Record<AudioTrackKind, string>> = {
+  dubbing: "配音",
+  bgm: "配乐",
+  sfx: "音效",
+};
+
+function emptyAudioSummary(): ExportPreflightAudioSummary {
+  return {
+    total: 0,
+    active: 0,
+    muted: 0,
+    missing: 0,
+    unreadable: 0,
+    byKind: { dubbing: 0, bgm: 0, sfx: 0 },
+  };
+}
+
 /**
  * 导出前预检：分级返回红灯阻断（必须先修）与黄灯确认（可勾选策略继续）。
  * 规则：仅当存在缺视频片段（missingCount > 0）时才置 needsMissingStrategyChoice=true；
  * 若无缺片仅未审/待重看/暂代静图，绝不冗余要求选择缺片处理策略。
+ * 音频轨缺失、不可读、未绑定或 0 时长统一作为非阻断警告上报，绝不阻断视频导出。
  */
 export async function runExportPreflight(
   projectRoot: string,
@@ -32,7 +61,17 @@ export async function runExportPreflight(
       needsMissingStrategyChoice: false,
       blockers: [{ id: "seq-unavailable", level: "blocker", code: seq.error.code, message: seq.error.message }],
       warnings: [],
-      summary: { readyVideoCount: 0, stillCount: 0, totalDurationSeconds: null, aspectRatio: "16:9", fps: 24 },
+      audioWarnings: [],
+      missingAudioTrackIds: [],
+      audioSummary: emptyAudioSummary(),
+      summary: {
+        readyVideoCount: 0,
+        stillCount: 0,
+        totalDurationSeconds: null,
+        aspectRatio: "16:9",
+        fps: 24,
+        activeAudioClipCount: 0,
+      },
     };
   }
 
@@ -195,6 +234,93 @@ export async function runExportPreflight(
     }
   }
 
+  // 多轨音频预检（全量非阻断黄灯提示，绝不阻断视频导出）
+  const audioWarnings: ExportPreflightIssue[] = [];
+  const missingAudioTrackIds: string[] = [];
+  const audioSummary = emptyAudioSummary();
+  const resolvedAudioTracks: SequenceAudioTrackView[] = view.audioTracks ?? [];
+  audioSummary.total = resolvedAudioTracks.length;
+
+  for (const track of resolvedAudioTracks) {
+    const kindLabel = AUDIO_KIND_LABELS[track.kind];
+    const displayName = track.label || track.id;
+
+    if (track.muted) {
+      audioSummary.muted += 1;
+      continue;
+    }
+
+    if (track.availability === "unbound") {
+      audioWarnings.push({
+        id: `audio-unbound-${track.id}`,
+        level: "warning",
+        code: "preflight-audio-unbound",
+        audioTrackId: track.id,
+        audioKind: track.kind,
+        message: `${kindLabel}轨「${displayName}」尚未绑定音频文件，导出时将自动跳过。`,
+        actionHint: "请为该音轨导入或选择项目音频素材，或将其删除。",
+      });
+      continue;
+    }
+
+    if (track.availability === "missing") {
+      audioSummary.missing += 1;
+      missingAudioTrackIds.push(track.id);
+      audioWarnings.push({
+        id: `audio-missing-${track.id}`,
+        level: "warning",
+        code: "preflight-audio-missing",
+        audioTrackId: track.id,
+        audioKind: track.kind,
+        message: `${kindLabel}轨「${displayName}」引用的音频文件缺失（${track.relativePath ?? "未知路径"}），导出时将自动跳过。`,
+        actionHint: "请重新导入该音频文件或清理失效音轨；视频导出不受阻断。",
+      });
+      continue;
+    }
+
+    if (track.availability === "unreadable") {
+      audioSummary.unreadable += 1;
+      missingAudioTrackIds.push(track.id);
+      audioWarnings.push({
+        id: `audio-unreadable-${track.id}`,
+        level: "warning",
+        code: "preflight-audio-unreadable",
+        audioTrackId: track.id,
+        audioKind: track.kind,
+        message: `${kindLabel}轨「${displayName}」的音频文件不可读或已损坏（${track.issueMessage ?? "请核对文件格式"}），导出时将自动跳过。`,
+        actionHint: "请替换为有效的音频文件；视频导出不受阻断。",
+      });
+      continue;
+    }
+
+    let effectiveDuration = track.effectiveDurationSeconds;
+    if (effectiveDuration === null && track.absolutePath !== null && !options.skipFfmpegBinaryCheck) {
+      const probed = await probeAudioFile(track.absolutePath, {
+        ffmpegPath: options.ffmpegPath,
+        allowFfmpegFallback: true,
+      });
+      if (probed.valid && probed.durationSeconds !== null && probed.durationSeconds > 0) {
+        effectiveDuration = Math.max(0, Number((probed.durationSeconds - track.trimStartSeconds).toFixed(6)));
+      }
+    }
+
+    if (effectiveDuration === null || effectiveDuration <= 0) {
+      audioWarnings.push({
+        id: `audio-zero-duration-${track.id}`,
+        level: "warning",
+        code: "preflight-audio-zero-duration",
+        audioTrackId: track.id,
+        audioKind: track.kind,
+        message: `${kindLabel}轨「${displayName}」的有效播放时长为 0 秒或无法探测时长，导出时将自动跳过。`,
+        actionHint: "请调整该音频片段的起止时间与入点，或重新导入有效音频。",
+      });
+      continue;
+    }
+
+    audioSummary.active += 1;
+    audioSummary.byKind[track.kind] += 1;
+  }
+
   if (routes.includes("ffmpeg-mp4") && !options.skipFfmpegBinaryCheck) {
     const ffmpeg = resolveFfmpegExecutable({ configuredPath: options.ffmpegPath });
     if (!ffmpeg.found) {
@@ -220,12 +346,16 @@ export async function runExportPreflight(
     needsMissingStrategyChoice: missingCount > 0,
     blockers,
     warnings,
+    audioWarnings,
+    missingAudioTrackIds,
+    audioSummary,
     summary: {
       readyVideoCount,
       stillCount: placeholderStillCount + intentionalStillCount,
       totalDurationSeconds: allDurationsKnown ? Number(totalDuration.toFixed(3)) : null,
       aspectRatio: view.aspectRatio,
       fps: view.fps,
+      activeAudioClipCount: audioSummary.active,
     },
   };
 }

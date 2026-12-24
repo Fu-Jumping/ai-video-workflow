@@ -150,7 +150,8 @@ describe("SW-P0-09 / SW-P0-15 / SW-P2-07 · AbVideoPlayer 灯箱焦点闭环、�
 
     // 有外部模态框打开时，按 Space 不触发背景播放器播放
     fireEvent.keyDown(window, { code: "Space", key: " " });
-    expect(screen.getByTestId("player-play-toggle")).toHaveTextContent("播放");
+    expect(screen.getByTestId("player-play-toggle")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("player-play-toggle")).toHaveAttribute("aria-label", "播放");
 
     // 卸载外部弹窗后测灯箱
     cleanup();

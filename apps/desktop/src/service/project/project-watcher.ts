@@ -183,6 +183,17 @@ export function classifyProjectWatchedRelPath(
   if (
     lowerTop === "assets" &&
     lowerSegments[1] === "library" &&
+    lowerSegments[2] === "audio"
+  ) {
+    // 项目音频库（assets/library/audio/<file>）：过滤空目录本身与隐藏/临时文件，干净发射 media 类别变更。
+    if (segments.length >= 4 && !lowerSegments.slice(3).some((seg) => seg.startsWith("."))) {
+      return { relPath: normalized, category: "media" };
+    }
+    return null;
+  }
+  if (
+    lowerTop === "assets" &&
+    lowerSegments[1] === "library" &&
     segments.length >= 3 &&
     !lowerSegments.slice(2).some((seg) => seg.startsWith("."))
   ) {

@@ -38,10 +38,10 @@ pnpm desktop:dist
 
 ## Four-Zone Darkroom Workbench
 
-CraneFilm uses a **Darkroom Cyan-Blue dual theme** (dark-first for evaluating imagery and footage, with one-click light theme switching in the sidebar footer) arranged into four fixed zones:
+CraneFilm uses a **Darkroom Cyan-Blue dual theme** (dark-first for evaluating imagery and footage, with one-click light theme switching in the sidebar footer) and a **6-language interface** (`简体中文`, `繁體中文`, `English`, `日本語`, `Français`, `Español`, with automatic OS locale detection and live switching from the titlebar, sidebar footer, or **App Settings** without altering user-authored project prose), arranged into four fixed zones:
 
-1. **Top Titlebar (38px)**: Home button, reveal project folder in OS file manager, project switcher dropdown, quick **Project Config** trigger, current breadcrumb, unsaved-changes indicator dot, active generation status pill, and recent projects menu.
-2. **Left Icon Rail (50px)**: Workflow shortcut, **Overview** (`#/overview`), **Centralized Review** (`#/review`, with pending batch badge), **Darkroom Media Picking** (`#/generation`, with live task status dot), **Reference Library** (`#/library`), **Project Config** (`#/project-config`), plus theme toggle and **App Settings** (`#/app-settings`).
+1. **Top Titlebar (38px)**: Home button, reveal project folder in OS file manager, project switcher dropdown, quick **Project Config** trigger, current breadcrumb, unsaved-changes indicator dot, active generation status pill, 6-language switcher, and recent projects menu.
+2. **Left Icon Rail (50px)**: Workflow shortcut, **Overview** (`#/overview`), **Centralized Review** (`#/review`, with pending batch badge), **Darkroom Media Picking** (`#/generation`, with live task status dot), **Reference Library** (`#/library`), **Project Config** (`#/project-config`), plus theme toggle, language switcher, and **App Settings** (`#/app-settings`).
 3. **Bottom L-Shaped 7-Step Bar (40px)**: Visual progress bar across the 7 production workspaces (`#/planning`, `#/settings`, `#/storyboard`, `#/images`, `#/videos`, `#/production`, `#/publish`), illuminating completed stages in cyan.
 4. **Main Workspace Canvas**: Context-focused editing, preview, review, or timeline workspace with cross-process write locking and live external file-change notifications.
 
@@ -60,7 +60,7 @@ CraneFilm uses a **Darkroom Cyan-Blue dual theme** (dark-first for evaluating im
 - **World Settings (`#/settings`)**: manage single-entity folders (`02_世界设定/<角色|场景|道具|风格>/<name>/00_<name>.md`), 6 stable ID classes (`chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-`), character states, scene angles, and reference image assignments.
 - **Storyboard Tree (`#/storyboard`)**: browse and edit the 4-level tree (`Scene / Shot Group / Shot / Storyboard Segment`), manage `#### 关键帧 NN` blocks, and preserve bidirectional entity reference tags (`[@DisplayName](ref:entity-id)`).
 - **Keyframes (`#/images`) & Videos (`#/videos`)**: inspect assembled prompts, apply per-shot manual overrides or locks (stored safely in `.cranefilm/shot-overrides.json`), and toggle per-shot keyframes under **Agile Direct-to-Video** (`workflow.profile: agile`, `workflow.keyframe_mode: all | on_demand | skip`) without ever deleting existing prompts or media.
-- **Production & Delivery (`#/production`)**: rough-cut timeline sequencing, A/B dual-video preview, subtitle cues, and local export.
+- **Production & Delivery (`#/production`)**: rough-cut timeline sequencing, 3-lane multi-track audio (Dubbing / BGM / SFX) with real-time Web Audio mixing, A/B dual-video preview, subtitle cues, and multi-route local export.
 - **Publish Materials (`#/publish`)**: edit multi-platform titles, descriptions, hashtags, and cover copy across `07_发布物料/`.
 
 ## Darkroom Media Picking (`#/generation`)
@@ -92,16 +92,17 @@ When external AI clients edit Markdown files and call `review push` (or MCP `rev
 - **Structured Revision Tickets (`ANN-xxx`)**: click **Request Revision** on any file or field to emit a structured ticket saved to `.cranefilm/review-annotations.json` and mirrored to `文档/智能体工作区/待返修批注.md`. External AI clients read tickets via `list_open_annotations` / `review annotations` and auto-resolve them on the next `review push --resolves ANN-xxx`.
 - **Manual Prompt Lock Protection (`.cranefilm/shot-overrides.json`)**: if you manually edited and locked a shot's keyframe or video prompt in Desktop, `content assemble` preserves your locked wording even when an external AI edits upstream files in `03_分镜与镜头/`, and `#/review` surfaces an explicit lock-conflict notice so you decide whether to keep your lock or adopt the new draft.
 
-## Rough-Cut Timeline and Local Delivery (`#/production`)
+## Rough-Cut Timeline, Multi-Track Audio, and Local Delivery (`#/production`)
 
-Step 6 in Desktop provides an end-to-end offline rough-cut and delivery suite:
+Step 6 in Desktop provides an end-to-end offline rough-cut, multi-track audio mixing, and delivery suite:
 
-- **Dual-Track Timeline & A/B Frame-Accurate Preview**: arrange selected shot videos and still placeholders on a horizontal timeline with trim handles, audio volume toggles, subtitle cues, 60-step undo/redo (`Ctrl+Z` / `Ctrl+Y`), and dual-`<video>` A/B pre-roll playback.
-- **Export Preflight**: inspects missing clips, unreviewed shots, aspect ratio, FPS, and total duration before export — missing videos never block export (choose still placeholder or skip missing).
-- **Local MP4 Render (Pure LGPL FFmpeg)**: directly render a review-ready MP4 with burned-in or muxed CJK subtitles using the bundled pure LGPL FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK runtime (100% offline, zero cloud cost).
+- **Video, Subtitle & 3-Lane Audio Timeline with Real-Time Mixing**: arrange selected shot videos and still placeholders alongside dedicated **Dubbing**, **BGM**, and **SFX** lanes, complete with lane Mute (`M`) / Solo (`S`), pointer drag and edge trim handles, a compact clip inspector (0%–200% volume, fade-in/out, loop-to-fill, snap-to-playhead, fit-to-timeline), 60-step unified undo/redo (`Ctrl+Z` / `Ctrl+Y`), and real-time multi-track Web Audio mixing locked to dual-`<video>` A/B playback.
+- **Portable Project-Local Audio Library (`assets/library/audio/`)**: import `.mp3`, `.wav`, `.m4a`, `.aac`, `.ogg`, and `.flac` files (with magic-byte validation, 100 MB size cap, and SHA-256 deduplication) directly into the project folder so audio references stay strictly relative and portable across machines.
+- **Export Preflight**: inspects missing video clips, unreviewed shots, aspect ratio, FPS, total duration, and multi-track audio status before export — missing videos and missing/unreadable audio clips never block export (choose still placeholder or skip for missing videos; broken audio clips surface non-blocking warnings and skip cleanly).
+- **Local MP4 Render with Audio Mixing (Pure LGPL FFmpeg)**: directly render a review-ready MP4 mixing dubbing, BGM, and SFX tracks (with volume, clamped fades, loop tiling, and soft-limiter protection) plus burned-in or muxed CJK subtitles using the bundled pure LGPL FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK runtime (100% offline, zero cloud cost).
 - **NLE & Cross-Platform Handoff**:
-  - **Native Jianying Draft**: export an encrypted Jianying draft registered with backup safety rails.
-  - **Cross-Platform Delivery Package**: export **OpenTimelineIO (`.otio`)**, **FCP7XML (`.xml`)**, ordered segment media folders, and a delivery manifest for DaVinci Resolve, Premiere Pro, or Final Cut Pro.
+  - **Native Jianying Draft**: export an encrypted Jianying draft including multi-track audio materials, fades, and audio tracks registered with backup safety rails.
+  - **Cross-Platform Delivery Package**: export **OpenTimelineIO (`.otio`)** and **FCP7XML (`.xml`)** with multi-track audio lanes, staged `音频素材/` audio media, ordered video segment folders, bilingual `.srt`/`.ass` subtitles, and a delivery manifest for DaVinci Resolve, Premiere Pro, or Final Cut Pro.
 
 ## Next Steps
 

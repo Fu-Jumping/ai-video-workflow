@@ -5255,6 +5255,312 @@
     "Hace {0, plural, one {# día} other {# días}}"
   ],
   [
+    "^(.+?)轨「(.+?)」的音频文件不可读或已损坏（(.+?)），导出时将自动跳过。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "{0}軌「{1}」的音訊檔案無法讀取或已損毀（{2}），匯出時將自動略過。",
+    "{0} track \"{1}\" audio file is unreadable or corrupted ({2}) and will be skipped on export.",
+    "{0}トラック「{1}」の音声ファイルが読み込めないか破損しているため（{2}）、書き出し時に自動スキップされます。",
+    "Le fichier audio de la piste {0} « {1} » est illisible ou corrompu ({2}) et sera ignoré lors de l'export.",
+    "El archivo de audio de la pista de {0} «{1}» es ilegible o está dañado ({2}) y se omitirá al exportar."
+  ],
+  [
+    "^(.+?)轨「(.+?)」引用的音频文件缺失（(.+?)），导出时将自动跳过。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "{0}軌「{1}」引用的音訊檔案遺失（{2}），匯出時將自動略過。",
+    "{0} track \"{1}\" references a missing audio file ({2}) and will be skipped on export.",
+    "{0}トラック「{1}」が参照する音声ファイルが見つからないため（{2}）、書き出し時に自動スキップされます。",
+    "Le fichier audio référencé par la piste {0} « {1} » est manquant ({2}) et sera ignoré lors de l'export.",
+    "El archivo de audio referenciado por la pista de {0} «{1}» falta ({2}) y se omitirá al exportar."
+  ],
+  [
+    "^(.+?)轨「(.+?)」的有效播放时长为 0 秒或无法探测时长，导出时将自动跳过。$",
+    [
+      0,
+      1
+    ],
+    "{0}軌「{1}」的有效播放時長為 0 秒或無法偵測時長，匯出時將自動略過。",
+    "{0} track \"{1}\" has 0s effective duration or an unprobable duration and will be skipped on export.",
+    "{0}トラック「{1}」は有効再生時間が 0 秒または長さを取得できないため、書き出し時に自動スキップされます。",
+    "La piste {0} « {1} » a une durée exploitable de 0 s ou indétectable et sera ignorée lors de l'export.",
+    "La pista de {0} «{1}» tiene una duración útil de 0 s o no detectable y se omitirá al exportar."
+  ],
+  [
+    "^(.+?)轨「(.+?)」尚未绑定音频文件，导出时将自动跳过。$",
+    [
+      0,
+      1
+    ],
+    "{0}軌「{1}」尚未綁定音訊檔案，匯出時將自動略過。",
+    "{0} track \"{1}\" has no audio file bound and will be skipped on export.",
+    "{0}トラック「{1}」は音声ファイルが未紐付けのため、書き出し時に自動スキップされます。",
+    "La piste {0} « {1} » n'a aucun fichier audio associé et sera ignorée lors de l'export.",
+    "La pista de {0} «{1}» no tiene archivo de audio vinculado y se omitirá al exportar."
+  ],
+  [
+    "^音轨「(.+?)」文件缺失，导出时将自动跳过。$",
+    [
+      0
+    ],
+    "音訊軌「{0}」檔案遺失，匯出時將自動略過。",
+    "Audio track \"{0}\" file is missing and will be skipped on export.",
+    "音声トラック「{0}」のファイルが見つからないため、書き出し時に自動スキップされます。",
+    "Le fichier de la piste audio « {0} » est manquant et sera ignoré lors de l'export.",
+    "Falta el archivo de la pista de audio «{0}» y se omitirá al exportar."
+  ],
+  [
+    "^(.+?)引用的音频路径不合法，仅允许项目内安全 POSIX 相对路径与受支持音频扩展名。$",
+    [
+      0
+    ],
+    "{0}引用的音訊路徑無效，僅允許專案內安全的 POSIX 相對路徑與受支援的音訊副檔名。",
+    "{0} references an invalid audio path; only safe project-local POSIX relative paths with supported audio extensions are allowed.",
+    "{0} が参照する音声パスが無効です。プロジェクト内の安全な POSIX 相対パスおよび対応音声拡張子のみ使用できます。",
+    "{0} référence un chemin audio invalide ; seuls les chemins relatifs POSIX sûrs dans le projet et les extensions audio prises en charge sont autorisés.",
+    "{0} referencia una ruta de audio no válida; solo se permiten rutas relativas POSIX seguras dentro del proyecto y extensiones de audio admitidas."
+  ],
+  [
+    "^(.+?)的编号「(.+?)」不合法；仅允许 1–120 位英文字母、数字、下划线与连字符。$",
+    [
+      0,
+      1
+    ],
+    "{0}的編號「{1}」無效；僅允許 1–120 個英文字母、數字、底線與連字號。",
+    "{0} has an invalid ID \"{1}\"; only 1–120 ASCII letters, digits, underscores, and hyphens are allowed.",
+    "{0} の ID「{1}」が無効です。1〜120 文字の半角英数字・アンダースコア・ハイフンのみ使用できます。",
+    "L'ID « {1} » de {0} est invalide ; seuls 1 à 120 lettres ASCII, chiffres, tirets bas et tirets sont autorisés.",
+    "El ID «{1}» de {0} no es válido; solo se permiten de 1 a 120 letras ASCII, dígitos, guiones bajos y guiones."
+  ],
+  [
+    "^不支持的音频格式（(.+?)），仅支持 \\.mp3、\\.wav、\\.m4a、\\.aac、\\.ogg、\\.flac。$",
+    [
+      0
+    ],
+    "不支援的音訊格式（{0}），僅支援 .mp3、.wav、.m4a、.aac、.ogg、.flac。",
+    "Unsupported audio format ({0}); only .mp3, .wav, .m4a, .aac, .ogg, and .flac are supported.",
+    "未対応の音声形式です（{0}）。.mp3、.wav、.m4a、.aac、.ogg、.flac のみ対応しています。",
+    "Format audio non pris en charge ({0}) ; seuls .mp3, .wav, .m4a, .aac, .ogg et .flac sont acceptés.",
+    "Formato de audio no admitido ({0}); solo se admiten .mp3, .wav, .m4a, .aac, .ogg y .flac."
+  ],
+  [
+    "^安全拦截：音频文件头魔数签名与扩展名（(.+?)）不匹配或文件已损坏。$",
+    [
+      0
+    ],
+    "安全攔截：音訊檔案標頭魔術數字簽章與副檔名（{0}）不符或檔案已損毀。",
+    "Security block: audio file header signature does not match extension ({0}) or the file is corrupted.",
+    "セキュリティ保護：音声ファイルのヘッダー署名が拡張子（{0}）と一致しないか、ファイルが破損しています。",
+    "Blocage de sécurité : la signature d'en-tête audio ne correspond pas à l'extension ({0}) ou le fichier est corrompu.",
+    "Bloqueo de seguridad: la firma de cabecera del audio no coincide con la extensión ({0}) o el archivo está dañado."
+  ],
+  [
+    "^有 (.+?) 条音频片段超出剪映视频总时长范围，已在写入(?:剪映)?草稿时跳过。$",
+    [
+      0
+    ],
+    "有 {0} 個音訊片段超出剪映影片總時長範圍，已在寫入草稿時略過。",
+    "{0, plural, one {# audio clip exceeds} other {# audio clips exceed}} the total Jianying video duration and {0, plural, one {was} other {were}} skipped while writing the draft.",
+    "{0} 件のオーディオクリップが Jianying 動画の総尺を超えているため、下書き作成時にスキップしました。",
+    "{0, plural, one {# clip audio dépasse} other {# clips audio dépassent}} la durée totale de la vidéo Jianying et {0, plural, one {a été ignoré} other {ont été ignorés}} lors de l'écriture du brouillon.",
+    "{0, plural, one {# clip de audio supera} other {# clips de audio superan}} la duración total del video de Jianying y {0, plural, one {se omitió} other {se omitieron}} al generar el borrador."
+  ],
+  [
+    "^音频片段 (.+?) 的扩展名（(.+?)）不在安全音频白名单中，已拒绝导出。$",
+    [
+      0,
+      1
+    ],
+    "音訊片段 {0} 的副檔名（{1}）不在安全音訊白名單中，已拒絕匯出。",
+    "Audio clip {0} extension ({1}) is not in the safe audio allowlist; export rejected.",
+    "オーディオクリップ {0} の拡張子（{1}）が安全な音声ホワイトリストに含まれないため書き出しを拒否しました。",
+    "L'extension ({1}) du clip audio {0} ne figure pas dans la liste blanche audio sécurisée ; export refusé.",
+    "La extensión ({1}) del clip de audio {0} no está en la lista blanca segura de audio; exportación rechazada."
+  ],
+  [
+    "^音频片段 (.+?) 的源路径无效或包含非法控制字符，已拒绝导出。$",
+    [
+      0
+    ],
+    "音訊片段 {0} 的來源路徑無效或包含非法控制字元，已拒絕匯出。",
+    "Audio clip {0} source path is invalid or contains control characters; export rejected.",
+    "オーディオクリップ {0} のソースパスが無効または制御文字を含むため書き出しを拒否しました。",
+    "Le chemin source du clip audio {0} est invalide ou contient des caractères de contrôle ; export refusé.",
+    "La ruta de origen del clip de audio {0} no es válida o contiene caracteres de control; exportación rechazada."
+  ],
+  [
+    "^音频片段 (.+?) 的编号（id）包含非法字符，已拒绝导出。$",
+    [
+      0
+    ],
+    "音訊片段 {0} 的編號（id）包含無效字元，已拒絕匯出。",
+    "Audio clip {0} ID contains invalid characters; export rejected.",
+    "オーディオクリップ {0} の ID に不正な文字が含まれているため書き出しを拒否しました。",
+    "L'ID du clip audio {0} contient des caractères invalides ; export refusé.",
+    "El ID del clip de audio {0} contiene caracteres no válidos; exportación rechazada."
+  ],
+  [
+    "^音频入点超出源时长范围（(.+?)），已在写入剪映草稿时跳过。$",
+    [
+      0
+    ],
+    "音訊入點超出來源時長範圍（{0}），已在寫入剪映草稿時略過。",
+    "Audio trim-in exceeds source duration ({0}); skipped while writing Jianying draft.",
+    "音声イン点がソース長を超えているため（{0}）、Jianying 下書き作成時にスキップしました。",
+    "Le point d'entrée audio dépasse la durée source ({0}) ; ignoré lors de l'écriture du brouillon Jianying.",
+    "El punto de entrada de audio supera la duración de origen ({0}); omitido al generar el borrador de Jianying."
+  ],
+  [
+    "^音频文件名包含非法路径字符（(.+?)），已在写入剪映草稿时跳过。$",
+    [
+      0
+    ],
+    "音訊檔名包含無效路徑字元（{0}），已在寫入剪映草稿時略過。",
+    "Audio filename contains invalid path characters ({0}); skipped while writing Jianying draft.",
+    "音声ファイル名に不正なパス文字が含まれるため（{0}）、Jianying 下書き作成時にスキップしました。",
+    "Le nom du fichier audio contient des caractères de chemin invalides ({0}) ; ignoré lors de l'écriture du brouillon Jianying.",
+    "El nombre del archivo de audio contiene caracteres de ruta no válidos ({0}); omitido al generar el borrador de Jianying."
+  ],
+  [
+    "^音频片段时长为 0（(.+?)），已在写入剪映草稿时跳过。$",
+    [
+      0
+    ],
+    "音訊片段時長為 0（{0}），已在寫入剪映草稿時略過。",
+    "Audio clip duration is 0 ({0}); skipped while writing Jianying draft.",
+    "オーディオクリップの長さが 0 のため（{0}）、Jianying 下書き作成時にスキップしました。",
+    "Durée du clip audio nulle ({0}) ; ignoré lors de l'écriture du brouillon Jianying.",
+    "La duración del clip de audio es 0 ({0}); omitido al generar el borrador de Jianying."
+  ],
+  [
+    "^音频素材缺失（(.+?)），已在写入剪映草稿时跳过。$",
+    [
+      0
+    ],
+    "音訊素材遺失（{0}），已在寫入剪映草稿時略過。",
+    "Audio asset missing ({0}); skipped while writing Jianying draft.",
+    "音声素材が見つからないため（{0}）、Jianying 下書き作成時にスキップしました。",
+    "Ressource audio manquante ({0}) ; ignorée lors de l'écriture du brouillon Jianying.",
+    "Falta el recurso de audio ({0}); omitido al generar el borrador de Jianying."
+  ],
+  [
+    "^(.+?)的淡入\\/淡出时长必须在 0 到 30 秒之间。$",
+    [
+      0
+    ],
+    "{0}的淡入／淡出時長必須介於 0 到 30 秒之間。",
+    "{0}: fade-in/fade-out duration must be between 0 and 30 seconds.",
+    "{0} のフェードイン／フェードアウト時間は 0〜30 秒の範囲で指定してください。",
+    "{0} : la durée de fondu d'entrée/sortie doit être comprise entre 0 et 30 secondes.",
+    "{0}: la duración del fundido de entrada/salida debe estar entre 0 y 30 segundos."
+  ],
+  [
+    "^(.+?)的音频入点（trimStartSeconds）不能为负。$",
+    [
+      0
+    ],
+    "{0}的音訊入點（trimStartSeconds）不能為負數。",
+    "{0}: audio trim-in (trimStartSeconds) cannot be negative.",
+    "{0} の音声イン点（trimStartSeconds）に負の値は指定できません。",
+    "{0} : le point d'entrée audio (trimStartSeconds) ne peut pas être négatif.",
+    "{0}: el punto de entrada de audio (trimStartSeconds) no puede ser negativo."
+  ],
+  [
+    "^(.+?)的音量倍率必须在 0 到 2 之间。$",
+    [
+      0
+    ],
+    "{0}的音量倍率必須介於 0 到 2 之間。",
+    "{0}: volume multiplier must be between 0 and 2.",
+    "{0} の音量倍率は 0 から 2 の範囲で指定してください。",
+    "{0} : le multiplicateur de volume doit être compris entre 0 et 2.",
+    "{0}: el multiplicador de volumen debe estar entre 0 y 2."
+  ],
+  [
+    "^(.+?)的结束时间不能早于开始时间。$",
+    [
+      0
+    ],
+    "{0}的結束時間不能早於開始時間。",
+    "{0}: end time cannot be earlier than start time.",
+    "{0} の終了時間は開始時間より前に設定できません。",
+    "{0} : le temps de fin ne peut pas être antérieur au temps de début.",
+    "{0}: el tiempo de fin no puede ser anterior al tiempo de inicio."
+  ],
+  [
+    "^(.+?)的开始时间必须为非负数值。$",
+    [
+      0
+    ],
+    "{0}的開始時間必須為非負數值。",
+    "{0}: start time must be a non-negative number.",
+    "{0} の開始時間は 0 以上の数値である必要があります。",
+    "{0} : le temps de début doit être un nombre positif ou nul.",
+    "{0}: el tiempo de inicio debe ser un número no negativo."
+  ],
+  [
+    "^(.+?)的源时长快照必须大于 0。$",
+    [
+      0
+    ],
+    "{0}的來源時長快照必須大於 0。",
+    "{0}: source duration snapshot must be greater than 0.",
+    "{0} のソース長スナップショットは 0 より大きくする必要があります。",
+    "{0} : l'instantané de durée source doit être supérieur à 0.",
+    "{0}: la instantánea de duración de origen debe ser mayor que 0."
+  ],
+  [
+    "^无法读取音频素材（(.+?)）用于混音。$",
+    [
+      0
+    ],
+    "無法讀取音訊素材（{0}）以進行混音。",
+    "Unable to read audio asset ({0}) for mixing.",
+    "ミキシング用の音声素材（{0}）を読み込めませんでした。",
+    "Impossible de lire la ressource audio ({0}) pour le mixage.",
+    "No se pudo leer el recurso de audio ({0}) para la mezcla."
+  ],
+  [
+    "^不支持的音频扩展名（(.+?)），已跳过$",
+    [
+      0
+    ],
+    "不支援的音訊副檔名（{0}），已略過",
+    "Unsupported audio extension ({0}), skipped",
+    "未対応の音声拡張子（{0}）のためスキップしました",
+    "Extension audio non prise en charge ({0}), ignoré",
+    "Extensión de audio no admitida ({0}), omitido"
+  ],
+  [
+    "^(.+?)的编号「(.+?)」重复。$",
+    [
+      0,
+      1
+    ],
+    "{0}的編號「{1}」重複。",
+    "{0} has a duplicate ID \"{1}\".",
+    "{0} の ID「{1}」が重複しています。",
+    "L'ID « {1} » de {0} est en double.",
+    "El ID «{1}» de {0} está duplicado."
+  ],
+  [
+    "^第 (.+?) 条音频片段$",
+    [
+      0
+    ],
+    "第 {0} 個音訊片段",
+    "Audio clip #{0}",
+    "オーディオクリップ {0}",
+    "Clip audio {0}",
+    "Clip de audio {0}"
+  ],
+  [
     "^(.+?) 毫秒$",
     [
       0

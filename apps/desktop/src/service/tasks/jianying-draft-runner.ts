@@ -25,8 +25,9 @@ import {
 const execFileAsync = promisify(execFile);
 
 import type { ExportDraftGenerator, ExportDraftOutcome, ExportDraftRequest } from "./export.js";
+import type { AudioTrackKind } from "../project/sequence-store.js";
 import { resolveAspectRatioDimensions } from "../export/subtitles.js";
-import { translateExportFsError } from "../export/types.js";
+import { translateExportFsError, type ExportPlanAudioClip } from "../export/types.js";
 
 /** 传给 jycrypto.exe 的严格环境变量白名单（杜绝 API 密钥等用户环境变量泄漏）。 */
 export const JYCRYPTO_ENV_ALLOWLIST = ["SYSTEMROOT", "SystemRoot", "PATH", "Path", "TEMP", "TMP"] as const;
@@ -285,6 +286,30 @@ function degraded(reason: string): ExportDraftOutcome {
   return { generated: false, degraded: true, reason };
 }
 
+const AUDIO_LANE_ORDER: readonly AudioTrackKind[] = ["dubbing", "bgm", "sfx"];
+const MAX_JIANYING_AUDIO_LOOP_TILES = 500;
+
+function isSafeDraftMaterialFileName(base: string): boolean {
+  return !(
+    !base
+    || path.basename(base) !== base
+    || base.includes("\0")
+    || base.includes("/")
+    || base.includes("\\")
+    || base.includes(":")
+    || /^[a-zA-Z]:/u.test(base)
+    || /[ .]$/u.test(base)
+    || base === "."
+    || base === ".."
+  );
+}
+
+interface PlacedJianyingAudioSpan {
+  startMicros: number;
+  endMicros: number;
+  segments: Record<string, unknown>[];
+}
+
 function toPosix(filePath: string): string {
   return filePath.split(path.sep).join("/");
 }
@@ -498,6 +523,238 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
       }
     }
 
+    // 若携带多轨活跃音频，写入剪映 materials.audios + audio_fades + audio tracks（去重复制至 materials/audio/）。
+    const audioCopyTasks: Array<{ source: string; targetName: string }> = [];
+    const requestedAudioClips: ExportPlanAudioClip[] = (request.audioClips ?? []).filter((clip) => !clip.muted);
+    if (requestedAudioClips.length > 0 && plan.totalDurationMicros > 0) {
+      const audioMaterials: Record<string, unknown>[] = [];
+      const audioFades: Record<string, unknown>[] = [];
+      const metaAudioMaterials: Record<string, unknown>[] = [];
+      const speedsArr = Array.isArray(materialsObj.speeds) ? (materialsObj.speeds as Record<string, unknown>[]) : [];
+      const copiedAudioBySource = new Map<string, string>();
+      const usedAudioNames = new Set<string>();
+      const normKey = (val: string): string => (process.platform === "win32" ? val.toLowerCase() : val);
+      const laneSpansByKind = new Map<AudioTrackKind, PlacedJianyingAudioSpan[]>(
+        AUDIO_LANE_ORDER.map((kind) => [kind, []]),
+      );
+      let outOfRangeAudioCount = 0;
+
+      for (const [idx, clip] of requestedAudioClips.entries()) {
+        const src = clip.stagedMediaAbsolutePath ?? clip.absolutePath;
+        if (!src || !existsSync(src)) {
+          warnings.push(`音频素材缺失（${clip.label || clip.id}），已在写入剪映草稿时跳过。`);
+          continue;
+        }
+        const startMicros = Math.max(0, Math.round((Number.isFinite(clip.startSeconds) ? clip.startSeconds : 0) * 1_000_000));
+        if (startMicros >= plan.totalDurationMicros) {
+          outOfRangeAudioCount += 1;
+          continue;
+        }
+        const rawDurMicros = Math.round((Number.isFinite(clip.effectiveSeconds) ? clip.effectiveSeconds : 0) * 1_000_000);
+        if (rawDurMicros <= 0) {
+          warnings.push(`音频片段时长为 0（${clip.label || clip.id}），已在写入剪映草稿时跳过。`);
+          continue;
+        }
+        const targetDurMicros = Math.min(rawDurMicros, plan.totalDurationMicros - startMicros);
+        if (targetDurMicros <= 0) {
+          outOfRangeAudioCount += 1;
+          continue;
+        }
+
+        const trimStartMicros = Math.max(0, Math.round((Number.isFinite(clip.trimStartSeconds) ? clip.trimStartSeconds : 0) * 1_000_000));
+        const hasKnownSourceDur =
+          typeof clip.sourceDurationSeconds === "number"
+          && Number.isFinite(clip.sourceDurationSeconds)
+          && clip.sourceDurationSeconds > 0;
+        const sourceDurationMicros = hasKnownSourceDur
+          ? Math.round(clip.sourceDurationSeconds! * 1_000_000)
+          : trimStartMicros + targetDurMicros;
+
+        // 先计算裁切/循环分片（循环 BGM 平铺多个连续片段且严格有界；非循环截断至源可用长度），避免无效片段触发多余文件复制。
+        const tiles: Array<{ targetStart: number; sourceStart: number; duration: number }> = [];
+        if (clip.loop && hasKnownSourceDur && sourceDurationMicros > 0) {
+          let cursorTarget = startMicros;
+          let remaining = targetDurMicros;
+          const firstSourceStart = trimStartMicros % sourceDurationMicros;
+          let tileCount = 0;
+          while (remaining > 0 && tileCount < MAX_JIANYING_AUDIO_LOOP_TILES) {
+            const tileSourceStart = tileCount === 0 ? firstSourceStart : 0;
+            const tileAvail = Math.max(1, sourceDurationMicros - tileSourceStart);
+            const tileDur = Math.min(remaining, tileAvail);
+            tiles.push({ targetStart: cursorTarget, sourceStart: tileSourceStart, duration: tileDur });
+            cursorTarget += tileDur;
+            remaining -= tileDur;
+            tileCount += 1;
+          }
+        } else {
+          const availableFromTrim = hasKnownSourceDur
+            ? Math.max(0, sourceDurationMicros - trimStartMicros)
+            : targetDurMicros;
+          const actualDur = Math.min(targetDurMicros, availableFromTrim);
+          if (actualDur <= 0) {
+            warnings.push(`音频入点超出源时长范围（${clip.label || clip.id}），已在写入剪映草稿时跳过。`);
+            continue;
+          }
+          tiles.push({ targetStart: startMicros, sourceStart: trimStartMicros, duration: actualDur });
+        }
+
+        if (tiles.length === 0) continue;
+
+        const sourceKey = normKey(path.resolve(src));
+        let copiedName = copiedAudioBySource.get(sourceKey);
+        if (copiedName === undefined) {
+          const base = clip.fileName || path.basename(src);
+          if (!isSafeDraftMaterialFileName(base)) {
+            warnings.push(`音频文件名包含非法路径字符（${base}），已在写入剪映草稿时跳过。`);
+            continue;
+          }
+          let targetName = base;
+          if (usedAudioNames.has(normKey(targetName))) {
+            targetName = `${String(idx + 1).padStart(2, "0")}_${base}`;
+            let collisionSuffix = 2;
+            while (usedAudioNames.has(normKey(targetName))) {
+              const ext = path.extname(base);
+              const stem = base.slice(0, base.length - ext.length);
+              targetName = `${String(idx + 1).padStart(2, "0")}_${stem}_${collisionSuffix}${ext}`;
+              collisionSuffix += 1;
+            }
+          }
+          usedAudioNames.add(normKey(targetName));
+          copiedAudioBySource.set(sourceKey, targetName);
+          copiedName = targetName;
+          audioCopyTasks.push({ source: src, targetName });
+        }
+
+        const audioMaterialId = randomUUID().toUpperCase();
+        const localAudioPath = toPosix(path.join(draftDir, "materials", "audio", copiedName));
+        const displayName = clip.label.trim().length > 0 ? clip.label.trim() : copiedName;
+        audioMaterials.push({
+          id: audioMaterialId,
+          type: clip.kind === "sfx" ? "sound" : "music",
+          path: localAudioPath,
+          name: displayName,
+          duration: sourceDurationMicros,
+          category_name: "local",
+          local_material_id: "",
+          music_id: "",
+          source_platform: 0,
+        });
+        metaAudioMaterials.push({
+          ai_group_type: "",
+          create_time: -1,
+          duration: sourceDurationMicros,
+          enter_from: 0,
+          extra_info: copiedName,
+          file_Path: localAudioPath,
+          height: 0,
+          id: randomUUID().toUpperCase(),
+          import_time: -1,
+          import_time_ms: -1,
+          item_source: 1,
+          material_color_tag: "",
+          md5: "",
+          metetype: "music",
+          roughcut_time_range: { duration: -1, start: -1 },
+          sub_time_range: { duration: -1, start: -1 },
+          type: 1,
+          width: 0,
+        });
+
+        const totalPlacedMicros = tiles.reduce((sum, tile) => sum + tile.duration, 0);
+        const maxFadeMicros = Math.floor(totalPlacedMicros / 2);
+        const fadeInMicros = Math.min(
+          maxFadeMicros,
+          Math.max(0, Math.round((Number.isFinite(clip.fadeInSeconds) ? clip.fadeInSeconds : 0) * 1_000_000)),
+        );
+        const fadeOutMicros = Math.min(
+          maxFadeMicros,
+          Math.max(0, Math.round((Number.isFinite(clip.fadeOutSeconds) ? clip.fadeOutSeconds : 0) * 1_000_000)),
+        );
+        const volume = Number.isFinite(clip.volume) ? Math.min(2, Math.max(0, clip.volume)) : 1;
+
+        const spanSegments: Record<string, unknown>[] = [];
+        for (const [tileIdx, tile] of tiles.entries()) {
+          const speedId = randomUUID().toUpperCase();
+          speedsArr.push({ id: speedId, type: "speed", mode: 0, speed: 1.0 });
+          const extraRefs: string[] = [speedId];
+          const tileFadeIn = tileIdx === 0 ? Math.min(fadeInMicros, tile.duration) : 0;
+          const tileFadeOut = tileIdx === tiles.length - 1 ? Math.min(fadeOutMicros, tile.duration) : 0;
+          if (tileFadeIn > 0 || tileFadeOut > 0) {
+            const fadeId = randomUUID().toUpperCase();
+            audioFades.push({
+              id: fadeId,
+              type: "audio_fade",
+              fade_in_duration: tileFadeIn,
+              fade_out_duration: tileFadeOut,
+              fade_type: 0,
+            });
+            extraRefs.push(fadeId);
+          }
+          spanSegments.push({
+            id: randomUUID().toUpperCase(),
+            material_id: audioMaterialId,
+            target_timerange: { start: tile.targetStart, duration: tile.duration },
+            source_timerange: { start: tile.sourceStart, duration: tile.duration },
+            volume,
+            extra_material_refs: extraRefs,
+            render_index: 0,
+            track_render_index: 0,
+            enable_adjust: false,
+          });
+        }
+
+        const spanEndMicros = tiles[tiles.length - 1]!.targetStart + tiles[tiles.length - 1]!.duration;
+        laneSpansByKind.get(clip.kind)?.push({
+          startMicros,
+          endMicros: spanEndMicros,
+          segments: spanSegments,
+        });
+      }
+
+      if (outOfRangeAudioCount > 0) {
+        warnings.push(`有 ${outOfRangeAudioCount} 条音频片段超出剪映视频总时长范围，已在写入草稿时跳过。`);
+      }
+
+      if (audioMaterials.length > 0) {
+        materialsObj.audios = audioMaterials;
+        materialsObj.speeds = speedsArr;
+        if (audioFades.length > 0) {
+          materialsObj.audio_fades = audioFades;
+        }
+        metaMaterials.push({ type: 1, value: metaAudioMaterials });
+
+        let audioTrackRenderIndex = 0;
+        for (const kind of AUDIO_LANE_ORDER) {
+          const spans = (laneSpansByKind.get(kind) ?? []).sort(
+            (a, b) => a.startMicros - b.startMicros || a.endMicros - b.endMicros,
+          );
+          const subTracks: Array<{ endMicros: number; segments: Record<string, unknown>[] }> = [];
+          for (const span of spans) {
+            let targetLane = subTracks.find((lane) => lane.endMicros <= span.startMicros);
+            if (targetLane === undefined) {
+              targetLane = { endMicros: 0, segments: [] };
+              subTracks.push(targetLane);
+            }
+            targetLane.segments.push(...span.segments);
+            targetLane.endMicros = span.endMicros;
+          }
+          for (const subTrack of subTracks) {
+            for (const seg of subTrack.segments) {
+              seg.track_render_index = audioTrackRenderIndex;
+            }
+            tracks.push({
+              type: "audio",
+              id: randomUUID().toUpperCase(),
+              attribute: 0,
+              flag: 0,
+              segments: subTrack.segments,
+            });
+            audioTrackRenderIndex += 1;
+          }
+        }
+      }
+    }
+
     const selfCheck = await execCrypto(jycryptoPath, jianyingDir, ["self"], signal);
     if (!selfCheck.ok || !selfCheck.output.includes("match=1")) {
       return degraded("加解密引擎自检失败（" + selfCheck.output + "）；请确认剪映目录完整且版本未变。");
@@ -510,6 +767,9 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
       await mkdir(plainDir, { recursive: true });
       await mkdir(path.join(draftDir, "Timelines", ctx.ids.timelineId), { recursive: true });
       await mkdir(path.join(draftDir, "materials", "video"), { recursive: true });
+      if (audioCopyTasks.length > 0) {
+        await mkdir(path.join(draftDir, "materials", "audio"), { recursive: true });
+      }
       await mkdir(path.join(draftDir, "common_attachment"), { recursive: true });
       await mkdir(path.join(draftDir, ".backup", ctx.ids.timelineId), { recursive: true });
       await mkdir(path.join(draftDir, ".backup", "projectBackUp"), { recursive: true });
@@ -558,6 +818,19 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
           return degraded(`素材目标路径越界：${task.targetName}`);
         }
         await copyFile(task.source, dest);
+      }
+
+      if (audioCopyTasks.length > 0) {
+        const materialsAudioDir = path.resolve(draftDir, "materials", "audio");
+        for (const task of audioCopyTasks) {
+          const dest = path.resolve(materialsAudioDir, task.targetName);
+          const relDest = path.relative(materialsAudioDir, dest);
+          if (!relDest || relDest === ".." || relDest.startsWith(`..${path.sep}`) || path.isAbsolute(relDest)) {
+            await cleanup();
+            return degraded(`音频素材目标路径越界：${task.targetName}`);
+          }
+          await copyFile(task.source, dest);
+        }
       }
 
       const nowSeconds = Math.floor(nowMicros / 1_000_000);

@@ -7,8 +7,9 @@ import { StringDecoder } from "node:string_decoder";
 import { buildSafeChildEnv } from "../extensions/dreamina-cli-runner.js";
 import { redactSecrets } from "../log/secret-redactor.js";
 import { isSafeUsageId } from "../project/sequence-store.js";
+import { SUPPORTED_AUDIO_EXTENSIONS } from "./audio-probe.js";
 import { escapeFfmpegFilterPath, resolveAspectRatioDimensions } from "./subtitles.js";
-import type { ExportPlanClip } from "./types.js";
+import type { ExportPlanAudioClip, ExportPlanClip } from "./types.js";
 
 export type FfmpegExecutor = (
   executablePath: string,
@@ -778,6 +779,107 @@ export function buildSafeConcatList(partsDir: string, partPaths: string[]): stri
   return `${entries.join("\n")}\n`;
 }
 
+export interface StagedAudioMixInput {
+  /** 位于 partsDir 内的纯 ASCII 相对文件名（如 audio-001.mp3）。 */
+  stagedFileName: string;
+  clip: ExportPlanAudioClip;
+}
+
+function formatFilterNumber(value: number): string {
+  if (!Number.isFinite(value)) return "0";
+  const fixed = value.toFixed(6).replace(/\.?0+$/u, "");
+  return fixed === "-0" || fixed === "" ? "0" : fixed;
+}
+
+function resolveActiveAudioClipDuration(clip: ExportPlanAudioClip): number {
+  if (typeof clip.effectiveSeconds === "number" && Number.isFinite(clip.effectiveSeconds) && clip.effectiveSeconds > 0) {
+    return clip.effectiveSeconds;
+  }
+  if (
+    typeof clip.startSeconds === "number"
+    && typeof clip.endSeconds === "number"
+    && Number.isFinite(clip.startSeconds)
+    && Number.isFinite(clip.endSeconds)
+    && clip.endSeconds > clip.startSeconds
+  ) {
+    return clip.endSeconds - clip.startSeconds;
+  }
+  return 0;
+}
+
+function isActiveAudioMixClip(clip: ExportPlanAudioClip): boolean {
+  return !clip.muted && resolveActiveAudioClipDuration(clip) > 0;
+}
+
+/**
+ * 构造 Stage 2 多轨混音 filter_complex：
+ * - [0:a] 为视频主音轨（已由 Stage 1 统一为 48kHz stereo，或补齐 anullsrc）；
+ * - [1:a]..[M:a] 为依次挂接的活跃音频片段，均经过 atrim / asetpts / aresample=48000 /
+ *   aformat=sample_fmts=fltp:channel_layouts=stereo / 限幅 afade(<= dur/2) / volume / adelay；
+ * - 最终经 amix=inputs=N:duration=first:dropout_transition=0:normalize=0 与 alimiter=limit=0.98:attack=5:release=50 输出 [aout]；
+ * - 严禁将任何用户原始文件名或标签写入滤镜图字符串。
+ */
+export function buildAudioMixFilterComplex(audioClips: readonly ExportPlanAudioClip[]): string {
+  const activeClips = audioClips.filter(isActiveAudioMixClip);
+  if (activeClips.length === 0) return "";
+
+  const chains: string[] = [
+    "[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a0]",
+  ];
+  const mixInputs: string[] = ["[a0]"];
+
+  for (const [index, clip] of activeClips.entries()) {
+    const inputIndex = index + 1;
+    const duration = resolveActiveAudioClipDuration(clip);
+    let trimStart = Number.isFinite(clip.trimStartSeconds) && clip.trimStartSeconds >= 0 ? clip.trimStartSeconds : 0;
+    if (
+      clip.loop
+      && typeof clip.sourceDurationSeconds === "number"
+      && Number.isFinite(clip.sourceDurationSeconds)
+      && clip.sourceDurationSeconds > 0
+      && trimStart >= clip.sourceDurationSeconds
+    ) {
+      trimStart = trimStart % clip.sourceDurationSeconds;
+    }
+
+    const halfDur = duration / 2;
+    const rawFadeIn = Number.isFinite(clip.fadeInSeconds) && clip.fadeInSeconds > 0 ? clip.fadeInSeconds : 0;
+    const rawFadeOut = Number.isFinite(clip.fadeOutSeconds) && clip.fadeOutSeconds > 0 ? clip.fadeOutSeconds : 0;
+    const fadeIn = Math.min(halfDur, rawFadeIn);
+    const fadeOut = Math.min(halfDur, rawFadeOut);
+    const fadeOutStart = Math.max(0, duration - fadeOut);
+
+    const volume = Number.isFinite(clip.volume) ? Math.min(2, Math.max(0, clip.volume)) : 1;
+    const startSeconds = Number.isFinite(clip.startSeconds) && clip.startSeconds > 0 ? clip.startSeconds : 0;
+    const delayMs = Math.max(0, Math.round(startSeconds * 1000));
+
+    const filters: string[] = [
+      `atrim=start=${formatFilterNumber(trimStart)}:duration=${formatFilterNumber(duration)}`,
+      "asetpts=PTS-STARTPTS",
+      "aresample=48000",
+      "aformat=sample_fmts=fltp:channel_layouts=stereo",
+    ];
+    if (fadeIn > 0) {
+      filters.push(`afade=t=in:st=0:d=${formatFilterNumber(fadeIn)}`);
+    }
+    if (fadeOut > 0) {
+      filters.push(`afade=t=out:st=${formatFilterNumber(fadeOutStart)}:d=${formatFilterNumber(fadeOut)}`);
+    }
+    filters.push(`volume=${formatFilterNumber(volume)}`);
+    filters.push(`adelay=${delayMs}|${delayMs}`);
+
+    const label = `[a${inputIndex}]`;
+    chains.push(`[${inputIndex}:a]${filters.join(",")}${label}`);
+    mixInputs.push(label);
+  }
+
+  const totalInputs = activeClips.length + 1;
+  chains.push(
+    `${mixInputs.join("")}amix=inputs=${totalInputs}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.98:attack=5:release=50[aout]`,
+  );
+  return chains.join(";");
+}
+
 export function buildConcatFfmpegArgs(params: {
   concatListPath: string;
   outputMp4Path: string;
@@ -787,8 +889,19 @@ export function buildConcatFfmpegArgs(params: {
   width?: number;
   height?: number;
   forceReencode?: boolean;
+  stagedAudioInputs?: readonly StagedAudioMixInput[];
 }): string[] {
-  const { concatListPath, outputMp4Path, assPath, fontsDir, videoCodec, width = 1920, height = 1080, forceReencode = false } = params;
+  const {
+    concatListPath,
+    outputMp4Path,
+    assPath,
+    fontsDir,
+    videoCodec,
+    width = 1920,
+    height = 1080,
+    forceReencode = false,
+    stagedAudioInputs = [],
+  } = params;
   if (FORBIDDEN_PATH_CTRL_RE.test(concatListPath) || FORBIDDEN_PATH_CTRL_RE.test(outputMp4Path)) {
     throw new Error("FFmpeg 输入或输出路径包含非法控制字符。");
   }
@@ -798,17 +911,60 @@ export function buildConcatFfmpegArgs(params: {
   if (fontsDir !== null && FORBIDDEN_PATH_CTRL_RE.test(fontsDir)) {
     throw new Error("字体目录路径包含非法控制字符。");
   }
+
+  const activeStagedAudio = stagedAudioInputs.filter((item) => isActiveAudioMixClip(item.clip));
   const args = ["-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "1", "-i", concatListPath];
+
+  if (activeStagedAudio.length === 0) {
+    if (assPath !== null) {
+      const escapedAss = escapeFfmpegFilterPath(assPath);
+      const fontsPart = fontsDir ? `:fontsdir=${escapeFfmpegFilterPath(fontsDir)}` : "";
+      args.push("-vf", `ass=${escapedAss}${fontsPart}`, "-c:v", videoCodec, ...resolveVideoBitrateArgs(width, height), "-pix_fmt", "yuv420p", "-c:a", "copy");
+    } else if (forceReencode) {
+      args.push("-c:v", videoCodec, ...resolveVideoBitrateArgs(width, height), "-pix_fmt", "yuv420p", "-c:a", "copy");
+    } else {
+      args.push("-c", "copy");
+    }
+    args.push("-movflags", "+faststart", outputMp4Path);
+    return args;
+  }
+
+  for (const item of activeStagedAudio) {
+    if (
+      FORBIDDEN_PATH_CTRL_RE.test(item.stagedFileName)
+      || item.stagedFileName.includes("/")
+      || item.stagedFileName.includes("\\")
+      || item.stagedFileName.includes("'")
+      || !SAFE_CONCAT_RELATIVE_FILE_RE.test(item.stagedFileName)
+    ) {
+      throw new Error("暂存音频文件名不符合纯 ASCII 安全白名单，已拒绝传给 FFmpeg。");
+    }
+    if (item.clip.loop) {
+      args.push("-stream_loop", "-1");
+    }
+    args.push("-i", item.stagedFileName);
+  }
+
+  const filterComplex = buildAudioMixFilterComplex(activeStagedAudio.map((item) => item.clip));
+  args.push("-filter_complex", filterComplex, "-map", "0:v:0");
   if (assPath !== null) {
     const escapedAss = escapeFfmpegFilterPath(assPath);
     const fontsPart = fontsDir ? `:fontsdir=${escapeFfmpegFilterPath(fontsDir)}` : "";
-    args.push("-vf", `ass=${escapedAss}${fontsPart}`, "-c:v", videoCodec, ...resolveVideoBitrateArgs(width, height), "-pix_fmt", "yuv420p", "-c:a", "copy");
+    args.push("-vf", `ass=${escapedAss}${fontsPart}`, "-c:v", videoCodec, ...resolveVideoBitrateArgs(width, height), "-pix_fmt", "yuv420p");
   } else if (forceReencode) {
-    args.push("-c:v", videoCodec, ...resolveVideoBitrateArgs(width, height), "-pix_fmt", "yuv420p", "-c:a", "copy");
+    args.push("-c:v", videoCodec, ...resolveVideoBitrateArgs(width, height), "-pix_fmt", "yuv420p");
   } else {
-    args.push("-c", "copy");
+    args.push("-c:v", "copy");
   }
-  args.push("-movflags", "+faststart", outputMp4Path);
+  args.push(
+    "-map", "[aout]",
+    "-c:a", "aac",
+    "-b:a", "192k",
+    "-ar", "48000",
+    "-ac", "2",
+    "-movflags", "+faststart",
+    outputMp4Path,
+  );
   return args;
 }
 
@@ -849,12 +1005,13 @@ async function runWithCodecFallback(
 /**
  * 两阶段零转场 FFmpeg 直出 MP4 流水线：
  * Stage 1：逐段规格统一（aspect scale/pad/crop + setsar=1 + fps + yuv420p + 48kHz stereo / anullsrc）；
- * Stage 2：concat + 可选 .ass 烧录（含 Windows 冒号转义与 fontsdir）+ -movflags +faststart。
+ * Stage 2：concat + 可选多轨音频混音（纯 ASCII 暂存音频）+ 可选 .ass 烧录（含 Windows 冒号转义与 fontsdir）+ -movflags +faststart。
  */
 export async function runFfmpegMp4Pipeline(params: {
   ffmpegPath: string;
   stagingDir: string;
   clips: ExportPlanClip[];
+  audioClips?: ExportPlanAudioClip[];
   aspectRatio: string;
   fps: number;
   assPath: string | null;
@@ -862,7 +1019,7 @@ export async function runFfmpegMp4Pipeline(params: {
   signal?: AbortSignal;
   executor?: FfmpegExecutor;
 }): Promise<FfmpegPipelineResult> {
-  const { ffmpegPath, stagingDir, clips, aspectRatio, fps, assPath, fontsDir = null, signal } = params;
+  const { ffmpegPath, stagingDir, clips, audioClips = [], aspectRatio, fps, assPath, fontsDir = null, signal } = params;
   const executor = params.executor ?? defaultFfmpegExecutor;
   const { width, height } = resolveAspectRatioDimensions(aspectRatio);
 
@@ -870,7 +1027,7 @@ export async function runFfmpegMp4Pipeline(params: {
     return { ok: false, outputMp4Path: null, codecUsed: null, errorMessage: "没有可拼接的时间线片段。" };
   }
 
-  // 防御性二次校验：即使绕过 sequence schema 直接调用，也拒绝非法 usageId 与控制字符路径。
+  // 防御性二次校验：即使绕过 sequence schema 直接调用，也拒绝非法 usageId / audio clip id 与控制字符路径。
   for (const [index, clip] of clips.entries()) {
     if (!isSafeUsageId(clip.usageId)) {
       return {
@@ -878,6 +1035,35 @@ export async function runFfmpegMp4Pipeline(params: {
         outputMp4Path: null,
         codecUsed: null,
         errorMessage: `片段 ${index + 1} 的实例编号（usageId）包含非法字符，已拒绝导出。`,
+      };
+    }
+  }
+  const activeAudioClips = audioClips.filter(isActiveAudioMixClip);
+  for (const [index, audioClip] of activeAudioClips.entries()) {
+    if (!isSafeUsageId(audioClip.id)) {
+      return {
+        ok: false,
+        outputMp4Path: null,
+        codecUsed: null,
+        errorMessage: `音频片段 ${index + 1} 的编号（id）包含非法字符，已拒绝导出。`,
+      };
+    }
+    const sourceAudioPath = audioClip.stagedMediaAbsolutePath ?? audioClip.absolutePath;
+    if (!sourceAudioPath || FORBIDDEN_PATH_CTRL_RE.test(sourceAudioPath)) {
+      return {
+        ok: false,
+        outputMp4Path: null,
+        codecUsed: null,
+        errorMessage: `音频片段 ${index + 1} 的源路径无效或包含非法控制字符，已拒绝导出。`,
+      };
+    }
+    const ext = (audioClip.extension || path.extname(sourceAudioPath)).toLowerCase();
+    if (!SUPPORTED_AUDIO_EXTENSIONS.has(ext)) {
+      return {
+        ok: false,
+        outputMp4Path: null,
+        codecUsed: null,
+        errorMessage: `音频片段 ${index + 1} 的扩展名（${ext || "无"}）不在安全音频白名单中，已拒绝导出。`,
       };
     }
   }
@@ -958,6 +1144,29 @@ export async function runFfmpegMp4Pipeline(params: {
       burnAssArg = "subtitles.ass";
     }
 
+    const stagedAudioInputs: StagedAudioMixInput[] = [];
+    for (const [index, audioClip] of activeAudioClips.entries()) {
+      if (signal?.aborted) {
+        return { ok: false, outputMp4Path: null, codecUsed: null, errorMessage: "导出已取消。" };
+      }
+      const sourceAudioPath = audioClip.stagedMediaAbsolutePath ?? audioClip.absolutePath;
+      const ext = (audioClip.extension || path.extname(sourceAudioPath)).toLowerCase();
+      const stagedAudioFileName = `audio-${String(index + 1).padStart(3, "0")}${ext}`;
+      const stagedAudioAbsPath = path.join(partsDir, stagedAudioFileName);
+      const verifiedRelName = assertPartPathInsidePartsDir(partsDir, stagedAudioAbsPath);
+      try {
+        await copyFile(sourceAudioPath, stagedAudioAbsPath);
+      } catch {
+        return {
+          ok: false,
+          outputMp4Path: null,
+          codecUsed: activeCodec,
+          errorMessage: `无法读取音频素材（${audioClip.label || audioClip.id}）用于混音。`,
+        };
+      }
+      stagedAudioInputs.push({ stagedFileName: verifiedRelName, clip: audioClip });
+    }
+
     const needReencode = burnAssArg !== null || mixedCodecs;
     const concatPreferredCodec = mixedCodecs ? "libopenh264" : activeCodec;
     const concatRes = await runWithCodecFallback(
@@ -973,6 +1182,7 @@ export async function runFfmpegMp4Pipeline(params: {
         width,
         height,
         forceReencode: mixedCodecs && burnAssArg === null,
+        stagedAudioInputs,
       }),
       {
         cwd: partsDir,

@@ -11,6 +11,12 @@ import { effectiveRoughCutEnabled, readProjectConfig } from "cranefilm/lib/proje
 import type { EdlEntry } from "cranefilm/lib/types";
 import { avwDirPath, resolveAvwSafePath } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
+import {
+  deleteProjectAudioAssetToTrash,
+  importProjectAudioAsset,
+  listProjectAudioAssets,
+  type AudioLibraryErrorCode,
+} from "../project/audio-library.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
 import { verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
 import { mediaReviewInputSchema } from "../project/media-review.js";
@@ -52,6 +58,9 @@ import {
 
 const DELIVERY_EXACT_METHODS: Record<string, readonly string[]> = {
   "/api/sequence": ["GET", "HEAD", "PUT"],
+  "/api/sequence/audio/assets": ["GET", "HEAD", "DELETE"],
+  "/api/sequence/audio/import": ["POST"],
+  "/api/sequence/audio/assets/delete": ["POST"],
   "/api/static-preview": ["GET", "HEAD"],
   "/api/delivery/edl-checklist": ["GET", "HEAD"],
   "/api/delivery/edl-checklist/toggle": ["POST"],
@@ -256,6 +265,45 @@ const sequencePutBodySchema = z.union([
     .strict(),
 ]);
 
+const AUDIO_IMPORT_MAX_BODY_BYTES = 140 * 1024 * 1024;
+
+const audioImportRequestSchema = z
+  .object({
+    sourcePath: z.string().min(1).max(1000).optional(),
+    fileName: z.string().min(1).max(260).optional(),
+    contentBase64: z.string().min(1).optional(),
+  })
+  .strict()
+  .refine(
+    (val) => Boolean(val.sourcePath) || (Boolean(val.fileName) && Boolean(val.contentBase64)),
+    { message: "请提供本地音频文件路径（sourcePath）或上传内容（fileName 与 contentBase64）。" },
+  );
+
+const audioDeleteBodySchema = z
+  .object({
+    relativePath: z.string().min(1).max(400),
+  })
+  .strict();
+
+function audioLibraryHttpStatus(code: AudioLibraryErrorCode): number {
+  switch (code) {
+    case "invalid-input":
+    case "audio-path-unsafe":
+    case "audio-extension-unsupported":
+    case "audio-magic-invalid":
+    case "audio-empty":
+      return 400;
+    case "audio-too-large":
+      return 413;
+    case "audio-not-found":
+      return 404;
+    case "write-mode-readonly":
+    case "audio-source-unreadable":
+    case "audio-delete-failed":
+      return 200;
+  }
+}
+
 const preflightInputSchema = z
   .object({
     routes: z.array(z.enum(["cross-platform", "ffmpeg-mp4", "jianying-draft"])).min(1).max(3).optional(),
@@ -440,6 +488,104 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
             ...(resetCorrupt === true ? { resetCorrupt: true } : {}),
           } as { expectedFingerprint: string | null });
     writeJson(res, 200, await session.putSequence(rawInput as SequencePutInput, guard));
+    return true;
+  }
+
+  if (pathname === "/api/sequence/audio/assets" && (req.method === "GET" || req.method === "HEAD")) {
+    const source = session.dataSource;
+    if (source === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    const listed = await listProjectAudioAssets(source.snapshot.projectRoot, {
+      ffmpegPath: session.settings.externalFfmpegPath(),
+    });
+    if (!listed.ok) {
+      writeJson(res, audioLibraryHttpStatus(listed.error.code), listed);
+      return true;
+    }
+    writeJson(res, 200, listed);
+    return true;
+  }
+
+  if (pathname === "/api/sequence/audio/import" && req.method === "POST") {
+    const read = await readParsedJsonBody(req, res, false, AUDIO_IMPORT_MAX_BODY_BYTES);
+    if (!read.ok) return true;
+    const parsed = audioImportRequestSchema.safeParse(read.body);
+    if (!parsed.success) {
+      writeInvalidInput(res, `导入音频入参不合规：${parsed.error.issues.map((i) => i.message).join("；")}`);
+      return true;
+    }
+    const source = session.dataSource;
+    if (source === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    if (session.writeMode === "readonly") {
+      writeReadonlyBlocked(res);
+      return true;
+    }
+    const imported = await importProjectAudioAsset(
+      source.snapshot.projectRoot,
+      {
+        ...(parsed.data.sourcePath === undefined ? {} : { sourcePath: parsed.data.sourcePath }),
+        ...(parsed.data.fileName === undefined ? {} : { fileName: parsed.data.fileName }),
+        ...(parsed.data.contentBase64 === undefined ? {} : { contentBase64: parsed.data.contentBase64 }),
+        ffmpegPath: session.settings.externalFfmpegPath(),
+      },
+      { writeMode: session.writeMode },
+    );
+    if (!imported.ok) {
+      writeJson(res, audioLibraryHttpStatus(imported.error.code), imported);
+      return true;
+    }
+    writeJson(res, 200, imported);
+    return true;
+  }
+
+  if (
+    (pathname === "/api/sequence/audio/assets" && req.method === "DELETE") ||
+    (pathname === "/api/sequence/audio/assets/delete" && req.method === "POST")
+  ) {
+    const read = await readParsedJsonBody(req, res, true);
+    if (!read.ok) return true;
+    const rawBody = read.body;
+    let relativePath: string | null = null;
+    if (rawBody !== null && typeof rawBody === "object" && !Array.isArray(rawBody) && Object.keys(rawBody).length > 0) {
+      const parsed = audioDeleteBodySchema.safeParse(rawBody);
+      if (!parsed.success) {
+        writeInvalidInput(res, "删除音频入参不合规，仅接受 relativePath 字段。");
+        return true;
+      }
+      relativePath = parsed.data.relativePath;
+    } else if (req.method === "DELETE") {
+      const queryRel = url.searchParams.get("relativePath");
+      if (queryRel !== null && queryRel.length > 0 && queryRel.length <= 400) {
+        relativePath = queryRel;
+      }
+    }
+    if (relativePath === null) {
+      writeInvalidInput(res, "删除音频必须提供 relativePath。");
+      return true;
+    }
+    const source = session.dataSource;
+    if (source === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    if (session.writeMode === "readonly") {
+      writeReadonlyBlocked(res);
+      return true;
+    }
+    const deleted = await deleteProjectAudioAssetToTrash(source.snapshot.projectRoot, relativePath, {
+      writeMode: session.writeMode,
+      ...(ctx.trashItem === undefined ? {} : { trashItem: ctx.trashItem }),
+    });
+    if (!deleted.ok) {
+      writeJson(res, audioLibraryHttpStatus(deleted.error.code), deleted);
+      return true;
+    }
+    writeJson(res, 200, deleted);
     return true;
   }
 

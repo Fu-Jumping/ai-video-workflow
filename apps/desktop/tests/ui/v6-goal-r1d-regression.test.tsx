@@ -1181,10 +1181,12 @@ describe("R1-D Section D · 第 6 步粗剪台与 A/B 播放器回归", () => {
         endCb(200, { mediaTime: 3.5 });
       });
       expect(screen.getByTestId("player-timecode")).toHaveTextContent("00:02:00 / 00:02:00");
-      expect(screen.getByTestId("player-play-toggle")).toHaveTextContent("播放");
+      expect(screen.getByTestId("player-play-toggle")).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByTestId("player-play-toggle")).toHaveAttribute("aria-label", "播放");
 
       fireEvent.click(screen.getByTestId("player-play-toggle"));
-      expect(screen.getByTestId("player-play-toggle")).toHaveTextContent("暂停");
+      expect(screen.getByTestId("player-play-toggle")).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByTestId("player-play-toggle")).toHaveAttribute("aria-label", "暂停");
       expect(screen.getByTestId("player-timecode")).toHaveTextContent("00:00:00 / 00:02:00");
     } finally {
       delete (HTMLVideoElement.prototype as { requestVideoFrameCallback?: unknown }).requestVideoFrameCallback;

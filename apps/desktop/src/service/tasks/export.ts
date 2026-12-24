@@ -19,23 +19,32 @@ import { TaskCancelledError, type StageUpdateHandler } from "./health-check.js";
 import type { StageStatus, TaskResult, TaskStage } from "./types.js";
 import {
   buildSequenceTableView,
+  isSafeAudioRelativePath,
   readSequenceTable,
   sequenceFingerprintOf,
+  type AudioTrackKind,
+  type SequenceAudioTrackView,
   type SequenceTableView,
   type SequenceSegmentView,
   type SequenceSelectionInfo,
 } from "../project/sequence-store.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
+import { verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
+import { probeAudioFile, SUPPORTED_AUDIO_EXTENSIONS } from "../export/audio-probe.js";
 import { buildExportSubtitleCues, normalizeAspectRatio, renderAss, renderSrt } from "../export/subtitles.js";
 import { renderOtioTimeline } from "../export/otio.js";
 import { renderFcp7Xml } from "../export/fcp7xml.js";
 import { probeMediaHasAudioStream, resolveBundledFontsDir, resolveFfmpegExecutable, runFfmpegMp4Pipeline, type FfmpegExecutor } from "../export/ffmpeg-runner.js";
 import {
   translateExportFsError,
+  type ExportAudioTracksSummary,
+  type ExportAudioTrackWarning,
+  type ExportPlanAudioClip,
   type ExportPlanClip,
   type ExportRouteId,
   type ExportSubtitleCue,
+  type ExportSummaryAudioExtension,
   type MissingClipStrategy,
 } from "../export/types.js";
 
@@ -115,6 +124,7 @@ export interface ExportDraftRequest {
   aspectRatio?: string;
   segments: ExportDraftSegment[];
   subtitles?: ExportSubtitleCue[];
+  audioClips?: ExportPlanAudioClip[];
   /** D3-07: 非视频片段被剪映草稿跳过时，对被省略的锚定字幕给出说明。 */
   skippedSubtitleNotes?: string[];
   skipped: { shotKey: string; reason: string }[];
@@ -140,7 +150,7 @@ export type ExportDraftOutcome = ExportDraftSuccess | ExportDraftDegraded;
 
 export type ExportDraftGenerator = (request: ExportDraftRequest) => Promise<ExportDraftOutcome>;
 
-export interface ExportSummary {
+export interface ExportSummary extends ExportSummaryAudioExtension {
   exportedAt: string;
   sequenceFingerprint: string;
   sequenceUpdatedAt: string;
@@ -163,6 +173,7 @@ export interface ExportSummary {
   };
   totalDurationSeconds: number;
   jianying: ExportDraftSuccess | ExportDraftDegraded;
+  audioTracks?: ExportAudioTracksSummary;
 }
 
 function failure(code: string, message: string): TaskResult<ExportSummary> {
@@ -277,11 +288,82 @@ function selectionStatusText(row: ExportSegmentRow): string {
   return status + (selection.reviewReason === undefined ? "" : `（${selection.reviewReason}）`);
 }
 
+const AUDIO_KIND_DISPLAY: Readonly<Record<AudioTrackKind, string>> = {
+  dubbing: "配音",
+  bgm: "配乐",
+  sfx: "音效",
+};
+
+function sanitizeMarkdownCell(text: string): string {
+  return text.replace(/\|/gu, "｜").replace(/\r?\n/gu, " ");
+}
+
+function appendAudioManifestSection(
+  lines: string[],
+  audioInfo: {
+    clips: ExportPlanAudioClip[];
+    warnings: ExportAudioTrackWarning[];
+    mutedCount: number;
+  },
+): void {
+  if (audioInfo.clips.length === 0 && audioInfo.warnings.length === 0 && audioInfo.mutedCount === 0) {
+    return;
+  }
+  lines.push("");
+  lines.push("## 多轨音频清单");
+  lines.push("");
+  if (audioInfo.clips.length > 0) {
+    lines.push("| 轨道 | 名称 | 素材文件 | 入点 | 成片起止 | 有效时长 | 音量 | 淡入/淡出 | 循环 |");
+    lines.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    for (const clip of audioInfo.clips) {
+      const fileCell = clip.packageMediaRelativePath ?? clip.relativePath;
+      const trimCell = clip.trimStartSeconds > 0 ? `${clip.trimStartSeconds.toFixed(1)}s` : "0s";
+      const timelineCell = `${formatClock(clip.startSeconds)} – ${formatClock(clip.endSeconds)}`;
+      const fadeCell = `${clip.fadeInSeconds.toFixed(1)}s / ${clip.fadeOutSeconds.toFixed(1)}s`;
+      lines.push(
+        "| " +
+          [
+            AUDIO_KIND_DISPLAY[clip.kind],
+            sanitizeMarkdownCell(clip.label || clip.id),
+            sanitizeMarkdownCell(fileCell),
+            trimCell,
+            timelineCell,
+            `${clip.effectiveSeconds.toFixed(1)} 秒`,
+            `${Math.round(clip.volume * 100)}%`,
+            fadeCell,
+            clip.loop ? "循环" : "否",
+          ].join(" | ") +
+          " |",
+      );
+    }
+  } else {
+    lines.push("本次导出无活跃多轨音频片段。");
+  }
+  if (audioInfo.mutedCount > 0) {
+    lines.push("");
+    lines.push(`- 静音跳过：共 ${audioInfo.mutedCount} 条音轨处于静音状态，未纳入导出。`);
+  }
+  if (audioInfo.warnings.length > 0) {
+    lines.push("");
+    lines.push("### 音频缺失与跳过提示");
+    lines.push("");
+    for (const warn of audioInfo.warnings) {
+      const pathPart = warn.relativePath ? `（${warn.relativePath}）` : "";
+      lines.push(`- ${AUDIO_KIND_DISPLAY[warn.kind]}「${warn.label}」${pathPart}：${warn.reason}`);
+    }
+  }
+}
+
 function renderManifest(
   rows: ExportSegmentRow[],
   cues: ExportSubtitleCue[],
   exportedAt: string,
   exportRelPath: string,
+  audioInfo?: {
+    clips: ExportPlanAudioClip[];
+    warnings: ExportAudioTrackWarning[];
+    mutedCount: number;
+  },
 ): string {
   const lines: string[] = [
     "# 素材包清单",
@@ -332,6 +414,9 @@ function renderManifest(
         " |",
     );
   }
+  if (audioInfo !== undefined) {
+    appendAudioManifestSection(lines, audioInfo);
+  }
   lines.push("");
   return lines.join("\n");
 }
@@ -339,7 +424,16 @@ function renderManifest(
 function renderInstructions(
   rows: ExportSegmentRow[],
   jianying: ExportDraftSuccess | ExportDraftDegraded,
-  extraInfo: { hasOtio: boolean; hasMp4: boolean; missingSkipped: boolean },
+  extraInfo: {
+    hasOtio: boolean;
+    hasMp4: boolean;
+    missingSkipped: boolean;
+    audioClips?: ExportPlanAudioClip[];
+    audioWarnings?: ExportAudioTrackWarning[];
+    audioMutedCount?: number;
+    audioStagedDirRelPath?: string | null;
+    audioMixedIntoMp4?: boolean;
+  },
 ): string {
   const lines: string[] = [
     "# 粗剪顺序说明",
@@ -357,8 +451,17 @@ function renderInstructions(
   } else {
     lines.push("> 剪映草稿：" + jianying.reason);
   }
-  if (extraInfo.hasMp4) lines.push("> 直出成片 MP4：`成片粗剪.mp4` 已完成拼接与快启优化。");
+  if (extraInfo.hasMp4) {
+    lines.push(
+      extraInfo.audioMixedIntoMp4
+        ? "> 直出成片 MP4：`成片粗剪.mp4` 已完成拼接、多轨混音与快启优化。"
+        : "> 直出成片 MP4：`成片粗剪.mp4` 已完成拼接与快启优化。",
+    );
+  }
   if (extraInfo.hasOtio) lines.push("> 跨平台工程：`成片时间线.otio` / `成片时间线.fcpxml` / `双语字幕.srt` / `双语字幕.ass`。");
+  if (extraInfo.audioStagedDirRelPath) {
+    lines.push(`> 多轨音频素材：已打包至 \`${extraInfo.audioStagedDirRelPath}/\` 并写入 \`.otio\` 与 \`.fcpxml\` 音频轨。`);
+  }
   if (extraInfo.missingSkipped) lines.push("> 缺口策略：已按选择跳过缺素材段，详细缺口请查看 `02_缺口清单.md`。");
 
   lines.push("");
@@ -369,6 +472,9 @@ function renderInstructions(
   lines.push("3. 按下表「裁切」列的入出点修剪各段（「不裁切」表示用原片全长）。");
   lines.push("4. 「❌ 缺素材」的片段可在对应位置放置黑色场或颜色卡占位，并保留「缺素材说明.md」。");
   lines.push("5. 可导入随包双语字幕 `双语字幕.srt` 或 `双语字幕.ass`。");
+  if (extraInfo.audioClips && extraInfo.audioClips.length > 0) {
+    lines.push("6. 如需手工摆放音轨，可从 `音频素材/` 目录按下方「多轨音频清单」对齐配音、配乐与音效。");
+  }
   lines.push("");
   lines.push("## 顺序与时长");
   lines.push("");
@@ -408,6 +514,17 @@ function renderInstructions(
       " 秒" +
       (hasPlaceholderIncluded ? "（含缺素材占位时长）。" : extraInfo.missingSkipped ? "（已跳过缺素材段）。" : "。"),
   );
+  if (
+    (extraInfo.audioClips && extraInfo.audioClips.length > 0)
+    || (extraInfo.audioWarnings && extraInfo.audioWarnings.length > 0)
+    || (extraInfo.audioMutedCount && extraInfo.audioMutedCount > 0)
+  ) {
+    appendAudioManifestSection(lines, {
+      clips: extraInfo.audioClips ?? [],
+      warnings: extraInfo.audioWarnings ?? [],
+      mutedCount: extraInfo.audioMutedCount ?? 0,
+    });
+  }
   lines.push("");
   return lines.join("\n");
 }
@@ -774,6 +891,177 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
       });
     }
 
+    // 解析多轨音频片段（非静音、可读、有效时长 > 0），对缺失/不可读/未绑定/0 时长项仅记录警告而不阻断视频导出。
+    const resolvedAudioViews: SequenceAudioTrackView[] = sequence.view.audioTracks ?? [];
+    const planAudioClips: ExportPlanAudioClip[] = [];
+    const audioWarnings: ExportAudioTrackWarning[] = [];
+    const audioByKind = { dubbing: 0, bgm: 0, sfx: 0 };
+    let audioMutedCount = 0;
+    let audioSkippedCount = 0;
+
+    for (const track of resolvedAudioViews) {
+      if (signal.aborted) {
+        await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+        throw new TaskCancelledError();
+      }
+      if (track.muted) {
+        audioMutedCount += 1;
+        continue;
+      }
+      if (track.availability === "unbound" || track.relativePath === null) {
+        audioSkippedCount += 1;
+        audioWarnings.push({
+          trackId: track.id,
+          kind: track.kind,
+          label: track.label || track.id,
+          relativePath: null,
+          reason: "未绑定音频文件，已跳过",
+        });
+        continue;
+      }
+      if (track.availability !== "ready" || track.absolutePath === null || !isSafeAudioRelativePath(track.relativePath)) {
+        audioSkippedCount += 1;
+        audioWarnings.push({
+          trackId: track.id,
+          kind: track.kind,
+          label: track.label || track.id,
+          relativePath: track.relativePath,
+          reason: track.issueMessage ?? (track.availability === "missing" ? "音频文件缺失，已跳过" : "音频文件不可读，已跳过"),
+        });
+        continue;
+      }
+      const audioCheck = await verifyNoSymlinkInsideRoot(projectRoot, path.resolve(projectRoot, track.relativePath), { expect: "file" });
+      if (!audioCheck.ok || audioCheck.realPath === undefined) {
+        audioSkippedCount += 1;
+        audioWarnings.push({
+          trackId: track.id,
+          kind: track.kind,
+          label: track.label || track.id,
+          relativePath: track.relativePath,
+          reason: "音频文件在导出时不可读或存在不安全符号链接，已跳过",
+        });
+        continue;
+      }
+      const ext = (track.extension ?? path.posix.extname(track.relativePath)).toLowerCase();
+      if (!SUPPORTED_AUDIO_EXTENSIONS.has(ext)) {
+        audioSkippedCount += 1;
+        audioWarnings.push({
+          trackId: track.id,
+          kind: track.kind,
+          label: track.label || track.id,
+          relativePath: track.relativePath,
+          reason: `不支持的音频扩展名（${ext || "无"}），已跳过`,
+        });
+        continue;
+      }
+
+      let sourceDur = track.sourceDurationSeconds;
+      if (sourceDur === null && track.effectiveDurationSeconds === null && !ctx.skipFfmpegBinaryCheck) {
+        const probed = await probeAudioFile(audioCheck.realPath, {
+          ffmpegPath: ctx.input?.ffmpegPath,
+          allowFfmpegFallback: true,
+        });
+        if (probed.valid && probed.durationSeconds !== null && probed.durationSeconds > 0) {
+          sourceDur = probed.durationSeconds;
+        }
+      }
+
+      let endSeconds = track.endSeconds;
+      let effectiveSeconds = track.effectiveDurationSeconds;
+      if (track.hasExplicitEnd && endSeconds !== null) {
+        effectiveSeconds = Number(Math.max(0, endSeconds - track.startSeconds).toFixed(6));
+      } else if (sourceDur !== null && sourceDur > 0) {
+        effectiveSeconds = Number(Math.max(0, sourceDur - track.trimStartSeconds).toFixed(6));
+        endSeconds = Number((track.startSeconds + effectiveSeconds).toFixed(6));
+      }
+
+      if (endSeconds === null || effectiveSeconds === null || !Number.isFinite(effectiveSeconds) || effectiveSeconds <= 0) {
+        audioSkippedCount += 1;
+        audioWarnings.push({
+          trackId: track.id,
+          kind: track.kind,
+          label: track.label || track.id,
+          relativePath: track.relativePath,
+          reason: track.issueMessage ?? "音频有效播放时长为 0 秒或无法探测时长，已跳过",
+        });
+        continue;
+      }
+
+      planAudioClips.push({
+        id: track.id,
+        kind: track.kind,
+        label: track.label || track.id,
+        relativePath: track.relativePath,
+        absolutePath: audioCheck.realPath,
+        extension: ext,
+        fileName: path.posix.basename(track.relativePath),
+        startSeconds: track.startSeconds,
+        endSeconds,
+        effectiveSeconds,
+        trimStartSeconds: track.trimStartSeconds,
+        sourceDurationSeconds: sourceDur,
+        volume: track.volume,
+        muted: false,
+        fadeInSeconds: track.fadeInSeconds,
+        fadeOutSeconds: track.fadeOutSeconds,
+        loop: track.loop,
+        stagedMediaAbsolutePath: null,
+        packageMediaRelativePath: null,
+      });
+      audioByKind[track.kind] += 1;
+    }
+
+    // 路线 1：将活跃音频素材去重暂存复制到 <staging>/音频素材/（安全唯一文件名）。
+    let stagedAudioDirRelPath: string | null = null;
+    const stagedAudioRelFilesToVerify: string[] = [];
+    if (wantCrossPlatform && planAudioClips.length > 0) {
+      const audioDirName = "音频素材";
+      const audioStagingDir = path.join(stagingDir, audioDirName);
+      await mkdir(audioStagingDir, { recursive: true });
+      const stagedBySource = new Map<string, { fileName: string; absPath: string }>();
+      const usedAudioNames = new Set<string>();
+      const normKey = (value: string): string => (process.platform === "win32" ? value.toLowerCase() : value);
+
+      for (const audioClip of planAudioClips) {
+        if (signal.aborted) {
+          await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+          throw new TaskCancelledError();
+        }
+        const sourceKey = normKey(audioClip.absolutePath);
+        const existing = stagedBySource.get(sourceKey);
+        if (existing !== undefined) {
+          audioClip.fileName = existing.fileName;
+          audioClip.stagedMediaAbsolutePath = existing.absPath;
+          audioClip.packageMediaRelativePath = `./${audioDirName}/${existing.fileName}`;
+          continue;
+        }
+        const baseName = audioClip.fileName;
+        const ext = path.extname(baseName);
+        const stem = baseName.slice(0, baseName.length - ext.length) || "audio";
+        let candidateName = baseName;
+        let suffix = 2;
+        while (usedAudioNames.has(normKey(candidateName))) {
+          candidateName = `${stem}_${suffix}${ext}`;
+          suffix += 1;
+        }
+        const checkedAudio = validateExportMediaFileName(candidateName, audioStagingDir, "音频素材文件名");
+        if (!checkedAudio.ok) {
+          await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+          failStage(stages, 1);
+          await onStageUpdate(stages, checkedAudio.message);
+          return failure("export-invalid-filename", checkedAudio.message);
+        }
+        await copyFile(audioClip.absolutePath, checkedAudio.destPath);
+        usedAudioNames.add(normKey(candidateName));
+        stagedBySource.set(sourceKey, { fileName: candidateName, absPath: checkedAudio.destPath });
+        stagedAudioRelFilesToVerify.push(path.join(audioDirName, candidateName));
+        audioClip.fileName = candidateName;
+        audioClip.stagedMediaAbsolutePath = checkedAudio.destPath;
+        audioClip.packageMediaRelativePath = `./${audioDirName}/${candidateName}`;
+      }
+      stagedAudioDirRelPath = audioDirName;
+    }
+
     // 同步重新推导基于时间线起止的双语字幕队列（杜绝 0s 飘字与 0.2s 叠字）。
     const exportSubtitles = buildExportSubtitleCues(planClips, sequence.view.subtitles);
 
@@ -800,11 +1088,20 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
         ...(note === null ? {} : { note }),
       })),
       subtitles: sequence.view.subtitles,
+      audioTracksExtension: sequence.view.audioTracksExtension,
     };
 
     await writeFile(path.join(stagingDir, "顺序表快照.json"), `${JSON.stringify(sequenceSnapshot, null, 2)}\n`, "utf8");
     const stagedManifestPath = path.join(stagingDir, "00_素材包清单.md");
-    await writeFile(stagedManifestPath, versionNotice + renderManifest(rows, exportSubtitles, exportedAt, exportRelPath), "utf8");
+    await writeFile(
+      stagedManifestPath,
+      versionNotice + renderManifest(rows, exportSubtitles, exportedAt, exportRelPath, {
+        clips: planAudioClips,
+        warnings: audioWarnings,
+        mutedCount: audioMutedCount,
+      }),
+      "utf8",
+    );
 
     let otioRel: string | undefined;
     let fcp7Rel: string | undefined;
@@ -820,12 +1117,25 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
       const assName = "双语字幕.ass";
       await writeFile(
         path.join(stagingDir, otioName),
-        renderOtioTimeline({ name: `成片交付-${stamp}`, fps, aspectRatio, clips: planClips, subtitles: exportSubtitles }),
+        renderOtioTimeline({
+          name: `成片交付-${stamp}`,
+          fps,
+          aspectRatio,
+          clips: planClips,
+          subtitles: exportSubtitles,
+          audioClips: planAudioClips,
+        }),
         "utf8",
       );
       await writeFile(
         path.join(stagingDir, fcp7Name),
-        renderFcp7Xml({ name: `成片交付-${stamp}`, fps, aspectRatio, clips: planClips }),
+        renderFcp7Xml({
+          name: `成片交付-${stamp}`,
+          fps,
+          aspectRatio,
+          clips: planClips,
+          audioClips: planAudioClips,
+        }),
         "utf8",
       );
       await writeFile(path.join(stagingDir, srtName), renderSrt(exportSubtitles, aspectRatio), "utf8");
@@ -863,6 +1173,7 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
         ffmpegPath: resolvedPath ?? "ffmpeg-stub",
         stagingDir,
         clips: planClips,
+        audioClips: planAudioClips,
         aspectRatio,
         fps,
         assPath: assForBurn,
@@ -890,6 +1201,8 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
       mp4Rel = path.basename(mp4Res.outputMp4Path);
     }
 
+    const audioMixedIntoMp4 = mp4Rel !== undefined && planAudioClips.length > 0;
+
     // 落盘前预写 01_粗剪顺序说明.md 初稿并核验关键交付物完整性。
     await writeFile(
       path.join(stagingDir, "01_粗剪顺序说明.md"),
@@ -897,6 +1210,11 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
         hasOtio: otioRel !== undefined,
         hasMp4: mp4Rel !== undefined,
         missingSkipped: missingReportRel !== undefined,
+        audioClips: planAudioClips,
+        audioWarnings,
+        audioMutedCount,
+        audioStagedDirRelPath: stagedAudioDirRelPath,
+        audioMixedIntoMp4,
       }),
       "utf8",
     );
@@ -909,7 +1227,7 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
       throw new TaskCancelledError();
     }
 
-    const requiredFiles = ["顺序表快照.json", "00_素材包清单.md", "01_粗剪顺序说明.md"];
+    const requiredFiles = ["顺序表快照.json", "00_素材包清单.md", "01_粗剪顺序说明.md", ...stagedAudioRelFilesToVerify];
     if (otioRel) requiredFiles.push(otioRel, fcp7Rel!, srtRel!, assRel!);
     if (mp4Rel) requiredFiles.push(mp4Rel);
     for (const fileName of requiredFiles) {
@@ -941,6 +1259,11 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
       }
       if (row.view.stillImage.absolutePath !== null) {
         row.view.stillImage.absolutePath = remapCommittedPath(row.view.stillImage.absolutePath);
+      }
+    }
+    for (const audioClip of planAudioClips) {
+      if (audioClip.stagedMediaAbsolutePath) {
+        audioClip.stagedMediaAbsolutePath = remapCommittedPath(audioClip.stagedMediaAbsolutePath);
       }
     }
     completeStage(stages, 1);
@@ -1069,6 +1392,7 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
           aspectRatio,
           segments,
           subtitles: draftSubtitles,
+          ...(planAudioClips.length > 0 ? { audioClips: planAudioClips } : {}),
           ...(skippedSubtitleNotes.length > 0 ? { skippedSubtitleNotes } : {}),
           skipped,
           signal,
@@ -1089,6 +1413,11 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
         hasOtio: otioRel !== undefined,
         hasMp4: mp4Rel !== undefined,
         missingSkipped: missingReportRel !== undefined,
+        audioClips: planAudioClips,
+        audioWarnings,
+        audioMutedCount,
+        audioStagedDirRelPath: stagedAudioDirRelPath,
+        audioMixedIntoMp4,
       }),
       { encoding: "utf8", allowedRoot: committedDir },
     );
@@ -1099,6 +1428,17 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
         ? `剪映草稿已生成：${jianying.draftName}（请在真实剪映打开核对；人工确认前按未验证对待）`
         : `导出已完成：${jianying.reason}`,
     );
+
+    const audioTracksSummary: ExportAudioTracksSummary = {
+      total: resolvedAudioViews.length,
+      active: planAudioClips.length,
+      muted: audioMutedCount,
+      skipped: audioSkippedCount,
+      byKind: { ...audioByKind },
+      mixedIntoMp4: audioMixedIntoMp4,
+      stagedDirRelPath: stagedAudioDirRelPath,
+      ...(audioWarnings.length > 0 ? { warnings: audioWarnings } : {}),
+    };
 
     const summary: ExportSummary = {
       exportedAt,
@@ -1118,6 +1458,7 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
       segments: { total: rows.length, copied, missing, unreviewed },
       totalDurationSeconds: planClips.reduce((sum, clip) => sum + clip.effectiveSeconds, 0),
       jianying,
+      audioTracks: audioTracksSummary,
     };
     return { ok: true, data: summary };
   } catch (error: unknown) {

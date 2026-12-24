@@ -34,6 +34,8 @@ import { readProjectConfig } from "cranefilm/lib/project-config";
 import { roughCutShotKey } from "cranefilm/lib/roughcut";
 
 import { SEQUENCE_FILE_NAME as AVW_SEQUENCE_FILE_NAME, avwDirPath, sequencePath } from "../persist/avw-paths.js";
+import { SUPPORTED_AUDIO_EXTENSIONS, probeAudioFile } from "../export/audio-probe.js";
+import { verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
 import { atomicWriteFile } from "./atomic-write.js";
 import { pathExists } from "./open-project.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
@@ -94,14 +96,21 @@ export interface SequenceSubtitleStored {
   obsoleteReason?: SubtitleObsoleteReason;
 }
 
+export type AudioTrackKind = "dubbing" | "bgm" | "sfx";
+
 export interface AudioTrackExtensionItemStored {
   id: string;
-  kind: "dubbing" | "bgm" | "sfx";
+  kind: AudioTrackKind;
   relativePath?: string;
   startSeconds: number;
   endSeconds?: number;
+  trimStartSeconds?: number;
+  sourceDurationSeconds?: number;
   volume?: number;
   muted?: boolean;
+  fadeInSeconds?: number;
+  fadeOutSeconds?: number;
+  loop?: boolean;
   label?: string;
 }
 
@@ -132,6 +141,35 @@ export function isSafeDraftRelativePath(relPath: string): boolean {
   if (segments.some((seg) => seg.length === 0 || seg === "." || seg === "..")) return false;
   const prefix = assetLibraryDraftsDirectory.replace(/\\/gu, "/");
   return relPath.startsWith(`${prefix}/`) && segments.length >= 4;
+}
+
+const AUDIO_PATH_CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
+
+/**
+ * 校验音轨引用相对路径（POSIX 相对路径）：
+ * - 拒绝 `..`、`.`、反斜杠 `\`、空字节、控制字符、盘符、冒号、前导/尾随 `/`、隐藏段（以 `.` 开头）与尾部空格/点；
+ * - 强制受支持的音频扩展名白名单（.mp3 / .wav / .m4a / .aac / .ogg / .flac）。
+ */
+export function isSafeAudioRelativePath(relPath: string): boolean {
+  if (typeof relPath !== "string" || relPath.length === 0 || relPath.length > 400) return false;
+  if (AUDIO_PATH_CONTROL_CHAR_PATTERN.test(relPath) || relPath.includes("\\") || relPath.includes("\0")) return false;
+  if (relPath.startsWith("/") || relPath.endsWith("/") || /^[A-Za-z]:/u.test(relPath)) return false;
+  const segments = relPath.split("/");
+  if (segments.length < 1) return false;
+  for (const seg of segments) {
+    if (
+      seg.length === 0 ||
+      seg === "." ||
+      seg === ".." ||
+      seg.startsWith(".") ||
+      seg.includes(":") ||
+      /[ .]$/u.test(seg)
+    ) {
+      return false;
+    }
+  }
+  const ext = path.posix.extname(segments[segments.length - 1]!).toLowerCase();
+  return SUPPORTED_AUDIO_EXTENSIONS.has(ext);
 }
 
 export function isFreeDraftShotId(shotId: string): boolean {
@@ -219,7 +257,22 @@ export function sequenceFingerprintOf(table: SequenceTableStored | null): string
       staleScript: sub.staleScript ?? false,
       obsoleteReason: sub.obsoleteReason ?? null,
     })),
-    audioTracksExtension: table.audioTracksExtension,
+    audioTracksExtension: {
+      tracks: table.audioTracksExtension.tracks.map((track) => ({
+        id: track.id,
+        kind: track.kind,
+        relativePath: track.relativePath ?? null,
+        startSeconds: track.startSeconds,
+        endSeconds: track.endSeconds ?? null,
+        trimStartSeconds: track.trimStartSeconds ?? 0,
+        volume: track.volume ?? 1,
+        muted: track.muted ?? false,
+        fadeInSeconds: track.fadeInSeconds ?? 0,
+        fadeOutSeconds: track.fadeOutSeconds ?? 0,
+        loop: track.loop ?? false,
+        label: track.label ?? null,
+      })),
+    },
   };
   return createHash("sha256").update(JSON.stringify(canonical), "utf8").digest("hex");
 }
@@ -278,24 +331,40 @@ export const sequenceSubtitleInputSchema = z
   })
   .strict();
 
+export const audioTrackExtensionItemSchema = z
+  .object({
+    id: z
+      .string()
+      .min(1, "音频片段 id 不能为空")
+      .max(120, "音频片段 id 长度不能超过 120")
+      .regex(USAGE_ID_PATTERN, "音频片段 id 仅允许英文字母、数字、下划线与连字符"),
+    kind: z.enum(["dubbing", "bgm", "sfx"]),
+    relativePath: z
+      .string()
+      .min(1)
+      .max(400)
+      .refine(isSafeAudioRelativePath, "音频相对路径不合法，禁止路径穿越、绝对路径或非受支持音频格式")
+      .optional(),
+    startSeconds: z.number().finite().min(0, "startSeconds 不能为负"),
+    endSeconds: z.number().finite().min(0, "endSeconds 不能为负").optional(),
+    trimStartSeconds: z.number().finite().min(0, "trimStartSeconds 不能为负").optional(),
+    sourceDurationSeconds: z.number().finite().positive("sourceDurationSeconds 必须大于 0").optional(),
+    volume: z.number().finite().min(0).max(2).optional(),
+    muted: z.boolean().optional(),
+    fadeInSeconds: z.number().finite().min(0).max(30).optional(),
+    fadeOutSeconds: z.number().finite().min(0).max(30).optional(),
+    loop: z.boolean().optional(),
+    label: z.string().max(200).optional(),
+  })
+  .strict()
+  .refine(
+    (track) => track.endSeconds === undefined || track.endSeconds >= track.startSeconds,
+    { message: "音频片段 endSeconds 不能早于 startSeconds" },
+  );
+
 export const audioTracksExtensionSchema = z
   .object({
-    tracks: z
-      .array(
-        z
-          .object({
-            id: z.string().min(1).max(120),
-            kind: z.enum(["dubbing", "bgm", "sfx"]),
-            relativePath: z.string().min(1).max(400).optional(),
-            startSeconds: z.number().min(0),
-            endSeconds: z.number().min(0).optional(),
-            volume: z.number().min(0).max(2).optional(),
-            muted: z.boolean().optional(),
-            label: z.string().max(200).optional(),
-          })
-          .strict(),
-      )
-      .max(100),
+    tracks: z.array(audioTrackExtensionItemSchema).max(100),
   })
   .strict();
 
@@ -406,6 +475,33 @@ export interface SequenceSubtitleView extends SequenceSubtitleStored {
   clampedByRecalc?: boolean;
 }
 
+export type SequenceAudioTrackAvailability = "ready" | "missing" | "unreadable" | "unbound";
+
+export interface SequenceAudioTrackView {
+  id: string;
+  kind: AudioTrackKind;
+  label: string;
+  relativePath: string | null;
+  /** 项目内经符号链接校验的真实绝对路径；不存在或越界时为 null。 */
+  absolutePath: string | null;
+  extension: string | null;
+  availability: SequenceAudioTrackAvailability;
+  fileExists: boolean;
+  startSeconds: number;
+  /** 时间线结束点（显式设置或按源时长推导）；无法确定时为 null。 */
+  endSeconds: number | null;
+  hasExplicitEnd: boolean;
+  trimStartSeconds: number;
+  sourceDurationSeconds: number | null;
+  effectiveDurationSeconds: number | null;
+  volume: number;
+  muted: boolean;
+  fadeInSeconds: number;
+  fadeOutSeconds: number;
+  loop: boolean;
+  issueMessage: string | null;
+}
+
 export interface SequenceTableView {
   fileExists: boolean;
   /** 保持现有外壳与 TaskManager 接口的类型兼容值。 */
@@ -422,6 +518,8 @@ export interface SequenceTableView {
   subtitles: SequenceSubtitleView[];
   obsoleteSubtitles: SequenceSubtitleView[];
   audioTracksExtension: AudioTracksExtensionStored;
+  /** 各音轨实时解析视图（文件存在性、探测时长与有效区间，只读派生不落盘）。 */
+  audioTracks?: SequenceAudioTrackView[];
   recalculationAlerts: SequenceRecalculationAlert[];
 }
 
@@ -1002,6 +1100,9 @@ export async function buildSequenceTableView(projectRoot: string, snapshot?: Seq
   }
 
   const audioTracksExtension: AudioTracksExtensionStored = read.table?.audioTracksExtension ?? { tracks: [] };
+  const audioTracks = await Promise.all(
+    audioTracksExtension.tracks.map((track) => resolveAudioTrackView(projectRoot, track)),
+  );
 
   return {
     ok: true,
@@ -1018,9 +1119,187 @@ export async function buildSequenceTableView(projectRoot: string, snapshot?: Seq
       subtitles: resolvedSubs.active,
       obsoleteSubtitles: resolvedSubs.obsolete,
       audioTracksExtension,
+      audioTracks,
       recalculationAlerts: alertsWithSubCount,
       ...(review.status === "invalid" ? { warnings: [review.warning] } : {}),
     },
+  };
+}
+
+/** 只读解析单条音轨的文件可用性与有效时长（绝不写盘、绝不触发外部子进程）。 */
+async function resolveAudioTrackView(
+  projectRoot: string,
+  track: AudioTrackExtensionItemStored,
+): Promise<SequenceAudioTrackView> {
+  const trimStartSeconds = track.trimStartSeconds ?? 0;
+  const volume = track.volume ?? 1;
+  const muted = track.muted ?? false;
+  const fadeInSeconds = track.fadeInSeconds ?? 0;
+  const fadeOutSeconds = track.fadeOutSeconds ?? 0;
+  const loop = track.loop ?? false;
+  const hasExplicitEnd = track.endSeconds !== undefined;
+  const defaultLabel =
+    track.label?.trim() ||
+    (track.relativePath ? path.posix.basename(track.relativePath) : track.id);
+
+  const deriveWindow = (
+    sourceDurationSeconds: number | null,
+  ): { endSeconds: number | null; effectiveDurationSeconds: number | null } => {
+    if (track.endSeconds !== undefined) {
+      const effective = Math.max(0, Number((track.endSeconds - track.startSeconds).toFixed(6)));
+      return { endSeconds: track.endSeconds, effectiveDurationSeconds: effective };
+    }
+    if (sourceDurationSeconds !== null && sourceDurationSeconds > 0) {
+      const remaining = Math.max(0, Number((sourceDurationSeconds - trimStartSeconds).toFixed(6)));
+      return {
+        endSeconds: Number((track.startSeconds + remaining).toFixed(6)),
+        effectiveDurationSeconds: remaining,
+      };
+    }
+    return { endSeconds: null, effectiveDurationSeconds: null };
+  };
+
+  if (track.relativePath === undefined) {
+    const srcDur = track.sourceDurationSeconds ?? null;
+    const win = deriveWindow(srcDur);
+    return {
+      id: track.id,
+      kind: track.kind,
+      label: defaultLabel,
+      relativePath: null,
+      absolutePath: null,
+      extension: null,
+      availability: "unbound",
+      fileExists: false,
+      startSeconds: track.startSeconds,
+      endSeconds: win.endSeconds,
+      hasExplicitEnd,
+      trimStartSeconds,
+      sourceDurationSeconds: srcDur,
+      effectiveDurationSeconds: win.effectiveDurationSeconds,
+      volume,
+      muted,
+      fadeInSeconds,
+      fadeOutSeconds,
+      loop,
+      issueMessage: null,
+    };
+  }
+
+  const ext = path.posix.extname(track.relativePath).toLowerCase() || null;
+  if (!isSafeAudioRelativePath(track.relativePath)) {
+    const srcDur = track.sourceDurationSeconds ?? null;
+    const win = deriveWindow(srcDur);
+    return {
+      id: track.id,
+      kind: track.kind,
+      label: defaultLabel,
+      relativePath: track.relativePath,
+      absolutePath: null,
+      extension: ext,
+      availability: "unreadable",
+      fileExists: false,
+      startSeconds: track.startSeconds,
+      endSeconds: win.endSeconds,
+      hasExplicitEnd,
+      trimStartSeconds,
+      sourceDurationSeconds: srcDur,
+      effectiveDurationSeconds: win.effectiveDurationSeconds,
+      volume,
+      muted,
+      fadeInSeconds,
+      fadeOutSeconds,
+      loop,
+      issueMessage: "音频路径不合法或越界。",
+    };
+  }
+
+  const candidateAbs = path.resolve(projectRoot, track.relativePath);
+  const check = await verifyNoSymlinkInsideRoot(projectRoot, candidateAbs, { expect: "file" });
+  if (!check.ok || check.realPath === undefined) {
+    const isMissing = !check.ok && check.reason === "missing";
+    const srcDur = track.sourceDurationSeconds ?? null;
+    const win = deriveWindow(srcDur);
+    return {
+      id: track.id,
+      kind: track.kind,
+      label: defaultLabel,
+      relativePath: track.relativePath,
+      absolutePath: null,
+      extension: ext,
+      availability: isMissing ? "missing" : "unreadable",
+      fileExists: false,
+      startSeconds: track.startSeconds,
+      endSeconds: win.endSeconds,
+      hasExplicitEnd,
+      trimStartSeconds,
+      sourceDurationSeconds: srcDur,
+      effectiveDurationSeconds: win.effectiveDurationSeconds,
+      volume,
+      muted,
+      fadeInSeconds,
+      fadeOutSeconds,
+      loop,
+      issueMessage: isMissing ? "音频文件不存在，可能已被移动或删除。" : "音频文件包含不安全符号链接或不可读取。",
+    };
+  }
+
+  const probe = await probeAudioFile(check.realPath, { allowFfmpegFallback: false });
+  if (!probe.valid) {
+    const srcDur = track.sourceDurationSeconds ?? null;
+    const win = deriveWindow(srcDur);
+    return {
+      id: track.id,
+      kind: track.kind,
+      label: defaultLabel,
+      relativePath: track.relativePath,
+      absolutePath: null,
+      extension: ext,
+      availability: "unreadable",
+      fileExists: true,
+      startSeconds: track.startSeconds,
+      endSeconds: win.endSeconds,
+      hasExplicitEnd,
+      trimStartSeconds,
+      sourceDurationSeconds: srcDur,
+      effectiveDurationSeconds: win.effectiveDurationSeconds,
+      volume,
+      muted,
+      fadeInSeconds,
+      fadeOutSeconds,
+      loop,
+      issueMessage: "音频文件头无效或已损坏。",
+    };
+  }
+
+  const sourceDurationSeconds = probe.durationSeconds ?? track.sourceDurationSeconds ?? null;
+  const win = deriveWindow(sourceDurationSeconds);
+  const zeroDurNote =
+    win.effectiveDurationSeconds !== null && win.effectiveDurationSeconds <= 0
+      ? "音频有效播放时长为 0 秒，请调整起止时间或入点。"
+      : null;
+
+  return {
+    id: track.id,
+    kind: track.kind,
+    label: defaultLabel,
+    relativePath: track.relativePath,
+    absolutePath: check.realPath,
+    extension: ext,
+    availability: "ready",
+    fileExists: true,
+    startSeconds: track.startSeconds,
+    endSeconds: win.endSeconds,
+    hasExplicitEnd,
+    trimStartSeconds,
+    sourceDurationSeconds,
+    effectiveDurationSeconds: win.effectiveDurationSeconds,
+    volume,
+    muted,
+    fadeInSeconds,
+    fadeOutSeconds,
+    loop,
+    issueMessage: zeroDurNote,
   };
 }
 
@@ -1202,6 +1481,75 @@ export async function validateAgainstTree(
     }
   }
 
+  const seenAudioIds = new Set<string>();
+  for (const [index, track] of normalized.audioTracksExtension.tracks.entries()) {
+    const at = `第 ${index + 1} 条音频片段`;
+    if (!isSafeUsageId(track.id)) {
+      return {
+        ok: false,
+        error: {
+          code: "sequence-invalid-audio-id",
+          message: `${at}的编号「${track.id}」不合法；仅允许 1–120 位英文字母、数字、下划线与连字符。`,
+        },
+      };
+    }
+    if (seenAudioIds.has(track.id)) {
+      return {
+        ok: false,
+        error: { code: "sequence-duplicate-audio-track", message: `${at}的编号「${track.id}」重复。` },
+      };
+    }
+    seenAudioIds.add(track.id);
+    if (track.relativePath !== undefined && !isSafeAudioRelativePath(track.relativePath)) {
+      return {
+        ok: false,
+        error: {
+          code: "sequence-invalid-audio-path",
+          message: `${at}引用的音频路径不合法，仅允许项目内安全 POSIX 相对路径与受支持音频扩展名。`,
+        },
+      };
+    }
+    if (!Number.isFinite(track.startSeconds) || track.startSeconds < 0) {
+      return {
+        ok: false,
+        error: { code: "sequence-invalid-audio-range", message: `${at}的开始时间必须为非负数值。` },
+      };
+    }
+    if (track.endSeconds !== undefined && (!Number.isFinite(track.endSeconds) || track.endSeconds < track.startSeconds)) {
+      return {
+        ok: false,
+        error: { code: "sequence-invalid-audio-range", message: `${at}的结束时间不能早于开始时间。` },
+      };
+    }
+    if (track.trimStartSeconds !== undefined && (!Number.isFinite(track.trimStartSeconds) || track.trimStartSeconds < 0)) {
+      return {
+        ok: false,
+        error: { code: "sequence-invalid-audio-range", message: `${at}的音频入点（trimStartSeconds）不能为负。` },
+      };
+    }
+    if (track.sourceDurationSeconds !== undefined && (!Number.isFinite(track.sourceDurationSeconds) || track.sourceDurationSeconds <= 0)) {
+      return {
+        ok: false,
+        error: { code: "sequence-invalid-audio-range", message: `${at}的源时长快照必须大于 0。` },
+      };
+    }
+    if (track.volume !== undefined && (!Number.isFinite(track.volume) || track.volume < 0 || track.volume > 2)) {
+      return {
+        ok: false,
+        error: { code: "sequence-invalid-audio-value", message: `${at}的音量倍率必须在 0 到 2 之间。` },
+      };
+    }
+    if (
+      (track.fadeInSeconds !== undefined && (!Number.isFinite(track.fadeInSeconds) || track.fadeInSeconds < 0 || track.fadeInSeconds > 30)) ||
+      (track.fadeOutSeconds !== undefined && (!Number.isFinite(track.fadeOutSeconds) || track.fadeOutSeconds < 0 || track.fadeOutSeconds > 30))
+    ) {
+      return {
+        ok: false,
+        error: { code: "sequence-invalid-audio-value", message: `${at}的淡入/淡出时长必须在 0 到 30 秒之间。` },
+      };
+    }
+  }
+
   return { ok: true, shotById, fps, normalized };
 }
 
@@ -1340,12 +1688,42 @@ export async function writeSequenceTable(
       };
     });
 
+    const storedAudioTracks: AudioTrackExtensionItemStored[] = [];
+    for (const track of normalized.audioTracksExtension.tracks) {
+      let sourceDurationSeconds = track.sourceDurationSeconds;
+      if (sourceDurationSeconds === undefined && track.relativePath !== undefined && isSafeAudioRelativePath(track.relativePath)) {
+        const candidateAbs = path.resolve(projectRoot, track.relativePath);
+        const check = await verifyNoSymlinkInsideRoot(projectRoot, candidateAbs, { expect: "file" });
+        if (check.ok && check.realPath !== undefined) {
+          const probed = await probeAudioFile(check.realPath, { allowFfmpegFallback: false });
+          if (probed.valid && probed.durationSeconds !== null && probed.durationSeconds > 0) {
+            sourceDurationSeconds = probed.durationSeconds;
+          }
+        }
+      }
+      storedAudioTracks.push({
+        id: track.id,
+        kind: track.kind,
+        ...(track.relativePath === undefined ? {} : { relativePath: track.relativePath }),
+        startSeconds: track.startSeconds,
+        ...(track.endSeconds === undefined ? {} : { endSeconds: track.endSeconds }),
+        ...(track.trimStartSeconds === undefined ? {} : { trimStartSeconds: track.trimStartSeconds }),
+        ...(sourceDurationSeconds === undefined ? {} : { sourceDurationSeconds }),
+        ...(track.volume === undefined ? {} : { volume: track.volume }),
+        ...(track.muted === undefined ? {} : { muted: track.muted }),
+        ...(track.fadeInSeconds === undefined ? {} : { fadeInSeconds: track.fadeInSeconds }),
+        ...(track.fadeOutSeconds === undefined ? {} : { fadeOutSeconds: track.fadeOutSeconds }),
+        ...(track.loop === undefined ? {} : { loop: track.loop }),
+        ...(track.label === undefined ? {} : { label: track.label }),
+      });
+    }
+
     const table: SequenceTableStored = {
       schemaVersion: 2,
       updatedAt: now,
       usages: storedUsages,
       subtitles: storedSubtitles,
-      audioTracksExtension: normalized.audioTracksExtension,
+      audioTracksExtension: { tracks: storedAudioTracks },
     };
 
     const beforeRaw = await readFile(filePath, "utf8").catch(() => null);

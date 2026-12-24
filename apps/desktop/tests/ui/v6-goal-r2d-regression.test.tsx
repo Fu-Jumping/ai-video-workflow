@@ -518,12 +518,12 @@ describe("R2-D · D3-01 (=D2-02) 外部推送审阅归档与状态徽章", () =>
    ========================================================================== */
 
 describe("R2-D · D1-07 & D1-10 Step 6 时间线布局防压扁与入点 0 显示", () => {
-  it("D1-07: views-delivery.css 保证 .prod-tl-lane 不压缩、视频主轨 >=108px、窄/矮视口时间线 >=224px 且数字输入框不截断小数", () => {
+  it("D1-07: views-delivery.css 保证 .prod-tl-lane 不压缩、NLE 视频主轨 >=56px、窄/矮视口时间线 >=224px 且数字输入框不截断小数", () => {
     const cssPath = path.resolve(process.cwd(), "src/ui/design/v5/views-delivery.css");
     const css = readFileSync(cssPath, "utf8");
 
     expect(css).toMatch(/\.prod-tl-lane\s*\{[^}]*flex-shrink:\s*0/u);
-    expect(css).toMatch(/\.prod-tl-lane--video[\s\S]*?min-block-size:\s*108px/u);
+    expect(css).toMatch(/\.prod-tl-lane--video[\s\S]*?min-block-size:\s*56px/u);
     expect(css).toMatch(/@media\s*\(max-height:\s*740px\),\s*\(max-width:\s*920px\)\s*\{[\s\S]*?\.pg-prod\s+\.prod-player-canvas\s*\{[^}]*max-block-size:\s*210px[\s\S]*?\.pg-prod\s+\.prod-timeline-dock\s*\{[^}]*min-block-size:\s*224px/u);
     expect(css).toMatch(/\.prod-tl-sub-pill\s+input\[type="number"\][\s\S]*?min-inline-size:\s*4\.5rem/u);
   });
@@ -564,13 +564,9 @@ describe("R2-D · D1-07 & D1-10 Step 6 时间线布局防压扁与入点 0 显�
     const dropzone = await screen.findByTestId("sequence-dropzone");
     expect(dropzone.className).toContain("prod-tl-lane--video");
 
-    const timelineTrimStart = screen.getByTestId("segment-trim-start") as HTMLInputElement;
-    expect(timelineTrimStart.value).toBe("0");
-    expect(timelineTrimStart).toHaveAttribute("placeholder", "0");
-    expect(timelineTrimStart.className).toContain("w-[4.5rem]");
-
     const inspector = screen.getByTestId("clip-inspector");
     const inspectorStartInput = within(inspector).getByLabelText("入点(s)") as HTMLInputElement;
+    expect(inspectorStartInput).toBe(screen.getByTestId("segment-trim-start"));
     expect(inspectorStartInput.value).toBe("0");
     expect(inspectorStartInput).toHaveAttribute("placeholder", "0");
 
@@ -847,10 +843,12 @@ describe("R2-D · D4-01 IME 合成态与顶层模态栈键盘防护", () => {
     await screen.findByTestId("sequence-editor");
 
     // 1. AbVideoPlayer Space 快捷键在 IME 合成态下不触发播放
-    expect(screen.getByTestId("player-play-toggle")).toHaveTextContent("播放");
+    expect(screen.getByTestId("player-play-toggle")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("player-play-toggle")).toHaveAttribute("aria-label", "播放");
     fireEvent.keyDown(window, { code: "Space", key: " ", isComposing: true });
     fireEvent.keyDown(window, { code: "Space", key: " ", keyCode: 229 });
-    expect(screen.getByTestId("player-play-toggle")).toHaveTextContent("播放");
+    expect(screen.getByTestId("player-play-toggle")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("player-play-toggle")).toHaveAttribute("aria-label", "播放");
 
     // 2. Ctrl+Z 在 IME 合成态下不误撤回
     await user.click(screen.getByTestId("add-subtitle-btn"));
@@ -1064,16 +1062,15 @@ describe("R2-D · D4-05 浅色主题输入框与下拉框聚焦态反馈保护",
     expect(extFocusIdx).toBeGreaterThan(extLightIdx);
   });
 
-  it("C1-02：views-delivery.css 中 .prod-tl-clip .wb-select 与 .prod-add-narrow .wb-select 覆写宽度且窄窗 dock >= 256px，防止卡片与工具栏折行裁切", () => {
+  it("C1-02：views-delivery.css 中 .prod-add-narrow .wb-select 覆写宽度、.prod-tl-clip 为紧凑 NLE 块且窄窗 dock >= 256px", () => {
     const deliveryCss = readFileSync(path.resolve(process.cwd(), "src/ui/design/v5/views-delivery.css"), "utf8");
     const baseSelectIdx = deliveryCss.indexOf(".wb-select,");
-    const clipSelectIdx = deliveryCss.indexOf(".prod-tl-clip .wb-select");
     const narrowAddSelectIdx = deliveryCss.indexOf(".prod-add-narrow .wb-select");
     expect(baseSelectIdx).toBeGreaterThan(-1);
-    expect(clipSelectIdx).toBeGreaterThan(baseSelectIdx);
     expect(narrowAddSelectIdx).toBeGreaterThan(baseSelectIdx);
-    expect(deliveryCss.slice(clipSelectIdx, clipSelectIdx + 120)).toContain("inline-size: auto");
     expect(deliveryCss.slice(narrowAddSelectIdx, narrowAddSelectIdx + 140)).toContain("max-inline-size: 7.5rem");
+    expect(deliveryCss).not.toContain(".prod-tl-clip .wb-select");
+    expect(deliveryCss).toContain("container-name: video-clip;");
     expect(deliveryCss).toContain("block-size: 256px");
   });
 });

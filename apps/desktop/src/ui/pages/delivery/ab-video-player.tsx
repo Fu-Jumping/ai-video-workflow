@@ -1,12 +1,33 @@
 // Step 6 成片时间线双 <video> A/B 预卷引擎 + rVFC 24fps 时间码播放器（严格零转场硬切；支持静音/循环/灯箱全屏/空格键播控）。
-import { ChevronLeft, ChevronRight, Expand, Minimize2, Pause, Play, Repeat, SkipBack, SkipForward, Volume2, VolumeX } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Expand,
+  Maximize,
+  Minimize2,
+  Pause,
+  Play,
+  Repeat,
+  Scan,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
-import { Button } from "../../components/ui/button.js";
+import { useT } from "../../lib/i18n.js";
 import { isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
+import { cn } from "../../lib/utils.js";
 import type { SequenceFitMode, SequenceSegmentView, SequenceSubtitleView } from "../../lib/delivery-client.js";
+import {
+  createDefaultAudioLaneState,
+  MultiTrackAudioMixer,
+  type AudioLaneControlState,
+  type AudioMixerTrackInput,
+} from "./audio-mixer.js";
 
 export interface TimelineWindow {
   segment: SequenceSegmentView;
@@ -59,10 +80,14 @@ type RvfVideoElement = HTMLVideoElement & {
   cancelVideoFrameCallback?: (handle: number) => void;
 };
 
+const DEFAULT_LANE_STATE = createDefaultAudioLaneState();
+
 export function AbVideoPlayer({
   projectRoot,
   segments,
   subtitles,
+  audioTracks,
+  audioLaneState,
   fps = 24,
   aspectRatio = "16:9",
   playheadSeconds,
@@ -72,12 +97,15 @@ export function AbVideoPlayer({
   projectRoot: string;
   segments: SequenceSegmentView[];
   subtitles: SequenceSubtitleView[];
+  audioTracks?: AudioMixerTrackInput[];
+  audioLaneState?: AudioLaneControlState;
   fps?: number;
   aspectRatio?: string;
   playheadSeconds?: number;
   onPlayheadChange?: (seconds: number) => void;
   onActiveFitOverrideChange?: (usageId: string, fitMode: SequenceFitMode) => void;
 }) {
+  const { t } = useT();
   const { windows, totalDurationSeconds } = useMemo(() => buildTimelineWindows(segments), [segments]);
   const [internalTime, setInternalTime] = useState(0);
   const rawCurrentTime = playheadSeconds !== undefined ? playheadSeconds : internalTime;
@@ -129,6 +157,7 @@ export function AbVideoPlayer({
 
   const videoARef = useRef<RvfVideoElement | null>(null);
   const videoBRef = useRef<RvfVideoElement | null>(null);
+  const audioMixerRef = useRef<MultiTrackAudioMixer | null>(null);
   const fromRvfcRef = useRef(false);
   const lastSeekKeyRef = useRef<string>("");
   const playingElementsRef = useRef(new WeakSet<RvfVideoElement>());
@@ -403,12 +432,32 @@ export function AbVideoPlayer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [lightboxOpen, togglePlay, totalDurationSeconds]);
 
+  // 多轨音频实时混音同步（随播放态、进度、全局静音、轨道 M/S 与灯箱模式联锁）。
+  useEffect(() => {
+    const tracks = audioTracks ?? [];
+    if (tracks.length === 0 && audioMixerRef.current === null) return;
+    if (audioMixerRef.current === null) {
+      audioMixerRef.current = new MultiTrackAudioMixer();
+    }
+    audioMixerRef.current.sync({
+      projectRoot,
+      tracks,
+      laneState: audioLaneState ?? DEFAULT_LANE_STATE,
+      currentTime,
+      totalDurationSeconds,
+      isPlaying,
+      globalMuted,
+    });
+  }, [audioLaneState, audioTracks, currentTime, globalMuted, isPlaying, lightboxOpen, projectRoot, totalDurationSeconds]);
+
   useEffect(() => {
     return () => {
       const aEl = videoARef.current;
       const bEl = videoBRef.current;
       try { if (aEl && (!aEl.paused || playingElementsRef.current.has(aEl))) aEl.pause?.(); } catch { /* ignore */ }
       try { if (bEl && (!bEl.paused || playingElementsRef.current.has(bEl))) bEl.pause?.(); } catch { /* ignore */ }
+      audioMixerRef.current?.dispose();
+      audioMixerRef.current = null;
     };
   }, []);
 
@@ -516,33 +565,39 @@ export function AbVideoPlayer({
         <code className="font-mono text-[12px] tabular-nums text-[var(--wb-ink-2)]" data-testid="player-timecode">
           {formatTimecode(currentTime, fps)} / {formatTimecode(totalDurationSeconds, fps)}
         </code>
-        <div className="ml-auto flex items-center gap-1.5">
-          <Button
+        <div className="ml-auto flex items-center gap-0.5">
+          <button
+            aria-label={globalMuted ? t("静音") : t("有声")}
+            aria-pressed={globalMuted}
+            className={cn("prod-icon-btn", globalMuted && "is-warn-active")}
             data-testid="player-mute-toggle"
             onClick={() => setGlobalMuted((prev) => !prev)}
-            size="sm"
-            variant={globalMuted ? "default" : "outline"}
+            title={globalMuted ? t("取消静音") : t("静音")}
+            type="button"
           >
-            {globalMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-            {globalMuted ? "静音" : "有声"}
-          </Button>
-          <Button
+            {globalMuted ? <VolumeX aria-hidden size={15} /> : <Volume2 aria-hidden size={15} />}
+          </button>
+          <button
+            aria-label={loopEnabled ? t("循环") : t("单遍")}
+            aria-pressed={loopEnabled}
+            className="prod-icon-btn"
             data-testid="player-loop-toggle"
             onClick={() => setLoopEnabled((prev) => !prev)}
-            size="sm"
-            variant={loopEnabled ? "default" : "outline"}
+            title={loopEnabled ? t("循环") : t("单遍")}
+            type="button"
           >
-            <Repeat size={13} />
-            {loopEnabled ? "循环" : "单遍"}
-          </Button>
-          <Button
+            <Repeat aria-hidden size={15} />
+          </button>
+          <button
             aria-label={
-              activeSeg?.fitModeOverride != null
-                ? onActiveFitOverrideChange
-                  ? `切换本段画面适配（当前${activeFit === "cover" ? "铺满" : "留边"}）`
-                  : "画面适配（当前片段已单独设置）"
-                : `切换画面适配（当前${activeFit === "cover" ? "铺满" : "留边"}）`
+              activeSeg?.fitModeOverride != null && !onActiveFitOverrideChange
+                ? t("画面适配（当前片段已单独设置）")
+                : activeFit === "cover"
+                  ? t("画面适配：铺满（点击切换留边）")
+                  : t("画面适配：留边（点击切换铺满）")
             }
+            aria-pressed={activeFit === "cover"}
+            className="prod-icon-btn"
             data-testid="player-fit-toggle"
             disabled={activeSeg?.fitModeOverride != null && !onActiveFitOverrideChange}
             onClick={() => {
@@ -553,28 +608,31 @@ export function AbVideoPlayer({
               }
               setGlobalFit((prev) => (prev === "contain" ? "cover" : "contain"));
             }}
-            size="sm"
             title={
               activeSeg?.fitModeOverride != null
                 ? onActiveFitOverrideChange
-                  ? "本段已单独设置画面适配，点击同步切换本段"
-                  : "本段已单独设置画面适配"
-                : "切换预览画面适配"
+                  ? t("本段已单独设置画面适配，点击同步切换本段")
+                  : t("本段已单独设置画面适配")
+                : activeFit === "cover"
+                  ? t("画面适配：铺满（点击切换留边）")
+                  : t("画面适配：留边（点击切换铺满）")
             }
-            variant="outline"
+            type="button"
           >
-            {activeFit === "cover" ? "铺满" : "留边"}
-          </Button>
-          <Button
+            {activeFit === "cover" ? <Maximize aria-hidden size={15} /> : <Scan aria-hidden size={15} />}
+          </button>
+          <button
+            aria-label={lightboxOpen ? t("收起") : t("放大")}
+            aria-pressed={lightboxOpen}
+            className="prod-icon-btn"
             data-testid="player-lightbox-toggle"
             onClick={() => setLightboxOpen((prev) => !prev)}
             ref={lightboxTriggerRef}
-            size="sm"
-            variant="outline"
+            title={lightboxOpen ? t("收起预览") : t("全屏预览")}
+            type="button"
           >
-            {lightboxOpen ? <Minimize2 size={13} /> : <Expand size={13} />}
-            {lightboxOpen ? "收起" : "放大"}
-          </Button>
+            {lightboxOpen ? <Minimize2 aria-hidden size={15} /> : <Expand aria-hidden size={15} />}
+          </button>
         </div>
       </div>
 
@@ -687,32 +745,62 @@ export function AbVideoPlayer({
           value={currentTime}
         />
         <div className="prod-transport-row">
-          <Button data-testid="player-prev-clip" disabled={windows.length === 0} onClick={() => jumpSegment(-1)} size="sm" variant="outline">
-            <SkipBack size={14} />
-            上一段
-          </Button>
-          <Button data-testid="player-step-back" disabled={totalDurationSeconds <= 0} onClick={() => stepFrame(-1)} size="sm" variant="outline">
-            <ChevronLeft size={14} />
-            退一帧
-          </Button>
-          <Button
+          <button
+            aria-label={t("上一段")}
+            className="prod-icon-btn prod-icon-btn--md"
+            data-testid="player-prev-clip"
+            disabled={windows.length === 0}
+            onClick={() => jumpSegment(-1)}
+            title={t("上一段")}
+            type="button"
+          >
+            <SkipBack aria-hidden size={15} />
+          </button>
+          <button
+            aria-label={t("退一帧")}
+            className="prod-icon-btn prod-icon-btn--md"
+            data-testid="player-step-back"
+            disabled={totalDurationSeconds <= 0}
+            onClick={() => stepFrame(-1)}
+            title={t("退一帧")}
+            type="button"
+          >
+            <ChevronLeft aria-hidden size={16} />
+          </button>
+          <button
+            aria-label={isPlaying ? t("暂停") : t("播放")}
+            aria-pressed={isPlaying}
+            className="prod-play-pill"
             data-testid="player-play-toggle"
             disabled={totalDurationSeconds <= 0}
             onClick={togglePlay}
-            size="sm"
-            variant="default"
+            title={isPlaying ? t("暂停") : t("播放")}
+            type="button"
           >
-            {isPlaying ? <Pause size={14} /> : <Play size={14} />}
-            {isPlaying ? "暂停" : "播放"}
-          </Button>
-          <Button data-testid="player-step-forward" disabled={totalDurationSeconds <= 0} onClick={() => stepFrame(1)} size="sm" variant="outline">
-            进一帧
-            <ChevronRight size={14} />
-          </Button>
-          <Button data-testid="player-next-clip" disabled={windows.length === 0} onClick={() => jumpSegment(1)} size="sm" variant="outline">
-            下一段
-            <SkipForward size={14} />
-          </Button>
+            {isPlaying ? <Pause aria-hidden size={15} /> : <Play aria-hidden size={15} />}
+          </button>
+          <button
+            aria-label={t("进一帧")}
+            className="prod-icon-btn prod-icon-btn--md"
+            data-testid="player-step-forward"
+            disabled={totalDurationSeconds <= 0}
+            onClick={() => stepFrame(1)}
+            title={t("进一帧")}
+            type="button"
+          >
+            <ChevronRight aria-hidden size={16} />
+          </button>
+          <button
+            aria-label={t("下一段")}
+            className="prod-icon-btn prod-icon-btn--md"
+            data-testid="player-next-clip"
+            disabled={windows.length === 0}
+            onClick={() => jumpSegment(1)}
+            title={t("下一段")}
+            type="button"
+          >
+            <SkipForward aria-hidden size={15} />
+          </button>
         </div>
       </div>
     </>
