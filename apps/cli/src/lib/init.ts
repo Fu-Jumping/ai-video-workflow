@@ -328,6 +328,9 @@ export async function createProject(options: ExtendedCreateProjectOptions): Prom
   const startFrom = normalizeStartFrom(options.startFrom);
   const profile = options.profile ?? DEFAULT_WORKFLOW_PROFILE;
   const projectName = validateSafeDirectoryName(options.projectName, "Project name");
+  if (projectName.trim().length > 120) {
+    throw new CliUserError(`Project name must be at most 120 characters (got ${projectName.trim().length}).`);
+  }
   const packName = validatePackName(options.pack);
   const resolvedTargetRoot = path.resolve(options.targetRoot);
   const projectRoot = await assertCanInitializeProject(resolvedTargetRoot, projectName, options.force === true);

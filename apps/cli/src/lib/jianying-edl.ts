@@ -163,44 +163,81 @@ interface ScannedLine {
   sectionHeading: string;
 }
 
+interface CommonMarkFenceState {
+  char: "`" | "~";
+  len: number;
+}
+
+function stepCommonMarkFence(
+  state: CommonMarkFenceState | null,
+  line: string
+): { state: CommonMarkFenceState | null; isFenceLine: boolean } {
+  const matched = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+  if (!matched) return { state, isFenceLine: false };
+  const marker = matched[1]!;
+  const char = marker[0] as "`" | "~";
+  const len = marker.length;
+  const rest = matched[2] ?? "";
+  if (!state) {
+    if (char === "`" && rest.includes("`")) {
+      return { state, isFenceLine: false };
+    }
+    return { state: { char, len }, isFenceLine: true };
+  }
+  if (char === state.char && len >= state.len && rest.trim().length === 0) {
+    return { state: null, isFenceLine: true };
+  }
+  return { state, isFenceLine: false };
+}
+
+const AUTO_SINGLE_LINE_RE = /^<!--\s*avw:auto:start\b[^>]*-->[\s\S]*<!--\s*avw:auto:end\b[^>]*-->$/u;
+const AUTO_START_LINE_RE = /^<!--\s*avw:auto:start\b[^>]*-->$/u;
+const AUTO_END_LINE_RE = /^<!--\s*avw:auto:end\b[^>]*-->$/u;
+const MANUAL_NEG_SINGLE_LINE_RE = /^<!--\s*avw:manual:start\s+name=自定义负面约束\s*-->[\s\S]*<!--\s*avw:manual:end\b[^>]*-->$/u;
+const MANUAL_NEG_START_LINE_RE = /^<!--\s*avw:manual:start\s+name=自定义负面约束\s*-->$/u;
+const MANUAL_NEG_END_LINE_RE = /^<!--\s*avw:manual:end\s+name=自定义负面约束\s*-->$/u;
+
 function stripNonManualBlocks(content: string): ScannedLine[] {
   const result: ScannedLine[] = [];
   let inAutoBlock = false;
   let inSkippedManualBlock = false;
-  let inFence = false;
+  let fenceState: CommonMarkFenceState | null = null;
   let inSkippedSection = false;
   let currentH2 = "";
 
   const normalized = content.replace(/^\uFEFF/u, "");
   for (const rawLine of normalized.split(/\r?\n/u)) {
     const trimmed = rawLine.trim();
-    if (/<!--\s*avw:auto:start\b/u.test(trimmed)) {
-      if (!/<!--\s*avw:auto:end\b/u.test(trimmed)) {
-        inAutoBlock = true;
-      }
+    const wasInFence = fenceState !== null;
+    const fenceStep = stepCommonMarkFence(fenceState, rawLine);
+    fenceState = fenceStep.state;
+    if (wasInFence || fenceStep.isFenceLine) {
       continue;
     }
-    if (/<!--\s*avw:auto:end\b/u.test(trimmed)) {
+    if (AUTO_SINGLE_LINE_RE.test(trimmed)) {
+      continue;
+    }
+    if (AUTO_START_LINE_RE.test(trimmed)) {
+      inAutoBlock = true;
+      continue;
+    }
+    if (AUTO_END_LINE_RE.test(trimmed)) {
       inAutoBlock = false;
       continue;
     }
     if (inAutoBlock) continue;
-    if (/<!--\s*avw:manual:start\s+name=自定义负面约束\s*-->/u.test(trimmed)) {
-      if (!/<!--\s*avw:manual:end\b/u.test(trimmed)) {
-        inSkippedManualBlock = true;
-      }
+    if (MANUAL_NEG_SINGLE_LINE_RE.test(trimmed)) {
       continue;
     }
-    if (/<!--\s*avw:manual:end\s+name=自定义负面约束\s*-->/u.test(trimmed)) {
+    if (MANUAL_NEG_START_LINE_RE.test(trimmed)) {
+      inSkippedManualBlock = true;
+      continue;
+    }
+    if (MANUAL_NEG_END_LINE_RE.test(trimmed)) {
       inSkippedManualBlock = false;
       continue;
     }
     if (inSkippedManualBlock) continue;
-    if (/^```/u.test(trimmed)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
     if (/^##\s+/u.test(trimmed)) {
       currentH2 = trimmed;
       inSkippedSection = SKIPPED_H2_PATTERN.test(trimmed);
@@ -363,7 +400,7 @@ export async function extractEdlEntries(projectRoot: string, tree: ContentTree):
 
         const ownShot = shotByRelPath.get(target.relPath);
         const refShotId = ownShot ? null : findReferencedShotId(description);
-        const resolvedShot = ownShot ?? (refShotId ? shotById.get(refShotId) : undefined) ?? target.ownerShot;
+        const resolvedShot = ownShot ?? (refShotId ? shotById.get(refShotId) : target.ownerShot);
         const shotId = resolvedShot?.shotId ?? refShotId ?? "—";
         const sceneId = resolvedShot?.sceneId ?? target.sceneId;
         const watchOrder = resolvedShot

@@ -66,35 +66,43 @@ export function summarizeHumanReviewStates(states: HumanReviewState[]): HumanRev
   return "not-ready";
 }
 
+function pickEnabledVariantCandidate(
+  record: MediaRecord,
+  enabledVariants: readonly MediaVariantEntry[]
+): MediaCandidateRecord | undefined {
+  if (enabledVariants.length === 0) return undefined;
+  const acceptedVariant = enabledVariants.find((variant) => variant.status === "accepted");
+  const preferred = acceptedVariant ?? enabledVariants[0]!;
+  const matched = record.candidates.find((candidate) => candidate.fileName === preferred.fileName);
+  if (matched) return matched;
+  for (const variant of enabledVariants) {
+    const candidate = record.candidates.find((item) => item.fileName === variant.fileName);
+    if (candidate) return candidate;
+  }
+  return undefined;
+}
+
 /**
- * 一条素材记录的「主候选」：当前选用命中的那个；否则取标记为选用的那个；
- * 多视角包模式下若 `currentSelection` 为空且存在已启用的 `active_variants[]`，取首个已启用候选。
- * 历史候选（旧版本、未选用）不参与镜头页汇总，避免旧图把状态拖成「等你看」。
+ * 一条素材记录的「主候选」：当前选用命中的那个；多视角包模式（已定义 `active_variants`）
+ * 下以启用的变体为准，避免停用后残留 `selected: true` 的旧候选仍被视为主候选；
+ * 否则退回标记为选用的那个。历史候选（旧版本、未选用）不参与镜头页汇总，避免旧图把状态拖成「等你看」。
  */
 export function primaryMediaCandidate(record: MediaRecord): MediaCandidateRecord | undefined {
   const bySelection = record.currentSelection
     ? record.candidates.find((candidate) => candidate.fileName === record.currentSelection)
     : undefined;
   if (bySelection) return bySelection;
+  if (record.active_variants !== undefined) {
+    return pickEnabledVariantCandidate(record, activeMediaVariants(record));
+  }
   const bySelected = record.candidates.find((candidate) => candidate.selected);
   if (bySelected) return bySelected;
-  const enabledVariants = activeMediaVariants(record);
-  if (enabledVariants.length > 0) {
-    const acceptedVariant = enabledVariants.find((variant) => variant.status === "accepted");
-    const preferred = acceptedVariant ?? enabledVariants[0]!;
-    const matched = record.candidates.find((candidate) => candidate.fileName === preferred.fileName);
-    if (matched) return matched;
-    for (const variant of enabledVariants) {
-      const candidate = record.candidates.find((item) => item.fileName === variant.fileName);
-      if (candidate) return candidate;
-    }
-  }
-  return undefined;
+  return pickEnabledVariantCandidate(record, activeMediaVariants(record));
 }
 
 /** 返回多视角包中所有处于启用状态的变体条目。 */
 export function activeMediaVariants(record: MediaRecord): MediaVariantEntry[] {
-  if (record.active_variants && record.active_variants.length > 0) {
+  if (record.active_variants !== undefined) {
     return record.active_variants.filter((variant) => variant.enabled);
   }
   return record.candidates

@@ -53,7 +53,7 @@ const OS_ROOT_SYMLINK_ALLOWLIST = new Set(["/tmp", "/var", "/etc"]);
 const FORBIDDEN_KEY_PATTERN =
   /(?:^|[_-])(?:token|secret|secrets|password|passwd|cookie|cookies|oauth|credential|credentials|signed[-_]?url|presigned[-_]?url|access[-_]?token|access[-_]?key|api[-_]?key|private[-_]?key|secret[-_]?key|authorization|bearer|credit[-_]?token|refresh[-_]?token|id[-_]?token|auth[-_]?token|csrf[-_]?token|session[-_]?id|jwt)/iu;
 const FORBIDDEN_KEY_SUFFIX_PATTERN =
-  /(?:token|secret|secrets|password|passwd|cookie|cookies|oauth|credential|credentials|authorization|bearer|jwt|signed[-_]?url|presigned[-_]?url|api[-_]?key|private[-_]?key|access[-_]?key|secret[-_]?key|session[-_]?id)$/iu;
+  /(?:token|secret|secrets|password|passwd|cookie|cookies|oauth|credential|credentials|authorization|bearer|jwt|signature|policy|signed[-_]?url|presigned[-_]?url|api[-_]?key|private[-_]?key|access[-_]?key|secret[-_]?key|session[-_]?id)$/iu;
 const FORBIDDEN_SINGLE_KEY_TOKENS = new Set([
   "token",
   "secret",
@@ -67,7 +67,10 @@ const FORBIDDEN_SINGLE_KEY_TOKENS = new Set([
   "credentials",
   "authorization",
   "bearer",
-  "jwt"
+  "jwt",
+  "signature",
+  "sig",
+  "policy"
 ]);
 const FORBIDDEN_TOKEN_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["api", "key"],
@@ -730,6 +733,9 @@ export async function upsertDreaminaReference(
   const cleanResourceId = sanitizeSafeId(entry.resourceId, "resourceId");
   const cleanNodeId = sanitizeOptionalNodeId(entry.nodeId, "nodeId");
   const cleanRel = sanitizeOptionalRelativePath(entry.relativePath);
+  if (entry.mediaType !== "image" && entry.mediaType !== "video") {
+    throw new Error(`references.${sha}.mediaType 必须为 image 或 video`);
+  }
   await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
   const runWithLock = options.withLock ?? defaultWithLock;
   return runWithLock(resolvedRoot, async () => {
@@ -746,7 +752,7 @@ export async function upsertDreaminaReference(
           canvasId: cleanCanvasId,
           resourceId: cleanResourceId,
           nodeId: cleanNodeId,
-          mediaType: entry.mediaType === "video" ? "video" : "image",
+          mediaType: entry.mediaType,
           ...(cleanRel === undefined ? {} : { relativePath: cleanRel }),
           uploadedAt: entry.uploadedAt ?? nowIso
         }

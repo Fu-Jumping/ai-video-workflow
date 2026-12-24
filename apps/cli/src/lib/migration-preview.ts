@@ -116,7 +116,7 @@ export function legacyKeyframeSegment(content: string): number | null {
  * 04 执行文件路径互相争用（J1）。取不到编号时回退 1。
  */
 export function legacyKeyframeNumber(fileName: string): number {
-  const match = path.basename(fileName).match(/关键帧[-_ ]?(\d+)/iu);
+  const match = path.basename(fileName).match(/(?:关键帧|keyframe)[-_ ]?(\d+)/iu);
   const number = match ? Number.parseInt(match[1] ?? "", 10) : NaN;
   return Number.isFinite(number) && number > 0 ? number : 1;
 }

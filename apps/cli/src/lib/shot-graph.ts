@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { STEP4_PROMPT_SHEET_REL_PATH, STEP5_PROMPT_SHEET_REL_PATH, STEP_DIR_BY_NUMBER } from "./constants.js";
 import { buildContentTree, hasMigrationSnapshot, resolveContentMode, shotSortKey } from "./content-tree.js";
+import { parseMarkdownLinkDestination, safeDecodeUriPath } from "./reference-assets.js";
 
 export type ShotGraphStep = 3 | 4 | 5;
 
@@ -59,7 +60,7 @@ export interface ShotGraph {
 const groupDirectoryPattern = /^(?:镜头组|shot-group)[-_ ]?(\d{1,4})(?:[_-].*)?$/iu;
 const shotFilePattern = /(?:^|[-_ ])(?:镜头|shot)[-_ ]?(\d+[a-z]?)/iu;
 const keyframeFilePattern = /(?:关键帧|keyframe)[-_ ]?(\d+)/iu;
-const markdownLinkPattern = /\]\(([^)]+)\)/g;
+const markdownLinkPattern = /\]\((<[^>\r\n]+>(?:\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^)\r\n]*\)))?|[^)\r\n]+)\)/g;
 
 function normalizeRelPath(value: string): string {
   return value.replace(/\\/g, "/");
@@ -263,8 +264,12 @@ export async function listStepMarkdownFiles(projectRoot: string, step: ShotGraph
 }
 
 export function resolveProjectMarkdownLink(sourceRelPath: string, rawTarget: string): string | undefined {
-  const target = rawTarget.trim().split("#", 1)[0]?.replace(/\\/g, "/");
-  if (!target || /^[a-z]+:/iu.test(target) || target.startsWith("/")) {
+  const parsed = parseMarkdownLinkDestination(rawTarget);
+  if (!parsed) {
+    return undefined;
+  }
+  const target = safeDecodeUriPath(parsed).replace(/\\/g, "/");
+  if (!target || target.includes("\0") || /^[a-z]+:/iu.test(target) || target.startsWith("/") || /^[A-Za-z]:/u.test(target)) {
     return undefined;
   }
   return path.posix.normalize(path.posix.join(path.posix.dirname(normalizeRelPath(sourceRelPath)), target));

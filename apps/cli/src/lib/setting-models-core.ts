@@ -15,10 +15,10 @@ const H1 = /^#\s+(.+?)\s*$/u;
 const H2 = /^##\s+(.+?)\s*$/u;
 const H3 = /^###\s+(状态|角度)\s*[：:]\s*(.+?)\s*$/u;
 const VARIANT_H2 = /^##\s+(状态|角度)\s*[：:]\s*(.+?)\s*$/u;
-const WINDOWS_RESERVED_NAME_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/iu;
+const WINDOWS_RESERVED_NAME_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])[ ]*(?:\.|$)/iu;
 const ENTITY_DIR_FORBIDDEN_CHARS = /[\\/:*?"<>|\u0000-\u001f\u007f\[\]()]/u;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
-const SINGLE_ENTITY_REL_PATH_PATTERN = /^02_世界设定\/(角色|场景|道具|风格)\/([^/]+)\/([^/]+)\.md$/u;
+const SINGLE_ENTITY_REL_PATH_PATTERN = /^02_世界设定\/(角色|场景|道具|风格)\/([^/]+)\/([^/]+)\.md$/iu;
 const STEP2_CATEGORY_PATH_PATTERN = /(?:^|\/)02_世界设定\/(角色|场景|道具|风格)(?:\/|$)/u;
 const SETTING_OVERVIEW_PATH_PATTERN = /(?:^|\/)02_世界设定\/00_设定总表\.md$/u;
 

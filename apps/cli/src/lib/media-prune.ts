@@ -102,10 +102,6 @@ function eligible(candidate: MediaCandidateRecord, record: MediaRecord): boolean
   return true;
 }
 
-function candidatePruneKey(candidate: Pick<MediaCandidateRecord, "version" | "candidate">): string {
-  return `${candidate.version}:${candidate.candidate}`;
-}
-
 /** 预览或执行废片清理；返回可追溯的清理清单。 */
 export async function pruneMediaFiles(args: PruneMediaFilesArgs): Promise<MediaPruneResult> {
   const projectRoot = path.resolve(args.projectRoot);
@@ -199,9 +195,9 @@ export async function pruneMediaFiles(args: PruneMediaFilesArgs): Promise<MediaP
     if (dryRun) continue;
 
     // 先写记录再删文件：中途失败时最坏是「已清理但文件还在」，不会反过来误报缺文件。
-    const toPrune = new Set(recordItems.map((item) => candidatePruneKey(item.candidate)));
+    const toPrune = new Set<MediaCandidateRecord>(recordItems.map((item) => item.candidate));
     const candidates = record.candidates.map((candidate) => {
-      if (!toPrune.has(candidatePruneKey(candidate))) return candidate;
+      if (!toPrune.has(candidate)) return candidate;
       const cleanedNote = "media prune 已清理本地文件，元数据与远端地址保留。";
       return {
         ...candidate,

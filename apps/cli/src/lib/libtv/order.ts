@@ -17,11 +17,51 @@ export function displayNameForKeyframe(groupId: string, shotId: string, keyframe
 export function normalizeRef(value: string): string {
   return value
     .replace(/^@/, "")
-    .replace(/精修/g, "")
+    .replace(/精修(?:\s*R\d+)?/gi, "")
     .replace(/镜头/g, "shot")
     .replace(/关键帧/g, "keyframe")
     .replace(/[_\-\s]/g, "")
     .toLowerCase();
+}
+
+export function pickOrderList(
+  params: Record<string, unknown>
+): { order: string[]; source: "mixedListOrder" | "imageListOrder" } | undefined {
+  if (Array.isArray(params.mixedListOrder) && params.mixedListOrder.length > 0) {
+    return { order: params.mixedListOrder as string[], source: "mixedListOrder" };
+  }
+  if (Array.isArray(params.imageListOrder) && params.imageListOrder.length > 0) {
+    return { order: params.imageListOrder as string[], source: "imageListOrder" };
+  }
+  return undefined;
+}
+
+export function findMissingOrderTokens(expectedTokens: string[], actualNames: string[]): string[] {
+  const actual = actualNames.map(normalizeRef);
+  const missing: string[] = [];
+  let cursor = 0;
+  for (const rawToken of expectedTokens) {
+    const token = normalizeRef(rawToken);
+    if (!token) {
+      missing.push(rawToken);
+      continue;
+    }
+    let matchedIndex = -1;
+    for (let i = cursor; i < actual.length; i += 1) {
+      const value = actual[i]!;
+      if (!value) continue;
+      if (value.includes(token) || token.includes(value)) {
+        matchedIndex = i;
+        break;
+      }
+    }
+    if (matchedIndex === -1) {
+      missing.push(token);
+    } else {
+      cursor = matchedIndex + 1;
+    }
+  }
+  return missing;
 }
 
 function orderNamesFromIds(ids: string[], nodes: Array<{ id: string; name: string }>): string[] {
@@ -64,11 +104,12 @@ export async function writeOrderContracts(projectRoot: string, backend: LibTvBac
     const node = byName.get(name);
     if (!node) return;
     const params = (node.data?.params ?? {}) as Record<string, unknown>;
-    const order = (params.mixedListOrder ?? params.imageListOrder) as string[] | undefined;
-    if (!order) return;
+    const picked = pickOrderList(params);
+    if (!picked) return;
+    const order = picked.order;
     const modeType = typeof params.modeType === "string" ? params.modeType : defaultMode;
     const referenceKind = modeType.includes("mixed") ? "Mixed" : "Image";
-    const orderSource = params.mixedListOrder ? "mixedListOrder" : "imageListOrder";
+    const orderSource = picked.source;
     const orderNames = order.map((id) => nodes.find((n) => n.id === id)?.name ?? id);
     contracts[name] = {
       nodeName: name,
@@ -124,11 +165,18 @@ export async function verifyLibtvOrder(projectRoot: string, backend: LibTvBacken
   const contractFile = orderContractPath(projectRoot);
   if (fs.existsSync(contractFile)) {
     try {
-      contractData = JSON.parse(await fs.readFile(contractFile, "utf8")) as {
-        contracts?: Record<string, { orderHash?: string }>;
-      };
-    } catch {
+      const parsed = JSON.parse(await fs.readFile(contractFile, "utf8")) as unknown;
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("order-contracts.json 顶层必须是 JSON 对象");
+      }
+      contractData = parsed as { contracts?: Record<string, { orderHash?: string }> };
+    } catch (error) {
       contractData = null;
+      issues.push({
+        code: "order-contract-corrupt",
+        message: `顺序合同文件损坏，无法解析: ${error instanceof Error ? error.message : String(error)}`,
+        path: ".libtv/order-contracts.json"
+      });
     }
   }
 
@@ -148,8 +196,8 @@ export async function verifyLibtvOrder(projectRoot: string, backend: LibTvBacken
     }
     const data = node.data ?? {};
     const params = (data.params ?? {}) as Record<string, unknown>;
-    const order = (params.mixedListOrder ?? params.imageListOrder) as string[] | undefined;
-    if (!order || order.length === 0) {
+    const picked = pickOrderList(params);
+    if (!picked) {
       issues.push({
         code: "missing-explicit-order",
         message: `${label}缺少 imageListOrder/mixedListOrder: ${name}`,
@@ -157,12 +205,13 @@ export async function verifyLibtvOrder(projectRoot: string, backend: LibTvBacken
       });
       return;
     }
+    const order = picked.order;
     const orderNames = orderNamesFromIds(order, nodes);
     const expectedHash = readOrderContractHash(contractData, name);
     if (expectedHash) {
       const modeType = typeof params.modeType === "string" ? params.modeType : defaultMode;
       const referenceKind = modeType.includes("mixed") ? "Mixed" : "Image";
-      const orderSource = params.mixedListOrder ? "mixedListOrder" : "imageListOrder";
+      const orderSource = picked.source;
       const currentHash = computeOrderHash(node.id, modeType, referenceKind, orderSource, order);
       if (currentHash !== expectedHash) {
         issues.push({
@@ -191,16 +240,13 @@ export async function verifyLibtvOrder(projectRoot: string, backend: LibTvBacken
       }
     }
     if (expectedTokens.length > 0) {
-      const expected = expectedTokens.map(normalizeRef);
-      const actual = orderNames.map(normalizeRef);
-      for (const token of expected) {
-        if (!actual.some((value) => value.includes(token) || token.includes(value))) {
-          issues.push({
-            code: "order-token-missing",
-            message: `${label}引用顺序缺少预期素材: ${token} (实际: ${orderNames.join(" -> ")})`,
-            path: sourcePath
-          });
-        }
+      const missing = findMissingOrderTokens(expectedTokens, orderNames);
+      for (const token of missing) {
+        issues.push({
+          code: "order-token-missing",
+          message: `${label}引用顺序缺少预期素材或顺序不匹配: ${token} (实际: ${orderNames.join(" -> ")})`,
+          path: sourcePath
+        });
       }
     }
   };

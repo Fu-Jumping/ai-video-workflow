@@ -134,13 +134,40 @@ async function ensureSharedAgentWorkspace(projectRoot: string): Promise<void> {
 }
 
 async function syncOpenStandardSkills(projectRoot: string, packRoot: string): Promise<void> {
-  let sourceSkillsRoot = path.join(packRoot, "skills");
-  if (!(await fs.pathExists(sourceSkillsRoot))) {
-    const officialSkillsRoot = path.join(packRoot, "..", DEFAULT_PACK, "skills");
-    if (!(await fs.pathExists(officialSkillsRoot))) {
-      return;
+  const officialSkillsRoot = path.resolve(packRoot, "..", DEFAULT_PACK, "skills");
+  const packSkillsRoot = path.resolve(packRoot, "skills");
+  const isSameRoot =
+    process.platform === "win32"
+      ? officialSkillsRoot.toLowerCase() === packSkillsRoot.toLowerCase()
+      : officialSkillsRoot === packSkillsRoot;
+  const sourceSkillsRoots: string[] = [];
+  if (!isSameRoot && (await fs.pathExists(officialSkillsRoot))) {
+    sourceSkillsRoots.push(officialSkillsRoot);
+  }
+  if (await fs.pathExists(packSkillsRoot)) {
+    sourceSkillsRoots.push(packSkillsRoot);
+  }
+  if (sourceSkillsRoots.length === 0) {
+    return;
+  }
+
+  // 自定义包只覆盖部分技能时，先以官方核心技能为底，再用包内同名技能目录叠加覆盖。
+  const selectedSkills = new Map<string, string>();
+  for (const sourceRoot of sourceSkillsRoots) {
+    const entries = await fs.readdir(sourceRoot, { withFileTypes: true });
+    for (const entry of entries) {
+      const srcSkillPath = path.join(sourceRoot, entry.name);
+      if (entry.isSymbolicLink()) {
+        throw new CliUserError(`拒绝复制符号链接技能源：${srcSkillPath}`);
+      }
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      selectedSkills.set(entry.name, srcSkillPath);
     }
-    sourceSkillsRoot = officialSkillsRoot;
+  }
+  if (selectedSkills.size === 0) {
+    return;
   }
 
   const agentsRoot = path.join(projectRoot, ".agents");
@@ -150,17 +177,9 @@ async function syncOpenStandardSkills(projectRoot: string, packRoot: string): Pr
   await fs.ensureDir(targetSkillsRoot);
   await assertNoSymlinkInsideRoot(projectRoot, targetSkillsRoot, OPEN_STANDARD_SKILLS_DIR);
 
-  const entries = await fs.readdir(sourceSkillsRoot, { withFileTypes: true });
-  for (const entry of entries) {
-    const srcSkillPath = path.join(sourceSkillsRoot, entry.name);
-    if (entry.isSymbolicLink()) {
-      throw new CliUserError(`拒绝复制符号链接技能源：${srcSkillPath}`);
-    }
-    if (!entry.isDirectory()) {
-      continue;
-    }
-    const destSkillPath = path.join(targetSkillsRoot, entry.name);
-    await assertNoSymlinkInsideRoot(projectRoot, destSkillPath, `${OPEN_STANDARD_SKILLS_DIR}/${entry.name}`);
+  for (const [skillName, srcSkillPath] of selectedSkills.entries()) {
+    const destSkillPath = path.join(targetSkillsRoot, skillName);
+    await assertNoSymlinkInsideRoot(projectRoot, destSkillPath, `${OPEN_STANDARD_SKILLS_DIR}/${skillName}`);
     const existingDestStat = await fs.lstat(destSkillPath).catch((err: unknown) => {
       if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
       throw err;

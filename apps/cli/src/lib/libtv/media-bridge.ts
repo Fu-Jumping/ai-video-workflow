@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { CliUserError } from "../cli-errors.js";
 import { CONTENT_ROOT_DIRECTORY } from "../constants.js";
+import { assertNoSymlinkInsideRoot, writeTextAtomic } from "../fs-utils.js";
 import {
   deriveProcessMediaDirectory,
   describeMediaFile,
@@ -33,7 +34,6 @@ import {
   shotIdFromDirectory,
   shortTitleFromTitle
 } from "../content-tree.js";
-import { readProjectConfig } from "../project-config.js";
 
 /**
  * LibTV 落盘 → 素材记录 桥接。
@@ -317,7 +317,6 @@ export async function recordLibtvOutcome(projectRoot: string, args: RecordLibtvO
   };
   await writeMediaRecord(projectRoot, record);
 
-  const { config } = await readProjectConfig(projectRoot);
   const batch: MediaBatchRecord = {
     identity: record.identity,
     version,
@@ -327,7 +326,7 @@ export async function recordLibtvOutcome(projectRoot: string, args: RecordLibtvO
     ...(args.model ? { model: args.model } : {}),
     ...(args.taskId ? { taskId: args.taskId } : {}),
     expectedCount: 1,
-    actualCount: 1,
+    actualCount: nextCandidate.downloadStatus === "downloaded" ? 1 : 0,
     candidates: [
       {
         candidate: candidateNumber,
@@ -340,9 +339,8 @@ export async function recordLibtvOutcome(projectRoot: string, args: RecordLibtvO
       { kind: "镜头源文件", path: args.sourcePath ?? "未知" },
       { kind: "生成模型口径", path: "project.config.yaml" }
     ],
-    createdAt: existing?.createdAt ?? now
+    createdAt: now
   };
-  void config;
   const batchesRoot = path.resolve(projectRoot, generationBatchesDirectory);
   const batchPath = path.resolve(projectRoot, ...mediaBatchRecordPath(record.identity, version).split("/"));
   const normBatchesRoot = process.platform === "win32" ? batchesRoot.toLowerCase() : batchesRoot;
@@ -351,8 +349,10 @@ export async function recordLibtvOutcome(projectRoot: string, args: RecordLibtvO
   if (!relBatch || relBatch === ".." || relBatch.startsWith(`..${path.sep}`) || path.isAbsolute(relBatch)) {
     throw new CliUserError("生成批次记录路径越出允许目录：" + batchPath);
   }
+  await assertNoSymlinkInsideRoot(projectRoot, batchPath, "生成批次记录路径");
   await fs.ensureDir(path.dirname(batchPath));
-  await fs.writeFile(batchPath, renderMediaBatchRecord(batch), "utf8");
+  await assertNoSymlinkInsideRoot(projectRoot, batchPath, "生成批次记录路径");
+  await writeTextAtomic(batchPath, renderMediaBatchRecord(batch));
 
   return record;
 }

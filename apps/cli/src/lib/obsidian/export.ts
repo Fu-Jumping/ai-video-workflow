@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { renderBaseFiles } from "./bases.js";
 import { renderReviewMapCanvas, renderShotPipelineCanvas, renderShotReviewCanvases, renderWorkflowCanvas } from "./canvas.js";
-import { renderDashboardFiles } from "./dashboard.js";
+import { defaultNotesIndexContent, renderDashboardFiles } from "./dashboard.js";
 import {
   hashContent,
   manifestEntryForFile,
@@ -29,13 +29,14 @@ import type {
 import { isDirectObsidianUiConfigPath, renderObsidianUiConfigFiles } from "./ui-config.js";
 import { resolveInProjectObsidianView } from "../view-layer.js";
 import { CliUserError } from "../cli-errors.js";
+import { assertNoSymlinkInsideRoot } from "../fs-utils.js";
 import { readDeviations } from "../deviations.js";
 import { effectiveKeyframeMode } from "../constants.js";
 import { readState } from "../libtv/project-binding.js";
 import { readProjectConfig } from "../project-config.js";
 import { assertExistingDirectory } from "../project-root.js";
 import { parseSettingDocument } from "../setting-models.js";
-import { resolveContentMode, sceneIdFromDirectory } from "../content-tree.js";
+import { parseStoryboardDocument, resolveContentMode, sceneIdFromDirectory } from "../content-tree.js";
 import { verifyProject } from "../verify.js";
 
 const legacyUserNotesDirectory = "笔记";
@@ -75,8 +76,23 @@ function resolveSafeVaultPath(outRoot: string, vaultPath: string): string | null
   return isInsidePath(fullPath, outRoot) ? fullPath : null;
 }
 
+function isSameOrInsidePath(child: string, parent: string): boolean {
+  return sameFsPath(child, parent) || isInsidePath(child, parent);
+}
+
+function normalizeTemplateText(text: string): string {
+  return text.replace(/^\uFEFF/u, "").replace(/\r\n/gu, "\n").trim();
+}
+
 async function hasSymlinkAncestor(root: string, targetPath: string): Promise<boolean> {
   const resolvedRoot = path.resolve(root);
+  const rootStat = await fs.lstat(resolvedRoot).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (rootStat && (rootStat.isSymbolicLink() || !rootStat.isDirectory())) {
+    return true;
+  }
   const resolvedTarget = path.resolve(targetPath);
   const relative = path.relative(resolvedRoot, resolvedTarget);
   const segments = relative.split(path.sep).filter((segment) => segment.length > 0 && segment !== ".");
@@ -95,6 +111,69 @@ async function hasSymlinkAncestor(root: string, targetPath: string): Promise<boo
     }
   }
   return false;
+}
+
+async function isVaultTargetPathSafe(
+  outRoot: string,
+  vaultPath: string
+): Promise<{ safe: true; fullPath: string } | { safe: false; reason: string }> {
+  const fullPath = resolveSafeVaultPath(outRoot, vaultPath);
+  if (!fullPath) {
+    return { safe: false, reason: UNSAFE_MANIFEST_VAULT_PATH_REASON };
+  }
+  const outRootStat = await fs.lstat(outRoot).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (outRootStat) {
+    if (outRootStat.isSymbolicLink() || !outRootStat.isDirectory()) {
+      return { safe: false, reason: NON_REGULAR_OR_SYMLINK_MANIFEST_PATH_REASON };
+    }
+    const realOutRoot = await fs.realpath(outRoot).catch(() => null);
+    if (!realOutRoot) {
+      return { safe: false, reason: NON_REGULAR_OR_SYMLINK_MANIFEST_PATH_REASON };
+    }
+    if (await hasSymlinkAncestor(outRoot, fullPath)) {
+      return { safe: false, reason: NON_REGULAR_OR_SYMLINK_MANIFEST_PATH_REASON };
+    }
+    const targetStat = await fs.lstat(fullPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (targetStat && (targetStat.isSymbolicLink() || !targetStat.isFile())) {
+      return { safe: false, reason: NON_REGULAR_OR_SYMLINK_MANIFEST_PATH_REASON };
+    }
+    const relSegments = path.relative(path.resolve(outRoot), path.resolve(fullPath)).split(path.sep).filter(Boolean);
+    let cursor = path.resolve(outRoot);
+    let deepestExisting = cursor;
+    for (const segment of relSegments) {
+      cursor = path.join(cursor, segment);
+      const stat = await fs.lstat(cursor).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (!stat) {
+        break;
+      }
+      if (stat.isSymbolicLink()) {
+        return { safe: false, reason: NON_REGULAR_OR_SYMLINK_MANIFEST_PATH_REASON };
+      }
+      deepestExisting = cursor;
+    }
+    const realDeepest = await fs.realpath(deepestExisting).catch(() => null);
+    if (!realDeepest || !isSameOrInsidePath(realDeepest, realOutRoot)) {
+      return { safe: false, reason: NON_REGULAR_OR_SYMLINK_MANIFEST_PATH_REASON };
+    }
+  }
+  return { safe: true, fullPath };
+}
+
+async function assertSafeVaultWriteTarget(outRoot: string, vaultPath: string): Promise<string> {
+  const check = await isVaultTargetPathSafe(outRoot, vaultPath);
+  if (!check.safe) {
+    throw new CliUserError(`Refusing to write unsafe or symlinked Obsidian vault path (${vaultPath}): ${check.reason}`);
+  }
+  return check.fullPath;
 }
 
 async function renameWithWindowsRetry(tempPath: string, targetPath: string): Promise<void> {
@@ -116,9 +195,30 @@ async function renameWithWindowsRetry(tempPath: string, targetPath: string): Pro
   }
 }
 
-async function writeFileAtomic(targetPath: string, content: string): Promise<void> {
+async function writeFileAtomic(targetPath: string, content: string, outRoot?: string): Promise<void> {
   const dir = path.dirname(targetPath);
   await fs.ensureDir(dir);
+  if (outRoot) {
+    const outRootStat = await fs.lstat(outRoot).catch(() => null);
+    if (!outRootStat || outRootStat.isSymbolicLink() || !outRootStat.isDirectory()) {
+      throw new CliUserError(`Obsidian export output must be a non-symlink directory: ${outRoot}`);
+    }
+    if (await hasSymlinkAncestor(outRoot, targetPath)) {
+      throw new CliUserError(`Refusing to write through symlink inside Obsidian vault: ${targetPath}`);
+    }
+    const realOutRoot = await fs.realpath(outRoot);
+    const realDir = await fs.realpath(dir);
+    if (!isSameOrInsidePath(realDir, realOutRoot)) {
+      throw new CliUserError(`Refusing to write outside Obsidian vault: ${targetPath}`);
+    }
+  }
+  const existingTarget = await fs.lstat(targetPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (existingTarget && (existingTarget.isSymbolicLink() || !existingTarget.isFile())) {
+    throw new CliUserError(`Refusing to overwrite symlink or non-regular file: ${targetPath}`);
+  }
   const tempPath = path.join(dir, `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.${crypto.randomUUID()}.tmp`);
   try {
     await fs.writeFile(tempPath, content, "utf8");
@@ -161,23 +261,44 @@ async function assertSafeOutput(projectRoot: string, outRoot: string, inProjectV
       throw new CliUserError("Obsidian export output inside a project must use --in-project-view for _views/obsidian.");
     }
   }
-  if (await fs.pathExists(resolvedOut)) {
-    const stat = await fs.stat(resolvedOut);
-    if (!stat.isDirectory()) {
+  const outStat = await fs.lstat(resolvedOut).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (outStat) {
+    if (outStat.isSymbolicLink()) {
+      throw new CliUserError(`Obsidian export output must be a non-symlink directory: ${resolvedOut}`);
+    }
+    if (!outStat.isDirectory()) {
       throw new CliUserError(`Obsidian export output must be a directory: ${resolvedOut}`);
     }
   }
 }
 
 async function assertSafeForceOutput(outRoot: string): Promise<void> {
-  if (!(await fs.pathExists(outRoot))) {
+  const outStat = await fs.lstat(outRoot).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!outStat) {
     return;
   }
-  if (await fs.pathExists(path.join(outRoot, ".git"))) {
+  if (outStat.isSymbolicLink() || !outStat.isDirectory()) {
+    throw new CliUserError(`Refusing to force-remove a symlink or non-directory Obsidian output: ${outRoot}`);
+  }
+  const gitStat = await fs.lstat(path.join(outRoot, ".git")).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (gitStat) {
     throw new CliUserError("Refusing to force-remove an Obsidian output directory containing .git");
   }
   const entries = await fs.readdir(outRoot);
-  const hasManifest = await fs.pathExists(vaultFsPath(outRoot, projectionManifestPath));
+  const manifestStat = await fs.lstat(vaultFsPath(outRoot, projectionManifestPath)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  const hasManifest = Boolean(manifestStat && !manifestStat.isSymbolicLink() && manifestStat.isFile());
   if (entries.length > 0 && !hasManifest) {
     throw new CliUserError(`Refusing to force-remove a non-empty Obsidian output directory without ${projectionManifestPath}`);
   }
@@ -265,6 +386,10 @@ async function currentFileHash(fullPath: string): Promise<string | null> {
 }
 
 async function isKnownGeneratedFileWithoutManifest(fullPath: string): Promise<boolean> {
+  const stat = await fs.lstat(fullPath).catch(() => null);
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+    return false;
+  }
   if (/\.(base|canvas)$/.test(fullPath)) {
     return true;
   }
@@ -298,8 +423,23 @@ interface UserNoteBackup {
   content: string;
 }
 
-async function listMarkdownFiles(root: string, current = root): Promise<string[]> {
-  if (!(await fs.pathExists(current))) {
+async function listMarkdownFiles(root: string, current = root, realRoot?: string): Promise<string[]> {
+  const resolvedRoot = realRoot ?? (await (async () => {
+    const rootStat = await fs.lstat(root).catch(() => null);
+    if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+      return null;
+    }
+    return fs.realpath(root).catch(() => null);
+  })());
+  if (!resolvedRoot) {
+    return [];
+  }
+  const currentStat = await fs.lstat(current).catch(() => null);
+  if (!currentStat || currentStat.isSymbolicLink() || !currentStat.isDirectory()) {
+    return [];
+  }
+  const realCurrent = await fs.realpath(current).catch(() => null);
+  if (!realCurrent || !isSameOrInsidePath(realCurrent, resolvedRoot)) {
     return [];
   }
   const entries = await fs.readdir(current, { withFileTypes: true });
@@ -309,9 +449,17 @@ async function listMarkdownFiles(root: string, current = root): Promise<string[]
       continue;
     }
     const fullPath = path.join(current, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...await listMarkdownFiles(root, fullPath));
-    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
+    const entryStat = await fs.lstat(fullPath).catch(() => null);
+    if (!entryStat || entryStat.isSymbolicLink()) {
+      continue;
+    }
+    if (entryStat.isDirectory()) {
+      files.push(...await listMarkdownFiles(root, fullPath, resolvedRoot));
+    } else if (entryStat.isFile() && entry.name.toLowerCase().endsWith(".md")) {
+      const realFile = await fs.realpath(fullPath).catch(() => null);
+      if (!realFile || !isInsidePath(realFile, resolvedRoot)) {
+        continue;
+      }
       files.push(path.relative(root, fullPath).replace(/\\/g, "/"));
     }
   }
@@ -319,17 +467,46 @@ async function listMarkdownFiles(root: string, current = root): Promise<string[]
 }
 
 async function collectUserNoteBackups(outRoot: string, previousManifest: ObsidianProjectionManifest | null): Promise<UserNoteBackup[]> {
+  const outRootStat = await fs.lstat(outRoot).catch(() => null);
+  if (!outRootStat || outRootStat.isSymbolicLink() || !outRootStat.isDirectory()) {
+    return [];
+  }
+  const realOutRoot = await fs.realpath(outRoot).catch(() => null);
+  if (!realOutRoot) {
+    return [];
+  }
   const tracked = new Set((previousManifest?.files ?? []).map((entry) => entry.vaultPath));
+  const normalizedDefaultNotesIndex = normalizeTemplateText(defaultNotesIndexContent);
   const backups: UserNoteBackup[] = [];
   for (const directory of [userNotesDirectory, legacyUserNotesDirectory]) {
-    for (const relativePath of await listMarkdownFiles(vaultFsPath(outRoot, directory))) {
+    const dirFullPath = vaultFsPath(outRoot, directory);
+    const dirStat = await fs.lstat(dirFullPath).catch(() => null);
+    if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      continue;
+    }
+    const realDir = await fs.realpath(dirFullPath).catch(() => null);
+    if (!realDir || !isInsidePath(realDir, realOutRoot)) {
+      continue;
+    }
+    for (const relativePath of await listMarkdownFiles(dirFullPath, dirFullPath, realDir)) {
       const sourcePath = `${directory}/${relativePath}`;
       if (tracked.has(sourcePath)) {
         continue;
       }
-      const fullPath = vaultFsPath(outRoot, sourcePath);
-      const content = await fs.readFile(fullPath, "utf8");
-      if (relativePath === "说明.md" && content.includes("这个文件夹用于存放审阅意见")) {
+      const check = await isVaultTargetPathSafe(outRoot, sourcePath);
+      if (!check.safe) {
+        continue;
+      }
+      const fileStat = await fs.lstat(check.fullPath).catch(() => null);
+      if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) {
+        continue;
+      }
+      const realFile = await fs.realpath(check.fullPath).catch(() => null);
+      if (!realFile || !isInsidePath(realFile, realDir)) {
+        continue;
+      }
+      const content = await fs.readFile(check.fullPath, "utf8");
+      if (relativePath === "说明.md" && normalizeTemplateText(content) === normalizedDefaultNotesIndex) {
         continue;
       }
       const destinationPath = directory === legacyUserNotesDirectory
@@ -347,31 +524,49 @@ async function restoreUserNoteBackups(
   dryRun: boolean,
   operations: ObsidianExportOperation[]
 ): Promise<void> {
+  if (backups.length === 0) {
+    return;
+  }
   const restoredDestinations = new Set<string>();
   for (const backup of backups) {
-    const sourceFullPath = vaultFsPath(outRoot, backup.sourcePath);
-    const destinationFullPath = vaultFsPath(outRoot, backup.destinationPath);
+    const sourceCheck = await isVaultTargetPathSafe(outRoot, backup.sourcePath);
+    const destinationCheck = await isVaultTargetPathSafe(outRoot, backup.destinationPath);
+    if (!sourceCheck.safe || !destinationCheck.safe) {
+      operations.push({
+        status: "skipped-user-modified",
+        vaultPath: backup.sourcePath,
+        reason: NON_REGULAR_OR_SYMLINK_MANIFEST_PATH_REASON
+      });
+      continue;
+    }
+    const sourceFullPath = sourceCheck.fullPath;
+    const destinationFullPath = destinationCheck.fullPath;
     const destinationWasRestored = restoredDestinations.has(backup.destinationPath);
-    if (backup.sourcePath !== backup.destinationPath && (destinationWasRestored || await fs.pathExists(destinationFullPath))) {
+    const destinationStat = await fs.lstat(destinationFullPath).catch(() => null);
+    if (backup.sourcePath !== backup.destinationPath && (destinationWasRestored || destinationStat !== null)) {
       operations.push({
         status: "skipped-user-modified",
         vaultPath: backup.sourcePath,
         reason: `user note migration target already exists: ${backup.destinationPath}`
       });
       if (!dryRun) {
-        await fs.ensureDir(path.dirname(sourceFullPath));
-        await fs.writeFile(sourceFullPath, backup.content, "utf8");
+        await writeFileAtomic(sourceFullPath, backup.content, outRoot);
       }
       continue;
     }
     if (dryRun) {
       continue;
     }
-    await fs.ensureDir(path.dirname(destinationFullPath));
-    await fs.writeFile(destinationFullPath, backup.content, "utf8");
+    await writeFileAtomic(destinationFullPath, backup.content, outRoot);
     restoredDestinations.add(backup.destinationPath);
-    if (backup.sourcePath !== backup.destinationPath && await fs.pathExists(sourceFullPath)) {
-      await fs.remove(sourceFullPath);
+    if (backup.sourcePath !== backup.destinationPath) {
+      const latestSourceCheck = await isVaultTargetPathSafe(outRoot, backup.sourcePath);
+      if (latestSourceCheck.safe) {
+        const sourceStat = await fs.lstat(latestSourceCheck.fullPath).catch(() => null);
+        if (sourceStat && !sourceStat.isSymbolicLink() && sourceStat.isFile()) {
+          await fs.unlink(latestSourceCheck.fullPath);
+        }
+      }
     }
   }
 }
@@ -427,7 +622,17 @@ async function planGeneratedFiles(
   const nextPaths = new Set(files.map((file) => file.vaultPath));
 
   for (const file of files) {
-    const fullPath = vaultFsPath(outRoot, file.vaultPath);
+    const targetCheck = await isVaultTargetPathSafe(outRoot, file.vaultPath);
+    if (!targetCheck.safe) {
+      operations.push({
+        status: "skipped-user-modified",
+        vaultPath: file.vaultPath,
+        sourcePath: file.sourcePath,
+        reason: targetCheck.reason
+      });
+      continue;
+    }
+    const fullPath = targetCheck.fullPath;
     const nextHash = hashContent(file.content);
     const currentHash = await currentFileHash(fullPath);
     const previousEntry = previousEntries.get(file.vaultPath);
@@ -538,13 +743,31 @@ async function planGeneratedFiles(
  * 否则 Obsidian 显示不出图片。源文件缺失时跳过复制：页面那边已经写成
  * 「文件缺失：<原相对路径>」，导出不因此失败。
  */
-async function copyMediaReviewAssets(outRoot: string, assets: MediaReviewAsset[]): Promise<void> {
+async function assertSafeMediaSource(projectRoot: string, asset: MediaReviewAsset): Promise<void> {
+  if (!asset.exists) {
+    return;
+  }
+  if (sameFsPath(asset.sourcePath, projectRoot)) {
+    throw new CliUserError(`Refusing media asset pointing to project root: ${asset.relativePath}`);
+  }
+  await assertNoSymlinkInsideRoot(projectRoot, asset.sourcePath, "素材源文件");
+  const srcStat = await fs.lstat(asset.sourcePath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!srcStat || srcStat.isSymbolicLink() || !srcStat.isFile()) {
+    throw new CliUserError(`Refusing to copy symlink or non-regular media source: ${asset.relativePath}`);
+  }
+}
+
+async function copyMediaReviewAssets(projectRoot: string, outRoot: string, assets: MediaReviewAsset[]): Promise<void> {
   const mediaReviewRoot = vaultFsPath(outRoot, mediaReviewDirectory);
   const assetsRoot = vaultFsPath(outRoot, mediaReviewAssetsVaultDirectory);
   for (const asset of assets) {
     if (!asset.exists) {
       continue;
     }
+    await assertSafeMediaSource(projectRoot, asset);
     if (!isSafeVaultRelativePath(asset.vaultPath)) {
       throw new CliUserError(`Refusing unsafe media asset vaultPath: ${asset.vaultPath}`);
     }
@@ -552,8 +775,14 @@ async function copyMediaReviewAssets(outRoot: string, assets: MediaReviewAsset[]
     if (!isInsidePath(destinationPath, assetsRoot)) {
       throw new CliUserError(`Refusing media asset outside ${mediaReviewAssetsVaultDirectory}: ${asset.vaultPath}`);
     }
-    const rootExists = await fs.pathExists(outRoot);
-    const realOutRoot = rootExists ? await fs.realpath(outRoot) : path.resolve(outRoot);
+    const outRootStat = await fs.lstat(outRoot).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (outRootStat && (outRootStat.isSymbolicLink() || !outRootStat.isDirectory())) {
+      throw new CliUserError(`Refusing to copy media assets into symlink or non-directory vault root: ${outRoot}`);
+    }
+    const realOutRoot = outRootStat ? await fs.realpath(outRoot) : path.resolve(outRoot);
     const mediaReviewStat = await fs.lstat(mediaReviewRoot).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return null;
       throw error;
@@ -602,7 +831,7 @@ async function copyMediaReviewAssets(outRoot: string, assets: MediaReviewAsset[]
       }
     }
     await fs.ensureDir(path.dirname(destinationPath));
-    await fs.copy(asset.sourcePath, destinationPath);
+    await fs.copy(asset.sourcePath, destinationPath, { dereference: false });
   }
 }
 
@@ -611,12 +840,35 @@ async function copyMediaReviewAssets(outRoot: string, assets: MediaReviewAsset[]
  *
  * 复制只增不删，素材记录里删掉某个候选后 vault 会留下孤儿副本。清理范围严格限定在
  * 05_素材审阅/_素材 这一棵子树内：先递归列出该目录下的所有文件，凡是 vault 路径
- * （POSIX 形式）不在本次计划清单里的就删除，删完把空目录一并收掉。目录不存在时直接
- * 返回。05_素材审阅 下的页面 md 与 04_个人笔记 等其它目录不在遍历起点之内，不会被碰到。
+ * （POSIX 形式）不在本次计划清单里的就删除，删完把空目录一并收掉。目录不存在或路径
+ * 包含符号链接/越界时直接返回，不做任何删除。05_素材审阅 下的页面 md 与 04_个人笔记
+ * 等其它目录不在遍历起点之内，不会被碰到。
  */
 export async function removeOrphanedMediaAssets(outRoot: string, plannedAssets: MediaReviewAsset[]): Promise<void> {
+  const outRootStat = await fs.lstat(outRoot).catch(() => null);
+  if (!outRootStat || outRootStat.isSymbolicLink() || !outRootStat.isDirectory()) {
+    return;
+  }
+  const realOutRoot = await fs.realpath(outRoot).catch(() => null);
+  if (!realOutRoot) {
+    return;
+  }
+  const mediaReviewRoot = vaultFsPath(outRoot, mediaReviewDirectory);
+  const mediaReviewStat = await fs.lstat(mediaReviewRoot).catch(() => null);
+  if (!mediaReviewStat || mediaReviewStat.isSymbolicLink() || !mediaReviewStat.isDirectory()) {
+    return;
+  }
+  const realMediaReviewRoot = await fs.realpath(mediaReviewRoot).catch(() => null);
+  if (!realMediaReviewRoot || !isInsidePath(realMediaReviewRoot, realOutRoot)) {
+    return;
+  }
   const assetsRoot = vaultFsPath(outRoot, mediaReviewAssetsVaultDirectory);
-  if (!(await fs.pathExists(assetsRoot))) {
+  const assetsRootStat = await fs.lstat(assetsRoot).catch(() => null);
+  if (!assetsRootStat || assetsRootStat.isSymbolicLink() || !assetsRootStat.isDirectory()) {
+    return;
+  }
+  const realAssetsRoot = await fs.realpath(assetsRoot).catch(() => null);
+  if (!realAssetsRoot || !isInsidePath(realAssetsRoot, realOutRoot)) {
     return;
   }
   const normalizeKey = (targetPath: string): string => {
@@ -627,40 +879,65 @@ export async function removeOrphanedMediaAssets(outRoot: string, plannedAssets: 
   const removedDirectories: string[] = [];
 
   const walk = async (current: string): Promise<void> => {
+    const currentStat = await fs.lstat(current).catch(() => null);
+    if (!currentStat || currentStat.isSymbolicLink() || !currentStat.isDirectory()) {
+      return;
+    }
+    const realCurrent = await fs.realpath(current).catch(() => null);
+    if (!realCurrent || !isSameOrInsidePath(realCurrent, realAssetsRoot)) {
+      return;
+    }
     const entries = await fs.readdir(current, { withFileTypes: true });
     for (const entry of entries) {
       const fullPath = path.join(current, entry.name);
-      if (entry.isDirectory()) {
+      const entryStat = await fs.lstat(fullPath).catch(() => null);
+      if (!entryStat || entryStat.isSymbolicLink()) {
+        continue;
+      }
+      if (entryStat.isDirectory()) {
+        const realDir = await fs.realpath(fullPath).catch(() => null);
+        if (!realDir || !isInsidePath(realDir, realAssetsRoot)) {
+          continue;
+        }
         await walk(fullPath);
         removedDirectories.push(fullPath);
         continue;
       }
-      if (!entry.isFile()) {
+      if (!entryStat.isFile()) {
         continue;
       }
-      // 安全边界：只删 _素材 子树内的文件，且只删这次没有计划到的。
+      // 安全边界：只删 _素材 子树内的非符号链接普通文件，且只删这次没有计划到的。
       if (!isInsidePath(fullPath, assetsRoot)) {
+        continue;
+      }
+      const realParent = await fs.realpath(path.dirname(fullPath)).catch(() => null);
+      if (!realParent || !isSameOrInsidePath(realParent, realAssetsRoot)) {
         continue;
       }
       if (plannedFullPaths.has(normalizeKey(fullPath))) {
         continue;
       }
-      await fs.remove(fullPath);
+      await fs.unlink(fullPath);
     }
   };
 
   await walk(assetsRoot);
   // 由深到浅收掉空目录（walk 是后序收集，_素材 本身排在最后）；非空目录保留。
   for (const directory of [...removedDirectories, assetsRoot]) {
-    if (!isInsidePath(directory, assetsRoot) && !sameFsPath(directory, assetsRoot)) {
+    if (!isSameOrInsidePath(directory, assetsRoot)) {
       continue;
     }
-    if (!(await fs.pathExists(directory))) {
+    const dirStat = await fs.lstat(directory).catch(() => null);
+    if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      continue;
+    }
+    const realDir = await fs.realpath(directory).catch(() => null);
+    if (!realDir || !isSameOrInsidePath(realDir, realAssetsRoot)) {
       continue;
     }
     const remaining = await fs.readdir(directory);
     if (remaining.length === 0) {
-      await fs.remove(directory);
+      await fs.rmdir(directory);
     }
   }
 }
@@ -675,9 +952,8 @@ async function writeGeneratedFiles(
     ? new Set(files.map((file) => file.vaultPath))
     : new Set(operations.filter((operation) => operation.status === "created" || operation.status === "updated").map((operation) => operation.vaultPath));
   for (const file of files.filter((generatedFile) => writablePaths.has(generatedFile.vaultPath))) {
-    const fullPath = path.join(outRoot, ...file.vaultPath.split("/"));
-    await fs.ensureDir(path.dirname(fullPath));
-    await fs.writeFile(fullPath, file.content, "utf8");
+    const fullPath = await assertSafeVaultWriteTarget(outRoot, file.vaultPath);
+    await writeFileAtomic(fullPath, file.content, outRoot);
   }
 }
 
@@ -825,6 +1101,28 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
     const mediaReviewFiles =
       mediaDisplay.records.length > 0 ? await renderMediaReviewFiles(projectRoot, mediaDisplay) : [];
     const mediaReviewAssets = [...mediaDisplay.assets.values()];
+    if (!options.dryRun) {
+      for (const asset of mediaReviewAssets) {
+        await assertSafeMediaSource(projectRoot, asset);
+      }
+    }
+    const promptedKeyframeIdsBySourcePath = new Map<string, Set<string>>();
+    if (isContentTreeMode && keyframeMode === "skip") {
+      for (const sourceFile of sourceFiles) {
+        if (!sourceFile.keyframeIds || sourceFile.keyframeIds.length === 0) {
+          continue;
+        }
+        const raw = originalContents.get(sourceFile.sourcePath) ?? "";
+        const parsed = parseStoryboardDocument(sourceFile.sourcePath, raw);
+        const prompted = new Set<string>();
+        for (const kf of parsed.keyframes) {
+          if (Boolean(kf.prompt?.trim()) || Boolean(kf.copyablePrompt?.trim())) {
+            prompted.add(kf.id);
+          }
+        }
+        promptedKeyframeIdsBySourcePath.set(sourceFile.sourcePath, prompted);
+      }
+    }
     const files = [
       ...workflowFiles,
       ...renderDashboardFiles(
@@ -837,7 +1135,8 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
         mediaDisplay,
         keyframeMode,
         isContentTreeMode,
-        projectConfig?.ide ?? "codex"
+        projectConfig?.ide ?? "codex",
+        promptedKeyframeIdsBySourcePath
       ),
       ...mediaReviewFiles,
       ...renderBaseFiles(),
@@ -861,7 +1160,7 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
         }
         await fs.ensureDir(outRoot);
         await writeGeneratedFiles(outRoot, files, operations, Boolean(options.force));
-        await copyMediaReviewAssets(outRoot, mediaReviewAssets);
+        await copyMediaReviewAssets(projectRoot, outRoot, mediaReviewAssets);
         // 素材记录被删掉或候选被移除后，vault 里对应的旧副本要跟着清理（dryRun 分支不会走到这里）。
         await removeOrphanedMediaAssets(outRoot, mediaReviewAssets);
         if (!options.force) {
@@ -869,7 +1168,8 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
         }
         await restoreUserNoteBackups(outRoot, userNoteBackups, false, operations);
         backupsRestored = true;
-        await writeFileAtomic(vaultFsPath(outRoot, projectionManifestPath), renderProjectionManifest(manifest));
+        const manifestFullPath = await assertSafeVaultWriteTarget(outRoot, projectionManifestPath);
+        await writeFileAtomic(manifestFullPath, renderProjectionManifest(manifest), outRoot);
       } finally {
         if (forceWiped && !backupsRestored) {
           try {

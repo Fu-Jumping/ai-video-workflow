@@ -199,6 +199,13 @@ function sectionAfterHeading(content: string, headingText: string): string {
   return body.join("\n");
 }
 
+const TRAILING_AVOID_SECTION_PATTERN =
+  /(?:^|\n)[ \t]*(?:[-*]\s*)?避免[：:][^\n]*(?:\n[ \t]*(?:[-*]\s*)?避免[：:][^\n]*)*\s*$/u;
+
+function stripAvoidSuffix(text: string): string {
+  return text.replace(/\r\n/gu, "\n").replace(TRAILING_AVOID_SECTION_PATTERN, "").trim();
+}
+
 function extractFencedOrPlainSection(content: string, headingText: string): string {
   const section = sectionAfterHeading(content, headingText);
   if (!section.trim()) {
@@ -206,7 +213,7 @@ function extractFencedOrPlainSection(content: string, headingText: string): stri
   }
   const fenced = section.match(FENCED_BLOCK_PATTERN);
   const body = fenced ? (fenced[1] ?? "") : section;
-  return body.replace(/避免[：:][\s\S]*$/u, "").trim();
+  return stripAvoidSuffix(body);
 }
 
 async function listStepMarkdownRelPaths(projectRoot: string, stepDir: string): Promise<string[]> {
@@ -624,10 +631,13 @@ export async function lintProjectPrompts({
             if (deletedSet.has(keyframe.id)) continue;
             if (keyframeMode === "skip" && !keyframe.prompt && !keyframe.copyablePrompt) continue;
             const override = kfOverrides.get(keyframe.id);
-            const chineseBody = stripEntityRefSyntax(unwrapFencedBlock(keyframe.prompt));
-            const copyableBody = isManualPromptOverrideActive(override)
-              ? override!.manualPrompt!.trim()
-              : stripEntityRefSyntax(unwrapFencedBlock(keyframe.copyablePrompt ?? keyframe.prompt));
+            const overrideActive = isManualPromptOverrideActive(override);
+            const chineseBody = overrideActive
+              ? ""
+              : stripAvoidSuffix(stripEntityRefSyntax(unwrapFencedBlock(keyframe.prompt)));
+            const copyableBody = overrideActive
+              ? stripAvoidSuffix(override!.manualPrompt!.trim())
+              : stripAvoidSuffix(stripEntityRefSyntax(unwrapFencedBlock(keyframe.copyablePrompt ?? keyframe.prompt)));
             const combined = [chineseBody, copyableBody].filter((item) => item.length > 0).join("\n");
             if (!combined || STEP4_PLACEHOLDER_PATTERN.test(combined)) {
               continue;

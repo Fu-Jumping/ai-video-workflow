@@ -7461,8 +7461,8 @@ export const LIBTV_VIDEO_MODELS: readonly VideoCatalogModel[] = [
         "resolution",
         "duration"
       ],
-      "image2video": [
-        "ratio",
+      "frames2video": [
+        "ratio_auto",
         "resolution",
         "duration"
       ]
@@ -8181,6 +8181,12 @@ export const LIBTV_VIDEO_MODELS: readonly VideoCatalogModel[] = [
         "quality_4k",
         "enableSound",
         "smartStoryboard"
+      ],
+      "audio2video": [
+        "ratio",
+        "enableSound",
+        "duration",
+        "quality_4k"
       ]
     },
     "advancedSettings": [],
@@ -8402,6 +8408,12 @@ export const LIBTV_VIDEO_MODELS: readonly VideoCatalogModel[] = [
         "duration",
         "enableSound",
         "smartStoryboard"
+      ],
+      "audio2video": [
+        "ratio_auto",
+        "resolution",
+        "duration",
+        "enableSound"
       ]
     },
     "advancedSettings": [],
@@ -8566,6 +8578,12 @@ export const LIBTV_VIDEO_MODELS: readonly VideoCatalogModel[] = [
         "duration",
         "enableSound",
         "smartStoryboard"
+      ],
+      "audio2video": [
+        "ratio_auto",
+        "quality",
+        "duration",
+        "enableSound"
       ]
     },
     "advancedSettings": [],
@@ -8748,6 +8766,12 @@ export const LIBTV_VIDEO_MODELS: readonly VideoCatalogModel[] = [
         "ratio",
         "resolution",
         "duration"
+      ],
+      "audio2video": [
+        "ratio",
+        "resolution",
+        "duration",
+        "enableSound"
       ]
     },
     "advancedSettings": [],
@@ -8957,6 +8981,12 @@ export const LIBTV_VIDEO_MODELS: readonly VideoCatalogModel[] = [
         "ratio",
         "resolution",
         "duration"
+      ],
+      "audio2video": [
+        "ratio",
+        "resolution",
+        "duration",
+        "quality"
       ]
     },
     "advancedSettings": [],
@@ -11229,6 +11259,12 @@ export const LIBTV_VIDEO_MODELS: readonly VideoCatalogModel[] = [
       ],
       "singleImage2video": [
         "ratio_auto",
+        "resolution",
+        "duration",
+        "enableSound"
+      ],
+      "audio2video": [
+        "ratio",
         "resolution",
         "duration",
         "enableSound"

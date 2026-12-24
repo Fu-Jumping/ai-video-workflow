@@ -32,7 +32,8 @@ async function retryTransientFsError<T>(operation: () => Promise<T>): Promise<T>
 }
 
 export function libTvConfigDir(): string {
-  return process.env.LIBTV_CONFIG_DIR ?? path.join(os.homedir(), ".libtv");
+  const configured = process.env.LIBTV_CONFIG_DIR?.trim();
+  return configured ? configured : path.join(os.homedir(), ".libtv");
 }
 
 export function libTvCredentialsPath(): string {
@@ -99,8 +100,12 @@ export async function readLibTvCredentials(): Promise<LibTvCredentials | null> {
   return existing as unknown as LibTvCredentials;
 }
 
-export async function writeLibTvCredentials(token: string, extra: Partial<LibTvCredentials> = {}): Promise<string> {
-  const existing = await readLibTvCredentials();
+export async function writeLibTvCredentials(
+  token: string,
+  extra: Partial<LibTvCredentials> = {},
+  options: { mergeExisting?: boolean } = {}
+): Promise<string> {
+  const existing = options.mergeExisting === true ? await readLibTvCredentials() : null;
   const creds: LibTvCredentials = {
     ...(existing ?? { usertoken: "", useruuid: "", webid: "" }),
     ...extra,

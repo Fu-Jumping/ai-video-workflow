@@ -325,7 +325,85 @@ async function tryRecoverStaleLock(
         !recStat.isSymbolicLink() &&
         Date.now() - recStat.mtimeMs > DEFAULT_PROJECT_LOCK_RECOVER_STALE_MS
       ) {
-        await unlinkWithTransientRetry(recoverLockPath).catch(() => undefined);
+        const parseRecoverMeta = (raw: string | null) => {
+          if (raw === null) return null;
+          try {
+            return JSON.parse(raw) as { pid?: unknown; host?: unknown; token?: unknown; createdAt?: unknown };
+          } catch {
+            return null;
+          }
+        };
+        const isRecoverMetaActive = (
+          meta: { pid?: unknown; host?: unknown; token?: unknown; createdAt?: unknown } | null
+        ): boolean => {
+          const createdMs = typeof meta?.createdAt === "string" ? Date.parse(meta.createdAt) : Number.NaN;
+          if (Number.isFinite(createdMs) && Date.now() - createdMs <= DEFAULT_PROJECT_LOCK_RECOVER_STALE_MS) {
+            return true;
+          }
+          return (
+            meta !== null &&
+            typeof meta.pid === "number" &&
+            meta.pid > 0 &&
+            typeof meta.host === "string" &&
+            meta.host === os.hostname() &&
+            isPidAlive(meta.pid)
+          );
+        };
+        const recParsed = parseRecoverMeta(await readFileUtf8WithTransientRetry(recoverLockPath).catch(() => null));
+        if (isRecoverMetaActive(recParsed)) {
+          return false;
+        }
+        // 先改名到唯一墓碑再二次核验 mtime / createdAt / token / 存活状态；
+        // 若恢复失败（并发 EEXIST 或文件系统不支持硬链接），绝不静默丢弃仍有效的墓碑。
+        const recoverTombstone = `${recoverLockPath}.stale.${process.pid}.${randomUUID()}`;
+        try {
+          await fsp.rename(recoverLockPath, recoverTombstone);
+        } catch {
+          return false;
+        }
+        const tombStat = await fsp.lstat(recoverTombstone).catch(() => null);
+        const tombParsed = parseRecoverMeta(await readFileUtf8WithTransientRetry(recoverTombstone).catch(() => null));
+        const tombTokenChanged =
+          typeof recParsed?.token === "string" &&
+          recParsed.token.length > 0 &&
+          tombParsed?.token !== recParsed.token;
+        const tombFresh =
+          tombTokenChanged ||
+          isRecoverMetaActive(tombParsed) ||
+          (tombStat !== null &&
+            tombStat.isFile() &&
+            !tombStat.isSymbolicLink() &&
+            Date.now() - tombStat.mtimeMs <= DEFAULT_PROJECT_LOCK_RECOVER_STALE_MS);
+        if (tombFresh) {
+          try {
+            await fsp.link(recoverTombstone, recoverLockPath);
+          } catch (linkError: unknown) {
+            const linkCode = (linkError as NodeJS.ErrnoException | undefined)?.code;
+            if (
+              linkCode === "ENOTSUP" ||
+              linkCode === "EPERM" ||
+              linkCode === "EXDEV" ||
+              linkCode === "ENOSYS" ||
+              linkCode === "EMLINK"
+            ) {
+              const occupied = await fsp.lstat(recoverLockPath).catch((err: unknown) => {
+                if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+                return "error" as const;
+              });
+              if (occupied === null) {
+                try {
+                  await fsp.rename(recoverTombstone, recoverLockPath);
+                } catch {
+                  // 放回失败则保留墓碑，避免抹除有效持有者的锁记录
+                }
+              }
+            }
+            return false;
+          }
+          await unlinkWithTransientRetry(recoverTombstone).catch(() => undefined);
+          return false;
+        }
+        await unlinkWithTransientRetry(recoverTombstone).catch(() => undefined);
       }
       return false;
     }

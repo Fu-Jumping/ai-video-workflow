@@ -59,6 +59,7 @@ import {
   shotGroupDirectoryName
 } from "./content-tree.js";
 import { applyAcceptedDeviations, readDeviations } from "./deviations.js";
+import { assertNoSymlinkInsideRoot } from "./fs-utils.js";
 import { listMediaRecords, verifyMediaRecords } from "./media-records.js";
 import { stripInlineCodeSpans } from "./obsidian/markdown.js";
 import {
@@ -177,14 +178,17 @@ const ignoredGeneratedViewRootDirs = ["_views", ".obsidian", ".cranefilm", ".age
 // 显式注为 Set<string>：字面量元组展开会让 Set 推断成字面量联合，has(任意文件名) 过不了类型检查。
 const ignoredRootMarkdownDirs: Set<string> = new Set([...cherryHostSurfaceDirs, ...ignoredGeneratedViewRootDirs]);
 const ignoredRootMarkdownFiles: Set<string> = new Set(cherryHostSurfaceFiles);
-// 盘符分支带负向后行：https:// 里的 s:/ 不再误判为绝对路径（K1）；markdown 根链接分支不受断言影响。
-const absoluteLinkPattern = /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|\]\(\/(?!\/))/;
+// 盘符分支带负向后行：https:// 里的 s:/ 不再误判为绝对路径（K1）；file:/ 和 vscode:/ 忽略大小写且允许尖括号根路径链接。
+const absoluteLinkPattern = /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|(?<![A-Za-z0-9+.-])(?:file|vscode):\/|\]\(\s*<?\/(?!\/))/i;
 const runtimeTruthConflictPattern =
   /(runtime mirror|运行镜像).{0,40}(source of truth|事实源|project truth)|(source of truth|事实源|project truth).{0,40}(runtime mirror|运行镜像)/i;
 const runtimeTruthNegationPattern = /(not|不是|并非|only|只).{0,80}(source of truth|事实源|project truth)/i;
 const researchSourceIdPattern = /^SRC-\d{4}$/;
 const sensitiveAuthPattern = /(cookie|cookies|token|access[_-]?token|refresh[_-]?token|authorization|bearer|sessionid|手机号|私信)\s*[:=]/i;
-const ignoredResearchArchiveDirs = ["/raw/", "/media/", "/full-comments/", "/browser-profile/", "/cookies/", "/_inbox/"];
+const ignoredResearchArchivePatterns = [
+  /^00_前期研究\/_资料库\/[^/]+\/(?:raw|media|full-comments|browser-profile|cookies)\//u,
+  /^00_前期研究\/_inbox\//u
+];
 
 const ideSharedRuntimeEntryPaths: Record<Ide, string[]> = {
   codex: [".codex/agent-rules.md", ".codex/repo-context.md"],
@@ -326,8 +330,172 @@ async function verifyRelativeMarkdownLinks(projectRoot: string, issues: Verifica
   }
 }
 
-const relativeMarkdownLinkPattern =
-  /(?<!!)\[[^\]\r\n]+\]\((<[^>\r\n]+>(?:\s+(?:"[^"\r\n]*"|'[^'\r\n]*'))?|[^)\r\n]+)\)/gu;
+const relativeMarkdownLinkStartPattern = /(?<!!)\[[^\]\r\n]+\]\(/gu;
+
+function findStrictMarkdownLinkCloseParenLocal(segment: string, openParenIndex: number): number {
+  let i = openParenIndex + 1;
+  const len = segment.length;
+  while (i < len && (segment[i] === " " || segment[i] === "\t")) {
+    i += 1;
+  }
+  if (i >= len || segment[i] === "\r" || segment[i] === "\n") {
+    return -1;
+  }
+
+  let hasDestination = false;
+  if (segment[i] === "<") {
+    i += 1;
+    const destStart = i;
+    while (i < len) {
+      const ch = segment[i]!;
+      if (ch === "\r" || ch === "\n" || ch === "<") {
+        return -1;
+      }
+      if (ch === "\\" && i + 1 < len) {
+        i += 2;
+        continue;
+      }
+      if (ch === ">") {
+        hasDestination = i > destStart;
+        i += 1;
+        break;
+      }
+      i += 1;
+    }
+    if (!hasDestination) {
+      return -1;
+    }
+  } else {
+    let parenDepth = 0;
+    const destStart = i;
+    while (i < len) {
+      const ch = segment[i]!;
+      if (ch === "\r" || ch === "\n") {
+        return -1;
+      }
+      if (ch === "\\" && i + 1 < len) {
+        i += 2;
+        continue;
+      }
+      if (ch === "(") {
+        parenDepth += 1;
+        i += 1;
+        continue;
+      }
+      if (ch === ")") {
+        if (parenDepth === 0) {
+          hasDestination = i > destStart;
+          return hasDestination ? i : -1;
+        }
+        parenDepth -= 1;
+        i += 1;
+        continue;
+      }
+      if ((ch === " " || ch === "\t") && parenDepth === 0) {
+        hasDestination = i > destStart;
+        break;
+      }
+      i += 1;
+    }
+    if (!hasDestination || parenDepth !== 0) {
+      return -1;
+    }
+  }
+
+  const wsStart = i;
+  while (i < len && (segment[i] === " " || segment[i] === "\t")) {
+    i += 1;
+  }
+  if (i < len && segment[i] === ")") {
+    return i;
+  }
+  if (i === wsStart || i >= len) {
+    return -1;
+  }
+
+  const openQuote = segment[i]!;
+  const closeQuote = openQuote === '"' ? '"' : openQuote === "'" ? "'" : openQuote === "(" ? ")" : null;
+  if (!closeQuote) {
+    return -1;
+  }
+  i += 1;
+  let closedTitle = false;
+  while (i < len) {
+    const ch = segment[i]!;
+    if (ch === "\r" || ch === "\n") {
+      return -1;
+    }
+    if (ch === "\\" && i + 1 < len) {
+      i += 2;
+      continue;
+    }
+    if (openQuote === "(" && ch === "(") {
+      return -1;
+    }
+    if (ch === closeQuote) {
+      closedTitle = true;
+      i += 1;
+      break;
+    }
+    i += 1;
+  }
+  if (!closedTitle) {
+    return -1;
+  }
+  while (i < len && (segment[i] === " " || segment[i] === "\t")) {
+    i += 1;
+  }
+  return i < len && segment[i] === ")" ? i : -1;
+}
+
+function findBalancedMarkdownLinkCloseParen(segment: string, openParenIndex: number): number {
+  const strictClose = findStrictMarkdownLinkCloseParenLocal(segment, openParenIndex);
+  if (strictClose !== -1) {
+    return strictClose;
+  }
+  // 兼容未包裹尖括号且含空格的裸路径，同时保持同行括号平衡。
+  let parenDepth = 0;
+  for (let i = openParenIndex + 1; i < segment.length; i += 1) {
+    const ch = segment[i]!;
+    if (ch === "\r" || ch === "\n") {
+      return -1;
+    }
+    if (ch === "\\" && i + 1 < segment.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth += 1;
+      continue;
+    }
+    if (ch === ")") {
+      if (parenDepth === 0) {
+        return i > openParenIndex + 1 ? i : -1;
+      }
+      parenDepth -= 1;
+    }
+  }
+  return -1;
+}
+
+function extractRelativeMarkdownLinkInners(content: string): string[] {
+  const inners: string[] = [];
+  let minNextIndex = 0;
+  for (const match of content.matchAll(relativeMarkdownLinkStartPattern)) {
+    const matchIndex = match.index ?? 0;
+    if (matchIndex < minNextIndex) {
+      continue;
+    }
+    const openParenIndex = matchIndex + match[0].length - 1;
+    const closeParenIndex = findBalancedMarkdownLinkCloseParen(content, openParenIndex);
+    if (closeParenIndex === -1) {
+      continue;
+    }
+    inners.push(content.slice(openParenIndex + 1, closeParenIndex).trim());
+    minNextIndex = closeParenIndex + 1;
+  }
+  return inners;
+}
 
 function normalizeProjectRelPath(value: string): string {
   return value.replace(/\\/g, "/");
@@ -358,8 +526,7 @@ async function verifyRelativeMarkdownLinkTargets(projectRoot: string, issues: Ve
     const fullPath = path.join(projectRoot, relPath);
     const content = await fs.readFile(fullPath, "utf8");
     const searchableContent = stripInlineCodeSpans(stripFencedCodeBlocks(content));
-    for (const match of searchableContent.matchAll(relativeMarkdownLinkPattern)) {
-      const rawInner = match[1]?.trim() ?? "";
+    for (const rawInner of extractRelativeMarkdownLinkInners(searchableContent)) {
       const target = parseMarkdownLinkDestination(rawInner);
       if (/^ref:[A-Za-z0-9_-]+$/iu.test(target)) {
         continue;
@@ -400,18 +567,35 @@ async function verifyRelativeMarkdownLinkTargets(projectRoot: string, issues: Ve
       if (step !== undefined && targetStep !== undefined && targetStep > step) {
         continue;
       }
-      const existsDecoded = await fs.pathExists(decodedResolved);
-      const existsRaw =
+      let existsDecoded = false;
+      let symlinkRejected = false;
+      try {
+        await assertNoSymlinkInsideRoot(projectRoot, decodedResolved, "Markdown link target");
+        existsDecoded = await fs.pathExists(decodedResolved);
+      } catch {
+        symlinkRejected = true;
+      }
+      let existsRaw = false;
+      if (
         !existsDecoded &&
         rawResolved !== decodedResolved &&
         !path.isAbsolute(rawProjectRelative) &&
         rawProjectRelative !== ".." &&
-        !rawProjectRelative.startsWith("../") &&
-        (await fs.pathExists(rawResolved));
+        !rawProjectRelative.startsWith("../")
+      ) {
+        try {
+          await assertNoSymlinkInsideRoot(projectRoot, rawResolved, "Markdown link target");
+          existsRaw = await fs.pathExists(rawResolved);
+        } catch {
+          symlinkRejected = true;
+        }
+      }
       if (!existsDecoded && !existsRaw) {
         pushIssue(issues, {
           code: "broken-relative-link",
-          message: `Markdown link target does not exist: ${rawInner}`,
+          message: symlinkRejected
+            ? `Markdown link target contains a symlink or escapes the project root: ${rawInner}`
+            : `Markdown link target does not exist: ${rawInner}`,
           path: normalizeProjectRelPath(relPath)
         });
       }
@@ -522,7 +706,10 @@ async function verifyResearchSensitiveAuthMaterial(projectRoot: string, issues: 
   const jsonFiles = await listProjectTextFiles(projectRoot, [".json"]);
   for (const relPath of [...files, ...jsonFiles]) {
     const normalized = relPath.replace(/\\/g, "/");
-    if (isIngestedReferenceRawPath(normalized) || ignoredResearchArchiveDirs.some((dir) => normalized.includes(dir))) {
+    if (
+      isIngestedReferenceRawPath(normalized) ||
+      ignoredResearchArchivePatterns.some((pattern) => pattern.test(normalized))
+    ) {
       continue;
     }
     const content = await fs.readFile(path.join(projectRoot, relPath), "utf8");
@@ -1268,9 +1455,9 @@ async function verifyStep5PlatformExecutionSettings(
     // Scope {{Mixed N}} drift detection strictly to copyPrompt and ## 平台执行设置;
     // ## 画布执行卡 legitimately documents {{Mixed N}} slot mappings.
     const driftingMixedSlot = /\{\{Mixed\s*\d+\}\}/iu.test(`${copyPrompt}\n${platformExecSection}`);
-    const durationMatch = content.match(/(?:目标时长|计划时长)\s*[：:|]\s*(\d+)\s*[秒s]/iu);
+    const durationMatch = content.match(/(?:目标时长|计划时长)\s*[：:|]\s*(\d+(?:\.\d+)?)\s*[秒s]/iu);
     if (durationMatch?.[1]) {
-      const durationSeconds = Number.parseInt(durationMatch[1], 10);
+      const durationSeconds = Number.parseFloat(durationMatch[1]);
       if (Number.isFinite(durationSeconds) && durationSeconds > maxShotSeconds) {
         pushIssue(issues, {
           code: "shot-duration-exceeded",

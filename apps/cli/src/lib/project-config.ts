@@ -472,6 +472,7 @@ export async function setLibtvTargetOverride(
   }
   const configPath = path.join(projectRoot, "project.config.yaml");
   return enqueueConfigWrite(configPath, async () => {
+    await assertNoSymlinkInsideRoot(projectRoot, configPath, "project.config.yaml");
     if (!(await fs.pathExists(configPath))) {
       return { config: null, issues: [{ code: "missing-config", message: "Missing project.config.yaml", path: "project.config.yaml" }] };
     }

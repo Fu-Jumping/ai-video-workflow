@@ -11,6 +11,7 @@ import {
 import {
   CATEGORY_DIR_TO_KIND,
   compareDeterministic,
+  isValidSettingId,
   parseSettingDocument,
   type Step2SettingDocument,
   type TopLevelSettingKind
@@ -106,6 +107,9 @@ export async function resolveSettingEntityDir(
   projectRoot: string,
   stableId: string
 ): Promise<{ category: TopLevelSettingKind; entityDir: string; relDir: string; relPath: string; name: string } | null> {
+  if (!isValidSettingId(stableId)) {
+    return null;
+  }
   const docs = await listStep2SettingDocuments(projectRoot);
   for (const doc of docs) {
     const parsed = parseSettingDocument(doc.content, doc.relPath);

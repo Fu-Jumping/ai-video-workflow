@@ -184,10 +184,72 @@ function titleFromMarkdown(content: string, fallback: string): string {
 }
 
 const MCP_LOCAL_PATH_PATTERN =
-  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|(?<![A-Za-z0-9_./-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private|mnt|srv|usr|root|Applications|Library|System)\/[^\s]+|(?<![\p{L}\p{N}_./-])\/(?:[^/\s]+\/){2,}|(?:^|\s)\\\\)/iu;
+  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|cursor:\/\/|(?<![A-Za-z0-9_./-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private|mnt|srv|usr|root|Applications|Library|System)\/[^\s]+|(?<![\p{L}\p{N}_./-])\/(?:[^/\s]+\/){2,}|(?:^|\s)\\\\)/iu;
 
-const MCP_LOCAL_PATH_SPAN_PATTERN =
-  /(?:(?<=["'])(?:[A-Za-z]:[\\/]|\\\\|file:\/\/|vscode:\/\/|\/(?:Users|home|tmp|var|Volumes|opt|etc|private|mnt|srv|usr|root|Applications|Library|System)\/|\/(?:[^/\r\n"'<>|]+\/){2,})[^"'\r\n<>|]+|(?<![A-Za-z])[A-Za-z]:\\(?:[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+){0,3}\\)*[^\s\\/"'`<>|:,;，。；：、！？…）】」』》”’]+|(?<![A-Za-z])[A-Za-z]:\/(?:[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+){0,3}\/)*[^\s\\/"'`<>|:,;，。；：、！？…）】」』》”’]+|(?:file|vscode):\/\/[^\s"'`<>|：、！？…）】」』》”’]+|\\\\(?:[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+){0,3}\\)+[^\s\\/"'`<>|:,;，。；：、！？…）】」』》”’]+|(?<![A-Za-z0-9_./\]-])\/(?:Users|home|tmp|var|Volumes|opt|etc|private|mnt|srv|usr|root|Applications|Library|System)\/(?:[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+(?:[ ]+(?!and\b|or\b|in\b|at\b|from\b|to\b|with\b|for\b|is\b|was\b)[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+){0,3}\/)*[^\s\\/"'`<>|:,;，。；：、！？…）】」』》”’]+|(?<![\p{L}\p{N}_./\]-])\/(?:[^\\/\s"'`<>|:,;，。；：、！？…）】」』》”’]+\/){2,}[^\s\\/"'`<>|:,;，。；：、！？…）】」』》”’]*)/giu;
+const MCP_SEG_TOKEN = "[^\\\\/\\s\"'`<>|:,;，。；：、！？…）】」』》”’]+";
+const MCP_FINAL_TOKEN = "[^\\s\\\\/\"'`<>|:,;，。；：、！？…）】」』》”’]+";
+const MCP_POSIX_ROOT_NAMES = "Users|home|tmp|var|Volumes|opt|etc|private|mnt|srv|usr|root|Applications|Library|System";
+
+const MCP_LOCAL_PATH_SPAN_PATTERN = new RegExp(
+  [
+    `(?<=["'])(?:[A-Za-z]:[\\\\/]|\\\\\\\\|file:\\/\\/|vscode:\\/\\/|cursor:\\/\\/|\\/(?:${MCP_POSIX_ROOT_NAMES})\\/|\\/(?:[^/\\r\\n"'<>|]+\\/){2,})[^"'\\r\\n<>|]+`,
+    `(?<![A-Za-z])[A-Za-z]:\\\\(?:${MCP_SEG_TOKEN}(?:[ ]+${MCP_SEG_TOKEN})*\\\\)*${MCP_FINAL_TOKEN}`,
+    `(?<![A-Za-z])[A-Za-z]:\\/(?:${MCP_SEG_TOKEN}(?:[ ]+${MCP_SEG_TOKEN})*\\/)*${MCP_FINAL_TOKEN}`,
+    `(?:file|vscode|cursor):\\/\\/[^\\s"'` + "`" + `<>|：、！？…）】」』》”’]+`,
+    `\\\\\\\\(?:${MCP_SEG_TOKEN}(?:[ ]+${MCP_SEG_TOKEN})*\\\\)+${MCP_FINAL_TOKEN}`,
+    `(?<![A-Za-z0-9_./\\]-])\\/(?:${MCP_POSIX_ROOT_NAMES})\\/(?:${MCP_SEG_TOKEN}(?:[ ]+${MCP_SEG_TOKEN})*\\/)*${MCP_FINAL_TOKEN}`,
+    `(?<![\\p{L}\\p{N}_./\\]-])\\/(?:${MCP_SEG_TOKEN}\\/){2,}[^\\s\\\\/"'` + "`" + `<>|:,;，。；：、！？…）】」』》”’]*`
+  ].join("|"),
+  "giu"
+);
+
+const MCP_EMBEDDED_HTTP_URL_PATTERN = /https?:\/\/[^\s"'`<>|（）【】「」『』《》，。；、！？…]+/giu;
+
+function splitTrailingUrlPunctuation(matched: string): { core: string; trailing: string } {
+  let end = matched.length;
+  while (end > 0) {
+    const ch = matched[end - 1]!;
+    if (ch === "." || ch === "," || ch === ";" || ch === ":" || ch === "!" || ch === "?") {
+      end -= 1;
+      continue;
+    }
+    if (ch === ")" || ch === "]") {
+      const open = ch === ")" ? "(" : "[";
+      let balance = 0;
+      for (let i = 0; i < end; i += 1) {
+        if (matched[i] === open) balance += 1;
+        else if (matched[i] === ch) balance -= 1;
+      }
+      if (balance < 0) {
+        end -= 1;
+        continue;
+      }
+    }
+    break;
+  }
+  return {
+    core: matched.slice(0, end),
+    trailing: matched.slice(end)
+  };
+}
+
+function redactEmbeddedUrlsForMcp(value: string): string {
+  return value.replace(MCP_EMBEDDED_HTTP_URL_PATTERN, (matched) => {
+    const { core, trailing } = splitTrailingUrlPunctuation(matched);
+    try {
+      const parsed = new URL(core);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return `${parsed.protocol}//${parsed.host}${parsed.pathname}${trailing}`;
+      }
+      return `<redacted-url>${trailing}`;
+    } catch {
+      const stripped = core
+        .replace(/^(https?:\/\/)[^/\s@]+@/iu, "$1")
+        .replace(/[?#].*$/u, "");
+      return `${stripped}${trailing}`;
+    }
+  });
+}
 
 function splitTrailingUnbalancedClosers(matched: string): { core: string; trailing: string } {
   let end = matched.length;
@@ -457,7 +519,10 @@ function mapLibtvStateForMcp(libtvState: LibTvState | null, sanitizer: McpPathSa
       refineRounds: item.refineRounds?.length ?? 0,
       taskId: item.taskId,
       progressPercent: item.progressPercent,
-      generationError: item.generationError === undefined ? undefined : sanitizer.sanitizeText(item.generationError),
+      generationError:
+        item.generationError === undefined
+          ? undefined
+          : sanitizer.sanitizeText(redactEmbeddedUrlsForMcp(item.generationError)),
       attempts: item.attempts
     })),
     videos: (libtvState?.videos ?? []).map((item) => ({
@@ -466,7 +531,10 @@ function mapLibtvStateForMcp(libtvState: LibTvState | null, sanitizer: McpPathSa
       nodeId: item.nodeId,
       taskId: item.taskId,
       progressPercent: item.progressPercent,
-      generationError: item.generationError === undefined ? undefined : sanitizer.sanitizeText(item.generationError),
+      generationError:
+        item.generationError === undefined
+          ? undefined
+          : sanitizer.sanitizeText(redactEmbeddedUrlsForMcp(item.generationError)),
       attempts: item.attempts
     })),
     summary: libtvState

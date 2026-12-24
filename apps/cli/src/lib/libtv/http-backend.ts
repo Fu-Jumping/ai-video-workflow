@@ -18,6 +18,69 @@ import { CliUserError } from "../cli-errors.js";
 
 const execFileAsync = promisify(execFile);
 const UNSAFE_CMD_LINE_CHARS = /[\u0000\r\n]/u;
+export const DEFAULT_LOCAL_LIBTV_TIMEOUT_MS = 300_000;
+
+export const STRUCTURAL_PARAM_KEYS = new Set([
+  "model",
+  "prompt",
+  "count",
+  "modeType",
+  "settings",
+  "advancedSettings",
+  "imageList",
+  "videoList",
+  "audioList",
+  "textList",
+  "imageListOrder",
+  "mixedListOrder"
+]);
+
+function splitSettingParams(params: Record<string, unknown>): {
+  flat: Record<string, unknown>;
+  nested: Record<string, unknown>;
+} {
+  const flat: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (!STRUCTURAL_PARAM_KEYS.has(key) && value !== undefined) {
+      flat[key] = value;
+    }
+  }
+  const nested: Record<string, unknown> = {};
+  if (params.settings !== null && typeof params.settings === "object" && !Array.isArray(params.settings)) {
+    for (const [key, value] of Object.entries(params.settings as Record<string, unknown>)) {
+      if (value !== undefined) {
+        nested[key] = value;
+      }
+    }
+  }
+  return { flat, nested };
+}
+
+function extractMergedSettings(
+  params: Record<string, unknown>,
+  defaults: Record<string, unknown> = {},
+  overrideParams?: Record<string, unknown>
+): Record<string, unknown> {
+  const base = splitSettingParams(params);
+  if (!overrideParams) {
+    if (Object.keys(base.flat).length === 0 && Object.keys(base.nested).length === 0) {
+      return { ...defaults };
+    }
+    return {
+      ...defaults,
+      ...base.flat,
+      ...base.nested
+    };
+  }
+  const override = splitSettingParams(overrideParams);
+  return {
+    ...defaults,
+    ...base.flat,
+    ...base.nested,
+    ...override.flat,
+    ...override.nested
+  };
+}
 
 function escapeWin32Argv(arg: string): string {
   let result = "";
@@ -221,7 +284,11 @@ function buildNodeData(
   };
   if (type === "image") {
     nodeParams.modeType = mergedParams.modeType ?? (left.length > 0 ? "image2image" : "text2image");
-    nodeParams.settings = mergedParams.settings ?? { quality: "medium", resolution: "2K", ratio: "16:9" };
+    nodeParams.settings = extractMergedSettings(
+      existingParams,
+      { quality: "medium", resolution: "2K", ratio: "16:9" },
+      params ?? {}
+    );
     nodeParams.advancedSettings = mergedParams.advancedSettings ?? {};
     if (left.length > 0) {
       nodeParams.imageList = left.map((nodeId) => ({ nodeId, url: leftUrls[nodeId] ?? "" }));
@@ -231,8 +298,12 @@ function buildNodeData(
       nodeParams.imageListOrder ??= [];
     }
   } else if (type === "video") {
-    nodeParams.modeType = mergedParams.modeType ?? "text2video";
-    nodeParams.settings = mergedParams.settings ?? { ratio: "16:9", resolution: "720p", duration: 5, enableSound: "on" };
+    nodeParams.modeType = mergedParams.modeType ?? (left.length > 0 ? "mixed2video" : "text2video");
+    nodeParams.settings = extractMergedSettings(
+      existingParams,
+      { ratio: "16:9", resolution: "720p", duration: 5, enableSound: "on" },
+      params ?? {}
+    );
     nodeParams.advancedSettings = mergedParams.advancedSettings ?? { search_enabled: 1, autoCompliance: 1 };
     nodeParams.imageList = mergedParams.imageList ?? left.map((nodeId) => ({ nodeId, url: leftUrls[nodeId] ?? "" }));
     nodeParams.videoList = mergedParams.videoList ?? [];
@@ -303,7 +374,11 @@ function connectionRecord(source: string, target: string): Record<string, unknow
 }
 
 export class HttpLibTvBackend implements LibTvBackend {
-  constructor(private readonly client: LibTvApiClient) {}
+  private readonly localBinaryTimeoutMs: number;
+
+  constructor(private readonly client: LibTvApiClient, options: { localBinaryTimeoutMs?: number } = {}) {
+    this.localBinaryTimeoutMs = options.localBinaryTimeoutMs ?? DEFAULT_LOCAL_LIBTV_TIMEOUT_MS;
+  }
 
   async getAccountInfo() {
     return this.client.getAccountInfo();
@@ -425,11 +500,9 @@ export class HttpLibTvBackend implements LibTvBackend {
       connections: connectionsCreate.length > 0 ? { create: connectionsCreate } : {}
     };
     await this.client.batchNodes(body);
-    const created =
-      (await this.getNode(input.projectUuid, nodeKey)) ??
-      (await this.getNode(input.projectUuid, input.name));
+    const created = await this.getNode(input.projectUuid, nodeKey);
     if (!created) {
-      throw new CliUserError(`节点创建后未找到: ${input.name}`);
+      throw new CliUserError(`节点创建后未找到: ${input.name} (${nodeKey})`);
     }
     if (input.run) {
       return this.runNode(input.projectUuid, created, input.prompt, input.params);
@@ -626,11 +699,9 @@ export class HttpLibTvBackend implements LibTvBackend {
     };
     await this.client.batchNodes(body);
     const groups = await this.listGroups(input.projectUuid, input.parentGroupNodeKey);
-    const created =
-      groups.find((node) => node.id === groupKey) ??
-      groups.find((node) => node.name === input.name);
+    const created = groups.find((node) => node.id === groupKey);
     if (!created) {
-      throw new CliUserError(`分组创建后未找到: ${input.name}`);
+      throw new CliUserError(`分组创建后未找到: ${input.name} (${groupKey})`);
     }
     return created;
   }
@@ -693,26 +764,39 @@ export class HttpLibTvBackend implements LibTvBackend {
       updatedData.params !== null && typeof updatedData.params === "object" && !Array.isArray(updatedData.params)
         ? (updatedData.params as Record<string, unknown>)
         : undefined;
-    if (typeof progress.taskResult === "string" && progress.taskResult) {
+    let parsedResult: Record<string, unknown> | null = null;
+    if (typeof progress.taskResult === "string" && progress.taskResult.trim().length > 0) {
       try {
-        const parsed = JSON.parse(progress.taskResult) as Record<string, unknown>;
-        if (Array.isArray(parsed.texts)) {
-          updatedData.content = parsed.texts;
-        }
-        if (Array.isArray(parsed.images)) {
-          updatedData.url = (parsed.images as Array<unknown>).map((item) =>
-            typeof item === "string" ? item : (item as { url?: string })?.url ?? ""
-          );
-        }
-        if (Array.isArray(parsed.videos)) {
-          updatedData.url = (parsed.videos as Array<unknown>).map((item) => {
-            if (typeof item === "string") return item;
-            const record = item as { url?: string; previewPath?: string };
-            return record.url ?? record.previewPath ?? "";
-          });
+        const parsed = JSON.parse(progress.taskResult) as unknown;
+        if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+          parsedResult = parsed as Record<string, unknown>;
         }
       } catch {
         // ignore malformed taskResult
+      }
+    } else if (progress.taskResult !== null && typeof progress.taskResult === "object" && !Array.isArray(progress.taskResult)) {
+      parsedResult = progress.taskResult as Record<string, unknown>;
+    }
+    if (parsedResult) {
+      if (Array.isArray(parsedResult.texts)) {
+        updatedData.content = parsedResult.texts;
+      }
+      if (Array.isArray(parsedResult.images)) {
+        updatedData.url = (parsedResult.images as Array<unknown>).map((item) =>
+          typeof item === "string" ? item : (item as { url?: string })?.url ?? ""
+        );
+      }
+      if (Array.isArray(parsedResult.videos)) {
+        updatedData.url = (parsedResult.videos as Array<unknown>).map((item) => {
+          if (typeof item === "string") return item;
+          const record = item as { url?: string; previewPath?: string };
+          return record.url ?? record.previewPath ?? "";
+        });
+      }
+      if (Array.isArray(parsedResult.audios)) {
+        updatedData.url = (parsedResult.audios as Array<unknown>).map((item) =>
+          typeof item === "string" ? item : (item as { url?: string })?.url ?? ""
+        );
       }
     }
     updatedData.taskInfo = {
@@ -758,7 +842,10 @@ export class HttpLibTvBackend implements LibTvBackend {
       "--y",
       String(input.y ?? 0)
     ];
-    const { stdout } = await execLocalLibtvBinary(binary, args, { cwd: process.cwd() });
+    const { stdout } = await execLocalLibtvBinary(binary, args, {
+      cwd: process.cwd(),
+      timeoutMs: this.localBinaryTimeoutMs
+    });
     try {
       return JSON.parse(stdout) as LibTvUploadResult;
     } catch {
@@ -781,7 +868,7 @@ export class HttpLibTvBackend implements LibTvBackend {
       : input.modelKey.split("-")[0]?.toLowerCase() ?? input.modelKey.toLowerCase();
     const taskType = input.taskType ?? inferTaskType(input.nodeId);
     const dataParams = (input.params ?? {}) as Record<string, unknown>;
-    const settings = (dataParams.settings ?? {}) as Record<string, unknown>;
+    const settings = extractMergedSettings(dataParams);
     const imageList = Array.isArray(dataParams.imageList)
       ? (dataParams.imageList as Array<unknown>).map((item) => typeof item === "string" ? item : (item as { url?: string })?.url ?? "")
       : [];

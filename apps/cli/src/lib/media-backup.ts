@@ -514,8 +514,11 @@ export async function createMediaBackup(
   }
 
   await fs.ensureDir(targetRoot);
-  const manifestPath = path.join(targetRoot, backupManifestFileName);
-  await fs.writeFile(manifestPath, renderBackupManifest(manifest), "utf8");
+  const manifestPath = await resolveSafeBackupFilePath(targetRoot, backupManifestFileName);
+  if (!manifestPath) {
+    throw new Error(`拒绝写入越界或符号链接备份清单：${backupManifestFileName}`);
+  }
+  await writeTextAtomic(manifestPath, renderBackupManifest(manifest));
 
   return {
     backupRoot: targetRoot,

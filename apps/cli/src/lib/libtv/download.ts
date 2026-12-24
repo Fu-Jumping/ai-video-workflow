@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
-import fs from "fs-extra";
+import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
+import fs from "fs-extra";
 import { open, rename, rm, type FileHandle } from "node:fs/promises";
+import https from "node:https";
 import path from "node:path";
 import type { LibTvFetchLike } from "./types.js";
 
@@ -18,10 +20,11 @@ export type LibTvDownloadResult =
   | { status: "failed"; error: string };
 
 export const DEFAULT_MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 300_000;
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 const WINDOWS_FORBIDDEN_NAME_CHARS = /[<>:"/\\|?*]/gu;
-const WINDOWS_RESERVED_BASENAME_PATTERN = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu;
+const WINDOWS_RESERVED_BASENAME_PATTERN = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])[ ]*(?:\.|$)/iu;
 
 const ALLOWED_MEDIA_EXTENSIONS = new Set([
   ".png",
@@ -135,6 +138,15 @@ function isBlockedIpv6(inner: string): boolean {
     ];
     return isBlockedIpv4Octets(octets);
   }
+  const isNat64WellKnown = groups[0] === 0x0064 && groups[1] === 0xff9b && groups.slice(2, 6).every((group) => group === 0);
+  if (isNat64WellKnown) return true; // 64:ff9b::/96 NAT64
+  const isNat64LocalUse = groups[0] === 0x0064 && groups[1] === 0xff9b && groups[2] === 0x0001;
+  if (isNat64LocalUse) return true; // 64:ff9b:1::/48 NAT64 local-use
+  const isIpv4Translated = groups.slice(0, 4).every((group) => group === 0) && groups[4] === 0xffff && groups[5] === 0;
+  if (isIpv4Translated) return true; // ::ffff:0:0:0/96 IPv4-translated
+  const isTeredo = groups[0] === 0x2001 && groups[1] === 0x0000;
+  if (isTeredo) return true; // 2001:0000::/32 Teredo
+  if (groups[0] === 0x2002) return true; // 2002::/16 6to4
   if ((groups[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
   if ((groups[0]! & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA (incl. fd00:ec2::254)
   if ((groups[0]! & 0xff00) === 0xff00) return true; // ff00::/8 multicast
@@ -202,7 +214,8 @@ export function sanitizeMediaFileNameBase(rawName: string | undefined, fallback 
     .replace(WINDOWS_FORBIDDEN_NAME_CHARS, "_")
     .replace(/\.{2,}/gu, "_")
     .replace(/^[.\s]+|[.\s]+$/gu, "")
-    .slice(0, 120);
+    .slice(0, 120)
+    .replace(/^[.\s]+|[.\s]+$/gu, "");
   if (
     cleaned.length === 0 ||
     cleaned === "." ||
@@ -271,9 +284,21 @@ async function resolveSafeTargetPath(outputDir: string, fileName: string): Promi
   return path.join(realOut, fileName);
 }
 
-async function assertResolvedDnsPublic(hostname: string): Promise<void> {
-  if (parseIpv4Octets(hostname) !== null || hostname.startsWith("[") || hostname.includes(":")) {
-    return;
+interface PinnedAddress {
+  address: string;
+  family: 4 | 6;
+  isIpLiteral: boolean;
+}
+
+async function resolvePinnedPublicAddress(hostname: string): Promise<PinnedAddress> {
+  if (parseIpv4Octets(hostname) !== null) {
+    return { address: hostname, family: 4, isIpLiteral: true };
+  }
+  if (hostname.startsWith("[") && hostname.endsWith("]")) {
+    return { address: hostname.slice(1, -1), family: 6, isIpLiteral: true };
+  }
+  if (hostname.includes(":")) {
+    return { address: hostname, family: 6, isIpLiteral: true };
   }
   const records = await lookup(hostname, { all: true });
   if (records.length === 0) {
@@ -284,6 +309,108 @@ async function assertResolvedDnsPublic(hostname: string): Promise<void> {
       throw new Error(`下载域名解析到受保护的内网或保留地址，已拒绝: ${record.address}`);
     }
   }
+  const first = records[0]!;
+  return { address: first.address, family: first.family === 6 ? 6 : 4, isIpLiteral: false };
+}
+
+function downloadWithPinnedHttps(
+  parsedUrl: URL,
+  pinned: PinnedAddress,
+  maxBytes: number,
+  timeoutMs: number
+): Promise<{ status: "ok"; buffer: Buffer } | { status: "failed"; error: string }> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let activeRes: { destroy(error?: Error): void } | undefined;
+    let activeReq: ReturnType<typeof https.request> | undefined;
+
+    const finish = (result: { status: "ok"; buffer: Buffer } | { status: "failed"; error: string }): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      resolve(result);
+    };
+
+    timer = setTimeout(() => {
+      const timeoutErr = new Error(`下载超时（${timeoutMs}ms）: ${parsedUrl.toString()}`);
+      activeRes?.destroy(timeoutErr);
+      activeReq?.destroy(timeoutErr);
+      finish({ status: "failed", error: timeoutErr.message });
+    }, timeoutMs);
+
+    const request = https.request(
+      {
+        protocol: parsedUrl.protocol,
+        hostname: parsedUrl.hostname.replace(/^\[|\]$/gu, ""),
+        port: parsedUrl.port ? Number(parsedUrl.port) : 443,
+        path: `${parsedUrl.pathname}${parsedUrl.search}`,
+        method: "GET",
+        headers: { Host: parsedUrl.host },
+        ...(pinned.isIpLiteral ? {} : { servername: parsedUrl.hostname }),
+        lookup: (_hostname, options, callback) => {
+          if (typeof options === "object" && options !== null && options.all) {
+            const addresses: LookupAddress[] = [{ address: pinned.address, family: pinned.family }];
+            callback(null, addresses);
+            return;
+          }
+          callback(null, pinned.address, pinned.family);
+        }
+      },
+      (res) => {
+        activeRes = res;
+        const statusCode = res.statusCode ?? 0;
+        if (statusCode >= 300 && statusCode < 400) {
+          res.destroy();
+          finish({ status: "failed", error: `下载拒绝自动重定向（HTTP ${statusCode}）` });
+          return;
+        }
+        if (statusCode < 200 || statusCode >= 300) {
+          res.destroy();
+          const detail = [res.statusCode, res.statusMessage].filter((item) => item !== undefined && item !== "").join(" ");
+          finish({ status: "failed", error: `下载失败 ${parsedUrl.toString()}${detail ? ` ${detail}` : ""}` });
+          return;
+        }
+        const rawLen = res.headers["content-length"];
+        const lenStr = Array.isArray(rawLen) ? rawLen[0] : rawLen;
+        if (typeof lenStr === "string" && /^\d+$/u.test(lenStr.trim())) {
+          const declared = Number(lenStr.trim());
+          if (Number.isFinite(declared) && declared > maxBytes) {
+            res.destroy();
+            finish({ status: "failed", error: `下载文件大小超过限制（${declared} > ${maxBytes} 字节）` });
+            return;
+          }
+        }
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on("data", (chunk: Buffer | string) => {
+          if (settled) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.byteLength;
+          if (total > maxBytes) {
+            res.destroy();
+            finish({ status: "failed", error: `下载文件流超过大小上限（>${maxBytes} 字节），已中止` });
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on("end", () => {
+          finish({ status: "ok", buffer: Buffer.concat(chunks, total) });
+        });
+        res.on("error", (error) => {
+          finish({ status: "failed", error: error instanceof Error ? error.message : String(error) });
+        });
+      }
+    );
+    activeReq = request;
+    request.on("error", (error) => {
+      finish({ status: "failed", error: error instanceof Error ? error.message : String(error) });
+    });
+    request.end();
+  });
 }
 
 async function readResponseBytesBounded(response: LibTvDownloadResponse, maxBytes: number): Promise<Buffer> {
@@ -335,10 +462,12 @@ export function firstNodeOutputUrl(node: { data?: { url?: unknown } }): string |
 export interface SaveNodeOutputOptions {
   outputDir: string;
   fileNameBase: string;
-  /** 默认用全局 fetch；测试注入假 fetch，避免真实网络访问。 */
+  /** 默认用 DNS 钉扎的 node:https 请求；测试注入假 fetch，避免真实网络访问。 */
   fetchImpl?: LibTvFetchLike;
   /** 最大允许下载字节数（默认 512MB）。 */
   maxBytes?: number;
+  /** 下载超时时间（毫秒，默认 5 分钟）。 */
+  timeoutMs?: number;
 }
 
 /**
@@ -369,28 +498,59 @@ export async function saveNodeOutput(
     const fileName = `${safeBase}${ext}`;
     const target = await resolveSafeTargetPath(options.outputDir, fileName);
 
-    if (!options.fetchImpl) {
-      await assertResolvedDnsPublic(parsedUrl.hostname);
-    }
-
-    const fetcher = (options.fetchImpl ??
-      ((targetUrl: string, init?: RequestInit) => fetch(targetUrl, init))) as (
-      targetUrl: string,
-      init?: RequestInit
-    ) => Promise<LibTvDownloadResponse>;
-
-    const response = await fetcher(parsedUrl.toString(), { redirect: "manual" });
-    if ((response.status !== undefined && response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") {
-      await response.body?.cancel?.().catch(() => undefined);
-      return { status: "failed", error: `下载拒绝自动重定向（HTTP ${response.status ?? "3xx"}）` };
-    }
-    if (!response.ok) {
-      await response.body?.cancel?.().catch(() => undefined);
-      const detail = [response.status, response.statusText].filter((item) => item !== undefined && item !== "").join(" ");
-      return { status: "failed", error: `下载失败 ${url}${detail ? ` ${detail}` : ""}` };
-    }
     const maxBytes = options.maxBytes ?? DEFAULT_MAX_DOWNLOAD_BYTES;
-    const buffer = await readResponseBytesBounded(response, maxBytes);
+    const timeoutMs = options.timeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS;
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      return { status: "failed", error: `无效的下载超时时间 timeoutMs: ${String(options.timeoutMs)}` };
+    }
+
+    let buffer: Buffer;
+    if (!options.fetchImpl) {
+      const pinned = await resolvePinnedPublicAddress(parsedUrl.hostname);
+      const downloaded = await downloadWithPinnedHttps(parsedUrl, pinned, maxBytes, timeoutMs);
+      if (downloaded.status === "failed") {
+        return downloaded;
+      }
+      buffer = downloaded.buffer;
+    } else {
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          const timeoutErr = new Error(`下载超时（${timeoutMs}ms）: ${parsedUrl.toString()}`);
+          controller.abort(timeoutErr);
+          reject(timeoutErr);
+        }, timeoutMs);
+      });
+      try {
+        const fetcher = options.fetchImpl as (
+          targetUrl: string,
+          init?: RequestInit
+        ) => Promise<LibTvDownloadResponse>;
+        const fetchCall = Promise.resolve().then(() =>
+          fetcher(parsedUrl.toString(), { redirect: "manual", signal: controller.signal })
+        );
+        fetchCall.catch(() => undefined);
+        const response = await Promise.race([fetchCall, timeoutPromise]);
+        if ((response.status !== undefined && response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") {
+          await response.body?.cancel?.().catch(() => undefined);
+          return { status: "failed", error: `下载拒绝自动重定向（HTTP ${response.status ?? "3xx"}）` };
+        }
+        if (!response.ok) {
+          await response.body?.cancel?.().catch(() => undefined);
+          const detail = [response.status, response.statusText].filter((item) => item !== undefined && item !== "").join(" ");
+          return { status: "failed", error: `下载失败 ${url}${detail ? ` ${detail}` : ""}` };
+        }
+        const readCall = Promise.resolve().then(() => readResponseBytesBounded(response, maxBytes));
+        readCall.catch(() => undefined);
+        buffer = await Promise.race([readCall, timeoutPromise]);
+      } finally {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+      }
+    }
     const temp = path.join(
       path.dirname(target),
       `.${path.basename(target)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
@@ -438,7 +598,7 @@ export async function saveNodeOutput(
 /** 从远端 URL 直接保存一份（补下载用）。语义与 saveNodeOutput 一致，只是没有节点包装。 */
 export async function saveUrlOutput(
   url: string,
-  options: { outputDir: string; fileNameBase: string; fetchImpl?: LibTvFetchLike; maxBytes?: number }
+  options: { outputDir: string; fileNameBase: string; fetchImpl?: LibTvFetchLike; maxBytes?: number; timeoutMs?: number }
 ): Promise<LibTvDownloadResult> {
   return saveNodeOutput({ data: { url: [url] } }, options);
 }

@@ -321,9 +321,14 @@ export class MockLibTvBackend implements LibTvBackend {
     if (input.rightAdd) {
       for (const target of input.rightAdd) detail.edges.push({ id: makeEdgeId(), source: existing.id, target });
     }
-    const remove = new Set([...(input.leftRemove ?? []), ...(input.rightRemove ?? [])]);
-    if (remove.size > 0) {
-      detail.edges = detail.edges.filter((edge) => !remove.has(edge.source) && !remove.has(edge.target));
+    const leftRemoveSet = new Set(input.leftRemove ?? []);
+    const rightRemoveSet = new Set(input.rightRemove ?? []);
+    if (leftRemoveSet.size > 0 || rightRemoveSet.size > 0) {
+      detail.edges = detail.edges.filter(
+        (edge) =>
+          !(edge.target === existing.id && leftRemoveSet.has(edge.source)) &&
+          !(edge.source === existing.id && rightRemoveSet.has(edge.target))
+      );
     }
     if (input.run) {
       this.tasks.set(existing.id, { status: 2, progressPercent: 100, polls: 1, completeAfterPolls: 0, fail: false, timeout: false });

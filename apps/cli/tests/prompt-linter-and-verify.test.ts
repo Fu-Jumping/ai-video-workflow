@@ -1151,4 +1151,86 @@ describe("Prompt Linter & Doctor Freshness", () => {
     const cleanRes = await lintProjectPrompts({ projectRoot: root, config: null, step: 5 });
     expect(cleanRes.warnings.filter((w) => w.code === "prompt-compass-word")).toEqual([]);
   });
+
+  it("CF1 #3: stripAvoidSuffix only removes trailing line-anchored 避免： lines", async () => {
+    const root = await makeTempProject("avw-avoid-suffix-");
+    await writeMinimalProjectScaffold(root, {
+      imagePlatform: "nanobanana",
+      keyframeMode: "on_demand",
+      contentTree: true,
+      agentLayout: "new2"
+    });
+    await fs.ensureDir(path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001"));
+    await fs.writeFile(path.join(root, "03_分镜与镜头/00_镜头总表.md"), "# 镜头总表\n", "utf8");
+    await fs.writeFile(path.join(root, "03_分镜与镜头/01_分镜总表.md"), "# 分镜总表\n", "utf8");
+    await fs.writeFile(path.join(root, "03_分镜与镜头/场-001/00_场总览.md"), "# 场-001\n", "utf8");
+    await fs.writeFile(path.join(root, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
+    await fs.writeFile(
+      path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"),
+      "# 镜头 001\n\n- 观看顺序：1\n- 目标时长：5秒\n",
+      "utf8"
+    );
+
+    // Inline 「避免：」 and non-trailing 「避免：」 followed by positive prompt lines must NOT be truncated
+    const sbPath = path.join(root, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md");
+    await fs.writeFile(
+      sbPath,
+      [
+        "# 分镜-01：测试",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "人物站在屋内。",
+        "",
+        "## 二、关键帧",
+        "",
+        "### 关键帧 01",
+        "- 对应分镜：1",
+        "```text",
+        "避免：水印",
+        "镜头向右推，朝北方向，为避免：穿帮，不要出现现代建筑。",
+        "```",
+        "",
+        "## 三、视频提示词",
+        "```text",
+        "镜头1：人物微笑，无配乐、无字幕。",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    const nonTrailingRes = await lintProjectPrompts({ projectRoot: root, config: null, step: 4 });
+    expect(nonTrailingRes.warnings.some((w) => w.code === "prompt-compass-word")).toBe(true);
+    expect(nonTrailingRes.warnings.some((w) => w.code === "prompt-negative-in-positive")).toBe(true);
+
+    // Trailing line-anchored 「避免：」 lines SHOULD be stripped cleanly
+    await fs.writeFile(
+      sbPath,
+      [
+        "# 分镜-01：测试",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "人物站在屋内。",
+        "",
+        "## 二、关键帧",
+        "",
+        "### 关键帧 01",
+        "- 对应分镜：1",
+        "```text",
+        "画面明亮柔和，人物微笑。",
+        "避免：水印、不要多余手指",
+        "- 避免：北方向现代建筑",
+        "```",
+        "",
+        "## 三、视频提示词",
+        "```text",
+        "镜头1：人物微笑，无配乐、无字幕。",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    const trailingRes = await lintProjectPrompts({ projectRoot: root, config: null, step: 4 });
+    expect(trailingRes.warnings.filter((w) => w.code === "prompt-compass-word")).toEqual([]);
+    expect(trailingRes.warnings.filter((w) => w.code === "prompt-negative-in-positive")).toEqual([]);
+  });
 });

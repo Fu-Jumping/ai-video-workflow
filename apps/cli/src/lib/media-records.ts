@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
 import { CONTENT_ROOT_DIRECTORY, SETTING_CATEGORY_DIRS, TRANSITION_FRAMES_DIR } from "./constants.js";
+import { assertNoSymlinkInsideRoot } from "./fs-utils.js";
 import { parseYaml, stringifyYaml } from "./yaml.js";
 import type { MediaVariantEntry, VerificationIssue } from "./types.js";
 
@@ -362,6 +363,7 @@ export function mediaFileStem(
 }
 
 const mediaFileStemVersionPattern = /^(.+)_(v[0-9]{3,})_(c[0-9]{2,})(\.[A-Za-z0-9]+)$/u;
+const MEDIA_VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi"]);
 
 function matchPurposeForNonShotCategory(
   category: MediaCategory,
@@ -391,6 +393,12 @@ export function matchMediaFileName(
 ): boolean {
   const stemMatch = fileName.match(mediaFileStemVersionPattern);
   if (!stemMatch) return false;
+  const extLower = stemMatch[4]!.toLowerCase();
+  if (identity.purpose === videoPurpose) {
+    if (!MEDIA_VIDEO_EXTENSIONS.has(extLower)) return false;
+  } else if (identity.category !== "video" && MEDIA_VIDEO_EXTENSIONS.has(extLower)) {
+    return false;
+  }
   const rawStem = stemMatch[1]!;
   const version = Number.parseInt(stemMatch[2]!.slice(1), 10);
   const candidate = Number.parseInt(stemMatch[3]!.slice(1), 10);
@@ -1255,6 +1263,16 @@ export function parseMediaRecord(content: string): MediaRecord | undefined {
   };
 }
 
+export class CorruptMediaRecordError extends CliUserError {
+  constructor(
+    readonly filePath: string,
+    message: string
+  ) {
+    super(message, undefined, "media-record-corrupt");
+    this.name = "CorruptMediaRecordError";
+  }
+}
+
 export async function readMediaRecord(projectRoot: string, identity: MediaIdentity): Promise<MediaRecord | undefined> {
   const recordsRoot = path.join(projectRoot, mediaRecordsDirectory);
   const recordFile = assertContainedPath(
@@ -1262,8 +1280,21 @@ export async function readMediaRecord(projectRoot: string, identity: MediaIdenti
     recordsRoot,
     "素材记录读取路径"
   );
-  if (!(await fs.pathExists(recordFile))) return undefined;
-  return parseMediaRecord(await fs.readFile(recordFile, "utf8"));
+  await assertNoSymlinkInsideRoot(projectRoot, recordFile, "素材记录读取路径");
+  const stat = await fsp.lstat(recordFile).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return null;
+    throw error;
+  });
+  if (stat === null) return undefined;
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new CliUserError("素材记录不是普通文件或为符号链接，已拒绝读取：" + mediaRecordPath(identity));
+  }
+  const content = await fsp.readFile(recordFile, "utf8");
+  const parsed = parseMediaRecord(content);
+  if (!parsed) {
+    throw new CorruptMediaRecordError(recordFile, invalidMediaRecordMessage(content, path.basename(recordFile)));
+  }
+  return parsed;
 }
 
 function delayMs(ms: number): Promise<void> {
@@ -1287,10 +1318,17 @@ async function renameWithWindowsRetry(tempPath: string, targetPath: string): Pro
   }
 }
 
-async function atomicWriteUtf8(targetPath: string, content: string, allowedRoot: string): Promise<void> {
+async function atomicWriteUtf8(
+  targetPath: string,
+  content: string,
+  allowedRoot: string,
+  boundaryRoot: string = allowedRoot
+): Promise<void> {
   const resolvedTarget = assertContainedPath(targetPath, allowedRoot, "素材记录写入路径");
+  await assertNoSymlinkInsideRoot(boundaryRoot, resolvedTarget, "素材记录写入路径");
   const dir = path.dirname(resolvedTarget);
   await fsp.mkdir(dir, { recursive: true });
+  await assertNoSymlinkInsideRoot(boundaryRoot, resolvedTarget, "素材记录写入路径");
   const existingStat = await fsp.lstat(resolvedTarget).catch(() => null);
   if (existingStat?.isSymbolicLink()) {
     throw new CliUserError("拒绝写入符号链接素材记录：" + resolvedTarget);
@@ -1308,6 +1346,7 @@ async function atomicWriteUtf8(targetPath: string, content: string, allowedRoot:
     await handle.sync();
     await handle.close();
     handle = null;
+    await assertNoSymlinkInsideRoot(boundaryRoot, resolvedTarget, "素材记录写入路径");
     await renameWithWindowsRetry(tmpPath, resolvedTarget);
   } catch (error) {
     if (handle !== null) {
@@ -1321,7 +1360,7 @@ async function atomicWriteUtf8(targetPath: string, content: string, allowedRoot:
 export async function writeMediaRecord(projectRoot: string, record: MediaRecord): Promise<string> {
   const recordsRoot = path.join(projectRoot, mediaRecordsDirectory);
   const recordFile = path.join(projectRoot, mediaRecordPath(record.identity));
-  await atomicWriteUtf8(recordFile, renderMediaRecord(record), recordsRoot);
+  await atomicWriteUtf8(recordFile, renderMediaRecord(record), recordsRoot, projectRoot);
   return recordFile;
 }
 
@@ -1624,7 +1663,7 @@ export async function reserveMediaBatch(
     };
     const batchesRoot = path.join(projectRoot, generationBatchesDirectory);
     const batchFile = path.join(projectRoot, mediaBatchRecordPath(identity, version));
-    await atomicWriteUtf8(batchFile, renderMediaBatchRecord(record), batchesRoot);
+    await atomicWriteUtf8(batchFile, renderMediaBatchRecord(record), batchesRoot, projectRoot);
     return record;
   });
 }
@@ -1652,11 +1691,14 @@ export async function allocateMediaTarget(
     const directory = assertSafeRelativeDirectory(mediaOutputDirectory(identity), "媒体输出目录");
     const absoluteDir = assertContainedPath(path.join(projectRoot, directory), projectRoot, "媒体输出目录");
     await fs.ensureDir(absoluteDir);
-    const existing = new Set(await fs.readdir(absoluteDir));
+    const existingStems = new Set(
+      (await fs.readdir(absoluteDir)).map((entry) => entry.slice(0, entry.length - path.extname(entry).length))
+    );
     let candidate = 1;
     for (;;) {
-      const fileName = mediaFileStem(identity, version, candidate) + normalizedExtension;
-      if (!existing.has(fileName)) {
+      const stem = mediaFileStem(identity, version, candidate);
+      if (!existingStems.has(stem)) {
+        const fileName = stem + normalizedExtension;
         const filePath = assertContainedPath(path.join(absoluteDir, fileName), absoluteDir, "媒体落盘路径");
         return {
           version,
@@ -2043,6 +2085,9 @@ async function resolveShotVideoMediaDirectory(projectRoot: string, objectId: str
         const groupDirAbs = path.join(sceneDirAbs, groupEntry.name);
         const shotEntries = await fs.readdir(groupDirAbs, { withFileTypes: true });
         for (const shotEntry of shotEntries) {
+          if (!shotEntry.isDirectory() && !(shotEntry.isFile() && shotEntry.name.toLowerCase().endsWith(".md"))) {
+            continue;
+          }
           const matched = shotEntry.name.match(/^镜头[-_ ]?(\d+)([a-z])?(?:[_-].*)?(?:\.md)?$/iu);
           if (!matched) continue;
           const entryCanonical = "shot-" + padDigits(matched[1]!, 3) + (matched[2] ?? "").toLowerCase();

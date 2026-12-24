@@ -404,7 +404,7 @@ export function declaredReferenceAssetTokens(
     // and multi-outfit characters can bind each concrete reference image unambiguously.
     if (isMainCharacter || isSpecialScene || isSpecialProp) {
       const sectionWithUnwrappedTokens = unwrapInlineCodeAtTokens(section.body);
-      for (const token of extractReferenceAssets(sectionWithUnwrappedTokens)) {
+      for (const token of extractBoundReferenceAssets(sectionWithUnwrappedTokens, { excludeSections: true })) {
         if (!illustrativePlaceholderNamePattern.test(token.name)) {
           declared.push(token);
         }
@@ -414,7 +414,7 @@ export function declaredReferenceAssetTokens(
   // Allow prop documents in Step 2 (e.g. `02_世界设定/道具/<道具名>/00_<道具名>.md`) to declare `@<道具名>道具图`
   // directly (with or without backticks) without forcing 20+ flat H2 sections, while filtering template placeholders.
   const unwrappedContent = unwrapInlineCodeAtTokens(content);
-  for (const token of extractReferenceAssets(unwrappedContent)) {
+  for (const token of extractBoundReferenceAssets(unwrappedContent, { excludeSections: true })) {
     if (
       (token.kind === "prop-image" ||
         token.kind === "style-image" ||

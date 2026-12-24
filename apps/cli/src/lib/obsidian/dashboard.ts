@@ -241,18 +241,22 @@ function shotNavigation(shotId: string, shotIds: string[], sourceFiles: Obsidian
 }
 
 function shotGroupDisplayName(groupId: string, sourceFiles: ObsidianSourceFile[]): string {
-  // 组描述文件是镜头组说明／总览（storyboard 类型且不属于任何单镜头）。
-  // 内容树项目里分镜文件同样是 storyboard 类型且没有 shotId，不能当组描述，
-  // 否则单镜头页的「镜头组」链接会显示成分镜名（I4）。
-  const description = sourceFiles.find(
-    (file) =>
-      file.shotGroupId === groupId &&
-      file.sourceKind === "storyboard" &&
-      !file.shotId &&
-      !/分镜[-_ ]?\d+\.md$/iu.test(file.sourcePath)
-  );
-  // 找不到组描述时显示人读目录名（镜头组-001），不显示内部 id（group-001）。
-  return description?.headingTitle?.trim() || description?.title?.trim() || shotGroupDirectoryName(groupId);
+  const groupFiles = sourceFiles.filter((file) => file.shotGroupId === groupId);
+  // 优先取内容树 00_镜头组总览.md（scanContentTree 标记为 sourceKind="index"），
+  // 再回退到旧式组描述文件（storyboard 类型且不属于任何单镜头，排除分镜文件）。
+  const description =
+    groupFiles.find((file) => file.sourcePath.endsWith("/00_镜头组总览.md")) ??
+    groupFiles.find(
+      (file) =>
+        file.sourceKind === "storyboard" &&
+        !file.shotId &&
+        !/分镜[-_ ]?\d+\.md$/iu.test(file.sourcePath)
+    );
+  // 找不到组描述时显示人读目录名（镜头组-001），不显示内部 id（group-001）；
+  // 若 00_镜头组总览.md 仅使用模板占位尾缀（如「镜头组-001 镜头组总览」），剥离该尾缀。
+  const rawTitle = description?.headingTitle?.trim() || description?.title?.trim() || "";
+  const normalizedTitle = rawTitle.replace(/\s+镜头组总览$/u, "").trim();
+  return normalizedTitle || shotGroupDirectoryName(groupId);
 }
 
 function renderShotGroupHub(groupId: string, sourceFiles: ObsidianSourceFile[]): ObsidianGeneratedFile {
@@ -343,7 +347,9 @@ function renderShotHandoffEntry(
   shotIndex: number,
   shotFiles: ObsidianSourceFile[],
   allSourceFiles: ObsidianSourceFile[],
-  isContentTreeMode = true
+  isContentTreeMode = true,
+  keyframeMode: KeyframeMode = "all",
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>
 ): string {
   const storyboardSourcePath = sourcePathForKind(shotFiles, "storyboard");
   const imagePromptFiles = filesForKind(shotFiles, "image-prompt");
@@ -363,7 +369,15 @@ function renderShotHandoffEntry(
     ...new Set(
       allSourceFiles
         .filter((file) => file.shotId === shotId || contentPathsForShot.has(file.sourcePath))
-        .flatMap((file) => file.keyframeIds ?? [])
+        .flatMap((file) => {
+          const ids = file.keyframeIds ?? [];
+          if (keyframeMode !== "skip") {
+            return ids;
+          }
+          // D63: keyframeMode="skip" 时空声明关键帧视为已跳过；仅保留确有提示词正文的回填关键帧。
+          const prompted = promptedKeyframeIdsBySourcePath?.get(file.sourcePath);
+          return prompted ? ids.filter((id) => prompted.has(id)) : [];
+        })
     )
   ].sort();
   const shotHasDeclaredKeyframes = declaredKeyframeIds.length > 0;
@@ -568,7 +582,8 @@ function renderShotHub(
   libtvState?: LibTvState | null,
   mediaDisplay?: MediaReviewDisplay,
   keyframeMode: KeyframeMode = "all",
-  isContentTreeMode = true
+  isContentTreeMode = true,
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>
 ): ObsidianGeneratedFile {
   const sourcePath = shotFiles.find((file) => file.sourceKind === "storyboard")?.sourcePath ?? shotFiles[0]?.sourcePath;
   const sourcePathLine = sourcePath ? `${obsidianProperties.sourcePath}: ${sourcePath}\n` : "";
@@ -611,7 +626,15 @@ function renderShotHub(
     ...new Set(
       allSourceFiles
         .filter((file) => file.shotId === shotId || contentPathsForShot.has(file.sourcePath))
-        .flatMap((file) => file.keyframeIds ?? [])
+        .flatMap((file) => {
+          const ids = file.keyframeIds ?? [];
+          if (keyframeMode !== "skip") {
+            return ids;
+          }
+          // D63: keyframeMode="skip" 时空声明关键帧视为已跳过；仅保留确有提示词正文的回填关键帧。
+          const prompted = promptedKeyframeIdsBySourcePath?.get(file.sourcePath);
+          return prompted ? ids.filter((id) => prompted.has(id)) : [];
+        })
     )
   ].sort();
   const shotHasDeclaredKeyframes = declaredKeyframeIds.length > 0;
@@ -756,7 +779,9 @@ function renderAgentHandoffPage(
   shotIds: string[],
   sourceFiles: ObsidianSourceFile[],
   isContentTreeMode = true,
-  ide: Ide = "codex"
+  ide: Ide = "codex",
+  keyframeMode: KeyframeMode = "all",
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>
 ): ObsidianGeneratedFile {
   const shotHandoffEntries = shotIds.length > 0
     ? shotIds
@@ -766,7 +791,9 @@ function renderAgentHandoffPage(
             index,
             sourceFiles.filter((file) => file.shotId === shotId),
             sourceFiles,
-            isContentTreeMode
+            isContentTreeMode,
+            keyframeMode,
+            promptedKeyframeIdsBySourcePath
           )
         )
         .join("\n\n")
@@ -1090,6 +1117,11 @@ function storyboardPromptLink(file: ObsidianSourceFile, anchor?: string): string
   return "[[" + wikiLinkTargetForVaultPath(workflowVaultPath(file)) + (anchor ? `#${anchor}` : "") + "|" + (file.headingTitle?.trim() || file.title) + "]]";
 }
 
+function matchesKeyframeLabelInPath(sourcePath: string, label: string): boolean {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return new RegExp(`关键帧-${escaped}(?!\\d)`, "u").test(sourcePath);
+}
+
 function renderStoryboardPrompts(
   shotId: string,
   sourceFiles: ObsidianSourceFile[],
@@ -1101,7 +1133,7 @@ function renderStoryboardPrompts(
     (file) =>
       file.sourceKind === "image-prompt" &&
       file.shotId === shotId &&
-      keyframeLabels.some((label) => file.sourcePath.includes("关键帧-" + label))
+      keyframeLabels.some((label) => matchesKeyframeLabelInPath(file.sourcePath, label))
   );
   const step5Files = sourceFiles.filter((file) => file.sourceKind === "video-prompt" && file.shotId === shotId);
   const step4Sheet = step4PromptSheetFile(sourceFiles);
@@ -1194,6 +1226,11 @@ function contentTreeFiles(
   ];
 }
 
+export const defaultNotesIndexContent = `# 笔记说明
+
+这个文件夹用于存放审阅意见、会议记录和研究材料。你在这里写的内容会保留在 Obsidian vault 中。
+`;
+
 export function renderDashboardFiles(
   projectName: string,
   sourceFiles: ObsidianSourceFile[],
@@ -1204,7 +1241,8 @@ export function renderDashboardFiles(
   mediaDisplay?: MediaReviewDisplay,
   keyframeMode: KeyframeMode = "all",
   isContentTreeMode = true,
-  ide: Ide = "codex"
+  ide: Ide = "codex",
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>
 ): ObsidianGeneratedFile[] {
   const shotIds = uniqueShotIds(sourceFiles);
   const shotGroupIds = uniqueShotGroupIds(sourceFiles);
@@ -1394,14 +1432,18 @@ tags:
     },
     {
       vaultPath: notesIndexPath,
-      content: `# 笔记说明
-
-这个文件夹用于存放审阅意见、会议记录和研究材料。你在这里写的内容会保留在 Obsidian vault 中。
-`
+      content: defaultNotesIndexContent
     },
     stageReviewOverview,
     ...stageReviewHubs,
-    renderAgentHandoffPage(shotIds, sourceFiles, isContentTreeMode, ide),
+    renderAgentHandoffPage(
+      shotIds,
+      sourceFiles,
+      isContentTreeMode,
+      ide,
+      keyframeMode,
+      promptedKeyframeIdsBySourcePath
+    ),
     ...shotGroupIds.map((groupId) => renderShotGroupHub(groupId, sourceFiles)),
     ...shotIds.map((shotId) =>
       renderShotHub(
@@ -1413,7 +1455,8 @@ tags:
         libtvState,
         mediaDisplay,
         keyframeMode,
-        isContentTreeMode
+        isContentTreeMode,
+        promptedKeyframeIdsBySourcePath
       )
     ),
     ...(isContentTreeMode ? contentTreeFiles(sourceFiles, mediaDisplay, keyframeMode) : [])

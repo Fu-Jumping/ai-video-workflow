@@ -7,6 +7,7 @@ import { buildShotGraph } from "../shot-graph.js";
 import type { VerificationIssue, VerificationResult } from "../types.js";
 import { projectRootIssues } from "../project-root.js";
 import { parseYaml } from "../yaml.js";
+import { safeDecodeUriPath } from "../reference-assets.js";
 import { hashContent, projectionManifestPath, readProjectionManifest } from "./manifest.js";
 import { stripInlineCodeSpans } from "./markdown.js";
 import { frontmatterValue, isGeneratedFrontmatter, obsidianPropertyValues } from "./properties.js";
@@ -166,28 +167,42 @@ function isExternalLink(target: string): boolean {
   return /^[a-z][a-z0-9+.-]*:/i.test(target);
 }
 
+const noteVaultExtensions = new Set([".md", ".canvas", ".base"]);
+const knownNonNoteWikiExtensions = new Set([
+  ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".ico", ".avif", ".tiff", ".tif",
+  ".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v",
+  ".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac",
+  ".pdf", ".json", ".yaml", ".yml", ".toml", ".txt", ".csv", ".tsv", ".xml",
+  ".html", ".htm", ".css", ".js", ".ts", ".mjs", ".cjs",
+  ".zip", ".gz", ".tar", ".7z", ".rar", ".excalidraw", ".docx", ".xlsx", ".pptx"
+]);
+
 function vaultLinkTargetCandidates(currentFile: string, target: string, isWikiLink: boolean): VaultLinkTarget[] {
   const { pathPart, anchor } = splitLinkTarget(target);
   if (pathPart.length === 0 || isExternalLink(pathPart)) {
     return [];
   }
   if (isWikiLink) {
-    const ext = path.posix.extname(pathPart);
+    const ext = path.posix.extname(pathPart).toLowerCase();
     if (!ext) {
       return [{ target: `${pathPart}.md`, anchor }];
     }
+    if (noteVaultExtensions.has(ext)) {
+      return [{ target: pathPart, anchor }];
+    }
     // 素材审阅页会嵌入图片/视频等真实素材文件；它们不是观看层笔记，
-    // 存在性由素材记录校验负责，这里只校验观看层自身的笔记类目标。
-    if (![".md", ".canvas", ".base"].includes(ext)) {
+    // 存在性由素材记录校验负责。带点号的笔记名（如 v1.0 镜头）仍按 .md 校验。
+    if (knownNonNoteWikiExtensions.has(ext)) {
       return [];
     }
-    return [{ target: pathPart, anchor }];
+    return [{ target: `${pathPart}.md`, anchor }];
   }
-  const ext = path.posix.extname(pathPart);
-  if (![".md", ".canvas", ".base"].includes(ext)) {
+  const decodedPathPart = safeDecodeUriPath(pathPart);
+  const ext = path.posix.extname(decodedPathPart).toLowerCase();
+  if (!noteVaultExtensions.has(ext)) {
     return [];
   }
-  return [{ target: path.posix.normalize(path.posix.join(path.posix.dirname(currentFile), pathPart)), anchor }];
+  return [{ target: path.posix.normalize(path.posix.join(path.posix.dirname(currentFile), decodedPathPart)), anchor }];
 }
 
 function isOptionalUserNoteTarget(target: string): boolean {
@@ -208,7 +223,7 @@ async function listVaultFiles(root: string, current = root): Promise<string[]> {
     const fullPath = path.join(current, entry.name);
     if (entry.isDirectory()) {
       files.push(...(await listVaultFiles(root, fullPath)));
-    } else if (entry.isFile() && /\.(md|base|canvas)$/.test(entry.name)) {
+    } else if (entry.isFile() && /\.(md|base|canvas)$/i.test(entry.name)) {
       files.push(path.relative(root, fullPath).replace(/\\/g, "/"));
     }
   }
@@ -299,7 +314,7 @@ function markdownHeadingAnchors(content: string): Set<string> {
 
 async function markdownHeadingIndex(vaultRoot: string, files: string[]): Promise<Map<string, Set<string>>> {
   const index = new Map<string, Set<string>>();
-  for (const file of files.filter((filePath) => filePath.endsWith(".md"))) {
+  for (const file of files.filter((filePath) => filePath.toLowerCase().endsWith(".md"))) {
     index.set(file, markdownHeadingAnchors(await fs.readFile(vaultFsPath(vaultRoot, file), "utf8")));
   }
   return index;
@@ -307,7 +322,7 @@ async function markdownHeadingIndex(vaultRoot: string, files: string[]): Promise
 
 async function baseViewIndex(vaultRoot: string, files: string[]): Promise<Map<string, Set<string>>> {
   const index = new Map<string, Set<string>>();
-  for (const file of files.filter((filePath) => filePath.endsWith(".base"))) {
+  for (const file of files.filter((filePath) => filePath.toLowerCase().endsWith(".base"))) {
     try {
       const base = parseYaml<BaseFile>(await fs.readFile(vaultFsPath(vaultRoot, file), "utf8"));
       index.set(file, new Set((base.views ?? []).map((view) => view.name).filter((name): name is string => Boolean(name))));
@@ -378,7 +393,7 @@ async function verifyStageReviewHubs(vaultRoot: string, files: string[], issues:
   const hasStageFiles = Object.keys(stepDisplayDirectories).some((stepValue) => {
     const step = Number(stepValue);
     const prefix = `${stageReviewPath(step)}/`;
-    return files.some((file) => file.startsWith(prefix) && file.endsWith(".md") && file !== stageReviewHubPath(step));
+    return files.some((file) => file.startsWith(prefix) && file.toLowerCase().endsWith(".md") && file !== stageReviewHubPath(step));
   });
   if (hasStageFiles && !(await fs.pathExists(vaultFsPath(vaultRoot, stageReviewOverviewPath)))) {
     pushIssue(issues, { code: "missing-obsidian-dashboard", message: `Missing stage review overview: ${stageReviewOverviewPath}`, path: stageReviewOverviewPath });
@@ -386,7 +401,7 @@ async function verifyStageReviewHubs(vaultRoot: string, files: string[], issues:
   for (const stepValue of Object.keys(stepDisplayDirectories)) {
     const step = Number(stepValue);
     const prefix = `${stageReviewPath(step)}/`;
-    const stageFiles = files.filter((file) => file.startsWith(prefix) && file.endsWith(".md") && file !== stageReviewHubPath(step));
+    const stageFiles = files.filter((file) => file.startsWith(prefix) && file.toLowerCase().endsWith(".md") && file !== stageReviewHubPath(step));
     if (stageFiles.length === 0) {
       continue;
     }
@@ -430,7 +445,7 @@ async function verifyAgentHandoff(projectRoot: string, vaultRoot: string, files:
     }
   }
 
-  for (const file of files.filter((filePath) => filePath.startsWith(`${"02_按镜头联查/单镜头"}/`) && filePath.endsWith(".md"))) {
+  for (const file of files.filter((filePath) => filePath.startsWith(`${"02_按镜头联查/单镜头"}/`) && filePath.toLowerCase().endsWith(".md"))) {
     const content = await fs.readFile(vaultFsPath(vaultRoot, file), "utf8");
     if (!content.includes(requiredShotAgentHandoffLink)) {
       pushIssue(issues, { code: "invalid-obsidian-agent-handoff", message: `镜头页缺少智能体交接入口：${file}`, path: file });
@@ -439,7 +454,7 @@ async function verifyAgentHandoff(projectRoot: string, vaultRoot: string, files:
 }
 
 async function verifyCanvasFiles(vaultRoot: string, issues: VerificationIssue[]): Promise<void> {
-  const canvasFiles = [...requiredCanvasFiles, ...(await listVaultFiles(vaultRoot)).filter((file) => file.startsWith("02_按镜头联查/逐镜头审阅画布/") && file.endsWith(".canvas"))];
+  const canvasFiles = [...requiredCanvasFiles, ...(await listVaultFiles(vaultRoot)).filter((file) => file.startsWith("02_按镜头联查/逐镜头审阅画布/") && file.toLowerCase().endsWith(".canvas"))];
   for (const file of canvasFiles) {
     const fullPath = vaultFsPath(vaultRoot, file);
     if (!(await fs.pathExists(fullPath))) {
@@ -489,7 +504,7 @@ async function verifyCanvasFiles(vaultRoot: string, issues: VerificationIssue[])
 }
 
 async function verifyShotReviewPages(vaultRoot: string, files: string[], issues: VerificationIssue[]): Promise<void> {
-  for (const file of files.filter((filePath) => filePath.startsWith("02_按镜头联查/单镜头/") && filePath.endsWith(".md"))) {
+  for (const file of files.filter((filePath) => filePath.startsWith("02_按镜头联查/单镜头/") && filePath.toLowerCase().endsWith(".md"))) {
     const content = await fs.readFile(vaultFsPath(vaultRoot, file), "utf8");
     const frontmatter = readFrontmatter(content);
     const shotId = frontmatterValue(frontmatter ?? {}, "shotId") ?? path.basename(file, ".md");
@@ -622,7 +637,7 @@ async function verifyGeneratedMarkdown(
   issues: VerificationIssue[]
 ): Promise<void> {
   const manifestEntries = manifestEntryByVaultPath(manifest);
-  for (const file of files.filter((filePath) => filePath.endsWith(".md"))) {
+  for (const file of files.filter((filePath) => filePath.toLowerCase().endsWith(".md"))) {
     const content = await fs.readFile(vaultFsPath(vaultRoot, file), "utf8");
     const frontmatter = readFrontmatter(content);
     if (!isGeneratedFrontmatter(frontmatter)) {
@@ -646,7 +661,10 @@ async function verifyGeneratedMarkdown(
 async function verifyNoAbsoluteLinks(vaultRoot: string, files: string[], issues: VerificationIssue[]): Promise<void> {
   for (const file of files) {
     const content = await fs.readFile(vaultFsPath(vaultRoot, file), "utf8");
-    if (absoluteLinkPattern.test(stripInlineCodeSpans(content))) {
+    const searchable = file.toLowerCase().endsWith(".md")
+      ? stripInlineCodeSpans(stripFencedCodeBlocks(content))
+      : stripInlineCodeSpans(content);
+    if (absoluteLinkPattern.test(searchable)) {
       pushIssue(issues, { code: "obsidian-absolute-link", message: "Found absolute link in Obsidian projection", path: file });
     }
   }
@@ -721,17 +739,17 @@ async function verifyMarkdownLinks(vaultRoot: string, files: string[], issues: V
       return true;
     }
     const anchors = new Set([anchor, decodeAnchor(anchor)]);
-    if (target.endsWith(".md")) {
+    if (target.toLowerCase().endsWith(".md")) {
       const headings = markdownHeadings.get(target) ?? new Set();
       return [...anchors].some((candidate) => headings.has(candidate));
     }
-    if (target.endsWith(".base")) {
+    if (target.toLowerCase().endsWith(".base")) {
       const views = baseViews.get(target) ?? new Set();
       return [...anchors].some((candidate) => views.has(candidate));
     }
     return true;
   };
-  for (const file of files.filter((filePath) => filePath.endsWith(".md"))) {
+  for (const file of files.filter((filePath) => filePath.toLowerCase().endsWith(".md"))) {
     const content = await fs.readFile(vaultFsPath(vaultRoot, file), "utf8");
     const searchableContent = stripInlineCodeSpans(stripFencedCodeBlocks(content));
     const targets = [

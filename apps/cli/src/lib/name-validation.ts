@@ -7,6 +7,7 @@ const windowsReservedNames = new Set([
   "PRN",
   "AUX",
   "NUL",
+  "COM0",
   "COM1",
   "COM2",
   "COM3",
@@ -16,6 +17,7 @@ const windowsReservedNames = new Set([
   "COM7",
   "COM8",
   "COM9",
+  "LPT0",
   "LPT1",
   "LPT2",
   "LPT3",
@@ -57,7 +59,7 @@ export function validateSafeDirectoryName(name: string, label: string): string {
   if (controlCharacterPattern.test(name) || invisibleCharacterPattern.test(name)) {
     throw new CliUserError(`${label} must not contain control or invisible characters.`);
   }
-  const baseName = name.split(".")[0].toUpperCase();
+  const baseName = name.split(".")[0].trimEnd().toUpperCase();
   if (windowsReservedNames.has(baseName)) {
     throw new CliUserError(`${label} cannot use Windows reserved name: ${baseName}.`);
   }

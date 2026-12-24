@@ -3,8 +3,9 @@ import { readProjectConfig } from "../project-config.js";
 import { listStep2SettingDocuments } from "../setting-models.js";
 import type { LibTvBackend } from "./backend.js";
 import { LibTvGenerationError, runNodeGeneration } from "./execution.js";
+import { classifyLibTvGenerationError } from "./failures.js";
 import { saveUrlOutput } from "./download.js";
-import { readState, writeState } from "./project-binding.js";
+import { readBinding, readState, writeState } from "./project-binding.js";
 import {
   buildLibTvMediaLocations,
   keyframeMediaIdentity,
@@ -14,6 +15,7 @@ import {
 } from "./media-bridge.js";
 import type {
   LibTvAnchorState,
+  LibTvFailureClass,
   LibTvFetchLike,
   LibTvImageReviewDecision,
   LibTvKeyframeState,
@@ -22,6 +24,26 @@ import type {
   LibTvRefineRound,
   LibTvState
 } from "./types.js";
+
+// Local widened shape for refine round persistence while types.ts stays outside this edit slice.
+type MutableRefineRound = Omit<LibTvRefineRound, "status"> & {
+  status: LibTvRefineRound["status"] | "unknown";
+  downloadError?: string;
+  failureClass?: LibTvFailureClass;
+};
+
+function assertStateMatchesBinding(
+  state: Pick<LibTvState, "projectUuid">,
+  bindingProjectUuid: string | undefined
+): void {
+  const stateUuid = state.projectUuid.trim();
+  const bindingUuid = bindingProjectUuid?.trim();
+  if (stateUuid && bindingUuid && stateUuid !== bindingUuid) {
+    throw new CliUserError(
+      `本地状态文件 (.libtv/state.json) 绑定的画布 (${stateUuid}) 与当前 .libtv/project.json 绑定的画布 (${bindingUuid}) 不一致。请切回原画布，或先手动备份/重置 .libtv/state.json 后再执行。`
+    );
+  }
+}
 
 export type LibTvImageTarget =
   | { kind: "keyframe"; item: LibTvKeyframeState; id: string }
@@ -101,12 +123,13 @@ export function matchSettingEntityDirForAnchor(
   return matchedDoc?.entityDir;
 }
 
-function displayNameForTarget(target: LibTvImageTarget): string {
+function displayNameForTarget(target: LibTvImageTarget, round = 1): string {
+  const suffix = round > 1 ? `精修 R${round}` : "精修";
   if (target.kind === "keyframe") {
     const item = target.item;
-    return `${item.groupId} ${item.shotId} ${item.keyframeId} 精修`;
+    return `${item.groupId} ${item.shotId} ${item.keyframeId} ${suffix}`;
   }
-  return `${target.item.token} 精修`;
+  return `${target.item.token.replace(/^@/u, "")} ${suffix}`;
 }
 
 export function resolveRefineBase(target: LibTvImageTarget, base: LibTvRefineBase): string | undefined {
@@ -155,6 +178,8 @@ export async function recordReview(projectRoot: string, id: string, options: Rec
   if (!state) {
     throw new CliUserError("没有本地状态，请先执行 libtv apply --only anchors/keyframes");
   }
+  const binding = await readBinding(projectRoot, { strict: true });
+  assertStateMatchesBinding(state, binding?.projectUuid);
   const target = findImageTarget(state, id);
   if (!target) {
     throw new CliUserError(`未找到图片节点: ${id}`);
@@ -170,10 +195,7 @@ export async function recordReview(projectRoot: string, id: string, options: Rec
       target.item.status = "approved";
     }
   }
-  if (options.decision === "refine") {
-    target.item.finalNodeId = undefined;
-  }
-  if (options.decision === "regenerate") {
+  if (options.decision === "refine" || options.decision === "regenerate") {
     target.item.finalNodeId = undefined;
     if (
       target.kind === "keyframe" &&
@@ -256,6 +278,8 @@ export async function runRefine(
   if (!state) {
     throw new CliUserError("没有本地状态，请先执行 libtv apply --only anchors/keyframes");
   }
+  const binding = await readBinding(projectRoot, { strict: true });
+  assertStateMatchesBinding(state, binding?.projectUuid);
   const target = findImageTarget(state, id);
   if (!target) {
     throw new CliUserError(`未找到图片节点: ${id}`);
@@ -280,14 +304,20 @@ export async function runRefine(
 
   const rounds = target.item.refineRounds ?? [];
   const lastRound = rounds[rounds.length - 1];
+  const lastRoundStatus = (lastRound as MutableRefineRound | undefined)?.status;
   const resumeExisting = Boolean(
     lastRound &&
-    lastRound.status === "refining" &&
+    (lastRoundStatus === "refining" || (lastRoundStatus === "unknown" && Boolean(lastRound.taskId))) &&
     lastRound.refineNodeId &&
     lastRound.base === options.base &&
     lastRound.instruction === options.instruction
   );
 
+  if (options.retry && lastRound && lastRoundStatus === "unknown") {
+    throw new CliUserError(
+      `精修轮 ${lastRound.round} 状态未知（taskId: ${lastRound.taskId ?? "未知"}），已保留原任务 ID 并拒绝重新提交，以免重复计费。请先查询该任务进度。`
+    );
+  }
   if (options.retry && !(lastRound?.status === "failed" && lastRound.refineNodeId)) {
     throw new CliUserError("没有可重试的失败精修轮");
   }
@@ -295,7 +325,7 @@ export async function runRefine(
   let round: LibTvRefineRound;
   let node: LibTvNodeDetail;
 
-  if (resumeExisting && lastRound) {
+  if (!options.retry && resumeExisting && lastRound) {
     round = lastRound;
     const loadedNode = await backend.getNode(state.projectUuid, lastRound.refineNodeId!);
     if (!loadedNode) {
@@ -303,11 +333,30 @@ export async function runRefine(
     }
     node = loadedNode;
   } else if (options.retry && lastRound?.status === "failed" && lastRound.refineNodeId) {
+    if (lastRound.taskId) {
+      let currentStatus: number | undefined;
+      try {
+        const progresses = await backend.getGenerationProgress([lastRound.taskId]);
+        currentStatus = progresses[0]?.status;
+      } catch (err) {
+        throw new CliUserError(
+          `重试前查询旧任务进度失败（taskId: ${lastRound.taskId}）：${errorMessage(err)}。已保留原任务 ID，拒绝重新提交以免重复计费。`
+        );
+      }
+      if (currentStatus !== 3) {
+        throw new CliUserError(
+          `精修轮 ${lastRound.round} 的旧任务尚未确认失败（taskId: ${lastRound.taskId}, status: ${String(currentStatus ?? "unknown")}），已保留原任务 ID 并拒绝重新提交。`
+        );
+      }
+    }
     round = lastRound;
-    round.status = "refining";
-    round.generationError = undefined;
-    round.taskId = undefined;
-    round.progressPercent = undefined;
+    const mutableRound = round as MutableRefineRound;
+    mutableRound.status = "refining";
+    mutableRound.generationError = undefined;
+    mutableRound.downloadError = undefined;
+    mutableRound.failureClass = undefined;
+    mutableRound.taskId = undefined;
+    mutableRound.progressPercent = undefined;
     const loadedNode = await backend.getNode(state.projectUuid, lastRound.refineNodeId);
     if (!loadedNode) {
       throw new CliUserError(`找不到待重试的精修节点: ${lastRound.refineNodeId}`);
@@ -316,7 +365,7 @@ export async function runRefine(
     await writeState(projectRoot, state);
   } else {
     const nextRound = (rounds.length ?? 0) + 1;
-    const refineName = displayNameForTarget(target);
+    const refineName = displayNameForTarget(target, nextRound);
     const created = await backend.createNode({
       projectUuid: state.projectUuid,
       name: refineName,
@@ -354,6 +403,24 @@ export async function runRefine(
     node = created;
   }
 
+  const resolveTargetMediaIdentity = async () => {
+    const locations = await buildLibTvMediaLocations(projectRoot);
+    if (target.kind === "keyframe") {
+      return keyframeMediaIdentity(target.item.shotId, target.item.keyframeId, locations);
+    }
+    const baseName = target.item.name || target.item.token.replace(/^@/u, "");
+    const tokenStem = target.item.token.replace(/^@/u, "");
+    if (target.item.kind === "transition-frame") {
+      return referenceMediaIdentity(baseName, target.item.kind);
+    }
+    const docs = await listStep2SettingDocuments(projectRoot).catch((err: unknown) => {
+      process.stderr.write(`读取 Step 2 设定目录失败，回退默认落盘路径：${errorMessage(err)}\n`);
+      return [];
+    });
+    const matchedEntityDir = matchSettingEntityDirForAnchor(docs, target.item.kind, baseName, tokenStem);
+    return referenceMediaIdentity(baseName, target.item.kind, matchedEntityDir);
+  };
+
   let generated = false;
   try {
     const result = await runNodeGeneration(backend, {
@@ -363,7 +430,7 @@ export async function runRefine(
       prompt: buildRefinePrompt(options.instruction, options.negativeConstraints),
       taskType: "image",
       params: imageSettings ?? {},
-      existingTaskId: resumeExisting ? round.taskId : undefined,
+      existingTaskId: !options.retry && resumeExisting ? round.taskId : undefined,
       pollIntervalMs: options.pollIntervalMs ?? 2000,
       timeoutMs: options.timeoutMs ?? 1200000,
       onTaskCreated: async (taskId) => {
@@ -383,13 +450,16 @@ export async function runRefine(
     const nodeUrls = Array.isArray(rawUrls) ? rawUrls as Array<unknown> : [];
     const refineCdnUrl = typeof nodeUrls[0] === "string" ? nodeUrls[0] : undefined;
 
-    round.status = "generated";
-    round.refineNodeId = result.node.nodeKey;
-    round.cdnUrl = refineCdnUrl;
-    round.taskId = result.taskId;
-    round.progressPercent = 100;
-    round.generationError = undefined;
-    round.attempts = (round.attempts ?? 0) + 1;
+    const mutableRound = round as MutableRefineRound;
+    mutableRound.status = "generated";
+    mutableRound.refineNodeId = result.node.nodeKey;
+    mutableRound.cdnUrl = refineCdnUrl;
+    mutableRound.taskId = result.taskId;
+    mutableRound.progressPercent = 100;
+    mutableRound.generationError = undefined;
+    mutableRound.downloadError = undefined;
+    mutableRound.failureClass = undefined;
+    mutableRound.attempts = (mutableRound.attempts ?? 0) + 1;
     generated = true;
 
     if (!target.item.refineRounds?.some((candidate) => candidate === round)) {
@@ -405,24 +475,7 @@ export async function runRefine(
     // 精修回传与首版生成走同一套就近落盘口径，并同步写素材记录；失败不影响已生成状态。
     if (refineCdnUrl) {
       try {
-        const locations = await buildLibTvMediaLocations(projectRoot);
-        let identity;
-        if (target.kind === "keyframe") {
-          identity = keyframeMediaIdentity(target.item.shotId, target.item.keyframeId, locations);
-        } else {
-          const baseName = target.item.name || target.item.token.replace(/^@/u, "");
-          const tokenStem = target.item.token.replace(/^@/u, "");
-          if (target.item.kind === "transition-frame") {
-            identity = referenceMediaIdentity(baseName, target.item.kind);
-          } else {
-            const docs = await listStep2SettingDocuments(projectRoot).catch((err: unknown) => {
-              process.stderr.write(`读取 Step 2 设定目录失败，回退默认落盘路径：${errorMessage(err)}\n`);
-              return [];
-            });
-            const matchedEntityDir = matchSettingEntityDirForAnchor(docs, target.item.kind, baseName, tokenStem);
-            identity = referenceMediaIdentity(baseName, target.item.kind, matchedEntityDir);
-          }
-        }
+        const identity = await resolveTargetMediaIdentity();
         const mediaTarget = await resolveLibtvMediaTarget(projectRoot, identity, round.taskId);
         const saved = await saveUrlOutput(refineCdnUrl, {
           outputDir: mediaTarget.outputDir,
@@ -430,20 +483,30 @@ export async function runRefine(
           fetchImpl: options.fetchImpl
         });
         if (saved.status === "saved") {
-          round.localOutput = saved.path;
+          mutableRound.localOutput = saved.path;
+          mutableRound.downloadError = undefined;
+          mutableRound.failureClass = undefined;
+        } else if (saved.status === "no-url") {
+          mutableRound.status = "generated";
+          mutableRound.generationError = undefined;
+          mutableRound.downloadError = "没有媒体地址，无法下载";
+          mutableRound.failureClass = "local-save-failed";
         } else {
-          round.status = "generated";
-          round.generationError = undefined;
+          mutableRound.status = "generated";
+          mutableRound.generationError = undefined;
+          mutableRound.downloadError = saved.error;
+          mutableRound.failureClass = "local-save-failed";
         }
         try {
           await recordLibtvOutcome(projectRoot, {
             identity,
-            displayName: displayNameForTarget(target),
+            displayName: displayNameForTarget(target, round.round),
             prompt: buildRefinePrompt(options.instruction, options.negativeConstraints),
             outcome: saved.status === "saved" ? "saved" : saved.status === "no-url" ? "no-url" : "local-save-failed",
             filePath: saved.status === "saved" ? saved.path : undefined,
             taskId: round.taskId,
-            note: options.instruction
+            note: options.instruction,
+            failureClass: mutableRound.failureClass
           });
         } catch (recordError) {
           // 记录失败不影响精修节点状态，后续可通过补下载再登记。
@@ -452,6 +515,10 @@ export async function runRefine(
         state.updatedAt = new Date().toISOString();
         await writeState(projectRoot, state);
       } catch (postGenError) {
+        mutableRound.downloadError = errorMessage(postGenError);
+        mutableRound.failureClass = "local-save-failed";
+        state.updatedAt = new Date().toISOString();
+        await writeState(projectRoot, state).catch(() => undefined);
         process.stderr.write(`精修结果本地保存失败（平台生成已成功，保留 generated 状态）：${errorMessage(postGenError)}\n`);
       }
     }
@@ -459,17 +526,35 @@ export async function runRefine(
     return { target, refineNodeId: round.refineNodeId!, round: round.round, state };
   } catch (error) {
     if (!generated) {
+      const mutableRound = round as MutableRefineRound;
       if (error instanceof LibTvGenerationError && error.taskId) {
-        round.taskId = error.taskId;
+        mutableRound.taskId = error.taskId;
       }
-      round.status = "failed";
-      round.generationError = errorMessage(error);
-      round.attempts = (round.attempts ?? 0) + 1;
+      const classified = classifyLibTvGenerationError(error);
+      mutableRound.status = classified.status;
+      mutableRound.failureClass = classified.failureClass;
+      mutableRound.generationError = errorMessage(error);
+      mutableRound.downloadError = undefined;
+      mutableRound.attempts = (mutableRound.attempts ?? 0) + 1;
       if (!target.item.refineRounds?.some((candidate) => candidate === round)) {
         target.item.refineRounds = [...(target.item.refineRounds ?? []), round];
       }
       state.updatedAt = new Date().toISOString();
       await writeState(projectRoot, state);
+      try {
+        const identity = await resolveTargetMediaIdentity();
+        await recordLibtvOutcome(projectRoot, {
+          identity,
+          displayName: displayNameForTarget(target, round.round),
+          prompt: buildRefinePrompt(options.instruction, options.negativeConstraints),
+          outcome: classified.status === "unknown" ? "remote-unknown" : "remote-failed",
+          taskId: mutableRound.taskId,
+          note: errorMessage(error),
+          failureClass: classified.failureClass
+        });
+      } catch (recordError) {
+        process.stderr.write(`精修失败素材记录写入失败：${errorMessage(recordError)}\n`);
+      }
     }
     throw error;
   }

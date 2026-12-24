@@ -37,6 +37,8 @@ export const LIBTV_API_PATHS = {
   toolSpecList: "/api/tool_spec/list"
 } as const;
 
+export const DEFAULT_LIBTV_API_TIMEOUT_MS = 30_000;
+
 export interface LibTvApiClientOptions {
   /** Legacy alias for the account API base URL. */
   baseUrl?: string;
@@ -44,6 +46,7 @@ export interface LibTvApiClientOptions {
   canvasBaseUrl?: string;
   passportBaseUrl?: string;
   credentials?: LibTvCredentials;
+  timeoutMs?: number;
 }
 
 interface RequestOptions {
@@ -52,6 +55,22 @@ interface RequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   host?: "account" | "canvas" | "passport";
+  timeoutMs?: number;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseNumericWorkspaceId(workspaceId: number | string, fieldName = "workspaceId"): number {
+  if (typeof workspaceId === "string" && workspaceId.trim() === "") {
+    throw new CliUserError(`无效的 ${fieldName}: 不能为空`);
+  }
+  const parsed = Number(workspaceId);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+    throw new CliUserError(`无效的 ${fieldName}: ${String(workspaceId)}，必须是有效整数`);
+  }
+  return parsed;
 }
 
 function unwrapResponse<T>(data: unknown): T {
@@ -94,12 +113,14 @@ export class LibTvApiClient {
   readonly canvasBaseUrl: string;
   readonly passportBaseUrl: string;
   private readonly credentials?: LibTvCredentials;
+  private readonly timeoutMs: number;
 
   constructor(options: LibTvApiClientOptions = {}) {
     this.accountBaseUrl = (options.accountBaseUrl ?? options.baseUrl ?? process.env.LIBTV_API_BASE_URL ?? "https://api2.liblib.art").replace(/\/$/, "");
     this.canvasBaseUrl = (options.canvasBaseUrl ?? process.env.LIBTV_CANVAS_API_BASE_URL ?? "https://api.liblib.tv").replace(/\/$/, "");
     this.passportBaseUrl = (options.passportBaseUrl ?? process.env.LIBTV_PASSPORT_API_BASE_URL ?? "https://passport.liblib.art").replace(/\/$/, "");
     this.credentials = options.credentials;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_LIBTV_API_TIMEOUT_MS;
   }
 
   private baseUrl(host: "account" | "canvas" | "passport" = "canvas"): string {
@@ -128,17 +149,44 @@ export class LibTvApiClient {
       ...(this.credentials ? libTvAuthHeaders(this.credentials) : {}),
       ...(options.headers ?? {})
     };
+    const timeoutMs = options.timeoutMs ?? this.timeoutMs;
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new CliUserError(`无效的请求超时时间 timeoutMs: ${String(timeoutMs)}，必须为正数`);
+    }
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(`请求超时 (${timeoutMs}ms)`);
+        controller.abort(err);
+        reject(err);
+      }, timeoutMs);
+    });
     let response: Response;
+    let text: string;
     try {
-      response = await fetch(this.buildUrl(path, options.query, host), {
-        method,
-        headers,
-        body: options.body === undefined ? undefined : JSON.stringify(options.body)
-      });
+      const fetchCall = Promise.resolve().then(() =>
+        fetch(this.buildUrl(path, options.query, host), {
+          method,
+          headers,
+          body: options.body === undefined ? undefined : JSON.stringify(options.body),
+          signal: controller.signal
+        })
+      );
+      fetchCall.catch(() => undefined);
+      response = await Promise.race([fetchCall, timeoutPromise]);
+      const currentResponse = response;
+      const textCall = Promise.resolve().then(() => currentResponse.text());
+      textCall.catch(() => undefined);
+      text = await Promise.race([textCall, timeoutPromise]);
     } catch (error) {
       throw new CliUserError(`LibTV API 请求失败: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
     }
-    const text = await response.text();
     let data: unknown = null;
     if (text) {
       try {
@@ -158,6 +206,9 @@ export class LibTvApiClient {
 
   async getAccountInfo(): Promise<LibTvAccountInfo> {
     const result = await this.listAccounts();
+    if (!isRecord(result) || !Array.isArray(result.accounts)) {
+      throw new CliUserError("LibTV API 响应异常：account list 未返回预期的 accounts 列表字段。");
+    }
     const active = result.accounts.find((account) => account.isActive) ?? result.accounts[0];
     let userId = active?.accountId ?? 0;
     try {
@@ -208,8 +259,11 @@ export class LibTvApiClient {
     if (query.teamId !== undefined && query.teamId !== 0) {
       body.teamId = query.teamId;
     }
-    if (query.workspaceId !== undefined && Number(query.workspaceId) !== 0) {
-      body.folderId = Number(query.workspaceId);
+    if (query.workspaceId !== undefined) {
+      const parsedWorkspaceId = parseNumericWorkspaceId(query.workspaceId, "workspaceId");
+      if (parsedWorkspaceId !== 0) {
+        body.folderId = parsedWorkspaceId;
+      }
     }
     const result = await this.request<LibTvProjectListResult>(LIBTV_API_PATHS.projectList, { method: "POST", body });
     // A 200 body without the expected list field (e.g. an empty object returned for
@@ -236,10 +290,15 @@ export class LibTvApiClient {
       connectionList?: Array<{ id: string; source: string; target: string; sourceHandle?: string; targetHandle?: string }>;
       nodeData?: string;
     }>(LIBTV_API_PATHS.projectDetail, { method: "GET", query: { uuid: projectUuid } });
+    if (!isRecord(data)) {
+      throw new CliUserError(`LibTV API 响应异常：project detail (${projectUuid}) 未返回有效对象。`);
+    }
+    const nodeList = Array.isArray(data.nodeList) ? data.nodeList : [];
+    const connectionList = Array.isArray(data.connectionList) ? data.connectionList : [];
     return {
       projectUuid,
       projectMeta: data.projectMeta,
-      nodes: (data.nodeList ?? []).map((node) => ({
+      nodes: nodeList.map((node) => ({
         id: node.nodeKey,
         name: node.name,
         type: mapNodeType(node.type),
@@ -250,7 +309,7 @@ export class LibTvApiClient {
         height: node.measured?.height !== undefined ? Number(node.measured.height) : undefined,
         data: parseNodeData((node as { data?: unknown }).data)
       })),
-      edges: (data.connectionList ?? []).map((edge) => ({
+      edges: connectionList.map((edge) => ({
         id: edge.id,
         source: edge.source,
         target: edge.target,
@@ -261,9 +320,13 @@ export class LibTvApiClient {
   }
 
   createProject(body: { name: string; description?: string; coverUrl?: string; teamId?: number; folderId?: number; workspaceId?: number | string }): Promise<LibTvProjectMeta> {
-    const payload = { ...body } as Record<string, unknown>;
-    if (body.workspaceId !== undefined) {
-      payload.folderId = Number(body.workspaceId);
+    const { workspaceId, ...rest } = body;
+    const payload: Record<string, unknown> = { ...rest };
+    if (workspaceId !== undefined) {
+      const parsedWorkspaceId = parseNumericWorkspaceId(workspaceId, "workspaceId");
+      if (payload.folderId === undefined) {
+        payload.folderId = parsedWorkspaceId;
+      }
     }
     return this.request<LibTvProjectMeta>(LIBTV_API_PATHS.projectCreate, { method: "POST", body: payload });
   }
@@ -291,11 +354,12 @@ export class LibTvApiClient {
   }
 
   async getWorkspaceDetail(workspaceId: number | string): Promise<LibTvWorkspace> {
+    const parsedId = parseNumericWorkspaceId(workspaceId, "workspaceId");
     const data = await this.request<{ folder?: LibTvWorkspace }>(LIBTV_API_PATHS.folderDetail, {
       method: "GET",
-      query: { id: Number(workspaceId) }
+      query: { id: parsedId }
     });
-    if (!data.folder) {
+    if (!isRecord(data) || !data.folder) {
       throw new CliUserError(`LibTV API error: workspace not found: ${workspaceId}`);
     }
     return data.folder;
@@ -306,7 +370,8 @@ export class LibTvApiClient {
   }
 
   updateWorkspace(workspaceId: number | string, body: { name?: string; description?: string; coverUrl?: string; teamId?: number }): Promise<LibTvWorkspace> {
-    return this.request<LibTvWorkspace>(LIBTV_API_PATHS.folderUpdate, { method: "POST", body: { id: Number(workspaceId), ...body } });
+    const parsedId = parseNumericWorkspaceId(workspaceId, "workspaceId");
+    return this.request<LibTvWorkspace>(LIBTV_API_PATHS.folderUpdate, { method: "POST", body: { id: parsedId, ...body } });
   }
 
   batchNodes(body: Record<string, unknown>): Promise<unknown> {
@@ -327,6 +392,9 @@ export class LibTvApiClient {
 
   async getGenerationProgress(body: { taskIds: string[] }): Promise<LibTvGenerationProgress[]> {
     const data = await this.request<{ progresses?: LibTvGenerationProgress[] }>(LIBTV_API_PATHS.generationProgress, { method: "POST", body });
+    if (!isRecord(data) || (data.progresses !== undefined && !Array.isArray(data.progresses))) {
+      throw new CliUserError("LibTV API 响应异常：generation progress 未返回有效对象。");
+    }
     return data.progresses ?? [];
   }
 
@@ -339,6 +407,9 @@ export class LibTvApiClient {
         displayName?: string;
       }>;
     }>(LIBTV_API_PATHS.toolSpecList, { method: "GET", query: { nodeType: query.nodeType ?? "", name: query.name ?? "" } });
+    if (!isRecord(data) || (data.tools !== undefined && !Array.isArray(data.tools))) {
+      throw new CliUserError("LibTV API 响应异常：tool specs 未返回有效对象。");
+    }
     const matches = (data.tools ?? []).map((tool) => {
       let meta: Record<string, unknown> = {};
       if (tool.metadata) {

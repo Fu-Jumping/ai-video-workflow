@@ -743,7 +743,7 @@ function extractAvoidFromSectionBody(
       for (const entry of scopedItems) {
         for (const token of declaredInSection) {
           if (entry.tags.length > 0) {
-            const linkedPath = tokenFilePaths.get(token)?.toLowerCase() ?? "";
+            const linkedPath = getTokenMapValue(tokenFilePaths, token)?.toLowerCase() ?? "";
             const matchesAnyTag = entry.tags.some((tag) => pathMatchesCandidateTag(linkedPath, tag));
             if (!matchesAnyTag) continue;
           }
@@ -1016,9 +1016,9 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
         const mdRel = toPosix(path.posix.join(TRANSITION_FRAMES_DIR, entry.name));
         const mdContent = await fs.readFile(path.join(transitionDir, entry.name), "utf8");
         for (const [token, mediaRel] of extractDeclaredTokenFileLinks(mdContent, mdRel)) {
-          if (tokenFilePaths.has(token)) continue;
+          if (getTokenMapValue(tokenFilePaths, token)) continue;
           if (await fs.pathExists(path.join(projectRoot, ...mediaRel.split("/")))) {
-            tokenFilePaths.set(token, mediaRel);
+            registerTokenPathWithAlias(tokenFilePaths, token, mediaRel);
           }
         }
         for (const [token, pendingNote] of extractDeclaredTokenPendingNotes(mdContent)) {
@@ -1087,8 +1087,8 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
       );
     }
     for (const token of candidateTokens) {
-      if (!tokenFilePaths.has(token)) {
-        tokenFilePaths.set(token, relPath);
+      if (!getTokenMapValue(tokenFilePaths, token)) {
+        registerTokenPathWithAlias(tokenFilePaths, token, relPath);
       }
     }
   }
@@ -1768,7 +1768,11 @@ export function buildCanvasExecutionCard(
 
   const selfGenKeyframeNotes: string[] = [];
   const skipAllKeyframes = shotOverride?.skipKeyframes === true;
-  const deletedKeyframeIds = new Set(shotOverride?.deletedKeyframeIds ?? []);
+  const deletedKeyframeIds = new Set(
+    Array.isArray(shotOverride?.deletedKeyframeIds)
+      ? shotOverride.deletedKeyframeIds.filter((id): id is string => typeof id === "string")
+      : []
+  );
   if (!skipAllKeyframes) {
     for (const storyboard of shot.storyboards) {
       for (const keyframe of storyboard.document.keyframes) {
@@ -1876,10 +1880,127 @@ export interface Step5VideoOverrideForAssemble {
   manualUpdatedAt?: string;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isDangerousRecordKey(key: string): boolean {
+  return key === "__proto__" || key === "constructor" || key === "prototype";
+}
+
+function sanitizeStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+function sanitizeOverrideReferenceOrder(value: unknown): OverrideReferenceSlotForAssemble[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const slots: OverrideReferenceSlotForAssemble[] = [];
+  for (const item of value) {
+    if (!isPlainObject(item)) continue;
+    slots.push({
+      ...(typeof item.id === "string" ? { id: item.id } : {}),
+      ...(typeof item.path === "string" ? { path: item.path } : {}),
+      ...(typeof item.title === "string" ? { title: item.title } : {}),
+      ...(typeof item.intent === "string" ? { intent: item.intent } : {})
+    });
+  }
+  return slots;
+}
+
+function sanitizeStep4KeyframeOverride(value: unknown): Step4KeyframeOverrideForAssemble | null {
+  if (!isPlainObject(value) || typeof value.id !== "string" || value.id.trim().length === 0) {
+    return null;
+  }
+  const avoidTerms = sanitizeStringArray(value.avoidTerms);
+  const avoidTermsEn = sanitizeStringArray(value.avoidTermsEn);
+  const referenceOrder = sanitizeOverrideReferenceOrder(value.referenceOrder);
+  return {
+    id: value.id,
+    ...(typeof value.no === "string" ? { no: value.no } : {}),
+    ...(typeof value.segmentNumber === "number" && Number.isFinite(value.segmentNumber)
+      ? { segmentNumber: value.segmentNumber }
+      : {}),
+    ...(typeof value.moment === "string" ? { moment: value.moment } : {}),
+    ...(typeof value.model === "string" ? { model: value.model } : {}),
+    ...(typeof value.platform === "string" ? { platform: value.platform as Platform } : {}),
+    ...(isPlainObject(value.params) ? { params: value.params } : {}),
+    ...(value.avoidMode === "inherit" || value.avoidMode === "override" ? { avoidMode: value.avoidMode } : {}),
+    ...(avoidTerms !== undefined ? { avoidTerms } : {}),
+    ...(avoidTermsEn !== undefined ? { avoidTermsEn } : {}),
+    ...(typeof value.leadText === "string" ? { leadText: value.leadText } : {}),
+    ...(typeof value.visualBody === "string" ? { visualBody: value.visualBody } : {}),
+    ...(referenceOrder !== undefined ? { referenceOrder } : {}),
+    ...(typeof value.syncMode === "string" ? { syncMode: value.syncMode } : {}),
+    ...(typeof value.manualPrompt === "string" ? { manualPrompt: value.manualPrompt } : {}),
+    ...(typeof value.storedBaseSha256 === "string" ? { storedBaseSha256: value.storedBaseSha256 } : {}),
+    ...(typeof value.promptSha256 === "string" ? { promptSha256: value.promptSha256 } : {}),
+    ...(typeof value.manualUpdatedAt === "string" ? { manualUpdatedAt: value.manualUpdatedAt } : {})
+  };
+}
+
+function sanitizeStep5VideoOverride(value: unknown): Step5VideoOverrideForAssemble | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const segmentLines = sanitizeStringArray(value.segmentLines);
+  const referenceOrder = sanitizeOverrideReferenceOrder(value.referenceOrder);
+  let soundConstraints: Step5VideoOverrideForAssemble["soundConstraints"];
+  if (isPlainObject(value.soundConstraints)) {
+    soundConstraints = {
+      ...(typeof value.soundConstraints.keepAmbient === "boolean"
+        ? { keepAmbient: value.soundConstraints.keepAmbient }
+        : {}),
+      ...(typeof value.soundConstraints.noMusic === "boolean" ? { noMusic: value.soundConstraints.noMusic } : {}),
+      ...(typeof value.soundConstraints.noSubtitle === "boolean"
+        ? { noSubtitle: value.soundConstraints.noSubtitle }
+        : {})
+    };
+  }
+  return {
+    ...(typeof value.model === "string" ? { model: value.model } : {}),
+    ...(typeof value.modeType === "string" ? { modeType: value.modeType } : {}),
+    ...(isPlainObject(value.params) ? { params: value.params } : {}),
+    ...(typeof value.includeSegmentDuration === "boolean"
+      ? { includeSegmentDuration: value.includeSegmentDuration }
+      : {}),
+    ...(value.styleLimitMode === "inherit" || value.styleLimitMode === "override"
+      ? { styleLimitMode: value.styleLimitMode }
+      : {}),
+    ...(typeof value.styleLimit === "string" ? { styleLimit: value.styleLimit } : {}),
+    ...(typeof value.tailStyle === "string" ? { tailStyle: value.tailStyle } : {}),
+    ...(soundConstraints !== undefined ? { soundConstraints } : {}),
+    ...(typeof value.leadBinding === "string" ? { leadBinding: value.leadBinding } : {}),
+    ...(typeof value.overviewTask === "string" ? { overviewTask: value.overviewTask } : {}),
+    ...(segmentLines !== undefined ? { segmentLines } : {}),
+    ...(referenceOrder !== undefined ? { referenceOrder } : {}),
+    ...(typeof value.syncMode === "string" ? { syncMode: value.syncMode } : {}),
+    ...(typeof value.manualPrompt === "string" ? { manualPrompt: value.manualPrompt } : {}),
+    ...(typeof value.storedBaseSha256 === "string" ? { storedBaseSha256: value.storedBaseSha256 } : {}),
+    ...(typeof value.promptSha256 === "string" ? { promptSha256: value.promptSha256 } : {}),
+    ...(typeof value.manualUpdatedAt === "string" ? { manualUpdatedAt: value.manualUpdatedAt } : {})
+  };
+}
+
+function sanitizeShotOverrideEntry(value: unknown): ShotOverrideEntryForAssemble | null {
+  if (!isPlainObject(value)) return null;
+  const deletedKeyframeIds = sanitizeStringArray(value.deletedKeyframeIds);
+  const keyframes = Array.isArray(value.keyframes)
+    ? value.keyframes
+        .map((entry) => sanitizeStep4KeyframeOverride(entry))
+        .filter((entry): entry is Step4KeyframeOverrideForAssemble => entry !== null)
+    : undefined;
+  const video = sanitizeStep5VideoOverride(value.video);
+  return {
+    ...(typeof value.skipKeyframes === "boolean" ? { skipKeyframes: value.skipKeyframes } : {}),
+    ...(deletedKeyframeIds !== undefined ? { deletedKeyframeIds } : {}),
+    ...(keyframes !== undefined ? { keyframes } : {}),
+    ...(video !== undefined ? { video } : {})
+  };
+}
+
 export function isManualPromptOverrideActive(
   override: { syncMode?: string; manualPrompt?: string } | undefined
 ): boolean {
-  if (!override || override.manualPrompt === undefined) return false;
+  if (!override || typeof override.manualPrompt !== "string") return false;
   if (override.syncMode === "auto") return false;
   return true;
 }
@@ -1913,25 +2034,25 @@ export function collectLockedPromptOverrides(
   overrides: ShotOverridesForAssemble | null | undefined,
   options?: CollectLockedPromptOverridesOptions
 ): LockedShotOverrideSummary[] {
-  if (!overrides || !overrides.shots || typeof overrides.shots !== "object") {
+  if (!overrides || !isPlainObject(overrides.shots)) {
     return [];
   }
   const results: LockedShotOverrideSummary[] = [];
   for (const [shotId, entry] of Object.entries(overrides.shots)) {
-    if (!shotId || !entry || typeof entry !== "object") continue;
+    if (!shotId || !isPlainObject(entry)) continue;
     if (options?.filterShotIds && !options.filterShotIds.has(shotId)) continue;
     if (options?.existingShotIds && !options.existingShotIds.has(shotId)) continue;
 
     const skipKeyframes = entry.skipKeyframes === true;
     const deletedSet = new Set(
-      (entry.deletedKeyframeIds ?? [])
+      (Array.isArray(entry.deletedKeyframeIds) ? entry.deletedKeyframeIds : [])
         .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
         .map((id) => id.trim())
     );
     const lockedKeyframeSet = new Set<string>();
     if (!skipKeyframes && Array.isArray(entry.keyframes)) {
       for (const kf of entry.keyframes) {
-        if (!kf || typeof kf !== "object" || typeof kf.id !== "string") continue;
+        if (!isPlainObject(kf) || typeof kf.id !== "string") continue;
         const kfId = kf.id.trim();
         if (!kfId || deletedSet.has(kfId)) continue;
         if (isManualPromptOverrideActive(kf)) {
@@ -1940,7 +2061,7 @@ export function collectLockedPromptOverrides(
       }
     }
     const lockedKeyframeIds = [...lockedKeyframeSet].sort(compareDeterministic);
-    const videoPromptLocked = isManualPromptOverrideActive(entry.video);
+    const videoPromptLocked = isPlainObject(entry.video) && isManualPromptOverrideActive(entry.video);
     const includeBySkip = options?.includeSkipSummary === true && skipKeyframes;
 
     if (lockedKeyframeIds.length === 0 && !videoPromptLocked && !includeBySkip) {
@@ -1988,17 +2109,24 @@ export async function readShotOverridesForAssemble(
   }
   try {
     const raw = await fs.readFile(overridePath, "utf8");
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/u, "")) as unknown;
+    if (!isPlainObject(parsed)) {
       return null;
     }
-    const record = parsed as Record<string, unknown>;
-    if (record.version !== 1 || !record.shots || typeof record.shots !== "object" || Array.isArray(record.shots)) {
+    if (parsed.version !== 1 || !isPlainObject(parsed.shots)) {
       return null;
+    }
+    const shots: Record<string, ShotOverrideEntryForAssemble> = {};
+    for (const [shotId, rawEntry] of Object.entries(parsed.shots)) {
+      if (!shotId || isDangerousRecordKey(shotId)) continue;
+      const sanitized = sanitizeShotOverrideEntry(rawEntry);
+      if (sanitized !== null) {
+        shots[shotId] = sanitized;
+      }
     }
     return {
       version: 1,
-      shots: record.shots as Record<string, ShotOverrideEntryForAssemble>
+      shots
     };
   } catch {
     return null;
@@ -2250,7 +2378,7 @@ export async function renderSettingOverview(projectRoot: string): Promise<string
 /* ------------------------------ 04／05 完整执行文件与发片提示词总单 ------------------------------ */
 
 function formatOverrideParamsText(params: Record<string, unknown> | undefined): string | null {
-  if (!params) return null;
+  if (!isPlainObject(params)) return null;
   const entries = Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== "");
   if (entries.length === 0) return null;
   return entries
@@ -2493,8 +2621,8 @@ export function renderStep4Section(
   if (!keyframe) return null;
 
   const override = options?.override;
-  const effectivePlatform: Platform = override?.platform ?? platform;
-  const effectiveImageModel = override?.model?.trim() || options?.imageModel;
+  const effectivePlatform: Platform = override && typeof override.platform === "string" ? override.platform : platform;
+  const effectiveImageModel = (override && typeof override.model === "string" ? override.model.trim() : "") || options?.imageModel;
   const sheetRelPath = STEP4_PROMPT_SHEET_REL_PATH;
   const mediaTargetDir = shotMediaTargetDirectory(shot, "keyframe");
   const ownAssets = storyboardOwnReferenceAssets(storyboard);
@@ -2520,7 +2648,10 @@ export function renderStep4Section(
     "- 避免：画面出现文字、水印、平台角标或分屏拼贴。",
     "- 避免：改变已定角色三视图的脸型、发型与服装主色。"
   ];
-  const overrideAvoidTerms = (override?.avoidTerms ?? []).map((item) => item.trim()).filter(Boolean);
+  const overrideAvoidTerms = (Array.isArray(override?.avoidTerms) ? override.avoidTerms : [])
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim())
+    .filter(Boolean);
   const negativeLines =
     override?.avoidMode === "override"
       ? overrideAvoidTerms.length > 0
@@ -2538,10 +2669,16 @@ export function renderStep4Section(
     paramLines.push("", `- 桌面端覆写参数：\`${extraParamText}\``);
   }
 
+  const overrideRefOrder = Array.isArray(override?.referenceOrder)
+    ? override.referenceOrder.filter((slot): slot is OverrideReferenceSlotForAssemble => isPlainObject(slot))
+    : [];
   const referenceLines =
-    override?.referenceOrder && override.referenceOrder.length > 0
-      ? override.referenceOrder.map((slot, slotIdx) => {
-          const title = slot.title || slot.id || `参考图 ${slotIdx + 1}`;
+    overrideRefOrder.length > 0
+      ? overrideRefOrder.map((slot, slotIdx) => {
+          const title =
+            (typeof slot.title === "string" && slot.title) ||
+            (typeof slot.id === "string" && slot.id) ||
+            `参考图 ${slotIdx + 1}`;
           const safeLink = safeOverrideSlotLink(sheetRelPath, slot.path);
           if (safeLink) {
             return `${String(slotIdx + 1)}. ${title}（${safeLink}）`;
@@ -2785,13 +2922,17 @@ export function renderStep5Section(
   const creative = shotCreativeDuration(shot.document, shot.storyboards.map((storyboard) => storyboard.document));
   const targetDuration = creative.complete && creative.seconds !== null ? creative.seconds + " 秒" : shot.document.targetDuration ?? "15 秒";
   const aspectRatio = options?.aspectRatio?.trim() || "16:9";
-  const videoModel = override?.model?.trim() || defaultVideoModelLabel(platform, options?.videoModel);
+  const videoModel = (typeof override?.model === "string" ? override.model.trim() : "") || defaultVideoModelLabel(platform, options?.videoModel);
   const defaultReferenceModeText =
     platform === "dreamina"
       ? "全能参考模式（即梦画布 m2v；支持首尾帧 first_last_frame）"
       : "全能参考模式";
-  const referenceModeText = override?.modeType?.trim() || defaultReferenceModeText;
-  const deletedKeyframeIds = new Set(options?.shotOverride?.deletedKeyframeIds ?? []);
+  const referenceModeText = (typeof override?.modeType === "string" ? override.modeType.trim() : "") || defaultReferenceModeText;
+  const deletedKeyframeIds = new Set(
+    Array.isArray(options?.shotOverride?.deletedKeyframeIds)
+      ? options.shotOverride.deletedKeyframeIds.filter((id): id is string => typeof id === "string")
+      : []
+  );
   const keyframeIds =
     options?.shotOverride?.skipKeyframes === true
       ? []
@@ -2803,9 +2944,19 @@ export function renderStep5Section(
           .join("、")
       : "无独立关键帧";
 
-  const hasOverrideRefs = Boolean(override?.referenceOrder && override.referenceOrder.length > 0);
+  const overrideRefOrder = Array.isArray(override?.referenceOrder)
+    ? override.referenceOrder.filter((slot): slot is OverrideReferenceSlotForAssemble => isPlainObject(slot))
+    : [];
+  const hasOverrideRefs = overrideRefOrder.length > 0;
   const uploadOrder = hasOverrideRefs
-    ? override!.referenceOrder!.map((slot, idx) => slot.title || slot.id || `参考图 ${idx + 1}`).join("、")
+    ? overrideRefOrder
+        .map(
+          (slot, idx) =>
+            (typeof slot.title === "string" && slot.title) ||
+            (typeof slot.id === "string" && slot.id) ||
+            `参考图 ${idx + 1}`
+        )
+        .join("、")
     : [
         ...assets.map((token) => token.token.replace(/^@/u, "")),
         ...keyframeIds.map((id) => shotLabel(shot) + " 关键帧 " + keyframeLabel(id))
@@ -2822,7 +2973,7 @@ export function renderStep5Section(
     ? stripTrailingNewlines(override!.manualPrompt!)
     : stripTrailingNewlines(shot.assembly.text ?? "（分镜视频提示词片段还没写齐，暂不能生成整镜正文。）");
 
-  const sc = override?.soundConstraints;
+  const sc = override && isPlainObject(override.soundConstraints) ? override.soundConstraints : undefined;
   const soundNegativeLine =
     sc === undefined
       ? "- 无配乐、无字幕。"
@@ -2850,8 +3001,10 @@ export function renderStep5Section(
     seenNegKeys.add(key);
     extraNegativeLines.push(hasExplicitProhibition(item) ? `- ${item}` : `- 排除：${item}`);
   }
-  if (override?.styleLimit?.trim()) {
-    extraNegativeLines.push(`- 风格限制：${override.styleLimit.trim()}`);
+  const styleLimitText = typeof override?.styleLimit === "string" ? override.styleLimit.trim() : "";
+  const tailStyleText = typeof override?.tailStyle === "string" ? override.tailStyle.trim() : "";
+  if (styleLimitText) {
+    extraNegativeLines.push(`- 风格限制：${styleLimitText}`);
   }
 
   const canvasCard = buildCanvasExecutionCard(shot, index, options?.shotOverride);
@@ -2859,8 +3012,11 @@ export function renderStep5Section(
     ? [
         "| 上传顺序 | 槽位占位 | 素材 / 关键帧 | 文件路径 / 状态 |",
         "| --- | --- | --- | --- |",
-        ...override!.referenceOrder!.map((slot, idx) => {
-          const title = slot.title || slot.id || `参考图 ${idx + 1}`;
+        ...overrideRefOrder.map((slot, idx) => {
+          const title =
+            (typeof slot.title === "string" && slot.title) ||
+            (typeof slot.id === "string" && slot.id) ||
+            `参考图 ${idx + 1}`;
           const safeLink = safeOverrideSlotLink(sheetRelPath, slot.path);
           const pathOrStatus = safeLink ?? "桌面端指定槽位";
           return `| ${String(idx + 1)} | \`{{Mixed ${String(idx + 1)}}}\` | ${tableCell(title)} | ${tableCell(pathOrStatus)} |`;
@@ -2934,15 +3090,18 @@ export function renderStep5Section(
     "| 负面约束 | 见上方「负面约束」区块，逐条粘贴到平台 |",
     `| 目标视频存放目录 | \`${mediaTargetDir}/\` |`,
     ...(overrideParamText ? [`| 覆写参数 | \`${overrideParamText}\` |`] : []),
-    ...(override?.styleLimit?.trim() ? [`| 风格限制 | ${tableCell(override.styleLimit.trim())} |`] : []),
-    ...(override?.tailStyle?.trim() ? [`| 风格与收束覆写 | ${tableCell(override.tailStyle.trim())} |`] : []),
+    ...(styleLimitText ? [`| 风格限制 | ${tableCell(styleLimitText)} |`] : []),
+    ...(tailStyleText ? [`| 风格与收束覆写 | ${tableCell(tailStyleText)} |`] : []),
     "",
     "#### 参考素材映射",
     "",
     hasOverrideRefs
-      ? override!.referenceOrder!
+      ? overrideRefOrder
           .map((slot, idx) => {
-            const title = slot.title || slot.id || `参考图 ${idx + 1}`;
+            const title =
+              (typeof slot.title === "string" && slot.title) ||
+              (typeof slot.id === "string" && slot.id) ||
+              `参考图 ${idx + 1}`;
             const safeLink = safeOverrideSlotLink(sheetRelPath, slot.path);
             return safeLink
               ? `- ${title}：${safeLink} — 按上传顺序绑定。`
@@ -3017,14 +3176,24 @@ export function renderStep4PromptSheet(
   const sections: string[] = [];
   const skippedNotes: string[] = [];
 
+  const shotsMap = overrides && isPlainObject(overrides.shots) ? overrides.shots : undefined;
   for (const shot of orderedShots(tree)) {
-    const shotOverride = overrides?.shots?.[shot.shotId];
+    const rawShotOverride = shotsMap ? shotsMap[shot.shotId] : undefined;
+    const shotOverride: ShotOverrideEntryForAssemble | undefined = isPlainObject(rawShotOverride) ? rawShotOverride : undefined;
     if (shotOverride?.skipKeyframes === true) {
       skippedNotes.push(`- ${shotLabel(shot)}：已跳过关键帧（桌面端覆写 \`skipKeyframes: true\`）`);
       continue;
     }
-    const deletedSet = new Set(shotOverride?.deletedKeyframeIds ?? []);
-    const kfOverrides = new Map((shotOverride?.keyframes ?? []).map((entry) => [entry.id, entry]));
+    const deletedSet = new Set(
+      Array.isArray(shotOverride?.deletedKeyframeIds)
+        ? shotOverride.deletedKeyframeIds.filter((id): id is string => typeof id === "string")
+        : []
+    );
+    const kfOverrides = new Map(
+      (Array.isArray(shotOverride?.keyframes) ? shotOverride.keyframes : [])
+        .filter((entry): entry is Step4KeyframeOverrideForAssemble => isPlainObject(entry) && typeof entry.id === "string")
+        .map((entry) => [entry.id, entry])
+    );
 
     for (const storyboard of shot.storyboards) {
       for (const keyframe of storyboard.document.keyframes) {
@@ -3082,10 +3251,12 @@ export function renderStep5PromptSheet(
   const platforms = platformDefaults(config);
   const sections: string[] = [];
 
+  const shotsMap = overrides && isPlainObject(overrides.shots) ? overrides.shots : undefined;
   for (const shot of orderedShots(tree)) {
     if (shot.storyboards.length === 0) continue;
-    const shotOverride = overrides?.shots?.[shot.shotId];
-    const videoOverride = shotOverride?.video;
+    const rawShotOverride = shotsMap ? shotsMap[shot.shotId] : undefined;
+    const shotOverride: ShotOverrideEntryForAssemble | undefined = isPlainObject(rawShotOverride) ? rawShotOverride : undefined;
+    const videoOverride = shotOverride && isPlainObject(shotOverride.video) ? shotOverride.video : undefined;
     sections.push(
       renderStep5Section(shot, platforms.video, index, {
         aspectRatio: platforms.aspectRatio,
@@ -3380,7 +3551,7 @@ function mergeAutoBlocks(
   const changedBlocks: string[] = [];
 
   for (const spec of specs) {
-    const existingBody = getContentBlockBody(next, spec.name);
+    const existingBody = getContentBlockBody(next, spec.name, "auto");
     if (existingBody === null) {
       const trimmed = next.replace(/\n+$/u, "");
       const rendered = renderHashedAutoBlock(spec.name, spec.body);
@@ -3402,7 +3573,7 @@ function mergeAutoBlocks(
     if (driftState === "clean" && stripTrailingNewlines(stripBlockHash(existingBody)) === stripTrailingNewlines(spec.body)) {
       continue;
     }
-    const replaced = replaceContentBlockBody(next, spec.name, spec.body);
+    const replaced = replaceContentBlockBody(next, spec.name, spec.body, "auto");
     if (replaced === null) continue;
     if (replaced !== next) changedBlocks.push(spec.name);
     next = replaced;
@@ -3699,6 +3870,24 @@ export function platformDefaults(
  *
  * 幂等：同样输入重复整理，文件内容逐字不变。
  */
+function isVideoPromptAssemblyIssue(issue: VerificationIssue): boolean {
+  return (
+    issue.code === "content-identity-invalid" &&
+    (issue.message.includes("缺少「视频提示词」") ||
+      issue.message.includes("「视频提示词」区块里没有代码块") ||
+      issue.message.includes("缺少视频提示词代码块") ||
+      issue.message.includes("没有视频提示词正文片段"))
+  );
+}
+
+function isDuplicateIdentityIssue(issue: VerificationIssue): boolean {
+  return (
+    issue.code === "duplicate-shot-id" ||
+    (issue.code === "content-identity-invalid" &&
+      (issue.message.includes("对应了多个场目录") || issue.message.includes("对应了多个目录")))
+  );
+}
+
 export async function assembleContentTree(projectRoot: string, options: AssembleOptions = {}): Promise<AssembleResult> {
   const issues: VerificationIssue[] = [];
   const changes: AssembleChange[] = [];
@@ -3726,13 +3915,22 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
   }
 
   const tree = await buildContentTree(projectRoot);
-  // 镜内关键帧编号重复（J1）与镜头时长超限随整理输出：
+  // 镜内关键帧编号重复（J1）、镜头时长超限、分镜前缀/序号错误、视频提示词缺段、
+  // 以及重复镜头/场/镜头组编号冲突随整理输出；
+  // 指定 onlyRelPaths 时仅转发落在目标集合内的问题，避免无关未完成草稿阻塞定向对齐/编辑。
   // 其余结构问题仍由 verify 负责（整理会重建骨架，「文件缺失」这类问题在重建后不成立，不能照搬）。
+  const isForwardedTreeIssue = (issue: VerificationIssue): boolean =>
+    (issue.code === "invalid-keyframe-mapping" && issue.message.includes("重复使用")) ||
+    issue.code === "shot-duration-exceeded" ||
+    issue.code === "content-segment-prefix-mismatch" ||
+    issue.code === "invalid-storyboard-segment-count" ||
+    isVideoPromptAssemblyIssue(issue) ||
+    isDuplicateIdentityIssue(issue);
   issues.push(
     ...tree.issues.filter(
       (issue) =>
-        (issue.code === "invalid-keyframe-mapping" && issue.message.includes("重复使用")) ||
-        issue.code === "shot-duration-exceeded"
+        isForwardedTreeIssue(issue) &&
+        (allowedWriteKeys === null || (issue.path !== undefined && isAllowedRelPath(issue.path)))
     )
   );
   const index = await loadMaterialIndex(projectRoot);
@@ -3788,7 +3986,7 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
       { name: BLOCK.shotVideoPromptPreview, body: renderShotVideoPromptPreview(shot) }
     ];
     if (shot.document.isSingleFile) {
-      const presentSpecs = allSpecs.filter((spec) => getContentBlockBody(shot.document.raw, spec.name) !== null);
+      const presentSpecs = allSpecs.filter((spec) => getContentBlockBody(shot.document.raw, spec.name, "auto") !== null);
       if (presentSpecs.length > 0) {
         blockPlans.push({
           relPath: shot.relPath,
@@ -3822,7 +4020,7 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
       }
       let content = plan.skeleton;
       for (const spec of plan.specs) {
-        const replaced = replaceContentBlockBody(content, spec.name, spec.body);
+        const replaced = replaceContentBlockBody(content, spec.name, spec.body, "auto");
         if (replaced !== null) content = replaced;
       }
       plans.push({ relPath: plan.relPath, content: ensureTrailingNewline(content), generated: false });
@@ -4004,7 +4202,15 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
 
   return {
     ok:
-      issues.every((issue) => issue.code !== "content-tree-incomplete" && issue.code !== "content-block-marker-invalid") &&
+      issues.every(
+        (issue) =>
+          issue.code !== "content-tree-incomplete" &&
+          issue.code !== "content-block-marker-invalid" &&
+          issue.code !== "content-segment-prefix-mismatch" &&
+          issue.code !== "invalid-storyboard-segment-count" &&
+          !isVideoPromptAssemblyIssue(issue) &&
+          !isDuplicateIdentityIssue(issue)
+      ) &&
       writeFailures.length === 0,
     mode: resolution.mode,
     changes: [...merged.values()].sort((left, right) => compareDeterministic(left.relPath, right.relPath)),
@@ -4232,7 +4438,7 @@ export async function checkContentConsistency(projectRoot: string): Promise<Cons
       const parsedBlocks = parseContentBlocks(content, spec.relPath);
       issues.push(...parsedBlocks.issues);
     }
-    const body = getContentBlockBody(content, spec.name);
+    const body = getContentBlockBody(content, spec.name, "auto");
     if (body === null) continue;
     const expected = stripTrailingNewlines(spec.body);
     const actual = stripTrailingNewlines(stripBlockHash(body));

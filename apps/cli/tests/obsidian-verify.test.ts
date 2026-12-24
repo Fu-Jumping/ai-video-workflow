@@ -553,4 +553,39 @@ describe("verifyObsidianVault", () => {
     expect(result.issues.filter((issue) => issue.code === "missing-obsidian-source-path")).toEqual([]);
     expect(result.ok).toBe(true);
   });
+
+  test("CF1 #9: verifies anchors and outgoing links on uppercase .MD and .BASE vault files", async () => {
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-upper-ext-"));
+    tempRoots.push(outRoot);
+    const projectRoot = officialExampleRoot();
+    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+
+    await fs.outputFile(
+      path.join(outRoot, "04_个人笔记", "TargetNote.MD"),
+      "# TargetNote\n\n## ValidHeading\n\nSee [[04_个人笔记/MissingUpperTarget.MD]].\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(outRoot, "04_个人笔记", "Views.BASE"),
+      "views:\n  - type: table\n    name: UpperView\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(outRoot, "04_个人笔记", "Caller.MD"),
+      "# Caller\n\n[[04_个人笔记/TargetNote.MD#ValidHeading]]\n[[04_个人笔记/Views.BASE#UpperView]]\n[[04_个人笔记/Views.BASE#MissingView]]\n",
+      "utf8"
+    );
+
+    const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
+    const linkIssues = result.issues.filter(
+      (issue) => issue.code === "broken-obsidian-markdown-link" || issue.code === "broken-obsidian-markdown-anchor"
+    );
+    // TargetNote.MD outgoing broken link must be detected
+    expect(linkIssues.some((issue) => issue.path === "04_个人笔记/TargetNote.MD" && issue.message.includes("MissingUpperTarget.MD"))).toBe(true);
+    // Valid uppercase .MD heading and .BASE view anchors must NOT be reported broken
+    expect(linkIssues.some((issue) => issue.message.includes("ValidHeading"))).toBe(false);
+    expect(linkIssues.some((issue) => issue.message.includes("UpperView"))).toBe(false);
+    // Missing .BASE view anchor on uppercase .BASE file MUST be reported broken
+    expect(linkIssues.some((issue) => issue.path === "04_个人笔记/Caller.MD" && issue.message.includes("MissingView"))).toBe(true);
+  });
 });

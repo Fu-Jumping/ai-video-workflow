@@ -6,6 +6,7 @@ import { assertNoSymlinkInsideRoot, compareCodePoints, isStrictlyInsidePath } fr
 import {
   buildContentTree,
   getContentBlockBody,
+  parseContentBlocks,
   renderAutoBlock,
   renderManualBlock,
   replaceContentBlockBody,
@@ -89,9 +90,10 @@ function shotLabelOf(shotId: string): string {
 }
 
 function formatClock(totalSeconds: number): string {
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds - minutes * 60;
-  return String(minutes).padStart(2, "0") + ":" + seconds.toFixed(1).padStart(4, "0");
+  const totalTenths = Math.round(totalSeconds * 10);
+  const minutes = Math.floor(totalTenths / 600);
+  const tenths = totalTenths % 600;
+  return String(minutes).padStart(2, "0") + ":" + (tenths / 10).toFixed(1).padStart(4, "0");
 }
 
 /** 读取一个镜头的视频选用信息；无记录/无候选返回 null。 */
@@ -249,15 +251,38 @@ function renderPlanDocument(rows: RoughCutRow[]): string {
 
 const MARKDOWN_TABLE_SEPARATOR_RE = /^\|\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|$/u;
 
-/** 从既有顺序表读「镜头 → 成片顺序」与既有选用文件名（用于校验）。 */
-export async function readRoughCutTableRows(
-  projectRoot: string
-): Promise<{ cutOrders: Map<string, number>; files: Map<string, string | null>; duplicateShotKeys: string[]; raw: string } | null> {
+interface RoughCutTableRows {
+  cutOrders: Map<string, number>;
+  files: Map<string, string | null>;
+  duplicateShotKeys: string[];
+  raw: string;
+}
+
+type RoughCutTableState =
+  | { status: "missing" }
+  | { status: "corrupt"; raw: string }
+  | { status: "ok"; table: RoughCutTableRows };
+
+async function entryExists(targetPath: string): Promise<boolean> {
+  try {
+    await fs.lstat(targetPath);
+    return true;
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return false;
+    }
+    throw error;
+  }
+}
+
+async function readRoughCutTableState(projectRoot: string): Promise<RoughCutTableState> {
   const absPath = path.join(projectRoot, ROUGH_CUT_PLAN_FILE);
-  if (!(await fs.pathExists(absPath))) return null;
+  if (!(await fs.pathExists(absPath))) return { status: "missing" };
   const raw = await fs.readFile(absPath, "utf8");
-  const body = getContentBlockBody(raw, TABLE_BLOCK_NAME);
-  if (body === null) return null;
+  const parsedBlocks = parseContentBlocks(raw, ROUGH_CUT_PLAN_FILE);
+  if (parsedBlocks.issues.length > 0) return { status: "corrupt", raw };
+  const body = getContentBlockBody(raw, TABLE_BLOCK_NAME, "auto");
+  if (body === null) return { status: "corrupt", raw };
   const cutOrders = new Map<string, number>();
   const files = new Map<string, string | null>();
   const duplicateShotKeys: string[] = [];
@@ -278,7 +303,13 @@ export async function readRoughCutTableRows(
     cutOrders.set(shotKey, cutOrder);
     files.set(shotKey, cells[4] === "—" ? null : cells[4]);
   }
-  return { cutOrders, files, duplicateShotKeys, raw };
+  return { status: "ok", table: { cutOrders, files, duplicateShotKeys, raw } };
+}
+
+/** 从既有顺序表读「镜头 → 成片顺序」与既有选用文件名（用于校验）。 */
+export async function readRoughCutTableRows(projectRoot: string): Promise<RoughCutTableRows | null> {
+  const state = await readRoughCutTableState(projectRoot);
+  return state.status === "ok" ? state.table : null;
 }
 
 /**
@@ -293,19 +324,48 @@ export async function refreshRoughCutPlan(projectRoot: string): Promise<RoughCut
   issues.push(...resolution.issues);
   const { rows, issues: rowIssues } = await buildRoughCutRows(projectRoot);
   issues.push(...rowIssues);
-  const existing = await readRoughCutTableRows(projectRoot);
+  const tableState = await readRoughCutTableState(projectRoot);
+  if (tableState.status === "corrupt") {
+    issues.push({
+      code: "content-block-marker-invalid",
+      message:
+        "「" +
+        ROUGH_CUT_PLAN_FILE +
+        "」已存在但「" +
+        TABLE_BLOCK_NAME +
+        "」自动区块标记缺失或已损坏；为保护手写「" +
+        MANUAL_BLOCK_NAME +
+        "」记录，本次拒绝覆盖。请修复区块标记后再刷新。",
+      path: ROUGH_CUT_PLAN_FILE
+    });
+    return { ok: false, mode: resolution.mode, rows: [], issues };
+  }
+  const existing = tableState.status === "ok" ? tableState.table : null;
   const ordered = assignCutOrders(rows, existing?.cutOrders ?? new Map());
   accumulateTimeline(ordered);
 
   const absPath = path.join(projectRoot, ROUGH_CUT_PLAN_FILE);
-  const document = renderPlanDocument(ordered);
-  if (existing !== null && existing.raw.includes(`avw:auto:start name=${TABLE_BLOCK_NAME}`)) {
-    const replaced = replaceContentBlockBody(existing.raw, TABLE_BLOCK_NAME, tableBody(ordered));
-    if (replaced !== null) {
-      await fs.outputFile(absPath, replaced, "utf8");
-      return { ok: issues.length === 0, mode: resolution.mode, rows: ordered, issues };
+  if (existing !== null) {
+    const replaced = replaceContentBlockBody(existing.raw, TABLE_BLOCK_NAME, tableBody(ordered), "auto");
+    if (replaced === null) {
+      issues.push({
+        code: "content-block-marker-invalid",
+        message:
+          "「" +
+          ROUGH_CUT_PLAN_FILE +
+          "」中的「" +
+          TABLE_BLOCK_NAME +
+          "」自动区块标记无法安全替换；为保护手写「" +
+          MANUAL_BLOCK_NAME +
+          "」记录，本次拒绝覆盖。请修复区块标记后再刷新。",
+        path: ROUGH_CUT_PLAN_FILE
+      });
+      return { ok: false, mode: resolution.mode, rows: [], issues };
     }
+    await fs.outputFile(absPath, replaced, "utf8");
+    return { ok: issues.length === 0, mode: resolution.mode, rows: ordered, issues };
   }
+  const document = renderPlanDocument(ordered);
   await fs.outputFile(absPath, document, "utf8");
   return { ok: issues.length === 0, mode: resolution.mode, rows: ordered, issues };
 }
@@ -321,8 +381,8 @@ export async function checkRoughCutPlan(projectRoot: string): Promise<RoughCutPl
   if (!resolution.supported || resolution.mode !== "content-tree" || !resolution.contentRootExists) {
     return { ok: false, mode: resolution.mode, rows: [], issues: resolution.issues };
   }
-  const existing = await readRoughCutTableRows(projectRoot);
-  if (existing === null) {
+  const tableState = await readRoughCutTableState(projectRoot);
+  if (tableState.status === "missing") {
     issues.push({
       code: "roughcut-plan-mismatch",
       message: "缺少「" + ROUGH_CUT_PLAN_FILE + "」；请先跑 `roughcut plan --project <项目路径>` 生成顺序表。",
@@ -330,6 +390,20 @@ export async function checkRoughCutPlan(projectRoot: string): Promise<RoughCutPl
     });
     return { ok: false, mode: resolution.mode, rows: [], issues };
   }
+  if (tableState.status === "corrupt") {
+    issues.push({
+      code: "content-block-marker-invalid",
+      message:
+        "「" +
+        ROUGH_CUT_PLAN_FILE +
+        "」中的「" +
+        TABLE_BLOCK_NAME +
+        "」自动区块标记缺失或已损坏；请修复区块标记后再校验或刷新。",
+      path: ROUGH_CUT_PLAN_FILE
+    });
+    return { ok: false, mode: resolution.mode, rows: [], issues };
+  }
+  const existing = tableState.table;
   for (const duplicateShotKey of existing.duplicateShotKeys) {
     issues.push({
       code: "roughcut-plan-mismatch",
@@ -481,11 +555,11 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
   const conflicts: string[] = [];
   const manifestPath = path.join(outDir, MEDIA_PACK_MANIFEST_FILE);
   const instructionsPath = path.join(outDir, MEDIA_PACK_INSTRUCTIONS_FILE);
-  if (await fs.pathExists(manifestPath)) conflicts.push(MEDIA_PACK_MANIFEST_FILE);
-  if (await fs.pathExists(instructionsPath)) conflicts.push(MEDIA_PACK_INSTRUCTIONS_FILE);
+  if (await entryExists(manifestPath)) conflicts.push(MEDIA_PACK_MANIFEST_FILE);
+  if (await entryExists(instructionsPath)) conflicts.push(MEDIA_PACK_INSTRUCTIONS_FILE);
   const planned = checked.rows.map((row) => ({ row, directoryName: mediaPackSegmentDirectoryName(row) }));
   for (const segment of planned) {
-    if (await fs.pathExists(path.join(outDir, segment.directoryName))) conflicts.push(segment.directoryName + "/");
+    if (await entryExists(path.join(outDir, segment.directoryName))) conflicts.push(segment.directoryName + "/");
   }
   if (conflicts.length > 0) {
     issues.push({
@@ -550,6 +624,7 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
               path: segment.directoryName
             });
           } else {
+            await assertNoSymlinkInsideRoot(outDir, destPath, "素材包目标文件");
             await fs.copyFile(source, destPath);
             copiedFiles.push(row.videoFile);
           }
@@ -564,8 +639,10 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
       }
     }
     if (copiedFiles.length === 0) {
+      const missingNotePath = path.join(segmentDir, "缺素材说明.md");
+      await assertNoSymlinkInsideRoot(outDir, missingNotePath, "缺素材说明");
       await fs.writeFile(
-        path.join(segmentDir, "缺素材说明.md"),
+        missingNotePath,
         [
           "# 缺素材说明",
           "",
@@ -582,7 +659,9 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
   }
 
   const manifest = renderMediaPackManifest(checked.rows, segments);
+  await assertNoSymlinkInsideRoot(outDir, manifestPath, "素材包清单");
   await fs.writeFile(manifestPath, manifest, "utf8");
+  await assertNoSymlinkInsideRoot(outDir, instructionsPath, "粗剪顺序说明");
   await fs.writeFile(instructionsPath, renderRoughCutInstructions(segments), "utf8");
   return { ok: issues.length === 0, outDir, segments, manifestPath, instructionsPath, issues };
 }

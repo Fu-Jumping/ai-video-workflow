@@ -81,6 +81,7 @@ export function mp4DurationSeconds(filePath: string): number | undefined {
         const mvhd = findBoxBody(fd, header.bodyStart, header.bodyStart + header.bodySize, "mvhd");
         if (!mvhd || mvhd.length < 20) return undefined;
         const version = mvhd[0]!;
+        if (version !== 0 && version !== 1) return undefined;
         if (version === 1) {
           if (mvhd.length < 32) return undefined;
           const timescale = mvhd.readUInt32BE(20);
@@ -132,6 +133,10 @@ export function mp4VideoTrackSize(filePath: string): { width: number; height: nu
             const tkhd = findBoxBody(fd, trak.bodyStart, trak.bodyStart + trak.bodySize, "tkhd", 96);
             if (tkhd && tkhd.length >= 84) {
               const version = tkhd[0]!;
+              if (version !== 0 && version !== 1) {
+                trakOffset += trak.totalSize;
+                continue;
+              }
               const widthOffset = version === 1 ? 88 : 76;
               if (tkhd.length >= widthOffset + 8) {
                 const width = tkhd.readUInt32BE(widthOffset) / 65536;
@@ -183,6 +188,8 @@ export function wavDurationSeconds(filePath: string): number | undefined {
         if (read >= 16) byteRate = fmt.readUInt32LE(8);
         if (dataSize !== undefined) break;
       } else if (chunkId === "data") {
+        const remaining = Math.max(0, fileEnd - (offset + 8));
+        if (chunkSize > remaining) return undefined;
         dataSize = chunkSize;
         if (byteRate !== undefined) break;
       }

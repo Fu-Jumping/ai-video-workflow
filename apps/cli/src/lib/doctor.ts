@@ -16,6 +16,7 @@ import {
   STORY_KERNEL_FILE
 } from "./constants.js";
 import { projectionManifestPath } from "./obsidian/manifest.js";
+import { assertNoSymlinkInsideRoot } from "./fs-utils.js";
 import { PROMPT_LINT_SUGGESTIONS } from "./prompt-linter.js";
 import { listStep2SettingDocuments } from "./setting-models.js";
 
@@ -822,6 +823,19 @@ export async function checkProjectFreshness(
         const manifestAbs = path.join(obsidianRoot, candidate);
         if (!(await fs.pathExists(manifestAbs))) continue;
         const manifestRel = normalizePosix(path.posix.join("_views", "obsidian", candidate));
+        try {
+          await assertNoSymlinkInsideRoot(projectRoot, manifestAbs, "Obsidian projection manifest");
+        } catch (error) {
+          recordStale({
+            downstreamPath: manifestRel,
+            upstreamPath: newestAllUpstream.relPath,
+            reason: error instanceof Error ? error.message : "manifest 路径包含符号链接，已拒绝读取",
+            suggestion: "移除符号链接后重新运行 export-obsidian 生成普通文件清单",
+            upstreamMtimeMs: newestAllUpstream.mtimeMs,
+            downstreamMtimeMs: 0
+          });
+          continue;
+        }
         const manifestStat = await fs.lstat(manifestAbs).catch(() => null);
         if (!manifestStat || manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
           recordStale({

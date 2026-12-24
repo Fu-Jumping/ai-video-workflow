@@ -135,15 +135,16 @@ function normalizeStep(value: string): number {
 
 function normalizeShotId(value: string): string {
   const trimmed = value.trim();
-  const match = trimmed.match(/^(?:(?:shot|镜头)[-_ ]?)?(\d+)$/i);
+  const match = trimmed.match(/^(?:(?:shot|镜头)[-_ ]?)?(\d+)([a-z])?$/i);
   if (!match) {
-    throw new CliUserError(`Invalid clean-view shot: ${value}. Expected shot-001 or a number such as 1.`);
+    throw new CliUserError(`Invalid clean-view shot: ${value}. Expected shot-001, shot-001a or a number such as 1.`);
   }
   const shotNumber = Number.parseInt(match[1], 10);
   if (shotNumber < 1) {
-    throw new CliUserError(`Invalid clean-view shot: ${value}. Expected shot-001 or a number such as 1.`);
+    throw new CliUserError(`Invalid clean-view shot: ${value}. Expected shot-001, shot-001a or a number such as 1.`);
   }
-  return `shot-${String(shotNumber).padStart(3, "0")}`;
+  const suffix = (match[2] ?? "").toLowerCase();
+  return `shot-${String(shotNumber).padStart(3, "0")}${suffix}`;
 }
 
 function normalizeVaultDir(value: string): string {
@@ -378,10 +379,12 @@ function pathMatchesShot(value: string | undefined, shotId: string): boolean {
   if (new RegExp(`(?:^|[^A-Za-z0-9])${escapedShotId}(?:$|[^A-Za-z0-9])`, "i").test(value)) {
     return true;
   }
-  const shotNumber = shotId.match(/(\d+)$/)?.[1] ?? "";
+  const match = shotId.match(/(\d+)([a-z]?)$/i);
+  const shotNumber = match?.[1] ?? "";
   if (!shotNumber) return false;
+  const suffix = (match?.[2] ?? "").toLowerCase();
   const numeric = String(Number.parseInt(shotNumber, 10));
-  return new RegExp(`(?:^|[^A-Za-z0-9])(?:shot|镜头)[-_ ]?0*${numeric}(?:\\D|$)`, "i").test(value);
+  return new RegExp(`(?:^|[^A-Za-z0-9])(?:shot|镜头)[-_ ]?0*${numeric}${suffix}(?:[^A-Za-z0-9]|$)`, "i").test(value);
 }
 
 function entryMatchesStep(entry: ObsidianProjectionManifestEntry, step: number): boolean {
@@ -544,6 +547,11 @@ export async function cleanInProjectObsidianView({
   const normalizedFilter = normalizeCleanViewFilter(filter);
   await readWorkflowProjectConfig(resolvedProjectRoot);
   const vaultRoot = resolveInProjectObsidianView(resolvedProjectRoot);
+  try {
+    await assertNoSymlinkInsideRoot(resolvedProjectRoot, vaultRoot, "Obsidian view");
+  } catch {
+    throw new CliUserError(`Obsidian view must be a non-symlink directory: ${vaultRoot}`);
+  }
   if (!(await fs.pathExists(vaultRoot))) {
     return {
       projectRoot: resolvedProjectRoot,

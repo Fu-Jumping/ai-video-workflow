@@ -88,7 +88,7 @@ export interface MediaReviewAsset {
   exists: boolean;
 }
 
-const WINDOWS_RESERVED_DEVICE_NAME = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/iu;
+const WINDOWS_RESERVED_DEVICE_NAME = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])[ ]*(?:\.|$)/iu;
 
 function sanitizeMediaAssetFileName(raw: string): string {
   const normalized = raw.replace(/\\/gu, "/").replace(/^[A-Za-z]:/u, "");

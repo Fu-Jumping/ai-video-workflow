@@ -17,6 +17,7 @@ import { readProjectConfig } from "./project-config.js";
 import { PROJECT_REVIEW_LOCK_REL_PATH, withProjectFileLock } from "./project-file-lock.js";
 import { lintProjectPrompts } from "./prompt-linter.js";
 import {
+  assertSafeAnnotationWriteTargetsUnlocked,
   commitReviewAnnotationsUnlocked,
   planResolveAnnotationsForPushUnlocked,
   reopenAnnotationsForRevertedBatch,
@@ -395,6 +396,7 @@ export type ReviewQueueErrorCode =
   | "review-partial-not-capable"
   | "review-partial-invalid-selection"
   | "review-auto-summary-unsupported"
+  | "review-auto-summary-assemble-failed"
   | "content-summary-manual-drift";
 
 export interface ReviewFileDriftDetail {
@@ -1563,10 +1565,22 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
     };
 
     const batchAbs = queueBatchAbsPath(projectRoot, batchId);
+    if (annotationPlan && annotationPlan.nextData !== null) {
+      await assertSafeAnnotationWriteTargetsUnlocked(projectRoot);
+    }
     await atomicWriteUtf8(batchAbs, `${JSON.stringify(batch, null, 2)}\n`, projectRoot);
 
     if (annotationPlan && annotationPlan.nextData !== null) {
-      await commitReviewAnnotationsUnlocked(projectRoot, annotationPlan.nextData);
+      try {
+        await commitReviewAnnotationsUnlocked(projectRoot, annotationPlan.nextData);
+      } catch (error) {
+        await fsp.unlink(batchAbs).catch((unlinkErr: unknown) => {
+          if ((unlinkErr as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+            // Preserve the original annotation commit error.
+          }
+        });
+        throw error;
+      }
     }
 
     await maybeAutoArchiveResolvedBatchesUnlocked(projectRoot);
@@ -3123,10 +3137,24 @@ export async function revertReviewFiles(
       // 严格非破坏重拼：不传 force: true、不传 skipBackup: true，确保无关镜头的人工精修 100% 完好保留
       try {
         const assembleRes = await assembleContentTree(resolvedRoot, { force: false });
-        reassembled = true;
+        const failedKeySet = new Set(
+          assembleRes.writeFailures.map((f) => pathKey(normalizePosix(f.relPath)))
+        );
+        if (!assembleRes.ok || assembleRes.writeFailures.length > 0) {
+          reassembleWarning =
+            assembleRes.writeFailures.length > 0
+              ? assembleRes.writeFailures.map((f) => `${normalizePosix(f.relPath)}（${f.message}）`).join("；")
+              : assembleRes.issues.map((issue) => issue.message).filter((m) => m.length > 0).join("；") ||
+                `内容树重拼未成功（模式：${assembleRes.mode}）。`;
+          console.warn(`[review-queue] 撤销后自动重拼内容树未完全成功：${reassembleWarning}`);
+        }
+        reassembled = assembleRes.mode === "content-tree" && assembleRes.writeFailures.length === 0;
         reassembledChangedPaths = new Set(
           assembleRes.changes
-            .filter((change) => change.kind !== "unchanged")
+            .filter(
+              (change) =>
+                change.kind !== "unchanged" && !failedKeySet.has(pathKey(normalizePosix(change.relPath)))
+            )
             .map((change) => normalizePosix(change.relPath))
         );
       } catch (error: unknown) {
@@ -3638,7 +3666,18 @@ export async function applyPartialReviewFile(
 
           try {
             const assembleRes = await assembleContentTree(resolvedRoot, { force: false });
-            reassembled = true;
+            const failedKeySet = new Set(
+              assembleRes.writeFailures.map((f) => pathKey(normalizePosix(f.relPath)))
+            );
+            if (!assembleRes.ok || assembleRes.writeFailures.length > 0) {
+              reassembleWarning =
+                assembleRes.writeFailures.length > 0
+                  ? assembleRes.writeFailures.map((f) => `${normalizePosix(f.relPath)}（${f.message}）`).join("；")
+                  : assembleRes.issues.map((issue) => issue.message).filter((m) => m.length > 0).join("；") ||
+                    `内容树重拼未成功（模式：${assembleRes.mode}）。`;
+              console.warn(`[review-queue] 局部保留后自动重拼内容树未完全成功：${reassembleWarning}`);
+            }
+            reassembled = assembleRes.mode === "content-tree" && assembleRes.writeFailures.length === 0;
             pendingReassembledChangedPaths = new Set<string>();
             const manifestIndex = caseInsensitiveOs
               ? buildCaseInsensitiveIndex(Object.entries(manifest.files))
@@ -3650,6 +3689,7 @@ export async function applyPartialReviewFile(
               if (change.kind === "unchanged") continue;
               const changedRel = normalizePosix(change.relPath);
               const pk = pathKey(changedRel);
+              if (failedKeySet.has(pk)) continue;
               if (cleanBaselineKeysBeforeReassemble.has(pk)) {
                 const refreshed = await readDiskFileForReview(resolvedRoot, changedRel);
                 if (!refreshed) continue;
@@ -3954,6 +3994,35 @@ export async function realignAutoSummaryReviewFiles(
               batchId: normalizedBatchId,
               relPaths: blockedPaths.length > 0 ? blockedPaths : targets.map((t) => t.canonicalRelPath),
               manualDriftRelPaths: blockedPaths.length > 0 ? blockedPaths : targets.map((t) => t.canonicalRelPath)
+            }
+          );
+        }
+        if (assembleRes.writeFailures.length > 0) {
+          const failedPaths = assembleRes.writeFailures.map((f) => normalizePosix(f.relPath));
+          const detail = assembleRes.writeFailures
+            .map((f) => `${normalizePosix(f.relPath)}（${f.message}）`)
+            .join("；");
+          throw new ReviewQueueError(
+            "review-auto-summary-assemble-failed",
+            409,
+            `自动汇总总单重拼写入失败：${detail}`,
+            {
+              batchId: normalizedBatchId,
+              relPaths: failedPaths.length > 0 ? failedPaths : targets.map((t) => t.canonicalRelPath)
+            }
+          );
+        }
+        if (!assembleRes.ok) {
+          const detail =
+            assembleRes.issues.map((issue) => issue.message).filter((m) => m.length > 0).join("；") ||
+            `内容树重拼未成功（模式：${assembleRes.mode}）。`;
+          throw new ReviewQueueError(
+            "review-auto-summary-assemble-failed",
+            409,
+            `自动汇总总单重拼失败：${detail}`,
+            {
+              batchId: normalizedBatchId,
+              relPaths: targets.map((t) => t.canonicalRelPath)
             }
           );
         }

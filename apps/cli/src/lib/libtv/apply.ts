@@ -7,14 +7,18 @@ import { CliUserError } from "../cli-errors.js";
 import { effectiveKeyframeMode } from "../constants.js";
 import { resolveContentMode } from "../content-tree.js";
 import { readProjectConfig } from "../project-config.js";
+import { listStep2SettingDocuments } from "../setting-models.js";
 import { runNodeGeneration, LibTvGenerationError } from "./execution.js";
 import { readState, readBinding, requireBinding, writeState } from "./project-binding.js";
 import { classifyLibTvGenerationError, describeLibTvFailureClass } from "./failures.js";
 import { firstNodeOutputUrl, saveNodeOutput, saveUrlOutput, type LibTvDownloadResult } from "./download.js";
+import { findMissingOrderTokens, pickOrderList } from "./order.js";
+import { matchSettingEntityDirForAnchor } from "./refine.js";
 import {
   buildLibTvMediaLocations,
   keyframeMediaIdentity,
   recordLibtvOutcome,
+  referenceMediaIdentity,
   resolveLibtvMediaTarget,
   videoMediaIdentity,
   type LibTvMediaLocations,
@@ -22,6 +26,7 @@ import {
 } from "./media-bridge.js";
 import { filterLibTvPlanByTargets, matchesLibTvTarget, parseLibTvTargets } from "./targets.js";
 import type {
+  LibTvAnchorState,
   LibTvApplyOptions,
   LibTvApplySummary,
   LibTvApplySectionSummary,
@@ -33,9 +38,30 @@ import type {
   LibTvRedownloadSummary,
   LibTvPullOptions,
   LibTvPullSummary,
+  LibTvRefineRound,
   LibTvState,
   LibTvVideoState
 } from "./types.js";
+
+// Local widened shape for refine round persistence while types.ts stays outside this edit slice.
+type MutableRefineRound = Omit<LibTvRefineRound, "status"> & {
+  status: LibTvRefineRound["status"] | "unknown";
+  downloadError?: string;
+  failureClass?: LibTvFailureClass;
+};
+
+function assertStateMatchesBinding(
+  state: Pick<LibTvState, "projectUuid"> | null | undefined,
+  bindingProjectUuid: string | undefined
+): void {
+  const stateUuid = state?.projectUuid?.trim();
+  const bindingUuid = bindingProjectUuid?.trim();
+  if (stateUuid && bindingUuid && stateUuid !== bindingUuid) {
+    throw new CliUserError(
+      `本地状态文件 (.libtv/state.json) 绑定的画布 (${stateUuid}) 与当前 .libtv/project.json 绑定的画布 (${bindingUuid}) 不一致。请切回原画布，或先手动备份/重置 .libtv/state.json 后再执行。`
+    );
+  }
+}
 
 function fileSha256(filePath: string): string {
   const content = fs.readFileSync(filePath);
@@ -98,21 +124,18 @@ function displayNameForKeyframe(groupId: string, shotId: string, keyframeId: str
   return `${groupId} ${shotId} ${keyframeId}`;
 }
 
-function normalizeRef(value: string): string {
-  return value.replace(/^@/, "").replace(/镜头/g, "shot").replace(/关键帧/g, "keyframe").replace(/[_\-\s]/g, "").toLowerCase();
-}
-
 function stateNameForId(state: LibTvState, id: string): string | undefined {
   const anchor = state.anchors.find((item) => item.nodeId === id || item.finalNodeId === id);
   if (anchor) {
     const round = anchor.refineRounds?.find((item) => item.refineNodeId === id);
-    return round ? `${anchor.token.replace(/^@/, "")} 精修` : anchor.token.replace(/^@/, "");
+    const base = anchor.token.replace(/^@/u, "");
+    return round ? `${base} ${round.round > 1 ? `精修 R${round.round}` : "精修"}` : base;
   }
   const keyframe = state.keyframes.find((item) => item.nodeId === id || item.finalNodeId === id);
   if (keyframe) {
     const round = keyframe.refineRounds?.find((item) => item.refineNodeId === id);
     const base = displayNameForKeyframe(keyframe.groupId, keyframe.shotId, keyframe.keyframeId);
-    return round ? `${base} 精修` : base;
+    return round ? `${base} ${round.round > 1 ? `精修 R${round.round}` : "精修"}` : base;
   }
   const video = state.videos.find((item) => item.nodeId === id);
   if (video) return displayNameForVideo(video.groupId, video.shotId);
@@ -159,6 +182,9 @@ function isVideoComplete(item: LibTvVideoState): boolean {
 }
 
 function isKeyframeApproved(item: LibTvKeyframeState): boolean {
+  if (item.reviewDecision === "refine" || item.reviewDecision === "regenerate") {
+    return false;
+  }
   return (item.status === "approved" || item.status === "final_approved") && Boolean(item.finalNodeId ?? item.nodeId);
 }
 
@@ -266,6 +292,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
 
   // 真实执行路径：上面未走 dry-run 分支时，bound 来自 requireBinding，必有绑定。
   const binding = bound!;
+  assertStateMatchesBinding(previous, binding.projectUuid);
   if (!backend) {
     throw new CliUserError("非 dry-run 执行需要可用的 LibTV backend。");
   }
@@ -285,7 +312,9 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
       anchorGroupNodeKey = createdAnchorGroup.id;
       actions.push("创建分组 锚点素材");
     }
-    const existingAnchors = new Set(state.anchors.map((anchor) => anchor.token));
+    const existingAnchors = new Set(
+      state.anchors.filter((anchor) => Boolean(anchor.nodeId?.trim())).map((anchor) => anchor.token)
+    );
     for (const anchor of plan.anchors) {
       if (existingAnchors.has(anchor.token)) {
         actions.push(`锚点已存在 ${anchor.token}`);
@@ -303,7 +332,10 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         groupNodeKey: anchorGroupNodeKey ?? "锚点素材"
       });
       const hash = fileSha256(anchor.localPath);
-      const uploadedNodeKey = node.node?.nodeKey ?? node.nodeKey ?? "";
+      const uploadedNodeKey = (node.node?.nodeKey ?? node.nodeKey ?? "").trim();
+      if (!uploadedNodeKey) {
+        throw new CliUserError(`锚点上传失败：平台未返回有效节点 ID (${anchor.token})`);
+      }
       const cdnUrl = node.cdnUrl ?? (Array.isArray(node.node?.data?.url) ? (node.node?.data?.url as string[])[0] : undefined);
       state.anchors.push({
         ...anchor,
@@ -580,18 +612,24 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         continue;
       }
 
-      const shotHasPlannedKeyframes = plan.keyframes.some(
-        (item) => item.groupId === video.groupId && item.shotId === video.shotId
+      const plannedKeyframeIdsForShot = new Set(
+        plan.keyframes
+          .filter((item) => item.groupId === video.groupId && item.shotId === video.shotId)
+          .map((item) => item.keyframeId)
       );
+      const shotHasPlannedKeyframes = plannedKeyframeIdsForShot.size > 0;
       const matchingKeyframes = state.keyframes.filter(
         (item) => item.groupId === video.groupId && item.shotId === video.shotId
+      );
+      const approvedPlannedKeyframes = matchingKeyframes.filter(
+        (item) => plannedKeyframeIdsForShot.has(item.keyframeId) && isKeyframeApproved(item)
       );
       const requireApprovedKeyframe = shotRequiresApprovedKeyframe(
         shotHasPlannedKeyframes,
         keyframeMode,
         contentTreeMode
       );
-      const keyframeApproved = matchingKeyframes.some(isKeyframeApproved);
+      const keyframeApproved = approvedPlannedKeyframes.length > 0;
       if (requireApprovedKeyframe && !keyframeApproved) {
         videoSummary.skipped += 1;
         actions.push(`跳过视频 ${key}：关键帧未通过人工审核`);
@@ -619,9 +657,13 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
       }
 
       const left = [
-        ...video.referenceTokens.map((token) => finalAnchorNodeId(state, token)),
-        ...matchingKeyframes.map((item) => item.finalNodeId ?? item.nodeId)
-      ].filter((id): id is string => Boolean(id));
+        ...new Set(
+          [
+            ...video.referenceTokens.map((token) => finalAnchorNodeId(state, token)),
+            ...approvedPlannedKeyframes.map((item) => item.finalNodeId ?? item.nodeId)
+          ].filter((id): id is string => Boolean(id))
+        )
+      ];
       const leftUrls: Record<string, string> = {};
       for (const id of left) {
         const url = anchorCdnUrlForNode(state, id) ?? keyframeCdnUrlForNode(state, id);
@@ -630,9 +672,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
 
       if (video.orderTokens && video.orderTokens.length > 0) {
         const actualNames = left.map((id) => stateNameForId(state, id) ?? id);
-        const expected = video.orderTokens.map(normalizeRef);
-        const actual = actualNames.map(normalizeRef);
-        const missing = expected.filter((token) => !actual.some((value) => value.includes(token) || token.includes(value)));
+        const missing = findMissingOrderTokens(video.orderTokens, actualNames);
         if (missing.length > 0) {
           videoSummary.skipped += 1;
           actions.push(`跳过视频 ${key}：引用顺序校验未通过，缺少 ${missing.join(", ")}（实际: ${actualNames.join(" -> ")}）`);
@@ -712,7 +752,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         videoSummary.generated += 1;
         videoGenerated = true;
         const dataParams = (result.node.data?.params ?? {}) as Record<string, unknown>;
-        const orderAfterRun = (dataParams.mixedListOrder ?? dataParams.imageListOrder) as string[] | undefined;
+        const orderAfterRun = pickOrderList(dataParams)?.order;
         if (!orderAfterRun || orderAfterRun.length === 0) {
           actions.push(`警告：视频 ${key} 生成后缺少 imageListOrder/mixedListOrder`);
         }
@@ -864,6 +904,8 @@ export async function redownloadLibTvOutputs(
   if (!state) {
     return { generationCalls: 0, saved: 0, skipped: 0, failed: 0, items: [] };
   }
+  const binding = await readBinding(projectRoot, { strict: true });
+  assertStateMatchesBinding(state, binding?.projectUuid);
   const idSet = options.ids && options.ids.length > 0 ? new Set(options.ids) : undefined;
   const targetSelectors = parseLibTvTargets(options.targets);
   const items: LibTvRedownloadItem[] = [];
@@ -873,56 +915,157 @@ export async function redownloadLibTvOutputs(
     return !fs.existsSync(item.localOutput);
   };
 
+  const resolveAnchorRefineIdentity = async (anchor: LibTvAnchorState) => {
+    const baseName = anchor.name || anchor.token.replace(/^@/u, "");
+    const tokenStem = anchor.token.replace(/^@/u, "");
+    if (anchor.kind === "transition-frame") {
+      return referenceMediaIdentity(baseName, anchor.kind);
+    }
+    const docs = await listStep2SettingDocuments(projectRoot).catch((err: unknown) => {
+      process.stderr.write(`读取 Step 2 设定目录失败，回退默认落盘路径：${errorMessage(err)}\n`);
+      return [];
+    });
+    const matchedEntityDir = matchSettingEntityDirForAnchor(docs, anchor.kind, baseName, tokenStem);
+    return referenceMediaIdentity(baseName, anchor.kind, matchedEntityDir);
+  };
+
+  const recoverRefineRound = async (
+    round: LibTvRefineRound,
+    roundId: string,
+    displayName: string,
+    prompt: string,
+    sourcePath: string | undefined,
+    resolveIdentity: () => Promise<ReturnType<typeof keyframeMediaIdentity>>
+  ): Promise<void> => {
+    const mutableRound = round as MutableRefineRound;
+    if (!mutableRound.cdnUrl && mutableRound.status !== "generated") {
+      return;
+    }
+    if (!needsDownload(mutableRound)) {
+      items.push({ id: roundId, kind: "keyframes", outcome: "skipped", localOutput: mutableRound.localOutput, taskId: mutableRound.taskId, message: "本地已存在" });
+      return;
+    }
+    if (!mutableRound.cdnUrl) {
+      items.push({ id: roundId, kind: "keyframes", outcome: "no-url", taskId: mutableRound.taskId, message: "没有媒体地址，无法补下载" });
+      return;
+    }
+    try {
+      const identity = await resolveIdentity();
+      const target = await resolveLibtvMediaTarget(projectRoot, identity, mutableRound.taskId);
+      const result = await saveUrlOutput(mutableRound.cdnUrl, {
+        outputDir: target.outputDir,
+        fileNameBase: target.fileNameBase,
+        fetchImpl: options.fetchImpl
+      });
+      await recordOutcomeSafely(projectRoot, {
+        identity,
+        displayName,
+        prompt,
+        outcome: downloadOutcome(result),
+        filePath: result.status === "saved" ? result.path : undefined,
+        taskId: mutableRound.taskId,
+        sourcePath,
+        note: result.status === "no-url" ? "没有媒体地址，无法补下载" : mutableRound.instruction
+      });
+      if (result.status === "saved") {
+        mutableRound.localOutput = result.path;
+        mutableRound.downloadError = undefined;
+        mutableRound.failureClass = undefined;
+        items.push({ id: roundId, kind: "keyframes", outcome: "saved", localOutput: result.path, taskId: mutableRound.taskId });
+      } else {
+        const message = result.status === "failed" ? result.error : "没有媒体地址，无法补下载";
+        mutableRound.localOutput = undefined;
+        mutableRound.downloadError = message;
+        mutableRound.failureClass = "local-save-failed";
+        items.push({ id: roundId, kind: "keyframes", outcome: result.status === "failed" ? "failed" : "no-url", taskId: mutableRound.taskId, message, failureClass: "local-save-failed" });
+      }
+    } catch (error) {
+      const message = errorMessage(error);
+      mutableRound.localOutput = undefined;
+      mutableRound.downloadError = message;
+      mutableRound.failureClass = "local-save-failed";
+      items.push({ id: roundId, kind: "keyframes", outcome: "failed", taskId: mutableRound.taskId, message, failureClass: "local-save-failed" });
+    }
+  };
+
   if (only.includes("keyframes")) {
     for (const item of state.keyframes) {
       const id = keyframeKey(item.groupId, item.shotId, item.keyframeId);
-      if (idSet && !idSet.has(id)) continue;
-      if (!matchesLibTvTarget(targetSelectors, item)) continue;
-      if (!needsDownload(item)) {
-        items.push({ id, kind: "keyframes", outcome: "skipped", localOutput: item.localOutput, taskId: item.taskId, message: "本地已存在" });
-        continue;
-      }
-      if (!item.cdnUrl) {
-        items.push({ id, kind: "keyframes", outcome: "no-url", taskId: item.taskId, message: "没有媒体地址，无法补下载" });
-        continue;
-      }
-      try {
-        const locations = await buildLibTvMediaLocations(projectRoot);
-        const identity = keyframeMediaIdentity(item.shotId, item.keyframeId, locations);
-        const target = await resolveLibtvMediaTarget(projectRoot, identity, item.taskId);
-        const result = await saveUrlOutput(item.cdnUrl, {
-          outputDir: target.outputDir,
-          fileNameBase: target.fileNameBase,
-          fetchImpl: options.fetchImpl
-        });
-        await recordOutcomeSafely(projectRoot, {
-          identity,
-          displayName: displayNameForKeyframe(item.groupId, item.shotId, item.keyframeId),
-          prompt: item.prompt,
-          outcome: downloadOutcome(result),
-          filePath: result.status === "saved" ? result.path : undefined,
-          taskId: item.taskId,
-          sourcePath: item.sourcePath,
-          note: result.status === "no-url" ? "没有媒体地址，无法补下载" : undefined
-        });
-        if (result.status === "saved") {
-          item.localOutput = result.path;
-          item.downloadError = undefined;
-          item.failureClass = undefined;
-          items.push({ id, kind: "keyframes", outcome: "saved", localOutput: result.path, taskId: item.taskId });
-        } else {
-          const message = result.status === "failed" ? result.error : "没有媒体地址，无法补下载";
-          item.localOutput = undefined;
-          item.downloadError = message;
-          item.failureClass = "local-save-failed";
-          items.push({ id, kind: "keyframes", outcome: result.status === "failed" ? "failed" : "no-url", taskId: item.taskId, message, failureClass: "local-save-failed" });
+      const baseMatchesId = !idSet || idSet.has(id);
+      if (matchesLibTvTarget(targetSelectors, item)) {
+        if (baseMatchesId) {
+          if (!needsDownload(item)) {
+            items.push({ id, kind: "keyframes", outcome: "skipped", localOutput: item.localOutput, taskId: item.taskId, message: "本地已存在" });
+          } else if (!item.cdnUrl) {
+            items.push({ id, kind: "keyframes", outcome: "no-url", taskId: item.taskId, message: "没有媒体地址，无法补下载" });
+          } else {
+            try {
+              const locations = await buildLibTvMediaLocations(projectRoot);
+              const identity = keyframeMediaIdentity(item.shotId, item.keyframeId, locations);
+              const target = await resolveLibtvMediaTarget(projectRoot, identity, item.taskId);
+              const result = await saveUrlOutput(item.cdnUrl, {
+                outputDir: target.outputDir,
+                fileNameBase: target.fileNameBase,
+                fetchImpl: options.fetchImpl
+              });
+              await recordOutcomeSafely(projectRoot, {
+                identity,
+                displayName: displayNameForKeyframe(item.groupId, item.shotId, item.keyframeId),
+                prompt: item.prompt,
+                outcome: downloadOutcome(result),
+                filePath: result.status === "saved" ? result.path : undefined,
+                taskId: item.taskId,
+                sourcePath: item.sourcePath,
+                note: result.status === "no-url" ? "没有媒体地址，无法补下载" : undefined
+              });
+              if (result.status === "saved") {
+                item.localOutput = result.path;
+                item.downloadError = undefined;
+                item.failureClass = undefined;
+                items.push({ id, kind: "keyframes", outcome: "saved", localOutput: result.path, taskId: item.taskId });
+              } else {
+                const message = result.status === "failed" ? result.error : "没有媒体地址，无法补下载";
+                item.localOutput = undefined;
+                item.downloadError = message;
+                item.failureClass = "local-save-failed";
+                items.push({ id, kind: "keyframes", outcome: result.status === "failed" ? "failed" : "no-url", taskId: item.taskId, message, failureClass: "local-save-failed" });
+              }
+            } catch (error) {
+              const message = errorMessage(error);
+              item.localOutput = undefined;
+              item.downloadError = message;
+              item.failureClass = "local-save-failed";
+              items.push({ id, kind: "keyframes", outcome: "failed", taskId: item.taskId, message, failureClass: "local-save-failed" });
+            }
+          }
         }
-      } catch (error) {
-        const message = errorMessage(error);
-        item.localOutput = undefined;
-        item.downloadError = message;
-        item.failureClass = "local-save-failed";
-        items.push({ id, kind: "keyframes", outcome: "failed", taskId: item.taskId, message, failureClass: "local-save-failed" });
+        for (const round of item.refineRounds ?? []) {
+          const roundId = `${id}#r${round.round}`;
+          if (idSet && !idSet.has(id) && !idSet.has(roundId)) continue;
+          const baseName = displayNameForKeyframe(item.groupId, item.shotId, item.keyframeId);
+          const roundDisplay = `${baseName} ${round.round > 1 ? `精修 R${round.round}` : "精修"}`;
+          await recoverRefineRound(round, roundId, roundDisplay, round.instruction, item.sourcePath, async () => {
+            const locations = await buildLibTvMediaLocations(projectRoot);
+            return keyframeMediaIdentity(item.shotId, item.keyframeId, locations);
+          });
+        }
+      }
+    }
+  }
+
+  if ((!options.only || options.only.length === 0) && targetSelectors.length === 0) {
+    for (const anchor of state.anchors) {
+      const bareToken = anchor.token.replace(/^@/u, "");
+      for (const round of anchor.refineRounds ?? []) {
+        const roundId = `${anchor.token}#r${round.round}`;
+        const bareRoundId = `${bareToken}#r${round.round}`;
+        if (idSet && !idSet.has(anchor.token) && !idSet.has(bareToken) && !idSet.has(roundId) && !idSet.has(bareRoundId)) {
+          continue;
+        }
+        const roundDisplay = `${bareToken} ${round.round > 1 ? `精修 R${round.round}` : "精修"}`;
+        await recoverRefineRound(round, roundId, roundDisplay, round.instruction, anchor.localPath, () =>
+          resolveAnchorRefineIdentity(anchor)
+        );
       }
     }
   }
@@ -1007,12 +1150,87 @@ export async function pullLibTvTargets(
   if (!state) {
     return { generationCalls: 0, saved: 0, skipped: 0, failed: 0, items: [] };
   }
+  const binding = await readBinding(projectRoot, { strict: true });
+  assertStateMatchesBinding(state, binding?.projectUuid);
   const locations = await buildLibTvMediaLocations(projectRoot);
   const items: LibTvRedownloadItem[] = [];
 
   const needsDownload = (localOutput?: string): boolean => {
     if (!localOutput) return true;
     return !fs.existsSync(localOutput);
+  };
+
+  const pullRefineRound = async (
+    round: LibTvRefineRound,
+    roundId: string,
+    displayName: string,
+    prompt: string,
+    sourcePath: string | undefined,
+    resolveIdentity: () => Promise<ReturnType<typeof keyframeMediaIdentity>>
+  ): Promise<void> => {
+    const mutableRound = round as MutableRefineRound;
+    if (!mutableRound.cdnUrl && mutableRound.status !== "generated") {
+      return;
+    }
+    if (!needsDownload(mutableRound.localOutput)) {
+      items.push({ id: roundId, kind: "keyframes", outcome: "skipped", localOutput: mutableRound.localOutput, taskId: mutableRound.taskId, message: "本地已存在" });
+      return;
+    }
+    if (!mutableRound.cdnUrl) {
+      items.push({ id: roundId, kind: "keyframes", outcome: "no-url", taskId: mutableRound.taskId, message: "远端没有可拉取的结果地址" });
+      return;
+    }
+    try {
+      const identity = await resolveIdentity();
+      const target = await resolveLibtvMediaTarget(projectRoot, identity, mutableRound.taskId);
+      const result = await saveUrlOutput(mutableRound.cdnUrl, {
+        outputDir: target.outputDir,
+        fileNameBase: target.fileNameBase,
+        fetchImpl: options.fetchImpl
+      });
+      await recordOutcomeSafely(projectRoot, {
+        identity,
+        displayName,
+        prompt,
+        outcome: downloadOutcome(result),
+        filePath: result.status === "saved" ? result.path : undefined,
+        taskId: mutableRound.taskId,
+        sourcePath,
+        note: result.status === "no-url" ? "远端没有可拉取的结果地址" : mutableRound.instruction
+      });
+      if (result.status === "saved") {
+        mutableRound.localOutput = result.path;
+        mutableRound.downloadError = undefined;
+        mutableRound.failureClass = undefined;
+        items.push({ id: roundId, kind: "keyframes", outcome: "saved", localOutput: result.path, taskId: mutableRound.taskId });
+      } else {
+        const message = result.status === "failed" ? result.error : "远端没有可拉取的结果地址";
+        mutableRound.localOutput = undefined;
+        mutableRound.downloadError = message;
+        mutableRound.failureClass = "local-save-failed";
+        items.push({
+          id: roundId,
+          kind: "keyframes",
+          outcome: result.status === "failed" ? "failed" : "no-url",
+          message,
+          taskId: mutableRound.taskId,
+          failureClass: "local-save-failed"
+        });
+      }
+    } catch (error) {
+      const message = errorMessage(error);
+      mutableRound.localOutput = undefined;
+      mutableRound.downloadError = message;
+      mutableRound.failureClass = "local-save-failed";
+      items.push({
+        id: roundId,
+        kind: "keyframes",
+        outcome: "failed",
+        message,
+        taskId: mutableRound.taskId,
+        failureClass: "local-save-failed"
+      });
+    }
   };
 
   if (only.includes("keyframes")) {
@@ -1028,61 +1246,89 @@ export async function pullLibTvTargets(
       }
       if (!needsDownload(item.localOutput)) {
         items.push({ id, kind: "keyframes", outcome: "skipped", localOutput: item.localOutput, message: "本地已存在" });
-        continue;
-      }
-      if (!item.cdnUrl) {
+      } else if (!item.cdnUrl) {
         items.push({ id, kind: "keyframes", outcome: "no-url", message: "远端没有可拉取的结果地址" });
-        continue;
-      }
-      try {
-        const identity = keyframeMediaIdentity(ref.shotId, ref.keyframeId, locations);
-        const target = await resolveLibtvMediaTarget(projectRoot, identity, item.taskId);
-        const result = await saveUrlOutput(item.cdnUrl, {
-          outputDir: target.outputDir,
-          fileNameBase: target.fileNameBase,
-          fetchImpl: options.fetchImpl
-        });
-        await recordOutcomeSafely(projectRoot, {
-          identity,
-          displayName: displayNameForKeyframe(ref.groupId, ref.shotId, ref.keyframeId),
-          prompt: ref.prompt,
-          outcome: downloadOutcome(result),
-          filePath: result.status === "saved" ? result.path : undefined,
-          taskId: item.taskId,
-          sourcePath: ref.sourcePath,
-          note: result.status === "no-url" ? "远端没有可拉取的结果地址" : undefined
-        });
-        if (result.status === "saved") {
-          item.localOutput = result.path;
-          item.downloadError = undefined;
-          item.failureClass = undefined;
-          items.push({ id, kind: "keyframes", outcome: "saved", localOutput: result.path, taskId: item.taskId });
-        } else {
-          const message = result.status === "failed" ? result.error : "远端没有可拉取的结果地址";
+      } else {
+        try {
+          const identity = keyframeMediaIdentity(ref.shotId, ref.keyframeId, locations);
+          const target = await resolveLibtvMediaTarget(projectRoot, identity, item.taskId);
+          const result = await saveUrlOutput(item.cdnUrl, {
+            outputDir: target.outputDir,
+            fileNameBase: target.fileNameBase,
+            fetchImpl: options.fetchImpl
+          });
+          await recordOutcomeSafely(projectRoot, {
+            identity,
+            displayName: displayNameForKeyframe(ref.groupId, ref.shotId, ref.keyframeId),
+            prompt: ref.prompt,
+            outcome: downloadOutcome(result),
+            filePath: result.status === "saved" ? result.path : undefined,
+            taskId: item.taskId,
+            sourcePath: ref.sourcePath,
+            note: result.status === "no-url" ? "远端没有可拉取的结果地址" : undefined
+          });
+          if (result.status === "saved") {
+            item.localOutput = result.path;
+            item.downloadError = undefined;
+            item.failureClass = undefined;
+            items.push({ id, kind: "keyframes", outcome: "saved", localOutput: result.path, taskId: item.taskId });
+          } else {
+            const message = result.status === "failed" ? result.error : "远端没有可拉取的结果地址";
+            item.localOutput = undefined;
+            item.downloadError = message;
+            item.failureClass = "local-save-failed";
+            items.push({
+              id,
+              kind: "keyframes",
+              outcome: result.status === "failed" ? "failed" : "no-url",
+              message,
+              taskId: item.taskId,
+              failureClass: "local-save-failed"
+            });
+          }
+        } catch (error) {
+          const message = errorMessage(error);
           item.localOutput = undefined;
           item.downloadError = message;
           item.failureClass = "local-save-failed";
           items.push({
             id,
             kind: "keyframes",
-            outcome: result.status === "failed" ? "failed" : "no-url",
+            outcome: "failed",
             message,
             taskId: item.taskId,
             failureClass: "local-save-failed"
           });
         }
-      } catch (error) {
-        const message = errorMessage(error);
-        item.localOutput = undefined;
-        item.downloadError = message;
-        item.failureClass = "local-save-failed";
-        items.push({
-          id,
-          kind: "keyframes",
-          outcome: "failed",
-          message,
-          taskId: item.taskId,
-          failureClass: "local-save-failed"
+      }
+      for (const round of item.refineRounds ?? []) {
+        const roundId = `${id}#r${round.round}`;
+        const baseName = displayNameForKeyframe(ref.groupId, ref.shotId, ref.keyframeId);
+        const roundDisplay = `${baseName} ${round.round > 1 ? `精修 R${round.round}` : "精修"}`;
+        await pullRefineRound(round, roundId, roundDisplay, round.instruction, ref.sourcePath, async () =>
+          keyframeMediaIdentity(ref.shotId, ref.keyframeId, locations)
+        );
+      }
+    }
+  }
+
+  if ((!options.only || options.only.length === 0) && (!options.targets || options.targets.length === 0)) {
+    for (const anchor of state.anchors) {
+      const bareToken = anchor.token.replace(/^@/u, "");
+      for (const round of anchor.refineRounds ?? []) {
+        const roundId = `${anchor.token}#r${round.round}`;
+        const roundDisplay = `${bareToken} ${round.round > 1 ? `精修 R${round.round}` : "精修"}`;
+        await pullRefineRound(round, roundId, roundDisplay, round.instruction, anchor.localPath, async () => {
+          const baseName = anchor.name || bareToken;
+          if (anchor.kind === "transition-frame") {
+            return referenceMediaIdentity(baseName, anchor.kind);
+          }
+          const docs = await listStep2SettingDocuments(projectRoot).catch((err: unknown) => {
+            process.stderr.write(`读取 Step 2 设定目录失败，回退默认落盘路径：${errorMessage(err)}\n`);
+            return [];
+          });
+          const matchedEntityDir = matchSettingEntityDirForAnchor(docs, anchor.kind, baseName, bareToken);
+          return referenceMediaIdentity(baseName, anchor.kind, matchedEntityDir);
         });
       }
     }

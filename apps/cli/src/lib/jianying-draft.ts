@@ -648,7 +648,8 @@ export function parseJianyingRootIndex(indexRaw: string): Record<string, unknown
 /** 将草稿视频复制到 materials/video/：相同源路径去重，不同源路径同名自动加后缀防覆盖。 */
 export async function copyDraftVideosDedup(
   segments: readonly Pick<DraftSegment, "sourceAbsolutePath" | "row">[],
-  videoDir: string
+  videoDir: string,
+  projectRoot?: string
 ): Promise<string[]> {
   await fs.ensureDir(videoDir);
   const copiedBySource = new Set<string>();
@@ -670,6 +671,9 @@ export async function copyDraftVideosDedup(
       suffix += 1;
     }
     usedVideoNames.add(process.platform === "win32" ? targetName.toLowerCase() : targetName);
+    if (projectRoot !== undefined) {
+      await assertNoSymlinkInsideRoot(projectRoot, segment.sourceAbsolutePath, "草稿视频源文件");
+    }
     const sourceStat = await fs.lstat(segment.sourceAbsolutePath);
     if (sourceStat.isSymbolicLink() || !sourceStat.isFile()) {
       throw new Error(`草稿视频源文件不是普通非符号链接文件：${segment.sourceAbsolutePath}`);
@@ -862,7 +866,7 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     await fs.writeFile(path.join(draftDir, "Timelines", "project.json"), JSON.stringify(json.project), "utf8");
     await fs.copy(path.join(draftDir, "Timelines", "project.json"), path.join(draftDir, "Timelines", "project.json.bak"));
 
-    await copyDraftVideosDedup(plan.segments, path.join(draftDir, "materials", "video"));
+    await copyDraftVideosDedup(plan.segments, path.join(draftDir, "materials", "video"), options.projectRoot);
 
     const nowSeconds = Math.floor(ctx.nowMicros / 1_000_000);
     await fs.writeFile(
@@ -898,6 +902,7 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     for (const name of ["attachment_action_scene.json", "attachment_plugin_draft.json", "attachment_script_video.json"]) {
       await fs.writeFile(path.join(draftDir, "common_attachment", name), "", "utf8");
     }
+    await fs.writeFile(path.join(plainDir, "root_meta_info.backup.json"), indexRaw, "utf8");
   } catch (error) {
     await safeRemoveDraftDir();
     issues.push({
@@ -908,8 +913,7 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     return fail(plan);
   }
 
-  // 索引注册：原索引先备份到草稿目录 .cranefilm/，再原子替换。
-  await fs.writeFile(path.join(plainDir, "root_meta_info.backup.json"), indexRaw, "utf8");
+  // 索引注册：原索引已在上面备份到草稿目录 .cranefilm/，此处原子替换。
   const entries = Array.isArray(rootIndex.all_draft_store) ? rootIndex.all_draft_store as Record<string, unknown>[] : [];
   entries.unshift({
     cloud_draft_cover: false,

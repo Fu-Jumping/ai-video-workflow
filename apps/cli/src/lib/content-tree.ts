@@ -257,11 +257,15 @@ export function parseContentBlocks(content: string, relPath: string): ContentBlo
   const rawLines = content.split("\n");
   for (let lineIdx = 0; lineIdx < rawLines.length; lineIdx += 1) {
     const rawLine = rawLines[lineIdx]!;
-    const lineStart = cursor;
-    const lineEnd = cursor + rawLine.length;
-    cursor = lineEnd + 1;
-    const withoutCr = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    const line = lineIdx === 0 && withoutCr.charCodeAt(0) === 0xfeff ? withoutCr.slice(1) : withoutCr;
+    const rawLineStart = cursor;
+    const rawLineEnd = cursor + rawLine.length;
+    cursor = rawLineEnd + 1;
+    const hasCr = rawLine.endsWith("\r");
+    const withoutCr = hasCr ? rawLine.slice(0, -1) : rawLine;
+    const hasBom = lineIdx === 0 && withoutCr.charCodeAt(0) === 0xfeff;
+    const lineStart = hasBom ? rawLineStart + 1 : rawLineStart;
+    const lineEnd = hasCr ? rawLineEnd - 1 : rawLineEnd;
+    const line = hasBom ? withoutCr.slice(1) : withoutCr;
 
     const singleLineMatched = line.match(SINGLE_LINE_EMPTY_BLOCK_PATTERN);
     if (singleLineMatched) {
@@ -299,7 +303,7 @@ export function parseContentBlocks(content: string, relPath: string): ContentBlo
           path: relPath
         });
       }
-      openStack.push({ kind, name, startIndex: lineStart, bodyStart: lineEnd + 1 });
+      openStack.push({ kind, name, startIndex: lineStart, bodyStart: rawLineEnd + 1 });
       continue;
     }
 
@@ -321,7 +325,7 @@ export function parseContentBlocks(content: string, relPath: string): ContentBlo
         name,
         start: top.startIndex,
         end: lineEnd,
-        body: normalizeLf(content.slice(top.bodyStart, lineStart)).replace(/\n$/u, "")
+        body: normalizeLf(content.slice(top.bodyStart, rawLineStart)).replace(/\n$/u, "")
       });
     }
   }
@@ -336,14 +340,13 @@ export function parseContentBlocks(content: string, relPath: string): ContentBlo
 
   const seen = new Map<string, number>();
   for (const block of blocks) {
-    const key = block.kind + ":" + block.name;
-    seen.set(key, (seen.get(key) ?? 0) + 1);
+    seen.set(block.name, (seen.get(block.name) ?? 0) + 1);
   }
-  for (const [key, count] of seen) {
+  for (const [name, count] of seen) {
     if (count > 1) {
       issues.push({
         code: "content-block-marker-invalid",
-        message: `区块「${key.split(":")[1]}」在同一个文件里出现了 ${count} 次；同一文件内区块名必须唯一。`,
+        message: `区块「${name}」在同一个文件里出现了 ${count} 次；同一文件内区块名必须唯一。`,
         path: relPath
       });
     }
@@ -353,14 +356,20 @@ export function parseContentBlocks(content: string, relPath: string): ContentBlo
   return { blocks, issues };
 }
 
-export function findContentBlock(content: string, name: string): ContentBlock | null {
+export function findContentBlock(content: string, name: string, kind?: ContentBlockKind): ContentBlock | null {
   const { blocks } = parseContentBlocks(content, "");
-  return blocks.find((block) => block.name === name) ?? null;
+  return blocks.find((block) => block.name === name && (kind === undefined || block.kind === kind)) ?? null;
 }
 
 /** 取区块正文；不存在返回 null。 */
-export function getContentBlockBody(content: string, name: string): string | null {
-  return findContentBlock(content, name)?.body ?? null;
+export function getContentBlockBody(content: string, name: string, kind?: ContentBlockKind): string | null {
+  return findContentBlock(content, name, kind)?.body ?? null;
+}
+
+function detectDominantEol(content: string): "\r\n" | "\n" {
+  const crlfCount = content.match(/\r\n/gu)?.length ?? 0;
+  const bareLfCount = content.replace(/\r\n/gu, "").match(/\n/gu)?.length ?? 0;
+  return crlfCount > 0 && crlfCount >= bareLfCount ? "\r\n" : "\n";
 }
 
 /**
@@ -368,17 +377,24 @@ export function getContentBlockBody(content: string, name: string): string | nul
  *
  * 只换区块内部正文，标记行原样按标准写法重写，保证重复刷新结果稳定。
  */
-export function replaceContentBlockBody(content: string, name: string, body: string): string | null {
-  const block = findContentBlock(content, name);
+export function replaceContentBlockBody(
+  content: string,
+  name: string,
+  body: string,
+  kind?: ContentBlockKind
+): string | null {
+  const block = findContentBlock(content, name, kind);
   if (!block) return null;
+  const eol = detectDominantEol(content);
   const head = content.slice(0, block.start);
   const tail = content.slice(block.end);
   const startLine =
     "<!-- avw:" + block.kind + ":start name=" + block.name + " -->";
   const endLine = "<!-- avw:" + block.kind + ":end name=" + block.name + " -->";
-  const normalizedBody = body.replace(/\n+$/u, "");
+  const normalizedBody = normalizeLf(body).replace(/\n+$/u, "");
   const inner = block.kind === "auto" ? hashedBlockBody(normalizedBody) : normalizedBody;
-  return head + startLine + "\n" + inner + "\n" + endLine + tail;
+  const innerWithEol = eol === "\n" ? inner : inner.replace(/\n/gu, eol);
+  return head + startLine + eol + innerWithEol + eol + endLine + tail;
 }
 
 export function renderAutoBlock(name: string, body: string): string {
@@ -485,7 +501,6 @@ export interface StoryboardDocument {
 }
 
 const SECTION_HEADING_PATTERN = /^(#{2,3})\s+(.+)$/u;
-const FENCE_PATTERN = /\u0060{3,}[^\n]*\n([\s\S]*?)\u0060{3,}/u;
 
 interface RawSection {
   heading: string;
@@ -563,23 +578,67 @@ function splitSections(content: string): RawSection[] {
 export function unwrapFencedBlock(body: string | null | undefined): string {
   if (body === null || body === undefined) return "";
   const trimmed = normalizeLf(body).trim();
-  const matched = trimmed.match(/^\u0060{3,}[^\n]*\n([\s\S]*?)\u0060{3,}$/u);
-  return (matched ? matched[1] : trimmed).replace(/\n+$/u, "");
+  if (trimmed.length === 0) return "";
+  const lines = trimmed.split("\n");
+  if (lines.length < 2) return trimmed;
+  const opening = updateFenceState(lines[0]!, null);
+  if (!opening.isFenceLine || opening.next === null) return trimmed;
+  let fence: FenceState | null = opening.next;
+  for (let i = 1; i < lines.length; i += 1) {
+    const updated = updateFenceState(lines[i]!, fence);
+    fence = updated.next;
+    if (updated.isFenceLine && fence === null) {
+      if (i === lines.length - 1) {
+        return lines.slice(1, -1).join("\n").replace(/\n+$/u, "");
+      }
+      return trimmed.replace(/\n+$/u, "");
+    }
+  }
+  return trimmed.replace(/\n+$/u, "");
 }
 
 function fencedTextBlock(section: string): string | null {
-  const matched = normalizeLf(section).match(FENCE_PATTERN);
-  return matched ? matched[1].replace(/\n+$/u, "") : null;
+  return fencedTextBlocks(section)[0] ?? null;
 }
 
 /** 取小节里全部代码块，按出现顺序；用于「中文完整版本 + 可复制提示词」两段写法。 */
 function fencedTextBlocks(section: string): string[] {
   const blocks: string[] = [];
-  const pattern = /\u0060{3,}[^\n]*\n([\s\S]*?)\u0060{3,}/gu;
-  for (const matched of normalizeLf(section).matchAll(pattern)) {
-    blocks.push((matched[1] ?? "").replace(/\n+$/u, ""));
+  let fence: FenceState | null = null;
+  let buffer: string[] = [];
+  for (const line of normalizeLf(section).split("\n")) {
+    const updated = updateFenceState(line, fence);
+    if (updated.isFenceLine) {
+      if (fence === null) {
+        buffer = [];
+      } else {
+        blocks.push(buffer.join("\n").replace(/\n+$/u, ""));
+        buffer = [];
+      }
+      fence = updated.next;
+      continue;
+    }
+    if (fence !== null) {
+      buffer.push(line);
+    }
   }
   return blocks;
+}
+
+function stripFencedCodeBlocks(section: string): string {
+  const kept: string[] = [];
+  let fence: FenceState | null = null;
+  for (const line of normalizeLf(section).split("\n")) {
+    const updated = updateFenceState(line, fence);
+    if (updated.isFenceLine) {
+      fence = updated.next;
+      continue;
+    }
+    if (fence === null) {
+      kept.push(line);
+    }
+  }
+  return kept.join("\n");
 }
 
 /** 从正文里取「**标签**：值」形式的单行事实；取不到返回 null。 */
@@ -625,39 +684,41 @@ function buildKeyframe(source: { id: string; number: number; lines: string[] }):
 }
 
 const KEYFRAME_HEADING_WITH_LEVEL_PATTERN = /^(#{2,5})\s*关键帧\s*0*(\d{1,3})\s*$/u;
+const KEYFRAME_PROMPT_LABEL_PATTERN = /^\s*(?:[-*]\s+)?\*{0,2}(?:可复制提示词|中文完整版本)\*{0,2}\s*[：:]?\s*$/u;
 const VIDEO_PROMPT_LEAD_LINE_PATTERN = /^\s*(?:[-*]\s+)?\*{0,2}(?:视频提示词(?:片段)?|本段视频提示词)\*{0,2}\s*[：:]?\s*$/u;
+const VIDEO_PROMPT_HEADING_PATTERN = /^#{1,6}\s+.*视频提示词/u;
 const AVW_BLOCK_START_PATTERN = /^\s*<!--\s*avw:(?:auto|manual):start\b/u;
 const MAX_CONFIGURABLE_SHOT_SECONDS = 120;
 
 function parseKeyframes(keyframeSection: string): StoryboardKeyframe[] {
   const keyframes: StoryboardKeyframe[] = [];
   let current: { id: string; number: number; level: number; lines: string[] } | null = null;
-  let inFence = false;
+  let fence: FenceState | null = null;
   for (const line of normalizeLf(keyframeSection).split("\n")) {
-    if (/^\s*`{3,}/u.test(line)) {
-      inFence = !inFence;
+    const updated = updateFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = updated.next;
+    if (updated.isFenceLine || wasInFence) {
       if (current) current.lines.push(line);
       continue;
     }
-    if (!inFence) {
-      const matched = line.match(KEYFRAME_HEADING_WITH_LEVEL_PATTERN);
-      if (matched) {
-        if (current) keyframes.push(buildKeyframe(current));
-        const number = Number(matched[2]);
-        current = { id: "keyframe-" + padNumber(number, 2), number, level: matched[1].length, lines: [] };
+    const matched = line.match(KEYFRAME_HEADING_WITH_LEVEL_PATTERN);
+    if (matched) {
+      if (current) keyframes.push(buildKeyframe(current));
+      const number = Number(matched[2]);
+      current = { id: "keyframe-" + padNumber(number, 2), number, level: matched[1].length, lines: [] };
+      continue;
+    }
+    if (current) {
+      const headingMatch = line.match(/^(#{1,6})\s+/u);
+      if (
+        (headingMatch && headingMatch[1].length <= current.level) ||
+        VIDEO_PROMPT_LEAD_LINE_PATTERN.test(line) ||
+        AVW_BLOCK_START_PATTERN.test(line)
+      ) {
+        keyframes.push(buildKeyframe(current));
+        current = null;
         continue;
-      }
-      if (current) {
-        const headingMatch = line.match(/^(#{1,6})\s+/u);
-        if (
-          (headingMatch && headingMatch[1].length <= current.level) ||
-          VIDEO_PROMPT_LEAD_LINE_PATTERN.test(line) ||
-          AVW_BLOCK_START_PATTERN.test(line)
-        ) {
-          keyframes.push(buildKeyframe(current));
-          current = null;
-          continue;
-        }
       }
     }
     if (current) current.lines.push(line);
@@ -1043,37 +1104,37 @@ export function parseSingleFileShot(
   const segmentHeadingPattern = /^(#{2,3})\s+分镜[-_\s]*0*(\d+)(?:[：:_\s-].*)?$/u;
   const segments: Array<{ number: number; level: number; heading: string; lines: string[] }> = [];
   let current: { number: number; level: number; heading: string; lines: string[] } | null = null;
-  let inOuterFence = false;
+  let outerFence: FenceState | null = null;
   for (const line of lines) {
-    if (/^\s*`{3,}/u.test(line)) {
-      inOuterFence = !inOuterFence;
+    const updated = updateFenceState(line, outerFence);
+    const wasInOuterFence = outerFence !== null;
+    outerFence = updated.next;
+    if (updated.isFenceLine || wasInOuterFence) {
       if (current) current.lines.push(line);
       continue;
     }
-    if (!inOuterFence) {
-      const segMatch = line.match(segmentHeadingPattern);
-      if (segMatch) {
-        if (current) segments.push(current);
-        current = {
-          number: Number(segMatch[2]),
-          level: segMatch[1].length,
-          heading: line.replace(/^#+\s*/u, "").trim(),
-          lines: []
-        };
+    const segMatch = line.match(segmentHeadingPattern);
+    if (segMatch) {
+      if (current) segments.push(current);
+      current = {
+        number: Number(segMatch[2]),
+        level: segMatch[1].length,
+        heading: line.replace(/^#+\s*/u, "").trim(),
+        lines: []
+      };
+      continue;
+    }
+    if (current) {
+      if (AVW_BLOCK_START_PATTERN.test(line)) {
+        segments.push(current);
+        current = null;
         continue;
       }
-      if (current) {
-        if (AVW_BLOCK_START_PATTERN.test(line)) {
-          segments.push(current);
-          current = null;
-          continue;
-        }
-        const anyHeading = line.match(/^(#{1,6})\s+/u);
-        if (anyHeading && anyHeading[1].length <= current.level && !KEYFRAME_HEADING_PATTERN.test(line)) {
-          segments.push(current);
-          current = null;
-          continue;
-        }
+      const anyHeading = line.match(/^(#{1,6})\s+/u);
+      if (anyHeading && anyHeading[1].length <= current.level && !KEYFRAME_HEADING_PATTERN.test(line)) {
+        segments.push(current);
+        current = null;
+        continue;
       }
     }
     if (current) current.lines.push(line);
@@ -1088,34 +1149,83 @@ export function parseSingleFileShot(
     const nonKeyframeLines: string[] = [];
     let inKeyframe = false;
     let keyframeLevel = 0;
-    let inSegmentFence = false;
-    for (const line of segment.lines) {
-      if (/^\s*`{3,}/u.test(line)) {
-        inSegmentFence = !inSegmentFence;
+    let keyframeFenceCount = 0;
+    let segmentFence: FenceState | null = null;
+    for (let lineIdx = 0; lineIdx < segment.lines.length; lineIdx += 1) {
+      const line = segment.lines[lineIdx]!;
+      const updated = updateFenceState(line, segmentFence);
+      const wasInSegmentFence = segmentFence !== null;
+      if (updated.isFenceLine && !wasInSegmentFence && inKeyframe && keyframeFenceCount >= 1) {
+        let prevIdx = lineIdx - 1;
+        while (prevIdx >= 0 && segment.lines[prevIdx]!.trim().length === 0) {
+          prevIdx -= 1;
+        }
+        const followsKeyframePromptLabel =
+          prevIdx >= 0 && KEYFRAME_PROMPT_LABEL_PATTERN.test(segment.lines[prevIdx]!);
+        let hasVideoPromptCueAhead = false;
+        if (!followsKeyframePromptLabel) {
+          let scanFence: FenceState | null = updated.next;
+          for (let scanIdx = lineIdx + 1; scanIdx < segment.lines.length; scanIdx += 1) {
+            const scanLine = segment.lines[scanIdx]!;
+            const scanUpdate = updateFenceState(scanLine, scanFence);
+            const wasInScanFence = scanFence !== null;
+            scanFence = scanUpdate.next;
+            if (scanUpdate.isFenceLine || wasInScanFence) continue;
+            if (VIDEO_PROMPT_LEAD_LINE_PATTERN.test(scanLine) || VIDEO_PROMPT_HEADING_PATTERN.test(scanLine)) {
+              hasVideoPromptCueAhead = true;
+              break;
+            }
+            const scanHeading = scanLine.match(/^(#{1,6})\s+/u);
+            if (
+              KEYFRAME_HEADING_WITH_LEVEL_PATTERN.test(scanLine) ||
+              AVW_BLOCK_START_PATTERN.test(scanLine) ||
+              (scanHeading !== null && scanHeading[1]!.length <= keyframeLevel)
+            ) {
+              break;
+            }
+          }
+        }
+        let peekIdx = lineIdx + 1;
+        while (peekIdx < segment.lines.length && segment.lines[peekIdx]!.trim().length === 0) {
+          peekIdx += 1;
+        }
+        if (
+          !followsKeyframePromptLabel &&
+          !hasVideoPromptCueAhead &&
+          peekIdx < segment.lines.length &&
+          SEGMENT_PREFIX_PATTERN.test(segment.lines[peekIdx]!.trim())
+        ) {
+          inKeyframe = false;
+        }
+      }
+      segmentFence = updated.next;
+      if (updated.isFenceLine || wasInSegmentFence) {
         if (inKeyframe) {
           keyframeLines.push(line);
+          if (updated.isFenceLine && wasInSegmentFence && segmentFence === null) {
+            keyframeFenceCount += 1;
+          }
         } else {
           nonKeyframeLines.push(line);
         }
         continue;
       }
-      if (!inSegmentFence) {
-        const kfMatch = line.match(KEYFRAME_HEADING_WITH_LEVEL_PATTERN);
-        if (kfMatch) {
-          inKeyframe = true;
-          keyframeLevel = kfMatch[1].length;
-          keyframeLines.push(line);
-          continue;
-        }
-        if (inKeyframe) {
-          const headingMatch = line.match(/^(#{1,6})\s+/u);
-          if (
-            (headingMatch && headingMatch[1].length <= keyframeLevel) ||
-            VIDEO_PROMPT_LEAD_LINE_PATTERN.test(line) ||
-            AVW_BLOCK_START_PATTERN.test(line)
-          ) {
-            inKeyframe = false;
-          }
+      const kfMatch = line.match(KEYFRAME_HEADING_WITH_LEVEL_PATTERN);
+      if (kfMatch) {
+        inKeyframe = true;
+        keyframeLevel = kfMatch[1].length;
+        keyframeFenceCount = 0;
+        keyframeLines.push(line);
+        continue;
+      }
+      if (inKeyframe) {
+        const headingMatch = line.match(/^(#{1,6})\s+/u);
+        if (
+          (headingMatch && headingMatch[1].length <= keyframeLevel) ||
+          VIDEO_PROMPT_LEAD_LINE_PATTERN.test(line) ||
+          AVW_BLOCK_START_PATTERN.test(line)
+        ) {
+          inKeyframe = false;
         }
       }
       if (inKeyframe) {
@@ -1128,7 +1238,7 @@ export function parseSingleFileShot(
     const keyframes = parseKeyframes(keyframeText);
     const nonKeyframeText = nonKeyframeLines.join("\n");
     const videoPromptSegment = fencedTextBlock(nonKeyframeText);
-    const proseWithoutCode = nonKeyframeText.replace(/\u0060{3,}[^\n]*\n[\s\S]*?\u0060{3,}/gu, "").trim();
+    const proseWithoutCode = stripFencedCodeBlocks(nonKeyframeText).trim();
     const storyboardId = `storyboard-${padNumber(segment.number, 2)}`;
     const sbIssues: VerificationIssue[] = [];
     if (videoPromptSegment === null) {
@@ -1266,6 +1376,7 @@ export function assembleShotVideoPrompt(shot: ShotDocument, storyboards: Storybo
   }
 
   const segments: Array<{ storyboardId: string; number: number; text: string }> = [];
+  let skippedSegment = false;
   for (const storyboard of ordered) {
     const raw = stripEntityRefSyntax(unwrapFencedBlock(storyboard.videoPromptSegment));
     if (raw.length === 0) {
@@ -1274,6 +1385,7 @@ export function assembleShotVideoPrompt(shot: ShotDocument, storyboards: Storybo
         message: "分镜 " + storyboard.storyboardId + " 没有视频提示词正文片段；整镜正文无法拼装。",
         path: storyboard.relPath
       });
+      skippedSegment = true;
       continue;
     }
     const prefixMatched = raw.match(SEGMENT_PREFIX_PATTERN);
@@ -1288,6 +1400,7 @@ export function assembleShotVideoPrompt(shot: ShotDocument, storyboards: Storybo
             String(storyboard.storyboardNumber) + "；前缀与序号必须一致。",
           path: storyboard.relPath
         });
+        skippedSegment = true;
         continue;
       }
       text = raw;
@@ -1297,7 +1410,7 @@ export function assembleShotVideoPrompt(shot: ShotDocument, storyboards: Storybo
     segments.push({ storyboardId: storyboard.storyboardId, number: storyboard.storyboardNumber, text });
   }
 
-  if (segments.length === 0) {
+  if (segments.length === 0 || skippedSegment) {
     return { text: null, segments, issues };
   }
 
@@ -1583,6 +1696,7 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
     }
   }
 
+  const seenSceneIds = new Map<string, string>();
   for (const sceneDirectory of await listDirectories(contentRoot)) {
     const sceneId = sceneIdFromDirectory(sceneDirectory);
     if (!sceneId) {
@@ -1593,6 +1707,17 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
         path: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory))
       });
       continue;
+    }
+    const previousSceneDir = seenSceneIds.get(sceneId);
+    if (previousSceneDir !== undefined) {
+      issues.push({
+        code: "content-identity-invalid",
+        message:
+          "场编号 " + sceneId + " 对应了多个场目录（「" + previousSceneDir + "」与「" + sceneDirectory + "」）；同一内容树下场编号必须唯一。",
+        path: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory))
+      });
+    } else {
+      seenSceneIds.set(sceneId, sceneDirectory);
     }
 
     const sceneDirAbs = path.join(contentRoot, sceneDirectory);
@@ -1618,6 +1743,7 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
       groups: []
     };
 
+    const seenGroupIds = new Map<string, string>();
     for (const groupDirectory of await listDirectories(sceneDirAbs)) {
       const groupId = shotGroupIdFromDirectory(groupDirectory);
       if (!groupId) {
@@ -1628,6 +1754,17 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
           path: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory))
         });
         continue;
+      }
+      const previousGroupDir = seenGroupIds.get(groupId);
+      if (previousGroupDir !== undefined) {
+        issues.push({
+          code: "content-identity-invalid",
+          message:
+            "场 " + sceneId + " 下的镜头组编号 " + groupId + " 对应了多个目录（「" + previousGroupDir + "」与「" + groupDirectory + "」）；同一场内镜头组编号必须唯一。",
+          path: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory))
+        });
+      } else {
+        seenGroupIds.set(groupId, groupDirectory);
       }
 
       const groupDirAbs = path.join(sceneDirAbs, groupDirectory);
@@ -1795,10 +1932,17 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
           const fileMatched = markdownFile.match(SINGLE_FILE_SHOT_PATTERN);
           if (!fileMatched) continue;
           const singleShotId = `shot-${padNumber(Number(fileMatched[1]), 3)}${(fileMatched[2] ?? "").toLowerCase()}`;
-          if (group.shots.some((existing) => existing.shotId === singleShotId)) continue;
           const singleRelPath = toPosix(
             path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory, markdownFile)
           );
+          if (group.shots.some((existing) => existing.shotId === singleShotId)) {
+            issues.push({
+              code: "duplicate-shot-id",
+              message: "镜头编号 " + singleShotId + " 在内容树里出现了不止一次；镜头编号必须全局唯一。",
+              path: singleRelPath
+            });
+            continue;
+          }
           const singleContent = await fs.readFile(path.join(groupDirAbs, markdownFile), "utf8");
           const parsed = parseSingleFileShot(singleRelPath, singleContent, singleShotId);
           const storyboardDocuments = parsed.storyboards.map((sb) => sb.document);

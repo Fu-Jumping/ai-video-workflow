@@ -82,7 +82,7 @@ describe("模块 A（C-01）：v1 配置、命名护栏、路径护栏与原子�
     expect(validateSafeDirectoryName("云上早市-01", "Project name")).toBe("云上早市-01");
   });
 
-  test("拦截工具源码仓自身与系统根/Home/Desktop/Documents 根目录直建，放行子目录", async () => {
+  test("拦截工具源码仓自身与系统根、Home、Desktop、Documents 根目录直建，放行子目录", async () => {
     const repoParent = path.dirname(repoRoot);
     const repoName = path.basename(repoRoot);
     await expect(assertCanInitializeProject(repoParent, repoName)).rejects.toThrow("tool repository");

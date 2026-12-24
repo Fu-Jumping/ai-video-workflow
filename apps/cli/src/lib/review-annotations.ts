@@ -274,6 +274,15 @@ async function assertSafeAnnotationWriteTarget(resolvedRoot: string, targetAbs: 
   }
 }
 
+/**
+ * 预先校验返修工单事实源 JSON 与投影 Markdown 写入目标均为项目内安全的非符号链接普通文件/待创建路径。
+ */
+export async function assertSafeAnnotationWriteTargetsUnlocked(projectRoot: string): Promise<void> {
+  const resolvedRoot = path.resolve(projectRoot);
+  await assertSafeAnnotationWriteTarget(resolvedRoot, annotationsJsonAbsPath(resolvedRoot), "返修工单事实源");
+  await assertSafeAnnotationWriteTarget(resolvedRoot, annotationsMarkdownAbsPath(resolvedRoot), "待返修批注文档");
+}
+
 function cleanSingleLine(text: string): string {
   return text.replace(/[\r\n]+/gu, " ").trim();
 }
@@ -833,19 +842,32 @@ export async function commitReviewAnnotationsUnlocked(
   const jsonAbs = annotationsJsonAbsPath(resolvedRoot);
   const mdAbs = annotationsMarkdownAbsPath(resolvedRoot);
 
-  await assertSafeAnnotationWriteTarget(resolvedRoot, jsonAbs, "返修工单事实源");
-  await assertSafeAnnotationWriteTarget(resolvedRoot, mdAbs, "待返修批注文档");
+  await assertSafeAnnotationWriteTargetsUnlocked(resolvedRoot);
 
   const existingJsonStat = await fsp.lstat(jsonAbs).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
     throw error;
   });
   const hasAnnotationsJson = existingJsonStat !== null && !existingJsonStat.isSymbolicLink() && existingJsonStat.isFile();
+  const priorJsonRaw = hasAnnotationsJson ? await fsp.readFile(jsonAbs, "utf8") : null;
   const existingMd = await readExistingMarkdownSafely(resolvedRoot);
   const { markdown, hasLegacyNotes } = buildProjectedAnnotationsMarkdown(data, existingMd, { hasAnnotationsJson });
 
   await writeTextAtomic(jsonAbs, `${JSON.stringify(data, null, 2)}\n`);
-  await writeTextAtomic(mdAbs, markdown);
+  try {
+    await writeTextAtomic(mdAbs, markdown);
+  } catch (error) {
+    try {
+      if (priorJsonRaw !== null) {
+        await writeTextAtomic(jsonAbs, priorJsonRaw);
+      } else {
+        await fsp.unlink(jsonAbs);
+      }
+    } catch {
+      // Ignore rollback errors so the original markdown projection write error propagates.
+    }
+    throw error;
+  }
   return { hasLegacyNotes };
 }
 

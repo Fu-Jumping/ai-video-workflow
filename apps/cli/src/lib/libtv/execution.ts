@@ -1,5 +1,6 @@
 import { CliUserError } from "../cli-errors.js";
 import type { LibTvBackend } from "./backend.js";
+import { STRUCTURAL_PARAM_KEYS } from "./http-backend.js";
 import type { LibTvGenerationProgress, LibTvNodeDetail } from "./types.js";
 
 export interface RunNodeGenerationOptions {
@@ -71,7 +72,37 @@ export async function runNodeGeneration(
   let taskId = options.existingTaskId;
   if (!taskId) {
     const nodeParams = (options.node.data?.params ?? {}) as Record<string, unknown>;
-    const mergedParams = { ...nodeParams, ...(options.params ?? {}) };
+    const callerParams = options.params ?? {};
+    const nodeSettings =
+      nodeParams.settings !== null && typeof nodeParams.settings === "object" && !Array.isArray(nodeParams.settings)
+        ? (nodeParams.settings as Record<string, unknown>)
+        : {};
+    const callerSettings =
+      callerParams.settings !== null && typeof callerParams.settings === "object" && !Array.isArray(callerParams.settings)
+        ? (callerParams.settings as Record<string, unknown>)
+        : {};
+    const callerFlatSettings: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(callerParams)) {
+      if (!STRUCTURAL_PARAM_KEYS.has(key) && value !== undefined) {
+        callerFlatSettings[key] = value;
+      }
+    }
+    const cleanCallerSettings: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(callerSettings)) {
+      if (value !== undefined) {
+        cleanCallerSettings[key] = value;
+      }
+    }
+    const mergedSettings: Record<string, unknown> = {
+      ...nodeSettings,
+      ...callerFlatSettings,
+      ...cleanCallerSettings
+    };
+    const mergedParams: Record<string, unknown> = {
+      ...nodeParams,
+      ...callerParams,
+      ...(Object.keys(mergedSettings).length > 0 ? { settings: mergedSettings } : {})
+    };
     const created = await backend.createGeneration({
       projectUuid: options.projectUuid,
       nodeId: options.node.nodeKey,
@@ -84,26 +115,66 @@ export async function runNodeGeneration(
       throw new LibTvGenerationError("generation-failed", "生成任务未返回 taskId", created.nodeId);
     }
     taskId = created.taskId;
-    await options.onTaskCreated?.(taskId);
+    try {
+      await options.onTaskCreated?.(taskId);
+    } catch (error) {
+      throw new LibTvGenerationError(
+        "remote-unknown",
+        `任务已创建但保存任务状态失败 (${taskId}): ${error instanceof Error ? error.message : String(error)}`,
+        taskId
+      );
+    }
   }
 
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const progresses = await backend.getGenerationProgress([taskId]);
+    let progresses: LibTvGenerationProgress[];
+    try {
+      progresses = await backend.getGenerationProgress([taskId]);
+    } catch (error) {
+      throw new LibTvGenerationError(
+        "remote-unknown",
+        `查询生成进度失败 (${taskId}): ${error instanceof Error ? error.message : String(error)}`,
+        taskId
+      );
+    }
     const current = progresses[0];
     if (!current) {
-      throw new LibTvGenerationError("generation-failed", `无法查询生成进度: ${taskId}`, taskId);
+      throw new LibTvGenerationError("remote-unknown", `无法查询生成进度: ${taskId}`, taskId);
     }
-    await options.onProgress?.(current);
+    try {
+      await options.onProgress?.(current);
+    } catch (error) {
+      throw new LibTvGenerationError(
+        "remote-unknown",
+        `保存生成进度失败 (${taskId}): ${error instanceof Error ? error.message : String(error)}`,
+        taskId
+      );
+    }
 
     if (current.status === 2) {
-      const saved = await backend.saveGenerationResult({
-        projectUuid: options.projectUuid,
-        node: options.node,
-        progress: current
-      });
-      const node = (await backend.getNode(options.projectUuid, options.node.nodeKey)) ?? saved;
-      return { node, taskId, progress: current };
+      let saved: LibTvNodeDetail;
+      try {
+        saved = await backend.saveGenerationResult({
+          projectUuid: options.projectUuid,
+          node: options.node,
+          progress: current
+        });
+      } catch (error) {
+        throw new LibTvGenerationError(
+          "remote-unknown",
+          `远端任务已完成但回写结果失败 (${taskId}): ${error instanceof Error ? error.message : String(error)}`,
+          taskId
+        );
+      }
+      let node: LibTvNodeDetail | null = null;
+      try {
+        node = await backend.getNode(options.projectUuid, options.node.nodeKey);
+      } catch {
+        // saveGenerationResult already succeeded; return the saved node instead of treating a billed completed task as failed.
+        node = saved;
+      }
+      return { node: node ?? saved, taskId, progress: current };
     }
 
     if (current.status === 3) {

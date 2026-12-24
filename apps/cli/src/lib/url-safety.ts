@@ -10,6 +10,20 @@ const URL_CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 export const FORBIDDEN_URL_PARAM_PATTERN =
   /(?:^|[?&#])(?:token|access[-_]?token|refresh[-_]?token|id[-_]?token|auth[-_]?token|credit[-_]?token|signature|sig|expires|policy|credential|x-amz-signature|x-amz-security-token|x-amz-credential|x-amz-expires|x-oss-signature|x-oss-access-key-id|x-oss-security-token|ossaccesskeyid|awsaccesskeyid|x-tos-signature|x-tos-security-token|auth|api[-_]?key|key|secret|session[-_]?id)=/iu;
 
+function decodePercentSequencesBestEffort(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value.replace(/(?:%[0-9A-Fa-f]{2})+/gu, (seq) => {
+      try {
+        return decodeURIComponent(seq);
+      } catch {
+        return seq;
+      }
+    });
+  }
+}
+
 /**
  * 检测字符串（原始文本及其百分号解码文本）是否包含敏感签名/令牌 URL 参数。
  */
@@ -18,13 +32,12 @@ export function hasForbiddenUrlParamText(rawPart: string): boolean {
   if (FORBIDDEN_URL_PARAM_PATTERN.test(rawPart)) {
     return true;
   }
-  try {
-    const decoded = decodeURIComponent(rawPart);
-    if (decoded !== rawPart && FORBIDDEN_URL_PARAM_PATTERN.test(decoded)) {
+  for (const segment of rawPart.split(/[?&#]/u)) {
+    if (segment.length === 0) continue;
+    const decoded = decodePercentSequencesBestEffort(segment);
+    if (decoded !== segment && FORBIDDEN_URL_PARAM_PATTERN.test(decoded)) {
       return true;
     }
-  } catch {
-    // 忽略畸形百分号编码，沿用原始串检测结果。
   }
   return false;
 }

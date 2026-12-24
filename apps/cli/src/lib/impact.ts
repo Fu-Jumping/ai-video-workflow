@@ -14,7 +14,8 @@ import {
   buildShotGraph,
   shotGroupIdFromPath,
   shotIdFromFileName,
-  type ShotGraph
+  type ShotGraph,
+  type ShotGraphFile
 } from "./shot-graph.js";
 import { buildLibTvPlan } from "./libtv/assets.js";
 import { readState } from "./libtv/project-binding.js";
@@ -173,9 +174,43 @@ function countOccurrences(content: string, needle: string): number {
   return count;
 }
 
-function toHit(relPath: string, stepDir: string, occurrences: number, contentTree?: ContentTreeIndex | null): ImpactFileHit {
+function splitAnchoredRelPath(relPath: string): { barePath: string; anchor: string } {
+  const hashIndex = relPath.indexOf("#");
+  if (hashIndex === -1) {
+    return { barePath: relPath, anchor: "" };
+  }
+  return {
+    barePath: relPath.slice(0, hashIndex),
+    anchor: relPath.slice(hashIndex + 1)
+  };
+}
+
+function shotIdFromAnchor(anchor: string): string | undefined {
+  const matched = anchor.match(/^(shot-\d+[a-z]?)(?:$|[-_])/iu);
+  return matched?.[1] ? matched[1].toLowerCase() : undefined;
+}
+
+function indexGraphFilesByRelPath(graph: ShotGraph): Map<string, ShotGraphFile> {
+  const byRelPath = new Map<string, ShotGraphFile>();
+  for (const file of graph.files) {
+    if (!byRelPath.has(file.relPath)) {
+      byRelPath.set(file.relPath, file);
+    }
+  }
+  return byRelPath;
+}
+
+function toHit(
+  relPath: string,
+  stepDir: string,
+  occurrences: number,
+  contentTree?: ContentTreeIndex | null,
+  graphFileByRelPath?: Map<string, ShotGraphFile>
+): ImpactFileHit {
   const meta = stepByDirectory.get(stepDir);
-  const fileName = path.posix.basename(relPath);
+  const { barePath, anchor } = splitAnchoredRelPath(relPath);
+  const fileName = path.posix.basename(barePath);
+  const graphFile = graphFileByRelPath?.get(relPath);
   // 内容树里既有镜头文件，也有两张总表、场总览、镜头组总览；按目录判断，
   // 这些文件都要归到步骤三的正文口径里，不能因为不是镜头文件就退化成 -1。
   const inContentTree = stepDir === CONTENT_ROOT_DIRECTORY;
@@ -186,8 +221,15 @@ function toHit(relPath: string, stepDir: string, occurrences: number, contentTre
     step: inContentTree ? CONTENT_TREE_STEP : (meta?.step ?? -1),
     stepDir,
     stepLabel: inContentTree ? CONTENT_TREE_STEP_LABEL : (meta?.label ?? stepDir),
-    groupId: contentTree?.groupIdByPath.get(relPath) ?? shotGroupIdFromPath(relPath),
-    shotId: contentTree?.shotIdByPath.get(relPath) ?? shotIdFromFileName(fileName),
+    groupId:
+      contentTree?.groupIdByPath.get(relPath) ??
+      graphFile?.groupId ??
+      shotGroupIdFromPath(barePath),
+    shotId:
+      contentTree?.shotIdByPath.get(relPath) ??
+      graphFile?.shotId ??
+      (anchor ? shotIdFromAnchor(anchor) : undefined) ??
+      shotIdFromFileName(fileName),
     occurrences
   };
   const storyboardId = contentTree?.storyboardIdByPath.get(relPath);
@@ -429,11 +471,12 @@ export async function analyzeImpact(projectRoot: string, keyword: string): Promi
     }
   }
 
+  const graphFileByRelPath = indexGraphFilesByRelPath(graph);
   const reviewHits = [...reviewPaths]
     .map((relPath) => {
       const stepDir = relPath.split("/")[0] ?? "";
       const direct = matches.get(relPath);
-      return toHit(relPath, stepDir, direct?.occurrences ?? 0, contentTree);
+      return toHit(relPath, stepDir, direct?.occurrences ?? 0, contentTree, graphFileByRelPath);
     })
     .sort((left, right) => left.step - right.step || left.relPath.localeCompare(right.relPath));
 
@@ -517,10 +560,15 @@ export async function analyzeImageNodeImpact(projectRoot: string, imageNode: str
     "这是执行层节点关联辅助，不代替语义影响分析。"
   ];
 
+  const [contentTree, graph] = await Promise.all([
+    readContentTreeIndex(projectRoot),
+    buildShotGraph(projectRoot)
+  ]);
+  const graphFileByRelPath = indexGraphFilesByRelPath(graph);
   const reviewHits = [...reviewPaths]
     .map((relPath) => {
       const stepDir = relPath.split("/")[0] ?? "";
-      return toHit(relPath, stepDir, 0);
+      return toHit(relPath, stepDir, 0, contentTree, graphFileByRelPath);
     })
     .sort((left, right) => left.step - right.step || left.relPath.localeCompare(right.relPath));
 

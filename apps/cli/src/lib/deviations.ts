@@ -42,10 +42,21 @@ function normalizePath(value: string | undefined): string {
   return (value ?? "").replace(/\\/g, "/");
 }
 
+function splitPathAndAnchor(value: string): { basePath: string; anchor: string } {
+  const normalized = normalizePath(value).trim();
+  const hashIndex = normalized.indexOf("#");
+  const rawBase = hashIndex === -1 ? normalized : normalized.slice(0, hashIndex);
+  const rawAnchor = hashIndex === -1 ? "" : normalized.slice(hashIndex + 1);
+  return {
+    basePath: rawBase.trim().replace(/^\.\//u, "").replace(/\/+$/u, ""),
+    anchor: rawAnchor.trim()
+  };
+}
+
 /**
  * A deviation scope can be a project-relative file path, a directory prefix, or
- * `path#anchor`. Matching is intentionally coarse: if the scope is a file or a
- * directory prefix, all issues under that path are accepted.
+ * `path#anchor`. Anchor-scoped entries match the exact path and anchor; file or
+ * directory scopes match all issues (including anchored issues) under that path.
  */
 export function deviationScopeMatches(scope: string | undefined, issuePath: string | undefined): boolean {
   if (!scope || scope.trim() === "") {
@@ -54,15 +65,18 @@ export function deviationScopeMatches(scope: string | undefined, issuePath: stri
   if (!issuePath) {
     return false;
   }
-  const normalizedScope = (normalizePath(scope).split("#", 1)[0] ?? "")
-    .trim()
-    .replace(/^\.\//u, "")
-    .replace(/\/+$/u, "");
-  if (!normalizedScope) {
+  const { basePath: scopeBase, anchor: scopeAnchor } = splitPathAndAnchor(scope);
+  if (!scopeBase) {
     return false;
   }
-  const normalizedIssuePath = normalizePath(issuePath).trim().replace(/^\.\//u, "");
-  return normalizedIssuePath === normalizedScope || normalizedIssuePath.startsWith(`${normalizedScope}/`);
+  const { basePath: issueBase, anchor: issueAnchor } = splitPathAndAnchor(issuePath);
+  if (!issueBase) {
+    return false;
+  }
+  if (scopeAnchor) {
+    return issueBase === scopeBase && issueAnchor === scopeAnchor;
+  }
+  return issueBase === scopeBase || issueBase.startsWith(`${scopeBase}/`);
 }
 
 const sceneBasisCodes = new Set([

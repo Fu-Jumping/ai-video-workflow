@@ -178,23 +178,38 @@ interface CommonMarkFenceState {
   len: number;
 }
 
+interface CommonMarkFenceStep {
+  state: CommonMarkFenceState | null;
+  isFenceLine: boolean;
+  char?: "`" | "~";
+  len?: number;
+}
+
+function stepCommonMarkFence(state: CommonMarkFenceState | null, line: string): CommonMarkFenceStep {
+  const matched = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+  if (!matched) {
+    return { state, isFenceLine: false };
+  }
+  const marker = matched[1]!;
+  const char = marker[0] as "`" | "~";
+  const len = marker.length;
+  const rest = matched[2] ?? "";
+  if (!state) {
+    if (char === "`" && rest.includes("`")) {
+      return { state, isFenceLine: false };
+    }
+    return { state: { char, len }, isFenceLine: true, char, len };
+  }
+  if (char === state.char && len >= state.len && rest.trim().length === 0) {
+    return { state: null, isFenceLine: true, char, len };
+  }
+  return { state, isFenceLine: false, char, len };
+}
+
 function detectUnclosedCommonMarkFence(lines: readonly string[]): boolean {
   let state: CommonMarkFenceState | null = null;
   for (const line of lines) {
-    const matched = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
-    if (!matched) continue;
-    const marker = matched[1]!;
-    const char = marker[0] as "`" | "~";
-    const len = marker.length;
-    const rest = matched[2] ?? "";
-    if (!state) {
-      if (char === "`" && rest.includes("`")) {
-        continue;
-      }
-      state = { char, len };
-    } else if (char === state.char && len >= state.len && rest.trim().length === 0) {
-      state = null;
-    }
+    state = stepCommonMarkFence(state, line).state;
   }
   return state !== null;
 }
@@ -202,28 +217,15 @@ function detectUnclosedCommonMarkFence(lines: readonly string[]): boolean {
 function detectExtendedCommonMarkFence(lines: readonly string[]): boolean {
   let state: CommonMarkFenceState | null = null;
   for (const line of lines) {
-    const matched = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
-    if (!matched) continue;
-    const marker = matched[1]!;
-    const char = marker[0] as "`" | "~";
-    const len = marker.length;
-    const rest = matched[2] ?? "";
+    const step = stepCommonMarkFence(state, line);
     if (!state) {
-      if (char === "`" && rest.includes("`")) {
-        continue;
-      }
-      if (char === "~" || len >= 4) {
+      if (step.isFenceLine && (step.char === "~" || (step.len ?? 0) >= 4)) {
         return true;
       }
-      state = { char, len };
-    } else {
-      if (char === "`" && len >= 4) {
-        return true;
-      }
-      if (char === state.char && len >= state.len && rest.trim().length === 0) {
-        state = null;
-      }
+    } else if (step.char === "`" && (step.len ?? 0) >= 4) {
+      return true;
     }
+    state = step.state;
   }
   return false;
 }
@@ -314,7 +316,7 @@ export function extractMarkdownFieldSpans(rawText: string, relPath = ""): Parsed
   let h4 = "";
   let currentHeadingLineIdx = -1;
   let currentHeadingOrdinal = -1;
-  let inFence = false;
+  let fenceState: CommonMarkFenceState | null = null;
   let proseEntries: Array<{ lineIdx: number; text: string }> = [];
 
   const currentSectionPath = (): string => [h2, h3, h4].filter(Boolean).join(" / ");
@@ -428,16 +430,19 @@ export function extractMarkdownFieldSpans(rawText: string, relPath = ""): Parsed
     const line = lines[i] ?? "";
     const trimmed = line.trim();
 
-    if (/^```/u.test(trimmed)) {
-      inFence = !inFence;
+    const wasInFence = fenceState !== null;
+    const fenceStep = stepCommonMarkFence(fenceState, line);
+    fenceState = fenceStep.state;
+
+    if (fenceStep.isFenceLine) {
       inFenceAtLine[i] = true;
       proseEntries.push({ lineIdx: i, text: line });
       continue;
     }
 
-    inFenceAtLine[i] = inFence;
+    inFenceAtLine[i] = wasInFence;
 
-    if (!inFence) {
+    if (!wasInFence) {
       const h1Match = trimmed.match(/^#\s+(.+)$/u);
       if (h1Match) {
         flushProse();
@@ -603,7 +608,7 @@ export function extractMarkdownFieldSpans(rawText: string, relPath = ""): Parsed
     }
   }
 
-  const hasUnclosedFence = inFence || detectUnclosedCommonMarkFence(lines);
+  const hasUnclosedFence = fenceState !== null || detectUnclosedCommonMarkFence(lines);
   const hasExtendedFence = detectExtendedCommonMarkFence(lines);
 
   return {
@@ -711,11 +716,9 @@ function hasDuplicateRawKeyCountShift(beforeDoc: ParsedMarkdownDocument, afterDo
   const beforeCounts = new Map<string, number>();
   const afterCounts = new Map<string, number>();
   for (const span of beforeDoc.spans) {
-    if (span.inAutoBlock) continue;
     beforeCounts.set(span.rawBaseKey, (beforeCounts.get(span.rawBaseKey) ?? 0) + 1);
   }
   for (const span of afterDoc.spans) {
-    if (span.inAutoBlock) continue;
     afterCounts.set(span.rawBaseKey, (afterCounts.get(span.rawBaseKey) ?? 0) + 1);
   }
   const allBaseKeys = new Set([...beforeCounts.keys(), ...afterCounts.keys()]);

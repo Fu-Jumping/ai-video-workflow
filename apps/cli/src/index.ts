@@ -1730,21 +1730,27 @@ roughcutCommand
   .action((options, command) => runCliAction(async () => {
     const jianyingDir = options.jianyingDir !== undefined ? path.resolve(options.jianyingDir) : discoverJianyingDir();
     if (jianyingDir === null) {
-      console.error("! [jianying-draft-error] 没能自动找到剪映安装目录；请用 --jianying-dir 指定剪映版本目录（形如 …\\JianyingPro\\11.6.0.14552），或设置环境变量 AVW_JIANYING_DIR。");
-      process.exitCode = 1;
-      return;
+      throw new CliUserError(
+        "没能自动找到剪映安装目录；请用 --jianying-dir 指定剪映版本目录（形如 …\\JianyingPro\\11.6.0.14552），或设置环境变量 AVW_JIANYING_DIR。",
+        undefined,
+        "jianying-draft-error"
+      );
     }
     const indexFilePath = options.indexFile !== undefined ? path.resolve(options.indexFile) : defaultJianyingIndexFilePath();
     if (indexFilePath === "") {
-      console.error("! [jianying-draft-error] 没有可用的剪映草稿索引路径（LOCALAPPDATA 未定义）；请用 --index-file 指定 root_meta_info.json。");
-      process.exitCode = 1;
-      return;
+      throw new CliUserError(
+        "没有可用的剪映草稿索引路径（LOCALAPPDATA 未定义）；请用 --index-file 指定 root_meta_info.json。",
+        undefined,
+        "jianying-draft-error"
+      );
     }
     const draftsRoot = options.draftsRoot !== undefined ? path.resolve(options.draftsRoot) : await draftsRootFromIndex(indexFilePath);
     if (draftsRoot === null) {
-      console.error("! [jianying-draft-error] 没能从草稿索引推断草稿根目录；请用 --drafts-root 指定（剪映「全局设置」里的草稿位置）。");
-      process.exitCode = 1;
-      return;
+      throw new CliUserError(
+        "没能从草稿索引推断草稿根目录；请用 --drafts-root 指定（剪映「全局设置」里的草稿位置）。",
+        undefined,
+        "jianying-draft-error"
+      );
     }
     // 默认工具位置：随包分发的 <模块目录>/vendor；源码树运行（src 或未复制的 dist）回退 <上级>/vendor。
     const defaultJycrypto = path.join(moduleDir, "vendor", "win-x64", "jycrypto.exe");

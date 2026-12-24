@@ -8,7 +8,7 @@ import { runCliAction, runCliPrompt, CliUserError, isNonInteractiveRuntime } fro
 import { sanitizeMediaFileNameBase, saveUrlOutput } from "./download.js";
 import { requireLibTvCredentials, writeLibTvCredentials, libTvCredentialsPath, printLibTvCredentialsSource } from "./credentials.js";
 import { LibTvApiClient } from "./api.js";
-import { execLocalLibtvBinary, HttpLibTvBackend, requireLocalLibtvBinary } from "./http-backend.js";
+import { DEFAULT_LOCAL_LIBTV_TIMEOUT_MS, execLocalLibtvBinary, HttpLibTvBackend, requireLocalLibtvBinary } from "./http-backend.js";
 import { MockLibTvBackend } from "./mock-backend.js";
 import type { LibTvBackend } from "./backend.js";
 import { readBinding, resolveProjectRoot, writeBinding, clearBinding, writeGroupBinding, clearGroupBinding, readState, writeState, writeWorkspaceBinding, clearWorkspaceBinding } from "./project-binding.js";
@@ -221,17 +221,32 @@ async function readStdinNodeKeys(timeoutMs = parseStdinTimeoutMs()): Promise<str
       );
 
     if (Object.prototype.hasOwnProperty.call(process.stdin, Symbol.asyncIterator)) {
+      let activeIterator: AsyncIterator<unknown>;
+      try {
+        activeIterator = (process.stdin as AsyncIterable<unknown>)[Symbol.asyncIterator]();
+      } catch (error) {
+        reject(error);
+        return;
+      }
       timer = setTimeout(() => {
         if (settled) return;
         settled = true;
         clearTimer();
+        if (typeof process.stdin.pause === "function") {
+          process.stdin.pause();
+        }
+        if (typeof activeIterator.return === "function") {
+          void Promise.resolve(activeIterator.return()).catch(() => undefined);
+        }
         reject(timeoutError());
       }, timeoutMs);
       void (async () => {
         try {
-          for await (const chunk of process.stdin) {
+          for (;;) {
+            const step = await activeIterator.next();
             if (settled) return;
-            chunks.push(toUtf8Buffer(chunk));
+            if (step.done) break;
+            chunks.push(toUtf8Buffer(step.value));
           }
           if (settled) return;
           settled = true;
@@ -1248,7 +1263,9 @@ ${loginUrl}
           ...(options.withoutAiWatermark ? ["--without-ai-watermark"] : []),
           ...(options.vip ? ["--vip"] : [])
         ];
-        const { stdout } = await execLocalLibtvBinary(binary, args);
+        const { stdout } = await execLocalLibtvBinary(binary, args, {
+          timeoutMs: DEFAULT_LOCAL_LIBTV_TIMEOUT_MS
+        });
         console.log(stdout.trim());
         return;
       }
@@ -1256,7 +1273,11 @@ ${loginUrl}
       const safeNodeBase = sanitizeMediaFileNameBase(node.name, "node");
       for (const [index, url] of urls.entries()) {
         const fileNameBase = `${safeNodeBase}${urls.length > 1 ? `-${index + 1}` : ""}`;
-        const result = await saveUrlOutput(url, { outputDir, fileNameBase });
+        const result = await saveUrlOutput(url, {
+          outputDir,
+          fileNameBase,
+          ...(isMock ? { fetchImpl: globalThis.fetch } : {})
+        });
         if (result.status !== "saved") {
           throw new Error(result.status === "failed" ? result.error : `下载失败 ${url}: 没有可用地址`);
         }
@@ -1316,6 +1337,14 @@ ${loginUrl}
         console.log(JSON.stringify(result, null, 2));
       } else {
         console.log(renderApplySummary(result));
+      }
+      if (
+        result.summary.keyframes.failed > 0 ||
+        result.summary.videos.failed > 0 ||
+        result.summary.keyframes.unknown > 0 ||
+        result.summary.videos.unknown > 0
+      ) {
+        process.exitCode = 1;
       }
     }, libtvActionOptions(command)));
 

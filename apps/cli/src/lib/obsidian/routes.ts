@@ -1,3 +1,6 @@
+import crypto from "node:crypto";
+import path from "node:path";
+
 /**
  * Canonical relative paths for the generated Obsidian viewing layer.
  *
@@ -105,8 +108,35 @@ export function mediaReviewCategoryDirectory(category: string): string {
   return mediaReviewReferenceDirectory;
 }
 
+const WINDOWS_RESERVED_DEVICE_NAME = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])[ ]*(?:\.|$)/iu;
+
+function sanitizeMediaRouteSegment(raw: string): string {
+  const normalized = raw.replace(/\\/gu, "/").replace(/^[A-Za-z]:/u, "");
+  const leaf = path.posix.basename(normalized);
+  let cleaned = leaf
+    .replace(/[\u0000-\u001f\u007f<>:"|?*]/gu, "")
+    .trim()
+    .replace(/[. ]+$/u, "");
+  let isFallback = false;
+  if (!cleaned || cleaned === "." || cleaned === "..") {
+    cleaned = "asset";
+    isFallback = true;
+  }
+  const isReserved = WINDOWS_RESERVED_DEVICE_NAME.test(cleaned);
+  if (isReserved) {
+    cleaned = `_${cleaned}`;
+  }
+  if (isFallback || isReserved || cleaned !== raw) {
+    const shortHash = crypto.createHash("sha256").update(raw, "utf8").digest("hex").slice(0, 8);
+    const ext = path.posix.extname(cleaned);
+    const stem = ext ? cleaned.slice(0, -ext.length) : cleaned;
+    return `${stem}-${shortHash}${ext}`;
+  }
+  return cleaned;
+}
+
 export function mediaReviewPagePath(category: string, objectId: string, purpose: string): string {
-  return `${mediaReviewCategoryDirectory(category)}/${objectId}/${purpose}.md`;
+  return `${mediaReviewCategoryDirectory(category)}/${sanitizeMediaRouteSegment(objectId)}/${sanitizeMediaRouteSegment(purpose)}.md`;
 }
 
 // Naming aliases keep the route contract readable at call sites that refer

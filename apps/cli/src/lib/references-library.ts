@@ -1008,8 +1008,10 @@ export async function importProjectReference(
     let importedCount = 0;
     let deduplicatedCount = 0;
     let indexDirty = false;
+    let primaryFailed = false;
 
-    for (const candidate of candidates) {
+    try {
+      for (const candidate of candidates) {
       const now = new Date().toISOString();
       const mimeType = MIME_BY_EXTENSION[candidate.ext] ?? "application/octet-stream";
 
@@ -1215,11 +1217,16 @@ export async function importProjectReference(
           indexDirty = true;
           await syncDocMetadataJsonIfPresent(resolvedProjectRoot, merged, now);
         }
+        const existingBucket: "research" | "docs" = merged.relativePath
+          .replaceAll("\\", "/")
+          .startsWith("00_前期研究/_资料库/")
+          ? "research"
+          : "docs";
         deduplicatedCount += 1;
         results.push({
           deduplicated: true,
           kind: "document",
-          storageBucket: "docs",
+          storageBucket: existingBucket,
           record: merged
         });
         continue;
@@ -1383,9 +1390,17 @@ export async function importProjectReference(
         record
       });
     }
-
-    if (indexDirty) {
-      await writeReferencesIndexAtomic(resolvedProjectRoot, items);
+    } catch (error) {
+      primaryFailed = true;
+      throw error;
+    } finally {
+      if (indexDirty) {
+        if (primaryFailed) {
+          await writeReferencesIndexAtomic(resolvedProjectRoot, items).catch(() => undefined);
+        } else {
+          await writeReferencesIndexAtomic(resolvedProjectRoot, items);
+        }
+      }
     }
 
     return {

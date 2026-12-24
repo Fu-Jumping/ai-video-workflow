@@ -14,11 +14,12 @@ import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
 import { researchStepEnabled } from "./constants.js";
-import { assertNoSymlinkInsideRoot, copyFileAtomic } from "./fs-utils.js";
+import { assertNoSymlinkInsideRoot, copyFileAtomic, isSameOrInsidePath } from "./fs-utils.js";
 import { readProjectConfig } from "./project-config.js";
 import {
   classifyReferenceExtension,
   importProjectReference,
+  MAX_REFERENCE_IMAGE_OR_DOC_BYTES,
   type ImportedProjectReferenceItem
 } from "./references-library.js";
 import { normalizeSafeExternalHttpUrl } from "./url-safety.js";
@@ -58,6 +59,7 @@ import {
   parseMediaIdentityKey,
   readMediaRecord,
   renderMediaBatchRecord,
+  resolveMediaFilePath,
   workRecordsDirectory,
   writeMediaRecord,
   type MediaBatchRecord,
@@ -267,10 +269,16 @@ export async function validateExternalSourcePath(
   return realTarget;
 }
 
-async function atomicWriteUtf8File(targetPath: string, content: string): Promise<void> {
+async function atomicWriteUtf8File(targetPath: string, content: string, boundaryRoot?: string): Promise<void> {
   const resolvedTarget = path.resolve(targetPath);
+  if (boundaryRoot !== undefined) {
+    await assertNoSymlinkInsideRoot(boundaryRoot, resolvedTarget, "写入目标路径");
+  }
   const dir = path.dirname(resolvedTarget);
   await fsp.mkdir(dir, { recursive: true });
+  if (boundaryRoot !== undefined) {
+    await assertNoSymlinkInsideRoot(boundaryRoot, resolvedTarget, "写入目标路径");
+  }
   const existing = await fsp.lstat(resolvedTarget).catch(() => null);
   if (existing?.isSymbolicLink()) {
     throw new CliUserError("拒绝写入符号链接目标：" + resolvedTarget);
@@ -288,6 +296,9 @@ async function atomicWriteUtf8File(targetPath: string, content: string): Promise
     await handle.sync();
     await handle.close();
     handle = null;
+    if (boundaryRoot !== undefined) {
+      await assertNoSymlinkInsideRoot(boundaryRoot, resolvedTarget, "写入目标路径");
+    }
     const retryDelays = [15, 45, 100, 200];
     for (let attempt = 0; ; attempt += 1) {
       try {
@@ -804,7 +815,7 @@ async function writeImportedRecord(
       };
     }
   }
-  await atomicWriteUtf8File(batchPath, renderMediaBatchRecord(batch));
+  await atomicWriteUtf8File(batchPath, renderMediaBatchRecord(batch), projectRoot);
 }
 
 /** 把本地文件收编进项目；dry-run 时不创建目录、不复制文件、不写记录。 */
@@ -863,6 +874,14 @@ export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<Medi
           const st = await fsp.lstat(validatedSource).catch(() => null);
           if (!st || st.isSymbolicLink() || !st.isFile() || st.size <= 0) {
             throw new CliUserError("源文件不是有效普通文件或为空文件：" + file);
+          }
+          if (st.size > MAX_REFERENCE_IMAGE_OR_DOC_BYTES) {
+            const maxMb = Math.round(MAX_REFERENCE_IMAGE_OR_DOC_BYTES / (1024 * 1024));
+            throw new CliUserError(
+              `文件体积超过 ${maxMb}MB 上限：${path.basename(validatedSource)}`,
+              undefined,
+              "reference-too-large"
+            );
           }
           size = st.size;
         }
@@ -1209,7 +1228,7 @@ interface ParsedBatchImageName {
 }
 
 function parseBatchImageName(fileName: string, category: BatchMediaResolvedCategory): ParsedBatchImageName {
-  let stem = path.basename(fileName, path.extname(fileName)).trim();
+  let stem = path.basename(fileName, path.extname(fileName)).replace(CONTROL_CHAR_GLOBAL_PATTERN, "").trim();
   stem = stem.replace(/^@/u, "");
   stem = stem.replace(/_v[0-9]{3,}_c[0-9]{2,}$/u, "");
 
@@ -1234,10 +1253,25 @@ function parseBatchImageName(fileName: string, category: BatchMediaResolvedCateg
     stem = stem.slice(0, -shortSuffix.length);
   }
 
-  const fullObjectId = stem.replace(/[\\/:*?"<>|\r\n\s]+/gu, "_").replace(/^_+|_+$/gu, "") || "未命名素材";
+  let fullObjectId = stem
+    .replace(CONTROL_CHAR_GLOBAL_PATTERN, "")
+    .replace(/[\\/:*?"<>|\s]+/gu, "_")
+    .replace(/^_+|_+$/gu, "");
+  if (!fullObjectId || fullObjectId === "." || fullObjectId === "..") {
+    fullObjectId = "未命名素材";
+  }
+  const codePoints = [...fullObjectId];
+  if (codePoints.length > 60) {
+    fullObjectId = codePoints.slice(0, 60).join("").replace(/^_+|_+$/gu, "");
+    if (!fullObjectId || fullObjectId === "." || fullObjectId === "..") {
+      fullObjectId = "未命名素材";
+    }
+  }
   const subtag = `@${fullObjectId}${underscoreBeforeSuffix ? "_" : ""}${suffix}`;
   const sepIndex = fullObjectId.indexOf("_");
-  const subjectPrefix = sepIndex > 0 ? fullObjectId.slice(0, sepIndex) : fullObjectId;
+  const rawSubjectPrefix = sepIndex > 0 ? fullObjectId.slice(0, sepIndex) : fullObjectId;
+  const subjectPrefix =
+    !rawSubjectPrefix || rawSubjectPrefix === "." || rawSubjectPrefix === ".." ? fullObjectId : rawSubjectPrefix;
   return { fullObjectId, subjectPrefix, subtag };
 }
 
@@ -1401,8 +1435,15 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
         if (!knownSha256.has(candidate.sha256)) {
           knownSha256.set(candidate.sha256, refLabel);
         }
-        if (!targetMap.has(candidate.sha256)) {
-          targetMap.set(candidate.sha256, refLabel);
+        if (
+          candidate.downloadStatus !== "pruned" &&
+          candidate.downloadStatus !== "not-downloaded" &&
+          !targetMap.has(candidate.sha256)
+        ) {
+          const candidatePath = await resolveMediaFilePath(projectRoot, record.identity, candidate, record.candidates);
+          if (candidatePath && (await fs.pathExists(candidatePath))) {
+            targetMap.set(candidate.sha256, refLabel);
+          }
         }
       }
     }
@@ -1797,7 +1838,7 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
         })),
         createdAt: existing?.createdAt ?? now
       };
-      await atomicWriteUtf8File(batchPath, renderMediaBatchRecord(batch));
+      await atomicWriteUtf8File(batchPath, renderMediaBatchRecord(batch), projectRoot);
     }
   }
 
@@ -1818,7 +1859,8 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
         ? path.resolve(args.reportPath)
         : path.resolve(projectRoot, args.reportPath)
       : path.join(projectRoot, workRecordsDirectory, "批量入库对账清单.md");
-    await atomicWriteUtf8File(resolvedReportAbs, reportMarkdown);
+    const reportBoundary = isSameOrInsidePath(projectRoot, resolvedReportAbs) ? projectRoot : undefined;
+    await atomicWriteUtf8File(resolvedReportAbs, reportMarkdown, reportBoundary);
     const rel = path.relative(projectRoot, resolvedReportAbs);
     reportRelPath = rel && !rel.startsWith("..") && !path.isAbsolute(rel)
       ? rel.split(path.sep).join("/")

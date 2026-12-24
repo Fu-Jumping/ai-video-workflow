@@ -1,3 +1,6 @@
+import { sanitizeMediaFileNameBase } from "../src/lib/libtv/download.js";
+import { validateSafeDirectoryName } from "../src/lib/name-validation.js";
+import { validateEntityDirectoryName } from "../src/lib/setting-models-core.js";
 import { describe, expect, test } from "vitest";
 
 import { workflowVaultPath } from "../src/lib/obsidian/markdown.js";
@@ -7,6 +10,7 @@ import {
   contentTreeDirectory,
   contentTreeIndexPath,
   agentHandoffPath,
+  mediaReviewPagePath,
   notesIndexLink,
   notesIndexPath,
   projectHomePath,
@@ -158,6 +162,30 @@ describe("Obsidian content-tree viewing-layer routes", () => {
       expect(route).not.toMatch(/^(?:file|vscode):/);
       expect(route.startsWith("/")).toBe(false);
     }
+  });
+});
+
+describe("CF1 #6: Windows reserved device name checks", () => {
+  test("sanitizes or rejects COM0, LPT0, and trailing spaces before dots across CLI helpers", () => {
+    expect(mediaReviewPagePath("keyframe", "COM0", "CON .md")).toMatch(/\/_COM0-[0-9a-f]{8}\/_CON -[0-9a-f]{8}\.md\.md$/u);
+    expect(mediaReviewPagePath("keyframe", "LPT0.png", "ok")).toMatch(/\/_LPT0-[0-9a-f]{8}\.png\/ok\.md$/u);
+    expect(mediaReviewPagePath("keyframe", "CONFIG", "COM10")).toBe("05_素材审阅/关键帧/CONFIG/COM10.md");
+
+    expect(validateEntityDirectoryName("COM0").ok).toBe(false);
+    expect(validateEntityDirectoryName("LPT0.png").ok).toBe(false);
+    expect(validateEntityDirectoryName("CON .md").ok).toBe(false);
+    expect(validateEntityDirectoryName("CONFIG").ok).toBe(true);
+    expect(validateEntityDirectoryName("COM10").ok).toBe(true);
+
+    expect(() => validateSafeDirectoryName("COM0", "Project name")).toThrow(/reserved name/i);
+    expect(() => validateSafeDirectoryName("LPT0.txt", "Project name")).toThrow(/reserved name/i);
+    expect(validateSafeDirectoryName("COM10", "Project name")).toBe("COM10");
+
+    expect(sanitizeMediaFileNameBase("COM0.png")).toBe("media");
+    expect(sanitizeMediaFileNameBase("LPT0")).toBe("media");
+    expect(sanitizeMediaFileNameBase("CON .png")).toBe("media");
+    expect(sanitizeMediaFileNameBase("CONFIG.png")).toBe("CONFIG.png");
+    expect(sanitizeMediaFileNameBase("COM10.png")).toBe("COM10.png");
   });
 });
 
