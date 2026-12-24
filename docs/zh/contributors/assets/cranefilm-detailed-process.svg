@@ -1,141 +1,348 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 820" width="1440" height="820" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 784" width="1440" height="784" fill="none">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1440" y2="820" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#121722"/>
-      <stop offset="55%" stop-color="#0d1017"/>
-      <stop offset="100%" stop-color="#090b10"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1440" y2="784" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#111622"/>
+      <stop offset="52%" stop-color="#0c1018"/>
+      <stop offset="100%" stop-color="#080b10"/>
     </linearGradient>
-    <marker id="arrowCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 1 1 L 9 5 L 1 9 z" fill="#00d0dc"/>
+    <radialGradient id="hubGlow" cx="50%" cy="45%" r="60%">
+      <stop offset="0%" stop-color="#00d0dc" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#00d0dc" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="coreCardBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#142938"/>
+      <stop offset="100%" stop-color="#0e1a26"/>
+    </linearGradient>
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#334155" opacity="0.28"/>
+    </pattern>
+    <marker id="arrowCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#22d3ee"/>
     </marker>
-    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 1 1 L 9 5 L 1 9 z" fill="#64748b"/>
+    <marker id="arrowIndigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#818cf8"/>
+    </marker>
+    <marker id="arrowEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#64748b"/>
     </marker>
   </defs>
 
-  <rect x="2" y="2" width="1436" height="816" rx="22" fill="url(#bg)" stroke="#232a38" stroke-width="2"/>
+  <!-- Canvas Background -->
+  <rect x="2" y="2" width="1436" height="780" rx="22" fill="url(#bg)" stroke="#1e293b" stroke-width="2"/>
+  <rect x="16" y="16" width="1408" height="752" rx="16" fill="url(#dotGrid)"/>
 
   <!-- Header -->
-  <text x="56" y="64" fill="#f3f6fb" font-family="PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif" font-size="30" font-weight="800">CraneFilm · 系统架构全景图</text>
-  <text x="56" y="96" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif" font-size="16" font-weight="500">以本地作品文件夹作为唯一事实源 —— 贯通导演伴侣桌面端、命令行工具、MCP 服务与 11 家外部 AI 客户端</text>
+  <g font-family="PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif">
+    <rect x="48" y="34" width="5" height="50" rx="2.5" fill="#22d3ee"/>
+    <text x="66" y="59" fill="#f8fafc" font-size="27" font-weight="800">CraneFilm · 系统架构全景</text>
+    <text x="66" y="84" fill="#94a3b8" font-size="14.5" font-weight="500">以本地作品文件夹为唯一源头，人类导演桌面端与 11 家外部 AI 协同创作</text>
 
-  <!-- Layer 1: Human Director Desktop (Left) -->
-  <rect x="56" y="132" width="380" height="248" rx="16" fill="#151a24" stroke="#253042" stroke-width="1.5"/>
-  <rect x="56" y="132" width="380" height="44" rx="16" fill="#1b2230"/>
-  <text x="78" y="160" fill="#38e8f2" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="16" font-weight="700">1. 人类导演桌面工作台（Electron）</text>
-  <text x="78" y="206" fill="#e2e8f0" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="14" font-weight="600">可视化审阅与拍板决策</text>
-  <text x="78" y="228" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 剧本、世界设定、分镜与发布可视化编辑区</text>
-  <text x="78" y="250" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 暗房选片台、素材库与来源留痕徽章</text>
-  <text x="78" y="272" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 集中审核（#/review）：字段级局部保留 / 提返修</text>
-  <text x="78" y="294" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 提示词手工锁定保护（.cranefilm/shot-overrides.json）</text>
-  <text x="78" y="316" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 随包内置免安装 MCP 启动入口与 11 家一键配置</text>
-  <text x="78" y="346" fill="#34d399" font-family="JetBrains Mono, Microsoft YaHei UI, monospace" font-size="12">零静默覆盖 · 跨进程两级全序写锁 · 实时监听</text>
+    <!-- Header Principle Pills -->
+    <g font-size="12" font-weight="600">
+      <rect x="1028" y="44" width="96" height="30" rx="15" fill="#131c29" stroke="#253348"/>
+      <circle cx="1045" cy="59" r="3.5" fill="#34d399"/>
+      <text x="1056" y="63.5" fill="#cbd5e1">本地优先</text>
 
-  <!-- Layer 2: External AI Ecosystem (Right) -->
-  <rect x="1004" y="132" width="380" height="248" rx="16" fill="#151a24" stroke="#253042" stroke-width="1.5"/>
-  <rect x="1004" y="132" width="380" height="44" rx="16" fill="#1b2230"/>
-  <text x="1026" y="160" fill="#38e8f2" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="16" font-weight="700">2. 11 家外部 AI 客户端 + MCP 与 CLI</text>
-  <text x="1026" y="206" fill="#e2e8f0" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="14" font-weight="600">开放技能标准与改前自查</text>
-  <text x="1026" y="228" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• Cursor、Claude Code、Codex、Trae、Antigravity</text>
-  <text x="1026" y="250" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• Windsurf、Cline、Gemini CLI、VS Code、OpenCode、Cherry</text>
-  <text x="1026" y="272" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• .agents/skills/（9 套开放技能）+ 4 份轻量引导</text>
-  <text x="1026" y="294" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• MCP：13 工具（12 只读 + 推审）</text>
-  <text x="1026" y="316" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 12 静态资源 + 3 动态模板 + 6 提示模板</text>
-  <text x="1026" y="346" fill="#34d399" font-family="JetBrains Mono, Microsoft YaHei UI, monospace" font-size="12">启动零扫盘 · 本机路径脱敏 · 严格零消耗额度</text>
+      <rect x="1134" y="44" width="110" height="30" rx="15" fill="#131c29" stroke="#253348"/>
+      <circle cx="1151" cy="59" r="3.5" fill="#22d3ee"/>
+      <text x="1162" y="63.5" fill="#cbd5e1">零静默覆盖</text>
 
-  <!-- Center Hub: Review Queue & Collaboration Bridge -->
-  <rect x="488" y="156" width="464" height="200" rx="16" fill="#121b26" stroke="#00d0dc" stroke-width="2"/>
-  <text x="720" y="192" text-anchor="middle" fill="#38e8f2" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="17" font-weight="800">人机双端协作与集中审核闭环</text>
-  <text x="518" y="228" fill="#e2e8f0" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13.5">1. 外部 AI 编辑源文稿 → content assemble → verify 自检</text>
-  <text x="518" y="254" fill="#e2e8f0" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13.5">2. 推送待审批次（MCP review_push / CLI review push）</text>
-  <text x="518" y="280" fill="#e2e8f0" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13.5">3. 导演在桌面端逐处保留/撤销，或签发 ANN-xxx 返修单</text>
-  <text x="518" y="306" fill="#e2e8f0" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13.5">4. 外部 AI 带编号复审核销，全程尊重导演手工锁定提示词</text>
-  <text x="720" y="338" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="12">.cranefilm/review-queue · .cranefilm/review-annotations · .cranefilm/shot-overrides</text>
-
-  <!-- Horizontal bidirectional arrows -->
-  <line x1="436" y1="256" x2="484" y2="256" stroke="#00d0dc" stroke-width="2.2" marker-end="url(#arrowCyan)" marker-start="url(#arrowCyan)"/>
-  <line x1="956" y1="256" x2="1000" y2="256" stroke="#00d0dc" stroke-width="2.2" marker-end="url(#arrowCyan)" marker-start="url(#arrowCyan)"/>
-
-  <!-- Vertical arrow down to Single Source of Truth -->
-  <line x1="720" y1="356" x2="720" y2="410" stroke="#00d0dc" stroke-width="2.2" marker-end="url(#arrowCyan)"/>
-
-  <!-- Layer 3: Steps 0-7 File-First Pipeline -->
-  <rect x="56" y="416" width="1328" height="196" rx="16" fill="#151a24" stroke="#253042" stroke-width="1.5"/>
-  <text x="80" y="450" fill="#f3f6fb" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="17" font-weight="700">3. 文件优先的 0–7 步制片流水线（本地唯一事实源）</text>
-  <text x="1360" y="450" text-anchor="end" fill="#38e8f2" font-family="JetBrains Mono, Microsoft YaHei UI, monospace" font-size="12.5">Markdown 正文 + YAML 配置 + SHA-256 参考素材库</text>
-
-  <!-- 8 Step Cards -->
-  <g font-family="PingFang SC, Microsoft YaHei UI, sans-serif">
-    <rect x="80" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="94" y="498" fill="#38e8f2" font-size="12" font-weight="700">第 0 步（可选）</text>
-    <text x="94" y="522" fill="#f3f6fb" font-size="14" font-weight="700">前期研究</text>
-    <text x="94" y="544" fill="#94a3b8" font-size="11.5">资料库 SRC-xxxx</text>
-    <text x="94" y="562" fill="#94a3b8" font-size="11.5">摘录卡与简报</text>
-
-    <rect x="242" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="256" y="498" fill="#38e8f2" font-size="12" font-weight="700">第 1 步</text>
-    <text x="256" y="522" fill="#f3f6fb" font-size="14" font-weight="700">概念策划与剧本</text>
-    <text x="256" y="544" fill="#94a3b8" font-size="11.5">动笔前决策记录</text>
-    <text x="256" y="562" fill="#94a3b8" font-size="11.5">故事内核与剧本</text>
-
-    <rect x="404" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="418" y="498" fill="#38e8f2" font-size="12" font-weight="700">第 2 步</text>
-    <text x="418" y="522" fill="#f3f6fb" font-size="14" font-weight="700">世界设定</text>
-    <text x="418" y="544" fill="#94a3b8" font-size="11.5">单实体一目录</text>
-    <text x="418" y="562" fill="#94a3b8" font-size="11.5">6 类稳定编号</text>
-
-    <rect x="566" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#00d0dc" stroke-width="1.6"/>
-    <text x="580" y="498" fill="#38e8f2" font-size="12" font-weight="700">第 3 步（核心）</text>
-    <text x="580" y="522" fill="#f3f6fb" font-size="14" font-weight="700">分镜与镜头树</text>
-    <text x="580" y="544" fill="#94a3b8" font-size="11.5">场 / 组 / 镜 / 分镜</text>
-    <text x="580" y="562" fill="#94a3b8" font-size="11.5">双向引用与源稿</text>
-
-    <rect x="728" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="742" y="498" fill="#38e8f2" font-size="12" font-weight="700">第 4 步</text>
-    <text x="742" y="522" fill="#f3f6fb" font-size="14" font-weight="700">关键帧生成</text>
-    <text x="742" y="544" fill="#94a3b8" font-size="11.5">自动图片发片总单</text>
-    <text x="742" y="562" fill="#94a3b8" font-size="11.5">全镜 / 按需 / 跳过</text>
-
-    <rect x="890" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="904" y="498" fill="#38e8f2" font-size="12" font-weight="700">第 5 步</text>
-    <text x="904" y="522" fill="#f3f6fb" font-size="14" font-weight="700">视频生成</text>
-    <text x="904" y="544" fill="#94a3b8" font-size="11.5">自动视频发片总单</text>
-    <text x="904" y="562" fill="#94a3b8" font-size="11.5">尊重导演锁定稿</text>
-
-    <rect x="1052" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="1066" y="498" fill="#38e8f2" font-size="12" font-weight="700">第 6 步</text>
-    <text x="1066" y="522" fill="#f3f6fb" font-size="14" font-weight="700">执行计划与粗剪</text>
-    <text x="1066" y="544" fill="#94a3b8" font-size="11.5">粗剪顺序与剪映清单</text>
-    <text x="1066" y="562" fill="#94a3b8" font-size="11.5">成片与工程交付</text>
-
-    <rect x="1214" y="472" width="146" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="1228" y="498" fill="#38e8f2" font-size="12" font-weight="700">第 7 步</text>
-    <text x="1228" y="522" fill="#f3f6fb" font-size="14" font-weight="700">发布物料</text>
-    <text x="1228" y="544" fill="#94a3b8" font-size="11.5">多平台标题与简介</text>
-    <text x="1228" y="562" fill="#94a3b8" font-size="11.5">话题标签与封面词</text>
+      <rect x="1254" y="44" width="138" height="30" rx="15" fill="#131c29" stroke="#253348"/>
+      <circle cx="1271" cy="59" r="3.5" fill="#818cf8"/>
+      <text x="1282" y="63.5" fill="#cbd5e1">默认零额度消耗</text>
+    </g>
   </g>
 
-  <!-- Vertical arrows down to Outputs & Extensions -->
-  <line x1="270" y1="612" x2="270" y2="656" stroke="#64748b" stroke-width="2" marker-end="url(#arrowSlate)"/>
-  <line x1="720" y1="612" x2="720" y2="656" stroke="#64748b" stroke-width="2" marker-end="url(#arrowSlate)"/>
-  <line x1="1170" y1="612" x2="1170" y2="656" stroke="#64748b" stroke-width="2" marker-end="url(#arrowSlate)"/>
+  <!-- ==================== TIER 1: CO-CREATION & REVIEW LOOP ==================== -->
+  <!-- Left Card: Director Desktop -->
+  <g font-family="PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif">
+    <rect x="48" y="114" width="336" height="220" rx="16" fill="#131924" stroke="#243247" stroke-width="1.5"/>
+    <!-- Icon Badge -->
+    <rect x="68" y="132" width="36" height="36" rx="10" fill="#0f2936" stroke="#1e4e62"/>
+    <rect x="76" y="141" width="20" height="14" rx="2.5" stroke="#38e8f2" stroke-width="1.8"/>
+    <path d="M 82 160 L 90 160 M 86 155 L 86 160" stroke="#38e8f2" stroke-width="1.8" stroke-linecap="round"/>
 
-  <!-- Layer 4: Three Bottom Delivery Pillars -->
-  <rect x="56" y="662" width="424" height="118" rx="14" fill="#151a24" stroke="#253042" stroke-width="1.5"/>
-  <text x="78" y="694" fill="#34d399" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="15" font-weight="700">参考素材库与一键收编</text>
-  <text x="78" y="720" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• ref ingest / media ingest 自动 SHA-256 去重收编</text>
-  <text x="78" y="742" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 完整记录来源平台、模型、提示词与备注</text>
-  <text x="78" y="764" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 全项目相对路径可移植，严防本机盘符泄露</text>
+    <text x="116" y="148" fill="#f1f5f9" font-size="16" font-weight="700">导演桌面端</text>
+    <text x="116" y="166" fill="#94a3b8" font-size="12.5">可视化编辑 · 审核拍板 · 锁定保护</text>
 
-  <rect x="508" y="662" width="424" height="118" rx="14" fill="#151a24" stroke="#253042" stroke-width="1.5"/>
-  <text x="530" y="694" fill="#38e8f2" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="15" font-weight="700">多模型生成与跨端绑定</text>
-  <text x="530" y="720" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 适配 GPT Image 2、Midjourney、Seedance、Veo、Runway 等</text>
-  <text x="530" y="742" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 即梦画布与参考图指纹跨端本地共享（零密钥）</text>
-  <text x="530" y="764" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 可选 LibTV / 即梦直连执行，强制费用确认门禁</text>
+    <!-- 2x2 Capability Tiles -->
+    <rect x="68" y="186" width="143" height="38" rx="9" fill="#0d131d" stroke="#223044"/>
+    <text x="139.5" y="210" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">剧本与世界设定</text>
 
-  <rect x="960" y="662" width="424" height="118" rx="14" fill="#151a24" stroke="#253042" stroke-width="1.5"/>
-  <text x="982" y="694" fill="#fbbf24" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="15" font-weight="700">审阅视图与成片交付</text>
-  <text x="982" y="720" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 只读 Obsidian 双向链接审阅投影（_views/obsidian）</text>
-  <text x="982" y="742" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 内置纯 LGPL FFmpeg 本地直出带中文字幕 MP4</text>
-  <text x="982" y="764" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 导出剪映原生草稿、OTIO / FCP7XML 与粗剪素材包</text>
+    <rect x="221" y="186" width="143" height="38" rx="9" fill="#0d131d" stroke="#223044"/>
+    <text x="292.5" y="210" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">分镜镜头树</text>
+
+    <rect x="68" y="234" width="143" height="38" rx="9" fill="#0d131d" stroke="#223044"/>
+    <text x="139.5" y="258" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">暗房选片台</text>
+
+    <rect x="221" y="234" width="143" height="38" rx="9" fill="#0d131d" stroke="#1d4d5e"/>
+    <text x="292.5" y="258" text-anchor="middle" fill="#38e8f2" font-size="12.5" font-weight="600">集中审核与锁定</text>
+
+    <!-- Footer Strip -->
+    <line x1="68" y1="290" x2="364" y2="290" stroke="#1e293b"/>
+    <text x="216" y="315" text-anchor="middle" fill="#94a3b8" font-size="11.5">Electron 桌面端  ·  中英双语  ·  内置免装 MCP</text>
+  </g>
+
+  <!-- Center Hub: Review & Lock Loop -->
+  <g font-family="PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif">
+    <rect x="442" y="114" width="556" height="220" rx="16" fill="#101824" stroke="#00d0dc" stroke-width="1.8"/>
+    <rect x="442" y="114" width="556" height="220" rx="16" fill="url(#hubGlow)"/>
+
+    <text x="720" y="146" text-anchor="middle" fill="#38e8f2" font-size="16" font-weight="800">人机协同 · 推审与锁定环</text>
+
+    <!-- 4-Step Visual Flow Nodes -->
+    <rect x="462" y="166" width="114" height="62" rx="10" fill="#131e2e" stroke="#2a3e58"/>
+    <text x="519" y="191" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">1. AI 改稿</text>
+    <text x="519" y="211" text-anchor="middle" fill="#94a3b8" font-size="11">汇总并自检</text>
+
+    <line x1="578" y1="197" x2="594" y2="197" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+
+    <rect x="596" y="166" width="114" height="62" rx="10" fill="#131e2e" stroke="#2a3e58"/>
+    <text x="653" y="191" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">2. 推送待审</text>
+    <text x="653" y="211" text-anchor="middle" fill="#94a3b8" font-size="11">生成审核批次</text>
+
+    <line x1="712" y1="197" x2="728" y2="197" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+
+    <rect x="730" y="166" width="114" height="62" rx="10" fill="#132938" stroke="#22d3ee" stroke-width="1.4"/>
+    <text x="787" y="191" text-anchor="middle" fill="#38e8f2" font-size="13" font-weight="700">3. 导演拍板</text>
+    <text x="787" y="211" text-anchor="middle" fill="#cbd5e1" font-size="11">保留或提批注</text>
+
+    <line x1="846" y1="197" x2="862" y2="197" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+
+    <rect x="864" y="166" width="114" height="62" rx="10" fill="#131e2e" stroke="#2a3e58"/>
+    <text x="921" y="191" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">4. 按单核销</text>
+    <text x="921" y="211" text-anchor="middle" fill="#94a3b8" font-size="11">尊重手工锁定</text>
+
+    <!-- Return Feedback Loop Arc -->
+    <path d="M 921 228 L 921 254 Q 921 264 911 264 L 529 264 Q 519 264 519 254 L 519 235" stroke="#22d3ee" stroke-opacity="0.7" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#arrowCyan)"/>
+    <rect x="615" y="252" width="210" height="22" rx="11" fill="#0d1724" stroke="#1e3c4c"/>
+    <text x="720" y="267" text-anchor="middle" fill="#7dd3fc" font-size="11" font-weight="600">按 ANN-xxx 返修单循环迭代</text>
+
+    <!-- Shared State Strip -->
+    <line x1="462" y1="290" x2="978" y2="290" stroke="#1d3244"/>
+    <text x="720" y="315" text-anchor="middle" fill="#94a3b8" font-size="11.5">共享状态： 待审队列  ·  返修批注  ·  镜头手工锁</text>
+  </g>
+
+  <!-- Right Card: 11 External AI Clients -->
+  <g font-family="PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif">
+    <rect x="1056" y="114" width="336" height="220" rx="16" fill="#131924" stroke="#2a3250" stroke-width="1.5"/>
+    <!-- Icon Badge -->
+    <rect x="1076" y="132" width="36" height="36" rx="10" fill="#1c1f3a" stroke="#373c6e"/>
+    <path d="M 1086 144 L 1091 150 L 1086 156 M 1094 156 L 1102 156" stroke="#a5b4fc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <text x="1124" y="148" fill="#f1f5f9" font-size="16" font-weight="700">11 家外部 AI 客户端</text>
+    <text x="1124" y="166" fill="#94a3b8" font-size="12.5">开放技能 · MCP 接口 · 命令行</text>
+
+    <!-- 3x2 Client Chips -->
+    <rect x="1076" y="186" width="94" height="38" rx="9" fill="#0d131d" stroke="#28304d"/>
+    <text x="1123" y="209.5" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">Cursor</text>
+
+    <rect x="1177" y="186" width="94" height="38" rx="9" fill="#0d131d" stroke="#28304d"/>
+    <text x="1224" y="209.5" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">Claude Code</text>
+
+    <rect x="1278" y="186" width="94" height="38" rx="9" fill="#0d131d" stroke="#28304d"/>
+    <text x="1325" y="209.5" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">Codex</text>
+
+    <rect x="1076" y="234" width="94" height="38" rx="9" fill="#0d131d" stroke="#28304d"/>
+    <text x="1123" y="257.5" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">Trae</text>
+
+    <rect x="1177" y="234" width="94" height="38" rx="9" fill="#0d131d" stroke="#28304d"/>
+    <text x="1224" y="257.5" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">Antigravity</text>
+
+    <rect x="1278" y="234" width="94" height="38" rx="9" fill="#141830" stroke="#434a86"/>
+    <text x="1325" y="258" text-anchor="middle" fill="#a5b4fc" font-size="12.5" font-weight="700">+6 家客户端</text>
+
+    <!-- Footer Strip -->
+    <line x1="1076" y1="290" x2="1372" y2="290" stroke="#1e293b"/>
+    <text x="1224" y="315" text-anchor="middle" fill="#94a3b8" font-size="11.5">9 套技能  ·  13 项 MCP 工具  ·  12 类资源</text>
+  </g>
+
+  <!-- Tier 1 Horizontal Connectors -->
+  <line x1="391" y1="224" x2="435" y2="224" stroke="#22d3ee" stroke-width="2" marker-start="url(#arrowCyan)" marker-end="url(#arrowCyan)"/>
+  <line x1="1005" y1="224" x2="1049" y2="224" stroke="#818cf8" stroke-width="2" marker-start="url(#arrowIndigo)" marker-end="url(#arrowIndigo)"/>
+
+  <!-- Tier 1 -> Tier 2 Vertical Connectors (y=334..402, 68px channel) -->
+  <g font-family="PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif" font-size="11" font-weight="600">
+    <!-- Left -->
+    <line x1="216" y1="341" x2="216" y2="395" stroke="#475569" stroke-width="1.6" marker-start="url(#arrowSlate)" marker-end="url(#arrowSlate)"/>
+    <rect x="174" y="357" width="84" height="22" rx="11" fill="#0d121c" stroke="#243247"/>
+    <text x="216" y="372" text-anchor="middle" fill="#94a3b8">直接读写</text>
+
+    <!-- Center -->
+    <line x1="720" y1="335" x2="720" y2="395" stroke="#22d3ee" stroke-width="2.2" marker-end="url(#arrowCyan)"/>
+    <rect x="668" y="355" width="104" height="22" rx="11" fill="#0c1b26" stroke="#195c6b"/>
+    <text x="720" y="370" text-anchor="middle" fill="#38e8f2">核验后入库</text>
+
+    <!-- Right -->
+    <line x1="1224" y1="341" x2="1224" y2="395" stroke="#475569" stroke-width="1.6" marker-start="url(#arrowSlate)" marker-end="url(#arrowSlate)"/>
+    <rect x="1174" y="357" width="100" height="22" rx="11" fill="#0d121c" stroke="#2a3250"/>
+    <text x="1224" y="371.5" text-anchor="middle" fill="#a5b4fc">MCP / CLI</text>
+  </g>
+
+  <!-- ==================== TIER 2: SINGLE SOURCE OF TRUTH (STEPS 0–7) ==================== -->
+  <g font-family="PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif">
+    <rect x="48" y="402" width="1344" height="182" rx="16" fill="#131924" stroke="#243247" stroke-width="1.5"/>
+
+    <!-- Tier 2 Header -->
+    <rect x="74" y="420" width="110" height="24" rx="6" fill="#0f2936" stroke="#1c5064"/>
+    <text x="129" y="436.5" text-anchor="middle" fill="#38e8f2" font-size="11" font-weight="700">本地唯一源头</text>
+    <text x="198" y="437.5" fill="#f8fafc" font-size="16.5" font-weight="700">文件优先的 0–7 步制片流水线</text>
+    <text x="1366" y="436.5" text-anchor="end" fill="#94a3b8" font-size="12">Markdown 正文  +  YAML 配置  +  去重素材库</text>
+
+    <!-- Phase Brackets -->
+    <g font-size="11" font-weight="700">
+      <line x1="74" y1="464" x2="546" y2="464" stroke="#334155" stroke-width="1.5"/>
+      <rect x="256" y="455" width="108" height="18" rx="4" fill="#131924"/>
+      <text x="310" y="468" text-anchor="middle" fill="#94a3b8">前期策划与设定</text>
+
+      <line x1="566" y1="464" x2="710" y2="464" stroke="#22d3ee" stroke-width="2"/>
+      <rect x="604" y="455" width="68" height="18" rx="4" fill="#131924"/>
+      <text x="638" y="468" text-anchor="middle" fill="#38e8f2">分镜核心</text>
+
+      <line x1="730" y1="464" x2="1038" y2="464" stroke="#38bdf8" stroke-width="1.5"/>
+      <rect x="832" y="455" width="104" height="18" rx="4" fill="#131924"/>
+      <text x="884" y="468" text-anchor="middle" fill="#7dd3fc">画面与视频生成</text>
+
+      <line x1="1058" y1="464" x2="1366" y2="464" stroke="#f59e0b" stroke-width="1.5"/>
+      <rect x="1172" y="455" width="80" height="18" rx="4" fill="#131924"/>
+      <text x="1212" y="468" text-anchor="middle" fill="#fbbf24">剪辑与发布</text>
+    </g>
+
+    <!-- 8 Step Cards + Flow Arrows -->
+    <!-- Step 0 -->
+    <rect x="74" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#243247"/>
+    <text x="88" y="501" fill="#94a3b8" font-size="11" font-weight="700">00 · 可选</text>
+    <text x="88" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">前期研究</text>
+    <text x="88" y="547" fill="#94a3b8" font-size="11.5">资料与简报</text>
+    <line x1="221" y1="521" x2="233" y2="521" stroke="#475569" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+
+    <!-- Step 1 -->
+    <rect x="238" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#243247"/>
+    <text x="252" y="501" fill="#94a3b8" font-size="11" font-weight="700">01</text>
+    <text x="252" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">概念剧本</text>
+    <text x="252" y="547" fill="#94a3b8" font-size="11.5">决策与故事稿</text>
+    <line x1="385" y1="521" x2="397" y2="521" stroke="#475569" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+
+    <!-- Step 2 -->
+    <rect x="402" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#243247"/>
+    <text x="416" y="501" fill="#94a3b8" font-size="11" font-weight="700">02</text>
+    <text x="416" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">世界设定</text>
+    <text x="416" y="547" fill="#94a3b8" font-size="11.5">6 类实体设定</text>
+    <line x1="549" y1="521" x2="561" y2="521" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+
+    <!-- Step 3 (CORE) -->
+    <rect x="566" y="478" width="144" height="86" rx="10" fill="url(#coreCardBg)" stroke="#22d3ee" stroke-width="2"/>
+    <text x="580" y="501" fill="#38e8f2" font-size="11" font-weight="700">03 · 核心</text>
+    <text x="580" y="526" fill="#ffffff" font-size="14.5" font-weight="800">分镜镜头树</text>
+    <text x="580" y="547" fill="#bae6fd" font-size="11.5">镜头与提示词</text>
+    <line x1="713" y1="521" x2="725" y2="521" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+
+    <!-- Step 4 -->
+    <rect x="730" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#1e4459"/>
+    <text x="744" y="501" fill="#38bdf8" font-size="11" font-weight="700">04</text>
+    <text x="744" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">关键帧图</text>
+    <text x="744" y="547" fill="#94a3b8" font-size="11.5">图片发片总单</text>
+    <line x1="877" y1="521" x2="889" y2="521" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+
+    <!-- Step 5 -->
+    <rect x="894" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#1e4459"/>
+    <text x="908" y="501" fill="#38bdf8" font-size="11" font-weight="700">05</text>
+    <text x="908" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">视频片段</text>
+    <text x="908" y="547" fill="#94a3b8" font-size="11.5">视频发片总单</text>
+    <line x1="1041" y1="521" x2="1053" y2="521" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+
+    <!-- Step 6 -->
+    <rect x="1058" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#423622"/>
+    <text x="1072" y="501" fill="#fbbf24" font-size="11" font-weight="700">06</text>
+    <text x="1072" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">剪辑交付</text>
+    <text x="1072" y="547" fill="#94a3b8" font-size="11.5">粗剪与工程包</text>
+    <line x1="1205" y1="521" x2="1217" y2="521" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+
+    <!-- Step 7 -->
+    <rect x="1222" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#423622"/>
+    <text x="1236" y="501" fill="#fbbf24" font-size="11" font-weight="700">07</text>
+    <text x="1236" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">发布物料</text>
+    <text x="1236" y="547" fill="#94a3b8" font-size="11.5">文案与封面词</text>
+  </g>
+
+  <!-- Tier 2 -> Tier 3 Vertical Connectors (y=584..642, 58px channel) -->
+  <g font-family="PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif" font-size="11" font-weight="600">
+    <line x1="264" y1="585" x2="264" y2="635" stroke="#34d399" stroke-width="1.8" marker-end="url(#arrowEmerald)"/>
+    <rect x="218" y="599" width="92" height="22" rx="11" fill="#0d1518" stroke="#1e493b"/>
+    <text x="264" y="614" text-anchor="middle" fill="#6ee7b7">收编与去重</text>
+
+    <line x1="720" y1="585" x2="720" y2="635" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+    <rect x="674" y="599" width="92" height="22" rx="11" fill="#0c1822" stroke="#194e5e"/>
+    <text x="720" y="614" text-anchor="middle" fill="#67e8f9">发片单联动</text>
+
+    <line x1="1176" y1="585" x2="1176" y2="635" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arrowAmber)"/>
+    <rect x="1130" y="599" width="92" height="22" rx="11" fill="#18150e" stroke="#524018"/>
+    <text x="1176" y="614" text-anchor="middle" fill="#fcd34d">投影与导出</text>
+  </g>
+
+  <!-- ==================== TIER 3: STORAGE, MODELS & DELIVERY ==================== -->
+  <g font-family="PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif">
+    <!-- Pillar 1: Asset Library -->
+    <rect x="48" y="642" width="432" height="112" rx="14" fill="#131924" stroke="#243247" stroke-width="1.5"/>
+    <rect x="48" y="660" width="4" height="76" rx="2" fill="#34d399"/>
+    <text x="72" y="673" fill="#34d399" font-size="15.5" font-weight="700">参考素材库</text>
+    <text x="72" y="694" fill="#94a3b8" font-size="12.5">可移植本地归档，全程记录素材来源</text>
+    <g font-size="11.5" font-weight="600">
+      <rect x="72" y="709" width="118" height="28" rx="8" fill="#0d1717" stroke="#1e493b"/>
+      <text x="131" y="727.5" text-anchor="middle" fill="#a7f3d0">SHA-256 去重</text>
+
+      <rect x="198" y="709" width="92" height="28" rx="8" fill="#0d1717" stroke="#1e493b"/>
+      <text x="244" y="727.5" text-anchor="middle" fill="#a7f3d0">来源留痕</text>
+
+      <rect x="298" y="709" width="102" height="28" rx="8" fill="#0d1717" stroke="#1e493b"/>
+      <text x="349" y="727.5" text-anchor="middle" fill="#a7f3d0">全相对路径</text>
+    </g>
+
+    <!-- Pillar 2: Multi-Model Generation -->
+    <rect x="504" y="642" width="432" height="112" rx="14" fill="#131924" stroke="#243247" stroke-width="1.5"/>
+    <rect x="504" y="660" width="4" height="76" rx="2" fill="#22d3ee"/>
+    <text x="528" y="673" fill="#38e8f2" font-size="15.5" font-weight="700">多模型生成适配</text>
+    <text x="528" y="694" fill="#94a3b8" font-size="12.5">模型无关发片单，按需直连且带费用确认</text>
+    <g font-size="11.5" font-weight="600">
+      <rect x="526" y="709" width="92" height="28" rx="8" fill="#0d1924" stroke="#1b4d5e"/>
+      <text x="572" y="727" text-anchor="middle" fill="#bae6fd">GPT Image 2</text>
+
+      <rect x="624" y="709" width="80" height="28" rx="8" fill="#0d1924" stroke="#1b4d5e"/>
+      <text x="664" y="727" text-anchor="middle" fill="#bae6fd">Midjourney</text>
+
+      <rect x="710" y="709" width="74" height="28" rx="8" fill="#0d1924" stroke="#1b4d5e"/>
+      <text x="747" y="727" text-anchor="middle" fill="#bae6fd">Seedance</text>
+
+      <rect x="790" y="709" width="56" height="28" rx="8" fill="#0d1924" stroke="#1b4d5e"/>
+      <text x="818" y="727.5" text-anchor="middle" fill="#bae6fd">即梦</text>
+
+      <rect x="852" y="709" width="56" height="28" rx="8" fill="#0d1924" stroke="#1b4d5e"/>
+      <text x="880" y="727" text-anchor="middle" fill="#bae6fd">LibTV</text>
+    </g>
+
+    <!-- Pillar 3: Views & Delivery -->
+    <rect x="960" y="642" width="432" height="112" rx="14" fill="#131924" stroke="#243247" stroke-width="1.5"/>
+    <rect x="960" y="660" width="4" height="76" rx="2" fill="#fbbf24"/>
+    <text x="984" y="673" fill="#fbbf24" font-size="15.5" font-weight="700">审阅视图与交付</text>
+    <text x="984" y="694" fill="#94a3b8" font-size="12.5">只读双向审阅视图与多格式成片交付</text>
+    <g font-size="11.5" font-weight="600">
+      <rect x="984" y="709" width="102" height="28" rx="8" fill="#19160d" stroke="#524018"/>
+      <text x="1035" y="727.5" text-anchor="middle" fill="#fde68a">Obsidian 视图</text>
+
+      <rect x="1094" y="709" width="96" height="28" rx="8" fill="#19160d" stroke="#524018"/>
+      <text x="1142" y="727" text-anchor="middle" fill="#fde68a">FFmpeg MP4</text>
+
+      <rect x="1198" y="709" width="76" height="28" rx="8" fill="#19160d" stroke="#524018"/>
+      <text x="1236" y="727.5" text-anchor="middle" fill="#fde68a">剪映草稿</text>
+
+      <rect x="1282" y="709" width="90" height="28" rx="8" fill="#19160d" stroke="#524018"/>
+      <text x="1327" y="727" text-anchor="middle" fill="#fde68a">OTIO / XML</text>
+    </g>
+  </g>
 </svg>

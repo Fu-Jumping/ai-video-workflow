@@ -1,145 +1,348 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 820" width="1440" height="820" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 784" width="1440" height="784" fill="none">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1440" y2="820" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#121722"/>
-      <stop offset="55%" stop-color="#0d1017"/>
-      <stop offset="100%" stop-color="#090b10"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1440" y2="784" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#111622"/>
+      <stop offset="52%" stop-color="#0c1018"/>
+      <stop offset="100%" stop-color="#080b10"/>
     </linearGradient>
-    <linearGradient id="cyanGrad" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#38e8f2"/>
-      <stop offset="100%" stop-color="#0891b2"/>
+    <radialGradient id="hubGlow" cx="50%" cy="45%" r="60%">
+      <stop offset="0%" stop-color="#00d0dc" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#00d0dc" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="coreCardBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#142938"/>
+      <stop offset="100%" stop-color="#0e1a26"/>
     </linearGradient>
-    <marker id="arrowCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 1 1 L 9 5 L 1 9 z" fill="#00d0dc"/>
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#334155" opacity="0.28"/>
+    </pattern>
+    <marker id="arrowCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#22d3ee"/>
     </marker>
-    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 1 1 L 9 5 L 1 9 z" fill="#64748b"/>
+    <marker id="arrowIndigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#818cf8"/>
+    </marker>
+    <marker id="arrowEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#64748b"/>
     </marker>
   </defs>
 
-  <rect x="2" y="2" width="1436" height="816" rx="22" fill="url(#bg)" stroke="#232a38" stroke-width="2"/>
+  <!-- Canvas Background -->
+  <rect x="2" y="2" width="1436" height="780" rx="22" fill="url(#bg)" stroke="#1e293b" stroke-width="2"/>
+  <rect x="16" y="16" width="1408" height="752" rx="16" fill="url(#dotGrid)"/>
 
   <!-- Header -->
-  <text x="56" y="64" fill="#f3f6fb" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="30" font-weight="800">CraneFilm · System Architecture Panorama</text>
-  <text x="56" y="96" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="16" font-weight="500">One local film project folder as the Single Source of Truth — shared by Human Director Desktop, CLI, MCP Server, and 11 External AI Clients</text>
+  <g font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif">
+    <rect x="48" y="34" width="5" height="50" rx="2.5" fill="#22d3ee"/>
+    <text x="66" y="59" fill="#f8fafc" font-size="27" font-weight="800" letter-spacing="-0.3">CraneFilm · System Architecture</text>
+    <text x="66" y="84" fill="#94a3b8" font-size="14.5" font-weight="500">One local project folder — co-created by Director Desktop and 11 external AI clients</text>
 
-  <!-- Layer 1: Human Director Desktop (Left) -->
-  <rect x="56" y="132" width="380" height="248" rx="16" fill="#151a24" stroke="#253042" stroke-width="1.5"/>
-  <rect x="56" y="132" width="380" height="44" rx="16" fill="#1b2230"/>
-  <text x="78" y="160" fill="#38e8f2" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="16" font-weight="700">1. Human Director Desktop (Electron)</text>
-  <text x="78" y="206" fill="#e2e8f0" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="14" font-weight="600">Visual Editing &amp; Decisions</text>
-  <text x="78" y="228" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Script, World Settings &amp; Storyboard Workspaces</text>
-  <text x="78" y="250" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Darkroom Media Picking &amp; Provenance Badges</text>
-  <text x="78" y="272" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Centralized Review (#/review): Field Partial Keep</text>
-  <text x="78" y="294" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Manual Prompt Lock (.cranefilm/shot-overrides.json)</text>
-  <text x="78" y="316" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Built-In Bundled MCP Launcher (Zero Install)</text>
-  <text x="78" y="346" fill="#34d399" font-family="JetBrains Mono, Consolas, monospace" font-size="12">Zero silent overwrites · Cross-process file lock</text>
+    <!-- Header Principle Pills -->
+    <g font-size="12" font-weight="600">
+      <rect x="946" y="44" width="102" height="30" rx="15" fill="#131c29" stroke="#253348"/>
+      <circle cx="963" cy="59" r="3.5" fill="#34d399"/>
+      <text x="974" y="63" fill="#cbd5e1">Local-First</text>
 
-  <!-- Layer 2: External AI Ecosystem (Right) -->
-  <rect x="1004" y="132" width="380" height="248" rx="16" fill="#151a24" stroke="#253042" stroke-width="1.5"/>
-  <rect x="1004" y="132" width="380" height="44" rx="16" fill="#1b2230"/>
-  <text x="1026" y="160" fill="#38e8f2" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="16" font-weight="700">2. 11 External AI Clients + MCP &amp; CLI</text>
-  <text x="1026" y="206" fill="#e2e8f0" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="14" font-weight="600">Open Standards &amp; Diagnostics</text>
-  <text x="1026" y="228" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Cursor, Claude Code, Codex, Trae, Antigravity</text>
-  <text x="1026" y="250" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Windsurf, Cline, Gemini CLI, VS Code, OpenCode, Cherry</text>
-  <text x="1026" y="272" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• .agents/skills/ (9 skills) + 4 host entry pointers</text>
-  <text x="1026" y="294" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• MCP: 13 Tools (12 RO + push)</text>
-  <text x="1026" y="316" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• 12 Resources + 3 Templates + 6 Prompts</text>
-  <text x="1026" y="346" fill="#34d399" font-family="JetBrains Mono, Consolas, monospace" font-size="12">Zero startup scan · Path redaction · Zero credits</text>
+      <rect x="1058" y="44" width="166" height="30" rx="15" fill="#131c29" stroke="#253348"/>
+      <circle cx="1075" cy="59" r="3.5" fill="#22d3ee"/>
+      <text x="1086" y="63" fill="#cbd5e1">Zero Silent Overwrites</text>
 
-  <!-- Center Hub: Review Queue & Collaboration Bridge -->
-  <rect x="488" y="156" width="464" height="200" rx="16" fill="#121b26" stroke="#00d0dc" stroke-width="2"/>
-  <text x="720" y="192" text-anchor="middle" fill="#38e8f2" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="17" font-weight="800">Human ↔ AI Collaboration Protocol</text>
-  <text x="518" y="228" fill="#e2e8f0" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13.5">1. AI edits Markdown source files → content assemble → verify</text>
-  <text x="518" y="254" fill="#e2e8f0" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13.5">2. AI pushes review batch (review_push / CLI review push)</text>
-  <text x="518" y="280" fill="#e2e8f0" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13.5">3. Director reviews diffs, keeps per-field or adds ANN-xxx notes</text>
-  <text x="518" y="306" fill="#e2e8f0" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13.5">4. AI resolves ANN-xxx while respecting locked shot overrides</text>
-  <text x="720" y="338" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="12">.cranefilm/review-queue · .cranefilm/review-annotations · .cranefilm/shot-overrides</text>
-
-  <!-- Horizontal bidirectional arrows -->
-  <line x1="436" y1="256" x2="484" y2="256" stroke="#00d0dc" stroke-width="2.2" marker-end="url(#arrowCyan)" marker-start="url(#arrowCyan)"/>
-  <line x1="956" y1="256" x2="1000" y2="256" stroke="#00d0dc" stroke-width="2.2" marker-end="url(#arrowCyan)" marker-start="url(#arrowCyan)"/>
-
-  <!-- Vertical arrow down to Single Source of Truth -->
-  <line x1="720" y1="356" x2="720" y2="410" stroke="#00d0dc" stroke-width="2.2" marker-end="url(#arrowCyan)"/>
-
-  <!-- Layer 3: Steps 0-7 File-First Pipeline (Middle Full Width) -->
-  <rect x="56" y="416" width="1328" height="196" rx="16" fill="#151a24" stroke="#253042" stroke-width="1.5"/>
-  <text x="80" y="450" fill="#f3f6fb" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="17" font-weight="700">3. File-First Film Project Pipeline (Steps 0–7 · Single Source of Truth)</text>
-  <text x="1360" y="450" text-anchor="end" fill="#38e8f2" font-family="JetBrains Mono, Consolas, monospace" font-size="12.5">Markdown + YAML + SHA-256 Asset Library</text>
-
-  <!-- 8 Step Cards -->
-  <g font-family="Inter, Segoe UI, system-ui, sans-serif">
-    <rect x="80" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="94" y="498" fill="#38e8f2" font-size="12" font-weight="700">STEP 0 (Optional)</text>
-    <text x="94" y="522" fill="#f3f6fb" font-size="14" font-weight="700">Research</text>
-    <text x="94" y="544" fill="#94a3b8" font-size="11.5">Sources SRC-xxxx</text>
-    <text x="94" y="562" fill="#94a3b8" font-size="11.5">Brief &amp; Excerpts</text>
-
-    <rect x="242" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="256" y="498" fill="#38e8f2" font-size="12" font-weight="700">STEP 1</text>
-    <text x="256" y="522" fill="#f3f6fb" font-size="14" font-weight="700">Concept &amp; Script</text>
-    <text x="256" y="544" fill="#94a3b8" font-size="11.5">Decision Log</text>
-    <text x="256" y="562" fill="#94a3b8" font-size="11.5">Kernel &amp; Script</text>
-
-    <rect x="404" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="418" y="498" fill="#38e8f2" font-size="12" font-weight="700">STEP 2</text>
-    <text x="418" y="522" fill="#f3f6fb" font-size="14" font-weight="700">World Settings</text>
-    <text x="418" y="544" fill="#94a3b8" font-size="11.5">1 Entity / Folder</text>
-    <text x="418" y="562" fill="#94a3b8" font-size="11.5">6 Stable IDs</text>
-
-    <rect x="566" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#00d0dc" stroke-width="1.6"/>
-    <text x="580" y="498" fill="#38e8f2" font-size="12" font-weight="700">STEP 3 (Core)</text>
-    <text x="580" y="522" fill="#f3f6fb" font-size="14" font-weight="700">Storyboard Tree</text>
-    <text x="580" y="544" fill="#94a3b8" font-size="11.5">Scene/Group/Shot</text>
-    <text x="580" y="562" fill="#94a3b8" font-size="11.5">Ref Tags &amp; Prompts</text>
-
-    <rect x="728" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="742" y="498" fill="#38e8f2" font-size="12" font-weight="700">STEP 4</text>
-    <text x="742" y="522" fill="#f3f6fb" font-size="14" font-weight="700">Keyframes</text>
-    <text x="742" y="544" fill="#94a3b8" font-size="11.5">Auto Prompt Sheet</text>
-    <text x="742" y="562" fill="#94a3b8" font-size="11.5">All / On-Demand</text>
-
-    <rect x="890" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="904" y="498" fill="#38e8f2" font-size="12" font-weight="700">STEP 5</text>
-    <text x="904" y="522" fill="#f3f6fb" font-size="14" font-weight="700">Video Clips</text>
-    <text x="904" y="544" fill="#94a3b8" font-size="11.5">Auto Prompt Sheet</text>
-    <text x="904" y="562" fill="#94a3b8" font-size="11.5">Respects Locks</text>
-
-    <rect x="1052" y="472" width="148" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="1066" y="498" fill="#38e8f2" font-size="12" font-weight="700">STEP 6</text>
-    <text x="1066" y="522" fill="#f3f6fb" font-size="14" font-weight="700">Execution &amp; Cut</text>
-    <text x="1066" y="544" fill="#94a3b8" font-size="11.5">Rough Cut Plan</text>
-    <text x="1066" y="562" fill="#94a3b8" font-size="11.5">EDL &amp; Delivery</text>
-
-    <rect x="1214" y="472" width="146" height="114" rx="10" fill="#10151f" stroke="#2b364a"/>
-    <text x="1228" y="498" fill="#38e8f2" font-size="12" font-weight="700">STEP 7</text>
-    <text x="1228" y="522" fill="#f3f6fb" font-size="14" font-weight="700">Publish Kit</text>
-    <text x="1228" y="544" fill="#94a3b8" font-size="11.5">Titles &amp; Copy</text>
-    <text x="1228" y="562" fill="#94a3b8" font-size="11.5">Tags &amp; Covers</text>
+      <rect x="1234" y="44" width="158" height="30" rx="15" fill="#131c29" stroke="#253348"/>
+      <circle cx="1251" cy="59" r="3.5" fill="#818cf8"/>
+      <text x="1262" y="63" fill="#cbd5e1">Zero Default Credits</text>
+    </g>
   </g>
 
-  <!-- Vertical arrows down to Outputs & Extensions -->
-  <line x1="270" y1="612" x2="270" y2="656" stroke="#64748b" stroke-width="2" marker-end="url(#arrowSlate)"/>
-  <line x1="720" y1="612" x2="720" y2="656" stroke="#64748b" stroke-width="2" marker-end="url(#arrowSlate)"/>
-  <line x1="1170" y1="612" x2="1170" y2="656" stroke="#64748b" stroke-width="2" marker-end="url(#arrowSlate)"/>
+  <!-- ==================== TIER 1: CO-CREATION & REVIEW LOOP ==================== -->
+  <!-- Left Card: Director Desktop -->
+  <g font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif">
+    <rect x="48" y="114" width="336" height="220" rx="16" fill="#131924" stroke="#243247" stroke-width="1.5"/>
+    <!-- Icon Badge -->
+    <rect x="68" y="132" width="36" height="36" rx="10" fill="#0f2936" stroke="#1e4e62"/>
+    <rect x="76" y="141" width="20" height="14" rx="2.5" stroke="#38e8f2" stroke-width="1.8"/>
+    <path d="M 82 160 L 90 160 M 86 155 L 86 160" stroke="#38e8f2" stroke-width="1.8" stroke-linecap="round"/>
 
-  <!-- Layer 4: Three Bottom Delivery Pillars -->
-  <rect x="56" y="662" width="424" height="118" rx="14" fill="#151a24" stroke="#253042" stroke-width="1.5"/>
-  <text x="78" y="694" fill="#34d399" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="15" font-weight="700">Reference Library &amp; Asset Ingest</text>
-  <text x="78" y="720" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• ref ingest / media ingest with SHA-256 dedupe</text>
-  <text x="78" y="742" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Provenance metadata (platform, model, prompt, note)</text>
-  <text x="78" y="764" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Portable relative paths, zero local drive leaks</text>
+    <text x="116" y="148" fill="#f1f5f9" font-size="16" font-weight="700">Director Desktop</text>
+    <text x="116" y="166" fill="#94a3b8" font-size="12.5">Visual editing, review &amp; locks</text>
 
-  <rect x="508" y="662" width="424" height="118" rx="14" fill="#151a24" stroke="#253042" stroke-width="1.5"/>
-  <text x="530" y="694" fill="#38e8f2" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="15" font-weight="700">Multi-Model Generation &amp; Sync</text>
-  <text x="530" y="720" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• GPT Image 2, Midjourney, Seedance, Veo, Runway, etc.</text>
-  <text x="530" y="742" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Dreamina local canvas binding sharing (zero secrets)</text>
-  <text x="530" y="764" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• LibTV optional execution with explicit cost gate</text>
+    <!-- 2x2 Capability Tiles -->
+    <rect x="68" y="186" width="143" height="38" rx="9" fill="#0d131d" stroke="#223044"/>
+    <text x="139.5" y="209.5" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">Script &amp; Settings</text>
 
-  <rect x="960" y="662" width="424" height="118" rx="14" fill="#151a24" stroke="#253042" stroke-width="1.5"/>
-  <text x="982" y="694" fill="#fbbf24" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="15" font-weight="700">Review Views &amp; Final Delivery</text>
-  <text x="982" y="720" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Read-only Obsidian vault projection (_views/obsidian)</text>
-  <text x="982" y="742" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Local LGPL FFmpeg MP4 export with CJK subtitles</text>
-  <text x="982" y="764" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Jianying native draft, OTIO / FCP7XML &amp; roughcut pack</text>
+    <rect x="221" y="186" width="143" height="38" rx="9" fill="#0d131d" stroke="#223044"/>
+    <text x="292.5" y="209.5" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">Storyboard Tree</text>
+
+    <rect x="68" y="234" width="143" height="38" rx="9" fill="#0d131d" stroke="#223044"/>
+    <text x="139.5" y="257.5" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">Darkroom Picker</text>
+
+    <rect x="221" y="234" width="143" height="38" rx="9" fill="#0d131d" stroke="#1d4d5e"/>
+    <text x="292.5" y="257.5" text-anchor="middle" fill="#38e8f2" font-size="12.5" font-weight="600">Review &amp; Locks</text>
+
+    <!-- Footer Strip -->
+    <line x1="68" y1="290" x2="364" y2="290" stroke="#1e293b"/>
+    <text x="216" y="315" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="11.5">Electron · EN / ZH · Built-in MCP</text>
+  </g>
+
+  <!-- Center Hub: Review & Lock Loop -->
+  <g font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif">
+    <rect x="442" y="114" width="556" height="220" rx="16" fill="#101824" stroke="#00d0dc" stroke-width="1.8"/>
+    <rect x="442" y="114" width="556" height="220" rx="16" fill="url(#hubGlow)"/>
+
+    <text x="720" y="146" text-anchor="middle" fill="#38e8f2" font-size="16" font-weight="800" letter-spacing="0.2">Human ↔ AI Review &amp; Lock Loop</text>
+
+    <!-- 4-Step Visual Flow Nodes -->
+    <rect x="462" y="166" width="114" height="62" rx="10" fill="#131e2e" stroke="#2a3e58"/>
+    <text x="519" y="191" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">1. AI Edits</text>
+    <text x="519" y="211" text-anchor="middle" fill="#94a3b8" font-size="11">Assemble &amp; Verify</text>
+
+    <line x1="578" y1="197" x2="594" y2="197" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+
+    <rect x="596" y="166" width="114" height="62" rx="10" fill="#131e2e" stroke="#2a3e58"/>
+    <text x="653" y="191" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">2. Push</text>
+    <text x="653" y="211" text-anchor="middle" fill="#94a3b8" font-size="11">Review Batch</text>
+
+    <line x1="712" y1="197" x2="728" y2="197" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+
+    <rect x="730" y="166" width="114" height="62" rx="10" fill="#132938" stroke="#22d3ee" stroke-width="1.4"/>
+    <text x="787" y="191" text-anchor="middle" fill="#38e8f2" font-size="13" font-weight="700">3. Decide</text>
+    <text x="787" y="211" text-anchor="middle" fill="#cbd5e1" font-size="11">Keep or Annotate</text>
+
+    <line x1="846" y1="197" x2="862" y2="197" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+
+    <rect x="864" y="166" width="114" height="62" rx="10" fill="#131e2e" stroke="#2a3e58"/>
+    <text x="921" y="191" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">4. Resolve</text>
+    <text x="921" y="211" text-anchor="middle" fill="#94a3b8" font-size="11">Respects Locks</text>
+
+    <!-- Return Feedback Loop Arc -->
+    <path d="M 921 228 L 921 254 Q 921 264 911 264 L 529 264 Q 519 264 519 254 L 519 235" stroke="#22d3ee" stroke-opacity="0.7" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#arrowCyan)"/>
+    <rect x="615" y="252" width="210" height="22" rx="11" fill="#0d1724" stroke="#1e3c4c"/>
+    <text x="720" y="267" text-anchor="middle" fill="#7dd3fc" font-size="11" font-weight="600">Iterate via ANN-xxx Revision Notes</text>
+
+    <!-- Shared State Strip -->
+    <line x1="462" y1="290" x2="978" y2="290" stroke="#1d3244"/>
+    <text x="720" y="315" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="11.5">State: review-queue  ·  annotations  ·  shot-overrides</text>
+  </g>
+
+  <!-- Right Card: 11 External AI Clients -->
+  <g font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif">
+    <rect x="1056" y="114" width="336" height="220" rx="16" fill="#131924" stroke="#2a3250" stroke-width="1.5"/>
+    <!-- Icon Badge -->
+    <rect x="1076" y="132" width="36" height="36" rx="10" fill="#1c1f3a" stroke="#373c6e"/>
+    <path d="M 1086 144 L 1091 150 L 1086 156 M 1094 156 L 1102 156" stroke="#a5b4fc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <text x="1124" y="148" fill="#f1f5f9" font-size="16" font-weight="700">11 External AI Clients</text>
+    <text x="1124" y="166" fill="#94a3b8" font-size="12.5">Open skills, MCP &amp; CLI</text>
+
+    <!-- 3x2 Client Chips -->
+    <rect x="1076" y="186" width="94" height="38" rx="9" fill="#0d131d" stroke="#28304d"/>
+    <text x="1123" y="209.5" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">Cursor</text>
+
+    <rect x="1177" y="186" width="94" height="38" rx="9" fill="#0d131d" stroke="#28304d"/>
+    <text x="1224" y="209.5" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">Claude Code</text>
+
+    <rect x="1278" y="186" width="94" height="38" rx="9" fill="#0d131d" stroke="#28304d"/>
+    <text x="1325" y="209.5" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">Codex</text>
+
+    <rect x="1076" y="234" width="94" height="38" rx="9" fill="#0d131d" stroke="#28304d"/>
+    <text x="1123" y="257.5" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">Trae</text>
+
+    <rect x="1177" y="234" width="94" height="38" rx="9" fill="#0d131d" stroke="#28304d"/>
+    <text x="1224" y="257.5" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="600">Antigravity</text>
+
+    <rect x="1278" y="234" width="94" height="38" rx="9" fill="#141830" stroke="#434a86"/>
+    <text x="1325" y="257.5" text-anchor="middle" fill="#a5b4fc" font-size="12.5" font-weight="700">+6 Clients</text>
+
+    <!-- Footer Strip -->
+    <line x1="1076" y1="290" x2="1372" y2="290" stroke="#1e293b"/>
+    <text x="1224" y="315" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="11.5">9 Skills · 13 MCP Tools · 12 Resources</text>
+  </g>
+
+  <!-- Tier 1 Horizontal Connectors -->
+  <line x1="391" y1="224" x2="435" y2="224" stroke="#22d3ee" stroke-width="2" marker-start="url(#arrowCyan)" marker-end="url(#arrowCyan)"/>
+  <line x1="1005" y1="224" x2="1049" y2="224" stroke="#818cf8" stroke-width="2" marker-start="url(#arrowIndigo)" marker-end="url(#arrowIndigo)"/>
+
+  <!-- Tier 1 -> Tier 2 Vertical Connectors (y=334..402, 68px channel) -->
+  <g font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="11" font-weight="600">
+    <!-- Left -->
+    <line x1="216" y1="341" x2="216" y2="395" stroke="#475569" stroke-width="1.6" marker-start="url(#arrowSlate)" marker-end="url(#arrowSlate)"/>
+    <rect x="168" y="357" width="96" height="22" rx="11" fill="#0d121c" stroke="#243247"/>
+    <text x="216" y="371.5" text-anchor="middle" fill="#94a3b8">Direct Edit</text>
+
+    <!-- Center -->
+    <line x1="720" y1="335" x2="720" y2="395" stroke="#22d3ee" stroke-width="2.2" marker-end="url(#arrowCyan)"/>
+    <rect x="658" y="355" width="124" height="22" rx="11" fill="#0c1b26" stroke="#195c6b"/>
+    <text x="720" y="369.5" text-anchor="middle" fill="#38e8f2">Verified Changes</text>
+
+    <!-- Right -->
+    <line x1="1224" y1="341" x2="1224" y2="395" stroke="#475569" stroke-width="1.6" marker-start="url(#arrowSlate)" marker-end="url(#arrowSlate)"/>
+    <rect x="1174" y="357" width="100" height="22" rx="11" fill="#0d121c" stroke="#2a3250"/>
+    <text x="1224" y="371.5" text-anchor="middle" fill="#a5b4fc">MCP / CLI</text>
+  </g>
+
+  <!-- ==================== TIER 2: SINGLE SOURCE OF TRUTH (STEPS 0–7) ==================== -->
+  <g font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif">
+    <rect x="48" y="402" width="1344" height="182" rx="16" fill="#131924" stroke="#243247" stroke-width="1.5"/>
+
+    <!-- Tier 2 Header -->
+    <rect x="74" y="420" width="166" height="24" rx="6" fill="#0f2936" stroke="#1c5064"/>
+    <text x="157" y="436" text-anchor="middle" fill="#38e8f2" font-family="JetBrains Mono, Consolas, monospace" font-size="10.5" font-weight="700">SINGLE SOURCE OF TRUTH</text>
+    <text x="254" y="437" fill="#f8fafc" font-size="16.5" font-weight="700">Local Film Project Pipeline (Steps 0–7)</text>
+    <text x="1366" y="436" text-anchor="end" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="12">Markdown  +  YAML  +  SHA-256 Assets</text>
+
+    <!-- Phase Brackets -->
+    <g font-size="10.5" font-weight="700" letter-spacing="0.8">
+      <line x1="74" y1="464" x2="546" y2="464" stroke="#334155" stroke-width="1.5"/>
+      <rect x="248" y="455" width="124" height="18" rx="4" fill="#131924"/>
+      <text x="310" y="467.5" text-anchor="middle" fill="#94a3b8">PRE-PRODUCTION</text>
+
+      <line x1="566" y1="464" x2="710" y2="464" stroke="#22d3ee" stroke-width="2"/>
+      <rect x="598" y="455" width="80" height="18" rx="4" fill="#131924"/>
+      <text x="638" y="467.5" text-anchor="middle" fill="#38e8f2">CORE HUB</text>
+
+      <line x1="730" y1="464" x2="1038" y2="464" stroke="#38bdf8" stroke-width="1.5"/>
+      <rect x="832" y="455" width="104" height="18" rx="4" fill="#131924"/>
+      <text x="884" y="467.5" text-anchor="middle" fill="#7dd3fc">GENERATION</text>
+
+      <line x1="1058" y1="464" x2="1366" y2="464" stroke="#f59e0b" stroke-width="1.5"/>
+      <rect x="1168" y="455" width="88" height="18" rx="4" fill="#131924"/>
+      <text x="1212" y="467.5" text-anchor="middle" fill="#fbbf24">DELIVERY</text>
+    </g>
+
+    <!-- 8 Step Cards + Flow Arrows -->
+    <!-- Step 0 -->
+    <rect x="74" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#243247"/>
+    <text x="88" y="501" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="11" font-weight="700">00 · OPTIONAL</text>
+    <text x="88" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">Research</text>
+    <text x="88" y="547" fill="#94a3b8" font-size="11.5">Sources &amp; Brief</text>
+    <line x1="221" y1="521" x2="233" y2="521" stroke="#475569" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+
+    <!-- Step 1 -->
+    <rect x="238" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#243247"/>
+    <text x="252" y="501" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="11" font-weight="700">01</text>
+    <text x="252" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">Script</text>
+    <text x="252" y="547" fill="#94a3b8" font-size="11.5">Decisions &amp; Plot</text>
+    <line x1="385" y1="521" x2="397" y2="521" stroke="#475569" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+
+    <!-- Step 2 -->
+    <rect x="402" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#243247"/>
+    <text x="416" y="501" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="11" font-weight="700">02</text>
+    <text x="416" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">Settings</text>
+    <text x="416" y="547" fill="#94a3b8" font-size="11.5">6 Entity Types</text>
+    <line x1="549" y1="521" x2="561" y2="521" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+
+    <!-- Step 3 (CORE) -->
+    <rect x="566" y="478" width="144" height="86" rx="10" fill="url(#coreCardBg)" stroke="#22d3ee" stroke-width="2"/>
+    <text x="580" y="501" fill="#38e8f2" font-family="JetBrains Mono, Consolas, monospace" font-size="11" font-weight="700">03 · CORE</text>
+    <text x="580" y="526" fill="#ffffff" font-size="14.5" font-weight="800">Storyboard</text>
+    <text x="580" y="547" fill="#bae6fd" font-size="11.5">Shots &amp; Prompts</text>
+    <line x1="713" y1="521" x2="725" y2="521" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+
+    <!-- Step 4 -->
+    <rect x="730" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#1e4459"/>
+    <text x="744" y="501" fill="#38bdf8" font-family="JetBrains Mono, Consolas, monospace" font-size="11" font-weight="700">04</text>
+    <text x="744" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">Keyframes</text>
+    <text x="744" y="547" fill="#94a3b8" font-size="11.5">Image Sheets</text>
+    <line x1="877" y1="521" x2="889" y2="521" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+
+    <!-- Step 5 -->
+    <rect x="894" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#1e4459"/>
+    <text x="908" y="501" fill="#38bdf8" font-family="JetBrains Mono, Consolas, monospace" font-size="11" font-weight="700">05</text>
+    <text x="908" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">Video Clips</text>
+    <text x="908" y="547" fill="#94a3b8" font-size="11.5">Video Sheets</text>
+    <line x1="1041" y1="521" x2="1053" y2="521" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+
+    <!-- Step 6 -->
+    <rect x="1058" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#423622"/>
+    <text x="1072" y="501" fill="#fbbf24" font-family="JetBrains Mono, Consolas, monospace" font-size="11" font-weight="700">06</text>
+    <text x="1072" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">Cut &amp; Export</text>
+    <text x="1072" y="547" fill="#94a3b8" font-size="11.5">Rough Cut &amp; EDL</text>
+    <line x1="1205" y1="521" x2="1217" y2="521" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+
+    <!-- Step 7 -->
+    <rect x="1222" y="478" width="144" height="86" rx="10" fill="#0d121c" stroke="#423622"/>
+    <text x="1236" y="501" fill="#fbbf24" font-family="JetBrains Mono, Consolas, monospace" font-size="11" font-weight="700">07</text>
+    <text x="1236" y="526" fill="#f1f5f9" font-size="14.5" font-weight="700">Publish Kit</text>
+    <text x="1236" y="547" fill="#94a3b8" font-size="11.5">Copy &amp; Covers</text>
+  </g>
+
+  <!-- Tier 2 -> Tier 3 Vertical Connectors (y=584..642, 58px channel) -->
+  <g font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="11" font-weight="600">
+    <line x1="264" y1="585" x2="264" y2="635" stroke="#34d399" stroke-width="1.8" marker-end="url(#arrowEmerald)"/>
+    <rect x="202" y="599" width="124" height="22" rx="11" fill="#0d1518" stroke="#1e493b"/>
+    <text x="264" y="613.5" text-anchor="middle" fill="#6ee7b7">Ingest &amp; Dedupe</text>
+
+    <line x1="720" y1="585" x2="720" y2="635" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowCyan)"/>
+    <rect x="662" y="599" width="116" height="22" rx="11" fill="#0c1822" stroke="#194e5e"/>
+    <text x="720" y="613.5" text-anchor="middle" fill="#67e8f9">Prompt Sync</text>
+
+    <line x1="1176" y1="585" x2="1176" y2="635" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arrowAmber)"/>
+    <rect x="1116" y="599" width="120" height="22" rx="11" fill="#18150e" stroke="#524018"/>
+    <text x="1176" y="613.5" text-anchor="middle" fill="#fcd34d">Project &amp; Export</text>
+  </g>
+
+  <!-- ==================== TIER 3: STORAGE, MODELS & DELIVERY ==================== -->
+  <g font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif">
+    <!-- Pillar 1: Asset Library -->
+    <rect x="48" y="642" width="432" height="112" rx="14" fill="#131924" stroke="#243247" stroke-width="1.5"/>
+    <rect x="48" y="660" width="4" height="76" rx="2" fill="#34d399"/>
+    <text x="72" y="673" fill="#34d399" font-size="15.5" font-weight="700">Asset Library</text>
+    <text x="72" y="694" fill="#94a3b8" font-size="12.5">Portable local media store with full provenance</text>
+    <g font-size="11.5" font-weight="600">
+      <rect x="72" y="709" width="128" height="28" rx="8" fill="#0d1717" stroke="#1e493b"/>
+      <text x="136" y="727" text-anchor="middle" fill="#a7f3d0">SHA-256 Dedupe</text>
+
+      <rect x="208" y="709" width="102" height="28" rx="8" fill="#0d1717" stroke="#1e493b"/>
+      <text x="259" y="727" text-anchor="middle" fill="#a7f3d0">Provenance</text>
+
+      <rect x="318" y="709" width="116" height="28" rx="8" fill="#0d1717" stroke="#1e493b"/>
+      <text x="376" y="727" text-anchor="middle" fill="#a7f3d0">Relative Paths</text>
+    </g>
+
+    <!-- Pillar 2: Multi-Model Generation -->
+    <rect x="504" y="642" width="432" height="112" rx="14" fill="#131924" stroke="#243247" stroke-width="1.5"/>
+    <rect x="504" y="660" width="4" height="76" rx="2" fill="#22d3ee"/>
+    <text x="528" y="673" fill="#38e8f2" font-size="15.5" font-weight="700">Multi-Model Generation</text>
+    <text x="528" y="694" fill="#94a3b8" font-size="12.5">Model-agnostic sheets &amp; optional explicit-cost runs</text>
+    <g font-size="11.5" font-weight="600">
+      <rect x="526" y="709" width="92" height="28" rx="8" fill="#0d1924" stroke="#1b4d5e"/>
+      <text x="572" y="727" text-anchor="middle" fill="#bae6fd">GPT Image 2</text>
+
+      <rect x="623" y="709" width="80" height="28" rx="8" fill="#0d1924" stroke="#1b4d5e"/>
+      <text x="663" y="727" text-anchor="middle" fill="#bae6fd">Midjourney</text>
+
+      <rect x="708" y="709" width="74" height="28" rx="8" fill="#0d1924" stroke="#1b4d5e"/>
+      <text x="745" y="727" text-anchor="middle" fill="#bae6fd">Seedance</text>
+
+      <rect x="787" y="709" width="72" height="28" rx="8" fill="#0d1924" stroke="#1b4d5e"/>
+      <text x="823" y="727" text-anchor="middle" fill="#bae6fd">Dreamina</text>
+
+      <rect x="864" y="709" width="52" height="28" rx="8" fill="#0d1924" stroke="#1b4d5e"/>
+      <text x="890" y="727" text-anchor="middle" fill="#bae6fd">LibTV</text>
+    </g>
+
+    <!-- Pillar 3: Views & Delivery -->
+    <rect x="960" y="642" width="432" height="112" rx="14" fill="#131924" stroke="#243247" stroke-width="1.5"/>
+    <rect x="960" y="660" width="4" height="76" rx="2" fill="#fbbf24"/>
+    <text x="984" y="673" fill="#fbbf24" font-size="15.5" font-weight="700">Views &amp; Delivery</text>
+    <text x="984" y="694" fill="#94a3b8" font-size="12.5">Read-only review vaults &amp; NLE-ready exports</text>
+    <g font-size="11.5" font-weight="600">
+      <rect x="984" y="709" width="78" height="28" rx="8" fill="#19160d" stroke="#524018"/>
+      <text x="1023" y="727" text-anchor="middle" fill="#fde68a">Obsidian</text>
+
+      <rect x="1070" y="709" width="98" height="28" rx="8" fill="#19160d" stroke="#524018"/>
+      <text x="1119" y="727" text-anchor="middle" fill="#fde68a">FFmpeg MP4</text>
+
+      <rect x="1176" y="709" width="76" height="28" rx="8" fill="#19160d" stroke="#524018"/>
+      <text x="1214" y="727" text-anchor="middle" fill="#fde68a">Jianying</text>
+
+      <rect x="1260" y="709" width="94" height="28" rx="8" fill="#19160d" stroke="#524018"/>
+      <text x="1307" y="727" text-anchor="middle" fill="#fde68a">OTIO / XML</text>
+    </g>
+  </g>
 </svg>
