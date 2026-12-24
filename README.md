@@ -180,16 +180,6 @@ We welcome bug reports, workflow packs, model adapters, bilingual documentation 
 - **Third-Party Licenses & FFmpeg LGPL Notices**: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 - **Changelog**: [CHANGELOG.md](CHANGELOG.md)
 
-## Star History
-
-<a href="https://www.star-history.com/#Fu-Jumping/ai-video-workflow&Date">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Fu-Jumping/ai-video-workflow&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Fu-Jumping/ai-video-workflow&type=Date" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Fu-Jumping/ai-video-workflow&type=Date" width="100%" />
- </picture>
-</a>
-
 ## License
 
 Released under the [MIT License](LICENSE). Bundled third-party components (such as LGPL FFmpeg and OpenH264) retain their respective licenses as documented in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

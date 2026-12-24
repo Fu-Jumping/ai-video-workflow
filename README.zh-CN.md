@@ -180,16 +180,6 @@ pnpm desktop:test                  # 桌面端全量自动化测试
 - **第三方开源组件与 FFmpeg LGPL 声明**：[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 - **更新日志**：[CHANGELOG.md](CHANGELOG.md)
 
-## Star History
-
-<a href="https://www.star-history.com/#Fu-Jumping/ai-video-workflow&Date">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Fu-Jumping/ai-video-workflow&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Fu-Jumping/ai-video-workflow&type=Date" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Fu-Jumping/ai-video-workflow&type=Date" width="100%" />
- </picture>
-</a>
-
 ## 开源协议
 
 本项目基于 [MIT License](LICENSE) 开源发布。随桌面包分发的第三方组件（如 LGPL FFmpeg、OpenH264 等）遵循各自原有开源许可，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
