@@ -46,6 +46,7 @@ import {
 } from "../lib/generation-extension-client.js";
 import { getOpenSummary, subscribeOpenSummary } from "../lib/session-store.js";
 import { navigate } from "../lib/router.js";
+import { setLocaleMode } from "../lib/i18n.js";
 import { applyDocumentTheme } from "../lib/theme.js";
 import type {
   AboutInfoView,
@@ -57,6 +58,7 @@ import type {
   GenerationExtensionSettings,
   GenerationExtensionSettingsSaveInput,
   GenerationPlatformId,
+  LocaleMode,
   ThemeMode,
   UpdateCheckResult,
   WriteMode,
@@ -1128,6 +1130,12 @@ const THEME_MODES: ReadonlyArray<{ value: ThemeMode; title: string }> = [
   { value: "system", title: "跟随系统" },
 ];
 
+const LOCALE_MODES: ReadonlyArray<{ value: LocaleMode; title: string }> = [
+  { value: "system", title: "系统默认" },
+  { value: "zh-CN", title: "简体中文" },
+  { value: "en", title: "English" },
+];
+
 const SAVE_ADVICE: Record<string, string> = {
   "settings-invalid": "按提示改动对应项后重试；本次没有写入任何改动。",
   "settings-save-failed": "检查应用数据目录是否可写，处理后重试。",
@@ -1180,6 +1188,7 @@ const FALLBACK_ISOLATION_LAYERS: AboutInfoView["isolationLayers"] = [
 interface Draft {
   writeMode: WriteMode;
   themeMode: ThemeMode;
+  localeMode: LocaleMode;
   defaultWorkspaceDir: string | null;
 }
 
@@ -1187,6 +1196,7 @@ function draftFromView(view: AppSettingsView): Draft {
   return {
     writeMode: view.writeMode.value,
     themeMode: view.themeMode ?? "dark",
+    localeMode: view.localeMode ?? "system",
     defaultWorkspaceDir: view.defaultWorkspaceDir ?? null,
   };
 }
@@ -1375,15 +1385,18 @@ export function SettingsPage({
       if (!detail || !draftRef.current) return;
       const nextWrite = detail.writeMode?.value;
       const nextTheme = detail.themeMode;
+      const nextLocale = detail.localeMode;
       const nextDefaultDir = detail.defaultWorkspaceDir;
       if (
         (nextWrite !== undefined && nextWrite !== draftRef.current.writeMode)
         || (nextTheme !== undefined && nextTheme !== draftRef.current.themeMode)
+        || (nextLocale !== undefined && nextLocale !== draftRef.current.localeMode)
         || (nextDefaultDir !== undefined && nextDefaultDir !== draftRef.current.defaultWorkspaceDir)
       ) {
         const nextDraft: Draft = {
           writeMode: nextWrite ?? draftRef.current.writeMode,
           themeMode: nextTheme ?? draftRef.current.themeMode,
+          localeMode: nextLocale ?? draftRef.current.localeMode,
           defaultWorkspaceDir: nextDefaultDir !== undefined ? nextDefaultDir : draftRef.current.defaultWorkspaceDir,
         };
         draftRef.current = nextDraft;
@@ -1617,12 +1630,16 @@ export function SettingsPage({
       applyDocumentTheme(patch.themeMode);
       window.dispatchEvent(new CustomEvent("avw-theme-change", { detail: { themeMode: patch.themeMode } }));
     }
+    if (patch.localeMode !== undefined) {
+      setLocaleMode(patch.localeMode);
+    }
     const nextDraft = { ...previous, ...patch };
     draftRef.current = nextDraft;
     setDraft(nextDraft);
     const saveInput: AppSettingsSaveInput = {};
     if (patch.writeMode !== undefined) saveInput.writeMode = patch.writeMode;
     if (patch.themeMode !== undefined) saveInput.themeMode = patch.themeMode;
+    if (patch.localeMode !== undefined) saveInput.localeMode = patch.localeMode;
     if (patch.defaultWorkspaceDir !== undefined) saveInput.defaultWorkspaceDir = patch.defaultWorkspaceDir;
     void persistPatchWithMeta(saveInput).then((res) => {
       if (!res.ok && res.isLatest && mountedRef.current) {
@@ -1632,6 +1649,9 @@ export function SettingsPage({
         if (patch.themeMode !== undefined) {
           applyDocumentTheme(rollback.themeMode);
           window.dispatchEvent(new CustomEvent("avw-theme-change", { detail: { themeMode: rollback.themeMode } }));
+        }
+        if (patch.localeMode !== undefined) {
+          setLocaleMode(rollback.localeMode);
         }
       }
     });
@@ -1682,6 +1702,23 @@ export function SettingsPage({
                 value={item.value}
                 checked={draft.themeMode === item.value}
                 onChange={() => updateGeneral({ themeMode: item.value })}
+              />
+              <span className="settings-choice__text">
+                <span className="settings-choice__title">{item.title}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+
+        <div className="settings-choices pt-3 border-t border-[var(--wb-hairline)]" role="radiogroup" aria-label="界面语言" data-testid="settings-locale-mode" style={{ marginTop: 12 }}>
+          {LOCALE_MODES.map((item) => (
+            <label key={item.value} className="settings-choice" data-checked={draft.localeMode === item.value ? "true" : "false"}>
+              <input
+                type="radio"
+                name="locale-mode"
+                value={item.value}
+                checked={draft.localeMode === item.value}
+                onChange={() => updateGeneral({ localeMode: item.value })}
               />
               <span className="settings-choice__text">
                 <span className="settings-choice__title">{item.title}</span>
@@ -1778,7 +1815,7 @@ export function SettingsPage({
             <div className="flex flex-col gap-0.5">
               <div className="flex items-center gap-2">
                 <Info aria-hidden size={15} />
-                <span className="text-sm font-semibold">AVW Desktop v{aboutInfo?.version ?? "0.1.0"}</span>
+                <span className="text-sm font-semibold">CraneFilm v{aboutInfo?.version ?? "0.1.0"}</span>
               </div>
               {(buildTime || gitSha) && (
                 <p className="text-[11px] font-mono text-[var(--wb-ink-secondary)]" data-testid="about-build-meta">

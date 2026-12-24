@@ -273,6 +273,7 @@ function buildEnvironmentSummary(input: DiagnosticBuildInput, generatedAt: strin
       ? {
           writeMode: settings.writeMode.value,
           themeMode: settings.themeMode,
+          localeMode: settings.localeMode ?? "system",
           externalFfmpegPathConfigured: Boolean(settings.externalFfmpegPath),
           defaultWorkspaceDirConfigured: Boolean(settings.defaultWorkspaceDir),
           hasProjectOpen: Boolean(input.projectRoot),

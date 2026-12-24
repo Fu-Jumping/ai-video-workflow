@@ -60,7 +60,7 @@ export interface ProjectOverview {
   issues?: OverviewIssue[];
   /** 软警告（如素材记录版本漂移）；不影响读取。 */
   warnings?: string[];
-  /** .avw/proposals/pending/ 下的提案文件相对路径清单。 */
+  /** .cranefilm/proposals/pending/ 下的提案文件相对路径清单。 */
   pendingProposals?: string[];
   /** LibTV 绑定与生成状态（未绑定为 { available:false }）。 */
   libtv?: LibTvState;
@@ -361,6 +361,7 @@ export interface SequenceTableView {
 
 export type WriteMode = "readonly" | "approval" | "direct";
 export type ThemeMode = "dark" | "light" | "system";
+export type LocaleMode = "system" | "zh-CN" | "en";
 
 /** GET /api/settings/write-mode 的返回（只读；设置页保存值优先于环境变量；界面不再只有环境变量一条来源）。 */
 export interface WriteModeInfo {
@@ -414,6 +415,7 @@ export interface AppSettingsView {
     note: string;
   };
   themeMode?: ThemeMode;
+  localeMode?: LocaleMode;
   externalFfmpegPath?: string | null;
   defaultWorkspaceDir?: string | null;
   /** V6-M5 可选生成扩展设置（默认关闭；绝不回传任何明文密钥/token）。 */
@@ -430,6 +432,7 @@ export interface AppSettingsView {
 export interface AppSettingsSaveInput {
   writeMode?: WriteMode;
   themeMode?: ThemeMode;
+  localeMode?: LocaleMode;
   externalFfmpegPath?: string | null;
   defaultWorkspaceDir?: string | null;
   generationExtension?: GenerationExtensionSettingsSaveInput;

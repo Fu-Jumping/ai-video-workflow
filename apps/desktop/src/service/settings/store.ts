@@ -24,6 +24,7 @@ import {
   DEFAULT_LIBTV_CANVAS_BASE_URL,
   GENERATION_PLATFORM_IDS,
   LIBTV_SECRET_SLOT,
+  LOCALE_MODES,
   SETTINGS_DIR_ENV_VAR,
   THEME_MODES,
   type AppSettingsSaveInput,
@@ -34,6 +35,7 @@ import {
   type LibTvCredentialInput,
   type LibTvCredentialMutationResult,
   type LibTvStoredCredentials,
+  type LocaleMode,
   type SaveSettingsResult,
   type SettingsRuntime,
   type ThemeMode,
@@ -64,6 +66,7 @@ interface StoredSettings {
   version: number;
   writeMode: WriteMode | null;
   themeMode: ThemeMode;
+  localeMode: LocaleMode;
   externalFfmpegPath: string | null;
   defaultWorkspaceDir: string | null;
   generationExtension: StoredGenerationExtension;
@@ -86,6 +89,7 @@ function defaultSettings(): StoredSettings {
     version: 5,
     writeMode: null,
     themeMode: "dark",
+    localeMode: "system",
     externalFfmpegPath: null,
     defaultWorkspaceDir: null,
     generationExtension: { ...DEFAULT_GENERATION_EXTENSION },
@@ -167,6 +171,7 @@ const saveSchema = z
   .object({
     writeMode: z.enum(["readonly", "approval", "direct"]).optional(),
     themeMode: z.enum(THEME_MODES).optional(),
+    localeMode: z.enum(LOCALE_MODES).optional(),
     externalFfmpegPath: externalFfmpegPathSchema.optional(),
     defaultWorkspaceDir: defaultWorkspaceDirSchema.optional(),
     generationExtension: generationExtensionSaveSchema.optional(),
@@ -180,6 +185,7 @@ const storedSchema = z
     version: z.number().optional(),
     writeMode: z.enum(["readonly", "approval", "direct"]).nullable().optional(),
     themeMode: z.enum(THEME_MODES).nullable().optional(),
+    localeMode: z.enum(LOCALE_MODES).nullable().optional(),
     externalFfmpegPath: z.string().nullable().optional(),
     defaultWorkspaceDir: z.string().nullable().optional(),
     generationExtension: z.unknown().optional(),
@@ -214,16 +220,16 @@ export function resolveSettingsDirectory(
   const home = env.HOME ?? env.USERPROFILE ?? "";
   if (platform === "win32") {
     const appData = env.APPDATA?.trim();
-    if (appData !== undefined && appData.length > 0) return path.join(appData, "avw-desktop", "settings");
-    if (home.length > 0) return path.join(home, "AppData", "Roaming", "avw-desktop", "settings");
+    if (appData !== undefined && appData.length > 0) return path.join(appData, "cranefilm-desktop", "settings");
+    if (home.length > 0) return path.join(home, "AppData", "Roaming", "cranefilm-desktop", "settings");
     return null;
   }
   if (platform === "darwin") {
-    return home.length > 0 ? path.join(home, "Library", "Application Support", "avw-desktop", "settings") : null;
+    return home.length > 0 ? path.join(home, "Library", "Application Support", "cranefilm-desktop", "settings") : null;
   }
   const configHome = env.XDG_CONFIG_HOME?.trim();
-  if (configHome !== undefined && configHome.length > 0) return path.join(configHome, "avw-desktop", "settings");
-  return home.length > 0 ? path.join(home, ".config", "avw-desktop", "settings") : null;
+  if (configHome !== undefined && configHome.length > 0) return path.join(configHome, "cranefilm-desktop", "settings");
+  return home.length > 0 ? path.join(home, ".config", "cranefilm-desktop", "settings") : null;
 }
 
 /** 原子写：wx 独占临时文件 → fsync → close → rename 整份替换。 */
@@ -550,6 +556,7 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
         version: 5,
         writeMode: data.writeMode ?? null,
         themeMode: data.themeMode ?? "dark",
+        localeMode: data.localeMode ?? "system",
         externalFfmpegPath: normalizeOptionalPath(data.externalFfmpegPath, externalFfmpegPathSchema),
         defaultWorkspaceDir: normalizeOptionalPath(data.defaultWorkspaceDir, defaultWorkspaceDirSchema),
         generationExtension: normalizeStoredGenerationExtension(data.generationExtension),
@@ -635,6 +642,7 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
         note: writeModeNote,
       },
       themeMode: state.themeMode,
+      localeMode: state.localeMode,
       externalFfmpegPath: state.externalFfmpegPath,
       defaultWorkspaceDir: state.defaultWorkspaceDir,
       generationExtension: generationExtension(),
@@ -711,6 +719,7 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
         };
         if (patch.writeMode !== undefined) next.writeMode = patch.writeMode;
         if (patch.themeMode !== undefined) next.themeMode = patch.themeMode;
+        if (patch.localeMode !== undefined) next.localeMode = patch.localeMode;
         if (patch.externalFfmpegPath !== undefined) {
           next.externalFfmpegPath =
             patch.externalFfmpegPath === null || patch.externalFfmpegPath.length === 0
@@ -799,6 +808,7 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
     writeMode,
     writeModeInfo,
     themeMode: () => state.themeMode,
+    localeMode: () => state.localeMode,
     externalFfmpegPath: () => state.externalFfmpegPath,
     defaultWorkspaceDir: () => state.defaultWorkspaceDir,
     generationExtension,

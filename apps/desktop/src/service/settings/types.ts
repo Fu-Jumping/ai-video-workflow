@@ -2,11 +2,14 @@
 // 边界：设置只存本机应用数据目录，绝不写入创作项目。
 import type { WriteMode } from "./write-mode.js";
 
-/** 应用数据目录覆盖变量（缺省按平台落到 %APPDATA%/avw-desktop/settings 等；测试与子进程共用）。 */
+/** 应用数据目录覆盖变量（缺省按平台落到 %APPDATA%/cranefilm-desktop/settings 等；测试与子进程共用）。 */
 export const SETTINGS_DIR_ENV_VAR = "AVW_DESKTOP_APP_DATA_DIR";
 
 export const THEME_MODES = ["dark", "light", "system"] as const;
 export type ThemeMode = (typeof THEME_MODES)[number];
+
+export const LOCALE_MODES = ["system", "zh-CN", "en"] as const;
+export type LocaleMode = (typeof LOCALE_MODES)[number];
 
 /** 单项生效来源：设置页保存值 / 环境变量 / 内置默认。 */
 export type SettingSource = "settings" | "env" | "default";
@@ -22,6 +25,7 @@ export interface AppSettingsView {
     note: string;
   };
   themeMode: ThemeMode;
+  localeMode: LocaleMode;
   externalFfmpegPath: string | null;
   defaultWorkspaceDir: string | null;
   /** V6-M5 可选生成扩展设置（默认关闭；绝不回传任何明文密钥/token）。 */
@@ -41,6 +45,7 @@ export interface AppSettingsView {
 export interface AppSettingsSaveInput {
   writeMode?: WriteMode;
   themeMode?: ThemeMode;
+  localeMode?: LocaleMode;
   externalFfmpegPath?: string | null;
   defaultWorkspaceDir?: string | null;
   generationExtension?: GenerationExtensionSettingsSaveInput;
@@ -69,6 +74,8 @@ export interface SettingsRuntime {
   writeModeInfo(): { value: WriteMode; source: SettingSource; envVar: string; envValue: string | null };
   /** 应用外框主题模式（默认 dark）。 */
   themeMode(): ThemeMode;
+  /** 应用界面语言模式（默认 system，跟随系统语言）。 */
+  localeMode(): LocaleMode;
   /** 用户在设置中指认的外部 FFmpeg 可执行路径（null 表示使用随包内置或环境变量）。 */
   externalFfmpegPath(): string | null;
   /** 默认工作区目录（用于新建/打开项目快捷入口；null 表示未配置）。 */

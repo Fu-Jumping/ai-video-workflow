@@ -6,6 +6,7 @@ import { Home, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { GenerationExtensionHost } from "./components/extensions/generation-extension-provider.js";
+import { LocaleBridge } from "./components/locale-bridge.js";
 import { OpenProjectShell, ProjectShell } from "./components/project-navigation.js";
 import { ErrorBoundary } from "./components/ui/error-boundary.js";
 import { cancelAllRefPulses, clearPendingRefJump } from "./components/ui/ref-pulse.js";
@@ -15,6 +16,7 @@ import { rememberWorkspaceShot, resetWorkspaceSelections } from "./components/wo
 import { ApiError, desktopClient } from "./lib/api-client.js";
 import { clearGenerationHandoff } from "./lib/darkroom-client.js";
 import type { ProjectFilesChangedEvent } from "./lib/desktop.js";
+import { bindLocaleListener, LOCALE_CHANGE_EVENT, type LocaleMode } from "./lib/i18n.js";
 import { isImeComposing } from "./lib/keyboard-guards.js";
 import { clearSettingEntityHandoff } from "./lib/overview-generation-client.js";
 import { canonicalRoute, isStepRoute, navigate, onRouteChange, resolveRoute } from "./lib/router.js";
@@ -43,12 +45,14 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [themeMode, setThemeMode] = useState<ThemeMode | null>(null);
+  const [localeMode, setLocaleMode] = useState<LocaleMode | null>(null);
 
   const routeRef = useRef<CanonicalRoute>(route);
   const backgroundRoute = useRef<CanonicalRoute>(isOverlayRoute(route.name) ? { name: "open", params: {} } : route);
   const settingsCloseHandlerRef = useRef<(() => void) | null>(null);
   const prevProjectRootRef = useRef<string | null>(summary?.projectRoot ?? null);
   const userChangedThemeRef = useRef(false);
+  const userChangedLocaleRef = useRef(false);
 
   const resetCrossProjectState = (prevRoot: string | null): void => {
     if (prevRoot !== null) {
@@ -92,24 +96,36 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
     desktopClient
       .getAppSettings()
       .then((settings) => {
-        if (cancelled || userChangedThemeRef.current) return;
-        const resolved: ThemeMode = settings.themeMode ?? "dark";
-        setThemeMode(resolved);
-        window.dispatchEvent(new CustomEvent("avw-theme-change", { detail: { themeMode: resolved } }));
+        if (cancelled) return;
+        if (!userChangedThemeRef.current) {
+          const resolved: ThemeMode = settings.themeMode ?? "dark";
+          setThemeMode(resolved);
+          window.dispatchEvent(new CustomEvent("avw-theme-change", { detail: { themeMode: resolved } }));
+        }
+        if (!userChangedLocaleRef.current) {
+          const resolvedLocale: LocaleMode = settings.localeMode ?? "system";
+          setLocaleMode(resolvedLocale);
+        }
       })
       .catch(() => undefined);
     const onThemeEvent = (event: Event): void => {
-      const detail = (event as CustomEvent<{ themeMode?: ThemeMode }>).detail;
+      const detail = (event as CustomEvent<{ themeMode?: ThemeMode; localeMode?: LocaleMode }>).detail;
       if (detail?.themeMode) {
         userChangedThemeRef.current = true;
         setThemeMode(detail.themeMode);
       }
+      if (detail?.localeMode) {
+        userChangedLocaleRef.current = true;
+        setLocaleMode(detail.localeMode);
+      }
     };
     window.addEventListener("avw-theme-change", onThemeEvent);
+    window.addEventListener(LOCALE_CHANGE_EVENT, onThemeEvent);
     window.addEventListener("avw-settings-updated", onThemeEvent);
     return () => {
       cancelled = true;
       window.removeEventListener("avw-theme-change", onThemeEvent);
+      window.removeEventListener(LOCALE_CHANGE_EVENT, onThemeEvent);
       window.removeEventListener("avw-settings-updated", onThemeEvent);
     };
   }, []);
@@ -118,6 +134,11 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
     if (themeMode === null) return;
     return bindThemeListener(themeMode);
   }, [themeMode]);
+
+  useEffect(() => {
+    if (localeMode === null) return;
+    return bindLocaleListener(localeMode);
+  }, [localeMode]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -359,7 +380,7 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
 
   // 固定子节点槽位：弹窗挂载/卸载不会导致底层工作区重新挂载。
   return (
-    <>
+    <LocaleBridge>
       <ErrorBoundary resetKey={surfaceResetKey} onGoHome={goHomeFromCrash}>
         {appSurface}
       </ErrorBoundary>
@@ -383,6 +404,6 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
           />
         </ErrorBoundary>
       )}
-    </>
+    </LocaleBridge>
   );
 }

@@ -635,7 +635,7 @@
 
 .pg-overview .todo-row {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(58px, auto) minmax(0, 1fr) auto;
   align-items: center;
   gap: 14px;
   padding: 13px 10px;
@@ -659,7 +659,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  inline-size: 58px;
+  min-inline-size: 58px;
+  inline-size: auto;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;

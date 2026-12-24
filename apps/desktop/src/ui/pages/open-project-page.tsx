@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Clapperboard,
   Code2,
   Cpu,
   FastForward,
@@ -31,6 +30,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
 
+import { CraneFilmLogo } from "../components/cranefilm-logo.js";
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
 import { ApiError, desktopClient } from "../lib/api-client.js";
 import { errorGuidance } from "../lib/error-guidance.js";
@@ -199,7 +199,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
         }
       })
       .catch(() => {
-        if (!cancelled) setServiceWarning("请在 AVW 桌面应用内使用");
+        if (!cancelled) setServiceWarning("请在 CraneFilm 桌面应用内使用");
       });
     desktopClient
       .getAppSettings()
@@ -540,9 +540,9 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
         <section className="start-left" aria-label="开始操作">
           <div className="start-hero">
             <span className="start-hero__logo" aria-hidden>
-              <Clapperboard size={19} strokeWidth={1.8} />
+              <CraneFilmLogo size={26} />
             </span>
-            <h1 className="start-hero__title">AVW 创作台</h1>
+            <h1 className="start-hero__title">CraneFilm</h1>
           </div>
 
           {serviceWarning !== null && (

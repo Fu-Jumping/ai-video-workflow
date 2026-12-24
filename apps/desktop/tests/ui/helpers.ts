@@ -13,6 +13,7 @@ import { resetCompletions } from "../../src/ui/lib/completion-store.js";
 import { resetStoryboardMemories } from "../../src/ui/pages/steps/storyboard-memory.js";
 import { resetSettingsMemories } from "../../src/ui/pages/steps/settings-memory.js";
 import { resetHotExitForTests } from "../../src/ui/lib/hot-exit-stash.js";
+import { resetLocaleForTests } from "../../src/ui/lib/i18n.js";
 import { resetNavigationMemory } from "../../src/ui/components/project-navigation.js";
 import { consumeGenerationHandoff } from "../../src/ui/lib/darkroom-client.js";
 import { consumeSettingEntityHandoff } from "../../src/ui/lib/overview-generation-client.js";
@@ -148,6 +149,7 @@ export function resetUiState(): void {
   resetStoryboardMemories();
   resetSettingsMemories();
   resetHotExitForTests();
+  resetLocaleForTests();
   resetNavigationMemory();
   consumeGenerationHandoff();
   consumeSettingEntityHandoff();

@@ -14,6 +14,7 @@ import {
   Home,
   Image as ImageIcon,
   Images,
+  Languages,
   LayoutDashboard,
   ListChecks,
   Moon,
@@ -32,6 +33,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { ApiError, desktopClient } from "../lib/api-client.js";
 import { getDesktopBridge } from "../lib/desktop.js";
 import { errorGuidance } from "../lib/error-guidance.js";
+import { getEffectiveLocale, setLocaleMode, useLocale, type ResolvedLocale } from "../lib/i18n.js";
 import { hasUnsavedChanges, subscribeUnsavedChanges } from "../lib/hot-exit-stash.js";
 import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
 import { formatOpenedAt, getRecentProjects, subscribeRecentProjects } from "../lib/recent-projects.js";
@@ -153,6 +155,29 @@ function useThemeToggle(): { effectiveTheme: "dark" | "light"; toggleTheme: () =
   return { effectiveTheme, toggleTheme };
 }
 
+function useLocaleToggle(): { effectiveLocale: ResolvedLocale; toggleLocale: () => void } {
+  const effectiveLocale = useLocale();
+
+  const toggleLocale = (): void => {
+    const currentEffective = getEffectiveLocale();
+    const next: "zh-CN" | "en" = currentEffective === "en" ? "zh-CN" : "en";
+    setLocaleMode(next);
+    window.dispatchEvent(new CustomEvent("avw-theme-save-error", { detail: { message: null } }));
+    if (typeof window !== "undefined" && window.desktop !== undefined) {
+      void desktopClient.saveAppSettings({ localeMode: next }).catch((error: unknown) => {
+        const detail = error instanceof Error ? error.message : String(error);
+        window.dispatchEvent(
+          new CustomEvent("avw-theme-save-error", {
+            detail: { message: `语言设置未保存（下次启动可能恢复）：${detail}` },
+          }),
+        );
+      });
+    }
+  };
+
+  return { effectiveLocale, toggleLocale };
+}
+
 /** 左侧纯图标导航轨 + 底部 L 形 7 步工作流条。 */
 export function ProjectNavigation({
   current,
@@ -170,6 +195,7 @@ export function ProjectNavigation({
   const projectRoot = summary?.projectRoot ?? null;
   const shot = useWorkspaceShot(projectRoot ?? "__no-project__");
   const { effectiveTheme, toggleTheme } = useThemeToggle();
+  const { effectiveLocale, toggleLocale } = useLocaleToggle();
 
   const overlayOpen = projectConfigOpen || settingsOpen;
   const workflowActive = isStepRoute(current) && !overlayOpen;
@@ -261,6 +287,17 @@ export function ProjectNavigation({
           <button
             type="button"
             className="app-sidebar__link"
+            data-testid="sidebar-locale-toggle"
+            aria-label={effectiveLocale === "en" ? "Switch to Simplified Chinese" : "切换为英文界面"}
+            title={effectiveLocale === "en" ? "Switch to Simplified Chinese (简体中文)" : "切换为英文界面 (English)"}
+            onClick={toggleLocale}
+          >
+            <Languages aria-hidden size={18} strokeWidth={1.65} />
+          </button>
+
+          <button
+            type="button"
+            className="app-sidebar__link"
             data-testid="sidebar-theme-toggle"
             aria-label="切换深色与浅色主题"
             title={effectiveTheme === "dark" ? "切换为浅色主题" : "切换为深色主题"}
@@ -336,6 +373,7 @@ function AppTitlebar({
   const recent = useSyncExternalStore(subscribeRecentProjects, getRecentProjects);
   const hasUnsaved = useSyncExternalStore(subscribeUnsavedChanges, hasUnsavedChanges);
   const { effectiveTheme, toggleTheme } = useThemeToggle();
+  const { effectiveLocale, toggleLocale } = useLocaleToggle();
 
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [recentMenuOpen, setRecentMenuOpen] = useState(false);
@@ -632,7 +670,7 @@ function AppTitlebar({
             <span className="app-titlebar__page">{pageTitles[current]}</span>
           </>
         ) : (
-          <span className="app-titlebar__project">AVW 创作台</span>
+          <span className="app-titlebar__project">CraneFilm</span>
         )}
 
         {hasUnsaved && (
@@ -734,6 +772,16 @@ function AppTitlebar({
 
         {current === undefined && (
           <>
+            <button
+              type="button"
+              className="app-titlebar__action"
+              data-testid="titlebar-locale-toggle"
+              aria-label={effectiveLocale === "en" ? "Switch to Simplified Chinese" : "切换为英文界面"}
+              title={effectiveLocale === "en" ? "Switch to Simplified Chinese (简体中文)" : "切换为英文界面 (English)"}
+              onClick={toggleLocale}
+            >
+              <Languages aria-hidden size={15} strokeWidth={1.6} />
+            </button>
             <button
               type="button"
               className="app-titlebar__action"
