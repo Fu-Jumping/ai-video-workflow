@@ -15,7 +15,7 @@ import { createProjectSession } from "../../src/service/project/session.js";
 import { SettingsWorkspace } from "../../src/ui/pages/steps/settings-workspace.js";
 import { installDesktopStub, okBody, resetUiState } from "./helpers.js";
 import type { StoryboardReviewView } from "../../src/ui/lib/workbench-contracts.js";
-import { createProject } from "ai-video-workflow/lib/init";
+import { createProject } from "cranefilm/lib/init";
 
 const CHARACTER = "chr-aaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER = "chr-bbbbbbbbbbbbbbbbbbbbbbbb";

@@ -6,8 +6,8 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 
 export interface HealthCheckFixture {
   tempRoot: string;

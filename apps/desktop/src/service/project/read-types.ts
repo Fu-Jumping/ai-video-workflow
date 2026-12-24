@@ -1,4 +1,4 @@
-import type { KeyframeMode, WorkflowProfile } from "ai-video-workflow/lib/types";
+import type { KeyframeMode, WorkflowProfile } from "cranefilm/lib/types";
 
 /** 项目概览附加盘：结构性问题。 */
 export interface ProjectOverviewIssue {

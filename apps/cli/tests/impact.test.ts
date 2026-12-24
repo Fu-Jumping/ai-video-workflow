@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 async function createImpactProject(): Promise<string> {
-  const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-impact-"));
+  const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-impact-"));
   tempRoots.push(projectRoot);
   await fs.writeFile(
     path.join(projectRoot, "project.config.yaml"),
@@ -149,7 +149,7 @@ async function createImpactProject(): Promise<string> {
  * 用来验证影响分析在内容树模式下不会漏掉正文。
  */
 async function createContentTreeImpactProject(): Promise<string> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-impact-content-"));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-impact-content-"));
   tempRoots.push(root);
   await createProject({
     targetRoot: root,
@@ -305,7 +305,7 @@ describe("impact analysis", () => {
 
     // Lock both shot-001 (affected) and shot-002 (unaffected)
     await fs.outputFile(
-      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      path.join(projectRoot, ".cranefilm", "shot-overrides.json"),
       JSON.stringify(
         {
           version: 1,
@@ -365,7 +365,7 @@ describe("impact analysis", () => {
 
     // skipKeyframes-only and auto-sync overrides do not produce lockedAffectedShots
     await fs.outputFile(
-      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      path.join(projectRoot, ".cranefilm", "shot-overrides.json"),
       JSON.stringify(
         {
           version: 1,

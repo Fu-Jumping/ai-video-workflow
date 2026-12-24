@@ -7,7 +7,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LIBTV_IMAGE_MODELS, LIBTV_VIDEO_MODELS, MODE_TYPE_LABELS } from "ai-video-workflow/lib/libtv/model-catalog";
+import { LIBTV_IMAGE_MODELS, LIBTV_VIDEO_MODELS, MODE_TYPE_LABELS } from "cranefilm/lib/libtv/model-catalog";
 
 import { clearHotExitStash, resetHotExitForTests, saveHotExitStash } from "../../src/ui/lib/hot-exit-stash.js";
 import {
@@ -410,12 +410,12 @@ describe("V4-UI4 Step 4 & Step 5 暗房三栏、65 模型、真实平台与并�
         path: "/api/project/references/ref-001/crop",
         respond: () =>
           okBody({
-            crop: { id: "crop-2", relativePath: ".avw/cache/crops/c2.png", sha256: SHA_CROP },
+            crop: { id: "crop-2", relativePath: ".cranefilm/cache/crops/c2.png", sha256: SHA_CROP },
             item: {
               ...LIB_ITEM_1,
               crops: [
-                { id: "crop-1", rect: { x: 0, y: 0, width: 50, height: 50 }, relativePath: ".avw/cache/crops/c1.png", sha256: SHA_B, createdAt: "2026-12-01" },
-                { id: "crop-2", rect: { x: 10, y: 10, width: 80, height: 80 }, relativePath: ".avw/cache/crops/c2.png", sha256: SHA_CROP, createdAt: "2026-12-09" },
+                { id: "crop-1", rect: { x: 0, y: 0, width: 50, height: 50 }, relativePath: ".cranefilm/cache/crops/c1.png", sha256: SHA_B, createdAt: "2026-12-01" },
+                { id: "crop-2", rect: { x: 10, y: 10, width: 80, height: 80 }, relativePath: ".cranefilm/cache/crops/c2.png", sha256: SHA_CROP, createdAt: "2026-12-09" },
               ],
             },
           }),
@@ -480,7 +480,7 @@ describe("V4-UI4 Step 4 & Step 5 暗房三栏、65 模型、真实平台与并�
     await waitFor(() => expect(syncPayloads.length).toBeGreaterThan(0));
     const syncedOrder = syncPayloads.at(-1)!.referenceOrder as Array<{ cropId?: string; path: string }>;
     expect(syncedOrder[0]!.cropId).toBe("crop-2");
-    expect(syncedOrder[0]!.path).toBe(".avw/cache/crops/c2.png");
+    expect(syncedOrder[0]!.path).toBe(".cranefilm/cache/crops/c2.png");
 
     // 3b. M3 手工编辑正文保护 + 任意参数修改触发 preview 刷新规则但不覆写手工正文
     const editedManualPrompt = "手工润色锁定的图片正文（切参数与切模型绝不可冲掉）";
@@ -1314,7 +1314,7 @@ describe("V4-UI4 Step 4 & Step 5 暗房三栏、65 模型、真实平台与并�
         path: "/api/project/prompts/step4/save",
         respond: () =>
           okBody({
-            snapshotRelPath: ".avw/snapshots/step4-shot001-saved.md",
+            snapshotRelPath: ".cranefilm/snapshots/step4-shot001-saved.md",
             keyframe: {
               ...view4.shots[0]!.keyframes[0]!,
               syncState: "manual-locked",
@@ -1630,7 +1630,7 @@ describe("V4-UI4 Step 4 & Step 5 暗房三栏、65 模型、真实平台与并�
   });
 
   it("D64 Track C 回归：review-peek-client 严格锚点与 shot-overrides 标签，以及 resetHotExitForTests 容忍异常存储", () => {
-    expect(friendlyStepNameFromRelPath(".avw/shot-overrides.json")).toBe("关键帧与视频");
+    expect(friendlyStepNameFromRelPath(".cranefilm/shot-overrides.json")).toBe("关键帧与视频");
     expect(guessPeekTargetFromRelPath("02_世界设定/角色/沈安/补充设定.md")).toBe("rel:02_世界设定/角色/沈安/补充设定.md");
     expect(guessPeekTargetFromRelPath("02_世界设定/场景/修伞铺/补充说明.md")).toBe("rel:02_世界设定/场景/修伞铺/补充说明.md");
     expect(parseShotIdFromRelPath("04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01")).toBe("shot-001");

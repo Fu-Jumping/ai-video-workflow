@@ -29,7 +29,7 @@ function makeBaseView(overrides: Partial<AppSettingsView> = {}): AppSettingsView
 
 function makeAboutView(externalPath: string | null = null): AboutInfoView {
   return {
-    appName: "AVW Desktop",
+    appName: "CraneFilm",
     version: "0.2.0",
     ffmpegNotice: "This software uses libraries from the FFmpeg project under the LGPLv2.1.",
     ffmpegNoticeZh: "本软件依据 LGPLv2.1 开源协议使用 FFmpeg 项目共享库。",
@@ -160,7 +160,7 @@ describe("B4 · SettingsPage 关于/FFmpeg/更新与诊断面板", () => {
 
     fireEvent.click(screen.getByTestId("settings-tab-diagnostics"));
     await screen.findByTestId("about-summary");
-    expect(screen.getByTestId("about-summary").textContent).toContain("AVW Desktop v0.2.0");
+    expect(screen.getByTestId("about-summary").textContent).toContain("CraneFilm v0.2.0");
 
     // Standard spelling FFmpeg & statutory notice & 3-layer isolation & licenses & diagnostics buttons intact
     expect(screen.getByTestId("about-ffmpeg-notice").textContent).toBe(

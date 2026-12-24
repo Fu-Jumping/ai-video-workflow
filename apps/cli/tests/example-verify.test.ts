@@ -17,7 +17,7 @@ describe("official example", () => {
   test("官方示例-云上早市 passes codex verification", async () => {
     const repoRoot = path.resolve(__dirname, "..", "..", "..");
     const sourceProjectRoot = path.join(repoRoot, "examples", "官方示例-云上早市");
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-official-example-"));
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-official-example-"));
     tempRoots.push(tempRoot);
     const projectRoot = path.join(tempRoot, "官方示例-云上早市");
     await fs.copy(sourceProjectRoot, projectRoot, { filter: (filePath) => !filePath.includes(`${path.sep}.codex${path.sep}`) && !filePath.includes(`${path.sep}_views${path.sep}`) });

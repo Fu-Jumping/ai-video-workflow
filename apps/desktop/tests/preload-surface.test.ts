@@ -167,7 +167,7 @@ describe("预加载暴露面", () => {
     const sampleEvent = {
       projectRoot: "E:/proj",
       categories: ["review-queue"],
-      relPaths: [".avw/review-queue/batch-1.json"],
+      relPaths: [".cranefilm/review-queue/batch-1.json"],
       at: "2026-12-21T09:00:00.000Z",
     };
     wrapped!({}, sampleEvent);

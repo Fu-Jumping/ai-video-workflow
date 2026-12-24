@@ -158,7 +158,7 @@ Step 3 技能。负责把剧本和设定拆成“给人理解、给下游执行�
 ### 事实源与发片总单的分工
 
 - `03_分镜与镜头/` 是 Step 3 唯一目录与正文唯一事实源，不再另建独立的空索引目录。
-- `04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 为自动生成的顶层只读可复制发片总单（无逐镜 `.md` 文件）；桌面端手工锁定的镜头/关键帧发片提示词保存在 `.avw/shot-overrides.json`，外部 AI 严禁篡改该文件，修改 `03_分镜与镜头/` 后 `content assemble` 仍会保留锁定稿，须关注 CLI/MCP 锁定提示并由导演在桌面端核对合并或解锁。
+- `04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 为自动生成的顶层只读可复制发片总单（无逐镜 `.md` 文件）；桌面端手工锁定的镜头/关键帧发片提示词保存在 `.cranefilm/shot-overrides.json`，外部 AI 严禁篡改该文件，修改 `03_分镜与镜头/` 后 `content assemble` 仍会保留锁定稿，须关注 CLI/MCP 锁定提示并由导演在桌面端核对合并或解锁。
 - 过程媒体直接落在各自对称三级镜头目录下：`04_关键帧生成/<场>/<组>/<镜>/`、`05_视频生成/<场>/<组>/<镜>/`（无 `_媒体/`）；Step 2 参考图直接落在 `02_世界设定/<类别>/<主对象名>/`；`outputs/` 只放 Step 6 成片与粗剪包。
 - `03_分镜与镜头/` 是正文唯一事实源；发片总单是它的只读投影。
 
@@ -170,7 +170,7 @@ Step 3 技能。负责把剧本和设定拆成“给人理解、给下游执行�
 
 ### 收尾交付与集中推审
 
-- 正式分镜文稿修改完成后，依次运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
+- 正式分镜文稿修改完成后，依次运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`，外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
 - 若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重新拼装、校验与推送。
 
 ## 与总规范的关系 / 规则来源

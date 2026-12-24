@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
-import { verifyProject } from "ai-video-workflow/lib/verify";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
+import { verifyProject } from "cranefilm/lib/verify";
 
 import { createCliProjectDataSource } from "../src/service/project/cli-data-source.js";
 import { sha256Of } from "../src/service/project/diff-engine.js";
@@ -246,7 +246,7 @@ describe("V6-R1B F-P0-03：$ 特殊替换序列写入防护（Step 4/5 提示词
     const step5Reloaded = await readStep5Workspace(fixture.projectRoot);
     expect(step5Reloaded.shots[0]!.manualText).toBe(trickyPrompt);
     expect(step5Reloaded.shots[0]!.copyablePromptSection).toBe(trickyPrompt);
-    const overridesDisk = JSON.parse(await readFile(path.join(fixture.projectRoot, ".avw/shot-overrides.json"), "utf8")) as {
+    const overridesDisk = JSON.parse(await readFile(path.join(fixture.projectRoot, ".cranefilm/shot-overrides.json"), "utf8")) as {
       shots: Record<string, { keyframes?: Array<{ manualPrompt?: string }>; video?: { manualPrompt?: string } }>;
     };
     expect(overridesDisk.shots["shot-001"]?.keyframes?.[0]?.manualPrompt).toBe(trickyPrompt);
@@ -606,7 +606,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
 
     const evilSnapshotId = "rename-evil-traversal";
     const evilContent = "恶意覆写内容";
-    const evilSnapPath = path.join(projectRoot, ".avw", "snapshots", "setting-rename", `${evilSnapshotId}.json`);
+    const evilSnapPath = path.join(projectRoot, ".cranefilm", "snapshots", "setting-rename", `${evilSnapshotId}.json`);
     await writeFile(
       evilSnapPath,
       JSON.stringify({
@@ -632,21 +632,21 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
     expect((traversalErr as SettingRenameError).code).toBe("invalid-input");
     expect(existsSync(path.resolve(projectRoot, "../../outside-escape.md"))).toBe(false);
 
-    // 4. BLOCKING-1：Windows 大小写/尾点/空白绕过 `.avw/` 与 `.git/` 禁写拦截
-    const mediaReviewPath = path.join(projectRoot, ".avw", "media-review.json");
+    // 4. BLOCKING-1：Windows 大小写/尾点/空白绕过 `.cranefilm/` 与 `.git/` 禁写拦截
+    const mediaReviewPath = path.join(projectRoot, ".cranefilm", "media-review.json");
     await mkdir(path.dirname(mediaReviewPath), { recursive: true });
     await writeFile(mediaReviewPath, '{"untouched":true}\n', "utf8");
     for (const bypassRel of [
       ".AVW/media-review.json",
       ".Avw/project.lock",
-      ".avw./media-review.json",
-      ".avw /media-review.json",
+      ".cranefilm./media-review.json",
+      ".cranefilm /media-review.json",
       ".GIT/HEAD",
       "02_世界设定/角色/老陈/00_老陈.md.",
     ]) {
       const bypassSnapId = `rename-bypass-${Math.random().toString(16).slice(2, 8)}`;
       await writeFile(
-        path.join(projectRoot, ".avw", "snapshots", "setting-rename", `${bypassSnapId}.json`),
+        path.join(projectRoot, ".cranefilm", "snapshots", "setting-rename", `${bypassSnapId}.json`),
         JSON.stringify({
           schemaVersion: 1,
           snapshotId: bypassSnapId,
@@ -674,7 +674,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
     // 5. NB-2：snapshot.snapshotId 与请求 safeId 不一致时拒绝恢复
     const mismatchSnapId = "rename-mismatch-file";
     await writeFile(
-      path.join(projectRoot, ".avw", "snapshots", "setting-rename", `${mismatchSnapId}.json`),
+      path.join(projectRoot, ".cranefilm", "snapshots", "setting-rename", `${mismatchSnapId}.json`),
       JSON.stringify({
         schemaVersion: 1,
         snapshotId: "rename-different-inner-id",
@@ -701,7 +701,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
       const junctionSnapId = "rename-junction-target";
       const newFileRel = "02_世界设定/预校验不应创建.md";
       await writeFile(
-        path.join(projectRoot, ".avw", "snapshots", "setting-rename", `${junctionSnapId}.json`),
+        path.join(projectRoot, ".cranefilm", "snapshots", "setting-rename", `${junctionSnapId}.json`),
         JSON.stringify({
           schemaVersion: 1,
           snapshotId: junctionSnapId,
@@ -739,7 +739,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
       const existingRolePath = path.join(projectRoot, "02_世界设定/角色/老陈/00_老陈.md");
       const existingRoleBefore = await readFile(existingRolePath, "utf8");
       await writeFile(
-        path.join(projectRoot, ".avw", "snapshots", "setting-rename", `${midFailSnapId}.json`),
+        path.join(projectRoot, ".cranefilm", "snapshots", "setting-rename", `${midFailSnapId}.json`),
         JSON.stringify({
           schemaVersion: 1,
           snapshotId: midFailSnapId,
@@ -777,7 +777,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
       await rm(evilJunctionDir, { force: true }).catch(() => undefined);
     }
 
-    // 7. BLOCKING-2（漏洞 A：快照父目录 .avw/snapshots/setting-rename 被替换为外部 NTFS Junction）
+    // 7. BLOCKING-2（漏洞 A：快照父目录 .cranefilm/snapshots/setting-rename 被替换为外部 NTFS Junction）
     const externalSnapDir = path.join(tmpdir(), `avw-r1b-ext-snaps-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
     await mkdir(externalSnapDir, { recursive: true });
     extraTempDirs.push(externalSnapDir);
@@ -802,7 +802,7 @@ describe("V6-R1B F-P0-05：Step 2 安全改名后缀保留、$ 防裂文、失�
       }),
       "utf8",
     );
-    const snapParentDir = path.join(projectRoot, ".avw", "snapshots", "setting-rename");
+    const snapParentDir = path.join(projectRoot, ".cranefilm", "snapshots", "setting-rename");
     const roleBeforeInject = await readFile(path.join(projectRoot, "02_世界设定/角色/老陈/00_老陈.md"), "utf8");
     await rm(snapParentDir, { recursive: true, force: true });
     await symlink(externalSnapDir, snapParentDir, linkType);

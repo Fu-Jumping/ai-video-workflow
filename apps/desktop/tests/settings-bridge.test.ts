@@ -74,7 +74,7 @@ describe("设置经桥接层代理（方式甲：主进程内服务）", () => {
 
     const snapshot = await bridge.getStatus();
     expect(snapshot.servicePort).toBe(bridge.port);
-    expect(snapshot.health).toEqual({ ok: true, service: "avw-desktop" });
+    expect(snapshot.health).toEqual({ ok: true, service: "cranefilm-desktop" });
     expect(snapshot).toMatchObject({
       requestedModelId: "external-agent",
       modelReady: true,

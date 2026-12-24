@@ -1,4 +1,4 @@
-// 真实发生事实账本（.avw/generation-batches.jsonl + .avw/generation-ledger.jsonl + .avw/task-history-hidden.jsonl）：
+// 真实发生事实账本（.cranefilm/generation-batches.jsonl + .cranefilm/generation-ledger.jsonl + .cranefilm/task-history-hidden.jsonl）：
 // - 串行锁写 + fsync + 坏行计数跳过与末尾残片截断；
 // - 同时记录「按表估算点数（标注 pricingUpdatedAt）」与「平台实扣点数（actualCredits）」；
 // - CSV 导出带 UTF-8 BOM 与电子表格公式前缀中和（'=cmd 等）。

@@ -1,6 +1,6 @@
 # Adapter 边界
 
-`ai-video-workflow` 的核心不是某一个平台或单一厂商，而是一套文件优先、可验证的 AI 视频创作工作流。
+`cranefilm` 的核心不是某一个平台或单一厂商，而是一套文件优先、可验证的 AI 视频创作工作流。
 
 ## 母版源
 
@@ -24,17 +24,17 @@ Adapter 只负责把同一套工作流映射到特定平台可读取、可审阅
 - **原生 IDE 运行镜像与开放标准技能**：Codex、Cursor、Claude Code、Trae 将规则与技能同步到各自原生运行目录；`sync` 同时自动维护通用开放标准 `.agents/skills/`（9 套技能）与 4 份托管轻量宿主引导（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`），服务 Antigravity、Windsurf、Cline、Gemini CLI、VS Code (Copilot)、OpenCode 等客户端。
 - **Cherry Studio**：通过项目工作目录、`AGENTS.md` 与 `.agents/skills/` 协作，绝不生成或覆盖宿主记忆/人设文件（`SOUL.md`、`USER.md`、`memory/`）。
 - **Obsidian**：将步骤文件单向投影为只读审阅 vault（`_views/obsidian/`），用于总览审阅、跨阶段单镜联查与个人笔记（`04_个人笔记/`）。
-- **MCP**：将项目暴露为 **12 项静态只读资源**（+ 3 套动态模板）、**6 条 Prompt** 与 **13 件工具**（12 件只读查询/诊断工具 + 唯一受控写入 `.avw/review-queue/` 的 `review_push`），并在 AVW Desktop 提供 **11 家客户端一键复制配置**（详见 [MCP Adapter](./mcp-adapter.md) 与 [外部 AI 协作全景](../ide-integrations/external-ai-collaboration.md)）。
-- **LibTV 与即梦（Dreamina）**：LibTV 在显式费用确认前提下将 Step 2/4/5/6 素材投影到画布执行；即梦通过 `.avw/dreamina-bindings.json` 纯本地离线共享画布绑定与参考图 SHA-256 上传指纹，零密钥、零额度。
+- **MCP**：将项目暴露为 **12 项静态只读资源**（+ 3 套动态模板）、**6 条 Prompt** 与 **13 件工具**（12 件只读查询/诊断工具 + 唯一受控写入 `.cranefilm/review-queue/` 的 `review_push`），并在 CraneFilm 提供 **11 家客户端一键复制配置**（详见 [MCP Adapter](./mcp-adapter.md) 与 [外部 AI 协作全景](../ide-integrations/external-ai-collaboration.md)）。
+- **LibTV 与即梦（Dreamina）**：LibTV 在显式费用确认前提下将 Step 2/4/5/6 素材投影到画布执行；即梦通过 `.cranefilm/dreamina-bindings.json` 纯本地离线共享画布绑定与参考图 SHA-256 上传指纹，零密钥、零额度。
 
 ## Adapter 不能做什么
 
 - 不能创建第二套 Step 工作流或相互竞争的创作数据库。
 - 不能把平台专属字段提升为母包通用规则。
 - 不能绕过 Step 3 与 Step 4 的帧级对齐，也不能削弱 Step 4/5 固定提示词合同。
-- 不能手改三份自动只读发片总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），也不能篡改 `.avw/shot-overrides.json`。
+- 不能手改三份自动只读发片总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），也不能篡改 `.cranefilm/shot-overrides.json`。
 - 不能在项目文档中写入绝对路径、盘符路径、`file://` 或 IDE 专属 URI。
-- 不能把执行状态（`.libtv/`、`.avw/`）伪装成上游创作事实源。
+- 不能把执行状态（`.libtv/`、`.cranefilm/`）伪装成上游创作事实源。
 - 不能把宿主级记忆、persona 文件、平台缓存或凭据复制进共享项目事实源。
 
 ## 已落地适配栈与新 Adapter 准入清单
@@ -51,7 +51,7 @@ Adapter 只负责把同一套工作流映射到特定平台可读取、可审阅
 
 ## LibTV 素材 Adapter
 
-`ai-video-workflow libtv ...` 是可选的 LibTV 素材执行适配层。
+`cranefilm libtv ...` 是可选的 LibTV 素材执行适配层。
 
 ### 职责范围
 

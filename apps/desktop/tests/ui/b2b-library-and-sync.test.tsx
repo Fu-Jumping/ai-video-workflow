@@ -199,7 +199,7 @@ describe("B2-B 前端：槽位排序占位符同步、素材库视图、模型�
           return okResponse({ dataUrl: "data:image/jpeg;base64,LzlqLzQ=", mime: "image/jpeg" });
         }
         cropRequests.push(body);
-        return okResponse({ crop: { id: "c1", relativePath: ".avw/cache/crops/c1.png", sha256: "f".repeat(64) }, item: {} });
+        return okResponse({ crop: { id: "c1", relativePath: ".cranefilm/cache/crops/c1.png", sha256: "f".repeat(64) }, item: {} });
       },
     } as unknown as DesktopBridge;
 

@@ -104,20 +104,20 @@ async function exportInProjectView(cliRoot: string, projectRoot: string): Promis
 describe("built CLI", () => {
   test("sync resolves the official pack from the bundled ESM entry", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-sync-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-sync-"));
     tempRoots.push(projectRoot);
     await seedWorkflowProject(projectRoot);
 
     await buildCli(cliRoot);
     await run(process.execPath, [path.join(cliRoot, "dist-cli-test", "index.js"), "sync", "--project", projectRoot, "--ide", "codex"], cliRoot);
 
-    await expect(fs.pathExists(path.join(projectRoot, ".codex", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".codex", "cranefilm", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(projectRoot, ".codex", "skills", "film-workflow", "SKILL.md"))).resolves.toBe(true);
   });
 
   test("sync writes Cursor rules, skills, and runtime mirror from the bundled ESM entry", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-cursor-sync-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-cursor-sync-"));
     tempRoots.push(projectRoot);
     await seedWorkflowProject(projectRoot, "cursor");
 
@@ -125,13 +125,13 @@ describe("built CLI", () => {
     await run(process.execPath, [path.join(cliRoot, "dist-cli-test", "index.js"), "sync", "--project", projectRoot, "--ide", "cursor"], cliRoot);
 
     await expect(fs.pathExists(path.join(projectRoot, ".cursor", "skills", "film-workflow", "SKILL.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "rules", "ai-video-workflow.mdc"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "rules", "cranefilm.mdc"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".cursor", "cranefilm", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
   });
 
   test("sync writes Claude Code skills, command entry, and runtime mirror from the bundled ESM entry", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-claude-sync-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-claude-sync-"));
     tempRoots.push(projectRoot);
     await seedWorkflowProject(projectRoot, "claude-code");
 
@@ -140,13 +140,13 @@ describe("built CLI", () => {
 
     await expect(fs.pathExists(path.join(projectRoot, "CLAUDE.md"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(projectRoot, ".claude", "skills", "film-workflow", "SKILL.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".claude", "commands", "ai-video-workflow.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".claude", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".claude", "commands", "cranefilm.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".claude", "cranefilm", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
   });
 
   test("sync writes Trae skills, rules, specs, and documents from the bundled ESM entry", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-trae-sync-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-trae-sync-"));
     tempRoots.push(projectRoot);
     await seedWorkflowProject(projectRoot, "trae");
 
@@ -156,14 +156,14 @@ describe("built CLI", () => {
     await expect(fs.pathExists(path.join(projectRoot, "AGENTS.md"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(projectRoot, "CLAUDE.md"))).resolves.toBe(false);
     await expect(fs.pathExists(path.join(projectRoot, ".trae", "skills", "film-workflow", "SKILL.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".trae", "rules", "ai-video-workflow.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".trae", "specs", "ai-video-workflow", "indexes", "capability-index.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".trae", "rules", "cranefilm.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".trae", "specs", "cranefilm", "indexes", "capability-index.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".trae", "documents", "cranefilm", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
   });
 
   test("init accepts explicit options for scripted project creation", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-init-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-init-"));
     tempRoots.push(targetRoot);
 
     await buildCli(cliRoot);
@@ -203,7 +203,7 @@ describe("built CLI", () => {
 
   test("init refuses a nested project before entering any interactive prompt", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-init-nested-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-init-nested-"));
     tempRoots.push(targetRoot);
     const existing = path.join(targetRoot, "existing");
     await fs.ensureDir(existing);
@@ -228,7 +228,7 @@ describe("built CLI", () => {
 
   test("init converts a closed interactive prompt into a single readable error", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-init-cancel-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-init-cancel-"));
     tempRoots.push(targetRoot);
 
     await buildCli(cliRoot);
@@ -247,7 +247,7 @@ describe("built CLI", () => {
   test("init accepts --pack and seeds templates from the custom pack with official fallback", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-init-pack-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-init-pack-"));
     tempRoots.push(targetRoot);
     const customPackRoot = path.join(repoRoot, "packs", "r3-test-pack");
     tempRoots.push(customPackRoot);
@@ -287,7 +287,7 @@ describe("built CLI", () => {
 
   test("init --pack rejects an unknown pack with a readable error", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-init-badpack-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-init-badpack-"));
     tempRoots.push(targetRoot);
 
     await buildCli(cliRoot);
@@ -318,7 +318,7 @@ describe("built CLI", () => {
 
   test("init supports script mode for complete-script projects", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-init-script-mode-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-init-script-mode-"));
     tempRoots.push(targetRoot);
 
     await buildCli(cliRoot);
@@ -353,7 +353,7 @@ describe("built CLI", () => {
 
   test("invalid CLI choices use readable errors without default stack traces", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-invalid-choice-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-invalid-choice-"));
     tempRoots.push(targetRoot);
 
     await buildCli(cliRoot);
@@ -374,7 +374,7 @@ describe("built CLI", () => {
 
   test("verify validates IDE choices before project verification", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-invalid-verify-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-invalid-verify-"));
     tempRoots.push(targetRoot);
 
     await buildCli(cliRoot);
@@ -394,7 +394,7 @@ describe("built CLI", () => {
 
   test("sync validates IDE choices with readable errors and does not write files", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-sync-invalid-ide-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-sync-invalid-ide-"));
     tempRoots.push(targetRoot);
 
     await buildCli(cliRoot);
@@ -414,7 +414,7 @@ describe("built CLI", () => {
 
   test("doctor validates IDE choices with readable errors", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-doctor-invalid-ide-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-doctor-invalid-ide-"));
     tempRoots.push(targetRoot);
 
     await buildCli(cliRoot);
@@ -434,7 +434,7 @@ describe("built CLI", () => {
 
   test("impact rejects file project roots without writing files or printing stack traces", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-impact-file-root-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-impact-file-root-"));
     tempRoots.push(targetRoot);
     const projectPath = path.join(targetRoot, "project.md");
     await fs.writeFile(projectPath, "# Not a project\n", "utf8");
@@ -456,7 +456,7 @@ describe("built CLI", () => {
 
   test("deviation add rejects file project roots without writing files or printing stack traces", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-deviation-file-root-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-deviation-file-root-"));
     tempRoots.push(targetRoot);
     const projectPath = path.join(targetRoot, "project.md");
     await fs.writeFile(projectPath, "# Not a project\n", "utf8");
@@ -478,7 +478,7 @@ describe("built CLI", () => {
 
   test("verify --step 7 is accepted by the built CLI", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-step7-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-step7-"));
     tempRoots.push(targetRoot);
 
     await buildCli(cliRoot);
@@ -513,7 +513,7 @@ describe("built CLI", () => {
 
   test("verify failure prints a hint pointing at doctor and deviation add", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-verify-hint-"));
+    const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-verify-hint-"));
     tempRoots.push(targetRoot);
 
     await buildCli(cliRoot);
@@ -551,7 +551,7 @@ describe("built CLI", () => {
   test("export-obsidian creates a vault projection from the official example", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-obsidian-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-obsidian-"));
     tempRoots.push(outRoot);
 
     await buildCli(cliRoot);
@@ -577,7 +577,7 @@ describe("built CLI", () => {
   test("export-obsidian and verify-obsidian support in-project view targets", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-obsidian-in-project-"));
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-obsidian-in-project-"));
     tempRoots.push(tempRoot);
     const projectRoot = path.join(tempRoot, "官方示例-云上早市");
     const otherVaultRoot = path.join(tempRoot, "external-vault");
@@ -626,7 +626,7 @@ describe("built CLI", () => {
   test("clean-view dry-run reports in-project view cleanup without deleting files", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-clean-view-"));
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-clean-view-"));
     tempRoots.push(tempRoot);
     const projectRoot = path.join(tempRoot, "官方示例-云上早市");
     const homePath = path.join(projectRoot, "_views", "obsidian", "00_开始审阅", "00_项目首页.md");
@@ -650,7 +650,7 @@ describe("built CLI", () => {
   test("clean-view dry-run supports step filters without deleting files", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const projectRoot = await seedOfficialExampleProject("ai-video-workflow-cli-clean-view-step-");
+    const projectRoot = await seedOfficialExampleProject("cranefilm-cli-clean-view-step-");
     const stepFourProjection = path.join(projectRoot, "_views", "obsidian", "01_阶段审核", "04_关键帧生成", "图片发片提示词总单.md");
 
     await buildCli(cliRoot);
@@ -678,7 +678,7 @@ describe("built CLI", () => {
   test("rebuild-view refreshes the in-project view and preserves user notes", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-rebuild-view-"));
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-rebuild-view-"));
     tempRoots.push(tempRoot);
     const projectRoot = path.join(tempRoot, "官方示例-云上早市");
     const vaultRoot = path.join(projectRoot, "_views", "obsidian");
@@ -703,7 +703,7 @@ describe("built CLI", () => {
   test("rebuild-view supports shot filters and preserves user notes", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const projectRoot = await seedOfficialExampleProject("ai-video-workflow-cli-rebuild-view-shot-");
+    const projectRoot = await seedOfficialExampleProject("cranefilm-cli-rebuild-view-shot-");
     const vaultRoot = path.join(projectRoot, "_views", "obsidian");
     const shotTwoProjection = path.join(
       vaultRoot,
@@ -757,7 +757,7 @@ describe("built CLI", () => {
 
   test("clean-view rejects invalid filters without default stack traces", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const projectRoot = await seedOfficialExampleProject("ai-video-workflow-cli-clean-view-invalid-filter-");
+    const projectRoot = await seedOfficialExampleProject("cranefilm-cli-clean-view-invalid-filter-");
 
     await buildCli(cliRoot);
     await exportInProjectView(cliRoot, projectRoot);
@@ -777,7 +777,7 @@ describe("built CLI", () => {
   test("export-obsidian rejects missing projects without creating a vault or printing stack traces", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-obsidian-missing-project-"));
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-obsidian-missing-project-"));
     tempRoots.push(tempRoot);
     const missingProject = path.join(tempRoot, "missing-project");
     const outRoot = path.join(tempRoot, "vault");
@@ -799,7 +799,7 @@ describe("built CLI", () => {
   test("verify-obsidian rejects file vault targets with readable errors", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-obsidian-file-vault-"));
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-obsidian-file-vault-"));
     tempRoots.push(tempRoot);
     const vaultPath = path.join(tempRoot, "vault.md");
     await fs.writeFile(vaultPath, "# Not a vault\n", "utf8");
@@ -826,7 +826,7 @@ describe("built CLI", () => {
 
   test("mcp-context rejects file project roots without printing stack traces", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-mcp-file-root-"));
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-mcp-file-root-"));
     tempRoots.push(tempRoot);
     const projectPath = path.join(tempRoot, "project.md");
     await fs.writeFile(projectPath, "# Not a project\n", "utf8");
@@ -847,7 +847,7 @@ describe("built CLI", () => {
   test("export-obsidian dry-run reports operations without writing files", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const parentRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-obsidian-dry-run-"));
+    const parentRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-obsidian-dry-run-"));
     tempRoots.push(parentRoot);
     const outRoot = path.join(parentRoot, "vault");
 
@@ -874,7 +874,7 @@ describe("built CLI", () => {
   test("export-obsidian can include optional Obsidian UI suggestions", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-obsidian-ui-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-obsidian-ui-"));
     tempRoots.push(outRoot);
 
     await buildCli(cliRoot);
@@ -893,13 +893,13 @@ describe("built CLI", () => {
     );
 
     await expect(fs.pathExists(path.join(outRoot, ".obsidian", "bookmarks.json"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(outRoot, ".obsidian", "ai-video-workflow-suggested", "workspace.json"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(outRoot, ".obsidian", "cranefilm-suggested", "workspace.json"))).resolves.toBe(true);
   });
 
   test("export-obsidian dry-run with UI suggestions reports existing config without writing files", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-obsidian-ui-existing-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-obsidian-ui-existing-"));
     tempRoots.push(outRoot);
     const bookmarksPath = path.join(outRoot, ".obsidian", "bookmarks.json");
     await fs.ensureDir(path.dirname(bookmarksPath));
@@ -922,7 +922,7 @@ describe("built CLI", () => {
     );
 
     expect(stdout).toContain("skipped-user-config-existing");
-    await expect(fs.pathExists(path.join(outRoot, ".obsidian", "ai-video-workflow-suggested", "bookmarks.json"))).resolves.toBe(false);
+    await expect(fs.pathExists(path.join(outRoot, ".obsidian", "cranefilm-suggested", "bookmarks.json"))).resolves.toBe(false);
     await expect(fs.readFile(bookmarksPath, "utf8")).resolves.toContain("User Bookmark");
   });
 
@@ -952,7 +952,7 @@ describe("built CLI", () => {
 
   test("impact prints direct matches from the bundled ESM entry", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-impact-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-impact-"));
     tempRoots.push(projectRoot);
     await fs.ensureDir(path.join(projectRoot, "01_概念策划"));
     await fs.writeFile(path.join(projectRoot, "01_概念策划", "故事内核.md"), "# 故事内核\n\n测试关键词。\n", "utf8");
@@ -984,7 +984,7 @@ describe("built CLI", () => {
 
   test("I-08 回归：sync 跳过用户自定义宿主文件时输出清晰保留提示", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cli-sync-custom-host-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cli-sync-custom-host-"));
     tempRoots.push(projectRoot);
     await seedWorkflowProject(projectRoot, "codex");
     await fs.writeFile(path.join(projectRoot, "GEMINI.md"), "# 我的自定义 Gemini 规则\n", "utf8");
@@ -1001,15 +1001,15 @@ describe("built CLI", () => {
     await expect(fs.readFile(path.join(projectRoot, "GEMINI.md"), "utf8")).resolves.toBe("# 我的自定义 Gemini 规则\n");
   }, CLI_TEST_TIMEOUT_MS);
 
-  test("P2-6 回归：bin/ai-video-workflow.mjs --help 正常退出 0（兼容 --preserve-symlinks-main），缺失 dist 时退出码为 1", async () => {
+  test("P2-6 回归：bin/cranefilm.mjs --help 正常退出 0（兼容 --preserve-symlinks-main），缺失 dist 时退出码为 1", async () => {
     const cliRoot = path.resolve(__dirname, "..");
-    const realBinPath = path.join(cliRoot, "bin", "ai-video-workflow.mjs");
+    const realBinPath = path.join(cliRoot, "bin", "cranefilm.mjs");
     const distEntryPath = path.join(cliRoot, "dist", "index.js");
 
     // 1. 缺失 dist/index.js 时必须以退出码 1 报错退出
-    const missingDistRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-bin-missing-dist-"));
+    const missingDistRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-bin-missing-dist-"));
     tempRoots.push(missingDistRoot);
-    const isolatedBin = path.join(missingDistRoot, "bin", "ai-video-workflow.mjs");
+    const isolatedBin = path.join(missingDistRoot, "bin", "cranefilm.mjs");
     await fs.ensureDir(path.dirname(isolatedBin));
     await fs.copyFile(realBinPath, isolatedBin);
 
@@ -1026,7 +1026,7 @@ describe("built CLI", () => {
     expect(missingExitCode).toBe(1);
     expect(missingStderr).toContain("missing apps/cli/dist/index.js");
 
-    // 2. dist/index.js 存在时，bin/ai-video-workflow.mjs --help 正常退出 0
+    // 2. dist/index.js 存在时，bin/cranefilm.mjs --help 正常退出 0
     let targetBinToTest = realBinPath;
     if (!(await fs.pathExists(distEntryPath))) {
       await buildCli(cliRoot);
@@ -1034,19 +1034,19 @@ describe("built CLI", () => {
       tempRoots.push(smokePkgRoot);
       await fs.ensureDir(path.join(smokePkgRoot, "bin"));
       await fs.ensureDir(path.join(smokePkgRoot, "dist"));
-      await fs.copyFile(realBinPath, path.join(smokePkgRoot, "bin", "ai-video-workflow.mjs"));
+      await fs.copyFile(realBinPath, path.join(smokePkgRoot, "bin", "cranefilm.mjs"));
       await fs.copy(path.join(cliRoot, "dist-cli-test"), path.join(smokePkgRoot, "dist"));
-      targetBinToTest = path.join(smokePkgRoot, "bin", "ai-video-workflow.mjs");
+      targetBinToTest = path.join(smokePkgRoot, "bin", "cranefilm.mjs");
     }
 
     const helpRes = await run(process.execPath, [targetBinToTest, "--help"], cliRoot);
-    expect(helpRes.stdout).toContain("ai-video-workflow");
+    expect(helpRes.stdout).toContain("cranefilm");
     expect(helpRes.stdout).toContain("verify");
 
     // 3. 当环境支持文件软链时，额外验证 --preserve-symlinks-main 经 realpathSync 正常解析
-    const symlinkDir = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-bin-symlink-"));
+    const symlinkDir = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-bin-symlink-"));
     tempRoots.push(symlinkDir);
-    const symlinkBin = path.join(symlinkDir, "ai-video-workflow-link.mjs");
+    const symlinkBin = path.join(symlinkDir, "cranefilm-link.mjs");
     let symlinkCreated = false;
     try {
       await fs.symlink(targetBinToTest, symlinkBin, "file");
@@ -1059,7 +1059,7 @@ describe("built CLI", () => {
     }
     if (symlinkCreated) {
       const symlinkHelp = await run(process.execPath, ["--preserve-symlinks-main", symlinkBin, "--help"], symlinkDir);
-      expect(symlinkHelp.stdout).toContain("ai-video-workflow");
+      expect(symlinkHelp.stdout).toContain("cranefilm");
     }
   }, CLI_TEST_TIMEOUT_MS);
 });

@@ -1,6 +1,6 @@
-# AVW Desktop — Director Companion Workbench
+# CraneFilm — Director Companion Workbench
 
-**AVW Desktop** (`apps/desktop/`) is the Electron + React visual workbench built specifically for human directors working on an `ai-video-workflow` film project. It reads and writes the exact same local project folder (`project.config.yaml`, `01_概念策划/` through `07_发布物料/`, `素材记录/`, and `.avw/`) as the CLI and external AI clients — so you never have to choose between visual editing and AI collaboration.
+**CraneFilm** (`apps/desktop/`) is the Electron + React visual workbench built specifically for human directors working on an `cranefilm` film project. It reads and writes the exact same local project folder (`project.config.yaml`, `01_概念策划/` through `07_发布物料/`, `素材记录/`, and `.cranefilm/`) as the CLI and external AI clients — so you never have to choose between visual editing and AI collaboration.
 
 ## Download, Verify, and Launch
 
@@ -8,12 +8,12 @@
 
 Pre-built Windows x64 draft release artifacts are produced by the repository workflow `.github/workflows/build-ffmpeg-lgpl.yml` (default tag `v0.1.0`):
 
-- **Per-user zero-elevation NSIS installer**: `AVW-Desktop-0.1.0-x64-Setup.exe` installs into your local user directory (`%LOCALAPPDATA%`) without requiring administrator privileges.
-- **Bundled LGPL runtime**: ships with a pure LGPL build of **FFmpeg 7.1.1**, **OpenH264**, and **Noto Sans CJK** fonts for offline MP4 rendering with Chinese/English subtitles (see [THIRD-PARTY-NOTICES.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/THIRD-PARTY-NOTICES.md)).
+- **Per-user zero-elevation NSIS installer**: `CraneFilm-0.1.0-x64-Setup.exe` installs into your local user directory (`%LOCALAPPDATA%`) without requiring administrator privileges.
+- **Bundled LGPL runtime**: ships with a pure LGPL build of **FFmpeg 7.1.1**, **OpenH264**, and **Noto Sans CJK** fonts for offline MP4 rendering with Chinese/English subtitles (see [THIRD-PARTY-NOTICES.md](https://github.com/Fu-Jumping/cranefilm/blob/master/THIRD-PARTY-NOTICES.md)).
 - **Integrity verification**: before running the installer, compare its SHA-256 hash against the accompanying `SHA256SUMS.txt` using PowerShell:
 
 ```powershell
-Get-FileHash .\AVW-Desktop-0.1.0-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\CraneFilm-0.1.0-x64-Setup.exe -Algorithm SHA256
 ```
 
 - **Windows SmartScreen notice**: unsigned open-source community builds may trigger a Windows Defender SmartScreen warning on first launch. Verify `SHA256SUMS.txt` first, then select **More info → Run anyway** only if the hash matches the release asset.
@@ -38,7 +38,7 @@ pnpm desktop:dist
 
 ## Four-Zone Darkroom Workbench
 
-AVW Desktop uses a **Darkroom Cyan-Blue dual theme** (dark-first for evaluating imagery and footage, with one-click light theme switching in the sidebar footer) arranged into four fixed zones:
+CraneFilm uses a **Darkroom Cyan-Blue dual theme** (dark-first for evaluating imagery and footage, with one-click light theme switching in the sidebar footer) arranged into four fixed zones:
 
 1. **Top Titlebar (38px)**: Home button, reveal project folder in OS file manager, project switcher dropdown, quick **Project Config** trigger, current breadcrumb, unsaved-changes indicator dot, active generation status pill, and recent projects menu.
 2. **Left Icon Rail (50px)**: Workflow shortcut, **Overview** (`#/overview`), **Centralized Review** (`#/review`, with pending batch badge), **Darkroom Media Picking** (`#/generation`, with live task status dot), **Reference Library** (`#/library`), **Project Config** (`#/project-config`), plus theme toggle and **App Settings** (`#/app-settings`).
@@ -59,7 +59,7 @@ AVW Desktop uses a **Darkroom Cyan-Blue dual theme** (dark-first for evaluating 
 - **Concept & Script (`#/planning`)**: edit `00_决策记录.md`, `01_自由抽卡沙盒.md`, `故事内核.md`, and `剧本.md` with structured outlines and unsaved-edit protection.
 - **World Settings (`#/settings`)**: manage single-entity folders (`02_世界设定/<角色|场景|道具|风格>/<name>/00_<name>.md`), 6 stable ID classes (`chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-`), character states, scene angles, and reference image assignments.
 - **Storyboard Tree (`#/storyboard`)**: browse and edit the 4-level tree (`Scene / Shot Group / Shot / Storyboard Segment`), manage `#### 关键帧 NN` blocks, and preserve bidirectional entity reference tags (`[@DisplayName](ref:entity-id)`).
-- **Keyframes (`#/images`) & Videos (`#/videos`)**: inspect assembled prompts, apply per-shot manual overrides or locks (stored safely in `.avw/shot-overrides.json`), and toggle per-shot keyframes under **Agile Direct-to-Video** (`workflow.profile: agile`, `workflow.keyframe_mode: all | on_demand | skip`) without ever deleting existing prompts or media.
+- **Keyframes (`#/images`) & Videos (`#/videos`)**: inspect assembled prompts, apply per-shot manual overrides or locks (stored safely in `.cranefilm/shot-overrides.json`), and toggle per-shot keyframes under **Agile Direct-to-Video** (`workflow.profile: agile`, `workflow.keyframe_mode: all | on_demand | skip`) without ever deleting existing prompts or media.
 - **Production & Delivery (`#/production`)**: rough-cut timeline sequencing, A/B dual-video preview, subtitle cues, and local export.
 - **Publish Materials (`#/publish`)**: edit multi-platform titles, descriptions, hashtags, and cover copy across `07_发布物料/`.
 
@@ -74,7 +74,7 @@ The Darkroom page brings every candidate image and video into one distraction-fr
 
 ## Reference Library (`#/library`)
 
-The project-scoped Reference Library keeps all inspiration and source assets portable inside the project folder (synced with CLI via `.avw/references.json`):
+The project-scoped Reference Library keeps all inspiration and source assets portable inside the project folder (synced with CLI via `.cranefilm/references.json`):
 
 - **Images & Videos with Deduplication**: drag-and-drop, clipboard paste, or file picker import automatically copies files into `assets/library/references/`, deduplicating exact matches by **SHA-256** and flagging visually similar images via **dHash**.
 - **Dedicated Reference Documents Intake**: import `.md`, `.txt`, `.pdf`, `.docx`, `.xlsx`, `.pptx`, `.csv`, and similar reference materials in one click — projects with Step 0 enabled archive them into `00_前期研究/_资料库/SRC-xxxx/` (updating `01_资料索引.md`), while script-mode projects archive into `assets/library/docs/DOC-xxxx/`.
@@ -86,11 +86,11 @@ The project-scoped Reference Library keeps all inspiration and source assets por
 When external AI clients edit Markdown files and call `review push` (or MCP `review_push`), every batch lands in `#/review` so you inspect changes like a film director:
 
 - **Three-Column Review Stage**: left queue rail (Pending / Resolved tabs + category filter chips for Script, Settings, Storyboard, Prompts, Publish), center semantic field-diff stage, and right quick-peek context pane.
-- **Field-Level Red/Green Diff**: compares each changed formal file against `.avw/review-baseline/` at field granularity instead of noisy raw line diffs, highlighting verify/lint/freshness check counts.
+- **Field-Level Red/Green Diff**: compares each changed formal file against `.cranefilm/review-baseline/` at field granularity instead of noisy raw line diffs, highlighting verify/lint/freshness check counts.
 - **Dual Preview Mode**: toggle between **Current Draft** (what is on disk now) and **Baseline Original** (before the AI edit) in the peek pane.
-- **Per-Field Partial Keep & Revert**: accept the good fields and revert unwanted fields inside a single file — Desktop writes the merged result cleanly and advances `.avw/review-baseline/` so subsequent reviews stay accurate.
-- **Structured Revision Tickets (`ANN-xxx`)**: click **Request Revision** on any file or field to emit a structured ticket saved to `.avw/review-annotations.json` and mirrored to `文档/智能体工作区/待返修批注.md`. External AI clients read tickets via `list_open_annotations` / `review annotations` and auto-resolve them on the next `review push --resolves ANN-xxx`.
-- **Manual Prompt Lock Protection (`.avw/shot-overrides.json`)**: if you manually edited and locked a shot's keyframe or video prompt in Desktop, `content assemble` preserves your locked wording even when an external AI edits upstream files in `03_分镜与镜头/`, and `#/review` surfaces an explicit lock-conflict notice so you decide whether to keep your lock or adopt the new draft.
+- **Per-Field Partial Keep & Revert**: accept the good fields and revert unwanted fields inside a single file — Desktop writes the merged result cleanly and advances `.cranefilm/review-baseline/` so subsequent reviews stay accurate.
+- **Structured Revision Tickets (`ANN-xxx`)**: click **Request Revision** on any file or field to emit a structured ticket saved to `.cranefilm/review-annotations.json` and mirrored to `文档/智能体工作区/待返修批注.md`. External AI clients read tickets via `list_open_annotations` / `review annotations` and auto-resolve them on the next `review push --resolves ANN-xxx`.
+- **Manual Prompt Lock Protection (`.cranefilm/shot-overrides.json`)**: if you manually edited and locked a shot's keyframe or video prompt in Desktop, `content assemble` preserves your locked wording even when an external AI edits upstream files in `03_分镜与镜头/`, and `#/review` surfaces an explicit lock-conflict notice so you decide whether to keep your lock or adopt the new draft.
 
 ## Rough-Cut Timeline and Local Delivery (`#/production`)
 

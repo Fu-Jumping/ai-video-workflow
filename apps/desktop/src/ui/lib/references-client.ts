@@ -8,7 +8,7 @@ import {
   LIBTV_VIDEO_MODELS,
   getDefaultVideoMode,
   getVideoRefLimits,
-} from "ai-video-workflow/lib/libtv/model-catalog";
+} from "cranefilm/lib/libtv/model-catalog";
 import type { AppSettingsView } from "./types.js";
 import type { TaskView } from "../../service/tasks/types.js";
 import type {

@@ -102,7 +102,7 @@ export async function legacyExampleRoot(): Promise<string> {
   if (legacyExampleCache) {
     return legacyExampleCache;
   }
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-legacy-example-"));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-legacy-example-"));
   sharedRoots.push(root);
   await fs.copy(officialExampleRoot(), root);
   // 必须在删「03_分镜与镜头/」之前派生：镜头组描述只存在于内容树总览里。

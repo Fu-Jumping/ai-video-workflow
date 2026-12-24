@@ -90,7 +90,7 @@ const NL = String.fromCharCode(10);
 
 /** 内容树项目夹具：声明 content.format_version=1，正文在 03_分镜与镜头/ 下，04／05 为只读发片提示词总单。 */
 async function createContentTreeObsidianProject(): Promise<string> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-content-"));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-content-"));
   tempRoots.push(root);
   await createProject({
     targetRoot: root,
@@ -287,7 +287,7 @@ async function writeHumanNumberedContentTreeMedia(projectRoot: string): Promise<
 describe("Obsidian export of a content-tree project", () => {
   test("projects the four content-tree layers and keeps every link resolvable", async () => {
     const projectRoot = await createContentTreeObsidianProject();
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-content-vault-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-content-vault-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -326,7 +326,7 @@ describe("Obsidian export of a content-tree project", () => {
 
   test("force 重导出区分 created／updated／unchanged", async () => {
     const projectRoot = await createContentTreeObsidianProject();
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-force-diff-vault-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-force-diff-vault-"));
     tempRoots.push(outRoot);
 
     const first = await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -359,7 +359,7 @@ describe("Obsidian export of a content-tree project", () => {
     await writeContentTreeMedia(projectRoot);
     // 素材记录是执行文件「素材状态」行的输入，写完记录要重新整理再导出。
     await assembleContentTree(projectRoot, { force: true });
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-content-media-vault-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-content-media-vault-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -407,7 +407,7 @@ describe("Obsidian export of a content-tree project", () => {
     await writeHumanNumberedContentTreeMedia(projectRoot);
     // 素材记录是执行文件「素材状态」行的输入，写完记录要重新整理再导出。
     await assembleContentTree(projectRoot, { force: true });
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-content-human-media-vault-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-content-human-media-vault-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -434,7 +434,7 @@ describe("Obsidian export of a content-tree project", () => {
 
   test("content-tree shots without media records say not ready", async () => {
     const projectRoot = await createContentTreeObsidianProject();
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-content-no-media-vault-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-content-no-media-vault-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -454,7 +454,7 @@ describe("Obsidian export of a content-tree project", () => {
   });
 
   test("legacy projects still project only 03／04／05 and no content tree pages", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-legacy-vault-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-legacy-vault-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -480,11 +480,11 @@ describe("Obsidian export paths", () => {
 
 describe("Obsidian projection manifests", () => {
   test("hashes content and round-trips manifest JSON", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-manifest-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-manifest-"));
     tempRoots.push(outRoot);
     const manifest: ObsidianProjectionManifest = {
       schemaVersion: 1,
-      generator: "ai-video-workflow",
+      generator: "cranefilm",
       generatedAt: "2026-07-09T00:00:00.000Z",
       projectName: "demo",
       projectRoot: "demo",
@@ -523,7 +523,7 @@ describe("scanProjectForObsidian", () => {
 
 describe("exportObsidianVault", () => {
   test("exports stage review hubs in shot order", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-stage-review-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-stage-review-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -543,7 +543,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("rejects missing, file, and incomplete projects before writing a vault", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-bad-projects-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-bad-projects-"));
     tempRoots.push(root);
     const missingProject = path.join(root, "missing");
     const fileProject = path.join(root, "project.md");
@@ -560,8 +560,8 @@ describe("exportObsidianVault", () => {
   });
 
   test("rejects empty Step projects before writing a vault", async () => {
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-empty-source-"));
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-empty-vault-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-empty-source-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-empty-vault-"));
     tempRoots.push(projectRoot, outRoot);
     await fs.copy(await legacyExampleRoot(), projectRoot);
     for (const stepDir of ["01_概念策划", "02_世界设定", "03_分镜脚本", "04_图片提示词", "05_视频提示词", "06_执行计划"]) {
@@ -572,7 +572,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("rejects output paths that are files or ordinary project-internal directories", async () => {
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-output-safety-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-output-safety-"));
     tempRoots.push(projectRoot);
     await fs.copy(await legacyExampleRoot(), projectRoot);
     const fileOut = path.join(path.dirname(projectRoot), "vault.md");
@@ -594,8 +594,8 @@ describe("exportObsidianVault", () => {
   });
 
   test("force dry-run reports nested Git risk and force rejects non-manifest directories", async () => {
-    const gitVault = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-force-git-dry-"));
-    const plainVault = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-force-plain-"));
+    const gitVault = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-force-git-dry-"));
+    const plainVault = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-force-plain-"));
     tempRoots.push(gitVault, plainVault);
     await fs.ensureDir(path.join(gitVault, ".git"));
     await fs.writeFile(path.join(gitVault, ".git", "config"), "[core]\n", "utf8");
@@ -612,11 +612,11 @@ describe("exportObsidianVault", () => {
   });
 
   test("refuses to export into a vault owned by another project", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-ownership-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-ownership-"));
     tempRoots.push(outRoot);
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: false, includePluginRecipes: true });
 
-    const otherProject = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-other-project-"));
+    const otherProject = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-other-project-"));
     tempRoots.push(otherProject);
     await fs.copy(await legacyExampleRoot(), otherProject);
 
@@ -629,12 +629,12 @@ describe("exportObsidianVault", () => {
   });
 
   test("refuses to export while another export lock is active and removes its own lock afterwards", async () => {
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-lock-project-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-lock-project-"));
     tempRoots.push(projectRoot);
     await fs.copy(await legacyExampleRoot(), projectRoot);
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-lock-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-lock-"));
     tempRoots.push(outRoot);
-    const lockPath = `${outRoot}.ai-video-workflow-export.lock`;
+    const lockPath = `${outRoot}.cranefilm-export.lock`;
     await fs.writeFile(lockPath, JSON.stringify({ projectName: "some-other-project", pid: 999999, startedAt: "2026-08-18T00:00:00Z" }), "utf8");
     tempRoots.push(lockPath);
 
@@ -648,7 +648,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("writes a privacy-safe schema v2 manifest for in-project view exports", async () => {
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-in-project-manifest-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-in-project-manifest-"));
     tempRoots.push(projectRoot);
     await fs.copy(await legacyExampleRoot(), projectRoot);
     const outRoot = path.join(projectRoot, "_views", "obsidian");
@@ -678,7 +678,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("writes a privacy-safe schema v2 manifest for external vault exports", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-external-manifest-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-external-manifest-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -697,7 +697,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("exports generated workflow notes with provenance frontmatter", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -738,7 +738,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("exports Obsidian dashboards with numbered sections and embedded Bases", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-dashboard-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-dashboard-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -806,7 +806,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("exports a generated README with an open-vault path", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-readme-path-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-readme-path-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -820,7 +820,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("exports project-level agent handoff guidance", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-agent-handoff-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-agent-handoff-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -836,10 +836,10 @@ describe("exportObsidianVault", () => {
     expect(handoff).toContain("### 4.1 单镜头检查");
     expect(handoff).toContain("只编辑步骤源文件，不要编辑生成的 Obsidian 观看层文件");
     expect(handoff).not.toContain("02_世界设定/<类别>/<对象名>/");
-    expect(handoff).toContain("ai-video-workflow content assemble --project <project-path>");
-    expect(handoff).toContain("ai-video-workflow verify --project <project-path> --ide codex");
-    expect(handoff).toContain("ai-video-workflow review push --project <project-path>");
-    expect(handoff).toContain(".avw/shot-overrides.json");
+    expect(handoff).toContain("cranefilm content assemble --project <project-path>");
+    expect(handoff).toContain("cranefilm verify --project <project-path> --ide codex");
+    expect(handoff).toContain("cranefilm review push --project <project-path>");
+    expect(handoff).toContain(".cranefilm/shot-overrides.json");
     expect(handoff).toContain("文档/智能体工作区/待返修批注.md");
     expect(handoff).not.toContain("pnpm build");
     expect(handoff).not.toContain("node apps/cli/dist/index.js");
@@ -854,7 +854,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("renders verify command using project config ide in agent handoff page", async () => {
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-ide-handoff-"));
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-ide-handoff-"));
     tempRoots.push(tempRoot);
     const projectRoot = path.join(tempRoot, "cursor-example");
     const outRoot = path.join(tempRoot, "cursor-vault");
@@ -869,12 +869,12 @@ describe("exportObsidianVault", () => {
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
 
     const handoff = await fs.readFile(path.join(outRoot, "03_审阅工具", "01_智能体交接.md"), "utf8");
-    expect(handoff).toContain("ai-video-workflow verify --project <project-path> --ide cursor");
+    expect(handoff).toContain("cranefilm verify --project <project-path> --ide cursor");
     expect(handoff).not.toContain("--ide codex");
   });
 
   test("exports immersive single-shot review pages", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-shot-review-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-shot-review-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -925,7 +925,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("exports Obsidian Bases for workflow files and shots", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-bases-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-bases-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -1030,7 +1030,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("exports valid JSON Canvas maps", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-canvas-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-canvas-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -1107,7 +1107,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("preserves user-authored notes during incremental export", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-incremental-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-incremental-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -1120,7 +1120,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("migrates legacy user notes and removes unchanged legacy generated files", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-legacy-migration-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-legacy-migration-"));
     tempRoots.push(outRoot);
     const legacyGeneratedPath = "流程/步骤一 - 概念策划/故事内核.md";
     const legacyGeneratedContent = "# 旧版生成内容\n";
@@ -1135,7 +1135,7 @@ describe("exportObsidianVault", () => {
       path.join(outRoot, projectionManifestPath),
       renderProjectionManifest({
         schemaVersion: 2,
-        generator: "ai-video-workflow",
+        generator: "cranefilm",
         generatedAt: "2026-08-15T00:00:00.000Z",
         projectName: "demo",
         projectRoot: ".",
@@ -1160,7 +1160,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("retains a user-modified legacy generated file during layout migration", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-legacy-modified-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-legacy-modified-"));
     tempRoots.push(outRoot);
     const legacyGeneratedPath = "流程/步骤一 - 概念策划/故事内核.md";
     const legacyGeneratedFullPath = path.join(outRoot, ...legacyGeneratedPath.split("/"));
@@ -1173,7 +1173,7 @@ describe("exportObsidianVault", () => {
       path.join(outRoot, projectionManifestPath),
       renderProjectionManifest({
         schemaVersion: 2,
-        generator: "ai-video-workflow",
+        generator: "cranefilm",
         generatedAt: "2026-08-15T00:00:00.000Z",
         projectName: "demo",
         projectRoot: ".",
@@ -1196,7 +1196,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("preserves both note files when force migration finds a legacy target conflict", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-legacy-note-conflict-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-legacy-note-conflict-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -1220,7 +1220,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("skips user-modified generated files by default", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-conflict-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-conflict-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -1240,8 +1240,8 @@ describe("exportObsidianVault", () => {
   });
 
   test("updates generated files when source files change and generated files are untouched", async () => {
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-project-"));
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-update-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-project-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-update-"));
     tempRoots.push(projectRoot, outRoot);
     await fs.copy(await legacyExampleRoot(), projectRoot);
 
@@ -1262,7 +1262,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("force export rebuilds the vault projection", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-force-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-force-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -1277,7 +1277,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("force export refuses to remove an output directory containing .git", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-force-git-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-force-git-"));
     tempRoots.push(outRoot);
     await fs.ensureDir(path.join(outRoot, ".git"));
     await fs.writeFile(path.join(outRoot, ".git", "config"), "[core]\n", "utf8");
@@ -1289,7 +1289,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("dry-run reports operations without writing files", async () => {
-    const parentRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-dry-run-"));
+    const parentRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-dry-run-"));
     tempRoots.push(parentRoot);
     const outRoot = path.join(parentRoot, "vault");
 
@@ -1300,7 +1300,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("does not write Obsidian UI config by default", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-ui-default-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-ui-default-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true });
@@ -1309,7 +1309,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("writes opt-in Obsidian UI suggestion config", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-ui-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-ui-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot, force: true, includePluginRecipes: true, includeObsidianUi: true });
@@ -1318,7 +1318,7 @@ describe("exportObsidianVault", () => {
     await expect(fs.pathExists(path.join(outRoot, ".obsidian", "workspace.json"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(outRoot, ".obsidian", "core-plugins.json"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(outRoot, ".obsidian", "appearance.json"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(outRoot, ".obsidian", "ai-video-workflow-suggested", "bookmarks.json"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(outRoot, ".obsidian", "cranefilm-suggested", "bookmarks.json"))).resolves.toBe(true);
 
     const bookmarks = await fs.readJson(path.join(outRoot, ".obsidian", "bookmarks.json"));
     expect(JSON.stringify(bookmarks)).toContain("00_开始审阅/00_项目首页.md");
@@ -1331,7 +1331,7 @@ describe("exportObsidianVault", () => {
     expect(JSON.stringify(bookmarks)).toContain("04_个人笔记/说明.md");
     expect(JSON.stringify(bookmarks)).not.toContain("笔记/README.md");
 
-    const suggestedBookmarks = await fs.readJson(path.join(outRoot, ".obsidian", "ai-video-workflow-suggested", "bookmarks.json"));
+    const suggestedBookmarks = await fs.readJson(path.join(outRoot, ".obsidian", "cranefilm-suggested", "bookmarks.json"));
     expect(JSON.stringify(suggestedBookmarks)).toContain("00_开始审阅/00_项目首页.md");
     expect(JSON.stringify(suggestedBookmarks)).toContain("03_审阅工具/01_智能体交接.md");
     expect(JSON.stringify(suggestedBookmarks)).toContain("01_阶段审核/00_阶段总览.md");
@@ -1353,7 +1353,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("does not overwrite existing Obsidian UI config", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-ui-existing-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-ui-existing-"));
     tempRoots.push(outRoot);
     const bookmarksPath = path.join(outRoot, ".obsidian", "bookmarks.json");
     await fs.ensureDir(path.dirname(bookmarksPath));
@@ -1368,7 +1368,7 @@ describe("exportObsidianVault", () => {
     });
 
     await expect(fs.readFile(bookmarksPath, "utf8")).resolves.toContain("User Bookmark");
-    await expect(fs.pathExists(path.join(outRoot, ".obsidian", "ai-video-workflow-suggested", "bookmarks.json"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(outRoot, ".obsidian", "cranefilm-suggested", "bookmarks.json"))).resolves.toBe(true);
     expect(result.operations).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -1380,7 +1380,7 @@ describe("exportObsidianVault", () => {
   });
 
   test("dry-run with Obsidian UI suggestions writes nothing", async () => {
-    const parentRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-ui-dry-run-"));
+    const parentRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-ui-dry-run-"));
     tempRoots.push(parentRoot);
     const outRoot = path.join(parentRoot, "vault");
 
@@ -1401,7 +1401,7 @@ describe("exportObsidianVault", () => {
 describe("Obsidian 单镜头页镜头组链接标签（I4）", () => {
   test("内容树项目单镜头页的镜头组标签显示「镜头组-001」，不显示成分镜名", async () => {
     const projectRoot = await createContentTreeObsidianProject();
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-group-label-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-group-label-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -1753,7 +1753,7 @@ describe("Obsidian 带标题路径、插镜排序、单文件关键帧与 D63 �
   });
 
   test("verify-obsidian ignores links inside double-backtick inline code spans", async () => {
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-double-backtick-verify-"));
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-double-backtick-verify-"));
     tempRoots.push(tempRoot);
     const projectRoot = path.join(tempRoot, "demo-project");
     await fs.copy(await legacyExampleRoot(), projectRoot);

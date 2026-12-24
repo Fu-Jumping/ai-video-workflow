@@ -5,7 +5,7 @@ description: Guide external AI assistants to execute pre-PR and pre-release publ
 
 # contrib-public-release-audit
 
-Audit **`ai-video-workflow`** before pull request submission or public release to guarantee zero privacy leakage, zero broken public links, valid asset ownership, and strict LGPL/third-party licensing compliance.
+Audit **`cranefilm`** before pull request submission or public release to guarantee zero privacy leakage, zero broken public links, valid asset ownership, and strict LGPL/third-party licensing compliance.
 
 ## Audit Coverage (`PUB-01` – `PUB-07`)
 
@@ -14,7 +14,7 @@ Audit **`ai-video-workflow`** before pull request submission or public release t
 | Code | What It Blocks | How to Remediate |
 | --- | --- | --- |
 | **`PUB-01`** | Machine-local OS drive paths, personal Unix home paths, or literal local application data paths | Replace with `<project-path>`, `~`, or `%APPDATA%` (synthetic placeholder usernames only inside unit tests). |
-| **`PUB-02`** | Tracked `.avw/` or `.libtv/` state folders and private internal workspace/project references | Remove private state files from Git tracking and remove internal-only references from public text. |
+| **`PUB-02`** | Tracked `.cranefilm/` or `.libtv/` state folders and private internal workspace/project references | Remove private state files from Git tracking and remove internal-only references from public text. |
 | **`PUB-03`** | API keys, GitHub tokens, private key headers, or non-placeholder credential URLs | Revoke/rotate any leaked secret immediately and replace examples with `example.com` / `127.0.0.1` placeholders. |
 | **`PUB-04`** | Precompiled executables/libraries (`.exe`, `.dll`, `.dylib`, `.so`, `.dmg`, `.msi`) and internal scratch docs | Keep binaries out of Git; Desktop LGPL FFmpeg DLLs are built cleanly in CI at release time. |
 | **`PUB-05`** | Unverified remote script download-and-pipe-to-shell commands | Replace with downloadable, checksum-verified steps or standard package-manager commands. |
@@ -52,7 +52,7 @@ Run the packaging & settings contract suite (clearing `ELECTRON_RUN_AS_NODE` on 
 ```pwsh
 $env:ELECTRON_RUN_AS_NODE = ""
 $env:NODE_OPTIONS = "--no-experimental-webstorage"
-pnpm --filter avw-desktop exec vitest run tests/b4-packaging-and-settings.test.ts
+pnpm --filter cranefilm-desktop exec vitest run tests/b4-packaging-and-settings.test.ts
 ```
 
 Confirm:

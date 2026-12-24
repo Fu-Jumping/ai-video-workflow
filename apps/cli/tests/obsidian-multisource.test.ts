@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 async function buildMultiSourceProject(): Promise<{ projectRoot: string; outRoot: string }> {
-  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-multisource-"));
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-multisource-"));
   tempRoots.push(tempRoot);
   const sourceRoot = path.join(repoRoot, "examples", "官方示例-云上早市");
   const projectRoot = path.join(tempRoot, "multisource-project");

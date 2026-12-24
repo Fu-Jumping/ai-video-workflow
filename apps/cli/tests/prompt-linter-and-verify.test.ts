@@ -80,9 +80,9 @@ async function writeMinimalProjectScaffold(
   await fs.writeFile(path.join(root, "project.config.yaml"), lines.join("\n") + "\n", "utf8");
 
   // Codex IDE runtime
-  await fs.ensureDir(path.join(root, ".codex/ai-video-workflow"));
+  await fs.ensureDir(path.join(root, ".codex/cranefilm"));
   await fs.ensureDir(path.join(root, ".codex/skills/film-workflow"));
-  await fs.writeFile(path.join(root, ".codex/ai-video-workflow/WORKFLOW_OVERVIEW.md"), "# overview\n", "utf8");
+  await fs.writeFile(path.join(root, ".codex/cranefilm/WORKFLOW_OVERVIEW.md"), "# overview\n", "utf8");
   await fs.writeFile(path.join(root, ".codex/skills/film-workflow/SKILL.md"), "# skill\n", "utf8");
   await fs.writeFile(
     path.join(root, ".codex/agent-rules.md"),

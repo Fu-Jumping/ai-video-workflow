@@ -403,7 +403,7 @@ describe("UI-3B 第 2 步三栏工作台完整交互验证", () => {
           name: req.name,
           relPath: "02_世界设定/道具设定.md",
           sha256: "c".repeat(64),
-          snapshotRelPath: ".avw/snapshots/settings/set-create.json",
+          snapshotRelPath: ".cranefilm/snapshots/settings/set-create.json",
         });
       }
       if (method === "POST" && reqPath === "/api/project/settings-entities/variant/add") {
@@ -446,7 +446,7 @@ describe("UI-3B 第 2 步三栏工作台完整交互验证", () => {
           relPath: parent.relPath,
           fileSha256: "1".repeat(64),
           sectionSha256: "d".repeat(64),
-          snapshotRelPath: ".avw/snapshots/settings/set-var-add.json",
+          snapshotRelPath: ".cranefilm/snapshots/settings/set-var-add.json",
         });
       }
       if (method === "POST" && reqPath === "/api/project/settings-entities/variant/delete") {
@@ -459,7 +459,7 @@ describe("UI-3B 第 2 步三栏工作台完整交互验证", () => {
           parentId: CHR_1,
           relPath: "02_世界设定/角色设定.md",
           fileSha256: "1".repeat(64),
-          snapshotRelPath: ".avw/snapshots/settings/set-var-del.json",
+          snapshotRelPath: ".cranefilm/snapshots/settings/set-var-del.json",
         });
       }
       if (method === "POST" && reqPath === "/api/project/settings-entities/save") {
@@ -495,7 +495,7 @@ describe("UI-3B 第 2 步三栏工作台完整交互验证", () => {
           relPath: "02_世界设定/角色设定.md",
           fileSha256: "f".repeat(64),
           sectionSha256: "e".repeat(64),
-          snapshotRelPath: ".avw/snapshots/settings/set-save.json",
+          snapshotRelPath: ".cranefilm/snapshots/settings/set-save.json",
           sectionText: `## 沈安\n- 概述：${req.overview ?? ""}`,
         });
       }
@@ -530,7 +530,7 @@ describe("UI-3B 第 2 步三栏工作台完整交互验证", () => {
         return okBody({
           previewId: "srp-ui3b-1",
           snapshotId: "snap-rename-1",
-          snapshotRelPath: ".avw/snapshots/setting-rename/snap-rename-1.json",
+          snapshotRelPath: ".cranefilm/snapshots/setting-rename/snap-rename-1.json",
           entityId: CHR_1,
           oldName: "沈安",
           newName: "沈墨安",
@@ -663,7 +663,7 @@ describe("UI-3B 第 2 步三栏工作台完整交互验证", () => {
         const latestCrop = {
           id: "crop-latest-1",
           rect: { x: 0, y: 0, width: 256, height: 256 },
-          relativePath: ".avw/cache/crops/cropped-final.png",
+          relativePath: ".cranefilm/cache/crops/cropped-final.png",
           sha256: "d".repeat(64),
           createdAt: "2026-12-09T00:00:00.000Z",
         };
@@ -803,7 +803,7 @@ describe("UI-3B 第 2 步三栏工作台完整交互验证", () => {
           relPath: "02_世界设定/角色设定.md",
           fileSha256: "f".repeat(64),
           sectionSha256: "e".repeat(64),
-          snapshotRelPath: ".avw/snapshots/settings/set-save.json",
+          snapshotRelPath: ".cranefilm/snapshots/settings/set-save.json",
           sectionText: "",
         });
       }
@@ -995,7 +995,7 @@ describe("UI-3B 第 2 步三栏工作台完整交互验证", () => {
         const latestCrop = {
           id: "crop-latest-1",
           rect: { x: 0, y: 0, width: 256, height: 256 },
-          relativePath: ".avw/cache/crops/cropped-final.png",
+          relativePath: ".cranefilm/cache/crops/cropped-final.png",
           sha256: "d".repeat(64),
           createdAt: "2026-12-09T00:00:00.000Z",
         };
@@ -1119,7 +1119,7 @@ describe("UI-3B 第 2 步三栏工作台完整交互验证", () => {
           totalReplacements: 1,
           skippedAutoMatches: 0,
           updatedFiles: ["02_世界设定/角色设定.md"],
-          snapshotRelPath: ".avw/snapshots/rename/r1.json",
+          snapshotRelPath: ".cranefilm/snapshots/rename/r1.json",
         });
       }
       return okBody({});
@@ -1244,7 +1244,7 @@ describe("UI-3B 第 2 步三栏工作台完整交互验证", () => {
           relPath: target?.relPath ?? "02_世界设定/角色设定.md",
           fileSha256: "f".repeat(64),
           sectionSha256: "e".repeat(64),
-          snapshotRelPath: ".avw/snapshots/settings/set-p0-04.json",
+          snapshotRelPath: ".cranefilm/snapshots/settings/set-p0-04.json",
           sectionText: "",
         });
       }

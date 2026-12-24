@@ -1,4 +1,4 @@
-// AVW Desktop V6 Round 2 R2-B 综合自动化回归测试（0 外部网络调用 / 0 付费额度 / 临时目录隔离）。
+// CraneFilm V6 Round 2 R2-B 综合自动化回归测试（0 外部网络调用 / 0 付费额度 / 临时目录隔离）。
 // 覆盖：D1-01, D1-03, D1-04, D1-05, D2-03 + D3-11, D3-01, D3-02, D3-03, D3-04,
 //      D3-06, D3-07, D3-08, D3-09, D3-10, D3-12, D3-13, D3-14。
 import {
@@ -19,20 +19,20 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 import {
   describeMediaFile,
   mediaIdentityKey,
   mediaOutputDirectory,
   writeMediaRecord,
   type MediaIdentity,
-} from "ai-video-workflow/lib/media-records";
+} from "cranefilm/lib/media-records";
 import {
   detectUnpushedChanges,
   initOrReadReviewBaseline,
   pushReviewBatch,
-} from "ai-video-workflow/lib/review-queue";
+} from "cranefilm/lib/review-queue";
 
 import {
   SERVICE_CHILD_READY,
@@ -294,7 +294,7 @@ async function startHttpSession(
   };
 }
 
-describe("AVW Desktop V6 Round 2 R2-B 回归矩阵", () => {
+describe("CraneFilm V6 Round 2 R2-B 回归矩阵", () => {
   it("D1-01 (P0): Step 4/5 持久化结构化字段到 shot-overrides.json，重载不回弹，reset-to-upstream 彻底清空", async () => {
     const projectRoot = await createRichFixture("d1-01");
 
@@ -399,7 +399,7 @@ describe("AVW Desktop V6 Round 2 R2-B 回归矩阵", () => {
       updatedAt: new Date().toISOString(),
     });
 
-    // 手动写入含中文编号的 .avw/sequence.json
+    // 手动写入含中文编号的 .cranefilm/sequence.json
     const seqPath = sequenceFilePath(projectRoot);
     mkdirSync(path.dirname(seqPath), { recursive: true });
     writeFileSync(
@@ -1575,7 +1575,7 @@ setTimeout(() => process.exit(42), 50);
 import { createServer } from "node:http";
 const server = createServer((_req, res) => {
   res.setHeader("content-type", "application/json; charset=utf-8");
-  res.end(JSON.stringify({ ok: true, service: "avw-desktop" }));
+  res.end(JSON.stringify({ ok: true, service: "cranefilm-desktop" }));
 });
 server.listen(0, "127.0.0.1", () => {
   const port = server.address().port;

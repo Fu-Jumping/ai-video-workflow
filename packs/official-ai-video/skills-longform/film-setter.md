@@ -79,7 +79,7 @@ Step 2 技能。负责把策划基线展开成可复用的角色母本、场景�
 - **已知瑕疵走负面约束通道**：参考图如存在模型生成时的轻微结构瑕疵，在 `素材记录/`（`已知瑕疵` / `known_defects`）与设定页「画面中必须避免的内容」登记，由工具自动透传进 Step 5 负面约束。
 - 制作或委托角色参考图时，按 2:1 纯白背景版式：左侧正面 / 侧面 / 背面衣着参考（不含头部），右侧头部正面大特写。
 - Step 2 生成的全部参考图（三视图、场景图、道具图、风格图，含子状态/子角度变体参考图）直接存放在主对象目录 `02_世界设定/<类别>/<主对象名>/` 内，不再包裹 `_媒体/` 子目录，文件名按 `角色-001_阿云_三视图_v001_c01.png` 这类格式；不放进 `outputs/`。Step 5 视频尾帧截帧等衔接帧属于 `05_视频生成/_衔接帧/`（`@名称衔接帧`），绝不混入 `02_世界设定/`。
-- **即梦（`dreamina-canvas`）非桌面生图与参考图入库协同**：当项目 `platforms.image.default: dreamina` 时，参考 `workflow/indexes/platform-dreamina-canvas.md`——先运行 `dreamina-canvas model ls --type image --format json` 核实模型与比例，用中文自然语言编写三视图/场景图/道具图/风格图提示词（不使用 Midjourney 参数）；提交生成前必须先走只读报价（`node quote` 或 `--run` 退出码 `10`），向用户展示预计积分与上限并获明确同意后再执行；终态后通过 `resource download` 下载到本地临时路径，再用 `ai-video-workflow media ingest --project <项目路径> --target @角色名三视图 --file <文件>`（或 `@场景名场景图` / `@道具名道具图` / `@风格名风格图` / `--target reference`，支持 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 来源留痕；批量导入支持 `media import-batch --category style --skip-duplicates`）收编入库，不代写审核状态与选用；经用户选用后，在即梦画布经 `resource upload` + 挂为图片节点，并配合纯本地零额度命令 `ai-video-workflow dreamina status|bind|lookup-upload|record-upload` 登记至共享 `.avw/dreamina-bindings.json`，供 Step 4/5 以 `--ref node:<id>` 与 `{{node:<id>}}` 复用。
+- **即梦（`dreamina-canvas`）非桌面生图与参考图入库协同**：当项目 `platforms.image.default: dreamina` 时，参考 `workflow/indexes/platform-dreamina-canvas.md`——先运行 `dreamina-canvas model ls --type image --format json` 核实模型与比例，用中文自然语言编写三视图/场景图/道具图/风格图提示词（不使用 Midjourney 参数）；提交生成前必须先走只读报价（`node quote` 或 `--run` 退出码 `10`），向用户展示预计积分与上限并获明确同意后再执行；终态后通过 `resource download` 下载到本地临时路径，再用 `cranefilm media ingest --project <项目路径> --target @角色名三视图 --file <文件>`（或 `@场景名场景图` / `@道具名道具图` / `@风格名风格图` / `--target reference`，支持 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 来源留痕；批量导入支持 `media import-batch --category style --skip-duplicates`）收编入库，不代写审核状态与选用；经用户选用后，在即梦画布经 `resource upload` + 挂为图片节点，并配合纯本地零额度命令 `cranefilm dreamina status|bind|lookup-upload|record-upload` 登记至共享 `.cranefilm/dreamina-bindings.json`，供 Step 4/5 以 `--ref node:<id>` 与 `{{node:<id>}}` 复用。
 - 参考图默认只用于识别角色与服装，不默认约束构图；需要复刻机位或构图时，必须在镜头与提示词里另行显式说明。
 - 旧三视图保留，不自动重画，不为检查版式消耗生成额度。
 - 对现代高几何精度对象优先考虑实拍标准图；对历史线或风格化对象，可按需扩展 AI 锚点。
@@ -97,8 +97,8 @@ Step 2 技能。负责把策划基线展开成可复用的角色母本、场景�
 
 ### 锁定边界与收尾交付
 
-- 严禁手改自动生成的只读总表 `02_世界设定/00_设定总表.md`（修改单实体 `00_<对象名>.md` 后通过 `content assemble` 自动刷新）；若设定调整波及下游分镜与发片提示词，严禁篡改桌面端手工锁定记录 `.avw/shot-overrides.json`，应留意锁定提示并交导演在桌面端核对。
-- 正式设定文稿修改完成后，按需运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`（可按需调用只读 MCP `analyze_impact` 与 `list_media_status` 检查设定图齐备度与下游波及），外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重推。
+- 严禁手改自动生成的只读总表 `02_世界设定/00_设定总表.md`（修改单实体 `00_<对象名>.md` 后通过 `content assemble` 自动刷新）；若设定调整波及下游分镜与发片提示词，严禁篡改桌面端手工锁定记录 `.cranefilm/shot-overrides.json`，应留意锁定提示并交导演在桌面端核对。
+- 正式设定文稿修改完成后，按需运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`（可按需调用只读 MCP `analyze_impact` 与 `list_media_status` 检查设定图齐备度与下游波及），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重推。
 
 ## 与总规范的关系 / 规则来源
 

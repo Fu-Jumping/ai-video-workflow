@@ -1,5 +1,5 @@
 // V6-M5 即梦（Dreamina Canvas CLI）平台完整测试（零真实付费额度、纯本地 Node 桩脚本经 spawn 参数数组调用）：
-// 覆盖：可执行路径解析、未登录(exit 11)→登录挑战→wait、项目画布绑定持久化 .avw/dreamina-bindings.json、
+// 覆盖：可执行路径解析、未登录(exit 11)→登录挑战→wait、项目画布绑定持久化 .cranefilm/dreamina-bindings.json、
 // 绑定文件安全防泄露校验、参考图 SHA256 去重上传与 {{Image N}}/@名称 重写、
 // t2i/i2i/t2v/first_last_frame/m2v 五种模式、先报价(0扣费)→取消(0扣费)→确认带 creditToken 运行且零泄漏、
 // exit 10/13/20 错误语义、以及接通 ProjectSession + TaskManager 自动轮询下载并归档进暗房选片台。
@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { parseMediaRecord } from "ai-video-workflow/lib/media-records";
+import { parseMediaRecord } from "cranefilm/lib/media-records";
 
 import {
   bindDreaminaCanvas,
@@ -422,7 +422,7 @@ describe("V6-M5 即梦 CLI 解析与绑定文件安全合同", () => {
     });
   });
 
-  it(".avw/dreamina-bindings.json 严格拒绝凭据/token/signedUrl 写入并在读取时剥离非法字段", async () => {
+  it(".cranefilm/dreamina-bindings.json 严格拒绝凭据/token/signedUrl 写入并在读取时剥离非法字段", async () => {
     const projectRoot = await makeProjectFixture("bindings-security");
 
     await expect(
@@ -710,7 +710,7 @@ describe("V6-M5 即梦认证流、参考图去重、五模式参数、先报价�
     expect(runInvocation!.argv).toContain("--credit-token");
     expect(runInvocation!.argv).toContain("--submit-id");
 
-    // 校验 .avw/dreamina-bindings.json 与提交快照零 creditToken 泄漏
+    // 校验 .cranefilm/dreamina-bindings.json 与提交快照零 creditToken 泄漏
     const bindingsRaw = await readFile(path.join(projectRoot, DREAMINA_BINDINGS_REL_PATH), "utf8");
     expect(bindingsRaw).not.toContain(state.creditTokenSecret);
     expect(JSON.stringify(submitted)).not.toContain(state.creditTokenSecret);
@@ -1050,7 +1050,7 @@ describe("V6-M5 即梦认证流、参考图去重、五模式参数、先报价�
       expect(finishedTask?.result?.ok).toBe(true);
 
       // 核对任务日志零 creditToken 泄漏
-      const tasksJsonl = await readFile(path.join(projectRoot, ".avw", "tasks.jsonl"), "utf8");
+      const tasksJsonl = await readFile(path.join(projectRoot, ".cranefilm", "tasks.jsonl"), "utf8");
       const stubState = await stub.readState();
       expect(tasksJsonl).not.toContain(stubState.creditTokenSecret);
       expect(redactSecrets(stubState.creditTokenSecret)).toBe(stubState.creditTokenSecret); // 租约已正常释放

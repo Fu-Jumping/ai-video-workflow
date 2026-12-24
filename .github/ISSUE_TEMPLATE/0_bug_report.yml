@@ -6,11 +6,11 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢提交缺陷反馈！提交前请先阅读 `CONTRIBUTING.zh-CN.md`（或 `CONTRIBUTING.md`），并确保你已在 [Issues](https://github.com/Fu-Jumping/ai-video-workflow/issues) 中搜索过同类问题。
+        感谢提交缺陷反馈！提交前请先阅读 `CONTRIBUTING.zh-CN.md`（或 `CONTRIBUTING.md`），并确保你已在 [Issues](https://github.com/Fu-Jumping/cranefilm/issues) 中搜索过同类问题。
 
         **隐私与安全提醒 / Privacy & Secret Sanitization Reminder:**
         - 请务必移除日志中的 API Key、Token、Cookie、邮箱以及个人本机绝对路径（统一替换为 `<project-path>`、`~` 或 `%APPDATA%`）。
-        - 如涉及安全漏洞，请勿提交公开 Issue，请改用 [GitHub Security Advisories](https://github.com/Fu-Jumping/ai-video-workflow/security/advisories/new)。
+        - 如涉及安全漏洞，请勿提交公开 Issue，请改用 [GitHub Security Advisories](https://github.com/Fu-Jumping/cranefilm/security/advisories/new)。
 
   - type: dropdown
     id: component
@@ -18,8 +18,8 @@ body:
       label: "Affected Component / 涉及组件"
       description: "Select the primary component where the bug occurs. / 选择最主要受影响的组件。"
       options:
-        - "Desktop App (AVW Desktop)"
-        - "CLI (ai-video-workflow)"
+        - "Desktop App (CraneFilm)"
+        - "CLI (cranefilm)"
         - "MCP Server (STDIO / Bundled MCP)"
         - "External AI Integration (11 Clients / Skills / Review Loop)"
         - "Official Workflow Pack (packs/official-ai-video)"

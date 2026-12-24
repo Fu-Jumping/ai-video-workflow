@@ -12,13 +12,13 @@
 
 ### Our Pledge
 
-We as members, contributors, and leaders pledge to make participation in the **AI Video Workflow** community a harassment-free experience for everyone, regardless of age, body size, visible or invisible disability, ethnicity, sex characteristics, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, caste, color, religion, or sexual identity and orientation.
+We as members, contributors, and leaders pledge to make participation in the **CraneFilm** community a harassment-free experience for everyone, regardless of age, body size, visible or invisible disability, ethnicity, sex characteristics, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, caste, color, religion, or sexual identity and orientation.
 
 We pledge to act and interact in ways that contribute to an open, welcoming, diverse, inclusive, and healthy community.
 
 ### Multilingual & AI-Assisted Collaboration Welcome
 
-AI Video Workflow serves filmmakers, creators, and engineers across languages and toolchains:
+CraneFilm serves filmmakers, creators, and engineers across languages and toolchains:
 
 - **Bilingual and non-native expression is always welcome.** You may communicate in Simplified Chinese, English, or a mix of both. Please focus on clarity and intent rather than criticizing grammar or phrasing.
 - **Good-faith collaboration with diverse AI coding and creative assistants is welcome.** Contributors may use Cursor, Claude Code, Codex, Antigravity, GitHub Copilot, Gemini CLI, or other tools—provided you transparently review, test, and take human ownership of what you submit, and never flood issues or PRs with unreviewed automated spam.
@@ -75,13 +75,13 @@ This Code of Conduct is adapted from the [Contributor Covenant](https://www.cont
 
 ### 我们的承诺
 
-作为 **AI Video Workflow** 社区的成员、贡献者和维护者，我们承诺为每一位参与者营造没有骚扰、彼此尊重的交流与协作环境——无论年龄、外貌、残障情况、民族、性别认同与表达、经验水平、教育背景、国籍、宗教信仰或创作领域如何。
+作为 **CraneFilm** 社区的成员、贡献者和维护者，我们承诺为每一位参与者营造没有骚扰、彼此尊重的交流与协作环境——无论年龄、外貌、残障情况、民族、性别认同与表达、经验水平、教育背景、国籍、宗教信仰或创作领域如何。
 
 我们承诺以开放、友善、多元、包容和建设性的方式展开沟通与合作。
 
 ### 欢迎多语言表达与善意 AI 协作
 
-AI Video Workflow 面向全球创作者与开发者：
+CraneFilm 面向全球创作者与开发者：
 
 - **欢迎中英文及非母语表达**：你可以在 Issue、PR 和讨论区使用简体中文、英文或中英混排；请聚焦问题本身与建设性意见，不嘲讽或挑剔语法、口音或表达习惯。
 - **欢迎使用各类 AI 编程与创作助手开展善意协作**：无论你使用 Cursor、Claude Code、Codex、Antigravity、GitHub Copilot、Gemini CLI 还是其他工具，只要你在提交前亲自审核、充分验证、对提交内容负责，并杜绝未经核查的批量灌水，社区都热烈欢迎。

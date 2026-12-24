@@ -97,13 +97,13 @@ describe("B2-B 项目参考库、非破坏裁切、安全清理、6 类设定与
       expect(similar.similarHits.length).toBeGreaterThanOrEqual(1);
     }
 
-    // 聊天临时图收进图库（.avw/cache/attachments/）+ 逃逸路径拒绝
+    // 聊天临时图收进图库（.cranefilm/cache/attachments/）+ 逃逸路径拒绝
     const attachDir = cacheAttachmentsDirPath(root);
     await mkdir(attachDir, { recursive: true });
     const attachImg = buildValidMockPngBuffer(12, 12, [240, 80, 40, 255]);
     await writeFile(path.join(attachDir, "chat-temp.png"), attachImg);
     const promoted = await promoteAttachmentToLibrary(root, {
-      attachmentRelativePath: ".avw/cache/attachments/chat-temp.png",
+      attachmentRelativePath: ".cranefilm/cache/attachments/chat-temp.png",
       intent: "scene_mood",
       strength: "balanced",
     });
@@ -138,14 +138,14 @@ describe("B2-B 项目参考库、非破坏裁切、安全清理、6 类设定与
     expect(badCrop.ok).toBe(false);
     if (!badCrop.ok) expect(badCrop.code).toBe("crop-out-of-bounds");
 
-    // 合法局部裁切写 .avw/cache/crops/<sha>.png，原图保持一像素不变
+    // 合法局部裁切写 .cranefilm/cache/crops/<sha>.png，原图保持一像素不变
     const goodCrop = await cropReferenceImage(root, {
       referenceId: imported.item.id,
       rect: { x: 2, y: 2, width: 8, height: 8 },
     });
     expect(goodCrop.ok).toBe(true);
     if (!goodCrop.ok) return;
-    expect(goodCrop.crop.relativePath).toMatch(/^\.avw\/cache\/crops\/[a-f0-9]{64}\.png$/u);
+    expect(goodCrop.crop.relativePath).toMatch(/^\.cranefilm\/cache\/crops\/[a-f0-9]{64}\.png$/u);
     const origBytesAfter = await readFile(origAbs);
     expect(origBytesAfter.equals(origBytesBefore)).toBe(true);
 
@@ -194,7 +194,7 @@ describe("B2-B 项目参考库、非破坏裁切、安全清理、6 类设定与
     if (!unconfirmed.ok) expect(unconfirmed.code).toBe("confirm-required");
     expect(existsSync(orphanPath)).toBe(true);
 
-    // 测试默认 .avw/trash/ 安全移入
+    // 测试默认 .cranefilm/trash/ 安全移入
     const trashed = await cleanOrphanReferences(root, { confirmed: true });
     expect(trashed.ok).toBe(true);
     if (trashed.ok) {

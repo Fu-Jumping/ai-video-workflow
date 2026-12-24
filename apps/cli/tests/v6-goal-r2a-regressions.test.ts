@@ -434,7 +434,7 @@ describe("AVW V6 Round 2 R2-A Regressions (R2-INT-01, D1-06, D2-01, D2-04, D2-06
       [
         "custom-cache/",
         "",
-        "# ai-video-workflow generated and local surfaces",
+        "# cranefilm generated and local surfaces",
         "_views/",
         ".obsidian/",
         ""
@@ -443,7 +443,7 @@ describe("AVW V6 Round 2 R2-A Regressions (R2-INT-01, D1-06, D2-01, D2-04, D2-06
     );
     await ensureProjectGitignore(crlfDir);
     const upgradedCrlf = await fs.readFile(crlfGitignore, "utf8");
-    expect(upgradedCrlf).toContain(".avw/\r\n");
+    expect(upgradedCrlf).toContain(".cranefilm/\r\n");
     expect(upgradedCrlf).toContain("**/_媒体/\r\n");
     expect(upgradedCrlf).toContain(".tmp/\r\n");
     // Must have ZERO bare LF (every \n is preceded by \r)
@@ -455,8 +455,8 @@ describe("AVW V6 Round 2 R2-A Regressions (R2-INT-01, D1-06, D2-01, D2-04, D2-06
     await fs.writeFile(crlfFreshGitignore, "dist/\r\nnode_modules/\r\n", "utf8");
     await ensureProjectGitignore(crlfFreshDir);
     const appendedCrlf = await fs.readFile(crlfFreshGitignore, "utf8");
-    expect(appendedCrlf).toContain("# ai-video-workflow generated and local surfaces\r\n");
-    expect(appendedCrlf).toContain(".avw/\r\n");
+    expect(appendedCrlf).toContain("# cranefilm generated and local surfaces\r\n");
+    expect(appendedCrlf).toContain(".cranefilm/\r\n");
     expect(appendedCrlf.replace(/\r\n/gu, "")).not.toContain("\n");
 
     // 3) Existing LF .gitignore with marker (missing entries) -> stays 100% LF
@@ -464,12 +464,12 @@ describe("AVW V6 Round 2 R2-A Regressions (R2-INT-01, D1-06, D2-01, D2-04, D2-06
     const lfGitignore = path.join(lfDir, ".gitignore");
     await fs.writeFile(
       lfGitignore,
-      ["custom-cache/", "", "# ai-video-workflow generated and local surfaces", "_views/", ""].join("\n"),
+      ["custom-cache/", "", "# cranefilm generated and local surfaces", "_views/", ""].join("\n"),
       "utf8"
     );
     await ensureProjectGitignore(lfDir);
     const upgradedLf = await fs.readFile(lfGitignore, "utf8");
-    expect(upgradedLf).toContain(".avw/\n");
+    expect(upgradedLf).toContain(".cranefilm/\n");
     expect(upgradedLf).not.toContain("\r\n");
   });
 });

@@ -3,7 +3,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LIBTV_VIDEO_MODELS } from "ai-video-workflow/lib/libtv/model-catalog";
+import { LIBTV_VIDEO_MODELS } from "cranefilm/lib/libtv/model-catalog";
 
 import { remapPromptForKeptIndexes } from "../../src/ui/lib/prompt-client.js";
 import { setOpenSummary } from "../../src/ui/lib/session-store.js";
@@ -337,10 +337,10 @@ describe("B3-B Step 4 & Step 5 三栏工作台 UI 验收", () => {
         path: "/api/project/references/ref-001/crop",
         respond: () =>
           okBody({
-            crop: { id: "crop-1", relativePath: ".avw/cache/crops/c1.png", sha256: SHA_C },
+            crop: { id: "crop-1", relativePath: ".cranefilm/cache/crops/c1.png", sha256: SHA_C },
             item: {
               ...LIBRARY_ITEM_1,
-              crops: [{ id: "crop-1", rect: { x: 0, y: 0, width: 100, height: 100 }, relativePath: ".avw/cache/crops/c1.png", sha256: SHA_C, createdAt: "2026-12-08T00:00:00.000Z" }],
+              crops: [{ id: "crop-1", rect: { x: 0, y: 0, width: 100, height: 100 }, relativePath: ".cranefilm/cache/crops/c1.png", sha256: SHA_C, createdAt: "2026-12-08T00:00:00.000Z" }],
             },
           }),
       },
@@ -360,7 +360,7 @@ describe("B3-B Step 4 & Step 5 三栏工作台 UI 验收", () => {
       {
         method: "POST",
         path: "/api/project/prompts/step4/resolve-conflict",
-        respond: () => okBody({ keyframe: { ...step4Data.shots[0]!.keyframes[0]!, syncState: "manual-locked" }, snapshotRelPath: ".avw/snapshots/prompts/s1.json" }),
+        respond: () => okBody({ keyframe: { ...step4Data.shots[0]!.keyframes[0]!, syncState: "manual-locked" }, snapshotRelPath: ".cranefilm/snapshots/prompts/s1.json" }),
       },
       {
         method: "POST",
@@ -369,7 +369,7 @@ describe("B3-B Step 4 & Step 5 三栏工作台 UI 验收", () => {
           const b = body as { assembledPrompt?: string };
           return okBody({
             keyframe: { ...step4Data.shots[0]!.keyframes[0]!, syncState: "manual-locked", assembledPrompt: b.assembledPrompt ?? "" },
-            snapshotRelPath: ".avw/snapshots/prompts/s2.json",
+            snapshotRelPath: ".cranefilm/snapshots/prompts/s2.json",
           });
         },
       },
@@ -618,7 +618,7 @@ describe("B3-B Step 4 & Step 5 三栏工作台 UI 验收", () => {
               tailStyle: nextTail,
               assembledPrompt: b.assembledPrompt ?? `${shot.leadBinding}\n\n${shot.overviewTask}\n\n${shot.segments[0]!.renderedText}\n\n${nextTail}`,
             },
-            snapshotRelPath: ".avw/snapshots/prompts/s5.json",
+            snapshotRelPath: ".cranefilm/snapshots/prompts/s5.json",
           });
         },
       },

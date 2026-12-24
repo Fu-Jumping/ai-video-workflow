@@ -5,15 +5,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { assembleContentTree, stripGeneratedFileHash } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree, stripGeneratedFileHash } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 import {
   initOrReadReviewBaseline,
   listExternalReviewBatches,
   pushReviewBatch,
   UNPUSHED_BATCH_ID,
   type ExternalReviewBatch,
-} from "ai-video-workflow/lib/review-queue";
+} from "cranefilm/lib/review-queue";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createProjectSession, type ProjectSession } from "../src/service/project/session.js";
@@ -159,7 +159,7 @@ describe("V6-R1A 外部审阅 P0 止血 HTTP 路由回归", () => {
 
     const configBefore = readFileSync(path.join(h.projectRoot, "project.config.yaml"), "utf8");
 
-    for (const badPath of ["README.md", "assets", "03_分镜与镜头", ".avw", ".env", "04_关键帧生成/_媒体", "05_视频生成/_衔接帧"]) {
+    for (const badPath of ["README.md", "assets", "03_分镜与镜头", ".cranefilm", ".env", "04_关键帧生成/_媒体", "05_视频生成/_衔接帧"]) {
       const rev = await postJson(h, "/api/review/external/revert", { relPaths: [badPath] });
       expect(rev.status).toBe(400);
       expect(rev.body.ok).toBe(false);
@@ -361,9 +361,9 @@ describe("V6-R1A 外部审阅 P0 止血 HTTP 路由回归", () => {
 
     // 9a. 无基线项目：显式移除自动基线模拟存量无基线项目；省略/空 batchId 均返 400 且绝不静默初始化基线；路径穿越仍优先返 path-refused
     const hFresh = await startSession("b1-no-baseline", async (projectRoot) => {
-      rmSync(path.join(projectRoot, ".avw", "review-baseline"), { recursive: true, force: true });
+      rmSync(path.join(projectRoot, ".cranefilm", "review-baseline"), { recursive: true, force: true });
     });
-    const manifestFreshAbs = path.join(hFresh.projectRoot, ".avw", "review-baseline", "manifest.json");
+    const manifestFreshAbs = path.join(hFresh.projectRoot, ".cranefilm", "review-baseline", "manifest.json");
     expect(existsSync(manifestFreshAbs)).toBe(false);
 
     for (const payload of [{ relPaths: [coreRel] }, { batchId: "", relPaths: [coreRel] }]) {
@@ -454,7 +454,7 @@ describe("V6-R1A 外部审阅 P0 止血 HTTP 路由回归", () => {
     const independentUnpushedRel = "01_概念策划/未推送独立新稿.md";
     writeFileSync(path.join(h.projectRoot, "01_概念策划", "未推送独立新稿.md"), "# 未推送独立新稿\n", "utf8");
     const baselineManifestBeforeDismiss = readFileSync(
-      path.join(h.projectRoot, ".avw", "review-baseline", "manifest.json"),
+      path.join(h.projectRoot, ".cranefilm", "review-baseline", "manifest.json"),
       "utf8",
     );
 
@@ -489,7 +489,7 @@ describe("V6-R1A 外部审阅 P0 止血 HTTP 路由回归", () => {
 
     // 对真实漂移批次 B3 执行 dismiss：成功归档，磁盘内容与审阅基线均不被修改
     const baselineManifestAfterNew = readFileSync(
-      path.join(h.projectRoot, ".avw", "review-baseline", "manifest.json"),
+      path.join(h.projectRoot, ".cranefilm", "review-baseline", "manifest.json"),
       "utf8",
     );
     expect(baselineManifestAfterNew).not.toBe(baselineManifestBeforeDismiss);
@@ -517,7 +517,7 @@ describe("V6-R1A 外部审阅 P0 止血 HTTP 路由回归", () => {
     });
     expect(readFileSync(coreAbs, "utf8")).toBe("# 故事内核\n\nV4 外部漂移。\n");
     expect(
-      readFileSync(path.join(h.projectRoot, ".avw", "review-baseline", "manifest.json"), "utf8"),
+      readFileSync(path.join(h.projectRoot, ".cranefilm", "review-baseline", "manifest.json"), "utf8"),
     ).toBe(baselineManifestAfterNew);
 
     batches = await listExternalReviewBatches(h.projectRoot);

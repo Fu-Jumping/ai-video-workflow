@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { deflateSync, inflateSync } from "node:zlib";
 
-import { STEP_DIR_BY_NUMBER } from "ai-video-workflow/lib/constants";
+import { STEP_DIR_BY_NUMBER } from "cranefilm/lib/constants";
 
 import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";

@@ -2,8 +2,8 @@
 import { lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { importBatchMediaFiles, ingestMediaFiles, normalizeSafeIngestSourceUrl } from "ai-video-workflow/lib/media-ingest";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { importBatchMediaFiles, ingestMediaFiles, normalizeSafeIngestSourceUrl } from "cranefilm/lib/media-ingest";
 import {
   resolveGenerationExtension,
   type GenerationExtensionContext,
@@ -1571,7 +1571,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       }
 
       const protectedDirs = [
-        path.join(realRoot, ".avw"),
+        path.join(realRoot, ".cranefilm"),
         path.join(realRoot, ".git"),
         path.join(realRoot, "导出"),
         path.join(realRoot, "素材记录"),

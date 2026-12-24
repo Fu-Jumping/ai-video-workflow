@@ -112,8 +112,8 @@ describe("agent adapter contract", () => {
     expect(contract.syncDirection).toBe("runtime-mirror");
     expect(contract.sourceOfTruth).toBe("project-step-files");
 
-    expect(contract.outputs).toEqual(expect.arrayContaining([".codex/ai-video-workflow/", ".codex/skills/"]));
-    expect(contract.verificationCommands).toEqual(expect.arrayContaining(["ai-video-workflow verify --project <path> --ide codex"]));
+    expect(contract.outputs).toEqual(expect.arrayContaining([".codex/cranefilm/", ".codex/skills/"]));
+    expect(contract.verificationCommands).toEqual(expect.arrayContaining(["cranefilm verify --project <path> --ide codex"]));
     expect(contract.forbiddenWrites).toEqual(expect.arrayContaining([".obsidian/", "absolute links"]));
   });
 
@@ -124,7 +124,7 @@ describe("agent adapter contract", () => {
     expect(contract.syncDirection).toBe("runtime-mirror");
     expect(contract.sourceOfTruth).toBe("project-step-files");
 
-    expect(contract.outputs).toEqual(expect.arrayContaining([".cursor/rules/", ".cursor/ai-video-workflow/", ".cursor/skills/"]));
+    expect(contract.outputs).toEqual(expect.arrayContaining([".cursor/rules/", ".cursor/cranefilm/", ".cursor/skills/"]));
     expect(contract.generatedSurfaces).toEqual(expect.arrayContaining([".cursor/", "_views/obsidian/"]));
     expect(contract.userOwnedSurfaces).toEqual(expect.arrayContaining(["_views/obsidian/04_个人笔记/"]));
     expect(contract.forbiddenWrites).toEqual(expect.arrayContaining(["_views/obsidian/01_阶段审核/", ".obsidian/", "absolute links"]));
@@ -137,9 +137,9 @@ describe("agent adapter contract", () => {
     expect(contract.syncDirection).toBe("runtime-mirror");
     expect(contract.sourceOfTruth).toBe("project-step-files");
 
-    expect(contract.outputs).toEqual(expect.arrayContaining(["CLAUDE.md", ".claude/commands/", ".claude/ai-video-workflow/", ".claude/skills/"]));
-    expect(contract.handoffSurfaces).toEqual(expect.arrayContaining(["CLAUDE.md", ".claude/commands/ai-video-workflow.md"]));
-    expect(contract.verificationCommands).toEqual(expect.arrayContaining(["ai-video-workflow verify --project <path> --ide claude-code"]));
+    expect(contract.outputs).toEqual(expect.arrayContaining(["CLAUDE.md", ".claude/commands/", ".claude/cranefilm/", ".claude/skills/"]));
+    expect(contract.handoffSurfaces).toEqual(expect.arrayContaining(["CLAUDE.md", ".claude/commands/cranefilm.md"]));
+    expect(contract.verificationCommands).toEqual(expect.arrayContaining(["cranefilm verify --project <path> --ide claude-code"]));
     expect(contract.forbiddenWrites).toEqual(expect.arrayContaining([".obsidian/", "absolute links"]));
   });
 
@@ -150,13 +150,13 @@ describe("agent adapter contract", () => {
     expect(contract.syncDirection).toBe("runtime-mirror");
     expect(contract.sourceOfTruth).toBe("project-step-files");
 
-    expect(contract.outputs).toEqual(expect.arrayContaining([".trae/rules/", ".trae/specs/ai-video-workflow/", ".trae/documents/ai-video-workflow/", ".trae/skills/"]));
+    expect(contract.outputs).toEqual(expect.arrayContaining([".trae/rules/", ".trae/specs/cranefilm/", ".trae/documents/cranefilm/", ".trae/skills/"]));
     expect(contract.outputs).not.toContain("AGENTS.md");
     expectStringArray(contract.sharedEntryPoints);
     expect(contract.sharedEntryPoints).toEqual(expect.arrayContaining(["AGENTS.md", "文档/智能体工作区/入口说明.md", "文档/智能体工作区/边界与交接.md"]));
     expect(contract.sharedEntryPoints).not.toContain("文档/智能体工作区/边界说明.md");
-    expect(contract.handoffSurfaces).toEqual(expect.arrayContaining(["AGENTS.md", ".trae/rules/ai-video-workflow.md"]));
-    expect(contract.verificationCommands).toEqual(expect.arrayContaining(["ai-video-workflow verify --project <path> --ide trae"]));
+    expect(contract.handoffSurfaces).toEqual(expect.arrayContaining(["AGENTS.md", ".trae/rules/cranefilm.md"]));
+    expect(contract.verificationCommands).toEqual(expect.arrayContaining(["cranefilm verify --project <path> --ide trae"]));
     expect(contract.forbiddenWrites).toEqual(expect.arrayContaining([".obsidian/", "CLAUDE.md", "absolute links"]));
   });
 
@@ -211,8 +211,8 @@ describe("agent adapter contract", () => {
     expect(contract.privateRuntimeSurfaces).toEqual(expect.arrayContaining(["_views/obsidian/.obsidian/", ".obsidian/"]));
     expect(contract.verificationCommands).toEqual(
       expect.arrayContaining([
-        "ai-video-workflow export-obsidian --project <path> --in-project-view",
-        "ai-video-workflow verify-obsidian --project <path> --in-project-view"
+        "cranefilm export-obsidian --project <path> --in-project-view",
+        "cranefilm verify-obsidian --project <path> --in-project-view"
       ])
     );
   });

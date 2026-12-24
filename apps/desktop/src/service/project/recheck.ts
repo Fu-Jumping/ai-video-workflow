@@ -16,9 +16,9 @@ import {
   type MediaCandidateRecord,
   type MediaRecord,
   type MediaReviewStatus,
-} from "ai-video-workflow/lib/media-records";
-import { primaryMediaCandidate } from "ai-video-workflow/lib/media-human-state";
-import { loadMaterialIndex } from "ai-video-workflow/lib/content-assemble";
+} from "cranefilm/lib/media-records";
+import { primaryMediaCandidate } from "cranefilm/lib/media-human-state";
+import { loadMaterialIndex } from "cranefilm/lib/content-assemble";
 
 import { resolveAvwSafePath } from "../persist/avw-paths.js";
 import { createFileProposalStore, type ProposalRecord, type ProposalWriteResult } from "../persist/proposal-store.js";
@@ -610,7 +610,7 @@ export function filterShotReasonsByAck(
 
 /**
  * 通用「确认仍用」消标：
- * - 将当前镜头的媒体指纹、上游文字/结构指纹与逐条原因指纹落盘至 .avw/recheck-acks.json；
+ * - 将当前镜头的媒体指纹、上游文字/结构指纹与逐条原因指纹落盘至 .cranefilm/recheck-acks.json；
  * - 后续上游或媒体一旦再改导致指纹漂移，filterShotReasonsByAck 会自动重新亮起待重看标。
  */
 export async function acknowledgeRecheck(

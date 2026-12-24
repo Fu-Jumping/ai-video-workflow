@@ -2,7 +2,7 @@
 // 布局：主进程与预加载源码在 electron/，渲染层两个页面同根 src/——
 //   renderer/：E0 原生 HTML 调试页；ui/：E1 React 正式界面（Tailwind + shadcn 风格组件）。
 // 打包策略：不 externalize 应用依赖（ai/@ai-sdk 等全部随主进程捆绑进 out/main/index.js），
-// 打包时 asar 内只需 out/**，规避 pnpm 工作区软链（ai-video-workflow）进包的问题。
+// 打包时 asar 内只需 out/**，规避 pnpm 工作区软链（cranefilm）进包的问题。
 // B0-B 升级：预加载脚本强制输出 CommonJS（out/preload/preload.cjs）以支持 BrowserWindow sandbox: true；
 // 生产构建阶段通过 renderer 插件收紧 out/renderer/**/index.html 的 CSP（剥离 dev server 连接源，保留 avw-media:）。
 import { execFileSync } from "node:child_process";
@@ -88,7 +88,7 @@ export default defineConfig({
       },
       // 依赖全部捆绑（electron 与 node 内置仍外置）：
       // 打包时 asar 内只需 out/**，运行期不再依赖 node_modules，
-      // 规避 pnpm 工作区软链依赖（ai-video-workflow）进包的问题。
+      // 规避 pnpm 工作区软链依赖（cranefilm）进包的问题。
       externalizeDeps: false,
     },
   },

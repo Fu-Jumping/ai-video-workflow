@@ -5,10 +5,10 @@
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { DEFAULT_PACK, SUPPORTED_IDES } from "ai-video-workflow/lib/constants";
-import { startMcpServer } from "ai-video-workflow/lib/mcp/server";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
-import type { Ide } from "ai-video-workflow/lib/types";
+import { DEFAULT_PACK, SUPPORTED_IDES } from "cranefilm/lib/constants";
+import { startMcpServer } from "cranefilm/lib/mcp/server";
+import { readProjectConfig } from "cranefilm/lib/project-config";
+import type { Ide } from "cranefilm/lib/types";
 
 interface ParsedMcpArgs {
   project?: string;

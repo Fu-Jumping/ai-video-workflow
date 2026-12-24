@@ -859,7 +859,7 @@ export function LibraryPage() {
       }
       if (
         !eventMatchesWorkspacePaths(detail, {
-          exactRelPaths: [".avw/references.json"],
+          exactRelPaths: [".cranefilm/references.json"],
           relPathPrefixes: ["assets/library/", "00_前期研究/_资料库/"],
         })
       ) {

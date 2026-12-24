@@ -15,12 +15,12 @@ import {
   type CatalogModel,
   type ImageCatalogModel,
   type VideoCatalogModel,
-} from "ai-video-workflow/lib/libtv/model-catalog";
+} from "cranefilm/lib/libtv/model-catalog";
 import type {
   LibTvGenerationProgress,
   LibTvGenerationResult,
   LibTvUploadResult,
-} from "ai-video-workflow/lib/libtv/types";
+} from "cranefilm/lib/libtv/types";
 import { redactSecrets, registerRedactedSecret } from "../log/secret-redactor.js";
 import { assertSafeProjectMediaReference, SafeMediaRefError } from "../references/safe-media-ref.js";
 import {

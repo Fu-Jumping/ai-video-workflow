@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { canonicalMediaObjectId } from "ai-video-workflow/lib/media-records";
+import { canonicalMediaObjectId } from "cranefilm/lib/media-records";
 import { resolveAvwSafePath } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "./atomic-write.js";
 

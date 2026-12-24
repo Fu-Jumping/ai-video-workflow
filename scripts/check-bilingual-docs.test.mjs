@@ -18,19 +18,19 @@ afterEach(() => {
 });
 
 const LONG_EN_PROSE =
-  "AI Video Workflow provides a structured, file-first film production studio uniting a desktop workbench, CLI, MCP server, and bilingual documentation. ".repeat(
+  "CraneFilm provides a structured, file-first film production studio uniting a desktop workbench, CLI, MCP server, and bilingual documentation. ".repeat(
     6
   );
 const LONG_ZH_PROSE =
-  "AI Video Workflow 提供文件优先的短片制片工作流，贯通桌面工作台、命令行工具、本地 MCP 服务与完整中英双语文档体系。".repeat(
+  "CraneFilm 提供文件优先的短片制片工作流，贯通桌面工作台、命令行工具、本地 MCP 服务与完整中英双语文档体系。".repeat(
     12
   );
 
 function buildValidFixtureFiles(overrides = {}) {
   const base = {
     LICENSE: "MIT License\n\nCopyright (c) 2026 Contributors\n",
-    "README.md": `<p><a href="README.zh-CN.md">简体中文</a></p>\n\n# AI Video Workflow\n\n${LONG_EN_PROSE}\n`,
-    "README.zh-CN.md": `<p><a href="README.md">English</a></p>\n\n# AI Video Workflow\n\n${LONG_ZH_PROSE}\n`,
+    "README.md": `<p><a href="README.zh-CN.md">简体中文</a></p>\n\n# CraneFilm\n\n${LONG_EN_PROSE}\n`,
+    "README.zh-CN.md": `<p><a href="README.md">English</a></p>\n\n# CraneFilm\n\n${LONG_ZH_PROSE}\n`,
     "CONTRIBUTING.md": `# Contributing\n\nSee [简体中文](CONTRIBUTING.zh-CN.md).\n\n${LONG_EN_PROSE}\n`,
     "CONTRIBUTING.zh-CN.md": `# 参与贡献\n\n详见 [English](./CONTRIBUTING.md)。\n\n${LONG_ZH_PROSE}\n`,
     "CODE_OF_CONDUCT.md": "# Code of Conduct\n\nBe welcoming and respectful.\n",
@@ -355,7 +355,7 @@ describe("check-bilingual-docs", () => {
   test("blocks root pairs that only mention the counterpart filename in plain text or code fences without a real link", () => {
     const dir = createTempFixture({
       "README.md": [
-        "# AI Video Workflow",
+        "# CraneFilm",
         "",
         "Plain text mention of README.zh-CN.md without an actual link.",
         "Inline code mention `README.zh-CN.md`.",

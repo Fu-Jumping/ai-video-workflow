@@ -1,15 +1,15 @@
 # 新手启动与初始化体验记录
 
-本文记录 `ai-video-workflow` 在首次上手、项目初始化与 CLI 防呆边界上的产品判断、烟测发现与门禁约束。它定位为工程参考与审计留痕，而非阶段实施计划。
+本文记录 `cranefilm` 在首次上手、项目初始化与 CLI 防呆边界上的产品判断、烟测发现与门禁约束。它定位为工程参考与审计留痕，而非阶段实施计划。
 
-> 历史审计归档说明：早期体验审计中识别出的多数 P0/P1 护栏（如跨平台安全目录名校验、非空与 `.git` 目录拒写、统一 `--ide` 枚举校验、项目根目录存在性与目录类型断言、无原始堆栈的友好 CLI 报错，以及 AVW Desktop 一键可视化新建项目）现已全部落地实现。本文保留完整背景与判定口径，方便开源贡献者理解**每一条防呆规则为什么存在**，避免后续改动造成回退。
+> 历史审计归档说明：早期体验审计中识别出的多数 P0/P1 护栏（如跨平台安全目录名校验、非空与 `.git` 目录拒写、统一 `--ide` 枚举校验、项目根目录存在性与目录类型断言、无原始堆栈的友好 CLI 报错，以及 CraneFilm 一键可视化新建项目）现已全部落地实现。本文保留完整背景与判定口径，方便开源贡献者理解**每一条防呆规则为什么存在**，避免后续改动造成回退。
 
 ## 背景：为什么新手在第一天容易卡住
 
 早期版本已经具备 CLI、官方工作流包、校验、诊断、IDE 运行镜像同步、Obsidian 审阅投影和 MCP 上下文能力，但没有编程背景的创作者在第一天仍容易遇到几个可预见的障碍：
 
 - 不确定应该用 `git clone`、下载源码压缩包，还是直接运行桌面端安装包。
-- 把 `ai-video-workflow` **工具仓库**误当成自己的**短片创作项目**，直接往工具代码目录里写剧本。
+- 把 `cranefilm` **工具仓库**误当成自己的**短片创作项目**，直接往工具代码目录里写剧本。
 - 初始化后不知道该用外部 AI 打开哪一层文件夹，也不知道第一句话该怎么说。
 - 手敲 CLI 参数时遇到拼写错误、带空格目录未加引号或枚举值记错（`--ide`、`--image`、`--video`）。
 - 混淆步骤源文件、`_views/obsidian/` 只读投影、IDE 运行镜像与宿主私有记忆文件之间的边界。
@@ -20,13 +20,13 @@
 
 权威入口模型分为清晰的两层：
 
-1. **人类 / 新手入口**：直接使用 **AVW Desktop 桌面端**（`#/open` → 新建作品），或在外部 AI 客户端中粘贴一段直白引导语，由智能体代为检查依赖、询问选项、执行 CLI 初始化并告知应该打开的生成目录。
-2. **确定性 CLI 入口**：`ai-video-workflow init` 依然是智能体、脚本用户、自动化测试与 CI 共用的唯一权威初始化器。让智能体手工拼凑或复制模板容易遗漏 `AGENTS.md`、`文档/智能体工作区/`、`.agents/skills/`、模板、配置、`.avw/review-baseline/` 或 IDE 运行镜像。
+1. **人类 / 新手入口**：直接使用 **CraneFilm 桌面端**（`#/open` → 新建作品），或在外部 AI 客户端中粘贴一段直白引导语，由智能体代为检查依赖、询问选项、执行 CLI 初始化并告知应该打开的生成目录。
+2. **确定性 CLI 入口**：`cranefilm init` 依然是智能体、脚本用户、自动化测试与 CI 共用的唯一权威初始化器。让智能体手工拼凑或复制模板容易遗漏 `AGENTS.md`、`文档/智能体工作区/`、`.agents/skills/`、模板、配置、`.cranefilm/review-baseline/` 或 IDE 运行镜像。
 
 ## 面向非技术创作者的可复制第一句话
 
 ```text
-我想用当前 ai-video-workflow 工具创建一个新的 AI 视频创作项目。
+我想用当前 cranefilm 工具创建一个新的 AI 视频创作项目。
 请先检查这个工具仓库是否已经安装依赖并构建 CLI；如果没有，请帮我完成必要准备。
 然后询问我项目名称、保存父目录、使用的 AI IDE 工具、默认生图模型和默认生视频模型。
 请根据我的回答运行初始化命令，创建完成后告诉我应该打开哪个生成目录，并先带我完成 Step 1 决策访谈。
@@ -57,7 +57,7 @@
 初始化与同步遵循三类清晰的写入边界：
 
 1. **缺失才写（严格保留用户文件）**：`AGENTS.md`、`文档/智能体工作区/*`、`CLAUDE.md` 以及未带托管标记的自定义宿主引导文件（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`）绝不覆写。
-2. **追加 / 确保忽略块**：`.gitignore` 负责追加本地与生成表面忽略块（`_views/`、`.obsidian/`、`.libtv/`、`.avw/`、`.tmp/`、`outputs/`、IDE 运行镜像、`.agents/`、轻量宿主引导、Cherry Studio `SOUL.md`/`USER.md`/`memory/` 及生成媒体扩展名）。
+2. **追加 / 确保忽略块**：`.gitignore` 负责追加本地与生成表面忽略块（`_views/`、`.obsidian/`、`.libtv/`、`.cranefilm/`、`.tmp/`、`outputs/`、IDE 运行镜像、`.agents/`、轻量宿主引导、Cherry Studio `SOUL.md`/`USER.md`/`memory/` 及生成媒体扩展名）。
 3. **可重建托管运行镜像**：`.codex/`、`.cursor/`、`.claude/`、`.trae/` 与 `.agents/skills/` 下的官方技能、模板、工作流索引及运行镜像属于可重建的生成表面。
 
 ### 严禁回退的核心保护机制
@@ -65,17 +65,17 @@
 - `sync` 绝不覆写已有的 `AGENTS.md`、`文档/智能体工作区/*`、`CLAUDE.md` 或用户自管宿主文件。
 - `verify` 在扫描项目级 Markdown 链接时自动忽略 `_views/`、`.obsidian/`、`SOUL.md`、`USER.md` 与 `memory/`，并识别需要合并共享入口块的自定义 `AGENTS.md`，而非直接覆写。
 - Obsidian 默认增量导出完整保留 `04_个人笔记/` 与用户手改文件，拒绝在存在 `.git` 时执行 `--force` 删除，且禁止将输出指向项目根或项目父目录。
-- MCP 只读查询工具与 Obsidian 投影清单绝不泄露本机绝对路径，且绝不改动步骤源文件（仅受控 `review_push` 工具向 `.avw/review-queue/` 推送待审批次）。
+- MCP 只读查询工具与 Obsidian 投影清单绝不泄露本机绝对路径，且绝不改动步骤源文件（仅受控 `review_push` 工具向 `.cranefilm/review-queue/` 推送待审批次）。
 
 ## 换机迁移检查清单
 
 将创作项目迁移到新电脑或重装系统后，与本机绑定的运行状态不会随 Markdown 文件自动迁走，请按以下顺序核验：
 
-1. 在新机器克隆工具仓库（或安装 AVW Desktop），安装依赖并构建（`pnpm install && pnpm build`）。
+1. 在新机器克隆工具仓库（或安装 CraneFilm），安装依赖并构建（`pnpm install && pnpm build`）。
 2. 打开 `project.config.yaml`，核对默认生图/生视频模型与工作流模式配置。
-3. 若缺少 IDE 运行镜像或 `.agents/skills/`，执行 `ai-video-workflow sync --project <project-path> --ide <ide>`，并在桌面端 **「项目配置 → 外部 AI 协作」** 重新接入 MCP。
+3. 若缺少 IDE 运行镜像或 `.agents/skills/`，执行 `cranefilm sync --project <project-path> --ide <ide>`，并在桌面端 **「项目配置 → 外部 AI 协作」** 重新接入 MCP。
 4. 在本地重新配置凭据及 LibTV / 即梦画布绑定（凭据与本机绑定从不进入版本库）。
-5. 清理旧机前完整复制项目媒体目录（或使用 `ai-video-workflow backup-media` / `verify-media-backup` / `restore-media-backup`）：Step 2 设定参考图位于 `02_世界设定/<类别>/<实体名>/`，Step 4/5 关键帧与视频位于对称三级镜头目录（`04_关键帧生成/...`、`05_视频生成/...`、`05_视频生成/_衔接帧/`），以及 `assets/library/` 与 `素材记录/`。
+5. 清理旧机前完整复制项目媒体目录（或使用 `cranefilm backup-media` / `verify-media-backup` / `restore-media-backup`）：Step 2 设定参考图位于 `02_世界设定/<类别>/<实体名>/`，Step 4/5 关键帧与视频位于对称三级镜头目录（`04_关键帧生成/...`、`05_视频生成/...`、`05_视频生成/_衔接帧/`），以及 `assets/library/` 与 `素材记录/`。
 6. 在新机器运行 `check-media-references`、`content check`、`verify` 与 `export-obsidian`（若启用），确认零断链。
 
 ## 八类排查与修复汇总
@@ -97,5 +97,5 @@
 
 - [新手：让智能体代跑 CLI](../quickstart/beginner-agent-init.md)
 - [快速开始](../quickstart/index.md)
-- [AVW Desktop 桌面端指南](../desktop/index.md)
+- [CraneFilm 桌面端指南](../desktop/index.md)
 - [测试与质量门禁](./testing.md)

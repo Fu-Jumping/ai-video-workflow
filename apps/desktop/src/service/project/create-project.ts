@@ -10,12 +10,12 @@ import path from "node:path";
 
 import { z } from "zod";
 
-import { DEFAULT_PACK, DEFAULT_VIDEO_PLATFORM, SCRIPT_FILE, STEP_DIR_BY_NUMBER, SUPPORTED_IDES } from "ai-video-workflow/lib/constants";
-import { createProject, type ExtendedCreateProjectOptions } from "ai-video-workflow/lib/init";
-import { validateSafeDirectoryName } from "ai-video-workflow/lib/name-validation";
-import { findContainingProjectRoot, isToolRepositoryRoot } from "ai-video-workflow/lib/project-root";
-import { initOrReadReviewBaseline } from "ai-video-workflow/lib/review-queue";
-import type { Ide, KeyframeMode, WorkflowProfile } from "ai-video-workflow/lib/types";
+import { DEFAULT_PACK, DEFAULT_VIDEO_PLATFORM, SCRIPT_FILE, STEP_DIR_BY_NUMBER, SUPPORTED_IDES } from "cranefilm/lib/constants";
+import { createProject, type ExtendedCreateProjectOptions } from "cranefilm/lib/init";
+import { validateSafeDirectoryName } from "cranefilm/lib/name-validation";
+import { findContainingProjectRoot, isToolRepositoryRoot } from "cranefilm/lib/project-root";
+import { initOrReadReviewBaseline } from "cranefilm/lib/review-queue";
+import type { Ide, KeyframeMode, WorkflowProfile } from "cranefilm/lib/types";
 
 import { atomicWriteFile } from "./atomic-write.js";
 import { openProject } from "./open-project.js";

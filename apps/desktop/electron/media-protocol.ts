@@ -1,6 +1,6 @@
 // B0-B / U1-01 / U1-02 —— avw-media:// 受控只读媒体协议处理器（四重校验 + 原生 node:fs Range 206 流式服务）：
 // ① 已打开项目 + 固定形状 avw-media://project/<relative-posix-path>（无凭据、无端口）+ 仅允许 GET/HEAD；
-// ② 原始与解码后 pathname 词法拦截（%00/\0/%2f/%5c/\\/./../盘符冒号/空路径/非 .avw 隐藏敏区）+ path.resolve 兜底；
+// ② 原始与解码后 pathname 词法拦截（%00/\0/%2f/%5c/\\/./../盘符冒号/空路径/非 .cranefilm 隐藏敏区）+ path.resolve 兜底；
 // ③ realpath() 解析项目根与目标文件（不存在 404），核对常规文件且 relative 严禁逃逸（封死 symlink/junction 逃逸）；
 // ④ 媒体扩展名白名单校验（非媒体文件如 .json/.env/.txt/.yaml/.html/.md 一律 403）。
 // 默认直接经 node:fs createReadStream + Readable.toWeb 提供完整 200/206/416 与 Accept-Ranges/Content-Range/Content-Length，
@@ -225,8 +225,8 @@ function parseLexicalRelativeSegments(rawUrl: string): string[] | null {
     ) {
       return null;
     }
-    // 隐藏文件/目录仅放行 .avw 自身（拦截 .git / .ssh / .env* 等敏区）。
-    if (decoded.startsWith(".") && decoded !== ".avw") {
+    // 隐藏文件/目录仅放行 .cranefilm 自身（拦截 .git / .ssh / .env* 等敏区）。
+    if (decoded.startsWith(".") && decoded !== ".cranefilm") {
       return null;
     }
     decodedSegments.push(decoded);
@@ -297,7 +297,7 @@ export function createAvwMediaHandler(deps: MediaProtocolDeps): (request: Reques
           segment.length === 0 ||
           segment === "." ||
           segment === ".." ||
-          (segment.startsWith(".") && segment !== ".avw"),
+          (segment.startsWith(".") && segment !== ".cranefilm"),
       )
     ) {
       return block(403, "hidden-real-path", "Forbidden");

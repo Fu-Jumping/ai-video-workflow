@@ -49,22 +49,22 @@ Legacy format: a top-level array is treated as `mode: standard` + `deviations: [
 
 ```powershell
 # Show current mode, registered deviations, and shot modes
-ai-video-workflow deviation list --project <path>
+cranefilm deviation list --project <path>
 
 # Set the project-level flow mode
-ai-video-workflow deviation set-mode --project <path> --mode scene-basis
+cranefilm deviation set-mode --project <path> --mode scene-basis
 
 # Set a per-shot flow mode
-ai-video-workflow deviation set-shot-mode --project <path> --shot shot-002 --mode minimal-video --reason "no keyframes"
+cranefilm deviation set-shot-mode --project <path> --shot shot-002 --mode minimal-video --reason "no keyframes"
 
 # Remove a per-shot flow mode
-ai-video-workflow deviation remove-shot-mode --project <path> --shot shot-002
+cranefilm deviation remove-shot-mode --project <path> --shot shot-002
 
 # Register a deviation
-ai-video-workflow deviation add --project <path> --rule missing-character-triview --scope 02_世界设定/角色/<角色名>/00_<角色名>.md --reason "scene image doubles as baseline" --by creator
+cranefilm deviation add --project <path> --rule missing-character-triview --scope 02_世界设定/角色/<角色名>/00_<角色名>.md --reason "scene image doubles as baseline" --by creator
 
 # Remove a deviation
-ai-video-workflow deviation remove --project <path> --rule missing-character-triview --scope 02_世界设定/角色/<角色名>/00_<角色名>.md
+cranefilm deviation remove --project <path> --rule missing-character-triview --scope 02_世界设定/角色/<角色名>/00_<角色名>.md
 ```
 
 ## Interactive confirmation

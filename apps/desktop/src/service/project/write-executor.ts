@@ -9,18 +9,18 @@
 import { readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
 import {
   DEFAULT_PACK,
   SETTING_OVERVIEW_REL_PATH,
   STEP4_PROMPT_SHEET_REL_PATH,
   STEP5_PROMPT_SHEET_REL_PATH,
   STEP_DIR_BY_NUMBER,
-} from "ai-video-workflow/lib/constants";
-import { shotIdFromDirectory, resolveContentMode } from "ai-video-workflow/lib/content-tree";
-import { buildShotGraph, shotIdFromFileName, type ShotGraph } from "ai-video-workflow/lib/shot-graph";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
-import { verifyProject } from "ai-video-workflow/lib/verify";
+} from "cranefilm/lib/constants";
+import { shotIdFromDirectory, resolveContentMode } from "cranefilm/lib/content-tree";
+import { buildShotGraph, shotIdFromFileName, type ShotGraph } from "cranefilm/lib/shot-graph";
+import { readProjectConfig } from "cranefilm/lib/project-config";
+import { verifyProject } from "cranefilm/lib/verify";
 
 import { AVW_PROPOSALS_HANDLED_REL_DIR, AVW_PROPOSALS_PENDING_REL_DIR } from "../persist/avw-paths.js";
 import {
@@ -105,7 +105,7 @@ function toPosix(relPath: string): string {
   return relPath.split("\\").join("/");
 }
 
-/** 提案工作区（.avw/proposals/{pending,handled}）的 posix 前缀：备份/版本快照是本执行器自己的附属产物，不参与自检。 */
+/** 提案工作区（.cranefilm/proposals/{pending,handled}）的 posix 前缀：备份/版本快照是本执行器自己的附属产物，不参与自检。 */
 const PROPOSAL_AREA_PREFIXES = [toPosix(AVW_PROPOSALS_PENDING_REL_DIR), toPosix(AVW_PROPOSALS_HANDLED_REL_DIR)];
 
 /** 问题路径是否落在提案工作区内（备份副本里的相对链接必然断链，属自检自噪音，排除）。 */

@@ -1,5 +1,5 @@
 // LibTV 画面生成平台端点安全校验与只读连通性检测（0 生成额度消耗，绝不落盘草稿凭据）。
-import type { LibTvAccount, LibTvAccountListResult, LibTvProjectListResult } from "ai-video-workflow/lib/libtv/types";
+import type { LibTvAccount, LibTvAccountListResult, LibTvProjectListResult } from "cranefilm/lib/libtv/types";
 import { acquireTemporaryRedactedSecret, redactSecrets } from "../log/secret-redactor.js";
 import { assertResolvedHostSafe, validateProviderAddress, type ProviderAddressValidation } from "./provider-address.js";
 import {

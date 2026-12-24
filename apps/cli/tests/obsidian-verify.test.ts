@@ -41,7 +41,7 @@ async function refreshManifestEntryHash(outRoot: string, vaultPath: string): Pro
 
 describe("verifyObsidianVault", () => {
   test("fails when the source project is missing, a file, or incomplete", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-bad-source-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-bad-source-"));
     tempRoots.push(root);
     const validProjectRoot = officialExampleRoot();
     const outRoot = path.join(root, "vault");
@@ -66,7 +66,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when the vault path is a file", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-file-vault-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-file-vault-"));
     tempRoots.push(root);
     const vaultRoot = path.join(root, "vault.md");
     await fs.writeFile(vaultRoot, "# Not a vault\n", "utf8");
@@ -78,7 +78,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("行内代码里的本地路径在观看层不再报绝对链接（与项目级同口径，K2）", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-k2-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-k2-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "k2-project");
     await fs.copy(officialExampleRoot(), projectRoot);
@@ -96,7 +96,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("passes for exported official example", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-verify-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-verify-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, inProjectView: true });
@@ -106,7 +106,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("passes for a freshly seeded project without storyboard cards", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-seeded-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-seeded-"));
     tempRoots.push(root);
     const projectRoot = await createProject({
       targetRoot: root,
@@ -127,7 +127,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("passes for exported official example with optional Obsidian UI suggestions", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-verify-ui-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-verify-ui-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, includeObsidianUi: true });
@@ -137,7 +137,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when projection manifest is missing", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-missing-manifest-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-missing-manifest-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, inProjectView: true });
@@ -150,7 +150,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when a generated file no longer matches the manifest hash", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-hash-mismatch-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-hash-mismatch-"));
     tempRoots.push(outRoot);
     const projectRoot = await legacyExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, inProjectView: true });
@@ -163,7 +163,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when a generated Markdown link points to a missing vault file", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-broken-markdown-link-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-broken-markdown-link-"));
     tempRoots.push(outRoot);
     const projectRoot = await legacyExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -195,7 +195,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when a generated Markdown link points to a missing heading anchor", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-broken-heading-anchor-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-broken-heading-anchor-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -217,7 +217,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when an embedded Base link points to a missing view anchor", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-broken-base-anchor-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-broken-base-anchor-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -239,7 +239,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when a Chinese generated note is missing source path", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-cn-source-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-cn-source-"));
     tempRoots.push(outRoot);
     const projectRoot = await legacyExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -254,7 +254,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when source files changed after an in-project view export", async () => {
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-stale-project-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-stale-project-"));
     tempRoots.push(projectRoot);
     await fs.copy(await legacyExampleRoot(), projectRoot);
     const outRoot = path.join(projectRoot, "_views", "obsidian");
@@ -275,7 +275,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("accepts schema version 1 manifests without source content hashes", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-schema-v1-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-schema-v1-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -296,7 +296,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when projection manifest contains a local absolute path", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-absolute-manifest-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-absolute-manifest-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -317,7 +317,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when Review Map canvas is missing", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-missing-review-map-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-missing-review-map-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -330,7 +330,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when a canvas file node escapes the vault with Windows separators", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-canvas-traversal-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-canvas-traversal-"));
     tempRoots.push(root);
     const outRoot = path.join(root, "vault");
     const projectRoot = officialExampleRoot();
@@ -357,7 +357,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when a canvas edge points to a missing node", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-canvas-edge-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-canvas-edge-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -386,7 +386,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when a required Base view is missing", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-missing-base-view-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-missing-base-view-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -401,11 +401,11 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when optional Obsidian UI suggestion JSON is invalid", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-invalid-ui-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-invalid-ui-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, includeObsidianUi: true });
-    await fs.writeFile(path.join(outRoot, ".obsidian", "ai-video-workflow-suggested", "bookmarks.json"), "{ invalid json", "utf8");
+    await fs.writeFile(path.join(outRoot, ".obsidian", "cranefilm-suggested", "bookmarks.json"), "{ invalid json", "utf8");
 
     const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
 
@@ -414,11 +414,11 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when optional Obsidian UI suggestions omit a required bookmark route", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-missing-ui-route-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-missing-ui-route-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, includeObsidianUi: true });
-    const bookmarksPath = path.join(outRoot, ".obsidian", "ai-video-workflow-suggested", "bookmarks.json");
+    const bookmarksPath = path.join(outRoot, ".obsidian", "cranefilm-suggested", "bookmarks.json");
     const bookmarks = await fs.readJson(bookmarksPath) as { items: Array<{ path?: string }> };
     bookmarks.items = bookmarks.items.filter((item) => item.path !== "03_审阅工具/01_智能体交接.md");
     await fs.writeJson(bookmarksPath, bookmarks, { spaces: 2 });
@@ -437,11 +437,11 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when optional Obsidian UI config points to a missing vault path", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-missing-ui-path-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-missing-ui-path-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, includeObsidianUi: true });
-    const bookmarksPath = path.join(outRoot, ".obsidian", "ai-video-workflow-suggested", "bookmarks.json");
+    const bookmarksPath = path.join(outRoot, ".obsidian", "cranefilm-suggested", "bookmarks.json");
     const bookmarks = await fs.readJson(bookmarksPath) as { items: Array<Record<string, unknown>> };
     bookmarks.items.push({ type: "file", ctime: 0, path: "不存在.md", title: "坏路径" });
     await fs.writeJson(bookmarksPath, bookmarks, { spaces: 2 });
@@ -460,11 +460,11 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when optional Obsidian UI suggestion workspace JSON is invalid", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-invalid-ui-workspace-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-invalid-ui-workspace-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, includeObsidianUi: true });
-    await fs.writeFile(path.join(outRoot, ".obsidian", "ai-video-workflow-suggested", "workspace.json"), "{ invalid json", "utf8");
+    await fs.writeFile(path.join(outRoot, ".obsidian", "cranefilm-suggested", "workspace.json"), "{ invalid json", "utf8");
 
     const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
 
@@ -473,7 +473,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when a shot review page is missing an immersive review marker", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-shot-marker-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-shot-marker-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -498,7 +498,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when a linked shot review canvas is missing", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-shot-canvas-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-shot-canvas-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -511,7 +511,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when the project agent handoff page is missing", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-agent-handoff-missing-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-agent-handoff-missing-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -524,7 +524,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("fails when a shot page is missing the agent handoff entry link", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-agent-shot-marker-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-agent-shot-marker-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
@@ -539,7 +539,7 @@ describe("verifyObsidianVault", () => {
   });
 
   test("parses CRLF frontmatter without reporting missing source path", async () => {
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-obsidian-crlf-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-crlf-"));
     tempRoots.push(outRoot);
     const projectRoot = await legacyExampleRoot();
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });

@@ -395,7 +395,7 @@ describe("阶段二：media ingest 外部素材收编", () => {
     });
     expect(dryRes.dryRun).toBe(true);
     expect(dryRes.references).toHaveLength(1);
-    expect(await fs.pathExists(path.join(projectRoot, ".avw", "references.json"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, ".cranefilm", "references.json"))).toBe(false);
 
     const realRes = await ingestMediaFiles({
       projectRoot,
@@ -423,7 +423,7 @@ describe("阶段二：media ingest 外部素材收编", () => {
       sourceNote: "美术参考",
       sourceUrl: "https://jimeng.jianying.com/ai-tool/home"
     });
-    expect(renderMediaIngestSummary(realRes)).toContain("已登记至 .avw/references.json");
+    expect(renderMediaIngestSummary(realRes)).toContain("已登记至 .cranefilm/references.json");
   });
 
   test("模块 4D：media import-batch 支持来源留痕、--skip-duplicates 对账跳过与显式镜头视频识别", async () => {

@@ -1,6 +1,6 @@
 # Write Skills
 
-`ai-video-workflow` uses a **dual-layer skill architecture** so AI agents stay fast and accurate at runtime while deep domain rules remain maintainable in one place.
+`cranefilm` uses a **dual-layer skill architecture** so AI agents stay fast and accurate at runtime while deep domain rules remain maintainable in one place.
 
 ## 1. Dual-Layer Skill Structure
 
@@ -63,7 +63,7 @@ description: <one-sentence Chinese or bilingual summary of when this skill runs>
 - 若本文件与长文规则源或工作流主规范冲突，以长文规则源和主规范为准。
 ```
 
-Keep `## 核心规则` crisp and operational: state the single source of truth, forbidden edits (never hand-edit the 3 read-only auto sheets or `.avw/shot-overrides.json`), required closing commands (`content assemble`, `verify`, `review push` / MCP `review_push`), and absolute-path prohibition.
+Keep `## 核心规则` crisp and operational: state the single source of truth, forbidden edits (never hand-edit the 3 read-only auto sheets or `.cranefilm/shot-overrides.json`), required closing commands (`content assemble`, `verify`, `review push` / MCP `review_push`), and absolute-path prohibition.
 
 ## 4. Index Sync & Multi-Client `.agents/skills/` Distribution
 
@@ -72,7 +72,7 @@ Whenever you add, rename, or update a skill:
 1. Update `workflow/indexes/skill-index.md` to match the skill roster, scope, and model differences.
 2. Remember how `init` and `sync` distribute your `skills/<skill>/SKILL.md` bundles into generated film projects:
    - **Open-standard mirror**: automatically synced to `<project>/.agents/skills/<skill>/SKILL.md`, immediately discoverable by **Antigravity, Windsurf, Cline, Gemini CLI, VS Code (Copilot), OpenCode, Cherry Studio**, and any other open-standard agent client.
-   - **Native IDE mirrors**: synced to `.codex/skills/`, `.cursor/skills/`, `.claude/skills/`, and `.trae/skills/`, while longform sources mirror into `.codex/ai-video-workflow/skills/`, `.cursor/ai-video-workflow/skills/`, `.claude/ai-video-workflow/skills/`, and `.trae/documents/ai-video-workflow/skills/`.
+   - **Native IDE mirrors**: synced to `.codex/skills/`, `.cursor/skills/`, `.claude/skills/`, and `.trae/skills/`, while longform sources mirror into `.codex/cranefilm/skills/`, `.cursor/cranefilm/skills/`, `.claude/cranefilm/skills/`, and `.trae/documents/cranefilm/skills/`.
 3. Run `pnpm test` and `pnpm example:verify` to verify skill parity, frontmatter integrity, and sync coverage.
 
 ## Related Guides

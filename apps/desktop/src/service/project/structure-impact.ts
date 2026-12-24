@@ -4,8 +4,8 @@ import {
   CONTENT_ROOT_DIRECTORY,
   SCENE_OVERVIEW_FILE,
   SHOT_GROUP_OVERVIEW_FILE,
-} from "ai-video-workflow/lib/constants";
-import { sceneDirectoryName, shotDirectoryName, shotGroupDirectoryName, parseStoryboardDocument } from "ai-video-workflow/lib/content-tree";
+} from "cranefilm/lib/constants";
+import { sceneDirectoryName, shotDirectoryName, shotGroupDirectoryName, parseStoryboardDocument } from "cranefilm/lib/content-tree";
 import { AVW_DIR_NAME, MEDIA_REVIEW_FILE_NAME } from "../persist/avw-paths.js";
 import { readStructureFile, readStructureSnapshot, structureHash, type StructureNode, type StructureSnapshot } from "./structure-model.js";
 

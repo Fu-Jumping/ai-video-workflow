@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
 import {
   describeMediaFile,
   mediaOutputDirectory,
@@ -14,8 +14,8 @@ import {
   type MediaIdentity,
   type MediaRecord,
   type MediaReviewStatus,
-} from "ai-video-workflow/lib/media-records";
-import { createProject } from "ai-video-workflow/lib/init";
+} from "cranefilm/lib/media-records";
+import { createProject } from "cranefilm/lib/init";
 
 import { seedShot } from "./project-fixture.js";
 import type { ExportDraftGenerator, ExportDraftOutcome, ExportDraftRequest } from "../../src/service/tasks/export.js";

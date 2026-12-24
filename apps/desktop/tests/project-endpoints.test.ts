@@ -324,15 +324,15 @@ describe("GET 只读端点请求级", () => {
   it("health 探针与未知路径 404 兜底保持 M3 行为", async () => {
     const health = await fetch(`${base}/api/health`);
     expect(health.status).toBe(200);
-    expect(await health.json()).toEqual({ ok: true, service: "avw-desktop" });
+    expect(await health.json()).toEqual({ ok: true, service: "cranefilm-desktop" });
 
     const unknown = await fetch(`${base}/api/session`, { headers: auth() });
     expect(unknown.status).toBe(404);
   });
 
-  it("零写入：除活动会话锁文件 .avw/project.lock 外，全部只读请求完成后项目目录指纹不变（硬断言）", () => {
+  it("零写入：除活动会话锁文件 .cranefilm/project.lock 外，全部只读请求完成后项目目录指纹不变（硬断言）", () => {
     const after = fingerprintTree(projectRoot);
-    expect([...after.keys()].filter((k) => !fingerprintBefore.has(k))).toEqual([".avw/project.lock"]);
+    expect([...after.keys()].filter((k) => !fingerprintBefore.has(k))).toEqual([".cranefilm/project.lock"]);
     for (const [k, v] of fingerprintBefore) expect(after.get(k)).toBe(v);
   });
 });

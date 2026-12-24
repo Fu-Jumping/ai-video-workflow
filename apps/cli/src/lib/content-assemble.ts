@@ -1899,7 +1899,7 @@ export interface CollectLockedPromptOverridesOptions {
 }
 
 /**
- * 从只读 `.avw/shot-overrides.json` 数据中采集真正处于手工锁定状态的镜头摘要。
+ * 从只读 `.cranefilm/shot-overrides.json` 数据中采集真正处于手工锁定状态的镜头摘要。
  *
  * 规则：
  * - 过滤掉 `skipKeyframes === true` 或位于 `deletedKeyframeIds` 中的已删关键帧；
@@ -1975,14 +1975,14 @@ export interface ShotOverridesForAssemble {
 }
 
 /**
- * 只读读取桌面端覆写文件 `.avw/shot-overrides.json`。
+ * 只读读取桌面端覆写文件 `.cranefilm/shot-overrides.json`。
  *
  * 文件缺失、JSON 损坏或结构不合法时一律安静返回 null，绝不写入、绝不抛错。
  */
 export async function readShotOverridesForAssemble(
   projectRoot: string
 ): Promise<ShotOverridesForAssemble | null> {
-  const overridePath = path.join(projectRoot, ".avw", "shot-overrides.json");
+  const overridePath = path.join(projectRoot, ".cranefilm", "shot-overrides.json");
   if (!(await fs.pathExists(overridePath))) {
     return null;
   }
@@ -3656,7 +3656,7 @@ export interface AssembleResult {
   issues: VerificationIssue[];
   /** 写盘失败清单：多文件整理中途失败时逐项报告，失败后可直接重试。dry-run 恒为空。 */
   writeFailures: AssembleWriteFailure[];
-  /** 桌面端 `.avw/shot-overrides.json` 手工锁定提示词镜头摘要（非空时提供，绝不写入 issues）。 */
+  /** 桌面端 `.cranefilm/shot-overrides.json` 手工锁定提示词镜头摘要（非空时提供，绝不写入 issues）。 */
   lockedOverrides?: LockedShotOverrideSummary[];
 }
 
@@ -4323,7 +4323,7 @@ export function renderAssembleSummary(result: AssembleResult): string {
     lines.push(
       "  提示：以下 " +
         String(result.lockedOverrides.length) +
-        " 个镜头已在桌面端手工锁定提示词（.avw/shot-overrides.json），上游分镜修改不会自动覆盖锁定文案，如需同步请在桌面端核对合并或解锁："
+        " 个镜头已在桌面端手工锁定提示词（.cranefilm/shot-overrides.json），上游分镜修改不会自动覆盖锁定文案，如需同步请在桌面端核对合并或解锁："
     );
     for (const item of result.lockedOverrides) {
       const parts: string[] = [];

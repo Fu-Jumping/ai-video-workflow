@@ -280,7 +280,7 @@ describe("应用设置弹窗 · 加载失败、关闭与浮层行为", () => {
     expect(screen.getByRole("dialog", { name: "应用设置" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "项目导航" })).toBeNull();
     expect(screen.getByTestId("app-titlebar")).not.toHaveTextContent("设置");
-    expect(screen.getByRole("heading", { name: "AVW 创作台" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "CraneFilm" })).toBeInTheDocument();
     expect(document.querySelector(".settings-backdrop")).toBeNull();
   });
 

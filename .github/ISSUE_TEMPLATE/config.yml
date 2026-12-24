@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: "Security Vulnerability / 安全漏洞私密上报"
-    url: "https://github.com/Fu-Jumping/ai-video-workflow/security/advisories/new"
+    url: "https://github.com/Fu-Jumping/cranefilm/security/advisories/new"
     about: "Privately report security issues (credentials, path safety, unauthorized credit spend) instead of opening a public issue. / 请通过私密通道上报安全漏洞，切勿公开披露。"
   - name: "General Q&A / Show & Tell / 使用咨询与作品分享"
-    url: "https://github.com/Fu-Jumping/ai-video-workflow/discussions"
-    about: "Ask usage questions, discuss filmmaking workflows, or showcase short films made with AI Video Workflow. / 日常使用咨询、流程讨论或分享你的作品。"
+    url: "https://github.com/Fu-Jumping/cranefilm/discussions"
+    about: "Ask usage questions, discuss filmmaking workflows, or showcase short films made with CraneFilm. / 日常使用咨询、流程讨论或分享你的作品。"

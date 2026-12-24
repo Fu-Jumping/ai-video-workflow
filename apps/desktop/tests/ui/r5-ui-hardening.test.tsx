@@ -392,8 +392,8 @@ describe("Round 5 Track B UI 加固回归", () => {
   });
 
   it("P0-1: CropDialog 透传 res.crop；Step 4 与 Step 5 优先绑定 res.crop 而非 crops.at(-1)", async () => {
-    const exactCrop = { id: "crop-exact", relativePath: ".avw/cache/crops/exact.png", sha256: SHA_C };
-    const staleLastCrop = { id: "crop-other", relativePath: ".avw/cache/crops/other.png", sha256: SHA_D };
+    const exactCrop = { id: "crop-exact", relativePath: ".cranefilm/cache/crops/exact.png", sha256: SHA_C };
+    const staleLastCrop = { id: "crop-other", relativePath: ".cranefilm/cache/crops/other.png", sha256: SHA_D };
     const updatedItem = makeLibraryItem(1, { crops: [exactCrop, staleLastCrop] });
     const onCropped = vi.fn();
 
@@ -441,7 +441,7 @@ describe("Round 5 Track B UI 加固回归", () => {
     await waitFor(() => expect(step4PreviewBody).not.toBeNull());
     expect((step4PreviewBody!.referenceOrder as Array<Record<string, unknown>>)[0]).toMatchObject({
       cropId: "crop-exact",
-      path: ".avw/cache/crops/exact.png",
+      path: ".cranefilm/cache/crops/exact.png",
       sha256: SHA_C,
     });
     view4.unmount();
@@ -473,7 +473,7 @@ describe("Round 5 Track B UI 加固回归", () => {
     await waitFor(() => expect(step5PreviewBody).not.toBeNull());
     expect((step5PreviewBody!.referenceOrder as Array<Record<string, unknown>>)[0]).toMatchObject({
       cropId: "crop-exact",
-      path: ".avw/cache/crops/exact.png",
+      path: ".cranefilm/cache/crops/exact.png",
       sha256: SHA_C,
     });
   });

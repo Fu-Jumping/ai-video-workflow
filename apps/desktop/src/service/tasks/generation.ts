@@ -7,13 +7,13 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
 import {
   buildContentTree,
   sceneDirectoryName,
   shotDirectoryName,
   shotGroupDirectoryName,
-} from "ai-video-workflow/lib/content-tree";
+} from "cranefilm/lib/content-tree";
 import {
   allocateMediaTarget,
   assetLibraryDraftsDirectory,
@@ -34,8 +34,8 @@ import {
   type MediaCategory,
   type MediaIdentity,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
-import { resolveSettingEntityDir } from "ai-video-workflow/lib/setting-models";
+} from "cranefilm/lib/media-records";
+import { resolveSettingEntityDir } from "cranefilm/lib/setting-models";
 
 import {
   DEFAULT_IMAGE_MODEL_KEY,
@@ -45,7 +45,7 @@ import {
   getDefaultVideoMode,
   getImageModeType,
   resolveLegacyVideoModelKey,
-} from "ai-video-workflow/lib/libtv/model-catalog";
+} from "cranefilm/lib/libtv/model-catalog";
 import { atomicWriteFile, type AtomicWriteMediaKind } from "../project/atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "../project/external-review-service.js";
 import { filterAssembledTouchedPaths } from "../project/keyframe-source-sync.js";
@@ -516,7 +516,7 @@ async function saveAndArchiveArtifacts(input: {
         throw new Error(`自由草稿落盘后校验为空或损坏：${targetRelativePath}`);
       }
 
-      // 自由创作产物仅登记入 .avw/references.json，绝不写入正式 素材记录/ 避免污染 Step 2/4 门禁。
+      // 自由创作产物仅登记入 .cranefilm/references.json，绝不写入正式 素材记录/ 避免污染 Step 2/4 门禁。
       await registerExistingDraftInLibrary(projectRoot, {
         relativePath: targetRelativePath,
         fileName: targetFileName,
@@ -540,7 +540,7 @@ async function saveAndArchiveArtifacts(input: {
           ...(actualCredits === undefined ? {} : { actualCredits }),
           reviewStatus: "unreviewed",
           humanState: "waiting",
-          mediaRecordPath: ".avw/references.json",
+          mediaRecordPath: ".cranefilm/references.json",
           batchRecordPath: "",
         };
       }

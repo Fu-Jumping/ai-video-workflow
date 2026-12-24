@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LIBTV_IMAGE_MODELS, LIBTV_VIDEO_MODELS, MODE_TYPE_LABELS } from "ai-video-workflow/lib/libtv/model-catalog";
+import { LIBTV_IMAGE_MODELS, LIBTV_VIDEO_MODELS, MODE_TYPE_LABELS } from "cranefilm/lib/libtv/model-catalog";
 
 import type { Step2SettingsWorkspaceView } from "../../src/service/project/setting-entities-service.js";
 import {

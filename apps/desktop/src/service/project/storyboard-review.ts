@@ -1,9 +1,9 @@
 import path from "node:path";
 import { readFile, realpath } from "node:fs/promises";
 
-import { effectiveKeyframeMode, effectiveMaxShotSeconds, effectiveWorkflowProfile } from "ai-video-workflow/lib/constants";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
-import { findModelByKey, resolveLegacyVideoModelKey } from "ai-video-workflow/lib/libtv/model-catalog";
+import { effectiveKeyframeMode, effectiveMaxShotSeconds, effectiveWorkflowProfile } from "cranefilm/lib/constants";
+import { readProjectConfig } from "cranefilm/lib/project-config";
+import { findModelByKey, resolveLegacyVideoModelKey } from "cranefilm/lib/libtv/model-catalog";
 import {
   buildContentTree,
   parseStoryboardDocument,
@@ -13,10 +13,10 @@ import {
   type ContentTreeShot,
   type ContentTreeScene,
   type StoryboardDocument,
-} from "ai-video-workflow/lib/content-tree";
-import type { KeyframeMode, ProjectConfig, WorkflowProfile } from "ai-video-workflow/lib/types";
-import { loadMaterialIndex, type MaterialIndex } from "ai-video-workflow/lib/content-assemble";
-import { extractEntityRefs, extractReferenceAssets, type EntityRefToken, type ReferenceAssetToken } from "ai-video-workflow/lib/reference-assets";
+} from "cranefilm/lib/content-tree";
+import type { KeyframeMode, ProjectConfig, WorkflowProfile } from "cranefilm/lib/types";
+import { loadMaterialIndex, type MaterialIndex } from "cranefilm/lib/content-assemble";
+import { extractEntityRefs, extractReferenceAssets, type EntityRefToken, type ReferenceAssetToken } from "cranefilm/lib/reference-assets";
 import {
   canonicalMediaObjectId,
   mediaIdentityCanonicalKey,
@@ -24,8 +24,8 @@ import {
   videoPurpose,
   type MediaCategory,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
-import type { SettingKind } from "ai-video-workflow/lib/setting-models";
+} from "cranefilm/lib/media-records";
+import type { SettingKind } from "cranefilm/lib/setting-models";
 import type { ProjectSnapshot } from "./read-model.js";
 import { candidateFileInfo, mediaAssetViewOf, type MediaAssetView } from "./read-model.js";
 import { readMediaReviewStore } from "../persist/media-review-store.js";

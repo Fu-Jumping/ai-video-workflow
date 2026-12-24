@@ -17,12 +17,12 @@
     "CLAUDE.md",
     ".claude/skills/",
     ".claude/commands/",
-    ".claude/ai-video-workflow/"
+    ".claude/cranefilm/"
   ],
   "generatedSurfaces": [
     ".claude/skills/",
     ".claude/commands/",
-    ".claude/ai-video-workflow/",
+    ".claude/cranefilm/",
     "_views/obsidian/"
   ],
   "userOwnedSurfaces": [
@@ -37,12 +37,12 @@
   "sourceOfTruth": "project-step-files",
   "handoffSurfaces": [
     "CLAUDE.md",
-    ".claude/commands/ai-video-workflow.md",
+    ".claude/commands/cranefilm.md",
     ".claude/skills/film-workflow/SKILL.md",
-    ".claude/ai-video-workflow/WORKFLOW_OVERVIEW.md"
+    ".claude/cranefilm/WORKFLOW_OVERVIEW.md"
   ],
   "verificationCommands": [
-    "ai-video-workflow verify --project <path> --ide claude-code"
+    "cranefilm verify --project <path> --ide claude-code"
   ],
   "forbiddenWrites": [
     "_views/obsidian/01_阶段审核/",

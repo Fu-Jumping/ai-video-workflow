@@ -2,12 +2,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 
-import { withProjectFileLock } from "ai-video-workflow/lib/project-file-lock";
+import { withProjectFileLock } from "cranefilm/lib/project-file-lock";
 
 export const DEFAULT_INTERNAL_WRITE_GRACE_MS = 300;
 
 // 同进程、同项目的持久化读改写串行（基于 AsyncLocalStorage 支持同调用链重入，防锁内调用存储层自死锁）；
-// 保持进程内 FIFO 排队的前提下，内层接入跨进程 Level 1 写锁（.avw/.write.lock），
+// 保持进程内 FIFO 排队的前提下，内层接入跨进程 Level 1 写锁（.cranefilm/.write.lock），
 // 并同步维护自写抑制计数与释放后 300ms 宽限期，通知文件监听模块忽略桌面端自己触发的变更事件。
 const tails = new Map<string, Promise<unknown>>();
 const activeLocks = new AsyncLocalStorage<ReadonlySet<string>>();

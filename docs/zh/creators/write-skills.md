@@ -1,6 +1,6 @@
 # 编写 Skills
 
-`ai-video-workflow` 采用 **双层 Skill 架构**，让外部 AI 在运行时快速精准识别职责边界，同时把深度创作方法论集中沉淀在统一长文规则源中。
+`cranefilm` 采用 **双层 Skill 架构**，让外部 AI 在运行时快速精准识别职责边界，同时把深度创作方法论集中沉淀在统一长文规则源中。
 
 ## 1. 双层 Skill 目录结构
 
@@ -63,7 +63,7 @@ description: 一句话说明本技能的适用目标与边界。
 - 若本文件与长文规则源或工作流主规范冲突，以长文规则源和主规范为准。
 ```
 
-`## 核心规则` 应保持直白、可执行：写清唯一事实源位置、禁改红线（严禁手改 3 份自动只读总单与 `.avw/shot-overrides.json`）、收尾命令（`content assemble`、`verify`、`review push` / MCP `review_push`），以及正式文稿严禁本机绝对路径的要求。
+`## 核心规则` 应保持直白、可执行：写清唯一事实源位置、禁改红线（严禁手改 3 份自动只读总单与 `.cranefilm/shot-overrides.json`）、收尾命令（`content assemble`、`verify`、`review push` / MCP `review_push`），以及正式文稿严禁本机绝对路径的要求。
 
 ## 4. 索引同步与 `.agents/skills/` 跨端自动分发
 
@@ -72,7 +72,7 @@ description: 一句话说明本技能的适用目标与边界。
 1. 同步更新 `workflow/indexes/skill-index.md`，确保技能清单、输入输出与模型差异描述一致。
 2. `init` 与 `sync` 会把 `skills/<skill>/SKILL.md` 自动分发到两套运行表面：
    - **通用开放标准目录**：同步至 `<project>/.agents/skills/<skill>/SKILL.md`，立即被 **Antigravity、Windsurf、Cline、Gemini CLI、VS Code (Copilot)、OpenCode、Cherry Studio** 等开放标准客户端识别。
-   - **原生 IDE 技能镜像**：同步至 `.codex/skills/`、`.cursor/skills/`、`.claude/skills/` 与 `.trae/skills/`，同时将长文源镜像至各 IDE 的 `ai-video-workflow/skills/` 目录。
+   - **原生 IDE 技能镜像**：同步至 `.codex/skills/`、`.cursor/skills/`、`.claude/skills/` 与 `.trae/skills/`，同时将长文源镜像至各 IDE 的 `cranefilm/skills/` 目录。
 3. 运行 `pnpm test` 与 `pnpm example:verify`，验证技能结构、frontmatter 与同步镜像全部通过。
 
 ## 相关指南

@@ -20,9 +20,9 @@ import {
   parseMediaRecord,
   writeMediaRecord,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+} from "cranefilm/lib/media-records";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 
 /* ---------------- 夹具与临时 server（与 E6 同模式） ---------------- */
 
@@ -395,7 +395,7 @@ describe("E9 人工审核标记 · 标记 → 落盘 → 派生联动 → 待重
   });
 
   it("会话日志不扩合同：标记动作不落 会话日志.jsonl（D21 分工）", () => {
-    expect(existsSync(path.join(handle.projectRoot, ".avw", "session-events.jsonl"))).toBe(false);
+    expect(existsSync(path.join(handle.projectRoot, ".cranefilm", "session-events.jsonl"))).toBe(false);
   });
 });
 

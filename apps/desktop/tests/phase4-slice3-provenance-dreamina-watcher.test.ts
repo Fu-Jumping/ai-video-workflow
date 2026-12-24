@@ -1,8 +1,8 @@
 // 方向 4 切片 3（模块 4D）桌面后端测试：
 // 1. POST /api/media/ingest 支持 category="style"、来源留痕（platform/model/prompt/note/sourceUrl）与 skipDuplicates，拒绝非法/签名链接；
 // 2. buildGenerationPickingQueue（GET /api/generation/picking-queue）从内存复用透出 PickingCandidateItem.source/platform/model/prompt/note；
-// 3. .avw/dreamina-bindings.json CLI <-> Desktop 跨端共享一致，且 readDreaminaBindingsReadOnly 损坏零写盘；
-// 4. project-watcher 对 .avw/references.json、assets/library/、.avw/dreamina-bindings.json 真实防抖推送脱敏相对路径。
+// 3. .cranefilm/dreamina-bindings.json CLI <-> Desktop 跨端共享一致，且 readDreaminaBindingsReadOnly 损坏零写盘；
+// 4. project-watcher 对 .cranefilm/references.json、assets/library/、.cranefilm/dreamina-bindings.json 真实防抖推送脱敏相对路径。
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -13,8 +13,8 @@ import {
   bindDreaminaCanvas as cliBindDreaminaCanvas,
   readDreaminaBindingsReadOnly as cliReadDreaminaBindingsReadOnly,
   upsertDreaminaReference as cliUpsertDreaminaReference,
-} from "ai-video-workflow/lib/dreamina-bindings";
-import { listMediaRecords, writeMediaRecord } from "ai-video-workflow/lib/media-records";
+} from "cranefilm/lib/dreamina-bindings";
+import { listMediaRecords, writeMediaRecord } from "cranefilm/lib/media-records";
 import {
   bindDreaminaCanvas as desktopBindDreaminaCanvas,
   dreaminaBindingsPath,
@@ -233,7 +233,7 @@ describe("模块 4D 桌面后端：来源留痕入库、暗房候选透出、即
     expect(importedKfFallback?.note).toBe("手动外生精修");
   });
 
-  it("即梦 .avw/dreamina-bindings.json 跨端共享：CLI 与 Desktop 双向互通且只读坏文件零写盘", async () => {
+  it("即梦 .cranefilm/dreamina-bindings.json 跨端共享：CLI 与 Desktop 双向互通且只读坏文件零写盘", async () => {
     const projectRoot = mkdtempSync(path.join(tmpdir(), "avw-phase4-s3-dreamina-"));
     extraDirs.push(projectRoot);
 
@@ -279,13 +279,13 @@ describe("模块 4D 桌面后端：来源留痕入库、暗房候选透出、即
     const ro = await desktopReadDreaminaBindingsReadOnly(projectRoot);
     expect(ro.ok).toBe(false);
     expect(ro.corrupt).toBe(true);
-    expect(readdirSync(path.join(projectRoot, ".avw"))).toEqual(["dreamina-bindings.json"]);
+    expect(readdirSync(path.join(projectRoot, ".cranefilm"))).toEqual(["dreamina-bindings.json"]);
   });
 
-  it("project-watcher 真实监听 .avw/references.json、assets/library/ 与 .avw/dreamina-bindings.json 变更并推送脱敏相对路径", async () => {
+  it("project-watcher 真实监听 .cranefilm/references.json、assets/library/ 与 .cranefilm/dreamina-bindings.json 变更并推送脱敏相对路径", async () => {
     const projectRoot = mkdtempSync(path.join(tmpdir(), "avw-phase4-s3-watch-"));
     extraDirs.push(projectRoot);
-    mkdirSync(path.join(projectRoot, ".avw"), { recursive: true });
+    mkdirSync(path.join(projectRoot, ".cranefilm"), { recursive: true });
     mkdirSync(path.join(projectRoot, "assets", "library", "references"), { recursive: true });
 
     const events: ProjectFilesChangedEvent[] = [];
@@ -299,13 +299,13 @@ describe("模块 4D 桌面后端：来源留痕入库、暗房候选透出、即
     try {
       expect(watcher.active).toBe(true);
       writeFileSync(
-        path.join(projectRoot, ".avw", "references.json"),
+        path.join(projectRoot, ".cranefilm", "references.json"),
         JSON.stringify({ version: 1, schemaVersion: 1, items: [], updatedAt: new Date().toISOString() }),
         "utf8",
       );
       writeFileSync(path.join(projectRoot, "assets", "library", "references", "ref-1.png"), PNG_1X1);
       writeFileSync(
-        path.join(projectRoot, ".avw", "dreamina-bindings.json"),
+        path.join(projectRoot, ".cranefilm", "dreamina-bindings.json"),
         JSON.stringify({ schemaVersion: 1, canvas: null, references: {}, updatedAt: null }),
         "utf8",
       );
@@ -314,9 +314,9 @@ describe("模块 4D 桌面后端：来源留痕入库、暗房候选透出、即
       while (Date.now() < deadline) {
         const allPaths = new Set(events.flatMap((e) => e.relPaths));
         if (
-          allPaths.has(".avw/references.json")
+          allPaths.has(".cranefilm/references.json")
           && allPaths.has("assets/library/references/ref-1.png")
-          && allPaths.has(".avw/dreamina-bindings.json")
+          && allPaths.has(".cranefilm/dreamina-bindings.json")
         ) {
           break;
         }
@@ -325,8 +325,8 @@ describe("模块 4D 桌面后端：来源留痕入库、暗房候选透出、即
 
       const allPaths = new Set(events.flatMap((e) => e.relPaths));
       const allCats = new Set(events.flatMap((e) => e.categories));
-      expect(allPaths.has(".avw/references.json") || allPaths.has("assets/library/references/ref-1.png")).toBe(true);
-      expect(allPaths.has(".avw/dreamina-bindings.json")).toBe(true);
+      expect(allPaths.has(".cranefilm/references.json") || allPaths.has("assets/library/references/ref-1.png")).toBe(true);
+      expect(allPaths.has(".cranefilm/dreamina-bindings.json")).toBe(true);
       expect(allCats.has("media")).toBe(true);
       expect(allCats.has("config")).toBe(true);
       for (const ev of events) {

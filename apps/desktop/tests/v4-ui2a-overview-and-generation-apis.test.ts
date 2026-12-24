@@ -15,9 +15,9 @@ import {
   writeMediaRecord,
   type MediaIdentity,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { settingMediaIdentity } from "ai-video-workflow/lib/setting-media";
+} from "cranefilm/lib/media-records";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { settingMediaIdentity } from "cranefilm/lib/setting-media";
 
 import { createRequestHandler } from "../src/service/main.js";
 import { buildOverviewDashboard } from "../src/service/project/overview-aggregator.js";

@@ -20,7 +20,7 @@
   <rect x="2" y="2" width="1436" height="816" rx="22" fill="url(#bg)" stroke="#232a38" stroke-width="2"/>
 
   <!-- Header -->
-  <text x="56" y="64" fill="#f3f6fb" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="30" font-weight="800">AI Video Workflow · System Architecture Panorama</text>
+  <text x="56" y="64" fill="#f3f6fb" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="30" font-weight="800">CraneFilm · System Architecture Panorama</text>
   <text x="56" y="96" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="16" font-weight="500">One local film project folder as the Single Source of Truth — shared by Human Director Desktop, CLI, MCP Server, and 11 External AI Clients</text>
 
   <!-- Layer 1: Human Director Desktop (Left) -->
@@ -31,7 +31,7 @@
   <text x="78" y="228" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Script, World Settings &amp; Storyboard Workspaces</text>
   <text x="78" y="250" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Darkroom Media Picking &amp; Provenance Badges</text>
   <text x="78" y="272" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Centralized Review (#/review): Field Partial Keep</text>
-  <text x="78" y="294" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Manual Prompt Lock (.avw/shot-overrides.json)</text>
+  <text x="78" y="294" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Manual Prompt Lock (.cranefilm/shot-overrides.json)</text>
   <text x="78" y="316" fill="#94a3b8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13">• Built-In Bundled MCP Launcher (Zero Install)</text>
   <text x="78" y="346" fill="#34d399" font-family="JetBrains Mono, Consolas, monospace" font-size="12">Zero silent overwrites · Cross-process file lock</text>
 
@@ -54,7 +54,7 @@
   <text x="518" y="254" fill="#e2e8f0" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13.5">2. AI pushes review batch (review_push / CLI review push)</text>
   <text x="518" y="280" fill="#e2e8f0" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13.5">3. Director reviews diffs, keeps per-field or adds ANN-xxx notes</text>
   <text x="518" y="306" fill="#e2e8f0" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13.5">4. AI resolves ANN-xxx while respecting locked shot overrides</text>
-  <text x="720" y="338" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="12">.avw/review-queue · .avw/review-annotations · .avw/shot-overrides</text>
+  <text x="720" y="338" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="12">.cranefilm/review-queue · .cranefilm/review-annotations · .cranefilm/shot-overrides</text>
 
   <!-- Horizontal bidirectional arrows -->
   <line x1="436" y1="256" x2="484" y2="256" stroke="#00d0dc" stroke-width="2.2" marker-end="url(#arrowCyan)" marker-start="url(#arrowCyan)"/>

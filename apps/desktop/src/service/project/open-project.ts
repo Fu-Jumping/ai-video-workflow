@@ -9,11 +9,11 @@ import {
   CONTENT_FORMAT_VERSION,
   PROJECT_FORMAT_VERSION,
   STEP_DIR_BY_NUMBER,
-} from "ai-video-workflow/lib/constants";
-import { contentFormatVersion, projectFormatVersion, readProjectConfig } from "ai-video-workflow/lib/project-config";
-import { readWorkflowProjectConfig } from "ai-video-workflow/lib/project-root";
-import { resolveContentMode } from "ai-video-workflow/lib/content-tree";
-import type { ContentMode, ProjectConfig, VerificationIssue } from "ai-video-workflow/lib/types";
+} from "cranefilm/lib/constants";
+import { contentFormatVersion, projectFormatVersion, readProjectConfig } from "cranefilm/lib/project-config";
+import { readWorkflowProjectConfig } from "cranefilm/lib/project-root";
+import { resolveContentMode } from "cranefilm/lib/content-tree";
+import type { ContentMode, ProjectConfig, VerificationIssue } from "cranefilm/lib/types";
 import { resolveDesktopVersion } from "../settings/about-and-update.js";
 
 /** 打开失败的错误码。 */
@@ -80,7 +80,7 @@ const PROJECT_TRACE_NAMES = new Set<string>([
   "工作记录",
   "素材记录",
   "桌面智能体",
-  ".avw",
+  ".cranefilm",
   "project.yaml",
 ]);
 

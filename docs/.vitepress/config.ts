@@ -16,7 +16,7 @@ const enSidebar = [
   {
     text: "Desktop Workbench",
     items: [
-      { text: "AVW Desktop Guide", link: "/en/desktop/" }
+      { text: "CraneFilm Guide", link: "/en/desktop/" }
     ]
   },
   {
@@ -96,7 +96,7 @@ const zhSidebar = [
   {
     text: "桌面工作台",
     items: [
-      { text: "AVW Desktop 桌面端指南", link: "/zh/desktop/" }
+      { text: "CraneFilm 桌面端指南", link: "/zh/desktop/" }
     ]
   },
   {
@@ -165,7 +165,7 @@ const zhSidebar = [
 
 export default defineConfig({
   base,
-  title: "AI Video Workflow",
+  title: "CraneFilm",
   description:
     "File-first AI film production workflow uniting the Director Desktop Workbench, CLI, zero-install MCP server, and 11 external AI clients.",
   head: [
@@ -175,7 +175,7 @@ export default defineConfig({
   srcExclude: ["context-engineering/**", "local-only/**", "plans/**"],
   themeConfig: {
     logo: "/logo.svg",
-    siteTitle: "AI Video Workflow",
+    siteTitle: "CraneFilm",
     search: {
       provider: "local",
       options: {
@@ -201,7 +201,7 @@ export default defineConfig({
       }
     },
     socialLinks: [
-      { icon: "github", link: "https://github.com/Fu-Jumping/ai-video-workflow" }
+      { icon: "github", link: "https://github.com/Fu-Jumping/cranefilm" }
     ],
     nav: [
       { text: "English", link: "/en/" },
@@ -226,7 +226,7 @@ export default defineConfig({
           "/en/": enSidebar
         },
         editLink: {
-          pattern: "https://github.com/Fu-Jumping/ai-video-workflow/edit/master/docs/:path",
+          pattern: "https://github.com/Fu-Jumping/cranefilm/edit/master/docs/:path",
           text: "Edit this page on GitHub"
         },
         docFooter: {
@@ -255,7 +255,7 @@ export default defineConfig({
           "/zh/": zhSidebar
         },
         editLink: {
-          pattern: "https://github.com/Fu-Jumping/ai-video-workflow/edit/master/docs/:path",
+          pattern: "https://github.com/Fu-Jumping/cranefilm/edit/master/docs/:path",
           text: "在 GitHub 上编辑此页"
         },
         docFooter: {

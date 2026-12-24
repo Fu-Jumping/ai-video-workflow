@@ -419,7 +419,7 @@ describe("V6 Full UI Sweep S4 (Step 4-5 & Reference Components)", () => {
                 visualBody: b.visualBody ?? baseKf.visualBody,
                 assembledPrompt: b.assembledPrompt ?? "",
               },
-              snapshotRelPath: ".avw/snapshots/s4.json",
+              snapshotRelPath: ".cranefilm/snapshots/s4.json",
             });
           },
         },
@@ -440,7 +440,7 @@ describe("V6 Full UI Sweep S4 (Step 4-5 & Reference Components)", () => {
                 segments: baseShot.segments.map((s, idx) => ({ ...s, rawText: b.segmentLines?.[idx] ?? s.rawText })),
                 assembledPrompt: b.assembledPrompt ?? "",
               },
-              snapshotRelPath: ".avw/snapshots/s5.json",
+              snapshotRelPath: ".cranefilm/snapshots/s5.json",
             });
           },
         },
@@ -614,7 +614,7 @@ describe("V6 Full UI Sweep S4 (Step 4-5 & Reference Components)", () => {
     fireEvent.click(saveBtn);
     expect(saveCallCount).toBe(1);
     await act(async () => {
-      resolveSave?.(okBody({ keyframe: currentView4.shots[0]!.keyframes[0]!, snapshotRelPath: ".avw/s.json" }));
+      resolveSave?.(okBody({ keyframe: currentView4.shots[0]!.keyframes[0]!, snapshotRelPath: ".cranefilm/s.json" }));
     });
   });
 

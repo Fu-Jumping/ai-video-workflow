@@ -770,7 +770,7 @@ describe("模块 2C：右栏双视角、总单冲突一键重拼、无基线引�
           detail: {
             projectRoot: SUMMARY_FIXTURE.projectRoot,
             categories: ["review-queue"],
-            relPaths: [".avw/review-queue/batch-ext.json"],
+            relPaths: [".cranefilm/review-queue/batch-ext.json"],
             at: "2026-12-21T10:55:00.000Z",
           },
         }),

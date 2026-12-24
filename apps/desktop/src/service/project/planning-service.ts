@@ -2,14 +2,14 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { SCRIPT_FILE, STEP_DIR_BY_NUMBER, STORY_KERNEL_FILE } from "ai-video-workflow/lib/constants";
+import { SCRIPT_FILE, STEP_DIR_BY_NUMBER, STORY_KERNEL_FILE } from "cranefilm/lib/constants";
 
 const PLANNING_SCRIPT_REL = `${STEP_DIR_BY_NUMBER[1]}/${SCRIPT_FILE}`;
 const PLANNING_KERNEL_REL = `${STEP_DIR_BY_NUMBER[1]}/${STORY_KERNEL_FILE}`;
 const RESEARCH_DIR = STEP_DIR_BY_NUMBER[0];
 
 import { resolveAvwSafePath, SNAPSHOTS_DIR_NAME } from "../persist/avw-paths.js";
-import { buildContentTree } from "ai-video-workflow/lib/content-tree";
+import { buildContentTree } from "cranefilm/lib/content-tree";
 import { atomicWriteFile } from "./atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
 import { applyCascadeImpactUnlocked } from "./cascade-engine.js";
@@ -191,7 +191,7 @@ export interface PlanningImpactResult {
 }
 
 const DISALLOWED_STEP_PREFIXES = [
-  ".avw/",
+  ".cranefilm/",
   "工作记录/",
   "素材记录/",
   `${STEP_DIR_BY_NUMBER[2]}/`,

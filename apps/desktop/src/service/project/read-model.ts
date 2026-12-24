@@ -14,20 +14,20 @@ import {
   activeWorkflowSteps,
   effectiveKeyframeMode,
   effectiveWorkflowProfile,
-} from "ai-video-workflow/lib/constants";
+} from "cranefilm/lib/constants";
 import {
   listStep2SettingDocuments,
   type Step2SettingDocument,
   type TopLevelSettingKind,
-} from "ai-video-workflow/lib/setting-models";
+} from "cranefilm/lib/setting-models";
 import {
   buildContentTree,
   displayNameFromTitle,
   firstHeading,
   type ContentTree,
   type ContentTreeShot,
-} from "ai-video-workflow/lib/content-tree";
-import { buildShotGraph, type ShotGraph, type ShotGraphShot } from "ai-video-workflow/lib/shot-graph";
+} from "cranefilm/lib/content-tree";
+import { buildShotGraph, type ShotGraph, type ShotGraphShot } from "cranefilm/lib/shot-graph";
 import {
   canonicalMediaObjectId,
   describeMediaCandidateState,
@@ -42,18 +42,18 @@ import {
   type MediaCandidateRecord,
   type MediaCategory,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
+} from "cranefilm/lib/media-records";
 import {
   primaryMediaCandidate,
   type HumanReviewState,
-} from "ai-video-workflow/lib/media-human-state";
-import { readState } from "ai-video-workflow/lib/libtv/project-binding";
+} from "cranefilm/lib/media-human-state";
+import { readState } from "cranefilm/lib/libtv/project-binding";
 import {
   loadMaterialIndex,
   shotReferenceAssets,
   type MaterialIndex,
-} from "ai-video-workflow/lib/content-assemble";
-import type { ContentMode, KeyframeMode, VerificationIssue, WorkflowProfile } from "ai-video-workflow/lib/types";
+} from "cranefilm/lib/content-assemble";
+import type { ContentMode, KeyframeMode, VerificationIssue, WorkflowProfile } from "cranefilm/lib/types";
 import { AVW_PROPOSALS_PENDING_REL_DIR } from "../persist/avw-paths.js";
 
 import { readShotOverrides } from "./cascade-engine.js";
@@ -273,7 +273,7 @@ export interface ProjectSnapshot {
   issues: VerificationIssue[];
   /** 软警告（如素材记录版本漂移）；不影响读取。 */
   warnings: string[];
-  /** .avw/proposals/pending/ 下的提案文件（.proposal.json 相对路径清单；目录不存在为空数组）。 */
+  /** .cranefilm/proposals/pending/ 下的提案文件（.proposal.json 相对路径清单；目录不存在为空数组）。 */
   pendingProposals: string[];
   /** 待确认提案概要（E4 二轮：读 .proposal.json 取 id/状态/概要；坏文件不进概要但仍在路径清单）。 */
   pendingProposalSummaries: Array<{ id: string; status: string; summary: string }>;
@@ -709,7 +709,7 @@ interface PendingProposalScan {
 }
 
 /**
- * 待确认修改提案：扫描 .avw/proposals/pending/ 下的 *.proposal.json（E4 二轮口径）。
+ * 待确认修改提案：扫描 .cranefilm/proposals/pending/ 下的 *.proposal.json（E4 二轮口径）。
  * 目录不存在返回空（没有提案是正常态，不是错误）；概要取 requirements.newGoal，
  * JSON 解析失败或字段缺失的文件跳过概要（路径清单仍保留，界面可见异常文件）。
  */

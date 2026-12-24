@@ -316,7 +316,7 @@ function assertManifestShape(manifest: ObsidianProjectionManifest | null, vaultR
       "Run incremental export, or inspect the directory manually before using destructive cleanup."
     );
   }
-  if (manifest.generator !== "ai-video-workflow" || !Array.isArray(manifest.files)) {
+  if (manifest.generator !== "cranefilm" || !Array.isArray(manifest.files)) {
     throw new CliUserError(`Invalid Obsidian projection manifest: ${path.join(vaultRoot, projectionManifestPath)}`);
   }
   for (const entry of manifest.files) {

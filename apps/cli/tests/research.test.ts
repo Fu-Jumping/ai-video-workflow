@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 async function seedResearchProject(): Promise<string> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-research-"));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-research-"));
   tempRoots.push(root);
   await createProject({
     targetRoot: root,
@@ -292,17 +292,17 @@ describe("P1-5 & P1-6 & P2-4 回归：URL 严格校验、_inbox/projectRoot 软�
     ).rejects.toThrow(/敏感签名或令牌/u);
   });
 
-  test("P1-6：写锁前拦截软链 projectRoot 不建 .avw/，且 ingestResearchInbox 拦截软链 _inbox 目录", async () => {
+  test("P1-6：写锁前拦截软链 projectRoot 不建 .cranefilm/，且 ingestResearchInbox 拦截软链 _inbox 目录", async () => {
     const projectRoot = await seedResearchProject();
     const sandbox = path.dirname(projectRoot);
 
-    // 1. 软链 projectRoot 写锁前被拒且目标无 .avw/
+    // 1. 软链 projectRoot 写锁前被拒且目标无 .cranefilm/
     const freshTarget = path.join(sandbox, "fresh-research-target");
     await fs.ensureDir(freshTarget);
     const linkProject = path.join(sandbox, "link-research-project");
     await fs.symlink(freshTarget, linkProject, process.platform === "win32" ? "junction" : "dir");
     await expect(ingestResearchInbox({ projectRoot: linkProject })).rejects.toThrow(/non-symlink directory/iu);
-    expect(await fs.pathExists(path.join(freshTarget, ".avw"))).toBe(false);
+    expect(await fs.pathExists(path.join(freshTarget, ".cranefilm"))).toBe(false);
 
     // 2. 软链 00_前期研究/_inbox 被 assertNoSymlinkInsideRoot 拦截
     const outsideInbox = path.join(sandbox, "outside-inbox");

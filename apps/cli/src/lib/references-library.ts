@@ -1,7 +1,7 @@
-// 跨端共享参考素材与外部参考文档收编库（.avw/references.json）：
+// 跨端共享参考素材与外部参考文档收编库（.cranefilm/references.json）：
 // - 图片/视频经 SHA-256 去重复制入 assets/library/references/；
 // - 文档按项目是否开启 Step 0 自动分流至 00_前期研究/_资料库/SRC-xxxx/ 或 assets/library/docs/DOC-xxxx/；
-// - 与桌面端 .avw/references.json（version: 1 / schemaVersion: 1）双向完全兼容；
+// - 与桌面端 .cranefilm/references.json（version: 1 / schemaVersion: 1）双向完全兼容；
 // - 导出严格零写盘只读函数 readReferencesIndexReadOnly，供 MCP / 只读查询直接复用。
 import crypto, { randomUUID } from "node:crypto";
 import { createReadStream, type Stats } from "node:fs";
@@ -26,7 +26,7 @@ import { assertExistingDirectory } from "./project-root.js";
 import { ingestResearchSource } from "./research.js";
 import { normalizeSafeExternalHttpUrl } from "./url-safety.js";
 
-export const REFERENCES_INDEX_REL_PATH = ".avw/references.json";
+export const REFERENCES_INDEX_REL_PATH = ".cranefilm/references.json";
 export const ASSET_LIBRARY_DOCS_DIRECTORY = "assets/library/docs";
 export const REFERENCES_SCHEMA_VERSION = 1 as const;
 
@@ -311,14 +311,14 @@ function normalizeRecord(raw: Record<string, unknown>): SharedReferenceRecord | 
 }
 
 /**
- * 严格零写盘只读读取 `.avw/references.json`：
+ * 严格零写盘只读读取 `.cranefilm/references.json`：
  * - 文件缺失返回 `{ ok: true, exists: false, corrupt: false, items: [] }`；
  * - 文件损坏或非普通文件返回 `{ ok: false, exists: true, corrupt: true, error, items: [] }`；
- * - 绝不写 `.corrupt-*.bak` 文件、绝不创建 `.avw/` 目录、绝不获取写锁。
+ * - 绝不写 `.corrupt-*.bak` 文件、绝不创建 `.cranefilm/` 目录、绝不获取写锁。
  */
 export async function readReferencesIndexReadOnly(projectRoot: string): Promise<ReadReferencesIndexReadOnlyResult> {
   const resolvedRoot = path.resolve(projectRoot);
-  const avwDir = path.join(resolvedRoot, ".avw");
+  const avwDir = path.join(resolvedRoot, ".cranefilm");
   const indexPath = path.join(avwDir, "references.json");
 
   const avwStat = await fsp.lstat(avwDir).catch((error: unknown) => {
@@ -333,7 +333,7 @@ export async function readReferencesIndexReadOnly(projectRoot: string): Promise<
       ok: false,
       exists: true,
       corrupt: true,
-      error: ".avw 不是普通目录（发现符号链接或非目录）。",
+      error: ".cranefilm 不是普通目录（发现符号链接或非目录）。",
       items: []
     };
   }
@@ -350,7 +350,7 @@ export async function readReferencesIndexReadOnly(projectRoot: string): Promise<
       ok: false,
       exists: true,
       corrupt: true,
-      error: ".avw/references.json 不是常规文件（发现符号链接或目录）。",
+      error: ".cranefilm/references.json 不是常规文件（发现符号链接或目录）。",
       items: []
     };
   }
@@ -363,7 +363,7 @@ export async function readReferencesIndexReadOnly(projectRoot: string): Promise<
       ok: false,
       exists: true,
       corrupt: true,
-      error: `无法读取 .avw/references.json：${error instanceof Error ? error.message : String(error)}`,
+      error: `无法读取 .cranefilm/references.json：${error instanceof Error ? error.message : String(error)}`,
       items: []
     };
   }
@@ -601,7 +601,7 @@ async function isTrackedFilePresentReadOnly(projectRoot: string, relativePath: s
 }
 
 async function writeReferencesIndexAtomic(projectRoot: string, items: SharedReferenceRecord[]): Promise<void> {
-  const indexPath = path.join(projectRoot, ".avw", "references.json");
+  const indexPath = path.join(projectRoot, ".cranefilm", "references.json");
   await assertNoSymlinkInsideRoot(projectRoot, indexPath, "参考素材索引路径");
   const payload: SharedReferencesIndexFile = {
     version: 1,
@@ -846,16 +846,16 @@ async function findExistingDocArchiveBySha256(
 /**
  * 统一收编外部参考图片、视频与参考文档：
  * - 单文件或单层目录均可传入；
- * - 图片/视频 → assets/library/references/<safeName> + .avw/references.json；
- * - 文档（Step 0 开启）→ 00_前期研究/_资料库/SRC-xxxx/raw/<safeName> + 来源卡 + 01_资料索引.md + .avw/references.json；
- * - 文档（Step 0 关闭）→ assets/library/docs/DOC-xxxx/raw/<safeName> + metadata.json + .avw/references.json。
+ * - 图片/视频 → assets/library/references/<safeName> + .cranefilm/references.json；
+ * - 文档（Step 0 开启）→ 00_前期研究/_资料库/SRC-xxxx/raw/<safeName> + 来源卡 + 01_资料索引.md + .cranefilm/references.json；
+ * - 文档（Step 0 关闭）→ assets/library/docs/DOC-xxxx/raw/<safeName> + metadata.json + .cranefilm/references.json。
  */
 export async function importProjectReference(
   projectRoot: string,
   options: ImportProjectReferenceOptions
 ): Promise<ImportProjectReferenceResult> {
   const resolvedProjectRoot = path.resolve(projectRoot);
-  // 进入 withProjectFileLock 之前先做非软链普通目录校验，防止借符号链接在外部目录提前建 .avw/ 锁。
+  // 进入 withProjectFileLock 之前先做非软链普通目录校验，防止借符号链接在外部目录提前建 .cranefilm/ 锁。
   await assertExistingNonSymlinkDirectory(resolvedProjectRoot, "Project root");
 
   const allowedKinds = new Set<SharedReferenceKind>(

@@ -33,7 +33,7 @@ async function setupTwoSegments() {
   const second = "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-02.md";
   const firstText = await readFile(path.join(fixture.projectRoot, first), "utf8");
   await writeFile(path.join(fixture.projectRoot, second), firstText.replaceAll("分镜-01", "分镜-02").replace("镜头1：", "镜头2：").replaceAll("关键帧 01", "关键帧 02"), "utf8");
-  const assemble = await import("ai-video-workflow/lib/content-assemble");
+  const assemble = await import("cranefilm/lib/content-assemble");
   await assemble.assembleContentTree(fixture.projectRoot, { force: true });
   const source = await createCliProjectDataSource(fixture.projectRoot);
   const view = await readStoryboardReview(fixture.projectRoot, source.snapshot);

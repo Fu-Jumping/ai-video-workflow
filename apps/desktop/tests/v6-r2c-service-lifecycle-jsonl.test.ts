@@ -144,7 +144,7 @@ describe("F-P1-34: TaskManager.dispatchExtensionTask 参考图安全校验", () 
       for (const badPath of [
         ".env",
         ".git/config",
-        ".avw/secret.png",
+        ".cranefilm/secret.png",
         "assets/library/references/notes.txt",
         "assets/library/references/spoof.png",
         ...(linkCreated ? ["assets/linked-dir/outside.png"] : []),
@@ -184,7 +184,7 @@ describe("F-P1-34: TaskManager.dispatchExtensionTask 参考图安全校验", () 
 });
 
 describe("F-P1-49: TaskScheduler/TaskManager/ProjectSession 生命周期收口与休眠恢复", () => {
-  it("切项目与 close() 先中止并等待在途任务收尾，再释放 .avw/project.lock", async () => {
+  it("切项目与 close() 先中止并等待在途任务收尾，再释放 .cranefilm/project.lock", async () => {
     const fixtureA = await createHealthCheckFixture("v6-r2c-lock-a");
     const fixtureB = await createHealthCheckFixture("v6-r2c-lock-b");
     fixtures.push(fixtureA, fixtureB);

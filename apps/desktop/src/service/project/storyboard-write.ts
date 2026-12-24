@@ -14,9 +14,9 @@ import {
   replaceContentBlockBody,
   type ContentTreeShot,
   type StoryboardDocument,
-} from "ai-video-workflow/lib/content-tree";
-import { assembleContentTree, readGeneratedFileHash } from "ai-video-workflow/lib/content-assemble";
-import { SCENE_OVERVIEW_FILE, SHOT_GROUP_OVERVIEW_FILE } from "ai-video-workflow/lib/constants";
+} from "cranefilm/lib/content-tree";
+import { assembleContentTree, readGeneratedFileHash } from "cranefilm/lib/content-assemble";
+import { SCENE_OVERVIEW_FILE, SHOT_GROUP_OVERVIEW_FILE } from "cranefilm/lib/constants";
 import { AVW_STRUCTURE_EDITS_BACKUPS_REL_DIR, resolveAvwSafePath, SNAPSHOTS_DIR_NAME } from "../persist/avw-paths.js";
 import { saveStoryboardReceipt, type StoryboardReceipt } from "../persist/storyboard-edit-store.js";
 import { structureStorePath } from "../persist/structure-edit-store.js";

@@ -51,8 +51,8 @@ description: 用于把 Step 1 到 Step 5 的正式成果转成生产清单、执
 - 失败写清属于哪一类：远端状态未知、远端明确失败、生成成功但本地保存失败；状态未知先查不重发，本地保存失败只补下载。
 - `media ingest` / `media import-batch` 收编本地素材、`media mark-generated` 轻量回写视频进度与积分、`media prune` 清理废弃大文件；下载状态新增「已清理（未本地保留）」，只表示本地文件已瘦身，元数据与远端地址仍可追溯。镜头组改名不搬动已落盘文件，凭候选冻结目录与编号前缀定位旧候选。
 - 非桌面通过 `dreamina-canvas` 执行图片/视频批次时（公开规矩见当前 IDE 运行镜像的 `indexes/platform-dreamina-canvas.md`，母包源路径 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`），坚持样张先行，生成前先报只读积分预估并获用户同意，终态下载后统一经 `media ingest`（或轻量 `media mark-generated`）入库对应对象或对称三级镜头目录（无 `_媒体/`）与 `素材记录/`（不堆 `outputs/`），四态分离由人选片。
-- 桌面端手工锁定记录保存在 `.avw/shot-overrides.json`，外部智能体不得篡改；核对执行单与发片总单时如见锁定提示，由导演在桌面端确认锁定稿与上游分镜的一致性。
-- 收尾交付：正式生产清单修改完成后按需运行 `content assemble` 与 `verify`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
+- 桌面端手工锁定记录保存在 `.cranefilm/shot-overrides.json`，外部智能体不得篡改；核对执行单与发片总单时如见锁定提示，由导演在桌面端确认锁定稿与上游分镜的一致性。
+- 收尾交付：正式生产清单修改完成后按需运行 `content assemble` 与 `verify`，外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
 
 ## 与总规范的关系 / 规则来源
 

@@ -4,8 +4,8 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createCliProjectDataSource } from "../src/service/project/cli-data-source.js";
@@ -268,7 +268,7 @@ describe("UI-3A Step 1 & Step 3 服务端与 HTTP 接口", () => {
     expect(savedCore.status).toBe("saved");
     if (savedCore.status !== "saved") throw new Error("expected saved");
     expect(existsSync(path.join(projectRoot, savedCore.snapshotRelPath))).toBe(true);
-    expect(savedCore.snapshotRelPath).toContain(".avw/snapshots/planning/");
+    expect(savedCore.snapshotRelPath).toContain(".cranefilm/snapshots/planning/");
     expect(parseStoryCoreFields(savedCore.content).coreConflict).toBe("害怕跨出老街，却又向往云海。");
     expect(parseStoryCoreFields(savedCore.content).stateCurve).toBe("拘谨退缩 → 主动告别 → 迈出小镇");
     expect(parseStoryCoreFields(savedCore.content).projectName).toBe("云上早市");
@@ -514,7 +514,7 @@ describe("UI-3A Step 1 & Step 3 服务端与 HTTP 接口", () => {
       entityId: SCN_ID,
     });
     expect(bound.updatedFiles.length).toBe(1);
-    expect(bound.snapshotRelPath).toContain(".avw/snapshots/storyboard-refs/");
+    expect(bound.snapshotRelPath).toContain(".cranefilm/snapshots/storyboard-refs/");
     expect(bound.shot?.settingReferences.some((r) => r.entityId === SCN_ID)).toBe(true);
     const summaryDisk = await readFile(path.join(projectRoot, shot.summaryRelPath), "utf8");
     expect(summaryDisk).toContain(`[@修伞铺](ref:${SCN_ID})`);
@@ -613,7 +613,7 @@ describe("UI-3A Step 1 & Step 3 服务端与 HTTP 接口", () => {
     expect(roImpact.ok).toBe(true);
     expect(roImpact.data.affectedShots.length).toBeGreaterThanOrEqual(1);
     // 确认快照目录未被只读新建污染
-    const planningSnapFiles = await readdir(path.join(projectRoot, ".avw/snapshots/planning")).catch(() => []);
+    const planningSnapFiles = await readdir(path.join(projectRoot, ".cranefilm/snapshots/planning")).catch(() => []);
     expect(planningSnapFiles).toHaveLength(0);
   });
 });

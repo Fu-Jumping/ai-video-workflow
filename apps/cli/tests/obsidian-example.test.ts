@@ -17,7 +17,7 @@ afterEach(async () => {
 describe("official example Obsidian projection", () => {
   test("exports and verifies", async () => {
     const projectRoot = path.resolve(__dirname, "..", "..", "..", "examples", "官方示例-云上早市");
-    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-official-obsidian-"));
+    const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-official-obsidian-"));
     tempRoots.push(outRoot);
 
     await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, inProjectView: true });
@@ -35,7 +35,7 @@ describe("official example Obsidian projection", () => {
   test("exports and verifies the in-project Obsidian view layer", async () => {
     const repoRoot = path.resolve(__dirname, "..", "..", "..");
     const sourceProjectRoot = path.join(repoRoot, "examples", "官方示例-云上早市");
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-official-obsidian-in-project-"));
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-official-obsidian-in-project-"));
     tempRoots.push(tempRoot);
     const projectRoot = path.join(tempRoot, "官方示例-云上早市");
     const outRoot = path.join(projectRoot, "_views", "obsidian");

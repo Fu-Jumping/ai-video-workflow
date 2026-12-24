@@ -34,12 +34,12 @@ export async function assertCanCreatePackScaffold(
 ): Promise<void> {
   if (await isToolRepositoryRoot(targetRoot)) {
     throw new CliUserError(
-      "Pack target is the ai-video-workflow tool repository, not a pack workspace. Run new-pack from a directory outside the tool repository."
+      "Pack target is the cranefilm tool repository, not a pack workspace. Run new-pack from a directory outside the tool repository."
     );
   }
   if (isSourceSubtree(targetRoot, repoRoot) && options.allowInToolRepo !== true) {
     throw new CliUserError(
-      "Pack target is inside the ai-video-workflow source tree. Pass --allow-in-tool-repo to explicitly create an official pack scaffold here."
+      "Pack target is inside the cranefilm source tree. Pass --allow-in-tool-repo to explicitly create an official pack scaffold here."
     );
   }
 }

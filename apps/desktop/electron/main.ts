@@ -5,7 +5,7 @@
 import { pathToFileURL } from "node:url";
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.argv[1] = "(avw-desktop-electron-entry)";
+  process.argv[1] = "(cranefilm-desktop-electron-entry)";
 }
 
 await import("./app.js");

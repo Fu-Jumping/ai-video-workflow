@@ -8,21 +8,21 @@ import {
   SETTING_CATEGORY_DIRS,
   SETTING_OVERVIEW_FILE,
   SETTING_OVERVIEW_REL_PATH,
-} from "ai-video-workflow/lib/constants";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
+} from "cranefilm/lib/constants";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
 import {
   mediaRecordGuideFileName,
   mediaRecordsDirectory,
   parseMediaRecord,
   renderMediaRecord,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
+} from "cranefilm/lib/media-records";
 import {
   listStep2SettingDocuments,
   parseSettingDocument,
   validateEntityDirectoryName,
   type SettingKind,
-} from "ai-video-workflow/lib/setting-models";
+} from "cranefilm/lib/setting-models";
 import { assertSafeAvwSegment, resolveAvwSafePath, SNAPSHOTS_DIR_NAME } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "./atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
@@ -36,7 +36,7 @@ export const SETTING_ENTITY_ID_PATTERN = /^(chr|scn|sta|ang|prop|sty)-[0-9a-f]{2
 const ENTITY_ID_PATTERN = SETTING_ENTITY_ID_PATTERN;
 const ENTITY_REF_PATTERN = /\[@([^\]\r\n]+?)\]\(ref:([A-Za-z0-9_-]+)\)/gu;
 const SINGLE_ENTITY_PATH_PATTERN = /^02_世界设定\/(角色|场景|道具|风格)\/([^/]+)\/([^/]+\.md)$/u;
-const SHOT_OVERRIDES_REL_PATH = ".avw/shot-overrides.json";
+const SHOT_OVERRIDES_REL_PATH = ".cranefilm/shot-overrides.json";
 const COVER_COPY_REL_PATH = "07_发布物料/04_封面文案.md";
 const OVERRIDE_TEXT_FIELDS = [
   "manualPrompt",
@@ -304,7 +304,7 @@ function resolveProjectSafeFilePath(projectRoot: string, relPath: string): strin
     }
   }
   const firstNormalized = segments[0]!.trim().replace(/\.+$/u, "").toLowerCase();
-  if (firstNormalized === ".avw" || firstNormalized === ".git") {
+  if (firstNormalized === ".cranefilm" || firstNormalized === ".avw" || firstNormalized === ".git") {
     throw new SettingRenameError("invalid-input", `禁止通过改名或快照覆写受保护目录文件：${relPath}`);
   }
   const resolvedRoot = path.resolve(projectRoot);
@@ -321,7 +321,7 @@ async function assertSnapshotChainSafe(
   snapshotAbs: string,
   snapshotRelPath: string,
 ): Promise<void> {
-  const chainSegments = [".avw", SNAPSHOTS_DIR_NAME, "setting-rename", `${safeId}.json`];
+  const chainSegments = [".cranefilm", SNAPSHOTS_DIR_NAME, "setting-rename", `${safeId}.json`];
   let cursor = realRoot;
   for (let index = 0; index < chainSegments.length; index += 1) {
     cursor = path.join(cursor, chainSegments[index]!);
@@ -1839,7 +1839,7 @@ export async function applySettingRename(
       .map((issue) => issue.message);
     const filteredApply = filterAssembledTouchedPaths({
       modifiedSourceRelPaths: [
-        ...updatedFiles.map((f) => f.relPath).filter((rel) => !rel.startsWith(".avw/")),
+        ...updatedFiles.map((f) => f.relPath).filter((rel) => !rel.startsWith(".cranefilm/")),
         ...(dirRename !== undefined ? [dirRename.fromFileRel, dirRename.toFileRel] : []),
       ],
       deletedDerivedRelPaths: [],
@@ -2179,7 +2179,7 @@ export async function restoreSettingRenameSnapshot(
       .map((issue) => issue.message);
     const filteredRestore = filterAssembledTouchedPaths({
       modifiedSourceRelPaths: [
-        ...restoredFiles.map((f) => f.relPath).filter((rel) => !rel.startsWith(".avw/")),
+        ...restoredFiles.map((f) => f.relPath).filter((rel) => !rel.startsWith(".cranefilm/")),
         ...(dirRename !== undefined ? [dirRename.fromFileRel, dirRename.toFileRel] : []),
       ],
       deletedDerivedRelPaths: [],

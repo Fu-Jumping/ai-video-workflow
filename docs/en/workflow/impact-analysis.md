@@ -8,8 +8,8 @@ When content in an already-completed step is modified, an impact analysis is req
 
 Before editing a completed step, run either the CLI command or the read-only MCP tool to locate affected files and shots immediately (zero disk writes):
 
-- **CLI keyword trace**: `ai-video-workflow impact <keyword> --project <project-path>` — matches text across workflow files and appends same-shot downstream chain hints.
-- **CLI LibTV image-node trace**: `ai-video-workflow impact --image <node-id> --project <project-path>` — traces a LibTV image node in `.libtv/state.json` directly to downstream Step 4/5 dispatch targets and shots.
+- **CLI keyword trace**: `cranefilm impact <keyword> --project <project-path>` — matches text across workflow files and appends same-shot downstream chain hints.
+- **CLI LibTV image-node trace**: `cranefilm impact --image <node-id> --project <project-path>` — traces a LibTV image node in `.libtv/state.json` directly to downstream Step 4/5 dispatch targets and shots.
 - **MCP read-only tool `analyze_impact`**: external AI clients connected via MCP can call `analyze_impact({ keyword: "<keyword>" })` or `analyze_impact({ imageNode: "<node-id>" })` (mutually exclusive, strictly zero disk writes, full path sanitization) before proposing or applying edits.
 
 ## 1. Inheritance Chain
@@ -23,16 +23,16 @@ Step 0 research (SRC source cards) → Step 1 story core → Step 2 world settin
 
 - The Step 1 asset list (characters, scenes, structural anchors, color discipline, anti-confusion criteria) is the "master switch" for everything downstream.
 - Step 2's 6 stable IDs (`chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-`) and `@character-name-tri-view` / `@scene-name-scene-image` tokens drive Step 3 → 4 → 5 inheritance.
-- The `#### 关键帧 NN` blocks in Step 3 `分镜-NN.md` feed the auto-assembled Step 4 dispatch sheet, which Step 5 consumes (respecting any locked overrides in `.avw/shot-overrides.json`).
+- The `#### 关键帧 NN` blocks in Step 3 `分镜-NN.md` feed the auto-assembled Step 4 dispatch sheet, which Step 5 consumes (respecting any locked overrides in `.cranefilm/shot-overrides.json`).
 
 ## 2. Analysis Steps
 
-1. **Locate the change surface**: run `ai-video-workflow impact <keyword> --project <project-path>` (or `impact --image <node>`, or MCP `analyze_impact`) to collect all candidate files and shots.
+1. **Locate the change surface**: run `cranefilm impact <keyword> --project <project-path>` (or `impact --image <node>`, or MCP `analyze_impact`) to collect all candidate files and shots.
 2. **Filter false hits along the chain**: a broad keyword (such as `"15 seconds"`) may hit every shot file; filter by step ownership and whether the file lies on the edited shot's inheritance chain.
 3. **Propagate layer by layer**:
    - Change Step 1 (character/scene/structural anchor) → check Step 2 per-entity folders (`02_世界设定/<category>/<name>/00_<name>.md`), affected sources under `03_分镜与镜头/`, re-assembled read-only Step 4/5 dispatch sheets, Step 6 execution rows, and Step 7 highlights.
    - Change Step 2 (character/scene/prop/style settings) → check Step 3 shots referencing that entity (`[@DisplayName](ref:...)`) and the `@` references and written facts in Step 4/5.
-   - Change Step 3 (storyboard) → check Step 4 key moments/composition, Step 5 segment count and duration split, and check whether affected shots have Desktop manual locks in `.avw/shot-overrides.json`.
+   - Change Step 3 (storyboard) → check Step 4 key moments/composition, Step 5 segment count and duration split, and check whether affected shots have Desktop manual locks in `.cranefilm/shot-overrides.json`.
    - Change Step 4 (keyframe block) → check Step 5 inherited visual facts and negative constraints.
    - Change Step 5 (video prompt) → check Step 6 execution rows.
 4. **Check semantic criteria** (what `verify` does not check):

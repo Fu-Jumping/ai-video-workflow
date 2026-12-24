@@ -16,8 +16,8 @@ import { createRequestHandler, type AccessConfig } from "../src/service/main.js"
 import { createProjectSession, type ProjectSession } from "../src/service/project/session.js";
 import { createFileProposalStore, type ProposalDraftInput } from "../src/service/persist/proposal-store.js";
 import { AVW_PROPOSALS_HANDLED_REL_DIR, AVW_PROPOSALS_PENDING_REL_DIR } from "../src/service/persist/avw-paths.js";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 
 /* ---------------- 夹具与临时 server ---------------- */
 

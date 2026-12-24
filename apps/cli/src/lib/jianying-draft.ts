@@ -687,7 +687,7 @@ export async function copyDraftVideosDedup(
 
 /**
  * 生成剪映原生草稿（D3）：明文构造 → jycrypto 加密 → 全新目录落盘 → 注册索引。
- * 落盘前拒绝覆盖任何已存在内容；索引改动前把原文件备份进草稿目录的 .avw/。
+ * 落盘前拒绝覆盖任何已存在内容；索引改动前把原文件备份进草稿目录的 .cranefilm/。
  */
 export async function generateJianyingDraft(options: GenerateDraftOptions): Promise<DraftResult> {
   const issues: VerificationIssue[] = [];
@@ -828,8 +828,8 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     return fail(plan);
   }
 
-  // 落盘：明文副本与索引备份都收进草稿目录的 .avw/，便于排查与回滚。
-  const plainDir = path.join(draftDir, ".avw");
+  // 落盘：明文副本与索引备份都收进草稿目录的 .cranefilm/，便于排查与回滚。
+  const plainDir = path.join(draftDir, ".cranefilm");
   try {
     await fs.ensureDir(plainDir);
     await fs.ensureDir(path.join(draftDir, "Timelines", ctx.ids.timelineId));
@@ -908,7 +908,7 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     return fail(plan);
   }
 
-  // 索引注册：原索引先备份到草稿目录 .avw/，再原子替换。
+  // 索引注册：原索引先备份到草稿目录 .cranefilm/，再原子替换。
   await fs.writeFile(path.join(plainDir, "root_meta_info.backup.json"), indexRaw, "utf8");
   const entries = Array.isArray(rootIndex.all_draft_store) ? rootIndex.all_draft_store as Record<string, unknown>[] : [];
   entries.unshift({
@@ -990,7 +990,7 @@ export function renderJianyingDraftSummary(result: DraftResult): string {
   }
   if (result.draftDir !== null) {
     lines.push("草稿目录：" + result.draftDir);
-    lines.push("已注册剪映索引（原索引备份在草稿目录 .avw/ 下）。");
+    lines.push("已注册剪映索引（原索引备份在草稿目录 .cranefilm/ 下）。");
     lines.push("下一步（必做）：打开剪映 → 首页应出现「" + (result.plan?.draftName ?? "") + "」→ 打开核对顺序、时长与素材；这一步人工确认之前，产物按未验证对待。");
   }
   if (result.issues.length > 0) {

@@ -23,7 +23,7 @@ All external renders and downloads should be archived cleanly into the project i
 ### 1. Single / Small-Batch Ingest with Provenance (`media ingest`)
 
 ```powershell
-ai-video-workflow media ingest --project <project-path> `
+cranefilm media ingest --project <project-path> `
   --target "镜头-001/关键帧-01" --file "<local-image>" `
   --platform "Midjourney" --model "v8.2" --prompt "<prompt>" `
   --note "candidate note" --source-url "https://example.com/asset" [--dry-run]
@@ -36,7 +36,7 @@ ai-video-workflow media ingest --project <project-path> `
 ### 2. Directory Batch Import (`media import-batch`)
 
 ```powershell
-ai-video-workflow media import-batch "<local-folder>" --project <project-path> `
+cranefilm media import-batch "<local-folder>" --project <project-path> `
   --category auto --skip-duplicates --platform "Dreamina" --model "Seedream" [--approve] [--enable] [--dry-run]
 ```
 
@@ -52,9 +52,9 @@ ai-video-workflow media import-batch "<local-folder>" --project <project-path> `
 
 ## Desktop Rough-Cut Timeline & Local Delivery (`#/production`)
 
-For interactive editing and one-click local delivery, open **Production & Delivery (`#/production`)** in [AVW Desktop](../desktop/index.md):
+For interactive editing and one-click local delivery, open **Production & Delivery (`#/production`)** in [CraneFilm](../desktop/index.md):
 
-- **Visual timeline & A/B preview**: arrange shot videos and still placeholders in `.avw/sequence.json` with trim handles, audio volume toggles, subtitle cues, 60-step undo/redo, and dual-`<video>` A/B frame-accurate playback.
+- **Visual timeline & A/B preview**: arrange shot videos and still placeholders in `.cranefilm/sequence.json` with trim handles, audio volume toggles, subtitle cues, 60-step undo/redo, and dual-`<video>` A/B frame-accurate playback.
 - **Bundled pure LGPL FFmpeg MP4 export**: render a complete review MP4 with CJK subtitles directly on your machine using the bundled pure LGPL **FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK** runtime (100% offline, zero cloud cost; missing shots can render as still placeholders or be skipped without blocking export).
 - **NLE handoff**: export **native Jianying drafts** or cross-platform **OpenTimelineIO (`.otio`) / FCP7XML (`.xml`)** delivery packages with ordered media folders.
 
@@ -66,4 +66,4 @@ For scripted or CLI-only workflows, the `roughcut` command family hands selected
 - `roughcut pack --project <project-path> --out <directory>`: exports a read-only media snapshot with numbered per-cut segment folders and a top-level manifest (never moves or overwrites project originals).
 - `roughcut draft --project <project-path> [--name <draft-name>]`: generates a native Jianying 11.6 draft with fresh IDs, offline encryption, and strict safety rails (refuses to write while Jianying or its tray process is running, verifies the `videoeditor.dll` fingerprint, backs up `root_meta_info.json`, and refuses to overwrite an existing draft directory).
 
-> Note: CLI `00_粗剪顺序表.md` and Desktop `.avw/sequence.json` are maintained independently. Rough-cut outputs are treated as pre-final assembly artifacts — Step 7 (publish materials) does not depend on them. When Jianying updates its binary fingerprint, see `apps/cli/vendor/README.md`.
+> Note: CLI `00_粗剪顺序表.md` and Desktop `.cranefilm/sequence.json` are maintained independently. Rough-cut outputs are treated as pre-final assembly artifacts — Step 7 (publish materials) does not depend on them. When Jianying updates its binary fingerprint, see `apps/cli/vendor/README.md`.

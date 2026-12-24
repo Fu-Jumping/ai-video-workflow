@@ -4,7 +4,7 @@
 // - syncCollabIdes：受 withProjectWriteLock 跨进程写锁保护，按勾选批量同步多宿主 IDE 运行镜像、按需切换主 IDE，
 //   同步刷新审阅基线与会话快照；
 // - buildStepHandoffPrompt：严格只读零写入，按 12 个工作场景与可选 shotId/relPath 生成精准交接提示词，
-//   自动附带项目规格、开放返修工单（ANN-xxx）、.avw/shot-overrides.json 手工锁定镜头提醒与收尾命令。
+//   自动附带项目规格、开放返修工单（ANN-xxx）、.cranefilm/shot-overrides.json 手工锁定镜头提醒与收尾命令。
 import { existsSync, statSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -20,19 +20,19 @@ import {
   effectiveMaxShotSeconds,
   effectiveWorkflowProfile,
   researchStepEnabled,
-} from "ai-video-workflow/lib/constants";
+} from "cranefilm/lib/constants";
 import {
   collectLockedPromptOverrides,
   readShotOverridesForAssemble,
   type LockedShotOverrideSummary,
-} from "ai-video-workflow/lib/content-assemble";
+} from "cranefilm/lib/content-assemble";
 import {
   DEFAULT_IMAGE_MODEL_KEY,
   DEFAULT_VIDEO_MODEL_KEY,
   resolveLegacyVideoModelKey,
-} from "ai-video-workflow/lib/libtv/model-catalog";
-import { resolveRepoRoot } from "ai-video-workflow/lib/paths";
-import { PROJECT_CONFIG_DEFAULTS, readProjectConfig, type ExtendedProjectConfig } from "ai-video-workflow/lib/project-config";
+} from "cranefilm/lib/libtv/model-catalog";
+import { resolveRepoRoot } from "cranefilm/lib/paths";
+import { PROJECT_CONFIG_DEFAULTS, readProjectConfig, type ExtendedProjectConfig } from "cranefilm/lib/project-config";
 import {
   detectUnpushedChanges,
   listExternalReviewBatches,
@@ -42,13 +42,13 @@ import {
   toSafeInlineCode,
   UNPUSHED_BATCH_ID,
   type ReviewAnnotationRecord,
-} from "ai-video-workflow/lib/review-queue";
+} from "cranefilm/lib/review-queue";
 import {
   inspectProjectIdeSyncStatus,
   syncProjectIdes,
   type ProjectIdeSyncSummary,
-} from "ai-video-workflow/lib/sync";
-import type { Ide, KeyframeMode, WorkflowProfile } from "ai-video-workflow/lib/types";
+} from "cranefilm/lib/sync";
+import type { Ide, KeyframeMode, WorkflowProfile } from "cranefilm/lib/types";
 
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
 import { videoDurationCapability } from "./model-duration.js";
@@ -199,13 +199,13 @@ export interface ProbeMcpLaunchersOptions {
   repoRoot?: string | null;
 }
 
-const MCP_SERVER_NAME = "ai-video-workflow";
+const MCP_SERVER_NAME = "cranefilm";
 const BUNDLED_PLACEHOLDER_ENTRY = "<desktop-app>/resources/app.asar.unpacked/out/main/mcp-entry.mjs";
 const SAFE_SHOT_ID_PATTERN = /^[A-Za-z0-9\u4e00-\u9fff_-]{1,64}$/u;
 const MAX_HANDOFF_REL_PATH_LENGTH = 512;
 const FORBIDDEN_REL_PATH_CONTROL_RE = /[\r\n\t\x00-\x1f\x7f]/u;
 const FORBIDDEN_HANDOFF_DIR_PREFIXES = [
-  ".avw",
+  ".cranefilm",
   ".git",
   ".libtv",
   ".agents",
@@ -1029,7 +1029,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     ],
     readonlyGuardrails: [
       `严禁手改 3 份自动生成只读总单：${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}`,
-      "严禁篡改 .avw/shot-overrides.json、.avw/review-baseline/、.avw/review-queue/ 与 IDE 运行镜像目录（.codex/、.cursor/、.claude/、.trae/）",
+      "严禁篡改 .cranefilm/shot-overrides.json、.cranefilm/review-baseline/、.cranefilm/review-queue/ 与 IDE 运行镜像目录（.codex/、.cursor/、.claude/、.trae/）",
       "不要把 _views/obsidian/ 观看层或平台记忆当作上游创作事实源",
     ],
     taskGuidance: [
@@ -1048,7 +1048,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     ],
     readonlyGuardrails: [
       `严禁手改 3 份自动只读总单（${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}）`,
-      "严禁篡改 .avw/shot-overrides.json 及运行态内部记录",
+      "严禁篡改 .cranefilm/shot-overrides.json 及运行态内部记录",
     ],
     taskGuidance: [
       "先检查当前项目开放的返修工单与最近改动，向导演确认本轮优先推进的步骤与范围。",
@@ -1062,7 +1062,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     summary: "在 00_前期研究/ 中整理参考选题、资料索引、摘录卡片、主题归纳与创作简报。",
     editableScope: [
       "00_前期研究/00_研究总览.md、01_资料索引.md、02_摘录卡片.md、03_主题归纳.md、04_创作简报.md",
-      "通过 CLI `ai-video-workflow research ingest` / `research inbox` 归档进 00_前期研究/_资料库/SRC-xxxx/",
+      "通过 CLI `cranefilm research ingest` / `research inbox` 归档进 00_前期研究/_资料库/SRC-xxxx/",
     ],
     readonlyGuardrails: [
       "严禁在项目文本中保存任何 cookie、token、authorization、手机号或私信原文",
@@ -1104,7 +1104,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     ],
     taskGuidance: [
       "每个实体独立成目录，描述坚持纯视觉可见事实，避免抽象评价语。",
-      "新增角色三视图、场景参考图或风格参考图时，务必使用 `ai-video-workflow media ingest` / `media import-batch` 收编入库。",
+      "新增角色三视图、场景参考图或风格参考图时，务必使用 `cranefilm media ingest` / `media import-batch` 收编入库。",
     ],
     annotationPathPrefixes: ["02_世界设定/"],
     showLockedShotReminder: false,
@@ -1118,7 +1118,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     ],
     readonlyGuardrails: [
       `严禁手改只读总单 ${STEP4_PROMPT_SHEET_REL_PATH} 与 ${STEP5_PROMPT_SHEET_REL_PATH}`,
-      "严禁手改带自动哈希注释的自动区块，也严禁篡改 .avw/shot-overrides.json",
+      "严禁手改带自动哈希注释的自动区块，也严禁篡改 .cranefilm/shot-overrides.json",
     ],
     taskGuidance: [
       "保留所有 [@显示名](ref:实体编号) 双向实体引用标签，遵守当前项目单镜头时长上限与分镜段数上限（1–6 段）。",
@@ -1137,7 +1137,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     ],
     readonlyGuardrails: [
       `严禁直接编辑自动只读总单 ${STEP4_PROMPT_SHEET_REL_PATH}（由 content assemble 自动汇总）`,
-      "严禁篡改 .avw/shot-overrides.json；若镜头已在桌面端手工锁定关键帧提示词，请在修改摘要中明确说明由导演决定是否解锁重同步",
+      "严禁篡改 .cranefilm/shot-overrides.json；若镜头已在桌面端手工锁定关键帧提示词，请在修改摘要中明确说明由导演决定是否解锁重同步",
     ],
     taskGuidance: [
       "关键帧提示词保持纯视觉可拍事实，写清主体、构图、景别、光线与材质，避免导演解释性元语言。",
@@ -1156,7 +1156,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     readonlyGuardrails: [
       `严禁直接编辑自动只读总单 ${STEP5_PROMPT_SHEET_REL_PATH}（由 content assemble 自动汇总）`,
       "严禁在视频提示词中混入 Midjourney 生图参数（如 --v 8.2、--ar、--style raw、--stylize）",
-      "严禁篡改 .avw/shot-overrides.json；如命中桌面端手工锁定镜头请保留锁定提示供导演核定",
+      "严禁篡改 .cranefilm/shot-overrides.json；如命中桌面端手工锁定镜头请保留锁定提示供导演核定",
     ],
     taskGuidance: [
       "确保视频提示词包含具体镜头动作、运镜节奏、环境声与单镜专属负面约束，严格遵守单镜头时长上限。",
@@ -1209,11 +1209,11 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     ],
     readonlyGuardrails: [
       `严禁手改 3 份自动只读总单（${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}）`,
-      "严禁直接修改 .avw/shot-overrides.json 或手动篡改 素材记录/ 审核四态",
+      "严禁直接修改 .cranefilm/shot-overrides.json 或手动篡改 素材记录/ 审核四态",
     ],
     taskGuidance: [
       "先查看当前镜头的关键帧/视频提示词与选片缺陷，精准定位需要微调的视觉事实或负面约束。",
-      "若在外部工具新出了候选图或视频，使用 `ai-video-workflow media ingest` 收编入库后再由导演在暗房审核选用。",
+      "若在外部工具新出了候选图或视频，使用 `cranefilm media ingest` 收编入库后再由导演在暗房审核选用。",
       "若已接入 MCP，可先调用 `list_media_status`、`get_dreamina_status` 与 `analyze_impact` 只读核对候选启用状态与改词影响面。",
     ],
     annotationPathPrefixes: ["03_分镜与镜头/", "04_关键帧生成/", "05_视频生成/"],
@@ -1227,7 +1227,7 @@ const HANDOFF_TARGET_DESCRIPTORS: Record<CollabHandoffTarget, HandoffTargetDescr
     ],
     readonlyGuardrails: [
       "优先读取 文档/智能体工作区/待返修批注.md 或调用 MCP `list_open_annotations` 核对完整工单原文",
-      "严禁直接手改 .avw/review-annotations.json 或 .avw/review-queue/；工单消项必须通过 `review push --resolves <ANN-xxx>`（或 MCP `review_push`）完成",
+      "严禁直接手改 .cranefilm/review-annotations.json 或 .cranefilm/review-queue/；工单消项必须通过 `review push --resolves <ANN-xxx>`（或 MCP `review_push`）完成",
       `严禁手改 3 份自动只读总单（${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}）`,
     ],
     taskGuidance: [
@@ -1577,7 +1577,7 @@ export async function buildStepHandoffPrompt(
       lines.push("");
       lines.push(`## 桌面端手工锁定镜头提醒（共 ${lockedToReport.length} 个镜头）`);
       lines.push(
-        "以下镜头在桌面端启用了提示词手工锁定，**严禁篡改 `.avw/shot-overrides.json`**；改动上游 `03_分镜与镜头/` 不会自动覆盖锁定文案，如确需变更请在推送摘要里告知导演在桌面端决定是否解锁：",
+        "以下镜头在桌面端启用了提示词手工锁定，**严禁篡改 `.cranefilm/shot-overrides.json`**；改动上游 `03_分镜与镜头/` 不会自动覆盖锁定文案，如确需变更请在推送摘要里告知导演在桌面端决定是否解锁：",
       );
       for (const locked of lockedToReport) {
         lines.push(formatLockedShotLine(locked));
@@ -1588,26 +1588,26 @@ export async function buildStepHandoffPrompt(
       lines.push("");
       lines.push("## 重要告警：审阅基线文件已损坏");
       lines.push(
-        `检测到 \`.avw/review-baseline/manifest.json\` 读取或校验失败（已损坏，并非未初始化${baselineState.baselineError ? `：${baselineState.baselineError}` : ""}）。**动手改稿前**请勿静默覆盖，先与导演确认并备份现有 \`.avw/review-baseline/\`，核对无待审改动后再执行 \`ai-video-workflow review baseline-init --project ${quotedRoot} --force\` 重建审阅基线。`,
+        `检测到 \`.cranefilm/review-baseline/manifest.json\` 读取或校验失败（已损坏，并非未初始化${baselineState.baselineError ? `：${baselineState.baselineError}` : ""}）。**动手改稿前**请勿静默覆盖，先与导演确认并备份现有 \`.cranefilm/review-baseline/\`，核对无待审改动后再执行 \`cranefilm review baseline-init --project ${quotedRoot} --force\` 重建审阅基线。`,
       );
     } else if (baselineMissing) {
       lines.push("");
       lines.push("## 重要前提：先初始化审阅基线");
       lines.push(
-        `当前项目尚未建立 \`.avw/review-baseline/\` 审阅基线。**动手改稿前**请先执行：\`ai-video-workflow review baseline-init --project ${quotedRoot}\`，以便桌面端集中审核准确对比你的全部改稿。`,
+        `当前项目尚未建立 \`.cranefilm/review-baseline/\` 审阅基线。**动手改稿前**请先执行：\`cranefilm review baseline-init --project ${quotedRoot}\`，以便桌面端集中审核准确对比你的全部改稿。`,
       );
     }
 
     lines.push("");
     lines.push("## 外部参考资料与改稿收尾要求");
     lines.push(
-      "- 外部参考资料规则：凡采纳外部参考资料（参考图、视频、文案或研究资料），必须先复制或通过 `ai-video-workflow media ingest` / `research ingest` 收编进本项目对应目录，**绝不在正文写入本机绝对路径**（一律使用项目内相对链接）。",
+      "- 外部参考资料规则：凡采纳外部参考资料（参考图、视频、文案或研究资料），必须先复制或通过 `cranefilm media ingest` / `research ingest` 收编进本项目对应目录，**绝不在正文写入本机绝对路径**（一律使用项目内相对链接）。",
     );
     lines.push("- 改稿完成后，请严格按顺序执行以下三步收尾：");
-    lines.push(`  1. 刷新自动总表与发片总单：\`ai-video-workflow content assemble --project ${quotedRoot}\``);
-    lines.push(`  2. 校验结构与规则合同：\`ai-video-workflow verify --project ${quotedRoot} --ide ${spec.primaryIde}\``);
+    lines.push(`  1. 刷新自动总表与发片总单：\`cranefilm content assemble --project ${quotedRoot}\``);
+    lines.push(`  2. 校验结构与规则合同：\`cranefilm verify --project ${quotedRoot} --ide ${spec.primaryIde}\``);
     lines.push(
-      `  3. 推送集中审核批次：\`ai-video-workflow review push --project ${quotedRoot} --title "<简短标题>" --summary "<改稿摘要>"${resolvesFlag}\`（如已接入 MCP，可直接调用工具 \`review_push\`${mcpResolvesNote}）`,
+      `  3. 推送集中审核批次：\`cranefilm review push --project ${quotedRoot} --title "<简短标题>" --summary "<改稿摘要>"${resolvesFlag}\`（如已接入 MCP，可直接调用工具 \`review_push\`${mcpResolvesNote}）`,
     );
 
     return {

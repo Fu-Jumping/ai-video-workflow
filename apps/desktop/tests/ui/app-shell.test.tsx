@@ -170,7 +170,7 @@ describe("App Shell · 框架结构", () => {
     render(<App />);
     const stage = screen.getByTestId("start-stage");
     expect(stage).toHaveClass("start-stage");
-    expect(within(stage).getByRole("heading", { name: "AVW 创作台" })).toBeInTheDocument();
+    expect(within(stage).getByRole("heading", { name: "CraneFilm" })).toBeInTheDocument();
     expect(within(stage).getByRole("button", { name: /新建项目/ })).toBeInTheDocument();
     expect(within(stage).getByRole("button", { name: /打开项目/ })).toBeInTheDocument();
     expect(within(stage).getByTestId("recent-projects")).toBeInTheDocument();

@@ -131,7 +131,7 @@ async function assertNoUnsafeSymlinks(targetPath: string, allowedRoot?: string):
         throw new AtomicWriteError("symlink-unsafe", "目标父目录解析后越出根目录边界。");
       }
     } else {
-      // 允许根目录尚未创建（如首次写 .avw/ 前保持 0 写入）：校验近层已有祖先目录非符号链接即可，避免 realpath ENOENT。
+      // 允许根目录尚未创建（如首次写 .cranefilm/ 前保持 0 写入）：校验近层已有祖先目录非符号链接即可，避免 realpath ENOENT。
       const stopAncestors = resolveStopAncestors();
       let cursor = path.dirname(resolvedRoot);
       let checkedLevels = 0;

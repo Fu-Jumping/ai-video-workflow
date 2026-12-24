@@ -150,7 +150,7 @@ function exportSummaryFixture(degraded: boolean, overrides: Partial<ExportSummar
     totalDurationSeconds: 4,
     jianying: degraded
       ? { generated: false, degraded: true, reason: "未找到剪映安装目录（环境变量 AVW_JIANYING_DIR 未设置且常规路径探测失败）。" }
-      : { generated: true, draftDir: "C:/Users/xxx/AppData/Local/JianyingPro/User Data/Projects/com.lveditor.draft/avw-desktop-20261028-080100", draftName: "avw-desktop-20261028-080100", draftId: "draft-1", timelineId: "timeline-1" },
+      : { generated: true, draftDir: "C:/Users/xxx/AppData/Local/JianyingPro/User Data/Projects/com.lveditor.draft/cranefilm-desktop-20261028-080100", draftName: "cranefilm-desktop-20261028-080100", draftId: "draft-1", timelineId: "timeline-1" },
   };
   return { ...base, ...overrides };
 }

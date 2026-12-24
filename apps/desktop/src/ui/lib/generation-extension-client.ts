@@ -344,7 +344,7 @@ export function getDreaminaCanvasState(options?: { includeList?: boolean }): Pro
   return callExtensionApi<DreaminaCanvasStateView>("GET", `/api/extensions/generation/dreamina/canvas${suffix}`);
 }
 
-/** 新建并绑定或绑定已有即梦画布至当前打开项目（写入 .avw/dreamina-bindings.json）。 */
+/** 新建并绑定或绑定已有即梦画布至当前打开项目（写入 .cranefilm/dreamina-bindings.json）。 */
 export function bindDreaminaCanvas(input: DreaminaCanvasBindInput): Promise<DreaminaCanvasBindView> {
   return callExtensionApi<DreaminaCanvasBindView>("POST", "/api/extensions/generation/dreamina/canvas/bind", input);
 }

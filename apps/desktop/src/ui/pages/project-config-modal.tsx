@@ -1,5 +1,5 @@
 // 全局「项目配置」5 页签居中模态弹窗（模型与规格 / 风格策略 / 图片规则 / 视频规则 / 外部 AI 协作）：
-// - 接入真实 26 图 + 39 视 65 模型目录，读写 project.config.yaml 与 .avw/shot-overrides.json；
+// - 接入真实 26 图 + 39 视 65 模型目录，读写 project.config.yaml 与 .cranefilm/shot-overrides.json；
 // - 第 5 页签按需懒加载外部 AI 协作中心，打开其他页签时不额外发起协作状态请求；
 // - 样式全部基于语义化 CSS 变量，自然融入暗房青蓝设计令牌，不依赖修改 app.css。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -22,7 +22,7 @@ import {
   LIBTV_VIDEO_MODELS,
   describeImageModel,
   describeVideoModel,
-} from "ai-video-workflow/lib/libtv/model-catalog";
+} from "cranefilm/lib/libtv/model-catalog";
 
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
 import {

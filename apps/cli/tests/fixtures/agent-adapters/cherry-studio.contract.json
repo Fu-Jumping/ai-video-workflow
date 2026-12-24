@@ -53,7 +53,7 @@
     "文档/智能体工作区/边界与交接.md"
   ],
   "verificationCommands": [
-    "ai-video-workflow verify --project <path> --ide codex"
+    "cranefilm verify --project <path> --ide codex"
   ],
   "forbiddenWrites": [
     "soul.md",

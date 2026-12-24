@@ -3,8 +3,8 @@ import { createReadStream } from "node:fs";
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
-import { loadMaterialIndex, type MaterialIndex } from "ai-video-workflow/lib/content-assemble";
-import { primaryMediaCandidate, type HumanReviewState } from "ai-video-workflow/lib/media-human-state";
+import { loadMaterialIndex, type MaterialIndex } from "cranefilm/lib/content-assemble";
+import { primaryMediaCandidate, type HumanReviewState } from "cranefilm/lib/media-human-state";
 import {
   DEFAULT_IMAGE_MODEL_KEY,
   DEFAULT_VIDEO_MODEL_KEY,
@@ -13,8 +13,8 @@ import {
   getImageModeType,
   resolveLegacyVideoModelKey,
   validateModelSettings,
-} from "ai-video-workflow/lib/libtv/model-catalog";
-import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "ai-video-workflow/lib/libtv/model-pricing";
+} from "cranefilm/lib/libtv/model-catalog";
+import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "cranefilm/lib/libtv/model-pricing";
 import {
   canonicalMediaObjectId,
   canonicalMediaPurpose,
@@ -29,9 +29,9 @@ import {
   videoPurpose,
   type MediaCandidateRecord,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
-import { settingMediaIdentity } from "ai-video-workflow/lib/setting-media";
+} from "cranefilm/lib/media-records";
+import { readProjectConfig } from "cranefilm/lib/project-config";
+import { settingMediaIdentity } from "cranefilm/lib/setting-media";
 
 import { readMediaReviewStore, type MediaReviewRead } from "../persist/media-review-store.js";
 import { listReferences } from "../references/library.js";

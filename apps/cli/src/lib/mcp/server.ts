@@ -176,14 +176,14 @@ function registerDynamicResources(
       },
       async () =>
         withSanitizedReadError(async () => {
-          if (resource.uri === "ai-video-workflow://libtv/status") {
+          if (resource.uri === "cranefilm://libtv/status") {
             const libtv = await buildMcpLibtvContext(options.projectRoot);
             return textResourceResult({
               ...resource,
               text: JSON.stringify(libtv, null, 2)
             });
           }
-          if (resource.uri === "ai-video-workflow://review/annotations") {
+          if (resource.uri === "cranefilm://review/annotations") {
             const listed = await listReviewAnnotations(options.projectRoot, { includeResolved: true });
             if (!listed.ok) {
               throw new Error(listed.error.message);
@@ -203,7 +203,7 @@ function registerDynamicResources(
               text: JSON.stringify(sanitized, null, 2)
             });
           }
-          if (resource.uri === "ai-video-workflow://review/queue") {
+          if (resource.uri === "cranefilm://review/queue") {
             const queueStatus = await buildMcpReviewQueueStatus(options.projectRoot, {
               includeChecks: false,
               includeDiffs: false
@@ -213,7 +213,7 @@ function registerDynamicResources(
               text: JSON.stringify(queueStatus, null, 2)
             });
           }
-          if (resource.uri === "ai-video-workflow://media/status") {
+          if (resource.uri === "cranefilm://media/status") {
             const mediaStatus = await buildMcpMediaStatus(options.projectRoot, {
               includeReferences: true,
               includeSettings: true
@@ -223,7 +223,7 @@ function registerDynamicResources(
               text: JSON.stringify(mediaStatus, null, 2)
             });
           }
-          if (resource.uri === "ai-video-workflow://dreamina/status") {
+          if (resource.uri === "cranefilm://dreamina/status") {
             const dreaminaStatus = await buildMcpDreaminaStatus(options.projectRoot);
             return textResourceResult({
               ...resource,
@@ -242,12 +242,12 @@ function registerDynamicResources(
 
   server.registerResource(
     "workflow-step",
-    new ResourceTemplate("ai-video-workflow://workflow/step/{step}", {
+    new ResourceTemplate("cranefilm://workflow/step/{step}", {
       list: async (extra) => {
         try {
           const latest = await loadContextForList(extra);
           const stepResources = buildWorkflowStepMcpResources(latest).filter(
-            (item) => /^ai-video-workflow:\/\/workflow\/step\/[^/]+$/u.test(item.uri)
+            (item) => /^cranefilm:\/\/workflow\/step\/[^/]+$/u.test(item.uri)
           );
           return {
             resources: stepResources.map((item) => ({
@@ -279,12 +279,12 @@ function registerDynamicResources(
 
   server.registerResource(
     "workflow-step-dir",
-    new ResourceTemplate("ai-video-workflow://workflow/step/{step}/{directory}", {
+    new ResourceTemplate("cranefilm://workflow/step/{step}/{directory}", {
       list: async (extra) => {
         try {
           const latest = await loadContextForList(extra);
           const nestedStepResources = buildWorkflowStepMcpResources(latest).filter(
-            (item) => /^ai-video-workflow:\/\/workflow\/step\/[^/]+\/[^/]+$/u.test(item.uri)
+            (item) => /^cranefilm:\/\/workflow\/step\/[^/]+\/[^/]+$/u.test(item.uri)
           );
           return {
             resources: nestedStepResources.map((item) => ({
@@ -331,13 +331,13 @@ function registerDynamicResources(
 
   server.registerResource(
     "shot-context",
-    new ResourceTemplate("ai-video-workflow://shots/{shotId}", {
+    new ResourceTemplate("cranefilm://shots/{shotId}", {
       list: async (extra) => {
         try {
           const latest = await loadContextForList(extra);
           return {
             resources: latest.shots.map((shot) => ({
-              uri: `ai-video-workflow://shots/${shot.id}`,
+              uri: `cranefilm://shots/${shot.id}`,
               name: `镜头上下文: ${shot.id}`,
               title: `镜头上下文: ${shot.id}`,
               mimeType: "application/json"
@@ -437,7 +437,7 @@ export async function createAiVideoMcpServer(options: CreateAiVideoMcpServerOpti
   const loadContext = () => buildMcpContext({ projectRoot: options.projectRoot, pack: options.pack });
   const sanitizer = createMcpPathSanitizer(options.projectRoot);
   const server = new McpServer({
-    name: "ai-video-workflow",
+    name: "cranefilm",
     version: await readCliVersion()
   });
 

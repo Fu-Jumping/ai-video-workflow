@@ -8,15 +8,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 import {
   describeMediaFile,
   writeMediaRecord,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
-import { settingMediaIdentity } from "ai-video-workflow/lib/setting-media";
-import { verifyProject } from "ai-video-workflow/lib/verify";
+} from "cranefilm/lib/media-records";
+import { settingMediaIdentity } from "cranefilm/lib/setting-media";
+import { verifyProject } from "cranefilm/lib/verify";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import type { DreaminaGenerationPlatform } from "../src/service/extensions/dreamina-platform.js";

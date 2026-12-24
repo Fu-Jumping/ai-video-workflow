@@ -8,8 +8,8 @@
 
 动笔修改已完成步骤前，先通过 CLI 或只读 MCP 工具快速定位候选文件与镜头（严格零写盘）：
 
-- **CLI 关键词追踪**：`ai-video-workflow impact <关键词> --project <project-path>` —— 在项目工作流文件中检索命中并附加同镜头下游链路提示。
-- **CLI LibTV 图片节点追踪**：`ai-video-workflow impact --image <node-id> --project <project-path>` —— 从 `.libtv/state.json` 追踪指定 LibTV 图片节点，直接反查受影响的下游 Step 4/5 镜头与文件。
+- **CLI 关键词追踪**：`cranefilm impact <关键词> --project <project-path>` —— 在项目工作流文件中检索命中并附加同镜头下游链路提示。
+- **CLI LibTV 图片节点追踪**：`cranefilm impact --image <node-id> --project <project-path>` —— 从 `.libtv/state.json` 追踪指定 LibTV 图片节点，直接反查受影响的下游 Step 4/5 镜头与文件。
 - **MCP 只读工具 `analyze_impact`**：已接入 MCP 的外部 AI 可直接调用 `analyze_impact({ keyword: "<关键词>" })` 或 `analyze_impact({ imageNode: "<node-id>" })`（二者互斥、严格零写盘、输出路径全脱敏），先拿到完整影响清单再提出修改计划。
 
 ## 一、继承链
@@ -23,16 +23,16 @@ Step 0 前期研究（SRC 来源卡）→ Step 1 故事内核 → Step 2 世界�
 
 - Step 1 的资产清单（角色、场景、结构锚点、色彩纪律、防混淆判据）是下游的「总开关」。
 - Step 2 的 6 类稳定 ID（`chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-`）与 `@角色名三视图` / `@场景名场景图` 是 Step 3 → 4 → 5 的继承令牌。
-- Step 3 `分镜-NN.md` 中的 `#### 关键帧 NN` 区块驱动自动汇总的 Step 4 发片总单，并继续由 Step 5 消费（叠加尊重 `.avw/shot-overrides.json` 手工锁定）。
+- Step 3 `分镜-NN.md` 中的 `#### 关键帧 NN` 区块驱动自动汇总的 Step 4 发片总单，并继续由 Step 5 消费（叠加尊重 `.cranefilm/shot-overrides.json` 手工锁定）。
 
 ## 二、排查步骤
 
-1. **定位改动面**：先运行 `ai-video-workflow impact <关键词> --project <project-path>`（或 `impact --image <node>`、MCP `analyze_impact`）列出所有候选文件与镜头。
+1. **定位改动面**：先运行 `cranefilm impact <关键词> --project <project-path>`（或 `impact --image <node>`、MCP `analyze_impact`）列出所有候选文件与镜头。
 2. **按继承链筛掉误命中**：宽泛关键词（如「15 秒」）可能命中全部镜头文件，按「文件所属步骤 + 是否位于该镜头继承链上」人工筛选。
 3. **逐层联动**：
    - 改 Step 1（人物/场景/结构锚点）→ 检查 Step 2 对应单实体目录（`02_世界设定/<类别>/<对象名>/00_<对象名>.md`）、`03_分镜与镜头/` 受影响源文稿、重新拼装后的 Step 4/5 只读发片总单、Step 6 执行计划行与 Step 7 来源亮点。
    - 改 Step 2（角色/场景/道具/风格设定）→ 检查 `03_分镜与镜头/` 中引用该实体的镜头（`` `[@显示名](ref:...)` ``）以及 Step 4/5 的 `@` 引用与已写事实。
-   - 改 Step 3（分镜）→ 检查 Step 4 关键时刻/构图、Step 5 镜头段数量与时长配比，并核对受影响镜头是否存在桌面端 `.avw/shot-overrides.json` 手工锁定。
+   - 改 Step 3（分镜）→ 检查 Step 4 关键时刻/构图、Step 5 镜头段数量与时长配比，并核对受影响镜头是否存在桌面端 `.cranefilm/shot-overrides.json` 手工锁定。
    - 改 Step 4（关键帧区块）→ 检查 Step 5 继承视觉事实与负面约束。
    - 改 Step 5（视频提示词）→ 检查 Step 6 执行计划行。
 4. **查语义判据**（`verify` 不检查的项）：

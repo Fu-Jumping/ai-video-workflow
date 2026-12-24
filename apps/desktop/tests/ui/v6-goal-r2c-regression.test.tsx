@@ -413,7 +413,7 @@ describe("V6 Goal Audit Round 2 R2-C 专项回归", () => {
                 visualBody: String(b.visualBody ?? kf.visualBody),
                 assembledPrompt: String(b.assembledPrompt ?? kf.assembledPrompt),
               },
-              snapshotRelPath: ".avw/snapshots/s4.json",
+              snapshotRelPath: ".cranefilm/snapshots/s4.json",
             });
           },
         },
@@ -478,7 +478,7 @@ describe("V6 Goal Audit Round 2 R2-C 专项回归", () => {
                 overviewTask: String(b.overviewTask ?? shot.overviewTask),
                 assembledPrompt: String(b.assembledPrompt ?? shot.assembledPrompt),
               },
-              snapshotRelPath: ".avw/snapshots/s5.json",
+              snapshotRelPath: ".cranefilm/snapshots/s5.json",
             });
           },
         },

@@ -32,9 +32,9 @@ export const storyboardReceiptSchema = z.object({
 export type StoryboardReceipt = z.infer<typeof storyboardReceiptSchema>;
 
 /**
- * 分镜回执复用既有「.avw/snapshots/structure-edits」持久化根，不新增顶层合同：
+ * 分镜回执复用既有「.cranefilm/snapshots/structure-edits」持久化根，不新增顶层合同：
  * 回执文件带「storyboard-」前缀，结构编辑的收据列表只认纯 UUID 文件，不会混读。
- * 备份目录沿用「.avw/snapshots/structure-edits/backups/<uuid>」。
+ * 备份目录沿用「.cranefilm/snapshots/structure-edits/backups/<uuid>」。
  */
 const receiptDirectory = AVW_STRUCTURE_EDITS_REL_DIR;
 

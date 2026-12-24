@@ -21,7 +21,7 @@ import {
   type ProjectSnapshot,
   type ShotMaterial,
 } from "./read-model.js";
-import { canonicalMediaObjectId } from "ai-video-workflow/lib/media-records";
+import { canonicalMediaObjectId } from "cranefilm/lib/media-records";
 
 /** 投影进 ShotContext 的文本字段上限，避免把整篇分镜/拼装正文塞给单次工具调用。 */
 const SHOT_CONTEXT_MAX_CHARS = 500;

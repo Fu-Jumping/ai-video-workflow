@@ -1,6 +1,6 @@
-// E6 —— .avw/session-events.jsonl 的追加、脱敏与体积轮转实现（本模块是唯一落盘实现）。
-// 文件合同（与 tasks/jsonl.ts 同住 .avw/ 目录、互不读写）：
-// - 确切路径：<创作项目根>/.avw/session-events.jsonl；
+// E6 —— .cranefilm/session-events.jsonl 的追加、脱敏与体积轮转实现（本模块是唯一落盘实现）。
+// 文件合同（与 tasks/jsonl.ts 同住 .cranefilm/ 目录、互不读写）：
+// - 确切路径：<创作项目根>/.cranefilm/session-events.jsonl；
 // - 编码与行分隔：UTF-8，每行一个 JSON 对象，行尾 LF（\n）；文件末尾以换行收尾；
 // - 体积轮转：单文件默认上限 10MB，超出时按 .1/.2/.3 轮转最多保留 3 份；
 // - 首事件才建文件：打开项目零写入（与任务记录同一纪律）；

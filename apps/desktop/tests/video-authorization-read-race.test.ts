@@ -13,8 +13,8 @@ const fixtures: HealthCheckFixture[] = [];
 afterEach(() => { for (const fixture of fixtures.splice(0)) fixture.cleanup(); });
 
 const hooks = vi.hoisted(() => ({ afterTreeRead: null as null | (() => Promise<void>) }));
-vi.mock("ai-video-workflow/lib/content-tree", async (original) => {
-  const mod = await original<typeof import("ai-video-workflow/lib/content-tree")>();
+vi.mock("cranefilm/lib/content-tree", async (original) => {
+  const mod = await original<typeof import("cranefilm/lib/content-tree")>();
   return {
     ...mod,
     async buildContentTree(...args: Parameters<typeof mod.buildContentTree>) {

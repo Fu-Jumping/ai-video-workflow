@@ -10,10 +10,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
-import { describeMediaFile, mediaOutputDirectory, writeMediaRecord, type MediaIdentity } from "ai-video-workflow/lib/media-records";
-import { parseYaml, stringifyYaml } from "ai-video-workflow/lib/yaml";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
+import { describeMediaFile, mediaOutputDirectory, writeMediaRecord, type MediaIdentity } from "cranefilm/lib/media-records";
+import { parseYaml, stringifyYaml } from "cranefilm/lib/yaml";
 
 import {
   addStep4Keyframe,
@@ -331,7 +331,7 @@ describe("V6-R4B Step 4/5 服务端 P1 修复与 P0 回归防护", () => {
     expect(afterDelete.keyframes).toHaveLength(0);
 
     const overridesAfterDelete = JSON.parse(
-      await readFile(path.join(rootCleared, ".avw", "shot-overrides.json"), "utf8"),
+      await readFile(path.join(rootCleared, ".cranefilm", "shot-overrides.json"), "utf8"),
     ) as { shots: Record<string, { keyframes?: unknown[] }> };
     expect(overridesAfterDelete.shots["shot-001"]?.keyframes).toEqual([]);
 

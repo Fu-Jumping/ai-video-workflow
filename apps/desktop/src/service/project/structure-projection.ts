@@ -1,7 +1,7 @@
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
 import { atomicWriteFile } from "./atomic-write.js";
 import { structureStorePath } from "../persist/structure-edit-store.js";
 import type { StructureFileChange } from "./structure-file-plan.js";
@@ -99,7 +99,7 @@ export async function projectStructureFiles(root: string, primary: StructureFile
       "素材记录",
       "outputs",
       "assets",
-      ".avw/shot-overrides.json",
+      ".cranefilm/shot-overrides.json",
     ]) {
       await copyIfExists(root, stage, relPath);
     }

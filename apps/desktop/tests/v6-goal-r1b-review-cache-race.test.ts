@@ -1,15 +1,15 @@
 // A1-12 缓存代数竞态回归测试：慢查询 P1 在 invalidateExternalReviewCache 之后才完成，
 // 绝不覆写新缓存，也绝不把新一代在途查询 P2 从 unpushedInFlight 误删。
 import { describe, expect, it, vi } from "vitest";
-import type { ExternalReviewBatch } from "ai-video-workflow/lib/review-queue";
+import type { ExternalReviewBatch } from "cranefilm/lib/review-queue";
 
 const mockState = vi.hoisted(() => ({
   detectImpl: vi.fn((..._args: unknown[]) => Promise.resolve(null as ExternalReviewBatch | null)),
   listBatchesImpl: vi.fn(async (..._args: unknown[]) => [] as ExternalReviewBatch[]),
 }));
 
-vi.mock("ai-video-workflow/lib/review-queue", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("ai-video-workflow/lib/review-queue")>();
+vi.mock("cranefilm/lib/review-queue", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("cranefilm/lib/review-queue")>();
   return {
     ...actual,
     detectUnpushedChanges: (...args: unknown[]) => mockState.detectImpl(...args),

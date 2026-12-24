@@ -4,7 +4,7 @@ The default video generation model is Seedance 2.x (`Seedance 2.0`, or configura
 
 The flagship workflow pack for AI video creators.
 
-- Supports both `standard` and `agile` (`workflow.profile: agile`) workflows, with configurable `workflow.keyframe_mode` (`all | on_demand | skip`), Step 1 free-draw sandbox (`01_概念策划/01_自由抽卡沙盒.md`), Step 2 per-entity folders (`02_世界设定/<角色|场景|道具|风格>/<对象名>/00_<对象名>.md` + auto-generated `00_设定总表.md`, images stored directly inside the main entity folder without `_媒体/`), Step 4/5 top-level read-only copyable prompt sheets (`04_关键帧生成/00_图片发片提示词总单.md`, `05_视频生成/00_视频发片提示词总单.md`, overrides in `.avw/shot-overrides.json`), Step 5 transition frames (`05_视频生成/_衔接帧/`), and Step 6 packaging/EDL (`06_执行计划/包装物料/` & auto-assembled `03_剪映后期剪辑清单.md`).
+- Supports both `standard` and `agile` (`workflow.profile: agile`) workflows, with configurable `workflow.keyframe_mode` (`all | on_demand | skip`), Step 1 free-draw sandbox (`01_概念策划/01_自由抽卡沙盒.md`), Step 2 per-entity folders (`02_世界设定/<角色|场景|道具|风格>/<对象名>/00_<对象名>.md` + auto-generated `00_设定总表.md`, images stored directly inside the main entity folder without `_媒体/`), Step 4/5 top-level read-only copyable prompt sheets (`04_关键帧生成/00_图片发片提示词总单.md`, `05_视频生成/00_视频发片提示词总单.md`, overrides in `.cranefilm/shot-overrides.json`), Step 5 transition frames (`05_视频生成/_衔接帧/`), and Step 6 packaging/EDL (`06_执行计划/包装物料/` & auto-assembled `03_剪映后期剪辑清单.md`).
 - Includes the default Step 0 to Step 7 workflow; complete-script projects can use script mode and start from Step 1.
 - Ships runtime skills, workflow rules, templates, checks, and IDE integrations.
-- Powers the default `ai-video-workflow init` path.
+- Powers the default `cranefilm init` path.

@@ -49,26 +49,26 @@ shots:
 
 ```powershell
 # 查看当前模式、已登记偏离和镜头模式
-ai-video-workflow deviation list --project <path>
+cranefilm deviation list --project <path>
 
 # 设置项目级流程模式
-ai-video-workflow deviation set-mode --project <path> --mode scene-basis
+cranefilm deviation set-mode --project <path> --mode scene-basis
 
 # 设置单镜头流程模式
-ai-video-workflow deviation set-shot-mode --project <path> --shot shot-002 --mode minimal-video --reason "不建关键帧"
+cranefilm deviation set-shot-mode --project <path> --shot shot-002 --mode minimal-video --reason "不建关键帧"
 
 # 移除单镜头流程模式
-ai-video-workflow deviation remove-shot-mode --project <path> --shot shot-002
+cranefilm deviation remove-shot-mode --project <path> --shot shot-002
 
 # 登记一条偏离
-ai-video-workflow deviation add --project <path> \
+cranefilm deviation add --project <path> \
   --rule missing-character-triview \
   --scope 02_世界设定/角色/<角色名>/00_<角色名>.md \
   --reason "场景图兼任形象基准" \
   --by creator
 
 # 删除一条偏离
-ai-video-workflow deviation remove --project <path> \
+cranefilm deviation remove --project <path> \
   --rule missing-character-triview \
   --scope 02_世界设定/角色/<角色名>/00_<角色名>.md
 ```

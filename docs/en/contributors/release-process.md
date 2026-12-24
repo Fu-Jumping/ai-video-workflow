@@ -1,10 +1,10 @@
 # Release Process
 
-Every release validates pack integrity, CLI determinism, AVW Desktop packaging, LGPL runtime compliance, bilingual docs parity, and strict public-release hygiene before publishing artifacts.
+Every release validates pack integrity, CLI determinism, CraneFilm packaging, LGPL runtime compliance, bilingual docs parity, and strict public-release hygiene before publishing artifacts.
 
 ## Release Notes & Changelog
 
-- Repository changelog: [CHANGELOG.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/CHANGELOG.md)
+- Repository changelog: [CHANGELOG.md](https://github.com/Fu-Jumping/cranefilm/blob/master/CHANGELOG.md)
 - Historical milestone note: [v0.3 Obsidian Vault Projection](./release-notes-v0.3.md)
 
 ## Pre-Release Verification Gate (Run Serially)
@@ -37,13 +37,13 @@ pnpm desktop:test
 git diff --check
 ```
 
-## AVW Desktop Windows Release (`v0.1.0` & LGPL FFmpeg Audit)
+## CraneFilm Windows Release (`v0.1.0` & LGPL FFmpeg Audit)
 
 Windows x64 Desktop installer artifacts and the bundled LGPL FFmpeg runtime are built by the manual GitHub Actions workflow `.github/workflows/build-ffmpeg-lgpl.yml` (defaults to `release_tag: v0.1.0`):
 
 1. **Draft-only output**: the workflow creates a **draft** GitHub Release — never auto-publishing without human verification.
-2. **Pure LGPL FFmpeg audit**: runs `pnpm --filter avw-desktop desktop:audit-package` (`--require-ffmpeg-binaries`) to confirm the bundled **FFmpeg 7.1.1**, **OpenH264**, and **Noto Sans CJK** runtime contains zero GPL-only encoders and ships alongside [THIRD-PARTY-NOTICES.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/THIRD-PARTY-NOTICES.md).
-3. **Zero-elevation NSIS installer + checksums**: packages the per-user installer `AVW-Desktop-<version>-x64-Setup.exe` together with `SHA256SUMS.txt` so users can verify integrity before running past Windows SmartScreen.
+2. **Pure LGPL FFmpeg audit**: runs `pnpm --filter cranefilm-desktop desktop:audit-package` (`--require-ffmpeg-binaries`) to confirm the bundled **FFmpeg 7.1.1**, **OpenH264**, and **Noto Sans CJK** runtime contains zero GPL-only encoders and ships alongside [THIRD-PARTY-NOTICES.md](https://github.com/Fu-Jumping/cranefilm/blob/master/THIRD-PARTY-NOTICES.md).
+3. **Zero-elevation NSIS installer + checksums**: packages the per-user installer `CraneFilm-<version>-x64-Setup.exe` together with `SHA256SUMS.txt` so users can verify integrity before running past Windows SmartScreen.
 
 ## Manual QA Checklist Before Publishing
 

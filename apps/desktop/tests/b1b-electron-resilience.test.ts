@@ -69,7 +69,7 @@ if (mode !== "ready") {
 }
 const server = createServer((_req, res) => {
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ ok: true, service: "avw-desktop" }));
+  res.end(JSON.stringify({ ok: true, service: "cranefilm-desktop" }));
 });
 server.listen(0, "127.0.0.1", () => {
   process.send?.({ type: ${JSON.stringify(SERVICE_CHILD_READY)}, port: server.address().port, tokenSource: "internal" });
@@ -110,7 +110,7 @@ process.on("message", (msg) => {
 import { createServer } from "node:http";
 const server = createServer((_req, res) => {
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ ok: true, service: "avw-desktop" }));
+  res.end(JSON.stringify({ ok: true, service: "cranefilm-desktop" }));
 });
 server.listen(0, "127.0.0.1", () => {
   process.send?.({ type: ${JSON.stringify(SERVICE_CHILD_READY)}, port: server.address().port, tokenSource: "internal" });

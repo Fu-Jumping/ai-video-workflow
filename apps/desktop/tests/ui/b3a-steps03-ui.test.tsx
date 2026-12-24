@@ -373,7 +373,7 @@ describe("B3-A UI 全链路：Step 0–3 工作台对齐与 @/ref: 贯通", () =
           relPath: b.relPath,
           sha256: "b".repeat(64),
           content: b.content ?? "",
-          snapshotRelPath: ".avw/snapshots/planning/snap-1.json",
+          snapshotRelPath: ".cranefilm/snapshots/planning/snap-1.json",
         });
       }
       return okBody({});
@@ -524,7 +524,7 @@ describe("B3-A UI 全链路：Step 0–3 工作台对齐与 @/ref: 贯通", () =
         return okBody({ deduplicated: false, item: libItem });
       }
       if (method === "POST" && endpoint.endsWith("/crop")) {
-        const cropped = { ...libItem, crops: [{ id: "crop-1", rect: { x: 0, y: 0, width: 256, height: 256 }, relativePath: ".avw/cache/crops/c1.png", sha256: "c".repeat(64), createdAt: "now" }] };
+        const cropped = { ...libItem, crops: [{ id: "crop-1", rect: { x: 0, y: 0, width: 256, height: 256 }, relativePath: ".cranefilm/cache/crops/c1.png", sha256: "c".repeat(64), createdAt: "now" }] };
         return okBody({ crop: cropped.crops[0], item: cropped });
       }
       if (method === "POST" && endpoint === "/api/project/references/model-switch-check") {
@@ -557,7 +557,7 @@ describe("B3-A UI 全链路：Step 0–3 工作台对齐与 @/ref: 贯通", () =
         return okBody({
           previewId: "srp-test-1",
           snapshotId: "snap-1",
-          snapshotRelPath: ".avw/snapshots/setting-rename/snap-1.json",
+          snapshotRelPath: ".cranefilm/snapshots/setting-rename/snap-1.json",
           entityId: PROP_ID,
           oldName: "怀表",
           newName: "黄铜怀表",
@@ -650,7 +650,7 @@ describe("B3-A UI 全链路：Step 0–3 工作台对齐与 @/ref: 贯通", () =
     await user.click(within(renameDialog).getByTestId("settings-rename-preview-btn"));
     expect(await within(renameDialog).findByTestId("settings-rename-preview-list")).toHaveTextContent("02_世界设定/道具设定.md");
     await user.click(within(renameDialog).getByTestId("settings-rename-apply-btn"));
-    expect(screen.getByTestId("settings-write-status")).toHaveTextContent(".avw/snapshots/setting-rename/snap-1.json");
+    expect(screen.getByTestId("settings-write-status")).toHaveTextContent(".cranefilm/snapshots/setting-rename/snap-1.json");
 
     // 修改角色名称触发 3 选一离开，验证点「保存后切换」会拉取下游引用文件再写回
     await user.click(screen.getByTestId(`settings-entry-${CHR_ID}`));
@@ -729,7 +729,7 @@ describe("B3-A UI 全链路：Step 0–3 工作台对齐与 @/ref: 贯通", () =
         danglingBodies.push(body);
         return okBody({
           action: "rebind",
-          snapshotRelPath: ".avw/snapshots/dangling-resolve/d-1.json",
+          snapshotRelPath: ".cranefilm/snapshots/dangling-resolve/d-1.json",
           resolvedEntityId: PROP_ID,
           resolvedName: "怀表",
           updatedFiles: [{ relPath: "内容/场-001/镜头组-001/镜头-001/00_镜头-001.md", replacementCount: 1 }],

@@ -30,7 +30,7 @@ Before writing the story core or script, the agent must run a structured decisio
 
 If Step 0 (`00_前期研究/`) is enabled, read `00_前期研究/04_创作简报.md` first. Real-world facts carried into Step 1 must preserve their `SRC-xxxx` source IDs; uncited material can only be used as creative inspiration or marked assumptions.
 
-## Working in AVW Desktop (`#/open` & `#/planning`)
+## Working in CraneFilm (`#/open` & `#/planning`)
 
 - **Import an existing script directly**: on the Desktop Start page (`#/open`) or inside the **Concept & Script** workspace (`#/planning`), you can paste or import an existing script document so Desktop initializes `01_概念策划/剧本.md` right away.
 - **Visual editing**: `#/planning` lets you switch cleanly between `00_决策记录.md`, `01_自由抽卡沙盒.md`, `故事内核.md`, and `剧本.md` with unsaved-edit protection and live external-change detection.

@@ -20,7 +20,7 @@ templates/
 └── 工作记录/                # 00_工作记录说明.md、交接/00_交接模板.md、修改提案/00_修改提案模板.md
 ```
 
-不要随意改名核心步骤目录，也不要重新引入 `_媒体/` 等额外嵌套层级——`init`、`content assemble`、`verify` 与 AVW Desktop 都依赖这些规范路径。
+不要随意改名核心步骤目录，也不要重新引入 `_媒体/` 等额外嵌套层级——`init`、`content assemble`、`verify` 与 CraneFilm 都依赖这些规范路径。
 
 ## 2. 与 `template-index.md` 保持 1:1 双向对等
 
@@ -55,7 +55,7 @@ templates/
 
 ## 4. 部分自定义 Pack 的自动回退机制
 
-如果你在 `packs/<your-pack>/` 下只定制了一部分模板（例如只覆盖 Step 1 与 Step 6），运行 `ai-video-workflow init --pack <your-pack>` 时，未提供的模板与 `starters/` 会自动回退到 `packs/official-ai-video/templates/`，保证轻量自定义包依然开箱可运行。
+如果你在 `packs/<your-pack>/` 下只定制了一部分模板（例如只覆盖 Step 1 与 Step 6），运行 `cranefilm init --pack <your-pack>` 时，未提供的模板与 `starters/` 会自动回退到 `packs/official-ai-video/templates/`，保证轻量自定义包依然开箱可运行。
 
 ## 相关指南
 

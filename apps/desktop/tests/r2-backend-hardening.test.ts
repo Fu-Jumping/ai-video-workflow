@@ -8,7 +8,7 @@ import path from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createProject } from "ai-video-workflow/lib/init";
+import { createProject } from "cranefilm/lib/init";
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { probeMediaHasAudioStream } from "../src/service/export/ffmpeg-runner.js";
 import { createDreaminaGenerationPlatform } from "../src/service/extensions/dreamina-platform.js";
@@ -804,7 +804,7 @@ describe("Round 2 backend hardening (P1)", () => {
 
   it("P1-14: failure-streak serializes concurrent updates atomically without losing counts", async () => {
     const projectRoot = await makeTempDir("r2-p1-14-");
-    await mkdir(path.join(projectRoot, ".avw"), { recursive: true });
+    await mkdir(path.join(projectRoot, ".cranefilm"), { recursive: true });
     await Promise.all(
       Array.from({ length: 6 }, (_, i) =>
         recordGenerationFailure({
@@ -875,7 +875,7 @@ describe("Round 2 backend hardening (P2)", () => {
   it("P2-2: proposal-store save allocates past corrupt .proposal.json filenames", async () => {
     const projectRoot = await makeProject("r2-p2-2-");
     const now = new Date(2026, 11, 19, 10, 0, 0);
-    const pendingDir = path.join(projectRoot, ".avw", "proposals", "pending");
+    const pendingDir = path.join(projectRoot, ".cranefilm", "proposals", "pending");
     await mkdir(pendingDir, { recursive: true });
     const corruptPath = path.join(pendingDir, "prop-20261219-0001.proposal.json");
     await writeFile(corruptPath, "{not valid json", "utf8");
@@ -917,7 +917,7 @@ describe("Round 2 backend hardening (P2)", () => {
     });
     expect(first.shotId).toBe("镜头-001");
     expect(second.shotId).toBe("镜头-001");
-    const raw = JSON.parse(await readFile(path.join(projectRoot, ".avw", "recheck-acks.json"), "utf8")) as {
+    const raw = JSON.parse(await readFile(path.join(projectRoot, ".cranefilm", "recheck-acks.json"), "utf8")) as {
       shots: Record<string, { step5: { reasonKinds?: string[] } }>;
     };
     expect(raw.shots["镜头-001"]?.step5.reasonKinds?.sort()).toEqual(["media-changed", "text-applied"]);
@@ -1013,8 +1013,8 @@ describe("Round 2 backend hardening (P2)", () => {
       origin: "external",
     });
     expect(r1.ok && r2.ok).toBe(true);
-    await mkdir(path.join(projectRoot, ".avw"), { recursive: true });
-    await writeFile(path.join(projectRoot, ".avw", "trash"), "block-mkdir", "utf8");
+    await mkdir(path.join(projectRoot, ".cranefilm"), { recursive: true });
+    await writeFile(path.join(projectRoot, ".cranefilm", "trash"), "block-mkdir", "utf8");
     let trashCount = 0;
     await expect(
       cleanOrphanReferences(projectRoot, {

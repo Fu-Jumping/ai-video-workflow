@@ -1,11 +1,11 @@
 ---
 name: contrib-create-pr
-description: Guide external AI coding assistants to prepare high-quality, policy-compliant Pull Requests for ai-video-workflow with local verification gates, English-only Conventional Commits, and strict human confirmation before any commit or push.
+description: Guide external AI coding assistants to prepare high-quality, policy-compliant Pull Requests for cranefilm with local verification gates, English-only Conventional Commits, and strict human confirmation before any commit or push.
 ---
 
 # contrib-create-pr
 
-Prepare a clean, review-ready Pull Request for the **`ai-video-workflow`** tool repository without violating repository safety gates or maintainer control.
+Prepare a clean, review-ready Pull Request for the **`cranefilm`** tool repository without violating repository safety gates or maintainer control.
 
 ## Hard Guardrails (Never Violate)
 
@@ -33,7 +33,7 @@ git diff --check
 
 Confirm:
 - You are on a dedicated topic branch (not committing blindly to a shared release branch).
-- No unintended files, build caches, `.avw/` or `.libtv/` state folders, or gitignored local workspace artifacts are staged or dirty.
+- No unintended files, build caches, `.cranefilm/` or `.libtv/` state folders, or gitignored local workspace artifacts are staged or dirty.
 - Every newly tracked image, SVG, or font file is registered in `REGISTERED_ASSETS` inside `scripts/audit-public-release.mjs`.
 
 ### 2. Run Required Local Verification Gates (Sequentially)
@@ -44,14 +44,14 @@ Commands that read or write `apps/cli/dist` must run **sequentially**:
 pnpm audit:public-release:strict
 node --test scripts/audit-public-release.test.mjs
 pnpm docs:check-bilingual
-pnpm --filter ai-video-workflow exec tsc --noEmit
+pnpm --filter cranefilm exec tsc --noEmit
 pnpm verify:v0.2
 ```
 
 If `apps/desktop/` or `.github/` changed, also run Desktop verification (on Windows / Electron terminals, clear `ELECTRON_RUN_AS_NODE`; on Windows Node 26 add `NODE_OPTIONS="--no-experimental-webstorage"`):
 
 ```bash
-pnpm --filter avw-desktop exec tsc --noEmit
+pnpm --filter cranefilm-desktop exec tsc --noEmit
 pnpm desktop:build
 pnpm desktop:test
 ```

@@ -21,7 +21,7 @@ function splitAndValidateRelative(rawRelative: string): string[] | null {
     if (!segment || segment === "." || segment === ".." || segment.includes(":")) {
       return null;
     }
-    if (segment.startsWith(".") && segment !== ".avw") {
+    if (segment.startsWith(".") && segment !== ".cranefilm") {
       return null;
     }
   }

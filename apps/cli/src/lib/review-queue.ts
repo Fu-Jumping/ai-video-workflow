@@ -123,11 +123,11 @@ export {
   type ExtractManualTextResult
 };
 
-export const AVW_REVIEW_BASELINE_REL_DIR = ".avw/review-baseline";
-export const AVW_REVIEW_BASELINE_MANIFEST_REL_PATH = ".avw/review-baseline/manifest.json";
-export const AVW_REVIEW_BASELINE_FILES_REL_DIR = ".avw/review-baseline/files";
-export const AVW_REVIEW_QUEUE_REL_DIR = ".avw/review-queue";
-export const AVW_REVIEW_ARCHIVE_REL_DIR = ".avw/review-queue/archive";
+export const AVW_REVIEW_BASELINE_REL_DIR = ".cranefilm/review-baseline";
+export const AVW_REVIEW_BASELINE_MANIFEST_REL_PATH = ".cranefilm/review-baseline/manifest.json";
+export const AVW_REVIEW_BASELINE_FILES_REL_DIR = ".cranefilm/review-baseline/files";
+export const AVW_REVIEW_QUEUE_REL_DIR = ".cranefilm/review-queue";
+export const AVW_REVIEW_ARCHIVE_REL_DIR = ".cranefilm/review-queue/archive";
 export const AVW_REVIEW_LOCK_REL_PATH = PROJECT_REVIEW_LOCK_REL_PATH;
 export const UNPUSHED_BATCH_ID = "__unpushed__";
 export const MAX_REVIEW_TEXT_BYTES = 1024 * 1024;
@@ -140,7 +140,7 @@ const EXCLUDED_DIR_NAMES = new Set([
   "_媒体",
   "_衔接帧",
   "已迁移",
-  ".avw",
+  ".cranefilm",
   ".git",
   "导出",
   "node_modules",
@@ -925,15 +925,15 @@ export async function listTrackedFormalFiles(projectRoot: string): Promise<strin
 }
 
 function baselineManifestAbsPath(projectRoot: string): string {
-  return path.join(projectRoot, ".avw", "review-baseline", "manifest.json");
+  return path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json");
 }
 
 function baselineSnapshotAbsPath(projectRoot: string, relPosixPath: string): string {
-  return path.join(projectRoot, ".avw", "review-baseline", "files", ...relPosixPath.split("/"));
+  return path.join(projectRoot, ".cranefilm", "review-baseline", "files", ...relPosixPath.split("/"));
 }
 
 function queueDirAbsPath(projectRoot: string): string {
-  return path.join(projectRoot, ".avw", "review-queue");
+  return path.join(projectRoot, ".cranefilm", "review-queue");
 }
 
 function queueBatchAbsPath(projectRoot: string, batchId: string): string {
@@ -1036,7 +1036,7 @@ async function initOrReadReviewBaselineUnlocked(
 }
 
 /**
- * 初始化或读取 `.avw/review-baseline/`；若尚不存在则从当前正式文件创建初始基线。
+ * 初始化或读取 `.cranefilm/review-baseline/`；若尚不存在则从当前正式文件创建初始基线。
  */
 export async function initOrReadReviewBaseline(
   projectRoot: string,
@@ -1048,7 +1048,7 @@ export async function initOrReadReviewBaseline(
 }
 
 /**
- * 纯只读探测 `.avw/review-baseline/manifest.json` 状态（绝不写盘、不建锁文件）。
+ * 纯只读探测 `.cranefilm/review-baseline/manifest.json` 状态（绝不写盘、不建锁文件）。
  * 若 `manifest.json` 损坏则显式抛错，绝不静默覆盖或吞错。
  */
 export async function readReviewBaselineStatus(projectRoot: string): Promise<ReviewBaselineStatusSummary> {
@@ -1092,7 +1092,7 @@ async function resolveSafeBaselineSnapshotPath(
   relPosixPath: string
 ): Promise<{ status: "ok"; realSnap: string } | { status: "missing" } | { status: "unsafe"; reason: string }> {
   const resolvedRoot = path.resolve(projectRoot);
-  const baselineFilesRoot = path.join(resolvedRoot, ".avw", "review-baseline", "files");
+  const baselineFilesRoot = path.join(resolvedRoot, ".cranefilm", "review-baseline", "files");
   const snapAbs = baselineSnapshotAbsPath(resolvedRoot, relPosixPath);
   if (!isInsideOrSame(baselineFilesRoot, snapAbs) || normalizeCompare(path.resolve(baselineFilesRoot)) === normalizeCompare(path.resolve(snapAbs))) {
     return { status: "unsafe", reason: "快照路径越出基线目录。" };
@@ -1423,7 +1423,7 @@ async function diffAgainstReviewBaselineUnlocked(projectRoot: string): Promise<E
 }
 
 /**
- * 纯只读扫描当前正式文件与 `.avw/review-baseline/` 的差异（严格零磁盘写入、不创建 `.review.lock`）。
+ * 纯只读扫描当前正式文件与 `.cranefilm/review-baseline/` 的差异（严格零磁盘写入、不创建 `.review.lock`）。
  * 若基线尚未建立，返回空数组（与刚初始化基线的结果一致）。
  */
 export async function diffAgainstReviewBaseline(projectRoot: string): Promise<ExternalReviewFileEntry[]> {
@@ -1572,7 +1572,7 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
     await maybeAutoArchiveResolvedBatchesUnlocked(projectRoot);
 
     const warning = initRes.initialized
-      ? "该项目此前尚未建立审阅基线（.avw/review-baseline/），本次 review push 已自动将当前磁盘内容初始化为初始基线，因此本批次未包含此前已改稿的差异；若之前已改过正式文稿，请人工核对后再继续。后续改稿可正常使用 review push。"
+      ? "该项目此前尚未建立审阅基线（.cranefilm/review-baseline/），本次 review push 已自动将当前磁盘内容初始化为初始基线，因此本批次未包含此前已改稿的差异；若之前已改过正式文稿，请人工核对后再继续。后续改稿可正常使用 review push。"
       : undefined;
 
     return {
@@ -1695,7 +1695,7 @@ function archiveMonthForBatch(batch: ExternalReviewBatch): string {
 }
 
 /**
- * 纯只读统计 `.avw/review-queue/archive/` 下已归档的批次 `.json` 文件数量（缺目录返回 0，绝不写盘）。
+ * 纯只读统计 `.cranefilm/review-queue/archive/` 下已归档的批次 `.json` 文件数量（缺目录返回 0，绝不写盘）。
  */
 export async function countArchivedReviewBatches(projectRoot: string): Promise<number> {
   const resolvedRoot = path.resolve(projectRoot);
@@ -1810,8 +1810,8 @@ async function archiveResolvedReviewBatchesUnlocked(
 }
 
 /**
- * 将 `.avw/review-queue/*.json` 中超出 `keepRecent`（默认 50）条的旧终态批次原子移动至
- * `.avw/review-queue/archive/<YYYY-MM>/<batchId>.json`；绝不删除记录，绝不触碰 `pending` 批次。
+ * 将 `.cranefilm/review-queue/*.json` 中超出 `keepRecent`（默认 50）条的旧终态批次原子移动至
+ * `.cranefilm/review-queue/archive/<YYYY-MM>/<batchId>.json`；绝不删除记录，绝不触碰 `pending` 批次。
  */
 export async function archiveResolvedReviewBatches(
   projectRoot: string,
@@ -1941,7 +1941,7 @@ const EMPTY_BATCH_CHECKS: ExternalReviewBatchChecks = {
 };
 
 /**
- * 漏推兜底检测（纯只读、严格零磁盘写入、不创建 `.review.lock`）：找出相对 `.avw/review-baseline/` 有改动、但当前 sha256
+ * 漏推兜底检测（纯只读、严格零磁盘写入、不创建 `.review.lock`）：找出相对 `.cranefilm/review-baseline/` 有改动、但当前 sha256
  * 未被任何待审队列批次覆盖的文件，组装为虚拟批次 `__unpushed__`。
  */
 export async function detectUnpushedChanges(
@@ -2304,8 +2304,8 @@ async function prepareReviewTargets(
       "review-baseline-missing",
       409,
       mode === "revert"
-        ? "尚未建立审核基线（.avw/review-baseline/manifest.json 不存在），无法撤销改动。"
-        : "尚未建立审核基线（.avw/review-baseline/manifest.json 不存在），无法按指定批次保留改动。"
+        ? "尚未建立审核基线（.cranefilm/review-baseline/manifest.json 不存在），无法撤销改动。"
+        : "尚未建立审核基线（.cranefilm/review-baseline/manifest.json 不存在），无法按指定批次保留改动。"
     );
   }
 
@@ -2770,7 +2770,7 @@ async function resolveQueueEntries(
 }
 
 /**
- * 「保留」：先全量预检（正式文件白名单、批次归属、磁盘哈希乐观锁），通过后再写入 `.avw/review-baseline/` 并更新队列批次状态。
+ * 「保留」：先全量预检（正式文件白名单、批次归属、磁盘哈希乐观锁），通过后再写入 `.cranefilm/review-baseline/` 并更新队列批次状态。
  */
 export async function acceptReviewFiles(
   projectRoot: string,
@@ -2790,7 +2790,7 @@ export async function acceptReviewFiles(
       throw new ReviewQueueError(
         "review-baseline-missing",
         409,
-        "尚未建立审核基线（.avw/review-baseline/manifest.json 不存在），无法保留改动。"
+        "尚未建立审核基线（.cranefilm/review-baseline/manifest.json 不存在），无法保留改动。"
       );
     }
     const manifest = existingManifest;
@@ -3017,7 +3017,7 @@ export async function revertReviewFiles(
       throw new ReviewQueueError(
         "review-baseline-missing",
         409,
-        "尚未建立审核基线（.avw/review-baseline/manifest.json 不存在），无法撤销改动。"
+        "尚未建立审核基线（.cranefilm/review-baseline/manifest.json 不存在），无法撤销改动。"
       );
     }
 
@@ -3304,7 +3304,7 @@ export async function applyPartialReviewFile(
           throw new ReviewQueueError(
             "review-baseline-missing",
             409,
-            "尚未建立审核基线（.avw/review-baseline/manifest.json 不存在），无法执行字段级局部保留。"
+            "尚未建立审核基线（.cranefilm/review-baseline/manifest.json 不存在），无法执行字段级局部保留。"
           );
         }
         const manifest = existingManifest;
@@ -3737,7 +3737,7 @@ export async function applyPartialReviewFile(
  * - 执行 fail-closed 逐文件安全校验（Tier 1 哈希完整；Tier 2 区块无损坏、自动区无漂移且自动区外手写正文与基线逐字节一致）；
  *   任一文件检出人工改动即在写盘前拒绝并返回 `content-summary-manual-drift`，绝不覆盖手写内容；
  * - 全部校验通过后运行 `assembleContentTree({ force: false })`，仅刷新目标批次 JSON 中对应文件的当前哈希、
- *   变更摘要与字段 diff，**绝不提前推进 `.avw/review-baseline/` 基线**，最终确认权留给导演。
+ *   变更摘要与字段 diff，**绝不提前推进 `.cranefilm/review-baseline/` 基线**，最终确认权留给导演。
  */
 export async function realignAutoSummaryReviewFiles(
   projectRoot: string,
@@ -3958,7 +3958,7 @@ export async function realignAutoSummaryReviewFiles(
           );
         }
 
-        // 第三阶段：按最新磁盘结果刷新目标批次对比视图（绝不推进 .avw/review-baseline/ 基线）
+        // 第三阶段：按最新磁盘结果刷新目标批次对比视图（绝不推进 .cranefilm/review-baseline/ 基线）
         const outcomes: RealignAutoSummaryFileOutcome[] = [];
         const realignedRelPaths: string[] = [];
         const matchesBaselineRelPaths: string[] = [];

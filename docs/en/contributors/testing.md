@@ -1,6 +1,6 @@
 # Testing & Quality Gates
 
-All automated checks in `ai-video-workflow` run locally with **zero real AI generation credits** (mocked backends and deterministic fixtures only). Run commands that build or execute `apps/cli/dist` **serially**, because CLI tests and example scripts read and rebuild the same `dist` directory.
+All automated checks in `cranefilm` run locally with **zero real AI generation credits** (mocked backends and deterministic fixtures only). Run commands that build or execute `apps/cli/dist` **serially**, because CLI tests and example scripts read and rebuild the same `dist` directory.
 
 ## 1. CLI, Pack & Example Verification
 
@@ -17,7 +17,7 @@ pnpm verify:v0.2
 
 For Obsidian manual QA, open `examples/官方示例-云上早市/_views/obsidian/` in Obsidian — never open `examples/官方示例-云上早市/` itself as the vault.
 
-## 2. AVW Desktop Build & Automated Tests
+## 2. CraneFilm Build & Automated Tests
 
 ```powershell
 pnpm desktop:build
@@ -31,7 +31,7 @@ pnpm desktop:test
 > pnpm desktop:test
 > ```
 
-Desktop automated tests cover IPC/service handlers, cross-process write locking, centralized review (`#/review`) partial keep/revert & `ANN-xxx` tickets, `.avw/shot-overrides.json` lock enforcement, 11-client MCP snippet generation, Reference Library deduplication, Darkroom picking, and offline FFmpeg/NLE export preflight.
+Desktop automated tests cover IPC/service handlers, cross-process write locking, centralized review (`#/review`) partial keep/revert & `ANN-xxx` tickets, `.cranefilm/shot-overrides.json` lock enforcement, 11-client MCP snippet generation, Reference Library deduplication, Darkroom picking, and offline FFmpeg/NLE export preflight.
 
 ## 3. Bilingual Docs & VitePress Site Gate
 
@@ -45,13 +45,13 @@ pnpm docs:build
 
 ## 4. LGPL FFmpeg Packaging Audit
 
-Before packaging or releasing AVW Desktop for Windows, verify that the bundled FFmpeg runtime is pure LGPL (no GPL-only encoders such as `libx264`/`libx265`, accompanied by OpenH264, Noto Sans CJK fonts, and third-party license notices):
+Before packaging or releasing CraneFilm for Windows, verify that the bundled FFmpeg runtime is pure LGPL (no GPL-only encoders such as `libx264`/`libx265`, accompanied by OpenH264, Noto Sans CJK fonts, and third-party license notices):
 
 ```powershell
-pnpm --filter avw-desktop desktop:audit-package
+pnpm --filter cranefilm-desktop desktop:audit-package
 ```
 
-To test installer layout locally without downloading FFmpeg binaries during UI-only work, use `pnpm --filter avw-desktop desktop:dist:dev-no-ffmpeg`.
+To test installer layout locally without downloading FFmpeg binaries during UI-only work, use `pnpm --filter cranefilm-desktop desktop:dist:dev-no-ffmpeg`.
 
 ## 5. Strict Public-Release Compliance Gate
 
@@ -65,7 +65,7 @@ git diff --check
 `audit:public-release:strict` enforces:
 
 - **PUB-01**: zero machine-local paths (personal user home paths, personal drive roots, or raw Windows profile application-data paths — always use `~`, `%LOCALAPPDATA%`, `%APPDATA%`, or `<project-path>`).
-- **PUB-02**: zero internal/private directories or working references (`.avw/`, `.libtv/`, private note names).
+- **PUB-02**: zero internal/private directories or working references (`.cranefilm/`, `.libtv/`, private note names).
 - **PUB-03**: zero API keys, tokens, private keys, or credential-bearing URLs.
 - **PUB-04**: zero committed precompiled binaries or internal draft fix plans.
 - **PUB-05**: zero unverified remote pipe-to-shell install commands.

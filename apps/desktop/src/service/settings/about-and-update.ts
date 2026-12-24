@@ -20,7 +20,7 @@ declare const __AVW_DESKTOP_VERSION__: string | undefined;
 
 export const OFFICIAL_FFMPEG_NOTICE = "This software uses libraries from the FFmpeg project under the LGPLv2.1.";
 export const UPDATE_CHECK_ENV_VAR = "AVW_DESKTOP_UPDATE_URL";
-export const DEFAULT_UPDATE_FEED_URL = "https://api.github.com/repos/Fu-Jumping/ai-video-workflow/releases/latest";
+export const DEFAULT_UPDATE_FEED_URL = "https://api.github.com/repos/Fu-Jumping/cranefilm/releases/latest";
 
 const MAX_UPDATE_FEED_BYTES = 512 * 1024;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
@@ -168,7 +168,7 @@ export function resolveDesktopVersion(override?: string): string {
     if (!existsSync(candidate)) continue;
     try {
       const parsed = JSON.parse(readFileSync(candidate, "utf8")) as { name?: unknown; version?: unknown };
-      if (parsed.name === "avw-desktop" && typeof parsed.version === "string" && parsed.version.trim().length > 0) {
+      if (parsed.name === "cranefilm-desktop" && typeof parsed.version === "string" && parsed.version.trim().length > 0) {
         return parsed.version.trim();
       }
     } catch {
@@ -278,7 +278,7 @@ export async function getAboutInfo(options: {
   const licenses = await loadBundledLicenses(options.licensesSearchRoots);
 
   return {
-    appName: "AVW Desktop",
+    appName: "CraneFilm",
     version: resolveDesktopVersion(options.appVersion),
     ffmpegNotice: OFFICIAL_FFMPEG_NOTICE,
     ffmpegNoticeZh: "本软件依据 LGPLv2.1 开源协议使用 FFmpeg 项目共享库；支持按许可说明替换共享库或自行指认本地 FFmpeg。",
@@ -458,7 +458,7 @@ export async function checkForAppUpdates(options: {
       method: "GET",
       headers: {
         accept: "application/json",
-        "user-agent": `AVW-Desktop/${currentVersion}`,
+        "user-agent": `CraneFilm/${currentVersion}`,
       },
     });
     if (!response.ok) {

@@ -1,5 +1,5 @@
 {
-  "name": "ai-video-workflow",
+  "name": "cranefilm",
   "version": "0.1.0",
   "type": "module",
   "exports": {
@@ -13,7 +13,7 @@
     "vendor"
   ],
   "bin": {
-    "ai-video-workflow": "./bin/ai-video-workflow.mjs"
+    "cranefilm": "./bin/cranefilm.mjs"
   },
   "scripts": {
     "build": "tsup src/index.ts --format esm --dts --tsconfig tsconfig.build.json && node -e \"require('node:fs').cpSync('vendor', 'dist/vendor', {recursive: true})\"",

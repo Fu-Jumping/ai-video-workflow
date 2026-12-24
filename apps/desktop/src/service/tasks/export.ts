@@ -10,10 +10,10 @@ import { copyFile, lstat, mkdir, realpath, rename, rm, writeFile } from "node:fs
 import path from "node:path";
 
 import { z } from "zod";
-import { mediaDurationSeconds, mp4VideoTrackSize } from "ai-video-workflow/lib/media-duration";
-import { describeMediaFile } from "ai-video-workflow/lib/media-records";
-import type { DraftSegment } from "ai-video-workflow/lib/jianying-draft";
-import { mediaPackSegmentDirectoryName, type RoughCutRow } from "ai-video-workflow/lib/roughcut";
+import { mediaDurationSeconds, mp4VideoTrackSize } from "cranefilm/lib/media-duration";
+import { describeMediaFile } from "cranefilm/lib/media-records";
+import type { DraftSegment } from "cranefilm/lib/jianying-draft";
+import { mediaPackSegmentDirectoryName, type RoughCutRow } from "cranefilm/lib/roughcut";
 
 import { TaskCancelledError, type StageUpdateHandler } from "./health-check.js";
 import type { StageStatus, TaskResult, TaskStage } from "./types.js";
@@ -1062,7 +1062,7 @@ export async function runExport(ctx: ExportRunContext): Promise<TaskResult<Expor
                 `已跳过 ${skippedSubtitleCues.length} 条锚定在非视频/静图片段上的字幕（剪映草稿仅导入视频片段，其余视频字幕已按新时间轴重新对齐）。`,
               ]
             : [];
-        const draftName = "avw-desktop-" + exportStamp(new Date());
+        const draftName = "cranefilm-desktop-" + exportStamp(new Date());
         jianying = await draftGenerator({
           projectRoot,
           draftName,

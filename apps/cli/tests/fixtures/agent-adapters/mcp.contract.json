@@ -17,7 +17,7 @@
     "MCP resources",
     "MCP prompts",
     "read-only MCP tools",
-    "review_push MCP tool (.avw/review-queue/)"
+    "review_push MCP tool (.cranefilm/review-queue/)"
   ],
   "syncDirection": "read-only-context",
   "sourceOfTruth": "project-step-files",
@@ -32,7 +32,7 @@
     "_views/obsidian/.obsidian/"
   ],
   "handoffSurfaces": [
-    "ai-video-workflow://handoff/project",
+    "cranefilm://handoff/project",
     "文档/智能体工作区/待返修批注.md",
     "review_push",
     "review_project",
@@ -43,9 +43,9 @@
     "verify_project"
   ],
   "verificationCommands": [
-    "ai-video-workflow mcp-context --project <path>",
-    "ai-video-workflow verify --project <path> --ide codex",
-    "ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\""
+    "cranefilm mcp-context --project <path>",
+    "cranefilm verify --project <path> --ide codex",
+    "cranefilm review push --project <path> --title \"<标题>\" --summary \"<摘要>\""
   ],
   "forbiddenWrites": [
     "00_前期研究/",
@@ -73,5 +73,5 @@
     ".trae/",
     "absolute links"
   ],
-  "failureBehavior": "Expose project context and verification issues without editing Step files; only the explicit review_push tool writes review batches into .avw/review-queue/ (initializing .avw/review-baseline/ with a warning if missing), while Step file edits must still go through normal workspace tools."
+  "failureBehavior": "Expose project context and verification issues without editing Step files; only the explicit review_push tool writes review batches into .cranefilm/review-queue/ (initializing .cranefilm/review-baseline/ with a warning if missing), while Step file edits must still go through normal workspace tools."
 }

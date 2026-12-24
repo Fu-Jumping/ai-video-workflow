@@ -140,7 +140,7 @@ export async function requireLibTvCredentials(): Promise<LibTvCredentials> {
   const creds = await readLibTvCredentials();
   if (!creds) {
     throw new CliUserError(
-      "未找到 LibTV 登录凭据。请先执行 `ai-video-workflow libtv login web` 或 `libtv login phone`。"
+      "未找到 LibTV 登录凭据。请先执行 `cranefilm libtv login web` 或 `libtv login phone`。"
     );
   }
   return creds;

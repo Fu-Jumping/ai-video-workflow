@@ -126,7 +126,7 @@ function makeCollabStatus(overrides: {
           label: "Cursor",
           isPrimary: primaryIde === "cursor",
           synced: syncedSet.has("cursor"),
-          missingRelPaths: syncedSet.has("cursor") ? [] : [".cursor/rules/ai-video-workflow.mdc", ".cursor/skills/film-workflow/SKILL.md"],
+          missingRelPaths: syncedSet.has("cursor") ? [] : [".cursor/rules/cranefilm.mdc", ".cursor/skills/film-workflow/SKILL.md"],
           presentCount: syncedSet.has("cursor") ? 3 : 1,
           requiredCount: 3,
         },
@@ -135,7 +135,7 @@ function makeCollabStatus(overrides: {
           label: "Claude Code",
           isPrimary: primaryIde === "claude-code",
           synced: syncedSet.has("claude-code"),
-          missingRelPaths: syncedSet.has("claude-code") ? [] : ["CLAUDE.md", ".claude/commands/ai-video-workflow.md"],
+          missingRelPaths: syncedSet.has("claude-code") ? [] : ["CLAUDE.md", ".claude/commands/cranefilm.md"],
           presentCount: syncedSet.has("claude-code") ? 4 : 2,
           requiredCount: 4,
         },
@@ -144,7 +144,7 @@ function makeCollabStatus(overrides: {
           label: "Trae",
           isPrimary: primaryIde === "trae",
           synced: syncedSet.has("trae"),
-          missingRelPaths: syncedSet.has("trae") ? [] : [".trae/rules/ai-video-workflow.md"],
+          missingRelPaths: syncedSet.has("trae") ? [] : [".trae/rules/cranefilm.md"],
           presentCount: syncedSet.has("trae") ? 5 : 4,
           requiredCount: 5,
         },
@@ -160,8 +160,8 @@ function makeCollabStatus(overrides: {
         },
         globalCli: {
           available: globalCliAvailable,
-          command: "ai-video-workflow",
-          resolvedPath: globalCliAvailable ? "C:\\tools\\ai-video-workflow.cmd" : null,
+          command: "cranefilm",
+          resolvedPath: globalCliAvailable ? "C:\\tools\\cranefilm.cmd" : null,
           source: globalCliAvailable ? "path" : "unavailable",
         },
         recommendedMode: bundledAvailable ? "bundled" : "global-cli",
@@ -178,7 +178,7 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "桌面端随包免安装（推荐）",
             configPathHint: ".cursor/mcp.json（项目内）或 ~/.cursor/mcp.json（全局）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","cursor"]}}}',
+            snippet: '{"mcpServers":{"cranefilm":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","cursor"]}}}',
           },
           globalCli: {
             mode: "global-cli",
@@ -186,7 +186,7 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "全局 CLI 命令",
             configPathHint: ".cursor/mcp.json（项目内）或 ~/.cursor/mcp.json（全局）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"ai-video-workflow","args":["mcp-server","--ide","cursor"]}}}',
+            snippet: '{"mcpServers":{"cranefilm":{"command":"cranefilm","args":["mcp-server","--ide","cursor"]}}}',
           },
         },
         {
@@ -200,8 +200,8 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "桌面端随包免安装（推荐）",
             configPathHint: ".mcp.json（项目根目录）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"type":"stdio","command":"AVW.exe"}}}',
-            cliCommand: "claude mcp add ai-video-workflow -e ELECTRON_RUN_AS_NODE=1 -- AVW.exe mcp-entry.mjs",
+            snippet: '{"mcpServers":{"cranefilm":{"type":"stdio","command":"AVW.exe"}}}',
+            cliCommand: "claude mcp add cranefilm -e ELECTRON_RUN_AS_NODE=1 -- AVW.exe mcp-entry.mjs",
           },
           globalCli: {
             mode: "global-cli",
@@ -209,8 +209,8 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "全局 CLI 命令",
             configPathHint: ".mcp.json（项目根目录）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"type":"stdio","command":"ai-video-workflow"}}}',
-            cliCommand: "claude mcp add ai-video-workflow -- ai-video-workflow mcp-server",
+            snippet: '{"mcpServers":{"cranefilm":{"type":"stdio","command":"cranefilm"}}}',
+            cliCommand: "claude mcp add cranefilm -- cranefilm mcp-server",
           },
         },
         {
@@ -224,8 +224,8 @@ function makeCollabStatus(overrides: {
             format: "toml",
             label: "桌面端随包免安装（推荐）",
             configPathHint: "~/.codex/config.toml",
-            snippet: '[mcp_servers.ai-video-workflow]\ncommand = "AVW.exe"',
-            cliCommand: "codex mcp add ai-video-workflow --env ELECTRON_RUN_AS_NODE=1 -- AVW.exe mcp-entry.mjs",
+            snippet: '[mcp_servers.cranefilm]\ncommand = "AVW.exe"',
+            cliCommand: "codex mcp add cranefilm --env ELECTRON_RUN_AS_NODE=1 -- AVW.exe mcp-entry.mjs",
           },
           globalCli: {
             mode: "global-cli",
@@ -233,8 +233,8 @@ function makeCollabStatus(overrides: {
             format: "toml",
             label: "全局 CLI 命令",
             configPathHint: "~/.codex/config.toml",
-            snippet: '[mcp_servers.ai-video-workflow]\ncommand = "ai-video-workflow"',
-            cliCommand: "codex mcp add ai-video-workflow -- ai-video-workflow mcp-server",
+            snippet: '[mcp_servers.cranefilm]\ncommand = "cranefilm"',
+            cliCommand: "codex mcp add cranefilm -- cranefilm mcp-server",
           },
         },
         {
@@ -248,7 +248,7 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "桌面端随包免安装（推荐）",
             configPathHint: "Trae 设置 → MCP → 手动添加（mcp.json）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","trae"]}}}',
+            snippet: '{"mcpServers":{"cranefilm":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","trae"]}}}',
           },
           globalCli: {
             mode: "global-cli",
@@ -256,7 +256,7 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "全局 CLI 命令",
             configPathHint: "Trae 设置 → MCP → 手动添加（mcp.json）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"ai-video-workflow","args":["mcp-server","--ide","trae"]}}}',
+            snippet: '{"mcpServers":{"cranefilm":{"command":"cranefilm","args":["mcp-server","--ide","trae"]}}}',
           },
         },
         {
@@ -270,7 +270,7 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "桌面端随包免安装（推荐）",
             configPathHint: "~/.gemini/antigravity/mcp_config.json（或 Agent 面板右上角菜单 → Manage MCP Servers → View raw config）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","codex"]}}}',
+            snippet: '{"mcpServers":{"cranefilm":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","codex"]}}}',
           },
           globalCli: {
             mode: "global-cli",
@@ -278,7 +278,7 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "全局 CLI 命令",
             configPathHint: "~/.gemini/antigravity/mcp_config.json（或 Agent 面板右上角菜单 → Manage MCP Servers → View raw config）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"ai-video-workflow","args":["mcp-server","--ide","codex"]}}}',
+            snippet: '{"mcpServers":{"cranefilm":{"command":"cranefilm","args":["mcp-server","--ide","codex"]}}}',
           },
         },
         {
@@ -292,7 +292,7 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "桌面端随包免安装（推荐）",
             configPathHint: "~/.codeium/windsurf/mcp_config.json（或 Cascade 面板 → 外部工具图标 → Configure）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","codex"]}}}',
+            snippet: '{"mcpServers":{"cranefilm":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","codex"]}}}',
           },
           globalCli: {
             mode: "global-cli",
@@ -300,7 +300,7 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "全局 CLI 命令",
             configPathHint: "~/.codeium/windsurf/mcp_config.json（或 Cascade 面板 → 外部工具图标 → Configure）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"ai-video-workflow","args":["mcp-server","--ide","codex"]}}}',
+            snippet: '{"mcpServers":{"cranefilm":{"command":"cranefilm","args":["mcp-server","--ide","codex"]}}}',
           },
         },
         {
@@ -314,7 +314,7 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "桌面端随包免安装（推荐）",
             configPathHint: "Cline 面板 → MCP Servers → Configure MCP Servers（cline_mcp_settings.json）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","codex"]}}}',
+            snippet: '{"mcpServers":{"cranefilm":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","codex"]}}}',
           },
           globalCli: {
             mode: "global-cli",
@@ -322,7 +322,7 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "全局 CLI 命令",
             configPathHint: "Cline 面板 → MCP Servers → Configure MCP Servers（cline_mcp_settings.json）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"ai-video-workflow","args":["mcp-server","--ide","codex"]}}}',
+            snippet: '{"mcpServers":{"cranefilm":{"command":"cranefilm","args":["mcp-server","--ide","codex"]}}}',
           },
         },
         {
@@ -336,8 +336,8 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "桌面端随包免安装（推荐）",
             configPathHint: ".gemini/settings.json（项目内）或 ~/.gemini/settings.json（全局）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","codex"]}}}',
-            cliCommand: "gemini mcp add -e ELECTRON_RUN_AS_NODE=1 ai-video-workflow AVW.exe -- mcp-entry.mjs",
+            snippet: '{"mcpServers":{"cranefilm":{"command":"AVW.exe","args":["mcp-entry.mjs","--ide","codex"]}}}',
+            cliCommand: "gemini mcp add -e ELECTRON_RUN_AS_NODE=1 cranefilm AVW.exe -- mcp-entry.mjs",
           },
           globalCli: {
             mode: "global-cli",
@@ -345,8 +345,8 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "全局 CLI 命令",
             configPathHint: ".gemini/settings.json（项目内）或 ~/.gemini/settings.json（全局）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"ai-video-workflow","args":["mcp-server","--ide","codex"]}}}',
-            cliCommand: "gemini mcp add ai-video-workflow ai-video-workflow -- mcp-server",
+            snippet: '{"mcpServers":{"cranefilm":{"command":"cranefilm","args":["mcp-server","--ide","codex"]}}}',
+            cliCommand: "gemini mcp add cranefilm cranefilm -- mcp-server",
           },
         },
         {
@@ -360,7 +360,7 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "桌面端随包免安装（推荐）",
             configPathHint: ".vscode/mcp.json（工作区）或 VS Code 用户配置 mcp.json",
-            snippet: '{"servers":{"ai-video-workflow":{"type":"stdio","command":"AVW.exe","args":["mcp-entry.mjs"]}}}',
+            snippet: '{"servers":{"cranefilm":{"type":"stdio","command":"AVW.exe","args":["mcp-entry.mjs"]}}}',
           },
           globalCli: {
             mode: "global-cli",
@@ -368,7 +368,7 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "全局 CLI 命令",
             configPathHint: ".vscode/mcp.json（工作区）或 VS Code 用户配置 mcp.json",
-            snippet: '{"servers":{"ai-video-workflow":{"type":"stdio","command":"ai-video-workflow","args":["mcp-server"]}}}',
+            snippet: '{"servers":{"cranefilm":{"type":"stdio","command":"cranefilm","args":["mcp-server"]}}}',
           },
         },
         {
@@ -382,7 +382,7 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "桌面端随包免安装（推荐）",
             configPathHint: "opencode.json（项目根目录）或 ~/.config/opencode/opencode.json（全局）",
-            snippet: '{"$schema":"https://opencode.ai/config.json","mcp":{"servers":{"ai-video-workflow":{"type":"local","command":["AVW.exe","mcp-entry.mjs"],"environment":{"ELECTRON_RUN_AS_NODE":"1"},"disabled":false}}}}',
+            snippet: '{"$schema":"https://opencode.ai/config.json","mcp":{"servers":{"cranefilm":{"type":"local","command":["AVW.exe","mcp-entry.mjs"],"environment":{"ELECTRON_RUN_AS_NODE":"1"},"disabled":false}}}}',
           },
           globalCli: {
             mode: "global-cli",
@@ -390,8 +390,8 @@ function makeCollabStatus(overrides: {
             format: "json",
             label: "全局 CLI 命令",
             configPathHint: "opencode.json（项目根目录）或 ~/.config/opencode/opencode.json（全局）",
-            snippet: '{"$schema":"https://opencode.ai/config.json","mcp":{"servers":{"ai-video-workflow":{"type":"local","command":["ai-video-workflow","mcp-server"],"disabled":false}}}}',
-            cliCommand: "opencode mcp add ai-video-workflow -- ai-video-workflow mcp-server",
+            snippet: '{"$schema":"https://opencode.ai/config.json","mcp":{"servers":{"cranefilm":{"type":"local","command":["cranefilm","mcp-server"],"disabled":false}}}}',
+            cliCommand: "opencode mcp add cranefilm -- cranefilm mcp-server",
           },
         },
         {
@@ -405,9 +405,9 @@ function makeCollabStatus(overrides: {
             format: "fields",
             label: "桌面端随包免安装（推荐）",
             configPathHint: "Cherry Studio 设置 → MCP 服务器 → 添加服务器（STDIO）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"AVW.exe"}}}',
+            snippet: '{"mcpServers":{"cranefilm":{"command":"AVW.exe"}}}',
             fields: {
-              name: "ai-video-workflow",
+              name: "cranefilm",
               type: "stdio",
               command: "AVW.exe",
               args: ["mcp-entry.mjs", "--project", root, "--ide", primaryIde],
@@ -420,11 +420,11 @@ function makeCollabStatus(overrides: {
             format: "fields",
             label: "全局 CLI 命令",
             configPathHint: "Cherry Studio 设置 → MCP 服务器 → 添加服务器（STDIO）",
-            snippet: '{"mcpServers":{"ai-video-workflow":{"command":"ai-video-workflow"}}}',
+            snippet: '{"mcpServers":{"cranefilm":{"command":"cranefilm"}}}',
             fields: {
-              name: "ai-video-workflow",
+              name: "cranefilm",
               type: "stdio",
-              command: "ai-video-workflow",
+              command: "cranefilm",
               args: ["mcp-server", "--project", root, "--ide", primaryIde],
             },
           },
@@ -598,11 +598,11 @@ describe("方向 3 切片 3 · 项目配置第 5 页签「外部 AI 协作」", 
     fireEvent.click(screen.getByTestId("collab-mcp-client-codex"));
     expect(screen.getByTestId("collab-mcp-path-hint")).toHaveTextContent("~/.codex/config.toml");
     fireEvent.click(screen.getByTestId("collab-mcp-copy-snippet"));
-    await waitFor(() => expect(clipboardWriteSpy).toHaveBeenCalledWith('[mcp_servers.ai-video-workflow]\ncommand = "AVW.exe"'));
+    await waitFor(() => expect(clipboardWriteSpy).toHaveBeenCalledWith('[mcp_servers.cranefilm]\ncommand = "AVW.exe"'));
 
     fireEvent.click(screen.getByTestId("collab-mcp-copy-cli"));
     await waitFor(() =>
-      expect(clipboardWriteSpy).toHaveBeenCalledWith("codex mcp add ai-video-workflow --env ELECTRON_RUN_AS_NODE=1 -- AVW.exe mcp-entry.mjs"),
+      expect(clipboardWriteSpy).toHaveBeenCalledWith("codex mcp add cranefilm --env ELECTRON_RUN_AS_NODE=1 -- AVW.exe mcp-entry.mjs"),
     );
 
     // 通过「更多客户端」下拉切到 Windsurf / VS Code (Copilot) / OpenCode / Cherry Studio
@@ -629,10 +629,10 @@ describe("方向 3 切片 3 · 项目配置第 5 页签「外部 AI 协作」", 
     // 下拉切到 Cherry Studio 展示独立字段并支持一键复制逐项字段
     fireEvent.change(moreSelect, { target: { value: "cherry-studio" } });
     expect(moreSelect).toHaveClass("is-active");
-    expect(screen.getByTestId("collab-mcp-cherry-fields")).toHaveTextContent("ai-video-workflow");
+    expect(screen.getByTestId("collab-mcp-cherry-fields")).toHaveTextContent("cranefilm");
     fireEvent.click(screen.getByTestId("collab-mcp-copy-fields"));
     await waitFor(() =>
-      expect(clipboardWriteSpy).toHaveBeenCalledWith(expect.stringContaining("命令：ai-video-workflow")),
+      expect(clipboardWriteSpy).toHaveBeenCalledWith(expect.stringContaining("命令：cranefilm")),
     );
 
     // 点击快捷按钮时下拉值恢复空占位并取消激活高亮

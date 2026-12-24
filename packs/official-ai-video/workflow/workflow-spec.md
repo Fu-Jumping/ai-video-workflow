@@ -2,7 +2,7 @@
 
 ## 1. 角色与优先级
 
-本文件定义 `ai-video-workflow` 官方 `official-ai-video` pack 的最高层正式规则。
+本文件定义 `cranefilm` 官方 `official-ai-video` pack 的最高层正式规则。
 当不同文档之间出现冲突时，统一按以下顺序解释：
 
 1. 本文件
@@ -20,7 +20,7 @@
 - 母版源：`packs/official-ai-video/`
 - 运行镜像：目标 AI IDE 的原生目录或原生入口文件
 
-对于各受支持 IDE（Codex / Cursor / Claude Code / Trae），目标创作项目内的原生运行目录（如项目内 `.codex/ai-video-workflow/`、`.codex/skills/` 等）是按固定映射由 `ai-video-workflow sync` 同步的运行镜像（映射关系见仓库 `WORKFLOW_OVERVIEW.md` §2.4；工具仓库根目录本身不存放运行镜像）。此外，`sync` 还会自动同步通用开放标准技能目录 `.agents/skills/` 以及 4 份轻量专属宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`，带托管标记且绝不覆盖用户无标记自定义文件），以便 Antigravity、Windsurf、Cline、Gemini CLI、VS Code (Copilot)、OpenCode 等客户端共用同一套规则；这些镜像与引导指针均不作为项目事实源。
+对于各受支持 IDE（Codex / Cursor / Claude Code / Trae），目标创作项目内的原生运行目录（如项目内 `.codex/cranefilm/`、`.codex/skills/` 等）是按固定映射由 `cranefilm sync` 同步的运行镜像（映射关系见仓库 `WORKFLOW_OVERVIEW.md` §2.4；工具仓库根目录本身不存放运行镜像）。此外，`sync` 还会自动同步通用开放标准技能目录 `.agents/skills/` 以及 4 份轻量专属宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`，带托管标记且绝不覆盖用户无标记自定义文件），以便 Antigravity、Windsurf、Cline、Gemini CLI、VS Code (Copilot)、OpenCode 等客户端共用同一套规则；这些镜像与引导指针均不作为项目事实源。
 修改母包后，相关创作项目应通过 `sync` 保持运行镜像同步，避免长期漂移。
 
 ## 2.1 Skill 的双层来源
@@ -71,7 +71,7 @@ skill 不再只有单一 md 正文，而是固定分成两层：
 
 ## 3.2 Step 5 Seedance 合同
 
-Step 5 统一输出顶层只读总单 `05_视频生成/00_视频发片提示词总单.md`（不生成逐镜 `.md` 文件）。每个镜头发片区块固定包含 `元信息`、`可复制提示词`、`负面约束`、`平台执行设置`、`参考素材映射` 五个区块，排版顺序同此列举——可复制提示词紧跟元信息之后、置于参数与映射区块之前，便于审阅优先读到提示词。可复制提示词按素材与主体绑定、总体生成任务、镜头1-6、全局视听风格四段组织；每个镜头段按景别与视角、运镜、主体动作与可见情绪、环境变化、同步声音或台词编排。“镜头N：”段数必须与 Step 3 分镜数量一致、上限 6；若段落顺序与 Step 3 分镜编号不一致，以 Step 3 分镜编号为准、Step 5 视为待修正。默认生成模型为 Seedance 2.x（默认 `Seedance 2.0`，支持 `platforms.video.model` 配置为 `Seedance 2.5`）全能参考模式（画幅默认 `16:9`，可由 `aspect_ratio` 配置为 `21:9` 等；口径见 §5 生成侧术语口径），当 `platforms.video.default` 配置为 `dreamina` 时，经即梦画布命令行工具 `dreamina-canvas` 对接 Seedance 2.5（支持全能参考 `m2v` 与首尾帧 `first_last_frame`，公开用法与节点映射见 `indexes/platform-dreamina-canvas.md`）。所有正式提示词显式写出“无配乐、无字幕”。元信息含机器维护的「正文指纹」行（该镜全部分镜正文 sha256 前 12 位）：分镜正文变化后指纹随之变化，`content check` 与 `verify` 据此检出总单陈旧；该行由 `content assemble` 维护，不手改。`content assemble` 还会在 `参考素材映射` 之后、`自检` 之前自动维护只读的 `画布执行卡`（按 1-based 上传顺序列出 `{{Mixed 1}}..{{Mixed N}}` 映射表、画布自生关键帧要求与专属负面约束清单；`dreamina` 项目附带节点映射指引），并在区块末尾维护只读的 `媒体预览`（指向对称三级目录 `05_视频生成/<场目录>/<镜头组目录>/<镜头目录>/` 下已存在视频的相对路径；无素材时只写文字占位），它们不计入上面五个必需区块，也不是新的事实源。桌面端针对单镜/单帧的临时改写与锁定保存在 `.avw/shot-overrides.json`，重跑 `content assemble` 后会自动反映在总单中。
+Step 5 统一输出顶层只读总单 `05_视频生成/00_视频发片提示词总单.md`（不生成逐镜 `.md` 文件）。每个镜头发片区块固定包含 `元信息`、`可复制提示词`、`负面约束`、`平台执行设置`、`参考素材映射` 五个区块，排版顺序同此列举——可复制提示词紧跟元信息之后、置于参数与映射区块之前，便于审阅优先读到提示词。可复制提示词按素材与主体绑定、总体生成任务、镜头1-6、全局视听风格四段组织；每个镜头段按景别与视角、运镜、主体动作与可见情绪、环境变化、同步声音或台词编排。“镜头N：”段数必须与 Step 3 分镜数量一致、上限 6；若段落顺序与 Step 3 分镜编号不一致，以 Step 3 分镜编号为准、Step 5 视为待修正。默认生成模型为 Seedance 2.x（默认 `Seedance 2.0`，支持 `platforms.video.model` 配置为 `Seedance 2.5`）全能参考模式（画幅默认 `16:9`，可由 `aspect_ratio` 配置为 `21:9` 等；口径见 §5 生成侧术语口径），当 `platforms.video.default` 配置为 `dreamina` 时，经即梦画布命令行工具 `dreamina-canvas` 对接 Seedance 2.5（支持全能参考 `m2v` 与首尾帧 `first_last_frame`，公开用法与节点映射见 `indexes/platform-dreamina-canvas.md`）。所有正式提示词显式写出“无配乐、无字幕”。元信息含机器维护的「正文指纹」行（该镜全部分镜正文 sha256 前 12 位）：分镜正文变化后指纹随之变化，`content check` 与 `verify` 据此检出总单陈旧；该行由 `content assemble` 维护，不手改。`content assemble` 还会在 `参考素材映射` 之后、`自检` 之前自动维护只读的 `画布执行卡`（按 1-based 上传顺序列出 `{{Mixed 1}}..{{Mixed N}}` 映射表、画布自生关键帧要求与专属负面约束清单；`dreamina` 项目附带节点映射指引），并在区块末尾维护只读的 `媒体预览`（指向对称三级目录 `05_视频生成/<场目录>/<镜头组目录>/<镜头目录>/` 下已存在视频的相对路径；无素材时只写文字占位），它们不计入上面五个必需区块，也不是新的事实源。桌面端针对单镜/单帧的临时改写与锁定保存在 `.cranefilm/shot-overrides.json`，重跑 `content assemble` 后会自动反映在总单中。
 
 ## 4. 原子化默认值
 
@@ -134,7 +134,7 @@ Step 5 统一输出顶层只读总单 `05_视频生成/00_视频发片提示词�
 - 主角色必须声明 `@角色名三视图`（多装束 `@角色名_装束三视图`）
 - 建筑、特殊区域、特殊布景等强视觉一致性场景必须声明 `@场景名场景图`（多机位 `@场景名_机位场景图`）
 - 关键道具在对应 `02_世界设定/道具/<道具名>/00_<道具名>.md` 声明 `@道具名道具图`（多状态 `@道具名_状态道具图`），参考图已知瑕疵写进「画面中必须避免的内容」与 `素材记录/` `known_defects`；风格参考图按需在对应 `02_世界设定/风格/<风格名>/00_<风格名>.md` 声明 `@风格名风格图`
-- Step 2 生成的全部参考图（三视图、场景图、道具图、风格图，含子状态/子角度变体图）直接存放在主对象目录 `02_世界设定/<类别>/<主对象名>/` 内，不再包裹 `_媒体/` 子目录，也不在 `outputs/` 另存副本（Step 5 衔接帧落在 `05_视频生成/_衔接帧/`）。若经即梦画布 `dreamina-canvas` 非桌面生图，须先报价并获用户明确同意后再运行，终态下载后经 `ai-video-workflow media ingest` 收编进主对象目录与 `素材记录/`（公开命令行规矩见 `indexes/platform-dreamina-canvas.md`）。
+- Step 2 生成的全部参考图（三视图、场景图、道具图、风格图，含子状态/子角度变体图）直接存放在主对象目录 `02_世界设定/<类别>/<主对象名>/` 内，不再包裹 `_媒体/` 子目录，也不在 `outputs/` 另存副本（Step 5 衔接帧落在 `05_视频生成/_衔接帧/`）。若经即梦画布 `dreamina-canvas` 非桌面生图，须先报价并获用户明确同意后再运行，终态下载后经 `cranefilm media ingest` 收编进主对象目录与 `素材记录/`（公开命令行规矩见 `indexes/platform-dreamina-canvas.md`）。
 
 ### Step 3：分镜
 
@@ -150,7 +150,7 @@ Step 5 统一输出顶层只读总单 `05_视频生成/00_视频发片提示词�
 - 默认生图模型由项目初始化时选择并记录（配置字段沿用历史命名 `platforms.image.default`；执行渠道只作附属记录，见 §5 生成侧术语口径）
 - 本规范不固化默认模型名
 - 正式交付层为只读自动生成的顶层发片总单 `04_关键帧生成/00_图片发片提示词总单.md`（无逐镜 `.md` 文件）；关键帧图片直接落在对称三级目录 `04_关键帧生成/<场目录>/<镜头组目录>/<镜头目录>/`
-- 桌面端单镜/单帧临时覆盖与锁定写入 `.avw/shot-overrides.json`，重跑 `content assemble` 后反映到总单
+- 桌面端单镜/单帧临时覆盖与锁定写入 `.cranefilm/shot-overrides.json`，重跑 `content assemble` 后反映到总单
 - 默认不引入结构化中间层、脚本流水线或额外源层
 
 Step 4 每个发片区块合同固定为：
@@ -296,7 +296,7 @@ Step 6 可选模板默认包括：
 - 稳定身份由类别、对象编号和用途组成；展示名可以改，改展示名不得改变身份或丢失历史。
 - Step 6 引用素材记录表达执行状态，不得在 Step 6 里另造一套平台状态字段。
 - 不得把平台完成写成"用户已接受"，也不得把自动化通过写成"内容已验收"。
-- 用户在其他平台手动下载的文件，以及经 `dreamina-canvas resource download` 下载的即梦画布生成产物，统一用 `ai-video-workflow media ingest`（支持 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 来源留痕参数与 `--target reference` 直收参考库）或 `ai-video-workflow media import-batch`（支持 `--category auto|character|scene|prop|style|transition`、来源参数与 `--skip-duplicates` 按 SHA-256 跳过重复）收编：按当前短标题与递增轮次／候选号写进对应对象或对称三级镜头目录（不再包裹 `_媒体/`，绝不直接堆在 `outputs/`），来源记为「导入」，平台状态「平台已完成」、下载状态「已下载」，审核仍「未审」、选用仍「否」；已有候选的人工结论一律不改写。使用 `dreamina-canvas` 执行任何生图或生视频前，必须先经过只读报价（`node quote` 或 `--run` 退出码 `10` 拦截）向用户展示预计积分与上限并获明确同意，禁止绕过确认；跨端复用项目级即梦画布绑定与参考图上传指纹映射时，统一通过纯本地零额度命令 `ai-video-workflow dreamina status|bind|unbind|lookup-upload|record-upload` 或只读 MCP `get_dreamina_status` 读写 `.avw/dreamina-bindings.json`（严格遵守零凭据禁存红线）。
+- 用户在其他平台手动下载的文件，以及经 `dreamina-canvas resource download` 下载的即梦画布生成产物，统一用 `cranefilm media ingest`（支持 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 来源留痕参数与 `--target reference` 直收参考库）或 `cranefilm media import-batch`（支持 `--category auto|character|scene|prop|style|transition`、来源参数与 `--skip-duplicates` 按 SHA-256 跳过重复）收编：按当前短标题与递增轮次／候选号写进对应对象或对称三级镜头目录（不再包裹 `_媒体/`，绝不直接堆在 `outputs/`），来源记为「导入」，平台状态「平台已完成」、下载状态「已下载」，审核仍「未审」、选用仍「否」；已有候选的人工结论一律不改写。使用 `dreamina-canvas` 执行任何生图或生视频前，必须先经过只读报价（`node quote` 或 `--run` 退出码 `10` 拦截）向用户展示预计积分与上限并获明确同意，禁止绕过确认；跨端复用项目级即梦画布绑定与参考图上传指纹映射时，统一通过纯本地零额度命令 `cranefilm dreamina status|bind|unbind|lookup-upload|record-upload` 或只读 MCP `get_dreamina_status` 读写 `.cranefilm/dreamina-bindings.json`（严格遵守零凭据禁存红线）。
 - 废弃大文件用 `media prune` 清理：只删除「已审不可用」且未选用、也不是当前选用的本地文件；必须先出 `--dry-run` 预览，真实删除还需确认。删除后候选元数据、提示词记录、远端地址与哈希全部保留，下载状态改写为「已清理（未本地保留）」，不能报成缺文件，也不能丢失历史。
 - 镜头组或短标题改名后，已落盘文件原地不动：候选目录随候选一起冻结，定位时先看冻结目录，再按组编号前缀回退到旧目录；新文件写入当前推导目录，轮次继续递增而不重排。
 - Obsidian `05_素材审阅/` 总览页的「待我审阅 / 新落盘未审」与「改过了需要重看」只是素材记录的只读快捷入口，不改四态定义，也不新增第五种状态。
@@ -345,7 +345,7 @@ Step 2 采用一实体一目录与顶层自动只读总表；Step 3 合入 `03_�
   场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/<镜头视频>
 ```
 
-桌面端临时提示词改写与手工锁定保存在 `.avw/shot-overrides.json`，重新运行 `content assemble` 后会自动反映到 Step 4 / Step 5 发片总单中。
+桌面端临时提示词改写与手工锁定保存在 `.cranefilm/shot-overrides.json`，重新运行 `content assemble` 后会自动反映到 Step 4 / Step 5 发片总单中。
 
 ### 9.3.1 各文件职责
 
@@ -363,14 +363,14 @@ Step 2 采用一实体一目录与顶层自动只读总表；Step 3 合入 `03_�
 - 正文唯一事实源在 `03_分镜与镜头/`；读取、投影与观看层一律以该目录为准。
 - 新建项目直接使用 `03_分镜与镜头/`，不再创建空的步骤三索引目录或独立的旧分镜正文目录。
 - 旧项目迁移：不删除任何用户文件，迁移前须出预览并由用户确认，旧目录原件移入 `已迁移/` 只读快照并标注迁移日期；带标注快照不再参与当前检查，不构成两套正文。
-- `04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 均由 `03_分镜与镜头/`（叠加 `.avw/shot-overrides.json` 临时覆盖/锁定）自动生成，供平台直接复制；合同与质量门槛不变。
+- `04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 均由 `03_分镜与镜头/`（叠加 `.cranefilm/shot-overrides.json` 临时覆盖/锁定）自动生成，供平台直接复制；合同与质量门槛不变。
 - 同一项目不得把新旧两套正文同时视为当前原文：声明 `content.format_version = 1` 时只读 D64 新目录；未迁移且未加标注的旧正文与新目录同时存在时，校验报「两套正文并存」并说明以哪套为准。
 - 仓库自带示例项目按新建口径收尾，旧目录原件留入 `已迁移/` 只读快照。
 
 ### 9.3.3 拼装与生成
 
 - 单分镜视频提示词按镜头内分镜序号顺序拼装成整镜正文；片段未带 `镜头N：` 前缀时自动补，前缀与序号不一致时报错。
-- 镜头汇总 `完整视频提示词预览` 自动区块与 `05_视频生成/00_视频发片提示词总单.md` 对应镜头区块展示同一份完整文本（叠加 `.avw/shot-overrides.json` 临时覆盖/锁定除外），必须逐字一致。
+- 镜头汇总 `完整视频提示词预览` 自动区块与 `05_视频生成/00_视频发片提示词总单.md` 对应镜头区块展示同一份完整文本（叠加 `.cranefilm/shot-overrides.json` 临时覆盖/锁定除外），必须逐字一致。
 - `04_关键帧生成/00_图片发片提示词总单.md` 的每个发片区块保持 Step 4 文件合同完整（快速导读、中文完整版本、可复制提示词），不因汇总成单文件而削减任何必需区块。
 - 生成结果保持一致：同样输入重复生成，内容不变。
 
@@ -446,17 +446,17 @@ Step 2 采用一实体一目录与顶层自动只读总表；Step 3 合入 `03_�
 
 当外部 AI 智能体直接修改正式步骤文件（`00_前期研究/`、`01_概念策划/`、`02_世界设定/`、`03_分镜与镜头/`、`04_关键帧生成/`、`05_视频生成/`、`06_执行计划/`、`07_发布物料/`）时，按以下固定闭环与桌面端集中审核（`#/review`）配合：
 
-1. **确认基线（改稿前）**：新建项目在初始化时已自动建立 `.avw/review-baseline/`；若接手尚无审核基线的历史老项目，必须在**改稿之前**先执行 `ai-video-workflow review baseline-init --project <path>`（严禁在改稿完成后再初始化基线，否则首轮改动将被视为原稿而漏审）。
-2. **重拼、只读自查与校验**：完成正式文件修改后，先运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`；在改稿前、改稿后与推审前，推荐按需调用 MCP 只读工具做精准自查——`analyze_impact`（改上游前查波及面）、`check_project_freshness`（查上下游文档是否过期）、`lint_project_prompts`（查 Step 3/4/5 提示词质量红线）、`get_review_queue_status`（查待审批次与未推送改动，对应静态资源 `review/queue`）、`list_media_status`（查镜头素材、参考库与 Step 2 设定图齐备度，对应静态资源 `media/status`）与 `get_dreamina_status`（只读查看即梦画布绑定与参考图指纹映射，对应静态资源 `dreamina/status`）。
-3. **推送审阅批次**：运行 `ai-video-workflow review push --project <path> --title "<简短标题>" --summary "<改动意图摘要>"`（如本次同时解决了返修工单，附带 `--resolves ANN-001`；或通过 MCP 调用 `review_push` 工具并传入可选 `resolves`），自动附带 `verify`、`prompt-linter` 与 `doctor --freshness` 结果写入 `.avw/review-queue/` 并自动核销对应工单。
-4. **导演审阅与返修**：导演在桌面端 `#/review` 中查看字段级红绿差异与右栏双视角（改后现稿 / 改前原稿）对照，并选择「保留」（整份或按字段局部保留并推进 `.avw/review-baseline/`）、「撤销」（回退至基线并在涉及内容树或 04/05 时自动重拼；整批撤销会自动重开关联工单），或「提修改」（写入结构化工单 `.avw/review-annotations.json` 并受管投影至 `文档/智能体工作区/待返修批注.md`，同步生成返修指令）。
-5. **返修回推**：外部智能体通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 或 `文档/智能体工作区/待返修批注.md` 读取待办返修工单；完成修订后重新运行 `content assemble` + `verify`，并在再次执行 `review push --resolves <ANN-xxx>` / MCP `review_push({ resolves })` 时声明已解决的工单号。
-6. **外部资料统一收编入库（搬家防泄露）**：凡被剧本、设定或分镜正式采纳的外部参考图片、视频或文档，统一通过 `ai-video-workflow ref ingest <本地文件或目录> --project <path>`（或 `media ingest --target reference`、桌面参考素材库导入）按 SHA-256 去重复制进项目并登记至跨端共享的 `.avw/references.json`（只读查询可用 `ai-video-workflow ref list --project <path>`）：图片与视频归入 `assets/library/references/`（正式步骤产物仍用 `media ingest` 入对称媒体目录），参考文档在开启 Step 0 时自动归入 `00_前期研究/_资料库/SRC-xxxx/` 并刷新资料索引，未开启 Step 0 时归入 `assets/library/docs/DOC-xxxx/`；严禁在正式 `.md` 正文中写入本机绝对路径或盘符。
+1. **确认基线（改稿前）**：新建项目在初始化时已自动建立 `.cranefilm/review-baseline/`；若接手尚无审核基线的历史老项目，必须在**改稿之前**先执行 `cranefilm review baseline-init --project <path>`（严禁在改稿完成后再初始化基线，否则首轮改动将被视为原稿而漏审）。
+2. **重拼、只读自查与校验**：完成正式文件修改后，先运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`；在改稿前、改稿后与推审前，推荐按需调用 MCP 只读工具做精准自查——`analyze_impact`（改上游前查波及面）、`check_project_freshness`（查上下游文档是否过期）、`lint_project_prompts`（查 Step 3/4/5 提示词质量红线）、`get_review_queue_status`（查待审批次与未推送改动，对应静态资源 `review/queue`）、`list_media_status`（查镜头素材、参考库与 Step 2 设定图齐备度，对应静态资源 `media/status`）与 `get_dreamina_status`（只读查看即梦画布绑定与参考图指纹映射，对应静态资源 `dreamina/status`）。
+3. **推送审阅批次**：运行 `cranefilm review push --project <path> --title "<简短标题>" --summary "<改动意图摘要>"`（如本次同时解决了返修工单，附带 `--resolves ANN-001`；或通过 MCP 调用 `review_push` 工具并传入可选 `resolves`），自动附带 `verify`、`prompt-linter` 与 `doctor --freshness` 结果写入 `.cranefilm/review-queue/` 并自动核销对应工单。
+4. **导演审阅与返修**：导演在桌面端 `#/review` 中查看字段级红绿差异与右栏双视角（改后现稿 / 改前原稿）对照，并选择「保留」（整份或按字段局部保留并推进 `.cranefilm/review-baseline/`）、「撤销」（回退至基线并在涉及内容树或 04/05 时自动重拼；整批撤销会自动重开关联工单），或「提修改」（写入结构化工单 `.cranefilm/review-annotations.json` 并受管投影至 `文档/智能体工作区/待返修批注.md`，同步生成返修指令）。
+5. **返修回推**：外部智能体通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 或 `文档/智能体工作区/待返修批注.md` 读取待办返修工单；完成修订后重新运行 `content assemble` + `verify`，并在再次执行 `review push --resolves <ANN-xxx>` / MCP `review_push({ resolves })` 时声明已解决的工单号。
+6. **外部资料统一收编入库（搬家防泄露）**：凡被剧本、设定或分镜正式采纳的外部参考图片、视频或文档，统一通过 `cranefilm ref ingest <本地文件或目录> --project <path>`（或 `media ingest --target reference`、桌面参考素材库导入）按 SHA-256 去重复制进项目并登记至跨端共享的 `.cranefilm/references.json`（只读查询可用 `cranefilm ref list --project <path>`）：图片与视频归入 `assets/library/references/`（正式步骤产物仍用 `media ingest` 入对称媒体目录），参考文档在开启 Step 0 时自动归入 `00_前期研究/_资料库/SRC-xxxx/` 并刷新资料索引，未开启 Step 0 时归入 `assets/library/docs/DOC-xxxx/`；严禁在正式 `.md` 正文中写入本机绝对路径或盘符。
 
 ## 10. 维护规则
 
 - `packs/official-ai-video/` 是当前官方 pack 源
-- 创作项目中的 IDE 运行目录（如 `.codex/ai-video-workflow/`、`.codex/skills/`，以及 `.cursor/`、`.claude/`、`.trae/` 对应目录）、开放标准技能目录 `.agents/skills/` 与 4 份轻量宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`）均通过 `ai-video-workflow sync --project <path> --ide <id>` 从母包同步生成（工具仓库根目录不额外维护运行镜像；轻量引导遇到无托管标记的用户自定义文件绝不覆盖）
+- 创作项目中的 IDE 运行目录（如 `.codex/cranefilm/`、`.codex/skills/`，以及 `.cursor/`、`.claude/`、`.trae/` 对应目录）、开放标准技能目录 `.agents/skills/` 与 4 份轻量宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`）均通过 `cranefilm sync --project <path> --ide <id>` 从母包同步生成（工具仓库根目录不额外维护运行镜像；轻量引导遇到无托管标记的用户自定义文件绝不覆盖）
 - 任一规则、模板、索引、生成模型口径、skill 打包接口或质量门槛改动后，相关项目应运行 `sync` 同步镜像
 - 母包中不得写死项目专属编号、场景名或阶段性统计数字
 - 文档之间的跳转、链接和相互引用必须使用相对路径

@@ -8,8 +8,8 @@ import path from "node:path";
 export type ProjectFileLockKind = "project-write" | "review-queue";
 export type ProjectFileLockLevel = 1 | 2;
 
-export const PROJECT_WRITE_LOCK_REL_PATH = ".avw/.write.lock";
-export const PROJECT_REVIEW_LOCK_REL_PATH = ".avw/.review.lock";
+export const PROJECT_WRITE_LOCK_REL_PATH = ".cranefilm/.write.lock";
+export const PROJECT_REVIEW_LOCK_REL_PATH = ".cranefilm/.review.lock";
 
 export const PROJECT_FILE_LOCK_LEVEL: Readonly<Record<ProjectFileLockKind, ProjectFileLockLevel>> = {
   "project-write": 1,
@@ -33,7 +33,7 @@ export const DEFAULT_PROJECT_LOCK_RECOVER_STALE_MS = 5_000;
 export const DEFAULT_PROJECT_LOCK_POLL_MS = 25;
 
 export interface ProjectFileLockOptions {
-  /** 若 `.avw/` 尚不存在，是否临时创建并在释放后为空时清理（默认 true；纯只读/零写入场景可传 false）。 */
+  /** 若 `.cranefilm/` 尚不存在，是否临时创建并在释放后为空时清理（默认 true；纯只读/零写入场景可传 false）。 */
   createAvwIfMissing?: boolean;
   /** 获取锁最长等待时间（毫秒，默认 10_000）。 */
   timeoutMs?: number;
@@ -178,11 +178,11 @@ async function ensureSafeAvwDir(
   resolvedRoot: string,
   createIfMissing: boolean
 ): Promise<{ exists: boolean; created: boolean; avwDir: string }> {
-  const avwDir = path.join(resolvedRoot, ".avw");
+  const avwDir = path.join(resolvedRoot, ".cranefilm");
   try {
     const stat = await fsp.lstat(avwDir);
     if (stat.isSymbolicLink() || !stat.isDirectory()) {
-      throw new Error(`.avw 必须是普通目录（发现符号链接或非目录：${avwDir}）。`);
+      throw new Error(`.cranefilm 必须是普通目录（发现符号链接或非目录：${avwDir}）。`);
     }
     return { exists: true, created: false, avwDir };
   } catch (error: unknown) {
@@ -200,7 +200,7 @@ async function ensureSafeAvwDir(
       if (code === "EEXIST") {
         const stat = await fsp.lstat(avwDir);
         if (stat.isSymbolicLink() || !stat.isDirectory()) {
-          throw new Error(`.avw 必须是普通目录（发现符号链接或非目录：${avwDir}）。`);
+          throw new Error(`.cranefilm 必须是普通目录（发现符号链接或非目录：${avwDir}）。`);
         }
         return { exists: true, created: false, avwDir };
       }
@@ -387,15 +387,15 @@ function buildNextHeldMap(
 
 /**
  * 跨进程两级全序项目文件锁：
- * - Level 1 (`"project-write"`): `<projectRoot>/.avw/.write.lock`
- * - Level 2 (`"review-queue"`):  `<projectRoot>/.avw/.review.lock`
+ * - Level 1 (`"project-write"`): `<projectRoot>/.cranefilm/.write.lock`
+ * - Level 2 (`"review-queue"`):  `<projectRoot>/.cranefilm/.review.lock`
  *
  * 规则：
  * 1. 同一异步调用链在同项目已持有同级锁 → 直接重入；
  * 2. 已持有 Level 2（且未持有 Level 1）却请求 Level 1 → 立即抛出 `LockOrderViolationError`；
  * 3. 允许 Level 1 → Level 2 嵌套获取，彻底根治 CLI 与桌面端的 AB-BA 死锁；
  * 4. 不对锁文件附加多余 `fsync`，支持 Windows `EPERM`/`EEXIST` 短退避与 30 秒陈旧锁回收；
- * 5. `finally` 必关闭句柄并 `unlink` 锁文件；若 `.avw/` 由本次临时创建且释放后为空则清理空目录。
+ * 5. `finally` 必关闭句柄并 `unlink` 锁文件；若 `.cranefilm/` 由本次临时创建且释放后为空则清理空目录。
  */
 export async function withProjectFileLock<T>(
   projectRoot: string,

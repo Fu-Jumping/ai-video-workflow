@@ -79,21 +79,21 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
 
     // A2-05: verificationCommands dynamically uses config.ide ("claude-code")
     const ctx = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
-    expect(ctx.verificationCommands).toContain("ai-video-workflow verify --project <path> --ide claude-code");
+    expect(ctx.verificationCommands).toContain("cranefilm verify --project <path> --ide claude-code");
 
     // A2-08: boundaries & resources & prompts point to 03_分镜与镜头/ + content assemble; 边界与交接.md updated MCP row
     expect(ctx.editBoundaries.story).toContain("03_分镜与镜头/");
     expect(ctx.editBoundaries.image).toContain("content assemble");
     expect(ctx.editBoundaries.motion).toContain("content assemble");
     const resources = buildMcpResources(ctx);
-    const handoffRes = resources.find((r) => r.uri === "ai-video-workflow://handoff/project")!;
+    const handoffRes = resources.find((r) => r.uri === "cranefilm://handoff/project")!;
     expect(handoffRes.text).toContain("03_分镜与镜头/");
     expect(handoffRes.text).toContain("content assemble");
     const boundaryDoc = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"), "utf8");
     expect(boundaryDoc).toContain("review_push");
 
     // A2-21: project/config resource exposes sanitized project.config.yaml without absolute local paths
-    const configRes = resources.find((r) => r.uri === "ai-video-workflow://project/config")!;
+    const configRes = resources.find((r) => r.uri === "cranefilm://project/config")!;
     expect(configRes.text).not.toMatch(/[A-Z]:\\|[A-Z]:\/|file:\/\/|vscode:\/\//u);
     const parsedConfigRes = JSON.parse(configRes.text) as {
       pack: string;
@@ -133,11 +133,11 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
 
     try {
       const templates = await client.listResourceTemplates();
-      expect(templates.resourceTemplates.map((t) => t.uriTemplate)).toContain("ai-video-workflow://shots/{shotId}");
+      expect(templates.resourceTemplates.map((t) => t.uriTemplate)).toContain("cranefilm://shots/{shotId}");
 
       const initialList = await client.listResources();
-      expect(initialList.resources.some((r) => r.uri === "ai-video-workflow://shots/shot-001")).toBe(true);
-      expect(initialList.resources.some((r) => r.uri === "ai-video-workflow://shots/shot-002")).toBe(false);
+      expect(initialList.resources.some((r) => r.uri === "cranefilm://shots/shot-001")).toBe(true);
+      expect(initialList.resources.some((r) => r.uri === "cranefilm://shots/shot-002")).toBe(false);
 
       // 动态修改 shot-001 标题并新增 shot-002，不重启 MCP server
       await fs.outputFile(
@@ -157,15 +157,15 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
       );
 
       const updatedList = await client.listResources();
-      expect(updatedList.resources.some((r) => r.uri === "ai-video-workflow://shots/shot-002")).toBe(true);
+      expect(updatedList.resources.some((r) => r.uri === "cranefilm://shots/shot-002")).toBe(true);
 
-      const shot1Read = await client.readResource({ uri: "ai-video-workflow://shots/shot-001" });
+      const shot1Read = await client.readResource({ uri: "cranefilm://shots/shot-001" });
       expect((shot1Read.contents[0] as { text?: string }).text).toContain("动态更新后的标题");
 
-      const shot2Read = await client.readResource({ uri: "ai-video-workflow://shots/shot-002" });
+      const shot2Read = await client.readResource({ uri: "cranefilm://shots/shot-002" });
       expect((shot2Read.contents[0] as { text?: string }).text).toContain("热新增镜头");
 
-      const indexRead = await client.readResource({ uri: "ai-video-workflow://shots/index" });
+      const indexRead = await client.readResource({ uri: "cranefilm://shots/index" });
       expect((indexRead.contents[0] as { text?: string }).text).toContain("shot-002");
 
       // Prompt via MCP protocol also receives focus cleanly
@@ -649,14 +649,14 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
       startFrom: "script"
     });
 
-    // 模拟老项目既有 .gitignore：带标记但缺 .avw/、**/_媒体/、.tmp/
+    // 模拟老项目既有 .gitignore：带标记但缺 .cranefilm/、**/_媒体/、.tmp/
     const gitignorePath = path.join(projectRoot, ".gitignore");
     await fs.writeFile(
       gitignorePath,
       [
         "custom-output/",
         "",
-        "# ai-video-workflow generated and local surfaces",
+        "# cranefilm generated and local surfaces",
         "_views/",
         ".obsidian/",
         ""
@@ -670,9 +670,9 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
 
     // A3-04: Codex & Cursor copy workflow/ (workflow-spec.md, quality-gates.md, indexes/)
     for (const ideDir of [".codex", ".cursor"]) {
-      expect(await fs.pathExists(path.join(projectRoot, ideDir, "ai-video-workflow", "workflow", "workflow-spec.md"))).toBe(true);
-      expect(await fs.pathExists(path.join(projectRoot, ideDir, "ai-video-workflow", "workflow", "quality-gates.md"))).toBe(true);
-      expect(await fs.pathExists(path.join(projectRoot, ideDir, "ai-video-workflow", "workflow", "indexes", "capability-index.md"))).toBe(true);
+      expect(await fs.pathExists(path.join(projectRoot, ideDir, "cranefilm", "workflow", "workflow-spec.md"))).toBe(true);
+      expect(await fs.pathExists(path.join(projectRoot, ideDir, "cranefilm", "workflow", "quality-gates.md"))).toBe(true);
+      expect(await fs.pathExists(path.join(projectRoot, ideDir, "cranefilm", "workflow", "indexes", "capability-index.md"))).toBe(true);
     }
 
     // A3-07: CLAUDE.md contains review push + 待返修批注.md
@@ -680,13 +680,13 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
     expect(claudeMd).toContain("review push");
     expect(claudeMd).toContain("文档/智能体工作区/待返修批注.md");
 
-    // A3-07: existing .gitignore incrementally gained .avw/, **/_媒体/, .tmp/ and remains idempotent
+    // A3-07: existing .gitignore incrementally gained .cranefilm/, **/_媒体/, .tmp/ and remains idempotent
     const upgradedGitignore = await fs.readFile(gitignorePath, "utf8");
     expect(upgradedGitignore).toContain("custom-output/");
-    expect(upgradedGitignore).toContain(".avw/");
+    expect(upgradedGitignore).toContain(".cranefilm/");
     expect(upgradedGitignore).toContain("**/_媒体/");
     expect(upgradedGitignore).toContain(".tmp/");
-    expect(upgradedGitignore.split("ai-video-workflow generated and local surfaces").length - 1).toBe(1);
+    expect(upgradedGitignore.split("cranefilm generated and local surfaces").length - 1).toBe(1);
 
     await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
     expect(await fs.readFile(gitignorePath, "utf8")).toBe(upgradedGitignore);

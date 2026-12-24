@@ -1,6 +1,6 @@
-import { loadMaterialIndex, type MaterialIndex } from "ai-video-workflow/lib/content-assemble";
-import { primaryMediaCandidate } from "ai-video-workflow/lib/media-human-state";
-import { canonicalMediaObjectId, mediaIdentityCanonicalKey, type MediaCandidateRecord, type MediaRecord } from "ai-video-workflow/lib/media-records";
+import { loadMaterialIndex, type MaterialIndex } from "cranefilm/lib/content-assemble";
+import { primaryMediaCandidate } from "cranefilm/lib/media-human-state";
+import { canonicalMediaObjectId, mediaIdentityCanonicalKey, type MediaCandidateRecord, type MediaRecord } from "cranefilm/lib/media-records";
 import { listStructureReceipts, saveStructureReceipt, type StructureReceipt } from "../persist/structure-edit-store.js";
 import { readMediaReviewStore } from "../persist/media-review-store.js";
 

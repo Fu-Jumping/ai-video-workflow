@@ -7,8 +7,8 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 
 import { diffLines } from "diff";
-import { readGeneratedFileHash } from "ai-video-workflow/lib/content-assemble";
-import { parseContentBlocks } from "ai-video-workflow/lib/content-tree";
+import { readGeneratedFileHash } from "cranefilm/lib/content-assemble";
+import { parseContentBlocks } from "cranefilm/lib/content-tree";
 
 /** 对 UTF-8 文本算 sha256（64 位小写十六进制；提案基线指纹与写入复验共用）。 */
 export function sha256Of(content: string): string {

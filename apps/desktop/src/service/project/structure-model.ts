@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
-import { buildContentTree, displayNameFromTitle, firstHeading, resolveContentMode } from "ai-video-workflow/lib/content-tree";
+import { buildContentTree, displayNameFromTitle, firstHeading, resolveContentMode } from "cranefilm/lib/content-tree";
 
 export type StructureKind = "scene" | "group" | "shot" | "storyboard";
 

@@ -7,16 +7,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 import {
   detectUnpushedChanges,
   initOrReadReviewBaseline,
   listExternalReviewBatches,
   pushReviewBatch,
   UNPUSHED_BATCH_ID,
-} from "ai-video-workflow/lib/review-queue";
-import { verifyProject } from "ai-video-workflow/lib/verify";
+} from "cranefilm/lib/review-queue";
+import { verifyProject } from "cranefilm/lib/verify";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createFileProposalStore } from "../src/service/persist/proposal-store.js";
@@ -243,12 +243,12 @@ describe("R1-B 外部审阅基线同步、批注与速览回归", () => {
     const batchesAfter = await listExternalReviewBatches(projectRoot);
     expect(batchesAfter.find((b) => b.batchId === pendingPush.batch.batchId)?.status).toBe("pending");
 
-    // 8. 无基线项目（未启用外部审阅）调用 syncBaselineAfterDesktopWrite 绝不新建 .avw/review-baseline/
+    // 8. 无基线项目（未启用外部审阅）调用 syncBaselineAfterDesktopWrite 绝不新建 .cranefilm/review-baseline/
     const noBaselineRoot = mkdtempSync(path.join(tmpdir(), "r1b-nobase-"));
     createdRoots.push(noBaselineRoot);
     writeFileSync(path.join(noBaselineRoot, "project.config.yaml"), "formatVersion: 1\n", "utf8");
     await syncBaselineAfterDesktopWrite(noBaselineRoot, ["project.config.yaml"]);
-    expect(existsSync(path.join(noBaselineRoot, ".avw", "review-baseline", "manifest.json"))).toBe(false);
+    expect(existsSync(path.join(noBaselineRoot, ".cranefilm", "review-baseline", "manifest.json"))).toBe(false);
   });
 
   it("A1-10 (P1): writeRevisionAnnotation 在 instruction/fieldLabel/batchTitle 含本机路径与相对链接时 verifyProject 依然全绿", async () => {
@@ -642,7 +642,7 @@ describe("R1-B 外部审阅基线同步、批注与速览回归", () => {
     writeFileSync(path.join(hiddenShotDir, ".secret.md"), "# 隐藏文档\n\nHIDDEN_MD_SECRET\n", "utf8");
     writeFileSync(path.join(hiddenShotDir, "payload.bin"), "RAW_BINARY_MUST_NOT_LEAK\n", "utf8");
     writeFileSync(path.join(hiddenShotDir, "分镜-01.md"), "# 分镜-01\n\n- 画面与动作：合法未整理草稿可见内容。\n", "utf8");
-    const queueDir = path.join(env.projectRoot, ".avw", "review-queue");
+    const queueDir = path.join(env.projectRoot, ".cranefilm", "review-queue");
     mkdirSync(queueDir, { recursive: true });
     const hiddenBatch = {
       schemaVersion: 1,

@@ -11,9 +11,9 @@ import {
   mediaPurposeDisplayName,
   type MediaCandidateRecord,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
-import { primaryMediaCandidate } from "ai-video-workflow/lib/media-human-state";
-import { loadMaterialIndex } from "ai-video-workflow/lib/content-assemble";
+} from "cranefilm/lib/media-records";
+import { primaryMediaCandidate } from "cranefilm/lib/media-human-state";
+import { loadMaterialIndex } from "cranefilm/lib/content-assemble";
 
 import { candidateFileInfo, mediaAssetViewOf, type MediaAssetView, type SceneNode, type ShotMaterial } from "./read-model.js";
 import type { ProposalRecord } from "../persist/proposal-store.js";

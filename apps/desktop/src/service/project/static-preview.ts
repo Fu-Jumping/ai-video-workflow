@@ -1,8 +1,8 @@
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
-import { buildContentTree, type ContentTreeShot } from "ai-video-workflow/lib/content-tree";
-import { primaryMediaCandidate } from "ai-video-workflow/lib/media-human-state";
-import { listMediaRecords, mediaIdentityCanonicalKey, type MediaRecord } from "ai-video-workflow/lib/media-records";
+import { buildContentTree, type ContentTreeShot } from "cranefilm/lib/content-tree";
+import { primaryMediaCandidate } from "cranefilm/lib/media-human-state";
+import { listMediaRecords, mediaIdentityCanonicalKey, type MediaRecord } from "cranefilm/lib/media-records";
 import { readMediaReviewStore } from "../persist/media-review-store.js";
 import {
   buildSequenceTableView,

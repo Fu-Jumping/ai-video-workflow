@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 async function createChineseMcpProject({ research = false }: { research?: boolean } = {}): Promise<string> {
-  const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mcp-cn-"));
+  const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mcp-cn-"));
   tempRoots.push(projectRoot);
   await fs.writeFile(
     path.join(projectRoot, "project.config.yaml"),
@@ -98,7 +98,7 @@ async function createChineseMcpProject({ research = false }: { research?: boolea
 
 /** 内容树项目夹具：声明 content.format_version=1，正文放在 03_分镜与镜头/ 下。 */
 async function createContentTreeMcpProject(): Promise<string> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mcp-content-"));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mcp-content-"));
   tempRoots.push(root);
   await createProject({
     targetRoot: root,
@@ -158,16 +158,16 @@ describe("MCP read-only context", () => {
     ]);
     expect(context.verificationCommands).toEqual(
       expect.arrayContaining([
-        "ai-video-workflow verify --project <path> --ide codex",
-        "ai-video-workflow export-obsidian --project <path> --in-project-view",
-        "ai-video-workflow verify-obsidian --project <path> --in-project-view",
-        "ai-video-workflow mcp-context --project <path>"
+        "cranefilm verify --project <path> --ide codex",
+        "cranefilm export-obsidian --project <path> --in-project-view",
+        "cranefilm verify-obsidian --project <path> --in-project-view",
+        "cranefilm mcp-context --project <path>"
       ])
     );
     expect(context.viewLayers.obsidian).toEqual({
       defaultVaultPath: "_views/obsidian",
       sourceOfTruth: false,
-      refreshCommand: "ai-video-workflow export-obsidian --project <path> --in-project-view"
+      refreshCommand: "cranefilm export-obsidian --project <path> --in-project-view"
     });
     expect(context.editBoundaries.generated).toContain("_views/obsidian");
     expect(context.editBoundaries.story).toContain("步骤三分镜脚本");
@@ -305,7 +305,7 @@ describe("MCP read-only context", () => {
   });
 
   test("requires project config before building context", async () => {
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mcp-missing-config-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mcp-missing-config-"));
     tempRoots.push(projectRoot);
     await fs.ensureDir(path.join(projectRoot, "03_分镜脚本"));
 
@@ -318,7 +318,7 @@ describe("MCP read-only context", () => {
   });
 
   test("requires a directory project root before building context", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mcp-file-root-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mcp-file-root-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "project.md");
     await fs.writeFile(projectRoot, "# Not a project\n", "utf8");
@@ -343,7 +343,7 @@ describe("MCP read-only context", () => {
   });
 
   test("requires all Step directories before building context", async () => {
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mcp-missing-step-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mcp-missing-step-"));
     tempRoots.push(projectRoot);
     await fs.writeFile(
       path.join(projectRoot, "project.config.yaml"),
@@ -494,7 +494,7 @@ describe("MCP read-only context", () => {
     // Write desktop overrides with locked prompts, deleted keyframe, custom ref order, reset-to-auto, and skipKeyframes
     const fakeSecretRef = ["C:", "Users", "secret", "ref.png"].join("\\");
     await fs.outputFile(
-      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      path.join(projectRoot, ".cranefilm", "shot-overrides.json"),
       JSON.stringify(
         {
           version: 1,
@@ -652,7 +652,7 @@ describe("MCP read-only context", () => {
       "utf8"
     );
     await fs.outputFile(
-      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      path.join(projectRoot, ".cranefilm", "shot-overrides.json"),
       JSON.stringify(
         {
           version: 1,

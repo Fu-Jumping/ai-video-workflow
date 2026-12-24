@@ -5,8 +5,8 @@
 import { access, lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { findModelByKey, validateModelSettings } from "ai-video-workflow/lib/libtv/model-catalog";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { findModelByKey, validateModelSettings } from "cranefilm/lib/libtv/model-catalog";
 import { promptPlaceholders } from "../references/asset-cache.js";
 import {
   canonicalMediaObjectId,
@@ -27,9 +27,9 @@ import {
   type MediaCandidateRecord,
   type MediaIdentity,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
-import { settingMediaIdentity } from "ai-video-workflow/lib/setting-media";
-import { resolveSettingEntityDir } from "ai-video-workflow/lib/setting-models";
+} from "cranefilm/lib/media-records";
+import { settingMediaIdentity } from "cranefilm/lib/setting-media";
+import { resolveSettingEntityDir } from "cranefilm/lib/setting-models";
 
 import { atomicWriteFile } from "./atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";

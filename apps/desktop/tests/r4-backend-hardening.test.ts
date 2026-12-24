@@ -7,9 +7,9 @@ import path from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
-import { mediaRecordPath, readMediaRecord, writeMediaRecord } from "ai-video-workflow/lib/media-records";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
+import { mediaRecordPath, readMediaRecord, writeMediaRecord } from "cranefilm/lib/media-records";
 
 import { CascadeEngineError, syncShotReferenceOrder } from "../src/service/project/cascade-engine.js";
 import { createCliProjectDataSource } from "../src/service/project/cli-data-source.js";
@@ -157,7 +157,7 @@ afterEach(async () => {
 });
 
 describe("Round 4 后端安全、结构、设定与编解码加固", () => {
-  it("P0-1: project-documents 拒绝项目内指向 .env/.avw/非 md 的软链", async () => {
+  it("P0-1: project-documents 拒绝项目内指向 .env/.cranefilm/非 md 的软链", async () => {
     const fixture = await createHealthCheckFixture("r4-p0-1-docs");
     tempDirs.push(fixture.tempRoot);
     const secretFile = path.join(fixture.projectRoot, ".env");
@@ -525,8 +525,8 @@ describe("Round 4 后端安全、结构、设定与编解码加固", () => {
     const fixture = await createHealthCheckFixture("r4-p1-8-corrupt");
     tempDirs.push(fixture.tempRoot);
     seedShot(fixture.projectRoot);
-    await mkdir(path.join(fixture.projectRoot, ".avw"), { recursive: true });
-    const overridesPath = path.join(fixture.projectRoot, ".avw", "shot-overrides.json");
+    await mkdir(path.join(fixture.projectRoot, ".cranefilm"), { recursive: true });
+    const overridesPath = path.join(fixture.projectRoot, ".cranefilm", "shot-overrides.json");
     const corrupt = "{broken json";
     await writeFile(overridesPath, corrupt, "utf8");
 

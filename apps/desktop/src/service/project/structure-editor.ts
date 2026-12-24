@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
 import { readStructureDraft, readStructureReceipt, saveStructureDraft, saveStructureReceipt, structureStorePath, type StructureReceipt } from "../persist/structure-edit-store.js";
 import { AVW_STRUCTURE_DRAFT_REL_PATH, AVW_STRUCTURE_EDITS_BACKUPS_REL_DIR } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "./atomic-write.js";
@@ -234,7 +234,7 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
         (receipt.restore !== undefined && receipt.restore.status !== "conflict")) {
         throw new Error("该回执不能再次恢复；请核对当前状态。 ");
       }
-      if (!/^\.avw\/snapshots\/structure-edits\/backups\/[0-9a-f-]{36}$/u.test(receipt.backupDirectory ?? "")) {
+      if (!/^\.cranefilm\/snapshots\/structure-edits\/backups\/[0-9a-f-]{36}$/u.test(receipt.backupDirectory ?? "")) {
         throw new Error("备份位置不合法，拒绝恢复。 ");
       }
       const records = [...receipt.files].reverse();

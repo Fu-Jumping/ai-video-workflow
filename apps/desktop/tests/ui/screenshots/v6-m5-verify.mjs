@@ -951,7 +951,7 @@ async function main() {
         canvasText.includes("云上早市") && !canvasText.includes("未绑定") && !uuidPattern.test(canvasText),
         `${modeLabel}: shows clean bound Dreamina canvas title without raw 36-char UUID (got "${canvasText}")`,
       );
-      const bindingsPath = path.join(SAMPLE_PROJECT_DIR, ".avw", "dreamina-bindings.json");
+      const bindingsPath = path.join(SAMPLE_PROJECT_DIR, ".cranefilm", "dreamina-bindings.json");
       assert(existsSync(bindingsPath), `${modeLabel}: persisted ${path.basename(bindingsPath)} exists`);
       const persistedBindings = JSON.parse(readFileSync(bindingsPath, "utf8"));
       const persistedCanvasId = persistedBindings?.canvas?.canvasId ?? "";
@@ -1216,7 +1216,7 @@ async function main() {
     const secretToken = readStubState().creditTokenSecret;
     const filesToCheckLeak = [
       ...collectFilesRecursive(APP_DATA_DIR),
-      path.join(SAMPLE_PROJECT_DIR, ".avw", "dreamina-bindings.json"),
+      path.join(SAMPLE_PROJECT_DIR, ".cranefilm", "dreamina-bindings.json"),
     ].filter((f) => existsSync(f) && /\.(json|jsonl|log|txt|md)$/iu.test(f));
     for (const filePath of filesToCheckLeak) {
       const text = readFileSync(filePath, "utf8");
@@ -1280,7 +1280,7 @@ async function main() {
     await openSettingsTab(page, "settings-tab-diagnostics", '[data-testid="about-summary"]');
     await page.waitForTimeout(350);
     const aboutText = (await page.locator('[data-testid="about-summary"]').innerText()).trim();
-    assert(aboutText.includes(`AVW Desktop v${desktopVersion}`), `Shot 14: About displays AVW Desktop v${desktopVersion} (got "${aboutText}")`);
+    assert(aboutText.includes(`CraneFilm v${desktopVersion}`), `Shot 14: About displays CraneFilm v${desktopVersion} (got "${aboutText}")`);
     const buildMetaText = (await page.locator('[data-testid="about-build-meta"]').textContent()) ?? "";
     assert(
       buildMetaText.includes("构建时间") && /Commit\s+[0-9a-f]{7,}/i.test(buildMetaText),

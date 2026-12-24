@@ -83,7 +83,7 @@ describe("libtv CLI", () => {
   test("libtv review and refine work with mock backend", { timeout: 20000 }, async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-libtv-cli-refine-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-libtv-cli-refine-"));
     tempRoots.push(projectRoot);
     const state: LibTvState = {
       version: 1,
@@ -198,7 +198,7 @@ describe("libtv CLI", () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-libtv-cli-apply-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-libtv-cli-apply-"));
     tempRoots.push(projectRoot);
     await fs.copy(path.join(repoRoot, "examples", "官方示例-云上早市"), projectRoot);
     const cfgPath = path.join(projectRoot, "project.config.yaml");
@@ -233,7 +233,7 @@ describe("libtv CLI", () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
     const repoRoot = path.resolve(cliRoot, "..", "..");
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-libtv-cli-gate-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-libtv-cli-gate-"));
     tempRoots.push(projectRoot);
     await fs.copy(path.join(repoRoot, "examples", "官方示例-云上早市"), projectRoot);
     const cfgPath = path.join(projectRoot, "project.config.yaml");

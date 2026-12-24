@@ -4,7 +4,7 @@
 
 ## 自动汇总只读发片总单
 
-按 D64 目录契约（`content.format_version: 1`），Step 5 在顶层统一汇总为唯一一份 **只读** 发片总单 `05_视频生成/00_视频发片提示词总单.md`（不生成逐镜 `.md` 文件），由 `ai-video-workflow content assemble --project <project-path>` 从 `03_分镜与镜头/` 自动生成并叠加 `.avw/shot-overrides.json`。
+按 D64 目录契约（`content.format_version: 1`），Step 5 在顶层统一汇总为唯一一份 **只读** 发片总单 `05_视频生成/00_视频发片提示词总单.md`（不生成逐镜 `.md` 文件），由 `cranefilm content assemble --project <project-path>` 从 `03_分镜与镜头/` 自动生成并叠加 `.cranefilm/shot-overrides.json`。
 
 - **固定拼装顺序**：整镜完整提示词按镜头汇总 `00_镜头-NNN[_短标题].md` 的固定顺序拼装：`视频提示词前段` → `整镜介绍` → `镜头段拼装`（各 `分镜-NN.md` 的视频提示词片段按序拼接）→ `视频提示词后段`；人工区块 `自定义负面约束` 中的排雷词自动并入 `## 负面约束` 与 `## 画布执行卡`。
 - **单源一致**：除非存在桌面端手工锁定，总单中的可复制提示词与镜头汇总里 `完整视频提示词预览` 自动区块必须逐字一致。
@@ -29,10 +29,10 @@
 
 即便在 `skip` / `on_demand` 或内容树 `all` 的 0 帧直出视频镜头（D63）下，`verify` 仍会强制校验 Step 5 的「镜头N」连续段数与 Step 3 分镜数一致。
 
-## 桌面端手工锁定保护（`.avw/shot-overrides.json`）
+## 桌面端手工锁定保护（`.cranefilm/shot-overrides.json`）
 
-当导演在 AVW Desktop（`#/images` 或 `#/videos`）中手工精修并锁定某镜头的关键帧或视频发片提示词时，桌面端会将锁定状态（`syncMode` 非 `auto`、`skipKeyframes`、`deletedKeyframeIds` 与参考序）写入 `.avw/shot-overrides.json`：
+当导演在 CraneFilm（`#/images` 或 `#/videos`）中手工精修并锁定某镜头的关键帧或视频发片提示词时，桌面端会将锁定状态（`syncMode` 非 `auto`、`skipKeyframes`、`deletedKeyframeIds` 与参考序）写入 `.cranefilm/shot-overrides.json`：
 
 - **拼装时锁定稿优先**：执行 `content assemble` 时，被锁定的发片文案在 `04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 中始终保持导演锁定版本，绝不会因上游 `03_分镜与镜头/` 改动而被静默覆盖。
-- **外部 AI 严禁篡改**：任何外部 AI 客户端与脚本都**严禁**直接编辑、重写或删除 `.avw/shot-overrides.json`。
+- **外部 AI 严禁篡改**：任何外部 AI 客户端与脚本都**严禁**直接编辑、重写或删除 `.cranefilm/shot-overrides.json`。
 - **冲突显式上报与导演裁定**：如果外部 AI 修改了已锁定镜头在 `03_分镜与镜头/` 中的上游分镜，`get_shot_context`、`list_shots({ hasOverrides: true })`、`content assemble` 以及 `review push` / MCP `review_push` 会明确报出 **锁定冲突提醒**，由导演在桌面 `#/review` 中核对后自行决定保持锁定还是解锁采纳新稿。

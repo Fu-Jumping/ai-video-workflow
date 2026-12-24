@@ -168,7 +168,7 @@ describe("Wave 2 Step-5 跨树全链路集成（零外呼）", () => {
     expect(cleared.targets[0]?.count).toBe(0);
   });
 
-  it("接线 4：clean-orphans 优先调用注入的 trashItem，未注入回落 .avw/trash/", async () => {
+  it("接线 4：clean-orphans 优先调用注入的 trashItem，未注入回落 .cranefilm/trash/", async () => {
     const fixture = await createHealthCheckFixture("w2-w34");
     cleanupQueue.push(() => fixture.cleanup());
 
@@ -190,7 +190,7 @@ describe("Wave 2 Step-5 跨树全链路集成（零外呼）", () => {
     cleanupQueue.push(() => serviceA.close());
     const baseA = `http://127.0.0.1:${serviceA.port}`;
 
-    // 4.1 方式甲注入 trashItem：clean-orphans 移入注入回收站（不进 .avw/trash/）
+    // 4.1 方式甲注入 trashItem：clean-orphans 移入注入回收站（不进 .cranefilm/trash/）
     await apiJson(baseA, serviceA.getToken(), "POST", "/api/project/open", { path: fixture.projectRoot });
     const refDir = path.join(fixture.projectRoot, "assets", "library", "references");
     await mkdir(refDir, { recursive: true });
@@ -212,7 +212,7 @@ describe("Wave 2 Step-5 跨树全链路集成（零外呼）", () => {
 
     await serviceA.close();
 
-    // 4.2 方式乙未注入 trashItem：clean-orphans 自然回落到 .avw/trash/
+    // 4.2 方式乙未注入 trashItem：clean-orphans 自然回落到 .cranefilm/trash/
     const serviceB = await startDesktopService({ announce: false });
     cleanupQueue.push(() => serviceB.close());
     const baseB = `http://127.0.0.1:${serviceB.port}`;

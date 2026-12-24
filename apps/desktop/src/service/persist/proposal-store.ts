@@ -1,4 +1,4 @@
-// E4 —— 修订提案持久层：.avw/proposals/pending/ 与 handled/ 的 JSON 提案仓（桌面自管，不写入项目根目录 工作记录/）。
+// E4 —— 修订提案持久层：.cranefilm/proposals/pending/ 与 handled/ 的 JSON 提案仓（桌面自管，不写入项目根目录 工作记录/）。
 // JSON 为唯一事实源；V4′ Markdown 为只读派生候选，写入原子（同目录临时文件 + fsync + rename）；
 // 字段以 zod schema 读写双向校验；状态流转 pending → applying → archived（拒绝可 pending 直达 archived；
 // E5 增 applying → pending：写入中途失败如实回退，已写部分保留）。
@@ -9,7 +9,7 @@ import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { z } from "zod";
-import type { ContentMode } from "ai-video-workflow/lib/types";
+import type { ContentMode } from "cranefilm/lib/types";
 import {
   AVW_PROPOSALS_HANDLED_REL_DIR,
   AVW_PROPOSALS_PENDING_REL_DIR,
@@ -412,7 +412,7 @@ export const proposalVersionsSubdirectory = "versions";
 export const proposalBackupManifestFileName = "manifest.json";
 
 /**
- * 提案附属目录的绝对路径：pending/applying 时在 .avw/proposals/pending/<id>/，archived 时在 .avw/proposals/handled/<id>/。
+ * 提案附属目录的绝对路径：pending/applying 时在 .cranefilm/proposals/pending/<id>/，archived 时在 .cranefilm/proposals/handled/<id>/。
  * 备份与版本快照都记相对本目录的路径，随提案迁移保持有效。
  */
 export function proposalAttachmentRoot(projectRoot: string, id: string, status: ProposalStatus): string {
@@ -482,7 +482,7 @@ export interface FileProposalStoreOptions {
   onProjection?: (receipt: ProjectionReceipt) => void;
 }
 
-/** 文件提案仓：落盘 <项目根>/.avw/proposals/{pending,handled}/<id>.proposal.json。 */
+/** 文件提案仓：落盘 <项目根>/.cranefilm/proposals/{pending,handled}/<id>.proposal.json。 */
 export function createFileProposalStore(projectRoot: string, options?: FileProposalStoreOptions): ProposalStore {
   const now = options?.now ?? (() => new Date());
   const pendingDir = pendingProposalsDirPath(projectRoot);

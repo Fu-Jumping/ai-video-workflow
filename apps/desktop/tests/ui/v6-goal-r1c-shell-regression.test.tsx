@@ -66,7 +66,7 @@ function makeSettingsView(overrides: Partial<AppSettingsView> = {}): AppSettings
 
 function makeAboutView(ffmpegMode: "bundled-lgpl" | "external-configured" | "external-env" | "missing", configuredPath: string | null): AboutInfoView {
   return {
-    appName: "AVW Desktop",
+    appName: "CraneFilm",
     version: "0.1.0",
     ffmpegNotice: "This software uses libraries from the FFmpeg project under the LGPLv2.1.",
     ffmpegNoticeZh: "本软件依据 LGPLv2.1 开源协议使用 FFmpeg 项目共享库。",

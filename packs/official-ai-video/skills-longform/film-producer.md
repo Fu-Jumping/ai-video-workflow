@@ -98,7 +98,7 @@ Step 6 引用项目的 `素材记录/` 表达执行状态，不另造一套平�
 - 展示名可以改，改展示名不改变素材身份、不丢历史
 - 不得把平台完成写成"用户已接受"，也不得把自动化通过写成"内容已验收"
 - 手动下载的素材由 `media ingest` / `media import-batch` 收编、视频进度与积分消耗可用 `media mark-generated` 轻量回写、废弃大文件由 `media prune` 清理；下载状态新增「已清理（未本地保留）」，只表示本地文件已瘦身，元数据、哈希与远端地址仍可追溯
-- 经即梦画布 `dreamina-canvas` 非桌面生成的图片与视频（公开流程见 `workflow/indexes/platform-dreamina-canvas.md`）：执行单须落实「样张先行 + 提交前先经 `node quote`（或退出码 `10`）向用户展示预计积分与上限并获明确同意」；终态 `resource download` 到临时路径后，统一用 `ai-video-workflow media ingest` 收编进对应对象或对称三级镜头目录（无 `_媒体/`）与 `素材记录/`（或轻量登记视频进度与积分用 `media mark-generated --credits <积分>`），绝不堆在 `outputs/`，审核与选用仍由人填写。
+- 经即梦画布 `dreamina-canvas` 非桌面生成的图片与视频（公开流程见 `workflow/indexes/platform-dreamina-canvas.md`）：执行单须落实「样张先行 + 提交前先经 `node quote`（或退出码 `10`）向用户展示预计积分与上限并获明确同意」；终态 `resource download` 到临时路径后，统一用 `cranefilm media ingest` 收编进对应对象或对称三级镜头目录（无 `_媒体/`）与 `素材记录/`（或轻量登记视频进度与积分用 `media mark-generated --credits <积分>`），绝不堆在 `outputs/`，审核与选用仍由人填写。
 - 镜头组或短标题改名不改已落盘文件；凭候选冻结目录与组编号前缀定位旧候选，新文件写当前目录且轮次不重排
 
 ### 不负责的内容
@@ -110,8 +110,8 @@ Step 6 引用项目的 `素材记录/` 表达执行状态，不另造一套平�
 
 ### 锁定边界与收尾交付
 
-- 桌面端手工锁定的镜头与关键帧发片提示词保存在 `.avw/shot-overrides.json`，外部智能体严禁篡改该文件；核对发片总单与执行计划时若出现锁定提示，由导演在桌面端确认锁定稿与上游分镜的一致性。
-- 正式执行清单修改完成后，按需运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重推。
+- 桌面端手工锁定的镜头与关键帧发片提示词保存在 `.cranefilm/shot-overrides.json`，外部智能体严禁篡改该文件；核对发片总单与执行计划时若出现锁定提示，由导演在桌面端确认锁定稿与上游分镜的一致性。
+- 正式执行清单修改完成后，按需运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`，外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重推。
 
 ## 与总规范的关系 / 规则来源
 

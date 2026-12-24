@@ -1,8 +1,8 @@
 # Third-Party Notices and License Attributions
 
-**AI Video Workflow** itself is licensed under the **MIT License** (see [`LICENSE`](LICENSE)).
+**CraneFilm** itself is licensed under the **MIT License** (see [`LICENSE`](LICENSE)).
 
-When building or distributing **AVW Desktop** (`apps/desktop`) and the documentation site (`docs/`), the software incorporates or ships alongside third-party open-source components and fonts that retain their own respective licenses. Full license texts and build notices bundled inside the Windows desktop installer are maintained in [`apps/desktop/resources/LICENSES/`](apps/desktop/resources/LICENSES/) (and installed to `resources/LICENSES/` in every packaged distribution).
+When building or distributing **CraneFilm** (`apps/desktop`) and the documentation site (`docs/`), the software incorporates or ships alongside third-party open-source components and fonts that retain their own respective licenses. Full license texts and build notices bundled inside the Windows desktop installer are maintained in [`apps/desktop/resources/LICENSES/`](apps/desktop/resources/LICENSES/) (and installed to `resources/LICENSES/` in every packaged distribution).
 
 > **FFmpeg LGPL Notice:** This software uses libraries from the FFmpeg project under the **LGPLv2.1**.
 
@@ -53,14 +53,14 @@ Key direct open-source dependencies declared in `package.json`, `apps/cli/packag
 
 ## 3. Project-Authored Visual Assets
 
-All visual artwork tracked in this repository is authored specifically for **AI Video Workflow**, registered in `scripts/audit-public-release.mjs` (`REGISTERED_ASSETS`), and released under the repository's [MIT License](LICENSE):
+All visual artwork tracked in this repository is authored specifically for **CraneFilm**, registered in `scripts/audit-public-release.mjs` (`REGISTERED_ASSETS`), and released under the repository's [MIT License](LICENSE):
 
 - `.github/assets/banner.png` — English repository hero banner
 - `.github/assets/banner-zh.png` — Simplified Chinese repository hero banner
 - `.github/assets/logo.png` — Repository emblem / logo
 - `docs/public/logo.svg` — Documentation site vector logo
-- `docs/zh/contributors/assets/ai-video-workflow-detailed-process.svg` — Simplified Chinese system architecture diagram
-- `docs/en/contributors/assets/ai-video-workflow-detailed-process.svg` — English system architecture diagram
+- `docs/zh/contributors/assets/cranefilm-detailed-process.svg` — Simplified Chinese system architecture diagram
+- `docs/en/contributors/assets/cranefilm-detailed-process.svg` — English system architecture diagram
 - `apps/desktop/src/ui/assets/all-references-fan.png` — Desktop workbench reference fan illustration
 - `apps/desktop/src/ui/assets/empty-reference-frame.png` — Desktop workbench empty reference frame illustration
 
@@ -68,4 +68,4 @@ All visual artwork tracked in this repository is authored specifically for **AI 
 
 ## 4. Detailed Packaged License Bundle
 
-For complete verbatim license texts shipped with AVW Desktop installers, refer directly to [`apps/desktop/resources/LICENSES/THIRD_PARTY_NOTICES.md`](apps/desktop/resources/LICENSES/THIRD_PARTY_NOTICES.md) and the accompanying license text files in [`apps/desktop/resources/LICENSES/`](apps/desktop/resources/LICENSES/).
+For complete verbatim license texts shipped with CraneFilm installers, refer directly to [`apps/desktop/resources/LICENSES/THIRD_PARTY_NOTICES.md`](apps/desktop/resources/LICENSES/THIRD_PARTY_NOTICES.md) and the accompanying license text files in [`apps/desktop/resources/LICENSES/`](apps/desktop/resources/LICENSES/).

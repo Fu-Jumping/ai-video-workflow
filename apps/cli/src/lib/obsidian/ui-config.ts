@@ -17,7 +17,7 @@ interface SuggestedUiFile {
   content: string;
 }
 
-const suggestedDir = ".obsidian/ai-video-workflow-suggested";
+const suggestedDir = ".obsidian/cranefilm-suggested";
 
 function jsonContent(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
@@ -97,11 +97,11 @@ function suggestedFiles(): SuggestedUiFile[] {
       fileName: "workspace.json",
       content: jsonContent({
         main: {
-          id: "ai-video-workflow-main",
+          id: "cranefilm-main",
           type: "split",
           children: [
             {
-              id: "ai-video-workflow-home-leaf",
+              id: "cranefilm-home-leaf",
               type: "leaf",
               state: {
                 type: "markdown",
@@ -113,7 +113,7 @@ function suggestedFiles(): SuggestedUiFile[] {
               }
             },
             {
-              id: "ai-video-workflow-review-leaf",
+              id: "cranefilm-review-leaf",
               type: "leaf",
               state: {
                 type: "markdown",
@@ -128,20 +128,20 @@ function suggestedFiles(): SuggestedUiFile[] {
           direction: "horizontal"
         },
         left: {
-          id: "ai-video-workflow-left",
+          id: "cranefilm-left",
           type: "split",
           children: [],
           direction: "horizontal",
           width: 300
         },
         right: {
-          id: "ai-video-workflow-right",
+          id: "cranefilm-right",
           type: "split",
           children: [],
           direction: "horizontal",
           width: 300
         },
-        active: "ai-video-workflow-home-leaf",
+        active: "cranefilm-home-leaf",
         lastOpenFiles: [projectHomePath, stageReviewOverviewPath, reviewOverviewPath, shotLookupIndexPath, productionBoardPath, reviewMapCanvasPath, workflowCanvasPath, shotPipelineCanvasPath]
       })
     },

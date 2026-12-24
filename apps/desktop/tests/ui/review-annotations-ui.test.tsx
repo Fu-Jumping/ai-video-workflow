@@ -43,7 +43,7 @@ function makeAnnotation(overrides: Partial<RevisionAnnotationItem> = {}): Revisi
     fieldKey: "duration",
     fieldLabel: "目标时长",
     instruction: "改成 8 秒更稳妥",
-    clipboardText: 'ai-video-workflow review push --project . --resolves ANN-001 --title "返修" --summary "改成 8 秒"',
+    clipboardText: 'cranefilm review push --project . --resolves ANN-001 --title "返修" --summary "改成 8 秒"',
     ...overrides,
   };
 }
@@ -174,7 +174,7 @@ describe("模块 2A：集中审核返修工单面板与批次解决胶囊 UI", (
             totalCount: records.length,
             hasLegacyNotes: true,
             updatedAt: "2026-12-21T09:10:00.000Z",
-            annotationsRelPath: ".avw/review-annotations.json",
+            annotationsRelPath: ".cranefilm/review-annotations.json",
             markdownRelPath: "文档/智能体工作区/待返修批注.md",
           });
         },
@@ -208,7 +208,7 @@ describe("模块 2A：集中审核返修工单面板与批次解决胶囊 UI", (
             ...(payload.fieldKey ? { fieldKey: payload.fieldKey } : {}),
             ...(payload.fieldLabel ? { fieldLabel: payload.fieldLabel } : {}),
             instruction: payload.instruction,
-            clipboardText: 'ai-video-workflow review push --project . --resolves ANN-003 --title "返修" --summary "新增"',
+            clipboardText: 'cranefilm review push --project . --resolves ANN-003 --title "返修" --summary "新增"',
           });
           records = [...records, next];
           return okBody({
@@ -288,7 +288,7 @@ describe("模块 2A：集中审核返修工单面板与批次解决胶囊 UI", (
           detail: {
             projectRoot: SUMMARY_FIXTURE.projectRoot,
             categories: ["annotations"],
-            relPaths: [".avw/review-annotations.json"],
+            relPaths: [".cranefilm/review-annotations.json"],
             at: "2026-12-21T09:20:00.000Z",
           },
         }),
@@ -307,7 +307,7 @@ describe("模块 2A：集中审核返修工单面板与批次解决胶囊 UI", (
           detail: {
             projectRoot: SUMMARY_FIXTURE.projectRoot,
             categories: ["annotations"],
-            relPaths: [".avw/review-annotations.json"],
+            relPaths: [".cranefilm/review-annotations.json"],
             at: "2026-12-21T09:21:00.000Z",
           },
         }),

@@ -1,10 +1,10 @@
 # 发布流程
 
-每次发布前都必须依次通过工作流包完整性、CLI 确定性、AVW Desktop 打包与纯 LGPL 运行时审计、双语文档对等以及零豁免公开合规检查，确认无误后再公开产物。
+每次发布前都必须依次通过工作流包完整性、CLI 确定性、CraneFilm 打包与纯 LGPL 运行时审计、双语文档对等以及零豁免公开合规检查，确认无误后再公开产物。
 
 ## 更新日志与历史发布说明
 
-- 仓库完整更新日志：[CHANGELOG.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/CHANGELOG.md)
+- 仓库完整更新日志：[CHANGELOG.md](https://github.com/Fu-Jumping/cranefilm/blob/master/CHANGELOG.md)
 - 历史里程碑说明：[v0.3 Obsidian Vault 投影](./release-notes-v0.3.md)
 
 ## 发版前全量验证门禁（串行执行）
@@ -37,13 +37,13 @@ pnpm desktop:test
 git diff --check
 ```
 
-## AVW Desktop Windows 发行物与 LGPL 审计（`v0.1.0`）
+## CraneFilm Windows 发行物与 LGPL 审计（`v0.1.0`）
 
 Windows x64 桌面安装包与随包纯 LGPL FFmpeg 运行时由手动触发工作流 `.github/workflows/build-ffmpeg-lgpl.yml` 构建（默认 `release_tag: v0.1.0`）：
 
 1. **仅生成草稿 Release**：工作流只产出 GitHub 草稿发行物，绝不绕过人工核验自动公开发布。
-2. **纯 LGPL FFmpeg 打包审计**：执行 `pnpm --filter avw-desktop desktop:audit-package`（带 `--require-ffmpeg-binaries`），核验随包 **FFmpeg 7.1.1**、**OpenH264** 与 **Noto Sans CJK** 字体不含 GPL 专有编码器，且完整附带 [THIRD-PARTY-NOTICES.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/THIRD-PARTY-NOTICES.md)。
-3. **免提权 NSIS 安装包与校验清单**：打包用户级安装包 `AVW-Desktop-<version>-x64-Setup.exe` 并生成 `SHA256SUMS.txt`，方便用户在经过 Windows SmartScreen 提示前核对哈希完整性。
+2. **纯 LGPL FFmpeg 打包审计**：执行 `pnpm --filter cranefilm-desktop desktop:audit-package`（带 `--require-ffmpeg-binaries`），核验随包 **FFmpeg 7.1.1**、**OpenH264** 与 **Noto Sans CJK** 字体不含 GPL 专有编码器，且完整附带 [THIRD-PARTY-NOTICES.md](https://github.com/Fu-Jumping/cranefilm/blob/master/THIRD-PARTY-NOTICES.md)。
+3. **免提权 NSIS 安装包与校验清单**：打包用户级安装包 `CraneFilm-<version>-x64-Setup.exe` 并生成 `SHA256SUMS.txt`，方便用户在经过 Windows SmartScreen 提示前核对哈希完整性。
 
 ## 正式公开前人工 QA 清单
 

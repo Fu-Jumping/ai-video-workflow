@@ -16,7 +16,7 @@
   <rect x="2" y="2" width="1436" height="816" rx="22" fill="url(#bg)" stroke="#232a38" stroke-width="2"/>
 
   <!-- Header -->
-  <text x="56" y="64" fill="#f3f6fb" font-family="PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif" font-size="30" font-weight="800">AI Video Workflow · 系统架构全景图</text>
+  <text x="56" y="64" fill="#f3f6fb" font-family="PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif" font-size="30" font-weight="800">CraneFilm · 系统架构全景图</text>
   <text x="56" y="96" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif" font-size="16" font-weight="500">以本地作品文件夹作为唯一事实源 —— 贯通导演伴侣桌面端、命令行工具、MCP 服务与 11 家外部 AI 客户端</text>
 
   <!-- Layer 1: Human Director Desktop (Left) -->
@@ -27,7 +27,7 @@
   <text x="78" y="228" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 剧本、世界设定、分镜与发布可视化编辑区</text>
   <text x="78" y="250" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 暗房选片台、素材库与来源留痕徽章</text>
   <text x="78" y="272" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 集中审核（#/review）：字段级局部保留 / 提返修</text>
-  <text x="78" y="294" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 提示词手工锁定保护（.avw/shot-overrides.json）</text>
+  <text x="78" y="294" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 提示词手工锁定保护（.cranefilm/shot-overrides.json）</text>
   <text x="78" y="316" fill="#94a3b8" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13">• 随包内置免安装 MCP 启动入口与 11 家一键配置</text>
   <text x="78" y="346" fill="#34d399" font-family="JetBrains Mono, Microsoft YaHei UI, monospace" font-size="12">零静默覆盖 · 跨进程两级全序写锁 · 实时监听</text>
 
@@ -50,7 +50,7 @@
   <text x="518" y="254" fill="#e2e8f0" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13.5">2. 推送待审批次（MCP review_push / CLI review push）</text>
   <text x="518" y="280" fill="#e2e8f0" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13.5">3. 导演在桌面端逐处保留/撤销，或签发 ANN-xxx 返修单</text>
   <text x="518" y="306" fill="#e2e8f0" font-family="PingFang SC, Microsoft YaHei UI, sans-serif" font-size="13.5">4. 外部 AI 带编号复审核销，全程尊重导演手工锁定提示词</text>
-  <text x="720" y="338" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="12">.avw/review-queue · .avw/review-annotations · .avw/shot-overrides</text>
+  <text x="720" y="338" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="12">.cranefilm/review-queue · .cranefilm/review-annotations · .cranefilm/shot-overrides</text>
 
   <!-- Horizontal bidirectional arrows -->
   <line x1="436" y1="256" x2="484" y2="256" stroke="#00d0dc" stroke-width="2.2" marker-end="url(#arrowCyan)" marker-start="url(#arrowCyan)"/>

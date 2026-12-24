@@ -27,8 +27,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
-import { createReviewAnnotation, detectUnpushedChanges, initReviewBaseline } from "ai-video-workflow/lib/review-queue";
+import { readProjectConfig } from "cranefilm/lib/project-config";
+import { createReviewAnnotation, detectUnpushedChanges, initReviewBaseline } from "cranefilm/lib/review-queue";
 
 import { createRequestHandler, evaluateAccess, type AccessConfig } from "../src/service/main.js";
 import {
@@ -345,7 +345,7 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
 
   it("P2-4: Windows PATH 探测跳过无扩展名文件，仅命中可执行扩展名", () => {
     const fakeBin = makeTempDir("avw-probe-win-noext-");
-    writeFileSync(path.join(fakeBin, "ai-video-workflow"), "#!/bin/sh\n", "utf8");
+    writeFileSync(path.join(fakeBin, "cranefilm"), "#!/bin/sh\n", "utf8");
 
     const withoutExt = probeMcpLaunchers({
       platform: "win32",
@@ -357,7 +357,7 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
     expect(withoutExt.globalCli.available).toBe(false);
     expect(withoutExt.globalCli.source).toBe("unavailable");
 
-    const cmdFile = path.join(fakeBin, "ai-video-workflow.cmd");
+    const cmdFile = path.join(fakeBin, "cranefilm.cmd");
     writeFileSync(cmdFile, "@echo off\n", "utf8");
     const withCmd = probeMcpLaunchers({
       platform: "win32",
@@ -377,14 +377,14 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
     const fakeEntryDir = path.join(fakeResources, "app.asar.unpacked", "out", "main");
     mkdirSync(fakeBin, { recursive: true });
     mkdirSync(fakeEntryDir, { recursive: true });
-    const fakeCmd = path.join(fakeBin, "ai-video-workflow.cmd");
+    const fakeCmd = path.join(fakeBin, "cranefilm.cmd");
     const fakeEntry = path.join(fakeEntryDir, "mcp-entry.mjs");
     writeFileSync(fakeCmd, "@echo off\n", "utf8");
     writeFileSync(fakeEntry, "export {};\n", "utf8");
 
     const launcher = probeMcpLaunchers({
       platform: "win32",
-      execPath: "C:\\Program Files\\AVW Desktop\\AVW Desktop.exe",
+      execPath: "C:\\Program Files\\CraneFilm\\CraneFilm.exe",
       resourcesPath: fakeResources,
       searchBaseDir: fakeEnvRoot,
       repoRoot: null,
@@ -440,20 +440,20 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
 
         if (variant.format === "toml") {
           const parsedToml = parseSimpleToml(variant.snippet);
-          const serverTable = parsedToml["mcp_servers.ai-video-workflow"];
+          const serverTable = parsedToml["mcp_servers.cranefilm"];
           expect(serverTable).toBeDefined();
           expect(Array.isArray(serverTable?.args)).toBe(true);
           expect(serverTable?.args).toContain(path.resolve(windowsProject));
           if (variant.mode === "bundled") {
-            expect(parsedToml["mcp_servers.ai-video-workflow.env"]).toEqual({
+            expect(parsedToml["mcp_servers.cranefilm.env"]).toEqual({
               ELECTRON_RUN_AS_NODE: "1",
             });
           }
-          expect(variant.cliCommand).toContain("codex mcp add ai-video-workflow ");
+          expect(variant.cliCommand).toContain("codex mcp add cranefilm ");
         } else if (item.client === "vscode-copilot") {
           const parsedJson = JSON.parse(variant.snippet) as {
             servers: {
-              "ai-video-workflow": {
+              "cranefilm": {
                 type: string;
                 command: string;
                 args: string[];
@@ -461,14 +461,14 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
               };
             };
           };
-          const server = parsedJson.servers["ai-video-workflow"];
+          const server = parsedJson.servers["cranefilm"];
           expect(server.type).toBe("stdio");
           expect(server.args).toContain(path.resolve(windowsProject));
           if (variant.mode === "bundled") {
-            expect(server.command).toBe("C:\\Program Files\\AVW Desktop\\AVW Desktop.exe");
+            expect(server.command).toBe("C:\\Program Files\\CraneFilm\\CraneFilm.exe");
             expect(server.env).toEqual({ ELECTRON_RUN_AS_NODE: "1" });
           } else {
-            expect(server.command).toBe("ai-video-workflow");
+            expect(server.command).toBe("cranefilm");
             expect(server.env).toBeUndefined();
           }
         } else if (item.client === "opencode") {
@@ -476,7 +476,7 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
             $schema: string;
             mcp: {
               servers: {
-                "ai-video-workflow": {
+                "cranefilm": {
                   type: string;
                   command: string[];
                   environment?: Record<string, string>;
@@ -486,37 +486,37 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
             };
           };
           expect(parsedJson.$schema).toBe("https://opencode.ai/config.json");
-          const server = parsedJson.mcp.servers["ai-video-workflow"];
+          const server = parsedJson.mcp.servers["cranefilm"];
           expect(server.type).toBe("local");
           expect(Array.isArray(server.command)).toBe(true);
           expect(server.command).toContain(path.resolve(windowsProject));
           expect(server.disabled).toBe(false);
           if (variant.mode === "bundled") {
-            expect(server.command[0]).toBe("C:\\Program Files\\AVW Desktop\\AVW Desktop.exe");
+            expect(server.command[0]).toBe("C:\\Program Files\\CraneFilm\\CraneFilm.exe");
             expect(server.environment).toEqual({ ELECTRON_RUN_AS_NODE: "1" });
             expect(variant.cliCommand).toBeUndefined();
           } else {
-            expect(server.command[0]).toBe("ai-video-workflow");
+            expect(server.command[0]).toBe("cranefilm");
             expect(server.environment).toBeUndefined();
-            expect(variant.cliCommand).toContain("opencode mcp add ai-video-workflow -- ai-video-workflow mcp-server");
+            expect(variant.cliCommand).toContain("opencode mcp add cranefilm -- cranefilm mcp-server");
           }
         } else {
           const parsedJson = JSON.parse(variant.snippet) as {
             mcpServers: {
-              "ai-video-workflow": {
+              "cranefilm": {
                 command: string;
                 args: string[];
                 env?: Record<string, string>;
               };
             };
           };
-          const server = parsedJson.mcpServers["ai-video-workflow"];
+          const server = parsedJson.mcpServers["cranefilm"];
           expect(server.args).toContain(path.resolve(windowsProject));
           if (variant.mode === "bundled") {
-            expect(server.command).toBe("C:\\Program Files\\AVW Desktop\\AVW Desktop.exe");
+            expect(server.command).toBe("C:\\Program Files\\CraneFilm\\CraneFilm.exe");
             expect(server.env).toEqual({ ELECTRON_RUN_AS_NODE: "1" });
           } else {
-            expect(server.command).toBe("ai-video-workflow");
+            expect(server.command).toBe("cranefilm");
           }
         }
       }
@@ -525,10 +525,10 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
     // Gemini CLI 专用命令行参数顺序与跨平台安全引号校验
     const geminiCfg = configs.find((c) => c.client === "gemini-cli")!;
     expect(geminiCfg.bundled.cliCommand).toContain(
-      "gemini mcp add -e ELECTRON_RUN_AS_NODE=1 ai-video-workflow 'C:\\Program Files\\AVW Desktop\\AVW Desktop.exe' -- ",
+      "gemini mcp add -e ELECTRON_RUN_AS_NODE=1 cranefilm 'C:\\Program Files\\CraneFilm\\CraneFilm.exe' -- ",
     );
     expect(geminiCfg.globalCli.cliCommand).toContain(
-      "gemini mcp add ai-video-workflow ai-video-workflow -- mcp-server --project ",
+      "gemini mcp add cranefilm cranefilm -- mcp-server --project ",
     );
     expect(geminiCfg.bundled.cliCommand).toContain("director''s cut");
 
@@ -541,12 +541,12 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
 
     // P0-1: claude mcp add 必须将 <name> 置于 -e 之前，避免 -e 可变长参数吞并 server 名
     const claudeCfg = configs.find((c) => c.client === "claude-code")!;
-    expect(claudeCfg.bundled.cliCommand).toContain("claude mcp add ai-video-workflow -e ELECTRON_RUN_AS_NODE=1 -- ");
+    expect(claudeCfg.bundled.cliCommand).toContain("claude mcp add cranefilm -e ELECTRON_RUN_AS_NODE=1 -- ");
     expect(claudeCfg.bundled.cliCommand).not.toContain("claude mcp add -e ");
-    expect(claudeCfg.globalCli.cliCommand).toContain("claude mcp add ai-video-workflow -- ");
+    expect(claudeCfg.globalCli.cliCommand).toContain("claude mcp add cranefilm -- ");
     // Windows PowerShell 单引号安全包裹带 $work 与单双引号的项目目录
     expect(claudeCfg.bundled.cliCommand).toContain("director''s cut");
-    expect(claudeCfg.bundled.cliCommand).toContain("'C:\\Program Files\\AVW Desktop\\AVW Desktop.exe'");
+    expect(claudeCfg.bundled.cliCommand).toContain("'C:\\Program Files\\CraneFilm\\CraneFilm.exe'");
 
     // Windows 平台对含终端命令的客户端标注 PowerShell 提示，POSIX 平台不附带该提示
     expect(claudeCfg.bundled.configPathHint).toContain("在 PowerShell 中执行");
@@ -569,11 +569,11 @@ describe("方向 3 切片 1：MCP 启动器探测与 5 客户端配置片段合�
     const posixCodex = posixConfigs.find((c) => c.client === "codex")!;
     expect(posixClaude.bundled.configPathHint).not.toContain("PowerShell");
     expect(posixCodex.bundled.configPathHint).not.toContain("PowerShell");
-    expect(posixClaude.bundled.cliCommand).toContain("claude mcp add ai-video-workflow -e ELECTRON_RUN_AS_NODE=1 -e 'CUSTOM_TOKEN=val $x '\\''q'\\''\u007f' -- ");
-    expect(posixCodex.bundled.cliCommand).toContain("codex mcp add ai-video-workflow --env ELECTRON_RUN_AS_NODE=1 --env 'CUSTOM_TOKEN=val $x '\\''q'\\''\u007f' -- ");
+    expect(posixClaude.bundled.cliCommand).toContain("claude mcp add cranefilm -e ELECTRON_RUN_AS_NODE=1 -e 'CUSTOM_TOKEN=val $x '\\''q'\\''\u007f' -- ");
+    expect(posixCodex.bundled.cliCommand).toContain("codex mcp add cranefilm --env ELECTRON_RUN_AS_NODE=1 --env 'CUSTOM_TOKEN=val $x '\\''q'\\''\u007f' -- ");
     expect(posixCodex.bundled.snippet).toContain("\\u007F");
     expect(posixCodex.bundled.snippet).not.toContain("\u007f");
-    expect(parseSimpleToml(posixCodex.bundled.snippet)["mcp_servers.ai-video-workflow.env"]?.CUSTOM_TOKEN).toBe(
+    expect(parseSimpleToml(posixCodex.bundled.snippet)["mcp_servers.cranefilm.env"]?.CUSTOM_TOKEN).toBe(
       "val $x 'q'\u007f",
     );
 
@@ -592,7 +592,7 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
     const api = await startServiceApi({ writeMode: "readonly" });
     const opened = await api.session.openProject(projectRoot);
     expect(opened.ok).toBe(true);
-    // openProject 会持有 .avw/project.lock，在此之后记录完整目录指纹校验 status 零写入
+    // openProject 会持有 .cranefilm/project.lock，在此之后记录完整目录指纹校验 status 零写入
     const before = fingerprintTree(projectRoot);
     const res = await api.request<CollabStatusView>("GET", "/api/project/collab/status");
     const after = fingerprintTree(projectRoot);
@@ -712,9 +712,9 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
       fieldLabel: "关键帧 01",
       instruction: "把推门镜头改为逆光剪影，强化雨丝反光。",
     });
-    mkdirSync(path.join(projectRoot, ".avw"), { recursive: true });
+    mkdirSync(path.join(projectRoot, ".cranefilm"), { recursive: true });
     writeFileSync(
-      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      path.join(projectRoot, ".cranefilm", "shot-overrides.json"),
       JSON.stringify(
         {
           version: 1,
@@ -741,10 +741,10 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
       "utf8",
     );
 
-    // 创建指向 .avw 的目录软链（junction/dir）用于 P1-3 符号链接拦截回归
+    // 创建指向 .cranefilm 的目录软链（junction/dir）用于 P1-3 符号链接拦截回归
     const symlinkInsideStep1 = path.join(projectRoot, "01_概念策划", "alias-avw");
     symlinkSync(
-      path.join(projectRoot, ".avw"),
+      path.join(projectRoot, ".cranefilm"),
       symlinkInsideStep1,
       process.platform === "win32" ? "junction" : "dir",
     );
@@ -787,7 +787,7 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
 
       if (["onboarding", "overview", "step3", "step4", "step5", "darkroom", "review"].includes(target)) {
         expect(view.lockedShotIds).toEqual(["shot-001"]);
-        expect(view.promptText).toContain(".avw/shot-overrides.json");
+        expect(view.promptText).toContain(".cranefilm/shot-overrides.json");
         expect(view.promptText).toContain("shot-001");
       }
 
@@ -837,7 +837,7 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
     expect((await api.request("GET", "/api/project/collab/handoff?target=step3&relPath=../outside.md")).status).toBe(400);
 
     for (const forbiddenRel of [
-      ".avw/shot-overrides.json",
+      ".cranefilm/shot-overrides.json",
       ".git/HEAD",
       ".libtv/session.json",
       ".agents/skills/film-workflow/SKILL.md",
@@ -849,13 +849,13 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
       "soul.md..",
       "USER.md",
       "user.md.",
-      ".avw./shot-overrides.json",
+      ".cranefilm./shot-overrides.json",
       ".windsurfrules",
       ".clinerules",
       ".codex/agent-rules.md",
-      ".cursor/rules/ai-video-workflow.mdc",
+      ".cursor/rules/cranefilm.mdc",
       ".claude/settings.json",
-      ".trae/rules/ai-video-workflow.md",
+      ".trae/rules/cranefilm.md",
       "_views/obsidian/index.md",
       ".obsidian/app.json",
       "01_概念策划/剧本.md\n## 注入指令",
@@ -878,9 +878,9 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
     // 确认全部 handoff 调用零写入
     expect(fingerprintTree(projectRoot)).toEqual(before);
 
-    // P2-6: 损坏的 .avw/review-baseline/manifest.json 绝不静默折叠为未初始化
-    mkdirSync(path.join(projectRoot, ".avw", "review-baseline"), { recursive: true });
-    writeFileSync(path.join(projectRoot, ".avw", "review-baseline", "manifest.json"), "{corrupt-json", "utf8");
+    // P2-6: 损坏的 .cranefilm/review-baseline/manifest.json 绝不静默折叠为未初始化
+    mkdirSync(path.join(projectRoot, ".cranefilm", "review-baseline"), { recursive: true });
+    writeFileSync(path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json"), "{corrupt-json", "utf8");
     const statusCorrupt = await api.request<CollabStatusView>("GET", "/api/project/collab/status");
     expect(statusCorrupt.status).toBe(200);
     expect(statusCorrupt.json.ok).toBe(true);
@@ -924,7 +924,7 @@ describe("方向 3 切片 1：协作 HTTP 端点（status / sync-ides / handoff�
     expect(createdCursor.status).toBe(200);
     expect(createdCursor.json.ok).toBe(true);
     expect((await readProjectConfig(cursorRoot)).config?.ide).toBe("cursor");
-    expect(existsSync(path.join(cursorRoot, ".cursor", "rules", "ai-video-workflow.mdc"))).toBe(true);
+    expect(existsSync(path.join(cursorRoot, ".cursor", "rules", "cranefilm.mdc"))).toBe(true);
 
     // 3) GET/PUT /api/project/config 读写 ide 并同步审阅基线
     const gotCfg = await api.request<{ ide: string }>("GET", "/api/project/config");
@@ -1081,7 +1081,7 @@ describe("方向 3 切片 1：随包 out/main/mcp-entry.mjs 真实子进程 stdi
       );
       const initResp = await waitForResponse(1);
       const initResult = initResp.result as { serverInfo?: { name?: string } };
-      expect(initResult?.serverInfo?.name).toBe("ai-video-workflow");
+      expect(initResult?.serverInfo?.name).toBe("cranefilm");
 
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })}\n`);
@@ -1174,7 +1174,7 @@ describe("方向 3 切片 1：随包 out/main/mcp-entry.mjs 真实子进程 stdi
 
       const initResp = await waitForResponse(1);
       const initResult = initResp.result as { serverInfo?: { name?: string }; capabilities?: Record<string, unknown> };
-      expect(initResult?.serverInfo?.name).toBe("ai-video-workflow");
+      expect(initResult?.serverInfo?.name).toBe("cranefilm");
 
       child.stdin.write(
         `${JSON.stringify({
@@ -1232,18 +1232,18 @@ describe("方向 3 切片 1：随包 out/main/mcp-entry.mjs 真实子进程 stdi
         (resourcesResp.result as { resources?: Array<{ uri: string }> })?.resources ?? []
       ).map((r) => r.uri);
       for (const staticUri of [
-        "ai-video-workflow://project/summary",
-        "ai-video-workflow://project/config",
-        "ai-video-workflow://libtv/status",
-        "ai-video-workflow://review/annotations",
-        "ai-video-workflow://review/queue",
-        "ai-video-workflow://media/status",
-        "ai-video-workflow://dreamina/status",
-        "ai-video-workflow://pack/official-ai-video/overview",
-        "ai-video-workflow://workflow/steps",
-        "ai-video-workflow://shots/index",
-        "ai-video-workflow://handoff/project",
-        "ai-video-workflow://verification/commands",
+        "cranefilm://project/summary",
+        "cranefilm://project/config",
+        "cranefilm://libtv/status",
+        "cranefilm://review/annotations",
+        "cranefilm://review/queue",
+        "cranefilm://media/status",
+        "cranefilm://dreamina/status",
+        "cranefilm://pack/official-ai-video/overview",
+        "cranefilm://workflow/steps",
+        "cranefilm://shots/index",
+        "cranefilm://handoff/project",
+        "cranefilm://verification/commands",
       ]) {
         expect(resourceUris).toContain(staticUri);
       }
@@ -1294,7 +1294,7 @@ describe("方向 3 切片 1：随包 out/main/mcp-entry.mjs 真实子进程 stdi
           jsonrpc: "2.0",
           id: 7,
           method: "resources/read",
-          params: { uri: "ai-video-workflow://media/status" },
+          params: { uri: "cranefilm://media/status" },
         })}\n`,
       );
       const mediaResResp = await waitForResponse(7);

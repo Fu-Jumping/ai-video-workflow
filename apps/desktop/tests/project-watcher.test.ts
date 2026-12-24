@@ -12,7 +12,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { withProjectFileLock } from "ai-video-workflow/lib/project-file-lock";
+import { withProjectFileLock } from "cranefilm/lib/project-file-lock";
 
 import {
   SERVICE_CHILD_PROJECT_EVENT,
@@ -85,32 +85,32 @@ afterEach(async () => {
 describe("模块 2D：零依赖双屏实时文件监听（project-watcher）", () => {
   it("白/黑名单过滤准确：放行正式与审核路径，严格忽略 project.lock 心跳、锁文件与高频噪音", () => {
     // 放行白名单
-    expect(classifyProjectWatchedRelPath(".avw\\review-queue\\batch-1.json")).toEqual({
-      relPath: ".avw/review-queue/batch-1.json",
+    expect(classifyProjectWatchedRelPath(".cranefilm\\review-queue\\batch-1.json")).toEqual({
+      relPath: ".cranefilm/review-queue/batch-1.json",
       category: "review-queue",
     });
-    expect(classifyProjectWatchedRelPath(".avw/review-annotations.json")).toEqual({
-      relPath: ".avw/review-annotations.json",
+    expect(classifyProjectWatchedRelPath(".cranefilm/review-annotations.json")).toEqual({
+      relPath: ".cranefilm/review-annotations.json",
       category: "annotations",
     });
     expect(classifyProjectWatchedRelPath("文档\\智能体工作区\\待返修批注.md")).toEqual({
       relPath: "文档/智能体工作区/待返修批注.md",
       category: "annotations",
     });
-    expect(classifyProjectWatchedRelPath(".avw/review-baseline/manifest.json")).toEqual({
-      relPath: ".avw/review-baseline/manifest.json",
+    expect(classifyProjectWatchedRelPath(".cranefilm/review-baseline/manifest.json")).toEqual({
+      relPath: ".cranefilm/review-baseline/manifest.json",
       category: "baseline",
     });
-    expect(classifyProjectWatchedRelPath(".avw/proposals/pending/prop-1.json")).toEqual({
-      relPath: ".avw/proposals/pending/prop-1.json",
+    expect(classifyProjectWatchedRelPath(".cranefilm/proposals/pending/prop-1.json")).toEqual({
+      relPath: ".cranefilm/proposals/pending/prop-1.json",
       category: "review-queue",
     });
-    expect(classifyProjectWatchedRelPath(".avw/shot-overrides.json")).toEqual({
-      relPath: ".avw/shot-overrides.json",
+    expect(classifyProjectWatchedRelPath(".cranefilm/shot-overrides.json")).toEqual({
+      relPath: ".cranefilm/shot-overrides.json",
       category: "content",
     });
-    expect(classifyProjectWatchedRelPath(".avw/sequence.json")).toEqual({
-      relPath: ".avw/sequence.json",
+    expect(classifyProjectWatchedRelPath(".cranefilm/sequence.json")).toEqual({
+      relPath: ".cranefilm/sequence.json",
       category: "content",
     });
     expect(classifyProjectWatchedRelPath("01_概念策划\\剧本.md")).toEqual({
@@ -133,8 +133,8 @@ describe("模块 2D：零依赖双屏实时文件监听（project-watcher）", (
       relPath: "素材记录/shot-001.yaml",
       category: "media",
     });
-    expect(classifyProjectWatchedRelPath(".avw\\references.json")).toEqual({
-      relPath: ".avw/references.json",
+    expect(classifyProjectWatchedRelPath(".cranefilm\\references.json")).toEqual({
+      relPath: ".cranefilm/references.json",
       category: "media",
     });
     expect(classifyProjectWatchedRelPath("assets\\library\\references\\ref_001.png")).toEqual({
@@ -145,36 +145,36 @@ describe("模块 2D：零依赖双屏实时文件监听（project-watcher）", (
       relPath: "assets/library/docs/DOC-0001/metadata.json",
       category: "media",
     });
-    expect(classifyProjectWatchedRelPath(".avw/dreamina-bindings.json")).toEqual({
-      relPath: ".avw/dreamina-bindings.json",
+    expect(classifyProjectWatchedRelPath(".cranefilm/dreamina-bindings.json")).toEqual({
+      relPath: ".cranefilm/dreamina-bindings.json",
       category: "config",
     });
 
     // 严格黑名单（每 10 秒心跳、写锁、审阅锁、任务、日志、缓存、归档、临时文件、损坏备份、视图与外部目录）
     const ignoredCases = [
-      ".avw",
-      ".avw/project.lock",
-      ".avw/project.lock.takeover",
-      ".avw/.write.lock",
-      ".avw/.write.lock.recover",
-      ".avw/.review.lock",
-      ".avw/.review.lock.stale.1",
-      ".avw/session-events.jsonl",
-      ".avw/tasks.jsonl",
-      ".avw/tasks.md",
-      ".avw/snapshots/s1.json",
-      ".avw/cache/index.json",
-      ".avw/references.json.corrupt-1700000.bak",
-      ".avw/dreamina-bindings.json.corrupt-1700000.bak",
+      ".cranefilm",
+      ".cranefilm/project.lock",
+      ".cranefilm/project.lock.takeover",
+      ".cranefilm/.write.lock",
+      ".cranefilm/.write.lock.recover",
+      ".cranefilm/.review.lock",
+      ".cranefilm/.review.lock.stale.1",
+      ".cranefilm/session-events.jsonl",
+      ".cranefilm/tasks.jsonl",
+      ".cranefilm/tasks.md",
+      ".cranefilm/snapshots/s1.json",
+      ".cranefilm/cache/index.json",
+      ".cranefilm/references.json.corrupt-1700000.bak",
+      ".cranefilm/dreamina-bindings.json.corrupt-1700000.bak",
       "01_概念策划/剧本.md.bak",
       "assets/library/references/ref_001.png.BAK",
       "素材记录/shot-001.yaml.bak",
-      ".avw/.dreamina-bindings.json.123.tmp",
+      ".cranefilm/.dreamina-bindings.json.123.tmp",
       "assets/library",
       "assets/library/.hidden.tmp",
       "assets/library/references/.copy.tmp",
-      ".avw/review-queue/archive/2026-12/batch-old.json",
-      ".avw/review-queue/.batch-1.json.123.tmp",
+      ".cranefilm/review-queue/archive/2026-12/batch-old.json",
+      ".cranefilm/review-queue/.batch-1.json.123.tmp",
       ".tmp/scratch.md",
       "01_概念策划/.tmp/scratch.md",
       "01_概念策划/.剧本.md.123.tmp",
@@ -217,14 +217,14 @@ describe("模块 2D：零依赖双屏实时文件监听（project-watcher）", (
 
       expect(handle.active).toBe(true);
       // 触发黑名单心跳与写锁：不应触发任何事件
-      emitRaw!("change", ".avw\\project.lock");
-      emitRaw!("change", ".avw\\.write.lock");
-      emitRaw!("change", ".avw\\.review.lock");
+      emitRaw!("change", ".cranefilm\\project.lock");
+      emitRaw!("change", ".cranefilm\\.write.lock");
+      emitRaw!("change", ".cranefilm\\.review.lock");
       vi.advanceTimersByTime(400);
       expect(received).toHaveLength(0);
 
       // 短时间内触发超过 35 条不同路径与多个类别，验证防抖聚合与 30 条上限
-      emitRaw!("rename", ".avw\\review-queue\\batch-1.json");
+      emitRaw!("rename", ".cranefilm\\review-queue\\batch-1.json");
       emitRaw!("change", "project.config.yaml");
       for (let i = 0; i < 35; i += 1) {
         emitRaw!("change", `03_分镜与镜头\\场-001\\镜头-${String(i).padStart(3, "0")}.md`);
@@ -322,7 +322,7 @@ describe("模块 2D：零依赖双屏实时文件监听（project-watcher）", (
     expect(opened.ok).toBe(true);
 
     // 外部（未经过桌面写锁）向项目写入正式文件与审阅队列文件
-    const queueDir = path.join(fixture.projectRoot, ".avw", "review-queue");
+    const queueDir = path.join(fixture.projectRoot, ".cranefilm", "review-queue");
     mkdirSync(queueDir, { recursive: true });
     writeFileSync(
       path.join(queueDir, "batch-ext-1.json"),
@@ -348,7 +348,7 @@ describe("模块 2D：零依赖双屏实时文件监听（project-watcher）", (
     const sampleEvent: ProjectFilesChangedEvent = {
       projectRoot: path.resolve(workDir, "sample-proj"),
       categories: ["review-queue", "content"],
-      relPaths: [".avw/review-queue/batch-mode-b.json", "01_概念策划/剧本.md"],
+      relPaths: [".cranefilm/review-queue/batch-mode-b.json", "01_概念策划/剧本.md"],
       at: "2026-12-21T09:15:00.000Z",
     };
 
@@ -360,7 +360,7 @@ import { createServer } from "node:http";
 const send = (msg) => { try { process.send && process.send(msg); } catch {} };
 const server = createServer((_req, res) => {
   res.setHeader("content-type", "application/json; charset=utf-8");
-  res.end(JSON.stringify({ ok: true, service: "avw-desktop" }));
+  res.end(JSON.stringify({ ok: true, service: "cranefilm-desktop" }));
 });
 server.listen(0, "127.0.0.1", () => {
   const port = server.address().port;
@@ -516,7 +516,7 @@ import { createServer } from "node:http";
 const send = (msg) => { try { process.send && process.send(msg); } catch {} };
 const server = createServer((_req, res) => {
   res.setHeader("content-type", "application/json; charset=utf-8");
-  res.end(JSON.stringify({ ok: true, service: "avw-desktop" }));
+  res.end(JSON.stringify({ ok: true, service: "cranefilm-desktop" }));
 });
 server.listen(0, "127.0.0.1", () => {
   const port = server.address().port;

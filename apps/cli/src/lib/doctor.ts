@@ -229,19 +229,19 @@ export function explainIssue(
   const advice: string[] = [];
 
   if (issue.code === "missing-project-root") {
-    advice.push("Choose an existing creative project directory, or create one first with `ai-video-workflow init` from a clean parent directory.");
+    advice.push("Choose an existing creative project directory, or create one first with `cranefilm init` from a clean parent directory.");
   }
   if (issue.code === "project-root-not-directory") {
     advice.push("Pass the project directory path, not a file path.");
   }
   if (issue.code === "invalid-sync-target") {
-    advice.push("Run `sync` only on an existing ai-video-workflow creative project, not the tool repository or source tree.");
+    advice.push("Run `sync` only on an existing cranefilm creative project, not the tool repository or source tree.");
   }
   if (issue.code === "nested-project") {
-    advice.push("Move the nested project out to its own parent directory. Do not keep one ai-video-workflow project inside another.");
+    advice.push("Move the nested project out to its own parent directory. Do not keep one cranefilm project inside another.");
   }
   if (issue.code === "missing-config") {
-    advice.push("If this is a new project, create it in a clean parent directory with `ai-video-workflow init`. If files already exist here, inspect them before initializing.");
+    advice.push("If this is a new project, create it in a clean parent directory with `cranefilm init`. If files already exist here, inspect them before initializing.");
   }
   if (issue.code === "invalid-project-config" || issue.code === "invalid-project-config-yaml") {
     advice.push("Fix `project.config.yaml` so it uses the official pack, a supported IDE, supported default platforms, and `workflow.enhanced_flow.enabled: true` or `false`.");
@@ -373,16 +373,16 @@ export function explainIssue(
   }
   if (issue.code === "missing-ide-runtime") {
     const ide = ideForRuntimeIssue(issue);
-    advice.push(`Run \`ai-video-workflow sync --project <path> --ide ${ide}\` to restore the IDE runtime files.`);
+    advice.push(`Run \`cranefilm sync --project <path> --ide ${ide}\` to restore the IDE runtime files.`);
   }
   if (issue.code === "missing-shared-agent-entry" || issue.code === "missing-shared-agent-doc") {
-    advice.push("Run `ai-video-workflow sync --project <path> --ide <id>` to create the shared agent workspace files.");
+    advice.push("Run `cranefilm sync --project <path> --ide <id>` to create the shared agent workspace files.");
   }
   if (issue.code === "invalid-shared-agent-entry" || issue.code === "invalid-shared-agent-doc") {
-    advice.push("Merge the shared ai-video-workflow markers into the existing user-owned file; do not overwrite local instructions blindly.");
+    advice.push("Merge the shared cranefilm markers into the existing user-owned file; do not overwrite local instructions blindly.");
   }
   if (issue.code === "shared-agent-entry-needs-merge") {
-    advice.push("Keep the existing `AGENTS.md`; merge this ai-video-workflow block into it:");
+    advice.push("Keep the existing `AGENTS.md`; merge this cranefilm block into it:");
     advice.push("");
     advice.push("```md");
     for (const line of sharedAgentEntryMergeBlock().split("\n")) {
@@ -392,7 +392,7 @@ export function explainIssue(
     advice.push("Do not copy Cherry Studio private memory, tokens, local paths, or platform caches into project truth.");
   }
   if (issue.code === "agent-runtime-conflict") {
-    advice.push(`Regenerate the platform runtime mirror with \`ai-video-workflow sync --project <path> --ide <id>\`, then keep platform-specific rules aligned with \`AGENTS.md\` and \`${sharedAgentDocsDir}/\`.`);
+    advice.push(`Regenerate the platform runtime mirror with \`cranefilm sync --project <path> --ide <id>\`, then keep platform-specific rules aligned with \`AGENTS.md\` and \`${sharedAgentDocsDir}/\`.`);
   }
   if (issue.code === "missing-step3-step4-link") {
     advice.push("Add a relative link from the storyboard card to the matching Step 4 image prompt.");
@@ -428,13 +428,13 @@ export function explainIssue(
     advice.push("先完成 Step 1 决策访谈并补齐 `01_概念策划/00_决策记录.md`（确认全部 P0 决策项）。");
   }
   if (issue.code === "broken-obsidian-markdown-link" || issue.code === "broken-obsidian-markdown-anchor") {
-    advice.push("运行 `ai-video-workflow export-obsidian --project <path> --in-project-view --force` 重建 Obsidian 投影并修复内部链接与锚点。");
+    advice.push("运行 `cranefilm export-obsidian --project <path> --in-project-view --force` 重建 Obsidian 投影并修复内部链接与锚点。");
   }
   if (issue.code === "obsidian-vault-not-directory") {
     advice.push("将 Obsidian 输出路径指向一个目录而非文件，然后重新运行 `export-obsidian`。");
   }
   if (issue.code === "invalid-deviations-yaml" || issue.code === "invalid-deviation-entry") {
-    advice.push("检查并修复 `deviations.yaml` 的 YAML 语法与字段格式，或改用 `ai-video-workflow deviation add` 规范登记偏离。");
+    advice.push("检查并修复 `deviations.yaml` 的 YAML 语法与字段格式，或改用 `cranefilm deviation add` 规范登记偏离。");
   }
   if (
     issue.code === "invalid-media-record" ||
@@ -450,7 +450,7 @@ export function explainIssue(
     issue.code === "media-identity-conflict" ||
     issue.code === "media-pack-conflict"
   ) {
-    advice.push("检查 `素材记录/` 与对应媒体目录（`02_世界设定/<类别>/<实体>/`、`04_关键帧生成/<场>/<组>/<镜>/`、`05_视频生成/<场>/<组>/<镜>/`）的一致性：使用 `ai-video-workflow media ingest` / `media import-batch` 重新规范入库，移除重复或损坏记录后重跑 `verify`。");
+    advice.push("检查 `素材记录/` 与对应媒体目录（`02_世界设定/<类别>/<实体>/`、`04_关键帧生成/<场>/<组>/<镜>/`、`05_视频生成/<场>/<组>/<镜>/`）的一致性：使用 `cranefilm media ingest` / `media import-batch` 重新规范入库，移除重复或损坏记录后重跑 `verify`。");
   }
   if (issue.code === "unsupported-content-format") {
     advice.push("检查 `project.config.yaml` 的 `formatVersion`、`minAppVersion` 与 `content.format_version`；若为新版项目请先升级工具后再打开。");
@@ -462,7 +462,7 @@ export function explainIssue(
     issue.code === "content-identity-invalid" ||
     issue.code === "content-segment-prefix-mismatch"
   ) {
-    advice.push(`按内容树结构（\`${CONTENT_ROOT_DIRECTORY}/场-XXX/镜头组-XXX/镜头-NNN/\` 及 \`分镜-NN.md\`、\`镜头N：\` 前缀）补齐或修正命名后，运行 \`ai-video-workflow content assemble --project <path>\`。`);
+    advice.push(`按内容树结构（\`${CONTENT_ROOT_DIRECTORY}/场-XXX/镜头组-XXX/镜头-NNN/\` 及 \`分镜-NN.md\`、\`镜头N：\` 前缀）补齐或修正命名后，运行 \`cranefilm content assemble --project <path>\`。`);
   }
   if (
     issue.code === "content-index-missing" ||
@@ -471,16 +471,16 @@ export function explainIssue(
     issue.code === "content-execution-stale" ||
     issue.code === "content-summary-execution-mismatch"
   ) {
-    advice.push(`运行 \`ai-video-workflow content assemble --project <path>\` 刷新 \`${SETTING_OVERVIEW_REL_PATH}\`、内容树总表、\`${STEP4_PROMPT_SHEET_REL_PATH}\` 与 \`${STEP5_PROMPT_SHEET_REL_PATH}\`（不要直接手改派生总单文件）。`);
+    advice.push(`运行 \`cranefilm content assemble --project <path>\` 刷新 \`${SETTING_OVERVIEW_REL_PATH}\`、内容树总表、\`${STEP4_PROMPT_SHEET_REL_PATH}\` 与 \`${STEP5_PROMPT_SHEET_REL_PATH}\`（不要直接手改派生总单文件）。`);
   }
   if (issue.code === "content-block-marker-invalid" || issue.code === "content-summary-manual-drift") {
-    advice.push(`自动区块标记损坏或被手改：请将改动写入 \`${CONTENT_ROOT_DIRECTORY}/\` 对应的分镜源文件，再运行 \`ai-video-workflow content assemble --project <path> --force\` 恢复自动区块（覆盖前会备份到 \`.tmp/\`）。`);
+    advice.push(`自动区块标记损坏或被手改：请将改动写入 \`${CONTENT_ROOT_DIRECTORY}/\` 对应的分镜源文件，再运行 \`cranefilm content assemble --project <path> --force\` 恢复自动区块（覆盖前会备份到 \`.tmp/\`）。`);
   }
   if (issue.code === "content-legacy-and-tree-coexist") {
     advice.push(`内容树模式下请勿保留旧版 \`03_分镜脚本\`/\`04_图片提示词\`/\`05_视频提示词\`/\`内容\` 镜头正文：将其迁入 \`已迁移/\` 只读快照目录并保留 \`${CONTENT_ROOT_DIRECTORY}/\` 为唯一事实源。`);
   }
   if (issue.code === "content-write-failed") {
-    advice.push("检查目标文件是否被外部程序占用或权限受限，关闭占用后重试 `ai-video-workflow content assemble --project <path>`。");
+    advice.push("检查目标文件是否被外部程序占用或权限受限，关闭占用后重试 `cranefilm content assemble --project <path>`。");
   }
   if (
     issue.code === "missing-setting-id" ||
@@ -499,43 +499,43 @@ export function explainIssue(
     advice.push("检查粗剪计划与已选用视频/音频素材文件是否齐全，确认每个镜头均已收编并通过审核后再重新导出粗剪或剪映草稿。");
   }
   if (issue.code === "missing-obsidian-dashboard" || issue.code === "missing-obsidian-base") {
-    advice.push("Rerun `ai-video-workflow export-obsidian --project <path> --in-project-view --force`, or export again to the external vault with `--out <vault>`.");
+    advice.push("Rerun `cranefilm export-obsidian --project <path> --in-project-view --force`, or export again to the external vault with `--out <vault>`.");
   }
   if (issue.code === "invalid-obsidian-dashboard" || issue.code === "missing-obsidian-base-view") {
-    advice.push("Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` so the review dashboards and Bases views match the current exporter.");
+    advice.push("Regenerate the Obsidian projection with `cranefilm export-obsidian --project <path> --in-project-view` so the review dashboards and Bases views match the current exporter.");
   }
   if (issue.code === "invalid-obsidian-canvas-json") {
-    advice.push("Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view`; do not hand-edit generated Canvas JSON.");
+    advice.push("Regenerate the Obsidian projection with `cranefilm export-obsidian --project <path> --in-project-view`; do not hand-edit generated Canvas JSON.");
   }
   if (issue.code === "invalid-obsidian-shot-review") {
-    advice.push("Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` so each `02_按镜头联查/单镜头/` page and `02_按镜头联查/逐镜头审阅画布/` canvas matches the current single-shot review format.");
+    advice.push("Regenerate the Obsidian projection with `cranefilm export-obsidian --project <path> --in-project-view` so each `02_按镜头联查/单镜头/` page and `02_按镜头联查/逐镜头审阅画布/` canvas matches the current single-shot review format.");
   }
   if (issue.code === "invalid-obsidian-agent-handoff") {
-    advice.push("Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` so `03_审阅工具/01_智能体交接.md` and each `02_按镜头联查/单镜头/` page expose copy-ready agent context. Edit source Step files, not generated projection files.");
+    advice.push("Regenerate the Obsidian projection with `cranefilm export-obsidian --project <path> --in-project-view` so `03_审阅工具/01_智能体交接.md` and each `02_按镜头联查/单镜头/` page expose copy-ready agent context. Edit source Step files, not generated projection files.");
   }
   if (issue.code === "invalid-obsidian-ui-config") {
-    advice.push("Delete or regenerate `.obsidian/ai-video-workflow-suggested/`; these files are optional UI suggestions, not project truth.");
+    advice.push("Delete or regenerate `.obsidian/cranefilm-suggested/`; these files are optional UI suggestions, not project truth.");
   }
   if (issue.code === "invalid-obsidian-base-yaml") {
-    advice.push("Regenerate the Obsidian projection with `ai-video-workflow export-obsidian --project <path> --in-project-view`; do not hand-edit generated `.base` YAML.");
+    advice.push("Regenerate the Obsidian projection with `cranefilm export-obsidian --project <path> --in-project-view`; do not hand-edit generated `.base` YAML.");
   }
   if (issue.code === "missing-obsidian-source-path" || issue.code === "broken-obsidian-source-path") {
-    advice.push("Regenerate the projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` so each generated note records a valid relative `源文件路径`.");
+    advice.push("Regenerate the projection with `cranefilm export-obsidian --project <path> --in-project-view` so each generated note records a valid relative `源文件路径`.");
   }
   if (issue.code === "obsidian-absolute-link") {
-    advice.push("Replace the Obsidian projection link with a vault-relative path or regenerate the projection with `ai-video-workflow export-obsidian --project <path> --in-project-view`.");
+    advice.push("Replace the Obsidian projection link with a vault-relative path or regenerate the projection with `cranefilm export-obsidian --project <path> --in-project-view`.");
   }
   if (issue.code === "missing-obsidian-manifest" || issue.code === "invalid-obsidian-manifest" || issue.code === "missing-obsidian-manifest-file") {
-    advice.push("Rerun `ai-video-workflow export-obsidian --project <path> --in-project-view` to refresh the projection manifest, or use `--out <vault>` for an external vault.");
+    advice.push("Rerun `cranefilm export-obsidian --project <path> --in-project-view` to refresh the projection manifest, or use `--out <vault>` for an external vault.");
   }
   if (issue.code === "obsidian-manifest-hash-mismatch") {
-    advice.push("Review the modified generated file, move user notes into `04_个人笔记/`, then rerun `ai-video-workflow export-obsidian --project <path> --in-project-view` or use `--force` for a clean rebuild.");
+    advice.push("Review the modified generated file, move user notes into `04_个人笔记/`, then rerun `cranefilm export-obsidian --project <path> --in-project-view` or use `--force` for a clean rebuild.");
   }
   if (issue.code === "obsidian-manifest-source-mismatch") {
-    advice.push("Regenerate the projection with `ai-video-workflow export-obsidian --project <path> --in-project-view` and confirm each manifest `sourcePath` points to a project-relative Step file.");
+    advice.push("Regenerate the projection with `cranefilm export-obsidian --project <path> --in-project-view` and confirm each manifest `sourcePath` points to a project-relative Step file.");
   }
   if (issue.code === "obsidian-view-stale") {
-    advice.push("Rerun `ai-video-workflow export-obsidian --project <path> --in-project-view` or export again to the external vault path.");
+    advice.push("Rerun `cranefilm export-obsidian --project <path> --in-project-view` or export again to the external vault path.");
   }
   if (issue.code === "unsafe-obsidian-force-target") {
     advice.push("Do not use `--force` on an Obsidian output directory that contains `.git`. Use incremental export, or remove the nested repository manually only if that repository is intentional and backed up.");
@@ -916,7 +916,7 @@ export async function checkProjectFreshness(
             downstreamPath: manifestRel,
             upstreamPath: staleUpstream,
             reason: staleReason,
-            suggestion: `ai-video-workflow export-obsidian --project "${projectRoot}" --in-project-view`,
+            suggestion: `cranefilm export-obsidian --project "${projectRoot}" --in-project-view`,
             upstreamMtimeMs: newestAllUpstream.mtimeMs,
             downstreamMtimeMs: manifestStat.mtimeMs
           });
@@ -949,7 +949,7 @@ export async function checkProjectFreshness(
             downstreamPath: shotRelPath,
             upstreamPath: newerReferenced.relPath,
             reason: `直接引用的上游文档较新 ${diffSec} 秒`,
-            suggestion: `先复核并按需更新 ${shotRelPath}（及对应分镜正文）以同步 ${newerReferenced.relPath} 的变更；确认更新后再运行 ai-video-workflow content assemble --project "${projectRoot}" 刷新发片提示词总单（仅执行 content assemble 在自动区块无变化时不会刷新本镜头文件时间）`,
+            suggestion: `先复核并按需更新 ${shotRelPath}（及对应分镜正文）以同步 ${newerReferenced.relPath} 的变更；确认更新后再运行 cranefilm content assemble --project "${projectRoot}" 刷新发片提示词总单（仅执行 content assemble 在自动区块无变化时不会刷新本镜头文件时间）`,
             upstreamMtimeMs: newerReferenced.mtimeMs,
             downstreamMtimeMs: shotStat.mtimeMs
           });

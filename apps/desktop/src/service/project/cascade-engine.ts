@@ -1,16 +1,16 @@
 // 四级联动评估、视频分段等比分配与 Step 4 ↔ Step 5 参考图双向同步引擎。
 // - 0 级静默改动零写入零暂停；1–2 级局部标记受影响镜头并自动暂停待发单任务；3 级全局大改标出全片波及面；
 // - allocateProportionalDurations 严格保证每段 >= 1s 且总和精确等于目标模型时长，退化场景显式校验报错；
-// - syncShotReferenceOrder 受 withProjectWriteLock + atomicWriteFile 保护，双向同步 .avw/shot-overrides.json，绝不覆盖手工锁定提示词。
+// - syncShotReferenceOrder 受 withProjectWriteLock + atomicWriteFile 保护，双向同步 .cranefilm/shot-overrides.json，绝不覆盖手工锁定提示词。
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 
-import { buildContentTree } from "ai-video-workflow/lib/content-tree";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { resolveSafeProjectRelativePath } from "ai-video-workflow/lib/media-records";
-import { listStep2SettingDocuments } from "ai-video-workflow/lib/setting-models";
+import { buildContentTree } from "cranefilm/lib/content-tree";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { resolveSafeProjectRelativePath } from "cranefilm/lib/media-records";
+import { listStep2SettingDocuments } from "cranefilm/lib/setting-models";
 
 import { resolveAvwSafePath } from "../persist/avw-paths.js";
 import { isSafeProjectFilePresent } from "../references/library.js";
@@ -869,7 +869,7 @@ export interface SyncReferenceOrderResult {
 }
 
 /**
- * 将参考图顺序双向同步更新到 .avw/shot-overrides.json（Step 4 ↔ Step 5）：
+ * 将参考图顺序双向同步更新到 .cranefilm/shot-overrides.json（Step 4 ↔ Step 5）：
  * - 受 withProjectWriteLock + atomicWriteFile 保护；
  * - 绝不修改任何手工锁定（mode=manual-locked）的提示词文件；
  * - 仅写入平等视觉参考序列，不写入首尾帧互斥角色（非 frames2video 模式保持平等视觉参考排序）。

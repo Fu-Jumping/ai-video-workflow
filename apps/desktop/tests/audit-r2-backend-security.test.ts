@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createProject } from "ai-video-workflow/lib/init";
+import { createProject } from "cranefilm/lib/init";
 import { ALLOWED_MEDIA_MIME_TYPES } from "../electron/media-protocol.js";
 import { createNdjsonLineFeed } from "../electron/ndjson-line-feed.js";
 import { createRuntimeLog } from "../electron/runtime-log.js";
@@ -157,7 +157,7 @@ describe("Track B Round-2 后端安全与稳健性回归", () => {
     await mkdir(attachDir, { recursive: true });
     // Exact directory itself (relToCache === "") must be rejected
     const promoteDir = await promoteAttachmentToLibrary(projectRoot, {
-      attachmentRelativePath: ".avw/cache/attachments",
+      attachmentRelativePath: ".cranefilm/cache/attachments",
     });
     expect(promoteDir.ok).toBe(false);
     if (!promoteDir.ok) expect(promoteDir.code).toBe("path-unsafe");
@@ -165,7 +165,7 @@ describe("Track B Round-2 后端安全与稳健性回归", () => {
     const attachLink = path.join(attachDir, "link.png");
     if (await tryCreateSymlink(outsidePng, attachLink, "file")) {
       const promoted = await promoteAttachmentToLibrary(projectRoot, {
-        attachmentRelativePath: ".avw/cache/attachments/link.png",
+        attachmentRelativePath: ".cranefilm/cache/attachments/link.png",
       });
       expect(promoted.ok).toBe(false);
       if (!promoted.ok) expect(promoted.code).toBe("path-unsafe");
@@ -301,7 +301,7 @@ describe("Track B Round-2 后端安全与稳健性回归", () => {
     const [p1, p2] = await Promise.all([storeA.save(draft), storeB.save(draft)]);
     expect(p1.id).not.toBe(p2.id);
 
-    const avwDir = path.join(projectRoot, ".avw");
+    const avwDir = path.join(projectRoot, ".cranefilm");
     await mkdir(avwDir, { recursive: true });
     await writeFile(
       path.join(avwDir, "project.lock"),

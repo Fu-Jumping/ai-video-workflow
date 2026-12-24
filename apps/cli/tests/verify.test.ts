@@ -70,9 +70,9 @@ async function createSyncedProject(root: string, ide: Ide, videoPlatform: Platfo
 
 const requiredRuntimeFileByIde: Record<Ide, string> = {
   codex: ".codex/agent-rules.md",
-  cursor: ".cursor/rules/ai-video-workflow.mdc",
-  "claude-code": ".claude/commands/ai-video-workflow.md",
-  trae: ".trae/rules/ai-video-workflow.md"
+  cursor: ".cursor/rules/cranefilm.mdc",
+  "claude-code": ".claude/commands/cranefilm.md",
+  trae: ".trae/rules/cranefilm.md"
 };
 
 const shotGroupDir = "镜头组-001";
@@ -408,7 +408,7 @@ afterEach(async () => {
 
 describe("verifyProject", () => {
   test("reports a missing project root as a direct issue", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-missing-project-root-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-missing-project-root-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "missing");
 
@@ -428,7 +428,7 @@ describe("verifyProject", () => {
   });
 
   test("reports a file project root as a direct issue", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-file-project-root-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-file-project-root-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "project.md");
     await fs.writeFile(projectRoot, "# Not a directory\n", "utf8");
@@ -449,7 +449,7 @@ describe("verifyProject", () => {
   });
 
   test("reports invalid project config YAML without throwing", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-invalid-yaml-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-invalid-yaml-"));
     tempRoots.push(root);
     await fs.writeFile(path.join(root, "project.config.yaml"), "pack: [unterminated\n", "utf8");
 
@@ -471,7 +471,7 @@ describe("verifyProject", () => {
   });
 
   test("reports invalid project config enum and type values", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-invalid-config-values-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-invalid-config-values-"));
     tempRoots.push(root);
     await fs.writeFile(
       path.join(root, "project.config.yaml"),
@@ -504,8 +504,8 @@ describe("verifyProject", () => {
     );
   });
 
-  test("reports nested ai-video-workflow projects", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-nested-project-"));
+  test("reports nested cranefilm projects", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-nested-project-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await fs.ensureDir(path.join(projectRoot, "01_概念策划", "child"));
@@ -529,7 +529,7 @@ describe("verifyProject", () => {
   });
 
   test("does not require Step 0 for legacy configs without research_step", async () => {
-    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-legacy-no-step0-"));
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-legacy-no-step0-"));
     tempRoots.push(projectRoot);
     await fs.writeFile(
       path.join(projectRoot, "project.config.yaml"),
@@ -570,7 +570,7 @@ describe("verifyProject", () => {
   });
 
   test("reports missing Step 0 template files when research mode is enabled", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-missing-step0-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-missing-step0-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await fs.remove(path.join(projectRoot, "00_前期研究", "04_创作简报.md"));
@@ -593,7 +593,7 @@ describe("verifyProject", () => {
   });
 
   test("reports invalid research source ID directories", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-invalid-source-id-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-invalid-source-id-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await fs.ensureDir(path.join(projectRoot, "00_前期研究", "_资料库", "source-one"));
@@ -616,7 +616,7 @@ describe("verifyProject", () => {
   });
 
   test("reports possible auth material in research text files", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-sensitive-research-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-sensitive-research-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     const sourceRoot = path.join(projectRoot, "00_前期研究", "_资料库", "SRC-0001");
@@ -641,7 +641,7 @@ describe("verifyProject", () => {
   });
 
   test("requires main character tri-view and special scene reference assets", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-reference-assets-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-reference-assets-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     const charPath = path.join(projectRoot, "02_世界设定", "角色", "阿岚", "00_阿岚.md");
@@ -665,7 +665,7 @@ describe("verifyProject", () => {
   });
 
   test("does not treat yes-no placeholders as selected reference asset requirements", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-reference-placeholders-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-reference-placeholders-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await fs.outputFile(
@@ -695,7 +695,7 @@ describe("verifyProject", () => {
   });
 
   test("flags downstream reference assets that Step 2 does not declare after a rename", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-undeclared-asset-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-undeclared-asset-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await fs.outputFile(
@@ -750,7 +750,7 @@ describe("verifyProject", () => {
   });
 
 test("accepts a custom pack name in project.config.yaml", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-custom-pack-config-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-custom-pack-config-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "custom-pack-proj");
     await fs.ensureDir(projectRoot);
@@ -787,7 +787,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("requires Step 4 prompts to carry storyboard reference assets", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-reference-trace-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-reference-trace-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await fs.outputFile(path.join(projectRoot, "02_世界设定", "角色", "阿岚", "00_阿岚.md"), "# 阿岚\n\n- 主角色：是\n- 三视图引用：@阿岚三视图\n", "utf8");
@@ -813,7 +813,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("requires Step 5 prompts to carry Step 4 character and scene reference assets", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-reference-video-trace-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-reference-video-trace-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await fs.outputFile(path.join(projectRoot, "02_世界设定", "角色", "阿岚", "00_阿岚.md"), "# 阿岚\n\n- 主角色：是\n- 三视图引用：@阿岚三视图\n", "utf8");
@@ -840,7 +840,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("accepts Step 5 prompts that carry Step 4 character and scene reference assets", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-reference-video-pass-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-reference-video-pass-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await fs.outputFile(path.join(projectRoot, "02_世界设定", "角色", "阿岚", "00_阿岚.md"), "# 阿岚\n\n- 主角色：是\n- 三视图引用：@阿岚三视图\n", "utf8");
@@ -862,7 +862,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("requires Step 5 prompts to declare platform execution settings", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-video-platform-settings-missing-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-video-platform-settings-missing-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await seedShotContract(projectRoot, { missingPlatformMarker: true });
@@ -886,7 +886,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("accepts Step 5 prompts with platform execution settings", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-video-platform-settings-pass-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-video-platform-settings-pass-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await seedShotContract(projectRoot);
@@ -901,7 +901,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("accepts four storyboard segments with multiple keyframes including a mid-shot moment", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-four-segment-shot-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-four-segment-shot-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await seedSegmentContract(projectRoot, 4, [2, 4]);
@@ -912,7 +912,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("accepts six storyboard segments, the product limit", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-six-segment-shot-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-six-segment-shot-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await seedSegmentContract(projectRoot, 6, [2, 6]);
@@ -923,7 +923,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("rejects a seventh storyboard segment", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-seven-segment-shot-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-seven-segment-shot-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await seedSegmentContract(projectRoot, 7, [3]);
@@ -937,7 +937,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("rejects more keyframes than the shot has storyboard segments", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-keyframes-over-segments-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-keyframes-over-segments-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await seedSegmentContract(projectRoot, 2, [1, 1, 2]);
@@ -951,7 +951,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("accepts one keyframe per storyboard segment up to the shot segment count", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-keyframes-equal-segments-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-keyframes-equal-segments-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await seedSegmentContract(projectRoot, 2, [1, 2]);
@@ -962,7 +962,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("rejects a keyframe that points at a storyboard segment the shot does not have", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-keyframe-unmapped-segment-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-keyframe-unmapped-segment-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await seedSegmentContract(projectRoot, 2, [1, 3]);
@@ -979,7 +979,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     ["music", "无字幕"],
     ["subtitles", "无配乐"]
   ])("rejects Step 5 prompts missing the default no-%s constraint", async (_label, replacement) => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-no-audio-constraint-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-no-audio-constraint-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await seedShotContract(projectRoot);
@@ -1004,7 +1004,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("preserves environment sound and dialogue without requiring music", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-dialogue-sound-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-dialogue-sound-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await seedShotContract(projectRoot);
@@ -1018,7 +1018,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("accepts Seedance 2.0 full-reference execution settings", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-seedance-contract-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-seedance-contract-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex", "seedance");
     await seedShotContract(projectRoot, { platform: "seedance" });
@@ -1029,7 +1029,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test.each<Ide>(["codex", "cursor", "claude-code", "trae"])("passes IDE runtime verification for synced %s projects", async (ide) => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-verify-runtime-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-verify-runtime-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, ide);
 
@@ -1043,7 +1043,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test.each<Ide>(["codex", "cursor", "claude-code", "trae"])("reports missing IDE runtime files for %s", async (ide) => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-missing-runtime-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-missing-runtime-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, ide);
     const missingPath = requiredRuntimeFileByIde[ide];
@@ -1067,7 +1067,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("reports a missing shared agent entry", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-missing-shared-entry-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-missing-shared-entry-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     await fs.remove(path.join(projectRoot, "AGENTS.md"));
@@ -1090,7 +1090,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("reports custom AGENTS as a merge task when Cherry host surfaces exist", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-agents-merge-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-agents-merge-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
 
@@ -1116,8 +1116,8 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     );
   });
 
-  test("accepts custom AGENTS after the ai-video-workflow merge block is added", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-agents-merged-"));
+  test("accepts custom AGENTS after the cranefilm merge block is added", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-agents-merged-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
 
@@ -1128,9 +1128,9 @@ test("accepts a custom pack name in project.config.yaml", async () => {
         "",
         "Read `SOUL.md` and `USER.md` for Cherry Studio host context.",
         "",
-        "## ai-video-workflow",
+        "## cranefilm",
         "",
-        "标记：ai-video-workflow 共享智能体入口。",
+        "标记：cranefilm 共享智能体入口。",
         "",
         "- 修改文件前读取 `文档/智能体工作区/入口说明.md`。",
         "- 将 `project-step-files` 作为事实源。"
@@ -1148,7 +1148,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("reports a missing shared agent doc", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-missing-shared-doc-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-missing-shared-doc-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "cursor");
     await fs.remove(path.join(projectRoot, "文档", "智能体工作区", "入口说明.md"));
@@ -1171,7 +1171,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("reports a missing entrypoint reconciliation shared agent doc", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-missing-entrypoint-doc-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-missing-entrypoint-doc-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "cursor");
     const docPath = "文档/智能体工作区/边界与交接.md";
@@ -1195,7 +1195,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("reports an invalid entrypoint reconciliation shared agent doc", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-invalid-entrypoint-doc-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-invalid-entrypoint-doc-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "cursor");
     const docPath = "文档/智能体工作区/边界与交接.md";
@@ -1219,11 +1219,11 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("reports runtime entries that do not point to the shared workspace", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-runtime-conflict-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-runtime-conflict-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "trae");
     await fs.writeFile(
-      path.join(projectRoot, ".trae", "rules", "ai-video-workflow.md"),
+      path.join(projectRoot, ".trae", "rules", "cranefilm.md"),
       "# Trae Runtime\n\nThe .trae runtime mirror is the source of truth for this project.\n",
       "utf8"
     );
@@ -1239,14 +1239,14 @@ test("accepts a custom pack name in project.config.yaml", async () => {
       expect.arrayContaining([
         expect.objectContaining({
           code: "agent-runtime-conflict",
-          path: ".trae/rules/ai-video-workflow.md"
+          path: ".trae/rules/cranefilm.md"
         })
       ])
     );
   });
 
   test("finds missing Step 6 files, invalid Step 4 contracts, and absolute path links", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-verify-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-verify-"));
     tempRoots.push(root);
 
     const projectRoot = path.join(root, "bad-project");
@@ -1307,7 +1307,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("finds absolute links outside Step 4 markdown files", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-links-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-links-"));
     tempRoots.push(root);
 
     const projectRoot = path.join(root, "bad-links");
@@ -1356,7 +1356,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("正文裸 https 外链不再误判绝对路径，盘符路径仍被拦（K1）", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-k1-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-k1-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
 
@@ -1381,7 +1381,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("finds broken relative Markdown link targets in Step 6 files", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-relative-link-checks-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-relative-link-checks-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
 
@@ -1409,7 +1409,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("accepts valid relative Markdown links and backtick paths", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-relative-link-ok-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-relative-link-ok-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
 
@@ -1443,7 +1443,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("ignores Cherry Studio host surfaces during project Markdown link checks", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-cherry-host-surfaces-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-cherry-host-surfaces-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
 
@@ -1469,7 +1469,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("ignores generated Obsidian view layers during project Markdown link checks", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-views-link-checks-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-views-link-checks-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     const outRoot = path.join(projectRoot, "_views", "obsidian");
@@ -1495,7 +1495,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("ignores root Obsidian UI state during project Markdown link checks", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-root-obsidian-link-checks-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-root-obsidian-link-checks-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
 
@@ -1519,7 +1519,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("requires storyboard files to link to existing Step 4 prompt files", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-trace-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-trace-"));
     tempRoots.push(root);
 
     const projectRoot = path.join(root, "bad-trace");
@@ -1580,7 +1580,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("reports missing Step 4 platform execution settings for midjourney image platform", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mj-missing-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mj-missing-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "mj-missing");
     await writeMidjourneyConfig(projectRoot);
@@ -1597,7 +1597,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("reports V8 unsupported parameters in midjourney Step 4 prompt", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mj-badparam-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mj-badparam-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "mj-badparam");
     await writeMidjourneyConfig(projectRoot);
@@ -1611,7 +1611,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("reports over-length midjourney Step 4 prompt", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mj-long-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mj-long-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "mj-long");
     await writeMidjourneyConfig(projectRoot);
@@ -1626,7 +1626,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("does not require platform execution settings for non-midjourney image platform", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-openai-step4-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-openai-step4-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "openai-step4");
     await fs.ensureDir(projectRoot);
@@ -1656,7 +1656,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("reports missing gpt-image-2 platform execution settings", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-gpt-image2-missing-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-gpt-image2-missing-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "gpt-image2-missing");
     await writeGptImage2Config(projectRoot);
@@ -1670,7 +1670,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("accepts a valid gpt-image-2 Step 4 platform block", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-gpt-image2-valid-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-gpt-image2-valid-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "gpt-image2-valid");
     await writeGptImage2Config(projectRoot);
@@ -1686,7 +1686,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("rejects English copyable prompts for gpt-image-2", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-gpt-image2-english-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-gpt-image2-english-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "gpt-image2-english");
     await writeGptImage2Config(projectRoot);
@@ -1704,7 +1704,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("rejects Midjourney parameters in gpt-image-2 Step 4", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-gpt-image2-mjparam-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-gpt-image2-mjparam-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "gpt-image2-mjparam");
     await writeGptImage2Config(projectRoot);
@@ -1718,7 +1718,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("rejects invalid midjourney style parameters", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mj-style-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mj-style-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "mj-style");
     await writeMidjourneyConfig(projectRoot);
@@ -1732,7 +1732,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("rejects midjourney stylize values above the allowed range", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mj-stylize-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mj-stylize-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "mj-stylize");
     await writeMidjourneyConfig(projectRoot);
@@ -1746,7 +1746,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("rejects short midjourney Chinese full prompts", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mj-chinese-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mj-chinese-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "mj-chinese");
     await writeMidjourneyConfig(projectRoot);
@@ -1760,7 +1760,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("rejects Chinese copyable midjourney prompts", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mj-copy-lang-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mj-copy-lang-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "mj-copy-lang");
     await writeMidjourneyConfig(projectRoot);
@@ -1775,7 +1775,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("rejects image platform parameters inside Step 5", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-step5-image-param-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-step5-image-param-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex", "seedance");
     await seedShotContract(projectRoot, { platform: "seedance" });
@@ -1791,7 +1791,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("rejects image platform parameters in the shot-group Step 5 template file", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-step5-group-param-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-step5-group-param-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex", "seedance");
     await seedShotContract(projectRoot, { platform: "seedance" });
@@ -1809,7 +1809,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("rejects Step 7 files that only contain a title", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-step7-content-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-step7-content-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex", "seedance");
     const step7Dir = path.join(projectRoot, "07_发布物料");
@@ -1827,7 +1827,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("ignores multiline fenced relative links and Windows paths in 待返修批注.md while still rejecting un-fenced broken links", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-annotation-fence-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-annotation-fence-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
     const annotationAbs = path.join(projectRoot, REVISION_ANNOTATION_REL_PATH);
@@ -1873,7 +1873,7 @@ test("accepts a custom pack name in project.config.yaml", async () => {
   });
 
   test("I-10 回归：verify 返回的 issues[].path 与 warnings[].path 统一使用 POSIX 正斜杠分隔符", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-posix-paths-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-posix-paths-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root, "codex");
 

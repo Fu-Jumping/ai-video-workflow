@@ -1,5 +1,5 @@
 // 通用画面生成平台抽象契约与错误类型（解耦本地模拟平台与真实 LibTV 等外部生成平台）。
-import type { MediaCategory } from "ai-video-workflow/lib/media-records";
+import type { MediaCategory } from "cranefilm/lib/media-records";
 
 export type GenerationScenario =
   | "success"

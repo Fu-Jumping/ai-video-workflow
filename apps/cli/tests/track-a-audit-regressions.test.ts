@@ -98,11 +98,11 @@ function makeCandidate(fileName: string, version: number, overrides: Partial<Med
 }
 
 describe("Track A audit regressions", () => {
-  test("media-backup: case-insensitive exclusions and nested .avw/cache", () => {
+  test("media-backup: case-insensitive exclusions and nested .cranefilm/cache", () => {
     expect(isBackupExcludedRelativePath("outputs/.GIT/config")).toBe(true);
     expect(isBackupExcludedRelativePath("outputs/NODE_MODULES/pkg/index.js")).toBe(true);
     expect(isBackupExcludedRelativePath("outputs/.AvW/CaChE/tmp.bin")).toBe(true);
-    expect(isBackupExcludedRelativePath("sub/dir/.avw/cache/nested.bin")).toBe(true);
+    expect(isBackupExcludedRelativePath("sub/dir/.cranefilm/cache/nested.bin")).toBe(true);
     expect(isBackupExcludedRelativePath("outputs/normal/frame.png")).toBe(false);
   });
 
@@ -236,7 +236,7 @@ describe("Track A audit regressions", () => {
 
   test("review-queue: missing baseline fails closed for explicit-batch keep while keeping __unpushed__ empty", async () => {
     const projectRoot = await makeProject();
-    await fs.remove(path.join(projectRoot, ".avw", "review-baseline"));
+    await fs.remove(path.join(projectRoot, ".cranefilm", "review-baseline"));
 
     // Explicit batch keep must fail with review-baseline-missing (409).
     await expect(
@@ -251,7 +251,7 @@ describe("Track A audit regressions", () => {
       expect(error).toBeInstanceOf(ReviewQueueError);
       expect((error as ReviewQueueError).code).toBe("review-file-not-in-batch");
     }
-    expect(await fs.pathExists(path.join(projectRoot, ".avw", "review-baseline", "manifest.json"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json"))).toBe(false);
   });
 
   test("migration-preview: image prompt referencing nonexistent storyboard segment becomes conflict", async () => {
@@ -347,7 +347,7 @@ describe("Track A audit regressions", () => {
     await fs.outputFile(
       path.join(vaultRoot, "投影清单.json"),
       JSON.stringify({
-        generator: "ai-video-workflow",
+        generator: "cranefilm",
         files: [
           { vaultPath: "02_按镜头联查/单镜头/shot-001.md" },
           { vaultPath: "02_按镜头联查/单镜头/shot-0010.md" }

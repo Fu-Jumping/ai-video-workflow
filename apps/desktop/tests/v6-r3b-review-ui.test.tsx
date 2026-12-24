@@ -272,7 +272,7 @@ describe("Batch 3 Line 3B · ReviewPage & ExternalReviewCard 回归", () => {
             okBody({
               annotationRelPath: "文档/智能体工作区/待返修批注.md",
               writtenAt: "2026-12-17T09:10:00.000Z",
-              clipboardText: "ai-video-workflow review push --project .",
+              clipboardText: "cranefilm review push --project .",
             }),
         },
       ]);

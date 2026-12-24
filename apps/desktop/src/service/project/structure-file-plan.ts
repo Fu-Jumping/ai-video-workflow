@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { effectiveSingleFileShot } from "ai-video-workflow/lib/constants";
-import { groupOverviewSkeleton, sceneOverviewSkeleton, shotSummarySkeleton, storyboardSkeleton } from "ai-video-workflow/lib/content-assemble";
-import { parseStoryboardDocument } from "ai-video-workflow/lib/content-tree";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
+import { effectiveSingleFileShot } from "cranefilm/lib/constants";
+import { groupOverviewSkeleton, sceneOverviewSkeleton, shotSummarySkeleton, storyboardSkeleton } from "cranefilm/lib/content-assemble";
+import { parseStoryboardDocument } from "cranefilm/lib/content-tree";
+import { readProjectConfig } from "cranefilm/lib/project-config";
 import { readStructureFile, STRUCTURE_ID_PATTERN, type StructureNode } from "./structure-model.js";
 import type { StructureOperation, StructurePreview } from "./structure-impact.js";
 

@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import * as mediaRecords from "ai-video-workflow/lib/media-records";
+import * as mediaRecords from "cranefilm/lib/media-records";
 import * as mediaReviewStore from "../src/service/persist/media-review-store.js";
 
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
   mediaOutputDirectory, mediaRecordPath, readMediaRecord, writeMediaRecord,
-} from "ai-video-workflow/lib/media-records";
+} from "cranefilm/lib/media-records";
 import { applyMediaReview, mediaReviewInputSchema } from "../src/service/project/media-review.js";
 import { applyMediaSelection } from "../src/service/project/media-select.js";
 import { buildReviewQueueView } from "../src/service/project/review-queue.js";
@@ -22,7 +22,7 @@ afterEach(() => vi.restoreAllMocks());
 afterAll(() => { for (const fixture of fixtures.reverse()) fixture.cleanup(); });
 const identity = { category: "video" as const, objectId: "镜头-001", purpose: "视频" };
 const target = { shotId: "shot-001", identityKey: "video:shot-001/视频", version: 1, candidate: 1 };
-const markerPath = (root: string) => path.join(root, ".avw", "media-review.json");
+const markerPath = (root: string) => path.join(root, ".cranefilm", "media-review.json");
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 async function fixture(name: string, reviewStatus: "accepted" | "unreviewed" = "unreviewed") {
   const result = await createE8Fixture(`vf-media-${name}`);
@@ -52,7 +52,7 @@ async function confirmedVersion(root: string): Promise<string> {
 describe("D26 媒体审核事实（真实磁盘，零生成额度）", () => {
   it("自动生成预选仍待审；读取素材、队列均不创建审核文件", async () => {
     const { root } = await fixture("automatic");
-    rmSync(path.join(root, ".avw"), { recursive: true, force: true });
+    rmSync(path.join(root, ".cranefilm"), { recursive: true, force: true });
     const source = await createCliProjectDataSource(root);
     expect(source.getMediaAssets("shot-001").assets[0]?.humanState).toBe("waiting");
     expect((await queue(root)).shots[0]?.reviewed).toBe(false);

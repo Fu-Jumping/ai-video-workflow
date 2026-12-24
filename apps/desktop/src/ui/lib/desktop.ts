@@ -42,7 +42,7 @@ declare global {
 export function getDesktopBridge(): DesktopBridge {
   const bridge = window.desktop;
   if (bridge === undefined) {
-    throw new Error("请在 AVW 桌面应用窗口内使用");
+    throw new Error("请在 CraneFilm 桌面应用窗口内使用");
   }
   return bridge;
 }

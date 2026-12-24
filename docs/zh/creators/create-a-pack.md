@@ -1,6 +1,6 @@
 # 创建 Pack
 
-使用 `ai-video-workflow new-pack --name my-pack`（等价形式：`node apps/cli/dist/index.js new-pack --name my-pack`）在**当前目录**创建 workflow pack 脚手架，例如 `my-pack/`。
+使用 `cranefilm new-pack --name my-pack`（等价形式：`node apps/cli/dist/index.js new-pack --name my-pack`）在**当前目录**创建 workflow pack 脚手架，例如 `my-pack/`。
 
 ## 生成的目录结构
 

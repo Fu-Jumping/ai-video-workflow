@@ -37,7 +37,7 @@ description: 用于生成面向项目默认图片平台的中文图片提示词�
 
 - 默认图片平台由项目初始化时选择并记录（`platforms.image.default`，支持 `midjourney` / `gpt-image-2` / `dreamina` / `nanobanana` / `gpt-image` / `libtv` / `openai` / `none`），不在此处写死模型名；关键帧策略由 `workflow.keyframe_mode`（`all` / `on_demand` / `skip`）控制。
 - 每个正式发片区块固定包含：`快速导读`、`中文完整版本`、`可复制提示词`（及末尾 `避免：`）。
-- Step 4 统一输出顶层只读总单 `04_关键帧生成/00_图片发片提示词总单.md`（不生成逐镜 `.md` 文件）；桌面端手工锁定的关键帧提示词保存在 `.avw/shot-overrides.json`，外部 AI 严禁篡改该文件，修改 `03_分镜与镜头/` 后 `content assemble` 仍保留锁定稿，须关注 CLI/MCP 锁定提示并由导演在桌面端核对合并或解锁。
+- Step 4 统一输出顶层只读总单 `04_关键帧生成/00_图片发片提示词总单.md`（不生成逐镜 `.md` 文件）；桌面端手工锁定的关键帧提示词保存在 `.cranefilm/shot-overrides.json`，外部 AI 严禁篡改该文件，修改 `03_分镜与镜头/` 后 `content assemble` 仍保留锁定稿，须关注 CLI/MCP 锁定提示并由导演在桌面端核对合并或解锁。
 - 画面事实源在 `03_分镜与镜头/`：改画面先改关键帧区块，再运行 `content assemble` 刷新总单，不要直接手改总单。
 - 元信息必须写清镜头组、镜头编号、对应分镜和关键时刻。
 - 关键帧图片直接落在对称三级目录 `04_关键帧生成/<场目录>/<镜头组目录>/<镜头目录>/`（无 `_媒体/`），例如 `镜头-001_清晨前的邀请_关键帧-01_v001_c01.png`；编号只表示顺序，不默认绑定首帧或尾帧；`outputs/` 不存过程图。
@@ -53,9 +53,9 @@ description: 用于生成面向项目默认图片平台的中文图片提示词�
 - midjourney 项目在 `keyframe_mode: on_demand` 下标注“画布对话自生 / 按需占位”的帧免除 MJ 英文与 180 字硬校验；正式填写时可复制提示词写成英文，7 要素 + 参数行，正文 ≤1024 字符；避免段只写单词级否定。
 - 平台事实以当前 IDE 运行镜像的 `indexes/platform-midjourney-v82.md`（母包源路径 `packs/official-ai-video/workflow/indexes/platform-midjourney-v82.md`）为准。
 - 默认图片平台为 gpt-image-2 时，正式发片区块同样包含 `## 平台执行参数`，须含 `平台：gpt-image-2` 与 `LibTV 模型：lib-image-2`（平台经 LibTV 执行）；可复制提示词保持中文自然语言，不使用 Midjourney 参数；`nanobanana` / `gpt-image` / `libtv` / `none` 按配置参数块输出。启用精修分支时可选追加 `## 精修配置` 与 `## 精修负面约束`。
-- 默认图片平台为 `dreamina` 时，正式区块包含 `## 平台执行参数` 并显式标明 `dreamina`（不要求 LibTV 专属字段），`可复制提示词` 写中文自然语言、不使用 Midjourney 参数；非桌面通过 `dreamina-canvas`（支持 `t2i` / `i2i`，如 Seedream 5.5 / Seedream 5.0 Lite 等，具体以 `model ls --type image` 实时结果为准）执行时，先用纯本地零额度命令 `ai-video-workflow dreamina status|lookup-upload`（或只读 MCP `get_dreamina_status`）查共享 `.avw/dreamina-bindings.json`，将 Step 2 参考图上传挂节点后用 `dreamina record-upload` 登记并用 `--ref node:<id>` / 执行期 `{{node:<id>}}` 关联（节点 ID 不写回事实源），严格走只读报价（`node quote` 或退出码 `10`）获用户明确同意后再生成，终态下载后用 `ai-video-workflow media ingest --project <项目路径> --target 镜头-NNN/关键帧-NN --file <文件>`（可附 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 留痕；批量导入用 `media import-batch --skip-duplicates`）收编进对称三级目录 `04_关键帧生成/<场目录>/<镜头组目录>/<镜头目录>/`（无 `_媒体/`）与 `素材记录/`，并交用户审核选片。
+- 默认图片平台为 `dreamina` 时，正式区块包含 `## 平台执行参数` 并显式标明 `dreamina`（不要求 LibTV 专属字段），`可复制提示词` 写中文自然语言、不使用 Midjourney 参数；非桌面通过 `dreamina-canvas`（支持 `t2i` / `i2i`，如 Seedream 5.5 / Seedream 5.0 Lite 等，具体以 `model ls --type image` 实时结果为准）执行时，先用纯本地零额度命令 `cranefilm dreamina status|lookup-upload`（或只读 MCP `get_dreamina_status`）查共享 `.cranefilm/dreamina-bindings.json`，将 Step 2 参考图上传挂节点后用 `dreamina record-upload` 登记并用 `--ref node:<id>` / 执行期 `{{node:<id>}}` 关联（节点 ID 不写回事实源），严格走只读报价（`node quote` 或退出码 `10`）获用户明确同意后再生成，终态下载后用 `cranefilm media ingest --project <项目路径> --target 镜头-NNN/关键帧-NN --file <文件>`（可附 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 留痕；批量导入用 `media import-batch --skip-duplicates`）收编进对称三级目录 `04_关键帧生成/<场目录>/<镜头组目录>/<镜头目录>/`（无 `_媒体/`）与 `素材记录/`，并交用户审核选片。
 - 即梦画布公开事实与映射见当前 IDE 运行镜像的 `indexes/platform-dreamina-canvas.md`（母包源路径 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`）。
-- 收尾交付：正式关键帧提示词修改完成后运行 `content assemble` 与 `verify`（推审前可调用只读 MCP `lint_project_prompts` / `list_media_status` / `get_dreamina_status` 自查），外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
+- 收尾交付：正式关键帧提示词修改完成后运行 `content assemble` 与 `verify`（推审前可调用只读 MCP `lint_project_prompts` / `list_media_status` / `get_dreamina_status` 自查），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
 
 ## 与总规范的关系 / 规则来源
 

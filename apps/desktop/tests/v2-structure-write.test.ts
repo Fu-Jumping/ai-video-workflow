@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { access, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
 import { AVW_STRUCTURE_DRAFT_REL_PATH } from "../src/service/persist/avw-paths.js";
 import { createStructureEditor } from "../src/service/project/structure-editor.js";
 import { readStructureSnapshot } from "../src/service/project/structure-model.js";

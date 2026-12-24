@@ -51,7 +51,7 @@ Step 2 在拆镜之前为整部作品建立可复用、可校验的 **角色、�
 `02_世界设定/00_设定总表.md` 是**只读自动汇总表**，通过以下命令刷新：
 
 ```powershell
-ai-video-workflow content assemble --project <project-path>
+cranefilm content assemble --project <project-path>
 ```
 
 总表自动汇总 `角色/`、`场景/`、`道具/`、`风格/` 下的全部实体目录、稳定 ID、参考图标记与相对入口链接。修改设定一律编辑各自实体目录下的 `00_<对象名>.md` 并重新执行 `content assemble`，**严禁手改** `00_设定总表.md`。
@@ -68,8 +68,8 @@ ai-video-workflow content assemble --project <project-path>
 - **命令行收编**：将外部生成的定妆图/风格图直接归档至主对象目录并留存来源信息：
 
 ```powershell
-ai-video-workflow media ingest --project <project-path> --target "@阿岚三视图" --file "<local-image>" --platform "Midjourney" --model "v8.2"
-ai-video-workflow media import-batch "<local-folder>" --project <project-path> --category style --skip-duplicates
+cranefilm media ingest --project <project-path> --target "@阿岚三视图" --file "<local-image>" --platform "Midjourney" --model "v8.2"
+cranefilm media import-batch "<local-folder>" --project <project-path> --category style --skip-duplicates
 ```
 
-- **AVW Desktop 可视化管理（`#/settings` 与 `#/library`）**：可视化增删角色/场景/道具/风格及子状态、查看缺图提醒，并可从参考素材库（`#/library`）零额度一键设为实体定妆图。
+- **CraneFilm 可视化管理（`#/settings` 与 `#/library`）**：可视化增删角色/场景/道具/风格及子状态、查看缺图提醒，并可从参考素材库（`#/library`）零额度一键设为实体定妆图。

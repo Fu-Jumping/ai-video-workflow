@@ -251,9 +251,9 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
     expect(staticDescriptors).toHaveLength(12);
     expect(staticDescriptors.map((item) => item.uri)).toEqual(
       expect.arrayContaining([
-        "ai-video-workflow://review/queue",
-        "ai-video-workflow://media/status",
-        "ai-video-workflow://dreamina/status"
+        "cranefilm://review/queue",
+        "cranefilm://media/status",
+        "cranefilm://dreamina/status"
       ])
     );
 
@@ -479,8 +479,8 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
 
   test("get_review_queue_status & review/queue resource strip field diff bodies by default, support includeDiffs & pagination, and write zero files", async () => {
     const projectRoot = await createPhase4FixtureProject();
-    // 1. Before baseline exists: calling tool & reading resource must NOT create .avw/
-    expect(await fs.pathExists(path.join(projectRoot, ".avw"))).toBe(false);
+    // 1. Before baseline exists: calling tool & reading resource must NOT create .cranefilm/
+    expect(await fs.pathExists(path.join(projectRoot, ".cranefilm"))).toBe(false);
     const treeSpy = vi.spyOn(contentTreeModule, "buildContentTree");
     const modeSpy = vi.spyOn(contentTreeModule, "resolveContentMode");
 
@@ -493,7 +493,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
       expect(emptyData.baselineStatus).toBe("missing");
       expect(emptyData.pendingCount).toBe(0);
       expect(emptyData.hasUnpushedChanges).toBe(false);
-      expect(await fs.pathExists(path.join(projectRoot, ".avw"))).toBe(false);
+      expect(await fs.pathExists(path.join(projectRoot, ".cranefilm"))).toBe(false);
       expect(treeSpy).toHaveBeenCalledTimes(0);
       expect(modeSpy).toHaveBeenCalledTimes(0);
 
@@ -537,7 +537,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
 
       treeSpy.mockClear();
       modeSpy.mockClear();
-      const avwBefore = await fingerprintDirectory(path.join(projectRoot, ".avw"));
+      const avwBefore = await fingerprintDirectory(path.join(projectRoot, ".cranefilm"));
 
       // Compact default (includeDiffs=false, includeChecks=false)
       const compactRes = await client.callTool({
@@ -567,7 +567,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
       }
 
       // Static resource review/queue matches compact tool output (except dynamic unpushed createdAt timestamp)
-      const resRead = await client.readResource({ uri: "ai-video-workflow://review/queue" });
+      const resRead = await client.readResource({ uri: "cranefilm://review/queue" });
       expect(treeSpy).toHaveBeenCalledTimes(0);
       expect(modeSpy).toHaveBeenCalledTimes(0);
       const resText = (resRead.contents[0] as { text: string }).text;
@@ -591,8 +591,8 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
       expect(detailRaw).not.toContain(fakeHostPath);
       expect(detailData.pendingBatches[0]!.files[0]!.fieldDiffs[0]).toHaveProperty("after");
 
-      // Zero disk writes under .avw/
-      const avwAfter = await fingerprintDirectory(path.join(projectRoot, ".avw"));
+      // Zero disk writes under .cranefilm/
+      const avwAfter = await fingerprintDirectory(path.join(projectRoot, ".cranefilm"));
       expect(avwAfter).toEqual(avwBefore);
     } finally {
       await close();
@@ -681,7 +681,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
       updatedAt: nowIso
     });
 
-    await fs.outputJson(path.join(projectRoot, ".avw", "references.json"), {
+    await fs.outputJson(path.join(projectRoot, ".cranefilm", "references.json"), {
       version: 1,
       schemaVersion: 1,
       updatedAt: nowIso,
@@ -807,8 +807,8 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
       const teaHouse = data.settings?.entities.find((e) => e.name === "雨夜茶馆")!;
       expect(teaHouse.hasSettingImage).toBe(false);
 
-      // Resource ai-video-workflow://media/status matches tool output identically
-      const resRead = await client.readResource({ uri: "ai-video-workflow://media/status" });
+      // Resource cranefilm://media/status matches tool output identically
+      const resRead = await client.readResource({ uri: "cranefilm://media/status" });
       expect(treeSpy).toHaveBeenCalledTimes(0);
       expect(modeSpy).toHaveBeenCalledTimes(0);
       const resParsed = JSON.parse((resRead.contents[0] as { text: string }).text) as McpMediaStatusResult;
@@ -834,7 +834,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
 
     const { client, close } = await connectTestMcpClient(projectRoot);
     try {
-      // Missing .avw/dreamina-bindings.json -> does NOT create .avw/
+      // Missing .cranefilm/dreamina-bindings.json -> does NOT create .cranefilm/
       const emptyRes = await client.callTool({ name: "get_dreamina_status", arguments: {} });
       expect(emptyRes.isError).not.toBe(true);
       const { data: emptyData } = parseToolJson<McpDreaminaStatusResult>(emptyRes);
@@ -842,7 +842,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
       expect(emptyData.exists).toBe(false);
       expect(emptyData.bound).toBe(false);
       expect(emptyData.referenceCount).toBe(0);
-      expect(await fs.pathExists(path.join(projectRoot, ".avw"))).toBe(false);
+      expect(await fs.pathExists(path.join(projectRoot, ".cranefilm"))).toBe(false);
 
       // Bind canvas & record reference fingerprint
       await bindDreaminaCanvas(projectRoot, {
@@ -876,8 +876,8 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
         relativePath: "02_世界设定/角色/林青/linqing_ref.png"
       });
 
-      // Resource ai-video-workflow://dreamina/status equals tool output identically
-      const resRead = await client.readResource({ uri: "ai-video-workflow://dreamina/status" });
+      // Resource cranefilm://dreamina/status equals tool output identically
+      const resRead = await client.readResource({ uri: "cranefilm://dreamina/status" });
       const resParsed = JSON.parse((resRead.contents[0] as { text: string }).text) as McpDreaminaStatusResult;
       expect(resParsed).toEqual(boundData);
       expect(treeSpy).toHaveBeenCalledTimes(0);
@@ -887,29 +887,29 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
     }
   }, 20000);
 
-  test("D4 + Zero-Write Torture: corrupt project.config.yaml, .avw/references.json, .avw/dreamina-bindings.json & baseline return corrupt flags with ZERO .corrupt-*.bak or lock files", async () => {
+  test("D4 + Zero-Write Torture: corrupt project.config.yaml, .cranefilm/references.json, .cranefilm/dreamina-bindings.json & baseline return corrupt flags with ZERO .corrupt-*.bak or lock files", async () => {
     const projectRoot = await createPhase4FixtureProject("Corrupt Zero Write Project");
     // Corrupt project.config.yaml
     await fs.writeFile(path.join(projectRoot, "project.config.yaml"), "pack: [invalid: yaml:\n", "utf8");
-    // Corrupt .avw/references.json, .avw/dreamina-bindings.json, .avw/review-baseline/manifest.json
-    await fs.outputFile(path.join(projectRoot, ".avw", "references.json"), "{corrupt-references-json", "utf8");
+    // Corrupt .cranefilm/references.json, .cranefilm/dreamina-bindings.json, .cranefilm/review-baseline/manifest.json
+    await fs.outputFile(path.join(projectRoot, ".cranefilm", "references.json"), "{corrupt-references-json", "utf8");
     await fs.outputFile(
-      path.join(projectRoot, ".avw", "dreamina-bindings.json"),
+      path.join(projectRoot, ".cranefilm", "dreamina-bindings.json"),
       JSON.stringify({ schemaVersion: 1, access_token: "leaked-token", canvas: null, references: {} }),
       "utf8"
     );
     await fs.outputFile(
-      path.join(projectRoot, ".avw", "review-baseline", "manifest.json"),
+      path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json"),
       "{corrupt-baseline",
       "utf8"
     );
 
-    const avwDir = path.join(projectRoot, ".avw");
+    const avwDir = path.join(projectRoot, ".cranefilm");
     const avwBefore = await fingerprintDirectory(avwDir);
 
     const { client, close } = await connectTestMcpClient(projectRoot);
     try {
-      // All 5 tools & 3 resources work cleanly under corrupt project.config.yaml + corrupt .avw JSONs
+      // All 5 tools & 3 resources work cleanly under corrupt project.config.yaml + corrupt .cranefilm JSONs
       const freshnessRes = await client.callTool({ name: "check_project_freshness", arguments: {} });
       expect(freshnessRes.isError).not.toBe(true);
       assertNoHostPaths((freshnessRes.content as Array<{ text: string }>)[0]!.text, projectRoot);
@@ -940,11 +940,11 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
       expect(dreaminaData.ok).toBe(false);
       expect(dreaminaData.corrupt).toBe(true);
 
-      // Read all 3 static resources under corrupt config & corrupt .avw files
+      // Read all 3 static resources under corrupt config & corrupt .cranefilm files
       for (const uri of [
-        "ai-video-workflow://review/queue",
-        "ai-video-workflow://media/status",
-        "ai-video-workflow://dreamina/status"
+        "cranefilm://review/queue",
+        "cranefilm://media/status",
+        "cranefilm://dreamina/status"
       ]) {
         const readRes = await client.readResource({ uri });
         const text = (readRes.contents[0] as { text: string }).text;
@@ -952,7 +952,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
         expect(text).not.toContain("leaked-token");
       }
 
-      // CRITICAL: ZERO .corrupt-*.bak files, ZERO lock files, ZERO mutations inside .avw/
+      // CRITICAL: ZERO .corrupt-*.bak files, ZERO lock files, ZERO mutations inside .cranefilm/
       const avwAfter = await fingerprintDirectory(avwDir);
       expect(avwAfter).toEqual(avwBefore);
       const avwEntries = await fs.readdir(avwDir);
@@ -1183,7 +1183,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
         }
       }
 
-      const resRead = await client.readResource({ uri: "ai-video-workflow://review/queue" });
+      const resRead = await client.readResource({ uri: "cranefilm://review/queue" });
       const resText = (resRead.contents[0] as { text: string }).text;
       expect(Buffer.byteLength(resText, "utf8")).toBeLessThan(20_000);
 

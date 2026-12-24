@@ -12,8 +12,8 @@ import {
   findPrimarySettingField,
   matchesSettingFieldLabel,
   parseSettingDocument as parseFormalSetting,
-} from "ai-video-workflow/lib/setting-models-core";
-import type { HumanReviewState } from "ai-video-workflow/lib/media-human-state";
+} from "cranefilm/lib/setting-models-core";
+import type { HumanReviewState } from "cranefilm/lib/media-human-state";
 import type { ProjectDocument } from "../../../service/project/project-documents.js";
 import { GenerationExtensionSlot } from "../../components/extensions/generation-extension-slot.js";
 import type { GenerationExtensionReferenceInput } from "../../lib/generation-extension-client.js";
@@ -204,7 +204,7 @@ function fieldValue(fields: readonly SettingField[], label: string): string {
 
 function friendlyDocLabel(relPath: string): string {
   const norm = relPath.replace(/\\/gu, "/");
-  if (norm === ".avw/shot-overrides.json") return "单镜微调配置";
+  if (norm === ".cranefilm/shot-overrides.json") return "单镜微调配置";
   if (norm === "02_世界设定/00_设定总表.md") return "世界设定总表";
   const entityDocMatch = norm.match(/^02_世界设定\/(角色|场景|道具|风格)\/([^/]+)\/00_[^/]+\.md$/u);
   if (entityDocMatch) return `${entityDocMatch[1]} · ${entityDocMatch[2]}`;

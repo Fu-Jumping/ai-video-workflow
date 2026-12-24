@@ -52,7 +52,7 @@ async function makeProject(name = "v6-r3a-demo", startFrom: "research" | "script
 }
 
 describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
-  test("F-P1-01: verifyProject 忽略 .avw/ 且 .gitignore 包含 .avw/", async () => {
+  test("F-P1-01: verifyProject 忽略 .cranefilm/ 且 .gitignore 包含 .cranefilm/", async () => {
     const projectRoot = await makeProject("fp101", "research");
     // 在 Step 0 与 Step 2 写入合法相对链接，建基线后 verify 必须 0 误报
     await fs.ensureDir(path.join(projectRoot, "00_前期研究", "_资料库", "SRC-0001"));
@@ -85,12 +85,12 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
     expect(verifyRes.ok).toBe(true);
 
     const gitignore = await fs.readFile(path.join(projectRoot, ".gitignore"), "utf8");
-    expect(gitignore).toContain(".avw/");
+    expect(gitignore).toContain(".cranefilm/");
   });
 
   test("F-P1-03: createProject 自动建基线、首改可直接推审、无基线旧项目首推给出显式告警、文档与 MCP 契约同步", async () => {
     const projectRoot = await makeProject("fp103-auto", "script");
-    expect(await fs.pathExists(path.join(projectRoot, ".avw", "review-baseline", "manifest.json"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json"))).toBe(true);
 
     // 外部 AI 首轮直接改稿
     const corePath = path.join(projectRoot, "01_概念策划", "故事内核.md");
@@ -114,7 +114,7 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
     expect(verifyRes.issues).toEqual([]);
 
     // 存量无基线项目直接推审：显式告警而非静默成功
-    await fs.remove(path.join(projectRoot, ".avw"));
+    await fs.remove(path.join(projectRoot, ".cranefilm"));
     const cliDist = path.resolve(__dirname, "..", "dist", "index.js");
     expect(await fs.pathExists(cliDist)).toBe(true);
     const cliRes = await execFileAsync(process.execPath, [
@@ -145,10 +145,10 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
     const handoffDoc = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"), "utf8");
     expect(agentsMd).toContain("review push");
     expect(agentsMd).toContain("待返修批注.md");
-    expect(agentsMd).toContain(".avw/shot-overrides.json");
+    expect(agentsMd).toContain(".cranefilm/shot-overrides.json");
     expect(handoffDoc).toContain("review push");
     expect(handoffDoc).toContain("待返修批注.md");
-    expect(handoffDoc).toContain(".avw/shot-overrides.json");
+    expect(handoffDoc).toContain(".cranefilm/shot-overrides.json");
 
     const mcpCtx = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
     const mcpPrompts = buildMcpPrompts();
@@ -181,7 +181,7 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
     expect(await fs.pathExists(lockAbs)).toBe(false);
 
     // 3. listExternalReviewBatches 拦截伪造 batchId 与 __unpushed__ 冒名文件
-    const queueDir = path.join(projectRoot, ".avw", "review-queue");
+    const queueDir = path.join(projectRoot, ".cranefilm", "review-queue");
     await fs.writeJson(path.join(queueDir, "spoofed.json"), {
       ...push1.batch,
       batchId: "other-batch-id"
@@ -196,7 +196,7 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
     expect(listed.some((b) => b.batchId === push1.batch.batchId)).toBe(true);
 
     // 4. 损坏的 manifest.json 必须显式抛错，绝不静默返回空
-    await fs.writeFile(path.join(projectRoot, ".avw", "review-baseline", "manifest.json"), "{broken json", "utf8");
+    await fs.writeFile(path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json"), "{broken json", "utf8");
     await expect(diffAgainstReviewBaseline(projectRoot)).rejects.toThrow();
   });
 
@@ -372,19 +372,19 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
     const skill = await fs.readFile(path.join(repoRoot, "packs", "official-ai-video", "skills", "film-workflow", "SKILL.md"), "utf8");
     expect(longform).toContain("严禁改稿后再建基线");
     expect(longform).toContain("待返修批注.md");
-    expect(longform).toContain(".avw/shot-overrides.json");
+    expect(longform).toContain(".cranefilm/shot-overrides.json");
     expect(skill).toContain("严禁改稿后才初始化");
     expect(skill).toContain("review_push");
-    expect(skill).toContain(".avw/shot-overrides.json");
+    expect(skill).toContain(".cranefilm/shot-overrides.json");
 
     const agentsMd = await fs.readFile(path.join(projectRoot, "AGENTS.md"), "utf8");
     const handoffDoc = await fs.readFile(path.join(projectRoot, "文档", "智能体工作区", "边界与交接.md"), "utf8");
     expect(agentsMd).toContain("review push");
     expect(agentsMd).toContain("待返修批注.md");
-    expect(agentsMd).toContain(".avw/shot-overrides.json");
+    expect(agentsMd).toContain(".cranefilm/shot-overrides.json");
     expect(handoffDoc).toContain("review push");
     expect(handoffDoc).toContain("待返修批注.md");
-    expect(handoffDoc).toContain(".avw/shot-overrides.json");
+    expect(handoffDoc).toContain(".cranefilm/shot-overrides.json");
 
     const mcpCtx = await buildMcpContext({ projectRoot, pack: "official-ai-video" });
     const mcpPrompts = buildMcpPrompts();
@@ -421,7 +421,7 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
     await initOrReadReviewBaseline(projectRoot, { force: true });
 
     await fs.outputFile(
-      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      path.join(projectRoot, ".cranefilm", "shot-overrides.json"),
       JSON.stringify(
         {
           version: 1,

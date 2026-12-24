@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { resolveRepoRoot } from "ai-video-workflow/lib/paths";
+import { resolveRepoRoot } from "cranefilm/lib/paths";
 
 const desktopRoot = fileURLToPath(new URL("../", import.meta.url));
 const repoRoot = path.resolve(desktopRoot, "../..");
@@ -142,7 +142,7 @@ describe.skipIf(!packagedReady)("安装版产物：真实 service bundle 新建�
       expect(existsSync(path.join(target, "03_分镜与镜头", "00_镜头总表.md"))).toBe(true);
       expect(existsSync(path.join(target, "04_关键帧生成", "00_图片发片提示词总单.md"))).toBe(true);
       expect(existsSync(path.join(target, "05_视频生成", "00_视频发片提示词总单.md"))).toBe(true);
-      expect(existsSync(path.join(target, ".codex", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"))).toBe(true);
+      expect(existsSync(path.join(target, ".codex", "cranefilm", "WORKFLOW_OVERVIEW.md"))).toBe(true);
 
       const again = await fetch(url, { method: "POST", headers, body: JSON.stringify({ path: target }) });
       const rejected = (await again.json()) as { ok: boolean; error?: { code?: string } };

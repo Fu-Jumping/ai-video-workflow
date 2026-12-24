@@ -25,7 +25,7 @@ import { createServer } from "node:http";
 const send = (message) => { try { process.send && process.send(message); } catch {} };
 const server = createServer((_req, res) => {
   res.setHeader("content-type", "application/json; charset=utf-8");
-  res.end(JSON.stringify({ ok: true, service: "avw-desktop" }));
+  res.end(JSON.stringify({ ok: true, service: "cranefilm-desktop" }));
 });
 server.listen(0, "127.0.0.1", () => {
   const port = server.address().port;
@@ -79,7 +79,7 @@ describe("方式乙 supervisor（spawn → 就绪 → 感知 → 重启）", () 
 
     const res = await fetch(`http://127.0.0.1:${handle.port}/api/health`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, service: "avw-desktop" });
+    expect(await res.json()).toEqual({ ok: true, service: "cranefilm-desktop" });
   });
 
   it("子进程被杀后能感知（onExit），手动 restart 后服务恢复", async () => {

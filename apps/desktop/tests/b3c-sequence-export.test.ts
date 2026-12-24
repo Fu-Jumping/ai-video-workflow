@@ -1,4 +1,4 @@
-// B3-C 测试 1：Step 6 顺序表 v2（.avw/sequence.json）+ 双向时长重算 + 字幕防飘防叠 + 三条零转场导出与原子提交。
+// B3-C 测试 1：Step 6 顺序表 v2（.cranefilm/sequence.json）+ 双向时长重算 + 字幕防飘防叠 + 三条零转场导出与原子提交。
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -290,7 +290,7 @@ describe("三条零转场导出、预检分级与剪映/FFmpeg 安全加固", ()
     await writeVideoCandidate(root, "镜头-001", { version: 1, seconds: 4, reviewStatus: "unreviewed" });
 
     // 给镜头-002 种入一张关键帧静态图，设为 intentional_still（刻意定格）
-    const { describeMediaFile, mediaOutputDirectory, writeMediaRecord } = await import("ai-video-workflow/lib/media-records");
+    const { describeMediaFile, mediaOutputDirectory, writeMediaRecord } = await import("cranefilm/lib/media-records");
     const kfIdentity = { category: "keyframe" as const, objectId: "镜头-002", purpose: "关键帧-01" };
     const kfDir = path.join(root, mediaOutputDirectory(kfIdentity));
     mkdirSync(kfDir, { recursive: true });
@@ -549,7 +549,7 @@ describe("三条零转场导出、预检分级与剪映/FFmpeg 安全加固", ()
     });
     expect(outcome.generated).toBe(true);
     if (!outcome.generated) return;
-    const plainContent = JSON.parse(readFileSync(path.join(outcome.draftDir, ".avw", "draft_content.plain.json"), "utf8")) as {
+    const plainContent = JSON.parse(readFileSync(path.join(outcome.draftDir, ".cranefilm", "draft_content.plain.json"), "utf8")) as {
       canvas_config: { width: number; height: number };
       tracks: Array<{ type: string }>;
       materials: { texts: unknown[] };
@@ -590,7 +590,7 @@ describe("三条零转场导出、预检分级与剪映/FFmpeg 安全加固", ()
     await writeVideoCandidate(root, "镜头-001", { version: 1, seconds: 4, reviewStatus: "accepted" });
     // 2. shot-002：带有声轨（soun atom）的 MP4
     await writeVideoCandidate(root, "镜头-002", { version: 1, seconds: 3, reviewStatus: "accepted" });
-    const { describeMediaFile, mediaOutputDirectory, writeMediaRecord, readMediaRecord } = await import("ai-video-workflow/lib/media-records");
+    const { describeMediaFile, mediaOutputDirectory, writeMediaRecord, readMediaRecord } = await import("cranefilm/lib/media-records");
     const voicedFile = path.join(root, mediaOutputDirectory({ category: "video", objectId: "镜头-002", purpose: "视频" }), "镜头-002_v001_c01.mp4");
     writeFileSync(voicedFile, buildMp4WithSounTrack(3));
     const voicedDesc = await describeMediaFile(voicedFile);

@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 async function createGraphRoot(): Promise<string> {
-  const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-shot-graph-"));
+  const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-shot-graph-"));
   tempRoots.push(projectRoot);
   await fs.writeFile(
     path.join(projectRoot, "project.config.yaml"),

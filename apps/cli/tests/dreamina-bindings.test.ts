@@ -55,7 +55,7 @@ async function runCli(args: string[], cwd: string): Promise<{ code: number; stdo
   }
 }
 
-describe("模块 4D：即梦 .avw/dreamina-bindings.json 跨端共享核心与 D61 安全护栏", () => {
+describe("模块 4D：即梦 .cranefilm/dreamina-bindings.json 跨端共享核心与 D61 安全护栏", () => {
   test("D61 严格拒绝凭据字段、签名参数、非 https、非白名单域名、punycode/IDN 与非标准端口", async () => {
     const projectRoot = await makeTempProject();
 
@@ -142,11 +142,11 @@ describe("模块 4D：即梦 .avw/dreamina-bindings.json 跨端共享核心与 D
     expect(JSON.stringify(tolerated)).not.toContain("stolen-cookie");
   });
 
-  test("readDreaminaBindingsReadOnly 严格零写盘：不存在不建 .avw/，坏文件与非法字段绝不写 .corrupt-*.bak", async () => {
+  test("readDreaminaBindingsReadOnly 严格零写盘：不存在不建 .cranefilm/，坏文件与非法字段绝不写 .corrupt-*.bak", async () => {
     const projectRoot = await makeTempProject();
-    const avwDir = path.join(projectRoot, ".avw");
+    const avwDir = path.join(projectRoot, ".cranefilm");
 
-    // 1. 项目没有 .avw/ 目录时
+    // 1. 项目没有 .cranefilm/ 目录时
     const missingRes = await readDreaminaBindingsReadOnly(projectRoot);
     expect(missingRes).toEqual({
       ok: true,
@@ -259,7 +259,7 @@ describe("模块 4D：即梦 .avw/dreamina-bindings.json 跨端共享核心与 D
     await fs.writeFile(sampleImg, sampleBytes);
     const expectedSha = createHash("sha256").update(sampleBytes).digest("hex");
 
-    // 1. status（空项目零写盘，不建 .avw/）
+    // 1. status（空项目零写盘，不建 .cranefilm/）
     const status0 = await runCli(["dreamina", "status", "--project", projectRoot, "--json"], projectRoot);
     expect(status0.code).toBe(0);
     const status0Json = JSON.parse(status0.stdout) as Record<string, unknown>;
@@ -271,7 +271,7 @@ describe("模块 4D：即梦 .avw/dreamina-bindings.json 跨端共享核心与 D
       canvas: null,
       referenceCount: 0
     });
-    expect(await fs.pathExists(path.join(projectRoot, ".avw"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, ".cranefilm"))).toBe(false);
 
     // 2. bind
     const bindRes = await runCli(
@@ -425,11 +425,11 @@ describe("模块 4D：即梦 .avw/dreamina-bindings.json 跨端共享核心与 D
       ok: false,
       error: { code: "dreamina-bindings-corrupt" }
     });
-    const avwEntries = await fs.readdir(path.join(projectRoot, ".avw"));
+    const avwEntries = await fs.readdir(path.join(projectRoot, ".cranefilm"));
     expect(avwEntries.some((name) => name.includes(".corrupt-"))).toBe(false);
   });
 
-  test("P0-1 & P1-6 回归：拦截 hash/扩展签名参数与驼峰敏感键名，且写锁前阻断软链/缺失 projectRoot 不建 .avw/", async () => {
+  test("P0-1 & P1-6 回归：拦截 hash/扩展签名参数与驼峰敏感键名，且写锁前阻断软链/缺失 projectRoot 不建 .cranefilm/", async () => {
     const sandbox = await makeTempProject("avw-dreamina-p0p1-");
     const realProject = path.join(sandbox, "real-project");
     await fs.ensureDir(realProject);
@@ -524,7 +524,7 @@ describe("模块 4D：即梦 .avw/dreamina-bindings.json 跨端共享核心与 D
       expect(cliRes.code).toBe(1);
     }
 
-    // 4. P1-6: 写锁前拦截符号链接/缺失 projectRoot，绝不向目标创建 .avw/
+    // 4. P1-6: 写锁前拦截符号链接/缺失 projectRoot，绝不向目标创建 .cranefilm/
     const freshTarget = path.join(sandbox, "fresh-target");
     await fs.ensureDir(freshTarget);
     const symlinkProject = path.join(sandbox, "symlink-project");
@@ -546,7 +546,7 @@ describe("模块 4D：即梦 .avw/dreamina-bindings.json 跨端共享核心与 D
     await expect(
       writeDreaminaBindings(symlinkProject, { schemaVersion: 1, canvas: null, references: {}, updatedAt: null })
     ).rejects.toThrow(/non-symlink directory/iu);
-    expect(await fs.pathExists(path.join(freshTarget, ".avw"))).toBe(false);
+    expect(await fs.pathExists(path.join(freshTarget, ".cranefilm"))).toBe(false);
 
     await expect(
       bindDreaminaCanvas(missingProject, { canvasId: "c1", title: "缺失目录" })

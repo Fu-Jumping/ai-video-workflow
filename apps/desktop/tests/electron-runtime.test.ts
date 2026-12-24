@@ -18,11 +18,11 @@ describe("Electron 文件日志和崩溃回执", () => {
     const absent = await prepareHumanMaterial(directory, "tasks");
     expect(absent.target).toBeNull(); expect(absent.receipts[0]?.code).toBe("source-missing");
     expect(await readdir(directory)).toEqual([]);
-    await mkdir(path.join(directory, ".avw"));
-    await writeFile(path.join(directory, ".avw/tasks.jsonl"), "invalid");
-    await writeFile(path.join(directory, ".avw/tasks.md"), "旧材料");
+    await mkdir(path.join(directory, ".cranefilm"));
+    await writeFile(path.join(directory, ".cranefilm/tasks.jsonl"), "invalid");
+    await writeFile(path.join(directory, ".cranefilm/tasks.md"), "旧材料");
     expect((await prepareHumanMaterial(directory, "tasks")).target).toBeNull();
-    expect(await readFile(path.join(directory, ".avw/tasks.md"), "utf8")).toBe("旧材料");
+    expect(await readFile(path.join(directory, ".cranefilm/tasks.md"), "utf8")).toBe("旧材料");
   });
 
   it("超大及循环诊断不会突破单文件上限或阻断业务", async () => {

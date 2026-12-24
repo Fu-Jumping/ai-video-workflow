@@ -217,7 +217,7 @@ export class LibTvApiClient {
     // reporting a silent empty success.
     if (!Array.isArray(result?.projectMetaList)) {
       throw new CliUserError(
-        "LibTV API 响应异常：project list 未返回预期的 projectMetaList 列表字段。常见原因是凭据失效或接口返回结构变更：请重新执行 ai-video-workflow libtv login 后重试；若凭据有效仍复现，请携带 --debug 反馈。"
+        "LibTV API 响应异常：project list 未返回预期的 projectMetaList 列表字段。常见原因是凭据失效或接口返回结构变更：请重新执行 cranefilm libtv login 后重试；若凭据有效仍复现，请携带 --debug 反馈。"
       );
     }
     return result;

@@ -3,9 +3,9 @@ import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { describeMediaFile, mediaOutputDirectory, writeMediaRecord } from "ai-video-workflow/lib/media-records";
-import { settingMediaIdentity } from "ai-video-workflow/lib/setting-media";
-import { verifyProject } from "ai-video-workflow/lib/verify";
+import { describeMediaFile, mediaOutputDirectory, writeMediaRecord } from "cranefilm/lib/media-records";
+import { settingMediaIdentity } from "cranefilm/lib/setting-media";
+import { verifyProject } from "cranefilm/lib/verify";
 import { createRequestHandler } from "../src/service/main.js";
 import { readProjectDocuments } from "../src/service/project/project-documents.js";
 import { buildSettingGenerationPlan } from "../src/service/project/setting-media.js";
@@ -239,7 +239,7 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
     expect(createdProp.status).toBe(200);
     expect(createdProp.body.ok).toBe(true);
     expect(createdProp.body.data.entityId).toMatch(/^prop-[0-9a-f]{24}$/u);
-    expect(createdProp.body.data.snapshotRelPath).toContain(".avw/snapshots/settings/");
+    expect(createdProp.body.data.snapshotRelPath).toContain(".cranefilm/snapshots/settings/");
 
     // 2. zod.strict() 拒绝未知字段
     const badExtra = await h.api("POST", "/api/project/settings-entities/create", {
@@ -331,7 +331,7 @@ describe("UI-3B 第 2 步设定实体读写、子项增删与文档读取接口"
     const nextSha = okSave.body.data.sectionSha256 as string;
     expect(nextSha).not.toBe(baseSha);
 
-    const snapshotsDir = path.join(h.projectRoot, ".avw", "snapshots", "settings");
+    const snapshotsDir = path.join(h.projectRoot, ".cranefilm", "snapshots", "settings");
     expect(readdirSync(snapshotsDir).length).toBeGreaterThanOrEqual(1);
 
     // 模拟外部磁盘改动同一设定区块

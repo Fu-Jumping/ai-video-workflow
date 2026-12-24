@@ -55,7 +55,7 @@ export interface ObsidianProjectionManifestEntry {
 
 export interface ObsidianProjectionManifest {
   schemaVersion: 1 | 2;
-  generator: "ai-video-workflow";
+  generator: "cranefilm";
   generatedAt: string;
   projectName: string;
   projectRoot: string;

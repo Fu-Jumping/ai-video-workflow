@@ -17,7 +17,7 @@ If any skill, template, or adapter rule conflicts with `workflow/workflow-spec.m
 
 ## 2. Wiring Rules to `verify` (`checks/*.yaml`)
 
-The `checks/` directory translates pack rules into machine-verifiable inputs consumed by `ai-video-workflow verify`:
+The `checks/` directory translates pack rules into machine-verifiable inputs consumed by `cranefilm verify`:
 
 ### `checks/required-files.yaml`
 

@@ -860,7 +860,7 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     await seedStandardShot(projectRoot, "001");
     await initOrReadReviewBaseline(projectRoot);
 
-    const manifestPath = path.join(projectRoot, ".avw", "review-baseline", "manifest.json");
+    const manifestPath = path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json");
     const originalManifest = await fs.readFile(manifestPath, "utf8");
     await fs.writeFile(manifestPath, JSON.stringify({ version: 1, files: [] }), "utf8");
     await expect(initOrReadReviewBaseline(projectRoot)).rejects.toThrow(/manifest\.json/);
@@ -869,7 +869,7 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     // 符号链接目录取代基线快照子树
     const outsideDir = await makeTempDir("avw-r5-baseline-outside-");
     await fs.writeFile(path.join(outsideDir, "故事内核.md"), "secret-outside", "utf8");
-    const baselineConceptDir = path.join(projectRoot, ".avw", "review-baseline", "files", "01_概念策划");
+    const baselineConceptDir = path.join(projectRoot, ".cranefilm", "review-baseline", "files", "01_概念策划");
     await fs.remove(baselineConceptDir);
     await fs.symlink(outsideDir, baselineConceptDir, "junction");
     expect(await readBaselineSnapshotText(projectRoot, "01_概念策划/故事内核.md")).toBeNull();
@@ -904,7 +904,7 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     await fs.ensureDir(obsidianDir);
     await fs.writeJson(path.join(obsidianDir, projectionManifestPath), {
       schemaVersion: 2,
-      generator: "ai-video-workflow",
+      generator: "cranefilm",
       projectName: "doctor-test",
       projectRoot: ".",
       files: [
@@ -974,6 +974,6 @@ describe("R5 Track C — P0 路径安全与 P1/P2 回归", () => {
     });
     const { config } = await readProjectConfig(projectRoot);
     expect(config?.pack).toBe("official-ai-video");
-    expect(await fs.pathExists(path.join(projectRoot, ".cursor", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, ".cursor", "cranefilm", "WORKFLOW_OVERVIEW.md"))).toBe(true);
   });
 });

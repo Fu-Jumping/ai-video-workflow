@@ -8,8 +8,8 @@ import path from "node:path";
 import { inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { parseYaml, stringifyYaml } from "ai-video-workflow/lib/yaml";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { parseYaml, stringifyYaml } from "cranefilm/lib/yaml";
 import { SERVICE_CHILD_READY, SERVICE_CHILD_SHUTDOWN } from "../electron/service-child-protocol.js";
 import { startSafeStorageProxy } from "../electron/safe-storage-proxy.js";
 import { startServiceChild, type ServiceChildHandle } from "../electron/service-supervisor.js";
@@ -682,7 +682,7 @@ describe("Round 3: Electron supervisor, HTTP 413 delivery, export timing, realpa
     const shot4 = ws4.shots[0]!;
     const kf4 = shot4.keyframes[0]!;
     await writeFile(
-      path.join(fx.projectRoot, ".avw", "shot-overrides.json"),
+      path.join(fx.projectRoot, ".cranefilm", "shot-overrides.json"),
       JSON.stringify({
         version: 1,
         updatedAt: new Date().toISOString(),
@@ -713,7 +713,7 @@ describe("Round 3: Electron supervisor, HTTP 413 delivery, export timing, realpa
     const afterSyncRaw = await readFile(path.join(fx.projectRoot, resetRes.keyframe.relPath), "utf8");
     expect(parsePromptFileHeader(afterSyncRaw).body).not.toContain("[@");
 
-    // P2-2: tailStyle-only draft on manual-locked step5 shot (D64 stores lock state in .avw/shot-overrides.json)
+    // P2-2: tailStyle-only draft on manual-locked step5 shot (D64 stores lock state in .cranefilm/shot-overrides.json)
     const ws5 = await readStep5Workspace(fx.projectRoot);
     const shot5 = ws5.shots[0]!;
     expect(shot5.relPath).toBe("05_视频生成/00_视频发片提示词总单.md");

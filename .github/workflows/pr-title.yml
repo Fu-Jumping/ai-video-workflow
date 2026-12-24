@@ -50,7 +50,7 @@ jobs:
                   headers: {
                     Accept: "application/vnd.github+json",
                     Authorization: `Bearer ${token}`,
-                    "User-Agent": "ai-video-workflow-pr-title-check",
+                    "User-Agent": "cranefilm-pr-title-check",
                   },
                 });
                 if (!res.ok) {

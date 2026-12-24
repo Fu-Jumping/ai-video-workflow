@@ -6,7 +6,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LIBTV_IMAGE_MODELS, LIBTV_VIDEO_MODELS } from "ai-video-workflow/lib/libtv/model-catalog";
+import { LIBTV_IMAGE_MODELS, LIBTV_VIDEO_MODELS } from "cranefilm/lib/libtv/model-catalog";
 
 import { readableTaskStatus } from "../../src/ui/lib/generation-display.js";
 import { GenerationPage } from "../../src/ui/pages/generation-page.js";

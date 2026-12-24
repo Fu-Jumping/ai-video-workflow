@@ -15,8 +15,8 @@ body:
       label: "Target Runtime Surface(s) / 涉及运行端"
       description: "Check all surfaces affected by this feature request. / 勾选此需求涉及的运行端。"
       options:
-        - label: "Desktop App (AVW Desktop)"
-        - label: "CLI (ai-video-workflow)"
+        - label: "Desktop App (CraneFilm)"
+        - label: "CLI (cranefilm)"
         - label: "MCP Server"
         - label: "External AI Integration / Review Loop"
         - label: "Official Workflow Pack (Steps 0–7)"

@@ -162,7 +162,7 @@ export async function requireBinding(projectRoot: string): Promise<BoundLibTvPro
   const binding = await readBinding(projectRoot, { strict: true });
   if (!binding?.projectUuid) {
     throw new CliUserError(
-      `缺少画布：请在 ${projectRoot} 执行 ai-video-workflow libtv project use <画布UUID> 写入 ${BINDING_FILE}`
+      `缺少画布：请在 ${projectRoot} 执行 cranefilm libtv project use <画布UUID> 写入 ${BINDING_FILE}`
     );
   }
   return { ...binding, projectUuid: binding.projectUuid };
@@ -179,7 +179,7 @@ export async function clearBinding(projectRoot: string): Promise<void> {
 export async function writeGroupBinding(projectRoot: string, groupNodeKey: string): Promise<void> {
   const binding = (await readBinding(projectRoot, { strict: true })) ?? { projectUuid: "" };
   if (!binding.projectUuid) {
-    throw new CliUserError(`缺少项目：请先执行 ai-video-workflow libtv project use <项目UUID> 写入 ${BINDING_FILE}`);
+    throw new CliUserError(`缺少项目：请先执行 cranefilm libtv project use <项目UUID> 写入 ${BINDING_FILE}`);
   }
   await writeBinding(projectRoot, { ...binding, groupNodeKey });
 }
@@ -268,6 +268,6 @@ export async function resolveProjectRoot(projectOption: string | undefined, cwd:
     return cwd;
   }
   throw new CliUserError(
-    `缺少项目：请使用 --project <path> 传入本地项目目录，或在当前目录执行 ai-video-workflow libtv project use <项目UUID>`
+    `缺少项目：请使用 --project <path> 传入本地项目目录，或在当前目录执行 cranefilm libtv project use <项目UUID>`
   );
 }

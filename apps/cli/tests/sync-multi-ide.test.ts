@@ -104,7 +104,7 @@ describe("multi-host IDE sync inspection and batch sync", () => {
     const after = await fingerprintTree(projectRoot);
 
     expect(after).toEqual(before);
-    expect(await fs.pathExists(path.join(projectRoot, ".avw"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, ".cranefilm"))).toBe(false);
     expect(initialStatus.primaryIde).toBe("codex");
     expect(initialStatus.agentsMdExists).toBe(false);
     expect(initialStatus.sharedWorkspaceReady).toBe(false);
@@ -250,7 +250,7 @@ describe("multi-host IDE sync inspection and batch sync", () => {
 
     const realTarget = path.join(sandbox, "real-project");
     await seedWorkflowProject(realTarget, "codex");
-    expect(await fs.pathExists(path.join(realTarget, ".avw"))).toBe(false);
+    expect(await fs.pathExists(path.join(realTarget, ".cranefilm"))).toBe(false);
 
     // 符号链接（Windows 用 junction 无需管理员权限，POSIX 用 dir symlink）必须在加写锁前被拒且目标目录零写入
     const linkPath = path.join(sandbox, "symlink-project");
@@ -262,7 +262,7 @@ describe("multi-host IDE sync inspection and batch sync", () => {
         ides: ["cursor"]
       })
     ).rejects.toThrow(/non-symlink directory/iu);
-    expect(await fs.pathExists(path.join(realTarget, ".avw"))).toBe(false);
+    expect(await fs.pathExists(path.join(realTarget, ".cranefilm"))).toBe(false);
 
     // 普通文件与不存在路径也在加写锁前被拒
     const filePath = path.join(sandbox, "not-a-dir.txt");

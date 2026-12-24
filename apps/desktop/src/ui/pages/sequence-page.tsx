@@ -834,7 +834,7 @@ export function SequencePage({
       eventMatchesWorkspacePaths(event, {
         categories: ["config", "media"],
         relPathPrefixes: ["06_执行计划/", "05_视频生成/", "03_分镜与镜头/"],
-        exactRelPaths: [".avw/sequence.json"],
+        exactRelPaths: [".cranefilm/sequence.json"],
       }),
     onSilentRefresh: () => {
       setReloadNonce((v) => v + 1);

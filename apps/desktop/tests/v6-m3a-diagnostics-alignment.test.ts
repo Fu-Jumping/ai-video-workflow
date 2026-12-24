@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { rm } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 
 import { buildOverviewDashboard } from "../src/service/project/overview-aggregator.js";
 import { readProjectDocuments } from "../src/service/project/project-documents.js";
@@ -184,7 +184,7 @@ describe("V6-M3A 诊断聚合与 1-5 步对齐服务", () => {
     expect(kernelStale?.route).toBe("planning");
     for (const stale of data.freshnessSummary!.items) {
       expect(stale.reason).not.toContain("--project");
-      expect(stale.reason).not.toContain("ai-video-workflow");
+      expect(stale.reason).not.toContain("cranefilm");
       expect(stale.reason).not.toContain(projectRoot);
     }
     const obsidianStale = data.freshnessSummary!.items.find((item) => item.relPath.startsWith("_views/obsidian/"));

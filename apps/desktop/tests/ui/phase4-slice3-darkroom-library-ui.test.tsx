@@ -3,8 +3,8 @@
 // 1. 暗房（GenerationPage）：候选来源徽章（「外部导入」/「项目生成」）、工具/模型与备注展示；
 //    导入弹窗分类含 style、默认折叠「记录来源信息（可选）」、不填时请求体严格零变化、填写时透传 provenance 与 skipDuplicates；
 // 2. 素材库（LibraryPage）：批量收编栏含 style、默认折叠来源信息且不填时请求体严格零变化；
-//    监听 avw:project-files-changed（.avw/references.json / assets/library/）在空闲时柔和刷新，打开编辑弹窗时绝不打断；
-// 3. 扩展宿主（GenerationExtensionHost）：监听 .avw/dreamina-bindings.json 变更自动同步扩展绑定状态。
+//    监听 avw:project-files-changed（.cranefilm/references.json / assets/library/）在空闲时柔和刷新，打开编辑弹窗时绝不打断；
+// 3. 扩展宿主（GenerationExtensionHost）：监听 .cranefilm/dreamina-bindings.json 变更自动同步扩展绑定状态。
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -238,7 +238,7 @@ describe("模块 4D 桌面前端：暗房来源展示与折叠表单、素材库
       note: "美术基调",
     });
 
-    // 5. 空闲时收到 .avw/dreamina-bindings.json / media 文件变更事件 -> 自动柔和刷新
+    // 5. 空闲时收到 .cranefilm/dreamina-bindings.json / media 文件变更事件 -> 自动柔和刷新
     const callsBeforeEvent = queueCalls;
     (document.activeElement as HTMLElement | null)?.blur?.();
     act(() => {
@@ -322,7 +322,7 @@ describe("模块 4D 桌面前端：暗房来源展示与折叠表单、素材库
       enable: true,
     });
 
-    // 2. 空闲状态下收到 .avw/references.json 变更事件 -> 柔和自动刷新参考库
+    // 2. 空闲状态下收到 .cranefilm/references.json 变更事件 -> 柔和自动刷新参考库
     const callsBeforeIdleEvent = listCalls;
     (document.activeElement as HTMLElement | null)?.blur?.();
     act(() => {
@@ -331,7 +331,7 @@ describe("模块 4D 桌面前端：暗房来源展示与折叠表单、素材库
           detail: {
             projectRoot: SUMMARY_FIXTURE.projectRoot,
             categories: ["media"],
-            relPaths: [".avw/references.json"],
+            relPaths: [".cranefilm/references.json"],
             at: "2026-12-22T01:05:00.000Z",
           },
         }),
@@ -349,7 +349,7 @@ describe("模块 4D 桌面前端：暗房来源展示与折叠表单、素材库
           detail: {
             projectRoot: SUMMARY_FIXTURE.projectRoot,
             categories: ["media"],
-            relPaths: [".avw/references.json", "assets/library/references/new_ref.png"],
+            relPaths: [".cranefilm/references.json", "assets/library/references/new_ref.png"],
             at: "2026-12-22T01:06:00.000Z",
           },
         }),
@@ -405,7 +405,7 @@ describe("模块 4D 桌面前端：暗房来源展示与折叠表单、素材库
     });
   });
 
-  it("GenerationExtensionHost 收到 .avw/dreamina-bindings.json 变更时自动刷新扩展状态", async () => {
+  it("GenerationExtensionHost 收到 .cranefilm/dreamina-bindings.json 变更时自动刷新扩展状态", async () => {
     let statusCalls = 0;
     installDesktopStub({
       apiRequest: routingApiRequest([
@@ -439,7 +439,7 @@ describe("模块 4D 桌面前端：暗房来源展示与折叠表单、素材库
           detail: {
             projectRoot: SUMMARY_FIXTURE.projectRoot,
             categories: ["config"],
-            relPaths: [".avw/dreamina-bindings.json"],
+            relPaths: [".cranefilm/dreamina-bindings.json"],
             at: "2026-12-22T01:10:00.000Z",
           },
         }),

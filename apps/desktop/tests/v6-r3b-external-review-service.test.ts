@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
-import { initOrReadReviewBaseline, pushReviewBatch, REVISION_ANNOTATION_REL_PATH, UNPUSHED_BATCH_ID } from "ai-video-workflow/lib/review-queue";
-import { verifyProject } from "ai-video-workflow/lib/verify";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
+import { initOrReadReviewBaseline, pushReviewBatch, REVISION_ANNOTATION_REL_PATH, UNPUSHED_BATCH_ID } from "cranefilm/lib/review-queue";
+import { verifyProject } from "cranefilm/lib/verify";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import {
@@ -169,7 +169,7 @@ describe("Batch 3 Line 3B · 外部审阅服务与右栏速览修复", () => {
 
   it("F-P1-04：基线 manifest.json 损坏时 listExternalReviewQueue 与路由显式报错而非静默返回空", async () => {
     const { projectRoot } = await createFixtureProject("fp104");
-    const manifestAbs = path.join(projectRoot, ".avw", "review-baseline", "manifest.json");
+    const manifestAbs = path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json");
     mkdirSync(path.dirname(manifestAbs), { recursive: true });
     writeFileSync(manifestAbs, "{corrupt-json", "utf8");
 

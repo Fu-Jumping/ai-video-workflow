@@ -8,14 +8,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 import {
   AVW_REVIEW_ANNOTATIONS_REL_PATH,
   initOrReadReviewBaseline,
   pushReviewBatch,
   REVISION_ANNOTATION_REL_PATH,
-} from "ai-video-workflow/lib/review-queue";
+} from "cranefilm/lib/review-queue";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createProjectSession, type ProjectSession } from "../src/service/project/session.js";
@@ -293,7 +293,7 @@ describe("模块 2A：桌面服务端返修工单端点矩阵与联动", () => {
     });
     expect(badAnnotate.status).toBe(400);
 
-    // 3. 损坏 .avw/review-annotations.json：GET 返回 review-annotations-corrupt 且不覆盖，queue 仍正常返回
+    // 3. 损坏 .cranefilm/review-annotations.json：GET 返回 review-annotations-corrupt 且不覆盖，queue 仍正常返回
     const corruptAbs = path.join(hWrite.projectRoot, AVW_REVIEW_ANNOTATIONS_REL_PATH);
     mkdirSync(path.dirname(corruptAbs), { recursive: true });
     writeFileSync(corruptAbs, "{not valid json", "utf8");

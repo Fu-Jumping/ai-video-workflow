@@ -91,7 +91,7 @@ describe("端到端：真实起服（127.0.0.1 随机端口）", () => {
     // 存活探针：无令牌可访问（本机无 Origin）。
     const health = await fetch(`${base}/api/health`);
     expect(health.status).toBe(200);
-    expect(await health.json()).toEqual({ ok: true, service: "avw-desktop" });
+    expect(await health.json()).toEqual({ ok: true, service: "cranefilm-desktop" });
 
     // 无令牌访问业务路径 → 401，并附带 Bearer 质询。
     const unauthorized = await fetch(`${base}/api/session`);

@@ -107,7 +107,7 @@ Step 1 技能。负责把用户提供的故事想法、脚本或需求整理为�
 
 ### 收尾交付与集中推审
 
-- 正式策划文稿修改完成后，按需运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide <id>`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
+- 正式策划文稿修改完成后，按需运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`，外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
 - 若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重新校验与推送。
 
 ## 与总规范的关系 / 规则来源

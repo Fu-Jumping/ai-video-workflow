@@ -8,7 +8,7 @@ import {
   findVideoModel,
   getVideoDurationSpec,
   resolveLegacyVideoModelKey,
-} from "ai-video-workflow/lib/libtv/model-catalog";
+} from "cranefilm/lib/libtv/model-catalog";
 
 export type VideoDurationCapability =
   | { kind: "discrete"; values: number[] }

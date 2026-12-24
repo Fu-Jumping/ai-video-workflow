@@ -1,5 +1,5 @@
 // E1 读引擎测试 —— 真实数据源（CLI lib 快照式）在真实项目上的行为：
-// 1. 夹具：系统临时目录内经 CLI lib 的 createProject（ai-video-workflow/lib/init，vite 直接吃 TS 源码，无需构建 dist）
+// 1. 夹具：系统临时目录内经 CLI lib 的 createProject（cranefilm/lib/init，vite 直接吃 TS 源码，无需构建 dist）
 //    生成完整测试项目，再手写最小内容树（CLI 新建项目只有总表骨架，镜头是创作产物）；
 //    不向 examples/ 或仓库内任何路径写入；
 // 2. 断言覆盖：内容树导航与项目文件对得上、单镜头材料聚合、路径不存在/格式不识别/外部素材缺失的结构化错误、
@@ -13,8 +13,8 @@ import { fileURLToPath } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createProject } from "ai-video-workflow/lib/init";
-import { STEP_DIRS } from "ai-video-workflow/lib/constants";
+import { createProject } from "cranefilm/lib/init";
+import { STEP_DIRS } from "cranefilm/lib/constants";
 
 import { ProjectOpenError, openProject } from "../src/service/project/open-project.js";
 import { createCliProjectDataSource } from "../src/service/project/cli-data-source.js";
@@ -377,7 +377,7 @@ describe("待确认提案扫描（读 .proposal.json；E4 二轮）", () => {
   it("路径清单只含 .proposal.json（.md 旧口径文件忽略）；概要取 id/状态/newGoal；坏文件只进路径清单", async () => {
     const scanRoot = path.join(tempRoot, "scan-copy");
     copyTree(fixtureRoot, scanRoot);
-    const pendingDir = path.join(scanRoot, ".avw", "proposals", "pending");
+    const pendingDir = path.join(scanRoot, ".cranefilm", "proposals", "pending");
     mkdirSync(pendingDir, { recursive: true });
     const goodRecord = {
       id: "prop-20261027-0001",
@@ -408,8 +408,8 @@ describe("待确认提案扫描（读 .proposal.json；E4 二轮）", () => {
 
     const snapshot = (await createCliProjectDataSource(scanRoot)).snapshot;
     expect(snapshot.pendingProposals).toEqual([
-      ".avw/proposals/pending/prop-20261027-0001.proposal.json",
-      ".avw/proposals/pending/prop-20261027-0002.proposal.json",
+      ".cranefilm/proposals/pending/prop-20261027-0001.proposal.json",
+      ".cranefilm/proposals/pending/prop-20261027-0002.proposal.json",
     ]);
     expect(snapshot.pendingProposalSummaries).toEqual([{ id: "prop-20261027-0001", status: "pending", summary: "10 秒内进入正题" }]);
   });

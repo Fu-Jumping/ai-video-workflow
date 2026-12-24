@@ -1,6 +1,6 @@
 # 多元参与贡献指南
 
-**AI Video Workflow** 欢迎开发者、AI 短片导演、提示词创作者、工作流设计者与技术文档作者共同参与建设。你不需要通读整个技术栈才能做出高价值贡献——按你的专长挑选一条最顺手的赛道即可起步。
+**CraneFilm** 欢迎开发者、AI 短片导演、提示词创作者、工作流设计者与技术文档作者共同参与建设。你不需要通读整个技术栈才能做出高价值贡献——按你的专长挑选一条最顺手的赛道即可起步。
 
 ## 四条低门槛贡献赛道
 
@@ -16,7 +16,7 @@
 
 无需改动 TypeScript 源码，即可贡献面向特定题材的制片方法论（如纪录片短片、商业产品广告、二次元番剧或三维科普流程）：
 
-- 使用 `ai-video-workflow new-pack --name <pack-name>` 生成脚手架。
+- 使用 `cranefilm new-pack --name <pack-name>` 生成脚手架。
 - 配套编写对齐的规则、`skills-longform/` + `skills/<skill>/SKILL.md` 双层技能、交付模板（`templates/`）与自动化检查配置（`checks/`）。
 - 参考编写手册：[创建工作流包](../creators/create-a-pack.md)、[编写 Rules](../creators/write-rules.md)、[编写 Skills](../creators/write-skills.md)、[编写 Templates](../creators/write-templates.md)。
 
@@ -38,10 +38,10 @@
 
 提交 Pull Request 前，请先查阅仓库根目录的社区规范与面向 AI 编程助手的开源协作技能卡：
 
-- 贡献流程与 PR 清单：[CONTRIBUTING.zh-CN.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/CONTRIBUTING.zh-CN.md) · [CONTRIBUTING.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/CONTRIBUTING.md)
-- 仓库内开源协作 Skill（供在本仓库施工的外部 AI 助手读取）：[.github/skills/README.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/.github/skills/README.md)
-- 安全与隐私边界：[SECURITY.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/SECURITY.md)
-- 社区行为准则：[CODE_OF_CONDUCT.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/CODE_OF_CONDUCT.md)
+- 贡献流程与 PR 清单：[CONTRIBUTING.zh-CN.md](https://github.com/Fu-Jumping/cranefilm/blob/master/CONTRIBUTING.zh-CN.md) · [CONTRIBUTING.md](https://github.com/Fu-Jumping/cranefilm/blob/master/CONTRIBUTING.md)
+- 仓库内开源协作 Skill（供在本仓库施工的外部 AI 助手读取）：[.github/skills/README.md](https://github.com/Fu-Jumping/cranefilm/blob/master/.github/skills/README.md)
+- 安全与隐私边界：[SECURITY.md](https://github.com/Fu-Jumping/cranefilm/blob/master/SECURITY.md)
+- 社区行为准则：[CODE_OF_CONDUCT.md](https://github.com/Fu-Jumping/cranefilm/blob/master/CODE_OF_CONDUCT.md)
 
 ## 本地验证门禁清单
 

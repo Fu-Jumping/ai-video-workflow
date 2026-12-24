@@ -19,15 +19,15 @@ import {
   writeMediaRecord,
   type MediaIdentity,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
-import { settingMediaIdentity } from "ai-video-workflow/lib/setting-media";
-import { createProject } from "ai-video-workflow/lib/init";
+} from "cranefilm/lib/media-records";
+import { settingMediaIdentity } from "cranefilm/lib/setting-media";
+import { createProject } from "cranefilm/lib/init";
 import {
   buildSettingGenerationPlan,
   commitSettingGenerationStub,
   selectSettingStubCandidate,
 } from "../src/service/project/setting-media.js";
-import { verifyProject } from "ai-video-workflow/lib/verify";
+import { verifyProject } from "cranefilm/lib/verify";
 
 // 1x1 透明 PNG；只作为“已下载的基底文件”证据，不来自任何平台调用。
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64");

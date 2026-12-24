@@ -29,7 +29,7 @@ afterAll(async () => {
 });
 
 async function seedProject(projectName = "demo-project"): Promise<string> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-maintenance-"));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-maintenance-"));
   tempRoots.push(root);
   await createProject({
     targetRoot: root,
@@ -43,7 +43,7 @@ async function seedProject(projectName = "demo-project"): Promise<string> {
 }
 
 async function seedOfficialExampleProject(): Promise<string> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-maintenance-example-"));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-maintenance-example-"));
   tempRoots.push(root);
   const projectRoot = path.join(root, "官方示例-云上早市");
   await fs.copy(officialExampleRoot(), projectRoot);
@@ -52,7 +52,7 @@ async function seedOfficialExampleProject(): Promise<string> {
 
 /** 旧格式口径的官方示例副本（03／04／05 同名目录），供断言旧投影路径的用例使用。 */
 async function seedLegacyExampleProject(): Promise<string> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-maintenance-legacy-"));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-maintenance-legacy-"));
   tempRoots.push(root);
   const projectRoot = path.join(root, "官方示例-云上早市");
   await fs.copy(await legacyExampleRoot(), projectRoot);

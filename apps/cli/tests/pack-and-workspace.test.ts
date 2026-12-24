@@ -334,7 +334,7 @@ describe("official-ai-video pack purification and 4-way consistency", () => {
         path.join("skills-longform", `${skillName}.md`)
       ]) {
         const content = await fs.readFile(path.join(packRoot, relPath), "utf8");
-        expect(content, `${relPath} should explain .avw/shot-overrides.json`).toContain(".avw/shot-overrides.json");
+        expect(content, `${relPath} should explain .cranefilm/shot-overrides.json`).toContain(".cranefilm/shot-overrides.json");
       }
     }
 
@@ -342,25 +342,25 @@ describe("official-ai-video pack purification and 4-way consistency", () => {
       const readme = await fs.readFile(path.join(packRoot, "ide-integrations", ideDir, "README.md"), "utf8");
       expect(readme, `${ideDir}/README.md should include review push`).toContain("review push");
       expect(readme, `${ideDir}/README.md should include 待返修批注.md`).toContain("待返修批注.md");
-      expect(readme, `${ideDir}/README.md should include .avw/shot-overrides.json`).toContain(".avw/shot-overrides.json");
+      expect(readme, `${ideDir}/README.md should include .cranefilm/shot-overrides.json`).toContain(".cranefilm/shot-overrides.json");
     }
 
     const claudeReadme = await fs.readFile(path.join(packRoot, "ide-integrations", "claude-code", "README.md"), "utf8");
     expect(claudeReadme).not.toContain("or project-level config");
     const traeReadme = await fs.readFile(path.join(packRoot, "ide-integrations", "trae", "README.md"), "utf8");
-    expect(traeReadme).toContain("- `.trae/rules/ai-video-workflow.md` <-");
+    expect(traeReadme).toContain("- `.trae/rules/cranefilm.md` <-");
 
     const exampleWorkspaceDir = path.join(repoRoot, "examples", "官方示例-云上早市", "文档", "智能体工作区");
     const exampleWorkspaceFiles = (await fs.readdir(exampleWorkspaceDir)).sort();
     expect(exampleWorkspaceFiles).toEqual(["入口说明.md", "边界与交接.md"].sort());
     const exampleAgents = await fs.readFile(path.join(repoRoot, "examples", "官方示例-云上早市", "AGENTS.md"), "utf8");
-    expect(exampleAgents).toContain(".avw/shot-overrides.json");
+    expect(exampleAgents).toContain(".cranefilm/shot-overrides.json");
     expect(exampleAgents).toContain("media ingest");
     expect(exampleAgents).toContain("文档/智能体工作区/边界与交接.md");
     const exampleReadme = await fs.readFile(path.join(repoRoot, "examples", "官方示例-云上早市", "README.md"), "utf8");
-    expect(exampleReadme).toContain("ai-video-workflow content assemble --project .");
-    expect(exampleReadme).toContain("ai-video-workflow review push --project .");
-    expect(exampleReadme).toContain("ai-video-workflow media ingest --project .");
+    expect(exampleReadme).toContain("cranefilm content assemble --project .");
+    expect(exampleReadme).toContain("cranefilm review push --project .");
+    expect(exampleReadme).toContain("cranefilm media ingest --project .");
   });
 });
 
@@ -406,7 +406,7 @@ describe("agent-workspace slimming and sync backward compatibility", () => {
     await syncProject({ repoRoot, projectRoot: freshProject, pack: "official-ai-video", ide: "claude-code" });
     const freshDocs = await fs.readdir(path.join(freshProject, sharedAgentDocsDir));
     expect(freshDocs.sort()).toEqual(["入口说明.md", "边界与交接.md"].sort());
-    const claudeCommand = await fs.readFile(path.join(freshProject, ".claude", "commands", "ai-video-workflow.md"), "utf8");
+    const claudeCommand = await fs.readFile(path.join(freshProject, ".claude", "commands", "cranefilm.md"), "utf8");
     expect(claudeCommand).toContain("边界与交接.md");
     expect(claudeCommand).not.toContain("边界说明.md");
 
@@ -424,7 +424,7 @@ describe("agent-workspace slimming and sync backward compatibility", () => {
     for (const name of legacyFiles) {
       await fs.writeFile(
         path.join(legacyProject, sharedAgentDocsDir, name),
-        `# legacy ${name}\n标记：ai-video-workflow 共享智能体工作区。\nproject-step-files\n平台记忆不是项目事实源。\n`,
+        `# legacy ${name}\n标记：cranefilm 共享智能体工作区。\nproject-step-files\n平台记忆不是项目事实源。\n`,
         "utf8"
       );
     }

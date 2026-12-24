@@ -87,7 +87,7 @@ const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MOV_ATOM_TYPES = new Set(["ftyp", "moov", "mdat", "wide", "free", "skip"]);
 
 const MANAGED_TOP_DIRS_LOWER = new Set([
-  ".avw",
+  ".cranefilm",
   ".git",
   "导出",
   "outputs",
@@ -197,7 +197,7 @@ async function validateMediaPayload(
 /**
  * 校验外部收编源路径：
  * - Windows 大小写不敏感路径归一；
- * - 拒绝 projectRoot 本身与所有项目托管/受保护子目录（_媒体、outputs、assets/library、.avw 等），防止自我倍增递归入库；
+ * - 拒绝 projectRoot 本身与所有项目托管/受保护子目录（_媒体、outputs、assets/library、.cranefilm 等），防止自我倍增递归入库；
  * - 拒绝符号链接/非目标类型。
  */
 export async function validateExternalSourcePath(
@@ -1042,7 +1042,7 @@ export function renderMediaIngestSummary(result: MediaIngestResult): string {
         ref.record.relativePath +
         "（" +
         (ref.deduplicated ? "已去重复用" : "新增入库") +
-        "，已登记至 .avw/references.json）"
+        "，已登记至 .cranefilm/references.json）"
     );
   }
   if (result.items.length > 0) {

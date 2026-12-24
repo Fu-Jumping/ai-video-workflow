@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { verifyProject } from "ai-video-workflow/lib/verify";
+import { verifyProject } from "cranefilm/lib/verify";
 import { createRequestHandler } from "../src/service/main.js";
 import { createProjectSession } from "../src/service/project/session.js";
 import { createHealthCheckFixture, type HealthCheckFixture } from "./helpers/project-fixture.js";
@@ -95,7 +95,7 @@ describe("四级新增：空节点可写入、重开可继续补齐", () => {
     const raw = await readFile(segmentPath, "utf8");
     const { writeFile } = await import("node:fs/promises");
     await writeFile(segmentPath, raw.replace("## 二、本段关键帧", "- 分镜时长：30 秒\n\n## 二、本段关键帧"), "utf8");
-    const { assembleContentTree } = await import("ai-video-workflow/lib/content-assemble");
+    const { assembleContentTree } = await import("cranefilm/lib/content-assemble");
     await assembleContentTree(fixture.projectRoot, { force: true });
     const preview = await fixture.request("/api/project/structure/preview", "POST", { operations: [
       { type: "add", parentId: shot.id, kind: "storyboard", id: randomUUID(), name: "第三段" },

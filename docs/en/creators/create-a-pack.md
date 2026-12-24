@@ -1,6 +1,6 @@
 # Create a Pack
 
-Use `ai-video-workflow new-pack --name my-pack` (equivalent: `node apps/cli/dist/index.js new-pack --name my-pack`) to create a workflow pack scaffold in the **current directory**, for example `my-pack/`.
+Use `cranefilm new-pack --name my-pack` (equivalent: `node apps/cli/dist/index.js new-pack --name my-pack`) to create a workflow pack scaffold in the **current directory**, for example `my-pack/`.
 
 ## Generated structure
 

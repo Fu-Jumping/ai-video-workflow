@@ -1,5 +1,5 @@
 // 模块 2D：零第三方依赖双屏实时项目文件监听引擎（仅用 Node 原生 fs.watch）。
-// - 严格路径黑名单 + 白名单，屏蔽 .avw/project.lock 10 秒心跳、锁文件、日志、任务、快照、缓存与临时文件；
+// - 严格路径黑名单 + 白名单，屏蔽 .cranefilm/project.lock 10 秒心跳、锁文件、日志、任务、快照、缓存与临时文件；
 // - 350ms 防抖聚合，输出脱敏相对 POSIX 路径（去重上限 30 条，绝不夹带绝对路径或正文）；
 // - 耦合 project-write-lock 自写抑制计数 + 300ms 宽限期，防桌面端自写触发自我刷新循环；
 // - 启动失败或触发 error 事件时安全关闭并静默回退，绝不崩溃或泄露 Windows 目录句柄。
@@ -124,8 +124,8 @@ export function classifyProjectWatchedRelPath(
     return null;
   }
 
-  if (lowerTop === ".avw") {
-    // 忽略 .avw 根目录本身事件及所有高频/内部文件
+  if (lowerTop === ".cranefilm") {
+    // 忽略 .cranefilm 根目录本身事件及所有高频/内部文件
     if (lowerSegments.length < 2) return null;
     const second = lowerSegments[1]!;
     if (
@@ -141,30 +141,30 @@ export function classifyProjectWatchedRelPath(
       return null;
     }
 
-    // 2A. .avw 白名单
+    // 2A. .cranefilm 白名单
     if (second === "review-queue") {
-      // 仅放行 .avw/review-queue/*.json，严格排除 archive/ 及临时文件
+      // 仅放行 .cranefilm/review-queue/*.json，严格排除 archive/ 及临时文件
       if (lowerSegments.length === 3 && lowerFileName.endsWith(".json")) {
         return { relPath: normalized, category: "review-queue" };
       }
       return null;
     }
-    if (lower === ".avw/review-annotations.json") {
+    if (lower === ".cranefilm/review-annotations.json") {
       return { relPath: normalized, category: "annotations" };
     }
-    if (lower === ".avw/review-baseline/manifest.json") {
+    if (lower === ".cranefilm/review-baseline/manifest.json") {
       return { relPath: normalized, category: "baseline" };
     }
     if (second === "proposals" && lowerSegments.length >= 3) {
       return { relPath: normalized, category: "review-queue" };
     }
-    if (lower === ".avw/shot-overrides.json" || lower === ".avw/sequence.json") {
+    if (lower === ".cranefilm/shot-overrides.json" || lower === ".cranefilm/sequence.json") {
       return { relPath: normalized, category: "content" };
     }
-    if (lower === ".avw/references.json") {
+    if (lower === ".cranefilm/references.json") {
       return { relPath: normalized, category: "media" };
     }
-    if (lower === ".avw/dreamina-bindings.json") {
+    if (lower === ".cranefilm/dreamina-bindings.json") {
       return { relPath: normalized, category: "config" };
     }
     return null;

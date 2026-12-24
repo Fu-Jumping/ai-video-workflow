@@ -3,8 +3,8 @@
 // - POST /api/project/collab/sync-ides  （受写锁保护，strict schema，readonly 拦截返回 HTTP 200 write-mode-readonly）
 // - GET  /api/project/collab/handoff    （只读，允许 readonly 模式，严格枚举 target 与安全边界校验）
 import { z } from "zod";
-import { SUPPORTED_IDES } from "ai-video-workflow/lib/constants";
-import type { Ide } from "ai-video-workflow/lib/types";
+import { SUPPORTED_IDES } from "cranefilm/lib/constants";
+import type { Ide } from "cranefilm/lib/types";
 
 import {
   COLLAB_HANDOFF_TARGETS,

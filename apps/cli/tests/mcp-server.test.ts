@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 
 async function createChineseMcpProject(): Promise<string> {
-  const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-mcp-server-cn-"));
+  const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mcp-server-cn-"));
   tempRoots.push(projectRoot);
   await fs.writeFile(
     path.join(projectRoot, "project.config.yaml"),
@@ -91,17 +91,17 @@ describe("MCP resources", () => {
 
     expect(resources.map((resource) => resource.uri)).toEqual(
       expect.arrayContaining([
-        "ai-video-workflow://project/summary",
-        "ai-video-workflow://project/config",
-        "ai-video-workflow://pack/official-ai-video/overview",
-        "ai-video-workflow://workflow/steps",
-        "ai-video-workflow://workflow/step/1",
-        "ai-video-workflow://workflow/step/6",
-        "ai-video-workflow://workflow/step/7",
-        "ai-video-workflow://shots/index",
-        "ai-video-workflow://shots/shot-001",
-        "ai-video-workflow://handoff/project",
-        "ai-video-workflow://verification/commands"
+        "cranefilm://project/summary",
+        "cranefilm://project/config",
+        "cranefilm://pack/official-ai-video/overview",
+        "cranefilm://workflow/steps",
+        "cranefilm://workflow/step/1",
+        "cranefilm://workflow/step/6",
+        "cranefilm://workflow/step/7",
+        "cranefilm://shots/index",
+        "cranefilm://shots/shot-001",
+        "cranefilm://handoff/project",
+        "cranefilm://verification/commands"
       ])
     );
     expect(JSON.stringify(resources)).not.toMatch(/[A-Z]:\\|[A-Z]:\/|file:\/\/|vscode:\/\//);
@@ -144,7 +144,7 @@ describe("MCP resources", () => {
         }
       ]
     });
-    const handoff = resources.find((resource) => resource.uri === "ai-video-workflow://handoff/project")?.text ?? "";
+    const handoff = resources.find((resource) => resource.uri === "cranefilm://handoff/project")?.text ?? "";
     expect(handoff).toContain("- shot-001: 内容/场-001/镜头组-001/镜头-001/00_镜头-001.md, 05_视频提示词/镜头组-001/镜头-001.md");
     expect(handoff).not.toContain(", ,");
     expect(handoff).toContain("镜头-002-关键帧-01.md, 04_图片提示词/镜头组-001/镜头-002-关键帧-02.md");
@@ -203,7 +203,7 @@ describe("MCP tools", () => {
     }
   });
 
-  test("review_push MCP tool pushes modified files to .avw/review-queue/ with checks", async () => {
+  test("review_push MCP tool pushes modified files to .cranefilm/review-queue/ with checks", async () => {
     const projectRoot = await createChineseMcpProject();
     const { initOrReadReviewBaseline } = await import("../src/lib/review-queue.js");
     await initOrReadReviewBaseline(projectRoot);
@@ -297,7 +297,7 @@ describe("MCP server", () => {
     await client.connect(clientTransport);
 
     const serverInfo = await client.getServerVersion();
-    expect(serverInfo?.name).toBe("ai-video-workflow");
+    expect(serverInfo?.name).toBe("cranefilm");
     expect(serverInfo?.version).toBe("0.1.0");
 
     await client.close();
@@ -324,7 +324,7 @@ describe("MCP server", () => {
 
     try {
       const firstList = await client.listResources();
-      expect(firstList.resources.some((r) => r.uri === "ai-video-workflow://shots/shot-001")).toBe(true);
+      expect(firstList.resources.some((r) => r.uri === "cranefilm://shots/shot-001")).toBe(true);
       expect(treeSpy).toHaveBeenCalledTimes(1);
       expect(modeSpy).toHaveBeenCalledTimes(1);
 
@@ -339,7 +339,7 @@ describe("MCP server", () => {
       );
 
       const secondList = await client.listResources();
-      expect(secondList.resources.some((r) => r.uri === "ai-video-workflow://shots/shot-002")).toBe(true);
+      expect(secondList.resources.some((r) => r.uri === "cranefilm://shots/shot-002")).toBe(true);
       expect(treeSpy).toHaveBeenCalledTimes(2);
       expect(modeSpy).toHaveBeenCalledTimes(2);
 
@@ -405,7 +405,7 @@ describe("MCP server", () => {
       // D5: Resource read error also redacts host absolute paths
       let readErrMessage = "";
       try {
-        await client.readResource({ uri: "ai-video-workflow://project/summary" });
+        await client.readResource({ uri: "cranefilm://project/summary" });
       } catch (error) {
         readErrMessage = error instanceof Error ? error.message : String(error);
       }
@@ -442,7 +442,7 @@ describe("MCP server", () => {
     );
 
     await fs.outputFile(
-      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      path.join(projectRoot, ".cranefilm", "shot-overrides.json"),
       JSON.stringify(
         {
           version: 1,
@@ -472,7 +472,7 @@ describe("MCP server", () => {
     try {
       const summaryToolRes = await client.callTool({ name: "get_project_summary", arguments: {} });
       const summaryToolJson = JSON.parse((summaryToolRes.content as Array<{ type: string; text: string }>)[0]!.text) as Record<string, unknown>;
-      const summaryResourceRes = await client.readResource({ uri: "ai-video-workflow://project/summary" });
+      const summaryResourceRes = await client.readResource({ uri: "cranefilm://project/summary" });
       const summaryResourceJson = JSON.parse((summaryResourceRes.contents[0] as { text: string }).text) as Record<string, unknown>;
 
       expect(summaryToolJson).toEqual(summaryResourceJson);

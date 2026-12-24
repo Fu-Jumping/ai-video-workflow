@@ -1,16 +1,16 @@
 // AI 生成双对话共享限额闸门 + 65 模型预检 + 队列去重 + 走法 1/走法 2 续做编排 + AI 撤队边界。
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { buildContentTree } from "ai-video-workflow/lib/content-tree";
-import { loadMaterialIndex } from "ai-video-workflow/lib/content-assemble";
+import { buildContentTree } from "cranefilm/lib/content-tree";
+import { loadMaterialIndex } from "cranefilm/lib/content-assemble";
 import {
   DEFAULT_IMAGE_MODEL_KEY,
   DEFAULT_VIDEO_MODEL_KEY,
   validateModelSettings,
-} from "ai-video-workflow/lib/libtv/model-catalog";
-import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "ai-video-workflow/lib/libtv/model-pricing";
-import { canonicalMediaObjectId, type MediaRecord } from "ai-video-workflow/lib/media-records";
-import { primaryMediaCandidate } from "ai-video-workflow/lib/media-human-state";
+} from "cranefilm/lib/libtv/model-catalog";
+import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "cranefilm/lib/libtv/model-pricing";
+import { canonicalMediaObjectId, type MediaRecord } from "cranefilm/lib/media-records";
+import { primaryMediaCandidate } from "cranefilm/lib/media-human-state";
 import { promptPlaceholders } from "../references/asset-cache.js";
 import type { StructuredToolResult } from "../project/read-types.js";
 
@@ -650,7 +650,7 @@ export async function executeContinuationPathGate(
     };
   }
 
-  // 走法 2：先做前 2 条，剩余全部落盘至 .avw/batch-continuations.json。
+  // 走法 2：先做前 2 条，剩余全部落盘至 .cranefilm/batch-continuations.json。
   const firstTwo = expanded.slice(0, 2);
   const remaining = expanded.slice(2);
   const subPrepared = await host.prepareGenerationBatch({

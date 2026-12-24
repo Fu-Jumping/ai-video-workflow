@@ -10,8 +10,8 @@ import {
   type MediaCandidateRecord,
   type MediaRecord,
   type MediaVariantEntry,
-} from "ai-video-workflow/lib/media-records";
-import { assembleContentTree, loadMaterialIndex } from "ai-video-workflow/lib/content-assemble";
+} from "cranefilm/lib/media-records";
+import { assembleContentTree, loadMaterialIndex } from "cranefilm/lib/content-assemble";
 
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
 import { candidateSha256, mediaAssetViewOf, type MediaAssetView, type MediaStatusSummary } from "./read-model.js";
@@ -214,7 +214,7 @@ export async function applyMediaReview(
     }));
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
-    const isAvwInvalid = error instanceof MediaReviewStoreError || message.includes(".avw");
+    const isAvwInvalid = error instanceof MediaReviewStoreError || message.includes(".cranefilm");
     return {
       ok: false,
       code: isAvwInvalid ? "media-review-file-invalid" : "media-review-failed",

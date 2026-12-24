@@ -19,8 +19,8 @@
 - [ ] `pnpm audit:public-release:strict`
 - [ ] `pnpm docs:check-bilingual`
 - [ ] `pnpm verify:v0.2`
-- [ ] `pnpm --filter ai-video-workflow exec tsc --noEmit`
-- [ ] `pnpm --filter avw-desktop exec tsc --noEmit`
+- [ ] `pnpm --filter cranefilm exec tsc --noEmit`
+- [ ] `pnpm --filter cranefilm-desktop exec tsc --noEmit`
 - [ ] `pnpm desktop:build`
 - [ ] `pnpm desktop:test` (or targeted Vitest suites with real output below)
 

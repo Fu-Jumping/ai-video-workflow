@@ -1,6 +1,6 @@
-appId: dev.avw.desktop
-productName: AVW Desktop
-artifactName: AVW-Desktop-${version}-${arch}-Setup.${ext}
+appId: dev.cranefilm.desktop
+productName: CraneFilm
+artifactName: CraneFilm-${version}-${arch}-Setup.${ext}
 directories:
   output: release
 files:
@@ -27,7 +27,10 @@ extraResources:
     to: LICENSES
   - from: resources/ffmpeg/win32-x64
     to: ffmpeg/win32-x64
+  - from: build/icon.png
+    to: icon.png
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch:

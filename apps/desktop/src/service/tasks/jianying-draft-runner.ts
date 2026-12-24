@@ -5,7 +5,7 @@
 // - 正确区分物理源素材时长与裁切区间，避免闪回复用与裁剪段出错；
 // - 复用/闪回视频去重复制至 materials/video/，并生成唯一片段 id；
 // - 写入双语字幕文本轨（materials.texts + text track）；
-// - 索引 root_meta_info.json 改写采用同卷临时文件 + 原子改名，失败时删草稿目录并从 .avw/root_meta_info.backup.json 恢复原索引。
+// - 索引 root_meta_info.json 改写采用同卷临时文件 + 原子改名，失败时删草稿目录并从 .cranefilm/root_meta_info.backup.json 恢复原索引。
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -20,7 +20,7 @@ import {
   draftsRootFromIndex,
   resolveJianyingProfile,
   type DraftPlan,
-} from "ai-video-workflow/lib/jianying-draft";
+} from "cranefilm/lib/jianying-draft";
 
 const execFileAsync = promisify(execFile);
 
@@ -163,7 +163,7 @@ async function jianyingIsRunningAsync(signal?: AbortSignal): Promise<boolean> {
 /** CLI 随包分发的加解密工具（apps/cli/vendor/win-x64/jycrypto.exe）；找不到即降级。 */
 function defaultResolveJycryptoPath(): string | null {
   try {
-    const libPath = createRequire(import.meta.url).resolve("ai-video-workflow/lib/jianying-draft");
+    const libPath = createRequire(import.meta.url).resolve("cranefilm/lib/jianying-draft");
     const cliRoot = path.resolve(path.dirname(libPath), "..", "..");
     const exe = path.join(cliRoot, "vendor", "win-x64", "jycrypto.exe");
     return existsSync(exe) ? exe : null;
@@ -506,7 +506,7 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
     const cleanup = (): Promise<void> => rm(draftDir, { recursive: true, force: true }).catch(() => undefined);
     let backupContent: string | null = null;
     try {
-      const plainDir = path.join(draftDir, ".avw");
+      const plainDir = path.join(draftDir, ".cranefilm");
       await mkdir(plainDir, { recursive: true });
       await mkdir(path.join(draftDir, "Timelines", ctx.ids.timelineId), { recursive: true });
       await mkdir(path.join(draftDir, "materials", "video"), { recursive: true });
@@ -615,7 +615,7 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
         await writeFile(path.join(draftDir, "common_attachment", name), "", "utf8");
       }
 
-      // 索引注册：原索引先备份到 .avw/root_meta_info.backup.json，再同卷临时文件 + rename 原子替换。
+      // 索引注册：原索引先备份到 .cranefilm/root_meta_info.backup.json，再同卷临时文件 + rename 原子替换。
       const indexRaw = await readFile(indexFilePath, "utf8");
       backupContent = indexRaw;
       const backupPath = path.join(plainDir, "root_meta_info.backup.json");

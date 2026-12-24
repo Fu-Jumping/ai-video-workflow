@@ -137,19 +137,19 @@
   2. **远端明确失败**（`failed` / `canceled`）：核对错误信息调整提示词或参数，再重新走报价与用户确认流程；
   3. **生成成功但本地保存失败**：任务已成功产出的 `resourceId` 可通过 `resource get <resourceId>` 核实后直接补下载，**绝不重新生成扣费**。
 
-### 5.2 下载与 `ai-video-workflow media ingest` 标准入库
+### 5.2 下载与 `cranefilm media ingest` 标准入库
 
 - **禁止直接把下载文件堆进 `outputs/`**：`outputs/` 仅保留 Step 6 成片导出与粗剪素材包。
 - 正确落地步骤：
   1. **下载到临时目录**：执行 `dreamina-canvas resource download <resourceId> --project-id <projectId> --output <临时目录或临时文件路径> --format json`，确认返回的 `path`、`size`、`sha256` 完整有效。
   2. **使用本项目 CLI 收编入库**（建议先加 `--dry-run` 预览归档路径，再正式执行）：
      - Step 2 角色/场景/道具/衔接帧参考图：
-       - `ai-video-workflow media ingest --project <项目路径> --target @角色名三视图 --file <临时文件>`
-       - （多装束写 `@角色名_装束三视图`，场景写 `@场景名场景图`，道具写 `@道具名道具图`，衔接帧写 `@名称衔接帧`；批量参考图目录可用 `ai-video-workflow media import-batch <临时目录> --project <项目路径>`）
+       - `cranefilm media ingest --project <项目路径> --target @角色名三视图 --file <临时文件>`
+       - （多装束写 `@角色名_装束三视图`，场景写 `@场景名场景图`，道具写 `@道具名道具图`，衔接帧写 `@名称衔接帧`；批量参考图目录可用 `cranefilm media import-batch <临时目录> --project <项目路径>`）
      - Step 4 关键帧：
-       - `ai-video-workflow media ingest --project <项目路径> --target 镜头-001/关键帧-01 --file <临时文件>`
+       - `cranefilm media ingest --project <项目路径> --target 镜头-001/关键帧-01 --file <临时文件>`
      - Step 5 镜头视频：
-       - `ai-video-workflow media ingest --project <项目路径> --target 镜头-001 --file <临时文件>`
-       - 若远端大体积视频暂不下载本地而只登记生成进度与积分消耗，可用 `ai-video-workflow media mark-generated --project <项目路径> --shot 镜头-001 --status generated --credits <消耗积分>` 轻量回写记录。
-  3. **刷新发片总单预览**：运行 `ai-video-workflow content assemble --project <项目路径>`，自动刷新 `04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 中的「媒体预览」只读区块。
-  4. **人审选片与废片瘦身**：`media ingest` 收编后的记录四态固定为「平台已完成 / 已下载 / 审核状态：未审 / 选用：否」，由用户审阅后在 `素材记录/`（或 Obsidian 审阅队列）决定可用性与选用；已审不可用且未选用的本地大文件通过 `ai-video-workflow media prune --project <项目路径> --dry-run` 预览后再清理。
+       - `cranefilm media ingest --project <项目路径> --target 镜头-001 --file <临时文件>`
+       - 若远端大体积视频暂不下载本地而只登记生成进度与积分消耗，可用 `cranefilm media mark-generated --project <项目路径> --shot 镜头-001 --status generated --credits <消耗积分>` 轻量回写记录。
+  3. **刷新发片总单预览**：运行 `cranefilm content assemble --project <项目路径>`，自动刷新 `04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 中的「媒体预览」只读区块。
+  4. **人审选片与废片瘦身**：`media ingest` 收编后的记录四态固定为「平台已完成 / 已下载 / 审核状态：未审 / 选用：否」，由用户审阅后在 `素材记录/`（或 Obsidian 审阅队列）决定可用性与选用；已审不可用且未选用的本地大文件通过 `cranefilm media prune --project <项目路径> --dry-run` 预览后再清理。

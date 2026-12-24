@@ -1,5 +1,5 @@
 // V4 UI-1B 服务端专项测试：
-// 1. 全局「项目配置」GET/PUT/reset-overrides 路由、65 模型校验与 .avw/shot-overrides.json 单镜改写统计/清理；
+// 1. 全局「项目配置」GET/PUT/reset-overrides 路由、65 模型校验与 .cranefilm/shot-overrides.json 单镜改写统计/清理；
 // 2. 真实平台（LibTV）批处理快照、动态活动平台解析、自由创作台无硬编码 mock、账本与人读投影估算/实扣双口径；
 // 3. 应用设置 aiAutoFollowJump 默认值与持久化、readonly 强制关闭 aiAutoGenerate；
 // 全部请求走进程内路由或 127.0.0.1 环回测试配置，严禁发起任何真实外网请求。
@@ -9,9 +9,9 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { LIBTV_VIDEO_MODELS } from "ai-video-workflow/lib/libtv/model-catalog";
-import { MODEL_PRICING_UPDATED_AT } from "ai-video-workflow/lib/libtv/model-pricing";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
+import { LIBTV_VIDEO_MODELS } from "cranefilm/lib/libtv/model-catalog";
+import { MODEL_PRICING_UPDATED_AT } from "cranefilm/lib/libtv/model-pricing";
+import { readProjectConfig } from "cranefilm/lib/project-config";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createProjectSession } from "../src/service/project/session.js";
@@ -118,7 +118,7 @@ describe("V4 UI-1B 全局项目配置 API 与单镜改写管理", () => {
   it("GET / PUT / reset-overrides 完整读写 6 项扩展字段、校验 65 模型并统计与重置单镜改写", async () => {
     const projectRoot = await makeFixture("project-config");
     const settingsDir = await makeTempDir("avw-ui1b-settings-");
-    const avwDir = path.join(projectRoot, ".avw");
+    const avwDir = path.join(projectRoot, ".cranefilm");
     await mkdir(avwDir, { recursive: true });
     await writeFile(
       path.join(avwDir, "shot-overrides.json"),
@@ -355,7 +355,7 @@ describe("V4 UI-1B 全局项目配置 API 与单镜改写管理", () => {
     expect(roReset.json.ok).toBe(false);
     expect(roReset.json.error?.code).toBe("write-mode-readonly");
 
-    // 6. .avw/shot-overrides.json 损坏时显式报 shot-overrides-corrupt，不静默吞错当成 0 覆盖
+    // 6. .cranefilm/shot-overrides.json 损坏时显式报 shot-overrides-corrupt，不静默吞错当成 0 覆盖
     await api.settings.save({ writeMode: "approval" });
     await writeFile(path.join(avwDir, "shot-overrides.json"), "{ broken-json", "utf8");
     const corruptGet = await api.request("GET", "/api/project/config");
@@ -483,7 +483,7 @@ describe("V4 UI-1B 真实平台批处理、自由创作台与账本双口径", (
 
   it("账本投影与 CSV 准确区分真实实扣与模拟记录，绝不写死「全部金额均为模拟成本」", async () => {
     const projectRoot = await makeFixture("ledger-projection");
-    const avwDir = path.join(projectRoot, ".avw");
+    const avwDir = path.join(projectRoot, ".cranefilm");
     await mkdir(avwDir, { recursive: true });
 
     const realRow = taskLedgerRow(

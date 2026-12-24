@@ -1,14 +1,14 @@
-# AI Video Workflow
+# CraneFilm
 
-**AI Video Workflow** turns scattered chat prompts into a verifiable, version-controlled local film production folder — uniting the **AVW Desktop Director Workbench**, a **deterministic CLI & zero-install MCP server**, and **11 external AI clients** from initial concept to rough cut and final delivery.
+**CraneFilm** turns scattered chat prompts into a verifiable, version-controlled local film production folder — uniting the **CraneFilm Director Workbench**, a **deterministic CLI & zero-install MCP server**, and **11 external AI clients** from initial concept to rough cut and final delivery.
 
-> **Work Location Rule:** The `ai-video-workflow` repository maintains the workflow toolset (`apps/cli`, `apps/desktop`, `packs/official-ai-video`). Your actual film projects are generated outside this repository and live independently in their own folders.
+> **Work Location Rule:** The `cranefilm` repository maintains the workflow toolset (`apps/cli`, `apps/desktop`, `packs/official-ai-video`). Your actual film projects are generated outside this repository and live independently in their own folders.
 
 ## Choose Your Starting Path
 
 | Who You Are | Best First Step | What You Get |
 | --- | --- | --- |
-| **Film Creator / Director** | [AVW Desktop Guide](./desktop/index.md) | Visual darkroom workbench for Script, World Settings, Storyboard, Media Picking, Reference Library, Centralized Review, and Local MP4 / Jianying Delivery. |
+| **Film Creator / Director** | [CraneFilm Guide](./desktop/index.md) | Visual darkroom workbench for Script, World Settings, Storyboard, Media Picking, Reference Library, Centralized Review, and Local MP4 / Jianying Delivery. |
 | **External AI User (Cursor / Claude / Codex / etc.)** | [External AI Collaboration (11 Clients)](./ide-integrations/external-ai-collaboration.md) | One-click Bundled or Global MCP setup, `.agents/skills/` (9 skills), 13 tools (12 read-only + 1 controlled `review_push`), 12 static resources + 3 dynamic templates, 6 prompts, and `#/review` centralized diff handoff. |
 | **First-Time CLI / Non-Technical User** | [Beginner Agent Start](./quickstart/beginner-agent-init.md) | Copy-ready prompt so your AI assistant sets up the tool repo, runs `init`, and walks you through the Step 1 decision interview. |
 | **Scripted / Power User** | [Quickstart](./quickstart/index.md) | Full CLI commands for `init`, `sync`, `content assemble`, `verify`, `review push`, `ref ingest`, `media ingest`, `roughcut`, and Obsidian vault projection. |
@@ -16,7 +16,7 @@
 ## Core Capabilities
 
 - **Official Flagship Pack (`official-ai-video`)**: Steps 0–7 structured film pipeline (optional Step 0 Research or `--start-from script`), agile direct-to-video and per-shot keyframe flexibility (`workflow.profile: standard | agile`, `workflow.keyframe_mode: all | on_demand | skip`), and unified D64 directory layout.
-- **Director Desktop Workbench (`AVW Desktop v0.1.0`)**: Four-zone darkroom Electron app with Windows x64 zero-elevation installer (bundled LGPL FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK), field-level review diffs, `ANN-xxx` revision tickets, `.avw/shot-overrides.json` manual lock protection, and offline rough-cut timeline delivery.
+- **Director Desktop Workbench (`CraneFilm v0.1.0`)**: Four-zone darkroom Electron app with Windows x64 zero-elevation installer (bundled LGPL FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK), field-level review diffs, `ANN-xxx` revision tickets, `.cranefilm/shot-overrides.json` manual lock protection, and offline rough-cut timeline delivery.
 - **Model-First, Channel-Agnostic**: The generation model decides visual quality; execution channels (LibTV, Dreamina, or manual web upload + `media ingest`) only connect your prompts and assets without locking in creative truth.
 
 ## Documentation Map
@@ -26,7 +26,7 @@
 - [Quickstart](./quickstart/index.md)
 - [Beginner Agent Start](./quickstart/beginner-agent-init.md)
 - [Verify, Review & Iterate](./quickstart/verify-and-iterate.md)
-- [AVW Desktop Guide](./desktop/index.md)
+- [CraneFilm Guide](./desktop/index.md)
 
 ### External AI, Workflow & Models
 

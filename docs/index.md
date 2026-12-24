@@ -2,12 +2,12 @@
 layout: home
 
 hero:
-  name: AI Video Workflow
-  text: File-First AI Film Production Studio
-  tagline: Unite the Director Desktop Workbench, CLI, zero-install MCP server, and 11 external AI clients around one portable local project folder.
+  name: CraneFilm
+  text: AI Film Production Workflow
+  tagline: File-first AI film production workbench uniting the Director Desktop, CLI, zero-install MCP server, and 11 external AI clients around one portable local project folder.
   image:
     src: /logo.svg
-    alt: AI Video Workflow
+    alt: CraneFilm
   actions:
     - theme: brand
       text: Get Started (English)
@@ -23,7 +23,7 @@ features:
   - title: Director Companion Desktop
     details: Darkroom-styled Electron workbench with visual Script, World Settings, Storyboard, Darkroom Media Picking, Reference Library, Centralized Review, and Rough-Cut Timeline.
     link: /en/desktop/
-    linkText: Explore AVW Desktop
+    linkText: Explore CraneFilm
   - title: 11 External AI Clients & Zero-Install MCP
     details: One-click MCP setup for Cursor, Claude Code, Codex, Trae, Antigravity, Windsurf, Cline, Gemini CLI, VS Code Copilot, OpenCode, and Cherry Studio — with 13 tools (12 read-only + 1 controlled review_push), 12 static resources + 3 dynamic templates, 6 prompts, and 9 open-standard skills.
     link: /en/ide-integrations/external-ai-collaboration

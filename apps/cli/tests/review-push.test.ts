@@ -109,12 +109,12 @@ async function createSampleProject(): Promise<string> {
 
   await assembleContentTree(projectRoot, { force: true, skipBackup: true });
   // createProject 现在会自动初始化初始基线；本测试夹具在补充镜头后再测 baseline-init 流程，故先清除自动基线。
-  await fs.remove(path.join(projectRoot, ".avw", "review-baseline"));
+  await fs.remove(path.join(projectRoot, ".cranefilm", "review-baseline"));
   return projectRoot;
 }
 
 describe("review-queue baseline, diff, push, catch-all, accept & revert", () => {
-  test("initializes baseline idempotently and excludes _媒体/ and .avw/", async () => {
+  test("initializes baseline idempotently and excludes _媒体/ and .cranefilm/", async () => {
     const projectRoot = await createSampleProject();
     await fs.ensureDir(path.join(projectRoot, "04_关键帧生成", "场-001", "镜头组-001", "_媒体"));
     await fs.writeFile(
@@ -129,7 +129,7 @@ describe("review-queue baseline, diff, push, catch-all, accept & revert", () => 
     expect(Object.keys(first.manifest.files)).not.toContain(
       "04_关键帧生成/场-001/镜头组-001/_媒体/ignore.md"
     );
-    expect(await fs.pathExists(path.join(projectRoot, ".avw", "review-baseline", "manifest.json"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json"))).toBe(true);
 
     const second = await initOrReadReviewBaseline(projectRoot);
     expect(second.initialized).toBe(false);

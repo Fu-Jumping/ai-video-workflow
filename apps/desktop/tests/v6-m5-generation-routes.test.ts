@@ -13,7 +13,7 @@ import { createServer, type RequestListener, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { parseMediaRecord } from "ai-video-workflow/lib/media-records";
+import { parseMediaRecord } from "cranefilm/lib/media-records";
 
 import { DREAMINA_BINDINGS_REL_PATH } from "../src/service/extensions/dreamina-bindings.js";
 import { DREAMINA_CLI_PATH_ENV_VAR } from "../src/service/extensions/dreamina-cli-runner.js";
@@ -598,7 +598,7 @@ describe("V6-M5 生成扩展 HTTP 路由集成验收", () => {
     expect(badBindRes.status).toBe(400);
     expect(badBindRes.json.ok).toBe(false);
 
-    // 核验 .avw/dreamina-bindings.json 已落盘且状态端点实时反映绑定画布与登录态
+    // 核验 .cranefilm/dreamina-bindings.json 已落盘且状态端点实时反映绑定画布与登录态
     expect(existsSync(path.join(projectRoot, DREAMINA_BINDINGS_REL_PATH))).toBe(true);
     const statusRes = await svc.request("GET", "/api/extensions/generation/status");
     expect(statusRes.status).toBe(200);
@@ -787,7 +787,7 @@ describe("V6-M5 生成扩展 HTTP 路由集成验收", () => {
 
     // 验证零 creditToken 泄漏（HTTP 响应、tasks.jsonl、dreamina-bindings.json）
     stubState = await stub.readState();
-    const tasksJsonl = await readFile(path.join(projectRoot, ".avw", "tasks.jsonl"), "utf8");
+    const tasksJsonl = await readFile(path.join(projectRoot, ".cranefilm", "tasks.jsonl"), "utf8");
     const bindingsRaw = await readFile(path.join(projectRoot, DREAMINA_BINDINGS_REL_PATH), "utf8");
     expect(dispatchRes.rawText).not.toContain(stubState.creditTokenSecret);
     expect(tasksJsonl).not.toContain(stubState.creditTokenSecret);

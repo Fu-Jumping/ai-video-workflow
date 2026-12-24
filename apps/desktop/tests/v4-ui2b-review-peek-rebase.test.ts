@@ -10,8 +10,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createFileProposalStore } from "../src/service/persist/proposal-store.js";
@@ -188,7 +188,7 @@ describe("UI-2B · GET /api/review/peek 与 POST /api/proposals/:id/rebase", () 
     expect(kvSec?.rows?.some((r) => r.label === "目标时长" && r.touched === true)).toBe(true);
     expect(shotJson.data.relatedTargets.some((r) => r.targetKey.startsWith("scene:"))).toBe(true);
 
-    // 4) 安全防越界、敏感目录(.avw/.git/.env/*.key/*.pem)、目录链接防逃逸 & 24-hex/sta/ang/sty 脱敏
+    // 4) 安全防越界、敏感目录(.cranefilm/.git/.env/*.key/*.pem)、目录链接防逃逸 & 24-hex/sta/ang/sty 脱敏
     const badRes = await fetch(`${env.base}/api/review/peek?target=../../secret.txt`, { headers });
     const badJson = (await badRes.json()) as { ok: false; error: { code: string } };
     expect(badJson.ok).toBe(false);
@@ -199,7 +199,7 @@ describe("UI-2B · GET /api/review/peek 与 POST /api/proposals/:id/rebase", () 
     mkdirSync(path.join(env.projectRoot, ".git"), { recursive: true });
     writeFileSync(path.join(env.projectRoot, ".git", "config"), "[core]", "utf8");
     for (const blockedTarget of [
-      "rel:.avw/config.json",
+      "rel:.cranefilm/config.json",
       "rel:.git/config",
       "rel:.env",
       "rel:private.pem",
@@ -289,7 +289,7 @@ describe("UI-2B · GET /api/review/peek 与 POST /api/proposals/:id/rebase", () 
     expect(rebaseJson.data.rebasedStatus).toBe("clean");
     expect(rebaseJson.data.version).toBe(2);
     expect(rebaseJson.data.resolvedCount).toBe(1);
-    expect(existsSync(path.join(env.projectRoot, ".avw", "proposals", "pending", propClean.id, "versions", "v1.proposal.json"))).toBe(true);
+    expect(existsSync(path.join(env.projectRoot, ".cranefilm", "proposals", "pending", propClean.id, "versions", "v1.proposal.json"))).toBe(true);
 
     // 重算后再次 confirm+apply 成功写入，且保留外部对主体气氛的修改！
     const detPost = await env.session.proposalDetail(propClean.id);

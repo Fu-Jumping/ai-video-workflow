@@ -86,7 +86,7 @@ export function isBackupExcludedSegment(segment: string): boolean {
   return backupCredentialNamePatterns.some((pattern) => pattern.test(segment));
 }
 
-/** 相对路径里任何一段命中排除规则，或命中任意层级的 .avw/cache（忽略大小写），整条路径都不进备份。 */
+/** 相对路径里任何一段命中排除规则，或命中任意层级的 .cranefilm/cache（忽略大小写），整条路径都不进备份。 */
 export function isBackupExcludedRelativePath(relativePath: string): boolean {
   const segments = relativePath
     .split(/[\\/]+/u)
@@ -97,7 +97,8 @@ export function isBackupExcludedRelativePath(relativePath: string): boolean {
   if (
     segments.some(
       (segment, index) =>
-        segment.toLowerCase() === ".avw" && segments[index + 1]?.toLowerCase() === "cache"
+        (segment.toLowerCase() === ".cranefilm" || segment.toLowerCase() === ".avw") &&
+        segments[index + 1]?.toLowerCase() === "cache"
     )
   ) {
     return true;

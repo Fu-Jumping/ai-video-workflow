@@ -1,4 +1,4 @@
-// 远端素材复用缓存（.avw/libtv/asset-cache.json）：按 localSha256 + platform 键复用已上传节点，离线准备 0 外呼；
+// 远端素材复用缓存（.cranefilm/libtv/asset-cache.json）：按 localSha256 + platform 键复用已上传节点，离线准备 0 外呼；
 // 同源提供有序占位符提取（promptPlaceholders）与下单哈希（computeOrderHash），与 CLI libtv/order.ts 合同对齐。
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";

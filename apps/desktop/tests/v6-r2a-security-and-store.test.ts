@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createProject } from "ai-video-workflow/lib/init";
+import { createProject } from "cranefilm/lib/init";
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { redactSecrets } from "../src/service/log/secret-redactor.js";
 import { openProject, ProjectOpenError } from "../src/service/project/open-project.js";
@@ -116,7 +116,7 @@ function createAsyncDelayCodec(delayDecryptMs = 0): SecretCodec {
 }
 
 describe("F-P1-42 · document-content 与 settings/propose 符号链接任意文件读取防护", () => {
-  it("拒绝读取和提案修改指向项目外或 .avw 内的符号链接", async () => {
+  it("拒绝读取和提案修改指向项目外或 .cranefilm 内的符号链接", async () => {
     const fx = await createHealthCheckFixture("v6-r2a-symlink");
     fixtures.push(fx);
     const outsideDir = await makeTempDir("avw-r2a-secret-");
@@ -127,7 +127,7 @@ describe("F-P1-42 · document-content 与 settings/propose 符号链接任意文
     await unlink(scriptPath);
     await symlink(outsideSecret, scriptPath, "file");
 
-    const avwSecret = path.join(fx.projectRoot, ".avw", "secret-doc.md");
+    const avwSecret = path.join(fx.projectRoot, ".cranefilm", "secret-doc.md");
     await mkdir(path.dirname(avwSecret), { recursive: true });
     await writeFile(avwSecret, "INTERNAL-AVW-SECRET\n", "utf8");
     const kernelPath = path.join(fx.projectRoot, "01_概念策划", "故事内核.md");
@@ -189,7 +189,7 @@ describe("F-P1-46 · 已退役 external-refs 端点不再暴露且不落盘", ()
     const listRes = await api("GET", "/api/project/external-refs");
     expect([404, 405]).toContain(listRes.status);
 
-    expect(existsSync(path.join(fx.projectRoot, ".avw", "external-refs.json"))).toBe(false);
+    expect(existsSync(path.join(fx.projectRoot, ".cranefilm", "external-refs.json"))).toBe(false);
   });
 });
 
@@ -251,14 +251,14 @@ describe("F-P1-50 · openProject 版本兼容与 V5 遗留项目识别", () => {
     await writeFile(cfgPath, rawCfg.replace(/^formatVersion:.*\r?\n/mu, ""), "utf8");
     await mkdir(path.join(legacyRoot, "桌面智能体"), { recursive: true });
     await writeFile(path.join(legacyRoot, "桌面智能体", "sequence.json"), "{}", "utf8");
-    await rm(path.join(legacyRoot, ".avw"), { recursive: true, force: true });
+    await rm(path.join(legacyRoot, ".cranefilm"), { recursive: true, force: true });
 
     const err = await openProject(legacyRoot).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ProjectOpenError);
     expect((err as ProjectOpenError).code).toBe("legacy-or-incomplete-project");
     expect((err as ProjectOpenError).message).toContain("桌面智能体");
     expect((err as ProjectOpenError).hint).toContain("迁移");
-    expect(existsSync(path.join(legacyRoot, ".avw"))).toBe(false);
+    expect(existsSync(path.join(legacyRoot, ".cranefilm"))).toBe(false);
   });
 });
 
@@ -290,16 +290,16 @@ describe("F-P1-51 · 持久化损坏备份（.corrupt-*.bak）与防静默覆盖
     // 显式 resetCorrupt 后先备份再写入
     const resetRes = await writeSequenceTable(fx.projectRoot, input, { resetCorrupt: true });
     expect(resetRes.ok).toBe(true);
-    const avwEntries = await readdir(path.join(fx.projectRoot, ".avw"));
+    const avwEntries = await readdir(path.join(fx.projectRoot, ".cranefilm"));
     const bak = avwEntries.find((name) => name.startsWith("sequence.json.corrupt-") && name.endsWith(".bak"));
     expect(bak).toBeDefined();
-    expect(await readFile(path.join(fx.projectRoot, ".avw", bak!), "utf8")).toBe("{ broken-sequence-json");
+    expect(await readFile(path.join(fx.projectRoot, ".cranefilm", bak!), "utf8")).toBe("{ broken-sequence-json");
   });
 
   it("edl-checklist.json 损坏时读不写盘，首次写入前原子备份", async () => {
     const fx = await createHealthCheckFixture("v6-r2a-corrupt-bak");
     fixtures.push(fx);
-    const avwDir = path.join(fx.projectRoot, ".avw");
+    const avwDir = path.join(fx.projectRoot, ".cranefilm");
     await mkdir(avwDir, { recursive: true });
     const edlPath = path.join(avwDir, "edl-checklist.json");
     await writeFile(edlPath, "{ broken-edl", "utf8");

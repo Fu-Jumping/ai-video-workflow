@@ -4,7 +4,7 @@
 
 # 参与贡献指南（Contributing）
 
-感谢你关注并参与 **AI Video Workflow** 的开源共建！无论你是修复缺陷、完善中英双语文档、扩展新的工作流包与生成模型适配，还是改进桌面工作台与 MCP 服务，这份指南都会帮你快速了解仓库边界、本地验证命令与提交流程。
+感谢你关注并参与 **CraneFilm** 的开源共建！无论你是修复缺陷、完善中英双语文档、扩展新的工作流包与生成模型适配，还是改进桌面工作台与 MCP 服务，这份指南都会帮你快速了解仓库边界、本地验证命令与提交流程。
 
 ---
 
@@ -12,8 +12,8 @@
 
 在动手改动前，请先牢记一条核心边界：
 
-- **本仓库（`ai-video-workflow`）是工具仓库**：只用于维护命令行工具（`apps/cli`）、Electron 导演伴侣桌面端（`apps/desktop`）、官方工作流包（`packs/official-ai-video`）、公开文档（`docs/`）以及一份脱敏的官方示例项目（`examples/官方示例-云上早市/`）。
-- **真实短片创作项目位于本仓库之外**：请勿将个人短片项目、生成的图片/视频成品、私人调研资料或本地运行状态目录（`.avw/`、`.libtv/`）提交进本仓库。
+- **本仓库（`cranefilm`）是工具仓库**：只用于维护命令行工具（`apps/cli`）、Electron 导演伴侣桌面端（`apps/desktop`）、官方工作流包（`packs/official-ai-video`）、公开文档（`docs/`）以及一份脱敏的官方示例项目（`examples/官方示例-云上早市/`）。
+- **真实短片创作项目位于本仓库之外**：请勿将个人短片项目、生成的图片/视频成品、私人调研资料或本地运行状态目录（`.cranefilm/`、`.libtv/`）提交进本仓库。
 
 ---
 
@@ -28,8 +28,8 @@
 ### 克隆、安装与构建
 
 ```bash
-git clone https://github.com/Fu-Jumping/ai-video-workflow.git
-cd ai-video-workflow
+git clone https://github.com/Fu-Jumping/cranefilm.git
+cd cranefilm
 pnpm install
 pnpm --filter ./apps/cli build
 ```
@@ -54,8 +54,8 @@ pnpm --filter ./apps/cli build
 | `pnpm audit:public-release:strict` | 零豁免公开合规审计（`PUB-01`–`PUB-07`）：本机路径脱敏、私有引用拦截、密钥模式、预编译二进制、危险安装脚本、公开文档死链、视觉资产登记 |
 | `pnpm docs:check-bilingual` | 中英双语文档 1:1 对等校验（`README`、`CONTRIBUTING`、`docs/en/**` ↔ `docs/zh/**`）、全仓库关键目录零符号链接检查，以及 `.github/skills/*/SKILL.md` 元数据校验 |
 | `pnpm verify:v0.2` | CLI 构建 + VitePress 文档构建（含死链检查）+ CLI 全量 Vitest 测试 + 官方示例 `sync` 与 `verify`（跑完后工作区须保持零脏改动） |
-| `pnpm --filter ai-video-workflow exec tsc --noEmit` | CLI 严格 TypeScript 类型检查 |
-| `pnpm --filter avw-desktop exec tsc --noEmit` | 桌面端严格 TypeScript 类型检查 |
+| `pnpm --filter cranefilm exec tsc --noEmit` | CLI 严格 TypeScript 类型检查 |
+| `pnpm --filter cranefilm-desktop exec tsc --noEmit` | 桌面端严格 TypeScript 类型检查 |
 | `pnpm desktop:build` | 桌面端 Electron 主进程、预加载脚本、随包 MCP 入口与前端完整构建 |
 | `pnpm desktop:test` | 桌面端 Vitest 自动化测试套件（含服务端、界面、打包与安全契约测试） |
 | `node --test scripts/audit-public-release.test.mjs` | 公开合规审计脚本自身回归测试 |

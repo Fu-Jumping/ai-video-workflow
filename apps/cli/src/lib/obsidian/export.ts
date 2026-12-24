@@ -214,7 +214,7 @@ async function assertVaultOwnership(projectRoot: string, outRoot: string, inProj
 }
 
 function exportLockPath(outRoot: string): string {
-  return path.join(path.dirname(path.resolve(outRoot)), `${path.basename(outRoot)}.ai-video-workflow-export.lock`);
+  return path.join(path.dirname(path.resolve(outRoot)), `${path.basename(outRoot)}.cranefilm-export.lock`);
 }
 
 async function acquireExportLock(outRoot: string, projectName: string): Promise<() => Promise<void>> {
@@ -716,7 +716,7 @@ function createManifest(
   const viewMode = sameFsPath(outRoot, resolveInProjectObsidianView(projectRoot)) ? "in-project-view" : "external-vault";
   return {
     schemaVersion: 2,
-    generator: "ai-video-workflow",
+    generator: "cranefilm",
     generatedAt: new Date().toISOString(),
     projectName,
     projectRoot: ".",

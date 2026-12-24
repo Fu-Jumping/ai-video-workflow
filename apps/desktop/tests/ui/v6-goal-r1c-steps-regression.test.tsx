@@ -477,7 +477,7 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
                 visualBody: String(b.visualBody ?? kf.visualBody),
                 assembledPrompt: String(b.assembledPrompt ?? kf.assembledPrompt),
               },
-              snapshotRelPath: ".avw/snapshots/s4.json",
+              snapshotRelPath: ".cranefilm/snapshots/s4.json",
             });
           },
         },
@@ -515,7 +515,7 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
                 })),
                 assembledPrompt: String(b.assembledPrompt ?? shot.assembledPrompt),
               },
-              snapshotRelPath: ".avw/snapshots/s5.json",
+              snapshotRelPath: ".cranefilm/snapshots/s5.json",
             });
           },
         },
@@ -697,7 +697,7 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
               relPath: "02_世界设定/角色/沈安/00_沈安.md",
               fileSha256: SHA_2,
               sectionSha256: SHA_2,
-              snapshotRelPath: ".avw/snapshots/s2.json",
+              snapshotRelPath: ".cranefilm/snapshots/s2.json",
               sectionText: "ok",
             });
           },
@@ -754,7 +754,7 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
                 linkedShots: [],
               },
             ]);
-            return okBody({ entityId: NEW_CHR_ID, category: "character", name: "新角色阿青", relPath: "02_世界设定/角色/新角色阿青/00_新角色阿青.md", sha256: SHA_2, snapshotRelPath: ".avw/snapshots/create.json" });
+            return okBody({ entityId: NEW_CHR_ID, category: "character", name: "新角色阿青", relPath: "02_世界设定/角色/新角色阿青/00_新角色阿青.md", sha256: SHA_2, snapshotRelPath: ".cranefilm/snapshots/create.json" });
           },
         },
       ]),

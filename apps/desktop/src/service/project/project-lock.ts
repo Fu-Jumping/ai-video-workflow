@@ -40,7 +40,7 @@ export interface ProjectLockHandle {
   readonly record: ProjectLockRecord;
   /** 测试与调试辅助：立即续写一次心跳（仅当锁仍属自己）。 */
   refreshHeartbeat(): Promise<void>;
-  /** 仅当锁仍属于自己 instanceId 时移除；若 .avw 目录变空则一并清理。 */
+  /** 仅当锁仍属于自己 instanceId 时移除；若 .cranefilm 目录变空则一并清理。 */
   release(): Promise<void>;
 }
 
@@ -167,7 +167,7 @@ async function cleanupAvwDirIfEmpty(avwDir: string): Promise<void> {
 }
 
 /**
- * 尝试获取项目级互斥锁 `<projectRoot>/.avw/project.lock`。
+ * 尝试获取项目级互斥锁 `<projectRoot>/.cranefilm/project.lock`。
  * 仅应在 `openProject` 只读校验通过后调用，失败分支或释放后保持目录干净。
  */
 export async function acquireProjectLock(

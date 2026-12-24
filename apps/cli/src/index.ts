@@ -125,7 +125,7 @@ async function readProjectPack(projectRoot: string): Promise<string> {
 }
 
 const program = new Command();
-program.name("ai-video-workflow").description("AI video workflow CLI");
+program.name("cranefilm").description("AI video workflow CLI");
 program.version("0.1.0", "-V, --version", "显示版本号");
 program.option("--debug", "Print internal stack traces for CLI errors", false);
 program.option("--non-interactive", "Disable interactive prompts for scripted/AI agent runs", false);
@@ -824,7 +824,7 @@ program
 
 program
   .command("mcp-server")
-  .description("Start an MCP stdio server for a project (read-only context tools plus review_push into .avw/review-queue/)")
+  .description("Start an MCP stdio server for a project (read-only context tools plus review_push into .cranefilm/review-queue/)")
   .requiredOption("--project <path>")
   .option("--ide <ide>", "AI IDE target (defaults to project.config.yaml)")
   .action((options, command) => runCliAction(async () => {
@@ -908,11 +908,11 @@ const SUPPORTED_REF_LIST_KINDS: readonly ("all" | SharedReferenceKind)[] = ["all
 
 const refCommand = program
   .command("ref")
-  .description("收编外部参考图片、视频与文档并跨端同步至 .avw/references.json");
+  .description("收编外部参考图片、视频与文档并跨端同步至 .cranefilm/references.json");
 
 refCommand
   .command("ingest")
-  .description("将外部参考图片、视频或文档一键复制收编进项目并登记至 .avw/references.json")
+  .description("将外部参考图片、视频或文档一键复制收编进项目并登记至 .cranefilm/references.json")
   .argument("<source>", "待收编的本地文件或单层目录路径")
   .option("--project <dir>", "项目根目录（默认当前工作目录）", ".")
   .option("--title <text>", "参考素材或文档标题")
@@ -948,7 +948,7 @@ refCommand
 
 refCommand
   .command("list")
-  .description("只读列出项目 .avw/references.json 中已收编的参考素材与参考文档")
+  .description("只读列出项目 .cranefilm/references.json 中已收编的参考素材与参考文档")
   .option("--project <dir>", "项目根目录（默认当前工作目录）", ".")
   .option("--kind <kind>", "筛选类型：all | image | video | document", "all")
   .option("--json", "以 JSON 格式输出结果", false)
@@ -1325,11 +1325,11 @@ function validateExplicitRelativePath(raw: string): string {
 
 const dreaminaCommand = program
   .command("dreamina")
-  .description("纯本地读写项目级即梦画布绑定与参考图指纹映射（.avw/dreamina-bindings.json，零联网、零额度消耗）");
+  .description("纯本地读写项目级即梦画布绑定与参考图指纹映射（.cranefilm/dreamina-bindings.json，零联网、零额度消耗）");
 
 dreaminaCommand
   .command("status")
-  .description("只读查看项目 .avw/dreamina-bindings.json 的绑定状态与参考图映射数量（零写盘）")
+  .description("只读查看项目 .cranefilm/dreamina-bindings.json 的绑定状态与参考图映射数量（零写盘）")
   .option("--project <dir>", "项目根目录（默认当前工作目录）", ".")
   .option("--json", "以 JSON 格式输出结果", false)
   .action((options, command) => runCliAction(async () => {
@@ -1369,7 +1369,7 @@ dreaminaCommand
 
 dreaminaCommand
   .command("bind")
-  .description("在本地 .avw/dreamina-bindings.json 中绑定项目即梦画布（纯本地写入，不联网）")
+  .description("在本地 .cranefilm/dreamina-bindings.json 中绑定项目即梦画布（纯本地写入，不联网）")
   .requiredOption("--canvas-id <id>", "即梦画布 ID")
   .option("--title <text>", "画布标题")
   .option("--web-url <url>", "即梦官方画布 https 公开链接（禁止签名/令牌参数）")
@@ -1404,7 +1404,7 @@ dreaminaCommand
 
 dreaminaCommand
   .command("unbind")
-  .description("解除项目 .avw/dreamina-bindings.json 的画布绑定并清空参考图映射（纯本地写入，损坏文件阻断覆盖）")
+  .description("解除项目 .cranefilm/dreamina-bindings.json 的画布绑定并清空参考图映射（纯本地写入，损坏文件阻断覆盖）")
   .option("--project <dir>", "项目根目录（默认当前工作目录）", ".")
   .option("--json", "以 JSON 格式输出结果", false)
   .action((options, command) => runCliAction(async () => {
@@ -1475,7 +1475,7 @@ dreaminaCommand
 
 dreaminaCommand
   .command("record-upload")
-  .description("在本地 .avw/dreamina-bindings.json 中登记参考图上传指纹与远端 ID 映射（纯本地写入，遵循 D61 安全守卫）")
+  .description("在本地 .cranefilm/dreamina-bindings.json 中登记参考图上传指纹与远端 ID 映射（纯本地写入，遵循 D61 安全守卫）")
   .option("--sha256 <hash>", "64 位小写十六进制 SHA-256 指纹（与 --file 二选一）")
   .option("--file <path>", "本地参考文件路径（与 --sha256 二选一）")
   .requiredOption("--resource-id <id>", "即梦远端素材 resourceId")
@@ -1772,7 +1772,7 @@ const reviewCommand = program
 
 reviewCommand
   .command("baseline-init")
-  .description("Initialize .avw/review-baseline/ before editing legacy projects without a baseline (new projects auto-initialize)")
+  .description("Initialize .cranefilm/review-baseline/ before editing legacy projects without a baseline (new projects auto-initialize)")
   .requiredOption("--project <path>")
   .option("--force", "Re-snapshot current formal files as the new baseline", false)
   .option("--json", "Output result as JSON", false)
@@ -1794,7 +1794,7 @@ reviewCommand
 
 reviewCommand
   .command("push")
-  .description("Push changed formal files against .avw/review-baseline/ into .avw/review-queue/ for Desktop review")
+  .description("Push changed formal files against .cranefilm/review-baseline/ into .cranefilm/review-queue/ for Desktop review")
   .requiredOption("--project <path>")
   .requiredOption("--title <title>", "Short title summarizing this review batch")
   .requiredOption("--summary <summary>", "Intent summary for the director")
@@ -1858,7 +1858,7 @@ reviewCommand
 
 reviewCommand
   .command("annotations")
-  .description("List structured director revision annotations from .avw/review-annotations.json")
+  .description("List structured director revision annotations from .cranefilm/review-annotations.json")
   .requiredOption("--project <path>")
   .option("--all", "Include resolved annotations in addition to open ones", false)
   .option("--json", "Output result as JSON", false)
@@ -1916,7 +1916,7 @@ program
   .command("new-pack")
   .description("Create a workflow pack scaffold")
   .requiredOption("--name <name>")
-  .option("--allow-in-tool-repo", "Explicitly allow creating the scaffold inside the ai-video-workflow source tree (for official pack development)", false)
+  .option("--allow-in-tool-repo", "Explicitly allow creating the scaffold inside the cranefilm source tree (for official pack development)", false)
   .action((options, command) => runCliAction(async () => {
     await assertCanCreatePackScaffold(process.cwd(), resolveRepoRoot(moduleDir), {
       allowInToolRepo: options.allowInToolRepo === true

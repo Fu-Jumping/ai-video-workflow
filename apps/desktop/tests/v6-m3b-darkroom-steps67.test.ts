@@ -1,15 +1,15 @@
 // V6-M3B 服务端与 API 集成测试：
-// 1. project.config.yaml workflow.rough_cut.enabled（默认 false）与 .avw/sequence.json 切换零丢失；
-// 2. Step 6 GET /api/delivery/edl-checklist 与 POST /api/delivery/edl-checklist/toggle（落盘 .avw/edl-checklist.json，不改 06_执行计划 Markdown）；
-// 3. Darkroom POST /api/media/ingest（含 .avw 路径拦截）、POST /api/media/variants/toggle、POST /api/media/defects 与 picking-queue 联动；
+// 1. project.config.yaml workflow.rough_cut.enabled（默认 false）与 .cranefilm/sequence.json 切换零丢失；
+// 2. Step 6 GET /api/delivery/edl-checklist 与 POST /api/delivery/edl-checklist/toggle（落盘 .cranefilm/edl-checklist.json，不改 06_执行计划 Markdown）；
+// 3. Darkroom POST /api/media/ingest（含 .cranefilm 路径拦截）、POST /api/media/variants/toggle、POST /api/media/defects 与 picking-queue 联动；
 // 4. Step 7 POST /api/publish/cover/upload 零额度本地封面导入。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { readProjectConfig } from "cranefilm/lib/project-config";
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createProjectSession } from "../src/service/project/session.js";
 import { createHealthCheckFixture, type HealthCheckFixture } from "./helpers/project-fixture.js";
@@ -70,7 +70,7 @@ afterAll(async () => {
 });
 
 describe("V6-M3B 服务端契约：rough_cut 开关、EDL 清单、多视角/瑕疵/入库、本地封面", () => {
-  it("roughCutEnabled 默认 false，切换保存并保持 .avw/sequence.json 完好；EDL 清单勾选落盘 .avw/edl-checklist.json", async () => {
+  it("roughCutEnabled 默认 false，切换保存并保持 .cranefilm/sequence.json 完好；EDL 清单勾选落盘 .cranefilm/edl-checklist.json", async () => {
     const { fixture, api } = await startFixtureApi("v6-m3b-step6");
 
     // 写入含后期剪辑标记的镜头文档与 06_执行计划/03_剪映后期剪辑清单.md
@@ -95,7 +95,7 @@ describe("V6-M3B 服务端契约：rough_cut 开关、EDL 清单、多视角/瑕
       subtitles: [],
     });
     expect(putSeq.json.ok).toBe(true);
-    const seqJsonBefore = readFileSync(path.join(fixture.projectRoot, ".avw", "sequence.json"), "utf8");
+    const seqJsonBefore = readFileSync(path.join(fixture.projectRoot, ".cranefilm", "sequence.json"), "utf8");
 
     // 默认读取 project config：roughCutEnabled === false
     const cfgDefault = await api<{ roughCutEnabled: boolean }>("GET", "/api/project/config");
@@ -103,7 +103,7 @@ describe("V6-M3B 服务端契约：rough_cut 开关、EDL 清单、多视角/瑕
     expect(cfgDefault.json.data?.roughCutEnabled).toBe(false);
 
     // GET /api/delivery/edl-checklist 零写入读取
-    const checklistPath = path.join(fixture.projectRoot, ".avw", "edl-checklist.json");
+    const checklistPath = path.join(fixture.projectRoot, ".cranefilm", "edl-checklist.json");
     expect(existsSync(checklistPath)).toBe(false);
     const edl1 = await api<{
       roughCutEnabled: boolean;
@@ -117,7 +117,7 @@ describe("V6-M3B 服务端契约：rough_cut 开关、EDL 清单、多视角/瑕
     expect(edl1.json.data?.totalCount).toBeGreaterThanOrEqual(1);
     expect(existsSync(checklistPath)).toBe(false);
 
-    // 勾选第一条并验证落盘到 .avw/edl-checklist.json，不改动 06_执行计划/03_剪映后期剪辑清单.md
+    // 勾选第一条并验证落盘到 .cranefilm/edl-checklist.json，不改动 06_执行计划/03_剪映后期剪辑清单.md
     const firstItem = edl1.json.data!.items[0]!;
     const toggled = await api<{ itemId: string; checked: boolean }>("POST", "/api/delivery/edl-checklist/toggle", {
       itemId: firstItem.id,
@@ -135,7 +135,7 @@ describe("V6-M3B 服务端契约：rough_cut 开关、EDL 清单、多视角/瑕
     expect(edl2.json.data?.checkedCount).toBe(1);
     expect(edl2.json.data?.items.find((i) => i.id === firstItem.id)?.checked).toBe(true);
 
-    // 开启并再关闭 roughCutEnabled：写入 project.config.yaml 且 .avw/sequence.json 完全不变
+    // 开启并再关闭 roughCutEnabled：写入 project.config.yaml 且 .cranefilm/sequence.json 完全不变
     const onRes = await api<{ roughCutEnabled: boolean }>("PUT", "/api/project/config", { roughCutEnabled: true });
     expect(onRes.json.ok).toBe(true);
     expect(onRes.json.data?.roughCutEnabled).toBe(true);
@@ -143,7 +143,7 @@ describe("V6-M3B 服务端契约：rough_cut 开关、EDL 清单、多视角/瑕
 
     const offRes = await api<{ roughCutEnabled: boolean }>("PUT", "/api/project/config", { roughCutEnabled: false });
     expect(offRes.json.data?.roughCutEnabled).toBe(false);
-    expect(readFileSync(path.join(fixture.projectRoot, ".avw", "sequence.json"), "utf8")).toBe(seqJsonBefore);
+    expect(readFileSync(path.join(fixture.projectRoot, ".cranefilm", "sequence.json"), "utf8")).toBe(seqJsonBefore);
   });
 
   it("暗房批量收编入库、active_variants[] 多视角开关、known_defects[] 瑕疵编辑与 Step 7 本地封面上传", async () => {
@@ -155,10 +155,10 @@ describe("V6-M3B 服务端契约：rough_cut 开关、EDL 清单、多视角/瑕
     writeFileSync(path.join(extDir, "角色_阿岚_正面三视图.png"), PNG_1X1);
     writeFileSync(path.join(extDir, "角色_阿岚_侧面三视图.png"), Buffer.concat([PNG_1X1, Buffer.from("v2")]));
 
-    // 拦截位于 .avw/ 内的非法路径及非法 targets 路径穿越
+    // 拦截位于 .cranefilm/ 内的非法路径及非法 targets 路径穿越
     const badIngest = await api("POST", "/api/media/ingest", {
       mode: "batch",
-      sourceDir: ".avw",
+      sourceDir: ".cranefilm",
     });
     expect(badIngest.status).toBe(400);
     expect(badIngest.json.ok).toBe(false);

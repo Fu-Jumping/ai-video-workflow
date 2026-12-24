@@ -435,7 +435,7 @@ const listMediaStatusInputSchema = {
   includeReferences: z
     .boolean()
     .optional()
-    .describe("When true (default), include read-only .avw/references.json summary (zero disk writes)."),
+    .describe("When true (default), include read-only .cranefilm/references.json summary (zero disk writes)."),
   includeSettings: z
     .boolean()
     .optional()
@@ -827,7 +827,7 @@ function summarizeReferenceItemForMcp(item: SharedReferenceRecord): McpReference
 }
 
 /**
- * 严格零写盘汇总项目媒体记录、跨端参考素材库（`.avw/references.json`）与 Step 2 实体设定图状态
+ * 严格零写盘汇总项目媒体记录、跨端参考素材库（`.cranefilm/references.json`）与 Step 2 实体设定图状态
  * （供 MCP 工具 `list_media_status` 与静态资源 `media/status` 共享）。
  */
 export async function buildMcpMediaStatus(
@@ -1064,7 +1064,7 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
   const tools: McpToolDefinition[] = [
     {
       name: "get_project_summary",
-      description: "Return the lightweight read-only MCP project summary matching ai-video-workflow://project/summary.",
+      description: "Return the lightweight read-only MCP project summary matching cranefilm://project/summary.",
       readOnly: true,
       handler: async () => {
         const context = await buildMcpContext({ projectRoot: options.projectRoot, pack: options.pack });
@@ -1193,7 +1193,7 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
     {
       name: "list_open_annotations",
       description:
-        "Read structured director revision annotations directly from .avw/review-annotations.json without scanning the content tree.",
+        "Read structured director revision annotations directly from .cranefilm/review-annotations.json without scanning the content tree.",
       readOnly: true,
       inputSchema: listOpenAnnotationsInputSchema,
       handler: async (input) => {
@@ -1340,7 +1340,7 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
     {
       name: "list_media_status",
       description:
-        "Summarize shot keyframes, shot videos, setting images, transition frames, shared reference library (.avw/references.json), and Step 2 entity setting image status (strictly zero disk writes, URL-sanitized).",
+        "Summarize shot keyframes, shot videos, setting images, transition frames, shared reference library (.cranefilm/references.json), and Step 2 entity setting image status (strictly zero disk writes, URL-sanitized).",
       readOnly: true,
       inputSchema: listMediaStatusInputSchema,
       handler: async (input) => {
@@ -1354,14 +1354,14 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
     {
       name: "get_dreamina_status",
       description:
-        "Read project-level Dreamina canvas binding and uploaded reference fingerprint registry from .avw/dreamina-bindings.json (strictly zero disk writes, offline, no secrets).",
+        "Read project-level Dreamina canvas binding and uploaded reference fingerprint registry from .cranefilm/dreamina-bindings.json (strictly zero disk writes, offline, no secrets).",
       readOnly: true,
       handler: async () => buildMcpDreaminaStatus(options.projectRoot)
     },
     {
       name: "review_push",
       description:
-        "Push formal file edits against .avw/review-baseline/ into .avw/review-queue/ with verify, prompt-linter, and freshness checks for Desktop review; optionally mark matching open revision annotations resolved via resolves.",
+        "Push formal file edits against .cranefilm/review-baseline/ into .cranefilm/review-queue/ with verify, prompt-linter, and freshness checks for Desktop review; optionally mark matching open revision annotations resolved via resolves.",
       readOnly: false,
       inputSchema: reviewPushInputSchema,
       handler: async (input) => {

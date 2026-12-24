@@ -1,6 +1,6 @@
 # Open-Source Contributor Skills (`.github/skills/`) / 开源协作技能库
 
-This directory provides reusable **Agent Skills** for external AI coding assistants contributing to the **`ai-video-workflow` tool repository**.
+This directory provides reusable **Agent Skills** for external AI coding assistants contributing to the **`cranefilm` tool repository**.
 
 本目录存放面向外部 AI 编程助手的**本仓库开源维护与贡献专用技能**。
 
@@ -10,7 +10,7 @@ This directory provides reusable **Agent Skills** for external AI coding assista
 
 | Location | Audience & Purpose | Synced into User Projects? |
 | --- | --- | --- |
-| **`.github/skills/`** (this folder) | Open-source maintainers and contributors working on **`ai-video-workflow` itself** (PRs, Issues, bilingual docs, release compliance, workflow pack authoring). | **No** — physically isolated from user projects. |
+| **`.github/skills/`** (this folder) | Open-source maintainers and contributors working on **`cranefilm` itself** (PRs, Issues, bilingual docs, release compliance, workflow pack authoring). | **No** — physically isolated from user projects. |
 | **`packs/official-ai-video/skills/`** | Filmmakers and external AI agents working inside a **generated film project** (Steps 0–7 production skills). | **Yes** — synced by `init` / `sync` into `<film-project>/.agents/skills/`. |
 
 > Never create symbolic links between `.github/skills/` and `packs/official-ai-video/skills/`. Keep both directories as real files for Windows compatibility and clean separation of concerns.

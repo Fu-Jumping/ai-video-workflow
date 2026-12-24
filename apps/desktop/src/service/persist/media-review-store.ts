@@ -1,7 +1,7 @@
 import { lstat, readFile, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { mediaIdentityCanonicalKey, parseMediaIdentityKey } from "ai-video-workflow/lib/media-records";
+import { mediaIdentityCanonicalKey, parseMediaIdentityKey } from "cranefilm/lib/media-records";
 import { AVW_DIR_NAME, MEDIA_REVIEW_FILE_NAME, avwDirPath, mediaReviewPath } from "./avw-paths.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
 

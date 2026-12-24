@@ -486,8 +486,8 @@ describe("模块 D（C-06）：相对路径图库、防越界、sha256 校验与
     expect(unsafeIssues.map((issue) => issue.code)).toContain("media-record-unsafe-path");
   });
 
-  test("备份排除 .avw/cache，纳入用户图库，且还原按前缀大小写/跨平台重写绝对引用", async () => {
-    expect(isBackupExcludedRelativePath(".avw/cache/thumb.webp")).toBe(true);
+  test("备份排除 .cranefilm/cache，纳入用户图库，且还原按前缀大小写/跨平台重写绝对引用", async () => {
+    expect(isBackupExcludedRelativePath(".cranefilm/cache/thumb.webp")).toBe(true);
     expect(isBackupExcludedRelativePath("assets/library/references/a.png")).toBe(false);
 
     const root = await makeTempDir("avw-backup-multios-");
@@ -496,7 +496,7 @@ describe("模块 D（C-06）：相对路径图库、防越界、sha256 校验与
     const restoredRoot = path.join(root, "dst-proj");
 
     await fs.outputFile(path.join(projectRoot, "project.config.yaml"), "formatVersion: 1\nminAppVersion: \"0.1.0\"\n");
-    await fs.outputFile(path.join(projectRoot, ".avw", "cache", "skip.bin"), "cache-ignored");
+    await fs.outputFile(path.join(projectRoot, ".cranefilm", "cache", "skip.bin"), "cache-ignored");
     await fs.outputFile(path.join(projectRoot, "assets", "library", "references", "ref.png"), Buffer.from([1, 2, 3, 4]));
     await fs.outputFile(path.join(projectRoot, "assets", "library", "drafts", "draft.png"), Buffer.from([5, 6, 7, 8]));
 
@@ -526,10 +526,10 @@ describe("模块 D（C-06）：相对路径图库、防越界、sha256 校验与
     const backedPaths = scan.entries.map((e) => e.relativePath);
     expect(backedPaths).toContain("assets/library/references/ref.png");
     expect(backedPaths).toContain("assets/library/drafts/draft.png");
-    expect(backedPaths.some((p) => p.includes(".avw/cache"))).toBe(false);
+    expect(backedPaths.some((p) => p.includes(".cranefilm/cache"))).toBe(false);
 
     await createMediaBackup(projectRoot, backupRoot);
-    expect(await fs.pathExists(path.join(backupRoot, ".avw", "cache", "skip.bin"))).toBe(false);
+    expect(await fs.pathExists(path.join(backupRoot, ".cranefilm", "cache", "skip.bin"))).toBe(false);
 
     const restored = await restoreMediaBackup(backupRoot, restoredRoot);
     expect(restored.ok).toBe(true);

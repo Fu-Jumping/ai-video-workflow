@@ -1,6 +1,6 @@
 # 官方示例-云上早市
 
-这是一个由 `ai-video-workflow` 生成的 AI 视频创作项目，不是 `ai-video-workflow` 工具仓库本身。
+这是一个由 `cranefilm` 生成的 AI 视频创作项目，不是 `cranefilm` 工具仓库本身。
 
 ## 从这里开始
 
@@ -19,18 +19,18 @@
 ## 常用命令
 
 ```powershell
-ai-video-workflow content assemble --project .
-ai-video-workflow verify --project . --ide codex
-ai-video-workflow review push --project . --title "<标题>" --summary "<摘要>"
-ai-video-workflow ref ingest <外部参考文件或目录> --project .
-ai-video-workflow media ingest --project . --target <对象或镜头> --file <文件路径>
-ai-video-workflow dreamina status --project .
-ai-video-workflow export-obsidian --project . --in-project-view
-ai-video-workflow verify-obsidian --project . --in-project-view
+cranefilm content assemble --project .
+cranefilm verify --project . --ide codex
+cranefilm review push --project . --title "<标题>" --summary "<摘要>"
+cranefilm ref ingest <外部参考文件或目录> --project .
+cranefilm media ingest --project . --target <对象或镜头> --file <文件路径>
+cranefilm dreamina status --project .
+cranefilm export-obsidian --project . --in-project-view
+cranefilm verify-obsidian --project . --in-project-view
 ```
 
 ## Obsidian 边界
 
 如果使用 Obsidian，请把 `_views/obsidian/` 作为 vault 打开。不要把这个项目根目录本身当作 Obsidian vault。
 
-外部 vault 模式仍可使用：`ai-video-workflow export-obsidian --project . --out <vault-path>`。
+外部 vault 模式仍可使用：`cranefilm export-obsidian --project . --out <vault-path>`。

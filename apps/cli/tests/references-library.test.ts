@@ -63,11 +63,11 @@ async function seedProject(startFrom: "research" | "script"): Promise<{ root: st
 }
 
 describe("references-library 统一收编、只读零写盘与 verify 豁免", () => {
-  test("readReferencesIndexReadOnly 在索引缺失与损坏时严格零写盘（不创建 .avw、不写 .bak）", async () => {
+  test("readReferencesIndexReadOnly 在索引缺失与损坏时严格零写盘（不创建 .cranefilm、不写 .bak）", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "avw-ref-ro-"));
     tempRoots.push(root);
 
-    // 1) .avw 不存在：严格零写盘
+    // 1) .cranefilm 不存在：严格零写盘
     const missing = await readReferencesIndexReadOnly(root);
     expect(missing).toEqual({
       ok: true,
@@ -77,10 +77,10 @@ describe("references-library 统一收编、只读零写盘与 verify 豁免", (
       updatedAt: null,
       items: []
     });
-    await expect(fs.pathExists(path.join(root, ".avw"))).resolves.toBe(false);
+    await expect(fs.pathExists(path.join(root, ".cranefilm"))).resolves.toBe(false);
 
     // 2) JSON 损坏：返回 corrupt=true 且绝不写 .corrupt-*.bak
-    const avwDir = path.join(root, ".avw");
+    const avwDir = path.join(root, ".cranefilm");
     await fs.ensureDir(avwDir);
     await fs.writeFile(path.join(avwDir, "references.json"), "{broken json", "utf8");
     const corrupt = await readReferencesIndexReadOnly(root);
@@ -166,7 +166,7 @@ describe("references-library 统一收编、只读零写盘与 verify 豁免", (
     expect(vidRes.items[0]?.kind).toBe("video");
     expect(vidRes.items[0]?.record.relativePath).toMatch(/^assets\/library\/references\/motion-ref_[a-f0-9]{8}\.mp4$/u);
 
-    const rawIndex = await fs.readFile(path.join(projectRoot, ".avw", "references.json"), "utf8");
+    const rawIndex = await fs.readFile(path.join(projectRoot, ".cranefilm", "references.json"), "utf8");
     expect(rawIndex).not.toContain(extDir);
     expect(rawIndex).not.toContain(pngPath);
     expect(rawIndex).not.toContain(mp4Path);
@@ -484,7 +484,7 @@ describe("references-library 统一收编、只读零写盘与 verify 豁免", (
     }
     expect(normalizeSafeReferenceUrl("https://example.com")).toBe("https://example.com/");
 
-    // 2. P1-6: 写锁前拦截符号链接/缺失 projectRoot，绝不向目标创建 .avw/
+    // 2. P1-6: 写锁前拦截符号链接/缺失 projectRoot，绝不向目标创建 .cranefilm/
     const freshTarget = path.join(root, "fresh-non-avw-target");
     await fs.ensureDir(freshTarget);
     const linkProject = path.join(root, "link-project-root");
@@ -493,7 +493,7 @@ describe("references-library 统一收编、只读零写盘与 verify 豁免", (
     await fs.writeFile(samplePng, buildMinimalPng(24, 24));
 
     await expect(importProjectReference(linkProject, { source: samplePng })).rejects.toThrow(/non-symlink directory/iu);
-    expect(await fs.pathExists(path.join(freshTarget, ".avw"))).toBe(false);
+    expect(await fs.pathExists(path.join(freshTarget, ".cranefilm"))).toBe(false);
 
     const missingProject = path.join(root, "nonexistent-project");
     await expect(importProjectReference(missingProject, { source: samplePng })).rejects.toThrow(/does not exist/iu);
@@ -510,7 +510,7 @@ describe("references-library 统一收编、只读零写盘与 verify 豁免", (
     const origCreatedAt = firstImg.items[0]!.record.createdAt;
     const archivedImgAbs = path.join(projectRoot, firstImg.items[0]!.record.relativePath);
     // 模拟桌面端已写入 usages/crops
-    const indexPath = path.join(projectRoot, ".avw", "references.json");
+    const indexPath = path.join(projectRoot, ".cranefilm", "references.json");
     const idxData = (await fs.readJson(indexPath)) as { items: Array<Record<string, unknown>> };
     idxData.items[0]!.usages = [{ target: "shot-001" }];
     idxData.items[0]!.crops = [{ x: 0, y: 0, w: 10, h: 10 }];
@@ -586,7 +586,7 @@ describe("references-library 统一收编、只读零写盘与 verify 豁免", (
       tags: ["历史", "考据"]
     });
     const docOrigCreated = docFirst.items[0]!.record.createdAt;
-    const docIdxPath = path.join(docRebuildProj.projectRoot, ".avw", "references.json");
+    const docIdxPath = path.join(docRebuildProj.projectRoot, ".cranefilm", "references.json");
     const docIdx = (await fs.readJson(docIdxPath)) as { items: Array<Record<string, unknown>> };
     docIdx.items[0]!.usages = [{ target: "scene-001" }];
     docIdx.items[0]!.crops = [{ x: 1, y: 2, w: 3, h: 4 }];

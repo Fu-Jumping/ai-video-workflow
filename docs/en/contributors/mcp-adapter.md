@@ -1,8 +1,8 @@
 # MCP Adapter
 
-The MCP adapter exposes an `ai-video-workflow` project to agent clients as read-only context, alongside an explicit `review_push` tool for submitting external edit summaries to Desktop review.
+The MCP adapter exposes an `cranefilm` project to agent clients as read-only context, alongside an explicit `review_push` tool for submitting external edit summaries to Desktop review.
 
-MCP adapter work starts with resources, prompts, and read-only tools. Except for `review_push` (which writes only to `.avw/review-queue/`), it must not become another workflow source, and it must not edit project Step files.
+MCP adapter work starts with resources, prompts, and read-only tools. Except for `review_push` (which writes only to `.cranefilm/review-queue/`), it must not become another workflow source, and it must not edit project Step files.
 
 ## Purpose
 
@@ -29,26 +29,26 @@ The adapter contract uses `syncDirection: "read-only-context"` for Step source f
 - keep query and diagnostics tools read-only, reporting invalid or missing files instead of repairing them
 - leave all Step-file edits to normal workspace tools and source Step files
 - point users to `_views/obsidian/` only as a generated viewing layer
-- keep `review_push` as the sole write tool, writing only to `.avw/review-queue/` without editing Step source files
+- keep `review_push` as the sole write tool, writing only to `.cranefilm/review-queue/` without editing Step source files
 
 ## Resources
 
 Resources should expose stable, project-relative context. Suggested resources include:
 
-- `ai-video-workflow://project/summary`
-- `ai-video-workflow://project/config`
-- `ai-video-workflow://libtv/status`
-- `ai-video-workflow://review/annotations` (reads `.avw/review-annotations.json` directly without scanning the storyboard tree)
-- `ai-video-workflow://review/queue` (strictly zero-write summary of pending batches, paginated resolved batches, archive count, and unpushed formal changes)
-- `ai-video-workflow://media/status` (strictly zero-write summary of shot keyframes/videos/transitions, cross-client `.avw/references.json` library, and Step 2 setting image readiness, with URL query parameters stripped)
-- `ai-video-workflow://dreamina/status` (strictly zero-write offline view of `.avw/dreamina-bindings.json` canvas binding and reference upload SHA-256 registry, zero credentials)
-- `ai-video-workflow://pack/official-ai-video/overview`
-- `ai-video-workflow://workflow/steps`
-- `ai-video-workflow://workflow/step/{step}` (dynamic resource template covering `0`–`7`)
-- `ai-video-workflow://shots/index`
-- `ai-video-workflow://shots/{shotId}` (dynamic resource template)
-- `ai-video-workflow://handoff/project`
-- `ai-video-workflow://verification/commands`
+- `cranefilm://project/summary`
+- `cranefilm://project/config`
+- `cranefilm://libtv/status`
+- `cranefilm://review/annotations` (reads `.cranefilm/review-annotations.json` directly without scanning the storyboard tree)
+- `cranefilm://review/queue` (strictly zero-write summary of pending batches, paginated resolved batches, archive count, and unpushed formal changes)
+- `cranefilm://media/status` (strictly zero-write summary of shot keyframes/videos/transitions, cross-client `.cranefilm/references.json` library, and Step 2 setting image readiness, with URL query parameters stripped)
+- `cranefilm://dreamina/status` (strictly zero-write offline view of `.cranefilm/dreamina-bindings.json` canvas binding and reference upload SHA-256 registry, zero credentials)
+- `cranefilm://pack/official-ai-video/overview`
+- `cranefilm://workflow/steps`
+- `cranefilm://workflow/step/{step}` (dynamic resource template covering `0`–`7`)
+- `cranefilm://shots/index`
+- `cranefilm://shots/{shotId}` (dynamic resource template)
+- `cranefilm://handoff/project`
+- `cranefilm://verification/commands`
 
 > In total, the server exposes **12 static read-only resources** and 3 dynamic resource templates (`workflow/step/{step}`, `workflow/step/{step}/{directory}`, `shots/{shotId}`).
 
@@ -78,8 +78,8 @@ Prompt text must tell the agent:
 For content changes (D64 current layout, `content.format_version: 1`):
 
 - character, scene, prop, and style setting edits belong in `02_世界设定/<category>/<entity>/` source files; never hand-edit the auto-generated read-only `02_世界设定/00_设定总表.md`
-- story, storyboard, keyframe image prompt, and video prompt body edits all belong solely in `03_分镜与镜头/` shot and storyboard source files; after editing, run `ai-video-workflow content assemble --project <path>` to refresh `02_世界设定/00_设定总表.md`, `04_关键帧生成/00_图片发片提示词总单.md`, and `05_视频生成/00_视频发片提示词总单.md`
-- never hand-edit the 3 read-only auto-generated dispatch/overview sheets; never mutate `.avw/shot-overrides.json` (Desktop manual lock records), and inspect CLI/MCP lock notices after editing `03_分镜与镜头/`
+- story, storyboard, keyframe image prompt, and video prompt body edits all belong solely in `03_分镜与镜头/` shot and storyboard source files; after editing, run `cranefilm content assemble --project <path>` to refresh `02_世界设定/00_设定总表.md`, `04_关键帧生成/00_图片发片提示词总单.md`, and `05_视频生成/00_视频发片提示词总单.md`
+- never hand-edit the 3 read-only auto-generated dispatch/overview sheets; never mutate `.cranefilm/shot-overrides.json` (Desktop manual lock records), and inspect CLI/MCP lock notices after editing `03_分镜与镜头/`
 - execution logistics belong in `06_执行计划/` (Step 6; `03_剪映后期剪辑清单.md` is auto-generated by `content assemble`)
 - publishing copy changes belong in `07_发布物料/` (Step 7)
 - only legacy pre-v1 projects (without `content.format_version`) edit separate Step 3, Step 4, and Step 5 files directly
@@ -88,24 +88,24 @@ For content changes (D64 current layout, `content.format_version: 1`):
 
 Read-only query and diagnostics tools (12 tools, all `readOnly: true`, strictly zero disk writes, full path sanitization and external URL query stripping):
 
-- `get_project_summary`: returns the lightweight project summary isomorphic to `ai-video-workflow://project/summary` (`workflow`, `shotCount`, `lockedShotCount`, `libtvSummary`, `steps`, `verificationCommands`, `editBoundaries`, `viewLayers`, `mcpCapabilities`), without dumping full `shots[]` or full `libtv` detail arrays.
+- `get_project_summary`: returns the lightweight project summary isomorphic to `cranefilm://project/summary` (`workflow`, `shotCount`, `lockedShotCount`, `libtvSummary`, `steps`, `verificationCommands`, `editBoundaries`, `viewLayers`, `mcpCapabilities`), without dumping full `shots[]` or full `libtv` detail arrays.
 - `get_libtv_status`: reads `.libtv/state.json` directly with path sanitization and without scanning the storyboard content tree.
 - `list_shots`: returns the paginated envelope `{ total, offset, limit, hasMore, items }` with optional filters (`sceneId`, `groupId`, `query`, `hasOverrides`), pagination (`offset` default `0`, `limit` default `50`, max `200`), and `detail` (`"summary"` default or `"full"`).
-- `get_shot_context`: returns full read-only context for a single `shotId` (including `sceneId`, `storyboards`, `effectiveKeyframeSkipped`, and a lightweight `.avw/shot-overrides.json` lock summary without raw `manualPrompt` bodies).
-- `list_open_annotations`: reads `.avw/review-annotations.json` directly with path sanitization and without scanning the storyboard content tree (supports optional `includeResolved?: boolean`, defaulting to open annotations only).
+- `get_shot_context`: returns full read-only context for a single `shotId` (including `sceneId`, `storyboards`, `effectiveKeyframeSkipped`, and a lightweight `.cranefilm/shot-overrides.json` lock summary without raw `manualPrompt` bodies).
+- `list_open_annotations`: reads `.cranefilm/review-annotations.json` directly with path sanitization and without scanning the storyboard content tree (supports optional `includeResolved?: boolean`, defaulting to open annotations only).
 - `run_project_verify`: calls the existing verifier and returns path-sanitized issues; supports optional `step` (`0..7`), `strict`, and `includeAdvice` (attaches `doctor` issue group and actionable advice). It must not repair files, sync runtime mirrors, export Obsidian vaults, or trigger generation platforms.
 - `analyze_impact`: traces downstream affected files and shots for either a `keyword` or a LibTV `imageNode` id (mutually exclusive, strictly zero disk writes).
 - `check_project_freshness`: checks upstream-to-downstream document freshness across Step 1/2/3 and Obsidian projection (optional `thresholdSeconds`, default `2`) without requiring `project.config.yaml` or scanning the full content tree.
 - `lint_project_prompts`: runs read-only prompt linter checks across Step 3/4/5 (optional `step: 3 | 4 | 5`) with rule counts and actionable suggestions; falls back safely when `project.config.yaml` is damaged.
 - `get_review_queue_status`: reads review baseline status, pending batches, paginated resolved batches (`resolvedLimit` 1–200 default 20, `resolvedOffset` default 0), archive count, and unpushed formal file changes; supports optional `includeChecks` (default `false`) and `includeDiffs` (default `false`) while staying strictly zero-write even if the baseline is corrupt.
-- `list_media_status`: summarizes shot keyframes, shot videos, setting images, transition frames, shared `.avw/references.json` library (optional `includeReferences`, default `true`), and Step 2 entity setting-image coverage (optional `includeSettings`, default `true`); reports corrupt `.avw/references.json` without creating `.bak` files and strips sensitive URL query params.
-- `get_dreamina_status`: offline, zero-write read of `.avw/dreamina-bindings.json` canvas binding and uploaded reference SHA-256 fingerprint registry (never creates `.avw/` or `.bak`, zero credentials).
+- `list_media_status`: summarizes shot keyframes, shot videos, setting images, transition frames, shared `.cranefilm/references.json` library (optional `includeReferences`, default `true`), and Step 2 entity setting-image coverage (optional `includeSettings`, default `true`); reports corrupt `.cranefilm/references.json` without creating `.bak` files and strips sensitive URL query params.
+- `get_dreamina_status`: offline, zero-write read of `.cranefilm/dreamina-bindings.json` canvas binding and uploaded reference SHA-256 fingerprint registry (never creates `.cranefilm/` or `.bak`, zero credentials).
 
 Centralized review push tool (1 tool, `readOnly: false`; **13 tools total**):
 
-- `review_push`: After editing formal Step files via normal workspace tools and running `content assemble` + `verify`, pushes the diff summary against `.avw/review-baseline/` and check results into `.avw/review-queue/<batch-id>.json` (equivalent to `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"`). Supports optional `resolves?: string[]` (equivalent to `--resolves <ANN-xxx>`) to resolve matching revision annotations and refresh the managed `文档/智能体工作区/待返修批注.md` projection.
-  - Newly initialized projects already create `.avw/review-baseline/`; for legacy projects without a baseline, run `review baseline-init` **before** editing (never after editing). If `review_push` runs without a baseline, it auto-initializes the baseline and emits a prominent warning rather than silently hiding prior edits.
-  - When the director requests revisions in Desktop, read open annotations via `list_open_annotations`, `ai-video-workflow://review/annotations`, `ai-video-workflow review annotations --project <path>`, or `文档/智能体工作区/待返修批注.md`, apply the revisions, re-run `content assemble` + `verify`, and push a new batch with `resolves: ["ANN-001"]`.
+- `review_push`: After editing formal Step files via normal workspace tools and running `content assemble` + `verify`, pushes the diff summary against `.cranefilm/review-baseline/` and check results into `.cranefilm/review-queue/<batch-id>.json` (equivalent to `cranefilm review push --project <path> --title "<title>" --summary "<summary>"`). Supports optional `resolves?: string[]` (equivalent to `--resolves <ANN-xxx>`) to resolve matching revision annotations and refresh the managed `文档/智能体工作区/待返修批注.md` projection.
+  - Newly initialized projects already create `.cranefilm/review-baseline/`; for legacy projects without a baseline, run `review baseline-init` **before** editing (never after editing). If `review_push` runs without a baseline, it auto-initializes the baseline and emits a prominent warning rather than silently hiding prior edits.
+  - When the director requests revisions in Desktop, read open annotations via `list_open_annotations`, `cranefilm://review/annotations`, `cranefilm review annotations --project <path>`, or `文档/智能体工作区/待返修批注.md`, apply the revisions, re-run `content assemble` + `verify`, and push a new batch with `resolves: ["ANN-001"]`.
 
 ## Forbidden Writes
 
@@ -126,7 +126,7 @@ The MCP adapter must not write:
 - `.claude/`
 - `.trae/`
 - `.agents/` and the 4 lightweight host pointers (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`)
-- LibTV execution state, `.avw/references.json`, and `.avw/dreamina-bindings.json` (read-only tools remain strictly zero-write and never create `.bak` backups on corrupt files)
+- LibTV execution state, `.cranefilm/references.json`, and `.cranefilm/dreamina-bindings.json` (read-only tools remain strictly zero-write and never create `.bak` backups on corrupt files)
 - local absolute links
 
 Any future write tool needs a separate implementation plan, explicit opt-in behavior, source-file boundaries, conflict handling, and tests.
@@ -135,7 +135,7 @@ Any future write tool needs a separate implementation plan, explicit opt-in beha
 
 The adapter should be verified in layers:
 
-1. Contract fixture: `mcp.contract.json` uses `read-only-context` for Step file boundaries (with explicit `review_push` writing only `.avw/review-queue/`).
+1. Contract fixture: `mcp.contract.json` uses `read-only-context` for Step file boundaries (with explicit `review_push` writing only `.cranefilm/review-queue/`).
 2. Context builder: project summary and shot mapping are deterministic.
 3. Server registry: resources, prompts, and tools expose the expected names and `readOnlyHint` annotations (`false` for `review_push`, `true` for all read-only tools).
 4. Safety checks: output uses project-relative paths and never edits Step files.
@@ -144,8 +144,8 @@ The adapter should be verified in layers:
 Implemented commands:
 
 ```bash
-ai-video-workflow mcp-context --project <path>
-ai-video-workflow mcp-server --project <path>
+cranefilm mcp-context --project <path>
+cranefilm mcp-server --project <path>
 ```
 
 `mcp-server` should be a long-running stdio server. Do not put it in scripts that must exit.
@@ -156,8 +156,8 @@ ai-video-workflow mcp-server --project <path>
 
 After opening a project in the Desktop app, open **Project Config → External AI Collaboration** (`#/project-config?tab=collab`) to copy ready-to-paste official MCP client configurations for **11 clients** in a clean single-row layout (5 primary quick chips: **Cursor, Claude Code, Codex, Trae, Antigravity** + 6 clients in the inline **More clients** dropdown: **Windsurf, Cline, Gemini CLI, VS Code (Copilot), OpenCode, Cherry Studio**), with two launch modes:
 
-- **Bundled Zero-Install mode**: reuses the Desktop runtime with the unpacked `out/main/mcp-entry.mjs` entry (via `ELECTRON_RUN_AS_NODE=1` over stdio), requiring no separate global `ai-video-workflow` CLI installation;
-- **Global CLI mode**: points directly to an installed `ai-video-workflow mcp-server --project <project-path>`.
+- **Bundled Zero-Install mode**: reuses the Desktop runtime with the unpacked `out/main/mcp-entry.mjs` entry (via `ELECTRON_RUN_AS_NODE=1` over stdio), requiring no separate global `cranefilm` CLI installation;
+- **Global CLI mode**: points directly to an installed `cranefilm mcp-server --project <project-path>`.
 
 ### Manual CLI Setup
 
@@ -176,7 +176,7 @@ pnpm example:mcp-context
 Use the server command only from an MCP client configuration or an interactive terminal where a long-running stdio server is expected:
 
 ```bash
-ai-video-workflow mcp-server --project <project-path>
+cranefilm mcp-server --project <project-path>
 ```
 
 Client configuration should point to the built CLI or package binary and pass:
@@ -189,18 +189,18 @@ The server is project-scoped. Start one server per project path.
 
 ## Troubleshooting
 
-`mcp-server` supports zero-scan startup and fault-tolerant diagnostics: even when `project.config.yaml` is damaged or a Step directory is missing, the server still completes MCP handshake and exposes its **12 static resource descriptors, 6 prompts, and 13 tools** (dynamic resource templates safely return an empty list until the config is repaired), allowing agents to call `run_project_verify` (optionally with `includeAdvice: true`), `lint_project_prompts`, `check_project_freshness`, and other read-only tools to diagnose and help fix the project. When `.avw/references.json`, `.avw/dreamina-bindings.json`, or the review baseline is corrupt, all read-only tools report structured diagnostics with strictly zero disk writes (never creating `.avw/` or `.bak` backups).
+`mcp-server` supports zero-scan startup and fault-tolerant diagnostics: even when `project.config.yaml` is damaged or a Step directory is missing, the server still completes MCP handshake and exposes its **12 static resource descriptors, 6 prompts, and 13 tools** (dynamic resource templates safely return an empty list until the config is repaired), allowing agents to call `run_project_verify` (optionally with `includeAdvice: true`), `lint_project_prompts`, `check_project_freshness`, and other read-only tools to diagnose and help fix the project. When `.cranefilm/references.json`, `.cranefilm/dreamina-bindings.json`, or the review baseline is corrupt, all read-only tools report structured diagnostics with strictly zero disk writes (never creating `.cranefilm/` or `.bak` backups).
 
 If the client does not show resources, prompts, or tools:
 
-- run `ai-video-workflow mcp-context --project <project-path>` first and confirm it exits successfully
+- run `cranefilm mcp-context --project <project-path>` first and confirm it exits successfully
 - check that the project has `project.config.yaml`
 - check that all enabled Step directories exist
-- run `ai-video-workflow verify --project <project-path> --ide codex`
+- run `cranefilm verify --project <project-path> --ide codex`
 
 If a shot is missing from MCP resources:
 
-- for D64 projects (`content.format_version: 1`), confirm the shot has `00_镜头-NNN[_短标题].md` and `分镜-NN.md` under `03_分镜与镜头/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/` and run `ai-video-workflow content assemble --project <project-path>` to refresh `00_设定总表.md`, `完整视频提示词预览`, and the Step 4/5 dispatch sheets
+- for D64 projects (`content.format_version: 1`), confirm the shot has `00_镜头-NNN[_短标题].md` and `分镜-NN.md` under `03_分镜与镜头/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/` and run `cranefilm content assemble --project <project-path>` to refresh `00_设定总表.md`, `完整视频提示词预览`, and the Step 4/5 dispatch sheets
 - for legacy pre-v1 projects without `content.format_version`, confirm the shot has a Markdown file under legacy `03_分镜脚本/` linking to its legacy Step 4 image prompt and Step 5 video prompt
 - rerun `mcp-context` and inspect the `shots` array
 
@@ -221,4 +221,4 @@ Write tools that directly edit Step files are deliberately out of scope. Before 
 - how verification runs after edits
 - how the tool reports that generated surfaces must be regenerated
 
-Until that exists, MCP remains read-only for Step source files (only the explicit `review_push` tool writes to `.avw/review-queue/`).
+Until that exists, MCP remains read-only for Step source files (only the explicit `review_push` tool writes to `.cranefilm/review-queue/`).

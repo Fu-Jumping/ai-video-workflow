@@ -53,7 +53,7 @@ export async function isToolRepositoryRoot(targetPath: string): Promise<boolean>
   try {
     const packageJson = await fs.readJson(packageJsonPath) as { name?: string };
     return (
-      packageJson.name === "ai-video-workflow" &&
+      (packageJson.name === "cranefilm-root" || packageJson.name === "cranefilm") &&
       (await fs.pathExists(path.join(targetPath, "apps", "cli"))) &&
       (await fs.pathExists(path.join(targetPath, "packs", "official-ai-video")))
     );
@@ -92,10 +92,10 @@ export async function readWorkflowProjectConfig(
 
 export async function assertCanSyncProject(projectRoot: string, repoRoot: string): Promise<void> {
   if (await isToolRepositoryRoot(projectRoot)) {
-    throw new CliUserError("Sync target is the ai-video-workflow tool repository, not a creative project.");
+    throw new CliUserError("Sync target is the cranefilm tool repository, not a creative project.");
   }
   if (isSourceSubtree(projectRoot, repoRoot)) {
-    throw new CliUserError("Sync target is inside the ai-video-workflow source tree. Choose a generated creative project root.");
+    throw new CliUserError("Sync target is inside the cranefilm source tree. Choose a generated creative project root.");
   }
   await readWorkflowProjectConfig(projectRoot);
 }
@@ -122,18 +122,18 @@ export async function assertCanInitializeProject(targetRoot: string, projectName
   const containingToolRepo = await findContainingToolRepositoryRoot(resolvedTargetRoot);
   if (containingToolRepo) {
     throw new CliUserError(
-      `Refusing to initialize a project inside the ai-video-workflow tool repository: ${containingToolRepo}`
+      `Refusing to initialize a project inside the cranefilm tool repository: ${containingToolRepo}`
     );
   }
   const containingProject = await findContainingProjectRoot(resolvedTargetRoot);
   if (containingProject) {
-    throw new CliUserError(`Refusing to create a nested project inside existing ai-video-workflow project: ${containingProject}`);
+    throw new CliUserError(`Refusing to create a nested project inside existing cranefilm project: ${containingProject}`);
   }
 
   const projectRoot = path.resolve(resolvedTargetRoot, projectName);
   if (await isToolRepositoryRoot(projectRoot)) {
     throw new CliUserError(
-      `Refusing to initialize a project over the ai-video-workflow tool repository: ${projectRoot}`
+      `Refusing to initialize a project over the cranefilm tool repository: ${projectRoot}`
     );
   }
 
@@ -171,7 +171,7 @@ export async function assertCanInitializeProject(targetRoot: string, projectName
     throw new CliUserError(`Project target resolves outside target root: ${projectRoot}`);
   }
   if (await fs.pathExists(path.join(projectRoot, "project.config.yaml"))) {
-    throw new CliUserError(`Project target is already an ai-video-workflow project. Use verify, doctor, or sync instead: ${projectRoot}`);
+    throw new CliUserError(`Project target is already an cranefilm project. Use verify, doctor, or sync instead: ${projectRoot}`);
   }
   if (await fs.pathExists(path.join(projectRoot, ".git")) && !force) {
     throw new CliUserError(

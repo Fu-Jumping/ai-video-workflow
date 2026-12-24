@@ -22,7 +22,7 @@ export async function defaultProbeHealth(port: number, timeoutMs = 2_000): Promi
     });
     if (!response.ok) return false;
     const payload = (await response.json().catch(() => null)) as { ok?: unknown; service?: unknown } | null;
-    return payload?.ok === true && payload?.service === "avw-desktop";
+    return payload?.ok === true && payload?.service === "cranefilm-desktop";
   } catch {
     return false;
   }

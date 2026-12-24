@@ -1,4 +1,4 @@
-// 非破坏局部裁切弹窗：原图保持一像素不变，新裁切图落 .avw/cache/crops/<sha256>.png。
+// 非破坏局部裁切弹窗：原图保持一像素不变，新裁切图落 .cranefilm/cache/crops/<sha256>.png。
 import { useEffect, useRef, useState } from "react";
 import { Crop } from "lucide-react";
 import { FocusTrapDialog } from "../focus-trap-dialog.js";

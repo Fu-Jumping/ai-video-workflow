@@ -9,9 +9,9 @@ import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
-import { verifyProject } from "ai-video-workflow/lib/verify";
-import type { VerificationIssue } from "ai-video-workflow/lib/types";
+import { readProjectConfig } from "cranefilm/lib/project-config";
+import { verifyProject } from "cranefilm/lib/verify";
+import type { VerificationIssue } from "cranefilm/lib/types";
 
 import { runHealthCheck } from "../src/service/tasks/health-check.js";
 import { createHealthCheckFixture, type HealthCheckFixture } from "./helpers/project-fixture.js";

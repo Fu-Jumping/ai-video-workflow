@@ -358,7 +358,7 @@ describe("UI-3A：StepPage 拆壳 + Step 1/Step 3 重建与质量门禁", () => 
             relPath: req.relPath,
             sha256: sha256HexSync(nextContent),
             content: nextContent,
-            snapshotRelPath: ".avw/snapshots/planning/snap-1.json",
+            snapshotRelPath: ".cranefilm/snapshots/planning/snap-1.json",
           });
         },
       },
@@ -374,7 +374,7 @@ describe("UI-3A：StepPage 拆壳 + Step 1/Step 3 重建与质量门禁", () => 
             relPath: req.relPath,
             sha256: sha256HexSync(req.content ?? ""),
             content: req.content ?? "",
-            snapshotRelPath: ".avw/snapshots/planning/snap-2.json",
+            snapshotRelPath: ".cranefilm/snapshots/planning/snap-2.json",
           });
         },
       },
@@ -392,7 +392,7 @@ describe("UI-3A：StepPage 拆壳 + Step 1/Step 3 重建与质量门禁", () => 
             sha256: sha256HexSync(nextContent),
             content: nextContent,
             sceneNumber: 2,
-            snapshotRelPath: ".avw/snapshots/planning/snap-3.json",
+            snapshotRelPath: ".cranefilm/snapshots/planning/snap-3.json",
           });
         },
       },
@@ -598,7 +598,7 @@ describe("UI-3A：StepPage 拆壳 + Step 1/Step 3 重建与质量门禁", () => 
               relPath: req.relPath,
               sha256: sha256HexSync(liveScript),
               content: liveScript,
-              snapshotRelPath: ".avw/snapshots/planning/hdr-shift.json",
+              snapshotRelPath: ".cranefilm/snapshots/planning/hdr-shift.json",
             });
           }
 
@@ -622,7 +622,7 @@ describe("UI-3A：StepPage 拆壳 + Step 1/Step 3 重建与质量门禁", () => 
               relPath: req.relPath,
               sha256: sha256HexSync(liveScript),
               content: liveScript,
-              snapshotRelPath: ".avw/snapshots/planning/scene2-shift.json",
+              snapshotRelPath: ".cranefilm/snapshots/planning/scene2-shift.json",
             });
           }
 
@@ -631,7 +631,7 @@ describe("UI-3A：StepPage 拆壳 + Step 1/Step 3 重建与质量门禁", () => 
             relPath: req.relPath,
             sha256: sha256HexSync(liveScript),
             content: liveScript,
-            snapshotRelPath: ".avw/snapshots/planning/fallback.json",
+            snapshotRelPath: ".cranefilm/snapshots/planning/fallback.json",
           });
         },
       },
@@ -648,7 +648,7 @@ describe("UI-3A：StepPage 拆壳 + Step 1/Step 3 重建与质量门禁", () => 
             sha256: sha256HexSync(liveScript),
             content: liveScript,
             sceneNumber: 3,
-            snapshotRelPath: ".avw/snapshots/planning/add-scene3.json",
+            snapshotRelPath: ".cranefilm/snapshots/planning/add-scene3.json",
           });
         },
       },
@@ -737,7 +737,7 @@ describe("UI-3A：StepPage 拆壳 + Step 1/Step 3 重建与质量门禁", () => 
             action: req.action,
             entityId: req.entityId,
             entityName: "修伞铺",
-            snapshotRelPath: ".avw/snapshots/storyboard-refs/sr-1.json",
+            snapshotRelPath: ".cranefilm/snapshots/storyboard-refs/sr-1.json",
             updatedFiles: [{ relPath: "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md", changeCount: 1 }],
             view: currentReview,
             shot: currentReview.scenes[0]!.groups[0]!.shots[0]!,

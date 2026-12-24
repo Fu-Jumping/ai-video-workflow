@@ -6,10 +6,10 @@ import {
   SETTING_OVERVIEW_REL_PATH,
   STEP4_PROMPT_SHEET_REL_PATH,
   STEP5_PROMPT_SHEET_REL_PATH,
-} from "ai-video-workflow/lib/constants";
-import { readProjectConfig, setLibtvTargetOverride } from "ai-video-workflow/lib/project-config";
-import { validateImageModelSettings } from "ai-video-workflow/lib/libtv/image-model-catalog";
-import { parseSettingDocument } from "ai-video-workflow/lib/setting-models";
+} from "cranefilm/lib/constants";
+import { readProjectConfig, setLibtvTargetOverride } from "cranefilm/lib/project-config";
+import { validateImageModelSettings } from "cranefilm/lib/libtv/image-model-catalog";
+import { parseSettingDocument } from "cranefilm/lib/setting-models";
 
 import { createFileProposalStore } from "../persist/proposal-store.js";
 import { createProjectAt, createProjectInputSchema, foldCreateError } from "../project/create-project.js";

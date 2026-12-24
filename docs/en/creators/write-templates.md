@@ -20,7 +20,7 @@ templates/
 └── 工作记录/                # 00_工作记录说明.md, 交接/00_交接模板.md, 修改提案/00_修改提案模板.md
 ```
 
-Do not rename core directories or insert extra wrapper levels (such as `_媒体/`), because `init`, `content assemble`, `verify`, and AVW Desktop rely on these exact canonical paths.
+Do not rename core directories or insert extra wrapper levels (such as `_媒体/`), because `init`, `content assemble`, `verify`, and CraneFilm rely on these exact canonical paths.
 
 ## 2. Strict 1:1 Bidirectional Parity with `template-index.md`
 
@@ -55,7 +55,7 @@ When customizing templates, keep every machine-parsed anchor intact:
 
 ## 4. Fallback Behavior for Partial Custom Packs
 
-If you author a domain-specific pack under `packs/<your-pack>/` that only customizes a subset of templates (for example Step 1 and Step 6), `ai-video-workflow init --pack <your-pack>` automatically falls back to `packs/official-ai-video/templates/` for any missing templates and `starters/` files — so lightweight packs stay immediately runnable.
+If you author a domain-specific pack under `packs/<your-pack>/` that only customizes a subset of templates (for example Step 1 and Step 6), `cranefilm init --pack <your-pack>` automatically falls back to `packs/official-ai-video/templates/` for any missing templates and `starters/` files — so lightweight packs stay immediately runnable.
 
 ## Related Guides
 

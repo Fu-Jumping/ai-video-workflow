@@ -29,7 +29,7 @@ describe("diagnoseProject", () => {
         },
         {
           code: "nested-project",
-          message: "Found nested ai-video-workflow project",
+          message: "Found nested cranefilm project",
           path: "01_概念策划/child/project.config.yaml"
         }
       ]
@@ -70,7 +70,7 @@ describe("diagnoseProject", () => {
         {
           code: "missing-ide-runtime",
           message: "Missing Codex runtime mirror",
-          path: ".codex/ai-video-workflow"
+          path: ".codex/cranefilm"
         },
         {
           code: "missing-ide-runtime",
@@ -81,8 +81,8 @@ describe("diagnoseProject", () => {
     });
 
     expect(output).toContain("IDE Runtime");
-    expect(output).toContain("ai-video-workflow sync --project <path> --ide codex");
-    expect(output).toContain(".codex/ai-video-workflow");
+    expect(output).toContain("cranefilm sync --project <path> --ide codex");
+    expect(output).toContain(".codex/cranefilm");
     expect(output).toContain(".codex/skills");
   });
 
@@ -91,25 +91,25 @@ describe("diagnoseProject", () => {
       issues: [
         {
           code: "missing-ide-runtime",
-          message: "Missing Cursor rule entry: .cursor/rules/ai-video-workflow.mdc",
-          path: ".cursor/rules/ai-video-workflow.mdc"
+          message: "Missing Cursor rule entry: .cursor/rules/cranefilm.mdc",
+          path: ".cursor/rules/cranefilm.mdc"
         },
         {
           code: "missing-ide-runtime",
-          message: "Missing Claude Code command entry: .claude/commands/ai-video-workflow.md",
-          path: ".claude/commands/ai-video-workflow.md"
+          message: "Missing Claude Code command entry: .claude/commands/cranefilm.md",
+          path: ".claude/commands/cranefilm.md"
         },
         {
           code: "missing-ide-runtime",
-          message: "Missing Trae rule entry: .trae/rules/ai-video-workflow.md",
-          path: ".trae/rules/ai-video-workflow.md"
+          message: "Missing Trae rule entry: .trae/rules/cranefilm.md",
+          path: ".trae/rules/cranefilm.md"
         }
       ]
     });
 
-    expect(output).toContain("ai-video-workflow sync --project <path> --ide cursor");
-    expect(output).toContain("ai-video-workflow sync --project <path> --ide claude-code");
-    expect(output).toContain("ai-video-workflow sync --project <path> --ide trae");
+    expect(output).toContain("cranefilm sync --project <path> --ide cursor");
+    expect(output).toContain("cranefilm sync --project <path> --ide claude-code");
+    expect(output).toContain("cranefilm sync --project <path> --ide trae");
   });
 
   test("suggests Step 3 to Step 4 traceability fixes", async () => {
@@ -137,20 +137,20 @@ describe("diagnoseProject", () => {
         },
         {
           code: "invalid-shared-agent-doc",
-          message: "Shared agent doc is missing required ai-video-workflow markers",
+          message: "Shared agent doc is missing required cranefilm markers",
           path: "文档/智能体工作区/入口说明.md"
         },
         {
           code: "agent-runtime-conflict",
           message: "Runtime entry does not point to the shared agent workspace",
-          path: ".trae/rules/ai-video-workflow.md"
+          path: ".trae/rules/cranefilm.md"
         }
       ]
     });
 
     expect(output).toContain("Shared Agent Workspace");
-    expect(output).toContain("ai-video-workflow sync --project <path> --ide <id>");
-    expect(output).toContain("Merge the shared ai-video-workflow markers");
+    expect(output).toContain("cranefilm sync --project <path> --ide <id>");
+    expect(output).toContain("Merge the shared cranefilm markers");
     expect(output).toContain("Regenerate the platform runtime mirror");
     expect(output).toContain("文档/智能体工作区");
   });
@@ -160,14 +160,14 @@ describe("diagnoseProject", () => {
       issues: [
         {
           code: "shared-agent-entry-needs-merge",
-          message: "Existing AGENTS.md must merge the ai-video-workflow shared entry block",
+          message: "Existing AGENTS.md must merge the cranefilm shared entry block",
           path: "AGENTS.md"
         }
       ]
     });
 
     expect(output).toContain("Keep the existing `AGENTS.md`");
-    expect(output).toContain("标记：ai-video-workflow 共享智能体入口。");
+    expect(output).toContain("标记：cranefilm 共享智能体入口。");
     expect(output).toContain("project-step-files");
     expect(output).toContain("Cherry Studio");
   });
@@ -252,7 +252,7 @@ describe("diagnoseProject", () => {
         {
           code: "invalid-obsidian-ui-config",
           message: "Optional Obsidian UI config JSON is invalid",
-          path: ".obsidian/ai-video-workflow-suggested/bookmarks.json"
+          path: ".obsidian/cranefilm-suggested/bookmarks.json"
         }
       ]
     });

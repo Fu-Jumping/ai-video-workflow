@@ -37,7 +37,7 @@
 
 ## 分镜与镜头树及发片总单（横切 Step 3/4/5）
 
-正文唯一事实源在 `03_分镜与镜头/`；`04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 为自动生成的顶层只读可复制发片总单（无逐镜 `.md` 文件），桌面端临时覆盖与锁定保存在 `.avw/shot-overrides.json`。所有项目统一按 D64 v1 规范读取（要求 `project.config.yaml` 声明 `formatVersion: 1` 与 `content.format_version: 1`）。
+正文唯一事实源在 `03_分镜与镜头/`；`04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 为自动生成的顶层只读可复制发片总单（无逐镜 `.md` 文件），桌面端临时覆盖与锁定保存在 `.cranefilm/shot-overrides.json`。所有项目统一按 D64 v1 规范读取（要求 `project.config.yaml` 声明 `formatVersion: 1` 与 `content.format_version: 1`）。
 
 - `film-storyboarder`（`03_分镜与镜头/` 写入方）
   - 用途：把镜头拆成 场 / 镜头组 / 镜头 / 分镜 四层，写在 `03_分镜与镜头/` 下

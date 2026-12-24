@@ -8,7 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { buildContentTree, shotCreativeDuration, type ContentTreeShot } from "ai-video-workflow/lib/content-tree";
+import { buildContentTree, shotCreativeDuration, type ContentTreeShot } from "cranefilm/lib/content-tree";
 import {
   DEFAULT_IMAGE_MODEL_KEY,
   DEFAULT_VIDEO_MODEL_KEY,
@@ -17,14 +17,14 @@ import {
   getVideoDurationSpec,
   resolveLegacyVideoModelKey,
   type VideoCatalogModel,
-} from "ai-video-workflow/lib/libtv/model-catalog";
-import { MODEL_PRICING_UPDATED_AT } from "ai-video-workflow/lib/libtv/model-pricing";
+} from "cranefilm/lib/libtv/model-catalog";
+import { MODEL_PRICING_UPDATED_AT } from "cranefilm/lib/libtv/model-pricing";
 import {
   canonicalMediaObjectId,
   isSafeMediaSegment,
   videoPurpose,
-} from "ai-video-workflow/lib/media-records";
-import { loadMaterialIndex } from "ai-video-workflow/lib/content-assemble";
+} from "cranefilm/lib/media-records";
+import { loadMaterialIndex } from "cranefilm/lib/content-assemble";
 
 import type { ProjectionReceipt } from "../persist/human-projection.js";
 import type { StructuredToolResult } from "../project/read-types.js";

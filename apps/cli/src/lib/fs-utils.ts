@@ -26,7 +26,7 @@ export function isStrictlyInsidePath(rootDir: string, candidatePath: string): bo
 }
 
 /**
- * 校验目标根目录已存在、为普通目录且不是符号链接（用于进入 withProjectFileLock 之前，防止借软链在外部目录创建 .avw/ 锁）。
+ * 校验目标根目录已存在、为普通目录且不是符号链接（用于进入 withProjectFileLock 之前，防止借软链在外部目录创建 .cranefilm/ 锁）。
  */
 export async function assertExistingNonSymlinkDirectory(targetPath: string, label = "Project root"): Promise<void> {
   const stat = await fs.lstat(targetPath).catch((error: unknown) => {

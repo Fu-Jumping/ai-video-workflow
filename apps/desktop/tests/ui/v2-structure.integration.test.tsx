@@ -13,7 +13,7 @@ import path from "node:path";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
 
 import { createRequestHandler, type AccessConfig } from "../../src/service/main.js";
 import { createProjectSession, type ProjectSession } from "../../src/service/project/session.js";

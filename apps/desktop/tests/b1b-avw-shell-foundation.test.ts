@@ -124,41 +124,41 @@ afterEach(async () => {
   }
 });
 
-describe("B1-B .avw/ 单一隐藏目录与静态契约不变量", () => {
-  it("集中解析所有 .avw 运行期与第 2 波预留子路径并阻止越界段", () => {
+describe("B1-B .cranefilm/ 单一隐藏目录与静态契约不变量", () => {
+  it("集中解析所有 .cranefilm 运行期与第 2 波预留子路径并阻止越界段", () => {
     const root = path.resolve(makeTempDir("avw-paths-"));
-    expect(AVW_DIR_NAME).toBe(".avw");
-    expect(MEMORY_PATH).toEqual([".avw", "memory"]);
-    expect(projectLockPath(root)).toBe(path.join(root, ".avw", "project.lock"));
-    expect(sequencePath(root)).toBe(path.join(root, ".avw", "sequence.json"));
-    expect(mediaReviewPath(root)).toBe(path.join(root, ".avw", "media-review.json"));
-    expect(tasksJsonlPath(root)).toBe(path.join(root, ".avw", "tasks.jsonl"));
-    expect(tasksMdPath(root)).toBe(path.join(root, ".avw", "tasks.md"));
-    expect(generationBatchesPath(root)).toBe(path.join(root, ".avw", "generation-batches.jsonl"));
-    expect(generationLedgerJsonlPath(root)).toBe(path.join(root, ".avw", "generation-ledger.jsonl"));
-    expect(generationLedgerMdPath(root)).toBe(path.join(root, ".avw", "generation-ledger.md"));
-    expect(taskHistoryHiddenPath(root)).toBe(path.join(root, ".avw", "task-history-hidden.jsonl"));
-    expect(sessionEventsPath(root)).toBe(path.join(root, ".avw", "session-events.jsonl"));
-    expect(conversationCatalogPath(root)).toBe(path.join(root, ".avw", "conversations", "catalog.json"));
-    expect(conversationFilePath(root, "conv-1")).toBe(path.join(root, ".avw", "conversations", "conv-1.json"));
-    expect(pendingProposalsDirPath(root)).toBe(path.join(root, ".avw", "proposals", "pending"));
-    expect(handledProposalsDirPath(root)).toBe(path.join(root, ".avw", "proposals", "handled"));
-    expect(structureSnapshotDirPath(root, "snap-1")).toBe(path.join(root, ".avw", "snapshots", "structure", "snap-1"));
-    expect(structureEditsDirPath(root)).toBe(path.join(root, ".avw", "snapshots", "structure-edits"));
-    expect(structureEditsBackupsDirPath(root)).toBe(path.join(root, ".avw", "snapshots", "structure-edits", "backups"));
-    expect(structureDraftPath(root)).toBe(path.join(root, ".avw", "snapshots", "structure-draft.json"));
-    expect(hotExitDirPath(root)).toBe(path.join(root, ".avw", "snapshots", "hot-exit"));
-    expect(memoryDirPath(root)).toBe(path.join(root, ".avw", "memory"));
-    expect(libtvDirPath(root, "canvas-a")).toBe(path.join(root, ".avw", "libtv", "canvas-a"));
-    expect(cacheDirPath(root)).toBe(path.join(root, ".avw", "cache"));
-    expect(cacheAttachmentsDirPath(root, "a.png")).toBe(path.join(root, ".avw", "cache", "attachments", "a.png"));
-    expect(cacheThumbnailsDirPath(root, "t.webp")).toBe(path.join(root, ".avw", "cache", "thumbnails", "t.webp"));
-    expect(cacheCropsDirPath(root, "c.png")).toBe(path.join(root, ".avw", "cache", "crops", "c.png"));
+    expect(AVW_DIR_NAME).toBe(".cranefilm");
+    expect(MEMORY_PATH).toEqual([".cranefilm", "memory"]);
+    expect(projectLockPath(root)).toBe(path.join(root, ".cranefilm", "project.lock"));
+    expect(sequencePath(root)).toBe(path.join(root, ".cranefilm", "sequence.json"));
+    expect(mediaReviewPath(root)).toBe(path.join(root, ".cranefilm", "media-review.json"));
+    expect(tasksJsonlPath(root)).toBe(path.join(root, ".cranefilm", "tasks.jsonl"));
+    expect(tasksMdPath(root)).toBe(path.join(root, ".cranefilm", "tasks.md"));
+    expect(generationBatchesPath(root)).toBe(path.join(root, ".cranefilm", "generation-batches.jsonl"));
+    expect(generationLedgerJsonlPath(root)).toBe(path.join(root, ".cranefilm", "generation-ledger.jsonl"));
+    expect(generationLedgerMdPath(root)).toBe(path.join(root, ".cranefilm", "generation-ledger.md"));
+    expect(taskHistoryHiddenPath(root)).toBe(path.join(root, ".cranefilm", "task-history-hidden.jsonl"));
+    expect(sessionEventsPath(root)).toBe(path.join(root, ".cranefilm", "session-events.jsonl"));
+    expect(conversationCatalogPath(root)).toBe(path.join(root, ".cranefilm", "conversations", "catalog.json"));
+    expect(conversationFilePath(root, "conv-1")).toBe(path.join(root, ".cranefilm", "conversations", "conv-1.json"));
+    expect(pendingProposalsDirPath(root)).toBe(path.join(root, ".cranefilm", "proposals", "pending"));
+    expect(handledProposalsDirPath(root)).toBe(path.join(root, ".cranefilm", "proposals", "handled"));
+    expect(structureSnapshotDirPath(root, "snap-1")).toBe(path.join(root, ".cranefilm", "snapshots", "structure", "snap-1"));
+    expect(structureEditsDirPath(root)).toBe(path.join(root, ".cranefilm", "snapshots", "structure-edits"));
+    expect(structureEditsBackupsDirPath(root)).toBe(path.join(root, ".cranefilm", "snapshots", "structure-edits", "backups"));
+    expect(structureDraftPath(root)).toBe(path.join(root, ".cranefilm", "snapshots", "structure-draft.json"));
+    expect(hotExitDirPath(root)).toBe(path.join(root, ".cranefilm", "snapshots", "hot-exit"));
+    expect(memoryDirPath(root)).toBe(path.join(root, ".cranefilm", "memory"));
+    expect(libtvDirPath(root, "canvas-a")).toBe(path.join(root, ".cranefilm", "libtv", "canvas-a"));
+    expect(cacheDirPath(root)).toBe(path.join(root, ".cranefilm", "cache"));
+    expect(cacheAttachmentsDirPath(root, "a.png")).toBe(path.join(root, ".cranefilm", "cache", "attachments", "a.png"));
+    expect(cacheThumbnailsDirPath(root, "t.webp")).toBe(path.join(root, ".cranefilm", "cache", "thumbnails", "t.webp"));
+    expect(cacheCropsDirPath(root, "c.png")).toBe(path.join(root, ".cranefilm", "cache", "crops", "c.png"));
 
     expect(() => resolveAvwSafePath(root, "..")).toThrow();
     expect(() => resolveAvwSafePath(root, "a/b")).toThrow();
     expect(() => resolveAvwSafePath(root, "C:secret")).toThrow();
-    expect(isFormalDocumentPath(".avw/tasks.md")).toBe(false);
+    expect(isFormalDocumentPath(".cranefilm/tasks.md")).toBe(false);
     expect(isFormalDocumentPath("01_概念策划/剧本.md")).toBe(true);
   });
 
@@ -242,8 +242,8 @@ describe("B1-B 统一原子写盘与媒体魔数校验", () => {
   });
 });
 
-describe("B1-B .avw/project.lock 互斥、坏锁接管、HTTP 409 与打开零写入", () => {
-  it("独立只读打开和失败路径绝不建 .avw/；锁生命周期管理与释放清理", async () => {
+describe("B1-B .cranefilm/project.lock 互斥、坏锁接管、HTTP 409 与打开零写入", () => {
+  it("独立只读打开和失败路径绝不建 .cranefilm/；锁生命周期管理与释放清理", async () => {
     const fixture = await createHealthCheckFixture("lock");
     fixtures.push(fixture);
     rmSync(avwDirPath(fixture.projectRoot), { recursive: true, force: true });
@@ -313,7 +313,7 @@ describe("B1-B .avw/project.lock 互斥、坏锁接管、HTTP 409 与打开零�
     const srv2 = await startTestServer(createRequestHandler({ token: "test-tok-2", allowedOrigins: [] }, session2));
 
     try {
-      // 错误目录打开失败，绝不生成 .avw/
+      // 错误目录打开失败，绝不生成 .cranefilm/
       const badOpen = await fetch(`${srv1.base}/api/project/open`, {
         method: "POST",
         headers: { authorization: "Bearer test-tok-1", "content-type": "application/json" },

@@ -23,7 +23,7 @@ Step 6 负责统筹图片与视频生成批次、维护四态分离的素材记�
 ### 1. 单条 / 小批量带来源留痕收编（`media ingest`）
 
 ```powershell
-ai-video-workflow media ingest --project <project-path> `
+cranefilm media ingest --project <project-path> `
   --target "镜头-001/关键帧-01" --file "<local-image>" `
   --platform "Midjourney" --model "v8.2" --prompt "<提示词>" `
   --note "候选说明" --source-url "https://example.com/asset" [--dry-run]
@@ -36,7 +36,7 @@ ai-video-workflow media ingest --project <project-path> `
 ### 2. 目录级批量扫描导入（`media import-batch`）
 
 ```powershell
-ai-video-workflow media import-batch "<local-folder>" --project <project-path> `
+cranefilm media import-batch "<local-folder>" --project <project-path> `
   --category auto --skip-duplicates --platform "即梦" --model "Seedream" [--approve] [--enable] [--dry-run]
 ```
 
@@ -52,9 +52,9 @@ ai-video-workflow media import-batch "<local-folder>" --project <project-path> `
 
 ## 桌面端粗剪排镜与内置纯 LGPL FFmpeg 本地交付（`#/production`）
 
-在 [AVW Desktop](../desktop/index.md) 的 **「成片制作与导出」（`#/production`）** 中可完成可视化粗剪与离线出片：
+在 [CraneFilm](../desktop/index.md) 的 **「成片制作与导出」（`#/production`）** 中可完成可视化粗剪与离线出片：
 
-- **双轨时间线与 A/B 帧精确预演**：在 `.avw/sequence.json` 中编排视频片段与静图占位段，支持出入点裁切、音频开关、字幕轨编辑、60 步撤销重做与双 `<video>` A/B 预卷播放。
+- **双轨时间线与 A/B 帧精确预演**：在 `.cranefilm/sequence.json` 中编排视频片段与静图占位段，支持出入点裁切、音频开关、字幕轨编辑、60 步撤销重做与双 `<video>` A/B 预卷播放。
 - **内置纯 LGPL FFmpeg 直出带中文字幕 MP4**：调用随包内置的纯 LGPL **FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK** 字体，全离线直出带中文字幕的 MP4 样片（缺视频片段可选择静图占位或跳过，绝不阻断导出）。
 - **专业剪辑软件工程导出**：一键导出 **剪映原生草稿**，或跨平台 **OpenTimelineIO（`.otio`）/ FCP7XML（`.xml`）** 工程与按序分段素材包。
 
@@ -66,4 +66,4 @@ ai-video-workflow media import-batch "<local-folder>" --project <project-path> `
 - `roughcut pack --project <project-path> --out <导出目录>`：按顺序表导出只读素材包（按成片顺序编号的分段目录 + 顶层清单），只复制不移动、绝不覆盖原件。
 - `roughcut draft --project <project-path> [--name <草稿名>]`：生成剪映 11.6 原生草稿（全新编号、离线加密、多重安全护栏：剪映或托盘运行中拒绝写入、校验 `videoeditor.dll` 指纹、注册前备份 `root_meta_info.json`、拒绝覆盖已有草稿目录）。
 
-> 说明：CLI 的 `00_粗剪顺序表.md` 与桌面端时间线（`.avw/sequence.json`）各自独立维护；粗剪产物按「未定稿材料」对待，Step 7 发布物料不读取也不依赖它们。剪映升级导致指纹变化时，请参照 `apps/cli/vendor/README.md` 重新适配。
+> 说明：CLI 的 `00_粗剪顺序表.md` 与桌面端时间线（`.cranefilm/sequence.json`）各自独立维护；粗剪产物按「未定稿材料」对待，Step 7 发布物料不读取也不依赖它们。剪映升级导致指纹变化时，请参照 `apps/cli/vendor/README.md` 重新适配。

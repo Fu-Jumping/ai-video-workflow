@@ -13,7 +13,7 @@
 ## 可复查信息
 
 - 标题：云上早市示例合成参考
-- 作者/机构：ai-video-workflow official example
+- 作者/机构：cranefilm official example
 - 发布日期：2026-07-28
 - 链接或相对路径：`00_前期研究/_资料库/SRC-0001/source-card.md`
 - 可信度：示例夹具，仅用于演示来源追踪

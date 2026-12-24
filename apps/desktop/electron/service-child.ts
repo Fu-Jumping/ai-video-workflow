@@ -21,7 +21,7 @@ import {
 // 其 isMainModule 判定（argv[1] 与 import.meta.url 同文件）会误触发第二个服务实例。
 // 必须在动态加载 src/service 之前使判定失配。
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.argv[1] = "(avw-desktop-service-child)";
+  process.argv[1] = "(cranefilm-desktop-service-child)";
 }
 
 // 动态加载：先改 argv[1]，再加载服务模块。

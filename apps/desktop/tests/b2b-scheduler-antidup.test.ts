@@ -10,7 +10,7 @@ import { AVW_DIR_NAME, TASKS_JSONL_FILE_NAME } from "../src/service/persist/avw-
 import { createProjectSession } from "../src/service/project/session.js";
 import { handleGenerationRoutes } from "../src/service/routes/generation-routes.js";
 import { generateFreeformDraft, previewFreeformOrder } from "../src/service/references/freeform-gen.js";
-import { LIBTV_VIDEO_MODELS } from "ai-video-workflow/lib/libtv/model-catalog";
+import { LIBTV_VIDEO_MODELS } from "cranefilm/lib/libtv/model-catalog";
 import { importReferenceAsset, findOrphanReferenceFiles, listReferences, readReferenceImageDataUrl } from "../src/service/references/library.js";
 import { createSettingsRuntime } from "../src/service/settings/store.js";
 import type { AiAutoGenerateLimits, SettingsRuntime } from "../src/service/settings/types.js";
@@ -299,7 +299,7 @@ describe("B2-B 调度防重、防后门、失败三态与恢复", () => {
     const segPath = path.join(fixture.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const segRaw = await readFile(segPath, "utf8");
     await writeFile(segPath, segRaw.replace("## 二、本段关键帧", "- 分镜时长：5 秒\n\n## 二、本段关键帧"), "utf8");
-    const { assembleContentTree } = await import("ai-video-workflow/lib/content-assemble");
+    const { assembleContentTree } = await import("cranefilm/lib/content-assemble");
     await assembleContentTree(fixture.projectRoot, { skipBackup: true });
 
     const settings = await makeAiTestSettings("approval", {
@@ -385,7 +385,7 @@ describe("B2-B 调度防重、防后门、失败三态与恢复", () => {
     expect(skippedVideo.ok).toBe(true);
     if (skippedVideo.ok) expect(skippedVideo.data.items[0]!.modeType).toBe("frames2video");
 
-    // 5) 走法 2「先做前 2 条」落盘 .avw/batch-continuations.json，重启新建 manager 后依然可「续做 2 条」
+    // 5) 走法 2「先做前 2 条」落盘 .cranefilm/batch-continuations.json，重启新建 manager 后依然可「续做 2 条」
     const prepFour = await manager.prepareGenerationBatch({
       items: [
         { objectId: "镜头-002", category: "keyframe", purpose: "关键帧-01", prompt: "批一", count: 1 },

@@ -30,7 +30,7 @@ describe("createPackScaffold", () => {
     "bad\u001fname",
     "bad\u200bname"
   ])("rejects unsafe pack directory name %j", async (packName) => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-pack-name-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-pack-name-"));
     tempRoots.push(root);
     const possibleTarget = path.resolve(root, packName);
     if (
@@ -52,7 +52,7 @@ describe("createPackScaffold", () => {
   });
 
   test("rejects an existing file target without writing scaffold files", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-pack-file-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-pack-file-"));
     tempRoots.push(root);
     await fs.writeFile(path.join(root, "custom-pack"), "keep me", "utf8");
 
@@ -67,7 +67,7 @@ describe("createPackScaffold", () => {
   });
 
   test("rejects a non-empty target directory without overwriting user files", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-pack-non-empty-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-pack-non-empty-"));
     tempRoots.push(root);
     const packRoot = path.join(root, "custom-pack");
     await fs.ensureDir(packRoot);
@@ -85,7 +85,7 @@ describe("createPackScaffold", () => {
   });
 
   test("allows scaffolding into an existing empty directory", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-pack-empty-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-pack-empty-"));
     tempRoots.push(root);
     const packRoot = path.join(root, "custom-pack");
     await fs.ensureDir(packRoot);
@@ -100,7 +100,7 @@ describe("createPackScaffold", () => {
   });
 
   test("creates a new workflow pack scaffold with checks and Step 6 templates", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-pack-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-pack-"));
     tempRoots.push(root);
 
     await createPackScaffold({
@@ -118,9 +118,9 @@ describe("createPackScaffold", () => {
 
 describe("assertCanCreatePackScaffold", () => {
   async function makeFakeToolRepo(): Promise<string> {
-    const repoRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-pack-guard-repo-"));
+    const repoRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-pack-guard-repo-"));
     tempRoots.push(repoRoot);
-    await fs.writeFile(path.join(repoRoot, "package.json"), JSON.stringify({ name: "ai-video-workflow" }), "utf8");
+    await fs.writeFile(path.join(repoRoot, "package.json"), JSON.stringify({ name: "cranefilm" }), "utf8");
     await fs.ensureDir(path.join(repoRoot, "apps", "cli"));
     await fs.ensureDir(path.join(repoRoot, "packs", "official-ai-video"));
     return repoRoot;
@@ -152,7 +152,7 @@ describe("assertCanCreatePackScaffold", () => {
 
   test("keeps plain directories unaffected", async () => {
     const repoRoot = await makeFakeToolRepo();
-    const plain = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-pack-guard-plain-"));
+    const plain = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-pack-guard-plain-"));
     tempRoots.push(plain);
     await expect(
       assertCanCreatePackScaffold(plain, repoRoot)

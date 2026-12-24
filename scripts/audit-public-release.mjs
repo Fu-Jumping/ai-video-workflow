@@ -24,6 +24,16 @@ export const REGISTERED_ASSETS = {
     license: "Repository license",
     purpose: "Repository emblem and social preview logo",
   },
+  "apps/desktop/build/icon.png": {
+    attribution: "project-authored",
+    license: "Repository license",
+    purpose: "CraneFilm Desktop application window and installer icon",
+  },
+  "apps/desktop/src/ui/assets/logo.svg": {
+    attribution: "project-authored",
+    license: "Repository license",
+    purpose: "CraneFilm Desktop vector brand emblem",
+  },
   "apps/desktop/src/ui/assets/all-references-fan.png": {
     attribution: "project-authored",
     license: "Repository license",
@@ -39,12 +49,12 @@ export const REGISTERED_ASSETS = {
     license: "Repository license",
     purpose: "VitePress documentation site vector logo",
   },
-  "docs/en/contributors/assets/ai-video-workflow-detailed-process.svg": {
+  "docs/en/contributors/assets/cranefilm-detailed-process.svg": {
     attribution: "project-authored",
     license: "Repository license",
     purpose: "Public English contributor documentation workflow diagram",
   },
-  "docs/zh/contributors/assets/ai-video-workflow-detailed-process.svg": {
+  "docs/zh/contributors/assets/cranefilm-detailed-process.svg": {
     attribution: "project-authored",
     license: "Repository license",
     purpose: "Public contributor documentation workflow diagram",
@@ -128,7 +138,7 @@ const UNIX_HOME_RE = /(?:^|[^A-Za-z0-9_.-])((?:\/Users\/|\/home\/)[A-Za-z0-9._-]
 const WINDOWS_APPDATA_RE = /AppData(?:\\\\|[\\/])(?:Local|Roaming)/gi;
 
 const PUB02_TEXT_RE =
-  /(?:docs[\\/]local-only|ai-video-workflow-worktree|desktop-discussion|EchoFrame|DokiTV|Mimosa)/gi;
+  /(?:docs[\\/]local-only|(?:ai-video-workflow|cranefilm)-worktree|desktop-discussion|EchoFrame|DokiTV|Mimosa)/gi;
 
 const OPENAI_KEY_RE = /\bsk-(?:proj-|svcacct-|ant-)?[A-Za-z0-9_-]{20,}/g;
 const GOOGLE_KEY_RE = /\bAIza[0-9A-Za-z\-_]{30,}/g;
@@ -320,6 +330,8 @@ function checkPub01(findings, relPath, lines, strict) {
 
 function checkPub02Path(findings, relPath, strict) {
   if (
+    relPath.startsWith(".cranefilm/") ||
+    relPath.includes("/.cranefilm/") ||
     relPath.startsWith(".avw/") ||
     relPath.includes("/.avw/") ||
     relPath.startsWith(".libtv/") ||
@@ -331,7 +343,7 @@ function checkPub02Path(findings, relPath, strict) {
       {
         rule: "PUB-02",
         file: relPath,
-        message: "受跟踪路径落在私有/本地状态目录 (.avw/、.libtv/ 或 docs/local-only/)",
+        message: "受跟踪路径落在私有/本地状态目录 (.cranefilm/、.avw/、.libtv/ 或 docs/local-only/)",
       },
       strict
     );
@@ -550,6 +562,8 @@ function isForbiddenDocTarget(relToRoot) {
     lowerRel === "apps/desktop/docs" ||
     lowerRel.startsWith("apps/desktop/docs/") ||
     lowerRel === "fix_plan.md" ||
+    lowerRel === ".cranefilm" ||
+    lowerRel.startsWith(".cranefilm/") ||
     lowerRel === ".avw" ||
     lowerRel.startsWith(".avw/") ||
     lowerRel === ".libtv" ||

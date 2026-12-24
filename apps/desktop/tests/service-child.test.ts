@@ -50,7 +50,7 @@ describe.skipIf(!runnable)("方式乙真子进程（构建产物直拉）", () =
 
     const res = await fetch(`http://127.0.0.1:${handle.port}/api/health`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, service: "avw-desktop" });
+    expect(await res.json()).toEqual({ ok: true, service: "cranefilm-desktop" });
   });
 
   it("AVW_SERVICE_PORT 环境变量覆盖监听端口", async () => {
@@ -60,7 +60,7 @@ describe.skipIf(!runnable)("方式乙真子进程（构建产物直拉）", () =
     expect(handle.port).toBe(fixedPort);
     const res = await fetch(`http://127.0.0.1:${fixedPort}/api/health`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, service: "avw-desktop" });
+    expect(await res.json()).toEqual({ ok: true, service: "cranefilm-desktop" });
   });
 
   it("F-P1-45: 非法请求行 GET // 返回 400 不崩溃子进程；显式终止子进程后 onExit 感知并 restart 恢复", async () => {

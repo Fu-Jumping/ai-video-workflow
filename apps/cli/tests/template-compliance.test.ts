@@ -301,7 +301,7 @@ describe("template compliance", () => {
   });
 
   test("a freshly initialized project with seeded templates passes full verification", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-template-compliance-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-template-compliance-"));
     tempRoots.push(root);
     await createProject({
       targetRoot: root,
@@ -335,7 +335,7 @@ describe("template compliance", () => {
   });
 
   test("a freshly initialized gpt-image-2 project passes full verification", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-template-compliance-gpt-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-template-compliance-gpt-"));
     tempRoots.push(root);
     await createProject({
       targetRoot: root,
@@ -353,7 +353,7 @@ describe("template compliance", () => {
   });
 
   test("a freshly initialized midjourney project passes full verification", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-template-compliance-mj-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-template-compliance-mj-"));
     tempRoots.push(root);
     await createProject({
       targetRoot: root,
@@ -371,7 +371,7 @@ describe("template compliance", () => {
   });
 
   test("a freshly initialized dreamina project passes full verification", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-template-compliance-dreamina-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-template-compliance-dreamina-"));
     tempRoots.push(root);
     await createProject({
       targetRoot: root,

@@ -11,13 +11,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 import {
   initOrReadReviewBaseline,
   pushReviewBatch,
   type ExternalReviewBatch,
-} from "ai-video-workflow/lib/review-queue";
+} from "cranefilm/lib/review-queue";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { applyExternalBatchPeekHighlights } from "../src/service/project/external-review-service.js";
@@ -378,7 +378,7 @@ describe("模块 2C：桌面服务端 auto-realign / peek 双视角 / 无基线�
     expect((unsupported.body.error as { code: string }).code).toBe("review-auto-summary-unsupported");
 
     // 4. 调用 POST /api/review/external/realign-auto 成功重拼且不提前推进基线，随后保留通过
-    const manifestAbs = path.join(h.projectRoot, ".avw", "review-baseline", "manifest.json");
+    const manifestAbs = path.join(h.projectRoot, ".cranefilm", "review-baseline", "manifest.json");
     const manifestBefore = readFileSync(manifestAbs, "utf8");
     const realignRes = await postJson(h, "/api/review/external/realign-auto", {
       batchId: batchAId,
@@ -529,7 +529,7 @@ describe("模块 2C：桌面服务端 auto-realign / peek 双视角 / 无基线�
   it("无基线老项目 GET 零写入返回 baselineStatus: 'missing'；POST /baseline-init 显式初始化、幂等且受 readonly 拦截", async () => {
     const h = await startSession("baseline-missing", {
       seed: async (projectRoot) => {
-        rmSync(path.join(projectRoot, ".avw", "review-baseline"), { recursive: true, force: true });
+        rmSync(path.join(projectRoot, ".cranefilm", "review-baseline"), { recursive: true, force: true });
       },
     });
 
@@ -538,7 +538,7 @@ describe("模块 2C：桌面服务端 auto-realign / peek 双视角 / 无基线�
     expect(queueBefore.status).toBe(200);
     expect(queueBefore.body.ok).toBe(true);
     expect((queueBefore.body.data as { baselineStatus: string }).baselineStatus).toBe("missing");
-    expect(existsSync(path.join(h.projectRoot, ".avw", "review-baseline"))).toBe(false);
+    expect(existsSync(path.join(h.projectRoot, ".cranefilm", "review-baseline"))).toBe(false);
 
     // P2-4：无基线老项目切 view=baseline 返回精确原因（区分「尚未建立对照原稿」与「本文件为本次新建」）
     const peekMissingBaseline = await getJson(
@@ -578,7 +578,7 @@ describe("模块 2C：桌面服务端 auto-realign / peek 双视角 / 无基线�
       expect(roInit.status).toBe(200);
       expect(roInit.body.ok).toBe(false);
       expect((roInit.body.error as { code: string }).code).toBe("write-mode-readonly");
-      expect(existsSync(path.join(h.projectRoot, ".avw", "review-baseline"))).toBe(false);
+      expect(existsSync(path.join(h.projectRoot, ".cranefilm", "review-baseline"))).toBe(false);
     } finally {
       if (prevMode === undefined) delete process.env.AVW_DESKTOP_WRITE_MODE;
       else process.env.AVW_DESKTOP_WRITE_MODE = prevMode;
@@ -592,7 +592,7 @@ describe("模块 2C：桌面服务端 auto-realign / peek 双视角 / 无基线�
       initialized: true,
       alreadyInitialized: false,
     });
-    const manifestAbs = path.join(h.projectRoot, ".avw", "review-baseline", "manifest.json");
+    const manifestAbs = path.join(h.projectRoot, ".cranefilm", "review-baseline", "manifest.json");
     const manifestSnap = readFileSync(manifestAbs, "utf8");
 
     const secondInit = await postJson(h, "/api/review/external/baseline-init", {});
@@ -609,7 +609,7 @@ describe("模块 2C：桌面服务端 auto-realign / peek 双视角 / 无基线�
     const parsedManifest = JSON.parse(manifestSnap) as { files: Record<string, unknown> };
     const recordedRel = Object.keys(parsedManifest.files).find((k) => k.endsWith(".md"));
     expect(recordedRel).toBeDefined();
-    const recordedSnapAbs = path.join(h.projectRoot, ".avw", "review-baseline", "files", ...recordedRel!.split("/"));
+    const recordedSnapAbs = path.join(h.projectRoot, ".cranefilm", "review-baseline", "files", ...recordedRel!.split("/"));
     expect(existsSync(recordedSnapAbs)).toBe(true);
     unlinkSync(recordedSnapAbs);
     const peekMissingSnap = await getJson(
@@ -628,7 +628,7 @@ describe("模块 2C：桌面服务端 auto-realign / peek 双视角 / 无基线�
     const h = await startSession("archive-page", {
       seed: async (projectRoot) => {
         await initOrReadReviewBaseline(projectRoot, { force: true });
-        const queueDir = path.join(projectRoot, ".avw", "review-queue");
+        const queueDir = path.join(projectRoot, ".cranefilm", "review-queue");
         mkdirSync(queueDir, { recursive: true });
         for (let i = 1; i <= 25; i += 1) {
           const day = String(i).padStart(2, "0");
@@ -662,7 +662,7 @@ describe("模块 2C：桌面服务端 auto-realign / peek 双视角 / 无基线�
       archivedCount: 0,
     });
     expect((p1.body.data as { resolvedBatches: unknown[] }).resolvedBatches).toHaveLength(10);
-    expect(existsSync(path.join(h.projectRoot, ".avw", "review-queue", "archive"))).toBe(false);
+    expect(existsSync(path.join(h.projectRoot, ".cranefilm", "review-queue", "archive"))).toBe(false);
 
     const p3 = await getJson(h, "/api/review/external/queue?resolvedLimit=10&resolvedOffset=20");
     expect(p3.status).toBe(200);
@@ -693,7 +693,7 @@ describe("模块 2C：桌面服务端 auto-realign / peek 双视角 / 无基线�
       archivedCount: 15,
       remainingResolvedCount: 10,
     });
-    expect(existsSync(path.join(h.projectRoot, ".avw", "review-queue", "archive", "2026-10", "batch-hist-01.json"))).toBe(
+    expect(existsSync(path.join(h.projectRoot, ".cranefilm", "review-queue", "archive", "2026-10", "batch-hist-01.json"))).toBe(
       true,
     );
 

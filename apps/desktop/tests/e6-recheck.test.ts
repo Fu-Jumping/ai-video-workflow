@@ -20,9 +20,9 @@ import {
   mediaOutputDirectory,
   writeMediaRecord,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+} from "cranefilm/lib/media-records";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 
 /* ---------------- 夹具与临时 server ---------------- */
 

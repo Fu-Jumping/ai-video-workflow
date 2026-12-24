@@ -14,11 +14,11 @@
     "07_发布物料/"
   ],
   "outputs": [
-    ".codex/ai-video-workflow/",
+    ".codex/cranefilm/",
     ".codex/skills/"
   ],
   "generatedSurfaces": [
-    ".codex/ai-video-workflow/",
+    ".codex/cranefilm/",
     ".codex/skills/",
     "_views/obsidian/"
   ],
@@ -34,10 +34,10 @@
   "sourceOfTruth": "project-step-files",
   "handoffSurfaces": [
     ".codex/skills/film-workflow/SKILL.md",
-    ".codex/ai-video-workflow/WORKFLOW_OVERVIEW.md"
+    ".codex/cranefilm/WORKFLOW_OVERVIEW.md"
   ],
   "verificationCommands": [
-    "ai-video-workflow verify --project <path> --ide codex"
+    "cranefilm verify --project <path> --ide codex"
   ],
   "forbiddenWrites": [
     "_views/obsidian/01_阶段审核/",

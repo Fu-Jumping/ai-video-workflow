@@ -310,7 +310,7 @@ async function handleRequest(
     }
 
     if (pathname === "/api/health") {
-      writeJson(res, 200, { ok: true, service: "avw-desktop" });
+      writeJson(res, 200, { ok: true, service: "cranefilm-desktop" });
       return;
     }
 
@@ -344,7 +344,7 @@ async function handleRequest(
   } catch (error: unknown) {
     if (error instanceof RequestAbortedError || res.writableEnded || res.destroyed) return;
     const rawMessage = error instanceof Error ? error.message : String(error);
-    console.error("[avw-desktop] 未捕获请求异常", redactSecrets(rawMessage));
+    console.error("[cranefilm-desktop] 未捕获请求异常", redactSecrets(rawMessage));
     writeJson(res, 500, {
       ok: false,
       error: { code: "internal-error", message: "本地服务处理请求时发生内部异常，请稍后重试或查看应用日志。" },
@@ -450,7 +450,7 @@ export async function startDesktopService(options: StartOptions = {}): Promise<R
   if (options.announce !== false) {
     const originHint = resolved.source === "env" ? `环境变量 ${TOKEN_ENV_VAR}` : "内部随机生成";
     console.log(
-      `[avw-desktop] 本地服务已启动 http://127.0.0.1:${port} ｜ 启动令牌来源：${originHint}（令牌仅经内部通道下发，不打印、不落盘）`,
+      `[cranefilm-desktop] 本地服务已启动 http://127.0.0.1:${port} ｜ 启动令牌来源：${originHint}（令牌仅经内部通道下发，不打印、不落盘）`,
     );
   }
 
@@ -488,7 +488,7 @@ if (isMainModule) {
       process.on("SIGTERM", stop);
     })
     .catch((error: unknown) => {
-      console.error("[avw-desktop] 服务启动失败", error);
+      console.error("[cranefilm-desktop] 服务启动失败", error);
       process.exitCode = 1;
     });
 }

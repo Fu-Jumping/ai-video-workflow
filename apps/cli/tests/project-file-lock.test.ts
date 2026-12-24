@@ -108,7 +108,7 @@ describe("跨进程两级全序项目写锁（project-file-lock）", () => {
 
   it("跨进程排他互斥：子进程持 .write.lock 期间父进程等待，子进程释放后立即接管", async () => {
     const root = await makeTempDir("avw-lock-xproc-");
-    const avwDir = path.join(root, ".avw");
+    const avwDir = path.join(root, ".cranefilm");
     await fs.ensureDir(avwDir);
     const lockPath = path.join(avwDir, ".write.lock");
     const readyFlagPath = path.join(root, "child-locked.flag");
@@ -176,7 +176,7 @@ describe("跨进程两级全序项目写锁（project-file-lock）", () => {
 
   it("陈旧锁回收：已退出进程锁与超过 30 秒陈旧锁可自动回收并清理残留", async () => {
     const root = await makeTempDir("avw-lock-stale-");
-    const avwDir = path.join(root, ".avw");
+    const avwDir = path.join(root, ".cranefilm");
     await fs.ensureDir(avwDir);
     const lockPath = path.join(avwDir, ".write.lock");
 
@@ -227,18 +227,18 @@ describe("跨进程两级全序项目写锁（project-file-lock）", () => {
     expect(await fs.pathExists(lockPath)).toBe(false);
   });
 
-  it("释放后零 .write.lock 残留，并清理本次临时新建的空 .avw/ 目录", async () => {
+  it("释放后零 .write.lock 残留，并清理本次临时新建的空 .cranefilm/ 目录", async () => {
     const root = await makeTempDir("avw-lock-clean-");
-    const avwDir = path.join(root, ".avw");
+    const avwDir = path.join(root, ".cranefilm");
     expect(await fs.pathExists(avwDir)).toBe(false);
 
     await withProjectFileLock(root, "project-write", async () => {
       expect(await fs.pathExists(path.join(avwDir, ".write.lock"))).toBe(true);
     });
-    // .avw/ 本来不存在且回调未写入其他文件，释放后整个空 .avw/ 被清理
+    // .cranefilm/ 本来不存在且回调未写入其他文件，释放后整个空 .cranefilm/ 被清理
     expect(await fs.pathExists(avwDir)).toBe(false);
 
-    // 若 .avw/ 原本已有其他文件，释放后仅移除 .write.lock，保留原有文件
+    // 若 .cranefilm/ 原本已有其他文件，释放后仅移除 .write.lock，保留原有文件
     await fs.ensureDir(avwDir);
     await fsp.writeFile(path.join(avwDir, "project.lock"), "{}\n", "utf8");
     await withProjectFileLock(root, "project-write", async () => {
@@ -292,7 +292,7 @@ describe("跨进程两级全序项目写锁（project-file-lock）", () => {
 
   it("P1-1: 锁释放等待在飞心跳收尾，并对验权 readFile 与 unlink 的瞬态 EPERM/EBUSY 自动退避重试", async () => {
     const root = await makeTempDir("avw-lock-p1-1-");
-    const avwDir = path.join(root, ".avw");
+    const avwDir = path.join(root, ".cranefilm");
     await fs.ensureDir(avwDir);
     const lockPath = path.join(avwDir, ".write.lock");
 
@@ -366,9 +366,9 @@ describe("跨进程两级全序项目写锁（project-file-lock）", () => {
     expect(await fs.pathExists(lockPath)).toBe(false);
   });
 
-  it("P1-2: createAvwIfMissing: false 在并发删空 .avw/ 导致 open 抛 ENOENT 时安全降级执行而非报错", async () => {
+  it("P1-2: createAvwIfMissing: false 在并发删空 .cranefilm/ 导致 open 抛 ENOENT 时安全降级执行而非报错", async () => {
     const root = await makeTempDir("avw-lock-p1-2-");
-    const avwDir = path.join(root, ".avw");
+    const avwDir = path.join(root, ".cranefilm");
     await fs.ensureDir(avwDir);
     const lockPath = path.join(avwDir, ".review.lock");
 
@@ -377,9 +377,9 @@ describe("跨进程两级全序项目写锁（project-file-lock）", () => {
     vi.spyOn(fsp, "open").mockImplementation(async (filePath, flags, mode) => {
       if (!simulatedConcurrentRemove && String(filePath) === lockPath && flags === "wx") {
         simulatedConcurrentRemove = true;
-        // 模拟另一进程刚刚把空 .avw/ 目录删掉，导致本次 open 报 ENOENT
+        // 模拟另一进程刚刚把空 .cranefilm/ 目录删掉，导致本次 open 报 ENOENT
         await fsp.rmdir(avwDir);
-        throw Object.assign(new Error("ENOENT: .avw removed concurrently"), { code: "ENOENT" });
+        throw Object.assign(new Error("ENOENT: .cranefilm removed concurrently"), { code: "ENOENT" });
       }
       return realOpen(filePath, flags, mode);
     });

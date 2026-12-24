@@ -42,8 +42,8 @@ const createHook = vi.hoisted(() => ({
   target: "",
 }));
 
-vi.mock("ai-video-workflow/lib/init", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("ai-video-workflow/lib/init")>();
+vi.mock("cranefilm/lib/init", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("cranefilm/lib/init")>();
   return {
     ...actual,
     createProject: async (options: Parameters<typeof actual.createProject>[0]) => {
@@ -79,7 +79,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 const roots: string[] = [];
 
 function freshRoot(): string {
-  const root = mkdtempSync(path.join(tmpdir(), "avw-desktop-create-"));
+  const root = mkdtempSync(path.join(tmpdir(), "cranefilm-desktop-create-"));
   roots.push(root);
   return root;
 }
@@ -185,7 +185,7 @@ it.each(["success", "failure"])("P-1 新建 A 晚到 %s，先成功打开的 B �
     expect(await (await fetch(`${base}/api/project/overview`, { headers })).json())
       .toMatchObject({ ok: true, data: { projectName: "已有-B" } });
     const duringLock = fingerprintTree(targetB);
-    expect([...duringLock.keys()].filter((k) => !originalB.has(k))).toEqual([".avw/project.lock"]);
+    expect([...duringLock.keys()].filter((k) => !originalB.has(k))).toEqual([".cranefilm/project.lock"]);
     for (const [k, v] of originalB) expect(duringLock.get(k)).toBe(v);
     if (outcome === "success") {
       expect(oldReply).toMatchObject({ ok: false, error: { message: expect.stringContaining("较新的项目操作") } });
@@ -307,7 +307,7 @@ describe("createProjectAt —— 空文件夹初始化", () => {
     expect(existsSync(path.join(target, "03_分镜脚本"))).toBe(false);
     expect(existsSync(path.join(target, "04_图片提示词"))).toBe(false);
     expect(existsSync(path.join(target, "05_视频提示词"))).toBe(false);
-    expect(existsSync(path.join(target, ".codex", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"))).toBe(true);
+    expect(existsSync(path.join(target, ".codex", "cranefilm", "WORKFLOW_OVERVIEW.md"))).toBe(true);
     // 项目名取自所选文件夹名，与现有打开流程的 basename 口径一致。
     const opened = await openProject(target);
     expect(opened.projectRoot).toBe(path.resolve(target));

@@ -123,7 +123,7 @@ async function createIsolatedProject(prefix = "avw-v6-r1-p0-"): Promise<string> 
   await seedShot(projectRoot, "001", "001", "002");
   await assembleContentTree(projectRoot, { force: true, skipBackup: true });
   // createProject 现已自动建基线；本回归夹具需先测无基线旧项目场景（用例 9a）并在种完镜头后重拍基线，故重置自动基线。
-  await fs.remove(path.join(projectRoot, ".avw", "review-baseline"));
+  await fs.remove(path.join(projectRoot, ".cranefilm", "review-baseline"));
   return projectRoot;
 }
 
@@ -146,7 +146,7 @@ async function expectReviewQueueError(
 }
 
 describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试", () => {
-  test("1. 拒绝所有非正式文件与目录（README.md / assets / 内容 / .avw / .env / _媒体 / .git/config），磁盘 100% 完好", async () => {
+  test("1. 拒绝所有非正式文件与目录（README.md / assets / 内容 / .cranefilm / .env / _媒体 / .git/config），磁盘 100% 完好", async () => {
     const projectRoot = await createIsolatedProject();
     await fs.ensureDir(path.join(projectRoot, "assets", "sub"));
     await fs.writeFile(path.join(projectRoot, "assets", "sub", "keep.txt"), "precious asset", "utf8");
@@ -160,7 +160,7 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
     const readmeBefore = await fs.readFile(path.join(projectRoot, "README.md"), "utf8");
     const configBefore = await fs.readFile(path.join(projectRoot, "project.config.yaml"), "utf8");
     const manifestBefore = await fs.readFile(
-      path.join(projectRoot, ".avw", "review-baseline", "manifest.json"),
+      path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json"),
       "utf8"
     );
 
@@ -172,8 +172,8 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
       "04_关键帧生成/_媒体/img.md",
       "03_分镜与镜头",
       "03_分镜与镜头/场-001",
-      ".avw",
-      ".avw/review-baseline/manifest.json",
+      ".cranefilm",
+      ".cranefilm/review-baseline/manifest.json",
       ".env",
       ".git/config"
     ];
@@ -202,7 +202,7 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
       true
     );
     expect(
-      await fs.readFile(path.join(projectRoot, ".avw", "review-baseline", "manifest.json"), "utf8")
+      await fs.readFile(path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json"), "utf8")
     ).toBe(manifestBefore);
   });
 
@@ -243,7 +243,7 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
       });
       expect(kept.acceptedRelPaths).toEqual([coreRel]);
       const manifest = (await fs.readJson(
-        path.join(projectRoot, ".avw", "review-baseline", "manifest.json")
+        path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json")
       )) as { files: Record<string, unknown> };
       expect(Object.keys(manifest.files)).toContain(coreRel);
       expect(Object.keys(manifest.files)).not.toContain("01_概念策划/故事内核.MD");
@@ -355,7 +355,7 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
     expect(isReviewQueueError(keepErr) && keepErr.details?.driftedFiles?.map((d) => d.relPath)).toEqual([coreRel]);
 
     const manifestAfterBlockedKeep = (await fs.readJson(
-      path.join(projectRoot, ".avw", "review-baseline", "manifest.json")
+      path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json")
     )) as { files: Record<string, { sha256: string }> };
     expect(manifestAfterBlockedKeep.files[coreRel]?.sha256).toBe(v0Sha);
     let batches = await listExternalReviewBatches(projectRoot);
@@ -591,7 +591,7 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
     // 9a. 无基线项目：省略/空 batchId 调用保留与撤销均报 400 且绝不静默初始化基线
     const freshRoot = await createIsolatedProject("avw-v6-r1-nobase-");
     const coreRel = "01_概念策划/故事内核.md";
-    const manifestAbs = path.join(freshRoot, ".avw", "review-baseline", "manifest.json");
+    const manifestAbs = path.join(freshRoot, ".cranefilm", "review-baseline", "manifest.json");
     expect(await fs.pathExists(manifestAbs)).toBe(false);
 
     for (const badInput of [
@@ -639,7 +639,7 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
     expect(await fs.readFile(coreAbs, "utf8")).toBe(v2);
     expect(await fs.readFile(newDraftAbs, "utf8")).toContain("不可被无批次请求误删");
     const manifestAfter = (await fs.readJson(
-      path.join(projectRoot, ".avw", "review-baseline", "manifest.json")
+      path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json")
     )) as { files: Record<string, { sha256: string }> };
     expect(manifestAfter.files[coreRel]?.sha256).toBe(v0Sha);
     expect(manifestAfter.files[newDraftRel]).toBeUndefined();
@@ -709,7 +709,7 @@ describe("V6-R1A F-P0-01 & F-P0-02 review-queue 安全与一致性回归测试",
       409
     );
     const manifestAfter = (await fs.readJson(
-      path.join(projectRoot, ".avw", "review-baseline", "manifest.json")
+      path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json")
     )) as { files: Record<string, { sha256: string }> };
     expect(manifestAfter.files[coreRel]?.sha256).toBe(v2Sha);
   });

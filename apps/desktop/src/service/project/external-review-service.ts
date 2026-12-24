@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-import { extractEntityRefs } from "ai-video-workflow/lib/reference-assets";
+import { extractEntityRefs } from "cranefilm/lib/reference-assets";
 import {
   acceptReviewFiles,
   applyPartialReviewFile,
@@ -50,8 +50,8 @@ import {
   type ReviewFileDriftDetail,
   type ReviewQueueError,
   type RevertReviewFilesResult,
-} from "ai-video-workflow/lib/review-queue";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
+} from "cranefilm/lib/review-queue";
+import { readProjectConfig } from "cranefilm/lib/project-config";
 
 import { withProjectWriteLock } from "./project-write-lock.js";
 import type { ProjectSnapshot } from "./read-model.js";
@@ -285,8 +285,8 @@ export function invalidateExternalReviewCache(projectRoot?: string): void {
 }
 
 /**
- * 桌面端自身保存正式文稿后同步推进 `.avw/review-baseline/`（A1-02）：
- * - 若 `.avw/review-baseline/manifest.json` 不存在，立刻返回（绝不为未启用外部审阅的项目新建 `.avw/`）；
+ * 桌面端自身保存正式文稿后同步推进 `.cranefilm/review-baseline/`（A1-02）：
+ * - 若 `.cranefilm/review-baseline/manifest.json` 不存在，立刻返回（绝不为未启用外部审阅的项目新建 `.cranefilm/`）；
  * - 跳过当前仍处于显式待审外部推送批次（`batchId !== __unpushed__`）未处理状态的文件，避免覆盖外部 AI 待审基线；
  * - 仅将确实出现在当前 `__unpushed__` 差异中的本次写入文件通过 `acceptReviewFiles` 推入基线（容错不阻断正常保存）；
  * - 始终失效外部审阅缓存。
@@ -297,7 +297,7 @@ export async function syncBaselineAfterDesktopWrite(
 ): Promise<void> {
   const resolvedRoot = path.resolve(projectRoot);
   try {
-    const manifestAbs = path.join(resolvedRoot, ".avw", "review-baseline", "manifest.json");
+    const manifestAbs = path.join(resolvedRoot, ".cranefilm", "review-baseline", "manifest.json");
     if (!existsSync(manifestAbs)) {
       return;
     }
@@ -306,7 +306,7 @@ export async function syncBaselineAfterDesktopWrite(
     for (const rawRel of relPaths) {
       if (typeof rawRel !== "string") continue;
       const norm = rawRel.replace(/\\/gu, "/").trim().replace(/^\.\/+/u, "");
-      if (!norm || norm === ".avw" || norm.startsWith(".avw/")) continue;
+      if (!norm || norm === ".cranefilm" || norm.startsWith(".cranefilm/")) continue;
       const key = normalizeCompareRelPath(norm);
       if (!deduped.has(key)) {
         deduped.set(key, norm);

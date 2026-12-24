@@ -5,7 +5,7 @@
 - 用户没有明确指明当前属于哪一步。
 - 当前请求同时涉及母包维护、步骤路由、影响分析或镜像同步。
 - 已完成步骤中的局部内容被修改，需要先判断是否回链到上游或扩散到下游。
-- 正在维护 `ai-video-workflow/`，需要判断哪些运行入口和镜像必须同步。
+- 正在维护 `cranefilm/`，需要判断哪些运行入口和镜像必须同步。
 
 ## 触发条件 / Trigger Conditions
 
@@ -75,9 +75,9 @@
 - 敏捷模式（`workflow.profile: agile`）：允许 Step 1 使用 `01_概念策划/01_自由抽卡沙盒.md` 并列对比草稿，放宽 Step 0 下游 `SRC-xxxx` 强制溯源，并按需启用 `工作记录/修改提案/`（不阻断轻量直写）。
 - 目录边界：Step 2 参考图（含子状态/子角度图）直接存放在 `02_世界设定/<类别>/<主对象名>/`（无 `_媒体/`）；Step 4 图片与 Step 5 视频直接存放在对称三级目录 `04_关键帧生成/<场>/<组>/<镜>/`、`05_视频生成/<场>/<组>/<镜>/`（无 `_媒体/`）；`05_视频生成/_衔接帧/` 专放 Step 5 视频尾帧衔接帧（`@名称衔接帧`），不混入 `02_世界设定/`；`06_执行计划/包装物料/` 专放片名标题、贴图、花字等后期物料；`06_执行计划/03_剪映后期剪辑清单.md` 由 `content assemble` 自动生成维护。
 - D64 模式下：正文唯一事实源是 `03_分镜与镜头/`（不再另建空索引目录），Step 4／Step 5 各自顶层只保留只读发片提示词总单（严禁手改 3 份自动只读总单，支持 `workflow.single_file_shot: true` 可选单镜单文件模式）。
-- **桌面端手工锁定边界（`.avw/shot-overrides.json`）**：桌面端手工锁定的镜头/关键帧发片提示词保存在 `.avw/shot-overrides.json`，外部 AI 严禁篡改或删除该文件；修改 `03_分镜与镜头/` 后 `content assemble` 仍会保留锁定稿，不会覆盖导演手工锁定文案，外部 AI 须留意 CLI/MCP 锁定提示并由导演在桌面端核对合并或解锁。
+- **桌面端手工锁定边界（`.cranefilm/shot-overrides.json`）**：桌面端手工锁定的镜头/关键帧发片提示词保存在 `.cranefilm/shot-overrides.json`，外部 AI 严禁篡改或删除该文件；修改 `03_分镜与镜头/` 后 `content assemble` 仍会保留锁定稿，不会覆盖导演手工锁定文案，外部 AI 须留意 CLI/MCP 锁定提示并由导演在桌面端核对合并或解锁。
 - D64 模式下，Step 3 默认按一镜头汇总（含 1–6 个分镜，或可选单镜一体化文件）组织在 `03_分镜与镜头/`；Step 4 与 Step 5 不再生成逐镜 `.md` 文件，分别按一关键帧发片区块、一镜头动作链发片区块汇总在顶层只读总单中。
-- 若维护的是官方 pack，修改 `packs/official-ai-video/` 后必须确保双层 skill（`skills-longform/` 与 `skills/`）一致，并按需对目标创作项目运行 `ai-video-workflow sync` 同步 4 家 IDE 运行镜像（`.codex/`、`.cursor/`、`.claude/`、`.trae/`）、通用开放标准技能目录 `.agents/skills/` 以及 4 份轻量宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`，尊重无托管标记的用户自定义文件）；这些镜像与指针均不作为项目事实源。
+- 若维护的是官方 pack，修改 `packs/official-ai-video/` 后必须确保双层 skill（`skills-longform/` 与 `skills/`）一致，并按需对目标创作项目运行 `cranefilm sync` 同步 4 家 IDE 运行镜像（`.codex/`、`.cursor/`、`.claude/`、`.trae/`）、通用开放标准技能目录 `.agents/skills/` 以及 4 份轻量宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`，尊重无托管标记的用户自定义文件）；这些镜像与指针均不作为项目事实源。
 
 ### 路由映射
 
@@ -112,7 +112,7 @@
 6. 平台回来之后，审核状态与选用仍然只由人写（支持单选赢家与多视角素材包启用清单 `active_variants` 以及参考图已知瑕疵 `known_defects`）。平台完成不等于用户接受，自动化通过不等于内容已验收。
 7. 重开对话或换电脑后，靠素材记录与批次记录恢复上下文，不靠记忆；批次记录里固定了当时的提示词、参考图顺序与平台参数。
 8. 手动下载的外部素材用 `media ingest`（支持 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 来源留痕参数与 `--target reference` 直收参考库）或 `media import-batch`（支持 `--category auto|character|scene|prop|style|transition`、来源参数与 `--skip-duplicates` 按 SHA-256 跳过重复）收编，来源记为「导入」，审核与选用仍只由人填（除非显式授权标记）；视频生成进度与积分消耗可用 `media mark-generated` 轻量回写；废弃大文件用 `media prune` 先预览再清理，删后写「已清理（未本地保留）」而保留元数据与远端地址。镜头组改名时已落盘文件原地不动，按编号前缀仍能找到旧候选。
-9. **非桌面即梦画布（`dreamina-canvas`）端到端闭环**：当 `platforms.image.default` 或 `platforms.video.default` 为 `dreamina` 时，参照 `workflow/indexes/platform-dreamina-canvas.md` 跑通第 2/4/5 步——① 用 `auth status` / `model ls` 核实登录态与实时模型；② 先通过纯本地零额度命令 `ai-video-workflow dreamina status|bind|unbind|lookup-upload|record-upload` 或只读 MCP `get_dreamina_status` 查/写共享 `.avw/dreamina-bindings.json`（严格遵守零凭据禁存红线），查 `素材记录/` 选用参考图并经 `resource upload` + 挂为画布图片节点（命中指纹映射直接复用，未命中上传后调用 `dreamina record-upload` 留痕），下游以 `--ref node:<id>` 与执行期 `{{node:<id>}}` 关联（节点 ID 不写回事实源）；③ 每次生成前必须走只读报价（`node quote` 或 `--run` 退出码 `10`），向用户展示预计积分与上限并获明确同意后再 `node confirm` + `node run`；④ 终态前若遇超时/状态未知，只用 `operation status` / `resource get` 查询不重发；⑤ `resource download` 到临时路径后用 `ai-video-workflow media ingest` 收编进对应对象或对称三级镜头目录（无 `_媒体/`）与 `素材记录/`（绝不堆在 `outputs/`），随后 `content assemble` 刷新预览并交用户选片回写。
+9. **非桌面即梦画布（`dreamina-canvas`）端到端闭环**：当 `platforms.image.default` 或 `platforms.video.default` 为 `dreamina` 时，参照 `workflow/indexes/platform-dreamina-canvas.md` 跑通第 2/4/5 步——① 用 `auth status` / `model ls` 核实登录态与实时模型；② 先通过纯本地零额度命令 `cranefilm dreamina status|bind|unbind|lookup-upload|record-upload` 或只读 MCP `get_dreamina_status` 查/写共享 `.cranefilm/dreamina-bindings.json`（严格遵守零凭据禁存红线），查 `素材记录/` 选用参考图并经 `resource upload` + 挂为画布图片节点（命中指纹映射直接复用，未命中上传后调用 `dreamina record-upload` 留痕），下游以 `--ref node:<id>` 与执行期 `{{node:<id>}}` 关联（节点 ID 不写回事实源）；③ 每次生成前必须走只读报价（`node quote` 或 `--run` 退出码 `10`），向用户展示预计积分与上限并获明确同意后再 `node confirm` + `node run`；④ 终态前若遇超时/状态未知，只用 `operation status` / `resource get` 查询不重发；⑤ `resource download` 到临时路径后用 `cranefilm media ingest` 收编进对应对象或对称三级镜头目录（无 `_媒体/`）与 `素材记录/`（绝不堆在 `outputs/`），随后 `content assemble` 刷新预览并交用户选片回写。
 
 ### 修改提案、只读 MCP 自查、外部推送审核与换对话交接
 
@@ -124,9 +124,9 @@
   - 推审前后核对审阅队列与未推送改动：调用 `get_review_queue_status`（或读静态资源 `review/queue`）；
   - 核对 Step 2 设定图、Step 4/5 媒体与参考库齐备度：调用 `list_media_status`（或读静态资源 `media/status`）；
   - 配合即梦画布执行前核对项目画布与参考图指纹缓存：调用 `get_dreamina_status`（或读静态资源 `dreamina/status`）。
-- 外部智能体直接修改正式步骤文件后：新建项目已自动建立 `.avw/review-baseline/`；若接手无基线的老项目，须在改稿**之前**先确认或初始化基线（`ai-video-workflow review baseline-init --project <path>`，严禁改稿后再建基线导致首轮漏审）。完成改稿后依次执行 `ai-video-workflow content assemble --project <path>`、`ai-video-workflow verify --project <path> --ide <id>`，最后调用 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（若同时处理了返修工单，可附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push`）推送审核批次到 `.avw/review-queue/`。
-- 若导演在桌面端 `#/review` 发起「提修改」，外部智能体应优先通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations`（或返修工单资源 `review/annotations`）或 `文档/智能体工作区/待返修批注.md` 读取待办返修工单，修订后重新执行 `content assemble` + `verify` 并携带 `--resolves <ANN-xxx>` 再次推送审核批次。
-- 外部资料统一收编入库规矩：凡被剧本、设定或分镜正式采纳的外部参考图片、视频或文档，统一使用 `ai-video-workflow ref ingest <来源> --project <path>`（支持 `--title`/`--platform`/`--model`/`--prompt`/`--note`/`--url`/`--tags`/`--batch-note`，只读查询用 `ai-video-workflow ref list --project <path>`）按 SHA-256 去重复制进项目并登记至跨端共享的 `.avw/references.json`——图片与视频入 `assets/library/references/`（正式步骤产物仍用 `media ingest` 入对称媒体目录），参考文档在开启 Step 0 时自动归入 `00_前期研究/_资料库/SRC-xxxx/` 并更新资料索引，未开启 Step 0 时归入 `assets/library/docs/DOC-xxxx/`；严禁在正式 `.md` 正文中写入本机绝对路径或盘符。
+- 外部智能体直接修改正式步骤文件后：新建项目已自动建立 `.cranefilm/review-baseline/`；若接手无基线的老项目，须在改稿**之前**先确认或初始化基线（`cranefilm review baseline-init --project <path>`，严禁改稿后再建基线导致首轮漏审）。完成改稿后依次执行 `cranefilm content assemble --project <path>`、`cranefilm verify --project <path> --ide <id>`，最后调用 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（若同时处理了返修工单，可附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push`）推送审核批次到 `.cranefilm/review-queue/`。
+- 若导演在桌面端 `#/review` 发起「提修改」，外部智能体应优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations`（或返修工单资源 `review/annotations`）或 `文档/智能体工作区/待返修批注.md` 读取待办返修工单，修订后重新执行 `content assemble` + `verify` 并携带 `--resolves <ANN-xxx>` 再次推送审核批次。
+- 外部资料统一收编入库规矩：凡被剧本、设定或分镜正式采纳的外部参考图片、视频或文档，统一使用 `cranefilm ref ingest <来源> --project <path>`（支持 `--title`/`--platform`/`--model`/`--prompt`/`--note`/`--url`/`--tags`/`--batch-note`，只读查询用 `cranefilm ref list --project <path>`）按 SHA-256 去重复制进项目并登记至跨端共享的 `.cranefilm/references.json`——图片与视频入 `assets/library/references/`（正式步骤产物仍用 `media ingest` 入对称媒体目录），参考文档在开启 Step 0 时自动归入 `00_前期研究/_资料库/SRC-xxxx/` 并更新资料索引，未开启 Step 0 时归入 `assets/library/docs/DOC-xxxx/`；严禁在正式 `.md` 正文中写入本机绝对路径或盘符。
 - 换对话交接写 `工作记录/交接/`，只留五段：本次目标、已确认结论、提案位置、实际改动、下一动作。探索想法写 `工作记录/探索/`，不直接进正式剧情，采纳走修改提案。
 
 ### 局部修订时的最小动作

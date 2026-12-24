@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createProjectSession } from "../src/service/project/session.js";
-import { createProject } from "ai-video-workflow/lib/init";
+import { createProject } from "cranefilm/lib/init";
 
 const CHARACTER = "chr-aaaaaaaaaaaaaaaaaaaaaaaa";
 const STATE = "sta-aaaaaaaaaaaaaaaaaaaaaaaa";

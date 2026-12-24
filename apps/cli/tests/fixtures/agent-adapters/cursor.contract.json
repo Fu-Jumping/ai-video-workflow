@@ -16,7 +16,7 @@
   "outputs": [
     ".cursor/skills/",
     ".cursor/rules/",
-    ".cursor/ai-video-workflow/"
+    ".cursor/cranefilm/"
   ],
   "syncDirection": "runtime-mirror",
   "sourceOfTruth": "project-step-files",
@@ -41,11 +41,11 @@
   ],
   "handoffSurfaces": [
     "AGENTS.md",
-    ".cursor/rules/ai-video-workflow.mdc",
+    ".cursor/rules/cranefilm.mdc",
     ".cursor/skills/film-workflow/SKILL.md"
   ],
   "verificationCommands": [
-    "ai-video-workflow verify --project <path> --ide cursor"
+    "cranefilm verify --project <path> --ide cursor"
   ],
   "forbiddenWrites": [
     "_views/obsidian/01_阶段审核/",

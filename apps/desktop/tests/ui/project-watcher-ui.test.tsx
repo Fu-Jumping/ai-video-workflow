@@ -325,7 +325,7 @@ describe("模块 2D：双屏实时文件监听前端消费与未保存编辑保�
       const matchingEvent = makeChangeEvent({
         projectRoot: "e:\\projects\\demofilm\\",
         categories: ["review-queue"],
-        relPaths: [".avw/review-queue/batch-99.json"],
+        relPaths: [".cranefilm/review-queue/batch-99.json"],
       });
       act(() => {
         pushedListener!(matchingEvent);
@@ -444,7 +444,7 @@ describe("模块 2D：双屏实时文件监听前端消费与未保存编辑保�
         new CustomEvent(PROJECT_FILES_CHANGED_EVENT, {
           detail: makeChangeEvent({
             categories: ["review-queue"],
-            relPaths: [".avw/review-queue/batch-new.json"],
+            relPaths: [".cranefilm/review-queue/batch-new.json"],
           }),
         }),
       );
@@ -459,7 +459,7 @@ describe("模块 2D：双屏实时文件监听前端消费与未保存编辑保�
         new CustomEvent(PROJECT_FILES_CHANGED_EVENT, {
           detail: makeChangeEvent({
             categories: ["review-queue"],
-            relPaths: [".avw/review-queue/batch-new.json"],
+            relPaths: [".cranefilm/review-queue/batch-new.json"],
           }),
         }),
       );

@@ -300,10 +300,10 @@ describe("dreamina non-desktop compatibility", () => {
   test("syncProject distributes platform-dreamina-canvas.md to all supported IDE mirrors cleanly", async () => {
     const ides = ["codex", "cursor", "claude-code", "trae"] as const;
     const targetByIde: Record<(typeof ides)[number], string[]> = {
-      codex: [".codex", "ai-video-workflow", "indexes", "platform-dreamina-canvas.md"],
-      cursor: [".cursor", "ai-video-workflow", "indexes", "platform-dreamina-canvas.md"],
-      "claude-code": [".claude", "ai-video-workflow", "indexes", "platform-dreamina-canvas.md"],
-      trae: [".trae", "documents", "ai-video-workflow", "indexes", "platform-dreamina-canvas.md"]
+      codex: [".codex", "cranefilm", "indexes", "platform-dreamina-canvas.md"],
+      cursor: [".cursor", "cranefilm", "indexes", "platform-dreamina-canvas.md"],
+      "claude-code": [".claude", "cranefilm", "indexes", "platform-dreamina-canvas.md"],
+      trae: [".trae", "documents", "cranefilm", "indexes", "platform-dreamina-canvas.md"]
     };
 
     for (const ide of ides) {
@@ -543,7 +543,7 @@ describe("dreamina non-desktop compatibility", () => {
     expect(indexDoc).toContain("resource download");
     expect(indexDoc).toContain("media ingest");
     expect(indexDoc).toContain("项目级画布绑定");
-    expect(indexDoc).not.toContain(".avw/dreamina-bindings.json");
+    expect(indexDoc).not.toContain(".cranefilm/dreamina-bindings.json");
 
     const skillNames = ["film-setter", "film-image-prompter", "film-video-prompter", "film-producer", "film-workflow"];
     const sensitiveAuthPattern = /(cookie|cookies|token|access[_-]?token|refresh[_-]?token|authorization|bearer|sessionid|手机号|私信)\s*[:=]/i;

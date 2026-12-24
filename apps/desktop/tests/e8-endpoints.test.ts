@@ -237,7 +237,7 @@ describe("E8 导出端点：POST /api/export 触发任务（HTTP）", () => {
   it("空体缺确认版本结构化拒绝；未知字段 400 invalid-input，不建任务、不落任务记录", async () => {
     const env = await setupEndpoint();
     const auth = { authorization: `Bearer ${env.token}`, "content-type": "application/json" };
-    const recordPath = path.join(env.projectRoot, ".avw", "tasks.jsonl");
+    const recordPath = path.join(env.projectRoot, ".cranefilm", "tasks.jsonl");
     const recordBefore = existsSync(recordPath) ? readFileSync(recordPath, "utf8") : "";
     const noVersion = await fetch(`${env.base}/api/export`, { method: "POST", headers: auth, body: "{}" });
     expect(await noVersion.json()).toMatchObject({ ok: false, error: { code: "export-sequence-version-required" } });

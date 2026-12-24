@@ -37,7 +37,7 @@ describe("createProject", () => {
     "bad\u001fname",
     "bad\u200bname"
   ])("rejects unsafe project directory name %j", async (projectName) => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-init-name-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-name-"));
     tempRoots.push(root);
     const possibleTarget = path.resolve(root, projectName);
     if (
@@ -63,7 +63,7 @@ describe("createProject", () => {
   });
 
   test("accepts readable Chinese names with internal spaces", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-init-readable-name-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-readable-name-"));
     tempRoots.push(root);
 
     await createProject({
@@ -79,7 +79,7 @@ describe("createProject", () => {
   });
 
   test("rejects an existing file target without writing project files", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-init-file-target-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-file-target-"));
     tempRoots.push(root);
     await fs.writeFile(path.join(root, "demo"), "user file\n", "utf8");
 
@@ -98,7 +98,7 @@ describe("createProject", () => {
   });
 
   test("rejects a non-empty target directory without overwriting user files", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-init-nonempty-target-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-nonempty-target-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "demo");
     await fs.ensureDir(projectRoot);
@@ -120,7 +120,7 @@ describe("createProject", () => {
   });
 
   test("rejects a target directory that already contains Git metadata", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-init-git-target-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-git-target-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "demo");
     await fs.ensureDir(path.join(projectRoot, ".git"));
@@ -142,7 +142,7 @@ describe("createProject", () => {
   });
 
   test("force allows non-empty target initialization and preserves unrelated user files", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-init-force-nonempty-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-force-nonempty-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "demo");
     await fs.ensureDir(projectRoot);
@@ -163,7 +163,7 @@ describe("createProject", () => {
   });
 
   test("force allows .git target initialization but does not remove .git", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-init-force-git-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-force-git-"));
     tempRoots.push(root);
     const projectRoot = path.join(root, "demo");
     await fs.ensureDir(path.join(projectRoot, ".git"));
@@ -184,7 +184,7 @@ describe("createProject", () => {
   });
 
   test("rejects repeat initialization of an existing project", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-init-repeat-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-repeat-"));
     tempRoots.push(root);
 
     await createProject({
@@ -207,13 +207,13 @@ describe("createProject", () => {
         videoPlatform: "minimax",
         force: true
       })
-    ).rejects.toThrow("already an ai-video-workflow project");
+    ).rejects.toThrow("already an cranefilm project");
 
     await expect(fs.readFile(path.join(root, "demo", "project.config.yaml"), "utf8")).resolves.toBe(originalConfig);
   });
 
   test("rejects nested project creation inside an existing project", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-init-nested-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-nested-"));
     tempRoots.push(root);
 
     await createProject({
@@ -241,7 +241,7 @@ describe("createProject", () => {
   });
 
   test("allows initialization into an existing empty directory", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-init-empty-target-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-empty-target-"));
     tempRoots.push(root);
     await fs.ensureDir(path.join(root, "demo"));
 
@@ -258,7 +258,7 @@ describe("createProject", () => {
   });
 
   test("creates the default project skeleton, config, and codex runtime layers", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-init-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-"));
     tempRoots.push(root);
 
     await createProject({
@@ -298,11 +298,11 @@ describe("createProject", () => {
     await expect(fs.pathExists(path.join(projectRoot, "07_发布物料", "02_简介正文.md"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(projectRoot, "07_发布物料", "03_话题标签.md"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(projectRoot, "07_发布物料", "04_封面文案.md"))).resolves.toBe(true);
-    await expect(fs.pathExists(path.join(projectRoot, ".codex", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".codex", "cranefilm", "WORKFLOW_OVERVIEW.md"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(projectRoot, ".codex", "skills", "film-workflow", "SKILL.md"))).resolves.toBe(true);
 
     const readme = await fs.readFile(path.join(projectRoot, "README.md"), "utf8");
-    expect(readme).toContain("这是一个由 `ai-video-workflow` 生成的 AI 视频创作项目");
+    expect(readme).toContain("这是一个由 `cranefilm` 生成的 AI 视频创作项目");
     expect(readme).toContain("决策访谈");
     expect(readme).toContain("00_前期研究/00_研究总览.md");
     expect(readme).toContain("01_概念策划/剧本.md");
@@ -377,7 +377,7 @@ describe("createProject", () => {
     expect(config).toContain("enabled: true");
 
     const gitignore = await fs.readFile(path.join(projectRoot, ".gitignore"), "utf8");
-    expect(gitignore).toContain("ai-video-workflow generated and local surfaces");
+    expect(gitignore).toContain("cranefilm generated and local surfaces");
     expect(gitignore).toContain("_views/");
     expect(gitignore).toContain("00_前期研究/_资料库/*/raw/");
 
@@ -387,7 +387,7 @@ describe("createProject", () => {
   });
 
   test("can initialize from a complete script without Step 0", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-init-script-mode-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-script-mode-"));
     tempRoots.push(root);
 
     await createProject({

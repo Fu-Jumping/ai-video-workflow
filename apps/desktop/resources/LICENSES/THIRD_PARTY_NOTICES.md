@@ -26,13 +26,13 @@ The `openh264-*.dll` binary is downloaded precompiled from Cisco (`https://cisco
 
 ## 2. Project-Authored Visual Assets
 
-All artwork bundled in this repository is authored specifically for AVW Desktop and distributed under the root repository MIT license (`LICENSE`):
+All artwork bundled in this repository is authored specifically for CraneFilm and distributed under the root repository MIT license (`LICENSE`):
 
 - `apps/desktop/src/ui/assets/all-references-fan.png` — Desktop workbench reference fan illustration
 - `apps/desktop/src/ui/assets/empty-reference-frame.png` — Desktop workbench empty reference frame illustration
-- `docs/zh/contributors/assets/ai-video-workflow-detailed-process.svg` — Public contributor workflow diagram
+- `docs/zh/contributors/assets/cranefilm-detailed-process.svg` — Public contributor workflow diagram
 
 ## 3. Application Shell & Node Dependencies
 
-- AVW Desktop is built on Electron / Chromium / Node.js and npm packages declared in `package.json`. Chromium/Electron third-party licenses ship alongside the Electron distribution (`LICENSES.chromium.html`).
+- CraneFilm is built on Electron / Chromium / Node.js and npm packages declared in `package.json`. Chromium/Electron third-party licenses ship alongside the Electron distribution (`LICENSES.chromium.html`).
 - Root application source code is licensed under the MIT License (`LICENSE`).

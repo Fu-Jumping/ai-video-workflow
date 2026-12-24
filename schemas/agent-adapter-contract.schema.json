@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://ai-video-workflow.local/schemas/agent-adapter-contract.schema.json",
-  "title": "AI Video Workflow Agent Adapter Contract",
+  "$id": "https://cranefilm.local/schemas/agent-adapter-contract.schema.json",
+  "title": "CraneFilm Agent Adapter Contract",
   "type": "object",
   "additionalProperties": false,
   "required": [

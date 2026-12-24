@@ -6,19 +6,19 @@ sharedWorkspace:
     - "边界与交接.md"
 syncTargets:
   codex:
-    mirrorDir: ".codex/ai-video-workflow"
+    mirrorDir: ".codex/cranefilm"
     skillsDir: ".codex/skills"
   cursor:
-    mirrorDir: ".cursor/ai-video-workflow"
+    mirrorDir: ".cursor/cranefilm"
     rulesDir: ".cursor/rules"
     skillsDir: ".cursor/skills"
   claude-code:
-    mirrorDir: ".claude/ai-video-workflow"
+    mirrorDir: ".claude/cranefilm"
     commandsDir: ".claude/commands"
     skillsDir: ".claude/skills"
     rootEntry: "CLAUDE.md"
   trae:
-    documentsDir: ".trae/documents/ai-video-workflow"
+    documentsDir: ".trae/documents/cranefilm"
     rulesDir: ".trae/rules"
     skillsDir: ".trae/skills"
-    specsDir: ".trae/specs/ai-video-workflow"
+    specsDir: ".trae/specs/cranefilm"

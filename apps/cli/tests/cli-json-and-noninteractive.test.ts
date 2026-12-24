@@ -311,9 +311,9 @@ describe("CLI --json structured output across 12 commands & unified error envelo
   test("verify / doctor / impact / content assemble & check / deviation list support leading & trailing --json", async () => {
     const projectRoot = await seedRichContentProject("json-core");
 
-    // Lock shot-001 in .avw/shot-overrides.json to verify locked visibility in JSON too
+    // Lock shot-001 in .cranefilm/shot-overrides.json to verify locked visibility in JSON too
     await fs.outputFile(
-      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      path.join(projectRoot, ".cranefilm", "shot-overrides.json"),
       JSON.stringify(
         {
           version: 1,
@@ -550,7 +550,7 @@ describe("CLI --json structured output across 12 commands & unified error envelo
 
     // 7. review push text mode surfaces locked override conflicts
     await fs.outputFile(
-      path.join(projectRoot, ".avw", "shot-overrides.json"),
+      path.join(projectRoot, ".cranefilm", "shot-overrides.json"),
       JSON.stringify(
         {
           version: 1,

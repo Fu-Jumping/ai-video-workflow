@@ -2,7 +2,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { SETTING_OVERVIEW_FILE, STEP_DIR_BY_NUMBER, STEP7_FILES } from "ai-video-workflow/lib/constants";
+import { SETTING_OVERVIEW_FILE, STEP_DIR_BY_NUMBER, STEP7_FILES } from "cranefilm/lib/constants";
 
 import { atomicWriteFile } from "../project/atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "../project/external-review-service.js";
@@ -803,7 +803,7 @@ export async function collectStep1To3SummaryContext(projectRoot: string): Promis
 /**
  * 基于 Step 1–3（01_概念策划 / 02_世界设定 / 03_分镜与镜头）离线确定性起草 6 平台发布物料：
  * - 零真实模型外呼，零额度消耗；
- * - 严格隔离 Step 6（绝不读 .avw/ 下时间线文件）。
+ * - 严格隔离 Step 6（绝不读 .cranefilm/ 下时间线文件）。
  */
 export async function draftPublishBundleFromStep1To3(projectRoot: string): Promise<PublishBundle> {
   const step1Texts = await collectMarkdownTextFromDir(path.join(projectRoot, STEP_DIR_BY_NUMBER[1]), {

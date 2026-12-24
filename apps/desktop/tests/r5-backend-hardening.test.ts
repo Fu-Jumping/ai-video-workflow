@@ -958,7 +958,7 @@ setTimeout(() => {
 
   it("P2-6: ledger-projection and task-projection guard prototype keys with Object.hasOwn", async () => {
     const projectRoot = await makeTempDir("avw-r5-p2-6-");
-    const avwDir = path.join(projectRoot, ".avw");
+    const avwDir = path.join(projectRoot, ".cranefilm");
     await mkdir(avwDir, { recursive: true });
     await writeFile(
       path.join(avwDir, "generation-ledger.jsonl"),

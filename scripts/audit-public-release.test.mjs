@@ -83,13 +83,14 @@ describe("audit-public-release (PUB-01 ~ PUB-07)", () => {
     );
   });
 
-  test("PUB-02 blocks private blacklist references and tracked .avw/.libtv paths while honoring whitelist", () => {
+  test("PUB-02 blocks private blacklist references and tracked .cranefilm/.avw/.libtv paths while honoring whitelist", () => {
     const dir = createTempRepo({
-      ".gitignore": [".avw/", ".libtv/", "docs/" + "local-only/"].join("\n"),
+      ".gitignore": [".cranefilm/", ".avw/", ".libtv/", "docs/" + "local-only/"].join("\n"),
       "packs/official-ai-video/checks/link-rules.yaml": 'forbiddenPrefixes:\n  - "file://"\n',
       "src/bad1.ts": 'const r = "docs/' + 'local-only/secret.md";\n',
       "src/bad2.ts": 'const r = "Echo' + 'Frame";\n',
       "src/bad3.ts": 'const r = "Mi' + 'mosa";\n',
+      ".cranefilm/state.json": "{}\n",
       ".avw/state.json": "{}\n",
       ".libtv/state.json": "{}\n",
     });
@@ -99,7 +100,7 @@ describe("audit-public-release (PUB-01 ~ PUB-07)", () => {
     const pub02 = res.blocking.filter((f) => f.rule === "PUB-02");
     assert.deepEqual(
       new Set(pub02.map((f) => f.file)),
-      new Set(["src/bad1.ts", "src/bad2.ts", "src/bad3.ts", ".avw/state.json", ".libtv/state.json"])
+      new Set(["src/bad1.ts", "src/bad2.ts", "src/bad3.ts", ".cranefilm/state.json", ".avw/state.json", ".libtv/state.json"])
     );
   });
 
@@ -309,8 +310,11 @@ describe("audit-public-release (PUB-01 ~ PUB-07)", () => {
       ".github/assets/banner.png",
       ".github/assets/banner-zh.png",
       ".github/assets/logo.png",
+      "apps/desktop/build/icon.png",
+      "apps/desktop/src/ui/assets/logo.svg",
       "docs/public/logo.svg",
-      "docs/en/contributors/assets/ai-video-workflow-detailed-process.svg",
+      "docs/en/contributors/assets/cranefilm-detailed-process.svg",
+      "docs/zh/contributors/assets/cranefilm-detailed-process.svg",
     ]) {
       assert.equal(
         Object.prototype.hasOwnProperty.call(REGISTERED_ASSETS, assetPath),

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **AI Video Workflow** are documented in this file.
+All notable changes to **CraneFilm** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -22,16 +22,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### External AI Collaboration Ecosystem (11 Clients, Zero-Install MCP & Centralized Review)
 - Introduced universal open-standard `.agents/skills/` (9 workflow skills) plus 4 lightweight host pointers (`.windsurfrules`, `.clinerules`, `GEMINI.md`, `.github/copilot-instructions.md`) and 1-click MCP configuration inside Desktop **Project Settings → External AI Collaboration** covering **11 external AI clients** (Cursor, Claude Code, Codex, Trae, Antigravity, Windsurf, Cline, Gemini CLI, VS Code Copilot, OpenCode, Cherry Studio).
 - Shipped bundled zero-install MCP STDIO entry (`mcp-entry.mjs`) alongside global CLI MCP mode, expanding MCP capabilities to **13 tools** (12 read-only inspection tools including `analyze_impact`, `check_project_freshness`, `lint_project_prompts`, `get_review_queue_status`, `list_media_status`, `get_dreamina_status`, plus 1 controlled `review_push` tool), **12 static read-only resources**, and **6 workflow prompts** with path sanitization and bad-config fault tolerance.
-- Built centralized external-AI review (`#/review`) with field-level red/green diffs, dual disk/baseline preview, per-file field-level partial keep/revert, structured revision tickets (`ANN-xxx`) with CLI/MCP/Desktop resolution sync, automatic review batch summarization and paged history archival (D65), cross-process two-level ordered project file locking, live dual-screen file watching, and bidirectional visibility for manually locked prompts in `.avw/shot-overrides.json`.
+- Built centralized external-AI review (`#/review`) with field-level red/green diffs, dual disk/baseline preview, per-file field-level partial keep/revert, structured revision tickets (`ANN-xxx`) with CLI/MCP/Desktop resolution sync, automatic review batch summarization and paged history archival (D65), cross-process two-level ordered project file locking, live dual-screen file watching, and bidirectional visibility for manually locked prompts in `.cranefilm/shot-overrides.json`.
 - Added `--json` structured output across core CLI commands and eliminated interactive hang risks in non-TTY environments.
 
 #### Asset Ingestion, Provenance Tracking & Dreamina Cross-Client Sharing
 - Added `ref ingest` for one-click ingestion of external documents, images, and clips into `assets/library/` with SHA-256 deduplication, cross-client reference index, and editable provenance metadata.
 - Added `media ingest` and `media prune` (`--dry-run` + explicit confirmation) with full provenance tracking (source platform, model, prompt, note) while keeping review selection strictly human-only.
-- Added local cross-client Dreamina canvas & reference-image fingerprint sharing via strict-whitelist `.avw/dreamina-bindings.json` (zero credentials persisted) with real-time file watching.
+- Added local cross-client Dreamina canvas & reference-image fingerprint sharing via strict-whitelist `.cranefilm/dreamina-bindings.json` (zero credentials persisted) with real-time file watching.
 
 #### Director Desktop Workbench V6 & Local LGPL FFmpeg Delivery (`Desktop v0.1.0`)
-- Shipped the **AVW Desktop V6** Electron director workbench covering Steps 1–7, visual world settings, storyboard tree, darkroom media picking, rough-cut timeline sequencing, centralized external-AI review (`#/review`), and delivery export (local MP4 with CJK subtitles, Jianying native drafts, OTIO / FCP7XML).
+- Shipped the **CraneFilm V6** Electron director workbench covering Steps 1–7, visual world settings, storyboard tree, darkroom media picking, rough-cut timeline sequencing, centralized external-AI review (`#/review`), and delivery export (local MP4 with CJK subtitles, Jianying native drafts, OTIO / FCP7XML).
 - Added agile direct-to-video & keyframe flexibility (`workflow.profile: agile`, `keyframe_mode: on_demand` / per-shot toggles) while preserving canonical storyboard alignment.
 - Completed pure-LGPL **FFmpeg 7.1.1** shared-library Windows x64 CI build pipeline (`.github/workflows/build-ffmpeg-lgpl.yml`) with Cisco OpenH264 `2.6.0`, Noto Sans CJK SC (`SIL OFL-1.1`), standalone MP4 + Chinese ASS subtitle smoke testing, strict packaging compliance audit (`--require-ffmpeg-binaries`), zero-elevation NSIS per-user installer packaging, `SHA256SUMS.txt`, matching `ffmpeg-7.1.1.tar.xz` source tarball archival, and draft-only GitHub Release staging.
 
@@ -42,7 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Fixed Desktop in-app update feed URL (`DEFAULT_UPDATE_FEED_URL`) to point to `Fu-Jumping/ai-video-workflow/releases/latest` with HTTPS-only and redirect-rejection hardening.
+- Fixed Desktop in-app update feed URL (`DEFAULT_UPDATE_FEED_URL`) to point to `Fu-Jumping/cranefilm/releases/latest` with HTTPS-only and redirect-rejection hardening.
 - Upgraded GitHub Actions workflows (`ci.yml` and `build-ffmpeg-lgpl.yml`) to Node 24-native major versions (`actions/checkout@v7`, `actions/setup-node@v7`, `pnpm/action-setup@v6`, `actions/upload-artifact@v7`).
 - Slimmed newly generated shared agent workspace docs to two focused files (`入口说明.md` and `边界与交接.md`) while retaining compatibility for legacy 6-file projects.
 - Added a read-only `## 媒体预览` section in generated Step 4/5 execution sheets, priority unreviewed-candidate sections in Obsidian media overview, and frozen candidate directory tracking across shot-group renames.
@@ -73,5 +73,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- First-stage refactor from the internal prototype into the `ai-video-workflow` open repository.
+- First-stage refactor from the internal prototype into the `cranefilm` open repository.
 - Added the `official-ai-video` workflow pack, CLI scaffold, VitePress documentation site scaffold, and initial verification rules.

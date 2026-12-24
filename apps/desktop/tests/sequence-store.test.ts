@@ -40,8 +40,8 @@ describe("顺序表存储：文件合同与零写入", () => {
     projectRoot = await makeFixture("contract");
   }, 60000);
 
-  it("未写入前：整表视图为空、文件不存在、.avw/ 目录不产生（打开/读取零写入）", async () => {
-    rmSync(path.join(projectRoot, ".avw"), { recursive: true, force: true });
+  it("未写入前：整表视图为空、文件不存在、.cranefilm/ 目录不产生（打开/读取零写入）", async () => {
+    rmSync(path.join(projectRoot, ".cranefilm"), { recursive: true, force: true });
     const view = await buildSequenceTableView(projectRoot);
     expect(view.ok).toBe(true);
     if (!view.ok) return;
@@ -49,10 +49,10 @@ describe("顺序表存储：文件合同与零写入", () => {
     expect(view.view.segments).toEqual([]);
     expect(view.view.updatedAt).toBeNull();
     expect(existsSync(sequenceFilePath(projectRoot))).toBe(false);
-    expect(existsSync(path.join(projectRoot, ".avw"))).toBe(false);
+    expect(existsSync(path.join(projectRoot, ".cranefilm"))).toBe(false);
   });
 
-  it("整表写：落 .avw/sequence.json，order 按数组位置 1..N，UTF-8、行尾 LF、以换行收尾", async () => {
+  it("整表写：落 .cranefilm/sequence.json，order 按数组位置 1..N，UTF-8、行尾 LF、以换行收尾", async () => {
     const written = await writeSequenceTable(projectRoot, sequencePutInputSchema.parse(tableInput([
       { shotId: "shot-002", storyboardIds: ["storyboard-01"], trimStartSeconds: 1, trimEndSeconds: 3 },
       { shotId: "shot-001", storyboardIds: ["storyboard-01"] },

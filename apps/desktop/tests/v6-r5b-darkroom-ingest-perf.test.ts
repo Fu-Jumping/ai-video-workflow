@@ -12,7 +12,7 @@ import {
   parseMediaRecord,
   writeMediaRecord,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
+} from "cranefilm/lib/media-records";
 
 import {
   buildGenerationCatalog,

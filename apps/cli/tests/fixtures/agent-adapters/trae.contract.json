@@ -16,16 +16,16 @@
   "outputs": [
     ".trae/skills/",
     ".trae/rules/",
-    ".trae/specs/ai-video-workflow/",
-    ".trae/documents/ai-video-workflow/"
+    ".trae/specs/cranefilm/",
+    ".trae/documents/cranefilm/"
   ],
   "syncDirection": "runtime-mirror",
   "sourceOfTruth": "project-step-files",
   "handoffSurfaces": [
     "AGENTS.md",
-    ".trae/rules/ai-video-workflow.md",
+    ".trae/rules/cranefilm.md",
     ".trae/skills/film-workflow/SKILL.md",
-    ".trae/documents/ai-video-workflow/WORKFLOW_OVERVIEW.md"
+    ".trae/documents/cranefilm/WORKFLOW_OVERVIEW.md"
   ],
   "sharedEntryPoints": [
     "AGENTS.md",
@@ -35,8 +35,8 @@
   "generatedSurfaces": [
     ".trae/skills/",
     ".trae/rules/",
-    ".trae/specs/ai-video-workflow/",
-    ".trae/documents/ai-video-workflow/",
+    ".trae/specs/cranefilm/",
+    ".trae/documents/cranefilm/",
     "_views/obsidian/"
   ],
   "userOwnedSurfaces": [
@@ -48,7 +48,7 @@
     "_views/obsidian/.obsidian/"
   ],
   "verificationCommands": [
-    "ai-video-workflow verify --project <path> --ide trae"
+    "cranefilm verify --project <path> --ide trae"
   ],
   "forbiddenWrites": [
     "_views/obsidian/01_阶段审核/",

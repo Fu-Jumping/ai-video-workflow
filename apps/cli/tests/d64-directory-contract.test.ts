@@ -356,7 +356,7 @@ describe("D64 directory contract", () => {
     expect(verifiedLegacy.issues.some((i) => i.code === "content-legacy-and-tree-coexist")).toBe(true);
   });
 
-  test("Step 4/5 master sheets, anchors, dispatch markers, skip mode, and read-only .avw/shot-overrides.json merge", async () => {
+  test("Step 4/5 master sheets, anchors, dispatch markers, skip mode, and read-only .cranefilm/shot-overrides.json merge", async () => {
     // A. skip mode renders skip notice and no dispatch sections
     const skipRoot = await seedD64Project({ keyframeMode: "skip", name: "d64-skip-mode" });
     await assembleContentTree(skipRoot, { force: true, skipBackup: true });
@@ -394,8 +394,8 @@ describe("D64 directory contract", () => {
     const step5TopEntries = await fs.readdir(path.join(projectRoot, "05_视频生成"));
     expect(step5TopEntries.filter((name) => name.endsWith(".md"))).toEqual(["00_视频发片提示词总单.md"]);
 
-    // C. .avw/shot-overrides.json read-only merge: manualPrompt + deletedKeyframeIds
-    const overridesPath = path.join(projectRoot, ".avw", "shot-overrides.json");
+    // C. .cranefilm/shot-overrides.json read-only merge: manualPrompt + deletedKeyframeIds
+    const overridesPath = path.join(projectRoot, ".cranefilm", "shot-overrides.json");
     const overridePayload = JSON.stringify(
       {
         version: 1,
@@ -451,7 +451,7 @@ describe("D64 directory contract", () => {
     expect(step4Skipped).toContain("skipKeyframes: true");
     expect(step4Skipped).not.toContain("<!-- avw:dispatch:start");
 
-    // E. Corrupt .avw/shot-overrides.json is silently ignored without crashing or modifying the file
+    // E. Corrupt .cranefilm/shot-overrides.json is silently ignored without crashing or modifying the file
     await fs.outputFile(overridesPath, "{corrupt json", "utf8");
     await assembleContentTree(projectRoot, { force: true, skipBackup: true });
     expect(await fs.readFile(overridesPath, "utf8")).toBe("{corrupt json");
@@ -565,9 +565,9 @@ describe("D64 directory contract", () => {
     expect(brokenVerification.issues.some((issue) => issue.code === "broken-obsidian-markdown-anchor")).toBe(true);
   });
 
-  test(".avw/shot-overrides.json edge semantics match Desktop (auto ignores stale manualPrompt, empty override avoidTerms, soundConstraints, tailStyle)", async () => {
+  test(".cranefilm/shot-overrides.json edge semantics match Desktop (auto ignores stale manualPrompt, empty override avoidTerms, soundConstraints, tailStyle)", async () => {
     const projectRoot = await seedD64Project({ name: "d64-override-edges" });
-    const overridesPath = path.join(projectRoot, ".avw", "shot-overrides.json");
+    const overridesPath = path.join(projectRoot, ".cranefilm", "shot-overrides.json");
     await fs.outputFile(
       overridesPath,
       JSON.stringify(
@@ -723,7 +723,7 @@ describe("D64 directory contract", () => {
     expect(sbWithH3Kf.keyframes.map((kf) => kf.id)).toEqual(["keyframe-01", "keyframe-02"]);
 
     // 3. prompt-linter + Step 5 dispatch sheet + MCP context + LibTV assets respect syncMode:auto, skipKeyframes, deletedKeyframeIds, traversal slot.path, locked empty manualPrompt
-    const overridesPath = path.join(projectRoot, ".avw", "shot-overrides.json");
+    const overridesPath = path.join(projectRoot, ".cranefilm", "shot-overrides.json");
     await fs.outputFile(
       overridesPath,
       JSON.stringify(
@@ -1032,7 +1032,7 @@ describe("D64 directory contract", () => {
     expect(cleanAssemble.lockedOverrides).toBeUndefined();
     expect(renderAssembleSummary(cleanAssemble)).not.toContain("手工锁定");
 
-    const overridesPath = path.join(projectRoot, ".avw", "shot-overrides.json");
+    const overridesPath = path.join(projectRoot, ".cranefilm", "shot-overrides.json");
     await fs.outputFile(
       overridesPath,
       JSON.stringify(

@@ -388,7 +388,7 @@ jobs:
           pnpm audit:public-release:strict
           pnpm --filter ./apps/cli build
           pnpm desktop:build
-          pnpm --filter avw-desktop exec electron-builder --win --dir --x64 --publish never --config.electronDownload.mirror=https://github.com/electron/electron/releases/download/
+          pnpm --filter cranefilm-desktop exec electron-builder --win --dir --x64 --publish never --config.electronDownload.mirror=https://github.com/electron/electron/releases/download/
 
       - name: Run strict packaging audit (requiring FFmpeg binaries and fonts)
         run: node apps/desktop/scripts/run-packaging-audit.mjs --dir apps/desktop/release/win-unpacked --require-ffmpeg-binaries
@@ -399,11 +399,11 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          pnpm --filter avw-desktop exec electron-builder --win nsis --x64 --publish never --prepackaged release/win-unpacked
+          pnpm --filter cranefilm-desktop exec electron-builder --win nsis --x64 --publish never --prepackaged release/win-unpacked
 
           $desktopPkg = Get-Content "apps/desktop/package.json" -Raw | ConvertFrom-Json
           $pkgVersion = $desktopPkg.version
-          $installerName = "AVW-Desktop-${pkgVersion}-x64-Setup.exe"
+          $installerName = "CraneFilm-${pkgVersion}-x64-Setup.exe"
           $installerPath = Join-Path "apps/desktop/release" $installerName
           if (-not (Test-Path $installerPath)) {
             throw "Expected NSIS installer not found: $installerPath"
@@ -448,7 +448,7 @@ jobs:
       - name: Upload Windows x64 installer release bundle
         uses: actions/upload-artifact@v7
         with:
-          name: avw-desktop-win64-release-${{ inputs.release_tag }}
+          name: cranefilm-desktop-win64-release-${{ inputs.release_tag }}
           path: ${{ runner.temp }}/release-assets/*
           if-no-files-found: error
 
@@ -490,7 +490,7 @@ jobs:
 
           $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
           $notesTemplate = @'
-          ## AVW Desktop __TAG__ (Windows x64)
+          ## CraneFilm __TAG__ (Windows x64)
 
           ### 中文说明
           - **内置精简纯 LGPL FFmpeg __FFMPEG_VER__**：开箱支持本地粗剪直出 MP4 与中文字幕（`NotoSansCJKsc-Regular.otf`，SIL OFL 1.1），使用 `h264_mf` 与 Cisco 预编译 OpenH264 `__OPENH264_VER__` 动态库；随发行附件同步提供精确匹配源码包 `ffmpeg-__FFMPEG_VER__.tar.xz` 与 `BUILD_CONFIG.txt`。
@@ -515,7 +515,7 @@ jobs:
           $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
           [System.IO.File]::WriteAllText($notesPath, $notes + "`n", $utf8NoBom)
 
-          & gh release create $tag @assets --draft --target $env:TARGET_SHA --title "AVW Desktop $tag (Windows x64)" --notes-file $notesPath
+          & gh release create $tag @assets --draft --target $env:TARGET_SHA --title "CraneFilm $tag (Windows x64)" --notes-file $notesPath
           if ($LASTEXITCODE -ne 0) { throw "Failed to create draft GitHub Release for $tag" }
 
           $verifyJson = gh api "repos/$repo/releases" --paginate

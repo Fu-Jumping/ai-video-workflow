@@ -1,6 +1,6 @@
 # Obsidian Vault 投影
 
-Obsidian vault 投影是 `ai-video-workflow` 的阅读、创作辅助和审阅视图，不是新的工作流源。
+Obsidian vault 投影是 `cranefilm` 的阅读、创作辅助和审阅视图，不是新的工作流源。
 
 ## 定位
 
@@ -28,8 +28,8 @@ project/
 运行：
 
 ```powershell
-ai-video-workflow export-obsidian --project <path> --in-project-view
-ai-video-workflow verify-obsidian --project <path> --in-project-view
+cranefilm export-obsidian --project <path> --in-project-view
+cranefilm verify-obsidian --project <path> --in-project-view
 ```
 
 外部 vault 模式仍然支持 `--out <vault-path>` 和 `--vault <vault-path>`。
@@ -82,7 +82,7 @@ v0.3.6 起，发版硬化会把真实 vault QA 作为显式门槛。如果存在
 
 v0.7 起，推荐命令路径是 `--in-project-view`。导出器写入 schema version 2 manifest，不再记录本机绝对项目路径；生成 workflow notes 会记录源文件内容 hash；源 Step 文件在导出后变化时，`verify-obsidian` 会报告 `obsidian-view-stale`。`--force` 如果遇到包含 `.git` 的输出 vault，会拒绝删除。
 
-默认导出不会写入 `.obsidian/`。只有显式使用 `--include-obsidian-ui` 时，才会生成可选的 Bookmarks、Workspace、核心插件和 appearance 建议 JSON。已有用户 `.obsidian` 文件不会被覆盖；导出会报告 `skipped-user-config-existing`，并把建议副本写入 `.obsidian/ai-video-workflow-suggested/`。
+默认导出不会写入 `.obsidian/`。只有显式使用 `--include-obsidian-ui` 时，才会生成可选的 Bookmarks、Workspace、核心插件和 appearance 建议 JSON。已有用户 `.obsidian` 文件不会被覆盖；导出会报告 `skipped-user-config-existing`，并把建议副本写入 `.obsidian/cranefilm-suggested/`。
 
 ## 用户笔记区
 
@@ -132,7 +132,7 @@ v0.7 起，推荐命令路径是 `--in-project-view`。导出器写入 schema ve
 - 单镜头审阅页和逐镜头 Review Canvas 必须存在，并且只使用 vault 相对路径。
 - Canvas edge 必须连接到真实节点；可选 `.obsidian` UI 配置中的 vault 路径必须存在。
 - 智能体交接页面必须存在；镜头页必须保留通往智能体交接页面的短入口。
-- 如果存在 `.obsidian/ai-video-workflow-suggested/*.json`，必须能解析为 JSON，并且包含必要的打开路线。
+- 如果存在 `.obsidian/cranefilm-suggested/*.json`，必须能解析为 JSON，并且包含必要的打开路线。
 - 每个投影文件必须能追踪到源项目路径。
 - `投影清单.json` 必须存在、可解析，记录的 hash 与生成文件一致，不包含本机绝对路径，并能通过源文件 hash 诊断视图过期。
 - Step 3 到 Step 4 的帧级对齐和 Step 4 固定合同不能被削弱。

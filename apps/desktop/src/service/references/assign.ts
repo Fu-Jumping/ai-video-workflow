@@ -4,7 +4,7 @@
 // - 挂载到镜头参考槽位（Step 5 / 自由创作台）：绑定 mountedSha256 快照隔离。
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
-import { buildContentTree } from "ai-video-workflow/lib/content-tree";
+import { buildContentTree } from "cranefilm/lib/content-tree";
 import {
   canonicalMediaObjectId,
   deriveProcessMediaDirectory,
@@ -17,7 +17,7 @@ import {
   type MediaCandidateRecord,
   type MediaIdentity,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
+} from "cranefilm/lib/media-records";
 
 import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";

@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { findContentBlock, renderManualBlock, replaceContentBlockBody } from "ai-video-workflow/lib/content-tree";
-import { parseYaml, stringifyYaml } from "ai-video-workflow/lib/yaml";
-import { verifyProject } from "ai-video-workflow/lib/verify";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { findContentBlock, renderManualBlock, replaceContentBlockBody } from "cranefilm/lib/content-tree";
+import { parseYaml, stringifyYaml } from "cranefilm/lib/yaml";
+import { verifyProject } from "cranefilm/lib/verify";
 import { createHealthCheckFixture, type HealthCheckFixture } from "./helpers/project-fixture.js";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
@@ -163,8 +163,8 @@ async function seedFullProject(prefix: string): Promise<string> {
     .replace("## 二、本段关键帧", "- 分镜时长：12 秒\n\n## 二、本段关键帧");
   await writeFile(segPath, patchedSeg, "utf8");
 
-  // D64：人工提示词覆写收口到 .avw/shot-overrides.json；04_关键帧生成/00_图片发片提示词总单.md 为自动汇总单
-  const overridesPath = path.join(projectRoot, ".avw", "shot-overrides.json");
+  // D64：人工提示词覆写收口到 .cranefilm/shot-overrides.json；04_关键帧生成/00_图片发片提示词总单.md 为自动汇总单
+  const overridesPath = path.join(projectRoot, ".cranefilm", "shot-overrides.json");
   await mkdir(path.dirname(overridesPath), { recursive: true });
   await writeFile(
     overridesPath,
@@ -201,7 +201,7 @@ async function seedFullProject(prefix: string): Promise<string> {
 }
 
 describe("B3-A 服务端核心能力：6 类设定改名、待生图与悬空引用分离、自检恢复", () => {
-  it("6 类设定扫描与按 ref:<id> 安全改名：跳过 avw:auto/未改普通文字、保存 .avw/snapshots 轻快照并刷新自动区块", async () => {
+  it("6 类设定扫描与按 ref:<id> 安全改名：跳过 avw:auto/未改普通文字、保存 .cranefilm/snapshots 轻快照并刷新自动区块", async () => {
     const projectRoot = await seedFullProject("avw-b3a-rename-");
     const propPng = buildValidMockPngBuffer(12, 12, [190, 140, 40, 255]);
     const adoptedProp = await adoptReferenceAsSetting(projectRoot, {
@@ -237,7 +237,7 @@ describe("B3-A 服务端核心能力：6 类设定改名、待生图与悬空引
     expect(segFilePreview?.occurrenceCount).toBe(3);
     expect(preview.files.some((file) => file.relPath === "02_世界设定/道具/怀表/00_怀表.md")).toBe(true);
     expect(preview.files.some((file) => file.relPath === "01_概念策划/剧本.md")).toBe(true);
-    expect(preview.files.some((file) => file.relPath === ".avw/shot-overrides.json")).toBe(true);
+    expect(preview.files.some((file) => file.relPath === ".cranefilm/shot-overrides.json")).toBe(true);
     expect(preview.files.some((file) => file.relPath.startsWith("素材记录/"))).toBe(true);
     expect(preview.files.some((file) => file.relPath === "04_关键帧生成/00_图片发片提示词总单.md")).toBe(false);
 
@@ -248,7 +248,7 @@ describe("B3-A 服务端核心能力：6 类设定改名、待生图与悬空引
     });
     expect(receipt.assembledOk).toBe(true);
     expect(existsSync(path.join(projectRoot, receipt.snapshotRelPath))).toBe(true);
-    expect(receipt.snapshotRelPath.startsWith(".avw/snapshots/setting-rename/")).toBe(true);
+    expect(receipt.snapshotRelPath.startsWith(".cranefilm/snapshots/setting-rename/")).toBe(true);
 
     expect(existsSync(path.join(projectRoot, "02_世界设定/道具/怀表"))).toBe(false);
     const propDoc = await readFile(path.join(projectRoot, "02_世界设定/道具/黄铜怀表/00_黄铜怀表.md"), "utf8");
@@ -263,7 +263,7 @@ describe("B3-A 服务端核心能力：6 类设定改名、待生图与悬空引
     expect(mediaRecordText).toContain("02_世界设定/道具/黄铜怀表");
     expect(mediaRecordText).not.toContain("02_世界设定/道具/怀表/");
 
-    const overridesAfter = await readFile(path.join(projectRoot, ".avw/shot-overrides.json"), "utf8");
+    const overridesAfter = await readFile(path.join(projectRoot, ".cranefilm/shot-overrides.json"), "utf8");
     expect(overridesAfter).toContain(`[@黄铜怀表](ref:${PROP_ID})`);
     expect(overridesAfter).toContain("@怀表链");
     expect(overridesAfter).toContain("02_世界设定/道具/黄铜怀表/怀表_v001_c01.png");

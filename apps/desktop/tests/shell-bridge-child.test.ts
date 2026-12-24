@@ -46,7 +46,7 @@ describe("壳桥接层（方式乙：外部服务句柄注入）", () => {
     const status = await bridge.getStatus();
     expect(status.serviceMode).toBe("乙-独立子进程");
     expect(status.servicePort).toBe(service.port);
-    expect(status.health).toEqual({ ok: true, service: "avw-desktop" });
+    expect(status.health).toEqual({ ok: true, service: "cranefilm-desktop" });
 
     // close 委托外部句柄：底层服务随之关闭。
     await bridge.close();
@@ -80,7 +80,7 @@ describe("壳桥接层（方式乙：外部服务句柄注入）", () => {
       const status = await bridge.getStatus();
       expect(status.serviceMode).toBe("乙-独立子进程");
       expect(status.servicePort).toBe(child.port);
-      expect(status.health).toEqual({ ok: true, service: "avw-desktop" });
+      expect(status.health).toEqual({ ok: true, service: "cranefilm-desktop" });
       expect(status.tokenSource).toBe("env");
 
       // 乙模式代理请求全链路：Authorization 由桥接层附加，直连无令牌 401、经桥接打通。

@@ -99,7 +99,7 @@ export function GenerationExtensionHost({ projectRoot }: { projectRoot?: string 
       }
       if (
         !eventMatchesWorkspacePaths(detail, {
-          exactRelPaths: [".avw/dreamina-bindings.json"],
+          exactRelPaths: [".cranefilm/dreamina-bindings.json"],
         })
       ) {
         return;

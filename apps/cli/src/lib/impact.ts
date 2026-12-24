@@ -132,7 +132,7 @@ const IGNORED_IMPACT_DIRS = new Set([
   "已迁移",
   ".git",
   ".tmp",
-  ".avw",
+  ".cranefilm",
   "raw",
   "media",
   "full-comments",

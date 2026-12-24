@@ -19,7 +19,7 @@ import {
   type ProposalTarget,
   type ProposalWriteResult,
 } from "../persist/proposal-store.js";
-import { canonicalMediaObjectId } from "ai-video-workflow/lib/media-records";
+import { canonicalMediaObjectId } from "cranefilm/lib/media-records";
 import { atomicWriteFile } from "./atomic-write.js";
 import { acquireProjectLock, type ProjectLockHandle } from "./project-lock.js";
 import {
@@ -303,9 +303,9 @@ export interface ProjectSession {
   readonly dataSource: CliProjectDataSource | null;
   /** 任务层管理器（打开项目时创建并重放该项目的任务记录）；未打开为 null。 */
   readonly tasks: TaskManager | null;
-  /** 文件提案仓（.avw/proposals/{pending,handled}）；未打开为 null。 */
+  /** 文件提案仓（.cranefilm/proposals/{pending,handled}）；未打开为 null。 */
   readonly proposalStore: ProposalStore | null;
-  /** 会话日志发射器（.avw/session-events.jsonl；未打开为 null）。 */
+  /** 会话日志发射器（.cranefilm/session-events.jsonl；未打开为 null）。 */
   readonly sessionLog: SessionLog | null;
   /** 本机设置运行时。 */
   readonly settings: SettingsRuntime;
@@ -315,7 +315,7 @@ export interface ProjectSession {
   readonly writeMode: WriteMode;
   /** 写入档位与来源（GET /api/settings/write-mode 的数据源；只读）。 */
   readonly writeModeInfo: ProjectWriteModeInfo;
-  /** 打开项目（入参必须先经 openProjectInputSchema 校验）。成功后替换先前打开的项目并持有 .avw/project.lock。 */
+  /** 打开项目（入参必须先经 openProjectInputSchema 校验）。成功后替换先前打开的项目并持有 .cranefilm/project.lock。 */
   openProject(projectPath: string, options?: OpenProjectOptions): Promise<StructuredToolResult<OpenProjectSummary>>;
   /** 关闭当前项目会话并释放项目互斥锁（幂等）。 */
   close(): Promise<void>;

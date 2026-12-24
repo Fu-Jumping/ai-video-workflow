@@ -60,7 +60,7 @@ beforeAll(async () => {
   const segmentText = readFileSync(segmentPath, "utf8");
   if (!segmentText.includes("- 分镜时长：")) {
     writeFileSync(segmentPath, segmentText.replace("## 二、本段关键帧", "- 分镜时长：5 秒\n\n## 二、本段关键帧"), "utf8");
-    const { assembleContentTree } = await import("ai-video-workflow/lib/content-assemble");
+    const { assembleContentTree } = await import("cranefilm/lib/content-assemble");
     await assembleContentTree(fixture.projectRoot, { skipBackup: true });
   }
   const session = createProjectSession({

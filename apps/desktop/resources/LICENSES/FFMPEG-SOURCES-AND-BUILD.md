@@ -13,7 +13,7 @@ This software uses libraries from the FFmpeg project under the LGPLv2.1.
 
 ## 2. Pure LGPL Shared Library Configure Parameters
 
-AVW Desktop configures FFmpeg strictly under LGPL v2.1+ with shared libraries and zero GPL or nonfree components:
+CraneFilm configures FFmpeg strictly under LGPL v2.1+ with shared libraries and zero GPL or nonfree components:
 
 ```sh
 ./configure \
@@ -54,14 +54,14 @@ Notes:
 
 Under Section 6 of the GNU Lesser General Public License version 2.1 (`LGPL-2.1.txt`):
 
-1. You have full freedom to modify, rebuild, replace, or update any LGPL-licensed FFmpeg shared library (`avcodec-*.dll`, `avformat-*.dll`, `avutil-*.dll`, `avfilter-*.dll`, `swscale-*.dll`, `swresample-*.dll`, and dependency DLLs) bundled with AVW Desktop.
-2. Modification and reverse-engineering of AVW Desktop binaries solely for debugging your modifications and maintaining compatibility with modified LGPL libraries are expressly permitted.
+1. You have full freedom to modify, rebuild, replace, or update any LGPL-licensed FFmpeg shared library (`avcodec-*.dll`, `avformat-*.dll`, `avutil-*.dll`, `avfilter-*.dll`, `swscale-*.dll`, `swresample-*.dll`, and dependency DLLs) bundled with CraneFilm.
+2. Modification and reverse-engineering of CraneFilm binaries solely for debugging your modifications and maintaining compatibility with modified LGPL libraries are expressly permitted.
 
 ## 4. Step-by-Step Windows Shared Library Replacement Instructions
 
-1. Close AVW Desktop completely.
-2. Locate the bundled FFmpeg directory inside your AVW Desktop installation folder:
+1. Close CraneFilm completely.
+2. Locate the bundled FFmpeg directory inside your CraneFilm installation folder:
    `<install-dir>\resources\ffmpeg\win32-x64\bin\`
 3. Build or obtain ABI-compatible LGPL FFmpeg shared DLLs (`x86_64`, MinGW-w64) keeping the original FFmpeg DLL naming layout (`avcodec-*.dll`, `avformat-*.dll`, `avutil-*.dll`, `avfilter-*.dll`, `swscale-*.dll`, `swresample-*.dll`, plus supporting runtime DLLs).
 4. Back up the existing DLL files and copy your replacement DLL files (or replacement `ffmpeg.exe` + DLL set) into `<install-dir>\resources\ffmpeg\win32-x64\bin\`.
-5. Alternatively, without modifying the installation folder, open **AVW Desktop → 设置 → 关于与诊断 → 本地 FFmpeg 视频合成工具（高级可选）** and select your custom `ffmpeg.exe`, then click **检测版本** to verify it before exporting.
+5. Alternatively, without modifying the installation folder, open **CraneFilm → 设置 → 关于与诊断 → 本地 FFmpeg 视频合成工具（高级可选）** and select your custom `ffmpeg.exe`, then click **检测版本** to verify it before exporting.

@@ -1,5 +1,5 @@
 // 项目内参考媒体安全校验（F-P1-34）：
-// - 阻断任意以 `.` 开头的路径段（.env / .git / .avw / .hidden 等）；
+// - 阻断任意以 `.` 开头的路径段（.env / .git / .cranefilm / .hidden 等）；
 // - 阻断路径穿越、绝对路径、驱动器盘符、控制字符与 Windows 尾部点/空格/ADS 绕过；
 // - 逐段 lstat 禁止符号链接 / Junction + 双重 realpath 项目根遏制 + 常规文件校验；
 // - 强制媒体扩展名白名单 + 文件头魔数签名验真 + 文件体积上限。
@@ -58,7 +58,7 @@ export function isBase64WithinMaxBytes(rawBase64: string, maxBytes: number): boo
 
 /**
  * 校验目标路径位于 projectRoot 内且从 projectRoot 到目标（含已存在中间段）无符号链接 / Junction。
- * 与 assertSafeProjectMediaReference 不同，本函数允许合法的 `.avw` 等以点开头的受管目录段。
+ * 与 assertSafeProjectMediaReference 不同，本函数允许合法的 `.cranefilm` 等以点开头的受管目录段。
  */
 export async function verifyNoSymlinkInsideRoot(
   projectRoot: string,

@@ -48,7 +48,7 @@ const requiredBaseViews: Record<string, string[]> = {
 const requiredCanvasFiles = [workflowCanvasPath, shotPipelineCanvasPath, reviewMapCanvasPath];
 const requiredAgentHandoffMarkers = ["## 1. 导航", "## 2. 单镜头交接", "分镜脚本源文件", "## 3. 源文件编辑边界", "## 4. 可复制提示词", "## 5. 验证命令"];
 const requiredShotAgentHandoffLink = `[[${agentHandoffPath}#2. 单镜头交接|智能体交接]]`;
-const suggestedUiDir = ".obsidian/ai-video-workflow-suggested";
+const suggestedUiDir = ".obsidian/cranefilm-suggested";
 const requiredSuggestedUiFiles = ["bookmarks.json", "workspace.json", "core-plugins.json", "appearance.json"];
 const requiredBookmarkPaths = [
   projectHomePath,
@@ -519,7 +519,7 @@ function manifestEntryByVaultPath(manifest: ObsidianProjectionManifest | null): 
 function isValidManifest(manifest: ObsidianProjectionManifest): boolean {
   return (
     (manifest.schemaVersion === 1 || manifest.schemaVersion === 2) &&
-    manifest.generator === "ai-video-workflow" &&
+    manifest.generator === "cranefilm" &&
     typeof manifest.projectRoot === "string" &&
     Array.isArray(manifest.files)
   );

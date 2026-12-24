@@ -42,8 +42,8 @@ description: 用于真实题材、现实原型、新闻采访、历史资料、�
 - 不写入 cookie、token、账号、手机号、私信、平台缓存或浏览器登录态。
 - 不绕过验证码、登录限制、付费墙、隐私权限或平台访问控制。
 - 不越级写故事内核、角色母本、分镜、prompt 或生产清单。
-- 外部参考资料收编：外部本地参考文档、图片或视频可用 `ai-video-workflow ref ingest <来源> --project <path>`（支持 `--title`/`--platform`/`--note`/`--url`/`--tags`；只读列出用 `ref list`）按 SHA-256 去重收编——启用 Step 0 时参考文档自动归入 `00_前期研究/_资料库/SRC-xxxx/` 并同步更新资料索引与跨端 `.avw/references.json`（未启用 Step 0 时文档归入 `assets/library/docs/DOC-xxxx/`），图片/视频归入 `assets/library/references/`，严禁在正式 `.md` 正文中写入本机绝对路径或盘符。
-- 收尾交付：正式文稿修改完成后按需运行 `content assemble` 与 `verify`（改稿前后可按需通过只读 MCP 工具 `check_project_freshness` / `get_review_queue_status` 自查），外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
+- 外部参考资料收编：外部本地参考文档、图片或视频可用 `cranefilm ref ingest <来源> --project <path>`（支持 `--title`/`--platform`/`--note`/`--url`/`--tags`；只读列出用 `ref list`）按 SHA-256 去重收编——启用 Step 0 时参考文档自动归入 `00_前期研究/_资料库/SRC-xxxx/` 并同步更新资料索引与跨端 `.cranefilm/references.json`（未启用 Step 0 时文档归入 `assets/library/docs/DOC-xxxx/`），图片/视频归入 `assets/library/references/`，严禁在正式 `.md` 正文中写入本机绝对路径或盘符。
+- 收尾交付：正式文稿修改完成后按需运行 `content assemble` 与 `verify`（改稿前后可按需通过只读 MCP 工具 `check_project_freshness` / `get_review_queue_status` 自查），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
 
 ## 与总规范的关系 / 规则来源
 

@@ -1,7 +1,7 @@
-// Step 6 顺序表 v2：.avw/sequence.json（纯 schemaVersion: 2）+ 整表校验 + 双向时长重算 + 字幕防飘防叠。
+// Step 6 顺序表 v2：.cranefilm/sequence.json（纯 schemaVersion: 2）+ 整表校验 + 双向时长重算 + 字幕防飘防叠。
 // 口径（D18 拍板一 & v3 B3-C）：
-// - 应用内部数据落点 <创作项目根>/.avw/sequence.json，不读写 CLI 的 06_执行计划/00_粗剪顺序表.md；
-// - 读取零写入纪律：打开项目 / GET / buildStaticPreview 绝不写盘或创建 .avw/；
+// - 应用内部数据落点 <创作项目根>/.cranefilm/sequence.json，不读写 CLI 的 06_执行计划/00_粗剪顺序表.md；
+// - 读取零写入纪律：打开项目 / GET / buildStaticPreview 绝不写盘或创建 .cranefilm/；
 // - usages[] 以 usageId 标识实例（支持同镜闪回复用），支持 clipType（video / placeholder_still / intentional_still / missing_placeholder）
 //   与 assets/library/drafts/ 自由视频引用；
 // - subtitles[] 强制 absStart: null / absEnd: null，严格锚定 usageId 并夹紧 [0, dur]，彻底杜绝 0 秒飘字与尾部 0.2s 叠字；
@@ -17,9 +17,9 @@ import {
   resolveContentMode,
   type ContentTree,
   type ContentTreeShot,
-} from "ai-video-workflow/lib/content-tree";
-import { mediaDurationSeconds } from "ai-video-workflow/lib/media-duration";
-import { primaryMediaCandidate } from "ai-video-workflow/lib/media-human-state";
+} from "cranefilm/lib/content-tree";
+import { mediaDurationSeconds } from "cranefilm/lib/media-duration";
+import { primaryMediaCandidate } from "cranefilm/lib/media-human-state";
 import {
   assetLibraryDraftsDirectory,
   canonicalMediaObjectId,
@@ -29,9 +29,9 @@ import {
   videoPurpose,
   type MediaIdentity,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
-import { roughCutShotKey } from "ai-video-workflow/lib/roughcut";
+} from "cranefilm/lib/media-records";
+import { readProjectConfig } from "cranefilm/lib/project-config";
+import { roughCutShotKey } from "cranefilm/lib/roughcut";
 
 import { SEQUENCE_FILE_NAME as AVW_SEQUENCE_FILE_NAME, avwDirPath, sequencePath } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "./atomic-write.js";
@@ -42,7 +42,7 @@ import { deriveMediaReviewState, type MediaReviewReason } from "./media-review-s
 import { candidateNeedsStructureRecheck, loadPendingStructureRechecks, type StructurePendingMap } from "./structure-recheck.js";
 import { readMediaReviewStore, type MediaReviewRead } from "../persist/media-review-store.js";
 
-/** 顺序表文件名（与 tasks.jsonl、session-events.jsonl 同住 .avw/ 目录）。 */
+/** 顺序表文件名（与 tasks.jsonl、session-events.jsonl 同住 .cranefilm/ 目录）。 */
 export const SEQUENCE_FILE_NAME = AVW_SEQUENCE_FILE_NAME;
 
 export const DEFAULT_SEQUENCE_FPS = 24;
@@ -910,7 +910,7 @@ export function resolveTimelineSubtitles(
   return { active, obsolete, clampedCountByUsage };
 }
 
-/** 整表视图：.avw/sequence.json v2 + 内容树 + 素材记录实时派生 + 双向重算与字幕解析。 */
+/** 整表视图：.cranefilm/sequence.json v2 + 内容树 + 素材记录实时派生 + 双向重算与字幕解析。 */
 export async function buildSequenceTableView(projectRoot: string, snapshot?: SequenceTableStored | null): Promise<SequenceStoreResult> {
   const mode = await resolveContentMode(projectRoot);
   if (!mode.supported || mode.mode !== "content-tree" || !mode.contentRootExists) {
@@ -1241,7 +1241,7 @@ export async function writeSequenceTable(
           ok: false,
           error: {
             code: "sequence-file-invalid",
-            message: "顺序表文件（.avw/sequence.json）已损坏或结构非法，已阻止静默覆盖；请先确认重置（将自动备份原文件）后再写入。",
+            message: "顺序表文件（.cranefilm/sequence.json）已损坏或结构非法，已阻止静默覆盖；请先确认重置（将自动备份原文件）后再写入。",
           },
         };
       }

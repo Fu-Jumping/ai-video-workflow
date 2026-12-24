@@ -21,7 +21,7 @@ docs/plans/
 docs/context-engineering/record/
 docs/desktop-agent-product-review.html
 
-# ai-video-workflow generated and local surfaces
+# cranefilm generated and local surfaces
 _views/
 .obsidian/
 SOUL.md
@@ -37,7 +37,8 @@ outputs/
 # Mimosa local security hook state
 .mimosa/
 
-# AVW project local surfaces and sensitive credentials/keys
+# CraneFilm project local surfaces and sensitive credentials/keys
+.cranefilm/
 .avw/
 .env
 .env.*

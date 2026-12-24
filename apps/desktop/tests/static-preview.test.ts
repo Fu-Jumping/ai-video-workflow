@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { describeMediaFile, mediaOutputDirectory, writeMediaRecord } from "ai-video-workflow/lib/media-records";
+import { describeMediaFile, mediaOutputDirectory, writeMediaRecord } from "cranefilm/lib/media-records";
 import { buildStaticPreview, dialogueFromDocument } from "../src/service/project/static-preview.js";
 import { writeSequenceTable } from "../src/service/project/sequence-store.js";
 import { createE8Fixture, writeVideoCandidate, type E8Fixture } from "./helpers/e8-fixture.js";

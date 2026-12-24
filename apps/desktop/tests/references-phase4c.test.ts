@@ -3,8 +3,8 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { importProjectReference, readReferencesIndexReadOnly } from "ai-video-workflow/lib/references-library";
-import { detectUnpushedChanges, initReviewBaseline } from "ai-video-workflow/lib/review-queue";
+import { importProjectReference, readReferencesIndexReadOnly } from "cranefilm/lib/references-library";
+import { detectUnpushedChanges, initReviewBaseline } from "cranefilm/lib/review-queue";
 
 import { createRequestHandler } from "../src/service/main.js";
 import { createProjectSession } from "../src/service/project/session.js";
@@ -66,7 +66,7 @@ async function startFixtureServer(options?: { disableResearch?: boolean; readonl
   return { fixture, session, request };
 }
 
-describe("方向 4 切片 2（模块 4C）：桌面参考库端点扩展与跨端 .avw/references.json 互通", () => {
+describe("方向 4 切片 2（模块 4C）：桌面参考库端点扩展与跨端 .cranefilm/references.json 互通", () => {
   it("POST /api/project/references/import 支持 allowVideo 与结构化来源字段，meta 端点更新字段并拦截非法 sourceUrl", async () => {
     const h = await startFixtureServer();
     const mp4 = buildMinimalMp4("mov1");
@@ -364,7 +364,7 @@ describe("方向 4 切片 2（模块 4C）：桌面参考库端点扩展与跨�
     const pngBuf = buildValidMockPngBuffer(8, 8, [90, 140, 210, 255]);
     const { createHash } = await import("node:crypto");
     const pngSha = createHash("sha256").update(pngBuf).digest("hex");
-    const indexPath = path.join(h.fixture.projectRoot, ".avw", "references.json");
+    const indexPath = path.join(h.fixture.projectRoot, ".cranefilm", "references.json");
     const rawIndex = JSON.parse(await readFile(indexPath, "utf8")) as {
       version: number;
       schemaVersion?: number;

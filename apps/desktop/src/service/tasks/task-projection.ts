@@ -1,4 +1,4 @@
-// 任务记录人读投影（.avw/tasks.md）：严格从机器事实 .avw/tasks.jsonl 重建，只读不写回机器事实。
+// 任务记录人读投影（.cranefilm/tasks.md）：严格从机器事实 .cranefilm/tasks.jsonl 重建，只读不写回机器事实。
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { AVW_DIR_NAME, AVW_TASKS_MD_REL_PATH, TASKS_JSONL_FILE_NAME } from "../persist/avw-paths.js";

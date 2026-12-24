@@ -1,10 +1,10 @@
 # Agent Adapter Contract
 
-The agent adapter contract defines how each IDE, agent runtime, vault projection, or future automation layer consumes `ai-video-workflow` without creating a second workflow source.
+The agent adapter contract defines how each IDE, agent runtime, vault projection, or future automation layer consumes `cranefilm` without creating a second workflow source.
 
 ## Why This Exists
 
-`ai-video-workflow` is centered on one verifiable workflow: the `official-ai-video` pack and the enabled project Step Markdown files. Research mode includes Step 0 through Step 7, while script mode includes Step 1 through Step 7. Agent platforms can make that workflow easier to read, sync, or execute, but they must not reinterpret the workflow independently.
+`cranefilm` is centered on one verifiable workflow: the `official-ai-video` pack and the enabled project Step Markdown files. Research mode includes Step 0 through Step 7, while script mode includes Step 1 through Step 7. Agent platforms can make that workflow easier to read, sync, or execute, but they must not reinterpret the workflow independently.
 
 This contract gives every adapter the same checklist:
 
@@ -100,9 +100,9 @@ Adapters must not:
 ### Codex
 
 - Reads: official pack docs and skills.
-- Writes: `.codex/ai-video-workflow/` runtime mirror and `.codex/skills/` skill entrypoints.
+- Writes: `.codex/cranefilm/` runtime mirror and `.codex/skills/` skill entrypoints.
 - Direction: `runtime-mirror`.
-- Verify: `ai-video-workflow verify --project <path> --ide codex`.
+- Verify: `cranefilm verify --project <path> --ide codex`.
 
 ### Cursor
 
@@ -130,7 +130,7 @@ Adapters must not:
 - Reads: `AGENTS.md`, `文档/智能体工作区/`, and enabled project Step files.
 - Writes: `sync` automatically maintains `.agents/skills/` and 4 managed lightweight host pointers (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`) alongside the 4 native mirrors without overwriting user-authored files that lack the managed marker and without expanding `SUPPORTED_IDES`.
 - Direction: `runtime-mirror` (shared guidance and open-standard skill entrypoints only, never project truth).
-- Verify: `ai-video-workflow verify --project <path> --ide <id>`, plus Desktop **Project Config → External AI Collaboration** for one-click MCP setup across 11 clients.
+- Verify: `cranefilm verify --project <path> --ide <id>`, plus Desktop **Project Config → External AI Collaboration** for one-click MCP setup across 11 clients.
 
 ### Cherry Studio
 
@@ -150,7 +150,7 @@ Adapters must not:
 ### MCP
 
 - Reads: project Step files, pack metadata, review queue/annotations, media/references library, and offline Dreamina bindings (all read-only paths strictly zero-write).
-- Writes: never edits Step source files; exposes 12 static read-only resources, 6 prompts, 12 read-only tools, and the sole controlled `review_push` tool (writing only `.avw/review-queue/`).
+- Writes: never edits Step source files; exposes 12 static read-only resources, 6 prompts, 12 read-only tools, and the sole controlled `review_push` tool (writing only `.cranefilm/review-queue/`).
 - Direction: `read-only-context` for Step source files (external edits are submitted via `review_push`).
 - Verify: server contract tests and project verification.
 

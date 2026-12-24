@@ -1,6 +1,6 @@
 # Adapter Boundaries
 
-`ai-video-workflow` is not centered on one platform or vendor. It is centered on a verifiable, file-first AI video creation workflow.
+`cranefilm` is not centered on one platform or vendor. It is centered on a verifiable, file-first AI video creation workflow.
 
 ## Mother Source
 
@@ -24,17 +24,17 @@ An adapter maps the same workflow into a platform-specific readable, reviewable,
 - **Native IDE mirrors & open-standard skills**: Codex, Cursor, Claude Code, and Trae place rules and skills into native runtime locations; `sync` also maintains the open-standard `.agents/skills/` mirror (9 skills) and 4 managed-marker lightweight host pointers (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`) for Antigravity, Windsurf, Cline, Gemini CLI, VS Code (Copilot), OpenCode, and similar clients.
 - **Cherry Studio**: uses the project working directory, `AGENTS.md`, and `.agents/skills/` without generating or overwriting host memory/persona files (`SOUL.md`, `USER.md`, `memory/`).
 - **Obsidian**: projects Step files into a one-way, read-only vault view (`_views/obsidian/`) for browsing, cross-shot inspection, and personal notes (`04_个人笔记/`).
-- **MCP**: exposes the project as **12 static read-only resources** (+ 3 dynamic templates), **6 prompts**, and **13 tools** (12 read-only diagnostics/query tools plus the sole controlled `review_push` tool writing to `.avw/review-queue/`), with one-click setup for **11 clients** inside AVW Desktop (see [MCP Adapter](./mcp-adapter.md) and [External AI Collaboration](../ide-integrations/external-ai-collaboration.md)).
-- **LibTV & Dreamina**: LibTV projects Step 2/4/5/6 assets into canvases with explicit credit-spend confirmation; Dreamina shares local canvas bindings and SHA-256 reference fingerprints via `.avw/dreamina-bindings.json` offline with zero secrets.
+- **MCP**: exposes the project as **12 static read-only resources** (+ 3 dynamic templates), **6 prompts**, and **13 tools** (12 read-only diagnostics/query tools plus the sole controlled `review_push` tool writing to `.cranefilm/review-queue/`), with one-click setup for **11 clients** inside CraneFilm (see [MCP Adapter](./mcp-adapter.md) and [External AI Collaboration](../ide-integrations/external-ai-collaboration.md)).
+- **LibTV & Dreamina**: LibTV projects Step 2/4/5/6 assets into canvases with explicit credit-spend confirmation; Dreamina shares local canvas bindings and SHA-256 reference fingerprints via `.cranefilm/dreamina-bindings.json` offline with zero secrets.
 
 ## What an Adapter Must Not Do
 
 - Create a second Step workflow or competing creative database.
 - Promote platform-specific fields into universal pack rules.
 - Bypass Step 3 and Step 4 frame alignment or weaken the fixed Step 4/5 prompt contracts.
-- Hand-edit the three read-only auto-generated dispatch sheets (`02_世界设定/00_设定总表.md`, `04_关键帧生成/00_图片发片提示词总单.md`, `05_视频生成/00_视频发片提示词总单.md`) or tamper with `.avw/shot-overrides.json`.
+- Hand-edit the three read-only auto-generated dispatch sheets (`02_世界设定/00_设定总表.md`, `04_关键帧生成/00_图片发片提示词总单.md`, `05_视频生成/00_视频发片提示词总单.md`) or tamper with `.cranefilm/shot-overrides.json`.
 - Use absolute paths, drive-letter paths, `file://`, or IDE-specific URI links in project documentation.
-- Treat execution state (`.libtv/`, `.avw/`) as upstream creative truth.
+- Treat execution state (`.libtv/`, `.cranefilm/`) as upstream creative truth.
 - Copy host-level memory, persona files, platform caches, or credentials into shared project truth.
 
 ## Landed Adapter Stack & New-Adapter Onboarding Checklist
@@ -51,7 +51,7 @@ Before introducing **any new adapter** or expanding an existing one, it must exp
 
 ## LibTV Asset Adapter
 
-`ai-video-workflow libtv ...` is the optional LibTV asset execution adapter.
+`cranefilm libtv ...` is the optional LibTV asset execution adapter.
 
 ### Scope
 

@@ -10,21 +10,21 @@ import {
   STEP_DIR_BY_NUMBER,
   STORY_KERNEL_FILE,
   TRANSITION_FRAMES_DIR,
-} from "ai-video-workflow/lib/constants";
-import { canonicalMediaObjectId } from "ai-video-workflow/lib/media-records";
-import { stripEntityRefSyntax } from "ai-video-workflow/lib/reference-assets";
+} from "cranefilm/lib/constants";
+import { canonicalMediaObjectId } from "cranefilm/lib/media-records";
+import { stripEntityRefSyntax } from "cranefilm/lib/reference-assets";
 import {
   AVW_REVIEW_BASELINE_MANIFEST_REL_PATH,
   readBaselineSnapshotText,
   readReviewBaselineStatus,
-} from "ai-video-workflow/lib/review-queue";
+} from "cranefilm/lib/review-queue";
 import {
   listStep2SettingDocuments,
   parseSettingDocument,
   type Step2SettingDocument,
   type TopLevelSettingKind,
-} from "ai-video-workflow/lib/setting-models";
-import { parseDispatchSheetSections } from "ai-video-workflow/lib/shot-graph";
+} from "cranefilm/lib/setting-models";
+import { parseDispatchSheetSections } from "cranefilm/lib/shot-graph";
 
 import {
   proposalAttachmentRoot,
@@ -173,7 +173,7 @@ export function sanitizeCreatorText(raw: string, snapshot?: ProjectSnapshot): st
   out = out.replace(/prop-\d{8}-\d{4}\.proposal\.json/giu, "修改提案");
   out = out.replace(/\bprop-(?:[0-9a-f]{24}|\d{8}-\d{4}|\d+)\b/giu, "当前修订建议");
   out = out.replace(/\brev-[A-Za-z0-9_-]+\b/giu, "修订版本");
-  out = out.replace(/\.avw\/sequence\.json/giu, "粗剪顺序表");
+  out = out.replace(/\.cranefilm\/sequence\.json/giu, "粗剪顺序表");
   out = out.replace(/\.proposal\.json/giu, "修订提案");
   out = out.replace(/\.md\b/giu, "");
   // 将常见内部编号（含 24 位 hex 与数字索引）替换为项目展示名或友好中文词
@@ -219,11 +219,11 @@ export function friendlyTargetDescriptor(
   const norm = normalizeSlashes(relPath);
   const baseNorm = stripHashAnchor(norm);
   const baseLower = baseNorm.toLowerCase();
-  if (baseLower === ".avw/sequence.json") {
+  if (baseLower === ".cranefilm/sequence.json") {
     return { stepLabel: "粗剪合成", objectLabel: "粗剪顺序表", typeLabel: "时间线序列", targetKey: "doc:publish" };
   }
-  if (baseLower === ".avw/shot-overrides.json") {
-    return { stepLabel: "关键帧与视频生成", objectLabel: "单镜提示词与参数覆盖记录", typeLabel: "覆盖记录", targetKey: "rel:.avw/shot-overrides.json" };
+  if (baseLower === ".cranefilm/shot-overrides.json") {
+    return { stepLabel: "关键帧与视频生成", objectLabel: "单镜提示词与参数覆盖记录", typeLabel: "覆盖记录", targetKey: "rel:.cranefilm/shot-overrides.json" };
   }
   const hasKnownStepPrefix = /^(?:00_|01_|02_|03_|04_|05_|06_|07_)/u.test(baseNorm);
 
@@ -517,7 +517,7 @@ async function readControlledShotOverridesSummary(
   if (!realRoot) {
     return { ok: false, error: { code: "invalid-target", message: "项目根目录不可读。" } };
   }
-  const avwDir = path.join(realRoot, ".avw");
+  const avwDir = path.join(realRoot, ".cranefilm");
   const avwStat = await lstat(avwDir).catch(() => null);
   if (avwStat !== null && (avwStat.isSymbolicLink() || !avwStat.isDirectory())) {
     return { ok: false, error: { code: "invalid-target", message: "拒绝通过符号链接访问覆盖记录。" } };
@@ -528,7 +528,7 @@ async function readControlledShotOverridesSummary(
     return {
       ok: true,
       data: {
-        targetKey: "rel:.avw/shot-overrides.json",
+        targetKey: "rel:.cranefilm/shot-overrides.json",
         typeLabel: "覆盖记录",
         title: "单镜提示词与参数覆盖记录",
         subtitle: "第 4/5 步 · 只读摘要",
@@ -569,7 +569,7 @@ async function readControlledShotOverridesSummary(
     return {
       ok: true,
       data: {
-        targetKey: "rel:.avw/shot-overrides.json",
+        targetKey: "rel:.cranefilm/shot-overrides.json",
         typeLabel: "覆盖记录",
         title: "单镜提示词与参数覆盖记录",
         subtitle: "第 4/5 步 · 只读摘要",
@@ -630,7 +630,7 @@ async function readControlledShotOverridesSummary(
   return {
     ok: true,
     data: {
-      targetKey: "rel:.avw/shot-overrides.json",
+      targetKey: "rel:.cranefilm/shot-overrides.json",
       typeLabel: "覆盖记录",
       title: "单镜提示词与参数覆盖记录",
       subtitle: "第 4/5 步 · 只读摘要",
@@ -1924,7 +1924,7 @@ export async function peekReviewTarget(
   // rel:<relPath> 或直接相对路径
   const rawRelPath = target.startsWith("rel:") ? target.slice("rel:".length).trim() : target;
   const diskRelPath = stripHashAnchor(rawRelPath);
-  if (normalizeSlashes(diskRelPath).toLowerCase() === ".avw/shot-overrides.json") {
+  if (normalizeSlashes(diskRelPath).toLowerCase() === ".cranefilm/shot-overrides.json") {
     return readControlledShotOverridesSummary(projectRoot, snapshot, touchedHints);
   }
   const readGuard = await validateSafeProjectReadPath(projectRoot, diskRelPath);

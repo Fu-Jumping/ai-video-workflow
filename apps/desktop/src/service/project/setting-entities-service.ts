@@ -3,11 +3,11 @@ import { lstat, readFile, realpath, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 
-import { SETTING_OVERVIEW_REL_PATH } from "ai-video-workflow/lib/constants";
-import { assembleContentTree, loadMaterialIndex, type MaterialIndex } from "ai-video-workflow/lib/content-assemble";
-import type { HumanReviewState } from "ai-video-workflow/lib/media-human-state";
-import { mediaIdentityCanonicalKey, mediaOutputDirectory } from "ai-video-workflow/lib/media-records";
-import { extractBoundReferenceAssets } from "ai-video-workflow/lib/reference-assets";
+import { SETTING_OVERVIEW_REL_PATH } from "cranefilm/lib/constants";
+import { assembleContentTree, loadMaterialIndex, type MaterialIndex } from "cranefilm/lib/content-assemble";
+import type { HumanReviewState } from "cranefilm/lib/media-human-state";
+import { mediaIdentityCanonicalKey, mediaOutputDirectory } from "cranefilm/lib/media-records";
+import { extractBoundReferenceAssets } from "cranefilm/lib/reference-assets";
 import {
   findPrimarySettingField,
   isValidSettingFieldLabel,
@@ -15,7 +15,7 @@ import {
   parseSettingFieldLine,
   resolveSettingEntityDir,
   verifySettingIds,
-} from "ai-video-workflow/lib/setting-models";
+} from "cranefilm/lib/setting-models";
 import { resolveAvwSafePath, SNAPSHOTS_DIR_NAME } from "../persist/avw-paths.js";
 import { readMediaReviewStore, type MediaReviewRead } from "../persist/media-review-store.js";
 import { atomicWriteFile } from "./atomic-write.js";
@@ -467,7 +467,7 @@ async function writeSettingsSnapshotUnlocked(input: {
   contentBefore: string | null;
 }): Promise<string> {
   const snapshotId = `set-${Date.now()}-${randomUUID().slice(0, 8)}`;
-  const relSnapshot = path.posix.join(".avw", SNAPSHOTS_DIR_NAME, SETTINGS_SNAPSHOT_SUBDIR, `${snapshotId}.json`);
+  const relSnapshot = path.posix.join(".cranefilm", SNAPSHOTS_DIR_NAME, SETTINGS_SNAPSHOT_SUBDIR, `${snapshotId}.json`);
   const fileAbs = resolveAvwSafePath(input.projectRoot, SNAPSHOTS_DIR_NAME, SETTINGS_SNAPSHOT_SUBDIR, `${snapshotId}.json`);
   const payload = {
     schemaVersion: 1,

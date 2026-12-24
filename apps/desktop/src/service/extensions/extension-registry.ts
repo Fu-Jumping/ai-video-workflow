@@ -11,9 +11,9 @@ import {
   DEFAULT_VIDEO_MODEL_KEY,
   LIBTV_IMAGE_MODELS,
   LIBTV_VIDEO_MODELS,
-} from "ai-video-workflow/lib/libtv/model-catalog";
-import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "ai-video-workflow/lib/libtv/model-pricing";
-import { videoPurpose } from "ai-video-workflow/lib/media-records";
+} from "cranefilm/lib/libtv/model-catalog";
+import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "cranefilm/lib/libtv/model-pricing";
+import { videoPurpose } from "cranefilm/lib/media-records";
 import type { BatchItem } from "../tasks/batch-authorization.js";
 import { validateLibTvEndpointUrl } from "../settings/libtv-connection.js";
 import type {

@@ -12,7 +12,7 @@ import { createServer, type RequestListener, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { parseMediaRecord } from "ai-video-workflow/lib/media-records";
+import { parseMediaRecord } from "cranefilm/lib/media-records";
 
 import type { DreaminaCliExecutionResult, DreaminaCliRunner } from "../src/service/extensions/dreamina-cli-runner.js";
 import {
@@ -989,8 +989,8 @@ describe("F-P0-07 · 扩展任务持久化 facts.batches 跨重启恢复与真�
     expect(midTask.platformReceipt?.platform).toBe("dreamina");
     expect(midTask.checkpoint?.mediaVersion).toBeGreaterThanOrEqual(1);
 
-    // 确认 facts.batches 已持久化至 .avw/generation-batches.jsonl
-    const batchesPath = path.join(projectRoot, ".avw", "generation-batches.jsonl");
+    // 确认 facts.batches 已持久化至 .cranefilm/generation-batches.jsonl
+    const batchesPath = path.join(projectRoot, ".cranefilm", "generation-batches.jsonl");
     expect(existsSync(batchesPath)).toBe(true);
     const batchesRaw = await readFile(batchesPath, "utf8");
     expect(batchesRaw).toContain(midTask.generation!.batchId);

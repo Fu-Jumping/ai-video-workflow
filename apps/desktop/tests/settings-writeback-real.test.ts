@@ -9,9 +9,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createProjectSession } from "../src/service/project/session.js";
-import { createProject } from "ai-video-workflow/lib/init";
-import { parseSettingDocument } from "ai-video-workflow/lib/setting-models";
-import { verifyProject } from "ai-video-workflow/lib/verify";
+import { createProject } from "cranefilm/lib/init";
+import { parseSettingDocument } from "cranefilm/lib/setting-models";
+import { verifyProject } from "cranefilm/lib/verify";
 
 const CHARACTER = "chr-aaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER = "chr-bbbbbbbbbbbbbbbbbbbbbbbb";

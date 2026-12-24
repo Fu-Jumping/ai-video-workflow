@@ -189,7 +189,7 @@ async function seedVideoPrompt(projectRoot: string, negativeLines: string[]): Pr
 
 describe("step-scoped verification", () => {
   test("full verify reports expected Step 3 interim errors when Step 4 files do not exist yet", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-step-full-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-step-full-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root);
     await seedStoryboard(projectRoot);
@@ -205,7 +205,7 @@ describe("step-scoped verification", () => {
   });
 
   test("verify --step 3 passes once storyboards are complete", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-step-3-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-step-3-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root);
     await seedStoryboard(projectRoot);
@@ -217,7 +217,7 @@ describe("step-scoped verification", () => {
 
 describe("Step 4 content gates", () => {
   test("rejects a duplicated 避免 prefix", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-avoid-dup-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-avoid-dup-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root);
     await seedStoryboard(projectRoot);
@@ -230,7 +230,7 @@ describe("Step 4 content gates", () => {
   });
 
   test("rejects director meta-language inside 快速导读", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-quick-guide-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-quick-guide-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root);
     await seedStoryboard(projectRoot);
@@ -249,7 +249,7 @@ describe("Step 4 content gates", () => {
 
 describe("Step 5 content gates", () => {
   test("rejects negative constraints that only repeat template defaults", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-generic-negative-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-generic-negative-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root);
     await seedStoryboard(projectRoot);
@@ -267,7 +267,7 @@ describe("Step 5 content gates", () => {
   });
 
   test("rejects generic-only negatives even with punctuation variants", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-generic-negative-variant-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-generic-negative-variant-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root);
     await seedStoryboard(projectRoot);
@@ -285,7 +285,7 @@ describe("Step 5 content gates", () => {
   });
 
   test("accepts shot-specific negative constraints", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-custom-negative-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-custom-negative-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root);
     await seedStoryboard(projectRoot);
@@ -323,7 +323,7 @@ describe("Step 1 decision gates", () => {
   }
 
   test("fresh project emits no Step 1 warnings", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-step1-clean-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-step1-clean-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root);
 
@@ -333,7 +333,7 @@ describe("Step 1 decision gates", () => {
   });
 
   test("warns when the story kernel still carries [assumption] markers", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-step1-assumption-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-step1-assumption-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root);
     await fs.appendFile(
@@ -350,7 +350,7 @@ describe("Step 1 decision gates", () => {
   });
 
   test("warns when the story kernel is filled but the decision log is missing", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-step1-no-log-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-step1-no-log-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root);
     await fillStoryKernel(projectRoot);
@@ -364,7 +364,7 @@ describe("Step 1 decision gates", () => {
   });
 
   test("warns while the decision log still has pending rows", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-step1-pending-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-step1-pending-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root);
     await fillStoryKernel(projectRoot);
@@ -377,7 +377,7 @@ describe("Step 1 decision gates", () => {
   });
 
   test("warns when the interview record stays a template placeholder", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-step1-interview-empty-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-step1-interview-empty-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root);
     await fillStoryKernel(projectRoot);
@@ -393,7 +393,7 @@ describe("Step 1 decision gates", () => {
   });
 
   test("emits no warnings once the decision log is fully confirmed", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-step1-confirmed-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-step1-confirmed-"));
     tempRoots.push(root);
     const projectRoot = await createSyncedProject(root);
     await fillStoryKernel(projectRoot);

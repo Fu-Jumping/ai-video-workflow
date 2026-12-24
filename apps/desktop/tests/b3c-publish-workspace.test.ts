@@ -1,4 +1,4 @@
-// B3-C 测试 2：Step 7 独立发布物料（07_发布物料/ 5 份文件、零读取 .avw/sequence.json、B站/YouTube/软标尺、封面安全裁切与防泄漏扫描）。
+// B3-C 测试 2：Step 7 独立发布物料（07_发布物料/ 5 份文件、零读取 .cranefilm/sequence.json、B站/YouTube/软标尺、封面安全裁切与防泄漏扫描）。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
@@ -11,7 +11,7 @@ import { cleanPublishBundleLeaks, scanPublishBundleLeaks } from "../src/service/
 import { CoverCropError, decodePngPixels, exportCroppedCover, generateDedicatedMasterCover, listCoverCandidateImages, parseImageDimensions, renderCleanCoverPng } from "../src/service/publish/cover-crop.js";
 import { draftPublishBundleFromStep1To3, PUBLISH_DIR_NAME, PUBLISH_MARKDOWN_FILES, readPublishWorkspace, writePublishWorkspace } from "../src/service/publish/store.js";
 import { createSettingsRuntime } from "../src/service/settings/store.js";
-import { STEP_DIR_BY_NUMBER } from "ai-video-workflow/lib/constants";
+import { STEP_DIR_BY_NUMBER } from "cranefilm/lib/constants";
 import { createEmptyPublishBundle, evaluatePlatformMetrics } from "../src/service/publish/types.js";
 import { createMockGenerationPlatform } from "../src/service/tasks/mock-platform.js";
 import type { GenerationPlatform } from "../src/service/tasks/platform-types.js";
@@ -32,15 +32,15 @@ async function makeFixture(name: string): Promise<string> {
 }
 
 describe("Step 7 发布物料后端边界与规范", () => {
-  it("彻底独立消费 Step 1–3，严禁读取或依赖 .avw/sequence.json，写盘 5 份文件且不含搜索关键词", async () => {
+  it("彻底独立消费 Step 1–3，严禁读取或依赖 .cranefilm/sequence.json，写盘 5 份文件且不含搜索关键词", async () => {
     const storeCode = readFileSync(path.resolve(import.meta.dirname, "../src/service/publish/store.ts"), "utf8");
     expect(storeCode).not.toContain("sequence.json");
     expect(storeCode).not.toContain("sequence-store");
 
     const root = await makeFixture("step123");
-    // 故意写入损坏的 .avw/sequence.json，验证 Step 7 完全不受影响
-    mkdirSync(path.join(root, ".avw"), { recursive: true });
-    writeFileSync(path.join(root, ".avw", "sequence.json"), "{ 故意损坏", "utf8");
+    // 故意写入损坏的 .cranefilm/sequence.json，验证 Step 7 完全不受影响
+    mkdirSync(path.join(root, ".cranefilm"), { recursive: true });
+    writeFileSync(path.join(root, ".cranefilm", "sequence.json"), "{ 故意损坏", "utf8");
 
     mkdirSync(path.join(root, "01_概念策划"), { recursive: true });
     writeFileSync(path.join(root, "01_概念策划", "01_故事大纲.md"), "# 山海夜行\n类型：悬疑短片\n一位快递员在深夜暴雨中误入一座时间静止的站点。", "utf8");

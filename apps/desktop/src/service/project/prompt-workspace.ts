@@ -1,7 +1,7 @@
 // Step 4 关键帧提示词与 Step 5 视频提示词专属工作台服务端核心：
-// - D64 起取消独立单帧/单镜提示词 .md 文件，三态指纹（syncMode / manualPrompt / storedBaseSha256 / promptSha256 / manualUpdatedAt）与单镜覆盖项统一收口至 <projectRoot>/.avw/shot-overrides.json；
-// - 写前必存 <projectRoot>/.avw/snapshots/prompts/ 轻快照（schemaVersion: 2）并受 withProjectWriteLock + atomicWriteFile 保护；
-// - 每次写入 .avw/shot-overrides.json 后调用 assembleContentTree 刷新 04/05 发片提示词总单并同步基线；
+// - D64 起取消独立单帧/单镜提示词 .md 文件，三态指纹（syncMode / manualPrompt / storedBaseSha256 / promptSha256 / manualUpdatedAt）与单镜覆盖项统一收口至 <projectRoot>/.cranefilm/shot-overrides.json；
+// - 写前必存 <projectRoot>/.cranefilm/snapshots/prompts/ 轻快照（schemaVersion: 2）并受 withProjectWriteLock + atomicWriteFile 保护；
+// - 每次写入 .cranefilm/shot-overrides.json 后调用 assembleContentTree 刷新 04/05 发片提示词总单并同步基线；
 // - Step 4 三段 \n\n 拼装（中文 避免： vs Midjourney --no <ascii> --ar --stylize）与 1..4 关键帧平等增删；
 // - Step 5 四区块 \n\n + 动作行 \n、时长附带默认关、「全片默认风格限制」、声音三开关冲突预警、frames2video 锁定与 Step 4 未审门禁。
 import { createHash, randomUUID } from "node:crypto";
@@ -17,8 +17,8 @@ import {
   effectiveKeyframeMode,
   effectiveMaxShotSeconds,
   effectiveWorkflowProfile,
-} from "ai-video-workflow/lib/constants";
-import { extractBoundReferenceAssets, extractEntityRefs, stripEntityRefSyntax } from "ai-video-workflow/lib/reference-assets";
+} from "cranefilm/lib/constants";
+import { extractBoundReferenceAssets, extractEntityRefs, stripEntityRefSyntax } from "cranefilm/lib/reference-assets";
 import {
   assembleShotVideoPrompt,
   buildContentTree,
@@ -29,7 +29,7 @@ import {
   shotSortKey,
   type ContentTree,
   type ContentTreeShot,
-} from "ai-video-workflow/lib/content-tree";
+} from "cranefilm/lib/content-tree";
 import {
   assembleContentTree,
   buildCanvasExecutionCard,
@@ -38,7 +38,7 @@ import {
   shotKeyframeIds,
   shotReferenceAssets,
   type MaterialIndex,
-} from "ai-video-workflow/lib/content-assemble";
+} from "cranefilm/lib/content-assemble";
 import {
   buildNormalizedParams,
   DEFAULT_IMAGE_MODEL_KEY,
@@ -60,13 +60,13 @@ import {
   type ImageCatalogModel,
   type NormalizedProjectModelDefaults,
   type VideoCatalogModel,
-} from "ai-video-workflow/lib/libtv/model-catalog";
+} from "cranefilm/lib/libtv/model-catalog";
 import {
   MODEL_PRICING_UPDATED_AT,
   getModelPricing,
   type ModelPricingEntry,
-} from "ai-video-workflow/lib/libtv/model-pricing";
-import { PROJECT_CONFIG_DEFAULTS, readProjectConfig, type ExtendedProjectConfig, type ProjectStyleMode } from "ai-video-workflow/lib/project-config";
+} from "cranefilm/lib/libtv/model-pricing";
+import { PROJECT_CONFIG_DEFAULTS, readProjectConfig, type ExtendedProjectConfig, type ProjectStyleMode } from "cranefilm/lib/project-config";
 import {
   canonicalMediaObjectId,
   deriveProcessMediaDirectory,
@@ -77,8 +77,8 @@ import {
   videoPurpose,
   type MediaCandidateRecord,
   type MediaRecord,
-} from "ai-video-workflow/lib/media-records";
-import type { KeyframeMode, ProjectConfig, WorkflowProfile } from "ai-video-workflow/lib/types";
+} from "cranefilm/lib/media-records";
+import type { KeyframeMode, ProjectConfig, WorkflowProfile } from "cranefilm/lib/types";
 
 import { resolveAvwSafePath, SNAPSHOTS_DIR_NAME } from "../persist/avw-paths.js";
 import { readMediaReviewStore, type MediaReviewRead } from "../persist/media-review-store.js";
@@ -2395,7 +2395,7 @@ export async function saveStep4Prompt(
       entryBefore,
     });
 
-    // 保存覆盖项与三态指纹到 .avw/shot-overrides.json，绝不写回独立单帧 .md 或 Step 3 源文件；
+    // 保存覆盖项与三态指纹到 .cranefilm/shot-overrides.json，绝不写回独立单帧 .md 或 Step 3 源文件；
     // 持久化手工修改过的 leadText / visualBody / manualPrompt，彻底杜绝保存后刷新表单回弹旧值（D1-01）。
     const defaultLeadText = buildStep4Lead(previewed.referenceOrder, previewed.platform).trim();
     const defaultVisualBody = stripCopyableAvoidTail(stripEntityRefSyntax(seed.copyablePrompt || seed.prompt));

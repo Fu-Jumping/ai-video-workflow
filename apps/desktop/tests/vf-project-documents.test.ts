@@ -73,7 +73,7 @@ describe("步骤正式文档只读端点", () => {
     const result = (await h.get("production")).body;
     expect(result.data.documents.some((doc: any) => doc.content.includes("外部机密"))).toBe(false);
     expect(result.data.warnings.join(" ")).toMatch(/拒绝|项目外|逃逸/u);
-    await expect(readFile(path.join(h.projectRoot, ".avw", "tasks.jsonl"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(readFile(path.join(h.projectRoot, ".cranefilm", "tasks.jsonl"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 

@@ -1,6 +1,6 @@
 # Obsidian Vault Projection
 
-The Obsidian vault projection is a reading, creation, and review surface for `ai-video-workflow`. It is not a new workflow source.
+The Obsidian vault projection is a reading, creation, and review surface for `cranefilm`. It is not a new workflow source.
 
 ## Role
 
@@ -28,8 +28,8 @@ project/
 Run:
 
 ```powershell
-ai-video-workflow export-obsidian --project <path> --in-project-view
-ai-video-workflow verify-obsidian --project <path> --in-project-view
+cranefilm export-obsidian --project <path> --in-project-view
+cranefilm verify-obsidian --project <path> --in-project-view
 ```
 
 External vault mode remains supported with `--out <vault-path>` and `--vault <vault-path>`.
@@ -82,7 +82,7 @@ Projected pages under `01_阶段审核/` rewrite source-relative links that can 
 
 Starting in v0.7, `--in-project-view` is the recommended command path. The exporter writes schema version 2 manifests without local absolute project paths, records source content hashes for generated workflow notes, and `verify-obsidian` reports `obsidian-view-stale` when Step sources changed after export. `--force` refuses to delete an output vault that contains `.git`.
 
-By default, export does not write `.obsidian/`. Use `--include-obsidian-ui` only when you want optional suggested Bookmarks, Workspace, core plugin, and appearance JSON files. Existing user `.obsidian` files are not overwritten; the exporter reports `skipped-user-config-existing` and writes suggested copies under `.obsidian/ai-video-workflow-suggested/`.
+By default, export does not write `.obsidian/`. Use `--include-obsidian-ui` only when you want optional suggested Bookmarks, Workspace, core plugin, and appearance JSON files. Existing user `.obsidian` files are not overwritten; the exporter reports `skipped-user-config-existing` and writes suggested copies under `.obsidian/cranefilm-suggested/`.
 
 ## User Notes
 
@@ -132,7 +132,7 @@ By default, export does not write `.obsidian/`. Use `--include-obsidian-ui` only
 - Single-shot review pages and per-shot review canvases exist and use relative vault paths.
 - Canvas edges connect to real nodes, and optional `.obsidian` UI paths exist.
 - The agent handoff page exists, and shot pages keep a short entry link to it.
-- Optional `.obsidian/ai-video-workflow-suggested/*.json` files parse when present and include the required opening routes.
+- Optional `.obsidian/cranefilm-suggested/*.json` files parse when present and include the required opening routes.
 - Every projected file remains traceable to a source project path.
 - `投影清单.json` exists, parses, records hashes that match generated files, contains no local absolute paths, and can diagnose stale views through source hashes.
 - Step 3 to Step 4 frame alignment and Step 4 fixed contracts remain intact.

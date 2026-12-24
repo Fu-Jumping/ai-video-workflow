@@ -1,28 +1,28 @@
 // 全局「项目配置」服务端读写服务：
-// - 读取 project.config.yaml 规范化视图 + 扫描 .avw/shot-overrides.json 单镜改写统计 + 单价表更新日期；
+// - 读取 project.config.yaml 规范化视图 + 扫描 .cranefilm/shot-overrides.json 单镜改写统计 + 单价表更新日期；
 // - 写操作全程受 withProjectWriteLock + atomicWriteFile 保护，并复用 65 模型目录与 CLI Schema 校验；
 // - 支持保存时按需清理单镜覆盖项，以及按维度（image-avoid / video-style / models / all）一键重置单镜改写。
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { buildContentTree } from "ai-video-workflow/lib/content-tree";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { buildContentTree } from "cranefilm/lib/content-tree";
 import {
   DEFAULT_IMAGE_MODEL_KEY,
   DEFAULT_VIDEO_MODEL_KEY,
   findModelByKey,
   resolveLegacyVideoModelKey,
   validateModelSettings,
-} from "ai-video-workflow/lib/libtv/model-catalog";
-import { MODEL_PRICING_UPDATED_AT } from "ai-video-workflow/lib/libtv/model-pricing";
+} from "cranefilm/lib/libtv/model-catalog";
+import { MODEL_PRICING_UPDATED_AT } from "cranefilm/lib/libtv/model-pricing";
 import {
   DEFAULT_MAX_SHOT_SECONDS,
   SUPPORTED_IDES,
   effectiveKeyframeMode,
   effectiveMaxShotSeconds,
   effectiveWorkflowProfile,
-} from "ai-video-workflow/lib/constants";
-import type { Ide, KeyframeMode, WorkflowProfile } from "ai-video-workflow/lib/types";
+} from "cranefilm/lib/constants";
+import type { Ide, KeyframeMode, WorkflowProfile } from "cranefilm/lib/types";
 import {
   PROJECT_CONFIG_DEFAULTS,
   effectiveRoughCutEnabled,
@@ -30,8 +30,8 @@ import {
   validateProjectConfigData,
   type ExtendedProjectConfig,
   type ProjectStyleMode,
-} from "ai-video-workflow/lib/project-config";
-import { parseYaml, stringifyYaml } from "ai-video-workflow/lib/yaml";
+} from "cranefilm/lib/project-config";
+import { parseYaml, stringifyYaml } from "cranefilm/lib/yaml";
 
 import { resolveAvwSafePath } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "./atomic-write.js";
@@ -163,7 +163,7 @@ async function readShotOverridesRaw(projectRoot: string): Promise<{ path: string
     }
     throw new ProjectConfigServiceError(
       "shot-overrides-read-failed",
-      `读取单镜改写文件 .avw/${SHOT_OVERRIDES_FILE_NAME} 失败：${error instanceof Error ? error.message : String(error)}`,
+      `读取单镜改写文件 .cranefilm/${SHOT_OVERRIDES_FILE_NAME} 失败：${error instanceof Error ? error.message : String(error)}`,
     );
   }
 
@@ -173,7 +173,7 @@ async function readShotOverridesRaw(projectRoot: string): Promise<{ path: string
   } catch (error: unknown) {
     throw new ProjectConfigServiceError(
       "shot-overrides-corrupt",
-      `单镜改写文件 .avw/${SHOT_OVERRIDES_FILE_NAME} JSON 已损坏，拒绝静默忽略或覆盖：${error instanceof Error ? error.message : String(error)}`,
+      `单镜改写文件 .cranefilm/${SHOT_OVERRIDES_FILE_NAME} JSON 已损坏，拒绝静默忽略或覆盖：${error instanceof Error ? error.message : String(error)}`,
     );
   }
 
@@ -199,7 +199,7 @@ async function readShotOverridesRaw(projectRoot: string): Promise<{ path: string
 
   throw new ProjectConfigServiceError(
     "shot-overrides-corrupt",
-    `单镜改写文件 .avw/${SHOT_OVERRIDES_FILE_NAME} 结构异常（缺少有效的 shots 对象），拒绝静默忽略或覆盖。`,
+    `单镜改写文件 .cranefilm/${SHOT_OVERRIDES_FILE_NAME} 结构异常（缺少有效的 shots 对象），拒绝静默忽略或覆盖。`,
   );
 }
 

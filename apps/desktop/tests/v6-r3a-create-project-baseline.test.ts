@@ -8,8 +8,8 @@ import {
   diffAgainstReviewBaseline,
   listExternalReviewBatches,
   pushReviewBatch,
-} from "ai-video-workflow/lib/review-queue";
-import { verifyProject } from "ai-video-workflow/lib/verify";
+} from "cranefilm/lib/review-queue";
+import { verifyProject } from "cranefilm/lib/verify";
 
 import { createProjectAt } from "../src/service/project/create-project.js";
 import { openProject } from "../src/service/project/open-project.js";
@@ -31,7 +31,7 @@ describe("V6-R3A F-P1-03 桌面端新建项目自动初始化审阅基线闭环"
 
     const created = await createProjectAt(target);
     expect(created.projectRoot).toBe(path.resolve(target));
-    expect(existsSync(path.join(target, ".avw", "review-baseline", "manifest.json"))).toBe(true);
+    expect(existsSync(path.join(target, ".cranefilm", "review-baseline", "manifest.json"))).toBe(true);
     expect(await diffAgainstReviewBaseline(target)).toEqual([]);
 
     // 外部 AI 首次直接修改正式步骤文件
@@ -77,9 +77,9 @@ describe("V6-R3A F-P1-03 桌面端新建项目自动初始化审阅基线闭环"
       initialScript,
     });
 
-    expect(existsSync(path.join(target, ".avw", "review-baseline", "manifest.json"))).toBe(true);
+    expect(existsSync(path.join(target, ".cranefilm", "review-baseline", "manifest.json"))).toBe(true);
     const scriptSnapshot = readFileSync(
-      path.join(target, ".avw", "review-baseline", "files", "01_概念策划", "剧本.md"),
+      path.join(target, ".cranefilm", "review-baseline", "files", "01_概念策划", "剧本.md"),
       "utf8",
     );
     expect(scriptSnapshot).toContain("清晨码头");

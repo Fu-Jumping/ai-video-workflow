@@ -161,7 +161,7 @@ async function seedReviewProject(options: {
     }
   }
 
-  await fs.remove(path.join(projectRoot, ".avw", "review-baseline"));
+  await fs.remove(path.join(projectRoot, ".cranefilm", "review-baseline"));
   await initOrReadReviewBaseline(projectRoot);
   return projectRoot;
 }

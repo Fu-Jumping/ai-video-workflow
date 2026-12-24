@@ -9,13 +9,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 import {
   initOrReadReviewBaseline,
   pushReviewBatch,
   readBaselineSnapshotText,
-} from "ai-video-workflow/lib/review-queue";
+} from "cranefilm/lib/review-queue";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createProjectSession, type ProjectSession } from "../src/service/project/session.js";
@@ -119,13 +119,13 @@ describe("模块 2B：桌面服务端 POST /api/review/external/partial 与队�
   it("无基线项目 GET /api/review/external/queue 保持严格零写入，且禁止 PATCH/DELETE", async () => {
     const h = await startSession("zero-write", {
       seed: async (projectRoot) => {
-        rmSync(path.join(projectRoot, ".avw", "review-baseline"), { recursive: true, force: true });
+        rmSync(path.join(projectRoot, ".cranefilm", "review-baseline"), { recursive: true, force: true });
       },
     });
     const queueRes = await getJson(h, "/api/review/external/queue");
     expect(queueRes.status).toBe(200);
     expect(queueRes.body.ok).toBe(true);
-    expect(existsSync(path.join(h.projectRoot, ".avw", "review-baseline", "manifest.json"))).toBe(false);
+    expect(existsSync(path.join(h.projectRoot, ".cranefilm", "review-baseline", "manifest.json"))).toBe(false);
 
     const patchRes = await fetch(`${h.base}/api/review/external/partial`, {
       method: "PATCH",

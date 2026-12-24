@@ -304,7 +304,7 @@ describe("模块 2A：结构化返修工单、受管批注投影与 CLI / MCP �
     expect(afterMixed.ok && afterMixed.data.annotations.find((r) => r.id === "ANN-001")?.status).toBe("resolved");
   });
 
-  test("损坏的 .avw/review-annotations.json 报 review-annotations-corrupt 且绝不覆盖损坏文件", async () => {
+  test("损坏的 .cranefilm/review-annotations.json 报 review-annotations-corrupt 且绝不覆盖损坏文件", async () => {
     const projectRoot = await makeProject("corrupt-json");
     const jsonAbs = path.join(projectRoot, AVW_REVIEW_ANNOTATIONS_REL_PATH);
     const brokenPayload = "{broken-annotations-json";
@@ -429,7 +429,7 @@ describe("模块 2A：结构化返修工单、受管批注投影与 CLI / MCP �
     expect(afterAll.annotations.every((a) => a.status === "resolved")).toBe(true);
   }, 20000);
 
-  test("MCP `list_open_annotations`、`ai-video-workflow://review/annotations` 资源短路与脱敏、`review_push(resolves)` 及 6-prompt 红线", async () => {
+  test("MCP `list_open_annotations`、`cranefilm://review/annotations` 资源短路与脱敏、`review_push(resolves)` 及 6-prompt 红线", async () => {
     const projectRoot = await makeProject("mcp-annotations");
     const leakedWinPath = ["C:", "Users", "director", "secret-ref.png"].join("\\");
 
@@ -482,8 +482,8 @@ describe("模块 2A：结构化返修工单、受管批注投影与 CLI / MCP �
       expect(listParsed.openCount).toBe(2);
       expect(listParsed.annotations.map((a) => a.id)).toEqual(["ANN-001", "ANN-002"]);
 
-      // 2. 静态资源 ai-video-workflow://review/annotations：入口前置短路，零 buildContentTree，且脱敏
-      const resRead = await client.readResource({ uri: "ai-video-workflow://review/annotations" });
+      // 2. 静态资源 cranefilm://review/annotations：入口前置短路，零 buildContentTree，且脱敏
+      const resRead = await client.readResource({ uri: "cranefilm://review/annotations" });
       expect(treeSpy).toHaveBeenCalledTimes(0);
       expect(modeSpy).toHaveBeenCalledTimes(0);
       const resRawText = (resRead.contents[0] as { text: string }).text;
@@ -530,7 +530,7 @@ describe("模块 2A：结构化返修工单、受管批注投影与 CLI / MCP �
       expect(d4ToolParsed.openCount).toBe(1);
       expect(d4ToolParsed.resolvedCount).toBe(1);
 
-      const d4Res = await client.readResource({ uri: "ai-video-workflow://review/annotations" });
+      const d4Res = await client.readResource({ uri: "cranefilm://review/annotations" });
       const d4ResParsed = JSON.parse((d4Res.contents[0] as { text: string }).text) as {
         openCount: number;
         resolvedCount: number;
@@ -620,7 +620,7 @@ describe("模块 2A：结构化返修工单、受管批注投影与 CLI / MCP �
     expect(finalMd.split("### ANN-002").length - 1).toBe(1);
     expect(finalMd.split("### ANN-003").length - 1).toBe(1);
 
-    // 2) 首次升级迁移：尚无 .avw/review-annotations.json 时，含非标准头部与字面边界标记的旧 待返修批注.md 100% 无损保留
+    // 2) 首次升级迁移：尚无 .cranefilm/review-annotations.json 时，含非标准头部与字面边界标记的旧 待返修批注.md 100% 无损保留
     const legacyRoot = await makeProject("p0-2-legacy-prefix");
     const legacyMdAbs = path.join(legacyRoot, REVISION_ANNOTATION_REL_PATH);
     const weirdLegacyMd = [

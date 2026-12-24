@@ -147,7 +147,7 @@ export interface McpProjectContext {
     obsidian: {
       defaultVaultPath: "_views/obsidian";
       sourceOfTruth: false;
-      refreshCommand: "ai-video-workflow export-obsidian --project <path> --in-project-view";
+      refreshCommand: "cranefilm export-obsidian --project <path> --in-project-view";
     };
   };
   libtv: McpLibtvContext;
@@ -629,12 +629,12 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
     steps: workflowSteps,
     shots,
     verificationCommands: [
-      "ai-video-workflow content assemble --project <path>",
-      `ai-video-workflow verify --project <path> --ide ${config.ide}`,
-      "ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"",
-      "ai-video-workflow export-obsidian --project <path> --in-project-view",
-      "ai-video-workflow verify-obsidian --project <path> --in-project-view",
-      "ai-video-workflow mcp-context --project <path>"
+      "cranefilm content assemble --project <path>",
+      `cranefilm verify --project <path> --ide ${config.ide}`,
+      "cranefilm review push --project <path> --title \"<标题>\" --summary \"<摘要>\"",
+      "cranefilm export-obsidian --project <path> --in-project-view",
+      "cranefilm verify-obsidian --project <path> --in-project-view",
+      "cranefilm mcp-context --project <path>"
     ],
     editBoundaries: {
       research: "真实资料、来源台账、摘录卡片、主题归纳和创作简报修改写入步骤零前期研究文件。",
@@ -643,13 +643,13 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
       motion: `运动、镜头行为和视频提示词修改写入 ${CONTENT_ROOT_DIRECTORY}/ 下的镜头与分镜源文件，再运行 content assemble 刷新只读总单 ${STEP5_PROMPT_SHEET_REL_PATH}。`,
       execution: "执行组织和生产排期修改写入步骤六执行计划文件。",
       review: "完成正式步骤文件修改并跑通 content assemble 与 verify 后，调用 MCP review_push（或 CLI review push，已解决返修工单时附 resolves / --resolves <ANN-xxx>）推送待审批次；收到返修批注时优先调用 MCP list_open_annotations（或读取返修工单资源 review/annotations、CLI review annotations 与 文档/智能体工作区/待返修批注.md）；改稿与推审前后可按需调用只读自查工具 analyze_impact、check_project_freshness、lint_project_prompts、get_review_queue_status、list_media_status、get_dreamina_status 或读取静态只读资源 review/queue、media/status、dreamina/status；凡被正式采纳的外部资料须复制到项目对应目录（图片进 assets/library/references/ 或对称媒体目录，文本/研究资料进 00_前期研究/ 或项目参考目录），严禁在正式 .md 正文中写入本机绝对路径或盘符。",
-      generated: `不要把只读自动生成的 ${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}、_views/obsidian 下的 Obsidian 投影、IDE 运行镜像、Cherry Studio 的 SOUL/USER/memory 宿主表面或 MCP 资源当作源文件编辑。若存在 .avw/shot-overrides.json（桌面端覆写），其 skipKeyframes、deletedKeyframeIds、手工锁定提示词（syncMode 非 auto）及参考序会在 content assemble 时优先反映至 Step 4/5 只读总单。`
+      generated: `不要把只读自动生成的 ${SETTING_OVERVIEW_REL_PATH}、${STEP4_PROMPT_SHEET_REL_PATH}、${STEP5_PROMPT_SHEET_REL_PATH}、_views/obsidian 下的 Obsidian 投影、IDE 运行镜像、Cherry Studio 的 SOUL/USER/memory 宿主表面或 MCP 资源当作源文件编辑。若存在 .cranefilm/shot-overrides.json（桌面端覆写），其 skipKeyframes、deletedKeyframeIds、手工锁定提示词（syncMode 非 auto）及参考序会在 content assemble 时优先反映至 Step 4/5 只读总单。`
     },
     viewLayers: {
       obsidian: {
         defaultVaultPath: "_views/obsidian",
         sourceOfTruth: false,
-        refreshCommand: "ai-video-workflow export-obsidian --project <path> --in-project-view"
+        refreshCommand: "cranefilm export-obsidian --project <path> --in-project-view"
       }
     },
     libtv,
@@ -657,18 +657,18 @@ export async function buildMcpContext(options: BuildMcpContextOptions): Promise<
       readOnlyTools: [...MCP_READONLY_TOOL_NAMES],
       writeTools: [...MCP_WRITE_TOOL_NAMES],
       staticResources: [
-        "ai-video-workflow://project/summary",
-        "ai-video-workflow://project/config",
-        "ai-video-workflow://libtv/status",
-        "ai-video-workflow://review/annotations",
-        "ai-video-workflow://review/queue",
-        "ai-video-workflow://media/status",
-        "ai-video-workflow://dreamina/status",
-        `ai-video-workflow://pack/${options.pack}/overview`,
-        "ai-video-workflow://workflow/steps",
-        "ai-video-workflow://shots/index",
-        "ai-video-workflow://handoff/project",
-        "ai-video-workflow://verification/commands"
+        "cranefilm://project/summary",
+        "cranefilm://project/config",
+        "cranefilm://libtv/status",
+        "cranefilm://review/annotations",
+        "cranefilm://review/queue",
+        "cranefilm://media/status",
+        "cranefilm://dreamina/status",
+        `cranefilm://pack/${options.pack}/overview`,
+        "cranefilm://workflow/steps",
+        "cranefilm://shots/index",
+        "cranefilm://handoff/project",
+        "cranefilm://verification/commands"
       ]
     },
     contentMode: isContentTree ? "content-tree" : "legacy",

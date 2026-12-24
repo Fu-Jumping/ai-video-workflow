@@ -1,10 +1,10 @@
 # Workflow System Map
 
-This page gives creators and contributors a bird's-eye view of the current **AI Video Workflow** architecture — showing how the **Human Director Desktop**, **11 External AI Clients + MCP/CLI**, the **Centralized Review Bridge**, the **Steps 0–7 File-First Pipeline**, and the **Three Local Delivery Pillars** fit together around one portable project folder.
+This page gives creators and contributors a bird's-eye view of the current **CraneFilm** architecture — showing how the **Human Director Desktop**, **11 External AI Clients + MCP/CLI**, the **Centralized Review Bridge**, the **Steps 0–7 File-First Pipeline**, and the **Three Local Delivery Pillars** fit together around one portable project folder.
 
 > Normative rules live in `packs/official-ai-video/workflow/workflow-spec.md`, `packs/official-ai-video/workflow/quality-gates.md`, and the 9 step skills. This map explains how the pieces interact in practice.
 
-![AI Video Workflow System Architecture Panorama](./assets/ai-video-workflow-detailed-process.svg)
+![CraneFilm System Architecture Panorama](./assets/cranefilm-detailed-process.svg)
 
 ## Reading the Architecture Panorama
 
@@ -17,7 +17,7 @@ The Electron + React darkroom studio where the director makes visual and editori
 - Visual editors for Script (`#/planning`), World Settings (`#/settings`), Storyboard Tree (`#/storyboard`), Keyframes (`#/images`), Videos (`#/videos`), Rough-Cut Production (`#/production`), and Publish Materials (`#/publish`).
 - **Darkroom Media Picking (`#/generation`)** and **Reference Library (`#/library`)** with source provenance badges and SHA-256 deduplication.
 - **Centralized Review (`#/review`)** with field-level red/green diff, Current/Baseline toggle, per-field partial keep/revert, and structured `ANN-xxx` revision tickets.
-- **Manual Prompt Lock Protection** via `.avw/shot-overrides.json` and **Built-In Bundled MCP Launcher** (zero-install stdio entry) for one-click client setup.
+- **Manual Prompt Lock Protection** via `.cranefilm/shot-overrides.json` and **Built-In Bundled MCP Launcher** (zero-install stdio entry) for one-click client setup.
 - Protected by cross-process file locking and live dual-screen change detection.
 
 ### 2. Top Right — 11 External AI Clients + MCP & CLI (`apps/cli/`)
@@ -33,9 +33,9 @@ External AI assistants work directly against the same project folder without inv
 Every AI edit flows through a transparent, reversible four-step handoff:
 
 1. External AI inspects project state (via MCP read-only tools or CLI) and edits canonical Markdown source files, then runs `content assemble` and `verify`.
-2. External AI pushes a review batch via MCP `review_push` or CLI `review push`, recording diffs against `.avw/review-baseline/` into `.avw/review-queue/`.
-3. The director inspects field-level diffs in Desktop `#/review`, accepts or partially keeps changes (advancing the baseline), or issues structured `ANN-xxx` tickets into `.avw/review-annotations.json` (mirrored to `文档/智能体工作区/待返修批注.md`).
-4. External AI reads open tickets via `list_open_annotations` / `review annotations`, applies revisions while respecting `.avw/shot-overrides.json` manual locks, and closes tickets with `resolves: ["ANN-xxx"]`.
+2. External AI pushes a review batch via MCP `review_push` or CLI `review push`, recording diffs against `.cranefilm/review-baseline/` into `.cranefilm/review-queue/`.
+3. The director inspects field-level diffs in Desktop `#/review`, accepts or partially keeps changes (advancing the baseline), or issues structured `ANN-xxx` tickets into `.cranefilm/review-annotations.json` (mirrored to `文档/智能体工作区/待返修批注.md`).
+4. External AI reads open tickets via `list_open_annotations` / `review annotations`, applies revisions while respecting `.cranefilm/shot-overrides.json` manual locks, and closes tickets with `resolves: ["ANN-xxx"]`.
 
 ### 4. Middle Layer — File-First Pipeline (Steps 0–7)
 
@@ -46,14 +46,14 @@ Every AI edit flows through a transparent, reversible four-step handoff:
 | **Step 2** | `02_世界设定/` | Per-entity folders (`角色/`, `场景/`, `道具/`, `风格/`); auto read-only `00_设定总表.md` | One folder per entity (`00_<name>.md` + reference images), 6 stable IDs (`chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-`), and `@` consistency anchors. |
 | **Step 3 (Core)** | `03_分镜与镜头/` | **Single Source of Truth** for Storyboard + Keyframe + Video prompt prose | 4-level tree (`Scene / Shot Group / Shot / Storyboard`), bidirectional entity tags `` `[@DisplayName](ref:id)` ``, `#### 关键帧 NN`, auto/manual HTML comment blocks. |
 | **Step 4** | `04_关键帧生成/` | Auto read-only `00_图片发片提示词总单.md` + symmetric 3-level image folders | Copy-ready keyframe prompts assembled from Step 3 (+ Desktop overrides); supports `keyframe_mode: all \| on_demand \| skip`. |
-| **Step 5** | `05_视频生成/` | Auto read-only `00_视频发片提示词总单.md` + symmetric 3-level video folders + `_衔接帧/` | 4-part Seedance / Dreamina video prompts assembled from Step 3, respecting Desktop manual locks in `.avw/shot-overrides.json`. |
+| **Step 5** | `05_视频生成/` | Auto read-only `00_视频发片提示词总单.md` + symmetric 3-level video folders + `_衔接帧/` | 4-part Seedance / Dreamina video prompts assembled from Step 3, respecting Desktop manual locks in `.cranefilm/shot-overrides.json`. |
 | **Step 6** | `06_执行计划/` | `00_执行计划.md`, `01_图片执行计划.md`, `02_视频执行计划.md`, auto `03_剪映后期剪辑清单.md`, `00_粗剪顺序表.md` | Production coordination, media ingest/prune/backup, rough-cut sequencing, and multi-target delivery. |
 | **Step 7** | `07_发布物料/` | Editable 5-file kit (`00_发布总表.md` – `04_封面文案.md`) | Platform-specific titles, descriptions, hashtags, and cover copy derived from Step 1 & Step 3 highlights. |
 
 ### 5. Bottom Layer — Three Delivery & Asset Pillars
 
 1. **Reference Library & Asset Ingest**: `ref ingest` and `media ingest` / `media import-batch` copy external documents, images, and videos into the project with SHA-256 deduplication and full provenance metadata (platform, model, prompt, note), eliminating personal drive-path leaks.
-2. **Multi-Model Generation & Sync**: Model-agnostic workflow supporting GPT Image 2, Midjourney, Seedream, Seedance, Veo, Runway, Kling, and more; offline Dreamina canvas binding sharing (`.avw/dreamina-bindings.json`, zero credits/secrets); optional LibTV canvas execution gated behind explicit confirmation.
+2. **Multi-Model Generation & Sync**: Model-agnostic workflow supporting GPT Image 2, Midjourney, Seedream, Seedance, Veo, Runway, Kling, and more; offline Dreamina canvas binding sharing (`.cranefilm/dreamina-bindings.json`, zero credits/secrets); optional LibTV canvas execution gated behind explicit confirmation.
 3. **Review Views & Final Delivery**: Read-only Obsidian vault projection (`_views/obsidian/`), offline Desktop MP4 rendering with CJK subtitles via bundled pure LGPL FFmpeg 7.1.1, native Jianying draft export, and cross-platform OTIO / FCP7XML + roughcut media packs.
 
 ## Change Propagation & Verification Loop
@@ -65,13 +65,13 @@ Step 0 Research (SRC-xxxx) → Step 1 Concept & Script → Step 2 World Settings
 → Step 3 Storyboard Tree → Step 4/5 Auto Prompt Sheets → Step 6 Execution & Rough Cut → Step 7 Publish Kit
 ```
 
-- Run `ai-video-workflow impact <keyword> --project <path>` (or MCP `analyze_impact`) before editing completed steps.
+- Run `cranefilm impact <keyword> --project <path>` (or MCP `analyze_impact`) before editing completed steps.
 - Run `content assemble` + `verify` + `doctor --freshness` (or MCP `run_project_verify`, `lint_project_prompts`, `check_project_freshness`) after editing.
 - Push external AI changes through `review push` / MCP `review_push` so the director confirms or partially keeps edits in `#/review`.
 
 ## Related Reading
 
-- [AVW Desktop Workbench Guide](../desktop/index.md)
+- [CraneFilm Workbench Guide](../desktop/index.md)
 - [External AI Collaboration (11 Clients)](../ide-integrations/external-ai-collaboration.md)
 - [Workflow Overview](../workflow/overview.md)
 - [Repo Architecture](./repo-architecture.md)

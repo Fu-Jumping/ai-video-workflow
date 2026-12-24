@@ -3,10 +3,10 @@
 // 1. Step 2 单实体目录/主文档/MediaRecord（含子 state/angle）/shot-overrides.json 原子改名、Windows 纯大小写改名、快照回滚
 // 2. Windows 非法实体名拦截（含保留设备名、非法符号、尾点/尾空格、前导点）
 // 3. saveStep2SettingEntity 拦截顶层主实体改名（防止目录与 H1 失步）
-// 4. .avw/shot-overrides.json 三态锁定（auto -> manual-locked -> manual-upstream-changed）、
+// 4. .cranefilm/shot-overrides.json 三态锁定（auto -> manual-locked -> manual-upstream-changed）、
 //    常规保存保留 storedBaseSha256、三项冲突解决（acknowledge-upstream / merge / reset-to-upstream）、
 //    schemaVersion: 2 轻快照核验与撤回、发片总单重建
-// 5. structure-projection.ts 二进制媒体跳过过滤与 .avw/shot-overrides.json 干跑保真
+// 5. structure-projection.ts 二进制媒体跳过过滤与 .cranefilm/shot-overrides.json 干跑保真
 // 6. write-executor.ts isReadOnlySummarySheet 拦截直改三张只读总单
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -49,15 +49,15 @@ import {
   SETTING_OVERVIEW_REL_PATH,
   STEP4_PROMPT_SHEET_REL_PATH,
   STEP5_PROMPT_SHEET_REL_PATH,
-} from "ai-video-workflow/lib/constants";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+} from "cranefilm/lib/constants";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 import {
   describeMediaFile,
   readMediaRecord,
   writeMediaRecord,
   type MediaIdentity,
-} from "ai-video-workflow/lib/media-records";
+} from "cranefilm/lib/media-records";
 
 import { createFileProposalStore } from "../src/service/persist/proposal-store.js";
 import {
@@ -315,7 +315,7 @@ describe("D64 桌面后端目录契约与护栏回归", () => {
       updatedAt: now,
     });
 
-    // 在 Step 3 分镜与 .avw/shot-overrides.json 中同时埋入 Alice 引用和路径
+    // 在 Step 3 分镜与 .cranefilm/shot-overrides.json 中同时埋入 Alice 引用和路径
     const sbPath = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const sbWithRef = (await readFile(sbPath, "utf8")).replace(
       "主角站在灯笼下回眸。",
@@ -369,7 +369,7 @@ describe("D64 桌面后端目录契约与护栏回归", () => {
       },
     };
     await writeShotOverridesUnlocked(projectRoot, originalOverrides);
-    const overridesBeforeText = await readFile(path.join(projectRoot, ".avw", "shot-overrides.json"), "utf8");
+    const overridesBeforeText = await readFile(path.join(projectRoot, ".cranefilm", "shot-overrides.json"), "utf8");
 
     // 1. 常规改名 Alice -> Bob
     const previewBob = await previewSettingRename(projectRoot, { entityId: alice.entityId, newName: "Bob" });
@@ -428,7 +428,7 @@ describe("D64 桌面后端目录契约与护栏回归", () => {
     expect(await readFile(path.join(projectRoot, "02_世界设定", "角色", "Alice", "00_Alice.md"), "utf8")).toContain("# Alice");
     expect((await readMediaRecord(projectRoot, charIdentity))?.identity.mediaDir).toBe("02_世界设定/角色/Alice");
     expect((await readMediaRecord(projectRoot, stateIdentity))?.identity.mediaDir).toBe("02_世界设定/角色/Alice");
-    expect(await readFile(path.join(projectRoot, ".avw", "shot-overrides.json"), "utf8")).toBe(overridesBeforeText);
+    expect(await readFile(path.join(projectRoot, ".cranefilm", "shot-overrides.json"), "utf8")).toBe(overridesBeforeText);
     expect(await readFile(sbPath, "utf8")).toBe(sbWithRef);
 
     // 4. Windows 纯大小写改名 Alice -> alice（并校验快照回滚恢复原大小写 Alice）
@@ -536,7 +536,7 @@ describe("D64 桌面后端目录契约与护栏回归", () => {
     expect(diskAfterSave).toContain("新概述");
   });
 
-  it(".avw/shot-overrides.json 三态锁定、常规保存保留 storedBaseSha256、三项冲突解决、schemaVersion 2 快照与总单重建", async () => {
+  it(".cranefilm/shot-overrides.json 三态锁定、常规保存保留 storedBaseSha256、三项冲突解决、schemaVersion 2 快照与总单重建", async () => {
     const projectRoot = await createD64Project("overrides-3state");
     const sbPath = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
 
@@ -712,7 +712,7 @@ describe("D64 桌面后端目录契约与护栏回归", () => {
     expect(await readFile(path.join(projectRoot, STEP5_PROMPT_SHEET_REL_PATH), "utf8")).toContain("上游V4视频动作");
   });
 
-  it("structure-projection.ts 跳过 02/04/05 二进制媒体并把 .avw/shot-overrides.json 忠实带入预览沙盒", async () => {
+  it("structure-projection.ts 跳过 02/04/05 二进制媒体并把 .cranefilm/shot-overrides.json 忠实带入预览沙盒", async () => {
     const projectRoot = await createD64Project("projection-skip-media");
     const png = buildValidMockPngBuffer(4, 4, [15, 30, 45, 255]);
     const mp4 = makeTinyMp4();
@@ -731,7 +731,7 @@ describe("D64 桌面后端目录契约与护栏回归", () => {
     await writeFile(kfPng, png);
     await writeFile(vidMp4, mp4);
 
-    // 写入覆盖项并先刷齐基准总单，确保干跑投影期间依赖 .avw/shot-overrides.json 保持一致
+    // 写入覆盖项并先刷齐基准总单，确保干跑投影期间依赖 .cranefilm/shot-overrides.json 保持一致
     const manualKf = "沙盒保真手工关键帧提示词";
     await saveStep4Prompt(projectRoot, {
       shotId: "shot-001",
@@ -763,8 +763,8 @@ describe("D64 桌面后端目录契约与护栏回归", () => {
     expect(normalizedPlaceholders.some((item) => item.dest.endsWith("04_关键帧生成/场-001/镜头组-001/镜头-001/kf.png") && item.size === 0)).toBe(true);
     expect(normalizedPlaceholders.some((item) => item.dest.endsWith("05_视频生成/场-001/镜头组-001/镜头-001/clip.mp4") && item.size === 0)).toBe(true);
 
-    // 2. 验证 .avw/shot-overrides.json 已复制进沙盒，且投影后的总单同步了主体状态变化并保留了手工锁定文案
-    expect(normalizedCopies.some((src) => src.endsWith(".avw/shot-overrides.json"))).toBe(true);
+    // 2. 验证 .cranefilm/shot-overrides.json 已复制进沙盒，且投影后的总单同步了主体状态变化并保留了手工锁定文案
+    expect(normalizedCopies.some((src) => src.endsWith(".cranefilm/shot-overrides.json"))).toBe(true);
     expect(plan.some((item) => item.relPath === SETTING_OVERVIEW_REL_PATH)).toBe(false);
     const step4Plan = plan.find((item) => item.relPath === STEP4_PROMPT_SHEET_REL_PATH);
     expect(step4Plan).toBeDefined();
@@ -1037,7 +1037,7 @@ describe("D64 桌面后端目录契约与护栏回归", () => {
 
   it("D64 回归：saveStep4Prompt / saveStep5Prompt 遇损坏 shot-overrides.json 拒绝覆盖写入", async () => {
     const projectRoot = await createD64Project("corrupt-overrides");
-    const overridesAbs = path.join(projectRoot, ".avw", "shot-overrides.json");
+    const overridesAbs = path.join(projectRoot, ".cranefilm", "shot-overrides.json");
     await mkdir(path.dirname(overridesAbs), { recursive: true });
     const corruptRaw = "{not-valid-json";
     await writeFile(overridesAbs, corruptRaw, "utf8");
@@ -1115,7 +1115,7 @@ describe("D64 桌面后端目录契约与护栏回归", () => {
     expect(vid?.manualPrompt).toBe("全新合并视频文案");
   });
 
-  it("D64 回归：review-peek-rebase 受控放行 .avw/shot-overrides.json 摘要、阻断其他 .avw 文件且不跨实体误高亮 24 位 ID", async () => {
+  it("D64 回归：review-peek-rebase 受控放行 .cranefilm/shot-overrides.json 摘要、阻断其他 .cranefilm 文件且不跨实体误高亮 24 位 ID", async () => {
     const projectRoot = await createD64Project("peek-overrides-and-entity");
     const entityA = await createStep2SettingEntity(projectRoot, {
       category: "character",
@@ -1134,7 +1134,7 @@ describe("D64 桌面后端目录契约与护栏回归", () => {
       assembledPrompt: "测试覆盖摘要展示，无配乐，无字幕。",
       manualEdit: true,
     });
-    await writeFile(path.join(projectRoot, ".avw", "settings.json"), '{"secret":"nope"}\n', "utf8");
+    await writeFile(path.join(projectRoot, ".cranefilm", "settings.json"), '{"secret":"nope"}\n', "utf8");
     const store = createFileProposalStore(projectRoot);
     const docABefore = await readFile(path.join(projectRoot, entityA.relPath), "utf8");
     const proposal = await store.save({
@@ -1155,8 +1155,8 @@ describe("D64 桌面后端目录契约与护栏回归", () => {
     const opened = await session.openProject(projectRoot);
     expect(opened.ok).toBe(true);
 
-    // 1. 受控只读放行 .avw/shot-overrides.json
-    const ovPeek = await peekReviewTarget(session, { target: "rel:.avw/shot-overrides.json" });
+    // 1. 受控只读放行 .cranefilm/shot-overrides.json
+    const ovPeek = await peekReviewTarget(session, { target: "rel:.cranefilm/shot-overrides.json" });
     expect(ovPeek.ok).toBe(true);
     if (ovPeek.ok) {
       expect(ovPeek.data.exists).toBe(true);
@@ -1164,8 +1164,8 @@ describe("D64 桌面后端目录契约与护栏回归", () => {
       expect(JSON.stringify(ovPeek.data)).not.toContain(projectRoot);
     }
 
-    // 2. 其他 .avw 文件仍被严格拦截
-    const settingsPeek = await peekReviewTarget(session, { target: "rel:.avw/settings.json" });
+    // 2. 其他 .cranefilm 文件仍被严格拦截
+    const settingsPeek = await peekReviewTarget(session, { target: "rel:.cranefilm/settings.json" });
     expect(settingsPeek.ok).toBe(false);
     if (!settingsPeek.ok) {
       expect(settingsPeek.error.code).toBe("invalid-target");

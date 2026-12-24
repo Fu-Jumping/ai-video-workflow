@@ -1,6 +1,6 @@
 # Ways to Contribute
 
-**AI Video Workflow** welcomes contributions from developers, AI film directors, prompt engineers, workflow designers, and technical writers. You do not need to modify the entire stack to make a high-impact contribution — choose the track that matches your strengths.
+**CraneFilm** welcomes contributions from developers, AI film directors, prompt engineers, workflow designers, and technical writers. You do not need to modify the entire stack to make a high-impact contribution — choose the track that matches your strengths.
 
 ## Four Contribution Tracks
 
@@ -16,7 +16,7 @@ Help harden the deterministic CLI, MCP server, and Electron + React director wor
 
 You do not need to touch TypeScript to contribute a domain-specific film production methodology (such as documentary shorts, product commercials, anime serials, or 3D explainer pipelines):
 
-- Scaffold a pack with `ai-video-workflow new-pack --name <pack-name>`.
+- Scaffold a pack with `cranefilm new-pack --name <pack-name>`.
 - Author aligned rules, dual-layer skills (`skills-longform/` + `skills/<skill>/SKILL.md`), delivery templates (`templates/`), and validation checks (`checks/`).
 - Follow the pack authoring guides: [Create a Pack](../creators/create-a-pack.md), [Write Rules](../creators/write-rules.md), [Write Skills](../creators/write-skills.md), and [Write Templates](../creators/write-templates.md).
 
@@ -38,10 +38,10 @@ Clear examples and 1:1 bilingual docs directly lower the bar for new directors:
 
 Before opening a pull request, read the repository-level governance and open-source collaboration cards on GitHub:
 
-- Contribution workflow & PR checklist: [CONTRIBUTING.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/CONTRIBUTING.md) · [CONTRIBUTING.zh-CN.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/CONTRIBUTING.zh-CN.md)
-- Open-source collaborator skills (for AI coding assistants working inside this repo): [.github/skills/README.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/.github/skills/README.md)
-- Security & privacy boundaries: [SECURITY.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/SECURITY.md)
-- Community standards: [CODE_OF_CONDUCT.md](https://github.com/Fu-Jumping/ai-video-workflow/blob/master/CODE_OF_CONDUCT.md)
+- Contribution workflow & PR checklist: [CONTRIBUTING.md](https://github.com/Fu-Jumping/cranefilm/blob/master/CONTRIBUTING.md) · [CONTRIBUTING.zh-CN.md](https://github.com/Fu-Jumping/cranefilm/blob/master/CONTRIBUTING.zh-CN.md)
+- Open-source collaborator skills (for AI coding assistants working inside this repo): [.github/skills/README.md](https://github.com/Fu-Jumping/cranefilm/blob/master/.github/skills/README.md)
+- Security & privacy boundaries: [SECURITY.md](https://github.com/Fu-Jumping/cranefilm/blob/master/SECURITY.md)
+- Community standards: [CODE_OF_CONDUCT.md](https://github.com/Fu-Jumping/cranefilm/blob/master/CODE_OF_CONDUCT.md)
 
 ## Required Local Verification Gates
 

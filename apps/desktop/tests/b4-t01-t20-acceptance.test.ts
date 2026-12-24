@@ -64,7 +64,7 @@ async function snapshotTreeDigests(rootDir: string): Promise<Map<string, string>
   async function walk(cur: string): Promise<void> {
     const entries = await readdir(cur, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
-      if (entry.name === ".avw") continue;
+      if (entry.name === ".cranefilm") continue;
       const full = path.join(cur, entry.name);
       if (entry.isDirectory()) {
         await walk(full);

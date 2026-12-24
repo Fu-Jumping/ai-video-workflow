@@ -1,5 +1,5 @@
-import { humanReviewStateLabels, type HumanReviewState } from "ai-video-workflow/lib/media-human-state";
-import { mediaIdentityCanonicalKey, type MediaCandidateRecord, type MediaRecord } from "ai-video-workflow/lib/media-records";
+import { humanReviewStateLabels, type HumanReviewState } from "cranefilm/lib/media-human-state";
+import { mediaIdentityCanonicalKey, type MediaCandidateRecord, type MediaRecord } from "cranefilm/lib/media-records";
 import { mediaRecheckMarkerKey, type MediaReviewRead } from "../persist/media-review-store.js";
 
 export type MediaReviewReason = "需要重看" | "文件已变化，需要重看" | "审核记录缺少哈希，需要审核" | "媒体审核文件异常，需要重看" | "结构变化，需要重看";

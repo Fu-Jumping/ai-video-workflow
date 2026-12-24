@@ -1,5 +1,5 @@
 // UI-2B 独立客户端：只读原内容速览、冲突按最新内容重算、生成任务取消及创作者友好显示脱敏辅助。
-import type { DismissReviewFilesResult } from "ai-video-workflow/lib/review-queue";
+import type { DismissReviewFilesResult } from "cranefilm/lib/review-queue";
 import type { ApiRequestMethod } from "../../../electron/ipc-contract.js";
 import type {
   AcceptReviewFilesResult,
@@ -153,7 +153,7 @@ export const reviewPeekClient = {
     return callPeekApi("GET", q ? `/api/review/external/queue?${q}` : "/api/review/external/queue");
   },
 
-  /** 保留外部推送改动（更新 .avw/review-baseline/）：POST /api/review/external/keep。 */
+  /** 保留外部推送改动（更新 .cranefilm/review-baseline/）：POST /api/review/external/keep。 */
   keepExternal: (input: { batchId?: string; relPaths: string[] }): Promise<AcceptReviewFilesResult> =>
     callPeekApi("POST", "/api/review/external/keep", input),
 
@@ -181,7 +181,7 @@ export const reviewPeekClient = {
   dismissExternal: (input: { batchId: string; relPaths?: string[]; reason?: string }): Promise<DismissReviewFilesResult> =>
     callPeekApi("POST", "/api/review/external/dismiss", input),
 
-  /** 落盘导演返修批注到 .avw/review-annotations.json 与 待返修批注.md 并生成剪贴板指令：POST /api/review/external/annotate。 */
+  /** 落盘导演返修批注到 .cranefilm/review-annotations.json 与 待返修批注.md 并生成剪贴板指令：POST /api/review/external/annotate。 */
   annotateExternal: (input: RevisionAnnotationInput): Promise<RevisionAnnotationReceipt> =>
     callPeekApi("POST", "/api/review/external/annotate", input),
 
@@ -244,7 +244,7 @@ export function sanitizeForCreatorView(raw: string): string {
   text = text.replace(/prop-\d{8}-\d{4}\.proposal\.json/giu, "修改建议");
   text = text.replace(/\bprop-(?:[0-9a-f]{24}|\d{8}-\d{4}|\d+)\b/giu, "修改建议");
   text = text.replace(/\brev-[A-Za-z0-9_-]+\b/giu, "修订版本");
-  text = text.replace(/\.avw\/sequence\.json/giu, "顺序表");
+  text = text.replace(/\.cranefilm\/sequence\.json/giu, "顺序表");
   text = text.replace(/\.proposal\.json/giu, "修订建议");
   text = text.replace(/\.md\b/giu, "");
   text = text.replace(
@@ -332,8 +332,8 @@ function parseStep5DispatchAnchor(anchor: string): { shotId: string; shotTitle: 
 
 export function friendlyStepNameFromRelPath(relPath: string): string {
   const { baseNorm: norm } = stripHashAnchor(relPath);
-  if (norm === ".avw/sequence.json" || norm.startsWith("06_")) return "成片";
-  if (norm === ".avw/shot-overrides.json") return "关键帧与视频";
+  if (norm === ".cranefilm/sequence.json" || norm.startsWith("06_")) return "成片";
+  if (norm === ".cranefilm/shot-overrides.json") return "关键帧与视频";
   if (norm.startsWith("00_")) return "策划";
   if (norm.startsWith("01_")) return "策划";
   if (norm.startsWith("02_")) return "设定";
@@ -351,8 +351,8 @@ export function friendlyStepNameFromRelPath(relPath: string): string {
 
 export function friendlyObjectLabelFromRelPath(relPath: string): string {
   const { baseNorm: norm, anchor } = stripHashAnchor(relPath);
-  if (norm === ".avw/sequence.json") return "顺序表";
-  if (norm === ".avw/shot-overrides.json") return "单镜微调配置";
+  if (norm === ".cranefilm/sequence.json") return "顺序表";
+  if (norm === ".cranefilm/shot-overrides.json") return "单镜微调配置";
   if (norm.startsWith("07_")) return "平台发布文案";
   if (norm.startsWith("01_")) {
     if (norm.includes("故事内核")) return "故事内核与立意";
@@ -443,7 +443,7 @@ export function parseShotIdFromRelPath(relPath: string): string | undefined {
 
 export function guessPeekTargetFromRelPath(relPath: string): string {
   const { baseNorm: norm, anchor } = stripHashAnchor(relPath);
-  if (norm === ".avw/shot-overrides.json") return "rel:.avw/shot-overrides.json";
+  if (norm === ".cranefilm/shot-overrides.json") return "rel:.cranefilm/shot-overrides.json";
   if (norm.startsWith("07_")) return "doc:publish";
   if (norm.startsWith("01_")) {
     if (norm.includes("故事内核")) return "doc:core";
@@ -510,7 +510,7 @@ export function navigateForProjectRef(documentId: string): void {
     navigate("videos", shotParam ? { shot: shotParam } : undefined);
     return;
   }
-  if (norm === ".avw/sequence.json" || norm.startsWith("06_")) {
+  if (norm === ".cranefilm/sequence.json" || norm.startsWith("06_")) {
     navigate("production");
     return;
   }
@@ -572,8 +572,8 @@ export function navigateForProjectRef(documentId: string): void {
 
 export function categoryForRelPath(relPath: string): Exclude<ReviewCategoryFilter, "all"> {
   const { baseNorm: norm } = stripHashAnchor(relPath);
-  if (norm === ".avw/sequence.json" || norm.startsWith("06_") || norm.startsWith("07_")) return "publish";
-  if (norm === ".avw/shot-overrides.json" || norm.startsWith("04_") || norm.startsWith("05_")) return "prompt";
+  if (norm === ".cranefilm/sequence.json" || norm.startsWith("06_") || norm.startsWith("07_")) return "publish";
+  if (norm === ".cranefilm/shot-overrides.json" || norm.startsWith("04_") || norm.startsWith("05_")) return "prompt";
   if (norm.startsWith("02_")) return "setting";
   if (norm.startsWith("03_")) return "storyboard";
   if (norm.startsWith("00_") || norm.startsWith("01_")) return "script";

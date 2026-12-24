@@ -729,7 +729,7 @@ export function VideosWorkspace({
       eventMatchesWorkspacePaths(event, {
         categories: ["config", "media"],
         relPathPrefixes: ["05_视频生成/", "04_关键帧生成/", "03_分镜与镜头/", "02_世界设定/"],
-        exactRelPaths: [".avw/shot-overrides.json"],
+        exactRelPaths: [".cranefilm/shot-overrides.json"],
       }),
     onSilentRefresh: () => {
       void loadWorkspace(activeShotIdRef.current || initialShotRef.current, {

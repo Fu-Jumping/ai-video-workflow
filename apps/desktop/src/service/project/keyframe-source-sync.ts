@@ -10,9 +10,9 @@ import {
   assembleContentTree,
   shotReferenceAssets,
   type AssembleResult,
-} from "ai-video-workflow/lib/content-assemble";
-import type { ContentTreeShot, ContentTreeStoryboard } from "ai-video-workflow/lib/content-tree";
-import { extractBoundReferenceAssets, stripEntityRefSyntax } from "ai-video-workflow/lib/reference-assets";
+} from "cranefilm/lib/content-assemble";
+import type { ContentTreeShot, ContentTreeStoryboard } from "cranefilm/lib/content-tree";
+import { extractBoundReferenceAssets, stripEntityRefSyntax } from "cranefilm/lib/reference-assets";
 
 import { atomicWriteFile } from "./atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";

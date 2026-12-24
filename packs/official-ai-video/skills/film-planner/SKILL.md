@@ -46,7 +46,7 @@ description: 用于建立故事、视觉和生产基线，并前置锁定高风�
 - 若启用 Step 0，必须继承创作简报中的关键事实、来源 ID 和改编边界（`workflow.profile: agile` 模式下不强制下游保留 `SRC-xxxx` 溯源标注，但仍需区分支撑事实与创作改编）。
 - 预先定义 Step 3、Step 4、Step 5 的原子化边界。
 - 不越级写角色母本、分镜、prompt 或生产清单。
-- 收尾交付：正式文稿修改完成后按需运行 `content assemble` 与 `verify`，外部智能体通过 `ai-video-workflow review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
+- 收尾交付：正式文稿修改完成后按需运行 `content assemble` 与 `verify`，外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
 
 ## 与总规范的关系 / 规则来源
 

@@ -5,9 +5,9 @@ import { createServer, type Server } from "node:http";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { describeMediaFile, mediaOutputDirectory, writeMediaRecord, type MediaIdentity } from "ai-video-workflow/lib/media-records";
-import { parseYaml, stringifyYaml } from "ai-video-workflow/lib/yaml";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { describeMediaFile, mediaOutputDirectory, writeMediaRecord, type MediaIdentity } from "cranefilm/lib/media-records";
+import { parseYaml, stringifyYaml } from "cranefilm/lib/yaml";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createProjectSession, type ProjectSession } from "../src/service/project/session.js";
@@ -15,7 +15,7 @@ import { createHealthCheckFixture, type HealthCheckFixture } from "./helpers/pro
 
 const STEP4_SHEET_REL = "04_关键帧生成/00_图片发片提示词总单.md";
 const STEP5_SHEET_REL = "05_视频生成/00_视频发片提示词总单.md";
-const SHOT_OVERRIDES_REL = ".avw/shot-overrides.json";
+const SHOT_OVERRIDES_REL = ".cranefilm/shot-overrides.json";
 
 interface ShotOverridesJson {
   version: number;
@@ -142,7 +142,7 @@ afterEach(async () => {
 });
 
 describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
-  it("支持 .avw/shot-overrides.json 三态流转、三大冲突处理动作、快照与过期队列暂停，且不生成单帧 .md", async () => {
+  it("支持 .cranefilm/shot-overrides.json 三态流转、三大冲突处理动作、快照与过期队列暂停，且不生成单帧 .md", async () => {
     await startTestServer();
 
     // 1. 初始读取：D64 起无独立单帧 .md，仅有顶层只读发片提示词总单；初始状态为 auto
@@ -183,7 +183,7 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
     expect(readFileSync(step4SheetAbs, "utf8")).toContain("frosted dawn light");
     expect(findPerShotMarkdownFiles(path.join(fixture!.projectRoot, "04_关键帧生成", "场-001"))).toEqual([]);
 
-    // 3. 用户手工保存 -> 锁定为 manual-locked，记录当时的 base 与指纹到 .avw/shot-overrides.json
+    // 3. 用户手工保存 -> 锁定为 manual-locked，记录当时的 base 与指纹到 .cranefilm/shot-overrides.json
     const pauseSpy = vi.spyOn(session!.tasks!, "pauseStaleBatchTasks");
     const manualBody = "手工精修第一帧：晨雾透过门缝洒落在人物指节。\n\n避免：现代文字、水印。";
     const saveRes = await callApi<{ keyframe: { syncState: string; storedBaseSha256: string }; snapshotRelPath: string }>(
@@ -285,7 +285,7 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
       ),
       "utf8",
     );
-    const snapDir = path.join(fixture!.projectRoot, ".avw", "snapshots", "prompts");
+    const snapDir = path.join(fixture!.projectRoot, ".cranefilm", "snapshots", "prompts");
     const snapsBefore = readdirSync(snapDir).length;
     const resetRes = await callApi<{ keyframe: { syncState: string; assembledPrompt: string }; snapshotRelPath: string }>(
       "POST",
@@ -301,7 +301,7 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
     expect(JSON.stringify(latestSnap.entryBefore)).toContain("合并融合版");
   });
 
-  it("只读模式严禁写入，Step 4 关键帧 1..4 增删同步写回分镜底稿，单镜覆盖项保存在 .avw/shot-overrides.json", async () => {
+  it("只读模式严禁写入，Step 4 关键帧 1..4 增删同步写回分镜底稿，单镜覆盖项保存在 .cranefilm/shot-overrides.json", async () => {
     await startTestServer();
     const sbAbs = path.join(fixture!.projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     const sbShaBefore = sha256(readFileSync(sbAbs, "utf8"));
@@ -350,14 +350,14 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
     expect(mjPreview.data!.assembledPrompt).not.toMatch(/[\u4e00-\u9fff]/u);
     expect(mjPreview.data!.warnings.some((w) => w.includes("禁止混入中文"))).toBe(true);
 
-    // 验证 D63 决策 3：Step 4 关键帧增删已同步写回分镜底稿，单镜覆盖项仍存在 .avw/shot-overrides.json
+    // 验证 D63 决策 3：Step 4 关键帧增删已同步写回分镜底稿，单镜覆盖项仍存在 .cranefilm/shot-overrides.json
     const sbAfter = readFileSync(sbAbs, "utf8");
     expect(sha256(sbAfter)).not.toBe(sbShaBefore);
     expect(sbAfter).toContain("#### 关键帧 01");
     expect(sbAfter).toContain("#### 关键帧 02");
     expect(sbAfter).toContain("#### 关键帧 04");
     expect(sbAfter).not.toContain("#### 关键帧 03");
-    expect(existsSync(path.join(fixture!.projectRoot, ".avw", "shot-overrides.json"))).toBe(true);
+    expect(existsSync(path.join(fixture!.projectRoot, ".cranefilm", "shot-overrides.json"))).toBe(true);
 
     // 切换只读保护模式后，所有写入全部阻断，读取与 preview 仍可工作
     await session!.settings.save({ writeMode: "readonly" });
@@ -506,7 +506,7 @@ describe("B3-B Step 4/5 提示词工作台服务端与三态防护", () => {
     expect(promoteRes.ok).toBe(true);
     expect(promoteRes.data!.item.origin).toBe("promoted_candidate");
     expect(promoteRes.data!.slot.referenceId).toBe(promoteRes.data!.item.id);
-    const refJson = JSON.parse(readFileSync(path.join(fixture!.projectRoot, ".avw", "references.json"), "utf8"));
+    const refJson = JSON.parse(readFileSync(path.join(fixture!.projectRoot, ".cranefilm", "references.json"), "utf8"));
     expect(refJson.items.some((it: { id: string }) => it.id === promoteRes.data!.item.id)).toBe(true);
   });
 

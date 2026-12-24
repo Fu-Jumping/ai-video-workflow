@@ -396,7 +396,7 @@ function renderShotEditEntry(): string {
 function renderLibtvDecisionText(libtvState: LibTvState | null | undefined, shotId: string): string {
   const items = (libtvState?.keyframes ?? []).filter((item) => item.shotId === shotId);
   if (items.length === 0) {
-    return "> 尚无 LibTV 关键帧执行状态；执行 `ai-video-workflow libtv apply --only keyframes` 后可在状态文件中查看。";
+    return "> 尚无 LibTV 关键帧执行状态；执行 `cranefilm libtv apply --only keyframes` 后可在状态文件中查看。";
   }
   return items.map((item) => {
     const lastRound = item.refineRounds && item.refineRounds.length > 0
@@ -799,8 +799,8 @@ ${isContentTreeMode
 - 不要手改只读自动生成的 \`${STEP4_PROMPT_SHEET_REL_PATH}\` 与 \`${STEP5_PROMPT_SHEET_REL_PATH}\`；修改源文件后运行 \`content assemble\` 刷新汇总表与只读总单。`
   : `- 角色、场景与道具设定修改写入步骤二设定源文件。
 - 故事意图、分镜、图片提示词与视频提示词修改写入对应步骤源文件。`}
-- \`.avw/shot-overrides.json\` 保存桌面端手工锁定的镜头与关键帧提示词，外部智能体不得篡改；修改分镜源文件后重跑 \`content assemble\` 仍会保留锁定稿，须留意 CLI/MCP 锁定提示并由导演在桌面端核对合并或解锁。
-- 完成正式步骤文件修改并跑通 \`content assemble\` 与 \`verify\` 后，运行 \`ai-video-workflow review push --project <project-path> --title "<标题>" --summary "<摘要>"\`（或 MCP \`review_push\`）推送到桌面端集中审核；收到返修意见时优先读取 \`文档/智能体工作区/待返修批注.md\` 修订后重推。
+- \`.cranefilm/shot-overrides.json\` 保存桌面端手工锁定的镜头与关键帧提示词，外部智能体不得篡改；修改分镜源文件后重跑 \`content assemble\` 仍会保留锁定稿，须留意 CLI/MCP 锁定提示并由导演在桌面端核对合并或解锁。
+- 完成正式步骤文件修改并跑通 \`content assemble\` 与 \`verify\` 后，运行 \`cranefilm review push --project <project-path> --title "<标题>" --summary "<摘要>"\`（或 MCP \`review_push\`）推送到桌面端集中审核；收到返修意见时优先读取 \`文档/智能体工作区/待返修批注.md\` 修订后重推。
 - 不要把生成的 Obsidian 观看层文件当作工作流源文件编辑。
 
 ## 4. 可复制提示词
@@ -855,11 +855,11 @@ ${isContentTreeMode
 ## 5. 验证命令
 
 \`\`\`powershell
-ai-video-workflow content assemble --project <project-path>
-ai-video-workflow verify --project <project-path> --ide ${ide}
-ai-video-workflow review push --project <project-path> --title "<标题>" --summary "<摘要>"
-ai-video-workflow export-obsidian --project <project-path> --in-project-view
-ai-video-workflow verify-obsidian --project <project-path> --in-project-view
+cranefilm content assemble --project <project-path>
+cranefilm verify --project <project-path> --ide ${ide}
+cranefilm review push --project <project-path> --title "<标题>" --summary "<摘要>"
+cranefilm export-obsidian --project <project-path> --in-project-view
+cranefilm verify-obsidian --project <project-path> --in-project-view
 \`\`\`
 `
   };

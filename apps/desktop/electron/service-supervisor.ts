@@ -262,7 +262,7 @@ class ManagedServiceChild implements ServiceChildHandle {
       this.armSteadyTimer();
       this.diagnostic("service-ready", { port: ready.port });
       console.log(
-        `[avw-desktop] 服务子进程已就绪：port=${ready.port}（令牌来源：` +
+        `[cranefilm-desktop] 服务子进程已就绪：port=${ready.port}（令牌来源：` +
           `${ready.tokenSource === "env" ? "环境变量" : "内部随机生成"}；令牌值不经子进程回报）`,
       );
     })().finally(() => {
@@ -474,7 +474,7 @@ class ManagedServiceChild implements ServiceChildHandle {
           });
           if (res.ok) {
             const body = (await res.json()) as { ok?: boolean; service?: string };
-            if (body.ok === true && body.service === "avw-desktop") return;
+            if (body.ok === true && body.service === "cranefilm-desktop") return;
           }
         } catch {
           /* 尚未就绪或子进程已退出，立即核验是否需要早退 */
@@ -525,7 +525,7 @@ class ManagedServiceChild implements ServiceChildHandle {
         maxAttempts,
         message: error instanceof Error ? error.message : String(error),
       });
-      console.error(`[avw-desktop] 服务子进程第 ${attempt}/${maxAttempts} 次自动重启失败。`);
+      console.error(`[cranefilm-desktop] 服务子进程第 ${attempt}/${maxAttempts} 次自动重启失败。`);
       if (this.closing || this.manualStopping) return;
       const policy = this.options.autoRestart;
       if (policy && this.restartAttempts < policy.maxAttempts) {
@@ -537,7 +537,7 @@ class ManagedServiceChild implements ServiceChildHandle {
         return;
       }
       this.diagnostic("service-restart-exhausted", { attempts: this.restartAttempts });
-      console.error("[avw-desktop] 服务子进程自动重启已耗尽全部次数，请查看文件日志并重新打开应用。");
+      console.error("[cranefilm-desktop] 服务子进程自动重启已耗尽全部次数，请查看文件日志并重新打开应用。");
       this.options.onExit?.({ code: null, signal: null, restartScheduled: false, uptimeMs: 0 });
     } finally {
       this.restarting = false;
@@ -561,7 +561,7 @@ class ManagedServiceChild implements ServiceChildHandle {
       const attempt = this.restartAttempts;
       const delayMs = resolveRestartDelayMs(policy, attempt);
       console.error(
-        `[avw-desktop] 服务子进程退出（code=${code} signal=${signal ?? "-"}，存活 ${uptimeMs}ms）；` +
+        `[cranefilm-desktop] 服务子进程退出（code=${code} signal=${signal ?? "-"}，存活 ${uptimeMs}ms）；` +
           `${delayMs}ms 后第 ${attempt}/${policy.maxAttempts} 次自动重启`,
       );
       this.scheduleAutoRestart(delayMs, attempt, policy.maxAttempts);
@@ -569,7 +569,7 @@ class ManagedServiceChild implements ServiceChildHandle {
       return;
     }
     console.error(
-      `[avw-desktop] 服务子进程退出（code=${code} signal=${signal ?? "-"}，存活 ${uptimeMs}ms）；` +
+      `[cranefilm-desktop] 服务子进程退出（code=${code} signal=${signal ?? "-"}，存活 ${uptimeMs}ms）；` +
         `已达重启上限，不再自动重启`,
     );
     this.options.onExit?.({ code, signal, restartScheduled: false, uptimeMs });

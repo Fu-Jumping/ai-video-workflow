@@ -325,15 +325,36 @@ function applyWindowTheme(mode: WindowTheme): void {
 }
 
 
+function resolveAppIconPath(): string | undefined {
+  const candidates: string[] = [];
+  if (typeof process.resourcesPath === "string" && process.resourcesPath.length > 0) {
+    candidates.push(path.join(process.resourcesPath, "icon.png"));
+  }
+  candidates.push(path.join(app.getAppPath(), "build", "icon.png"));
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (let depth = 0; depth < 6; depth += 1) {
+    candidates.push(path.join(dir, "build", "icon.png"));
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
 function createWindow(initialTheme: ResolvedWindowTheme = currentWindowTheme): BrowserWindow {
   const page = resolveWindowPage();
   const overlay = WINDOW_THEME_OVERLAY[initialTheme];
+  const appIcon = resolveAppIconPath();
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 780,
     minHeight: 560,
-    title: page === "ui" ? "AVW 桌面" : "AVW 桌面调试（E0）",
+    title: page === "ui" ? "CraneFilm" : "CraneFilm Debug (E0)",
+    ...(appIcon ? { icon: appIcon } : {}),
     backgroundColor: overlay.color,
     // 隐藏系统默认标题栏，右上角保留原生窗口控制按钮；
     // 应用框架自带顶栏（-webkit-app-region: drag）承担拖动与标题显示。
@@ -430,7 +451,7 @@ function createWindow(initialTheme: ResolvedWindowTheme = currentWindowTheme): B
   });
   win.webContents.on("did-finish-load", () => {
     console.log(
-      `[avw-desktop] 渲染层已加载（${devUrl ? "dev" : "file"} 模式，页面：${pageAsset.page === "ui" ? "正式界面" : "调试页"}）`,
+      `[cranefilm-desktop] 渲染层已加载（${devUrl ? "dev" : "file"} 模式，页面：${pageAsset.page === "ui" ? "正式界面" : "调试页"}）`,
     );
   });
   if (devUrl) {
@@ -760,7 +781,7 @@ app.whenReady().then(async () => {
   );
   const serviceMode = resolveServiceMode(process.env);
   console.log(
-    `[avw-desktop] 服务方式：${serviceMode}` +
+    `[cranefilm-desktop] 服务方式：${serviceMode}` +
       (serviceMode === "乙-独立子进程"
         ? `（${SERVICE_MODE_ENV_VAR}=${SERVICE_MODE_VALUE_CHILD}）`
         : ""),
@@ -824,7 +845,7 @@ app.whenReady().then(async () => {
           if (!info.restartScheduled && !SMOKE) void dialog.showMessageBox({ type: "warning", title: "本地服务已停止", message: "已有项目事实保留。请重新打开应用，在任务中心核对未完成任务。", buttons: ["知道了"] }).catch(() => undefined);
           // 只记端口与退出码/信号，不涉令牌。
           console.error(
-            `[avw-desktop] 服务子进程退出：code=${info.code} signal=${info.signal ?? "-"}（存活 ${info.uptimeMs}ms）` +
+            `[cranefilm-desktop] 服务子进程退出：code=${info.code} signal=${info.signal ?? "-"}（存活 ${info.uptimeMs}ms）` +
               (info.restartScheduled ? "；已安排自动重启" : ""),
           );
         },

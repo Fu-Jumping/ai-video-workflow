@@ -11,13 +11,13 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_IMAGE_MODEL_KEY,
   DEFAULT_VIDEO_MODEL_KEY,
-} from "ai-video-workflow/lib/libtv/model-catalog";
+} from "cranefilm/lib/libtv/model-catalog";
 import {
   mediaBatchRecordPath,
   parseMediaBatchRecord,
   parseMediaRecord,
   writeMediaRecord,
-} from "ai-video-workflow/lib/media-records";
+} from "cranefilm/lib/media-records";
 
 import type { DreaminaCliExecutionResult, DreaminaCliRunner } from "../src/service/extensions/dreamina-cli-runner.js";
 import { bindDreaminaCanvas } from "../src/service/extensions/dreamina-bindings.js";
@@ -547,7 +547,7 @@ describe("Batch 5 Line 5A · 账本、多候选下载、参考图防重/中文�
     expect(failedQuote.ok).toBe(false);
     expect(failFirst.uploadCalls).toHaveLength(1);
     expect(failFirst.importCalls).toHaveLength(1);
-    expect(existsSync(path.join(projectRoot, ".avw", "dreamina-staged-uploads.json"))).toBe(true);
+    expect(existsSync(path.join(projectRoot, ".cranefilm", "dreamina-staged-uploads.json"))).toBe(true);
 
     // 第 2 次（同时并发 2 路）：应直接复用暂存 resourceId（resourceUpload 仍为 1 次！），且 nodeCreateImport 也只再调用 1 次！
     const [qA, qB] = await Promise.all([
@@ -879,13 +879,13 @@ describe("Batch 5 Line 5A · 账本、多候选下载、参考图防重/中文�
     const refIndex = await readReferencesIndex(projectRoot);
     expect(refIndex.items.some((item) => item.relativePath.startsWith("assets/library/drafts/"))).toBe(true);
 
-    // 2. F-P1-33: /api/media/ingest 拒绝 projectRoot 本身、.avw、04_图片提示词、assets/library 及其大小写变体，允许非受管目录 外部下载
+    // 2. F-P1-33: /api/media/ingest 拒绝 projectRoot 本身、.cranefilm、04_图片提示词、assets/library 及其大小写变体，允许非受管目录 外部下载
     const extDir = path.join(projectRoot, "外部下载");
     await mkdir(extDir, { recursive: true });
     await writeFile(path.join(extDir, "阿岚_主图.png"), buildValidMockPngBuffer(8, 8, [12, 34, 56, 255]));
     for (const badDir of [
       projectRoot,
-      path.join(projectRoot, ".avw"),
+      path.join(projectRoot, ".cranefilm"),
       path.join(projectRoot, ".AVW"),
       path.join(projectRoot, "assets", "library"),
       path.join(projectRoot, "Assets", "Library"),

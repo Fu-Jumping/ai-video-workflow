@@ -160,7 +160,7 @@ export async function startShellBridge(options: ShellBridgeOptions = {}): Promis
         signal: AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS),
       });
       health = res.ok
-        ? { ok: true, service: "avw-desktop" }
+        ? { ok: true, service: "cranefilm-desktop" }
         : { ok: false, error: `HTTP ${res.status}` };
     } catch (error) {
       health = { ok: false, error: errorToMessage(error) };

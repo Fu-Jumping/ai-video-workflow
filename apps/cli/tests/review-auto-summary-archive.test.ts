@@ -200,7 +200,7 @@ async function seedSummaryProject(): Promise<{
   );
 
   await assembleContentTree(projectRoot, { force: true });
-  await fs.remove(path.join(projectRoot, ".avw", "review-baseline"));
+  await fs.remove(path.join(projectRoot, ".cranefilm", "review-baseline"));
   await initOrReadReviewBaseline(projectRoot);
 
   return {
@@ -350,7 +350,7 @@ describe("模块 2C：自动汇总总单分级、防撞车安全重拼、基线�
     });
 
     // 记录重拼前的基线清单与基线快照，验证重拼绝不推进基线（第 4 题 = 1）
-    const manifestAbs = path.join(projectRoot, ".avw", "review-baseline", "manifest.json");
+    const manifestAbs = path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json");
     const manifestBefore = await fs.readFile(manifestAbs, "utf8");
     const baselineSnapBefore = await readBaselineSnapshotText(projectRoot, videoPromptRel);
 
@@ -399,7 +399,7 @@ describe("模块 2C：自动汇总总单分级、防撞车安全重拼、基线�
     expect(pushed.batch.files.some((f) => f.relPath === sceneOverviewRel)).toBe(true);
     expect(pushed.batch.files.some((f) => f.relPath === shotOverviewRel)).toBe(true);
 
-    const manifestAbs = path.join(projectRoot, ".avw", "review-baseline", "manifest.json");
+    const manifestAbs = path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json");
     const manifestBefore = await fs.readFile(manifestAbs, "utf8");
 
     // 2. Tier 2 手写区未改 -> 安全重拼放行，且基线不动
@@ -499,11 +499,11 @@ describe("模块 2C：自动汇总总单分级、防撞车安全重拼、基线�
       videoPlatform: "seedance",
       startFrom: "script"
     });
-    await fs.remove(path.join(projectRoot, ".avw", "review-baseline"));
+    await fs.remove(path.join(projectRoot, ".cranefilm", "review-baseline"));
 
     const missingStatus = await readReviewBaselineStatus(projectRoot);
     expect(missingStatus).toEqual({ baselineStatus: "missing" });
-    expect(await fs.pathExists(path.join(projectRoot, ".avw", "review-baseline"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, ".cranefilm", "review-baseline"))).toBe(false);
 
     const firstInit = await initReviewBaseline(projectRoot, { force: false });
     expect(firstInit.alreadyInitialized).toBe(false);
@@ -515,12 +515,12 @@ describe("模块 2C：自动汇总总单分级、防撞车安全重拼、基线�
     expect(readyStatus.baselineFileCount).toBe(Object.keys(firstInit.manifest.files).length);
 
     const manifestTextAfterFirst = await fs.readFile(
-      path.join(projectRoot, ".avw", "review-baseline", "manifest.json"),
+      path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json"),
       "utf8"
     );
     const secondInit = await initReviewBaseline(projectRoot, { force: false });
     expect(secondInit.alreadyInitialized).toBe(true);
-    expect(await fs.readFile(path.join(projectRoot, ".avw", "review-baseline", "manifest.json"), "utf8")).toBe(
+    expect(await fs.readFile(path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json"), "utf8")).toBe(
       manifestTextAfterFirst
     );
   });
@@ -539,7 +539,7 @@ describe("模块 2C：自动汇总总单分级、防撞车安全重拼、基线�
     });
     await initOrReadReviewBaseline(projectRoot, { force: true });
 
-    const queueDir = path.join(projectRoot, ".avw", "review-queue");
+    const queueDir = path.join(projectRoot, ".cranefilm", "review-queue");
     await fs.ensureDir(queueDir);
 
     // 预置 55 条已处理批次（前 5 条 2026-10，后 50 条 2026-11）+ 1 条待审批次
@@ -578,7 +578,7 @@ describe("模块 2C：自动汇总总单分级、防撞车安全重拼、基线�
     });
     expect(pushed.batch.status).toBe("pending");
 
-    // 最旧的 5 条（2026-10）被原子移至 .avw/review-queue/archive/2026-10/，原记录完整保留
+    // 最旧的 5 条（2026-10）被原子移至 .cranefilm/review-queue/archive/2026-10/，原记录完整保留
     expect(await countArchivedReviewBatches(projectRoot)).toBe(5);
     for (let i = 1; i <= 5; i += 1) {
       const id = `batch-res-${String(i).padStart(3, "0")}`;
@@ -609,9 +609,9 @@ describe("模块 2C：自动汇总总单分级、防撞车安全重拼、基线�
     expect(afterManual.pendingBatches).toHaveLength(2);
   });
 
-  test("P1-3: .avw/ 已存在时，listReviewQueue / listExternalReviewBatches / detectUnpushedChanges / diffAgainstReviewBaseline 100% 零写盘且绝不创建 .review.lock", async () => {
+  test("P1-3: .cranefilm/ 已存在时，listReviewQueue / listExternalReviewBatches / detectUnpushedChanges / diffAgainstReviewBaseline 100% 零写盘且绝不创建 .review.lock", async () => {
     const { projectRoot } = await seedSummaryProject();
-    expect(await fs.pathExists(path.join(projectRoot, ".avw"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, ".cranefilm"))).toBe(true);
 
     const openSpy = vi.spyOn(fsp, "open");
     const writeSpy = vi.spyOn(fsp, "writeFile");
@@ -629,7 +629,7 @@ describe("模块 2C：自动汇总总单分级、防撞车安全重拼、基线�
     expect(openSpy).not.toHaveBeenCalled();
     expect(writeSpy).not.toHaveBeenCalled();
     expect(unlinkSpy).not.toHaveBeenCalled();
-    expect(await fs.pathExists(path.join(projectRoot, ".avw", ".review.lock"))).toBe(false);
+    expect(await fs.pathExists(path.join(projectRoot, ".cranefilm", ".review.lock"))).toBe(false);
   });
 
   test("P1-4 & P2-3: Tier 2 文件被删且基线含人工手写内容（或基线快照缺失）fail-closed 拒绝覆写；默认骨架（含镜头总表/分镜总表）允许重建", async () => {
@@ -774,7 +774,7 @@ describe("模块 2C：自动汇总总单分级、防撞车安全重拼、基线�
     });
     await initOrReadReviewBaseline(projectRoot, { force: true });
 
-    const queueDir = path.join(projectRoot, ".avw", "review-queue");
+    const queueDir = path.join(projectRoot, ".cranefilm", "review-queue");
     await fs.ensureDir(queueDir);
 
     // 1) 非法 resolvedAt（月份 99）但合法 createdAt（2026-08）-> 应回退到 2026-08
@@ -832,15 +832,15 @@ describe("模块 2C：自动汇总总单分级、防撞车安全重拼、基线�
     const now = new Date();
     const expectedUtcMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
 
-    expect(archived.archivePaths).toContain(".avw/review-queue/archive/2026-08/batch-invalid-resolved-month.json");
-    expect(archived.archivePaths).toContain(`.avw/review-queue/archive/${expectedUtcMonth}/batch-both-invalid-month.json`);
+    expect(archived.archivePaths).toContain(".cranefilm/review-queue/archive/2026-08/batch-invalid-resolved-month.json");
+    expect(archived.archivePaths).toContain(`.cranefilm/review-queue/archive/${expectedUtcMonth}/batch-both-invalid-month.json`);
     expect(await fs.pathExists(path.join(queueDir, "archive", "2026-99"))).toBe(false);
     expect(await fs.pathExists(path.join(queueDir, "archive", "2026-00"))).toBe(false);
 
     // 验证重名归档保留了早先原件且新归档使用了安全短后缀
     const existingAfter = (await fs.readJson(existingArchiveAbs)) as { title: string };
     expect(existingAfter.title).toBe("早先已归档原件（绝不能被覆盖）");
-    const suffixedPath = archived.archivePaths.find((p) => p.startsWith(".avw/review-queue/archive/2026-07/batch-dup-name-"));
+    const suffixedPath = archived.archivePaths.find((p) => p.startsWith(".cranefilm/review-queue/archive/2026-07/batch-dup-name-"));
     expect(suffixedPath).toBeDefined();
     expect(await fs.pathExists(path.join(projectRoot, ...suffixedPath!.split("/")))).toBe(true);
     expect(await countArchivedReviewBatches(projectRoot)).toBe(4);

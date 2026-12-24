@@ -1,4 +1,4 @@
-// Step 7 独立发布物料 HTTP 客户端（不触碰 api-client.ts，严禁读取顺序表 .avw/sequence.json）。
+// Step 7 独立发布物料 HTTP 客户端（不触碰 api-client.ts，严禁读取顺序表 .cranefilm/sequence.json）。
 import { ApiError } from "./api-client.js";
 import { getDesktopBridge } from "./desktop.js";
 import type { CoverCropExportResult } from "../../service/publish/cover-crop.js";

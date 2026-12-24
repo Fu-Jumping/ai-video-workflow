@@ -5,15 +5,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 import {
   initOrReadReviewBaseline,
   pushReviewBatch,
   REVISION_ANNOTATION_REL_PATH,
   UNPUSHED_BATCH_ID,
   type ExternalReviewBatch,
-} from "ai-video-workflow/lib/review-queue";
+} from "cranefilm/lib/review-queue";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createProjectSession, type ProjectSession } from "../src/service/project/session.js";
@@ -149,7 +149,7 @@ describe("V6-M2 外部 AI 推送审阅闭环", () => {
     const h = await startSession("fresh-ro", {
       seed: async (projectRoot) => {
         // 显式移除自动初始化的基线，验证历史无基线项目的只读队列行为
-        rmSync(path.join(projectRoot, ".avw", "review-baseline"), { recursive: true, force: true });
+        rmSync(path.join(projectRoot, ".cranefilm", "review-baseline"), { recursive: true, force: true });
       },
     });
     const res = await getJson(h, "/api/review/external/queue");
@@ -159,7 +159,7 @@ describe("V6-M2 外部 AI 推送审阅闭环", () => {
     expect(data.pendingBatches).toEqual([]);
     expect(data.resolvedBatches).toEqual([]);
     expect(data.pendingCount).toBe(0);
-    expect(existsSync(path.join(h.projectRoot, ".avw", "review-baseline", "manifest.json"))).toBe(false);
+    expect(existsSync(path.join(h.projectRoot, ".cranefilm", "review-baseline", "manifest.json"))).toBe(false);
   });
 
   it("推送批次 + 漏推兜底 + 导航计数 + 右栏黄框速览 + 批注落盘 + 保留与撤销重装配全链路", async () => {

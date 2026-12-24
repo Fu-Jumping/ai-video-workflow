@@ -16,7 +16,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import {
   deriveCandidateHumanState,
   type HumanReviewState,
-} from "ai-video-workflow/lib/media-human-state";
+} from "cranefilm/lib/media-human-state";
 import {
   mediaBatchRecordPath,
   mediaOutputDirectory,
@@ -24,7 +24,7 @@ import {
   parseMediaBatchRecord,
   parseMediaRecord,
   type MediaIdentity,
-} from "ai-video-workflow/lib/media-records";
+} from "cranefilm/lib/media-records";
 
 import { createTaskManager, type TaskManager } from "../src/service/tasks/manager.js";
 import { createConcurrencyPolicy } from "../src/service/tasks/concurrency-policy.js";
@@ -539,7 +539,7 @@ describe("零网络外呼：生成全链不发起任何真实平台调用", () =
     projectRoot = await makeFixture("zero-net");
     const segPath = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001", "分镜-01.md");
     writeFileSync(segPath, readFileSync(segPath, "utf8").replace("## 二、本段关键帧", "- 分镜时长：5 秒\n\n## 二、本段关键帧"), "utf8");
-    const { assembleContentTree } = await import("ai-video-workflow/lib/content-assemble");
+    const { assembleContentTree } = await import("cranefilm/lib/content-assemble");
     await assembleContentTree(projectRoot, { skipBackup: true });
   }, 60000);
 

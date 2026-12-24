@@ -4,12 +4,12 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { CliUserError } from "ai-video-workflow/lib/cli-errors";
-import { writeFileIfMissing } from "ai-video-workflow/lib/fs-utils";
-import { validateSafeDirectoryName } from "ai-video-workflow/lib/name-validation";
+import { CliUserError } from "cranefilm/lib/cli-errors";
+import { writeFileIfMissing } from "cranefilm/lib/fs-utils";
+import { validateSafeDirectoryName } from "cranefilm/lib/name-validation";
 
 // Q5 方式B：CLI 包补 exports 后，desktop 以工作区依赖
-// （"ai-video-workflow": "workspace:*"）按普通 import 引用。
+// （"cranefilm": "workspace:*"）按普通 import 引用。
 // 注意：exports 模式 "./lib/*": "./src/lib/*.ts" 的 * 是字面替换，
 // 带扩展名写 ".../name-validation.js" 会被解析成 ".../name-validation.js.ts"，
 // 因此子路径导入必须不带扩展名（vite 会自动加载并转换 .ts 源码）。

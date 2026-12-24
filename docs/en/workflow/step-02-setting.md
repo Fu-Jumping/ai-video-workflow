@@ -51,7 +51,7 @@ Every primary entity and sub-variant declares a globally unique stable ID in the
 `02_世界设定/00_设定总表.md` is **read-only and auto-assembled** by running:
 
 ```powershell
-ai-video-workflow content assemble --project <project-path>
+cranefilm content assemble --project <project-path>
 ```
 
 It summarizes every entity folder across `角色/`, `场景/`, `道具/`, and `风格/`, their stable IDs, declared `@` reference tags, and relative links. Always edit individual `00_<EntityName>.md` source files and re-run `content assemble` — never hand-edit `00_设定总表.md`.
@@ -68,8 +68,8 @@ It summarizes every entity folder across `角色/`, `场景/`, `道具/`, and `�
 - **Via CLI**: archive generated or downloaded setting images directly into the matching entity folder with provenance tracking:
 
 ```powershell
-ai-video-workflow media ingest --project <project-path> --target "@阿岚三视图" --file "<local-image>" --platform "Midjourney" --model "v8.2"
-ai-video-workflow media import-batch "<local-folder>" --project <project-path> --category style --skip-duplicates
+cranefilm media ingest --project <project-path> --target "@阿岚三视图" --file "<local-image>" --platform "Midjourney" --model "v8.2"
+cranefilm media import-batch "<local-folder>" --project <project-path> --category style --skip-duplicates
 ```
 
-- **Via AVW Desktop (`#/settings` & `#/library`)**: create or edit entities, manage states and angles visually, inspect missing setting-image alerts, and assign images straight from the Reference Library (`#/library`) as entity anchors at zero generation cost.
+- **Via CraneFilm (`#/settings` & `#/library`)**: create or edit entities, manage states and angles visually, inspect missing setting-image alerts, and assign images straight from the Reference Library (`#/library`) as entity anchors at zero generation cost.

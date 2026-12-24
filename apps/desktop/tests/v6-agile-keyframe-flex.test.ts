@@ -13,21 +13,21 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
-import { STEP4_PROMPT_SHEET_REL_PATH } from "ai-video-workflow/lib/constants";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { buildContentTree } from "ai-video-workflow/lib/content-tree";
-import { createProject } from "ai-video-workflow/lib/init";
+import { STEP4_PROMPT_SHEET_REL_PATH } from "cranefilm/lib/constants";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { buildContentTree } from "cranefilm/lib/content-tree";
+import { createProject } from "cranefilm/lib/init";
 import {
   deriveProcessMediaDirectory,
   describeMediaFile,
   mediaOutputDirectory,
   writeMediaRecord,
   type MediaIdentity,
-} from "ai-video-workflow/lib/media-records";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
-import { initOrReadReviewBaseline } from "ai-video-workflow/lib/review-queue";
-import { verifyProject } from "ai-video-workflow/lib/verify";
-import { parseYaml, stringifyYaml } from "ai-video-workflow/lib/yaml";
+} from "cranefilm/lib/media-records";
+import { readProjectConfig } from "cranefilm/lib/project-config";
+import { initOrReadReviewBaseline } from "cranefilm/lib/review-queue";
+import { verifyProject } from "cranefilm/lib/verify";
+import { parseYaml, stringifyYaml } from "cranefilm/lib/yaml";
 
 import { createProjectAt, createProjectInputSchema } from "../src/service/project/create-project.js";
 import { listExternalReviewQueue } from "../src/service/project/external-review-service.js";
@@ -757,7 +757,7 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
 
     // skip 模式且存在历史已通过关键帧图（即便无 shot-overrides skipKeyframes 标记）亦须保持 skipped
     await updateProjectConfig(projectRoot, { workflowProfile: "agile", keyframeMode: "skip" });
-    await rm(path.join(projectRoot, ".avw", "shot-overrides.json"), { force: true });
+    await rm(path.join(projectRoot, ".cranefilm", "shot-overrides.json"), { force: true });
     const sessionSkip = createProjectSession();
     try {
       const opened = await sessionSkip.openProject(projectRoot);
@@ -812,7 +812,7 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
       withKeyframe: true,
       withMedia: false,
     });
-    const overridesPath = path.join(projectRoot, ".avw", "shot-overrides.json");
+    const overridesPath = path.join(projectRoot, ".cranefilm", "shot-overrides.json");
     await mkdir(path.dirname(overridesPath), { recursive: true });
     await writeFile(
       overridesPath,
@@ -925,7 +925,7 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
     }
 
     // 全部镜头均显式跳过后，step4Skipped 变为 true
-    const overridesPath = path.join(projectRoot, ".avw", "shot-overrides.json");
+    const overridesPath = path.join(projectRoot, ".cranefilm", "shot-overrides.json");
     await mkdir(path.dirname(overridesPath), { recursive: true });
     await writeFile(
       overridesPath,

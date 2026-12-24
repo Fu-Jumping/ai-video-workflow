@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { reserveMediaBatch } from "ai-video-workflow/lib/media-records";
+import { reserveMediaBatch } from "cranefilm/lib/media-records";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { createTaskManager } from "../src/service/tasks/manager.js";
 import { prepareSnapshot, simulatedUnitCost, type BatchTaskBinding } from "../src/service/tasks/batch-authorization.js";

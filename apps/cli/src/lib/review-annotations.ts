@@ -6,7 +6,7 @@ import { assertNoSymlinkInsideRoot, compareCodePoints, isSameOrInsidePath, write
 import { readProjectConfig } from "./project-config.js";
 import { withProjectFileLock } from "./project-file-lock.js";
 
-export const AVW_REVIEW_ANNOTATIONS_REL_PATH = ".avw/review-annotations.json";
+export const AVW_REVIEW_ANNOTATIONS_REL_PATH = ".cranefilm/review-annotations.json";
 export const REVISION_ANNOTATION_REL_PATH = "文档/智能体工作区/待返修批注.md";
 export const ANNOTATIONS_MANAGED_START = "<!-- avw:annotations:start -->";
 export const ANNOTATIONS_MANAGED_END = "<!-- avw:annotations:end -->";
@@ -179,7 +179,7 @@ function emptyAnnotationsFile(): ReviewAnnotationsFile {
 }
 
 function annotationsJsonAbsPath(projectRoot: string): string {
-  return path.join(projectRoot, ".avw", "review-annotations.json");
+  return path.join(projectRoot, ".cranefilm", "review-annotations.json");
 }
 
 function annotationsMarkdownAbsPath(projectRoot: string): string {
@@ -428,8 +428,8 @@ function parseAnnotationsFileStrict(rawText: string): ReviewAnnotationsFile | { 
 const DEFAULT_MANAGED_HEADER_LINES: readonly string[] = [
   "# 待返修批注",
   "",
-  "> 本文件由系统根据 `.avw/review-annotations.json` 自动投影生成。请勿手工修改受管区域内的结构化工单；受管区末尾之后的历史或补充手写内容会被无损保留。",
-  "> 外部智能体完成修改并运行 `content assemble` 与 `verify` 后，请执行 `ai-video-workflow review push --resolves <工单号>`（或 MCP `review_push` 传入 `resolves`）自动核销对应返修工单。"
+  "> 本文件由系统根据 `.cranefilm/review-annotations.json` 自动投影生成。请勿手工修改受管区域内的结构化工单；受管区末尾之后的历史或补充手写内容会被无损保留。",
+  "> 外部智能体完成修改并运行 `content assemble` 与 `verify` 后，请执行 `cranefilm review push --resolves <工单号>`（或 MCP `review_push` 传入 `resolves`）自动核销对应返修工单。"
 ];
 
 const DEFAULT_MANAGED_HEADER_TEXT = DEFAULT_MANAGED_HEADER_LINES.join("\n").trim();
@@ -536,7 +536,7 @@ function inspectMarkdownLegacyState(
   }
 
   const normalized = rawMarkdown.replace(/\r\n?/gu, "\n");
-  // 若 .avw/review-annotations.json 尚不存在（首次升级迁移），无论原 待返修批注.md 写了什么都整篇无损保入 preservedTail
+  // 若 .cranefilm/review-annotations.json 尚不存在（首次升级迁移），无论原 待返修批注.md 写了什么都整篇无损保入 preservedTail
   if (options.hasAnnotationsJson === false) {
     const wrapped = wrapAsLegacyNotes(normalized);
     return { hasLegacyNotes: true, preservedTail: wrapped, eol };
@@ -578,7 +578,7 @@ async function readExistingMarkdownSafely(resolvedRoot: string): Promise<string 
 }
 
 /**
- * 严格只读读取 `.avw/review-annotations.json` 与历史自由格式批注状态（零磁盘写入）。
+ * 严格只读读取 `.cranefilm/review-annotations.json` 与历史自由格式批注状态（零磁盘写入）。
  * 若 JSON 损坏，返回结构化错误码 `review-annotations-corrupt`，绝不覆盖损坏文件。
  */
 export async function readReviewAnnotations(projectRoot: string): Promise<ReadReviewAnnotationsResult> {
@@ -804,7 +804,7 @@ function buildProjectedAnnotationsMarkdown(
     }
     if (resolvedItems.length > recentResolved.length) {
       lines.push(
-        `> 其余 ${resolvedItems.length - recentResolved.length} 条较早解决记录请运行 \`ai-video-workflow review annotations --project . --all\` 查看。`,
+        `> 其余 ${resolvedItems.length - recentResolved.length} 条较早解决记录请运行 \`cranefilm review annotations --project . --all\` 查看。`,
         ""
       );
     }
@@ -823,7 +823,7 @@ function buildProjectedAnnotationsMarkdown(
 
 /**
  * 在调用方已持有 Level 1 (`project-write`) → Level 2 (`review-queue`) 锁时，
- * 原子写入 `.avw/review-annotations.json` 并重投影 `文档/智能体工作区/待返修批注.md`。
+ * 原子写入 `.cranefilm/review-annotations.json` 并重投影 `文档/智能体工作区/待返修批注.md`。
  */
 export async function commitReviewAnnotationsUnlocked(
   projectRoot: string,
@@ -873,9 +873,9 @@ export function formatAnnotationClipboardText(
     `- 批注留痕文件：${REVISION_ANNOTATION_REL_PATH}`,
     "",
     "修改完成后请依次执行：",
-    "1. ai-video-workflow content assemble --project .",
-    `2. ai-video-workflow verify --project . --ide ${ide}`,
-    `3. ai-video-workflow review push --project . --resolves ${record.id} --title "${safeTitleArg}" --summary "${safeSummaryArg}"`,
+    "1. cranefilm content assemble --project .",
+    `2. cranefilm verify --project . --ide ${ide}`,
+    `3. cranefilm review push --project . --resolves ${record.id} --title "${safeTitleArg}" --summary "${safeSummaryArg}"`,
     `4. 若通过 MCP 推送审核，请调用 review_push 并传入 resolves: ["${record.id}"] 自动核销本返修工单。`
   ];
   return lines.join("\n");
@@ -888,7 +888,7 @@ async function resolveProjectIdeSafe(projectRoot: string): Promise<string> {
 }
 
 /**
- * 创建一条新的结构化返修工单（单调递增 `ANN-001`），原子落盘 `.avw/review-annotations.json`
+ * 创建一条新的结构化返修工单（单调递增 `ANN-001`），原子落盘 `.cranefilm/review-annotations.json`
  * 并同步重投影 `文档/智能体工作区/待返修批注.md`。严格遵循 Level 1 → Level 2 锁序。
  */
 export async function createReviewAnnotation(

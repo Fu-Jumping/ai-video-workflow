@@ -120,7 +120,7 @@ async function seedShotProject(options: { crlf?: boolean } = {}): Promise<string
   );
 
   await assembleContentTree(projectRoot, { force: true });
-  await fs.remove(path.join(projectRoot, ".avw", "review-baseline"));
+  await fs.remove(path.join(projectRoot, ".cranefilm", "review-baseline"));
   await initOrReadReviewBaseline(projectRoot);
   return projectRoot;
 }
@@ -379,7 +379,7 @@ describe("模块 2B：单文件字段级局部保留 / 撤回与 4 道护栏合�
 
     const v0 = ["# 故事内核", "", "## 段落", "", "- 字段A：旧A", "原始说明段落", "- 字段B：旧B", ""].join("\n");
     await fs.writeFile(docAbs, v0, "utf8");
-    await fs.remove(path.join(projectRoot, ".avw", "review-baseline"));
+    await fs.remove(path.join(projectRoot, ".cranefilm", "review-baseline"));
     await initOrReadReviewBaseline(projectRoot);
 
     // 构造真实 Markdown 语法捕获陷阱：V0 中「字段A」位于「原始说明段落（section:段落）」正上方；
@@ -403,7 +403,7 @@ describe("模块 2B：单文件字段级局部保留 / 撤回与 4 道护栏合�
       expect(directMerge.code).toBe("review-partial-merge-conflict");
     }
 
-    const batchAbs = path.join(projectRoot, ".avw", "review-queue", `${pushed.batch.batchId}.json`);
+    const batchAbs = path.join(projectRoot, ".cranefilm", "review-queue", `${pushed.batch.batchId}.json`);
     const batchBefore = await fs.readFile(batchAbs, "utf8");
 
     try {
@@ -533,7 +533,7 @@ describe("模块 2B：单文件字段级局部保留 / 撤回与 4 道护栏合�
     const kernelAbs = path.join(projectRoot, ...kernelRel.split("/"));
 
     await fs.writeFile(kernelAbs, "# 故事内核\n\n- 核心主题：主题 V0\n- 目标受众：受众 V0\n", "utf8");
-    await fs.remove(path.join(projectRoot, ".avw", "review-baseline"));
+    await fs.remove(path.join(projectRoot, ".cranefilm", "review-baseline"));
     await initOrReadReviewBaseline(projectRoot);
 
     // Push B1 -> 再改 -> Push B2
@@ -605,7 +605,7 @@ describe("模块 2B：单文件字段级局部保留 / 撤回与 4 道护栏合�
 
     const v0 = "# 故事内核\n\n- 核心主题：原始主题\n- 目标受众：原始受众\n";
     await fs.writeFile(kernelAbs, v0, "utf8");
-    await fs.remove(path.join(projectRoot, ".avw", "review-baseline"));
+    await fs.remove(path.join(projectRoot, ".cranefilm", "review-baseline"));
     await initOrReadReviewBaseline(projectRoot);
 
     const v1 = "# 故事内核\n\n- 核心主题：改后主题\n- 目标受众：改后受众\n";
@@ -714,7 +714,7 @@ describe("模块 2B：单文件字段级局部保留 / 撤回与 4 道护栏合�
     );
 
     await assembleContentTree(projectRoot, { force: true });
-    await fs.remove(path.join(projectRoot, ".avw", "review-baseline"));
+    await fs.remove(path.join(projectRoot, ".cranefilm", "review-baseline"));
     await initOrReadReviewBaseline(projectRoot);
 
     const videoBaselineBefore = (await readBaselineSnapshotText(projectRoot, videoPromptRel))!;

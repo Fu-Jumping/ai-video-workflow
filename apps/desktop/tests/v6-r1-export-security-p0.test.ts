@@ -209,7 +209,7 @@ describe("F-P0-08 · 1. usageId 严格字符白名单与持久化防篡改", () 
     ).toBe(true);
   });
 
-  it("绕过 Zod 直接调用 writeSequenceTable 或手工篡改 .avw/sequence.json 均被拦截", async () => {
+  it("绕过 Zod 直接调用 writeSequenceTable 或手工篡改 .cranefilm/sequence.json 均被拦截", async () => {
     const fixture = await createE8Fixture("p0-08-usageid");
     fixtures.push(fixture);
 
@@ -235,7 +235,7 @@ describe("F-P0-08 · 1. usageId 严格字符白名单与持久化防篡改", () 
     expect(validWrite.ok).toBe(true);
     if (!validWrite.ok) return;
 
-    // 3. 模拟攻击者手工篡改磁盘上的 .avw/sequence.json 注入恶意 usageId
+    // 3. 模拟攻击者手工篡改磁盘上的 .cranefilm/sequence.json 注入恶意 usageId
     const seqPath = sequenceFilePath(fixture.projectRoot);
     const tampered = JSON.parse(readFileSync(seqPath, "utf8")) as {
       schemaVersion: 2;

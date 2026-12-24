@@ -10,10 +10,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { LIBTV_IMAGE_MODELS, LIBTV_VIDEO_MODELS } from "ai-video-workflow/lib/libtv/model-catalog";
-import { mediaOutputDirectory, writeMediaRecord, type MediaIdentity } from "ai-video-workflow/lib/media-records";
-import { parseYaml, stringifyYaml } from "ai-video-workflow/lib/yaml";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { LIBTV_IMAGE_MODELS, LIBTV_VIDEO_MODELS } from "cranefilm/lib/libtv/model-catalog";
+import { mediaOutputDirectory, writeMediaRecord, type MediaIdentity } from "cranefilm/lib/media-records";
+import { parseYaml, stringifyYaml } from "cranefilm/lib/yaml";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { handlePromptRoutes } from "../src/service/routes/prompt-routes.js";
@@ -481,7 +481,7 @@ describe("V4-UI4 全 65 模型透传、4 级联动、等比时长与通用「确
     const ws4After = await readStep4Workspace(projectRoot);
     expect(ws4After.shots[0]!.keyframes[0]!.referenceOrder.map((s) => s.id)).toEqual(["r2", "r1"]);
 
-    const overrides = JSON.parse(readFileSync(path.join(projectRoot, ".avw", "shot-overrides.json"), "utf8")) as {
+    const overrides = JSON.parse(readFileSync(path.join(projectRoot, ".cranefilm", "shot-overrides.json"), "utf8")) as {
       shots: Record<string, { video?: { syncMode?: string; manualPrompt?: string; promptSha256?: string; manualUpdatedAt?: string } }>;
     };
     const videoOv = overrides.shots["shot-001"]?.video;

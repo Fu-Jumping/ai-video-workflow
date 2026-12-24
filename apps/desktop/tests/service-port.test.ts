@@ -23,7 +23,7 @@ describe("startDesktopService 指定端口（方式乙端口覆盖支撑）", ()
     expect(service.port).toBe(port);
     const res = await fetch(`http://127.0.0.1:${port}/api/health`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, service: "avw-desktop" });
+    expect(await res.json()).toEqual({ ok: true, service: "cranefilm-desktop" });
   });
 
   it("端口被占用时启动失败（EADDRINUSE 上抛）", async () => {

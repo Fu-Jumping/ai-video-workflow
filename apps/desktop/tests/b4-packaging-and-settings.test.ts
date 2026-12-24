@@ -108,7 +108,7 @@ async function seedValidUnpackedBundle(rootDir: string, options: { withBinaries?
   await writeFile(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main", "service-child.mjs"), "export {};\n", "utf8");
   await writeFile(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main", "mcp-entry.mjs"), "export {};\n", "utf8");
   await writeTestAsar(path.join(rootDir, "resources", "app.asar"), {
-    "package.json": JSON.stringify({ name: "avw-desktop", version: "0.1.0" }),
+    "package.json": JSON.stringify({ name: "cranefilm-desktop", version: "0.1.0" }),
     "out/renderer/ui/index.html": "<!doctype html><html><body>AVW</body></html>\n",
   });
   await mkdir(path.join(rootDir, "resources", "packs", "official-ai-video"), { recursive: true });
@@ -234,11 +234,11 @@ describe("B4 · C-27 8 项法定许可与纯 LGPL 构建配置", () => {
     expect(desktopPkg.scripts["desktop:audit-package"]).toContain("--require-ffmpeg-binaries");
 
     const ci = await readFile(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8");
-    expect(ci).toContain("pnpm --filter ai-video-workflow exec tsc --noEmit");
-    expect(ci).toContain("pnpm --filter avw-desktop exec tsc --noEmit");
+    expect(ci).toContain("pnpm --filter cranefilm exec tsc --noEmit");
+    expect(ci).toContain("pnpm --filter cranefilm-desktop exec tsc --noEmit");
     expect(ci).toContain("--exclude tests/electron-smoke.test.ts --exclude tests/electron-smoke-child.test.ts");
     expect(ci).not.toContain("settings-connection.test.ts");
-    expect(DEFAULT_UPDATE_FEED_URL).toBe("https://api.github.com/repos/Fu-Jumping/ai-video-workflow/releases/latest");
+    expect(DEFAULT_UPDATE_FEED_URL).toBe("https://api.github.com/repos/Fu-Jumping/cranefilm/releases/latest");
   });
 });
 

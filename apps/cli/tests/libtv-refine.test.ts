@@ -15,7 +15,7 @@ afterEach(async () => {
 });
 
 async function createStateProject(overrides: Partial<LibTvState> = {}): Promise<string> {
-  const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-libtv-refine-"));
+  const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-libtv-refine-"));
   tempRoots.push(projectRoot);
   const state: LibTvState = {
     version: 1,

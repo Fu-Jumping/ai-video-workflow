@@ -38,28 +38,28 @@ export const IDE_DISPLAY_LABELS: Record<Ide, string> = {
 
 export const IDE_RUNTIME_REQUIREMENTS: Record<Ide, readonly IdeRuntimeRequirement[]> = {
   codex: [
-    { path: ".codex/ai-video-workflow/WORKFLOW_OVERVIEW.md", label: "Codex runtime overview" },
+    { path: ".codex/cranefilm/WORKFLOW_OVERVIEW.md", label: "Codex runtime overview" },
     { path: ".codex/skills/film-workflow/SKILL.md", label: "Codex runtime skill bundle" },
     { path: ".codex/agent-rules.md", label: "Codex agent rules" },
     { path: ".codex/repo-context.md", label: "Codex repo context" }
   ],
   cursor: [
-    { path: ".cursor/rules/ai-video-workflow.mdc", label: "Cursor rule entry" },
+    { path: ".cursor/rules/cranefilm.mdc", label: "Cursor rule entry" },
     { path: ".cursor/skills/film-workflow/SKILL.md", label: "Cursor runtime skill bundle" },
-    { path: ".cursor/ai-video-workflow/WORKFLOW_OVERVIEW.md", label: "Cursor runtime overview" }
+    { path: ".cursor/cranefilm/WORKFLOW_OVERVIEW.md", label: "Cursor runtime overview" }
   ],
   "claude-code": [
     { path: "CLAUDE.md", label: "Claude Code root entry" },
-    { path: ".claude/commands/ai-video-workflow.md", label: "Claude Code command entry" },
+    { path: ".claude/commands/cranefilm.md", label: "Claude Code command entry" },
     { path: ".claude/skills/film-workflow/SKILL.md", label: "Claude Code runtime skill bundle" },
-    { path: ".claude/ai-video-workflow/WORKFLOW_OVERVIEW.md", label: "Claude Code runtime overview" }
+    { path: ".claude/cranefilm/WORKFLOW_OVERVIEW.md", label: "Claude Code runtime overview" }
   ],
   trae: [
     { path: "AGENTS.md", label: "Trae compatibility entry" },
-    { path: ".trae/rules/ai-video-workflow.md", label: "Trae rule entry" },
+    { path: ".trae/rules/cranefilm.md", label: "Trae rule entry" },
     { path: ".trae/skills/film-workflow/SKILL.md", label: "Trae runtime skill bundle" },
-    { path: ".trae/specs/ai-video-workflow/indexes/capability-index.md", label: "Trae workflow specs" },
-    { path: ".trae/documents/ai-video-workflow/WORKFLOW_OVERVIEW.md", label: "Trae runtime overview" }
+    { path: ".trae/specs/cranefilm/indexes/capability-index.md", label: "Trae workflow specs" },
+    { path: ".trae/documents/cranefilm/WORKFLOW_OVERVIEW.md", label: "Trae runtime overview" }
   ]
 };
 
@@ -224,7 +224,7 @@ async function syncExtraHostPointers(projectRoot: string): Promise<string[]> {
 export async function ensureProjectGitignore(projectRoot: string): Promise<void> {
   const gitignorePath = path.join(projectRoot, ".gitignore");
   await assertNoSymlinkInsideRoot(projectRoot, gitignorePath, ".gitignore");
-  const marker = "ai-video-workflow generated and local surfaces";
+  const marker = "cranefilm generated and local surfaces";
   const gitignoreStat = await fs.lstat(gitignorePath).catch((err: unknown) => {
     if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
     throw err;
@@ -304,14 +304,14 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
   await assertNoSymlinkInsideRoot(projectRoot, codexRoot);
   await fs.ensureDir(codexRoot);
   await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(codexRoot, "skills"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(codexRoot, "ai-video-workflow", "workflow"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(codexRoot, "ai-video-workflow", "skills"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(codexRoot, "ai-video-workflow", "skill-bundles"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "templates", path.join(codexRoot, "ai-video-workflow", "templates"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow/indexes", path.join(codexRoot, "ai-video-workflow", "indexes"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(codexRoot, "cranefilm", "workflow"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(codexRoot, "cranefilm", "skills"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(codexRoot, "cranefilm", "skill-bundles"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "templates", path.join(codexRoot, "cranefilm", "templates"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow/indexes", path.join(codexRoot, "cranefilm", "indexes"));
   await writeGeneratedRuntimeFile(
     projectRoot,
-    path.join(codexRoot, "ai-video-workflow", "WORKFLOW_OVERVIEW.md"),
+    path.join(codexRoot, "cranefilm", "WORKFLOW_OVERVIEW.md"),
     await fs.readFile(path.join(repoRoot, "WORKFLOW_OVERVIEW.md"), "utf8")
   );
   await writeGeneratedRuntimeFile(
@@ -336,11 +336,11 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
       "- 将 `project-step-files` 作为事实源。",
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四固定文件合同。",
-      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.avw/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
+      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.cranefilm/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
       "- 只使用相对路径。",
       "- 凡被剧本、设定或分镜正式采纳的外部资料须复制到项目对应目录（图片进参考素材库 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。",
-      "- 保持 `.codex/ai-video-workflow/` 作为完整运行镜像，`.codex/skills/` 作为运行技能入口。",
-      "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP `review_push({ resolves })`）推送待审批次；收到返修意见时优先通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订。",
+      "- 保持 `.codex/cranefilm/` 作为完整运行镜像，`.codex/skills/` 作为运行技能入口。",
+      "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `cranefilm review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP `review_push({ resolves })`）推送待审批次；收到返修意见时优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订。",
       "- 平台记忆不是项目事实源。"
     ].join("\n")
   );
@@ -350,12 +350,12 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
     [
       "# 仓库上下文",
       "",
-      "- 产品仓库：`ai-video-workflow`",
+      "- 产品仓库：`cranefilm`",
       "- 默认工作流包：`official-ai-video`",
       "- 共享入口：`AGENTS.md`",
       `- 共享 AI 文档：\`${sharedAgentDocsDir}/\``,
       "- 事实源：`project-step-files`",
-      "- 运行镜像：`.codex/ai-video-workflow/`",
+      "- 运行镜像：`.codex/cranefilm/`",
       "- 运行技能：`.codex/skills/`"
     ].join("\n")
   );
@@ -363,19 +363,19 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
 
 async function syncCursor(repoRoot: string, projectRoot: string, packRoot: string): Promise<void> {
   await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".cursor", "skills"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(projectRoot, ".cursor", "ai-video-workflow", "workflow"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(projectRoot, ".cursor", "ai-video-workflow", "skills"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".cursor", "ai-video-workflow", "skill-bundles"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "templates", path.join(projectRoot, ".cursor", "ai-video-workflow", "templates"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow/indexes", path.join(projectRoot, ".cursor", "ai-video-workflow", "indexes"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(projectRoot, ".cursor", "cranefilm", "workflow"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(projectRoot, ".cursor", "cranefilm", "skills"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".cursor", "cranefilm", "skill-bundles"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "templates", path.join(projectRoot, ".cursor", "cranefilm", "templates"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow/indexes", path.join(projectRoot, ".cursor", "cranefilm", "indexes"));
   await writeGeneratedRuntimeFile(
     projectRoot,
-    path.join(projectRoot, ".cursor", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"),
+    path.join(projectRoot, ".cursor", "cranefilm", "WORKFLOW_OVERVIEW.md"),
     await fs.readFile(path.join(repoRoot, "WORKFLOW_OVERVIEW.md"), "utf8")
   );
   await writeGeneratedRuntimeFile(
     projectRoot,
-    path.join(projectRoot, ".cursor", "rules", "ai-video-workflow.mdc"),
+    path.join(projectRoot, ".cursor", "rules", "cranefilm.mdc"),
     [
       "---",
       "description: AI video workflow runtime entry",
@@ -387,14 +387,14 @@ async function syncCursor(repoRoot: string, projectRoot: string, packRoot: strin
       `- 先读取 \`AGENTS.md\` 和 \`${sharedAgentDocsDir}/\`。`,
       "- 将项目已启用步骤文件作为事实源；研究模式包含步骤零到步骤七，剧本模式包含步骤一到步骤七。",
       "- 将 `project-step-files` 作为跨智能体共享事实源。",
-      "- `.cursor/ai-video-workflow/` 是运行镜像。",
+      "- `.cursor/cranefilm/` 是运行镜像。",
       "- `.cursor/skills/` 是适配器可用的技能包。",
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四文件合同完整。",
-      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.avw/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
+      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.cranefilm/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
       "- 只使用相对链接。",
       "- 凡被剧本、设定或分镜正式采纳的外部资料须复制到项目对应目录（图片进参考素材库 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。",
-      "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP `review_push({ resolves })`）推送待审批次；收到返修意见时优先通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订。",
+      "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `cranefilm review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP `review_push({ resolves })`）推送待审批次；收到返修意见时优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订。",
       "- 平台记忆不是项目事实源。"
     ].join("\n")
   );
@@ -402,14 +402,14 @@ async function syncCursor(repoRoot: string, projectRoot: string, packRoot: strin
 
 async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: string): Promise<void> {
   await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".claude", "skills"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(projectRoot, ".claude", "ai-video-workflow", "workflow"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(projectRoot, ".claude", "ai-video-workflow", "skills"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".claude", "ai-video-workflow", "skill-bundles"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "templates", path.join(projectRoot, ".claude", "ai-video-workflow", "templates"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow/indexes", path.join(projectRoot, ".claude", "ai-video-workflow", "indexes"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(projectRoot, ".claude", "cranefilm", "workflow"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(projectRoot, ".claude", "cranefilm", "skills"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".claude", "cranefilm", "skill-bundles"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "templates", path.join(projectRoot, ".claude", "cranefilm", "templates"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow/indexes", path.join(projectRoot, ".claude", "cranefilm", "indexes"));
   await writeGeneratedRuntimeFile(
     projectRoot,
-    path.join(projectRoot, ".claude", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"),
+    path.join(projectRoot, ".claude", "cranefilm", "WORKFLOW_OVERVIEW.md"),
     await fs.readFile(path.join(repoRoot, "WORKFLOW_OVERVIEW.md"), "utf8")
   );
   await writeFileIfMissing(
@@ -427,29 +427,29 @@ async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: s
       "2. `AGENTS.md`",
       `3. \`${sharedAgentDocsReadmePath}\``,
       "4. `CLAUDE.md`",
-      "5. `.claude/ai-video-workflow/WORKFLOW_OVERVIEW.md`",
+      "5. `.claude/cranefilm/WORKFLOW_OVERVIEW.md`",
       "6. `.claude/skills/<skill>/SKILL.md`",
       "7. 项目中的步骤源文件",
       "",
       "## 运行边界",
       "",
-      "- `.claude/ai-video-workflow/` 是生成的运行镜像。",
+      "- `.claude/cranefilm/` 是生成的运行镜像。",
       "- `.claude/skills/` 包含适配器可用的技能包。",
-      "- `.claude/commands/ai-video-workflow.md` 是命令式交接入口。",
+      "- `.claude/commands/cranefilm.md` 是命令式交接入口。",
       "- 不要把生成的 Obsidian 投影文件当作工作流源文件来编辑。",
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四文件合同完整。",
-      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.avw/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
+      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.cranefilm/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
       "- 只使用相对链接。",
       "- 凡被剧本、设定或分镜正式采纳的外部资料须复制到项目对应目录（图片进参考素材库 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。",
-      "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push({ resolves })`）推送待审批次；收到返修意见时优先通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订。",
+      "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `cranefilm review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push({ resolves })`）推送待审批次；收到返修意见时优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订。",
       "- 平台记忆不是项目事实源。"
     ].join("\n"),
     projectRoot
   );
   await writeGeneratedRuntimeFile(
     projectRoot,
-    path.join(projectRoot, ".claude", "commands", "ai-video-workflow.md"),
+    path.join(projectRoot, ".claude", "commands", "cranefilm.md"),
     [
       "# AI 视频工作流命令入口",
       "",
@@ -458,32 +458,32 @@ async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: s
       "1. 读取 `project.config.yaml`。",
       "2. 读取 `AGENTS.md`。",
       `3. 读取 \`${sharedAgentDocsReadmePath}\` 和 \`${sharedAgentDocsBoundaryPath}\`。`,
-      "4. 读取 `.claude/ai-video-workflow/WORKFLOW_OVERVIEW.md`。",
+      "4. 读取 `.claude/cranefilm/WORKFLOW_OVERVIEW.md`。",
       "5. 使用 `.claude/skills/film-workflow/SKILL.md` 执行工作流。",
-      "6. 只有在改变项目事实时才编辑步骤源文件；严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.avw/shot-overrides.json`，修改 `03_分镜与镜头/` 后须留意锁定冲突提示并保留 `[@显示名](ref:实体编号)` 引用标签；凡被正式采纳的外部资料须复制到项目对应目录（图片进 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。",
-      "7. 修改后运行 `ai-video-workflow content assemble --project <path>` 与 `ai-video-workflow verify --project <path> --ide claude-code`。",
-      "8. 校验通过后执行 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push({ resolves })`）推送至桌面端集中审核；若导演提出返修意见，优先通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订后重推。",
+      "6. 只有在改变项目事实时才编辑步骤源文件；严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.cranefilm/shot-overrides.json`，修改 `03_分镜与镜头/` 后须留意锁定冲突提示并保留 `[@显示名](ref:实体编号)` 引用标签；凡被正式采纳的外部资料须复制到项目对应目录（图片进 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。",
+      "7. 修改后运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide claude-code`。",
+      "8. 校验通过后执行 `cranefilm review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push({ resolves })`）推送至桌面端集中审核；若导演提出返修意见，优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订后重推。",
       "",
-      "不要把 `.claude/ai-video-workflow/`、生成的 Obsidian vault 文件、MCP 资源或平台记忆当作上游创作事实源。源文件是 `project-step-files`。"
+      "不要把 `.claude/cranefilm/`、生成的 Obsidian vault 文件、MCP 资源或平台记忆当作上游创作事实源。源文件是 `project-step-files`。"
     ].join("\n")
   );
 }
 
 async function syncTrae(repoRoot: string, projectRoot: string, packRoot: string): Promise<void> {
   await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".trae", "skills"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(projectRoot, ".trae", "specs", "ai-video-workflow"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "skills"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "skill-bundles"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "templates", path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "templates"));
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow/indexes", path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "indexes"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(projectRoot, ".trae", "specs", "cranefilm"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(projectRoot, ".trae", "documents", "cranefilm", "skills"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".trae", "documents", "cranefilm", "skill-bundles"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "templates", path.join(projectRoot, ".trae", "documents", "cranefilm", "templates"));
+  await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow/indexes", path.join(projectRoot, ".trae", "documents", "cranefilm", "indexes"));
   await writeGeneratedRuntimeFile(
     projectRoot,
-    path.join(projectRoot, ".trae", "documents", "ai-video-workflow", "WORKFLOW_OVERVIEW.md"),
+    path.join(projectRoot, ".trae", "documents", "cranefilm", "WORKFLOW_OVERVIEW.md"),
     await fs.readFile(path.join(repoRoot, "WORKFLOW_OVERVIEW.md"), "utf8")
   );
   await writeGeneratedRuntimeFile(
     projectRoot,
-    path.join(projectRoot, ".trae", "rules", "ai-video-workflow.md"),
+    path.join(projectRoot, ".trae", "rules", "cranefilm.md"),
     [
       "# AI 视频工作流 Trae 运行入口",
       "",
@@ -494,8 +494,8 @@ async function syncTrae(repoRoot: string, projectRoot: string, packRoot: string)
       "1. `project.config.yaml`",
       "2. `AGENTS.md`",
       `3. \`${sharedAgentDocsReadmePath}\``,
-      "4. `.trae/rules/ai-video-workflow.md`",
-      "5. `.trae/documents/ai-video-workflow/WORKFLOW_OVERVIEW.md`",
+      "4. `.trae/rules/cranefilm.md`",
+      "5. `.trae/documents/cranefilm/WORKFLOW_OVERVIEW.md`",
       "6. `.trae/skills/<skill>/SKILL.md`",
       "7. 项目中的步骤源文件",
       "",
@@ -503,15 +503,15 @@ async function syncTrae(repoRoot: string, projectRoot: string, packRoot: string)
       "",
       "- `project-step-files` 是事实源。",
       "- `.trae/skills/` 包含适配器可用的技能包。",
-      "- `.trae/specs/ai-video-workflow/` 包含生成的工作流规格。",
-      "- `.trae/documents/ai-video-workflow/` 是生成的运行镜像。",
+      "- `.trae/specs/cranefilm/` 包含生成的工作流规格。",
+      "- `.trae/documents/cranefilm/` 是生成的运行镜像。",
       "- 不要把生成的 Obsidian 投影文件当作工作流源文件来编辑。",
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四文件合同完整。",
-      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.avw/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
+      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.cranefilm/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
       "- 只使用相对链接。",
       "- 凡被剧本、设定或分镜正式采纳的外部资料须复制到项目对应目录（图片进参考素材库 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。",
-      "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `ai-video-workflow review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP `review_push({ resolves })`）推送待审批次；收到返修意见时优先通过 `ai-video-workflow review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订。",
+      "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `cranefilm review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP `review_push({ resolves })`）推送待审批次；收到返修意见时优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订。",
       "- 平台记忆不是项目事实源。"
     ].join("\n")
   );
@@ -645,7 +645,7 @@ export async function syncProjectIdes(options: SyncProjectIdesOptions): Promise<
     throw new CliUserError("syncProjectIdes requires at least one target IDE or a primaryIde.");
   }
 
-  // 加跨进程写锁前先做 projectRoot 非软链目录校验，防止经由符号链接在外部目录创建 .avw/ 锁文件。
+  // 加跨进程写锁前先做 projectRoot 非软链目录校验，防止经由符号链接在外部目录创建 .cranefilm/ 锁文件。
   const preLockRootStat = await fs.lstat(options.projectRoot).catch((error: unknown) => {
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
     if (code === "ENOENT") {

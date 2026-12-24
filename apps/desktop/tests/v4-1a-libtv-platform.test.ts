@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { mediaRecordPath, parseMediaRecord, resolveSafeProjectRelativePath } from "ai-video-workflow/lib/media-records";
+import { mediaRecordPath, parseMediaRecord, resolveSafeProjectRelativePath } from "cranefilm/lib/media-records";
 
 import { createCliProjectDataSource } from "../src/service/project/cli-data-source.js";
 import { readStoryboardReview } from "../src/service/project/storyboard-review.js";

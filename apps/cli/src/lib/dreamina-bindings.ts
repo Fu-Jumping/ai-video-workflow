@@ -1,8 +1,8 @@
-// 项目级即梦画布与参考图映射持久化（<projectRoot>/.avw/dreamina-bindings.json，已签核 D61）：
+// 项目级即梦画布与参考图映射持久化（<projectRoot>/.cranefilm/dreamina-bindings.json，已签核 D61）：
 // - 跨端共享核心（CLI 与 Desktop 共用同一份 schema、安全守卫与跨进程 Level 1 写锁）；
 // - 仅保存绑定画布公开身份（canvasId / title / webUrl）与本机参考图 sha256 → 远端 resourceId / nodeId 映射；
 // - 严禁保存任何 OAuth 凭据、access token、cookie、signed URL 或 creditToken；
-// - 导出严格零写盘只读函数 readDreaminaBindingsReadOnly（绝不建 .avw/、绝不写 .corrupt-*.bak、绝不加锁）。
+// - 导出严格零写盘只读函数 readDreaminaBindingsReadOnly（绝不建 .cranefilm/、绝不写 .corrupt-*.bak、绝不加锁）。
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import fsp from "node:fs/promises";
@@ -23,7 +23,7 @@ import {
 } from "./url-safety.js";
 
 export const DREAMINA_BINDINGS_FILE_NAME = "dreamina-bindings.json";
-export const DREAMINA_BINDINGS_REL_PATH = `.avw/${DREAMINA_BINDINGS_FILE_NAME}`;
+export const DREAMINA_BINDINGS_REL_PATH = `.cranefilm/${DREAMINA_BINDINGS_FILE_NAME}`;
 export const DREAMINA_BINDINGS_SCHEMA_VERSION = 1 as const;
 export const ALLOWED_DREAMINA_WEB_HOSTS = new Set<string>([
   "jimeng.jianying.com",
@@ -187,14 +187,14 @@ export function emptyDreaminaBindings(): DreaminaProjectBindings {
   };
 }
 
-/** 校验并解析 `<projectRoot>/.avw/dreamina-bindings.json` 绝对路径，确保不越出项目根边界。 */
+/** 校验并解析 `<projectRoot>/.cranefilm/dreamina-bindings.json` 绝对路径，确保不越出项目根边界。 */
 export function dreaminaBindingsPath(projectRoot: string): string {
   const trimmed = projectRoot.trim();
   if (trimmed.length === 0 || CONTROL_CHAR_PATTERN.test(trimmed)) {
     throw new Error("无效的项目根目录路径，已拒绝访问即梦绑定文件。");
   }
   const resolvedRoot = path.resolve(trimmed);
-  const target = path.resolve(resolvedRoot, ".avw", DREAMINA_BINDINGS_FILE_NAME);
+  const target = path.resolve(resolvedRoot, ".cranefilm", DREAMINA_BINDINGS_FILE_NAME);
   if (!isSameOrInsidePath(resolvedRoot, target)) {
     throw new Error("即梦绑定文件路径越出项目根目录边界。");
   }
@@ -235,7 +235,7 @@ function assertCleanPublicUrl(rawUrl: string | null | undefined): string | null 
     throw new Error(`画布链接域名未在官方即梦白名单内：${host}`);
   }
   if (hasForbiddenUrlParamText(parsed.search)) {
-    throw new Error("画布链接包含签名或令牌查询参数，严禁持久化到 .avw/dreamina-bindings.json。");
+    throw new Error("画布链接包含签名或令牌查询参数，严禁持久化到 .cranefilm/dreamina-bindings.json。");
   }
   if (parsed.hash.length === 0 || parsed.hash === "#") {
     // 清理无害空 `#` 尾缀，避免冗余空片段落盘。
@@ -253,7 +253,7 @@ function assertCleanPublicUrl(rawUrl: string | null | undefined): string | null 
       FORBIDDEN_HASH_CREDENTIAL_PATTERN.test(hashBody) ||
       FORBIDDEN_HASH_CREDENTIAL_PATTERN.test(decodedHashBody)
     ) {
-      throw new Error("画布链接片段（hash）包含敏感签名、令牌或凭据信息，严禁持久化到 .avw/dreamina-bindings.json。");
+      throw new Error("画布链接片段（hash）包含敏感签名、令牌或凭据信息，严禁持久化到 .cranefilm/dreamina-bindings.json。");
     }
   }
   return parsed.toString();
@@ -312,10 +312,10 @@ export function assertNoForbiddenBindingFields(value: unknown, trail = "root"): 
   }
   for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
     if (hasForbiddenBindingKey(key)) {
-      throw new Error(`安全拦截：.avw/dreamina-bindings.json 严禁写入敏感字段「${trail}.${key}」。`);
+      throw new Error(`安全拦截：.cranefilm/dreamina-bindings.json 严禁写入敏感字段「${trail}.${key}」。`);
     }
     if (typeof nested === "string" && (FORBIDDEN_URL_PARAM_PATTERN.test(nested) || hasForbiddenUrlParamText(nested))) {
-      throw new Error(`安全拦截：.avw/dreamina-bindings.json 严禁写入含临时签名或令牌的链接（${trail}.${key}）。`);
+      throw new Error(`安全拦截：.cranefilm/dreamina-bindings.json 严禁写入含临时签名或令牌的链接（${trail}.${key}）。`);
     }
     assertNoForbiddenBindingFields(nested, `${trail}.${key}`);
   }
@@ -443,17 +443,17 @@ export function sanitizeDreaminaBindingsForPersistence(
 }
 
 /**
- * 严格零写盘只读读取 `.avw/dreamina-bindings.json`（供 CLI `dreamina status` / `lookup-upload` 与 MCP 直接调用）：
+ * 严格零写盘只读读取 `.cranefilm/dreamina-bindings.json`（供 CLI `dreamina status` / `lookup-upload` 与 MCP 直接调用）：
  * - 文件不存在返回 `{ ok: true, exists: false, corrupt: false, bindings: null }`；
  * - JSON 损坏、软链或字段非法返回 `{ ok: false, exists: true, corrupt: true, error, bindings: null }`；
- * - 绝不写 `.corrupt-*.bak`、绝不建 `.avw/`、绝不加锁。
+ * - 绝不写 `.corrupt-*.bak`、绝不建 `.cranefilm/`、绝不加锁。
  */
 export async function readDreaminaBindingsReadOnly(
   projectRoot: string
 ): Promise<ReadDreaminaBindingsReadOnlyResult> {
   const filePath = dreaminaBindingsPath(projectRoot);
   const resolvedRoot = path.resolve(projectRoot.trim());
-  const avwDir = path.join(resolvedRoot, ".avw");
+  const avwDir = path.join(resolvedRoot, ".cranefilm");
 
   const avwStat = await fsp.lstat(avwDir).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
@@ -467,7 +467,7 @@ export async function readDreaminaBindingsReadOnly(
       ok: false,
       exists: true,
       corrupt: true,
-      error: ".avw 不是普通目录（发现符号链接或非目录）。",
+      error: ".cranefilm 不是普通目录（发现符号链接或非目录）。",
       bindings: null
     };
   }
@@ -484,7 +484,7 @@ export async function readDreaminaBindingsReadOnly(
       ok: false,
       exists: true,
       corrupt: true,
-      error: ".avw/dreamina-bindings.json 不是常规文件（发现符号链接或目录）。",
+      error: ".cranefilm/dreamina-bindings.json 不是常规文件（发现符号链接或目录）。",
       bindings: null
     };
   }
@@ -497,7 +497,7 @@ export async function readDreaminaBindingsReadOnly(
       ok: false,
       exists: true,
       corrupt: true,
-      error: `无法读取 .avw/dreamina-bindings.json：${error instanceof Error ? error.message : String(error)}`,
+      error: `无法读取 .cranefilm/dreamina-bindings.json：${error instanceof Error ? error.message : String(error)}`,
       bindings: null
     };
   }

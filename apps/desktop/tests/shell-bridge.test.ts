@@ -27,11 +27,11 @@ describe("壳桥接层（方式甲：主进程同款入口）", () => {
     expect(bridge.port).toBeGreaterThan(0);
     const res = await fetch(`http://127.0.0.1:${bridge.port}/api/health`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, service: "avw-desktop" });
+    expect(await res.json()).toEqual({ ok: true, service: "cranefilm-desktop" });
 
     const status = await bridge.getStatus();
     expect(status.servicePort).toBe(bridge.port);
-    expect(status.health).toEqual({ ok: true, service: "avw-desktop" });
+    expect(status.health).toEqual({ ok: true, service: "cranefilm-desktop" });
     expect(["env", "internal"]).toContain(status.tokenSource);
     expect(status.requestedModelId.length).toBeGreaterThan(0);
   });

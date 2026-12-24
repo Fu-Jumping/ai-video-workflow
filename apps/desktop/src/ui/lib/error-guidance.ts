@@ -38,7 +38,7 @@ const GUIDANCE_BY_CODE: Record<string, ErrorGuidance> = {
   },
   "newer-version-project": {
     title: "需要更新版桌面端",
-    advice: "该项目由更新版本创建，请升级 AVW 桌面端后再打开。",
+    advice: "该项目由更新版本创建，请升级 CraneFilm 桌面端后再打开。",
   },
   "invalid-project-config": {
     title: "项目配置损坏",
@@ -123,11 +123,11 @@ const GUIDANCE_BY_CODE: Record<string, ErrorGuidance> = {
   },
   "service-unreachable": {
     title: "本地服务不可达",
-    advice: "请重启 AVW 桌面端后重试。",
+    advice: "请重启 CraneFilm 桌面端后重试。",
   },
   "bridge-unavailable": {
     title: "桌面壳未就绪",
-    advice: "请在 AVW 桌面应用窗口内使用。",
+    advice: "请在 CraneFilm 桌面应用窗口内使用。",
   },
   "internal-error": {
     title: "服务内部错误",
@@ -410,7 +410,7 @@ const GUIDANCE_BY_CODE: Record<string, ErrorGuidance> = {
   },
   "review-annotations-corrupt": {
     title: "返修工单记录文件损坏",
-    advice: "系统已保护原文件未覆盖，请检查或修复 .avw/review-annotations.json 后刷新。",
+    advice: "系统已保护原文件未覆盖，请检查或修复 .cranefilm/review-annotations.json 后刷新。",
   },
   "review-annotation-not-found": {
     title: "未找到该返修工单",

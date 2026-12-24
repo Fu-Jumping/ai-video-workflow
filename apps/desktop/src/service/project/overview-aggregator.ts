@@ -1,7 +1,7 @@
 import { copyFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
 import {
   CONTENT_ROOT_DIRECTORY,
   DEFAULT_PACK,
@@ -12,15 +12,15 @@ import {
   effectiveKeyframeMode,
   effectiveMaxShotSeconds,
   effectiveWorkflowProfile,
-} from "ai-video-workflow/lib/constants";
-import { parseDispatchSheetSections } from "ai-video-workflow/lib/shot-graph";
-import { buildContentTree, shotCreativeDuration, type ContentTreeShot } from "ai-video-workflow/lib/content-tree";
-import { checkProjectFreshness, DEFAULT_FRESHNESS_THRESHOLD_SECONDS } from "ai-video-workflow/lib/doctor";
-import { canonicalMediaObjectId, canonicalMediaPurpose, videoPurpose } from "ai-video-workflow/lib/media-records";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
-import { lintProjectPrompts } from "ai-video-workflow/lib/prompt-linter";
-import { verifyProject } from "ai-video-workflow/lib/verify";
-import type { KeyframeMode, VerificationIssue, WorkflowProfile } from "ai-video-workflow/lib/types";
+} from "cranefilm/lib/constants";
+import { parseDispatchSheetSections } from "cranefilm/lib/shot-graph";
+import { buildContentTree, shotCreativeDuration, type ContentTreeShot } from "cranefilm/lib/content-tree";
+import { checkProjectFreshness, DEFAULT_FRESHNESS_THRESHOLD_SECONDS } from "cranefilm/lib/doctor";
+import { canonicalMediaObjectId, canonicalMediaPurpose, videoPurpose } from "cranefilm/lib/media-records";
+import { readProjectConfig } from "cranefilm/lib/project-config";
+import { lintProjectPrompts } from "cranefilm/lib/prompt-linter";
+import { verifyProject } from "cranefilm/lib/verify";
+import type { KeyframeMode, VerificationIssue, WorkflowProfile } from "cranefilm/lib/types";
 
 import { readPublishWorkspace } from "../publish/store.js";
 import { listExternalReviewQueue, syncBaselineAfterDesktopWrite, UNPUSHED_BATCH_ID } from "./external-review-service.js";
@@ -33,7 +33,7 @@ import { notOpenError, type ProjectSession } from "./session.js";
 import { scanStep2SettingsCatalog } from "./setting-rename.js";
 import { pendingStructureRechecks } from "./structure-recheck.js";
 import type { StructuredToolResult } from "./read-types.js";
-import { loadMaterialIndex } from "ai-video-workflow/lib/content-assemble";
+import { loadMaterialIndex } from "cranefilm/lib/content-assemble";
 
 export type OverviewStepRoute =
   | "planning"
@@ -201,7 +201,7 @@ function sanitizeHumanText(
   sceneLabelMap?: Map<string, string>,
 ): string {
   let text = raw
-    .replace(/\b(?:ai-video-workflow|avw)\s+[a-z0-9-]+(?:\s+--?[A-Za-z0-9-]+(?:\s+(?:"[^"]*"|'[^']*'|\S+))?)*/giu, "工作流更新命令")
+    .replace(/\b(?:cranefilm|avw)\s+[a-z0-9-]+(?:\s+--?[A-Za-z0-9-]+(?:\s+(?:"[^"]*"|'[^']*'|\S+))?)*/giu, "工作流更新命令")
     .replace(/--[A-Za-z0-9-]+(?:\s+(?:"[^"]*"|'[^']*'))?/gu, "")
     .replace(/[A-Za-z]:\\[^\s"'<>()]+/gu, "项目目录")
     .replace(/[A-Za-z]:\/[^\s"'<>()]+/gu, "项目目录")
@@ -1270,7 +1270,7 @@ export async function runAutoHealthCheck(session: ProjectSession): Promise<Struc
       if (dryRun === null || actionableChanges.length === 0) return;
       if (!actionableChanges.every((change) => isSafeInternalIndexPath(change.relPath))) return;
       const stamp = checkedAt.replace(/[:.]/gu, "-");
-      const backupRel = path.posix.join(".avw", "snapshots", `auto-health-${stamp}`);
+      const backupRel = path.posix.join(".cranefilm", "snapshots", `auto-health-${stamp}`);
       const backupAbs = path.join(projectRoot, backupRel);
       await mkdir(backupAbs, { recursive: true });
       for (const change of actionableChanges) {

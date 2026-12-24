@@ -15,10 +15,10 @@ The local library uses `SRC-xxxx` source IDs. Step 1 may inherit `04_创作简�
 Source archiving and reference ingestion commands:
 
 ```powershell
-ai-video-workflow research ingest --project <project-path> --source <url-or-file> --platform auto
-ai-video-workflow research inbox --project <project-path>
-ai-video-workflow ref ingest <local-file-or-dir> --project <project-path>
-ai-video-workflow ref list --project <project-path>
+cranefilm research ingest --project <project-path> --source <url-or-file> --platform auto
+cranefilm research inbox --project <project-path>
+cranefilm ref ingest <local-file-or-dir> --project <project-path>
+cranefilm ref list --project <project-path>
 ```
 
-When archiving external reference documents via `ref ingest` (or Desktop Reference Library import), Step-0-enabled projects automatically deduplicate by SHA-256 into `00_前期研究/_资料库/SRC-xxxx/` and sync both `01_资料索引.md` and `.avw/references.json` (projects without Step 0 archive into `assets/library/docs/DOC-xxxx/`). Raw source packages, media, browser profiles, cookies, and complete raw comment packages are gitignored by default.
+When archiving external reference documents via `ref ingest` (or Desktop Reference Library import), Step-0-enabled projects automatically deduplicate by SHA-256 into `00_前期研究/_资料库/SRC-xxxx/` and sync both `01_资料索引.md` and `.cranefilm/references.json` (projects without Step 0 archive into `assets/library/docs/DOC-xxxx/`). Raw source packages, media, browser profiles, cookies, and complete raw comment packages are gitignored by default.

@@ -317,7 +317,7 @@ describe.skipIf(
         env: { ...process.env, JY_DIR: jianyingDir! }, timeout: 60000
       });
       const decoded = await fs.readFile(plainCopy, "utf8");
-      const expected = await fs.readFile(path.join(result.draftDir!, ".avw", "draft_content.plain.json"), "utf8");
+      const expected = await fs.readFile(path.join(result.draftDir!, ".cranefilm", "draft_content.plain.json"), "utf8");
       expect(decoded).toBe(expected);
       const parsed = JSON.parse(decoded) as { duration: number; new_version: string };
       expect(parsed.duration).toBe(5000000);
@@ -332,7 +332,7 @@ describe.skipIf(
       expect(index.all_draft_store[0]!.draft_name).toBe("avw-draft-it");
       expect(index.all_draft_store.some((entry) => entry.draft_name === "既有草稿")).toBe(true);
       expect(index.draft_ids).toBe(2);
-      await expect(fs.pathExists(path.join(result.draftDir!, ".avw", "root_meta_info.backup.json"))).resolves.toBe(true);
+      await expect(fs.pathExists(path.join(result.draftDir!, ".cranefilm", "root_meta_info.backup.json"))).resolves.toBe(true);
     }
   );
 

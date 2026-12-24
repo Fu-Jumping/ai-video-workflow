@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
-import { assetLibraryDraftsDirectory, assetLibraryReferencesDirectory } from "ai-video-workflow/lib/media-records";
+import { assetLibraryDraftsDirectory, assetLibraryReferencesDirectory } from "cranefilm/lib/media-records";
 
 import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";

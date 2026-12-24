@@ -5,7 +5,7 @@ description: Guide external AI assistants to keep English and Simplified Chinese
 
 # contrib-docs-sync
 
-Maintain strict 1:1 English (`en`) and Simplified Chinese (`zh`) parity across all public documentation in **`ai-video-workflow`**.
+Maintain strict 1:1 English (`en`) and Simplified Chinese (`zh`) parity across all public documentation in **`cranefilm`**.
 
 ## Scope of Bilingual Public Docs
 

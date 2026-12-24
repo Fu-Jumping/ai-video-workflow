@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
-import { writeMediaRecord } from "ai-video-workflow/lib/media-records";
-import { readProjectConfig, setLibtvTargetOverride } from "ai-video-workflow/lib/project-config";
-import { pushReviewBatch } from "ai-video-workflow/lib/review-queue";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
+import { writeMediaRecord } from "cranefilm/lib/media-records";
+import { readProjectConfig, setLibtvTargetOverride } from "cranefilm/lib/project-config";
+import { pushReviewBatch } from "cranefilm/lib/review-queue";
 
 import { createProjectAt } from "../src/service/project/create-project.js";
 import { buildOverviewDashboard } from "../src/service/project/overview-aggregator.js";

@@ -127,7 +127,7 @@ describe("F-P1-18：Step 6 多画幅分辨率表、缺失片段时间线口径�
     });
     expect(out.generated).toBe(true);
     if (out.generated) {
-      const content = JSON.parse(readFileSync(path.join(out.draftDir, ".avw", "draft_content.plain.json"), "utf8")) as {
+      const content = JSON.parse(readFileSync(path.join(out.draftDir, ".cranefilm", "draft_content.plain.json"), "utf8")) as {
         canvas_config: { width: number; height: number };
       };
       expect(content.canvas_config).toEqual({ width: 2520, height: 1080 });
@@ -325,8 +325,8 @@ describe("F-P1-19 / F-P1-20 / F-P1-21 / F-P2-20：路由、上传、编解码防
 
   it("封面上传放行 >1MB 本地图片并拦住大小写 .AVW/隐藏文件；PNG 解压炸弹与畸形 JPEG/WebP/IHDR 安全拒绝；16:9 母版为 1920x1080", async () => {
     const root = await makeFixture("cover-sec");
-    mkdirSync(path.join(root, ".avw"), { recursive: true });
-    const secretInAvw = path.join(root, ".avw", "secret.png");
+    mkdirSync(path.join(root, ".cranefilm"), { recursive: true });
+    const secretInAvw = path.join(root, ".cranefilm", "secret.png");
     writeFileSync(secretInAvw, renderCleanCoverPng(64, 64));
 
     const hMaster = await generateDedicatedMasterCover({ projectRoot: root, orientation: "16:9" });

@@ -62,7 +62,7 @@ function fingerprintTree(root: string): Map<string, string> {
 function withoutTaskRecord(fingerprint: Map<string, string>): Map<string, string> {
   const out = new Map<string, string>();
   for (const [key, value] of fingerprint) {
-    if (key === ".avw/tasks.jsonl" || key === ".avw/tasks.md" || key === ".avw/project.lock") continue;
+    if (key === ".cranefilm/tasks.jsonl" || key === ".cranefilm/tasks.md" || key === ".cranefilm/project.lock") continue;
     out.set(key, value);
   }
   return out;
@@ -259,7 +259,7 @@ describe("POST /api/health-check 请求级", () => {
 
   it("触发后只写任务机器记录和只读投影，其他项目文件全部原样", async () => {
     expect(withoutTaskRecord(fingerprintTree(projectRoot))).toEqual(withoutTaskRecord(fingerprintBefore));
-    const taskDir = path.join(projectRoot, ".avw");
+    const taskDir = path.join(projectRoot, ".cranefilm");
     expect(existsSync(taskDir)).toBe(true);
     expect(readdirSync(taskDir).sort()).toEqual(["project.lock", "review-baseline", "tasks.jsonl", "tasks.md"].sort());
     expect(readFileSync(path.join(taskDir, "tasks.md"), "utf8")).toContain("机器文件是唯一事实源");

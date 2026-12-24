@@ -433,7 +433,7 @@ process.exit(1);
     expect(readFileSync(path.join(path.dirname(bindingsFile), bindingsBak[0]!), "utf8")).toBe("{corrupt-dreamina-json");
 
     // 2) references.json 损坏 -> 备份并阻断导入覆盖
-    const refsFile = path.join(projectRoot, ".avw", "references.json");
+    const refsFile = path.join(projectRoot, ".cranefilm", "references.json");
     writeFileSync(refsFile, "not-valid-json", "utf8");
     await expect(readReferencesIndex(projectRoot)).rejects.toBeInstanceOf(CorruptReferencesIndexError);
     await expect(listReferences(projectRoot)).rejects.toBeInstanceOf(CorruptReferencesIndexError);
@@ -485,7 +485,7 @@ process.exit(1);
     await expect(assertSafeProjectMediaReference(projectRoot, ".git/config.png")).rejects.toMatchObject({
       code: "media-ref-hidden-segment",
     });
-    await expect(assertSafeProjectMediaReference(projectRoot, ".avw/dreamina-bindings.json")).rejects.toMatchObject({
+    await expect(assertSafeProjectMediaReference(projectRoot, ".cranefilm/dreamina-bindings.json")).rejects.toMatchObject({
       code: "media-ref-hidden-segment",
     });
     await expect(assertSafeProjectMediaReference(projectRoot, "assets/refs/notes.txt")).rejects.toMatchObject({

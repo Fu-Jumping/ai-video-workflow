@@ -1,5 +1,5 @@
 // 项目内自由创作台（生图 + 无声生视频）：
-// - 全项目内执行，产出落 assets/library/drafts/ 并记入 .avw/references.json（origin=freeform_gen）；
+// - 全项目内执行，产出落 assets/library/drafts/ 并记入 .cranefilm/references.json（origin=freeform_gen）；
 // - 接入 65 模型目录与独立单价表、占位符有序校验、切换低限额模型时阻塞并提示用户裁剪多余参考；
 // - 自由创作视频禁用音频选项；所有生成必须经冻结授权快照与 TaskManager 调度。
 import {
@@ -12,9 +12,9 @@ import {
   getVideoRefLimits,
   resolveLegacyVideoModelKey,
   validateModelSettings,
-} from "ai-video-workflow/lib/libtv/model-catalog";
-import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "ai-video-workflow/lib/libtv/model-pricing";
-import { assetLibraryDraftsDirectory } from "ai-video-workflow/lib/media-records";
+} from "cranefilm/lib/libtv/model-catalog";
+import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "cranefilm/lib/libtv/model-pricing";
+import { assetLibraryDraftsDirectory } from "cranefilm/lib/media-records";
 
 import type { TaskManager } from "../tasks/manager.js";
 import type { BatchSnapshot, GenerationPlatformName } from "../tasks/batch-authorization.js";
@@ -399,7 +399,7 @@ export async function generateFreeformDraft(
   };
 }
 
-/** 自由创作产出落盘到 drafts/ 后就地登记进 .avw/references.json（origin=freeform_gen）。 */
+/** 自由创作产出落盘到 drafts/ 后就地登记进 .cranefilm/references.json（origin=freeform_gen）。 */
 export async function registerFreeformOutputInLibrary(
   projectRoot: string,
   input: { relativePath: string; fileName: string; sourceNote?: string },

@@ -1,4 +1,4 @@
-// 生成成本账本投影（.avw/generation-ledger.md）：区分真实平台（LibTV）与本地模拟记录，汇总按表估算点数与平台实扣点数。
+// 生成成本账本投影（.cranefilm/generation-ledger.md）：区分真实平台（LibTV）与本地模拟记录，汇总按表估算点数与平台实扣点数。
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { AVW_DIR_NAME, AVW_GENERATION_LEDGER_MD_REL_PATH, GENERATION_LEDGER_JSONL_FILE_NAME } from "../persist/avw-paths.js";

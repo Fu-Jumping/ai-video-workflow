@@ -73,8 +73,8 @@ async function seedTempRelease(
   await writeTestAsar(
     path.join(rootDir, "resources", "app.asar"),
     options.asarEntries ?? {
-      "package.json": JSON.stringify({ name: "avw-desktop", version: "0.1.0" }),
-      "out/renderer/ui/index.html": "<!doctype html><html><body>AVW Desktop</body></html>\n",
+      "package.json": JSON.stringify({ name: "cranefilm-desktop", version: "0.1.0" }),
+      "out/renderer/ui/index.html": "<!doctype html><html><body>CraneFilm</body></html>\n",
       "out/renderer/assets/ui.js": "export const placeholder = 'C:\\\\Users\\\\example\\\\demo';\n",
     },
   );
@@ -144,7 +144,7 @@ describe("F-P1-48: app.asar 内容扫描与 --require-ffmpeg-binaries 13 项强�
     await seedTempRelease(leakyAsarDir, {
       withFfmpegBinaries: true,
       asarEntries: {
-        "package.json": JSON.stringify({ name: "avw-desktop" }),
+        "package.json": JSON.stringify({ name: "cranefilm-desktop" }),
         "out/renderer/ui/index.html": `<html><body>${winUserLeak}</body></html>`,
         "out/renderer/assets/app.js": `const p = "${unixUserLeak}";`,
         "out/renderer/renderer/index.html": "<html>debug</html>",
@@ -199,7 +199,7 @@ describe("F-P2-18 & F-P2-19: 包元数据、Q5 清理与方式乙子进程 trash
       scripts: Record<string, string>;
     };
     expect(pkg.description).not.toContain("E0 调试阶段");
-    expect(pkg.description).toContain("AVW Desktop");
+    expect(pkg.description).toContain("CraneFilm");
     expect(pkg.scripts["build:q5-exp-a"]).toBeUndefined();
     expect(pkg.scripts["desktop:audit-package"]).toContain("--require-ffmpeg-binaries");
     expect(pkg.scripts["desktop:dist"]).toContain("--require-ffmpeg-binaries");
@@ -219,7 +219,7 @@ describe("F-P2-18 & F-P2-19: 包元数据、Q5 清理与方式乙子进程 trash
       import { createServer } from "node:http";
       const srv = createServer((_req, res) => {
         res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({ ok: true, service: "avw-desktop" }));
+        res.end(JSON.stringify({ ok: true, service: "cranefilm-desktop" }));
       });
       srv.listen(0, "127.0.0.1", () => {
         const port = srv.address().port;

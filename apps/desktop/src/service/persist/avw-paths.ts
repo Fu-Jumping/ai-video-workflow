@@ -1,7 +1,7 @@
 import path from "node:path";
 
 /** 创作项目根目录下唯一的桌面运行期隐藏目录名。 */
-export const AVW_DIR_NAME = ".avw";
+export const AVW_DIR_NAME = ".cranefilm";
 
 export const PROJECT_LOCK_FILE_NAME = "project.lock";
 export const SEQUENCE_FILE_NAME = "sequence.json";
@@ -72,13 +72,13 @@ export function assertSafeAvwSegment(segment: string, label = "路径段"): stri
   return segment;
 }
 
-/** 获取 `<projectRoot>/.avw` 绝对路径。 */
+/** 获取 `<projectRoot>/.cranefilm` 绝对路径。 */
 export function avwDirPath(projectRoot: string): string {
   return path.join(projectRoot, AVW_DIR_NAME);
 }
 
 /**
- * 在 `<projectRoot>/.avw` 内按安全段名拼接绝对路径；任何越界或非法段直接抛错。
+ * 在 `<projectRoot>/.cranefilm` 内按安全段名拼接绝对路径；任何越界或非法段直接抛错。
  */
 export function resolveAvwSafePath(projectRoot: string, ...segments: string[]): string {
   const root = path.resolve(avwDirPath(projectRoot));

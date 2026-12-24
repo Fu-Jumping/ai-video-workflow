@@ -16,7 +16,7 @@ beforeEach(async () => {
   projectRoot = path.join(sandboxDir, "project");
   outsideDir = path.join(sandboxDir, "outside");
   await mkdir(path.join(projectRoot, "outputs"), { recursive: true });
-  await mkdir(path.join(projectRoot, ".avw", "cache"), { recursive: true });
+  await mkdir(path.join(projectRoot, ".cranefilm", "cache"), { recursive: true });
   await mkdir(path.join(projectRoot, ".git"), { recursive: true });
   await mkdir(path.join(projectRoot, "folder.png"), { recursive: true });
   await mkdir(outsideDir, { recursive: true });
@@ -24,7 +24,7 @@ beforeEach(async () => {
   await writeFile(path.join(projectRoot, "outputs", "shot 1.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   await writeFile(path.join(projectRoot, "outputs", "frame.bmp"), Buffer.from([0x42, 0x4d, 0x10, 0x00]));
   await writeFile(path.join(projectRoot, "outputs", "clip.mp4"), Buffer.from("0123456789abcdef"));
-  await writeFile(path.join(projectRoot, ".avw", "cache", "thumb.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  await writeFile(path.join(projectRoot, ".cranefilm", "cache", "thumb.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   await writeFile(path.join(projectRoot, ".git", "HEAD"), "ref: refs/heads/main\n");
   await writeFile(path.join(projectRoot, ".git", "secret-img.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   await writeFile(path.join(projectRoot, ".env"), "SECRET=1\n");
@@ -75,7 +75,7 @@ describe("electron/media-protocol 四重校验（C-22）", () => {
     }
   });
 
-  it("② 拦截编码/原始遍历、空字节、反斜杠、盘符冒号及非 .avw 隐藏敏区", async () => {
+  it("② 拦截编码/原始遍历、空字节、反斜杠、盘符冒号及非 .cranefilm 隐藏敏区", async () => {
     const fetchFile = vi.fn();
     const handler = createAvwMediaHandler({ getProjectRoot: () => projectRoot, fetchFile });
 
@@ -116,7 +116,7 @@ describe("electron/media-protocol 四重校验（C-22）", () => {
     expect(fetchFile).not.toHaveBeenCalled();
   });
 
-  it("④ 非媒体文件一概返 403；合法媒体放行 .avw 与正常路径并透传 Range 206 及 nosniff", async () => {
+  it("④ 非媒体文件一概返 403；合法媒体放行 .cranefilm 与正常路径并透传 Range 206 及 nosniff", async () => {
     const fetchFile = vi.fn(async (fileUrl: string, init: { method: string; headers: Headers }) => {
       return new Response("2345", {
         status: init.headers.has("range") ? 206 : 200,
@@ -162,8 +162,8 @@ describe("electron/media-protocol 四重校验（C-22）", () => {
     expect(calledInit.headers.get("if-modified-since")).toBe("Wed, 21 Oct 2015 07:28:00 GMT");
     expect(calledInit.headers.get("x-evil-header")).toBeNull();
 
-    // .avw 内缓存图片与含空格文件名同样允许；HEAD 与 204/304 无体响应显式置空 body 且不抛错
-    const avwThumb = await handler(new Request("avw-media://project/.avw/cache/thumb.png", { method: "HEAD" }));
+    // .cranefilm 内缓存图片与含空格文件名同样允许；HEAD 与 204/304 无体响应显式置空 body 且不抛错
+    const avwThumb = await handler(new Request("avw-media://project/.cranefilm/cache/thumb.png", { method: "HEAD" }));
     expect(avwThumb.status).toBe(200);
     expect(avwThumb.body).toBeNull();
     const spaced = await handler(new Request("avw-media://project/outputs/shot%201.png"));

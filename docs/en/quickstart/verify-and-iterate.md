@@ -1,13 +1,13 @@
 # Verify, Review, and Iterate
 
-This page explains how to run `verify` in a "pass each step before moving on" daily rhythm, how to review external AI edits in **AVW Desktop `#/review`**, and what to watch for when editing mid-project or rewriting wholesale.
+This page explains how to run `verify` in a "pass each step before moving on" daily rhythm, how to review external AI edits in **CraneFilm `#/review`**, and what to watch for when editing mid-project or rewriting wholesale.
 
 ## Step-by-Step Verification (`--step`)
 
 `verify` checks the whole project by default. To confirm only "the steps completed so far" (skipping checks that depend on later outputs), add `--step`:
 
 ```powershell
-ai-video-workflow verify --project <project-path> --ide <ide> --step 3
+cranefilm verify --project <project-path> --ide <ide> --step 3
 ```
 
 - `--step N` (`0..7`) verifies the contracts of Steps `0..N` and skips checks requiring artifacts from Step `N+1` onward.
@@ -21,27 +21,27 @@ ai-video-workflow verify --project <project-path> --ide <ide> --step 3
 
 **`verify` passing ≠ creative content meeting your directorial bar.** Quality gates such as psychological wording, director explanations, context dependence, lazy inheritance, or shrunken copyable prompts (see `packs/official-ai-video/workflow/quality-gates.md` §4.5) are reviewed by you and your AI collaborators.
 
-## Centralized Review in AVW Desktop (`#/review`)
+## Centralized Review in CraneFilm (`#/review`)
 
 When an external AI edits formal Step files and submits a batch, follow this end-to-end director review loop:
 
-1. **External AI prepares & pushes**: after editing canonical Markdown files, the agent runs `content assemble` + `verify` (plus optional read-only MCP checks: `analyze_impact`, `check_project_freshness`, `lint_project_prompts`, `get_review_queue_status`, `list_media_status`, `get_dreamina_status`) and calls `ai-video-workflow review push --project <path> --title "<title>" --summary "<summary>"` (or MCP `review_push`).
+1. **External AI prepares & pushes**: after editing canonical Markdown files, the agent runs `content assemble` + `verify` (plus optional read-only MCP checks: `analyze_impact`, `check_project_freshness`, `lint_project_prompts`, `get_review_queue_status`, `list_media_status`, `get_dreamina_status`) and calls `cranefilm review push --project <path> --title "<title>" --summary "<summary>"` (or MCP `review_push`).
 2. **Open Centralized Review (`#/review`) in Desktop**: the left sidebar badge displays pending review count. Click into `#/review` and filter by category (Script, Settings, Storyboard, Prompts, Publish).
 3. **Inspect field-level red/green diffs & dual peek**:
-   - The center stage compares changed fields against `.avw/review-baseline/` and summarizes `verify` / Prompt Linter / freshness checks.
+   - The center stage compares changed fields against `.cranefilm/review-baseline/` and summarizes `verify` / Prompt Linter / freshness checks.
    - The right peek pane lets you toggle between **Current Draft** (on disk now) and **Baseline Original** (before this edit).
 4. **Decide per batch, per file, or per field**:
-   - **Accept all**: marks the batch resolved and advances `.avw/review-baseline/` to the accepted state.
+   - **Accept all**: marks the batch resolved and advances `.cranefilm/review-baseline/` to the accepted state.
    - **Partial keep / revert**: inside a single file, keep the fields you like and revert the ones you do not — Desktop writes the merged Markdown cleanly and advances the baseline.
-   - **Check manual lock conflicts**: if a shot was manually locked in `.avw/shot-overrides.json`, `#/review` highlights the conflict so you choose whether to keep your locked prompt or unlock and adopt the new draft.
-5. **Issue `ANN-xxx` revision tickets**: click **Request Revision** on any file or field to record a structured ticket in `.avw/review-annotations.json` (mirrored to `文档/智能体工作区/待返修批注.md`).
-6. **External AI resolves & re-pushes**: the agent reads open tickets via `ai-video-workflow review annotations --project <path>` or MCP `list_open_annotations` / `ai-video-workflow://review/annotations`, applies fixes, re-runs `content assemble` + `verify`, and calls `review push --resolves ANN-001` (or MCP `review_push({ resolves: ["ANN-001"] })`) to auto-close the handled tickets.
+   - **Check manual lock conflicts**: if a shot was manually locked in `.cranefilm/shot-overrides.json`, `#/review` highlights the conflict so you choose whether to keep your locked prompt or unlock and adopt the new draft.
+5. **Issue `ANN-xxx` revision tickets**: click **Request Revision** on any file or field to record a structured ticket in `.cranefilm/review-annotations.json` (mirrored to `文档/智能体工作区/待返修批注.md`).
+6. **External AI resolves & re-pushes**: the agent reads open tickets via `cranefilm review annotations --project <path>` or MCP `list_open_annotations` / `cranefilm://review/annotations`, applies fixes, re-runs `content assemble` + `verify`, and calls `review push --resolves ANN-001` (or MCP `review_push({ resolves: ["ANN-001"] })`) to auto-close the handled tickets.
 
-> Legacy projects created before `.avw/review-baseline/` existed must run `ai-video-workflow review baseline-init --project <path>` **before** the first external AI edit so round-1 diffs are captured properly.
+> Legacy projects created before `.cranefilm/review-baseline/` existed must run `cranefilm review baseline-init --project <path>` **before** the first external AI edit so round-1 diffs are captured properly.
 
 ## What `init` Seeds
 
-`init` seeds: the five Step 0 research files (research mode), the four `01_概念策划/` files (`00_决策记录.md`, `01_自由抽卡沙盒.md`, `故事内核.md`, `剧本.md`), `02_世界设定/` (`00_设定总表.md` plus per-entity category directories `角色/`, `场景/`, `道具/`, `风格/`), the two `03_分镜与镜头/` overview tables (`00_镜头总表.md`, `01_分镜总表.md`), the top-level dispatch sheets `04_关键帧生成/00_图片发片提示词总单.md` and `05_视频生成/00_视频发片提示词总单.md` (plus `05_视频生成/_衔接帧/`), the Step 6 execution plans (`00_执行计划.md`, `01_图片执行计划.md`, `02_视频执行计划.md`, auto-assembled `03_剪映后期剪辑清单.md`, and `包装物料/`), the five Step 7 publish templates under `07_发布物料/`, `素材记录/00_素材记录说明.md`, `工作记录/` templates, `.agents/skills/` + 4 managed host pointers, and the initial review baseline `.avw/review-baseline/`.
+`init` seeds: the five Step 0 research files (research mode), the four `01_概念策划/` files (`00_决策记录.md`, `01_自由抽卡沙盒.md`, `故事内核.md`, `剧本.md`), `02_世界设定/` (`00_设定总表.md` plus per-entity category directories `角色/`, `场景/`, `道具/`, `风格/`), the two `03_分镜与镜头/` overview tables (`00_镜头总表.md`, `01_分镜总表.md`), the top-level dispatch sheets `04_关键帧生成/00_图片发片提示词总单.md` and `05_视频生成/00_视频发片提示词总单.md` (plus `05_视频生成/_衔接帧/`), the Step 6 execution plans (`00_执行计划.md`, `01_图片执行计划.md`, `02_视频执行计划.md`, auto-assembled `03_剪映后期剪辑清单.md`, and `包装物料/`), the five Step 7 publish templates under `07_发布物料/`, `素材记录/00_素材记录说明.md`, `工作记录/` templates, `.agents/skills/` + 4 managed host pointers, and the initial review baseline `.cranefilm/review-baseline/`.
 
 Fresh projects always use the D64 layout: no empty `03_分镜脚本/` or separate `00_内容树索引.md` is created, and the sole source for shot-group descriptions is `03_分镜与镜头/场-XXX_<场名>/镜头组-XXX_<组名>/00_镜头组总览.md`.
 

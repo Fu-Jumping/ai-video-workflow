@@ -108,19 +108,19 @@ describe("设置目录解析", () => {
   it("环境变量覆盖优先，其次按平台缺省，都解析不了返回 null", () => {
     expect(resolveSettingsDirectory({ [SETTINGS_DIR_ENV_VAR]: "/custom/settings" }, "win32")).toBe(path.resolve("/custom/settings"));
     expect(resolveSettingsDirectory({ APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, "win32")).toBe(
-      path.join("C:\\Users\\u\\AppData\\Roaming", "avw-desktop", "settings"),
+      path.join("C:\\Users\\u\\AppData\\Roaming", "cranefilm-desktop", "settings"),
     );
     expect(resolveSettingsDirectory({ HOME: "/home/u" }, "darwin")).toBe(
-      path.join("/home/u", "Library", "Application Support", "avw-desktop", "settings"),
+      path.join("/home/u", "Library", "Application Support", "cranefilm-desktop", "settings"),
     );
     expect(resolveSettingsDirectory({ HOME: "/home/u", XDG_CONFIG_HOME: "/home/u/.config" }, "linux")).toBe(
-      path.join("/home/u/.config", "avw-desktop", "settings"),
+      path.join("/home/u/.config", "cranefilm-desktop", "settings"),
     );
-    expect(resolveSettingsDirectory({ HOME: "/home/u" }, "linux")).toBe(path.join("/home/u/.config", "avw-desktop", "settings"));
+    expect(resolveSettingsDirectory({ HOME: "/home/u" }, "linux")).toBe(path.join("/home/u/.config", "cranefilm-desktop", "settings"));
     expect(resolveSettingsDirectory({}, "linux")).toBeNull();
     // 空白覆盖值视为未设置（回落平台缺省），不把空串当成目录。
     expect(resolveSettingsDirectory({ [SETTINGS_DIR_ENV_VAR]: "   ", APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, "win32")).toBe(
-      path.join("C:\\Users\\u\\AppData\\Roaming", "avw-desktop", "settings"),
+      path.join("C:\\Users\\u\\AppData\\Roaming", "cranefilm-desktop", "settings"),
     );
   });
 

@@ -40,7 +40,7 @@ jobs:
         uses: actions/configure-pages@v5
       - name: Build VitePress documentation site
         env:
-          VITEPRESS_BASE: /ai-video-workflow/
+          VITEPRESS_BASE: /cranefilm/
         run: pnpm docs:build
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

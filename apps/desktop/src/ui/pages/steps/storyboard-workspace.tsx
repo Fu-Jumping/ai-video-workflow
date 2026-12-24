@@ -670,7 +670,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       eventMatchesWorkspacePaths(event, {
         categories: ["config", "media"],
         relPathPrefixes: ["03_分镜与镜头/", "02_世界设定/"],
-        exactRelPaths: [".avw/shot-overrides.json"],
+        exactRelPaths: [".cranefilm/shot-overrides.json"],
       }),
     onSilentRefresh: () => {
       void load(shotId, false);

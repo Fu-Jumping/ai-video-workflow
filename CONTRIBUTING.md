@@ -2,9 +2,9 @@
   <strong>English</strong> | <a href="CONTRIBUTING.zh-CN.md">简体中文</a>
 </p>
 
-# Contributing to AI Video Workflow
+# Contributing to CraneFilm
 
-Thank you for your interest in contributing to **AI Video Workflow**! Whether you are fixing a bug, refining documentation, contributing a new workflow pack or model adapter, or improving the Desktop workbench and MCP server, this guide explains how the repository works and what checks every pull request must pass.
+Thank you for your interest in contributing to **CraneFilm**! Whether you are fixing a bug, refining documentation, contributing a new workflow pack or model adapter, or improving the Desktop workbench and MCP server, this guide explains how the repository works and what checks every pull request must pass.
 
 ---
 
@@ -12,8 +12,8 @@ Thank you for your interest in contributing to **AI Video Workflow**! Whether yo
 
 Please keep this boundary clear before making any changes:
 
-- **This repository (`ai-video-workflow`) is the toolset repository.** It maintains the CLI (`apps/cli`), the Electron Director Desktop workbench (`apps/desktop`), the official workflow pack (`packs/official-ai-video`), public documentation (`docs/`), and one curated public sample project (`examples/官方示例-云上早市/`).
-- **Actual film production projects live outside this repository.** Never commit personal short-film projects, generated images/videos, private research drafts, or local state directories (`.avw/`, `.libtv/`) into this repository.
+- **This repository (`cranefilm`) is the toolset repository.** It maintains the CLI (`apps/cli`), the Electron Director Desktop workbench (`apps/desktop`), the official workflow pack (`packs/official-ai-video`), public documentation (`docs/`), and one curated public sample project (`examples/官方示例-云上早市/`).
+- **Actual film production projects live outside this repository.** Never commit personal short-film projects, generated images/videos, private research drafts, or local state directories (`.cranefilm/`, `.libtv/`) into this repository.
 
 ---
 
@@ -28,8 +28,8 @@ Please keep this boundary clear before making any changes:
 ### Install & Build
 
 ```bash
-git clone https://github.com/Fu-Jumping/ai-video-workflow.git
-cd ai-video-workflow
+git clone https://github.com/Fu-Jumping/cranefilm.git
+cd cranefilm
 pnpm install
 pnpm --filter ./apps/cli build
 ```
@@ -54,8 +54,8 @@ Run the commands matching your change scope before opening a pull request. Comma
 | `pnpm audit:public-release:strict` | Zero-exemption public compliance audit (`PUB-01`–`PUB-07`): privacy paths, forbidden references, secret patterns, binaries, unsafe install scripts, broken public doc links, and visual asset registry |
 | `pnpm docs:check-bilingual` | 1:1 EN/ZH documentation parity (`README`, `CONTRIBUTING`, `docs/en/**` ↔ `docs/zh/**`), zero symlinks, and `.github/skills/*/SKILL.md` frontmatter validity |
 | `pnpm verify:v0.2` | CLI build + VitePress docs build (including dead-link check) + full CLI Vitest suite + official example `sync` & `verify` (working tree must remain clean afterward) |
-| `pnpm --filter ai-video-workflow exec tsc --noEmit` | Strict TypeScript type-check for CLI |
-| `pnpm --filter avw-desktop exec tsc --noEmit` | Strict TypeScript type-check for Desktop |
+| `pnpm --filter cranefilm exec tsc --noEmit` | Strict TypeScript type-check for CLI |
+| `pnpm --filter cranefilm-desktop exec tsc --noEmit` | Strict TypeScript type-check for Desktop |
 | `pnpm desktop:build` | Full Electron main, preload, bundled MCP entry, and React renderer build |
 | `pnpm desktop:test` | Full Desktop Vitest suite (backend services, UI components, packaging & security contracts) |
 | `node --test scripts/audit-public-release.test.mjs` | Self-test suite for the public compliance auditor |

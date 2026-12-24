@@ -172,8 +172,8 @@ function normalizeLineEndings(text: string): string {
 // _媒体/ 存的是图片/视频等过程产物，不参与正文链接检查；其余目录照旧。
 const ignoredMarkdownDirs = new Set(["node_modules", ".git", ".tmp", "_媒体"]);
 // 迁移快照目录：迁移后的旧文件在这里保留为只读快照，不参与当前内容的链接检查与投影；
-// .avw 为工具运行时与审阅基线/队列状态区，.agents 为开放标准技能镜像目录，均不参与正文链接与敏感词扫描。
-const ignoredGeneratedViewRootDirs = ["_views", ".obsidian", ".avw", ".agents", MIGRATED_SNAPSHOT_DIRECTORY] as const;
+// .cranefilm 为工具运行时与审阅基线/队列状态区，.agents 为开放标准技能镜像目录，均不参与正文链接与敏感词扫描。
+const ignoredGeneratedViewRootDirs = ["_views", ".obsidian", ".cranefilm", ".agents", MIGRATED_SNAPSHOT_DIRECTORY] as const;
 // 显式注为 Set<string>：字面量元组展开会让 Set 推断成字面量联合，has(任意文件名) 过不了类型检查。
 const ignoredRootMarkdownDirs: Set<string> = new Set([...cherryHostSurfaceDirs, ...ignoredGeneratedViewRootDirs]);
 const ignoredRootMarkdownFiles: Set<string> = new Set(cherryHostSurfaceFiles);
@@ -188,9 +188,9 @@ const ignoredResearchArchiveDirs = ["/raw/", "/media/", "/full-comments/", "/bro
 
 const ideSharedRuntimeEntryPaths: Record<Ide, string[]> = {
   codex: [".codex/agent-rules.md", ".codex/repo-context.md"],
-  cursor: [".cursor/rules/ai-video-workflow.mdc"],
-  "claude-code": ["CLAUDE.md", ".claude/commands/ai-video-workflow.md"],
-  trae: [".trae/rules/ai-video-workflow.md"]
+  cursor: [".cursor/rules/cranefilm.mdc"],
+  "claude-code": ["CLAUDE.md", ".claude/commands/cranefilm.md"],
+  trae: [".trae/rules/cranefilm.md"]
 };
 
 function normalizeIssuePath(issue: VerificationIssue): VerificationIssue {
@@ -212,12 +212,12 @@ async function listMarkdownFiles(root: string, current = root): Promise<string[]
   const entries = await fs.readdir(current, { withFileTypes: true });
   const files: string[] = [];
   for (const entry of entries) {
-    if (ignoredMarkdownDirs.has(entry.name) || entry.name.toLowerCase() === ".avw") {
+    if (ignoredMarkdownDirs.has(entry.name) || entry.name.toLowerCase() === ".cranefilm") {
       continue;
     }
     const fullPath = path.join(current, entry.name);
     if (entry.isDirectory()) {
-      if (current === root && (ignoredRootMarkdownDirs.has(entry.name) || entry.name.toLowerCase() === ".avw")) {
+      if (current === root && (ignoredRootMarkdownDirs.has(entry.name) || entry.name.toLowerCase() === ".cranefilm")) {
         continue;
       }
       files.push(...(await listMarkdownFiles(root, fullPath)));
@@ -235,12 +235,12 @@ async function listProjectTextFiles(root: string, extensions: string[], current 
   const entries = await fs.readdir(current, { withFileTypes: true });
   const files: string[] = [];
   for (const entry of entries) {
-    if (ignoredMarkdownDirs.has(entry.name) || entry.name.toLowerCase() === ".avw") {
+    if (ignoredMarkdownDirs.has(entry.name) || entry.name.toLowerCase() === ".cranefilm") {
       continue;
     }
     const fullPath = path.join(current, entry.name);
     if (entry.isDirectory()) {
-      if (current === root && (ignoredRootMarkdownDirs.has(entry.name) || entry.name.toLowerCase() === ".avw")) {
+      if (current === root && (ignoredRootMarkdownDirs.has(entry.name) || entry.name.toLowerCase() === ".cranefilm")) {
         continue;
       }
       files.push(...(await listProjectTextFiles(root, extensions, fullPath)));
@@ -1379,7 +1379,7 @@ async function verifySharedAgentWorkspace(projectRoot: string, ide: Ide, issues:
       pushIssue(issues, {
         code: "shared-agent-entry-needs-merge",
         message:
-          "Existing AGENTS.md must merge the ai-video-workflow shared entry block; keep user and Cherry Studio guidance intact.",
+          "Existing AGENTS.md must merge the cranefilm shared entry block; keep user and Cherry Studio guidance intact.",
         path: sharedAgentEntryPath
       });
     }
@@ -1419,7 +1419,7 @@ async function verifySharedAgentWorkspace(projectRoot: string, ide: Ide, issues:
     if (!contentHasAllMarkers(content, sharedAgentDocMarkers)) {
       pushIssue(issues, {
         code: "invalid-shared-agent-doc",
-        message: `Shared agent doc is missing required ai-video-workflow markers: ${relPath}`,
+        message: `Shared agent doc is missing required cranefilm markers: ${relPath}`,
         path: relPath
       });
     }
@@ -1452,7 +1452,7 @@ async function verifySharedAgentWorkspace(projectRoot: string, ide: Ide, issues:
 async function verifyNestedProjects(projectRoot: string, issues: VerificationIssue[], current = projectRoot): Promise<void> {
   const entries = await fs.readdir(current, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "_views" || entry.name === ".obsidian" || entry.name.toLowerCase() === ".avw") {
+    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "_views" || entry.name === ".obsidian" || entry.name.toLowerCase() === ".cranefilm") {
       continue;
     }
     if (current === projectRoot && [".agents", ".codex", ".cursor", ".claude", ".trae"].includes(entry.name)) {
@@ -1464,7 +1464,7 @@ async function verifyNestedProjects(projectRoot: string, issues: VerificationIss
       if (await fs.pathExists(nestedConfig)) {
         pushIssue(issues, {
           code: "nested-project",
-          message: "Found nested ai-video-workflow project inside this project",
+          message: "Found nested cranefilm project inside this project",
           path: path.relative(projectRoot, nestedConfig)
         });
         continue;

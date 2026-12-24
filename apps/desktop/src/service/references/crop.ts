@@ -1,4 +1,4 @@
-// 非破坏局部裁切：原图在磁盘与哈希上保持一像素不改，裁切结果写到 .avw/cache/crops/<cropSha256>.png。
+// 非破坏局部裁切：原图在磁盘与哈希上保持一像素不改，裁切结果写到 .cranefilm/cache/crops/<cropSha256>.png。
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";

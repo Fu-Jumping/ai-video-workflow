@@ -1,15 +1,15 @@
 ---
 name: contrib-author-pack
-description: Guide community authors and AI assistants to create or extend ai-video-workflow packs and generation platform adapters while preserving dual-layer skills (7 aligned H2 headings), template-index.md 1:1 parity, and all automated compliance tests.
+description: Guide community authors and AI assistants to create or extend cranefilm packs and generation platform adapters while preserving dual-layer skills (7 aligned H2 headings), template-index.md 1:1 parity, and all automated compliance tests.
 ---
 
 # contrib-author-pack
 
-Author a new workflow pack or safely extend `packs/official-ai-video` and generation model/platform adapters in **`ai-video-workflow`**.
+Author a new workflow pack or safely extend `packs/official-ai-video` and generation model/platform adapters in **`cranefilm`**.
 
 ## Core Architectural Rules
 
-1. **Tool repo vs. external pack**: To scaffold a brand-new third-party pack, run `ai-video-workflow new-pack` outside this repository (inside this tool repository, `new-pack` is guarded and requires `--allow-in-tool-repo` only when intentionally adding an official pack).
+1. **Tool repo vs. external pack**: To scaffold a brand-new third-party pack, run `cranefilm new-pack` outside this repository (inside this tool repository, `new-pack` is guarded and requires `--allow-in-tool-repo` only when intentionally adding an official pack).
 2. **Keep Steps 3 and 4 frame-aligned**: Every keyframe declared in Step 3 (`03_分镜与镜头/.../分镜-NN.md`) must map cleanly to Step 4 (`04_关键帧生成/00_图片发片提示词总单.md`), and Step 4/5 top-level prompt sheets remain auto-assembled read-only outputs (`content assemble`).
 3. **Keep public templates domain-neutral and placeholder-only**: Templates must never embed proprietary IP names, machine-local paths, `file://` / `vscode://` / `cursor://` links, or literal `@xx三视图` / `@xx场景图` tokens inside self-check sections.
 4. **Zero symbolic links & zero live credit spend**: Never symlink skills or templates; all adapter tests must use mocks or local fixtures.
@@ -35,7 +35,7 @@ Every runtime `SKILL.md` MUST maintain exact structural alignment on these **7 H
 
 Additional invariants verified by automated tests:
 - All 8 step skills (and longform counterparts) must document `review push`, `review_push`, and `待返修批注.md`.
-- Relevant skills (`film-workflow`, `film-storyboarder`, `film-image-prompter`, `film-video-prompter`, `film-setter`, `film-producer`) must respect `.avw/shot-overrides.json` manual lock boundaries.
+- Relevant skills (`film-workflow`, `film-storyboarder`, `film-image-prompter`, `film-video-prompter`, `film-setter`, `film-producer`) must respect `.cranefilm/shot-overrides.json` manual lock boundaries.
 - Step 5 video prompt sections must follow the exact order: `元信息` → `可复制提示词` → `负面约束` → `平台执行设置` → `参考素材映射` (plus `画布执行卡` and `媒体预览`).
 
 ### 2. `template-index.md` 1:1 Bidirectional Parity

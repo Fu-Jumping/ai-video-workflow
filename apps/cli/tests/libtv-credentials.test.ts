@@ -61,7 +61,7 @@ async function startJsonServer(status: number, body: string): Promise<string> {
 }
 
 async function stubCredentialsDir(): Promise<string> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ai-video-workflow-libtv-credentials-"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-libtv-credentials-"));
   tempRoots.push(dir);
   return dir;
 }

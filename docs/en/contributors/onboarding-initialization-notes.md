@@ -1,15 +1,15 @@
 # Onboarding & Initialization Experience Notes
 
-This document records product judgements, smoke-test findings, and CLI guardrail requirements for first-time onboarding and project initialization in `ai-video-workflow`. It serves as an engineering reference and audit log rather than a sprint plan.
+This document records product judgements, smoke-test findings, and CLI guardrail requirements for first-time onboarding and project initialization in `cranefilm`. It serves as an engineering reference and audit log rather than a sprint plan.
 
-> Note: Many of the P0/P1 guardrails identified during this early audit (such as safe directory-name validation, non-empty / `.git` target refusal, unified `--ide` validation, project-root directory checks, friendly CLI error handling without raw stack traces, and AVW Desktop one-click project creation) have since been implemented. This record is preserved in full so contributors understand **why** each guardrail exists and never regress it.
+> Note: Many of the P0/P1 guardrails identified during this early audit (such as safe directory-name validation, non-empty / `.git` target refusal, unified `--ide` validation, project-root directory checks, friendly CLI error handling without raw stack traces, and CraneFilm one-click project creation) have since been implemented. This record is preserved in full so contributors understand **why** each guardrail exists and never regress it.
 
 ## Background: Why First-Time Users Got Stuck
 
 Early versions already provided the CLI, official pack, verification, diagnostics, IDE runtime sync, Obsidian viewing layer, and MCP read-only context, yet non-programming creators still hit predictable friction on day one:
 
 - Uncertainty over whether to clone via `git`, download a ZIP, or run a desktop installer.
-- Confusing the `ai-video-workflow` **tool repository** with their own **creative film project**.
+- Confusing the `cranefilm` **tool repository** with their own **creative film project**.
 - Not knowing which folder to open in an AI agent after initialization, or what first prompt to paste.
 - Typo and quoting pitfalls with CLI arguments, spaces in folder names, and enum values (`--ide`, `--image`, `--video`).
 - Confusion between source Step files, `_views/obsidian/` projections, IDE runtime mirrors, and host memory files.
@@ -20,13 +20,13 @@ The root gap was not a missing subcommand — it was failing to separate the **t
 
 The authoritative model separates two layers:
 
-1. **Human / Beginner Entry**: use **AVW Desktop** (`#/open` → New Project) or paste a single plain-language prompt into an AI agent so the agent verifies dependencies, asks for choices, runs the CLI, and tells you which generated project directory to open.
-2. **Deterministic CLI Entry**: `ai-video-workflow init` remains the single authoritative initializer used by agents, scripted users, automated tests, and CI. Letting an agent hand-copy templates instead of calling `init` risks missing `AGENTS.md`, `文档/智能体工作区/`, `.agents/skills/`, templates, config, or IDE runtime mirrors.
+1. **Human / Beginner Entry**: use **CraneFilm** (`#/open` → New Project) or paste a single plain-language prompt into an AI agent so the agent verifies dependencies, asks for choices, runs the CLI, and tells you which generated project directory to open.
+2. **Deterministic CLI Entry**: `cranefilm init` remains the single authoritative initializer used by agents, scripted users, automated tests, and CI. Letting an agent hand-copy templates instead of calling `init` risks missing `AGENTS.md`, `文档/智能体工作区/`, `.agents/skills/`, templates, config, or IDE runtime mirrors.
 
 ## Copyable First Prompt for Non-Technical Creators
 
 ```text
-I want to create a new AI video creative project with the current ai-video-workflow tool.
+I want to create a new AI video creative project with the current cranefilm tool.
 Please first check whether this tool repository has dependencies installed and the CLI built. If not, help me run the required setup.
 Then ask me for the project name, parent folder, AI IDE target, default image model, and default video model.
 Use my answers to run the initialization command, tell me which generated directory to open, and walk me through the Step 1 decision interview first.
@@ -57,7 +57,7 @@ High-risk initialization failures arise from combinations of **where the agent's
 Initialization and sync follow three distinct write policies:
 
 1. **Create-if-missing (preserve user files)**: `AGENTS.md`, `文档/智能体工作区/*`, `CLAUDE.md`, and custom host pointer files (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md` without the managed marker) are never overwritten.
-2. **Append / ensure ignore block**: `.gitignore` appends the generated/local surfaces ignore block (`_views/`, `.obsidian/`, `.libtv/`, `.avw/`, `.tmp/`, `outputs/`, IDE mirrors, `.agents/`, host pointers, Cherry Studio `SOUL.md`/`USER.md`/`memory/`, and generated media extensions).
+2. **Append / ensure ignore block**: `.gitignore` appends the generated/local surfaces ignore block (`_views/`, `.obsidian/`, `.libtv/`, `.cranefilm/`, `.tmp/`, `outputs/`, IDE mirrors, `.agents/`, host pointers, Cherry Studio `SOUL.md`/`USER.md`/`memory/`, and generated media extensions).
 3. **Managed runtime mirrors**: pack skills, templates, workflow indexes, and IDE runtime mirrors under `.codex/`, `.cursor/`, `.claude/`, `.trae/`, and `.agents/skills/` are rebuildable generated surfaces.
 
 ### Core Protections That Must Never Regress
@@ -71,11 +71,11 @@ Initialization and sync follow three distinct write policies:
 
 When moving a creative project to a new computer or reinstalled OS, machine-bound state does not travel with the Markdown files. Verify in order:
 
-1. Clone the tool repository (or install AVW Desktop), install dependencies, and build (`pnpm install && pnpm build`).
+1. Clone the tool repository (or install CraneFilm), install dependencies, and build (`pnpm install && pnpm build`).
 2. Open `project.config.yaml` and verify default image/video model settings and workflow profile.
-3. Re-sync IDE runtime mirrors and `.agents/skills/` if missing (`ai-video-workflow sync --project <project-path> --ide <ide>`), and reconnect MCP via Desktop **Project Config → External AI Collaboration**.
+3. Re-sync IDE runtime mirrors and `.agents/skills/` if missing (`cranefilm sync --project <project-path> --ide <ide>`), and reconnect MCP via Desktop **Project Config → External AI Collaboration**.
 4. Reconfigure local credentials and LibTV / Dreamina bindings locally (credentials are never stored in version control).
-5. Copy the entire project media directories before wiping the old machine (or use `ai-video-workflow backup-media` / `verify-media-backup` / `restore-media-backup`): Step 2 reference images under `02_世界设定/<category>/<entity>/`, Step 4/5 media under symmetric 3-level shot directories (`04_关键帧生成/...`, `05_视频生成/...`, `05_视频生成/_衔接帧/`), `assets/library/`, and `素材记录/`.
+5. Copy the entire project media directories before wiping the old machine (or use `cranefilm backup-media` / `verify-media-backup` / `restore-media-backup`): Step 2 reference images under `02_世界设定/<category>/<entity>/`, Step 4/5 media under symmetric 3-level shot directories (`04_关键帧生成/...`, `05_视频生成/...`, `05_视频生成/_衔接帧/`), `assets/library/`, and `素材记录/`.
 6. Run `check-media-references`, `content check`, `verify`, and `export-obsidian` (if used) on the new machine to confirm zero broken links.
 
 ## Eight-Category Audit Summary
@@ -97,5 +97,5 @@ All smoke-test observations and regression targets are tracked across eight veri
 
 - [Beginner Agent Start](../quickstart/beginner-agent-init.md)
 - [Quickstart](../quickstart/index.md)
-- [AVW Desktop Workbench Guide](../desktop/index.md)
+- [CraneFilm Workbench Guide](../desktop/index.md)
 - [Testing & Quality Gates](./testing.md)

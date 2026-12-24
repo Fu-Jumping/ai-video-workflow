@@ -189,7 +189,7 @@ describe("打开项目页 · 主操作与手动位置输入", () => {
     const user = userEvent.setup();
     installDesktopStub({
       selectDirectory: vi.fn(async () => {
-        throw new Error("桌面桥未就绪：请在 AVW 桌面应用窗口内使用。");
+        throw new Error("桌面桥未就绪：请在 CraneFilm 桌面应用窗口内使用。");
       }),
     });
     render(<OpenProjectPage />);

@@ -298,7 +298,7 @@ describe("Wave 2A 总览与暗房选片台界面", () => {
               issues: [],
               autoFixedItems: ["补齐索引汇总（00_镜头总表.md）"],
               warnings: [],
-              snapshotRelPath: ".avw/snapshots/auto-health-test",
+              snapshotRelPath: ".cranefilm/snapshots/auto-health-test",
             },
           });
         }

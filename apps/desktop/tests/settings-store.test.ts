@@ -139,11 +139,11 @@ describe("设置目录解析", () => {
     const override = path.resolve("/custom/settings");
     expect(resolveSettingsDirectory({ [SETTINGS_DIR_ENV_VAR]: "/custom/settings" }, "win32")).toBe(override);
     expect(resolveSettingsDirectory({ APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, "win32")).toBe(
-      path.join("C:\\Users\\u\\AppData\\Roaming", "avw-desktop", "settings"),
+      path.join("C:\\Users\\u\\AppData\\Roaming", "cranefilm-desktop", "settings"),
     );
-    expect(resolveSettingsDirectory({ HOME: "/home/u" }, "darwin")).toBe(path.join("/home/u", "Library", "Application Support", "avw-desktop", "settings"));
+    expect(resolveSettingsDirectory({ HOME: "/home/u" }, "darwin")).toBe(path.join("/home/u", "Library", "Application Support", "cranefilm-desktop", "settings"));
     expect(resolveSettingsDirectory({ HOME: "/home/u", XDG_CONFIG_HOME: "/home/u/.config" }, "linux")).toBe(
-      path.join("/home/u/.config", "avw-desktop", "settings"),
+      path.join("/home/u/.config", "cranefilm-desktop", "settings"),
     );
     expect(resolveSettingsDirectory({}, "linux")).toBeNull();
   });

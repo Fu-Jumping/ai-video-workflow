@@ -21,6 +21,6 @@ Every initialized project seeds five structured files under `07_发布物料/`:
 - **Read-only upstream discipline**: Step 7 reads Step 1 and Step 3 as read-only inputs and never depends on rough-cut files from Step 6. It produces publish-ready copy only and does not track post-publication platform analytics or upload states.
 - **No leaks or invented hooks**: public-facing copy must never contain internal project codenames, file paths, or selling points that do not appear in the finished video.
 
-## Working in AVW Desktop (`#/publish`)
+## Working in CraneFilm (`#/publish`)
 
-Open **Publish Materials (`#/publish`)** in [AVW Desktop](../desktop/index.md) to browse, edit, and copy all five files under `07_发布物料/` in one workspace with quick switching across platforms, unsaved-change guards, and full integration with Centralized Review (`#/review`) when an external AI drafts or revises your launch copy.
+Open **Publish Materials (`#/publish`)** in [CraneFilm](../desktop/index.md) to browse, edit, and copy all five files under `07_发布物料/` in one workspace with quick switching across platforms, unsaved-change guards, and full integration with Centralized Review (`#/review`) when an external AI drafts or revises your launch copy.

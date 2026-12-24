@@ -1,5 +1,5 @@
 // E2 —— health-check 体检编排：扫描项目 → 四层比对 → 影响面重算 → 汇总「这次先看什么」。
-// 核心复用 CLI 既有代码（工作区依赖 ai-video-workflow/lib/<模块>，子路径导入不带扩展名，见
+// 核心复用 CLI 既有代码（工作区依赖 cranefilm/lib/<模块>，子路径导入不带扩展名，见
 // apps/desktop/docs/q5-cli-reference-notes.md）：
 // - 四层比对 = CLI verifyProject 全量校验（覆盖 Step 3/4 四层对齐、内容树一致性、链接与媒体记录等全部机器检查）；
 // - 影响面重算 = 用 CLI buildShotGraph 的镜头图把每条问题落到镜头（analyzeImpact 的关键词式入口
@@ -8,12 +8,12 @@
 import { access } from "node:fs/promises";
 import path from "node:path";
 
-import { resolveContentMode, shotIdFromDirectory } from "ai-video-workflow/lib/content-tree";
-import { DEFAULT_PACK } from "ai-video-workflow/lib/constants";
-import { buildShotGraph, shotIdFromFileName, type ShotGraph } from "ai-video-workflow/lib/shot-graph";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
-import { verifyProject } from "ai-video-workflow/lib/verify";
-import type { ContentMode, VerificationIssue } from "ai-video-workflow/lib/types";
+import { resolveContentMode, shotIdFromDirectory } from "cranefilm/lib/content-tree";
+import { DEFAULT_PACK } from "cranefilm/lib/constants";
+import { buildShotGraph, shotIdFromFileName, type ShotGraph } from "cranefilm/lib/shot-graph";
+import { readProjectConfig } from "cranefilm/lib/project-config";
+import { verifyProject } from "cranefilm/lib/verify";
+import type { ContentMode, VerificationIssue } from "cranefilm/lib/types";
 
 import type { StageStatus, TaskResult, TaskStage } from "./types.js";
 

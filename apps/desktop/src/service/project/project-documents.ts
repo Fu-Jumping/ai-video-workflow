@@ -11,9 +11,9 @@ import {
   STEP7_FILES,
   STEP_DIR_BY_NUMBER,
   researchStepEnabled,
-} from "ai-video-workflow/lib/constants";
-import { listStep2SettingDocuments } from "ai-video-workflow/lib/setting-models";
-import { readProjectConfig } from "ai-video-workflow/lib/project-config";
+} from "cranefilm/lib/constants";
+import { listStep2SettingDocuments } from "cranefilm/lib/setting-models";
+import { readProjectConfig } from "cranefilm/lib/project-config";
 import type { ProjectSnapshot } from "./read-model.js";
 
 export const projectStepSchema = z.enum(["planning", "settings", "storyboard", "images", "videos", "production", "delivery", "publish"]);
@@ -21,10 +21,10 @@ export type ProjectStepId = z.infer<typeof projectStepSchema>;
 export interface ProjectDocument { id: string; title: string; relPath: string; content: string; shotId?: string }
 export interface ProjectDocumentsView { documents: ProjectDocument[]; warnings?: string[]; researchEnabled?: boolean }
 
-/** 只接受规范相对文件名；拒绝备份、运行日志、迁移快照与 .avw 运行目录。 */
+/** 只接受规范相对文件名；拒绝备份、运行日志、迁移快照与 .cranefilm 运行目录。 */
 export function isFormalDocumentPath(value: string): boolean {
   return value.length > 0 && !path.isAbsolute(value) && !/^[a-z]:/iu.test(value) && !value.includes("\\") &&
-    value.split("/").every((part) => part.length > 0 && part !== "." && part !== ".." && !part.startsWith(".") && !/^(?:backups?|logs?|versions?|已迁移|备份|工作记录|\.avw)$/iu.test(part)) &&
+    value.split("/").every((part) => part.length > 0 && part !== "." && part !== ".." && !part.startsWith(".") && !/^(?:backups?|logs?|versions?|已迁移|备份|工作记录|\.cranefilm)$/iu.test(part)) &&
     value.endsWith(".md");
 }
 
@@ -93,7 +93,7 @@ export function documentCandidates(snapshot: ProjectSnapshot, step: ProjectStepI
  * 「其他材料」的受控发现：只扫描项目内普通目录的 Markdown，沿用正式文档的全部读取门禁。
  * 过程目录、隐藏目录、正式步骤目录、内容树与软链都不进入；深度与数量设上限，避免大项目无界遍历。
  */
-const MATERIAL_SKIP = /^(?:\.|\.avw$|00_|01_|02_|03_|04_|05_|06_|07_|内容|已迁移|备份|backups?|logs?|versions?|工作记录|素材记录|outputs?|node_modules|_views|\.git$|dist$|tmp$|temp$)/iu;
+const MATERIAL_SKIP = /^(?:\.|\.cranefilm$|00_|01_|02_|03_|04_|05_|06_|07_|内容|已迁移|备份|backups?|logs?|versions?|工作记录|素材记录|outputs?|node_modules|_views|\.git$|dist$|tmp$|temp$)/iu;
 
 const ROOT_ONLY_AGENT_FILES = new Set(["gemini.md", "soul.md", "user.md"]);
 

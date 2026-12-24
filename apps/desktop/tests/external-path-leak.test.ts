@@ -3,7 +3,7 @@ import os, { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createProject } from "ai-video-workflow/lib/init";
+import { createProject } from "cranefilm/lib/init";
 
 import { createFileProposalStore } from "../src/service/persist/proposal-store.js";
 import { sha256Of } from "../src/service/project/diff-engine.js";

@@ -1,4 +1,4 @@
-import type { MediaCategory } from "ai-video-workflow/lib/media-records";
+import type { MediaCategory } from "cranefilm/lib/media-records";
 
 export type GenerationSlotModality = "image" | "video";
 

@@ -1,5 +1,5 @@
 // 即梦（Dreamina Canvas CLI）生成平台适配实现（实现 GenerationPlatform 契约）：
-// - 自动复用/创建项目绑定画布，并持久化至 <projectRoot>/.avw/dreamina-bindings.json；
+// - 自动复用/创建项目绑定画布，并持久化至 <projectRoot>/.cranefilm/dreamina-bindings.json；
 // - 本地参考图按安全路径校验 + SHA256 去重上传（resource upload + node create --import-kind local_upload），
 //   并将提示词中的 {{Image N}} / @名称 转为官方占位符 {{node:<nodeId>}}；
 // - 强制先保存草稿并 node quote 报价（0 扣费），仅在创作者确认 approvedCreditCeiling 后才执行 node confirm + node run；

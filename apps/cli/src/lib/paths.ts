@@ -15,7 +15,7 @@ export function resolveRepoRoot(fromDir: string): string {
 
     const parent = path.dirname(current);
     if (parent === current) {
-      throw new Error(`Unable to resolve ai-video-workflow repository root from ${fromDir}`);
+      throw new Error(`Unable to resolve cranefilm repository root from ${fromDir}`);
     }
     current = parent;
   }

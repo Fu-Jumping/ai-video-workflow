@@ -1,6 +1,6 @@
-// 项目内参考素材库核心服务（.avw/references.json）：
+// 项目内参考素材库核心服务（.cranefilm/references.json）：
 // - 导入到项目 assets/library/references/（sha256 精确去重 + dHash 相似非阻断提示）；
-// - 聊天临时图（.avw/cache/attachments/）一键收进图库转正；
+// - 聊天临时图（.cranefilm/cache/attachments/）一键收进图库转正；
 // - 5 筛选视图（全部 / 外部原图 / 自生素材 / 未引用 / 原图缺失）；
 // - 孤儿图清理经 confirmed=true 并走安全回收站（严禁 unlink）；
 // - 双视角投影（creatorView 与包裹 <untrusted_content> 的 modelView）。
@@ -11,13 +11,13 @@ import {
   assetLibraryDraftsDirectory,
   assetLibraryReferencesDirectory,
   resolveSafeProjectRelativePath,
-} from "ai-video-workflow/lib/media-records";
+} from "cranefilm/lib/media-records";
 import {
   classifyReferenceExtension,
   importProjectReference,
   normalizeSafeReferenceUrl,
   type SharedReferenceRecord,
-} from "ai-video-workflow/lib/references-library";
+} from "cranefilm/lib/references-library";
 
 import { cacheAttachmentsDirPath, referencesIndexPath } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
@@ -592,7 +592,7 @@ export async function importReferenceAsset(
   });
 }
 
-/** 聊天临时附件（.avw/cache/attachments/）一键「收进图库」转正到正式参考库。 */
+/** 聊天临时附件（.cranefilm/cache/attachments/）一键「收进图库」转正到正式参考库。 */
 export async function promoteAttachmentToLibrary(
   projectRoot: string,
   input: {
@@ -647,7 +647,7 @@ export async function promoteAttachmentToLibrary(
   });
 }
 
-/** 自由创作产出落入 assets/library/drafts/ 后就地登记入 .avw/references.json（不二次拷贝，绝不制造孤立原件）。 */
+/** 自由创作产出落入 assets/library/drafts/ 后就地登记入 .cranefilm/references.json（不二次拷贝，绝不制造孤立原件）。 */
 export async function registerExistingDraftInLibrary(
   projectRoot: string,
   input: {

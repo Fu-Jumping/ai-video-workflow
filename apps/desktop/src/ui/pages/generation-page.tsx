@@ -775,7 +775,7 @@ export function GenerationPage() {
       if (
         !eventMatchesWorkspacePaths(detail, {
           categories: ["media"],
-          exactRelPaths: [".avw/dreamina-bindings.json"],
+          exactRelPaths: [".cranefilm/dreamina-bindings.json"],
         })
       ) {
         return;

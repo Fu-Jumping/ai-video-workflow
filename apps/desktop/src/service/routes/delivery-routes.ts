@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { buildContentTree, sceneIdFromDirectory, shotIdFromDirectory } from "ai-video-workflow/lib/content-tree";
-import { extractEdlEntries, step6EdlRelPath } from "ai-video-workflow/lib/jianying-edl";
-import { DEFAULT_IMAGE_MODEL_KEY } from "ai-video-workflow/lib/libtv/model-catalog";
-import { estimateGenerationCredits } from "ai-video-workflow/lib/libtv/model-pricing";
-import { resolveSafeProjectRelativePath } from "ai-video-workflow/lib/media-records";
-import { effectiveRoughCutEnabled, readProjectConfig } from "ai-video-workflow/lib/project-config";
-import type { EdlEntry } from "ai-video-workflow/lib/types";
+import { buildContentTree, sceneIdFromDirectory, shotIdFromDirectory } from "cranefilm/lib/content-tree";
+import { extractEdlEntries, step6EdlRelPath } from "cranefilm/lib/jianying-edl";
+import { DEFAULT_IMAGE_MODEL_KEY } from "cranefilm/lib/libtv/model-catalog";
+import { estimateGenerationCredits } from "cranefilm/lib/libtv/model-pricing";
+import { resolveSafeProjectRelativePath } from "cranefilm/lib/media-records";
+import { effectiveRoughCutEnabled, readProjectConfig } from "cranefilm/lib/project-config";
+import type { EdlEntry } from "cranefilm/lib/types";
 import { avwDirPath, resolveAvwSafePath } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
@@ -876,7 +876,7 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
       }
       const candidatePath = path.resolve(rawSourcePath);
       const realProjectRoot = await realpath(path.resolve(projectRoot)).catch(() => path.resolve(projectRoot));
-      const realAvwRoot = await realpath(path.join(realProjectRoot, ".avw")).catch(() => path.join(realProjectRoot, ".avw"));
+      const realAvwRoot = await realpath(path.join(realProjectRoot, ".cranefilm")).catch(() => path.join(realProjectRoot, ".cranefilm"));
       const realGitRoot = await realpath(path.join(realProjectRoot, ".git")).catch(() => path.join(realProjectRoot, ".git"));
       const resolvedReal = await realpath(candidatePath).catch(() => null);
       if (resolvedReal && /^[\\/]{2}[?.][\\/]/u.test(resolvedReal)) {

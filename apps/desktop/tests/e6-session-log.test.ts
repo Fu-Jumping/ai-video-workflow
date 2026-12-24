@@ -24,8 +24,8 @@ import {
 } from "../src/service/log/session-log.js";
 import { createFileProposalStore } from "../src/service/persist/proposal-store.js";
 import { AVW_DIR_NAME, AVW_PROPOSALS_PENDING_REL_DIR, SESSION_EVENTS_FILE_NAME } from "../src/service/persist/avw-paths.js";
-import { assembleContentTree } from "ai-video-workflow/lib/content-assemble";
-import { createProject } from "ai-video-workflow/lib/init";
+import { assembleContentTree } from "cranefilm/lib/content-assemble";
+import { createProject } from "cranefilm/lib/init";
 
 /* ---------------- 单元面夹具 ---------------- */
 
@@ -369,7 +369,7 @@ describe("E6 会话日志 · HTTP 全链逐行断言", () => {
     expect(rejectedLine.lines.find((line) => line.type === "proposal.rejected")).toMatchObject({ proposalId: secondId });
   }, 90000);
 
-  it("提案落盘目录纪律不破坏：日志与提案均在 .avw/ 下规范分区，且互不冲突", async () => {
+  it("提案落盘目录纪律不破坏：日志与提案均在 .cranefilm/ 下规范分区，且互不冲突", async () => {
     const handle = await startSession("layout");
     const proposalId = await seedPendingProposal(handle.projectRoot, "001");
     await postEmpty(handle, `/api/proposals/${proposalId}/reject`);

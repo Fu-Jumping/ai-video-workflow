@@ -17,7 +17,7 @@
 
 ## 2. 将规则接入 `verify` 校验器（`checks/*.yaml`）
 
-`checks/` 目录下的四份 YAML 配置直接驱动 `ai-video-workflow verify` 的机器检查：
+`checks/` 目录下的四份 YAML 配置直接驱动 `cranefilm verify` 的机器检查：
 
 ### `checks/required-files.yaml`
 

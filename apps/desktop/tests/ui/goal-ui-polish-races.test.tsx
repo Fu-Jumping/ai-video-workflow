@@ -96,7 +96,7 @@ function makeSettingsView(overrides: Partial<AppSettingsView> = {}): AppSettings
 
 function makeAboutView(fontsAvailable: boolean): AboutInfoView {
   return {
-    appName: "AVW Desktop",
+    appName: "CraneFilm",
     version: "0.1.0",
     ffmpegNotice: "FFmpeg LGPL notice",
     ffmpegNoticeZh: "FFmpeg LGPL 中文说明",

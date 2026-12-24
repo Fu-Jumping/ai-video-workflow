@@ -10,8 +10,8 @@ import {
   findModelByKey,
   resolveLegacyVideoModelKey,
   validateModelSettings,
-} from "ai-video-workflow/lib/libtv/model-catalog";
-import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "ai-video-workflow/lib/libtv/model-pricing";
+} from "cranefilm/lib/libtv/model-catalog";
+import { MODEL_PRICING_UPDATED_AT, estimateGenerationCredits } from "cranefilm/lib/libtv/model-pricing";
 import { computeOrderHash, promptPlaceholders } from "../references/asset-cache.js";
 import { assertSafeProjectMediaReference } from "../references/safe-media-ref.js";
 import { checkVideoDuration } from "../project/model-duration.js";
