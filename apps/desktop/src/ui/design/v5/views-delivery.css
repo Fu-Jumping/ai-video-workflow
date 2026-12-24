@@ -833,15 +833,25 @@ html[data-theme="light"] .prod-inspector,
 }
 
 .prod-tl-ruler-lane {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 10;
   min-block-size: 22px;
+  margin-block-start: -6px;
+  padding-block-start: 6px;
+  background: var(--wb-panel);
 }
 
 .prod-tl-ruler-wrap {
   flex: 1 1 0;
   min-inline-size: 0;
-  overflow-x: hidden;
+  overflow-x: auto;
   overflow-y: hidden;
+  scrollbar-width: none;
   border-inline: 1px solid transparent;
+}
+.prod-tl-ruler-wrap::-webkit-scrollbar {
+  display: none;
 }
 
 .prod-tl-ruler {
@@ -1001,13 +1011,13 @@ html[data-theme="light"] .prod-inspector,
 }
 
 .prod-video-clips-list {
-  display: flex;
-  align-items: stretch;
-  gap: 1px;
+  position: relative;
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 54px;
   margin: 0;
-  padding: 3px 0;
+  padding: 0;
   list-style: none;
-  min-block-size: 100%;
 }
 
 .prod-tl-lane-label {
@@ -1049,9 +1059,11 @@ html[data-theme="light"] .prod-inspector,
   border-radius: 6px;
   background: var(--wb-panel-2);
   border: 0;
+  overflow: hidden;
 }
 
 .prod-audio-lane-title {
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1060,6 +1072,16 @@ html[data-theme="light"] .prod-inspector,
   color: var(--wb-ink);
   white-space: nowrap;
   min-inline-size: 0;
+  overflow: hidden;
+}
+.prod-audio-lane-title > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.prod-audio-lane-title > svg {
+  flex-shrink: 0;
 }
 .prod-audio-lane-title.is-dubbing svg {
   color: var(--audio-dubbing-accent);
@@ -1433,13 +1455,12 @@ html[data-theme="light"] .prod-inspector,
 }
 
 .prod-tl-clip {
-  position: relative;
-  flex: 0 0 auto;
+  position: absolute;
+  inset-block: 3px;
   box-sizing: border-box;
   container-type: inline-size;
   container-name: video-clip;
-  min-inline-size: 76px;
-  min-block-size: 48px;
+  min-block-size: 46px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -1451,6 +1472,7 @@ html[data-theme="light"] .prod-inspector,
   color: var(--wb-ink);
   cursor: grab;
   overflow: hidden;
+  z-index: 2;
   transition: border-color 100ms ease, background-color 100ms ease, box-shadow 100ms ease;
 }
 .prod-tl-clip:hover {
@@ -1727,7 +1749,8 @@ html[data-theme="light"] .prod-tl-clip.is-selected,
 
 .prod-tl-sub-clip {
   position: absolute;
-  inset-block: 2px;
+  inset-block-start: 2px;
+  block-size: calc(100% - 4px);
   box-sizing: border-box;
   container-type: inline-size;
   container-name: sub-clip;

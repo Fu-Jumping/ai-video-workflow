@@ -815,6 +815,9 @@ export function SettingsWorkspace({
   const zoomTriggerRef = useRef<HTMLElement | null>(null);
   const restoreRef = useRef<{ trigger: HTMLElement | null; entryId: string | null; scroll: number; page: number } | null>(null);
   const loadSeqRef = useRef(0);
+  const editSeqRef = useRef(0);
+  const savedEntityIdsRef = useRef<Set<string>>(new Set());
+  const externalSyncControlRef = useRef<{ markUnsavedConflict: () => void } | null>(null);
   const renamePreviewSeqRef = useRef(0);
   const adoptBusyRef = useRef(false);
   const rootRef = useRef(projectRoot);
@@ -845,7 +848,7 @@ export function SettingsWorkspace({
 
   const load = useCallback(async (
     preferredEntityId?: string | null,
-    options?: { preserveDirtyDraft?: boolean },
+    options?: { preserveDirtyDraft?: boolean; expectedEditSeq?: number; ignoreStash?: boolean },
   ): Promise<boolean> => {
     const seq = loadSeqRef.current + 1;
     loadSeqRef.current = seq;
@@ -857,15 +860,17 @@ export function SettingsWorkspace({
         referencesClient.list().catch(() => ({ items: [] as ReferenceViewItem[], counts: {}, orphans: [] })),
       ]);
       if (loadSeqRef.current !== seq || rootRef.current !== requestedRoot) return false;
-      setLibraryItems(Array.isArray(refRes?.items) ? refRes.items : []);
+      const nextLibraryItems = Array.isArray(refRes?.items) ? refRes.items : [];
 
       let nextEntries: SettingEntry[] = [];
       let nextDocuments: ProjectDocument[] = [];
       let nextWarnings: string[] = [];
+      let nextEntitySource: EntitySourceMode;
+      let nextWorkspaceView: Step2SettingsWorkspaceView | null;
 
       if (wsRes.supported) {
-        setEntitySource("live");
-        setWorkspaceView(wsRes.view);
+        nextEntitySource = "live";
+        nextWorkspaceView = wsRes.view;
         nextWarnings = [...wsRes.view.warnings];
         nextDocuments = wsRes.view.documents.map((doc) => ({
           id: doc.relPath,
@@ -875,8 +880,8 @@ export function SettingsWorkspace({
         }));
         nextEntries = wsRes.view.groups.flatMap((group) => group.entities.map(mapWorkspaceEntityToEntry));
       } else {
-        setEntitySource("fallback-documents");
-        setWorkspaceView(null);
+        nextEntitySource = "fallback-documents";
+        nextWorkspaceView = null;
         const [documentsView, reviewView] = await Promise.all([
           desktopClient.projectDocuments("settings"),
           desktopClient.storyboardReview().catch(() => null),
@@ -942,29 +947,38 @@ export function SettingsWorkspace({
       nextEntries.sort((a, b) => categoryRank(a.category) - categoryRank(b.category));
       const base = draftFrom(nextEntries);
       const preserveDirty = Boolean(options?.preserveDirtyDraft && dirtyRef.current);
+      if (preserveDirty) {
+        externalSyncControlRef.current?.markUnsavedConflict();
+        return false;
+      }
+      if (options?.expectedEditSeq !== undefined && editSeqRef.current !== options.expectedEditSeq) {
+        return false;
+      }
+      savedEntityIdsRef.current.clear();
+      setLibraryItems(nextLibraryItems);
+      setEntitySource(nextEntitySource);
+      setWorkspaceView(nextWorkspaceView);
       setView({ documents: nextDocuments, entries: nextEntries, warnings: [...new Set(nextWarnings)] });
       setBaseline(base);
-      if (!preserveDirty) {
-        const stashed = readHotExitStash<{ draft: SettingsDraft }>(stashKey);
-        if (stashed !== null) {
-          const merged: SettingsDraft = clone(base);
-          for (const [entityId, stashedEntry] of Object.entries(stashed.draft)) {
-            if (merged[entityId] === undefined) continue;
-            const mergedStates = { ...(merged[entityId]!.states ?? {}) };
-            if (stashedEntry.states) {
-              for (const [stId, stPatch] of Object.entries(stashedEntry.states)) {
-                if (mergedStates[stId] !== undefined) {
-                  mergedStates[stId] = { ...mergedStates[stId], ...stPatch };
-                }
+      const stashed = options?.ignoreStash ? null : readHotExitStash<{ draft: SettingsDraft }>(stashKey);
+      if (stashed !== null) {
+        const merged: SettingsDraft = clone(base);
+        for (const [entityId, stashedEntry] of Object.entries(stashed.draft)) {
+          if (merged[entityId] === undefined) continue;
+          const mergedStates = { ...(merged[entityId]!.states ?? {}) };
+          if (stashedEntry.states) {
+            for (const [stId, stPatch] of Object.entries(stashedEntry.states)) {
+              if (mergedStates[stId] !== undefined) {
+                mergedStates[stId] = { ...mergedStates[stId], ...stPatch };
               }
             }
-            merged[entityId] = { ...merged[entityId], ...stashedEntry, states: mergedStates };
           }
-          setDraft(merged);
-          setBanner("已恢复未保存草稿");
-        } else {
-          setDraft(clone(base));
+          merged[entityId] = { ...merged[entityId], ...stashedEntry, states: mergedStates };
         }
+        setDraft(merged);
+        setBanner("已恢复未保存草稿");
+      } else {
+        setDraft(clone(base));
       }
       setHydratedStashKey(stashKey);
 
@@ -1020,6 +1034,8 @@ export function SettingsWorkspace({
     rootRef.current = projectRoot;
     dirtyRef.current = false;
     loadSeqRef.current += 1;
+    editSeqRef.current += 1;
+    savedEntityIdsRef.current.clear();
     renamePreviewSeqRef.current += 1;
     adoptBusyRef.current = false;
     setLoading(true);
@@ -1211,11 +1227,16 @@ export function SettingsWorkspace({
     onDiscardAndReload: () => {
       clearHotExitStash(stashKey);
       dirtyRef.current = false;
+      editSeqRef.current += 1;
+      savedEntityIdsRef.current.clear();
       setDraft(clone(baseline));
       void load(current?.id ?? null);
       setMediaReloadNonce((n) => n + 1);
     },
   });
+  externalSyncControlRef.current = {
+    markUnsavedConflict: externalSync.markUnsavedConflict,
+  };
   const currentBaseline = useMemo(
     () => (current === null || view === null ? null : view.entries.find((entry) => entry.id === current.id) ?? null),
     [current, view],
@@ -1361,11 +1382,15 @@ export function SettingsWorkspace({
 
   function patchDraft(entryId: string, patch: DraftEntry): void {
     if (isReadOnly) return;
+    editSeqRef.current += 1;
+    savedEntityIdsRef.current.delete(entryId);
     setDraft((previous) => ({ ...(previous ?? {}), [entryId]: { ...(previous?.[entryId] ?? {}), ...patch } }));
   }
 
   function patchState(entryId: string, stateId: string, patch: { name?: string; fields?: Record<string, string>; addedFields?: Array<{ label: string; value: string }> }): void {
     if (isReadOnly) return;
+    editSeqRef.current += 1;
+    savedEntityIdsRef.current.delete(stateId);
     setDraft((previous) => {
       const states = previous?.[entryId]?.states ?? {};
       const currentPatch = states[stateId] ?? {};
@@ -1381,6 +1406,8 @@ export function SettingsWorkspace({
 
   function addBaseCustomField(): void {
     if (isReadOnly || !current) return;
+    editSeqRef.current += 1;
+    savedEntityIdsRef.current.delete(current.id);
     const existingLabels = new Set(current.fields.map((f) => f.label));
     let idx = current.fields.filter((f) => !STRUCTURAL_HIDDEN_LABELS.has(f.label)).length + 1;
     let label = `补充特征 ${idx}`;
@@ -1400,6 +1427,8 @@ export function SettingsWorkspace({
 
   function addSubCustomField(): void {
     if (isReadOnly || !current || !activeVariant) return;
+    editSeqRef.current += 1;
+    savedEntityIdsRef.current.delete(activeVariant.id);
     const existingLabels = new Set(activeVariant.fields.map((f) => f.label));
     let idx = activeVariant.fields.length + 1;
     let label = `补充细节 ${idx}`;
@@ -1475,6 +1504,10 @@ export function SettingsWorkspace({
 
   function selectEntry(entry: SettingEntry, trigger: HTMLElement | null, afterProceed?: () => void): void {
     const proceed = (): void => {
+      if (entry.id !== currentId) {
+        loadSeqRef.current += 1;
+        setLoading(false);
+      }
       restoreRef.current = { trigger, entryId: entry.id, scroll: listRef.current?.scrollTop ?? 0, page: window.scrollY };
       setSelection({ kind: "entity", entityId: entry.id });
       applyMemory({ entryId: entry.id });
@@ -1547,9 +1580,12 @@ export function SettingsWorkspace({
     return lines.join("\n");
   }
 
-  async function saveCurrentDirectly(resolution: "check" | "overwrite" = "check"): Promise<"saved" | "needs-rename" | "conflict" | "error"> {
+  async function saveCurrentDirectly(
+    overwriteEntityIds: ReadonlySet<string> = new Set(),
+  ): Promise<"saved" | "needs-rename" | "conflict" | "error" | "concurrent-edit"> {
     if (isReadOnly || !current || !currentBaseline || !draft) return "error";
     const reqRoot = rootRef.current;
+    const editSeqAtStart = editSeqRef.current;
     const itemDraft = draft[current.id];
     const baseItem = baseline?.[current.id];
     if (!itemDraft || !baseItem) return "error";
@@ -1571,6 +1607,12 @@ export function SettingsWorkspace({
         || itemDraft.needsImage !== baseItem.needsImage
         || JSON.stringify(itemDraft.fields ?? {}) !== JSON.stringify(baseItem.fields ?? {})
         || hasAddedFields;
+      const anyVariantChanged = current.states.some((st) => {
+        const stDraft = itemDraft.states?.[st.id];
+        const stBase = baseItem.states?.[st.id];
+        if (!stDraft || !stBase) return false;
+        return JSON.stringify(stDraft.fields ?? {}) !== JSON.stringify(stBase.fields ?? {}) || (stDraft.addedFields?.length ?? 0) > 0;
+      });
       const anyVariantRename = current.states.some((st) => {
         const stDraftName = (itemDraft.states?.[st.id]?.name ?? st.name).trim();
         const stBaseName = baseItem.states?.[st.id]?.name ?? st.name;
@@ -1578,7 +1620,13 @@ export function SettingsWorkspace({
       });
 
       let latestSnapPath = "";
-      if (parentChanged || (!nameChanged && !anyVariantRename && activeVariant === null)) {
+      const parentAlreadySaved = savedEntityIdsRef.current.has(current.id);
+      if (!parentAlreadySaved && (parentChanged || (!nameChanged && !anyVariantRename && !anyVariantChanged && activeVariant === null))) {
+        const savedOverview = itemDraft.overview ?? baseItem.overview;
+        const savedBasePrompt = !hasPromptFieldInPayload && itemDraft.basePrompt !== undefined ? itemDraft.basePrompt : baseItem.basePrompt;
+        const savedIsMain = itemDraft.isMain ?? baseItem.isMain;
+        const savedNeedsImage = itemDraft.needsImage ?? baseItem.needsImage;
+        const savedFields = { ...(baseItem.fields ?? {}), ...(itemDraft.fields ?? {}) };
         const res = await step2SettingsClient.saveEntity({
           entityId: current.id,
           fields: fieldsPayload,
@@ -1587,10 +1635,34 @@ export function SettingsWorkspace({
           ...(itemDraft.isMain !== undefined ? { isMain: itemDraft.isMain } : {}),
           ...(itemDraft.needsImage !== undefined ? { needsImage: itemDraft.needsImage } : {}),
           ...(currentBaseline.sectionSha256 ? { baseSectionSha256: currentBaseline.sectionSha256 } : {}),
-          resolution,
+          resolution: overwriteEntityIds.has(current.id) ? "overwrite" : "check",
         });
         if (rootRef.current !== reqRoot) return "error";
         latestSnapPath = res.snapshotRelPath;
+        setView((prev) => prev === null ? prev : {
+          ...prev,
+          entries: prev.entries.map((entry) => entry.id === current.id
+            ? { ...entry, fileSha256: res.fileSha256, sectionSha256: res.sectionSha256 }
+            : entry),
+        });
+        setBaseline((prev) => {
+          if (prev === null || prev[current.id] === undefined) return prev;
+          const prevItem = prev[current.id]!;
+          return {
+            ...prev,
+            [current.id]: {
+              ...prevItem,
+              ...(savedOverview !== undefined ? { overview: savedOverview } : {}),
+              ...(savedBasePrompt !== undefined ? { basePrompt: savedBasePrompt } : {}),
+              ...(savedIsMain !== undefined ? { isMain: savedIsMain } : {}),
+              ...(savedNeedsImage !== undefined ? { needsImage: savedNeedsImage } : {}),
+              fields: savedFields,
+            },
+          };
+        });
+        if (editSeqRef.current === editSeqAtStart) {
+          savedEntityIdsRef.current.add(current.id);
+        }
       }
 
       // 同时保存有变动的子状态/角度非名称字段；全部改名统一进入「安全改名」队列同步下游引用
@@ -1614,7 +1686,8 @@ export function SettingsWorkspace({
         if (stNameChanged) {
           pendingRenames.push({ entityId: st.id, oldName: prevStName, newName: nextStName });
         }
-        if (!stFieldsChanged && !stHasAdded) continue;
+        if ((!stFieldsChanged && !stHasAdded) || savedEntityIdsRef.current.has(st.id)) continue;
+        const savedStFields = { ...(stBase.fields ?? {}), ...(stDraft.fields ?? {}) };
         const stFields = st.fields.filter((f) => f.label !== "ID").map((f) => ({
           label: f.label,
           value: f.value,
@@ -1623,19 +1696,54 @@ export function SettingsWorkspace({
           entityId: st.id,
           fields: stFields,
           ...(st.sectionSha256 ? { baseSectionSha256: st.sectionSha256 } : {}),
-          resolution,
+          resolution: overwriteEntityIds.has(st.id) ? "overwrite" : "check",
         });
         if (rootRef.current !== reqRoot) return "error";
         latestSnapPath = res.snapshotRelPath;
+        setView((prev) => prev === null ? prev : {
+          ...prev,
+          entries: prev.entries.map((entry) => entry.id === current.id
+            ? {
+                ...entry,
+                fileSha256: res.fileSha256,
+                states: entry.states.map((state) => state.id === st.id ? { ...state, sectionSha256: res.sectionSha256 } : state),
+              }
+            : entry),
+        });
+        setBaseline((prev) => {
+          if (prev === null || prev[current.id] === undefined) return prev;
+          const prevItem = prev[current.id]!;
+          const prevStates = prevItem.states ?? {};
+          const prevSt = prevStates[st.id];
+          if (prevSt === undefined) return prev;
+          return {
+            ...prev,
+            [current.id]: {
+              ...prevItem,
+              states: {
+                ...prevStates,
+                [st.id]: { ...prevSt, fields: savedStFields },
+              },
+            },
+          };
+        });
+        if (editSeqRef.current === editSeqAtStart) {
+          savedEntityIdsRef.current.add(st.id);
+        }
       }
 
+      const hasConcurrentEdit = editSeqRef.current !== editSeqAtStart;
       if (pendingRenames.length > 0) {
         const [firstRename, ...restRenames] = pendingRenames;
         setRenameQueue(restRenames);
-        clearHotExitStash(stashKey);
-        setBanner(null);
-        await load(current.id);
-        if (rootRef.current !== reqRoot) return "error";
+        if (!hasConcurrentEdit) {
+          setBanner(null);
+          const reloaded = await load(current.id, { expectedEditSeq: editSeqAtStart, ignoreStash: true });
+          if (rootRef.current !== reqRoot) return "error";
+          if (reloaded && editSeqRef.current === editSeqAtStart) {
+            clearHotExitStash(stashKey);
+          }
+        }
         setWriteStatus({
           text: pendingRenames.length > 1
             ? `其余字段已保存；检测到 ${pendingRenames.length} 项名称变更，请通过「安全改名」同步`
@@ -1647,9 +1755,23 @@ export function SettingsWorkspace({
         return "needs-rename";
       }
 
-      clearHotExitStash(stashKey);
-      await load(current.id);
+      if (hasConcurrentEdit) {
+        setWriteStatus({
+          text: "已保存",
+          ...(latestSnapPath ? { snapshotPath: latestSnapPath } : {}),
+        });
+        return "concurrent-edit";
+      }
+      const reloaded = await load(current.id, { expectedEditSeq: editSeqAtStart, ignoreStash: true });
       if (rootRef.current !== reqRoot) return "error";
+      if (!reloaded || editSeqRef.current !== editSeqAtStart) {
+        setWriteStatus({
+          text: "已保存",
+          ...(latestSnapPath ? { snapshotPath: latestSnapPath } : {}),
+        });
+        return "concurrent-edit";
+      }
+      clearHotExitStash(stashKey);
       setWriteStatus({
         text: "已保存",
         ...(latestSnapPath ? { snapshotPath: latestSnapPath } : {}),
@@ -1803,7 +1925,7 @@ export function SettingsWorkspace({
   async function handlePrimarySave(): Promise<void> {
     if (isReadOnly || !dirty) return;
     if (entitySource === "live") {
-      await saveCurrentDirectly("check");
+      await saveCurrentDirectly();
       return;
     }
     setWriteStatus(null);
@@ -3698,10 +3820,11 @@ export function SettingsWorkspace({
                 type="button"
                 disabled={conflictDialog.busy}
                 onClick={async () => {
+                  const targetEntityId = conflictDialog.entityId;
                   setConflictDialog((p) => (p ? { ...p, busy: true, error: null } : null));
                   try {
-                    const outcome = await saveCurrentDirectly("overwrite");
-                    if (outcome === "saved" || outcome === "needs-rename") {
+                    const outcome = await saveCurrentDirectly(new Set([targetEntityId]));
+                    if (outcome === "saved" || outcome === "needs-rename" || outcome === "concurrent-edit") {
                       setConflictDialog(null);
                     } else if (outcome === "error") {
                       setConflictDialog((p) => (
@@ -3763,6 +3886,11 @@ export function SettingsWorkspace({
           <FocusTrapDialog label="有未保存的修改" onClose={() => setLeave(null)} className="m3-set-modal" testId="settings-leave-dialog">
             <h3 className="text-base font-semibold">有未保存的修改</h3>
             <p className="text-body-sm text-ink-secondary">离开后当前修改不会写入文件。</p>
+            {isReadOnly && (
+              <p className="text-body-sm text-ink-secondary" role="status" data-testid="settings-leave-readonly-notice">
+                只读模式：仅可查看，不可修改
+              </p>
+            )}
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" onClick={() => setLeave(null)} data-testid="settings-leave-continue">留在此页</Button>
               <Button
@@ -3770,6 +3898,8 @@ export function SettingsWorkspace({
                 variant="destructive"
                 onClick={() => {
                   clearHotExitStash(stashKey);
+                  editSeqRef.current += 1;
+                  savedEntityIdsRef.current.clear();
                   setDraft(clone(baseline));
                   const pending = leave;
                   setLeave(null);
@@ -3783,12 +3913,13 @@ export function SettingsWorkspace({
               <Button
                 type="button"
                 variant="outline"
+                disabled={isReadOnly || saving}
                 onClick={async () => {
                   const pending = leave;
                   const reqRoot = rootRef.current;
                   setLeave(null);
                   if (entitySource === "live") {
-                    const outcome = await saveCurrentDirectly("check");
+                    const outcome = await saveCurrentDirectly();
                     if (outcome === "saved" && rootRef.current === reqRoot) {
                       if (pending.isRouter) allowLeaveRef.current = true;
                       pending.proceed();

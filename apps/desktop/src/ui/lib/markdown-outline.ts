@@ -11,8 +11,9 @@ export interface OutlineEntry {
   line: number;
 }
 
-const FENCE = /^\s{0,3}(`{3,}|~{3,})/u;
-const ATX = /^\s{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/u;
+const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})(.*)$/u;
+const FENCE_CLOSE = /^\s{0,3}(`{3,}|~{3,})[ \t]*$/u;
+const ATX = /^\s{0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/u;
 
 /** 去掉行内 Markdown 标记，只留人读的标题文字。 */
 function plainInline(text: string): string {
@@ -28,16 +29,29 @@ function plainInline(text: string): string {
 /** 抽出标题大纲（按出现顺序，含源行号）；无标题时返回空数组。 */
 export function markdownOutline(content: string): OutlineEntry[] {
   const entries: OutlineEntry[] = [];
-  let fence: string | null = null;
+  let fence: { char: string; length: number } | null = null;
   content.split(/\r?\n/u).forEach((raw, index) => {
-    const fenceMatch = raw.match(FENCE);
-    if (fenceMatch !== null) {
-      const marker = fenceMatch[1]![0]!;
-      if (fence === null) fence = marker;
-      else if (fence === marker) fence = null;
+    if (fence !== null) {
+      const closeMatch = raw.match(FENCE_CLOSE);
+      if (
+        closeMatch !== null
+        && closeMatch[1]![0] === fence.char
+        && closeMatch[1]!.length >= fence.length
+      ) {
+        fence = null;
+      }
       return;
     }
-    if (fence !== null) return;
+    const openMatch = raw.match(FENCE_OPEN);
+    if (openMatch !== null) {
+      const marker = openMatch[1]!;
+      const char = marker[0]!;
+      const info = openMatch[2] ?? "";
+      if (char === "~" || !info.includes("`")) {
+        fence = { char, length: marker.length };
+        return;
+      }
+    }
     const match = raw.match(ATX);
     if (match === null) return;
     // 「#### ###」这种只有井号的标题按空标题处理（CommonMark 里它是标题闭合序列）。

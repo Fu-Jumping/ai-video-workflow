@@ -13,6 +13,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "../../components/ui/badge.js";
 import type {
@@ -21,6 +22,7 @@ import type {
   ProjectAudioAssetItem,
 } from "../../lib/delivery-client.js";
 import { useT } from "../../lib/i18n.js";
+import { isImeComposing } from "../../lib/keyboard-guards.js";
 import { cn } from "../../lib/utils.js";
 import { formatTimecode } from "./ab-video-player.js";
 import type { LiveAudioTrackItem } from "./audio-tracks-panel.js";
@@ -78,33 +80,170 @@ export function AudioClipInspector({
   const isLoop = track.loop === true;
   const isMissing = item.availability !== "ready";
 
-  const handleStartChange = (raw: string) => {
+  const startDisplayValue = Number(item.resolvedStartSeconds.toFixed(3));
+  const endDisplayValue = Number(item.resolvedEndSeconds.toFixed(3));
+  const trimStartDisplayValue = Number(trimStart.toFixed(3));
+
+  const [startDraft, setStartDraft] = useState(() => String(startDisplayValue));
+  const [endDraft, setEndDraft] = useState(() => String(endDisplayValue));
+  const [trimStartDraft, setTrimStartDraft] = useState(() => String(trimStartDisplayValue));
+  const [fadeInDraft, setFadeInDraft] = useState(() => String(fadeIn));
+  const [fadeOutDraft, setFadeOutDraft] = useState(() => String(fadeOut));
+
+  const editingStartRef = useRef(false);
+  const editingEndRef = useRef(false);
+  const editingTrimStartRef = useRef(false);
+  const editingFadeInRef = useRef(false);
+  const editingFadeOutRef = useRef(false);
+  const dirtyStartRef = useRef(false);
+  const dirtyEndRef = useRef(false);
+  const dirtyTrimStartRef = useRef(false);
+  const dirtyFadeInRef = useRef(false);
+  const dirtyFadeOutRef = useRef(false);
+
+  useEffect(() => {
+    editingStartRef.current = false;
+    editingEndRef.current = false;
+    editingTrimStartRef.current = false;
+    editingFadeInRef.current = false;
+    editingFadeOutRef.current = false;
+    dirtyStartRef.current = false;
+    dirtyEndRef.current = false;
+    dirtyTrimStartRef.current = false;
+    dirtyFadeInRef.current = false;
+    dirtyFadeOutRef.current = false;
+    setStartDraft(String(startDisplayValue));
+    setEndDraft(String(endDisplayValue));
+    setTrimStartDraft(String(trimStartDisplayValue));
+    setFadeInDraft(String(fadeIn));
+    setFadeOutDraft(String(fadeOut));
+  }, [track.id]);
+
+  useEffect(() => {
+    if (!editingStartRef.current) {
+      dirtyStartRef.current = false;
+      setStartDraft(String(startDisplayValue));
+    }
+  }, [startDisplayValue]);
+
+  useEffect(() => {
+    if (!editingEndRef.current) {
+      dirtyEndRef.current = false;
+      setEndDraft(String(endDisplayValue));
+    }
+  }, [endDisplayValue]);
+
+  useEffect(() => {
+    if (!editingTrimStartRef.current) {
+      dirtyTrimStartRef.current = false;
+      setTrimStartDraft(String(trimStartDisplayValue));
+    }
+  }, [trimStartDisplayValue]);
+
+  useEffect(() => {
+    if (!editingFadeInRef.current) {
+      dirtyFadeInRef.current = false;
+      setFadeInDraft(String(fadeIn));
+    }
+  }, [fadeIn]);
+
+  useEffect(() => {
+    if (!editingFadeOutRef.current) {
+      dirtyFadeOutRef.current = false;
+      setFadeOutDraft(String(fadeOut));
+    }
+  }, [fadeOut]);
+
+  const commitStart = (raw: string) => {
+    editingStartRef.current = false;
+    if (disabled || !dirtyStartRef.current) {
+      dirtyStartRef.current = false;
+      setStartDraft(String(startDisplayValue));
+      return;
+    }
+    dirtyStartRef.current = false;
     const parsed = Number(raw);
-    if (raw.trim() === "" || !Number.isFinite(parsed) || parsed < 0) return;
+    if (raw.trim() === "" || !Number.isFinite(parsed) || parsed < 0) {
+      setStartDraft(String(startDisplayValue));
+      return;
+    }
     const nextStart = quantizeFrame(parsed, fps);
     const curEnd = item.resolvedEndSeconds;
     const nextEnd = curEnd - nextStart < MIN_AUDIO_CLIP_SECONDS ? quantizeFrame(nextStart + MIN_AUDIO_CLIP_SECONDS, fps) : curEnd;
+    setStartDraft(String(Number(nextStart.toFixed(3))));
+    setEndDraft(String(Number(nextEnd.toFixed(3))));
+    if (Math.abs(nextStart - item.resolvedStartSeconds) <= 1e-4 && Math.abs(nextEnd - curEnd) <= 1e-4) {
+      return;
+    }
     onPatch({ startSeconds: nextStart, endSeconds: nextEnd });
   };
 
-  const handleEndChange = (raw: string) => {
+  const commitEnd = (raw: string) => {
+    editingEndRef.current = false;
+    if (disabled || !dirtyEndRef.current) {
+      dirtyEndRef.current = false;
+      setEndDraft(String(endDisplayValue));
+      return;
+    }
+    dirtyEndRef.current = false;
     const parsed = Number(raw);
-    if (raw.trim() === "" || !Number.isFinite(parsed) || parsed < 0) return;
+    if (raw.trim() === "" || !Number.isFinite(parsed) || parsed < 0) {
+      setEndDraft(String(endDisplayValue));
+      return;
+    }
     const minEnd = quantizeFrame(item.resolvedStartSeconds + MIN_AUDIO_CLIP_SECONDS, fps);
     const nextEnd = Math.max(minEnd, quantizeFrame(parsed, fps));
+    setEndDraft(String(Number(nextEnd.toFixed(3))));
+    if (Math.abs(nextEnd - item.resolvedEndSeconds) <= 1e-4) {
+      return;
+    }
     onPatch({ endSeconds: nextEnd });
   };
 
-  const handleTrimStartChange = (raw: string) => {
+  const commitTrimStart = (raw: string) => {
+    editingTrimStartRef.current = false;
+    if (disabled || !dirtyTrimStartRef.current) {
+      dirtyTrimStartRef.current = false;
+      setTrimStartDraft(String(trimStartDisplayValue));
+      return;
+    }
+    dirtyTrimStartRef.current = false;
     const parsed = Number(raw);
-    if (raw.trim() === "" || !Number.isFinite(parsed) || parsed < 0) return;
-    onPatch({ trimStartSeconds: quantizeFrame(parsed, fps) });
+    if (raw.trim() === "" || !Number.isFinite(parsed) || parsed < 0) {
+      setTrimStartDraft(String(trimStartDisplayValue));
+      return;
+    }
+    const nextTrimStart = quantizeFrame(parsed, fps);
+    setTrimStartDraft(String(Number(nextTrimStart.toFixed(3))));
+    if (Math.abs(nextTrimStart - trimStart) <= 1e-4) {
+      return;
+    }
+    onPatch({ trimStartSeconds: nextTrimStart });
   };
 
-  const handleFadeChange = (field: "fadeInSeconds" | "fadeOutSeconds", raw: string) => {
+  const commitFade = (field: "fadeInSeconds" | "fadeOutSeconds", raw: string) => {
+    const isFadeIn = field === "fadeInSeconds";
+    const editingRef = isFadeIn ? editingFadeInRef : editingFadeOutRef;
+    const dirtyRef = isFadeIn ? dirtyFadeInRef : dirtyFadeOutRef;
+    const setDraft = isFadeIn ? setFadeInDraft : setFadeOutDraft;
+    const currentValue = isFadeIn ? fadeIn : fadeOut;
+    editingRef.current = false;
+    if (disabled || !dirtyRef.current) {
+      dirtyRef.current = false;
+      setDraft(String(currentValue));
+      return;
+    }
+    dirtyRef.current = false;
     const parsed = Number(raw);
-    if (raw.trim() === "" || !Number.isFinite(parsed)) return;
+    if (raw.trim() === "" || !Number.isFinite(parsed)) {
+      setDraft(String(currentValue));
+      return;
+    }
     const clamped = Math.max(0, Math.min(30, Number(parsed.toFixed(2))));
+    setDraft(String(clamped));
+    if (Math.abs(clamped - currentValue) <= 1e-4) {
+      return;
+    }
     onPatch({ [field]: clamped });
   };
 
@@ -254,10 +393,28 @@ export function AudioClipInspector({
             data-testid="audio-inspector-start"
             disabled={disabled}
             min={0}
-            onChange={(e) => handleStartChange(e.target.value)}
+            onBlur={(e) => commitStart(e.target.value)}
+            onChange={(e) => {
+              editingStartRef.current = true;
+              dirtyStartRef.current = true;
+              setStartDraft(e.target.value);
+            }}
+            onFocus={() => {
+              editingStartRef.current = true;
+            }}
+            onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
+              if (e.key === "Enter") {
+                commitStart(startDraft);
+              } else if (e.key === "Escape") {
+                editingStartRef.current = false;
+                dirtyStartRef.current = false;
+                setStartDraft(String(startDisplayValue));
+              }
+            }}
             step={0.1}
             type="number"
-            value={Number(item.resolvedStartSeconds.toFixed(3))}
+            value={startDraft}
           />
         </label>
         <label className="prod-audio-timing-field">
@@ -272,10 +429,28 @@ export function AudioClipInspector({
             data-testid="audio-inspector-end"
             disabled={disabled}
             min={MIN_AUDIO_CLIP_SECONDS}
-            onChange={(e) => handleEndChange(e.target.value)}
+            onBlur={(e) => commitEnd(e.target.value)}
+            onChange={(e) => {
+              editingEndRef.current = true;
+              dirtyEndRef.current = true;
+              setEndDraft(e.target.value);
+            }}
+            onFocus={() => {
+              editingEndRef.current = true;
+            }}
+            onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
+              if (e.key === "Enter") {
+                commitEnd(endDraft);
+              } else if (e.key === "Escape") {
+                editingEndRef.current = false;
+                dirtyEndRef.current = false;
+                setEndDraft(String(endDisplayValue));
+              }
+            }}
             step={0.1}
             type="number"
-            value={Number(item.resolvedEndSeconds.toFixed(3))}
+            value={endDraft}
           />
         </label>
         <label className="prod-audio-timing-field">
@@ -290,10 +465,28 @@ export function AudioClipInspector({
             data-testid="audio-inspector-trim-start"
             disabled={disabled}
             min={0}
-            onChange={(e) => handleTrimStartChange(e.target.value)}
+            onBlur={(e) => commitTrimStart(e.target.value)}
+            onChange={(e) => {
+              editingTrimStartRef.current = true;
+              dirtyTrimStartRef.current = true;
+              setTrimStartDraft(e.target.value);
+            }}
+            onFocus={() => {
+              editingTrimStartRef.current = true;
+            }}
+            onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
+              if (e.key === "Enter") {
+                commitTrimStart(trimStartDraft);
+              } else if (e.key === "Escape") {
+                editingTrimStartRef.current = false;
+                dirtyTrimStartRef.current = false;
+                setTrimStartDraft(String(trimStartDisplayValue));
+              }
+            }}
             step={0.1}
             type="number"
-            value={Number(trimStart.toFixed(3))}
+            value={trimStartDraft}
           />
         </label>
       </div>
@@ -345,10 +538,28 @@ export function AudioClipInspector({
             disabled={disabled}
             max={30}
             min={0}
-            onChange={(e) => handleFadeChange("fadeInSeconds", e.target.value)}
+            onBlur={(e) => commitFade("fadeInSeconds", e.target.value)}
+            onChange={(e) => {
+              editingFadeInRef.current = true;
+              dirtyFadeInRef.current = true;
+              setFadeInDraft(e.target.value);
+            }}
+            onFocus={() => {
+              editingFadeInRef.current = true;
+            }}
+            onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
+              if (e.key === "Enter") {
+                commitFade("fadeInSeconds", fadeInDraft);
+              } else if (e.key === "Escape") {
+                editingFadeInRef.current = false;
+                dirtyFadeInRef.current = false;
+                setFadeInDraft(String(fadeIn));
+              }
+            }}
             step={0.1}
             type="number"
-            value={fadeIn}
+            value={fadeInDraft}
           />
         </label>
         <label className="flex flex-col gap-1">
@@ -359,10 +570,28 @@ export function AudioClipInspector({
             disabled={disabled}
             max={30}
             min={0}
-            onChange={(e) => handleFadeChange("fadeOutSeconds", e.target.value)}
+            onBlur={(e) => commitFade("fadeOutSeconds", e.target.value)}
+            onChange={(e) => {
+              editingFadeOutRef.current = true;
+              dirtyFadeOutRef.current = true;
+              setFadeOutDraft(e.target.value);
+            }}
+            onFocus={() => {
+              editingFadeOutRef.current = true;
+            }}
+            onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
+              if (e.key === "Enter") {
+                commitFade("fadeOutSeconds", fadeOutDraft);
+              } else if (e.key === "Escape") {
+                editingFadeOutRef.current = false;
+                dirtyFadeOutRef.current = false;
+                setFadeOutDraft(String(fadeOut));
+              }
+            }}
             step={0.1}
             type="number"
-            value={fadeOut}
+            value={fadeOutDraft}
           />
         </label>
       </div>

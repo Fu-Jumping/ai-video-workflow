@@ -46,6 +46,20 @@ function toErrorView(error: ApiError): { code: string; title: string; message: s
   return { code: error.code, title: guidance.title, message: error.message, advice: guidance.advice };
 }
 
+const BLOCKING_DIFF_STATUSES = new Set<ProposalTargetDiff["diffStatus"]>([
+  "anchor_not_found",
+  "anchor_not_unique",
+  "anchor_in_auto_block",
+  "new_text_in_auto_block",
+  "file-missing",
+  "read-failed",
+  "path-refused",
+]);
+
+function isBlockingDiffStatus(status: ProposalTargetDiff["diffStatus"]): boolean {
+  return BLOCKING_DIFF_STATUSES.has(status);
+}
+
 function friendlyDiffStatus(diff: ProposalTargetDiff): { label: string; tone: "ok" | "warn" | "danger" } {
   switch (diff.diffStatus) {
     case "ok":
@@ -549,9 +563,7 @@ export function ProposalReviewCard({
     && !effectiveReadOnly
     && (detail.record.writeResult?.status === "conflict"
       || detail.record.flags.includes("write-conflict")
-      || detail.targetDiffs.some(
-        (td) => td.diffStatus === "anchor_not_found" || td.diffStatus === "anchor_not_unique" || td.diffStatus === "file-missing",
-      )),
+      || detail.targetDiffs.some((td) => isBlockingDiffStatus(td.diffStatus))),
   );
   const busyNow = opBusy !== null;
   const toolbarSignature = `${visibleCheckedCount}:${visibleTotalCount}:${conflictNow ? 1 : 0}:${busyNow ? 1 : 0}`;
@@ -610,9 +622,7 @@ export function ProposalReviewCard({
     isPending
     && (writeResult?.status === "conflict"
       || detail.record.flags.includes("write-conflict")
-      || detail.targetDiffs.some(
-        (td) => td.diffStatus === "anchor_not_found" || td.diffStatus === "anchor_not_unique" || td.diffStatus === "file-missing",
-      ));
+      || detail.targetDiffs.some((td) => isBlockingDiffStatus(td.diffStatus)));
   const canRollback = (!effectiveReadOnly || effectiveAllowRollback) && writeResult?.status === "written" && !writeResult.rolledBack;
   const checkPercent = visibleTotalCount === 0 ? 0 : Math.round((visibleCheckedCount / visibleTotalCount) * 100);
 
@@ -768,25 +778,43 @@ export function ProposalReviewCard({
               </span>
             ))}
           </div>
-          {hasConflict && (
-            <div className="diff-card" data-testid="proposal-conflict-banner">
-              <div className="diff-card-bar">
-                <div className="conflict-banner-left">
-                  <strong>原文已更新</strong>
-                  <span className="ws-subtle">直接写入可能覆盖本地修改，建议重算对齐</span>
+          {hasConflict && (() => {
+            const hasReadOrPathError = detail.targetDiffs.some(
+              (td) => td.diffStatus === "read-failed" || td.diffStatus === "path-refused",
+            );
+            const hasAutoBlock = detail.targetDiffs.some(
+              (td) => td.diffStatus === "anchor_in_auto_block" || td.diffStatus === "new_text_in_auto_block",
+            );
+            const bannerTitle = hasReadOrPathError
+              ? "无法读取文稿"
+              : hasAutoBlock
+                ? "涉及自动汇总区"
+                : "原文已更新";
+            const bannerDesc = hasReadOrPathError
+              ? "部分目标文稿无法安全读取或路径受限，已暂停写入，请核对后重算对齐"
+              : hasAutoBlock
+                ? "改动涉及自动汇总区块，直接写入可能破坏自动生成内容，建议重算对齐"
+                : "直接写入可能覆盖本地修改，建议重算对齐";
+            return (
+              <div className="diff-card" data-testid="proposal-conflict-banner">
+                <div className="diff-card-bar">
+                  <div className="conflict-banner-left">
+                    <strong>{bannerTitle}</strong>
+                    <span className="ws-subtle">{bannerDesc}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft"
+                    disabled={opBusy !== null}
+                    onClick={() => void rebaseNow()}
+                    data-testid="proposal-rebase-btn"
+                  >
+                    {opBusy === "rebase" ? "重算中…" : "重算对齐"}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-soft"
-                  disabled={opBusy !== null}
-                  onClick={() => void rebaseNow()}
-                  data-testid="proposal-rebase-btn"
-                >
-                  {opBusy === "rebase" ? "重算中…" : "重算对齐"}
-                </button>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {rebaseOutcome !== null && (
             <div
@@ -829,14 +857,18 @@ export function ProposalReviewCard({
                 <div className="conflict-banner-left">
                   <strong>
                     {writeResult.status === "written"
-                      ? "已写入"
+                      ? writeResult.rolledBack
+                        ? "已撤回"
+                        : "已写入"
                       : writeResult.status === "conflict"
                         ? "写入冲突，未覆盖文件"
                         : "写入失败"}
                   </strong>
                   <span className="ws-subtle" data-testid="proposal-write-summary">
                     {writeResult.status === "written"
-                      ? `已写入 ${writeResult.files.filter((file) => file.status === "written").length} 份，${(applyReceipt?.unappliedChangeIds ?? detail.unappliedChangeIds ?? []).length} 处未应用`
+                      ? writeResult.rolledBack
+                        ? `已撤回（恢复 ${writeResult.rolledBack.files.length} 份）`
+                        : `已写入 ${writeResult.files.filter((file) => file.status === "written").length} 份，${(applyReceipt?.unappliedChangeIds ?? detail.unappliedChangeIds ?? []).length} 处未应用`
                       : writeResult.status === "conflict"
                         ? "未改动原文，请重算或核对后再试"
                         : "未改动原文，详情见技术明细"}
@@ -1171,7 +1203,7 @@ export function ProposalReviewCard({
             </ul>
           )}
 
-          {(applyReceipt?.proposalId === detail.record.id && applyReceipt.version === detail.record.version || writeResult?.status === "written") && (
+          {!writeResult?.rolledBack && ((applyReceipt?.proposalId === detail.record.id && applyReceipt.version === detail.record.version) || writeResult?.status === "written") && (
             <p className="ws-subtle" data-testid="proposal-applied">
               已应用{" "}
               {applyReceipt?.proposalId === detail.record.id && applyReceipt.version === detail.record.version

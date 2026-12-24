@@ -72,6 +72,7 @@ function isStructuredError(body: unknown): body is { ok: false; error: { code: s
     && body !== null
     && (body as { ok?: unknown }).ok === false
     && typeof (body as { error?: unknown }).error === "object"
+    && (body as { error?: unknown }).error !== null
     && (body as { error: { code?: unknown } }).error.code !== undefined
   );
 }
@@ -150,7 +151,7 @@ function buildFallbackDashboard(
       name: shot.displayName || shotKeyOf(shot.shotId),
       durationSec: 5,
       kf: (shot.pendingCount > 0 ? "pending" : kfReady >= kfTotal && kfTotal > 0 ? "ok" : "todo") as OverviewSceneNode["shots"][number]["kf"],
-      vid: (vidReady > 0 ? "ok" : "todo") as OverviewSceneNode["shots"][number]["vid"],
+      vid: (vidReady >= vidTotal && vidTotal > 0 ? "ok" : "todo") as OverviewSceneNode["shots"][number]["vid"],
       todoCount: shot.pendingCount,
     }));
     const readyUnits = shotNodes.reduce((sum, s) => sum + (s.kf === "ok" ? 1 : 0) + (s.vid === "ok" ? 1 : 0), 0);

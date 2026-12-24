@@ -469,7 +469,8 @@
   border-radius: 4px;
   background: var(--wb-accent-wash);
   color: var(--wb-accent);
-  font-family: var(--wb-mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
@@ -523,7 +524,7 @@
 .pg-review .ext-btn-outlined--partial-apply {
   background: var(--wb-accent);
   border-color: var(--wb-accent);
-  color: #ffffff;
+  color: var(--wb-accent-ink);
   font-weight: 600;
 }
 
@@ -531,7 +532,7 @@
   filter: brightness(1.06);
   border-color: var(--wb-accent);
   background: var(--wb-accent);
-  color: #ffffff;
+  color: var(--wb-accent-ink);
 }
 
 .pg-review .ext-resolved-pill--partial {

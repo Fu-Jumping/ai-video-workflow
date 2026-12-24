@@ -146,7 +146,7 @@ export function computeTrackMediaOffset(params: {
       if (span > 1e-4) {
         return trimStart + (safeLocal % span);
       }
-      return safeLocal % sourceDurationSeconds;
+      return null;
     }
     return trimStart + safeLocal;
   }
@@ -183,7 +183,9 @@ interface ManagedChannel {
   gainNode: GainNode | null;
   usingWebAudio: boolean;
   playing: boolean;
+  failed: boolean;
   endedListener: (() => void) | null;
+  errorListener: (() => void) | null;
   track: AudioMixerTrackInput;
   window: ResolvedAudioWindow;
 }
@@ -218,8 +220,10 @@ export class MultiTrackAudioMixer {
   private audioCtx: AudioContext | null = null;
   private audioCtxAttempted = false;
   private readonly channels = new Map<string, ManagedChannel>();
+  private readonly failedUrls = new Set<string>();
   private fadeTimer: ReturnType<typeof setInterval> | null = null;
   private lastState: AudioMixerSyncState | null = null;
+  private lastProjectRoot: string | null = null;
   private lastSyncPerfMs = 0;
   private disposed = false;
 
@@ -312,24 +316,48 @@ export class MultiTrackAudioMixer {
       gainNode,
       usingWebAudio,
       playing: false,
+      failed: false,
       endedListener: null,
+      errorListener: null,
       track,
       window: win,
     };
 
     const onEnded = () => {
-      if (this.disposed || !channel.playing) return;
+      if (this.disposed || !channel.playing || channel.failed) return;
       if (channel.track.loop && this.lastState?.isPlaying) {
-        const restartOffset = Math.max(0, channel.track.trimStartSeconds);
+        const restartOffset = Math.max(0, Number.isFinite(channel.track.trimStartSeconds) ? channel.track.trimStartSeconds : 0);
+        const knownDuration =
+          channel.track.sourceDurationSeconds !== null &&
+          Number.isFinite(channel.track.sourceDurationSeconds) &&
+          channel.track.sourceDurationSeconds > 0
+            ? channel.track.sourceDurationSeconds
+            : Number.isFinite(channel.audio.duration) && channel.audio.duration > 0
+              ? channel.audio.duration
+              : null;
+        if (knownDuration !== null && restartOffset >= knownDuration - 1e-4) {
+          this.safePause(channel.audio);
+          channel.playing = false;
+          return;
+        }
         this.safeSeek(channel.audio, restartOffset);
         this.safePlay(channel.audio);
       } else {
         channel.playing = false;
       }
     };
+    const onError = () => {
+      if (this.disposed) return;
+      channel.failed = true;
+      channel.playing = false;
+      this.failedUrls.add(channel.url);
+      this.safePause(channel.audio);
+    };
     channel.endedListener = onEnded;
+    channel.errorListener = onError;
     if (typeof audio.addEventListener === "function") {
       audio.addEventListener("ended", onEnded);
+      audio.addEventListener("error", onError);
     }
 
     return channel;
@@ -343,6 +371,10 @@ export class MultiTrackAudioMixer {
     if (channel.endedListener && typeof channel.audio.removeEventListener === "function") {
       channel.audio.removeEventListener("ended", channel.endedListener);
       channel.endedListener = null;
+    }
+    if (channel.errorListener && typeof channel.audio.removeEventListener === "function") {
+      channel.audio.removeEventListener("error", channel.errorListener);
+      channel.errorListener = null;
     }
     try {
       channel.sourceNode?.disconnect();
@@ -460,12 +492,33 @@ export class MultiTrackAudioMixer {
     }
   }
 
+  public clearFailedUrl(url: string): void {
+    this.failedUrls.delete(url);
+    for (const channel of this.channels.values()) {
+      if (channel.url === url) {
+        channel.failed = false;
+      }
+    }
+  }
+
+  public clearFailedUrls(): void {
+    this.failedUrls.clear();
+    for (const channel of this.channels.values()) {
+      channel.failed = false;
+    }
+  }
+
   public sync(state: AudioMixerSyncState): void {
     if (this.disposed) return;
+    if (this.lastProjectRoot !== null && this.lastProjectRoot !== state.projectRoot) {
+      this.clearFailedUrls();
+    }
+    this.lastProjectRoot = state.projectRoot;
     this.lastState = state;
     this.lastSyncPerfMs = Date.now();
 
     const validIds = new Set<string>();
+    const validUrls = new Set<string>();
     const prepared: Array<{
       track: AudioMixerTrackInput;
       url: string;
@@ -476,11 +529,18 @@ export class MultiTrackAudioMixer {
       const url = track.available ? resolveMixerTrackUrl(track, state.projectRoot) : "";
       if (!url) continue;
       validIds.add(track.id);
+      validUrls.add(url);
       prepared.push({
         track,
         url,
         win: resolveAudioTrackWindow(track, state.totalDurationSeconds),
       });
+    }
+
+    for (const failedUrl of Array.from(this.failedUrls)) {
+      if (!validUrls.has(failedUrl)) {
+        this.failedUrls.delete(failedUrl);
+      }
     }
 
     // Tear down removed or invalidated channels
@@ -514,6 +574,19 @@ export class MultiTrackAudioMixer {
           })
         : null;
 
+      if (this.failedUrls.has(url) || channel?.failed) {
+        if (channel) {
+          channel.track = track;
+          channel.window = win;
+          if (channel.playing || !channel.audio.paused) {
+            this.safePause(channel.audio);
+          }
+          channel.playing = false;
+          this.applyChannelGain(channel, 0);
+        }
+        continue;
+      }
+
       if (state.isPlaying && audible && inWindow && mediaOffset !== null) {
         if (!channel) {
           channel = this.createChannel(track, url, win);
@@ -521,6 +594,30 @@ export class MultiTrackAudioMixer {
         } else {
           channel.track = track;
           channel.window = win;
+        }
+
+        const elementDuration =
+          Number.isFinite(channel.audio.duration) && channel.audio.duration > 0
+            ? channel.audio.duration
+            : null;
+        const resolvedSyncOffset =
+          track.loop && track.sourceDurationSeconds === null
+            ? elementDuration !== null
+              ? computeTrackMediaOffset({
+                  localTime,
+                  trimStartSeconds: track.trimStartSeconds,
+                  sourceDurationSeconds: elementDuration,
+                  loop: true,
+                })
+              : null
+            : mediaOffset;
+        if (track.loop && track.sourceDurationSeconds === null && elementDuration !== null && resolvedSyncOffset === null) {
+          if (channel.playing || !channel.audio.paused) {
+            this.safePause(channel.audio);
+          }
+          channel.playing = false;
+          this.applyChannelGain(channel, 0);
+          continue;
         }
 
         if (this.audioCtx !== null && this.audioCtx.state === "suspended" && typeof this.audioCtx.resume === "function") {
@@ -535,8 +632,19 @@ export class MultiTrackAudioMixer {
         channel.audio.loop = track.loop && track.trimStartSeconds <= 1e-4;
 
         const curAudioTime = Number.isFinite(channel.audio.currentTime) ? channel.audio.currentTime : 0;
-        if (!channel.playing || Math.abs(curAudioTime - mediaOffset) > this.driftToleranceSeconds) {
-          this.safeSeek(channel.audio, mediaOffset);
+        const shouldSkipUnknownLoopDrift =
+          track.loop && track.sourceDurationSeconds === null && elementDuration === null;
+        if (!channel.playing) {
+          if (resolvedSyncOffset !== null) {
+            this.safeSeek(channel.audio, resolvedSyncOffset);
+          } else if (shouldSkipUnknownLoopDrift && curAudioTime > 0 && track.trimStartSeconds <= 1e-4) {
+            this.safeSeek(channel.audio, 0);
+          }
+        } else if (
+          resolvedSyncOffset !== null &&
+          Math.abs(curAudioTime - resolvedSyncOffset) > this.driftToleranceSeconds
+        ) {
+          this.safeSeek(channel.audio, resolvedSyncOffset);
         }
 
         const gain = computeEffectiveClipGain({
@@ -603,5 +711,6 @@ export class MultiTrackAudioMixer {
     }
     this.audioCtx = null;
     this.lastState = null;
+    this.lastProjectRoot = null;
   }
 }

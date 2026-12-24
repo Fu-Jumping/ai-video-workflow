@@ -22,11 +22,15 @@ const emit = (): void => { listeners.forEach((listener) => listener()); };
 export const selectionKey = (detail: ProposalDetail): string => `${getOpenSummary()?.projectRoot ?? "__no-project__"}\u0000${detail.record.id}\u0000${detail.record.version}`;
 let removeGuard: (() => void) | null = null;
 let leave: (() => void) | null = null;
+let finishingLeaveCount = 0;
 export const getSelectionLeave = (): (() => void) | null => leave;
 const dirty = (): Array<[string, SelectionState]> => [...selections].filter(([, state]) => state.revision !== state.savedRevision);
 function syncGuard(): void {
   if (dirty().length && !removeGuard) removeGuard = registerNavigationGuard((proceed) => { leave = proceed; emit(); });
-  if (!dirty().length && removeGuard) { removeGuard(); removeGuard = null; }
+  if (!dirty().length) {
+    if (removeGuard) { removeGuard(); removeGuard = null; }
+    if (finishingLeaveCount === 0) leave = null;
+  }
 }
 function update(key: string, state: SelectionState): void { selections.set(key, state); syncGuard(); emit(); }
 export function resetProposalSelections(): void {
@@ -111,12 +115,17 @@ export async function saveProposalSelection(detail: ProposalDetail): Promise<voi
 }
 export async function finishSelectionLeave(save: boolean): Promise<void> {
   const targetLeave = leave;
-  if (save) {
-    for (const [, state] of dirty()) await saveProposalSelection(state.detail);
-  } else {
-    // 在途请求不能被撤销；先收敛到真实保存回执，再丢弃仍未保存的意图。
-    await Promise.allSettled([...saves.values()]);
-    for (const [key, state] of dirty()) update(key, { ...state, ids: new Set(state.saved), revision: state.savedRevision, error: null });
+  finishingLeaveCount += 1;
+  try {
+    if (save) {
+      for (const [, state] of dirty()) await saveProposalSelection(state.detail);
+    } else {
+      // 在途请求不能被撤销；先收敛到真实保存回执，再丢弃仍未保存的意图。
+      await Promise.allSettled([...saves.values()]);
+      for (const [key, state] of dirty()) update(key, { ...state, ids: new Set(state.saved), revision: state.savedRevision, error: null });
+    }
+  } finally {
+    finishingLeaveCount -= 1;
   }
   if (targetLeave !== null && leave === targetLeave) {
     leave = null;

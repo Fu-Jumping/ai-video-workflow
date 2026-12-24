@@ -19,9 +19,12 @@ const listeners = new Set<() => void>();
 /** useSyncExternalStore 要求快照引用稳定，所以读盘结果只缓存一份，写操作再整体替换。 */
 let cache: RecentProject[] | null = null;
 
-/** Windows 分隔符、尾斜杠与大小写差异都视为同一个项目；仅用于比较，不改写入的原始路径。 */
+/** Windows 分隔符、尾斜杠与大小写差异都视为同一个项目；POSIX 路径保留大小写；仅用于比较，不改写入的原始路径。 */
 function normalized(root: string): string {
-  return root.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const trimmed = root.trim();
+  const isWindowsPath = trimmed.includes("\\") || /^[A-Za-z]:/u.test(trimmed);
+  const unified = trimmed.replace(/\\/g, "/").replace(/\/+$/, "");
+  return isWindowsPath ? unified.toLowerCase() : unified;
 }
 
 function directoryName(root: string): string {

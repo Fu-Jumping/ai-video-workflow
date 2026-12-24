@@ -14,7 +14,8 @@ function hasSkippedAncestor(el: Element | null, tagSet: ReadonlySet<string>): bo
   while (cur !== null) {
     if (tagSet.has(cur.tagName)) return true;
     if (cur.getAttribute("data-i18n-skip") === "true") return true;
-    if (cur.getAttribute("contenteditable") === "true") return true;
+    const ce = cur.getAttribute("contenteditable")?.toLowerCase();
+    if (ce === "" || ce === "true" || ce === "plaintext-only") return true;
     if (cur.classList.contains("markdown-view")) return true;
     cur = cur.parentElement;
   }
@@ -163,16 +164,39 @@ export function LocaleBridge({ children }: { children: ReactNode }) {
     if (typeof MutationObserver === "undefined") {
       return;
     }
+    const refreshAdjacentSuffix = (node: Node | null): void => {
+      if (!node || node.nodeType !== Node.TEXT_NODE) return;
+      const sibling = node as Text;
+      if (isSkippedTextNode(sibling.parentElement)) return;
+      const entry = origTexts.get(sibling);
+      if (entry && /^\s+/u.test(entry.raw) && sibling.nodeValue === entry.translated) {
+        sibling.nodeValue = entry.raw;
+        origTexts.delete(sibling);
+      }
+      translateTextNode(sibling);
+    };
+
     const observer = new MutationObserver((records) => {
       runSafely(() => {
         for (const rec of records) {
           if (rec.type === "characterData" && rec.target.nodeType === Node.TEXT_NODE) {
-            translateTextNode(rec.target as Text);
+            const target = rec.target as Text;
+            translateTextNode(target);
+            if (!isSkippedTextNode(target.parentElement)) {
+              refreshAdjacentSuffix(target.nextSibling);
+              if (!target.nextSibling && target.parentElement && target.parentElement !== root) {
+                refreshAdjacentSuffix(target.parentElement.nextSibling);
+              }
+            }
           } else if (rec.type === "attributes" && rec.target.nodeType === Node.ELEMENT_NODE) {
             translateElementAttrs(rec.target as Element);
           } else if (rec.type === "childList") {
             for (const added of rec.addedNodes) {
               translateTree(added);
+              refreshAdjacentSuffix(added.nextSibling);
+            }
+            if (rec.removedNodes.length > 0) {
+              refreshAdjacentSuffix(rec.nextSibling);
             }
           }
         }

@@ -69,7 +69,7 @@ export function reindexPromptAfterRemoval(prompt: string, removedIndex: number, 
   const removedSlot = removedIndex + 1 + indexOffset;
   return prompt
     .replace(
-      /\{\{\s*(Image|Mixed)\s+(\d+)\s*\}\}(?:\s*[（(][^）)]*[）)])?/gu,
+      /\{\{\s*(Image|Mixed)\s+(\d+)\s*\}\}(?:\s*[（(](?:(?!\{\{|\}\})[^）)])*[）)])?/gu,
       (full, kind: string, numStr: string) => {
         const slot = Number.parseInt(numStr, 10);
         if (!Number.isFinite(slot)) return full;
@@ -82,7 +82,7 @@ export function reindexPromptAfterRemoval(prompt: string, removedIndex: number, 
     )
     .replace(/、(?:\s*、)+/gu, "、")
     .replace(/,(?:\s*,)+/gu, ",")
-    .replace(/([参考对应：:]\s*)[、,]+[\s、,]*/gu, "$1")
+    .replace(/((?:参考|对应|：|:)\s*)[、,]+[\s、,]*/gu, "$1")
     .replace(/(^|\n)[ 、,]+(?=\{\{)/gu, "$1")
     .replace(/(Reference)[,\s]+(?=\{\{)/gu, "$1 ")
     .replace(/[ 、,]+(?=[。.\n]|$)/gu, "")

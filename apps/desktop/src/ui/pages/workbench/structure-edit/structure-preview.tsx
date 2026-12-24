@@ -153,12 +153,17 @@ export function StructurePreview({ controller }: { controller: StructureEditorCo
           <p className="structure-edit__notice" id="structure-edit-notice" data-testid="structure-not-written">
             {STRUCTURE_COPY.notWrittenNotice}
           </p>
+          {controller.stage === "failed" ? (
+            <p className="structure-edit__hint" data-testid="structure-repreview-hint">
+              请重新点击预览后再确认写入。
+            </p>
+          ) : null}
           <label className="structure-edit__check" htmlFor="structure-edit-confirm">
             <Checkbox
               id="structure-edit-confirm"
               checked={controller.confirmed}
               onChange={(event) => controller.setConfirmed(event.target.checked)}
-              disabled={controller.busy || controller.readOnly}
+              disabled={controller.busy || controller.readOnly || controller.stage !== "awaiting-confirmation"}
               aria-describedby="structure-edit-notice"
             />
             <span>{STRUCTURE_COPY.confirmCheckbox}</span>

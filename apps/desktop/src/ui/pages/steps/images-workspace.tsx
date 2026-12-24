@@ -79,14 +79,14 @@ function candidateStateBadge(
   if (fallbackLabel === "已淘汰" || reviewStatusLabel === "不采用") {
     return { label: "已淘汰", tone: "m4-mini-tag--bad" };
   }
+  if (humanState === "needs-recheck") {
+    return { label: "待重看", tone: "m4-mini-tag--warn" };
+  }
   if (selected === true) {
     return { label: "已选用", tone: "m4-mini-tag--ok" };
   }
   if (humanState === "accepted") {
     return { label: "已通过", tone: "m4-mini-tag--accent" };
-  }
-  if (humanState === "needs-recheck") {
-    return { label: "待重看", tone: "m4-mini-tag--warn" };
   }
   if (humanState === "waiting" || humanState === "unreviewed") {
     return { label: "待审", tone: "" };
@@ -179,7 +179,7 @@ function computeLiveStep4PromptText(
           `--ar ${ratioStr}`,
           typeof draft.params.stylize === "number"
             ? `--stylize ${Math.max(0, Math.min(1000, Math.round(draft.params.stylize)))}`
-            : "",
+            : "--stylize 200",
         ]
           .filter(Boolean)
           .join(" ")
@@ -227,7 +227,7 @@ function buildLiveStep4CopyPayload(
           `--ar ${ratioStr}`,
           typeof draft.params.stylize === "number"
             ? `--stylize ${Math.max(0, Math.min(1000, Math.round(draft.params.stylize)))}`
-            : "",
+            : "--stylize 200",
         ]
           .filter(Boolean)
           .join(" ")
@@ -627,19 +627,46 @@ export function ImagesWorkspace({
       if (kf) {
         activeKfSyncRef.current = kf.syncState;
         setActiveKeyframeId(kf.id);
-        const stashed = readHotExitStash<{ assembledPrompt?: string }>(`step4:${projectRoot}:${shotId}:${kf.id}`);
-        if (stashed && typeof stashed.assembledPrompt === "string") {
+        const stashed = readHotExitStash<Partial<Step4Draft>>(`step4:${projectRoot}:${shotId}:${kf.id}`);
+        if (stashed && typeof stashed === "object") {
           const baseDraft = draftFromKeyframe(kf, aspectRatioFallback);
-          commitDraft({
-            ...baseDraft,
-            assembledPrompt: stashed.assembledPrompt,
-            manualFullPromptEdited:
-              stashed.assembledPrompt !== baseDraft.assembledPrompt
-                ? !isStep4AssembledMatchingStructured(kf, baseDraft, stashed.assembledPrompt, aspectRatioFallback)
-                : baseDraft.manualFullPromptEdited,
-          });
-          markDirty(true);
-          setBanner({ tone: "warn", text: "已恢复未保存内容" });
+          const hasFullDraft =
+            typeof stashed.visualBody === "string"
+            || typeof stashed.leadText === "string"
+            || typeof stashed.manualFullPromptEdited === "boolean"
+            || Array.isArray(stashed.referenceOrder);
+          if (hasFullDraft) {
+            const restored: Step4Draft = {
+              modelKey: typeof stashed.modelKey === "string" ? stashed.modelKey : baseDraft.modelKey,
+              platform: stashed.platform === "midjourney" || stashed.platform === "gpt-image-2" ? stashed.platform : baseDraft.platform,
+              params: stashed.params && typeof stashed.params === "object" ? { ...stashed.params } : baseDraft.params,
+              avoidMode: stashed.avoidMode === "inherit" || stashed.avoidMode === "override" ? stashed.avoidMode : baseDraft.avoidMode,
+              avoidTermsText: typeof stashed.avoidTermsText === "string" ? stashed.avoidTermsText : baseDraft.avoidTermsText,
+              avoidTermsEnText: typeof stashed.avoidTermsEnText === "string" ? stashed.avoidTermsEnText : baseDraft.avoidTermsEnText,
+              leadText: typeof stashed.leadText === "string" ? stashed.leadText : baseDraft.leadText,
+              visualBody: typeof stashed.visualBody === "string" ? stashed.visualBody : baseDraft.visualBody,
+              assembledPrompt: typeof stashed.assembledPrompt === "string" ? stashed.assembledPrompt : baseDraft.assembledPrompt,
+              manualFullPromptEdited: typeof stashed.manualFullPromptEdited === "boolean" ? stashed.manualFullPromptEdited : baseDraft.manualFullPromptEdited,
+              referenceOrder: Array.isArray(stashed.referenceOrder) ? stashed.referenceOrder.map((s) => ({ ...s })) : baseDraft.referenceOrder,
+            };
+            commitDraft(restored);
+            markDirty(true);
+            setBanner({ tone: "warn", text: "已恢复未保存内容" });
+          } else if (typeof stashed.assembledPrompt === "string") {
+            commitDraft({
+              ...baseDraft,
+              assembledPrompt: stashed.assembledPrompt,
+              manualFullPromptEdited:
+                stashed.assembledPrompt !== baseDraft.assembledPrompt
+                  ? !isStep4AssembledMatchingStructured(kf, baseDraft, stashed.assembledPrompt, aspectRatioFallback)
+                  : baseDraft.manualFullPromptEdited,
+            });
+            markDirty(true);
+            setBanner({ tone: "warn", text: "已恢复未保存内容" });
+          } else {
+            commitDraft(baseDraft);
+            markDirty(false);
+          }
         } else {
           commitDraft(draftFromKeyframe(kf, aspectRatioFallback));
           markDirty(false);
@@ -697,6 +724,7 @@ export function ImagesWorkspace({
       options?: { preserveDirtyDraft?: boolean; suppressDirtyConfigBanner?: boolean },
     ) => {
       const seq = ++loadSeqRef.current;
+      const selSeq = selectionSeqRef.current;
       const startedRoot = projectRoot;
       const keepDirty = Boolean(options?.preserveDirtyDraft && dirtyRef.current && draftRef.current);
       if (!keepDirty) {
@@ -715,7 +743,7 @@ export function ImagesWorkspace({
           if (!options.suppressDirtyConfigBanner) {
             setBanner({ tone: "warn", text: "配置已更新，已保留未保存修改" });
           }
-        } else {
+        } else if (selSeq === selectionSeqRef.current) {
           hydrateSelection(data, preferShotId, preferKeyframeId);
         }
       } catch (error: unknown) {
@@ -752,7 +780,20 @@ export function ImagesWorkspace({
   const externalSync = useExternalWorkspaceSync({
     projectRoot,
     isDirty: () => dirtyRef.current,
-    isBusy: () => saving || loading,
+    isBusy: () =>
+      saving
+      || loading
+      || keyframeBusy
+      || conflictBusy
+      || resetBusy
+      || candBusy
+      || ackBusy
+      || saveBusyRef.current
+      || keyframeBusyRef.current
+      || conflictBusyRef.current
+      || resetBusyRef.current
+      || candBusyRef.current
+      || ackBusyRef.current,
     matchesEvent: (event) =>
       eventMatchesWorkspacePaths(event, {
         categories: ["config", "media"],
@@ -834,7 +875,19 @@ export function ImagesWorkspace({
 
   useEffect(() => {
     if (!dirty || !draft) return;
-    saveHotExitStash(stashKey, { assembledPrompt: draft.assembledPrompt });
+    saveHotExitStash(stashKey, {
+      modelKey: draft.modelKey,
+      platform: draft.platform,
+      params: draft.params,
+      avoidMode: draft.avoidMode,
+      avoidTermsText: draft.avoidTermsText,
+      avoidTermsEnText: draft.avoidTermsEnText,
+      leadText: draft.leadText,
+      visualBody: draft.visualBody,
+      assembledPrompt: draft.assembledPrompt,
+      manualFullPromptEdited: draft.manualFullPromptEdited,
+      referenceOrder: draft.referenceOrder,
+    });
     return registerUnsavedSource(stashKey, `第 4 步关键帧生成（${activeShotId}）`);
   }, [dirty, draft, stashKey, activeShotId]);
 
@@ -961,7 +1014,6 @@ export function ImagesWorkspace({
     const startedRoot = projectRoot;
     const seq = loadSeqRef.current;
     const selSeq = selectionSeqRef.current;
-    let savedSelf = false;
     setSaving(true);
     try {
       const liveAssembled =
@@ -981,10 +1033,9 @@ export function ImagesWorkspace({
         leadText: baseDraft.leadText,
         visualBody: baseDraft.visualBody,
         assembledPrompt: liveAssembled,
-        manualEdit: true,
+        manualEdit: baseDraft.manualFullPromptEdited,
       });
       if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return false;
-      savedSelf = true;
       selectionSeqRef.current += 1;
       previewSeqRef.current += 1;
       setConflictOpen(false);
@@ -995,7 +1046,11 @@ export function ImagesWorkspace({
       setLastSnapshotRelPath(res.snapshotRelPath);
       clearHotExitStash(stashKey);
       markDirty(false);
-      setBanner({ tone: "ok", text: "已保存" });
+      if (res.summaryWarnings && res.summaryWarnings.length > 0) {
+        setBanner({ tone: "warn", text: `已保存，但汇总刷新有提醒：${res.summaryWarnings.join("；")}` });
+      } else {
+        setBanner({ tone: "ok", text: "已保存" });
+      }
       return true;
     } catch (error: unknown) {
       if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return false;
@@ -1007,8 +1062,6 @@ export function ImagesWorkspace({
     } finally {
       if (rootRef.current === startedRoot) {
         saveBusyRef.current = false;
-      }
-      if ((savedSelf || selSeq === selectionSeqRef.current) && seq === loadSeqRef.current && rootRef.current === startedRoot) {
         setSaving(false);
       }
     }
@@ -1022,9 +1075,6 @@ export function ImagesWorkspace({
       previewSeqRef.current += 1;
       setActiveShotId(shot.shotId);
       setCopiedAction(null);
-      setSaving(false);
-      setResetBusy(false);
-      setAckBusy(false);
       setConflictOpen(false);
       setCropTarget(null);
       setLightboxState(null);
@@ -1041,9 +1091,6 @@ export function ImagesWorkspace({
     requestDiscardOrRun(() => {
       selectionSeqRef.current += 1;
       previewSeqRef.current += 1;
-      setSaving(false);
-      setResetBusy(false);
-      setAckBusy(false);
       setConflictOpen(false);
       setCropTarget(null);
       setLightboxState(null);
@@ -1070,10 +1117,12 @@ export function ImagesWorkspace({
           segmentNumber: Math.min(6, activeShot.keyframes.length + 1),
           moment: `补充关键帧 0${activeShot.keyframes.length + 1}`,
         });
-        if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
+        if (seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
         setWorkspace((prev) =>
           prev ? { ...prev, shots: prev.shots.map((s) => (s.shotId === updatedShot.shotId ? updatedShot : s)) } : prev,
         );
+        refreshShellStatus();
+        if (selSeq !== selectionSeqRef.current) return;
         const createdKf = updatedShot.keyframes.find((k) => k.id === updatedShot.activeKeyframeId) ?? updatedShot.keyframes.at(-1);
         if (createdKf) {
           selectionSeqRef.current += 1;
@@ -1087,8 +1136,11 @@ export function ImagesWorkspace({
           commitDraft(draftFromKeyframe(createdKf, workspaceAspectRatioRef.current));
           markDirty(false);
         }
-        setBanner({ tone: "ok", text: "已添加关键帧" });
-        refreshShellStatus();
+        if (updatedShot.summaryWarnings && updatedShot.summaryWarnings.length > 0) {
+          setBanner({ tone: "warn", text: `已添加关键帧，但汇总刷新有提醒：${updatedShot.summaryWarnings.join("；")}` });
+        } else {
+          setBanner({ tone: "ok", text: "已添加关键帧" });
+        }
       } catch (error: unknown) {
         if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
         setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
@@ -1124,17 +1176,19 @@ export function ImagesWorkspace({
       const selSeq = selectionSeqRef.current;
       try {
         const updatedShot = await promptClient.deleteKeyframe({ shotId: deletedShotId, keyframeId: deletedKfId });
-        if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
+        if (seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
         clearHotExitStash(`step4:${startedRoot}:${deletedShotId}:${deletedKfId}`);
+        setWorkspace((prev) =>
+          prev ? { ...prev, shots: prev.shots.map((s) => (s.shotId === updatedShot.shotId ? updatedShot : s)) } : prev,
+        );
+        refreshShellStatus();
+        if (selSeq !== selectionSeqRef.current) return;
         selectionSeqRef.current += 1;
         previewSeqRef.current += 1;
         setConflictOpen(false);
         setCropTarget(null);
         setLightboxState(null);
         setLibraryPickerOpen(false);
-        setWorkspace((prev) =>
-          prev ? { ...prev, shots: prev.shots.map((s) => (s.shotId === updatedShot.shotId ? updatedShot : s)) } : prev,
-        );
         const nextKf = updatedShot.keyframes.find((k) => k.id === updatedShot.activeKeyframeId) ?? updatedShot.keyframes[0];
         if (nextKf) {
           activeKfSyncRef.current = nextKf.syncState;
@@ -1147,8 +1201,11 @@ export function ImagesWorkspace({
           commitDraft(null);
           markDirty(false);
         }
-        setBanner({ tone: "ok", text: "已删除关键帧" });
-        refreshShellStatus();
+        if (updatedShot.summaryWarnings && updatedShot.summaryWarnings.length > 0) {
+          setBanner({ tone: "warn", text: `已删除关键帧，但汇总刷新有提醒：${updatedShot.summaryWarnings.join("；")}` });
+        } else {
+          setBanner({ tone: "ok", text: "已删除关键帧" });
+        }
       } catch (error: unknown) {
         if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
         setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
@@ -1199,8 +1256,6 @@ export function ImagesWorkspace({
     } finally {
       if (rootRef.current === startedRoot) {
         ackBusyRef.current = false;
-      }
-      if (selSeq === selectionSeqRef.current && seq === loadSeqRef.current && rootRef.current === startedRoot) {
         setAckBusy(false);
       }
     }
@@ -1212,7 +1267,6 @@ export function ImagesWorkspace({
     const startedRoot = projectRoot;
     const seq = loadSeqRef.current;
     const selSeq = selectionSeqRef.current;
-    let resetSelf = false;
     setResetBusy(true);
     try {
       const res = await promptClient.resetShotOverride({
@@ -1221,7 +1275,6 @@ export function ImagesWorkspace({
         keyframeId: activeKf.id,
       });
       if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
-      resetSelf = true;
       selectionSeqRef.current += 1;
       previewSeqRef.current += 1;
       setConflictOpen(false);
@@ -1242,15 +1295,17 @@ export function ImagesWorkspace({
           markDirty(false);
         }
       }
-      setBanner({ tone: "ok", text: "已恢复默认" });
+      if (res.summaryWarnings && res.summaryWarnings.length > 0) {
+        setBanner({ tone: "warn", text: `已恢复默认，但汇总刷新有提醒：${res.summaryWarnings.join("；")}` });
+      } else {
+        setBanner({ tone: "ok", text: "已恢复默认" });
+      }
     } catch (error: unknown) {
       if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
       setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
     } finally {
       if (rootRef.current === startedRoot) {
         resetBusyRef.current = false;
-      }
-      if ((resetSelf || selSeq === selectionSeqRef.current) && seq === loadSeqRef.current && rootRef.current === startedRoot) {
         setResetBusy(false);
       }
     }
@@ -1391,15 +1446,17 @@ export function ImagesWorkspace({
       setLastSnapshotRelPath(res.snapshotRelPath);
       clearHotExitStash(stashKey);
       markDirty(false);
-      setBanner({
-        tone: "ok",
-        text:
-          action === "reset-to-upstream"
-            ? "已按分镜更新"
-            : action === "merge"
-              ? "已保存合并"
-              : "已保留当前版",
-      });
+      const baseMsg =
+        action === "reset-to-upstream"
+          ? "已按分镜更新"
+          : action === "merge"
+            ? "已保存合并"
+            : "已保留当前版";
+      if (res.summaryWarnings && res.summaryWarnings.length > 0) {
+        setBanner({ tone: "warn", text: `${baseMsg}，但汇总刷新有提醒：${res.summaryWarnings.join("；")}` });
+      } else {
+        setBanner({ tone: "ok", text: baseMsg });
+      }
     } catch (error: unknown) {
       if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
       setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
@@ -1833,11 +1890,9 @@ export function ImagesWorkspace({
       : "";
   const ratioStrForPreview = draft ? readStep4Ratio(draft.params, workspace.aspectRatio ?? "16:9") : workspace.aspectRatio ?? "16:9";
   const hasCjkVisualBody = draft ? /[\u4e00-\u9fff]/u.test(draft.visualBody) : false;
-  const activeEnAvoidText = draft && activeKf
+  const activeEnAvoidText = draft && activeKf && draft.platform === "midjourney"
     ? draft.avoidMode === "inherit"
-      ? draft.platform === "midjourney"
-        ? resolveDefaultEnglishAvoidTerms(activeKf).join(", ")
-        : ""
+      ? resolveDefaultEnglishAvoidTerms(activeKf).join(", ")
       : draft.avoidTermsEnText.trim()
     : "";
   const enPreviewPrompt = draft
@@ -2901,7 +2956,7 @@ export function ImagesWorkspace({
                   <div className="cc-kv-list">
                     <div className="cc-kv-row">
                       <span className="cc-kv-label">画幅比例</span>
-                      <span className="text-xs text-[var(--wb-ink)]">{typeof draft.params.ratio === "string" ? draft.params.ratio : workspace.aspectRatio ?? "16:9"}</span>
+                      <span className="text-xs text-[var(--wb-ink)]">{readStep4Ratio(draft.params, workspace.aspectRatio ?? "16:9")}</span>
                     </div>
                     <div className="cc-kv-row">
                       <span className="cc-kv-label">模型</span>

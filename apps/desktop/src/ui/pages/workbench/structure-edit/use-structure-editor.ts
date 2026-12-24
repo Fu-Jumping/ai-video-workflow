@@ -165,7 +165,7 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
   const [preview, setPreview] = useState<PreparedStructurePreview | null>(null);
   const [receipt, setReceipt] = useState<StructureReceipt | null>(null);
   const [form, setForm] = useState<StructureEditForm>(EMPTY_FORM);
-  const [confirmed, setConfirmed] = useState(false);
+  const [confirmed, setConfirmedState] = useState(false);
   const [restoreConfirmed, setRestoreConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -181,6 +181,13 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
   const actionSeqRef = useRef(0);
   const receiptRef = useRef(receipt);
   receiptRef.current = receipt;
+  const stageRef = useRef(stage);
+  stageRef.current = stage;
+
+  const setConfirmed = useCallback((value: boolean) => {
+    if (value && stageRef.current !== "awaiting-confirmation") return;
+    setConfirmedState(value);
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -200,7 +207,7 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     setPreview(null);
     setReceipt(null);
     setForm(EMPTY_FORM);
-    setConfirmed(false);
+    setConfirmedState(false);
     setRestoreConfirmed(false);
     setBusy(false);
     setError(null);
@@ -270,7 +277,7 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
       setPreview(null);
       setReceipt(null);
       setError(null);
-      setConfirmed(false);
+      setConfirmedState(false);
       setRestoreConfirmed(false);
       setBusy(false);
       if (snapshot !== null) {
@@ -291,7 +298,7 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     if (busyRef.current) return;
     if (preview !== null && receipt === null) {
       setPreview(null);
-      setConfirmed(false);
+      setConfirmedState(false);
       setError(null);
       setStage((current) => (current === "awaiting-confirmation" || current === "failed" ? "ready" : current));
     }
@@ -310,7 +317,7 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
       const next = candidates.find((node) => node.id === current.targetId) ?? candidates[0] ?? null;
       return { ...current, ...fieldsFor(action, next, shot, childBoards) };
     });
-    setConfirmed(false);
+    setConfirmedState(false);
     setError(null);
     invalidateUnappliedPreview();
   }, [invalidateUnappliedPreview, shotId, snapshot]);
@@ -322,7 +329,7 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
       const next = snapshot === null ? null : snapshot.nodes.find((node) => node.id === targetId) ?? null;
       return { ...current, ...fieldsFor(current.action, next, shot, childBoards) };
     });
-    setConfirmed(false);
+    setConfirmedState(false);
     setError(null);
     invalidateUnappliedPreview();
   }, [invalidateUnappliedPreview, shotId, snapshot]);
@@ -388,7 +395,7 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     busyRef.current = true;
     setBusy(true);
     setError(null);
-    setConfirmed(false);
+    setConfirmedState(false);
     setRestoreConfirmed(false);
     setPreview(null);
     // 新一轮预览开始即结束上一轮写入的回执展示：回执只属于最近一次写入。
@@ -423,7 +430,7 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     busyRef.current = true;
     setBusy(true);
     setError(null);
-    setConfirmed(false);
+    setConfirmedState(false);
     setRestoreConfirmed(false);
     setStage("writing");
     try {
@@ -495,7 +502,7 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     busyRef.current = true;
     setBusy(true);
     setError(null);
-    setConfirmed(false);
+    setConfirmedState(false);
     setRestoreConfirmed(false);
     setReceipt(null);
     setStage("previewing");

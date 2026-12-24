@@ -53,19 +53,22 @@ export async function copyTextSafely(text: string): Promise<boolean> {
   } catch {
     // 退回 DOM 复制方案
   }
+  let textarea: HTMLTextAreaElement | null = null;
   try {
-    const textarea = document.createElement("textarea");
+    textarea = document.createElement("textarea");
     textarea.value = text;
     textarea.setAttribute("readonly", "");
     textarea.style.position = "fixed";
     textarea.style.opacity = "0";
     document.body.appendChild(textarea);
     textarea.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(textarea);
-    return ok;
+    return document.execCommand("copy");
   } catch {
     return false;
+  } finally {
+    if (textarea && textarea.parentNode) {
+      textarea.parentNode.removeChild(textarea);
+    }
   }
 }
 
@@ -291,6 +294,19 @@ export function ExternalReviewCard({
     [batch.files],
   );
   const isPending = batch.status === "pending" && !effectiveReadOnly && unresolvedFiles.length > 0;
+  const zeroDiffEditableKeysByFile = useMemo(() => {
+    const map: Record<string, Set<string>> = {};
+    for (const file of batch.files) {
+      if (effectiveReadOnly || file.resolution !== undefined || batch.status === "resolved" || file.partialCapable !== true) {
+        continue;
+      }
+      const keys = resolveEditableFieldKeys(file);
+      if (keys.length > 1) {
+        map[file.relPath] = new Set(keys);
+      }
+    }
+    return map;
+  }, [batch.files, batch.status, effectiveReadOnly]);
 
   const [annotateRelPath, setAnnotateRelPath] = useState<string>(
     unresolvedFiles[0]?.relPath ?? batch.files[0]?.relPath ?? "",
@@ -1189,6 +1205,9 @@ export function ExternalReviewCard({
                       ? { onAnnotateField: (fd: ExternalReviewFieldDiff) => focusAnnotateForField(file, fd) }
                       : {})}
                     showTechFingerprint={showTechFingerprint}
+                    {...(canPartialEdit && zeroDiffEditableKeysByFile[file.relPath]
+                      ? { showZeroDiffEditableKeys: zeroDiffEditableKeysByFile[file.relPath] }
+                      : {})}
                   />
                 </div>
               </section>

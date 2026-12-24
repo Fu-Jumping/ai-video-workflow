@@ -138,20 +138,23 @@ function isParentheticalStageDialogueSpeaker(speaker: string, normalizedSpeaker:
 /** 把场标题的源行号与下一场之前的内容切成段落；空行不产生段落，行号保留原位置。 */
 function sceneParagraphs(lines: readonly string[], from: number, to: number, cast: readonly string[]): ScriptParagraph[] {
   const normalizedCast = new Set(cast.map((name) => normalizeSpeakerName(name) || name));
+  const isKnownSpeaker = (speaker: string): boolean => {
+    const normalizedSpeaker = normalizeSpeakerName(speaker);
+    const knownInCast =
+      normalizedSpeaker.length > 0
+      && normalizedSpeaker.length <= 16
+      && (cast.includes(speaker) || cast.includes(normalizedSpeaker) || normalizedCast.has(normalizedSpeaker));
+    return knownInCast || (cast.length === 0 && isParentheticalStageDialogueSpeaker(speaker, normalizedSpeaker));
+  };
   const paragraphs: ScriptParagraph[] = [];
   let pending: string[] = [];
   let pendingLine = 0;
   const flush = (): void => {
     if (pending.length === 0) return;
     const text = pending.join("\n").trim();
-    const dialogue = text.match(/^([^：:\n]{1,28})[：:]\s*(.+)$/u);
+    const dialogue = text.match(/^([^：:\n]{1,28})[：:]\s*(.+)$/su);
     const speaker = dialogue?.[1]?.trim() ?? "";
-    const normalizedSpeaker = normalizeSpeakerName(speaker);
-    const knownInCast =
-      normalizedSpeaker.length > 0
-      && normalizedSpeaker.length <= 16
-      && (cast.includes(speaker) || cast.includes(normalizedSpeaker) || normalizedCast.has(normalizedSpeaker));
-    const known = knownInCast || (cast.length === 0 && isParentheticalStageDialogueSpeaker(speaker, normalizedSpeaker));
+    const known = dialogue !== null && isKnownSpeaker(speaker);
     paragraphs.push(known
       ? { line: pendingLine, key: `line-${pendingLine}`, text, kind: "dialogue", speaker, speech: dialogue![2]!.trim() }
       : { line: pendingLine, key: `line-${pendingLine}`, text, kind: "text" });
@@ -161,8 +164,15 @@ function sceneParagraphs(lines: readonly string[], from: number, to: number, cas
   for (let at = from; at < to; at += 1) {
     const line = lines[at]!;
     if (line.trim().length === 0) { flush(); continue; }
+    const cleaned = stripInline(line);
+    if (pending.length > 0) {
+      const nextDialogue = cleaned.match(/^([^：:\n]{1,28})[：:]\s*(.+)$/u);
+      if (nextDialogue !== null && isKnownSpeaker(nextDialogue[1]!.trim())) {
+        flush();
+      }
+    }
     if (pending.length === 0) pendingLine = at + 1;
-    pending.push(stripInline(line));
+    pending.push(cleaned);
   }
   flush();
   return paragraphs;

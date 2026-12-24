@@ -76,7 +76,12 @@ function resolvePluralBlocks(template: string, params: MessageParams, locale: Re
     const varName = headerMatch[1]!;
     const body = headerMatch[2]!;
     const rawVal = params[varName];
-    const numeric = typeof rawVal === "number" ? rawVal : Number(rawVal);
+    const numeric =
+      typeof rawVal === "number"
+        ? rawVal
+        : typeof rawVal === "string" && rawVal.trim().length > 0
+          ? Number(rawVal)
+          : Number.NaN;
     const forms = new Map<string, string>();
 
     let pos = 0;
@@ -110,7 +115,7 @@ function resolvePluralBlocks(template: string, params: MessageParams, locale: Re
     const category = Number.isFinite(numeric) ? rules.select(numeric) : "other";
     const chosen = forms.get(exactKey) ?? forms.get(category) ?? forms.get("other") ?? "";
     const numText = rawVal === undefined || rawVal === null ? "" : String(rawVal);
-    result += chosen.replace(/#/gu, numText);
+    result += chosen.replace(/#/gu, () => numText);
     i = close + 1;
   }
 
@@ -236,6 +241,11 @@ export function formatDurationLocalized(
   if (!startedAt || !finishedAt) return null;
   const ms = Date.parse(finishedAt) - Date.parse(startedAt);
   if (!Number.isFinite(ms) || ms < 0) return null;
-  if (ms < 1000) return "< 1s";
+  if (ms < 1000) {
+    if (locale === "zh-CN" || locale === "zh-TW") return "< 1 秒";
+    if (locale === "ja") return "< 1秒";
+    if (locale === "fr" || locale === "es") return "< 1 s";
+    return "< 1s";
+  }
   return formatDurationMs(ms, locale);
 }

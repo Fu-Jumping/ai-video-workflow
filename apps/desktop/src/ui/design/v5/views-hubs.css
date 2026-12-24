@@ -1652,6 +1652,11 @@ html[data-theme="light"] .pg-review {
   border-color: var(--diff-warn-accent);
 }
 
+.pg-review .ws-toolbar {
+  position: relative;
+  z-index: 48;
+}
+
 .pg-review .ws-toolbar-right .toggle-pill {
   margin-inline-end: 4px;
 }
@@ -1731,6 +1736,8 @@ html[data-theme="light"] .pg-review {
   display: flex;
   gap: var(--gutter-gap);
   position: relative;
+  isolation: isolate;
+  z-index: 0;
   overflow: hidden;
   background: var(--wb-gutter);
 }
@@ -2137,16 +2144,6 @@ html[data-theme="light"] .pg-review {
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-}
-
-.pg-review .loc-chip-num::before {
-  content: "第";
-  font-weight: 500;
-}
-
-.pg-review .loc-chip-num::after {
-  content: "步";
-  font-weight: 500;
 }
 
 .pg-review .stage-loc .loc-chip {
@@ -2799,12 +2796,13 @@ html[data-theme="light"] .pg-review .stage-foot .check-meter {
   font-weight: 600;
   color: var(--wb-ink);
   padding: 0;
+  margin-inline-end: 4px;
   background: transparent;
   flex-shrink: 0;
 }
 
-.pg-review .ctx-tag::after {
-  content: "：";
+.pg-review .diff-context > .ctx-tag {
+  margin-inline-end: 0;
 }
 
 /* 6. 子改动行、操作方砖与已处理跳过态 */

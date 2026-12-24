@@ -148,7 +148,14 @@ export function SceneTree({
     setOpenGroups((prev) => new Set(prev).add(target.groupKey));
     // 等展开的渲染提交后再查 DOM 滚动定位（rAF 回调时本轮更新已上屏）。
     requestAnimationFrame(() => {
-      containerRef.current?.querySelector(`[data-shot-id="${focusShotId}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      const nodes = containerRef.current?.querySelectorAll<HTMLElement>("[data-shot-id]");
+      if (!nodes) return;
+      for (const el of nodes) {
+        if (el.getAttribute("data-shot-id") === focusShotId) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          break;
+        }
+      }
     });
     setHighlightedShot(focusShotId);
     // 重复定位先清旧定时器，2 秒后统一熄灭高亮。

@@ -60,6 +60,24 @@ export function CropDialog({
 
   const imgSrc = mediaFileUrl(item.relativePath, projectRoot);
 
+  const dataUrlToBlob = (dataUrl: string): Blob | null => {
+    const commaIdx = dataUrl.indexOf(",");
+    if (commaIdx < 0) return null;
+    const header = dataUrl.slice(0, commaIdx);
+    const body = dataUrl.slice(commaIdx + 1);
+    const mimeMatch = header.match(/^data:([^;]+)/iu);
+    const mime = mimeMatch?.[1] ?? item.mime ?? "image/jpeg";
+    if (!/;base64$/iu.test(header)) {
+      return new Blob([decodeURIComponent(body)], { type: mime });
+    }
+    const binary = atob(body);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mime });
+  };
+
   const extractCroppedPngBase64 = async (
     sx: number,
     sy: number,
@@ -67,35 +85,57 @@ export function CropDialog({
     sh: number,
   ): Promise<string | undefined> => {
     const { dataUrl: sourceDataUrl } = await referencesClient.readDataUrl(item.id);
-    const cleanImg = new Image();
-    const loaded = await new Promise<boolean>((resolve) => {
-      const onLoad = () => {
-        cleanup();
-        resolve(true);
-      };
-      const onError = () => {
-        cleanup();
-        resolve(false);
-      };
-      const cleanup = () => {
-        cleanImg.removeEventListener("load", onLoad);
-        cleanImg.removeEventListener("error", onError);
-      };
-      cleanImg.addEventListener("load", onLoad);
-      cleanImg.addEventListener("error", onError);
-      cleanImg.src = sourceDataUrl;
-      if (cleanImg.complete && cleanImg.naturalWidth > 0) {
-        cleanup();
-        resolve(true);
-      }
-    });
-    if (!loaded) return undefined;
     const canvas = document.createElement("canvas");
     canvas.width = sw;
     canvas.height = sh;
     const ctx = canvas.getContext("2d");
     if (ctx === null) return undefined;
-    ctx.drawImage(cleanImg, sx, sy, sw, sh, 0, 0, sw, sh);
+
+    let drewWithBitmap = false;
+    if (typeof createImageBitmap === "function") {
+      try {
+        const blob = dataUrlToBlob(sourceDataUrl);
+        if (blob !== null) {
+          const bitmap = await createImageBitmap(blob, { imageOrientation: "none" });
+          try {
+            ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, sw, sh);
+            drewWithBitmap = true;
+          } finally {
+            if (typeof bitmap.close === "function") bitmap.close();
+          }
+        }
+      } catch {
+        drewWithBitmap = false;
+      }
+    }
+
+    if (!drewWithBitmap) {
+      const cleanImg = new Image();
+      const loaded = await new Promise<boolean>((resolve) => {
+        const onLoad = () => {
+          cleanup();
+          resolve(true);
+        };
+        const onError = () => {
+          cleanup();
+          resolve(false);
+        };
+        const cleanup = () => {
+          cleanImg.removeEventListener("load", onLoad);
+          cleanImg.removeEventListener("error", onError);
+        };
+        cleanImg.addEventListener("load", onLoad);
+        cleanImg.addEventListener("error", onError);
+        cleanImg.src = sourceDataUrl;
+        if (cleanImg.complete && cleanImg.naturalWidth > 0) {
+          cleanup();
+          resolve(true);
+        }
+      });
+      if (!loaded) return undefined;
+      ctx.drawImage(cleanImg, sx, sy, sw, sh, 0, 0, sw, sh);
+    }
+
     const dataUrl = canvas.toDataURL("image/png");
     const commaIdx = dataUrl.indexOf(",");
     return commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
@@ -170,7 +210,13 @@ export function CropDialog({
 
         {imgSrc ? (
           <div className="mb-3 flex max-h-48 items-center justify-center overflow-hidden rounded bg-[var(--wb-stage)] p-2">
-            <img ref={imgRef} src={imgSrc} alt={item.fileName} className="max-h-44 object-contain" />
+            <img
+              ref={imgRef}
+              src={imgSrc}
+              alt={item.fileName}
+              className="max-h-44 object-contain"
+              style={{ imageOrientation: "none" }}
+            />
           </div>
         ) : null}
 

@@ -674,7 +674,7 @@ html[data-theme="light"] {
 }
 
 .app-sidebar:has(.locale-picker__trigger[aria-expanded="true"]) {
-  z-index: 90;
+  z-index: 55;
 }
 
 .app-sidebar__footer {

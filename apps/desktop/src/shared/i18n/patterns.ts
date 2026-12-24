@@ -247,19 +247,19 @@ const FALLBACK_COUNT_RULES: readonly SharedPatternRule[] = [
   },
   {
     id: "fallback-new-prefix",
-    pattern: /^新建([^：]+)$/u,
+    pattern: /^新建((?:(?!：| · ).)+)$/u,
     params: (m, tr) => ({ what: tr(m[1]!) }),
     templates: { "zh-TW": "新增{what}", en: "New {what}", ja: "新規{what}", fr: "Nouveau : {what}", es: "Nuevo: {what}" },
   },
   {
     id: "fallback-close-prefix",
-    pattern: /^关闭([^：]+)$/u,
+    pattern: /^关闭((?:(?!：| · ).)+)$/u,
     params: (m, tr) => ({ what: tr(m[1]!) }),
     templates: { "zh-TW": "關閉{what}", en: "Close {what}", ja: "{what}を閉じる", fr: "Fermer {what}", es: "Cerrar {what}" },
   },
   {
     id: "fallback-delete-prefix",
-    pattern: /^删除([^：]+)$/u,
+    pattern: /^删除((?:(?!：| · ).)+)$/u,
     params: (m, tr) => ({ what: tr(m[1]!) }),
     templates: { "zh-TW": "刪除{what}", en: "Delete {what}", ja: "{what}を削除", fr: "Supprimer {what}", es: "Eliminar {what}" },
   },
@@ -276,7 +276,7 @@ function compileTuple(tuple: CompactPatternTuple, idx: number): SharedPatternRul
         const rawVal = match[i + 1] ?? "";
         const translated = translate(rawVal);
         const key = String(argIndices[i]!);
-        out[key] = /^\d+$/u.test(translated) ? Number(translated) : translated;
+        out[key] = translated;
       }
       return out;
     },

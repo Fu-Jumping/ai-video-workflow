@@ -285,6 +285,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   const prevInitialShotIdRef = useRef(initialShotId);
   const currentRootRef = useRef(projectRoot);
   const loadSeqRef = useRef(0);
+  const editSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const savingRef = useRef(false);
   const retryingSelfCheckRef = useRef(false);
@@ -312,6 +313,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   const [activeKeyframeId, setActiveKeyframeId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ShotDraft | null>(null);
   const [baseline, setBaseline] = useState<StoryboardBaseline | null>(null);
+  const [hydratedStashKey, setHydratedStashKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [selfCheckFailed, setSelfCheckFailed] = useState(false);
@@ -399,14 +401,15 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     if (!(dirty || docDraft !== null)) return;
     return registerUnsavedSource(`step-storyboard:${projectRoot}`);
   }, [dirty, docDraft, projectRoot]);
+  const activeStashKey = currentShotId === null ? null : `storyboard:${projectRoot}:${currentShotId}`;
   useEffect(() => {
-    if (currentShotId === null) return;
+    if (rootSwitching || currentShotId === null || activeStashKey === null || hydratedStashKey !== activeStashKey) return;
     if ((dirty || docDraft !== null) && draft !== null) {
-      saveHotExitStash(`storyboard:${projectRoot}:${currentShotId}`, { draft, docDraft });
+      saveHotExitStash(activeStashKey, { draft, docDraft });
     } else {
-      clearHotExitStash(`storyboard:${projectRoot}:${currentShotId}`);
+      clearHotExitStash(activeStashKey);
     }
-  }, [currentShotId, dirty, docDraft, draft, projectRoot]);
+  }, [activeStashKey, currentShotId, dirty, docDraft, draft, hydratedStashKey, rootSwitching]);
   const total = durationTotal(currentDraft);
   const singleOver = (currentDraft?.segments ?? []).some(
     (segment) => segment.durationSeconds !== null && segment.durationSeconds > creativeDurationLimit,
@@ -507,7 +510,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   const shotSettingRefs = (selectedShot?.settingReferences ?? []) as ExtendedSettingRef[];
   const refChangeTarget = shotSettingRefs.find((ref) => ref.statusKind === "dangling-ref" || ref.dangling === true || ref.statusKind === "ambiguous" || ref.ambiguous === true);
 
-  const load = useCallback(async (preferred?: string | null, replaceDraft = false): Promise<StoryboardShotView | null> => {
+  const load = useCallback(async (preferred?: string | null, replaceDraft = false, expectedEditSeq?: number): Promise<StoryboardShotView | null> => {
     const seq = ++loadSeqRef.current;
     const reqRoot = projectRoot;
     setLoading(true);
@@ -521,10 +524,12 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       const chosen = [preferred, shotId, initialShotIdRef.current, memory.shotId].find((candidate): candidate is string => candidate !== null && candidate !== undefined && all.includes(candidate)) ?? all[0] ?? null;
       setShotId(chosen);
       const shot = findShot(review, chosen);
-      if (shot !== null && (replaceDraft || dirtyRef.current === false)) {
+      const editUnchanged = expectedEditSeq === undefined || editSeqRef.current === expectedEditSeq;
+      if (shot !== null && editUnchanged && (replaceDraft || dirtyRef.current === false)) {
+        const nextStashKey = `storyboard:${reqRoot}:${shot.shotId}`;
         const stashed = replaceDraft
           ? null
-          : readHotExitStash<{ draft: ShotDraft; docDraft: { relPath: string; sha256: string; content: string } | null }>(`storyboard:${projectRoot}:${shot.shotId}`);
+          : readHotExitStash<{ draft: ShotDraft; docDraft: { relPath: string; sha256: string; content: string } | null }>(nextStashKey);
         if (stashed !== null) {
           setDraft(normalizeShotDraft(stashed.draft));
           setBaseline(baselineOf(shot));
@@ -535,8 +540,11 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           setBaseline(baselineOf(shot));
           setDocDraft(null);
         }
+        setHydratedStashKey(nextStashKey);
         const remembered = memory.segmentByShot[shot.shotId];
         setSegmentNumber((current) => (remembered !== undefined ? remembered : Math.min(current, Math.max(shot.segments.length, 1))));
+      } else if (shot !== null && !editUnchanged) {
+        setBaseline(baselineOf(shot));
       }
       setLoadError(null);
       return shot;
@@ -565,6 +573,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     }
     currentRootRef.current = projectRoot;
     loadSeqRef.current += 1;
+    editSeqRef.current += 1;
     previewAddSeqRef.current += 1;
     savingRef.current = false;
     retryingSelfCheckRef.current = false;
@@ -590,6 +599,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     setActiveKeyframeId(null);
     setDraft(null);
     setBaseline(null);
+    setHydratedStashKey(null);
     setDocDraft(null);
     setDocTarget(null);
     setBanner(null);
@@ -759,17 +769,23 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   }, [mode, selectedShot?.shotId, selectedShot?.segments.map((segment) => segment.number).join(",")]);
 
   const selectShotNow = (nextId: string | null): void => {
+    loadSeqRef.current += 1;
+    editSeqRef.current += 1;
+    setLoading(false);
     const nextShot = findShot(viewRef.current, nextId);
     if (nextShot !== null) {
-      const stashed = readHotExitStash<{ draft: ShotDraft; docDraft: { relPath: string; sha256: string; content: string } | null }>(`storyboard:${projectRoot}:${nextShot.shotId}`);
+      const nextStashKey = `storyboard:${projectRoot}:${nextShot.shotId}`;
+      const stashed = readHotExitStash<{ draft: ShotDraft; docDraft: { relPath: string; sha256: string; content: string } | null }>(nextStashKey);
       setDraft(stashed ? normalizeShotDraft(stashed.draft) : draftFromShot(nextShot));
       setBaseline(baselineOf(nextShot));
       setDocDraft(stashed?.docDraft ?? null);
+      setHydratedStashKey(nextStashKey);
       setDocTarget(null);
     } else {
       setDraft(null);
       setBaseline(null);
       setDocDraft(null);
+      setHydratedStashKey(null);
       setDocTarget(null);
     }
     setSelfCheckFailed(false);
@@ -838,6 +854,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   };
 
   const discardDraft = (): void => {
+    editSeqRef.current += 1;
     if (selectedShot !== null) {
       clearHotExitStash(`storyboard:${projectRoot}:${selectedShot.shotId}`);
       setDraft(draftFromShot(selectedShot));
@@ -860,6 +877,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     if (isReadOnly || selectedShot === null || baseline === null || hasDurationBlock || savingRef.current) return false;
     const startedRoot = currentRootRef.current;
     const startedShotId = selectedShot.shotId;
+    const editSeqAtStart = editSeqRef.current;
     savingRef.current = true;
     setSaving(true);
     setBanner(null);
@@ -893,7 +911,11 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
             ...(draft.introduction !== base.introduction ? { introduction: draft.introduction } : {}),
           },
           segments: draft.segments
-            .map((segment) => ({ relPath: segment.relPath, fields: changedFields(segment, base.segments.find((entry) => entry.relPath === segment.relPath)) }))
+            .map((segment) => ({
+              relPath: segment.relPath,
+              storyboardNumber: segment.number,
+              fields: changedFields(segment, base.segments.find((entry) => entry.relPath === segment.relPath)),
+            }))
             .filter((segment) => Object.keys(segment.fields).length > 0),
         });
       }
@@ -907,24 +929,41 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       }
       if (result.receipt.status === "success") {
         setSelfCheckFailed(false);
-        const refreshed = await load(startedShotId, true);
-        if (!mountedRef.current || currentRootRef.current !== startedRoot) return false;
-        if (refreshed !== null) {
-          setDraft(draftFromShot(refreshed));
-          setBaseline(baselineOf(refreshed));
+        const concurrentBeforeReload = editSeqRef.current !== editSeqAtStart || selectedShotIdRef.current !== startedShotId;
+        if (!concurrentBeforeReload) {
+          const refreshed = await load(startedShotId, true, editSeqAtStart);
+          if (!mountedRef.current || currentRootRef.current !== startedRoot) return false;
+          const concurrentAfterReload = editSeqRef.current !== editSeqAtStart || selectedShotIdRef.current !== startedShotId;
+          if (!concurrentAfterReload) {
+            if (refreshed !== null) {
+              setDraft(draftFromShot(refreshed));
+              setBaseline(baselineOf(refreshed));
+            }
+            clearHotExitStash(`storyboard:${startedRoot}:${startedShotId}`);
+            setDocDraft(null);
+            setBanner({ tone: "ok", text: result.notes.length > 0 ? result.notes.join(" ") : "已保存" });
+            return true;
+          }
+          if (refreshed !== null && selectedShotIdRef.current === startedShotId) {
+            setBaseline(baselineOf(refreshed));
+          }
+        } else {
+          await refreshStoryboardDocuments();
+          if (!mountedRef.current || currentRootRef.current !== startedRoot) return false;
         }
-        clearHotExitStash(`storyboard:${startedRoot}:${startedShotId}`);
-        setDocDraft(null);
         setBanner({ tone: "ok", text: result.notes.length > 0 ? result.notes.join(" ") : "已保存" });
-        return true;
+        return false;
       }
       if (result.receipt.status === "self-check-failed") {
         setSelfCheckFailed(true);
-        if (result.shot !== null && result.shot !== undefined) {
-          setDraft(draftFromShot(result.shot));
+        const concurrentEdit = editSeqRef.current !== editSeqAtStart || selectedShotIdRef.current !== startedShotId;
+        if (!concurrentEdit) {
+          if (result.shot !== null && result.shot !== undefined) {
+            setDraft(draftFromShot(result.shot));
+          }
+          setDocDraft(null);
+          clearHotExitStash(`storyboard:${startedRoot}:${startedShotId}`);
         }
-        setDocDraft(null);
-        clearHotExitStash(`storyboard:${startedRoot}:${startedShotId}`);
         await refreshStoryboardDocuments();
         if (!mountedRef.current || currentRootRef.current !== startedRoot) return false;
         setBanner({
@@ -1150,6 +1189,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
         }
       }
     }
+    editSeqRef.current += 1;
     setDraft((current) => current === null ? current : {
       ...current,
       segments: current.segments.map((segment) => segment.relPath === relPath ? { ...segment, [field]: value } : segment),
@@ -1257,6 +1297,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
         if (shotChanged) onShotChange?.(targetShot.shotId);
         setDraft(draftFromShot(targetShot));
         setBaseline(baselineOf(targetShot));
+        setHydratedStashKey(`storyboard:${startedRoot}:${targetShot.shotId}`);
         if (matchedSegmentNumber !== null && targetShot.segments.some((s) => s.number === matchedSegmentNumber)) {
           setSegmentNumber(matchedSegmentNumber);
           rememberStoryboardSegment(startedRoot, targetShot.shotId, matchedSegmentNumber);
@@ -1609,7 +1650,11 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
                         <span className="cc-kv-label">名称</span>
                         <div className="cc-kv-ctrl">
                           <input aria-label="镜头名" className="field-input" value={currentDraft?.name ?? ""} readOnly={isReadOnly}
-                            onChange={(event) => { if (!isReadOnly) setDraft((current) => current === null ? current : { ...current, name: event.target.value }); }} />
+                            onChange={(event) => {
+                              if (isReadOnly) return;
+                              editSeqRef.current += 1;
+                              setDraft((current) => current === null ? current : { ...current, name: event.target.value });
+                            }} />
                         </div>
                       </div>
                       <div className="cc-kv-row">
@@ -1622,7 +1667,11 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
                         <span className="cc-kv-label">介绍</span>
                         <div className="cc-kv-ctrl">
                           <textarea aria-label="整镜介绍" rows={2} className="field-input field-textarea" value={currentDraft?.introduction ?? ""} readOnly={isReadOnly}
-                            onChange={(event) => { if (!isReadOnly) setDraft((current) => current === null ? current : { ...current, introduction: event.target.value }); }}
+                            onChange={(event) => {
+                              if (isReadOnly) return;
+                              editSeqRef.current += 1;
+                              setDraft((current) => current === null ? current : { ...current, introduction: event.target.value });
+                            }}
                             placeholder="镜头摘要（可选）" />
                         </div>
                       </div>
@@ -1699,9 +1748,13 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
               value={activeDocDraft?.content ?? selectedDocument ?? ""} editable={!isReadOnly && docEditable && currentDocumentSha !== undefined && selectedDocument !== null} readOnly={isReadOnly}
               onChange={(content) => {
                 if (isReadOnly || docTarget === null || currentDocumentSha === undefined) return;
+                editSeqRef.current += 1;
                 setDocDraft({ relPath: docTarget, sha256: currentDocumentSha, content });
               }}
-              onReset={() => setDocDraft(null)}
+              onReset={() => {
+                editSeqRef.current += 1;
+                setDocDraft(null);
+              }}
             />
           )}
         </div>
@@ -1792,7 +1845,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       )}
       {narrow && previewOpen && selectedShot === null && (
         <FocusTrapDialog label="关键帧预览" onClose={() => setPreviewOpen(false)} returnFocusRef={previewToggleRef}
-          className="bg-[var(--wb-panel)] fixed top-[var(--app-titlebar-h,38px)] bottom-0 right-0 z-[45] flex w-[min(94vw,480px)] flex-col overflow-y-auto p-4 shadow-xl"
+          className="bg-[var(--wb-panel)] fixed top-[var(--app-titlebar-h,38px)] bottom-0 right-0 z-[60] flex w-[min(94vw,480px)] flex-col overflow-y-auto p-4 shadow-xl"
           testId="storyboard-preview-overlay">
           <div className="mb-2 flex items-center gap-2">
             <h2 className="text-headline-sm">关键帧预览</h2>
@@ -1803,7 +1856,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       )}
       {narrow && previewOpen && selectedShot !== null && (
         <FocusTrapDialog label="关键帧预览" onClose={() => setPreviewOpen(false)} returnFocusRef={previewToggleRef}
-          className="bg-[var(--wb-panel)] fixed top-[var(--app-titlebar-h,38px)] bottom-0 right-0 z-[45] flex w-[min(94vw,480px)] flex-col overflow-y-auto p-4 shadow-xl"
+          className="bg-[var(--wb-panel)] fixed top-[var(--app-titlebar-h,38px)] bottom-0 right-0 z-[60] flex w-[min(94vw,480px)] flex-col overflow-y-auto p-4 shadow-xl"
           testId="storyboard-preview-overlay">
           <div className="mb-2 flex items-center gap-2">
             <h2 className="text-headline-sm">关键帧预览</h2>

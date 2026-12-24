@@ -67,6 +67,7 @@ export function GenerationExtensionHost({ projectRoot }: { projectRoot?: string 
       }
     } catch {
       if (!mountedRef.current || seq !== fetchSeqRef.current) return;
+      if (activeRequestRef.current !== null) return;
       setStatus(null);
       setActiveRequest(null);
     }

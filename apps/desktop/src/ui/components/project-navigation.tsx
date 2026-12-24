@@ -348,6 +348,7 @@ function AppTitlebar({
   const [quickError, setQuickError] = useState<string | null>(null);
   const [revealError, setRevealError] = useState<string | null>(null);
   const [themeSaveError, setThemeSaveError] = useState<string | null>(null);
+  const [localeSaveError, setLocaleSaveError] = useState<string | null>(null);
   const projectMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const recentMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const mountedRef = useRef(true);
@@ -361,10 +362,16 @@ function AppTitlebar({
       const detail = (event as CustomEvent<{ message?: string | null }>).detail;
       if (mountedRef.current) setThemeSaveError(detail?.message ?? null);
     };
+    const onLocaleSaveError = (event: Event): void => {
+      const detail = (event as CustomEvent<{ message?: string | null }>).detail;
+      if (mountedRef.current) setLocaleSaveError(detail?.message ?? null);
+    };
     window.addEventListener("avw-theme-save-error", onThemeSaveError);
+    window.addEventListener("avw-locale-save-error", onLocaleSaveError);
     return () => {
       mountedRef.current = false;
       window.removeEventListener("avw-theme-save-error", onThemeSaveError);
+      window.removeEventListener("avw-locale-save-error", onLocaleSaveError);
     };
   }, []);
 
@@ -766,9 +773,9 @@ function AppTitlebar({
           </>
         )}
 
-        {(revealError !== null || themeSaveError !== null || (quickError !== null && !projectMenuOpen && !recentMenuOpen)) && (
+        {(revealError !== null || themeSaveError !== null || localeSaveError !== null || (quickError !== null && !projectMenuOpen && !recentMenuOpen)) && (
           <div className="app-titlebar__error" role="alert" data-testid="titlebar-error">
-            <span>{revealError ?? themeSaveError ?? quickError}</span>
+            <span>{revealError ?? themeSaveError ?? localeSaveError ?? quickError}</span>
             <button
               type="button"
               className="app-titlebar__error-close"
@@ -777,6 +784,7 @@ function AppTitlebar({
               onClick={() => {
                 setRevealError(null);
                 setThemeSaveError(null);
+                setLocaleSaveError(null);
                 setQuickError(null);
               }}
             >

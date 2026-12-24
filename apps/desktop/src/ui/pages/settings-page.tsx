@@ -113,6 +113,7 @@ function GenerationExtensionSettingsPane({
   projectName,
   projectRoot,
   onSaveExtension,
+  onCapturePersistSeq,
   onAbsorbView,
   onRequestOpenExternal,
 }: {
@@ -121,7 +122,8 @@ function GenerationExtensionSettingsPane({
   projectName: string | null;
   projectRoot: string | null;
   onSaveExtension: (patch: GenerationExtensionSettingsSaveInput) => Promise<boolean>;
-  onAbsorbView: (next: AppSettingsView) => void;
+  onCapturePersistSeq: () => number;
+  onAbsorbView: (next: AppSettingsView, startedSeq: number) => void;
   onRequestOpenExternal: (url: string | null | undefined, triggerEl?: HTMLElement | null) => void;
 }) {
   const ext = view.generationExtension ?? DEFAULT_GENERATION_EXTENSION;
@@ -349,7 +351,12 @@ function GenerationExtensionSettingsPane({
     setDreaminaChallenge(null);
     try {
       const started = await startDreaminaAuth();
-      if (!mountedRef.current || dreaminaWaitSeqRef.current !== seq) return;
+      if (!mountedRef.current || dreaminaWaitSeqRef.current !== seq) {
+        if (started.status === "authorization_required" && started.deviceCode) {
+          void cancelDreaminaAuth({ deviceCode: started.deviceCode }).catch(() => undefined);
+        }
+        return;
+      }
       if (started.status === "reused" || started.status === "logged_in") {
         setDreaminaMessage({ tone: "ok", text: started.message || "即梦已登录" });
         await loadDreaminaAuth();
@@ -498,11 +505,12 @@ function GenerationExtensionSettingsPane({
     setLibtvBusy(true);
     setLibtvMessage(null);
     try {
+      const persistSeq = onCapturePersistSeq();
       const saved = await saveLibTvCredentials({ platform: "libtv", usertoken: token });
       if (!mountedRef.current) return;
       // 严禁在输入框保留明文密钥
       setLibtvTokenInput("");
-      onAbsorbView(saved.view);
+      onAbsorbView(saved.view, persistSeq);
       const trimmedCanvasId = libtvCanvasIdInput.trim();
       const trimmedAccount = libtvAccountUrlInput.trim();
       const trimmedCanvasUrl = libtvCanvasUrlInput.trim();
@@ -561,11 +569,12 @@ function GenerationExtensionSettingsPane({
     setLibtvBusy(true);
     setLibtvMessage(null);
     try {
+      const persistSeq = onCapturePersistSeq();
       const cleared = await clearLibTvCredentials();
       if (!mountedRef.current) return;
       setLibtvTokenInput("");
       setLibtvTestResult(null);
-      onAbsorbView(cleared.view);
+      onAbsorbView(cleared.view, persistSeq);
       notifyGenerationExtensionChanged();
       setLibtvMessage({ tone: "ok", text: "已清除凭据" });
     } catch (cause: unknown) {
@@ -655,7 +664,7 @@ function GenerationExtensionSettingsPane({
                   className="gen-ext-provider-card"
                   data-selected={selected ? "true" : "false"}
                   data-testid={`settings-provider-${item.id}`}
-                  disabled={savingToggle}
+                  disabled={savingToggle || libtvBusy}
                   onClick={() => void handleSelectProvider(item.id)}
                 >
                   <span className="gen-ext-provider-card__head">
@@ -1392,12 +1401,23 @@ export function SettingsPage({
       const nextTheme = detail.themeMode;
       const nextLocale = detail.localeMode;
       const nextDefaultDir = detail.defaultWorkspaceDir;
-      if (
+      const viewWrite = viewRef.current?.writeMode?.value;
+      const viewTheme = viewRef.current?.themeMode;
+      const viewLocale = viewRef.current?.localeMode;
+      const viewDefaultDir = viewRef.current?.defaultWorkspaceDir;
+      const draftChanged =
         (nextWrite !== undefined && nextWrite !== draftRef.current.writeMode)
         || (nextTheme !== undefined && nextTheme !== draftRef.current.themeMode)
         || (nextLocale !== undefined && nextLocale !== draftRef.current.localeMode)
-        || (nextDefaultDir !== undefined && nextDefaultDir !== draftRef.current.defaultWorkspaceDir)
-      ) {
+        || (nextDefaultDir !== undefined && nextDefaultDir !== draftRef.current.defaultWorkspaceDir);
+      const viewChanged =
+        viewRef.current !== null && (
+          (nextWrite !== undefined && nextWrite !== viewWrite)
+          || (nextTheme !== undefined && nextTheme !== viewTheme)
+          || (nextLocale !== undefined && nextLocale !== viewLocale)
+          || (nextDefaultDir !== undefined && nextDefaultDir !== viewDefaultDir)
+        );
+      if (draftChanged) {
         const nextDraft: Draft = {
           writeMode: nextWrite ?? draftRef.current.writeMode,
           themeMode: nextTheme ?? draftRef.current.themeMode,
@@ -1406,6 +1426,18 @@ export function SettingsPage({
         };
         draftRef.current = nextDraft;
         setDraft(nextDraft);
+      }
+      if (viewChanged && viewRef.current) {
+        const prevView = viewRef.current;
+        const patchedView: AppSettingsView = {
+          ...prevView,
+          ...(detail.writeMode !== undefined ? { writeMode: { ...prevView.writeMode, ...detail.writeMode } } : {}),
+          ...(nextTheme !== undefined ? { themeMode: nextTheme } : {}),
+          ...(nextLocale !== undefined ? { localeMode: nextLocale } : {}),
+          ...(nextDefaultDir !== undefined ? { defaultWorkspaceDir: nextDefaultDir } : {}),
+        };
+        viewRef.current = patchedView;
+        setView(patchedView);
       }
     };
     window.addEventListener("avw-settings-updated", onSettingsUpdated);
@@ -2092,9 +2124,17 @@ export function SettingsPage({
               className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
               data-testid="diagnostics-open-folder"
               onClick={() => {
-                void getDesktopBridge().revealProject({ target: "diagnostics" }).catch((err: unknown) => {
-                  if (mountedRef.current) setDiagError(toMessage(err));
-                });
+                setDiagError(null);
+                void getDesktopBridge()
+                  .revealProject({ target: "diagnostics" })
+                  .then((opened) => {
+                    if (!opened && mountedRef.current) {
+                      setDiagError("无法打开诊断目录：目录不可用或已被系统拦截");
+                    }
+                  })
+                  .catch((err: unknown) => {
+                    if (mountedRef.current) setDiagError(toMessage(err));
+                  });
               }}
             >
               <FolderOpen aria-hidden size={13} />
@@ -2187,9 +2227,26 @@ export function SettingsPage({
                 projectName={project?.projectName ?? null}
                 projectRoot={project?.projectRoot ?? null}
                 onSaveExtension={(patch) => persistPatch({ generationExtension: patch })}
-                onAbsorbView={(next) => {
-                  absorbView(next);
-                  broadcastViewUpdated(next);
+                onCapturePersistSeq={() => persistSeqRef.current}
+                onAbsorbView={(next, startedSeq) => {
+                  if (startedSeq === persistSeqRef.current) {
+                    persistSeqRef.current += 1;
+                    absorbView(next);
+                    broadcastViewUpdated(next);
+                    return;
+                  }
+                  const currentView = viewRef.current;
+                  if (currentView && next.generationExtension) {
+                    const merged: AppSettingsView = {
+                      ...currentView,
+                      generationExtension: {
+                        ...(currentView.generationExtension ?? DEFAULT_GENERATION_EXTENSION),
+                        libtvCredentialsConfigured: next.generationExtension.libtvCredentialsConfigured,
+                      },
+                    };
+                    viewRef.current = merged;
+                    setView(merged);
+                  }
                 }}
                 onRequestOpenExternal={(url, triggerEl) => {
                   if (!url) return;

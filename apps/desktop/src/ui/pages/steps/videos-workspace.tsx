@@ -90,14 +90,14 @@ function candidateStateBadge(
   if (fallbackLabel === "已淘汰" || reviewStatusLabel === "不采用") {
     return { label: "已淘汰", tone: "m4-mini-tag--bad" };
   }
+  if (humanState === "needs-recheck") {
+    return { label: "待重看", tone: "m4-mini-tag--warn" };
+  }
   if (selected === true) {
     return { label: "已选用", tone: "m4-mini-tag--ok" };
   }
   if (humanState === "accepted") {
     return { label: "已通过", tone: "m4-mini-tag--accent" };
-  }
-  if (humanState === "needs-recheck") {
-    return { label: "待重看", tone: "m4-mini-tag--warn" };
   }
   if (humanState === "waiting" || humanState === "unreviewed") {
     return { label: "待审", tone: "" };
@@ -332,12 +332,41 @@ function hasStep5StructuredChanges(activeShot: Step5ShotWorkspaceView, draft: St
     draft.segmentLines.length !== activeShot.segments.length ||
     draft.segmentLines.some((line, idx) => line !== (activeShot.segments[idx]?.rawText ?? ""));
   return (
+    draft.includeSegmentDuration !== activeShot.includeSegmentDuration ||
     draft.leadBinding !== activeShot.leadBinding ||
     draft.overviewTask !== activeShot.overviewTask ||
     segmentsChanged ||
     styleChanged ||
     soundChanged
   );
+}
+
+function formatLiveStep5Segment(
+  rawLine: string,
+  seg: Step5ShotWorkspaceView["segments"][number] | undefined,
+  allocatedDuration: number | undefined,
+  activeShotIncludeDuration: boolean,
+  includeDuration: boolean,
+): string {
+  const trimmed = rawLine.trim();
+  if (!trimmed) return "";
+  if (
+    includeDuration === activeShotIncludeDuration
+    && seg
+    && seg.rawText.trim() === trimmed
+    && typeof seg.renderedText === "string"
+    && seg.renderedText.trim().length > 0
+  ) {
+    return seg.renderedText.trim();
+  }
+  const clean = trimmed.replace(/^(镜头\s*\d+)\s*[（(][^）)]*[）)]\s*([：:])/u, "$1$2");
+  const dur = allocatedDuration ?? seg?.durationSeconds ?? null;
+  if (!includeDuration || dur === null) return clean;
+  const matched = clean.match(/^(镜头\s*\d+)\s*([：:])([\s\S]*)$/u);
+  if (matched !== null) {
+    return `${matched[1]}（${dur}秒）${matched[2]}${matched[3]}`;
+  }
+  return `${clean}（${dur}秒）`;
 }
 
 function computeLiveStep5PromptText(activeShot: Step5ShotWorkspaceView, draft: Step5Draft): string {
@@ -355,7 +384,18 @@ function computeLiveStep5PromptText(activeShot: Step5ShotWorkspaceView, draft: S
     styleChanged || soundChanged
       ? buildStep5LiveTail(effectiveStyleLimit, draft.soundConstraints)
       : activeShot.tailStyle.trim();
-  const segmentBlock = draft.segmentLines.map((s) => s.trim()).filter(Boolean).join("\n");
+  const segmentBlock = draft.segmentLines
+    .map((line, idx) =>
+      formatLiveStep5Segment(
+        line,
+        activeShot.segments[idx],
+        activeShot.proportionalDurations?.[idx],
+        activeShot.includeSegmentDuration,
+        draft.includeSegmentDuration,
+      ),
+    )
+    .filter(Boolean)
+    .join("\n");
   return (
     [draft.leadBinding.trim(), draft.overviewTask.trim(), segmentBlock, liveTail].filter(Boolean).join("\n\n") ||
     draft.assembledPrompt
@@ -389,6 +429,7 @@ function buildLiveStep5CopyPayload(
     draft.segmentLines.length !== activeShot.segments.length ||
     draft.segmentLines.some((line, idx) => line !== (activeShot.segments[idx]?.rawText ?? ""));
   const textPartsChanged =
+    draft.includeSegmentDuration !== activeShot.includeSegmentDuration ||
     draft.leadBinding !== activeShot.leadBinding ||
     draft.overviewTask !== activeShot.overviewTask ||
     segmentsChanged ||
@@ -609,20 +650,82 @@ export function VideosWorkspace({
       activeShotSyncRef.current = shot.syncState;
       setActiveShotId(shot.shotId);
       setCopiedAction(null);
-      const stashed = readHotExitStash<{ assembledPrompt?: string }>(`step5:${projectRoot}:${shot.shotId}`);
+      const stashed = readHotExitStash<Partial<Step5Draft>>(`step5:${projectRoot}:${shot.shotId}`);
       const baseDraft = draftFromShot(shot);
-      if (stashed && typeof stashed.assembledPrompt === "string") {
-        const matchesStructured = isStep5AssembledMatchingStructured(shot, baseDraft, stashed.assembledPrompt);
-        commitDraft({
-          ...baseDraft,
-          assembledPrompt: stashed.assembledPrompt,
-          manualFullPromptEdited:
-            stashed.assembledPrompt !== baseDraft.assembledPrompt
-              ? !matchesStructured
-              : baseDraft.manualFullPromptEdited,
-        });
-        markDirty(true);
-        setBanner({ tone: "warn", text: "已恢复未保存内容" });
+      if (stashed && typeof stashed === "object") {
+        const hasFullDraft =
+          Array.isArray(stashed.segmentLines)
+          || typeof stashed.leadBinding === "string"
+          || typeof stashed.overviewTask === "string"
+          || typeof stashed.manualFullPromptEdited === "boolean"
+          || Array.isArray(stashed.referenceOrder)
+          || (stashed.soundConstraints !== undefined && typeof stashed.soundConstraints === "object");
+        if (hasFullDraft) {
+          const restoredSound =
+            stashed.soundConstraints && typeof stashed.soundConstraints === "object"
+              ? {
+                  keepAmbient:
+                    typeof stashed.soundConstraints.keepAmbient === "boolean"
+                      ? stashed.soundConstraints.keepAmbient
+                      : baseDraft.soundConstraints.keepAmbient,
+                  noMusic:
+                    typeof stashed.soundConstraints.noMusic === "boolean"
+                      ? stashed.soundConstraints.noMusic
+                      : baseDraft.soundConstraints.noMusic,
+                  noSubtitle:
+                    typeof stashed.soundConstraints.noSubtitle === "boolean"
+                      ? stashed.soundConstraints.noSubtitle
+                      : baseDraft.soundConstraints.noSubtitle,
+                }
+              : baseDraft.soundConstraints;
+          const restored: Step5Draft = {
+            modelKey: typeof stashed.modelKey === "string" ? stashed.modelKey : baseDraft.modelKey,
+            modeType: typeof stashed.modeType === "string" ? stashed.modeType : baseDraft.modeType,
+            params: stashed.params && typeof stashed.params === "object" ? { ...stashed.params } : baseDraft.params,
+            includeSegmentDuration:
+              typeof stashed.includeSegmentDuration === "boolean"
+                ? stashed.includeSegmentDuration
+                : baseDraft.includeSegmentDuration,
+            styleLimitMode:
+              stashed.styleLimitMode === "inherit" || stashed.styleLimitMode === "override"
+                ? stashed.styleLimitMode
+                : baseDraft.styleLimitMode,
+            styleLimit: typeof stashed.styleLimit === "string" ? stashed.styleLimit : baseDraft.styleLimit,
+            soundConstraints: restoredSound,
+            leadBinding: typeof stashed.leadBinding === "string" ? stashed.leadBinding : baseDraft.leadBinding,
+            overviewTask: typeof stashed.overviewTask === "string" ? stashed.overviewTask : baseDraft.overviewTask,
+            segmentLines: Array.isArray(stashed.segmentLines)
+              ? stashed.segmentLines.map((line) => String(line))
+              : baseDraft.segmentLines,
+            assembledPrompt:
+              typeof stashed.assembledPrompt === "string" ? stashed.assembledPrompt : baseDraft.assembledPrompt,
+            manualFullPromptEdited:
+              typeof stashed.manualFullPromptEdited === "boolean"
+                ? stashed.manualFullPromptEdited
+                : baseDraft.manualFullPromptEdited,
+            referenceOrder: Array.isArray(stashed.referenceOrder)
+              ? stashed.referenceOrder.map((s) => ({ ...s }))
+              : baseDraft.referenceOrder,
+          };
+          commitDraft(restored);
+          markDirty(true);
+          setBanner({ tone: "warn", text: "已恢复未保存内容" });
+        } else if (typeof stashed.assembledPrompt === "string") {
+          const matchesStructured = isStep5AssembledMatchingStructured(shot, baseDraft, stashed.assembledPrompt);
+          commitDraft({
+            ...baseDraft,
+            assembledPrompt: stashed.assembledPrompt,
+            manualFullPromptEdited:
+              stashed.assembledPrompt !== baseDraft.assembledPrompt
+                ? !matchesStructured
+                : baseDraft.manualFullPromptEdited,
+          });
+          markDirty(true);
+          setBanner({ tone: "warn", text: "已恢复未保存内容" });
+        } else {
+          commitDraft(baseDraft);
+          markDirty(false);
+        }
       } else {
         commitDraft(baseDraft);
         markDirty(false);
@@ -662,6 +765,7 @@ export function VideosWorkspace({
     const loadWorkspace = useCallback(
     async (preferShotId?: string, options?: { preserveDirtyDraft?: boolean; suppressDirtyConfigBanner?: boolean; syncKeyframeRefs?: boolean }) => {
       const seq = ++loadSeqRef.current;
+      const selSeq = selectionSeqRef.current;
       const startedRoot = projectRoot;
       const keepDirty = Boolean(options?.preserveDirtyDraft && dirtyRef.current && draftRef.current);
       if (!keepDirty) {
@@ -676,20 +780,29 @@ export function VideosWorkspace({
         }
         setWorkspace(data);
         if (options?.preserveDirtyDraft && dirtyRef.current && draftRef.current) {
-          if (options.syncKeyframeRefs) {
-            const refreshedShot = data.shots.find((s) => s.shotId === activeShotIdRef.current);
+          if (
+            options.syncKeyframeRefs
+            && preferShotId
+            && activeShotIdRef.current === preferShotId
+            && selSeq === selectionSeqRef.current
+          ) {
+            const refreshedShot = data.shots.find((s) => s.shotId === preferShotId);
             if (refreshedShot) {
-              commitDraft({
+              const nextDraft: Step5Draft = {
                 ...draftRef.current,
                 referenceOrder: refreshedShot.referenceOrder.map((s) => ({ ...s })),
                 leadBinding: refreshedShot.leadBinding,
-              });
+              };
+              if (!nextDraft.manualFullPromptEdited) {
+                nextDraft.assembledPrompt = computeLiveStep5PromptText(refreshedShot, nextDraft);
+              }
+              commitDraft(nextDraft);
             }
           }
           if (!options.suppressDirtyConfigBanner) {
             setBanner({ tone: "warn", text: "配置已更新，已保留未保存修改" });
           }
-        } else {
+        } else if (selSeq === selectionSeqRef.current) {
           hydrateShot(data, preferShotId);
         }
       } catch (error: unknown) {
@@ -705,7 +818,7 @@ export function VideosWorkspace({
         }
       }
     },
-    [hydrateShot, projectRoot],
+    [commitDraft, hydrateShot, projectRoot],
   );
 
   useEffect(() => {
@@ -724,7 +837,20 @@ export function VideosWorkspace({
   const externalSync = useExternalWorkspaceSync({
     projectRoot,
     isDirty: () => dirtyRef.current,
-    isBusy: () => saving || loading,
+    isBusy: () =>
+      saving
+      || loading
+      || kfToggleBusy
+      || conflictBusy
+      || resetBusy
+      || candBusy
+      || ackBusy
+      || saveBusyRef.current
+      || kfToggleBusyRef.current
+      || conflictBusyRef.current
+      || resetBusyRef.current
+      || candBusyRef.current
+      || ackBusyRef.current,
     matchesEvent: (event) =>
       eventMatchesWorkspacePaths(event, {
         categories: ["config", "media"],
@@ -796,7 +922,21 @@ export function VideosWorkspace({
 
   useEffect(() => {
     if (!dirty || !draft) return;
-    saveHotExitStash(stashKey, { assembledPrompt: draft.assembledPrompt });
+    saveHotExitStash(stashKey, {
+      modelKey: draft.modelKey,
+      modeType: draft.modeType,
+      params: draft.params,
+      includeSegmentDuration: draft.includeSegmentDuration,
+      styleLimitMode: draft.styleLimitMode,
+      styleLimit: draft.styleLimit,
+      soundConstraints: draft.soundConstraints,
+      leadBinding: draft.leadBinding,
+      overviewTask: draft.overviewTask,
+      segmentLines: draft.segmentLines,
+      assembledPrompt: draft.assembledPrompt,
+      manualFullPromptEdited: draft.manualFullPromptEdited,
+      referenceOrder: draft.referenceOrder,
+    });
     return registerUnsavedSource(stashKey, `第 5 步视频生成（${activeShotId}）`);
   }, [dirty, draft, stashKey, activeShotId]);
 
@@ -915,7 +1055,6 @@ export function VideosWorkspace({
     const startedRoot = projectRoot;
     const seq = loadSeqRef.current;
     const selSeq = selectionSeqRef.current;
-    let savedSelf = false;
     setSaving(true);
     try {
       const liveAssembled =
@@ -936,10 +1075,9 @@ export function VideosWorkspace({
         overviewTask: baseDraft.overviewTask,
         segmentLines: baseDraft.segmentLines,
         assembledPrompt: liveAssembled,
-        manualEdit: true,
+        manualEdit: baseDraft.manualFullPromptEdited,
       });
       if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return false;
-      savedSelf = true;
       selectionSeqRef.current += 1;
       previewSeqRef.current += 1;
       setConflictOpen(false);
@@ -950,7 +1088,11 @@ export function VideosWorkspace({
       setLastSnapshotRelPath(res.snapshotRelPath);
       clearHotExitStash(stashKey);
       markDirty(false);
-      setBanner({ tone: "ok", text: "已保存" });
+      if (res.summaryWarnings && res.summaryWarnings.length > 0) {
+        setBanner({ tone: "warn", text: `已保存，但汇总刷新有提醒：${res.summaryWarnings.join("；")}` });
+      } else {
+        setBanner({ tone: "ok", text: "已保存" });
+      }
       return true;
     } catch (error: unknown) {
       if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return false;
@@ -962,8 +1104,6 @@ export function VideosWorkspace({
     } finally {
       if (rootRef.current === startedRoot) {
         saveBusyRef.current = false;
-      }
-      if ((savedSelf || selSeq === selectionSeqRef.current) && seq === loadSeqRef.current && rootRef.current === startedRoot) {
         setSaving(false);
       }
     }
@@ -974,9 +1114,6 @@ export function VideosWorkspace({
     requestDiscardOrRun(() => {
       selectionSeqRef.current += 1;
       previewSeqRef.current += 1;
-      setSaving(false);
-      setResetBusy(false);
-      setAckBusy(false);
       setConflictOpen(false);
       setCropTarget(null);
       setLibraryPickerOpen(false);
@@ -1012,8 +1149,6 @@ export function VideosWorkspace({
     } finally {
       if (rootRef.current === startedRoot) {
         ackBusyRef.current = false;
-      }
-      if (selSeq === selectionSeqRef.current && seq === loadSeqRef.current && rootRef.current === startedRoot) {
         setAckBusy(false);
       }
     }
@@ -1025,12 +1160,10 @@ export function VideosWorkspace({
     const startedRoot = projectRoot;
     const seq = loadSeqRef.current;
     const selSeq = selectionSeqRef.current;
-    let resetSelf = false;
     setResetBusy(true);
     try {
       const res = await promptClient.resetShotOverride({ shotId: activeShot.shotId, step: "step5" });
       if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
-      resetSelf = true;
       selectionSeqRef.current += 1;
       previewSeqRef.current += 1;
       setConflictOpen(false);
@@ -1043,15 +1176,17 @@ export function VideosWorkspace({
         clearHotExitStash(stashKey);
         markDirty(false);
       }
-      setBanner({ tone: "ok", text: "已恢复默认" });
+      if (res.summaryWarnings && res.summaryWarnings.length > 0) {
+        setBanner({ tone: "warn", text: `已恢复默认，但汇总刷新有提醒：${res.summaryWarnings.join("；")}` });
+      } else {
+        setBanner({ tone: "ok", text: "已恢复默认" });
+      }
     } catch (error: unknown) {
       if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
       setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
     } finally {
       if (rootRef.current === startedRoot) {
         resetBusyRef.current = false;
-      }
-      if ((resetSelf || selSeq === selectionSeqRef.current) && seq === loadSeqRef.current && rootRef.current === startedRoot) {
         setResetBusy(false);
       }
     }
@@ -1059,58 +1194,67 @@ export function VideosWorkspace({
 
   const handleToggleShotKeyframes = async (action: "skip" | "enable") => {
     if (isReadOnly || kfToggleBusyRef.current || kfToggleBusy || !activeShot) return;
-    const startedRoot = rootRef.current;
-    const startedSelSeq = selectionSeqRef.current;
-    const startedLoadSeq = loadSeqRef.current;
-    const shotId = activeShot.shotId;
-    kfToggleBusyRef.current = true;
-    setKfToggleBusy(true);
-    setBanner(null);
-    try {
-      await promptClient.toggleShotKeyframes({
-        shotId,
-        action,
-      });
-      if (
-        rootRef.current !== startedRoot
-        || selectionSeqRef.current !== startedSelSeq
-        || loadSeqRef.current !== startedLoadSeq
-      ) {
-        return;
+    const executeToggle = async () => {
+      if (isReadOnly || kfToggleBusyRef.current) return;
+      const startedRoot = rootRef.current;
+      const startedSelSeq = selectionSeqRef.current;
+      const startedLoadSeq = loadSeqRef.current;
+      const shotId = activeShot.shotId;
+      kfToggleBusyRef.current = true;
+      setKfToggleBusy(true);
+      setBanner(null);
+      try {
+        const res = await promptClient.toggleShotKeyframes({
+          shotId,
+          action,
+        });
+        if (
+          rootRef.current !== startedRoot
+          || selectionSeqRef.current !== startedSelSeq
+          || loadSeqRef.current !== startedLoadSeq
+        ) {
+          return;
+        }
+        const expectedSelSeq = dirtyRef.current && draftRef.current ? startedSelSeq : startedSelSeq + 1;
+        const refreshPromise = loadWorkspace(shotId, {
+          preserveDirtyDraft: true,
+          suppressDirtyConfigBanner: true,
+          syncKeyframeRefs: true,
+        });
+        const refreshLoadSeq = loadSeqRef.current;
+        await refreshPromise;
+        if (
+          rootRef.current !== startedRoot
+          || selectionSeqRef.current !== expectedSelSeq
+          || loadSeqRef.current !== refreshLoadSeq
+        ) {
+          return;
+        }
+        setConfirmSkipOpen(false);
+        refreshShellStatus();
+        const baseMsg = action === "skip" ? "已改为设定图直驱" : "已补回关键帧";
+        if (res.summaryWarnings && res.summaryWarnings.length > 0) {
+          setBanner({ tone: "warn", text: `${baseMsg}，但汇总刷新有提醒：${res.summaryWarnings.join("；")}` });
+        } else {
+          setBanner({ tone: "ok", text: baseMsg });
+        }
+      } catch (error: unknown) {
+        if (
+          rootRef.current !== startedRoot
+          || selectionSeqRef.current !== startedSelSeq
+          || loadSeqRef.current !== startedLoadSeq
+        ) {
+          return;
+        }
+        setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
+      } finally {
+        if (rootRef.current === startedRoot) {
+          kfToggleBusyRef.current = false;
+          setKfToggleBusy(false);
+        }
       }
-      const expectedSelSeq = dirtyRef.current && draftRef.current ? startedSelSeq : startedSelSeq + 1;
-      const refreshPromise = loadWorkspace(shotId, {
-        preserveDirtyDraft: true,
-        suppressDirtyConfigBanner: true,
-        syncKeyframeRefs: true,
-      });
-      const refreshLoadSeq = loadSeqRef.current;
-      await refreshPromise;
-      if (
-        rootRef.current !== startedRoot
-        || selectionSeqRef.current !== expectedSelSeq
-        || loadSeqRef.current !== refreshLoadSeq
-      ) {
-        return;
-      }
-      setConfirmSkipOpen(false);
-      refreshShellStatus();
-      setBanner({ tone: "ok", text: action === "skip" ? "已改为设定图直驱" : "已补回关键帧" });
-    } catch (error: unknown) {
-      if (
-        rootRef.current !== startedRoot
-        || selectionSeqRef.current !== startedSelSeq
-        || loadSeqRef.current !== startedLoadSeq
-      ) {
-        return;
-      }
-      setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
-    } finally {
-      if (rootRef.current === startedRoot) {
-        kfToggleBusyRef.current = false;
-        setKfToggleBusy(false);
-      }
-    }
+    };
+    await executeToggle();
   };
 
   const persistSyncedReferenceOrder = useCallback(async (promptSlots: PromptReferenceSlot[], shotId: string) => {
@@ -1236,15 +1380,17 @@ export function VideosWorkspace({
       setLastSnapshotRelPath(res.snapshotRelPath);
       clearHotExitStash(stashKey);
       markDirty(false);
-      setBanner({
-        tone: "ok",
-        text:
-          action === "reset-to-upstream"
-            ? "已按分镜更新"
-            : action === "merge"
-              ? "已保存合并"
-              : "已保留当前版",
-      });
+      const baseMsg =
+        action === "reset-to-upstream"
+          ? "已按分镜更新"
+          : action === "merge"
+            ? "已保存合并"
+            : "已保留当前版";
+      if (res.summaryWarnings && res.summaryWarnings.length > 0) {
+        setBanner({ tone: "warn", text: `${baseMsg}，但汇总刷新有提醒：${res.summaryWarnings.join("；")}` });
+      } else {
+        setBanner({ tone: "ok", text: baseMsg });
+      }
     } catch (error: unknown) {
       if (selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
       setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
@@ -1912,10 +2058,10 @@ export function VideosWorkspace({
                                         ? workspace.maxShotSeconds
                                         : null;
                                     const overLimit =
-                                      shot.targetDurationSeconds !== null &&
-                                      (authoritativeMaxSeconds !== null
-                                        ? shot.targetDurationSeconds > authoritativeMaxSeconds
-                                        : Boolean(shot.durationWarning));
+                                      Boolean(shot.durationWarning) ||
+                                      (authoritativeMaxSeconds !== null &&
+                                        shot.targetDurationSeconds !== null &&
+                                        shot.targetDurationSeconds > authoritativeMaxSeconds);
                                     const metaLabel = overLimit
                                       ? "超限"
                                       : hasRecheck
@@ -2110,6 +2256,9 @@ export function VideosWorkspace({
                         onChange={(e) => {
                           if (isReadOnly) return;
                           const next: Step5Draft = { ...(draftRef.current ?? draft), includeSegmentDuration: e.target.checked };
+                          if (!next.manualFullPromptEdited) {
+                            next.assembledPrompt = computeLiveStep5PromptText(activeShot, next);
+                          }
                           commitDraft(next);
                           markDirty(true);
                           void refreshPreview(next, activeShot.shotId, {

@@ -59,6 +59,7 @@ function isStructuredError(body: unknown): body is { ok: false; error: { code: s
     && body !== null
     && (body as { ok?: unknown }).ok === false
     && typeof (body as { error?: unknown }).error === "object"
+    && (body as { error?: unknown }).error !== null
     && (body as { error: { code?: unknown } }).error.code !== undefined
   );
 }

@@ -12,6 +12,7 @@ import type {
   SequenceAudioTrackAvailability,
 } from "../../lib/delivery-client.js";
 import { useT } from "../../lib/i18n.js";
+import { isImeComposing } from "../../lib/keyboard-guards.js";
 import { cn } from "../../lib/utils.js";
 import {
   isAudioLaneAudible,
@@ -39,11 +40,14 @@ export interface AudioTracksPanelProps {
   playheadSeconds: number;
   totalDurationSeconds: number;
   pixelsPerSecond: number;
+  trackWidthPx?: number;
   fps: number;
   disabled?: boolean;
   importBusy?: boolean;
   onSelectTrack: (trackId: string) => void;
   onSeek: (seconds: number) => void;
+  onTrackScroll?: (kind: AudioTrackKind, element: HTMLDivElement) => void;
+  registerTrackWrapRef?: (kind: AudioTrackKind, element: HTMLDivElement | null) => void;
   onToggleLaneMute: (kind: AudioTrackKind) => void;
   onToggleLaneSolo: (kind: AudioTrackKind) => void;
   onAddAudioToLane: (kind: AudioTrackKind) => void;
@@ -59,6 +63,7 @@ type DragMode = "move" | "trim-left" | "trim-right";
 interface ActiveDragState {
   mode: DragMode;
   trackId: string;
+  pointerId: number;
   startClientX: number;
   origStart: number;
   origEnd: number;
@@ -85,11 +90,14 @@ export function AudioTracksPanel({
   playheadSeconds,
   totalDurationSeconds,
   pixelsPerSecond,
+  trackWidthPx: trackWidthPxProp,
   fps,
   disabled = false,
   importBusy = false,
   onSelectTrack,
   onSeek,
+  onTrackScroll,
+  registerTrackWrapRef,
   onToggleLaneMute,
   onToggleLaneSolo,
   onAddAudioToLane,
@@ -100,11 +108,13 @@ export function AudioTracksPanel({
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const dragRef = useRef<ActiveDragState | null>(null);
   dragRef.current = dragState;
+  const suppressClickTrackIdRef = useRef<string | null>(null);
 
   const commitRef = useRef(onCommitTrackTiming);
   commitRef.current = onCommitTrackTiming;
 
   const safePps = Math.max(16, Number.isFinite(pixelsPerSecond) ? pixelsPerSecond : 44);
+  const seekMaxSeconds = Math.max(0, Number.isFinite(totalDurationSeconds) ? totalDurationSeconds : 0);
 
   const scaleDurationSeconds = useMemo(() => {
     let maxEnd = Math.max(1, Number.isFinite(totalDurationSeconds) ? totalDurationSeconds : 0);
@@ -117,7 +127,10 @@ export function AudioTracksPanel({
     return maxEnd;
   }, [dragState, totalDurationSeconds, tracks]);
 
-  const trackWidthPx = Math.max(480, Math.round(scaleDurationSeconds * safePps));
+  const trackWidthPx =
+    trackWidthPxProp !== undefined
+      ? Math.max(480, Math.round(trackWidthPxProp))
+      : Math.max(480, Math.round(scaleDurationSeconds * safePps));
   const playheadLeftPx = Math.max(0, Math.min(trackWidthPx, Math.round(playheadSeconds * safePps)));
 
   useEffect(() => {
@@ -125,7 +138,7 @@ export function AudioTracksPanel({
 
     const handleMove = (event: PointerEvent) => {
       const cur = dragRef.current;
-      if (!cur) return;
+      if (!cur || event.pointerId !== cur.pointerId) return;
       const deltaPx = event.clientX - cur.startClientX;
       const deltaSec = deltaPx / safePps;
       if (Math.abs(deltaPx) < 2 && !cur.moved) return;
@@ -166,11 +179,13 @@ export function AudioTracksPanel({
       setDragState(updated);
     };
 
-    const handleUp = () => {
+    const handleUp = (event: PointerEvent) => {
       const cur = dragRef.current;
+      if (!cur || event.pointerId !== cur.pointerId) return;
       dragRef.current = null;
       setDragState(null);
-      if (!cur || !cur.moved) return;
+      if (!cur.moved) return;
+      suppressClickTrackIdRef.current = cur.trackId;
       const changed =
         Math.abs(cur.previewStart - cur.origStart) > 1e-4 ||
         Math.abs(cur.previewEnd - cur.origEnd) > 1e-4 ||
@@ -183,13 +198,23 @@ export function AudioTracksPanel({
       });
     };
 
+    const handleCancel = (event: PointerEvent) => {
+      const cur = dragRef.current;
+      if (!cur || event.pointerId !== cur.pointerId) return;
+      dragRef.current = null;
+      setDragState(null);
+      if (cur.moved) {
+        suppressClickTrackIdRef.current = cur.trackId;
+      }
+    };
+
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleUp);
-    window.addEventListener("pointercancel", handleUp);
+    window.addEventListener("pointercancel", handleCancel);
     return () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleUp);
-      window.removeEventListener("pointercancel", handleUp);
+      window.removeEventListener("pointercancel", handleCancel);
     };
   }, [dragState !== null, fps, safePps]);
 
@@ -200,6 +225,7 @@ export function AudioTracksPanel({
   ): void => {
     if (disabled || event.button !== 0) return;
     event.stopPropagation();
+    suppressClickTrackIdRef.current = null;
     onSelectTrack(item.track.id);
     const win = resolveAudioTrackWindow(
       {
@@ -213,6 +239,7 @@ export function AudioTracksPanel({
     const next: ActiveDragState = {
       mode,
       trackId: item.track.id,
+      pointerId: event.pointerId,
       startClientX: event.clientX,
       origStart: win.startSeconds,
       origEnd: Math.max(win.startSeconds + MIN_AUDIO_CLIP_SECONDS, win.endSeconds),
@@ -265,7 +292,7 @@ export function AudioTracksPanel({
             <div className="prod-audio-lane-head">
               <span className={cn("prod-audio-lane-title", `is-${kind}`)}>
                 {meta.icon}
-                <span>{meta.label}</span>
+                <span title={meta.label}>{meta.label}</span>
               </span>
               <div className="prod-audio-lane-controls">
                 <button
@@ -310,9 +337,11 @@ export function AudioTracksPanel({
                 if (event.target !== event.currentTarget) return;
                 const rect = event.currentTarget.getBoundingClientRect();
                 const offsetX = Math.max(0, event.clientX - rect.left + event.currentTarget.scrollLeft);
-                const nextSec = Math.max(0, Math.min(scaleDurationSeconds, offsetX / safePps));
+                const nextSec = Math.max(0, Math.min(seekMaxSeconds, offsetX / safePps));
                 onSeek(Number(nextSec.toFixed(3)));
               }}
+              onScroll={(event) => onTrackScroll?.(kind, event.currentTarget)}
+              ref={(el) => registerTrackWrapRef?.(kind, el)}
             >
               <div
                 className="prod-audio-lane-canvas"
@@ -321,7 +350,7 @@ export function AudioTracksPanel({
                   if (event.target !== event.currentTarget) return;
                   const rect = event.currentTarget.getBoundingClientRect();
                   const offsetX = Math.max(0, event.clientX - rect.left);
-                  const nextSec = Math.max(0, Math.min(scaleDurationSeconds, offsetX / safePps));
+                  const nextSec = Math.max(0, Math.min(seekMaxSeconds, offsetX / safePps));
                   onSeek(Number(nextSec.toFixed(3)));
                 }}
                 style={{ inlineSize: `${trackWidthPx}px` }}
@@ -370,10 +399,15 @@ export function AudioTracksPanel({
                         key={item.track.id}
                         onClick={(event) => {
                           event.stopPropagation();
+                          if (suppressClickTrackIdRef.current === item.track.id) {
+                            suppressClickTrackIdRef.current = null;
+                            return;
+                          }
                           onSelectTrack(item.track.id);
                           onSeek(displayStart);
                         }}
                         onKeyDown={(event) => {
+                          if (isImeComposing(event)) return;
                           if (event.key === "Enter" || event.key === " ") {
                             event.preventDefault();
                             onSelectTrack(item.track.id);

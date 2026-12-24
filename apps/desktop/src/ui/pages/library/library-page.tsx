@@ -15,6 +15,7 @@ import {
   normalizeProjectRootForCompare,
   PROJECT_FILES_CHANGED_EVENT,
 } from "../../components/workspace/external-files-changed-banner.js";
+import { ApiError } from "../../lib/api-client.js";
 import { getDesktopBridge, type ProjectFilesChangedEvent } from "../../lib/desktop.js";
 import { hasOpenModalDialog } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
@@ -104,6 +105,22 @@ function mapCategoryToSettingKind(category: string): SettingKind {
   return "foundation";
 }
 
+const MAX_REFERENCE_FILE_BYTES = 32 * 1024 * 1024;
+const SUPPORTED_IMAGE_MIME_SET = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp"]);
+const SUPPORTED_IMAGE_EXT_RE = /\.(png|jpe?g|webp)$/iu;
+
+function isSupportedImageFile(file: File): boolean {
+  const mime = (file.type || "").trim().toLowerCase();
+  if (mime.length > 0 && !SUPPORTED_IMAGE_MIME_SET.has(mime)) {
+    return false;
+  }
+  const hasExt = /\.[a-z0-9]+$/iu.test(file.name);
+  if (mime.length === 0 || hasExt) {
+    return SUPPORTED_IMAGE_EXT_RE.test(file.name);
+  }
+  return SUPPORTED_IMAGE_MIME_SET.has(mime);
+}
+
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -172,6 +189,7 @@ export function LibraryPage() {
   } | null>(null);
   const [pendingFreeformTaskIds, setPendingFreeformTaskIds] = useState<string[]>([]);
   const [assignTarget, setAssignTarget] = useState<ReferenceViewItem | null>(null);
+  const [assignCropId, setAssignCropId] = useState("");
   const [assignMode, setAssignMode] = useState<"setting" | "keyframe" | "shot">("setting");
   const [assignSettingKind, setAssignSettingKind] = useState<SettingKind>("foundation");
   const [assignStableId, setAssignStableId] = useState("");
@@ -211,8 +229,8 @@ export function LibraryPage() {
     const startedRoot = rootRef.current;
     if (!options?.silent) {
       setLoading(true);
+      setError(null);
     }
-    setError(null);
     try {
       const res = await referencesClient.list(tab);
       if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
@@ -253,6 +271,7 @@ export function LibraryPage() {
     setPendingFreeformTaskIds([]);
     setCleanDialogOpen(false);
     setAssignTarget(null);
+    setAssignCropId("");
     setCropTarget(null);
     setLightbox(null);
     setMetaEditTarget(null);
@@ -346,7 +365,7 @@ export function LibraryPage() {
         }
 
         if (stillRunning.length < pendingFreeformTaskIds.length) {
-          await loadLibrary(filter);
+          await loadLibrary(filterRef.current, { silent: true });
           if (!mountedRef.current || cancelled || rootRef.current !== startedRoot) return;
           refreshShellStatus();
           if (failedMessages.length > 0) {
@@ -368,7 +387,15 @@ export function LibraryPage() {
         if (mountedRef.current && !cancelled && rootRef.current === startedRoot && stillRunning.length > 0) {
           timer = setTimeout(() => void pollPendingTasks(), 1200);
         }
-      } catch {
+      } catch (err: unknown) {
+        if (err instanceof ApiError && err.code === "not-open") {
+          cancelled = true;
+          if (mountedRef.current && rootRef.current === startedRoot) {
+            setPendingFreeformTaskIds([]);
+            navigate("open");
+          }
+          return;
+        }
         if (!cancelled && rootRef.current === startedRoot) {
           timer = setTimeout(() => void pollPendingTasks(), 2000);
         }
@@ -408,10 +435,9 @@ export function LibraryPage() {
           }
         }
         setSettingOptions(opts);
-        if (opts.length > 0) {
-          const matched = opts.find((o) => o.stableId === assignStableIdRef.current) ?? opts[0]!;
-          setAssignStableId(matched.stableId);
-          setAssignSettingKind(matched.kind);
+        if (opts.length > 0 && assignStableIdRef.current.trim().length === 0) {
+          setAssignStableId(opts[0]!.stableId);
+          setAssignSettingKind(opts[0]!.kind);
         }
       })
       .catch(() => undefined);
@@ -462,14 +488,33 @@ export function LibraryPage() {
     let simWarn = "";
     let caughtError: string | null = null;
     try {
+      const bridge = getDesktopBridge();
       for (const file of Array.from(files)) {
-        const base64 = await readFileAsBase64(file);
-        if (!mountedRef.current || rootRef.current !== startedRoot) return;
-        const res = await referencesClient.importAsset({
-          bytesBase64: base64,
-          fileName: file.name,
-          origin: "external",
-        });
+        if (!isSupportedImageFile(file)) {
+          caughtError = `不支持的文件格式：${file.name}（仅支持 PNG、JPG、WebP）`;
+          continue;
+        }
+        if (file.size <= 0 || file.size > MAX_REFERENCE_FILE_BYTES) {
+          caughtError = `文件大小无效或超过 32MB 上限：${file.name}`;
+          continue;
+        }
+        const nativePath = typeof bridge.getPathForFile === "function" ? bridge.getPathForFile(file) : null;
+        const trimmedNativePath = typeof nativePath === "string" ? nativePath.trim() : "";
+        const res = trimmedNativePath.length > 0
+          ? await referencesClient.importAsset({
+              sourceFilePath: trimmedNativePath,
+              origin: "external",
+            })
+          : await (async () => {
+              const base64 = await readFileAsBase64(file);
+              if (!mountedRef.current || rootRef.current !== startedRoot) return null;
+              return referencesClient.importAsset({
+                bytesBase64: base64,
+                fileName: file.name,
+                origin: "external",
+              });
+            })();
+        if (res === null) return;
         if (!mountedRef.current || rootRef.current !== startedRoot) return;
         if (res.deduplicated) deduped += 1;
         else added += 1;
@@ -692,12 +737,15 @@ export function LibraryPage() {
     setBusyAction(true);
     setDialogError(null);
     try {
-      const latestCrop = assignTarget.crops.at(-1);
+      const selectedCropId =
+        assignCropId && assignTarget.crops.some((c) => c.id === assignCropId)
+          ? assignCropId
+          : undefined;
       if (assignMode === "setting") {
         const matchedOption = settingOptions.find((o) => o.stableId === assignStableId.trim());
         await referencesClient.assign({
           referenceId: assignTarget.id,
-          ...(latestCrop ? { cropId: latestCrop.id } : {}),
+          ...(selectedCropId ? { cropId: selectedCropId } : {}),
           targetType: "setting",
           kind: matchedOption ? matchedOption.kind : assignSettingKind,
           stableId: assignStableId.trim(),
@@ -707,7 +755,7 @@ export function LibraryPage() {
       } else if (assignMode === "keyframe") {
         await referencesClient.assign({
           referenceId: assignTarget.id,
-          ...(latestCrop ? { cropId: latestCrop.id } : {}),
+          ...(selectedCropId ? { cropId: selectedCropId } : {}),
           targetType: "keyframe",
           shotId: assignShotId.trim(),
         });
@@ -716,7 +764,7 @@ export function LibraryPage() {
       } else {
         await referencesClient.assign({
           referenceId: assignTarget.id,
-          ...(latestCrop ? { cropId: latestCrop.id } : {}),
+          ...(selectedCropId ? { cropId: selectedCropId } : {}),
           targetType: "shot",
           targetId: assignShotId.trim(),
         });
@@ -724,6 +772,7 @@ export function LibraryPage() {
         setNotice("已关联到镜头");
       }
       setAssignTarget(null);
+      setAssignCropId("");
       setDialogError(null);
       await loadLibrary(filterRef.current);
     } catch (err: unknown) {
@@ -1333,6 +1382,7 @@ export function LibraryPage() {
                                 onClick={() => {
                                   setDialogError(null);
                                   setAssignTarget(item);
+                                  setAssignCropId("");
                                   setAssignMode("setting");
                                 }}
                                 className="wb-btn-chip"
@@ -1649,18 +1699,38 @@ export function LibraryPage() {
             if (!busyAction) {
               setDialogError(null);
               setAssignTarget(null);
+              setAssignCropId("");
             }
           }}
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !busyAction) {
               setDialogError(null);
               setAssignTarget(null);
+              setAssignCropId("");
             }
           }}
         >
           <div className="wb-dialog w-full max-w-md p-4 text-[12px] text-[var(--wb-ink)]">
             <h2 className="mb-2 text-[14px] font-semibold">{assignTarget.creatorView.title || "参考素材"}</h2>
             <div className="mb-3 flex flex-col gap-2.5">
+              {assignTarget.crops.length > 0 ? (
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-[var(--wb-ink-2)]">图片版本</span>
+                  <select
+                    data-testid="assign-version-select"
+                    value={assignCropId}
+                    onChange={(e) => setAssignCropId(e.target.value)}
+                    className="wb-select"
+                  >
+                    <option value="">原图</option>
+                    {assignTarget.crops.map((crop, idx) => (
+                      <option key={crop.id} value={crop.id}>
+                        {`裁切 ${idx + 1}（${crop.rect.width}×${crop.rect.height}）`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] text-[var(--wb-ink-2)]">目标位置</span>
                 <select
@@ -1772,6 +1842,7 @@ export function LibraryPage() {
                 onClick={() => {
                   setDialogError(null);
                   setAssignTarget(null);
+                  setAssignCropId("");
                 }}
                 className="wb-btn-chip"
               >

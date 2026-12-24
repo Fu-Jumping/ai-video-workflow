@@ -32,6 +32,8 @@ import {
 import type { ProjectFilesChangedEvent } from "../lib/desktop.js";
 import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
 import {
+  clearGenerationHandoff,
+  clearSettingEntityHandoff,
   overviewGenerationClient,
   setGenerationHandoff,
   setSettingEntityHandoff,
@@ -207,13 +209,13 @@ function navigateToTarget(route: string, params?: Record<string, string>, extra?
       ...(params?.entryKey ? { entryKey: params.entryKey } : {}),
       category,
     });
-    navigate("generation");
+    if (!navigate("generation")) clearGenerationHandoff();
     return;
   }
   if (route === "settings") {
     const targetSettingId = params?.view ?? params?.entityId ?? extra?.settingId;
     if (targetSettingId) setSettingEntityHandoff(targetSettingId);
-    navigate("settings");
+    if (!navigate("settings") && targetSettingId) clearSettingEntityHandoff();
     return;
   }
   const routeParams: RouteParams = {};

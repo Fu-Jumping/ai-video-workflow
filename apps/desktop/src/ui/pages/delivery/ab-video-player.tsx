@@ -8,6 +8,7 @@ import {
   Pause,
   Play,
   Repeat,
+  RotateCcw,
   Scan,
   SkipBack,
   SkipForward,
@@ -136,8 +137,93 @@ export function AbVideoPlayer({
   const [globalMuted, setGlobalMuted] = useState(false);
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [failedMediaUrls, setFailedMediaUrls] = useState<Set<string>>(() => new Set());
+  const [mediaRetryCounts, setMediaRetryCounts] = useState<Record<string, number>>({});
   const lightboxTriggerRef = useRef<HTMLButtonElement | null>(null);
   const wasLightboxOpenRef = useRef(false);
+
+  const buildMediaUrl = useCallback(
+    (absPath: string): string => {
+      const retryCount = mediaRetryCounts[absPath] ?? 0;
+      return retryCount > 0 ? mediaFileUrl(absPath, projectRoot, { cacheKey: `retry-${retryCount}` }) : mediaFileUrl(absPath, projectRoot);
+    },
+    [mediaRetryCounts, projectRoot],
+  );
+
+  const segmentsMediaKey = useMemo(
+    () =>
+      segments
+        .map((seg) =>
+          [
+            seg.usageId,
+            seg.clipType,
+            seg.selection.absolutePath ?? "",
+            seg.stillImage.status,
+            seg.stillImage.absolutePath ?? "",
+          ].join(":"),
+        )
+        .join("|"),
+    [segments],
+  );
+
+  useEffect(() => {
+    setFailedMediaUrls((prev) => (prev.size === 0 ? prev : new Set()));
+    setMediaRetryCounts((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    audioMixerRef.current?.clearFailedUrls();
+  }, [projectRoot]);
+
+  useEffect(() => {
+    const referencedUrls = new Set<string>();
+    for (const seg of segments) {
+      if (seg.clipType === "video" && seg.selection.absolutePath !== null) {
+        const u = buildMediaUrl(seg.selection.absolutePath);
+        if (u) referencedUrls.add(u);
+      } else if (
+        (seg.clipType === "intentional_still" || seg.clipType === "placeholder_still") &&
+        seg.stillImage.status === "available" &&
+        seg.stillImage.absolutePath !== null
+      ) {
+        const u = buildMediaUrl(seg.stillImage.absolutePath);
+        if (u) referencedUrls.add(u);
+      }
+    }
+    setFailedMediaUrls((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const url of prev) {
+        if (referencedUrls.has(url)) {
+          next.add(url);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [buildMediaUrl, segments, segmentsMediaKey]);
+
+  const handleMediaError = useCallback((url: string | undefined, isActive: boolean) => {
+    if (!url) return;
+    setFailedMediaUrls((prev) => {
+      if (prev.has(url)) return prev;
+      const next = new Set(prev);
+      next.add(url);
+      return next;
+    });
+    if (isActive) {
+      setIsPlaying(false);
+    }
+  }, []);
+
+  const clearMediaError = useCallback((url: string | undefined) => {
+    if (!url) return;
+    setFailedMediaUrls((prev) => {
+      if (!prev.has(url)) return prev;
+      const next = new Set(prev);
+      next.delete(url);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     if (wasLightboxOpenRef.current && !lightboxOpen) {
@@ -149,7 +235,7 @@ export function AbVideoPlayer({
   const togglePlay = useCallback(() => {
     if (totalDurationRef.current <= 0) return;
     if (!isPlayingRef.current && currentTimeRef.current >= totalDurationRef.current - 1e-4) {
-      fromRvfcRef.current = false;
+      lastRvfcTimeRef.current = null;
       setTime(0);
     }
     setIsPlaying((prev) => !prev);
@@ -158,7 +244,7 @@ export function AbVideoPlayer({
   const videoARef = useRef<RvfVideoElement | null>(null);
   const videoBRef = useRef<RvfVideoElement | null>(null);
   const audioMixerRef = useRef<MultiTrackAudioMixer | null>(null);
-  const fromRvfcRef = useRef(false);
+  const lastRvfcTimeRef = useRef<number | null>(null);
   const lastSeekKeyRef = useRef<string>("");
   const playingElementsRef = useRef(new WeakSet<RvfVideoElement>());
 
@@ -174,6 +260,44 @@ export function AbVideoPlayer({
 
   // 依据片段序号奇偶性在同一次渲染内确定 A/B 槽位，切段时不发生双槽两次换源。
   const activeSlot: "a" | "b" = activeWindow !== null && activeWindow.index % 2 === 1 ? "b" : "a";
+
+  const slotVideoSrc = useCallback((win: TimelineWindow | null): string | undefined => {
+    if (win === null) return undefined;
+    if (win.segment.clipType !== "video" || win.segment.selection.absolutePath === null) return undefined;
+    return buildMediaUrl(win.segment.selection.absolutePath);
+  }, [buildMediaUrl]);
+
+  const aWindow = activeSlot === "a" ? activeWindow : nextWindow;
+  const bWindow = activeSlot === "b" ? activeWindow : nextWindow;
+  const aSrc = slotVideoSrc(aWindow);
+  const bSrc = slotVideoSrc(bWindow);
+  const activeSeg = activeWindow?.segment ?? null;
+  const stillAbsPath =
+    activeSeg !== null &&
+    (activeSeg.clipType === "intentional_still" || activeSeg.clipType === "placeholder_still") &&
+    activeSeg.stillImage.status === "available" &&
+    activeSeg.stillImage.absolutePath !== null
+      ? activeSeg.stillImage.absolutePath
+      : null;
+  const stillSrc = stillAbsPath !== null ? buildMediaUrl(stillAbsPath) : undefined;
+  const activeVideoSrc = activeSlot === "a" ? aSrc : bSrc;
+  const activeMediaPath =
+    activeSeg?.clipType === "video" ? activeSeg.selection.absolutePath : stillAbsPath;
+  const activeMediaUrl = activeSeg?.clipType === "video" ? activeVideoSrc : stillSrc;
+  const activeMediaFailed = activeMediaUrl !== undefined && failedMediaUrls.has(activeMediaUrl);
+
+  const retryActiveMedia = useCallback(() => {
+    if (activeMediaUrl) {
+      clearMediaError(activeMediaUrl);
+    }
+    if (activeMediaPath) {
+      setMediaRetryCounts((prev) => ({
+        ...prev,
+        [activeMediaPath]: (prev[activeMediaPath] ?? 0) + 1,
+      }));
+    }
+    audioMixerRef.current?.clearFailedUrls();
+  }, [activeMediaPath, activeMediaUrl, clearMediaError]);
 
   // 强制预卷槽 Standby 静音、暂停并预定位至下一段起点；同步激活槽音量与静音状态。
   useEffect(() => {
@@ -218,11 +342,16 @@ export function AbVideoPlayer({
     const isVideoSegment =
       activeWindow.segment.clipType === "video" &&
       activeWindow.segment.selection.absolutePath !== null &&
-      !activeWindow.segment.recalculationBlocked;
-    if (!isVideoSegment) return;
+      !activeWindow.segment.recalculationBlocked &&
+      !activeMediaFailed;
+    if (!isVideoSegment) {
+      lastRvfcTimeRef.current = null;
+      return;
+    }
 
-    if (fromRvfcRef.current) {
-      fromRvfcRef.current = false;
+    const rvfcTime = lastRvfcTimeRef.current;
+    lastRvfcTimeRef.current = null;
+    if (rvfcTime !== null && Math.abs(currentTime - rvfcTime) <= 1e-4) {
       return;
     }
 
@@ -242,7 +371,7 @@ export function AbVideoPlayer({
         // ignore unseekable state
       }
     }
-  }, [activeSlot, activeWindow, currentTime, lightboxOpen]);
+  }, [activeMediaFailed, activeSlot, activeWindow, currentTime, lightboxOpen]);
 
   // 播放/暂停真实驱动激活 <video>.play() / .pause()，并优先使用 requestVideoFrameCallback 读 mediaTime。
   useEffect(() => {
@@ -260,7 +389,7 @@ export function AbVideoPlayer({
       }
     };
 
-    if (!isPlaying || activeWindow === null || totalDurationSeconds <= 0) {
+    if (!isPlaying || activeWindow === null || totalDurationSeconds <= 0 || activeMediaFailed) {
       safePause(activeEl);
       safePause(standbyEl);
       return;
@@ -269,7 +398,8 @@ export function AbVideoPlayer({
     const isVideoSegment =
       activeWindow.segment.clipType === "video" &&
       activeWindow.segment.selection.absolutePath !== null &&
-      !activeWindow.segment.recalculationBlocked;
+      !activeWindow.segment.recalculationBlocked &&
+      !activeMediaFailed;
 
     if (isVideoSegment && activeEl) {
       playingElementsRef.current.add(activeEl);
@@ -301,7 +431,7 @@ export function AbVideoPlayer({
       if (!activeEl) return;
       if (activeWindow.endSeconds >= totalDurationSeconds - 1e-4) {
         if (loopEnabled) {
-          fromRvfcRef.current = false;
+          lastRvfcTimeRef.current = null;
           setTime(0);
           if (activeWindow.index === 0) {
             const loopTargetTime = Math.max(0, activeWindow.segment.trimStartSeconds);
@@ -326,7 +456,7 @@ export function AbVideoPlayer({
         setTime(totalDurationSeconds);
         return;
       }
-      fromRvfcRef.current = false;
+      lastRvfcTimeRef.current = null;
       setTime(activeWindow.endSeconds);
     };
 
@@ -334,7 +464,7 @@ export function AbVideoPlayer({
       const next = currentTimeRef.current + stepSeconds;
       if (next >= totalDurationRef.current) {
         if (loopEnabled) {
-          fromRvfcRef.current = false;
+          lastRvfcTimeRef.current = null;
           setTime(0);
           if (isVideoSegment && activeEl && activeWindow.index === 0) {
             try {
@@ -373,8 +503,9 @@ export function AbVideoPlayer({
           });
           return;
         }
-        fromRvfcRef.current = true;
-        setTime(Math.min(totalDurationSeconds, activeWindow.startSeconds + localOffset));
+        const nextTimelineTime = Math.min(totalDurationSeconds, activeWindow.startSeconds + localOffset);
+        lastRvfcTimeRef.current = nextTimelineTime;
+        setTime(nextTimelineTime);
         if (typeof activeEl.requestVideoFrameCallback === "function") {
           frameHandle = activeEl.requestVideoFrameCallback(onFrame);
         }
@@ -410,18 +541,26 @@ export function AbVideoPlayer({
       }
       if (intervalHandle !== null) window.clearInterval(intervalHandle);
     };
-  }, [activeSlot, activeWindow, fps, isPlaying, lightboxOpen, loopEnabled, setTime, totalDurationSeconds]);
+  }, [activeMediaFailed, activeSlot, activeWindow, fps, isPlaying, lightboxOpen, loopEnabled, setTime, totalDurationSeconds]);
 
   // 空格键快捷播控（焦点不在输入控件内且无其他模态弹窗打开时生效）。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if (isImeComposing(event)) return;
       if (event.code !== "Space" && event.key !== " ") return;
       const openModalCount = document.querySelectorAll('[role="dialog"][aria-modal="true"], dialog[open]').length;
       if (openModalCount > (lightboxOpen ? 1 : 0)) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select" || tag === "button" || target?.isContentEditable) {
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        tag === "button" ||
+        target?.isContentEditable ||
+        target?.closest?.('[role="button"], [role="slider"], a[href], summary')
+      ) {
         return;
       }
       if (totalDurationSeconds <= 0) return;
@@ -491,18 +630,6 @@ export function AbVideoPlayer({
     [activeSlot, activeWindow, nextWindow],
   );
 
-  const slotVideoSrc = (win: TimelineWindow | null): string | undefined => {
-    if (win === null) return undefined;
-    if (win.segment.clipType !== "video" || win.segment.selection.absolutePath === null) return undefined;
-    return mediaFileUrl(win.segment.selection.absolutePath, projectRoot);
-  };
-
-  const aWindow = activeSlot === "a" ? activeWindow : nextWindow;
-  const bWindow = activeSlot === "b" ? activeWindow : nextWindow;
-  const aSrc = slotVideoSrc(aWindow);
-  const bSrc = slotVideoSrc(bWindow);
-
-  const activeSeg = activeWindow?.segment ?? null;
   const activeFit: SequenceFitMode = activeSeg?.fitModeOverride ?? globalFit;
   const fitClass = activeFit === "cover" ? "object-cover" : "object-contain";
   const stageAspectStyle = useMemo(() => {
@@ -545,13 +672,13 @@ export function AbVideoPlayer({
 
   const stepFrame = (deltaFrames: number) => {
     setIsPlaying(false);
-    fromRvfcRef.current = false;
+    lastRvfcTimeRef.current = null;
     setTime(currentTime + deltaFrames / Math.max(1, fps));
   };
 
   const jumpSegment = (delta: -1 | 1) => {
     if (activeWindow === null) return;
-    fromRvfcRef.current = false;
+    lastRvfcTimeRef.current = null;
     const targetIdx = Math.max(0, Math.min(windows.length - 1, activeWindow.index + delta));
     const target = windows[targetIdx];
     if (target) setTime(target.startSeconds);
@@ -647,12 +774,16 @@ export function AbVideoPlayer({
         <video
           aria-label="主备视频槽 A"
           className={`absolute inset-0 h-full w-full transition-none ${fitClass} ${
-            activeSlot === "a" && activeSeg?.clipType === "video" && aSrc ? "opacity-100" : "pointer-events-none opacity-0"
+            activeSlot === "a" && activeSeg?.clipType === "video" && aSrc && !activeMediaFailed ? "opacity-100" : "pointer-events-none opacity-0"
           }`}
           data-role={activeSlot === "a" ? "active" : "standby"}
           data-testid="ab-video-a"
           muted={activeSlot !== "a" || globalMuted || !activeSeg?.audioEnabled}
-          onLoadedMetadata={(e) => handleSlotLoadedMetadata("a", e.currentTarget)}
+          onError={() => handleMediaError(aSrc, activeSlot === "a")}
+          onLoadedMetadata={(e) => {
+            clearMediaError(aSrc);
+            handleSlotLoadedMetadata("a", e.currentTarget);
+          }}
           playsInline
           preload="auto"
           ref={videoARef}
@@ -663,12 +794,16 @@ export function AbVideoPlayer({
         <video
           aria-label="主备视频槽 B"
           className={`absolute inset-0 h-full w-full transition-none ${fitClass} ${
-            activeSlot === "b" && activeSeg?.clipType === "video" && bSrc ? "opacity-100" : "pointer-events-none opacity-0"
+            activeSlot === "b" && activeSeg?.clipType === "video" && bSrc && !activeMediaFailed ? "opacity-100" : "pointer-events-none opacity-0"
           }`}
           data-role={activeSlot === "b" ? "active" : "standby"}
           data-testid="ab-video-b"
           muted={activeSlot !== "b" || globalMuted || !activeSeg?.audioEnabled}
-          onLoadedMetadata={(e) => handleSlotLoadedMetadata("b", e.currentTarget)}
+          onError={() => handleMediaError(bSrc, activeSlot === "b")}
+          onLoadedMetadata={(e) => {
+            clearMediaError(bSrc);
+            handleSlotLoadedMetadata("b", e.currentTarget);
+          }}
           playsInline
           preload="auto"
           ref={videoBRef}
@@ -676,17 +811,33 @@ export function AbVideoPlayer({
         />
 
         {/* 静图分支（placeholder_still / intentional_still） */}
-        {activeSeg !== null &&
-          (activeSeg.clipType === "intentional_still" || activeSeg.clipType === "placeholder_still") &&
-          activeSeg.stillImage.status === "available" &&
-          activeSeg.stillImage.absolutePath !== null && (
-            <img
-              alt={activeSeg.shotKey?.trim() || "当前镜头"}
-              className={`relative z-10 h-full w-full ${fitClass}`}
-              data-testid="player-still-image"
-              src={mediaFileUrl(activeSeg.stillImage.absolutePath, projectRoot)}
-            />
-          )}
+        {activeSeg !== null && stillSrc !== undefined && !activeMediaFailed && (
+          <img
+            alt={activeSeg.shotKey?.trim() || "当前镜头"}
+            className={`relative z-10 h-full w-full ${fitClass}`}
+            data-testid="player-still-image"
+            onError={() => handleMediaError(stillSrc, true)}
+            onLoad={() => clearMediaError(stillSrc)}
+            src={stillSrc}
+          />
+        )}
+
+        {/* 运行时媒体加载/解码失败占位卡 */}
+        {activeSeg !== null && activeMediaFailed && (
+          <div className="relative z-10 flex flex-col items-center justify-center p-4 text-center text-white/85" data-testid="player-media-error" role="alert">
+            <p className="text-body-sm font-medium">{t("播放失败")}</p>
+            <p className="text-label-xs text-white/60 mt-1">{activeSeg.shotKey?.trim() || "当前镜头"}</p>
+            <button
+              className="mt-2 inline-flex items-center gap-1 rounded border border-white/30 bg-white/10 px-2.5 py-1 text-label-xs text-white hover:bg-white/20"
+              data-testid="player-media-retry"
+              onClick={retryActiveMedia}
+              type="button"
+            >
+              <RotateCcw aria-hidden size={12} />
+              {t("重试")}
+            </button>
+          </div>
+        )}
 
         {/* 缺素材 / 静图缺图占位卡 */}
         {activeSeg !== null &&
@@ -738,6 +889,7 @@ export function AbVideoPlayer({
           min={0}
           onChange={(e) => {
             setIsPlaying(false);
+            lastRvfcTimeRef.current = null;
             setTime(Number(e.target.value));
           }}
           step={1 / Math.max(1, fps)}

@@ -324,6 +324,22 @@ function SequenceUnavailable() {
   );
 }
 
+function isValidSubtitleAnchor(seg: SequenceSegmentView): boolean {
+  if (seg.recalculationBlocked) return false;
+  if (seg.clipType === "video") {
+    if (seg.selection.status === "missing" || seg.selection.durationSeconds === null) return false;
+    return seg.selection.effectiveSeconds !== null && seg.selection.effectiveSeconds > 0;
+  }
+  const validDuration =
+    seg.selection.effectiveSeconds ??
+    (seg.trimEndSeconds !== null
+      ? Math.max(0, seg.trimEndSeconds - seg.trimStartSeconds)
+      : seg.clipType === "missing_placeholder"
+        ? 2
+        : 3);
+  return validDuration > 0;
+}
+
 function SubtitleClipInspector({
   sub,
   fps,
@@ -348,24 +364,39 @@ function SubtitleClipInspector({
   const [endDraft, setEndDraft] = useState(() => String(sub.offsetEnd));
   const editingStartRef = useRef(false);
   const editingEndRef = useRef(false);
+  const dirtyStartRef = useRef(false);
+  const dirtyEndRef = useRef(false);
 
   useEffect(() => {
     editingStartRef.current = false;
     editingEndRef.current = false;
+    dirtyStartRef.current = false;
+    dirtyEndRef.current = false;
     setStartDraft(String(sub.offsetStart));
     setEndDraft(String(sub.offsetEnd));
   }, [sub.id]);
 
   useEffect(() => {
-    if (!editingStartRef.current) setStartDraft(String(sub.offsetStart));
+    if (!editingStartRef.current) {
+      dirtyStartRef.current = false;
+      setStartDraft(String(sub.offsetStart));
+    }
   }, [sub.offsetStart]);
 
   useEffect(() => {
-    if (!editingEndRef.current) setEndDraft(String(sub.offsetEnd));
+    if (!editingEndRef.current) {
+      dirtyEndRef.current = false;
+      setEndDraft(String(sub.offsetEnd));
+    }
   }, [sub.offsetEnd]);
 
   const commitStart = (raw: string, forceClampEnd: boolean) => {
     if (disabled) return;
+    if (forceClampEnd && !dirtyStartRef.current) {
+      setStartDraft(String(sub.offsetStart));
+      return;
+    }
+    if (forceClampEnd) dirtyStartRef.current = false;
     const parsed = Number(raw);
     if (raw.trim() === "" || !Number.isFinite(parsed)) {
       if (forceClampEnd) setStartDraft(String(sub.offsetStart));
@@ -373,19 +404,29 @@ function SubtitleClipInspector({
     }
     const clampedStart = Math.max(0, Math.min(Math.max(0, maxClipSeconds - MIN_CLIP_SECONDS), quantizeFrame(parsed, fps)));
     if (sub.offsetEnd - clampedStart + 1e-6 >= MIN_CLIP_SECONDS) {
-      onPatch({ offsetStart: clampedStart });
+      if (Math.abs(clampedStart - sub.offsetStart) > 1e-4) {
+        onPatch({ offsetStart: clampedStart });
+      }
       if (forceClampEnd) setStartDraft(String(clampedStart));
     } else if (forceClampEnd) {
       const shiftedEnd = Math.min(maxClipSeconds, quantizeFrame(clampedStart + MIN_CLIP_SECONDS, fps));
       const finalStart = Math.max(0, Math.min(clampedStart, shiftedEnd - MIN_CLIP_SECONDS));
-      onPatch({ offsetStart: finalStart, offsetEnd: Math.max(finalStart + MIN_CLIP_SECONDS, shiftedEnd) });
+      const finalEnd = Math.max(finalStart + MIN_CLIP_SECONDS, shiftedEnd);
+      if (Math.abs(finalStart - sub.offsetStart) > 1e-4 || Math.abs(finalEnd - sub.offsetEnd) > 1e-4) {
+        onPatch({ offsetStart: finalStart, offsetEnd: finalEnd });
+      }
       setStartDraft(String(finalStart));
-      setEndDraft(String(Math.max(finalStart + MIN_CLIP_SECONDS, shiftedEnd)));
+      setEndDraft(String(finalEnd));
     }
   };
 
   const commitEnd = (raw: string, forceClamp: boolean) => {
     if (disabled) return;
+    if (forceClamp && !dirtyEndRef.current) {
+      setEndDraft(String(sub.offsetEnd));
+      return;
+    }
+    if (forceClamp) dirtyEndRef.current = false;
     const parsed = Number(raw);
     if (raw.trim() === "" || !Number.isFinite(parsed)) {
       if (forceClamp) setEndDraft(String(sub.offsetEnd));
@@ -395,10 +436,14 @@ function SubtitleClipInspector({
     if (parsed + 1e-6 >= minAllowed) {
       const clampedEnd = Math.min(maxClipSeconds, quantizeFrame(parsed, fps));
       const finalEnd = Math.max(minAllowed, clampedEnd);
-      onPatch({ offsetEnd: finalEnd });
+      if (Math.abs(finalEnd - sub.offsetEnd) > 1e-4) {
+        onPatch({ offsetEnd: finalEnd });
+      }
       if (forceClamp) setEndDraft(String(finalEnd));
     } else if (forceClamp) {
-      onPatch({ offsetEnd: minAllowed });
+      if (Math.abs(minAllowed - sub.offsetEnd) > 1e-4) {
+        onPatch({ offsetEnd: minAllowed });
+      }
       setEndDraft(String(minAllowed));
     }
   };
@@ -494,6 +539,7 @@ function SubtitleClipInspector({
             }}
             onChange={(e) => {
               editingStartRef.current = true;
+              dirtyStartRef.current = true;
               setStartDraft(e.target.value);
               commitStart(e.target.value, false);
             }}
@@ -534,6 +580,7 @@ function SubtitleClipInspector({
             }}
             onChange={(e) => {
               editingEndRef.current = true;
+              dirtyEndRef.current = true;
               setEndDraft(e.target.value);
               commitEnd(e.target.value, false);
             }}
@@ -683,22 +730,95 @@ export function SequencePage({
   const treeRef = useRef<HTMLElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
   const rulerWrapRef = useRef<HTMLDivElement | null>(null);
+  const subTrackWrapRef = useRef<HTMLDivElement | null>(null);
+  const videoTrackWrapRef = useRef<HTMLDivElement | null>(null);
+  const audioTrackWrapRefs = useRef<Partial<Record<AudioTrackKind, HTMLDivElement | null>>>({});
+  const syncingScrollRef = useRef(false);
   const inspectorRef = useRef<HTMLElement | null>(null);
   const exportSectionRef = useRef<HTMLDivElement | null>(null);
   const [narrowShot, setNarrowShot] = useState("");
+  const pendingAsyncAudioRef = useRef<Array<{ asset: ProjectAudioAssetItem; kind: AudioTrackKind; replaceTrackId?: string }>>([]);
+  const [pendingAudioTick, setPendingAudioTick] = useState(0);
+  const isReadOnlyRef = useRef(isReadOnly);
+  isReadOnlyRef.current = isReadOnly;
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
+  const hasViewRef = useRef(view !== null);
+  hasViewRef.current = view !== null;
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const playheadSecondsRef = useRef(playheadSeconds);
+  playheadSecondsRef.current = playheadSeconds;
+  const totalDurationSecondsRef = useRef(0);
+
+  const registerAudioTrackWrapRef = useCallback((kind: AudioTrackKind, el: HTMLDivElement | null) => {
+    audioTrackWrapRefs.current[kind] = el;
+  }, []);
+
+  const syncTimelineScroll = useCallback((source: HTMLElement) => {
+    if (syncingScrollRef.current) return;
+    const nextLeft = source.scrollLeft;
+    syncingScrollRef.current = true;
+    try {
+      const targets: Array<HTMLDivElement | null | undefined> = [
+        rulerWrapRef.current,
+        subTrackWrapRef.current,
+        videoTrackWrapRef.current,
+        audioTrackWrapRefs.current.dubbing,
+        audioTrackWrapRefs.current.bgm,
+        audioTrackWrapRefs.current.sfx,
+      ];
+      for (const el of targets) {
+        if (!el || el === source) continue;
+        if (Math.abs(el.scrollLeft - nextLeft) > 0.5) {
+          el.scrollLeft = nextLeft;
+        }
+      }
+    } finally {
+      syncingScrollRef.current = false;
+    }
+  }, []);
 
   const fps = view?.fps ?? 24;
+  const fpsRef = useRef(fps);
+  fpsRef.current = fps;
   const aspectRatio = view?.aspectRatio ?? "16:9";
 
   useEffect(() => {
-    if (params.view !== "delivery" || loading || loadError !== null) return;
-    const section = exportSectionRef.current;
-    if (section === null) return;
-    section.scrollIntoView?.({ block: "center" });
-    section.classList.add("focus-flash");
-    const timer = window.setTimeout(() => section.classList.remove("focus-flash"), 2400);
-    return () => window.clearTimeout(timer);
-  }, [params.view, loading, loadError]);
+    if (loading || loadError !== null) return;
+    if (params.view === "delivery") {
+      if (roughCutEnabled) {
+        if (narrow) {
+          setBinDrawerOpen(false);
+          setInspectorDrawerOpen(true);
+        } else {
+          setInspectorCollapsed(false);
+        }
+      }
+      let flashTimer: number | null = null;
+      const rafId = window.requestAnimationFrame(() => {
+        const section = exportSectionRef.current;
+        if (section === null) return;
+        section.scrollIntoView?.({ block: "center" });
+        section.classList.add("focus-flash");
+        flashTimer = window.setTimeout(() => section.classList.remove("focus-flash"), 2400);
+      });
+      return () => {
+        window.cancelAnimationFrame(rafId);
+        if (flashTimer !== null) window.clearTimeout(flashTimer);
+      };
+    }
+    if (params.view === "preview" && roughCutEnabled) {
+      const rafId = window.requestAnimationFrame(() => {
+        const player = pageRef.current?.querySelector<HTMLElement>('[data-testid="ab-video-player"]');
+        if (!player) return;
+        player.scrollIntoView?.({ block: "center" });
+        const focusTarget = player.querySelector<HTMLElement>('[data-testid="player-play-toggle"]') ?? player;
+        focusTarget.focus?.();
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+  }, [params.view, loading, loadError, roughCutEnabled, narrow]);
 
   const syncHistoryFlags = useCallback(() => {
     setHistoryMeta({
@@ -860,8 +980,10 @@ export function SequencePage({
     setAudioLaneState(createDefaultAudioLaneState());
     audioImportBusyRef.current = false;
     pendingAudioImportRef.current = null;
+    pendingAsyncAudioRef.current = [];
     setAudioImportBusy(false);
     setAudioImportError(null);
+    setNarrowShot("");
     setPlayheadSeconds(0);
     setEdlCategoryFilter("all");
     setEdlChecklist(null);
@@ -1318,7 +1440,12 @@ export function SequencePage({
 
   const liveResolvedSubtitles = useMemo(() => {
     const { windows } = buildTimelineWindows(liveSegmentsForPlayer);
-    const byId = new Map(windows.map((w) => [w.segment.usageId, w]));
+    const windowById = new Map<string, (typeof windows)[number]>();
+    for (const w of windows) {
+      if (!w.segment.recalculationBlocked && w.durationSeconds > 0) {
+        windowById.set(w.segment.usageId, w);
+      }
+    }
     const active = [];
     const obsolete = [];
     for (const sub of snapshot.subtitles) {
@@ -1326,9 +1453,16 @@ export function SequencePage({
         obsolete.push({ ...sub, absStart: null, absEnd: null, resolvedAbsStart: null, resolvedAbsEnd: null });
         continue;
       }
-      const win = byId.get(sub.anchorUsageId);
+      const win = windowById.get(sub.anchorUsageId);
       if (!win) {
-        obsolete.push({ ...sub, absStart: null, absEnd: null, resolvedAbsStart: null, resolvedAbsEnd: null });
+        obsolete.push({
+          ...sub,
+          absStart: null,
+          absEnd: null,
+          resolvedAbsStart: null,
+          resolvedAbsEnd: null,
+          obsoleteReason: "deleted-clip" as const,
+        });
         continue;
       }
       const s = Math.max(0, sub.offsetStart);
@@ -1422,6 +1556,123 @@ export function SequencePage({
     };
   }, [audioAssetsLoaded, loading, selectedAudioId, view]);
 
+  const applyAudioAssetEditLive = useCallback(
+    (items: Array<{ asset: ProjectAudioAssetItem; kind: AudioTrackKind; replaceTrackId?: string }>) => {
+      if (items.length === 0) return;
+      if (isReadOnlyRef.current || loadingRef.current || !hasViewRef.current || savingRef.current) return;
+      const activeFps = fpsRef.current;
+      const activePlayhead = playheadSecondsRef.current;
+      const activeTotalDur = totalDurationSecondsRef.current;
+      let lastSelectId: string | null = null;
+      const createdByIndex: string[] = items.map((entry, idx) =>
+        entry.replaceTrackId !== undefined
+          ? entry.replaceTrackId
+          : `audio_${entry.kind}_${Date.now().toString(36)}_${idx.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      );
+      const existingIds = new Set(snapshotRef.current.audioTracks.map((t) => t.id));
+
+      for (let i = 0; i < items.length; i += 1) {
+        const entry = items[i]!;
+        if (entry.replaceTrackId === undefined || existingIds.has(entry.replaceTrackId)) {
+          lastSelectId = createdByIndex[i]!;
+        }
+      }
+
+      setAudioAssets((prev) => {
+        let next = prev;
+        for (const entry of items) {
+          next = [entry.asset, ...next.filter((it) => it.relativePath !== entry.asset.relativePath)];
+        }
+        return next;
+      });
+      failedSnapshotJsonRef.current = null;
+      setSaveError(null);
+      setSnapshot((prev) => {
+        let nextAudioTracks = [...prev.audioTracks];
+        let mutated = false;
+        for (let i = 0; i < items.length; i += 1) {
+          const { asset, kind, replaceTrackId } = items[i]!;
+          if (replaceTrackId !== undefined) {
+            const exists = nextAudioTracks.some((item) => item.id === replaceTrackId);
+            if (!exists) continue;
+            mutated = true;
+            nextAudioTracks = nextAudioTracks.map((item) => {
+              if (item.id !== replaceTrackId) return item;
+              const baseStart = item.startSeconds;
+              const hasValidDur = asset.durationSeconds !== null && asset.durationSeconds > 0;
+              const nextDur = hasValidDur
+                ? asset.durationSeconds!
+                : Math.max(MIN_CLIP_SECONDS, (item.endSeconds ?? baseStart + 3) - baseStart);
+              const nextEnd = item.loop
+                ? (item.endSeconds ?? quantizeFrame(baseStart + nextDur, activeFps))
+                : quantizeFrame(baseStart + nextDur, activeFps);
+              const updated: AudioTrackExtensionItemStored = {
+                ...item,
+                relativePath: asset.relativePath,
+                endSeconds: Math.max(quantizeFrame(baseStart + MIN_CLIP_SECONDS, activeFps), nextEnd),
+                trimStartSeconds: 0,
+                label: item.label?.trim() ? item.label : asset.fileName.replace(/\.[^.]+$/u, ""),
+              };
+              if (hasValidDur) {
+                updated.sourceDurationSeconds = asset.durationSeconds!;
+              } else {
+                delete updated.sourceDurationSeconds;
+              }
+              return updated;
+            });
+            continue;
+          }
+
+          mutated = true;
+          const newId = createdByIndex[i]!;
+          const startSeconds = kind === "bgm" ? 0 : quantizeFrame(Math.max(0, activePlayhead), activeFps);
+          const sourceDur = asset.durationSeconds !== null && asset.durationSeconds > 0 ? asset.durationSeconds : null;
+          const defaultDuration =
+            kind === "bgm" && activeTotalDur > 0
+              ? Math.max(MIN_CLIP_SECONDS, activeTotalDur)
+              : Math.max(MIN_CLIP_SECONDS, sourceDur ?? 3);
+          const endSeconds = quantizeFrame(startSeconds + defaultDuration, activeFps);
+          const shouldLoop = kind === "bgm" && sourceDur !== null && sourceDur + 0.05 < defaultDuration;
+          nextAudioTracks.push({
+            id: newId,
+            kind,
+            relativePath: asset.relativePath,
+            startSeconds,
+            endSeconds,
+            trimStartSeconds: 0,
+            ...(sourceDur !== null ? { sourceDurationSeconds: sourceDur } : {}),
+            volume: kind === "bgm" ? 0.35 : 1,
+            muted: false,
+            fadeInSeconds: kind === "bgm" ? 0.5 : 0,
+            fadeOutSeconds: kind === "bgm" ? 0.8 : 0,
+            loop: shouldLoop,
+            label: asset.fileName.replace(/\.[^.]+$/u, ""),
+          });
+        }
+        if (!mutated) return prev;
+        const nextSnap: EditorSnapshot = { ...prev, audioTracks: nextAudioTracks };
+        undoStackRef.current = [...undoStackRef.current.slice(-(MAX_UNDO_HISTORY - 1)), prev];
+        redoStackRef.current = [];
+        syncHistoryFlags();
+        setDraftInvalid(isSnapshotInvalid(nextSnap, activeFps));
+        setSavedNotice(null);
+        return nextSnap;
+      });
+      if (lastSelectId !== null) {
+        setSelectedAudioId(lastSelectId);
+        setSelectedSubtitleId(null);
+      }
+    },
+    [syncHistoryFlags],
+  );
+
+  useEffect(() => {
+    if (isReadOnly || loading || view === null || saveState !== "idle") return;
+    if (pendingAsyncAudioRef.current.length === 0) return;
+    const queued = pendingAsyncAudioRef.current.splice(0);
+    applyAudioAssetEditLive(queued);
+  }, [applyAudioAssetEditLive, isReadOnly, loading, pendingAudioTick, saveState, view]);
+
   if (summary === null) return <SequenceUnavailable />;
 
   const nextUsageId = (prefix = "usage") => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1514,9 +1765,11 @@ export function SequencePage({
 
   /** 中点拆分片段并同步重算锚定字幕，绝不产生 < 0.2s 碎片或留空出点白增静图时长。 */
   const splitUsage = (usageId: string): void => {
+    const targetUsage = snapshot.usages.find((u) => u.usageId === usageId);
+    if (!targetUsage || toPutUsage(targetUsage, fps) === null) return;
     const segView = liveSegmentsForPlayer.find((s) => s.usageId === usageId);
     const totalDur = segView?.selection.effectiveSeconds ?? (segView?.clipType === "missing_placeholder" ? 2 : 3);
-    if (totalDur < MIN_CLIP_SECONDS * 2) return;
+    if (!Number.isFinite(totalDur) || totalDur < MIN_CLIP_SECONDS * 2) return;
 
     applyEdit((prev) => {
       const idx = prev.usages.findIndex((u) => u.usageId === usageId);
@@ -1524,6 +1777,8 @@ export function SequencePage({
       const orig = prev.usages[idx]!;
       const startSec = orig.trimStart.trim() ? Number(orig.trimStart) : 0;
       const endSec = orig.trimEnd.trim() ? Number(orig.trimEnd) : quantizeFrame(startSec + totalDur, fps);
+      if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec <= startSec) return prev;
+      if (toPutUsage(orig, fps) === null) return prev;
       const splitOffset = quantizeFrame((endSec - startSec) / 2, fps);
       if (splitOffset < MIN_CLIP_SECONDS || endSec - startSec - splitOffset < MIN_CLIP_SECONDS) return prev;
 
@@ -1621,9 +1876,40 @@ export function SequencePage({
 
   const addSubtitle = (): void => {
     if (!canEdit) return;
-    const anchorUsage = liveSegmentsForPlayer.find((s) => s.usageId === selectedUsageId) ?? liveSegmentsForPlayer[0];
+    const selectedCandidate = liveSegmentsForPlayer.find((s) => s.usageId === selectedUsageId);
+    const anchorUsage =
+      selectedCandidate !== undefined && isValidSubtitleAnchor(selectedCandidate)
+        ? selectedCandidate
+        : liveSegmentsForPlayer.find(isValidSubtitleAnchor);
     if (!anchorUsage) return;
-    const maxDur = anchorUsage.selection.effectiveSeconds ?? 2;
+    const anchorWindow = timelineWindows.find((w) => w.segment.usageId === anchorUsage.usageId) ?? null;
+    const maxDur = anchorWindow?.durationSeconds ?? anchorUsage.selection.effectiveSeconds ?? 2;
+    const defaultDur = Math.max(MIN_CLIP_SECONDS, Math.min(2, maxDur));
+    const existingOnAnchor = snapshot.subtitles.filter(
+      (s) => s.anchorUsageId === anchorUsage.usageId && s.obsoleteReason === undefined,
+    );
+    let nextOffsetStart = 0;
+    const playheadInAnchor =
+      anchorWindow !== null &&
+      playheadSeconds >= anchorWindow.startSeconds - 1e-4 &&
+      playheadSeconds <= anchorWindow.endSeconds - MIN_CLIP_SECONDS + 1e-4;
+    if (playheadInAnchor) {
+      const candidateStart = quantizeFrame(Math.max(0, playheadSeconds - anchorWindow.startSeconds), fps);
+      const overlapsExisting = existingOnAnchor.some(
+        (s) => candidateStart >= s.offsetStart - 1e-4 && candidateStart < s.offsetEnd - 1e-4,
+      );
+      if (!overlapsExisting) {
+        nextOffsetStart = candidateStart;
+      } else {
+        const lastEnd = existingOnAnchor.reduce((max, s) => Math.max(max, s.offsetEnd), 0);
+        nextOffsetStart = lastEnd + MIN_CLIP_SECONDS <= maxDur + 1e-6 ? quantizeFrame(lastEnd, fps) : 0;
+      }
+    } else if (existingOnAnchor.length > 0) {
+      const lastEnd = existingOnAnchor.reduce((max, s) => Math.max(max, s.offsetEnd), 0);
+      nextOffsetStart = lastEnd + MIN_CLIP_SECONDS <= maxDur + 1e-6 ? quantizeFrame(lastEnd, fps) : 0;
+    }
+    const nextOffsetEnd = quantizeFrame(Math.min(maxDur, nextOffsetStart + defaultDur), fps);
+    const resolvedEnd = Math.max(nextOffsetStart + Math.min(MIN_CLIP_SECONDS, maxDur), nextOffsetEnd);
     const usedCurrentIds = new Set(snapshot.subtitles.map((s) => s.id));
     const newSubId = uniqueSubtitleId(`sub-${Date.now().toString(36)}`, usedCurrentIds);
     applyEdit((prev) => {
@@ -1639,8 +1925,8 @@ export function SequencePage({
             secondaryText: "",
             speaker: "",
             anchorUsageId: anchorUsage.usageId,
-            offsetStart: 0,
-            offsetEnd: Math.max(MIN_CLIP_SECONDS, Math.min(2, maxDur)),
+            offsetStart: nextOffsetStart,
+            offsetEnd: resolvedEnd,
             absStart: null,
             absEnd: null,
           },
@@ -1810,6 +2096,9 @@ export function SequencePage({
   }));
   const readyCount = liveSegmentsForPlayer.filter((s) => s.selection.status === "accepted" || s.selection.status === "unreviewed").length;
   const { windows: timelineWindows, totalDurationSeconds } = buildTimelineWindows(liveSegmentsForPlayer);
+  totalDurationSecondsRef.current = totalDurationSeconds;
+  const firstValidSubtitleAnchor = liveSegmentsForPlayer.find(isValidSubtitleAnchor) ?? null;
+  const hasValidSubtitleAnchor = firstValidSubtitleAnchor !== null;
   const timelinePixelsPerSecond = Math.round(44 * timelineZoom);
 
   const viewAudioById = new Map<string, SequenceAudioTrackView>();
@@ -1919,15 +2208,44 @@ export function SequencePage({
     }
     return maxEnd;
   })();
-  const videoTrackContentWidthPx = timelineWindows.reduce(
-    (sum, w) => sum + Math.max(76, Math.round(w.durationSeconds * safeTimelinePps)),
-    0,
-  );
   const timelineTrackWidthPx = Math.max(
     480,
     Math.round(timelineScaleDurationSeconds * safeTimelinePps),
-    videoTrackContentWidthPx,
   );
+  const packedActiveSubtitles = (() => {
+    const items = liveResolvedSubtitles.active.map((sub) => {
+      const absStart = sub.resolvedAbsStart ?? 0;
+      const absEnd = sub.resolvedAbsEnd ?? absStart + MIN_CLIP_SECONDS;
+      const leftPx = Math.round(absStart * safeTimelinePps);
+      const widthPx = Math.max(
+        52,
+        Math.round(Math.max(MIN_CLIP_SECONDS, absEnd - absStart) * safeTimelinePps),
+      );
+      return { sub, absStart, absEnd, leftPx, widthPx, row: 0 };
+    });
+    items.sort((a, b) => a.leftPx - b.leftPx || a.absEnd - b.absEnd);
+    const rowRightEdges: number[] = [];
+    for (const item of items) {
+      let placedRow = -1;
+      for (let r = 0; r < rowRightEdges.length; r += 1) {
+        if (rowRightEdges[r]! <= item.leftPx) {
+          placedRow = r;
+          break;
+        }
+      }
+      if (placedRow < 0) {
+        placedRow = rowRightEdges.length;
+        rowRightEdges.push(item.leftPx + item.widthPx + 2);
+      } else {
+        rowRightEdges[placedRow] = item.leftPx + item.widthPx + 2;
+      }
+      item.row = placedRow;
+    }
+    return {
+      items,
+      rowCount: Math.max(1, rowRightEdges.length),
+    };
+  })();
   const timelinePlayheadLeftPx = Math.max(
     0,
     Math.min(timelineTrackWidthPx, Math.round(playheadSeconds * safeTimelinePps)),
@@ -1953,82 +2271,30 @@ export function SequencePage({
   const nextAudioTrackId = (kind: AudioTrackKind) =>
     `audio_${kind}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 
-  const upsertAudioAssetState = (asset: ProjectAudioAssetItem): void => {
-    setAudioAssets((prev) => {
-      const filtered = prev.filter((item) => item.relativePath !== asset.relativePath);
-      return [asset, ...filtered];
-    });
-  };
-
   const addAudioFromAsset = (
     asset: ProjectAudioAssetItem,
     kind: AudioTrackKind,
     replaceTrackId?: string,
   ): void => {
-    upsertAudioAssetState(asset);
-    if (replaceTrackId !== undefined) {
-      applyEdit((prev) => ({
-        ...prev,
-        audioTracks: prev.audioTracks.map((item) => {
-          if (item.id !== replaceTrackId) return item;
-          const baseStart = item.startSeconds;
-          const nextDur = asset.durationSeconds !== null && asset.durationSeconds > 0
-            ? asset.durationSeconds
-            : Math.max(MIN_CLIP_SECONDS, (item.endSeconds ?? baseStart + 3) - baseStart);
-          const nextEnd = item.loop
-            ? (item.endSeconds ?? quantizeFrame(baseStart + nextDur, fps))
-            : quantizeFrame(baseStart + nextDur, fps);
-          return {
-            ...item,
-            relativePath: asset.relativePath,
-            ...(asset.durationSeconds !== null && asset.durationSeconds > 0
-              ? { sourceDurationSeconds: asset.durationSeconds }
-              : {}),
-            endSeconds: Math.max(quantizeFrame(baseStart + MIN_CLIP_SECONDS, fps), nextEnd),
-            trimStartSeconds: 0,
-            label: item.label?.trim() ? item.label : asset.fileName.replace(/\.[^.]+$/u, ""),
-          };
-        }),
-      }));
-      setSelectedAudioId(replaceTrackId);
-      setSelectedSubtitleId(null);
+    if (isReadOnlyRef.current) {
+      setAudioImportError(t("导入音频失败"));
       return;
     }
-
-    const newId = nextAudioTrackId(kind);
-    const startSeconds = kind === "bgm" ? 0 : quantizeFrame(Math.max(0, playheadSeconds), fps);
-    const sourceDur = asset.durationSeconds !== null && asset.durationSeconds > 0 ? asset.durationSeconds : null;
-    const defaultDuration =
-      kind === "bgm" && totalDurationSeconds > 0
-        ? Math.max(MIN_CLIP_SECONDS, totalDurationSeconds)
-        : Math.max(MIN_CLIP_SECONDS, sourceDur ?? 3);
-    const endSeconds = quantizeFrame(startSeconds + defaultDuration, fps);
-    const shouldLoop = kind === "bgm" && sourceDur !== null && sourceDur + 0.05 < defaultDuration;
-    const newTrack: AudioTrackExtensionItemStored = {
-      id: newId,
-      kind,
-      relativePath: asset.relativePath,
-      startSeconds,
-      endSeconds,
-      trimStartSeconds: 0,
-      ...(sourceDur !== null ? { sourceDurationSeconds: sourceDur } : {}),
-      volume: kind === "bgm" ? 0.35 : 1,
-      muted: false,
-      fadeInSeconds: kind === "bgm" ? 0.5 : 0,
-      fadeOutSeconds: kind === "bgm" ? 0.8 : 0,
-      loop: shouldLoop,
-      label: asset.fileName.replace(/\.[^.]+$/u, ""),
-    };
-    applyEdit((prev) => ({
-      ...prev,
-      audioTracks: [...prev.audioTracks, newTrack],
-    }));
-    setSelectedAudioId(newId);
-    setSelectedSubtitleId(null);
+    if (savingRef.current || loadingRef.current || !hasViewRef.current) {
+      setAudioAssets((prev) => [asset, ...prev.filter((item) => item.relativePath !== asset.relativePath)]);
+      pendingAsyncAudioRef.current.push({
+        asset,
+        kind,
+        ...(replaceTrackId !== undefined ? { replaceTrackId } : {}),
+      });
+      setPendingAudioTick((n) => n + 1);
+      return;
+    }
+    applyAudioAssetEditLive([{ asset, kind, ...(replaceTrackId !== undefined ? { replaceTrackId } : {}) }]);
   };
 
   const handleImportAudio = async (target: { kind: AudioTrackKind; replaceTrackId?: string }): Promise<void> => {
-    if (!canEdit || audioImportBusyRef.current) return;
+    if (isReadOnlyRef.current || loadingRef.current || !hasViewRef.current || audioImportBusyRef.current) return;
     setAudioImportError(null);
     const desktopBridge = typeof window !== "undefined" ? window.desktop : undefined;
     if (desktopBridge !== undefined && typeof desktopBridge.selectFiles === "function") {
@@ -2071,7 +2337,7 @@ export function SequencePage({
     event.target.value = "";
     const target = pendingAudioImportRef.current ?? { kind: "dubbing" as AudioTrackKind };
     pendingAudioImportRef.current = null;
-    if (!file || !canEdit || audioImportBusyRef.current) return;
+    if (!file || isReadOnlyRef.current || loadingRef.current || !hasViewRef.current || audioImportBusyRef.current) return;
     const root = projectRootRef.current;
     audioImportBusyRef.current = true;
     setAudioImportBusy(true);
@@ -3321,7 +3587,7 @@ export function SequencePage({
                       aria-label={t("拆分")}
                       className="prod-icon-btn prod-icon-btn--md"
                       data-testid="segment-split"
-                      disabled={!canEdit}
+                      disabled={!canEdit || toPutUsage(selectedUsage, fps) === null}
                       onClick={() => splitUsage(selectedUsage.usageId)}
                       title={t("拆分")}
                       type="button"
@@ -3426,7 +3692,7 @@ export function SequencePage({
                 disabled={!canEdit || availableShots.length === 0}
                 id="sequence-add-narrow-select"
                 onChange={(e) => setNarrowShot(e.target.value)}
-                value={narrowShot || availableShots[0]?.shotId || ""}
+                value={availableShots.some((s) => s.shotId === narrowShot) ? narrowShot : (availableShots[0]?.shotId ?? "")}
               >
                 {availableShots.length === 0 ? <option value="">无</option> : availableShots.map((s) => <option key={s.shotId} value={s.shotId}>{s.displayName ?? s.shotId}</option>)}
               </select>
@@ -3435,7 +3701,9 @@ export function SequencePage({
                 data-testid="sequence-add-narrow-button"
                 disabled={!canEdit || availableShots.length === 0}
                 onClick={() => {
-                  const target = narrowShot || availableShots[0]?.shotId;
+                  const target = availableShots.some((s) => s.shotId === narrowShot)
+                    ? narrowShot
+                    : availableShots[0]?.shotId;
                   if (target) addShot(target);
                 }}
                 type="button"
@@ -3463,7 +3731,7 @@ export function SequencePage({
             <button
               className="prod-ghost-btn prod-ghost-btn--sm"
               data-testid="add-subtitle-btn"
-              disabled={!canEdit || liveSegmentsForPlayer.length === 0}
+              disabled={!canEdit || !hasValidSubtitleAnchor}
               onClick={addSubtitle}
               type="button"
             >
@@ -3531,7 +3799,11 @@ export function SequencePage({
             <span className="prod-tl-lane-label font-mono tabular-nums text-[var(--wb-accent)]">
               {formatTimecode(playheadSeconds, fps)}
             </span>
-            <div className="prod-tl-ruler-wrap" ref={rulerWrapRef}>
+            <div
+              className="prod-tl-ruler-wrap"
+              onScroll={(e) => syncTimelineScroll(e.currentTarget)}
+              ref={rulerWrapRef}
+            >
               <div
                 aria-label={t("时间标尺定位")}
                 aria-valuemax={Math.round(totalDurationSeconds)}
@@ -3599,11 +3871,8 @@ export function SequencePage({
             </div>
             <div
               className="prod-sub-lane-track-wrap"
-              onScroll={(e) => {
-                if (rulerWrapRef.current) {
-                  rulerWrapRef.current.scrollLeft = e.currentTarget.scrollLeft;
-                }
-              }}
+              onScroll={(e) => syncTimelineScroll(e.currentTarget)}
+              ref={subTrackWrapRef}
             >
               <div
                 className="prod-tl-sub-canvas"
@@ -3618,7 +3887,12 @@ export function SequencePage({
                   const nextSec = Math.max(0, Math.min(totalDurationSeconds, offsetX / safeTimelinePps));
                   setPlayheadSeconds(Number(nextSec.toFixed(3)));
                 }}
-                style={{ inlineSize: `${timelineTrackWidthPx}px` }}
+                style={{
+                  inlineSize: `${timelineTrackWidthPx}px`,
+                  ...(packedActiveSubtitles.rowCount > 1
+                    ? { blockSize: `${packedActiveSubtitles.rowCount * 28 + 4}px` }
+                    : {}),
+                }}
               >
                 <div
                   aria-hidden
@@ -3626,20 +3900,13 @@ export function SequencePage({
                   data-testid="subtitle-playhead"
                   style={{ insetInlineStart: `${timelinePlayheadLeftPx}px` }}
                 />
-                {liveResolvedSubtitles.active.length === 0 ? (
+                {packedActiveSubtitles.items.length === 0 ? (
                   <span className="prod-sub-lane-empty" data-testid="subtitle-lane-empty">
                     {t("暂无字幕")}
                   </span>
                 ) : (
                   <ul className="prod-tl-sub-list" data-testid="active-subtitles-list">
-                    {liveResolvedSubtitles.active.map((sub) => {
-                      const absStart = sub.resolvedAbsStart ?? 0;
-                      const absEnd = sub.resolvedAbsEnd ?? absStart + MIN_CLIP_SECONDS;
-                      const leftPx = Math.round(absStart * safeTimelinePps);
-                      const widthPx = Math.max(
-                        52,
-                        Math.round(Math.max(MIN_CLIP_SECONDS, absEnd - absStart) * safeTimelinePps),
-                      );
+                    {packedActiveSubtitles.items.map(({ sub, absStart, absEnd, leftPx, widthPx, row }) => {
                       const isSelected = selectedAudioItem === null && selectedSubtitleId === sub.id;
                       const primaryLabel = sub.primaryText.trim() || t("（空字幕）");
                       const secondaryLabel = sub.secondaryText.trim();
@@ -3649,6 +3916,7 @@ export function SequencePage({
                           className={cn("prod-tl-sub-clip", isSelected && "is-selected")}
                           data-clip-end={absEnd.toFixed(3)}
                           data-clip-start={absStart.toFixed(3)}
+                          data-sub-row={row}
                           data-subtitle-id={sub.id}
                           data-testid={`subtitle-row-${sub.id}`}
                           key={sub.id}
@@ -3673,6 +3941,9 @@ export function SequencePage({
                           style={{
                             insetInlineStart: `${leftPx}px`,
                             inlineSize: `${widthPx}px`,
+                            ...(packedActiveSubtitles.rowCount > 1
+                              ? { insetBlockStart: `${2 + row * 28}px`, blockSize: "26px" }
+                              : {}),
                           }}
                           tabIndex={0}
                           title={
@@ -3701,17 +3972,17 @@ export function SequencePage({
                 <div className="flex flex-wrap items-center gap-2 text-[11px]" key={sub.id}>
                   <span className="truncate">{sub.primaryText || "（空字幕）"}</span>
                   <div className="ml-auto flex gap-1">
-                    {liveSegmentsForPlayer[0] && (
+                    {firstValidSubtitleAnchor !== null && (
                       <button
                         className="prod-ghost-btn prod-ghost-btn--sm"
                         data-testid={`reanchor-sub-${sub.id}`}
                         disabled={!canEdit}
                         onClick={() =>
                           patchSubtitle(sub.id, {
-                            anchorUsageId: liveSegmentsForPlayer[0]!.usageId,
+                            anchorUsageId: firstValidSubtitleAnchor.usageId,
                             obsoleteReason: undefined,
                             offsetStart: 0,
-                            offsetEnd: Math.max(MIN_CLIP_SECONDS, Math.min(2, liveSegmentsForPlayer[0]!.selection.effectiveSeconds ?? 2)),
+                            offsetEnd: Math.max(MIN_CLIP_SECONDS, Math.min(2, firstValidSubtitleAnchor.selection.effectiveSeconds ?? 2)),
                           })
                         }
                         type="button"
@@ -3760,11 +4031,8 @@ export function SequencePage({
             </div>
             <div
               className="prod-video-lane-track-wrap"
-              onScroll={(e) => {
-                if (rulerWrapRef.current) {
-                  rulerWrapRef.current.scrollLeft = e.currentTarget.scrollLeft;
-                }
-              }}
+              onScroll={(e) => syncTimelineScroll(e.currentTarget)}
+              ref={videoTrackWrapRef}
             >
               <div
                 className="prod-video-lane-canvas"
@@ -3795,8 +4063,9 @@ export function SequencePage({
                       const win = timelineWindows[index];
                       const isSelected = selectedAudioItem === null && selectedSubtitleItem === null && selectedUsage?.usageId === usage.usageId;
                       const isMissingClip = live.selection.status === "missing" && usage.clipType === "video";
-                      const rawClipPx = Math.round((win?.durationSeconds ?? 2) * safeTimelinePps);
-                      const clipWidthPx = rawClipPx > 76 ? rawClipPx - 1 : Math.max(76, rawClipPx);
+                      const clipStartPx = win ? Math.round(win.startSeconds * safeTimelinePps) : 0;
+                      const clipEndPx = win ? Math.round(win.endSeconds * safeTimelinePps) : clipStartPx + Math.round(2 * safeTimelinePps);
+                      const clipWidthPx = Math.max(2, clipEndPx - clipStartPx);
                       const isNewClip =
                         viewByUsageId.get(usage.usageId) === undefined &&
                         viewByShotId.get(usage.shotId) === undefined;
@@ -3852,7 +4121,7 @@ export function SequencePage({
                               if (win) setPlayheadSeconds(win.startSeconds);
                             }
                           }}
-                          style={{ inlineSize: `${clipWidthPx}px` }}
+                          style={{ insetInlineStart: `${clipStartPx}px`, inlineSize: `${clipWidthPx}px` }}
                           tabIndex={0}
                           title={`${index + 1}. ${displayNameOf(usage.shotId, usage.draftRelativePath)} · ${clipMetaText}`}
                         >
@@ -3937,11 +4206,14 @@ export function SequencePage({
             }}
             onToggleLaneMute={handleToggleAudioLaneMute}
             onToggleLaneSolo={handleToggleAudioLaneSolo}
+            onTrackScroll={(_kind, el) => syncTimelineScroll(el)}
             pixelsPerSecond={timelinePixelsPerSecond}
             playheadSeconds={playheadSeconds}
+            registerTrackWrapRef={registerAudioTrackWrapRef}
             selectedTrackId={selectedAudioId}
             totalDurationSeconds={totalDurationSeconds}
             tracks={liveAudioTracks}
+            trackWidthPx={timelineTrackWidthPx}
           />
         </div>
       </section>

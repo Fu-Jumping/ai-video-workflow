@@ -177,6 +177,17 @@ export interface FieldChange {
   label: string;
   before: string;
   after: string;
+  sanitizedOnly?: "format" | "ref-comment";
+}
+
+export function isSanitizedEqualDiff(
+  before: string | null | undefined,
+  after: string | null | undefined,
+): boolean {
+  const normBefore = normalizeDiffComparisonText(before);
+  const normAfter = normalizeDiffComparisonText(after);
+  if (normBefore === normAfter) return true;
+  return sanitizeForCreatorMultiline(normBefore) === sanitizeForCreatorMultiline(normAfter);
 }
 
 /** 单条改动 → 一个业务字段块（字段名 + 旧值 + 新值）。 */
@@ -319,6 +330,7 @@ export function buildFieldChanges(
       const oldField = splitFieldText(pair.oldLine);
       const newField = splitFieldText(pair.newLine);
       if (oldField !== null && oldField.value !== "") before = oldField.value;
+      else if (oldField === null && pair.oldLine !== "") before = pair.oldLine;
       if (newField !== null && newField.value !== "") after = newField.value;
       else if (newField === null && pair.newLine !== "") after = pair.newLine;
     }
@@ -416,6 +428,16 @@ function InlineTokens({ before, after }: { before: string; after: string }) {
 /** 单条改动的字段值排布：短字段「旧 → 新」双卡，长句句内红绿词。 */
 function FieldValue({ change }: { change: FieldChange }) {
   const { before, after } = change;
+  if (change.sanitizedOnly) {
+    return (
+      <div className="kv-row" data-field={change.label}>
+        <span className="kv-key">{change.label}</span>
+        <span className="kv-val ws-subtle" data-testid={`field-sanitized-only-${change.changeId}`}>
+          {change.sanitizedOnly === "format" ? "仅格式调整，正文无变化" : "内部引用/注释变更"}
+        </span>
+      </div>
+    );
+  }
   const isProse = before.length + after.length > 120 || before.includes("\n") || after.includes("\n");
   if (before === "") {
     return (
@@ -479,6 +501,8 @@ export interface FieldDiffViewProps {
   readOnly?: boolean;
   fullMode?: boolean;
   showTechFingerprint?: boolean;
+  /** 局部保留模式下仍需渲染的可编辑字段键（即使脱敏后前后文本一致，也保留勾选框并标注内部变更）。 */
+  showZeroDiffEditableKeys?: ReadonlySet<string>;
 }
 
 export function FieldDiffView({
@@ -494,6 +518,7 @@ export function FieldDiffView({
   readOnly = false,
   fullMode = false,
   showTechFingerprint = false,
+  showZeroDiffEditableKeys,
 }: FieldDiffViewProps) {
   const fieldDiffByKey = useMemo(() => {
     const map = new Map<string, ExternalReviewFieldDiff>();
@@ -529,13 +554,20 @@ export function FieldDiffView({
     for (const field of visibleRaw) {
       const normBefore = normalizeDiffComparisonText(field.before ?? "");
       const normAfter = normalizeDiffComparisonText(field.after ?? "");
-      if (normBefore === normAfter) {
-        droppedZeroDiff = true;
-        continue;
-      }
-      const cleanBefore = sanitizeForCreatorMultiline(normBefore);
-      const cleanAfter = sanitizeForCreatorMultiline(normAfter);
-      if (cleanBefore === cleanAfter) {
+      const isRawEqual = normBefore === normAfter;
+      const cleanBefore = isRawEqual ? normBefore : sanitizeForCreatorMultiline(normBefore);
+      const cleanAfter = isRawEqual ? normAfter : sanitizeForCreatorMultiline(normAfter);
+      if (isRawEqual || cleanBefore === cleanAfter) {
+        if (showZeroDiffEditableKeys?.has(field.changeId)) {
+          normalizedNonEqual.push({
+            changeId: field.changeId,
+            label: field.label,
+            before: cleanBefore,
+            after: cleanAfter,
+            sanitizedOnly: isRawEqual ? "format" : "ref-comment",
+          });
+          continue;
+        }
         droppedZeroDiff = true;
         continue;
       }
@@ -550,7 +582,7 @@ export function FieldDiffView({
       fields: normalizedNonEqual,
       hadZeroDiffOnly: droppedZeroDiff && normalizedNonEqual.length === 0,
     };
-  }, [fieldDiffs, changes, entries, anchors, showTechFingerprint]);
+  }, [fieldDiffs, changes, entries, anchors, showTechFingerprint, showZeroDiffEditableKeys]);
   const contextLines = useMemo(() => {
     if (!fullMode || entries === undefined) return [];
     return flattenDiffEntries(entries)

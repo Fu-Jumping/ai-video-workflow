@@ -42,6 +42,7 @@ import {
   type CollabStatusView,
   type Ide,
 } from "../lib/collab-client.js";
+import { getOpenSummary } from "../lib/session-store.js";
 import { refreshShellStatus } from "../lib/shell-status.js";
 import "./collab-center-pane.css";
 
@@ -262,12 +263,14 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingCha
     onSyncingChangeRef.current?.(true);
     setSyncNotice(null);
     setSyncError(null);
+    const startedProjectRoot = getOpenSummary()?.projectRoot ?? null;
     try {
       const next = await collabClient.syncIdes({
         ides: selectedIdes,
         ...(primaryIdeDraft !== status.ideSync.primaryIde ? { primaryIde: primaryIdeDraft } : {}),
       });
       statusSeqRef.current += 1;
+      if ((getOpenSummary()?.projectRoot ?? null) !== startedProjectRoot) return;
       onPrimaryIdeUpdated?.(next.ideSync.primaryIde);
       window.dispatchEvent(new CustomEvent("avw:project-config-updated", { detail: { ide: next.ideSync.primaryIde } }));
       refreshShellStatus();

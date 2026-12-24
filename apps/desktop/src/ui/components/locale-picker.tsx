@@ -13,6 +13,9 @@ import {
   useLocaleMode,
   type LocaleMode,
 } from "../lib/i18n.js";
+import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
+
+let localeSaveSeq = 0;
 
 export interface LocalePickerProps {
   placement: "titlebar" | "sidebar";
@@ -26,19 +29,38 @@ export function LocalePicker({ placement, testId }: LocalePickerProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const pointerDownInsideRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
+    const wrap = wrapRef.current;
+    if (!wrap) return;
     const onPointerDown = (event: MouseEvent): void => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+      if (event.target instanceof Node && wrap.contains(event.target)) {
+        pointerDownInsideRef.current = true;
+      } else {
+        pointerDownInsideRef.current = false;
         setOpen(false);
       }
     };
+    const onPointerUp = (): void => {
+      pointerDownInsideRef.current = false;
+    };
+    const onFocusOut = (event: FocusEvent): void => {
+      const next = event.relatedTarget;
+      if (next instanceof Node && wrap.contains(next)) return;
+      if (next === null && pointerDownInsideRef.current) return;
+      setOpen(false);
+    };
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (isImeComposing(event) || hasOpenModalDialog()) return;
+      if (!(event.target instanceof Node) || !wrap.contains(event.target)) return;
       if (event.key === "Escape") {
         event.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
+      } else if (event.key === "Tab") {
+        setOpen(false);
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         const items = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]');
         if (!items || items.length === 0) return;
@@ -50,22 +72,30 @@ export function LocalePicker({ placement, testId }: LocalePickerProps) {
       }
     };
     document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("mouseup", onPointerUp);
+    wrap.addEventListener("focusout", onFocusOut);
+    wrap.addEventListener("keydown", onKeyDown);
     return () => {
+      pointerDownInsideRef.current = false;
       document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("mouseup", onPointerUp);
+      wrap.removeEventListener("focusout", onFocusOut);
+      wrap.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);
 
   const handleSelect = (next: LocaleMode): void => {
     setOpen(false);
+    triggerRef.current?.focus();
     setLocaleMode(next);
-    window.dispatchEvent(new CustomEvent("avw-theme-save-error", { detail: { message: null } }));
+    const seq = ++localeSaveSeq;
+    window.dispatchEvent(new CustomEvent("avw-locale-save-error", { detail: { message: null } }));
     if (typeof window !== "undefined" && window.desktop !== undefined) {
       void desktopClient.saveAppSettings({ localeMode: next }).catch((error: unknown) => {
+        if (seq !== localeSaveSeq) return;
         const detail = error instanceof Error ? error.message : String(error);
         window.dispatchEvent(
-          new CustomEvent("avw-theme-save-error", {
+          new CustomEvent("avw-locale-save-error", {
             detail: { message: `语言设置未保存（下次启动可能恢复）：${detail}` },
           }),
         );

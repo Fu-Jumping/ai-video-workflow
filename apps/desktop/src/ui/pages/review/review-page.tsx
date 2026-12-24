@@ -60,6 +60,7 @@ import "./review-external.css";
 
 const AUTO_NEXT_STORAGE_KEY = "avw.review.autoNext";
 const FOCUS_REFRESH_THROTTLE_MS = 1500;
+const MAX_RESOLVED_PAGE_LIMIT = 200;
 
 const CATEGORY_OPTIONS: Array<{ key: ReviewCategoryFilter; label: string }> = [
   { key: "all", label: "全部" },
@@ -199,8 +200,18 @@ export function ReviewPage() {
   const [annotationActionError, setAnnotationActionError] = useState<string | null>(null);
   const [copiedAnnotationId, setCopiedAnnotationId] = useState<string | null>(null);
   const annotationsSeqRef = useRef(0);
+  const annotationMutationSeqRef = useRef(0);
+  const annotationsIdsRef = useRef<Set<string>>(new Set());
   const showResolvedAnnotationsRef = useRef(false);
   showResolvedAnnotationsRef.current = showResolvedAnnotations;
+  const pendingProposalsRef = useRef<ProposalSummaryItem[]>([]);
+  pendingProposalsRef.current = pendingProposals;
+  const handledProposalsRef = useRef<ProposalSummaryItem[]>([]);
+  handledProposalsRef.current = handledProposals;
+  const externalPendingBatchesRef = useRef<ExternalReviewBatchView[]>([]);
+  externalPendingBatchesRef.current = externalPendingBatches;
+  const externalResolvedBatchesRef = useRef<ExternalReviewBatchView[]>([]);
+  externalResolvedBatchesRef.current = externalResolvedBatches;
 
   const isQueueDrawerMode = useNarrowViewport(920);
   const isPeekDrawerMode = useNarrowViewport(1120);
@@ -220,6 +231,10 @@ export function ReviewPage() {
   const peekCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
+  const resolvedSeqRef = useRef(0);
+  const loadMoreSeqRef = useRef(0);
+  const archiveSeqRef = useRef(0);
+  const baselineInitSeqRef = useRef(0);
   const loadingRef = useRef(true);
   const batchBusyRef = useRef<string | null>(null);
   const lastFocusRefreshAtRef = useRef(0);
@@ -326,6 +341,7 @@ export function ReviewPage() {
     try {
       const data = await reviewPeekClient.listAnnotations({ includeResolved });
       if (!mountedRef.current || seq !== annotationsSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      annotationsIdsRef.current = new Set(data.annotations.map((cur) => cur.id));
       setAnnotationsAvailable(true);
       setAnnotations(data.annotations);
       setAnnotationsOpenCount(data.openCount);
@@ -352,6 +368,8 @@ export function ReviewPage() {
       if (isGlobalReadonly || annotationBusyId !== null) return;
       const startedRoot = getOpenSummary()?.projectRoot;
       if (!startedRoot) return;
+      const seq = ++annotationsSeqRef.current;
+      const mutationSeq = ++annotationMutationSeqRef.current;
       const nextStatus = item.status === "open" ? "resolved" : "open";
       setAnnotationBusyId(item.id);
       setAnnotationActionError(null);
@@ -360,7 +378,7 @@ export function ReviewPage() {
           annotationId: item.id,
           status: nextStatus,
         });
-        if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+        if (!mountedRef.current || seq !== annotationsSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
         setAnnotationsOpenCount(res.openCount);
         setAnnotationsResolvedCount(res.resolvedCount);
         setAnnotationsHasLegacyNotes(res.hasLegacyNotes);
@@ -369,16 +387,17 @@ export function ReviewPage() {
           const updated = prev.some((cur) => cur.id === res.record.id)
             ? prev.map((cur) => (cur.id === res.record.id ? res.record : cur))
             : [res.record, ...prev];
-          if (!showResolvedAnnotationsRef.current) {
-            return updated.filter((cur) => cur.status === "open");
-          }
-          return updated;
+          const nextList = !showResolvedAnnotationsRef.current
+            ? updated.filter((cur) => cur.status === "open")
+            : updated;
+          annotationsIdsRef.current = new Set(nextList.map((cur) => cur.id));
+          return nextList;
         });
       } catch (err: unknown) {
-        if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+        if (!mountedRef.current || seq !== annotationsSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
         setAnnotationActionError(err instanceof Error ? err.message : String(err));
       } finally {
-        if (mountedRef.current) {
+        if (mountedRef.current && mutationSeq === annotationMutationSeqRef.current && getOpenSummary()?.projectRoot === startedRoot) {
           setAnnotationBusyId(null);
         }
       }
@@ -388,6 +407,7 @@ export function ReviewPage() {
 
   const loadAll = useCallback(async (preserveSelection = true, silent = false): Promise<void> => {
     const seq = ++loadSeqRef.current;
+    resolvedSeqRef.current += 1;
     const startedRoot = getOpenSummary()?.projectRoot;
     if (!silent) {
       loadingRef.current = true;
@@ -400,36 +420,56 @@ export function ReviewPage() {
         desktopClient.reviewQueue(),
         desktopClient.listProposals("handled"),
         requestedResolvedLimit > 20
-          ? reviewPeekClient.getExternalQueue({ resolvedLimit: Math.min(200, requestedResolvedLimit) })
+          ? reviewPeekClient.getExternalQueue({ resolvedLimit: Math.min(MAX_RESOLVED_PAGE_LIMIT, requestedResolvedLimit) })
           : reviewPeekClient.getExternalQueue(),
       ]);
       if (!mountedRef.current || seq !== loadSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
 
       let firstError: unknown = null;
-      const pending = queueSettled.status === "fulfilled" ? (queueSettled.value?.proposals ?? []) : [];
-      if (queueSettled.status === "rejected") firstError ??= queueSettled.reason;
-
-      const handled = handledSettled.status === "fulfilled" ? (handledSettled.value?.proposals ?? []) : [];
-      if (handledSettled.status === "rejected") firstError ??= handledSettled.reason;
-
-      const extValue = externalSettled.status === "fulfilled" ? externalSettled.value : null;
-      const extPending = extValue?.pendingBatches ?? [];
-      const extResolved = extValue?.resolvedBatches ?? [];
-      if (externalSettled.status === "rejected") firstError ??= externalSettled.reason;
-
-      setPendingProposals(pending);
-      setHandledProposals(handled);
-      setExternalPendingBatches(extPending);
-      setExternalResolvedBatches(extResolved);
-      if (requestedResolvedLimit > 20) {
-        loadedResolvedCountRef.current = Math.max(20, Math.min(200, extResolved.length));
+      const pending = queueSettled.status === "fulfilled"
+        ? (queueSettled.value?.proposals ?? [])
+        : pendingProposalsRef.current;
+      if (queueSettled.status === "fulfilled") {
+        pendingProposalsRef.current = pending;
+        setPendingProposals(pending);
+      } else {
+        firstError ??= queueSettled.reason;
       }
-      setExternalBaselineStatus(extValue?.baselineStatus ?? null);
-      setExternalResolvedTotalCount(
-        typeof extValue?.resolvedTotalCount === "number" ? extValue.resolvedTotalCount : null,
-      );
-      setExternalResolvedHasMore(Boolean(extValue?.resolvedHasMore));
-      setExternalArchivedCount(typeof extValue?.archivedCount === "number" ? extValue.archivedCount : 0);
+
+      const handled = handledSettled.status === "fulfilled"
+        ? (handledSettled.value?.proposals ?? [])
+        : handledProposalsRef.current;
+      if (handledSettled.status === "fulfilled") {
+        handledProposalsRef.current = handled;
+        setHandledProposals(handled);
+      } else {
+        firstError ??= handledSettled.reason;
+      }
+
+      const extPending = externalSettled.status === "fulfilled"
+        ? (externalSettled.value?.pendingBatches ?? [])
+        : externalPendingBatchesRef.current;
+      const extResolved = externalSettled.status === "fulfilled"
+        ? (externalSettled.value?.resolvedBatches ?? [])
+        : externalResolvedBatchesRef.current;
+      if (externalSettled.status === "fulfilled") {
+        const extValue = externalSettled.value;
+        externalPendingBatchesRef.current = extPending;
+        externalResolvedBatchesRef.current = extResolved;
+        setExternalPendingBatches(extPending);
+        setExternalResolvedBatches(extResolved);
+        if (requestedResolvedLimit > 20) {
+          loadedResolvedCountRef.current = Math.max(20, Math.min(MAX_RESOLVED_PAGE_LIMIT, extResolved.length));
+        }
+        setExternalBaselineStatus(extValue?.baselineStatus ?? null);
+        setExternalResolvedTotalCount(
+          typeof extValue?.resolvedTotalCount === "number" ? extValue.resolvedTotalCount : null,
+        );
+        setExternalResolvedHasMore(Boolean(extValue?.resolvedHasMore));
+        setExternalArchivedCount(typeof extValue?.archivedCount === "number" ? extValue.archivedCount : 0);
+      } else {
+        firstError ??= externalSettled.reason;
+      }
 
       if (firstError === null) {
         setError(null);
@@ -447,7 +487,10 @@ export function ReviewPage() {
       }
 
       // 后台预拉取队列条目的目标文件清单，保证未点开时分类筛选精确归类
-      const allIds = [...pending, ...handled].map((p) => p.id);
+      const allIds = [
+        ...(queueSettled.status === "fulfilled" ? pending : []),
+        ...(handledSettled.status === "fulfilled" ? handled : []),
+      ].map((p) => p.id);
       if (allIds.length > 0) {
         void Promise.allSettled(
           allIds.slice(0, 20).map(async (id) => {
@@ -468,12 +511,14 @@ export function ReviewPage() {
           }
         });
       }
-      setCheckedIds((prev) => {
-        const alive = new Set(pending.map((p) => p.id));
-        const next = new Set<string>();
-        for (const id of prev) if (alive.has(id)) next.add(id);
-        return next;
-      });
+      if (queueSettled.status === "fulfilled") {
+        setCheckedIds((prev) => {
+          const alive = new Set(pending.map((p) => p.id));
+          const next = new Set<string>();
+          for (const id of prev) if (alive.has(id)) next.add(id);
+          return next;
+        });
+      }
       setSelectedKey((prev) => {
         const alivePendingKeys = [
           ...extPending.map((b) => externalKey(b.batchId)),
@@ -505,7 +550,7 @@ export function ReviewPage() {
         );
       }
     } finally {
-      if (!silent && mountedRef.current && seq === loadSeqRef.current) {
+      if (!silent && mountedRef.current && seq === loadSeqRef.current && getOpenSummary()?.projectRoot === startedRoot) {
         loadingRef.current = false;
         setLoading(false);
       }
@@ -516,6 +561,11 @@ export function ReviewPage() {
     if (prevProjectRootRef.current === projectRoot) return;
     prevProjectRootRef.current = projectRoot;
     loadSeqRef.current += 1;
+    resolvedSeqRef.current += 1;
+    loadMoreSeqRef.current += 1;
+    archiveSeqRef.current += 1;
+    baselineInitSeqRef.current += 1;
+    annotationMutationSeqRef.current += 1;
     batchBusyRef.current = null;
     setBatchBusy(null);
     setBatchProgress(null);
@@ -524,6 +574,10 @@ export function ReviewPage() {
     setCheckedIds(new Set());
     setToolbarState(null);
     setExternalToolbarState(null);
+    pendingProposalsRef.current = [];
+    handledProposalsRef.current = [];
+    externalPendingBatchesRef.current = [];
+    externalResolvedBatchesRef.current = [];
     setPendingProposals([]);
     setHandledProposals([]);
     setExternalPendingBatches([]);
@@ -553,6 +607,7 @@ export function ReviewPage() {
     setCategoryFilter("all");
     setError(null);
     annotationsSeqRef.current += 1;
+    annotationsIdsRef.current = new Set();
     setAnnotationsAvailable(false);
     setAnnotations([]);
     setAnnotationsOpenCount(0);
@@ -680,18 +735,19 @@ export function ReviewPage() {
     if (isGlobalReadonly || baselineInitBusy) return;
     const startedRoot = getOpenSummary()?.projectRoot;
     if (!startedRoot) return;
+    const seq = ++baselineInitSeqRef.current;
     setBaselineInitBusy(true);
     setBaselineInitError(null);
     try {
       await reviewPeekClient.initBaselineExternal();
-      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      if (!mountedRef.current || seq !== baselineInitSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
       refreshShellStatus();
       await loadAll(true);
     } catch (err: unknown) {
-      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      if (!mountedRef.current || seq !== baselineInitSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
       setBaselineInitError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === baselineInitSeqRef.current && getOpenSummary()?.projectRoot === startedRoot) {
         setBaselineInitBusy(false);
       }
     }
@@ -702,25 +758,36 @@ export function ReviewPage() {
     const startedRoot = getOpenSummary()?.projectRoot;
     if (!startedRoot) return;
     const offset = externalResolvedBatches.length;
+    if (offset >= MAX_RESOLVED_PAGE_LIMIT) return;
+    const pageLimit = Math.min(20, MAX_RESOLVED_PAGE_LIMIT - offset);
+    const resolvedSeq = resolvedSeqRef.current;
+    const loadMoreSeq = ++loadMoreSeqRef.current;
     setLoadingMoreResolved(true);
     setHandledActionError(null);
     try {
       const page = await reviewPeekClient.getExternalQueue({
-        resolvedLimit: 20,
+        resolvedLimit: pageLimit,
         resolvedOffset: offset,
       });
-      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      if (
+        !mountedRef.current
+        || resolvedSeq !== resolvedSeqRef.current
+        || getOpenSummary()?.projectRoot !== startedRoot
+      ) {
+        return;
+      }
       const pageItems = page.resolvedBatches ?? [];
       loadedResolvedCountRef.current = Math.max(
         loadedResolvedCountRef.current,
         20,
-        Math.min(200, offset + pageItems.length),
+        Math.min(MAX_RESOLVED_PAGE_LIMIT, offset + pageItems.length),
       );
       setExternalResolvedBatches((prev) => {
         const seen = new Set(prev.map((b) => b.batchId));
         const extra = pageItems.filter((b) => !seen.has(b.batchId));
-        const merged = [...prev, ...extra];
-        loadedResolvedCountRef.current = Math.max(20, Math.min(200, merged.length));
+        const merged = [...prev, ...extra].slice(0, MAX_RESOLVED_PAGE_LIMIT);
+        externalResolvedBatchesRef.current = merged;
+        loadedResolvedCountRef.current = Math.max(20, Math.min(MAX_RESOLVED_PAGE_LIMIT, merged.length));
         return merged;
       });
       if (typeof page.resolvedTotalCount === "number") {
@@ -731,10 +798,16 @@ export function ReviewPage() {
         setExternalArchivedCount(page.archivedCount);
       }
     } catch (err: unknown) {
-      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      if (
+        !mountedRef.current
+        || resolvedSeq !== resolvedSeqRef.current
+        || getOpenSummary()?.projectRoot !== startedRoot
+      ) {
+        return;
+      }
       setHandledActionError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && loadMoreSeq === loadMoreSeqRef.current && getOpenSummary()?.projectRoot === startedRoot) {
         setLoadingMoreResolved(false);
       }
     }
@@ -744,12 +817,17 @@ export function ReviewPage() {
     if (isGlobalReadonly || archivingResolved) return;
     const startedRoot = getOpenSummary()?.projectRoot;
     if (!startedRoot) return;
+    const seq = ++archiveSeqRef.current;
+    resolvedSeqRef.current += 1;
     setArchivingResolved(true);
     setHandledActionNotice(null);
     setHandledActionError(null);
     try {
       const res = await reviewPeekClient.archiveExternal({ keepRecent: 20 });
-      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      if (!mountedRef.current || seq !== archiveSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      resolvedSeqRef.current += 1;
+      loadMoreSeqRef.current += 1;
+      setLoadingMoreResolved(false);
       setHandledActionNotice(
         res.archivedCount > 0
           ? `已归档 ${res.archivedCount} 条历史记录`
@@ -758,10 +836,10 @@ export function ReviewPage() {
       loadedResolvedCountRef.current = 20;
       await loadAll(true);
     } catch (err: unknown) {
-      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+      if (!mountedRef.current || seq !== archiveSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
       setHandledActionError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === archiveSeqRef.current && getOpenSummary()?.projectRoot === startedRoot) {
         setArchivingResolved(false);
       }
     }
@@ -936,6 +1014,8 @@ export function ReviewPage() {
       setPeekRequest(null);
       setPeekData(null);
       setPeekError(null);
+      setToolbarState(null);
+      setExternalToolbarState(null);
     }
   }, [loading, selectedEntry]);
 
@@ -1001,10 +1081,21 @@ export function ReviewPage() {
         // 严守回归红线：提交批注只本地增量更新工单列表，绝不额外 refetch /api/review/external/queue
         if (info?.annotation) {
           const created = info.annotation;
+          // 失效尚未返回的旧 loadAnnotations 响应，避免旧快照覆盖刚写入的工单与计数
+          annotationsSeqRef.current += 1;
           setAnnotationsAvailable(true);
           setAnnotationsError(null);
-          setAnnotations((prev) => (prev.some((cur) => cur.id === created.id) ? prev : [...prev, created]));
-          setAnnotationsOpenCount((count) => count + 1);
+          if (!annotationsIdsRef.current.has(created.id)) {
+            const nextIds = new Set(annotationsIdsRef.current);
+            nextIds.add(created.id);
+            annotationsIdsRef.current = nextIds;
+            setAnnotations((prev) => (prev.some((cur) => cur.id === created.id) ? prev : [...prev, created]));
+            if (created.status === "open") {
+              setAnnotationsOpenCount((count) => count + 1);
+            } else {
+              setAnnotationsResolvedCount((count) => count + 1);
+            }
+          }
         }
         return;
       }
@@ -1217,7 +1308,7 @@ export function ReviewPage() {
     ? true
     : batchMode
       ? batchBusy !== null
-      : queueTab !== "pending"
+      : queueTab !== "pending" || selectedEntry === null
         ? true
         : isExternalSelected
           ? selectedEntry.batch.status === "resolved" || selectedEntry.batch.files.every((f) => f.resolution !== undefined) || Boolean(externalToolbarState?.busy)
@@ -1574,8 +1665,16 @@ export function ReviewPage() {
                                   type="button"
                                   className="ext-btn-outlined"
                                   onClick={() => {
+                                    const startedRoot = getOpenSummary()?.projectRoot;
                                     void copyTextSafely(item.clipboardText).then((ok) => {
-                                      if (ok && mountedRef.current) setCopiedAnnotationId(item.id);
+                                      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+                                      if (ok) {
+                                        setCopiedAnnotationId(item.id);
+                                        setAnnotationActionError(null);
+                                      } else {
+                                        setCopiedAnnotationId(null);
+                                        setAnnotationActionError("复制失败，请手动选中复制");
+                                      }
                                     });
                                   }}
                                   data-testid={`review-annotation-copy-${item.id}`}
@@ -1888,7 +1987,7 @@ export function ReviewPage() {
                 );
               })
             )}
-            {queueTab === "handled" && externalResolvedHasMore && (
+            {queueTab === "handled" && externalResolvedHasMore && externalResolvedBatches.length < MAX_RESOLVED_PAGE_LIMIT && (
               <div className="handled-load-more-wrap">
                 <button
                   type="button"

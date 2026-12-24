@@ -90,8 +90,10 @@ export function matchLanguageTag(rawTag: string): ResolvedLocale | null {
   const primary = subtags[0] ?? "";
   if (primary === "zh") {
     // Distinguish Traditional Chinese (Hant / TW / HK / MO / CHT) from Simplified Chinese (Hans / CN / SG / CHS).
+    // BCP-47 script subtags take precedence over region subtags (e.g. zh-Hans-TW -> zh-CN, zh-Hant-SG -> zh-TW).
+    if (subtags.includes("hant")) return "zh-TW";
+    if (subtags.includes("hans")) return "zh-CN";
     if (
-      subtags.includes("hant") ||
       subtags.includes("tw") ||
       subtags.includes("hk") ||
       subtags.includes("mo") ||

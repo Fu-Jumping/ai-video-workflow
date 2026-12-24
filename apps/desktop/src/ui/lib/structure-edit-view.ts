@@ -373,7 +373,7 @@ const CAMEL_FIELD = /\b[a-z]+(?:[A-Z][a-z0-9]+)+\b/gu;
 const UPPER_CODE = /\b[A-Z][A-Z0-9_]{2,}\b/gu;
 const WINDOWS_PATH = /(?<![A-Za-z0-9])[A-Za-z]:[\\/](?:[^\\/\s"'，。；：、）()]+[\\/])*([^\\/\s"'，。；：、）()]+)/gu;
 const POSIX_PATH = /(^|[\s"'（(])(\/(?:[^\s"'，。；：、）()]+\/)*)([^\s"'，。；：、）()]+)/gu;
-const RELATIVE_PATH = /(?:[\w\u3400-\u9fff.-]+[\\/])+[\w\u3400-\u9fff.-]+/gu;
+const RELATIVE_PATH = /(?:[\w\u3400-\u9fff.-]+\\)+[\w\u3400-\u9fff.-]+|(?:[\w\u3400-\u9fff.-]+\/)+[\w\u3400-\u9fff.-]+\.(?:md|json|png|jpe?g|webp|mp4|mov|wav|mp3|ya?ml|txt|log|csv|ts|tsx|js|jsx|mjs|cjs|bak|tmp|svg|gif)(?![\w.-])/giu;
 const DANGLING_SEPARATOR = /\s*[:：=]\s*(?=，|。|；|$)/gu;
 const TRAILING_PUNCTUATION = /[\s：:，,；;、=]+$/u;
 const LEADING_PUNCTUATION = /^[\s：:，,；;、=]+/u;

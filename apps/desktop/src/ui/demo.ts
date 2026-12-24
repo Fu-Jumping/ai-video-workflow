@@ -879,7 +879,7 @@ export function installDemoBridge(): void {
       if (method === "GET" && path === "/api/diagnostics/preview") {
         return ok({ ok: true, fileName: "cranefilm-diag-demo.zip", generatedAt: new Date().toISOString(), entries: [], checks: [] });
       }
-      if (method === "GET" && path === "/api/about") {
+      if (method === "GET" && path === "/api/settings/about") {
         return ok({
           appName: "CraneFilm",
           version: "0.1.0",

@@ -319,6 +319,14 @@ function taskStatusBadge(task: TaskView): { text: string; tone: "ok" | "warn" | 
   return { text: readable.label, tone: "danger" };
 }
 
+function isPendingPickItem(item: PickingQueueEntry): boolean {
+  return !item.allReady || item.upstreamChanged || item.needsPick;
+}
+
+function isSelectedPickItem(item: PickingQueueEntry): boolean {
+  return (item.allReady || (item.hasSelection && !item.needsPick)) && !item.upstreamChanged;
+}
+
 function resolvePickHandoffEntry(
   queueItems: PickingQueueEntry[],
   hint: GenerationHandoffHint,
@@ -394,6 +402,8 @@ export function GenerationPage() {
 
   const [leftMode, setLeftMode] = useState<LeftMode>("pick");
   const [pickFilter, setPickFilter] = useState<PickFilter>("all");
+  const pickFilterRef = useRef<PickFilter>(pickFilter);
+  pickFilterRef.current = pickFilter;
   const [taskFilter, setTaskFilter] = useState<TaskFilter>("all");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("detail");
   const [ledgerScope, setLedgerScope] = useState<LedgerScope>("rows");
@@ -426,6 +436,7 @@ export function GenerationPage() {
   const [loading, setLoading] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [exportedCsvPreview, setExportedCsvPreview] = useState<{ fileName: string; content: string } | null>(null);
 
@@ -510,8 +521,24 @@ export function GenerationPage() {
     setSelectedEntryKey(null);
     setSelectedTaskId(null);
     setBannerError(null);
+    setLoadError(null);
     setBannerNotice(null);
   }, [projectRoot]);
+
+  const ensureHandoffEntryVisible = useCallback((hitEntry: PickingQueueEntry) => {
+    const allRejected = hitEntry.candidates.length > 0 && hitEntry.candidates.every(isCandidateRejected);
+    if (allRejected) {
+      setShowRejected(true);
+    }
+    if (!isPendingPickItem(hitEntry) && isSelectedPickItem(hitEntry)) {
+      setPickFilter("selected");
+      return;
+    }
+    const currentFilter = pickFilterRef.current;
+    if (currentFilter !== "all" && currentFilter !== hitEntry.kindGroup) {
+      setPickFilter("all");
+    }
+  }, []);
 
   const loadWorkspaceData = useCallback(async (silent = false, options?: { coalesce?: boolean }) => {
     const shouldCoalesce = silent && Boolean(options?.coalesce);
@@ -525,6 +552,7 @@ export function GenerationPage() {
         setLoading(true);
         setLedgerLoading(true);
         setBannerError(null);
+        setLoadError(null);
         setLedgerError(null);
       }
       const ledgerPromise = generationClient.ledger().then(
@@ -571,6 +599,7 @@ export function GenerationPage() {
             const hitEntry = resolvePickHandoffEntry(queueItems, pendingHint);
             if (hitEntry !== null) {
               handoffPickKey = hitEntry.entryKey;
+              ensureHandoffEntryVisible(hitEntry);
               pendingHint.entryKey = undefined;
               pendingHint.shotId = undefined;
               pendingHint.settingId = undefined;
@@ -611,7 +640,9 @@ export function GenerationPage() {
         }
 
         if (loadErrors.length > 0) {
-          setBannerError(loadErrors.join("；"));
+          setLoadError(loadErrors.join("；"));
+        } else {
+          setLoadError(null);
         }
       } catch (caught: unknown) {
         if (!mountedRef.current || seq !== loadSeqRef.current || rootRef.current !== activeRoot) return;
@@ -619,7 +650,7 @@ export function GenerationPage() {
           navigate("open");
           return;
         }
-        setBannerError(caught instanceof Error ? caught.message : String(caught));
+        setLoadError(caught instanceof Error ? caught.message : String(caught));
       } finally {
         if (mountedRef.current && seq === loadSeqRef.current && rootRef.current === activeRoot) setLoading(false);
       }
@@ -634,7 +665,7 @@ export function GenerationPage() {
       });
     }
     return run;
-  }, []);
+  }, [ensureHandoffEntryVisible]);
 
   // Read transient handoff or hash params on mount and store across async loads
   useEffect(() => {
@@ -683,13 +714,14 @@ export function GenerationPage() {
     if (hint.entryKey || hint.settingId || hint.shotId) {
       const hitEntry = resolvePickHandoffEntry(pickingItems, hint);
       if (hitEntry !== null) {
+        ensureHandoffEntryVisible(hitEntry);
         setSelectedEntryKey(hitEntry.entryKey);
         hint.entryKey = undefined;
         hint.shotId = undefined;
         hint.settingId = undefined;
       }
     }
-  }, [pickingItems, tasks, leftMode]);
+  }, [pickingItems, tasks, leftMode, ensureHandoffEntryVisible]);
 
   // Poll lightweight /api/tasks via chained setTimeout while generation tasks are running
   const hasRunningTasks = useMemo(
@@ -740,7 +772,7 @@ export function GenerationPage() {
         const anyFinished = prevActiveIds.some((id) => !stillActiveIds.has(id));
         setTasks(genTasks);
         if (anyFinished) {
-          void loadWorkspaceData(true, { coalesce: true });
+          void loadWorkspaceData(true);
           void refreshShellStatus();
         }
       } catch (caught: unknown) {
@@ -828,12 +860,6 @@ export function GenerationPage() {
           ),
     [pickingItems, showRejected],
   );
-
-  const isPendingPickItem = (item: PickingQueueEntry): boolean =>
-    !item.allReady || item.upstreamChanged || item.needsPick;
-
-  const isSelectedPickItem = (item: PickingQueueEntry): boolean =>
-    (item.allReady || (item.hasSelection && !item.needsPick)) && !item.upstreamChanged;
 
   const filteredPickingItems = useMemo(() => {
     if (pickFilter === "all") return visiblePickingBase.filter(isPendingPickItem);
@@ -1532,9 +1558,9 @@ export function GenerationPage() {
               {bannerNotice}
             </span>
           )}
-          {bannerError && (
-            <span className="rail-badge is-danger" role="alert" data-testid="gen-error" title={bannerError}>
-              {bannerError}
+          {(bannerError ?? loadError) && (
+            <span className="rail-badge is-danger" role="alert" data-testid="gen-error" title={bannerError ?? loadError ?? undefined}>
+              {bannerError ?? loadError}
             </span>
           )}
         </div>

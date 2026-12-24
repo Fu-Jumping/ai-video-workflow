@@ -458,6 +458,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
   }, [availableSrcIds, selectedSrcId]);
 
   useEffect(() => {
+    if (loadedRoot !== projectRoot) return;
     if (selected === null || stashKey === null) {
       setEditing(false);
       setDraftContent(null);
@@ -507,9 +508,10 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     if (nextEditing) setMode("draft");
     else if (recoveredReviewKind) setMode("review");
     setSaveError(null);
-  }, [projectRoot, selected?.id, selected?.relPath, stashKey]);
+  }, [loadedRoot, projectRoot, selected?.id, selected?.relPath, stashKey]);
 
   useEffect(() => {
+    if (loadedRoot !== projectRoot) return;
     if (selected === null || stashKey === null) return;
     const baseSha256 = sha256HexSync(selected.content);
     if (fullDocDirty && draftContent !== null) {
@@ -540,6 +542,8 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     inlineScene,
     headerDirty,
     headerDraft,
+    loadedRoot,
+    projectRoot,
   ]);
 
   useEffect(() => {
@@ -563,12 +567,13 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
   }, [dirty, projectRoot]);
 
   useEffect(() => {
+    if (loadedRoot !== projectRoot) return;
     const id = selected?.id ?? null;
     if (id !== null && id !== fileId) {
       setFileId((curr) => (curr !== null && documents.some((doc) => doc.id === curr) ? curr : id));
     }
     if (id !== null) rememberScriptFile(projectRoot, id);
-  }, [documents, selected?.id, fileId, projectRoot]);
+  }, [documents, selected?.id, fileId, loadedRoot, projectRoot]);
 
   useEffect(() => {
     setExpanded(new Set(parsed?.scenes.map((scene) => scene.anchor) ?? []));
@@ -873,7 +878,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
         const range = (reference.range ?? "").match(/(\d+)\s*[-~—到]\s*(\d+)/u);
         if (range === null) continue;
         const from = Number(range[1]); const to = Number(range[2]);
-        if (from <= currentScene.endLine && to >= currentScene.line) links.push({ id: shot.summaryRelPath, label: `下游分镜 · ${shot.name}`, detail: `${reference.range}` });
+        if (from < currentScene.endLine && to >= currentScene.line) links.push({ id: shot.summaryRelPath, label: `下游分镜 · ${shot.name}`, detail: `${reference.range}` });
       }
     }
     const ambiguous = currentScene !== null && selected !== null && ((storyboard?.scenes ?? []).flatMap((scene) => (scene.groups ?? []).flatMap((group) => group.shots ?? [])).some((shot) => shot.script !== null && shot.script !== undefined && shot.script.relPath !== selected.relPath && shot.script.relPath.endsWith("剧本.md")) ?? false);
@@ -1031,6 +1036,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     }
     if (selected === null || !dirty) return { ok: true, latestDoc: selected };
     const reqRoot = projectRoot;
+    const editSeqAtStart = activeEditingSeqRef.current;
     setSavingDraft(true);
     setSaveError(null);
     setSaveNotice(null);
@@ -1073,13 +1079,16 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
       const nextTitle = extractMarkdownH1Title(result.content) ?? selected.title;
       const updatedDoc: WorkspaceDocument = { ...selected, content: result.content, title: nextTitle };
       setDocuments((prev) => prev.map((doc) => (doc.relPath === selected.relPath ? updatedDoc : doc)));
-      clearEditingState();
-      if (mode === "draft") { setMode("review"); rememberScriptView(projectRoot, "review"); }
-      if (KERNEL_PATH.test(selected.relPath)) {
-        setStoryCoreDraft(parseStoryCoreFields(result.content));
+      const hasConcurrentEdit = activeEditingSeqRef.current !== editSeqAtStart;
+      if (!hasConcurrentEdit) {
+        clearEditingState();
+        if (mode === "draft") { setMode("review"); rememberScriptView(projectRoot, "review"); }
+        if (KERNEL_PATH.test(selected.relPath)) {
+          setStoryCoreDraft(parseStoryCoreFields(result.content));
+        }
       }
       setSaveNotice(`已保存「${nextTitle}」`);
-      return { ok: true, latestDoc: updatedDoc };
+      return { ok: !hasConcurrentEdit, latestDoc: updatedDoc };
     } catch (error: unknown) {
       if (currentRootRef.current !== reqRoot) return { ok: false, latestDoc: null };
       setSaveError(error instanceof Error ? error.message : String(error));
@@ -1536,7 +1545,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
                 </div>
                 <div className="planning-tree-body">
                   {researchDocs.map((document) => <FileRow key={document.id} document={document} selectedId={selected?.id ?? null} onSelect={changeFile} />)}
-                  {missingResearch.map((name) => <p key={name} className="script-gap" data-testid="script-research-gap">{name}（缺失）</p>)}
+                  {missingResearch.map((name) => <p key={name} className="script-gap" data-testid="script-research-gap"><span data-i18n-skip="true">{name}</span>（缺失）</p>)}
                   {researchDocs.length === 0 && missingResearch.length === 0 && <p className="planning-empty">暂无</p>}
                 </div>
               </div>

@@ -2467,21 +2467,6 @@
     "{0, plural, one {# registro} other {# registros}} · Estimado {1} créditos · Cobrado {2} créditos{3}"
   ],
   [
-    "^(.+?) 笔 · 估算 (.+?) 点 · 实扣 (.+?) 点(.+?)(.+)$",
-    [
-      0,
-      1,
-      2,
-      3,
-      4
-    ],
-    "{0} 筆 · 估算 {1} 點 · 實扣 {2} 點{3}{4}",
-    "{0, plural, one {# run} other {# runs}} · Est. {1} credits · Billed {2} credits{3}{4}",
-    "{0} 件 · 推定 {1} クレジット · 実消費 {2} クレジット{3}{4}",
-    "{0, plural, one {# opération} other {# opérations}} · Estimé {1} crédits · Facturé {2} crédits{3}{4}",
-    "{0, plural, one {# registro} other {# registros}} · Estimado {1} créditos · Cobrado {2} créditos{3}{4}"
-  ],
-  [
     "^已移入回收站 (.+?) 个文件$",
     [
       0
@@ -3260,18 +3245,6 @@
     "候補 v{0}c{1} を比較",
     "Comparer la candidate v{0}c{1}",
     "Comparar candidata v{0}c{1}"
-  ],
-  [
-    "^(.+?)（下一步：(.+?)）$",
-    [
-      0,
-      1
-    ],
-    "{0}（下一步：{1}）",
-    "{0} (Next step: {1})",
-    "{0}（次の手順：{1}）",
-    "{0} (Étape suivante : {1})",
-    "{0} (Siguiente paso: {1})"
   ],
   [
     "^已导入 (.+?) 个素材(.+?)(.+)$",
@@ -5073,18 +5046,6 @@
     "Resumen de {0}: {1}"
   ],
   [
-    "^镜头-(.+?)(.+)$",
-    [
-      0,
-      1
-    ],
-    "鏡頭-{0}{1}",
-    "Shot-{0}{1}",
-    "カット-{0}{1}",
-    "Plan-{0}{1}",
-    "Plano-{0}{1}"
-  ],
-  [
     "^第 (.+?) 场$",
     [
       0
@@ -5198,19 +5159,7 @@
     "Escena {0} {1}"
   ],
   [
-    "^第 (.+?)(.+?) 镜$",
-    [
-      0,
-      1
-    ],
-    "第 {0}{1} 鏡",
-    "Shot {0}{1}",
-    "カット {0}{1}",
-    "Plan {0}{1}",
-    "Plano {0}{1}"
-  ],
-  [
-    "^删除(.+?) (.+)$",
+    "^(?!.*(?:：| · ))删除(.+?) (.+)$",
     [
       0,
       1
@@ -5704,7 +5653,7 @@
     "Activar {0}"
   ],
   [
-    "^新建(.+)$",
+    "^新建((?:(?!：| · ).)+)$",
     [
       0
     ],
@@ -5737,7 +5686,7 @@
     "Subelementos de {0}"
   ],
   [
-    "^删除(.+)$",
+    "^删除((?:(?!：| · ).)+)$",
     [
       0
     ],
@@ -5748,7 +5697,7 @@
     "Eliminar {0}"
   ],
   [
-    "^关闭(.+)$",
+    "^关闭((?:(?!：| · ).)+)$",
     [
       0
     ],
@@ -5770,7 +5719,7 @@
     "Agregar {0}"
   ],
   [
-    "^(.+?) 镜$",
+    "^(\\d+(?:\\.\\d+)?) 镜$",
     [
       0
     ],
@@ -5803,7 +5752,7 @@
     "Grupo {0}"
   ],
   [
-    "^(.+?) 秒$",
+    "^(\\d+(?:\\.\\d+)?) 秒$",
     [
       0
     ],
@@ -5814,7 +5763,7 @@
     "{0} s"
   ],
   [
-    "^(.+?) 点$",
+    "^(\\d+(?:\\.\\d+)?) 点$",
     [
       0
     ],
@@ -5825,7 +5774,7 @@
     "{0} créditos"
   ],
   [
-    "^(.+?) 处$",
+    "^(\\d+(?:\\.\\d+)?) 处$",
     [
       0
     ],
@@ -5836,7 +5785,7 @@
     "{0, plural, one {# cambio} other {# cambios}}"
   ],
   [
-    "^(.+?) 字$",
+    "^(\\d+(?:\\.\\d+)?) 字$",
     [
       0
     ],
@@ -5847,7 +5796,7 @@
     "{0} car."
   ],
   [
-    "^(.+?) 张$",
+    "^(\\d+(?:\\.\\d+)?) 张$",
     [
       0
     ],
@@ -5858,7 +5807,7 @@
     "{0, plural, one {# imagen} other {# imágenes}}"
   ],
   [
-    "^(.+?) 个$",
+    "^(\\d+(?:\\.\\d+)?) 个$",
     [
       0
     ],
@@ -5869,11 +5818,11 @@
     "{0, plural, one {# elemento} other {# elementos}}"
   ],
   [
-    "^(.+?) 条$",
+    "^(\\d+(?:\\.\\d+)?) 条$",
     [
       0
     ],
-    "{0} 支",
+    "{0} 則",
     "{0, plural, one {# item} other {# items}}",
     "{0} 件",
     "{0, plural, one {# élément} other {# éléments}}",
@@ -5890,5 +5839,281 @@
     "{0}：{1}",
     "{0} : {1}",
     "{0}: {1}"
+  ],
+  [
+    "^不支持的文件格式：(.+?)（仅支持 PNG、JPG、WebP）$",
+    [
+      0
+    ],
+    "不支援的檔案格式：{0}（僅支援 PNG、JPG、WebP）",
+    "Unsupported file format: {0} (PNG, JPG, and WebP only)",
+    "未対応のファイル形式です：{0}（PNG、JPG、WebP のみ対応）",
+    "Format de fichier non pris en charge : {0} (PNG, JPG et WebP uniquement)",
+    "Formato de archivo no compatible: {0} (solo PNG, JPG y WebP)"
+  ],
+  [
+    "^文件大小无效或超过 32MB 上限：(.+)$",
+    [
+      0
+    ],
+    "檔案大小無效或超過 32MB 上限：{0}",
+    "Invalid file size or exceeds the 32MB limit: {0}",
+    "ファイルサイズが無効か、32MB の上限を超えています：{0}",
+    "Taille de fichier invalide ou supérieure à la limite de 32 Mo : {0}",
+    "Tamaño de archivo no válido o superior al límite de 32 MB: {0}"
+  ],
+  [
+    "^裁切 (.+?)（([^\\s×）]+)×([^\\s×）]+)）$",
+    [
+      0,
+      1,
+      2
+    ],
+    "裁切 {0}（{1}×{2}）",
+    "Crop {0} ({1}×{2})",
+    "切り抜き {0}（{1}×{2}）",
+    "Recadrage {0} ({1}×{2})",
+    "Recorte {0} ({1}×{2})"
+  ],
+  [
+    "^已保存，但汇总刷新有提醒：(.+)$",
+    [
+      0
+    ],
+    "已儲存，但彙總重新整理有提醒：{0}",
+    "Saved, with summary refresh warnings: {0}",
+    "保存しましたが、集計更新の注意があります：{0}",
+    "Enregistré, avec des avertissements d'actualisation : {0}",
+    "Guardado, con avisos al actualizar el resumen: {0}"
+  ],
+  [
+    "^已添加关键帧，但汇总刷新有提醒：(.+)$",
+    [
+      0
+    ],
+    "已新增關鍵影格，但彙總重新整理有提醒：{0}",
+    "Keyframe added, with summary refresh warnings: {0}",
+    "キーフレームを追加しましたが、集計更新の注意があります：{0}",
+    "Image clé ajoutée, avec des avertissements d'actualisation : {0}",
+    "Fotograma clave añadido, con avisos al actualizar el resumen: {0}"
+  ],
+  [
+    "^已删除关键帧，但汇总刷新有提醒：(.+)$",
+    [
+      0
+    ],
+    "已刪除關鍵影格，但彙總重新整理有提醒：{0}",
+    "Keyframe deleted, with summary refresh warnings: {0}",
+    "キーフレームを削除しましたが、集計更新の注意があります：{0}",
+    "Image clé supprimée, avec des avertissements d'actualisation : {0}",
+    "Fotograma clave eliminado, con avisos al actualizar el resumen: {0}"
+  ],
+  [
+    "^已恢复默认，但汇总刷新有提醒：(.+)$",
+    [
+      0
+    ],
+    "已還原預設，但彙總重新整理有提醒：{0}",
+    "Reset to default, with summary refresh warnings: {0}",
+    "既定値に戻しましたが、集計更新の注意があります：{0}",
+    "Réinitialisé par défaut, avec des avertissements d'actualisation : {0}",
+    "Restablecido por defecto, con avisos al actualizar el resumen: {0}"
+  ],
+  [
+    "^(.+?)，但汇总刷新有提醒：(.+)$",
+    [
+      0,
+      1
+    ],
+    "{0}，但彙總重新整理有提醒：{1}",
+    "{0}, with summary refresh warnings: {1}",
+    "{0}（集計更新の注意：{1}）",
+    "{0}, avec des avertissements d'actualisation : {1}",
+    "{0}, con avisos al actualizar el resumen: {1}"
+  ],
+  [
+    "^(.+?)（(\\d+(?:\\.\\d+)?)秒）(.*)$",
+    [
+      0,
+      1,
+      2
+    ],
+    "{0}（{1}秒）{2}",
+    "{0} ({1}s){2}",
+    "{0}（{1}秒）{2}",
+    "{0} ({1} s){2}",
+    "{0} ({1} s){2}"
+  ],
+  [
+    "^合并后的连续锚点跨入自动区块「(.+?)」（该区块由内容树整理自动生成）；请拆开单独定位或避开自动区块。$",
+    [
+      0
+    ],
+    "合併後的連續錨點跨入自動區塊「{0}」（該區塊由內容樹整理自動產生）；請拆開單獨定位或避開自動區塊。",
+    "The merged anchor span crosses into auto-block \"{0}\" (generated by content-tree assembly); split the edit or avoid the auto-block.",
+    "結合後の連続アンカーが自動ブロック「{0}」（コンテンツツリー整理で自動生成）にまたがっています。分割して個別に位置指定するか、自動ブロックを避けてください。",
+    "La plage d'ancrage fusionnée empiète sur le bloc automatique « {0} » (généré par l'assemblage) ; séparez la modification ou évitez ce bloc.",
+    "El anclaje combinado entra en el bloque automático «{0}» (generado por el ensamblaje); divide el cambio o evita ese bloque."
+  ],
+  [
+    "^(.+?)的开始时间必须为 0 至 (\\S+) 秒之间的数值。$",
+    [
+      0,
+      1
+    ],
+    "{0}的開始時間必須為 0 至 {1} 秒之間的數值。",
+    "Start time for {0} must be a number between 0 and {1} seconds.",
+    "{0}の開始時刻は 0〜{1} 秒の数値である必要があります。",
+    "L'heure de début de {0} doit être comprise entre 0 et {1} secondes.",
+    "El inicio de {0} debe ser un número entre 0 y {1} segundos."
+  ],
+  [
+    "^(.+?)的结束时间不能早于开始时间且不能超过 (\\S+) 秒。$",
+    [
+      0,
+      1
+    ],
+    "{0}的結束時間不能早於開始時間且不能超過 {1} 秒。",
+    "End time for {0} cannot be earlier than start time or exceed {1} seconds.",
+    "{0}の終了時刻は開始時刻以降かつ {1} 秒以下である必要があります。",
+    "L'heure de fin de {0} ne peut pas précéder le début ni dépasser {1} secondes.",
+    "El final de {0} no puede ser anterior al inicio ni superar {1} segundos."
+  ],
+  [
+    "^(.+?)的音频入点（trimStartSeconds）必须为 0 至 (\\S+) 秒之间。$",
+    [
+      0,
+      1
+    ],
+    "{0}的音訊入點（trimStartSeconds）必須為 0 至 {1} 秒之間。",
+    "Audio trim start (trimStartSeconds) for {0} must be between 0 and {1} seconds.",
+    "{0}の音声イン点（trimStartSeconds）は 0〜{1} 秒である必要があります。",
+    "Le point d'entrée audio (trimStartSeconds) de {0} doit être compris entre 0 et {1} secondes.",
+    "El punto de entrada de audio (trimStartSeconds) de {0} debe estar entre 0 y {1} segundos."
+  ],
+  [
+    "^(.+?)的源时长快照必须大于 0 且不超过 (\\S+) 秒。$",
+    [
+      0,
+      1
+    ],
+    "{0}的來源時長快照必須大於 0 且不超過 {1} 秒。",
+    "Source duration snapshot for {0} must be greater than 0 and at most {1} seconds.",
+    "{0}のソース尺スナップショットは 0 より大きく {1} 秒以下である必要があります。",
+    "La durée source enregistrée pour {0} doit être supérieure à 0 et d'au plus {1} secondes.",
+    "La duración de origen registrada para {0} debe ser mayor que 0 y como máximo {1} segundos."
+  ],
+  [
+    "^迭代落盘失败：(.+)$",
+    [
+      0
+    ],
+    "迭代寫入失敗：{0}",
+    "Failed to save iteration: {0}",
+    "反復更新の保存に失敗しました：{0}",
+    "Échec de l'enregistrement de l'itération : {0}",
+    "Error al guardar la iteración: {0}"
+  ],
+  [
+    "^路径不安全，撤回已拒绝：(.+?)（(.+?)）。$",
+    [
+      0,
+      1
+    ],
+    "路徑不安全，撤回已拒絕：{0}（{1}）。",
+    "Unsafe path; rollback refused: {0} ({1}).",
+    "安全でないパスのため、ロールバックを拒否しました：{0}（{1}）。",
+    "Chemin non sûr ; annulation refusée : {0} ({1}).",
+    "Ruta no segura; reversión rechazada: {0} ({1})."
+  ],
+  [
+    "^路径不安全，拒绝删除：(.+?)（(.+?)；已恢复 (\\S+) 个文件）。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "路徑不安全，拒絕刪除：{0}（{1}；已還原 {2} 個檔案）。",
+    "Unsafe path; deletion refused: {0} ({1}; restored {2} file(s)).",
+    "安全でないパスのため、削除を拒否しました：{0}（{1}；{2} 件のファイルを復元済み）。",
+    "Chemin non sûr ; suppression refusée : {0} ({1} ; {2} fichier(s) restauré(s)).",
+    "Ruta no segura; eliminación rechazada: {0} ({1}; {2} archivo(s) restaurado(s))."
+  ],
+  [
+    "^LibTV 凭据总长度超出上限（最多 (\\d+) 个字符），请精简后重试。$",
+    [
+      0
+    ],
+    "LibTV 憑證總長度超出上限（最多 {0} 個字元），請精簡後重試。",
+    "LibTV credentials exceed the maximum length ({0} characters). Shorten and retry.",
+    "LibTV 認証情報の総文字数が上限（最大 {0} 文字）を超えています。短くして再試行してください。",
+    "Les identifiants LibTV dépassent la longueur maximale ({0} caractères). Raccourcissez-les et réessayez.",
+    "Las credenciales de LibTV superan la longitud máxima ({0} caracteres). Acórtalas y vuelve a intentarlo."
+  ],
+  [
+    "^待重跑的原任务不存在：(.+)$",
+    [
+      0
+    ],
+    "待重跑的原任務不存在：{0}",
+    "Original task to rerun was not found: {0}",
+    "再実行する元のタスクが見つかりません：{0}",
+    "La tâche d'origine à relancer est introuvable : {0}",
+    "No se encontró la tarea original para volver a ejecutar: {0}"
+  ],
+  [
+    "^第 (\\d+) 项提示词不能为空。$",
+    [
+      0
+    ],
+    "第 {0} 項提示詞不能為空。",
+    "Prompt #{0} cannot be empty.",
+    "{0} 番目のプロンプトは空にできません。",
+    "L'invite nº {0} ne peut pas être vide.",
+    "El prompt #{0} no puede estar vacío."
+  ],
+  [
+    "^镜头-(\\d+[a-z]*)$",
+    [
+      0
+    ],
+    "鏡頭-{0}",
+    "Shot-{0}",
+    "カット-{0}",
+    "Plan-{0}",
+    "Plano-{0}"
+  ],
+  [
+    "^分镜清单已变化：(.+?) 中找不到对应的分镜。$",
+    [
+      0
+    ],
+    "分鏡清單已變化：{0} 中找不到對應的分鏡。",
+    "Storyboard list has changed: matching storyboard not found in {0}.",
+    "絵コンテ一覧が変更されました：{0} に対応する絵コンテが見つかりません。",
+    "La liste des storyboards a changé : storyboard correspondant introuvable dans {0}.",
+    "La lista de guiones gráficos cambió: no se encontró el guion gráfico correspondiente en {0}."
+  ],
+  [
+    "^分镜清单已变化：(.+?) 的分镜标识与当前文件不一致。$",
+    [
+      0
+    ],
+    "分鏡清單已變化：{0} 的分鏡識別與目前檔案不一致。",
+    "Storyboard list has changed: storyboard identifier in {0} does not match the current file.",
+    "絵コンテ一覧が変更されました：{0} の絵コンテ識別子が現在のファイルと一致しません。",
+    "La liste des storyboards a changé : l'identifiant dans {0} ne correspond pas au fichier actuel.",
+    "La lista de guiones gráficos cambió: el identificador de {0} no coincide con el archivo actual."
+  ],
+  [
+    "^目标服务返回了不支持的 HTTP 状态码（(\\S+)），已拒绝处理。$",
+    [
+      0
+    ],
+    "目標服務回傳了不支援的 HTTP 狀態碼（{0}），已拒絕處理。",
+    "Target service returned an unsupported HTTP status code ({0}); response refused.",
+    "対象サービスが未対応の HTTP ステータスコード（{0}）を返したため、処理を拒否しました。",
+    "Le service cible a renvoyé un code d'état HTTP non pris en charge ({0}) ; réponse refusée.",
+    "El servicio de destino devolvió un código de estado HTTP no compatible ({0}); respuesta rechazada."
   ]
 ]

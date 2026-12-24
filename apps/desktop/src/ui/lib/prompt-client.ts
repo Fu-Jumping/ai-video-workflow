@@ -260,11 +260,11 @@ export const promptClient = {
     return callPromptApi("POST", "/api/project/prompts/step4/preview", input);
   },
 
-  saveStep4(input: Step4SaveRequest): Promise<{ keyframe: Step4KeyframeView; snapshotRelPath: string }> {
+  saveStep4(input: Step4SaveRequest): Promise<{ keyframe: Step4KeyframeView; snapshotRelPath: string; summaryWarnings?: string[] }> {
     return callPromptApi("POST", "/api/project/prompts/step4/save", input);
   },
 
-  syncAutoStep4(shotId?: string): Promise<{ updatedRelPaths: string[] }> {
+  syncAutoStep4(shotId?: string): Promise<{ updatedRelPaths: string[]; summaryWarnings?: string[] }> {
     return callPromptApi("POST", "/api/project/prompts/step4/sync-auto", shotId ? { shotId } : {});
   },
 
@@ -290,7 +290,7 @@ export const promptClient = {
     keyframeId: string;
     action: "merge" | "reset-to-upstream" | "acknowledge-upstream";
     mergedPrompt?: string;
-  }): Promise<{ keyframe: Step4KeyframeView; snapshotRelPath: string }> {
+  }): Promise<{ keyframe: Step4KeyframeView; snapshotRelPath: string; summaryWarnings?: string[] }> {
     return callPromptApi("POST", "/api/project/prompts/step4/resolve-conflict", input);
   },
 
@@ -302,11 +302,11 @@ export const promptClient = {
     return callPromptApi("POST", "/api/project/prompts/step5/preview", input);
   },
 
-  saveStep5(input: Step5SaveRequest): Promise<{ shot: Step5ShotWorkspaceView; snapshotRelPath: string }> {
+  saveStep5(input: Step5SaveRequest): Promise<{ shot: Step5ShotWorkspaceView; snapshotRelPath: string; summaryWarnings?: string[] }> {
     return callPromptApi("POST", "/api/project/prompts/step5/save", input);
   },
 
-  syncAutoStep5(shotId?: string): Promise<{ updatedRelPaths: string[] }> {
+  syncAutoStep5(shotId?: string): Promise<{ updatedRelPaths: string[]; summaryWarnings?: string[] }> {
     return callPromptApi("POST", "/api/project/prompts/step5/sync-auto", shotId ? { shotId } : {});
   },
 
@@ -314,7 +314,7 @@ export const promptClient = {
     shotId: string;
     action: "merge" | "reset-to-upstream" | "acknowledge-upstream";
     mergedPrompt?: string;
-  }): Promise<{ shot: Step5ShotWorkspaceView; snapshotRelPath: string }> {
+  }): Promise<{ shot: Step5ShotWorkspaceView; snapshotRelPath: string; summaryWarnings?: string[] }> {
     return callPromptApi("POST", "/api/project/prompts/step5/resolve-conflict", input);
   },
 
@@ -381,6 +381,7 @@ export const promptClient = {
     step: "step4" | "step5" | "all";
     step4Shot?: Step4ShotWorkspaceView;
     step5Shot?: Step5ShotWorkspaceView;
+    summaryWarnings?: string[];
   }> {
     return callPromptApi("POST", "/api/project/prompts/reset-shot-override", input);
   },
