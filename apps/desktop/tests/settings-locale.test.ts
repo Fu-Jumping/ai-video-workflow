@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createSettingsRuntime, SETTINGS_FILE_NAME } from "../src/service/settings/store.js";
+import type { LocaleMode } from "../src/service/settings/types.js";
 
 const tempDirs: string[] = [];
 
@@ -19,43 +20,40 @@ afterEach(() => {
   }
 });
 
-describe("Settings localeMode persistence & validation (D69)", () => {
-  it("defaults localeMode to system and persists en / zh-CN / system cleanly", async () => {
+describe("Settings localeMode persistence & validation (6-language i18n)", () => {
+  it("defaults localeMode to system and persists system / zh-CN / zh-TW / en / ja / fr / es cleanly", async () => {
     const dir = makeTempDir("cranefilm-locale-");
     const runtime = createSettingsRuntime({ directory: dir });
 
     expect(runtime.localeMode()).toBe("system");
     expect((await runtime.load()).localeMode).toBe("system");
 
-    const savedEn = await runtime.save({ localeMode: "en" });
-    expect(savedEn.ok).toBe(true);
-    if (savedEn.ok) {
-      expect(savedEn.view.localeMode).toBe("en");
+    const modes: LocaleMode[] = ["zh-TW", "en", "ja", "fr", "es", "zh-CN", "system"];
+    for (const mode of modes) {
+      const saved = await runtime.save({ localeMode: mode });
+      expect(saved.ok).toBe(true);
+      if (saved.ok) {
+        expect(saved.view.localeMode).toBe(mode);
+      }
+      expect(runtime.localeMode()).toBe(mode);
+
+      // Re-read in a fresh runtime instance to verify on-disk persistence
+      const reloaded = createSettingsRuntime({ directory: dir });
+      expect(reloaded.localeMode()).toBe(mode);
+      expect((await reloaded.load()).localeMode).toBe(mode);
     }
-    expect(runtime.localeMode()).toBe("en");
-
-    // Re-read in a fresh runtime instance
-    const reloaded = createSettingsRuntime({ directory: dir });
-    expect(reloaded.localeMode()).toBe("en");
-    expect((await reloaded.load()).localeMode).toBe("en");
-
-    const savedZh = await reloaded.save({ localeMode: "zh-CN" });
-    expect(savedZh.ok).toBe(true);
-    expect(reloaded.localeMode()).toBe("zh-CN");
-
-    const savedSys = await reloaded.save({ localeMode: "system" });
-    expect(savedSys.ok).toBe(true);
-    expect(reloaded.localeMode()).toBe("system");
   });
 
   it("rejects invalid localeMode values without altering persisted state", async () => {
     const dir = makeTempDir("cranefilm-locale-invalid-");
     const runtime = createSettingsRuntime({ directory: dir });
-    await runtime.save({ localeMode: "en" });
+    await runtime.save({ localeMode: "ja" });
 
-    const res = await runtime.save({ localeMode: "fr-FR" as never });
-    expect(res).toMatchObject({ ok: false, code: "settings-invalid" });
-    expect(runtime.localeMode()).toBe("en");
+    for (const bad of ["fr-FR", "de", "ko", "", 123]) {
+      const res = await runtime.save({ localeMode: bad as never });
+      expect(res).toMatchObject({ ok: false, code: "settings-invalid" });
+      expect(runtime.localeMode()).toBe("ja");
+    }
   });
 
   it("gracefully defaults localeMode to system when reading legacy settings.json without localeMode", async () => {

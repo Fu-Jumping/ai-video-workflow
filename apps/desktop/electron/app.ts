@@ -15,6 +15,12 @@ import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { app, BrowserWindow, crashReporter, dialog, ipcMain, nativeTheme, powerMonitor, protocol, safeStorage, shell, type Session } from "electron";
 import { materialKind, prepareHumanMaterial } from "./human-materials.js";
+import {
+  getMainProcessStrings,
+  parseStoredLocaleMode,
+  translateMainDynamicText,
+  type MainProcessStrings,
+} from "./i18n-main.js";
 import { startShellBridge, type ShellBridge } from "./bridge.js";
 import { createAvwMediaHandler } from "./media-protocol.js";
 import { probeAndRecoverAfterResume } from "./resume-recovery.js";
@@ -33,7 +39,7 @@ import { resolveDiagnosticsDirectory } from "../src/service/log/diagnostic-pack.
 import { projectSwitchEndpoint, resolveStartupToken, TOKEN_ENV_VAR } from "../src/service/main.js";
 import { registerForbiddenLocalPort, unregisterForbiddenLocalPort } from "../src/service/settings/provider-fetch.js";
 import { createSafeStorageSecretCodec } from "../src/service/settings/secret-codec.js";
-import { SETTINGS_DIR_ENV_VAR } from "../src/service/settings/types.js";
+import { SETTINGS_DIR_ENV_VAR, type LocaleMode } from "../src/service/settings/types.js";
 import {
   FORBIDDEN_LOCAL_PORTS_ENV_VAR,
   SAFE_STORAGE_TOKEN_ENV_VAR,
@@ -169,7 +175,8 @@ async function handleIncident(kind: IncidentKind, error: unknown, recoverable: b
   exitTimer?.unref();
   await recordRuntimeIncident(runtimeLog, kind, error, recoverable);
   if (!SMOKE) {
-    try { await dialog.showMessageBox({ type: "error", title: "需要重新核对", message: recoverable ? "应用遇到运行问题，已有项目事实保留。" : "应用需要关闭，已有项目事实保留。", detail: "请重新打开应用，在任务中心核对未完成任务与回执。技术信息已记录在应用文件日志中。", buttons: ["知道了"] }); } catch {}
+    const s = getMainStrings();
+    try { await dialog.showMessageBox({ type: "error", title: s.incidentTitle, message: recoverable ? s.incidentRecoverableMessage : s.incidentFatalMessage, detail: s.incidentDetail, buttons: [s.acknowledgeButton] }); } catch {}
   }
   if (!recoverable) {
     openedProjectRoot = null;
@@ -227,6 +234,45 @@ const WINDOW_THEME_OVERLAY: Record<ResolvedWindowTheme, { color: string; symbolC
 
 let currentThemeMode: WindowTheme = "dark";
 let currentWindowTheme: ResolvedWindowTheme = "dark";
+let currentLocaleMode: LocaleMode = "system";
+
+function readElectronPreferredLanguages(): string[] {
+  const langs: string[] = [];
+  try {
+    const preferred = (app as { getPreferredSystemLanguages?: () => string[] }).getPreferredSystemLanguages?.();
+    if (Array.isArray(preferred)) {
+      for (const item of preferred) {
+        if (typeof item === "string" && item.trim().length > 0) langs.push(item);
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const primary = (app as { getLocale?: () => string }).getLocale?.();
+    if (typeof primary === "string" && primary.trim().length > 0 && !langs.includes(primary)) {
+      langs.push(primary);
+    }
+  } catch {
+    // ignore
+  }
+  return langs.length > 0 ? langs : ["zh-CN"];
+}
+
+function getMainStrings(): MainProcessStrings {
+  return getMainProcessStrings(currentLocaleMode, readElectronPreferredLanguages());
+}
+
+function readPersistedLocaleMode(settingsDirectory: string): LocaleMode {
+  try {
+    const settingsFile = path.join(settingsDirectory, "settings.json");
+    if (!existsSync(settingsFile)) return "system";
+    const parsed = JSON.parse(readFileSync(settingsFile, "utf8")) as { localeMode?: unknown } | null;
+    return parseStoredLocaleMode(parsed?.localeMode);
+  } catch {
+    return "system";
+  }
+}
 
 function readPersistedThemeMode(settingsDirectory: string): StoredThemeMode {
   try {
@@ -382,14 +428,16 @@ function createWindow(initialTheme: ResolvedWindowTheme = currentWindowTheme): B
         if (openedProjectRoot !== projectRoot) return;
         if (!target) {
           runtimeLog.write("warn", "material-projection-unavailable", { kind, receipts });
-          await dialog.showMessageBox(win, { message: "材料尚未生成，或部分机器记录需要核对。", detail: "请回到应用查看对应事实；未完成重建的材料不会作为最新回执打开。", buttons: ["知道了"] });
+          const s = getMainStrings();
+          await dialog.showMessageBox(win, { message: s.materialNotReadyMessage, detail: s.materialNotReadyDetail, buttons: [s.acknowledgeButton] });
           return;
         }
         const error = await shell.openPath(target);
         if (error) throw new Error(error);
       }).catch((error: unknown) => {
         runtimeLog.write("warn", "material-open-failed", error);
-        if (!win.isDestroyed()) dialog.showErrorBox("材料未打开", "请在项目文件夹中定位材料，并在应用内核对最新事实。技术信息已记录在文件日志中。");
+        const s = getMainStrings();
+        if (!win.isDestroyed()) dialog.showErrorBox(s.materialOpenFailedTitle, s.materialOpenFailedDetail);
       });
     }
     return { action: "deny" };
@@ -636,7 +684,16 @@ function registerIpc(settingsDirectory: string): void {
       runtimeLog.write("info", "api-project-duration", { path: projectEndpoint, durationMs: Math.round(performance.now() - startedAt), status: result.status });
     }
     // 只有成功的项目切换更新资源管理器目标。刷新和失败不会改变当前项目。
-    const payload = result.body as { ok?: boolean; data?: { projectRoot?: unknown }; error?: { code?: unknown } } | null;
+    const payload = result.body as { ok?: boolean; data?: { projectRoot?: unknown; localeMode?: unknown }; error?: { code?: unknown } } | null;
+    if (
+      payload?.ok === true
+      && typeof path === "string"
+      && (path === "/api/settings" || path.startsWith("/api/settings?"))
+      && (method === "GET" || method === "PUT")
+      && payload.data?.localeMode !== undefined
+    ) {
+      currentLocaleMode = parseStoredLocaleMode(payload.data.localeMode);
+    }
     const previousProjectRoot = openedProjectRoot;
     let switchedProjectRoot = false;
     // D3-05: 仅当请求发出至今没有更新的项目切换成功（序号未变）时，not-open 才允许清空 openedProjectRoot，
@@ -673,9 +730,10 @@ function registerIpc(settingsDirectory: string): void {
         ? resolveExistingDirectoryPath((rawOptions as { defaultPath?: unknown }).defaultPath)
         : undefined;
     const defaultPath = explicitDefaultPath ?? readPersistedDefaultWorkspaceDir(settingsDirectory);
+    const s = getMainStrings();
     const dialogOptions = {
-      title: "选择创作项目文件夹",
-      buttonLabel: "选择此文件夹",
+      title: s.selectProjectFolderTitle,
+      buttonLabel: s.selectProjectFolderButton,
       properties: ["openDirectory" as const],
       ...(defaultPath ? { defaultPath } : {}),
     };
@@ -694,10 +752,18 @@ function registerIpc(settingsDirectory: string): void {
     const properties: Array<"openFile" | "multiSelections"> = options.multiple
       ? ["openFile", "multiSelections"]
       : ["openFile"];
+    const s = getMainStrings();
+    const preferredLangs = readElectronPreferredLanguages();
+    const localizedFilters = options.filters.map((filter) => ({
+      ...filter,
+      name: translateMainDynamicText(filter.name, currentLocaleMode, preferredLangs),
+    }));
     const dialogOptions = {
-      title: options.title,
+      title: options.title
+        ? translateMainDynamicText(options.title, currentLocaleMode, preferredLangs)
+        : s.selectFilesDefaultTitle,
       properties,
-      ...(options.filters.length > 0 ? { filters: options.filters } : {}),
+      ...(localizedFilters.length > 0 ? { filters: localizedFilters } : {}),
     };
     const result = win
       ? await dialog.showOpenDialog(win, dialogOptions)
@@ -789,6 +855,7 @@ app.whenReady().then(async () => {
   // 设置目录优先跟随 AVW_DESKTOP_APP_DATA_DIR，否则落在 userData/settings（应用级本机配置，绝不写创作项目目录）。
   // 密钥编解码只用系统安全存储（Windows 走 DPAPI）；本层不打印、不记录、不落盘任何密钥材料。
   const settingsDirectory = resolveAppSettingsDirectory();
+  currentLocaleMode = readPersistedLocaleMode(settingsDirectory);
   const settingsSecretCodec = createSafeStorageSecretCodec(safeStorage);
   try {
     if (serviceMode === "乙-独立子进程") {
@@ -842,7 +909,10 @@ app.whenReady().then(async () => {
         onExit: (info) => {
           openedProjectRoot = null;
           void recordRuntimeIncident(runtimeLog, "service-exit", info, true);
-          if (!info.restartScheduled && !SMOKE) void dialog.showMessageBox({ type: "warning", title: "本地服务已停止", message: "已有项目事实保留。请重新打开应用，在任务中心核对未完成任务。", buttons: ["知道了"] }).catch(() => undefined);
+          if (!info.restartScheduled && !SMOKE) {
+            const s = getMainStrings();
+            void dialog.showMessageBox({ type: "warning", title: s.serviceStoppedTitle, message: s.serviceStoppedMessage, buttons: [s.acknowledgeButton] }).catch(() => undefined);
+          }
           // 只记端口与退出码/信号，不涉令牌。
           console.error(
             `[cranefilm-desktop] 服务子进程退出：code=${info.code} signal=${info.signal ?? "-"}（存活 ${info.uptimeMs}ms）` +
@@ -895,7 +965,10 @@ app.whenReady().then(async () => {
     }
   } catch (error) {
     await recordRuntimeIncident(runtimeLog, "service-start", error, false);
-    if (!SMOKE) dialog.showErrorBox("本地服务未启动", "已有项目事实保留。请重新打开应用；如仍无法启动，可查看应用文件日志。");
+    if (!SMOKE) {
+      const s = getMainStrings();
+      dialog.showErrorBox(s.serviceNotStartedTitle, s.serviceNotStartedDetail);
+    }
     await shutdownShellResources();
     app.quit();
     return;
@@ -918,7 +991,8 @@ app.whenReady().then(async () => {
   if (!SMOKE) {
     const previousIncident = await readRuntimeIncident(runtimeLog.directory);
     if (previousIncident && !win.isDestroyed()) {
-      void dialog.showMessageBox(win, { type: "warning", title: "核对上次运行", message: previousIncident.message, buttons: ["继续打开"] })
+      const s = getMainStrings();
+      void dialog.showMessageBox(win, { type: "warning", title: s.previousIncidentTitle, message: s.previousIncidentMessage, buttons: [s.previousIncidentContinueButton] })
         .then(() => clearRuntimeIncident(runtimeLog.directory, previousIncident))
         .catch(() => undefined);
     }

@@ -7,6 +7,7 @@ import { useState } from "react";
 import { Badge } from "../../components/ui/badge.js";
 import type { ExportRouteId } from "../../lib/delivery-client.js";
 import { getDesktopBridge } from "../../lib/desktop.js";
+import { useLocale } from "../../lib/i18n.js";
 import { formatTimestamp } from "../../lib/task-format.js";
 import type { ExportSummary } from "../../lib/types.js";
 import { DeliveryNextSteps, type NextStepAction } from "./delivery-next-steps.js";
@@ -58,6 +59,7 @@ export function DeliveryExportReceipt({
   onHandleRecheck,
   onViewMaterials,
 }: DeliveryExportReceiptProps) {
+  const effectiveLocale = useLocale();
   const [copyNotice, setCopyNotice] = useState<string | null>(null);
 
   const openExportFolder = async (): Promise<void> => {
@@ -100,7 +102,7 @@ export function DeliveryExportReceipt({
   return (
     <div className="mt-3 pt-2.5 border-t border-[var(--wb-hairline)]" data-testid="export-receipt" id="delivery-export-receipt" tabIndex={-1}>
       <p className="text-body-sm font-medium" data-testid="export-receipt-title">
-        导出完成 · {formatTimestamp(receipt.exportedAt)}
+        导出完成 · {formatTimestamp(receipt.exportedAt, effectiveLocale)}
       </p>
       <dl className="text-code-sm mt-1.5 space-y-0.5">
         <div className="flex gap-2">

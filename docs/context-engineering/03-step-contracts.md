@@ -112,7 +112,7 @@ All ratified contracts are tracked in [07-decisions-and-open-questions.md](./07-
    - Bundled zero-install stdio MCP entry `out/main/mcp-entry.mjs` (`asarUnpack: ["out/main/**"]`) invoked via `ELECTRON_RUN_AS_NODE=1`.
    - MCP server exposes **13 tools** (12 `readOnly: true` + `review_push`), **12 static resources** (`cranefilm://...`), **3 resource templates**, and **6 prompts** — zero startup scan, zero writes on read paths, full path & query-param redaction.
    - Open-standard `.agents/skills/` (9 official skills) + 4 managed host pointers (`GEMINI.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`) + 11-client one-click MCP config in Desktop.
-   - Local app settings (`settings.json` in OS app data, never inside projects) include `writeMode`, `themeMode`, `localeMode` (`"system" | "zh-CN" | "en"`, D69), `externalFfmpegPath`, `defaultWorkspaceDir`, and optional `generationExtension` (`enabled: false` by default).
+   - Local app settings (`settings.json` in OS app data, never inside projects) include `writeMode`, `themeMode`, `localeMode` (`"system" | "zh-CN" | "zh-TW" | "en" | "ja" | "fr" | "es"`, D69), `externalFfmpegPath`, `defaultWorkspaceDir`, and optional `generationExtension` (`enabled: false` by default).
    - Pure-LGPL bundled FFmpeg + `packaging-audit` + `pnpm audit:public-release:strict` release gate (`PUB-01`–`PUB-07`).
 
 ---

@@ -1,7 +1,9 @@
 // E1 界面 —— 本地服务端点返回形状的渲染层镜像类型。
 // 与 src/service 的结构化结果同形（{ok:true,data} | {ok:false,error:{code,message}}）；
 // 只镜像、不 import 服务代码——端点合同冻结后，界面按此快照消费。
+import type { LocaleMode } from "../../shared/i18n/locales.js";
 export type { ProjectStepId, ProjectDocument, ProjectDocumentsView } from "../../service/project/project-documents.js";
+export type { LocaleMode };
 
 /** 总表入口：相对路径 + 打开时文件是否真实存在。 */
 export interface OverviewTableEntry {
@@ -361,7 +363,6 @@ export interface SequenceTableView {
 
 export type WriteMode = "readonly" | "approval" | "direct";
 export type ThemeMode = "dark" | "light" | "system";
-export type LocaleMode = "system" | "zh-CN" | "en";
 
 /** GET /api/settings/write-mode 的返回（只读；设置页保存值优先于环境变量；界面不再只有环境变量一条来源）。 */
 export interface WriteModeInfo {

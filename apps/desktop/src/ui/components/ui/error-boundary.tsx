@@ -2,6 +2,7 @@
 import { AlertTriangle, Home, RotateCcw } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
+import { translateText } from "../../lib/i18n.js";
 import { Button } from "./button.js";
 
 export interface ErrorBoundaryProps {
@@ -47,6 +48,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return this.props.children;
     }
     const detail = error.stack ? `${error.message}\n\n${error.stack}` : error.message;
+    const t = (zh: string): string => translateText(zh);
     return (
       <div
         role="alert"
@@ -56,7 +58,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         <div className="w-full max-w-md space-y-4 rounded-lg border border-border bg-card p-6 text-card-foreground shadow-sm">
           <div className="flex items-center gap-2 text-base font-semibold">
             <AlertTriangle aria-hidden className="h-5 w-5 shrink-0 text-[var(--wb-danger)]" />
-            <h2>页面显示出现异常</h2>
+            <h2>{t("页面显示出现异常")}</h2>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -67,7 +69,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               onClick={this.handleRetry}
             >
               <RotateCcw aria-hidden className="h-3.5 w-3.5" />
-              <span>重试</span>
+              <span>{t("重试")}</span>
             </Button>
             {this.props.onGoHome !== undefined && (
               <Button
@@ -78,14 +80,14 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                 onClick={this.handleGoHome}
               >
                 <Home aria-hidden className="h-3.5 w-3.5" />
-                <span>返回主页</span>
+                <span>{t("返回主页")}</span>
               </Button>
             )}
           </div>
           <details className="text-xs text-muted-foreground" data-testid="error-boundary-details">
-            <summary className="cursor-pointer select-none">查看详情</summary>
+            <summary className="cursor-pointer select-none">{t("查看详情")}</summary>
             <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-background/60 p-2 font-mono text-[11px]">
-              {detail || "未知渲染异常"}
+              {detail || t("未知渲染异常")}
             </pre>
           </details>
         </div>

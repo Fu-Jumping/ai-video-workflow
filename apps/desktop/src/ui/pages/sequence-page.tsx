@@ -51,6 +51,7 @@ import {
 import { projectConfigClient } from "../lib/project-config-client.js";
 import "./project-config-roughcut.css";
 import { errorGuidance } from "../lib/error-guidance.js";
+import { useLocale } from "../lib/i18n.js";
 import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExitStash } from "../lib/hot-exit-stash.js";
 import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
 import { navigate, registerNavigationGuard, type RouteParams } from "../lib/router.js";
@@ -390,6 +391,7 @@ export function SequencePage({
   initialRoughCutEnabled?: boolean;
 } = {}) {
   const summary = useSyncExternalStore(subscribeOpenSummary, getOpenSummary);
+  const effectiveLocale = useLocale();
   const writeMode = useWriteMode();
   const isReadOnly = writeMode === "readonly";
   const [summaryRefreshTick, setSummaryRefreshTick] = useState(0);
@@ -2406,7 +2408,7 @@ export function SequencePage({
             <span className="text-[12px] font-semibold">时间线片段（{snapshot.usages.length} 段）</span>
             {view?.fileExists && (
               <span className="text-[11px] text-[var(--wb-ink-3)] hidden xl:inline">
-                已保存 · {formatTimestamp(view.updatedAt ?? "")}
+                已保存 · {formatTimestamp(view.updatedAt ?? "", effectiveLocale)}
               </span>
             )}
             <div className={cn("prod-add-narrow items-center gap-1", narrow && "is-narrow")} data-testid="sequence-add-narrow">

@@ -1,6 +1,8 @@
 // E2 界面 —— 任务与体检结果的展示侧格式化与窄化工具：
-// 把任务视图、导出回执折叠成人读文案（阶段中文名、耗时、本地时间），
-// 只依赖镜像类型，不 import 服务代码。
+// 把任务视图、导出回执折叠成人读文案（阶段名、耗时、本地时间），
+// 支持全部 5 种界面语种的 Intl 日期/时长格式化。
+import { formatDurationMs, formatTimestampLocalized } from "../../shared/i18n/formatter.js";
+import { getEffectiveLocale, type ResolvedLocale } from "./i18n.js";
 import type { ExportSummary, TaskView } from "./types.js";
 
 /** 体检四阶段展示顺序与中文名（与 service 的 HEALTH_CHECK_STAGE_NAMES 同序）。 */
@@ -32,40 +34,26 @@ const STAGE_LABELS: ReadonlyMap<string, string> = new Map(
   [...HEALTH_CHECK_STAGES, ...GENERATION_STAGES, ...EXPORT_STAGES].map((stage) => [stage.name, stage.label]),
 );
 
-/** 任务类型的中文短名（按钮/徽章/文案共用，如「取消生成」「导出 · 已完成」）。 */
+/** 任务类型的短名（按钮/徽章/文案共用，如「取消生成」「导出 · 已完成」）。 */
 export function taskTypeLabel(type: string): string {
   if (type === "generation") return "生成";
   if (type === "export") return "导出";
   return "体检";
 }
 
-/** 阶段中文名；未知阶段回退原名。 */
+/** 阶段名；未知阶段回退原名。 */
 export function stageLabel(name: string): string {
   return STAGE_LABELS.get(name) ?? name;
 }
 
-/** 耗时格式化：<1 秒显示「xxx 毫秒」，<60 秒显示「x.x 秒」，否则「x 分 yy 秒」。 */
-export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms} 毫秒`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} 秒`;
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.floor((ms % 60_000) / 1000);
-  return `${minutes} 分 ${String(seconds).padStart(2, "0")} 秒`;
+/** 耗时格式化：随当前界面语言自动按本地习惯展示毫秒 / 秒 / 分秒。 */
+export function formatDuration(ms: number, locale: ResolvedLocale = getEffectiveLocale()): string {
+  return formatDurationMs(ms, locale);
 }
 
-/** ISO 时间 → 本地时区中文展示（24 小时制，如 2026/10/27 14:30:05）；无法解析时原样返回。 */
-export function formatTimestamp(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(date);
+/** ISO 时间 → 本地时区多语言展示（24 小时制）；无法解析时原样返回。 */
+export function formatTimestamp(iso: string, locale: ResolvedLocale = getEffectiveLocale()): string {
+  return formatTimestampLocalized(iso, locale);
 }
 
 /** 从任务视图窄化出导出回执；非 export、无结果或失败结果一律返回 null。 */

@@ -673,6 +673,10 @@ html[data-theme="light"] {
   background: var(--wb-hairline-strong);
 }
 
+.app-sidebar:has(.locale-picker__trigger[aria-expanded="true"]) {
+  z-index: 90;
+}
+
 .app-sidebar__footer {
   display: flex;
   flex-direction: column;
@@ -904,7 +908,117 @@ html[data-theme="light"] {
   color: var(--wb-danger);
 }
 
-/* === 7. 响应式窄窗零遮挡 === */
+/* === 7. 多语言选择菜单（LocalePicker） === */
+.locale-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  -webkit-app-region: no-drag;
+}
+
+.locale-picker__trigger[aria-expanded="true"] {
+  background: var(--wb-panel-2);
+  color: var(--wb-accent);
+}
+
+.locale-picker__menu {
+  position: absolute;
+  z-index: 120;
+  min-width: 176px;
+  padding: 5px;
+  border: 1px solid var(--wb-hairline-strong);
+  border-radius: 10px;
+  background: var(--wb-panel);
+  box-shadow: var(--shadow-overlay);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  -webkit-app-region: no-drag;
+}
+
+.locale-picker__menu--titlebar {
+  top: calc(100% + 6px);
+  right: 0;
+}
+
+.locale-picker__menu--sidebar {
+  left: calc(100% + 8px);
+  bottom: 0;
+}
+
+.locale-picker__divider {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--wb-hairline);
+}
+
+.locale-picker__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wb-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.locale-picker__item:hover {
+  background: var(--wb-panel-2);
+}
+
+.locale-picker__item:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: -1px;
+}
+
+.locale-picker__item[data-active="true"] {
+  background: var(--wb-accent-wash);
+  border-color: color-mix(in oklab, var(--wb-accent) 42%, transparent);
+  color: var(--wb-accent);
+  font-weight: 600;
+}
+
+.locale-picker__check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  flex-shrink: 0;
+}
+
+.locale-picker__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.locale-picker__badge {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--wb-panel-2);
+  color: var(--wb-ink-3);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.locale-picker__item[data-active="true"] .locale-picker__badge {
+  background: color-mix(in oklab, var(--wb-accent) 18%, transparent);
+  color: var(--wb-accent);
+}
+
+/* === 8. 响应式窄窗零遮挡 === */
 @media (max-width: 1050px) {
   .app-main-grid {
     gap: 4px;

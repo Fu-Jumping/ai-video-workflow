@@ -34,6 +34,7 @@ import { CraneFilmLogo } from "../components/cranefilm-logo.js";
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
 import { ApiError, desktopClient } from "../lib/api-client.js";
 import { errorGuidance } from "../lib/error-guidance.js";
+import { useLocale } from "../lib/i18n.js";
 import { isImeComposing } from "../lib/keyboard-guards.js";
 import { navigate } from "../lib/router.js";
 import { forgetRecentProject, formatOpenedAt, getRecentProjects, relinkRecentProject, subscribeRecentProjects } from "../lib/recent-projects.js";
@@ -180,6 +181,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
   const anyBusy = opening || creating || relinkingRoot !== null;
 
   /** 项目记忆：清单变化时（打开成功 / 移除 / 另一窗口写入）首页即时刷新。 */
+  const effectiveLocale = useLocale();
   const recent = useSyncExternalStore(subscribeRecentProjects, getRecentProjects);
 
   const presentError = (nextError: OpenErrorView | null): void => {
@@ -725,7 +727,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                         </span>
                         <span className="start-recent-item__path">{formatShortPath(item.projectRoot)}</span>
                       </span>
-                      <span className="start-recent-item__time">{formatOpenedAt(item.openedAt)}</span>
+                      <span className="start-recent-item__time">{formatOpenedAt(item.openedAt, effectiveLocale)}</span>
                     </button>
 
                     {isMissing && (

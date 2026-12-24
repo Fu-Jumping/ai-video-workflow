@@ -3048,7 +3048,7 @@ html[data-theme="light"] .pg-review .stage-foot .check-meter {
 /* 8. 键值表与摄影参数格 */
 .pg-review .kv-row {
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
+  grid-template-columns: minmax(88px, max-content) minmax(0, 1fr);
   align-items: start;
   gap: 12px;
 }
@@ -3375,7 +3375,7 @@ html[data-theme="light"] .pg-review .peek-head .btn-icon-sm:hover:not(:disabled)
 
 .pg-review .peek-kv-item {
   display: grid;
-  grid-template-columns: 78px minmax(0, 1fr);
+  grid-template-columns: minmax(78px, max-content) minmax(0, 1fr);
   gap: 8px;
   padding: 8px 10px;
   border-block-start: 1px solid var(--wb-hairline);
@@ -4837,7 +4837,7 @@ html[data-theme="light"] .pg-gen .inspector-foot .btn-soft {
 
 .pg-gen .insp-kv {
   display: grid;
-  grid-template-columns: 74px minmax(0, 1fr);
+  grid-template-columns: minmax(74px, max-content) minmax(0, 1fr);
   gap: 6px 10px;
   font-size: 12px;
 }

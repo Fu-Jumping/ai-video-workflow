@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
+import { translateUiText } from "../../shared/i18n/engine.js";
 import { useLocale } from "../lib/i18n.js";
-import { translateUiTextToEn } from "../lib/i18n-catalog-en.js";
 
 const TRANSLATABLE_ATTRS = ["placeholder", "title", "aria-label", "data-tip", "alt"] as const;
 const CJK_RE = /[\u4e00-\u9fff]/u;
@@ -30,16 +30,20 @@ function isSkippedAttrElement(el: Element | null): boolean {
 }
 
 /**
- * Bilingual DOM localization bridge for deep workspace views.
+ * Multilingual DOM localization bridge for CraneFilm Desktop (zh-CN / en / ja / fr / es).
  * - Zero overhead in Simplified Chinese ("zh-CN") mode; restores original strings cleanly on switch back.
- * - In English ("en") mode, synchronously translates UI chrome text nodes and accessible attributes
- *   before browser paint while strictly preserving user-authored project scripts, inputs, and code blocks.
+ * - Restores canonical Chinese sources before re-translating on ANY locale switch (e.g. en -> ja -> fr -> es),
+ *   preventing stale cross-locale remnants.
+ * - Strictly preserves user-authored scripts, textarea content, code blocks, markdown views, and
+ *   [data-i18n-skip="true"] nodes (such as native language autonyms).
  */
 export function LocaleBridge({ children }: { children: ReactNode }) {
   const locale = useLocale();
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const originalTextsRef = useRef(new WeakMap<Text, { raw: string; translated: string }>());
-  const originalAttrsRef = useRef(new WeakMap<Element, Map<string, { raw: string; translated: string }>>());
+  const originalTextsRef = useRef(new WeakMap<Text, { raw: string; translated: string; locale: string }>());
+  const originalAttrsRef = useRef(
+    new WeakMap<Element, Map<string, { raw: string; translated: string; locale: string }>>(),
+  );
 
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -78,8 +82,11 @@ export function LocaleBridge({ children }: { children: ReactNode }) {
       }
     };
 
+    // Always restore canonical source text first so switching directly between
+    // two non-Chinese locales (e.g. en -> ja -> fr -> es) starts from clean Chinese source strings.
+    restoreTree(root);
+
     if (locale === "zh-CN") {
-      restoreTree(root);
       return;
     }
 
@@ -89,10 +96,16 @@ export function LocaleBridge({ children }: { children: ReactNode }) {
       const value = textNode.nodeValue;
       if (!value || !CJK_RE.test(value)) return;
       const existing = origTexts.get(textNode);
-      if (existing && existing.translated === value) return;
-      const translated = translateUiTextToEn(value);
-      if (translated !== value) {
-        origTexts.set(textNode, { raw: value, translated });
+      if (existing && existing.locale === locale && existing.translated === value) return;
+      const rawSource = existing && existing.translated === value ? existing.raw : value;
+      let precedingCount: number | undefined;
+      const prevText = textNode.previousSibling?.textContent?.trim();
+      if (prevText && /^\d+$/u.test(prevText)) {
+        precedingCount = Number(prevText);
+      }
+      const translated = translateUiText(rawSource, locale, precedingCount);
+      if (translated !== rawSource) {
+        origTexts.set(textNode, { raw: rawSource, translated, locale });
         textNode.nodeValue = translated;
       }
     };
@@ -104,14 +117,15 @@ export function LocaleBridge({ children }: { children: ReactNode }) {
         if (!value || !CJK_RE.test(value)) continue;
         let attrMap = origAttrs.get(el);
         const existing = attrMap?.get(attr);
-        if (existing && existing.translated === value) continue;
-        const translated = translateUiTextToEn(value);
-        if (translated !== value) {
+        if (existing && existing.locale === locale && existing.translated === value) continue;
+        const rawSource = existing && existing.translated === value ? existing.raw : value;
+        const translated = translateUiText(rawSource, locale);
+        if (translated !== rawSource) {
           if (!attrMap) {
             attrMap = new Map();
             origAttrs.set(el, attrMap);
           }
-          attrMap.set(attr, { raw: value, translated });
+          attrMap.set(attr, { raw: rawSource, translated, locale });
           el.setAttribute(attr, translated);
         }
       }

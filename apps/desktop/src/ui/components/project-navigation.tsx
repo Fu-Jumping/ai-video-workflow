@@ -14,7 +14,6 @@ import {
   Home,
   Image as ImageIcon,
   Images,
-  Languages,
   LayoutDashboard,
   ListChecks,
   Moon,
@@ -33,7 +32,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { ApiError, desktopClient } from "../lib/api-client.js";
 import { getDesktopBridge } from "../lib/desktop.js";
 import { errorGuidance } from "../lib/error-guidance.js";
-import { getEffectiveLocale, setLocaleMode, useLocale, type ResolvedLocale } from "../lib/i18n.js";
+import { useLocale } from "../lib/i18n.js";
 import { hasUnsavedChanges, subscribeUnsavedChanges } from "../lib/hot-exit-stash.js";
 import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
 import { formatOpenedAt, getRecentProjects, subscribeRecentProjects } from "../lib/recent-projects.js";
@@ -43,6 +42,7 @@ import { EMPTY_SHELL_STATUS, useShellStatus, type ShellStatusSnapshot } from "..
 import { applyDocumentTheme, type ThemeMode } from "../lib/theme.js";
 import { cn } from "../lib/utils.js";
 import { CompletionReceipts } from "./completion-receipts.js";
+import { LocalePicker } from "./locale-picker.js";
 import { SelectionProtection } from "./workspace/selection-protection.js";
 import { useWorkspaceShot } from "./workspace/workspace-selection.js";
 
@@ -155,29 +155,6 @@ function useThemeToggle(): { effectiveTheme: "dark" | "light"; toggleTheme: () =
   return { effectiveTheme, toggleTheme };
 }
 
-function useLocaleToggle(): { effectiveLocale: ResolvedLocale; toggleLocale: () => void } {
-  const effectiveLocale = useLocale();
-
-  const toggleLocale = (): void => {
-    const currentEffective = getEffectiveLocale();
-    const next: "zh-CN" | "en" = currentEffective === "en" ? "zh-CN" : "en";
-    setLocaleMode(next);
-    window.dispatchEvent(new CustomEvent("avw-theme-save-error", { detail: { message: null } }));
-    if (typeof window !== "undefined" && window.desktop !== undefined) {
-      void desktopClient.saveAppSettings({ localeMode: next }).catch((error: unknown) => {
-        const detail = error instanceof Error ? error.message : String(error);
-        window.dispatchEvent(
-          new CustomEvent("avw-theme-save-error", {
-            detail: { message: `语言设置未保存（下次启动可能恢复）：${detail}` },
-          }),
-        );
-      });
-    }
-  };
-
-  return { effectiveLocale, toggleLocale };
-}
-
 /** 左侧纯图标导航轨 + 底部 L 形 7 步工作流条。 */
 export function ProjectNavigation({
   current,
@@ -195,7 +172,6 @@ export function ProjectNavigation({
   const projectRoot = summary?.projectRoot ?? null;
   const shot = useWorkspaceShot(projectRoot ?? "__no-project__");
   const { effectiveTheme, toggleTheme } = useThemeToggle();
-  const { effectiveLocale, toggleLocale } = useLocaleToggle();
 
   const overlayOpen = projectConfigOpen || settingsOpen;
   const workflowActive = isStepRoute(current) && !overlayOpen;
@@ -284,16 +260,7 @@ export function ProjectNavigation({
         </button>
 
         <div className="app-sidebar__footer">
-          <button
-            type="button"
-            className="app-sidebar__link"
-            data-testid="sidebar-locale-toggle"
-            aria-label={effectiveLocale === "en" ? "Switch to Simplified Chinese" : "切换为英文界面"}
-            title={effectiveLocale === "en" ? "Switch to Simplified Chinese (简体中文)" : "切换为英文界面 (English)"}
-            onClick={toggleLocale}
-          >
-            <Languages aria-hidden size={18} strokeWidth={1.65} />
-          </button>
+          <LocalePicker placement="sidebar" testId="sidebar-locale-toggle" />
 
           <button
             type="button"
@@ -373,7 +340,7 @@ function AppTitlebar({
   const recent = useSyncExternalStore(subscribeRecentProjects, getRecentProjects);
   const hasUnsaved = useSyncExternalStore(subscribeUnsavedChanges, hasUnsavedChanges);
   const { effectiveTheme, toggleTheme } = useThemeToggle();
-  const { effectiveLocale, toggleLocale } = useLocaleToggle();
+  const effectiveLocale = useLocale();
 
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [recentMenuOpen, setRecentMenuOpen] = useState(false);
@@ -608,7 +575,7 @@ function AppTitlebar({
                               {openingPath === item.projectRoot ? "打开中…" : item.projectName}
                             </span>
                             <span className="app-menu-item__meta">
-                              {isCur ? "当前" : formatOpenedAt(item.openedAt)}
+                              {isCur ? "当前" : formatOpenedAt(item.openedAt, effectiveLocale)}
                             </span>
                           </button>
                         );
@@ -748,7 +715,7 @@ function AppTitlebar({
                           </span>
                           <span className="app-recent-menu__path">{item.projectRoot}</span>
                         </span>
-                        <span className="app-recent-menu__time">{formatOpenedAt(item.openedAt)}</span>
+                        <span className="app-recent-menu__time">{formatOpenedAt(item.openedAt, effectiveLocale)}</span>
                       </button>
                     </li>
                   ))}
@@ -772,16 +739,7 @@ function AppTitlebar({
 
         {current === undefined && (
           <>
-            <button
-              type="button"
-              className="app-titlebar__action"
-              data-testid="titlebar-locale-toggle"
-              aria-label={effectiveLocale === "en" ? "Switch to Simplified Chinese" : "切换为英文界面"}
-              title={effectiveLocale === "en" ? "Switch to Simplified Chinese (简体中文)" : "切换为英文界面 (English)"}
-              onClick={toggleLocale}
-            >
-              <Languages aria-hidden size={15} strokeWidth={1.6} />
-            </button>
+            <LocalePicker placement="titlebar" testId="titlebar-locale-toggle" />
             <button
               type="button"
               className="app-titlebar__action"

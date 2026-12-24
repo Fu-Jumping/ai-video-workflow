@@ -1,35 +1,61 @@
+// Renderer-side reactive i18n store and hooks backed by shared/i18n.
 import { useSyncExternalStore } from "react";
 
-import { translateUiTextToEn } from "./i18n-catalog-en.js";
+import { translateUiText } from "../../shared/i18n/engine.js";
+import {
+  formatDurationLocalized,
+  formatMessage,
+  formatRelativeOpenedAt,
+  formatShortDate,
+  formatTimestampLocalized,
+  type MessageParams,
+} from "../../shared/i18n/formatter.js";
+import {
+  getIntlLocale,
+  isLocaleMode,
+  isResolvedLocale,
+  LOCALE_LIST,
+  LOCALE_METADATA,
+  LOCALE_MODES,
+  matchLanguageTag,
+  readRuntimePreferredLanguages,
+  resolveEffectiveLocale,
+  SUPPORTED_LOCALES,
+  TARGET_LOCALES,
+  type LocaleMeta,
+  type LocaleMode,
+  type ResolvedLocale,
+  type TargetLocale,
+} from "../../shared/i18n/locales.js";
 
-export const LOCALE_MODES = ["system", "zh-CN", "en"] as const;
-export type LocaleMode = (typeof LOCALE_MODES)[number];
-export type ResolvedLocale = "zh-CN" | "en";
+export {
+  formatDurationLocalized,
+  formatMessage,
+  formatRelativeOpenedAt,
+  formatShortDate,
+  formatTimestampLocalized,
+  getIntlLocale,
+  isLocaleMode,
+  isResolvedLocale,
+  LOCALE_LIST,
+  LOCALE_METADATA,
+  LOCALE_MODES,
+  matchLanguageTag,
+  readRuntimePreferredLanguages,
+  resolveEffectiveLocale,
+  SUPPORTED_LOCALES,
+  TARGET_LOCALES,
+  type LocaleMeta,
+  type LocaleMode,
+  type MessageParams,
+  type ResolvedLocale,
+  type TargetLocale,
+};
 
 export const LOCALE_CHANGE_EVENT = "cranefilm-locale-change";
 
 let currentLocaleMode: LocaleMode = "system";
 const listeners = new Set<() => void>();
-
-function readNavigatorLanguage(): string {
-  if (typeof navigator === "undefined") return "zh-CN";
-  const primary = typeof navigator.language === "string" && navigator.language.trim().length > 0
-    ? navigator.language
-    : Array.isArray(navigator.languages) && typeof navigator.languages[0] === "string"
-      ? navigator.languages[0]
-      : "en";
-  return primary;
-}
-
-export function resolveEffectiveLocale(mode: LocaleMode, navigatorLang?: string): ResolvedLocale {
-  if (mode === "zh-CN") return "zh-CN";
-  if (mode === "en") return "en";
-  const lang = (navigatorLang ?? readNavigatorLanguage()).trim().toLowerCase();
-  if (lang === "zh" || lang.startsWith("zh-") || lang.startsWith("zh_")) {
-    return "zh-CN";
-  }
-  return "en";
-}
 
 export function getLocaleMode(): LocaleMode {
   return currentLocaleMode;
@@ -39,11 +65,16 @@ export function getEffectiveLocale(): ResolvedLocale {
   return resolveEffectiveLocale(currentLocaleMode);
 }
 
-export function applyDocumentLocale(mode: LocaleMode, navigatorLang?: string): ResolvedLocale {
-  const effective = resolveEffectiveLocale(mode, navigatorLang);
+export function applyDocumentLocale(
+  mode: LocaleMode,
+  preferred?: string | readonly string[],
+): ResolvedLocale {
+  const effective = resolveEffectiveLocale(mode, preferred);
   if (typeof document !== "undefined") {
-    document.documentElement.lang = effective;
+    const meta = LOCALE_METADATA[effective];
+    document.documentElement.lang = meta.htmlLang;
     document.documentElement.dataset.locale = effective;
+    document.documentElement.dir = meta.direction;
     if (document.title === "" || document.title === "AVW 桌面" || document.title.startsWith("CraneFilm")) {
       document.title = "CraneFilm";
     }
@@ -64,7 +95,9 @@ export function setLocaleMode(mode: LocaleMode): ResolvedLocale {
   if (changed) {
     emitLocaleChange();
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent(LOCALE_CHANGE_EVENT, { detail: { localeMode: mode, locale: effective } }));
+      window.dispatchEvent(
+        new CustomEvent(LOCALE_CHANGE_EVENT, { detail: { localeMode: mode, locale: effective } }),
+      );
     }
   }
   return effective;
@@ -106,24 +139,29 @@ export function useLocale(): ResolvedLocale {
   return useSyncExternalStore(subscribeLocale, getEffectiveLocale, getEffectiveLocale);
 }
 
-export function translateText(zhText: string, locale: ResolvedLocale = getEffectiveLocale()): string {
-  if (locale === "zh-CN" || !zhText) return zhText;
-  return translateUiTextToEn(zhText);
+export function translateText(
+  zhText: string,
+  locale: ResolvedLocale = getEffectiveLocale(),
+): string {
+  return translateUiText(zhText, locale);
 }
 
 export function useT(): {
   locale: ResolvedLocale;
   localeMode: LocaleMode;
-  t: (zhText: string) => string;
-  pick: <T>(zh: T, en: T) => T;
+  t: (zhText: string, params?: MessageParams) => string;
+  pick: <T>(byLocale: Record<ResolvedLocale, T>) => T;
 } {
   const locale = useLocale();
   const localeMode = useLocaleMode();
   return {
     locale,
     localeMode,
-    t: (zhText: string) => translateText(zhText, locale),
-    pick: <T,>(zh: T, en: T) => (locale === "en" ? en : zh),
+    t: (zhText: string, params?: MessageParams) => {
+      const translated = translateText(zhText, locale);
+      return params ? formatMessage(translated, params, locale) : translated;
+    },
+    pick: <T,>(byLocale: Record<ResolvedLocale, T>) => byLocale[locale],
   };
 }
 

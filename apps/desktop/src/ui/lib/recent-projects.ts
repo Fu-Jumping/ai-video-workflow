@@ -1,6 +1,8 @@
 // 项目记忆 —— 渲染层的「最近打开项目」清单，只记项目根路径 / 项目名 / 打开时间。
 // 落在渲染层 localStorage：下次启动应用仍在；不新增 IPC、服务端端点或项目数据持久化合同。
 // 设计取舍：清单是「快速入口」而非事实来源，损坏、配额不足、隐私模式一律静默降级，绝不阻断打开项目。
+import { formatRelativeOpenedAt } from "../../shared/i18n/formatter.js";
+import { getEffectiveLocale, type ResolvedLocale } from "./i18n.js";
 import type { OpenProjectSummary } from "./types.js";
 
 export const RECENT_PROJECTS_STORAGE_KEY = "avw.recent-projects.v1";
@@ -147,18 +149,9 @@ export function clearRecentProjects(): void {
   listeners.forEach((listener) => listener());
 }
 
-/** 相对时间只用于展示，不参与排序或持久化。 */
-export function formatOpenedAt(openedAt: string): string {
-  const at = Date.parse(openedAt);
-  if (!Number.isFinite(at)) return "";
-  const minutes = Math.max(0, Math.floor((Date.now() - at) / 60000));
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${minutes} 分钟前`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  const days = Math.floor(hours / 24);
-  if (days <= 7) return `${days} 天前`;
-  return new Date(at).toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
+/** 相对时间只用于展示，不参与排序或持久化；跟随当前界面语言格式化。 */
+export function formatOpenedAt(openedAt: string, locale: ResolvedLocale = getEffectiveLocale()): string {
+  return formatRelativeOpenedAt(openedAt, locale);
 }
 
 // 同机多窗口：另一个窗口写入清单时让本地缓存失效并刷新订阅者。

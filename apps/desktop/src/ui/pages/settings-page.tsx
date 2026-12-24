@@ -46,7 +46,7 @@ import {
 } from "../lib/generation-extension-client.js";
 import { getOpenSummary, subscribeOpenSummary } from "../lib/session-store.js";
 import { navigate } from "../lib/router.js";
-import { setLocaleMode } from "../lib/i18n.js";
+import { LOCALE_LIST, LOCALE_METADATA, setLocaleMode, useLocale } from "../lib/i18n.js";
 import { applyDocumentTheme } from "../lib/theme.js";
 import type {
   AboutInfoView,
@@ -1130,10 +1130,14 @@ const THEME_MODES: ReadonlyArray<{ value: ThemeMode; title: string }> = [
   { value: "system", title: "跟随系统" },
 ];
 
-const LOCALE_MODES: ReadonlyArray<{ value: LocaleMode; title: string }> = [
+const LOCALE_MODES: ReadonlyArray<{ value: LocaleMode; title: string; autonym?: boolean; badge?: string }> = [
   { value: "system", title: "系统默认" },
-  { value: "zh-CN", title: "简体中文" },
-  { value: "en", title: "English" },
+  ...LOCALE_LIST.map((item) => ({
+    value: item.code as LocaleMode,
+    title: item.autonym,
+    autonym: true,
+    badge: item.shortBadge,
+  })),
 ];
 
 const SAVE_ADVICE: Record<string, string> = {
@@ -1208,6 +1212,7 @@ export function SettingsPage({
   onClose?: () => void;
   registerCloseHandler?: (handler: (() => void) | null) => void;
 } = {}) {
+  const effectiveLocale = useLocale();
   const [view, setView] = useState<AppSettingsView | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [tab, setTab] = useState<TabId>("general");
@@ -1710,7 +1715,7 @@ export function SettingsPage({
           ))}
         </div>
 
-        <div className="settings-choices pt-3 border-t border-[var(--wb-hairline)]" role="radiogroup" aria-label="界面语言" data-testid="settings-locale-mode" style={{ marginTop: 12 }}>
+        <div className="settings-choices settings-choices--locale-grid pt-3 border-t border-[var(--wb-hairline)]" role="radiogroup" aria-label="界面语言" data-testid="settings-locale-mode" style={{ marginTop: 12 }}>
           {LOCALE_MODES.map((item) => (
             <label key={item.value} className="settings-choice" data-checked={draft.localeMode === item.value ? "true" : "false"}>
               <input
@@ -1720,8 +1725,19 @@ export function SettingsPage({
                 checked={draft.localeMode === item.value}
                 onChange={() => updateGeneral({ localeMode: item.value })}
               />
-              <span className="settings-choice__text">
-                <span className="settings-choice__title">{item.title}</span>
+              <span className="settings-choice__text settings-choice__text--inline">
+                <span className="settings-choice__title" {...(item.autonym ? { "data-i18n-skip": "true" } : {})}>
+                  {item.title}
+                </span>
+                {item.value === "system" ? (
+                  <span className="settings-choice__badge" data-i18n-skip="true">
+                    {LOCALE_METADATA[effectiveLocale].autonym}
+                  </span>
+                ) : item.badge ? (
+                  <span className="settings-choice__badge" data-i18n-skip="true">
+                    {item.badge}
+                  </span>
+                ) : null}
               </span>
             </label>
           ))}

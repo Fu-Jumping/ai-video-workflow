@@ -38,9 +38,9 @@ function makeSettings(overrides: Partial<AppSettingsView> = {}): AppSettingsView
   };
 }
 
-function setNavigatorLanguage(lang: string): void {
+function setNavigatorLanguage(lang: string, langs?: string[]): void {
   Object.defineProperty(navigator, "language", { value: lang, configurable: true, writable: true });
-  Object.defineProperty(navigator, "languages", { value: [lang], configurable: true, writable: true });
+  Object.defineProperty(navigator, "languages", { value: langs ?? [lang], configurable: true, writable: true });
 }
 
 beforeEach(() => {
@@ -63,18 +63,30 @@ afterEach(() => {
   }
 });
 
-describe("CraneFilm Desktop EN/ZH Bilingual UI (D69)", () => {
-  it("resolves system locale from navigator.language cleanly", () => {
+describe("CraneFilm Desktop Multilingual UI (EN/ZH baseline + 6-locale resolution)", () => {
+  it("resolves system locale from BCP-47 language tags and preference arrays cleanly", () => {
     expect(resolveEffectiveLocale("system", "en-US")).toBe("en");
     expect(resolveEffectiveLocale("system", "en-GB")).toBe("en");
-    expect(resolveEffectiveLocale("system", "ja-JP")).toBe("en");
+    expect(resolveEffectiveLocale("system", "ja-JP")).toBe("ja");
+    expect(resolveEffectiveLocale("system", "fr-FR")).toBe("fr");
+    expect(resolveEffectiveLocale("system", "fr-CA")).toBe("fr");
+    expect(resolveEffectiveLocale("system", "es-ES")).toBe("es");
+    expect(resolveEffectiveLocale("system", "es-419")).toBe("es");
     expect(resolveEffectiveLocale("system", "zh-CN")).toBe("zh-CN");
-    expect(resolveEffectiveLocale("system", "zh-TW")).toBe("zh-CN");
+    expect(resolveEffectiveLocale("system", "zh-SG")).toBe("zh-CN");
+    expect(resolveEffectiveLocale("system", "zh-Hans")).toBe("zh-CN");
+    expect(resolveEffectiveLocale("system", "zh-TW")).toBe("zh-TW");
+    expect(resolveEffectiveLocale("system", "zh-HK")).toBe("zh-TW");
+    expect(resolveEffectiveLocale("system", "zh-Hant")).toBe("zh-TW");
+    expect(resolveEffectiveLocale("system", "de-DE")).toBe("en");
+    expect(resolveEffectiveLocale("system", ["de-DE", "ja-JP", "en-US"])).toBe("ja");
     expect(resolveEffectiveLocale("zh-CN", "en-US")).toBe("zh-CN");
+    expect(resolveEffectiveLocale("zh-TW", "en-US")).toBe("zh-TW");
     expect(resolveEffectiveLocale("en", "zh-CN")).toBe("en");
+    expect(resolveEffectiveLocale("fr", "zh-CN")).toBe("fr");
   });
 
-  it("auto-follows non-Chinese OS locale on Start page and toggles live via titlebar button", async () => {
+  it("auto-follows non-Chinese OS locale on Start page and switches live via titlebar picker", async () => {
     setNavigatorLanguage("en-US");
     resetLocaleForTests();
 
@@ -105,8 +117,10 @@ describe("CraneFilm Desktop EN/ZH Bilingual UI (D69)", () => {
     expect(screen.getByTestId("open-existing-button")).toHaveTextContent("Open Project");
     expect(screen.getByTestId("recent-projects")).toHaveTextContent("Recent Projects");
 
-    // Click quick toggle in titlebar -> switches immediately to zh-CN and persists
+    // Open language menu in titlebar and select Simplified Chinese
     fireEvent.click(screen.getByTestId("titlebar-locale-toggle"));
+    const menu = await screen.findByTestId("titlebar-locale-toggle-menu");
+    fireEvent.click(within(menu).getByRole("menuitemradio", { name: /简体中文/u }));
     await waitFor(() => expect(document.documentElement.lang).toBe("zh-CN"));
     await waitFor(() => expect(screen.getByTestId("open-create-modal")).toHaveTextContent("新建项目"));
     expect(screen.getByTestId("open-existing-button")).toHaveTextContent("打开项目");
@@ -148,7 +162,7 @@ describe("CraneFilm Desktop EN/ZH Bilingual UI (D69)", () => {
     // Open Settings via sidebar and switch to English
     fireEvent.click(screen.getByTestId("sidebar-settings"));
     const localeGroup = await screen.findByTestId("settings-locale-mode");
-    const enRadio = within(localeGroup).getByRole("radio", { name: "English" });
+    const enRadio = within(localeGroup).getByRole("radio", { name: /English/u });
     fireEvent.click(enRadio);
 
     await waitFor(() => expect(document.documentElement.lang).toBe("en"));
@@ -172,8 +186,10 @@ describe("CraneFilm Desktop EN/ZH Bilingual UI (D69)", () => {
     expect(stepbar.querySelector('[data-step="storyboard"]')).toHaveAttribute("aria-label", "Storyboard & Shots");
     expect(stepbar.querySelector('[data-step="production"]')).toHaveAttribute("aria-label", "Sequence & Export");
 
-    // Sidebar quick toggle restores Simplified Chinese cleanly
+    // Sidebar picker restores Simplified Chinese cleanly
     fireEvent.click(screen.getByTestId("sidebar-locale-toggle"));
+    const sideMenu = await screen.findByTestId("sidebar-locale-toggle-menu");
+    fireEvent.click(within(sideMenu).getByRole("menuitemradio", { name: /简体中文/u }));
     await waitFor(() => expect(document.documentElement.lang).toBe("zh-CN"));
     await waitFor(() => expect(screen.getByTestId("app-titlebar")).toHaveTextContent("项目总览"));
     expect(sidebar.querySelector('[data-nav="overview"]')).toHaveAttribute("aria-label", "项目总览");

@@ -362,6 +362,29 @@
 /* ---------------- 写入档位 / 并发 / 其它页签 ---------------- */
 
 .settings-choices { display: flex; flex-direction: column; gap: 0.35rem; }
+.settings-choices--locale-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.45rem;
+}
+.settings-choice__text--inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.settings-choice__badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--wb-panel-2);
+  color: var(--wb-ink-3);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+}
 
 .settings-choice {
   display: flex;

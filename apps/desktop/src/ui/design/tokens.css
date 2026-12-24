@@ -584,7 +584,18 @@ html[data-theme="light"],
   }
 }
 
-/* 全应用禁用衬线体；时间码与数值使用等宽与等宽数字 */
+/* 全应用禁用衬线体；按语种优化字体栈（繁体正体、日语原生字形、西文 Geist Sans），时间码与数值使用等宽数字 */
+:root[data-locale="zh-TW"] {
+  --font-sans: "Geist Sans", "PingFang TC", "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans TC", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+:root[data-locale="ja"] {
+  --font-sans: "Geist Sans", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Meiryo", "Noto Sans JP", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+:root[data-locale="en"],
+:root[data-locale="fr"],
+:root[data-locale="es"] {
+  --font-sans: "Geist Sans", "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+}
 body, button, input, select, textarea, option, dialog, summary {
   font-family: var(--font-sans);
 }

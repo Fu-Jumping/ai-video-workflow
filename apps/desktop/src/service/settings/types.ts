@@ -1,5 +1,6 @@
 // V6 精简设置能力 —— 本机应用级设置的类型与公开视图。
 // 边界：设置只存本机应用数据目录，绝不写入创作项目。
+import { LOCALE_MODES, type LocaleMode } from "../../shared/i18n/locales.js";
 import type { WriteMode } from "./write-mode.js";
 
 /** 应用数据目录覆盖变量（缺省按平台落到 %APPDATA%/cranefilm-desktop/settings 等；测试与子进程共用）。 */
@@ -8,8 +9,7 @@ export const SETTINGS_DIR_ENV_VAR = "AVW_DESKTOP_APP_DATA_DIR";
 export const THEME_MODES = ["dark", "light", "system"] as const;
 export type ThemeMode = (typeof THEME_MODES)[number];
 
-export const LOCALE_MODES = ["system", "zh-CN", "en"] as const;
-export type LocaleMode = (typeof LOCALE_MODES)[number];
+export { LOCALE_MODES, type LocaleMode };
 
 /** 单项生效来源：设置页保存值 / 环境变量 / 内置默认。 */
 export type SettingSource = "settings" | "env" | "default";

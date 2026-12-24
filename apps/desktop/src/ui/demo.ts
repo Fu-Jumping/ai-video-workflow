@@ -90,7 +90,21 @@ const HEALTH_SUMMARY: HealthCheckSummary = {
 export function installDemoBridge(): void {
   const ok = <T,>(data: T): ApiRequestResult => ({ status: 200, body: { ok: true, data } });
   const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-  const initialLocale = params?.get("lang") === "en" ? "en" : params?.get("lang") === "zh" ? "zh-CN" : "system";
+  const rawLang = params?.get("lang");
+  const initialLocale =
+    rawLang === "en" ||
+    rawLang === "ja" ||
+    rawLang === "fr" ||
+    rawLang === "es" ||
+    rawLang === "zh-CN" ||
+    rawLang === "zh-TW" ||
+    rawLang === "system"
+      ? rawLang
+      : rawLang === "zh"
+        ? "zh-CN"
+        : rawLang === "tw" || rawLang === "zh-tw" || rawLang === "zh-Hant"
+          ? "zh-TW"
+          : "system";
   let settings = {
     writeMode: {
       value: "approval",
