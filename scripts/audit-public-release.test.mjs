@@ -285,8 +285,10 @@ describe("audit-public-release (PUB-01 ~ PUB-07)", () => {
     if (!created) return;
 
     const res = auditPublicRelease({ rootDir: dir, trackedFiles: ["README.md", "linked.txt"] });
-    assert.equal(res.ok, true);
-    assert.equal(res.blocking.length, 0);
+    // Must not follow the symlink to read outsideSecret (no PUB-03 leak), and must block tracked symlinks (ZERO-SYMLINK).
+    assert.equal(res.blocking.some((f) => f.file === "linked.txt" && f.rule === "PUB-03"), false);
+    assert.equal(res.blocking.some((f) => f.file === "linked.txt" && f.rule === "ZERO-SYMLINK"), true);
+    assert.equal(res.ok, false);
   });
 
   test("PUB-06 resolves VitePress docs/public/ root-relative assets while still blocking missing root assets", () => {
@@ -457,5 +459,46 @@ describe("audit-public-release (PUB-01 ~ PUB-07)", () => {
       ])
     );
     assert.equal(pub06.some((f) => f.message.includes("licenses/")), false);
+  });
+
+  test("CF1 #4: ZERO-SYMLINK rejects tracked file inside symlinked/junctioned parent directory", () => {
+    const dir = createTempRepo({
+      "docs/zh/real.md": "# Real\n",
+    });
+    const fakeKey = "sk-" + "1234567890".repeat(3);
+    const outsideDir = createTempRepo({
+      "secret.md": `# Leak\n\nconst sk = '${fakeKey}';\n`,
+    });
+    const linkDir = path.join(dir, "docs", "zh", "extlink");
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    fs.symlinkSync(outsideDir, linkDir, linkType);
+
+    const res = auditPublicRelease({
+      rootDir: dir,
+      trackedFiles: ["docs/zh/real.md", "docs/zh/extlink/secret.md"],
+    });
+    assert.equal(res.ok, false);
+    assert.equal(
+      res.blocking.some((f) => f.rule === "ZERO-SYMLINK" && f.file === "docs/zh/extlink/secret.md"),
+      true
+    );
+    // Must not follow the directory link and scan secret.md contents as PUB-01/PUB-02
+    assert.equal(res.blocking.some((f) => f.file === "docs/zh/extlink/secret.md" && f.rule !== "ZERO-SYMLINK"), false);
+  });
+
+  test("CF1 #5: isPublicDoc matches public doc paths case-insensitively", () => {
+    const dir = createTempRepo({
+      "README.MD": "# Readme\n\n[Dead](./missing-readme-link.md)\n",
+      "DOCS/ZH/guide.MD": "# Guide\n\n[Dead](./missing-guide-link.md)\n",
+      "DOCS/.VITEPRESS/dist/ignored.MD": "[Ignored](./missing-vp-link.md)\n",
+    });
+
+    const res = auditPublicRelease({
+      rootDir: dir,
+      trackedFiles: ["README.MD", "DOCS/ZH/guide.MD", "DOCS/.VITEPRESS/dist/ignored.MD"],
+    });
+    assert.equal(res.ok, false);
+    const pub06Files = new Set(res.blocking.filter((f) => f.rule === "PUB-06").map((f) => f.file));
+    assert.deepEqual(pub06Files, new Set(["README.MD", "DOCS/ZH/guide.MD"]));
   });
 });

@@ -30,8 +30,8 @@ export const DOCS_PARITY_EXTENSIONS = new Set([
   ".webp",
 ]);
 
-const SYMLINK_SCAN_ROOTS = ["docs", ".github", "packs", "apps"];
-const SYMLINK_SKIP_DIR_NAMES = new Set(["node_modules", "dist", "out"]);
+const SYMLINK_SCAN_ROOTS = ["docs", ".github", "packs", "apps", "scripts", "scaffolds", "schemas", "examples"];
+const SYMLINK_SKIP_DIR_NAMES = new Set(["node_modules"]);
 const MIN_SUBSTANTIVE_DOC_CHARS = 60;
 
 function toPosix(relPath) {
@@ -72,7 +72,7 @@ export function stripFrontmatter(markdown) {
 }
 
 export function extractSubstantiveBody(markdown) {
-  const body = stripFrontmatter(markdown);
+  const body = stripFrontmatter(markdown).replace(/<!--[\s\S]*?-->/g, "");
   const keptLines = [];
   for (const rawLine of body.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
@@ -432,8 +432,9 @@ function checkDocsParity(errors, rootDir) {
   return { enCount: enFiles.length, zhCount: zhFiles.length };
 }
 
-function isSkippedVitePressBuildDir(relPath) {
+function isSkippedBuildOutputDir(relPath) {
   return (
+    /^apps\/[^/]+\/(?:dist|out)(?:\/|$)/.test(relPath) ||
     relPath === "docs/.vitepress/cache" ||
     relPath === "docs/.vitepress/dist" ||
     relPath === ".vitepress/cache" ||
@@ -462,7 +463,7 @@ function scanSymlinksInTree(errors, rootDir, startDir) {
     if (SYMLINK_SKIP_DIR_NAMES.has(name)) continue;
     const fullPath = path.join(startDir, name);
     const relPath = toPosix(path.relative(rootDir, fullPath));
-    if (isSkippedVitePressBuildDir(relPath)) continue;
+    if (isSkippedBuildOutputDir(relPath)) continue;
 
     const stat = lstatOrNull(fullPath);
     if (!stat) continue;

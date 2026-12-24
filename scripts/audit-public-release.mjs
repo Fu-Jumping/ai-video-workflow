@@ -132,27 +132,63 @@ const PLACEHOLDER_HOSTS = new Set([
   "example.invalid",
 ]);
 
+const KNOWN_TEXT_EXTENSIONS = new Set([
+  ".md",
+  ".txt",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".tsx",
+  ".jsx",
+  ".json",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".xml",
+  ".html",
+  ".htm",
+  ".css",
+  ".scss",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".ps1",
+  ".bat",
+  ".cmd",
+  ".py",
+  ".rs",
+  ".go",
+  ".sql",
+  ".csv",
+  ".tsv",
+  ".ini",
+  ".cfg",
+  ".conf",
+  ".env",
+]);
+
 const WINDOWS_DRIVE_PERSONAL_RE =
   /(?:^|[^A-Za-z0-9+.-])([A-Za-z]:(?:\\\\|[\\/](?!\/))(?:project|develop-G|software|Users|worktree)(?=$|[^A-Za-z0-9_-]))/gi;
-const UNIX_HOME_RE = /(?:^|[^A-Za-z0-9_.-])((?:\/Users\/|\/home\/)[A-Za-z0-9._-]+)/g;
+const UNIX_HOME_RE = /(?:^|[^A-Za-z0-9_.-])((?:\/Users\/|\/home\/)[A-Za-z0-9._-]+)/gi;
 const WINDOWS_APPDATA_RE = /AppData(?:\\\\|[\\/])(?:Local|Roaming)/gi;
 
 const PUB02_TEXT_RE =
-  /(?:docs[\\/]local-only|(?:ai-video-workflow|cranefilm)-worktree|desktop-discussion|EchoFrame|DokiTV|Mimosa)/gi;
+  /(?:docs(?:\\\\|[\\/])local-only|(?:ai-video-workflow|cranefilm)-worktree|desktop-discussion|EchoFrame|DokiTV|Mimosa)/gi;
 
 const OPENAI_KEY_RE = /\bsk-(?:proj-|svcacct-|ant-)?[A-Za-z0-9_-]{20,}/g;
 const GOOGLE_KEY_RE = /\bAIza[0-9A-Za-z\-_]{30,}/g;
 const GITHUB_TOKEN_RE = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g;
 const PRIVATE_KEY_RE = /-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----/g;
 const CREDENTIAL_URL_RE =
-  /https?:\/\/[^/\s:@"'`<>]+:[^/\s:@"'`<>]+@([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])/gi;
+  /(?:https?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|ftp|ftps|ssh|git|wss?|amqps?):\/\/[^/\s:@"'`<>]+:[^/\s@"'`<>]+@([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])/gi;
 
 const PUB05_PATTERNS = [
   { label: "Invoke-Expression", regex: /\bInvoke-Expression\b/i },
   { label: "PowerShell iex", regex: /(?<![A-Za-z0-9_])iex(?:\s+|\()/i },
   {
     label: "remote pipe shell",
-    regex: /\b(?:curl|wget)\b[^\r\n]*\|[^\r\n]*\b(?:sh|bash|pwsh|powershell)\b/i,
+    regex: /\b(?:curl|wget)\b[^\r\n]*\|[^\r\n]*\b(?:sh|bash|zsh|dash|ksh|ash|pwsh|powershell)\b/i,
   },
   {
     label: "PowerShell web-to-iex pipe",
@@ -221,19 +257,40 @@ export function listTrackedFiles(rootDir, env = process.env) {
     .map((entry) => toPosix(entry));
 }
 
+function decodeUtf16Be(buf) {
+  const usable = buf.length - (buf.length % 2);
+  const swapped = Buffer.allocUnsafe(usable);
+  for (let i = 0; i < usable; i += 2) {
+    swapped[i] = buf[i + 1];
+    swapped[i + 1] = buf[i];
+  }
+  return swapped.toString("utf16le");
+}
+
 function readTextIfNotBinary(fullPath, relPath) {
   const ext = path.extname(relPath).toLowerCase();
-  if (SKIP_TEXT_EXTENSIONS.has(ext)) return null;
+  if (SKIP_TEXT_EXTENSIONS.has(ext)) return { text: null, unexpectedNul: false };
   let stat;
   try {
     stat = fs.lstatSync(fullPath);
   } catch {
-    return null;
+    return { text: null, unexpectedNul: false };
   }
-  if (stat.isSymbolicLink() || !stat.isFile()) return null;
+  if (stat.isSymbolicLink() || !stat.isFile()) return { text: null, unexpectedNul: false };
   const buf = fs.readFileSync(fullPath);
-  if (buf.includes(0)) return null;
-  return buf.toString("utf8");
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return { text: buf.subarray(2).toString("utf16le").replace(/\0/g, ""), unexpectedNul: false };
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    return { text: decodeUtf16Be(buf.subarray(2)).replace(/\0/g, ""), unexpectedNul: false };
+  }
+  if (buf.includes(0)) {
+    if (KNOWN_TEXT_EXTENSIONS.has(ext)) {
+      return { text: buf.toString("utf8").replace(/\0/g, ""), unexpectedNul: true };
+    }
+    return { text: null, unexpectedNul: false };
+  }
+  return { text: buf.toString("utf8"), unexpectedNul: false };
 }
 
 function addFinding(findings, { rule, file, line = null, message, snippet = null }, strict) {
@@ -282,7 +339,7 @@ function checkPub01(findings, relPath, lines, strict) {
     for (const match of lineText.matchAll(UNIX_HOME_RE)) {
       const token = match[1];
       if (inTest) {
-        const userMatch = token.match(/^\/(?:Users|home)\/([A-Za-z0-9._-]+)/);
+        const userMatch = token.match(/^\/(?:Users|home)\/([A-Za-z0-9._-]+)/i);
         if (userMatch && TEST_PLACEHOLDER_USERS.has(userMatch[1].toLowerCase())) {
           continue;
         }
@@ -329,14 +386,15 @@ function checkPub01(findings, relPath, lines, strict) {
 }
 
 function checkPub02Path(findings, relPath, strict) {
+  const lowerRel = relPath.toLowerCase();
   if (
-    relPath.startsWith(".cranefilm/") ||
-    relPath.includes("/.cranefilm/") ||
-    relPath.startsWith(".avw/") ||
-    relPath.includes("/.avw/") ||
-    relPath.startsWith(".libtv/") ||
-    relPath.includes("/.libtv/") ||
-    relPath.startsWith("docs/local-only/")
+    lowerRel.startsWith(".cranefilm/") ||
+    lowerRel.includes("/.cranefilm/") ||
+    lowerRel.startsWith(".avw/") ||
+    lowerRel.includes("/.avw/") ||
+    lowerRel.startsWith(".libtv/") ||
+    lowerRel.includes("/.libtv/") ||
+    lowerRel.startsWith("docs/local-only/")
   ) {
     addFinding(
       findings,
@@ -430,7 +488,8 @@ function checkPub04(findings, relPath, strict) {
       strict
     );
   }
-  if (relPath === "FIX_PLAN.md" || relPath.startsWith("apps/desktop/docs/")) {
+  const lowerRel = relPath.toLowerCase();
+  if (lowerRel === "fix_plan.md" || lowerRel.startsWith("apps/desktop/docs/")) {
     addFinding(
       findings,
       {
@@ -445,24 +504,31 @@ function checkPub04(findings, relPath, strict) {
 
 function checkPub05(findings, relPath, lines, strict) {
   if (PUB05_WHITELIST.has(relPath)) return;
-  for (let idx = 0; idx < lines.length; idx += 1) {
-    const lineText = lines[idx];
+  let idx = 0;
+  while (idx < lines.length) {
+    const startLineNum = idx + 1;
+    let combined = lines[idx];
+    while (/(?:\\|`)[ \t]*$/.test(combined) && idx + 1 < lines.length) {
+      idx += 1;
+      combined = combined.replace(/(?:\\|`)[ \t]*$/, " ") + lines[idx].trimStart();
+    }
     for (const pattern of PUB05_PATTERNS) {
-      if (pattern.regex.test(lineText)) {
+      if (pattern.regex.test(combined)) {
         addFinding(
           findings,
           {
             rule: "PUB-05",
             file: relPath,
-            line: idx + 1,
+            line: startLineNum,
             message: `命中无校验远程管道安装/执行语法 (${pattern.label})`,
-            snippet: lineText.trim().slice(0, 160),
+            snippet: combined.trim().slice(0, 160),
           },
           strict
         );
         break;
       }
     }
+    idx += 1;
   }
 }
 
@@ -478,17 +544,161 @@ const PUBLIC_ROOT_DOCS = new Set([
   "docs/index.md",
 ]);
 
+const PUBLIC_ROOT_DOCS_LOWER = new Set([...PUBLIC_ROOT_DOCS].map((docPath) => docPath.toLowerCase()));
+
 function isPublicDoc(relPath) {
-  if (relPath.startsWith("docs/.vitepress/") || relPath.includes("/.vitepress/")) {
+  const lowerRel = relPath.toLowerCase();
+  if (lowerRel.startsWith("docs/.vitepress/") || lowerRel.includes("/.vitepress/")) {
     return false;
   }
-  if (PUBLIC_ROOT_DOCS.has(relPath)) return true;
-  if (!relPath.endsWith(".md")) return false;
+  if (PUBLIC_ROOT_DOCS_LOWER.has(lowerRel)) return true;
+  if (!lowerRel.endsWith(".md")) return false;
   return (
-    relPath.startsWith("docs/zh/") ||
-    relPath.startsWith("docs/en/") ||
-    relPath.startsWith(".github/skills/")
+    lowerRel.startsWith("docs/zh/") ||
+    lowerRel.startsWith("docs/en/") ||
+    lowerRel.startsWith(".github/skills/")
   );
+}
+
+function stripInlineCodeSpansLine(line) {
+  let result = "";
+  let segStart = 0;
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === "\\" && i + 1 < line.length && (line[i + 1] === "\\" || line[i + 1] === "`")) {
+      i += 2;
+      continue;
+    }
+    if (line[i] !== "`") {
+      i += 1;
+      continue;
+    }
+    const openStart = i;
+    while (i < line.length && line[i] === "`") {
+      i += 1;
+    }
+    const runLen = i - openStart;
+    let search = i;
+    let closeEnd = -1;
+    while (search < line.length) {
+      if (line[search] !== "`") {
+        search += 1;
+        continue;
+      }
+      const closeStart = search;
+      while (search < line.length && line[search] === "`") {
+        search += 1;
+      }
+      if (search - closeStart === runLen) {
+        closeEnd = search;
+        break;
+      }
+    }
+    if (closeEnd !== -1) {
+      if (openStart > segStart) {
+        result += line.slice(segStart, openStart);
+      }
+      i = closeEnd;
+      segStart = closeEnd;
+    }
+  }
+  if (segStart < line.length) {
+    result += line.slice(segStart);
+  }
+  return result;
+}
+
+function extractInlineMarkdownLinkTargets(line) {
+  const targets = [];
+  let sawOpenBracket = false;
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === "\\" && i + 1 < line.length) {
+      i += 2;
+      continue;
+    }
+    if (line[i] === "[") {
+      sawOpenBracket = true;
+      i += 1;
+      continue;
+    }
+    if (line[i] !== "]" || !sawOpenBracket) {
+      i += 1;
+      continue;
+    }
+    if (line[i + 1] !== "(") {
+      i += 1;
+      continue;
+    }
+    let cursor = i + 2;
+    while (cursor < line.length && (line[cursor] === " " || line[cursor] === "\t")) {
+      cursor += 1;
+    }
+    if (cursor >= line.length) {
+      break;
+    }
+    let target = "";
+    if (line[cursor] === "<") {
+      cursor += 1;
+      const destStart = cursor;
+      while (cursor < line.length) {
+        if (line[cursor] === "\\" && cursor + 1 < line.length) {
+          cursor += 2;
+          continue;
+        }
+        if (line[cursor] === ">") {
+          target = line.slice(destStart, cursor).trim();
+          cursor += 1;
+          break;
+        }
+        cursor += 1;
+      }
+      if (target) {
+        targets.push(target);
+      }
+      i = cursor;
+      continue;
+    }
+    const destStart = cursor;
+    let parenDepth = 0;
+    let destEnd = -1;
+    while (cursor < line.length) {
+      const ch = line[cursor];
+      if (ch === "\\" && cursor + 1 < line.length) {
+        cursor += 2;
+        continue;
+      }
+      if (ch === "(") {
+        parenDepth += 1;
+        cursor += 1;
+        continue;
+      }
+      if (ch === ")") {
+        if (parenDepth === 0) {
+          destEnd = cursor;
+          cursor += 1;
+          break;
+        }
+        parenDepth -= 1;
+        cursor += 1;
+        continue;
+      }
+      if (ch === " " || ch === "\t") {
+        destEnd = cursor;
+        cursor += 1;
+        break;
+      }
+      cursor += 1;
+    }
+    if (destEnd > destStart) {
+      target = line.slice(destStart, destEnd).trim();
+      if (target) {
+        targets.push(target);
+      }
+    }
+    i = Math.max(cursor, i + 1);
+  }
+  return targets;
 }
 
 function extractDocLinks(content) {
@@ -521,19 +731,18 @@ function extractDocLinks(content) {
       }
     }
 
-    // Strip inline code spans so rule explanations like `file://` are not treated as clickable links.
-    const sanitized = line.replace(/`[^`]*`/g, "");
-    for (const match of sanitized.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
-      let target = match[1].trim();
-      if (target.startsWith("<") && target.endsWith(">")) {
-        target = target.slice(1, -1).trim();
-      } else {
-        target = target.replace(/\s+["'][^"']*["']\s*$/, "").trim();
-      }
+    // Strip CommonMark inline code spans (handling escaped backticks and matched run lengths).
+    const sanitized = stripInlineCodeSpansLine(line);
+    for (const target of extractInlineMarkdownLinkTargets(sanitized)) {
+      links.push({ line: idx + 1, target });
+    }
+    const refDefMatch = sanitized.match(/^[ ]{0,3}\[(?!\^)[^\]\r\n]+\]:[ \t]*(?:<([^>\r\n]+)>|([^\s\r\n]+))/);
+    if (refDefMatch) {
+      const target = (refDefMatch[1] ?? refDefMatch[2] ?? "").trim();
       if (target) links.push({ line: idx + 1, target });
     }
-    for (const match of sanitized.matchAll(/<(?:a|img)\s+[^>]*(?:href|src)=["']([^"']+)["']/gi)) {
-      const target = match[1].trim();
+    for (const match of sanitized.matchAll(/<(?:a|img)\s+[^>]*(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi)) {
+      const target = (match[1] ?? match[2] ?? match[3] ?? "").trim();
       if (target) links.push({ line: idx + 1, target });
     }
   }
@@ -863,6 +1072,12 @@ export function auditPublicRelease(options = {}) {
   const trackedFiles = options.trackedFiles ?? listTrackedFiles(rootDir, env);
 
   const findings = [];
+  let realRootDir = null;
+  try {
+    realRootDir = fs.realpathSync(rootDir);
+  } catch {
+    realRootDir = null;
+  }
 
   for (const rawRelPath of trackedFiles) {
     const relPath = toPosix(rawRelPath);
@@ -871,7 +1086,45 @@ export function auditPublicRelease(options = {}) {
     checkPub07(findings, relPath, registeredAssets, strict);
 
     const fullPath = path.join(rootDir, ...relPath.split("/"));
-    const text = readTextIfNotBinary(fullPath, relPath);
+    let entryStat = null;
+    try {
+      entryStat = fs.lstatSync(fullPath);
+    } catch {
+      entryStat = null;
+    }
+    let escapesRealRoot = false;
+    if (realRootDir !== null && entryStat !== null) {
+      try {
+        escapesRealRoot = isOutsideDir(realRootDir, fs.realpathSync(fullPath));
+      } catch {
+        escapesRealRoot = true;
+      }
+    }
+    if (entryStat?.isSymbolicLink() || hasSymlinkComponent(rootDir, fullPath) || escapesRealRoot) {
+      addFinding(
+        findings,
+        {
+          rule: "ZERO-SYMLINK",
+          file: relPath,
+          message: "受跟踪路径不得为符号链接（拒绝跟随读取）",
+        },
+        strict
+      );
+      continue;
+    }
+
+    const { text, unexpectedNul } = readTextIfNotBinary(fullPath, relPath);
+    if (unexpectedNul) {
+      addFinding(
+        findings,
+        {
+          rule: "PUB-02",
+          file: relPath,
+          message: "已知文本文件包含意外 NUL 字节，已阻断以避免绕过扫描",
+        },
+        strict
+      );
+    }
     if (text === null) continue;
 
     const lines = text.split(/\r?\n/);
