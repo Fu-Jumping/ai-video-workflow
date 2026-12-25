@@ -1919,6 +1919,84 @@ export async function verifyMediaRecords(projectRoot: string, issues: Verificati
   }
 }
 
+export interface CorruptMediaRecordDiagnostic {
+  relPath: string;
+  filePath: string;
+  reason: string;
+}
+
+export interface MediaRecordsWithDiagnostics {
+  records: MediaRecord[];
+  corruptFiles: CorruptMediaRecordDiagnostic[];
+}
+
+/**
+ * 读出项目里全部素材记录，并显式报告任何损坏、不可读或符号链接的 `素材记录/*.md` 文件。
+ * 供 `media prune` 等安全敏感操作执行 fail-closed 检查；不改变既有 `listMediaRecords` 的只读兼容行为。
+ */
+export async function listMediaRecordsWithDiagnostics(projectRoot: string): Promise<MediaRecordsWithDiagnostics> {
+  const resolvedRoot = path.resolve(projectRoot);
+  const recordsRoot = path.join(resolvedRoot, mediaRecordsDirectory);
+  const dirStat = await fsp.lstat(recordsRoot).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw error;
+  });
+  if (dirStat === null) {
+    return { records: [], corruptFiles: [] };
+  }
+  await assertNoSymlinkInsideRoot(resolvedRoot, recordsRoot, "素材记录目录");
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    throw new CliUserError("素材记录目录不是普通目录或为符号链接，已拒绝读取：" + mediaRecordsDirectory);
+  }
+
+  const entries = await fsp.readdir(recordsRoot, { withFileTypes: true });
+  entries.sort((left, right) => (left.name === right.name ? 0 : left.name < right.name ? -1 : 1));
+  const records: MediaRecord[] = [];
+  const corruptFiles: CorruptMediaRecordDiagnostic[] = [];
+
+  for (const entry of entries) {
+    if (!entry.name.toLowerCase().endsWith(".md") || entry.name === mediaRecordGuideFileName) continue;
+    const relPath = mediaRecordsDirectory + "/" + entry.name;
+    const filePath = path.join(recordsRoot, entry.name);
+    if (entry.isSymbolicLink() || !entry.isFile()) {
+      corruptFiles.push({
+        relPath,
+        filePath,
+        reason: "素材记录不是普通文件或为符号链接：" + relPath
+      });
+      continue;
+    }
+    let content: string;
+    try {
+      content = await fsp.readFile(filePath, "utf8");
+    } catch (error: unknown) {
+      corruptFiles.push({
+        relPath,
+        filePath,
+        reason: "素材记录读取失败：" + (error instanceof Error ? error.message : String(error))
+      });
+      continue;
+    }
+    const record = parseMediaRecord(content);
+    if (!record) {
+      corruptFiles.push({
+        relPath,
+        filePath,
+        reason: invalidMediaRecordMessage(content, entry.name)
+      });
+      continue;
+    }
+    records.push(record);
+  }
+
+  records.sort((left, right) => {
+    const keyLeft = mediaIdentityKey(left.identity);
+    const keyRight = mediaIdentityKey(right.identity);
+    return keyLeft === keyRight ? 0 : keyLeft < keyRight ? -1 : 1;
+  });
+  return { records, corruptFiles };
+}
+
 /**
  * 读出项目里全部素材记录（B2 的只读入口）。
  * 记录目录不存在时返回空数组，不报错。

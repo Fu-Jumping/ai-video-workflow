@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { createProject } from "../src/lib/init.js";
 import { inspectProjectReferences } from "../src/lib/media-backup.js";
 import {
+  CorruptMediaRecordError,
   mediaFileSha256,
   readMediaRecord,
   verifyMediaRecords,
@@ -14,6 +15,7 @@ import {
   type MediaIdentity
 } from "../src/lib/media-records.js";
 import { pruneMediaFiles as runPrune, renderMediaPruneSummary } from "../src/lib/media-prune.js";
+import { PROJECT_WRITE_LOCK_REL_PATH, withProjectFileLock } from "../src/lib/project-file-lock.js";
 import type { VerificationIssue } from "../src/lib/types.js";
 
 const tempRoots: string[] = [];
@@ -244,5 +246,293 @@ describe("阶段二：media prune 安全瘦身", () => {
     const okResult = await runPrune({ projectRoot: casedRoot });
     expect(okResult.items).toHaveLength(1);
     expect(await fs.pathExists(targetPath)).toBe(false);
+  });
+
+  test("U-007: 拒绝清理受控媒体目录外或非媒体后缀文件（剧本、配置、设定 Markdown、assets/library）", async () => {
+    const projectRoot = await makeProject();
+    await fs.outputFile(path.join(projectRoot, "02_世界设定/角色/林青/00_林青.md"), "# 林青\n", "utf8");
+    await fs.outputFile(path.join(projectRoot, "assets/library/references/ref.png"), "ref-bytes");
+
+    const scriptRecord: MediaIdentity = { category: "character", objectId: "篡改-剧本", purpose: "三视图", mediaDir: "01_概念策划" };
+    const configRecord: MediaIdentity = { category: "character", objectId: "篡改-配置", purpose: "三视图", mediaDir: "." };
+    const settingMdRecord: MediaIdentity = {
+      category: "character",
+      objectId: "篡改-设定文档",
+      purpose: "三视图",
+      mediaDir: "02_世界设定/角色/林青"
+    };
+    const assetLibRecord: MediaIdentity = {
+      category: "character",
+      objectId: "篡改-参考库",
+      purpose: "三视图",
+      mediaDir: "assets/library/references"
+    };
+
+    for (const [id, fileName, dir] of [
+      [scriptRecord, "剧本.md", "01_概念策划"],
+      [configRecord, "project.config.yaml", "."],
+      [settingMdRecord, "00_林青.md", "02_世界设定/角色/林青"],
+      [assetLibRecord, "ref.png", "assets/library/references"]
+    ] as const) {
+      await writeMediaRecord(projectRoot, {
+        identity: id,
+        displayName: id.objectId,
+        source: "imported",
+        candidates: [candidate(fileName, 1, { reviewStatus: "rejected", mediaDir: dir })],
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z"
+      });
+    }
+
+    const result = await runPrune({ projectRoot });
+    expect(result.items).toEqual([]);
+    expect(await fs.pathExists(path.join(projectRoot, "01_概念策划/剧本.md"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "project.config.yaml"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "02_世界设定/角色/林青/00_林青.md"))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, "assets/library/references/ref.png"))).toBe(true);
+    expect(result.skipped.some((line) => line.includes("受控媒体目录"))).toBe(true);
+    expect(result.skipped.some((line) => line.includes("不是允许清理的图片/视频媒体类型"))).toBe(true);
+  });
+
+  test("U-007: 非 downloaded 状态的 rejected 候选不得通过回退扫描误删盘上同版本文件", async () => {
+    const projectRoot = await makeProject();
+    const diskFile = "角色-001_旧短标题_三视图_v001_c01.png";
+    const diskPath = path.join(projectRoot, mediaDir, diskFile);
+    await fs.outputFile(diskPath, "keep-existing-on-disk");
+
+    for (const status of ["not-downloaded", "failed", "unknown"] as const) {
+      await writeMediaRecord(projectRoot, {
+        identity,
+        displayName: "角色-001 三视图",
+        source: "generated",
+        candidates: [
+          candidate("角色-001_三视图_v001_c01.png", 1, {
+            downloadStatus: status,
+            reviewStatus: "rejected"
+          })
+        ],
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z"
+      });
+
+      const result = await runPrune({ projectRoot });
+      expect(result.items).toEqual([]);
+      expect(await fs.pathExists(diskPath)).toBe(true);
+    }
+  });
+
+  test("U-007: 素材记录/ 存在损坏记录或符号链接记录时，dry-run 与真实清理均 fail-closed 拒删", async () => {
+    const projectRoot = await makeProject();
+    const rejected = await seedFile(projectRoot, 1);
+    const rejectedPath = path.join(projectRoot, mediaDir, rejected);
+    await writeMediaRecord(projectRoot, {
+      identity,
+      displayName: "角色-001 三视图",
+      source: "generated",
+      candidates: [candidate(rejected, 1, { reviewStatus: "rejected" })],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    });
+
+    // 1. 损坏 frontmatter 记录
+    const corruptPath = path.join(projectRoot, "素材记录", "损坏记录.md");
+    await fs.writeFile(corruptPath, "---\n记录类型: [broken\n---\n", "utf8");
+    await expect(runPrune({ projectRoot, dryRun: true })).rejects.toThrow(CorruptMediaRecordError);
+    await expect(runPrune({ projectRoot, dryRun: false })).rejects.toThrow(CorruptMediaRecordError);
+    expect(await fs.pathExists(rejectedPath)).toBe(true);
+    await fs.remove(corruptPath);
+
+    // 2. 符号链接/联结形式的 .md 记录条目
+    const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "avw-prune-corrupt-link-"));
+    tempRoots.push(outsideDir);
+    const linkRecordPath = path.join(projectRoot, "素材记录", "软链记录.md");
+    await fs.symlink(outsideDir, linkRecordPath, process.platform === "win32" ? "junction" : "dir");
+    await expect(runPrune({ projectRoot, dryRun: true })).rejects.toThrow(CorruptMediaRecordError);
+    await expect(runPrune({ projectRoot, dryRun: false })).rejects.toThrow(CorruptMediaRecordError);
+    expect(await fs.pathExists(rejectedPath)).toBe(true);
+  });
+
+  test("U-007: 保护 .cranefilm/references.json（含原图与 crops）引用的文件，索引损坏时 fail-closed", async () => {
+    const projectRoot = await makeProject();
+    const refImg = await seedFile(projectRoot, 1);
+    const cropImg = await seedFile(projectRoot, 2);
+    const unreferencedImg = await seedFile(projectRoot, 3);
+    await writeMediaRecord(projectRoot, {
+      identity,
+      displayName: "角色-001 三视图",
+      source: "generated",
+      candidates: [
+        candidate(refImg, 1, { reviewStatus: "rejected" }),
+        candidate(cropImg, 2, { reviewStatus: "rejected" }),
+        candidate(unreferencedImg, 3, { reviewStatus: "rejected" })
+      ],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    });
+
+    const refsPath = path.join(projectRoot, ".cranefilm", "references.json");
+    await fs.outputJson(refsPath, {
+      version: 1,
+      schemaVersion: 1,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      items: [
+        {
+          id: "ref_001",
+          fileName: refImg,
+          relativePath: `${mediaDir}/${refImg}`,
+          kind: "image",
+          mediaKind: "image",
+          mime: "image/png",
+          sha256: "a".repeat(64),
+          dHash: "0".repeat(16),
+          width: 16,
+          height: 16,
+          bytes: 6,
+          origin: "external",
+          sourceNote: "",
+          crops: [
+            {
+              id: "crop_001",
+              rect: { x: 0, y: 0, width: 1, height: 1 },
+              relativePath: `${mediaDir}/${cropImg}`,
+              sha256: "b".repeat(64),
+              createdAt: "2026-01-01T00:00:00.000Z"
+            }
+          ],
+          usages: [],
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const result = await runPrune({ projectRoot });
+    expect(result.items.map((item) => item.candidate.fileName)).toEqual([unreferencedImg]);
+    expect(await fs.pathExists(path.join(projectRoot, mediaDir, refImg))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, mediaDir, cropImg))).toBe(true);
+    expect(await fs.pathExists(path.join(projectRoot, mediaDir, unreferencedImg))).toBe(false);
+
+    // 损坏 references.json 必须阻断 dry-run 与真实清理
+    await fs.writeFile(refsPath, "{broken-json", "utf8");
+    await expect(runPrune({ projectRoot, dryRun: true })).rejects.toMatchObject({ code: "references-index-corrupt" });
+    await expect(runPrune({ projectRoot, dryRun: false })).rejects.toMatchObject({ code: "references-index-corrupt" });
+  });
+
+  test("U-007: 保护 Step 2 文档（D64 单实体与旧平铺）通过 Markdown、Wikilink、反引号与 @token 引用的图片", async () => {
+    const projectRoot = await makeProject();
+    const entityDir = "02_世界设定/角色/林青";
+    const entityId: MediaIdentity = { category: "character", objectId: "林青", purpose: "三视图", mediaDir: entityDir };
+    const mdImg = "林青_三视图_v001_c01.png";
+    const mdLink = "林青_三视图_v002_c01.png";
+    const wikiImg = "林青_三视图_v003_c01.png";
+    const codeImg = "林青_三视图_v004_c01.png";
+    const tokenImg = "林青_三视图_v005_c01.png";
+    const legacyImg = "林青_三视图_v006_c01.png";
+    const freeImg = "林青_三视图_v007_c01.png";
+
+    for (const name of [mdImg, mdLink, wikiImg, codeImg, tokenImg, legacyImg, freeImg]) {
+      await fs.outputFile(path.join(projectRoot, entityDir, name), "img-" + name);
+    }
+    await fs.outputFile(
+      path.join(projectRoot, entityDir, "00_林青.md"),
+      [
+        "# 林青",
+        "",
+        `![主图](./${mdImg})`,
+        `[查看备选](<${entityDir}/${mdLink}> "备选")`,
+        `![[${wikiImg}|300]]`,
+        `参考文件：\`${entityDir}/${codeImg}\``,
+        `| @林青_雨夜三视图 | ${tokenImg} |`
+      ].join("\n"),
+      "utf8"
+    );
+    // 传统平铺 Step 2 文档
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定", "角色设定.md"),
+      `# 角色设定\n\n![旧引用](角色/林青/${legacyImg})\n`,
+      "utf8"
+    );
+
+    await writeMediaRecord(projectRoot, {
+      identity: entityId,
+      displayName: "林青三视图",
+      source: "generated",
+      candidates: [mdImg, mdLink, wikiImg, codeImg, tokenImg, legacyImg, freeImg].map((fileName, idx) =>
+        candidate(fileName, idx + 1, { reviewStatus: "rejected", mediaDir: entityDir })
+      ),
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    });
+
+    const result = await runPrune({ projectRoot });
+    expect(result.items.map((item) => item.candidate.fileName)).toEqual([freeImg]);
+    for (const kept of [mdImg, mdLink, wikiImg, codeImg, tokenImg, legacyImg]) {
+      expect(await fs.pathExists(path.join(projectRoot, entityDir, kept))).toBe(true);
+    }
+    expect(await fs.pathExists(path.join(projectRoot, entityDir, freeImg))).toBe(false);
+  });
+
+  test("U-007: pruneMediaFiles 内置 project-write 锁（支持外层重入，dry-run 严格零写盘不建 .cranefilm/）", async () => {
+    // 1. dry-run 在无 .cranefilm/ 的裸项目目录中不得创建 .cranefilm/ 或锁文件
+    const bareRoot = await fs.mkdtemp(path.join(os.tmpdir(), "avw-media-prune-bare-"));
+    tempRoots.push(bareRoot);
+    const dryRes = await runPrune({ projectRoot: bareRoot, dryRun: true });
+    expect(dryRes.items).toEqual([]);
+    expect(await fs.pathExists(path.join(bareRoot, ".cranefilm"))).toBe(false);
+
+    // 2. 外层已持 project-write 锁时重入不死锁，且直接调用时同样走 project-write 锁
+    const projectRoot = await makeProject();
+    const rejected1 = await seedFile(projectRoot, 1);
+    const rejected2 = await seedFile(projectRoot, 2);
+    await writeMediaRecord(projectRoot, {
+      identity,
+      displayName: "角色-001 三视图",
+      source: "generated",
+      candidates: [
+        candidate(rejected1, 1, { reviewStatus: "rejected" }),
+        candidate(rejected2, 2, { reviewStatus: "rejected" })
+      ],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    });
+
+    const nestedRes = await withProjectFileLock(projectRoot, "project-write", async () => {
+      expect(await fs.pathExists(path.join(projectRoot, PROJECT_WRITE_LOCK_REL_PATH))).toBe(true);
+      return runPrune({ projectRoot, dryRun: false, keepRecentVersions: 1 });
+    });
+    expect(nestedRes.items.map((item) => item.candidate.fileName)).toEqual([rejected1]);
+    expect(await fs.pathExists(path.join(projectRoot, PROJECT_WRITE_LOCK_REL_PATH))).toBe(false);
+
+    // 3. 验证直接调用 pruneMediaFiles 确实串行等待同进程/跨进程已持有的 project-write 锁
+    const events: string[] = [];
+    let releaseOuter!: () => void;
+    const outerGate = new Promise<void>((resolve) => {
+      releaseOuter = resolve;
+    });
+    let outerAcquired!: () => void;
+    const outerAcquiredPromise = new Promise<void>((resolve) => {
+      outerAcquired = resolve;
+    });
+
+    const holder = withProjectFileLock(projectRoot, "project-write", async () => {
+      events.push("outer:acquired");
+      outerAcquired();
+      await outerGate;
+      events.push("outer:releasing");
+    });
+
+    await outerAcquiredPromise;
+    const directPrunePromise = runPrune({ projectRoot, dryRun: false }).then((res) => {
+      events.push("prune:done");
+      return res;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(events).toEqual(["outer:acquired"]);
+    releaseOuter();
+
+    const [, directRes] = await Promise.all([holder, directPrunePromise]);
+    expect(events).toEqual(["outer:acquired", "outer:releasing", "prune:done"]);
+    expect(directRes.items.map((item) => item.candidate.fileName)).toEqual([rejected2]);
+    expect(await fs.pathExists(path.join(projectRoot, PROJECT_WRITE_LOCK_REL_PATH))).toBe(false);
   });
 });

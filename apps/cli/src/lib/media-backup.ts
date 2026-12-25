@@ -64,6 +64,7 @@ export const backupExcludedDirectoryNames: readonly string[] = [
   "tmp",
   "_views",
   ".obsidian",
+  ".vscode",
   "coverage",
   ".git"
 ];
@@ -149,29 +150,91 @@ async function resolveRealForOverlapCheck(targetPath: string): Promise<string> {
 }
 
 const BACKUP_DRIVE_PREFIX_RE = /^[A-Za-z]:/u;
+const BACKUP_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/u;
+const BACKUP_WINDOWS_FORBIDDEN_CHAR_RE = /[<>:"|?*]/u;
+const BACKUP_WINDOWS_RESERVED_NAMES = new Set([
+  "CON",
+  "PRN",
+  "AUX",
+  "NUL",
+  "COM0",
+  "COM1",
+  "COM2",
+  "COM3",
+  "COM4",
+  "COM5",
+  "COM6",
+  "COM7",
+  "COM8",
+  "COM9",
+  "LPT0",
+  "LPT1",
+  "LPT2",
+  "LPT3",
+  "LPT4",
+  "LPT5",
+  "LPT6",
+  "LPT7",
+  "LPT8",
+  "LPT9"
+]);
 
-/** 严格校验备份清单中的相对路径，拒绝 `..`、`.`、绝对路径、盘符、UNC 与控制字符（防 Zip-Slip）。 */
+const backupDirectoryRoots: readonly string[] = backupRootEntries.filter(
+  (entry) => entry !== projectConfigFileName
+);
+
+/** 严格校验备份清单中的相对路径，拒绝首尾空白、`..`、`.`、绝对路径、盘符、UNC、控制字符、Windows 禁用字符/尾点尾空格及保留设备名（防 Zip-Slip）。 */
 export function sanitizeBackupRelativePath(rawRelativePath: string): string | null {
-  const trimmed = rawRelativePath.trim();
-  if (!trimmed || trimmed.includes("\0") || /[\r\n]/u.test(trimmed)) return null;
+  if (rawRelativePath.length === 0 || rawRelativePath.trim() !== rawRelativePath) return null;
+  if (BACKUP_CONTROL_CHAR_RE.test(rawRelativePath)) return null;
   if (
-    path.isAbsolute(trimmed) ||
-    BACKUP_DRIVE_PREFIX_RE.test(trimmed) ||
-    trimmed.startsWith("/") ||
-    trimmed.startsWith("\\")
+    path.isAbsolute(rawRelativePath) ||
+    BACKUP_DRIVE_PREFIX_RE.test(rawRelativePath) ||
+    rawRelativePath.startsWith("/") ||
+    rawRelativePath.startsWith("\\")
   ) {
     return null;
   }
-  const normalized = trimmed.replace(/\\/gu, "/");
+  const normalized = rawRelativePath.replace(/\\/gu, "/");
   const segments = normalized.split("/");
-  if (
-    segments.some(
-      (segment) => segment.length === 0 || segment === "." || segment === ".." || segment.includes(":")
-    )
-  ) {
-    return null;
+  for (const segment of segments) {
+    if (
+      segment.length === 0 ||
+      segment === "." ||
+      segment === ".." ||
+      BACKUP_WINDOWS_FORBIDDEN_CHAR_RE.test(segment) ||
+      segment.endsWith(".") ||
+      segment.endsWith(" ")
+    ) {
+      return null;
+    }
+    const baseName = segment.split(".")[0]!.trimEnd().toUpperCase();
+    if (BACKUP_WINDOWS_RESERVED_NAMES.has(baseName)) {
+      return null;
+    }
   }
   return segments.join("/");
+}
+
+/**
+ * 校验备份条目相对路径是否落在允许的白名单根路径内，且不命中任何排除目录或凭证文件名规则。
+ * - 单文件根 `project.config.yaml` 仅允许精确匹配；
+ * - 目录根（含双段 `assets/library`）严格要求以 `<root>/` 为前缀；
+ * - 显式拒绝 `备份清单.json` 及 `isBackupExcludedRelativePath` 命中路径。
+ */
+export function isAllowedBackupEntryRelativePath(rawRelativePath: string): boolean {
+  const safeRel = sanitizeBackupRelativePath(rawRelativePath);
+  if (!safeRel) return false;
+  if (safeRel === backupManifestFileName || safeRel.toLowerCase() === backupManifestFileName.toLowerCase()) {
+    return false;
+  }
+  if (isBackupExcludedRelativePath(safeRel)) {
+    return false;
+  }
+  if (safeRel === projectConfigFileName) {
+    return true;
+  }
+  return backupDirectoryRoots.some((root) => safeRel.startsWith(`${root}/`));
 }
 
 /** 将受校验的相对路径解析到 rootDir 内，并沿现有路径段拒绝任何符号链接/联接点逃逸。 */
@@ -214,6 +277,15 @@ async function resolveSafeBackupFilePath(rootDir: string, rawRelativePath: strin
     }
   }
   return resolvedTarget;
+}
+
+/** 仅允许备份清单白名单条目（且不命中排除规则）解析到 rootDir 内并拒绝符号链接逃逸。 */
+async function resolveSafeBackupEntryPath(rootDir: string, rawRelativePath: string): Promise<string | null> {
+  const safeRel = sanitizeBackupRelativePath(rawRelativePath);
+  if (!safeRel || !isAllowedBackupEntryRelativePath(safeRel)) {
+    return null;
+  }
+  return resolveSafeBackupFilePath(rootDir, safeRel);
 }
 
 export interface BackupScanEntry {
@@ -393,18 +465,20 @@ export function parseBackupManifest(text: string): MediaBackupManifest | undefin
   for (const item of rawFiles) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
     const file = item as Record<string, unknown>;
-    const rawRelativePath = manifestText(file, "相对路径");
+    // 保留原始相对路径字符串，避免先 trim 掩盖尾空格等非法路径段
+    const rawRelativePath = typeof file["相对路径"] === "string" ? file["相对路径"] : undefined;
     const bytes = manifestNumber(file, "字节");
     const sha256 = manifestText(file, "sha256");
     if (!rawRelativePath || bytes === undefined || bytes < 0 || !Number.isInteger(bytes) || !sha256) {
       return undefined;
     }
     const safeRelativePath = sanitizeBackupRelativePath(rawRelativePath);
-    if (!safeRelativePath) {
-      // 任何非法相对路径（.. / 盘符 / UNC / 绝对路径）直接判定整份备份清单无效，防止静默跳过
+    if (!safeRelativePath || !isAllowedBackupEntryRelativePath(safeRelativePath)) {
+      // 任何非法相对路径、白名单外路径或排除目录/凭证条目直接判定整份备份清单无效，防止静默跳过或越权写入
       return undefined;
     }
-    const dedupKey = process.platform === "win32" ? safeRelativePath.toLowerCase() : safeRelativePath;
+    // 全平台统一按小写去重，确保备份在 Windows / macOS / Linux 跨端还原时不会出现大小写碰撞
+    const dedupKey = safeRelativePath.toLowerCase();
     if (seenPaths.has(dedupKey)) {
       return undefined;
     }
@@ -602,12 +676,12 @@ export async function verifyBackup(backupRoot: string): Promise<BackupVerificati
   let checked = 0;
   for (const entry of manifest.entries) {
     checked += 1;
-    const absolutePath = await resolveSafeBackupFilePath(root, entry.relativePath);
+    const absolutePath = await resolveSafeBackupEntryPath(root, entry.relativePath);
     if (!absolutePath) {
       issues.push({
         kind: "unsafe-path",
         relativePath: entry.relativePath,
-        message: "非法路径或符号链接：" + entry.relativePath + "（已拒绝越界读取）"
+        message: "非法路径、不在允许范围或符号链接：" + entry.relativePath + "（已拒绝越界读取）"
       });
       continue;
     }
@@ -645,7 +719,8 @@ export async function verifyBackup(backupRoot: string): Promise<BackupVerificati
     }
   }
 
-  const manifestKey = (rel: string): string => (process.platform === "win32" ? rel.toLowerCase() : rel);
+  const manifestKey = (rel: string): string =>
+    process.platform === "win32" || process.platform === "darwin" ? rel.toLowerCase() : rel;
   const manifestPaths = new Set(manifest.entries.map((entry) => manifestKey(entry.relativePath)));
   const manifestFileKey = manifestKey(backupManifestFileName);
   const extraFiles = (await collectRelativeFiles(root)).filter(
@@ -758,10 +833,10 @@ export async function restoreMediaBackup(
   const skippedExisting: string[] = [];
 
   for (const entry of manifest.entries) {
-    const source = await resolveSafeBackupFilePath(sourceRoot, entry.relativePath);
-    const destination = await resolveSafeBackupFilePath(destinationRoot, entry.relativePath);
+    const source = await resolveSafeBackupEntryPath(sourceRoot, entry.relativePath);
+    const destination = await resolveSafeBackupEntryPath(destinationRoot, entry.relativePath);
     if (!source || !destination) {
-      throw new Error(`拒绝还原非法路径或符号链接条目：${entry.relativePath}`);
+      throw new Error(`拒绝还原非法路径、非白名单条目或符号链接条目：${entry.relativePath}`);
     }
     if (await fs.pathExists(destination)) {
       if (!allowOverwrite) {
@@ -924,17 +999,18 @@ export async function rewriteRestoredReferences(
     pushVariant(forwardFrom, forwardTo, windowsDrive);
   }
 
+  const caseInsensitiveFs = process.platform === "win32" || process.platform === "darwin";
+  const normalizeRelKey = (rel: string): string => {
+    const posix = rel.replace(/\\/gu, "/");
+    return caseInsensitiveFs ? posix.toLowerCase() : posix;
+  };
   const allowedPaths = options.onlyRelativePaths
-    ? new Set(
-        options.onlyRelativePaths.map((rel) =>
-          process.platform === "win32" ? rel.replace(/\\/gu, "/").toLowerCase() : rel.replace(/\\/gu, "/")
-        )
-      )
+    ? new Set(options.onlyRelativePaths.map(normalizeRelKey))
     : null;
   const scanned: string[] = [];
   const rootConfig = await resolveSafeBackupFilePath(projectRoot, projectConfigFileName);
   if (rootConfig && (await fs.pathExists(rootConfig))) {
-    const configKey = process.platform === "win32" ? projectConfigFileName.toLowerCase() : projectConfigFileName;
+    const configKey = normalizeRelKey(projectConfigFileName);
     if (!allowedPaths || allowedPaths.has(configKey)) {
       scanned.push(projectConfigFileName);
     }
@@ -950,7 +1026,7 @@ export async function rewriteRestoredReferences(
       const ext = path.extname(relativePath).toLowerCase();
       if (!referenceRewriteExtensions.has(ext)) continue;
       const fullRelPath = directory + "/" + relativePath;
-      const relKey = process.platform === "win32" ? fullRelPath.toLowerCase() : fullRelPath;
+      const relKey = normalizeRelKey(fullRelPath);
       if (allowedPaths && !allowedPaths.has(relKey)) continue;
       scanned.push(fullRelPath);
     }

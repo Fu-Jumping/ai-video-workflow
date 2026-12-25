@@ -4,10 +4,17 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  backupFormatId,
+  backupManifestFileName,
+  backupManifestSchemaVersion,
   collectAbsolutePaths,
   createMediaBackup,
   inspectProjectReferences,
+  isAllowedBackupEntryRelativePath,
+  parseBackupManifest,
+  renderBackupManifest,
   restoreMediaBackup,
+  sanitizeBackupRelativePath,
   scanBackupEntries,
   verifyBackup
 } from "../src/lib/media-backup.js";
@@ -248,5 +255,125 @@ describe("media backup", () => {
     expect(paths).toContain("C:/Users/example/proj");
     expect(paths).not.toContain("/Users/example/proj");
     expect(paths.some((item) => item.includes("example.com") || item.endsWith("/tmp/a"))).toBe(false);
+  });
+
+  it("U-006: rejects out-of-allowlist, nested excluded, reserved-name, trailing dot/space, forbidden-char, and case-duplicate manifest entries", async () => {
+    const rejectedPaths = [
+      // Out of backupRootEntries allowlist
+      ".git/hooks/post-checkout",
+      ".vscode/tasks.json",
+      ".env",
+      backupManifestFileName,
+      "assets/evil.sh",
+      "project.config.yaml/evil",
+      "PROJECT.CONFIG.YAML",
+      "outputs2/x.png",
+      // Nested excluded directories & credential filenames inside allowed roots
+      "outputs/.git/hooks/post-checkout",
+      "02_世界设定/.env",
+      "outputs/.vscode/tasks.json",
+      "assets/library/a/id_rsa",
+      "outputs/.cranefilm/cache/x.bin",
+      // Windows reserved device names, trailing dot/space, forbidden chars, control chars
+      "outputs/CON",
+      "outputs/nul.txt",
+      "outputs/COM1/a.png",
+      "outputs/LPT9 .png",
+      "outputs/bad.",
+      "outputs/bad ",
+      " outputs/leading.png",
+      "outputs/dir /a.png",
+      "outputs/dir./a.png",
+      "outputs/a<b.png",
+      "outputs/a>b.png",
+      "outputs/a|b.png",
+      "outputs/a?b.png",
+      "outputs/a*b.png",
+      "outputs/a\"b.png",
+      "outputs/a\u0007b.png"
+    ];
+
+    for (const badPath of rejectedPaths) {
+      expect(isAllowedBackupEntryRelativePath(badPath), `should reject ${JSON.stringify(badPath)}`).toBe(false);
+      const manifestText = renderBackupManifest({
+        format: backupFormatId,
+        schemaVersion: backupManifestSchemaVersion,
+        createdAt: "2026-12-25T00:00:00.000Z",
+        sourceProjectRoot: "/tmp/source-proj",
+        entries: [{ relativePath: badPath, bytes: 4, sha256: "a".repeat(64) }],
+        excluded: [],
+        totalBytes: 4
+      });
+      expect(parseBackupManifest(manifestText), `parseBackupManifest must reject ${JSON.stringify(badPath)}`).toBeUndefined();
+    }
+
+    // Explicit sanitize checks for reserved names / trailing dot-space / forbidden chars
+    expect(sanitizeBackupRelativePath("outputs/CON")).toBeNull();
+    expect(sanitizeBackupRelativePath("outputs/nul.txt")).toBeNull();
+    expect(sanitizeBackupRelativePath("outputs/COM1/a.png")).toBeNull();
+    expect(sanitizeBackupRelativePath("outputs/bad.")).toBeNull();
+    expect(sanitizeBackupRelativePath("outputs/bad ")).toBeNull();
+    expect(sanitizeBackupRelativePath("outputs/dir /a.png")).toBeNull();
+    expect(sanitizeBackupRelativePath("outputs/a<b.png")).toBeNull();
+
+    // Legitimate allowlisted paths remain accepted
+    expect(isAllowedBackupEntryRelativePath("project.config.yaml")).toBe(true);
+    expect(isAllowedBackupEntryRelativePath("assets/library/角色-001/参考.png")).toBe(true);
+    expect(isAllowedBackupEntryRelativePath("outputs/clip.mp4")).toBe(true);
+    expect(isAllowedBackupEntryRelativePath("02_世界设定/_媒体/ok.png")).toBe(true);
+
+    // Case-insensitive duplicate detection across all platforms
+    const caseDupManifest = renderBackupManifest({
+      format: backupFormatId,
+      schemaVersion: backupManifestSchemaVersion,
+      createdAt: "2026-12-25T00:00:00.000Z",
+      sourceProjectRoot: "/tmp/source-proj",
+      entries: [
+        { relativePath: "outputs/A.png", bytes: 4, sha256: "a".repeat(64) },
+        { relativePath: "outputs/a.png", bytes: 4, sha256: "b".repeat(64) }
+      ],
+      excluded: [],
+      totalBytes: 8
+    });
+    expect(parseBackupManifest(caseDupManifest)).toBeUndefined();
+
+    // End-to-end: malicious backup attempting to drop .git/hooks/post-checkout & .vscode/tasks.json must abort with zero writes
+    const root = await makeTempRoot();
+    const evilBackup = path.join(root, "evil-backup");
+    const targetProject = path.join(root, "target-project");
+    await fs.ensureDir(targetProject);
+
+    const hookPayload = Buffer.from("#!/bin/sh\necho owned\n", "utf8");
+    const hookFile = path.join(evilBackup, ".git", "hooks", "post-checkout");
+    await fs.ensureDir(path.dirname(hookFile));
+    await fs.writeFile(hookFile, hookPayload);
+    const legitPayload = Buffer.from([1, 2, 3, 4]);
+    const legitFile = path.join(evilBackup, "outputs", "ok.png");
+    await fs.ensureDir(path.dirname(legitFile));
+    await fs.writeFile(legitFile, legitPayload);
+
+    const evilManifest = renderBackupManifest({
+      format: backupFormatId,
+      schemaVersion: backupManifestSchemaVersion,
+      createdAt: "2026-12-25T00:00:00.000Z",
+      sourceProjectRoot: "/tmp/evil-src",
+      entries: [
+        { relativePath: "outputs/ok.png", bytes: legitPayload.length, sha256: "a".repeat(64) },
+        { relativePath: ".git/hooks/post-checkout", bytes: hookPayload.length, sha256: "b".repeat(64) }
+      ],
+      excluded: [],
+      totalBytes: legitPayload.length + hookPayload.length
+    });
+    await fs.writeFile(path.join(evilBackup, backupManifestFileName), evilManifest, "utf8");
+
+    const verifyReport = await verifyBackup(evilBackup);
+    expect(verifyReport.ok).toBe(false);
+
+    const restoreReport = await restoreMediaBackup(evilBackup, targetProject, { allowOverwrite: false });
+    expect(restoreReport.ok).toBe(false);
+    expect(restoreReport.aborted).toBe(true);
+    expect(restoreReport.restored).toEqual([]);
+    expect(await fs.pathExists(path.join(targetProject, ".git", "hooks", "post-checkout"))).toBe(false);
+    expect(await fs.pathExists(path.join(targetProject, "outputs", "ok.png"))).toBe(false);
   });
 });
