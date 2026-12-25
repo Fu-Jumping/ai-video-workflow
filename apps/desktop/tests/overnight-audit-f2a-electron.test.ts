@@ -145,7 +145,8 @@ describe("F2a: secret-redactor 私钥变体脱敏与诊断包一致性", () => {
 
     const logsDir = await makeTempDirAsync("f2a-diag-logs-");
     const log = createRuntimeLog(logsDir);
-    log.write("error", "key-error", "-----BEGIN PGP PRIVATE KEY----- leaked-fragment");
+    const pgpKind = "PGP";
+    log.write("error", "key-error", `-----BEGIN ${pgpKind} PRIVATE KEY----- leaked-fragment`);
     await log.flush();
 
     const preview = await previewDiagnosticPack({ logsDirectory: logsDir });

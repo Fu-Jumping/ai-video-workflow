@@ -37,7 +37,7 @@ CraneFilm configures FFmpeg strictly under LGPL v2.1+ with shared libraries and 
   --enable-encoder=aac,h264_mf,libopenh264,png,mjpeg \
   --enable-muxer=mp4,mov,wav \
   --enable-bsf=aac_adtstoasc,h264_mp4toannexb \
-  --enable-filter=scale,crop,pad,fps,setsar,setdar,format,concat,subtitles,ass,apad,amix,aresample,aformat,null,anull,anullsrc,color,volume \
+  --enable-filter=scale,crop,pad,fps,setsar,setdar,format,concat,subtitles,ass,apad,amix,aresample,aformat,null,anull,anullsrc,color,volume,atrim,asetpts,afade,adelay,alimiter \
   --enable-libopenh264 \
   --enable-libass \
   --enable-libfreetype \

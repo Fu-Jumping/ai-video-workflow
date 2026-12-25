@@ -9,7 +9,10 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 
 import { REQUIRED_LICENSE_FILES, auditReleaseDirectory } from "../electron/packaging-audit.js";
 import {
+  buildAudioMixFilterComplex,
   buildConcatFfmpegArgs,
+  buildSegmentFfmpegArgs,
+  buildVideoNormalizeFilter,
   defaultFfmpegExecutor,
   probeFfmpegExecutable,
   resolveBundledFontsDir,
@@ -239,6 +242,217 @@ describe("B4 · C-27 8 项法定许可与纯 LGPL 构建配置", () => {
     expect(ci).toContain("--exclude tests/electron-smoke.test.ts --exclude tests/electron-smoke-child.test.ts");
     expect(ci).not.toContain("settings-connection.test.ts");
     expect(DEFAULT_UPDATE_FEED_URL).toBe("https://api.github.com/repos/Fu-Jumping/cranefilm/releases/latest");
+  });
+
+  it("U-016: 4 处 LGPL FFmpeg --enable-filter 配置完全一致且覆盖 ffmpeg-runner.ts 全部滤镜与多轨混音烟测", async () => {
+    const wf = await readFile(path.join(repoRoot, ".github", "workflows", "build-ffmpeg-lgpl.yml"), "utf8");
+    const sourcesDoc = await readFile(path.join(desktopRoot, "resources", "LICENSES", "FFMPEG-SOURCES-AND-BUILD.md"), "utf8");
+    const buildConfig = await readFile(path.join(desktopRoot, "resources", "ffmpeg", "win32-x64", "BUILD_CONFIG.txt"), "utf8");
+
+    const extractFilterLists = (text: string): string[][] =>
+      [...text.matchAll(/--enable-filter=([a-z0-9_,]+)/gu)].map((m) =>
+        m[1]!.split(",").filter((item) => item.length > 0).sort(),
+      );
+
+    const wfLists = extractFilterLists(wf);
+    const docLists = extractFilterLists(sourcesDoc);
+    const cfgLists = extractFilterLists(buildConfig);
+    expect(wfLists).toHaveLength(2);
+    expect(docLists).toHaveLength(1);
+    expect(cfgLists).toHaveLength(1);
+
+    const [wfConfigureFilters, wfManifestFilters] = wfLists;
+    const [docFilters] = docLists;
+    const [cfgFilters] = cfgLists;
+    expect(wfManifestFilters).toEqual(wfConfigureFilters);
+    expect(docFilters).toEqual(wfConfigureFilters);
+    expect(cfgFilters).toEqual(wfConfigureFilters);
+
+    const enabledSet = new Set(wfConfigureFilters);
+
+    // Derive actually invoked filter names from ffmpeg-runner.ts builders across all modes (cover/contain/audio/missing/mix/ASS)
+    const extractFilterNames = (expr: string): string[] => {
+      const names: string[] = [];
+      for (const chain of expr.split(";")) {
+        for (const step of chain.split(",")) {
+          const stripped = step.replace(/^(?:\[[^\]]+\])+/gu, "").replace(/(?:\[[^\]]+\])+$/gu, "").trim();
+          const name = stripped.match(/^([a-z][a-z0-9_]*)(?:=|$)/u)?.[1];
+          if (name) names.push(name);
+        }
+      }
+      return names;
+    };
+
+    const invoked = new Set<string>();
+    const addExpr = (expr: string) => {
+      for (const name of extractFilterNames(expr)) invoked.add(name);
+    };
+
+    addExpr(buildVideoNormalizeFilter({ width: 1920, height: 1080, fps: 24, fitMode: "contain" }));
+    addExpr(buildVideoNormalizeFilter({ width: 1920, height: 1080, fps: 24, fitMode: "cover" }));
+
+    const baseClip = {
+      order: 1,
+      usageId: "u-1",
+      shotId: "shot-001",
+      shotKey: "镜头-001",
+      storyboardNames: ["分镜-01"],
+      fitMode: "contain" as const,
+      segmentDirName: "01_镜头-001",
+      timelineClipName: "#01",
+      sourceDurationSeconds: 4,
+      trimStartSeconds: 0,
+      trimEndSeconds: 4,
+      effectiveSeconds: 4,
+      startSeconds: 0,
+      endSeconds: 4,
+      packageMediaRelativePath: "./01/clip.mp4",
+      fileName: "clip.mp4",
+      audioVolume: 0.8,
+      missing: false,
+    };
+    const segmentArgSets = [
+      buildSegmentFfmpegArgs({
+        clip: { ...baseClip, clipType: "video", stagedMediaAbsolutePath: "clip.mp4", audioEnabled: true, hasAudioStream: true },
+        outputPath: "001.mp4",
+        width: 1920,
+        height: 1080,
+        fps: 24,
+        videoCodec: "libopenh264",
+      }),
+      buildSegmentFfmpegArgs({
+        clip: { ...baseClip, clipType: "video", stagedMediaAbsolutePath: "clip.mp4", audioEnabled: false, hasAudioStream: false },
+        outputPath: "002.mp4",
+        width: 1920,
+        height: 1080,
+        fps: 24,
+        videoCodec: "libopenh264",
+      }),
+      buildSegmentFfmpegArgs({
+        clip: { ...baseClip, clipType: "missing_placeholder", stagedMediaAbsolutePath: null, audioEnabled: true, hasAudioStream: false },
+        outputPath: "003.mp4",
+        width: 1920,
+        height: 1080,
+        fps: 24,
+        videoCodec: "libopenh264",
+      }),
+    ];
+    for (const args of segmentArgSets) {
+      for (let i = 0; i < args.length - 1; i += 1) {
+        if (args[i] === "-vf" || args[i] === "-af" || args[i] === "-filter_complex") {
+          addExpr(args[i + 1]!);
+        } else if (args[i] === "-f" && args[i + 1] === "lavfi") {
+          const inputIdx = args.indexOf("-i", i + 2);
+          if (inputIdx !== -1 && inputIdx + 1 < args.length) {
+            addExpr(args[inputIdx + 1]!);
+          }
+        }
+      }
+    }
+
+    const sampleAudioClip = {
+      id: "bgm_1",
+      kind: "bgm" as const,
+      label: "BGM",
+      relativePath: "assets/library/audio/bgm_1.wav",
+      absolutePath: "audio-001.wav",
+      extension: ".wav",
+      fileName: "bgm_1.wav",
+      startSeconds: 0.25,
+      endSeconds: 3.25,
+      effectiveSeconds: 3,
+      trimStartSeconds: 0.5,
+      sourceDurationSeconds: 6,
+      volume: 0.6,
+      muted: false,
+      fadeInSeconds: 0.5,
+      fadeOutSeconds: 0.5,
+      loop: true,
+    };
+    addExpr(buildAudioMixFilterComplex([sampleAudioClip]));
+    const concatArgs = buildConcatFfmpegArgs({
+      concatListPath: "concat.txt",
+      outputMp4Path: "out.mp4",
+      assPath: "subtitles.ass",
+      fontsDir: "fonts",
+      videoCodec: "libopenh264",
+      stagedAudioInputs: [{ stagedFileName: "audio-001.wav", clip: sampleAudioClip }],
+    });
+    for (let i = 0; i < concatArgs.length - 1; i += 1) {
+      if (concatArgs[i] === "-vf" || concatArgs[i] === "-filter_complex") {
+        addExpr(concatArgs[i + 1]!);
+      }
+    }
+
+    for (const required of ["atrim", "asetpts", "afade", "adelay", "alimiter"]) {
+      expect(invoked.has(required), `expected builder to invoke ${required}`).toBe(true);
+    }
+    for (const filterName of invoked) {
+      expect(enabledSet.has(filterName), `missing LGPL filter in build config: ${filterName}`).toBe(true);
+    }
+
+    // Workflow must verify compiled filters at runtime and smoke-test multi-track audio mix
+    expect(wf).toContain("ffmpeg.exe\" -hide_banner -filters");
+    expect(wf).toContain("alimiter=limit=0.98:attack=5:release=50");
+    expect(wf).toContain("atrim=start=0:duration=1");
+    expect(wf).toContain("afade=t=in:");
+    expect(wf).toContain("adelay=100|100");
+  });
+
+  it("U-017: build-ffmpeg-lgpl.yml 最小权限双 Job 拆分、OpenH264 源码包 SHA-256 校验、Action 锁 40 位 SHA 与 A14-05 加固", async () => {
+    const wf = await readFile(path.join(repoRoot, ".github", "workflows", "build-ffmpeg-lgpl.yml"), "utf8");
+    const buildConfig = await readFile(path.join(desktopRoot, "resources", "ffmpeg", "win32-x64", "BUILD_CONFIG.txt"), "utf8");
+
+    // 1. Top-level permissions must be read-only (no top-level contents: write)
+    const jobsIdx = wf.indexOf("\njobs:\n");
+    expect(jobsIdx).toBeGreaterThan(0);
+    const topLevelSection = wf.slice(0, jobsIdx);
+    expect(topLevelSection).toMatch(/^permissions:\s*\n\s+contents:\s*read\b/mu);
+    expect(topLevelSection).not.toMatch(/contents:\s*write\b/u);
+    expect(topLevelSection).toMatch(/^concurrency:\s*$/mu);
+
+    // 2. Two-job split: build job is contents: read; create-draft-release is contents: write without checkout/pnpm/msys2
+    const buildJobIdx = wf.indexOf("\n  build-ffmpeg-win64-lgpl:\n", jobsIdx);
+    const releaseJobIdx = wf.indexOf("\n  create-draft-release:\n", jobsIdx);
+    expect(buildJobIdx).toBeGreaterThan(jobsIdx);
+    expect(releaseJobIdx).toBeGreaterThan(buildJobIdx);
+
+    const buildJobSection = wf.slice(buildJobIdx, releaseJobIdx);
+    const releaseJobSection = wf.slice(releaseJobIdx);
+
+    expect(buildJobSection).toContain("timeout-minutes:");
+    expect(buildJobSection).toMatch(/^\s+permissions:\s*\n\s+contents:\s*read\b/mu);
+    expect(buildJobSection).not.toMatch(/contents:\s*write\b/u);
+
+    expect(releaseJobSection).toMatch(/^\s+needs:\s*build-ffmpeg-win64-lgpl\b/mu);
+    expect(releaseJobSection).toMatch(/^\s+runs-on:\s*ubuntu-latest\b/mu);
+    expect(releaseJobSection).toContain("timeout-minutes:");
+    expect(releaseJobSection).toMatch(/^\s+permissions:\s*\n\s+contents:\s*write\b/mu);
+    expect(releaseJobSection).toMatch(/uses:\s*actions\/download-artifact@[0-9a-f]{40}\b/u);
+    expect(releaseJobSection).not.toContain("actions/checkout");
+    expect(releaseJobSection).not.toContain("msys2/setup-msys2");
+    expect(releaseJobSection).not.toContain("pnpm");
+    expect(releaseJobSection).toContain("SHA256SUMS.txt");
+    expect(releaseJobSection).toContain("--paginate --slurp");
+    expect(releaseJobSection).toContain("GH_REPO: ${{ github.repository }}");
+    expect(releaseJobSection).toMatch(/gh release create\b[^\r\n]*--repo\s+\$repo\b/u);
+    expect(releaseJobSection).toContain('ConvertFrom-Json -InputObject ($existingJson -join "`n") -NoEnumerate');
+    expect(releaseJobSection).toContain('ConvertFrom-Json -InputObject ($verifyJson -join "`n") -NoEnumerate');
+
+    // 3. OpenH264 source tarball SHA-256 input (64-hex default) verified before tar extraction
+    const openh264ShaMatch = topLevelSection.match(
+      /openh264_source_sha256:[\s\S]*?default:\s*"([0-9a-f]{64})"/u,
+    );
+    expect(openh264ShaMatch?.[1]).toBeDefined();
+    expect(buildJobSection).toContain("Assert-Sha256 $openh264SrcTar $OPENH264_SOURCE_SHA256");
+    expect(buildConfig).toContain(`OPENH264_SOURCE_SHA256=${openh264ShaMatch![1]}`);
+
+    // 4. Every `uses:` reference in build-ffmpeg-lgpl.yml must be pinned to a 40-char lowercase hex commit SHA
+    const usesLines = [...wf.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gmu)].map((m) => m[1]!);
+    expect(usesLines.length).toBeGreaterThanOrEqual(7);
+    for (const ref of usesLines) {
+      expect(ref, `unpinned Action ref: ${ref}`).toMatch(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@[0-9a-f]{40}$/u);
+    }
   });
 });
 

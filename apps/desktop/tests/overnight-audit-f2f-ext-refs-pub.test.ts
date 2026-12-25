@@ -1107,25 +1107,25 @@ describe("F2f publish fixes (D05b-01/02/03/09/10/11/12/13/14/15)", () => {
     bundle.platforms.douyin.body = [
       "style-0123456789abcdef01234567",
       "grp-01",
-      "file://localhost/Users/alice/a.png",
-      "//?/C:/Users/alice/a.png",
+      "file://localhost/Users/user/a.png",
+      "//?/C:/Users/user/a.png",
       "/private/var/folders/x",
       "/Volumes/Work/shot.mp4",
-      "https://example.com/Users/alice/page",
+      "https://example.com/Users/user/page",
     ].join(" ");
     const hits = scanPublishBundleLeaks(bundle);
     const tokens = hits.map((h) => h.token);
     expect(tokens).toContain("style-0123456789abcdef01234567");
     expect(tokens).toContain("grp-01");
-    expect(tokens).toContain("file://localhost/Users/alice/a.png");
-    expect(tokens).toContain("//?/C:/Users/alice/a.png");
+    expect(tokens).toContain("file://localhost/Users/user/a.png");
+    expect(tokens).toContain("//?/C:/Users/user/a.png");
     expect(tokens).toContain("/private/var/folders/x");
     expect(tokens).toContain("/Volumes/Work/shot.mp4");
     expect(tokens.some((t) => t.startsWith("https://"))).toBe(false);
 
     const cleaned = cleanPublishBundleLeaks(bundle);
     expect(scanPublishBundleLeaks(cleaned)).toHaveLength(0);
-    expect(cleaned.platforms.douyin.body).toContain("https://example.com/Users/alice/page");
+    expect(cleaned.platforms.douyin.body).toContain("https://example.com/Users/user/page");
   });
 
   it("D05b-14: 04_封面文案.md 占位符尾部空格/0x0/越界裁剪区域正确归并与钳制", async () => {
@@ -1161,12 +1161,12 @@ describe("F2f publish fixes (D05b-01/02/03/09/10/11/12/13/14/15)", () => {
     // 13 个中文字符 + emoji（占 2 个 UTF-16 单元，位置 13/14）+ 后续文字
     writeFileSync(
       path.join(step1Dir, "01_故事大纲.md"),
-      "# 一二三四五六七八九十甲乙丙🎬剧场 chr-01\n\n主角在雨夜码头找回遗失信物 /Users/alice/secret.txt 并揭开悬案。\n",
+      "# 一二三四五六七八九十甲乙丙🎬剧场 chr-01\n\n主角在雨夜码头找回遗失信物 /Users/user/secret.txt 并揭开悬案。\n",
       "utf8",
     );
     const drafted = await draftPublishBundleFromStep1To3(projectRoot);
     expect(drafted.cover.coverTitles.main).not.toContain("chr-01");
-    expect(drafted.platforms.douyin.body).not.toContain("/Users/alice/secret.txt");
+    expect(drafted.platforms.douyin.body).not.toContain("/Users/user/secret.txt");
     // 检查无孤立 UTF-16 高/低代理项
     expect(hasLoneSurrogate(drafted.cover.coverTitles.main)).toBe(false);
     expect(hasLoneSurrogate(drafted.platforms.douyin.title)).toBe(false);
