@@ -1,1 +1,5 @@
-requiredFiles: []
+requiredFiles:
+  - project.config.yaml
+  - 06_执行计划/00_执行计划.md
+  - 06_执行计划/01_图片执行计划.md
+  - 06_执行计划/02_视频执行计划.md

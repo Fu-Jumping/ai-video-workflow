@@ -1,28 +1,14 @@
 import fs from "fs-extra";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { CliUserError } from "./cli-errors.js";
-import { validatePackName } from "./paths.js";
+import { assertNonSymlinkDirectoryIfExists, copyDirectory, writeTextAtomic } from "./fs-utils.js";
+import { resolveRepoRoot, validatePackName } from "./paths.js";
 import { isSourceSubtree, isToolRepositoryRoot } from "./project-root.js";
 import { stringifyYaml } from "./yaml.js";
 
-const step6Files = [
-  "00_执行计划.md",
-  "01_图片执行计划.md",
-  "02_视频执行计划.md"
-];
-
-const step6TemplateDir = "06_执行计划";
-
-const step7Files = [
-  "00_发布总表.md",
-  "01_标题.md",
-  "02_简介正文.md",
-  "03_话题标签.md",
-  "04_封面文案.md"
-];
-
-const step7TemplateDir = "07_发布物料";
+const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
 // Guards matching init/sync: refuse the tool repository root outright, and refuse
 // the source subtree unless official pack development is explicitly requested via
@@ -52,10 +38,21 @@ export async function createPackScaffold({
   packName: string;
 }): Promise<void> {
   const safePackName = validatePackName(packName);
-  const packRoot = path.join(targetRoot, safePackName);
-  if (await fs.pathExists(packRoot)) {
-    const stat = await fs.stat(packRoot);
-    if (!stat.isDirectory()) {
+  const resolvedTargetRoot = path.resolve(targetRoot);
+  await assertNonSymlinkDirectoryIfExists(resolvedTargetRoot, "Pack target root");
+  const packRoot = path.join(resolvedTargetRoot, safePackName);
+  const existingStat = await fs.lstat(packRoot).catch((error: unknown) => {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  });
+  if (existingStat) {
+    if (existingStat.isSymbolicLink()) {
+      throw new CliUserError(`Pack target must not be a symbolic link: ${packRoot}`);
+    }
+    if (!existingStat.isDirectory()) {
       throw new CliUserError(`Pack target already exists but is not a directory: ${packRoot}`);
     }
     const entries = await fs.readdir(packRoot);
@@ -63,22 +60,15 @@ export async function createPackScaffold({
       throw new CliUserError(`Pack target is not empty. Choose an empty directory or a new pack name: ${packRoot}`);
     }
   }
-  await fs.ensureDir(path.join(packRoot, "checks"));
-  await fs.ensureDir(path.join(packRoot, "templates", step6TemplateDir));
-  await fs.ensureDir(path.join(packRoot, "templates", step7TemplateDir));
-  await fs.writeFile(
+
+  const scaffoldRoot = path.join(resolveRepoRoot(moduleDir), "scaffolds", "workflow-pack");
+  if (!(await fs.pathExists(path.join(scaffoldRoot, "pack.yaml")))) {
+    throw new CliUserError(`Workflow pack scaffold is missing: ${scaffoldRoot}`);
+  }
+
+  await copyDirectory(scaffoldRoot, packRoot, resolvedTargetRoot);
+  await writeTextAtomic(
     path.join(packRoot, "pack.yaml"),
-    stringifyYaml({ name: safePackName, version: "0.1.0", displayName: safePackName }),
-    "utf8"
+    stringifyYaml({ name: safePackName, version: "0.1.0", displayName: safePackName })
   );
-  await fs.writeFile(path.join(packRoot, "checks", "required-files.yaml"), "requiredFiles: []\n", "utf8");
-  await fs.writeFile(path.join(packRoot, "checks", "link-rules.yaml"), "allowAbsolutePaths: false\n", "utf8");
-  await fs.writeFile(path.join(packRoot, "checks", "sync-rules.yaml"), "syncTargets: []\n", "utf8");
-  await fs.writeFile(path.join(packRoot, "checks", "project-structure.yaml"), "steps: []\n", "utf8");
-  for (const file of step6Files) {
-    await fs.writeFile(path.join(packRoot, "templates", step6TemplateDir, file), `# ${file}\n`, "utf8");
-  }
-  for (const file of step7Files) {
-    await fs.writeFile(path.join(packRoot, "templates", step7TemplateDir, file), `# ${file}\n`, "utf8");
-  }
 }

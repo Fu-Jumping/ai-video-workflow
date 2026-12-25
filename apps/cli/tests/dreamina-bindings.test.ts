@@ -553,4 +553,57 @@ describe("模块 4D：即梦 .cranefilm/dreamina-bindings.json 跨端共享核�
     ).rejects.toThrow(/does not exist/iu);
     expect(await fs.pathExists(missingProject)).toBe(false);
   });
+
+  test("U-001 回归：assertCleanPublicUrl 与 assertNoForbiddenBindingFields 拦截多轮编码、CDN 签名、路径矩阵与裸密钥", async () => {
+    const projectRoot = await makeTempProject("avw-dreamina-u001-");
+    const fakeJwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sigValue1234";
+    const fakeSk = ["sk", "proj", "abcdef1234567890ghij"].join("-");
+
+    const bypassUrls = [
+      "https://jimeng.jianying.com/ai-tool/canvas/1?%2574oken=secret",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?msToken=byte123",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?x-expires=1899999999&x-signature=abc",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?X-Goog-Signature=abc",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?q-signature=abc&q-ak=ak1",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?%20token%20=secret",
+      "https://jimeng.jianying.com/ai-tool/canvas/1?;token=secret",
+      "https://jimeng.jianying.com/ai-tool/canvas/1;token=secret",
+      `https://jimeng.jianying.com/ai-tool/canvas/${fakeJwt}`,
+      `https://jimeng.jianying.com/ai-tool/canvas/${fakeSk}`,
+      "https://jimeng.jianying.com/ai-tool/canvas/1#Bearer%2520secretValue123"
+    ];
+    for (const badUrl of bypassUrls) {
+      await expect(
+        bindDreaminaCanvas(projectRoot, { canvasId: "canvas-u001-bad", title: "测试", webUrl: badUrl }),
+        badUrl
+      ).rejects.toThrow(/严禁持久化|安全拦截/u);
+    }
+
+    // assertNoForbiddenBindingFields 拦截嵌入在任意字符串字段中的裸 JWT / sk- / 路径矩阵参数
+    for (const leakedValue of [
+      fakeJwt,
+      fakeSk,
+      "https://cdn.example.com/a.png?msToken=leaked",
+      "https://cdn.example.com/a;token=leaked"
+    ]) {
+      await expect(
+        upsertDreaminaReference(projectRoot, {
+          sha256: "e".repeat(64),
+          canvasId: "canvas-u001",
+          resourceId: leakedValue,
+          mediaType: "image"
+        })
+      ).rejects.toThrow(/严禁持久化|安全拦截/u);
+    }
+
+    // 合法含非敏感查询参数的即梦画布链接允许落盘
+    const clean = await bindDreaminaCanvas(projectRoot, {
+      canvasId: "canvas-u001-ok",
+      title: "合法画布",
+      webUrl: "https://jimeng.jianying.com/ai-tool/canvas/canvas-u001-ok?design=film&pageToken=p1"
+    });
+    expect(clean.canvas?.webUrl).toBe(
+      "https://jimeng.jianying.com/ai-tool/canvas/canvas-u001-ok?design=film&pageToken=p1"
+    );
+  });
 });

@@ -6,11 +6,13 @@ import { afterEach, describe, expect, test } from "vitest";
 import { assembleContentTree } from "../src/lib/content-assemble.js";
 import {
   addDeviation,
+  DEVIATIONS_FILE,
   modeSuppressesIssue,
   readDeviations,
   removeDeviation,
   setShotMode,
-  setWorkflowMode
+  setWorkflowMode,
+  writeDeviations
 } from "../src/lib/deviations.js";
 import { createProject } from "../src/lib/init.js";
 import { syncProject } from "../src/lib/sync.js";
@@ -165,5 +167,65 @@ describe("workflow deviation registry", () => {
     expect(modeSuppressesIssue("minimal-video", "invalid-keyframe-mapping")).toBe(true);
     expect(modeSuppressesIssue("minimal-video", "missing-character-triview")).toBe(false);
     expect(modeSuppressesIssue("scene-basis", "missing-character-triview")).toBe(true);
+  });
+
+  test("U-005: deviations read/write blocks symlinked projectRoot and symlinked deviations.yaml, and writes atomically", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "avw-deviation-u005-"));
+    tempRoots.push(root);
+    const realProject = path.join(root, "real-project");
+    const linkedProject = path.join(root, "linked-project");
+    await fs.ensureDir(realProject);
+    await fs.symlink(realProject, linkedProject, process.platform === "win32" ? "junction" : "dir");
+
+    await expect(
+      writeDeviations(linkedProject, [{ rule: "missing-character-triview" }])
+    ).rejects.toThrow(/non-symlink directory/iu);
+    await expect(
+      addDeviation(linkedProject, { rule: "missing-character-triview", reason: "test" })
+    ).rejects.toThrow(/non-symlink directory/iu);
+    expect(await fs.pathExists(path.join(realProject, DEVIATIONS_FILE))).toBe(false);
+
+    // Normal atomic write leaves no leftover .tmp files
+    await addDeviation(realProject, { rule: "missing-character-triview", reason: "atomic-check" });
+    const filesAfterWrite = await fs.readdir(realProject);
+    expect(filesAfterWrite).toContain(DEVIATIONS_FILE);
+    expect(filesAfterWrite.some((name) => name.endsWith(".tmp"))).toBe(false);
+    await fs.remove(path.join(realProject, DEVIATIONS_FILE));
+
+    // Symlinked deviations.yaml target must be rejected on both read and write without modifying external file
+    const outsideDir = path.join(root, "outside");
+    await fs.ensureDir(outsideDir);
+    const outsideFile = path.join(outsideDir, "sentinel.yaml");
+    await fs.writeFile(outsideFile, "mode: standard\ndeviations: []\nshots: []\n", "utf8");
+    const deviationsPath = path.join(realProject, DEVIATIONS_FILE);
+
+    let fileLinkCreated = false;
+    try {
+      await fs.symlink(outsideFile, deviationsPath, "file");
+      fileLinkCreated = true;
+    } catch {
+      // Unprivileged Windows may restrict file symlinks; fall back to directory junction at deviations.yaml below.
+    }
+    if (fileLinkCreated) {
+      const readRes = await readDeviations(realProject);
+      expect(readRes.issues).toEqual(
+        expect.arrayContaining([expect.objectContaining({ code: "invalid-deviations-yaml" })])
+      );
+      await expect(
+        writeDeviations(realProject, [{ rule: "missing-character-triview" }])
+      ).rejects.toThrow(/符号链接/u);
+      expect(await fs.readFile(outsideFile, "utf8")).toBe("mode: standard\ndeviations: []\nshots: []\n");
+      await fs.remove(deviationsPath);
+    }
+
+    await fs.symlink(outsideDir, deviationsPath, process.platform === "win32" ? "junction" : "dir");
+    const readJunctionRes = await readDeviations(realProject);
+    expect(readJunctionRes.issues).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: "invalid-deviations-yaml" })])
+    );
+    await expect(
+      writeDeviations(realProject, [{ rule: "missing-character-triview" }])
+    ).rejects.toThrow(/符号链接/u);
+    expect(await fs.readdir(outsideDir)).toEqual(["sentinel.yaml"]);
   });
 });

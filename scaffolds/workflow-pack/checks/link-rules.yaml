@@ -1,1 +1,6 @@
 allowAbsolutePaths: false
+forbiddenPrefixes:
+  - "file://"
+  - "vscode://"
+  - "<local-drive>:\\"
+# 注：同时禁止任何本机盘符绝对路径、宿主用户目录绝对路径与 IDE 专属 URI。

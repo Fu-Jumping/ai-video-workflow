@@ -72,6 +72,7 @@ import {
 } from "./lib/references-library.js";
 import { syncProject } from "./lib/sync.js";
 import { verifyProject } from "./lib/verify.js";
+import { assertExistingNonSymlinkDirectory, assertNonSymlinkDirectoryIfExists } from "./lib/fs-utils.js";
 import { assertCanInitializeProject, assertExistingDirectory } from "./lib/project-root.js";
 import { assertSingleObsidianTarget, resolveInProjectObsidianView } from "./lib/view-layer.js";
 import { registerLibTvCommands } from "./lib/libtv/register.js";
@@ -457,6 +458,7 @@ program
       throw new Error("Missing --ide");
     }
     const projectRoot = path.resolve(options.project);
+    await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
     const syncResult = await withProjectFileLock(projectRoot, "project-write", async () =>
       syncProject({
         repoRoot: resolveRepoRoot(moduleDir),
@@ -524,6 +526,7 @@ program
         }
       }
       if (toAdd.length > 0) {
+        await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
         await withProjectFileLock(projectRoot, "project-write", async () => {
           for (const entry of toAdd) {
             try {
@@ -697,7 +700,7 @@ deviation
   .option("--by <text>", "Who confirmed the deviation")
   .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
-    await assertExistingDirectory(projectRoot, "Project root");
+    await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
     const deviations = await withProjectFileLock(projectRoot, "project-write", () =>
       addDeviation(projectRoot, {
         rule: options.rule,
@@ -718,7 +721,7 @@ deviation
   .option("--scope <path>", "Must match the scope used when adding")
   .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
-    await assertExistingDirectory(projectRoot, "Project root");
+    await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
     const deviations = await withProjectFileLock(projectRoot, "project-write", () =>
       removeDeviation(projectRoot, options.rule, options.scope)
     );
@@ -765,7 +768,7 @@ deviation
       throw new Error("Missing --mode");
     }
     const projectRoot = path.resolve(options.project);
-    await assertExistingDirectory(projectRoot, "Project root");
+    await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
     const result = await withProjectFileLock(projectRoot, "project-write", () =>
       setWorkflowMode(projectRoot, mode)
     );
@@ -786,7 +789,7 @@ deviation
       throw new Error("Missing --mode");
     }
     const projectRoot = path.resolve(options.project);
-    await assertExistingDirectory(projectRoot, "Project root");
+    await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
     const result = await withProjectFileLock(projectRoot, "project-write", () =>
       setShotMode(projectRoot, options.shot, mode, options.reason)
     );
@@ -801,7 +804,7 @@ deviation
   .requiredOption("--shot <id>")
   .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
-    await assertExistingDirectory(projectRoot, "Project root");
+    await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
     const result = await withProjectFileLock(projectRoot, "project-write", () =>
       removeShotMode(projectRoot, options.shot)
     );
@@ -1097,9 +1100,13 @@ program
         skipSync: options.skipSync,
         filter
       });
-    const result = dryRun
-      ? await runRebuild()
-      : await withProjectFileLock(projectRoot, "project-write", runRebuild);
+    let result;
+    if (dryRun) {
+      result = await runRebuild();
+    } else {
+      await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+      result = await withProjectFileLock(projectRoot, "project-write", runRebuild);
+    }
     console.log(renderRebuildViewSummary(result));
     if (options.dryRun) {
       console.log("Dry run complete for in-project Obsidian view rebuild; no files were written or deleted.");
@@ -1160,10 +1167,13 @@ mediaCommand
         ...(options.note ? { note: options.note } : {}),
         ...(options.sourceUrl ? { sourceUrl: options.sourceUrl } : {})
       });
-    const result =
-      options.dryRun === true
-        ? await runIngest()
-        : await withProjectFileLock(projectRoot, "project-write", runIngest);
+    let result;
+    if (options.dryRun === true) {
+      result = await runIngest();
+    } else {
+      await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+      result = await withProjectFileLock(projectRoot, "project-write", runIngest);
+    }
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
       return;
@@ -1212,10 +1222,13 @@ mediaCommand
         dryRun: options.dryRun === true,
         ...(options.report ? { reportPath: options.report } : {})
       });
-    const result =
-      options.dryRun === true
-        ? await runImportBatch()
-        : await withProjectFileLock(projectRoot, "project-write", runImportBatch);
+    let result;
+    if (options.dryRun === true) {
+      result = await runImportBatch();
+    } else {
+      await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+      result = await withProjectFileLock(projectRoot, "project-write", runImportBatch);
+    }
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
       return;
@@ -1240,6 +1253,7 @@ mediaCommand
     const credits = parseNonNegativeNumber(options.credits, "credits");
     const version = parseOptionalPositiveVersion(options.version);
     const projectRoot = path.resolve(options.project);
+    await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
     const result = await withProjectFileLock(projectRoot, "project-write", () =>
       markShotVideoProgress({
         projectRoot,
@@ -1283,10 +1297,13 @@ mediaCommand
         dryRun: options.dryRun === true,
         keepRecentVersions
       });
-    const result =
-      options.dryRun === true
-        ? await runPrune()
-        : await withProjectFileLock(projectRoot, "project-write", runPrune);
+    let result;
+    if (options.dryRun === true) {
+      result = await runPrune();
+    } else {
+      await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+      result = await withProjectFileLock(projectRoot, "project-write", runPrune);
+    }
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
       return;
@@ -1378,7 +1395,7 @@ dreaminaCommand
   .action((options, command) => runCliAction(async () => {
     const jsonMode = isJsonEnabled(command);
     const projectRoot = path.resolve(options.project ?? ".");
-    await assertExistingDirectory(projectRoot, "项目目录");
+    await assertExistingNonSymlinkDirectory(projectRoot, "项目目录");
     const saved = await bindDreaminaCanvas(projectRoot, {
       canvasId: options.canvasId,
       ...(options.title !== undefined ? { title: options.title } : {}),
@@ -1410,7 +1427,7 @@ dreaminaCommand
   .action((options, command) => runCliAction(async () => {
     const jsonMode = isJsonEnabled(command);
     const projectRoot = path.resolve(options.project ?? ".");
-    await assertExistingDirectory(projectRoot, "项目目录");
+    await assertExistingNonSymlinkDirectory(projectRoot, "项目目录");
     const saved = await unbindDreaminaCanvas(projectRoot);
     const payload = {
       ok: true as const,
@@ -1488,7 +1505,7 @@ dreaminaCommand
   .action((options, command) => runCliAction(async () => {
     const jsonMode = isJsonEnabled(command);
     const projectRoot = path.resolve(options.project ?? ".");
-    await assertExistingDirectory(projectRoot, "项目目录");
+    await assertExistingNonSymlinkDirectory(projectRoot, "项目目录");
     const hasSha = typeof options.sha256 === "string" && options.sha256.trim().length > 0;
     const hasFile = typeof options.file === "string" && options.file.trim().length > 0;
     if (hasSha === hasFile) {
@@ -1591,6 +1608,7 @@ program
   .action((options, command) => runCliAction(async () => {
     const backupRoot = path.resolve(options.backup);
     const targetRoot = path.resolve(options.to);
+    await assertNonSymlinkDirectoryIfExists(targetRoot, "Restore target");
     const report = await withProjectFileLock(targetRoot, "project-write", () =>
       restoreMediaBackup(backupRoot, targetRoot, {
         allowOverwrite: options.allowOverwrite === true,
@@ -1634,10 +1652,13 @@ contentCommand
         force: options.force === true,
         dryRun: options.dryRun === true
       });
-    const result =
-      options.dryRun === true
-        ? await runAssemble()
-        : await withProjectFileLock(projectRoot, "project-write", runAssemble);
+    let result;
+    if (options.dryRun === true) {
+      result = await runAssemble();
+    } else {
+      await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+      result = await withProjectFileLock(projectRoot, "project-write", runAssemble);
+    }
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
     } else {
@@ -1685,10 +1706,13 @@ roughcutCommand
   .option("--check", "Only validate the existing plan against the content tree and media records, do not write", false)
   .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
-    const result =
-      options.check === true
-        ? await checkRoughCutPlan(projectRoot)
-        : await withProjectFileLock(projectRoot, "project-write", () => refreshRoughCutPlan(projectRoot));
+    let result;
+    if (options.check === true) {
+      result = await checkRoughCutPlan(projectRoot);
+    } else {
+      await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+      result = await withProjectFileLock(projectRoot, "project-write", () => refreshRoughCutPlan(projectRoot));
+    }
     console.log(renderRoughCutSummary(result));
     if (!result.ok) {
       process.exitCode = 1;
@@ -1785,7 +1809,7 @@ reviewCommand
   .action((options, command) => runCliAction(async () => {
     const jsonMode = isJsonEnabled(command);
     const projectRoot = path.resolve(options.project);
-    await assertExistingDirectory(projectRoot, "Project root");
+    await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
     const result = await initReviewBaseline(projectRoot, { force: options.force === true });
     if (jsonMode) {
       console.log(JSON.stringify(result, null, 2));
@@ -1810,7 +1834,7 @@ reviewCommand
   .action((options, command) => runCliAction(async () => {
     const jsonMode = isJsonEnabled(command);
     const projectRoot = path.resolve(options.project);
-    await assertExistingDirectory(projectRoot, "Project root");
+    await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
     const title = String(options.title ?? "").trim();
     const summary = String(options.summary ?? "").trim();
     if (!title) {

@@ -12,7 +12,7 @@ import { createProject } from "../src/lib/init.js";
 import { readProjectConfig } from "../src/lib/project-config.js";
 import { lintProjectPrompts } from "../src/lib/prompt-linter.js";
 import { syncProject } from "../src/lib/sync.js";
-import { verifyProject } from "../src/lib/verify.js";
+import { SENSITIVE_AUTH_PATTERN, verifyProject } from "../src/lib/verify.js";
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(testDir, "..", "..", "..");
@@ -546,7 +546,6 @@ describe("dreamina non-desktop compatibility", () => {
     expect(indexDoc).not.toContain(".cranefilm/dreamina-bindings.json");
 
     const skillNames = ["film-setter", "film-image-prompter", "film-video-prompter", "film-producer", "film-workflow"];
-    const sensitiveAuthPattern = /(cookie|cookies|token|access[_-]?token|refresh[_-]?token|authorization|bearer|sessionid|手机号|私信)\s*[:=]/i;
     for (const skill of skillNames) {
       const longform = await fs.readFile(path.join(packRoot, "skills-longform", `${skill}.md`), "utf8");
       const bundle = await fs.readFile(path.join(packRoot, "skills", skill, "SKILL.md"), "utf8");
@@ -554,7 +553,7 @@ describe("dreamina non-desktop compatibility", () => {
         expect(content, `${skill} should mention dreamina-canvas`).toContain("dreamina-canvas");
         expect(content, `${skill} should mention media ingest`).toContain("media ingest");
         expect(content, `${skill} should mention platform-dreamina-canvas.md`).toContain("platform-dreamina-canvas.md");
-        expect(content, `${skill} must not trigger sensitive auth pattern`).not.toMatch(sensitiveAuthPattern);
+        expect(content, `${skill} must not trigger sensitive auth pattern`).not.toMatch(SENSITIVE_AUTH_PATTERN);
         expect(content, `${skill} must not contain absolute paths`).not.toMatch(/[A-Za-z]:[\\/]|file:\/\/|vscode:\/\//u);
       }
     }

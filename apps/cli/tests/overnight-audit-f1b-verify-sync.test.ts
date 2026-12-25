@@ -217,6 +217,11 @@ describe("F1b CLI Verify, Sync & Locks Overnight Audit Regressions", () => {
       "utf8"
     );
     await fs.outputFile(
+      path.join(projectRoot, "01_概念策划", "auth.json"),
+      JSON.stringify({ access_token: "tok-val", cookie: "sid=1", api_key: "key-1" }),
+      "utf8"
+    );
+    await fs.outputFile(
       path.join(projectRoot, "02_世界设定", "角色", "raw", "bio.md"),
       "token: sk-secret-456\n",
       "utf8"
@@ -231,6 +236,11 @@ describe("F1b CLI Verify, Sync & Locks Overnight Audit Regressions", () => {
       "{\"cookie\": \"allowed-in-cookies\"}\n",
       "utf8"
     );
+    await fs.outputFile(
+      path.join(projectRoot, "00_前期研究", "_资料库", "SRC-0001", "metadata.json"),
+      JSON.stringify({ source_id: "SRC-0001", auth_material_excluded: true, privacy_policy: "no account material" }),
+      "utf8"
+    );
 
     const result = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
     const authPaths = result.issues
@@ -238,10 +248,12 @@ describe("F1b CLI Verify, Sync & Locks Overnight Audit Regressions", () => {
       .map((item) => item.path);
 
     expect(authPaths).toContain("01_概念策划/media/notes.md");
+    expect(authPaths).toContain("01_概念策划/auth.json");
     expect(authPaths).toContain("02_世界设定/角色/raw/bio.json");
     expect(authPaths).toContain("02_世界设定/角色/raw/bio.md");
     expect(authPaths).not.toContain("00_前期研究/_资料库/SRC-0001/raw/dump.json");
     expect(authPaths).not.toContain("00_前期研究/_资料库/SRC-0001/cookies/c.json");
+    expect(authPaths).not.toContain("00_前期研究/_资料库/SRC-0001/metadata.json");
   });
 
   test("D12b_cli_verify_sync_core-06: relative markdown link check rejects symlinked targets escaping project root", async () => {

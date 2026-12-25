@@ -305,16 +305,21 @@ async function copyPackDirectoryIfExists(
   relSubpath: string,
   dest: string
 ): Promise<void> {
-  const source = path.join(packRoot, ...relSubpath.split("/").filter(Boolean));
+  const segments = relSubpath.split("/").filter(Boolean);
+  const officialSource = path.resolve(packRoot, "..", DEFAULT_PACK, ...segments);
+  const source = path.resolve(packRoot, ...segments);
+  const isSameSource =
+    process.platform === "win32"
+      ? officialSource.toLowerCase() === source.toLowerCase()
+      : officialSource === source;
+  // A partial custom pack may override only a subset of runtime surfaces (e.g. Step 6/7 templates);
+  // mirror the official pack baseline first and overlay custom pack files on top so relative links
+  // across IDE runtime mirrors remain complete and verify cleanly.
+  if (!isSameSource && (await fs.pathExists(officialSource))) {
+    await copyDirectory(officialSource, dest, projectRoot);
+  }
   if (await fs.pathExists(source)) {
     await copyDirectory(source, dest, projectRoot);
-    return;
-  }
-  // A partial custom pack may omit some runtime surfaces; fall back to the official pack so a
-  // custom-pack project still gets a complete, verify-passing IDE runtime mirror.
-  const officialSource = path.join(packRoot, "..", DEFAULT_PACK, ...relSubpath.split("/").filter(Boolean));
-  if (await fs.pathExists(officialSource)) {
-    await copyDirectory(officialSource, dest, projectRoot);
   }
 }
 

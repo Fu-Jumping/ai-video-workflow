@@ -5,6 +5,8 @@ import path from "node:path";
 import fs from "fs-extra";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { CliUserError } from "../src/lib/cli-errors.js";
+import { assertExistingNonSymlinkDirectory, assertNonSymlinkDirectoryIfExists } from "../src/lib/fs-utils.js";
 import {
   getHeldProjectFileLockLevels,
   LockOrderViolationError,
@@ -393,5 +395,51 @@ describe("跨进程两级全序项目写锁（project-file-lock）", () => {
     expect(simulatedConcurrentRemove).toBe(true);
     expect(result).toBe("graceful-fallback");
     expect(await fs.pathExists(avwDir)).toBe(false);
+  });
+
+  it("U-005: withProjectFileLock 拒绝符号链接/联结 projectRoot（含尾斜杠），不在外部目录创建 .cranefilm/", async () => {
+    const base = await makeTempDir("avw-lock-u005-");
+    const realTarget = path.join(base, "real-project");
+    const linkProject = path.join(base, "linked-project");
+    await fs.ensureDir(realTarget);
+    await fs.symlink(realTarget, linkProject, process.platform === "win32" ? "junction" : "dir");
+
+    for (const candidateRoot of [linkProject, linkProject + path.sep]) {
+      for (const kind of ["project-write", "review-queue"] as const) {
+        let called = false;
+        await expect(
+          withProjectFileLock(candidateRoot, kind, async () => {
+            called = true;
+            return "never";
+          })
+        ).rejects.toThrow(/non-symlink directory/iu);
+        expect(called).toBe(false);
+      }
+      await expect(assertExistingNonSymlinkDirectory(candidateRoot, "Project root")).rejects.toBeInstanceOf(CliUserError);
+      await expect(assertNonSymlinkDirectoryIfExists(candidateRoot, "Restore target")).rejects.toBeInstanceOf(CliUserError);
+    }
+
+    expect(await fs.pathExists(path.join(realTarget, ".cranefilm"))).toBe(false);
+
+    // 尚不存在的新目录仍允许无锁放行（兼容 restore-media-backup --to <新目录>）
+    const nonExistent = path.join(base, "brand-new-target");
+    await expect(assertNonSymlinkDirectoryIfExists(nonExistent, "Restore target")).resolves.toBeUndefined();
+    await expect(assertExistingNonSymlinkDirectory(nonExistent, "Project root")).rejects.toThrow(/does not exist/iu);
+    const nonExistentResult = await withProjectFileLock(nonExistent, "project-write", async () => "new-dir-ok");
+    expect(nonExistentResult).toBe("new-dir-ok");
+    expect(await fs.pathExists(nonExistent)).toBe(false);
+
+    // 普通文件作为根目录也必须拒绝，并保留既有 "must be a directory" 报错语义
+    const regularFile = path.join(base, "not-a-dir.txt");
+    await fs.writeFile(regularFile, "file", "utf8");
+    await expect(withProjectFileLock(regularFile, "project-write", async () => "never")).rejects.toThrow(
+      /must be a directory/iu
+    );
+    await expect(assertExistingNonSymlinkDirectory(regularFile, "Project root")).rejects.toThrow(
+      /must be a directory/iu
+    );
+    await expect(assertNonSymlinkDirectoryIfExists(regularFile, "Restore target")).rejects.toThrow(
+      /must be a directory/iu
+    );
   });
 });

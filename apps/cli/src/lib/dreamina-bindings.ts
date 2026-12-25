@@ -17,8 +17,10 @@ import {
 } from "./fs-utils.js";
 import { withProjectFileLock } from "./project-file-lock.js";
 import {
+  decodePercentSequencesIteratively,
   FORBIDDEN_URL_PARAM_PATTERN,
   hasForbiddenUrlParamText,
+  hasForbiddenUrlPathname,
   MAX_SAFE_EXTERNAL_URL_LENGTH
 } from "./url-safety.js";
 
@@ -237,6 +239,9 @@ function assertCleanPublicUrl(rawUrl: string | null | undefined): string | null 
   if (!ALLOWED_DREAMINA_WEB_HOSTS.has(host)) {
     throw new Error(`画布链接域名未在官方即梦白名单内：${host}`);
   }
+  if (hasForbiddenUrlPathname(parsed.pathname)) {
+    throw new Error("画布链接路径包含敏感签名、令牌或密钥信息，严禁持久化到 .cranefilm/dreamina-bindings.json。");
+  }
   if (hasForbiddenUrlParamText(parsed.search)) {
     throw new Error("画布链接包含签名或令牌查询参数，严禁持久化到 .cranefilm/dreamina-bindings.json。");
   }
@@ -245,12 +250,7 @@ function assertCleanPublicUrl(rawUrl: string | null | undefined): string | null 
     parsed.hash = "";
   } else {
     const hashBody = parsed.hash.slice(1);
-    let decodedHashBody = hashBody;
-    try {
-      decodedHashBody = decodeURIComponent(hashBody);
-    } catch {
-      decodedHashBody = hashBody;
-    }
+    const decodedHashBody = decodePercentSequencesIteratively(hashBody);
     if (
       hasForbiddenUrlParamText(parsed.hash) ||
       FORBIDDEN_HASH_CREDENTIAL_PATTERN.test(hashBody) ||
@@ -317,8 +317,18 @@ export function assertNoForbiddenBindingFields(value: unknown, trail = "root"): 
     if (hasForbiddenBindingKey(key)) {
       throw new Error(`安全拦截：.cranefilm/dreamina-bindings.json 严禁写入敏感字段「${trail}.${key}」。`);
     }
-    if (typeof nested === "string" && (FORBIDDEN_URL_PARAM_PATTERN.test(nested) || hasForbiddenUrlParamText(nested))) {
-      throw new Error(`安全拦截：.cranefilm/dreamina-bindings.json 严禁写入含临时签名或令牌的链接（${trail}.${key}）。`);
+    if (typeof nested === "string") {
+      let hasForbiddenPath = false;
+      if (/^https?:\/\//iu.test(nested.trim())) {
+        try {
+          hasForbiddenPath = hasForbiddenUrlPathname(new URL(nested.trim()).pathname);
+        } catch {
+          hasForbiddenPath = false;
+        }
+      }
+      if (hasForbiddenPath || FORBIDDEN_URL_PARAM_PATTERN.test(nested) || hasForbiddenUrlParamText(nested)) {
+        throw new Error(`安全拦截：.cranefilm/dreamina-bindings.json 严禁写入含临时签名或令牌的链接（${trail}.${key}）。`);
+      }
     }
     assertNoForbiddenBindingFields(nested, `${trail}.${key}`);
   }

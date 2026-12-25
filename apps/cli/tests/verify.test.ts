@@ -640,6 +640,96 @@ describe("verifyProject", () => {
     );
   });
 
+  test("U-004: detects standard JSON auth keys while exempting generated .libtv state and benign script prose", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-sensitive-json-u004-"));
+    tempRoots.push(root);
+    const projectRoot = await createSyncedProject(root, "codex");
+
+    await fs.outputFile(
+      path.join(projectRoot, "01_概念策划", "auth-compact.json"),
+      JSON.stringify({ access_token: "tok-123", cookie: "sid=abc" }),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "01_概念策划", "auth-pretty.json"),
+      JSON.stringify({ authorization: "Bearer xyz", session_id: "sess-1" }, null, 2),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定", "secret-leak.json"),
+      JSON.stringify({ secret: "s3cr3t", password: "pw" }),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, ".libtv", "credentials.json"),
+      JSON.stringify({ access_token: "leaked-libtv-cred" }),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "00_前期研究", "_资料库", "SRC-0001", "contact-note.md"),
+      "# 备注\n\n作者手机号: 13800138000\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "00_前期研究", "_资料库", "SRC-0001", "formatted-auth.md"),
+      "# 备注\n\n- **token**: leaked-bold\n- `cookie`: sid=999\n",
+      "utf8"
+    );
+    // CLI 生成的 3 份 .libtv 状态文件（含 anchors[].token = "@阿岚三视图"）不应误报
+    await fs.outputFile(
+      path.join(projectRoot, ".libtv", "state.json"),
+      JSON.stringify(
+        {
+          version: 1,
+          projectUuid: "canvas-001",
+          anchors: [{ token: "@阿岚三视图", name: "阿岚", kind: "character-triview", nodeId: "n1", fileSha256: "a".repeat(64), uploadedAt: "2026-01-01T00:00:00.000Z" }],
+          keyframes: [],
+          videos: [],
+          updatedAt: "2026-01-01T00:00:00.000Z"
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, ".libtv", "project.json"),
+      JSON.stringify({ projectUuid: "canvas-001" }),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, ".libtv", "order-contracts.json"),
+      JSON.stringify({ generatedAt: "2026-01-01T00:00:00.000Z", contracts: {} }),
+      "utf8"
+    );
+    // 剧本 Markdown 中的正常叙事 "Secret: ..." 不应误报
+    await fs.outputFile(
+      path.join(projectRoot, "01_概念策划", "剧本.md"),
+      "# 剧本\n\n## 第 1 场\n\n- Secret: she hid the brass key under the floorboards.\n",
+      "utf8"
+    );
+
+    const result = await verifyProject({
+      projectRoot,
+      ide: "codex",
+      pack: "official-ai-video"
+    });
+    const authPaths = result.issues
+      .filter((item) => item.code === "research-sensitive-auth-material")
+      .map((item) => item.path);
+
+    expect(authPaths).toContain("01_概念策划/auth-compact.json");
+    expect(authPaths).toContain("01_概念策划/auth-pretty.json");
+    expect(authPaths).toContain("02_世界设定/secret-leak.json");
+    expect(authPaths).toContain(".libtv/credentials.json");
+    expect(authPaths).toContain("00_前期研究/_资料库/SRC-0001/contact-note.md");
+    expect(authPaths).toContain("00_前期研究/_资料库/SRC-0001/formatted-auth.md");
+    expect(authPaths).not.toContain(".libtv/state.json");
+    expect(authPaths).not.toContain(".libtv/project.json");
+    expect(authPaths).not.toContain(".libtv/order-contracts.json");
+    expect(authPaths).not.toContain("01_概念策划/剧本.md");
+  });
+
   test("requires main character tri-view and special scene reference assets", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-reference-assets-"));
     tempRoots.push(root);

@@ -184,11 +184,15 @@ const runtimeTruthConflictPattern =
   /(runtime mirror|运行镜像).{0,40}(source of truth|事实源|project truth)|(source of truth|事实源|project truth).{0,40}(runtime mirror|运行镜像)/i;
 const runtimeTruthNegationPattern = /(not|不是|并非|only|只).{0,80}(source of truth|事实源|project truth)/i;
 const researchSourceIdPattern = /^SRC-\d{4}$/;
-const sensitiveAuthPattern = /(cookie|cookies|token|access[_-]?token|refresh[_-]?token|authorization|bearer|sessionid|手机号|私信)\s*[:=]/i;
+export const SENSITIVE_AUTH_PATTERN =
+  /(?:(?<![A-Za-z0-9_])(?:cookie|cookies|token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|credit[_-]?token|csrf[_-]?token|xsrf[_-]?token|ms[_-]?token|authorization|bearer|session[_-]?id|api[_-]?key|client[_-]?secret|app[_-]?secret|api[_-]?secret|auth[_-]?secret|jwt[_-]?secret|secret[_-]?key|private[_-]?key)|手机号|私信)(?:["'`]|\*{1,2})?\s*[:=]/i;
+export const JSON_SENSITIVE_KEY_PATTERN =
+  /(?:^|[\s{,])["'](?:secret|password|passwd|clientSecret|apiKey|privateKey)["']\s*:/i;
 const ignoredResearchArchivePatterns = [
   /^00_前期研究\/_资料库\/[^/]+\/(?:raw|media|full-comments|browser-profile|cookies)\//u,
   /^00_前期研究\/_inbox\//u
 ];
+const ignoredGeneratedLibtvStatePattern = /^\.libtv\/(?:state|project|order-contracts)\.json$/u;
 
 const ideSharedRuntimeEntryPaths: Record<Ide, string[]> = {
   codex: [".codex/agent-rules.md", ".codex/repo-context.md"],
@@ -708,12 +712,14 @@ async function verifyResearchSensitiveAuthMaterial(projectRoot: string, issues: 
     const normalized = relPath.replace(/\\/g, "/");
     if (
       isIngestedReferenceRawPath(normalized) ||
-      ignoredResearchArchivePatterns.some((pattern) => pattern.test(normalized))
+      ignoredResearchArchivePatterns.some((pattern) => pattern.test(normalized)) ||
+      ignoredGeneratedLibtvStatePattern.test(normalized)
     ) {
       continue;
     }
     const content = await fs.readFile(path.join(projectRoot, relPath), "utf8");
-    if (sensitiveAuthPattern.test(content)) {
+    const isJsonFile = normalized.toLowerCase().endsWith(".json");
+    if (SENSITIVE_AUTH_PATTERN.test(content) || (isJsonFile && JSON_SENSITIVE_KEY_PATTERN.test(content))) {
       pushIssue(issues, {
         code: "research-sensitive-auth-material",
         message: "Found possible auth material in project text file",

@@ -1,1 +1,24 @@
-syncTargets: []
+sharedWorkspace:
+  rootEntry: "AGENTS.md"
+  docsDir: "文档/智能体工作区"
+  requiredDocs:
+    - "入口说明.md"
+    - "边界与交接.md"
+syncTargets:
+  codex:
+    mirrorDir: ".codex/cranefilm"
+    skillsDir: ".codex/skills"
+  cursor:
+    mirrorDir: ".cursor/cranefilm"
+    rulesDir: ".cursor/rules"
+    skillsDir: ".cursor/skills"
+  claude-code:
+    mirrorDir: ".claude/cranefilm"
+    commandsDir: ".claude/commands"
+    skillsDir: ".claude/skills"
+    rootEntry: "CLAUDE.md"
+  trae:
+    documentsDir: ".trae/documents/cranefilm"
+    rulesDir: ".trae/rules"
+    skillsDir: ".trae/skills"
+    specsDir: ".trae/specs/cranefilm"

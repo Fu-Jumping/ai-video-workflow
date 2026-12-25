@@ -5,6 +5,8 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { CliUserError } from "./cli-errors.js";
+
 export type ProjectFileLockKind = "project-write" | "review-queue";
 export type ProjectFileLockLevel = 1 | 2;
 
@@ -481,8 +483,25 @@ export async function withProjectFileLock<T>(
   fn: () => Promise<T>,
   options: ProjectFileLockOptions = {}
 ): Promise<T> {
+  const resolvedInputRoot = path.resolve(projectRoot);
+  const inputRootStat = await fsp.lstat(resolvedInputRoot).catch((error: unknown) => {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  });
+  if (inputRootStat !== null) {
+    if (inputRootStat.isSymbolicLink()) {
+      throw new CliUserError(`Project root must be a non-symlink directory: ${resolvedInputRoot}`);
+    }
+    if (!inputRootStat.isDirectory()) {
+      throw new CliUserError(`Project root must be a directory: ${resolvedInputRoot}`);
+    }
+  }
+
   const level = PROJECT_FILE_LOCK_LEVEL[kind];
-  const { resolvedRoot, key } = canonicalizeProjectRoot(projectRoot);
+  const { resolvedRoot, key } = canonicalizeProjectRoot(resolvedInputRoot);
   const currentMap = heldLocksStorage.getStore();
   const heldOnProject = currentMap?.get(key);
 

@@ -29,15 +29,42 @@ export function isStrictlyInsidePath(rootDir: string, candidatePath: string): bo
  * 校验目标根目录已存在、为普通目录且不是符号链接（用于进入 withProjectFileLock 之前，防止借软链在外部目录创建 .cranefilm/ 锁）。
  */
 export async function assertExistingNonSymlinkDirectory(targetPath: string, label = "Project root"): Promise<void> {
-  const stat = await fs.lstat(targetPath).catch((error: unknown) => {
+  const resolved = path.resolve(targetPath);
+  const stat = await fs.lstat(resolved).catch((error: unknown) => {
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
     if (code === "ENOENT") {
-      throw new CliUserError(`${label} does not exist: ${targetPath}`);
+      throw new CliUserError(`${label} does not exist: ${resolved}`);
     }
     throw error;
   });
-  if (stat.isSymbolicLink() || !stat.isDirectory()) {
-    throw new CliUserError(`${label} must be a non-symlink directory: ${targetPath}`);
+  if (stat.isSymbolicLink()) {
+    throw new CliUserError(`${label} must be a non-symlink directory: ${resolved}`);
+  }
+  if (!stat.isDirectory()) {
+    throw new CliUserError(`${label} must be a directory: ${resolved}`);
+  }
+}
+
+/**
+ * 若目标路径已存在，则校验其必须是普通非软链目录；若目标尚不存在（ENOENT）则放行（供 restore-media-backup --to <新目录> 与写锁入口使用）。
+ */
+export async function assertNonSymlinkDirectoryIfExists(targetPath: string, label = "Project root"): Promise<void> {
+  const resolved = path.resolve(targetPath);
+  const stat = await fs.lstat(resolved).catch((error: unknown) => {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  });
+  if (!stat) {
+    return;
+  }
+  if (stat.isSymbolicLink()) {
+    throw new CliUserError(`${label} must be a non-symlink directory: ${resolved}`);
+  }
+  if (!stat.isDirectory()) {
+    throw new CliUserError(`${label} must be a directory: ${resolved}`);
   }
 }
 

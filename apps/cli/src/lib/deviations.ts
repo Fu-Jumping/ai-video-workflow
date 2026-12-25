@@ -2,6 +2,7 @@ import fs from "fs-extra";
 import path from "node:path";
 import { z } from "zod";
 
+import { assertExistingNonSymlinkDirectory, assertNoSymlinkInsideRoot, writeTextAtomic } from "./fs-utils.js";
 import type { VerificationIssue, WorkflowDeviation, WorkflowMode, WorkflowShotMode } from "./types.js";
 import { parseYaml, stringifyYaml } from "./yaml.js";
 
@@ -140,9 +141,31 @@ export function applyAcceptedDeviations(
 }
 
 export async function readDeviations(projectRoot: string): Promise<DeviationsReadResult> {
-  const filePath = path.join(projectRoot, DEVIATIONS_FILE);
-  if (!(await fs.pathExists(filePath))) {
+  const resolvedRoot = path.resolve(projectRoot);
+  const filePath = path.join(resolvedRoot, DEVIATIONS_FILE);
+  const fileStat = await fs.lstat(filePath).catch((error: unknown) => {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  });
+  if (!fileStat) {
     return { mode: "standard", deviations: [], shots: [], issues: [] };
+  }
+  if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+    return {
+      mode: "standard",
+      deviations: [],
+      shots: [],
+      issues: [
+        {
+          code: "invalid-deviations-yaml",
+          message: `${DEVIATIONS_FILE} must be a regular non-symlink file`,
+          path: DEVIATIONS_FILE
+        }
+      ]
+    };
   }
 
   let parsed: unknown;
@@ -204,8 +227,12 @@ export async function writeDeviations(
   mode: WorkflowMode = "standard",
   shots: WorkflowShotMode[] = []
 ): Promise<void> {
+  const resolvedRoot = path.resolve(projectRoot);
+  const filePath = path.join(resolvedRoot, DEVIATIONS_FILE);
+  await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
+  await assertNoSymlinkInsideRoot(resolvedRoot, filePath, DEVIATIONS_FILE);
   const data = { mode, deviations, shots };
-  await fs.writeFile(path.join(projectRoot, DEVIATIONS_FILE), stringifyYaml(data), "utf8");
+  await writeTextAtomic(filePath, stringifyYaml(data));
 }
 
 export async function addDeviation(
