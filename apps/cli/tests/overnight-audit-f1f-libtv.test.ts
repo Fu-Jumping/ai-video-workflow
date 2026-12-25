@@ -779,7 +779,7 @@ describe("F1f overnight audit regressions (LibTV adapter)", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
       () => new Promise<Response>(() => undefined)
     );
-    const api = new LibTvApiClient({ baseUrl: "http://127.0.0.1:1", timeoutMs: 30 });
+    const api = new LibTvApiClient({ baseUrl: "http://127.0.0.1:1", timeoutMs: 30, allowInsecureLocalHttp: true });
     await expect(api.listAccounts()).rejects.toThrow(/超时/);
     fetchSpy.mockRestore();
 
@@ -824,7 +824,7 @@ describe("F1f overnight audit regressions (LibTV adapter)", () => {
       });
     });
 
-    const api = new LibTvApiClient({ baseUrl: "http://127.0.0.1:1" });
+    const api = new LibTvApiClient({ baseUrl: "http://127.0.0.1:1", allowInsecureLocalHttp: true });
     await expect(api.listProjects({ workspaceId: "abc" })).rejects.toThrow(CliUserError);
     expect(seenBodies).toHaveLength(0);
 

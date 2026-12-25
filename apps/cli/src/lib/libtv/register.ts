@@ -415,7 +415,7 @@ export function registerLibTvCommands(program: Command): void {
     .command("libtv")
     .description("LibTV 素材适配层：上传、引用、图片/视频生成")
     .option("--mock", "Use in-memory mock backend for dry runs and tests；mock 状态只存在当前进程内存里（画布注册表等跨进程/跨命令不可见，持久化未实现），离线演示请勿依赖", false)
-    .option("--base-url <url>", "LibTV account API base URL (default LIBTV_API_BASE_URL or https://api2.liblib.art); canvas API uses LIBTV_CANVAS_API_BASE_URL or https://api.liblib.tv)");
+    .option("--base-url <url>", "LibTV account API base URL (https:// required; set LIBTV_ALLOW_INSECURE_LOCAL_HTTP=1 for local loopback testing; default LIBTV_API_BASE_URL or https://api2.liblib.art)");
 
   const login = libtv.command("login").description("登录：浏览器（web）或手机验证码");
   login
@@ -1305,7 +1305,7 @@ ${loginUrl}
     .option("--allow-generation", "显式允许关键帧/视频真实生成", false)
     .option("--poll-interval <ms>", "生成进度轮询间隔", "2000")
     .option("--timeout <ms>", "单节点生成超时", "1200000")
-    .option("--retry <id>", "只重试指定失败节点，可重复", collect, [])
+    .option("--retry <id>", "只重试指定已确认失败节点，可重复（status=unknown 将被拒绝以免重复计费）", collect, [])
     .option("--target <id>", "只执行指定镜头组／镜头／关键帧，可重复或用逗号分隔（小批量）", collect, [])
     .option("--json", "输出 JSON 结果", false)
     .option("--only <kind>", "只执行 anchors|keyframes|videos，可重复", collect, [])
@@ -1388,7 +1388,7 @@ ${loginUrl}
 
   libtv
     .command("status")
-    .description("对比本地计划/镜像与画布实际节点")
+    .description("对比本地计划/镜像与画布实际节点（并对进行中/状态未知任务只读查询远端进度）")
     .option("--project <path>", "本地项目目录")
     .action((options, command) => runCliAction(async () => {
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());

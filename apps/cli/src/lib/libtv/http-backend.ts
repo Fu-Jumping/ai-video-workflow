@@ -897,13 +897,20 @@ export class HttpLibTvBackend implements LibTvBackend {
       provider,
       model: input.modelKey,
       taskType,
-      requestId: randomUUID()
+      requestId: input.requestId?.trim() || randomUUID()
     };
     return this.client.createGeneration(body);
   }
 
   async getGenerationProgress(taskIds: string[]) {
     return this.client.getGenerationProgress({ taskIds });
+  }
+
+  async lookupGenerationByRequestId(requestId: string): Promise<LibTvGenerationProgress | null> {
+    const trimmed = requestId.trim();
+    if (!trimmed) return null;
+    const progresses = await this.client.getGenerationProgress({ taskIds: [], requestId: trimmed });
+    return progresses.find((item) => typeof item.taskId === "string" && item.taskId.trim().length > 0) ?? progresses[0] ?? null;
   }
 
   async listModels(nodeType?: string) {

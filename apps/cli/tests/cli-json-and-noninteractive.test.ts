@@ -715,7 +715,8 @@ describe("Anti-hang hardening: verify PTY default non-interactive, libtv login w
       LIBTV_TOKEN: "stub-token",
       LIBTV_USER_UUID: "stub-user",
       LIBTV_API_BASE_URL: baseUrl,
-      LIBTV_CANVAS_API_BASE_URL: baseUrl
+      LIBTV_CANVAS_API_BASE_URL: baseUrl,
+      LIBTV_ALLOW_INSECURE_LOCAL_HTTP: "1"
     };
 
     // Without --stdin, piped NDJSON is ignored and target node is simply queried (no update call)

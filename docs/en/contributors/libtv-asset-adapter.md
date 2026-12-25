@@ -93,6 +93,11 @@ Status: `libtv status` prints each keyframe/anchor with `review` (decision), `fi
 - Review and refine: `libtv review` records direct/refine/regenerate decisions; `libtv refine` creates refine nodes via `lib-image-2` and merges them into the main chain (see "Review and Two-Stage Refine" above).
 - Offline verify and dry-run: `libtv verify` (without `--remote`) and `libtv apply --dry-run` do not load credentials; credentials are required only with `--remote` or real execution.
 - D63 keyframe approval alignment: shots with planned keyframes (including per-shot keyframes added under `skip`) must be approved first; 0-keyframe shots under `skip`, `on_demand`, and content-tree `all` are allowed without keyframe approval.
+- Double-charge protection and safe resume:
+  - Before submitting a generation, a deterministic `requestId` (`pendingRequestId`) is persisted to `.libtv/state.json`. Submission timeouts, transport disconnects, HTTP `408`/`502`/`503`/`504` responses, and responses missing `taskId` are classified as `unknown` (`remote-unknown`) rather than `remote-failed`.
+  - For `unknown` keyframes/videos, plain `libtv apply --allow-generation` automatically resumes polling the existing `taskId` (or recovers it from canvas node `taskInfo` / `requestId` lookup) without submitting a new generation; `--retry` refuses `unknown` items while preserving the original `taskId`. When retrying `failed` items with an existing `taskId`, CLI verifies remote terminal failure (`status === 3`) before clearing `taskId` and resubmitting.
+  - `libtv status` remains strictly read-only (0 credits, never mutates `.libtv/state.json`) while querying remote progress for in-flight or `unknown` tasks that carry a `taskId` and printing actionable next-step hints.
+- API endpoint and redirect hardening: `LibTvApiClient` requires public `https://` by default, blocks embedded credentials and private/LAN/cloud-metadata hosts, preserves proxy subpath prefixes, and refuses all 3xx redirects (`redirect: "manual"`) so custom auth headers (`token`, `x-account-id`) are never leaked across origins. For local loopback debugging/testing only, set `LIBTV_ALLOW_INSECURE_LOCAL_HTTP=1` to explicitly allow loopback addresses (`127.0.0.1`/`localhost`/`[::1]`).
 
 ## Known Limits
 

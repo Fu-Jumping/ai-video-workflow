@@ -5,7 +5,10 @@ import fs from "fs-extra";
 import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import https from "node:https";
 import path from "node:path";
+import { isBlockedDownloadHost, parseIpv4Octets } from "./host-safety.js";
 import type { LibTvFetchLike } from "./types.js";
+
+export { isBlockedDownloadHost };
 
 /**
  * 下载结果：把"没下载"和"下载失败"分开。
@@ -54,129 +57,6 @@ type LibTvDownloadResponse = Awaited<ReturnType<LibTvFetchLike>> & {
   headers?: { get(name: string): string | null };
   body?: ReadableStream<Uint8Array> | null;
 };
-
-function parseIpv4Octets(host: string): [number, number, number, number] | null {
-  const parts = host.split(".");
-  if (parts.length !== 4) return null;
-  const octets: number[] = [];
-  for (const part of parts) {
-    if (!/^\d{1,3}$/u.test(part)) return null;
-    const num = Number(part);
-    if (!Number.isInteger(num) || num < 0 || num > 255) return null;
-    octets.push(num);
-  }
-  return [octets[0]!, octets[1]!, octets[2]!, octets[3]!];
-}
-
-function isBlockedIpv4Octets([a, b, c]: [number, number, number, number]): boolean {
-  if (a === 0) return true; // 0.0.0.0/8
-  if (a === 10) return true; // 10.0.0.0/8
-  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT + 100.100.100.200 metadata
-  if (a === 127) return true; // 127.0.0.0/8 loopback
-  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local + 169.254.169.254 metadata
-  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 private
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0.0/24, 192.0.2.0/24
-  if (a === 192 && b === 168) return true; // 192.168.0.0/16 private
-  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15
-  if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24
-  if (a === 203 && b === 0 && c === 113) return true; // 203.0.113.0/24
-  if (a >= 224) return true; // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
-  return false;
-}
-
-function parseIpv6Half(part: string): { groups: number[]; hadIpv4: boolean } | null {
-  if (part === "") return { groups: [], hadIpv4: false };
-  const pieces = part.split(":");
-  const groups: number[] = [];
-  let hadIpv4 = false;
-  for (let index = 0; index < pieces.length; index += 1) {
-    const piece = pieces[index]!;
-    if (piece.includes(".")) {
-      if (index !== pieces.length - 1) return null;
-      const octets = parseIpv4Octets(piece);
-      if (octets === null) return null;
-      groups.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
-      hadIpv4 = true;
-    } else {
-      if (!/^[0-9a-f]{1,4}$/iu.test(piece)) return null;
-      groups.push(Number.parseInt(piece, 16));
-    }
-  }
-  return { groups, hadIpv4 };
-}
-
-function parseIpv6Groups(rawInner: string): number[] | null {
-  if (rawInner.includes("%")) return null;
-  const halves = rawInner.split("::");
-  if (halves.length > 2) return null;
-  if (halves.length === 1) {
-    const full = parseIpv6Half(halves[0]!);
-    if (full === null || full.groups.length !== 8) return null;
-    return full.groups;
-  }
-  const left = parseIpv6Half(halves[0]!);
-  const right = parseIpv6Half(halves[1]!);
-  if (left === null || right === null || left.hadIpv4) return null;
-  const missing = 8 - (left.groups.length + right.groups.length);
-  if (missing < 1) return null;
-  return [...left.groups, ...Array<number>(missing).fill(0), ...right.groups];
-}
-
-function isBlockedIpv6(inner: string): boolean {
-  const groups = parseIpv6Groups(inner);
-  if (groups === null) return true;
-  if (groups.every((group) => group === 0)) return true; // :: / ::0
-  if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) return true; // ::1
-  const isIpv4Mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff;
-  const isIpv4Compatible = groups.slice(0, 6).every((group) => group === 0) && (groups[6] !== 0 || groups[7]! > 1);
-  if (isIpv4Mapped || isIpv4Compatible) {
-    const octets: [number, number, number, number] = [
-      (groups[6]! >> 8) & 0xff,
-      groups[6]! & 0xff,
-      (groups[7]! >> 8) & 0xff,
-      groups[7]! & 0xff
-    ];
-    return isBlockedIpv4Octets(octets);
-  }
-  const isNat64WellKnown = groups[0] === 0x0064 && groups[1] === 0xff9b && groups.slice(2, 6).every((group) => group === 0);
-  if (isNat64WellKnown) return true; // 64:ff9b::/96 NAT64
-  const isNat64LocalUse = groups[0] === 0x0064 && groups[1] === 0xff9b && groups[2] === 0x0001;
-  if (isNat64LocalUse) return true; // 64:ff9b:1::/48 NAT64 local-use
-  const isIpv4Translated = groups.slice(0, 4).every((group) => group === 0) && groups[4] === 0xffff && groups[5] === 0;
-  if (isIpv4Translated) return true; // ::ffff:0:0:0/96 IPv4-translated
-  const isTeredo = groups[0] === 0x2001 && groups[1] === 0x0000;
-  if (isTeredo) return true; // 2001:0000::/32 Teredo
-  if (groups[0] === 0x2002) return true; // 2002::/16 6to4
-  if ((groups[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
-  if ((groups[0]! & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA (incl. fd00:ec2::254)
-  if ((groups[0]! & 0xff00) === 0xff00) return true; // ff00::/8 multicast
-  return false;
-}
-
-export function isBlockedDownloadHost(rawHostname: string): boolean {
-  const host = rawHostname.trim().toLowerCase().replace(/\.$/u, "");
-  if (host.length === 0) return true;
-  if (host.startsWith("[") && host.endsWith("]")) {
-    return isBlockedIpv6(host.slice(1, -1));
-  }
-  if (host.includes(":")) {
-    return isBlockedIpv6(host);
-  }
-  if (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host === "metadata"
-  ) {
-    return true;
-  }
-  const octets = parseIpv4Octets(host);
-  if (octets !== null) {
-    return isBlockedIpv4Octets(octets);
-  }
-  return false;
-}
 
 export function validateDownloadUrl(rawUrl: string): URL {
   if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {

@@ -269,10 +269,16 @@ export interface LibTvRefineRound {
   refineNodeId?: string;
   cdnUrl?: string;
   localOutput?: string;
-  status: "refining" | "generated" | "failed";
+  status: "refining" | "generated" | "failed" | "unknown";
   taskId?: string;
   progressPercent?: number;
   generationError?: string;
+  downloadError?: string;
+  failureClass?: LibTvFailureClass;
+  /** 提交前落盘的确定性请求幂等键；拿到 taskId 或确认终态失败后清空。 */
+  pendingRequestId?: string;
+  /** 最近一次发单使用的确定性请求幂等键，便于排查与审计。 */
+  lastRequestId?: string;
   attempts?: number;
 }
 
@@ -321,6 +327,10 @@ export interface LibTvKeyframeState extends Omit<LibTvKeyframeRef, "status"> {
   failureClass?: LibTvFailureClass;
   /** 只描述本地保存（下载）失败的原因，与 generationError 分开记。 */
   downloadError?: string;
+  /** 提交前落盘的确定性请求幂等键；拿到 taskId 或确认终态失败后清空。 */
+  pendingRequestId?: string;
+  /** 最近一次发单使用的确定性请求幂等键，便于排查与审计。 */
+  lastRequestId?: string;
   attempts?: number;
 }
 
@@ -336,6 +346,10 @@ export interface LibTvVideoState extends Omit<LibTvVideoRef, "status"> {
   failureClass?: LibTvFailureClass;
   /** 只描述本地保存（下载）失败的原因，与 generationError 分开记。 */
   downloadError?: string;
+  /** 提交前落盘的确定性请求幂等键；拿到 taskId 或确认终态失败后清空。 */
+  pendingRequestId?: string;
+  /** 最近一次发单使用的确定性请求幂等键，便于排查与审计。 */
+  lastRequestId?: string;
   attempts?: number;
 }
 
@@ -390,9 +404,58 @@ export interface LibTvApplySummary {
 
 export interface LibTvStatusResult {
   projectUuid: string;
-  anchors: Array<{ token: string; local: boolean; remote: boolean; nodeId?: string; reviewDecision?: LibTvImageReviewDecision; finalNodeId?: string; refineRounds?: number }>;
-  keyframes: Array<{ id: string; remote: boolean; nodeId?: string; status?: string; reviewDecision?: LibTvImageReviewDecision; finalNodeId?: string; refineRounds?: number; taskId?: string; progressPercent?: number; generationError?: string; failureClass?: LibTvFailureClass; downloadError?: string; localOutput?: string; attempts?: number }>;
-  videos: Array<{ id: string; remote: boolean; nodeId?: string; status?: string; taskId?: string; progressPercent?: number; generationError?: string; failureClass?: LibTvFailureClass; downloadError?: string; localOutput?: string; attempts?: number }>;
+  anchors: Array<{
+    token: string;
+    local: boolean;
+    remote: boolean;
+    nodeId?: string;
+    reviewDecision?: LibTvImageReviewDecision;
+    finalNodeId?: string;
+    refineRounds?: number;
+    remoteTaskStatus?: number;
+    remoteProgressPercent?: number;
+    remoteErrorMessage?: string;
+    remoteTaskError?: string;
+  }>;
+  keyframes: Array<{
+    id: string;
+    remote: boolean;
+    nodeId?: string;
+    status?: string;
+    reviewDecision?: LibTvImageReviewDecision;
+    finalNodeId?: string;
+    refineRounds?: number;
+    taskId?: string;
+    progressPercent?: number;
+    generationError?: string;
+    failureClass?: LibTvFailureClass;
+    downloadError?: string;
+    localOutput?: string;
+    attempts?: number;
+    pendingRequestId?: string;
+    remoteTaskStatus?: number;
+    remoteProgressPercent?: number;
+    remoteErrorMessage?: string;
+    remoteTaskError?: string;
+  }>;
+  videos: Array<{
+    id: string;
+    remote: boolean;
+    nodeId?: string;
+    status?: string;
+    taskId?: string;
+    progressPercent?: number;
+    generationError?: string;
+    failureClass?: LibTvFailureClass;
+    downloadError?: string;
+    localOutput?: string;
+    attempts?: number;
+    pendingRequestId?: string;
+    remoteTaskStatus?: number;
+    remoteProgressPercent?: number;
+    remoteErrorMessage?: string;
+    remoteTaskError?: string;
+  }>;
 }
 
 /** 只补下载、不重新生成。 */

@@ -170,7 +170,8 @@ describe("LibTV credential source notice on real backend calls", () => {
   const offlineEnv = {
     LIBTV_API_BASE_URL: "http://127.0.0.1:1",
     LIBTV_CANVAS_API_BASE_URL: "http://127.0.0.1:1",
-    LIBTV_PASSPORT_API_BASE_URL: "http://127.0.0.1:1"
+    LIBTV_PASSPORT_API_BASE_URL: "http://127.0.0.1:1",
+    LIBTV_ALLOW_INSECURE_LOCAL_HTTP: "1"
   };
 
   test("prints the credential source before the network call and never touches a real API", { timeout: 30000 }, async () => {
@@ -235,7 +236,7 @@ describe("LibTV credential source notice on real backend calls", () => {
 describe("LibTV project list response shape guard", () => {
   test("accepts a legitimate empty project list without a false positive", async () => {
     const baseUrl = await startJsonServer(200, JSON.stringify({ projectMetaList: [] }));
-    const client = new LibTvApiClient({ canvasBaseUrl: baseUrl });
+    const client = new LibTvApiClient({ canvasBaseUrl: baseUrl, allowInsecureLocalHttp: true });
     const result = await client.listProjects();
     expect(result.projectMetaList).toEqual([]);
   });
@@ -245,14 +246,14 @@ describe("LibTV project list response shape guard", () => {
       200,
       JSON.stringify({ code: 0, msg: null, data: { projectMetaList: [{ projectUuid: "p-1", projectName: "P" }] } })
     );
-    const client = new LibTvApiClient({ canvasBaseUrl: baseUrl });
+    const client = new LibTvApiClient({ canvasBaseUrl: baseUrl, allowInsecureLocalHttp: true });
     const result = await client.listProjects();
     expect(result.projectMetaList).toHaveLength(1);
   });
 
   test("rejects a 200 response without the expected list field with a readable credential hint", async () => {
     const baseUrl = await startJsonServer(200, "{}");
-    const client = new LibTvApiClient({ canvasBaseUrl: baseUrl });
+    const client = new LibTvApiClient({ canvasBaseUrl: baseUrl, allowInsecureLocalHttp: true });
     const error = await client.listProjects().then(
       () => null,
       (caught: unknown) => caught
@@ -265,13 +266,13 @@ describe("LibTV project list response shape guard", () => {
 
   test("rejects a non-array projectMetaList field", async () => {
     const baseUrl = await startJsonServer(200, JSON.stringify({ projectMetaList: "unexpected" }));
-    const client = new LibTvApiClient({ canvasBaseUrl: baseUrl });
+    const client = new LibTvApiClient({ canvasBaseUrl: baseUrl, allowInsecureLocalHttp: true });
     await expect(client.listProjects()).rejects.toBeInstanceOf(CliUserError);
   });
 
   test("keeps surfacing envelope errors from the backend", async () => {
     const baseUrl = await startJsonServer(200, JSON.stringify({ code: 40001, msg: "用户未授权", data: null }));
-    const client = new LibTvApiClient({ canvasBaseUrl: baseUrl });
+    const client = new LibTvApiClient({ canvasBaseUrl: baseUrl, allowInsecureLocalHttp: true });
     await expect(client.listProjects()).rejects.toThrow("用户未授权");
   });
 });
@@ -290,6 +291,7 @@ describe("LibTV project list fails loudly on unexpected response shapes", () => 
       LIBTV_API_BASE_URL: baseUrl,
       LIBTV_CANVAS_API_BASE_URL: baseUrl,
       LIBTV_PASSPORT_API_BASE_URL: baseUrl,
+      LIBTV_ALLOW_INSECURE_LOCAL_HTTP: "1",
       LIBTV_CONFIG_DIR: dir,
       LIBTV_TOKEN: undefined
     });

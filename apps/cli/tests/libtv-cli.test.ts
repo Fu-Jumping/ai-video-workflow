@@ -441,6 +441,7 @@ describe("libtv CLI", () => {
         new LibTvApiClient({
           accountBaseUrl: baseUrl,
           canvasBaseUrl: baseUrl,
+          allowInsecureLocalHttp: true,
           credentials: { usertoken: "stub-token", useruuid: "", webid: "" }
         })
       );
@@ -479,6 +480,7 @@ describe("libtv CLI", () => {
       LIBTV_TOKEN: "stub-token",
       LIBTV_API_BASE_URL: baseUrl,
       LIBTV_CANVAS_API_BASE_URL: baseUrl,
+      LIBTV_ALLOW_INSECURE_LOCAL_HTTP: "1",
       HOME: fakeHome,
       USERPROFILE: fakeHome,
       PATH: emptyPathDir

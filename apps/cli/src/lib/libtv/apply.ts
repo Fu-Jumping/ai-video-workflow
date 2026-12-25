@@ -8,7 +8,12 @@ import { effectiveKeyframeMode } from "../constants.js";
 import { resolveContentMode } from "../content-tree.js";
 import { readProjectConfig } from "../project-config.js";
 import { listStep2SettingDocuments } from "../setting-models.js";
-import { runNodeGeneration, LibTvGenerationError } from "./execution.js";
+import {
+  deriveDeterministicRequestId,
+  discoverRemoteTaskId,
+  LibTvGenerationError,
+  runNodeGeneration
+} from "./execution.js";
 import { readState, readBinding, requireBinding, writeState } from "./project-binding.js";
 import { classifyLibTvGenerationError, describeLibTvFailureClass } from "./failures.js";
 import { firstNodeOutputUrl, saveNodeOutput, saveUrlOutput, type LibTvDownloadResult } from "./download.js";
@@ -33,6 +38,7 @@ import type {
   LibTvKeyframeState,
   LibTvFailureClass,
   LibTvFetchLike,
+  LibTvNodeDetail,
   LibTvRedownloadItem,
   LibTvRedownloadOptions,
   LibTvRedownloadSummary,
@@ -43,12 +49,111 @@ import type {
   LibTvVideoState
 } from "./types.js";
 
-// Local widened shape for refine round persistence while types.ts stays outside this edit slice.
-type MutableRefineRound = Omit<LibTvRefineRound, "status"> & {
-  status: LibTvRefineRound["status"] | "unknown";
-  downloadError?: string;
+interface MutableGenerationItem {
+  nodeId: string;
+  status: string;
+  taskId?: string;
+  progressPercent?: number;
+  generationError?: string;
   failureClass?: LibTvFailureClass;
-};
+  downloadError?: string;
+  pendingRequestId?: string;
+  lastRequestId?: string;
+  attempts?: number;
+}
+
+type RetryPreflightOutcome =
+  | { action: "submit" }
+  | { action: "resume"; taskId: string }
+  | { action: "blocked-unknown" };
+
+/**
+ * 在对 status === "failed" 的节点执行 --retry 前，强制核验旧 taskId（或画布/requestId 找回的 taskId）
+ * 是否已在远端终态失败（status === 3）：
+ * - 查询失败或非 0/1/2/3：保留 taskId、转 unknown 并拒绝重提；
+ * - 远端 status === 2：直接恢复结果并下载，绝不重提；
+ * - 远端 status === 0|1：转为续查进度，绝不重提；
+ * - 仅远端明确返回 status === 3：清空 taskId/pendingRequestId 落盘后允许新提交。
+ */
+async function preflightFailedItemRetry(params: {
+  projectRoot: string;
+  state: LibTvState;
+  backend: LibTvBackend;
+  node: { nodeKey: string; nodeType: string; name: string; data: Record<string, unknown> };
+  item: MutableGenerationItem;
+  key: string;
+  kindLabel: string;
+  summary: LibTvApplySectionSummary;
+  actions: string[];
+}): Promise<RetryPreflightOutcome> {
+  const { projectRoot, state, backend, node, item, key, kindLabel, summary, actions } = params;
+  const existingTaskId = item.taskId?.trim();
+  const candidateTaskId = existingTaskId || (await discoverRemoteTaskId(backend, node, item.pendingRequestId));
+  if (!candidateTaskId) {
+    return { action: "submit" };
+  }
+  if (!existingTaskId) {
+    item.taskId = candidateTaskId;
+    item.pendingRequestId = undefined;
+    await writeState(projectRoot, state);
+  }
+
+  let remoteStatus: number | undefined;
+  try {
+    const progresses = await backend.getGenerationProgress([candidateTaskId]);
+    remoteStatus = progresses[0]?.status;
+  } catch (err) {
+    const message = `重试前查询旧任务进度失败（taskId: ${candidateTaskId}）：${errorMessage(err)}。已保留原任务 ID，拒绝重新提交以免重复计费。`;
+    item.status = "unknown";
+    item.failureClass = "remote-unknown";
+    item.generationError = message;
+    await writeState(projectRoot, state);
+    summary.unknown += 1;
+    summary.failures.push({
+      id: key,
+      reason: "retry-preflight-unknown",
+      message,
+      nodeId: item.nodeId || undefined,
+      failureClass: "remote-unknown"
+    });
+    actions.push(`${kindLabel}状态未知 ${key}：${message}`);
+    return { action: "blocked-unknown" };
+  }
+
+  if (remoteStatus === 2) {
+    actions.push(`${kindLabel} ${key} 旧任务已远端完成（${candidateTaskId}），直接恢复结果（不重新下单）`);
+    return { action: "resume", taskId: candidateTaskId };
+  }
+  if (remoteStatus === 0 || remoteStatus === 1) {
+    actions.push(`${kindLabel} ${key} 旧任务仍在远端运行中（${candidateTaskId}），改为续查进度（不重新下单）`);
+    return { action: "resume", taskId: candidateTaskId };
+  }
+  if (remoteStatus === 3) {
+    item.taskId = undefined;
+    item.pendingRequestId = undefined;
+    item.progressPercent = undefined;
+    item.generationError = undefined;
+    item.failureClass = undefined;
+    await writeState(projectRoot, state);
+    return { action: "submit" };
+  }
+
+  const message = `重试前未能确认旧任务已失败（taskId: ${candidateTaskId}, status: ${String(remoteStatus ?? "unknown")}），已保留原任务 ID 并拒绝重新提交以免重复计费。`;
+  item.status = "unknown";
+  item.failureClass = "remote-unknown";
+  item.generationError = message;
+  await writeState(projectRoot, state);
+  summary.unknown += 1;
+  summary.failures.push({
+    id: key,
+    reason: "retry-unconfirmed-remote-status",
+    message,
+    nodeId: item.nodeId || undefined,
+    failureClass: "remote-unknown"
+  });
+  actions.push(`${kindLabel}状态未知 ${key}：${message}`);
+  return { action: "blocked-unknown" };
+}
 
 function assertStateMatchesBinding(
   state: Pick<LibTvState, "projectUuid"> | null | undefined,
@@ -226,6 +331,34 @@ async function loadNodeOrThrow(backend: LibTvBackend, projectUuid: string, nodeI
   return node;
 }
 
+/**
+ * 读取已有画布节点：若条目本身已存在未确认的远端状态（unknown / generating / pendingRequestId），
+ * 将任何瞬时 getNode 失败包装为 remote-unknown，防止 catch 块将其误降级为 failed 或清空 pendingRequestId。
+ */
+async function loadNodeForGeneration(
+  backend: LibTvBackend,
+  projectUuid: string,
+  item: MutableGenerationItem,
+  key: string
+): Promise<LibTvNodeDetail> {
+  const hasProtectedRemoteState =
+    item.status === "unknown" ||
+    item.status === "generating" ||
+    Boolean(item.pendingRequestId?.trim());
+  try {
+    return await loadNodeOrThrow(backend, projectUuid, item.nodeId, key);
+  } catch (error) {
+    if (hasProtectedRemoteState) {
+      throw new LibTvGenerationError(
+        "remote-unknown",
+        `恢复前查询画布节点失败，已保留原任务信息以免重复计费：${errorMessage(error)}`,
+        item.taskId
+      );
+    }
+    throw error;
+  }
+}
+
 const APPLY_ONLY_VALUES = ["anchors", "keyframes", "videos"] as const;
 const OUTPUT_ONLY_VALUES = ["keyframes", "videos"] as const;
 
@@ -364,9 +497,22 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         continue;
       }
 
-      if (existing?.status === "unknown" && !retrySet.has(key)) {
-        keyframeSummary.skipped += 1;
-        actions.push(`关键帧状态未知，先查状态再决定 ${key}`);
+      if (existing?.status === "unknown" && retrySet.has(key)) {
+        const taskHint = existing.taskId
+          ? `taskId: ${existing.taskId}`
+          : existing.pendingRequestId
+            ? `requestId: ${existing.pendingRequestId}`
+            : "无 taskId";
+        const message = `关键帧状态未知（${taskHint}），已保留原任务信息并拒绝 --retry 重新提交以免重复计费；请先运行 libtv status 核实，或直接运行不带 --retry 的 libtv apply 续查进度`;
+        keyframeSummary.unknown += 1;
+        keyframeSummary.failures.push({
+          id: key,
+          reason: "retry-blocked-unknown",
+          message,
+          nodeId: existing.nodeId || undefined,
+          failureClass: "remote-unknown"
+        });
+        actions.push(`${key}：${message}`);
         continue;
       }
 
@@ -399,6 +545,32 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
       let item = existing;
       let generated = false;
       try {
+        let resumeTaskId: string | undefined;
+        let loadedNode: LibTvNodeDetail | undefined;
+
+        if (item?.status === "unknown") {
+          if (!item.nodeId) {
+            keyframeSummary.skipped += 1;
+            actions.push(`关键帧状态未知且缺少画布节点 ID（taskId: ${item.taskId ?? "未知"}），已跳过以免重复计费，请先运行 libtv status 或在 LibTV 画布核实 ${key}`);
+            continue;
+          }
+          loadedNode = await loadNodeForGeneration(backend, binding.projectUuid, item, key);
+          const existingTaskId = item.taskId?.trim();
+          const recoveredTaskId = existingTaskId || (await discoverRemoteTaskId(backend, loadedNode, item.pendingRequestId));
+          if (!recoveredTaskId) {
+            keyframeSummary.skipped += 1;
+            actions.push(`关键帧状态未知且未找到远端 taskId（requestId: ${item.pendingRequestId ?? "未知"}），无法自动续查，已跳过以免重复计费；请先在 LibTV 画布核实 ${key}`);
+            continue;
+          }
+          if (!existingTaskId) {
+            item.taskId = recoveredTaskId;
+            item.pendingRequestId = undefined;
+            await writeState(projectRoot, state);
+            actions.push(`关键帧 ${key} 找回远端任务 ${recoveredTaskId}，自动续查进度（不重新下单）`);
+          }
+          resumeTaskId = recoveredTaskId;
+        }
+
         if (!item || !item.nodeId) {
           const left = keyframe.referenceTokens
             .map((token) => finalAnchorNodeId(state, token))
@@ -446,7 +618,48 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           await writeState(projectRoot, state);
         }
 
-        const node = await loadNodeOrThrow(backend, binding.projectUuid, item.nodeId, key);
+        const node = loadedNode ?? (await loadNodeForGeneration(backend, binding.projectUuid, item, key));
+
+        if (item.status === "failed" && retrySet.has(key)) {
+          const preflight = await preflightFailedItemRetry({
+            projectRoot,
+            state,
+            backend,
+            node,
+            item,
+            key,
+            kindLabel: "关键帧",
+            summary: keyframeSummary,
+            actions
+          });
+          if (preflight.action === "blocked-unknown") {
+            continue;
+          }
+          if (preflight.action === "resume") {
+            resumeTaskId = preflight.taskId;
+          }
+        } else if (item.status === "generating") {
+          const existingTaskId = item.taskId?.trim();
+          const recoveredTaskId = existingTaskId || (await discoverRemoteTaskId(backend, node, item.pendingRequestId));
+          if (recoveredTaskId && !existingTaskId) {
+            item.taskId = recoveredTaskId;
+            item.pendingRequestId = undefined;
+            await writeState(projectRoot, state);
+          }
+          resumeTaskId = recoveredTaskId;
+        } else if (item.status === "queued" && item.pendingRequestId) {
+          const recoveredTaskId = await discoverRemoteTaskId(backend, node, item.pendingRequestId);
+          if (recoveredTaskId) {
+            item.taskId = recoveredTaskId;
+            item.pendingRequestId = undefined;
+            await writeState(projectRoot, state);
+            resumeTaskId = recoveredTaskId;
+          }
+        }
+
+        const deterministicRequestId =
+          item.pendingRequestId?.trim() ||
+          deriveDeterministicRequestId(`${binding.projectUuid}:${item.nodeId}:a${item.attempts ?? 0}`);
         const result = await runNodeGeneration(backend, {
           projectUuid: binding.projectUuid,
           node,
@@ -454,12 +667,19 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           prompt: keyframe.prompt,
           taskType: "image",
           params: keyframe.params ?? {},
-          existingTaskId: item.status === "generating" ? item.taskId : undefined,
+          existingTaskId: resumeTaskId,
+          requestId: deterministicRequestId,
           pollIntervalMs,
           timeoutMs,
+          onBeforeSubmit: async (requestId) => {
+            item!.pendingRequestId = requestId;
+            item!.lastRequestId = requestId;
+            await writeState(projectRoot, state);
+          },
           onTaskCreated: async (taskId) => {
             item!.status = "generating";
             item!.taskId = taskId;
+            item!.pendingRequestId = undefined;
             await writeState(projectRoot, state);
           },
           onProgress: async (progress) => {
@@ -473,6 +693,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         // 平台生成成功：先把生成结果写实，再单独尝试下载。
         item.status = "pending-approval";
         item.taskId = result.taskId;
+        item.pendingRequestId = undefined;
         item.progressPercent = 100;
         item.generationError = undefined;
         item.failureClass = undefined;
@@ -548,6 +769,9 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         item.failureClass = classified.failureClass;
         item.generationError = errorMessage(error);
         item.downloadError = undefined;
+        if (classified.status === "failed") {
+          item.pendingRequestId = undefined;
+        }
         item.attempts = (item.attempts ?? 0) + 1;
         const reason = error instanceof LibTvGenerationError ? error.reason : "execution-error";
         await recordOutcomeSafely(projectRoot, {
@@ -600,9 +824,22 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         continue;
       }
 
-      if (existing?.status === "unknown" && !retrySet.has(key)) {
-        videoSummary.skipped += 1;
-        actions.push(`视频状态未知，先查状态再决定 ${key}`);
+      if (existing?.status === "unknown" && retrySet.has(key)) {
+        const taskHint = existing.taskId
+          ? `taskId: ${existing.taskId}`
+          : existing.pendingRequestId
+            ? `requestId: ${existing.pendingRequestId}`
+            : "无 taskId";
+        const message = `视频状态未知（${taskHint}），已保留原任务信息并拒绝 --retry 重新提交以免重复计费；请先运行 libtv status 核实，或直接运行不带 --retry 的 libtv apply 续查进度`;
+        videoSummary.unknown += 1;
+        videoSummary.failures.push({
+          id: key,
+          reason: "retry-blocked-unknown",
+          message,
+          nodeId: existing.nodeId || undefined,
+          failureClass: "remote-unknown"
+        });
+        actions.push(`${key}：${message}`);
         continue;
       }
 
@@ -683,6 +920,32 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
       let item = existing;
       let videoGenerated = false;
       try {
+        let resumeTaskId: string | undefined;
+        let loadedNode: LibTvNodeDetail | undefined;
+
+        if (item?.status === "unknown") {
+          if (!item.nodeId) {
+            videoSummary.skipped += 1;
+            actions.push(`视频状态未知且缺少画布节点 ID（taskId: ${item.taskId ?? "未知"}），已跳过以免重复计费，请先运行 libtv status 或在 LibTV 画布核实 ${key}`);
+            continue;
+          }
+          loadedNode = await loadNodeForGeneration(backend, binding.projectUuid, item, key);
+          const existingTaskId = item.taskId?.trim();
+          const recoveredTaskId = existingTaskId || (await discoverRemoteTaskId(backend, loadedNode, item.pendingRequestId));
+          if (!recoveredTaskId) {
+            videoSummary.skipped += 1;
+            actions.push(`视频状态未知且未找到远端 taskId（requestId: ${item.pendingRequestId ?? "未知"}），无法自动续查，已跳过以免重复计费；请先在 LibTV 画布核实 ${key}`);
+            continue;
+          }
+          if (!existingTaskId) {
+            item.taskId = recoveredTaskId;
+            item.pendingRequestId = undefined;
+            await writeState(projectRoot, state);
+            actions.push(`视频 ${key} 找回远端任务 ${recoveredTaskId}，自动续查进度（不重新下单）`);
+          }
+          resumeTaskId = recoveredTaskId;
+        }
+
         if (!item || !item.nodeId) {
           const node = await backend.createNode({
             projectUuid: binding.projectUuid,
@@ -716,7 +979,48 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           await writeState(projectRoot, state);
         }
 
-        const node = await loadNodeOrThrow(backend, binding.projectUuid, item.nodeId, key);
+        const node = loadedNode ?? (await loadNodeForGeneration(backend, binding.projectUuid, item, key));
+
+        if (item.status === "failed" && retrySet.has(key)) {
+          const preflight = await preflightFailedItemRetry({
+            projectRoot,
+            state,
+            backend,
+            node,
+            item,
+            key,
+            kindLabel: "视频",
+            summary: videoSummary,
+            actions
+          });
+          if (preflight.action === "blocked-unknown") {
+            continue;
+          }
+          if (preflight.action === "resume") {
+            resumeTaskId = preflight.taskId;
+          }
+        } else if (item.status === "generating") {
+          const existingTaskId = item.taskId?.trim();
+          const recoveredTaskId = existingTaskId || (await discoverRemoteTaskId(backend, node, item.pendingRequestId));
+          if (recoveredTaskId && !existingTaskId) {
+            item.taskId = recoveredTaskId;
+            item.pendingRequestId = undefined;
+            await writeState(projectRoot, state);
+          }
+          resumeTaskId = recoveredTaskId;
+        } else if (item.status === "queued" && item.pendingRequestId) {
+          const recoveredTaskId = await discoverRemoteTaskId(backend, node, item.pendingRequestId);
+          if (recoveredTaskId) {
+            item.taskId = recoveredTaskId;
+            item.pendingRequestId = undefined;
+            await writeState(projectRoot, state);
+            resumeTaskId = recoveredTaskId;
+          }
+        }
+
+        const deterministicRequestId =
+          item.pendingRequestId?.trim() ||
+          deriveDeterministicRequestId(`${binding.projectUuid}:${item.nodeId}:a${item.attempts ?? 0}`);
         const result = await runNodeGeneration(backend, {
           projectUuid: binding.projectUuid,
           node,
@@ -724,12 +1028,19 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           prompt: video.prompt,
           taskType: "video",
           params: video.params ?? {},
-          existingTaskId: item.status === "generating" ? item.taskId : undefined,
+          existingTaskId: resumeTaskId,
+          requestId: deterministicRequestId,
           pollIntervalMs,
           timeoutMs,
+          onBeforeSubmit: async (requestId) => {
+            item!.pendingRequestId = requestId;
+            item!.lastRequestId = requestId;
+            await writeState(projectRoot, state);
+          },
           onTaskCreated: async (taskId) => {
             item!.status = "generating";
             item!.taskId = taskId;
+            item!.pendingRequestId = undefined;
             await writeState(projectRoot, state);
           },
           onProgress: async (progress) => {
@@ -743,6 +1054,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         // 平台生成成功：先把生成结果写实，再单独尝试下载。
         item.status = "generated";
         item.taskId = result.taskId;
+        item.pendingRequestId = undefined;
         item.progressPercent = 100;
         item.generationError = undefined;
         item.failureClass = undefined;
@@ -821,6 +1133,9 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         item.failureClass = classified.failureClass;
         item.generationError = errorMessage(error);
         item.downloadError = undefined;
+        if (classified.status === "failed") {
+          item.pendingRequestId = undefined;
+        }
         item.attempts = (item.attempts ?? 0) + 1;
         const reason = error instanceof LibTvGenerationError ? error.reason : "execution-error";
         await recordOutcomeSafely(projectRoot, {
@@ -937,7 +1252,7 @@ export async function redownloadLibTvOutputs(
     sourcePath: string | undefined,
     resolveIdentity: () => Promise<ReturnType<typeof keyframeMediaIdentity>>
   ): Promise<void> => {
-    const mutableRound = round as MutableRefineRound;
+    const mutableRound = round;
     if (!mutableRound.cdnUrl && mutableRound.status !== "generated") {
       return;
     }
@@ -1168,7 +1483,7 @@ export async function pullLibTvTargets(
     sourcePath: string | undefined,
     resolveIdentity: () => Promise<ReturnType<typeof keyframeMediaIdentity>>
   ): Promise<void> => {
-    const mutableRound = round as MutableRefineRound;
+    const mutableRound = round;
     if (!mutableRound.cdnUrl && mutableRound.status !== "generated") {
       return;
     }

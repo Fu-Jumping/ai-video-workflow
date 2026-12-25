@@ -81,7 +81,9 @@ export class MockLibTvBackend implements LibTvBackend {
   };
   public createGenerationCalls = 0;
   public pollCalls = 0;
+  public lastRequestIds: string[] = [];
   private generationCallsByNode = new Map<string, number>();
+  private taskIdByRequestId = new Map<string, string>();
 
 
   configureGeneration(options: {
@@ -398,7 +400,20 @@ export class MockLibTvBackend implements LibTvBackend {
       fail,
       timeout
     });
-    return { taskId: `task-${node.nodeKey}`, nodeId: node.nodeKey, status: 1 };
+    const taskId = `task-${node.nodeKey}`;
+    if (input.requestId?.trim()) {
+      const normalizedReqId = input.requestId.trim();
+      this.lastRequestIds.push(normalizedReqId);
+      this.taskIdByRequestId.set(normalizedReqId, taskId);
+    }
+    return { taskId, nodeId: node.nodeKey, status: 1 };
+  }
+
+  async lookupGenerationByRequestId(requestId: string): Promise<LibTvGenerationProgress | null> {
+    const taskId = this.taskIdByRequestId.get(requestId.trim());
+    if (!taskId) return null;
+    const progresses = await this.getGenerationProgress([taskId]);
+    return progresses[0] ?? null;
   }
 
   async getGenerationProgress(taskIds: string[]): Promise<LibTvGenerationProgress[]> {

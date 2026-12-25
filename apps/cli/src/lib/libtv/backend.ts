@@ -72,6 +72,8 @@ export interface LibTvGenerationInput {
   prompt: string;
   taskType?: string;
   params?: Record<string, unknown>;
+  /** 可选确定性请求幂等键；未传时后端生成随机 UUID。 */
+  requestId?: string;
 }
 
 export interface LibTvBackend {
@@ -99,6 +101,8 @@ export interface LibTvBackend {
   uploadAsset(input: LibTvUploadInput): Promise<LibTvUploadResult>;
   createGeneration(input: LibTvGenerationInput): Promise<LibTvGenerationResult>;
   getGenerationProgress(taskIds: string[]): Promise<LibTvGenerationProgress[]>;
+  /** 可选：按确定性 requestId 只读查询远端是否已受理（用于发单超时/504 后的防重查）。 */
+  lookupGenerationByRequestId?(requestId: string): Promise<LibTvGenerationProgress | null>;
   saveGenerationResult(input: { projectUuid: string; node: LibTvNodeDetail; progress: LibTvGenerationProgress }): Promise<LibTvNodeDetail>;
   listModels(nodeType?: string): Promise<LibTvModel[]>;
   getModelSchema(ref: string): Promise<LibTvToolSpec | null>;

@@ -1,5 +1,10 @@
 import { CliUserError } from "../cli-errors.js";
 import { libTvAuthHeaders } from "./credentials.js";
+import {
+  isInsecureLocalHttpEnvEnabled,
+  validateLibTvBaseUrl,
+  type ValidatedLibTvBaseUrl
+} from "./host-safety.js";
 import type {
   LibTvAccountInfo,
   LibTvAccountListResult,
@@ -39,6 +44,57 @@ export const LIBTV_API_PATHS = {
 
 export const DEFAULT_LIBTV_API_TIMEOUT_MS = 30_000;
 
+const API_PATH_CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
+
+export interface LibTvApiErrorOptions {
+  code?: string;
+  hint?: string;
+  httpStatus?: number;
+  apiCode?: number;
+  networkCode?: string;
+  isTimeout?: boolean;
+  isNetworkError?: boolean;
+  isRedirectRefused?: boolean;
+}
+
+export class LibTvApiError extends CliUserError {
+  readonly httpStatus?: number;
+  readonly apiCode?: number;
+  readonly networkCode?: string;
+  readonly isTimeout: boolean;
+  readonly isNetworkError: boolean;
+  readonly isRedirectRefused: boolean;
+
+  constructor(message: string, options: LibTvApiErrorOptions = {}) {
+    super(message, options.hint, options.code ?? "libtv-api-error");
+    this.name = "LibTvApiError";
+    this.httpStatus = options.httpStatus;
+    this.apiCode = options.apiCode;
+    this.networkCode = options.networkCode;
+    this.isTimeout = options.isTimeout === true;
+    this.isNetworkError = options.isNetworkError === true;
+    this.isRedirectRefused = options.isRedirectRefused === true;
+  }
+}
+
+export function extractNetworkErrorCode(error: unknown, depth = 0): string | undefined {
+  if (depth > 6 || error === null || typeof error !== "object") return undefined;
+  const candidate = error as { code?: unknown; cause?: unknown; errors?: unknown };
+  if (typeof candidate.code === "string" && candidate.code.trim().length > 0) {
+    return candidate.code.trim();
+  }
+  if (Array.isArray(candidate.errors)) {
+    for (const inner of candidate.errors) {
+      const code = extractNetworkErrorCode(inner, depth + 1);
+      if (code !== undefined) return code;
+    }
+  }
+  if (candidate.cause !== undefined) {
+    return extractNetworkErrorCode(candidate.cause, depth + 1);
+  }
+  return undefined;
+}
+
 export interface LibTvApiClientOptions {
   /** Legacy alias for the account API base URL. */
   baseUrl?: string;
@@ -47,6 +103,10 @@ export interface LibTvApiClientOptions {
   passportBaseUrl?: string;
   credentials?: LibTvCredentials;
   timeoutMs?: number;
+  /** 仅限本地调试/测试：显式允许访问回环地址（127.0.0.1 / localhost / [::1]）明文 http://。 */
+  allowInsecureLocalHttp?: boolean;
+  /** 可选自定义 fetch（测试注入用，默认使用全局 fetch）。 */
+  fetchImpl?: typeof fetch;
 }
 
 interface RequestOptions {
@@ -77,7 +137,10 @@ function unwrapResponse<T>(data: unknown): T {
   if (typeof data === "object" && data !== null && "code" in data && typeof (data as { code?: unknown }).code === "number") {
     const wrapped = data as { code: number; msg?: string | null; data?: T };
     if (wrapped.code !== 0) {
-      throw new CliUserError(`LibTV API error: ${wrapped.msg ?? wrapped.code}`);
+      throw new LibTvApiError(`LibTV API error: ${wrapped.msg ?? wrapped.code}`, {
+        code: `libtv-api-code-${wrapped.code}`,
+        apiCode: wrapped.code
+      });
     }
     return "data" in data ? (wrapped.data as T) : (data as T);
   }
@@ -112,25 +175,60 @@ export class LibTvApiClient {
   readonly accountBaseUrl: string;
   readonly canvasBaseUrl: string;
   readonly passportBaseUrl: string;
+  private readonly accountBase: ValidatedLibTvBaseUrl;
+  private readonly canvasBase: ValidatedLibTvBaseUrl;
+  private readonly passportBase: ValidatedLibTvBaseUrl;
   private readonly credentials?: LibTvCredentials;
   private readonly timeoutMs: number;
+  private readonly fetchImpl?: typeof fetch;
 
   constructor(options: LibTvApiClientOptions = {}) {
-    this.accountBaseUrl = (options.accountBaseUrl ?? options.baseUrl ?? process.env.LIBTV_API_BASE_URL ?? "https://api2.liblib.art").replace(/\/$/, "");
-    this.canvasBaseUrl = (options.canvasBaseUrl ?? process.env.LIBTV_CANVAS_API_BASE_URL ?? "https://api.liblib.tv").replace(/\/$/, "");
-    this.passportBaseUrl = (options.passportBaseUrl ?? process.env.LIBTV_PASSPORT_API_BASE_URL ?? "https://passport.liblib.art").replace(/\/$/, "");
+    const allowInsecureLocalHttp = options.allowInsecureLocalHttp ?? isInsecureLocalHttpEnvEnabled();
+    const rawAccount = options.accountBaseUrl ?? options.baseUrl ?? process.env.LIBTV_API_BASE_URL ?? "https://api2.liblib.art";
+    const rawCanvas = options.canvasBaseUrl ?? process.env.LIBTV_CANVAS_API_BASE_URL ?? "https://api.liblib.tv";
+    const rawPassport = options.passportBaseUrl ?? process.env.LIBTV_PASSPORT_API_BASE_URL ?? "https://passport.liblib.art";
+    this.accountBase = validateLibTvBaseUrl(rawAccount, { allowInsecureLocalHttp, label: "LibTV account API 地址" });
+    this.canvasBase = validateLibTvBaseUrl(rawCanvas, { allowInsecureLocalHttp, label: "LibTV canvas API 地址" });
+    this.passportBase = validateLibTvBaseUrl(rawPassport, { allowInsecureLocalHttp, label: "LibTV passport API 地址" });
+    this.accountBaseUrl = this.accountBase.normalized;
+    this.canvasBaseUrl = this.canvasBase.normalized;
+    this.passportBaseUrl = this.passportBase.normalized;
     this.credentials = options.credentials;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_LIBTV_API_TIMEOUT_MS;
+    this.fetchImpl = options.fetchImpl;
   }
 
-  private baseUrl(host: "account" | "canvas" | "passport" = "canvas"): string {
-    if (host === "account") return this.accountBaseUrl;
-    if (host === "passport") return this.passportBaseUrl;
-    return this.canvasBaseUrl;
+  private baseSpec(host: "account" | "canvas" | "passport" = "canvas"): ValidatedLibTvBaseUrl {
+    if (host === "account") return this.accountBase;
+    if (host === "passport") return this.passportBase;
+    return this.canvasBase;
   }
 
-  private buildUrl(path: string, query?: Record<string, string | number | undefined>, host: "account" | "canvas" | "passport" = "canvas"): string {
-    const url = new URL(path, this.baseUrl(host));
+  private buildUrl(apiPath: string, query?: Record<string, string | number | undefined>, host: "account" | "canvas" | "passport" = "canvas"): string {
+    if (
+      typeof apiPath !== "string" ||
+      apiPath.trim().length === 0 ||
+      API_PATH_CONTROL_CHAR_PATTERN.test(apiPath) ||
+      apiPath.startsWith("//") ||
+      apiPath.includes("://")
+    ) {
+      throw new LibTvApiError(`无效的 LibTV API 请求路径：${String(apiPath)}`, {
+        code: "invalid-libtv-request-path"
+      });
+    }
+    const base = this.baseSpec(host);
+    const relativePath = apiPath.replace(/^\/+/u, "");
+    const url = new URL(relativePath, base.baseWithTrailingSlash);
+    const basePathWithoutTrailing = base.basePathPrefix === "/" ? "/" : base.basePathPrefix.slice(0, -1);
+    const prefixAllowed =
+      base.basePathPrefix === "/" ||
+      url.pathname === basePathWithoutTrailing ||
+      url.pathname.startsWith(base.basePathPrefix);
+    if (url.origin !== base.url.origin || !prefixAllowed) {
+      throw new LibTvApiError(`LibTV API 请求路径越出基址前缀，已拒绝：${apiPath}`, {
+        code: "invalid-libtv-request-path"
+      });
+    }
     if (query) {
       for (const [key, value] of Object.entries(query)) {
         if (value !== undefined && value !== "") {
@@ -153,11 +251,16 @@ export class LibTvApiClient {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
       throw new CliUserError(`无效的请求超时时间 timeoutMs: ${String(timeoutMs)}，必须为正数`);
     }
+    const requestUrl = this.buildUrl(path, options.query, host);
+    const fetchFn = this.fetchImpl ?? globalThis.fetch;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
+        timedOut = true;
         const err = new Error(`请求超时 (${timeoutMs}ms)`);
+        err.name = "TimeoutError";
         controller.abort(err);
         reject(err);
       }, timeoutMs);
@@ -166,21 +269,53 @@ export class LibTvApiClient {
     let text: string;
     try {
       const fetchCall = Promise.resolve().then(() =>
-        fetch(this.buildUrl(path, options.query, host), {
+        fetchFn(requestUrl, {
           method,
           headers,
           body: options.body === undefined ? undefined : JSON.stringify(options.body),
-          signal: controller.signal
+          signal: controller.signal,
+          redirect: "manual"
         })
       );
       fetchCall.catch(() => undefined);
       response = await Promise.race([fetchCall, timeoutPromise]);
+      if ((response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") {
+        await response.body?.cancel?.().catch(() => undefined);
+        const shown = response.status > 0 ? `HTTP ${response.status}` : "HTTP 3xx";
+        throw new LibTvApiError(
+          `LibTV API 返回了 ${shown} 重定向，已拒绝自动跳转以防凭据泄露。`,
+          {
+            code: "libtv-redirect-refused",
+            httpStatus: response.status > 0 ? response.status : 302,
+            isRedirectRefused: true
+          }
+        );
+      }
       const currentResponse = response;
       const textCall = Promise.resolve().then(() => currentResponse.text());
       textCall.catch(() => undefined);
       text = await Promise.race([textCall, timeoutPromise]);
     } catch (error) {
-      throw new CliUserError(`LibTV API 请求失败: ${error instanceof Error ? error.message : String(error)}`);
+      if (error instanceof LibTvApiError) {
+        throw error;
+      }
+      const networkCode = extractNetworkErrorCode(error);
+      const isTimeout =
+        timedOut ||
+        (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) ||
+        networkCode === "ETIMEDOUT" ||
+        networkCode === "UND_ERR_CONNECT_TIMEOUT" ||
+        networkCode === "UND_ERR_HEADERS_TIMEOUT" ||
+        networkCode === "UND_ERR_BODY_TIMEOUT";
+      throw new LibTvApiError(
+        `LibTV API 请求失败: ${error instanceof Error ? error.message : String(error)}`,
+        {
+          code: isTimeout ? "libtv-api-timeout" : "libtv-api-network-error",
+          networkCode,
+          isTimeout,
+          isNetworkError: true
+        }
+      );
     } finally {
       if (timer !== undefined) {
         clearTimeout(timer);
@@ -196,10 +331,22 @@ export class LibTvApiClient {
       }
     }
     if (!response.ok) {
+      const apiCode =
+        typeof data === "object" &&
+        data !== null &&
+        "code" in data &&
+        typeof (data as { code?: unknown }).code === "number" &&
+        (data as { code: number }).code !== 0
+          ? (data as { code: number }).code
+          : undefined;
       const detail = typeof data === "object" && data !== null && "msg" in data
         ? String((data as { msg?: unknown }).msg ?? "")
         : text;
-      throw new CliUserError(`LibTV API ${response.status} ${response.statusText}: ${detail}`);
+      throw new LibTvApiError(`LibTV API ${response.status} ${response.statusText}: ${detail}`, {
+        code: `libtv-http-${response.status}`,
+        httpStatus: response.status,
+        apiCode
+      });
     }
     return unwrapResponse<T>(data);
   }
@@ -390,7 +537,7 @@ export class LibTvApiClient {
     return this.request<LibTvGenerationResult>(LIBTV_API_PATHS.generationCreate, { method: "POST", body });
   }
 
-  async getGenerationProgress(body: { taskIds: string[] }): Promise<LibTvGenerationProgress[]> {
+  async getGenerationProgress(body: { taskIds: string[]; requestId?: string }): Promise<LibTvGenerationProgress[]> {
     const data = await this.request<{ progresses?: LibTvGenerationProgress[] }>(LIBTV_API_PATHS.generationProgress, { method: "POST", body });
     if (!isRecord(data) || (data.progresses !== undefined && !Array.isArray(data.progresses))) {
       throw new CliUserError("LibTV API 响应异常：generation progress 未返回有效对象。");

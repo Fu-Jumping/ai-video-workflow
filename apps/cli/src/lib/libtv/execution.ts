@@ -1,7 +1,114 @@
+import { createHash } from "node:crypto";
 import { CliUserError } from "../cli-errors.js";
+import { extractNetworkErrorCode, LibTvApiError } from "./api.js";
 import type { LibTvBackend } from "./backend.js";
 import { STRUCTURAL_PARAM_KEYS } from "./http-backend.js";
-import type { LibTvGenerationProgress, LibTvNodeDetail } from "./types.js";
+import type { LibTvGenerationProgress, LibTvGenerationResult, LibTvNodeDetail } from "./types.js";
+
+const DEFINITE_PRECONNECT_ERROR_CODES = new Set([
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "SELF_SIGNED_CERT_IN_CHAIN"
+]);
+
+const UNCERTAIN_NETWORK_ERROR_CODES = new Set([
+  "ETIMEDOUT",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "ECONNRESET",
+  "EPIPE",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+  "UND_ERR_ABORTED"
+]);
+
+const UNCERTAIN_SUBMIT_HTTP_STATUSES = new Set([408, 502, 503, 504]);
+
+function isDefinitePreconnectErrorCode(code: string): boolean {
+  return DEFINITE_PRECONNECT_ERROR_CODES.has(code) || code.startsWith("CERT_") || code.startsWith("ERR_TLS_");
+}
+
+/**
+ * 基于稳定作用域字符串派生标准 36 字符 UUIDv5 形态的确定性 requestId，
+ * 提交前落盘以便在发单超时或网关 504 后按原幂等键核对。
+ */
+export function deriveDeterministicRequestId(scope: string): string {
+  const digest = createHash("sha256").update(`cranefilm:libtv:gen:v1:${scope}`, "utf8").digest();
+  const bytes = Buffer.from(digest.subarray(0, 16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * 判断 createGeneration 发单异常是否属于"远端可能已受理并扣费"的不确定状态：
+ * - 超时 / Abort、连接后断连（ECONNRESET/EPIPE/UND_ERR_*）、无明确连接前错误码的网络异常、
+ *   无业务 apiCode 的 HTTP 408/502/503/504 -> true（归入 remote-unknown，禁止盲目重试）；
+ * - 明确连接前失败（ENOTFOUND/EAI_AGAIN/ECONNREFUSED/TLS 错）、3xx 重定向拒绝、
+ *   HTTP 4xx（除 408）及业务信封 code !== 0 -> false（归入 remote-failed）。
+ */
+export function isSubmissionUncertainError(error: unknown): boolean {
+  if (error instanceof LibTvGenerationError) {
+    return error.reason === "timeout" || error.reason === "remote-unknown";
+  }
+  if (error instanceof LibTvApiError) {
+    if (error.isRedirectRefused) return false;
+    if (error.apiCode !== undefined) return false;
+    if (error.isTimeout) return true;
+    if (error.httpStatus !== undefined) {
+      return UNCERTAIN_SUBMIT_HTTP_STATUSES.has(error.httpStatus);
+    }
+    if (error.networkCode) {
+      if (isDefinitePreconnectErrorCode(error.networkCode)) return false;
+      if (UNCERTAIN_NETWORK_ERROR_CODES.has(error.networkCode)) return true;
+      return error.isNetworkError;
+    }
+    return error.isNetworkError;
+  }
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+    return true;
+  }
+  const code = extractNetworkErrorCode(error);
+  if (code) {
+    if (isDefinitePreconnectErrorCode(code)) return false;
+    if (UNCERTAIN_NETWORK_ERROR_CODES.has(code)) return true;
+  }
+  return false;
+}
+
+/**
+ * 在提交或续查前，只读检查画布节点 data.taskInfo.taskId 以及可选的 requestId 进度查询，
+ * 尝试找回远端已受理的 taskId，避免发单超时/状态丢失后重复下单扣费。
+ */
+export async function discoverRemoteTaskId(
+  backend: LibTvBackend,
+  node: LibTvNodeDetail | null,
+  pendingRequestId?: string
+): Promise<string | undefined> {
+  if (pendingRequestId?.trim() && typeof backend.lookupGenerationByRequestId === "function") {
+    try {
+      const progress = await backend.lookupGenerationByRequestId(pendingRequestId.trim());
+      const byReq = typeof progress?.taskId === "string" ? progress.taskId.trim() : "";
+      if (byReq.length > 0) {
+        return byReq;
+      }
+    } catch {
+      // 查询失败时不做假设，继续检查画布节点 taskInfo，仍找不到则由调用方维持 unknown。
+    }
+  }
+  const nodeTaskId = typeof node?.data?.taskInfo?.taskId === "string" ? node.data.taskInfo.taskId.trim() : "";
+  if (nodeTaskId.length > 0) {
+    return nodeTaskId;
+  }
+  return undefined;
+}
 
 export interface RunNodeGenerationOptions {
   projectUuid: string;
@@ -11,8 +118,12 @@ export interface RunNodeGenerationOptions {
   taskType: "image" | "video" | "audio" | "text";
   params?: Record<string, unknown>;
   existingTaskId?: string;
+  /** 确定性请求幂等键；未传时按 projectUuid + nodeKey 派生。 */
+  requestId?: string;
   pollIntervalMs?: number;
   timeoutMs?: number;
+  /** 在发起 createGeneration 之前调用，用于先把 pendingRequestId 落盘。 */
+  onBeforeSubmit?: (requestId: string) => void | Promise<void>;
   onTaskCreated?: (taskId: string) => void | Promise<void>;
   onProgress?: (progress: LibTvGenerationProgress) => void | Promise<void>;
 }
@@ -103,18 +214,38 @@ export async function runNodeGeneration(
       ...callerParams,
       ...(Object.keys(mergedSettings).length > 0 ? { settings: mergedSettings } : {})
     };
-    const created = await backend.createGeneration({
-      projectUuid: options.projectUuid,
-      nodeId: options.node.nodeKey,
-      modelKey: options.modelKey,
-      prompt: options.prompt,
-      taskType: options.taskType,
-      params: mergedParams
-    });
-    if (!created.taskId) {
-      throw new LibTvGenerationError("generation-failed", "生成任务未返回 taskId", created.nodeId);
+    const requestId =
+      options.requestId?.trim() ||
+      deriveDeterministicRequestId(`${options.projectUuid}:${options.node.nodeKey}:0`);
+    await options.onBeforeSubmit?.(requestId);
+    let created: LibTvGenerationResult;
+    try {
+      created = await backend.createGeneration({
+        projectUuid: options.projectUuid,
+        nodeId: options.node.nodeKey,
+        modelKey: options.modelKey,
+        prompt: options.prompt,
+        taskType: options.taskType,
+        params: mergedParams,
+        requestId
+      });
+    } catch (error) {
+      if (isSubmissionUncertainError(error)) {
+        throw new LibTvGenerationError(
+          "remote-unknown",
+          `提交生成任务结果不确定（requestId: ${requestId}，平台可能已受理，请先核实状态，切勿盲目重试）：${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+      throw error;
     }
-    taskId = created.taskId;
+    const returnedTaskId = typeof created.taskId === "string" ? created.taskId.trim() : "";
+    if (!returnedTaskId) {
+      throw new LibTvGenerationError(
+        "remote-unknown",
+        `生成任务未返回 taskId（requestId: ${requestId}，平台可能已受理，请先核实任务状态）`
+      );
+    }
+    taskId = returnedTaskId;
     try {
       await options.onTaskCreated?.(taskId);
     } catch (error) {

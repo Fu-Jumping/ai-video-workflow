@@ -93,6 +93,11 @@ libtv:
 - 审阅与精修：`libtv review` 记录 direct/refine/regenerate 决策；`libtv refine` 经 `lib-image-2` 创建精修节点并并入主链（见上文"审阅与两阶段精修"）。
 - 离线校验与预演：`libtv verify`（不带 `--remote`）和 `libtv apply --dry-run` 无需加载登录凭据；仅在传 `--remote` 或真实执行时才读取凭据。
 - D63 关键帧审核对齐：单个镜头存在计划关键帧时（含 `skip` 模式下单镜补帧）必须审核通过；`keyframe_mode: skip` / `on_demand` 及内容树 `all` 模式下的 0 帧镜头直接放行。
+- 防双倍扣费与安全续查：
+  - 发单请求前会先将确定性 `requestId`（`pendingRequestId`）写入 `.libtv/state.json`；当发单出现超时、连接中断、HTTP `408`/`502`/`503`/`504` 或未返回 `taskId` 时，统一归类为 `unknown`（`remote-unknown`），绝不误判为可直接重试的 `remote-failed`。
+  - 对状态为 `unknown` 的关键帧/视频，普通 `libtv apply --allow-generation` 会优先按已有 `taskId`（或从画布节点 `taskInfo` / `requestId` 找回的 `taskId`）自动续查远端进度而不重新下单；`--retry` 会拒绝重提交 `unknown` 节点并保留原 `taskId`。对 `failed` 节点执行 `--retry` 时，若存在旧 `taskId`，须先确认远端终态失败（`status === 3`）才会清空并重新提交。
+  - `libtv status` 在只读前提下会对进行中或 `unknown` 且带有 `taskId` 的节点批量查询远端进度并输出下一步建议（0 扣费、不改写 `.libtv/state.json`）。
+- API 地址与重定向防护：`LibTvApiClient` 默认强制公网 `https://`、拒绝内嵌账密/内网与云元数据地址、保留代理基址子路径前缀，并禁止自动跟随全部 3xx 重定向以防自定义鉴权头（`token`、`x-account-id`）外泄；仅限本机联调测试时，可通过设置环境变量 `LIBTV_ALLOW_INSECURE_LOCAL_HTTP=1` 显式放行回环地址（`127.0.0.1`/`localhost`/`[::1]`）。
 
 ## 已知限制
 

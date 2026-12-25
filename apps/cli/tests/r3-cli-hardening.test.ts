@@ -294,13 +294,19 @@ describe("R3 CLI hardening regressions", () => {
     const port = (stubServer.address() as { port: number }).port;
     const baseUrl = `http://127.0.0.1:${port}`;
     try {
-      const api = new LibTvApiClient({ baseUrl, passportBaseUrl: baseUrl, canvasBaseUrl: baseUrl });
+      const api = new LibTvApiClient({
+        baseUrl,
+        passportBaseUrl: baseUrl,
+        canvasBaseUrl: baseUrl,
+        allowInsecureLocalHttp: true
+      });
       await expect(api.listProjects()).rejects.toThrow(/token expired/);
 
       // Unauthenticated login phone command must not throw missing-credentials error.
       const fakeHome = await makeTempDir("avw-r3-home-");
       process.env.LIBTV_CREDENTIALS_PATH = path.join(fakeHome, "missing-creds.json");
       process.env.LIBTV_PASSPORT_API_BASE_URL = baseUrl;
+      process.env.LIBTV_ALLOW_INSECURE_LOCAL_HTTP = "1";
       const program = new Command();
       program.exitOverride();
       registerLibTvCommands(program);

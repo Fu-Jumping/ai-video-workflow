@@ -2,7 +2,12 @@ import { CliUserError } from "../cli-errors.js";
 import { readProjectConfig } from "../project-config.js";
 import { listStep2SettingDocuments } from "../setting-models.js";
 import type { LibTvBackend } from "./backend.js";
-import { LibTvGenerationError, runNodeGeneration } from "./execution.js";
+import {
+  deriveDeterministicRequestId,
+  discoverRemoteTaskId,
+  LibTvGenerationError,
+  runNodeGeneration
+} from "./execution.js";
 import { classifyLibTvGenerationError } from "./failures.js";
 import { saveUrlOutput } from "./download.js";
 import { readBinding, readState, writeState } from "./project-binding.js";
@@ -24,13 +29,6 @@ import type {
   LibTvRefineRound,
   LibTvState
 } from "./types.js";
-
-// Local widened shape for refine round persistence while types.ts stays outside this edit slice.
-type MutableRefineRound = Omit<LibTvRefineRound, "status"> & {
-  status: LibTvRefineRound["status"] | "unknown";
-  downloadError?: string;
-  failureClass?: LibTvFailureClass;
-};
 
 function assertStateMatchesBinding(
   state: Pick<LibTvState, "projectUuid">,
@@ -304,18 +302,21 @@ export async function runRefine(
 
   const rounds = target.item.refineRounds ?? [];
   const lastRound = rounds[rounds.length - 1];
-  const lastRoundStatus = (lastRound as MutableRefineRound | undefined)?.status;
-  const resumeExisting = Boolean(
+  const lastRoundStatus = lastRound?.status;
+  const sameRefineIntent = Boolean(
     lastRound &&
-    (lastRoundStatus === "refining" || (lastRoundStatus === "unknown" && Boolean(lastRound.taskId))) &&
     lastRound.refineNodeId &&
     lastRound.base === options.base &&
     lastRound.instruction === options.instruction
   );
+  const resumeExisting = Boolean(
+    sameRefineIntent &&
+    (lastRoundStatus === "refining" || lastRoundStatus === "unknown")
+  );
 
   if (options.retry && lastRound && lastRoundStatus === "unknown") {
     throw new CliUserError(
-      `精修轮 ${lastRound.round} 状态未知（taskId: ${lastRound.taskId ?? "未知"}），已保留原任务 ID 并拒绝重新提交，以免重复计费。请先查询该任务进度。`
+      `精修轮 ${lastRound.round} 状态未知（taskId: ${lastRound.taskId ?? "未知"}${lastRound.pendingRequestId ? `, requestId: ${lastRound.pendingRequestId}` : ""}），已保留原任务信息并拒绝重新提交，以免重复计费。请先查询该任务进度。`
     );
   }
   if (options.retry && !(lastRound?.status === "failed" && lastRound.refineNodeId)) {
@@ -324,6 +325,7 @@ export async function runRefine(
 
   let round: LibTvRefineRound;
   let node: LibTvNodeDetail;
+  let resumeTaskId: string | undefined;
 
   if (!options.retry && resumeExisting && lastRound) {
     round = lastRound;
@@ -332,35 +334,55 @@ export async function runRefine(
       throw new CliUserError(`找不到待恢复的精修节点: ${lastRound.refineNodeId}`);
     }
     node = loadedNode;
-  } else if (options.retry && lastRound?.status === "failed" && lastRound.refineNodeId) {
-    if (lastRound.taskId) {
-      let currentStatus: number | undefined;
-      try {
-        const progresses = await backend.getGenerationProgress([lastRound.taskId]);
-        currentStatus = progresses[0]?.status;
-      } catch (err) {
-        throw new CliUserError(
-          `重试前查询旧任务进度失败（taskId: ${lastRound.taskId}）：${errorMessage(err)}。已保留原任务 ID，拒绝重新提交以免重复计费。`
-        );
-      }
-      if (currentStatus !== 3) {
-        throw new CliUserError(
-          `精修轮 ${lastRound.round} 的旧任务尚未确认失败（taskId: ${lastRound.taskId}, status: ${String(currentStatus ?? "unknown")}），已保留原任务 ID 并拒绝重新提交。`
-        );
-      }
+    const existingTaskId = lastRound.taskId?.trim();
+    const recoveredTaskId = existingTaskId || (await discoverRemoteTaskId(backend, loadedNode, lastRound.pendingRequestId));
+    if (lastRoundStatus === "unknown" && !recoveredTaskId) {
+      throw new CliUserError(
+        `精修轮 ${lastRound.round} 状态未知且未找到远端 taskId（requestId: ${lastRound.pendingRequestId ?? "未知"}），已拒绝重新提交以免重复计费；请先在 LibTV 画布核实远端任务。`
+      );
     }
-    round = lastRound;
-    const mutableRound = round as MutableRefineRound;
-    mutableRound.status = "refining";
-    mutableRound.generationError = undefined;
-    mutableRound.downloadError = undefined;
-    mutableRound.failureClass = undefined;
-    mutableRound.taskId = undefined;
-    mutableRound.progressPercent = undefined;
+    if (recoveredTaskId && !existingTaskId) {
+      round.taskId = recoveredTaskId;
+      round.pendingRequestId = undefined;
+      await writeState(projectRoot, state);
+    }
+    resumeTaskId = recoveredTaskId;
+  } else if (options.retry && lastRound?.status === "failed" && lastRound.refineNodeId) {
     const loadedNode = await backend.getNode(state.projectUuid, lastRound.refineNodeId);
     if (!loadedNode) {
       throw new CliUserError(`找不到待重试的精修节点: ${lastRound.refineNodeId}`);
     }
+    const existingTaskId = lastRound.taskId?.trim();
+    const candidateTaskId = existingTaskId || (await discoverRemoteTaskId(backend, loadedNode, lastRound.pendingRequestId));
+    if (candidateTaskId) {
+      if (!existingTaskId) {
+        lastRound.taskId = candidateTaskId;
+        lastRound.pendingRequestId = undefined;
+        await writeState(projectRoot, state);
+      }
+      let currentStatus: number | undefined;
+      try {
+        const progresses = await backend.getGenerationProgress([candidateTaskId]);
+        currentStatus = progresses[0]?.status;
+      } catch (err) {
+        throw new CliUserError(
+          `重试前查询旧任务进度失败（taskId: ${candidateTaskId}）：${errorMessage(err)}。已保留原任务 ID，拒绝重新提交以免重复计费。`
+        );
+      }
+      if (currentStatus !== 3) {
+        throw new CliUserError(
+          `精修轮 ${lastRound.round} 的旧任务尚未确认失败（taskId: ${candidateTaskId}, status: ${String(currentStatus ?? "unknown")}），已保留原任务 ID 并拒绝重新提交。`
+        );
+      }
+    }
+    round = lastRound;
+    round.status = "refining";
+    round.generationError = undefined;
+    round.downloadError = undefined;
+    round.failureClass = undefined;
+    round.taskId = undefined;
+    round.pendingRequestId = undefined;
+    round.progressPercent = undefined;
     node = loadedNode;
     await writeState(projectRoot, state);
   } else {
@@ -423,6 +445,9 @@ export async function runRefine(
 
   let generated = false;
   try {
+    const deterministicRequestId =
+      round.pendingRequestId?.trim() ||
+      deriveDeterministicRequestId(`${state.projectUuid}:${node.nodeKey}:r${round.round}:a${round.attempts ?? 0}`);
     const result = await runNodeGeneration(backend, {
       projectUuid: state.projectUuid,
       node,
@@ -430,12 +455,19 @@ export async function runRefine(
       prompt: buildRefinePrompt(options.instruction, options.negativeConstraints),
       taskType: "image",
       params: imageSettings ?? {},
-      existingTaskId: !options.retry && resumeExisting ? round.taskId : undefined,
+      existingTaskId: !options.retry && resumeExisting ? resumeTaskId : undefined,
+      requestId: deterministicRequestId,
       pollIntervalMs: options.pollIntervalMs ?? 2000,
       timeoutMs: options.timeoutMs ?? 1200000,
+      onBeforeSubmit: async (requestId) => {
+        round.pendingRequestId = requestId;
+        round.lastRequestId = requestId;
+        await writeState(projectRoot, state);
+      },
       onTaskCreated: async (taskId) => {
         round.status = "refining";
         round.taskId = taskId;
+        round.pendingRequestId = undefined;
         await writeState(projectRoot, state);
       },
       onProgress: async (progress) => {
@@ -450,11 +482,12 @@ export async function runRefine(
     const nodeUrls = Array.isArray(rawUrls) ? rawUrls as Array<unknown> : [];
     const refineCdnUrl = typeof nodeUrls[0] === "string" ? nodeUrls[0] : undefined;
 
-    const mutableRound = round as MutableRefineRound;
+    const mutableRound = round;
     mutableRound.status = "generated";
     mutableRound.refineNodeId = result.node.nodeKey;
     mutableRound.cdnUrl = refineCdnUrl;
     mutableRound.taskId = result.taskId;
+    mutableRound.pendingRequestId = undefined;
     mutableRound.progressPercent = 100;
     mutableRound.generationError = undefined;
     mutableRound.downloadError = undefined;
@@ -526,7 +559,7 @@ export async function runRefine(
     return { target, refineNodeId: round.refineNodeId!, round: round.round, state };
   } catch (error) {
     if (!generated) {
-      const mutableRound = round as MutableRefineRound;
+      const mutableRound = round;
       if (error instanceof LibTvGenerationError && error.taskId) {
         mutableRound.taskId = error.taskId;
       }
@@ -535,6 +568,9 @@ export async function runRefine(
       mutableRound.failureClass = classified.failureClass;
       mutableRound.generationError = errorMessage(error);
       mutableRound.downloadError = undefined;
+      if (classified.status === "failed") {
+        mutableRound.pendingRequestId = undefined;
+      }
       mutableRound.attempts = (mutableRound.attempts ?? 0) + 1;
       if (!target.item.refineRounds?.some((candidate) => candidate === round)) {
         target.item.refineRounds = [...(target.item.refineRounds ?? []), round];
