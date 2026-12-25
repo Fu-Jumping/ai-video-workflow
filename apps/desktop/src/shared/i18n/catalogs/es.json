@@ -3297,5 +3297,15 @@
   "单文件镜头保存请求不能混用显式分镜标识与按顺序匹配，已拒绝写入。": "La solicitud de guardado de un plano de archivo único no puede mezclar identificadores explícitos con coincidencia posicional; escritura rechazada.",
   "单文件镜头保存请求中的分镜标识与分镜编号不一致，已拒绝写入。": "El identificador y el número de guion gráfico no coinciden en la solicitud de guardado monoarchivo; escritura rechazada.",
   "单文件镜头部分保存时缺少分镜标识，无法确定目标分镜，已拒绝写入。": "El guardado parcial del plano monoarchivo no incluye identificador de guion gráfico; no se puede determinar el destino y se rechazó la escritura.",
-  "单文件镜头保存请求包含重复的目标分镜，已拒绝写入。": "La solicitud de guardado del plano monoarchivo contiene guiones gráficos de destino duplicados; escritura rechazada."
+  "单文件镜头保存请求包含重复的目标分镜，已拒绝写入。": "La solicitud de guardado del plano monoarchivo contiene guiones gráficos de destino duplicados; escritura rechazada.",
+  "当前打开的项目已切换，本次操作已取消，请在新项目确认后重试。": "El proyecto abierto actualmente ha cambiado. Esta operación se canceló; confirma en el nuevo proyecto e inténtalo de nuevo.",
+  "暗房失败重试确认": "Confirmación de reintento en cuarto oscuro",
+  "确认重新提交付费生成": "Confirmar reintento de generación de pago",
+  "该失败任务归属真实付费平台，重新提交可能再次扣除平台积分，请核对参数后确认。": "Esta tarea fallida pertenece a una plataforma real de pago. Reintentarla puede descontar créditos nuevamente; verifica los parámetros antes de confirmar.",
+  "预估点数": "Créditos estimados",
+  "确认扣费并重试": "Confirmar cobro y reintentar",
+  "处敏感信息或内部编号": "elemento(s) sensible(s) o código(s) interno(s)",
+  "真实付费平台任务重试可能再次扣除积分，必须先由创作者二次确认后再重新提交。": "Reintentar una tarea en una plataforma real de pago puede descontar créditos de nuevo; se requiere confirmación explícita del creador antes de reenviar.",
+  "重试任务参数不合法。": "Parámetros de reintento de tarea no válidos.",
+  "[私钥已隐藏]": "[CLAVE PRIVADA OCULTA]"
 }

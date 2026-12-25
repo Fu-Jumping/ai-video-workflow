@@ -66,13 +66,51 @@ export function listRedactedSecrets(): string[] {
 
 export const PRIVATE_KEY_HEADER_PATTERN = /-----BEGIN (?:RSA |DSA |EC |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY-----/u;
 
-const FIXED_SECRET_PATTERNS: readonly RegExp[] = [
-  /\bsk-[A-Za-z0-9_-]{8,}/giu,
+export const FIXED_SECRET_PATTERNS: readonly RegExp[] = [
+  /\bsk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{8,}/giu,
   /\bAIza[A-Za-z0-9_-]{10,}/gu,
   /\bgh[pous]_[A-Za-z0-9]{10,}/gu,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/gu,
+  /\bAKIA[0-9A-Z]{16}\b/gu,
+  /\bLTAI[A-Za-z0-9]{12,}\b/gu,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/gu,
   /-----BEGIN (?:RSA |DSA |EC |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |DSA |EC |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY-----/gu,
   /-----BEGIN (?:RSA |DSA |EC |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY-----/gu,
 ];
+
+export const BEARER_TOKEN_PATTERN =
+  /\b(Bearer\s+)(?!\[(?:凭据已隐藏|REDACTED)\])([^\s,;"}]+)/giu;
+
+export const URL_AUTH_PARAM_PATTERN =
+  /([?&](?:key|api[-_]?key|access[-_]?key|x-access-key|x-secret-key|token|usertoken|access_token|refresh_token|client_secret|password|passwd|sig|signature|x-amz-signature|x-amz-security-token|x-amz-credential|x-oss-signature|x-oss-access-key-id|x-tos-signature|x-tos-credential|x-goog-signature|x-goog-credential|q-signature|q-ak|secret|auth|auth[-_]?key)=)(?!\[(?:凭据已隐藏|REDACTED)\])([^&\s"'<>，。；、！？（）【】《》]+)/giu;
+
+export const URL_USERINFO_PATTERN =
+  /(https?:\/\/)([^/\s:@"'`<>]+:[^/\s:@"'`<>]+)@/giu;
+
+/** 对命中的凭据片段做不可逆脱敏展示，严禁在界面或接口返回值中回显明文密钥。 */
+export function maskSecretToken(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return "***";
+  if (PRIVATE_KEY_HEADER_PATTERN.test(trimmed)) {
+    return "[私钥已隐藏]";
+  }
+  const urlParamMatch = trimmed.match(/^([?&][A-Za-z0-9_-]+=)(.+)$/u);
+  if (urlParamMatch) {
+    return `${urlParamMatch[1]}***`;
+  }
+  const userInfoMatch = trimmed.match(/^(https?:\/\/)([^/\s:@"'`<>]+:[^/\s:@"'`<>]+)@$/iu);
+  if (userInfoMatch) {
+    return `${userInfoMatch[1]}***@`;
+  }
+  const bearerMatch = trimmed.match(/^(Bearer\s+)(.+)$/iu);
+  if (bearerMatch) {
+    const tokenPart = bearerMatch[2]!.trim();
+    return tokenPart.length >= 12 ? `Bearer ***${tokenPart.slice(-4)}` : "Bearer ***";
+  }
+  if (trimmed.length <= 8) return "***";
+  if (trimmed.length <= 14) return `${trimmed.slice(0, 2)}***${trimmed.slice(-2)}`;
+  return `${trimmed.slice(0, 4)}***${trimmed.slice(-4)}`;
+}
 
 /** 对字符串执行值级黑名单精确替换与固定特征凭据正则脱敏。 */
 export function redactSecrets(text: string, placeholder = "[凭据已隐藏]"): string {
@@ -87,15 +125,15 @@ export function redactSecrets(text: string, placeholder = "[凭据已隐藏]"): 
     result = result.replace(pattern, () => placeholder);
   }
   result = result.replace(
-    /\b(Bearer\s+)(?!\[(?:凭据已隐藏|REDACTED)\])([^\s,;"}]+)/giu,
+    BEARER_TOKEN_PATTERN,
     (_match, prefix: string) => `${prefix}${placeholder}`,
   );
   result = result.replace(
-    /([?&](?:key|api[-_]?key|access[-_]?key|x-access-key|x-secret-key|token|usertoken|access_token|refresh_token|client_secret|password|passwd|sig|signature|x-amz-signature|x-amz-security-token|x-oss-signature|x-tos-signature|secret|auth)=)(?!\[(?:凭据已隐藏|REDACTED)\])([^&\s"'<>]+)/giu,
+    URL_AUTH_PARAM_PATTERN,
     (_match, prefix: string) => `${prefix}${placeholder}`,
   );
   result = result.replace(
-    /(https?:\/\/)([^/\s:@"'`<>]+:[^/\s:@"'`<>]+)@/giu,
+    URL_USERINFO_PATTERN,
     (_match, scheme: string) => `${scheme}${placeholder}@`,
   );
   return result;

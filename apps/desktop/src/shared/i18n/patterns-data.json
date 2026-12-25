@@ -6115,5 +6115,49 @@
     "対象サービスが未対応の HTTP ステータスコード（{0}）を返したため、処理を拒否しました。",
     "Le service cible a renvoyé un code d'état HTTP non pris en charge ({0}) ; réponse refusée.",
     "El servicio de destino devolvió un código de estado HTTP no compatible ({0}); respuesta rechazada."
+  ],
+  [
+    "^(.+?) 点（按表估算，实际以平台扣费为准）$",
+    [
+      0
+    ],
+    "{0} 點（依表估算，實際以平台扣點為準）",
+    "{0} credits (estimated from table; actual platform charge applies)",
+    "{0} クレジット（料金表による概算、実際のプラットフォーム課金に準拠）",
+    "{0} crédits (estimés selon le barème ; la facturation réelle de la plateforme prévaut)",
+    "{0} créditos (estimados según tarifa; prevalece el cobro real de la plataforma)"
+  ],
+  [
+    "^检测到敏感凭据或密钥「(.+?)」，严禁发布到对外文案。$",
+    [
+      0
+    ],
+    "偵測到敏感憑證或金鑰「{0}」，嚴禁發布到對外文案。",
+    "Sensitive credential or key \"{0}\" detected; never publish it in external copy.",
+    "機密資格情報またはキー「{0}」が検出されました。公開用コピーに含めることは厳禁です。",
+    "Identifiant ou clé sensible « {0} » détecté(e) ; ne jamais publier dans un texte public.",
+    "Se detectó una credencial o clave sensible «{0}»; nunca la publiques en textos públicos."
+  ],
+  [
+    "^检测到残留模板占位符「(.+?)」，发布前请替换为正式内容。$",
+    [
+      0
+    ],
+    "偵測到殘留範本預留位置「{0}」，發布前請替換為正式內容。",
+    "Residual template placeholder \"{0}\" detected; replace it with final copy before publishing.",
+    "テンプレートの残存プレースホルダー「{0}」が検出されました。公開前に正式な内容へ置き換えてください。",
+    "Espace réservé de modèle résiduel « {0} » détecté ; remplacez-le par le texte définitif avant publication.",
+    "Se detectó un marcador de plantilla residual «{0}»; reemplázalo por contenido definitivo antes de publicar."
+  ],
+  [
+    "^检测到项目内部目录路径「(.+?)」，请清除后再发布。$",
+    [
+      0
+    ],
+    "偵測到專案內部目錄路徑「{0}」，請清除後再發布。",
+    "Internal project directory path \"{0}\" detected; remove it before publishing.",
+    "プロジェクト内部ディレクトリパス「{0}」が検出されました。削除してから公開してください。",
+    "Chemin de répertoire interne du projet « {0} » détecté ; supprimez-le avant de publier.",
+    "Se detectó una ruta de directorio interna del proyecto «{0}»; elimínala antes de publicar."
   ]
 ]

@@ -2,7 +2,7 @@ import { lstat, readFile, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { mediaIdentityCanonicalKey, parseMediaIdentityKey } from "cranefilm/lib/media-records";
-import { AVW_DIR_NAME, MEDIA_REVIEW_FILE_NAME, avwDirPath, mediaReviewPath } from "./avw-paths.js";
+import { MEDIA_REVIEW_FILE_NAME, avwDirPath, mediaReviewPath } from "./avw-paths.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
 
 /** D26 只持久化人工重看事实；选用、审核和哈希始终来自 CLI 素材记录。 */
@@ -99,7 +99,7 @@ async function writeMarkers(projectRoot: string, markers: MediaRecheckMarker[]):
   const realRoot = await realpath(projectRoot);
   const destination = await guardedMediaReviewPath(projectRoot);
   await atomicWriteFile(destination, `${JSON.stringify(value, null, 2)}\n`, {
-    allowedRoot: path.join(realRoot, AVW_DIR_NAME),
+    allowedRoot: realRoot,
   });
 }
 export async function markMediaNeedsRecheck(projectRoot: string, marker: MediaRecheckMarker): Promise<void> {

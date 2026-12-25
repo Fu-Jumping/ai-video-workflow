@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
@@ -651,17 +651,28 @@ async function resolveSupervisorTrashItem(
       }
       const rootResolved = resolve(allowedRoot);
       const targetResolved = resolve(absolutePath);
-      const rootInfo = lstatSync(rootResolved);
-      if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) return false;
+      const rootInfo = statSync(rootResolved);
+      if (!rootInfo.isDirectory()) return false;
       const realRoot = realpathSync(rootResolved);
-      const normRoot = process.platform === "win32" ? realRoot.toLowerCase() : realRoot;
-      const normLexTarget = process.platform === "win32" ? targetResolved.toLowerCase() : targetResolved;
-      const relLex = relative(process.platform === "win32" ? rootResolved.toLowerCase() : rootResolved, normLexTarget);
-      if (!relLex || relLex === ".." || relLex.startsWith(`..${sep}`) || isAbsolute(relLex)) {
+      const normPath = (value: string): string => (process.platform === "win32" ? value.toLowerCase() : value);
+      const normRoot = normPath(realRoot);
+      const relativeIfStrictlyInside = (baseDir: string, candidate: string): string | null => {
+        const rel = relative(normPath(baseDir), normPath(candidate));
+        if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+          return null;
+        }
+        return relative(baseDir, candidate);
+      };
+      // 同时兼容已由 trash.ts 经 realpath 规范化的路径，以及相对联结/软链项目根构造的路径。
+      const relFromBase =
+        relativeIfStrictlyInside(realRoot, targetResolved)
+        ?? relativeIfStrictlyInside(rootResolved, targetResolved);
+      if (relFromBase === null) {
         return false;
       }
-      const segments = relative(rootResolved, targetResolved).split(sep).filter(Boolean);
-      let cursor = rootResolved;
+      const segments = relFromBase.split(sep).filter(Boolean);
+      if (segments.length === 0) return false;
+      let cursor = realRoot;
       let finalStat: ReturnType<typeof lstatSync> | null = null;
       for (const seg of segments) {
         cursor = join(cursor, seg);
@@ -671,7 +682,7 @@ async function resolveSupervisorTrashItem(
       }
       if (finalStat === null || !finalStat.isFile()) return false;
       const realTarget = realpathSync(cursor);
-      const normRealTarget = process.platform === "win32" ? realTarget.toLowerCase() : realTarget;
+      const normRealTarget = normPath(realTarget);
       const relReal = relative(normRoot, normRealTarget);
       if (!relReal || relReal === ".." || relReal.startsWith(`..${sep}`) || isAbsolute(relReal)) {
         return false;

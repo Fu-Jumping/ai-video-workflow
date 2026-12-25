@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -132,7 +133,12 @@ async function readManifest(projectRoot: string): Promise<FailureStreakManifest>
 const streakProjectLocks = new Map<string, Promise<unknown>>();
 
 function streakLockKey(projectRoot: string): string {
-  const resolved = path.resolve(projectRoot);
+  let resolved: string;
+  try {
+    resolved = realpathSync(projectRoot);
+  } catch {
+    resolved = path.resolve(projectRoot);
+  }
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 

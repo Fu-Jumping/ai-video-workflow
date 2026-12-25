@@ -321,6 +321,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const [newTagInput, setNewTagInput] = useState("");
   const [newCandidateInput, setNewCandidateInput] = useState("");
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  const [serverLeaks, setServerLeaks] = useState<PublishLeakHit[]>([]);
   const historyMeta = {
     canUndo: historyState.undoStack.length > 0,
     canRedo: historyState.redoStack.length > 0,
@@ -463,6 +464,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     setLeaveConfirm(null);
     setNewTagInput("");
     setNewCandidateInput("");
+    setServerLeaks([]);
     void publishClient
       .getWorkspace()
       .then((res) => {
@@ -470,6 +472,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
         dispatchHistory({ type: "reset", bundle: res.bundle });
         setSavedSnapshot(JSON.stringify(res.bundle));
         setSelectedSourceRel(res.bundle.cover.masterCoverRelPath);
+        setServerLeaks(Array.isArray(res.leaks) ? res.leaks : []);
         setSaveStatus("saved");
       })
       .catch((error: unknown) => {
@@ -563,6 +566,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
       dispatchHistory({ type: "reset", bundle: res.bundle });
       setSavedSnapshot(JSON.stringify(res.bundle));
       setSelectedSourceRel(res.bundle.cover.masterCoverRelPath);
+      setServerLeaks(Array.isArray(res.leaks) ? res.leaks : []);
       setSaveError(null);
       setSaveStatus("saved");
     } catch {
@@ -584,6 +588,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
       dispatchHistory({ type: "reset", bundle: res.bundle });
       setSavedSnapshot(JSON.stringify(res.bundle));
       setSelectedSourceRel(res.bundle.cover.masterCoverRelPath);
+      setServerLeaks(Array.isArray(res.leaks) ? res.leaks : []);
       setSaveError(null);
       setSaveStatus("saved");
     } catch (error: unknown) {
@@ -624,6 +629,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
       if (rootRef.current !== activeRoot || seq !== saveSeqRef.current) return false;
       failedSerializedRef.current = null;
       setSavedSnapshot(JSON.stringify(saved.bundle));
+      setServerLeaks(Array.isArray(saved.leaks) ? saved.leaks : []);
       if (latestSerializedRef.current === targetSerialized) {
         dispatchHistory({ type: "replace", bundle: saved.bundle });
         setSaveStatus("saved");
@@ -661,7 +667,20 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     return coverSources.filter((src) => normalizeRelPathForCompare(src.relPath) !== masterNorm);
   }, [bundle.cover.masterCoverRelPath, coverSources]);
 
-  const leaks: PublishLeakHit[] = useMemo(() => scanPublishBundleLeaks(bundle), [bundle]);
+  const localLeaks: PublishLeakHit[] = useMemo(() => scanPublishBundleLeaks(bundle), [bundle]);
+  const leaks: PublishLeakHit[] = useMemo(() => {
+    if (serverLeaks.length === 0) return localLeaks;
+    const merged: PublishLeakHit[] = [...localLeaks];
+    const seen = new Set(localLeaks.map((hit) => `${hit.platformId}\0${hit.field}\0${hit.token}`));
+    for (const hit of serverLeaks) {
+      const key = `${hit.platformId}\0${hit.field}\0${hit.token}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(hit);
+      }
+    }
+    return merged;
+  }, [localLeaks, serverLeaks]);
 
   const effectiveCopy: PublishPlatformCopy = useMemo(() => {
     if (activePlatform === "kuaishou" && bundle.platforms.kuaishou.sameAsDouyin) {
@@ -712,6 +731,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     try {
       const cleaned = await publishClient.cleanLeaks(snapshot);
       if (rootRef.current !== activeRoot) return;
+      setServerLeaks(Array.isArray(cleaned.leaks) ? cleaned.leaks : []);
       updateBundleWithHistory((prev) => mergeCleanedPublishFields(prev, snapshot, cleaned.bundle));
     } catch (error: unknown) {
       if (rootRef.current !== activeRoot) return;
@@ -1532,7 +1552,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
               <div className="flex items-center gap-2">
                 <ShieldAlert aria-hidden className="text-[var(--wb-warn)] shrink-0" size={15} />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[12px] font-medium">检测到 {leaks.length} 处内部编号</p>
+                  <p className="text-[12px] font-medium">检测到 {leaks.length} 处敏感信息或内部编号</p>
                   <p className="text-[11px] text-[var(--wb-ink-2)]">
                     {leaks.slice(0, 3).map((l) => l.token).join("、")}
                     {leaks.length > 3 ? ` 等共 ${leaks.length} 处` : ""}

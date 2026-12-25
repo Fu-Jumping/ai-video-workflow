@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { assembleContentTree } from "cranefilm/lib/content-assemble";
@@ -1249,8 +1249,9 @@ export async function runAutoHealthCheck(session: ProjectSession): Promise<Struc
   const checkedAt = new Date().toISOString();
   const projectConfigRead = await readProjectConfig(projectRoot).catch(() => null);
   const projectIde = projectConfigRead?.config?.ide ?? "codex";
+  const canonicalRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
   let verification = await verifyProject({
-    projectRoot,
+    projectRoot: canonicalRoot,
     ide: projectIde,
     pack: DEFAULT_PACK,
     strict: false,
@@ -1302,7 +1303,7 @@ export async function runAutoHealthCheck(session: ProjectSession): Promise<Struc
     if (didApply) {
       await source.rebuild().catch(() => undefined);
       verification = await verifyProject({
-        projectRoot,
+        projectRoot: canonicalRoot,
         ide: projectIde,
         pack: DEFAULT_PACK,
         strict: false,

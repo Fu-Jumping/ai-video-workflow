@@ -3297,5 +3297,15 @@
   "单文件镜头保存请求不能混用显式分镜标识与按顺序匹配，已拒绝写入。": "La requête d'enregistrement d'un plan mono-fichier ne peut pas mêler identifiants explicites et correspondance positionnelle ; écriture refusée.",
   "单文件镜头保存请求中的分镜标识与分镜编号不一致，已拒绝写入。": "L'identifiant et le numéro de storyboard ne correspondent pas dans la requête d'enregistrement mono-fichier ; écriture refusée.",
   "单文件镜头部分保存时缺少分镜标识，无法确定目标分镜，已拒绝写入。": "L'enregistrement partiel d'un plan mono-fichier manque d'identifiant de storyboard ; cible indéterminée, écriture refusée.",
-  "单文件镜头保存请求包含重复的目标分镜，已拒绝写入。": "La requête d'enregistrement d'un plan mono-fichier contient des storyboards cibles en double ; écriture refusée."
+  "单文件镜头保存请求包含重复的目标分镜，已拒绝写入。": "La requête d'enregistrement d'un plan mono-fichier contient des storyboards cibles en double ; écriture refusée.",
+  "当前打开的项目已切换，本次操作已取消，请在新项目确认后重试。": "Le projet actuellement ouvert a changé. Cette opération a été annulée ; veuillez confirmer dans le nouveau projet puis réessayer.",
+  "暗房失败重试确认": "Confirmation de nouvelle tentative en chambre noire",
+  "确认重新提交付费生成": "Confirmer la relance de génération payante",
+  "该失败任务归属真实付费平台，重新提交可能再次扣除平台积分，请核对参数后确认。": "Cette tâche échouée appartient à une plateforme payante réelle. La relancer peut déduire de nouveaux crédits ; vérifiez les paramètres avant de confirmer.",
+  "预估点数": "Crédits estimés",
+  "确认扣费并重试": "Confirmer le coût et réessayer",
+  "处敏感信息或内部编号": "élément(s) sensible(s) ou code(s) interne(s)",
+  "真实付费平台任务重试可能再次扣除积分，必须先由创作者二次确认后再重新提交。": "Relancer une tâche sur une plateforme payante réelle peut déduire de nouveaux crédits ; une confirmation explicite du créateur est requise avant tout nouvel envoi.",
+  "重试任务参数不合法。": "Paramètres de relance de tâche invalides.",
+  "[私钥已隐藏]": "[CLÉ PRIVÉE MASQUÉE]"
 }

@@ -2,7 +2,7 @@
 // - 设为定妆（Step 2）：0 额度免二审直接写入 accepted+selected（锁定 sha256 与 POSIX 相对路径）；
 // - 设为关键帧（Step 4）：0 额度直接写入关键帧 MediaRecord accepted+selected；
 // - 挂载到镜头参考槽位（Step 5 / 自由创作台）：绑定 mountedSha256 快照隔离。
-import { lstat, readFile } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { buildContentTree } from "cranefilm/lib/content-tree";
 import {
@@ -157,7 +157,8 @@ export async function assignReferenceToTarget(
     const identity: MediaIdentity = { category: "keyframe", objectId: canonicalShot, purpose };
 
     const adoptedInfo = await withProjectWriteLock(projectRoot, async () => {
-      const previous = await readMediaRecord(projectRoot, identity);
+      const canonicalRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
+      const previous = await readMediaRecord(canonicalRoot, identity);
       const tree = await buildContentTree(projectRoot).catch((error: unknown) => {
         console.warn("[assign] buildContentTree failed:", error);
         return null;
@@ -224,7 +225,7 @@ export async function assignReferenceToTarget(
         createdAt: previous?.createdAt ?? now,
         updatedAt: now,
       };
-      await writeMediaRecord(projectRoot, record);
+      await writeMediaRecord(canonicalRoot, record);
       return { relPosix, sha256: described.sha256, version, candidate: candidateNumber };
     });
 

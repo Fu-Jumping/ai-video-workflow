@@ -605,7 +605,7 @@ export async function exportDiagnosticPack(
 
   const destination = path.join(diagnosticsDir, fileName);
   try {
-    await atomicWriteFile(destination, zipBuffer, { allowedRoot: diagnosticsDir });
+    await atomicWriteFile(destination, zipBuffer, { allowedRoot: diagnosticsDir, rejectSymlinkRoot: true });
   } catch (error: unknown) {
     const code = error instanceof AtomicWriteError ? error.code : "diagnostic-write-failed";
     const rawMessage = error instanceof Error ? error.message : String(error);

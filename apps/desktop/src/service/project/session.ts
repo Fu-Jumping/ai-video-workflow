@@ -1,4 +1,5 @@
 // E1 会话级项目状态：打开项目、只读数据快照、文件提案仓、结构编辑、任务层与导出/顺序表。
+import { realpathSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { createStructureEditor, type StructureEditor } from "./structure-editor.js";
@@ -825,7 +826,15 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
       }
 
       const nextRoot = opened.snapshot.projectRoot;
-      const normalize = (value: string) => (process.platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value));
+      const normalize = (value: string) => {
+        let canonical: string;
+        try {
+          canonical = realpathSync(value);
+        } catch {
+          canonical = path.resolve(value);
+        }
+        return process.platform === "win32" ? canonical.toLowerCase() : canonical;
+      };
       const sameLockedProject =
         projectLock !== null &&
         dataSource !== null &&

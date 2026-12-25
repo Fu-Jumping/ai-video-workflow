@@ -624,7 +624,7 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
         };
         const validated = proposalRecordSchema.parse(record) as ProposalRecord;
         await atomicWriteFile(path.join(pendingDir, proposalFileName(id)), serialize(validated), {
-          allowedRoot: pendingDir,
+          allowedRoot: projectRoot,
         });
         await project(validated);
         return validated;
@@ -663,7 +663,7 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
         const targetDirectory = isHandledStatus(to) ? handledDir : pendingDir;
         const handledProposalFile = path.join(targetDirectory, proposalFileName(id));
         await atomicWriteFile(handledProposalFile, serialize(validated), {
-          allowedRoot: targetDirectory,
+          allowedRoot: projectRoot,
         });
         if (isHandledStatus(to)) {
           // E5：先迁移附属目录到 handled/<id>/，再删除 pending/<id>.proposal.json，任一步失败都恢复到单份记录。
@@ -713,7 +713,7 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
         const validated = proposalRecordSchema.parse(withTimestamp) as ProposalRecord;
         const directory = isHandledStatus(record.status) ? handledDir : pendingDir;
         await atomicWriteFile(path.join(directory, proposalFileName(id)), serialize(validated), {
-          allowedRoot: directory,
+          allowedRoot: projectRoot,
           beforeRename: options?.beforeRename,
           ...(options?.signal === undefined ? {} : { signal: options.signal }),
         });

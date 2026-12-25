@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, open, realpath, rename, rm, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, open, realpath, rename, rm, stat, type FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -26,6 +26,8 @@ export interface AtomicWriteOptions {
   mediaKind?: AtomicWriteMediaKind;
   /** 可选根边界：提供时校验证明父链均在该根目录内且不存在任何符号链接跳出。 */
   allowedRoot?: string;
+  /** 是否拒绝 allowedRoot 本身是符号链接（默认 false：允许用户通过软链接/目录联结打开的项目根，但严禁根内任意子段为符号链接）。 */
+  rejectSymlinkRoot?: boolean;
   /** 测试同步门禁钩子：在临时文件落盘并 fsync 完成后、rename 之前触发。 */
   beforeRename?: () => void | Promise<void>;
   /** 可选取消信号：在 rename 之前检查，若已中止则阻止正式落盘并清理临时文件。 */
@@ -138,21 +140,60 @@ function resolveStopAncestors(allowedRoot?: string): string[] {
   return stops;
 }
 
-async function assertNoUnsafeSymlinks(targetPath: string, allowedRoot?: string): Promise<void> {
+async function assertNoUnsafeSymlinks(
+  targetPath: string,
+  allowedRoot?: string,
+  rejectSymlinkRoot = false,
+): Promise<void> {
   const resolvedTarget = path.resolve(targetPath);
 
   if (allowedRoot !== undefined) {
     const resolvedRoot = path.resolve(allowedRoot);
-    if (!isInsideOrSame(resolvedRoot, resolvedTarget)) {
-      throw new AtomicWriteError("symlink-unsafe", "目标路径超出允许写入的根目录范围。");
+    let rootExists: boolean;
+    if (rejectSymlinkRoot) {
+      if (!isInsideOrSame(resolvedRoot, resolvedTarget)) {
+        throw new AtomicWriteError("symlink-unsafe", "目标路径超出允许写入的根目录范围。");
+      }
+      rootExists = await assertNotSymbolicLink(resolvedRoot, "允许根目录");
+    } else {
+      try {
+        await lstat(resolvedRoot);
+        const followed = await stat(resolvedRoot);
+        if (!followed.isDirectory()) {
+          throw new AtomicWriteError("symlink-unsafe", "允许根目录无效或指向非目录，已拒绝写入。");
+        }
+        rootExists = true;
+      } catch (error: unknown) {
+        if (error instanceof AtomicWriteError) throw error;
+        if (isEnoent(error)) {
+          // 区分「目录尚未创建」与「悬空符号链接」：若 lstat 成功但 stat ENOENT，则是悬空软链接，必须拒绝。
+          const linkCheck = await lstat(resolvedRoot).catch(() => null);
+          if (linkCheck !== null) {
+            throw new AtomicWriteError("symlink-unsafe", "允许根目录无效或指向非目录，已拒绝写入。");
+          }
+          rootExists = false;
+        } else {
+          throw error;
+        }
+      }
     }
-    const rootExists = await assertNotSymbolicLink(resolvedRoot, "允许根目录");
+
     if (rootExists) {
       const realRoot = await realpath(resolvedRoot);
-      const rel = path.relative(resolvedRoot, resolvedTarget);
+      let rel: string;
+      if (isInsideOrSame(resolvedRoot, resolvedTarget)) {
+        rel = path.relative(resolvedRoot, resolvedTarget);
+      } else if (!rejectSymlinkRoot && isInsideOrSame(realRoot, resolvedTarget)) {
+        rel = path.relative(realRoot, resolvedTarget);
+      } else {
+        throw new AtomicWriteError("symlink-unsafe", "目标路径超出允许写入的根目录范围。");
+      }
       const segments = rel.split(path.sep).filter((part) => part.length > 0);
-      let cursor = resolvedRoot;
-      let deepestExisting = resolvedRoot;
+      if (segments.length === 0) {
+        throw new AtomicWriteError("target-is-directory", "目标路径是目录而非文件，已拒绝写入。");
+      }
+      let cursor = realRoot;
+      let deepestExisting = realRoot;
       for (let index = 0; index < segments.length; index += 1) {
         cursor = path.join(cursor, segments[index]!);
         const isLast = index === segments.length - 1;
@@ -166,17 +207,47 @@ async function assertNoUnsafeSymlinks(targetPath: string, allowedRoot?: string):
         throw new AtomicWriteError("symlink-unsafe", "目标父目录解析后越出根目录边界。");
       }
     } else {
-      // 允许根目录尚未创建（如首次写 .cranefilm/ 前保持 0 写入）：校验近层已有祖先目录非符号链接即可，避免 realpath ENOENT。
-      const stopAncestors = resolveStopAncestors();
-      let cursor = path.dirname(resolvedRoot);
-      let checkedLevels = 0;
-      while (checkedLevels < 8) {
-        const normalized = normalizeForCompare(cursor);
-        const parent = path.dirname(cursor);
-        if (parent === cursor || stopAncestors.includes(normalized)) break;
-        await assertNotSymbolicLink(cursor, "父目录");
-        checkedLevels += 1;
-        cursor = parent;
+      if (!isInsideOrSame(resolvedRoot, resolvedTarget)) {
+        throw new AtomicWriteError("symlink-unsafe", "目标路径超出允许写入的根目录范围。");
+      }
+      if (rejectSymlinkRoot) {
+        // 允许根目录尚未创建（如首次写诊断目录前）：校验近层已有祖先目录非符号链接，避免 realpath ENOENT。
+        const stopAncestors = resolveStopAncestors();
+        let cursor = path.dirname(resolvedRoot);
+        let checkedLevels = 0;
+        while (checkedLevels < 8) {
+          const normalized = normalizeForCompare(cursor);
+          const parent = path.dirname(cursor);
+          if (parent === cursor || stopAncestors.includes(normalized)) break;
+          await assertNotSymbolicLink(cursor, "父目录");
+          checkedLevels += 1;
+          cursor = parent;
+        }
+      } else {
+        // 允许根目录尚未创建时：向上定位最近一个已存在祖先，确认它解析为真实目录即可，不误伤用户软链/联结父目录。
+        let cursor = path.dirname(resolvedRoot);
+        for (;;) {
+          const parent = path.dirname(cursor);
+          try {
+            const followed = await stat(cursor);
+            if (!followed.isDirectory()) {
+              throw new AtomicWriteError("symlink-unsafe", "父路径不是目录，已拒绝写入。");
+            }
+            break;
+          } catch (error: unknown) {
+            if (error instanceof AtomicWriteError) throw error;
+            if (isEnoent(error)) {
+              const linkCheck = await lstat(cursor).catch(() => null);
+              if (linkCheck !== null) {
+                throw new AtomicWriteError("symlink-unsafe", "父目录为失效符号链接，已拒绝写入。");
+              }
+              if (parent === cursor) break;
+              cursor = parent;
+              continue;
+            }
+            throw error;
+          }
+        }
       }
     }
     return;
@@ -233,7 +304,7 @@ export async function atomicWriteFile(
   }
 
   const resolvedTarget = path.resolve(targetPath);
-  await assertNoUnsafeSymlinks(resolvedTarget, options?.allowedRoot);
+  await assertNoUnsafeSymlinks(resolvedTarget, options?.allowedRoot, options?.rejectSymlinkRoot === true);
 
   const directory = path.dirname(resolvedTarget);
   await mkdir(directory, { recursive: true });

@@ -1,4 +1,5 @@
 // D26 人工审核：CLI 三态保持；人工重看另存最小事实，与素材写入按项目锁串行。
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 
@@ -69,6 +70,19 @@ export type MediaReviewFailure =
 
 /** 同一素材记录的读-改-写互斥（进程内串行化；与 CLI media-records 的 withMediaLock 同思路）。
  *  V1 审核屏的「选为选用版本」通道（media-select.ts）共用同一把锁：两通道并发不互相踩。 */
+function canonicalMediaRoot(projectRoot: string): { canonicalRoot: string; lockKey: string } {
+  let canonicalRoot: string;
+  try {
+    canonicalRoot = realpathSync(projectRoot);
+  } catch {
+    canonicalRoot = path.resolve(projectRoot);
+  }
+  return {
+    canonicalRoot,
+    lockKey: process.platform === "win32" ? canonicalRoot.toLowerCase() : canonicalRoot,
+  };
+}
+
 export const reviewLocks = new Map<string, Promise<unknown>>();
 
 export async function withReviewLock<T>(key: string, task: () => Promise<T>): Promise<T> {
@@ -102,8 +116,9 @@ export async function applyMediaReview(
   }
   // 身份键统一规范化后再查索引：人读编号（镜头-001）与内部编号（shot-001）落到同一条记录。
   const canonicalKey = mediaIdentityCanonicalKey(parsedIdentity);
+  const { canonicalRoot, lockKey } = canonicalMediaRoot(projectRoot);
   try {
-    return await withProjectWriteLock(projectRoot, () => withReviewLock(`${path.resolve(projectRoot).toLowerCase()}#${canonicalKey}`, async () => {
+    return await withProjectWriteLock(projectRoot, () => withReviewLock(`${lockKey}#${canonicalKey}`, async () => {
     const index = await loadMaterialIndex(projectRoot);
     const record = index.canonicalRecords.get(canonicalKey);
     if (record === undefined) {
@@ -184,7 +199,7 @@ export async function applyMediaReview(
         await markMediaNeedsRecheck(projectRoot, { ...marker, at: new Date().toISOString() });
         markerWritten = true;
       }
-      await writeMediaRecord(projectRoot, updatedRecord);
+      await writeMediaRecord(canonicalRoot, updatedRecord);
       mediaWritten = true;
       if (input.decision !== "needs-recheck") await clearMediaNeedsRecheck(projectRoot, marker);
       if (input.decision === "accepted" && input.settingId === undefined) {
@@ -251,8 +266,9 @@ export async function toggleMediaVariant(
     return { ok: false, code: "invalid-identity", message: `identityKey 无法解析：${input.identityKey}` };
   }
   const canonicalKey = mediaIdentityCanonicalKey(parsedIdentity);
+  const { canonicalRoot, lockKey } = canonicalMediaRoot(projectRoot);
   return withProjectWriteLock(projectRoot, () =>
-    withReviewLock(`${path.resolve(projectRoot).toLowerCase()}#${canonicalKey}`, async () => {
+    withReviewLock(`${lockKey}#${canonicalKey}`, async () => {
       const index = await loadMaterialIndex(projectRoot);
       const record = index.canonicalRecords.get(canonicalKey);
       if (record === undefined) {
@@ -331,7 +347,7 @@ export async function toggleMediaVariant(
         active_variants: variants,
         updatedAt: new Date().toISOString(),
       };
-      await writeMediaRecord(projectRoot, updatedRecord);
+      await writeMediaRecord(canonicalRoot, updatedRecord);
       const assembled = await assembleContentTree(projectRoot, { skipBackup: true }).catch(() => null);
       const filtered = assembled
         ? filterAssembledTouchedPaths({
@@ -386,8 +402,9 @@ export async function updateCandidateDefects(
     cleanedDefects.push(trimmed);
   }
 
+  const { canonicalRoot, lockKey } = canonicalMediaRoot(projectRoot);
   return withProjectWriteLock(projectRoot, () =>
-    withReviewLock(`${path.resolve(projectRoot).toLowerCase()}#${canonicalKey}`, async () => {
+    withReviewLock(`${lockKey}#${canonicalKey}`, async () => {
       const index = await loadMaterialIndex(projectRoot);
       const record = index.canonicalRecords.get(canonicalKey);
       if (record === undefined) {
@@ -427,7 +444,7 @@ export async function updateCandidateDefects(
         ...(nextVariants ? { active_variants: nextVariants } : {}),
         updatedAt: new Date().toISOString(),
       };
-      await writeMediaRecord(projectRoot, updatedRecord);
+      await writeMediaRecord(canonicalRoot, updatedRecord);
       const assembled = await assembleContentTree(projectRoot, { skipBackup: true }).catch(() => null);
       const filtered = assembled
         ? filterAssembledTouchedPaths({

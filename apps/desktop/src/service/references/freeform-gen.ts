@@ -21,10 +21,10 @@ import type { BatchSnapshot, GenerationPlatformName } from "../tasks/batch-autho
 import type { StructuredToolResult } from "../project/read-types.js";
 import { checkOfflineAssetCacheHits, computeOrderHash, promptPlaceholders } from "./asset-cache.js";
 import {
-  isSafeProjectFilePresent,
   readReferencesIndex,
   registerExistingDraftInLibrary,
 } from "./library.js";
+import { assertSafeProjectMediaReference, SafeMediaRefError } from "./safe-media-ref.js";
 import type { ReferenceAdherenceStrength, ReferenceIntentTag, ReferenceViewItem } from "./types.js";
 
 export interface FreeformReferenceSlotInput {
@@ -243,11 +243,18 @@ export async function previewFreeformOrder(
     return { ok: false, code: "invalid-model-settings", message: validated.reason ?? "模型参数校验失败。" };
   }
 
-  // 确认每张参考都在项目内真实可读，不走外呼。
+  // 确认每张参考都在项目内通过严格安全校验与魔数验真，不走外呼。
   for (const ref of input.references) {
-    const check = await isSafeProjectFilePresent(projectRoot, ref.path);
-    if (!check.present) {
-      return { ok: false, code: "reference-file-missing", message: `挂载的参考文件在磁盘缺失：${ref.path}` };
+    try {
+      await assertSafeProjectMediaReference(projectRoot, ref.path);
+    } catch (error: unknown) {
+      if (error instanceof SafeMediaRefError) {
+        if (error.code === "media-ref-missing") {
+          return { ok: false, code: "reference-file-missing", message: `挂载的参考文件在磁盘缺失：${ref.path}` };
+        }
+        return { ok: false, code: error.code, message: error.message };
+      }
+      throw error;
     }
   }
 

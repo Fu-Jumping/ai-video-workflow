@@ -269,7 +269,10 @@ export interface TaskManager {
   }): Promise<StructuredToolResult<TaskView>>;
   redownloadTask(taskId: string): Promise<StructuredToolResult<TaskView>>;
   recheckRemoteTask(taskId: string): Promise<StructuredToolResult<TaskView>>;
-  retryFailedTask(taskId: string): Promise<StructuredToolResult<TaskView>>;
+  retryFailedTask(
+    taskId: string,
+    options?: { confirmed?: boolean; authorizedBy?: string },
+  ): Promise<StructuredToolResult<TaskView>>;
   markTaskRetried(sourceTaskId: string, newTaskId: string): Promise<void>;
   pauseStaleBatchTasks(reason?: string): Promise<number>;
   getDiagnostics(): {
@@ -2065,7 +2068,10 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     });
   }
 
-  async function retryFailedTask(taskId: string): Promise<StructuredToolResult<TaskView>> {
+  async function retryFailedTask(
+    taskId: string,
+    options?: { confirmed?: boolean; authorizedBy?: string },
+  ): Promise<StructuredToolResult<TaskView>> {
     if (readWriteMode() === "readonly") {
       return { ok: false, error: { code: "write-mode-readonly", message: "当前处于只读保护模式，禁止重跑生成任务。" } };
     }
@@ -2148,6 +2154,18 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
       };
     }
 
+    const normalizedOriginalPlatform = typeof originalPlatform === "string" ? originalPlatform.trim().toLowerCase() : "";
+    const isPaidRealPlatform = normalizedOriginalPlatform.length > 0 && normalizedOriginalPlatform !== "mock";
+    if (isPaidRealPlatform && options?.confirmed !== true) {
+      return {
+        ok: false,
+        error: {
+          code: "retry-confirmation-required",
+          message: "真实付费平台任务重试可能再次扣除积分，必须先由创作者二次确认后再重新提交。",
+        },
+      };
+    }
+
     if (retryingTaskIds.has(taskId)) {
       return {
         ok: false,
@@ -2181,9 +2199,19 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
         concurrencyLimit: last.generation.concurrencyLimit,
       });
       if (!prepared.ok) return prepared;
+      if (prepared.data.items.some((item) => item.platform !== "mock") && options?.confirmed !== true) {
+        return {
+          ok: false,
+          error: {
+            code: "retry-confirmation-required",
+            message: "真实付费平台任务重试可能再次扣除积分，必须先由创作者二次确认后再重新提交。",
+          },
+        };
+      }
+      const resolvedAuthorizedBy = options?.authorizedBy?.trim() || last.authorizedBy || "单条失败重试";
       const authorized = await authorizeGenerationBatch({
         authorized: true,
-        authorizedBy: last.authorizedBy ?? "单条失败重试",
+        authorizedBy: resolvedAuthorizedBy,
         snapshot: prepared.data,
         initiator: last.initiator,
         conversationId: last.conversationId,

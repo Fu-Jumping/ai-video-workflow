@@ -42,14 +42,15 @@ export async function moveFileToSafeTrash(
   if (!trashCheck.ok) {
     throw new Error("项目回收站目录（.cranefilm/trash）包含符号链接或越界，已拒绝移入。");
   }
-  await mkdir(trashRoot, { recursive: true });
+  const realTrashRoot = trashCheck.resolvedTarget;
+  await mkdir(realTrashRoot, { recursive: true });
   const baseName = path.basename(srcCheck.realPath ?? absolutePath);
   const stamp = new Date().toISOString().replace(/[:.]/gu, "-");
-  const target = path.join(trashRoot, `${stamp}_${randomUUID().slice(0, 6)}_${baseName}`);
+  const target = path.join(realTrashRoot, `${stamp}_${randomUUID().slice(0, 6)}_${baseName}`);
   await rename(srcCheck.realPath ?? absolutePath, target);
   return {
     moved: true,
     method: "avw-trash",
-    trashPath: path.relative(projectRoot, target).replaceAll("\\", "/"),
+    trashPath: path.relative(trashCheck.realRoot, target).replaceAll("\\", "/"),
   };
 }

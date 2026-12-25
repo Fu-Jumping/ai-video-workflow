@@ -10,7 +10,7 @@ import { lstat, mkdir } from "node:fs/promises";
 // 方式乙的启动令牌由主进程按既有规则解析（环境变量优先，否则内部随机生成）并经
 // AVW_DESKTOP_TOKEN 注入子进程环境——同一令牌主子两侧各持一份，桥接层代理请求才能附加鉴权。
 import path from "node:path";
-import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { app, BrowserWindow, crashReporter, dialog, ipcMain, nativeTheme, powerMonitor, protocol, safeStorage, shell, type Session } from "electron";
@@ -562,8 +562,13 @@ function resolveAppSettingsDirectory(): string {
 
 function sameProject(a: string, b: string): boolean {
   const norm = (value: string) => {
-    const resolved = path.resolve(value);
-    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+    let canonical: string;
+    try {
+      canonical = realpathSync(value);
+    } catch {
+      canonical = path.resolve(value);
+    }
+    return process.platform === "win32" ? canonical.toLowerCase() : canonical;
   };
   return norm(a) === norm(b);
 }

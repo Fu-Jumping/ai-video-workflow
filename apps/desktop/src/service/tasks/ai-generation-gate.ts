@@ -56,7 +56,10 @@ export interface AiGateHost {
   }): Promise<StructuredToolResult<{ batchId: string; authorizationId: string; tasks: TaskView[] }>>;
   redownloadTask(taskId: string): Promise<StructuredToolResult<TaskView>>;
   recheckRemoteTask(taskId: string): Promise<StructuredToolResult<TaskView>>;
-  retryFailedTask(taskId: string): Promise<StructuredToolResult<TaskView>>;
+  retryFailedTask(
+    taskId: string,
+    options?: { confirmed?: boolean; authorizedBy?: string },
+  ): Promise<StructuredToolResult<TaskView>>;
   markTaskRetried?(sourceTaskId: string, newTaskId: string): Promise<void>;
   readWriteMode(): WriteMode;
   readAiAutoGenerate(): boolean;
@@ -1038,6 +1041,7 @@ export async function manageGenerationTaskGate(
     case "recheck-remote":
       return host.recheckRemoteTask(input.taskId);
     case "retry-failed":
+      // AI 管理门禁严禁为真实付费平台自动附带 confirmed: true，防止绕过创作者二次扣费确认。
       return host.retryFailedTask(input.taskId);
   }
 }

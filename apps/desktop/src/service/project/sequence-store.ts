@@ -33,7 +33,7 @@ import {
 import { readProjectConfig } from "cranefilm/lib/project-config";
 import { roughCutShotKey } from "cranefilm/lib/roughcut";
 
-import { SEQUENCE_FILE_NAME as AVW_SEQUENCE_FILE_NAME, avwDirPath, sequencePath } from "../persist/avw-paths.js";
+import { SEQUENCE_FILE_NAME as AVW_SEQUENCE_FILE_NAME, sequencePath } from "../persist/avw-paths.js";
 import { SUPPORTED_AUDIO_EXTENSIONS, probeAudioFile } from "../export/audio-probe.js";
 import { verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
 import { atomicWriteFile } from "./atomic-write.js";
@@ -1605,7 +1605,7 @@ export async function writeSequenceTable(
       const corruptBytes = await readFile(filePath).catch(() => null);
       if (corruptBytes !== null) {
         const backupPath = `${filePath}.corrupt-${Date.now()}.bak`;
-        await atomicWriteFile(backupPath, corruptBytes, { allowedRoot: avwDirPath(projectRoot) });
+        await atomicWriteFile(backupPath, corruptBytes, { allowedRoot: projectRoot });
       }
     } else if (guard !== undefined && guard.expectedFingerprint !== undefined) {
       if (sequenceFingerprintOf(current.table) !== guard.expectedFingerprint) {
@@ -1750,7 +1750,7 @@ export async function writeSequenceTable(
     const existedBefore = beforeRaw !== null;
     const afterRaw = `${JSON.stringify(table, null, 2)}\n`;
     await atomicWriteFile(filePath, afterRaw, {
-      allowedRoot: avwDirPath(projectRoot),
+      allowedRoot: projectRoot,
     });
     const built = await buildSequenceTableView(projectRoot, table);
     if (!built.ok) return built;

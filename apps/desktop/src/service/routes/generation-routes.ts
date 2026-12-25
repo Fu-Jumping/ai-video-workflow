@@ -949,7 +949,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
     const dreamina = session.generationExtension.getDreaminaPlatform();
-    const projectRoot = source.snapshot.projectRoot;
+    const projectRoot = await realpath(source.snapshot.projectRoot).catch(() => path.resolve(source.snapshot.projectRoot));
 
     if (parsed.data.action === "create") {
       try {
@@ -1623,7 +1623,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
         return true;
       }
     }
-    const projectRoot = source.snapshot.projectRoot;
+    const projectRoot = await realpath(source.snapshot.projectRoot).catch(() => path.resolve(source.snapshot.projectRoot));
     const validateExternalSourcePath = async (rawPath: string, expectedKind: "file" | "directory"): Promise<string | null> => {
       const trimmed = rawPath.trim();
       if (!trimmed || CONTROL_CHAR_PATTERN.test(trimmed) || DEVICE_PATH_PREFIX_PATTERN.test(trimmed)) return null;
@@ -2009,7 +2009,35 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
     if (action === "retry-failed") {
-      writeJson(res, 200, await session.tasks.retryFailedTask(taskId));
+      const activeTasks = session.tasks;
+      const read = await readParsedJsonBody(req, res, true);
+      if (!read.ok) return true;
+      if (session.tasks !== activeTasks) {
+        if (session.tasks === null) {
+          writeJson(res, 200, notOpenError());
+        } else {
+          writeJson(res, 409, {
+            ok: false,
+            error: {
+              code: "project-switched",
+              message: "当前打开的项目已切换，本次操作已取消，请在新项目确认后重试。",
+            },
+          });
+        }
+        return true;
+      }
+      const parsed = z
+        .object({
+          confirmed: z.boolean().optional(),
+          authorizedBy: z.string().trim().min(1).max(80).optional(),
+        })
+        .strict()
+        .safeParse(read.body ?? {});
+      if (!parsed.success) {
+        writeInvalidInput(res, "重试任务参数不合法。");
+        return true;
+      }
+      writeJson(res, 200, await activeTasks.retryFailedTask(taskId, parsed.data));
       return true;
     }
     const read = await readParsedJsonBody(req, res);

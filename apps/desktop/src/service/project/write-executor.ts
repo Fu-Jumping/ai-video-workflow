@@ -6,7 +6,7 @@
 // 刷新对齐：content-tree 模式调 CLI assembleContentTree 全量整理 + verifyProject 后按体检缩范围口径
 // 过滤（受影响镜头 ∪ 汇总层族）。
 // 撤回（rollback）：按备份回写 + 哈希重验；撤回前先验当前文件仍等于写后哈希，有漂移整体拒绝（不覆盖）。
-import { lstat, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { assembleContentTree } from "cranefilm/lib/content-assemble";
@@ -97,6 +97,7 @@ function isInsideOrSamePath(parentResolved: string, childResolved: string): bool
 
 /**
  * 逐段 lstat 校验项目内路径不包含符号链接且目标为普通文件，并验证解析后的父链不越出 projectRoot。
+ * 允许 projectRoot 本身经软链接/目录联结解析为真实目录，但严禁 realRoot 内部出现任意符号链接。
  */
 async function assertSafeProjectPathNoSymlink(
   projectRoot: string,
@@ -105,25 +106,36 @@ async function assertSafeProjectPathNoSymlink(
 ): Promise<{ exists: boolean }> {
   const resolvedRoot = path.resolve(projectRoot);
   const resolvedTarget = path.resolve(absTarget);
-  const rel = path.relative(resolvedRoot, resolvedTarget);
-  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
-    throw new UnsafePathError(`路径越出项目根目录：${relPath}`);
+  let rootFollowed: Awaited<ReturnType<typeof stat>>;
+  try {
+    rootFollowed = await stat(resolvedRoot);
+  } catch {
+    throw new UnsafePathError(`项目根目录不可访问或为失效链接，已拒绝访问：${relPath}`);
   }
-  const rootStat = await lstat(resolvedRoot);
-  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-    throw new UnsafePathError(`项目根目录为符号链接或非目录，已拒绝访问：${relPath}`);
+  if (!rootFollowed.isDirectory()) {
+    throw new UnsafePathError(`项目根目录不是目录，已拒绝访问：${relPath}`);
   }
   const realRoot = await realpath(resolvedRoot);
+
+  const relFromLex = path.relative(resolvedRoot, resolvedTarget);
+  const relFromReal = path.relative(realRoot, resolvedTarget);
+  const isStrictInside = (relValue: string): boolean =>
+    Boolean(relValue) && relValue !== ".." && !relValue.startsWith(`..${path.sep}`) && !path.isAbsolute(relValue);
+  const rel = isStrictInside(relFromLex) ? relFromLex : isStrictInside(relFromReal) ? relFromReal : null;
+  if (rel === null) {
+    throw new UnsafePathError(`路径越出项目根目录：${relPath}`);
+  }
+
   const segments = rel.split(path.sep).filter((part) => part.length > 0);
-  let cursor = resolvedRoot;
-  let deepestExisting = resolvedRoot;
+  let cursor = realRoot;
+  let deepestExisting = realRoot;
   let targetExists = true;
   for (let index = 0; index < segments.length; index += 1) {
     cursor = path.join(cursor, segments[index]!);
     const isLast = index === segments.length - 1;
-    let stat: Awaited<ReturnType<typeof lstat>>;
+    let segStat: Awaited<ReturnType<typeof lstat>>;
     try {
-      stat = await lstat(cursor);
+      segStat = await lstat(cursor);
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
         targetExists = false;
@@ -131,13 +143,13 @@ async function assertSafeProjectPathNoSymlink(
       }
       throw error;
     }
-    if (stat.isSymbolicLink()) {
+    if (segStat.isSymbolicLink()) {
       throw new UnsafePathError(`拒绝访问符号链接${isLast ? "文件" : "目录"}：${relPath}`);
     }
-    if (isLast && !stat.isFile()) {
+    if (isLast && !segStat.isFile()) {
       throw new UnsafePathError(`目标不是普通文件，已拒绝访问：${relPath}`);
     }
-    if (!isLast && !stat.isDirectory()) {
+    if (!isLast && !segStat.isDirectory()) {
       throw new UnsafePathError(`父路径不是目录，已拒绝访问：${relPath}`);
     }
     deepestExisting = cursor;
@@ -147,7 +159,7 @@ async function assertSafeProjectPathNoSymlink(
     throw new UnsafePathError(`目标路径解析后越出项目根目录：${relPath}`);
   }
   if (targetExists) {
-    const realParent = await realpath(path.dirname(resolvedTarget));
+    const realParent = await realpath(path.dirname(cursor));
     if (!isInsideOrSamePath(realRoot, realParent)) {
       throw new UnsafePathError(`目标父目录解析后越出项目根目录：${relPath}`);
     }
@@ -268,8 +280,9 @@ async function refreshContentTree(
         shotIds: [],
       });
     } else {
+      const canonicalRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
       const verification = await verifyProject({
-        projectRoot,
+        projectRoot: canonicalRoot,
         ide: config.ide,
         pack: config.pack ?? DEFAULT_PACK,
         strict: false,

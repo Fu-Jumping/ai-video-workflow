@@ -3297,5 +3297,15 @@
   "单文件镜头保存请求不能混用显式分镜标识与按顺序匹配，已拒绝写入。": "Single-file shot save request cannot mix explicit storyboard identifiers with positional matching; write refused.",
   "单文件镜头保存请求中的分镜标识与分镜编号不一致，已拒绝写入。": "Storyboard identifier and storyboard number do not match in the single-file shot save request; write refused.",
   "单文件镜头部分保存时缺少分镜标识，无法确定目标分镜，已拒绝写入。": "Partial single-file shot save is missing a storyboard identifier; target storyboard cannot be determined and write was refused.",
-  "单文件镜头保存请求包含重复的目标分镜，已拒绝写入。": "Single-file shot save request contains duplicate target storyboards; write refused."
+  "单文件镜头保存请求包含重复的目标分镜，已拒绝写入。": "Single-file shot save request contains duplicate target storyboards; write refused.",
+  "当前打开的项目已切换，本次操作已取消，请在新项目确认后重试。": "The currently open project has switched. This operation was cancelled; please confirm in the new project and try again.",
+  "暗房失败重试确认": "Darkroom Retry Confirmation",
+  "确认重新提交付费生成": "Confirm Paid Generation Retry",
+  "该失败任务归属真实付费平台，重新提交可能再次扣除平台积分，请核对参数后确认。": "This failed task belongs to a real paid platform. Retrying may deduct platform credits again; verify the parameters before confirming.",
+  "预估点数": "Estimated Credits",
+  "确认扣费并重试": "Confirm Charge & Retry",
+  "处敏感信息或内部编号": "sensitive item(s) or internal code(s)",
+  "真实付费平台任务重试可能再次扣除积分，必须先由创作者二次确认后再重新提交。": "Retrying a task on a real paid platform may deduct credits again; explicit creator confirmation is required before resubmitting.",
+  "重试任务参数不合法。": "Invalid task retry parameters.",
+  "[私钥已隐藏]": "[PRIVATE KEY REDACTED]"
 }

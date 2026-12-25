@@ -195,7 +195,8 @@ async function backupCorruptReferencesFile(
 }
 
 export async function readReferencesIndexZeroWrite(projectRoot: string): Promise<ReferencesIndexFile> {
-  const result = await readReferencesIndexReadOnly(projectRoot);
+  const canonicalRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
+  const result = await readReferencesIndexReadOnly(canonicalRoot);
   if (!result.ok && result.corrupt) {
     throw new CorruptReferencesIndexError(referencesIndexPath(projectRoot), "", result.error);
   }
@@ -823,7 +824,8 @@ export async function importReferenceDocuments(
     }
 
     try {
-      const res = await importProjectReference(projectRoot, {
+      const canonicalRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
+      const res = await importProjectReference(canonicalRoot, {
         sources: input.filePaths,
         allowedKinds: ["document"],
         ...(input.title !== undefined ? { title: input.title } : {}),

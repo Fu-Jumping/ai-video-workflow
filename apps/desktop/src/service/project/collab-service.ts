@@ -897,19 +897,20 @@ export async function getCollabStatus(
     return notOpenError();
   }
   const projectRoot = source.snapshot.projectRoot;
+  const canonicalRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
 
   try {
     const [configResult, annotationsResult, batches, unpushed, baselineState, overrides] = await Promise.all([
-      readProjectConfig(projectRoot),
-      listReviewAnnotations(projectRoot, { includeResolved: false }),
-      listExternalReviewBatches(projectRoot).catch(() => []),
-      detectUnpushedChanges(projectRoot, { includeChecks: false }).catch(() => null),
-      probeBaselineState(projectRoot),
-      readShotOverridesForAssemble(projectRoot).catch(() => null),
+      readProjectConfig(canonicalRoot),
+      listReviewAnnotations(canonicalRoot, { includeResolved: false }),
+      listExternalReviewBatches(canonicalRoot).catch(() => []),
+      detectUnpushedChanges(canonicalRoot, { includeChecks: false }).catch(() => null),
+      probeBaselineState(canonicalRoot),
+      readShotOverridesForAssemble(canonicalRoot).catch(() => null),
     ]);
 
     const projectSpec = buildProjectSpecSummary(projectRoot, source.snapshot.projectName, configResult.config);
-    const ideSync = await inspectProjectIdeSyncStatus(projectRoot, projectSpec.primaryIde);
+    const ideSync = await inspectProjectIdeSyncStatus(canonicalRoot, projectSpec.primaryIde);
     const launcher = probeMcpLaunchers(probeOptions);
     const clients = buildClientMcpConfigs(projectRoot, projectSpec.primaryIde, launcher, {
       platform: probeOptions?.platform,
@@ -989,18 +990,21 @@ export async function syncCollabIdes(
 
   try {
     const repoRoot = resolveCollabRepoRootOrThrow();
-    await withProjectWriteLock(projectRoot, async () => {
+    const canonicalRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
+    await withProjectWriteLock(canonicalRoot, async () => {
       const result = await syncProjectIdes({
         repoRoot,
-        projectRoot,
+        projectRoot: canonicalRoot,
         ides: input.ides,
         ...(input.primaryIde !== undefined ? { primaryIde: input.primaryIde } : {}),
       });
       if (result.configUpdated) {
-        await syncBaselineAfterDesktopWrite(projectRoot, ["project.config.yaml"]);
+        await syncBaselineAfterDesktopWrite(canonicalRoot, ["project.config.yaml"]);
       }
     });
-    await session.refreshProject().catch(() => undefined);
+    if (session.dataSource === source) {
+      await session.refreshProject().catch(() => undefined);
+    }
     return getCollabStatus(session, probeOptions);
   } catch (error: unknown) {
     return {
@@ -1346,6 +1350,7 @@ export async function buildStepHandoffPrompt(
   }
 
   const projectRoot = source.snapshot.projectRoot;
+  const canonicalRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
 
   let anchorShot: ShotMaterial | null = null;
   if (input.shotId !== undefined) {
@@ -1391,7 +1396,7 @@ export async function buildStepHandoffPrompt(
         },
       };
     }
-    const safePath = await safeResolveProjectPath(projectRoot, input.relPath);
+    const safePath = await safeResolveProjectPath(canonicalRoot, input.relPath);
     if (!safePath.ok) {
       return {
         ok: false,
@@ -1462,10 +1467,10 @@ export async function buildStepHandoffPrompt(
 
   try {
     const [configResult, annotationsResult, baselineState, overrides] = await Promise.all([
-      readProjectConfig(projectRoot),
-      listReviewAnnotations(projectRoot, { includeResolved: false }),
-      probeBaselineState(projectRoot),
-      readShotOverridesForAssemble(projectRoot).catch(() => null),
+      readProjectConfig(canonicalRoot),
+      listReviewAnnotations(canonicalRoot, { includeResolved: false }),
+      probeBaselineState(canonicalRoot),
+      readShotOverridesForAssemble(canonicalRoot).catch(() => null),
     ]);
 
     const spec = buildProjectSpecSummary(projectRoot, source.snapshot.projectName, configResult.config);

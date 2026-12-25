@@ -9,7 +9,7 @@ import { syncBaselineAfterDesktopWrite } from "../project/external-review-servic
 import { pathExists } from "../project/open-project.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
 import { verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
-import { INTERNAL_CODE_REGEX, LOCAL_PATH_REGEX, SEARCH_KEYWORD_LABEL_REGEX } from "./leak-scan.js";
+import { stripPublishLeaksFromText } from "./leak-scan.js";
 import {
   createDefaultCoverState,
   createEmptyPublishBundle,
@@ -221,12 +221,7 @@ function sliceCodePoints(text: string, maxLen: number): string {
 }
 
 function stripExcerptLeaks(text: string): string {
-  return text
-    .replace(INTERNAL_CODE_REGEX, "")
-    .replace(SEARCH_KEYWORD_LABEL_REGEX, "")
-    .replace(LOCAL_PATH_REGEX, "")
-    .replace(/[ \t]{2,}/gu, " ")
-    .trim();
+  return stripPublishLeaksFromText(text);
 }
 
 function renderTitleBlock(copy: PublishBundle["platforms"][PublishPlatformId]): string[] {
@@ -761,7 +756,7 @@ export async function writePublishWorkspace(projectRoot: string, input: PublishB
     ];
     for (const file of files) {
       await atomicWriteFile(path.join(publishDir, file.name), file.content, {
-        allowedRoot: publishDir,
+        allowedRoot: projectRoot,
       });
     }
     await syncBaselineAfterDesktopWrite(

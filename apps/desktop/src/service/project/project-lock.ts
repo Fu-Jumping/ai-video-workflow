@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { open, readdir, readFile, rename, rm, rmdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -51,7 +52,12 @@ export type AcquireProjectLockResult =
 const processQueues = new Map<string, Promise<unknown>>();
 
 function withProcessQueue<T>(projectRoot: string, task: () => Promise<T>): Promise<T> {
-  const key = path.resolve(projectRoot);
+  let key: string;
+  try {
+    key = realpathSync(projectRoot);
+  } catch {
+    key = path.resolve(projectRoot);
+  }
   const norm = process.platform === "win32" ? key.toLowerCase() : key;
   const prev = processQueues.get(norm) ?? Promise.resolve();
   const next = prev.then(task, task);
@@ -326,7 +332,7 @@ export async function acquireProjectLock(
         };
         try {
           await atomicWriteFile(lockFilePath, `${JSON.stringify(refreshed, null, 2)}\n`, {
-            allowedRoot: avwDir,
+            allowedRoot: projectRoot,
           });
           currentRecord = refreshed;
         } catch {

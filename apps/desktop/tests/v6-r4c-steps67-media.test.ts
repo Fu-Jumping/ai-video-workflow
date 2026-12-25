@@ -433,9 +433,9 @@ describe("F-P1-19 / F-P1-20 / F-P1-21 / F-P2-20：路由、上传、编解码防
     const leaks = scanPublishBundleLeaks(bundle);
     expect(leaks.some((l) => l.platformId === "douyin" && l.token === "shot-007a")).toBe(true);
     expect(leaks.some((l) => l.platformId === "douyin" && l.token === "D:\\fixture\\demo\\a.mp4")).toBe(true);
-    // 快手勾选同抖音后，扫描抖音当前内容而非隐藏旧字段 shot-009
+    // 快手勾选同抖音后，抖音已纳入全平台扫描：不重复产出快手镜像告警，也不扫描快手隐藏旧字段 shot-009
     expect(leaks.some((l) => l.platformId === "kuaishou" && l.token === "shot-009")).toBe(false);
-    expect(leaks.some((l) => l.platformId === "kuaishou" && l.token === "shot-007a")).toBe(true);
+    expect(leaks.some((l) => l.platformId === "kuaishou" && l.token === "shot-007a")).toBe(false);
 
     const cleaned = cleanPublishBundleLeaks(bundle);
     expect(scanPublishBundleLeaks(cleaned)).toHaveLength(0);

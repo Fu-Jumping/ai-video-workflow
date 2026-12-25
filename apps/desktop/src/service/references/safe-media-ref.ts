@@ -3,8 +3,8 @@
 // - 阻断路径穿越、绝对路径、驱动器盘符、控制字符与 Windows 尾部点/空格/ADS 绕过；
 // - 逐段 lstat 禁止符号链接 / Junction + 双重 realpath 项目根遏制 + 常规文件校验；
 // - 强制媒体扩展名白名单 + 文件头魔数签名验真 + 文件体积上限。
-import { lstatSync, openSync, closeSync, readSync, realpathSync } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { lstatSync, openSync, closeSync, readSync, realpathSync, statSync } from "node:fs";
+import { lstat, open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 export const DEFAULT_MAX_SAFE_MEDIA_BYTES = 50 * 1024 * 1024;
@@ -45,8 +45,20 @@ export class SafeMediaRefError extends Error {
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 export const DEVICE_PATH_PREFIX_PATTERN = /^[\\/]{2}[?.][\\/]/u;
+export const MANAGED_CROP_FILENAME_PATTERN = /^[0-9a-f]{64}\.png$/u;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MOV_ATOM_TYPES = new Set(["ftyp", "moov", "mdat", "wide", "free", "skip"]);
+
+/** 仅对系统受管的非破坏局部裁切精确形态 `.cranefilm/cache/crops/<64位小写hex>.png` 放行隐藏首段。 */
+export function isAllowedManagedCropSegments(segments: readonly string[]): boolean {
+  return (
+    segments.length === 4
+    && segments[0] === ".cranefilm"
+    && segments[1] === "cache"
+    && segments[2] === "crops"
+    && MANAGED_CROP_FILENAME_PATTERN.test(segments[3]!)
+  );
+}
 
 /** 校验 Base64 字符串按解码体积（含预估及扣除尾部 `=` 填充）不超过指定字节上限。 */
 export function isBase64WithinMaxBytes(rawBase64: string, maxBytes: number): boolean {
@@ -81,18 +93,9 @@ export async function verifyNoSymlinkInsideRoot(
   }
   const resolvedRoot = path.resolve(projectRoot);
   const resolvedTarget = path.resolve(targetPath);
-  const normRoot = normalizePathCompare(resolvedRoot);
-  const normTarget = normalizePathCompare(resolvedTarget);
-  const relLex = path.relative(normRoot, normTarget);
-  if (relLex === ".." || relLex.startsWith(`..${path.sep}`) || path.isAbsolute(relLex)) {
-    return { ok: false, reason: "escape" };
-  }
-  const rootStat = await lstat(resolvedRoot).catch(() => null);
+  const rootStat = await stat(resolvedRoot).catch(() => null);
   if (!rootStat) {
     return { ok: false, reason: "missing" };
-  }
-  if (rootStat.isSymbolicLink()) {
-    return { ok: false, reason: "symlink" };
   }
   if (!rootStat.isDirectory()) {
     return { ok: false, reason: "type-mismatch" };
@@ -101,15 +104,28 @@ export async function verifyNoSymlinkInsideRoot(
   if (!realRoot) {
     return { ok: false, reason: "missing" };
   }
-  if (relLex === "") {
+
+  const relativeInside = (baseDir: string, candidate: string): string | null => {
+    const rel = path.relative(normalizePathCompare(baseDir), normalizePathCompare(candidate));
+    if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      return null;
+    }
+    return path.relative(baseDir, candidate);
+  };
+
+  const relFromBase = relativeInside(resolvedRoot, resolvedTarget) ?? relativeInside(realRoot, resolvedTarget);
+  if (relFromBase === null) {
+    return { ok: false, reason: "escape" };
+  }
+  if (relFromBase === "") {
     if (expect === "file") {
       return { ok: false, reason: "type-mismatch" };
     }
-    return { ok: true, realRoot, realPath: realRoot, resolvedTarget: resolvedRoot };
+    return { ok: true, realRoot, realPath: realRoot, resolvedTarget: realRoot };
   }
-  const segments = path.relative(resolvedRoot, resolvedTarget).split(path.sep).filter(Boolean);
-  let cursor = resolvedRoot;
-  let deepestExisting = resolvedRoot;
+  const segments = relFromBase.split(path.sep).filter(Boolean);
+  let cursor = realRoot;
+  let deepestExisting = realRoot;
   let targetStat: Awaited<ReturnType<typeof lstat>> | null = null;
   for (let i = 0; i < segments.length; i += 1) {
     cursor = path.join(cursor, segments[i]!);
@@ -143,7 +159,7 @@ export async function verifyNoSymlinkInsideRoot(
     return { ok: false, reason: "escape" };
   }
   if (targetStat === null) {
-    return { ok: true, realRoot, resolvedTarget };
+    return { ok: true, realRoot, resolvedTarget: path.join(realRoot, ...segments) };
   }
   if (expect === "file" && !targetStat.isFile()) {
     return { ok: false, reason: "type-mismatch" };
@@ -235,11 +251,13 @@ export function validateRawRelativeMediaPath(
 
   const relPosix = trimmed.replaceAll("\\", "/");
   const segments = relPosix.split("/");
-  for (const segment of segments) {
+  const allowedManagedCrop = isAllowedManagedCropSegments(segments);
+  for (let i = 0; i < segments.length; i += 1) {
+    const segment = segments[i]!;
     if (segment.length === 0 || segment === "." || segment === "..") {
       throw new SafeMediaRefError("media-ref-path-invalid", `参考媒体路径包含非法相对段：${rawPath}`, 400);
     }
-    if (segment.startsWith(".")) {
+    if (segment.startsWith(".") && !(allowedManagedCrop && i === 0)) {
       throw new SafeMediaRefError(
         "media-ref-hidden-segment",
         `安全拦截：参考媒体路径禁止包含隐藏目录或隐藏文件（${segment}）。`,
@@ -280,17 +298,17 @@ export async function assertSafeProjectMediaReference(
   const { relPath, segments, ext } = validateRawRelativeMediaPath(rawPath, allowedExtensions);
 
   const resolvedRoot = path.resolve(projectRoot);
-  const rootStat = await lstat(resolvedRoot).catch(() => null);
+  const rootStat = await stat(resolvedRoot).catch(() => null);
   if (!rootStat) {
     throw new SafeMediaRefError("media-ref-missing", "项目根目录不存在，无法校验参考媒体。", 400);
   }
-  if (rootStat.isSymbolicLink()) {
-    throw new SafeMediaRefError("media-ref-symlink-blocked", "项目根目录为符号链接，已拒绝读取参考媒体。", 403);
+  if (!rootStat.isDirectory()) {
+    throw new SafeMediaRefError("media-ref-not-file", "项目根目录不是有效文件夹，无法校验参考媒体。", 400);
   }
   const realRoot = await realpath(resolvedRoot);
 
-  // 逐段 lstat 检查：拦截中间目录或目标文件为符号链接 / NTFS Junction
-  let cursor = resolvedRoot;
+  // 逐段 lstat 检查：允许 projectRoot 本身经软链接/目录联结解析，但严格拦截项目内部中间目录或目标文件为符号链接 / NTFS Junction
+  let cursor = realRoot;
   let targetStat: Awaited<ReturnType<typeof lstat>> | null = null;
   for (let i = 0; i < segments.length; i += 1) {
     cursor = path.join(cursor, segments[i]!);
@@ -324,6 +342,22 @@ export async function assertSafeProjectMediaReference(
       "media-ref-escape",
       `安全拦截：参考媒体解析路径越出当前项目根目录：${relPath}`,
       403,
+    );
+  }
+  const realRelSegments = path.relative(realRoot, realTarget).split(path.sep).filter(Boolean);
+  const realAllowedManagedCrop = isAllowedManagedCropSegments(realRelSegments);
+  const blockedRealSegment = realRelSegments.find(
+    (segment, idx) =>
+      segment.length === 0
+      || segment === "."
+      || segment === ".."
+      || (segment.startsWith(".") && !(realAllowedManagedCrop && idx === 0)),
+  );
+  if (blockedRealSegment !== undefined) {
+    throw new SafeMediaRefError(
+      "media-ref-hidden-segment",
+      `安全拦截：参考媒体路径禁止包含隐藏目录或隐藏文件（${blockedRealSegment}）。`,
+      400,
     );
   }
 
@@ -393,12 +427,12 @@ export function assertSafeProjectMediaReferenceSync(
   const resolvedRoot = path.resolve(projectRoot);
   let rootStat;
   try {
-    rootStat = lstatSync(resolvedRoot);
+    rootStat = statSync(resolvedRoot);
   } catch {
     throw new SafeMediaRefError("media-ref-missing", "项目根目录不存在，无法校验参考媒体。", 400);
   }
-  if (rootStat.isSymbolicLink()) {
-    throw new SafeMediaRefError("media-ref-symlink-blocked", "项目根目录为符号链接，已拒绝读取参考媒体。", 403);
+  if (!rootStat.isDirectory()) {
+    throw new SafeMediaRefError("media-ref-not-file", "项目根目录不是有效文件夹，无法校验参考媒体。", 400);
   }
   let realRoot: string;
   try {
@@ -407,7 +441,7 @@ export function assertSafeProjectMediaReferenceSync(
     throw new SafeMediaRefError("media-ref-missing", "项目根目录不存在或无法解析，无法校验参考媒体。", 400);
   }
 
-  let cursor = resolvedRoot;
+  let cursor = realRoot;
   let targetStat: ReturnType<typeof lstatSync> | null = null;
   for (let i = 0; i < segments.length; i += 1) {
     cursor = path.join(cursor, segments[i]!);
@@ -438,6 +472,22 @@ export function assertSafeProjectMediaReferenceSync(
   }
   if (!isStrictlyInsideRoot(realRoot, realTarget)) {
     throw new SafeMediaRefError("media-ref-escape", `安全拦截：参考媒体解析路径越出当前项目根目录：${relPath}`, 403);
+  }
+  const realRelSegments = path.relative(realRoot, realTarget).split(path.sep).filter(Boolean);
+  const realAllowedManagedCrop = isAllowedManagedCropSegments(realRelSegments);
+  const blockedRealSegment = realRelSegments.find(
+    (segment, idx) =>
+      segment.length === 0
+      || segment === "."
+      || segment === ".."
+      || (segment.startsWith(".") && !(realAllowedManagedCrop && idx === 0)),
+  );
+  if (blockedRealSegment !== undefined) {
+    throw new SafeMediaRefError(
+      "media-ref-hidden-segment",
+      `安全拦截：参考媒体路径禁止包含隐藏目录或隐藏文件（${blockedRealSegment}）。`,
+      400,
+    );
   }
   const realExt = path.extname(realTarget).toLowerCase();
   if (!realExt || !allowedExtensions.has(realExt)) {

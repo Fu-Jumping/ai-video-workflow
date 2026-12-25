@@ -331,6 +331,102 @@ describe("V6-R5B UI · F-P2-09 鉴权跳转 #/app-settings 与任务真实可重
     await user.click(detailRequote);
     expect(window.location.hash).toContain("#/images");
   });
+
+  it("U-014：暗房 LibTV 失败任务点重试弹出扣费二次确认框，取消零外呼，确认才带 confirmed:true 提交；mock 保持一键直重", async () => {
+    const user = userEvent.setup();
+    const retryCalls: Array<{ path: string; body: unknown }> = [];
+    const tasks: ServiceTaskView[] = [
+      makeTask({
+        id: "t-libtv-failed",
+        state: "finished",
+        lifecycleState: "failed",
+        failureClass: "remote-failed",
+        targetPlatform: "libtv",
+        generation: {
+          batchId: "batch-libtv",
+          snapshotFingerprint: "c".repeat(64),
+          itemIndex: 0,
+          ordinal: 1,
+          estimatedAmount: 18,
+          concurrencyLimit: 2,
+          item: {
+            objectId: "镜头-003",
+            category: "keyframe",
+            purpose: "关键帧-01",
+            prompt: "雨夜古巷霓虹倒影",
+            count: 1,
+            aspect: "16:9",
+            resolution: "2K",
+            modeType: "image2image",
+            platform: "libtv",
+            model: "lib-image-2.6-s",
+            scenario: "success",
+            references: [{ path: "assets/library/references/ref1.png", version: "1", sha256: "a".repeat(64) }],
+          },
+        },
+      }),
+      makeTask({
+        id: "t-mock-failed",
+        state: "finished",
+        lifecycleState: "failed",
+        failureClass: "remote-failed",
+        targetPlatform: "mock",
+      }),
+    ];
+
+    window.desktop = {
+      apiRequest: vi.fn(async (method: string, reqPath: string, body?: unknown) => {
+        if (reqPath === "/api/generation/picking-queue") return okBody({ items: [] });
+        if (reqPath === "/api/generation/ledger") return okBody(emptyLedger());
+        if (reqPath === "/api/tasks") return okBody({ tasks });
+        if (method === "POST" && reqPath.endsWith("/retry-failed")) {
+          retryCalls.push({ path: reqPath, body });
+          return okBody(makeTask({ id: "t-new-retried", state: "queued", lifecycleState: "queued" }));
+        }
+        return okBody({});
+      }),
+    } as unknown as DesktopBridge;
+
+    render(<GenerationPage />);
+    await user.click(await screen.findByTestId("gen-mode-tasks"));
+
+    // 1. 选中 LibTV 失败任务，点击中区「重试」：不立即发 POST，必须弹出二次确认框并展示平台、模型、参数与预估点数
+    await user.click(screen.getByTestId("gen-task-item-t-libtv-failed"));
+    await user.click(screen.getByTestId("gen-task-retry"));
+    expect(retryCalls).toHaveLength(0);
+    expect(screen.getByTestId("gen-retry-confirm-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("gen-retry-confirm-platform")).toHaveTextContent("LibTV");
+    expect(screen.getByTestId("gen-retry-confirm-model")).toHaveTextContent("lib-image-2.6-s");
+    expect(screen.getByTestId("gen-retry-confirm-params")).toHaveTextContent("image2image · 16:9 · 2K");
+    expect(screen.getByTestId("gen-retry-confirm-credits")).toHaveTextContent("18 点");
+
+    // 2. 点击「取消」：关闭弹窗，仍然 0 次重试接口调用
+    await user.click(screen.getByTestId("gen-retry-confirm-cancel"));
+    expect(screen.queryByTestId("gen-retry-confirm-dialog")).not.toBeInTheDocument();
+    expect(retryCalls).toHaveLength(0);
+
+    // 3. 点击右侧底栏「重试」同样先弹确认框；点击「确认扣费并重试」才带 confirmed:true 提交
+    await user.click(screen.getByTestId("gen-detail-retry"));
+    expect(retryCalls).toHaveLength(0);
+    expect(screen.getByTestId("gen-retry-confirm-dialog")).toBeInTheDocument();
+    await user.click(screen.getByTestId("gen-retry-confirm-submit"));
+    await waitFor(() => expect(retryCalls).toHaveLength(1));
+    expect(retryCalls[0]).toEqual({
+      path: "/api/tasks/t-libtv-failed/retry-failed",
+      body: { confirmed: true, authorizedBy: "暗房失败重试确认" },
+    });
+    await waitFor(() => expect(screen.queryByTestId("gen-retry-confirm-dialog")).not.toBeInTheDocument());
+
+    // 4. 本地模拟 mock 失败任务仍允许免弹窗一键重试
+    await user.click(screen.getByTestId("gen-task-item-t-mock-failed"));
+    await user.click(screen.getByTestId("gen-task-retry"));
+    expect(screen.queryByTestId("gen-retry-confirm-dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(retryCalls).toHaveLength(2));
+    expect(retryCalls[1]).toEqual({
+      path: "/api/tasks/t-mock-failed/retry-failed",
+      body: {},
+    });
+  });
 });
 
 describe("V6-R5B UI · F-P1-54 链式 setTimeout 轻量任务轮询与 useShellStatus 节流合并", () => {

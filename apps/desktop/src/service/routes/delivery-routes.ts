@@ -9,7 +9,7 @@ import { estimateGenerationCredits } from "cranefilm/lib/libtv/model-pricing";
 import { resolveSafeProjectRelativePath } from "cranefilm/lib/media-records";
 import { effectiveRoughCutEnabled, readProjectConfig } from "cranefilm/lib/project-config";
 import type { EdlEntry } from "cranefilm/lib/types";
-import { avwDirPath, resolveAvwSafePath } from "../persist/avw-paths.js";
+import { resolveAvwSafePath } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
 import {
   deleteProjectAudioAssetToTrash,
@@ -746,7 +746,7 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
         const corruptBytes = await readFile(filePath).catch(() => null);
         if (corruptBytes !== null) {
           const backupPath = `${filePath}.corrupt-${Date.now()}.bak`;
-          await atomicWriteFile(backupPath, corruptBytes, { allowedRoot: avwDirPath(projectRoot) });
+          await atomicWriteFile(backupPath, corruptBytes, { allowedRoot: projectRoot });
           corruptWarning = `原剪映清单状态文件已损坏，已备份至 ${path.basename(backupPath)} 并重建。`;
         } else {
           corruptWarning = "原剪映清单状态文件已损坏，已重建。";

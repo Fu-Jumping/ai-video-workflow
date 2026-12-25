@@ -143,7 +143,7 @@ function isRecoverableInterruptedPaidTask(task: TaskView): boolean {
   );
 }
 
-type TaskRetryActionKind = "none" | "retry" | "requote-dreamina";
+type TaskRetryActionKind = "none" | "retry-mock" | "retry-libtv-confirm" | "requote-dreamina";
 
 function classifyTaskRetryAction(task: TaskView): TaskRetryActionKind {
   if (task.state !== "finished" || task.lifecycleState !== "failed") return "none";
@@ -157,11 +157,30 @@ function classifyTaskRetryAction(task: TaskView): TaskRetryActionKind {
       return "none";
     }
   }
-  const platform = (task.targetPlatform ?? task.generation?.item?.platform ?? "").trim().toLowerCase();
+  const platform = (
+    task.platformReceipt?.platform
+    ?? task.targetPlatform
+    ?? task.generation?.item?.platform
+    ?? ""
+  ).trim().toLowerCase();
   if (platform === "dreamina") {
     return "requote-dreamina";
   }
-  return "retry";
+  if (platform === "libtv" || (platform.length > 0 && platform !== "mock")) {
+    return "retry-libtv-confirm";
+  }
+  return "retry-mock";
+}
+
+function formatRetryTaskParamsSummary(task: TaskView): string {
+  const item = task.generation?.item;
+  if (!item) return "默认";
+  const parts: string[] = [];
+  if (item.modeType) parts.push(item.modeType);
+  if (item.aspect) parts.push(item.aspect);
+  if (item.resolution) parts.push(item.resolution);
+  if (item.duration) parts.push(item.duration);
+  return parts.length > 0 ? parts.join(" · ") : "默认";
 }
 
 const SETTING_TASK_CATEGORIES = new Set(["character", "scene", "prop", "style", "setting"]);
@@ -457,6 +476,7 @@ export function GenerationPage() {
   const [ingestNote, setIngestNote] = useState("");
   const [ingestSkipDuplicates, setIngestSkipDuplicates] = useState(false);
   const [ingestError, setIngestError] = useState<string | null>(null);
+  const [pendingRetryTask, setPendingRetryTask] = useState<TaskView | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const compareVideoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
@@ -468,6 +488,8 @@ export function GenerationPage() {
   ingestOpenRef.current = ingestOpen;
   const lightboxOpenRef = useRef(lightboxOpen);
   lightboxOpenRef.current = lightboxOpen;
+  const pendingRetryTaskRef = useRef<TaskView | null>(pendingRetryTask);
+  pendingRetryTaskRef.current = pendingRetryTask;
   const loadSeqRef = useRef(0);
   const actionBusyRef = useRef(false);
   const silentRefreshInFlightRef = useRef<Promise<void> | null>(null);
@@ -503,6 +525,7 @@ export function GenerationPage() {
     setCollapsedPickGroups(new Set());
     setLightboxOpen(false);
     setIngestOpen(false);
+    setPendingRetryTask(null);
     setIngestFilesList([]);
     setIngestDirPath("");
     setIngestCategory("auto");
@@ -815,6 +838,7 @@ export function GenerationPage() {
       if (
         ingestOpenRef.current ||
         lightboxOpenRef.current ||
+        pendingRetryTaskRef.current !== null ||
         actionBusyRef.current ||
         hasOpenModalDialog() ||
         isFocusInEditableControl()
@@ -1380,8 +1404,23 @@ export function GenerationPage() {
     handleVideoSeek(baseTime + deltaFrames * frameSec);
   };
 
+  useEffect(() => {
+    setPendingRetryTask((prev) => {
+      if (prev === null) return null;
+      const latest = tasks.find((t) => t.id === prev.id);
+      if (!latest || classifyTaskRetryAction(latest) !== "retry-libtv-confirm") {
+        return null;
+      }
+      return latest;
+    });
+  }, [tasks]);
+
   // Task Recovery & Continuations actions
-  const handleTaskAction = async (taskId: string, kind: "redownload" | "recheck" | "retry" | "cancel") => {
+  const handleTaskAction = async (
+    taskId: string,
+    kind: "redownload" | "recheck" | "retry" | "cancel",
+    retryOptions?: { confirmed?: boolean; authorizedBy?: string },
+  ) => {
     if (isReadOnly || actionBusyRef.current) return;
     const startedRoot = rootRef.current;
     actionBusyRef.current = true;
@@ -1398,7 +1437,7 @@ export function GenerationPage() {
         if (!mountedRef.current || rootRef.current !== startedRoot) return;
         setBannerNotice("已重查远端状态");
       } else if (kind === "retry") {
-        await referencesClient.retryFailedTask(taskId);
+        await referencesClient.retryFailedTask(taskId, retryOptions);
         if (!mountedRef.current || rootRef.current !== startedRoot) return;
         setBannerNotice("已重新排队");
       } else {
@@ -1417,6 +1456,31 @@ export function GenerationPage() {
         actionBusyRef.current = false;
         setActionBusy(false);
       }
+    }
+  };
+
+  const handleRetryTaskClick = (task: TaskView) => {
+    if (isReadOnly || actionBusyRef.current) return;
+    const actionKind = classifyTaskRetryAction(task);
+    if (actionKind === "retry-libtv-confirm") {
+      setPendingRetryTask(task);
+      return;
+    }
+    if (actionKind === "retry-mock") {
+      void handleTaskAction(task.id, "retry");
+    }
+  };
+
+  const handleConfirmPaidRetry = async () => {
+    const target = pendingRetryTaskRef.current;
+    if (target === null || isReadOnly || actionBusyRef.current) return;
+    const startedRoot = rootRef.current;
+    await handleTaskAction(target.id, "retry", {
+      confirmed: true,
+      authorizedBy: "暗房失败重试确认",
+    });
+    if (mountedRef.current && rootRef.current === startedRoot) {
+      setPendingRetryTask(null);
     }
   };
 
@@ -2561,13 +2625,14 @@ export function GenerationPage() {
                       </button>
                     )}
 
-                    {classifyTaskRetryAction(selectedTask) === "retry" && (
+                    {(classifyTaskRetryAction(selectedTask) === "retry-mock"
+                      || classifyTaskRetryAction(selectedTask) === "retry-libtv-confirm") && (
                       <button
                         type="button"
                         className="btn btn-warn btn-sm"
                         data-testid="gen-task-retry"
                         disabled={isReadOnly || actionBusy}
-                        onClick={() => void handleTaskAction(selectedTask.id, "retry")}
+                        onClick={() => handleRetryTaskClick(selectedTask)}
                       >
                         <RotateCcw size={13} />
                         重试
@@ -2989,13 +3054,16 @@ export function GenerationPage() {
                         <span>{resolveTaskOriginStep(selectedTask).label}</span>
                       </button>
                     ) : null}
-                    {leftMode === "tasks" && selectedTask && classifyTaskRetryAction(selectedTask) === "retry" && (
+                    {leftMode === "tasks"
+                      && selectedTask
+                      && (classifyTaskRetryAction(selectedTask) === "retry-mock"
+                        || classifyTaskRetryAction(selectedTask) === "retry-libtv-confirm") && (
                       <button
                         type="button"
                         className="btn btn-soft"
                         data-testid="gen-detail-retry"
                         disabled={isReadOnly || actionBusy}
-                        onClick={() => void handleTaskAction(selectedTask.id, "retry")}
+                        onClick={() => handleRetryTaskClick(selectedTask)}
                       >
                         <RotateCcw size={14} />
                         <span>重试</span>
@@ -3415,6 +3483,95 @@ export function GenerationPage() {
                 onClick={() => void handleSubmitIngest()}
               >
                 {actionBusy ? "导入中…" : "导入"}
+              </button>
+            </div>
+          </div>
+        </FocusTrapDialog>
+      )}
+
+      {/* 真实付费平台（LibTV）失败任务二次确认弹窗 */}
+      {pendingRetryTask !== null && (
+        <FocusTrapDialog
+          label="确认重新提交付费生成"
+          className="wb-modal-backdrop"
+          onClose={() => {
+            if (!actionBusy) setPendingRetryTask(null);
+          }}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !actionBusy) setPendingRetryTask(null);
+          }}
+        >
+          <div className="wb-dialog darkroom-ingest-modal" data-testid="gen-retry-confirm-dialog">
+            <div className="wb-dialog-head">
+              <strong className="wb-dialog-title">确认重新提交付费生成</strong>
+              <button
+                type="button"
+                className="btn btn-icon-sm"
+                aria-label="关闭"
+                title="关闭"
+                disabled={actionBusy}
+                onClick={() => setPendingRetryTask(null)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="wb-dialog-body space-y-3">
+              <div className="flex items-start gap-2 rounded border border-[var(--wb-warn)]/45 bg-[var(--diff-warn-bg)] px-3 py-2 text-xs text-[var(--wb-ink-1)]">
+                <AlertTriangle size={14} className="shrink-0 mt-0.5 text-[var(--wb-warn)]" />
+                <span>
+                  该失败任务归属真实付费平台，重新提交可能再次扣除平台积分，请核对参数后确认。
+                </span>
+              </div>
+
+              <div className="insp-kv">
+                <span className="insp-k">平台</span>
+                <span className="insp-v" data-testid="gen-retry-confirm-platform">
+                  {resolveTaskPlatformLabel(pendingRetryTask)}
+                </span>
+                <span className="insp-k">对象</span>
+                <span className="insp-v">
+                  {pendingRetryTask.generation?.item
+                    ? `${generationCategoryLabel(pendingRetryTask.generation.item.category)} · ${batchItemObjectLabel(pendingRetryTask.generation.item, objectLabelLookup)}`
+                    : pendingRetryTask.id}
+                </span>
+                <span className="insp-k">模型</span>
+                <span className="insp-v" data-testid="gen-retry-confirm-model">
+                  {pendingRetryTask.generation?.item.model ?? "默认"}
+                </span>
+                <span className="insp-k">参数</span>
+                <span className="insp-v" data-testid="gen-retry-confirm-params">
+                  {formatRetryTaskParamsSummary(pendingRetryTask)}
+                </span>
+                <span className="insp-k">参考</span>
+                <span className="insp-v">
+                  {`${pendingRetryTask.generation?.item.references.length ?? 0} 张`}
+                </span>
+                <span className="insp-k">预估点数</span>
+                <span className="insp-v" data-testid="gen-retry-confirm-credits">
+                  {`${pendingRetryTask.generation?.estimatedAmount ?? 0} 点（按表估算，实际以平台扣费为准）`}
+                </span>
+              </div>
+            </div>
+
+            <div className="wb-dialog-foot">
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="gen-retry-confirm-cancel"
+                disabled={actionBusy}
+                onClick={() => setPendingRetryTask(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-warn btn-sm"
+                data-testid="gen-retry-confirm-submit"
+                disabled={isReadOnly || actionBusy}
+                onClick={() => void handleConfirmPaidRetry()}
+              >
+                {actionBusy ? "提交中…" : "确认扣费并重试"}
               </button>
             </div>
           </div>

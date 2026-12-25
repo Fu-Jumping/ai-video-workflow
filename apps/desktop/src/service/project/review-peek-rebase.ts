@@ -41,6 +41,7 @@ import {
 } from "./diff-engine.js";
 import { readProjectDocuments } from "./project-documents.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
+import type { CliProjectDataSource } from "./cli-data-source.js";
 import type { ProjectSnapshot, ShotMaterial } from "./read-model.js";
 import type { ProjectSession } from "./session.js";
 
@@ -1037,14 +1038,16 @@ export async function peekReviewTarget(
     path?: string;
     view?: ReviewPeekViewMode;
     batchRelPaths?: readonly string[];
+    source?: CliProjectDataSource;
   },
 ): Promise<ReviewResult<ReviewPeekResult>> {
-  const source = session.dataSource;
+  const source = query.source ?? session.dataSource;
   if (source === null) {
     return { ok: false, error: { code: "project-not-open", message: "请先打开项目再查看原内容速览。" } };
   }
   const snapshot = source.snapshot;
   const projectRoot = snapshot.projectRoot;
+  const canonicalRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
 
   if (query.view === "baseline") {
     const explicitPath = query.path?.trim();
@@ -1069,7 +1072,7 @@ export async function peekReviewTarget(
     const snapshots: Array<{ relPath: string; text: string }> = [];
 
     for (const rel of candidates.relPaths) {
-      const snapText = await readBaselineSnapshotText(projectRoot, rel);
+      const snapText = await readBaselineSnapshotText(canonicalRoot, rel);
       if (snapText !== null) {
         snapshots.push({ relPath: rel, text: snapText });
       }
@@ -1077,7 +1080,7 @@ export async function peekReviewTarget(
 
     if (snapshots.length === 0) {
       let missingSummary = "本文件为本次新建，改前无原稿。";
-      const baselineStatus = await readReviewBaselineStatus(projectRoot).catch(() => ({
+      const baselineStatus = await readReviewBaselineStatus(canonicalRoot).catch(() => ({
         baselineStatus: "missing" as const,
       }));
       if (baselineStatus.baselineStatus === "missing") {

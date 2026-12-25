@@ -817,8 +817,9 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     }
     try {
       const result = await withProjectWriteLock(root, async () => {
+        const canonicalRoot = await realpath(root).catch(() => path.resolve(root));
         const updated = await setLibtvTargetOverride(
-          root,
+          canonicalRoot,
           parsed.data.targetId,
           parsed.data.model === null
             ? null

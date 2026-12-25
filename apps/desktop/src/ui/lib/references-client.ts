@@ -281,8 +281,14 @@ export const referencesClient = {
     return callApi("POST", `/api/tasks/${encodeURIComponent(taskId)}/recheck-remote`, {});
   },
 
-  retryFailedTask(taskId: string): Promise<TaskView> {
-    return callApi("POST", `/api/tasks/${encodeURIComponent(taskId)}/retry-failed`, {});
+  retryFailedTask(
+    taskId: string,
+    options?: { confirmed?: boolean; authorizedBy?: string },
+  ): Promise<TaskView> {
+    const body: Record<string, unknown> = {};
+    if (options?.confirmed === true) body.confirmed = true;
+    if (options?.authorizedBy) body.authorizedBy = options.authorizedBy;
+    return callApi("POST", `/api/tasks/${encodeURIComponent(taskId)}/retry-failed`, body);
   },
 
   getSettings(): Promise<AppSettingsView> {

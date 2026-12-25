@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { extractEntityRefs } from "cranefilm/lib/reference-assets";
@@ -54,6 +55,7 @@ import {
 import { readProjectConfig } from "cranefilm/lib/project-config";
 
 import { withProjectWriteLock } from "./project-write-lock.js";
+import type { CliProjectDataSource } from "./cli-data-source.js";
 import type { ProjectSnapshot } from "./read-model.js";
 import type { StructuredToolResult } from "./read-types.js";
 import {
@@ -149,6 +151,7 @@ export function externalReviewErrorHttpStatus(code: string): number {
     case "review-partial-not-capable":
     case "review-auto-summary-assemble-failed":
     case "content-summary-manual-drift":
+    case "project-switched":
       return 409;
     default:
       return 200;
@@ -254,8 +257,20 @@ const unpushedInFlight = new Map<string, Promise<ExternalReviewBatch | null>>();
 const cacheGenerationByRoot = new Map<string, number>();
 let globalCacheGeneration = 0;
 
+function canonicalizeProjectRootSync(projectRoot: string): string {
+  try {
+    return realpathSync(projectRoot);
+  } catch {
+    return path.resolve(projectRoot);
+  }
+}
+
+async function canonicalizeProjectRoot(projectRoot: string): Promise<string> {
+  return realpath(projectRoot).catch(() => path.resolve(projectRoot));
+}
+
 function normalizeCacheRoot(projectRoot: string): string {
-  const resolved = path.resolve(projectRoot);
+  const resolved = canonicalizeProjectRootSync(projectRoot);
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
@@ -296,7 +311,7 @@ export async function syncBaselineAfterDesktopWrite(
   projectRoot: string,
   relPaths: readonly string[],
 ): Promise<void> {
-  const resolvedRoot = path.resolve(projectRoot);
+  const resolvedRoot = await canonicalizeProjectRoot(projectRoot);
   try {
     const manifestAbs = path.join(resolvedRoot, ".cranefilm", "review-baseline", "manifest.json");
     if (!existsSync(manifestAbs)) {
@@ -382,7 +397,8 @@ async function detectUnpushedCached(
   projectRoot: string,
   options: { includeChecks: boolean },
 ): Promise<ExternalReviewBatch | null> {
-  const rootKey = normalizeCacheRoot(projectRoot);
+  const canonicalRoot = await canonicalizeProjectRoot(projectRoot);
+  const rootKey = normalizeCacheRoot(canonicalRoot);
   const flightKey = `${rootKey}::${options.includeChecks ? "full" : "light"}`;
 
   if (!options.includeChecks) {
@@ -407,7 +423,7 @@ async function detectUnpushedCached(
   ) => ReturnType<typeof detectUnpushedChanges>;
 
   const startGeneration = currentCacheGeneration(rootKey);
-  const promise = typedDetect(projectRoot, { includeChecks: options.includeChecks })
+  const promise = typedDetect(canonicalRoot, { includeChecks: options.includeChecks })
     .then((result) => {
       if (currentCacheGeneration(rootKey) === startGeneration) {
         unpushedLightCache.set(rootKey, {
@@ -431,6 +447,7 @@ export async function listExternalReviewQueue(
   projectRoot: string,
   options: { includeChecks?: boolean; resolvedLimit?: number; resolvedOffset?: number } = {},
 ): Promise<ExternalReviewQueueView> {
+  const canonicalRoot = await canonicalizeProjectRoot(projectRoot);
   const includeChecks = options.includeChecks !== false;
   const resolvedLimit =
     options.resolvedLimit !== undefined && Number.isFinite(options.resolvedLimit)
@@ -442,10 +459,10 @@ export async function listExternalReviewQueue(
       : 0;
 
   const [batches, unpushed, archivedCount, baselineInfo] = await Promise.all([
-    listExternalReviewBatches(projectRoot),
-    detectUnpushedCached(projectRoot, { includeChecks }),
-    countArchivedReviewBatches(projectRoot),
-    readReviewBaselineStatus(projectRoot),
+    listExternalReviewBatches(canonicalRoot),
+    detectUnpushedCached(canonicalRoot, { includeChecks }),
+    countArchivedReviewBatches(canonicalRoot),
+    readReviewBaselineStatus(canonicalRoot),
   ]);
 
   let annotationsById: Map<string, ReviewAnnotationRecord> | null = null;
@@ -453,7 +470,7 @@ export async function listExternalReviewQueue(
     (batch) => Array.isArray(batch.resolvedAnnotationIds) && batch.resolvedAnnotationIds.length > 0,
   );
   if (hasAnyResolvedAnnotations) {
-    const annRead = await readReviewAnnotations(projectRoot).catch(() => null);
+    const annRead = await readReviewAnnotations(canonicalRoot).catch(() => null);
     if (annRead?.ok) {
       annotationsById = new Map(annRead.data.annotations.map((rec) => [rec.id, rec]));
     }
@@ -485,7 +502,7 @@ export async function listExternalReviewQueue(
           return file;
         }
         try {
-          const cap = await assessExternalReviewFilePartialCapability(projectRoot, file);
+          const cap = await assessExternalReviewFilePartialCapability(canonicalRoot, file);
           return {
             ...file,
             partialCapable: cap.partialCapable,
@@ -540,16 +557,17 @@ export async function keepExternalReviewItems(
   projectRoot: string,
   input: { batchId: string; relPaths: string[] },
 ): Promise<ExternalReviewActionResult<AcceptReviewFilesResult>> {
-  return withProjectWriteLock(projectRoot, async () => {
+  const canonicalRoot = await canonicalizeProjectRoot(projectRoot);
+  return withProjectWriteLock(canonicalRoot, async () => {
     for (const relPath of input.relPaths) {
-      const checked = await safeResolveProjectPath(projectRoot, relPath);
+      const checked = await safeResolveProjectPath(canonicalRoot, relPath);
       if (!checked.ok) {
         return { ok: false, error: { code: "path-refused", message: checked.reason } };
       }
     }
     try {
-      const data = await acceptReviewFiles(projectRoot, input);
-      invalidateExternalReviewCache(projectRoot);
+      const data = await acceptReviewFiles(canonicalRoot, input);
+      invalidateExternalReviewCache(canonicalRoot);
       return { ok: true, data };
     } catch (error: unknown) {
       if (isReviewQueueError(error)) {
@@ -572,12 +590,13 @@ export async function keepExternalReviewItems(
 export async function revertExternalReviewItems(
   session: ProjectSession,
   input: { batchId: string; relPaths: string[] },
+  options?: { source?: CliProjectDataSource },
 ): Promise<ExternalReviewActionResult<RevertReviewFilesResult>> {
-  const source = session.dataSource;
+  const source = options?.source ?? session.dataSource;
   if (source === null) {
     return notOpenError();
   }
-  const projectRoot = source.snapshot.projectRoot;
+  const projectRoot = await canonicalizeProjectRoot(source.snapshot.projectRoot);
   const outcome = await withProjectWriteLock(projectRoot, async (): Promise<ExternalReviewActionResult<RevertReviewFilesResult>> => {
     for (const relPath of input.relPaths) {
       const checked = await safeResolveProjectPath(projectRoot, relPath);
@@ -606,7 +625,7 @@ export async function revertExternalReviewItems(
     }
   });
 
-  if (outcome.ok) {
+  if (outcome.ok && session.dataSource === source) {
     await session.refreshProject().catch(() => undefined);
   }
   return outcome;
@@ -615,12 +634,13 @@ export async function revertExternalReviewItems(
 export async function applyPartialExternalReview(
   session: ProjectSession,
   input: ApplyPartialReviewFileInput,
+  options?: { source?: CliProjectDataSource },
 ): Promise<ExternalReviewActionResult<ApplyPartialReviewFileResult>> {
-  const source = session.dataSource;
+  const source = options?.source ?? session.dataSource;
   if (source === null) {
     return notOpenError();
   }
-  const projectRoot = source.snapshot.projectRoot;
+  const projectRoot = await canonicalizeProjectRoot(source.snapshot.projectRoot);
   const outcome = await withProjectWriteLock(
     projectRoot,
     async (): Promise<ExternalReviewActionResult<ApplyPartialReviewFileResult>> => {
@@ -650,7 +670,7 @@ export async function applyPartialExternalReview(
     },
   );
 
-  if (outcome.ok) {
+  if (outcome.ok && session.dataSource === source) {
     await session.refreshProject().catch(() => undefined);
   }
   return outcome;
@@ -659,12 +679,13 @@ export async function applyPartialExternalReview(
 export async function dismissExternalReviewItems(
   session: ProjectSession,
   input: { batchId: string; relPaths?: string[]; reason?: string },
+  options?: { source?: CliProjectDataSource },
 ): Promise<ExternalReviewActionResult<DismissReviewFilesResult>> {
-  const source = session.dataSource;
+  const source = options?.source ?? session.dataSource;
   if (source === null) {
     return notOpenError();
   }
-  const projectRoot = source.snapshot.projectRoot;
+  const projectRoot = await canonicalizeProjectRoot(source.snapshot.projectRoot);
   const outcome = await withProjectWriteLock(
     projectRoot,
     async (): Promise<ExternalReviewActionResult<DismissReviewFilesResult>> => {
@@ -702,7 +723,7 @@ export async function dismissExternalReviewItems(
     },
   );
 
-  if (outcome.ok) {
+  if (outcome.ok && session.dataSource === source) {
     await session.refreshProject().catch(() => undefined);
   }
   return outcome;
@@ -711,12 +732,13 @@ export async function dismissExternalReviewItems(
 export async function realignAutoSummaryExternalReview(
   session: ProjectSession,
   input: RealignAutoSummaryReviewFilesInput,
+  options?: { source?: CliProjectDataSource },
 ): Promise<ExternalReviewActionResult<RealignAutoSummaryReviewFilesResult>> {
-  const source = session.dataSource;
+  const source = options?.source ?? session.dataSource;
   if (source === null) {
     return notOpenError();
   }
-  const projectRoot = source.snapshot.projectRoot;
+  const projectRoot = await canonicalizeProjectRoot(source.snapshot.projectRoot);
   const outcome = await withProjectWriteLock(
     projectRoot,
     async (): Promise<ExternalReviewActionResult<RealignAutoSummaryReviewFilesResult>> => {
@@ -753,7 +775,7 @@ export async function realignAutoSummaryExternalReview(
     },
   );
 
-  if (outcome.ok) {
+  if (outcome.ok && session.dataSource === source) {
     await session.refreshProject().catch(() => undefined);
   }
   return outcome;
@@ -761,12 +783,13 @@ export async function realignAutoSummaryExternalReview(
 
 export async function initExternalReviewBaseline(
   session: ProjectSession,
+  options?: { source?: CliProjectDataSource },
 ): Promise<ExternalReviewActionResult<InitExternalReviewBaselineReceipt>> {
-  const source = session.dataSource;
+  const source = options?.source ?? session.dataSource;
   if (source === null) {
     return notOpenError();
   }
-  const projectRoot = source.snapshot.projectRoot;
+  const projectRoot = await canonicalizeProjectRoot(source.snapshot.projectRoot);
   const outcome = await withProjectWriteLock(
     projectRoot,
     async (): Promise<ExternalReviewActionResult<InitExternalReviewBaselineReceipt>> => {
@@ -801,7 +824,7 @@ export async function initExternalReviewBaseline(
     },
   );
 
-  if (outcome.ok && outcome.data.initialized) {
+  if (outcome.ok && outcome.data.initialized && session.dataSource === source) {
     await session.refreshProject().catch(() => undefined);
   }
   return outcome;
@@ -810,12 +833,13 @@ export async function initExternalReviewBaseline(
 export async function archiveExternalReviewBatches(
   session: ProjectSession,
   input: ArchiveResolvedReviewBatchesOptions = {},
+  options?: { source?: CliProjectDataSource },
 ): Promise<ExternalReviewActionResult<ArchiveResolvedReviewBatchesResult>> {
-  const source = session.dataSource;
+  const source = options?.source ?? session.dataSource;
   if (source === null) {
     return notOpenError();
   }
-  const projectRoot = source.snapshot.projectRoot;
+  const projectRoot = await canonicalizeProjectRoot(source.snapshot.projectRoot);
   return withProjectWriteLock(
     projectRoot,
     async (): Promise<ExternalReviewActionResult<ArchiveResolvedReviewBatchesResult>> => {
@@ -854,7 +878,8 @@ export async function listRevisionAnnotations(
   projectRoot: string,
   options: { includeResolved?: boolean } = {},
 ): Promise<StructuredToolResult<RevisionAnnotationsListView>> {
-  const listed = await listReviewAnnotations(projectRoot, {
+  const canonicalRoot = await canonicalizeProjectRoot(projectRoot);
+  const listed = await listReviewAnnotations(canonicalRoot, {
     includeResolved: options.includeResolved === true,
   });
   if (!listed.ok) {
@@ -866,7 +891,7 @@ export async function listRevisionAnnotations(
       },
     };
   }
-  const ide = await resolveProjectIde(projectRoot);
+  const ide = await resolveProjectIde(canonicalRoot);
   return {
     ok: true,
     data: {
@@ -889,15 +914,16 @@ export async function setRevisionAnnotationStatus(
   projectRoot: string,
   input: SetRevisionAnnotationStatusInput,
 ): Promise<StructuredToolResult<SetRevisionAnnotationStatusReceipt>> {
-  return withProjectWriteLock(projectRoot, async () => {
+  const canonicalRoot = await canonicalizeProjectRoot(projectRoot);
+  return withProjectWriteLock(canonicalRoot, async () => {
     try {
-      const updated = await updateReviewAnnotationStatus(projectRoot, {
+      const updated = await updateReviewAnnotationStatus(canonicalRoot, {
         annotationId: input.annotationId,
         status: input.status,
         resolvedBy: "manual",
         ...(input.note !== undefined ? { resolutionNote: input.note } : {}),
       });
-      const ide = await resolveProjectIde(projectRoot);
+      const ide = await resolveProjectIde(canonicalRoot);
       return {
         ok: true,
         data: {
@@ -935,18 +961,19 @@ export async function writeRevisionAnnotation(
   projectRoot: string,
   input: RevisionAnnotationInput,
 ): Promise<StructuredToolResult<RevisionAnnotationReceipt>> {
-  const targetSafe = await safeResolveProjectPath(projectRoot, input.relPath);
+  const canonicalRoot = await canonicalizeProjectRoot(projectRoot);
+  const targetSafe = await safeResolveProjectPath(canonicalRoot, input.relPath);
   if (!targetSafe.ok) {
     return { ok: false, error: { code: "path-refused", message: targetSafe.reason } };
   }
-  const annotationSafe = await safeResolveProjectPath(projectRoot, REVISION_ANNOTATION_REL_PATH);
+  const annotationSafe = await safeResolveProjectPath(canonicalRoot, REVISION_ANNOTATION_REL_PATH);
   if (!annotationSafe.ok) {
     return { ok: false, error: { code: "path-refused", message: annotationSafe.reason } };
   }
 
-  return withProjectWriteLock(projectRoot, async () => {
+  return withProjectWriteLock(canonicalRoot, async () => {
     try {
-      const created = await createReviewAnnotation(projectRoot, {
+      const created = await createReviewAnnotation(canonicalRoot, {
         ...(input.batchId !== undefined ? { batchId: input.batchId } : {}),
         ...(input.batchTitle !== undefined ? { batchTitle: input.batchTitle } : {}),
         relPath: targetSafe.relPosixPath,
@@ -1080,8 +1107,9 @@ function collectBatchTouchedHints(
   targetKey?: string,
   view: ReviewPeekViewMode = "disk",
   explicitRelPath?: string,
+  lockedSource?: CliProjectDataSource,
 ): string[] {
-  const snapshot = session.dataSource?.snapshot;
+  const snapshot = (lockedSource ?? session.dataSource)?.snapshot;
   const rawHints = new Set<string>();
   const normalizedExplicit = explicitRelPath ? normalizeCompareRelPath(explicitRelPath) : null;
   let targetFiles: ExternalReviewFileEntry[];
@@ -1170,10 +1198,12 @@ export async function resolveExternalBatchFilePathsForPeek(
   session: ProjectSession,
   batchId: string,
   targetKey?: string,
+  options?: { source?: CliProjectDataSource },
 ): Promise<string[]> {
-  const snapshot = session.dataSource?.snapshot;
-  const projectRoot = snapshot?.projectRoot;
-  if (!projectRoot) return [];
+  const snapshot = (options?.source ?? session.dataSource)?.snapshot;
+  const rawProjectRoot = snapshot?.projectRoot;
+  if (!rawProjectRoot) return [];
+  const projectRoot = await canonicalizeProjectRoot(rawProjectRoot);
 
   let batch: ExternalReviewBatch | null = null;
   if (batchId === UNPUSHED_BATCH_ID) {
@@ -1196,12 +1226,14 @@ export async function applyExternalBatchPeekHighlights(
   session: ProjectSession,
   batchId: string,
   basePeek: ReviewPeekResult,
-  options: { view?: ReviewPeekViewMode; relPath?: string } = {},
+  options: { view?: ReviewPeekViewMode; relPath?: string; source?: CliProjectDataSource } = {},
 ): Promise<ReviewPeekResult> {
-  const snapshot = session.dataSource?.snapshot;
-  const projectRoot = snapshot?.projectRoot;
+  const lockedSource = options.source ?? session.dataSource ?? undefined;
+  const snapshot = lockedSource?.snapshot;
+  const rawProjectRoot = snapshot?.projectRoot;
   const view: ReviewPeekViewMode = options.view ?? basePeek.view ?? "disk";
-  if (!projectRoot) return { ...basePeek, view };
+  if (!rawProjectRoot) return { ...basePeek, view };
+  const projectRoot = await canonicalizeProjectRoot(rawProjectRoot);
 
   let batch: ExternalReviewBatch | null = null;
   if (batchId === UNPUSHED_BATCH_ID) {
@@ -1212,7 +1244,7 @@ export async function applyExternalBatchPeekHighlights(
   }
   if (!batch) return { ...basePeek, view };
 
-  const hints = collectBatchTouchedHints(batch, session, basePeek.targetKey, view, options.relPath);
+  const hints = collectBatchTouchedHints(batch, session, basePeek.targetKey, view, options.relPath, lockedSource);
   const touchedFileKeys = new Set<string>();
   const matchingBatchFiles: ExternalReviewFileEntry[] = [];
   for (const file of batch.files) {

@@ -5,7 +5,7 @@
 // - 影响面重算 = 用 CLI buildShotGraph 的镜头图把每条问题落到镜头（analyzeImpact 的关键词式入口
 //   面向「按词查影响」交互，不适配体检「逐条问题定影响面」的形状，故按同一数据源自算映射，见阶段报告）。
 // 阶段推进经 onStageUpdate 回调落盘（一行一事）；取消在阶段边界生效（verify 单次调用不可抢占）。
-import { access } from "node:fs/promises";
+import { access, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { resolveContentMode, shotIdFromDirectory } from "cranefilm/lib/content-tree";
@@ -202,8 +202,9 @@ export async function runHealthCheck(ctx: HealthCheckRunContext): Promise<TaskRe
       onStageUpdate,
       signal,
     );
+    const canonicalRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
     const verification = await verifyProject({
-      projectRoot,
+      projectRoot: canonicalRoot,
       ide: config.ide,
       pack: config.pack ?? DEFAULT_PACK,
       strict: false,

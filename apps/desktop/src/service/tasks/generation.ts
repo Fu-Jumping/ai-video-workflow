@@ -675,7 +675,8 @@ async function saveAndArchiveArtifacts(input: {
 
   const now = new Date().toISOString();
   await withProjectWriteLock(projectRoot, async () => {
-    const existing: MediaRecord | undefined = await readMediaRecord(projectRoot, identity);
+    const canonicalRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
+    const existing: MediaRecord | undefined = await readMediaRecord(canonicalRoot, identity);
     const effectiveIdentity: MediaIdentity =
       identity.mediaDir !== undefined
         ? identity
@@ -705,7 +706,7 @@ async function saveAndArchiveArtifacts(input: {
         sha256: item.sha256,
       });
     }
-    await writeMediaRecord(projectRoot, {
+    await writeMediaRecord(canonicalRoot, {
       identity: effectiveIdentity,
       displayName: existing?.displayName ?? `${request.objectId}·${request.purpose}`,
       source: existing?.source ?? "generated",
@@ -917,7 +918,9 @@ export async function runGeneration(ctx: GenerationRunContext): Promise<TaskResu
     }
     const batch = isFreeform
       ? undefined
-      : previousBatch ?? await reserveMediaBatch(projectRoot, {
+      : previousBatch ?? await reserveMediaBatch(
+          await realpath(projectRoot).catch(() => path.resolve(projectRoot)),
+          {
           identity,
           mode: "generate",
           prompt: request.prompt,
@@ -1158,7 +1161,9 @@ export async function redownloadGenerationArtifact(ctx: {
 
     const batch = isFreeform
       ? undefined
-      : reusedBatch ?? await reserveMediaBatch(projectRoot, {
+      : reusedBatch ?? await reserveMediaBatch(
+          await realpath(projectRoot).catch(() => path.resolve(projectRoot)),
+          {
           identity,
           mode: "generate",
           prompt: request.prompt,
@@ -1210,7 +1215,8 @@ export async function inspectArchivedGeneration(
   receipt: GenerationCheckpoint["receipt"],
 ): Promise<GenerationSummary | undefined> {
   const identity = await resolveMediaIdentity(projectRoot, request);
-  const record = await readMediaRecord(projectRoot, identity);
+  const canonicalRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
+  const record = await readMediaRecord(canonicalRoot, identity);
   const candidate = record?.candidates.find(
     (entry) => entry.taskId === taskId && entry.platformStatus === "completed" && entry.downloadStatus === "downloaded",
   );

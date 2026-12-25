@@ -293,8 +293,13 @@ async function briefOf(projectRoot: string, record: MediaRecord | undefined): Pr
   };
 }
 
+async function canonicalSettingRoot(projectRoot: string): Promise<string> {
+  return realpath(projectRoot).catch(() => path.resolve(projectRoot));
+}
+
 async function selectedCandidateOf(projectRoot: string, identity: MediaIdentity): Promise<SettingMediaSelection | null> {
-  const record = await readMediaRecord(projectRoot, identity);
+  const canonicalRoot = await canonicalSettingRoot(projectRoot);
+  const record = await readMediaRecord(canonicalRoot, identity);
   const candidate = resolvePrimarySettingCandidate(record);
   if (record === undefined || candidate === undefined) return null;
   const resolved = await resolveSettingCandidatePath(projectRoot, record.identity, candidate);
@@ -358,7 +363,8 @@ export async function readSettingMediaChain(
       };
     }
   }
-  const own = await readMediaRecord(projectRoot, identity);
+  const canonicalRoot = await canonicalSettingRoot(projectRoot);
+  const own = await readMediaRecord(canonicalRoot, identity);
   return {
     ok: true,
     kind: request.kind,
@@ -475,8 +481,9 @@ export async function commitSettingGenerationStub(
       sources: [{ kind: "设定稳定 ID", path: plan.stableId }],
       createdAt: now
     };
-    const reserved = await reserveMediaBatch(projectRoot, batch);
-    const previous = await readMediaRecord(projectRoot, identity);
+    const canonicalRoot = await canonicalSettingRoot(projectRoot);
+    const reserved = await reserveMediaBatch(canonicalRoot, batch);
+    const previous = await readMediaRecord(canonicalRoot, identity);
     const added: MediaCandidateRecord[] = Array.from({ length: plan.expectedCount }, (_, index) => ({
       version: reserved.version,
       candidate: index + 1,
@@ -504,7 +511,7 @@ export async function commitSettingGenerationStub(
     if (previous?.active_variants !== undefined) record.active_variants = previous.active_variants;
     if (previous?.totalCredits !== undefined) record.totalCredits = previous.totalCredits;
     if (previous?.notes !== undefined) record.notes = previous.notes;
-    await writeMediaRecord(projectRoot, record);
+    await writeMediaRecord(canonicalRoot, record);
     return {
       identityKey: mediaIdentityKey(identity),
       version: reserved.version,
@@ -522,7 +529,8 @@ export async function selectSettingStubCandidate(
   const identity = parseStoredIdentity(input.identityKey);
   if (identity === null) return { ok: false, code: "invalid-setting-id", message: `identityKey 不合法：${input.identityKey}` };
   return withProjectWriteLock(projectRoot, async () => {
-    const record = await readMediaRecord(projectRoot, identity);
+    const canonicalRoot = await canonicalSettingRoot(projectRoot);
+    const record = await readMediaRecord(canonicalRoot, identity);
     if (record === undefined) return { ok: false, code: "setting-media-failed", message: `素材记录不存在：${input.identityKey}` };
     const index = record.candidates.findIndex((item) => item.version === input.version && item.candidate === input.candidate);
     if (index < 0) return { ok: false, code: "setting-media-failed", message: `候选不存在：v${input.version} c${input.candidate}` };
@@ -549,7 +557,7 @@ export async function selectSettingStubCandidate(
     }));
     const selected = candidates[index]!;
     const updated: MediaRecord = { ...record, candidates, currentSelection: selected.fileName, updatedAt: new Date().toISOString() };
-    await writeMediaRecord(projectRoot, updated);
+    await writeMediaRecord(canonicalRoot, updated);
     return (await briefOf(projectRoot, updated))!;
   });
 }
@@ -644,7 +652,8 @@ export async function adoptReferenceAsSetting(
   const normalizedExt = mediaKind === "jpeg" ? (extHint === ".jpeg" ? ".jpeg" : ".jpg") : `.${mediaKind}`;
 
   return withProjectWriteLock(projectRoot, async () => {
-    const previous = await readMediaRecord(projectRoot, identity);
+    const canonicalRoot = await canonicalSettingRoot(projectRoot);
+    const previous = await readMediaRecord(canonicalRoot, identity);
     const maxVersion = (previous?.candidates ?? []).reduce((max, item) => Math.max(max, item.version), 0);
     const version = maxVersion + 1;
     const candidateNumber = 1;
@@ -693,7 +702,7 @@ export async function adoptReferenceAsSetting(
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     };
-    await writeMediaRecord(projectRoot, nextRecord);
+    await writeMediaRecord(canonicalRoot, nextRecord);
     const summaryWarnings: string[] = [];
     let touchedRelPaths: string[] = [mediaRecordPath(nextRecord.identity)];
     try {

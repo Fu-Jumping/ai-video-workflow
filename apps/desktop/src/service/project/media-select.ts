@@ -1,4 +1,5 @@
 // D26 人工选择同一次写入选用、已审和真实哈希；自动生成的预选仍保持未审。
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 
@@ -66,8 +67,16 @@ export async function applyMediaSelection(
     };
   }
   const canonicalKey = mediaIdentityCanonicalKey(parsedIdentity);
+  const canonicalRoot = (() => {
+    try {
+      return realpathSync(projectRoot);
+    } catch {
+      return path.resolve(projectRoot);
+    }
+  })();
+  const lockRootKey = process.platform === "win32" ? canonicalRoot.toLowerCase() : canonicalRoot;
   try {
-    return await withProjectWriteLock(projectRoot, () => withReviewLock(`${path.resolve(projectRoot).toLowerCase()}#${canonicalKey}`, async () => {
+    return await withProjectWriteLock(projectRoot, () => withReviewLock(`${lockRootKey}#${canonicalKey}`, async () => {
     const index = await loadMaterialIndex(projectRoot);
     const record = index.canonicalRecords.get(canonicalKey);
     if (record === undefined) {
@@ -153,7 +162,7 @@ export async function applyMediaSelection(
     let mediaWritten = false;
     try {
       await assertMediaReviewWritable(projectRoot);
-      await writeMediaRecord(projectRoot, updatedRecord);
+      await writeMediaRecord(canonicalRoot, updatedRecord);
       mediaWritten = true;
       await clearMediaNeedsRecheck(projectRoot, {
         identityKey: canonicalKey, version: target.version, candidate: target.candidate, fileName: target.fileName,

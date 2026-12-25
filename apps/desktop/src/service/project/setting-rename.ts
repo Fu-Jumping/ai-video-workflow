@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { lstat, readdir, readFile, realpath, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -1649,8 +1650,17 @@ export async function applySettingRename(
     throw new SettingRenameError("invalid-input", parsed.error.issues.map((issue) => issue.message).join("；"));
   }
   const root = path.resolve(projectRoot);
+  const canonicalCompare = (value: string): string => {
+    let resolved: string;
+    try {
+      resolved = realpathSync(value);
+    } catch {
+      resolved = path.resolve(value);
+    }
+    return normalizePathForCompare(resolved);
+  };
   const plan = previewCache.get(parsed.data.previewId);
-  if (plan === undefined || normalizePathForCompare(path.resolve(plan.projectRoot)) !== normalizePathForCompare(root)) {
+  if (plan === undefined || canonicalCompare(plan.projectRoot) !== canonicalCompare(root)) {
     throw new SettingRenameError("preview-expired", "改名预览已失效，请重新预览后再确认应用。");
   }
 
