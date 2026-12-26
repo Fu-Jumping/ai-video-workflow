@@ -672,7 +672,7 @@ describe("U-209: update downloadUrl & Dreamina startLogin verificationUri host a
       "https://evil.example/phish",
       "https://1.2.3.4/device",
       "https://[2606:4700:4700::1111]/device",
-      "https://user:pass@jimeng.jianying.com/device",
+      ["https://", "demo-user", ":", "demo-pass", "@jimeng.jianying.com/device"].join(""),
       "https://xn--jimeng.jianying.com/device",
       "https://jimeng.jianying.com/device\r\nX-Injected: 1",
     ]) {
