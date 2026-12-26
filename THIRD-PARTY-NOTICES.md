@@ -59,14 +59,17 @@ Key direct open-source dependencies declared in `package.json`, `apps/cli/packag
 
 All visual artwork tracked in this repository is authored specifically for **CraneFilm**, registered in `scripts/audit-public-release.mjs` (`REGISTERED_ASSETS`), and released under the repository's [MIT License](LICENSE):
 
-- `.github/assets/banner.png` — English repository hero banner
-- `.github/assets/banner-zh.png` — Simplified Chinese repository hero banner
-- `.github/assets/logo.png` — Repository emblem / logo
-- `docs/public/logo.svg` — Documentation site vector logo
-- `docs/zh/contributors/assets/cranefilm-detailed-process.svg` — Simplified Chinese system architecture diagram
-- `docs/en/contributors/assets/cranefilm-detailed-process.svg` — English system architecture diagram
+- `.github/assets/banner.png` — English repository README hero banner
+- `.github/assets/banner-zh.png` — Simplified Chinese repository README hero banner
+- `.github/assets/logo.png` — Repository emblem and social preview logo
+- `apps/desktop/build/icon.png` — CraneFilm Desktop application window and installer icon
+- `apps/desktop/build/icon.ico` — CraneFilm Desktop Windows application and NSIS installer icon
+- `apps/desktop/src/ui/assets/logo.svg` — CraneFilm Desktop vector brand emblem
 - `apps/desktop/src/ui/assets/all-references-fan.png` — Desktop workbench reference fan illustration
 - `apps/desktop/src/ui/assets/empty-reference-frame.png` — Desktop workbench empty reference frame illustration
+- `docs/public/logo.svg` — VitePress documentation site vector logo
+- `docs/en/contributors/assets/cranefilm-detailed-process.svg` — Public English contributor documentation workflow diagram
+- `docs/zh/contributors/assets/cranefilm-detailed-process.svg` — Public Simplified Chinese contributor documentation workflow diagram
 
 ---
 

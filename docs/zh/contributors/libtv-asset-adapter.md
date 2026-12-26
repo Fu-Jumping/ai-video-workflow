@@ -12,6 +12,9 @@
 ## 命令
 
 ```text
+cranefilm libtv login ...
+cranefilm libtv logout
+cranefilm libtv account ...
 cranefilm libtv workspace ...
 cranefilm libtv project ...
 cranefilm libtv node ...
@@ -21,8 +24,11 @@ cranefilm libtv download ...
 cranefilm libtv model ...
 cranefilm libtv plan
 cranefilm libtv apply
+cranefilm libtv redownload
+cranefilm libtv pull
 cranefilm libtv status
 cranefilm libtv verify
+cranefilm libtv verify-order
 cranefilm libtv approve
 cranefilm libtv review
 cranefilm libtv refine
@@ -65,6 +71,10 @@ libtv:
 - `gpt-image-2 -> lib-image-2.6-s`
 - `openai -> lib-image-2.6-s`
 - `seedance -> star-video2.5`
+
+> **模型区分说明（`lib-image-2.6-s` 与 `lib-image-2`）：**
+> - **首版默认生图（`libtv apply`）**：当 `platforms.image.default` 为 `gpt-image-2`/`openai` 且未显式配置 `libtv.image_model` 时，默认调用 `lib-image-2.6-s`（`DEFAULT_LIBTV_IMAGE_MODEL`）。
+> - **Step 4 发片总单合同标识与 `libtv refine` 精修模型**：Step 4 `## 平台执行参数` 固定写入 `平台：gpt-image-2` 与 `LibTV 模型：lib-image-2` 以通过 `verify` 合同校验（写 `lib-image-2.6-s` 亦可通过子串匹配），而 `libtv refine` 精修链路始终显式调用 `lib-image-2` 独立模型条目。
 
 ## 审阅与两阶段精修
 

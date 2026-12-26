@@ -12,6 +12,9 @@
 ## Commands
 
 ```text
+cranefilm libtv login ...
+cranefilm libtv logout
+cranefilm libtv account ...
 cranefilm libtv workspace ...
 cranefilm libtv project ...
 cranefilm libtv node ...
@@ -21,8 +24,11 @@ cranefilm libtv download ...
 cranefilm libtv model ...
 cranefilm libtv plan
 cranefilm libtv apply
+cranefilm libtv redownload
+cranefilm libtv pull
 cranefilm libtv status
 cranefilm libtv verify
+cranefilm libtv verify-order
 cranefilm libtv approve
 cranefilm libtv review
 cranefilm libtv refine
@@ -65,6 +71,10 @@ Built-in defaults when not configured:
 - `gpt-image-2 -> lib-image-2.6-s`
 - `openai -> lib-image-2.6-s`
 - `seedance -> star-video2.5`
+
+> **Model distinction (`lib-image-2.6-s` vs `lib-image-2`):**
+> - **Default first-pass generation (`libtv apply`)**: uses `lib-image-2.6-s` (`DEFAULT_LIBTV_IMAGE_MODEL`) when `platforms.image.default` is `gpt-image-2`/`openai` and `libtv.image_model` is unset.
+> - **Step 4 prompt-sheet contract marker & `libtv refine`**: Step 4 `## 平台执行参数` declares `平台：gpt-image-2` and `LibTV 模型：lib-image-2` for `verify` contract checks (`lib-image-2.6-s` also passes substring matching), while `libtv refine` always targets the dedicated `lib-image-2` catalog model.
 
 ## Review and Two-Stage Refine
 

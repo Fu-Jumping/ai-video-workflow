@@ -21,7 +21,7 @@
 | 默认生图模型 | 可复制提示词语言与约束 | `## 平台执行参数` 必填内容 |
 | --- | --- | --- |
 | `midjourney` | 英文可复制提示词，正文 ≤ 1024 字符；`--ar` 自动继承项目 `aspect_ratio`；`--stylize` 仅在配置了 `platforms.image.stylize` 时输出。 | 写明 Midjourney 版本、画幅比例（`--ar`）与风格参数；`on_demand` 模式下标注画布自生的关键帧免除 MJ 强校验。 |
-| `gpt-image-2` | 中文自然语言可复制提示词，**禁止**混入 Midjourney 参数（如 `--ar`、`--v`、`--style`）。 | 必须包含模型标识（`平台：gpt-image-2`）与渠道侧模型别名（`LibTV 模型：lib-image-2`）；启用精修分支时可选追加 `## 精修配置` 与 `## 精修负面约束`。 |
+| `gpt-image-2` | 中文自然语言可复制提示词，**禁止**混入 Midjourney 参数（如 `--ar`、`--v`、`--style`）。 | 必须包含模型标识（`平台：gpt-image-2`）与渠道侧模型别名（`LibTV 模型：lib-image-2`，同时也是 `libtv refine` 的固定目标模型；未在 `project.config.yaml` 覆写 `libtv.image_model` 时，`libtv apply` 首版生图默认调用 `lib-image-2.6-s`）；启用精修分支时可选追加 `## 精修配置` 与 `## 精修负面约束`。 |
 | `dreamina` | 中文自然语言可复制提示词，**禁止**混入 Midjourney 参数。 | 显式注明 `dreamina`（不要求 LibTV 专属字段）；非桌面端参照 `indexes/platform-dreamina-canvas.md` 走 `t2i` / `i2i` 生成并用 `media ingest` 入库。 |
 
 ## 编辑边界、图片存放路径与关键帧模式

@@ -72,7 +72,7 @@ Run the commands matching your change scope before opening a pull request. Comma
 
 ### Engineering & Safety Guardrails
 
-1. **No `RegExp.prototype.exec` in new code**: Extract regex matches with `String.prototype.match` or `String.prototype.matchAll` to stay consistent with repository security and static-audit rules. Never introduce shell-invoking wrappers inside `apps/cli/src/lib/libtv/register.ts`.
+1. **No `RegExp.prototype.exec` in new code**: Extract regex matches with `String.prototype.match` or `String.prototype.matchAll` to stay consistent with repository security and static-audit rules. Never introduce shell-invoking child-process wrappers (such as `exec(`, `execSync(`, or `shell: true`) inside `apps/cli/src/lib/libtv/register.ts`; only allowlisted `execFile` calls with `shell: false` are permitted.
 2. **Zero symbolic links**: Never commit symbolic links anywhere in the repository (`docs/`, `.github/`, `packs/`, `apps/`). All files must be real files so Windows clones and Electron packaging stay reliable.
 3. **Zero unapproved model/generation credit spend**: Tests, scripts, and CI must never invoke live image, video, LibTV, or Dreamina generation endpoints. Use mocks and fixtures only.
 4. **No machine-local paths or secrets**: Always use placeholders such as `<project-path>`, `~`, or `%APPDATA%` in documentation, templates, and tests. Never commit credentials, cookies, or personal directory paths.

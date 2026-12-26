@@ -21,7 +21,7 @@ The root gap was not a missing subcommand — it was failing to separate the **t
 The authoritative model separates two layers:
 
 1. **Human / Beginner Entry**: use **CraneFilm** (`#/open` → New Project) or paste a single plain-language prompt into an AI agent so the agent verifies dependencies, asks for choices, runs the CLI, and tells you which generated project directory to open.
-2. **Deterministic CLI Entry**: `cranefilm init` remains the single authoritative initializer used by agents, scripted users, automated tests, and CI. Letting an agent hand-copy templates instead of calling `init` risks missing `AGENTS.md`, `文档/智能体工作区/`, `.agents/skills/`, templates, config, or IDE runtime mirrors.
+2. **Deterministic CLI Entry**: `cranefilm init` remains the single authoritative initializer used by agents, scripted users, automated tests, and CI. Letting an agent hand-copy templates instead of calling `init` risks missing `AGENTS.md`, `文档/智能体工作区/`, `.agents/skills/`, templates, config, `.cranefilm/review-baseline/`, or IDE runtime mirrors.
 
 ## Copyable First Prompt for Non-Technical Creators
 
@@ -65,7 +65,7 @@ Initialization and sync follow three distinct write policies:
 - `sync` never overwrites existing `AGENTS.md`, `文档/智能体工作区/*`, `CLAUDE.md`, or unmanaged user host files.
 - `verify` ignores `_views/`, `.obsidian/`, `SOUL.md`, `USER.md`, and `memory/` when scanning project-level Markdown links, and detects custom `AGENTS.md` files that need the shared workflow block merged instead of overwritten.
 - Obsidian incremental export preserves `04_个人笔记/` and user-edited files, refuses `--force` deletion when `.git` is present, and forbids targeting the project root or parent directory.
-- MCP read-only tools and Obsidian manifests never leak machine-local absolute paths and never mutate Step source files.
+- MCP read-only tools and Obsidian manifests never leak machine-local absolute paths and never mutate Step source files (only the controlled `review_push` tool pushes pending review batches to `.cranefilm/review-queue/`).
 
 ## Cross-Machine Migration Checklist
 

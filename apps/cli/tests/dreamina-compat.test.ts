@@ -543,7 +543,10 @@ describe("dreamina non-desktop compatibility", () => {
     expect(indexDoc).toContain("resource download");
     expect(indexDoc).toContain("media ingest");
     expect(indexDoc).toContain("项目级画布绑定");
-    expect(indexDoc).not.toContain(".cranefilm/dreamina-bindings.json");
+    expect(indexDoc).toContain(".cranefilm/dreamina-bindings.json");
+    expect(indexDoc).toContain("cranefilm dreamina status|bind|unbind|lookup-upload|record-upload");
+    expect(indexDoc).not.toMatch(SENSITIVE_AUTH_PATTERN);
+    expect(indexDoc).not.toMatch(/[A-Za-z]:[\\/]|file:\/\/|vscode:\/\//u);
 
     const skillNames = ["film-setter", "film-image-prompter", "film-video-prompter", "film-producer", "film-workflow"];
     for (const skill of skillNames) {

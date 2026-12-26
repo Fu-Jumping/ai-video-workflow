@@ -2,9 +2,31 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GenerationPlatform",
   "type": "object",
+  "additionalProperties": false,
   "required": ["name", "kind"],
   "properties": {
-    "name": { "type": "string" },
-    "kind": { "enum": ["image", "video"] }
+    "name": {
+      "type": "string",
+      "enum": [
+        "openai",
+        "gpt-image-2",
+        "dreamina",
+        "veo",
+        "runway",
+        "luma",
+        "minimax",
+        "seedance",
+        "midjourney",
+        "libtv",
+        "nanobanana",
+        "gpt-image",
+        "none"
+      ]
+    },
+    "kind": { "type": "string", "enum": ["image", "video"] },
+    "displayName": { "type": "string", "minLength": 1 },
+    "model": { "type": "string", "minLength": 1 },
+    "max_shot_seconds": { "type": "integer", "minimum": 1, "maximum": 120 },
+    "stylize": { "type": "integer", "minimum": 0, "maximum": 1000 }
   }
 }

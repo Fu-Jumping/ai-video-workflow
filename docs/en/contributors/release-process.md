@@ -29,7 +29,7 @@ pnpm example:obsidian:in-project
 pnpm example:mcp-context
 pnpm verify:v0.2
 
-# 4. Desktop build & automated test suite (set NODE_OPTIONS if Windows needs extra heap)
+# 4. Desktop build & automated test suite (if Windows needs extra heap, set NODE_OPTIONS=--max-old-space-size=4096)
 pnpm desktop:build
 pnpm desktop:test
 

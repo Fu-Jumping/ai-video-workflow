@@ -12,6 +12,7 @@ The adapter helps an agent understand the project without guessing the repositor
 - which enabled Step files define the project; research mode includes Step 0 through Step 7, while script mode includes Step 1 through Step 7
 - which shots exist
 - which Step 3, Step 4, Step 5, and Step 6 files belong to each shot
+- LibTV review decisions and refine round counts for keyframes and anchors
 - which source file should be edited for story, image prompt, motion, or execution-plan changes
 - which verification commands should run after edits
 - where the generated `_views/obsidian/` viewing layer can be opened

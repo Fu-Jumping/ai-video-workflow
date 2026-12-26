@@ -44,7 +44,7 @@ All core adapters planned in the early roadmap — **Obsidian vault projection**
 Before introducing **any new adapter** or expanding an existing one, it must explicitly specify:
 
 1. Inputs and outputs (strictly project-relative paths).
-2. `syncDirection` (`runtime-mirror`, `one-way-view`, `read-only-context`, or `asset-execution`).
+2. `syncDirection` — agent adapters conforming to `schemas/agent-adapter-contract.schema.json` must declare one of the three schema enum values (`runtime-mirror`, `one-way-project-to-adapter`, or `read-only-context`); execution-layer adapters (such as the LibTV asset adapter below) follow the dedicated LibTV Asset Adapter boundary rather than `*.contract.json`.
 3. Failure and rollback behavior (zero silent overwrites of user files).
 4. Automated verification commands and zero-credit tests.
 5. Full compliance with the [Agent Adapter Contract](./agent-adapter-contract.md).

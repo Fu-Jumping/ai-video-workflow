@@ -52,7 +52,7 @@ CraneFilm 用 **文件优先（File-First）** 的架构把这三件事一次理
 | --- | --- | --- |
 | **导演伴侣桌面工作台** | 暗房青蓝双主题 6 语言 Electron 桌面端（简体中文 / 繁體中文 / English / 日本語 / Français / Español），提供剧本、世界设定、分镜、暗房选片、参考素材库、集中审核与三轨音频粗剪时间线全套可视化界面。 | [桌面工作台指南](docs/zh/desktop/index.md) |
 | **0–7 步结构化制片流程** | 可选前期研究（第 0 步）→ 概念策划与剧本（第 1 步）→ 世界设定（第 2 步）→ 分镜与镜头树（第 3 步）→ 自动生成图片/视频发片总单（第 4–5 步）→ 执行计划与粗剪（第 6 步）→ 多平台发布物料（第 7 步）。 | [工作流总览](docs/zh/workflow/overview.md) |
-| **11 家外部 AI 与 MCP 协作** | 自动同步 `.agents/skills/`（9 套技能）+ 4 份轻量宿主引导，桌面端一键复制 11 家客户端 MCP 配置（免安装 / 全局命令行双模式），内置 13 项工具（12 项只读自查 + 1 项受控推审 `review_push`）、12 项静态资源 + 3 套动态模板与 6 条协作指令模板。 | [外部 AI 协作指南](docs/zh/ide-integrations/external-ai-collaboration.md) |
+| **11 家外部 AI 与 MCP 协作** | 自动同步 `.agents/skills/`（9 套技能）+ 4 份轻量宿主引导，桌面端一键复制 11 家客户端 MCP 配置（免安装 / 全局命令行双模式），内置 13 项工具（12 项只读自查 + 1 项受控推审 `review_push`，含 `analyze_impact`、`check_project_freshness`、`lint_project_prompts`、`get_review_queue_status`、`list_media_status`、`get_dreamina_status`）、12 项静态资源 + 3 套动态模板与 6 条协作指令模板。 | [外部 AI 协作指南](docs/zh/ide-integrations/external-ai-collaboration.md) |
 | **集中审核与手工锁定保护** | 字段级红绿差异、现稿/原稿双视角、逐处局部保留、结构化 `ANN-xxx` 返修核销、跨进程两级写锁、双屏实时文件监听，以及 `.cranefilm/shot-overrides.json` 锁定保护。 | [校验与迭代闭环](docs/zh/quickstart/verify-and-iterate.md) |
 | **素材收编与本地成片交付** | `ref ingest` / `media ingest` 自动去重收编与来源留痕、即梦画布与参考图指纹跨端本地共享、只读 Obsidian 审阅视图、内置 LGPL FFmpeg 直出 MP4 与剪映原生草稿导出。 | [执行计划与交付](docs/zh/workflow/step-06-execution-plan.md) |
 

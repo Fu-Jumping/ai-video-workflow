@@ -26,11 +26,24 @@ The `openh264-*.dll` binary is downloaded precompiled from Cisco (`https://cisco
 
 ## 2. Project-Authored Visual Assets
 
-All artwork bundled in this repository is authored specifically for CraneFilm and distributed under the root repository MIT license (`LICENSE`):
+All project-authored visual artwork registered in `scripts/audit-public-release.mjs` (`REGISTERED_ASSETS`) is created specifically for CraneFilm and distributed under the root repository MIT license (`LICENSE`):
 
+### Desktop-Bundled Icons & UI Artwork
+
+- `apps/desktop/build/icon.png` — CraneFilm Desktop application window and installer icon
+- `apps/desktop/build/icon.ico` — CraneFilm Desktop Windows application and NSIS installer icon
+- `apps/desktop/src/ui/assets/logo.svg` — CraneFilm Desktop vector brand emblem
 - `apps/desktop/src/ui/assets/all-references-fan.png` — Desktop workbench reference fan illustration
 - `apps/desktop/src/ui/assets/empty-reference-frame.png` — Desktop workbench empty reference frame illustration
-- `docs/zh/contributors/assets/cranefilm-detailed-process.svg` — Public contributor workflow diagram
+
+### Repository & Documentation Artwork
+
+- `.github/assets/banner.png` — English repository README hero banner
+- `.github/assets/banner-zh.png` — Simplified Chinese repository README hero banner
+- `.github/assets/logo.png` — Repository emblem and social preview logo
+- `docs/public/logo.svg` — VitePress documentation site vector logo
+- `docs/en/contributors/assets/cranefilm-detailed-process.svg` — Public English contributor documentation workflow diagram
+- `docs/zh/contributors/assets/cranefilm-detailed-process.svg` — Public Simplified Chinese contributor documentation workflow diagram
 
 ## 3. Application Shell & Node Dependencies
 

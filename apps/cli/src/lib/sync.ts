@@ -90,8 +90,16 @@ export interface SyncProjectIdesOptions {
   primaryIde?: Ide;
 }
 
+export const LEGACY_BRAND_MIRROR_DIRS: Record<Ide, readonly string[]> = {
+  codex: [".codex/ai-video-workflow"],
+  cursor: [".cursor/ai-video-workflow"],
+  "claude-code": [".claude/ai-video-workflow"],
+  trae: [".trae/specs/ai-video-workflow", ".trae/documents/ai-video-workflow"]
+};
+
 export interface SyncProjectResult {
   skippedCustomHostPointers: string[];
+  cleanedLegacyMirrorDirs: string[];
 }
 
 export interface SyncProjectIdesResult {
@@ -100,6 +108,7 @@ export interface SyncProjectIdesResult {
   configUpdated: boolean;
   status: ProjectIdeSyncSummary;
   skippedCustomHostPointers: string[];
+  cleanedLegacyMirrorDirs: string[];
 }
 
 const LEGACY_SHARED_AGENT_DOC_PATHS: readonly string[] = [
@@ -591,6 +600,27 @@ async function syncIde(repoRoot: string, projectRoot: string, packRoot: string, 
   }
 }
 
+async function cleanupLegacyBrandMirrorDirs(projectRoot: string, ide: Ide): Promise<string[]> {
+  const cleaned: string[] = [];
+  for (const relDir of LEGACY_BRAND_MIRROR_DIRS[ide]) {
+    const targetPath = path.join(projectRoot, ...relDir.split("/"));
+    const existingStat = await fs.lstat(targetPath).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      throw err;
+    });
+    if (!existingStat) {
+      continue;
+    }
+    await assertNoSymlinkInsideRoot(projectRoot, targetPath, relDir);
+    if (existingStat.isSymbolicLink() || !existingStat.isDirectory()) {
+      throw new CliUserError(`旧版遗留镜像路径不是普通非软链目录，已拒绝自动清理：${targetPath}`);
+    }
+    await fs.rm(targetPath, { recursive: true, force: true });
+    cleaned.push(relDir);
+  }
+  return cleaned;
+}
+
 export async function syncProject(options: SyncProjectOptions): Promise<SyncProjectResult> {
   const packRoot = resolvePackRoot(options.repoRoot, options.pack);
   if (!(await fs.pathExists(path.join(packRoot, "pack.yaml")))) {
@@ -608,7 +638,8 @@ export async function syncProject(options: SyncProjectOptions): Promise<SyncProj
   const skippedCustomHostPointers = await syncExtraHostPointers(options.projectRoot);
   await ensureProjectGitignore(options.projectRoot);
   await syncIde(options.repoRoot, options.projectRoot, packRoot, options.ide);
-  return { skippedCustomHostPointers };
+  const cleanedLegacyMirrorDirs = await cleanupLegacyBrandMirrorDirs(options.projectRoot, options.ide);
+  return { skippedCustomHostPointers, cleanedLegacyMirrorDirs };
 }
 
 /**
@@ -738,6 +769,7 @@ export async function syncProjectIdes(options: SyncProjectIdesOptions): Promise<
     }
 
     const skippedCustomHostPointerSet = new Set<string>();
+    const cleanedLegacyMirrorDirSet = new Set<string>();
     if (targetsToSync.length === 0) {
       // 仅切换已同步主 IDE 时仍执行项目根与软链安全守卫。
       await assertCanSyncProject(options.projectRoot, options.repoRoot);
@@ -755,6 +787,9 @@ export async function syncProjectIdes(options: SyncProjectIdesOptions): Promise<
         });
         for (const relPath of res.skippedCustomHostPointers) {
           skippedCustomHostPointerSet.add(relPath);
+        }
+        for (const relDir of res.cleanedLegacyMirrorDirs) {
+          cleanedLegacyMirrorDirSet.add(relDir);
         }
       }
     }
@@ -774,7 +809,8 @@ export async function syncProjectIdes(options: SyncProjectIdesOptions): Promise<
       primaryIde: effectivePrimaryIde,
       configUpdated,
       status,
-      skippedCustomHostPointers: [...skippedCustomHostPointerSet]
+      skippedCustomHostPointers: [...skippedCustomHostPointerSet],
+      cleanedLegacyMirrorDirs: [...cleanedLegacyMirrorDirSet]
     };
   });
 }

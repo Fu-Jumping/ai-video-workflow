@@ -22,6 +22,7 @@
 | `packs/official-ai-video/skills-longform/film-image-prompter.md` | 旧 Step 4 技能、旧 Step 4 中文文档、旧图片模板 |
 | `packs/official-ai-video/skills-longform/film-video-prompter.md` | 旧 Step 5 技能、旧 Step 5 中文文档、旧视频模板、后续 Step 5 调整计划 |
 | `packs/official-ai-video/skills-longform/film-producer.md` | 旧 Step 6 技能、旧 Step 6 中文文档 |
+| `packs/official-ai-video/skills-longform/film-publisher.md` | Step 7 多平台对外发布文字物料与封面文案规则 |
 | `packs/official-ai-video/skills/*/SKILL.md` | 旧 `.trae/skills/*/SKILL.md`、旧目录化 skill 包、原生 IDE 触发说明与技能识别入口习惯 |
 | `packs/official-ai-video/templates/*.md` | 旧模板目录与对应步骤说明，以及后续项目中可复用的增强流程回报结构 |
 | `packs/official-ai-video/ide-integrations/*` | 旧工具入口形态、原始仓库中的规则接入方式、既有目录化接入习惯 |

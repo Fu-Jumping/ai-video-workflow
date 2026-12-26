@@ -18,7 +18,7 @@
   - `dreamina-canvas space current --format json` / `dreamina-canvas space use ...`：查询或切换当前个人/团队空间。
   - `dreamina-canvas canvas ls --format json`：列举可访问画布摘要（`projectId` / `name` / `createdAt` / `updatedAt` / `webUrl`）。
   - `dreamina-canvas canvas create <name> [--use] --format json` / `dreamina-canvas canvas use <project-id> --format json` / `dreamina-canvas canvas current --format json`：创建、切换并核验当前工作画布。
-  - 若需在桌面端与非桌面端之间延续同一画布及已有素材节点，由**项目级画布绑定**承接画布与节点复用关系，不在创作事实源或本参考文档中写死未定型的本地绑定文件名或私有字段。
+  - 若需在桌面端与非桌面端之间延续同一画布及已有素材节点，由项目级画布绑定文件 `.cranefilm/dreamina-bindings.json` 承接画布 UUID 与参考图上传指纹映射；外部智能体可通过纯本地零额度命令 `cranefilm dreamina status|bind|unbind|lookup-upload|record-upload --project <项目路径>` 或只读 MCP 工具 `get_dreamina_status`（对应静态资源 `dreamina/status`）读写与查验该绑定，严禁将任何登录态、凭据或节点 ID 写回创作事实源 Markdown。
 - 常用全局参数：
   - `--format json|table`（智能体调用统一使用 `json`）
   - `--non-interactive`（禁用交互提示，适合脚本与无头代理）
@@ -113,7 +113,7 @@
 
 1. **查本地已审选用版本**：优先从项目 `素材记录/` 核对当前选用且「已审可用」的本地文件（Step 2 参考图直接放在 `02_世界设定/<类别>/<主对象名>/`，Step 4 关键帧直接放在 `04_关键帧生成/<场目录>/<镜头组目录>/<镜头目录>/`，Step 5 衔接帧放在 `05_视频生成/_衔接帧/`）。
 2. **上传登记为画布资源**：执行 `dreamina-canvas resource upload --project-id <projectId> --file <本地相对或工作路径> --type image --import-kind local_upload --name "<语义名称>" --format json`（建议先 `--dry-run` 校验；跨进程重试时复用同一 `--resource-id <UUID>` 保证幂等），获得 `resourceId`。
-3. **挂为画布图片节点（优先建立节点上游）**：执行 `dreamina-canvas node create image --project-id <projectId> --title "<语义名称>" --resource-id <resourceId> --import-kind local_upload --format json`，获得稳定 `nodeId`（格式为 `node_` 前缀，如 `node_xxx`）。若当前画布中已有对应素材节点（由桌面端或本轮先期创建并经项目级画布绑定记录），直接复用该 `nodeId`，不重复上传。
+3. **挂为画布图片节点（优先建立节点上游）**：执行 `dreamina-canvas node create image --project-id <projectId> --title "<语义名称>" --resource-id <resourceId> --import-kind local_upload --format json`，获得稳定 `nodeId`（格式为 `node_` 前缀，如 `node_xxx`）。上传前可先调用 `cranefilm dreamina lookup-upload --project <项目路径> --file <相对路径>` 查询 `.cranefilm/dreamina-bindings.json`（或通过只读 MCP `get_dreamina_status` 检查）是否已有同指纹节点的 `nodeId`；若已存在则直接复用，新上传完成后调用 `cranefilm dreamina record-upload` 登记以供桌面端与后续镜头跨端复用，不重复上传。
 
 ### 4.3 下游 `--ref` 与提示词正文 `{{node:<id>}}` 映射
 
@@ -142,14 +142,14 @@
 - **禁止直接把下载文件堆进 `outputs/`**：`outputs/` 仅保留 Step 6 成片导出与粗剪素材包。
 - 正确落地步骤：
   1. **下载到临时目录**：执行 `dreamina-canvas resource download <resourceId> --project-id <projectId> --output <临时目录或临时文件路径> --format json`，确认返回的 `path`、`size`、`sha256` 完整有效。
-  2. **使用本项目 CLI 收编入库**（建议先加 `--dry-run` 预览归档路径，再正式执行）：
-     - Step 2 角色/场景/道具/衔接帧参考图：
-       - `cranefilm media ingest --project <项目路径> --target @角色名三视图 --file <临时文件>`
-       - （多装束写 `@角色名_装束三视图`，场景写 `@场景名场景图`，道具写 `@道具名道具图`，衔接帧写 `@名称衔接帧`；批量参考图目录可用 `cranefilm media import-batch <临时目录> --project <项目路径>`）
+  2. **使用本项目 CLI 收编入库**（建议先加 `--dry-run` 预览归档路径，再正式执行；支持附带 `--platform`、`--model`、`--prompt`、`--note`、`--source-url` 来源留痕参数）：
+     - Step 2 角色/场景/道具/风格/衔接帧参考图：
+       - `cranefilm media ingest --project <项目路径> --target @角色名三视图 --file <临时文件> --platform dreamina --model <模型标识>`
+       - （多装束写 `@角色名_装束三视图`，场景写 `@场景名场景图`，道具写 `@道具名道具图`，风格写 `@风格名风格图`，衔接帧写 `@名称衔接帧`；需直收项目通用参考库时可传 `--target reference`；批量参考图目录可用 `cranefilm media import-batch <临时目录> --project <项目路径> --category auto|character|scene|prop|style|transition --skip-duplicates` 按 SHA-256 自动跳过重复文件）
      - Step 4 关键帧：
-       - `cranefilm media ingest --project <项目路径> --target 镜头-001/关键帧-01 --file <临时文件>`
+       - `cranefilm media ingest --project <项目路径> --target 镜头-001/关键帧-01 --file <临时文件> --platform dreamina --model <模型标识>`
      - Step 5 镜头视频：
-       - `cranefilm media ingest --project <项目路径> --target 镜头-001 --file <临时文件>`
+       - `cranefilm media ingest --project <项目路径> --target 镜头-001 --file <临时文件> --platform dreamina --model <模型标识>`
        - 若远端大体积视频暂不下载本地而只登记生成进度与积分消耗，可用 `cranefilm media mark-generated --project <项目路径> --shot 镜头-001 --status generated --credits <消耗积分>` 轻量回写记录。
   3. **刷新发片总单预览**：运行 `cranefilm content assemble --project <项目路径>`，自动刷新 `04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 中的「媒体预览」只读区块。
   4. **人审选片与废片瘦身**：`media ingest` 收编后的记录四态固定为「平台已完成 / 已下载 / 审核状态：未审 / 选用：否」，由用户审阅后在 `素材记录/`（或 Obsidian 审阅队列）决定可用性与选用；已审不可用且未选用的本地大文件通过 `cranefilm media prune --project <项目路径> --dry-run` 预览后再清理。

@@ -21,7 +21,7 @@ When `project.config.yaml` configures one of the following default image models,
 | Default Image Model | Copyable Prompt Language & Rules | Required `## 平台执行参数` Fields |
 | --- | --- | --- |
 | `midjourney` | English copyable prompt, body ≤ 1024 characters; `--ar` inherits `aspect_ratio`; `--stylize` emitted only when `platforms.image.stylize` is configured. | Midjourney version, aspect ratio (`--ar`), and style flags. Under `keyframe_mode: on_demand`, keyframes explicitly marked canvas-native skip strict MJ parameter validation. |
-| `gpt-image-2` | Chinese natural-language copyable prompt; must **not** include Midjourney parameters (`--ar`, `--v`, `--style`, etc.). | Must declare model marker (`平台：gpt-image-2`) and channel model alias (`LibTV 模型：lib-image-2`). Optional refine sections (`## 精修配置`, `## 精修负面约束`) may be added when refining. |
+| `gpt-image-2` | Chinese natural-language copyable prompt; must **not** include Midjourney parameters (`--ar`, `--v`, `--style`, etc.). | Must declare model marker (`平台：gpt-image-2`) and channel model alias (`LibTV 模型：lib-image-2`, the Step 4 contract marker and `libtv refine` target; first-pass `libtv apply` defaults to `lib-image-2.6-s` unless `libtv.image_model` is overridden in `project.config.yaml`). Optional refine sections (`## 精修配置`, `## 精修负面约束`) may be added when refining. |
 | `dreamina` | Chinese natural-language copyable prompt; must **not** include Midjourney parameters. | Must explicitly state `dreamina` (no LibTV-only fields required). Non-desktop generation follows `indexes/platform-dreamina-canvas.md` (`t2i` / `i2i`) and ingests results via `media ingest`. |
 
 ## Editing Rules, Media Location & Keyframe Modes

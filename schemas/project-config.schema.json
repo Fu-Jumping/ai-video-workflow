@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ProjectConfig",
   "type": "object",
+  "additionalProperties": false,
   "required": ["formatVersion", "pack", "ide", "platforms", "workflow", "content"],
   "properties": {
     "formatVersion": {
@@ -11,7 +12,7 @@
     },
     "minAppVersion": {
       "type": "string",
-      "pattern": "^\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?$",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
       "default": "0.1.0",
       "description": "Minimum desktop/CLI semver required to open this project safely."
     },
@@ -21,14 +22,19 @@
       "maxLength": 120,
       "description": "Optional human-readable project name."
     },
-    "pack": { "type": "string" },
+    "pack": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!\\.)[^/\\\\]+$",
+      "description": "Single safe directory name under packs/."
+    },
     "ide": { "type": "string", "enum": ["codex", "cursor", "claude-code", "trae"] },
     "aspect_ratio": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^\\d+(?:\\.\\d+)?:\\d+(?:\\.\\d+)?$",
+      "pattern": "^(?:[1-9]\\d*(?:\\.\\d+)?|0\\.\\d*[1-9]\\d*):(?:[1-9]\\d*(?:\\.\\d+)?|0\\.\\d*[1-9]\\d*)$",
       "default": "16:9",
-      "description": "Default project aspect ratio."
+      "description": "Default project aspect ratio (positive width:height such as 16:9 or 21:9)."
     },
     "fps": {
       "type": "number",
@@ -83,10 +89,12 @@
     },
     "platforms": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["image", "video"],
       "properties": {
         "image": {
           "type": "object",
+          "additionalProperties": false,
           "required": ["default"],
           "properties": {
             "default": {
@@ -117,6 +125,7 @@
         },
         "video": {
           "type": "object",
+          "additionalProperties": false,
           "required": ["default"],
           "properties": {
             "default": {
@@ -149,10 +158,12 @@
     },
     "workflow": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["enhanced_flow"],
       "properties": {
         "research_step": {
           "type": "object",
+          "additionalProperties": false,
           "required": ["enabled"],
           "properties": {
             "enabled": { "type": "boolean" }
@@ -160,6 +171,7 @@
         },
         "enhanced_flow": {
           "type": "object",
+          "additionalProperties": false,
           "required": ["enabled"],
           "properties": {
             "enabled": { "type": "boolean" }
@@ -167,6 +179,7 @@
         },
         "rough_cut": {
           "type": "object",
+          "additionalProperties": false,
           "required": ["enabled"],
           "properties": {
             "enabled": {
@@ -190,6 +203,7 @@
     },
     "lint": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
         "slot_limit": {
@@ -221,6 +235,7 @@
     },
     "content": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["format_version"],
       "properties": {
         "format_version": {
@@ -231,6 +246,7 @@
     },
     "libtv": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "image_model": { "type": "string", "minLength": 1 },
         "video_model": { "type": "string", "minLength": 1 },

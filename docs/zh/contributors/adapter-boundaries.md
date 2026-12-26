@@ -44,7 +44,7 @@ Adapter 只负责把同一套工作流映射到特定平台可读取、可审阅
 后续新增任何 Adapter 或扩展既有适配前，必须明确定义：
 
 1. 输入与输出范围（一律使用项目内相对路径）。
-2. `syncDirection`（`runtime-mirror`、`one-way-view`、`read-only-context` 或 `asset-execution`）。
+2. `syncDirection`——遵守 `schemas/agent-adapter-contract.schema.json` 的智能体 Adapter 必须声明三个 Schema 枚举值之一（`runtime-mirror`、`one-way-project-to-adapter` 或 `read-only-context`）；素材执行类适配层（如下文 LibTV 素材 Adapter）遵循专门的 LibTV 素材执行边界，不纳入 `*.contract.json`。
 3. 失败回退机制（绝不静默覆盖用户文件）。
 4. 自动化验证命令与零额度测试夹具。
 5. 完整满足 [智能体 Adapter Contract](./agent-adapter-contract.md) 检查清单。

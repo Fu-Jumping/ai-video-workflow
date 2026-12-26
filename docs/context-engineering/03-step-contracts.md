@@ -92,7 +92,7 @@ Verification commands use `cranefilm <cmd> --project <path>` (equivalent to `nod
 ## Step 7: Publish Materials (Skill: `film-publisher`)
 
 - **Goal**: Platform-ready publish copy and cover crops derived purely from Step 1 + Step 3 (read-only; strictly decoupled from Step 6 `.cranefilm/sequence.json`).
-- **Outputs**: `07_发布物料/00_发布总表.md`, `01_标题.md`, `02_简介正文.md`, `03_话题标签.md`, `04_封面文案.md`, plus `07_发布物料/封面素材/` (`cover-16x9-master.png`, `cover-3x4-custom.png`, `cover-crop.json`, `exports/`).
+- **Outputs**: `07_发布物料/00_发布总表.md`, `01_标题.md`, `02_简介正文.md`, `03_话题标签.md`, `04_封面文案.md`, plus `07_发布物料/封面素材/` (`master-16x9.png`, `master-3x4.png`, `cover-{16x9,3x4,4x3,6x7}.png`, with crop coordinates recorded in `04_封面文案.md`).
 - **Structural constraints**: `来源亮点`, platform subsections (`## <Platform>`, Douyin & Kuaishou split as independent switches), trailing `避免:`, and internal-ID leak scanning (`chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-`/`shot-`/`group-`/`scene-`/`seg-`).
 - **Verification**: Full `verify`.
 
