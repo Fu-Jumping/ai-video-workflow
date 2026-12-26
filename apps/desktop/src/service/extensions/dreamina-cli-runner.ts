@@ -324,7 +324,8 @@ export function validateDreaminaCliPathSyntax(
       message: "出于安全限制，即梦 CLI 路径不支持网络共享路径（UNC）或设备路径，请指向本地 dreamina-canvas 可执行文件。",
     };
   }
-  const baseName = path.basename(trimmed).toLowerCase();
+  const isWindowsDrivePath = /^[A-Za-z]:[\\/]/u.test(trimmed);
+  const baseName = (isWindowsDrivePath ? path.win32.basename(trimmed) : path.basename(trimmed)).toLowerCase();
   const ext = path.extname(baseName).toLowerCase();
   if (FORBIDDEN_CLI_SCRIPT_EXTENSIONS.has(ext)) {
     return {

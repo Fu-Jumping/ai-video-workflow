@@ -1100,6 +1100,24 @@ describe("F2g task runner, billing, continuation & Jianying regressions (D11b)",
     expect(readFileSync(indexPath, "utf8")).toBe("[]");
     expect((out.warnings ?? []).some((w) => w.includes("顶层不是对象"))).toBe(true);
 
+    // Non-win32 platforms (e.g. macOS APFS / Linux) must also deduplicate target names case-insensitively.
+    const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    try {
+      const outLinux = await gen({
+        projectRoot: workDir,
+        draftName: "colliding-draft-linux",
+        segments: [makeSeg(f1, "Shot.mp4", 0), makeSeg(f2, "shot.mp4", 1), makeSeg(f3, "02_Shot.mp4", 2)],
+        skipped: [],
+      });
+      expect(outLinux.generated).toBe(true);
+      if (!outLinux.generated) return;
+      const copiedLinux = await readdir(path.join(outLinux.draftDir, "materials", "video"));
+      expect(copiedLinux.length).toBe(3);
+      expect(new Set(copiedLinux.map((n) => n.toLowerCase())).size).toBe(3);
+    } finally {
+      platformSpy.mockRestore();
+    }
+
     // Valid object index -> draft_root_path normalized with forward slashes
     writeFileSync(indexPath, JSON.stringify({ all_draft_store: [], draft_ids: 0 }), "utf8");
     const out2 = await gen({

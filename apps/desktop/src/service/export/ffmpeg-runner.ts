@@ -97,7 +97,8 @@ export function validateFfmpegExecutablePathSyntax(rawPath: string): FfmpegPathV
       message: "出于安全限制，FFmpeg 路径不支持网络共享路径（UNC）或设备路径，请指认本地 ffmpeg 可执行文件。",
     };
   }
-  const baseName = path.basename(trimmed).toLowerCase();
+  const isWindowsDrivePath = /^[A-Za-z]:[\\/]/u.test(trimmed);
+  const baseName = (isWindowsDrivePath ? path.win32.basename(trimmed) : path.basename(trimmed)).toLowerCase();
   const ext = path.extname(baseName).toLowerCase();
   if (FFMPEG_FORBIDDEN_SCRIPT_EXTS.has(ext)) {
     return {

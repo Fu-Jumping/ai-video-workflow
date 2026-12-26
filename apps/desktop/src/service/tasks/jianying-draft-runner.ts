@@ -422,11 +422,11 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
       }
       let targetName = base;
       let prefixIdx = idx + 1;
-      while (usedVideoFileNames.has(normKey(targetName))) {
+      while (usedVideoFileNames.has(targetName.toLowerCase())) {
         targetName = `${String(prefixIdx).padStart(2, "0")}_${base}`;
         prefixIdx += 1;
       }
-      usedVideoFileNames.add(normKey(targetName));
+      usedVideoFileNames.add(targetName.toLowerCase());
       copiedBySource.set(srcKey, targetName);
       copiedTargetNames.push(targetName);
       copyTasks.push({ source: src, targetName });
@@ -613,17 +613,17 @@ export function createRealJianyingDraftGenerator(deps: JianyingRunnerDeps = {}):
             continue;
           }
           let targetName = base;
-          if (usedAudioNames.has(normKey(targetName))) {
+          if (usedAudioNames.has(targetName.toLowerCase())) {
             targetName = `${String(idx + 1).padStart(2, "0")}_${base}`;
             let collisionSuffix = 2;
-            while (usedAudioNames.has(normKey(targetName))) {
+            while (usedAudioNames.has(targetName.toLowerCase())) {
               const ext = path.extname(base);
               const stem = base.slice(0, base.length - ext.length);
               targetName = `${String(idx + 1).padStart(2, "0")}_${stem}_${collisionSuffix}${ext}`;
               collisionSuffix += 1;
             }
           }
-          usedAudioNames.add(normKey(targetName));
+          usedAudioNames.add(targetName.toLowerCase());
           copiedAudioBySource.set(sourceKey, targetName);
           copiedName = targetName;
           audioCopyTasks.push({ source: src, targetName });

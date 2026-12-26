@@ -858,19 +858,27 @@ describe("F2f references fixes (D10c-02/09/10/11/12 + D10a-02)", () => {
     const png = renderCleanCoverPng(8, 8);
     const draftPath = path.join(draftsDir, "DraftA.png");
     writeFileSync(draftPath, png);
+    const lowerDraftPath = path.join(draftsDir, "drafta.png");
+    if (!existsSync(lowerDraftPath)) {
+      writeFileSync(lowerDraftPath, png);
+    }
 
-    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
-    const first = await registerExistingDraftInLibrary(projectRoot, {
-      relativePath: "assets/library/drafts/DraftA.png",
-    });
-    expect(first.ok).toBe(true);
-    const second = await registerExistingDraftInLibrary(projectRoot, {
-      relativePath: "assets/library/drafts/drafta.png",
-    });
-    expect(second.ok).toBe(true);
-    if (second.ok) expect(second.deduplicated).toBe(true);
-    const listed = await listReferences(projectRoot);
-    expect(listed.items).toHaveLength(1);
+    const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      const first = await registerExistingDraftInLibrary(projectRoot, {
+        relativePath: "assets/library/drafts/DraftA.png",
+      });
+      expect(first.ok).toBe(true);
+      const second = await registerExistingDraftInLibrary(projectRoot, {
+        relativePath: "assets/library/drafts/drafta.png",
+      });
+      expect(second.ok).toBe(true);
+      if (second.ok) expect(second.deduplicated).toBe(true);
+      const listed = await listReferences(projectRoot);
+      expect(listed.items).toHaveLength(1);
+    } finally {
+      platformSpy.mockRestore();
+    }
   });
 
   it("D10c-11: cleanOrphanReferences 不会删除与已引用或文档条目共享路径的文件与记录", async () => {
