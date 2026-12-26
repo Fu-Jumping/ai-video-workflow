@@ -425,7 +425,9 @@ function buildRenamedEntityRefDisplay(
 
 interface InternalRenamePlan extends SettingRenamePreview {
   projectRoot: string;
+  canonicalRoot: string;
   createdAt: string;
+  createdAtMs: number;
   fileChanges: Array<{
     relPath: string;
     before: string;
@@ -446,6 +448,57 @@ interface InternalRenamePlan extends SettingRenamePreview {
 
 const previewCache = new Map<string, InternalRenamePlan>();
 const PREVIEW_CACHE_MAX = 100;
+export const SETTING_RENAME_PREVIEW_TTL_MS = 15 * 60 * 1000;
+
+function canonicalCompareProjectRoot(value: string): string {
+  let resolved: string;
+  try {
+    resolved = realpathSync(value);
+  } catch {
+    resolved = path.resolve(value);
+  }
+  return normalizePathForCompare(resolved);
+}
+
+function pruneExpiredSettingRenamePreviews(nowMs: number = Date.now()): number {
+  let removed = 0;
+  for (const [previewId, plan] of previewCache.entries()) {
+    if (nowMs - plan.createdAtMs >= SETTING_RENAME_PREVIEW_TTL_MS) {
+      previewCache.delete(previewId);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+/**
+ * 清理设定改名预览缓存（U-207）：
+ * - 传入 projectRoot 时仅清理归属该项目的预览计划（按 realpath 与 resolve 双口径规范化比对，兼顾已删除临时目录与符号链接）；
+ * - 不传参数时清空全量缓存。
+ */
+export function clearSettingRenamePreviewCache(projectRoot?: string): number {
+  if (projectRoot === undefined) {
+    const removed = previewCache.size;
+    previewCache.clear();
+    return removed;
+  }
+  const targetCanonical = canonicalCompareProjectRoot(projectRoot);
+  const targetResolved = normalizePathForCompare(path.resolve(projectRoot));
+  let removed = 0;
+  for (const [previewId, plan] of previewCache.entries()) {
+    const planLiveCanonical = canonicalCompareProjectRoot(plan.projectRoot);
+    if (
+      plan.canonicalRoot === targetCanonical
+      || plan.canonicalRoot === targetResolved
+      || planLiveCanonical === targetCanonical
+      || planLiveCanonical === targetResolved
+    ) {
+      previewCache.delete(previewId);
+      removed += 1;
+    }
+  }
+  return removed;
+}
 
 function trimName(value: string): string {
   if (/[\r\n]/u.test(value)) {
@@ -1656,10 +1709,15 @@ export async function previewSettingRename(
     notes.push("没有检测到需要改名的文字差异。");
   }
 
+  const nowMs = Date.now();
+  pruneExpiredSettingRenamePreviews(nowMs);
+
   const plan: InternalRenamePlan = {
     previewId,
     projectRoot: root,
-    createdAt: new Date().toISOString(),
+    canonicalRoot: canonicalCompareProjectRoot(root),
+    createdAt: new Date(nowMs).toISOString(),
+    createdAtMs: nowMs,
     entityId: entity.entityId,
     category: entity.category,
     oldName: entity.name,
@@ -1703,17 +1761,9 @@ export async function applySettingRename(
     throw new SettingRenameError("invalid-input", parsed.error.issues.map((issue) => issue.message).join("；"));
   }
   const root = path.resolve(projectRoot);
-  const canonicalCompare = (value: string): string => {
-    let resolved: string;
-    try {
-      resolved = realpathSync(value);
-    } catch {
-      resolved = path.resolve(value);
-    }
-    return normalizePathForCompare(resolved);
-  };
+  pruneExpiredSettingRenamePreviews();
   const plan = previewCache.get(parsed.data.previewId);
-  if (plan === undefined || canonicalCompare(plan.projectRoot) !== canonicalCompare(root)) {
+  if (plan === undefined || canonicalCompareProjectRoot(plan.projectRoot) !== canonicalCompareProjectRoot(root)) {
     throw new SettingRenameError("preview-expired", "改名预览已失效，请重新预览后再确认应用。");
   }
 

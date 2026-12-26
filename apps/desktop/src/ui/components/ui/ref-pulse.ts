@@ -9,6 +9,7 @@ const SHOT_REF_ID_PATTERN = /^shot-[A-Za-z0-9_-]+$/u;
 const SCENE_REF_ID_PATTERN = /^scene-[A-Za-z0-9_-]+$/u;
 const PENDING_REF_JUMP_TTL_MS = 15_000;
 const activeTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
+const activeDoneCallbacks = new Map<HTMLElement, () => void>();
 
 let pendingJumpRefId: string | null = null;
 let pendingJumpExpiresAt = 0;
@@ -90,6 +91,11 @@ export function clearPulseOnElement(element: HTMLElement): void {
     clearTimeout(existing);
     activeTimers.delete(element);
   }
+  const onDone = activeDoneCallbacks.get(element);
+  if (onDone !== undefined) {
+    activeDoneCallbacks.delete(element);
+    onDone();
+  }
   element.classList.remove("avw-target-pulse", "avw-ref-pulse");
   element.removeAttribute("data-ref-pulsing");
 }
@@ -101,9 +107,16 @@ export function cancelAllRefPulses(): void {
     element.removeAttribute("data-ref-pulsing");
   }
   activeTimers.clear();
+  const callbacks = [...activeDoneCallbacks.values()];
+  activeDoneCallbacks.clear();
+  for (const onDone of callbacks) onDone();
 }
 
-export function pulseRefElement(element: HTMLElement, durationMs = AVW_REF_PULSE_MS): () => void {
+export function pulseRefElement(
+  element: HTMLElement,
+  durationMs = AVW_REF_PULSE_MS,
+  onDone?: () => void,
+): () => void {
   clearPulseOnElement(element);
   void element.offsetWidth;
   element.classList.add("avw-target-pulse", "avw-ref-pulse");
@@ -111,10 +124,16 @@ export function pulseRefElement(element: HTMLElement, durationMs = AVW_REF_PULSE
   if (typeof element.scrollIntoView === "function") {
     element.scrollIntoView({ behavior: "smooth", block: "center" });
   }
+  if (onDone !== undefined) {
+    activeDoneCallbacks.set(element, onDone);
+  }
   const timer = setTimeout(() => {
     activeTimers.delete(element);
+    const done = activeDoneCallbacks.get(element);
+    activeDoneCallbacks.delete(element);
     element.classList.remove("avw-target-pulse", "avw-ref-pulse");
     element.removeAttribute("data-ref-pulsing");
+    done?.();
   }, durationMs);
   activeTimers.set(element, timer);
   return () => clearPulseOnElement(element);
@@ -172,7 +191,10 @@ export function useMarkdownRefPulse(options: {
       handledMarkdownRefEvents.add(event);
       const target = findRefPulseTarget(refId, options.rootRef?.current ?? null) ?? findRefPulseTarget(refId, document);
       if (target !== null) {
-        const cleanup = pulseRefElement(target);
+        let cleanup!: () => void;
+        cleanup = pulseRefElement(target, AVW_REF_PULSE_MS, () => {
+          activeCleanupsRef.current.delete(cleanup);
+        });
         activeCleanupsRef.current.add(cleanup);
       }
       if (!detail?.stayInStep && !options.stayInStep) {

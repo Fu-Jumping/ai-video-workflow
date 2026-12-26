@@ -58,10 +58,10 @@ export function buildDiffHunks(lines: readonly DiffLineView[], contextLines: num
     }
     ranges.push(range);
   }
-  return ranges.map(([start, end]) => ({
+  return ranges.map(([start, end], index) => ({
     lines: lines.slice(start, end + 1),
-    hiddenBefore: start,
-    hiddenAfter: lines.length - 1 - end,
+    hiddenBefore: index === 0 ? start : start - ranges[index - 1]![1] - 1,
+    hiddenAfter: index === ranges.length - 1 ? lines.length - 1 - end : 0,
   }));
 }
 

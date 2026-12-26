@@ -87,7 +87,7 @@ import {
   type AudioLaneControlState,
   type AudioMixerTrackInput,
 } from "./delivery/audio-mixer.js";
-import { AudioTracksPanel, type LiveAudioTrackItem } from "./delivery/audio-tracks-panel.js";
+import { AudioTracksPanel, computeTimelineClipWidthPx, type LiveAudioTrackItem } from "./delivery/audio-tracks-panel.js";
 import { DeliveryExportReceipt, type ExportSummaryWithV2 } from "./delivery/delivery-export-receipt.js";
 import { DeliveryNextSteps } from "./delivery/delivery-next-steps.js";
 import { ExportPreflightPanel, type ExportRouteSelection } from "./delivery/export-preflight-panel.js";
@@ -2384,7 +2384,7 @@ export function SequencePage({
       const absEnd = sub.resolvedAbsEnd ?? absStart + MIN_CLIP_SECONDS;
       const leftPx = Math.round(absStart * safeTimelinePps);
       const widthPx = Math.max(
-        52,
+        24,
         Math.round(Math.max(MIN_CLIP_SECONDS, absEnd - absStart) * safeTimelinePps),
       );
       return { sub, absStart, absEnd, leftPx, widthPx, row: 0 };
@@ -4310,7 +4310,11 @@ export function SequencePage({
                       const isMissingClip = live.selection.status === "missing" && usage.clipType === "video";
                       const clipStartPx = win ? Math.round(win.startSeconds * safeTimelinePps) : 0;
                       const clipEndPx = win ? Math.round(win.endSeconds * safeTimelinePps) : clipStartPx + Math.round(2 * safeTimelinePps);
-                      const clipWidthPx = Math.max(2, clipEndPx - clipStartPx);
+                      const nextWin = timelineWindows[index + 1];
+                      const nextClipStartPx = nextWin ? Math.round(nextWin.startSeconds * safeTimelinePps) : null;
+                      const rawClipWidthPx = Math.max(1, clipEndPx - clipStartPx);
+                      const clipWidthPx = computeTimelineClipWidthPx(rawClipWidthPx, clipStartPx, nextClipStartPx, 18, 12);
+                      const isCompactVideoClip = clipWidthPx < 36;
                       const isNewClip =
                         viewByUsageId.get(usage.usageId) === undefined &&
                         viewByShotId.get(usage.shotId) === undefined;
@@ -4327,9 +4331,11 @@ export function SequencePage({
                             isSelected && "is-selected",
                             isMissingClip && "is-missing",
                             live.recalculationBlocked && "is-blocked",
+                            isCompactVideoClip && "is-compact",
                           )}
                           data-clip-end={win?.endSeconds.toFixed(3)}
                           data-clip-start={win?.startSeconds.toFixed(3)}
+                          data-compact={isCompactVideoClip ? "true" : undefined}
                           data-missing={isMissingClip ? "true" : undefined}
                           data-shot-id={usage.shotId}
                           data-testid="sequence-row"

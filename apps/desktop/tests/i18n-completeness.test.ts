@@ -891,4 +891,72 @@ describe("Shared i18n architecture completeness (6 languages incl. zh-TW)", () =
     }
     expect(tooLong).toEqual([]);
   });
+
+  it("U-216: standardizes '剪映' to Jianying across en/ja/fr/es catalogs and patterns, enforces mid-sentence lowercase nouns, and covers Stage 4 strings", () => {
+    const capCutViolations: string[] = [];
+    const missingJianying: string[] = [];
+    for (const loc of ["en", "ja", "fr", "es"] as const) {
+      const dict = LOCALE_CATALOGS[loc];
+      for (const [key, val] of Object.entries(dict)) {
+        if (/capcut/iu.test(val)) {
+          capCutViolations.push(`${loc}:${key} => ${val}`);
+        }
+        if (key.includes("剪映") && !/\bJianying\b/u.test(val)) {
+          missingJianying.push(`${loc}:${key} => ${val}`);
+        }
+      }
+    }
+    (patternsData as unknown as readonly (readonly unknown[])[]).forEach((tuple, idx) => {
+      const source = String(tuple[0] ?? "");
+      const joined = tuple.slice(3).map(String).join(" | ");
+      if (/capcut/iu.test(joined)) {
+        capCutViolations.push(`pat-${String(idx + 1).padStart(3, "0")}: ${joined}`);
+      }
+      if (source.includes("剪映")) {
+        for (const [locIdx, loc] of [[3, "en"], [4, "ja"], [5, "fr"], [6, "es"]] as const) {
+          const tpl = String(tuple[locIdx] ?? "");
+          if (!/\bJianying\b/u.test(tpl)) {
+            missingJianying.push(`pat-${String(idx + 1).padStart(3, "0")}[${loc}]: ${tpl}`);
+          }
+        }
+      }
+    });
+    expect(capCutViolations).toEqual([]);
+    expect(missingJianying).toEqual([]);
+    expect(EN_CATALOG["剪映草稿"]).toBe("Jianying Draft");
+    expect(EN_CATALOG["剪映后期剪辑清单"]).toBe("Jianying Post-Production Edit Checklist");
+
+    // Mid-sentence ordinary-noun lowercase invariants in en.json
+    expect(EN_CATALOG["通过修改 03_分镜与镜头/ 对应镜头的关键帧段落优化图片提示词，再组装刷新第 4 步发片总单。"]).toContain(
+      "Refine image prompts by editing each shot's keyframe section",
+    );
+    expect(EN_CATALOG["通过修改 03_分镜与镜头/ 对应镜头的视频提示词段落优化运镜、动作与声画约束，再组装刷新第 5 步发片总单。"]).toContain(
+      "each shot's video prompt section",
+    );
+    expect(EN_CATALOG["在 03_分镜与镜头/ 内容树中维护场、镜头组、镜头汇总与逐分镜的画面、关键帧和视频提示词。"]).toContain(
+      "Maintain scenes, shot groups, shot summaries, and per-shot visual, keyframe, and video prompts",
+    );
+    expect(EN_CATALOG["对照暗房选片结果定位画面/动态偏差，回到 03_分镜与镜头/ 或 02_世界设定/ 精准修订提示词。"]).toContain(
+      "to refine prompts accurately.",
+    );
+    expect(EN_CATALOG["当前正在查看/编辑此场内容，修改将直接影响对应分镜与设定。"]).toContain(
+      "this scene. Changes will directly affect linked shots and world settings.",
+    );
+    expect(EN_CATALOG["磁盘暂未找到该场次（可能已被移除或尚未整理入内容树）。"]).toMatch(/^This scene was not found/u);
+    expect(EN_CATALOG["磁盘暂未找到该镜头组（可能已被移除或尚未整理入内容树）。"]).toMatch(/^This shot group was not found/u);
+    expect(EN_CATALOG["磁盘暂未找到该镜头（可能已被移除或尚未整理入内容树）。"]).toMatch(/^This shot was not found/u);
+    expect(EN_CATALOG["参考文档不支持直接指派为定妆、关键帧或镜头视觉参考。"]).toContain(
+      "as master look, keyframe, or shot visual references.",
+    );
+    expect(EN_CATALOG["核对全片步骤完成度、开放返修工单、未审改稿与锁定镜头状态，推进当前阻塞环节。"]).toContain(
+      "open revision tickets, unreviewed proposals, and locked shot statuses",
+    );
+
+    // Stage 4 net-new keys synced across all 5 catalogs
+    for (const key of ["当前已有多个大文件正在上传处理，请稍后再试。", "当前暂无未登记文件"]) {
+      for (const loc of TARGET_LOCALES) {
+        expect(LOCALE_CATALOGS[loc][key]?.trim().length, `${loc}:${key}`).toBeGreaterThan(0);
+      }
+    }
+  });
 });

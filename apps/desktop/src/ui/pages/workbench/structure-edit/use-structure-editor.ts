@@ -37,7 +37,7 @@ export interface StructureEditForm {
   context: string;
   content: string;
   targetShotId: string;
-  position: number;
+  position: number | "";
 }
 
 const EMPTY_FORM: StructureEditForm = {
@@ -349,20 +349,31 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
       context: form.context,
       content: form.content,
       targetShotId: form.targetShotId,
-      position: form.position,
+      position: typeof form.position === "number" ? form.position : 0,
     };
     return buildStructureOperation(input);
   }, [form, snapshot]);
 
   const canPreview = useMemo(() => {
     if (isReadOnly || snapshot === null || busy || target === null) return false;
-    const hasValidPosition = Number.isInteger(form.position) && form.position >= 1;
-    if (form.action === "rename") return form.name.trim() !== "";
+    const hasValidPosition = typeof form.position === "number" && Number.isInteger(form.position) && form.position >= 1;
+    if (form.action === "rename") {
+      const nextName = form.name.trim();
+      return nextName !== "" && nextName !== target.name.trim();
+    }
     if (form.action === "add") return form.name.trim() !== "" && form.content.trim() !== "" && hasValidPosition;
     if (form.action === "set-settings") return true;
     if (form.action === "move") return form.targetShotId !== "" && form.targetShotId !== (target.parentId ?? "") && hasValidPosition;
+    if (form.action === "up") {
+      const idx = boards.findIndex((board) => board.id === target.id);
+      return idx > 0;
+    }
+    if (form.action === "down") {
+      const idx = boards.findIndex((board) => board.id === target.id);
+      return idx >= 0 && idx < boards.length - 1;
+    }
     return true;
-  }, [busy, form, isReadOnly, snapshot, target]);
+  }, [boards, busy, form, isReadOnly, snapshot, target]);
 
   const reloadSnapshot = useCallback(async () => {
     const seq = ++loadSeqRef.current;

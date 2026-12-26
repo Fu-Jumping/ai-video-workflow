@@ -786,6 +786,9 @@ describe("V6 Full UI Sweep · S3 Steps 1-3 & Structure Edit", () => {
     installDesktopStub({ apiRequest: api });
 
     const { rerender } = render(<StructureEditPanel defaultOpen shotId="shot-001" />);
+    const nameInput = await screen.findByLabelText<HTMLInputElement>("名称");
+    await waitFor(() => expect(nameInput).toBeEnabled());
+    await user.type(nameInput, "·改");
     const previewBtn = await screen.findByRole("button", { name: "预览影响" });
     await waitFor(() => expect(previewBtn).toBeEnabled());
     await user.click(previewBtn);

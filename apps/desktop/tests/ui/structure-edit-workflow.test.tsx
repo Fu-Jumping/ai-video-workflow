@@ -72,7 +72,8 @@ async function expand(user: ReturnType<typeof userEvent.setup>): Promise<HTMLInp
 }
 
 async function previewRename(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
-  await expand(user);
+  const nameInput = await expand(user);
+  await user.type(nameInput, "·修订");
   const previewButton = screen.getByRole("button", { name: "预览影响" });
   await waitFor(() => expect(previewButton).toBeEnabled());
   await user.click(previewButton);
@@ -198,6 +199,7 @@ describe("V2′ 结构编辑 · 预览影响", () => {
     renderPanel();
     const nameInput = await expand(user);
     await waitFor(() => expect(nameInput).toBeEnabled());
+    await user.type(nameInput, "·新");
 
     await user.click(screen.getByRole("button", { name: "预览影响" }));
     const busyButton = await screen.findByRole("button", { name: "预览中…" });
@@ -229,7 +231,7 @@ describe("V2′ 结构编辑 · 预览影响", () => {
     await user.click(confirmBox);
     await waitFor(() => expect(writeButton).toBeEnabled());
 
-    expect(previewBody).toMatchObject({ operations: [{ type: "rename", nodeId: SHOT_NODE_ID, name: "镜头-001" }] });
+    expect(previewBody).toMatchObject({ operations: [{ type: "rename", nodeId: SHOT_NODE_ID, name: "镜头-001·新" }] });
     noExternal(api);
   });
 

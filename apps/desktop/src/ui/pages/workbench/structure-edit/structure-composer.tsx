@@ -113,7 +113,7 @@ export function StructureComposer({ controller }: { controller: StructureEditorC
               type="number"
               min={1}
               value={form.position}
-              onChange={(event) => updateForm({ position: Number(event.target.value) })}
+              onChange={(event) => updateForm({ position: event.target.value === "" ? "" : Number(event.target.value) })}
               disabled={locked}
             />
           </div>
@@ -142,7 +142,7 @@ export function StructureComposer({ controller }: { controller: StructureEditorC
               type="number"
               min={1}
               value={form.position}
-              onChange={(event) => updateForm({ position: Number(event.target.value) })}
+              onChange={(event) => updateForm({ position: event.target.value === "" ? "" : Number(event.target.value) })}
               disabled={locked}
             />
           </div>

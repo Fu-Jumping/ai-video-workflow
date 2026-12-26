@@ -8,7 +8,25 @@ import { markdownOutline } from "../../lib/markdown-outline.js";
 import type { LineDiffEntry } from "../../lib/workbench-contracts.js";
 
 // 只保存当前桌面进程的阅读位置，项目/步骤/对象完整 key 由调用方提供。
+const MAX_READING_POSITIONS = 200;
 const readingPositions = new Map<string, number>();
+let readingPositionsEpoch = 0;
+
+function rememberReadingPosition(key: string, scrollTop: number): void {
+  if (readingPositions.has(key)) {
+    readingPositions.delete(key);
+  } else if (readingPositions.size >= MAX_READING_POSITIONS) {
+    const oldestKey = readingPositions.keys().next().value;
+    if (oldestKey !== undefined) readingPositions.delete(oldestKey);
+  }
+  readingPositions.set(key, scrollTop);
+}
+
+/** 切换或关闭项目时清空跨项目阅读滚动位置缓存。 */
+export function clearReadingPositions(): void {
+  readingPositions.clear();
+  readingPositionsEpoch += 1;
+}
 
 export interface DocumentReaderProps {
   documentKey: string;
@@ -22,6 +40,8 @@ export interface DocumentReaderProps {
  *  滚动时高亮当前小节；标题少于两处时不渲染目录，免得只有一条的「目录」白占宽度。 */
 export function DocumentReader({ documentKey, content, title, focusLine }: DocumentReaderProps) {
   const container = useRef<HTMLDivElement>(null);
+  const lastDocumentKeyRef = useRef<string | null>(null);
+  const appliedFocusKeyRef = useRef<string | null>(null);
   const outline = useMemo(() => markdownOutline(content), [content]);
   const [activeLine, setActiveLine] = useState<number | null>(null);
 
@@ -41,40 +61,53 @@ export function DocumentReader({ documentKey, content, title, focusLine }: Docum
   useLayoutEffect(() => {
     const element = container.current;
     if (element === null) return;
-    element.scrollTop = readingPositions.get(documentKey) ?? 0;
+    const effectEpoch = readingPositionsEpoch;
+    if (lastDocumentKeyRef.current !== documentKey) {
+      lastDocumentKeyRef.current = documentKey;
+      appliedFocusKeyRef.current = null;
+      element.scrollTop = readingPositions.get(documentKey) ?? 0;
+    }
     let pulseTimer: ReturnType<typeof setTimeout> | null = null;
     let pulsedNode: HTMLElement | null = null;
-    if (focusLine !== undefined) {
-      // Markdown 锚点只落在块级起始行，块内行/空行无精确锚点：回退到不大于目标行的最近锚点，目标在首锚点之前时取首锚点。
-      let target = element.querySelector<HTMLElement>(`[data-document-line="${focusLine}"]`);
-      if (target === null) {
-        let bestLine = -Infinity;
-        let firstLine = Infinity;
-        let first: HTMLElement | null = null;
-        for (const node of element.querySelectorAll<HTMLElement>("[data-document-line]")) {
-          const line = Number(node.getAttribute("data-document-line"));
-          if (!Number.isFinite(line)) continue;
-          if (line < firstLine) { firstLine = line; first = node; }
-          if (line <= focusLine && line > bestLine) { bestLine = line; target = node; }
+    if (focusLine === undefined) {
+      appliedFocusKeyRef.current = null;
+    } else {
+      const focusKey = `${documentKey}:${focusLine}`;
+      if (appliedFocusKeyRef.current !== focusKey) {
+        // Markdown 锚点只落在块级起始行，块内行/空行无精确锚点：回退到不大于目标行的最近锚点，目标在首锚点之前时取首锚点。
+        let target = element.querySelector<HTMLElement>(`[data-document-line="${focusLine}"]`);
+        if (target === null) {
+          let bestLine = -Infinity;
+          let firstLine = Infinity;
+          let first: HTMLElement | null = null;
+          for (const node of element.querySelectorAll<HTMLElement>("[data-document-line]")) {
+            const line = Number(node.getAttribute("data-document-line"));
+            if (!Number.isFinite(line)) continue;
+            if (line < firstLine) { firstLine = line; first = node; }
+            if (line <= focusLine && line > bestLine) { bestLine = line; target = node; }
+          }
+          if (target === null) target = first;
         }
-        if (target === null) target = first;
-      }
-      if (target !== null) {
-        target.scrollIntoView?.({ block: "center" });
-        target.classList.add("avw-target-pulse");
-        pulsedNode = target;
-        pulseTimer = setTimeout(() => {
-          pulsedNode?.classList.remove("avw-target-pulse");
-        }, 2200);
+        if (target !== null) {
+          appliedFocusKeyRef.current = focusKey;
+          target.scrollIntoView?.({ block: "center" });
+          target.classList.add("avw-target-pulse");
+          pulsedNode = target;
+          pulseTimer = setTimeout(() => {
+            pulsedNode?.classList.remove("avw-target-pulse");
+          }, 2200);
+        }
       }
     }
     syncActive(element);
     return () => {
       if (pulseTimer !== null) clearTimeout(pulseTimer);
       pulsedNode?.classList.remove("avw-target-pulse");
-      readingPositions.set(documentKey, element.scrollTop);
+      if (effectEpoch === readingPositionsEpoch) {
+        rememberReadingPosition(documentKey, element.scrollTop);
+      }
     };
-  }, [documentKey, focusLine]);
+  }, [documentKey, focusLine, content]);
 
   /** 点目录：按源行号找块，只在阅读器自己这一层滚动（不惊动外层工作区）。 */
   const jump = (line: number): void => {
@@ -111,7 +144,7 @@ export function DocumentReader({ documentKey, content, title, focusLine }: Docum
           </ul>
         </nav>
       )}
-      <div ref={container} role="region" aria-label={`${title ?? "文档正文"}阅读区`} tabIndex={0} className="document-reader" data-testid="document-reader" onScroll={(event) => { readingPositions.set(documentKey, event.currentTarget.scrollTop); syncActive(event.currentTarget); }}>
+      <div ref={container} role="region" aria-label={`${title ?? "文档正文"}阅读区`} tabIndex={0} className="document-reader" data-testid="document-reader" onScroll={(event) => { rememberReadingPosition(documentKey, event.currentTarget.scrollTop); syncActive(event.currentTarget); }}>
         <article className="document-prose" aria-label={title ?? "文档正文"}>
           {title && <UserText as="h2" className="text-headline-sm mb-5">{title}</UserText>}
           <MarkdownView content={content} lineNumbers />

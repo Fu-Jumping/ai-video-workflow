@@ -1,5 +1,5 @@
 // 工作流步骤页（策划与剧本 / 世界设定 / 分镜与镜头 / 关键帧生成 / 视频生成 / 发布物料）：
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 
 import { Button } from "../../components/ui/button.js";
 import { useMarkdownRefPulse } from "../../components/ui/ref-pulse.js";
@@ -8,12 +8,25 @@ import { rememberWorkspaceShot, useWorkspaceShot } from "../../components/worksp
 import { parseShotIdFromRelPath } from "../../lib/review-peek-client.js";
 import { navigate, type RouteParams, type StepRoute } from "../../lib/router.js";
 import { getOpenSummary } from "../../lib/session-store.js";
-import { ImagesWorkspace } from "./images-workspace.js";
-import { PublishWorkspace } from "./publish-workspace.js";
-import { ScriptWorkspace } from "./script-workspace.js";
-import { SettingsWorkspace } from "./settings-workspace.js";
-import { StoryboardWorkspace } from "./storyboard-workspace.js";
-import { VideosWorkspace } from "./videos-workspace.js";
+
+// U-224: 各步骤重型工作台按需懒加载拆包，减轻首屏单包体积。
+const ScriptWorkspace = lazy(() => import("./script-workspace.js").then((m) => ({ default: m.ScriptWorkspace })));
+const SettingsWorkspace = lazy(() => import("./settings-workspace.js").then((m) => ({ default: m.SettingsWorkspace })));
+const StoryboardWorkspace = lazy(() => import("./storyboard-workspace.js").then((m) => ({ default: m.StoryboardWorkspace })));
+const ImagesWorkspace = lazy(() => import("./images-workspace.js").then((m) => ({ default: m.ImagesWorkspace })));
+const VideosWorkspace = lazy(() => import("./videos-workspace.js").then((m) => ({ default: m.VideosWorkspace })));
+const PublishWorkspace = lazy(() => import("./publish-workspace.js").then((m) => ({ default: m.PublishWorkspace })));
+
+const stepSuspenseFallback = (
+  <div
+    className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground"
+    role="status"
+    aria-live="polite"
+    data-testid="step-suspense-fallback"
+  >
+    加载中…
+  </div>
+);
 
 /** 按职责装配各工作流步骤工作台与材料区。 */
 export function StepPage({
@@ -44,7 +57,9 @@ function StepPublishWorkspace() {
           <Button onClick={() => navigate("open")}>打开项目</Button>
         </div>
       ) : (
-        <PublishWorkspace projectRoot={summary.projectRoot} />
+        <Suspense fallback={stepSuspenseFallback}>
+          <PublishWorkspace projectRoot={summary.projectRoot} />
+        </Suspense>
       )}
     </section>
   );
@@ -95,38 +110,40 @@ function StepDocumentWorkspace({
         <div ref={workspaceRef} className="step-workspace">
           <div className="step-materials">
             <div className="step-document-region">
-              {step === "planning" ? (
-                <ScriptWorkspace projectRoot={projectRoot} />
-              ) : step === "settings" ? (
-                <SettingsWorkspace projectRoot={projectRoot} />
-              ) : step === "storyboard" ? (
-                <StoryboardWorkspace
-                  projectRoot={projectRoot}
-                  {...(resolvedShotId !== undefined ? { initialShotId: resolvedShotId } : {})}
-                  onShotChange={(id) => {
-                    rememberWorkspaceShot(projectRoot, id);
-                    navigate("storyboard", { shot: id }, { skipGuards: true });
-                  }}
-                />
-              ) : step === "images" ? (
-                <ImagesWorkspace
-                  projectRoot={projectRoot}
-                  {...(resolvedShotId !== undefined ? { initialShotId: resolvedShotId } : {})}
-                  onShotChange={(id) => {
-                    rememberWorkspaceShot(projectRoot, id);
-                    navigate("images", { shot: id }, { skipGuards: true });
-                  }}
-                />
-              ) : (
-                <VideosWorkspace
-                  projectRoot={projectRoot}
-                  {...(resolvedShotId !== undefined ? { initialShotId: resolvedShotId } : {})}
-                  onShotChange={(id) => {
-                    rememberWorkspaceShot(projectRoot, id);
-                    navigate("videos", { shot: id }, { skipGuards: true });
-                  }}
-                />
-              )}
+              <Suspense fallback={stepSuspenseFallback}>
+                {step === "planning" ? (
+                  <ScriptWorkspace projectRoot={projectRoot} />
+                ) : step === "settings" ? (
+                  <SettingsWorkspace projectRoot={projectRoot} />
+                ) : step === "storyboard" ? (
+                  <StoryboardWorkspace
+                    projectRoot={projectRoot}
+                    {...(resolvedShotId !== undefined ? { initialShotId: resolvedShotId } : {})}
+                    onShotChange={(id) => {
+                      rememberWorkspaceShot(projectRoot, id);
+                      navigate("storyboard", { shot: id }, { skipGuards: true });
+                    }}
+                  />
+                ) : step === "images" ? (
+                  <ImagesWorkspace
+                    projectRoot={projectRoot}
+                    {...(resolvedShotId !== undefined ? { initialShotId: resolvedShotId } : {})}
+                    onShotChange={(id) => {
+                      rememberWorkspaceShot(projectRoot, id);
+                      navigate("images", { shot: id }, { skipGuards: true });
+                    }}
+                  />
+                ) : (
+                  <VideosWorkspace
+                    projectRoot={projectRoot}
+                    {...(resolvedShotId !== undefined ? { initialShotId: resolvedShotId } : {})}
+                    onShotChange={(id) => {
+                      rememberWorkspaceShot(projectRoot, id);
+                      navigate("videos", { shot: id }, { skipGuards: true });
+                    }}
+                  />
+                )}
+              </Suspense>
             </div>
           </div>
         </div>

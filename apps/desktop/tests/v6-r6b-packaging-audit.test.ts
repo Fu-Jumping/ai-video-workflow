@@ -57,7 +57,7 @@ async function writeTestAsar(asarPath: string, entries: Record<string, string>):
 const PRODUCTION_UI_HTML = [
   "<!doctype html>",
   '<html lang="zh-CN"><head>',
-  '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\' data:; img-src \'self\' data: avw-media:; media-src \'self\' avw-media: blob:; frame-src \'none\'; object-src \'none\'; connect-src \'self\'" />',
+  '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\' data:; img-src \'self\' data: avw-media:; media-src \'self\' avw-media: blob:; frame-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'; connect-src \'self\'" />',
   "</head><body>CraneFilm</body></html>\n",
 ].join("");
 

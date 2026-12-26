@@ -459,7 +459,7 @@ describe("B3-C / V5 P4 UI：Step 7 独立发布物料页（#/publish）与手机
     window.location.hash = "#/publish";
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("step-publish")).toBeInTheDocument());
-    expect(screen.getByTestId("publish-workspace")).toBeInTheDocument();
+    expect(await screen.findByTestId("publish-workspace")).toBeInTheDocument();
 
     // 静态审计 B3-C 新增/改动代码：零 border-l-、零 .exec(、零 shell: true
     const filesToCheck = [

@@ -1315,6 +1315,14 @@ html[data-theme="light"] .prod-inspector,
   }
 }
 
+.prod-audio-clip.is-compact {
+  padding-inline: 3px;
+}
+.prod-audio-clip.is-compact .prod-audio-clip-badges,
+.prod-audio-clip.is-compact .prod-audio-clip-name {
+  display: none;
+}
+
 .prod-audio-clip-delete {
   position: absolute;
   inset-inline-end: 7px;
@@ -1600,6 +1608,24 @@ html[data-theme="light"] .prod-tl-clip.is-selected,
   .prod-tl-clip [data-testid="segment-status"] {
     display: none;
   }
+}
+
+.prod-tl-clip.is-compact {
+  padding-inline: 3px;
+  overflow: visible;
+}
+.prod-tl-clip.is-compact::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline: -6px;
+  min-inline-size: 18px;
+}
+.prod-tl-clip.is-compact .prod-tl-clip-title,
+.prod-tl-clip.is-compact .prod-tl-clip-meta,
+.prod-tl-clip.is-compact .prod-tl-clip-indicators,
+.prod-tl-clip.is-compact .prod-tl-clip-pill {
+  display: none;
 }
 
 /* 右侧视频片段检查器（与音频检查器共用暗房双主题令牌与堆叠时间码基线） */

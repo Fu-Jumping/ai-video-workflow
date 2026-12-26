@@ -418,7 +418,9 @@ html[data-theme="light"],
 }
 
 /* === 7. 衍生混色 + shadcn 语义全量映射 === */
-:root {
+:root,
+[data-theme="dark"],
+[data-theme="light"] {
   --wb-accent-wash: color-mix(in oklab, var(--wb-accent) 14%, transparent);
   --wb-accent-soft: var(--wb-accent-wash);
   --wb-ok-wash: color-mix(in oklab, var(--wb-ok) 14%, transparent);

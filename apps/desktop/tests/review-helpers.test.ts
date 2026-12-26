@@ -70,6 +70,25 @@ describe("diff-hunks（只看改动段的阅读模型）", () => {
     const onlyContext: LineDiffEntry[] = [entry("context", "a\nb\nc", 1, 1)];
     expect(buildDiffHunks(flattenDiffEntries(onlyContext))).toHaveLength(0);
   });
+
+  it("U-212 buildDiffHunks：多段改动各自统计与相邻段之间的实际省略行数，不重复累加全文偏移", () => {
+    // 25 行：索引 0..5 context (6), 6 removed, 7..17 context (11), 18 added, 19..24 context (6)
+    const multi: LineDiffEntry[] = [
+      entry("context", Array.from({ length: 6 }, (_, i) => `top-${i + 1}`).join("\n"), 1, 1),
+      entry("removed", "old-7", 7),
+      entry("context", Array.from({ length: 11 }, (_, i) => `mid-${i + 1}`).join("\n"), 8, 7),
+      entry("added", "new-18", undefined, 18),
+      entry("context", Array.from({ length: 6 }, (_, i) => `bot-${i + 1}`).join("\n"), 19, 19),
+    ];
+    const hunks = buildDiffHunks(flattenDiffEntries(multi), 2);
+    expect(hunks).toHaveLength(2);
+    // Hunk 0 covers [4..8] -> hiddenBefore = 4, hiddenAfter = 0 (gap belongs to Hunk 1's hiddenBefore)
+    expect(hunks[0]!.hiddenBefore).toBe(4);
+    expect(hunks[0]!.hiddenAfter).toBe(0);
+    // Hunk 1 covers [16..20] -> gap [9..15] = 7 lines; trailing [21..24] = 4 lines
+    expect(hunks[1]!.hiddenBefore).toBe(7);
+    expect(hunks[1]!.hiddenAfter).toBe(4);
+  });
 });
 
 describe("proposal-grouping（跨镜头大提案分组）", () => {

@@ -70,8 +70,21 @@ function updateRuntimeIncident(directory: string, update: () => Promise<void>): 
   });
 }
 
-export async function recordRuntimeIncident(log: RuntimeLog, kind: IncidentKind, error: unknown, recoverable: boolean): Promise<RuntimeIncident> {
-  const receipt: RuntimeIncident = { at: new Date().toISOString(), kind, recoverable, message: "运行出现异常。已完成的项目事实保留，请重新打开应用核对未完成任务。" };
+const DEFAULT_RECORDED_INCIDENT_MESSAGE = "运行出现异常。已完成的项目事实保留，请重新打开应用核对未完成任务。";
+const DEFAULT_READ_INCIDENT_MESSAGE = "上次运行出现异常，请在任务中心核对未完成任务和已有回执。";
+
+export async function recordRuntimeIncident(
+  log: RuntimeLog,
+  kind: IncidentKind,
+  error: unknown,
+  recoverable: boolean,
+  recordedMessage?: string,
+): Promise<RuntimeIncident> {
+  const normalizedMessage =
+    typeof recordedMessage === "string" && recordedMessage.trim().length > 0
+      ? recordedMessage.trim()
+      : DEFAULT_RECORDED_INCIDENT_MESSAGE;
+  const receipt: RuntimeIncident = { at: new Date().toISOString(), kind, recoverable, message: normalizedMessage };
   log.write("error", kind, { error, recoverable });
   await updateRuntimeIncident(log.directory, async () => {
     const target = incidentFile(log.directory);
@@ -90,7 +103,15 @@ export async function readRuntimeIncident(directory: string): Promise<RuntimeInc
   try {
     const value = JSON.parse(await readFile(incidentFile(directory), "utf8")) as RuntimeIncident;
     if (typeof value.at !== "string" || typeof value.recoverable !== "boolean" || !["main-exception", "unhandled-rejection", "service-exit", "service-start", "renderer-load", "renderer-gone"].includes(value.kind)) return null;
-    return { at: value.at, kind: value.kind, recoverable: value.recoverable, message: "上次运行出现异常，请在任务中心核对未完成任务和已有回执。" };
+    const storedMessage = typeof value.message === "string" ? value.message.trim() : "";
+    return {
+      at: value.at,
+      kind: value.kind,
+      recoverable: value.recoverable,
+      message: storedMessage.length > 0 && storedMessage !== DEFAULT_RECORDED_INCIDENT_MESSAGE
+        ? storedMessage
+        : DEFAULT_READ_INCIDENT_MESSAGE,
+    };
   } catch { return null; }
 }
 

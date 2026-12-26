@@ -1852,8 +1852,8 @@ export function LibraryPage() {
               <h2 className="text-sm font-semibold">清理孤图</h2>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-              <p className="text-[var(--wb-ink-2)]">
-                {`将 ${orphans.length} 个未登记文件移入回收站。`}
+              <p className="text-[var(--wb-ink-2)]" data-testid="library-clean-orphans-summary">
+                {orphans.length === 0 ? "当前暂无未登记文件" : `将 ${orphans.length} 个未登记文件移入回收站。`}
               </p>
               {dialogError ? (
                 <p
@@ -1878,7 +1878,8 @@ export function LibraryPage() {
               </button>
               <button
                 type="button"
-                disabled={isReadOnly || busyAction}
+                data-testid="library-clean-orphans-confirm"
+                disabled={isReadOnly || busyAction || orphans.length === 0}
                 onClick={() => void handleCleanOrphans()}
                 className="wb-btn-chip is-primary"
               >

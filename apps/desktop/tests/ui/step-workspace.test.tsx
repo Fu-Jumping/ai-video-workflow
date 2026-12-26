@@ -128,7 +128,7 @@ describe("步骤工作区骨架", () => {
       const expectedHref = page === "delivery" ? "#/production" : `#/${page}`;
       expect(screen.getByTestId("project-navigation").querySelector('[aria-current="page"]')?.getAttribute("href")?.split("?")[0]).toBe(expectedHref);
       if (page === "publish") expect(screen.getByTestId("step-publish")).toBeInTheDocument();
-      else if (page === "delivery" || page === "production") expect(screen.getByTestId("sequence-page")).toBeInTheDocument();
+      else if (page === "delivery" || page === "production") expect(await screen.findByTestId("sequence-page")).toBeInTheDocument();
       else if (page === "planning") {
         expect(await screen.findByTestId("script-workspace")).toBeInTheDocument();
         expect(screen.queryByTestId("workspace-documents")).toBeNull();

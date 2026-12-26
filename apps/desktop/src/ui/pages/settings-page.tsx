@@ -1243,6 +1243,13 @@ export function SettingsPage({
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [pendingExternalUrl, setPendingExternalUrl] = useState<string | null>(null);
   const externalReturnFocusRef = useRef<HTMLButtonElement | null>(null);
+
+  // U-212: 等 ExternalLinkConfirmDialog / FocusTrapDialog 卸载并完成焦点归还后再清空引用，避免残留旧按钮引用。
+  useEffect(() => {
+    if (pendingExternalUrl === null) {
+      externalReturnFocusRef.current = null;
+    }
+  }, [pendingExternalUrl]);
   const [ffmpegPathInput, setFfmpegPathInput] = useState("");
   const [ffmpegProbeBusy, setFfmpegProbeBusy] = useState(false);
   const [ffmpegSaveBusy, setFfmpegSaveBusy] = useState(false);
@@ -2290,9 +2297,7 @@ export function SettingsPage({
                 }}
                 onRequestOpenExternal={(url, triggerEl) => {
                   if (!url) return;
-                  if (triggerEl instanceof HTMLButtonElement) {
-                    externalReturnFocusRef.current = triggerEl;
-                  }
+                  externalReturnFocusRef.current = triggerEl instanceof HTMLButtonElement ? triggerEl : null;
                   setPendingExternalUrl(url);
                 }}
               />

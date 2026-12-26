@@ -311,17 +311,18 @@ describe("SW-P0-09 / SW-P0-11 / SW-P1-26 / SW-P2-06 · 素材库竞态、取消�
         method: "GET",
         path: /^\/api\/project\/references/u,
         respond: (_m, reqPath) => {
+          const mockOrphans = [{ relativePath: "assets/library/references/orphan-1.png", fileName: "orphan-1.png", directory: "references" as const }];
           if (reqPath.includes("filter=all")) {
             return okBody({
               items: [makeReferenceItem()],
               counts: { all: 1, external: 1, freeform_gen: 0, unreferenced: 1, missing: 0 },
-              orphans: [],
+              orphans: mockOrphans,
             });
           }
           return okBody({
             items: [],
             counts: { all: 1, external: 1, freeform_gen: 0, unreferenced: 1, missing: 0 },
-            orphans: [],
+            orphans: mockOrphans,
           });
         },
       },

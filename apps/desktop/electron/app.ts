@@ -13,9 +13,10 @@ import path from "node:path";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { app, BrowserWindow, crashReporter, dialog, ipcMain, nativeTheme, powerMonitor, protocol, safeStorage, shell, type Session } from "electron";
+import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, safeStorage, shell, type MenuItemConstructorOptions, type Session } from "electron";
 import { materialKind, prepareHumanMaterial } from "./human-materials.js";
 import {
+  buildMacAppMenuTemplate,
   getMainProcessStrings,
   parseStoredLocaleMode,
   translateMainDynamicText,
@@ -208,12 +209,38 @@ const hardenedSessions = new WeakSet<object>();
 const hardenedWebContents = new WeakSet<object>();
 
 /**
- * 最小权限收口（U-054）：仅允许安全剪贴板写入（clipboard-sanitized-write），
- * 默认拒绝摄像头、麦克风、定位、通知、录屏、剪贴板读取及 USB/串口/蓝牙等设备权限。
+ * 构造主进程响应头 CSP（U-204）：与渲染层 <meta> CSP 互为双保险，并补充 <meta> 无法生效的 frame-ancestors 'none'。
+ * 仅在非打包态且存在合法回环 dev server 时保留本地研发 connect-src，生产打包态始终收紧为 connect-src 'self'。
+ */
+export function buildResponseHeaderCsp(allowDevLoopback: boolean): string {
+  const connectSrc = allowDevLoopback
+    ? "connect-src 'self' ws://127.0.0.1:* ws://localhost:* ws://[::1]:* http://127.0.0.1:* http://localhost:* http://[::1]:*"
+    : "connect-src 'self'";
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self' data:",
+    "img-src 'self' data: avw-media:",
+    "media-src 'self' avw-media: blob:",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+    connectSrc,
+  ].join("; ");
+}
+
+/**
+ * 最小权限收口（U-054）与文档响应头 CSP 加固（U-204）：仅允许安全剪贴板写入（clipboard-sanitized-write），
+ * 默认拒绝摄像头、麦克风、定位、通知、录屏、剪贴板读取及 USB/串口/蓝牙等设备权限；
+ * 若 Session 暴露 webRequest.onHeadersReceived，则为 mainFrame/subFrame 文档响应注入含 frame-ancestors 'none' 的 CSP 响应头。
  */
 export function hardenSessionPermissions(
   ses: Partial<Session> | null | undefined,
   onDenied?: (event: string, details: Record<string, unknown>) => void,
+  options?: { allowDevLoopback?: boolean },
 ): void {
   if (!ses || typeof ses !== "object" || hardenedSessions.has(ses)) return;
   hardenedSessions.add(ses);
@@ -238,6 +265,29 @@ export function hardenSessionPermissions(
           deviceType: typeof details?.deviceType === "string" ? details.deviceType : "unknown",
         });
         return false;
+      });
+    }
+    const webRequest = ses.webRequest;
+    if (webRequest && typeof webRequest.onHeadersReceived === "function") {
+      const allowDevLoopback =
+        options?.allowDevLoopback
+        ?? (!isAppPackaged() && resolveDevRendererUrl(process.env.ELECTRON_RENDERER_URL, isAppPackaged()) !== null);
+      const headerCsp = buildResponseHeaderCsp(allowDevLoopback);
+      webRequest.onHeadersReceived((details, callback) => {
+        const resourceType = details?.resourceType;
+        if (resourceType !== "mainFrame" && resourceType !== "subFrame") {
+          callback(details?.responseHeaders ? { responseHeaders: details.responseHeaders } : {});
+          return;
+        }
+        const nextHeaders: Record<string, string | string[]> = {};
+        if (details.responseHeaders && typeof details.responseHeaders === "object") {
+          for (const [key, value] of Object.entries(details.responseHeaders)) {
+            if (key.toLowerCase() === "content-security-policy") continue;
+            nextHeaders[key] = value;
+          }
+        }
+        nextHeaders["Content-Security-Policy"] = [headerCsp];
+        callback({ responseHeaders: nextHeaders });
       });
     }
   } catch (error: unknown) {
@@ -342,7 +392,7 @@ async function handleIncident(kind: IncidentKind, error: unknown, recoverable: b
     const cleanupExitTimer = setTimeout(() => app.exit?.(1), 8000);
     cleanupExitTimer.unref?.();
     await Promise.allSettled([
-      recordRuntimeIncident(runtimeLog, kind, error, false),
+      recordRuntimeIncident(runtimeLog, kind, error, false, getMainStrings().runtimeIncidentRecordedMessage),
       shutdownShellResources(),
     ]);
     clearTimeout(cleanupExitTimer);
@@ -353,7 +403,7 @@ async function handleIncident(kind: IncidentKind, error: unknown, recoverable: b
     app.exit?.(1);
     return;
   }
-  await recordRuntimeIncident(runtimeLog, kind, error, true);
+  await recordRuntimeIncident(runtimeLog, kind, error, true, getMainStrings().runtimeIncidentRecordedMessage);
   if (!SMOKE) {
     const s = getMainStrings();
     try { await dialog.showMessageBox({ type: "error", title: s.incidentTitle, message: s.incidentRecoverableMessage, detail: s.incidentDetail, buttons: [s.acknowledgeButton] }); } catch {}
@@ -428,6 +478,14 @@ function readElectronPreferredLanguages(): string[] {
 
 function getMainStrings(): MainProcessStrings {
   return getMainProcessStrings(currentLocaleMode, readElectronPreferredLanguages());
+}
+
+function syncApplicationMenu(): void {
+  if (process.platform !== "darwin") return;
+  if (typeof Menu?.buildFromTemplate !== "function" || typeof Menu?.setApplicationMenu !== "function") return;
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(buildMacAppMenuTemplate(getMainStrings()) as MenuItemConstructorOptions[]),
+  );
 }
 
 function readPersistedLocaleMode(settingsDirectory: string): LocaleMode {
@@ -907,6 +965,7 @@ function registerIpc(settingsDirectory: string): void {
       && payload.data?.localeMode !== undefined
     ) {
       currentLocaleMode = parseStoredLocaleMode(payload.data.localeMode);
+      syncApplicationMenu();
     }
     const previousProjectRoot = openedProjectRoot;
     let switchedProjectRoot = false;
@@ -1087,6 +1146,7 @@ app.whenReady().then(async () => {
   // 密钥编解码只用系统安全存储（Windows 走 DPAPI）；本层不打印、不记录、不落盘任何密钥材料。
   const settingsDirectory = resolveAppSettingsDirectory();
   currentLocaleMode = readPersistedLocaleMode(settingsDirectory);
+  syncApplicationMenu();
   const settingsSecretCodec = createSafeStorageSecretCodec(safeStorage);
   try {
     if (serviceMode === "乙-独立子进程") {
@@ -1140,7 +1200,7 @@ app.whenReady().then(async () => {
         onExit: (info) => {
           setOpenedProjectRoot(null);
           void clearRendererSessionCaches();
-          void recordRuntimeIncident(runtimeLog, "service-exit", info, true);
+          void recordRuntimeIncident(runtimeLog, "service-exit", info, true, getMainStrings().runtimeIncidentRecordedMessage);
           if (!info.restartScheduled && !SMOKE) {
             const s = getMainStrings();
             void dialog.showMessageBox({ type: "warning", title: s.serviceStoppedTitle, message: s.serviceStoppedMessage, buttons: [s.acknowledgeButton] }).catch(() => undefined);
@@ -1196,7 +1256,7 @@ app.whenReady().then(async () => {
       }
     }
   } catch (error) {
-    await recordRuntimeIncident(runtimeLog, "service-start", error, false);
+    await recordRuntimeIncident(runtimeLog, "service-start", error, false, getMainStrings().runtimeIncidentRecordedMessage);
     if (!SMOKE) {
       const s = getMainStrings();
       dialog.showErrorBox(s.serviceNotStartedTitle, s.serviceNotStartedDetail);

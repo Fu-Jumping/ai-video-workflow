@@ -91,10 +91,10 @@ describe("App Shell · 框架结构", () => {
     expect(screen.getByRole("link", { name: "工作流" })).toHaveAttribute("data-active", "true");
   });
 
-  it("第 6 步成片制作与导出直接挂载 SequencePage，彻底消除「生产清单」字样", () => {
+  it("第 6 步成片制作与导出直接挂载 SequencePage，彻底消除「生产清单」字样", async () => {
     window.location.hash = "#/production";
     render(<App loadDocuments={emptyDocuments} />);
-    expect(screen.getByTestId("sequence-page")).toBeInTheDocument();
+    expect(await screen.findByTestId("sequence-page")).toBeInTheDocument();
     expect(screen.queryByTestId("step-production")).toBeNull();
     expect(screen.getByTestId("app-titlebar")).toHaveTextContent("成片制作与导出");
     expect(document.body.textContent ?? "").not.toContain("生产清单");

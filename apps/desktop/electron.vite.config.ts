@@ -35,7 +35,7 @@ function resolveGitShortSha(): string {
 
 export function tightenCspContent(content: string): string {
   const directives = content
-    .replace(/(?:^|\s+)(?:ws|http):\/\/(?:127\.0\.0\.1|localhost):\*/gu, "")
+    .replace(/(?:^|\s+)(?:ws|http):\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(?:\*|\d+)/gu, "")
     .split(";")
     .map((part) => part.replace(/\s{2,}/gu, " ").trim())
     .filter((part) => part.length > 0);
@@ -44,6 +44,12 @@ export function tightenCspContent(content: string): string {
   }
   if (!directives.some((part) => /^object-src\b/iu.test(part))) {
     directives.push("object-src 'none'");
+  }
+  if (!directives.some((part) => /^base-uri\b/iu.test(part))) {
+    directives.push("base-uri 'none'");
+  }
+  if (!directives.some((part) => /^form-action\b/iu.test(part))) {
+    directives.push("form-action 'none'");
   }
   return directives.join("; ");
 }
@@ -63,6 +69,47 @@ function tightenProductionCspPlugin() {
       );
     },
   };
+}
+
+export function filterRendererRollupWarning(
+  warning: { code?: string; message?: string; id?: string },
+  warn: (warning: { code?: string; message?: string; id?: string }) => void,
+): void {
+  const idOrMsg = `${warning.id ?? ""} ${warning.message ?? ""}`;
+  if (
+    warning.code === "MODULE_LEVEL_DIRECTIVE"
+    && typeof warning.message === "string"
+    && warning.message.includes('"use client"')
+    && /(?:^|[/"'\\])lucide-react(?:[/"'\\]|$)/u.test(idOrMsg)
+  ) {
+    return;
+  }
+  warn(warning);
+}
+
+export function resolveRendererManualChunk(id: string): string | undefined {
+  const norm = id.replace(/\\/gu, "/");
+  if (norm.endsWith(".css")) return undefined;
+  if (norm.includes("/src/shared/i18n/catalogs/") || norm.endsWith("/src/shared/i18n/patterns-data.json")) {
+    return "i18n-data";
+  }
+  if (/\/node_modules\/(?:react|react-dom|scheduler)\//u.test(norm)) {
+    return "vendor-react";
+  }
+  if (/\/node_modules\/lucide-react\//u.test(norm)) {
+    return "vendor-icons";
+  }
+  if (
+    /\/node_modules\/(?:react-markdown|remark-|rehype-|unified|mdast-|micromark|hast-|unist-|vfile|property-information|comma-separated-tokens|space-separated-tokens|decode-named-character-reference|character-entities)/u.test(
+      norm,
+    )
+  ) {
+    return "vendor-markdown";
+  }
+  if (/\/node_modules\/zod\//u.test(norm)) {
+    return "vendor-zod";
+  }
+  return undefined;
 }
 
 export default defineConfig({
@@ -126,6 +173,12 @@ export default defineConfig({
         input: {
           debug: resolve("src/renderer/index.html"),
           ui: resolve("src/ui/index.html"),
+        },
+        onwarn(warning, warn) {
+          filterRendererRollupWarning(warning, warn as (w: { code?: string; message?: string; id?: string }) => void);
+        },
+        output: {
+          manualChunks: resolveRendererManualChunk,
         },
       },
     },

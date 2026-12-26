@@ -46,6 +46,8 @@ const FORBIDDEN_RUNTIME_ENCODER_RE = /\b(?:libx264|libx265|libfdk_aac|libxvid|li
 const CSP_DEV_ORIGIN_RE = /(?:ws|http):\/\/(?:127\.0\.0\.1|localhost|\[::1\])/iu;
 const CSP_FRAME_SRC_NONE_RE = /(?:^|;)\s*frame-src\s+'none'\s*(?:;|$)/iu;
 const CSP_OBJECT_SRC_NONE_RE = /(?:^|;)\s*object-src\s+'none'\s*(?:;|$)/iu;
+const CSP_BASE_URI_NONE_RE = /(?:^|;)\s*base-uri\s+'none'\s*(?:;|$)/iu;
+const CSP_FORM_ACTION_NONE_RE = /(?:^|;)\s*form-action\s+'none'\s*(?:;|$)/iu;
 
 const SAFE_PLACEHOLDER_USERS = new Set([
   "example",
@@ -228,6 +230,12 @@ function auditProductionUiCsp(html, displayRel, problems) {
   }
   if (!CSP_OBJECT_SRC_NONE_RE.test(csp)) {
     problems.push(`生产入口页面 CSP 缺少 object-src 'none'：${displayRel}`);
+  }
+  if (!CSP_BASE_URI_NONE_RE.test(csp)) {
+    problems.push(`生产入口页面 CSP 缺少 base-uri 'none'：${displayRel}`);
+  }
+  if (!CSP_FORM_ACTION_NONE_RE.test(csp)) {
+    problems.push(`生产入口页面 CSP 缺少 form-action 'none'：${displayRel}`);
   }
 }
 

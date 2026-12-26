@@ -3,7 +3,7 @@
 // - app-settings 与 project-config 均作为浮层叠加在底层页面之上，打开/关闭不卸载底层页面；
 // - 注册全局 Ctrl+,（开关应用设置）与 Ctrl+/（开关全局 AI 助手；开始页、浮层路由或存在 dialog[open] / [role="dialog"][aria-modal="true"] 时不触发）。
 import { Home, RotateCcw } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { GenerationExtensionHost } from "./components/extensions/generation-extension-provider.js";
 import { LocaleBridge } from "./components/locale-bridge.js";
@@ -11,6 +11,7 @@ import { AVW_MODAL_ROOT_ID } from "./components/modal-portal.js";
 import { OpenProjectShell, ProjectShell } from "./components/project-navigation.js";
 import { ErrorBoundary } from "./components/ui/error-boundary.js";
 import { cancelAllRefPulses, clearPendingRefJump } from "./components/ui/ref-pulse.js";
+import { clearReadingPositions } from "./components/workspace/document-reader.js";
 import type { DocumentLoader } from "./components/workspace/document-source.js";
 import { resetProposalSelections } from "./components/workspace/proposal-selection-store.js";
 import { rememberWorkspaceShot, resetWorkspaceSelections } from "./components/workspace/workspace-selection.js";
@@ -24,15 +25,28 @@ import { canonicalRoute, isStepRoute, navigate, onRouteChange, resolveRoute } fr
 import { getOpenSummary, setOpenSummary, subscribeOpenSummary } from "./lib/session-store.js";
 import { invalidateReviewBadgeCache, refreshShellStatus } from "./lib/shell-status.js";
 import { bindThemeListener, type ThemeMode } from "./lib/theme.js";
-import { GenerationPage } from "./pages/generation-page.js";
-import { LibraryPage } from "./pages/library/library-page.js";
 import { OpenProjectPage } from "./pages/open-project-page.js";
-import { OverviewPage } from "./pages/overview-page.js";
-import { ProjectConfigModal } from "./pages/project-config-modal.js";
-import { ReviewPage } from "./pages/review/review-page.js";
-import { SequencePage } from "./pages/sequence-page.js";
-import { SettingsPage } from "./pages/settings-page.js";
 import { StepPage } from "./pages/steps/step-page.js";
+
+// U-224: 保持起始页（OpenProjectPage）同步首帧加载，其余重页面按路由懒加载拆包。
+const OverviewPage = lazy(() => import("./pages/overview-page.js").then((m) => ({ default: m.OverviewPage })));
+const ReviewPage = lazy(() => import("./pages/review/review-page.js").then((m) => ({ default: m.ReviewPage })));
+const LibraryPage = lazy(() => import("./pages/library/library-page.js").then((m) => ({ default: m.LibraryPage })));
+const GenerationPage = lazy(() => import("./pages/generation-page.js").then((m) => ({ default: m.GenerationPage })));
+const SequencePage = lazy(() => import("./pages/sequence-page.js").then((m) => ({ default: m.SequencePage })));
+const SettingsPage = lazy(() => import("./pages/settings-page.js").then((m) => ({ default: m.SettingsPage })));
+const ProjectConfigModal = lazy(() => import("./pages/project-config-modal.js").then((m) => ({ default: m.ProjectConfigModal })));
+
+const routeSuspenseFallback = (
+  <div
+    className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground"
+    role="status"
+    aria-live="polite"
+    data-testid="route-suspense-fallback"
+  >
+    加载中…
+  </div>
+);
 
 type CanonicalRoute = ReturnType<typeof canonicalRoute>;
 
@@ -64,6 +78,7 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
     clearSettingEntityHandoff();
     clearPendingRefJump();
     cancelAllRefPulses();
+    clearReadingPositions();
     invalidateReviewBadgeCache();
   };
 
@@ -373,7 +388,7 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
         settingsOpen={settingsOpen}
         {...(underlying.params.view ? { view: underlying.params.view } : {})}
       >
-        {page}
+        {page !== undefined && <Suspense fallback={routeSuspenseFallback}>{page}</Suspense>}
       </ProjectShell>
     );
   }
@@ -392,21 +407,25 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
       <GenerationExtensionHost projectRoot={summary?.projectRoot ?? null} />
       {settingsOpen && (
         <ErrorBoundary overlay homeLabel="关闭" resetKey="app-settings" onGoHome={closeOverlay}>
-          <SettingsPage
-            onClose={closeOverlay}
-            registerCloseHandler={(handler) => {
-              settingsCloseHandlerRef.current = handler;
-            }}
-          />
+          <Suspense fallback={null}>
+            <SettingsPage
+              onClose={closeOverlay}
+              registerCloseHandler={(handler) => {
+                settingsCloseHandlerRef.current = handler;
+              }}
+            />
+          </Suspense>
         </ErrorBoundary>
       )}
       {projectConfigOpen && summary !== null && (
         <ErrorBoundary overlay homeLabel="关闭" resetKey={`project-config:${summary.projectRoot}`} onGoHome={closeOverlay}>
-          <ProjectConfigModal
-            key={summary.projectRoot}
-            onClose={closeOverlay}
-            {...(route.params.tab !== undefined ? { initialTab: route.params.tab } : {})}
-          />
+          <Suspense fallback={null}>
+            <ProjectConfigModal
+              key={summary.projectRoot}
+              onClose={closeOverlay}
+              {...(route.params.tab !== undefined ? { initialTab: route.params.tab } : {})}
+            />
+          </Suspense>
         </ErrorBoundary>
       )}
       <div id={AVW_MODAL_ROOT_ID} data-avw-modal-root="" />

@@ -27,7 +27,7 @@ async function makeTempDir(prefix: string): Promise<string> {
 const VALID_CSP_HTML = [
   "<!doctype html>",
   '<html lang="zh-CN"><head>',
-  '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\' data:; img-src \'self\' data: avw-media:; media-src \'self\' avw-media: blob:; frame-src \'none\'; object-src \'none\'; connect-src \'self\'" />',
+  '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\' data:; img-src \'self\' data: avw-media:; media-src \'self\' avw-media: blob:; frame-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'; connect-src \'self\'" />',
   "</head><body>CraneFilm</body></html>\n",
 ].join("");
 
@@ -263,6 +263,8 @@ describe("U-141: packaging-audit-core & run-packaging-audit strengthened release
     expect(joined).toContain("本地研发服务器连接源");
     expect(joined).toContain("frame-src 'none'");
     expect(joined).toContain("object-src 'none'");
+    expect(joined).toContain("base-uri 'none'");
+    expect(joined).toContain("form-action 'none'");
   });
 
   it("blocks placeholder STATUS, missing libxml2/MinGW DLLs, GPL codecs (postproc/xvid/faac), and failed runtime LGPL probes", async () => {

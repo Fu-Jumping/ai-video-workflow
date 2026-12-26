@@ -21,6 +21,28 @@ import {
 } from "./audio-mixer.js";
 
 const MIN_AUDIO_CLIP_SECONDS = 0.2;
+const MIN_AUDIO_VISUAL_PX = 20;
+
+/**
+ * U-213: 按真实时长像素为主计算时间线片段宽度；仅在右侧至下一片段留有空间时做最小视觉保底，
+ * 避免短片段强行撑宽导致右边缘偏离时间标尺并盖住相邻片段的左裁切手柄。
+ */
+export function computeTimelineClipWidthPx(
+  rawWidthPx: number,
+  leftPx: number,
+  nextLeftPx: number | null,
+  minComfortablePx: number,
+  absoluteMinPx = 8,
+): number {
+  const safeRaw = Math.max(1, Math.round(rawWidthPx));
+  if (safeRaw >= minComfortablePx) return safeRaw;
+  if (nextLeftPx === null) return minComfortablePx;
+  const maxNonOverlapping = Math.max(0, nextLeftPx - leftPx - 2);
+  if (maxNonOverlapping <= 0) {
+    return Math.max(safeRaw, Math.min(absoluteMinPx, Math.max(1, nextLeftPx - leftPx)));
+  }
+  return Math.max(safeRaw, Math.min(minComfortablePx, Math.max(Math.min(absoluteMinPx, maxNonOverlapping), maxNonOverlapping)));
+}
 
 export interface LiveAudioTrackItem {
   track: AudioTrackExtensionItemStored;
@@ -368,14 +390,21 @@ export function AudioTracksPanel({
                   <span className="prod-audio-lane-empty" data-testid={`audio-lane-empty-${kind}`}>
                     {t("无音频")}
                   </span>
-                ) : (
-                  laneItems.map((item) => {
+                ) : (() => {
+                  const positioned = laneItems.map((item) => {
                     const isDragging = dragState?.trackId === item.track.id;
                     const displayStart = isDragging ? dragState.previewStart : item.resolvedStartSeconds;
                     const displayEnd = isDragging ? dragState.previewEnd : item.resolvedEndSeconds;
                     const displayDur = Math.max(MIN_AUDIO_CLIP_SECONDS, displayEnd - displayStart);
                     const leftPx = Math.round(displayStart * safePps);
-                    const widthPx = Math.max(52, Math.round(displayDur * safePps));
+                    const rawWidthPx = Math.max(1, Math.round(displayDur * safePps));
+                    return { item, isDragging, displayStart, displayEnd, leftPx, rawWidthPx };
+                  });
+                  const sortedLefts = positioned.map((entry) => entry.leftPx).sort((a, b) => a - b);
+                  return positioned.map(({ item, isDragging, displayStart, displayEnd, leftPx, rawWidthPx }) => {
+                    const nextLeftPx = sortedLefts.find((otherLeft) => otherLeft > leftPx) ?? null;
+                    const widthPx = computeTimelineClipWidthPx(rawWidthPx, leftPx, nextLeftPx, MIN_AUDIO_VISUAL_PX, 8);
+                    const isCompact = widthPx < 44;
                     const isSelected = selectedTrackId === item.track.id;
                     const isClipMuted = item.track.muted === true || !laneAudible;
                     const isMissing = item.availability === "missing" || item.availability === "unreadable" || item.availability === "unbound";
@@ -392,10 +421,12 @@ export function AudioTracksPanel({
                           isClipMuted && "is-muted",
                           isMissing && "is-missing",
                           isDragging && "is-dragging",
+                          isCompact && "is-compact",
                         )}
                         data-availability={item.availability}
                         data-clip-end={displayEnd.toFixed(3)}
                         data-clip-start={displayStart.toFixed(3)}
+                        data-compact={isCompact ? "true" : undefined}
                         data-lane-kind={kind}
                         data-testid={`audio-clip-${item.track.id}`}
                         key={item.track.id}
@@ -498,8 +529,8 @@ export function AudioTracksPanel({
                         />
                       </div>
                     );
-                  })
-                )}
+                  });
+                })()}
               </div>
             </div>
           </div>

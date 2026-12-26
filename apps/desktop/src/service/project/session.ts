@@ -81,6 +81,7 @@ import { createTaskManager, type TaskManager } from "../tasks/manager.js";
 import type { GenerationPlatform } from "../tasks/generation.js";
 import type { ExportDraftGenerator, ExportInput } from "../tasks/export.js";
 import { invalidateExternalReviewCache } from "./external-review-service.js";
+import { clearSettingRenamePreviewCache } from "./setting-rename.js";
 import { createCliProjectDataSource, type CliProjectDataSource } from "./cli-data-source.js";
 import type { MaterialFileEntry, MediaAssetsView, MediaStatusSummary, SceneNode } from "./read-model.js";
 import { emptyMediaSummary } from "./read-model.js";
@@ -885,6 +886,10 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
       }
 
       if (!sameLockedProject) {
+        const previousRoot = dataSource?.snapshot.projectRoot ?? null;
+        if (previousRoot !== null) {
+          clearSettingRenamePreviewCache(previousRoot);
+        }
         stopProjectWatcher();
         const oldTasks = tasks;
         tasks = null;
@@ -978,6 +983,10 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
     async close(): Promise<void> {
       return runLifecycle(async () => {
         sessionClosed = true;
+        const previousRoot = dataSource?.snapshot.projectRoot ?? null;
+        if (previousRoot !== null) {
+          clearSettingRenamePreviewCache(previousRoot);
+        }
         stopProjectWatcher();
         const activeTasks = tasks;
         tasks = null;

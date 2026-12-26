@@ -703,6 +703,8 @@ describe("Round 3 桌面 UI 加固回归", () => {
     });
     render(<StructureEditSection shotId="shot-001" defaultOpen />);
     await waitFor(() => expect(screen.getByTestId("structure-edit-status")).toHaveTextContent("待预览"));
+    const nameInput = await screen.findByLabelText<HTMLInputElement>("名称");
+    fireEvent.change(nameInput, { target: { value: "镜头-001·改" } });
     const previewBtn = await screen.findByRole("button", { name: "预览影响" });
     await waitFor(() => expect(previewBtn).toBeEnabled());
     fireEvent.click(previewBtn);

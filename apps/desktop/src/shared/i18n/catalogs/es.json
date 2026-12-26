@@ -813,7 +813,7 @@
   "跨平台交付包": "Paquete de entrega multiplataforma",
   "OTIO（剪辑工程）": "OTIO (Proyecto de edición)",
   "FCP XML（剪辑工程）": "FCP XML (Proyecto de edición)",
-  "剪映后期剪辑清单": "Lista de control de posproducción",
+  "剪映后期剪辑清单": "Lista de control de posproducción de Jianying",
   "直出 MP4": "Exportación directa a MP4",
   "烧录双语字幕": "Incrustar subtítulos bilingües",
   "双语字幕": "Subtítulos bilingües",
@@ -4154,5 +4154,7 @@
   "确认删除": "Confirmar borrado",
   "彻底删除": "Borrar definitivamente",
   "确认清空": "Confirmar vaciado",
-  "清空回收站": "Vaciar papelera"
+  "清空回收站": "Vaciar papelera",
+  "当前已有多个大文件正在上传处理，请稍后再试。": "Ya se están subiendo y procesando varios archivos grandes. Inténtalo de nuevo en un momento.",
+  "当前暂无未登记文件": "No hay archivos sin registrar"
 }
