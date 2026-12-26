@@ -186,14 +186,15 @@ export function resolveDesktopVersion(override?: string): string {
 
 function defaultSearchRoots(): string[] {
   const roots: string[] = [];
-  if (process.resourcesPath) {
-    roots.push(process.resourcesPath);
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath) {
+    roots.push(resourcesPath);
   }
   roots.push(
     path.resolve(import.meta.dirname, "..", "..", ".."),
     path.resolve(import.meta.dirname, "..", "..", "..", ".."),
   );
-  if (!process.resourcesPath) {
+  if (!resourcesPath) {
     roots.push(process.cwd());
   }
   return roots;
@@ -427,6 +428,7 @@ export async function checkForAppUpdates(options: {
   allowInsecureLan?: boolean;
   allowLoopbackHttp?: boolean;
   now?: () => Date;
+  signal?: AbortSignal;
 } = {}): Promise<UpdateCheckResult> {
   const currentVersion = resolveDesktopVersion(options.currentVersion);
   const checkedAt = (options.now ?? (() => new Date()))().toISOString();
@@ -466,6 +468,7 @@ export async function checkForAppUpdates(options: {
         accept: "application/json",
         "user-agent": `CraneFilm/${currentVersion}`,
       },
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
     });
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);

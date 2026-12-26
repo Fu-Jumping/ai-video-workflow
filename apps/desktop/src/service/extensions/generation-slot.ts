@@ -99,11 +99,12 @@ export interface GenerationModelConfigSummary {
 export interface GenerationExtensionProvider {
   readonly id: string;
   readonly displayName: string;
-  getPlatformStatus(): Promise<GenerationPlatformSummary>;
+  getPlatformStatus(signal?: AbortSignal): Promise<GenerationPlatformSummary>;
   listModelConfigs?(
     modality: GenerationSlotModality,
+    signal?: AbortSignal,
   ): Promise<ReadonlyArray<GenerationModelConfigSummary>>;
-  estimateBeforeAuthorize(ctx: GenerationExtensionContext): Promise<GenerationCostEstimate>;
+  estimateBeforeAuthorize(ctx: GenerationExtensionContext, signal?: AbortSignal): Promise<GenerationCostEstimate>;
   dispatchGeneration(
     ctx: GenerationExtensionContext & { authorized: boolean; authorizedBy: string },
   ): Promise<GenerationDispatchReceipt>;

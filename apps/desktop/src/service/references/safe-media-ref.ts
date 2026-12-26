@@ -45,6 +45,7 @@ export class SafeMediaRefError extends Error {
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 export const DEVICE_PATH_PREFIX_PATTERN = /^[\\/]{2}[?.][\\/]/u;
+export const UNC_OR_DEVICE_PATH_PREFIX_PATTERN = /^[\\/]{2}/u;
 export const MANAGED_CROP_FILENAME_PATTERN = /^[0-9a-f]{64}\.png$/u;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MOV_ATOM_TYPES = new Set(["ftyp", "moov", "mdat"]);
@@ -89,7 +90,7 @@ export async function verifyNoSymlinkInsideRoot(
   if (CONTROL_CHAR_PATTERN.test(projectRoot) || CONTROL_CHAR_PATTERN.test(targetPath)) {
     return { ok: false, reason: "invalid" };
   }
-  if (DEVICE_PATH_PREFIX_PATTERN.test(projectRoot.trim()) || DEVICE_PATH_PREFIX_PATTERN.test(targetPath.trim())) {
+  if (UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(projectRoot.trim()) || UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(targetPath.trim())) {
     return { ok: false, reason: "invalid" };
   }
   const resolvedRoot = path.resolve(projectRoot);

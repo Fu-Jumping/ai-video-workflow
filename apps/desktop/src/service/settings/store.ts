@@ -4,9 +4,9 @@
 // 2. 兼容读取旧版 settings.json 中的冗余历史键（容错忽略不报错），默认保持生成扩展关闭；
 // 3. LibTV 凭据只以 safeStorage/AES 密文落盘于 secrets/generation-platform-libtv.bin，
 //    绝不写进 settings.json，GET /api/settings 与日志绝不回传明文密钥。
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
 import { validateFfmpegExecutablePathSyntax } from "../export/ffmpeg-runner.js";
@@ -247,8 +247,21 @@ export function resolveSettingsDirectory(
 }
 
 /** 原子写：wx 独占临时文件 → fsync → close → rename 整份替换。 */
-function writeFileAtomic(directory: string, fileName: string, content: string | Uint8Array, mode = 0o666): void {
-  mkdirSync(directory, { recursive: true });
+function writeFileAtomic(
+  directory: string,
+  fileName: string,
+  content: string | Uint8Array,
+  mode = 0o666,
+  dirMode?: number,
+): void {
+  mkdirSync(directory, { recursive: true, ...(dirMode !== undefined ? { mode: dirMode } : {}) });
+  if (dirMode !== undefined && process.platform !== "win32") {
+    try {
+      chmodSync(directory, dirMode);
+    } catch {
+      /* 忽略目录权限收紧失败 */
+    }
+  }
   const target = path.join(directory, fileName);
   const temporary = `${target}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`;
   const buffer = typeof content === "string" ? Buffer.from(content, "utf8") : Buffer.from(content);
@@ -347,9 +360,8 @@ function normalizeStoredGenerationExtension(
   };
 }
 
-function extractLibTvSecretStrings(raw: string | null, creds: LibTvStoredCredentials | null): string[] {
+function extractLibTvSecretStrings(creds: LibTvStoredCredentials | null): string[] {
   const values = new Set<string>();
-  if (raw && raw.trim().length > 0) values.add(raw);
   if (creds) {
     if (creds.usertoken) values.add(creds.usertoken);
     if (creds.useruuid) values.add(creds.useruuid);
@@ -358,6 +370,10 @@ function extractLibTvSecretStrings(raw: string | null, creds: LibTvStoredCredent
     if (creds.secretKey) values.add(creds.secretKey);
   }
   return [...values].filter((item) => item.trim().length > 0);
+}
+
+function sha256Hex(bytes: Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
 /** 创建本机设置运行时（构造时同步读盘一次；之后按需 load 重读并异步预热密文槽）。 */
@@ -387,10 +403,10 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
 
   /** LibTV 已解密凭据仅驻留进程内存，绝不落盘明文、绝不进 AppSettingsView。 */
   let libtvSecretState: {
-    raw: string | null;
+    blobSha256: string | null;
     credentials: LibTvStoredCredentials | null;
     error: { code: string; message: string } | null;
-  } = { raw: null, credentials: null, error: null };
+  } = { blobSha256: null, credentials: null, error: null };
 
   function settingsFilePath(): string {
     return path.join(directory, SETTINGS_FILE_NAME);
@@ -409,12 +425,12 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
   }
 
   function updateLibTvSecretCache(
-    nextRaw: string | null,
+    nextBlobSha256: string | null,
     nextCreds: LibTvStoredCredentials | null,
     nextError: { code: string; message: string } | null,
   ): void {
-    const prevStrings = extractLibTvSecretStrings(libtvSecretState.raw, libtvSecretState.credentials);
-    const nextStrings = new Set(extractLibTvSecretStrings(nextRaw, nextCreds));
+    const prevStrings = extractLibTvSecretStrings(libtvSecretState.credentials);
+    const nextStrings = new Set(extractLibTvSecretStrings(nextCreds));
     for (const secret of nextStrings) {
       registerRedactedSecret(secret);
     }
@@ -424,7 +440,7 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
       }
     }
     libtvSecretState = {
-      raw: nextRaw,
+      blobSha256: nextBlobSha256,
       credentials: nextCreds,
       error: nextError,
     };
@@ -437,6 +453,7 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
     if (typeof secretCodec.probeAvailability === "function") return;
     try {
       const blob = readFileSync(libtvSecretFilePath());
+      const blobSha256 = sha256Hex(blob);
       const plain = secretCodec.decrypt(blob);
       const parsed = parseLibTvStoredCredentialsBlob(plain);
       if (parsed === null) {
@@ -445,7 +462,7 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
           message: "已保存的 LibTV 凭据内容格式异常，请重新保存。",
         });
       } else {
-        updateLibTvSecretCache(plain, parsed, null);
+        updateLibTvSecretCache(blobSha256, parsed, null);
       }
     } catch (error: unknown) {
       if (error instanceof Error && error.message.includes("仅支持异步加解密")) {
@@ -467,12 +484,46 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
       }
       return;
     }
+    let blob: Buffer;
+    try {
+      blob = await readFile(libtvSecretFilePath());
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === "ENOENT") {
+        if (secretGeneration === expectedGeneration) {
+          updateLibTvSecretCache(null, null, null);
+        }
+        return;
+      }
+      // 读取暂态 I/O 异常时不清空内存中已解密生效的凭据与脱敏黑名单。
+      if (secretGeneration === expectedGeneration && libtvSecretState.credentials === null) {
+        updateLibTvSecretCache(null, null, {
+          code: "secret-decrypt-failed",
+          message: "已保存的 LibTV 凭据无法读取，请检查应用数据目录权限后重试。",
+        });
+      }
+      return;
+    }
+    if (secretGeneration !== expectedGeneration) return;
+    const blobSha256 = sha256Hex(blob);
+    // 密文内容未变化且内存中已有可用凭据时跳过重复解密，避免每次 GET /api/settings 频繁触发跨进程代理。
+    if (
+      libtvSecretState.credentials !== null
+      && libtvSecretState.blobSha256 === blobSha256
+      && libtvSecretState.error === null
+    ) {
+      return;
+    }
     if (!secretCodec.isAvailable() && secretCodec.probeAvailability) {
       await secretCodec.probeAvailability().catch(() => false);
       if (secretGeneration !== expectedGeneration) return;
     }
     if (!secretCodec.isAvailable()) {
       if (secretGeneration === expectedGeneration) {
+        if (libtvSecretState.credentials !== null && libtvSecretState.blobSha256 === blobSha256) {
+          // 代理暂态不可用且密文未变化：保留当前可用内存凭据与脱敏黑名单，不误清。
+          return;
+        }
         updateLibTvSecretCache(null, null, {
           code: "secret-storage-unavailable",
           message: secretCodec.unavailableReason() ?? "安全存储当前不可用，无法解密已保存的 LibTV 凭据。",
@@ -481,8 +532,6 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
       return;
     }
     try {
-      const blob = await readFile(libtvSecretFilePath());
-      if (secretGeneration !== expectedGeneration) return;
       const plain = secretCodec.decryptAsync ? await secretCodec.decryptAsync(blob) : secretCodec.decrypt(blob);
       if (secretGeneration !== expectedGeneration) return;
       const parsed = parseLibTvStoredCredentialsBlob(plain);
@@ -493,9 +542,12 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
         });
         return;
       }
-      updateLibTvSecretCache(plain, parsed, null);
+      updateLibTvSecretCache(blobSha256, parsed, null);
     } catch {
       if (secretGeneration === expectedGeneration) {
+        if (libtvSecretState.credentials !== null && libtvSecretState.blobSha256 === blobSha256) {
+          return;
+        }
         updateLibTvSecretCache(null, null, {
           code: "secret-decrypt-failed",
           message: "已保存的 LibTV 凭据无法解密（可能是系统密钥环变更或密文损坏），请重新保存。",
@@ -886,11 +938,12 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
           const encrypted = secretCodec.encryptAsync
             ? await secretCodec.encryptAsync(payload)
             : secretCodec.encrypt(payload);
+          const encryptedSha256 = sha256Hex(encrypted);
           if (persistent) {
-            writeFileAtomic(libtvSecretsDirPath(), LIBTV_SECRET_FILE_NAME, encrypted, 0o600);
+            writeFileAtomic(libtvSecretsDirPath(), LIBTV_SECRET_FILE_NAME, encrypted, 0o600, 0o700);
           }
           secretGeneration += 1;
-          updateLibTvSecretCache(payload, normalized, null);
+          updateLibTvSecretCache(encryptedSha256, normalized, null);
           return { ok: true, configured: true, view: buildView() };
         } catch {
           return {

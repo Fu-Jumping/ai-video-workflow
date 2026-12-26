@@ -1,5 +1,5 @@
 // Step 7 独立发布物料读写与 Step 1–3 上下文起草（严格与第 6 步时间线持久化完全隔离，文件命名与结构完全对齐 CLI STEP7_FILES / verifyStep7）。
-import { readdir, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { SETTING_OVERVIEW_FILE, STEP_DIR_BY_NUMBER, STEP7_FILES } from "cranefilm/lib/constants";
@@ -311,9 +311,30 @@ function renderBodiesMarkdown(bundle: PublishBundle): string {
   ].join("\n");
 }
 
+function escapeTagDelimiters(tag: string): string {
+  return tag.replace(/[\\,，、]/gu, (ch) => `\\${ch}`);
+}
+
+function unescapeTagDelimiters(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (ch === "\\" && i + 1 < raw.length) {
+      const next = raw[i + 1]!;
+      if (next === "\\" || next === "," || next === "，" || next === "、") {
+        out += next;
+        i += 1;
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
 function formatTagLine(tags: string[]): string {
   const cleaned = tags.map((t) => sanitizeSingleLine(t).replace(/^#+/u, "")).filter((t) => t.length > 0);
-  return cleaned.length > 0 ? cleaned.map((t) => `#${t}`).join(", ") : "（暂无）";
+  return cleaned.length > 0 ? cleaned.map((t) => `#${escapeTagDelimiters(t)}`).join(", ") : "（暂无）";
 }
 
 function renderTagsMarkdown(bundle: PublishBundle): string {
@@ -461,22 +482,43 @@ function parseTitleBlock(block: string): { title: string; candidates: string[]; 
 function splitTagValues(raw: string): string[] {
   const trimmed = raw.trim();
   if (isPublishPlaceholder(trimmed)) return [];
-  // 优先按逗号/顿号分割以保留多词英文标签（如 "short film, AI animation"）；
-  // 若无逗号分隔但含多个 #话题（如 "#雨夜 #悬疑短片"），按空白切分。
-  if (/[,，、]/u.test(trimmed)) {
-    return trimmed
-      .split(/[,，、]+/u)
-      .map((item) => item.trim().replace(/^#+/u, "").trim())
+  // 按未转义逗号/顿号分割（支持 \, \， \、 \\ 转义），保留多词英文标签与标签内部标点。
+  const parts: string[] = [];
+  let buf = "";
+  let sawUnescapedDelimiter = false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (ch === "\\" && i + 1 < trimmed.length) {
+      const next = trimmed[i + 1]!;
+      if (next === "\\" || next === "," || next === "，" || next === "、") {
+        buf += ch + next;
+        i += 1;
+        continue;
+      }
+    }
+    if (ch === "," || ch === "，" || ch === "、") {
+      sawUnescapedDelimiter = true;
+      parts.push(buf);
+      buf = "";
+      continue;
+    }
+    buf += ch;
+  }
+  parts.push(buf);
+
+  if (sawUnescapedDelimiter) {
+    return parts
+      .map((item) => unescapeTagDelimiters(item.trim().replace(/^#+/u, "").trim()))
       .filter((item) => item.length > 0 && !isPublishPlaceholder(item));
   }
   const hashCount = (trimmed.match(/#/gu) ?? []).length;
   if (hashCount >= 2) {
     return trimmed
       .split(/\s+/u)
-      .map((item) => item.trim().replace(/^#+/u, "").trim())
+      .map((item) => unescapeTagDelimiters(item.trim().replace(/^#+/u, "").trim()))
       .filter((item) => item.length > 0 && !isPublishPlaceholder(item));
   }
-  const single = trimmed.replace(/^#+/u, "").trim();
+  const single = unescapeTagDelimiters(trimmed.replace(/^#+/u, "").trim());
   return single.length > 0 && !isPublishPlaceholder(single) ? [single] : [];
 }
 
@@ -723,7 +765,11 @@ export async function readPublishWorkspace(projectRoot: string): Promise<Publish
 }
 
 /** 原子写入 07_发布物料/ 全部 5 份与 CLI STEP7_FILES 一致的 Markdown 文件（绝不包含「搜索关键词：」）。 */
-export async function writePublishWorkspace(projectRoot: string, input: PublishBundle): Promise<PublishBundle> {
+export async function writePublishWorkspace(
+  projectRoot: string,
+  input: PublishBundle,
+  options?: { beforeWriteFile?: (fileName: string) => void | Promise<void> },
+): Promise<PublishBundle> {
   const publishDir = path.join(projectRoot, PUBLISH_DIR_NAME);
   const now = new Date().toISOString();
   const next: PublishBundle = {
@@ -754,10 +800,50 @@ export async function writePublishWorkspace(projectRoot: string, input: PublishB
       { name: PUBLISH_MARKDOWN_FILES.tags, content: renderTagsMarkdown(next) },
       { name: PUBLISH_MARKDOWN_FILES.coverCopy, content: renderCoverCopyMarkdown(next) },
     ];
+    const previousSnapshots = new Map<string, string | null>();
     for (const file of files) {
-      await atomicWriteFile(path.join(publishDir, file.name), file.content, {
-        allowedRoot: projectRoot,
-      });
+      if (file.name === PUBLISH_MARKDOWN_FILES.summary) {
+        previousSnapshots.set(file.name, existingSummary);
+      } else {
+        const prev = await readIfExists(projectRoot, path.join(publishDir, file.name), { throwOnUnsafe: true });
+        previousSnapshots.set(file.name, prev);
+      }
+    }
+    const writtenFiles: string[] = [];
+    for (const file of files) {
+      try {
+        await options?.beforeWriteFile?.(file.name);
+        await atomicWriteFile(path.join(publishDir, file.name), file.content, {
+          allowedRoot: projectRoot,
+        });
+        writtenFiles.push(file.name);
+      } catch (writeError: unknown) {
+        const restoredFiles: string[] = [];
+        const unrestoredFiles: string[] = [];
+        for (const prevName of writtenFiles) {
+          const prevContent = previousSnapshots.get(prevName);
+          if (typeof prevContent === "string") {
+            try {
+              await atomicWriteFile(path.join(publishDir, prevName), prevContent, {
+                allowedRoot: projectRoot,
+              });
+              restoredFiles.push(prevName);
+            } catch {
+              unrestoredFiles.push(prevName);
+            }
+          } else {
+            unrestoredFiles.push(prevName);
+          }
+        }
+        const reason = writeError instanceof Error ? writeError.message : String(writeError);
+        const recoverySummary =
+          writtenFiles.length === 0
+            ? "尚未写入任何文件。"
+            : unrestoredFiles.length === 0
+              ? `已自动恢复此前写入的 ${restoredFiles.join("、")}。`
+              : `已写入但未能全部恢复：${unrestoredFiles.join("、")}。`;
+        throw new Error(`写入发布物料文件「${file.name}」失败（${reason}）；${recoverySummary}`);
+      }
     }
     await syncBaselineAfterDesktopWrite(
       projectRoot,
@@ -768,13 +854,32 @@ export async function writePublishWorkspace(projectRoot: string, input: PublishB
   return next;
 }
 
+const MAX_DRAFT_SCAN_DEPTH = 5;
+const MAX_DRAFT_SCAN_FILES = 100;
+const MAX_DRAFT_SCAN_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_DRAFT_SCAN_TOTAL_CHARS = 4 * 1024 * 1024;
+
+interface DraftScanState {
+  filesRead: number;
+  totalChars: number;
+}
+
 async function collectMarkdownTextFromDir(
   dirPath: string,
   options?: {
     skipNames?: ReadonlySet<string>;
     priorityNames?: readonly string[];
   },
+  depth = 0,
+  state: DraftScanState = { filesRead: 0, totalChars: 0 },
 ): Promise<string[]> {
+  if (
+    depth > MAX_DRAFT_SCAN_DEPTH
+    || state.filesRead >= MAX_DRAFT_SCAN_FILES
+    || state.totalChars >= MAX_DRAFT_SCAN_TOTAL_CHARS
+  ) {
+    return [];
+  }
   if (!(await pathExists(dirPath))) return [];
   const entries = (await readdir(dirPath, { withFileTypes: true }).catch(() => []))
     .sort((a, b) => {
@@ -791,14 +896,27 @@ async function collectMarkdownTextFromDir(
     });
   const texts: string[] = [];
   for (const entry of entries) {
+    if (state.filesRead >= MAX_DRAFT_SCAN_FILES || state.totalChars >= MAX_DRAFT_SCAN_TOTAL_CHARS) break;
     if (entry.name.startsWith(".") || entry.name === "已迁移" || entry.name === "backups") continue;
     if (options?.skipNames?.has(entry.name)) continue;
     const full = path.join(dirPath, entry.name);
-    if (entry.isDirectory()) {
-      texts.push(...(await collectMarkdownTextFromDir(full, options)));
-    } else if (entry.isFile() && entry.name.endsWith(".md")) {
+    const lst = await lstat(full).catch(() => null);
+    if (!lst || lst.isSymbolicLink()) continue;
+    if (lst.isDirectory()) {
+      if (depth < MAX_DRAFT_SCAN_DEPTH) {
+        texts.push(...(await collectMarkdownTextFromDir(full, options, depth + 1, state)));
+      }
+    } else if (lst.isFile() && entry.name.endsWith(".md")) {
+      if (lst.size <= 0 || lst.size > MAX_DRAFT_SCAN_FILE_BYTES) continue;
+      state.filesRead += 1;
       const content = await readFile(full, "utf8").catch(() => "");
-      if (content.trim().length > 0) texts.push(content);
+      const trimmed = content.trim();
+      if (trimmed.length === 0) continue;
+      const remainingChars = MAX_DRAFT_SCAN_TOTAL_CHARS - state.totalChars;
+      if (remainingChars <= 0) break;
+      const clipped = trimmed.length > remainingChars ? trimmed.slice(0, remainingChars) : trimmed;
+      state.totalChars += clipped.length;
+      texts.push(clipped);
     }
   }
   return texts;

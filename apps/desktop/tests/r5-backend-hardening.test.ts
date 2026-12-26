@@ -269,7 +269,13 @@ describe("Round 5 Track A: P0 fixes", () => {
       uncertainSubmission: true,
     });
 
-    // 3) body-read abort -> TaskCancelledError
+    // 3) U-150: in-flight submit body-read abort after HTTP request dispatched -> uncertainSubmission: true;
+    // pre-dispatch abort -> TaskCancelledError
+    const preAbortCtrl = new AbortController();
+    preAbortCtrl.abort();
+    const preAbortPlatform = makeLibTvTestPlatform(async () => new Response(null, { status: 200 }));
+    await expect(preAbortPlatform.submit(baseSubmitInput, preAbortCtrl.signal)).rejects.toBeInstanceOf(TaskCancelledError);
+
     const abortCtrl = new AbortController();
     const abortPlatform = makeLibTvTestPlatform(async () => {
       const stream = new ReadableStream<Uint8Array>({
@@ -280,7 +286,10 @@ describe("Round 5 Track A: P0 fixes", () => {
       });
       return new Response(stream, { status: 200, headers: { "content-type": "application/json" } });
     });
-    await expect(abortPlatform.submit(baseSubmitInput, abortCtrl.signal)).rejects.toBeInstanceOf(TaskCancelledError);
+    await expect(abortPlatform.submit(baseSubmitInput, abortCtrl.signal)).rejects.toMatchObject({
+      code: "generation-submission-uncertain",
+      uncertainSubmission: true,
+    });
 
     // 4) downloadVerifiedArtifact stream error redacts secret; abort throws TaskCancelledError
     const dlErrorPlatform = makeLibTvTestPlatform(async () => {

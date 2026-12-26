@@ -1984,23 +1984,30 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
         async (signal) => {
           try {
             let remoteSnapshot = undefined;
+            let definitiveIdempotencyMiss = false;
             if (idempotencyKey && recheckPlatform.lookupByIdempotencyKey) {
               const found = await recheckPlatform.lookupByIdempotencyKey(idempotencyKey, signal, lookupContext);
-              if (found.found && found.snapshot) remoteSnapshot = found.snapshot;
+              if (found.found && found.snapshot) {
+                remoteSnapshot = found.snapshot;
+              } else if (!found.found) {
+                definitiveIdempotencyMiss = true;
+              }
             }
             if (remoteSnapshot === undefined && last.platformReceipt?.platformTaskId && (recheckPlatform.platformId !== "mock" || !idempotencyKey)) {
               remoteSnapshot = await recheckPlatform.poll(last.platformReceipt.platformTaskId, signal);
             }
 
             if (remoteSnapshot === undefined) {
+              const nextFailureClass: GenerationFailureClass =
+                definitiveIdempotencyMiss && last.platformReceipt === undefined ? "remote-failed" : "remote-unknown";
               await appendLine(taskId, {
                 state: "finished",
                 lifecycleState: "failed",
-                failureClass: "remote-unknown",
+                failureClass: nextFailureClass,
                 progressHint: "远端未查到对应幂等键记录，可由创作者确认后重新下新单。",
                 result: {
                   ok: false,
-                  error: { code: "remote-not-found", message: "平台未检索到该幂等键订单。", failureClass: "remote-unknown" },
+                  error: { code: "remote-not-found", message: "平台未检索到该幂等键订单。", failureClass: nextFailureClass },
                 },
               });
               finish({ ok: true, data: viewOf(index.get(taskId)!) });
@@ -3037,7 +3044,11 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
         return { ok: false, error: { code: "not-cancellable", message: "任务已完结，无法取消。" } };
       }
       if (entry.last.lifecycleState === "paused-for-auth" || entry.last.lifecycleState === "paused-stale") {
-        await finalizeCancelled(id, true);
+        if (entry.last.platformReceipt !== undefined) {
+          await finalizeAbandoned(id, entry.last.platformReceipt.platformTaskId);
+        } else {
+          await finalizeCancelled(id, true);
+        }
         return { ok: true, data: viewOf(entry) };
       }
       await appendLine(id, { cancelRequested: true });

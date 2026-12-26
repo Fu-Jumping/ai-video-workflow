@@ -153,6 +153,23 @@ export async function runExportPreflight(
     }
 
     if (usage.clipType === "placeholder_still") {
+      if (usage.stillImage.status !== "available") {
+        missingCount += 1;
+        missingUsageIds.add(usage.usageId);
+        warnings.push({
+          id: `missing-placeholder-still-${usage.usageId}`,
+          level: "warning",
+          code: "preflight-missing-videos",
+          usageId: usage.usageId,
+          shotId: usage.shotId,
+          message: `第 ${usage.order} 段「${usage.shotKey ?? usage.shotId}」当前缺少可用视频与暂代静图，请在下一步选择「静图/黑卡顶位」或「跳过缺片并生成缺口清单」。`,
+          actionHint: "可选择缺片处理策略继续导出。",
+        });
+        const fallbackDur = usage.selection.effectiveSeconds ?? (usage.trimEndSeconds !== null ? usage.trimEndSeconds - usage.trimStartSeconds : null);
+        if (fallbackDur !== null && fallbackDur > 0) totalDuration += fallbackDur;
+        else allDurationsKnown = false;
+        continue;
+      }
       placeholderStillCount += 1;
       warnings.push({
         id: `placeholder-still-${usage.usageId}`,
@@ -340,14 +357,37 @@ export async function runExportPreflight(
       continue;
     }
 
+    const computeLoopAwareDuration = (sourceDurationSeconds: number): number => {
+      if (track.loop) {
+        if (track.hasExplicitEnd && track.endSeconds !== null) {
+          return Math.max(0, Number((track.endSeconds - track.startSeconds).toFixed(6)));
+        }
+        const wrappedTrim = track.trimStartSeconds % sourceDurationSeconds;
+        return Math.max(0, Number((sourceDurationSeconds - wrappedTrim).toFixed(6)));
+      }
+      const playable = Math.max(0, sourceDurationSeconds - track.trimStartSeconds);
+      if (track.hasExplicitEnd && track.endSeconds !== null) {
+        return Math.max(0, Number(Math.min(track.endSeconds - track.startSeconds, playable).toFixed(6)));
+      }
+      return Math.max(0, Number(playable.toFixed(6)));
+    };
+
     let effectiveDuration = track.effectiveDurationSeconds;
+    if (
+      track.loop
+      && (effectiveDuration === null || effectiveDuration <= 0)
+      && track.sourceDurationSeconds !== null
+      && track.sourceDurationSeconds > 0
+    ) {
+      effectiveDuration = computeLoopAwareDuration(track.sourceDurationSeconds);
+    }
     if (effectiveDuration === null && track.absolutePath !== null && !options.skipFfmpegBinaryCheck) {
       const probed = await probeAudioFile(track.absolutePath, {
         ffmpegPath: options.ffmpegPath,
         allowFfmpegFallback: true,
       });
       if (probed.valid && probed.durationSeconds !== null && probed.durationSeconds > 0) {
-        effectiveDuration = Math.max(0, Number((probed.durationSeconds - track.trimStartSeconds).toFixed(6)));
+        effectiveDuration = computeLoopAwareDuration(probed.durationSeconds);
       }
     }
 

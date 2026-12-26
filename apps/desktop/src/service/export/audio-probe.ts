@@ -279,7 +279,7 @@ export function hasValidAudioMagic(buffer: Buffer, extWithDot: string, totalByte
     case ".mp3": {
       const id3Len = parseId3v2Length(buffer);
       if (id3Len !== null) {
-        if (buffer.length <= id3Len) return totalByteSize > buffer.length;
+        if (buffer.length <= id3Len) return totalByteSize >= id3Len + 4;
         const scanEnd = Math.min(buffer.length, id3Len + 16_384);
         for (let i = id3Len; i + 4 <= scanEnd; i += 1) {
           if (parseMpegFrameHeader(buffer, i) !== null) return true;
@@ -291,7 +291,8 @@ export function hasValidAudioMagic(buffer: Buffer, extWithDot: string, totalByte
     case ".aac": {
       if (parseAdtsFrameHeader(buffer, 0) !== null) return true;
       const id3Len = parseId3v2Length(buffer);
-      if (id3Len !== null && id3Len + 7 <= buffer.length) {
+      if (id3Len !== null) {
+        if (buffer.length < id3Len + 7) return totalByteSize >= id3Len + 7;
         return parseAdtsFrameHeader(buffer, id3Len) !== null;
       }
       return false;
@@ -316,6 +317,8 @@ export function detectAudioFormatFromBuffer(buffer: Buffer, extHint?: string): A
   return null;
 }
 
+const MAX_CONTAINER_CHUNK_ITERATIONS = 10_000;
+
 function probeWavBuffer(buf: Buffer, totalByteSize = buf.length): AudioProbeResult {
   if (!hasValidAudioMagic(buf, ".wav")) return emptyInvalidResult();
   let offset = 12;
@@ -323,8 +326,10 @@ function probeWavBuffer(buf: Buffer, totalByteSize = buf.length): AudioProbeResu
   let channels: number | null = null;
   let byteRate: number | null = null;
   let dataSize: number | null = null;
+  let iterations = 0;
 
-  while (offset + 8 <= buf.length) {
+  while (offset + 8 <= buf.length && iterations < MAX_CONTAINER_CHUNK_ITERATIONS) {
+    iterations += 1;
     const chunkId = buf.toString("latin1", offset, offset + 4);
     const chunkSize = buf.readUInt32LE(offset + 4);
     const bodyStart = offset + 8;
@@ -337,7 +342,8 @@ function probeWavBuffer(buf: Buffer, totalByteSize = buf.length): AudioProbeResu
       if (parsedRate > 0) sampleRate = parsedRate;
       if (parsedByteRate > 0) byteRate = parsedByteRate;
     } else if (chunkId === "data") {
-      dataSize = chunkSize === 0xffffffff ? Math.max(0, totalByteSize - bodyStart) : chunkSize;
+      const availableData = Math.max(0, totalByteSize - bodyStart);
+      dataSize = chunkSize === 0xffffffff ? availableData : Math.min(chunkSize, availableData);
       if (byteRate !== null) break;
     }
 
@@ -842,7 +848,9 @@ function probeM4aLargeFileFd(fd: number, fileSize: number): AudioProbeResult {
   let channels: number | null = null;
 
   const headerBuf = Buffer.alloc(16);
-  while (offset + 8 <= fileSize) {
+  let iterations = 0;
+  while (offset + 8 <= fileSize && iterations < MAX_CONTAINER_CHUNK_ITERATIONS) {
+    iterations += 1;
     const read = readSync(fd, headerBuf, 0, Math.min(16, fileSize - offset), offset);
     if (read < 8) break;
     let totalSize = headerBuf.readUInt32BE(0);
@@ -906,8 +914,10 @@ function probeWavLargeFileFd(fd: number, fileSize: number): AudioProbeResult {
   let byteRate: number | null = null;
   let dataSize: number | null = null;
   const chunkHeader = Buffer.alloc(8);
+  let iterations = 0;
 
-  while (offset + 8 <= fileSize) {
+  while (offset + 8 <= fileSize && iterations < MAX_CONTAINER_CHUNK_ITERATIONS) {
+    iterations += 1;
     if (readSync(fd, chunkHeader, 0, 8, offset) < 8) break;
     const chunkId = chunkHeader.toString("latin1", 0, 4);
     const chunkSize = chunkHeader.readUInt32LE(4);
@@ -924,7 +934,8 @@ function probeWavLargeFileFd(fd: number, fileSize: number): AudioProbeResult {
         if (br > 0) byteRate = br;
       }
     } else if (chunkId === "data") {
-      dataSize = chunkSize === 0xffffffff ? Math.max(0, fileSize - bodyStart) : chunkSize;
+      const availableData = Math.max(0, fileSize - bodyStart);
+      dataSize = chunkSize === 0xffffffff ? availableData : Math.min(chunkSize, availableData);
       if (byteRate !== null) break;
     }
     const nextOffset = bodyStart + chunkSize + (chunkSize % 2);
@@ -947,6 +958,49 @@ function probeWavLargeFileFd(fd: number, fileSize: number): AudioProbeResult {
     bitrateKbps,
     probeSource: durationSeconds !== null ? "pure-node" : "none",
   };
+}
+
+function probeMp3OrAacLargeFileFd(fd: number, fileSize: number, format: "mp3" | "aac"): AudioProbeResult {
+  const sampleSize = Math.min(HEADER_SAMPLE_BYTES, fileSize);
+  const headBuf = Buffer.alloc(sampleSize);
+  const headRead = readSync(fd, headBuf, 0, sampleSize, 0);
+  const headSlice = headBuf.subarray(0, headRead);
+
+  const id3Len = parseId3v2Length(headSlice);
+  const minFrameBytes = format === "mp3" ? 4 : 7;
+  if (id3Len === null || id3Len + minFrameBytes <= headSlice.length) {
+    return probeAudioBuffer(headSlice, `.${format}`, fileSize);
+  }
+  if (id3Len + minFrameBytes > fileSize) {
+    return emptyInvalidResult();
+  }
+  const postSampleSize = Math.min(64 * 1024, fileSize - id3Len);
+  const postBuf = Buffer.alloc(postSampleSize);
+  const postRead = readSync(fd, postBuf, 0, postSampleSize, id3Len);
+  const postSlice = postBuf.subarray(0, postRead);
+  if (postSlice.length < minFrameBytes) {
+    return emptyInvalidResult();
+  }
+
+  if (format === "mp3") {
+    const scanEnd = Math.min(postSlice.length, 16_384);
+    let syncOffset = -1;
+    for (let i = 0; i + 4 <= scanEnd; i += 1) {
+      if (parseMpegFrameHeader(postSlice, i) !== null) {
+        syncOffset = i;
+        break;
+      }
+    }
+    if (syncOffset < 0) {
+      return emptyInvalidResult();
+    }
+    return probeMp3Buffer(postSlice.subarray(syncOffset), fileSize - id3Len - syncOffset);
+  }
+
+  if (parseAdtsFrameHeader(postSlice, 0) === null) {
+    return emptyInvalidResult();
+  }
+  return probeAacBuffer(postSlice, fileSize - id3Len);
 }
 
 /** 从 FFmpeg stderr 文本提取 Duration: HH:MM:SS.xx 时长（纯 String.prototype.match，禁止 RegExp.exec）。 */
@@ -1061,6 +1115,8 @@ export async function probeAudioFile(
       const headRead = readSync(fd, headBuf, 0, headSize, 0);
       const tailRead = readSync(fd, tailBuf, 0, tailSize, Math.max(0, fileSize - tailSize));
       result = probeOggBuffers(headBuf.subarray(0, headRead), tailBuf.subarray(0, tailRead));
+    } else if (format === "mp3" || format === "aac") {
+      result = probeMp3OrAacLargeFileFd(fd, fileSize, format);
     } else {
       const sampleSize = Math.min(HEADER_SAMPLE_BYTES, fileSize);
       const sampleBuf = Buffer.alloc(sampleSize);

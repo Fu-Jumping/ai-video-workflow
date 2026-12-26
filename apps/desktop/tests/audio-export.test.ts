@@ -50,7 +50,7 @@ function buildSyntheticWav(durationSeconds: number, options: { sampleRate?: numb
   const blockAlign = (channels * bitsPerSample) / 8;
   const byteRate = sampleRate * blockAlign;
   const dataSize = Math.max(0, Math.round(byteRate * durationSeconds));
-  const payloadLen = Math.min(dataSize, 512);
+  const payloadLen = dataSize;
   const buf = Buffer.alloc(44 + payloadLen);
   buf.write("RIFF", 0, 4, "latin1");
   buf.writeUInt32LE(36 + dataSize, 4);

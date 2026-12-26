@@ -231,7 +231,7 @@ export function taskLedgerRow(task: TaskView, binding: BatchTaskBinding): Ledger
                     : "failed";
   const notCharged =
     status === "payment-failed"
-    || status === "cancelled"
+    || (status === "cancelled" && task.platformReceipt === undefined)
     || (status === "paused-for-auth" && task.platformReceipt === undefined)
     || (status === "paused-stale" && task.platformReceipt === undefined)
     || (task.platformReceipt === undefined && status !== "submission-uncertain");

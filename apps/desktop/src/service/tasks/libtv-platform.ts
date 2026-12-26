@@ -21,7 +21,7 @@ import type {
   LibTvGenerationResult,
   LibTvUploadResult,
 } from "cranefilm/lib/libtv/types";
-import { redactSecrets, registerRedactedSecret } from "../log/secret-redactor.js";
+import { acquireTemporaryRedactedSecret, redactSecrets } from "../log/secret-redactor.js";
 import { assertSafeProjectMediaReference, SafeMediaRefError } from "../references/safe-media-ref.js";
 import {
   buildLibTvRequestHeaders,
@@ -296,11 +296,31 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
   let downloadCalls = 0;
   let duplicateIdempotencyCount = 0;
 
+  function acquireCredentialsRedaction(creds: LibTvStoredCredentials | null | undefined): () => void {
+    const redactionLeases: Array<() => void> = [];
+    if (creds) {
+      const registerTemporary = (value: string | undefined): void => {
+        if (value) redactionLeases.push(acquireTemporaryRedactedSecret(value));
+      };
+      registerTemporary(creds.usertoken);
+      registerTemporary(creds.useruuid);
+      registerTemporary(creds.webid);
+      registerTemporary(creds.accessKey);
+      registerTemporary(creds.secretKey);
+    }
+    return (): void => {
+      while (redactionLeases.length > 0) {
+        redactionLeases.pop()?.();
+      }
+    };
+  }
+
   function resolveContext(): {
     config: GenerationPlatformConfig;
     canvasUrl: URL;
     credentials: LibTvStoredCredentials;
     headers: Record<string, string>;
+    releaseRedaction: () => void;
   } {
     const config = options.getConfig();
     const credResult = options.getCredentials();
@@ -319,16 +339,13 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
       });
     }
     const creds = credResult.credentials;
-    registerRedactedSecret(creds.usertoken);
-    if (creds.useruuid) registerRedactedSecret(creds.useruuid);
-    if (creds.webid) registerRedactedSecret(creds.webid);
-    if (creds.accessKey) registerRedactedSecret(creds.accessKey);
-    if (creds.secretKey) registerRedactedSecret(creds.secretKey);
+    const releaseRedaction = acquireCredentialsRedaction(creds);
 
     const validated = validateLibTvEndpointUrl(config.canvasBaseUrl, {
       allowInsecureLocalHttp: config.allowInsecureLocalHttp,
     });
     if (!validated.ok) {
+      releaseRedaction();
       throw new GenerationPlatformHttpError({
         code: "generation-platform-config-invalid",
         message: `LibTV 画布接口地址未通过安全校验：${validated.message}`,
@@ -340,6 +357,7 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
       canvasUrl: validated.url,
       credentials: creds,
       headers: buildLibTvRequestHeaders(creds),
+      releaseRedaction,
     };
   }
 
@@ -420,6 +438,9 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
         });
       }
     }
+    if (signal?.aborted) {
+      throw new TaskCancelledError();
+    }
     const providerFetch = createProviderFetch({
       baseUrl: ctx.canvasUrl.origin,
       timeoutMs: requestTimeoutMs,
@@ -440,6 +461,14 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
       rawText = await readResponseTextBounded(response, MAX_PROVIDER_RESPONSE_BYTES);
     } catch (error: unknown) {
       if (signal?.aborted) {
+        if (phase === "submit") {
+          throw new GenerationPlatformHttpError({
+            code: "generation-submission-uncertain",
+            message: "发单请求已发出，取消时未能确认平台是否已受理，请点击「重查远端」按原幂等键核实。",
+            httpStatus: 499,
+            uncertainSubmission: true,
+          });
+        }
         throw new TaskCancelledError();
       }
       if (error instanceof ProviderFetchError && error.code === "redirect-refused") {
@@ -733,67 +762,78 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
     if (signal?.aborted) {
       throw new TaskCancelledError();
     }
-    const cfg = options.getConfig();
-    const validated = validateLibTvEndpointUrl(cdnUrl, {
-      allowInsecureLocalHttp: cfg.allowInsecureLocalHttp,
-      requireNoQueryOrHash: false,
-    });
-    if (!validated.ok) {
-      throw new Error(`生成产物直链未通过安全校验：${validated.message}`);
-    }
-
-    const mediaFetch = createProviderFetch({
-      baseUrl: validated.url.origin,
-      timeoutMs: downloadTimeoutMs,
-      maxResponseBytes: maxDownloadBytes,
-      fetchImpl: options.fetchImpl,
-      lookupImpl: options.lookupImpl,
-      allowInsecureLocalHttp: cfg.allowInsecureLocalHttp,
-    });
-    let response: Response;
+    let optionalCreds: LibTvStoredCredentials | null = null;
     try {
-      response = await mediaFetch(validated.url.toString(), {
-        method: "GET",
-        ...(signal !== undefined ? { signal } : {}),
+      optionalCreds = options.getCredentials().credentials;
+    } catch {
+      optionalCreds = null;
+    }
+    const releaseRedaction = acquireCredentialsRedaction(optionalCreds);
+    try {
+      const cfg = options.getConfig();
+      const validated = validateLibTvEndpointUrl(cdnUrl, {
+        allowInsecureLocalHttp: cfg.allowInsecureLocalHttp,
+        requireNoQueryOrHash: false,
       });
-    } catch (error: unknown) {
-      if (signal?.aborted) {
-        throw new TaskCancelledError();
+      if (!validated.ok) {
+        throw new Error(`生成产物直链未通过安全校验：${validated.message}`);
       }
-      throw new Error(safeNetworkMessage(error));
-    }
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined);
-      throw new Error(`下载产物返回 HTTP ${response.status}`);
-    }
 
-    let arrayBuf: ArrayBuffer;
-    try {
-      arrayBuf = await response.arrayBuffer();
-    } catch (error: unknown) {
-      if (signal?.aborted) {
-        throw new TaskCancelledError();
+      const mediaFetch = createProviderFetch({
+        baseUrl: validated.url.origin,
+        timeoutMs: downloadTimeoutMs,
+        maxResponseBytes: maxDownloadBytes,
+        fetchImpl: options.fetchImpl,
+        lookupImpl: options.lookupImpl,
+        allowInsecureLocalHttp: cfg.allowInsecureLocalHttp,
+      });
+      let response: Response;
+      try {
+        response = await mediaFetch(validated.url.toString(), {
+          method: "GET",
+          ...(signal !== undefined ? { signal } : {}),
+        });
+      } catch (error: unknown) {
+        if (signal?.aborted) {
+          throw new TaskCancelledError();
+        }
+        throw new Error(safeNetworkMessage(error));
       }
-      throw new Error(safeNetworkMessage(error));
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error(`下载产物返回 HTTP ${response.status}`);
+      }
+
+      let arrayBuf: ArrayBuffer;
+      try {
+        arrayBuf = await response.arrayBuffer();
+      } catch (error: unknown) {
+        if (signal?.aborted) {
+          throw new TaskCancelledError();
+        }
+        throw new Error(safeNetworkMessage(error));
+      }
+      const content = Buffer.from(arrayBuf);
+      if (content.byteLength === 0) {
+        throw new Error("平台返回了空的生成文件（0 字节）。");
+      }
+      if (content.byteLength > maxDownloadBytes) {
+        throw new Error(`生成文件超过 ${Math.round(maxDownloadBytes / (1024 * 1024))} MB 安全上限。`);
+      }
+      const contentType = response.headers.get("content-type");
+      if (looksLikeNonMediaTextPayload(content, contentType)) {
+        throw new Error("平台直链返回的不是有效的图片或视频媒体文件。");
+      }
+      const extension = inferDownloadExtension(content, contentType, cdnUrl);
+      return {
+        fileNameStem,
+        extension,
+        content,
+        ...(contentType ? { contentType } : {}),
+      };
+    } finally {
+      releaseRedaction();
     }
-    const content = Buffer.from(arrayBuf);
-    if (content.byteLength === 0) {
-      throw new Error("平台返回了空的生成文件（0 字节）。");
-    }
-    if (content.byteLength > maxDownloadBytes) {
-      throw new Error(`生成文件超过 ${Math.round(maxDownloadBytes / (1024 * 1024))} MB 安全上限。`);
-    }
-    const contentType = response.headers.get("content-type");
-    if (looksLikeNonMediaTextPayload(content, contentType)) {
-      throw new Error("平台直链返回的不是有效的图片或视频媒体文件。");
-    }
-    const extension = inferDownloadExtension(content, contentType, cdnUrl);
-    return {
-      fileNameStem,
-      extension,
-      content,
-      ...(contentType ? { contentType } : {}),
-    };
   }
 
   return {
@@ -809,6 +849,7 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
       }
 
       const ctx = resolveContext();
+      try {
       const imageUrls = await verifyAndUploadReferences(ctx, input.references ?? [], input.projectRoot, signal);
 
       const defaultKey = input.category === "video" ? "star-video2.5" : "lib-image-2.6-s";
@@ -969,11 +1010,15 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
         byIdempotencyKey.set(input.idempotencyKey, tracked);
       }
       return { ...snapshot };
+      } finally {
+        ctx.releaseRedaction();
+      }
     },
 
     async poll(platformTaskId, signal) {
       pollCalls += 1;
       const ctx = resolveContext();
+      try {
       let lastError: unknown;
       for (let attempt = 0; attempt <= pollTransientRetries; attempt += 1) {
         try {
@@ -1029,6 +1074,9 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
         }
       }
       throw lastError;
+      } finally {
+        ctx.releaseRedaction();
+      }
     },
 
     async lookupByIdempotencyKey(idempotencyKey, signal) {
@@ -1039,19 +1087,23 @@ export function createLibTvGenerationPlatform(options: LibTvPlatformOptions): Li
         return { found: true, snapshot };
       }
       const ctx = resolveContext();
-      const data = await postCanvasJson<{ progresses?: LibTvGenerationProgress[] }>(
-        ctx,
-        LIBTV_GENERATION_API_PATHS.generationProgress,
-        { taskIds: [], requestId: idempotencyKey },
-        "poll",
-        signal,
-      );
-      const progress = data?.progresses?.[0];
-      if (progress?.taskId) {
-        const snapshot = translateProgressSnapshot(progress, progress.taskId);
-        return { found: true, snapshot: { ...snapshot, idempotencyKey } };
+      try {
+        const data = await postCanvasJson<{ progresses?: LibTvGenerationProgress[] }>(
+          ctx,
+          LIBTV_GENERATION_API_PATHS.generationProgress,
+          { taskIds: [], requestId: idempotencyKey },
+          "poll",
+          signal,
+        );
+        const progress = data?.progresses?.[0];
+        if (progress?.taskId) {
+          const snapshot = translateProgressSnapshot(progress, progress.taskId);
+          return { found: true, snapshot: { ...snapshot, idempotencyKey } };
+        }
+        return { found: false };
+      } finally {
+        ctx.releaseRedaction();
       }
-      return { found: false };
     },
 
     async downloadAll(platformTaskId, signal) {

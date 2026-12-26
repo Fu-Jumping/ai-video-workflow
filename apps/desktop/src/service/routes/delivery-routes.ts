@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, readdir, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { buildContentTree, sceneIdFromDirectory, shotIdFromDirectory } from "cranefilm/lib/content-tree";
@@ -18,7 +18,7 @@ import {
   type AudioLibraryErrorCode,
 } from "../project/audio-library.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
-import { verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
+import { UNC_OR_DEVICE_PATH_PREFIX_PATTERN, verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
 import { mediaReviewInputSchema } from "../project/media-review.js";
 import { mediaSelectInputSchema } from "../project/media-select.js";
 import {
@@ -1082,20 +1082,38 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
       return true;
     }
     const projectRoot = source.snapshot.projectRoot;
+    const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
+    if (parsed.data.fileName !== undefined && CONTROL_CHAR_PATTERN.test(parsed.data.fileName)) {
+      writeInvalidInput(res, "本地封面上传参数不合法。");
+      return true;
+    }
     let rawBytes: Buffer;
     let originalName = parsed.data.fileName ?? "cover.png";
     if (parsed.data.sourceFilePath) {
       const rawSourcePath = parsed.data.sourceFilePath.trim();
-      if (/^[\\/]{2}[?.][\\/]/u.test(rawSourcePath)) {
+      if (
+        !rawSourcePath
+        || CONTROL_CHAR_PATTERN.test(rawSourcePath)
+        || UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(rawSourcePath)
+      ) {
         writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
         return true;
       }
       const candidatePath = path.resolve(rawSourcePath);
+      if (UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(candidatePath)) {
+        writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
+        return true;
+      }
+      const candidateLstat = await lstat(candidatePath).catch(() => null);
+      if (!candidateLstat || candidateLstat.isSymbolicLink() || !candidateLstat.isFile()) {
+        writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
+        return true;
+      }
       const realProjectRoot = await realpath(path.resolve(projectRoot)).catch(() => path.resolve(projectRoot));
       const realAvwRoot = await realpath(path.join(realProjectRoot, ".cranefilm")).catch(() => path.join(realProjectRoot, ".cranefilm"));
       const realGitRoot = await realpath(path.join(realProjectRoot, ".git")).catch(() => path.join(realProjectRoot, ".git"));
       const resolvedReal = await realpath(candidatePath).catch(() => null);
-      if (resolvedReal && /^[\\/]{2}[?.][\\/]/u.test(resolvedReal)) {
+      if (resolvedReal && UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(resolvedReal)) {
         writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
         return true;
       }

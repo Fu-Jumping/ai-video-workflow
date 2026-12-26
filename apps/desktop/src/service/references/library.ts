@@ -25,7 +25,12 @@ import { atomicWriteFile } from "../project/atomic-write.js";
 import { syncBaselineAfterDesktopWrite } from "../project/external-review-service.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
 import { detectVideoContainer, findSimilarReferences, inspectImageBuffer, type SimilarReferenceHit } from "./dedupe.js";
-import { DEVICE_PATH_PREFIX_PATTERN, isBase64WithinMaxBytes, verifyNoSymlinkInsideRoot } from "./safe-media-ref.js";
+import {
+  DEVICE_PATH_PREFIX_PATTERN,
+  isAllowedManagedCropSegments,
+  isBase64WithinMaxBytes,
+  verifyNoSymlinkInsideRoot,
+} from "./safe-media-ref.js";
 import { moveFileToSafeTrash, type TrashItemFn } from "./trash.js";
 import {
   buildReferenceCreatorView,
@@ -1028,6 +1033,7 @@ export async function cleanOrphanReferences(
   | {
       ok: true;
       trashed: Array<{ relativePath: string; method: "os-trash" | "avw-trash"; trashPath?: string }>;
+      trashedCrops?: Array<{ relativePath: string; method: "os-trash" | "avw-trash"; trashPath?: string }>;
       unlinkedOutsideLibrary?: string[];
     }
   | { ok: false; code: string; message: string }
@@ -1084,6 +1090,7 @@ export async function cleanOrphanReferences(
       : [...targetsByKey.values()];
 
     const trashed: Array<{ relativePath: string; method: "os-trash" | "avw-trash"; trashPath?: string }> = [];
+    const trashedCrops: Array<{ relativePath: string; method: "os-trash" | "avw-trash"; trashPath?: string }> = [];
     const unlinkedOutsideLibrary: string[] = [];
     try {
       for (const rel of selectedTargets) {
@@ -1120,6 +1127,7 @@ export async function cleanOrphanReferences(
           }
         }
         if (removedIds.size > 0) {
+          const removedItems = index.items.filter((item) => removedIds.has(item.id));
           const nextItems = index.items.filter((item) => !removedIds.has(item.id));
           await writeReferencesIndexUnsafe(projectRoot, {
             version: 1,
@@ -1127,6 +1135,38 @@ export async function cleanOrphanReferences(
             items: nextItems,
             updatedAt: new Date().toISOString(),
           });
+          // 回收仅被已移除参考条目引用的孤儿局部裁切缓存（跨条目内容寻址共享时保留）。
+          const liveCropKeys = new Set<string>();
+          for (const surviving of nextItems) {
+            for (const crop of surviving.crops) {
+              liveCropKeys.add(normalizePathKey(crop.relativePath));
+            }
+          }
+          const seenOrphanCropKeys = new Set<string>();
+          for (const removed of removedItems) {
+            for (const crop of removed.crops) {
+              const normalizedCropRel = crop.relativePath.replaceAll("\\", "/");
+              const cropKey = normalizePathKey(normalizedCropRel);
+              if (liveCropKeys.has(cropKey) || seenOrphanCropKeys.has(cropKey)) continue;
+              seenOrphanCropKeys.add(cropKey);
+              const segments = normalizedCropRel.split("/").filter(Boolean);
+              if (!isAllowedManagedCropSegments(segments)) continue;
+              const cropAbs = resolveSafeProjectRelativePath(projectRoot, normalizedCropRel);
+              if (cropAbs === null) continue;
+              const cropCheck = await verifyNoSymlinkInsideRoot(projectRoot, cropAbs, { expect: "file" });
+              if (!cropCheck.ok || !cropCheck.realPath) continue;
+              try {
+                const movedCrop = await moveFileToSafeTrash(projectRoot, cropCheck.realPath, options.trashItem);
+                trashedCrops.push({
+                  relativePath: normalizedCropRel,
+                  method: movedCrop.method,
+                  ...(movedCrop.trashPath === undefined ? {} : { trashPath: movedCrop.trashPath }),
+                });
+              } catch {
+                // 局部裁切缓存清理失败不影响主索引一致性。
+              }
+            }
+          }
         }
       }
     }
@@ -1134,6 +1174,7 @@ export async function cleanOrphanReferences(
     return {
       ok: true as const,
       trashed,
+      ...(trashedCrops.length > 0 ? { trashedCrops } : {}),
       ...(unlinkedOutsideLibrary.length > 0 ? { unlinkedOutsideLibrary } : {}),
     };
   });

@@ -32,7 +32,11 @@ import {
 } from "../project/setting-media.js";
 import { assignReferenceToTarget } from "../references/assign.js";
 import { cropReferenceImage } from "../references/crop.js";
-import { DEVICE_PATH_PREFIX_PATTERN, SafeMediaRefError, verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
+import {
+  SafeMediaRefError,
+  UNC_OR_DEVICE_PATH_PREFIX_PATTERN,
+  verifyNoSymlinkInsideRoot,
+} from "../references/safe-media-ref.js";
 import {
   checkModelSwitchCompatibility,
   previewFreeformOrder,
@@ -47,9 +51,11 @@ import {
   readReferenceImageDataUrl,
   updateReferenceMetadata,
 } from "../references/library.js";
+import { listSafeTrash, pruneSafeTrash, restoreFileFromSafeTrash } from "../references/trash.js";
 import { relinkMissingReferencesFromFolder, relinkSingleReference } from "../references/relink.js";
 import type { ReferenceFilterTab } from "../references/types.js";
 import {
+  createResponseAbortController,
   readEmptyJsonObjectBody,
   readParsedJsonBody,
   TASK_CANCEL_PATTERN,
@@ -369,6 +375,9 @@ const EXACT_GENERATION_METHODS: Readonly<Record<string, readonly string[]>> = {
   "/api/project/references/promote": ["POST"],
   "/api/project/references/relink-batch": ["POST"],
   "/api/project/references/clean-orphans": ["POST"],
+  "/api/project/references/trash": ["GET", "HEAD"],
+  "/api/project/references/trash/restore": ["POST"],
+  "/api/project/references/trash/prune": ["POST"],
   "/api/project/references/assign": ["POST"],
   "/api/project/references/order-preview": ["POST"],
   "/api/project/references/model-switch-check": ["POST"],
@@ -528,13 +537,13 @@ function normalizeDurationParam(raw: string | number | undefined): string | unde
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-async function buildExtensionStatusData(session: RouteContext["session"]) {
+async function buildExtensionStatusData(session: RouteContext["session"], signal?: AbortSignal) {
   const ext = resolveGenerationExtension(session.generationExtension.provider);
   const projectRoot = session.dataSource?.snapshot.projectRoot ?? null;
   let bindingsCorruptMessage: string | null = null;
   let extStatus: Awaited<ReturnType<typeof ext.getPlatformStatus>>;
   try {
-    extStatus = await ext.getPlatformStatus();
+    extStatus = await ext.getPlatformStatus(signal);
   } catch (error: unknown) {
     if (error instanceof CorruptDreaminaBindingsError) {
       bindingsCorruptMessage = error.message;
@@ -629,33 +638,43 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
   const { req, res, url, pathname, session } = ctx;
 
   if (pathname === "/api/extensions/generation/status") {
-    const status = await buildExtensionStatusData(session);
-    writeJson(res, 200, { ok: true, data: status });
+    const responseAbort = createResponseAbortController(res);
+    try {
+      const status = await buildExtensionStatusData(session, responseAbort.signal);
+      writeJson(res, 200, { ok: true, data: status });
+    } finally {
+      responseAbort.dispose();
+    }
     return true;
   }
 
   if (pathname === "/api/generation/platform-status") {
-    const status = await buildExtensionStatusData(session);
-    const isLibTv = status.mounted && status.providerId === "libtv";
-    const isDreamina = status.mounted && status.providerId === "dreamina";
-    const activePlatform = isDreamina ? "dreamina" : isLibTv ? "libtv" : "mock";
-    const effectivePlatform = isDreamina
-      ? "dreamina"
-      : isLibTv && status.available
-        ? "libtv"
-        : "mock";
-    writeJson(res, 200, {
-      ok: true,
-      data: {
-        ...status,
-        activePlatform,
-        effectivePlatform,
-        libtvReady: isLibTv && status.available,
-        dreaminaReady: isDreamina && status.available,
-        configured: status.mounted,
-        message: status.statusMessage,
-      },
-    });
+    const responseAbort = createResponseAbortController(res);
+    try {
+      const status = await buildExtensionStatusData(session, responseAbort.signal);
+      const isLibTv = status.mounted && status.providerId === "libtv";
+      const isDreamina = status.mounted && status.providerId === "dreamina";
+      const activePlatform = isDreamina ? "dreamina" : isLibTv ? "libtv" : "mock";
+      const effectivePlatform = isDreamina
+        ? "dreamina"
+        : isLibTv && status.available
+          ? "libtv"
+          : "mock";
+      writeJson(res, 200, {
+        ok: true,
+        data: {
+          ...status,
+          activePlatform,
+          effectivePlatform,
+          libtvReady: isLibTv && status.available,
+          dreaminaReady: isDreamina && status.available,
+          configured: status.mounted,
+          message: status.statusMessage,
+        },
+      });
+    } finally {
+      responseAbort.dispose();
+    }
     return true;
   }
 
@@ -685,7 +704,23 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       });
       return true;
     }
-    const rawItems = typeof ext.listModelConfigs === "function" ? await ext.listModelConfigs(modality) : [];
+    const responseAbort = createResponseAbortController(res);
+    let rawItems: ReadonlyArray<{
+      key: string;
+      name: string;
+      maxRefs: number;
+      modes?: string[];
+      ratios?: string[];
+      resolutions?: string[];
+      durations?: number[];
+    }>;
+    try {
+      rawItems = typeof ext.listModelConfigs === "function"
+        ? await ext.listModelConfigs(modality, responseAbort.signal)
+        : [];
+    } finally {
+      responseAbort.dispose();
+    }
     const items = rawItems.map((item) => ({
       key: item.key,
       name: item.name,
@@ -716,25 +751,30 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       writeDreaminaExtensionDisabled(res);
       return true;
     }
-    const auth = await session.generationExtension.getDreaminaPlatform().getAuthStatus();
-    writeJson(res, 200, {
-      ok: true,
-      data: {
-        installed: auth.cliAvailable,
-        cliAvailable: auth.cliAvailable,
-        cliVersion: auth.cliVersion,
-        version: auth.cliVersion,
-        loggedIn: auth.authenticated,
-        authenticated: auth.authenticated,
-        authRequired: auth.authRequired,
-        accountLabel: auth.accountLabel ? redactSecrets(auth.accountLabel) : null,
-        accountIdMasked: maskOpaqueId(auth.accountId),
-        membership: auth.membership ? redactSecrets(auth.membership) : null,
-        credits: auth.credits ?? null,
-        ...(auth.code ? { code: auth.code } : {}),
-        message: redactSecrets(auth.message),
-      },
-    });
+    const responseAbort = createResponseAbortController(res);
+    try {
+      const auth = await session.generationExtension.getDreaminaPlatform().getAuthStatus(responseAbort.signal);
+      writeJson(res, 200, {
+        ok: true,
+        data: {
+          installed: auth.cliAvailable,
+          cliAvailable: auth.cliAvailable,
+          cliVersion: auth.cliVersion,
+          version: auth.cliVersion,
+          loggedIn: auth.authenticated,
+          authenticated: auth.authenticated,
+          authRequired: auth.authRequired,
+          accountLabel: auth.accountLabel ? redactSecrets(auth.accountLabel) : null,
+          accountIdMasked: maskOpaqueId(auth.accountId),
+          membership: auth.membership ? redactSecrets(auth.membership) : null,
+          credits: auth.credits ?? null,
+          ...(auth.code ? { code: auth.code } : {}),
+          message: redactSecrets(auth.message),
+        },
+      });
+    } finally {
+      responseAbort.dispose();
+    }
     return true;
   }
 
@@ -750,20 +790,25 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     if ((await readEmptyJsonObjectBody(req, res, "/api/extensions/generation/dreamina/auth/start")) === false) {
       return true;
     }
-    const challenge = await session.generationExtension.getDreaminaPlatform().startLogin();
-    writeJson(res, 200, {
-      ok: true,
-      data: {
-        status: challenge.status,
-        ...(challenge.verificationUriComplete ? { verificationUriComplete: challenge.verificationUriComplete } : {}),
-        ...(challenge.verificationUri ? { verificationUri: challenge.verificationUri } : {}),
-        ...(challenge.userCode ? { userCode: challenge.userCode } : {}),
-        ...(challenge.deviceCode ? { deviceCode: challenge.deviceCode } : {}),
-        ...(challenge.expiresInSeconds !== undefined ? { expiresIn: challenge.expiresInSeconds } : {}),
-        ...(challenge.code ? { code: challenge.code } : {}),
-        message: redactSecrets(challenge.message),
-      },
-    });
+    const responseAbort = createResponseAbortController(res);
+    try {
+      const challenge = await session.generationExtension.getDreaminaPlatform().startLogin(responseAbort.signal);
+      writeJson(res, 200, {
+        ok: true,
+        data: {
+          status: challenge.status,
+          ...(challenge.verificationUriComplete ? { verificationUriComplete: challenge.verificationUriComplete } : {}),
+          ...(challenge.verificationUri ? { verificationUri: challenge.verificationUri } : {}),
+          ...(challenge.userCode ? { userCode: challenge.userCode } : {}),
+          ...(challenge.deviceCode ? { deviceCode: challenge.deviceCode } : {}),
+          ...(challenge.expiresInSeconds !== undefined ? { expiresIn: challenge.expiresInSeconds } : {}),
+          ...(challenge.code ? { code: challenge.code } : {}),
+          message: redactSecrets(challenge.message),
+        },
+      });
+    } finally {
+      responseAbort.dispose();
+    }
     return true;
   }
 
@@ -906,24 +951,29 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
 
-    const listed = await dreamina.listCanvases();
-    writeJson(res, 200, {
-      ok: true,
-      data: {
-        projectOpen: projectRoot !== null,
-        canvas,
-        items: listed.items.map((item) => ({
-          projectId: item.canvasId,
-          canvasId: item.canvasId,
-          title: item.title,
-          webUrl: item.webUrl,
-          ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
-        })),
-        listOk: listed.ok,
-        ...(listed.code ? { listCode: listed.code } : {}),
-        ...(listed.message ? { listMessage: redactSecrets(listed.message) } : {}),
-      },
-    });
+    const responseAbort = createResponseAbortController(res);
+    try {
+      const listed = await dreamina.listCanvases(responseAbort.signal);
+      writeJson(res, 200, {
+        ok: true,
+        data: {
+          projectOpen: projectRoot !== null,
+          canvas,
+          items: listed.items.map((item) => ({
+            projectId: item.canvasId,
+            canvasId: item.canvasId,
+            title: item.title,
+            webUrl: item.webUrl,
+            ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
+          })),
+          listOk: listed.ok,
+          ...(listed.code ? { listCode: listed.code } : {}),
+          ...(listed.message ? { listMessage: redactSecrets(listed.message) } : {}),
+        },
+      });
+    } finally {
+      responseAbort.dispose();
+    }
     return true;
   }
 
@@ -952,8 +1002,13 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     const projectRoot = await realpath(source.snapshot.projectRoot).catch(() => path.resolve(source.snapshot.projectRoot));
 
     if (parsed.data.action === "create") {
+      const responseAbort = createResponseAbortController(res);
       try {
-        const created = await dreamina.createAndBindProjectCanvas(projectRoot, parsed.data.title);
+        const created = await dreamina.createAndBindProjectCanvas(
+          projectRoot,
+          parsed.data.title,
+          responseAbort.signal,
+        );
         if (!created.ok) {
           writeJson(res, 200, {
             ok: false,
@@ -992,6 +1047,8 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
         }
         writeInvalidInput(res, redactSecrets(error instanceof Error ? error.message : String(error)));
         return true;
+      } finally {
+        responseAbort.dispose();
       }
     }
 
@@ -1096,30 +1153,36 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     }
     const currentCfg = session.settings.generationPlatformConfig();
     const savedCred = session.settings.generationPlatformCredential("libtv");
-    const result = await testLibTvConnection(
-      {
-        platform: "libtv",
-        accountBaseUrl: parsed.data.accountBaseUrl ?? currentCfg.accountBaseUrl,
-        canvasBaseUrl: parsed.data.canvasBaseUrl ?? currentCfg.canvasBaseUrl,
-        canvasId: parsed.data.canvasId ?? currentCfg.canvasId,
-        allowInsecureLocalHttp: parsed.data.allowInsecureLocalHttp ?? currentCfg.allowInsecureLocalHttp,
-        ...(parsed.data.usertoken !== undefined ? { usertoken: parsed.data.usertoken } : {}),
-        ...(parsed.data.token !== undefined ? { token: parsed.data.token } : {}),
-        ...(parsed.data.useruuid !== undefined ? { useruuid: parsed.data.useruuid } : {}),
-        ...(parsed.data.webid !== undefined ? { webid: parsed.data.webid } : {}),
-        ...(parsed.data.activeAccountId !== undefined ? { activeAccountId: parsed.data.activeAccountId } : {}),
-        ...(parsed.data.accessKey !== undefined ? { accessKey: parsed.data.accessKey } : {}),
-        ...(parsed.data.secretKey !== undefined ? { secretKey: parsed.data.secretKey } : {}),
-      },
-      { credentials: savedCred.credentials, error: savedCred.error },
-    );
-    writeJson(res, 200, {
-      ok: true,
-      data: {
-        ...result,
-        message: redactSecrets(result.message),
-      },
-    });
+    const responseAbort = createResponseAbortController(res);
+    try {
+      const result = await testLibTvConnection(
+        {
+          platform: "libtv",
+          accountBaseUrl: parsed.data.accountBaseUrl ?? currentCfg.accountBaseUrl,
+          canvasBaseUrl: parsed.data.canvasBaseUrl ?? currentCfg.canvasBaseUrl,
+          canvasId: parsed.data.canvasId ?? currentCfg.canvasId,
+          allowInsecureLocalHttp: parsed.data.allowInsecureLocalHttp ?? currentCfg.allowInsecureLocalHttp,
+          ...(parsed.data.usertoken !== undefined ? { usertoken: parsed.data.usertoken } : {}),
+          ...(parsed.data.token !== undefined ? { token: parsed.data.token } : {}),
+          ...(parsed.data.useruuid !== undefined ? { useruuid: parsed.data.useruuid } : {}),
+          ...(parsed.data.webid !== undefined ? { webid: parsed.data.webid } : {}),
+          ...(parsed.data.activeAccountId !== undefined ? { activeAccountId: parsed.data.activeAccountId } : {}),
+          ...(parsed.data.accessKey !== undefined ? { accessKey: parsed.data.accessKey } : {}),
+          ...(parsed.data.secretKey !== undefined ? { secretKey: parsed.data.secretKey } : {}),
+        },
+        { credentials: savedCred.credentials, error: savedCred.error },
+        { signal: responseAbort.signal },
+      );
+      writeJson(res, 200, {
+        ok: true,
+        data: {
+          ...result,
+          message: redactSecrets(result.message),
+        },
+      });
+    } finally {
+      responseAbort.dispose();
+    }
     return true;
   }
 
@@ -1179,8 +1242,9 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     let estimate: Awaited<ReturnType<typeof ext.estimateBeforeAuthorize>>;
     let quoteId: string | undefined;
     let quoteExpiresAt: string | undefined;
+    const responseAbort = createResponseAbortController(res);
     try {
-      estimate = await ext.estimateBeforeAuthorize(quoteCtx);
+      estimate = await ext.estimateBeforeAuthorize(quoteCtx, responseAbort.signal);
       quoteId = (estimate as { quoteId?: string }).quoteId;
       quoteExpiresAt = (estimate as { quoteExpiresAt?: string }).quoteExpiresAt;
       if (estimate.mounted && estimate.supported && !quoteId) {
@@ -1241,6 +1305,8 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
         },
       });
       return true;
+    } finally {
+      responseAbort.dispose();
     }
     writeJson(res, 200, {
       ok: true,
@@ -1626,19 +1692,19 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
     const projectRoot = await realpath(source.snapshot.projectRoot).catch(() => path.resolve(source.snapshot.projectRoot));
     const validateExternalSourcePath = async (rawPath: string, expectedKind: "file" | "directory"): Promise<string | null> => {
       const trimmed = rawPath.trim();
-      if (!trimmed || CONTROL_CHAR_PATTERN.test(trimmed) || DEVICE_PATH_PREFIX_PATTERN.test(trimmed)) return null;
+      if (!trimmed || CONTROL_CHAR_PATTERN.test(trimmed) || UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(trimmed)) return null;
       const isAbs = path.isAbsolute(trimmed);
       if (!isAbs) {
         const normalizedRel = trimmed.replaceAll("\\", "/");
         if (normalizedRel.split("/").some((seg) => seg === "..")) return null;
       }
       const resolved = isAbs ? path.resolve(trimmed) : path.resolve(projectRoot, trimmed);
-      if (DEVICE_PATH_PREFIX_PATTERN.test(resolved)) return null;
+      if (UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(resolved)) return null;
       const lst = await lstat(resolved).catch(() => null);
       if (!lst || lst.isSymbolicLink()) return null;
       const realRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
       const realTarget = await realpath(resolved).catch(() => null);
-      if (!realTarget || DEVICE_PATH_PREFIX_PATTERN.test(realTarget)) return null;
+      if (!realTarget || UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(realTarget)) return null;
 
       const normPath = (p: string): string => (process.platform === "win32" ? p.toLowerCase() : p);
       const normRoot = normPath(realRoot);
@@ -1734,14 +1800,18 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
                 assembleResult: assembled,
               });
               for (const failure of filtered.writeFailures) {
-                console.warn(`[generation-routes] batch ingest summary write failure (${failure.relPath}): ${failure.message}`);
+                console.warn(
+                  redactSecrets(`[generation-routes] batch ingest summary write failure (${failure.relPath}): ${failure.message}`),
+                );
               }
               if (filtered.touchedRelPaths.length > 0) {
                 await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
               }
             } catch (error: unknown) {
               console.warn(
-                `[generation-routes] batch ingest assembleContentTree failed for ${projectRoot}: ${error instanceof Error ? error.message : String(error)}`,
+                redactSecrets(
+                  `[generation-routes] batch ingest assembleContentTree failed for ${projectRoot}: ${error instanceof Error ? error.message : String(error)}`,
+                ),
               );
             }
           }
@@ -1819,14 +1889,18 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
               assembleResult: assembled,
             });
             for (const failure of filtered.writeFailures) {
-              console.warn(`[generation-routes] file ingest summary write failure (${failure.relPath}): ${failure.message}`);
+              console.warn(
+                redactSecrets(`[generation-routes] file ingest summary write failure (${failure.relPath}): ${failure.message}`),
+              );
             }
             if (filtered.touchedRelPaths.length > 0) {
               await syncBaselineAfterDesktopWrite(projectRoot, filtered.touchedRelPaths);
             }
           } catch (error: unknown) {
             console.warn(
-              `[generation-routes] file ingest assembleContentTree failed for ${projectRoot}: ${error instanceof Error ? error.message : String(error)}`,
+              redactSecrets(
+                `[generation-routes] file ingest assembleContentTree failed for ${projectRoot}: ${error instanceof Error ? error.message : String(error)}`,
+              ),
             );
           }
         }
@@ -2694,6 +2768,117 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
     writeJson(res, 200, { ok: true, data: checkModelSwitchCompatibility(parsed.data) });
+    return true;
+  }
+
+  if (pathname === "/api/project/references/trash") {
+    const source = session.dataSource;
+    if (source === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    const listed = await listSafeTrash(source.snapshot.projectRoot);
+    writeJson(res, 200, { ok: true, data: listed });
+    return true;
+  }
+
+  if (pathname === "/api/project/references/trash/restore") {
+    const source = session.dataSource;
+    if (source === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    if (session.writeMode === "readonly") {
+      writeReadonlyBlocked(res);
+      return true;
+    }
+    const read = await readParsedJsonBody(req, res);
+    if (!read.ok) return true;
+    const parsed = z
+      .object({
+        entryId: z.string().min(1).max(256),
+        targetRelPath: z.string().min(1).max(400).optional(),
+        overwrite: z.boolean().optional(),
+      })
+      .strict()
+      .safeParse(read.body);
+    if (!parsed.success) {
+      writeInvalidInput(res, "恢复回收站文件入参不合法。");
+      return true;
+    }
+    const outcome = await restoreFileFromSafeTrash(source.snapshot.projectRoot, parsed.data);
+    if (!outcome.ok) {
+      const status =
+        outcome.code === "trash-entry-invalid" || outcome.code === "trash-path-invalid"
+          ? 400
+          : outcome.code === "trash-entry-not-found"
+            ? 404
+            : outcome.code === "trash-restore-target-exists"
+              ? 409
+              : 200;
+      writeJson(res, status, { ok: false, error: { code: outcome.code, message: outcome.message } });
+      return true;
+    }
+    await session.refreshProject().catch(() => undefined);
+    writeJson(res, 200, {
+      ok: true,
+      data: {
+        entryId: outcome.entryId,
+        restoredRelPath: outcome.restoredRelPath,
+        trashRelPath: outcome.trashRelPath,
+      },
+    });
+    return true;
+  }
+
+  if (pathname === "/api/project/references/trash/prune") {
+    const source = session.dataSource;
+    if (source === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    if (session.writeMode === "readonly") {
+      writeReadonlyBlocked(res);
+      return true;
+    }
+    const read = await readParsedJsonBody(req, res);
+    if (!read.ok) return true;
+    const parsed = z
+      .object({
+        confirmed: z.boolean(),
+        entryId: z.string().min(1).max(256).optional(),
+        all: z.boolean().optional(),
+        olderThanDays: z.number().int().min(0).max(3650).optional(),
+      })
+      .strict()
+      .refine((v) => v.entryId !== undefined || v.all === true || v.olderThanDays !== undefined, {
+        message: "请指定要清理的回收站条目、保留天数，或选择清空全部回收站。",
+      })
+      .safeParse(read.body);
+    if (!parsed.success) {
+      writeInvalidInput(res, "清理回收站入参不合法。");
+      return true;
+    }
+    const outcome = await pruneSafeTrash(source.snapshot.projectRoot, parsed.data);
+    if (!outcome.ok) {
+      const status =
+        outcome.code === "trash-entry-invalid" || outcome.code === "trash-path-invalid"
+          ? 400
+          : outcome.code === "trash-entry-not-found"
+            ? 404
+            : 200;
+      writeJson(res, status, { ok: false, error: { code: outcome.code, message: outcome.message } });
+      return true;
+    }
+    writeJson(res, 200, {
+      ok: true,
+      data: {
+        deletedIds: outcome.deletedIds,
+        deletedCount: outcome.deletedCount,
+        freedBytes: outcome.freedBytes,
+        remainingCount: outcome.remainingCount,
+      },
+    });
     return true;
   }
 

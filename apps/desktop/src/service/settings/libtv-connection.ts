@@ -64,21 +64,22 @@ export function validateLibTvEndpointUrl(
       message: "LibTV 服务地址禁止使用局域网私有网段，请改用公网 https:// 地址。",
     };
   }
-  if (checked.url.protocol === "http:") {
-    if (checked.category !== "loopback") {
-      return {
-        ok: false,
-        code: "insecure-http-not-allowed",
-        message: "LibTV 非本机地址禁止使用明文 http://，请改用 https://。",
-      };
-    }
-    if (options.allowInsecureLocalHttp !== true) {
-      return {
-        ok: false,
-        code: "insecure-http-not-allowed",
-        message: "本机明文 http:// 仅限测试使用，请先显式开启「允许本机测试 HTTP」或改用 https://。",
-      };
-    }
+  if (checked.category === "loopback" && options.allowInsecureLocalHttp !== true) {
+    return {
+      ok: false,
+      code: checked.url.protocol === "http:" ? "insecure-http-not-allowed" : "forbidden-host",
+      message:
+        checked.url.protocol === "http:"
+          ? "本机明文 http:// 仅限测试使用，请先显式开启「允许本机测试 HTTP」或改用 https://。"
+          : "本机环回地址仅限测试使用，未开启本机测试开关时禁止访问环回地址。",
+    };
+  }
+  if (checked.url.protocol === "http:" && checked.category !== "loopback") {
+    return {
+      ok: false,
+      code: "insecure-http-not-allowed",
+      message: "LibTV 非本机地址禁止使用明文 http://，请改用 https://。",
+    };
   }
   return {
     ok: true,
@@ -196,6 +197,7 @@ export async function testLibTvConnection(
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
     lookupImpl?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
+    signal?: AbortSignal;
   } = {},
 ): Promise<LibTvConnectionTestResult> {
   const allowInsecureLocalHttp = input.allowInsecureLocalHttp === true;
@@ -287,6 +289,7 @@ export async function testLibTvConnection(
       timeoutMs,
       fetchImpl: options.fetchImpl,
       ...(options.lookupImpl ? { lookupImpl: options.lookupImpl } : {}),
+      allowInsecureLocalHttp,
       maxResponseBytes: MAX_PROVIDER_RESPONSE_BYTES,
     });
     const canvasFetch = createProviderFetch({
@@ -294,12 +297,17 @@ export async function testLibTvConnection(
       timeoutMs,
       fetchImpl: options.fetchImpl,
       ...(options.lookupImpl ? { lookupImpl: options.lookupImpl } : {}),
+      allowInsecureLocalHttp,
       maxResponseBytes: MAX_PROVIDER_RESPONSE_BYTES,
     });
 
     const headers = buildLibTvRequestHeaders(effectiveCreds);
     const accountTarget = `${accountValidation.normalized}${LIBTV_READONLY_ACCOUNT_LIST_PATH}`;
-    const accountResp = await accountFetch(accountTarget, { method: "GET", headers });
+    const accountResp = await accountFetch(accountTarget, {
+      method: "GET",
+      headers,
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    });
     const accountRaw = await readResponseTextBounded(accountResp, MAX_PROVIDER_RESPONSE_BYTES);
     const accountJson = tryParseJson(accountRaw) as { code?: number; msg?: unknown; data?: LibTvAccountListResult } | null;
 
@@ -337,6 +345,7 @@ export async function testLibTvConnection(
       method: "POST",
       headers,
       body: JSON.stringify({ page: 1, pageSize: 5, orderBy: "updated_at_desc", name: "" }),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
     });
     const projectRaw = await readResponseTextBounded(projectResp, MAX_PROVIDER_RESPONSE_BYTES);
     const projectJson = tryParseJson(projectRaw) as { code?: number; msg?: unknown; data?: LibTvProjectListResult } | null;

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { redactSecrets } from "../log/secret-redactor.js";
 import type { ProjectSession } from "../project/session.js";
 import type { TrashItemFn } from "../references/trash.js";
 
@@ -30,8 +31,17 @@ export const PROPOSAL_ACTION_PATTERN =
   /^\/api\/proposals\/[^/]+\/(?:reject|confirm|apply|rollback|comments|iterate|rebase)$/u;
 
 const MAX_BODY_BYTES = 1_000_000;
+const DEFAULT_BODY_READ_TIMEOUT_MS = 30_000;
+const LARGE_BODY_READ_TIMEOUT_MS = 120_000;
 
 export class BodyTooLargeError extends Error {}
+
+export class BodyReadTimeoutError extends Error {
+  constructor(message = "读取请求体超时。") {
+    super(message);
+    this.name = "BodyReadTimeoutError";
+  }
+}
 
 const MAX_DISCARD_BYTES = 64 * 1024 * 1024;
 const DISCARD_TIMEOUT_MS = 5_000;
@@ -85,6 +95,75 @@ export class RequestAbortedError extends Error {
   }
 }
 
+export function createResponseAbortController(res: ServerResponse): {
+  signal: AbortSignal;
+  dispose: () => void;
+} {
+  const controller = new AbortController();
+  const onClose = (): void => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+  };
+  if (typeof res.once === "function") {
+    res.once("close", onClose);
+  }
+  if (res.destroyed && !res.writableEnded) {
+    controller.abort();
+  }
+  return {
+    signal: controller.signal,
+    dispose: (): void => {
+      if (typeof res.off === "function") {
+        res.off("close", onClose);
+      } else if (typeof res.removeListener === "function") {
+        res.removeListener("close", onClose);
+      }
+    },
+  };
+}
+
+function sanitizeFailureEnvelopeForResponse(body: unknown): unknown {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return body;
+  const record = body as Record<string, unknown>;
+  if (record.ok !== false) return body;
+  const err = record.error;
+  if (typeof err === "string") {
+    const redacted = redactSecrets(err);
+    return redacted === err ? body : { ...record, error: redacted };
+  }
+  if (err !== null && typeof err === "object" && !Array.isArray(err)) {
+    const errRec = err as Record<string, unknown>;
+    let changed = false;
+    const nextErr: Record<string, unknown> = { ...errRec };
+    for (const field of ["message", "detail", "advice", "reason"] as const) {
+      const value = errRec[field];
+      if (typeof value === "string") {
+        const redacted = redactSecrets(value);
+        if (redacted !== value) {
+          nextErr[field] = redacted;
+          changed = true;
+        }
+      }
+    }
+    if (Array.isArray(errRec.details)) {
+      let detailsChanged = false;
+      const mapped = errRec.details.map((item) => {
+        if (typeof item !== "string") return item;
+        const redacted = redactSecrets(item);
+        if (redacted !== item) detailsChanged = true;
+        return redacted;
+      });
+      if (detailsChanged) {
+        nextErr.details = mapped;
+        changed = true;
+      }
+    }
+    return changed ? { ...record, error: nextErr } : body;
+  }
+  return body;
+}
+
 export function writeJson(
   res: ServerResponse,
   status: number,
@@ -99,7 +178,7 @@ export function writeJson(
       res.setHeader(name, value);
     }
   }
-  res.end(JSON.stringify(body));
+  res.end(JSON.stringify(sanitizeFailureEnvelopeForResponse(body)));
 }
 
 export function writeInvalidInput(res: ServerResponse, message: string): void {
@@ -116,7 +195,11 @@ export function writeReadonlyBlocked(res: ServerResponse): void {
   });
 }
 
-export function readBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<string> {
+export function readBody(
+  req: IncomingMessage,
+  maxBytes = MAX_BODY_BYTES,
+  timeoutMs?: number,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     // D3-10: 检测已中断/销毁/已结束的请求并监听 aborted/close，避免断连请求使 Promise 永不 settle 卡死串行队列。
     if (req.aborted || req.destroyed) {
@@ -130,7 +213,14 @@ export function readBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promi
     const chunks: Buffer[] = [];
     let size = 0;
     let settled = false;
+    const effectiveTimeoutMs =
+      timeoutMs ?? (maxBytes > 10 * 1024 * 1024 ? LARGE_BODY_READ_TIMEOUT_MS : DEFAULT_BODY_READ_TIMEOUT_MS);
+    let readTimer: ReturnType<typeof setTimeout> | null = null;
     const cleanup = (): void => {
+      if (readTimer !== null) {
+        clearTimeout(readTimer);
+        readTimer = null;
+      }
       req.off("data", onData);
       req.off("end", onEnd);
       req.off("error", onError);
@@ -175,6 +265,14 @@ export function readBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promi
         finishResolve(Buffer.concat(chunks).toString("utf8"));
       }
     };
+    if (effectiveTimeoutMs > 0 && Number.isFinite(effectiveTimeoutMs)) {
+      readTimer = setTimeout(() => {
+        req.pause();
+        keepErrorGuardUntilClose(req);
+        finishReject(new BodyReadTimeoutError());
+      }, effectiveTimeoutMs);
+      readTimer.unref?.();
+    }
     req.on("data", onData);
     req.on("end", onEnd);
     req.on("error", onError);
@@ -188,14 +286,21 @@ export async function readParsedJsonBody(
   res: ServerResponse,
   allowEmpty = false,
   maxBytes = MAX_BODY_BYTES,
+  timeoutMs?: number,
 ): Promise<{ ok: true; body: unknown } | { ok: false }> {
   let raw: string;
   try {
-    raw = await readBody(req, maxBytes);
+    raw = await readBody(req, maxBytes, timeoutMs);
   } catch (error: unknown) {
     if (error instanceof BodyTooLargeError) {
       writeJson(res, 413, { ok: false, error: { code: "payload-too-large", message: "请求体超过大小上限。" } });
       discardOversizedRequestBody(req);
+      return { ok: false };
+    }
+    if (error instanceof BodyReadTimeoutError) {
+      writeJson(res, 408, { ok: false, error: { code: "request-timeout", message: "读取请求体超时，连接已终止。" } });
+      keepErrorGuardUntilClose(req);
+      if (!req.destroyed) req.destroy();
       return { ok: false };
     }
     if (error instanceof RequestAbortedError) {
@@ -216,14 +321,21 @@ export async function readEmptyJsonObjectBody(
   req: IncomingMessage,
   res: ServerResponse,
   endpointLabel: string,
+  timeoutMs?: number,
 ): Promise<boolean> {
   let raw = "";
   try {
-    raw = await readBody(req);
+    raw = await readBody(req, MAX_BODY_BYTES, timeoutMs);
   } catch (error: unknown) {
     if (error instanceof BodyTooLargeError) {
       writeJson(res, 413, { ok: false, error: { code: "payload-too-large", message: "请求体超过大小上限。" } });
       discardOversizedRequestBody(req);
+      return false;
+    }
+    if (error instanceof BodyReadTimeoutError) {
+      writeJson(res, 408, { ok: false, error: { code: "request-timeout", message: "读取请求体超时，连接已终止。" } });
+      keepErrorGuardUntilClose(req);
+      if (!req.destroyed) req.destroy();
       return false;
     }
     if (error instanceof RequestAbortedError) {

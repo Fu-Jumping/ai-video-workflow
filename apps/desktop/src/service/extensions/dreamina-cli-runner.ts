@@ -15,6 +15,8 @@ const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 const PROFILE_PATTERN = /^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$/u;
 const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 const MAX_STDERR_BYTES = 2 * 1024 * 1024;
+const MAX_ERROR_MESSAGE_CHARS = 800;
+const MAX_DIAGNOSTIC_DETAIL_CHARS = 500;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const TRANSFER_TIMEOUT_MS = 180_000;
 const DEFAULT_KILL_GRACE_MS = 2000;
@@ -518,14 +520,24 @@ function tryParseJsonEnvelope<T>(stdout: string): DreaminaCliEnvelope<T> | null 
   return null;
 }
 
+function truncateRedactedText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const suffix = "...[truncated]";
+  const keep = Math.max(0, maxChars - suffix.length);
+  return `${text.slice(0, keep)}${suffix}`;
+}
+
 function normalizeDiagnostics(raw: unknown): DreaminaCliDiagnostic[] {
   if (!Array.isArray(raw)) return [];
   const list: DreaminaCliDiagnostic[] = [];
   for (const item of raw) {
     if (typeof item === "object" && item !== null && typeof (item as { detail?: unknown }).detail === "string") {
       const rec = item as Record<string, unknown>;
-      const detail = redactSecrets(String(rec.detail));
-      const suggestion = typeof rec.suggestion === "string" ? redactSecrets(rec.suggestion) : undefined;
+      const detail = truncateRedactedText(redactSecrets(String(rec.detail)), MAX_DIAGNOSTIC_DETAIL_CHARS);
+      const suggestion =
+        typeof rec.suggestion === "string"
+          ? truncateRedactedText(redactSecrets(rec.suggestion), MAX_DIAGNOSTIC_DETAIL_CHARS)
+          : undefined;
       list.push({ detail, ...(suggestion === undefined ? {} : { suggestion }) });
     }
   }
@@ -555,46 +567,60 @@ function assertSafeFlagValue(value: string, label: string): string {
   return clean;
 }
 
+const ENVELOPE_SECRET_KEYS = new Set([
+  "credittoken",
+  "confirmationtoken",
+  "token",
+  "accesstoken",
+  "refreshtoken",
+  "devicecode",
+  "device_code",
+  "cookie",
+  "sessionid",
+  "secret",
+  "secretkey",
+  "accesskey",
+  "usertoken",
+  "apikey",
+  "api_key",
+  "clientsecret",
+  "client_secret",
+]);
+
 function extractEnvelopeSecretStrings(envelope: DreaminaCliEnvelope<unknown> | null): string[] {
   if (!envelope) return [];
   const collected: string[] = [];
   const visited = new WeakSet<object>();
-  const secretKeys = [
-    "creditToken",
-    "confirmationToken",
-    "token",
-    "accessToken",
-    "refreshToken",
-    "deviceCode",
-    "device_code",
-  ];
+  let visitedNodes = 0;
+  const MAX_NODES = 500;
   const inspectObj = (obj: unknown, depth = 0): void => {
-    if (depth > 4 || typeof obj !== "object" || obj === null) return;
+    if (depth > 5 || visitedNodes >= MAX_NODES || typeof obj !== "object" || obj === null) return;
     if (visited.has(obj)) return;
     visited.add(obj);
+    visitedNodes += 1;
     if (Array.isArray(obj)) {
-      for (const entry of obj) inspectObj(entry, depth + 1);
+      for (const entry of obj) {
+        if (visitedNodes >= MAX_NODES) break;
+        inspectObj(entry, depth + 1);
+      }
       return;
     }
     const rec = obj as Record<string, unknown>;
-    for (const key of secretKeys) {
-      const val = rec[key];
-      if (typeof val === "string" && val.trim().length > 0) {
-        collected.push(val.trim());
+    for (const [key, val] of Object.entries(rec)) {
+      if (visitedNodes >= MAX_NODES) break;
+      if (typeof val === "string") {
+        if (ENVELOPE_SECRET_KEYS.has(key.toLowerCase()) && val.trim().length > 0) {
+          collected.push(val.trim());
+        }
+      } else if (typeof val === "object" && val !== null) {
+        inspectObj(val, depth + 1);
       }
-    }
-    if (typeof rec.challenge === "object" && rec.challenge !== null) {
-      inspectObj(rec.challenge, depth + 1);
-    }
-    if (typeof rec.submission === "object" && rec.submission !== null) {
-      inspectObj(rec.submission, depth + 1);
-    }
-    if (Array.isArray(rec.items)) {
-      inspectObj(rec.items, depth + 1);
     }
   };
   inspectObj(envelope.data);
   inspectObj(envelope.partialData);
+  inspectObj(envelope.error);
+  inspectObj(envelope.creditConfirmation);
   return collected;
 }
 
@@ -957,9 +983,9 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
           const requestId = typeof envelope?.meta?.requestId === "string" ? envelope.meta.requestId : undefined;
           const rawErrMsg =
             typeof envelope?.error?.message === "string" && envelope.error.message.trim().length > 0
-              ? redactSecrets(envelope.error.message.trim())
+              ? truncateRedactedText(redactSecrets(envelope.error.message.trim()), MAX_ERROR_MESSAGE_CHARS)
               : stderrText.length > 0
-                ? stderrText
+                ? truncateRedactedText(stderrText, MAX_ERROR_MESSAGE_CHARS)
                 : ok
                   ? undefined
                   : `即梦 CLI 退出异常（exit=${code ?? "null"}）`;

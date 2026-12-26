@@ -93,9 +93,35 @@ export interface RemoteSecretCodecOptions {
   authToken: string;
 }
 
+function parseLoopbackSecretProxyBaseUrl(rawBaseUrl: string): string {
+  const trimmed = rawBaseUrl.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("远程安全存储代理地址格式无效，仅允许 http://127.0.0.1:<port>。");
+  }
+  if (
+    parsed.protocol !== "http:"
+    || parsed.hostname !== "127.0.0.1"
+    || parsed.username.length > 0
+    || parsed.password.length > 0
+    || parsed.search.length > 0
+    || parsed.hash.length > 0
+    || (parsed.pathname !== "/" && parsed.pathname !== "")
+  ) {
+    throw new Error("远程安全存储代理地址必须严格为 http://127.0.0.1:<port>（禁止公网、非本机主机或附加路径参数）。");
+  }
+  const portNum = Number.parseInt(parsed.port, 10);
+  if (!/^\d{1,5}$/u.test(parsed.port) || portNum < 1 || portNum > 65535) {
+    throw new Error("远程安全存储代理地址缺少有效端口（1-65535）。");
+  }
+  return `http://127.0.0.1:${portNum}`;
+}
+
 /** 方式乙（独立子进程）经本机 127.0.0.1 受控代理委托主进程 safeStorage 加解密。 */
 export function createRemoteSecretCodec(options: RemoteSecretCodecOptions): SecretCodec {
-  const baseUrl = options.baseUrl.replace(/\/+$/u, "");
+  const baseUrl = parseLoopbackSecretProxyBaseUrl(options.baseUrl);
   const headers = {
     authorization: `Bearer ${options.authToken}`,
     "content-type": "application/json",

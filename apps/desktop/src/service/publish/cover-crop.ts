@@ -283,6 +283,22 @@ export function cropDecodedPng(params: {
   outputHeight?: number;
 }): Buffer {
   const { source, x, y, width, height } = params;
+  if (
+    !Number.isFinite(source.width)
+    || !Number.isFinite(source.height)
+    || source.width <= 0
+    || source.height <= 0
+    || !Number.isFinite(x)
+    || !Number.isFinite(y)
+    || !Number.isFinite(width)
+    || !Number.isFinite(height)
+    || width <= 0
+    || height <= 0
+    || (params.outputWidth !== undefined && (!Number.isFinite(params.outputWidth) || params.outputWidth <= 0))
+    || (params.outputHeight !== undefined && (!Number.isFinite(params.outputHeight) || params.outputHeight <= 0))
+  ) {
+    throw new CoverCropError("cover-crop-failed", "裁切参数不合法。");
+  }
   const sx0 = Math.max(0, Math.min(source.width - 1, Math.floor(x)));
   const sy0 = Math.max(0, Math.min(source.height - 1, Math.floor(y)));
   const sw = Math.max(1, Math.min(source.width - sx0, Math.round(width)));
@@ -521,6 +537,17 @@ export async function exportCroppedCover(params: {
     const decodedSupplied = decodePngPixels(supplied);
     targetW = decodedSupplied.width;
     targetH = decodedSupplied.height;
+    const expectedRatio = ratioNumericValue(ratio);
+    if (
+      targetW <= 0
+      || targetH <= 0
+      || Math.abs(targetW - targetH * expectedRatio) > Math.max(2, targetW * 0.03)
+    ) {
+      throw new CoverCropError(
+        "cover-crop-invalid-image",
+        `传入的裁切 PNG 尺寸（${targetW}x${targetH}）与目标比例 ${ratio} 不匹配。`,
+      );
+    }
     croppedPng = cropDecodedPng({
       source: decodedSupplied,
       x: 0,
@@ -529,6 +556,18 @@ export async function exportCroppedCover(params: {
       height: targetH,
     });
   } else {
+    if (
+      !Number.isFinite(crop.x)
+      || !Number.isFinite(crop.y)
+      || !Number.isFinite(crop.width)
+      || !Number.isFinite(crop.height)
+      || crop.x < 0
+      || crop.y < 0
+      || crop.width <= 0
+      || crop.height <= 0
+    ) {
+      throw new CoverCropError("cover-crop-failed", "裁切参数不合法。");
+    }
     const decoded = decodePublishImagePixels(bytes, dims.format);
     srcWidth = decoded.width;
     srcHeight = decoded.height;

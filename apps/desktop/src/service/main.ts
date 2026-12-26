@@ -55,11 +55,25 @@ export interface AccessInput {
   path: string;
   origin: string | null;
   authorization: string | null;
+  host?: string | null;
 }
 
 export interface AccessConfig {
   token: string;
   allowedOrigins: readonly string[];
+  allowedHosts?: readonly string[];
+}
+
+const LOOPBACK_HOST_HEADER_PATTERN = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/iu;
+
+function isAllowedHostHeader(host: string | null, allowedHosts?: readonly string[]): boolean {
+  if (typeof host !== "string") return false;
+  const normalized = host.trim().toLowerCase();
+  if (normalized.length === 0) return false;
+  if (allowedHosts !== undefined) {
+    return allowedHosts.some((entry) => entry.trim().toLowerCase() === normalized);
+  }
+  return LOOPBACK_HOST_HEADER_PATTERN.test(normalized);
 }
 
 export type AccessDecision =
@@ -184,6 +198,10 @@ export function evaluateAccess(input: AccessInput, config: AccessConfig): Access
     return { allowed: false, status: 404, reason: "not found" };
   }
 
+  if (input.host !== undefined && !isAllowedHostHeader(input.host, config.allowedHosts)) {
+    return { allowed: false, status: 403, reason: "host not allowed" };
+  }
+
   if (origin !== null && !config.allowedOrigins.includes(origin)) {
     return { allowed: false, status: 403, reason: "origin not allowed" };
   }
@@ -213,14 +231,21 @@ const SETTINGS_WRITE_PATHS: ReadonlySet<string> = new Set([
   "/api/extensions/generation/libtv/credentials/clear",
 ]);
 
+const MAX_PENDING_SETTINGS_WRITES = 64;
 const settingsWriteTails = new WeakMap<ProjectSession, Promise<void>>();
+const settingsWritePendingCounts = new WeakMap<ProjectSession, number>();
 
 function enqueueSettingsWrite(
   session: ProjectSession,
   req: IncomingMessage,
   res: ServerResponse,
   task: () => Promise<void>,
-): void {
+): boolean {
+  const currentPending = settingsWritePendingCounts.get(session) ?? 0;
+  if (currentPending >= MAX_PENDING_SETTINGS_WRITES) {
+    return false;
+  }
+  settingsWritePendingCounts.set(session, currentPending + 1);
   // D3-10: 记录排队等待期间已断开的客户端请求，轮到执行时立刻跳过，防止断连请求卡死 settingsWriteTails 串行链。
   let disconnectedWhileQueued = false;
   const onPrematureAbort = (): void => {
@@ -236,14 +261,20 @@ function enqueueSettingsWrite(
   const runGuarded = async (): Promise<void> => {
     req.off("aborted", onPrematureAbort);
     res.off("close", onPrematureClose);
-    if (disconnectedWhileQueued || req.aborted || req.destroyed || res.destroyed || res.writableEnded) {
-      return;
+    try {
+      if (disconnectedWhileQueued || req.aborted || req.destroyed || res.destroyed || res.writableEnded) {
+        return;
+      }
+      await task();
+    } finally {
+      const nextPending = Math.max(0, (settingsWritePendingCounts.get(session) ?? 1) - 1);
+      settingsWritePendingCounts.set(session, nextPending);
     }
-    await task();
   };
   const previous = settingsWriteTails.get(session) ?? Promise.resolve();
   const settled = previous.then(runGuarded, runGuarded).catch(() => undefined);
   settingsWriteTails.set(session, settled);
+  return true;
 }
 
 export interface RequestHandlerMeta {
@@ -258,39 +289,13 @@ export function createRequestHandler(
   meta: RequestHandlerMeta = {},
 ): (req: IncomingMessage, res: ServerResponse) => void {
   return (req: IncomingMessage, res: ServerResponse): void => {
-    let pathname = "";
+    let url: URL;
     try {
-      pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+      url = new URL(req.url ?? "/", "http://127.0.0.1");
     } catch {
-      pathname = "";
-    }
-    if (
-      (req.method === "PUT" || req.method === "DELETE" || req.method === "POST")
-      && SETTINGS_WRITE_PATHS.has(pathname)
-    ) {
-      enqueueSettingsWrite(session, req, res, () => handleRequest(req, res, config, session, meta));
+      writeJson(res, 400, { ok: false, error: { code: "invalid-url", message: "请求地址格式无效。" } });
       return;
     }
-    void handleRequest(req, res, config, session, meta);
-  };
-}
-
-async function handleRequest(
-  req: IncomingMessage,
-  res: ServerResponse,
-  config: AccessConfig,
-  session: ProjectSession,
-  meta: RequestHandlerMeta,
-): Promise<void> {
-  let url: URL;
-  try {
-    url = new URL(req.url ?? "/", "http://127.0.0.1");
-  } catch {
-    writeJson(res, 400, { ok: false, error: { code: "invalid-url", message: "请求地址格式无效。" } });
-    return;
-  }
-
-  try {
     const pathname = url.pathname;
     const method = req.method ?? "GET";
     const decision = evaluateAccess(
@@ -299,16 +304,41 @@ async function handleRequest(
         path: pathname,
         origin: req.headers.origin ?? null,
         authorization: req.headers.authorization ?? null,
+        host: req.headers.host ?? null,
       },
       config,
     );
-
     if (!decision.allowed) {
       const headers = decision.status === 401 ? { "www-authenticate": "Bearer" } : undefined;
       writeJson(res, decision.status, { ok: false, error: decision.reason }, headers);
       return;
     }
+    if (
+      (method === "PUT" || method === "DELETE" || method === "POST")
+      && SETTINGS_WRITE_PATHS.has(pathname)
+    ) {
+      const queued = enqueueSettingsWrite(session, req, res, () =>
+        handleAuthorizedRequest(req, res, url, pathname, method, session, meta),
+      );
+      if (!queued) {
+        writeJson(res, 429, { ok: false, error: { code: "too-many-requests", message: "设置写入队列已满，请稍后重试。" } });
+      }
+      return;
+    }
+    void handleAuthorizedRequest(req, res, url, pathname, method, session, meta);
+  };
+}
 
+async function handleAuthorizedRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  pathname: string,
+  method: string,
+  session: ProjectSession,
+  meta: RequestHandlerMeta,
+): Promise<void> {
+  try {
     if (pathname === "/api/health") {
       writeJson(res, 200, { ok: true, service: "cranefilm-desktop" });
       return;
@@ -382,6 +412,8 @@ export async function startDesktopService(options: StartOptions = {}): Promise<R
   const releaseTokenLease = acquireTemporaryRedactedSecret(resolved.token);
 
   const server = createServer();
+  server.headersTimeout = 15_000;
+  server.requestTimeout = 180_000;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(options.port ?? 0, "127.0.0.1", () => resolve());
@@ -399,6 +431,7 @@ export async function startDesktopService(options: StartOptions = {}): Promise<R
   const config: AccessConfig = {
     token: resolved.token,
     allowedOrigins: [`http://127.0.0.1:${port}`],
+    allowedHosts: [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`],
   };
 
   const env = options.env ?? process.env;

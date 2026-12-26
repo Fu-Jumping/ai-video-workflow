@@ -818,15 +818,15 @@ export function createGenerationExtensionRegistry(
       return UNMOUNTED_GENERATION_EXTENSION.displayName;
     },
 
-    async getPlatformStatus(): Promise<GenerationPlatformSummary> {
+    async getPlatformStatus(signal?: AbortSignal): Promise<GenerationPlatformSummary> {
       const active = getActiveProviderId();
       if (active === null) {
-        return UNMOUNTED_GENERATION_EXTENSION.getPlatformStatus();
+        return UNMOUNTED_GENERATION_EXTENSION.getPlatformStatus(signal);
       }
       const projectRoot = options.getProjectContext?.().projectRoot ?? null;
 
       if (active === "dreamina") {
-        const auth = await dreaminaPlatform.getAuthStatus();
+        const auth = await dreaminaPlatform.getAuthStatus(signal);
         const bindingResult = projectRoot
           ? await readDreaminaBindingsReadOnly(projectRoot).catch(() => null)
           : null;
@@ -886,11 +886,14 @@ export function createGenerationExtensionRegistry(
       };
     },
 
-    async listModelConfigs(modality: GenerationSlotModality): Promise<ReadonlyArray<GenerationModelConfigSummary>> {
+    async listModelConfigs(
+      modality: GenerationSlotModality,
+      signal?: AbortSignal,
+    ): Promise<ReadonlyArray<GenerationModelConfigSummary>> {
       const active = getActiveProviderId();
       if (active === null) return [];
       if (active === "dreamina") {
-        const listed = await dreaminaPlatform.listModels(modality);
+        const listed = await dreaminaPlatform.listModels(modality, signal);
         return listed.items.map((item) => ({
           key: item.key,
           name: item.name,
@@ -904,10 +907,13 @@ export function createGenerationExtensionRegistry(
       return catalogModelsForModality(modality);
     },
 
-    async estimateBeforeAuthorize(ctx: GenerationExtensionContext): Promise<GenerationCostEstimate> {
+    async estimateBeforeAuthorize(
+      ctx: GenerationExtensionContext,
+      signal?: AbortSignal,
+    ): Promise<GenerationCostEstimate> {
       const active = getActiveProviderId();
       if (active === null) {
-        return UNMOUNTED_GENERATION_EXTENSION.estimateBeforeAuthorize(ctx);
+        return UNMOUNTED_GENERATION_EXTENSION.estimateBeforeAuthorize(ctx, signal);
       }
 
       const category = defaultCategoryFor(ctx);
@@ -919,35 +925,38 @@ export function createGenerationExtensionRegistry(
           ...(ctx.params ?? {}),
           ...(targetOutputDir === undefined ? {} : { targetOutputDir }),
         };
-        const quote = await dreaminaPlatform.quoteGeneration({
-          projectRoot: ctx.projectRoot,
-          category,
-          objectId: ctx.targetId,
-          purpose,
-          prompt: ctx.prompt,
-          ...(ctx.title === undefined ? {} : { title: ctx.title }),
-          ...(ctx.modelKey === undefined ? {} : { model: ctx.modelKey }),
-          ...(ctx.modeType === undefined ? {} : { modeType: ctx.modeType }),
-          ...(ctx.aspect === undefined ? {} : { aspect: ctx.aspect }),
-          ...(ctx.resolution === undefined ? {} : { resolution: ctx.resolution }),
-          ...(ctx.duration === undefined ? {} : { duration: ctx.duration }),
-          ...(ctx.count === undefined ? {} : { count: ctx.count }),
-          ...(ctx.canvasId === undefined ? {} : { canvasId: ctx.canvasId }),
-          ...(Object.keys(mergedDreaminaExtra).length > 0 ? { extraParams: mergedDreaminaExtra } : {}),
-          ...(ctx.references === undefined
-            ? {}
-            : {
-                references: ctx.references.map((ref, idx) => ({
-                  path: ref.path,
-                  ...(ref.version === undefined ? {} : { version: ref.version }),
-                  ...(ref.sha256 === undefined ? {} : { sha256: ref.sha256 }),
-                  ...(ref.label === undefined ? {} : { label: ref.label }),
-                  ...(ref.intent === undefined ? {} : { intent: ref.intent }),
-                  ...(ref.strength === undefined ? {} : { strength: ref.strength }),
-                  order: idx + 1,
-                })),
-              }),
-        });
+        const quote = await dreaminaPlatform.quoteGeneration(
+          {
+            projectRoot: ctx.projectRoot,
+            category,
+            objectId: ctx.targetId,
+            purpose,
+            prompt: ctx.prompt,
+            ...(ctx.title === undefined ? {} : { title: ctx.title }),
+            ...(ctx.modelKey === undefined ? {} : { model: ctx.modelKey }),
+            ...(ctx.modeType === undefined ? {} : { modeType: ctx.modeType }),
+            ...(ctx.aspect === undefined ? {} : { aspect: ctx.aspect }),
+            ...(ctx.resolution === undefined ? {} : { resolution: ctx.resolution }),
+            ...(ctx.duration === undefined ? {} : { duration: ctx.duration }),
+            ...(ctx.count === undefined ? {} : { count: ctx.count }),
+            ...(ctx.canvasId === undefined ? {} : { canvasId: ctx.canvasId }),
+            ...(Object.keys(mergedDreaminaExtra).length > 0 ? { extraParams: mergedDreaminaExtra } : {}),
+            ...(ctx.references === undefined
+              ? {}
+              : {
+                  references: ctx.references.map((ref, idx) => ({
+                    path: ref.path,
+                    ...(ref.version === undefined ? {} : { version: ref.version }),
+                    ...(ref.sha256 === undefined ? {} : { sha256: ref.sha256 }),
+                    ...(ref.label === undefined ? {} : { label: ref.label }),
+                    ...(ref.intent === undefined ? {} : { intent: ref.intent }),
+                    ...(ref.strength === undefined ? {} : { strength: ref.strength }),
+                    order: idx + 1,
+                  })),
+                }),
+          },
+          signal,
+        );
         if (!quote.ok) {
           return {
             mounted: true,

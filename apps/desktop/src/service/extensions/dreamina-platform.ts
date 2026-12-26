@@ -900,6 +900,7 @@ export function createDreaminaGenerationPlatform(
       promise: Promise<GenerationJobSnapshot>;
       activeWaiters: number;
       controller: AbortController;
+      dispatched: boolean;
     }
   >();
 
@@ -2321,7 +2322,10 @@ export function createDreaminaGenerationPlatform(
         return { ...byIdempotencyKey.get(input.idempotencyKey)!.snapshot };
       }
 
-      const executeSubmit = async (submitSignal?: AbortSignal): Promise<GenerationJobSnapshot> => {
+      const executeSubmit = async (
+        submitSignal?: AbortSignal,
+        dispatchState: { dispatched: boolean } = { dispatched: false },
+      ): Promise<GenerationJobSnapshot> => {
       const extra = input.extraParams ?? {};
       const rawCeiling = extra.approvedCreditCeiling;
       const approvedCreditCeiling =
@@ -2504,13 +2508,38 @@ export function createDreaminaGenerationPlatform(
           }
         }
 
-        const runRes = await runner.nodeRun({
-          projectId: canvasId,
-          nodeId: draftNodeId,
-          submitId,
-          ...(creditToken ? { creditToken } : {}),
-          signal: submitSignal,
-        });
+        if (submitSignal?.aborted) {
+          throw new TaskCancelledError();
+        }
+        dispatchState.dispatched = true;
+        let runRes: DreaminaCliExecutionResult;
+        try {
+          runRes = await runner.nodeRun({
+            projectId: canvasId,
+            nodeId: draftNodeId,
+            submitId,
+            ...(creditToken ? { creditToken } : {}),
+            signal: submitSignal,
+          });
+        } catch (runError: unknown) {
+          if (submitSignal?.aborted) {
+            throw new GenerationPlatformHttpError({
+              code: "generation-submission-uncertain",
+              message: "发单请求已发出，取消时未能确认即梦平台是否已受理，请点击「重查远端」核实。",
+              httpStatus: 499,
+              uncertainSubmission: true,
+            });
+          }
+          throw runError;
+        }
+        if (submitSignal?.aborted && !runRes.ok) {
+          throw new GenerationPlatformHttpError({
+            code: "generation-submission-uncertain",
+            message: "发单请求已发出，取消时未能确认即梦平台是否已受理，请点击「重查远端」核实。",
+            httpStatus: 499,
+            uncertainSubmission: true,
+          });
+        }
         if (!runRes.ok) {
           throw mapCliFailureToHttpError(runRes, "提交节点运行", { treatIncompleteAsUncertain: true });
         }
@@ -2559,7 +2588,7 @@ export function createDreaminaGenerationPlatform(
       const idemKey = input.idempotencyKey;
       if (!idemKey) {
         submitCalls += 1;
-        return await executeSubmit(signal);
+        return await executeSubmit(signal, { dispatched: false });
       }
 
       let flight = inFlightSubmits.get(idemKey);
@@ -2572,13 +2601,25 @@ export function createDreaminaGenerationPlatform(
         duplicateIdempotencyCount += 1;
       } else {
         const controller = new AbortController();
-        const promise = executeSubmit(controller.signal).finally(() => {
-          if (inFlightSubmits.get(idemKey) === flight) {
+        const createdFlight: {
+          promise: Promise<GenerationJobSnapshot>;
+          activeWaiters: number;
+          controller: AbortController;
+          dispatched: boolean;
+        } = {
+          promise: null as unknown as Promise<GenerationJobSnapshot>,
+          activeWaiters: 0,
+          controller,
+          dispatched: false,
+        };
+        const promise = executeSubmit(controller.signal, createdFlight).finally(() => {
+          if (inFlightSubmits.get(idemKey) === createdFlight) {
             inFlightSubmits.delete(idemKey);
           }
         });
         promise.catch(() => undefined);
-        flight = { promise, activeWaiters: 0, controller };
+        createdFlight.promise = promise;
+        flight = createdFlight;
         inFlightSubmits.set(idemKey, flight);
       }
 
@@ -2596,6 +2637,16 @@ export function createDreaminaGenerationPlatform(
         }
       };
 
+      const buildAbortError = () =>
+        flight!.dispatched
+          ? new GenerationPlatformHttpError({
+              code: "generation-submission-uncertain",
+              message: "发单请求已发出，取消时未能确认即梦平台是否已受理，请点击「重查远端」核实。",
+              httpStatus: 499,
+              uncertainSubmission: true,
+            })
+          : new TaskCancelledError();
+
       try {
         if (!signal) {
           const snapshot = await flight.promise;
@@ -2603,12 +2654,12 @@ export function createDreaminaGenerationPlatform(
         }
         if (signal.aborted) {
           releaseWaiter(true);
-          throw new TaskCancelledError();
+          throw buildAbortError();
         }
         const snapshot = await new Promise<GenerationJobSnapshot>((resolve, reject) => {
           const onAbort = () => {
             releaseWaiter(true);
-            reject(new TaskCancelledError());
+            reject(buildAbortError());
           };
           signal.addEventListener("abort", onAbort, { once: true });
           flight!.promise.then(

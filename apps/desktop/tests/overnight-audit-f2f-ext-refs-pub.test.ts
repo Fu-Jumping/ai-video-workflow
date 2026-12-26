@@ -524,7 +524,10 @@ describe("F2f extensions fixes (D10c-01/03/04/07/08/13/14 + D10a-01)", () => {
     await firstStartedGate;
 
     ctrlA.abort();
-    await expect(promiseA).rejects.toBeInstanceOf(TaskCancelledError);
+    await expect(promiseA).rejects.toMatchObject({
+      code: "generation-submission-uncertain",
+      uncertainSubmission: true,
+    });
     expect(firstSignalAborted).toBe(false);
 
     releaseFirstRun();
@@ -532,11 +535,16 @@ describe("F2f extensions fixes (D10c-01/03/04/07/08/13/14 + D10a-01)", () => {
     expect(snapB.platformTaskId).toContain("canvas-sub");
     expect(nodeRunCalls).toBe(1);
 
-    // 唯一等待者中止时应触发共享 controller 中止
+    // 唯一等待者中止时应触发共享 controller 中止（U-150: nodeRun 已发单后中止标为 submission-uncertain）
     let soleAborted = false;
+    let signalSoleStarted!: () => void;
+    const soleStartedGate = new Promise<void>((resolve) => {
+      signalSoleStarted = resolve;
+    });
     const solePlatform = createDreaminaGenerationPlatform({
       runner: makeFakeDreaminaRunner({
         nodeRun: async (input) => {
+          signalSoleStarted();
           await new Promise<void>((resolve) => {
             input.signal?.addEventListener("abort", () => {
               soleAborted = true;
@@ -566,9 +574,13 @@ describe("F2f extensions fixes (D10c-01/03/04/07/08/13/14 + D10a-01)", () => {
       idempotencyKey: "idem-sole-key",
       extraParams: { approvedCreditCeiling: 20 },
     }, soleCtrl.signal);
-    await new Promise((r) => setTimeout(r, 20));
+    solePromise.catch(() => undefined);
+    await soleStartedGate;
     soleCtrl.abort();
-    await expect(solePromise).rejects.toBeInstanceOf(TaskCancelledError);
+    await expect(solePromise).rejects.toMatchObject({
+      code: "generation-submission-uncertain",
+      uncertainSubmission: true,
+    });
     expect(soleAborted).toBe(true);
   });
 

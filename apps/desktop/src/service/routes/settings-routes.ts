@@ -3,7 +3,14 @@ import { validateFfmpegExecutablePathSyntax } from "../export/ffmpeg-runner.js";
 import { exportDiagnosticPack, previewDiagnosticPack } from "../log/diagnostic-pack.js";
 import { checkForAppUpdates, getAboutInfo, probeConfiguredFfmpeg } from "../settings/about-and-update.js";
 import type { AppSettingsSaveInput } from "../settings/types.js";
-import { readEmptyJsonObjectBody, readParsedJsonBody, writeInvalidInput, writeJson, type RouteContext } from "./types.js";
+import {
+  createResponseAbortController,
+  readEmptyJsonObjectBody,
+  readParsedJsonBody,
+  writeInvalidInput,
+  writeJson,
+  type RouteContext,
+} from "./types.js";
 
 const settingsFfmpegProbeSchema = z
   .object({
@@ -94,8 +101,13 @@ export async function handleSettingsRoutes(ctx: RouteContext): Promise<boolean> 
 
   if (pathname === "/api/settings/check-update") {
     if ((await readEmptyJsonObjectBody(req, res, "/api/settings/check-update")) === false) return true;
-    const result = await checkForAppUpdates();
-    writeJson(res, 200, { ok: true, data: result });
+    const responseAbort = createResponseAbortController(res);
+    try {
+      const result = await checkForAppUpdates({ signal: responseAbort.signal });
+      writeJson(res, 200, { ok: true, data: result });
+    } finally {
+      responseAbort.dispose();
+    }
     return true;
   }
 

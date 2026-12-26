@@ -82,10 +82,16 @@ export const BEARER_TOKEN_PATTERN =
   /\b(Bearer\s+)(?!\[(?:凭据已隐藏|REDACTED)\])([^\s,;"}]+)/giu;
 
 export const AUTH_HEADER_PATTERN =
-  /(?<![A-Za-z0-9_-])((?:proxy-)?authorization\s*:\s*(?:basic|token|apikey)\s+|(?:x-api-key|x-auth-token|x-access-token)\s*:\s*)(?!\[(?:凭据已隐藏|REDACTED)\])([^\s,;"}'<>]+)/giu;
+  /(?<![A-Za-z0-9_-])((?:proxy-)?authorization\s*:\s*(?:basic|token|apikey)\s+|(?:x-api-key|x-auth-token|x-access-token|x-access-key|x-secret-key)\s*:\s*)(?!\[(?:凭据已隐藏|REDACTED)\])([^\s,;"}'<>]+)/giu;
 
 export const COOKIE_HEADER_PATTERN =
   /(?<![A-Za-z0-9_-])((?:set-cookie|cookie)\s*:\s*)(?!\[(?:凭据已隐藏|REDACTED)\])([^\r\n"']+)/giu;
+
+export const JSON_SECRET_FIELD_PATTERN =
+  /("(?:creditToken|confirmationToken|accessToken|refreshToken|sessionId|sessionid|cookie|secretKey|accessKey|usertoken|apiKey|api_key|deviceCode|device_code|clientSecret|client_secret|passwd|password)"\s*:\s*")(?!\[(?:凭据已隐藏|REDACTED)\])([^"\r\n]{4,2048})(")/giu;
+
+export const CLI_SECRET_FLAG_PATTERN =
+  /(?<![A-Za-z0-9_-])(--(?:credit-token|confirmation-token|device-code|access-token|refresh-token|api-key|secret-key|access-key|usertoken|session-token|token)(?:=|[ \t]+)["']?)(?!\[(?:凭据已隐藏|REDACTED)\])([^\s,;'"`<>]{4,512})/giu;
 
 export const URL_AUTH_PARAM_PATTERN =
   /([?&#](?:key|api[-_]?key|access[-_]?key|x-access-key|x-secret-key|x-api-key|token|usertoken|access_?token|refresh_?token|session_?token|id_?token|client_?secret|secret_?key|password|passwd|sig|signature|x-amz-signature|x-amz-security-token|x-amz-credential|x-oss-signature|x-oss-access-key-id|x-tos-signature|x-tos-credential|x-goog-signature|x-goog-credential|q-signature|q-ak|secret|auth|auth[-_]?key)=)(?!\[(?:凭据已隐藏|REDACTED)\])([^&#\s"'<>，。；、！？（）【】《》]+)/giu;
@@ -103,6 +109,8 @@ export const DIAGNOSTIC_SECRET_LEAK_PATTERNS: readonly RegExp[] = [
   toNonGlobalRegExp(BEARER_TOKEN_PATTERN),
   toNonGlobalRegExp(AUTH_HEADER_PATTERN),
   toNonGlobalRegExp(COOKIE_HEADER_PATTERN),
+  toNonGlobalRegExp(JSON_SECRET_FIELD_PATTERN),
+  toNonGlobalRegExp(CLI_SECRET_FLAG_PATTERN),
   toNonGlobalRegExp(URL_AUTH_PARAM_PATTERN),
   toNonGlobalRegExp(URL_USERINFO_PATTERN),
 ];
@@ -123,10 +131,18 @@ export function maskSecretToken(raw: string): string {
     return `${userInfoMatch[1]}***@`;
   }
   const authHeaderMatch = trimmed.match(
-    /^((?:proxy-)?authorization\s*:\s*(?:basic|token|apikey)\s+|(?:x-api-key|x-auth-token|x-access-token|set-cookie|cookie)\s*:\s*)(.+)$/iu,
+    /^((?:proxy-)?authorization\s*:\s*(?:basic|token|apikey)\s+|(?:x-api-key|x-auth-token|x-access-token|x-access-key|x-secret-key|set-cookie|cookie)\s*:\s*)(.+)$/iu,
   );
   if (authHeaderMatch) {
     return `${authHeaderMatch[1]}***`;
+  }
+  const jsonFieldMatch = trimmed.match(/^("[A-Za-z0-9_-]+"\s*:\s*")([^"\r\n]+)(")$/u);
+  if (jsonFieldMatch) {
+    return `${jsonFieldMatch[1]}***${jsonFieldMatch[3]}`;
+  }
+  const cliFlagMatch = trimmed.match(/^(--[a-z0-9-]+(?:=|[ \t]+)["']?)(.+)$/iu);
+  if (cliFlagMatch) {
+    return `${cliFlagMatch[1]}***`;
   }
   const bearerMatch = trimmed.match(/^(Bearer\s+)(.+)$/iu);
   if (bearerMatch) {
@@ -160,6 +176,14 @@ export function redactSecrets(text: string, placeholder = "[凭据已隐藏]"): 
   );
   result = result.replace(
     COOKIE_HEADER_PATTERN,
+    (_match, prefix: string) => `${prefix}${placeholder}`,
+  );
+  result = result.replace(
+    JSON_SECRET_FIELD_PATTERN,
+    (_match, prefix: string, _val: string, suffix: string) => `${prefix}${placeholder}${suffix}`,
+  );
+  result = result.replace(
+    CLI_SECRET_FLAG_PATTERN,
     (_match, prefix: string) => `${prefix}${placeholder}`,
   );
   result = result.replace(
