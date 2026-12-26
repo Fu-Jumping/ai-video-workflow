@@ -405,9 +405,19 @@ describe("Step 7 发布物料后端边界与规范", () => {
       method: "POST",
       headers: auth,
       body: JSON.stringify({ orientation: "16:9" }),
-    })).json()) as { ok: boolean; data: { requiresAuthorization?: boolean; platform?: string; estimatedCredits?: number; masterCoverRelPath: string | null } };
+    })).json()) as {
+      ok: boolean;
+      data: {
+        requiresAuthorization?: boolean;
+        quoteId?: string;
+        platform?: string;
+        estimatedCredits?: number;
+        masterCoverRelPath: string | null;
+      };
+    };
     expect(previewRes.ok).toBe(true);
     expect(previewRes.data.requiresAuthorization).toBe(true);
+    expect(previewRes.data.quoteId).toBeTruthy();
     expect(previewRes.data.platform).toBe("libtv");
     expect((previewRes.data.estimatedCredits ?? 0) > 0).toBe(true);
     expect(previewRes.data.masterCoverRelPath).toBeNull();
@@ -416,7 +426,13 @@ describe("Step 7 发布物料后端边界与规范", () => {
     const approvedRes = (await (await fetch(`${base}/api/publish/cover/generate`, {
       method: "POST",
       headers: auth,
-      body: JSON.stringify({ orientation: "16:9", authorized: true, authorizedBy: "tester" }),
+      body: JSON.stringify({
+        orientation: "16:9",
+        authorized: true,
+        authorizedBy: "tester",
+        quoteId: previewRes.data.quoteId,
+        approvedCreditCeiling: previewRes.data.estimatedCredits,
+      }),
     })).json()) as { ok: boolean; data: { requiresAuthorization?: boolean; platform?: string; masterCoverRelPath: string | null; width: number; height: number } };
     expect(approvedRes.ok).toBe(true);
     expect(approvedRes.data.requiresAuthorization).toBe(false);

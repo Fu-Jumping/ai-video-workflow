@@ -19,7 +19,7 @@ import { candidateFileInfo, mediaAssetViewOf, type MediaAssetView, type SceneNod
 import type { ProposalRecord } from "../persist/proposal-store.js";
 import { readMediaReviewStore, type MediaReviewRead } from "../persist/media-review-store.js";
 import { countPendingExternalReviewBatches } from "./external-review-service.js";
-import { candidateNeedsStructureRecheck, pendingStructureRechecks, type StructurePendingMap } from "./structure-recheck.js";
+import { candidateNeedsStructureRecheck, pendingStructureRechecksSafe, type StructurePendingMap } from "./structure-recheck.js";
 
 /** 对照用候选视图：E9 资产视图字段 + 本地文件绝对路径（fileFound=true 时必有）。 */
 export interface ReviewCandidateView extends MediaAssetView {
@@ -169,7 +169,7 @@ export async function buildReviewQueueView(input: {
 
   const index = await loadMaterialIndex(projectRoot);
   const review = await readMediaReviewStore(projectRoot);
-  const structurePending = await pendingStructureRechecks(projectRoot, index);
+  const { pending: structurePending } = await pendingStructureRechecksSafe(projectRoot, index);
   const shotsById = new Map<string, ReviewShotEntry>();
   for (const record of index.records.values()) {
     // 只聚合 shot 作用域媒体（关键帧/视频）：对照以镜头为单位（拍板十一条）；

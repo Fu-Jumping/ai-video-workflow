@@ -139,13 +139,33 @@ export function createTaskScheduler(options: SchedulerOptions = {}): TaskSchedul
     }
   }
 
+  function invokeRunner(entry: QueueEntry): Promise<void> {
+    try {
+      return Promise.resolve(entry.run(entry.controller.signal));
+    } catch (error: unknown) {
+      return Promise.reject(error);
+    }
+  }
+
+  function pumpAllPending(): void {
+    pumpSerial();
+    pumpNetwork();
+    pumpLightweight();
+    notifyIfSettled();
+  }
+
   function pumpSerial(): void {
     if (closed) {
       notifyIfSettled();
       return;
     }
     if (serialOccupied) return;
-    const next = serialQueue.shift();
+    const nextIdx = serialQueue.findIndex((item) => !running.has(item.id));
+    if (nextIdx < 0) {
+      notifyIfSettled();
+      return;
+    }
+    const [next] = serialQueue.splice(nextIdx, 1);
     if (next === undefined) {
       notifyIfSettled();
       return;
@@ -153,8 +173,7 @@ export function createTaskScheduler(options: SchedulerOptions = {}): TaskSchedul
     serialOccupied = true;
     running.set(next.id, next);
     runningLanes.set(next.id, "serial-local");
-    void next
-      .run(next.controller.signal)
+    void invokeRunner(next)
       .catch(() => undefined)
       .finally(() => {
         if (running.get(next.id) === next) {
@@ -162,24 +181,21 @@ export function createTaskScheduler(options: SchedulerOptions = {}): TaskSchedul
           runningLanes.delete(next.id);
         }
         serialOccupied = false;
-        pumpSerial();
-        notifyIfSettled();
+        pumpAllPending();
       });
   }
 
   function launchParallel(entry: NetworkEntry): void {
     running.set(entry.id, entry);
     runningLanes.set(entry.id, "network-parallel");
-    void entry
-      .run(entry.controller.signal)
+    void invokeRunner(entry)
       .catch(() => undefined)
       .finally(() => {
         if (running.get(entry.id) === entry) {
           running.delete(entry.id);
           runningLanes.delete(entry.id);
         }
-        pumpNetwork();
-        notifyIfSettled();
+        pumpAllPending();
       });
   }
 
@@ -197,16 +213,14 @@ export function createTaskScheduler(options: SchedulerOptions = {}): TaskSchedul
       running.set(next.id, next);
       runningLanes.set(next.id, "lightweight-poll");
       activeLightweight += 1;
-      void next
-        .run(next.controller.signal)
+      void invokeRunner(next)
         .catch(() => undefined)
         .finally(() => {
           if (running.get(next.id) === next) {
             running.delete(next.id);
             runningLanes.delete(next.id);
           }
-          pumpLightweight();
-          notifyIfSettled();
+          pumpAllPending();
         });
     }
     notifyIfSettled();
@@ -366,35 +380,38 @@ export function createTaskScheduler(options: SchedulerOptions = {}): TaskSchedul
           // 忽略 onDrop 异常以免阻断取消流程
         }
       };
-      const serialIdx = serialQueue.findIndex((entry) => entry.id === id);
-      if (serialIdx >= 0) {
-        const [entry] = serialQueue.splice(serialIdx, 1);
-        entry?.controller.abort();
-        invokeDrop(entry);
-        notifyIfSettled();
-        return "queued";
-      }
-      const netIdx = networkQueue.findIndex((entry) => entry.id === id);
-      if (netIdx >= 0) {
-        const [entry] = networkQueue.splice(netIdx, 1);
-        entry?.controller.abort();
-        invokeDrop(entry);
-        pumpNetwork();
-        notifyIfSettled();
-        return "queued";
-      }
-      const lightIdx = lightweightQueue.findIndex((entry) => entry.id === id);
-      if (lightIdx >= 0) {
-        const [entry] = lightweightQueue.splice(lightIdx, 1);
-        entry?.controller.abort();
-        invokeDrop(entry);
-        notifyIfSettled();
-        return "queued";
-      }
+      let removedQueued = false;
+      let removedNetwork = false;
+      const drainQueue = (queue: QueueEntry[], isNetwork = false): void => {
+        let idx = queue.findIndex((entry) => entry.id === id);
+        while (idx >= 0) {
+          const [entry] = queue.splice(idx, 1);
+          entry?.controller.abort();
+          invokeDrop(entry);
+          removedQueued = true;
+          if (isNetwork) removedNetwork = true;
+          idx = queue.findIndex((entry) => entry.id === id);
+        }
+      };
+      drainQueue(serialQueue);
+      drainQueue(networkQueue, true);
+      drainQueue(lightweightQueue);
+
       const active = running.get(id);
       if (active !== undefined) {
         active.controller.abort();
+      }
+      if (removedNetwork && !closed) {
+        pumpNetwork();
+      }
+      if (removedQueued) {
+        notifyIfSettled();
+      }
+      if (active !== undefined) {
         return "running";
+      }
+      if (removedQueued) {
+        return "queued";
       }
       return "unknown";
     },

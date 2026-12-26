@@ -61,7 +61,7 @@ function skeletonForNewNode(node: StructureNode): string {
   throw new Error("未知的新增结构类型。");
 }
 
-const SINGLE_FILE_SEGMENT_HEADING = /^(#{2,3})\s+分镜\s*0*(\d+)(?:[：:_\s-].*)?$/u;
+const SINGLE_FILE_SEGMENT_HEADING = /^(#{2,3})\s+分镜[-_\s]*0*(\d+)(?:[：:_\s-].*)?$/u;
 const SINGLE_FILE_KEYFRAME_HEADING = /^#{2,3}\s+.*关键帧/u;
 
 function formatSingleFileStoryboardBody(raw: string): string[] {
@@ -191,7 +191,7 @@ function applySingleFileShotStoryboards(
     const heading = keepExistingHeading
       ? existing.rawHeading
       : existing !== undefined && !item.renamed
-        ? existing.rawHeading.replace(/^(#{2,3}\s+分镜\s*)0*\d+/u, `$1${pad}`)
+        ? existing.rawHeading.replace(/^(#{2,3}\s+分镜[-_\s]*)0*\d+/u, `$1${pad}`)
         : `${hashes} 分镜 ${pad}${item.node.name ? `：${item.node.name}` : ""}`;
     let bodyLines: string[];
     if (existing) {
@@ -217,7 +217,23 @@ function applySingleFileShotStoryboards(
     } else {
       bodyLines = defaultSingleFileSegmentBody(item.node.position, item.node.name);
     }
-    renderedSegments.push(bodyLines.length > 0 ? `${heading}\n\n${bodyLines.join("\n")}` : heading);
+    let segmentText = bodyLines.length > 0 ? `${heading}\n\n${bodyLines.join("\n")}` : `${heading}\n`;
+    // U-061：单文件分镜段同步写回「继承设定」与「内容语境」，与 structure-model.ts 解析及写后自检保持严格一致。
+    if (
+      item.original === undefined
+        ? item.node.settingRefs.length > 0
+        : JSON.stringify(item.node.settingRefs) !== JSON.stringify(item.original.settingRefs)
+    ) {
+      segmentText = replaceLabel(segmentText, "继承设定", item.node.settingRefs.join("、") || "无");
+    }
+    if (
+      item.original === undefined
+        ? item.node.context !== null
+        : item.node.context !== item.original.context
+    ) {
+      segmentText = replaceLabel(segmentText, "内容语境", item.node.context ?? "无");
+    }
+    renderedSegments.push(segmentText.replace(/\n+$/u, ""));
   }
 
   const trimmedBefore = [...beforeLines];
@@ -262,6 +278,41 @@ function rewriteStoryboard(raw: string, node: StructureNode, number: number, sta
   return text;
 }
 
+function rewriteShotHeaderOnly(text: string, isSingleFile: boolean, updater: (header: string) => string): string {
+  if (!isSingleFile) return updater(text);
+  const lines = text.split(/\r?\n/u);
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+  let splitIndex = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/u);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0]!;
+        fenceLen = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && line.slice(fenceMatch[0].length).trim() === "") {
+        inFence = false;
+      }
+      continue;
+    }
+    if (inFence) continue;
+    if (SINGLE_FILE_SEGMENT_HEADING.test(line)) {
+      splitIndex = i;
+      break;
+    }
+  }
+  if (splitIndex <= 0) return updater(text);
+  const headerPart = `${lines.slice(0, splitIndex).join("\n")}\n`;
+  const updatedHeader = updater(headerPart);
+  if (updatedHeader === headerPart) return text;
+  const suffix = lines.slice(splitIndex).join("\n");
+  return updatedHeader.endsWith("\n") ? `${updatedHeader}${suffix}` : `${updatedHeader}\n${suffix}`;
+}
+
 export async function buildStructureFilePlan(root: string, preview: StructurePreview, operations: StructureOperation[], allocations: Map<string, string>): Promise<StructureFileChange[]> {
   const { config } = await readProjectConfig(root);
   const singleFileShotMode = effectiveSingleFileShot(config);
@@ -289,12 +340,17 @@ export async function buildStructureFilePlan(root: string, preview: StructurePre
         continue;
       }
       if (original.parentId !== node.parentId) throw new Error("场、组或镜头移组必须迁移所有正式材料，本轮拒绝不完整写入。");
-      let text = originalTexts.get(original.relPath)!;
-      if (renamed.has(node.id)) text = replaceHeading(text, node.name);
-      if (node.context !== original.context) text = replaceLabel(text, "内容语境", node.context ?? "无");
-      if (JSON.stringify(node.settingRefs) !== JSON.stringify(original.settingRefs)) text = replaceLabel(text, "继承设定", node.settingRefs.join("、") || "无");
-      if (node.kind === "shot" && node.position !== original.position) text = replaceLabel(text, "观看顺序", String(node.position));
-      if (text !== originalTexts.get(original.relPath)) next.set(original.relPath, text);
+      const originalText = originalTexts.get(original.relPath)!;
+      const isSingleFileShot = node.kind === "shot" && (isSingleFileShotPath(original.relPath) || (singleFileShotMode && !/^00_/u.test(path.posix.basename(original.relPath))));
+      const text = rewriteShotHeaderOnly(originalText, isSingleFileShot, (header) => {
+        let updated = header;
+        if (renamed.has(node.id)) updated = replaceHeading(updated, node.name);
+        if (node.context !== original.context) updated = replaceLabel(updated, "内容语境", node.context ?? "无");
+        if (JSON.stringify(node.settingRefs) !== JSON.stringify(original.settingRefs)) updated = replaceLabel(updated, "继承设定", node.settingRefs.join("、") || "无");
+        if (node.kind === "shot" && node.position !== original.position) updated = replaceLabel(updated, "观看顺序", String(node.position));
+        return updated;
+      });
+      if (text !== originalText) next.set(original.relPath, text);
       continue;
     }
     const parent = newNodes.find((candidate) => candidate.id === node.parentId);

@@ -629,9 +629,14 @@ async function saveAndArchiveArtifacts(input: {
       targetFilePath = path.join(safeOutDir, targetFileName);
       targetRelativePath = `${outDir}/${targetFileName}`.replaceAll("\\", "/");
     } else {
-      const allocated = await allocateMediaTarget(projectRoot, identity, input.batchVersion, artifact.extension);
-      targetFilePath = allocated.filePath;
+      const canonicalRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
+      const allocated = await allocateMediaTarget(canonicalRoot, identity, input.batchVersion, artifact.extension);
       targetRelativePath = allocated.relativePath.replaceAll("\\", "/");
+      const safeTargetPath = resolveSafeProjectRelativePath(projectRoot, targetRelativePath);
+      if (safeTargetPath === null) {
+        throw new Error(`输出文件路径不合法：${targetRelativePath}`);
+      }
+      targetFilePath = safeTargetPath;
       targetFileName = allocated.fileName;
       targetCandidate = allocated.candidate;
     }

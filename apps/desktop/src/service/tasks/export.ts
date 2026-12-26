@@ -35,7 +35,7 @@ import { probeAudioFile, SUPPORTED_AUDIO_EXTENSIONS } from "../export/audio-prob
 import { buildExportSubtitleCues, normalizeAspectRatio, renderAss, renderSrt } from "../export/subtitles.js";
 import { renderOtioTimeline } from "../export/otio.js";
 import { renderFcp7Xml } from "../export/fcp7xml.js";
-import { probeMediaHasAudioStream, resolveBundledFontsDir, resolveFfmpegExecutable, runFfmpegMp4Pipeline, type FfmpegExecutor } from "../export/ffmpeg-runner.js";
+import { probeMediaHasAudioStream, resolveBundledFontsDir, resolveFfmpegExecutable, runFfmpegMp4Pipeline, validateFfmpegExecutablePathSyntax, type FfmpegExecutor } from "../export/ffmpeg-runner.js";
 import {
   translateExportFsError,
   type ExportAudioTracksSummary,
@@ -71,7 +71,20 @@ export const exportInputSchema = z
     missingStrategy: z.enum(["still-placeholder", "skip-missing"]).optional(),
     burnSubtitles: z.boolean().optional(),
     aspectRatio: aspectRatioInputSchema.optional(),
-    ffmpegPath: z.string().min(1).max(500).optional(),
+    ffmpegPath: z
+      .string()
+      .min(1)
+      .max(500)
+      .superRefine((value, ctx) => {
+        const checked = validateFfmpegExecutablePathSyntax(value);
+        if (!checked.ok) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: checked.message ?? "外部 FFmpeg 路径不合法",
+          });
+        }
+      })
+      .optional(),
   })
   .strict();
 

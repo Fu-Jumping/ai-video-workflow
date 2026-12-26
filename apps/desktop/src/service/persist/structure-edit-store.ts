@@ -88,6 +88,16 @@ export async function readStructureReceipt(root: string, id: string): Promise<St
   }
 }
 
+export interface CorruptStructureReceiptInfo {
+  fileName: string;
+  reason: string;
+}
+
+export interface SafeStructureReceiptsResult {
+  receipts: StructureReceipt[];
+  corruptFiles: CorruptStructureReceiptInfo[];
+}
+
 export async function listStructureReceipts(root: string): Promise<StructureReceipt[]> {
   let names: string[];
   try { names = await readdir(await structureStorePath(root, receiptDirectory)); }
@@ -99,4 +109,32 @@ export async function listStructureReceipts(root: string): Promise<StructureRece
   const results: StructureReceipt[] = [];
   for (const name of names.filter((item) => /^[0-9a-f-]{36}\.json$/u.test(item))) results.push(await readStructureReceipt(root, name.slice(0, -5)));
   return results;
+}
+
+/**
+ * 容错枚举结构编辑回执（纯只读、零写入）：
+ * 跳过损坏 JSON 或非法 UUID 文件并记录 corruptFiles，防止单份损坏回执阻断项目打开与读链路。
+ */
+export async function listStructureReceiptsSafe(root: string): Promise<SafeStructureReceiptsResult> {
+  let names: string[];
+  try {
+    names = await readdir(await structureStorePath(root, receiptDirectory));
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return { receipts: [], corruptFiles: [] };
+    if (error instanceof Error && error.message.includes("符号链接")) return { receipts: [], corruptFiles: [] };
+    throw error;
+  }
+  const receipts: StructureReceipt[] = [];
+  const corruptFiles: CorruptStructureReceiptInfo[] = [];
+  for (const name of names.filter((item) => /^[0-9a-f-]{36}\.json$/iu.test(item))) {
+    try {
+      receipts.push(await readStructureReceipt(root, name.slice(0, -5)));
+    } catch (error: unknown) {
+      corruptFiles.push({
+        fileName: name,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return { receipts, corruptFiles };
 }

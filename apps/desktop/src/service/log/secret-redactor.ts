@@ -81,11 +81,31 @@ export const FIXED_SECRET_PATTERNS: readonly RegExp[] = [
 export const BEARER_TOKEN_PATTERN =
   /\b(Bearer\s+)(?!\[(?:凭据已隐藏|REDACTED)\])([^\s,;"}]+)/giu;
 
+export const AUTH_HEADER_PATTERN =
+  /(?<![A-Za-z0-9_-])((?:proxy-)?authorization\s*:\s*(?:basic|token|apikey)\s+|(?:x-api-key|x-auth-token|x-access-token)\s*:\s*)(?!\[(?:凭据已隐藏|REDACTED)\])([^\s,;"}'<>]+)/giu;
+
+export const COOKIE_HEADER_PATTERN =
+  /(?<![A-Za-z0-9_-])((?:set-cookie|cookie)\s*:\s*)(?!\[(?:凭据已隐藏|REDACTED)\])([^\r\n"']+)/giu;
+
 export const URL_AUTH_PARAM_PATTERN =
-  /([?&](?:key|api[-_]?key|access[-_]?key|x-access-key|x-secret-key|token|usertoken|access_token|refresh_token|client_secret|password|passwd|sig|signature|x-amz-signature|x-amz-security-token|x-amz-credential|x-oss-signature|x-oss-access-key-id|x-tos-signature|x-tos-credential|x-goog-signature|x-goog-credential|q-signature|q-ak|secret|auth|auth[-_]?key)=)(?!\[(?:凭据已隐藏|REDACTED)\])([^&\s"'<>，。；、！？（）【】《》]+)/giu;
+  /([?&#](?:key|api[-_]?key|access[-_]?key|x-access-key|x-secret-key|x-api-key|token|usertoken|access_?token|refresh_?token|session_?token|id_?token|client_?secret|secret_?key|password|passwd|sig|signature|x-amz-signature|x-amz-security-token|x-amz-credential|x-oss-signature|x-oss-access-key-id|x-tos-signature|x-tos-credential|x-goog-signature|x-goog-credential|q-signature|q-ak|secret|auth|auth[-_]?key)=)(?!\[(?:凭据已隐藏|REDACTED)\])([^&#\s"'<>，。；、！？（）【】《》]+)/giu;
 
 export const URL_USERINFO_PATTERN =
-  /(https?:\/\/)([^/\s:@"'`<>]+:[^/\s:@"'`<>]+)@/giu;
+  /(?<![A-Za-z0-9+.-])([a-z][a-z0-9+.-]{0,15}:\/\/)(?!\[(?:凭据已隐藏|REDACTED)\](?::\[(?:凭据已隐藏|REDACTED)\])?@)([^/\s@"'`<>]{1,512})@/giu;
+
+function toNonGlobalRegExp(pattern: RegExp): RegExp {
+  return new RegExp(pattern.source, pattern.flags.replace(/g/gu, ""));
+}
+
+/** 供诊断包隐私红线复用的统一明文密钥检出特征集合（始终与脱敏规则保持同步）。 */
+export const DIAGNOSTIC_SECRET_LEAK_PATTERNS: readonly RegExp[] = [
+  ...FIXED_SECRET_PATTERNS.map(toNonGlobalRegExp),
+  toNonGlobalRegExp(BEARER_TOKEN_PATTERN),
+  toNonGlobalRegExp(AUTH_HEADER_PATTERN),
+  toNonGlobalRegExp(COOKIE_HEADER_PATTERN),
+  toNonGlobalRegExp(URL_AUTH_PARAM_PATTERN),
+  toNonGlobalRegExp(URL_USERINFO_PATTERN),
+];
 
 /** 对命中的凭据片段做不可逆脱敏展示，严禁在界面或接口返回值中回显明文密钥。 */
 export function maskSecretToken(raw: string): string {
@@ -94,13 +114,19 @@ export function maskSecretToken(raw: string): string {
   if (PRIVATE_KEY_HEADER_PATTERN.test(trimmed)) {
     return "[私钥已隐藏]";
   }
-  const urlParamMatch = trimmed.match(/^([?&][A-Za-z0-9_-]+=)(.+)$/u);
+  const urlParamMatch = trimmed.match(/^([?&#][A-Za-z0-9_-]+=)(.+)$/u);
   if (urlParamMatch) {
     return `${urlParamMatch[1]}***`;
   }
-  const userInfoMatch = trimmed.match(/^(https?:\/\/)([^/\s:@"'`<>]+:[^/\s:@"'`<>]+)@$/iu);
+  const userInfoMatch = trimmed.match(/^([a-z][a-z0-9+.-]{0,15}:\/\/)([^/\s@"'`<>]{1,512})@$/iu);
   if (userInfoMatch) {
     return `${userInfoMatch[1]}***@`;
+  }
+  const authHeaderMatch = trimmed.match(
+    /^((?:proxy-)?authorization\s*:\s*(?:basic|token|apikey)\s+|(?:x-api-key|x-auth-token|x-access-token|set-cookie|cookie)\s*:\s*)(.+)$/iu,
+  );
+  if (authHeaderMatch) {
+    return `${authHeaderMatch[1]}***`;
   }
   const bearerMatch = trimmed.match(/^(Bearer\s+)(.+)$/iu);
   if (bearerMatch) {
@@ -126,6 +152,14 @@ export function redactSecrets(text: string, placeholder = "[凭据已隐藏]"): 
   }
   result = result.replace(
     BEARER_TOKEN_PATTERN,
+    (_match, prefix: string) => `${prefix}${placeholder}`,
+  );
+  result = result.replace(
+    AUTH_HEADER_PATTERN,
+    (_match, prefix: string) => `${prefix}${placeholder}`,
+  );
+  result = result.replace(
+    COOKIE_HEADER_PATTERN,
     (_match, prefix: string) => `${prefix}${placeholder}`,
   );
   result = result.replace(

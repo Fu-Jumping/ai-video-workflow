@@ -4,7 +4,7 @@
 // - 完整支持 dreamina-canvas v1.5.4 命令集与 JSON schema v2 退出码（0 / 1 / 2 / 10 / 11 / 13 / 20）；
 // - creditToken 等短期确认材料仅在调用期驻留内存并登记临时脱敏租约，绝不落盘、绝不写日志。
 import { spawn } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { acquireTemporaryRedactedSecret, redactSecrets } from "../log/secret-redactor.js";
 
@@ -62,7 +62,7 @@ const SAFE_CHILD_ENV_KEYS = new Set([
 
 export function buildSafeChildEnv(
   sourceEnv: NodeJS.ProcessEnv,
-  options: { isNodeScript?: boolean } = {},
+  options: { isNodeScript?: boolean; allowElectronRunAsNode?: boolean } = {},
 ): NodeJS.ProcessEnv {
   const safeEnv: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(sourceEnv)) {
@@ -71,7 +71,7 @@ export function buildSafeChildEnv(
       safeEnv[key] = value;
     }
   }
-  if (options.isNodeScript && Boolean(process.versions.electron)) {
+  if (options.isNodeScript && options.allowElectronRunAsNode === true && Boolean(process.versions.electron)) {
     safeEnv.ELECTRON_RUN_AS_NODE = "1";
   }
   return safeEnv;
@@ -166,6 +166,7 @@ export interface DreaminaCliRunnerOptions {
   env?: NodeJS.ProcessEnv;
   defaultTimeoutMs?: number;
   killGraceMs?: number;
+  allowNodeStubScripts?: boolean;
 }
 
 export interface DreaminaNodeDraftInput {
@@ -266,9 +267,95 @@ export interface DreaminaCliRunner {
   }): Promise<DreaminaCliExecutionResult>;
 }
 
+const FORBIDDEN_CLI_SCRIPT_EXTENSIONS = new Set([
+  ".cmd",
+  ".bat",
+  ".ps1",
+  ".vbs",
+  ".vbe",
+  ".wsf",
+  ".wsh",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".py",
+  ".rb",
+  ".pl",
+  ".com",
+  ".scr",
+  ".hta",
+  ".msi",
+]);
+
+const NODE_STUB_SCRIPT_EXTENSIONS = new Set([".js", ".mjs", ".cjs"]);
+const ALLOWED_DREAMINA_CLI_BASENAMES = new Set(["dreamina-canvas", "dreamina-canvas.exe"]);
+const UNC_OR_DEVICE_PATH_PATTERN = /^(?:\\\\|\/\/)/u;
+
+function isDefaultNodeStubScriptsAllowed(): boolean {
+  return process.env.VITEST === "true" && !process.versions.electron;
+}
+
+export interface DreaminaCliPathSyntaxResult {
+  ok: boolean;
+  code?: "dreamina-cli-path-invalid";
+  message?: string;
+  isNodeScript?: boolean;
+}
+
+/** 校验即梦 CLI 路径语法与允许列表（用于设置保存校验与启动前防御，不访问网络共享路径）。 */
+export function validateDreaminaCliPathSyntax(
+  rawPath: string,
+  options: { allowNodeStubScripts?: boolean } = {},
+): DreaminaCliPathSyntaxResult {
+  const trimmed = rawPath.trim();
+  if (trimmed.length === 0 || trimmed.length > 500 || CONTROL_CHAR_PATTERN.test(trimmed)) {
+    return {
+      ok: false,
+      code: "dreamina-cli-path-invalid",
+      message: "即梦 CLI 路径包含非法控制字符或超过长度上限，请重新选择有效可执行文件。",
+    };
+  }
+  if (UNC_OR_DEVICE_PATH_PATTERN.test(trimmed)) {
+    return {
+      ok: false,
+      code: "dreamina-cli-path-invalid",
+      message: "出于安全限制，即梦 CLI 路径不支持网络共享路径（UNC）或设备路径，请指向本地 dreamina-canvas 可执行文件。",
+    };
+  }
+  const baseName = path.basename(trimmed).toLowerCase();
+  const ext = path.extname(baseName).toLowerCase();
+  if (FORBIDDEN_CLI_SCRIPT_EXTENSIONS.has(ext)) {
+    return {
+      ok: false,
+      code: "dreamina-cli-path-invalid",
+      message: "出于安全限制，即梦 CLI 路径不支持脚本包装文件，请指向 dreamina-canvas 可执行程序。",
+    };
+  }
+  const allowNodeStubScripts = options.allowNodeStubScripts ?? isDefaultNodeStubScriptsAllowed();
+  if (NODE_STUB_SCRIPT_EXTENSIONS.has(ext)) {
+    if (!allowNodeStubScripts) {
+      return {
+        ok: false,
+        code: "dreamina-cli-path-invalid",
+        message: "出于安全限制，生产环境下即梦 CLI 路径不支持 .js/.mjs/.cjs 脚本，请指向 dreamina-canvas 可执行程序。",
+      };
+    }
+    return { ok: true, isNodeScript: true };
+  }
+  if (!ALLOWED_DREAMINA_CLI_BASENAMES.has(baseName)) {
+    return {
+      ok: false,
+      code: "dreamina-cli-path-invalid",
+      message: "出于安全限制，即梦 CLI 路径仅允许指向 dreamina-canvas 可执行程序。",
+    };
+  }
+  return { ok: true, isNodeScript: false };
+}
+
 function validateExplicitCliPath(
   rawPath: string,
   source: "settings" | "env",
+  options: { allowNodeStubScripts?: boolean } = {},
 ): DreaminaExecutableResolution {
   const trimmed = rawPath.trim();
   if (trimmed.length === 0 || trimmed.length > 500 || CONTROL_CHAR_PATTERN.test(trimmed)) {
@@ -278,13 +365,28 @@ function validateExplicitCliPath(
       message: "即梦 CLI 路径包含非法控制字符或超过长度上限，请重新选择有效可执行文件。",
     };
   }
-  const resolved = path.resolve(trimmed);
-  const ext = path.extname(resolved).toLowerCase();
-  if (ext === ".cmd" || ext === ".bat" || ext === ".ps1") {
+  if (UNC_OR_DEVICE_PATH_PATTERN.test(trimmed)) {
     return {
       ok: false,
       code: "dreamina-cli-path-invalid",
-      message: "出于安全限制，即梦 CLI 路径不支持 .cmd/.bat/.ps1 脚本包装，请指向 dreamina-canvas 可执行二进制或 .mjs 桩脚本。",
+      message: "出于安全限制，即梦 CLI 路径不支持网络共享路径（UNC）或设备路径，请指向本地 dreamina-canvas 可执行文件。",
+    };
+  }
+  const resolved = path.resolve(trimmed);
+  const ext = path.extname(resolved).toLowerCase();
+  if (FORBIDDEN_CLI_SCRIPT_EXTENSIONS.has(ext)) {
+    return {
+      ok: false,
+      code: "dreamina-cli-path-invalid",
+      message: "出于安全限制，即梦 CLI 路径不支持脚本包装文件，请指向 dreamina-canvas 可执行程序。",
+    };
+  }
+  const allowNodeStubScripts = options.allowNodeStubScripts ?? isDefaultNodeStubScriptsAllowed();
+  if (NODE_STUB_SCRIPT_EXTENSIONS.has(ext) && !allowNodeStubScripts) {
+    return {
+      ok: false,
+      code: "dreamina-cli-path-invalid",
+      message: "出于安全限制，生产环境下即梦 CLI 路径不支持 .js/.mjs/.cjs 脚本，请指向 dreamina-canvas 可执行程序。",
     };
   }
   if (!existsSync(resolved)) {
@@ -312,7 +414,7 @@ function validateExplicitCliPath(
       message: "无法读取指定的即梦 CLI 文件状态，请检查文件权限。",
     };
   }
-  if (ext === ".mjs" || ext === ".cjs" || ext === ".js") {
+  if (NODE_STUB_SCRIPT_EXTENSIONS.has(ext)) {
     return {
       ok: true,
       command: process.execPath,
@@ -320,6 +422,24 @@ function validateExplicitCliPath(
       displayPath: resolved,
       source,
       isNodeScript: true,
+    };
+  }
+  const baseName = path.basename(resolved).toLowerCase();
+  let realBaseName = baseName;
+  try {
+    realBaseName = path.basename(realpathSync(resolved)).toLowerCase();
+  } catch {
+    return {
+      ok: false,
+      code: "dreamina-cli-not-found",
+      message: "无法读取指定的即梦 CLI 文件状态，请检查文件权限。",
+    };
+  }
+  if (!ALLOWED_DREAMINA_CLI_BASENAMES.has(baseName) || !ALLOWED_DREAMINA_CLI_BASENAMES.has(realBaseName)) {
+    return {
+      ok: false,
+      code: "dreamina-cli-path-invalid",
+      message: "出于安全限制，即梦 CLI 路径仅允许指向 dreamina-canvas 可执行程序。",
     };
   }
   return {
@@ -335,15 +455,16 @@ function validateExplicitCliPath(
 export function resolveDreaminaCliExecutable(options: {
   configuredPath?: string | null;
   env?: NodeJS.ProcessEnv;
+  allowNodeStubScripts?: boolean;
 } = {}): DreaminaExecutableResolution {
   const configured = typeof options.configuredPath === "string" ? options.configuredPath.trim() : "";
   if (configured.length > 0) {
-    return validateExplicitCliPath(configured, "settings");
+    return validateExplicitCliPath(configured, "settings", { allowNodeStubScripts: options.allowNodeStubScripts });
   }
   const env = options.env ?? process.env;
   const fromEnv = typeof env[DREAMINA_CLI_PATH_ENV_VAR] === "string" ? env[DREAMINA_CLI_PATH_ENV_VAR]!.trim() : "";
   if (fromEnv.length > 0) {
-    return validateExplicitCliPath(fromEnv, "env");
+    return validateExplicitCliPath(fromEnv, "env", { allowNodeStubScripts: options.allowNodeStubScripts });
   }
   return {
     ok: true,
@@ -504,6 +625,7 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
     return resolveDreaminaCliExecutable({
       configuredPath: options.getCliPath?.() ?? null,
       env,
+      allowNodeStubScripts: options.allowNodeStubScripts,
     });
   }
 
@@ -517,20 +639,6 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
       killGraceMs?: number;
     } = {},
   ): Promise<DreaminaCliExecutionResult<T>> {
-    const resolved = resolveExecutable();
-    if (!resolved.ok) {
-      return {
-        ok: false,
-        exitCode: null,
-        exitKind: "spawn-error",
-        envelope: null,
-        data: null,
-        errorCode: resolved.code,
-        errorMessage: resolved.message,
-        diagnostics: [],
-      };
-    }
-
     const profileResult =
       callOptions.includeProfile === false
         ? { ok: true as const, args: [] as string[] }
@@ -544,6 +652,20 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
         data: null,
         errorCode: profileResult.code,
         errorMessage: profileResult.message,
+        diagnostics: [],
+      };
+    }
+
+    const resolved = resolveExecutable();
+    if (!resolved.ok) {
+      return {
+        ok: false,
+        exitCode: null,
+        exitKind: "spawn-error",
+        envelope: null,
+        data: null,
+        errorCode: resolved.code,
+        errorMessage: resolved.message,
         diagnostics: [],
       };
     }
@@ -571,7 +693,10 @@ export function createDreaminaCliRunner(options: DreaminaCliRunnerOptions = {}):
           return;
         }
 
-        const spawnEnv = buildSafeChildEnv(env, { isNodeScript: resolved.isNodeScript });
+        const spawnEnv = buildSafeChildEnv(env, {
+          isNodeScript: resolved.isNodeScript,
+          allowElectronRunAsNode: options.allowNodeStubScripts === true,
+        });
 
         let child: ReturnType<typeof spawn>;
         try {

@@ -8,6 +8,24 @@ import { realpathSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
+const TRANSIENT_RENAME_DELAYS_MS = [20, 40, 80, 160, 320] as const;
+
+async function renameWithTransientRetry(source: string, target: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(source, target);
+      return;
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      const isTransient = code === "EPERM" || code === "EBUSY" || code === "EACCES";
+      if (!isTransient || attempt >= TRANSIENT_RENAME_DELAYS_MS.length) {
+        throw error;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, TRANSIENT_RENAME_DELAYS_MS[attempt]!));
+    }
+  }
+}
+
 import { z } from "zod";
 import type { ContentMode } from "cranefilm/lib/types";
 import {
@@ -671,7 +689,7 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
           const attachmentTarget = path.join(handledDir, id);
           let movedAttachment = false;
           try {
-            await rename(attachmentSource, attachmentTarget);
+            await renameWithTransientRetry(attachmentSource, attachmentTarget);
             movedAttachment = true;
           } catch (error: unknown) {
             if ((error as { code?: string })?.code !== "ENOENT") {
@@ -683,7 +701,7 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
             await rm(path.join(pendingDir, proposalFileName(id)), { force: true });
           } catch (error: unknown) {
             if (movedAttachment) {
-              await rename(attachmentTarget, attachmentSource).catch(() => undefined);
+              await renameWithTransientRetry(attachmentTarget, attachmentSource).catch(() => undefined);
             }
             await rm(handledProposalFile, { force: true }).catch(() => undefined);
             throw error;

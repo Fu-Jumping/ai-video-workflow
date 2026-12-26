@@ -274,7 +274,7 @@ describe("Track B Round-2 后端安全与稳健性回归", () => {
       'process.stdout.write("x".repeat(8 * 1024 * 1024 + 1024));\n',
       "utf8",
     );
-    const runner = createDreaminaCliRunner({ getCliPath: () => scriptPath });
+    const runner = createDreaminaCliRunner({ getCliPath: () => scriptPath, allowNodeStubScripts: true });
     const truncRes = await runner.version();
     expect(truncRes.ok).toBe(false);
     expect(truncRes.exitKind).toBe("incomplete");

@@ -694,9 +694,49 @@ function validateOverviewDocumentEdit(relPath: string, before: string, after: st
   }
 }
 
+/** 文档视图改单文件镜头：除镜头汇总约束外，写前额外校验分镜段结构、段号集合与关键帧映射不变式。 */
+function validateSingleFileShotDocumentEdit(relPath: string, before: string, after: string, shotId: string): void {
+  validateSummaryDocumentEdit(relPath, before, after);
+  const beforeParsed = parseSingleFileShot(relPath, before, shotId);
+  const afterParsed = parseSingleFileShot(relPath, after, shotId);
+  if (afterParsed.document.issues.length > 0) {
+    throw new StoryboardEditError(
+      "storyboard-format",
+      `写回后的单文件镜头不合法：${afterParsed.document.issues.map((issue) => issue.message).join("；")}`,
+    );
+  }
+  const segIssues = afterParsed.storyboards.flatMap((entry) => entry.document.issues);
+  if (segIssues.length > 0) {
+    throw new StoryboardEditError(
+      "storyboard-format",
+      `写回后的单文件分镜段不合法：${segIssues.map((issue) => issue.message).join("；")}`,
+    );
+  }
+  const segIdentity = (parsed: typeof beforeParsed): string =>
+    parsed.storyboards.map((entry) => `${entry.document.storyboardNumber}:${entry.document.storyboardId}`).join("|");
+  if (segIdentity(beforeParsed) !== segIdentity(afterParsed)) {
+    throw new StoryboardEditError(
+      "storyboard-protected",
+      "单文件镜头中的分镜段数量与编号属于结构身份，不能在文档视图增删或重编号；请使用结构编辑。",
+    );
+  }
+  const kfSignature = (parsed: typeof beforeParsed): string =>
+    parsed.storyboards
+      .map((entry) =>
+        `${entry.document.storyboardId}[${entry.document.keyframes.map((kf) => `${kf.id}:${kf.mappedSegment ?? "?"}`).join(",")}]`,
+      )
+      .join("|");
+  if (kfSignature(beforeParsed) !== kfSignature(afterParsed)) {
+    throw new StoryboardEditError(
+      "storyboard-protected",
+      "关键帧编号与对应分镜映射由结构维护，不能在文档视图直接改；请用结构编辑或素材入口处理。",
+    );
+  }
+}
+
 export async function planStoryboardSave(root: string, input: StoryboardSaveRequest): Promise<StoryboardSavePlan> {
   const parsed = storyboardSaveInputSchema.parse(input);
-  const { shot } = await findShot(root, parsed.shotId);
+  const { tree, shot } = await findShot(root, parsed.shotId);
   const summaryText = await readOptional(root, shot.relPath);
   if (summaryText === null) throw new StoryboardEditError("storyboard-stale", "镜头汇总文件当前读不到，未写入。");
   if (structureHash(summaryText) !== parsed.baseline.summarySha256) {
@@ -713,8 +753,22 @@ export async function planStoryboardSave(root: string, input: StoryboardSaveRequ
       throw new StoryboardEditError("storyboard-format", "文档视图保存不能同时提交结构化字段；请分开保存。");
     }
     const edit = parsed.documentEdit;
-    const sceneOverviewRelPath = path.posix.join(path.posix.dirname(path.posix.dirname(shot.directoryRelPath)), SCENE_OVERVIEW_FILE);
-    const groupOverviewRelPath = path.posix.join(path.posix.dirname(shot.directoryRelPath), SHOT_GROUP_OVERVIEW_FILE);
+    const ownerScene = tree.scenes.find((scene) => scene.sceneId === shot.sceneId);
+    const ownerGroup = ownerScene?.groups.find((group) => group.groupId === shot.groupId);
+    const sceneOverviewRelPath =
+      ownerScene?.overviewRelPath
+      ?? path.posix.join(
+        isSingleFile
+          ? path.posix.dirname(shot.directoryRelPath)
+          : path.posix.dirname(path.posix.dirname(shot.directoryRelPath)),
+        SCENE_OVERVIEW_FILE,
+      );
+    const groupOverviewRelPath =
+      ownerGroup?.overviewRelPath
+      ?? path.posix.join(
+        isSingleFile ? shot.directoryRelPath : path.posix.dirname(shot.directoryRelPath),
+        SHOT_GROUP_OVERVIEW_FILE,
+      );
     const isSummary = edit.relPath === shot.relPath;
     const isSceneOverview = edit.relPath === sceneOverviewRelPath;
     const isGroupOverview = edit.relPath === groupOverviewRelPath;
@@ -728,7 +782,10 @@ export async function planStoryboardSave(root: string, input: StoryboardSaveRequ
     if (structureHash(before) !== expected || structureHash(before) !== edit.sha256) {
       throw new StoryboardEditError("storyboard-stale", `${edit.relPath} 已被外部修改，请重新读取后再保存；当前草稿未写入。`);
     }
-    if (isSummary) validateSummaryDocumentEdit(edit.relPath, before, edit.content);
+    if (isSummary) {
+      if (isSingleFile) validateSingleFileShotDocumentEdit(edit.relPath, before, edit.content, shot.shotId);
+      else validateSummaryDocumentEdit(edit.relPath, before, edit.content);
+    }
     else if (isSceneOverview) validateOverviewDocumentEdit(edit.relPath, before, edit.content, "场镜头组表");
     else if (isGroupOverview) validateOverviewDocumentEdit(edit.relPath, before, edit.content, "组镜头表");
     else validateSegmentDocumentEdit(edit.relPath, before, edit.content);
@@ -1325,6 +1382,8 @@ export const storyboardSettingRefInputSchema = z.object({
   action: z.enum(["bind", "unbind"]),
   entityId: z.string().regex(/^(?:chr|scn|sta|ang|prop|sty)-[0-9a-f]{24}$/u, "设定编号格式不合法。"),
   segmentRelPath: z.string().min(1).max(300).optional(),
+  storyboardNumber: z.number().int().positive().max(6).optional(),
+  storyboardId: z.string().min(1).max(80).optional(),
 }).strict();
 
 export type StoryboardSettingRefInput = z.infer<typeof storyboardSettingRefInputSchema>;
@@ -1465,30 +1524,63 @@ export async function updateShotSettingRef(
     if (input.action === "bind") {
       const entityName = entity!.name;
       const refToken = `[@${entityName}](ref:${input.entityId})`;
-      const fileRelPaths = [...new Set([shot.relPath, ...shot.storyboards.map((entry) => entry.relPath)])];
+      const isSingleFile = shot.document.isSingleFile === true;
+      const targetsSpecificSegment =
+        input.segmentRelPath !== undefined
+        || input.storyboardNumber !== undefined
+        || input.storyboardId !== undefined;
+      const targetSegment = targetsSpecificSegment
+        ? shot.storyboards.find((entry) => {
+            if (input.segmentRelPath !== undefined && entry.relPath !== input.segmentRelPath) return false;
+            if (input.storyboardNumber !== undefined && entry.document.storyboardNumber !== input.storyboardNumber) return false;
+            if (input.storyboardId !== undefined && entry.document.storyboardId !== input.storyboardId) return false;
+            return true;
+          })
+        : undefined;
+      if (targetsSpecificSegment && targetSegment === undefined) {
+        throw new StoryboardEditError("storyboard-format", "指定的分镜段不属于当前镜头。");
+      }
+
       let alreadyBound = false;
-      for (const relPath of fileRelPaths) {
-        const text = await readOptional(root, relPath);
-        if (text !== null && hasSettingRefInContent(text, relPath, input.entityId, entityName)) {
-          alreadyBound = true;
-          break;
+      if (isSingleFile && targetSegment !== undefined) {
+        alreadyBound = hasSettingRefInContent(targetSegment.document.raw, targetSegment.relPath, input.entityId, entityName);
+      } else {
+        const fileRelPaths = [...new Set([shot.relPath, ...shot.storyboards.map((entry) => entry.relPath)])];
+        for (const relPath of fileRelPaths) {
+          const text = await readOptional(root, relPath);
+          if (text !== null && hasSettingRefInContent(text, relPath, input.entityId, entityName)) {
+            alreadyBound = true;
+            break;
+          }
         }
       }
 
       if (!alreadyBound) {
-        if (input.segmentRelPath !== undefined) {
-          const targetSegment = shot.storyboards.find((entry) => entry.relPath === input.segmentRelPath);
-          if (targetSegment === undefined) {
-            throw new StoryboardEditError("storyboard-format", "指定的分镜段不属于当前镜头。");
-          }
+        if (targetSegment !== undefined) {
           const before = await readOptional(root, targetSegment.relPath);
           if (before === null) {
             throw new StoryboardEditError("storyboard-format", `找不到分镜文件 ${targetSegment.relPath}。`);
           }
-          const segDoc = parseStoryboardDocument(targetSegment.relPath, before);
-          const currentAction = segDoc.segmentFields.action ?? "";
-          const nextAction = currentAction.trim().length > 0 ? `${currentAction.trim()} ${refToken}` : refToken;
-          const after = patchStoryboardText(before, segDoc, { action: nextAction }, []);
+          let after: string;
+          if (isSingleFile) {
+            const durationLimit = await readCreativeDurationLimit(root);
+            const currentAction = targetSegment.document.segmentFields.action ?? "";
+            const nextAction = currentAction.trim().length > 0 ? `${currentAction.trim()} ${refToken}` : refToken;
+            after = patchSingleFileSegmentText(
+              before,
+              targetSegment.relPath,
+              shot.shotId,
+              targetSegment.document.storyboardNumber,
+              { action: nextAction },
+              [],
+              durationLimit,
+            );
+          } else {
+            const segDoc = parseStoryboardDocument(targetSegment.relPath, before);
+            const currentAction = segDoc.segmentFields.action ?? "";
+            const nextAction = currentAction.trim().length > 0 ? `${currentAction.trim()} ${refToken}` : refToken;
+            after = patchStoryboardText(before, segDoc, { action: nextAction }, []);
+          }
           if (after !== before) {
             pendingWrites.push({ relPath: targetSegment.relPath, before, after, changeCount: 1 });
           }

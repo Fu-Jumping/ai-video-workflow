@@ -60,7 +60,7 @@ import { readShotOverrides } from "./cascade-engine.js";
 import { pathExists, readTextFileOrNull, type OpenProjectResult } from "./open-project.js";
 import { readMediaReviewStore, type MediaReviewRead } from "../persist/media-review-store.js";
 import { deriveMediaReviewState, type MediaReviewReason } from "./media-review-state.js";
-import { candidateNeedsStructureRecheck, pendingStructureRechecks } from "./structure-recheck.js";
+import { candidateNeedsStructureRecheck, pendingStructureRechecksSafe } from "./structure-recheck.js";
 
 /** 一句话梗概的标签行（示例项目故事内核.md 使用「一句话梗概」，兼容「一句话故事/梗概」写法）。 */
 const LOGLINE_PATTERN = /^[^\S\r\n]*[-*>]*[^\S\r\n]*\**(?:一句话梗概|一句话故事|梗概)\**[^\S\r\n]*[：:]([^\r\n]*)$/mu;
@@ -456,8 +456,16 @@ export async function buildProjectSnapshot(open: OpenProjectResult): Promise<Pro
   // ---- 媒体资产四态视图 + 记录版本自查 ----
   const assets: MediaAssetView[] = [];
   const mediaReview = await readMediaReviewStore(projectRoot);
-  const structurePending = await pendingStructureRechecks(projectRoot, materialIndex);
+  const { pending: structurePending, corruptFiles: corruptStructureReceipts } = await pendingStructureRechecksSafe(
+    projectRoot,
+    materialIndex,
+  );
   if (mediaReview.status === "invalid") warnings.push(mediaReview.warning);
+  if (corruptStructureReceipts.length > 0) {
+    warnings.push(
+      `结构编辑回执存在 ${corruptStructureReceipts.length} 份损坏文件（${corruptStructureReceipts.map((item) => item.fileName).join("、")}），已跳过并保留原文件；请核对受影响镜头的待重看状态。`,
+    );
+  }
   for (const record of materialIndex.records.values()) {
     for (const candidate of record.candidates) {
       assets.push(mediaAssetViewOf(record, candidate, await candidateSha256(projectRoot, record, candidate), mediaReview,

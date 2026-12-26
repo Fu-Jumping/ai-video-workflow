@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { lstat, open, readFile, realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { deflateRawSync } from "node:zlib";
@@ -7,7 +7,7 @@ import { humanText } from "../persist/human-projection.js";
 import { atomicWriteFile, AtomicWriteError } from "../project/atomic-write.js";
 import type { TaskView } from "../tasks/types.js";
 import type { AppSettingsView } from "../settings/types.js";
-import { listRedactedSecrets, redactSecrets } from "./secret-redactor.js";
+import { DIAGNOSTIC_SECRET_LEAK_PATTERNS, listRedactedSecrets, redactSecrets } from "./secret-redactor.js";
 
 export const DIAGNOSTIC_ENTRY_NAMES = [
   "脱敏运行日志.jsonl",
@@ -179,6 +179,71 @@ export function formatDiagnosticFileName(date: Date): string {
   return `avw-diagnostic-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}.zip`;
 }
 
+const MAX_DIAGNOSTIC_LOG_LINE_BYTES = 16 * 1024;
+const MAX_DIAGNOSTIC_STRING_CHARS = 8 * 1024;
+const MAX_DIAGNOSTIC_LOG_TAIL_READ_BYTES = 4 * 1024 * 1024;
+
+const FORBIDDEN_CREATIVE_OR_CHAT_KEYS = new Set([
+  "question",
+  "messages",
+  "prompt",
+  "script",
+  "storyboard",
+  "systemPrompt",
+  "responseText",
+  "assistantMessage",
+  "userMessage",
+  "newGoal",
+  "documentContent",
+  "filesContent",
+  "rawContent",
+]);
+
+const FORBIDDEN_CREATIVE_OR_CHAT_KEYS_LOWER = new Set(
+  [...FORBIDDEN_CREATIVE_OR_CHAT_KEYS].map((key) => key.toLowerCase()),
+);
+
+function clampDiagnosticString(text: string): string {
+  if (text.length <= MAX_DIAGNOSTIC_STRING_CHARS) return text;
+  return `${text.slice(0, MAX_DIAGNOSTIC_STRING_CHARS)}...[truncated]`;
+}
+
+function clampDiagnosticLogLine(line: string): string {
+  if (Buffer.byteLength(line, "utf8") <= MAX_DIAGNOSTIC_LOG_LINE_BYTES) return line;
+  const budget = Math.max(256, MAX_DIAGNOSTIC_LOG_LINE_BYTES - 128);
+  let clipped = line.slice(0, budget);
+  while (Buffer.byteLength(clipped, "utf8") > budget && clipped.length > 0) {
+    clipped = clipped.slice(0, Math.floor(clipped.length * 0.8));
+  }
+  return JSON.stringify({ note: `${clipped}...[truncated]` });
+}
+
+async function readTailUtf8(filePath: string, maxBytes: number): Promise<string | null> {
+  let handle: Awaited<ReturnType<typeof open>> | null = null;
+  try {
+    handle = await open(filePath, "r");
+    const info = await handle.stat();
+    if (!info.isFile() || info.size <= 0) return "";
+    if (info.size <= maxBytes) {
+      const buf = Buffer.alloc(info.size);
+      const { bytesRead } = await handle.read(buf, 0, info.size, 0);
+      return buf.subarray(0, bytesRead).toString("utf8");
+    }
+    const readSize = Math.min(info.size, maxBytes);
+    const startOffset = info.size - readSize;
+    const buf = Buffer.alloc(readSize);
+    const { bytesRead } = await handle.read(buf, 0, readSize, startOffset);
+    const text = buf.subarray(0, bytesRead).toString("utf8");
+    // 从文件尾部截断读取时，丢弃可能不完整的首行，避免产生半截 JSON、半截 UTF-8 或被截断的密钥片段。
+    const firstNewline = text.indexOf("\n");
+    return firstNewline >= 0 ? text.slice(firstNewline + 1) : "";
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+}
+
 function sanitizeJsonValue(value: unknown, key = ""): unknown {
   if (/(token|secret|pass(?:word|wd)?|api[-_]?key|access[-_]?key|private[-_]?key|signing[-_]?key|authorization|credential|cookie|useruuid|webid)/iu.test(key)) {
     return "[凭据已隐藏]";
@@ -186,46 +251,71 @@ function sanitizeJsonValue(value: unknown, key = ""): unknown {
   if (typeof value === "string") {
     // 仅纯路由接口路径（key === "path" 且无查询串/本机路径）保留路径形态，且仍经过凭据脱敏。
     if (key === "path" && /^\/api\/[A-Za-z0-9/_-]+$/u.test(value)) {
-      return redactSecrets(value, "[凭据已隐藏]");
+      return clampDiagnosticString(redactSecrets(value, "[凭据已隐藏]"));
     }
-    return humanText(redactSecrets(value, "[凭据已隐藏]"));
+    return clampDiagnosticString(humanText(redactSecrets(value, "[凭据已隐藏]")));
   }
   if (Array.isArray(value)) {
     return value.map((item) => sanitizeJsonValue(item));
   }
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([k, v]) => [
-        humanText(redactSecrets(k, "[凭据已隐藏]")),
-        sanitizeJsonValue(v, k),
-      ]),
-    );
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (FORBIDDEN_CREATIVE_OR_CHAT_KEYS_LOWER.has(k.toLowerCase())) continue;
+      const sanitizedKey = clampDiagnosticString(humanText(redactSecrets(k, "[凭据已隐藏]")));
+      if (FORBIDDEN_CREATIVE_OR_CHAT_KEYS_LOWER.has(sanitizedKey.toLowerCase())) continue;
+      out[sanitizedKey] = sanitizeJsonValue(v, k);
+    }
+    return out;
   }
   return value;
 }
 
-async function readSanitizedLogLines(logsDir: string | null | undefined): Promise<string> {
-  if (!logsDir) return "";
+async function readSanitizedLogLines(logsDir: string | null | undefined): Promise<string[]> {
+  if (!logsDir) return [];
   const candidates = [path.join(logsDir, "application.jsonl.1"), path.join(logsDir, "application.jsonl")];
-  const collected: string[] = [];
+  const rawTailLines: string[] = [];
   for (const file of candidates) {
-    let raw: string;
-    try {
-      raw = await readFile(file, "utf8");
-    } catch {
-      continue;
-    }
+    const raw = await readTailUtf8(file, MAX_DIAGNOSTIC_LOG_TAIL_READ_BYTES);
+    if (raw === null || raw.length === 0) continue;
     for (const line of raw.split(/\r?\n/u)) {
       if (line.trim().length === 0) continue;
-      try {
-        const parsed = JSON.parse(line) as Record<string, unknown>;
-        collected.push(JSON.stringify(sanitizeJsonValue(parsed)));
-      } catch {
-        collected.push(JSON.stringify({ note: humanText(redactSecrets(line)) }));
+      rawTailLines.push(line);
+      if (rawTailLines.length > MAX_DIAGNOSTIC_LOG_LINES * 2) {
+        rawTailLines.splice(0, rawTailLines.length - MAX_DIAGNOSTIC_LOG_LINES);
       }
     }
   }
-  return collected.slice(-MAX_DIAGNOSTIC_LOG_LINES).map((line) => `${line}\n`).join("");
+  const boundedRaw = rawTailLines.slice(-MAX_DIAGNOSTIC_LOG_LINES);
+  const collected: string[] = [];
+  for (const line of boundedRaw) {
+    try {
+      const parsed = JSON.parse(line) as unknown;
+      collected.push(clampDiagnosticLogLine(JSON.stringify(sanitizeJsonValue(parsed))));
+    } catch {
+      collected.push(clampDiagnosticLogLine(JSON.stringify({ note: clampDiagnosticString(humanText(redactSecrets(line))) })));
+    }
+  }
+  return collected;
+}
+
+function fitLogLinesToByteBudget(lines: readonly string[], maxBytes: number): string[] {
+  if (maxBytes <= 0 || lines.length === 0) return [];
+  const kept: string[] = [];
+  let usedBytes = 0;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]!;
+    const lineBytes = Buffer.byteLength(line, "utf8") + 1;
+    if (usedBytes + lineBytes > maxBytes) break;
+    kept.push(line);
+    usedBytes += lineBytes;
+  }
+  kept.reverse();
+  return kept;
+}
+
+function serializeLogLines(lines: readonly string[]): string {
+  return lines.map((line) => `${line}\n`).join("");
 }
 
 async function readSanitizedIncident(logsDir: string | null | undefined): Promise<string> {
@@ -235,19 +325,16 @@ async function readSanitizedIncident(logsDir: string | null | undefined): Promis
   try {
     const raw = await readFile(path.join(logsDir, "last-incident.json"), "utf8");
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    return `${JSON.stringify(
-      {
-        hasIncident: true,
-        incident: {
-          at: typeof parsed.at === "string" ? parsed.at : null,
-          kind: typeof parsed.kind === "string" ? parsed.kind : "unknown",
-          recoverable: typeof parsed.recoverable === "boolean" ? parsed.recoverable : null,
-          message: typeof parsed.message === "string" ? humanText(redactSecrets(parsed.message)) : "",
-        },
+    const sanitized = sanitizeJsonValue({
+      hasIncident: true,
+      incident: {
+        at: typeof parsed.at === "string" ? parsed.at : null,
+        kind: typeof parsed.kind === "string" ? parsed.kind : "unknown",
+        recoverable: typeof parsed.recoverable === "boolean" ? parsed.recoverable : null,
+        message: typeof parsed.message === "string" ? parsed.message : "",
       },
-      null,
-      2,
-    )}\n`;
+    });
+    return `${JSON.stringify(sanitized, null, 2)}\n`;
   } catch {
     return `${JSON.stringify({ hasIncident: false, incident: null }, null, 2)}\n`;
   }
@@ -295,41 +382,18 @@ function buildTaskStatusSummary(tasks: readonly TaskView[], generatedAt: string)
     resultOk: task.result === undefined ? null : task.result.ok,
     errorCode: task.result?.ok === false ? task.result.error.code : null,
   }));
-  return `${JSON.stringify({ generatedAt, totalTasks: tasks.length, recent }, null, 2)}\n`;
+  return `${JSON.stringify(sanitizeJsonValue({ generatedAt, totalTasks: tasks.length, recent }), null, 2)}\n`;
 }
 
-const REDACTED_SECRET_LEAK_PATTERNS: readonly RegExp[] = [
-  /\bsk-[A-Za-z0-9_-]{8,}/iu,
-  /\bAIza[A-Za-z0-9_-]{10,}/u,
-  /\bgh[pous]_[A-Za-z0-9]{10,}/u,
-  /-----BEGIN (?:RSA |DSA |EC |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY-----/u,
-  /(https?:\/\/)(?!\[(?:凭据已隐藏|REDACTED)\](?::\[(?:凭据已隐藏|REDACTED)\])?@)[^/\s:@"'`<>]+:[^/\s:@"'`<>]+@/iu,
-  /\bBearer\s+(?!\[(?:凭据已隐藏|REDACTED)\])[^\s,;"}]+/iu,
-  /[?&](?:key|api[-_]?key|token|access_token|refresh_token|signature|x-amz-signature|x-amz-security-token|x-oss-signature|x-tos-signature|secret|auth)=(?!\[(?:凭据已隐藏|REDACTED)\])[^&\s"'<>]+/iu,
-];
+const REDACTED_SECRET_LEAK_PATTERNS: readonly RegExp[] = DIAGNOSTIC_SECRET_LEAK_PATTERNS;
 
 const LOCAL_PATH_LEAK_PATTERNS: readonly RegExp[] = [
   /(?<![A-Za-z])[A-Za-z]:[\\/]/u,
   /\\\\[^\s\\]+\\/u,
-  /file:\/\/\//iu,
+  /file:\/\//iu,
+  /(?:^|[\s"'(=])~[\\/][^\s"'<>]+/u,
   /(?:^|[\s"'(=])\/(?:Users|home)\/[^\s"'<>]+/u,
 ];
-
-const FORBIDDEN_CREATIVE_OR_CHAT_KEYS = new Set([
-  "question",
-  "messages",
-  "prompt",
-  "script",
-  "storyboard",
-  "systemPrompt",
-  "responseText",
-  "assistantMessage",
-  "userMessage",
-  "newGoal",
-  "documentContent",
-  "filesContent",
-  "rawContent",
-]);
 
 function hasForbiddenObjectKeys(value: unknown): string | null {
   if (Array.isArray(value)) {
@@ -341,7 +405,7 @@ function hasForbiddenObjectKeys(value: unknown): string | null {
   }
   if (value !== null && typeof value === "object") {
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (FORBIDDEN_CREATIVE_OR_CHAT_KEYS.has(k)) return k;
+      if (FORBIDDEN_CREATIVE_OR_CHAT_KEYS_LOWER.has(k.toLowerCase())) return k;
       const hit = hasForbiddenObjectKeys(v);
       if (hit !== null) return hit;
     }
@@ -458,20 +522,28 @@ async function resolveWithDeepestExistingAncestor(target: string): Promise<strin
 async function buildDiagnosticEntries(input: DiagnosticBuildInput): Promise<{
   generatedAt: string;
   nowDate: Date;
+  logLines: string[];
   files: Array<{ name: DiagnosticEntryName; content: string }>;
 }> {
   const nowDate = (input.now ?? (() => new Date()))();
   const generatedAt = nowDate.toISOString();
-  const [logsText, incidentText] = await Promise.all([
+  const [rawLogLines, incidentText] = await Promise.all([
     readSanitizedLogLines(input.logsDirectory),
     readSanitizedIncident(input.logsDirectory),
   ]);
   const envText = buildEnvironmentSummary(input, generatedAt);
   const tasksText = buildTaskStatusSummary(input.tasks ?? [], generatedAt);
+  const otherBytes =
+    Buffer.byteLength(incidentText, "utf8")
+    + Buffer.byteLength(envText, "utf8")
+    + Buffer.byteLength(tasksText, "utf8");
+  const logLines = fitLogLinesToByteBudget(rawLogLines, MAX_DIAGNOSTIC_UNCOMPRESSED_BYTES - otherBytes);
+  const logsText = serializeLogLines(logLines);
 
   return {
     nowDate,
     generatedAt,
+    logLines,
     files: [
       { name: "脱敏运行日志.jsonl", content: logsText },
       { name: "最近崩溃摘要.json", content: incidentText },
@@ -588,7 +660,14 @@ export async function exportDiagnosticPack(
 
   const built = await buildDiagnosticEntries({ ...input, now: () => nowDate });
   const fileName = formatDiagnosticFileName(built.nowDate);
-  const zipBuffer = buildZipArchive(built.files, built.nowDate);
+  let trimmedLogLines = built.logLines;
+  let zipBuffer = buildZipArchive(built.files, built.nowDate);
+  while (zipBuffer.length > MAX_DIAGNOSTIC_ZIP_BYTES && trimmedLogLines.length > 0) {
+    const keepCount = Math.floor(trimmedLogLines.length / 2);
+    trimmedLogLines = keepCount > 0 ? trimmedLogLines.slice(-keepCount) : [];
+    built.files[0] = { name: "脱敏运行日志.jsonl", content: serializeLogLines(trimmedLogLines) };
+    zipBuffer = buildZipArchive(built.files, built.nowDate);
+  }
   const checks = validateDiagnosticRedlines(built.files, zipBuffer.length);
   const failed = checks.filter((check) => !check.passed);
   if (failed.length > 0) {

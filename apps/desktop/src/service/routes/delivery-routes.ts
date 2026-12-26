@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -29,6 +29,7 @@ import {
 } from "../project/sequence-store.js";
 import { notOpenError } from "../project/session.js";
 import { buildStaticPreview } from "../project/static-preview.js";
+import { validateFfmpegExecutablePathSyntax } from "../export/ffmpeg-runner.js";
 import { runExportPreflight } from "../export/preflight.js";
 import { exportInputSchema } from "../tasks/export.js";
 import { readParsedJsonBody, writeInvalidInput, writeJson, writeReadonlyBlocked, type RouteContext } from "./types.js";
@@ -307,8 +308,27 @@ function audioLibraryHttpStatus(code: AudioLibraryErrorCode): number {
 const preflightInputSchema = z
   .object({
     routes: z.array(z.enum(["cross-platform", "ffmpeg-mp4", "jianying-draft"])).min(1).max(3).optional(),
-    ffmpegPath: z.string().min(1).max(500).nullable().optional(),
+    ffmpegPath: z
+      .union([
+        z.null(),
+        z
+          .string()
+          .min(1)
+          .max(500)
+          .superRefine((value, ctx) => {
+            const checked = validateFfmpegExecutablePathSyntax(value);
+            if (!checked.ok) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: checked.message ?? "外部 FFmpeg 路径不合法",
+              });
+            }
+          }),
+      ])
+      .optional(),
     skipFfmpegBinaryCheck: z.boolean().optional(),
+    missingStrategy: z.enum(["still-placeholder", "skip-missing"]).optional(),
+    burnSubtitles: z.boolean().optional(),
   })
   .strict();
 
@@ -399,10 +419,55 @@ const coverGenerateRequestSchema = z
     orientation: z.enum(["16:9", "3:4"]),
     authorized: z.boolean().optional(),
     authorizedBy: z.string().min(1).max(120).optional(),
+    quoteId: z.string().min(1).max(120).optional(),
+    approvedCreditCeiling: z.number().int().min(0).optional(),
     prompt: z.string().min(1).max(2000).optional(),
     model: z.string().min(1).max(120).optional(),
   })
   .strict();
+
+interface CoverQuoteRecord {
+  quoteId: string;
+  projectRootKey: string;
+  orientation: "16:9" | "3:4";
+  modelKey: string;
+  explicitPrompt: string | null;
+  promptText: string;
+  payloadSha256: string;
+  estimatedCredits: number;
+  expiresAt: number;
+  consumed: boolean;
+}
+
+const COVER_QUOTE_TTL_MS = 15 * 60 * 1000;
+const MAX_COVER_QUOTES_PER_SESSION = 200;
+const coverQuotesBySession = new WeakMap<object, Map<string, CoverQuoteRecord>>();
+
+function getSessionCoverQuotes(session: object): Map<string, CoverQuoteRecord> {
+  let map = coverQuotesBySession.get(session);
+  if (map === undefined) {
+    map = new Map<string, CoverQuoteRecord>();
+    coverQuotesBySession.set(session, map);
+  }
+  return map;
+}
+
+function normalizeCoverProjectRootKey(projectRoot: string): string {
+  const resolved = path.resolve(projectRoot);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function computeCoverQuotePayloadSha256(input: {
+  projectRootKey: string;
+  orientation: "16:9" | "3:4";
+  modelKey: string;
+  explicitPrompt: string | null;
+  promptText: string;
+}): string {
+  return createHash("sha256")
+    .update(JSON.stringify(input), "utf8")
+    .digest("hex");
+}
 
 const publishDraftRequestSchema = z
   .object({
@@ -1176,12 +1241,57 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
         return true;
       }
       const estimatedCredits = estimate.credits ?? 20;
+      const projectRootKey = normalizeCoverProjectRootKey(projectRoot);
+      const explicitPrompt = parsed.data.prompt?.trim() ?? null;
+      const sessionQuotes = getSessionCoverQuotes(session);
 
       if (parsed.data.authorized !== true) {
+        const nowMs = Date.now();
+        for (const [key, existing] of sessionQuotes.entries()) {
+          if (existing.consumed || existing.expiresAt <= nowMs) {
+            sessionQuotes.delete(key);
+          }
+        }
+        while (sessionQuotes.size >= MAX_COVER_QUOTES_PER_SESSION) {
+          const oldestKey = sessionQuotes.keys().next().value;
+          if (oldestKey === undefined) break;
+          sessionQuotes.delete(oldestKey);
+        }
+
+        const promptText =
+          explicitPrompt && explicitPrompt.length > 0
+            ? explicitPrompt
+            : await (async () => {
+                const ctx = await collectStep1To3SummaryContext(projectRoot);
+                return `电影感短片主视觉封面海报，${parsed.data.orientation} 构图，主体突出，预留标题留白区。剧情主旨：${ctx.headline}。${ctx.logline}`;
+              })();
+        const quoteId = `covq_${randomUUID().replace(/-/gu, "")}`;
+        const expiresAt = nowMs + COVER_QUOTE_TTL_MS;
+        const payloadSha256 = computeCoverQuotePayloadSha256({
+          projectRootKey,
+          orientation: parsed.data.orientation,
+          modelKey,
+          explicitPrompt,
+          promptText,
+        });
+        sessionQuotes.set(quoteId, {
+          quoteId,
+          projectRootKey,
+          orientation: parsed.data.orientation,
+          modelKey,
+          explicitPrompt,
+          promptText,
+          payloadSha256,
+          estimatedCredits,
+          expiresAt,
+          consumed: false,
+        });
         writeJson(res, 200, {
           ok: true,
           data: {
             requiresAuthorization: true,
+            quoteId,
+            expiresAt: new Date(expiresAt).toISOString(),
             platform: "libtv",
             modelKey,
             estimatedCredits,
@@ -1195,13 +1305,113 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
         return true;
       }
 
+      const authorizedBy = parsed.data.authorizedBy?.trim() ?? "";
+      if (authorizedBy.length === 0) {
+        writeJson(res, 400, {
+          ok: false,
+          error: {
+            code: "cover-authorization-required",
+            message: "真实平台生成主封面必须填写授权人标识。",
+          },
+        });
+        return true;
+      }
+      const quoteId = parsed.data.quoteId?.trim() ?? "";
+      if (quoteId.length === 0) {
+        writeJson(res, 400, {
+          ok: false,
+          error: {
+            code: "cover-quote-required",
+            message: "真实平台生成主封面必须先获取服务端报价凭证（quoteId）并确认授权。",
+          },
+        });
+        return true;
+      }
+      const approvedCreditCeiling = parsed.data.approvedCreditCeiling;
+      if (approvedCreditCeiling === undefined) {
+        writeJson(res, 400, {
+          ok: false,
+          error: {
+            code: "cover-credit-ceiling-required",
+            message: "真实平台生成主封面必须确认积分上限（approvedCreditCeiling）。",
+          },
+        });
+        return true;
+      }
+
+      const quoteRecord = sessionQuotes.get(quoteId);
+      if (quoteRecord === undefined) {
+        writeJson(res, 409, {
+          ok: false,
+          error: {
+            code: "cover-quote-invalid",
+            message: "主封面报价凭证不存在或已失效，请重新获取报价。",
+          },
+        });
+        return true;
+      }
+      if (quoteRecord.consumed) {
+        writeJson(res, 409, {
+          ok: false,
+          error: {
+            code: "cover-quote-replayed",
+            message: "该主封面报价凭证已被使用，请重新获取报价。",
+          },
+        });
+        return true;
+      }
+      if (Date.now() > quoteRecord.expiresAt) {
+        sessionQuotes.delete(quoteId);
+        writeJson(res, 409, {
+          ok: false,
+          error: {
+            code: "cover-quote-expired",
+            message: "主封面报价凭证已过期，请重新获取报价。",
+          },
+        });
+        return true;
+      }
+      const expectedPayloadSha256 = computeCoverQuotePayloadSha256({
+        projectRootKey,
+        orientation: parsed.data.orientation,
+        modelKey,
+        explicitPrompt,
+        promptText: quoteRecord.promptText,
+      });
+      if (
+        quoteRecord.projectRootKey !== projectRootKey
+        || quoteRecord.orientation !== parsed.data.orientation
+        || quoteRecord.modelKey !== modelKey
+        || quoteRecord.explicitPrompt !== explicitPrompt
+        || quoteRecord.payloadSha256 !== expectedPayloadSha256
+      ) {
+        writeJson(res, 409, {
+          ok: false,
+          error: {
+            code: "cover-quote-mismatch",
+            message: "主封面生成参数与报价凭证不一致，请重新获取报价。",
+          },
+        });
+        return true;
+      }
+      if (approvedCreditCeiling < quoteRecord.estimatedCredits) {
+        writeJson(res, 400, {
+          ok: false,
+          error: {
+            code: "cover-credit-ceiling-too-low",
+            message: "确认的积分上限低于本次预估消耗，请重新确认后再生成。",
+          },
+        });
+        return true;
+      }
+
+      // 同步原子消费报价凭证，确保并发双提交与重放绝不会重复下发真实付费任务。
+      quoteRecord.consumed = true;
+
       try {
-        const ctx = await collectStep1To3SummaryContext(projectRoot);
-        const promptText =
-          parsed.data.prompt?.trim()
-          || `电影感短片主视觉封面海报，${parsed.data.orientation} 构图，主体突出，预留标题留白区。剧情主旨：${ctx.headline}。${ctx.logline}`;
+        const promptText = quoteRecord.promptText;
         const coverRelDir = path.posix.join(PUBLISH_DIR_NAME, COVER_ASSETS_DIR_NAME);
-        const objectId = parsed.data.orientation === "16:9" ? "master-16x9" : "master-3x4";
+        const objectId = quoteRecord.orientation === "16:9" ? "master-16x9" : "master-3x4";
         const prepared = await session.tasks.prepareGenerationBatch({
           items: [{
             objectId,
@@ -1210,8 +1420,8 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
             prompt: promptText,
             count: 1,
             platform: "libtv",
-            model: modelKey,
-            aspect: parsed.data.orientation,
+            model: quoteRecord.modelKey,
+            aspect: quoteRecord.orientation,
             skipKeyframeGate: true,
             targetOutputDir: coverRelDir,
           }],
@@ -1222,7 +1432,7 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
         }
         const authorized = await session.tasks.authorizeGenerationBatch({
           authorized: true,
-          authorizedBy: parsed.data.authorizedBy?.trim() || "桌面创作者",
+          authorizedBy,
           snapshot: prepared.data,
           initiator: "creator",
         });

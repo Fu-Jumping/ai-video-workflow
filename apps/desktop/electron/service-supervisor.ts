@@ -181,8 +181,10 @@ class ManagedServiceChild implements ServiceChildHandle {
   private starting = false;
   private restarting = false;
   private manualStopping = false;
+  private lifecycleGeneration = 0;
   private activeStartPromise: Promise<void> | null = null;
   private activeRestartPromise: Promise<void> | null = null;
+  private activeAutoRestartPromise: Promise<void> | null = null;
   private restartAttempts = 0;
   private restartTimer: NodeJS.Timeout | null = null;
   private steadyTimer: NodeJS.Timeout | null = null;
@@ -238,6 +240,7 @@ class ManagedServiceChild implements ServiceChildHandle {
     if (this.starting || this.activeStartPromise !== null) {
       throw new Error("服务子进程正在启动中，请勿并发启动");
     }
+    const startGen = this.lifecycleGeneration;
     this.starting = true;
     const run = (async (): Promise<void> => {
       const childScript = this.options.childScript ?? resolveDefaultChildScript();
@@ -249,7 +252,7 @@ class ManagedServiceChild implements ServiceChildHandle {
       const { ready, child } = await this.spawnAndAwaitReady(childScript);
       try {
         await this.probeHealthUntilReady(ready.port, child);
-        if (this.closing || this.manualStopping || this.childProcess !== child) {
+        if (this.closing || this.manualStopping || this.childProcess !== child || this.lifecycleGeneration !== startGen) {
           throw new Error("服务子进程在就绪前已停止");
         }
       } catch (err) {
@@ -278,11 +281,13 @@ class ManagedServiceChild implements ServiceChildHandle {
   async restart(): Promise<void> {
     this.diagnostic("service-restart");
     if (this.closing) throw new Error("服务子进程已关闭，无法重启");
-    // D3-13: 串行合并并发 restart() 请求，并等待正在进行的 start() 彻底退出后再拉起新实例。
+    // D3-13 & U-056: 串行合并并发 restart() 请求，推进生命周期代际号，
+    // 等待在途 start() 与 executeAutoRestart() 彻底退出后再拉起新实例，杜绝旧自动重启误杀新健康进程。
     if (this.activeRestartPromise !== null) {
       return this.activeRestartPromise;
     }
     const runRestart = (async (): Promise<void> => {
+      this.lifecycleGeneration += 1;
       if (this.restartTimer !== null) {
         clearTimeout(this.restartTimer);
         this.restartTimer = null;
@@ -294,8 +299,12 @@ class ManagedServiceChild implements ServiceChildHandle {
         await this.killChildAwait();
         if (this.activeStartPromise !== null) {
           await this.activeStartPromise.catch(() => undefined);
-          await this.killChildAwait();
         }
+        if (this.activeAutoRestartPromise !== null) {
+          await this.activeAutoRestartPromise.catch(() => undefined);
+        }
+        this.restarting = false;
+        await this.killChildAwait();
       } finally {
         this.manualStopping = false;
       }
@@ -311,13 +320,33 @@ class ManagedServiceChild implements ServiceChildHandle {
   }
 
   async close(): Promise<void> {
-    if (this.closing && this.childProcess === null) return;
+    if (
+      this.closing
+      && this.childProcess === null
+      && this.activeStartPromise === null
+      && this.activeAutoRestartPromise === null
+      && this.activeRestartPromise === null
+    ) {
+      return;
+    }
     this.closing = true;
+    this.lifecycleGeneration += 1;
     if (this.restartTimer !== null) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
     }
     this.clearSteadyTimer();
+    await this.killChildAwait();
+    if (this.activeStartPromise !== null) {
+      await this.activeStartPromise.catch(() => undefined);
+    }
+    if (this.activeAutoRestartPromise !== null) {
+      await this.activeAutoRestartPromise.catch(() => undefined);
+    }
+    if (this.activeRestartPromise !== null) {
+      await this.activeRestartPromise.catch(() => undefined);
+    }
+    this.restarting = false;
     await this.killChildAwait();
   }
 
@@ -505,43 +534,83 @@ class ManagedServiceChild implements ServiceChildHandle {
     }
   }
 
-  private scheduleAutoRestart(delayMs: number, attempt: number, maxAttempts: number): void {
-    if (this.closing || this.manualStopping) return;
+  private scheduleAutoRestart(delayMs: number, attempt: number, maxAttempts: number, expectedGen: number): void {
+    if (this.closing || this.manualStopping || this.activeRestartPromise !== null || expectedGen !== this.lifecycleGeneration) {
+      return;
+    }
+    if (this.restartTimer !== null) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null;
-      void this.executeAutoRestart(attempt, maxAttempts);
+      void this.executeAutoRestart(attempt, maxAttempts, expectedGen);
     }, delayMs);
   }
 
-  private async executeAutoRestart(attempt: number, maxAttempts: number): Promise<void> {
-    if (this.closing || this.starting || this.manualStopping) return;
-    this.restarting = true;
-    try {
-      await this.start();
-    } catch (error: unknown) {
-      await this.killChildAwait().catch(() => undefined);
-      this.diagnostic("service-restart-failed", {
-        attempt,
-        maxAttempts,
-        message: error instanceof Error ? error.message : String(error),
-      });
-      console.error(`[cranefilm-desktop] 服务子进程第 ${attempt}/${maxAttempts} 次自动重启失败。`);
-      if (this.closing || this.manualStopping) return;
-      const policy = this.options.autoRestart;
-      if (policy && this.restartAttempts < policy.maxAttempts) {
-        this.restartAttempts += 1;
-        const nextAttempt = this.restartAttempts;
-        const nextDelay = resolveRestartDelayMs(policy, nextAttempt);
-        this.diagnostic("service-restart-scheduled", { attempt: nextAttempt, maxAttempts: policy.maxAttempts, delayMs: nextDelay });
-        this.scheduleAutoRestart(nextDelay, nextAttempt, policy.maxAttempts);
-        return;
-      }
-      this.diagnostic("service-restart-exhausted", { attempts: this.restartAttempts });
-      console.error("[cranefilm-desktop] 服务子进程自动重启已耗尽全部次数，请查看文件日志并重新打开应用。");
-      this.options.onExit?.({ code: null, signal: null, restartScheduled: false, uptimeMs: 0 });
-    } finally {
-      this.restarting = false;
+  private async executeAutoRestart(attempt: number, maxAttempts: number, expectedGen: number): Promise<void> {
+    if (
+      this.closing
+      || this.starting
+      || this.manualStopping
+      || this.activeRestartPromise !== null
+      || expectedGen !== this.lifecycleGeneration
+    ) {
+      return;
     }
+    this.restarting = true;
+    let autoRun: Promise<void> | undefined;
+    autoRun = (async (): Promise<void> => {
+      try {
+        await this.start();
+      } catch (error: unknown) {
+        // U-056: 代际号已推进或手动 restart/close 已接管时立刻收手，严禁无参 killChildAwait 误杀新健康进程。
+        if (
+          expectedGen !== this.lifecycleGeneration
+          || this.closing
+          || this.manualStopping
+          || this.activeRestartPromise !== null
+        ) {
+          return;
+        }
+        await this.killChildAwait().catch(() => undefined);
+        if (
+          expectedGen !== this.lifecycleGeneration
+          || this.closing
+          || this.manualStopping
+          || this.activeRestartPromise !== null
+        ) {
+          return;
+        }
+        this.diagnostic("service-restart-failed", {
+          attempt,
+          maxAttempts,
+          message: error instanceof Error ? error.message : String(error),
+        });
+        console.error(`[cranefilm-desktop] 服务子进程第 ${attempt}/${maxAttempts} 次自动重启失败。`);
+        const policy = this.options.autoRestart;
+        if (policy && this.restartAttempts < policy.maxAttempts) {
+          this.restartAttempts += 1;
+          const nextAttempt = this.restartAttempts;
+          const nextDelay = resolveRestartDelayMs(policy, nextAttempt);
+          this.diagnostic("service-restart-scheduled", { attempt: nextAttempt, maxAttempts: policy.maxAttempts, delayMs: nextDelay });
+          this.scheduleAutoRestart(nextDelay, nextAttempt, policy.maxAttempts, expectedGen);
+          return;
+        }
+        this.diagnostic("service-restart-exhausted", { attempts: this.restartAttempts });
+        console.error("[cranefilm-desktop] 服务子进程自动重启已耗尽全部次数，请查看文件日志并重新打开应用。");
+        this.options.onExit?.({ code: null, signal: null, restartScheduled: false, uptimeMs: 0 });
+      } finally {
+        if (expectedGen === this.lifecycleGeneration) {
+          this.restarting = false;
+        }
+        if (this.activeAutoRestartPromise === autoRun) {
+          this.activeAutoRestartPromise = null;
+        }
+      }
+    })();
+    this.activeAutoRestartPromise = autoRun;
+    return autoRun;
   }
 
   private handleExit(child: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
@@ -552,7 +621,7 @@ class ManagedServiceChild implements ServiceChildHandle {
     this.diagnostic("service-exit", { code, signal, wasReady });
     const uptimeMs = wasReady ? Date.now() - (this.readyAt as number) : 0;
     this.readyAt = null;
-    if (this.closing || this.manualStopping || this.restarting) return;
+    if (this.closing || this.manualStopping || this.restarting || this.activeRestartPromise !== null) return;
     if (!wasReady) return;
 
     const policy = this.options.autoRestart;
@@ -560,11 +629,12 @@ class ManagedServiceChild implements ServiceChildHandle {
       this.restartAttempts += 1;
       const attempt = this.restartAttempts;
       const delayMs = resolveRestartDelayMs(policy, attempt);
+      const gen = this.lifecycleGeneration;
       console.error(
         `[cranefilm-desktop] 服务子进程退出（code=${code} signal=${signal ?? "-"}，存活 ${uptimeMs}ms）；` +
           `${delayMs}ms 后第 ${attempt}/${policy.maxAttempts} 次自动重启`,
       );
-      this.scheduleAutoRestart(delayMs, attempt, policy.maxAttempts);
+      this.scheduleAutoRestart(delayMs, attempt, policy.maxAttempts, gen);
       this.options.onExit?.({ code, signal, restartScheduled: true, uptimeMs });
       return;
     }

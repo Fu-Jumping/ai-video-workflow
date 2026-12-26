@@ -1,5 +1,5 @@
 // B4 关于与诊断服务端逻辑（C-27 / 第 5 波三层隔离 & 轻量手动更新探测）：
-// - 官方法定 LGPL 英文句式、三层隔离说明、随包 8 份 LICENSES 内容按需加载（零自动外呼）；
+// - 官方法定 LGPL 英文句式、三层隔离说明、随包 9 份 LICENSES 内容按需加载（零自动外呼）；
 // - FFmpeg 探测严格通过 spawn `-version`；
 // - 检查更新仅在显式调用 checkForAppUpdates 时通过 providerFetch 查询，绝不静默下载或启动自动联网。
 import { existsSync, readFileSync } from "node:fs";
@@ -90,6 +90,12 @@ export const BUNDLED_LICENSE_DESCRIPTORS: readonly LicenseDescriptor[] = [
     title: "HarfBuzz 复杂文字排版引擎许可",
     component: "HarfBuzz",
     licenseName: "Old MIT License",
+  },
+  {
+    fileName: "libxml2-MIT.txt",
+    title: "libxml2 XML 解析库许可",
+    component: "libxml2",
+    licenseName: "MIT License",
   },
   {
     fileName: "OpenH264-BSD-2-Clause.txt",

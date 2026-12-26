@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { validateFfmpegExecutablePathSyntax } from "../export/ffmpeg-runner.js";
 import { exportDiagnosticPack, previewDiagnosticPack } from "../log/diagnostic-pack.js";
 import { checkForAppUpdates, getAboutInfo, probeConfiguredFfmpeg } from "../settings/about-and-update.js";
 import type { AppSettingsSaveInput } from "../settings/types.js";
@@ -13,7 +14,16 @@ const settingsFfmpegProbeSchema = z
           .string()
           .trim()
           .max(500, "外部 FFmpeg 路径不能超过 500 个字符")
-          .refine((value) => !/[\u0000-\u001f\u007f]/u.test(value), "外部 FFmpeg 路径包含非法控制字符"),
+          .superRefine((value, ctx) => {
+            if (value.length === 0) return;
+            const checked = validateFfmpegExecutablePathSyntax(value);
+            if (!checked.ok) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: checked.message ?? "外部 FFmpeg 路径不合法",
+              });
+            }
+          }),
       ])
       .optional(),
   })

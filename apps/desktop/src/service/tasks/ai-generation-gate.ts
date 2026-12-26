@@ -53,6 +53,14 @@ export interface AiGateHost {
     initiator?: TaskInitiator;
     conversationId?: string;
     continuationBatchId?: string;
+    consumeParentSnapshot?: boolean;
+    onBeforeEnqueue?: (authorized: {
+      batchId: string;
+      authorizationId: string;
+      authorizedBy: string;
+      authorizedAt: string;
+      taskIds: string[];
+    }) => Promise<void>;
   }): Promise<StructuredToolResult<{ batchId: string; authorizationId: string; tasks: TaskView[] }>>;
   redownloadTask(taskId: string): Promise<StructuredToolResult<TaskView>>;
   recheckRemoteTask(taskId: string): Promise<StructuredToolResult<TaskView>>;
@@ -718,28 +726,6 @@ export async function executeContinuationPathGate(
   }
 
   const expanded = expandItemsForExecution(input.snapshot.items);
-  if (input.path === "all") {
-    if (expanded.length > 50) {
-      return {
-        ok: false,
-        error: { code: "batch-limit-exceeded", message: `走法 1「全部生成」单批最多 50 项（当前共 ${expanded.length} 项）；请改用「先做前 2 条」分批执行。` },
-      };
-    }
-    const authorized = await host.authorizeGenerationBatch({
-      authorized: true,
-      authorizedBy: input.authorizedBy,
-      snapshot: input.snapshot,
-      initiator: input.initiator ?? "creator",
-      ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
-    });
-    if (!authorized.ok) return authorized;
-    return {
-      ok: true,
-      data: { mode: "all", batchId: authorized.data.batchId, tasks: authorized.data.tasks, continuation: null as ContinuationBatchRecord | null },
-    };
-  }
-
-  // 走法 2：先做前 2 条，剩余全部落盘至 .cranefilm/batch-continuations.json。
   const guardKey = continuationGuardKey(host.projectRoot, input.snapshot.id);
   if (continuingBatchIds.has(guardKey)) {
     return {
@@ -749,6 +735,35 @@ export async function executeContinuationPathGate(
   }
   continuingBatchIds.add(guardKey);
   try {
+    if (input.path === "all") {
+      if (expanded.length > 50) {
+        return {
+          ok: false,
+          error: { code: "batch-limit-exceeded", message: `走法 1「全部生成」单批最多 50 项（当前共 ${expanded.length} 项）；请改用「先做前 2 条」分批执行。` },
+        };
+      }
+      const existingContinuation = await getContinuationBatch(host.projectRoot, input.snapshot.id);
+      if (existingContinuation !== null) {
+        return {
+          ok: false,
+          error: { code: "generation-authorization-stale", message: "该授权快照已创建续做批次，禁止重复使用。" },
+        };
+      }
+      const authorized = await host.authorizeGenerationBatch({
+        authorized: true,
+        authorizedBy: input.authorizedBy,
+        snapshot: input.snapshot,
+        initiator: input.initiator ?? "creator",
+        ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
+      });
+      if (!authorized.ok) return authorized;
+      return {
+        ok: true,
+        data: { mode: "all", batchId: authorized.data.batchId, tasks: authorized.data.tasks, continuation: null as ContinuationBatchRecord | null },
+      };
+    }
+
+    // 走法 2：先做前 2 条，剩余全部落盘至 .cranefilm/batch-continuations.json。
     if (host.validateBatchSnapshot) {
       const checked = host.validateBatchSnapshot(input.snapshot);
       if (!checked.ok) return checked;
@@ -778,6 +793,31 @@ export async function executeContinuationPathGate(
     if (!subPrepared.ok) return subPrepared;
 
     const continuationBatchId = input.snapshot.id;
+    let persistedContinuation: ContinuationBatchRecord | null = null;
+    const persistContinuationRecord = async (taskIds: string[]): Promise<ContinuationBatchRecord> => {
+      const now = new Date().toISOString();
+      const continuationRecord: ContinuationBatchRecord = {
+        batchId: continuationBatchId,
+        mode: "first-two",
+        status: remaining.length === 0 ? "completed" : "active",
+        authorizedBy: input.authorizedBy.trim(),
+        initiator: input.initiator ?? "creator",
+        ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
+        totalCount: expanded.length,
+        enqueuedTaskIds: taskIds,
+        remainingItems: remaining,
+        concurrencyLimit: input.snapshot.concurrencyLimit,
+        pricingUpdatedAt: input.snapshot.pricingUpdatedAt,
+        ...(input.snapshot.skipKeyframeGate === undefined ? {} : { skipKeyframeGate: input.snapshot.skipKeyframeGate }),
+        ...(input.snapshot.skipKeyframeGateReason === undefined ? {} : { skipKeyframeGateReason: input.snapshot.skipKeyframeGateReason }),
+        createdAt: now,
+        updatedAt: now,
+      };
+      await upsertContinuationBatch(host.projectRoot, continuationRecord, { createOnly: true });
+      persistedContinuation = continuationRecord;
+      return continuationRecord;
+    };
+
     const authorized = await host.authorizeGenerationBatch({
       authorized: true,
       authorizedBy: input.authorizedBy,
@@ -785,37 +825,26 @@ export async function executeContinuationPathGate(
       initiator: input.initiator ?? "creator",
       ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
       continuationBatchId,
+      consumeParentSnapshot: true,
+      onBeforeEnqueue: async ({ taskIds }) => {
+        await persistContinuationRecord(taskIds);
+      },
     });
     if (!authorized.ok) return authorized;
 
-    const now = new Date().toISOString();
-    const continuationRecord: ContinuationBatchRecord = {
-      batchId: continuationBatchId,
-      mode: "first-two",
-      status: remaining.length === 0 ? "completed" : "active",
-      authorizedBy: input.authorizedBy.trim(),
-      initiator: input.initiator ?? "creator",
-      ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
-      totalCount: expanded.length,
-      enqueuedTaskIds: authorized.data.tasks.map((t: TaskView) => t.id),
-      remainingItems: remaining,
-      concurrencyLimit: input.snapshot.concurrencyLimit,
-      pricingUpdatedAt: input.snapshot.pricingUpdatedAt,
-      ...(input.snapshot.skipKeyframeGate === undefined ? {} : { skipKeyframeGate: input.snapshot.skipKeyframeGate }),
-      ...(input.snapshot.skipKeyframeGateReason === undefined ? {} : { skipKeyframeGateReason: input.snapshot.skipKeyframeGateReason }),
-      createdAt: now,
-      updatedAt: now,
-    };
-    try {
-      await upsertContinuationBatch(host.projectRoot, continuationRecord, { createOnly: true });
-    } catch (error: unknown) {
-      return {
-        ok: false,
-        error: {
-          code: "generation-authorization-stale",
-          message: error instanceof Error ? error.message : String(error),
-        },
-      };
+    let finalContinuation: ContinuationBatchRecord | null = persistedContinuation;
+    if (finalContinuation === null) {
+      try {
+        finalContinuation = await persistContinuationRecord(authorized.data.tasks.map((t: TaskView) => t.id));
+      } catch (error: unknown) {
+        return {
+          ok: false,
+          error: {
+            code: "generation-authorization-stale",
+            message: error instanceof Error ? error.message : String(error),
+          },
+        };
+      }
     }
     return {
       ok: true,
@@ -823,7 +852,7 @@ export async function executeContinuationPathGate(
         mode: "first-two",
         batchId: continuationBatchId,
         tasks: authorized.data.tasks,
-        continuation: continuationRecord,
+        continuation: finalContinuation,
       },
     };
   } finally {

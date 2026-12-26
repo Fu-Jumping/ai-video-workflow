@@ -42,6 +42,60 @@ function contextOf(text: string): string | null {
   return value === "无" || value === undefined ? null : value;
 }
 
+const SINGLE_FILE_SEGMENT_HEADING = /^(#{2,3})\s+分镜[-_\s]*0*(\d+)(?:[：:_\s-].*)?$/u;
+const SINGLE_FILE_KEYFRAME_HEADING = /^#{2,3}\s+.*关键帧/u;
+
+/** 剥离单文件镜头内的 `### 分镜 N` 段落，避免镜头级 `继承设定`/`内容语境` 误拾取子分镜段落的字段。 */
+function singleFileShotHeaderText(raw: string): string {
+  const lines = raw.split(/\r?\n/u);
+  const kept: string[] = [];
+  let inSegmentLevel: number | null = null;
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/u);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0]!;
+        fenceLen = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && line.slice(fenceMatch[0].length).trim() === "") {
+        inFence = false;
+      }
+      if (inSegmentLevel === null) kept.push(line);
+      continue;
+    }
+    if (inFence) {
+      if (inSegmentLevel === null) kept.push(line);
+      continue;
+    }
+    const segMatch = line.match(SINGLE_FILE_SEGMENT_HEADING);
+    if (segMatch) {
+      inSegmentLevel = segMatch[1]!.length;
+      continue;
+    }
+    if (inSegmentLevel !== null) {
+      if (/^\s*<!--\s*avw:(?:auto|manual):start\b/u.test(line)) {
+        inSegmentLevel = null;
+        kept.push(line);
+        continue;
+      }
+      const anyHeading = line.match(/^(#{1,6})\s+/u);
+      if (anyHeading && anyHeading[1]!.length <= inSegmentLevel && !SINGLE_FILE_KEYFRAME_HEADING.test(line)) {
+        inSegmentLevel = null;
+        kept.push(line);
+        continue;
+      }
+      continue;
+    }
+    kept.push(line);
+  }
+  return kept.join("\n");
+}
+
 function within(root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
@@ -76,13 +130,15 @@ export async function readStructureSnapshot(projectRoot: string): Promise<Struct
     fallback: string,
     raw?: string,
     nameOverride?: string,
+    metadataRaw?: string,
   ): Promise<StructureNode> {
     const text = raw ?? await readStructureFile(projectRoot, relPath);
-    const settingRefs = refsOf(text);
+    const metaText = metadataRaw ?? text;
+    const settingRefs = refsOf(metaText);
     const node: StructureNode = {
       id, kind, parentId: parent?.id ?? null, ownerId: parent?.id ?? null, position,
       name: nameOverride ?? displayNameFromTitle(firstHeading(text)) ?? fallback, relPath, settingRefs,
-      inheritedSettings: [...(parent?.inheritedSettings ?? []), ...settingRefs], context: contextOf(text),
+      inheritedSettings: [...(parent?.inheritedSettings ?? []), ...settingRefs], context: contextOf(metaText),
     };
     if (identities.has(node.id)) throw new Error(`结构身份重复：${node.id}`);
     identities.add(node.id);
@@ -97,8 +153,17 @@ export async function readStructureSnapshot(projectRoot: string): Promise<Struct
     for (const [groupIndex, group] of scene.groups.entries()) {
       const groupNode = await add("group", `group:${scene.sceneId}/${group.groupId}`, sceneNode, groupIndex + 1, group.overviewRelPath, group.groupId);
       for (const [shotIndex, shot] of group.shots.entries()) {
-        const shotNode = await add("shot", `shot:${scene.sceneId}/${group.groupId}/${shot.shotId}`, groupNode,
-          shot.document.watchOrder ?? shotIndex + 1, shot.relPath, shot.shotId, shot.document.raw);
+        const shotNode = await add(
+          "shot",
+          `shot:${scene.sceneId}/${group.groupId}/${shot.shotId}`,
+          groupNode,
+          shot.document.watchOrder ?? shotIndex + 1,
+          shot.relPath,
+          shot.shotId,
+          shot.document.raw,
+          undefined,
+          shot.document.isSingleFile === true ? singleFileShotHeaderText(shot.document.raw) : undefined,
+        );
         for (const storyboard of shot.storyboards) {
           if (shot.document.isSingleFile === true) {
             await add(

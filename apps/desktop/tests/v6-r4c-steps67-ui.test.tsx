@@ -122,6 +122,25 @@ describe("F-P1-10 / F-P1-18 / F-P1-19：Step 6 UI 修复", () => {
       },
       {
         method: "POST",
+        path: "/api/export/preflight",
+        respond: () =>
+          okBody({
+            canProceed: true,
+            sequenceFingerprint: "b".repeat(64),
+            totalUsages: 2,
+            missingCount: 0,
+            unreviewedCount: 0,
+            needsRecheckCount: 0,
+            placeholderStillCount: 0,
+            intentionalStillCount: 0,
+            needsMissingStrategyChoice: false,
+            blockers: [],
+            warnings: [],
+            summary: { readyVideoCount: 2, stillCount: 0, totalDurationSeconds: 10, aspectRatio: "16:9", fps: 24 },
+          }),
+      },
+      {
+        method: "POST",
         path: "/api/export",
         respond: (_m, _p, body) => {
           exportCalls.push(body);

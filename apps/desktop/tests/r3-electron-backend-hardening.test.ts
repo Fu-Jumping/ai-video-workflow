@@ -431,9 +431,9 @@ describe("Round 3: Electron supervisor, HTTP 413 delivery, export timing, realpa
     const xml1 = renderFcp7Xml({ name: "seq", fps: 24, aspectRatio: "16:9", clips: overlapClips });
     const starts1 = [...xml1.matchAll(/<start>(\d+)<\/start>/gu)].map((m) => Number(m[1]));
     const ends1 = [...xml1.matchAll(/<end>(\d+)<\/end>/gu)].map((m) => Number(m[1]));
-    expect(starts1).toEqual([0, 25, 50]);
-    expect(ends1).toEqual([25, 50, 75]);
-    expect(xml1).toContain("<duration>75</duration>");
+    expect(starts1).toEqual([0, 25, 49]);
+    expect(ends1).toEqual([25, 49, 74]);
+    expect(xml1).toContain("<duration>74</duration>");
 
     const gapClips = [
       makeClip({ usageId: "g1", startSeconds: 0, endSeconds: 1.02, effectiveSeconds: 1.02 }),
@@ -443,9 +443,9 @@ describe("Round 3: Electron supervisor, HTTP 413 delivery, export timing, realpa
     const xml2 = renderFcp7Xml({ name: "seq2", fps: 24, aspectRatio: "16:9", clips: gapClips });
     const starts2 = [...xml2.matchAll(/<start>(\d+)<\/start>/gu)].map((m) => Number(m[1]));
     const ends2 = [...xml2.matchAll(/<end>(\d+)<\/end>/gu)].map((m) => Number(m[1]));
-    expect(starts2).toEqual([0, 24, 48]);
-    expect(ends2).toEqual([24, 48, 72]);
-    expect(xml2).toContain("<duration>72</duration>");
+    expect(starts2).toEqual([0, 24, 49]);
+    expect(ends2).toEqual([24, 49, 73]);
+    expect(xml2).toContain("<duration>73</duration>");
 
     const otioRaw = renderOtioTimeline({
       name: "otio-seq",

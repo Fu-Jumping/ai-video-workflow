@@ -4,8 +4,10 @@ import {
   CONTENT_ROOT_DIRECTORY,
   SCENE_OVERVIEW_FILE,
   SHOT_GROUP_OVERVIEW_FILE,
+  effectiveSingleFileShot,
 } from "cranefilm/lib/constants";
 import { buildContentTree, sceneDirectoryName, shotDirectoryName, shotGroupDirectoryName, parseStoryboardDocument } from "cranefilm/lib/content-tree";
+import { readProjectConfig } from "cranefilm/lib/project-config";
 import { AVW_DIR_NAME, MEDIA_REVIEW_FILE_NAME } from "../persist/avw-paths.js";
 import { readStructureSnapshot, structureHash, type StructureNode, type StructureSnapshot } from "./structure-model.js";
 import { readCreativeDurationLimit } from "./storyboard-review.js";
@@ -88,7 +90,12 @@ function expectedChildKind(parent: StructureNode): StructureNode["kind"] | null 
 }
 
 /** 新节点先分配正式路径：场/组/镜头写总览，分镜由文件计划再定稿。 */
-function allocateRelPath(node: StructureNode, nodes: StructureNode[], parent: StructureNode | null): string {
+function allocateRelPath(
+  node: StructureNode,
+  nodes: StructureNode[],
+  parent: StructureNode | null,
+  singleFileShotMode = false,
+): string {
   const pad = (value: number): string => String(value).padStart(3, "0");
   const taken = new Set(nodes.map((item) => item.relPath).filter((value) => value.length > 0));
   if (node.kind === "scene") {
@@ -116,10 +123,14 @@ function allocateRelPath(node: StructureNode, nodes: StructureNode[], parent: St
   if (node.kind === "shot") {
     const used = nodes.map((item) => item.relPath.match(/镜头-(\d{1,4})/u)?.[1]).filter((value): value is string => value !== undefined).map(Number);
     let number = (used.length === 0 ? 0 : Math.max(...used)) + 1;
-    let relPath = path.posix.join(parentDirectory, shotDirectoryName(`shot-${pad(number)}`), `00_${shotDirectoryName(`shot-${pad(number)}`)}.md`);
+    const makeShotRel = (n: number): string =>
+      singleFileShotMode
+        ? path.posix.join(parentDirectory, `${shotDirectoryName(`shot-${pad(n)}`)}.md`)
+        : path.posix.join(parentDirectory, shotDirectoryName(`shot-${pad(n)}`), `00_${shotDirectoryName(`shot-${pad(n)}`)}.md`);
+    let relPath = makeShotRel(number);
     while (taken.has(relPath) || nodes.some((item) => item.kind === "shot" && item.id.endsWith(`shot-${pad(number)}`))) {
       number += 1;
-      relPath = path.posix.join(parentDirectory, shotDirectoryName(`shot-${pad(number)}`), `00_${shotDirectoryName(`shot-${pad(number)}`)}.md`);
+      relPath = makeShotRel(number);
     }
     return relPath;
   }
@@ -146,6 +157,8 @@ export async function relatedDraftIds(_root: string, _relPaths: Set<string>): Pr
 export async function previewStructureEdit(projectRoot: string, requested: StructureOperation[]): Promise<StructurePreview> {
   const operations = structureOperationsSchema.parse(requested);
   const oldSnapshot = await readStructureSnapshot(projectRoot);
+  const { config: projectConfig } = await readProjectConfig(oldSnapshot.projectRoot).catch(() => ({ config: null }));
+  const singleFileShotMode = effectiveSingleFileShot(projectConfig);
   const nodes = oldSnapshot.nodes.map((node) => ({ ...node, settingRefs: [...node.settingRefs], inheritedSettings: [...node.inheritedSettings] }));
   const changes: StructureChange[] = [];
   const removed: StructureNode[] = [];
@@ -241,7 +254,7 @@ export async function previewStructureEdit(projectRoot: string, requested: Struc
         siblings.splice(position - 1, 0, node);
         siblings.forEach((item, index) => { item.position = index + 1; });
       }
-      node.relPath = allocateRelPath(node, nodes, parent);
+      node.relPath = allocateRelPath(node, nodes, parent, singleFileShotMode);
       nodes.push(node);
       changes.push({ type: "add", nodeId: id, after: { ...node } });
     } else if (operation.type === "delete") {
@@ -320,9 +333,15 @@ export async function previewStructureEdit(projectRoot: string, requested: Struc
   const differences: StructureImpact["effectiveSettingDifferences"] = [];
   for (const current of nodes) {
     const previous = oldSnapshot.nodes.find((node) => node.id === current.id);
-    if (previous === undefined) continue;
+    if (previous === undefined) {
+      // U-062：向已有镜头新增分镜会改变该镜头整体画面与视频提示词，必须标为待重看。
+      if (current.kind === "storyboard" && current.parentId !== null && oldNodeIds.has(current.parentId)) {
+        recheck.push({ nodeId: current.id, reason: "ownership" });
+      }
+      continue;
+    }
     if (JSON.stringify(previous.inheritedSettings) !== JSON.stringify(current.inheritedSettings)) differences.push({ nodeId: current.id, before: previous.inheritedSettings, after: current.inheritedSettings });
-    const reason = previous.parentId !== current.parentId ? "ownership" :
+    const reason = previous.parentId !== current.parentId || previous.position !== current.position ? "ownership" :
       JSON.stringify(previous.inheritedSettings) !== JSON.stringify(current.inheritedSettings) ? "settings" :
         changedContextIds.has(current.id) || nodes.some((ancestor) => changedContextIds.has(ancestor.id) && descendants(nodes, ancestor.id).some((child) => child.id === current.id)) ? "context" : null;
     if (reason !== null && current.kind === "storyboard") recheck.push({ nodeId: current.id, reason });

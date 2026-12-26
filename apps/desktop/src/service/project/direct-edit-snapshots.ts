@@ -273,11 +273,18 @@ export async function rollbackDirectEditSnapshotUnlocked(input: {
     throw new DirectEditSnapshotError("direct-edit-already-rolled-back", "该次直写已经撤回过，不能重复恢复。");
   }
 
-  // 先预检磁盘文件是否被后续手工修改
-  if (!input.force) {
-    for (const target of record.targets) {
-      const absTarget = resolveProjectFileSafe(input.projectRoot, target.relPath);
-      const current = await readFile(absTarget, "utf8").catch(() => null);
+  // 写前预检并缓存当前磁盘内容，以便多文件回滚中途失败时逆序补偿，避免重试撞 direct-edit-conflict 锁死。
+  const resolvedTargets: Array<{ target: DirectEditTargetSnapshot; absTarget: string; currentContent: string | null }> = [];
+  for (const target of record.targets) {
+    const absTarget = resolveProjectFileSafe(input.projectRoot, target.relPath);
+    if (target.existedBefore && target.contentBefore === null) {
+      throw new DirectEditSnapshotError(
+        "direct-edit-conflict",
+        `快照「${input.directEditId}」中文件「${target.relPath}」缺少修改前原文，已拒绝用空内容覆盖。`,
+      );
+    }
+    const current = await readFile(absTarget, "utf8").catch(() => null);
+    if (!input.force) {
       if (current === null) {
         throw new DirectEditSnapshotError("direct-edit-conflict", `文件「${target.relPath}」已不存在，无法直接恢复旧内容。`);
       }
@@ -285,24 +292,38 @@ export async function rollbackDirectEditSnapshotUnlocked(input: {
         throw new DirectEditSnapshotError("direct-edit-conflict", `文件「${target.relPath}」在直写后又被修改过，撤回可能会覆盖较新的内容。`);
       }
     }
+    resolvedTargets.push({ target, absTarget, currentContent: current });
   }
 
   const restoredFiles: Array<{ relPath: string; action: "restored" | "removed" }> = [];
-  for (const target of record.targets) {
-    const absTarget = resolveProjectFileSafe(input.projectRoot, target.relPath);
-    if (!target.existedBefore) {
-      await safeRemoveNonSymlinkProjectFile(input.projectRoot, absTarget, target.relPath);
-      restoredFiles.push({ relPath: target.relPath, action: "removed" });
-      continue;
+  const appliedEntries: Array<{ absTarget: string; relPath: string; previousContent: string | null }> = [];
+  try {
+    for (const { target, absTarget, currentContent } of resolvedTargets) {
+      if (!target.existedBefore) {
+        await safeRemoveNonSymlinkProjectFile(input.projectRoot, absTarget, target.relPath);
+        appliedEntries.push({ absTarget, relPath: target.relPath, previousContent: currentContent });
+        restoredFiles.push({ relPath: target.relPath, action: "removed" });
+        continue;
+      }
+      await atomicWriteFile(absTarget, target.contentBefore!, { allowedRoot: input.projectRoot });
+      appliedEntries.push({ absTarget, relPath: target.relPath, previousContent: currentContent });
+      restoredFiles.push({ relPath: target.relPath, action: "restored" });
     }
-    if (target.contentBefore === null) {
-      throw new DirectEditSnapshotError(
-        "direct-edit-conflict",
-        `快照「${input.directEditId}」中文件「${target.relPath}」缺少修改前原文，已拒绝用空内容覆盖。`,
-      );
+  } catch (error: unknown) {
+    // 多文件撤回中途失败：逆序补偿恢复为撤回前磁盘快照，防止后续重试被判为外部修改冲突而锁死。
+    for (let idx = appliedEntries.length - 1; idx >= 0; idx -= 1) {
+      const entry = appliedEntries[idx]!;
+      try {
+        if (entry.previousContent === null) {
+          await safeRemoveNonSymlinkProjectFile(input.projectRoot, entry.absTarget, entry.relPath);
+        } else {
+          await atomicWriteFile(entry.absTarget, entry.previousContent, { allowedRoot: input.projectRoot });
+        }
+      } catch {
+        // 尽力补偿，不掩盖原始失败错误
+      }
     }
-    await atomicWriteFile(absTarget, target.contentBefore, { allowedRoot: input.projectRoot });
-    restoredFiles.push({ relPath: target.relPath, action: "restored" });
+    throw error;
   }
 
   const rolledBackAt = new Date().toISOString();

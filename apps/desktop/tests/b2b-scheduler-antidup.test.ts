@@ -823,10 +823,25 @@ describe("B2-B 调度防重、防后门、失败三态与恢复", () => {
     expect(platform.metrics?.()?.submitCalls).toBe(afterFirst + 1);
 
     // 4. readReferenceImageDataUrl 正确读回 JPEG DataURL，对缺失/不存在 ID 结构化拒绝
-    const minimalJpeg = Buffer.from([
-      0xff, 0xd8,
-      0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x20, 0x01, 0x01, 0x11, 0x00,
-      0xff, 0xd9,
+    const dqtPayload = Buffer.alloc(65, 1);
+    dqtPayload[0] = 0;
+    const sof0 = Buffer.from([8, 0, 8, 0, 8, 1, 1, 0x11, 0]);
+    const dhtDc = Buffer.from([0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const dhtAc = Buffer.from([0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00]);
+    const sos = Buffer.from([1, 1, 0x00, 0, 63, 0]);
+    const jpegSeg = (marker: number, data: Buffer) => {
+      const len = Buffer.alloc(2);
+      len.writeUInt16BE(data.length + 2, 0);
+      return Buffer.concat([Buffer.from([0xff, marker]), len, data]);
+    };
+    const minimalJpeg = Buffer.concat([
+      Buffer.from([0xff, 0xd8]),
+      jpegSeg(0xdb, dqtPayload),
+      jpegSeg(0xc0, sof0),
+      jpegSeg(0xc4, dhtDc),
+      jpegSeg(0xc4, dhtAc),
+      jpegSeg(0xda, sos),
+      Buffer.from([0x00, 0xff, 0xd9]),
     ]);
     const importedJpeg = await importReferenceAsset(fixture.projectRoot, {
       bytesBase64: minimalJpeg.toString("base64"),

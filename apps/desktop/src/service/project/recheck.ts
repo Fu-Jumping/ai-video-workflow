@@ -33,7 +33,7 @@ import { deriveMediaReviewState } from "./media-review-state.js";
 import { readMediaReviewStore } from "../persist/media-review-store.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
 import type { StructureReceipt } from "../persist/structure-edit-store.js";
-import { loadPendingStructureRechecks } from "./structure-recheck.js";
+import { loadPendingStructureRechecksSafe } from "./structure-recheck.js";
 
 /** 镜头作用域的媒体类别：关键帧与视频（与 read-model 的 relatedShotId 口径一致）。 */
 function isShotScoped(record: MediaRecord): boolean {
@@ -413,15 +413,16 @@ async function computeRawShotRecheckState(
     onlyShotIds?: ReadonlySet<string>;
   },
 ): Promise<Map<string, RawShotRecheckDigest & { displayName?: string }>> {
-  const [mediaNeeds, mediaMarked, structurePending, cascadeImpacts, handled] = await Promise.all([
+  const [mediaNeeds, mediaMarked, structurePendingResult, cascadeImpacts, handled] = await Promise.all([
     collectMediaNeedsRecheck(projectRoot),
     collectMediaMarkedNeedsRecheck(projectRoot),
-    loadPendingStructureRechecks(projectRoot),
+    loadPendingStructureRechecksSafe(projectRoot),
     readCascadeImpacts(projectRoot),
     options?.handledProposals !== undefined
       ? Promise.resolve(options.handledProposals)
       : createFileProposalStore(projectRoot).listHandled(),
   ]);
+  const structurePending = structurePendingResult.pending;
 
   type TextApplyFact = { proposalId: string; writtenAt: string };
   const impacts: Array<{ proposalId: string; at: string; impact: NonNullable<ProposalWriteResult["impact"]> }> = [];

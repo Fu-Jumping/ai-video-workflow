@@ -65,11 +65,52 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+const DEV_LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+const DEV_URL_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/u;
+const ALLOWED_SESSION_PERMISSIONS: ReadonlySet<string> = new Set(["clipboard-sanitized-write"]);
+
+export function isAppPackaged(electronApp: { isPackaged?: unknown } = app): boolean {
+  return electronApp?.isPackaged === true;
+}
+
+/**
+ * 解析研发态渲染层服务地址（U-053）：
+ * - 生产打包态（isPackaged === true）无条件忽略 ELECTRON_RENDERER_URL；
+ * - 非打包态也仅放行无凭据、无查询串/片段、明确端口（1–65535）的本机回环 http:// 地址。
+ */
+export function resolveDevRendererUrl(
+  rawUrl: string | undefined = process.env.ELECTRON_RENDERER_URL,
+  packaged: boolean = isAppPackaged(),
+): string | null {
+  if (packaged) return null;
+  if (typeof rawUrl !== "string") return null;
+  if (DEV_URL_CONTROL_CHAR_RE.test(rawUrl)) return null;
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:") return null;
+  if (parsed.username !== "" || parsed.password !== "") return null;
+  if (!DEV_LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+  if (!/^\d{1,5}$/u.test(parsed.port)) return null;
+  const port = Number(parsed.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  if (parsed.search !== "" || parsed.hash !== "") return null;
+  if (parsed.pathname !== "" && parsed.pathname !== "/") return null;
+  return parsed.origin;
+}
+
+const initialDevRendererUrl = resolveDevRendererUrl(process.env.ELECTRON_RENDERER_URL, isAppPackaged());
+
 // 两个 Chromium 网络上下文都可能在窗口加载前启动系统代理自动发现。
 // 在 Electron 初始化网络上下文前给默认桌面壳设置直连，保留显式代理和研发渲染服务的设置。
 // 本地服务和模型请求走 Node fetch，不使用这条 Chromium 代理配置。
 if (
-  !process.env.ELECTRON_RENDERER_URL &&
+  !initialDevRendererUrl &&
   !["no-proxy-server", "proxy-server", "proxy-pac-url", "proxy-auto-detect"].some((flag) => app.commandLine.hasSwitch(flag))
 ) {
   app.commandLine.appendSwitch("no-proxy-server");
@@ -98,10 +139,13 @@ const PRELOAD_PATH = resolveOutAsset(path.join("preload", "preload.cjs"));
 /** 正式界面（E1）与 E0 调试页两个渲染层入口（root=src 双 html 布局：renderer/ 与 ui/）。 */
 const UI_INDEX = path.join("renderer", "ui", "index.html");
 const DEBUG_INDEX = path.join("renderer", "renderer", "index.html");
-/** 窗口页面选择：AVW_DESKTOP_WINDOW=debug 切调试页；默认（含未设置）加载正式界面。 */
+/** 窗口页面选择：仅非打包态允许 AVW_DESKTOP_WINDOW=debug 切调试页；生产态与默认始终加载正式界面。 */
 type WindowPage = "ui" | "debug";
-function resolveWindowPage(): WindowPage {
-  return process.env.AVW_DESKTOP_WINDOW === "debug" ? "debug" : "ui";
+export function resolveWindowPage(
+  env: NodeJS.ProcessEnv = process.env,
+  packaged: boolean = isAppPackaged(),
+): WindowPage {
+  return !packaged && env.AVW_DESKTOP_WINDOW === "debug" ? "debug" : "ui";
 }
 /** 按页面选入口：请求页优先，缺文件时回退另一页（静态文件模式有意义；都缺时返回请求页让报错可诊断）。 */
 function resolvePageAsset(page: WindowPage): { relative: string; page: WindowPage } {
@@ -113,8 +157,8 @@ function resolvePageAsset(page: WindowPage): { relative: string; page: WindowPag
   }
   return ordered[0];
 }
-/** 冒烟模式：被自动化测试 spawn，就绪后打一行标记并自动退出（不进交互）。 */
-const SMOKE = process.env.AVW_DESKTOP_SMOKE === "1";
+/** 冒烟模式：仅非打包态生效；被自动化测试 spawn，就绪后打一行标记并自动退出（不进交互）。 */
+const SMOKE = !isAppPackaged() && process.env.AVW_DESKTOP_SMOKE === "1";
 // 自动化冒烟不读取用户已保存的设置/凭据；主进程和服务子进程沿用同一临时目录。
 if (SMOKE) {
   const smokeProfile = mkdtempSync(path.join(tmpdir(), "avw-smoke-profile-"));
@@ -122,11 +166,17 @@ if (SMOKE) {
   app.setAppLogsPath(path.join(smokeProfile, "logs"));
 }
 const runtimeLog = createRuntimeLog(SMOKE && process.env.AVW_DESKTOP_LOG_DIR ? process.env.AVW_DESKTOP_LOG_DIR : app.getPath("logs"));
+if (typeof process.env.ELECTRON_RENDERER_URL === "string" && process.env.ELECTRON_RENDERER_URL.trim().length > 0 && !initialDevRendererUrl) {
+  runtimeLog.write("warn", "dev-renderer-url-rejected", {
+    packaged: isAppPackaged(),
+    url: sanitizeUrlForLog(process.env.ELECTRON_RENDERER_URL),
+  });
+}
 if (process.env.AVW_DESKTOP_TOKEN) {
   runtimeLog.addSecret(process.env.AVW_DESKTOP_TOKEN);
   registerRedactedSecret(process.env.AVW_DESKTOP_TOKEN);
 }
-const allowMultiInstance = SMOKE || process.env.AVW_DESKTOP_ALLOW_MULTI_INSTANCE === "1";
+const allowMultiInstance = SMOKE || (!isAppPackaged() && process.env.AVW_DESKTOP_ALLOW_MULTI_INSTANCE === "1");
 const hasSingleInstanceLock =
   allowMultiInstance || typeof app.requestSingleInstanceLock !== "function"
     ? true
@@ -154,6 +204,100 @@ if (!hasSingleInstanceLock) {
  * 把下载基址指到用户数据目录下的本地路径（API 要求尾斜杠，最终 URL = 基址 + 小写文件名），
  * 请求不离开本机。基址是全局静态值，必须在词典加载任务执行前设置，故挂在 session-created。
  */
+const hardenedSessions = new WeakSet<object>();
+const hardenedWebContents = new WeakSet<object>();
+
+/**
+ * 最小权限收口（U-054）：仅允许安全剪贴板写入（clipboard-sanitized-write），
+ * 默认拒绝摄像头、麦克风、定位、通知、录屏、剪贴板读取及 USB/串口/蓝牙等设备权限。
+ */
+export function hardenSessionPermissions(
+  ses: Partial<Session> | null | undefined,
+  onDenied?: (event: string, details: Record<string, unknown>) => void,
+): void {
+  if (!ses || typeof ses !== "object" || hardenedSessions.has(ses)) return;
+  hardenedSessions.add(ses);
+  try {
+    if (typeof ses.setPermissionRequestHandler === "function") {
+      ses.setPermissionRequestHandler((_webContents, permission, callback) => {
+        const allowed = ALLOWED_SESSION_PERMISSIONS.has(permission);
+        if (!allowed) {
+          onDenied?.("permission-request-denied", { permission });
+        }
+        callback(allowed);
+      });
+    }
+    if (typeof ses.setPermissionCheckHandler === "function") {
+      ses.setPermissionCheckHandler((_webContents, permission) => {
+        return ALLOWED_SESSION_PERMISSIONS.has(permission);
+      });
+    }
+    if (typeof ses.setDevicePermissionHandler === "function") {
+      ses.setDevicePermissionHandler((details) => {
+        onDenied?.("device-permission-denied", {
+          deviceType: typeof details?.deviceType === "string" ? details.deviceType : "unknown",
+        });
+        return false;
+      });
+    }
+  } catch (error: unknown) {
+    onDenied?.("session-permission-hardening-failed", {
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+export interface HardenableWebContents {
+  setWindowOpenHandler?: (handler: (details: { url: string }) => { action: "deny" }) => void;
+  on?: (event: string, listener: (...args: unknown[]) => void) => void;
+}
+
+/**
+ * 全局 WebContents 兜底护栏（U-054）：
+ * - 统一拦截 will-attach-webview；
+ * - 默认拒绝新窗打开（主窗口后续在 createWindow 中按需覆写 avw-material://）；
+ * - 拦截任何目标不在应用白名单入口内的 will-navigate / will-frame-navigate / will-redirect。
+ */
+export function hardenWebContents(
+  contents: HardenableWebContents | null | undefined,
+  getAllowedEntryUrls: () => readonly string[],
+  onBlocked?: (event: string, details: Record<string, unknown>) => void,
+): void {
+  if (!contents || typeof contents !== "object" || hardenedWebContents.has(contents)) return;
+  hardenedWebContents.add(contents);
+  contents.on?.("will-attach-webview", (event: unknown) => {
+    const ev = event as { preventDefault?: () => void } | undefined;
+    ev?.preventDefault?.();
+    onBlocked?.("webview-attach-blocked", {});
+  });
+  contents.setWindowOpenHandler?.(({ url }) => {
+    onBlocked?.("window-open-blocked", { url: sanitizeUrlForLog(typeof url === "string" ? url : "") });
+    return { action: "deny" };
+  });
+  const blockDisallowed = (event: unknown, targetUrl: string, kind: string): void => {
+    const allowed = getAllowedEntryUrls();
+    if (allowed.length === 0 || !isAllowedAppNavigation(targetUrl, allowed)) {
+      const ev = event as { preventDefault?: () => void } | undefined;
+      ev?.preventDefault?.();
+      onBlocked?.("navigation-blocked", { kind, url: sanitizeUrlForLog(targetUrl) });
+    }
+  };
+  contents.on?.("will-navigate", (details: unknown, argUrl: unknown) => {
+    const ev = details as { url?: string; preventDefault?: () => void } | undefined;
+    const targetUrl = typeof argUrl === "string" && argUrl.length > 0 ? argUrl : ev?.url ?? "";
+    blockDisallowed(ev, targetUrl, "will-navigate");
+  });
+  contents.on?.("will-frame-navigate", (details: unknown) => {
+    const ev = details as { url?: string; preventDefault?: () => void } | undefined;
+    blockDisallowed(ev, ev?.url ?? "", "will-frame-navigate");
+  });
+  contents.on?.("will-redirect", (details: unknown, argUrl: unknown) => {
+    const ev = details as { url?: string; preventDefault?: () => void } | undefined;
+    const targetUrl = typeof argUrl === "string" && argUrl.length > 0 ? argUrl : ev?.url ?? "";
+    blockDisallowed(ev, targetUrl, "will-redirect");
+  });
+}
+
 function disableSpellcheckNetwork(ses: Session): void {
   try {
     ses.setSpellCheckerEnabled(false);
@@ -164,7 +308,17 @@ function disableSpellcheckNetwork(ses: Session): void {
     runtimeLog.write("warn", "spellcheck-offline-unavailable", error);
   }
 }
-app.on("session-created", (ses) => { disableSpellcheckNetwork(ses); });
+app.on("session-created", (ses) => {
+  disableSpellcheckNetwork(ses);
+  hardenSessionPermissions(ses, (event, details) => runtimeLog.write("warn", event, details));
+});
+app.on("web-contents-created", (_event, contents) => {
+  hardenWebContents(
+    contents as unknown as HardenableWebContents,
+    () => allowedAppEntryUrls,
+    (event, details) => runtimeLog.write("warn", event, details),
+  );
+});
 
 let handlingFatal = false;
 let openedProjectRoot: string | null = null;
@@ -394,6 +548,23 @@ function createWindow(initialTheme: ResolvedWindowTheme = currentWindowTheme): B
   const page = resolveWindowPage();
   const overlay = WINDOW_THEME_OVERLAY[initialTheme];
   const appIcon = resolveAppIconPath();
+  // 开发模式：仅非打包态且校验通过的本机回环 dev server；生产与构建后始终加载打包静态页。
+  const devUrl = resolveDevRendererUrl(process.env.ELECTRON_RENDERER_URL, isAppPackaged());
+  const pageAsset = resolvePageAsset(page);
+  const devEntryUrl = devUrl ? `${devUrl}/${pageAsset.page === "ui" ? "ui" : "renderer"}/index.html` : null;
+  const allowedEntryUrls = devUrl
+    ? [
+        `${devUrl}/ui/index.html`,
+        `${devUrl}/renderer/index.html`,
+        `${devUrl}/ui/index.html`.replace("//localhost:", "//[::1]:"),
+        `${devUrl}/renderer/index.html`.replace("//localhost:", "//[::1]:"),
+      ]
+    : [
+        pathToFileURL(resolveOutAsset(UI_INDEX)).href,
+        pathToFileURL(resolveOutAsset(DEBUG_INDEX)).href,
+      ];
+  allowedAppEntryUrls = allowedEntryUrls;
+
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -418,6 +589,15 @@ function createWindow(initialTheme: ResolvedWindowTheme = currentWindowTheme): B
     },
   });
   mainWindow = win;
+  hardenSessionPermissions(
+    (win.webContents as { session?: Partial<Session> } | undefined)?.session,
+    (event, details) => runtimeLog.write("warn", event, details),
+  );
+  hardenWebContents(
+    win.webContents as unknown as HardenableWebContents,
+    () => allowedAppEntryUrls,
+    (event, details) => runtimeLog.write("warn", event, details),
+  );
   // 去掉 Electron 默认应用菜单栏（File / Edit / View / …），导航由应用内左侧栏承担。
   win.removeMenu();
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -445,7 +625,7 @@ function createWindow(initialTheme: ResolvedWindowTheme = currentWindowTheme): B
   });
   win.webContents.on("render-process-gone", (_event, details) => { void handleIncident("renderer-gone", { reason: details.reason, exitCode: details.exitCode }, true); });
   win.webContents.on("did-fail-load", (_event, code, _description, _url, isMainFrame) => {
-    if (code !== -3 && isMainFrame && !process.env.ELECTRON_RENDERER_URL) void handleIncident("renderer-load", { code }, true);
+    if (code !== -3 && isMainFrame && !devUrl) void handleIncident("renderer-load", { code }, true);
   });
   win.on("closed", () => {
     if (mainWindow === win) mainWindow = null;
@@ -464,46 +644,12 @@ function createWindow(initialTheme: ResolvedWindowTheme = currentWindowTheme): B
     }
   });
 
-  // 开发模式：electron-vite dev 注入的渲染层 dev server（双 html 入口按路径区分）；构建后：打包出的静态页。
-  const devUrl = process.env.ELECTRON_RENDERER_URL;
-  const cleanDevUrl = devUrl?.replace(/\/+$/u, "");
-  const pageAsset = resolvePageAsset(page);
-  const devEntryUrl = `${cleanDevUrl}/${pageAsset.page === "ui" ? "ui" : "renderer"}/index.html`;
-  const allowedEntryUrls = cleanDevUrl
-    ? [
-        `${cleanDevUrl}/ui/index.html`,
-        `${cleanDevUrl}/renderer/index.html`,
-        `${cleanDevUrl}/ui/index.html`.replace("//localhost:", "//[::1]:"),
-        `${cleanDevUrl}/renderer/index.html`.replace("//localhost:", "//[::1]:"),
-      ]
-    : [
-        pathToFileURL(resolveOutAsset(UI_INDEX)).href,
-        pathToFileURL(resolveOutAsset(DEBUG_INDEX)).href,
-      ];
-  allowedAppEntryUrls = allowedEntryUrls;
-  const blockDisallowedNavigation = (event: { preventDefault: () => void }, targetUrl: string, kind: string): void => {
-    if (!isAllowedAppNavigation(targetUrl, allowedEntryUrls)) {
-      event.preventDefault();
-      runtimeLog.write("warn", "navigation-blocked", { kind, url: sanitizeUrlForLog(targetUrl) });
-    }
-  };
-  win.webContents.on("will-navigate", (details, argUrl) => {
-    const targetUrl = typeof argUrl === "string" && argUrl.length > 0 ? argUrl : details.url;
-    blockDisallowedNavigation(details, targetUrl, "will-navigate");
-  });
-  win.webContents.on("will-frame-navigate", (details) => {
-    blockDisallowedNavigation(details, details.url, "will-frame-navigate");
-  });
-  win.webContents.on("will-redirect", (details, argUrl) => {
-    const targetUrl = typeof argUrl === "string" && argUrl.length > 0 ? argUrl : details.url;
-    blockDisallowedNavigation(details, targetUrl, "will-redirect");
-  });
   win.webContents.on("did-finish-load", () => {
     console.log(
-      `[cranefilm-desktop] 渲染层已加载（${devUrl ? "dev" : "file"} 模式，页面：${pageAsset.page === "ui" ? "正式界面" : "调试页"}）`,
+      `[cranefilm-desktop] 渲染层已加载（${devEntryUrl ? "dev" : "file"} 模式，页面：${pageAsset.page === "ui" ? "正式界面" : "调试页"}）`,
     );
   });
-  if (devUrl) {
+  if (devEntryUrl) {
     loadRendererWithRetry(win, devEntryUrl);
   } else {
     void win.loadFile(resolveOutAsset(pageAsset.relative)).catch((error: unknown) => { runtimeLog.write("error", "renderer-load-rejected", error); });
@@ -670,7 +816,7 @@ export async function openExternalSafely(rawUrl: unknown): Promise<boolean> {
 function registerIpc(settingsDirectory: string): void {
   ipcMain.handle(IPC.getStatus, async (event) => {
     assertTrustedIpcSender(event);
-    if (!bridge) throw new Error("本地服务未启动");
+    if (!bridge) throw new Error(getMainStrings().serviceNotStartedTitle);
     return bridge.getStatus();
   });
   let projectRequestSequence = 0;
@@ -679,7 +825,7 @@ function registerIpc(settingsDirectory: string): void {
   ipcMain.handle(IPC.apiRequest, async (event, method: unknown, path: unknown, body: unknown): Promise<ApiRequestResult> => {
     assertTrustedIpcSender(event);
     if (!bridge) {
-      return { status: 0, body: { ok: false, error: { code: "service-unreachable", message: "本地服务未启动" } } };
+      return { status: 0, body: { ok: false, error: { code: "service-unreachable", message: getMainStrings().serviceNotStartedTitle } } };
     }
     const projectEndpoint = projectSwitchEndpoint(path);
     const requestId = projectEndpoint !== null && method === "POST" ? ++projectRequestSequence : null;
@@ -844,20 +990,20 @@ app.whenReady().then(async () => {
     runtimeLog.write("warn", "crash-reporter-start-failed", error);
   }
   runtimeLog.write("info", "app-start", { version: app.getVersion(), packaged: app.isPackaged });
-  const devRendererOrigin = (() => {
-    const raw = process.env.ELECTRON_RENDERER_URL;
-    if (!raw) return null;
-    try {
-      return new URL(raw).origin;
-    } catch {
-      return null;
+  const devRendererOrigins = (() => {
+    const devOrigin = resolveDevRendererUrl(process.env.ELECTRON_RENDERER_URL, isAppPackaged());
+    if (!devOrigin) return [];
+    const origins = [devOrigin];
+    if (devOrigin.includes("//localhost:")) {
+      origins.push(devOrigin.replace("//localhost:", "//[::1]:"));
     }
+    return origins;
   })();
   protocol.handle(
     "avw-media",
     createAvwMediaHandler({
       getProjectRoot: () => openedProjectRoot,
-      allowedOrigins: devRendererOrigin ? [devRendererOrigin] : [],
+      allowedOrigins: devRendererOrigins,
       onBlocked: (reason, details) => runtimeLog.write("warn", "media-protocol-blocked", { reason, details }),
     }),
   );

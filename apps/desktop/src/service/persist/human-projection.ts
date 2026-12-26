@@ -1,4 +1,5 @@
 import { lstat, realpath } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { redactSecrets } from "../log/secret-redactor.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
@@ -10,18 +11,56 @@ export interface ProjectionReceipt {
   sourceIssues: number;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function resolveCurrentOsUsername(): string | null {
+  try {
+    const username = os.userInfo().username?.trim() ?? "";
+    return username.length >= 3 ? username : null;
+  } catch {
+    return null;
+  }
+}
+
+const CURRENT_OS_USERNAME = resolveCurrentOsUsername();
+const USERNAME_FLAGS = process.platform === "win32" ? "giu" : "gu";
+const HOST_USERNAME_PATTERN =
+  CURRENT_OS_USERNAME !== null
+    ? new RegExp(
+        `(?<![A-Za-z0-9._-])[A-Za-z0-9._-]{1,64}\\\\${escapeRegExp(CURRENT_OS_USERNAME)}(?![A-Za-z0-9._-])`,
+        USERNAME_FLAGS,
+      )
+    : null;
+const ASSIGNED_USERNAME_PATTERN =
+  CURRENT_OS_USERNAME !== null
+    ? new RegExp(
+        `((?:^|[\\s,;(\\[{])(?:user|username|owner|account)["']?\\s*[=:]\\s*["']?)${escapeRegExp(CURRENT_OS_USERNAME)}(?![A-Za-z0-9._-])`,
+        "giu",
+      )
+    : null;
+
 export function humanText(value: unknown): string {
-  return redactSecrets(String(value ?? ""), "[凭据已隐藏]")
+  let result = redactSecrets(String(value ?? ""), "[凭据已隐藏]")
     .replace(/^\s*at\s+[^\n]+$/gmu, "[技术详情已隐藏]")
-    .replace(/([?&](?:key|api[-_]?key|token|access_token|secret|auth)=)[^&\s"'<>，；。)]+/giu, "$1[凭据已隐藏]")
+    .replace(/([?&#](?:key|api[-_]?key|token|access_?token|secret|auth)=)[^&#\s"'<>，；。)]+/giu, "$1[凭据已隐藏]")
     .replace(/\bBearer\s+[^\s,;]+|\bsk-[\w-]+/giu, "[凭据已隐藏]")
     .replace(/\b(?:AIza[A-Za-z0-9_-]{10,}|gh[pous]_[A-Za-z0-9]{10,})\b/gu, "[凭据已隐藏]")
     .replace(/((?:api[-_ ]?key|token|secret|password|authorization|credential|cookie|令牌|密钥|密码)["']?\s*[=:：]\s*)(?:"[^"]*"|'[^']*'|[^\s,;，；）)]+)/giu, "$1[凭据已隐藏]")
-    .replace(/https?:\/\/[^\s/@]+:[^\s/@]+@[^\s]+/giu, "[凭据地址已隐藏]")
-    .replace(/file:\/\/\/[^\s"'<>|，；、。）)]+/giu, "[本机路径已隐藏]")
+    .replace(/(?<![A-Za-z0-9+.-])[a-z][a-z0-9+.-]{0,15}:\/\/(?!\[(?:凭据已隐藏|REDACTED)\](?::\[(?:凭据已隐藏|REDACTED)\])?@)[^\s/@"'`<>]{1,512}@[^\s]+/giu, "[凭据地址已隐藏]")
+    .replace(/file:\/\/[^\s"'<>|，；、。）)]+/giu, "[本机路径已隐藏]")
+    .replace(/(?<![A-Za-z0-9:/._-])~[\\/][^\r\n<>"'|、；，。）]*/gu, "[本机路径已隐藏]")
     .replace(/(?<![A-Za-z])(?:[A-Za-z]:[\\/]|\\\\)[^\r\n<>"'|、；，。）]*/gu, "[本机路径已隐藏]")
     .replace(/(?<![\p{L}\p{N}.:/])\/(?:[^\s/<>"'|、；，。）]+\/)*[^\s/<>"'|、；，。）]+/gu, "[本机路径已隐藏]")
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/gu, "");
+  if (HOST_USERNAME_PATTERN !== null) {
+    result = result.replace(HOST_USERNAME_PATTERN, "[本机用户已隐藏]");
+  }
+  if (ASSIGNED_USERNAME_PATTERN !== null) {
+    result = result.replace(ASSIGNED_USERNAME_PATTERN, "$1[本机用户已隐藏]");
+  }
+  return result;
 }
 
 export async function safeProjectPath(projectRoot: string, relativePath: string): Promise<string> {

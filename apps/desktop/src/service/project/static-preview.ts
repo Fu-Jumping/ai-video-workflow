@@ -15,7 +15,7 @@ import {
 } from "./sequence-store.js";
 import { candidateFileInfo } from "./read-model.js";
 import { deriveMediaReviewState } from "./media-review-state.js";
-import { loadPendingStructureRechecks, candidateNeedsStructureRecheck } from "./structure-recheck.js";
+import { loadPendingStructureRechecksSafe, candidateNeedsStructureRecheck } from "./structure-recheck.js";
 import type { StaticPreviewImage, StaticPreviewSource, StaticPreviewView } from "../../ui/lib/static-preview-contracts.js";
 
 async function insideProject(projectRoot: string, file: string): Promise<string | null> {
@@ -140,7 +140,7 @@ export async function buildStaticPreview(projectRoot: string, source: StaticPrev
   const shots = new Map<string, ContentTreeShot>(tree.shots.map((shot) => [shot.shotId, shot]));
   const records = new Map<string, MediaRecord>((await listMediaRecords(projectRoot)).map((record) => [mediaIdentityCanonicalKey(record.identity), record]));
   const review = await readMediaReviewStore(projectRoot);
-  const pending = await loadPendingStructureRechecks(projectRoot);
+  const { pending } = await loadPendingStructureRechecksSafe(projectRoot);
   const segments: Array<StaticPreviewView["segments"][number] & StaticPreviewSegmentV2Extra> = [];
 
   for (const [index, segment] of sequence.view.usages.entries()) {

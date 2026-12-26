@@ -24,6 +24,7 @@ export interface StructureEditorHooks {
   beforeBackup?: (relPath: string) => Promise<void>;
   beforeWrite?: (relPath: string) => Promise<void>;
   afterWrite?: (relPath: string) => Promise<void>;
+  beforeRestoreWrite?: (relPath: string) => Promise<void>;
 }
 
 interface PendingEdit {
@@ -101,12 +102,27 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
         impact: {
           affectedNodes: preview.impact.directNodes, needsRecheck: preview.impact.needsRecheck,
           invalidatedDraftIds: preview.impact.invalidatedDraftIds ?? [],
-          shots: preview.impact.needsRecheck.flatMap(({ nodeId, reason }) => {
-            const nodes = preview.newSnapshot.nodes.some((node) => node.id === nodeId) ? preview.newSnapshot.nodes : preview.oldSnapshot.nodes;
-            const node = nodes.find((candidate) => candidate.id === nodeId);
-            const shot = nodes.find((candidate) => candidate.id === (node?.kind === "shot" ? node.id : node?.parentId));
-            return shot?.kind === "shot" ? [{ shotId: shot.id.split("/").at(-1)!, nodeId, reason }] : [];
-          }),
+          shots: (() => {
+            const seen = new Set<string>();
+            const entries: Array<{ shotId: string; nodeId: string; reason: string }> = [];
+            const collectFrom = (nodes: typeof preview.newSnapshot.nodes, nodeId: string, reason: string): void => {
+              const node = nodes.find((candidate) => candidate.id === nodeId);
+              if (node === undefined) return;
+              const shot = nodes.find((candidate) => candidate.id === (node.kind === "shot" ? node.id : node.parentId));
+              if (shot?.kind !== "shot") return;
+              const shotId = shot.id.split("/").at(-1)!;
+              const dedupeKey = `${shotId}|${nodeId}|${reason}`;
+              if (seen.has(dedupeKey)) return;
+              seen.add(dedupeKey);
+              entries.push({ shotId, nodeId, reason });
+            };
+            for (const { nodeId, reason } of preview.impact.needsRecheck) {
+              // 跨镜移动分镜时同时登记目标镜头（newSnapshot）与原父镜头（oldSnapshot），防止源镜头漏报待重看。
+              collectFrom(preview.newSnapshot.nodes, nodeId, reason);
+              collectFrom(preview.oldSnapshot.nodes, nodeId, reason);
+            }
+            return entries;
+          })(),
         },
       };
       async function save(): Promise<void> { receipt.updatedAt = new Date().toISOString(); await saveStructureReceipt(root, receipt); }
@@ -231,7 +247,7 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
         throw new Error("恢复确认范围或指纹与原回执不一致，未执行。 ");
       }
       if (!["success", "partial", "write-failed", "self-check-failed"].includes(receipt.status) ||
-        (receipt.restore !== undefined && receipt.restore.status !== "conflict")) {
+        receipt.restore?.status === "success") {
         throw new Error("该回执不能再次恢复；请核对当前状态。 ");
       }
       if (!/^\.cranefilm\/snapshots\/structure-edits\/backups\/[0-9a-f-]{36}$/u.test(receipt.backupDirectory ?? "")) {
@@ -265,6 +281,7 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
         const step = steps[index]!;
         if (!ready.includes(file.relPath)) { step.status = "unchanged"; continue; }
         try {
+          await hooks.beforeRestoreWrite?.(file.relPath);
           const destination = await structureStorePath(root, file.relPath);
           const before = backups.get(file.relPath);
           if (before === undefined) await unlink(destination);
@@ -278,6 +295,10 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
           receipt.status = "partial";
           receipt.restore = { at: new Date().toISOString(), status: "partial", files: steps, error: step.reason };
           await saveStructureReceipt(root, receipt);
+          const partialRestored = steps.filter((item) => item.status === "restored").map((item) => item.relPath);
+          if (partialRestored.length > 0) {
+            await syncBaselineAfterDesktopWrite(root, partialRestored).catch(() => undefined);
+          }
           return receipt;
         }
       }

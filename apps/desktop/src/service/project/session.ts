@@ -316,6 +316,8 @@ export interface ProjectSession {
   readonly writeMode: WriteMode;
   /** 写入档位与来源（GET /api/settings/write-mode 的数据源；只读）。 */
   readonly writeModeInfo: ProjectWriteModeInfo;
+  /** 项目互斥锁是否已在运行期间丢失（如休眠后被其他窗口接管）。 */
+  readonly lockLost?: boolean;
   /** 打开项目（入参必须先经 openProjectInputSchema 校验）。成功后替换先前打开的项目并持有 .cranefilm/project.lock。 */
   openProject(projectPath: string, options?: OpenProjectOptions): Promise<StructuredToolResult<OpenProjectSummary>>;
   /** 关闭当前项目会话并释放项目互斥锁（幂等）。 */
@@ -479,6 +481,7 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
   // E6：会话日志发射器（打开项目时创建；首事件才落文件）。
   let sessionLog: SessionLog | null = null;
   let projectLock: ProjectLockHandle | null = null;
+  let projectLockLost = false;
   let projectWatcher: ProjectWatcherHandle | null = null;
   let sessionClosed = false;
   const shouldWatchProject = deps.enableWatcher ?? deps.onProjectEvent !== undefined;
@@ -685,6 +688,15 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
         },
       };
     }
+    if (projectLockLost || projectLock?.lost === true) {
+      return {
+        ok: false,
+        error: {
+          code: "project-lock-lost",
+          message: "当前窗口已失去项目占用锁（可能因系统休眠或被其他窗口接管），已阻止写入以防覆盖冲突，请重新打开项目后再操作。",
+        },
+      };
+    }
     return null;
   }
 
@@ -809,6 +821,9 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
         ...(info.envValue === null ? {} : { envValue: info.envValue }),
       };
     },
+    get lockLost(): boolean {
+      return projectLockLost || projectLock?.lost === true;
+    },
     async openProject(projectPath: string, options?: OpenProjectOptions): Promise<StructuredToolResult<OpenProjectSummary>> {
       return runLifecycle(async () => {
       if (sessionClosed) {
@@ -837,13 +852,21 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
       };
       const sameLockedProject =
         projectLock !== null &&
+        !projectLockLost &&
+        !projectLock.lost &&
         dataSource !== null &&
         normalize(dataSource.snapshot.projectRoot) === normalize(nextRoot);
 
       let acquiredNewLock: ProjectLockHandle | null = null;
       if (!sameLockedProject) {
+        let handleRef: ProjectLockHandle | null = null;
         const lockResult = await acquireProjectLock(nextRoot, {
           ...(options?.takeoverStaleLock === undefined ? {} : { takeoverStaleLock: options.takeoverStaleLock }),
+          onLockLost: () => {
+            if (!sessionClosed && handleRef !== null && projectLock === handleRef) {
+              projectLockLost = true;
+            }
+          },
         });
         if (!lockResult.ok) {
           return {
@@ -857,6 +880,7 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
             },
           };
         }
+        handleRef = lockResult.handle;
         acquiredNewLock = lockResult.handle;
       }
 
@@ -878,6 +902,7 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
       }
       if (acquiredNewLock !== null) {
         projectLock = acquiredNewLock;
+        projectLockLost = false;
       }
 
       try {
@@ -961,6 +986,7 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
         if (projectLock !== null) {
           const lock = projectLock;
           projectLock = null;
+          projectLockLost = false;
           await lock.release().catch(() => undefined);
         }
         dataSource = null;
@@ -970,7 +996,12 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
       });
     },
     async refreshAfterResume(): Promise<void> {
-      await projectLock?.refreshHeartbeat().catch(() => undefined);
+      if (projectLock !== null) {
+        await projectLock.refreshHeartbeat().catch(() => undefined);
+        if (projectLock.lost) {
+          projectLockLost = true;
+        }
+      }
       tasks?.refreshTimersOnResume?.();
     },
     async overview(): Promise<StructuredToolResult<ProjectOverview>> {

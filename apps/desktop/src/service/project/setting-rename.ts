@@ -760,9 +760,9 @@ async function collectRenameTargetFiles(root: string): Promise<string[]> {
     pushUnique(rel);
   }
 
-  const scriptRel = "01_概念策划/剧本.md";
-  const scriptContent = await readFile(path.join(root, scriptRel), "utf8").catch(() => null);
-  if (scriptContent !== null) pushUnique(scriptRel);
+  const step1Files: string[] = [];
+  await collectMarkdownFilesRecursive(root, "01_概念策划", step1Files);
+  for (const rel of step1Files) pushUnique(rel);
 
   const contentFiles: string[] = [];
   await collectMarkdownFilesRecursive(root, CONTENT_ROOT_DIRECTORY, contentFiles);
@@ -1210,6 +1210,7 @@ function replaceInFile(
   entity: Step2CatalogEntity,
   newName: string,
   dirRename?: SettingRenameDirPlan,
+  options?: { allowBareAssetRefs?: boolean },
 ): {
   after: string;
   occurrenceCount: number;
@@ -1334,6 +1335,7 @@ function replaceInFile(
 
   const zones = autoZoneRanges(working, relPath);
   const replacements: Array<{ start: number; end: number; next: string; line: number }> = [];
+  const allEntityRefRanges: Array<{ start: number; end: number }> = [];
   let skippedAutoMatches = 0;
 
   for (const match of working.matchAll(ENTITY_REF_PATTERN)) {
@@ -1342,8 +1344,9 @@ function replaceInFile(
     const raw = match[0];
     const rawDisplay = match[1] ?? "";
     const refId = match[2] ?? "";
-    if (refId !== entity.entityId) continue;
     const end = index + raw.length;
+    allEntityRefRanges.push({ start: index, end });
+    if (refId !== entity.entityId) continue;
     if (intersectsZones(index, end, zones)) {
       skippedAutoMatches += 1;
       continue;
@@ -1355,7 +1358,48 @@ function replaceInFile(
     }
   }
 
+  // U-060：同步替换非 Step 2 自身文件中的裸 `@旧名(?:_子后缀)?(三视图|场景图|道具图|风格图|参考图)`（如第 3 步分镜/关键帧提示词与第 1 步策划文档），
+  // 严守 avw:auto 禁区与所有 [@...](ref:...) 链接区间不重叠，避免误改其他实体的引用。
+  if (
+    options?.allowBareAssetRefs !== false
+    && relPath !== entity.relPath
+    && entity.name !== newName
+    && (entity.category === "character" || entity.category === "scene" || entity.category === "prop" || entity.category === "style")
+  ) {
+    const bareSuffixPattern =
+      entity.category === "character"
+        ? "三视图|参考图"
+        : entity.category === "scene"
+          ? "场景图|参考图"
+          : entity.category === "prop"
+            ? "道具图|参考图"
+            : "风格图|参考图";
+    const bareTokenRegex = new RegExp(
+      `(?<!@)@${escapeRegExp(entity.name)}((?:_[^@\\s，。、；;：:（）()【】\\[\\]<>《》"'\`]+)?)(${bareSuffixPattern})(?=$|[\\s，。、；;：:（）()【】\\[\\]<>《》"'\`.,!?！？/·])`,
+      "gu",
+    );
+    for (const match of working.matchAll(bareTokenRegex)) {
+      const index = match.index;
+      if (index === undefined) continue;
+      const raw = match[0];
+      const end = index + raw.length;
+      if (intersectsZones(index, end, allEntityRefRanges)) continue;
+      if (intersectsZones(index, end, zones)) {
+        skippedAutoMatches += 1;
+        continue;
+      }
+      if (replacements.some((existing) => index < existing.end && end > existing.start)) continue;
+      const variantSuffix = match[1] ?? "";
+      const assetSuffix = match[2] ?? "";
+      const next = `@${newName}${variantSuffix}${assetSuffix}`;
+      if (next !== raw) {
+        replacements.push({ start: index, end, next, line: lineNumberAtOffset(working, index) });
+      }
+    }
+  }
+
   if (replacements.length > 0) {
+    replacements.sort((a, b) => a.start - b.start);
     let rebuilt = working;
     for (let i = replacements.length - 1; i >= 0; i -= 1) {
       const item = replacements[i]!;
@@ -1459,6 +1503,14 @@ export async function previewSettingRename(
     await assertDirRenamePreconditions(root, dirRename);
   }
 
+  const hasSameNameSibling = catalog.entities.some(
+    (other) =>
+      other.entityId !== entity.entityId
+      && other.name === entity.name
+      && (other.category === entity.category || (other.category !== "state" && other.category !== "angle")),
+  );
+  const allowBareAssetRefs = !hasSameNameSibling;
+
   const targetFiles = await collectRenameTargetFiles(root);
   const fileChanges: InternalRenamePlan["fileChanges"] = [];
   const files: RenameFilePreview[] = [];
@@ -1469,7 +1521,7 @@ export async function previewSettingRename(
     const absPath = path.join(root, relPath);
     const content = await readFile(absPath, "utf8").catch(() => null);
     if (content === null) continue;
-    const patched = replaceInFile(relPath, content, entity, newName, dirRename);
+    const patched = replaceInFile(relPath, content, entity, newName, dirRename, { allowBareAssetRefs });
     skippedAutoMatches += patched.skippedAutoMatches;
     if (patched.after === content) continue;
 
@@ -1523,7 +1575,7 @@ export async function previewSettingRename(
       ? await readFile(coverCopyAbs, "utf8").catch(() => null)
       : null;
   if (coverCopyBefore !== null) {
-    const coverPatched = replaceInFile(COVER_COPY_REL_PATH, coverCopyBefore, entity, newName, dirRename);
+    const coverPatched = replaceInFile(COVER_COPY_REL_PATH, coverCopyBefore, entity, newName, dirRename, { allowBareAssetRefs });
     skippedAutoMatches += coverPatched.skippedAutoMatches;
     if (coverPatched.after !== coverCopyBefore) {
       const beforeSha256 = sha256Of(coverCopyBefore);

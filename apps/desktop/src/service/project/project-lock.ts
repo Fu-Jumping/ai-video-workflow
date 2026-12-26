@@ -34,12 +34,16 @@ export interface AcquireProjectLockOptions {
   pid?: number;
   hostname?: string;
   instanceId?: string;
+  /** 当心跳或唤醒检测发现锁文件已被外部删除或被其他窗口接管时触发一次。 */
+  onLockLost?: (holder: ProjectLockRecord | null) => void;
 }
 
 export interface ProjectLockHandle {
   readonly lockPath: string;
   readonly record: ProjectLockRecord;
-  /** 测试与调试辅助：立即续写一次心跳（仅当锁仍属自己）。 */
+  /** 锁是否已被检测到丢失（被删除或被其他窗口接管）。 */
+  readonly lost: boolean;
+  /** 测试与调试辅助：立即续写一次心跳（仅当锁仍属自己；发现丢锁时置 lost=true 并触发 onLockLost）。 */
   refreshHeartbeat(): Promise<void>;
   /** 仅当锁仍属于自己 instanceId 时移除；若 .cranefilm 目录变空则一并清理。 */
   release(): Promise<void>;
@@ -89,6 +93,20 @@ const TRANSIENT_LOCK_RETRY_DELAYS_MS = [15, 30, 60, 120, 250] as const;
 function isTransientFsError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   return code === "EPERM" || code === "EBUSY" || code === "EACCES";
+}
+
+async function renameWithTransientRetry(source: string, target: string): Promise<boolean> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(source, target);
+      return true;
+    } catch (error: unknown) {
+      if (!isTransientFsError(error) || attempt >= TRANSIENT_LOCK_RETRY_DELAYS_MS.length) {
+        return false;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, TRANSIENT_LOCK_RETRY_DELAYS_MS[attempt]!));
+    }
+  }
 }
 
 async function readFileWithTransientRetry(lockFilePath: string): Promise<string | null> {
@@ -248,7 +266,7 @@ export async function acquireProjectLock(
             return { ok: false, status: "active-lock", holder: claimExisting.record };
           }
           const quarantinedClaim = `${takeoverClaimPath}.stale-${claimRecord.instanceId}`;
-          const movedClaim = await rename(takeoverClaimPath, quarantinedClaim).then(() => true, () => false);
+          const movedClaim = await renameWithTransientRetry(takeoverClaimPath, quarantinedClaim);
           if (movedClaim) {
             const movedRecord = await readExistingLock(quarantinedClaim);
             const activeClaim = movedRecord.exists && isLockActive(movedRecord.record, hostname, now(), staleMs, isPidAlive);
@@ -275,7 +293,7 @@ export async function acquireProjectLock(
               return { ok: false, status: "active-lock", holder: latest.record };
             }
             const quarantinedLock = `${lockFilePath}.expired-${claimRecord.instanceId}`;
-            const movedLock = await rename(lockFilePath, quarantinedLock).then(() => true, () => false);
+            const movedLock = await renameWithTransientRetry(lockFilePath, quarantinedLock);
             if (movedLock) {
               const movedLockRecord = await readExistingLock(quarantinedLock);
               const activeMoved = movedLockRecord.exists && isLockActive(movedLockRecord.record, hostname, now(), staleMs, isPidAlive);
@@ -291,7 +309,8 @@ export async function acquireProjectLock(
           created = await writeExclusiveNewLock(lockFilePath, currentRecord);
           if (!created) {
             const winner = await readExistingLock(lockFilePath);
-            return { ok: false, status: "active-lock", holder: winner.record };
+            const winnerActive = isLockActive(winner.record, hostname, now(), staleMs, isPidAlive);
+            return { ok: false, status: winnerActive ? "active-lock" : "stale-lock", holder: winner.record };
           }
         } finally {
           const claimNow = await readExistingLock(takeoverClaimPath).catch(() => ({
@@ -312,40 +331,116 @@ export async function acquireProjectLock(
     }
 
     let released = false;
-    let renewing: Promise<void> | null = null;
+    let lost = false;
+    let renewing: Promise<boolean> | null = null;
+    let timer: ReturnType<typeof setInterval> | null = null;
 
-    const refreshHeartbeat = async (): Promise<void> => {
-      if (released) return;
-      if (renewing !== null) {
-        await renewing;
-        return;
+    const markLost = (holder: ProjectLockRecord | null): void => {
+      if (lost) return;
+      lost = true;
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
       }
-      const task = (async () => {
-        if (released) return;
-        const current = await readExistingLock(lockFilePath).catch(() => ({ exists: false, record: null }));
-        if (released || !current.exists || current.record?.instanceId !== instanceId) {
-          return;
-        }
+      try {
+        options?.onLockLost?.(holder);
+      } catch {
+        // 丢锁通知异常绝不阻断锁清理
+      }
+    };
+
+    const refreshHeartbeat = async (): Promise<boolean> => {
+      if (released || lost) return false;
+      if (renewing !== null) {
+        return renewing;
+      }
+      const task = (async (): Promise<boolean> => {
+        if (released || lost) return false;
+        const takeoverClaimPath = `${lockFilePath}.takeover`;
         const refreshed: ProjectLockRecord = {
           ...currentRecord,
           heartbeatAt: new Date(now()).toISOString(),
         };
+        // 与失效锁接管共用同一 .takeover 独占抢占文件（wx），彻底消除心跳读-写窗口覆盖他人刚接管活锁的 TOCTOU。
+        let ownsClaim = false;
         try {
-          await atomicWriteFile(lockFilePath, `${JSON.stringify(refreshed, null, 2)}\n`, {
-            allowedRoot: projectRoot,
-          });
-          currentRecord = refreshed;
+          ownsClaim = await writeExclusiveNewLock(takeoverClaimPath, refreshed);
+          if (!ownsClaim) {
+            const claimExisting = await readExistingLock(takeoverClaimPath);
+            const claimActive = claimExisting.exists && isLockActive(claimExisting.record, hostname, now(), staleMs, isPidAlive);
+            if (claimActive) {
+              const current = await readExistingLock(lockFilePath).catch(() => ({ exists: false, record: null }));
+              if (!current.exists || current.record?.instanceId !== instanceId) {
+                markLost(current.record);
+                return false;
+              }
+              // 竞争者正持有活跃抢占声明，本拍不写锁文件，避免覆盖正在进行的合法接管。
+              return true;
+            }
+            const quarantinedClaim = `${takeoverClaimPath}.stale-hb-${instanceId}`;
+            const movedClaim = await renameWithTransientRetry(takeoverClaimPath, quarantinedClaim);
+            if (movedClaim) {
+              const movedRecord = await readExistingLock(quarantinedClaim);
+              if (movedRecord.exists && isLockActive(movedRecord.record, hostname, now(), staleMs, isPidAlive) && movedRecord.record) {
+                await writeExclusiveNewLock(takeoverClaimPath, movedRecord.record).catch(() => undefined);
+                await rm(quarantinedClaim, { force: true }).catch(() => undefined);
+                return true;
+              }
+              await rm(quarantinedClaim, { force: true }).catch(() => undefined);
+            }
+            ownsClaim = await writeExclusiveNewLock(takeoverClaimPath, refreshed);
+            if (!ownsClaim) {
+              const current = await readExistingLock(lockFilePath).catch(() => ({ exists: false, record: null }));
+              if (!current.exists || current.record?.instanceId !== instanceId) {
+                markLost(current.record);
+                return false;
+              }
+              return true;
+            }
+          }
+          if (released || lost) return false;
+          const current = await readExistingLock(lockFilePath).catch(() => ({ exists: false, record: null }));
+          if (released) return false;
+          if (!current.exists || current.record?.instanceId !== instanceId) {
+            markLost(current.record);
+            return false;
+          }
+          try {
+            await atomicWriteFile(lockFilePath, `${JSON.stringify(refreshed, null, 2)}\n`, {
+              allowedRoot: projectRoot,
+            });
+            currentRecord = refreshed;
+          } catch {
+            // 续写失败时保留上次已落盘的心跳时间戳，避免内存与磁盘不一致。
+          }
+          return true;
         } catch {
-          // 续写失败时保留上次已落盘的心跳时间戳，避免内存与磁盘不一致。
+          // 无法创建 .takeover 声明时（如目录被删或暂态权限异常）：核验主锁是否仍属自己，防止盲目覆盖。
+          const current = await readExistingLock(lockFilePath).catch(() => ({ exists: false, record: null }));
+          if (!current.exists || current.record?.instanceId !== instanceId) {
+            markLost(current.record);
+            return false;
+          }
+          return true;
+        } finally {
+          if (ownsClaim) {
+            const claimNow = await readExistingLock(takeoverClaimPath).catch(() => ({
+              exists: false,
+              record: null,
+            }));
+            if (claimNow.exists && claimNow.record?.instanceId === instanceId) {
+              await rm(takeoverClaimPath, { force: true }).catch(() => undefined);
+            }
+          }
         }
       })();
       renewing = task.finally(() => {
         if (renewing === task) renewing = null;
       });
-      await renewing;
+      return renewing;
     };
 
-    const timer =
+    timer =
       heartbeatMs > 0
         ? setInterval(() => {
             void refreshHeartbeat();
@@ -358,12 +453,18 @@ export async function acquireProjectLock(
       get record() {
         return currentRecord;
       },
-      refreshHeartbeat,
+      get lost() {
+        return lost;
+      },
+      async refreshHeartbeat(): Promise<void> {
+        await refreshHeartbeat();
+      },
       async release(): Promise<void> {
         if (released) return;
         released = true;
         if (timer !== null) {
           clearInterval(timer);
+          timer = null;
         }
         if (renewing !== null) {
           await renewing.catch(() => undefined);

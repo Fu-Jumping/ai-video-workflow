@@ -41,7 +41,7 @@ import { pathExists } from "./open-project.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
 import { candidateFileInfo } from "./read-model.js";
 import { deriveMediaReviewState, type MediaReviewReason } from "./media-review-state.js";
-import { candidateNeedsStructureRecheck, loadPendingStructureRechecks, type StructurePendingMap } from "./structure-recheck.js";
+import { candidateNeedsStructureRecheck, loadPendingStructureRechecksSafe, type StructurePendingMap } from "./structure-recheck.js";
 import { readMediaReviewStore, type MediaReviewRead } from "../persist/media-review-store.js";
 
 /** 顺序表文件名（与 tasks.jsonl、session-events.jsonl 同住 .cranefilm/ 目录）。 */
@@ -1035,7 +1035,7 @@ export async function buildSequenceTableView(projectRoot: string, snapshot?: Seq
   const { fps, aspectRatio } = await resolveProjectFpsAndAspect(projectRoot);
   const tree: ContentTree = await buildContentTree(projectRoot);
   const review = await readMediaReviewStore(projectRoot);
-  const structurePending = await loadPendingStructureRechecks(projectRoot);
+  const { pending: structurePending } = await loadPendingStructureRechecksSafe(projectRoot);
   const shotById = new Map<string, ContentTreeShot>(
     tree.shots.map((shot) => [normalizeSequenceShotId(shot.shotId), shot]),
   );

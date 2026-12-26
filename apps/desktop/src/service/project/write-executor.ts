@@ -469,9 +469,39 @@ async function executeProposalWriteLocked(
       }
       continue;
     }
-    if (!pathCheck.exists) continue;
+    if (!pathCheck.exists) {
+      hasPreConflict = true;
+      preConflicts.push({
+        relPath: target.relPath,
+        status: "conflict",
+        reason: `目标文件 ${target.relPath} 在磁盘上已不存在，已阻止写入。`,
+        conflictDetail: {
+          baselineSha256: target.baselineSha256,
+          diskSha256: "<missing>",
+          baseText: target.anchor.oldText,
+          diskText: "",
+          proposedText: target.newText,
+        },
+      });
+      continue;
+    }
     const diskContent = await readFile(resolved.absolutePath, "utf8").catch(() => null);
-    if (diskContent === null) continue;
+    if (diskContent === null) {
+      hasPreConflict = true;
+      preConflicts.push({
+        relPath: target.relPath,
+        status: "conflict",
+        reason: `目标文件 ${target.relPath} 当前不可读，已阻止写入。`,
+        conflictDetail: {
+          baselineSha256: target.baselineSha256,
+          diskSha256: "<unreadable>",
+          baseText: target.anchor.oldText,
+          diskText: "",
+          proposedText: target.newText,
+        },
+      });
+      continue;
+    }
     const diskSha = sha256Of(diskContent);
     if (diskSha !== target.baselineSha256) {
       hasPreConflict = true;
@@ -678,7 +708,6 @@ async function executeProposalWriteLocked(
     );
   }
 
-  await store.transition(record.id, "archived");
   const writeResult: ProposalWriteResult = {
     at,
     mode,
@@ -688,6 +717,45 @@ async function executeProposalWriteLocked(
     ...(refresh === undefined ? {} : { refresh }),
     ...(auto ? { autoApplied: true } : {}),
   };
+  const writtenPaths = writtenFiles.filter((f) => f.status === "written").map((f) => f.relPath);
+  try {
+    await store.transition(record.id, "archived");
+  } catch (archiveError: unknown) {
+    // 归档迁移（如 Windows 暂态占用 pending/<id>/ 备份目录）失败时，先保住已写回执并退回 pending，
+    // 避免提案卡死在 applying 且 writeResult=null 导致无法撤回或丢失基线/联动。
+    let fallbackRecord = record;
+    try {
+      await store.transition(record.id, "pending");
+      fallbackRecord = await store.update(record.id, (rec) => ({
+        ...rec,
+        flags: settleFlags(rec.flags, "failed"),
+        writeResult,
+      }));
+    } catch {
+      fallbackRecord = await store.update(record.id, (rec) => ({
+        ...rec,
+        flags: settleFlags(rec.flags, "failed"),
+        writeResult,
+      })).catch(() => record);
+    }
+    await syncBaselineAfterDesktopWrite(projectRoot, [
+      ...writtenPaths,
+      ...(refresh?.assemble.changedFiles ?? []),
+    ]).catch(() => undefined);
+    await applyUpstreamCascadeForPathsUnlocked(projectRoot, {
+      relPaths: writtenPaths,
+      ...(record.shotIds ? { shotIds: record.shotIds } : {}),
+      ...(graph ? { graph } : {}),
+      proposalId: record.id,
+      reason: `提案 ${record.id} 已写入但归档失败`,
+    }).catch(() => undefined);
+    return {
+      ok: false,
+      code: "archive-failed",
+      message: `提案 ${record.id} 正文已写入，但归档备份目录失败（${errorToMessage(archiveError)}）；已保留写入回执与可撤回备份，请稍后重试或撤回。`,
+      record: fallbackRecord,
+    };
+  }
   const updated = await store.update(record.id, (rec) => ({
     ...rec,
     flags: settleFlags(rec.flags, "written"),
@@ -707,7 +775,6 @@ async function executeProposalWriteLocked(
   if (refresh?.verify.ok === true) {
     onEvent?.({ type: "verify.passed", proposalId: record.id, affectedShots });
   }
-  const writtenPaths = writtenFiles.filter((f) => f.status === "written").map((f) => f.relPath);
   await syncBaselineAfterDesktopWrite(projectRoot, [
     ...writtenPaths,
     ...(refresh?.assemble.changedFiles ?? []),
@@ -862,25 +929,67 @@ async function rollbackProposalWriteLocked(options: WriteExecutorOptions, record
     };
   }
 
-  // 回写 + 哈希重验（重验失败立即停，已恢复清单如实上报，不假装原子）。
-  const restored: string[] = [];
+  // 预检全部备份文件存在、无符号链接且哈希等于 preSha256，防止回写中途才发现备份缺失/损坏造成半恢复锁死。
+  const verifiedBackups = new Map<string, string>();
+  const resolvedTargets = new Map<string, string>();
   for (const file of writtenFiles) {
     const resolved = safeResolveProjectPath(projectRoot, file.relPath);
-    if (file.created === true) {
-      if (resolved?.ok !== true) {
+    if (resolved.ok === false) {
+      return {
+        ok: false,
+        code: "rollback-failed",
+        message: `目标路径不合法，撤回前预检已拒绝：${file.relPath}。`,
+        record,
+      };
+    }
+    resolvedTargets.set(file.relPath, resolved.absolutePath);
+    if (file.created === true) continue;
+    const backupPath =
+      file.backupRelPath !== undefined ? resolveBackupPath(attachmentRoot, file.backupRelPath) : null;
+    if (backupPath === null) {
+      return {
+        ok: false,
+        code: "rollback-failed",
+        message: `备份路径不合法，撤回前预检已拒绝：${file.relPath}。`,
+        record,
+      };
+    }
+    try {
+      await assertSafeProjectPathNoSymlink(projectRoot, backupPath, file.backupRelPath ?? file.relPath);
+      const backupContent = await readFile(backupPath, "utf8");
+      if (sha256Of(backupContent) !== file.preSha256) {
         return {
           ok: false,
           code: "rollback-failed",
-          message: `路径不合法，撤回中止：${file.relPath}（已恢复 ${restored.length} 个文件）。`,
+          message: `备份文件哈希与写入前原文不一致，撤回前预检已拒绝：${file.relPath}。`,
           record,
         };
       }
+      verifiedBackups.set(file.relPath, backupContent);
+    } catch (error: unknown) {
+      return {
+        ok: false,
+        code: "rollback-failed",
+        message: `备份缺失或不可读，撤回前预检已拒绝：${file.relPath}（${errorToMessage(error)}）。`,
+        record,
+      };
+    }
+  }
+
+  // 回写 + 哈希重验（重验或写入失败立即停，同步已恢复部分基线并如实上报）。
+  const restored: string[] = [];
+  for (const file of writtenFiles) {
+    const absTarget = resolvedTargets.get(file.relPath)!;
+    if (file.created === true) {
       try {
-        const pathCheck = await assertSafeProjectPathNoSymlink(projectRoot, resolved.absolutePath, file.relPath);
+        const pathCheck = await assertSafeProjectPathNoSymlink(projectRoot, absTarget, file.relPath);
         if (pathCheck.exists) {
-          await rm(resolved.absolutePath, { force: true });
+          await rm(absTarget, { force: true });
         }
       } catch (error: unknown) {
+        if (restored.length > 0) {
+          await syncBaselineAfterDesktopWrite(projectRoot, restored).catch(() => undefined);
+        }
         return {
           ok: false,
           code: "rollback-failed",
@@ -891,48 +1000,54 @@ async function rollbackProposalWriteLocked(options: WriteExecutorOptions, record
       restored.push(file.relPath);
       continue;
     }
-    const backupPath =
-      resolved?.ok === true && file.backupRelPath !== undefined
-        ? resolveBackupPath(attachmentRoot, file.backupRelPath)
-        : null;
-    if (resolved?.ok !== true || backupPath === null) {
-      return {
-        ok: false,
-        code: "rollback-failed",
-        message: `备份路径不合法，撤回中止：${file.relPath}（已恢复 ${restored.length} 个文件）。`,
-        record,
-      };
-    }
-    let backupContent: string;
+    const backupContent = verifiedBackups.get(file.relPath)!;
     try {
-      await assertSafeProjectPathNoSymlink(projectRoot, backupPath, file.backupRelPath ?? file.relPath);
-      backupContent = await readFile(backupPath, "utf8");
+      await atomicWriteFile(absTarget, backupContent, { allowedRoot: projectRoot });
+      await assertSafeProjectPathNoSymlink(projectRoot, absTarget, file.relPath);
+      const after = await readFile(absTarget, "utf8");
+      if (sha256Of(after) !== file.preSha256) {
+        if (restored.length > 0) {
+          await syncBaselineAfterDesktopWrite(projectRoot, restored).catch(() => undefined);
+        }
+        return {
+          ok: false,
+          code: "rollback-verify-failed",
+          message:
+            `撤回后哈希重验失败：${file.relPath}（已恢复 ${restored.length} 个文件；` +
+            "本文件当前内容与备份不一致，请人工核查）。",
+          record,
+        };
+      }
     } catch (error: unknown) {
+      if (restored.length > 0) {
+        await syncBaselineAfterDesktopWrite(projectRoot, restored).catch(() => undefined);
+      }
       return {
         ok: false,
         code: "rollback-failed",
-        message: `备份缺失或不可读，撤回中止：${file.relPath}（${errorToMessage(error)}；已恢复 ${restored.length} 个文件）。`,
-        record,
-      };
-    }
-    await atomicWriteFile(resolved.absolutePath, backupContent, { allowedRoot: projectRoot });
-    await assertSafeProjectPathNoSymlink(projectRoot, resolved.absolutePath, file.relPath);
-    const after = await readFile(resolved.absolutePath, "utf8");
-    if (sha256Of(after) !== file.preSha256) {
-      return {
-        ok: false,
-        code: "rollback-verify-failed",
-        message:
-          `撤回后哈希重验失败：${file.relPath}（已恢复 ${restored.length} 个文件；` +
-          "本文件当前内容与备份不一致，请人工核查）。",
+        message: `撤回写入失败：${file.relPath}（${errorToMessage(error)}；已恢复 ${restored.length} 个文件）。`,
         record,
       };
     }
     restored.push(file.relPath);
   }
 
+  // 撤回后重跑内容树整理，防止 00_镜头总表 / 01_分镜总表 / 第 4、5 步发片提示词总单残留被撤回的旧内容。
+  let assembledChangedFiles: string[] = [];
+  try {
+    const assembled = await assembleContentTree(projectRoot, { skipBackup: true });
+    assembledChangedFiles = assembled.changes
+      .filter((change) => change.kind !== "unchanged")
+      .map((change) => change.relPath);
+  } catch (error: unknown) {
+    console.warn(
+      `[write-executor] 提案 ${record.id} 撤回后重整内容树失败（源文件已恢复）：`,
+      errorToMessage(error),
+    );
+  }
+
   await removeCascadeImpactsByProposalUnlocked(projectRoot, record.id);
-  await syncBaselineAfterDesktopWrite(projectRoot, restored);
+  await syncBaselineAfterDesktopWrite(projectRoot, [...restored, ...assembledChangedFiles]);
 
   const updated = await store.update(record.id, (rec) => ({
     ...rec,

@@ -230,6 +230,14 @@ export interface TaskManager {
     initiator?: TaskInitiator;
     conversationId?: string;
     continuationBatchId?: string;
+    consumeParentSnapshot?: boolean;
+    onBeforeEnqueue?: (authorized: {
+      batchId: string;
+      authorizationId: string;
+      authorizedBy: string;
+      authorizedAt: string;
+      taskIds: string[];
+    }) => Promise<void>;
   }): Promise<StructuredToolResult<{ batchId: string; authorizationId: string; tasks: TaskView[] }>>;
   triggerExport(input?: ExportInput): Promise<StructuredToolResult<TaskView>>;
   listTasks(): TaskView[];
@@ -906,9 +914,6 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
   }
 
   async function writeLine(id: string, patch: Partial<TaskRecordLine>): Promise<void> {
-    if (readWriteMode() === "readonly") {
-      throw new Error("当前处于只读保护模式，禁止写入任务记录。");
-    }
     const entry = index.get(id);
     if (entry === undefined) return;
     const last = entry.last;
@@ -947,6 +952,19 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
       progressHint: patch.progressHint ?? last.progressHint,
       result: patch.result ?? last.result,
     };
+    if (readWriteMode() === "readonly") {
+      // 只读保护模式下严格零落盘，但允许已在途任务在内存中收敛至终态，防止僵尸 running 占位锁死配额或体检。
+      entry.last =
+        line.state === "finished"
+          ? {
+              ...line,
+              progressHint: line.progressHint
+                ? `${line.progressHint}（当前处于只读保护模式，终态仅在内存中收敛，未写入磁盘）`
+                : "当前处于只读保护模式，终态仅在内存中收敛，未写入磁盘。",
+            }
+          : line;
+      return;
+    }
     await persistTaskRecord(line);
     entry.last = line;
     if (line.type === "generation" && line.generation !== undefined) {
@@ -987,7 +1005,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
   }
 
   function handleSchedulerDrop(id: string): void {
-    if (closed || readWriteMode() === "readonly") return;
+    if (closed) return;
     if (suppressDropIds.has(id) || pauseIntents.has(id)) return;
     const entry = index.get(id);
     if (entry === undefined || entry.last.state === "finished") return;
@@ -1535,6 +1553,14 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     initiator?: TaskInitiator;
     conversationId?: string;
     continuationBatchId?: string;
+    consumeParentSnapshot?: boolean;
+    onBeforeEnqueue?: (authorized: {
+      batchId: string;
+      authorizationId: string;
+      authorizedBy: string;
+      authorizedAt: string;
+      taskIds: string[];
+    }) => Promise<void>;
   }): Promise<StructuredToolResult<{ batchId: string; authorizationId: string; tasks: TaskView[] }>> {
     if (closed) {
       return { ok: false, error: { code: "task-manager-closed", message: "项目会话正在关闭，已停止发起新任务。" } };
@@ -1552,11 +1578,19 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
         error: { code: "batch-limit-exceeded", message: "单批授权提交上限为 50 项，超出请改用「先做前 2 条」分批续做。" },
       };
     }
+    const parentBatchId =
+      input.consumeParentSnapshot === true
+      && input.continuationBatchId !== undefined
+      && input.continuationBatchId !== supplied.id
+        ? input.continuationBatchId
+        : undefined;
     const record = facts.batches.get(supplied?.id);
+    const parentRecord = parentBatchId !== undefined ? facts.batches.get(parentBatchId) : undefined;
     if (
       record === undefined
       || record.authorization !== undefined
       || authorizing.has(supplied.id)
+      || (parentBatchId !== undefined && (parentRecord === undefined || parentRecord.authorization !== undefined || authorizing.has(parentBatchId)))
       || snapshotFingerprint(supplied) !== supplied.fingerprint
       || record.snapshot.fingerprint !== supplied.fingerprint
       || JSON.stringify(record.snapshot) !== JSON.stringify(supplied)
@@ -1586,6 +1620,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
     }
 
     authorizing.add(supplied.id);
+    if (parentBatchId !== undefined) authorizing.add(parentBatchId);
     const created: TaskView[] = [];
     const taskIds: string[] = [];
     try {
@@ -1671,19 +1706,44 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
           }
         });
         taskIds.push(...bindings.map(() => randomUUID()));
+        const latestRecord = facts.batches.get(supplied.id);
+        const latestParentRecord = parentBatchId !== undefined ? facts.batches.get(parentBatchId) : undefined;
+        if (
+          latestRecord === undefined
+          || latestRecord.authorization !== undefined
+          || (parentBatchId !== undefined && (latestParentRecord === undefined || latestParentRecord.authorization !== undefined))
+        ) {
+          return { ok: false, error: { code: "generation-authorization-stale", message: "授权清单已变化、未准备或已使用，必须重新预览并授权。" } };
+        }
         const authorization = { authorizedBy: input.authorizedBy.trim(), authorizedAt: new Date().toISOString(), taskIds };
-        await facts.append({ kind: "batch", record: { ...record, authorization } });
-        if (input.continuationBatchId !== undefined && input.continuationBatchId !== supplied.id) {
-          const parentRecord = facts.batches.get(input.continuationBatchId);
-          if (parentRecord !== undefined && parentRecord.authorization === undefined) {
-            await facts.append({
-              kind: "batch",
-              record: {
-                ...parentRecord,
-                authorization: { authorizedBy: authorization.authorizedBy, authorizedAt: authorization.authorizedAt, taskIds },
-              },
+        if (input.onBeforeEnqueue !== undefined) {
+          try {
+            await input.onBeforeEnqueue({
+              batchId: supplied.id,
+              authorizationId: supplied.fingerprint,
+              authorizedBy: authorization.authorizedBy,
+              authorizedAt: authorization.authorizedAt,
+              taskIds: [...taskIds],
             });
+          } catch (error: unknown) {
+            return {
+              ok: false,
+              error: {
+                code: "generation-authorization-stale",
+                message: error instanceof Error ? error.message : String(error),
+              },
+            };
           }
+        }
+        await facts.append({ kind: "batch", record: { ...latestRecord, authorization } });
+        if (parentBatchId !== undefined && latestParentRecord !== undefined) {
+          await facts.append({
+            kind: "batch",
+            record: {
+              ...latestParentRecord,
+              authorization: { authorizedBy: authorization.authorizedBy, authorizedAt: authorization.authorizedAt, taskIds },
+            },
+          });
         }
         for (const [position, binding] of bindings.entries()) {
           created.push(
@@ -1719,6 +1779,7 @@ export async function createTaskManager(options: TaskManagerOptions): Promise<Ta
       }
     } finally {
       authorizing.delete(supplied.id);
+      if (parentBatchId !== undefined) authorizing.delete(parentBatchId);
     }
   }
 

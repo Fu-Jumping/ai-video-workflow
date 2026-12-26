@@ -9,6 +9,8 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
+import { validateFfmpegExecutablePathSyntax } from "../export/ffmpeg-runner.js";
+import { validateDreaminaCliPathSyntax } from "../extensions/dreamina-cli-runner.js";
 import { registerRedactedSecret, unregisterRedactedSecret } from "../log/secret-redactor.js";
 import {
   normalizeLibTvCredentialsInput,
@@ -104,7 +106,16 @@ const externalFfmpegPathSchema = z.union([
     .string()
     .trim()
     .max(500, "外部 FFmpeg 路径不能超过 500 个字符")
-    .refine((value) => !CONTROL_CHAR_PATTERN.test(value), "外部 FFmpeg 路径包含非法控制字符"),
+    .superRefine((value, ctx) => {
+      if (value.length === 0) return;
+      const checked = validateFfmpegExecutablePathSyntax(value);
+      if (!checked.ok) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: checked.message ?? "外部 FFmpeg 路径不合法",
+        });
+      }
+    }),
 ]);
 
 const defaultWorkspaceDirSchema = z.union([
@@ -209,6 +220,8 @@ export interface SettingsRuntimeOptions {
   secretCodec?: SecretCodec;
   /** 时间源（测试注入固定时间）。 */
   now?: () => number;
+  /** 是否允许即梦 CLI 指向 Node 桩脚本（默认仅 Vitest 非 Electron 测试态放行，生产态一律禁止）。 */
+  allowNodeStubScripts?: boolean;
 }
 
 /** 解析缺省设置目录；都解析不了返回 null（调用方转内存模式）。 */
@@ -276,7 +289,10 @@ function normalizeOptionalPath(raw: unknown, schema: z.ZodType<string | null>): 
   return parsed.data;
 }
 
-function normalizeStoredGenerationExtension(raw: unknown): StoredGenerationExtension {
+function normalizeStoredGenerationExtension(
+  raw: unknown,
+  options: { allowNodeStubScripts?: boolean } = {},
+): StoredGenerationExtension {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return { ...DEFAULT_GENERATION_EXTENSION };
   }
@@ -286,7 +302,11 @@ function normalizeStoredGenerationExtension(raw: unknown): StoredGenerationExten
     typeof record.provider === "string" && (GENERATION_PLATFORM_IDS as readonly string[]).includes(record.provider)
       ? (record.provider as GenerationPlatformId)
       : DEFAULT_GENERATION_EXTENSION.provider;
-  const dreaminaCliPath = normalizeOptionalPath(record.dreaminaCliPath, dreaminaCliPathSchema);
+  const rawDreaminaCliPath = normalizeOptionalPath(record.dreaminaCliPath, dreaminaCliPathSchema);
+  const dreaminaCliPath =
+    rawDreaminaCliPath !== null && validateDreaminaCliPathSyntax(rawDreaminaCliPath, options).ok
+      ? rawDreaminaCliPath
+      : null;
   const rawProfile = typeof record.dreaminaProfile === "string" ? record.dreaminaProfile.trim() : "";
   const dreaminaProfile =
     rawProfile.length > 0 && DREAMINA_PROFILE_PATTERN.test(rawProfile)
@@ -568,7 +588,9 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
         localeMode: data.localeMode ?? "system",
         externalFfmpegPath: normalizeOptionalPath(data.externalFfmpegPath, externalFfmpegPathSchema),
         defaultWorkspaceDir: normalizeOptionalPath(data.defaultWorkspaceDir, defaultWorkspaceDirSchema),
-        generationExtension: normalizeStoredGenerationExtension(data.generationExtension),
+        generationExtension: normalizeStoredGenerationExtension(data.generationExtension, {
+          allowNodeStubScripts: options.allowNodeStubScripts,
+        }),
         updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : null,
       },
       notes: [],
@@ -747,10 +769,21 @@ export function createSettingsRuntime(options: SettingsRuntimeOptions = {}): Set
           if (extPatch.enabled !== undefined) nextExt.enabled = extPatch.enabled;
           if (extPatch.provider !== undefined) nextExt.provider = extPatch.provider;
           if (extPatch.dreaminaCliPath !== undefined) {
-            nextExt.dreaminaCliPath =
-              extPatch.dreaminaCliPath === null || extPatch.dreaminaCliPath.length === 0
-                ? null
-                : extPatch.dreaminaCliPath;
+            if (extPatch.dreaminaCliPath === null || extPatch.dreaminaCliPath.length === 0) {
+              nextExt.dreaminaCliPath = null;
+            } else {
+              const cliCheck = validateDreaminaCliPathSyntax(extPatch.dreaminaCliPath, {
+                allowNodeStubScripts: options.allowNodeStubScripts,
+              });
+              if (!cliCheck.ok) {
+                return {
+                  ok: false,
+                  code: "settings-invalid",
+                  message: `设置不合法：${cliCheck.message ?? "即梦 CLI 路径不合法"}`,
+                };
+              }
+              nextExt.dreaminaCliPath = extPatch.dreaminaCliPath;
+            }
           }
           if (extPatch.dreaminaProfile !== undefined) {
             nextExt.dreaminaProfile =

@@ -176,7 +176,7 @@ describe("V2′ 结构确认写入", () => {
     expect((await readStructureSnapshot(fixture.projectRoot)).nodes.find((node) => node.kind === "storyboard")?.settingRefs).toEqual([]);
   });
 
-  it("同镜两分镜重排保持稳定身份及正文，位置编号重排不触发 P4", async () => {
+  it("同镜两分镜重排保持稳定身份及正文，位置编号重排触发待重看（U-062）", async () => {
     const fixture = await setup();
     const editor = createStructureEditor(fixture.projectRoot);
     const initial = await readStructureSnapshot(fixture.projectRoot);
@@ -187,7 +187,13 @@ describe("V2′ 结构确认写入", () => {
     const boards = (await readStructureSnapshot(fixture.projectRoot)).nodes.filter((node) => node.kind === "storyboard");
     const original = await readFile(path.join(fixture.projectRoot, boards[1]!.relPath), "utf8");
     const preview = await editor.prepare([{ type: "reorder", parentId: first.parentId!, orderedIds: [boards[1]!.id, boards[0]!.id] }]);
-    expect(preview.impact.needsRecheck).toEqual([]);
+    expect(preview.impact.needsRecheck).toHaveLength(2);
+    expect(preview.impact.needsRecheck).toEqual(
+      expect.arrayContaining([
+        { nodeId: boards[0]!.id, reason: "ownership" },
+        { nodeId: boards[1]!.id, reason: "ownership" },
+      ]),
+    );
     const receipt = await editor.apply({ previewId: preview.id, fingerprint: preview.fingerprint, confirmationScope: preview.confirmationScope });
     expect(receipt.status, receipt.error).toBe("success");
     const after = (await readStructureSnapshot(fixture.projectRoot)).nodes.filter((node) => node.kind === "storyboard");
