@@ -458,7 +458,7 @@ describe("U-126 & U-127: Obsidian wikilink/frontmatter/unsafe-path redaction & v
     );
     await fs.writeFile(homeAbs, originalHome, "utf8");
 
-    // 4. cursor://, UNC \\server\share, and /Users/... are flagged; https://example.com/Users/guide is NOT
+    // 4. cursor://, UNC \\server\share, and macOS user-home paths are flagged; https://example.com/Users/guide is NOT
     const safeNote = path.join(outRoot, "04_个人笔记", "url-check.md");
     await fs.ensureDir(path.dirname(safeNote));
     await fs.writeFile(safeNote, "# Check\n\nSee https://example.com/Users/guide and [file](<../00_开始审阅/00_项目首页.md> \"title\").\n", "utf8");
