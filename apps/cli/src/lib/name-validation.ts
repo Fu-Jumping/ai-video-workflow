@@ -17,6 +17,9 @@ const windowsReservedNames = new Set([
   "COM7",
   "COM8",
   "COM9",
+  "COM\u00b9",
+  "COM\u00b2",
+  "COM\u00b3",
   "LPT0",
   "LPT1",
   "LPT2",
@@ -26,20 +29,32 @@ const windowsReservedNames = new Set([
   "LPT6",
   "LPT7",
   "LPT8",
-  "LPT9"
+  "LPT9",
+  "LPT\u00b9",
+  "LPT\u00b2",
+  "LPT\u00b3"
 ]);
+
+export const DEFAULT_MAX_DIRECTORY_NAME_LENGTH = 120;
 
 const controlCharacterPattern = /[\u0000-\u001f\u007f]/;
 const invisibleCharacterPattern = /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/;
 const pathSeparatorPattern = /[\\/]/;
 const windowsForbiddenCharacterPattern = /[<>:"|?*]/;
 
-export function validateSafeDirectoryName(name: string, label: string): string {
+export function validateSafeDirectoryName(
+  name: string,
+  label: string,
+  maxLength = DEFAULT_MAX_DIRECTORY_NAME_LENGTH
+): string {
   if (name.length === 0) {
     throw new CliUserError(`${label} cannot be empty.`);
   }
   if (name.trim() !== name || name.trim().length === 0) {
     throw new CliUserError(`${label} cannot start or end with whitespace and cannot be only whitespace.`);
+  }
+  if (name.length > maxLength) {
+    throw new CliUserError(`${label} must be at most ${maxLength} characters (got ${name.length}).`);
   }
   if (name === "." || name === "..") {
     throw new CliUserError(`${label} must be a directory name, not "${name}".`);

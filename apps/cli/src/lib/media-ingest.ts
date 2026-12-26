@@ -15,7 +15,17 @@ import path from "node:path";
 import { CliUserError } from "./cli-errors.js";
 import { researchStepEnabled } from "./constants.js";
 import { assertNoSymlinkInsideRoot, copyFileAtomic, isSameOrInsidePath } from "./fs-utils.js";
+import {
+  assertAncestorsNonSymlink,
+  hasValidMediaMagicForExtension,
+  isManagedProjectSourcePath,
+  MANAGED_ANY_SEGMENTS_LOWER,
+  OS_ROOT_SYMLINK_ALLOWLIST,
+  readFileHeaderBytes
+} from "./media-source-safety.js";
 import { readProjectConfig } from "./project-config.js";
+
+export { hasValidMediaMagicForExtension };
 import {
   classifyReferenceExtension,
   importProjectReference,
@@ -80,96 +90,10 @@ export const MAX_INGEST_VIDEO_BYTES = 500 * 1024 * 1024;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 const CONTROL_CHAR_GLOBAL_PATTERN = /[\u0000-\u001f\u007f]/gu;
 const PROMPT_FORBIDDEN_CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
-const OS_ROOT_SYMLINK_ALLOWLIST = new Set(["/tmp", "/var", "/etc"]);
 const REFERENCE_TARGET_PATTERN = /^(?:reference|references|ref|参考|参考库|参考素材)$/iu;
 const EXPLICIT_BATCH_SHOT_KEYFRAME_PATTERN =
   /(?:^|[\\/_\s-])(?:镜头|shot)[-_ ]?(\d+[a-z]?)[-_ ]*(?:关键帧|keyframe|kf)[-_ ]?(\d+)(?=$|[^0-9a-z])/iu;
 const EXPLICIT_BATCH_SHOT_VIDEO_PATTERN = /(?:^|[\\/_\s-])(?:镜头|shot)[-_ ]?(\d+[a-z]?)(?=$|[^0-9a-z])/iu;
-const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const MOV_ATOM_TYPES = new Set(["ftyp", "moov", "mdat", "wide", "free", "skip"]);
-
-const MANAGED_TOP_DIRS_LOWER = new Set([
-  ".cranefilm",
-  ".git",
-  "导出",
-  "outputs",
-  "素材记录",
-  "工作记录",
-  "内容",
-  "00_前期研究",
-  "01_概念策划",
-  "02_世界设定",
-  "03_分镜与镜头",
-  "03_分镜脚本",
-  "04_关键帧生成",
-  "04_图片提示词",
-  "05_视频生成",
-  "05_视频提示词",
-  "06_执行计划",
-  "07_发布物料",
-  "桌面智能体",
-]);
-
-const MANAGED_ANY_SEGMENTS_LOWER = new Set([
-  "_媒体",
-  "_衔接帧",
-  "node_modules",
-]);
-
-function normalizePathForCompare(target: string): string {
-  const resolved = path.resolve(target);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-}
-
-export function hasValidMediaMagicForExtension(headerBytes: Buffer, extWithDot: string): boolean {
-  const ext = extWithDot.toLowerCase();
-  switch (ext) {
-    case ".png":
-      return headerBytes.length >= PNG_MAGIC.length && headerBytes.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC);
-    case ".jpg":
-    case ".jpeg":
-      return headerBytes.length >= 3 && headerBytes[0] === 0xff && headerBytes[1] === 0xd8 && headerBytes[2] === 0xff;
-    case ".webp":
-      return (
-        headerBytes.length >= 12 &&
-        headerBytes.subarray(0, 4).toString("ascii") === "RIFF" &&
-        headerBytes.subarray(8, 12).toString("ascii") === "WEBP"
-      );
-    case ".gif": {
-      if (headerBytes.length < 6) return false;
-      const head = headerBytes.subarray(0, 6).toString("ascii");
-      return head === "GIF87a" || head === "GIF89a";
-    }
-    case ".bmp":
-      return headerBytes.length >= 2 && headerBytes[0] === 0x42 && headerBytes[1] === 0x4d;
-    case ".mp4":
-      return headerBytes.length >= 12 && headerBytes.subarray(4, 8).toString("ascii") === "ftyp";
-    case ".mov":
-      return headerBytes.length >= 12 && MOV_ATOM_TYPES.has(headerBytes.subarray(4, 8).toString("ascii"));
-    case ".webm":
-    case ".mkv":
-      return (
-        headerBytes.length >= 4 &&
-        headerBytes[0] === 0x1a &&
-        headerBytes[1] === 0x45 &&
-        headerBytes[2] === 0xdf &&
-        headerBytes[3] === 0xa3
-      );
-    default:
-      return false;
-  }
-}
-
-async function readFileHeaderBytes(filePath: string, length = 16): Promise<Buffer> {
-  const handle = await fsp.open(filePath, "r");
-  try {
-    const buf = Buffer.alloc(length);
-    const { bytesRead } = await handle.read(buf, 0, length, 0);
-    return buf.subarray(0, bytesRead);
-  } finally {
-    await handle.close().catch(() => undefined);
-  }
-}
 
 async function validateMediaPayload(
   filePath: string,
@@ -236,30 +160,11 @@ export async function validateExternalSourcePath(
     }
   }
 
-  const realRoot = await fsp.realpath(path.resolve(projectRoot)).catch(() => path.resolve(projectRoot));
   const realTarget = await fsp.realpath(resolved).catch(() => null);
   if (!realTarget) return null;
 
-  const normRoot = normalizePathForCompare(realRoot);
-  const normTarget = normalizePathForCompare(realTarget);
-  const rel = path.relative(normRoot, normTarget);
-
-  if (rel === "" || rel === ".") {
+  if (await isManagedProjectSourcePath(projectRoot, realTarget)) {
     return null;
-  }
-  if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
-    const segments = rel.split(path.sep).filter((seg) => seg.length > 0);
-    if (segments.length === 0) return null;
-    const firstLower = segments[0]!.toLowerCase();
-    const secondLower = segments[1]?.toLowerCase();
-    if (MANAGED_TOP_DIRS_LOWER.has(firstLower)) return null;
-    if (firstLower === "assets" && secondLower === "library") return null;
-    for (const seg of segments) {
-      const segLower = seg.toLowerCase();
-      if (seg.startsWith(".") || MANAGED_ANY_SEGMENTS_LOWER.has(segLower)) {
-        return null;
-      }
-    }
   }
 
   const st = await fsp.stat(realTarget).catch(() => null);
@@ -273,15 +178,22 @@ async function atomicWriteUtf8File(targetPath: string, content: string, boundary
   const resolvedTarget = path.resolve(targetPath);
   if (boundaryRoot !== undefined) {
     await assertNoSymlinkInsideRoot(boundaryRoot, resolvedTarget, "写入目标路径");
+  } else {
+    await assertAncestorsNonSymlink(resolvedTarget, "外部写入目标路径");
   }
   const dir = path.dirname(resolvedTarget);
   await fsp.mkdir(dir, { recursive: true });
   if (boundaryRoot !== undefined) {
     await assertNoSymlinkInsideRoot(boundaryRoot, resolvedTarget, "写入目标路径");
+  } else {
+    await assertAncestorsNonSymlink(resolvedTarget, "外部写入目标路径");
   }
   const existing = await fsp.lstat(resolvedTarget).catch(() => null);
   if (existing?.isSymbolicLink()) {
     throw new CliUserError("拒绝写入符号链接目标：" + resolvedTarget);
+  }
+  if (existing?.isDirectory()) {
+    throw new CliUserError("写入目标为目录而非文件：" + resolvedTarget);
   }
   const buf = Buffer.from(content, "utf8");
   const tmpPath = path.join(dir, `.${path.basename(resolvedTarget)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
@@ -958,8 +870,8 @@ export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<Medi
         (entry) => entry.slice(0, entry.length - path.extname(entry).length)
       )
     );
-    const groupItems: MediaIngestItem[] = [];
-
+    // 阶段 1：先对本组全部源文件完成存在性、外部安全路径、扩展名与魔数校验，再统一落盘，避免中途报错遗留孤儿文件。
+    const validatedGroupSources: string[] = [];
     for (const file of group.files) {
       const resolvedInput = path.isAbsolute(file)
         ? path.resolve(file)
@@ -981,46 +893,59 @@ export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<Medi
       if (!mediaCheck.ok) {
         throw new CliUserError(`源文件校验失败（${mediaCheck.reason}）：${file}`);
       }
-      const sourcePath = validatedSource;
-
-      let candidate = 1;
-      let stem = "";
-      for (;;) {
-        stem = mediaFileStem(identity, version, candidate);
-        if (!usedStems.has(stem)) break;
-        candidate += 1;
-      }
-      usedStems.add(stem);
-      const fileName = stem + path.extname(sourcePath).toLowerCase();
-
-      const relativePath = targetDir + "/" + fileName;
-      const archivePath = safeArchivePath(projectRoot, relativePath, targetDir);
-      if (!dryRun) {
-        await assertNoSymlinkInsideRoot(projectRoot, archivePath, "媒体归档目标路径");
-        await fs.ensureDir(targetDirAbs);
-        await assertNoSymlinkInsideRoot(projectRoot, archivePath, "媒体归档目标路径");
-        await copyFileAtomic(sourcePath, archivePath);
-      }
-      const described = dryRun ? undefined : await describeMediaFile(archivePath);
-      const item: MediaIngestItem = {
-        target: group.target,
-        identity,
-        sourcePath,
-        version,
-        candidate,
-        fileName,
-        relativePath,
-        archivePath,
-        recordPath: mediaRecordPath(identity),
-        batchPath: safeArchivePath(projectRoot, mediaBatchRecordPath(identity, version), generationBatchesDirectory),
-        ...(described ? { bytes: described.bytes, sha256: described.sha256 } : {})
-      };
-      items.push(item);
-      groupItems.push(item);
+      validatedGroupSources.push(validatedSource);
     }
 
-    if (!dryRun) {
-      await writeImportedRecord(projectRoot, identity, existing, groupItems, provenance);
+    // 阶段 2：全量校验通过后执行归档复制与记录写入；若复制或写记录中途异常，回滚清理本轮新写文件。
+    const groupItems: MediaIngestItem[] = [];
+    const copiedPaths: string[] = [];
+    try {
+      for (const sourcePath of validatedGroupSources) {
+        let candidate = 1;
+        let stem = "";
+        for (;;) {
+          stem = mediaFileStem(identity, version, candidate);
+          if (!usedStems.has(stem)) break;
+          candidate += 1;
+        }
+        usedStems.add(stem);
+        const fileName = stem + path.extname(sourcePath).toLowerCase();
+
+        const relativePath = targetDir + "/" + fileName;
+        const archivePath = safeArchivePath(projectRoot, relativePath, targetDir);
+        if (!dryRun) {
+          await assertNoSymlinkInsideRoot(projectRoot, archivePath, "媒体归档目标路径");
+          await fs.ensureDir(targetDirAbs);
+          await assertNoSymlinkInsideRoot(projectRoot, archivePath, "媒体归档目标路径");
+          await copyFileAtomic(sourcePath, archivePath);
+          copiedPaths.push(archivePath);
+        }
+        const described = dryRun ? undefined : await describeMediaFile(archivePath);
+        const item: MediaIngestItem = {
+          target: group.target,
+          identity,
+          sourcePath,
+          version,
+          candidate,
+          fileName,
+          relativePath,
+          archivePath,
+          recordPath: mediaRecordPath(identity),
+          batchPath: safeArchivePath(projectRoot, mediaBatchRecordPath(identity, version), generationBatchesDirectory),
+          ...(described ? { bytes: described.bytes, sha256: described.sha256 } : {})
+        };
+        groupItems.push(item);
+      }
+
+      if (!dryRun) {
+        await writeImportedRecord(projectRoot, identity, existing, groupItems, provenance);
+      }
+      items.push(...groupItems);
+    } catch (error: unknown) {
+      for (const copiedPath of copiedPaths.reverse()) {
+        await fsp.unlink(copiedPath).catch(() => undefined);
+      }
+      throw error;
     }
   }
 

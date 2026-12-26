@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import path from "node:path";
 
+import { WINDOWS_RESERVED_DEVICE_NAME_RE } from "./paths.js";
+
 /**
  * Canonical relative paths for the generated Obsidian viewing layer.
  *
@@ -124,13 +126,11 @@ export function mediaReviewCategoryDirectory(category: string): string {
   return `${mediaReviewDirectory}/${mediaReviewCategorySubpath(category)}`;
 }
 
-const WINDOWS_RESERVED_DEVICE_NAME = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])[ ]*(?:\.|$)/iu;
-
 function sanitizeMediaRouteSegment(raw: string): string {
   const normalized = raw.replace(/\\/gu, "/").replace(/^[A-Za-z]:/u, "");
   const leaf = path.posix.basename(normalized);
   let cleaned = leaf
-    .replace(/[\u0000-\u001f\u007f<>:"|?*]/gu, "")
+    .replace(/[\u0000-\u001f\u007f<>:"|?*\[\]#^]/gu, "")
     .trim()
     .replace(/[. ]+$/u, "");
   let isFallback = false;
@@ -138,7 +138,7 @@ function sanitizeMediaRouteSegment(raw: string): string {
     cleaned = "asset";
     isFallback = true;
   }
-  const isReserved = WINDOWS_RESERVED_DEVICE_NAME.test(cleaned);
+  const isReserved = WINDOWS_RESERVED_DEVICE_NAME_RE.test(cleaned);
   if (isReserved) {
     cleaned = `_${cleaned}`;
   }

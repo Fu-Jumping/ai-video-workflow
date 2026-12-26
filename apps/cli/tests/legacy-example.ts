@@ -7,8 +7,12 @@ import { parseYaml, stringifyYaml } from "../src/lib/yaml.js";
 const sharedRoots: string[] = [];
 let legacyExampleCache: string | null = null;
 
-/** 官方示例的真实路径（现在是 D64 内容树项目）。 */
+/** 官方示例的同步副本路径（global-setup 注入的临时副本优先，避免测试写入仓库 examples/）。 */
 export function officialExampleRoot(): string {
+  const syncedRoot = process.env.AVW_TEST_SYNCED_EXAMPLE_ROOT?.trim();
+  if (syncedRoot) {
+    return syncedRoot;
+  }
   return path.resolve(__dirname, "..", "..", "..", "examples", "官方示例-云上早市");
 }
 

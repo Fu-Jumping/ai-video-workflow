@@ -286,8 +286,8 @@ describe("V6-R3A CLI & Pack 集中审核与基线治理", () => {
       "镜头参考 [@老陈](ref:chr-001)、[@水墨画风](ref:sty-001)、[@老陈三视图](ref:chr-001) 与 @茶壶参考图（不绑定 [@反派](ref:chr-002)），跳转到 [镜头 002](ref:shot-002)。",
       { step: 5, excludeSections: true }
     );
-    expect(withRefs.map((r) => r.token)).toEqual(["@老陈三视图", "@茶壶参考图", "@老陈", "@水墨画风"]);
-    expect(withRefs.find((r) => r.token === "@老陈")?.kind).toBe("character-triview");
+    expect(withRefs.map((r) => r.token)).toEqual(["@老陈三视图", "@茶壶参考图", "@水墨画风"]);
+    expect(withRefs.find((r) => r.token === "@老陈三视图")?.kind).toBe("character-triview");
     expect(withRefs.find((r) => r.token === "@水墨画风")?.kind).toBe("style-image");
     expect(withRefs.find((r) => r.token === "@茶壶参考图")?.kind).toBe("reference-image");
 

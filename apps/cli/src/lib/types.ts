@@ -136,6 +136,7 @@ export type IssueCode =
   | "invalid-obsidian-ui-config"
   | "missing-obsidian-source-path"
   | "broken-obsidian-source-path"
+  | "invalid-obsidian-frontmatter"
   | "obsidian-absolute-link"
   | "broken-obsidian-markdown-link"
   | "broken-obsidian-markdown-anchor"

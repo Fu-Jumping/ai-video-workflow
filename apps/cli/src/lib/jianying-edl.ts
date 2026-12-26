@@ -454,13 +454,13 @@ export async function extractEdlEntries(projectRoot: string, tree: ContentTree):
       cand.quotedSubtitles.length > 0 &&
       cand.quotedSubtitles.some((q) => !existingForShot.some((e) => e.description.includes(q)));
 
-    // 1) 同镜头去重：同 (shotId, category) 若无新字幕内容，仅保留最高优先级条目；
-    //    若已有更高优先级的同镜条目已覆盖本条全部后期主题（如「转场」「拼贴/回头」），也跳过冗余子句。
+    // 1) 同镜头去重：仅当已存在更高优先级（e.priority < cand.priority）条目覆盖了同类别或全部主题时跳过冗余；
+    //    同一优先级来源（特别是 priority === 1 镜头共同要求）内的多条非重复同类指令全部保留（精确重复已由 exactDedup 过滤）。
     if (!hasNewSubtitleInShot) {
-      if (existingForShot.some((e) => e.category === cand.category)) {
+      const higherForShot = existingForShot.filter((e) => e.priority < cand.priority);
+      if (higherForShot.some((e) => e.category === cand.category)) {
         continue;
       }
-      const higherForShot = existingForShot.filter((e) => e.priority < cand.priority);
       if (higherForShot.length > 0) {
         if (
           cand.quotedSubtitles.length > 0 &&

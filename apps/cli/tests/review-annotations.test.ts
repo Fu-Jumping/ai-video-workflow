@@ -252,21 +252,21 @@ describe("模块 2A：结构化返修工单、受管批注投影与 CLI / MCP �
       expect(a1.resolvedAt).toBeTruthy();
     }
 
-    // 仅撤销其中 1 份文件（批次尚未整体进入 reverted）→ 不重开工单
+    // 仅撤销其中 1 份文件（U-128 Option 1）→ 局部重开该文件对应的 ANN-001，另一文件的 ANN-002 维持 resolved
     const partialRevert = await revertReviewFiles(projectRoot, {
       batchId: pushed.batch.batchId,
       relPaths: [coreRel]
     });
-    expect(partialRevert.reopenedAnnotationIds).toBeUndefined();
+    expect(partialRevert.reopenedAnnotationIds).toEqual(["ANN-001"]);
     const afterPartial = await listReviewAnnotations(projectRoot);
-    expect(afterPartial.ok && afterPartial.openCount).toBe(0);
+    expect(afterPartial.ok && afterPartial.openCount).toBe(1);
 
-    // 撤销剩余最后 1 份文件 → 整批全部文件均已 reverted → 自动重开 ANN-001 与 ANN-002 并重投影 Markdown
+    // 撤销剩余最后 1 份文件 → 整批全部文件均已 reverted → 自动重开剩余的 ANN-002 并重投影 Markdown
     const finalRevert = await revertReviewFiles(projectRoot, {
       batchId: pushed.batch.batchId,
       relPaths: [scriptRel]
     });
-    expect(finalRevert.reopenedAnnotationIds).toEqual(["ANN-001", "ANN-002"]);
+    expect(finalRevert.reopenedAnnotationIds).toEqual(["ANN-002"]);
 
     const afterFullRevert = await readReviewAnnotations(projectRoot);
     expect(afterFullRevert.ok).toBe(true);

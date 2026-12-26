@@ -185,7 +185,7 @@ describe("shot graph parsing", () => {
       expect.objectContaining({ shotId: "shot-001", step: 3 })
     ]);
     expect(graph.groupMismatches).toEqual([
-      expect.objectContaining({ shotId: "shot-001", groupIds: ["group-001", "group-002"] })
+      expect.objectContaining({ shotId: "shot-001", groupIds: ["scene-001/group-001", "scene-001/group-002"] })
     ]);
     expect(graph.ungroupedShotFiles).toEqual([
       expect.objectContaining({ shotId: "shot-002", relPath: "04_关键帧生成/00_图片发片提示词总单.md#shot-002-keyframe-01" })

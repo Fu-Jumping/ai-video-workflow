@@ -369,7 +369,10 @@ export function createMcpPathSanitizer(projectRoot: string): McpPathSanitizer {
 
 function sanitizeConfigValueForMcp(value: unknown): unknown {
   if (typeof value === "string") {
-    return MCP_LOCAL_PATH_PATTERN.test(value.trim()) ? "<redacted-local-path>" : value;
+    if (MCP_LOCAL_PATH_PATTERN.test(value.trim())) {
+      return "<redacted-local-path>";
+    }
+    return redactEmbeddedUrlsForMcp(value);
   }
   if (Array.isArray(value)) {
     return value.map((item) => sanitizeConfigValueForMcp(item));
@@ -382,6 +385,25 @@ function sanitizeConfigValueForMcp(value: unknown): unknown {
       }
     }
     return out;
+  }
+  return value;
+}
+
+function redactUrlsDeepForMcp<T>(value: T): T {
+  if (typeof value === "string") {
+    return redactEmbeddedUrlsForMcp(value) as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactUrlsDeepForMcp(item)) as T;
+  }
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (entry !== undefined) {
+        out[key] = redactUrlsDeepForMcp(entry);
+      }
+    }
+    return out as T;
   }
   return value;
 }
@@ -525,7 +547,7 @@ function buildStoryboardsByShotFromTree(
 }
 
 function mapLibtvStateForMcp(libtvState: LibTvState | null, sanitizer: McpPathSanitizer): McpLibtvContext {
-  return {
+  const mapped: McpLibtvContext = {
     available: Boolean(libtvState),
     projectUuid: libtvState?.projectUuid,
     anchors: (libtvState?.anchors ?? []).map((anchor) => ({
@@ -544,10 +566,7 @@ function mapLibtvStateForMcp(libtvState: LibTvState | null, sanitizer: McpPathSa
       refineRounds: item.refineRounds?.length ?? 0,
       taskId: item.taskId,
       progressPercent: item.progressPercent,
-      generationError:
-        item.generationError === undefined
-          ? undefined
-          : sanitizer.sanitizeText(redactEmbeddedUrlsForMcp(item.generationError)),
+      generationError: item.generationError,
       attempts: item.attempts
     })),
     videos: (libtvState?.videos ?? []).map((item) => ({
@@ -556,10 +575,7 @@ function mapLibtvStateForMcp(libtvState: LibTvState | null, sanitizer: McpPathSa
       nodeId: item.nodeId,
       taskId: item.taskId,
       progressPercent: item.progressPercent,
-      generationError:
-        item.generationError === undefined
-          ? undefined
-          : sanitizer.sanitizeText(redactEmbeddedUrlsForMcp(item.generationError)),
+      generationError: item.generationError,
       attempts: item.attempts
     })),
     summary: libtvState
@@ -580,6 +596,7 @@ function mapLibtvStateForMcp(libtvState: LibTvState | null, sanitizer: McpPathSa
         }
       : undefined
   };
+  return sanitizer.sanitizeUnknownDeep(redactUrlsDeepForMcp(mapped));
 }
 
 /**

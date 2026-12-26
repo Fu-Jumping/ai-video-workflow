@@ -4,7 +4,7 @@ import path from "node:path";
 import { CONTENT_ROOT_DIRECTORY, STEP_DIR_BY_NUMBER } from "../constants.js";
 import { formatReferenceAssets, safeDecodeUriPath } from "../reference-assets.js";
 import { shotGroupDirectoryName } from "../shot-graph.js";
-import { sanitizeVaultFileName, toVaultPath } from "./paths.js";
+import { sanitizeVaultFileName, sanitizeWikiLinkAlias, toVaultPath } from "./paths.js";
 import { obsidianProperties, obsidianPropertyValues } from "./properties.js";
 import { singleShotPagePath, stageReviewDirectory, stageReviewPath, stepDisplayDirectory } from "./routes.js";
 import type { ObsidianSourceFile } from "./types.js";
@@ -161,7 +161,7 @@ function normalizeSourcePath(value: string): string {
   return path.posix.normalize(value.replace(/\\/g, "/")).replace(/^\.\//, "");
 }
 
-function splitMarkdownLinkDestinationAndAnchor(rawTarget: string): { pathPart: string; anchor: string } {
+export function splitMarkdownLinkDestinationAndAnchor(rawTarget: string): { pathPart: string; anchor: string } {
   const trimmed = rawTarget.trim();
   let dest = trimmed;
   if (dest.startsWith("<")) {
@@ -501,6 +501,17 @@ function findBalancedLinkCloseParen(segment: string, openParenIndex: number): nu
   return -1;
 }
 
+export function extractMarkdownLinkTargets(segment: string): string[] {
+  const targets: string[] = [];
+  rewriteMarkdownLinksInSegment(segment, (fullMatch, isImage, _label, rawTarget) => {
+    if (!isImage) {
+      targets.push(rawTarget);
+    }
+    return fullMatch;
+  });
+  return targets;
+}
+
 function rewriteMarkdownLinksInSegment(
   segment: string,
   replacer: (fullMatch: string, isImage: boolean, label: string, rawTarget: string) => string
@@ -643,12 +654,12 @@ function rewriteEntityReferenceLinks(
   content: string,
   entityTargets?: ReadonlyMap<string, string>
 ): string {
-  const entityRefPattern = /\[@([^\]\r\n]+?)\]\(ref:([A-Za-z0-9_-]+)\)/gu;
+  const entityRefPattern = /\[@((?:\\.|\[[^\[\]\r\n]*\]|[^\\\[\]\r\n])+)\]\(ref:([A-Za-z0-9_-]+)\)/gu;
   return content.replace(entityRefPattern, (_full, rawDisplayName: string, entityId: string) => {
     const cleanName = rawDisplayName.startsWith("@") ? rawDisplayName.slice(1) : rawDisplayName;
     const label = `@${cleanName}`;
     const target = entityTargets?.get(entityId);
-    return target ? `[[${target}|${label}]]` : label;
+    return target ? `[[${target}|${sanitizeWikiLinkAlias(label)}]]` : label;
   });
 }
 
@@ -732,7 +743,7 @@ function rewriteSourceMarkdownLinks(
         }
         const rewrittenTarget = rewriteProjectedTarget(rawTarget);
         if (rewrittenTarget) {
-          return `[[${rewrittenTarget}|${label}]]`;
+          return `[[${rewrittenTarget}|${sanitizeWikiLinkAlias(label)}]]`;
         }
         const existingUnprojected = resolveExistingUnprojectedProjectTarget(rawTarget);
         if (existingUnprojected) {
@@ -783,7 +794,7 @@ export function renderFrontmatter(sourceFile: ObsidianSourceFile, projectName: s
     "---",
     `${obsidianProperties.projectionGenerated}: ${obsidianPropertyValues.yes}`,
     `${obsidianProperties.title}: ${yamlString(noteTitle(sourceFile))}`,
-    `${obsidianProperties.sourcePath}: ${sourceFile.sourcePath}`,
+    `${obsidianProperties.sourcePath}: ${yamlString(sourceFile.sourcePath)}`,
     `${obsidianProperties.sourceKind}: ${obsidianPropertyValues.sourceKind[sourceFile.sourceKind]}`,
     `${obsidianProperties.step}: ${sourceFile.step}`,
     `${obsidianProperties.stepName}: ${stepNames[sourceFile.step] ?? obsidianPropertyValues.sourceKind[sourceFile.sourceKind]}`,

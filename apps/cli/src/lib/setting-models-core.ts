@@ -10,7 +10,7 @@ export type TopLevelSettingKind = "character" | "scene" | "prop" | "style";
 export type SettingIdKind = "chr" | "scn" | "sta" | "ang" | "prop" | "sty";
 
 const ID_PATTERN = /^(chr|scn|sta|ang|prop|sty)-[0-9a-f]{24}$/u;
-const ID_FIELD = /^\s*[-*]\s*ID\s*[：:]\s*(\S+)\s*$/u;
+const ID_FIELD = /^\s*[-*]\s*\*{0,2}ID\*{0,2}\s*[：:]\s*(?:\*{0,2}|`?)([^\s*`]+)(?:\*{0,2}|`?)\s*$/u;
 const H1 = /^#\s+(.+?)\s*$/u;
 const H2 = /^##\s+(.+?)\s*$/u;
 const H3 = /^###\s+(状态|角度)\s*[：:]\s*(.+?)\s*$/u;
@@ -142,13 +142,20 @@ export function isValidSettingFieldLabel(label: string): boolean {
   return depth === 0;
 }
 
+function stripBoldMarkdownWrappers(raw: string): string {
+  const trimmed = raw.trim();
+  const unwrapped = trimmed.replace(/^\*{1,2}(.+?)\*{1,2}$/u, "$1").trim();
+  return unwrapped.length > 0 ? unwrapped : trimmed;
+}
+
 /**
  * 括号深度感知的字段标签拆分器：
  * 将原始字段键名拆分为主标签 `stem` 与全部顶层括号说明 `hints`（正确处理嵌套括号与尾缀文本，
- * 如 `服装（日常（春季））与配饰` -> `stem="服装与配饰"`、`hints=["日常（春季）"]`）。
+ * 如 `服装（日常（春季））与配饰` -> `stem="服装与配饰"`、`hints=["日常（春季）"]`；
+ * 同时归一外层加粗星号，保留原始 `field.label` 供无损写回）。
  */
 export function extractSettingFieldLabelParts(rawLabel: string): { stem: string; hints: string[] } {
-  const trimmed = rawLabel.trim();
+  const trimmed = stripBoldMarkdownWrappers(rawLabel);
   const mainParts: string[] = [];
   const hints: string[] = [];
   let depth = 0;
@@ -309,7 +316,9 @@ export interface SettingParseResult {
 }
 
 function fieldValue(fields: readonly SettingField[], label: string): string {
-  return fields.find((field) => field.label === label)?.value.trim() ?? "";
+  return (
+    fields.find((field) => field.label === label || stripBoldMarkdownWrappers(field.label) === label)?.value.trim() ?? ""
+  );
 }
 
 function idFrom(fields: readonly SettingField[], expected: SettingIdKind): { id: string | null; issue: SettingParseIssue | null } {

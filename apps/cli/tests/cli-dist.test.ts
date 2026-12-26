@@ -6,6 +6,8 @@ import { promisify } from "node:util";
 import { build } from "tsup";
 import { afterEach, describe, expect, test } from "vitest";
 
+import { officialExampleRoot } from "./legacy-example.js";
+
 const execFileAsync = promisify(execFile);
 // 本文件用例都要先跑 esbuild 构建、再串行启动多个 dist CLI 子进程，满载并行下单个用例实测可达 10 秒量级（Q48 偶发超时）；
 // 显式超时预算统一放宽到 60 秒（满载最坏估值的 3 倍以上，参照 Q45 先例），只放宽预算、不改断言语义。
@@ -87,11 +89,10 @@ async function seedWorkflowProject(projectRoot: string, ide = "codex"): Promise<
 }
 
 async function seedOfficialExampleProject(prefix: string): Promise<string> {
-  const repoRoot = path.resolve(__dirname, "..", "..", "..");
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
   tempRoots.push(tempRoot);
   const projectRoot = path.join(tempRoot, "官方示例-云上早市");
-  await fs.copy(path.join(repoRoot, "examples", "官方示例-云上早市"), projectRoot);
+  await fs.copy(officialExampleRoot(), projectRoot);
   await fs.remove(path.join(projectRoot, "_views"));
   return projectRoot;
 }
@@ -561,7 +562,7 @@ describe("built CLI", () => {
         path.join(cliRoot, "dist-cli-test", "index.js"),
         "export-obsidian",
         "--project",
-        path.join(repoRoot, "examples", "官方示例-云上早市"),
+        officialExampleRoot(),
         "--out",
         outRoot,
         "--force"
@@ -581,7 +582,7 @@ describe("built CLI", () => {
     tempRoots.push(tempRoot);
     const projectRoot = path.join(tempRoot, "官方示例-云上早市");
     const otherVaultRoot = path.join(tempRoot, "external-vault");
-    await fs.copy(path.join(repoRoot, "examples", "官方示例-云上早市"), projectRoot);
+    await fs.copy(officialExampleRoot(), projectRoot);
 
     await buildCli(cliRoot);
     const exportResult = await run(
@@ -630,7 +631,7 @@ describe("built CLI", () => {
     tempRoots.push(tempRoot);
     const projectRoot = path.join(tempRoot, "官方示例-云上早市");
     const homePath = path.join(projectRoot, "_views", "obsidian", "00_开始审阅", "00_项目首页.md");
-    await fs.copy(path.join(repoRoot, "examples", "官方示例-云上早市"), projectRoot);
+    await fs.copy(officialExampleRoot(), projectRoot);
     await fs.remove(path.join(projectRoot, "_views"));
 
     await buildCli(cliRoot);
@@ -684,7 +685,7 @@ describe("built CLI", () => {
     const vaultRoot = path.join(projectRoot, "_views", "obsidian");
     const storyProjection = path.join(vaultRoot, "01_阶段审核", "01_概念策划", "故事内核.md");
     const userNote = path.join(vaultRoot, "04_个人笔记", "manual-review.md");
-    await fs.copy(path.join(repoRoot, "examples", "官方示例-云上早市"), projectRoot);
+    await fs.copy(officialExampleRoot(), projectRoot);
     await fs.remove(path.join(projectRoot, "_views"));
 
     await buildCli(cliRoot);
@@ -811,7 +812,7 @@ describe("built CLI", () => {
         path.join(cliRoot, "dist-cli-test", "index.js"),
         "verify-obsidian",
         "--project",
-        path.join(repoRoot, "examples", "官方示例-云上早市"),
+        officialExampleRoot(),
         "--vault",
         vaultPath
       ],
@@ -858,7 +859,7 @@ describe("built CLI", () => {
         path.join(cliRoot, "dist-cli-test", "index.js"),
         "export-obsidian",
         "--project",
-        path.join(repoRoot, "examples", "官方示例-云上早市"),
+        officialExampleRoot(),
         "--out",
         outRoot,
         "--dry-run"
@@ -884,7 +885,7 @@ describe("built CLI", () => {
         path.join(cliRoot, "dist-cli-test", "index.js"),
         "export-obsidian",
         "--project",
-        path.join(repoRoot, "examples", "官方示例-云上早市"),
+        officialExampleRoot(),
         "--out",
         outRoot,
         "--include-obsidian-ui"
@@ -912,7 +913,7 @@ describe("built CLI", () => {
         path.join(cliRoot, "dist-cli-test", "index.js"),
         "export-obsidian",
         "--project",
-        path.join(repoRoot, "examples", "官方示例-云上早市"),
+        officialExampleRoot(),
         "--out",
         outRoot,
         "--dry-run",
@@ -937,7 +938,7 @@ describe("built CLI", () => {
         path.join(cliRoot, "dist-cli-test", "index.js"),
         "mcp-context",
         "--project",
-        path.join(repoRoot, "examples", "官方示例-云上早市")
+        officialExampleRoot()
       ],
       repoRoot
     );

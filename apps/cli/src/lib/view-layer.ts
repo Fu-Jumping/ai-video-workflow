@@ -1,5 +1,7 @@
 import path from "node:path";
 
+import { CliUserError } from "./cli-errors.js";
+
 export const generatedViewsDir = "_views";
 export const obsidianViewRelativePath = "_views/obsidian";
 
@@ -17,9 +19,9 @@ export function assertSingleObsidianTarget({
   targetLabel: "--out" | "--vault";
 }): void {
   if (inProjectView && outRoot) {
-    throw new Error(`Use either ${targetLabel} or --in-project-view, not both`);
+    throw new CliUserError(`Use either ${targetLabel} or --in-project-view, not both`);
   }
   if (!inProjectView && !outRoot) {
-    throw new Error(`Missing ${targetLabel}; pass ${targetLabel} <path> or --in-project-view`);
+    throw new CliUserError(`Missing ${targetLabel}; pass ${targetLabel} <path> or --in-project-view`);
   }
 }

@@ -11,6 +11,31 @@ import fs from "node:fs";
 
 const BOX_HEADER_SIZE = 8;
 const LARGE_SIZE_SUFFIX = 1;
+const MAX_CONTAINER_ITERATIONS = 4096;
+/** 单段媒体合理时长上限（30 天），同时保证换算剪映微秒时不溢出 Number.MAX_SAFE_INTEGER。 */
+const MAX_MEDIA_DURATION_SECONDS = 86_400 * 30;
+/** ISO/IEC 14496-12 §8.2.2.2：mvhd v0/v1 未定长（全 1）哨兵值。 */
+const MP4_V0_UNKNOWN_DURATION = 0xffffffff;
+const MP4_V1_UNKNOWN_DURATION = 0xffffffffffffffffn;
+
+function isSafeMediaDurationSeconds(seconds: number): boolean {
+  return (
+    Number.isFinite(seconds) &&
+    seconds > 0 &&
+    seconds <= MAX_MEDIA_DURATION_SECONDS &&
+    Number.isSafeInteger(Math.round(seconds * 1_000_000))
+  );
+}
+
+interface IterationBudget {
+  remaining: number;
+}
+
+function consumeIteration(budget: IterationBudget): boolean {
+  if (budget.remaining <= 0) return false;
+  budget.remaining -= 1;
+  return true;
+}
 
 interface BoxHeader {
   type: string;
@@ -48,9 +73,17 @@ function readBoxHeader(fd: number, offset: number, fileEnd: number): BoxHeader |
   return { type, totalSize, bodyStart, bodySize: offset + totalSize - bodyStart };
 }
 
-function findBoxBody(fd: number, containerStart: number, containerEnd: number, wantedType: string, maxBytes = 64): Buffer | null {
+function findBoxBody(
+  fd: number,
+  containerStart: number,
+  containerEnd: number,
+  wantedType: string,
+  maxBytes = 64,
+  budget: IterationBudget = { remaining: MAX_CONTAINER_ITERATIONS }
+): Buffer | null {
   let offset = containerStart;
   while (offset < containerEnd) {
+    if (!consumeIteration(budget)) return null;
     const header = readBoxHeader(fd, offset, containerEnd);
     if (!header || header.totalSize <= 0) return null;
     if (header.type === wantedType) {
@@ -73,12 +106,14 @@ export function mp4DurationSeconds(filePath: string): number | undefined {
   }
   try {
     const fileEnd = fs.fstatSync(fd).size;
+    const budget: IterationBudget = { remaining: MAX_CONTAINER_ITERATIONS };
     let offset = 0;
     while (offset < fileEnd) {
+      if (!consumeIteration(budget)) return undefined;
       const header = readBoxHeader(fd, offset, fileEnd);
       if (!header || header.totalSize <= 0) return undefined;
       if (header.type === "moov") {
-        const mvhd = findBoxBody(fd, header.bodyStart, header.bodyStart + header.bodySize, "mvhd");
+        const mvhd = findBoxBody(fd, header.bodyStart, header.bodyStart + header.bodySize, "mvhd", 64, budget);
         if (!mvhd || mvhd.length < 20) return undefined;
         const version = mvhd[0]!;
         if (version !== 0 && version !== 1) return undefined;
@@ -86,13 +121,19 @@ export function mp4DurationSeconds(filePath: string): number | undefined {
           if (mvhd.length < 32) return undefined;
           const timescale = mvhd.readUInt32BE(20);
           const rawDuration = mvhd.readBigUInt64BE(24);
-          if (timescale <= 0 || rawDuration === 0n) return undefined;
-          const duration = Number(rawDuration);
-          return Number.isFinite(duration) ? duration / timescale : undefined;
+          if (timescale <= 0 || rawDuration === 0n || rawDuration === MP4_V1_UNKNOWN_DURATION) return undefined;
+          const scaleBig = BigInt(timescale);
+          const wholeSeconds = rawDuration / scaleBig;
+          if (wholeSeconds > BigInt(MAX_MEDIA_DURATION_SECONDS)) return undefined;
+          const remTicks = rawDuration % scaleBig;
+          const seconds = Number(wholeSeconds) + Number(remTicks) / timescale;
+          return isSafeMediaDurationSeconds(seconds) ? seconds : undefined;
         }
         const timescale = mvhd.readUInt32BE(12);
         const duration = mvhd.readUInt32BE(16);
-        return timescale > 0 && duration > 0 ? duration / timescale : undefined;
+        if (timescale <= 0 || duration <= 0 || duration === MP4_V0_UNKNOWN_DURATION) return undefined;
+        const seconds = duration / timescale;
+        return isSafeMediaDurationSeconds(seconds) ? seconds : undefined;
       }
       offset += header.totalSize;
     }
@@ -118,19 +159,22 @@ export function mp4VideoTrackSize(filePath: string): { width: number; height: nu
   }
   try {
     const fileEnd = fs.fstatSync(fd).size;
+    const budget: IterationBudget = { remaining: MAX_CONTAINER_ITERATIONS };
     let offset = 0;
     while (offset < fileEnd) {
+      if (!consumeIteration(budget)) return undefined;
       const header = readBoxHeader(fd, offset, fileEnd);
       if (!header || header.totalSize <= 0) return undefined;
       if (header.type === "moov") {
         const moovEnd = header.bodyStart + header.bodySize;
         let trakOffset = header.bodyStart;
         while (trakOffset < moovEnd) {
+          if (!consumeIteration(budget)) return undefined;
           const trak = readBoxHeader(fd, trakOffset, moovEnd);
           if (!trak || trak.totalSize <= 0) return undefined;
           if (trak.type === "trak") {
             // tkhd：version0 时 width/height 在 76/80（16.16 定点），version1 在 88/92。
-            const tkhd = findBoxBody(fd, trak.bodyStart, trak.bodyStart + trak.bodySize, "tkhd", 96);
+            const tkhd = findBoxBody(fd, trak.bodyStart, trak.bodyStart + trak.bodySize, "tkhd", 96, budget);
             if (tkhd && tkhd.length >= 84) {
               const version = tkhd[0]!;
               if (version !== 0 && version !== 1) {
@@ -174,10 +218,12 @@ export function wavDurationSeconds(filePath: string): number | undefined {
       return undefined;
     }
     const fileEnd = fs.fstatSync(fd).size;
+    const budget: IterationBudget = { remaining: MAX_CONTAINER_ITERATIONS };
     let offset = 12;
     let byteRate: number | undefined;
     let dataSize: number | undefined;
     while (offset + 8 <= fileEnd) {
+      if (!consumeIteration(budget)) return undefined;
       const chunkHeader = Buffer.alloc(8);
       if (fs.readSync(fd, chunkHeader, 0, 8, offset) < 8) break;
       const chunkId = chunkHeader.toString("latin1", 0, 4);
@@ -198,7 +244,8 @@ export function wavDurationSeconds(filePath: string): number | undefined {
       offset = nextOffset;
     }
     if (!byteRate || !dataSize || byteRate <= 0) return undefined;
-    return dataSize / byteRate;
+    const seconds = dataSize / byteRate;
+    return isSafeMediaDurationSeconds(seconds) ? seconds : undefined;
   } catch {
     return undefined;
   } finally {

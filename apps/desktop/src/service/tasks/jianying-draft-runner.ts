@@ -84,18 +84,27 @@ function decodeRegistryOutput(output: Buffer | string): string {
 }
 
 async function resolveLatestJianyingVersionDir(root: string): Promise<string | null> {
-  let candidates: { version: number[]; dir: string }[] = [];
-  try {
-    const entries = await readdir(root, { withFileTypes: true });
-    candidates = entries
-      .filter((entry) => entry.isDirectory() && /^\d+\.\d+\.\d+\.\d+$/u.test(entry.name))
-      .map((entry) => ({
-        version: entry.name.split(".").map((part) => Number.parseInt(part, 10)),
-        dir: path.join(root, entry.name),
-      }))
-      .filter((entry) => existsSync(path.join(entry.dir, "videoeditor.dll")));
-  } catch {
-    return null;
+  const candidates: { version: number[]; dir: string; fromApps: boolean }[] = [];
+  const searchDirs: Array<{ baseDir: string; fromApps: boolean }> = [
+    { baseDir: path.join(root, "Apps"), fromApps: true },
+    { baseDir: root, fromApps: false },
+  ];
+  for (const { baseDir, fromApps } of searchDirs) {
+    try {
+      const entries = await readdir(baseDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !/^\d+\.\d+\.\d+\.\d+$/u.test(entry.name)) continue;
+        const dir = path.join(baseDir, entry.name);
+        if (!existsSync(path.join(dir, "videoeditor.dll"))) continue;
+        candidates.push({
+          version: entry.name.split(".").map((part) => Number.parseInt(part, 10)),
+          dir,
+          fromApps,
+        });
+      }
+    } catch {
+      // 该候选目录不存在或不可读时继续探测下一目录。
+    }
   }
   if (candidates.length === 0) return null;
   candidates.sort((left, right) => {
@@ -103,7 +112,7 @@ async function resolveLatestJianyingVersionDir(root: string): Promise<string | n
       const diff = (left.version[index] ?? 0) - (right.version[index] ?? 0);
       if (diff !== 0) return diff;
     }
-    return 0;
+    return (left.fromApps ? 1 : 0) - (right.fromApps ? 1 : 0);
   });
   return candidates[candidates.length - 1]!.dir;
 }
@@ -120,7 +129,7 @@ async function jianyingInstallRootFromRegistryAsync(signal?: AbortSignal): Promi
       });
       const decoded = decodeRegistryOutput(stdout);
       for (const line of decoded.split("\n")) {
-        const matched = line.match(/[A-Za-z]:\\[^"\r\n]*?JianyingPro\\uninst\.exe/u);
+        const matched = line.match(/[A-Za-z]:\\[^"\r\n]*?JianyingPro\\uninst\.exe/iu);
         if (matched !== null) return path.dirname(matched[0]);
       }
     } catch {

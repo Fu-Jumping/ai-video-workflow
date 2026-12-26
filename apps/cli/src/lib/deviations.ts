@@ -2,6 +2,7 @@ import fs from "fs-extra";
 import path from "node:path";
 import { z } from "zod";
 
+import { CliUserError } from "./cli-errors.js";
 import { assertExistingNonSymlinkDirectory, assertNoSymlinkInsideRoot, writeTextAtomic } from "./fs-utils.js";
 import type { VerificationIssue, WorkflowDeviation, WorkflowMode, WorkflowShotMode } from "./types.js";
 import { parseYaml, stringifyYaml } from "./yaml.js";
@@ -283,7 +284,7 @@ export async function addDeviation(
 ): Promise<{ mode: WorkflowMode; deviations: WorkflowDeviation[]; shots: WorkflowShotMode[] }> {
   const current = await readDeviations(projectRoot);
   if (current.issues.length > 0) {
-    throw new Error(`${current.issues[0].code}: ${current.issues[0].message}`);
+    throw new CliUserError(`${current.issues[0].code}: ${current.issues[0].message}`, undefined, current.issues[0].code);
   }
   const next: WorkflowDeviation = {
     rule: input.rule.trim(),
@@ -293,7 +294,7 @@ export async function addDeviation(
     confirmed_at: new Date().toISOString()
   };
   if (!next.rule) {
-    throw new Error("Deviation rule must not be empty");
+    throw new CliUserError("Deviation rule must not be empty");
   }
   const alreadyExists = current.deviations.some(
     (deviation) =>
@@ -301,7 +302,11 @@ export async function addDeviation(
       normalizeScopeForCompare(deviation.scope) === normalizeScopeForCompare(next.scope)
   );
   if (alreadyExists) {
-    throw new Error(`Deviation already exists: ${next.rule}${next.scope ? ` (${next.scope})` : ""}`);
+    throw new CliUserError(
+      `Deviation already exists: ${next.rule}${next.scope ? ` (${next.scope})` : ""}`,
+      undefined,
+      "deviation-already-exists"
+    );
   }
   const deviations = [...current.deviations, next];
   await writeDeviations(projectRoot, deviations, current.mode, current.shots);
@@ -322,11 +327,11 @@ export async function removeDeviation(
   const allScopes = options.allScopes === true;
   const trimmedScope = scope?.trim();
   if (allScopes && trimmedScope) {
-    throw new Error("Cannot combine --scope with --all-scopes when removing a deviation");
+    throw new CliUserError("Cannot combine --scope with --all-scopes when removing a deviation");
   }
   const current = await readDeviations(projectRoot);
   if (current.issues.length > 0) {
-    throw new Error(`${current.issues[0].code}: ${current.issues[0].message}`);
+    throw new CliUserError(`${current.issues[0].code}: ${current.issues[0].message}`, undefined, current.issues[0].code);
   }
   const targetScopeKey = normalizeScopeForCompare(trimmedScope);
   const deviations = current.deviations.filter((deviation) => {
@@ -339,7 +344,7 @@ export async function removeDeviation(
     return normalizeScopeForCompare(deviation.scope) !== targetScopeKey;
   });
   if (deviations.length === current.deviations.length) {
-    throw new Error(
+    throw new CliUserError(
       `Deviation not found: ${rule}${trimmedScope ? ` (${trimmedScope})` : allScopes ? " (all scopes)" : " (global/unscoped)"}`
     );
   }
@@ -350,7 +355,7 @@ export async function removeDeviation(
 export async function setWorkflowMode(projectRoot: string, mode: WorkflowMode): Promise<DeviationsReadResult> {
   const current = await readDeviations(projectRoot);
   if (current.issues.length > 0) {
-    throw new Error(`${current.issues[0].code}: ${current.issues[0].message}`);
+    throw new CliUserError(`${current.issues[0].code}: ${current.issues[0].message}`, undefined, current.issues[0].code);
   }
   await writeDeviations(projectRoot, current.deviations, mode, current.shots);
   return { ...current, mode };
@@ -364,15 +369,15 @@ export async function setShotMode(
 ): Promise<DeviationsReadResult> {
   const current = await readDeviations(projectRoot);
   if (current.issues.length > 0) {
-    throw new Error(`${current.issues[0].code}: ${current.issues[0].message}`);
+    throw new CliUserError(`${current.issues[0].code}: ${current.issues[0].message}`, undefined, current.issues[0].code);
   }
   const trimmedShotId = shotId.trim();
   if (!trimmedShotId) {
-    throw new Error("Shot id must not be empty");
+    throw new CliUserError("Shot id must not be empty");
   }
   const normalizedShotId = normalizeDeviationShotId(trimmedShotId);
   if (!normalizedShotId) {
-    throw new Error(`Invalid shot id: ${trimmedShotId}. Expected shot-002, SHOT-002, 镜头-002, or 2.`);
+    throw new CliUserError(`Invalid shot id: ${trimmedShotId}. Expected shot-002, SHOT-002, 镜头-002, or 2.`);
   }
   const without = current.shots.filter(
     (shot) => (normalizeDeviationShotId(shot.id) ?? shot.id) !== normalizedShotId
@@ -385,7 +390,7 @@ export async function setShotMode(
 export async function removeShotMode(projectRoot: string, shotId: string): Promise<DeviationsReadResult> {
   const current = await readDeviations(projectRoot);
   if (current.issues.length > 0) {
-    throw new Error(`${current.issues[0].code}: ${current.issues[0].message}`);
+    throw new CliUserError(`${current.issues[0].code}: ${current.issues[0].message}`, undefined, current.issues[0].code);
   }
   const trimmedShotId = shotId.trim();
   const normalizedTarget = normalizeDeviationShotId(trimmedShotId) ?? trimmedShotId;
@@ -393,7 +398,7 @@ export async function removeShotMode(projectRoot: string, shotId: string): Promi
     (shot) => (normalizeDeviationShotId(shot.id) ?? shot.id) !== normalizedTarget
   );
   if (shots.length === current.shots.length) {
-    throw new Error(`Shot mode not found: ${shotId}`);
+    throw new CliUserError(`Shot mode not found: ${shotId}`);
   }
   await writeDeviations(projectRoot, current.deviations, current.mode, shots);
   return { ...current, shots };

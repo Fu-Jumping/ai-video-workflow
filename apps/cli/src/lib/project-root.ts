@@ -28,6 +28,41 @@ export async function assertExistingDirectory(targetPath: string, label: string)
   }
 }
 
+export async function resolveDeepestExistingRealPath(targetPath: string, maxDepth = 10): Promise<string> {
+  const resolved = path.resolve(targetPath);
+  const tail: string[] = [];
+  let current = resolved;
+  while (true) {
+    try {
+      const real = await fs.realpath(current);
+      return tail.length > 0 ? path.join(real, ...tail.reverse()) : real;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        return resolved;
+      }
+      // Dangling symlink: resolve its link target once so containment checks cannot be bypassed.
+      const lstat = await fs.lstat(current).catch(() => null);
+      if (lstat?.isSymbolicLink() && maxDepth > 0) {
+        const linkTarget = await fs.readlink(current).catch(() => null);
+        if (linkTarget) {
+          const resolvedLinkTarget = path.resolve(path.dirname(current), linkTarget);
+          const nextPath = tail.length > 0 ? path.join(resolvedLinkTarget, ...tail.reverse()) : resolvedLinkTarget;
+          if (!samePath(nextPath, resolved)) {
+            return resolveDeepestExistingRealPath(nextPath, maxDepth - 1);
+          }
+        }
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return resolved;
+      }
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
 export async function findContainingProjectRoot(startPath: string): Promise<string | null> {
   let current = path.resolve(startPath);
   if ((await fs.pathExists(current)) && (await fs.stat(current)).isFile()) {
@@ -100,7 +135,7 @@ export async function assertCanSyncProject(projectRoot: string, repoRoot: string
   await readWorkflowProjectConfig(projectRoot);
 }
 
-async function findContainingToolRepositoryRoot(startPath: string): Promise<string | null> {
+export async function findContainingToolRepositoryRoot(startPath: string): Promise<string | null> {
   let current = path.resolve(startPath);
   if ((await fs.pathExists(current)) && (await fs.stat(current)).isFile()) {
     current = path.dirname(current);
@@ -119,32 +154,43 @@ async function findContainingToolRepositoryRoot(startPath: string): Promise<stri
 
 export async function assertCanInitializeProject(targetRoot: string, projectName: string, force = false): Promise<string> {
   const resolvedTargetRoot = path.resolve(targetRoot);
-  const containingToolRepo = await findContainingToolRepositoryRoot(resolvedTargetRoot);
+  const canonicalTargetRoot = await resolveDeepestExistingRealPath(resolvedTargetRoot);
+  const containingToolRepo =
+    (await findContainingToolRepositoryRoot(resolvedTargetRoot)) ??
+    (await findContainingToolRepositoryRoot(canonicalTargetRoot));
   if (containingToolRepo) {
     throw new CliUserError(
       `Refusing to initialize a project inside the cranefilm tool repository: ${containingToolRepo}`
     );
   }
-  const containingProject = await findContainingProjectRoot(resolvedTargetRoot);
+  const containingProject =
+    (await findContainingProjectRoot(resolvedTargetRoot)) ??
+    (await findContainingProjectRoot(canonicalTargetRoot));
   if (containingProject) {
     throw new CliUserError(`Refusing to create a nested project inside existing cranefilm project: ${containingProject}`);
   }
 
   const projectRoot = path.resolve(resolvedTargetRoot, projectName);
-  if (await isToolRepositoryRoot(projectRoot)) {
+  const canonicalProjectRoot = await resolveDeepestExistingRealPath(projectRoot);
+  if ((await isToolRepositoryRoot(projectRoot)) || (await isToolRepositoryRoot(canonicalProjectRoot))) {
     throw new CliUserError(
       `Refusing to initialize a project over the cranefilm tool repository: ${projectRoot}`
     );
   }
 
   const homeDir = path.resolve(os.homedir());
+  const canonicalHomeDir = await resolveDeepestExistingRealPath(homeDir);
   const blockedExactRoots = [
     path.parse(projectRoot).root,
+    path.parse(canonicalProjectRoot).root,
     homeDir,
     path.join(homeDir, "Desktop"),
-    path.join(homeDir, "Documents")
+    path.join(homeDir, "Documents"),
+    canonicalHomeDir,
+    path.join(canonicalHomeDir, "Desktop"),
+    path.join(canonicalHomeDir, "Documents")
   ];
-  if (blockedExactRoots.some((blocked) => samePath(projectRoot, blocked))) {
+  if (blockedExactRoots.some((blocked) => samePath(projectRoot, blocked) || samePath(canonicalProjectRoot, blocked))) {
     throw new CliUserError(
       `Refusing to initialize a project directly at a high-risk root directory: ${projectRoot}. Choose a dedicated project subdirectory instead.`
     );

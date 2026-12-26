@@ -16,38 +16,89 @@ import { projectionManifestPath, readProjectionManifest } from "../src/lib/obsid
 import { verifyObsidianVault } from "../src/lib/obsidian/verify.js";
 import { resolveInProjectObsidianView } from "../src/lib/view-layer.js";
 
+import { createCachedTemplatePool } from "./helpers/cached-project-template.js";
 import { disposeLegacyExampleRoots, legacyExampleRoot, officialExampleRoot } from "./legacy-example.js";
 
 const tempRoots: string[] = [];
+const templatePool = createCachedTemplatePool("avw-maintenance-tpl-");
+const storyProjectionByKey = new Map<string, string>();
 
 afterEach(async () => {
   await Promise.all(tempRoots.splice(0).map((dir) => fs.remove(dir)));
 });
 
 afterAll(async () => {
-  await disposeLegacyExampleRoots();
+  storyProjectionByKey.clear();
+  await Promise.all([disposeLegacyExampleRoots(), templatePool.disposeAll()]);
 });
 
 async function seedProject(projectName = "demo-project"): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-maintenance-"));
   tempRoots.push(root);
-  await createProject({
-    targetRoot: root,
-    projectName,
-    pack: "official-ai-video",
-    ide: "codex",
-    imagePlatform: "openai",
-    videoPlatform: "runway"
+  const projectRoot = path.join(root, projectName);
+  await templatePool.clone(`seed:${projectName}`, projectRoot, async (scratchRoot) => {
+    await createProject({
+      targetRoot: scratchRoot,
+      projectName,
+      pack: "official-ai-video",
+      ide: "codex",
+      imagePlatform: "openai",
+      videoPlatform: "runway"
+    });
+    return path.join(scratchRoot, projectName);
   });
-  return path.join(root, projectName);
+  return projectRoot;
 }
 
-async function seedOfficialExampleProject(): Promise<string> {
+async function seedProjectWithView(
+  projectName = "demo-project"
+): Promise<{ projectRoot: string; vaultRoot: string; storyProjectionPath: string }> {
+  const key = `seed-view:${projectName}`;
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-maintenance-"));
+  tempRoots.push(root);
+  const projectRoot = path.join(root, projectName);
+  await templatePool.clone(key, projectRoot, async (scratchRoot) => {
+    const baseProject = path.join(scratchRoot, projectName);
+    await createProject({
+      targetRoot: scratchRoot,
+      projectName,
+      pack: "official-ai-video",
+      ide: "codex",
+      imagePlatform: "openai",
+      videoPlatform: "runway"
+    });
+    const { storyProjectionPath } = await exportView(baseProject);
+    storyProjectionByKey.set(key, storyProjectionPath);
+    return baseProject;
+  });
+  return {
+    projectRoot,
+    vaultRoot: resolveInProjectObsidianView(projectRoot),
+    storyProjectionPath: storyProjectionByKey.get(key) ?? ""
+  };
+}
+
+async function seedOfficialExampleWithView(): Promise<{
+  projectRoot: string;
+  vaultRoot: string;
+  storyProjectionPath: string;
+}> {
+  const key = "official-example-view";
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-maintenance-example-"));
   tempRoots.push(root);
   const projectRoot = path.join(root, "官方示例-云上早市");
-  await fs.copy(officialExampleRoot(), projectRoot);
-  return projectRoot;
+  await templatePool.clone(key, projectRoot, async (scratchRoot) => {
+    const baseProject = path.join(scratchRoot, "官方示例-云上早市");
+    await fs.copy(officialExampleRoot(), baseProject);
+    const { storyProjectionPath } = await exportView(baseProject);
+    storyProjectionByKey.set(key, storyProjectionPath);
+    return baseProject;
+  });
+  return {
+    projectRoot,
+    vaultRoot: resolveInProjectObsidianView(projectRoot),
+    storyProjectionPath: storyProjectionByKey.get(key) ?? ""
+  };
 }
 
 /** 旧格式口径的官方示例副本（03／04／05 同名目录），供断言旧投影路径的用例使用。 */
@@ -111,8 +162,7 @@ describe("parseCleanViewFilter", () => {
 
 describe("cleanInProjectObsidianView", () => {
   test("removes manifest-tracked generated files while preserving user-authored notes", async () => {
-    const projectRoot = await seedProject();
-    const { vaultRoot, storyProjectionPath } = await exportView(projectRoot);
+    const { projectRoot, vaultRoot, storyProjectionPath } = await seedProjectWithView();
     const userNote = path.join(vaultRoot, "04_个人笔记", "manual-review.md");
     await fs.writeFile(userNote, "# 手写审阅\n\n这条笔记应该保留。\n", "utf8");
 
@@ -127,8 +177,7 @@ describe("cleanInProjectObsidianView", () => {
   });
 
   test("dry-run reports generated files without deleting them", async () => {
-    const projectRoot = await seedProject();
-    const { vaultRoot, storyProjectionPath } = await exportView(projectRoot);
+    const { projectRoot, vaultRoot, storyProjectionPath } = await seedProjectWithView();
 
     const result = await cleanInProjectObsidianView({ projectRoot, dryRun: true });
 
@@ -138,8 +187,7 @@ describe("cleanInProjectObsidianView", () => {
   });
 
   test("dry-run can be scoped to generated canvas files", async () => {
-    const projectRoot = await seedOfficialExampleProject();
-    const { vaultRoot } = await exportView(projectRoot);
+    const { projectRoot, vaultRoot } = await seedOfficialExampleWithView();
 
     const result = await cleanInProjectObsidianView({
       projectRoot,
@@ -162,8 +210,7 @@ describe("cleanInProjectObsidianView", () => {
   });
 
   test("dry-run can be scoped by workflow step", async () => {
-    const projectRoot = await seedOfficialExampleProject();
-    await exportView(projectRoot);
+    const { projectRoot } = await seedOfficialExampleWithView();
 
     const result = await cleanInProjectObsidianView({
       projectRoot,
@@ -186,8 +233,7 @@ describe("cleanInProjectObsidianView", () => {
   });
 
   test("dry-run can be scoped to Step 0 research files", async () => {
-    const projectRoot = await seedProject();
-    await exportView(projectRoot);
+    const { projectRoot } = await seedProjectWithView();
 
     const result = await cleanInProjectObsidianView({
       projectRoot,
@@ -224,8 +270,7 @@ describe("cleanInProjectObsidianView", () => {
   });
 
   test("dry-run can be scoped by vault directory", async () => {
-    const projectRoot = await seedOfficialExampleProject();
-    await exportView(projectRoot);
+    const { projectRoot } = await seedOfficialExampleWithView();
 
     const result = await cleanInProjectObsidianView({
       projectRoot,
@@ -239,8 +284,7 @@ describe("cleanInProjectObsidianView", () => {
   });
 
   test("dry-run can be scoped by generated Markdown property", async () => {
-    const projectRoot = await seedOfficialExampleProject();
-    await exportView(projectRoot);
+    const { projectRoot } = await seedOfficialExampleWithView();
 
     const result = await cleanInProjectObsidianView({
       projectRoot,
@@ -255,8 +299,7 @@ describe("cleanInProjectObsidianView", () => {
   });
 
   test("filtered clean updates the manifest and preserves untracked notes", async () => {
-    const projectRoot = await seedOfficialExampleProject();
-    const { vaultRoot } = await exportView(projectRoot);
+    const { projectRoot, vaultRoot } = await seedOfficialExampleWithView();
     const userNote = path.join(vaultRoot, "04_个人笔记", "manual-review.md");
     await fs.writeFile(userNote, "# 手写审阅\n\n局部清理也应该保留。\n", "utf8");
 
@@ -276,8 +319,7 @@ describe("cleanInProjectObsidianView", () => {
   });
 
   test("filtered clean is a no-op when generated files do not match", async () => {
-    const projectRoot = await seedOfficialExampleProject();
-    await exportView(projectRoot);
+    const { projectRoot } = await seedOfficialExampleWithView();
 
     const result = await cleanInProjectObsidianView({
       projectRoot,
@@ -289,8 +331,7 @@ describe("cleanInProjectObsidianView", () => {
   });
 
   test("refuses unsafe paths recorded in the projection manifest", async () => {
-    const projectRoot = await seedProject();
-    const { vaultRoot } = await exportView(projectRoot);
+    const { projectRoot, vaultRoot } = await seedProjectWithView();
     const outsideFile = path.join(vaultRoot, "..", "escape.md");
     const manifest = await readProjectionManifest(vaultRoot);
     await fs.writeFile(outsideFile, "# must remain\n", "utf8");
@@ -333,8 +374,7 @@ describe("cleanInProjectObsidianView", () => {
   });
 
   test("refuses to clean a view containing Git metadata", async () => {
-    const projectRoot = await seedProject();
-    const { vaultRoot } = await exportView(projectRoot);
+    const { projectRoot, vaultRoot } = await seedProjectWithView();
     await fs.ensureDir(path.join(vaultRoot, ".git"));
     await fs.writeFile(path.join(vaultRoot, ".git", "config"), "[core]\n", "utf8");
 
@@ -345,8 +385,7 @@ describe("cleanInProjectObsidianView", () => {
 
 describe("rebuildInProjectObsidianView", () => {
   test("cleans, exports, verifies, and preserves untracked user notes", async () => {
-    const projectRoot = await seedOfficialExampleProject();
-    const { vaultRoot, storyProjectionPath } = await exportView(projectRoot);
+    const { projectRoot, vaultRoot, storyProjectionPath } = await seedOfficialExampleWithView();
     const userNote = path.join(vaultRoot, "04_个人笔记", "manual-review.md");
     await fs.writeFile(userNote, "# 手写审阅\n\n这条笔记应该保留。\n", "utf8");
     await fs.appendFile(path.join(projectRoot, "01_概念策划", "故事内核.md"), "\n重建后应该出现在观看层。\n", "utf8");
@@ -365,8 +404,7 @@ describe("rebuildInProjectObsidianView", () => {
   });
 
   test("dry-run does not sync, clean, export, or verify on disk", async () => {
-    const projectRoot = await seedOfficialExampleProject();
-    const { vaultRoot, storyProjectionPath } = await exportView(projectRoot);
+    const { projectRoot, vaultRoot, storyProjectionPath } = await seedOfficialExampleWithView();
     const before = await fs.readFile(path.join(vaultRoot, storyProjectionPath), "utf8");
 
     const result = await rebuildInProjectObsidianView({
@@ -383,8 +421,7 @@ describe("rebuildInProjectObsidianView", () => {
   });
 
   test("skip-sync rebuilds the view without restoring missing IDE runtime files", async () => {
-    const projectRoot = await seedOfficialExampleProject();
-    await exportView(projectRoot);
+    const { projectRoot } = await seedOfficialExampleWithView();
     await fs.remove(path.join(projectRoot, ".codex"));
 
     await expect(
@@ -398,8 +435,7 @@ describe("rebuildInProjectObsidianView", () => {
   });
 
   test("filtered rebuild recreates only the matched missing projection files and verifies", async () => {
-    const projectRoot = await seedOfficialExampleProject();
-    const { vaultRoot } = await exportView(projectRoot);
+    const { projectRoot, vaultRoot } = await seedOfficialExampleWithView();
     const shotTwoSource = path.join(projectRoot, "03_分镜与镜头", "场-001_云上早市", "镜头组-001_清晨邀约", "镜头-002_云上早市的黑伞", "00_镜头-002_云上早市的黑伞.md");
     await fs.appendFile(shotTwoSource, "\n局部重建后应该出现在镜头 002 观看层。\n", "utf8");
 

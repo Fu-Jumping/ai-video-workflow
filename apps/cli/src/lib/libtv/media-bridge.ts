@@ -53,11 +53,17 @@ export interface LibTvMediaLocation {
 export interface LibTvMediaLocations {
   shots: Map<string, LibTvMediaLocation>;
   groups: Map<string, LibTvMediaLocation>;
+  /** 按 `${sceneId}/${groupId}` 复合键索引，避免跨场同号镜头组互相覆盖。 */
+  groupsBySceneAndId?: Map<string, LibTvMediaLocation>;
 }
 
 /** 从 03_分镜与镜头/ 建立 shot/group → 场目录、组目录、镜头目录、镜头短标题 的映射。 */
 export async function buildLibTvMediaLocations(projectRoot: string): Promise<LibTvMediaLocations> {
-  const result: LibTvMediaLocations = { shots: new Map(), groups: new Map() };
+  const result: LibTvMediaLocations = {
+    shots: new Map(),
+    groups: new Map(),
+    groupsBySceneAndId: new Map()
+  };
   const contentRoot = path.join(projectRoot, CONTENT_ROOT_DIRECTORY);
   if (!(await fs.pathExists(contentRoot))) return result;
 
@@ -75,7 +81,10 @@ export async function buildLibTvMediaLocations(projectRoot: string): Promise<Lib
         sceneDirectory: sceneDirectory.name,
         groupDirectory: groupEntry.name
       };
-      result.groups.set(groupId, groupLocation);
+      result.groupsBySceneAndId!.set(`${sceneId}/${groupId}`, groupLocation);
+      if (!result.groups.has(groupId)) {
+        result.groups.set(groupId, groupLocation);
+      }
       for (const shotEntry of await fs.readdir(groupDirAbs, { withFileTypes: true })) {
         if (shotEntry.isDirectory()) {
           const shotId = shotIdFromDirectory(shotEntry.name);

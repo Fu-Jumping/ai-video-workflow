@@ -61,7 +61,30 @@ function asJson(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-export function listStaticMcpResourceDescriptors(pack: string): McpStaticResourceDescriptor[] {
+export const DYNAMIC_MCP_RESOURCE_DESCRIPTORS: readonly McpStaticResourceDescriptor[] = [
+  {
+    uri: "cranefilm://review/annotations",
+    name: "待返修工单",
+    mimeType: "application/json"
+  },
+  {
+    uri: "cranefilm://review/queue",
+    name: "审阅队列与未推送改动",
+    mimeType: "application/json"
+  },
+  {
+    uri: "cranefilm://media/status",
+    name: "媒体与参考库状态",
+    mimeType: "application/json"
+  },
+  {
+    uri: "cranefilm://dreamina/status",
+    name: "即梦画布绑定状态",
+    mimeType: "application/json"
+  }
+];
+
+export function listPureStaticMcpResourceDescriptors(pack: string): McpStaticResourceDescriptor[] {
   return [
     {
       uri: "cranefilm://project/summary",
@@ -76,26 +99,6 @@ export function listStaticMcpResourceDescriptors(pack: string): McpStaticResourc
     {
       uri: "cranefilm://libtv/status",
       name: "LibTV 执行状态",
-      mimeType: "application/json"
-    },
-    {
-      uri: "cranefilm://review/annotations",
-      name: "待返修工单",
-      mimeType: "application/json"
-    },
-    {
-      uri: "cranefilm://review/queue",
-      name: "审阅队列与未推送改动",
-      mimeType: "application/json"
-    },
-    {
-      uri: "cranefilm://media/status",
-      name: "媒体与参考库状态",
-      mimeType: "application/json"
-    },
-    {
-      uri: "cranefilm://dreamina/status",
-      name: "即梦画布绑定状态",
       mimeType: "application/json"
     },
     {
@@ -124,6 +127,11 @@ export function listStaticMcpResourceDescriptors(pack: string): McpStaticResourc
       mimeType: "text/markdown"
     }
   ];
+}
+
+export function listStaticMcpResourceDescriptors(pack: string): McpStaticResourceDescriptor[] {
+  const pureStatic = listPureStaticMcpResourceDescriptors(pack);
+  return [...pureStatic.slice(0, 3), ...DYNAMIC_MCP_RESOURCE_DESCRIPTORS, ...pureStatic.slice(3)];
 }
 
 export function buildMcpProjectSummary(context: McpProjectContext): McpProjectSummary {
@@ -231,7 +239,9 @@ function packOverviewMarkdown(context: McpProjectContext): string {
 }
 
 export function buildStaticMcpResources(context: McpProjectContext): McpResourceDefinition[] {
-  const descriptors = listStaticMcpResourceDescriptors(context.project.pack);
+  // 仅构造纯静态上下文资源；4 个实时动态资源（review/annotations、review/queue、media/status、dreamina/status）
+  // 由 MCP server 实时异步加载，绝不在静态快照里返回假空对象误导调用方。
+  const descriptors = listPureStaticMcpResourceDescriptors(context.project.pack);
   const textByUri: Record<string, string> = {
     "cranefilm://project/summary": asJson(buildMcpProjectSummary(context)),
     "cranefilm://project/config": asJson({
@@ -239,59 +249,6 @@ export function buildStaticMcpResources(context: McpProjectContext): McpResource
       config: context.config
     }),
     "cranefilm://libtv/status": asJson(context.libtv),
-    "cranefilm://review/annotations": asJson({
-      openCount: 0,
-      resolvedCount: 0,
-      totalCount: 0,
-      hasLegacyNotes: false,
-      annotations: []
-    }),
-    "cranefilm://review/queue": asJson({
-      ok: true,
-      baselineStatus: "missing",
-      pendingCount: 0,
-      resolvedTotalCount: 0,
-      resolvedHasMore: false,
-      archivedCount: 0,
-      unpushedFileCount: 0,
-      hasUnpushedChanges: false,
-      includeChecks: false,
-      includeDiffs: false,
-      pendingBatches: [],
-      resolvedBatches: [],
-      unpushedBatch: null
-    }),
-    "cranefilm://media/status": asJson({
-      ok: true,
-      records: {
-        totalRecords: 0,
-        totalCandidates: 0,
-        selectedRecords: 0,
-        enabledCount: 0,
-        byCategory: {
-          keyframe: { records: 0, candidates: 0, selectedRecords: 0, enabledCount: 0 },
-          video: { records: 0, candidates: 0, selectedRecords: 0, enabledCount: 0 },
-          transition: { records: 0, candidates: 0, selectedRecords: 0, enabledCount: 0 },
-          setting: { records: 0, candidates: 0, selectedRecords: 0, enabledCount: 0 },
-          character: { records: 0, candidates: 0, selectedRecords: 0, enabledCount: 0 },
-          scene: { records: 0, candidates: 0, selectedRecords: 0, enabledCount: 0 },
-          prop: { records: 0, candidates: 0, selectedRecords: 0, enabledCount: 0 },
-          style: { records: 0, candidates: 0, selectedRecords: 0, enabledCount: 0 }
-        },
-        items: []
-      }
-    }),
-    "cranefilm://dreamina/status": asJson({
-      ok: true,
-      exists: false,
-      corrupt: false,
-      bindingsPath: ".cranefilm/dreamina-bindings.json",
-      bound: false,
-      canvas: null,
-      referenceCount: 0,
-      references: [],
-      updatedAt: null
-    }),
     [`cranefilm://pack/${context.project.pack}/overview`]: packOverviewMarkdown(context),
     "cranefilm://workflow/steps": asJson(context.steps),
     "cranefilm://shots/index": asJson(

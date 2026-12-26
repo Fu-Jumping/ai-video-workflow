@@ -1,7 +1,7 @@
 import fs from "fs-extra";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterAll, afterEach, describe, expect, test } from "vitest";
 
 import { createProject } from "../src/lib/init.js";
 import { exportObsidianVault } from "../src/lib/obsidian/export.js";
@@ -9,9 +9,15 @@ import { REVISION_ANNOTATION_REL_PATH } from "../src/lib/review-queue.js";
 import { syncProject } from "../src/lib/sync.js";
 import type { Ide, Platform } from "../src/lib/types.js";
 import { verifyProject } from "../src/lib/verify.js";
+import { createCachedTemplatePool } from "./helpers/cached-project-template.js";
 
 const tempRoots: string[] = [];
 const repoRoot = path.resolve(__dirname, "../../..");
+const templatePool = createCachedTemplatePool("avw-verify-tpl-");
+
+afterAll(async () => {
+  await templatePool.disposeAll();
+});
 
 /**
  * 把这个测试项目改回「非内容树平铺模式」：删掉 project.config.yaml 里的 content 键，
@@ -46,25 +52,30 @@ async function seedLegacyShotGroupDescription(projectRoot: string): Promise<void
   );
 }
 
-/** 建一个同步好的旧格式项目（见 dropContentFormatVersion）。 */
+/** 建一个同步好的旧格式项目（见 dropContentFormatVersion）；按 (ide, videoPlatform) 缓存只读基准并克隆隔离副本。 */
 async function createSyncedProject(root: string, ide: Ide, videoPlatform: Platform = "veo"): Promise<string> {
-  await createProject({
-    targetRoot: root,
-    projectName: `${ide}-verify-project`,
-    pack: "official-ai-video",
-    ide,
-    imagePlatform: "openai",
-    videoPlatform
+  const projectName = `${ide}-verify-project`;
+  const projectRoot = path.join(root, projectName);
+  await templatePool.clone(`${ide}:${videoPlatform}`, projectRoot, async (scratchRoot) => {
+    await createProject({
+      targetRoot: scratchRoot,
+      projectName,
+      pack: "official-ai-video",
+      ide,
+      imagePlatform: "openai",
+      videoPlatform
+    });
+    const baseProjectRoot = path.join(scratchRoot, projectName);
+    await syncProject({
+      repoRoot,
+      projectRoot: baseProjectRoot,
+      ide,
+      pack: "official-ai-video"
+    });
+    await dropContentFormatVersion(baseProjectRoot);
+    await seedLegacyShotGroupDescription(baseProjectRoot);
+    return baseProjectRoot;
   });
-  const projectRoot = path.join(root, `${ide}-verify-project`);
-  await syncProject({
-    repoRoot,
-    projectRoot,
-    ide,
-    pack: "official-ai-video"
-  });
-  await dropContentFormatVersion(projectRoot);
-  await seedLegacyShotGroupDescription(projectRoot);
   return projectRoot;
 }
 

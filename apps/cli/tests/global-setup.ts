@@ -1,30 +1,61 @@
 import fs from "fs-extra";
+import os from "node:os";
 import path from "node:path";
 
 import { syncProject } from "../src/lib/sync.js";
 
+const GENERATED_EXAMPLE_ENTRIES = new Set([
+  ".agents",
+  ".claude",
+  ".clinerules",
+  ".codex",
+  ".cursor",
+  ".github",
+  ".tmp",
+  ".trae",
+  ".windsurfrules",
+  "GEMINI.md",
+  "_views"
+]);
+
 /**
  * Runs once before the whole vitest suite. Several test files verify or export the official
- * example project, which requires its `.codex/` runtime mirror. The mirror is gitignored and
- * therefore absent in a clean clone, so tests bootstrap it here. Without this setup,
- * `pnpm test` fails out of the box with `missing-ide-runtime` errors.
+ * example project, which requires its `.codex/` runtime mirror. Rather than mutating the
+ * git-tracked `examples/官方示例-云上早市` directory in place, clone it into an isolated temp
+ * directory, sync only inside the clone, expose its path via `AVW_TEST_SYNCED_EXAMPLE_ROOT`,
+ * and remove the clone during teardown.
  */
-export default async function globalSetup(): Promise<void> {
+export default async function globalSetup(): Promise<() => Promise<void>> {
   const repoRoot = path.resolve(__dirname, "..", "..", "..");
-  const projectRoot = path.join(repoRoot, "examples", "官方示例-云上早市");
-  const gitignorePath = path.join(projectRoot, ".gitignore");
-  const originalGitignore = (await fs.pathExists(gitignorePath)) ? await fs.readFile(gitignorePath) : null;
+  const sourceExampleRoot = path.join(repoRoot, "examples", "官方示例-云上早市");
+  const rawTempBaseRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-synced-example-"));
+  const tempBaseRoot = await fs.realpath(rawTempBaseRoot);
+  const syncedProjectRoot = path.join(tempBaseRoot, "官方示例-云上早市");
+
   try {
+    await fs.copy(sourceExampleRoot, syncedProjectRoot, {
+      filter: (srcPath) => {
+        const rel = path.relative(sourceExampleRoot, srcPath);
+        if (!rel) return true;
+        const topSegment = rel.split(path.sep)[0] ?? "";
+        return !GENERATED_EXAMPLE_ENTRIES.has(topSegment);
+      }
+    });
     await syncProject({
       repoRoot,
-      projectRoot,
+      projectRoot: syncedProjectRoot,
       pack: "official-ai-video",
       ide: "codex"
     });
-  } finally {
-    // 保持受跟踪示例目录干净：仅保留被 .gitignore 忽略的 .codex/ 运行镜像，避免跑测试污染工作区
-    if (originalGitignore !== null) {
-      await fs.writeFile(gitignorePath, originalGitignore);
-    }
+    process.env.AVW_TEST_SYNCED_EXAMPLE_ROOT = syncedProjectRoot;
+  } catch (error) {
+    delete process.env.AVW_TEST_SYNCED_EXAMPLE_ROOT;
+    await fs.remove(tempBaseRoot);
+    throw error;
   }
+
+  return async () => {
+    delete process.env.AVW_TEST_SYNCED_EXAMPLE_ROOT;
+    await fs.remove(tempBaseRoot);
+  };
 }

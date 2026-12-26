@@ -1,6 +1,7 @@
 import fs from "fs-extra";
 import path from "node:path";
 
+import { CliUserError } from "./cli-errors.js";
 import { CONTENT_ROOT_DIRECTORY, STEP_DIR_BY_NUMBER, WORKFLOW_STEPS } from "./constants.js";
 import {
   collectLockedPromptOverrides,
@@ -471,7 +472,7 @@ function matchedSettingRefNeedles(relPath: string, content: string, keyword: str
 export async function analyzeImpact(projectRoot: string, keyword: string): Promise<ImpactResult> {
   const trimmed = keyword.trim();
   if (trimmed.length === 0) {
-    throw new Error("Impact keyword must not be empty.");
+    throw new CliUserError("Impact keyword must not be empty.");
   }
 
   const contentTree = await readContentTreeIndex(projectRoot);

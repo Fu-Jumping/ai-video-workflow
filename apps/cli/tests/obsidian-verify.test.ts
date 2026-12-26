@@ -8,21 +8,45 @@ import { exportObsidianVault } from "../src/lib/obsidian/export.js";
 import { hashContent, projectionManifestPath, readProjectionManifest, renderProjectionManifest } from "../src/lib/obsidian/manifest.js";
 import { verifyObsidianVault } from "../src/lib/obsidian/verify.js";
 
-import { disposeLegacyExampleRoots, legacyExampleRoot } from "./legacy-example.js";
+import { createCachedTemplatePool } from "./helpers/cached-project-template.js";
+import { disposeLegacyExampleRoots, legacyExampleRoot, officialExampleRoot } from "./legacy-example.js";
 import type { ObsidianProjectionManifest } from "../src/lib/obsidian/types.js";
 
 const tempRoots: string[] = [];
+const vaultPool = createCachedTemplatePool("avw-obsidian-verify-tpl-");
 
 afterEach(async () => {
   await Promise.all(tempRoots.splice(0).map((dir) => fs.remove(dir)));
 });
 
 afterAll(async () => {
-  await disposeLegacyExampleRoots();
+  await Promise.all([disposeLegacyExampleRoots(), vaultPool.disposeAll()]);
 });
 
-function officialExampleRoot(): string {
-  return path.resolve(__dirname, "..", "..", "..", "examples", "官方示例-云上早市");
+type CachedVaultVariant =
+  | "official-external"
+  | "official-in-project"
+  | "official-ui"
+  | "legacy-external"
+  | "legacy-in-project";
+
+/** 按变体缓存只读基准投影并深拷贝到隔离 outRoot，仅供破坏性/负向校验夹具使用。 */
+async function cloneExportedVault(variant: CachedVaultVariant, outRoot: string): Promise<string> {
+  return vaultPool.clone(variant, outRoot, async (scratchRoot) => {
+    const baseOut = path.join(scratchRoot, "vault");
+    if (variant === "official-external") {
+      await exportObsidianVault({ projectRoot: officialExampleRoot(), outRoot: baseOut, force: true, includePluginRecipes: true });
+    } else if (variant === "official-in-project") {
+      await exportObsidianVault({ projectRoot: officialExampleRoot(), outRoot: baseOut, force: true, includePluginRecipes: true, inProjectView: true });
+    } else if (variant === "official-ui") {
+      await exportObsidianVault({ projectRoot: officialExampleRoot(), outRoot: baseOut, force: true, includePluginRecipes: true, includeObsidianUi: true });
+    } else if (variant === "legacy-external") {
+      await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot: baseOut, force: true, includePluginRecipes: true });
+    } else {
+      await exportObsidianVault({ projectRoot: await legacyExampleRoot(), outRoot: baseOut, force: true, includePluginRecipes: true, inProjectView: true });
+    }
+    return baseOut;
+  });
 }
 
 async function refreshManifestEntryHash(outRoot: string, vaultPath: string): Promise<void> {
@@ -45,7 +69,7 @@ describe("verifyObsidianVault", () => {
     tempRoots.push(root);
     const validProjectRoot = officialExampleRoot();
     const outRoot = path.join(root, "vault");
-    await exportObsidianVault({ projectRoot: validProjectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
 
     const missingResult = await verifyObsidianVault({ projectRoot: path.join(root, "missing"), vaultRoot: outRoot });
     expect(missingResult.ok).toBe(false);
@@ -140,7 +164,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-missing-manifest-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, inProjectView: true });
+    await cloneExportedVault("official-in-project", outRoot);
     await fs.remove(path.join(outRoot, projectionManifestPath));
 
     const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
@@ -153,7 +177,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-hash-mismatch-"));
     tempRoots.push(outRoot);
     const projectRoot = await legacyExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, inProjectView: true });
+    await cloneExportedVault("legacy-in-project", outRoot);
     await fs.appendFile(path.join(outRoot, "01_阶段审核", "03_分镜与镜头", "镜头组-001", "镜头-001.md"), "\nManual generated-file edit.\n", "utf8");
 
     const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
@@ -166,7 +190,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-broken-markdown-link-"));
     tempRoots.push(outRoot);
     const projectRoot = await legacyExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("legacy-external", outRoot);
     const vaultPath = "01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001.md";
     const generatedPath = path.join(outRoot, ...vaultPath.split("/"));
     const nextContent = `${await fs.readFile(generatedPath, "utf8")}\n[断链](../../04_关键帧生成/missing.md)\n`;
@@ -198,7 +222,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-broken-heading-anchor-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
     const vaultPath = "02_按镜头联查/单镜头/shot-001.md";
     await fs.appendFile(path.join(outRoot, ...vaultPath.split("/")), "\n[[03_审阅工具/01_智能体交接.md#不存在段落|坏标题锚点]]\n", "utf8");
     await refreshManifestEntryHash(outRoot, vaultPath);
@@ -220,7 +244,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-broken-base-anchor-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
     const vaultPath = "00_开始审阅/00_项目首页.md";
     await fs.appendFile(path.join(outRoot, ...vaultPath.split("/")), "\n![[03_审阅工具/数据看板/镜头.base#不存在视图]]\n", "utf8");
     await refreshManifestEntryHash(outRoot, vaultPath);
@@ -242,7 +266,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-cn-source-"));
     tempRoots.push(outRoot);
     const projectRoot = await legacyExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("legacy-external", outRoot);
     const generatedPath = path.join(outRoot, "01_阶段审核", "03_分镜与镜头", "镜头组-001", "镜头-001.md");
     const content = await fs.readFile(generatedPath, "utf8");
     await fs.writeFile(generatedPath, content.replace(/^源文件路径: .*$/m, ""), "utf8");
@@ -258,7 +282,7 @@ describe("verifyObsidianVault", () => {
     tempRoots.push(projectRoot);
     await fs.copy(await legacyExampleRoot(), projectRoot);
     const outRoot = path.join(projectRoot, "_views", "obsidian");
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, inProjectView: true });
+    await cloneExportedVault("legacy-in-project", outRoot);
     await fs.appendFile(path.join(projectRoot, "03_分镜与镜头", "镜头组-001", "镜头-001.md"), "\nSource changed after projection export.\n", "utf8");
 
     const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
@@ -278,7 +302,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-schema-v1-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
     const manifest = (await readProjectionManifest(outRoot)) as ObsidianProjectionManifest;
     const schemaV1Manifest: ObsidianProjectionManifest = {
       ...manifest,
@@ -299,7 +323,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-absolute-manifest-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
     const manifest = (await readProjectionManifest(outRoot)) as ObsidianProjectionManifest;
     await fs.writeFile(
       path.join(outRoot, projectionManifestPath),
@@ -320,7 +344,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-missing-review-map-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
     await fs.remove(path.join(outRoot, "03_审阅工具", "全局画布", "审阅地图.canvas"));
 
     const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
@@ -334,7 +358,7 @@ describe("verifyObsidianVault", () => {
     tempRoots.push(root);
     const outRoot = path.join(root, "vault");
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
     await fs.writeFile(path.join(root, "outside.md"), "# Outside vault\n", "utf8");
 
     const reviewMapPath = path.join(outRoot, "03_审阅工具", "全局画布", "审阅地图.canvas");
@@ -360,7 +384,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-canvas-edge-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
 
     const reviewMapPath = path.join(outRoot, "03_审阅工具", "全局画布", "审阅地图.canvas");
     const reviewMap = (await fs.readJson(reviewMapPath)) as { edges: Array<Record<string, unknown>> };
@@ -389,7 +413,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-missing-base-view-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
     const workflowBase = path.join(outRoot, "03_审阅工具", "数据看板", "流程文件.base");
     const content = await fs.readFile(workflowBase, "utf8");
     await fs.writeFile(workflowBase, content.replace("审阅队列", "审阅队列已移除"), "utf8");
@@ -404,7 +428,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-invalid-ui-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, includeObsidianUi: true });
+    await cloneExportedVault("official-ui", outRoot);
     await fs.writeFile(path.join(outRoot, ".obsidian", "cranefilm-suggested", "bookmarks.json"), "{ invalid json", "utf8");
 
     const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
@@ -417,7 +441,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-missing-ui-route-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, includeObsidianUi: true });
+    await cloneExportedVault("official-ui", outRoot);
     const bookmarksPath = path.join(outRoot, ".obsidian", "cranefilm-suggested", "bookmarks.json");
     const bookmarks = await fs.readJson(bookmarksPath) as { items: Array<{ path?: string }> };
     bookmarks.items = bookmarks.items.filter((item) => item.path !== "03_审阅工具/01_智能体交接.md");
@@ -440,7 +464,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-missing-ui-path-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, includeObsidianUi: true });
+    await cloneExportedVault("official-ui", outRoot);
     const bookmarksPath = path.join(outRoot, ".obsidian", "cranefilm-suggested", "bookmarks.json");
     const bookmarks = await fs.readJson(bookmarksPath) as { items: Array<Record<string, unknown>> };
     bookmarks.items.push({ type: "file", ctime: 0, path: "不存在.md", title: "坏路径" });
@@ -463,7 +487,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-invalid-ui-workspace-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true, includeObsidianUi: true });
+    await cloneExportedVault("official-ui", outRoot);
     await fs.writeFile(path.join(outRoot, ".obsidian", "cranefilm-suggested", "workspace.json"), "{ invalid json", "utf8");
 
     const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
@@ -476,7 +500,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-shot-marker-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
     const shotReviewPath = path.join(outRoot, "02_按镜头联查", "单镜头", "shot-001.md");
     const content = await fs.readFile(shotReviewPath, "utf8");
     const nextContent = content.replace("## 5. 视频提示词", "## 5. 提示词桥接");
@@ -501,7 +525,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-shot-canvas-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
     await fs.remove(path.join(outRoot, "02_按镜头联查", "逐镜头审阅画布", "shot-001.canvas"));
 
     const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
@@ -514,7 +538,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-agent-handoff-missing-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
     await fs.remove(path.join(outRoot, "03_审阅工具", "01_智能体交接.md"));
 
     const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
@@ -527,7 +551,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-agent-shot-marker-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
     const shotReviewPath = path.join(outRoot, "02_按镜头联查", "单镜头", "shot-001.md");
     const content = await fs.readFile(shotReviewPath, "utf8");
     await fs.writeFile(shotReviewPath, content.replaceAll("[[03_审阅工具/01_智能体交接.md#2. 单镜头交接|智能体交接]]", "[[03_审阅工具/01_智能体交接.md|智能体交接]]"), "utf8");
@@ -542,7 +566,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-crlf-"));
     tempRoots.push(outRoot);
     const projectRoot = await legacyExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("legacy-external", outRoot);
     const vaultPath = "01_阶段审核/03_分镜与镜头/镜头组-001/镜头-001.md";
     const filePath = path.join(outRoot, ...vaultPath.split("/"));
     const crlf = (await fs.readFile(filePath, "utf8")).replace(/\r?\n/g, "\r\n");
@@ -558,7 +582,7 @@ describe("verifyObsidianVault", () => {
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-upper-ext-"));
     tempRoots.push(outRoot);
     const projectRoot = officialExampleRoot();
-    await exportObsidianVault({ projectRoot, outRoot, force: true, includePluginRecipes: true });
+    await cloneExportedVault("official-external", outRoot);
 
     await fs.outputFile(
       path.join(outRoot, "04_个人笔记", "TargetNote.MD"),

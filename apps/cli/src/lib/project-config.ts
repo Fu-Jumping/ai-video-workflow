@@ -75,6 +75,9 @@ const aspectRatioSchema = z
     { message: "both width and height must be positive numbers" }
   );
 
+const LIBTV_TARGET_ID_PATTERN = /^[A-Za-z][A-Za-z0-9:_-]{0,80}$/u;
+const FORBIDDEN_TARGET_IDS = new Set(["__proto__", "constructor", "prototype"]);
+
 export const projectConfigSchema = z.object({
   formatVersion: z.number().int().positive().optional(),
   minAppVersion: z.string().regex(SEMVER_PATTERN, "must be a valid semver version like 0.1.0").optional(),
@@ -127,7 +130,9 @@ export const projectConfigSchema = z.object({
     image_settings: z.record(z.string(), z.unknown()).optional(),
     video_settings: z.record(z.string(), z.unknown()).optional(),
     targets: z.record(
-      z.string().regex(/^[A-Za-z][A-Za-z0-9:_-]{0,80}$/u),
+      z.string().regex(LIBTV_TARGET_ID_PATTERN).refine((key) => !FORBIDDEN_TARGET_IDS.has(key), {
+        message: "forbidden libtv target id"
+      }),
       z.object({ model: z.string().min(1), settings: z.record(z.string(), z.unknown()).optional() }).strict()
     ).optional()
   }).optional(),
@@ -456,9 +461,6 @@ async function writeConfigFileAtomic(configPath: string, content: string): Promi
 /**
  * 按稳定生成目标 ID 写入或清除 libtv.targets 覆盖。保留项目配置的其它字段，写入前整体复验。
  */
-const LIBTV_TARGET_ID_PATTERN = /^[A-Za-z][A-Za-z0-9:_-]{0,80}$/u;
-const FORBIDDEN_TARGET_IDS = new Set(["__proto__", "constructor", "prototype"]);
-
 export async function setLibtvTargetOverride(
   projectRoot: string,
   targetId: string,

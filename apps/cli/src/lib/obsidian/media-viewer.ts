@@ -42,6 +42,7 @@ import {
   type HumanReviewState
 } from "../media-human-state.js";
 import { wikiLinkTargetForVaultPath } from "./markdown.js";
+import { sanitizeWikiLinkAlias, WINDOWS_RESERVED_DEVICE_NAME_RE } from "./paths.js";
 import {
   mediaReviewCategorySubpath,
   mediaReviewDirectory,
@@ -62,13 +63,37 @@ function mediaPagePathFor(record: MediaRecord): string {
   return mediaReviewPagePath(identity.category, identity.objectId, identity.purpose);
 }
 
+export const UNSAFE_MEDIA_PATH_PLACEHOLDER = "路径不安全或已超出项目目录，已跳过引用";
+
+export function isSafeMediaDisplayPath(candidatePath: string): boolean {
+  const trimmed = candidatePath.trim();
+  if (!trimmed) return false;
+  const normalized = trimmed.replace(/\\/gu, "/");
+  if (
+    normalized.startsWith("/") ||
+    /^[A-Za-z]:/u.test(normalized) ||
+    /^(?:file|vscode|cursor):\/\//iu.test(normalized) ||
+    /^\/\//u.test(normalized) ||
+    trimmed.startsWith("\\\\")
+  ) {
+    return false;
+  }
+  const segments = normalized.split("/");
+  return !segments.some((segment) => segment === "..");
+}
+
 function mediaFileDisplayRelativePath(record: MediaRecord, candidate: MediaCandidateRecord): string {
   if (candidate.relativePath !== undefined && candidate.relativePath.trim().length > 0) {
-    return candidate.relativePath.trim().replace(/\\/gu, "/");
+    const trimmed = candidate.relativePath.trim();
+    if (!isSafeMediaDisplayPath(trimmed)) {
+      return UNSAFE_MEDIA_PATH_PLACEHOLDER;
+    }
+    return trimmed.replace(/\\/gu, "/");
   }
-  return candidate.fileName.includes("/")
+  const fallback = candidate.fileName.includes("/")
     ? candidate.fileName.replace(/\\/gu, "/")
     : candidateMediaDirectory(record.identity, candidate) + "/" + candidate.fileName;
+  return isSafeMediaDisplayPath(fallback) ? fallback : UNSAFE_MEDIA_PATH_PLACEHOLDER;
 }
 
 /**
@@ -89,15 +114,15 @@ export interface MediaReviewAsset {
   embedTarget: string;
   /** 源文件当前是否存在；不存在时只提示「文件缺失」，不复制也不抛错。 */
   exists: boolean;
+  /** 候选路径越界或为绝对路径时标 true，渲染层只输出安全占位文案。 */
+  unsafePath?: boolean;
 }
-
-const WINDOWS_RESERVED_DEVICE_NAME = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])[ ]*(?:\.|$)/iu;
 
 function sanitizeMediaAssetFileName(raw: string): string {
   const normalized = raw.replace(/\\/gu, "/").replace(/^[A-Za-z]:/u, "");
   const leaf = path.posix.basename(normalized);
   let cleaned = leaf
-    .replace(/[\u0000-\u001f\u007f<>:"|?*]/gu, "")
+    .replace(/[\u0000-\u001f\u007f<>:"|?*\[\]#^]/gu, "")
     .trim()
     .replace(/[. ]+$/u, "");
   let isFallback = false;
@@ -105,7 +130,7 @@ function sanitizeMediaAssetFileName(raw: string): string {
     cleaned = "asset";
     isFallback = true;
   }
-  const isReserved = WINDOWS_RESERVED_DEVICE_NAME.test(cleaned);
+  const isReserved = WINDOWS_RESERVED_DEVICE_NAME_RE.test(cleaned);
   if (isReserved) {
     cleaned = `_${cleaned}`;
   }
@@ -172,8 +197,11 @@ async function planAssetsForRecordsWithSlots(projectRoot: string, records: Media
     for (const candidate of record.candidates) {
       const slotKey = mediaCandidateSlotKey(record.identity, candidate);
       const resolved = resolveMediaCandidateFilePath(projectRoot, record, candidate);
-      const relativePath = resolved?.relativePath ?? mediaFileDisplayRelativePath(record, candidate);
-      const sourcePath = resolved?.absolutePath ?? path.join(projectRoot, ...relativePath.split("/"));
+      const unsafePath = resolved === null;
+      const relativePath = resolved?.relativePath ?? UNSAFE_MEDIA_PATH_PLACEHOLDER;
+      const sourcePath = resolved?.absolutePath ?? "";
+      const sourceIdentityKey = unsafePath ? `unsafe:${slotKey}` : sourcePath;
+      const hashInputRel = resolved?.relativePath ?? (candidate.relativePath ?? candidate.fileName);
       const basePath = mediaAssetVaultPath(record, candidate);
       const needsDisambiguation = (basePathCounts.get(basePath.toLowerCase()) ?? 0) > 1;
 
@@ -181,7 +209,7 @@ async function planAssetsForRecordsWithSlots(projectRoot: string, records: Media
       if (needsDisambiguation) {
         const shortHash = crypto
           .createHash("sha256")
-          .update(`${mediaIdentityKey(record.identity)}|${relativePath}|${candidate.fileName}`, "utf8")
+          .update(`${mediaIdentityKey(record.identity)}|${hashInputRel}|${candidate.fileName}`, "utf8")
           .digest("hex")
           .slice(0, 8);
         const token = `${formatMediaVersion(candidate.version)}_${formatMediaCandidate(candidate.candidate)}_${shortHash}`;
@@ -193,12 +221,12 @@ async function planAssetsForRecordsWithSlots(projectRoot: string, records: Media
       while (true) {
         const keyLower = vaultPath.toLowerCase();
         const existingSource = usedVaultPathKeys.get(keyLower);
-        if (existingSource === undefined || existingSource === sourcePath) {
+        if (existingSource === undefined || existingSource === sourceIdentityKey) {
           break;
         }
         const shortHash = crypto
           .createHash("sha256")
-          .update(`${mediaIdentityKey(record.identity)}|${relativePath}|${candidate.fileName}|${collisionSuffix}`, "utf8")
+          .update(`${mediaIdentityKey(record.identity)}|${hashInputRel}|${candidate.fileName}|${collisionSuffix}`, "utf8")
           .digest("hex")
           .slice(0, 8);
         const token = `${formatMediaVersion(candidate.version)}_${formatMediaCandidate(candidate.candidate)}_${shortHash}_${collisionSuffix}`;
@@ -214,10 +242,11 @@ async function planAssetsForRecordsWithSlots(projectRoot: string, records: Media
           relativePath,
           vaultPath,
           embedTarget: wikiLinkTargetForVaultPath(vaultPath),
-          exists: resolved !== null && (await fs.pathExists(sourcePath))
+          exists: !unsafePath && (await fs.pathExists(sourcePath)),
+          ...(unsafePath ? { unsafePath: true } : {})
         };
         assets.set(vaultPath, asset);
-        usedVaultPathKeys.set(keyLower, sourcePath);
+        usedVaultPathKeys.set(keyLower, sourceIdentityKey);
       }
       assetBySlotKey.set(slotKey, asset);
     }
@@ -226,11 +255,11 @@ async function planAssetsForRecordsWithSlots(projectRoot: string, records: Media
 }
 
 function linkToIndexPage(label: string): string {
-  return "[[" + wikiLinkTargetForVaultPath(mediaReviewIndexPath) + "|" + label + "]]";
+  return "[[" + wikiLinkTargetForVaultPath(mediaReviewIndexPath) + "|" + sanitizeWikiLinkAlias(label) + "]]";
 }
 
 function linkToRecordPage(record: MediaRecord, label?: string): string {
-  return "[[" + wikiLinkTargetForVaultPath(mediaPagePathFor(record)) + "|" + (label ?? record.displayName) + "]]";
+  return "[[" + wikiLinkTargetForVaultPath(mediaPagePathFor(record)) + "|" + sanitizeWikiLinkAlias(label ?? record.displayName) + "]]";
 }
 
 /** 候选在展示层的稳定键：身份键 + 文件名（保留兼容导出签名）。 */
@@ -564,11 +593,16 @@ function renderCandidateFileSection(record: MediaRecord, display: MediaReviewDis
   const blocks: string[] = [];
   for (const candidate of record.candidates) {
     const asset = resolveCandidateAsset(record, candidate, display);
-    const relativePath = asset?.relativePath ?? mediaFileDisplayRelativePath(record, candidate);
+    const isUnsafe = asset?.unsafePath === true;
+    const relativePath = isUnsafe
+      ? UNSAFE_MEDIA_PATH_PLACEHOLDER
+      : (asset?.relativePath ?? mediaFileDisplayRelativePath(record, candidate));
     const seconds = record.identity.category === "video" ? mediaTimecodeSeconds(candidate.timecode) : undefined;
     const embed = asset?.exists
       ? "![[" + asset.embedTarget + (seconds !== undefined ? "#t=" + String(seconds) : "") + "]]"
-      : "文件缺失：" + relativePath;
+      : isUnsafe || relativePath === UNSAFE_MEDIA_PATH_PLACEHOLDER
+        ? UNSAFE_MEDIA_PATH_PLACEHOLDER
+        : "文件缺失：" + relativePath;
     blocks.push("### " + formatMediaVersion(candidate.version) + " / " + formatMediaCandidate(candidate.candidate), "", embed);
     if (candidate.timecode) {
       blocks.push("", "时间位置：" + candidate.timecode);

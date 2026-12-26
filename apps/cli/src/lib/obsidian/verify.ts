@@ -9,8 +9,13 @@ import { projectRootIssues } from "../project-root.js";
 import { parseYaml } from "../yaml.js";
 import { safeDecodeUriPath } from "../reference-assets.js";
 import { hashContent, projectionManifestPath, readProjectionManifest } from "./manifest.js";
-import { stripInlineCodeSpans } from "./markdown.js";
+import {
+  extractMarkdownLinkTargets,
+  splitMarkdownLinkDestinationAndAnchor,
+  stripInlineCodeSpans
+} from "./markdown.js";
 import { frontmatterValue, isGeneratedFrontmatter, obsidianPropertyValues } from "./properties.js";
+import { scanProjectForObsidian } from "./scan.js";
 import {
   agentHandoffPath,
   notesIndexPath,
@@ -72,9 +77,11 @@ const requiredShotReviewMarkers = [
   "## 7. 修改入口",
   "## 8. 审阅画布"
 ];
-// 盘符分支带负向后行：https:// 里的 s:/ 不再误判（K1）；markdown 根链接分支不受断言影响。
-const absoluteLinkPattern = /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\/|\]\(\/(?!\/))/;
-const unsafeLocalPathStringPattern = /(^|[^A-Za-z])[A-Za-z]:[\\/]|file:\/\/|vscode:\/\//i;
+// 盘符分支带负向后行：https:// 里的 s:/ 不再误判（K1）；同时覆盖 cursor://、Windows UNC 与 POSIX 用户目录路径。
+const absoluteLinkPattern =
+  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|(?:^|[\s(["'`])\\\\[^\\/\s]+[\\/][^\\/\s]+|file:\/\/|vscode:\/\/|cursor:\/\/|\]\(\/(?!\/)|(?:^|[\s(["'`])\/(?:Users|home)\/[^\s)\]"'`]+)/i;
+const unsafeLocalPathStringPattern =
+  /(?:^|[^A-Za-z])[A-Za-z]:[\\/]|(?:^|[\s(["'`])\\\\[^\\/\s]+[\\/][^\\/\s]+|file:\/\/|vscode:\/\/|cursor:\/\/|(?:^|[\s(["'`])\/(?:Users|home)\/[^\s)\]"'`]+/i;
 
 interface VerifyObsidianOptions {
   projectRoot: string;
@@ -85,6 +92,7 @@ interface CanvasNode {
   id?: string;
   type?: string;
   file?: string;
+  subpath?: string;
 }
 
 interface CanvasEdge {
@@ -333,24 +341,87 @@ async function baseViewIndex(vaultRoot: string, files: string[]): Promise<Map<st
   return index;
 }
 
-function readFrontmatter(content: string): Record<string, string> | null {
+function isContainedRealPath(parent: string | null, child: string | null): boolean {
+  if (!parent || !child) return false;
+  const normParent = process.platform === "win32" ? parent.toLowerCase() : parent;
+  const normChild = process.platform === "win32" ? child.toLowerCase() : child;
+  const rel = path.relative(normParent, normChild);
+  return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function anchorExistsInVault(
+  linkTarget: VaultLinkTarget,
+  markdownHeadings: ReadonlyMap<string, ReadonlySet<string>>,
+  baseViews: ReadonlyMap<string, ReadonlySet<string>>
+): boolean {
+  const { target, anchor } = linkTarget;
+  if (!anchor || anchor.startsWith("^")) {
+    return true;
+  }
+  const anchors = new Set([anchor, decodeAnchor(anchor)]);
+  if (target.toLowerCase().endsWith(".md")) {
+    const headings = markdownHeadings.get(target) ?? new Set<string>();
+    return [...anchors].some((candidate) => headings.has(candidate));
+  }
+  if (target.toLowerCase().endsWith(".base")) {
+    const views = baseViews.get(target) ?? new Set<string>();
+    return [...anchors].some((candidate) => views.has(candidate));
+  }
+  return true;
+}
+
+interface ParsedFrontmatter {
+  present: boolean;
+  ok: boolean;
+  values: Record<string, string> | null;
+  error?: string;
+}
+
+function readFrontmatterDetailed(content: string): ParsedFrontmatter {
   const normalized = content.replace(/^\uFEFF/u, "").replace(/\r\n/g, "\n");
   if (!normalized.startsWith("---\n")) {
-    return null;
+    return { present: false, ok: true, values: null };
   }
   const closeMatch = normalized.slice(4).match(/\n---(?:\n|$)/u);
   if (!closeMatch || closeMatch.index === undefined) {
-    return null;
+    return { present: false, ok: true, values: null };
   }
   const frontmatter = normalized.slice(4, 4 + closeMatch.index);
+  if (frontmatter.trim().length === 0) {
+    return { present: true, ok: true, values: {} };
+  }
+  let parsed: unknown;
+  try {
+    parsed = parseYaml<unknown>(frontmatter);
+  } catch (error) {
+    return {
+      present: true,
+      ok: false,
+      values: null,
+      error: error instanceof Error ? error.message : String(error)
+    };
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {
+      present: true,
+      ok: false,
+      values: null,
+      error: "YAML frontmatter must be a mapping object"
+    };
+  }
   const values: Record<string, string> = {};
-  for (const line of frontmatter.split("\n")) {
-    const match = line.match(/^([^:\n]+):\s*(.*)$/u);
-    if (match) {
-      values[match[1]] = match[2].replace(/^"|"$/g, "");
+  for (const [key, rawValue] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof rawValue === "string") {
+      values[key] = rawValue;
+    } else if (typeof rawValue === "number" || typeof rawValue === "boolean") {
+      values[key] = String(rawValue);
     }
   }
-  return values;
+  return { present: true, ok: true, values };
+}
+
+function readFrontmatter(content: string): Record<string, string> | null {
+  return readFrontmatterDetailed(content).values;
 }
 
 async function verifyRequiredFiles(vaultRoot: string, issues: VerificationIssue[]): Promise<void> {
@@ -453,16 +524,38 @@ async function verifyAgentHandoff(projectRoot: string, vaultRoot: string, files:
   }
 }
 
-async function verifyCanvasFiles(vaultRoot: string, issues: VerificationIssue[]): Promise<void> {
-  const canvasFiles = [...requiredCanvasFiles, ...(await listVaultFiles(vaultRoot)).filter((file) => file.startsWith("02_按镜头联查/逐镜头审阅画布/") && file.toLowerCase().endsWith(".canvas"))];
+async function verifyCanvasFiles(
+  vaultRoot: string,
+  files: string[],
+  markdownHeadings: ReadonlyMap<string, ReadonlySet<string>>,
+  baseViews: ReadonlyMap<string, ReadonlySet<string>>,
+  issues: VerificationIssue[]
+): Promise<void> {
+  const realVaultRoot = await fs.realpath(vaultRoot).catch(() => null);
+  const canvasFiles = [
+    ...new Set([
+      ...requiredCanvasFiles,
+      ...files.filter((file) => file.toLowerCase().endsWith(".canvas") && !file.startsWith("04_个人笔记/"))
+    ])
+  ];
   for (const file of canvasFiles) {
     const fullPath = vaultFsPath(vaultRoot, file);
-    if (!(await fs.pathExists(fullPath))) {
+    const canvasStat = await fs.lstat(fullPath).catch(() => null);
+    if (!canvasStat) {
       pushIssue(issues, { code: "invalid-obsidian-canvas-json", message: `Missing Obsidian canvas: ${file}`, path: file });
       continue;
     }
+    if (canvasStat.isSymbolicLink() || !canvasStat.isFile()) {
+      pushIssue(issues, { code: "invalid-obsidian-canvas-json", message: `Obsidian canvas must be a regular non-symlink file: ${file}`, path: file });
+      continue;
+    }
+    const realCanvasPath = await fs.realpath(fullPath).catch(() => null);
+    if (!isContainedRealPath(realVaultRoot, realCanvasPath)) {
+      pushIssue(issues, { code: "invalid-obsidian-canvas-json", message: `Obsidian canvas resolves outside vault: ${file}`, path: file });
+      continue;
+    }
     try {
-      const canvas = (await fs.readJson(fullPath)) as CanvasFile;
+      const canvas = (await fs.readJson(realCanvasPath!)) as CanvasFile;
       if (!Array.isArray(canvas.nodes)) {
         pushIssue(issues, { code: "invalid-obsidian-canvas-json", message: "Canvas JSON must contain a nodes array", path: file });
         continue;
@@ -481,11 +574,36 @@ async function verifyCanvasFiles(vaultRoot: string, issues: VerificationIssue[])
           pushIssue(issues, { code: "invalid-obsidian-canvas-json", message: `Canvas node id is duplicated: ${node.id}`, path: file });
         }
         nodeIds.add(node.id);
-        if (node.type === "file" && (!node.file || !isRelativeVaultPath(node.file))) {
-          pushIssue(issues, { code: "invalid-obsidian-canvas-json", message: "Canvas file node must use a relative vault path", path: file });
-        }
-        if (node.type === "file" && node.file && isRelativeVaultPath(node.file) && !(await fs.pathExists(vaultFsPath(vaultRoot, node.file)))) {
-          pushIssue(issues, { code: "invalid-obsidian-canvas-json", message: `Canvas file node target is missing: ${node.file}`, path: file });
+        if (node.type === "file") {
+          if (!node.file || !isRelativeVaultPath(node.file)) {
+            pushIssue(issues, { code: "invalid-obsidian-canvas-json", message: "Canvas file node must use a relative vault path", path: file });
+            continue;
+          }
+          const targetFullPath = vaultFsPath(vaultRoot, node.file);
+          const targetStat = await fs.lstat(targetFullPath).catch(() => null);
+          const realTargetPath = targetStat ? await fs.realpath(targetFullPath).catch(() => null) : null;
+          if (!targetStat || targetStat.isSymbolicLink() || !targetStat.isFile() || !isContainedRealPath(realVaultRoot, realTargetPath)) {
+            pushIssue(issues, { code: "invalid-obsidian-canvas-json", message: `Canvas file node target is missing or unsafe: ${node.file}`, path: file });
+            continue;
+          }
+          if (node.subpath !== undefined) {
+            if (typeof node.subpath !== "string" || !node.subpath.startsWith("#") || node.subpath.slice(1).trim().length === 0) {
+              pushIssue(issues, {
+                code: "invalid-obsidian-canvas-json",
+                message: `Canvas file node subpath is invalid: ${String(node.subpath)}`,
+                path: file
+              });
+            } else {
+              const anchor = node.subpath.slice(1).trim();
+              if (!anchorExistsInVault({ target: node.file, anchor }, markdownHeadings, baseViews)) {
+                pushIssue(issues, {
+                  code: "invalid-obsidian-canvas-json",
+                  message: `Canvas file node subpath is missing: ${node.file}${node.subpath}`,
+                  path: file
+                });
+              }
+            }
+          }
         }
       }
       for (const edge of canvas.edges) {
@@ -569,13 +687,6 @@ async function verifyManifest(projectRoot: string, vaultRoot: string, issues: Ve
 
   const realVaultRoot = await fs.realpath(vaultRoot).catch(() => null);
   const realProjectRoot = await fs.realpath(projectRoot).catch(() => null);
-  const isContainedRealPath = (parent: string | null, child: string | null): boolean => {
-    if (!parent || !child) return false;
-    const normParent = process.platform === "win32" ? parent.toLowerCase() : parent;
-    const normChild = process.platform === "win32" ? child.toLowerCase() : child;
-    const rel = path.relative(normParent, normChild);
-    return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-  };
 
   for (const entry of manifest.files) {
     if (!entry.vaultPath || !isRelativeVaultPath(entry.vaultPath) || !entry.contentHash) {
@@ -629,6 +740,44 @@ async function verifyManifest(projectRoot: string, vaultRoot: string, issues: Ve
   return manifest;
 }
 
+async function verifyUnprojectedSources(
+  projectRoot: string,
+  manifest: ObsidianProjectionManifest | null,
+  files: string[],
+  issues: VerificationIssue[]
+): Promise<void> {
+  if (!manifest) {
+    return;
+  }
+  const currentSourceFiles = await scanProjectForObsidian(projectRoot);
+  const projectedSourcePaths = new Set(
+    manifest.files.map((entry) => entry.sourcePath).filter((sourcePath): sourcePath is string => Boolean(sourcePath))
+  );
+  const existingVaultFiles = new Set(files);
+  const checkedShots = new Set<string>();
+
+  for (const sourceFile of currentSourceFiles) {
+    if (!projectedSourcePaths.has(sourceFile.sourcePath)) {
+      pushIssue(issues, {
+        code: "obsidian-view-stale",
+        message: `Obsidian projection is missing source file: ${sourceFile.sourcePath}`,
+        path: sourceFile.sourcePath
+      });
+    }
+    if (sourceFile.shotId && !checkedShots.has(sourceFile.shotId)) {
+      checkedShots.add(sourceFile.shotId);
+      const shotPage = singleShotPagePath(sourceFile.shotId);
+      if (!existingVaultFiles.has(shotPage)) {
+        pushIssue(issues, {
+          code: "obsidian-view-stale",
+          message: `Obsidian projection is missing shot review page: ${shotPage}`,
+          path: shotPage
+        });
+      }
+    }
+  }
+}
+
 async function verifyGeneratedMarkdown(
   projectRoot: string,
   vaultRoot: string,
@@ -637,9 +786,21 @@ async function verifyGeneratedMarkdown(
   issues: VerificationIssue[]
 ): Promise<void> {
   const manifestEntries = manifestEntryByVaultPath(manifest);
+  const realProjectRoot = await fs.realpath(projectRoot).catch(() => null);
   for (const file of files.filter((filePath) => filePath.toLowerCase().endsWith(".md"))) {
     const content = await fs.readFile(vaultFsPath(vaultRoot, file), "utf8");
-    const frontmatter = readFrontmatter(content);
+    const parsedFrontmatter = readFrontmatterDetailed(content);
+    if (parsedFrontmatter.present && !parsedFrontmatter.ok) {
+      if (!file.startsWith("04_个人笔记/") || manifestEntries.has(file)) {
+        pushIssue(issues, {
+          code: "invalid-obsidian-frontmatter",
+          message: `Obsidian note YAML frontmatter is invalid: ${parsedFrontmatter.error ?? "parse error"}`,
+          path: file
+        });
+      }
+      continue;
+    }
+    const frontmatter = parsedFrontmatter.values;
     if (!isGeneratedFrontmatter(frontmatter)) {
       continue;
     }
@@ -648,7 +809,19 @@ async function verifyGeneratedMarkdown(
       pushIssue(issues, { code: "missing-obsidian-source-path", message: "Generated Obsidian note is missing 源文件路径", path: file });
       continue;
     }
-    if (!isRelativeVaultPath(sourcePath) || !(await fs.pathExists(sourceFsPath(projectRoot, sourcePath)))) {
+    let sourceValid = false;
+    if (isRelativeVaultPath(sourcePath)) {
+      const fullSourcePath = sourceFsPath(projectRoot, sourcePath);
+      const sourceStat = await fs.lstat(fullSourcePath).catch(() => null);
+      const realSourcePath = sourceStat ? await fs.realpath(fullSourcePath).catch(() => null) : null;
+      sourceValid = Boolean(
+        sourceStat &&
+          !sourceStat.isSymbolicLink() &&
+          sourceStat.isFile() &&
+          isContainedRealPath(realProjectRoot, realSourcePath)
+      );
+    }
+    if (!sourceValid) {
       pushIssue(issues, { code: "broken-obsidian-source-path", message: `Generated Obsidian 源文件路径 does not resolve: ${sourcePath}`, path: file });
     }
     const manifestEntry = manifestEntries.get(file);
@@ -728,34 +901,27 @@ function stripFencedCodeBlocks(content: string): string {
   return kept.join("\n");
 }
 
-async function verifyMarkdownLinks(vaultRoot: string, files: string[], issues: VerificationIssue[]): Promise<void> {
+async function verifyMarkdownLinks(
+  vaultRoot: string,
+  files: string[],
+  markdownHeadings: ReadonlyMap<string, ReadonlySet<string>>,
+  baseViews: ReadonlyMap<string, ReadonlySet<string>>,
+  issues: VerificationIssue[]
+): Promise<void> {
   const existingFiles = new Set(files);
-  const markdownHeadings = await markdownHeadingIndex(vaultRoot, files);
-  const baseViews = await baseViewIndex(vaultRoot, files);
-  const markdownLinkPattern = /(?<!!)\[[^\]\r\n]+\]\(([^)\r\n]+)\)/g;
-  const wikiLinkPattern = /!?\[\[([^\]\r\n]+)\]\]/g;
-  const anchorExists = ({ target, anchor }: VaultLinkTarget): boolean => {
-    if (!anchor || anchor.startsWith("^")) {
-      return true;
-    }
-    const anchors = new Set([anchor, decodeAnchor(anchor)]);
-    if (target.toLowerCase().endsWith(".md")) {
-      const headings = markdownHeadings.get(target) ?? new Set();
-      return [...anchors].some((candidate) => headings.has(candidate));
-    }
-    if (target.toLowerCase().endsWith(".base")) {
-      const views = baseViews.get(target) ?? new Set();
-      return [...anchors].some((candidate) => views.has(candidate));
-    }
-    return true;
-  };
+  const wikiLinkPattern = /!?\[\[([^\r\n]+?)\]\]/g;
   for (const file of files.filter((filePath) => filePath.toLowerCase().endsWith(".md"))) {
     const content = await fs.readFile(vaultFsPath(vaultRoot, file), "utf8");
     const searchableContent = stripInlineCodeSpans(stripFencedCodeBlocks(content));
-    const targets = [
-      ...[...searchableContent.matchAll(markdownLinkPattern)].flatMap((match) => vaultLinkTargetCandidates(file, match[1]?.trim() ?? "", false)),
-      ...[...searchableContent.matchAll(wikiLinkPattern)].flatMap((match) => vaultLinkTargetCandidates(file, match[1]?.trim() ?? "", true))
-    ];
+    const markdownTargets = extractMarkdownLinkTargets(searchableContent).flatMap((rawTarget) => {
+      const { pathPart, anchor } = splitMarkdownLinkDestinationAndAnchor(rawTarget);
+      const combined = anchor ? `${pathPart}${anchor}` : pathPart;
+      return vaultLinkTargetCandidates(file, combined, false);
+    });
+    const wikiTargets = [...searchableContent.matchAll(wikiLinkPattern)].flatMap((match) =>
+      vaultLinkTargetCandidates(file, match[1]?.trim() ?? "", true)
+    );
+    const targets = [...markdownTargets, ...wikiTargets];
     for (const linkTarget of targets) {
       const { target, anchor } = linkTarget;
       if (isOptionalUserNoteTarget(target)) {
@@ -765,7 +931,7 @@ async function verifyMarkdownLinks(vaultRoot: string, files: string[], issues: V
         pushIssue(issues, { code: "broken-obsidian-markdown-link", message: `Obsidian Markdown link target is missing: ${target}`, path: file });
         continue;
       }
-      if (!anchorExists(linkTarget)) {
+      if (!anchorExistsInVault(linkTarget, markdownHeadings, baseViews)) {
         pushIssue(issues, { code: "broken-obsidian-markdown-anchor", message: `Obsidian Markdown link anchor is missing: ${target}#${anchor}`, path: file });
       }
     }
@@ -881,13 +1047,23 @@ export async function verifyObsidianVault({ projectRoot, vaultRoot }: VerifyObsi
       };
     }
   }
-  if (!(await fs.pathExists(resolvedVaultRoot))) {
+  const vaultStat = await fs.lstat(resolvedVaultRoot).catch((error: unknown) => {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") return null;
+    throw error;
+  });
+  if (!vaultStat) {
     return {
       ok: false,
       issues: [{ code: "missing-obsidian-dashboard", message: "Obsidian vault projection directory does not exist", path: resolvedVaultRoot }]
     };
   }
-  const vaultStat = await fs.stat(resolvedVaultRoot);
+  if (vaultStat.isSymbolicLink()) {
+    return {
+      ok: false,
+      issues: [{ code: "obsidian-vault-not-directory", message: "Obsidian vault projection path must not be a symbolic link", path: resolvedVaultRoot }]
+    };
+  }
   if (!vaultStat.isDirectory()) {
     return {
       ok: false,
@@ -895,17 +1071,20 @@ export async function verifyObsidianVault({ projectRoot, vaultRoot }: VerifyObsi
     };
   }
 
-  await verifyRequiredFiles(resolvedVaultRoot, issues);
-  await verifyCanvasFiles(resolvedVaultRoot, issues);
-  const manifest = await verifyManifest(resolvedProjectRoot, resolvedVaultRoot, issues);
   const files = await listVaultFiles(resolvedVaultRoot);
+  const markdownHeadings = await markdownHeadingIndex(resolvedVaultRoot, files);
+  const baseViews = await baseViewIndex(resolvedVaultRoot, files);
+  await verifyRequiredFiles(resolvedVaultRoot, issues);
+  await verifyCanvasFiles(resolvedVaultRoot, files, markdownHeadings, baseViews, issues);
+  const manifest = await verifyManifest(resolvedProjectRoot, resolvedVaultRoot, issues);
+  await verifyUnprojectedSources(resolvedProjectRoot, manifest, files, issues);
   await verifyStageReviewHubs(resolvedVaultRoot, files, issues);
   await verifyAgentHandoff(resolvedProjectRoot, resolvedVaultRoot, files, issues);
   await verifyShotReviewPages(resolvedVaultRoot, files, issues);
   await verifyMediaReviewPages(resolvedProjectRoot, resolvedVaultRoot, issues);
   await verifyGeneratedMarkdown(resolvedProjectRoot, resolvedVaultRoot, files, manifest, issues);
   await verifyNoAbsoluteLinks(resolvedVaultRoot, files, issues);
-  await verifyMarkdownLinks(resolvedVaultRoot, files, issues);
+  await verifyMarkdownLinks(resolvedVaultRoot, files, markdownHeadings, baseViews, issues);
   await verifyOptionalUiConfig(resolvedVaultRoot, files, issues);
   return { ok: issues.length === 0, issues };
 }

@@ -33,6 +33,7 @@ import {
   countArchivedReviewBatches,
   DEFAULT_RESOLVED_PAGE_LIMIT,
   detectUnpushedChanges,
+  isReviewQueueError,
   listExternalReviewBatches,
   listReviewAnnotations,
   listReviewQueue,
@@ -604,8 +605,16 @@ function mapReviewBatchForMcp(
   };
 }
 
+function isBaselineCorruptionError(error: unknown): boolean {
+  if (isReviewQueueError(error) && error.code === "review-baseline-corrupt") {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return /审核基线\s*manifest\.json/u.test(message);
+}
+
 /**
- * 严格零写盘读取审阅队列与未推送改动摘要（供 MCP 工具 `get_review_queue_status` 与静态资源 `review/queue` 共享）。
+ * 严格零写盘读取审阅队列与未推送改动摘要（供 MCP 工具 `get_review_queue_status` 与动态资源 `review/queue` 共享）。
  */
 export async function buildMcpReviewQueueStatus(
   projectRoot: string,
@@ -621,14 +630,25 @@ export async function buildMcpReviewQueueStatus(
   const sanitizer = createMcpPathSanitizer(resolvedRoot);
   const includeChecks = options.includeChecks === true;
   const includeDiffs = options.includeDiffs === true;
-  const resolvedLimit = options.resolvedLimit ?? DEFAULT_RESOLVED_PAGE_LIMIT;
-  const resolvedOffset = options.resolvedOffset ?? 0;
+  const rawLimit = options.resolvedLimit;
+  const rawOffset = options.resolvedOffset;
+  const resolvedLimit =
+    typeof rawLimit === "number" && Number.isFinite(rawLimit)
+      ? Math.max(1, Math.min(MAX_RESOLVED_PAGE_LIMIT, Math.trunc(rawLimit)))
+      : DEFAULT_RESOLVED_PAGE_LIMIT;
+  const resolvedOffset =
+    typeof rawOffset === "number" && Number.isFinite(rawOffset)
+      ? Math.max(0, Math.trunc(rawOffset))
+      : 0;
 
-  try {
-    const [queuePage, unpushed] = await Promise.all([
-      listReviewQueue(resolvedRoot, { resolvedLimit, resolvedOffset }),
-      detectUnpushedChanges(resolvedRoot, { includeChecks })
-    ]);
+  const [queueSettled, unpushedSettled] = await Promise.allSettled([
+    listReviewQueue(resolvedRoot, { resolvedLimit, resolvedOffset }),
+    detectUnpushedChanges(resolvedRoot, { includeChecks })
+  ]);
+
+  if (queueSettled.status === "fulfilled" && unpushedSettled.status === "fulfilled") {
+    const queuePage = queueSettled.value;
+    const unpushed = unpushedSettled.value;
     const pendingBatches = queuePage.pendingBatches.map((batch) =>
       mapReviewBatchForMcp(batch, includeDiffs, includeChecks)
     );
@@ -657,31 +677,36 @@ export async function buildMcpReviewQueueStatus(
       resolvedBatches,
       unpushedBatch
     });
-  } catch (error: unknown) {
-    // 若基线 manifest.json 损坏，只读回退返回已有审阅队列批次并显式报告 baselineCorrupt，绝不写盘。
-    const [allBatches, archivedCount] = await Promise.all([
-      listExternalReviewBatches(resolvedRoot).catch(() => [] as ExternalReviewBatch[]),
-      countArchivedReviewBatches(resolvedRoot).catch(() => 0)
-    ]);
-    const pendingBatches = allBatches
-      .filter((batch) => batch.status === "pending")
-      .map((batch) => mapReviewBatchForMcp(batch, includeDiffs, includeChecks));
-    const allResolved = allBatches.filter((batch) => batch.status === "resolved");
-    const resolvedBatches = allResolved
-      .slice(resolvedOffset, resolvedOffset + resolvedLimit)
-      .map((batch) => mapReviewBatchForMcp(batch, includeDiffs, includeChecks));
-    const resolvedTotalCount = allResolved.length;
-    const resolvedHasMore = resolvedOffset + resolvedBatches.length < resolvedTotalCount;
+  }
 
+  const failureReason =
+    queueSettled.status === "rejected"
+      ? queueSettled.reason
+      : (unpushedSettled as PromiseRejectedResult).reason;
+  const baselineCorrupt = isBaselineCorruptionError(failureReason);
+  const errorMessage = failureReason instanceof Error ? failureReason.message : String(failureReason);
+
+  if (queueSettled.status === "fulfilled") {
+    const queuePage = queueSettled.value;
+    const pendingBatches = queuePage.pendingBatches.map((batch) =>
+      mapReviewBatchForMcp(batch, includeDiffs, includeChecks)
+    );
+    const resolvedBatches = queuePage.resolvedBatches.map((batch) =>
+      mapReviewBatchForMcp(batch, includeDiffs, includeChecks)
+    );
     return sanitizer.sanitizeUnknownDeep({
       ok: false,
-      baselineStatus: "missing",
-      baselineCorrupt: true,
-      baselineError: error instanceof Error ? error.message : String(error),
+      baselineStatus: queuePage.baselineStatus,
+      ...(queuePage.baselineFileCount !== undefined ? { baselineFileCount: queuePage.baselineFileCount } : {}),
+      ...(queuePage.baselineInitializedAt !== undefined
+        ? { baselineInitializedAt: queuePage.baselineInitializedAt }
+        : {}),
+      baselineCorrupt,
+      baselineError: errorMessage,
       pendingCount: pendingBatches.length,
-      resolvedTotalCount,
-      resolvedHasMore,
-      archivedCount,
+      resolvedTotalCount: queuePage.resolvedTotalCount,
+      resolvedHasMore: queuePage.resolvedHasMore,
+      archivedCount: queuePage.archivedCount,
       unpushedFileCount: 0,
       hasUnpushedChanges: false,
       includeChecks,
@@ -691,6 +716,39 @@ export async function buildMcpReviewQueueStatus(
       unpushedBatch: null
     });
   }
+
+  // 若读取审阅队列失败（例如基线 manifest.json 损坏），只读回退返回已有批次并用已夹紧分页参数切片，绝不写盘。
+  const [allBatches, archivedCount] = await Promise.all([
+    listExternalReviewBatches(resolvedRoot).catch(() => [] as ExternalReviewBatch[]),
+    countArchivedReviewBatches(resolvedRoot).catch(() => 0)
+  ]);
+  const pendingBatches = allBatches
+    .filter((batch) => batch.status === "pending")
+    .map((batch) => mapReviewBatchForMcp(batch, includeDiffs, includeChecks));
+  const allResolved = allBatches.filter((batch) => batch.status === "resolved");
+  const resolvedBatches = allResolved
+    .slice(resolvedOffset, resolvedOffset + resolvedLimit)
+    .map((batch) => mapReviewBatchForMcp(batch, includeDiffs, includeChecks));
+  const resolvedTotalCount = allResolved.length;
+  const resolvedHasMore = resolvedOffset + resolvedBatches.length < resolvedTotalCount;
+
+  return sanitizer.sanitizeUnknownDeep({
+    ok: false,
+    baselineStatus: "missing",
+    baselineCorrupt,
+    baselineError: errorMessage,
+    pendingCount: pendingBatches.length,
+    resolvedTotalCount,
+    resolvedHasMore,
+    archivedCount,
+    unpushedFileCount: 0,
+    hasUnpushedChanges: false,
+    includeChecks,
+    includeDiffs,
+    pendingBatches,
+    resolvedBatches,
+    unpushedBatch: null
+  });
 }
 
 function emptyCategoryStats(): McpMediaCategoryStats {
@@ -1126,10 +1184,11 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
       description: "Return read-only context for one shot.",
       readOnly: true,
       inputSchema: {
-        shotId: z.string().describe("Shot id such as shot-001.")
+        shotId: z.string().trim().min(1).describe("Shot id such as shot-001.")
       },
       handler: async (input) => {
-        const shotId = typeof input?.shotId === "string" ? input.shotId : "";
+        const parsed = z.object({ shotId: z.string().trim().min(1) }).parse(input ?? {});
+        const shotId = parsed.shotId;
         const context = await buildMcpContext({ projectRoot: options.projectRoot, pack: options.pack });
         const shot = context.shots.find((candidate) => candidate.id === shotId);
         if (!shot) {

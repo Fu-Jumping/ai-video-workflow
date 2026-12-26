@@ -3,6 +3,11 @@ import path from "node:path";
 
 import { STEP4_PROMPT_SHEET_REL_PATH, STEP5_PROMPT_SHEET_REL_PATH, STEP_DIR_BY_NUMBER } from "./constants.js";
 import { buildContentTree, hasMigrationSnapshot, resolveContentMode, shotSortKey } from "./content-tree.js";
+import {
+  extractCopyablePromptFromMarkdown,
+  updateCodeFenceState,
+  type CodeFenceState
+} from "./markdown-fence.js";
 import { parseMarkdownLinkDestination, safeDecodeUriPath } from "./reference-assets.js";
 
 export type ShotGraphStep = 3 | 4 | 5;
@@ -12,6 +17,7 @@ export interface ShotGraphFile {
   relPath: string;
   fileName: string;
   content: string;
+  sceneId?: string;
   groupId?: string;
   shotId?: string;
   keyframeId?: string;
@@ -19,6 +25,7 @@ export interface ShotGraphFile {
 
 export interface ShotGraphShot {
   id: string;
+  sceneId?: string;
   groupId?: string;
   storyboard?: ShotGraphFile;
   imagePrompts: ShotGraphFile[];
@@ -30,9 +37,19 @@ export interface ShotGraphShot {
 
 export interface ShotGraphGroup {
   id: string;
+  sceneId?: string;
   directoryName: string;
   description?: ShotGraphFile;
   shots: ShotGraphShot[];
+}
+
+export interface UnclosedDispatchSection {
+  step: 4 | 5;
+  relPath: string;
+  sceneId?: string;
+  groupId?: string;
+  shotId?: string;
+  keyframeId?: string;
 }
 
 export interface DuplicateShotFile {
@@ -54,6 +71,11 @@ export interface ShotGraph {
   ungroupedShotFiles: ShotGraphFile[];
   duplicateShotFiles: DuplicateShotFile[];
   groupMismatches: ShotGroupMismatch[];
+  unclosedDispatchSections?: UnclosedDispatchSection[];
+}
+
+export function shotGroupCompositeKey(sceneId: string | undefined, groupId: string): string {
+  return sceneId ? `${sceneId}/${groupId}` : groupId;
 }
 
 // 目录名可在编号后带人读短标题：镜头组-001_清晨邀约。身份只取编号。
@@ -112,8 +134,42 @@ export function storyboardSegmentNumbers(content: string): number[] {
   return numbers.filter((value) => Number.isFinite(value));
 }
 
+const NON_PROMPT_STEP5_HEADING_PATTERN =
+  /^#{2,4}\s*(?:负面约束|参考映射|维护元信息|画布执行卡|(?:中文?)?自检)(?:\s|#|$|[：:])/u;
+
+function stripNonPromptStep5Sections(content: string): string {
+  const lines = content.replace(/^\uFEFF/u, "").replace(/\r\n/gu, "\n").replace(/\r/gu, "\n").split("\n");
+  const kept: string[] = [];
+  let skipLevel: number | null = null;
+  let fence: CodeFenceState | null = null;
+  for (const line of lines) {
+    const updated = updateCodeFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = updated.next;
+    if (updated.isFenceLine || wasInFence) {
+      if (skipLevel === null) kept.push(line);
+      continue;
+    }
+    const headingMatch = line.match(/^(#{1,6})\s+/u);
+    if (headingMatch) {
+      const level = headingMatch[1]!.length;
+      if (skipLevel !== null && level <= skipLevel) {
+        skipLevel = null;
+      }
+      if (skipLevel === null && NON_PROMPT_STEP5_HEADING_PATTERN.test(line)) {
+        skipLevel = level;
+        continue;
+      }
+    }
+    if (skipLevel === null) kept.push(line);
+  }
+  return kept.join("\n");
+}
+
 export function videoPromptShotNumbers(content: string): number[] {
-  const numbers = [...content.matchAll(/^镜头\s*([0-9]+)\s*[：:]/gmu)].map((match) => Number.parseInt(match[1] ?? "", 10));
+  const copyable = extractCopyablePromptFromMarkdown(content);
+  const target = copyable !== null ? copyable : stripNonPromptStep5Sections(content);
+  const numbers = [...target.matchAll(/^镜头\s*([0-9]+)\s*[：:]/gmu)].map((match) => Number.parseInt(match[1] ?? "", 10));
   return numbers.filter((value) => Number.isFinite(value));
 }
 
@@ -146,27 +202,33 @@ const DISPATCH_END_PATTERN = /^<!--\s*avw:dispatch:end\s*-->\s*$/u;
  * 每个条目由 `<!-- avw:dispatch:start kind=... scene=... group=... shot=... [keyframe=...] -->` 与
  * `<!-- avw:dispatch:end -->` 包裹，并返回唯一带锚点的 `relPath`（例如 `...总单.md#shot-001-keyframe-01`）。
  */
-export async function parseDispatchSheetSections(
+export async function parseDispatchSheetSectionsWithDiagnostics(
   projectRoot: string,
   step: 4 | 5
-): Promise<ShotGraphFile[]> {
+): Promise<{ sections: ShotGraphFile[]; unclosedMarkers: UnclosedDispatchSection[] }> {
   const sheetRelPath = step === 4 ? STEP4_PROMPT_SHEET_REL_PATH : STEP5_PROMPT_SHEET_REL_PATH;
   const sheetAbsPath = path.join(projectRoot, ...sheetRelPath.split("/"));
   if (!(await fs.pathExists(sheetAbsPath))) {
-    return [];
+    return { sections: [], unclosedMarkers: [] };
   }
   const raw = await fs.readFile(sheetAbsPath, "utf8");
   const normalized = raw.replace(/^\uFEFF/u, "").replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
   const lines = normalized.split("\n");
   const fileName = path.posix.basename(sheetRelPath);
-  const results: ShotGraphFile[] = [];
+  const sections: ShotGraphFile[] = [];
+  const unclosedMarkers: UnclosedDispatchSection[] = [];
 
   let activeAttrs: Record<string, string> | null = null;
   let buffer: string[] = [];
-  let fence: { char: "`" | "~"; len: number } | null = null;
+  let fence: CodeFenceState | null = null;
 
   for (const line of lines) {
+    const fenceUpdated = updateCodeFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = fenceUpdated.next;
+
     if (activeAttrs === null) {
+      if (fenceUpdated.isFenceLine || wasInFence) continue;
       const startMatch = line.match(DISPATCH_START_PATTERN);
       if (!startMatch) continue;
       const attrs: Record<string, string> = {};
@@ -180,23 +242,14 @@ export async function parseDispatchSheetSections(
       fence = null;
       continue;
     }
-    const fenceMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
-    if (fenceMatch) {
-      const marker = fenceMatch[1]!;
-      const char = marker[0] as "`" | "~";
-      const len = marker.length;
-      const rest = fenceMatch[2] ?? "";
-      if (!fence) {
-        if (!(char === "`" && rest.includes("`"))) {
-          fence = { char, len };
-        }
-      } else if (char === fence.char && len >= fence.len && rest.trim().length === 0) {
-        fence = null;
-      }
+
+    if (fenceUpdated.isFenceLine || wasInFence) {
       buffer.push(line);
       continue;
     }
-    if (fence === null && DISPATCH_END_PATTERN.test(line)) {
+
+    if (DISPATCH_END_PATTERN.test(line)) {
+      const sceneId = activeAttrs.scene || undefined;
       const shotId = activeAttrs.shot || undefined;
       const groupId = activeAttrs.group || undefined;
       const keyframeId = step === 4 ? (activeAttrs.keyframe || undefined) : undefined;
@@ -205,11 +258,12 @@ export async function parseDispatchSheetSections(
           ? `#${shotId}-${keyframeId}`
           : `#${shotId}`
         : "";
-      results.push({
+      sections.push({
         step,
         relPath: `${sheetRelPath}${anchor}`,
         fileName,
         content: buffer.join("\n").replace(/^\n+|\n+$/gu, ""),
+        ...(sceneId ? { sceneId } : {}),
         ...(groupId ? { groupId } : {}),
         ...(shotId ? { shotId } : {}),
         ...(keyframeId ? { keyframeId } : {})
@@ -221,7 +275,35 @@ export async function parseDispatchSheetSections(
     buffer.push(line);
   }
 
-  return results;
+  if (activeAttrs !== null) {
+    const sceneId = activeAttrs.scene || undefined;
+    const shotId = activeAttrs.shot || undefined;
+    const groupId = activeAttrs.group || undefined;
+    const keyframeId = step === 4 ? (activeAttrs.keyframe || undefined) : undefined;
+    const anchor = shotId
+      ? step === 4 && keyframeId
+        ? `#${shotId}-${keyframeId}`
+        : `#${shotId}`
+      : "";
+    unclosedMarkers.push({
+      step,
+      relPath: `${sheetRelPath}${anchor}`,
+      ...(sceneId ? { sceneId } : {}),
+      ...(groupId ? { groupId } : {}),
+      ...(shotId ? { shotId } : {}),
+      ...(keyframeId ? { keyframeId } : {})
+    });
+  }
+
+  return { sections, unclosedMarkers };
+}
+
+export async function parseDispatchSheetSections(
+  projectRoot: string,
+  step: 4 | 5
+): Promise<ShotGraphFile[]> {
+  const { sections } = await parseDispatchSheetSectionsWithDiagnostics(projectRoot, step);
+  return sections;
 }
 
 export async function listStepMarkdownFilesFromDir(
@@ -290,13 +372,16 @@ export function linkedStepFiles(file: ShotGraphFile, step: ShotGraphStep): strin
 export interface ShotGraphBuildOptions {
   /** 按镜头覆盖分镜序号（内容树模式下由分镜文件推导，而不是从「### 分镜 N」标题读）。 */
   segmentOverrides?: Map<string, number[]>;
-  /** 按镜头组覆盖说明文件（内容树模式下是 00_镜头组总览.md）。 */
+  /** 按镜头组键（`scene-001/group-001` 或旧式裸 `group-001`）覆盖说明文件（内容树模式下是 00_镜头组总览.md）。 */
   groupDescriptions?: Map<string, ShotGraphFile>;
+  /** 发片提示词总单中未闭合的 `avw:dispatch:start` 标记列表。 */
+  unclosedDispatchSections?: UnclosedDispatchSection[];
 }
 
 export function assembleShotGraph(files: ShotGraphFile[], options: ShotGraphBuildOptions = {}): ShotGraph {
   const segmentOverrides = options.segmentOverrides ?? new Map<string, number[]>();
   const groupDescriptions = options.groupDescriptions ?? new Map<string, ShotGraphFile>();
+  const unclosedDispatchSections = options.unclosedDispatchSections ?? [];
   const byShot = new Map<string, ShotGraphFile[]>();
   for (const file of files) {
     if (!file.shotId) {
@@ -328,16 +413,24 @@ export function assembleShotGraph(files: ShotGraphFile[], options: ShotGraphBuil
           duplicateShotFiles.push({ shotId: id, step: 4, relPaths: keyframeFiles.map((file) => file.relPath) });
         }
       }
-      const groupIds = [...new Set(shotFiles.map((file) => file.groupId).filter((value): value is string => Boolean(value)))];
-      if (groupIds.length > 1) {
-        groupMismatches.push({ shotId: id, groupIds, relPaths: shotFiles.map((file) => file.relPath) });
+      const groupKeys = [
+        ...new Set(
+          shotFiles
+            .filter((file): file is ShotGraphFile & { groupId: string } => Boolean(file.groupId))
+            .map((file) => shotGroupCompositeKey(file.sceneId, file.groupId))
+        )
+      ];
+      if (groupKeys.length > 1) {
+        groupMismatches.push({ shotId: id, groupIds: groupKeys, relPaths: shotFiles.map((file) => file.relPath) });
       }
+      const firstWithGroup = shotFiles.find((file) => Boolean(file.groupId));
       const imagePrompts = shotFiles
         .filter((file) => file.step === 4)
         .sort((left, right) => (left.keyframeId ?? "").localeCompare(right.keyframeId ?? "") || left.relPath.localeCompare(right.relPath));
       return {
         id,
-        groupId: groupIds[0],
+        ...(firstWithGroup?.sceneId ? { sceneId: firstWithGroup.sceneId } : {}),
+        groupId: firstWithGroup?.groupId,
         storyboard: shotFiles.find((file) => file.step === 3),
         imagePrompts,
         videoPrompt: shotFiles.find((file) => file.step === 5),
@@ -349,21 +442,35 @@ export function assembleShotGraph(files: ShotGraphFile[], options: ShotGraphBuil
     })
     .sort((left, right) => shotSortKey(left.id) - shotSortKey(right.id) || left.id.localeCompare(right.id));
 
-  const groups = [...new Set(files.map((file) => file.groupId).filter((value): value is string => Boolean(value)))]
-    .sort()
-    .map((id) => ({
-      id,
-      directoryName: shotGroupDirectoryName(id),
+  const groupMetaByKey = new Map<string, { id: string; sceneId?: string }>();
+  for (const file of files) {
+    if (!file.groupId) continue;
+    const key = shotGroupCompositeKey(file.sceneId, file.groupId);
+    if (!groupMetaByKey.has(key)) {
+      groupMetaByKey.set(key, { id: file.groupId, ...(file.sceneId ? { sceneId: file.sceneId } : {}) });
+    }
+  }
+
+  const groups: ShotGraphGroup[] = [...groupMetaByKey.entries()]
+    .sort(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey))
+    .map(([key, meta]) => ({
+      id: meta.id,
+      ...(meta.sceneId ? { sceneId: meta.sceneId } : {}),
+      directoryName: shotGroupDirectoryName(meta.id),
       description:
-        groupDescriptions.get(id) ??
+        groupDescriptions.get(key) ??
+        (meta.sceneId ? undefined : groupDescriptions.get(meta.id)) ??
         files.find(
           (file) =>
             file.step === 3 &&
-            file.groupId === id &&
+            file.groupId === meta.id &&
+            file.sceneId === meta.sceneId &&
             !file.shotId &&
             /^(?:00[-_ ])?(?:镜头组说明|shot-group-notes)\.md$/iu.test(file.fileName)
         ),
-      shots: shots.filter((shot) => shot.groupId === id)
+      shots: shots.filter(
+        (shot) => shot.groupId === meta.id && (meta.sceneId === undefined || shot.sceneId === meta.sceneId)
+      )
     }));
 
   return {
@@ -372,14 +479,15 @@ export function assembleShotGraph(files: ShotGraphFile[], options: ShotGraphBuil
     groups,
     ungroupedShotFiles: files.filter((file) => file.shotId && !file.groupId),
     duplicateShotFiles,
-    groupMismatches
+    groupMismatches,
+    ...(unclosedDispatchSections.length > 0 ? { unclosedDispatchSections } : {})
   };
 }
 /**
  * 用内容树构建镜头图（content-tree v1）：
  * 1. Step 3 视图由内容树的镜头汇总文件（00_镜头-NNN.md）提供；
  * 2. 分镜序号由分镜文件（分镜-NN.md）推导；
- * 3. 镜头组说明由 00_镜头组总览.md 提供；
+ * 3. 镜头组说明由 00_镜头组总览.md 提供（按 sceneId/groupId 复合键隔离不同场的同号镜头组）；
  * 4. Step 4／Step 5 从发片提示词总单（04_关键帧生成/00_图片发片提示词总单.md、05_视频生成/00_视频发片提示词总单.md）解析分段，保持合同校验。
  */
 export function buildContentTreeShotGraph(
@@ -387,14 +495,16 @@ export function buildContentTreeShotGraph(
   tree: {
     shots: Array<{
       relPath: string;
+      sceneId?: string;
       shotId: string;
       groupId: string;
       document: { raw: string };
       storyboards: Array<{ document: { storyboardNumber: number } }>;
     }>;
-    groups: Array<{ groupId: string; overviewRelPath: string }>;
+    groups: Array<{ sceneId?: string; groupId: string; overviewRelPath: string }>;
   },
-  extraFiles: ShotGraphFile[]
+  extraFiles: ShotGraphFile[],
+  unclosedDispatchSections: UnclosedDispatchSection[] = []
 ): ShotGraph {
   const files: ShotGraphFile[] = [];
   const segmentOverrides = new Map<string, number[]>();
@@ -406,6 +516,7 @@ export function buildContentTreeShotGraph(
       relPath: normalizeRelPath(shot.relPath),
       fileName: path.posix.basename(normalizeRelPath(shot.relPath)),
       content: shot.document.raw,
+      ...(shot.sceneId ? { sceneId: shot.sceneId } : {}),
       groupId: shot.groupId,
       shotId: shot.shotId
     });
@@ -423,17 +534,23 @@ export function buildContentTreeShotGraph(
       relPath,
       fileName: path.posix.basename(relPath),
       content: "",
+      ...(group.sceneId ? { sceneId: group.sceneId } : {}),
       groupId: group.groupId
     };
-    files.push({ ...file, groupId: group.groupId });
-    groupDescriptions.set(group.groupId, { ...file, groupId: group.groupId });
+    const scopedFile: ShotGraphFile = {
+      ...file,
+      ...(group.sceneId ? { sceneId: group.sceneId } : {}),
+      groupId: group.groupId
+    };
+    files.push(scopedFile);
+    groupDescriptions.set(shotGroupCompositeKey(group.sceneId, group.groupId), scopedFile);
   }
 
   for (const file of extraFiles) {
     if (file.step === 4 || file.step === 5) files.push(file);
   }
 
-  return assembleShotGraph(files, { segmentOverrides, groupDescriptions });
+  return assembleShotGraph(files, { segmentOverrides, groupDescriptions, unclosedDispatchSections });
 }
 
 /** 项目当前的正文读取模式。读取方一律走这里，不自行判断格式。 */
@@ -467,15 +584,24 @@ export async function buildShotGraph(projectRoot: string): Promise<ShotGraph> {
         relPath,
         fileName: path.posix.basename(relPath),
         content: await fs.readFile(overviewAbs, "utf8"),
+        sceneId: group.sceneId,
         groupId: group.groupId
       });
     }
+    const [step4Parsed, step5Parsed] = await Promise.all([
+      parseDispatchSheetSectionsWithDiagnostics(projectRoot, 4),
+      parseDispatchSheetSectionsWithDiagnostics(projectRoot, 5)
+    ]);
     const extraFiles = [
       ...groupOverviewFiles,
-      ...(await parseDispatchSheetSections(projectRoot, 4)),
-      ...(await parseDispatchSheetSections(projectRoot, 5))
+      ...step4Parsed.sections,
+      ...step5Parsed.sections
     ];
-    return buildContentTreeShotGraph(projectRoot, tree, extraFiles);
+    const unclosedDispatchSections = [
+      ...step4Parsed.unclosedMarkers,
+      ...step5Parsed.unclosedMarkers
+    ];
+    return buildContentTreeShotGraph(projectRoot, tree, extraFiles, unclosedDispatchSections);
   }
   const stepFiles = await Promise.all([3, 4, 5].map((step) => listStepMarkdownFiles(projectRoot, step as ShotGraphStep)));
   return assembleShotGraph(stepFiles.flat());

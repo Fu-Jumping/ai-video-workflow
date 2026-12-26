@@ -98,6 +98,7 @@ export const ISSUE_GROUPS: Record<IssueCode, string> = {
   "invalid-obsidian-ui-config": "Obsidian Projection",
   "missing-obsidian-source-path": "Obsidian Projection",
   "broken-obsidian-source-path": "Obsidian Projection",
+  "invalid-obsidian-frontmatter": "Obsidian Projection",
   "obsidian-absolute-link": "Obsidian Projection",
   "broken-obsidian-markdown-link": "Obsidian Projection",
   "broken-obsidian-markdown-anchor": "Obsidian Projection",
@@ -522,8 +523,12 @@ export function explainIssue(
   if (issue.code === "invalid-obsidian-base-yaml") {
     advice.push("Regenerate the Obsidian projection with `cranefilm export-obsidian --project <path> --in-project-view`; do not hand-edit generated `.base` YAML.");
   }
-  if (issue.code === "missing-obsidian-source-path" || issue.code === "broken-obsidian-source-path") {
-    advice.push("Regenerate the projection with `cranefilm export-obsidian --project <path> --in-project-view` so each generated note records a valid relative `源文件路径`.");
+  if (
+    issue.code === "missing-obsidian-source-path" ||
+    issue.code === "broken-obsidian-source-path" ||
+    issue.code === "invalid-obsidian-frontmatter"
+  ) {
+    advice.push("Regenerate the projection with `cranefilm export-obsidian --project <path> --in-project-view` so each generated note has valid YAML frontmatter and a relative `源文件路径`.");
   }
   if (issue.code === "obsidian-absolute-link") {
     advice.push("Replace the Obsidian projection link with a vault-relative path or regenerate the projection with `cranefilm export-obsidian --project <path> --in-project-view`.");

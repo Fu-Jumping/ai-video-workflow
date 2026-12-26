@@ -74,11 +74,14 @@ import {
   type HumanReviewState
 } from "../media-human-state.js";
 import {
+  isSafeMediaDisplayPath,
   recordHumanReviewState,
   resolveCandidateAsset,
   resolveCandidateHumanState,
+  UNSAFE_MEDIA_PATH_PLACEHOLDER,
   type MediaReviewDisplay
 } from "./media-viewer.js";
+import { sanitizeWikiLinkAlias } from "./paths.js";
 
 function uniqueShotIds(sourceFiles: ObsidianSourceFile[]): string[] {
   return [...new Set(sourceFiles.map((file) => file.shotId).filter((shotId): shotId is string => Boolean(shotId)))].sort();
@@ -277,7 +280,7 @@ function renderShotGroupHub(groupId: string, sourceFiles: ObsidianSourceFile[]):
         !/分镜[-_ ]?\d+\.md$/iu.test(file.sourcePath)
     );
   const sourcePath = description?.sourcePath ?? groupFiles[0]?.sourcePath;
-  const sourcePathLine = sourcePath ? `${obsidianProperties.sourcePath}: ${sourcePath}\n` : "";
+  const sourcePathLine = sourcePath ? `${obsidianProperties.sourcePath}: ${JSON.stringify(sourcePath)}\n` : "";
   const title = shotGroupDisplayName(groupId, sourceFiles);
   const shotLinks = groupShotIds.map((shotId) => `- [[${singleShotPagePath(shotId)}|${shotDisplayName(shotId, sourceFiles)}]]`).join("\n") || "- 尚未发现镜头。";
   return {
@@ -345,7 +348,7 @@ function step5PromptSheetFile(allSourceFiles: ObsidianSourceFile[]): ObsidianSou
 }
 
 function vaultNoteLink(file: ObsidianSourceFile, label: string, anchor?: string): string {
-  return `[[${wikiLinkTargetForVaultPath(workflowVaultPath(file))}${anchor ? `#${anchor}` : ""}|${label}]]`;
+  return `[[${wikiLinkTargetForVaultPath(workflowVaultPath(file))}${anchor ? `#${anchor}` : ""}|${sanitizeWikiLinkAlias(label)}]]`;
 }
 
 function renderShotHandoffEntry(
@@ -476,15 +479,20 @@ function shotMediaRecords(shotId: string, display?: MediaReviewDisplay): { keyfr
 
 function mediaRecordRelativePath(record: MediaRecord, candidate: MediaCandidateRecord, display: MediaReviewDisplay): string {
   const asset = resolveCandidateAsset(record, candidate, display);
+  if (asset?.unsafePath) {
+    return UNSAFE_MEDIA_PATH_PLACEHOLDER;
+  }
   if (asset?.relativePath) {
     return asset.relativePath;
   }
   if (candidate.relativePath !== undefined && candidate.relativePath.trim().length > 0) {
-    return candidate.relativePath.trim().replace(/\\/gu, "/");
+    const trimmed = candidate.relativePath.trim();
+    return isSafeMediaDisplayPath(trimmed) ? trimmed.replace(/\\/gu, "/") : UNSAFE_MEDIA_PATH_PLACEHOLDER;
   }
-  return candidate.fileName.includes("/")
+  const fallback = candidate.fileName.includes("/")
     ? candidate.fileName.replace(/\\/gu, "/")
     : candidateMediaDirectory(record.identity, candidate) + "/" + candidate.fileName;
+  return isSafeMediaDisplayPath(fallback) ? fallback : UNSAFE_MEDIA_PATH_PLACEHOLDER;
 }
 
 function escapeMediaCell(value: string): string {
@@ -536,6 +544,8 @@ function renderMediaRecordBlock(record: MediaRecord, display: MediaReviewDisplay
       if (primary.timecode) {
         lines.push("", "时间位置：" + primary.timecode);
       }
+    } else if (asset?.unsafePath || relativePath === UNSAFE_MEDIA_PATH_PLACEHOLDER) {
+      lines.push("", "- " + UNSAFE_MEDIA_PATH_PLACEHOLDER);
     } else if (relativePath) {
       lines.push("", "- 缺少：" + relativePath);
     }
@@ -597,7 +607,7 @@ function renderShotHub(
   shotOverrides?: ShotOverridesForAssemble | null
 ): ObsidianGeneratedFile {
   const sourcePath = shotFiles.find((file) => file.sourceKind === "storyboard")?.sourcePath ?? shotFiles[0]?.sourcePath;
-  const sourcePathLine = sourcePath ? `${obsidianProperties.sourcePath}: ${sourcePath}\n` : "";
+  const sourcePathLine = sourcePath ? `${obsidianProperties.sourcePath}: ${JSON.stringify(sourcePath)}\n` : "";
   const order = shotOrder(shotId);
   const shotOrderLine = order === undefined ? "" : `${obsidianProperties.shotOrder}: ${order}\n`;
   const displayName = shotDisplayName(shotId, allSourceFiles);

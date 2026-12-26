@@ -505,25 +505,14 @@ async function pruneMediaFilesInner(
     }
 
     if (recordItems.length === 0) continue;
-    items.push(...recordItems);
-    if (dryRun) continue;
+    if (dryRun) {
+      items.push(...recordItems);
+      continue;
+    }
 
-    // 先写记录再删文件：中途失败时最坏是「已清理但文件还在」，不会反过来误报缺文件。
-    const toPrune = new Set<MediaCandidateRecord>(recordItems.map((item) => item.candidate));
-    const candidates = record.candidates.map((candidate) => {
-      if (!toPrune.has(candidate)) return candidate;
-      const cleanedNote = "media prune 已清理本地文件，元数据与远端地址保留。";
-      return {
-        ...candidate,
-        downloadStatus: "pruned" as const,
-        note: candidate.note ? candidate.note + "；" + cleanedNote : cleanedNote
-      };
-    });
-    await writeMediaRecord(projectRoot, {
-      ...record,
-      candidates,
-      updatedAt: new Date().toISOString()
-    });
+    // 逐文件复核并隔离 unlink 异常（如 Windows 文件被播放器占用 EBUSY/EPERM）：
+    // 仅将实际删除成功的候选写入 `pruned`，避免记录已标记清理但文件仍残留在盘上，也不中断后续记录清理。
+    const prunedItemsForRecord: MediaPruneItem[] = [];
     for (const item of recordItems) {
       const realBeforeUnlink = await resolveRealFileStrictlyInsideProject(projectRoot, projectRootReal, item.filePath);
       if (
@@ -539,8 +528,39 @@ async function pruneMediaFilesInner(
         );
         continue;
       }
-      await fs.unlink(item.filePath);
+      try {
+        await fs.unlink(item.filePath);
+        prunedItemsForRecord.push(item);
+      } catch (error: unknown) {
+        const code = (error as NodeJS.ErrnoException | null)?.code ?? "IO_ERROR";
+        const detail = error instanceof Error ? error.message : String(error);
+        skipped.push(
+          item.recordPath +
+            " " +
+            item.candidate.fileName +
+            `：删除失败（${code}：${detail}），保留原下载状态与文件并继续处理其余候选。`
+        );
+      }
     }
+
+    if (prunedItemsForRecord.length === 0) continue;
+
+    const prunedSet = new Set<MediaCandidateRecord>(prunedItemsForRecord.map((item) => item.candidate));
+    const candidates = record.candidates.map((candidate) => {
+      if (!prunedSet.has(candidate)) return candidate;
+      const cleanedNote = "media prune 已清理本地文件，元数据与远端地址保留。";
+      return {
+        ...candidate,
+        downloadStatus: "pruned" as const,
+        note: candidate.note ? candidate.note + "；" + cleanedNote : cleanedNote
+      };
+    });
+    await writeMediaRecord(projectRoot, {
+      ...record,
+      candidates,
+      updatedAt: new Date().toISOString()
+    });
+    items.push(...prunedItemsForRecord);
   }
 
   return { dryRun, items, skipped };

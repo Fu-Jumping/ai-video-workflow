@@ -141,3 +141,58 @@ export function extractCopyablePromptFromMarkdown(content: string): string | nul
   const fenced = extractFirstFencedBlock(section);
   return fenced === null ? null : fenced.replace(/\n+$/u, "");
 }
+
+/**
+ * 转义感知的 Markdown 表格行切分器：
+ * 剥离首尾未转义的 `|`，仅在未转义的 `|` 处切列（跳过 `\|`，并正确处理 `\\|`），
+ * 随后将单元格内的 `\|` 反转义为 `|` 并去除首尾空白。
+ */
+export function splitMarkdownTableRow(rowLine: string): string[] {
+  let inner = rowLine.trim();
+  if (inner.startsWith("|")) {
+    inner = inner.slice(1);
+  }
+  if (inner.endsWith("|")) {
+    let trailingBackslashes = 0;
+    for (let i = inner.length - 2; i >= 0 && inner[i] === "\\"; i -= 1) {
+      trailingBackslashes += 1;
+    }
+    if (trailingBackslashes % 2 === 0) {
+      inner = inner.slice(0, -1);
+    }
+  }
+
+  const cells: string[] = [];
+  let current = "";
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]!;
+    if (ch === "\\") {
+      let end = i;
+      while (end < inner.length && inner[end] === "\\") {
+        end += 1;
+      }
+      const runLen = end - i;
+      if (end < inner.length && inner[end] === "|") {
+        if (runLen % 2 === 1) {
+          current += "\\".repeat(runLen - 1) + "|";
+          i = end;
+        } else {
+          current += "\\".repeat(runLen);
+          i = end - 1;
+        }
+        continue;
+      }
+      current += "\\".repeat(runLen);
+      i = end - 1;
+      continue;
+    }
+    if (ch === "|") {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
+}

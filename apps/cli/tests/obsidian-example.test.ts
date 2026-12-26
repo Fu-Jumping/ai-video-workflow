@@ -8,6 +8,8 @@ import { verifyObsidianVault } from "../src/lib/obsidian/verify.js";
 import { syncProject } from "../src/lib/sync.js";
 import { verifyProject } from "../src/lib/verify.js";
 
+import { officialExampleRoot } from "./legacy-example.js";
+
 const tempRoots: string[] = [];
 
 afterEach(async () => {
@@ -16,7 +18,7 @@ afterEach(async () => {
 
 describe("official example Obsidian projection", () => {
   test("exports and verifies", async () => {
-    const projectRoot = path.resolve(__dirname, "..", "..", "..", "examples", "官方示例-云上早市");
+    const projectRoot = officialExampleRoot();
     const outRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-official-obsidian-"));
     tempRoots.push(outRoot);
 

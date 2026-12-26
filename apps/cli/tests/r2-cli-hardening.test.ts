@@ -760,8 +760,7 @@ describe("Round 2 CLI Core hardening", () => {
     ).rejects.toThrow();
   });
 
-  it("P2-1: Windows PATH probe prioritizes .exe before extensionless shim", async () => {
-    if (process.platform !== "win32") return;
+  it.skipIf(process.platform !== "win32")("P2-1: Windows PATH probe prioritizes .exe before extensionless shim", async () => {
     const binDir = await makeTempDir("avw-r2-bin-");
     const emptyHome = await makeTempDir("avw-r2-home-");
     await fs.writeFile(path.join(binDir, "libtv"), "#!/bin/sh\n", "utf8");
@@ -889,8 +888,7 @@ describe("Round 2 CLI Core hardening", () => {
     expect(ctx.shots.some((shot) => shot.title === "镜头-001：BOM 标题")).toBe(true);
   });
 
-  it("P2-6: withReviewFileLock retries transient Windows EPERM on lock open", async () => {
-    if (process.platform !== "win32") return;
+  it.skipIf(process.platform !== "win32")("P2-6: withReviewFileLock retries transient Windows EPERM on lock open", async () => {
     const projectRoot = await makeTempDir("avw-r2-lock-");
     await fs.writeFile(
       path.join(projectRoot, "project.config.yaml"),

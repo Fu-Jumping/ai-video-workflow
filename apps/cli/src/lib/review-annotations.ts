@@ -1220,18 +1220,36 @@ export async function resolveAnnotationsForPush(
   );
 }
 
+export interface ReopenAnnotationsForRevertedBatchOptions {
+  /** 若提供，则仅重开目标路径落入该集合内的工单（用于单文件撤销/忽略）；省略时重开该批次核销的全部工单。 */
+  relPaths?: ReadonlySet<string>;
+}
+
 /**
- * 批次整批撤销后的自动重开联动：将所有 `resolvedByBatchId === batchId && status === "resolved"` 的工单
+ * 批次整批或局部撤销/忽略后的自动重开联动：将符合条件的 `resolvedByBatchId === batchId && status === "resolved"` 工单
  * 重新打开为 `"open"`（写 `reopenedAt`、`reopenCount + 1`，清理 `resolvedAt`/`resolvedBy`/`resolvedByBatchId`），
  * 并重投影 `文档/智能体工作区/待返修批注.md`。严格遵循 Level 1 → Level 2 锁序。
  */
 export async function reopenAnnotationsForRevertedBatch(
   projectRoot: string,
-  batchId: string
+  batchId: string,
+  options: ReopenAnnotationsForRevertedBatchOptions = {}
 ): Promise<ReopenAnnotationsForRevertedBatchResult> {
   const resolvedRoot = path.resolve(projectRoot);
   const normalizedBatchId = typeof batchId === "string" ? batchId.trim() : "";
   if (normalizedBatchId.length === 0) {
+    return { reopenedAnnotationIds: [] };
+  }
+  const caseInsensitiveOs = process.platform === "win32" || process.platform === "darwin";
+  const normalizeRelKey = (rel: string): string => {
+    const posix = rel.replace(/\\/gu, "/").replace(/^\.\//u, "");
+    return caseInsensitiveOs ? posix.toLowerCase() : posix;
+  };
+  const relPathKeys =
+    options.relPaths !== undefined
+      ? new Set([...options.relPaths].map(normalizeRelKey))
+      : null;
+  if (relPathKeys !== null && relPathKeys.size === 0) {
     return { reopenedAnnotationIds: [] };
   }
 
@@ -1255,6 +1273,9 @@ export async function reopenAnnotationsForRevertedBatch(
           const reopenedAnnotationIds: string[] = [];
           const nextAnnotations = read.data.annotations.map((rec) => {
             if (rec.status !== "resolved" || rec.resolvedByBatchId !== normalizedBatchId) {
+              return rec;
+            }
+            if (relPathKeys !== null && !relPathKeys.has(normalizeRelKey(rec.relPath))) {
               return rec;
             }
             reopenedAnnotationIds.push(rec.id);

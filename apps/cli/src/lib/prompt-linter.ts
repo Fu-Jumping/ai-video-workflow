@@ -501,7 +501,7 @@ function parseRoleProfiles(roleContent: string, dialectWhitelist: string[], relP
     const parsed = parseSettingDocument(roleContent, relPath);
     if (parsed.items.length > 0) {
       for (const item of parsed.items) {
-        const isMain = /^\s*[-*]?\s*(?:主角色|角色类型|类型)\s*[：:]\s*(?:是|主角色)\s*$/mu.test(item.raw);
+        const isMain = /^\s*[-*]?\s*\*{0,2}(?:主角色|角色类型|类型)\*{0,2}\s*[：:]\s*\*{0,2}(?:是|主角色)\*{0,2}\s*$/mu.test(item.raw);
         const speechLine =
           item.raw.match(/^\s*[-*]?\s*\*{0,2}说话方式(?:\s*[（(][^）)\r\n]*[）)])?\*{0,2}\s*[：:]\s*(.+)$/mu)?.[1] ?? "";
         const keywords = [...new Set([...speechLine.matchAll(dialectPattern)].map((m) => m[0]))].filter(
@@ -523,7 +523,7 @@ function parseRoleProfiles(roleContent: string, dialectWhitelist: string[], relP
     const start = (matches[i]?.index ?? 0) + (matches[i]?.[0]?.length ?? 0);
     const end = matches[i + 1]?.index ?? roleContent.length;
     const body = roleContent.slice(start, end);
-    const isMain = /^\s*[-*]?\s*(?:主角色|角色类型|类型)\s*[：:]\s*(?:是|主角色)\s*$/mu.test(body);
+    const isMain = /^\s*[-*]?\s*\*{0,2}(?:主角色|角色类型|类型)\*{0,2}\s*[：:]\s*\*{0,2}(?:是|主角色)\*{0,2}\s*$/mu.test(body);
     const speechLine =
       body.match(/^\s*[-*]?\s*\*{0,2}说话方式(?:\s*[（(][^）)\r\n]*[）)])?\*{0,2}\s*[：:]\s*(.+)$/mu)?.[1] ?? "";
     const keywords = [...new Set([...speechLine.matchAll(dialectPattern)].map((m) => m[0]))].filter(

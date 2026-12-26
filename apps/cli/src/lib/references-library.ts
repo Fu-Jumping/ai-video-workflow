@@ -20,6 +20,11 @@ import {
   writeTextAtomic
 } from "./fs-utils.js";
 import { assetLibraryReferencesDirectory, resolveSafeProjectRelativePath } from "./media-records.js";
+import {
+  hasValidMediaMagicForExtension,
+  isManagedProjectSourcePath,
+  readFileHeaderBytes
+} from "./media-source-safety.js";
 import { readProjectConfig } from "./project-config.js";
 import { withProjectFileLock } from "./project-file-lock.js";
 import { assertExistingDirectory } from "./project-root.js";
@@ -513,10 +518,7 @@ async function readImageDimensionsBestEffort(filePath: string, ext: string): Pro
 }
 
 async function isManagedArchivePath(projectRoot: string, realCandidate: string): Promise<boolean> {
-  const realRoot = await fsp.realpath(projectRoot).catch(() => path.resolve(projectRoot));
-  const assetLibRoot = path.join(realRoot, "assets", "library");
-  const researchLibRoot = path.join(realRoot, "00_前期研究", "_资料库");
-  return isSameOrInsidePath(assetLibRoot, realCandidate) || isSameOrInsidePath(researchLibRoot, realCandidate);
+  return isManagedProjectSourcePath(projectRoot, realCandidate);
 }
 
 async function assertSourceNoSymlinkAndNotSelfIngest(
@@ -574,7 +576,7 @@ async function assertSourceNoSymlinkAndNotSelfIngest(
 
   if (await isManagedArchivePath(projectRoot, realCandidate)) {
     throw new CliUserError(
-      `源文件已位于项目参考库或研究资料库内，拒绝重复套娃收编（${path.basename(resolvedPath)}）。`,
+      `源文件已位于项目托管目录、参考库或研究资料库内，拒绝重复套娃收编（${path.basename(resolvedPath)}）。`,
       undefined,
       "self-ingest-blocked"
     );
@@ -940,10 +942,19 @@ export async function importProjectReference(
           warnings.push(`已跳过异常体积文件：${entry.name}`);
           continue;
         }
+        const ext = path.extname(entry.name).toLowerCase();
+        if (kind === "image" || kind === "video") {
+          const header = await readFileHeaderBytes(entryAbs, 16).catch(() => Buffer.alloc(0));
+          if (!hasValidMediaMagicForExtension(header, ext)) {
+            skipped.push({ fileName: entry.name, reason: `文件头魔数与扩展名（${ext}）不匹配` });
+            warnings.push(`已跳过文件头校验未通过的媒体文件：${entry.name}`);
+            continue;
+          }
+        }
         candidates.push({
           resolvedPath: entryAbs,
           fileName: entry.name,
-          ext: path.extname(entry.name).toLowerCase(),
+          ext,
           kind,
           sizeBytes: entryStat.size
         });
@@ -986,10 +997,26 @@ export async function importProjectReference(
       warnings.push(`已跳过超大文件：${fileName}`);
       continue;
     }
+    const ext = path.extname(fileName).toLowerCase();
+    if (kind === "image" || kind === "video") {
+      const header = await readFileHeaderBytes(checked.resolvedPath, 16).catch(() => Buffer.alloc(0));
+      if (!hasValidMediaMagicForExtension(header, ext)) {
+        if (isSingleFileMode) {
+          throw new CliUserError(
+            `文件头魔数与扩展名（${ext}）不匹配，已拒绝收编：${fileName}`,
+            undefined,
+            "invalid-media-format"
+          );
+        }
+        skipped.push({ fileName, reason: `文件头魔数与扩展名（${ext}）不匹配` });
+        warnings.push(`已跳过文件头校验未通过的媒体文件：${fileName}`);
+        continue;
+      }
+    }
     candidates.push({
       resolvedPath: checked.resolvedPath,
       fileName,
-      ext: path.extname(fileName).toLowerCase(),
+      ext,
       kind,
       sizeBytes: checked.stat.size
     });

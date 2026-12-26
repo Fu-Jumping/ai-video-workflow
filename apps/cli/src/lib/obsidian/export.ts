@@ -1267,17 +1267,24 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
       }
       vaultPathOwners.set(vaultPath, sourceFile.sourcePath);
       const targetBase = wikiLinkTargetForVaultPath(vaultPath);
+      const formatEntityTarget = (headingRaw: string | undefined): string => {
+        const heading = headingRaw?.trim() ?? "";
+        if (!heading || /[\[\]|#\r\n]/u.test(heading)) {
+          return targetBase;
+        }
+        return `${targetBase}#${heading}`;
+      };
       if (sourceFile.sourceKind === "setting") {
         const parsed = parseSettingDocument(originalContent, sourceFile.sourcePath);
         for (const item of parsed.items) {
           if (item.id.length > 0) {
             const heading = item.raw.split(/\r?\n/u)[0]?.replace(/^#{1,6}\s+/u, "").trim() || item.name;
-            entityTargets.set(item.id, `${targetBase}#${heading}`);
+            entityTargets.set(item.id, formatEntityTarget(heading));
           }
           for (const child of item.children) {
             if (child.id.length > 0) {
               const childHeading = child.raw.split(/\r?\n/u)[0]?.replace(/^#{1,6}\s+/u, "").trim() || child.name;
-              entityTargets.set(child.id, `${targetBase}#${childHeading}`);
+              entityTargets.set(child.id, formatEntityTarget(childHeading));
             }
           }
         }

@@ -336,11 +336,14 @@ describe.skipIf(
     }
   );
 
-  test("目标草稿名已存在时拒绝生成且不覆盖", { timeout: 90000 }, async () => {
+  test("目标草稿名已存在时拒绝生成且不覆盖", { timeout: 90000 }, async (ctx) => {
     // generateJianyingDraft 会先校验剪映版本指纹；本机剪映版本不受支持时无法走到「草稿名已存在」分支，
-    // 与同组上一用例保持一致，直接跳过。
+    // 与同组上一用例保持一致，使用 ctx.skip 显式标记跳过而非静默返回。
     const profile = await resolveJianyingProfile(jianyingDir!);
-    if (profile.issues.length > 0) return;
+    if (profile.issues.length > 0) {
+      ctx.skip(`videoeditor.dll 指纹不在支持表内，跳过集成：${profile.issues[0]!.message}`);
+      return;
+    }
     const projectRoot = await seedTwoShotProject();
     const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "avw-jy-draft-exists-"));
     tempRoots.push(sandbox);

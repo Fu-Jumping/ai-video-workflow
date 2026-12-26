@@ -18,7 +18,9 @@ import {
   shotSortKey
 } from "./content-tree.js";
 import { orderedShots } from "./content-assemble.js";
+import { splitMarkdownTableRow } from "./markdown-fence.js";
 import { mediaDurationSeconds } from "./media-duration.js";
+import { assertAncestorsNonSymlink } from "./media-source-safety.js";
 import {
   candidateMediaDirectory,
   listMediaRecords,
@@ -280,10 +282,17 @@ function renderPlanDocument(rows: RoughCutRow[]): string {
 
 const MARKDOWN_TABLE_SEPARATOR_RE = /^\|\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|$/u;
 
+interface RoughCutInvalidOrderRow {
+  lineNumber: number;
+  rawOrder: string;
+  shotKey: string;
+}
+
 interface RoughCutTableRows {
   cutOrders: Map<string, number>;
   files: Map<string, string | null>;
   duplicateShotKeys: string[];
+  invalidOrderRows: RoughCutInvalidOrderRow[];
   raw: string;
 }
 
@@ -323,16 +332,24 @@ async function readRoughCutTableState(projectRoot: string): Promise<RoughCutTabl
   const cutOrders = new Map<string, number>();
   const files = new Map<string, string | null>();
   const duplicateShotKeys: string[] = [];
-  for (const line of body.split("\n")) {
-    const trimmed = line.trim();
+  const invalidOrderRows: RoughCutInvalidOrderRow[] = [];
+  const bodyLines = body.split("\n");
+  for (let idx = 0; idx < bodyLines.length; idx += 1) {
+    const trimmed = bodyLines[idx]!.trim();
     if (!trimmed.startsWith("|") || MARKDOWN_TABLE_SEPARATOR_RE.test(trimmed)) continue;
-    const cells = trimmed.split("|").slice(1, -1).map((cell) => cell.trim());
+    const cells = splitMarkdownTableRow(trimmed);
     if (cells.length < 8 || cells[2] === "镜头") continue;
     const rawOrder = cells[0] ?? "";
-    if (!/^\d+$/u.test(rawOrder)) continue;
-    const cutOrder = Number.parseInt(rawOrder, 10);
-    if (!Number.isSafeInteger(cutOrder) || cutOrder < 1) continue;
     const shotKey = cells[2] ?? "";
+    if (!/^\d+$/u.test(rawOrder)) {
+      invalidOrderRows.push({ lineNumber: idx + 1, rawOrder, shotKey });
+      continue;
+    }
+    const cutOrder = Number.parseInt(rawOrder, 10);
+    if (!Number.isSafeInteger(cutOrder) || cutOrder < 1) {
+      invalidOrderRows.push({ lineNumber: idx + 1, rawOrder, shotKey });
+      continue;
+    }
     if (cutOrders.has(shotKey)) {
       duplicateShotKeys.push(shotKey);
       continue;
@@ -340,7 +357,7 @@ async function readRoughCutTableState(projectRoot: string): Promise<RoughCutTabl
     cutOrders.set(shotKey, cutOrder);
     files.set(shotKey, cells[4] === "—" ? null : cells[4]);
   }
-  return { status: "ok", table: { cutOrders, files, duplicateShotKeys, raw } };
+  return { status: "ok", table: { cutOrders, files, duplicateShotKeys, invalidOrderRows, raw } };
 }
 
 /** 从既有顺序表读「镜头 → 成片顺序」与既有选用文件名（用于校验）。 */
@@ -442,6 +459,22 @@ export async function checkRoughCutPlan(projectRoot: string): Promise<RoughCutPl
     return { ok: false, mode: resolution.mode, rows: [], issues };
   }
   const existing = tableState.table;
+  const invalidOrderShotKeys = new Set<string>();
+  for (const invalidRow of existing.invalidOrderRows) {
+    if (invalidRow.shotKey) invalidOrderShotKeys.add(invalidRow.shotKey);
+    issues.push({
+      code: "roughcut-plan-mismatch",
+      message:
+        "顺序表第 " +
+        String(invalidRow.lineNumber) +
+        " 行镜头「" +
+        (invalidRow.shotKey || "未命名") +
+        "」的「成片顺序」值「" +
+        (invalidRow.rawOrder || "空") +
+        "」无效（必须为从 1 开始的正整数）；请修正或刷新顺序表。",
+      path: ROUGH_CUT_PLAN_FILE
+    });
+  }
   for (const duplicateShotKey of existing.duplicateShotKeys) {
     issues.push({
       code: "roughcut-plan-mismatch",
@@ -462,7 +495,7 @@ export async function checkRoughCutPlan(projectRoot: string): Promise<RoughCutPl
     }
   }
   for (const row of rows) {
-    if (!existing.cutOrders.has(row.shotKey)) {
+    if (!existing.cutOrders.has(row.shotKey) && !invalidOrderShotKeys.has(row.shotKey)) {
       issues.push({
         code: "roughcut-plan-mismatch",
         message: "顺序表缺少镜头「" + row.shotKey + "」；请刷新顺序表（roughcut plan）补行，不要让镜头悄悄缺席。",
@@ -603,10 +636,22 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
     };
   }
 
-  // 同名冲突先列出：清单、粗剪顺序说明与任何片段目录已存在即拒绝，绝不覆盖。
-  const conflicts: string[] = [];
+  // 先校验导出目标目录及其祖先目录非符号链接，禁止在 ensureDir 阶段沿软链向外部建目录。
   const manifestPath = path.join(outDir, MEDIA_PACK_MANIFEST_FILE);
   const instructionsPath = path.join(outDir, MEDIA_PACK_INSTRUCTIONS_FILE);
+  try {
+    await assertAncestorsNonSymlink(outDir, "导出目录");
+  } catch (error: unknown) {
+    issues.push({
+      code: "media-pack-conflict",
+      message: error instanceof Error ? error.message : String(error),
+      path: outDir
+    });
+    return { ok: false, outDir, segments: [], manifestPath, instructionsPath, issues };
+  }
+
+  // 同名冲突先列出：清单、粗剪顺序说明与任何片段目录已存在即拒绝，绝不覆盖。
+  const conflicts: string[] = [];
   if (await entryExists(manifestPath)) conflicts.push(MEDIA_PACK_MANIFEST_FILE);
   if (await entryExists(instructionsPath)) conflicts.push(MEDIA_PACK_INSTRUCTIONS_FILE);
   const planned = checked.rows.map((row) => ({ row, directoryName: mediaPackSegmentDirectoryName(row) }));
@@ -715,6 +760,13 @@ export async function exportMediaPack(projectRoot: string, outDir: string): Prom
   await fs.writeFile(manifestPath, manifest, "utf8");
   await assertNoSymlinkInsideRoot(outDir, instructionsPath, "粗剪顺序说明");
   await fs.writeFile(instructionsPath, renderRoughCutInstructions(segments), "utf8");
+  if (issues.length > 0) {
+    issues.push({
+      code: "media-pack-conflict",
+      message: "导出目录「" + outDir + "」已写入部分片段或清单，重试前请先清理该目录或改用新目录。",
+      path: outDir
+    });
+  }
   return { ok: issues.length === 0, outDir, segments, manifestPath, instructionsPath, issues };
 }
 

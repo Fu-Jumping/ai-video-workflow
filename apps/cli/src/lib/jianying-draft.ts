@@ -100,8 +100,8 @@ function jianyingInstallRootFromRegistry(): string | null {
       });
       const output = decodeRegistryOutput(rawOutput);
       for (const line of output.split("\n")) {
-        // 匹配 DisplayIcon/UninstallString 数据里的 …\JianyingPro\uninst.exe（可能带引号）。
-        const match = line.match(/[A-Za-z]:\\[^"\r\n]*?JianyingPro\\uninst\.exe/u);
+        // 匹配 DisplayIcon/UninstallString 数据里的 …\JianyingPro\uninst.exe（忽略大小写，兼容引号）。
+        const match = line.match(/[A-Za-z]:\\[^"\r\n]*?JianyingPro\\uninst\.exe/iu);
         if (match !== null) return path.dirname(match[0]);
       }
     } catch {
@@ -112,15 +112,27 @@ function jianyingInstallRootFromRegistry(): string | null {
 }
 
 function latestJianyingVersionDir(root: string): string | null {
-  let candidates: { version: number[]; dir: string }[] = [];
-  try {
-    candidates = fs
-      .readdirSync(root, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && /^\d+\.\d+\.\d+\.\d+$/u.test(entry.name))
-      .map((entry) => ({ version: entry.name.split(".").map((part) => Number.parseInt(part, 10)), dir: path.join(root, entry.name) }))
-      .filter((entry) => fs.existsSync(path.join(entry.dir, "videoeditor.dll")));
-  } catch {
-    return null;
+  const candidates: { version: number[]; dir: string; fromApps: boolean }[] = [];
+  const searchDirs: Array<{ baseDir: string; fromApps: boolean }> = [
+    { baseDir: path.join(root, "Apps"), fromApps: true },
+    { baseDir: root, fromApps: false }
+  ];
+  for (const { baseDir, fromApps } of searchDirs) {
+    try {
+      const entries = fs.readdirSync(baseDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !/^\d+\.\d+\.\d+\.\d+$/u.test(entry.name)) continue;
+        const dir = path.join(baseDir, entry.name);
+        if (!fs.existsSync(path.join(dir, "videoeditor.dll"))) continue;
+        candidates.push({
+          version: entry.name.split(".").map((part) => Number.parseInt(part, 10)),
+          dir,
+          fromApps
+        });
+      }
+    } catch {
+      // 该目录不存在或不可读时继续探测下一候选目录。
+    }
   }
   if (candidates.length === 0) return null;
   candidates.sort((left, right) => {
@@ -128,14 +140,14 @@ function latestJianyingVersionDir(root: string): string | null {
       const diff = (left.version[index] ?? 0) - (right.version[index] ?? 0);
       if (diff !== 0) return diff;
     }
-    return 0;
+    return (left.fromApps ? 1 : 0) - (right.fromApps ? 1 : 0);
   });
   return candidates[candidates.length - 1]!.dir;
 }
 
 /**
  * 自动发现剪映版本目录（含 videoeditor.dll）：环境变量 AVW_JIANYING_DIR →
- * %LOCALAPPDATA%\JianyingPro → 注册表安装根下版本号最大的子目录。找不到返回 null，由调用方提示 --jianying-dir。
+ * %LOCALAPPDATA%\JianyingPro（含标准 Apps\<版本号> 与直接 <版本号>）→ 注册表安装根下版本号最大的子目录。
  */
 export function discoverJianyingDir(): string | null {
   const fromEnv = process.env["AVW_JIANYING_DIR"];
@@ -601,6 +613,29 @@ export async function atomicWriteFileWithRetry(filePath: string, content: string
   throw lastError;
 }
 
+export function formatJycryptoProcessOutput(result: {
+  stdout?: string | null;
+  stderr?: string | null;
+  status?: number | null;
+  signal?: NodeJS.Signals | null;
+  error?: Error | null;
+}): string {
+  const parts: string[] = [];
+  const stdio = ((result.stdout ?? "") + (result.stderr ?? "")).trim();
+  if (stdio.length > 0) parts.push(stdio);
+  if (result.error) {
+    const code = (result.error as NodeJS.ErrnoException).code;
+    parts.push(code ? `error=${code}: ${result.error.message}` : `error=${result.error.message}`);
+  }
+  if (result.signal) {
+    parts.push(`signal=${result.signal}`);
+  }
+  if (result.status !== 0 && result.status !== null && result.status !== undefined) {
+    parts.push(`exit=${String(result.status)}`);
+  }
+  return parts.join(" | ");
+}
+
 function runJycrypto(jycryptoPath: string, jianyingDir: string, args: string[]): { ok: boolean; output: string } {
   try {
     const result = spawnSync(jycryptoPath, args, {
@@ -609,10 +644,13 @@ function runJycrypto(jycryptoPath: string, jianyingDir: string, args: string[]):
       timeout: 60000,
       encoding: "utf8"
     });
-    const output = ((result.stdout ?? "") + (result.stderr ?? "")).trim();
-    return { ok: result.status === 0, output };
+    const ok = result.status === 0 && !result.error && !result.signal;
+    const output = ok
+      ? ((result.stdout ?? "") + (result.stderr ?? "")).trim()
+      : formatJycryptoProcessOutput(result);
+    return { ok, output };
   } catch (error) {
-    return { ok: false, output: String(error) };
+    return { ok: false, output: error instanceof Error ? error.message : String(error) };
   }
 }
 

@@ -12,7 +12,12 @@ import {
 } from "./content-assemble.js";
 import { storyboardIdFromFileName } from "./content-tree.js";
 import { checkProjectFreshness } from "./doctor.js";
-import { assertExistingNonSymlinkDirectory, assertNoSymlinkInsideRoot, compareCodePoints } from "./fs-utils.js";
+import {
+  assertExistingNonSymlinkDirectory,
+  assertNoSymlinkInsideRoot,
+  compareCodePoints,
+  isStrictlyInsidePath
+} from "./fs-utils.js";
 import { readProjectConfig } from "./project-config.js";
 import { PROJECT_REVIEW_LOCK_REL_PATH, withProjectFileLock } from "./project-file-lock.js";
 import { lintProjectPrompts } from "./prompt-linter.js";
@@ -21,7 +26,9 @@ import {
   commitReviewAnnotationsUnlocked,
   normalizeAnnotationIds,
   planResolveAnnotationsForPushUnlocked,
+  readReviewAnnotations,
   reopenAnnotationsForRevertedBatch,
+  ReviewAnnotationError,
   REVISION_ANNOTATION_REL_PATH
 } from "./review-annotations.js";
 import {
@@ -352,6 +359,7 @@ export interface DismissReviewFilesResult {
   batchId: string;
   dismissedRelPaths: string[];
   batchResolved: boolean;
+  reopenedAnnotationIds?: string[];
 }
 
 export interface ApplyPartialReviewFileInput {
@@ -391,6 +399,7 @@ export type ReviewQueueErrorCode =
   | "review-file-already-resolved"
   | "review-file-drifted"
   | "review-baseline-missing"
+  | "review-baseline-corrupt"
   | "review-snapshot-missing"
   | "review-invalid-argument"
   | "review-partial-merge-conflict"
@@ -422,12 +431,12 @@ export interface ReviewQueueErrorDetails {
 
 export class ReviewQueueError extends Error {
   readonly code: ReviewQueueErrorCode;
-  readonly httpStatus: 400 | 409;
+  readonly httpStatus: 400 | 409 | 500;
   readonly details?: ReviewQueueErrorDetails;
 
   constructor(
     code: ReviewQueueErrorCode,
-    httpStatus: 400 | 409,
+    httpStatus: 400 | 409 | 500,
     message: string,
     details?: ReviewQueueErrorDetails
   ) {
@@ -975,11 +984,17 @@ async function readManifestIfExists(projectRoot: string): Promise<ReviewBaseline
     return null;
   }
   if (stat.isSymbolicLink() || !stat.isFile()) {
-    throw new Error("审核基线 manifest.json 不是普通非符号链接文件。");
+    throw new ReviewQueueError("review-baseline-corrupt", 500, "审核基线 manifest.json 不是普通非符号链接文件。");
   }
-  const raw = await fs.readJson(manifestPath) as ReviewBaselineManifest;
+  let raw: ReviewBaselineManifest;
+  try {
+    raw = (await fs.readJson(manifestPath)) as ReviewBaselineManifest;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new ReviewQueueError("review-baseline-corrupt", 500, `审核基线 manifest.json 无法解析为 JSON：${detail}`);
+  }
   if (!raw || raw.version !== 1 || typeof raw.files !== "object" || raw.files === null || Array.isArray(raw.files)) {
-    throw new Error("审核基线 manifest.json 格式无效。");
+    throw new ReviewQueueError("review-baseline-corrupt", 500, "审核基线 manifest.json 格式无效。");
   }
   for (const [key, entry] of Object.entries(raw.files)) {
     if (
@@ -993,7 +1008,7 @@ async function readManifestIfExists(projectRoot: string): Promise<ReviewBaseline
       entry.bytes < 0 ||
       typeof entry.updatedAt !== "string"
     ) {
-      throw new Error("审核基线 manifest.json 条目格式无效。");
+      throw new ReviewQueueError("review-baseline-corrupt", 500, "审核基线 manifest.json 条目格式无效。");
     }
   }
   return raw;
@@ -1572,18 +1587,37 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
     );
   }
 
-  const initRes = await withReviewFileLock(projectRoot, { createAvwIfMissing: true }, () =>
-    initOrReadReviewBaselineUnlocked(projectRoot)
-  );
+  const hasResolves =
+    Array.isArray(options.resolves) &&
+    options.resolves.some((item) => typeof item === "string" && item.trim().length > 0);
+  if (hasResolves) {
+    // 预检返修工单与写入目标：工单库损坏或目标含软链时，在初始化审阅基线之前直接阻断，避免吞掉既有未推送改动
+    const preflightAnnotations = await readReviewAnnotations(projectRoot);
+    if (!preflightAnnotations.ok) {
+      throw new ReviewAnnotationError("review-annotations-corrupt", 500, preflightAnnotations.error.message);
+    }
+    await assertSafeAnnotationWriteTargetsUnlocked(projectRoot);
+  }
+
+  const baselineManifestExists = await fs.pathExists(baselineManifestAbsPath(projectRoot));
+  const initRes = baselineManifestExists
+    ? await withReviewFileLock(projectRoot, { createAvwIfMissing: true }, () =>
+        initOrReadReviewBaselineUnlocked(projectRoot)
+      )
+    : await withProjectFileLock(
+        projectRoot,
+        "project-write",
+        () =>
+          withReviewFileLock(projectRoot, { createAvwIfMissing: true }, () =>
+            initOrReadReviewBaselineUnlocked(projectRoot)
+          ),
+        { createAvwIfMissing: true }
+      );
   // 只读慢检查（verify / lint / freshness）在跨进程锁外执行，避免长耗时撑爆 10s 锁超时
   const checks = await runProjectChecks(projectRoot, {
     ...(options.pack ? { pack: options.pack } : {}),
     ...(options.ide ? { ide: options.ide } : {})
   });
-
-  const hasResolves =
-    Array.isArray(options.resolves) &&
-    options.resolves.some((item) => typeof item === "string" && item.trim().length > 0);
 
   const runPushWrite = async (): Promise<PushReviewBatchResult> => {
     const files = await diffAgainstReviewBaselineUnlocked(projectRoot);
@@ -2258,8 +2292,8 @@ async function readPendingBatchOrThrow(
       { batchId }
     );
   }
-  const batchAbs = queueBatchAbsPath(resolvedRoot, batchId);
-  if (!(await fs.pathExists(batchAbs))) {
+  const readableRoot = await resolveReadableProjectRoot(resolvedRoot);
+  if (!readableRoot) {
     throw new ReviewQueueError(
       "review-batch-not-found",
       400,
@@ -2267,9 +2301,51 @@ async function readPendingBatchOrThrow(
       { batchId }
     );
   }
+  const batchAbs = queueBatchAbsPath(readableRoot, batchId);
+  try {
+    await assertNoSymlinkInsideRoot(readableRoot, batchAbs, `审核批次 ${batchId}`);
+  } catch (error) {
+    throw new ReviewQueueError(
+      "path-refused",
+      400,
+      error instanceof Error ? error.message : `审核批次路径不安全：${batchId}`,
+      { batchId }
+    );
+  }
+  const batchStat = await fsp.lstat(batchAbs).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  });
+  if (!batchStat) {
+    throw new ReviewQueueError(
+      "review-batch-not-found",
+      400,
+      `未找到审核批次：${batchId}`,
+      { batchId }
+    );
+  }
+  if (batchStat.isSymbolicLink() || !batchStat.isFile()) {
+    throw new ReviewQueueError(
+      "path-refused",
+      400,
+      `审核批次记录包含符号链接或不是普通文件：${batchId}`,
+      { batchId }
+    );
+  }
+  const realBatchAbs = await fsp.realpath(batchAbs).catch(() => null);
+  if (!realBatchAbs || !isStrictlyInsidePath(readableRoot, realBatchAbs)) {
+    throw new ReviewQueueError(
+      "path-refused",
+      400,
+      `审核批次记录解析后超出项目目录：${batchId}`,
+      { batchId }
+    );
+  }
   let parsed: ExternalReviewBatch;
   try {
-    parsed = (await fs.readJson(batchAbs)) as ExternalReviewBatch;
+    parsed = (await fs.readJson(realBatchAbs)) as ExternalReviewBatch;
   } catch {
     throw new ReviewQueueError(
       "review-batch-not-found",
@@ -2657,12 +2733,18 @@ async function resolveQueueEntries(
   decision: "kept" | "reverted" | "partially-kept",
   batchId?: string,
   options: ResolveQueueOptions = {}
-): Promise<{ updatedBatchIds: string[]; resolvedBatchIds: string[]; fullyRevertedBatchIds: string[] }> {
+): Promise<{
+  updatedBatchIds: string[];
+  resolvedBatchIds: string[];
+  fullyRevertedBatchIds: string[];
+  partiallyRevertedFilesByBatch: Map<string, Set<string>>;
+}> {
   const batches = await listExternalReviewBatchesUnlocked(projectRoot);
   const now = new Date().toISOString();
   const updatedBatchIds: string[] = [];
   const resolvedBatchIds: string[] = [];
   const fullyRevertedBatchIds: string[] = [];
+  const partiallyRevertedFilesByBatch = new Map<string, Set<string>>();
   const caseInsensitiveOs = process.platform === "win32" || process.platform === "darwin";
   const pathKey = (rel: string): string => (caseInsensitiveOs ? rel.toLowerCase() : rel);
   const relPathKeys = new Set([...relPathsSet].map(pathKey));
@@ -2693,6 +2775,12 @@ async function resolveQueueEntries(
     let changed = false;
 
     const nextFiles: ExternalReviewFileEntry[] = [];
+    const revertedFilesInBatch = new Set<string>();
+    const markFileReverted = (entry: ExternalReviewFileEntry): void => {
+      changed = true;
+      revertedFilesInBatch.add(entry.relPath);
+      nextFiles.push({ ...entry, resolution: "reverted", resolvedAt: now });
+    };
     for (const file of batch.files) {
       if (file.resolution !== undefined) {
         nextFiles.push(file);
@@ -2768,8 +2856,7 @@ async function resolveQueueEntries(
                 : null;
             const diff = buildGuardedFileDiff(beforeBuf, diskFile?.buffer ?? null);
             if (diff.skip) {
-              changed = true;
-              nextFiles.push({ ...file, resolution: "reverted", resolvedAt: now });
+              markFileReverted(file);
               continue;
             }
             if (diskSha !== file.currentSha256) {
@@ -2787,8 +2874,7 @@ async function resolveQueueEntries(
         }
       } else {
         if (matchesTargetRel && isTargetBatch) {
-          changed = true;
-          nextFiles.push({ ...file, resolution: "reverted", resolvedAt: now });
+          markFileReverted(file);
           continue;
         }
         // 无论是否触发重拼，只要同路径（或重拼波及的衍生文件）磁盘真实状态已回到该条目对应的基线，则同步收敛避免幽灵批次
@@ -2803,8 +2889,7 @@ async function resolveQueueEntries(
             }
           }
           if (diskMatchesBaseline && file.baselineSha256 === baseSha) {
-            changed = true;
-            nextFiles.push({ ...file, resolution: "reverted", resolvedAt: now });
+            markFileReverted(file);
             continue;
           }
           // 局部撤销上游 03_分镜与镜头/ 或 02_世界设定/ 后重跑 assembleContentTree 改写了共享派生文件（如 01_分镜总表.md）：
@@ -2827,8 +2912,7 @@ async function resolveQueueEntries(
                   : null;
               const diff = buildGuardedFileDiff(beforeBuf, diskFile?.buffer ?? null);
               if (diff.skip) {
-                changed = true;
-                nextFiles.push({ ...file, resolution: "reverted", resolvedAt: now });
+                markFileReverted(file);
                 continue;
               }
               if (diskSha !== file.currentSha256) {
@@ -2865,6 +2949,10 @@ async function resolveQueueEntries(
       }
     }
 
+    if (revertedFilesInBatch.size > 0) {
+      partiallyRevertedFilesByBatch.set(batch.batchId, revertedFilesInBatch);
+    }
+
     if (changed) {
       updatedBatchIds.push(batch.batchId);
       await atomicWriteUtf8(
@@ -2875,7 +2963,7 @@ async function resolveQueueEntries(
     }
   }
 
-  return { updatedBatchIds, resolvedBatchIds, fullyRevertedBatchIds };
+  return { updatedBatchIds, resolvedBatchIds, fullyRevertedBatchIds, partiallyRevertedFilesByBatch };
 }
 
 /**
@@ -2995,7 +3083,13 @@ export async function dismissReviewFiles(
   input: DismissReviewFilesInput
 ): Promise<DismissReviewFilesResult> {
   const resolvedRoot = path.resolve(projectRoot);
-  return withReviewFileLock(resolvedRoot, { createAvwIfMissing: false }, async () => {
+  // 严格两级全序：先持 Level 1 (project-write) 再进 Level 2 (review-queue)，
+  // 因为归档/忽略批次可能触发返修工单自动重开并重投影 待返修批注.md。
+  return withProjectFileLock(
+    resolvedRoot,
+    "project-write",
+    () =>
+      withReviewFileLock(resolvedRoot, { createAvwIfMissing: false }, async () => {
     const normalizedBatchId = typeof input.batchId === "string" ? input.batchId.trim() : "";
     if (normalizedBatchId.length === 0) {
       throw new ReviewQueueError(
@@ -3093,14 +3187,37 @@ export async function dismissReviewFiles(
       resolvedRoot
     );
 
+    const reopenedAnnotationIds: string[] = [];
+    const zeroKeptFullDismiss =
+      batchResolved &&
+      nextFiles.length > 0 &&
+      nextFiles.every((entry) => entry.resolution === "dismissed" || entry.resolution === "reverted");
+    if (zeroKeptFullDismiss || dismissedRelPaths.length > 0) {
+      try {
+        const reopened = zeroKeptFullDismiss
+          ? await reopenAnnotationsForRevertedBatch(resolvedRoot, batch.batchId)
+          : await reopenAnnotationsForRevertedBatch(resolvedRoot, batch.batchId, {
+              relPaths: new Set(dismissedRelPaths)
+            });
+        reopenedAnnotationIds.push(...reopened.reopenedAnnotationIds);
+      } catch (error: unknown) {
+        console.warn(
+          `[review-queue] 归档批次 ${batch.batchId} 后自动重开返修工单失败：${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
+
     await maybeAutoArchiveResolvedBatchesUnlocked(resolvedRoot);
 
     return {
       batchId: batch.batchId,
       dismissedRelPaths,
-      batchResolved
+      batchResolved,
+      ...(reopenedAnnotationIds.length > 0 ? { reopenedAnnotationIds } : {})
     };
-  });
+      }),
+    { createAvwIfMissing: false }
+  );
 }
 
 /**
@@ -3258,27 +3375,55 @@ export async function revertReviewFiles(
       }
     }
 
-    const { updatedBatchIds, resolvedBatchIds, fullyRevertedBatchIds } = await resolveQueueEntries(
-      resolvedRoot,
-      manifest,
-      new Set(revertedRelPaths),
-      "reverted",
-      normalizedBatchId,
-      {
-        checkDerivedReverted: reassembled,
-        ...(reassembledChangedPaths ? { reassembledChangedPaths } : {}),
-        ...(preReassembleShasByPath ? { preReassembleShasByPath } : {})
-      }
-    );
+    const { updatedBatchIds, resolvedBatchIds, fullyRevertedBatchIds, partiallyRevertedFilesByBatch } =
+      await resolveQueueEntries(
+        resolvedRoot,
+        manifest,
+        new Set(revertedRelPaths),
+        "reverted",
+        normalizedBatchId,
+        {
+          checkDerivedReverted: reassembled,
+          ...(reassembledChangedPaths ? { reassembledChangedPaths } : {}),
+          ...(preReassembleShasByPath ? { preReassembleShasByPath } : {})
+        }
+      );
 
     const reopenedAnnotationIds: string[] = [];
+    const seenReopened = new Set<string>();
+    const fullyRevertedSet = new Set(fullyRevertedBatchIds);
     for (const revertedBatchId of fullyRevertedBatchIds) {
       try {
         const reopened = await reopenAnnotationsForRevertedBatch(resolvedRoot, revertedBatchId);
-        reopenedAnnotationIds.push(...reopened.reopenedAnnotationIds);
+        for (const id of reopened.reopenedAnnotationIds) {
+          if (!seenReopened.has(id)) {
+            seenReopened.add(id);
+            reopenedAnnotationIds.push(id);
+          }
+        }
       } catch (error: unknown) {
         console.warn(
           `[review-queue] 撤销批次 ${revertedBatchId} 后自动重开返修工单失败：${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
+    for (const [revertedBatchId, revertedFiles] of partiallyRevertedFilesByBatch.entries()) {
+      if (fullyRevertedSet.has(revertedBatchId) || revertedFiles.size === 0) {
+        continue;
+      }
+      try {
+        const reopened = await reopenAnnotationsForRevertedBatch(resolvedRoot, revertedBatchId, {
+          relPaths: revertedFiles
+        });
+        for (const id of reopened.reopenedAnnotationIds) {
+          if (!seenReopened.has(id)) {
+            seenReopened.add(id);
+            reopenedAnnotationIds.push(id);
+          }
+        }
+      } catch (error: unknown) {
+        console.warn(
+          `[review-queue] 局部撤销批次 ${revertedBatchId} 后自动重开返修工单失败：${error instanceof Error ? error.message : String(error)}`
         );
       }
     }

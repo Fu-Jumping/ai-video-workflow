@@ -191,9 +191,20 @@ function normalizeLf(value: string): string {
 }
 
 export function firstHeading(content: string): string | null {
-  // 兼容 UTF-8 BOM 与整文件 CRLF（J9）；标题内容本身不含行终止符。
-  const matched = stripBom(content).match(/^#\s+[^\r\n]+\r?$/mu);
-  return matched ? matched[0].replace(/\r$/u, "") : null;
+  // 兼容 UTF-8 BOM 与整文件 CRLF（J9）；跳过 Markdown 代码围栏内行，标题内容本身不含行终止符。
+  let fence: FenceState | null = null;
+  for (const line of normalizeLf(content).split("\n")) {
+    const updated = updateFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = updated.next;
+    if (updated.isFenceLine || wasInFence) {
+      continue;
+    }
+    if (/^#\s+[^\r\n]+$/u.test(line)) {
+      return line;
+    }
+  }
+  return null;
 }
 
 /* ------------------------------ 区块标记 ------------------------------ */
@@ -254,6 +265,7 @@ export function parseContentBlocks(content: string, relPath: string): ContentBlo
   const openStack: Array<{ kind: ContentBlockKind; name: string; startIndex: number; bodyStart: number }> = [];
 
   let cursor = 0;
+  let fence: FenceState | null = null;
   const rawLines = content.split("\n");
   for (let lineIdx = 0; lineIdx < rawLines.length; lineIdx += 1) {
     const rawLine = rawLines[lineIdx]!;
@@ -266,6 +278,13 @@ export function parseContentBlocks(content: string, relPath: string): ContentBlo
     const lineStart = hasBom ? rawLineStart + 1 : rawLineStart;
     const lineEnd = hasCr ? rawLineEnd - 1 : rawLineEnd;
     const line = hasBom ? withoutCr.slice(1) : withoutCr;
+
+    const fenceUpdated = updateFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = fenceUpdated.next;
+    if (fenceUpdated.isFenceLine || wasInFence) {
+      continue;
+    }
 
     const singleLineMatched = line.match(SINGLE_LINE_EMPTY_BLOCK_PATTERN);
     if (singleLineMatched) {
@@ -669,8 +688,9 @@ function findSectionByAnyKeyword(sections: RawSection[], keywords: string[]): Ra
 
 function buildKeyframe(source: { id: string; number: number; lines: string[] }): StoryboardKeyframe {
   const raw = source.lines.join("\n");
-  const mapped = raw.match(/对应分镜\s*[：:]\s*(?:分镜\s*)?(\d+)/u);
-  const momentMatched = raw.match(/关键时刻\s*[：:]\s*(.+)$/mu);
+  const outsideFence = stripFencedCodeBlocks(raw);
+  const mapped = outsideFence.match(/对应分镜\s*[：:]\s*(?:分镜\s*)?(\d+)/u);
+  const momentMatched = outsideFence.match(/关键时刻\s*[：:]\s*(.+)$/mu);
   const blocks = fencedTextBlocks(raw);
   return {
     id: source.id,

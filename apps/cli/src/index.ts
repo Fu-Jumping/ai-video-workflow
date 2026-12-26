@@ -35,7 +35,7 @@ import {
 } from "./lib/doctor.js";
 import { analyzeImpact, analyzeImageNodeImpact, renderImpactResult } from "./lib/impact.js";
 import { createProject, renderInitNextSteps } from "./lib/init.js";
-import { CliUserError, isNonInteractiveRuntime, runCliAction, runCliPrompt } from "./lib/cli-errors.js";
+import { CliUserError, isCliUserError, isNonInteractiveRuntime, runCliAction, runCliPrompt } from "./lib/cli-errors.js";
 import { PROMPT_LINT_RULE_SET, PROMPT_LINT_SUGGESTIONS } from "./lib/prompt-linter.js";
 import { validateSafeDirectoryName } from "./lib/name-validation.js";
 import { parseIde, parsePlatform, parseStartFrom } from "./lib/cli-options.js";
@@ -233,7 +233,7 @@ function parseWorkflowMode(value: string | undefined): WorkflowMode | undefined 
     return undefined;
   }
   if (!WORKFLOW_MODES.includes(value as WorkflowMode)) {
-    throw new Error(`Invalid workflow mode: ${value}. Expected one of: ${WORKFLOW_MODES.join(", ")}`);
+    throw new CliUserError(`Invalid workflow mode: ${value}. Expected one of: ${WORKFLOW_MODES.join(", ")}`);
   }
   return value as WorkflowMode;
 }
@@ -382,7 +382,9 @@ program
   .option("--keyframe-mode <mode>", "Keyframe mode: all, on_demand, or skip")
   .option("--aspect-ratio <ratio>", "Default project aspect ratio, e.g. 16:9 or 21:9")
   .option("--force", "Explicitly allow initializing into an existing non-empty or .git directory", false)
+  .option("--json", "Output initialization result as JSON", false)
   .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const parsedIde = parseIde(options.ide);
     const parsedImagePlatform = parsePlatform(options.image, "image platform");
     const parsedVideoPlatform = parsePlatform(options.video, "video platform");
@@ -444,6 +446,25 @@ program
       ...(parsedAspectRatio ? { aspectRatio: parsedAspectRatio } : {}),
       force: options.force === true
     });
+    if (jsonMode) {
+      console.log(
+        JSON.stringify(
+          {
+            ok: true,
+            projectName,
+            projectRoot,
+            pack: options.pack,
+            ide,
+            imagePlatform,
+            videoPlatform,
+            startFrom
+          },
+          null,
+          2
+        )
+      );
+      return;
+    }
     console.log(renderInitNextSteps({ projectName, projectRoot, ide, startFrom }));
   }, cliActionOptions(command)));
 
@@ -452,10 +473,12 @@ program
   .description("Sync pack runtime files into a project")
   .requiredOption("--project <path>")
   .requiredOption("--ide <ide>")
+  .option("--json", "Output sync result as JSON", false)
   .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const ide = parseIde(options.ide);
     if (!ide) {
-      throw new Error("Missing --ide");
+      throw new CliUserError("Missing --ide");
     }
     const projectRoot = path.resolve(options.project);
     await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
@@ -467,6 +490,21 @@ program
         ide
       })
     );
+    if (jsonMode) {
+      console.log(
+        JSON.stringify(
+          {
+            ok: true,
+            projectRoot,
+            ide,
+            skippedCustomHostPointers: syncResult.skippedCustomHostPointers
+          },
+          null,
+          2
+        )
+      );
+      return;
+    }
     if (syncResult.skippedCustomHostPointers.length > 0) {
       console.log(`已保留用户自定义宿主文件（未覆盖）：${syncResult.skippedCustomHostPointers.join("、")}`);
     }
@@ -484,6 +522,9 @@ program
   .option("--json", "Output verification result as JSON", false)
   .action((options, command) => runCliAction(async () => {
     const jsonMode = isJsonEnabled(command);
+    if (options.interactive === true && (options.strict === true || jsonMode)) {
+      throw new CliUserError("Cannot combine --interactive with --strict or --json.");
+    }
     const ide = parseIde(options.ide);
     if (!ide) {
       throw new CliUserError("Missing --ide");
@@ -536,8 +577,12 @@ program
                 reason: "interactively accepted",
                 confirmed_by: "user"
               });
-            } catch {
-              // Ignore duplicates or race conditions; re-verify below will reflect the final state.
+            } catch (error) {
+              if (isCliUserError(error) && error.code === "deviation-already-exists") {
+                continue;
+              }
+              const detail = error instanceof Error ? error.message : String(error);
+              console.error(`Warning: failed to save deviation for ${entry.rule}: ${detail}`);
             }
           }
         });
@@ -608,6 +653,9 @@ program
   .option("--json", "Output diagnostic report as JSON", false)
   .action((options, command) => runCliAction(async () => {
     const jsonMode = isJsonEnabled(command);
+    if (options.thresholdSeconds !== undefined && options.freshness !== true) {
+      throw new CliUserError("--threshold-seconds requires --freshness.");
+    }
     const thresholdSeconds = parseNonNegativeNumber(options.thresholdSeconds, "threshold-seconds");
     const projectRoot = path.resolve(options.project);
     const { config } = await readProjectConfig(projectRoot);
@@ -666,6 +714,9 @@ program
   .argument("[keyword]", "Keyword to search, e.g. a character name, scene, color, or motif")
   .action((keyword, options, command) => runCliAction(async () => {
     const jsonMode = isJsonEnabled(command);
+    if (options.image && keyword) {
+      throw new CliUserError("Cannot combine --image with a positional keyword; pass one or the other.");
+    }
     const projectRoot = path.resolve(options.project);
     await assertExistingDirectory(projectRoot, "Project root");
     if (options.image) {
@@ -769,7 +820,7 @@ deviation
   .action((options, command) => runCliAction(async () => {
     const mode = parseWorkflowMode(options.mode);
     if (!mode) {
-      throw new Error("Missing --mode");
+      throw new CliUserError("Missing --mode");
     }
     const projectRoot = path.resolve(options.project);
     await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
@@ -790,7 +841,7 @@ deviation
   .action((options, command) => runCliAction(async () => {
     const mode = parseWorkflowMode(options.mode);
     if (!mode) {
-      throw new Error("Missing --mode");
+      throw new CliUserError("Missing --mode");
     }
     const projectRoot = path.resolve(options.project);
     await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
@@ -843,7 +894,7 @@ program
       pack: config?.pack ?? DEFAULT_PACK,
       ide
     });
-  }, cliActionOptions(command)));
+  }, { debug: () => isDebugEnabled(command), json: () => false }));
 
 const research = program.command("research").description("Manage Step 0 research sources and local archive cards");
 
@@ -1029,7 +1080,9 @@ program
   .requiredOption("--project <path>")
   .option("--vault <path>")
   .option("--in-project-view", "Use <project>/_views/obsidian as the Obsidian vault projection", false)
+  .option("--json", "Output verification result as JSON", false)
   .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     assertSingleObsidianTarget({
       outRoot: options.vault,
       inProjectView: options.inProjectView,
@@ -1041,6 +1094,13 @@ program
       projectRoot,
       vaultRoot
     });
+    if (jsonMode) {
+      console.log(JSON.stringify({ ok: result.ok, projectRoot, vaultRoot, issues: result.issues }, null, 2));
+      if (!result.ok) {
+        process.exitCode = 1;
+      }
+      return;
+    }
     if (!result.ok) {
       for (const issue of result.issues) {
         console.error(`- ${issue.code}: ${issue.message}${issue.path ? ` (${issue.path})` : ""}`);
@@ -1754,7 +1814,7 @@ contentCommand
       return;
     }
     for (const issue of result.issues) {
-      console.log(`[${issue.code}] ${issue.message}`);
+      console.error(`[${issue.code}] ${issue.message}`);
     }
     process.exitCode = 1;
   }, cliActionOptions(command)));
@@ -1768,7 +1828,9 @@ roughcutCommand
   .description("Create or refresh 06_执行计划/00_粗剪顺序表.md from the content tree and media records; the cut-order column may be edited by hand")
   .requiredOption("--project <path>")
   .option("--check", "Only validate the existing plan against the content tree and media records, do not write", false)
+  .option("--json", "Output rough-cut plan result as JSON", false)
   .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     const projectRoot = path.resolve(options.project);
     let result;
     if (options.check === true) {
@@ -1777,7 +1839,11 @@ roughcutCommand
       await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
       result = await withProjectFileLock(projectRoot, "project-write", () => refreshRoughCutPlan(projectRoot));
     }
-    console.log(renderRoughCutSummary(result));
+    if (jsonMode) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      console.log(renderRoughCutSummary(result));
+    }
     if (!result.ok) {
       process.exitCode = 1;
     }
@@ -2011,7 +2077,9 @@ program
   .description("Create a workflow pack scaffold")
   .requiredOption("--name <name>")
   .option("--allow-in-tool-repo", "Explicitly allow creating the scaffold inside the cranefilm source tree (for official pack development)", false)
+  .option("--json", "Output pack scaffold result as JSON", false)
   .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
     await assertCanCreatePackScaffold(process.cwd(), resolveRepoRoot(moduleDir), {
       allowInToolRepo: options.allowInToolRepo === true
     });
@@ -2019,12 +2087,44 @@ program
       targetRoot: process.cwd(),
       packName: options.name
     });
+    if (jsonMode) {
+      console.log(
+        JSON.stringify(
+          {
+            ok: true,
+            packName: options.name,
+            packRoot: path.resolve(process.cwd(), options.name)
+          },
+          null,
+          2
+        )
+      );
+      return;
+    }
     console.log(`Created pack scaffold ${options.name}`);
   }, cliActionOptions(command)));
 
-function argvHasJsonFlag(argv: readonly string[]): boolean {
+function findMatchingOptionInCommandChain(cmd: Command, flagToken: string): { consumesNextArg: boolean } | null {
+  const eqIndex = flagToken.indexOf("=");
+  const flagName = eqIndex >= 0 ? flagToken.slice(0, eqIndex) : flagToken;
+  let current: Command | null = cmd;
+  while (current) {
+    for (const opt of current.options) {
+      if (opt.long === flagName || opt.short === flagName) {
+        const takesValue = Boolean(opt.required || opt.optional);
+        return { consumesNextArg: takesValue && eqIndex < 0 };
+      }
+    }
+    current = current.parent;
+  }
+  return null;
+}
+
+function argvHasJsonFlag(rootCommand: Command, argv: readonly string[]): boolean {
   let hasJson = false;
-  for (const token of argv) {
+  let currentCmd: Command = rootCommand;
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i]!;
     if (token === "--") {
       break;
     }
@@ -2033,6 +2133,24 @@ function argvHasJsonFlag(argv: readonly string[]): boolean {
     }
     if (token === "--json") {
       hasJson = true;
+      continue;
+    }
+    if (token.startsWith("-") && token.length > 1) {
+      const matchedOpt = findMatchingOptionInCommandChain(currentCmd, token);
+      if (matchedOpt?.consumesNextArg && i + 1 < argv.length) {
+        i += 1;
+      }
+      continue;
+    }
+    const sub = currentCmd.commands.find(
+      (candidate) => candidate.name() === token || candidate.aliases().includes(token)
+    );
+    if (sub) {
+      currentCmd = sub;
+      if (currentCmd.name() === "mcp-server") {
+        // MCP stdio servers must never write non-JSON-RPC payloads to stdout.
+        return false;
+      }
     }
   }
   return hasJson;
@@ -2055,7 +2173,7 @@ function configureCommandTreeForCli(root: Command, suppressStderr: boolean): voi
   visit(root);
 }
 
-const jsonFromArgv = argvHasJsonFlag(process.argv.slice(2));
+const jsonFromArgv = argvHasJsonFlag(program, process.argv.slice(2));
 configureCommandTreeForCli(program, jsonFromArgv);
 
 try {

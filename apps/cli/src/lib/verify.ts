@@ -1105,6 +1105,14 @@ function verifyShotGraphContract(
       path: mismatch.relPaths.join(", ")
     });
   }
+  for (const unclosed of graph.unclosedDispatchSections ?? []) {
+    if (step !== undefined && unclosed.step > step) continue;
+    pushIssue(issues, {
+      code: "content-block-marker-invalid",
+      message: `发片提示词总单存在未闭合的 avw:dispatch:start 分段标记（${unclosed.shotId ?? unclosed.relPath}），请补充 <!-- avw:dispatch:end --> 或重新整理内容树。`,
+      path: unclosed.relPath
+    });
+  }
   for (const shot of graph.shots) {
     if (!shot.storyboard) {
       continue;

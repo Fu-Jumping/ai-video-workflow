@@ -1,5 +1,7 @@
 import path from "node:path";
 
+import { updateCodeFenceState, type CodeFenceState } from "./markdown-fence.js";
+
 export type ReferenceAssetKind =
   | "character-triview"
   | "scene-image"
@@ -49,8 +51,7 @@ interface MarkdownSection {
 
 const referenceAssetPattern = /@([^@\s，。、；;：:（）()【】\[\]<>《》"'`]+?)(三视图|场景图|道具图|风格图|参考图|衔接帧)/gu;
 const entityRefPattern = /\[@([^\]\r\n]+?)\]\(ref:([A-Za-z0-9_-]+)\)/gu;
-const levelOneHeadingPattern = /^#\s+(.+?)\s*#*\s*$/mu;
-const levelTwoHeadingPattern = /^##\s+(.+?)\s*#*\s*$/gmu;
+const levelOneHeadingPattern = /^#\s+(.+?)\s*#*\s*$/u;
 const singleEntityRelPathPattern = /^02_世界设定\/(?:角色|场景|道具|风格)\/[^/]+\//u;
 const variantHeadingPattern = /^(?:状态|角度)\s*[：:]/u;
 const structuralBodyHeadingSet = new Set([
@@ -60,9 +61,9 @@ const structuralBodyHeadingSet = new Set([
   "文件用途", "场景图用途", "下游继承规则", "核心道具详述", "关键道具", "重要道具",
   "核心道具", "道具与载体", "声音与台词", "台词与口音", "性格与动机", "备注", "说明"
 ]);
-const mainCharacterPattern = /^\s*[-*]?\s*(?:主角色|角色类型|类型)\s*[：:]\s*(?:是|主角色)\s*$/mu;
-const specialScenePattern = /^\s*[-*]?\s*(?:需要场景(?:设定)?图|特殊场景|特殊区域|特殊布景)\s*[：:]\s*是\s*$/mu;
-const specialPropPattern = /^\s*[-*]?\s*(?:需要道具(?:设定|参考)?图|核心道具|关键道具)\s*[：:]\s*是\s*$/mu;
+const mainCharacterPattern = /^\s*[-*]?\s*\*{0,2}(?:主角色|角色类型|类型)\*{0,2}\s*[：:]\s*\*{0,2}(?:是|主角色)\*{0,2}\s*$/mu;
+const specialScenePattern = /^\s*[-*]?\s*\*{0,2}(?:需要场景(?:设定)?图|特殊场景|特殊区域|特殊布景)\*{0,2}\s*[：:]\s*\*{0,2}是\*{0,2}\s*$/mu;
+const specialPropPattern = /^\s*[-*]?\s*\*{0,2}(?:需要道具(?:设定|参考)?图|核心道具|关键道具)\*{0,2}\s*[：:]\s*\*{0,2}是\*{0,2}\s*$/mu;
 const illustrativePlaceholderNamePattern =
   /^(?:x+|X+|某+|名称|示例[^\s]*|(?:角色|场景|道具|风格|参考|衔接|衔接帧)示例|角色名(?:_.*)?|场景名(?:_.*)?|道具名(?:_.*)?|参考名(?:_.*)?|衔接名(?:_.*)?|衔接帧名(?:_.*)?|角色|场景|道具|参考|衔接|衔接帧)$/u;
 
@@ -87,7 +88,17 @@ function stripMarkdownSections(content: string, headingPattern: RegExp): string 
   const lines = content.split(/\r?\n/u);
   const kept: string[] = [];
   let skipLevel: number | null = null;
+  let fence: CodeFenceState | null = null;
   for (const line of lines) {
+    const updated = updateCodeFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = updated.next;
+    if (updated.isFenceLine || wasInFence) {
+      if (skipLevel === null) {
+        kept.push(line);
+      }
+      continue;
+    }
     const headingMatch = line.match(/^(#{1,6})\s+/u);
     if (headingMatch) {
       const level = headingMatch[1]!.length;
@@ -178,31 +189,66 @@ function isStructuralOrVariantHeading(heading: string): boolean {
 function markdownSections(content: string, options?: { relPath?: string }): MarkdownSection[] {
   const normalizedRelPath = options?.relPath?.replace(/\\/gu, "/").replace(/^\.\//u, "") ?? "";
   const isSingleEntityPath = normalizedRelPath.length > 0 && singleEntityRelPathPattern.test(normalizedRelPath);
-  const matches = [...content.matchAll(levelTwoHeadingPattern)];
-  const h1Match = content.match(levelOneHeadingPattern);
-  const hasOnlyStructuralOrVariantH2 = matches.every((match) => {
-    const heading = (match[1] ?? "").trim();
-    const rawLine = `## ${heading}`;
-    return excludedBindingHeadingPattern.test(rawLine) || isStructuralOrVariantHeading(heading);
+
+  const rawLines = content.split("\n");
+  const h2Matches: Array<{ heading: string; lineStart: number; bodyStart: number }> = [];
+  let h1Heading: string | null = null;
+  let fence: CodeFenceState | null = null;
+  let cursor = 0;
+
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const rawLine = rawLines[i]!;
+    const lineStart = cursor;
+    const lineEnd = cursor + rawLine.length;
+    cursor = lineEnd + 1;
+    const withoutCr = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const line = i === 0 && withoutCr.charCodeAt(0) === 0xfeff ? withoutCr.slice(1) : withoutCr;
+
+    const updated = updateCodeFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = updated.next;
+    if (updated.isFenceLine || wasInFence) {
+      continue;
+    }
+
+    if (h1Heading === null) {
+      const h1 = line.match(levelOneHeadingPattern);
+      if (h1) {
+        h1Heading = (h1[1] ?? "").trim();
+        continue;
+      }
+    }
+
+    const h2 = line.match(/^##\s+(.+?)\s*#*\s*$/u);
+    if (h2) {
+      h2Matches.push({
+        heading: (h2[1] ?? "").trim(),
+        lineStart,
+        bodyStart: lineEnd
+      });
+    }
+  }
+
+  const hasOnlyStructuralOrVariantH2 = h2Matches.every((match) => {
+    const rawLine = `## ${match.heading}`;
+    return excludedBindingHeadingPattern.test(rawLine) || isStructuralOrVariantHeading(match.heading);
   });
 
-  if (h1Match && (isSingleEntityPath || hasOnlyStructuralOrVariantH2)) {
+  if (h1Heading !== null && (isSingleEntityPath || hasOnlyStructuralOrVariantH2)) {
     const bodyWithoutExcluded = stripMarkdownSections(content, excludedBindingHeadingPattern);
     return [
       {
-        heading: (h1Match[1] ?? "").trim(),
+        heading: h1Heading,
         body: bodyWithoutExcluded
       }
     ];
   }
 
-  return matches.map((match, index) => {
-    const heading = (match[1] ?? "").trim();
-    const bodyStart = (match.index ?? 0) + match[0].length;
-    const bodyEnd = matches[index + 1]?.index ?? content.length;
+  return h2Matches.map((match, index) => {
+    const bodyEnd = h2Matches[index + 1]?.lineStart ?? content.length;
     return {
-      heading,
-      body: content.slice(bodyStart, bodyEnd)
+      heading: match.heading,
+      body: content.slice(match.bodyStart, bodyEnd)
     };
   });
 }
@@ -276,13 +322,49 @@ const ENTITY_CATEGORY_TO_REFERENCE_KIND: Partial<Record<EntityRefCategory, Refer
   style: "style-image"
 };
 
+const ENTITY_CATEGORY_DEFAULT_SUFFIX: Partial<Record<EntityRefCategory, string>> = {
+  character: "三视图",
+  state: "三视图",
+  scene: "场景图",
+  angle: "场景图",
+  prop: "道具图",
+  style: "风格图"
+};
+
+const REFERENCE_ASSET_SUFFIX_END_PATTERN = /(?:三视图|场景图|道具图|风格图|参考图|衔接帧)$/u;
+
 /**
- * 在 `extractBoundReferenceAssets` 基础上合并二合一实体引用 `[@名称](ref:id)`（含无后缀 `[@老陈](ref:chr-001)`），
- * 同名带后缀引用优先保留其后缀分类，同一否定/排除规则同样生效。
+ * 合并参考资产列表时，若同一主体与类别已存在带后缀的规范引用（如 `@老陈三视图`），
+ * 自动折叠同主体无后缀裸实体引用（如 `@老陈`），避免重复占槽；
+ * 未声明后缀图的裸实体引用保持原样，不伪造未声明的 `@名称道具图` / `@名称三视图`。
+ */
+export function deduplicateReferenceAssetsWithBareEntityRefs(
+  tokens: readonly ReferenceAssetToken[]
+): ReferenceAssetToken[] {
+  const suffixedByNameAndKind = new Set<string>();
+  for (const item of tokens) {
+    if (REFERENCE_ASSET_SUFFIX_END_PATTERN.test(item.token)) {
+      suffixedByNameAndKind.add(`${item.kind}::${item.name}`);
+    }
+  }
+  const filtered = tokens.filter(
+    (item) =>
+      REFERENCE_ASSET_SUFFIX_END_PATTERN.test(item.token) ||
+      !suffixedByNameAndKind.has(`${item.kind}::${item.name}`)
+  );
+  return uniqueReferenceAssets(filtered);
+}
+
+/**
+ * 在 `extractBoundReferenceAssets` 基础上合并二合一实体引用 `[@名称](ref:id)`（含无后缀 `[@老陈](ref:chr-001)`）：
+ * - 当调用方传入 Step 2 已声明集合 `declaredTokens` 且对应规范后缀标记（三视图/场景图/道具图/风格图/参考图）真实存在时，
+ *   将无后缀实体引用归一到已声明标记，确保能命中本地文件与已知瑕疵；
+ * - 未在 Step 2 声明后缀图的实体保持无后缀 `@名称`，避免向生成总单伪造未声明的 `@名称道具图` 导致校验误报；
+ * - 若同一文本中已同时出现同主体带后缀引用（如 `@老陈三视图`），无后缀 `[@老陈]` 自动去重折叠不重复占槽。
  */
 export function extractBoundReferenceAssetsWithEntityRefs(
   content: string,
-  options?: { step?: number; excludeSections?: boolean }
+  options?: { step?: number; excludeSections?: boolean; declaredTokens?: ReadonlySet<string> }
 ): ReferenceAssetToken[] {
   let searchable = stripMarkdownSections(
     content,
@@ -291,6 +373,7 @@ export function extractBoundReferenceAssetsWithEntityRefs(
   searchable = searchable
     .replace(negatedFullWidthParenPattern, "")
     .replace(negatedAsciiParenPattern, "");
+  const declaredTokens = options?.declaredTokens;
   const tokens: ReferenceAssetToken[] = [];
   for (const clause of searchable.split(clauseSeparatorPattern)) {
     const trimmed = clause.trim();
@@ -300,14 +383,34 @@ export function extractBoundReferenceAssetsWithEntityRefs(
     for (const ref of extractEntityRefs(trimmed)) {
       const kind = ENTITY_CATEGORY_TO_REFERENCE_KIND[ref.category];
       if (!kind) continue;
+      const hasExplicitSuffix = REFERENCE_ASSET_SUFFIX_END_PATTERN.test(ref.displayName);
+      if (hasExplicitSuffix) {
+        tokens.push({
+          token: `@${ref.displayName}`,
+          name: ref.displayName.replace(REFERENCE_ASSET_SUFFIX_END_PATTERN, ""),
+          kind
+        });
+        continue;
+      }
+      const defaultSuffix = ENTITY_CATEGORY_DEFAULT_SUFFIX[ref.category] ?? "";
+      const candidateDefault = defaultSuffix ? `@${ref.displayName}${defaultSuffix}` : "";
+      const candidateGeneric = `@${ref.displayName}参考图`;
+      let resolvedToken = `@${ref.displayName}`;
+      if (declaredTokens) {
+        if (candidateDefault && declaredTokens.has(candidateDefault)) {
+          resolvedToken = candidateDefault;
+        } else if (declaredTokens.has(candidateGeneric)) {
+          resolvedToken = candidateGeneric;
+        }
+      }
       tokens.push({
-        token: ref.label,
+        token: resolvedToken,
         name: ref.displayName,
         kind
       });
     }
   }
-  return uniqueReferenceAssets(tokens);
+  return deduplicateReferenceAssetsWithBareEntityRefs(tokens);
 }
 
 export function formatReferenceAssets(tokens: readonly ReferenceAssetToken[]): string {
@@ -320,7 +423,18 @@ export function missingReferenceAssets(required: readonly ReferenceAssetToken[],
 }
 
 export function hasReferenceAssetRequirementSection(content: string): boolean {
-  return /^##\s+参考资产要求\s*$/mu.test(content);
+  let fence: CodeFenceState | null = null;
+  for (const rawLine of content.split(/\r?\n/u)) {
+    const line = rawLine.replace(/^\uFEFF/u, "");
+    const updated = updateCodeFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = updated.next;
+    if (updated.isFenceLine || wasInFence) continue;
+    if (/^##\s+参考资产要求\s*$/u.test(line)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function findMissingCharacterTriViews(
@@ -470,6 +584,14 @@ export function safeDecodeUriPath(target: string): string {
     .join("/");
 }
 
+const STEP2_PROJECT_ROOT_PREFIXES: readonly string[] = [
+  "02_世界设定/",
+  "04_关键帧生成/",
+  "05_视频生成/",
+  "outputs/",
+  "assets/library/"
+];
+
 function normalizeStep2MediaTarget(rawTarget: string, baseDir: string): string | null {
   const parsed = parseMarkdownLinkDestination(rawTarget);
   if (!parsed) {
@@ -483,13 +605,17 @@ function normalizeStep2MediaTarget(rawTarget: string, baseDir: string): string |
   ) {
     return null;
   }
+  const decodedCompare = process.platform === "win32" ? decoded.toLowerCase() : decoded;
+  const hasProjectRootPrefix = STEP2_PROJECT_ROOT_PREFIXES.some((prefix) =>
+    decodedCompare.startsWith(process.platform === "win32" ? prefix.toLowerCase() : prefix)
+  );
   const basePrefix = baseDir && baseDir !== "." ? `${baseDir}/` : "";
   const hasBasePrefix =
     basePrefix.length > 0 &&
     (process.platform === "win32"
-      ? decoded.toLowerCase().startsWith(basePrefix.toLowerCase())
+      ? decodedCompare.startsWith(basePrefix.toLowerCase())
       : decoded.startsWith(basePrefix));
-  const joined = hasBasePrefix ? decoded : path.posix.join(baseDir, decoded);
+  const joined = hasProjectRootPrefix || hasBasePrefix ? decoded : path.posix.join(baseDir, decoded);
   const normalized = path.posix.normalize(joined);
   if (normalized === ".." || normalized.startsWith("../") || normalized.startsWith("/")) {
     return null;

@@ -153,6 +153,8 @@ export function externalReviewErrorHttpStatus(code: string): number {
     case "content-summary-manual-drift":
     case "project-switched":
       return 409;
+    case "review-baseline-corrupt":
+      return 500;
     default:
       return 200;
   }
@@ -704,7 +706,15 @@ export async function dismissExternalReviewItems(
           ...(input.reason !== undefined ? { reason: input.reason } : {}),
         });
         invalidateExternalReviewCache(projectRoot);
-        return { ok: true, data };
+        return {
+          ok: true,
+          data: {
+            ...data,
+            ...(data.reopenedAnnotationIds && data.reopenedAnnotationIds.length > 0
+              ? { reopenedAnnotationIds: data.reopenedAnnotationIds }
+              : {}),
+          },
+        };
       } catch (error: unknown) {
         if (isReviewQueueError(error)) {
           return {

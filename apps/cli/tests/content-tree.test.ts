@@ -2,7 +2,7 @@
 import fs from "fs-extra";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterAll, afterEach, describe, expect, test } from "vitest";
 
 import { assembleContentTree, checkContentConsistency, renderAssembleSummary } from "../src/lib/content-assemble.js";
 import {
@@ -29,9 +29,11 @@ import { syncProject } from "../src/lib/sync.js";
 import { verifyProject } from "../src/lib/verify.js";
 import { parseYaml, stringifyYaml } from "../src/lib/yaml.js";
 import type { Platform, VerificationIssue } from "../src/lib/types.js";
+import { createCachedTemplatePool } from "./helpers/cached-project-template.js";
 
 const repoRoot = path.resolve(__dirname, "..", "..", "..");
 const tempRoots: string[] = [];
+const templatePool = createCachedTemplatePool("avw-content-tree-tpl-");
 const FENCE = "```";
 const NL = String.fromCharCode(10);
 
@@ -41,19 +43,27 @@ afterEach(async () => {
   }
 });
 
+afterAll(async () => {
+  await templatePool.disposeAll();
+});
+
 async function createContentProject(imagePlatform: Platform = "openai"): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "avw-content-tree-"));
   tempRoots.push(root);
-  await createProject({
-    targetRoot: root,
-    projectName: "content-tree-project",
-    pack: "official-ai-video",
-    ide: "codex",
-    imagePlatform,
-    videoPlatform: "seedance"
-  });
   const projectRoot = path.join(root, "content-tree-project");
-  await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
+  await templatePool.clone(`content-tree:${imagePlatform}`, projectRoot, async (scratchRoot) => {
+    await createProject({
+      targetRoot: scratchRoot,
+      projectName: "content-tree-project",
+      pack: "official-ai-video",
+      ide: "codex",
+      imagePlatform,
+      videoPlatform: "seedance"
+    });
+    const baseProjectRoot = path.join(scratchRoot, "content-tree-project");
+    await syncProject({ repoRoot, projectRoot: baseProjectRoot, ide: "codex", pack: "official-ai-video" });
+    return baseProjectRoot;
+  });
   return projectRoot;
 }
 
@@ -1282,16 +1292,20 @@ describe("midjourney 平台执行参数口径（J3）", () => {
   async function createMidjourneyProject(): Promise<string> {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "avw-content-tree-midjourney-"));
     tempRoots.push(root);
-    await createProject({
-      targetRoot: root,
-      projectName: "midjourney-project",
-      pack: "official-ai-video",
-      ide: "codex",
-      imagePlatform: "midjourney",
-      videoPlatform: "seedance"
-    });
     const projectRoot = path.join(root, "midjourney-project");
-    await syncProject({ repoRoot, projectRoot, ide: "codex", pack: "official-ai-video" });
+    await templatePool.clone("content-tree:midjourney", projectRoot, async (scratchRoot) => {
+      await createProject({
+        targetRoot: scratchRoot,
+        projectName: "midjourney-project",
+        pack: "official-ai-video",
+        ide: "codex",
+        imagePlatform: "midjourney",
+        videoPlatform: "seedance"
+      });
+      const baseProjectRoot = path.join(scratchRoot, "midjourney-project");
+      await syncProject({ repoRoot, projectRoot: baseProjectRoot, ide: "codex", pack: "official-ai-video" });
+      return baseProjectRoot;
+    });
     return projectRoot;
   }
 

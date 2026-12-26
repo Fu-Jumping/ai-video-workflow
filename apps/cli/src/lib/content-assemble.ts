@@ -47,6 +47,7 @@ import {
   extractCopyablePromptFromMarkdown,
   renderFencedCodeBlock,
   renderFencedCodeBlockLines,
+  splitMarkdownTableRow,
   updateCodeFenceState
 } from "./markdown-fence.js";
 import { primaryMediaCandidate } from "./media-human-state.js";
@@ -66,6 +67,7 @@ import {
 import { readProjectConfig } from "./project-config.js";
 import {
   declaredReferenceAssetTokens,
+  deduplicateReferenceAssetsWithBareEntityRefs,
   extractBoundReferenceAssetsWithEntityRefs,
   extractDeclaredTokenFileLinks,
   extractDeclaredTokenPendingNotes,
@@ -392,6 +394,11 @@ export interface MaterialIndex {
    * Step 2（`02_世界设定/<类别>/<对象名>/*.md`）中绑定 `@token` 的 `画面中必须避免的内容` / `重要纠偏` 条目。
    */
   step2AssetDefects?: Map<string, string[]>;
+  /**
+   * Step 2 已正式声明的 `@token` 集合（含主角色/场景/道具声明、真实落盘链接及预留槽位）。
+   * 用于决定无后缀实体引用 `[@名称](ref:id)` 是否应归一到已声明的规范后缀标记，避免为未声明参考图的实体伪造后缀。
+   */
+  declaredTokens?: ReadonlySet<string>;
 }
 
 function asStringArray(value: unknown): string[] {
@@ -708,7 +715,17 @@ function getTokenMapValue<T>(map: ReadonlyMap<string, T> | undefined, token: str
   const direct = map.get(token);
   if (direct !== undefined) return direct;
   const alias = tokenUnderscoreAlias(token);
-  return alias ? map.get(alias) : undefined;
+  if (alias !== null) {
+    const aliased = map.get(alias);
+    if (aliased !== undefined) return aliased;
+  }
+  const canonicalMatch = token.match(/^(@[^@\s]+?)(?:_)?(?:三视图|场景图|道具图|风格图)$/u);
+  if (canonicalMatch) {
+    const genericRef = `${canonicalMatch[1]}参考图`;
+    const genericHit = map.get(genericRef) ?? map.get(`${canonicalMatch[1]}_参考图`);
+    if (genericHit !== undefined) return genericHit;
+  }
+  return undefined;
 }
 
 function registerTokenPathWithAlias(map: Map<string, string>, token: string, mediaRel: string): void {
@@ -868,22 +885,14 @@ function extractStep2AssetDefects(
     const headerLine = allLines[i]!.trim();
     const sepLine = allLines[i + 1]!.trim();
     if (!headerLine.startsWith("|") || !/^\|(?:\s*:?-{2,}:?\s*\|)+\s*$/u.test(sepLine)) continue;
-    const headers = headerLine
-      .replace(/^\|/u, "")
-      .replace(/\|$/u, "")
-      .split("|")
-      .map((cell) => cell.trim());
+    const headers = splitMarkdownTableRow(headerLine);
     const avoidColIdx = headers.findIndex((h) => /画面中必须避免的内容|必须避免|重要纠偏/u.test(h));
     if (avoidColIdx < 0) continue;
     const isCorrectionCol = /重要纠偏/u.test(headers[avoidColIdx]!);
     for (let r = i + 2; r < allLines.length; r += 1) {
       const rowLine = allLines[r]!.trim();
       if (!rowLine.startsWith("|")) break;
-      const cells = rowLine
-        .replace(/^\|/u, "")
-        .replace(/\|$/u, "")
-        .split("|")
-        .map((cell) => cell.trim());
+      const cells = splitMarkdownTableRow(rowLine);
       const avoidCell = (cells[avoidColIdx] ?? "").replace(/\*\*/gu, "").trim();
       if (!avoidCell || /^(?:-|—|无|暂无)$/u.test(avoidCell)) continue;
       const rowTokens = extractTags(rowLine);
@@ -995,6 +1004,7 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
   const tokenFilePaths = new Map<string, string>();
   const tokenPendingNotes = new Map<string, string>();
   const step2AssetDefects = new Map<string, string[]>();
+  const declaredTokensSet = new Set<string>();
   const step2Docs = (await listStep2SettingDocuments(projectRoot)).filter(
     (doc) => path.posix.basename(doc.relPath.replace(/\\/gu, "/")) !== SETTING_OVERVIEW_FILE
   );
@@ -1002,6 +1012,9 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
   for (const doc of step2Docs) {
     const step2Rel = toPosix(doc.relPath.replace(/\\/gu, "/"));
     const step2Content = doc.content;
+    for (const declared of declaredReferenceAssetTokens(step2Content, { relPath: step2Rel })) {
+      declaredTokensSet.add(declared.token);
+    }
     for (const [token, mediaRel] of extractDeclaredTokenFileLinks(step2Content, step2Rel)) {
       if (await fs.pathExists(path.join(projectRoot, ...mediaRel.split("/")))) {
         registerTokenPathWithAlias(tokenFilePaths, token, mediaRel);
@@ -1244,6 +1257,13 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
     }
   }
 
+  for (const token of tokenFilePaths.keys()) {
+    declaredTokensSet.add(token);
+  }
+  for (const token of tokenPendingNotes.keys()) {
+    declaredTokensSet.add(token);
+  }
+
   return {
     records,
     canonicalRecords,
@@ -1252,7 +1272,8 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
     tokenFilePaths,
     tokenPendingNotes,
     tokenKnownDefects,
-    step2AssetDefects
+    step2AssetDefects,
+    declaredTokens: declaredTokensSet
   };
 }
 
@@ -1540,9 +1561,26 @@ function isPlaceholderKeyframePrompt(prompt: string | null | undefined): boolean
   return /^(?:（?本段关键帧(?:图片)?(?:可复制)?提示词尚未写）?|（?尚未写）?)$/u.test(trimmed);
 }
 
-export function shotReferenceAssets(shot: ContentTreeShot): ReferenceAssetToken[] {
+function resolveDeclaredTokensForIndex(
+  index?: Pick<MaterialIndex, "declaredTokens" | "tokenFilePaths" | "tokenPendingNotes">
+): ReadonlySet<string> | undefined {
+  if (!index) return undefined;
+  if (index.declaredTokens) return index.declaredTokens;
+  if ((index.tokenFilePaths?.size ?? 0) === 0 && (index.tokenPendingNotes?.size ?? 0) === 0) {
+    return undefined;
+  }
+  const merged = new Set<string>();
+  for (const token of index.tokenFilePaths?.keys() ?? []) merged.add(token);
+  for (const token of index.tokenPendingNotes?.keys() ?? []) merged.add(token);
+  return merged;
+}
+
+export function shotReferenceAssets(
+  shot: ContentTreeShot,
+  index?: Pick<MaterialIndex, "declaredTokens" | "tokenFilePaths" | "tokenPendingNotes">
+): ReferenceAssetToken[] {
+  const declaredTokens = resolveDeclaredTokensForIndex(index);
   const tokens: ReferenceAssetToken[] = [];
-  const seen = new Set<string>();
   // 严格限定抽取源：只扫描视频提示词前段、有序分镜视频提示词片段、视频提示词后段、以及非占位关键帧提示词；
   // 绝不扫描 shot.document.raw 或 storyboard.document.raw（避免误抓参考表、剧本对照、共同要求中的禁用资产）。
   const orderedStoryboards = [...shot.storyboards].sort(
@@ -1564,18 +1602,16 @@ export function shotReferenceAssets(shot: ContentTreeShot): ReferenceAssetToken[
     }
   }
   for (const source of sources) {
-    for (const token of extractBoundReferenceAssetsWithEntityRefs(source, { step: 5, excludeSections: true })) {
-      if (seen.has(token.token)) continue;
-      seen.add(token.token);
-      tokens.push(token);
-    }
+    tokens.push(...extractBoundReferenceAssetsWithEntityRefs(source, { step: 5, excludeSections: true, declaredTokens }));
   }
-  return tokens;
+  return deduplicateReferenceAssetsWithBareEntityRefs(tokens);
 }
 
 function storyboardOwnReferenceAssets(
-  storyboard: ContentTreeShot["storyboards"][number]
+  storyboard: ContentTreeShot["storyboards"][number],
+  index?: Pick<MaterialIndex, "declaredTokens" | "tokenFilePaths" | "tokenPendingNotes">
 ): ReferenceAssetToken[] {
+  const declaredTokens = resolveDeclaredTokensForIndex(index);
   const promptSources: string[] = [unwrapFencedBlock(storyboard.document.videoPromptSegment)];
   for (const keyframe of storyboard.document.keyframes) {
     if (!isPlaceholderKeyframePrompt(keyframe.prompt)) {
@@ -1585,9 +1621,17 @@ function storyboardOwnReferenceAssets(
       promptSources.push(unwrapFencedBlock(keyframe.copyablePrompt));
     }
   }
-  const directTokens = extractBoundReferenceAssetsWithEntityRefs(promptSources.join("\n\n"), { step: 4, excludeSections: true });
+  const directTokens = extractBoundReferenceAssetsWithEntityRefs(promptSources.join("\n\n"), {
+    step: 4,
+    excludeSections: true,
+    declaredTokens
+  });
   if (directTokens.length > 0) return directTokens;
-  return extractBoundReferenceAssetsWithEntityRefs(storyboard.document.bodySection, { step: 4, excludeSections: true });
+  return extractBoundReferenceAssetsWithEntityRefs(storyboard.document.bodySection, {
+    step: 4,
+    excludeSections: true,
+    declaredTokens
+  });
 }
 
 /* ------------------------------ 负面约束与画布执行卡 ------------------------------ */
@@ -1718,7 +1762,7 @@ export function collectShotNegativeConstraints(
   const commonSectionItems = extractCommonSectionNegativeItems(shot.document.raw);
 
   const assetDefectItems: string[] = [];
-  const assets = shotReferenceAssets(shot);
+  const assets = shotReferenceAssets(shot, index);
   for (const token of assets) {
     for (const item of getTokenMapValue(index.tokenKnownDefects, token.token) ?? []) {
       assetDefectItems.push(item);
@@ -1808,7 +1852,7 @@ export function buildCanvasExecutionCard(
   index: MaterialIndex,
   shotOverride?: Pick<ShotOverrideEntryForAssemble, "skipKeyframes" | "deletedKeyframeIds">
 ): CanvasExecutionCard {
-  const assets = shotReferenceAssets(shot);
+  const assets = shotReferenceAssets(shot, index);
   const uploadSlots: CanvasExecutionCard["uploadSlots"] = [];
   let slotIndex = 0;
 
@@ -2703,8 +2747,8 @@ export function renderStep4Section(
   const effectiveImageModel = (override && typeof override.model === "string" ? override.model.trim() : "") || options?.imageModel;
   const sheetRelPath = STEP4_PROMPT_SHEET_REL_PATH;
   const mediaTargetDir = shotMediaTargetDirectory(shot, "keyframe");
-  const ownAssets = storyboardOwnReferenceAssets(storyboard);
-  const assets = ownAssets.length > 0 ? ownAssets : shotReferenceAssets(shot);
+  const ownAssets = storyboardOwnReferenceAssets(storyboard, index);
+  const assets = ownAssets.length > 0 ? ownAssets : shotReferenceAssets(shot, index);
   const chinese = stripEntityRefSyntax(stripTrailingNewlines(keyframe.prompt ?? ""));
   const useManualOverride = isManualPromptOverrideActive(override);
   const baseCopyable = stripEntityRefSyntax(stripTrailingNewlines(keyframe.copyablePrompt ?? keyframe.prompt ?? ""));
@@ -2861,8 +2905,8 @@ export function renderStep4File(
 
   const relPath = step4FileRelPath(shot, keyframeId);
   const previewKey = mediaIdentityCanonicalKey({ category: "keyframe", objectId: shot.shotId, purpose: keyframeId });
-  const ownAssets = storyboardOwnReferenceAssets(storyboard);
-  const assets = ownAssets.length > 0 ? ownAssets : shotReferenceAssets(shot);
+  const ownAssets = storyboardOwnReferenceAssets(storyboard, index);
+  const assets = ownAssets.length > 0 ? ownAssets : shotReferenceAssets(shot, index);
   const chinese = stripEntityRefSyntax(stripTrailingNewlines(keyframe.prompt ?? ""));
   const copyable = stripEntityRefSyntax(stripTrailingNewlines(keyframe.copyablePrompt ?? keyframe.prompt ?? ""));
   const momentText = keyframe.moment ? stripEntityRefSyntax(keyframe.moment) : null;
@@ -2987,7 +3031,7 @@ export function renderStep5Section(
   const override = options?.override;
   const sheetRelPath = STEP5_PROMPT_SHEET_REL_PATH;
   const mediaTargetDir = shotMediaTargetDirectory(shot, "video");
-  const assets = shotReferenceAssets(shot);
+  const assets = shotReferenceAssets(shot, index);
   const displayName = singleLine(shot.document.displayName) || shotLabel(shot);
   const creative = shotCreativeDuration(shot.document, shot.storyboards.map((storyboard) => storyboard.document));
   const targetDuration = creative.complete && creative.seconds !== null ? creative.seconds + " 秒" : shot.document.targetDuration ?? "15 秒";
@@ -3364,7 +3408,7 @@ export function renderStep5File(
 ): string {
   const relPath = step5FileRelPath(shot);
   const previewKey = mediaIdentityCanonicalKey({ category: "video", objectId: shot.shotId, purpose: videoPurpose });
-  const assets = shotReferenceAssets(shot);
+  const assets = shotReferenceAssets(shot, index);
   const displayName = singleLine(shot.document.displayName) || shotLabel(shot);
   const creative = shotCreativeDuration(shot.document, shot.storyboards.map((storyboard) => storyboard.document));
   const targetDuration = creative.complete && creative.seconds !== null ? creative.seconds + " 秒" : shot.document.targetDuration ?? "15 秒";
